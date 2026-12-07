@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pocket pal avatars</title>
-<meta name="claude:search" content="A real-time 3D render of three original fuzzy characters, a fox, a snowman and a reindeer, for a round 466 by 466 keychain screen. Pick a character, switch between idle, listening, thinking, note saved, working and rainy-day animations, adjust fur detail, and export the animation as a sprite sheet for an ESP32-S3. Looks like soft plush toys on a black round display.">
+<meta name="claude:search" content="A real-time 3D render of three original fuzzy characters, a fox, a snowman and a reindeer, for a round 466 by 466 keychain screen. Pick a character, switch between idle, listening, thinking, note saved, working, rainy-day, note-taking and yes/no confirm animations, adjust fur detail, and export the animation as a sprite sheet for an ESP32-S3. Looks like soft plush toys on a black round display.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;700;800;900&display=swap" rel="stylesheet">
 <style>
@@ -93,7 +93,7 @@ ul{margin:8px 0 0;padding-left:20px;color:var(--soft);font-size:15px}
 <li><b>Tansy the fox:</b> dark-tipped ears, cream cheek ruffs, teal knitted scarf</li>
 <li><b>Flurry the snowman:</b> fleecy snow, berry beanie with a pom-pom, mustard scarf, red mittens, felt carrot nose</li>
 <li><b>Juniper the reindeer:</b> velvet antlers, floppy side ears, red collar with a gold bell</li>
-<li>All three share one rig and the same six states, so the device can swap characters without new code</li>
+<li>All three share one rig and the same eight states, so the device can swap characters without new code</li>
 </ul>
 </div>
 </div>
@@ -103,10 +103,10 @@ ul{margin:8px 0 0;padding-left:20px;color:var(--soft);font-size:15px}
 <script>
 {
 const cap = document.getElementById('cap');
-const STATES = [['auto','Auto demo'],['idle','Idle'],['listening','Listening'],['thinking','Thinking'],['saved','Note saved'],['working','Working on Mac'],['weather','Rainy day']];
-const ORDER = ['idle','listening','thinking','saved','working','weather'];
-const STATUS = {idle:'Hold to talk', listening:'Listening…', thinking:'Thinking…', saved:'Saved to notes', working:'Working on your Mac', weather:'58° · Rain from 3 PM'};
-const SUB = {working:'Sorting today’s notes', weather:'Want indoor ideas?'};
+const STATES = [['auto','Auto demo'],['idle','Idle'],['listening','Listening'],['thinking','Thinking'],['saved','Note saved'],['working','Working on Mac'],['weather','Rainy day'],['notes','Taking notes'],['confirm','Yes / no']];
+const ORDER = ['idle','listening','thinking','saved','working','weather','notes','confirm'];
+const STATUS = {idle:'Hold to talk', listening:'Listening…', thinking:'Thinking…', saved:'Saved to notes', working:'Working on your Mac', weather:'58° · Rain from 3 PM', notes:'Taking notes', confirm:''};
+const SUB = {working:'Sorting today’s notes', weather:'Want indoor ideas?', notes:'Press to stop'};
 let mode = 'auto', since = 0;
 const sBox = document.getElementById('states');
 sBox.innerHTML = STATES.map(([id,l]) => '<button type="button" data-s="'+id+'" aria-pressed="'+(id===mode)+'">'+l+'</button>').join('');
@@ -371,8 +371,19 @@ const lid = at(new THREE.Group(), 0, 0.03, 0.36); lid.rotation.x = 0.25; laptop.
 lid.add(at(new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.75, 0.04), alu), 0, 0.375, 0));
 const scr = at(new THREE.Mesh(new THREE.PlaneGeometry(1.03, 0.63), new THREE.MeshBasicMaterial({color: lin('#9FD8FF')})), 0, 0.39, -0.022); scr.rotation.y = Math.PI; lid.add(scr);
 lid.add(at(new THREE.Mesh(new THREE.CircleGeometry(0.06, 20), new THREE.MeshBasicMaterial({color: lin('#2C8C86')})), 0, 0.4, 0.022));
+const notepad = at(new THREE.Group(), 0, 0.32, 1.02); notepad.rotation.x = -0.25; notepad.visible = false; scene.add(notepad);
+notepad.add(new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.68, 0.03), new THREE.MeshStandardMaterial({color: lin('#FFF6E4'), roughness: 0.8})));
+notepad.add(at(new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.07, 0.05), new THREE.MeshStandardMaterial({color: lin('#3A6E8F'), roughness: 0.5})), 0, 0.33, 0));
+const inkMat = new THREE.MeshBasicMaterial({color: lin('#7C8794')});
+const padLines = [];
+for (let i = 0; i < 4; i++) { const ln = at(new THREE.Mesh(new THREE.BoxGeometry(1, 0.018, 0.005), inkMat), 0, 0.16 - i * 0.12, 0.018); padLines.push(ln); notepad.add(ln); }
+const pencil = new THREE.Group(); notepad.add(pencil);
+const pc = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.36, 10), new THREE.MeshStandardMaterial({color: lin('#F2C14E'), roughness: 0.5})); pc.position.y = 0.18; pencil.add(pc);
+pencil.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.05, 10), new THREE.MeshStandardMaterial({color: lin('#E88A9A')})), 0, 0.38, 0));
+const tip = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.06, 10), new THREE.MeshStandardMaterial({color: lin('#3A2A20')})); tip.rotation.x = Math.PI; tip.position.y = -0.03; pencil.add(tip);
+pencil.rotation.z = -0.5;
 const camNow = {y: 1.05, d: 7.8};
-function camFor(st) { const c = RIGS[who].cam; return st === 'weather' ? [c[0] + 0.45, c[1] * 1.18] : [c[0], c[1]]; }
+function camFor(st) { const c = RIGS[who].cam; return st === 'weather' ? [c[0] + 0.45, c[1] * 1.18] : st === 'confirm' ? [c[0] + 0.4, c[1] * 1.12] : [c[0], c[1]]; }
 function setCam(st, k) { const [y, d] = camFor(st); camNow.y += (y - camNow.y) * k; camNow.d += (d - camNow.d) * k; camera.position.set(0, camNow.y + 0.15, camNow.d); camera.lookAt(0, camNow.y, 0); }
 function useRig(k) {
   who = k;
@@ -395,6 +406,8 @@ function pose(st, t) {
   if (st === 'thinking') { hz = -0.17 + 0.03 * sn(1); hx = -0.06; earOut = 0.42; look = [0.035, 0.04]; aR = [-2.45, -0.85]; bobZ = -0.2 + 0.05 * sn(1); }
   if (st === 'working') { hx = 0.13; look = [0, -0.035]; earOut = 0.3; aL = [-1.25 + 0.12 * sn(8), 0.3]; aR = [-1.25 + 0.12 * Math.cos(8 * W * t), -0.3]; hz = 0.03 * sn(1); }
   if (st === 'weather') { earOut = 0.28 + 0.03 * sn(1); aR = [-0.3, 2.2]; hz = 0.05 + 0.03 * sn(1); }
+  if (st === 'notes') { hx = 0.13; look = [0, -0.035]; eyeS = 0.9; earOut = 0.32; aL = [-1.25 + 0.08 * sn(6), 0.3]; aR = [-1.25 + 0.08 * Math.cos(6 * W * t), -0.3]; hz = 0.02 * sn(1); sy = 1 + 0.01 * sn(1); }
+  if (st === 'confirm') { hz = 0.14 + 0.03 * sn(1); hx = -0.04; eyeS = 1.08; earOut = 0.26; aR = [-0.4, 1.0 + 0.12 * sn(2)]; }
   const p = t % 2.6;
   if (st === 'saved') {
     if (p < 0.55) { hop = 0.38 * Math.sin(Math.PI * p / 0.55); sy = 1.05; sx = 0.97; }
@@ -410,11 +423,13 @@ function pose(st, t) {
   if (R.bob) R.bob.rotation.z = bobZ;
   for (const r of Object.values(RIGS)) r.umbrella.visible = false;
   R.umbrella.visible = st === 'weather'; R.umbrella.rotation.z = 0.5 + 0.03 * sn(1);
-  laptop.visible = st === 'working';
+  laptop.visible = st === 'working' || st === 'notes';
+  notepad.visible = false;
+  if (st === 'notes') { const w = (t / 2.6) % 1, line = Math.floor(((t / 2.6) % 4)); pencil.position.set(-0.2 + 0.36 * w, 0.17 - line * 0.12, 0.03); padLines.forEach((ln, i) => { const f = i < line ? 1 : i === line ? Math.max(0.02, w) : 0.001; ln.scale.x = 0.36 * f; ln.position.x = -0.2 + 0.18 * f; }); }
   const blink = st !== 'saved' && p > 2.42;
   R.eyes.forEach((e, i) => { e.visible = st !== 'saved'; e.scale.set(eyeS, blink ? 0.12 : eyeS, eyeS); const q = R.eyePos[i]; e.position.set(q[0] + look[0], q[1] + look[1], q[2]); });
   for (const h of R.happy) h.visible = st === 'saved';
-  R.smile.visible = st === 'idle' || st === 'thinking' || st === 'working' || st === 'weather';
+  R.smile.visible = st === 'idle' || st === 'thinking' || st === 'working' || st === 'weather' || st === 'notes' || st === 'confirm';
   R.oMouth.visible = st === 'listening';
   R.bigMouth.visible = st === 'saved';
   return p;
@@ -478,8 +493,25 @@ function overlay(st, t, tl, p) {
       ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 3, y + 14); ctx.stroke();
     }
   }
+  if (st === 'notes') {
+    ctx.fillStyle = 'rgba(0,0,0,0.38)'; ctx.fillRect(0, 0, S, S);
+    const s = Math.floor(tl), o = 0.7 + 0.25 * Math.sin(t * 2);
+    ctx.fillStyle = 'rgba(255,90,78,' + o + ')'; ctx.beginPath(); ctx.arc(205, 38, 5.5, 0, 7); ctx.fill();
+    ctx.fillStyle = '#BDB3A6'; ctx.font = '800 15px Nunito, sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText(Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' · REC', 216, 43);
+  }
+  if (st === 'confirm') {
+    ctx.fillStyle = '#F3EDE4'; ctx.font = '800 20px Nunito, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('Email Mom the', 233, 64); ctx.fillText('packing list?', 233, 90);
+    const pulse = 1 + 0.05 * Math.sin(t * 4);
+    ctx.fillStyle = '#4A4540'; ctx.beginPath(); ctx.arc(178, 408, 27, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#F3EDE4'; ctx.lineWidth = 4.5; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(169, 399); ctx.lineTo(187, 417); ctx.moveTo(187, 399); ctx.lineTo(169, 417); ctx.stroke();
+    ctx.save(); ctx.translate(288, 408); ctx.scale(pulse, pulse); ctx.fillStyle = '#2FA764'; ctx.beginPath(); ctx.arc(0, 0, 27, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#FFFFFF'; ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(-11, 0); ctx.lineTo(-3, 8); ctx.lineTo(11, -8); ctx.stroke(); ctx.restore();
+    return;
+  }
   const sub = SUB[st];
-  ctx.fillStyle = st === 'listening' ? '#5BD08A' : '#E9E1D6'; ctx.font = '800 19px Nunito, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillStyle = st === 'listening' ? '#5BD08A' : st === 'notes' ? '#BDB3A6' : '#E9E1D6'; ctx.font = '800 19px Nunito, sans-serif'; ctx.textAlign = 'center';
   ctx.fillText(STATUS[st], 233, sub || st === 'listening' ? 416 : 430);
   if (sub) { ctx.fillStyle = '#BDB3A6'; ctx.font = '700 15px Nunito, sans-serif'; ctx.fillText(sub, 233, 440); }
 }
