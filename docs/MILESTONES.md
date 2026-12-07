@@ -73,6 +73,16 @@ good first task once milestone 3 runs.
 Note-taking still starts from home with a BOOT tap, too. Layouts follow the
 mocks in the avatar thread (`avatar/nav/`).
 
+## Sleep, raise to wake, shakes
+
+- After 2 idle minutes the critter dozes and the screen dims to 25%. After
+  10 more minutes the screen turns off. A tap, a button, raising it to look
+  at it, or a shake wakes it. Always-on recordings and syncing don't.
+- Shake it and the critter gets dizzy. A big, long shake knocks it over and
+  it gets back up.
+- Thresholds in `firmware/main/motion.c` are first guesses; tune on the board.
+  Turn it all off with `CONFIG_PUFFS_RAISE_TO_WAKE=n`.
+
 ## Yes/no card
 
 Before anything that would leave your machines or can't be undone (sending

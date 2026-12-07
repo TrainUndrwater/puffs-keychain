@@ -8,7 +8,7 @@ Turn a sprite sheet from the avatar page into files the keychain plays.
 
 Export the sheet from the avatar page ("Render sheet", then save). It has one
 row per state, in this order: idle, listening, thinking, saved, working,
-weather, notes, confirm (for an older 6-row sheet, add --rows 6). Each row is one 2.6 second loop. 320 px frames with 12 frames each
+weather, notes, confirm, sleep, dizzy, fall (older sheets: --rows 6 or 8). Each row is one 2.6 second loop. 320 px frames with 12 frames each
 is a good size.
 
 This writes puffs/sprites/<name>/<state>.bin on the microSD card (the second
@@ -26,7 +26,8 @@ import struct
 import sys
 from pathlib import Path
 
-STATES = ["idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm"]
+STATES = ["idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm",
+          "sleep", "dizzy", "fall"]
 LOOP_MS = 2600
 
 
@@ -72,8 +73,8 @@ def main(argv=None) -> int:
     p.add_argument("sheet", type=Path)
     p.add_argument("dest", type=Path, help="the microSD card (e.g. /Volumes/PUFFS) or a folder")
     p.add_argument("--name", help="character folder name (default: from the file name, e.g. tansy)")
-    p.add_argument("--rows", type=int, default=len(STATES), choices=[6, len(STATES)],
-                   help="rows in the sheet (default 8; older sheets have 6)")
+    p.add_argument("--rows", type=int, default=len(STATES), choices=[6, 8, len(STATES)],
+                   help="rows in the sheet (default 11; older sheets have 6 or 8)")
     p.add_argument("--frames", type=int, help="frames per state (default: worked out from the sheet)")
     a = p.parse_args(argv)
     files = convert(a.sheet, a.dest, a.name, a.frames, a.rows)

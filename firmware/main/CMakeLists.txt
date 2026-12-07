@@ -15,6 +15,7 @@ idf_component_register(
         "mac_status.c"
         "sprites.c"
         "nav.c"
+        "motion.c"
         "puffs_font_bold_22.c"
     INCLUDE_DIRS "."
     REQUIRES

@@ -58,7 +58,7 @@ them to the microSD card with:
 ```bash
 pip3 install pillow
 for c in tansy flurry juniper; do
-  python3 tools/sprites_to_sd.py avatar/sheets/$c.png /Volumes/<your SD card>
+  python3 tools/sprites_to_sd.py avatar/sheets/$c.png /Volumes/<your SD card>   # add --rows 8 for 8-row sheets
 done
 ```
 

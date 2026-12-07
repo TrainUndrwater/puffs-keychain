@@ -9,7 +9,7 @@
 #include "storage.h"
 
 static const char *TAG = "sprites";
-static const char *NAMES[SPR_COUNT] = { "idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm" };
+static const char *NAMES[SPR_COUNT] = { "idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm", "sleep", "dizzy", "fall" };
 
 typedef struct __attribute__((packed)) {
     char magic[4];

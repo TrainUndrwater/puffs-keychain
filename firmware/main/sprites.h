@@ -10,7 +10,7 @@
 
 typedef enum {
     SPR_IDLE = 0, SPR_LISTENING, SPR_THINKING, SPR_SAVED, SPR_WORKING, SPR_WEATHER,
-    SPR_NOTES, SPR_CONFIRM, SPR_COUNT
+    SPR_NOTES, SPR_CONFIRM, SPR_SLEEP, SPR_DIZZY, SPR_FALL, SPR_COUNT
 } sprite_state_t;
 
 // Checks the card for CONFIG_PUFFS_SPRITE_SET and starts the player task,

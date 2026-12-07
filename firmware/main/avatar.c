@@ -55,6 +55,7 @@ static void anim_height(void *obj, int32_t v) { lv_obj_set_height(obj, v); }
 static void anim_scale(void *obj, int32_t v) { lv_obj_set_style_transform_scale(obj, v, 0); }
 static void anim_mouth(void *obj, int32_t v) { lv_obj_set_size(obj, 14 + v / 2, v); }
 static void anim_spin(void *obj, int32_t v) { lv_arc_set_rotation(obj, v); }
+static void anim_rotate(void *obj, int32_t v) { lv_obj_set_style_transform_rotation(obj, v, 0); }
 
 static void start_anim(void *var, lv_anim_exec_xcb_t cb, int32_t from, int32_t to,
                        uint32_t ms, uint32_t back_ms, int repeat, uint32_t delay)
@@ -138,6 +139,8 @@ static void build_critter(lv_obj_t *parent)
     lv_obj_remove_flag(s_critter, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_size(s_critter, 380, 380);
     lv_obj_align(s_critter, LV_ALIGN_CENTER, 0, 24);
+    lv_obj_set_style_transform_pivot_x(s_critter, 190, 0);   // wobble and fall around the feet
+    lv_obj_set_style_transform_pivot_y(s_critter, 340, 0);
 
     build_ears(s_critter);
 
@@ -364,6 +367,9 @@ static sprite_state_t sprite_for(mood_t m)
 {
     switch (m) {
     case MOOD_LISTENING: case MOOD_ASKING: return SPR_LISTENING;
+    case MOOD_SLEEP:     return SPR_SLEEP;
+    case MOOD_DIZZY:     return SPR_DIZZY;
+    case MOOD_FALL:      return SPR_FALL;
     case MOOD_NOTE:      return SPR_NOTES;
     case MOOD_CONFIRM:   return SPR_CONFIRM;
     case MOOD_THINKING:  return SPR_THINKING;
@@ -404,6 +410,8 @@ void avatar_set_mood(mood_t mood)
     hide(s_ring, true);
     lv_anim_delete(s_omouth, anim_mouth);
     lv_anim_delete(s_ring, anim_spin);
+    lv_anim_delete(s_critter, anim_rotate);
+    lv_obj_set_style_transform_rotation(s_critter, 0, 0);
     lv_arc_set_rotation(s_ring, 0);
     lv_arc_set_angles(s_ring, 0, 360);
     lv_obj_set_size(s_omouth, 18, 20);
@@ -454,8 +462,18 @@ void avatar_set_mood(mood_t mood)
         lv_arc_set_angles(s_mouth, 10, 170);
         break;
     case MOOD_MUTED:
+    case MOOD_SLEEP:   // dozing (the screen is dimmed too)
         set_eyes_closed(true);
         hide(s_zz, false);
+        break;
+    case MOOD_DIZZY:   // wobbles side to side (drawn critter; sprites have their own row)
+        hide(s_mouth, true);
+        hide(s_omouth, false);
+        start_anim(s_critter, anim_rotate, -120, 120, 260, 260, LV_ANIM_REPEAT_INFINITE, 0);
+        break;
+    case MOOD_FALL:    // tips over, lies there a beat, gets back up
+        set_eyes_closed(true);
+        start_anim(s_critter, anim_rotate, 0, 850, 450, 700, 1, 0);
         break;
     case MOOD_ASKING:
         // listening to you, for Claude: bright lavender ring, little "o"

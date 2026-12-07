@@ -22,6 +22,7 @@
 #include "talk.h"
 #include "mac_status.h"
 #include "nav.h"
+#include "motion.h"
 
 static const char *TAG = "puffs";
 static QueueHandle_t s_events;
@@ -47,29 +48,35 @@ static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
 // ----------------------------------------------------------------- screen
 
-static bool s_screen_on = true;
+// awake -> (idle CONFIG_PUFFS_SCREEN_TIMEOUT_SEC) -> dozing: sleeping critter,
+// dimmed screen -> (CONFIG_PUFFS_SCREEN_OFF_SEC more) -> screen off.
+// A tap, a button, raising it or shaking it wakes it up.
+static enum { SCREEN_AWAKE, SCREEN_DOZING, SCREEN_OFF } s_screen = SCREEN_AWAKE;
 static int64_t s_last_activity;
 
 static void screen_wake(void)
 {
     s_last_activity = now_ms();
-    if (!s_screen_on) {
-        bsp_display_backlight_on();
-        bsp_display_brightness_set(CONFIG_PUFFS_BRIGHTNESS);
-        s_screen_on = true;
-    }
+    if (s_screen == SCREEN_OFF) bsp_display_backlight_on();
+    if (s_screen != SCREEN_AWAKE) bsp_display_brightness_set(CONFIG_PUFFS_BRIGHTNESS);
+    s_screen = SCREEN_AWAKE;
 }
 
 static void screen_maybe_sleep(bool busy)
 {
     if (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC == 0 || busy) {
-        if (busy) s_last_activity = now_ms();
+        if (busy) screen_wake();
         return;
     }
-    if (s_screen_on && now_ms() - s_last_activity > CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000) {
+    int64_t idle = now_ms() - s_last_activity;
+    if (s_screen == SCREEN_AWAKE && idle > CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000) {
+        nav_home();                    // doze on the home screen
+        bsp_display_brightness_set(CONFIG_PUFFS_SLEEP_BRIGHTNESS);
+        s_screen = SCREEN_DOZING;
+    } else if (s_screen == SCREEN_DOZING && CONFIG_PUFFS_SCREEN_OFF_SEC > 0 &&
+               idle > (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC + CONFIG_PUFFS_SCREEN_OFF_SEC) * 1000) {
         bsp_display_backlight_off();   // AMOLED: off pixels cost nothing
-        nav_home();                    // wake up on the home screen
-        s_screen_on = false;
+        s_screen = SCREEN_OFF;
     }
 }
 
@@ -131,6 +138,9 @@ void app_main(void)
 
     avatar_init();
     nav_init(lv_screen_active());   // swipe up: tray, swipe down: chat
+#if CONFIG_PUFFS_RAISE_TO_WAKE
+    if (motion_start() != ESP_OK) ESP_LOGW(TAG, "motion sensor not found: no raise to wake");
+#endif
     if (MILESTONE >= 2 && !storage_ready()) {
         avatar_set_mood(MOOD_ERROR);
         avatar_set_status("No microSD card.\nInsert a FAT32 card and restart.");
@@ -154,7 +164,18 @@ void app_main(void)
     for (;;) {
         app_event_t ev;
         while (app_get_event(&ev, 0)) {
-            screen_wake();
+            // things you do wake the screen; background events (always-on
+            // recordings, sync, Mac polling) don't
+            switch (ev.type) {
+            case EV_REC_STARTED: case EV_REC_SAVED:
+                if (ev.arg == REC_AMBIENT) break;
+                screen_wake();
+                break;
+            case EV_SYNC_ACTIVE: case EV_SYNC_IDLE: case EV_MAC_WORKING: case EV_TALK_CAPTION:
+                break;
+            default:
+                screen_wake();
+            }
             switch (ev.type) {
             case EV_BTN_NOTE:
                 if (!nav_on_home() && !audio_note_active()) {
@@ -162,7 +183,7 @@ void app_main(void)
                     break;
                 }
                 if (MILESTONE == 1) {
-                    demo_mood = (demo_mood + 1) % 11;
+                    demo_mood = (demo_mood + 1) % 14;
                     overlay = (mood_t)demo_mood;
                     overlay_until = now_ms() + 600000;
                 } else {
@@ -238,6 +259,16 @@ void app_main(void)
             case EV_UI_NOTE_TOGGLE:   // Start/Stop on the notetaker screen
                 if (MILESTONE >= 2) audio_note_toggle();
                 break;
+            case EV_RAISE:
+                break;   // screen_wake() above did the work
+            case EV_SHAKE:
+                // shaken: dizzy for a few seconds; a big shake: falls over and gets up
+                if (talk == TALK_IDLE && !audio_note_active()) {
+                    overlay = ev.arg == 2 ? MOOD_FALL : MOOD_DIZZY;
+                    overlay_until = now_ms() + (ev.arg == 2 ? 2600 : 3000);
+                    if (ev.arg == 2) audio_beep(330, 120);
+                }
+                break;
             case EV_MAC_DONE:
                 // the "when it's done" ping: a happy hop, a chime and what finished
                 overlay = MOOD_SAVED;
@@ -304,6 +335,7 @@ void app_main(void)
         else if (audio_note_active())            mood = MOOD_NOTE;
         else if (syncing)                        mood = MOOD_THINKING;
         else if (MILESTONE >= 5 && mac_working()) mood = MOOD_WORKING;
+        else if (s_screen != SCREEN_AWAKE)       mood = MOOD_SLEEP;
         else if (MILESTONE >= 3 && !audio_ambient_enabled()) mood = MOOD_MUTED;
         else if (audio_ambient_active())         mood = MOOD_LISTENING;
         else                                     mood = MOOD_IDLE;
