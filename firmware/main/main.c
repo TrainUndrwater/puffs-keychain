@@ -18,6 +18,7 @@
 #include "selftest.h"
 #include "storage.h"
 #include "sync.h"
+#include "talk.h"
 
 static const char *TAG = "puffs";
 static QueueHandle_t s_events;
@@ -32,6 +33,12 @@ bool app_get_event(app_event_t *ev, TickType_t wait)
 {
     return xQueueReceive(s_events, ev, wait) == pdTRUE;
 }
+
+#ifdef CONFIG_PUFFS_SYNC_ONLY_WHEN_CHARGING
+static const bool WIFI_ONLY_WHEN_CHARGING = true;
+#else
+static const bool WIFI_ONLY_WHEN_CHARGING = false;
+#endif
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
@@ -124,6 +131,8 @@ void app_main(void)
     int64_t status_until = 0;
     int64_t last_power = 0;
     bool syncing = false;
+    enum { TALK_IDLE, TALK_ASKING, TALK_WAITING, TALK_SPEAKING } talk = TALK_IDLE;
+    bool ambient_before_talk = false;
     int demo_mood = 0;               // milestone 1: BOOT cycles moods
     mood_t shown = (mood_t)-1;
     s_last_activity = now_ms();
@@ -135,7 +144,7 @@ void app_main(void)
             switch (ev.type) {
             case EV_BTN_NOTE:
                 if (MILESTONE == 1) {
-                    demo_mood = (demo_mood + 1) % 7;
+                    demo_mood = (demo_mood + 1) % 9;
                     overlay = (mood_t)demo_mood;
                     overlay_until = now_ms() + 600000;
                 } else {
@@ -171,6 +180,42 @@ void app_main(void)
                 avatar_set_status(storage_ready() ? "microSD card is full\nor failing" : "No microSD card");
                 status_until = overlay_until;
                 break;
+            case EV_PTT_START:
+                if (MILESTONE >= 5 && talk == TALK_IDLE) {
+                    if (audio_note_active()) audio_note_toggle();   // a hold ends any note
+                    // don't record our own question/answer as ambient audio
+                    ambient_before_talk = audio_ambient_enabled();
+                    audio_set_ambient(false);
+                    audio_beep(1175, 50);
+                    audio_ptt_begin();
+                    talk = TALK_ASKING;
+                }
+                break;
+            case EV_PTT_END:
+                if (talk == TALK_ASKING) {
+                    size_t n;
+                    const int16_t *q = audio_ptt_end(&n);
+                    if (talk_ask(q, n)) {
+                        talk = TALK_WAITING;
+                    } else {
+                        talk = TALK_IDLE;
+                        audio_set_ambient(ambient_before_talk);
+                    }
+                }
+                break;
+            case EV_TALK_SPEAKING:
+                talk = TALK_SPEAKING;
+                break;
+            case EV_TALK_DONE:
+                talk = TALK_IDLE;
+                audio_set_ambient(ambient_before_talk);
+                if (!ev.arg) {
+                    overlay = MOOD_ERROR;
+                    overlay_until = now_ms() + 4000;
+                    avatar_set_status(talk_last_error());
+                    status_until = overlay_until;
+                }
+                break;
             case EV_SYNC_ACTIVE: syncing = true; break;
             case EV_SYNC_IDLE: syncing = false; break;
             }
@@ -179,6 +224,9 @@ void app_main(void)
         // What should the critter look like right now?
         mood_t mood;
         if (now_ms() < overlay_until)            mood = overlay;
+        else if (talk == TALK_ASKING)            mood = MOOD_ASKING;
+        else if (talk == TALK_WAITING)           mood = MOOD_THINKING;
+        else if (talk == TALK_SPEAKING)          mood = MOOD_TALKING;
         else if (audio_note_active())            mood = MOOD_NOTE;
         else if (syncing)                        mood = MOOD_THINKING;
         else if (MILESTONE >= 3 && !audio_ambient_enabled()) mood = MOOD_MUTED;
@@ -198,7 +246,7 @@ void app_main(void)
             last_power = now_ms();
             power_status_t p = power_read();
             if (MILESTONE >= 4) {
-                sync_enable(p.usb || !CONFIG_PUFFS_SYNC_ONLY_WHEN_CHARGING);
+                sync_enable(p.usb || !WIFI_ONLY_WHEN_CHARGING);
             }
             if (p.battery && !p.usb && p.percent >= 0 && p.percent <= 5) {
                 // Close any open recording cleanly before the battery dies.
@@ -209,7 +257,7 @@ void app_main(void)
         }
 
         avatar_tick();
-        screen_maybe_sleep(audio_note_active() || syncing);
+        screen_maybe_sleep(audio_note_active() || syncing || talk != TALK_IDLE);
         vTaskDelay(pdMS_TO_TICKS(100));
     }
 }

@@ -7,6 +7,14 @@
 
 #define POLL_MS       20
 #define LONG_PRESS_MS 1500
+// Milestone 5: holding BOOT is push-to-talk instead of "show status"
+#if CONFIG_PUFFS_MILESTONE >= 5
+#define HOLD_MS CONFIG_PUFFS_TALK_HOLD_MS
+#define HOLD_EVENT EV_PTT_START
+#else
+#define HOLD_MS LONG_PRESS_MS
+#define HOLD_EVENT EV_BTN_NOTE_LONG
+#endif
 
 static const char *TAG = "buttons";
 
@@ -33,12 +41,13 @@ static void buttons_task(void *arg)
         bool boot = buttons_boot_down();
         if (boot) {
             boot_ms += POLL_MS;
-            if (!long_sent && boot_ms >= LONG_PRESS_MS) {
+            if (!long_sent && boot_ms >= HOLD_MS) {
                 long_sent = true;
-                app_post(EV_BTN_NOTE_LONG, 0);
+                app_post(HOLD_EVENT, 0);
             }
         } else if (boot_prev) {
             if (!long_sent && boot_ms >= 40) app_post(EV_BTN_NOTE, 0);
+            if (long_sent && HOLD_EVENT == EV_PTT_START) app_post(EV_PTT_END, 0);
             boot_ms = 0;
             long_sent = false;
         }

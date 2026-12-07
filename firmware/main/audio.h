@@ -26,3 +26,13 @@ float audio_level_ch_dbfs(int ch);   // 0 = mic 1, 1 = mic 2 (self-test)
 uint32_t audio_dropped_bytes(void);  // audio lost because the card was slow
 
 void audio_beep(int freq_hz, int ms);   // short chirp on the speaker, if fitted
+
+// Push-to-talk capture into memory (not the SD card), for asking Claude.
+void audio_ptt_begin(void);
+// Stops capture; returns the mono 16-bit samples (caller must not free;
+// valid until the next audio_ptt_begin).
+const int16_t *audio_ptt_end(size_t *samples);
+
+// Speaker output for spoken replies (mono 16-bit at CONFIG_PUFFS_SAMPLE_RATE).
+void audio_speaker_on(bool on);
+void audio_play(const int16_t *samples, size_t n);

@@ -1,7 +1,7 @@
 {
   "device": "http://puffs.local",
   "token": "paste the same CONFIG_PUFFS_SYNC_TOKEN you put in firmware/config/secrets.cfg",
-  "vault": "~/Documents/Obsidian/My Vault",
+  "vault": "~/Documents/Puffs",
   "folder": "Puffs",
   "audio_dir": "~/Puffs/audio",
   "model": "~/Puffs/models/ggml-base.en.bin",
@@ -9,5 +9,12 @@
   "language": "en",
   "interval": 60,
   "delete_after_sync": true,
-  "summarize_cmd": ""
+  "summarize_cmd": "",
+  "brain": "api",
+  "api_model": "claude-opus-5-5",
+  "claude_bin": "claude",
+  "voice": "",
+  "tts": "say",
+  "bridge_port": 8765,
+  "memory_minutes": 15
 }

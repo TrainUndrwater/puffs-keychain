@@ -9,8 +9,9 @@ your Mac** with whisper.cpp, and writes Markdown:
 ~/Puffs/audio/2026/12/*.wav                            the original audio, kept
 ```
 
-Point `vault` at your Obsidian vault and the notes show up there
-directly. Files are only deleted from the keychain after both the audio
+`vault` is just a folder (default `~/Documents/Puffs`). Obsidian is
+optional: point `vault` at your Obsidian vault if you want the notes to
+show up there. Files are only deleted from the keychain after both the audio
 and the Markdown are saved on the Mac.
 
 ## Setup (one time)
@@ -51,11 +52,41 @@ example, with Ollama:
 "summarize_cmd": "ollama run llama3.2 'Summarize this voice note as 1-3 bullet points:'"
 ```
 
+## Talk to Claude (milestone 5)
+
+`puffs_bridge.py` lets you hold BOOT, ask a question out loud, and hear
+Claude answer through the keychain's speaker. Your Mac does the speech
+work: whisper.cpp turns your voice into text, and the built-in macOS voice
+reads the answer. Only the text of your question goes to Anthropic.
+
+```bash
+pip3 install anthropic
+ant auth login            # or: export ANTHROPIC_API_KEY=...  (Claude Console account)
+python3 puffs_bridge.py   # leave it running
+```
+
+Then in `firmware/config/secrets.cfg` set
+`CONFIG_PUFFS_BRIDGE_URL="http://<your-mac>.local:8765"` (your Mac's name is
+in System Settings > General > Sharing > Local hostname) and flash
+`./flash.sh 5`. The first time, macOS may ask whether Python can accept
+incoming connections: allow it.
+
+Choose how Claude answers with `"brain"` in config.json:
+
+| brain | What it does | Needs |
+|---|---|---|
+| `"api"` (default) | Straight to Claude. Fast, for questions and chat. Remembers the last 15 minutes. | Claude Console sign-in (`ant auth login`) or API key; usage is billed per question (fractions of a cent) |
+| `"claude-code"` | Claude Code working inside your `vault` folder, so "back this up to Obsidian" or "add milk to my shopping list" actually edits files. File tools only, no shell commands. | Claude Code installed and signed in |
+
+Other settings: `"voice"` picks a macOS voice (`say -v '?'` lists them),
+`"api_model"` picks the model (`claude-opus-5-5` by default).
+Every exchange is logged to `<vault>/Puffs/Conversations/YYYY-MM-DD.md`.
+
 ## Test
 
 ```bash
 python3 -m unittest discover -s tests
 ```
 
-This runs a full sync against a fake device and a fake whisper, so you
+These run a full sync and a full spoken question against fakes, so you
 can check changes without the hardware.

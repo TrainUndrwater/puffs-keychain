@@ -140,6 +140,10 @@ open -e config/secrets.cfg      # fill in Wi-Fi name, password, token
 Your Wi-Fi must be **2.4 GHz** (most home routers broadcast both). Then
 set up the Mac side: see `companion/README.md`.
 
+**Milestone 5** (talk to Claude) also needs your Mac's address in
+`config/secrets.cfg` (`CONFIG_PUFFS_BRIDGE_URL`) and `puffs_bridge.py`
+running on the Mac; then `./flash.sh 5`. Plug in the little speaker.
+
 To change other settings (critter, screen timeout, voice sensitivity),
 add lines to `config/secrets.cfg`. The names are in
 `firmware/main/Kconfig.projbuild`. For example:

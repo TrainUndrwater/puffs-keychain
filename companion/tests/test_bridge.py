@@ -1,0 +1,75 @@
+"""Bridge test: fake keychain request -> fake whisper -> fake brain -> fake voice."""
+import http.client
+import stat
+import struct
+import sys
+import tempfile
+import threading
+import unittest
+import http.server
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import puffs_bridge  # noqa: E402
+import puffs_sync  # noqa: E402
+
+TOKEN = "test-token-123"
+
+
+def script(path: Path, body: str) -> str:
+    path.write_text("#!/usr/bin/env python3\nimport sys\n" + body)
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return str(path)
+
+
+class BridgeTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        t = Path(self.tmp.name)
+        whisper = script(t / "whisper-cli",
+                         "a = sys.argv\nopen(a[a.index('-of') + 1] + '.txt', 'w').write('What is two plus two?\\n')\n")
+        brain = script(t / "brain", "q = sys.stdin.read()\nprint('**Four.** You asked: ' + q)\n")
+        voice = script(t / "voice",
+                       "import wave\ntext = sys.stdin.read()\nw = wave.open(sys.argv[1], 'wb')\n"
+                       "w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)\n"
+                       "w.writeframes(b'\\x10\\x00' * (len(text) * 100)); w.close()\n")
+        (t / "model.bin").write_bytes(b"x")
+        self.cfg = dict(puffs_sync.DEFAULTS, **puffs_bridge.BRIDGE_DEFAULTS)
+        self.cfg.update(token=TOKEN, vault=str(t / "vault"), whisper_bin=whisper, model=str(t / "model.bin"),
+                        brain="command", brain_cmd=brain, tts="command", tts_cmd=voice + " {out}")
+        Path(self.cfg["vault"]).mkdir()
+        handler = puffs_bridge.make_handler(self.cfg, puffs_bridge.Brain(self.cfg))
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.tmp.cleanup()
+
+    def ask(self, token=TOKEN):
+        question = puffs_bridge.clean_wav(b"\x00\x00" * 16000)
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port, timeout=10)
+        c.request("POST", "/ask", body=question, headers={"X-Puffs-Token": token, "Content-Type": "audio/wav"})
+        r = c.getresponse()
+        return r.status, r.read()
+
+    def test_ask(self):
+        status, body = self.ask()
+        self.assertEqual(status, 200)
+        self.assertEqual(body[:4], b"RIFF")
+        self.assertEqual(struct.unpack_from("<I", body, 24)[0], 16000)
+        self.assertEqual(struct.unpack_from("<I", body, 40)[0], len(body) - 44)
+        log = next((Path(self.cfg["vault"]) / "Puffs" / "Conversations").glob("*.md")).read_text()
+        self.assertIn("What is two plus two?", log)
+        self.assertIn("Four.", log)
+
+    def test_bad_token(self):
+        self.assertEqual(self.ask("nope")[0], 401)
+
+    def test_speakable(self):
+        self.assertEqual(puffs_bridge.speakable("**Hi** see [docs](https://x.y) - `ok`"), "Hi see docs - ok")
+
+
+if __name__ == "__main__":
+    unittest.main()

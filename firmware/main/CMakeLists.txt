@@ -11,9 +11,10 @@ idf_component_register(
         "avatar.c"
         "selftest.c"
         "sync.c"
+        "talk.c"
     INCLUDE_DIRS "."
     REQUIRES
         esp_driver_gpio esp_driver_i2c esp_timer nvs_flash fatfs vfs
-        esp_wifi esp_netif esp_event esp_http_server json
+        esp_wifi esp_netif esp_event esp_http_server esp_http_client json
         XPowersLib
 )

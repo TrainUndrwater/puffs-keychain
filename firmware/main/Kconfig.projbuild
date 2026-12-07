@@ -16,6 +16,8 @@ menu "Puffs keychain recorder"
             bool "3: Always-on capture (voice-activated)"
         config PUFFS_MILESTONE_4
             bool "4: Wi-Fi sync to the Mac companion"
+        config PUFFS_MILESTONE_5
+            bool "5: Talk to Claude (hold BOOT, the Mac bridge answers)"
     endchoice
 
     config PUFFS_MILESTONE
@@ -25,6 +27,7 @@ menu "Puffs keychain recorder"
         default 2 if PUFFS_MILESTONE_2
         default 3 if PUFFS_MILESTONE_3
         default 4 if PUFFS_MILESTONE_4
+        default 5 if PUFFS_MILESTONE_5
 
     choice PUFFS_CRITTER
         prompt "Which critter lives on the screen"
@@ -108,11 +111,33 @@ menu "Puffs keychain recorder"
             default "puffs"
         config PUFFS_SYNC_ONLY_WHEN_CHARGING
             bool "Only turn Wi-Fi on while plugged into USB"
+            default n if PUFFS_MILESTONE_5
             default y
             help
                 Wi-Fi costs a lot of battery. With this on, the device
                 behaves like it has a charging dock: plug it in, and it
                 joins Wi-Fi and waits for the Mac to collect recordings.
+    endmenu
+
+    menu "Talk to Claude"
+        config PUFFS_BRIDGE_URL
+            string "Mac bridge address"
+            default "http://my-mac.local:8765"
+            help
+                Where companion/puffs_bridge.py runs. On the Mac, find the
+                name under System Settings > General > Sharing > Local
+                hostname, e.g. http://my-mac.local:8765
+        config PUFFS_TALK_MAX_SEC
+            int "Longest question (seconds)"
+            default 30
+        config PUFFS_TALK_HOLD_MS
+            int "Hold BOOT this long to start talking (ms)"
+            default 350
+            help
+                A shorter tap still starts/stops a note.
+        config PUFFS_SPEAKER_VOLUME
+            int "Speaker volume (0-100)"
+            default 70
     endmenu
 
 endmenu

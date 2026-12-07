@@ -23,6 +23,7 @@ static const critter_t C = { "Mote", 0xB9A6F2, 0xE6DDFC, 0xF2B6D2, 0xF6A9C4 };
 #define COL_SYNC     0x7AB8FF
 #define COL_OK       0x56D67A
 #define COL_INK      0x1B1530
+#define COL_ASK      0xC9A8FF
 
 // -------------------------------------------------------------------- state
 
@@ -48,6 +49,7 @@ static lv_obj_t *shape(lv_obj_t *parent, int w, int h, uint32_t color)
 static void anim_translate_y(void *obj, int32_t v) { lv_obj_set_style_translate_y(obj, v, 0); }
 static void anim_height(void *obj, int32_t v) { lv_obj_set_height(obj, v); }
 static void anim_scale(void *obj, int32_t v) { lv_obj_set_style_transform_scale(obj, v, 0); }
+static void anim_mouth(void *obj, int32_t v) { lv_obj_set_size(obj, 14 + v / 2, v); }
 
 static void start_anim(void *var, lv_anim_exec_xcb_t cb, int32_t from, int32_t to,
                        uint32_t ms, uint32_t back_ms, int repeat, uint32_t delay)
@@ -280,6 +282,8 @@ void avatar_set_mood(mood_t mood)
     hide(s_zz, true);
     hide(s_timer, true);
     hide(s_ring, true);
+    lv_anim_delete(s_omouth, anim_mouth);
+    lv_obj_set_size(s_omouth, 18, 20);
     hide(s_omouth, true);
     hide(s_mouth, false);
     set_eyes_closed(false);
@@ -323,6 +327,22 @@ void avatar_set_mood(mood_t mood)
         set_eyes_closed(true);
         hide(s_zz, false);
         break;
+    case MOOD_ASKING:
+        // listening to you, for Claude: bright lavender ring, little "o"
+        hide(s_ring, false);
+        lv_obj_set_style_arc_color(s_ring, lv_color_hex(COL_ASK), LV_PART_INDICATOR);
+        hide(s_mouth, true);
+        hide(s_omouth, false);
+        break;
+    case MOOD_TALKING:
+        // Claude's answer is playing: the mouth opens and closes
+        hide(s_ring, false);
+        lv_obj_set_style_arc_color(s_ring, lv_color_hex(COL_ASK), LV_PART_INDICATOR);
+        lv_obj_set_style_arc_opa(s_ring, LV_OPA_50, LV_PART_INDICATOR);
+        hide(s_mouth, true);
+        hide(s_omouth, false);
+        start_anim(s_omouth, anim_mouth, 6, 26, 140, 160, LV_ANIM_REPEAT_INFINITE, 0);
+        break;
     case MOOD_ERROR:
         lv_arc_set_bg_angles(s_mouth, 210, 330);   // frown
         lv_arc_set_angles(s_mouth, 210, 330);
@@ -355,7 +375,7 @@ void avatar_tick(void)
         uint32_t s = audio_session_ms() / 1000;
         lv_label_set_text_fmt(s_timer, LV_SYMBOL_STOP " %02lu:%02lu", (unsigned long)(s / 60), (unsigned long)(s % 60));
     }
-    if (s_mood == MOOD_LISTENING || s_mood == MOOD_NOTE) {
+    if (s_mood == MOOD_LISTENING || s_mood == MOOD_NOTE || s_mood == MOOD_ASKING) {
         // ring brightness follows the voice level
         float db = audio_level_dbfs();
         int opa = (int)((db + 60.0f) * 255 / 45);

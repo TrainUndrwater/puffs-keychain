@@ -27,6 +27,16 @@ static const char *TAG = "audio";
 #define FILE_BUF_BYTES  (16 * 1024)   // stdio buffer: fewer, bigger SD writes
 #define MIN_FREE_AMBIENT (64ULL << 20)
 #define MIN_FREE_NOTE    (8ULL << 20)
+#ifdef CONFIG_PUFFS_SPEAKER_VOLUME
+#define CONFIG_PUFFS_SPEAKER_VOLUME_OR_70 CONFIG_PUFFS_SPEAKER_VOLUME
+#else
+#define CONFIG_PUFFS_SPEAKER_VOLUME_OR_70 70
+#endif
+#ifdef CONFIG_PUFFS_TALK_MAX_SEC
+#define CONFIG_PUFFS_TALK_MAX_SEC_OR_30 CONFIG_PUFFS_TALK_MAX_SEC
+#else
+#define CONFIG_PUFFS_TALK_MAX_SEC_OR_30 30
+#endif
 
 #define SESS_NONE (-1)
 
@@ -54,6 +64,11 @@ static atomic_int  s_session = SESS_NONE;   // rec_kind_t or SESS_NONE
 static atomic_uint s_session_ms;
 static atomic_uint s_dropped;
 static volatile float s_level = -90, s_level_ch[2] = { -90, -90 };
+
+#define PTT_MAX_SAMPLES (SAMPLE_RATE * CONFIG_PUFFS_TALK_MAX_SEC_OR_30)
+static int16_t *s_ptt;
+static atomic_bool s_ptt_on;
+static volatile size_t s_ptt_n;
 
 // ---------------------------------------------------------------- public API
 
@@ -95,6 +110,42 @@ esp_err_t audio_init(void)
     esp_codec_dev_set_in_gain(s_mic, CONFIG_PUFFS_MIC_GAIN_DB);
     ESP_LOGI(TAG, "mics open: %d Hz, %d ch, gain %d dB", SAMPLE_RATE, IN_CHANNELS, CONFIG_PUFFS_MIC_GAIN_DB);
     return ESP_OK;
+}
+
+void audio_ptt_begin(void)
+{
+    if (!s_ptt) s_ptt = heap_caps_malloc(PTT_MAX_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    s_ptt_n = 0;
+    atomic_store(&s_ptt_on, s_ptt != NULL);
+}
+
+const int16_t *audio_ptt_end(size_t *samples)
+{
+    atomic_store(&s_ptt_on, false);
+    vTaskDelay(pdMS_TO_TICKS(FRAME_MS * 2));   // let the last frame land
+    *samples = s_ptt_n;
+    return s_ptt;
+}
+
+void audio_speaker_on(bool on)
+{
+    if (!s_spk) return;
+    if (on) esp_codec_dev_set_out_vol(s_spk, CONFIG_PUFFS_SPEAKER_VOLUME_OR_70);
+    esp_codec_dev_set_out_mute(s_spk, !on);
+}
+
+void audio_play(const int16_t *samples, size_t n)
+{
+    if (!s_spk) return;
+    // The codec runs 2-channel; duplicate mono into both.
+    static int16_t st[512 * 2];
+    while (n) {
+        size_t k = n > 512 ? 512 : n;
+        for (size_t i = 0; i < k; i++) st[2 * i] = st[2 * i + 1] = samples[i];
+        esp_codec_dev_write(s_spk, st, k * 2 * sizeof(int16_t));
+        samples += k;
+        n -= k;
+    }
 }
 
 void audio_beep(int freq_hz, int ms)
@@ -281,6 +332,12 @@ static void capture_task(void *arg)
             session_ms = 0;
         }
         preroll_push(mono, FRAME_SAMPLES);
+
+        // --- push-to-talk question for Claude
+        if (atomic_load(&s_ptt_on) && s_ptt_n + FRAME_SAMPLES <= PTT_MAX_SAMPLES) {
+            memcpy(s_ptt + s_ptt_n, mono, FRAME_SAMPLES * sizeof(int16_t));
+            s_ptt_n += FRAME_SAMPLES;
+        }
     }
 }
 

@@ -7,6 +7,12 @@ static void put32(uint8_t *p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >>
 void wav_write_header(FILE *f, uint32_t sample_rate, uint16_t channels, uint32_t data_bytes)
 {
     uint8_t h[44];
+    wav_make_header(h, sample_rate, channels, data_bytes);
+    fwrite(h, 1, sizeof(h), f);
+}
+
+void wav_make_header(uint8_t h[44], uint32_t sample_rate, uint16_t channels, uint32_t data_bytes)
+{
     const uint16_t bits = 16;
     memcpy(h, "RIFF", 4);
     put32(h + 4, 36 + data_bytes);
@@ -20,7 +26,6 @@ void wav_write_header(FILE *f, uint32_t sample_rate, uint16_t channels, uint32_t
     put16(h + 34, bits);
     memcpy(h + 36, "data", 4);
     put32(h + 40, data_bytes);
-    fwrite(h, 1, sizeof(h), f);
 }
 
 void wav_finalize(FILE *f, uint32_t sample_rate, uint16_t channels, uint32_t data_bytes)

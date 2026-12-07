@@ -10,13 +10,15 @@ Each milestone is a separate build of the same code, selected with
 | 2 | **Notes.** Press BOOT: a chirp, red ring and timer, recording starts (including the 1.5 s before you pressed). Press again, or go quiet for 10 s, to save. | The critter hops with a green check. A `*_note.wav` file appears in `puffs/inbox` on the card. |
 | 3 | **Always-on.** Voice-activated capture. When anyone talks, a soft teal ring shows and audio is saved in up-to-5-minute files. **PWR short press = privacy mode** (eyes close, "z Z", nothing recorded). | `*_amb.wav` files appear while people talk, none in silence. |
 | 4 | **Wi-Fi sync.** When plugged into USB the device joins your Wi-Fi as `puffs.local`. The Mac companion collects the files, transcribes them locally, and writes Markdown. | `python3 companion/puffs_sync.py --once` prints the files it synced, and notes appear in your vault. |
+| 5 | **Talk to Claude.** Hold BOOT and speak; let go and Claude answers out loud through the speaker while the critter's mouth moves. Needs `companion/puffs_bridge.py` running on the Mac. Wi-Fi stays on in this milestone. | You hear an answer, and the exchange appears in `Puffs/Conversations/`. |
 
 ## Controls (milestone 2 and up)
 
 | Input | Action |
 |---|---|
 | BOOT short press | Start / stop a note |
-| BOOT hold 1.5 s | Show battery, files waiting, Wi-Fi |
+| BOOT hold 1.5 s | Show battery, files waiting, Wi-Fi (milestones 2-4) |
+| BOOT hold (milestone 5) | Push-to-talk: ask Claude, release to send |
 | Tap screen | Wake the screen and show the same status |
 | PWR short press | Always-on capture on/off (milestone 3+) |
 | PWR hold (several seconds) | Hardware power off, handled by the AXP2101 chip |

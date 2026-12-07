@@ -18,6 +18,8 @@ typedef enum {
     MOOD_SAVED,         // note just saved: hop + check badge
     MOOD_MUTED,         // privacy mode: eyes closed, zz
     MOOD_ERROR,         // e.g. no SD card: worried face + message
+    MOOD_ASKING,        // holding BOOT, talking to Claude: ears up, bright ring
+    MOOD_TALKING,       // Claude's reply is playing: mouth moves
 } mood_t;
 
 typedef enum {
@@ -30,6 +32,10 @@ typedef enum {
     EV_REC_FAILED,       // arg: rec_kind_t
     EV_SYNC_ACTIVE,      // Mac is collecting files
     EV_SYNC_IDLE,
+    EV_PTT_START,        // BOOT held: start asking Claude (milestone 5)
+    EV_PTT_END,          // BOOT released after a hold
+    EV_TALK_SPEAKING,    // reply audio started playing
+    EV_TALK_DONE,        // arg: 1 = ok, 0 = failed
 } app_event_type_t;
 
 typedef enum { REC_NOTE = 0, REC_AMBIENT = 1 } rec_kind_t;

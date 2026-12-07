@@ -16,7 +16,8 @@ case "${1:-}" in
   2) cfg=m2-notes ;;
   3) cfg=m3-always-on ;;
   4) cfg=m4-sync ;;
-  *) echo "usage: ./flash.sh <0-4> [port]"; exit 1 ;;
+  5) cfg=m5-talk ;;
+  *) echo "usage: ./flash.sh <0-5> [port]"; exit 1 ;;
 esac
 
 if ! command -v idf.py >/dev/null; then
@@ -27,8 +28,8 @@ fi
 defaults="sdkconfig.defaults;config/$cfg.cfg"
 if [[ -f config/secrets.cfg ]]; then
   defaults="$defaults;config/secrets.cfg"
-elif [[ "$1" == 4 ]]; then
-  echo "Milestone 4 needs Wi-Fi settings: cp config/secrets.cfg.example config/secrets.cfg and edit it."
+elif [[ "$1" -ge 4 ]]; then
+  echo "Milestone $1 needs Wi-Fi settings: cp config/secrets.cfg.example config/secrets.cfg and edit it."
   exit 1
 fi
 
