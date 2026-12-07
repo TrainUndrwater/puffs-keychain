@@ -6,6 +6,8 @@
 #include "audio.h"
 #include "sprites.h"
 
+LV_FONT_DECLARE(puffs_font_bold_22);   // big, readable chat text
+
 // palette from the avatar mocks (avatar/nav/)
 #define COL_PANEL    0x1C1A18
 #define COL_CHIP     0x3A3632
@@ -309,7 +311,7 @@ static void build_chat(void)
     lv_obj_set_style_bg_grad_opa(fade, LV_OPA_TRANSP, 0);
     lv_obj_set_pos(fade, 0, 0);
 
-    lv_obj_t *empty = label(s_chat_list, &lv_font_montserrat_20, COL_MUTED, "Hold the button\nto ask Claude.");
+    lv_obj_t *empty = label(s_chat_list, &puffs_font_bold_22, COL_MUTED, "Hold the button\nto ask Claude.");
     lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
 }
 
@@ -320,10 +322,10 @@ static void bubble(const char *text, bool you)
     lv_obj_set_style_max_width(b, 290, 0);
     lv_obj_set_style_pad_hor(b, 22, 0);
     lv_obj_set_style_pad_ver(b, 13, 0);
-    lv_obj_t *l = label(b, &lv_font_montserrat_20, you ? 0xFFFFFF : C_PAL_INK, text);
+    lv_obj_t *l = label(b, &puffs_font_bold_22, you ? 0xFFFFFF : C_PAL_INK, text);
     lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_line_space(l, 5, 0);   // ~29 px lines
+    lv_obj_set_style_text_line_space(l, 29 - lv_font_get_line_height(&puffs_font_bold_22), 0);   // 29 px lines
     if (you) {
         lv_obj_set_width(l, LV_SIZE_CONTENT);
         lv_obj_set_style_max_width(l, 290 - 44, 0);

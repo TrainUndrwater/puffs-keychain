@@ -78,3 +78,5 @@ glass). The companion script has an automated test against a fake device.
 Pin map and board support from Waveshare's official repository
 (Apache-2.0). `firmware/components/XPowersLib` is Lewis He's MIT-licensed
 power-management library, vendored unchanged from Waveshare's examples.
+The chat font `firmware/main/puffs_font_bold_22.c` is Montserrat Bold (SIL Open Font
+License 1.1), converted with lv_font_conv.
