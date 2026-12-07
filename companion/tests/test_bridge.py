@@ -1,5 +1,6 @@
 """Bridge test: fake keychain request -> fake whisper -> fake brain -> fake voice."""
 import http.client
+import json
 import stat
 import struct
 import sys
@@ -74,11 +75,33 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(status, 200)
             frames = self.frames(body)
             self.assertEqual(frames[0], (b"T", b"What is two plus two?"))   # the echo comes first
-            self.assertEqual(frames[1][0], b"A")
-            self.assertGreater(len(frames[1][1]), 1000)
+            self.assertEqual(frames[1][0], b"R")
+            self.assertEqual(json.loads(frames[1][1]), {"state": "idle", "show": "Four.", "done": True})
+            self.assertEqual(frames[2][0], b"A")
+            self.assertGreater(len(frames[2][1]), 1000)
+        self.assertIn("What is two plus two? → Four.", (Path(self.cfg["vault"]) / "Puffs" / "Log.md").read_text())
         log = next((Path(self.cfg["vault"]) / "Puffs" / "Conversations").glob("*.md")).read_text()
         self.assertIn("What is two plus two?", log)
         self.assertIn("Four.", log)
+
+    def test_reply_reader_streams(self):
+        reply = json.dumps({"state": "saved", "show": "Added to Christmas list", "done": True,
+                            "say": "Done! I added a Lego set to your Christmas list. Anything else you\u2019d like?"})
+        r, events = puffs_bridge.ReplyReader(), []
+        for i in range(0, len(reply), 7):          # arrives in small pieces
+            for sentence in r.feed(reply[i:i + 7]):
+                events.append(("say", sentence, r.meta is not None))
+        meta, rest = r.finish()
+        self.assertEqual(meta["show"], "Added to Christmas list")
+        self.assertEqual(events[0], ("say", "Done! I added a Lego set to your Christmas list.", True))
+        self.assertEqual(rest, ["Anything else you\u2019d like?"])
+
+    def test_done_ping(self):
+        jobs = puffs_bridge.Jobs()
+        jobs.start("a", "Sorting notes")
+        self.assertIsNone(puffs_bridge.status_payload(jobs)["done"])
+        jobs.done("a")
+        self.assertEqual(puffs_bridge.status_payload(jobs)["done"], {"seq": 1, "show": "Done: Sorting notes"})
 
     def test_echo_line(self):
         self.assertEqual(puffs_bridge.echo_line("Um, add milk to, uh, my shopping list"),

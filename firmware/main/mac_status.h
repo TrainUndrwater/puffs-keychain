@@ -19,3 +19,5 @@ const char *mac_weather_kind(void);
 const char *mac_weather_text(void);
 // Today's suggestion from your morning update. Empty if none.
 const char *mac_suggestion(void);
+// "Done: <job>" for the last Mac job that finished (EV_MAC_DONE).
+const char *mac_done_text(void);

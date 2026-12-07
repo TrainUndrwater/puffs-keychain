@@ -41,6 +41,7 @@ typedef enum {
     EV_TALK_CAPTION,     // talk_caption() changed
     EV_MAC_WORKING,      // arg: 1 = Mac jobs running, 0 = all done
     EV_CONFIRM,          // yes/no card answered: arg 1 = yes, 0 = no
+    EV_MAC_DONE,         // a Mac job finished: mac_done_text() says which
 } app_event_type_t;
 
 typedef enum { REC_NOTE = 0, REC_AMBIENT = 1 } rec_kind_t;

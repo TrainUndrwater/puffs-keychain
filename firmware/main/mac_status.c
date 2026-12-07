@@ -19,6 +19,8 @@ static char s_task[48];
 static char s_wkind[12];
 static char s_wtext[48];
 static char s_sugg[160];
+static char s_done[48];
+static int s_done_seq = -1;   // -1: not seen yet, so old news isn't announced at boot
 
 #define POLL_MS     5000
 #define BODY_MAX    2048
@@ -46,11 +48,22 @@ static void apply(const char *body)
     copy_str(s_wkind, sizeof(s_wkind), cJSON_IsObject(weather) ? cJSON_GetObjectItem(weather, "kind") : NULL);
     copy_str(s_wtext, sizeof(s_wtext), cJSON_IsObject(weather) ? cJSON_GetObjectItem(weather, "text") : NULL);
     copy_str(s_sugg, sizeof(s_sugg), cJSON_GetObjectItem(root, "suggestion"));
+    const cJSON *done = cJSON_GetObjectItem(root, "done");
+    const cJSON *seq = cJSON_IsObject(done) ? cJSON_GetObjectItem(done, "seq") : NULL;
+    bool announce = false;
+    if (cJSON_IsNumber(seq) && seq->valueint != s_done_seq) {
+        announce = s_done_seq >= 0;
+        s_done_seq = seq->valueint;
+        copy_str(s_done, sizeof(s_done), cJSON_GetObjectItem(done, "show"));
+    } else if (!cJSON_IsObject(done) && s_done_seq < 0) {
+        s_done_seq = 0;
+    }
     bool now = s_working;
     xSemaphoreGive(s_lock);
     cJSON_Delete(root);
 
     if (now != was) app_post(EV_MAC_WORKING, now);
+    if (announce) app_post(EV_MAC_DONE, 0);
 }
 
 static void forget(void)
@@ -113,6 +126,7 @@ GETTER(mac_task_name, s_task)
 GETTER(mac_weather_kind, s_wkind)
 GETTER(mac_weather_text, s_wtext)
 GETTER(mac_suggestion, s_sugg)
+GETTER(mac_done_text, s_done)
 
 bool mac_working(void) { return s_working; }
 int mac_task_count(void) { return s_count; }

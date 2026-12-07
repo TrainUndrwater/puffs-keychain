@@ -10,6 +10,7 @@
 #include "audio.h"
 #include "sync.h"
 #include "wav.h"
+#include "cJSON.h"
 
 static const char *TAG = "talk";
 static volatile bool s_busy, s_released;
@@ -19,12 +20,15 @@ static char s_show[96];
 static char s_caption[2][96];          // double buffer: readers get a stable copy
 static volatile int s_cap_idx;
 static char s_session[17];
+static char s_res_show[48], s_res_state[12];
 
 #define MIN_SAMPLES (CONFIG_PUFFS_SAMPLE_RATE / 4)
 
 bool talk_busy(void) { return s_busy; }
 const char *talk_last_error(void) { return s_err; }
 const char *talk_show_text(void) { return s_show; }
+const char *talk_result_show(void) { return s_res_show; }
+const char *talk_result_state(void) { return s_res_state; }
 const char *talk_caption(void) { return s_caption[s_cap_idx]; }
 
 static void fail(const char *msg)
@@ -85,7 +89,7 @@ static bool play_reply(esp_http_client_handle_t c)
             }
             if (len) read_full(c, hdr, len);   // odd byte: skip
         } else {
-            char text[96];
+            char text[160];
             uint32_t keep = len < sizeof(text) - 1 ? len : sizeof(text) - 1;
             if (read_full(c, (uint8_t *)text, keep) != (int)keep) return started;
             for (uint32_t skip = len - keep; skip > 0;) {   // drop the rest of a long text
@@ -96,7 +100,17 @@ static bool play_reply(esp_http_client_handle_t c)
             }
             text[keep] = 0;
             if (type == 'T') set_caption(text, keep);
-            else if (type == 'S') snprintf(s_show, sizeof(s_show), "%s", text);
+            else if (type == 'R') {
+                cJSON *r = cJSON_Parse(text);
+                const cJSON *show = cJSON_GetObjectItem(r, "show"), *st = cJSON_GetObjectItem(r, "state");
+                if (cJSON_IsString(show)) {
+                    snprintf(s_res_show, sizeof(s_res_show), "%s", show->valuestring);
+                    if (*s_res_show) set_caption(s_res_show, strlen(s_res_show));   // result replaces the echo
+                }
+                if (cJSON_IsString(st)) snprintf(s_res_state, sizeof(s_res_state), "%s", st->valuestring);
+                cJSON_Delete(r);
+            }
+            else if (type == 'S') snprintf(s_show, sizeof(s_show), "%.95s", text);
             else ESP_LOGI(TAG, "ignoring frame '%c'", type);   // 'C' confirm: not used yet
         }
     }
@@ -109,6 +123,8 @@ static void talk_task(void *arg)
     int result = 0;
     s_err[0] = 0;
     s_show[0] = 0;
+    s_res_show[0] = 0;
+    s_res_state[0] = 0;
     char url[160];
     snprintf(url, sizeof(url), "%s/ask", CONFIG_PUFFS_BRIDGE_URL);
     esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 60000, .buffer_size = 4096 };

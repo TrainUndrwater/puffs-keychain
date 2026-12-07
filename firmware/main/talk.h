@@ -8,7 +8,8 @@
 // possible later refinement.
 //
 // Reply stream: frames of [type:1][length:3, little-endian][payload]:
-//   'T' title of the request    'A' 16 kHz mono 16-bit audio
+//   'T' what the Mac heard (the echo)    'A' 16 kHz mono 16-bit audio
+//   'R' result JSON {state, show, done}, sent before the speech
 //   'S' text to show at the end (e.g. the weather)
 //   'C' reserved: a yes/no question before an action that leaves your
 //       machines or can't be undone (nothing sends it yet)
@@ -29,3 +30,8 @@ const char *talk_caption(void);
 const char *talk_last_error(void);
 // Short text to show after an answer (e.g. the weather). Empty if none.
 const char *talk_show_text(void);
+
+// Claude's result for the last answer (R frame): one screen line and the
+// pose to strike, "idle", "saved", "working" or "weather". Empty if none.
+const char *talk_result_show(void);
+const char *talk_result_state(void);

@@ -105,8 +105,8 @@ ul{margin:8px 0 0;padding-left:20px;color:var(--soft);font-size:15px}
 const cap = document.getElementById('cap');
 const STATES = [['auto','Auto demo'],['idle','Idle'],['listening','Listening'],['thinking','Thinking'],['saved','Note saved'],['working','Working on Mac'],['weather','Rainy day'],['notes','Taking notes'],['confirm','Yes / no']];
 const ORDER = ['idle','listening','thinking','saved','working','weather','notes','confirm'];
-const STATUS = {idle:'Hold to talk', listening:'Listening…', thinking:'Thinking…', saved:'Saved to notes', working:'Working on your Mac', weather:'58° · Rain from 3 PM', notes:'Taking notes', confirm:''};
-const SUB = {working:'Sorting today’s notes', weather:'Want indoor ideas?', notes:'Press to stop'};
+const STATUS = {idle:'Hold to talk', listening:'Listening…', thinking:'Thinking…', saved:'Added to Christmas list', working:'Working on your Mac', weather:'58° · Rain from 3 PM', notes:'Taking notes', confirm:''};
+const SUB = {saved:'+ Lego set', working:'Sorting today’s notes', weather:'Want indoor ideas?', notes:'Press to stop'};
 let mode = 'auto', since = 0;
 const sBox = document.getElementById('states');
 sBox.innerHTML = STATES.map(([id,l]) => '<button type="button" data-s="'+id+'" aria-pressed="'+(id===mode)+'">'+l+'</button>').join('');

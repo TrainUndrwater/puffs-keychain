@@ -64,6 +64,14 @@ talking. As soon as whisper has it, the keychain shows what it heard (with
 "um"s trimmed) while Claude thinks. The answer then plays a sentence at a
 time, so you hear the first sentence before Claude has finished.
 
+Claude answers in a fixed shape the keychain understands: what to **say**,
+one short line to **show** (like "Added to Christmas list"), which pose to
+strike (**state**: idle, saved, working or weather) and whether it's
+**done**. The instructions are the same every time, so they're cheap. When
+something was saved, Puffs hops and chimes. When a job you started with
+`puffs_bridge.py run` finishes, Puffs tells you without being asked. Every
+exchange is also listed in `<vault>/Puffs/Log.md` for a look back at the day.
+
 ```bash
 pip3 install anthropic
 ant auth login            # or: export ANTHROPIC_API_KEY=...  (Claude Console account)

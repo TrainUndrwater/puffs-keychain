@@ -227,6 +227,15 @@ void app_main(void)
                 }
                 status_until = now_ms() + 4000;
                 break;
+            case EV_MAC_DONE:
+                // the "when it's done" ping: a happy hop, a chime and what finished
+                overlay = MOOD_SAVED;
+                overlay_until = now_ms() + 2500;
+                audio_beep(1568, 70);
+                avatar_set_status(mac_done_text());
+                status_until = now_ms() + 6000;
+                screen_wake();
+                break;
             case EV_CONFIRM:
                 // Nothing asks yet. When something does (e.g. "Send this email?"),
                 // it sets confirm_pending and acts on ev.arg here.
@@ -252,9 +261,20 @@ void app_main(void)
                     overlay_until = now_ms() + 4000;
                     avatar_set_status(talk_last_error());
                     status_until = overlay_until;
-                } else if (ev.arg == 1 && *talk_show_text()) {
-                    avatar_set_status(talk_show_text());   // e.g. "58F, Rain" after a weather question
-                    status_until = now_ms() + 8000;
+                } else if (ev.arg == 1) {
+                    // the result line stays up a moment, e.g. "Added to Christmas list"
+                    char line[160];
+                    const char *res = talk_result_show(), *extra = talk_show_text();
+                    snprintf(line, sizeof(line), "%s%s%s", res, (*res && *extra) ? "\n" : "", extra);
+                    if (*line) {
+                        avatar_set_status(line);
+                        status_until = now_ms() + 8000;
+                    }
+                    if (strcmp(talk_result_state(), "saved") == 0) {
+                        overlay = MOOD_SAVED;
+                        overlay_until = now_ms() + 2500;
+                        audio_beep(1568, 70);
+                    }
                 }
                 break;
             case EV_SYNC_ACTIVE: syncing = true; break;

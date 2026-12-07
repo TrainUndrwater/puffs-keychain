@@ -68,6 +68,26 @@ VOICE_STYLE = (
     "Your reply will be spoken aloud through a tiny speaker, so answer in one to three "
     "short, natural sentences. No markdown, lists, headings, code, URLs or emoji."
 )
+# The API brain answers in a fixed shape the keychain understands.
+RESULT_STATES = ["idle", "saved", "working", "weather"]
+REPLY_SCHEMA = {
+    "type": "object",
+    "properties": {   # in this order, so the screen line arrives before the speech
+        "state": {"type": "string", "enum": RESULT_STATES},
+        "show": {"type": "string"},
+        "done": {"type": "boolean"},
+        "say": {"type": "string"},
+    },
+    "required": ["state", "show", "done", "say"],
+    "additionalProperties": False,
+}
+REPLY_STYLE = (
+    " Reply as JSON. say: what you speak. show: one line for the tiny screen, 32 characters "
+    "or fewer, naming the result (for example \"Added to Christmas list\" or \"58F, rain at 3\"). "
+    "state: saved if you did or recorded something for the user, weather for weather "
+    "answers, working if something is still running, otherwise idle. done: true unless "
+    "something is still in progress."
+)
 # Added only for brain = "claude-code", which works inside the folder.
 FILES_STYLE = (
     " If you did something (like saving a note), say briefly what you did. "
@@ -258,17 +278,23 @@ class Brain:
         return time.time() - self.last > self.cfg["memory_minutes"] * 60
 
     def ask(self, text: str) -> str:
-        return " ".join(self.ask_stream(text)).strip()
+        return " ".join(v for k, v in self.ask_stream(text) if k == "say").strip()
 
     def ask_stream(self, text: str):
-        """Yields the answer a sentence at a time, so speech can start early."""
+        """Yields ("result", {state, show, done}) once, and ("say", sentence)
+        a sentence at a time, so speech can start early."""
         if self._fresh():
             self.session_id, self.history = None, []
         self.last = time.time()
         if self.cfg["brain"] == "api":
             yield from self._api_stream(text)
-        else:
-            yield from split_sentences(self._answer(text))
+            return
+        answer = self._answer(text)
+        sentences = split_sentences(speakable(answer))
+        first = re.split(r"(?<=[.!?])\s", speakable(answer), maxsplit=1)[0]
+        yield "result", {"state": "idle", "show": short_line(first), "done": True}
+        for sentence in sentences:
+            yield "say", sentence
 
     def _answer(self, text: str) -> str:
         kind = self.cfg["brain"]
@@ -304,27 +330,43 @@ class Brain:
 
         client = anthropic.Anthropic()   # uses `ant auth login` or ANTHROPIC_API_KEY
         self.history.append({"role": "user", "content": text})
-        pending = ""
+        reader = ReplyReader()
+        sent_result = False
+        system = [
+            # fixed part first, marked for caching; the weather changes so it goes after
+            {"type": "text", "text": VOICE_STYLE + REPLY_STYLE, "cache_control": {"type": "ephemeral"}},
+        ]
+        if self.context():
+            system.append({"type": "text", "text": self.context().strip()})
         with client.beta.messages.stream(
             model=self.cfg["api_model"],
             max_tokens=2000,
-            system=VOICE_STYLE + self.context(),
+            system=system,
             messages=self.history,
-            output_config={"effort": "low"},          # quick answers for voice
+            output_config={"effort": "low",           # quick answers for voice
+                           "format": {"type": "json_schema", "schema": REPLY_SCHEMA}},
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
         ) as stream:
             for chunk in stream.text_stream:
-                pending += chunk
-                done, pending = take_sentences(pending)
-                yield from done
+                for sentence in reader.feed(chunk):
+                    if not sent_result and reader.meta:
+                        sent_result = True
+                        yield "result", reader.meta
+                    yield "say", sentence
+                if not sent_result and reader.meta:
+                    sent_result = True
+                    yield "result", reader.meta
             final = stream.get_final_message()
         if final.stop_reason == "refusal":
             self.history.pop()
-            yield "Sorry, I can't help with that one."
+            yield "say", "Sorry, I can't help with that one."
             return
-        if pending.strip():
-            yield pending.strip()
+        meta, rest = reader.finish()
+        if not sent_result and meta:
+            yield "result", meta
+        for sentence in rest:
+            yield "say", sentence
         self.history.append({"role": "assistant", "content": final.content})
 
     def _api(self, text: str) -> str:
@@ -363,6 +405,92 @@ def take_sentences(text: str, min_len: int = 24) -> tuple[list[str], str]:
             out.append(text[start:m.start()].strip())
             start = m.end()
     return out, text[start:]
+
+
+def short_line(text: str, width: int = 32) -> str:
+    text = re.sub(r"\s+", " ", text).strip()
+    return text if len(text) <= width else text[:width - 3].rsplit(" ", 1)[0] + "..."
+
+
+class ReplyReader:
+    """Reads Claude's JSON reply as it streams. Once the "say" text starts,
+    hands back finished sentences straight away; `meta` holds state, show and
+    done as soon as they have arrived (they come first)."""
+
+    def __init__(self):
+        self.buf = ""
+        self.meta: dict | None = None
+        self.say_start = -1     # index in buf where the say string's text starts
+        self.say_pos = 0        # how far the say text has been decoded
+        self.say_text = ""      # decoded so far
+        self.spoken = 0         # characters of say_text already handed out
+        self.closed = False
+
+    def _decode(self):
+        """Decode more of the say string (JSON escapes) without running past
+        an incomplete escape at the end of the buffer."""
+        i = self.say_pos
+        out = []
+        while i < len(self.buf):
+            c = self.buf[i]
+            if c == '"':
+                self.closed = True
+                i += 1
+                break
+            if c == "\\":
+                if i + 1 >= len(self.buf):
+                    break
+                e = self.buf[i + 1]
+                if e == "u":
+                    if i + 6 > len(self.buf):
+                        break
+                    out.append(chr(int(self.buf[i + 2:i + 6], 16)))
+                    i += 6
+                    continue
+                out.append({"n": " ", "t": " ", "r": " ", "b": "", "f": ""}.get(e, e))
+                i += 2
+                continue
+            out.append(c)
+            i += 1
+        self.say_pos = i
+        self.say_text += "".join(out)
+
+    def feed(self, chunk: str) -> list[str]:
+        self.buf += chunk
+        if self.say_start < 0:
+            m = re.search(r'"say"\s*:\s*"', self.buf)
+            if not m:
+                return []
+            self.say_start = self.say_pos = m.end()
+            before = self.buf[:m.start()].rstrip().rstrip(",")
+            try:
+                meta = json.loads(before + "}")
+                if {"state", "show"} <= meta.keys():
+                    self.meta = meta
+            except ValueError:
+                pass   # say came first; meta is read at the end
+        if self.closed:
+            return []
+        self._decode()
+        done, rest = take_sentences(self.say_text[self.spoken:])
+        self.spoken = len(self.say_text) - len(rest)
+        return done
+
+    def finish(self) -> tuple[dict | None, list[str]]:
+        try:
+            full = json.loads(self.buf)
+        except ValueError:
+            full = None
+        if full and self.meta is None:
+            self.meta = {k: full.get(k) for k in ("state", "show", "done")}
+        if self.say_start < 0:
+            # no JSON at all (shouldn't happen with structured outputs): speak the text
+            text = full.get("say", "") if full else self.buf
+            return self.meta, split_sentences(text)
+        rest = self.say_text[self.spoken:].strip()
+        if full and not rest and not self.say_text:
+            rest = full.get("say", "")
+        return self.meta, ([rest] if rest else [])
 
 
 def split_sentences(text: str) -> list[str]:
@@ -409,6 +537,25 @@ def synthesize(cfg: dict, text: str) -> bytes:
             return clean_wav(w.readframes(w.getnframes()))
 
 
+def clean_result(meta: dict) -> dict:
+    """What the keychain gets in its R frame: a known state and a short line."""
+    state = meta.get("state") if meta.get("state") in RESULT_STATES else "idle"
+    return {"state": state, "show": device_text(short_line(str(meta.get("show") or ""))) or "",
+            "done": bool(meta.get("done", True))}
+
+
+def log_activity(cfg: dict, what: str, result: str) -> None:
+    """One line per thing Puffs did, in <vault>/Puffs/Log.md, for a day in review."""
+    now = dt.datetime.now().astimezone()
+    path = Path(cfg["vault"]) / cfg["folder"] / "Log.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = not path.exists()
+    with open(path, "a", encoding="utf-8") as f:
+        if new:
+            f.write("---\ntype: puffs-log\ntags: [puffs]\n---\n# Puffs activity log\n")
+        f.write(f"- {now:%Y-%m-%d %H:%M} · {what.strip()} → {result.strip()}\n")
+
+
 def log_exchange(cfg: dict, question: str, answer: str) -> None:
     now = dt.datetime.now().astimezone()
     folder = Path(cfg["vault"]) / cfg["folder"] / "Conversations"
@@ -434,6 +581,10 @@ class Jobs:
     def __init__(self, timeout_s: float = 6 * 3600):
         self._jobs: dict[str, dict] = {}
         self._lock = threading.Lock()
+        # the last finished job, so the keychain can say "done" without being asked
+        self.finished_seq = 0
+        self.finished: dict | None = None
+        self.on_done = None
         self.timeout_s = timeout_s
 
     def start(self, job_id: str, name: str) -> None:
@@ -442,7 +593,12 @@ class Jobs:
 
     def done(self, job_id: str) -> None:
         with self._lock:
-            self._jobs.pop(job_id, None)
+            job = self._jobs.pop(job_id, None)
+            if job:
+                self.finished_seq += 1
+                self.finished = {"seq": self.finished_seq, "show": short_line("Done: " + job["name"])}
+        if job and self.on_done:
+            self.on_done(job["name"])
 
     def running(self) -> list[dict]:
         now = time.time()
@@ -456,9 +612,14 @@ class Jobs:
 def status_payload(jobs: Jobs, extras: dict | None = None) -> dict:
     """What GET /status returns to the keychain. The suggestion is filled in
     by a later feature; the firmware already understands it."""
-    out = {"tasks": jobs.running(), "weather": None, "suggestion": None}
+    out = {"tasks": jobs.running(), "weather": None, "suggestion": None,
+           "done": device_text_dict(jobs.finished)}
     out.update(extras or {})
     return out
+
+
+def device_text_dict(d: dict | None) -> dict | None:
+    return {k: device_text(v) if isinstance(v, str) else v for k, v in d.items()} if d else None
 
 
 def run_job(cfg: dict, name: str, command: list[str]) -> int:
@@ -561,8 +722,9 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
 
         def _frame(self, kind: bytes, payload: bytes):
             """Reply stream for the keychain: [type][3-byte length][payload].
-            T = what you asked (the echo), A = audio, S = text to show at the
-            end, C = reserved for a yes/no question (not sent yet)."""
+            T = what you asked (the echo), R = the result {state, show, done},
+            A = audio, S = text to show at the end, C = reserved for a yes/no
+            question (not sent yet)."""
             for i in range(0, len(payload), 0xFFFFFF) if payload else []:
                 part = payload[i:i + 0xFFFFFF]
                 self._chunk(kind + len(part).to_bytes(3, "little") + part)
@@ -592,11 +754,15 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 # the echo: what the Mac heard, on screen before Claude answers
                 self._frame(b"T", echo_line(question).encode())
 
-            spoken, first = [], True
+            spoken, first, result = [], True, None
             try:
-                parts = brain.ask_stream(question) if question else iter(["Sorry, I didn't catch that."])
-                for sentence in parts:
-                    sentence = speakable(sentence)
+                parts = brain.ask_stream(question) if question else iter([("say", "Sorry, I didn't catch that.")])
+                for kind, value in parts:
+                    if kind == "result":
+                        result = clean_result(value)
+                        self._frame(b"R", json.dumps(result).encode())
+                        continue
+                    sentence = speakable(value)
                     if not sentence:
                         continue
                     spoken.append(sentence)
@@ -621,6 +787,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             log(f"claude: {answer}  ({time.time() - t0:.1f}s)")
             if question:
                 log_exchange(cfg, question, answer)
+                log_activity(cfg, question, (result or {}).get("show") or short_line(answer))
             try:
                 self.wfile.write(b"0\r\n\r\n")
             except OSError:
@@ -690,8 +857,10 @@ def main(argv=None) -> int:
     elif cfg["weather_cmd"]:
         w = weather.refresh()
         log("weather: " + (w["spoken"] if w else "no answer from the \"Puffs Weather\" Shortcut yet (see README)"))
+    jobs = Jobs()
+    jobs.on_done = lambda name: log_activity(cfg, f"Mac job: {name}", "done")
     srv = http.server.ThreadingHTTPServer(("0.0.0.0", cfg["bridge_port"]),
-                                          make_handler(cfg, Brain(cfg, weather.for_claude), Jobs(), weather))
+                                          make_handler(cfg, Brain(cfg, weather.for_claude), jobs, weather))
     log(f"bridge listening on port {cfg['bridge_port']}, brain = {cfg['brain']}, vault = {cfg['vault']}")
     try:
         srv.serve_forever()
