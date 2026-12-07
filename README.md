@@ -51,12 +51,15 @@ keychain and the Mac all refuse the example value.
 
 ## Hi-fi characters
 
-`avatar/characters.html` renders Tansy, Flurry and Juniper. Open it, pick a
-character, choose 320 px and 12 frames, then Render sheet and save. Then:
+Ready-made sheets for Tansy, Flurry and Juniper are in `avatar/sheets/`
+(re-render them from `avatar/characters.html` if you change the art). Copy
+them to the microSD card with:
 
 ```bash
 pip3 install pillow
-python3 tools/sprites_to_sd.py ~/Downloads/tansy-sprites.png /Volumes/<your SD card>
+for c in tansy flurry juniper; do
+  python3 tools/sprites_to_sd.py avatar/sheets/$c.png /Volumes/<your SD card>
+done
 ```
 
 The keychain streams them from the card (milestone 2 and up) and falls back
