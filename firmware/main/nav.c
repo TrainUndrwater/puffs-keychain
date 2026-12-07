@@ -22,7 +22,7 @@
 
 static lv_obj_t *s_home, *s_tray, *s_tray_veil, *s_notes, *s_chat, *s_chat_list, *s_settings;
 static lv_obj_t *s_tile[3], *s_tile_ring[3], *s_tile_label[3], *s_rec_dot;
-static lv_obj_t *s_n_status, *s_n_status_label, *s_n_timer, *s_n_btn, *s_n_btn_label, *s_n_face;
+static lv_obj_t *s_n_status_label, *s_n_timer, *s_n_btn, *s_n_btn_label, *s_n_face;
 static int s_chat_count;
 static bool s_tray_open;
 
@@ -169,39 +169,94 @@ static void build_tray(void)
 
 static void notes_btn_cb(lv_event_t *e) { app_post(EV_UI_NOTE_TOGGLE, 0); }
 
+// warm amber card look (avatar/nav/2-notetaker-amber-*.png)
+#define N_BG     0xF4BE4A
+#define N_INK    0x5B3A10
+#define N_DISC   0xF29A2E
+#define N_START  0xEE6A26
+#define N_STOP   0xC8361F
+
+static lv_obj_t *s_n_bar[5], *s_n_min, *s_n_sec;
+
 static void build_notes(void)
 {
     s_notes = new_screen();
-    s_n_status = box(s_notes, 96, 30, 15, COL_CHIP);
-    at(s_n_status, 233, 70);
-    s_n_status_label = label(s_n_status, &lv_font_montserrat_14, COL_TEXT, "READY");
-    lv_obj_center(s_n_status_label);
-    s_n_timer = label(s_notes, &lv_font_montserrat_20, COL_TEXT, "00 MIN 00 SEC");
-    at(s_n_timer, 233, 110);
+    lv_obj_set_style_bg_color(s_notes, lv_color_hex(N_BG), 0);
 
-    // the character in a circle: a half-size copy of the sprite
-    s_n_face = box(s_notes, 180, 180, LV_RADIUS_CIRCLE, COL_PANEL);
+    // left disc: voice bars (dots when ready, moving with your voice while recording)
+    lv_obj_t *disc = box(s_notes, 136, 136, LV_RADIUS_CIRCLE, N_DISC);
+    at(disc, 160, 178);
+    for (int i = 0; i < 5; i++) {
+        s_n_bar[i] = box(s_notes, 10, 10, 5, 0xFFFFFF);
+        at(s_n_bar[i], 124 + 18 * i, 178);
+    }
+
+    // right disc: the character, cropped to a circle
+    s_n_face = box(s_notes, 136, 136, LV_RADIUS_CIRCLE, 0x141210);
     lv_obj_set_style_clip_corner(s_n_face, true, 0);
-    at(s_n_face, 233, 232);
-    lv_obj_t *mini = lv_image_create(s_n_face);
-    lv_image_set_scale(mini, 128);            // 320 px frames -> 160 px
-    lv_obj_center(mini);
+    at(s_n_face, 306, 178);
+    lv_obj_t *crop = box(s_n_face, 128, 128, LV_RADIUS_CIRCLE, 0x141210);
+    lv_obj_set_style_clip_corner(crop, true, 0);
+    lv_obj_center(crop);
+    lv_obj_t *mini = lv_image_create(crop);
+    lv_image_set_scale(mini, 154);            // ~0.6x, head and shoulders fill the circle
+    lv_obj_align(mini, LV_ALIGN_CENTER, 0, 22);
     if (sprites_active()) {
         sprites_set_mirror(mini);
     } else {
-        lv_obj_t *l = label(s_n_face, &lv_font_montserrat_28, COL_TEXT, "o   o\n  u");
+        lv_obj_t *l = label(crop, &lv_font_montserrat_28, 0xF3EDE4, "o   o\n  u");
         lv_obj_center(l);
     }
 
+    // status and timer row
+    s_n_status_label = label(s_notes, &lv_font_montserrat_14, N_INK, "READY");
+    lv_obj_align(s_n_status_label, LV_ALIGN_TOP_LEFT, 128, 276);
+    s_n_timer = label(s_notes, &lv_font_montserrat_28, N_INK, "00");
+    lv_obj_align(s_n_timer, LV_ALIGN_TOP_RIGHT, -(466 - 236), 268);
+    s_n_min = label(s_notes, &lv_font_montserrat_14, N_INK, "MIN");
+    lv_obj_align(s_n_min, LV_ALIGN_TOP_LEFT, 240, 282);
+    lv_obj_t *sec_digits = label(s_notes, &lv_font_montserrat_28, N_INK, "00");
+    lv_obj_align(sec_digits, LV_ALIGN_TOP_RIGHT, -(466 - 308), 268);
+    s_n_sec = sec_digits;
+    lv_obj_t *sec = label(s_notes, &lv_font_montserrat_14, N_INK, "SEC");
+    lv_obj_align(sec, LV_ALIGN_TOP_LEFT, 312, 282);
+
     s_n_btn = lv_button_create(s_notes);
-    lv_obj_set_size(s_n_btn, 180, 60);
-    lv_obj_set_style_radius(s_n_btn, 30, 0);
+    lv_obj_set_size(s_n_btn, 260, 68);
+    lv_obj_set_pos(s_n_btn, 103, 318);
+    lv_obj_set_style_radius(s_n_btn, 34, 0);
     lv_obj_set_style_shadow_width(s_n_btn, 0, 0);
-    lv_obj_set_style_bg_color(s_n_btn, lv_color_hex(COL_GREEN), 0);
-    at(s_n_btn, 233, 372);
+    lv_obj_set_style_bg_color(s_n_btn, lv_color_hex(N_START), 0);
     lv_obj_add_event_cb(s_n_btn, notes_btn_cb, LV_EVENT_CLICKED, NULL);
-    s_n_btn_label = label(s_n_btn, &lv_font_montserrat_20, 0xFFFFFF, "Start");
+    s_n_btn_label = label(s_n_btn, &lv_font_montserrat_28, 0xFFFFFF, "Start");
     lv_obj_center(s_n_btn_label);
+
+    lv_obj_t *hint = label(s_notes, &lv_font_montserrat_14, N_INK, "Press the button to go back");
+    at(hint, 233, 414);
+}
+
+static void notes_tick(bool rec)
+{
+    uint32_t s = rec ? audio_session_ms() / 1000 : 0;
+    lv_label_set_text_fmt(s_n_timer, "%02lu", (unsigned long)(s / 60));
+    lv_label_set_text_fmt(s_n_sec, "%02lu", (unsigned long)(s % 60));
+    lv_label_set_text(s_n_status_label, rec ? LV_SYMBOL_BULLET " REC" : "READY");
+    lv_obj_set_style_text_color(s_n_status_label, lv_color_hex(rec ? N_STOP : N_INK), 0);
+    lv_obj_set_style_bg_color(s_n_btn, lv_color_hex(rec ? N_STOP : N_START), 0);
+    lv_label_set_text(s_n_btn_label, rec ? "Stop" : "Start");
+    // voice bars: 10 px dots when ready; 10-44 px with the voice level while recording
+    static const uint8_t shape[5] = { 45, 80, 100, 70, 55 };
+    static uint8_t wobble;
+    float db = rec ? audio_level_dbfs() : -90.0f;
+    int level = (int)((db + 60.0f) * 34 / 45);
+    if (level < 0) level = 0;
+    if (level > 34) level = 34;
+    wobble++;
+    for (int i = 0; i < 5; i++) {
+        int h = 10 + level * shape[(i + wobble / 3) % 5] / 100;
+        lv_obj_set_height(s_n_bar[i], h);
+        at(s_n_bar[i], 124 + 18 * i, 178);
+    }
 }
 
 // ------------------------------------------------------------------- chat
@@ -354,14 +409,7 @@ void nav_tick(void)
     if (!s_tray_open && !lv_obj_has_flag(s_tray, LV_OBJ_FLAG_HIDDEN) && !lv_anim_get(s_tray, anim_y)) {
         lv_obj_add_flag(s_tray, LV_OBJ_FLAG_HIDDEN);    // finished sliding away
     }
-    if (lv_screen_active() == s_notes) {
-        uint32_t s = rec ? audio_session_ms() / 1000 : 0;
-        lv_label_set_text_fmt(s_n_timer, "%02lu MIN %02lu SEC", (unsigned long)(s / 60), (unsigned long)(s % 60));
-        lv_label_set_text(s_n_status_label, rec ? LV_SYMBOL_BULLET " REC" : "READY");
-        lv_obj_set_style_bg_color(s_n_status, lv_color_hex(rec ? COL_RED : COL_CHIP), 0);
-        lv_obj_set_style_bg_color(s_n_btn, lv_color_hex(rec ? COL_RED : COL_GREEN), 0);
-        lv_label_set_text(s_n_btn_label, rec ? "Stop" : "Start");
-    }
+    if (lv_screen_active() == s_notes) notes_tick(rec);
     bsp_display_unlock();
 }
 

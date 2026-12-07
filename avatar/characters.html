@@ -56,12 +56,18 @@ ul{margin:8px 0 0;padding-left:20px;color:var(--soft);font-size:15px}
 <div class="loop" aria-hidden="true"></div>
 <div class="bez"><div class="scr"><canvas id="gl" aria-label="Tansy the fox, animated"></canvas><canvas id="ov" aria-hidden="true"></canvas></div></div>
 <div class="cap" id="cap">Loading the 3D renderer…</div>
+<div class="row" style="justify-content:center;margin-top:10px"><button type="button" id="devbtn">Press the side button</button></div>
 </div>
 
 <div class="panel">
 <div>
 <div class="lab">Character</div>
 <div class="row" id="chars"><button type="button" data-c="fox" aria-pressed="true">Tansy the fox</button><button type="button" data-c="snowman" aria-pressed="false">Flurry the snowman</button><button type="button" data-c="reindeer" aria-pressed="false">Juniper the reindeer</button></div>
+</div>
+<div>
+<div class="lab">Screen</div>
+<div class="row" id="navs"><button type="button" data-n="home" aria-pressed="true">Home</button><button type="button" data-n="tray" aria-pressed="false">Tray (swipe up)</button><button type="button" data-n="notetaker" aria-pressed="false">Notetaker</button><button type="button" data-n="chat" aria-pressed="false">Chat (swipe down)</button><button type="button" data-n="settings" aria-pressed="false">Settings</button></div>
+<div class="note">On the screen itself: swipe up for the tray, swipe down for chat, tap a tile, tap Start.</div>
 </div>
 <div>
 <div class="lab">State</div>
@@ -112,7 +118,7 @@ const sBox = document.getElementById('states');
 sBox.innerHTML = STATES.map(([id,l]) => '<button type="button" data-s="'+id+'" aria-pressed="'+(id===mode)+'">'+l+'</button>').join('');
 sBox.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  mode = b.dataset.s; since = performance.now()/1000;
+  mode = b.dataset.s; since = performance.now()/1000; if (typeof go === 'function') go('home');
   for (const x of sBox.children) x.setAttribute('aria-pressed', x === b);
 });
 
@@ -525,12 +531,132 @@ function frame() {
   let st, tl;
   if (mode === 'auto') { const k = Math.floor(t / 5.2); st = ORDER[k % ORDER.length]; tl = t - k * 5.2; }
   else { st = mode; tl = t - since; }
+  if (screen !== 'home') { st = (screen === 'notetaker' && rec) ? 'notes' : 'idle'; tl = t; }
   const p = pose(st, st === 'saved' ? tl : t);
   setCam(st, 0.08);
   renderer.render(scene, camera);
-  overlay(st, t, tl, p);
+  glc.style.visibility = (screen === 'home' || screen === 'tray') ? 'visible' : 'hidden';
+  if (screen === 'home') overlay(st, t, tl, p);
+  else if (screen === 'tray') { overlay(st, t, tl, p); drawNav(t, true); }
+  else drawNav(t);
 }
-cap.textContent = 'Shown at 1:1, 466 × 466 px. The equalizer, bubbles, badge, rain and text are the parts LVGL would draw. The weather is sample data.';
+// ---- device navigation (tray, notetaker, chat, settings) ----
+let screen = 'home', trayTab = 'notetaker', rec = false, recStart = 0, setSel = 0, toast = null;
+const SET_ROWS = ['Connectivity', 'Appearance', 'Device', 'Agent', 'Security', 'Sound'];
+const CHAT = [['you', 'Add a Lego set to the Christmas list'], ['pal', 'Added to Christmas list: Lego set'], ['you', 'What time is pickup tomorrow?'], ['pal', 'School pickup is 3:15 PM'], ['you', 'Start taking notes']];
+const NC = {panel: '#1C1A18', chip: '#3A3632', text: '#F3EDE4', muted: '#BDB3A6', green: '#2FA764', red: '#FF5A4E', tile: '#34312E', tileSel: '#5C5650', bubble: '#1F3D2E'};
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); }
+function txt(s, x, y, size, col, weight, align) { ctx.fillStyle = col; ctx.font = (weight || 800) + ' ' + size + 'px Nunito, sans-serif'; ctx.textAlign = align || 'center'; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y); ctx.textBaseline = 'alphabetic'; }
+function spriteCircle(cx, cy, r, zoom) {
+  const W = glc.width, H = glc.height, sw = W * zoom;
+  ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.clip();
+  ctx.drawImage(glc, (W - sw) / 2, H * 0.52 - sw / 2, sw, sw, cx - r, cy - r, r * 2, r * 2); ctx.restore();
+}
+function icon(kind, x, y, bg) {
+  ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = '#FFFFFF';
+  if (kind === 'camera') { rr(x - 20, y - 11, 40, 26, 6); ctx.fill(); rr(x - 8, y - 17, 16, 8, 3); ctx.fill(); ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(x, y + 2, 9, 0, 7); ctx.fill(); ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, y + 2, 5, 0, 7); ctx.fill(); }
+  if (kind === 'notetaker') { rr(x - 15, y - 20, 30, 40, 5); ctx.fill(); ctx.strokeStyle = bg; ctx.lineWidth = 3; for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(x - 8, y - 9 + i * 8); ctx.lineTo(x + 8, y - 9 + i * 8); ctx.stroke(); } if (rec) { ctx.fillStyle = NC.red; ctx.beginPath(); ctx.arc(x + 15, y + 15, 7, 0, 7); ctx.fill(); } }
+  if (kind === 'settings') { ctx.beginPath(); for (let i = 0; i < 32; i++) { const a = Math.floor(i / 2) * Math.PI / 8 + (i % 2 ? 0.12 : -0.12), r = Math.floor(i / 2) % 2 ? 14 : 19; ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); } ctx.fill(); ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(x, y, 6.5, 0, 7); ctx.fill(); }
+}
+function drawNav(t, keep) {
+  if (!keep) ctx.clearRect(0, 0, S, S);
+  if (screen === 'tray') {
+    ctx.fillStyle = 'rgba(0,0,0,0.62)'; ctx.fillRect(0, 0, S, S);
+    ctx.fillStyle = 'rgba(28,26,24,0.96)'; rr(0, 190, S, S - 190, 40); ctx.fill();
+    ctx.fillStyle = '#4A4540'; rr(211, 203, 44, 6, 3); ctx.fill();
+    [['camera', 123, 'Camera'], ['notetaker', 233, 'Notetaker'], ['settings', 343, 'Settings']].forEach(([k, x, l]) => {
+      const sel = trayTab === k, bg = sel ? NC.tileSel : NC.tile;
+      ctx.fillStyle = bg; rr(x - 38, 254, 76, 76, 20); ctx.fill();
+      if (sel) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; rr(x - 42, 250, 84, 84, 23); ctx.stroke(); }
+      icon(k, x, 292, bg);
+      txt(l, x, 354, 15, sel ? '#fff' : NC.muted);
+    });
+    txt('Soon', 123, 373, 12, NC.muted, 600);
+    txt('Swipe down to close', 233, 412, 13, NC.muted, 600);
+  }
+  if (screen === 'notetaker') {
+    const el = rec ? Math.floor(t - recStart) : 0, brown = '#5B3A10';
+    ctx.fillStyle = '#F4BE4A'; ctx.beginPath(); ctx.arc(233, 233, 233, 0, 7); ctx.fill();
+    // left: voice disc (dots at rest, live bars while recording)
+    ctx.fillStyle = '#F29A2E'; ctx.beginPath(); ctx.arc(160, 178, 68, 0, 7); ctx.fill();
+    ctx.fillStyle = '#fff';
+    for (let i = 0; i < 5; i++) { const x = 124 + i * 18; const h = rec ? 10 + 34 * Math.abs(Math.sin(t * 5.3 + i * 1.7) * Math.sin(t * 2.1 + i)) : 10; rr(x - 5, 178 - h / 2, 10, h, 5); ctx.fill(); }
+    // right: the pal in a dark window
+    ctx.fillStyle = '#141210'; ctx.beginPath(); ctx.arc(306, 178, 68, 0, 7); ctx.fill();
+    spriteCircle(306, 178, 64, 0.62);
+    // status + timer
+    txt(rec ? '● REC' : 'READY', 128, 284, 15, rec ? '#C8361F' : brown, 900, 'left');
+    const mm = String(Math.floor(el / 60)).padStart(2, '0'), ss = String(el % 60).padStart(2, '0');
+    txt(mm, 236, 282, 28, brown, 900, 'right'); txt('MIN', 240, 288, 12, brown, 800, 'left');
+    txt(ss, 308, 282, 28, brown, 900, 'right'); txt('SEC', 312, 288, 12, brown, 800, 'left');
+    // big button
+    ctx.fillStyle = rec ? '#C8361F' : '#EE6A26'; rr(103, 318, 260, 68, 34); ctx.fill();
+    txt(rec ? 'Stop' : 'Start', 233, 352, 26, '#fff', 900);
+    txt('Press the button to go back', 233, 414, 13, brown, 700);
+  }
+  if (screen === 'chat') {
+    txt('Today', 233, 52, 14, NC.muted);
+    let y = 82; ctx.font = '600 15px Nunito, sans-serif';
+    for (const [who, s] of CHAT) {
+      const words = s.split(' '), lines = [''];
+      for (const w of words) { const tt = (lines[lines.length - 1] + ' ' + w).trim(); if (ctx.measureText(tt).width > 230) lines.push(w); else lines[lines.length - 1] = tt; }
+      ctx.font = '600 15px Nunito, sans-serif';
+      const bw = Math.max(...lines.map(l => ctx.measureText(l).width)) + 24, bh = lines.length * 20 + 16;
+      const x0 = who === 'you' ? 396 - bw : 106;
+      if (who === 'pal') spriteCircle(85, y + 15, 15, 0.5);
+      ctx.fillStyle = who === 'you' ? NC.chip : NC.bubble; rr(x0, y, bw, bh, 14); ctx.fill();
+      lines.forEach((l, i) => txt(l, x0 + 12, y + 18 + i * 20, 15, NC.text, 600, 'left'));
+      y += bh + 12;
+    }
+    const g = ctx.createLinearGradient(0, 380, 0, 440); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,1)');
+    ctx.fillStyle = g; ctx.fillRect(0, 380, S, 86);
+    txt('Swipe up for home', 233, 420, 13, NC.muted, 600);
+  }
+  if (screen === 'settings') {
+    txt('Settings', 233, 62, 20, NC.text, 900);
+    SET_ROWS.forEach((l, i) => {
+      const y = 92 + i * 50;
+      if (i === setSel) { ctx.fillStyle = NC.tile; rr(84, y + 2, 298, 46, 14); ctx.fill(); }
+      else if (i < 5 && i + 1 !== setSel) { ctx.fillStyle = '#2A2724'; ctx.fillRect(138, y + 48, 230, 2); }
+      ctx.fillStyle = NC.tileSel; rr(96, y + 11, 28, 28, 8); ctx.fill();
+      txt(l, 138, y + 25, 17, NC.text, 800, 'left');
+      txt('›', 368, y + 24, 22, NC.muted, 800, 'right');
+    });
+    txt('Press the button to go back', 233, 412, 13, NC.muted, 600);
+  }
+  if (toast && t < toast.until) { ctx.fillStyle = 'rgba(58,54,50,0.95)'; rr(113, 150, 240, 40, 20); ctx.fill(); txt(toast.text, 233, 170, 15, NC.text); }
+}
+function go(s) { screen = s; for (const x of navBox.children) x.setAttribute('aria-pressed', x.dataset.n === s); }
+function devButton() {
+  if (screen === 'home') go('notetaker');
+  else if (screen === 'notetaker' || screen === 'settings') go('tray');
+  else go('home');
+}
+const navBox = document.getElementById('navs');
+navBox.addEventListener('click', e => { const b = e.target.closest('button'); if (b) go(b.dataset.n); });
+document.getElementById('devbtn').addEventListener('click', devButton);
+let p0 = null;
+function pt(e) { const r = ov.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * S, (e.clientY - r.top) / r.height * S]; }
+ov.style.touchAction = 'none'; ov.style.cursor = 'pointer';
+ov.addEventListener('pointerdown', e => { p0 = pt(e); });
+ov.addEventListener('pointerup', e => {
+  if (!p0) return; const [x, y] = pt(e), dy = y - p0[1]; p0 = null;
+  const now = performance.now() / 1000;
+  if (Math.abs(dy) > 40) {
+    if (dy < 0) { if (screen === 'home') go('tray'); else if (screen === 'chat') go('home'); }
+    else { if (screen === 'home') go('chat'); else if (screen !== 'chat') go('home'); }
+    return;
+  }
+  if (screen === 'tray' && y > 240 && y < 345) {
+    const k = x < 178 ? 'camera' : x < 288 ? 'notetaker' : 'settings'; trayTab = k;
+    if (k === 'camera') toast = {text: 'Camera is coming soon', until: now + 1.6};
+    else setTimeout(() => go(k), 180);
+  }
+  if (screen === 'notetaker' && Math.abs(x - 233) < 132 && Math.abs(y - 352) < 36) { rec = !rec; recStart = now; }
+  if (screen === 'settings' && y > 92 && y < 392) setSel = Math.min(5, Math.floor((y - 92) / 50));
+});
+
+cap.textContent = 'Shown at 1:1, 466 × 466 px. Swipe or tap on the screen to move between screens. The equalizer, bubbles, badge, rain and text are the parts LVGL would draw. The weather is sample data.';
 requestAnimationFrame(frame);
 
 // ---- character toggle ----
