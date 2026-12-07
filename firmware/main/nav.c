@@ -317,9 +317,10 @@ static void build_chat(void)
 
 static void bubble(const char *text, bool you)
 {
-    lv_obj_t *b = box(s_chat_list, you ? LV_SIZE_CONTENT : 290, LV_SIZE_CONTENT,
+    lv_obj_t *b = box(s_chat_list, you ? LV_SIZE_CONTENT : 270, LV_SIZE_CONTENT,
                       you ? LV_RADIUS_CIRCLE : 28, you ? C_YOU : C_PAL);
-    lv_obj_set_style_max_width(b, 290, 0);
+    lv_obj_set_style_max_width(b, 270, 0);
+    lv_obj_set_style_translate_x(b, you ? 26 : -26, 0);   // yours lean right, the pal's lean left
     lv_obj_set_style_pad_hor(b, 22, 0);
     lv_obj_set_style_pad_ver(b, 13, 0);
     lv_obj_t *l = label(b, &puffs_font_bold_22, you ? 0xFFFFFF : C_PAL_INK, text);
@@ -328,9 +329,9 @@ static void bubble(const char *text, bool you)
     lv_obj_set_style_text_line_space(l, 29 - lv_font_get_line_height(&puffs_font_bold_22), 0);   // 29 px lines
     if (you) {
         lv_obj_set_width(l, LV_SIZE_CONTENT);
-        lv_obj_set_style_max_width(l, 290 - 44, 0);
+        lv_obj_set_style_max_width(l, 270 - 44, 0);
     } else {
-        lv_obj_set_width(l, 290 - 44);
+        lv_obj_set_width(l, 270 - 44);
     }
 }
 
