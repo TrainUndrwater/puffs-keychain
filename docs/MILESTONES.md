@@ -64,7 +64,7 @@ good first task once milestone 3 runs.
 
 | Gesture | Opens |
 |---|---|
-| Swipe up on home | Tray over the dimmed critter: Camera (soon), Notetaker, Settings. Swipe down closes it. |
+| Swipe up on home | A light grey card bounces up over the dimmed critter: Camera (soon), Notetaker, Settings. Swipe down or tap outside to close. |
 | Swipe down on home | Chat history with Claude (today's exchanges). Swipe up for home. |
 | Notetaker (from the tray) | Warm amber card: voice bars, the critter in a circle, READY or REC, a MIN SEC timer, a big Start/Stop button |
 | Settings (from the tray) | Connectivity, Appearance, Device, Agent, Security, Sound (placeholders for now) |

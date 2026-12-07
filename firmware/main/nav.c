@@ -18,6 +18,13 @@
 #define COL_TILE     0x34312E
 #define COL_TILE_SEL 0x5C5650
 #define COL_SEP      0x2A2724
+// tray: light grey inset card
+#define T_CARD       0xD6D2CD
+#define T_GRAB       0xA7A29C
+#define T_TILE       0x86817B
+#define T_TILE_SEL   0x4E4945
+#define T_INK        0x2A2724
+#define T_SOON       0x6E6963
 #define CHAT_MAX     20
 
 static lv_obj_t *s_home, *s_tray, *s_tray_veil, *s_notes, *s_chat, *s_chat_list, *s_settings;
@@ -82,13 +89,15 @@ static void tray_show(bool open)
     lv_anim_init(&a);
     lv_anim_set_var(&a, s_tray);
     lv_anim_set_exec_cb(&a, anim_y);
-    lv_anim_set_values(&a, open ? 280 : 0, open ? 0 : 280);
-    lv_anim_set_duration(&a, 200);
-    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_values(&a, open ? 240 : 0, open ? 0 : 280);
+    lv_anim_set_duration(&a, open ? 500 : 200);
+    lv_anim_set_path_cb(&a, open ? lv_anim_path_overshoot : lv_anim_path_ease_in);   // a little bounce
     lv_anim_start(&a);
     lv_anim_set_var(&a, s_tray_veil);
     lv_anim_set_exec_cb(&a, anim_opa);
-    lv_anim_set_values(&a, open ? 0 : 166, open ? 166 : 0);   // ~65% black: critter at ~35%
+    lv_anim_set_values(&a, open ? 0 : 153, open ? 153 : 0);   // home dims to 60% black
+    lv_anim_set_duration(&a, open ? 250 : 200);
+    lv_anim_set_path_cb(&a, lv_anim_path_linear);
     lv_anim_start(&a);
     if (open) {
         lv_obj_remove_flag(s_tray, LV_OBJ_FLAG_HIDDEN);
@@ -102,10 +111,10 @@ static void select_tile(int which)
 {
     for (int i = 0; i < 3; i++) {
         bool sel = i == which;
-        lv_obj_set_style_bg_color(s_tile[i], lv_color_hex(sel ? COL_TILE_SEL : COL_TILE), 0);
+        lv_obj_set_style_bg_color(s_tile[i], lv_color_hex(sel ? T_TILE_SEL : T_TILE), 0);
         if (sel) lv_obj_remove_flag(s_tile_ring[i], LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(s_tile_ring[i], LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_style_text_color(s_tile_label[i], lv_color_hex(sel ? COL_TEXT : COL_MUTED), 0);
+        lv_obj_set_style_text_color(s_tile_label[i], lv_color_hex(T_INK), 0);
     }
 }
 
@@ -118,25 +127,30 @@ static void tile_cb(lv_event_t *e)
     go(which == 1 ? s_notes : s_settings, LV_SCR_LOAD_ANIM_FADE_IN);
 }
 
+static void tray_outside_cb(lv_event_t *e)
+{
+    if (lv_event_get_target(e) == s_tray) tray_show(false);
+}
+
 static void tray_tile(int i, int cx, const char *symbol, const char *name)
 {
     s_tile_ring[i] = box(s_tray, 84, 84, 23, 0);
     lv_obj_set_style_bg_opa(s_tile_ring[i], LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_color(s_tile_ring[i], lv_color_white(), 0);
+    lv_obj_set_style_border_color(s_tile_ring[i], lv_color_hex(T_INK), 0);
     lv_obj_set_style_border_width(s_tile_ring[i], 3, 0);
-    at(s_tile_ring[i], cx, 292 - 190);
+    at(s_tile_ring[i], cx, 292);
     lv_obj_add_flag(s_tile_ring[i], LV_OBJ_FLAG_HIDDEN);
 
-    s_tile[i] = box(s_tray, 76, 76, 20, COL_TILE);
+    s_tile[i] = box(s_tray, 76, 76, 20, T_TILE);
     lv_obj_add_flag(s_tile[i], LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(s_tile[i], 8);
-    at(s_tile[i], cx, 292 - 190);
+    at(s_tile[i], cx, 292);
     lv_obj_add_event_cb(s_tile[i], tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     lv_obj_t *icon = label(s_tile[i], &lv_font_montserrat_28, 0xFFFFFF, symbol);
     lv_obj_center(icon);
 
-    s_tile_label[i] = label(s_tray, &lv_font_montserrat_14, COL_MUTED, name);
-    at(s_tile_label[i], cx, 354 - 190);
+    s_tile_label[i] = label(s_tray, &lv_font_montserrat_14, T_INK, name);
+    at(s_tile_label[i], cx, 352);
 }
 
 static void build_tray(void)
@@ -146,19 +160,22 @@ static void build_tray(void)
     lv_obj_set_style_bg_opa(s_tray_veil, 0, 0);
     lv_obj_add_flag(s_tray_veil, LV_OBJ_FLAG_HIDDEN);
 
-    s_tray = box(s_home, 466, 466 - 190 + 40, 40, COL_PANEL);   // runs off the bottom of the glass
-    lv_obj_align(s_tray, LV_ALIGN_TOP_MID, 0, 190);
-    lv_obj_add_flag(s_tray, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_t *grab = box(s_tray, 44, 6, 3, COL_GRABBER);
-    at(grab, 233, 206 - 190);
+    // a see-through full-screen layer that slides; the card sits inside it
+    s_tray = box(s_home, 466, 466, 0, 0);
+    lv_obj_set_style_bg_opa(s_tray, LV_OPA_TRANSP, 0);
+    lv_obj_center(s_tray);
+    lv_obj_add_flag(s_tray, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_tray, tray_outside_cb, LV_EVENT_CLICKED, NULL);   // tap outside the card closes it
+    lv_obj_t *card = box(s_tray, 320, 180, 36, T_CARD);
+    lv_obj_set_pos(card, 73, 212);
+    lv_obj_t *grab = box(s_tray, 44, 6, 3, T_GRAB);
+    at(grab, 233, 227);
 
     tray_tile(0, 123, LV_SYMBOL_IMAGE, "Camera");
     tray_tile(1, 233, LV_SYMBOL_FILE, "Notetaker");
     tray_tile(2, 343, LV_SYMBOL_SETTINGS, "Settings");
-    lv_obj_t *soon = label(s_tray, &lv_font_montserrat_14, COL_MUTED, "Soon");
-    at(soon, 123, 373 - 190);
-    lv_obj_t *hint = label(s_tray, &lv_font_montserrat_14, COL_MUTED, "Swipe down to close");
-    at(hint, 233, 412 - 190);
+    lv_obj_t *soon = label(s_tray, &lv_font_montserrat_14, T_SOON, "Soon");
+    at(soon, 123, 371);
     s_rec_dot = box(s_tile[1], 12, 12, LV_RADIUS_CIRCLE, COL_RED);   // recording right now
     lv_obj_align(s_rec_dot, LV_ALIGN_BOTTOM_RIGHT, -10, -10);
     lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
