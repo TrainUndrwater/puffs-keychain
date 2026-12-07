@@ -15,9 +15,11 @@ static volatile bool s_busy;
 static const int16_t *s_q;
 static size_t s_qn;
 static char s_err[64];
+static char s_show[96];   // text the bridge wants on screen (e.g. the weather)
 
 bool talk_busy(void) { return s_busy; }
 const char *talk_last_error(void) { return s_err; }
+const char *talk_show_text(void) { return s_show; }
 
 static void fail(const char *msg)
 {
@@ -61,6 +63,11 @@ static void talk_task(void *arg)
         }
         int len = sent ? esp_http_client_fetch_headers(c) : -1;
         int status = esp_http_client_get_status_code(c);
+        char *show = NULL;
+        s_show[0] = 0;
+        if (esp_http_client_get_header(c, "X-Puffs-Show", &show) == ESP_OK && show) {
+            snprintf(s_show, sizeof(s_show), "%s", show);
+        }
         if (!sent || len < 0) {
             fail("Upload failed");
         } else if (status != 200) {

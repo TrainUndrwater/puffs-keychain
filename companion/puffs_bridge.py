@@ -54,6 +54,12 @@ BRIDGE_DEFAULTS = {
     "voice": "",                   # e.g. "Samantha"; empty = system default
     "tts_cmd": "",                 # for tts = "command": text on stdin, writes WAV to {out}
     "memory_minutes": 15,          # keep conversation context this long between questions
+    # Weather from Apple Weather, through a Shortcut on this Mac (see README).
+    # {out} is a temporary file the Shortcut's output is written to. "" turns weather off.
+    "weather_cmd": 'shortcuts run "Puffs Weather" --output-path {out}',
+    "weather_minutes": 30,
+    # Today's suggestion: your morning brief writes one line here (relative to vault).
+    "suggestion_file": "Puffs/Today.md",
 }
 SAMPLE_RATE = 16000
 
@@ -71,13 +77,170 @@ FILES_STYLE = (
 )
 
 
+# ---------------------------------------------------------------- weather
+
+WEATHER_KINDS = [   # first match wins
+    ("storm", ("thunder", "storm", "lightning")),
+    ("snow", ("snow", "sleet", "flurr", "hail", "blizzard", "ice", "freezing")),
+    ("rain", ("rain", "drizzle", "shower")),
+    ("fog", ("fog", "haze", "hazy", "smok", "mist", "dust")),
+    ("cloud", ("cloud", "overcast")),
+    ("sun", ("clear", "sun", "fair", "hot")),
+]
+
+
+def weather_kind(condition: str) -> str:
+    c = condition.lower()
+    for kind, words in WEATHER_KINDS:
+        if any(w in c for w in words):
+            return kind
+    return ""
+
+
+def parse_weather(raw: str) -> dict | None:
+    """Reads what the "Puffs Weather" Shortcut outputs: a dictionary (JSON),
+    "key: value" lines, or plain text. Keys used: condition, temp, high, low,
+    rain (chance of rain, in percent)."""
+    raw = raw.strip()
+    if not raw:
+        return None
+    data: dict = {}
+    try:
+        loaded = json.loads(raw)
+        if isinstance(loaded, dict):
+            data = {str(k).strip().lower(): v for k, v in loaded.items()}
+    except ValueError:
+        for line in raw.splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                data[k.strip().lower()] = v.strip()
+    if not data:
+        data = {"condition": raw.splitlines()[0][:40]}
+    cond = str(data.get("condition", "")).strip()
+    temp = str(data.get("temp", data.get("temperature", ""))).strip()
+    if temp and not temp.endswith("°") and "°" not in temp:
+        try:
+            temp = f"{round(float(temp))}°"
+        except ValueError:
+            pass
+    rain_txt = str(data.get("rain", data.get("precipitation chance", ""))).strip().rstrip("%")
+    try:
+        rain = int(float(rain_txt)) if rain_txt else None
+        if rain is not None and rain <= 1 and "." in rain_txt:
+            rain = int(float(rain_txt) * 100)   # 0.7 means 70%
+    except ValueError:
+        rain = None
+    kind = weather_kind(cond)
+    if rain is not None and rain >= 60 and kind not in ("storm", "snow"):
+        kind = "rain"
+    parts = [p for p in (temp, cond) if p]
+    if rain is not None and rain >= 30 and "rain" not in cond.lower():
+        parts.append(f"{rain}% rain")
+    hi, lo = str(data.get("high", "")).strip(), str(data.get("low", "")).strip()
+    text = ", ".join(parts)[:44]
+    spoken = text + (f", high {hi}, low {lo}" if hi and lo else "")
+    return {"kind": kind, "text": text, "spoken": spoken}
+
+
+def device_text(text: str | None) -> str | None:
+    """The keychain's fonts are plain ASCII, so tidy up what it shows."""
+    if not text:
+        return text
+    for a, b in (("°F", "F"), ("°C", "C"), ("°", ""), ("’", "'"), ("‘", "'"), ("“", '"'), ("”", '"'),
+                 ("–", "-"), ("—", "-"), ("…", "...")):
+        text = text.replace(a, b)
+    return text.encode("ascii", "ignore").decode()
+
+
+WEATHER_WORDS = re.compile(r"\b(weather|rain\w*|umbrella|forecast|temperature|snow\w*|sunny|cold|warm|hot|jacket|coat)\b", re.I)
+
+
+class Weather:
+    """Asks Apple Weather (through the Shortcut) every weather_minutes."""
+
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.current: dict | None = None
+        self.checked = 0.0
+        self._lock = threading.Lock()
+
+    def refresh(self) -> dict | None:
+        cmd = self.cfg.get("weather_cmd") or ""
+        if not cmd:
+            return None
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "weather.txt"
+            try:
+                r = subprocess.run(cmd.replace("{out}", shlex.quote(str(out))), shell=True,
+                                   capture_output=True, text=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                log("weather: the Shortcut took too long")
+                return self.current
+            raw = out.read_text(errors="replace") if out.exists() else r.stdout
+            if r.returncode != 0 and not raw.strip():
+                log(f"weather: {r.stderr.strip()[-200:] or 'Shortcut failed'}")
+                return self.current
+        w = parse_weather(raw)
+        with self._lock:
+            self.current = w or self.current
+            self.checked = time.time()
+        return self.current
+
+    def get(self) -> dict | None:
+        """Cached weather; refreshes in the background when it's stale."""
+        stale = time.time() - self.checked > self.cfg.get("weather_minutes", 30) * 60
+        if stale and self.cfg.get("weather_cmd") and self._lock.acquire(blocking=False):
+            self.checked = time.time()   # don't start two refreshes
+            self._lock.release()
+            threading.Thread(target=self.refresh, daemon=True).start()
+        return self.current
+
+    def for_device(self) -> dict | None:
+        w = self.get()
+        return {"kind": w["kind"], "text": device_text(w["text"])} if w else None
+
+    def for_claude(self) -> str:
+        w = self.get()
+        return f" Current local weather (from Apple Weather on the user's Mac): {w['spoken']}." if w else ""
+
+
+# ------------------------------------------------------------ suggestion
+
+def todays_suggestion(cfg: dict) -> str | None:
+    """First real line of <vault>/Puffs/Today.md, if it was written today.
+    Your morning brief in Claude writes it (see README), so nothing else is
+    contacted."""
+    rel = cfg.get("suggestion_file") or ""
+    if not rel:
+        return None
+    path = Path(cfg["vault"]).expanduser() / rel
+    try:
+        if dt.date.fromtimestamp(path.stat().st_mtime) != dt.date.today():
+            return None
+        text = path.read_text(errors="replace")
+    except OSError:
+        return None
+    if text.startswith("---"):          # skip YAML front matter
+        end = text.find("\n---", 3)
+        text = text[end + 4:] if end > 0 else ""
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):    # headings are titles, not the suggestion
+            continue
+        line = re.sub(r"^\s*([-*>]|\d+\.)\s*", "", line).strip()
+        line = re.sub(r"[*_`]", "", line)
+        if line:
+            return line[:150]
+    return None
+
+
 # ---------------------------------------------------------------- brains
 
 class Brain:
     """Remembers the conversation for `memory_minutes`, then starts fresh."""
 
-    def __init__(self, cfg: dict):
+    def __init__(self, cfg: dict, context=lambda: ""):
         self.cfg = cfg
+        self.context = context          # extra facts for Claude, e.g. the weather
         self.last = 0.0
         self.session_id = None          # claude-code
         self.history: list[dict] = []   # api
@@ -106,7 +269,7 @@ class Brain:
         cmd = [self.cfg["claude_bin"], "-p", text, "--output-format", "json",
                "--permission-mode", "acceptEdits",
                "--allowedTools", self.cfg["claude_tools"],
-               "--append-system-prompt", VOICE_STYLE + FILES_STYLE]
+               "--append-system-prompt", VOICE_STYLE + FILES_STYLE + self.context()]
         if self.session_id:
             cmd += ["--resume", self.session_id]
         r = subprocess.run(cmd, cwd=self.cfg["vault"], capture_output=True, text=True, timeout=300)
@@ -125,7 +288,7 @@ class Brain:
         resp = client.beta.messages.create(
             model=self.cfg["api_model"],
             max_tokens=2000,
-            system=VOICE_STYLE,
+            system=VOICE_STYLE + self.context(),
             messages=self.history,
             output_config={"effort": "low"},          # quick answers for voice
             betas=["server-side-fallback-2026-07-01"],
@@ -221,8 +384,8 @@ class Jobs:
 
 
 def status_payload(jobs: Jobs, extras: dict | None = None) -> dict:
-    """What GET /status returns to the keychain. weather and suggestion are
-    filled in by later features; the firmware already understands them."""
+    """What GET /status returns to the keychain. The suggestion is filled in
+    by a later feature; the firmware already understands it."""
     out = {"tasks": jobs.running(), "weather": None, "suggestion": None}
     out.update(extras or {})
     return out
@@ -253,7 +416,7 @@ def run_job(cfg: dict, name: str, command: list[str]) -> int:
 
 # ------------------------------------------------------------------ server
 
-def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None):
+def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Weather | None = None):
     lock = threading.Lock()   # one question at a time
     jobs = jobs or Jobs()
 
@@ -261,9 +424,11 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None):
         def log_message(self, *a):
             pass
 
-        def _reply(self, code: int, body: bytes, ctype="text/plain"):
+        def _reply(self, code: int, body: bytes, ctype="text/plain", headers: dict | None = None):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -277,7 +442,10 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None):
                 return self._reply(404, b"not found")
             if not self._authorized():
                 return self._reply(401, b"bad token")
-            self._reply(200, json.dumps(status_payload(jobs)).encode(), "application/json")
+            extras = {"suggestion": device_text(todays_suggestion(cfg))}
+            if weather:
+                extras["weather"] = weather.for_device()
+            self._reply(200, json.dumps(status_payload(jobs, extras)).encode(), "application/json")
 
         def do_POST(self):
             if self.path == "/task":
@@ -305,7 +473,12 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None):
                 except Exception as e:  # keep serving; tell the keychain it failed
                     log(f"error: {e}")
                     return self._reply(500, str(e).encode()[:200])
-            self._reply(200, audio, "audio/wav")
+            show = {}
+            if weather and question and WEATHER_WORDS.search(question):
+                w = weather.for_device()
+                if w:
+                    show["X-Puffs-Show"] = w["text"]   # the keychain shows it after answering
+            self._reply(200, audio, "audio/wav", show)
 
         def _task(self):
             if not self._authorized():
@@ -364,7 +537,15 @@ def main(argv=None) -> int:
             log("setup: " + pr)
         return 2
 
-    srv = http.server.ThreadingHTTPServer(("0.0.0.0", cfg["bridge_port"]), make_handler(cfg, Brain(cfg), Jobs()))
+    weather = Weather(cfg)
+    if cfg["weather_cmd"].startswith("shortcuts ") and not shutil.which("shortcuts"):
+        log("weather: the 'shortcuts' command needs macOS 12 or later; weather is off")
+        cfg["weather_cmd"] = ""
+    elif cfg["weather_cmd"]:
+        w = weather.refresh()
+        log("weather: " + (w["spoken"] if w else "no answer from the \"Puffs Weather\" Shortcut yet (see README)"))
+    srv = http.server.ThreadingHTTPServer(("0.0.0.0", cfg["bridge_port"]),
+                                          make_handler(cfg, Brain(cfg, weather.for_claude), Jobs(), weather))
     log(f"bridge listening on port {cfg['bridge_port']}, brain = {cfg['brain']}, vault = {cfg['vault']}")
     try:
         srv.serve_forever()

@@ -235,6 +235,9 @@ void app_main(void)
                     overlay_until = now_ms() + 4000;
                     avatar_set_status(talk_last_error());
                     status_until = overlay_until;
+                } else if (*talk_show_text()) {
+                    avatar_set_status(talk_show_text());   // e.g. "58F, Rain" after a weather question
+                    status_until = now_ms() + 8000;
                 }
                 break;
             case EV_SYNC_ACTIVE: syncing = true; break;

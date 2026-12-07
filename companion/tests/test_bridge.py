@@ -89,6 +89,33 @@ class BridgeTest(unittest.TestCase):
     def test_status_needs_token(self):
         self.assertEqual(self.get_status("nope")[0], 401)
 
+    def test_weather_and_suggestion_on_status(self):
+        t = Path(self.cfg["vault"])
+        (t / "Puffs").mkdir()
+        (t / "Puffs" / "Today.md").write_text("# Puffs\n- Take an umbrella — rain from 3 PM\n")
+        self.cfg["weather_cmd"] = "printf '%s' '{\"condition\":\"Rain\",\"temp\":\"58°F\",\"rain\":\"80\"}' > {out}"
+        w = puffs_bridge.Weather(self.cfg)
+        self.assertEqual(w.refresh()["kind"], "rain")
+        self.srv.RequestHandlerClass = puffs_bridge.make_handler(self.cfg, puffs_bridge.Brain(self.cfg), None, w)
+        status = self.get_status()[1]
+        self.assertEqual(status["weather"], {"kind": "rain", "text": "58F, Rain"})
+        self.assertEqual(status["suggestion"], "Take an umbrella - rain from 3 PM")
+        self.assertIn("58°F, Rain", w.for_claude())
+
+    def test_parse_weather(self):
+        w = puffs_bridge.parse_weather("Condition: Partly Cloudy\nTemp: 61\nRain: 0.7")
+        self.assertEqual((w["kind"], w["text"]), ("rain", "61°, Partly Cloudy, 70% rain"))
+        self.assertEqual(puffs_bridge.parse_weather("Snow showers")["kind"], "snow")
+        self.assertIsNone(puffs_bridge.parse_weather("  "))
+
+    def test_old_suggestion_ignored(self):
+        import os
+        f = Path(self.cfg["vault"]) / "Puffs" / "Today.md"
+        f.parent.mkdir()
+        f.write_text("Yesterday's idea")
+        os.utime(f, (0, 0))
+        self.assertIsNone(puffs_bridge.todays_suggestion(self.cfg))
+
     def test_speakable(self):
         self.assertEqual(puffs_bridge.speakable("**Hi** see [docs](https://x.y) - `ok`"), "Hi see docs - ok")
 

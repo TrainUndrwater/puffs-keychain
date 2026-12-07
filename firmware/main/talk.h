@@ -14,3 +14,5 @@
 bool talk_ask(const int16_t *samples, size_t n);
 bool talk_busy(void);
 const char *talk_last_error(void);
+// Short text to show after an answer (e.g. the weather). Empty if none.
+const char *talk_show_text(void);

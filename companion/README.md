@@ -95,6 +95,38 @@ The bridge must be running. The keychain checks `GET /status` every few
 seconds while it's on Wi-Fi. Weather and the morning suggestion will come
 through the same call.
 
+## Weather (Apple Weather, through a Shortcut)
+
+The bridge asks Apple Weather on your Mac every 30 minutes, so no new
+weather service is involved. The keychain shows rain (and the umbrella pose
+with hi-fi sprites), tapping the screen shows the temperature, and Claude
+knows the weather when you ask about it. After a weather question, the
+keychain also shows it on screen.
+
+Make the Shortcut once, in the Shortcuts app on your Mac:
+
+1. New shortcut, name it exactly **Puffs Weather**.
+2. Add **Get Current Weather** (Current Location). Allow location access when asked.
+3. Add **Dictionary** with these keys, each set to the Current Weather
+   variable with the matching detail picked: `condition` (Condition),
+   `temp` (Temperature), `high` (High), `low` (Low), `rain` (Precipitation Chance).
+4. Add **Stop and Output**, set to the Dictionary.
+
+Check it from Terminal:
+
+```bash
+shortcuts run "Puffs Weather" --output-path /tmp/w.txt; cat /tmp/w.txt
+```
+
+The bridge prints the weather when it starts. To turn weather off, set
+`"weather_cmd": ""` in `~/.config/puffs/config.json`.
+
+## Today's suggestion (from your morning brief)
+
+The keychain shows one line from `<vault>/Puffs/Today.md` when you tap the
+screen, as long as the file was written today. Have your morning brief in
+Claude write that line, so no other service is involved.
+
 ## Test
 
 ```bash
