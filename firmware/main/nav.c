@@ -30,7 +30,13 @@ LV_FONT_DECLARE(puffs_font_bold_22);   // big, readable chat text
 #define T_SOON       0x6E6963
 #define CHAT_MAX     20
 
-static lv_obj_t *s_home, *s_tray, *s_tray_veil, *s_notes, *s_chat_list, *s_settings;
+static lv_obj_t *s_home, *s_tray, *s_tray_veil, *s_notes, *s_chat_list, *s_chat_bfade, *s_settings;
+
+static void scroll_newest(void)
+{
+    lv_obj_update_layout(s_chat_list);
+    lv_obj_scroll_by(s_chat_list, 0, -lv_obj_get_scroll_bottom(s_chat_list), LV_ANIM_OFF);
+}
 static lv_obj_t *s_tile[3], *s_tile_ring[3], *s_tile_label[3], *s_rec_dot;
 static lv_obj_t *s_n_status_label, *s_n_timer, *s_n_btn, *s_n_btn_label, *s_n_face;
 static int s_chat_count;
@@ -184,7 +190,12 @@ static void drag_cb(lv_event_t *e)
             if (LV_ABS(dx) > LV_ABS(dy)) { s_drag = DRAG_IGNORE; return; }
             if (sheet_open(SHEET_CHAT))      { s_drag = DRAG_CHAT; s_base = 1; }
             else if (sheet_open(SHEET_TRAY)) { s_drag = DRAG_TRAY; s_base = 1; }
-            else if (dy > 0)                 { s_drag = DRAG_CHAT; s_base = 0; }
+            else if (dy > 0) {
+                s_drag = DRAG_CHAT;
+                s_base = 0;
+                scroll_newest();   // open at the newest
+                lv_obj_add_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
+            }
             else                             { s_drag = DRAG_TRAY; s_base = 0; }
             stop_settle(s_drag == DRAG_CHAT ? SHEET_CHAT : SHEET_TRAY);
         }
@@ -412,6 +423,13 @@ static void notes_tick(bool rec)
 #define C_PAL      0xF3EDE4
 #define C_PAL_INK  0x2A2724
 
+static void chat_scroll_cb(lv_event_t *e)
+{
+    bool at_newest = lv_obj_get_scroll_bottom(s_chat_list) <= 2;
+    if (at_newest) lv_obj_add_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_remove_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
+}
+
 static void build_chat(void)
 {
     // a black full-screen sheet on home that slides down from the top
@@ -420,18 +438,32 @@ static void build_chat(void)
     lv_obj_add_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN);
     lv_obj_t *chat = s_chat_sheet;
 
-    // a scrolling column; the newest message's bottom edge sits at y = 392
+    // a scrolling column, clipped at y = 404 so it never covers the grabber.
+    // The newest message's bottom edge sits at y = 392. It is 426 wide with a
+    // 40 px left pad so bubbles stay centred on 233 and the scrollbar lands at x ~ 420.
     s_chat_list = lv_obj_create(chat);
     lv_obj_remove_style_all(s_chat_list);
-    lv_obj_set_size(s_chat_list, 466, 406);   // newest bubble ends at y = 392
+    lv_obj_set_size(s_chat_list, 426, 404);
     lv_obj_set_pos(s_chat_list, 0, 0);
+    lv_obj_set_style_pad_left(s_chat_list, 40, 0);
     lv_obj_set_flex_flow(s_chat_list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_chat_list, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(s_chat_list, 14, 0);
     lv_obj_set_style_pad_top(s_chat_list, 120, 0);
-    lv_obj_set_style_pad_bottom(s_chat_list, 14, 0);
-    lv_obj_set_scrollbar_mode(s_chat_list, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_remove_flag(s_chat_list, LV_OBJ_FLAG_CLICKABLE);   // the finger drives the sheet, not the list
+    lv_obj_set_style_pad_bottom(s_chat_list, 12, 0);
+    // dragging anywhere but the grabber scrolls the history (with momentum)
+    lv_obj_add_flag(s_chat_list, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM);
+    lv_obj_remove_flag(s_chat_list, LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_scroll_dir(s_chat_list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(s_chat_list, LV_SCROLLBAR_MODE_ACTIVE);
+    lv_obj_set_style_width(s_chat_list, 4, LV_PART_SCROLLBAR);
+    lv_obj_set_style_radius(s_chat_list, 2, LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_color(s_chat_list, lv_color_hex(COL_TEXT), LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_opa(s_chat_list, 71, LV_PART_SCROLLBAR);    // ~28%
+    lv_obj_set_style_pad_top(s_chat_list, 110, LV_PART_SCROLLBAR);  // 200 px track from y = 110
+    lv_obj_set_style_pad_bottom(s_chat_list, 404 - 310, LV_PART_SCROLLBAR);
+    lv_obj_set_style_pad_right(s_chat_list, 2, LV_PART_SCROLLBAR);
+    lv_obj_add_event_cb(s_chat_list, chat_scroll_cb, LV_EVENT_SCROLL, NULL);
 
     // older messages fade out at the top
     lv_obj_t *fade = box(chat, 466, 120, 0, 0x000000);
@@ -441,9 +473,22 @@ static void build_chat(void)
     lv_obj_set_style_bg_grad_opa(fade, LV_OPA_TRANSP, 0);
     lv_obj_set_pos(fade, 0, 0);
 
-    // grabber: swipe up to close
+    // when scrolled back from the newest, fade the bottom edge (y 376-404)
+    s_chat_bfade = box(chat, 466, 28, 0, 0x000000);
+    lv_obj_set_style_bg_grad_dir(s_chat_bfade, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_grad_color(s_chat_bfade, lv_color_black(), 0);
+    lv_obj_set_style_bg_main_opa(s_chat_bfade, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_grad_opa(s_chat_bfade, LV_OPA_COVER, 0);
+    lv_obj_set_pos(s_chat_bfade, 0, 376);
+    lv_obj_add_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
+
+    // grabber: only a drag starting down here (y > 398) closes chat
     lv_obj_t *grab = box(chat, 56, 7, 4, 0x9A958F);
     lv_obj_set_pos(grab, 205, 418);
+    lv_obj_t *zone = box(chat, 466, 466 - 398, 0, 0);
+    lv_obj_set_style_bg_opa(zone, LV_OPA_TRANSP, 0);
+    lv_obj_set_pos(zone, 0, 398);
+    lv_obj_add_flag(zone, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE);   // presses reach home's drag handler
 
     lv_obj_t *empty = label(s_chat_list, &puffs_font_bold_22, COL_MUTED, "Hold the button\nto ask Claude.");
     lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
@@ -481,8 +526,7 @@ void nav_add_chat(const char *you, const char *claude)
     bubble(you && *you ? you : "(not heard)", true);
     bubble(claude && *claude ? claude : "...", false);
     s_chat_count++;
-    lv_obj_update_layout(s_chat_list);
-    lv_obj_scroll_to_y(s_chat_list, LV_COORD_MAX, LV_ANIM_OFF);
+    scroll_newest();
     bsp_display_unlock();
 }
 

@@ -4,6 +4,8 @@
 //   home --drag down-->   chat history sheet slides down from the top
 //   Both sheets follow the finger, then spring open or shut on release
 //   (flick speed or past halfway). Drag back, or tap outside the tray, to close.
+//   In chat, only a drag from the bottom grabber (y > 398) closes it; anywhere
+//   else scrolls the history.
 //   notetaker, settings --swipe down or BOOT--> home
 //
 // Note-taking also still starts from home with a BOOT tap.

@@ -71,7 +71,7 @@ ul{margin:8px 0 0;padding-left:20px;color:var(--soft);font-size:15px}
 <div>
 <div class="lab">Screen</div>
 <div class="row" id="navs"><button type="button" data-n="home" aria-pressed="true">Home</button><button type="button" data-n="tray" aria-pressed="false">Tray (swipe up)</button><button type="button" data-n="notetaker" aria-pressed="false">Notetaker</button><button type="button" data-n="chat" aria-pressed="false">Chat (swipe down)</button><button type="button" data-n="settings" aria-pressed="false">Settings</button></div>
-<div class="note">On the screen itself: swipe up for the tray, swipe down for chat, tap a tile, tap Start.</div>
+<div class="note">On the screen itself: swipe up for the tray, swipe down for chat (drag inside it to scroll, drag the bottom bar up to close), tap a tile, tap Start.</div>
 </div>
 
 <div>
@@ -548,7 +548,8 @@ function frame() {
 // ---- device navigation (tray, notetaker, chat, settings) ----
 let btnAt = -9, trayAt = 0, screen = 'home', trayTab = 'notetaker', rec = false, recStart = 0, setSel = 0, toast = null;
 const SET_ROWS = ['Connectivity', 'Appearance', 'Device', 'Agent', 'Security', 'Sound'];
-const CHAT = [['you', 'Add a Lego set to the Christmas list'], ['pal', 'Done. The Lego set is on the Christmas list.'], ['you', 'What time is pickup tomorrow?'], ['pal', 'School pickup is at 3:15 PM. Want a reminder at 3?']];
+let chatScroll = 0, chatMax = 0;
+const CHAT = [['you', 'What’s the weather this afternoon?'], ['pal', 'Rain from 3 PM, around 58°. Bring the umbrella.'], ['you', 'Remind me to call Grandma at 6'], ['pal', 'Okay. I’ll ping you at 6 PM.'], ['you', 'Add a Lego set to the Christmas list'], ['pal', 'Done. The Lego set is on the Christmas list.'], ['you', 'What time is pickup tomorrow?'], ['pal', 'School pickup is at 3:15 PM. Want a reminder at 3?']];
 const NC = {panel: '#1C1A18', chip: '#3A3632', text: '#F3EDE4', muted: '#BDB3A6', green: '#2FA764', red: '#FF5A4E', tile: '#34312E', tileSel: '#5C5650', bubble: '#1F3D2E'};
 function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); }
 function txt(s, x, y, size, col, weight, align) { ctx.fillStyle = col; ctx.font = (weight || 800) + ' ' + size + 'px Nunito, sans-serif'; ctx.textAlign = align || 'center'; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y); ctx.textBaseline = 'alphabetic'; }
@@ -615,7 +616,10 @@ function drawNav(t, keep, which, v) {
       const bw = who === 'you' ? tw + PX * 2 : MAXW, bh = lines.length * LH + PY * 2;
       return {who, lines, bw, bh};
     });
-    let y = 392;
+    const total = items.reduce((a, it) => a + it.bh + 14, 0);
+    chatMax = Math.max(0, total - 330); chatScroll = Math.max(0, Math.min(chatMax, chatScroll));
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, S, 404); ctx.clip();
+    let y = 392 + chatScroll;
     for (let i = items.length - 1; i >= 0 && y > -60; i--) {
       const it = items[i]; y -= it.bh; const cx = it.who === 'you' ? 233 + OFF : 233 - OFF, x0 = cx - it.bw / 2;
       ctx.fillStyle = it.who === 'you' ? '#EE8A2A' : '#F3EDE4';
@@ -623,7 +627,10 @@ function drawNav(t, keep, which, v) {
       it.lines.forEach((l, j) => txt(l, cx, y + PY + LH / 2 + j * LH, F, it.who === 'you' ? '#FFFFFF' : '#2A2724', 700));
       y -= 14;
     }
-    ctx.fillStyle = '#9A958F'; rr(205, 418, 56, 7, 3.5); ctx.fill(); // grabber: swipe up to close
+    if (chatScroll > 0) { const gb = ctx.createLinearGradient(0, 376, 0, 404); gb.addColorStop(0, 'rgba(0,0,0,0)'); gb.addColorStop(1, 'rgba(0,0,0,1)'); ctx.fillStyle = gb; ctx.fillRect(0, 376, S, 28); }
+    ctx.restore();
+    if (chatMax > 0) { const trk = 200, th = Math.max(36, trk * 330 / (330 + chatMax)), ty = 110 + (trk - th) * (1 - chatScroll / chatMax); ctx.fillStyle = 'rgba(243,237,228,0.28)'; rr(420, ty, 4, th, 2); ctx.fill(); }
+    ctx.fillStyle = '#9A958F'; rr(205, 418, 56, 7, 3.5); ctx.fill(); // grabber: drag it up to close
     const g = ctx.createLinearGradient(0, 0, 0, 120); g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g; ctx.fillRect(0, 0, S, 120);
     ctx.restore();
@@ -667,11 +674,13 @@ ov.addEventListener('pointerdown', e => { p0 = pt(e); p0.push(performance.now())
 ov.addEventListener('pointermove', e => {
   if (!p0) return; const [, y] = pt(e), dy = y - p0[1];
   if (!drag && Math.abs(dy) > 8) {
-    if (screen === 'home') drag = {n: dy > 0 ? 'chat' : 'tray', base: 0};
-    else if (screen === 'chat' && dy < 0) drag = {n: 'chat', base: 1};
+    if (screen === 'home') { drag = {n: dy > 0 ? 'chat' : 'tray', base: 0}; chatScroll = 0; }
+    else if (screen === 'chat' && p0[1] > 398 && dy < 0) drag = {n: 'chat', base: 1};
+    else if (screen === 'chat') drag = {n: 'scroll', base: chatScroll};
     else if (screen === 'tray' && dy > 0) drag = {n: 'tray', base: 1};
     else drag = {n: null};
   }
+  if (drag && drag.n === 'scroll') { chatScroll = Math.max(0, Math.min(chatMax, drag.base + dy)); return; }
   if (drag && drag.n) {
     const s = sheets[drag.n]; s.a = null;
     const raw = drag.n === 'chat' ? drag.base + dy / S : drag.base - dy / 240;
@@ -683,7 +692,7 @@ ov.addEventListener('pointerup', e => {
   if (!p0) return; const [x, y] = pt(e), dy = y - p0[1], t0 = p0[2]; p0 = null;
   const now = performance.now() / 1000;
   if (drag) {
-    const d = drag; drag = null; if (!d.n) return;
+    const d = drag; drag = null; if (!d.n || d.n === 'scroll') return;
     const vel = dy / Math.max(1, performance.now() - t0), v = sheets[d.n].v;   // px per ms
     const open = d.n === 'chat' ? (vel > 0.6 ? true : vel < -0.6 ? false : v > 0.5) : (vel < -0.6 ? true : vel > 0.6 ? false : v > 0.5);
     if (open) { settle(d.n, 1); screen = d.n; } else { settle(d.n, 0); screen = 'home'; }
