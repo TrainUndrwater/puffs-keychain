@@ -1,4 +1,5 @@
 #include "nav.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "bsp/esp-bsp.h"
@@ -188,6 +189,31 @@ static void build_tray(void)
 
 static void notes_btn_cb(lv_event_t *e) { app_post(EV_UI_NOTE_TOGGLE, 0); }
 
+// squish to 90%, then spring past 100% and settle (380 ms); only the button redraws
+static void squish_exec(void *obj, int32_t v)
+{
+    float u = v / 1000.0f, sc;
+    if (u < 0.3f) {
+        sc = 1.0f - 0.1f * (u / 0.3f);
+    } else {
+        float w = (u - 0.3f) / 0.7f;
+        sc = 1.0f - 0.1f * cosf(6.2832f * w) * (1.0f - w);
+    }
+    lv_obj_set_style_transform_scale(obj, (int32_t)(256 * sc), 0);
+}
+
+static void squish_cb(lv_event_t *e)
+{
+    lv_obj_t *b = lv_event_get_target(e);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, b);
+    lv_anim_set_exec_cb(&a, squish_exec);
+    lv_anim_set_values(&a, 0, 1000);
+    lv_anim_set_duration(&a, 380);
+    lv_anim_start(&a);
+}
+
 // warm amber card look (avatar/nav/2-notetaker-amber-*.png)
 #define N_BG     0xF4BE4A
 #define N_INK    0x5B3A10
@@ -247,6 +273,9 @@ static void build_notes(void)
     lv_obj_set_style_shadow_width(s_n_btn, 0, 0);
     lv_obj_set_style_bg_color(s_n_btn, lv_color_hex(N_START), 0);
     lv_obj_add_event_cb(s_n_btn, notes_btn_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(s_n_btn, squish_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_set_style_transform_pivot_x(s_n_btn, 130, 0);   // scale around its centre
+    lv_obj_set_style_transform_pivot_y(s_n_btn, 34, 0);
     s_n_btn_label = label(s_n_btn, &lv_font_montserrat_28, 0xFFFFFF, "Start");
     lv_obj_center(s_n_btn_label);
 
