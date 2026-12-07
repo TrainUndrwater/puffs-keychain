@@ -289,10 +289,10 @@ static void build_chat(void)
 {
     s_chat = new_screen();
 
-    // a scrolling column; the newest message's bottom edge sits at y = 396
+    // a scrolling column; the newest message's bottom edge sits at y = 392
     s_chat_list = lv_obj_create(s_chat);
     lv_obj_remove_style_all(s_chat_list);
-    lv_obj_set_size(s_chat_list, 466, 410);
+    lv_obj_set_size(s_chat_list, 466, 406);   // newest bubble ends at y = 392
     lv_obj_set_pos(s_chat_list, 0, 0);
     lv_obj_set_flex_flow(s_chat_list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_chat_list, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -310,6 +310,10 @@ static void build_chat(void)
     lv_obj_set_style_bg_main_opa(fade, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_grad_opa(fade, LV_OPA_TRANSP, 0);
     lv_obj_set_pos(fade, 0, 0);
+
+    // grabber: swipe up to close
+    lv_obj_t *grab = box(s_chat, 56, 7, 4, 0x9A958F);
+    lv_obj_set_pos(grab, 205, 418);
 
     lv_obj_t *empty = label(s_chat_list, &puffs_font_bold_22, COL_MUTED, "Hold the button\nto ask Claude.");
     lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
