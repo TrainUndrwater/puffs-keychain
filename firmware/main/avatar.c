@@ -203,7 +203,7 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
     return l;
 }
 
-static void touch_cb(lv_event_t *e) { app_post(EV_TOUCH, 0); }
+
 static void confirm_cb(lv_event_t *e) { app_post(EV_CONFIRM, (int)(intptr_t)lv_event_get_user_data(e)); }
 
 static lv_obj_t *round_button(int cx, int cy, uint32_t color, const char *symbol, int answer)
@@ -267,7 +267,7 @@ void avatar_init(void)
     lv_obj_set_style_bg_color(s_scr, lv_color_black(), 0);   // black = pixels off
     lv_obj_set_style_bg_opa(s_scr, LV_OPA_COVER, 0);
     lv_obj_remove_flag(s_scr, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(s_scr, touch_cb, LV_EVENT_CLICKED, NULL);
+    // taps (EV_TOUCH) come from nav.c, which tells taps from drags
 
     // edge ring for listening / recording / syncing
     s_ring = lv_arc_create(s_scr);

@@ -1,9 +1,9 @@
 // Screens beyond the home critter, and swipe gestures between them.
 //
-//   home --swipe up-->    tray over the dimmed critter: Camera (soon), Notetaker, Settings
-//   home --swipe down-->  chat history with Claude
-//   tray --swipe down-->  closes it
-//   chat --swipe up-->    home
+//   home --drag up-->     tray card over the dimmed critter: Camera (soon), Notetaker, Settings
+//   home --drag down-->   chat history sheet slides down from the top
+//   Both sheets follow the finger, then spring open or shut on release
+//   (flick speed or past halfway). Drag back, or tap outside the tray, to close.
 //   notetaker, settings --swipe down or BOOT--> home
 //
 // Note-taking also still starts from home with a BOOT tap.

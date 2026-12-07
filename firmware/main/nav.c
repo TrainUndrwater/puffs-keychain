@@ -30,11 +30,10 @@ LV_FONT_DECLARE(puffs_font_bold_22);   // big, readable chat text
 #define T_SOON       0x6E6963
 #define CHAT_MAX     20
 
-static lv_obj_t *s_home, *s_tray, *s_tray_veil, *s_notes, *s_chat, *s_chat_list, *s_settings;
+static lv_obj_t *s_home, *s_tray, *s_tray_veil, *s_notes, *s_chat_list, *s_settings;
 static lv_obj_t *s_tile[3], *s_tile_ring[3], *s_tile_label[3], *s_rec_dot;
 static lv_obj_t *s_n_status_label, *s_n_timer, *s_n_btn, *s_n_btn_label, *s_n_face;
 static int s_chat_count;
-static bool s_tray_open;
 
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, const char *text)
 {
@@ -81,32 +80,136 @@ static void go(lv_obj_t *scr, lv_screen_load_anim_t anim)
 
 // ------------------------------------------------------------------- tray
 
-static void anim_y(void *o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
-static void anim_opa(void *o, int32_t v) { lv_obj_set_style_bg_opa(o, v, 0); }
+// ----------------------------------------------------------------- sheets
+//
+// The tray and the chat are sheets on the home screen that follow the finger.
+// Each has a progress v: 0 closed, 1 open. On release they spring to 0 or 1.
 
-static void tray_show(bool open)
+enum { SHEET_TRAY = 0, SHEET_CHAT = 1 };
+static float s_v[2];                    // progress of each sheet
+static lv_obj_t *s_chat_sheet;
+
+static void apply_sheet(int which, float v)
 {
-    if (open == s_tray_open) return;
-    s_tray_open = open;
+    s_v[which] = v;
+    float shown = v < 0 ? 0 : v;
+    if (which == SHEET_TRAY) {
+        lv_obj_set_style_translate_y(s_tray, (int32_t)((1.0f - v) * 240), 0);
+        float veil = shown > 1 ? 1 : shown;
+        lv_obj_set_style_bg_opa(s_tray_veil, (lv_opa_t)(153 * veil), 0);   // up to 60% black
+        if (shown > 0) {
+            lv_obj_remove_flag(s_tray, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(s_tray_veil, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_tray, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(s_tray_veil, LV_OBJ_FLAG_HIDDEN);
+        }
+    } else {
+        lv_obj_set_style_translate_y(s_chat_sheet, (int32_t)((v - 1.0f) * 466), 0);
+        if (shown > 0) lv_obj_remove_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void settle_exec_tray(void *unused, int32_t v) { apply_sheet(SHEET_TRAY, v / 1000.0f); }
+static void settle_exec_chat(void *unused, int32_t v) { apply_sheet(SHEET_CHAT, v / 1000.0f); }
+
+// spring from wherever the finger let go to fully open or closed
+static void settle(int which, bool open)
+{
+    lv_anim_exec_xcb_t cb = which == SHEET_TRAY ? settle_exec_tray : settle_exec_chat;
+    lv_anim_delete(&s_v[which], cb);
     lv_anim_t a;
     lv_anim_init(&a);
-    lv_anim_set_var(&a, s_tray);
-    lv_anim_set_exec_cb(&a, anim_y);
-    lv_anim_set_values(&a, open ? 240 : 0, open ? 0 : 280);
-    lv_anim_set_duration(&a, open ? 500 : 200);
-    lv_anim_set_path_cb(&a, open ? lv_anim_path_overshoot : lv_anim_path_ease_in);   // a little bounce
+    lv_anim_set_var(&a, &s_v[which]);
+    lv_anim_set_exec_cb(&a, cb);
+    lv_anim_set_values(&a, (int32_t)(s_v[which] * 1000), open ? 1000 : 0);
+    lv_anim_set_duration(&a, 450);
+    lv_anim_set_path_cb(&a, open ? lv_anim_path_overshoot : lv_anim_path_ease_out);
     lv_anim_start(&a);
-    lv_anim_set_var(&a, s_tray_veil);
-    lv_anim_set_exec_cb(&a, anim_opa);
-    lv_anim_set_values(&a, open ? 0 : 153, open ? 153 : 0);   // home dims to 60% black
-    lv_anim_set_duration(&a, open ? 250 : 200);
-    lv_anim_set_path_cb(&a, lv_anim_path_linear);
-    lv_anim_start(&a);
-    if (open) {
-        lv_obj_remove_flag(s_tray, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(s_tray_veil, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_add_flag(s_tray_veil, LV_OBJ_FLAG_HIDDEN);   // tray slides out; hidden next open
+}
+
+static void stop_settle(int which)
+{
+    lv_anim_delete(&s_v[which], which == SHEET_TRAY ? settle_exec_tray : settle_exec_chat);
+}
+
+static bool sheet_open(int which) { return s_v[which] > 0.5f; }
+
+static void tray_show(bool open) { settle(SHEET_TRAY, open); }
+
+// ------------------------------------------------------------------ drag
+
+enum { DRAG_NONE, DRAG_TRAY, DRAG_CHAT, DRAG_IGNORE };
+static int s_drag = DRAG_NONE;
+static bool s_last_was_drag;
+static lv_point_t s_p0, s_plast;
+static uint32_t s_tlast;
+static float s_base, s_vel;             // velocity in px/ms, positive = finger moving down
+
+static float rubber(float raw)
+{
+    if (raw > 1) return 1 + (raw - 1) * 0.25f;
+    return raw < 0 ? 0 : raw;
+}
+
+static void drag_cb(lv_event_t *e)
+{
+    if (lv_screen_active() != s_home) return;
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_indev_t *indev = lv_indev_active();
+    if (!indev) return;
+    lv_point_t p;
+    lv_indev_get_point(indev, &p);
+    uint32_t now = lv_tick_get();
+
+    if (code == LV_EVENT_PRESSED) {
+        s_drag = DRAG_NONE;
+        s_last_was_drag = false;
+        s_p0 = s_plast = p;
+        s_tlast = now;
+        s_vel = 0;
+        return;
+    }
+    int dx = p.x - s_p0.x, dy = p.y - s_p0.y;
+    if (code == LV_EVENT_PRESSING) {
+        uint32_t dt = now - s_tlast;
+        if (dt > 0) {   // smoothed finger speed
+            s_vel = 0.6f * s_vel + 0.4f * (float)(p.y - s_plast.y) / (float)dt;
+            s_plast = p;
+            s_tlast = now;
+        }
+        if (s_drag == DRAG_NONE) {
+            if (LV_ABS(dx) < 8 && LV_ABS(dy) < 8) return;          // still a tap
+            if (LV_ABS(dx) > LV_ABS(dy)) { s_drag = DRAG_IGNORE; return; }
+            if (sheet_open(SHEET_CHAT))      { s_drag = DRAG_CHAT; s_base = 1; }
+            else if (sheet_open(SHEET_TRAY)) { s_drag = DRAG_TRAY; s_base = 1; }
+            else if (dy > 0)                 { s_drag = DRAG_CHAT; s_base = 0; }
+            else                             { s_drag = DRAG_TRAY; s_base = 0; }
+            stop_settle(s_drag == DRAG_CHAT ? SHEET_CHAT : SHEET_TRAY);
+        }
+        if (s_drag == DRAG_CHAT) apply_sheet(SHEET_CHAT, rubber(s_base + dy / 466.0f));
+        else if (s_drag == DRAG_TRAY) apply_sheet(SHEET_TRAY, rubber(s_base - dy / 240.0f));
+        return;
+    }
+    if (code == LV_EVENT_RELEASED) {
+        if (s_drag == DRAG_CHAT || s_drag == DRAG_TRAY) {
+            int which = s_drag == DRAG_CHAT ? SHEET_CHAT : SHEET_TRAY;
+            float toward_open = which == SHEET_CHAT ? s_vel : -s_vel;
+            bool open = toward_open > 0.6f ? true : toward_open < -0.6f ? false : s_v[which] > 0.5f;
+            settle(which, open);
+            s_last_was_drag = true;
+        } else if (s_drag == DRAG_NONE) {
+            // a tap: outside the tray card closes the tray; on plain home it's EV_TOUCH
+            if (sheet_open(SHEET_TRAY)) {
+                if (p.y < 212 || p.y > 392 || p.x < 73 || p.x > 393) tray_show(false);
+            } else if (!sheet_open(SHEET_CHAT)) {
+                app_post(EV_TOUCH, 0);
+            }
+        } else {
+            s_last_was_drag = true;
+        }
+        s_drag = DRAG_NONE;
     }
 }
 
@@ -123,16 +226,12 @@ static void select_tile(int which)
 
 static void tile_cb(lv_event_t *e)
 {
+    if (s_last_was_drag) return;
     int which = (int)(intptr_t)lv_event_get_user_data(e);
     select_tile(which);
     if (which == 0) return;                  // camera: coming later
     tray_show(false);
     go(which == 1 ? s_notes : s_settings, LV_SCR_LOAD_ANIM_FADE_IN);
-}
-
-static void tray_outside_cb(lv_event_t *e)
-{
-    if (lv_event_get_target(e) == s_tray) tray_show(false);
 }
 
 static void tray_tile(int i, int cx, const char *symbol, const char *name)
@@ -145,7 +244,7 @@ static void tray_tile(int i, int cx, const char *symbol, const char *name)
     lv_obj_add_flag(s_tile_ring[i], LV_OBJ_FLAG_HIDDEN);
 
     s_tile[i] = box(s_tray, 76, 76, 20, T_TILE);
-    lv_obj_add_flag(s_tile[i], LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(s_tile[i], LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE);   // drags still reach home
     lv_obj_set_ext_click_area(s_tile[i], 8);
     at(s_tile[i], cx, 292);
     lv_obj_add_event_cb(s_tile[i], tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
@@ -167,8 +266,7 @@ static void build_tray(void)
     s_tray = box(s_home, 466, 466, 0, 0);
     lv_obj_set_style_bg_opa(s_tray, LV_OPA_TRANSP, 0);
     lv_obj_center(s_tray);
-    lv_obj_add_flag(s_tray, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(s_tray, tray_outside_cb, LV_EVENT_CLICKED, NULL);   // tap outside the card closes it
+    lv_obj_add_flag(s_tray, LV_OBJ_FLAG_HIDDEN);
     lv_obj_t *card = box(s_tray, 320, 180, 36, T_CARD);
     lv_obj_set_pos(card, 73, 212);
     lv_obj_t *grab = box(s_tray, 44, 6, 3, T_GRAB);
@@ -316,10 +414,14 @@ static void notes_tick(bool rec)
 
 static void build_chat(void)
 {
-    s_chat = new_screen();
+    // a black full-screen sheet on home that slides down from the top
+    s_chat_sheet = box(s_home, 466, 466, 0, 0x000000);
+    lv_obj_center(s_chat_sheet);
+    lv_obj_add_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t *chat = s_chat_sheet;
 
     // a scrolling column; the newest message's bottom edge sits at y = 392
-    s_chat_list = lv_obj_create(s_chat);
+    s_chat_list = lv_obj_create(chat);
     lv_obj_remove_style_all(s_chat_list);
     lv_obj_set_size(s_chat_list, 466, 406);   // newest bubble ends at y = 392
     lv_obj_set_pos(s_chat_list, 0, 0);
@@ -328,12 +430,11 @@ static void build_chat(void)
     lv_obj_set_style_pad_row(s_chat_list, 14, 0);
     lv_obj_set_style_pad_top(s_chat_list, 120, 0);
     lv_obj_set_style_pad_bottom(s_chat_list, 14, 0);
-    lv_obj_set_scroll_dir(s_chat_list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_chat_list, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_add_flag(s_chat_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_remove_flag(s_chat_list, LV_OBJ_FLAG_CLICKABLE);   // the finger drives the sheet, not the list
 
     // older messages fade out at the top
-    lv_obj_t *fade = box(s_chat, 466, 120, 0, 0x000000);
+    lv_obj_t *fade = box(chat, 466, 120, 0, 0x000000);
     lv_obj_set_style_bg_grad_dir(fade, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_grad_color(fade, lv_color_black(), 0);
     lv_obj_set_style_bg_main_opa(fade, LV_OPA_COVER, 0);
@@ -341,7 +442,7 @@ static void build_chat(void)
     lv_obj_set_pos(fade, 0, 0);
 
     // grabber: swipe up to close
-    lv_obj_t *grab = box(s_chat, 56, 7, 4, 0x9A958F);
+    lv_obj_t *grab = box(chat, 56, 7, 4, 0x9A958F);
     lv_obj_set_pos(grab, 205, 418);
 
     lv_obj_t *empty = label(s_chat_list, &puffs_font_bold_22, COL_MUTED, "Hold the button\nto ask Claude.");
@@ -422,21 +523,8 @@ static void build_settings(void)
 
 static void gesture_cb(lv_event_t *e)
 {
-    lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
-    lv_obj_t *scr = lv_screen_active();
-    if (scr == s_home) {
-        if (s_tray_open) {
-            if (dir == LV_DIR_BOTTOM) tray_show(false);
-        } else if (dir == LV_DIR_TOP) {
-            tray_show(true);
-        } else if (dir == LV_DIR_BOTTOM) {
-            go(s_chat, LV_SCR_LOAD_ANIM_MOVE_BOTTOM);
-        }
-    } else if (scr == s_chat) {
-        if (dir == LV_DIR_TOP) go(s_home, LV_SCR_LOAD_ANIM_MOVE_TOP);
-    } else if (dir == LV_DIR_BOTTOM) {   // notetaker, settings
-        go(s_home, LV_SCR_LOAD_ANIM_FADE_IN);
-    }
+    // notetaker and settings: swipe down for home
+    if (lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_BOTTOM) go(s_home, LV_SCR_LOAD_ANIM_FADE_IN);
 }
 
 // --------------------------------------------------------------- public
@@ -449,8 +537,15 @@ void nav_init(lv_obj_t *home)
     build_notes();
     build_chat();
     build_settings();
-    lv_obj_t *screens[] = { s_home, s_notes, s_chat, s_settings };
-    for (int i = 0; i < 4; i++) lv_obj_add_event_cb(screens[i], gesture_cb, LV_EVENT_GESTURE, NULL);
+    apply_sheet(SHEET_TRAY, 0);
+    apply_sheet(SHEET_CHAT, 0);
+    lv_obj_add_event_cb(s_notes, gesture_cb, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(s_settings, gesture_cb, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_remove_flag(s_home, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_flag(s_home, LV_OBJ_FLAG_CLICKABLE);
     bsp_display_unlock();
 }
 
@@ -460,9 +555,6 @@ void nav_tick(void)
     bool rec = audio_note_active();
     if (rec) lv_obj_remove_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
-    if (!s_tray_open && !lv_obj_has_flag(s_tray, LV_OBJ_FLAG_HIDDEN) && !lv_anim_get(s_tray, anim_y)) {
-        lv_obj_add_flag(s_tray, LV_OBJ_FLAG_HIDDEN);    // finished sliding away
-    }
     if (lv_screen_active() == s_notes) notes_tick(rec);
     bsp_display_unlock();
 }
@@ -471,14 +563,17 @@ void nav_home(void)
 {
     bsp_display_lock(-1);
     if (lv_screen_active() != s_home) lv_screen_load(s_home);
-    tray_show(false);
+    stop_settle(SHEET_TRAY);
+    stop_settle(SHEET_CHAT);
+    apply_sheet(SHEET_TRAY, 0);
+    apply_sheet(SHEET_CHAT, 0);
     bsp_display_unlock();
 }
 
 bool nav_on_home(void)
 {
     bsp_display_lock(-1);
-    bool home = lv_screen_active() == s_home && !s_tray_open;
+    bool home = lv_screen_active() == s_home && s_v[SHEET_TRAY] <= 0 && s_v[SHEET_CHAT] <= 0;
     bsp_display_unlock();
     return home;
 }
