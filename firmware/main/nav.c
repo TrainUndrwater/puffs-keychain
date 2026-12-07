@@ -1,0 +1,382 @@
+#include "nav.h"
+#include <stdio.h>
+#include <string.h>
+#include "bsp/esp-bsp.h"
+#include "app.h"
+#include "audio.h"
+#include "sprites.h"
+
+// palette from the avatar mocks (avatar/nav/)
+#define COL_PANEL    0x1C1A18
+#define COL_CHIP     0x3A3632
+#define COL_TEXT     0xF3EDE4
+#define COL_MUTED    0xBDB3A6
+#define COL_GREEN    0x2FA764
+#define COL_RED      0xFF5A4E
+#define COL_GRABBER  0x4A4540
+#define COL_CLAUDE   0x1F3D2E
+#define COL_TILE     0x34312E
+#define COL_TILE_SEL 0x5C5650
+#define COL_SEP      0x2A2724
+#define CHAT_MAX     20
+
+static lv_obj_t *s_home, *s_tray, *s_tray_veil, *s_notes, *s_chat, *s_chat_list, *s_settings;
+static lv_obj_t *s_tile[3], *s_tile_ring[3], *s_tile_label[3], *s_rec_dot;
+static lv_obj_t *s_n_status, *s_n_status_label, *s_n_timer, *s_n_btn, *s_n_btn_label, *s_n_face;
+static int s_chat_count;
+static bool s_tray_open;
+
+static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, const char *text)
+{
+    lv_obj_t *l = lv_label_create(parent);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    lv_label_set_text(l, text);
+    lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+    return l;
+}
+
+static lv_obj_t *box(lv_obj_t *parent, int w, int h, int radius, uint32_t color)
+{
+    lv_obj_t *o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(o, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_size(o, w, h);
+    lv_obj_set_style_radius(o, radius, 0);
+    lv_obj_set_style_bg_color(o, lv_color_hex(color), 0);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    return o;
+}
+
+// place by centre point, as the mocks give them
+static void at(lv_obj_t *o, int cx, int cy)
+{
+    lv_obj_align(o, LV_ALIGN_CENTER, cx - 233, cy - 233);
+}
+
+static lv_obj_t *new_screen(void)
+{
+    lv_obj_t *s = lv_obj_create(NULL);
+    lv_obj_set_style_bg_color(s, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(s, LV_OBJ_FLAG_SCROLLABLE);
+    return s;
+}
+
+static void go(lv_obj_t *scr, lv_screen_load_anim_t anim)
+{
+    if (lv_screen_active() != scr) lv_screen_load_anim(scr, anim, 220, 0, false);
+}
+
+// ------------------------------------------------------------------- tray
+
+static void anim_y(void *o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
+static void anim_opa(void *o, int32_t v) { lv_obj_set_style_bg_opa(o, v, 0); }
+
+static void tray_show(bool open)
+{
+    if (open == s_tray_open) return;
+    s_tray_open = open;
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_tray);
+    lv_anim_set_exec_cb(&a, anim_y);
+    lv_anim_set_values(&a, open ? 280 : 0, open ? 0 : 280);
+    lv_anim_set_duration(&a, 200);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_start(&a);
+    lv_anim_set_var(&a, s_tray_veil);
+    lv_anim_set_exec_cb(&a, anim_opa);
+    lv_anim_set_values(&a, open ? 0 : 166, open ? 166 : 0);   // ~65% black: critter at ~35%
+    lv_anim_start(&a);
+    if (open) {
+        lv_obj_remove_flag(s_tray, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(s_tray_veil, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(s_tray_veil, LV_OBJ_FLAG_HIDDEN);   // tray slides out; hidden next open
+    }
+}
+
+static void select_tile(int which)
+{
+    for (int i = 0; i < 3; i++) {
+        bool sel = i == which;
+        lv_obj_set_style_bg_color(s_tile[i], lv_color_hex(sel ? COL_TILE_SEL : COL_TILE), 0);
+        if (sel) lv_obj_remove_flag(s_tile_ring[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_tile_ring[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_text_color(s_tile_label[i], lv_color_hex(sel ? COL_TEXT : COL_MUTED), 0);
+    }
+}
+
+static void tile_cb(lv_event_t *e)
+{
+    int which = (int)(intptr_t)lv_event_get_user_data(e);
+    select_tile(which);
+    if (which == 0) return;                  // camera: coming later
+    tray_show(false);
+    go(which == 1 ? s_notes : s_settings, LV_SCR_LOAD_ANIM_FADE_IN);
+}
+
+static void tray_tile(int i, int cx, const char *symbol, const char *name)
+{
+    s_tile_ring[i] = box(s_tray, 84, 84, 23, 0);
+    lv_obj_set_style_bg_opa(s_tile_ring[i], LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_color(s_tile_ring[i], lv_color_white(), 0);
+    lv_obj_set_style_border_width(s_tile_ring[i], 3, 0);
+    at(s_tile_ring[i], cx, 292 - 190);
+    lv_obj_add_flag(s_tile_ring[i], LV_OBJ_FLAG_HIDDEN);
+
+    s_tile[i] = box(s_tray, 76, 76, 20, COL_TILE);
+    lv_obj_add_flag(s_tile[i], LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(s_tile[i], 8);
+    at(s_tile[i], cx, 292 - 190);
+    lv_obj_add_event_cb(s_tile[i], tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    lv_obj_t *icon = label(s_tile[i], &lv_font_montserrat_28, 0xFFFFFF, symbol);
+    lv_obj_center(icon);
+
+    s_tile_label[i] = label(s_tray, &lv_font_montserrat_14, COL_MUTED, name);
+    at(s_tile_label[i], cx, 354 - 190);
+}
+
+static void build_tray(void)
+{
+    // the tray lives on the home screen, over the dimmed critter
+    s_tray_veil = box(s_home, 466, 466, 0, 0x000000);
+    lv_obj_set_style_bg_opa(s_tray_veil, 0, 0);
+    lv_obj_add_flag(s_tray_veil, LV_OBJ_FLAG_HIDDEN);
+
+    s_tray = box(s_home, 466, 466 - 190 + 40, 40, COL_PANEL);   // runs off the bottom of the glass
+    lv_obj_align(s_tray, LV_ALIGN_TOP_MID, 0, 190);
+    lv_obj_add_flag(s_tray, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t *grab = box(s_tray, 44, 6, 3, COL_GRABBER);
+    at(grab, 233, 206 - 190);
+
+    tray_tile(0, 123, LV_SYMBOL_IMAGE, "Camera");
+    tray_tile(1, 233, LV_SYMBOL_FILE, "Notetaker");
+    tray_tile(2, 343, LV_SYMBOL_SETTINGS, "Settings");
+    lv_obj_t *soon = label(s_tray, &lv_font_montserrat_14, COL_MUTED, "Soon");
+    at(soon, 123, 373 - 190);
+    lv_obj_t *hint = label(s_tray, &lv_font_montserrat_14, COL_MUTED, "Swipe down to close");
+    at(hint, 233, 412 - 190);
+    s_rec_dot = box(s_tile[1], 12, 12, LV_RADIUS_CIRCLE, COL_RED);   // recording right now
+    lv_obj_align(s_rec_dot, LV_ALIGN_BOTTOM_RIGHT, -10, -10);
+    lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
+    select_tile(1);
+}
+
+// -------------------------------------------------------------- notetaker
+
+static void notes_btn_cb(lv_event_t *e) { app_post(EV_UI_NOTE_TOGGLE, 0); }
+
+static void build_notes(void)
+{
+    s_notes = new_screen();
+    s_n_status = box(s_notes, 96, 30, 15, COL_CHIP);
+    at(s_n_status, 233, 70);
+    s_n_status_label = label(s_n_status, &lv_font_montserrat_14, COL_TEXT, "READY");
+    lv_obj_center(s_n_status_label);
+    s_n_timer = label(s_notes, &lv_font_montserrat_20, COL_TEXT, "00 MIN 00 SEC");
+    at(s_n_timer, 233, 110);
+
+    // the character in a circle: a half-size copy of the sprite
+    s_n_face = box(s_notes, 180, 180, LV_RADIUS_CIRCLE, COL_PANEL);
+    lv_obj_set_style_clip_corner(s_n_face, true, 0);
+    at(s_n_face, 233, 232);
+    lv_obj_t *mini = lv_image_create(s_n_face);
+    lv_image_set_scale(mini, 128);            // 320 px frames -> 160 px
+    lv_obj_center(mini);
+    if (sprites_active()) {
+        sprites_set_mirror(mini);
+    } else {
+        lv_obj_t *l = label(s_n_face, &lv_font_montserrat_28, COL_TEXT, "o   o\n  u");
+        lv_obj_center(l);
+    }
+
+    s_n_btn = lv_button_create(s_notes);
+    lv_obj_set_size(s_n_btn, 180, 60);
+    lv_obj_set_style_radius(s_n_btn, 30, 0);
+    lv_obj_set_style_shadow_width(s_n_btn, 0, 0);
+    lv_obj_set_style_bg_color(s_n_btn, lv_color_hex(COL_GREEN), 0);
+    at(s_n_btn, 233, 372);
+    lv_obj_add_event_cb(s_n_btn, notes_btn_cb, LV_EVENT_CLICKED, NULL);
+    s_n_btn_label = label(s_n_btn, &lv_font_montserrat_20, 0xFFFFFF, "Start");
+    lv_obj_center(s_n_btn_label);
+}
+
+// ------------------------------------------------------------------- chat
+
+static void build_chat(void)
+{
+    s_chat = new_screen();
+    lv_obj_t *t = label(s_chat, &lv_font_montserrat_14, COL_MUTED, "Today");
+    at(t, 233, 52);
+
+    // a scrolling column, narrow enough to stay inside the round glass
+    s_chat_list = lv_obj_create(s_chat);
+    lv_obj_remove_style_all(s_chat_list);
+    lv_obj_set_size(s_chat_list, 340, 316);
+    lv_obj_align(s_chat_list, LV_ALIGN_TOP_MID, 0, 74);
+    lv_obj_set_flex_flow(s_chat_list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(s_chat_list, 12, 0);
+    lv_obj_set_style_pad_ver(s_chat_list, 8, 0);
+    lv_obj_set_scroll_dir(s_chat_list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(s_chat_list, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(s_chat_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
+
+    // fade the list out above the hint
+    lv_obj_t *fade = box(s_chat, 466, 50, 0, 0x000000);
+    lv_obj_set_style_bg_grad_dir(fade, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_grad_color(fade, lv_color_black(), 0);
+    lv_obj_set_style_bg_main_opa(fade, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_grad_opa(fade, LV_OPA_COVER, 0);
+    lv_obj_align(fade, LV_ALIGN_TOP_MID, 0, 390);
+    lv_obj_t *hint = label(s_chat, &lv_font_montserrat_14, COL_MUTED, "Swipe up for home");
+    at(hint, 233, 420);
+
+    lv_obj_t *empty = label(s_chat_list, &lv_font_montserrat_14, COL_MUTED, "Hold the button to ask Claude.\nYour chats show up here.");
+    lv_obj_set_width(empty, 340);
+    lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
+}
+
+static void bubble(const char *text, bool you)
+{
+    lv_obj_t *row = box(s_chat_list, 340, LV_SIZE_CONTENT, 0, 0);
+    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+    lv_obj_t *b = box(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT, 14, you ? COL_CHIP : COL_CLAUDE);
+    lv_obj_set_style_pad_hor(b, 12, 0);
+    lv_obj_set_style_pad_ver(b, 8, 0);
+    lv_obj_t *l = label(b, &lv_font_montserrat_14, COL_TEXT, text);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_max_width(l, 250, 0);
+    lv_obj_set_width(l, LV_SIZE_CONTENT);
+    if (you) {
+        lv_obj_align(b, LV_ALIGN_TOP_RIGHT, 0, 0);
+    } else {
+        lv_obj_t *face = box(row, 30, 30, LV_RADIUS_CIRCLE, 0xE07A2E);   // little critter dot
+        lv_obj_align(face, LV_ALIGN_TOP_LEFT, 0, 2);
+        lv_obj_align(b, LV_ALIGN_TOP_LEFT, 36, 0);
+    }
+}
+
+void nav_add_chat(const char *you, const char *claude)
+{
+    bsp_display_lock(-1);
+    if (s_chat_count == 0) lv_obj_clean(s_chat_list);   // drop the "your chats show up here" hint
+    while (s_chat_count >= CHAT_MAX) {                  // keep the newest CHAT_MAX exchanges
+        lv_obj_delete(lv_obj_get_child(s_chat_list, 0));
+        lv_obj_delete(lv_obj_get_child(s_chat_list, 0));
+        s_chat_count--;
+    }
+    bubble(you && *you ? you : "(not heard)", true);
+    bubble(claude && *claude ? claude : "...", false);
+    s_chat_count++;
+    lv_obj_update_layout(s_chat_list);
+    lv_obj_scroll_to_y(s_chat_list, LV_COORD_MAX, LV_ANIM_OFF);
+    bsp_display_unlock();
+}
+
+// --------------------------------------------------------------- settings
+
+static void build_settings(void)
+{
+    static const char *names[] = { "Connectivity", "Appearance", "Device", "Agent", "Security", "Sound" };
+    static const char *icons[] = { LV_SYMBOL_WIFI, LV_SYMBOL_IMAGE, LV_SYMBOL_BATTERY_FULL,
+                                   LV_SYMBOL_EDIT, LV_SYMBOL_EYE_CLOSE, LV_SYMBOL_VOLUME_MAX };
+    s_settings = new_screen();
+    lv_obj_t *t = label(s_settings, &lv_font_montserrat_20, COL_TEXT, "Settings");
+    at(t, 233, 62);
+    for (int i = 0; i < 6; i++) {
+        int y = 92 + i * 50;   // row top
+        if (i == 0) {          // focused row
+            lv_obj_t *pill = box(s_settings, 298, 46, 14, COL_TILE);
+            lv_obj_set_pos(pill, 84, y + 2);
+        }
+        lv_obj_t *chip = box(s_settings, 28, 28, 8, COL_TILE_SEL);
+        lv_obj_set_pos(chip, 96, y + 11);
+        lv_obj_t *ic = label(chip, &lv_font_montserrat_14, 0xFFFFFF, icons[i]);
+        lv_obj_center(ic);
+        lv_obj_t *l = label(s_settings, &lv_font_montserrat_20, COL_TEXT, names[i]);
+        lv_obj_set_pos(l, 138, y + 13);
+        lv_obj_t *chev = label(s_settings, &lv_font_montserrat_14, COL_MUTED, LV_SYMBOL_RIGHT);
+        lv_obj_align(chev, LV_ALIGN_TOP_LEFT, 356, y + 17);
+        if (i < 5) {
+            lv_obj_t *sep = box(s_settings, 286, 2, 0, COL_SEP);
+            lv_obj_set_pos(sep, 90, y + 49);
+        }
+    }
+    lv_obj_t *hint = label(s_settings, &lv_font_montserrat_14, COL_MUTED, "Press the button to go back");
+    at(hint, 233, 412);
+}
+
+// --------------------------------------------------------------- gestures
+
+static void gesture_cb(lv_event_t *e)
+{
+    lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
+    lv_obj_t *scr = lv_screen_active();
+    if (scr == s_home) {
+        if (s_tray_open) {
+            if (dir == LV_DIR_BOTTOM) tray_show(false);
+        } else if (dir == LV_DIR_TOP) {
+            tray_show(true);
+        } else if (dir == LV_DIR_BOTTOM) {
+            go(s_chat, LV_SCR_LOAD_ANIM_MOVE_BOTTOM);
+        }
+    } else if (scr == s_chat) {
+        if (dir == LV_DIR_TOP) go(s_home, LV_SCR_LOAD_ANIM_MOVE_TOP);
+    } else if (dir == LV_DIR_BOTTOM) {   // notetaker, settings
+        go(s_home, LV_SCR_LOAD_ANIM_FADE_IN);
+    }
+}
+
+// --------------------------------------------------------------- public
+
+void nav_init(lv_obj_t *home)
+{
+    bsp_display_lock(-1);
+    s_home = home;
+    build_tray();
+    build_notes();
+    build_chat();
+    build_settings();
+    lv_obj_t *screens[] = { s_home, s_notes, s_chat, s_settings };
+    for (int i = 0; i < 4; i++) lv_obj_add_event_cb(screens[i], gesture_cb, LV_EVENT_GESTURE, NULL);
+    bsp_display_unlock();
+}
+
+void nav_tick(void)
+{
+    bsp_display_lock(-1);
+    bool rec = audio_note_active();
+    if (rec) lv_obj_remove_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
+    if (!s_tray_open && !lv_obj_has_flag(s_tray, LV_OBJ_FLAG_HIDDEN) && !lv_anim_get(s_tray, anim_y)) {
+        lv_obj_add_flag(s_tray, LV_OBJ_FLAG_HIDDEN);    // finished sliding away
+    }
+    if (lv_screen_active() == s_notes) {
+        uint32_t s = rec ? audio_session_ms() / 1000 : 0;
+        lv_label_set_text_fmt(s_n_timer, "%02lu MIN %02lu SEC", (unsigned long)(s / 60), (unsigned long)(s % 60));
+        lv_label_set_text(s_n_status_label, rec ? LV_SYMBOL_BULLET " REC" : "READY");
+        lv_obj_set_style_bg_color(s_n_status, lv_color_hex(rec ? COL_RED : COL_CHIP), 0);
+        lv_obj_set_style_bg_color(s_n_btn, lv_color_hex(rec ? COL_RED : COL_GREEN), 0);
+        lv_label_set_text(s_n_btn_label, rec ? "Stop" : "Start");
+    }
+    bsp_display_unlock();
+}
+
+void nav_home(void)
+{
+    bsp_display_lock(-1);
+    if (lv_screen_active() != s_home) lv_screen_load(s_home);
+    tray_show(false);
+    bsp_display_unlock();
+}
+
+bool nav_on_home(void)
+{
+    bsp_display_lock(-1);
+    bool home = lv_screen_active() == s_home && !s_tray_open;
+    bsp_display_unlock();
+    return home;
+}

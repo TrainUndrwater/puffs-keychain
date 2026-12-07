@@ -60,6 +60,19 @@ board: always-on capture with the screen mostly off, around 4 to 6 hours;
 with the screen on constantly, around 2 to 3 hours. Measuring this is a
 good first task once milestone 3 runs.
 
+## Screens (milestone 1 and up)
+
+| Gesture | Opens |
+|---|---|
+| Swipe up on home | Tray over the dimmed critter: Camera (soon), Notetaker, Settings. Swipe down closes it. |
+| Swipe down on home | Chat history with Claude (today's exchanges). Swipe up for home. |
+| Notetaker (from the tray) | READY or REC, a MIN:SEC timer, the critter in a circle, a big Start/Stop button |
+| Settings (from the tray) | Connectivity, Appearance, Device, Agent, Security, Sound (placeholders for now) |
+| BOOT tap on any other screen | Back to home |
+
+Note-taking still starts from home with a BOOT tap, too. Layouts follow the
+mocks in the avatar thread (`avatar/nav/`).
+
 ## Yes/no card
 
 Before anything that would leave your machines or can't be undone (sending

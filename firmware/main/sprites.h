@@ -18,3 +18,5 @@ typedef enum {
 bool sprites_start(lv_obj_t *img);
 bool sprites_active(void);
 void sprites_set_state(sprite_state_t st);
+// A second image (e.g. half size on the notetaker screen) that shows the same frames.
+void sprites_set_mirror(lv_obj_t *img);

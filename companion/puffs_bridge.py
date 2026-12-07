@@ -784,6 +784,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 if w:
                     self._frame(b"S", w["text"].encode())   # shown after the answer
             answer = " ".join(spoken)
+            self._frame(b"Z", (device_text(answer) or "")[:300].encode())   # for the chat screen
             log(f"claude: {answer}  ({time.time() - t0:.1f}s)")
             if question:
                 log_exchange(cfg, question, answer)

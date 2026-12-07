@@ -21,6 +21,7 @@
 #include "sync.h"
 #include "talk.h"
 #include "mac_status.h"
+#include "nav.h"
 
 static const char *TAG = "puffs";
 static QueueHandle_t s_events;
@@ -67,6 +68,7 @@ static void screen_maybe_sleep(bool busy)
     }
     if (s_screen_on && now_ms() - s_last_activity > CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000) {
         bsp_display_backlight_off();   // AMOLED: off pixels cost nothing
+        nav_home();                    // wake up on the home screen
         s_screen_on = false;
     }
 }
@@ -128,6 +130,7 @@ void app_main(void)
     }
 
     avatar_init();
+    nav_init(lv_screen_active());   // swipe up: tray, swipe down: chat
     if (MILESTONE >= 2 && !storage_ready()) {
         avatar_set_mood(MOOD_ERROR);
         avatar_set_status("No microSD card.\nInsert a FAT32 card and restart.");
@@ -154,6 +157,10 @@ void app_main(void)
             screen_wake();
             switch (ev.type) {
             case EV_BTN_NOTE:
+                if (!nav_on_home() && !audio_note_active()) {
+                    nav_home();   // "press the button to go back"
+                    break;
+                }
                 if (MILESTONE == 1) {
                     demo_mood = (demo_mood + 1) % 11;
                     overlay = (mood_t)demo_mood;
@@ -198,6 +205,7 @@ void app_main(void)
                     ambient_before_talk = audio_ambient_enabled();
                     audio_set_ambient(false);
                     audio_beep(1175, 50);
+                    nav_home();   // the answer plays out on the home screen
                     audio_ptt_begin();
                     if (talk_start()) {
                         talk = TALK_ASKING;
@@ -226,6 +234,9 @@ void app_main(void)
                     avatar_set_status("Mac: all done");
                 }
                 status_until = now_ms() + 4000;
+                break;
+            case EV_UI_NOTE_TOGGLE:   // Start/Stop on the notetaker screen
+                if (MILESTONE >= 2) audio_note_toggle();
                 break;
             case EV_MAC_DONE:
                 // the "when it's done" ping: a happy hop, a chime and what finished
@@ -262,6 +273,7 @@ void app_main(void)
                     avatar_set_status(talk_last_error());
                     status_until = overlay_until;
                 } else if (ev.arg == 1) {
+                    nav_add_chat(talk_heard(), talk_answer());
                     // the result line stays up a moment, e.g. "Added to Christmas list"
                     char line[160];
                     const char *res = talk_result_show(), *extra = talk_show_text();
@@ -321,6 +333,7 @@ void app_main(void)
 
         if (MILESTONE >= 5) avatar_set_weather(mac_weather_kind());
         avatar_tick();
+        nav_tick();
         screen_maybe_sleep(audio_note_active() || syncing || talk != TALK_IDLE);
         vTaskDelay(pdMS_TO_TICKS(100));
     }

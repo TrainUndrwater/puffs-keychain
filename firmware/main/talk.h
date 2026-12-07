@@ -10,6 +10,7 @@
 // Reply stream: frames of [type:1][length:3, little-endian][payload]:
 //   'T' what the Mac heard (the echo)    'A' 16 kHz mono 16-bit audio
 //   'R' result JSON {state, show, done}, sent before the speech
+//   'Z' the whole answer as text, at the end (for the chat screen)
 //   'S' text to show at the end (e.g. the weather)
 //   'C' reserved: a yes/no question before an action that leaves your
 //       machines or can't be undone (nothing sends it yet)
@@ -35,3 +36,6 @@ const char *talk_show_text(void);
 // pose to strike, "idle", "saved", "working" or "weather". Empty if none.
 const char *talk_result_show(void);
 const char *talk_result_state(void);
+// What the Mac heard (T frame) and the full spoken answer (Z frame), for the chat screen.
+const char *talk_heard(void);
+const char *talk_answer(void);

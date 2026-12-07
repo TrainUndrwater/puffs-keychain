@@ -41,6 +41,7 @@ typedef enum {
     EV_TALK_CAPTION,     // talk_caption() changed
     EV_MAC_WORKING,      // arg: 1 = Mac jobs running, 0 = all done
     EV_CONFIRM,          // yes/no card answered: arg 1 = yes, 0 = no
+    EV_UI_NOTE_TOGGLE,   // Start/Stop on the notetaker screen
     EV_MAC_DONE,         // a Mac job finished: mac_done_text() says which
 } app_event_type_t;
 

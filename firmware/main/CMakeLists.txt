@@ -14,6 +14,7 @@ idf_component_register(
         "talk.c"
         "mac_status.c"
         "sprites.c"
+        "nav.c"
     INCLUDE_DIRS "."
     REQUIRES
         esp_driver_gpio esp_driver_i2c esp_timer nvs_flash fatfs vfs
