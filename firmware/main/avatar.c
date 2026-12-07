@@ -1,4 +1,5 @@
 #include "avatar.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "bsp/esp-bsp.h"
@@ -32,6 +33,7 @@ static const critter_t C = { "Mote", 0xB9A6F2, 0xE6DDFC, 0xF2B6D2, 0xF6A9C4 };
 static lv_obj_t *s_scr, *s_critter, *s_body, *s_eye[2], *s_shine[2], *s_mouth, *s_omouth;
 static lv_obj_t *s_cheek[2], *s_ring, *s_badge, *s_zz, *s_timer, *s_status;
 static lv_obj_t *s_bubble[3], *s_body_img, *s_sprite, *s_rain[14];
+static lv_obj_t *s_sleep_z[3], *s_star[3], *s_dust[3];
 static lv_obj_t *s_veil, *s_rec_dot, *s_note_hint, *s_confirm_q, *s_btn_no, *s_btn_yes;
 static bool s_rainy;
 static lv_timer_t *s_blink_timer;
@@ -207,6 +209,81 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
 }
 
 
+// --------------------------------------------------------- little effects
+// Sleep z's, dizzy stars and landing dust: a few small objects, so cheap.
+
+static void fx_z(void *obj, int32_t v)          // v 0..1000 over one loop
+{
+    float u = v / 1000.0f;
+    lv_obj_set_style_translate_x(obj, (int32_t)(40 * u), 0);
+    lv_obj_set_style_translate_y(obj, (int32_t)(-60 * u), 0);
+    lv_obj_set_style_transform_scale(obj, (int32_t)(256 * (0.6f + 0.6f * u)), 0);   // ~16 -> 32 px
+    float fade = u < 0.2f ? u / 0.2f : (u > 0.7f ? (1 - u) / 0.3f : 1);
+    lv_obj_set_style_opa(obj, (lv_opa_t)(255 * fade), 0);
+}
+
+static void fx_star(void *obj, int32_t v)       // v in milliradians
+{
+    float a = v / 1000.0f;
+    lv_obj_set_style_translate_x(obj, (int32_t)(39 * cosf(a)), 0);
+    lv_obj_set_style_translate_y(obj, (int32_t)(8 * sinf(a)), 0);
+    lv_obj_set_style_transform_scale(obj, (int32_t)(256 * (0.9f + 0.15f * sinf(a))), 0);   // 0.75-1.05: depth
+}
+
+static void fx_dust(void *obj, int32_t v)       // v 0..1000 over the fall
+{
+    float u = v / 1000.0f, k = (u - 0.18f) / 0.2f;   // puffs from ~0.48 s to 1.0 s of 2.6 s
+    if (k < 0 || k > 1) { lv_obj_set_style_opa(obj, 0, 0); return; }
+    lv_obj_set_style_transform_scale(obj, (int32_t)(256 * (0.5f + k)), 0);
+    lv_obj_set_style_opa(obj, (lv_opa_t)(200 * (1 - k)), 0);
+}
+
+static void fx_anim(lv_obj_t *o, lv_anim_exec_xcb_t cb, int32_t from, int32_t to, uint32_t ms, uint32_t delay, uint32_t repeat)
+{
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, o);
+    lv_anim_set_exec_cb(&a, cb);
+    lv_anim_set_values(&a, from, to);
+    lv_anim_set_duration(&a, ms);
+    lv_anim_set_delay(&a, delay);
+    lv_anim_set_repeat_count(&a, repeat);
+    lv_anim_start(&a);
+}
+
+static void build_fx(void)
+{
+    for (int i = 0; i < 3; i++) {
+        s_sleep_z[i] = label(s_scr, &lv_font_montserrat_28, 0xCFC6FF);
+        lv_label_set_text(s_sleep_z[i], "z");
+        lv_obj_set_pos(s_sleep_z[i], 300, 145);
+        lv_obj_add_flag(s_sleep_z[i], LV_OBJ_FLAG_HIDDEN);
+
+        s_star[i] = label(s_scr, &lv_font_montserrat_28, 0xFFD45E);
+        lv_label_set_text(s_star[i], "*");
+        lv_obj_align(s_star[i], LV_ALIGN_CENTER, 0, -128);   // just above the head
+        lv_obj_add_flag(s_star[i], LV_OBJ_FLAG_HIDDEN);
+
+        s_dust[i] = shape(s_scr, 34, 22, 0xB8B0A4);
+        lv_obj_align(s_dust[i], LV_ALIGN_CENTER, -70 + i * 70, 120);   // where it lands
+        lv_obj_set_style_transform_pivot_x(s_dust[i], 17, 0);
+        lv_obj_set_style_transform_pivot_y(s_dust[i], 11, 0);
+        lv_obj_add_flag(s_dust[i], LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void fx_reset(void)
+{
+    for (int i = 0; i < 3; i++) {
+        lv_anim_delete(s_sleep_z[i], fx_z);
+        lv_anim_delete(s_star[i], fx_star);
+        lv_anim_delete(s_dust[i], fx_dust);
+        lv_obj_add_flag(s_sleep_z[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_star[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_dust[i], LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 static void confirm_cb(lv_event_t *e) { app_post(EV_CONFIRM, (int)(intptr_t)lv_event_get_user_data(e)); }
 
 static lv_obj_t *round_button(int cx, int cy, uint32_t color, const char *symbol, int answer)
@@ -329,6 +406,7 @@ void avatar_init(void)
     lv_obj_add_flag(s_timer, LV_OBJ_FLAG_HIDDEN);
 
     build_notes_and_confirm();
+    build_fx();
 
     s_status = label(s_scr, &lv_font_montserrat_14, 0xB8B2CC);
     lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_CENTER, 0);
@@ -411,6 +489,7 @@ void avatar_set_mood(mood_t mood)
     lv_anim_delete(s_omouth, anim_mouth);
     lv_anim_delete(s_ring, anim_spin);
     lv_anim_delete(s_critter, anim_rotate);
+    fx_reset();
     lv_obj_set_style_transform_rotation(s_critter, 0, 0);
     lv_arc_set_rotation(s_ring, 0);
     lv_arc_set_angles(s_ring, 0, 360);
@@ -462,18 +541,34 @@ void avatar_set_mood(mood_t mood)
         lv_arc_set_angles(s_mouth, 10, 170);
         break;
     case MOOD_MUTED:
-    case MOOD_SLEEP:   // dozing (the screen is dimmed too)
         set_eyes_closed(true);
         hide(s_zz, false);
+        break;
+    case MOOD_SLEEP:   // dozing (the screen is dimmed too): z's drift up and right
+        set_eyes_closed(true);
+        for (int i = 0; i < 3; i++) {
+            hide(s_sleep_z[i], false);
+            lv_obj_set_style_opa(s_sleep_z[i], 0, 0);
+            fx_anim(s_sleep_z[i], fx_z, 0, 1000, 2600, i * 867, LV_ANIM_REPEAT_INFINITE);
+        }
         break;
     case MOOD_DIZZY:   // wobbles side to side (drawn critter; sprites have their own row)
         hide(s_mouth, true);
         hide(s_omouth, false);
         start_anim(s_critter, anim_rotate, -120, 120, 260, 260, LV_ANIM_REPEAT_INFINITE, 0);
+        for (int i = 0; i < 3; i++) {   // stars circling the head, ~5 rad/s
+            hide(s_star[i], false);
+            fx_anim(s_star[i], fx_star, i * 2094, i * 2094 + 6283, 1257, 0, LV_ANIM_REPEAT_INFINITE);
+        }
         break;
     case MOOD_FALL:    // tips over, lies there a beat, gets back up
         set_eyes_closed(true);
         start_anim(s_critter, anim_rotate, 0, 850, 450, 700, 1, 0);
+        for (int i = 0; i < 3; i++) {   // dust where it lands
+            hide(s_dust[i], false);
+            lv_obj_set_style_opa(s_dust[i], 0, 0);
+            fx_anim(s_dust[i], fx_dust, 0, 1000, 2600, 0, 1);
+        }
         break;
     case MOOD_ASKING:
         // listening to you, for Claude: bright lavender ring, little "o"

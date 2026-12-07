@@ -156,7 +156,8 @@ void app_main(void)
     bool syncing = false;
     enum { TALK_IDLE, TALK_ASKING, TALK_WAITING, TALK_SPEAKING } talk = TALK_IDLE;
     bool ambient_before_talk = false;
-    bool confirm_pending = false;    // a yes/no card is up (MOOD_CONFIRM)
+    bool confirm_pending = false;
+    int64_t fell_at = 0;             // when it fell over (shake), for "I'm okay!"    // a yes/no card is up (MOOD_CONFIRM)
     int demo_mood = 0;               // milestone 1: BOOT cycles moods
     mood_t shown = (mood_t)-1;
     s_last_activity = now_ms();
@@ -265,8 +266,11 @@ void app_main(void)
                 // shaken: dizzy for a few seconds; a big shake: falls over and gets up
                 if (talk == TALK_IDLE && !audio_note_active()) {
                     overlay = ev.arg == 2 ? MOOD_FALL : MOOD_DIZZY;
-                    overlay_until = now_ms() + (ev.arg == 2 ? 2600 : 3000);
+                    overlay_until = now_ms() + (ev.arg == 2 ? 2600 : 3200);
                     if (ev.arg == 2) audio_beep(330, 120);
+                    avatar_set_status(ev.arg == 2 ? "Oof!" : "Whoa... so dizzy");
+                    status_until = overlay_until;
+                    fell_at = ev.arg == 2 ? now_ms() : 0;
                 }
                 break;
             case EV_MAC_DONE:
@@ -364,6 +368,10 @@ void app_main(void)
         }
 
         if (MILESTONE >= 5) avatar_set_weather(mac_weather_kind());
+        if (fell_at && now_ms() - fell_at > 1600) {   // back on its feet
+            avatar_set_status("I'm okay!");
+            fell_at = 0;
+        }
         avatar_tick();
         nav_tick();
         screen_maybe_sleep(audio_note_active() || syncing || talk != TALK_IDLE);
