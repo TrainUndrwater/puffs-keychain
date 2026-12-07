@@ -543,7 +543,7 @@ function frame() {
 // ---- device navigation (tray, notetaker, chat, settings) ----
 let trayAt = 0, screen = 'home', trayTab = 'notetaker', rec = false, recStart = 0, setSel = 0, toast = null;
 const SET_ROWS = ['Connectivity', 'Appearance', 'Device', 'Agent', 'Security', 'Sound'];
-const CHAT = [['you', 'Add a Lego set to the Christmas list'], ['pal', 'Added to Christmas list: Lego set'], ['you', 'What time is pickup tomorrow?'], ['pal', 'School pickup is 3:15 PM'], ['you', 'Start taking notes']];
+const CHAT = [['you', 'Add a Lego set to the Christmas list'], ['pal', 'Done. The Lego set is on the Christmas list.'], ['you', 'What time is pickup tomorrow?'], ['pal', 'School pickup is at 3:15 PM. Want a reminder at 3?']];
 const NC = {panel: '#1C1A18', chip: '#3A3632', text: '#F3EDE4', muted: '#BDB3A6', green: '#2FA764', red: '#FF5A4E', tile: '#34312E', tileSel: '#5C5650', bubble: '#1F3D2E'};
 function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); }
 function txt(s, x, y, size, col, weight, align) { ctx.fillStyle = col; ctx.font = (weight || 800) + ' ' + size + 'px Nunito, sans-serif'; ctx.textAlign = align || 'center'; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y); ctx.textBaseline = 'alphabetic'; }
@@ -597,22 +597,26 @@ function drawNav(t, keep) {
     txt('Press the button to go back', 233, 414, 13, brown, 700);
   }
   if (screen === 'chat') {
-    txt('Today', 233, 52, 14, NC.muted);
-    let y = 82; ctx.font = '600 15px Nunito, sans-serif';
-    for (const [who, s] of CHAT) {
-      const words = s.split(' '), lines = [''];
-      for (const w of words) { const tt = (lines[lines.length - 1] + ' ' + w).trim(); if (ctx.measureText(tt).width > 230) lines.push(w); else lines[lines.length - 1] = tt; }
-      ctx.font = '600 15px Nunito, sans-serif';
-      const bw = Math.max(...lines.map(l => ctx.measureText(l).width)) + 24, bh = lines.length * 20 + 16;
-      const x0 = who === 'you' ? 396 - bw : 106;
-      if (who === 'pal') spriteCircle(85, y + 15, 15, 0.5);
-      ctx.fillStyle = who === 'you' ? NC.chip : NC.bubble; rr(x0, y, bw, bh, 14); ctx.fill();
-      lines.forEach((l, i) => txt(l, x0 + 12, y + 18 + i * 20, 15, NC.text, 600, 'left'));
-      y += bh + 12;
+    // newest at the bottom, stacked upward; the round edge and a top fade hide older ones
+    const F = 22, LH = 29, PX = 22, PY = 13, MAXW = 290;
+    ctx.font = '700 ' + F + 'px Nunito, sans-serif';
+    const items = CHAT.map(([who, s]) => {
+      const lines = [''];
+      for (const w of s.split(' ')) { const tt = (lines[lines.length - 1] + ' ' + w).trim(); if (ctx.measureText(tt).width > MAXW - PX * 2) lines.push(w); else lines[lines.length - 1] = tt; }
+      const tw = Math.max(...lines.map(l => ctx.measureText(l).width));
+      const bw = who === 'you' ? tw + PX * 2 : MAXW, bh = lines.length * LH + PY * 2;
+      return {who, lines, bw, bh};
+    });
+    let y = 396;
+    for (let i = items.length - 1; i >= 0 && y > -60; i--) {
+      const it = items[i]; y -= it.bh; const x0 = 233 - it.bw / 2;
+      ctx.fillStyle = it.who === 'you' ? '#EE8A2A' : '#F3EDE4';
+      rr(x0, y, it.bw, it.bh, it.who === 'you' ? it.bh / 2 : 28); ctx.fill();
+      it.lines.forEach((l, j) => txt(l, 233, y + PY + LH / 2 + j * LH, F, it.who === 'you' ? '#FFFFFF' : '#2A2724', 700));
+      y -= 14;
     }
-    const g = ctx.createLinearGradient(0, 380, 0, 440); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,1)');
-    ctx.fillStyle = g; ctx.fillRect(0, 380, S, 86);
-    txt('Swipe up for home', 233, 420, 13, NC.muted, 600);
+    const g = ctx.createLinearGradient(0, 0, 0, 120); g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, S, 120);
   }
   if (screen === 'settings') {
     txt('Settings', 233, 62, 20, NC.text, 900);
@@ -649,6 +653,7 @@ ov.addEventListener('pointerup', e => {
     else { if (screen === 'home') go('chat'); else if (screen !== 'chat') go('home'); }
     return;
   }
+  if (screen === 'tray' && (y < 212 || y > 392 || x < 73 || x > 393)) { go('home'); return; }
   if (screen === 'tray' && y > 240 && y < 345) {
     const k = x < 178 ? 'camera' : x < 288 ? 'notetaker' : 'settings'; trayTab = k;
     if (k === 'camera') toast = {text: 'Camera is coming soon', until: now + 1.6};

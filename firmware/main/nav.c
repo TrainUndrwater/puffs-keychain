@@ -278,56 +278,57 @@ static void notes_tick(bool rec)
 
 // ------------------------------------------------------------------- chat
 
+// big, centred bubbles (avatar/nav/3-chat-big-bubbles.png)
+#define C_YOU      0xEE8A2A
+#define C_PAL      0xF3EDE4
+#define C_PAL_INK  0x2A2724
+
 static void build_chat(void)
 {
     s_chat = new_screen();
-    lv_obj_t *t = label(s_chat, &lv_font_montserrat_14, COL_MUTED, "Today");
-    at(t, 233, 52);
 
-    // a scrolling column, narrow enough to stay inside the round glass
+    // a scrolling column; the newest message's bottom edge sits at y = 396
     s_chat_list = lv_obj_create(s_chat);
     lv_obj_remove_style_all(s_chat_list);
-    lv_obj_set_size(s_chat_list, 340, 316);
-    lv_obj_align(s_chat_list, LV_ALIGN_TOP_MID, 0, 74);
+    lv_obj_set_size(s_chat_list, 466, 410);
+    lv_obj_set_pos(s_chat_list, 0, 0);
     lv_obj_set_flex_flow(s_chat_list, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(s_chat_list, 12, 0);
-    lv_obj_set_style_pad_ver(s_chat_list, 8, 0);
+    lv_obj_set_flex_align(s_chat_list, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(s_chat_list, 14, 0);
+    lv_obj_set_style_pad_top(s_chat_list, 120, 0);
+    lv_obj_set_style_pad_bottom(s_chat_list, 14, 0);
     lv_obj_set_scroll_dir(s_chat_list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_chat_list, LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_chat_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
 
-    // fade the list out above the hint
-    lv_obj_t *fade = box(s_chat, 466, 50, 0, 0x000000);
+    // older messages fade out at the top
+    lv_obj_t *fade = box(s_chat, 466, 120, 0, 0x000000);
     lv_obj_set_style_bg_grad_dir(fade, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_grad_color(fade, lv_color_black(), 0);
-    lv_obj_set_style_bg_main_opa(fade, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_grad_opa(fade, LV_OPA_COVER, 0);
-    lv_obj_align(fade, LV_ALIGN_TOP_MID, 0, 390);
-    lv_obj_t *hint = label(s_chat, &lv_font_montserrat_14, COL_MUTED, "Swipe up for home");
-    at(hint, 233, 420);
+    lv_obj_set_style_bg_main_opa(fade, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_grad_opa(fade, LV_OPA_TRANSP, 0);
+    lv_obj_set_pos(fade, 0, 0);
 
-    lv_obj_t *empty = label(s_chat_list, &lv_font_montserrat_14, COL_MUTED, "Hold the button to ask Claude.\nYour chats show up here.");
-    lv_obj_set_width(empty, 340);
+    lv_obj_t *empty = label(s_chat_list, &lv_font_montserrat_20, COL_MUTED, "Hold the button\nto ask Claude.");
     lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
 }
 
 static void bubble(const char *text, bool you)
 {
-    lv_obj_t *row = box(s_chat_list, 340, LV_SIZE_CONTENT, 0, 0);
-    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
-    lv_obj_t *b = box(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT, 14, you ? COL_CHIP : COL_CLAUDE);
-    lv_obj_set_style_pad_hor(b, 12, 0);
-    lv_obj_set_style_pad_ver(b, 8, 0);
-    lv_obj_t *l = label(b, &lv_font_montserrat_14, COL_TEXT, text);
+    lv_obj_t *b = box(s_chat_list, you ? LV_SIZE_CONTENT : 290, LV_SIZE_CONTENT,
+                      you ? LV_RADIUS_CIRCLE : 28, you ? C_YOU : C_PAL);
+    lv_obj_set_style_max_width(b, 290, 0);
+    lv_obj_set_style_pad_hor(b, 22, 0);
+    lv_obj_set_style_pad_ver(b, 13, 0);
+    lv_obj_t *l = label(b, &lv_font_montserrat_20, you ? 0xFFFFFF : C_PAL_INK, text);
     lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
-    lv_obj_set_style_max_width(l, 250, 0);
-    lv_obj_set_width(l, LV_SIZE_CONTENT);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_line_space(l, 5, 0);   // ~29 px lines
     if (you) {
-        lv_obj_align(b, LV_ALIGN_TOP_RIGHT, 0, 0);
+        lv_obj_set_width(l, LV_SIZE_CONTENT);
+        lv_obj_set_style_max_width(l, 290 - 44, 0);
     } else {
-        lv_obj_t *face = box(row, 30, 30, LV_RADIUS_CIRCLE, 0xE07A2E);   // little critter dot
-        lv_obj_align(face, LV_ALIGN_TOP_LEFT, 0, 2);
-        lv_obj_align(b, LV_ALIGN_TOP_LEFT, 36, 0);
+        lv_obj_set_width(l, 290 - 44);
     }
 }
 
