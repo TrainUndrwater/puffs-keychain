@@ -32,6 +32,8 @@ void audio_ptt_begin(void);
 // Stops capture; returns the mono 16-bit samples (caller must not free;
 // valid until the next audio_ptt_begin).
 const int16_t *audio_ptt_end(size_t *samples);
+// While capturing: the samples so far (for streaming them to the Mac).
+const int16_t *audio_ptt_peek(size_t *samples);
 
 // Speaker output for spoken replies (mono 16-bit at CONFIG_PUFFS_SAMPLE_RATE).
 void audio_speaker_on(bool on);

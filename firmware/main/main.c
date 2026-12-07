@@ -143,6 +143,7 @@ void app_main(void)
     bool syncing = false;
     enum { TALK_IDLE, TALK_ASKING, TALK_WAITING, TALK_SPEAKING } talk = TALK_IDLE;
     bool ambient_before_talk = false;
+    bool confirm_pending = false;    // a yes/no card is up (MOOD_CONFIRM)
     int demo_mood = 0;               // milestone 1: BOOT cycles moods
     mood_t shown = (mood_t)-1;
     s_last_activity = now_ms();
@@ -154,7 +155,7 @@ void app_main(void)
             switch (ev.type) {
             case EV_BTN_NOTE:
                 if (MILESTONE == 1) {
-                    demo_mood = (demo_mood + 1) % 10;
+                    demo_mood = (demo_mood + 1) % 11;
                     overlay = (mood_t)demo_mood;
                     overlay_until = now_ms() + 600000;
                 } else {
@@ -198,19 +199,21 @@ void app_main(void)
                     audio_set_ambient(false);
                     audio_beep(1175, 50);
                     audio_ptt_begin();
-                    talk = TALK_ASKING;
+                    if (talk_start()) {
+                        talk = TALK_ASKING;
+                    } else {
+                        size_t n;
+                        audio_ptt_end(&n);
+                        audio_set_ambient(ambient_before_talk);
+                    }
                 }
                 break;
             case EV_PTT_END:
                 if (talk == TALK_ASKING) {
                     size_t n;
-                    const int16_t *q = audio_ptt_end(&n);
-                    if (talk_ask(q, n)) {
-                        talk = TALK_WAITING;
-                    } else {
-                        talk = TALK_IDLE;
-                        audio_set_ambient(ambient_before_talk);
-                    }
+                    audio_ptt_end(&n);
+                    talk_finish(n);
+                    talk = TALK_WAITING;
                 }
                 break;
             case EV_MAC_WORKING:
@@ -224,18 +227,32 @@ void app_main(void)
                 }
                 status_until = now_ms() + 4000;
                 break;
+            case EV_CONFIRM:
+                // Nothing asks yet. When something does (e.g. "Send this email?"),
+                // it sets confirm_pending and acts on ev.arg here.
+                ESP_LOGI(TAG, "confirm card answered: %s", ev.arg ? "yes" : "no");
+                confirm_pending = false;
+                break;
+            case EV_TALK_CAPTION:
+                // a short title of your request: the echo
+                if (talk != TALK_IDLE && *talk_caption()) {
+                    avatar_set_status(talk_caption());
+                    status_until = 0;   // stays up until the answer is done
+                }
+                break;
             case EV_TALK_SPEAKING:
                 talk = TALK_SPEAKING;
                 break;
             case EV_TALK_DONE:
                 talk = TALK_IDLE;
                 audio_set_ambient(ambient_before_talk);
-                if (!ev.arg) {
+                avatar_set_status(NULL);
+                if (ev.arg == 0) {
                     overlay = MOOD_ERROR;
                     overlay_until = now_ms() + 4000;
                     avatar_set_status(talk_last_error());
                     status_until = overlay_until;
-                } else if (*talk_show_text()) {
+                } else if (ev.arg == 1 && *talk_show_text()) {
                     avatar_set_status(talk_show_text());   // e.g. "58F, Rain" after a weather question
                     status_until = now_ms() + 8000;
                 }
@@ -248,6 +265,7 @@ void app_main(void)
         // What should the critter look like right now?
         mood_t mood;
         if (now_ms() < overlay_until)            mood = overlay;
+        else if (confirm_pending)                mood = MOOD_CONFIRM;
         else if (talk == TALK_ASKING)            mood = MOOD_ASKING;
         else if (talk == TALK_WAITING)           mood = MOOD_THINKING;
         else if (talk == TALK_SPEAKING)          mood = MOOD_TALKING;

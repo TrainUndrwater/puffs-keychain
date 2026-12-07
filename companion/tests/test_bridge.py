@@ -47,22 +47,49 @@ class BridgeTest(unittest.TestCase):
         self.srv.server_close()
         self.tmp.cleanup()
 
-    def ask(self, token=TOKEN):
+    def ask(self, token=TOKEN, chunked=False):
         question = puffs_bridge.clean_wav(b"\x00\x00" * 16000)
         c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port, timeout=10)
-        c.request("POST", "/ask", body=question, headers={"X-Puffs-Token": token, "Content-Type": "audio/wav"})
+        if chunked:   # like the keychain: streamed while BOOT is held
+            body = iter([question[i:i + 4096] for i in range(0, len(question), 4096)])
+            c.request("POST", "/ask", body=body, encode_chunked=True,
+                      headers={"X-Puffs-Token": token, "Content-Type": "audio/wav", "Transfer-Encoding": "chunked"})
+        else:
+            c.request("POST", "/ask", body=question, headers={"X-Puffs-Token": token, "Content-Type": "audio/wav"})
         r = c.getresponse()
         return r.status, r.read()
 
+    @staticmethod
+    def frames(body):
+        out, i = [], 0
+        while i < len(body):
+            kind, n = body[i:i + 1], int.from_bytes(body[i + 1:i + 4], "little")
+            out.append((kind, body[i + 4:i + 4 + n]))
+            i += 4 + n
+        return out
+
     def test_ask(self):
-        status, body = self.ask()
-        self.assertEqual(status, 200)
-        self.assertEqual(body[:4], b"RIFF")
-        self.assertEqual(struct.unpack_from("<I", body, 24)[0], 16000)
-        self.assertEqual(struct.unpack_from("<I", body, 40)[0], len(body) - 44)
+        for chunked in (False, True):
+            status, body = self.ask(chunked=chunked)
+            self.assertEqual(status, 200)
+            frames = self.frames(body)
+            self.assertEqual(frames[0], (b"T", b"What is two plus two?"))   # the echo comes first
+            self.assertEqual(frames[1][0], b"A")
+            self.assertGreater(len(frames[1][1]), 1000)
         log = next((Path(self.cfg["vault"]) / "Puffs" / "Conversations").glob("*.md")).read_text()
         self.assertIn("What is two plus two?", log)
         self.assertIn("Four.", log)
+
+    def test_echo_line(self):
+        self.assertEqual(puffs_bridge.echo_line("Um, add milk to, uh, my shopping list"),
+                         "Add milk to my shopping list")
+        self.assertTrue(puffs_bridge.echo_line("word " * 40).endswith("..."))
+
+    def test_sentences(self):
+        done, rest = puffs_bridge.take_sentences("It's 58 degrees and raining. Take an umbrella. Also a")
+        self.assertEqual(done, ["It's 58 degrees and raining."])
+        self.assertEqual(rest, "Take an umbrella. Also a")
+        self.assertEqual(puffs_bridge.split_sentences("Hi. Yes."), ["Hi. Yes."])
 
     def test_bad_token(self):
         self.assertEqual(self.ask("nope")[0], 401)

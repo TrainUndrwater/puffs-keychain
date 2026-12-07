@@ -32,6 +32,7 @@ static const critter_t C = { "Mote", 0xB9A6F2, 0xE6DDFC, 0xF2B6D2, 0xF6A9C4 };
 static lv_obj_t *s_scr, *s_critter, *s_body, *s_eye[2], *s_shine[2], *s_mouth, *s_omouth;
 static lv_obj_t *s_cheek[2], *s_ring, *s_badge, *s_zz, *s_timer, *s_status;
 static lv_obj_t *s_bubble[3], *s_body_img, *s_sprite, *s_rain[14];
+static lv_obj_t *s_veil, *s_rec_dot, *s_note_hint, *s_confirm_q, *s_btn_no, *s_btn_yes;
 static bool s_rainy;
 static lv_timer_t *s_blink_timer;
 static mood_t s_mood = MOOD_IDLE;
@@ -203,6 +204,60 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
 }
 
 static void touch_cb(lv_event_t *e) { app_post(EV_TOUCH, 0); }
+static void confirm_cb(lv_event_t *e) { app_post(EV_CONFIRM, (int)(intptr_t)lv_event_get_user_data(e)); }
+
+static lv_obj_t *round_button(int cx, int cy, uint32_t color, const char *symbol, int answer)
+{
+    lv_obj_t *b = shape(s_scr, 54, 54, color);   // r 27, centred on (cx, cy)
+    lv_obj_set_pos(b, cx - 27, cy - 27);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_ext_click_area(b, 12);
+    lv_obj_add_event_cb(b, confirm_cb, LV_EVENT_CLICKED, (void *)(intptr_t)answer);
+    lv_obj_t *l = label(b, &lv_font_montserrat_28, 0xFFFFFF);
+    lv_label_set_text(l, symbol);
+    lv_obj_center(l);
+    return b;
+}
+
+// Note-taking look (dimmed character, REC dot and timer, hint) and the yes/no card.
+static void build_notes_and_confirm(void)
+{
+    s_veil = lv_obj_create(s_scr);           // ~38% black over the character
+    lv_obj_remove_style_all(s_veil);
+    lv_obj_remove_flag(s_veil, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(s_veil, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(s_veil, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_veil, 97, 0);
+    lv_obj_add_flag(s_veil, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_to_index(s_veil, lv_obj_get_index(s_sprite) + 1);
+
+    s_rec_dot = shape(s_scr, 12, 12, COL_REC);
+    lv_obj_align_to(s_rec_dot, s_timer, LV_ALIGN_OUT_LEFT_MID, -8, 0);
+    lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
+
+    s_note_hint = label(s_scr, &lv_font_montserrat_20, 0xE8E4F4);
+    lv_obj_set_style_text_align(s_note_hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(s_note_hint, "Taking notes\n" "Press to stop");
+    lv_obj_align(s_note_hint, LV_ALIGN_BOTTOM_MID, 0, -44);
+    lv_obj_add_flag(s_note_hint, LV_OBJ_FLAG_HIDDEN);
+
+    s_confirm_q = label(s_scr, &lv_font_montserrat_20, 0xFFFFFF);
+    lv_obj_set_width(s_confirm_q, 300);
+    lv_obj_set_style_text_align(s_confirm_q, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(s_confirm_q, LV_LABEL_LONG_DOT);
+    lv_obj_set_height(s_confirm_q, 52);           // two lines
+    lv_obj_align(s_confirm_q, LV_ALIGN_TOP_MID, 0, 60);
+    lv_obj_add_flag(s_confirm_q, LV_OBJ_FLAG_HIDDEN);
+    s_btn_no = round_button(178, 408, 0x5A5470, LV_SYMBOL_CLOSE, 0);
+    s_btn_yes = round_button(288, 408, COL_OK, LV_SYMBOL_OK, 1);
+}
+
+void avatar_set_confirm_question(const char *question)
+{
+    bsp_display_lock(-1);
+    lv_label_set_text(s_confirm_q, question ? question : "");
+    bsp_display_unlock();
+}
 
 void avatar_init(void)
 {
@@ -270,6 +325,8 @@ void avatar_init(void)
     lv_obj_align(s_timer, LV_ALIGN_TOP_MID, 0, 46);
     lv_obj_add_flag(s_timer, LV_OBJ_FLAG_HIDDEN);
 
+    build_notes_and_confirm();
+
     s_status = label(s_scr, &lv_font_montserrat_14, 0xB8B2CC);
     lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_width(s_status, 260);
@@ -306,7 +363,9 @@ static void show_rain(bool on)
 static sprite_state_t sprite_for(mood_t m)
 {
     switch (m) {
-    case MOOD_LISTENING: case MOOD_NOTE: case MOOD_ASKING: return SPR_LISTENING;
+    case MOOD_LISTENING: case MOOD_ASKING: return SPR_LISTENING;
+    case MOOD_NOTE:      return SPR_NOTES;
+    case MOOD_CONFIRM:   return SPR_CONFIRM;
     case MOOD_THINKING:  return SPR_THINKING;
     case MOOD_SAVED:     return SPR_SAVED;
     case MOOD_WORKING:   return SPR_WORKING;
@@ -336,6 +395,12 @@ void avatar_set_mood(mood_t mood)
     hide(s_badge, true);
     hide(s_zz, true);
     hide(s_timer, true);
+    hide(s_veil, true);
+    hide(s_rec_dot, true);
+    hide(s_note_hint, true);
+    hide(s_confirm_q, true);
+    hide(s_btn_no, true);
+    hide(s_btn_yes, true);
     hide(s_ring, true);
     lv_anim_delete(s_omouth, anim_mouth);
     lv_anim_delete(s_ring, anim_spin);
@@ -358,9 +423,16 @@ void avatar_set_mood(mood_t mood)
         hide(s_omouth, false);
         break;
     case MOOD_NOTE:
-        hide(s_ring, false);
-        lv_obj_set_style_arc_color(s_ring, lv_color_hex(COL_REC), LV_PART_INDICATOR);
-        lv_obj_set_style_arc_opa(s_ring, LV_OPA_COVER, LV_PART_INDICATOR);
+        // calm and dim: the character writes on a notepad, a REC dot and timer up top
+        if (sprites_active()) {
+            hide(s_veil, false);
+            hide(s_rec_dot, false);
+        } else {
+            hide(s_ring, false);
+            lv_obj_set_style_arc_color(s_ring, lv_color_hex(COL_REC), LV_PART_INDICATOR);
+            lv_obj_set_style_arc_opa(s_ring, LV_OPA_COVER, LV_PART_INDICATOR);
+        }
+        hide(s_note_hint, false);
         hide(s_timer, false);
         hide(s_mouth, true);
         hide(s_omouth, false);
@@ -418,6 +490,11 @@ void avatar_set_mood(mood_t mood)
             lv_anim_start(&a);
         }
         break;
+    case MOOD_CONFIRM:
+        hide(s_confirm_q, false);
+        hide(s_btn_no, false);
+        hide(s_btn_yes, false);
+        break;
     case MOOD_ERROR:
         lv_arc_set_bg_angles(s_mouth, 210, 330);   // frown
         lv_arc_set_angles(s_mouth, 210, 330);
@@ -452,7 +529,7 @@ void avatar_tick(void)
     bsp_display_lock(-1);
     if (s_mood == MOOD_NOTE) {
         uint32_t s = audio_session_ms() / 1000;
-        lv_label_set_text_fmt(s_timer, LV_SYMBOL_STOP " %02lu:%02lu", (unsigned long)(s / 60), (unsigned long)(s % 60));
+        lv_label_set_text_fmt(s_timer, sprites_active() ? "%02lu:%02lu" : LV_SYMBOL_STOP " %02lu:%02lu", (unsigned long)(s / 60), (unsigned long)(s % 60));
     }
     if (s_mood == MOOD_LISTENING || s_mood == MOOD_NOTE || s_mood == MOOD_ASKING) {
         // ring brightness follows the voice level

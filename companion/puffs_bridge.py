@@ -142,6 +142,15 @@ def parse_weather(raw: str) -> dict | None:
     return {"kind": kind, "text": text, "spoken": spoken}
 
 
+def echo_line(question: str, width: int = 60) -> str:
+    """Whisper's transcript on one short line for the screen, minus filler."""
+    text = re.sub(r",?\s*\b(um+|uh+|erm|you know)\b[,.]?", "", question, flags=re.I)
+    text = re.sub(r"\s+", " ", text).strip(" ,.") or question.strip()
+    text = text[:1].upper() + text[1:]
+    text = device_text(text) or ""
+    return text if len(text) <= width else text[:width - 3].rsplit(" ", 1)[0] + "..."
+
+
 def device_text(text: str | None) -> str | None:
     """The keychain's fonts are plain ASCII, so tidy up what it shows."""
     if not text:
@@ -249,9 +258,19 @@ class Brain:
         return time.time() - self.last > self.cfg["memory_minutes"] * 60
 
     def ask(self, text: str) -> str:
+        return " ".join(self.ask_stream(text)).strip()
+
+    def ask_stream(self, text: str):
+        """Yields the answer a sentence at a time, so speech can start early."""
         if self._fresh():
             self.session_id, self.history = None, []
         self.last = time.time()
+        if self.cfg["brain"] == "api":
+            yield from self._api_stream(text)
+        else:
+            yield from split_sentences(self._answer(text))
+
+    def _answer(self, text: str) -> str:
         kind = self.cfg["brain"]
         if kind == "claude-code":
             return self._claude_code(text)
@@ -280,6 +299,34 @@ class Brain:
         self.session_id = out.get("session_id") or self.session_id
         return (out.get("result") or "").strip()
 
+    def _api_stream(self, text: str):
+        import anthropic  # pip3 install anthropic
+
+        client = anthropic.Anthropic()   # uses `ant auth login` or ANTHROPIC_API_KEY
+        self.history.append({"role": "user", "content": text})
+        pending = ""
+        with client.beta.messages.stream(
+            model=self.cfg["api_model"],
+            max_tokens=2000,
+            system=VOICE_STYLE + self.context(),
+            messages=self.history,
+            output_config={"effort": "low"},          # quick answers for voice
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+        ) as stream:
+            for chunk in stream.text_stream:
+                pending += chunk
+                done, pending = take_sentences(pending)
+                yield from done
+            final = stream.get_final_message()
+        if final.stop_reason == "refusal":
+            self.history.pop()
+            yield "Sorry, I can't help with that one."
+            return
+        if pending.strip():
+            yield pending.strip()
+        self.history.append({"role": "assistant", "content": final.content})
+
     def _api(self, text: str) -> str:
         import anthropic  # pip3 install anthropic
 
@@ -304,6 +351,25 @@ class Brain:
 
 # ------------------------------------------------------------------ speech
 
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'])")
+
+
+def take_sentences(text: str, min_len: int = 24) -> tuple[list[str], str]:
+    """Splits finished sentences off the front of streaming text. Short ones
+    are kept together so the voice doesn't pause after every few words."""
+    out, start = [], 0
+    for m in _SENTENCE_END.finditer(text):
+        if m.start() - start >= min_len:
+            out.append(text[start:m.start()].strip())
+            start = m.end()
+    return out, text[start:]
+
+
+def split_sentences(text: str) -> list[str]:
+    done, rest = take_sentences(text)
+    return done + ([rest.strip()] if rest.strip() else [])
+
+
 def speakable(text: str) -> str:
     """Strip markdown that sounds silly when read aloud."""
     text = re.sub(r"```.*?```", " ", text, flags=re.S)
@@ -320,6 +386,10 @@ def clean_wav(pcm: bytes) -> bytes:
     return (b"RIFF" + struct.pack("<I", 36 + n) + b"WAVEfmt " +
             struct.pack("<IHHIIHH", 16, 1, 1, SAMPLE_RATE, SAMPLE_RATE * 2, 2, 16) +
             b"data" + struct.pack("<I", n) + pcm)
+
+
+def synthesize_pcm(cfg: dict, text: str) -> bytes:
+    return synthesize(cfg, text)[44:]
 
 
 def synthesize(cfg: dict, text: str) -> bytes:
@@ -421,6 +491,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
     jobs = jobs or Jobs()
 
     class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"   # needed to stream the answer in chunks
         def log_message(self, *a):
             pass
 
@@ -454,31 +525,106 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 return self._reply(404, b"not found")
             if not self._authorized():
                 return self._reply(401, b"bad token")
-            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            body = self._read_body()
+            if body is None:
+                return self._reply(400, b"bad upload")
             with lock:
-                t0 = time.time()
+                self._answer(body)
+
+        def _read_body(self) -> bytes | None:
+            """The keychain streams the question while you hold BOOT (chunked
+            upload); a plain Content-Length body works too."""
+            limit = 64 * 1024 * 1024
+            if "chunked" not in self.headers.get("Transfer-Encoding", "").lower():
+                n = int(self.headers.get("Content-Length", 0))
+                return self.rfile.read(n) if n <= limit else None
+            out = bytearray()
+            while True:
+                line = self.rfile.readline(64)
                 try:
-                    with tempfile.NamedTemporaryFile(suffix=".wav") as f:
-                        f.write(body)
-                        f.flush()
-                        question = puffs_sync.transcribe(cfg, Path(f.name))
-                    if not question:
-                        answer = "Sorry, I didn't catch that."
-                    else:
-                        log(f"you: {question}")
-                        answer = brain.ask(question) or "Hmm, I don't have an answer."
-                        log_exchange(cfg, question, answer)
-                    log(f"claude: {answer}  ({time.time() - t0:.1f}s)")
-                    audio = synthesize(cfg, speakable(answer))
-                except Exception as e:  # keep serving; tell the keychain it failed
-                    log(f"error: {e}")
-                    return self._reply(500, str(e).encode()[:200])
-            show = {}
+                    size = int(line.split(b";")[0].strip(), 16)
+                except ValueError:
+                    return None
+                if size == 0:
+                    while self.rfile.readline(1024) not in (b"\r\n", b"\n", b""):
+                        pass   # trailers
+                    return bytes(out)
+                if len(out) + size > limit:
+                    return None
+                out += self.rfile.read(size)
+                self.rfile.readline(4)   # CRLF after each chunk
+
+        def _chunk(self, data: bytes):
+            if data:
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
+                self.wfile.flush()
+
+        def _frame(self, kind: bytes, payload: bytes):
+            """Reply stream for the keychain: [type][3-byte length][payload].
+            T = what you asked (the echo), A = audio, S = text to show at the
+            end, C = reserved for a yes/no question (not sent yet)."""
+            for i in range(0, len(payload), 0xFFFFFF) if payload else []:
+                part = payload[i:i + 0xFFFFFF]
+                self._chunk(kind + len(part).to_bytes(3, "little") + part)
+
+        def _answer(self, body: bytes):
+            """Transcribe, then stream the spoken answer a sentence at a time.
+            The headers go out as soon as the question is transcribed, carrying
+            what was heard, so the keychain can show it while Claude thinks."""
+            t0 = time.time()
+            try:
+                with tempfile.NamedTemporaryFile(suffix=".wav") as f:
+                    f.write(body)
+                    f.flush()
+                    question = puffs_sync.transcribe(cfg, Path(f.name))
+            except Exception as e:  # keep serving; tell the keychain it failed
+                log(f"error: {e}")
+                return self._reply(500, str(e).encode()[:200])
+            log(f"you: {question}  ({time.time() - t0:.1f}s to transcribe)")
+
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-puffs-frames")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            if question:
+                # the echo: what the Mac heard, on screen before Claude answers
+                self._frame(b"T", echo_line(question).encode())
+
+            spoken, first = [], True
+            try:
+                parts = brain.ask_stream(question) if question else iter(["Sorry, I didn't catch that."])
+                for sentence in parts:
+                    sentence = speakable(sentence)
+                    if not sentence:
+                        continue
+                    spoken.append(sentence)
+                    self._frame(b"A", synthesize_pcm(cfg, sentence))
+                    if first:
+                        log(f"first audio after {time.time() - t0:.1f}s")
+                        first = False
+                if not spoken:
+                    spoken.append("Hmm, I don't have an answer.")
+                    self._frame(b"A", synthesize_pcm(cfg, spoken[0]))
+            except Exception as e:
+                log(f"error: {e}")
+                try:
+                    self._frame(b"A", synthesize_pcm(cfg, "Sorry, something went wrong on the Mac."))
+                except Exception:
+                    pass
             if weather and question and WEATHER_WORDS.search(question):
                 w = weather.for_device()
                 if w:
-                    show["X-Puffs-Show"] = w["text"]   # the keychain shows it after answering
-            self._reply(200, audio, "audio/wav", show)
+                    self._frame(b"S", w["text"].encode())   # shown after the answer
+            answer = " ".join(spoken)
+            log(f"claude: {answer}  ({time.time() - t0:.1f}s)")
+            if question:
+                log_exchange(cfg, question, answer)
+            try:
+                self.wfile.write(b"0\r\n\r\n")
+            except OSError:
+                pass
 
         def _task(self):
             if not self._authorized():

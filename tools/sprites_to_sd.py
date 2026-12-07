@@ -8,7 +8,7 @@ Turn a sprite sheet from the avatar page into files the keychain plays.
 
 Export the sheet from the avatar page ("Render sheet", then save). It has one
 row per state, in this order: idle, listening, thinking, saved, working,
-weather. Each row is one 2.6 second loop. 320 px frames with 12 frames each
+weather, notes, confirm (for an older 6-row sheet, add --rows 6). Each row is one 2.6 second loop. 320 px frames with 12 frames each
 is a good size.
 
 This writes puffs/sprites/<name>/<state>.bin on the microSD card (the second
@@ -26,7 +26,7 @@ import struct
 import sys
 from pathlib import Path
 
-STATES = ["idle", "listening", "thinking", "saved", "working", "weather"]
+STATES = ["idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm"]
 LOOP_MS = 2600
 
 
@@ -42,13 +42,14 @@ def rgb565(img) -> bytes:
     return bytes(out)
 
 
-def convert(sheet_path: Path, dest: Path, name: str | None, frames: int | None) -> list[Path]:
+def convert(sheet_path: Path, dest: Path, name: str | None, frames: int | None,
+            rows: int = len(STATES)) -> list[Path]:
     from PIL import Image  # needs: pip3 install pillow
     sheet = Image.open(sheet_path)
     w, h = sheet.size
-    if h % len(STATES):
-        raise SystemExit(f"{sheet_path.name}: height {h} is not {len(STATES)} rows")
-    size = h // len(STATES)
+    if h % rows:
+        raise SystemExit(f"{sheet_path.name}: height {h} is not {rows} rows (use --rows for older sheets)")
+    size = h // rows
     n = frames or w // size
     if n * size != w:
         raise SystemExit(f"{sheet_path.name}: width {w} is not a whole number of {size}px frames")
@@ -56,7 +57,7 @@ def convert(sheet_path: Path, dest: Path, name: str | None, frames: int | None) 
     out_dir = dest / "puffs" / "sprites" / name
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []
-    for row, state in enumerate(STATES):
+    for row, state in enumerate(STATES[:rows]):
         path = out_dir / f"{state}.bin"
         with open(path, "wb") as f:
             f.write(b"PSPR" + struct.pack("<BBHHHH", 1, 0, size, size, n, LOOP_MS))
@@ -71,9 +72,11 @@ def main(argv=None) -> int:
     p.add_argument("sheet", type=Path)
     p.add_argument("dest", type=Path, help="the microSD card (e.g. /Volumes/PUFFS) or a folder")
     p.add_argument("--name", help="character folder name (default: from the file name, e.g. tansy)")
+    p.add_argument("--rows", type=int, default=len(STATES), choices=[6, len(STATES)],
+                   help="rows in the sheet (default 8; older sheets have 6)")
     p.add_argument("--frames", type=int, help="frames per state (default: worked out from the sheet)")
     a = p.parse_args(argv)
-    files = convert(a.sheet, a.dest, a.name, a.frames)
+    files = convert(a.sheet, a.dest, a.name, a.frames, a.rows)
     total = sum(f.stat().st_size for f in files)
     print(f"wrote {len(files)} files, {total / 1048576:.1f} MB, to {files[0].parent}")
     return 0

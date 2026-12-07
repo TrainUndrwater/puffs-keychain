@@ -14,4 +14,8 @@ void avatar_set_status(const char *text);  // small text near the bottom; NULL h
 void avatar_tick(void);                    // call ~10x per second (timer, level ring)
 // "rain" or "storm" shows rain, and the umbrella pose with hi-fi sprites
 void avatar_set_weather(const char *kind);
+// Yes/no card (MOOD_CONFIRM): the question shows at the top, with X and
+// check buttons that post EV_CONFIRM. Use it before anything that leaves
+// your machines or can't be undone. Nothing asks one yet.
+void avatar_set_confirm_question(const char *question);
 void avatar_set_body_image(const lv_image_dsc_t *img);  // hi-fi body, later

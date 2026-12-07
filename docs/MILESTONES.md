@@ -18,7 +18,8 @@ Each milestone is a separate build of the same code, selected with
 |---|---|
 | BOOT short press | Start / stop a note |
 | BOOT hold 1.5 s | Show battery, files waiting, Wi-Fi (milestones 2-4) |
-| BOOT hold (milestone 5) | Push-to-talk: ask Claude, release to send |
+| BOOT hold (milestone 5) | Quick ask: talk to Claude, release to send. The screen shows what it heard, then you hear the answer. |
+| BOOT tap (milestone 2 and up) | Note-taking: records until you tap again (dimmed character writing notes, REC timer) |
 | Tap screen | Wake the screen and show the same status |
 | PWR short press | Always-on capture on/off (milestone 3+) |
 | PWR hold (several seconds) | Hardware power off, handled by the AXP2101 chip |
@@ -58,6 +59,13 @@ The 320 mAh cell is small. Rough guesses until we measure on the real
 board: always-on capture with the screen mostly off, around 4 to 6 hours;
 with the screen on constantly, around 2 to 3 hours. Measuring this is a
 good first task once milestone 3 runs.
+
+## Yes/no card
+
+Before anything that would leave your machines or can't be undone (sending
+an email, for example), the keychain shows the question with an X and a
+check button. The card and its buttons are built in, but nothing asks one
+yet, since nothing Puffs does leaves your machines today.
 
 ## Later
 

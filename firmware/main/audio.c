@@ -119,6 +119,12 @@ void audio_ptt_begin(void)
     atomic_store(&s_ptt_on, s_ptt != NULL);
 }
 
+const int16_t *audio_ptt_peek(size_t *samples)
+{
+    *samples = s_ptt_n;
+    return s_ptt;
+}
+
 const int16_t *audio_ptt_end(size_t *samples)
 {
     atomic_store(&s_ptt_on, false);

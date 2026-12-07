@@ -1,18 +1,31 @@
-// Milestone 5: ask Claude out loud.
+// Milestone 5: quick asks to Claude, out loud.
 //
-// The question audio (from audio_ptt_*) is POSTed as a WAV to the Mac
-// bridge (companion/puffs_bridge.py). The bridge transcribes it, asks
-// Claude, turns the answer into speech, and streams a WAV back, which is
-// played on the speaker as it arrives.
+// While BOOT is held, the question streams to the Mac bridge
+// (companion/puffs_bridge.py) as it is spoken, so nothing is left to upload
+// on release. The bridge transcribes it, Claude's reply starts with a short
+// title of the request (shown on screen as the echo), and the spoken answer
+// streams back a sentence at a time. Live captions while you talk are a
+// possible later refinement.
+//
+// Reply stream: frames of [type:1][length:3, little-endian][payload]:
+//   'T' title of the request    'A' 16 kHz mono 16-bit audio
+//   'S' text to show at the end (e.g. the weather)
+//   'C' reserved: a yes/no question before an action that leaves your
+//       machines or can't be undone (nothing sends it yet)
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-// Starts a background request. Posts EV_TALK_SPEAKING when the reply
-// starts playing and EV_TALK_DONE (arg 1 ok / 0 failed) at the end.
-bool talk_ask(const int16_t *samples, size_t n);
+// Call right after audio_ptt_begin(). Streams until talk_finish().
+bool talk_start(void);
+// Call after audio_ptt_end(). Short presses (< 0.25 s) are dropped quietly.
+void talk_finish(size_t total_samples);
 bool talk_busy(void);
+
+// Posts EV_TALK_CAPTION when the request's title arrives, EV_TALK_SPEAKING when audio starts and
+// EV_TALK_DONE at the end (arg 1 ok, 0 failed, 2 too short / cancelled).
+const char *talk_caption(void);
 const char *talk_last_error(void);
 // Short text to show after an answer (e.g. the weather). Empty if none.
 const char *talk_show_text(void);

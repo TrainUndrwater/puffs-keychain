@@ -59,6 +59,11 @@ Claude answer through the keychain's speaker. Your Mac does the speech
 work: whisper.cpp turns your voice into text, and the built-in macOS voice
 reads the answer. Only the text of your question goes to Anthropic.
 
+To keep quick asks fast, the question streams to the Mac while you're still
+talking. As soon as whisper has it, the keychain shows what it heard (with
+"um"s trimmed) while Claude thinks. The answer then plays a sentence at a
+time, so you hear the first sentence before Claude has finished.
+
 ```bash
 pip3 install anthropic
 ant auth login            # or: export ANTHROPIC_API_KEY=...  (Claude Console account)

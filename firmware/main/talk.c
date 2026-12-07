@@ -5,21 +5,27 @@
 #include "freertos/task.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "app.h"
 #include "audio.h"
 #include "sync.h"
 #include "wav.h"
 
 static const char *TAG = "talk";
-static volatile bool s_busy;
-static const int16_t *s_q;
-static size_t s_qn;
+static volatile bool s_busy, s_released;
+static volatile size_t s_total;
 static char s_err[64];
-static char s_show[96];   // text the bridge wants on screen (e.g. the weather)
+static char s_show[96];
+static char s_caption[2][96];          // double buffer: readers get a stable copy
+static volatile int s_cap_idx;
+static char s_session[17];
+
+#define MIN_SAMPLES (CONFIG_PUFFS_SAMPLE_RATE / 4)
 
 bool talk_busy(void) { return s_busy; }
 const char *talk_last_error(void) { return s_err; }
 const char *talk_show_text(void) { return s_show; }
+const char *talk_caption(void) { return s_caption[s_cap_idx]; }
 
 static void fail(const char *msg)
 {
@@ -27,106 +33,160 @@ static void fail(const char *msg)
     ESP_LOGW(TAG, "%s", msg);
 }
 
+static void set_caption(const char *text, size_t n)
+{
+    int next = s_cap_idx ^ 1;
+    if (n >= sizeof(s_caption[0])) n = sizeof(s_caption[0]) - 1;
+    memcpy(s_caption[next], text, n);
+    s_caption[next][n] = 0;
+    if (strcmp(s_caption[next], s_caption[s_cap_idx]) == 0) return;
+    s_cap_idx = next;
+    app_post(EV_TALK_CAPTION, 0);
+}
+
+// One HTTP chunk of the upload.
+static bool send_chunk(esp_http_client_handle_t c, const void *data, size_t len)
+{
+    char head[12];
+    int h = snprintf(head, sizeof(head), "%x\r\n", (unsigned)len);
+    return esp_http_client_write(c, head, h) == h &&
+           (len == 0 || esp_http_client_write(c, data, len) == (int)len) &&
+           esp_http_client_write(c, "\r\n", 2) == 2;
+}
+
+// Reads exactly n bytes (or fewer at the end of the stream).
+static int read_full(esp_http_client_handle_t c, uint8_t *buf, int n)
+{
+    int got = 0, k;
+    while (got < n && (k = esp_http_client_read(c, (char *)buf + got, n - got)) > 0) got += k;
+    return got;
+}
+
+static bool play_reply(esp_http_client_handle_t c)
+{
+    static int16_t samples[1024];
+    bool started = false;
+    uint8_t hdr[4];
+    while (read_full(c, hdr, 4) == 4) {
+        uint8_t type = hdr[0];
+        uint32_t len = hdr[1] | (hdr[2] << 8) | ((uint32_t)hdr[3] << 16);
+        if (type == 'A') {
+            while (len >= 2) {
+                int want = len > sizeof(samples) ? sizeof(samples) : (len & ~1u);
+                int got = read_full(c, (uint8_t *)samples, want);
+                if (got <= 0) return started;
+                if (!started) {
+                    started = true;
+                    app_post(EV_TALK_SPEAKING, 0);
+                    audio_speaker_on(true);
+                }
+                audio_play(samples, got / 2);
+                len -= got;
+            }
+            if (len) read_full(c, hdr, len);   // odd byte: skip
+        } else {
+            char text[96];
+            uint32_t keep = len < sizeof(text) - 1 ? len : sizeof(text) - 1;
+            if (read_full(c, (uint8_t *)text, keep) != (int)keep) return started;
+            for (uint32_t skip = len - keep; skip > 0;) {   // drop the rest of a long text
+                uint8_t junk[32];
+                int k = read_full(c, junk, skip > sizeof(junk) ? sizeof(junk) : skip);
+                if (k <= 0) return started;
+                skip -= k;
+            }
+            text[keep] = 0;
+            if (type == 'T') set_caption(text, keep);
+            else if (type == 'S') snprintf(s_show, sizeof(s_show), "%s", text);
+            else ESP_LOGI(TAG, "ignoring frame '%c'", type);   // 'C' confirm: not used yet
+        }
+    }
+    if (started) audio_speaker_on(false);
+    return started;
+}
 
 static void talk_task(void *arg)
 {
-    bool ok = false;
+    int result = 0;
     s_err[0] = 0;
+    s_show[0] = 0;
     char url[160];
     snprintf(url, sizeof(url), "%s/ask", CONFIG_PUFFS_BRIDGE_URL);
-
-    esp_http_client_config_t cfg = {
-        .url = url,
-        .method = HTTP_METHOD_POST,
-        .timeout_ms = 60000,          // Claude + speech can take a while
-        .buffer_size = 4096,
-    };
+    esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 60000, .buffer_size = 4096 };
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
-    uint32_t bytes = s_qn * sizeof(int16_t);
-    uint8_t hdr[44];
-    wav_make_header(hdr, CONFIG_PUFFS_SAMPLE_RATE, 1, bytes);
     esp_http_client_set_header(c, "Content-Type", "audio/wav");
     esp_http_client_set_header(c, "X-Puffs-Token", CONFIG_PUFFS_SYNC_TOKEN);
+    esp_http_client_set_header(c, "X-Puffs-Session", s_session);
 
     if (!sync_connected()) {
         fail("Not on Wi-Fi");
-    } else if (esp_http_client_open(c, 44 + bytes) != ESP_OK) {
+    } else if (esp_http_client_open(c, -1) != ESP_OK) {   // -1: chunked upload
         fail("Can't reach the Mac bridge");
     } else {
-        // send the question
-        bool sent = esp_http_client_write(c, (const char *)hdr, 44) == 44;
-        const uint8_t *p = (const uint8_t *)s_q;
-        for (uint32_t off = 0; sent && off < bytes;) {
-            int k = esp_http_client_write(c, (const char *)p + off, (bytes - off) > 4096 ? 4096 : bytes - off);
-            if (k <= 0) sent = false;
-            else off += k;
-        }
-        int len = sent ? esp_http_client_fetch_headers(c) : -1;
-        int status = esp_http_client_get_status_code(c);
-        char *show = NULL;
-        s_show[0] = 0;
-        if (esp_http_client_get_header(c, "X-Puffs-Show", &show) == ESP_OK && show) {
-            snprintf(s_show, sizeof(s_show), "%s", show);
-        }
-        if (!sent || len < 0) {
-            fail("Upload failed");
-        } else if (status != 200) {
-            char m[48];
-            snprintf(m, sizeof(m), status == 401 ? "Bridge says: bad token" : "Bridge error %d", status);
-            fail(m);
-        } else {
-            // stream the spoken reply straight to the speaker
-            // buf[0] may hold one byte carried over from the previous read,
-            // so samples never get split across reads.
-            static int16_t samples[2048];
-            uint8_t *buf = (uint8_t *)samples;
-            size_t carry = 0;
-            size_t skip = 44;   // the bridge always sends a plain 44-byte header
-            bool started = false;
-            int n;
-            while ((n = esp_http_client_read(c, (char *)buf + carry, sizeof(samples) - carry)) > 0) {
-                size_t have = carry + n;
-                size_t start = 0;
-                if (skip) {
-                    size_t s = have < skip ? have : skip;
-                    skip -= s;
-                    start = s;
-                }
-                size_t avail = have - start;
-                size_t whole = avail & ~(size_t)1;
-                if (whole) {
-                    if (!started) {
-                        started = true;
-                        app_post(EV_TALK_SPEAKING, 0);
-                        audio_speaker_on(true);
-                    }
-                    if (start) memmove(buf, buf + start, whole);   // keep 2-byte alignment
-                    audio_play(samples, whole / 2);
-                }
-                carry = avail - whole;
-                if (carry) buf[0] = buf[start + whole];
+        // WAV header with an open-ended length, then audio as it's captured
+        uint8_t hdr[44];
+        wav_make_header(hdr, CONFIG_PUFFS_SAMPLE_RATE, 1, 0x7FFFFFF0);
+        bool ok = send_chunk(c, hdr, sizeof(hdr));
+        size_t sent = 0;
+        for (;;) {
+            size_t have;
+            const int16_t *buf = audio_ptt_peek(&have);
+            bool released = s_released;
+            if (released) have = s_total;
+            if (ok && have > sent) {
+                size_t n = have - sent;
+                if (n > 4096) n = 4096;
+                ok = send_chunk(c, buf + sent, n * sizeof(int16_t));
+                sent += n;
+                continue;
             }
-            if (started) audio_speaker_on(false);
-            ok = started;
-            if (!ok) fail("Empty reply");
+            if (!ok || released) break;
+            vTaskDelay(pdMS_TO_TICKS(60));
+        }
+        if (s_total < MIN_SAMPLES) {
+            result = 2;   // just a tap-and-hold blip: drop it quietly
+        } else if (!ok || !send_chunk(c, NULL, 0)) {
+            fail("Upload failed");
+        } else {
+            int len = esp_http_client_fetch_headers(c);
+            int status = esp_http_client_get_status_code(c);
+            if (len < 0) {
+                fail("No answer from the Mac");
+            } else if (status != 200) {
+                char m[48];
+                snprintf(m, sizeof(m), status == 401 ? "Bridge says: bad token" : "Bridge error %d", status);
+                fail(m);
+            } else if (play_reply(c)) {
+                result = 1;
+            } else {
+                fail("Empty reply");
+            }
         }
     }
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
     s_busy = false;
-    app_post(EV_TALK_DONE, ok);
+    app_post(EV_TALK_DONE, result);
     vTaskDelete(NULL);
 }
 
-bool talk_ask(const int16_t *samples, size_t n)
+bool talk_start(void)
 {
-    if (s_busy || !samples || n < CONFIG_PUFFS_SAMPLE_RATE / 4) return false;   // < 0.25 s: ignore
+    if (s_busy) return false;
     s_busy = true;
-    s_q = samples;
-    s_qn = n;
+    s_released = false;
+    s_total = 0;
+    s_cap_idx = 0;
+    s_caption[0][0] = 0;
+    snprintf(s_session, sizeof(s_session), "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
     if (xTaskCreate(talk_task, "talk", 6144, NULL, 5, NULL) != pdPASS) {
         s_busy = false;
         return false;
     }
     return true;
+}
+
+void talk_finish(size_t total_samples)
+{
+    s_total = total_samples;
+    s_released = true;
 }
