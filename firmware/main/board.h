@@ -1,0 +1,33 @@
+// Board bring-up helpers on top of Waveshare's BSP.
+#pragma once
+#include "esp_err.h"
+#include "esp_io_expander.h"
+#include "driver/i2c_master.h"
+
+// GPIOs from Waveshare's HARDWARE_REFERENCE.md (checked against the schematic).
+#define PIN_BOOT_BUTTON     0     // BOOT button, low while pressed
+// PWR button is not a GPIO: its state is on TCA9554 pin P4 (EXIO4),
+// high while pressed.
+#define EXIO_PWR_BUTTON     IO_EXPANDER_PIN_NUM_4
+
+// 7-bit I2C addresses on the shared bus (SCL 14, SDA 15)
+#define I2C_ADDR_ES8311     0x18
+#define I2C_ADDR_TCA9554    0x20
+#define I2C_ADDR_AXP2101    0x34
+#define I2C_ADDR_ES7210     0x40
+#define I2C_ADDR_PCF85063   0x51
+#define I2C_ADDR_CST9217    0x5A
+#define I2C_ADDR_QMI8658    0x6B
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+esp_err_t board_init(void);              // I2C, IO expander
+i2c_master_bus_handle_t board_i2c(void);
+esp_io_expander_handle_t board_expander(void);
+bool board_i2c_probe(uint8_t addr);
+
+#ifdef __cplusplus
+}
+#endif

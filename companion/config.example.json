@@ -1,0 +1,13 @@
+{
+  "device": "http://puffs.local",
+  "token": "paste the same CONFIG_PUFFS_SYNC_TOKEN you put in firmware/config/secrets.cfg",
+  "vault": "~/Documents/Obsidian/My Vault",
+  "folder": "Puffs",
+  "audio_dir": "~/Puffs/audio",
+  "model": "~/Puffs/models/ggml-base.en.bin",
+  "whisper_bin": "whisper-cli",
+  "language": "en",
+  "interval": 60,
+  "delete_after_sync": true,
+  "summarize_cmd": ""
+}

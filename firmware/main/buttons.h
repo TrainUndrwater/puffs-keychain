@@ -1,0 +1,13 @@
+// BOOT button (GPIO0) and PWR button (via TCA9554 P4).
+//   BOOT short press  -> EV_BTN_NOTE
+//   BOOT hold 1.5 s   -> EV_BTN_NOTE_LONG
+//   PWR short press   -> EV_BTN_PWR
+// Holding PWR for several seconds is handled by the AXP2101 itself
+// (hardware power off), so the firmware only uses short presses.
+#pragma once
+#include <stdbool.h>
+#include "esp_err.h"
+
+esp_err_t buttons_start(void);
+bool buttons_boot_down(void);
+bool buttons_pwr_down(void);

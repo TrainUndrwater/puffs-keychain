@@ -1,0 +1,12 @@
+## Dependencies are downloaded automatically by ESP-IDF on the first build.
+dependencies:
+  idf:
+    version: ">=5.5"
+  # Waveshare's official board support package for this exact board.
+  # Same version Waveshare ships in their factory firmware.
+  waveshare/esp32_s3_touch_amoled_1_75:
+    version: "3.0.1"
+  lvgl/lvgl:
+    version: "9.4.*"
+  espressif/mdns:
+    version: "^1.8"

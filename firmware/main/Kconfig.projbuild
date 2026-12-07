@@ -1,0 +1,118 @@
+menu "Puffs keychain recorder"
+
+    choice PUFFS_MILESTONE
+        prompt "Milestone to build"
+        default PUFFS_MILESTONE_0
+        help
+            Each milestone includes everything from the ones before it.
+
+        config PUFFS_MILESTONE_0
+            bool "0: Day-one hardware self-test"
+        config PUFFS_MILESTONE_1
+            bool "1: Avatar on screen, idle animations"
+        config PUFFS_MILESTONE_2
+            bool "2: BOOT button records a note to microSD"
+        config PUFFS_MILESTONE_3
+            bool "3: Always-on capture (voice-activated)"
+        config PUFFS_MILESTONE_4
+            bool "4: Wi-Fi sync to the Mac companion"
+    endchoice
+
+    config PUFFS_MILESTONE
+        int
+        default 0 if PUFFS_MILESTONE_0
+        default 1 if PUFFS_MILESTONE_1
+        default 2 if PUFFS_MILESTONE_2
+        default 3 if PUFFS_MILESTONE_3
+        default 4 if PUFFS_MILESTONE_4
+
+    choice PUFFS_CRITTER
+        prompt "Which critter lives on the screen"
+        default PUFFS_CRITTER_MOTE
+        config PUFFS_CRITTER_MOTE
+            bool "Mote (lavender, long ears)"
+        config PUFFS_CRITTER_BRAMBLE
+            bool "Bramble (chestnut hedgehog)"
+        config PUFFS_CRITTER_SPROUT
+            bool "Sprout (moss green, leaf on top)"
+    endchoice
+
+    menu "Recording"
+        config PUFFS_SAMPLE_RATE
+            int "Sample rate (Hz)"
+            default 16000
+            help
+                16 kHz mono is what whisper.cpp wants, and it uses about
+                115 MB of microSD per hour of audio.
+
+        config PUFFS_NOTE_MAX_SEC
+            int "Longest note (seconds)"
+            default 600
+
+        config PUFFS_NOTE_SILENCE_STOP_SEC
+            int "Stop a note after this many seconds of silence (0 = never)"
+            default 10
+
+        config PUFFS_PREROLL_MS
+            int "Audio kept from before the trigger (ms)"
+            default 1500
+            range 0 4000
+
+        config PUFFS_SEGMENT_MAX_SEC
+            int "Always-on: start a new file after this many seconds"
+            default 300
+
+        config PUFFS_VAD_MARGIN_DB
+            int "Always-on: how far above background noise counts as voice (dB)"
+            default 12
+
+        config PUFFS_VAD_MIN_DBFS
+            int "Always-on: never trigger below this level (dBFS)"
+            default -55
+
+        config PUFFS_VAD_HANGOVER_MS
+            int "Always-on: keep recording this long after voice stops (ms)"
+            default 4000
+
+        config PUFFS_MIC_GAIN_DB
+            int "Microphone gain (dB)"
+            default 24
+            range 0 37
+    endmenu
+
+    menu "Screen"
+        config PUFFS_SCREEN_TIMEOUT_SEC
+            int "Turn the screen off after this many idle seconds (0 = never)"
+            default 20
+        config PUFFS_BRIGHTNESS
+            int "Brightness (percent)"
+            default 70
+            range 5 100
+    endmenu
+
+    menu "Wi-Fi sync"
+        config PUFFS_WIFI_SSID
+            string "Wi-Fi network name (2.4 GHz)"
+            default ""
+        config PUFFS_WIFI_PASSWORD
+            string "Wi-Fi password"
+            default ""
+        config PUFFS_SYNC_TOKEN
+            string "Shared secret for the sync API"
+            default ""
+            help
+                The Mac companion sends this in the X-Puffs-Token header.
+                Requests without it are refused.
+        config PUFFS_HOSTNAME
+            string "Network name (puffs -> puffs.local)"
+            default "puffs"
+        config PUFFS_SYNC_ONLY_WHEN_CHARGING
+            bool "Only turn Wi-Fi on while plugged into USB"
+            default y
+            help
+                Wi-Fi costs a lot of battery. With this on, the device
+                behaves like it has a charging dock: plug it in, and it
+                joins Wi-Fi and waits for the Mac to collect recordings.
+    endmenu
+
+endmenu

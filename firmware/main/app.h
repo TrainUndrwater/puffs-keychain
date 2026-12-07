@@ -1,0 +1,45 @@
+// Shared types for the Puffs firmware.
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "sdkconfig.h"
+
+#define PUFFS_FW_VERSION "0.1.0"
+#define MILESTONE CONFIG_PUFFS_MILESTONE
+
+// What the critter is showing.
+typedef enum {
+    MOOD_IDLE = 0,      // breathing, blinking
+    MOOD_LISTENING,     // always-on capture caught voice: soft ring
+    MOOD_NOTE,          // recording a note: red ring + timer
+    MOOD_THINKING,      // syncing with the Mac: bubbles
+    MOOD_SAVED,         // note just saved: hop + check badge
+    MOOD_MUTED,         // privacy mode: eyes closed, zz
+    MOOD_ERROR,         // e.g. no SD card: worried face + message
+} mood_t;
+
+typedef enum {
+    EV_BTN_NOTE,         // BOOT button short press
+    EV_BTN_NOTE_LONG,    // BOOT button held 1.5 s
+    EV_BTN_PWR,          // PWR button short press
+    EV_TOUCH,            // screen tapped
+    EV_REC_STARTED,      // arg: rec_kind_t
+    EV_REC_SAVED,        // arg: rec_kind_t
+    EV_REC_FAILED,       // arg: rec_kind_t
+    EV_SYNC_ACTIVE,      // Mac is collecting files
+    EV_SYNC_IDLE,
+} app_event_type_t;
+
+typedef enum { REC_NOTE = 0, REC_AMBIENT = 1 } rec_kind_t;
+
+typedef struct {
+    app_event_type_t type;
+    int arg;
+} app_event_t;
+
+// Post an event to the main loop. Safe from any task (not from ISRs).
+void app_post(app_event_type_t type, int arg);
+// Wait for the next event. Returns false on timeout.
+bool app_get_event(app_event_t *ev, TickType_t wait);

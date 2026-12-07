@@ -1,0 +1,266 @@
+#include "sync.h"
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include "esp_wifi.h"
+#include "esp_netif.h"
+#include "esp_event.h"
+#include "esp_http_server.h"
+#include "esp_log.h"
+#include "mdns.h"
+#include "cJSON.h"
+#include "app.h"
+#include "power.h"
+#include "wallclock.h"
+#include "storage.h"
+
+static const char *TAG = "sync";
+static httpd_handle_t s_server;
+static bool s_enabled, s_connected, s_inited;
+
+// ------------------------------------------------------------------ helpers
+
+static bool authorized(httpd_req_t *req)
+{
+    char token[80] = "";
+    if (strlen(CONFIG_PUFFS_SYNC_TOKEN) < 8) {
+        ESP_LOGE(TAG, "refusing requests: set CONFIG_PUFFS_SYNC_TOKEN (8+ chars) in secrets.cfg");
+    } else if (httpd_req_get_hdr_value_str(req, "X-Puffs-Token", token, sizeof(token)) == ESP_OK &&
+               strcmp(token, CONFIG_PUFFS_SYNC_TOKEN) == 0) {
+        return true;
+    }
+    httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "bad token");
+    return false;
+}
+
+// Accept only plain file names like 20261208T171503Z_note.wav
+static bool safe_name(const char *n)
+{
+    size_t len = strlen(n);
+    if (len < 5 || len > 64 || strcasecmp(n + len - 4, ".wav") != 0) return false;
+    for (const char *p = n; *p; p++) {
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') ||
+              *p == '_' || *p == '-' || *p == '.')) return false;
+    }
+    return strstr(n, "..") == NULL;
+}
+
+static const char *name_from_uri(httpd_req_t *req)
+{
+    const char *prefix = "/api/files/";
+    if (strncmp(req->uri, prefix, strlen(prefix)) != 0) return NULL;
+    const char *n = req->uri + strlen(prefix);
+    return safe_name(n) ? n : NULL;
+}
+
+static esp_err_t send_json(httpd_req_t *req, cJSON *root)
+{
+    char *s = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    httpd_resp_set_type(req, "application/json");
+    esp_err_t r = httpd_resp_sendstr(req, s ? s : "{}");
+    free(s);
+    return r;
+}
+
+// ----------------------------------------------------------------- handlers
+
+static esp_err_t h_status(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    power_status_t p = power_read();
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddStringToObject(r, "firmware", PUFFS_FW_VERSION);
+    cJSON_AddNumberToObject(r, "milestone", MILESTONE);
+    cJSON_AddBoolToObject(r, "time_valid", wallclock_valid());
+    cJSON_AddNumberToObject(r, "battery_percent", p.percent);
+    cJSON_AddBoolToObject(r, "charging", p.charging);
+    cJSON_AddNumberToObject(r, "sd_free_mb", (double)(storage_free_bytes() >> 20));
+    cJSON_AddNumberToObject(r, "files_waiting", storage_count_inbox());
+    return send_json(req, r);
+}
+
+static esp_err_t h_list(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    cJSON *arr = cJSON_CreateArray();
+    DIR *d = opendir(STORAGE_INBOX);
+    if (d) {
+        struct dirent *e;
+        char path[300];
+        while ((e = readdir(d)) != NULL) {
+            if (!safe_name(e->d_name)) continue;   // also skips *.part
+            snprintf(path, sizeof(path), "%s/%s", STORAGE_INBOX, e->d_name);
+            struct stat st;
+            if (stat(path, &st) != 0) continue;
+            cJSON *o = cJSON_CreateObject();
+            cJSON_AddStringToObject(o, "name", e->d_name);
+            cJSON_AddNumberToObject(o, "size", st.st_size);
+            cJSON_AddItemToArray(arr, o);
+        }
+        closedir(d);
+    }
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddItemToObject(r, "files", arr);
+    return send_json(req, r);
+}
+
+static esp_err_t h_get(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    const char *name = name_from_uri(req);
+    if (!name) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name");
+    char path[300];
+    snprintf(path, sizeof(path), "%s/%s", STORAGE_INBOX, name);
+    FILE *f = fopen(path, "rb");
+    if (!f) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "no such file");
+    httpd_resp_set_type(req, "audio/wav");
+    char *buf = malloc(8192);
+    size_t n;
+    esp_err_t r = ESP_OK;
+    while (buf && (n = fread(buf, 1, 8192, f)) > 0) {
+        if ((r = httpd_resp_send_chunk(req, buf, n)) != ESP_OK) break;
+    }
+    fclose(f);
+    free(buf);
+    if (r == ESP_OK) r = httpd_resp_send_chunk(req, NULL, 0);
+    return r;
+}
+
+static esp_err_t h_delete(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    const char *name = name_from_uri(req);
+    if (!name) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name");
+    char path[300];
+    snprintf(path, sizeof(path), "%s/%s", STORAGE_INBOX, name);
+    if (remove(path) != 0) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "no such file");
+    ESP_LOGI(TAG, "collected and removed %s", name);
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+
+static bool query_value(httpd_req_t *req, const char *key, char *out, size_t len)
+{
+    char q[96];
+    return httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&
+           httpd_query_key_value(q, key, out, len) == ESP_OK;
+}
+
+static esp_err_t h_time(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    char v[24];
+    if (!query_value(req, "epoch", v, sizeof(v))) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "epoch?");
+    time_t t = (time_t)strtoll(v, NULL, 10);
+    if (t < 1735689600) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "epoch too old");
+    wallclock_set(t);
+    ESP_LOGI(TAG, "clock set to %lld", (long long)t);
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+
+static esp_err_t h_sync(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    char v[12];
+    if (!query_value(req, "state", v, sizeof(v))) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "state?");
+    app_post(strcmp(v, "begin") == 0 ? EV_SYNC_ACTIVE : EV_SYNC_IDLE, 0);
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+
+// ----------------------------------------------------------- server, wi-fi
+
+static void start_server(void)
+{
+    if (s_server) return;
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.uri_match_fn = httpd_uri_match_wildcard;
+    cfg.stack_size = 6144;
+    cfg.lru_purge_enable = true;
+    if (httpd_start(&s_server, &cfg) != ESP_OK) {
+        ESP_LOGE(TAG, "http server failed to start");
+        return;
+    }
+    const httpd_uri_t uris[] = {
+        { .uri = "/api/status",  .method = HTTP_GET,    .handler = h_status },
+        { .uri = "/api/files",   .method = HTTP_GET,    .handler = h_list },
+        { .uri = "/api/files/*", .method = HTTP_GET,    .handler = h_get },
+        { .uri = "/api/files/*", .method = HTTP_DELETE, .handler = h_delete },
+        { .uri = "/api/time",    .method = HTTP_POST,   .handler = h_time },
+        { .uri = "/api/sync",    .method = HTTP_POST,   .handler = h_sync },
+    };
+    for (int i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) httpd_register_uri_handler(s_server, &uris[i]);
+    ESP_LOGI(TAG, "sync server up at http://%s.local", CONFIG_PUFFS_HOSTNAME);
+}
+
+static void stop_server(void)
+{
+    if (s_server) {
+        httpd_stop(s_server);
+        s_server = NULL;
+    }
+}
+
+static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+        esp_wifi_connect();
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        s_connected = false;
+        stop_server();
+        if (s_enabled) esp_wifi_connect();   // keep trying while enabled
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        ip_event_got_ip_t *e = data;
+        ESP_LOGI(TAG, "joined Wi-Fi, IP " IPSTR, IP2STR(&e->ip_info.ip));
+        s_connected = true;
+        start_server();
+    }
+}
+
+esp_err_t sync_init(void)
+{
+    if (strlen(CONFIG_PUFFS_WIFI_SSID) == 0) {
+        ESP_LOGW(TAG, "no Wi-Fi configured (config/secrets.cfg); sync disabled");
+        return ESP_ERR_INVALID_STATE;
+    }
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    esp_netif_create_default_wifi_sta();
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+    esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event, NULL);
+    esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event, NULL);
+
+    wifi_config_t wc = { 0 };
+    strlcpy((char *)wc.sta.ssid, CONFIG_PUFFS_WIFI_SSID, sizeof(wc.sta.ssid));
+    strlcpy((char *)wc.sta.password, CONFIG_PUFFS_WIFI_PASSWORD, sizeof(wc.sta.password));
+    esp_wifi_set_mode(WIFI_MODE_STA);
+    esp_wifi_set_config(WIFI_IF_STA, &wc);
+    esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+
+    if (mdns_init() == ESP_OK) {
+        mdns_hostname_set(CONFIG_PUFFS_HOSTNAME);
+        mdns_instance_name_set("Puffs keychain recorder");
+        mdns_service_add(NULL, "_puffs", "_tcp", 80, NULL, 0);
+    }
+    s_inited = true;
+    return ESP_OK;
+}
+
+void sync_enable(bool on)
+{
+    if (!s_inited || on == s_enabled) return;
+    s_enabled = on;
+    if (on) {
+        ESP_LOGI(TAG, "Wi-Fi on");
+        esp_wifi_start();
+    } else {
+        ESP_LOGI(TAG, "Wi-Fi off");
+        stop_server();
+        s_connected = false;
+        esp_wifi_stop();
+    }
+}
+
+bool sync_connected(void) { return s_connected; }

@@ -1,0 +1,215 @@
+// Puffs: a privacy-first keychain recorder with a round screen.
+// Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (-B). See docs/MILESTONES.md.
+#include <stdio.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "nvs_flash.h"
+#include "bsp/esp-bsp.h"
+#include "bsp/display.h"
+#include "app.h"
+#include "audio.h"
+#include "avatar.h"
+#include "board.h"
+#include "buttons.h"
+#include "power.h"
+#include "wallclock.h"
+#include "selftest.h"
+#include "storage.h"
+#include "sync.h"
+
+static const char *TAG = "puffs";
+static QueueHandle_t s_events;
+
+void app_post(app_event_type_t type, int arg)
+{
+    app_event_t ev = { .type = type, .arg = arg };
+    if (s_events) xQueueSend(s_events, &ev, 0);
+}
+
+bool app_get_event(app_event_t *ev, TickType_t wait)
+{
+    return xQueueReceive(s_events, ev, wait) == pdTRUE;
+}
+
+static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
+
+// ----------------------------------------------------------------- screen
+
+static bool s_screen_on = true;
+static int64_t s_last_activity;
+
+static void screen_wake(void)
+{
+    s_last_activity = now_ms();
+    if (!s_screen_on) {
+        bsp_display_backlight_on();
+        bsp_display_brightness_set(CONFIG_PUFFS_BRIGHTNESS);
+        s_screen_on = true;
+    }
+}
+
+static void screen_maybe_sleep(bool busy)
+{
+    if (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC == 0 || busy) {
+        if (busy) s_last_activity = now_ms();
+        return;
+    }
+    if (s_screen_on && now_ms() - s_last_activity > CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000) {
+        bsp_display_backlight_off();   // AMOLED: off pixels cost nothing
+        s_screen_on = false;
+    }
+}
+
+// ------------------------------------------------------------------ status
+
+static void show_status_line(void)
+{
+    power_status_t p = power_read();
+    char line[96];
+    int files = storage_count_inbox();
+    if (p.battery) {
+        snprintf(line, sizeof(line), "%d%%%s  |  %d waiting%s", p.percent, p.charging ? " " LV_SYMBOL_CHARGE : "",
+                 files, sync_connected() ? "  |  " LV_SYMBOL_WIFI : "");
+    } else {
+        snprintf(line, sizeof(line), "USB power  |  %d waiting%s", files, sync_connected() ? "  |  " LV_SYMBOL_WIFI : "");
+    }
+    avatar_set_status(line);
+}
+
+// ------------------------------------------------------------------- main
+
+void app_main(void)
+{
+    ESP_LOGI(TAG, "Puffs firmware %s, milestone %d", PUFFS_FW_VERSION, MILESTONE);
+    s_events = xQueueCreate(16, sizeof(app_event_t));
+
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        nvs_flash_erase();
+        nvs_flash_init();
+    }
+
+    // Board basics. Failures are logged; the self-test shows them on screen.
+    board_init();
+    power_init();
+    wallclock_init();
+
+    bsp_display_start();
+    bsp_display_backlight_on();
+    bsp_display_brightness_set(CONFIG_PUFFS_BRIGHTNESS);
+
+    bool use_audio = (MILESTONE == 0 || MILESTONE >= 2);
+    if (use_audio) {
+        storage_init();
+        if (audio_init() == ESP_OK) audio_start();
+    }
+    buttons_start();
+
+    if (MILESTONE == 0) {
+        selftest_run();   // never returns
+    }
+
+    avatar_init();
+    if (MILESTONE >= 2 && !storage_ready()) {
+        avatar_set_mood(MOOD_ERROR);
+        avatar_set_status("No microSD card.\nInsert a FAT32 card and restart.");
+    }
+    if (MILESTONE >= 3) audio_set_ambient(true);
+    if (MILESTONE >= 4) sync_init();
+
+    mood_t overlay = MOOD_IDLE;      // short-lived moods (saved, error)
+    int64_t overlay_until = 0;
+    int64_t status_until = 0;
+    int64_t last_power = 0;
+    bool syncing = false;
+    int demo_mood = 0;               // milestone 1: BOOT cycles moods
+    mood_t shown = (mood_t)-1;
+    s_last_activity = now_ms();
+
+    for (;;) {
+        app_event_t ev;
+        while (app_get_event(&ev, 0)) {
+            screen_wake();
+            switch (ev.type) {
+            case EV_BTN_NOTE:
+                if (MILESTONE == 1) {
+                    demo_mood = (demo_mood + 1) % 7;
+                    overlay = (mood_t)demo_mood;
+                    overlay_until = now_ms() + 600000;
+                } else {
+                    audio_note_toggle();
+                }
+                break;
+            case EV_BTN_NOTE_LONG:
+            case EV_TOUCH:
+                show_status_line();
+                status_until = now_ms() + 4000;
+                break;
+            case EV_BTN_PWR:
+                if (MILESTONE >= 3) {
+                    bool on = !audio_ambient_enabled();
+                    audio_set_ambient(on);
+                    audio_beep(on ? 990 : 440, 80);
+                    ESP_LOGI(TAG, "always-on capture %s", on ? "ON" : "OFF (privacy)");
+                }
+                break;
+            case EV_REC_STARTED:
+                if (ev.arg == REC_NOTE) audio_beep(1320, 60);
+                break;
+            case EV_REC_SAVED:
+                if (ev.arg == REC_NOTE) {
+                    overlay = MOOD_SAVED;
+                    overlay_until = now_ms() + 1800;
+                    audio_beep(1760, 60);
+                }
+                break;
+            case EV_REC_FAILED:
+                overlay = MOOD_ERROR;
+                overlay_until = now_ms() + 4000;
+                avatar_set_status(storage_ready() ? "microSD card is full\nor failing" : "No microSD card");
+                status_until = overlay_until;
+                break;
+            case EV_SYNC_ACTIVE: syncing = true; break;
+            case EV_SYNC_IDLE: syncing = false; break;
+            }
+        }
+
+        // What should the critter look like right now?
+        mood_t mood;
+        if (now_ms() < overlay_until)            mood = overlay;
+        else if (audio_note_active())            mood = MOOD_NOTE;
+        else if (syncing)                        mood = MOOD_THINKING;
+        else if (MILESTONE >= 3 && !audio_ambient_enabled()) mood = MOOD_MUTED;
+        else if (audio_ambient_active())         mood = MOOD_LISTENING;
+        else                                     mood = MOOD_IDLE;
+        if (mood != shown) {
+            avatar_set_mood(mood);
+            shown = mood;
+        }
+        if (status_until && now_ms() > status_until) {
+            avatar_set_status(NULL);
+            status_until = 0;
+        }
+
+        // Power: every 2 s
+        if (now_ms() - last_power > 2000) {
+            last_power = now_ms();
+            power_status_t p = power_read();
+            if (MILESTONE >= 4) {
+                sync_enable(p.usb || !CONFIG_PUFFS_SYNC_ONLY_WHEN_CHARGING);
+            }
+            if (p.battery && !p.usb && p.percent >= 0 && p.percent <= 5) {
+                // Close any open recording cleanly before the battery dies.
+                ESP_LOGW(TAG, "battery critical (%d%%), stopping capture", p.percent);
+                audio_set_ambient(false);
+                if (audio_note_active()) audio_note_toggle();
+            }
+        }
+
+        avatar_tick();
+        screen_maybe_sleep(audio_note_active() || syncing);
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+}

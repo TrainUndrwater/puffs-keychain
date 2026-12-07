@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""
+Puffs companion for your Mac.
+
+Collects recordings from the Puffs keychain over your home Wi-Fi,
+transcribes them locally with whisper.cpp, and writes Markdown into a
+folder (for example inside your Obsidian vault). Nothing leaves your
+network: no cloud transcription, no accounts.
+
+    python3 puffs_sync.py --once          # one pass, then exit
+    python3 puffs_sync.py                 # keep watching (every 60 s)
+
+Settings come from ~/.config/puffs/config.json (see config.example.json),
+and any command-line flag overrides the file.
+
+Only the Python standard library is used.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+CONFIG_PATH = Path.home() / ".config" / "puffs" / "config.json"
+DEFAULTS = {
+    "device": "http://puffs.local",
+    "token": "",
+    "vault": str(Path.home() / "Documents" / "Puffs"),
+    "folder": "Puffs",
+    "audio_dir": str(Path.home() / "Puffs" / "audio"),
+    "whisper_bin": "whisper-cli",
+    "model": str(Path.home() / "Puffs" / "models" / "ggml-base.en.bin"),
+    "language": "en",
+    "interval": 60,
+    "delete_after_sync": True,
+    "summarize_cmd": "",
+}
+# whisper.cpp prints these for silence or noise; treat as "nothing said"
+NOISE_RE = re.compile(r"^\s*(\[[A-Z _]+\]|\([^)]*\)|\*[^*]*\*)\s*$", re.I)
+NAME_RE = re.compile(r"^(?:(\d{8}T\d{6}Z)|boot\d+-\d+)_(note|amb)\.wav$")
+
+
+def log(msg: str) -> None:
+    print(f"[{dt.datetime.now():%H:%M:%S}] {msg}", flush=True)
+
+
+# --------------------------------------------------------------------- device
+
+class Device:
+    def __init__(self, base: str, token: str, timeout: float = 15):
+        self.base = base.rstrip("/")
+        self.token = token
+        self.timeout = timeout
+
+    def _req(self, method: str, path: str, query: dict | None = None):
+        url = self.base + path
+        if query:
+            url += "?" + urllib.parse.urlencode(query)
+        req = urllib.request.Request(url, method=method, headers={"X-Puffs-Token": self.token})
+        return urllib.request.urlopen(req, timeout=self.timeout)
+
+    def json(self, method: str, path: str, query: dict | None = None):
+        with self._req(method, path, query) as r:
+            return json.loads(r.read() or b"{}")
+
+    def status(self):
+        return self.json("GET", "/api/status")
+
+    def files(self):
+        return self.json("GET", "/api/files").get("files", [])
+
+    def download(self, name: str, dest: Path) -> int:
+        tmp = dest.with_suffix(dest.suffix + ".download")
+        with self._req("GET", "/api/files/" + urllib.parse.quote(name)) as r, open(tmp, "wb") as f:
+            shutil.copyfileobj(r, f, 64 * 1024)
+        tmp.replace(dest)
+        return dest.stat().st_size
+
+    def delete(self, name: str):
+        return self.json("DELETE", "/api/files/" + urllib.parse.quote(name))
+
+    def set_time(self):
+        return self.json("POST", "/api/time", {"epoch": int(time.time())})
+
+    def sync_state(self, state: str):
+        try:
+            self.json("POST", "/api/sync", {"state": state})
+        except (urllib.error.URLError, OSError):
+            pass
+
+
+# ---------------------------------------------------------------------- audio
+
+def repair_wav(path: Path) -> float:
+    """Fix the header of a recording cut short by power loss. Returns seconds."""
+    with open(path, "r+b") as f:
+        head = f.read(44)
+        if len(head) < 44 or head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+            raise ValueError(f"{path.name} is not a WAV file")
+        rate, = struct.unpack_from("<I", head, 24)
+        block, = struct.unpack_from("<H", head, 32)
+        size = path.stat().st_size
+        data = size - 44
+        if struct.unpack_from("<I", head, 40)[0] != data:
+            f.seek(4)
+            f.write(struct.pack("<I", 36 + data))
+            f.seek(40)
+            f.write(struct.pack("<I", data))
+        return data / (rate * block) if rate and block else 0.0
+
+
+def transcribe(cfg: dict, wav: Path) -> str:
+    with tempfile.TemporaryDirectory() as td:
+        out = Path(td) / "t"
+        cmd = [cfg["whisper_bin"], "-m", cfg["model"], "-f", str(wav),
+               "-l", cfg["language"], "-otxt", "-of", str(out), "-nt", "-np"]
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        text = (out.with_suffix(".txt")).read_text(encoding="utf-8", errors="replace")
+    lines = [ln.strip() for ln in text.splitlines()]
+    lines = [ln for ln in lines if ln and not NOISE_RE.match(ln)]
+    return "\n".join(lines).strip()
+
+
+def summarize(cfg: dict, text: str) -> str:
+    """Optional: pipe the transcript into a local command (e.g. an Ollama model)."""
+    if not cfg.get("summarize_cmd") or not text:
+        return ""
+    r = subprocess.run(cfg["summarize_cmd"], shell=True, input=text, capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+# ------------------------------------------------------------------- markdown
+
+def recorded_at(name: str, fallback: float) -> dt.datetime:
+    m = NAME_RE.match(name)
+    if m and m.group(1):
+        t = dt.datetime.strptime(m.group(1), "%Y%m%dT%H%M%SZ").replace(tzinfo=dt.timezone.utc)
+    else:  # device clock wasn't set yet: use when we collected it
+        t = dt.datetime.fromtimestamp(fallback, dt.timezone.utc)
+    return t.astimezone()  # your Mac's local time zone
+
+
+def fmt_dur(s: float) -> str:
+    s = int(round(s))
+    return f"{s // 60}m {s % 60:02d}s" if s >= 60 else f"{s}s"
+
+
+def fmt_time(t: dt.datetime) -> str:
+    return t.strftime("%I:%M %p").lstrip("0")
+
+
+def write_note(cfg: dict, when: dt.datetime, dur: float, text: str, audio: Path, summary: str) -> Path:
+    folder = Path(cfg["vault"]) / cfg["folder"] / "Notes"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{when:%Y-%m-%d %H%M%S} Voice note.md"
+    body = [
+        "---",
+        "type: puffs-note",
+        f"recorded: {when.isoformat(timespec='seconds')}",
+        f"duration_s: {round(dur)}",
+        f'audio: "{audio}"',
+        "tags: [puffs, voice-note]",
+        "---",
+        f"# Voice note, {when:%a %b} {when.day}, {fmt_time(when)}",
+        "",
+    ]
+    if summary:
+        body += ["## Summary", summary, "", "## Transcript"]
+    body.append(text or "_(nothing intelligible was said)_")
+    path.write_text("\n".join(body) + "\n", encoding="utf-8")
+    return path
+
+
+def append_daily(cfg: dict, when: dt.datetime, dur: float, text: str, audio: Path) -> Path | None:
+    if not text:
+        return None  # background noise only: keep the vault clean
+    folder = Path(cfg["vault"]) / cfg["folder"] / "Daily"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{when:%Y-%m-%d}.md"
+    if not path.exists():
+        path.write_text(
+            "---\ntype: puffs-daily\n"
+            f"date: {when:%Y-%m-%d}\ntags: [puffs, transcript]\n---\n"
+            f"# Heard on {when:%A, %B} {when.day}\n",
+            encoding="utf-8",
+        )
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(f"\n## {fmt_time(when)} ({fmt_dur(dur)})\n\n{text}\n\n<sub>audio: {audio}</sub>\n")
+    return path
+
+
+# ----------------------------------------------------------------------- sync
+
+def sync_once(cfg: dict, dev: Device) -> int:
+    st = dev.status()
+    log(f"connected: battery {st.get('battery_percent')}%, {st.get('files_waiting')} waiting, "
+        f"{st.get('sd_free_mb')} MB free")
+    dev.set_time()
+    files = dev.files()
+    if not files:
+        return 0
+    dev.sync_state("begin")
+    done = 0
+    try:
+        for item in sorted(files, key=lambda x: x["name"]):
+            name = item["name"]
+            if not NAME_RE.match(name):
+                log(f"skipping unexpected file {name}")
+                continue
+            collected = time.time()
+            when = recorded_at(name, collected)
+            audio_dir = Path(cfg["audio_dir"]) / f"{when:%Y}" / f"{when:%m}"
+            audio_dir.mkdir(parents=True, exist_ok=True)
+            dest = audio_dir / name
+            size = dev.download(name, dest)
+            if size != item.get("size", size):
+                log(f"{name}: size mismatch ({size} vs {item['size']}), will retry next time")
+                dest.unlink(missing_ok=True)
+                continue
+            dur = repair_wav(dest)
+            text = transcribe(cfg, dest)
+            if name.endswith("_note.wav"):
+                out = write_note(cfg, when, dur, text, dest, summarize(cfg, text))
+            else:
+                out = append_daily(cfg, when, dur, text, dest)
+            log(f"{name} ({fmt_dur(dur)}) -> {out or 'silence, no text'}")
+            # Only remove from the device once audio AND text are safe on the Mac.
+            if cfg.get("delete_after_sync", True):
+                dev.delete(name)
+            done += 1
+    finally:
+        dev.sync_state("end")
+    return done
+
+
+def load_config(args) -> dict:
+    cfg = dict(DEFAULTS)
+    path = Path(args.config).expanduser()
+    if path.exists():
+        cfg.update(json.loads(path.read_text()))
+    for k in DEFAULTS:
+        v = getattr(args, k, None)
+        if v is not None:
+            cfg[k] = v
+    cfg["token"] = os.environ.get("PUFFS_TOKEN", cfg["token"])
+    for k in ("vault", "audio_dir", "model"):
+        cfg[k] = str(Path(cfg[k]).expanduser())
+    return cfg
+
+
+def check_setup(cfg: dict) -> list[str]:
+    problems = []
+    if len(cfg["token"]) < 8:
+        problems.append("token is missing: set it in config.json (same as CONFIG_PUFFS_SYNC_TOKEN)")
+    if not shutil.which(cfg["whisper_bin"]):
+        problems.append(f"'{cfg['whisper_bin']}' not found: run  brew install whisper-cpp")
+    if not Path(cfg["model"]).exists():
+        problems.append(f"whisper model not found at {cfg['model']} (see companion/README.md)")
+    return problems
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description="Collect and transcribe Puffs recordings.")
+    p.add_argument("--config", default=str(CONFIG_PATH))
+    p.add_argument("--device")
+    p.add_argument("--token")
+    p.add_argument("--vault", help="folder to write Markdown into, e.g. your Obsidian vault")
+    p.add_argument("--audio-dir", dest="audio_dir")
+    p.add_argument("--model")
+    p.add_argument("--whisper-bin", dest="whisper_bin")
+    p.add_argument("--interval", type=int)
+    p.add_argument("--keep-on-device", dest="delete_after_sync", action="store_const", const=False)
+    p.add_argument("--once", action="store_true", help="sync once and exit")
+    args = p.parse_args(argv)
+    cfg = load_config(args)
+
+    problems = check_setup(cfg)
+    if problems:
+        for pr in problems:
+            log("setup: " + pr)
+        return 2
+
+    dev = Device(cfg["device"], cfg["token"])
+    log(f"writing Markdown to {Path(cfg['vault']) / cfg['folder']}")
+    while True:
+        try:
+            n = sync_once(cfg, dev)
+            if n:
+                log(f"synced {n} recording(s)")
+        except urllib.error.HTTPError as e:
+            log(f"device said {e.code}: {e.reason}" + (" (check the token)" if e.code == 401 else ""))
+        except (urllib.error.URLError, OSError) as e:
+            if args.once:
+                log(f"device not reachable ({e}). Is it plugged in and on Wi-Fi?")
+        except subprocess.CalledProcessError as e:
+            log(f"whisper failed: {e.stderr.decode(errors='replace')[-400:]}")
+        if args.once:
+            return 0
+        time.sleep(cfg["interval"])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

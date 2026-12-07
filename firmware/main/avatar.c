@@ -1,0 +1,379 @@
+#include "avatar.h"
+#include <stdio.h>
+#include "bsp/esp-bsp.h"
+#include "audio.h"
+
+// ------------------------------------------------------------------ palette
+
+typedef struct {
+    const char *name;
+    uint32_t body, belly, ear_inner, cheek;
+} critter_t;
+
+#if CONFIG_PUFFS_CRITTER_BRAMBLE
+static const critter_t C = { "Bramble", 0x9A6A4A, 0xE8C9A6, 0x6E4A33, 0xF29A8E };
+#elif CONFIG_PUFFS_CRITTER_SPROUT
+static const critter_t C = { "Sprout", 0x8DB36B, 0xD7E8B8, 0x5E8A3E, 0xF4A6A0 };
+#else
+static const critter_t C = { "Mote", 0xB9A6F2, 0xE6DDFC, 0xF2B6D2, 0xF6A9C4 };
+#endif
+
+#define COL_REC      0xFF4D5E
+#define COL_LISTEN   0x5ED6C4
+#define COL_SYNC     0x7AB8FF
+#define COL_OK       0x56D67A
+#define COL_INK      0x1B1530
+
+// -------------------------------------------------------------------- state
+
+static lv_obj_t *s_scr, *s_critter, *s_body, *s_eye[2], *s_shine[2], *s_mouth, *s_omouth;
+static lv_obj_t *s_cheek[2], *s_ring, *s_badge, *s_zz, *s_timer, *s_status;
+static lv_obj_t *s_bubble[3], *s_body_img;
+static lv_timer_t *s_blink_timer;
+static mood_t s_mood = MOOD_IDLE;
+
+// Plain shape: no scrolling, not clickable (taps fall through to the screen).
+static lv_obj_t *shape(lv_obj_t *parent, int w, int h, uint32_t color)
+{
+    lv_obj_t *o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(o, w, h);
+    lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(o, lv_color_hex(color), 0);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    return o;
+}
+
+static void anim_translate_y(void *obj, int32_t v) { lv_obj_set_style_translate_y(obj, v, 0); }
+static void anim_height(void *obj, int32_t v) { lv_obj_set_height(obj, v); }
+static void anim_scale(void *obj, int32_t v) { lv_obj_set_style_transform_scale(obj, v, 0); }
+
+static void start_anim(void *var, lv_anim_exec_xcb_t cb, int32_t from, int32_t to,
+                       uint32_t ms, uint32_t back_ms, int repeat, uint32_t delay)
+{
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, var);
+    lv_anim_set_exec_cb(&a, cb);
+    lv_anim_set_values(&a, from, to);
+    lv_anim_set_duration(&a, ms);
+    lv_anim_set_reverse_duration(&a, back_ms);
+    lv_anim_set_repeat_count(&a, repeat);
+    lv_anim_set_delay(&a, delay);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+    lv_anim_start(&a);
+}
+
+// ------------------------------------------------------------------ the face
+
+#define EYE_W 30
+#define EYE_H 42
+
+static void set_eyes_closed(bool closed)
+{
+    for (int i = 0; i < 2; i++) {
+        lv_anim_delete(s_eye[i], anim_height);
+        lv_obj_set_height(s_eye[i], closed ? 6 : EYE_H);
+        if (closed) lv_obj_add_flag(s_shine[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_remove_flag(s_shine[i], LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void blink_cb(lv_timer_t *t)
+{
+    if (s_mood != MOOD_MUTED) {
+        for (int i = 0; i < 2; i++) start_anim(s_eye[i], anim_height, EYE_H, 4, 90, 110, 1, 0);
+    }
+    lv_timer_set_period(t, lv_rand(2500, 6000));
+}
+
+static void build_ears(lv_obj_t *parent)
+{
+#if CONFIG_PUFFS_CRITTER_BRAMBLE
+    // spiky fringe: a crown of darker tufts behind the head
+    for (int i = 0; i < 7; i++) {
+        lv_obj_t *t = shape(parent, 54, 70, C.ear_inner);
+        lv_obj_align(t, LV_ALIGN_CENTER, -96 + i * 32, -100 + (i == 0 || i == 6 ? 26 : (i == 1 || i == 5 ? 8 : 0)));
+        lv_obj_set_style_transform_pivot_x(t, 27, 0);
+        lv_obj_set_style_transform_pivot_y(t, 70, 0);
+        lv_obj_set_style_transform_rotation(t, (i - 3) * 160, 0);
+    }
+#elif CONFIG_PUFFS_CRITTER_SPROUT
+    lv_obj_t *stem = shape(parent, 8, 46, 0x5E8A3E);
+    lv_obj_set_style_radius(stem, 4, 0);
+    lv_obj_align(stem, LV_ALIGN_CENTER, 0, -128);
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t *leaf = shape(parent, 70, 34, 0x9BD46A);
+        lv_obj_align(leaf, LV_ALIGN_CENTER, i ? 34 : -34, -150);
+        lv_obj_set_style_transform_pivot_x(leaf, i ? 0 : 70, 0);
+        lv_obj_set_style_transform_pivot_y(leaf, 17, 0);
+        lv_obj_set_style_transform_rotation(leaf, i ? -250 : 250, 0);
+    }
+#else
+    // long floppy ears
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t *ear = shape(parent, 62, 150, C.body);
+        lv_obj_align(ear, LV_ALIGN_CENTER, i ? 62 : -62, -118);
+        lv_obj_set_style_transform_pivot_x(ear, 31, 0);
+        lv_obj_set_style_transform_pivot_y(ear, 140, 0);
+        lv_obj_set_style_transform_rotation(ear, i ? 140 : -140, 0);
+        lv_obj_t *inner = shape(ear, 30, 104, C.ear_inner);
+        lv_obj_align(inner, LV_ALIGN_TOP_MID, 0, 16);
+    }
+#endif
+}
+
+static void build_critter(lv_obj_t *parent)
+{
+    s_critter = lv_obj_create(parent);
+    lv_obj_remove_style_all(s_critter);
+    lv_obj_remove_flag(s_critter, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(s_critter, 380, 380);
+    lv_obj_align(s_critter, LV_ALIGN_CENTER, 0, 24);
+
+    build_ears(s_critter);
+
+    // body: soft gradient plus a same-colour glow so the edge looks fuzzy
+    s_body = shape(s_critter, 250, 230, C.body);
+    lv_obj_align(s_body, LV_ALIGN_CENTER, 0, 20);
+    lv_obj_set_style_bg_grad_color(s_body, lv_color_darken(lv_color_hex(C.body), 40), 0);
+    lv_obj_set_style_bg_grad_dir(s_body, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_shadow_color(s_body, lv_color_hex(C.body), 0);
+    lv_obj_set_style_shadow_width(s_body, 36, 0);
+    lv_obj_set_style_shadow_spread(s_body, 2, 0);
+    lv_obj_set_style_shadow_opa(s_body, LV_OPA_50, 0);
+
+    // hi-fi body sprite slot (hidden until a sprite is supplied)
+    s_body_img = lv_image_create(s_critter);
+    lv_obj_align(s_body_img, LV_ALIGN_CENTER, 0, 20);
+    lv_obj_add_flag(s_body_img, LV_OBJ_FLAG_HIDDEN);
+
+    lv_obj_t *belly = shape(s_body, 150, 100, C.belly);
+    lv_obj_align(belly, LV_ALIGN_BOTTOM_MID, 0, -14);
+    lv_obj_set_style_bg_opa(belly, LV_OPA_70, 0);
+
+    for (int i = 0; i < 2; i++) {
+        s_eye[i] = shape(s_body, EYE_W, EYE_H, COL_INK);
+        lv_obj_align(s_eye[i], LV_ALIGN_CENTER, i ? 46 : -46, -24);
+        s_shine[i] = shape(s_eye[i], 10, 10, 0xFFFFFF);
+        lv_obj_align(s_shine[i], LV_ALIGN_TOP_RIGHT, -5, 6);
+
+        s_cheek[i] = shape(s_body, 38, 22, C.cheek);
+        lv_obj_set_style_bg_opa(s_cheek[i], LV_OPA_60, 0);
+        lv_obj_align(s_cheek[i], LV_ALIGN_CENTER, i ? 82 : -82, 10);
+    }
+
+    // smile: an arc; "o" mouth for listening
+    s_mouth = lv_arc_create(s_body);
+    lv_obj_remove_flag(s_mouth, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_style(s_mouth, NULL, LV_PART_KNOB);
+    lv_obj_set_size(s_mouth, 40, 40);
+    lv_arc_set_bg_angles(s_mouth, 30, 150);
+    lv_arc_set_angles(s_mouth, 30, 150);
+    lv_obj_set_style_arc_opa(s_mouth, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(s_mouth, 5, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(s_mouth, lv_color_hex(COL_INK), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(s_mouth, true, LV_PART_INDICATOR);
+    lv_obj_align(s_mouth, LV_ALIGN_CENTER, 0, -6);
+
+    s_omouth = shape(s_body, 18, 20, COL_INK);
+    lv_obj_align(s_omouth, LV_ALIGN_CENTER, 0, 20);
+    lv_obj_add_flag(s_omouth, LV_OBJ_FLAG_HIDDEN);
+
+    // breathing
+    start_anim(s_critter, anim_translate_y, 0, -6, 1400, 1400, LV_ANIM_REPEAT_INFINITE, 0);
+}
+
+// --------------------------------------------------------------- overlays
+
+static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
+{
+    lv_obj_t *l = lv_label_create(parent);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+    return l;
+}
+
+static void touch_cb(lv_event_t *e) { app_post(EV_TOUCH, 0); }
+
+void avatar_init(void)
+{
+    bsp_display_lock(-1);
+    s_scr = lv_screen_active();
+    lv_obj_clean(s_scr);
+    lv_obj_set_style_bg_color(s_scr, lv_color_black(), 0);   // black = pixels off
+    lv_obj_set_style_bg_opa(s_scr, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(s_scr, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(s_scr, touch_cb, LV_EVENT_CLICKED, NULL);
+
+    // edge ring for listening / recording / syncing
+    s_ring = lv_arc_create(s_scr);
+    lv_obj_remove_flag(s_ring, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_style(s_ring, NULL, LV_PART_KNOB);
+    lv_obj_set_size(s_ring, 456, 456);
+    lv_obj_center(s_ring);
+    lv_arc_set_bg_angles(s_ring, 0, 360);
+    lv_arc_set_angles(s_ring, 0, 360);
+    lv_obj_set_style_arc_opa(s_ring, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(s_ring, 10, LV_PART_INDICATOR);
+    lv_obj_add_flag(s_ring, LV_OBJ_FLAG_HIDDEN);
+
+    build_critter(s_scr);
+
+    // thinking bubbles
+    for (int i = 0; i < 3; i++) {
+        s_bubble[i] = shape(s_scr, 18 + i * 8, 18 + i * 8, 0xFFFFFF);
+        lv_obj_set_style_bg_opa(s_bubble[i], LV_OPA_80, 0);
+        lv_obj_align(s_bubble[i], LV_ALIGN_CENTER, 70 + i * 34, -150 - i * 22);
+        lv_obj_add_flag(s_bubble[i], LV_OBJ_FLAG_HIDDEN);
+    }
+
+    // "saved" badge
+    s_badge = shape(s_scr, 72, 72, COL_OK);
+    lv_obj_align(s_badge, LV_ALIGN_CENTER, 110, 110);
+    lv_obj_t *tick = label(s_badge, &lv_font_montserrat_28, 0xFFFFFF);
+    lv_label_set_text(tick, LV_SYMBOL_OK);
+    lv_obj_center(tick);
+    lv_obj_set_style_transform_pivot_x(s_badge, 36, 0);
+    lv_obj_set_style_transform_pivot_y(s_badge, 36, 0);
+    lv_obj_add_flag(s_badge, LV_OBJ_FLAG_HIDDEN);
+
+    s_zz = label(s_scr, &lv_font_montserrat_28, 0x9C95B8);
+    lv_label_set_text(s_zz, "z Z");
+    lv_obj_align(s_zz, LV_ALIGN_CENTER, 96, -130);
+    lv_obj_add_flag(s_zz, LV_OBJ_FLAG_HIDDEN);
+
+    s_timer = label(s_scr, &lv_font_montserrat_20, COL_REC);
+    lv_obj_align(s_timer, LV_ALIGN_TOP_MID, 0, 46);
+    lv_obj_add_flag(s_timer, LV_OBJ_FLAG_HIDDEN);
+
+    s_status = label(s_scr, &lv_font_montserrat_14, 0xB8B2CC);
+    lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(s_status, 260);
+    lv_obj_align(s_status, LV_ALIGN_BOTTOM_MID, 0, -40);
+    lv_obj_add_flag(s_status, LV_OBJ_FLAG_HIDDEN);
+
+    s_blink_timer = lv_timer_create(blink_cb, 3000, NULL);
+    bsp_display_unlock();
+}
+
+static void hide(lv_obj_t *o, bool h)
+{
+    if (h) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
+void avatar_set_mood(mood_t mood)
+{
+    bsp_display_lock(-1);
+    s_mood = mood;
+
+    // reset everything mood-specific
+    for (int i = 0; i < 3; i++) {
+        lv_anim_delete(s_bubble[i], anim_translate_y);
+        hide(s_bubble[i], true);
+    }
+    lv_anim_delete(s_badge, anim_scale);
+    hide(s_badge, true);
+    hide(s_zz, true);
+    hide(s_timer, true);
+    hide(s_ring, true);
+    hide(s_omouth, true);
+    hide(s_mouth, false);
+    set_eyes_closed(false);
+    lv_arc_set_bg_angles(s_mouth, 30, 150);
+    lv_arc_set_angles(s_mouth, 30, 150);
+
+    switch (mood) {
+    case MOOD_IDLE:
+        break;
+    case MOOD_LISTENING:
+        hide(s_ring, false);
+        lv_obj_set_style_arc_color(s_ring, lv_color_hex(COL_LISTEN), LV_PART_INDICATOR);
+        hide(s_mouth, true);
+        hide(s_omouth, false);
+        break;
+    case MOOD_NOTE:
+        hide(s_ring, false);
+        lv_obj_set_style_arc_color(s_ring, lv_color_hex(COL_REC), LV_PART_INDICATOR);
+        lv_obj_set_style_arc_opa(s_ring, LV_OPA_COVER, LV_PART_INDICATOR);
+        hide(s_timer, false);
+        hide(s_mouth, true);
+        hide(s_omouth, false);
+        break;
+    case MOOD_THINKING:
+        hide(s_ring, false);
+        lv_obj_set_style_arc_color(s_ring, lv_color_hex(COL_SYNC), LV_PART_INDICATOR);
+        lv_obj_set_style_arc_opa(s_ring, LV_OPA_60, LV_PART_INDICATOR);
+        for (int i = 0; i < 3; i++) {
+            hide(s_bubble[i], false);
+            start_anim(s_bubble[i], anim_translate_y, 0, -14, 450, 450, LV_ANIM_REPEAT_INFINITE, i * 180);
+        }
+        break;
+    case MOOD_SAVED:
+        hide(s_badge, false);
+        start_anim(s_badge, anim_scale, 64, 256, 280, 0, 1, 0);
+        start_anim(s_critter, anim_translate_y, 0, -40, 220, 260, 1, 0);
+        lv_arc_set_bg_angles(s_mouth, 10, 170);   // bigger smile
+        lv_arc_set_angles(s_mouth, 10, 170);
+        break;
+    case MOOD_MUTED:
+        set_eyes_closed(true);
+        hide(s_zz, false);
+        break;
+    case MOOD_ERROR:
+        lv_arc_set_bg_angles(s_mouth, 210, 330);   // frown
+        lv_arc_set_angles(s_mouth, 210, 330);
+        break;
+    }
+    // the saved hop replaces breathing briefly; restart breathing afterwards
+    if (mood != MOOD_SAVED) {
+        lv_anim_delete(s_critter, anim_translate_y);
+        start_anim(s_critter, anim_translate_y, 0, -6, 1400, 1400, LV_ANIM_REPEAT_INFINITE, 0);
+    }
+    bsp_display_unlock();
+}
+
+void avatar_set_status(const char *text)
+{
+    bsp_display_lock(-1);
+    if (text) {
+        lv_label_set_text(s_status, text);
+        hide(s_status, false);
+    } else {
+        hide(s_status, true);
+    }
+    bsp_display_unlock();
+}
+
+void avatar_tick(void)
+{
+    bsp_display_lock(-1);
+    if (s_mood == MOOD_NOTE) {
+        uint32_t s = audio_session_ms() / 1000;
+        lv_label_set_text_fmt(s_timer, LV_SYMBOL_STOP " %02lu:%02lu", (unsigned long)(s / 60), (unsigned long)(s % 60));
+    }
+    if (s_mood == MOOD_LISTENING || s_mood == MOOD_NOTE) {
+        // ring brightness follows the voice level
+        float db = audio_level_dbfs();
+        int opa = (int)((db + 60.0f) * 255 / 45);
+        if (opa < 60) opa = 60;
+        if (opa > 255) opa = 255;
+        lv_obj_set_style_arc_opa(s_ring, opa, LV_PART_INDICATOR);
+    }
+    bsp_display_unlock();
+}
+
+void avatar_set_body_image(const lv_image_dsc_t *img)
+{
+    bsp_display_lock(-1);
+    if (img) {
+        lv_image_set_src(s_body_img, img);
+        hide(s_body_img, false);
+        lv_obj_set_style_bg_opa(s_body, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_shadow_opa(s_body, LV_OPA_TRANSP, 0);
+    }
+    bsp_display_unlock();
+}

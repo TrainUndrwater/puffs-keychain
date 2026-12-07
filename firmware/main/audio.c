@@ -1,0 +1,353 @@
+#include "audio.h"
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdatomic.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/queue.h"
+#include "freertos/message_buffer.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_codec_dev.h"
+#include "bsp/esp-bsp.h"
+#include "app.h"
+#include "storage.h"
+#include "wav.h"
+
+static const char *TAG = "audio";
+
+#define SAMPLE_RATE     CONFIG_PUFFS_SAMPLE_RATE
+#define FRAME_MS        20
+#define FRAME_SAMPLES   (SAMPLE_RATE * FRAME_MS / 1000)
+#define IN_CHANNELS     2          // ES7210 delivers MIC1 / MIC2 as L / R
+#define PREROLL_SAMPLES (SAMPLE_RATE * CONFIG_PUFFS_PREROLL_MS / 1000)
+#define STREAM_BYTES    (256 * 1024)   // ~8 s of slack for slow SD writes
+#define FILE_BUF_BYTES  (16 * 1024)   // stdio buffer: fewer, bigger SD writes
+#define MIN_FREE_AMBIENT (64ULL << 20)
+#define MIN_FREE_NOTE    (8ULL << 20)
+
+#define SESS_NONE (-1)
+
+// Everything goes to the writer through one message buffer, in order:
+// OPEN, AUDIO, AUDIO, ..., CLOSE. Keeping control and audio in the same
+// stream means a file can never get audio that belongs to the next one.
+typedef enum { MSG_OPEN, MSG_AUDIO, MSG_CLOSE } msg_type_t;
+typedef struct {
+    uint8_t type;
+    uint8_t kind;
+    uint16_t len;     // payload bytes after this header
+} msg_hdr_t;
+#define MSG_MAX_PAYLOAD 4096
+
+static esp_codec_dev_handle_t s_mic, s_spk;
+static MessageBufferHandle_t s_mb;
+
+static int16_t *s_preroll;       // ring buffer, PSRAM
+static size_t s_preroll_pos;
+static size_t s_preroll_fill;
+
+static atomic_bool s_req_toggle_note;
+static atomic_bool s_ambient_enabled;
+static atomic_int  s_session = SESS_NONE;   // rec_kind_t or SESS_NONE
+static atomic_uint s_session_ms;
+static atomic_uint s_dropped;
+static volatile float s_level = -90, s_level_ch[2] = { -90, -90 };
+
+// ---------------------------------------------------------------- public API
+
+void audio_note_toggle(void) { atomic_store(&s_req_toggle_note, true); }
+void audio_set_ambient(bool on) { atomic_store(&s_ambient_enabled, on); }
+bool audio_ambient_enabled(void) { return atomic_load(&s_ambient_enabled); }
+bool audio_note_active(void) { return atomic_load(&s_session) == REC_NOTE; }
+bool audio_ambient_active(void) { return atomic_load(&s_session) == REC_AMBIENT; }
+uint32_t audio_session_ms(void) { return atomic_load(&s_session_ms); }
+float audio_level_dbfs(void) { return s_level; }
+float audio_level_ch_dbfs(int ch) { return (ch == 0 || ch == 1) ? s_level_ch[ch] : -90; }
+uint32_t audio_dropped_bytes(void) { return atomic_load(&s_dropped); }
+
+esp_err_t audio_init(void)
+{
+    s_spk = bsp_audio_codec_speaker_init();
+    s_mic = bsp_audio_codec_microphone_init();
+    if (!s_mic) {
+        ESP_LOGE(TAG, "ES7210 microphone codec init failed");
+        return ESP_FAIL;
+    }
+    esp_codec_dev_sample_info_t fs = {
+        .sample_rate = SAMPLE_RATE,
+        .channel = IN_CHANNELS,
+        .bits_per_sample = 16,
+    };
+    // Same order as Waveshare's spectrum-analyzer demo: speaker, then mic.
+    if (s_spk && esp_codec_dev_open(s_spk, &fs) == ESP_CODEC_DEV_OK) {
+        esp_codec_dev_set_out_vol(s_spk, 60);
+        esp_codec_dev_set_out_mute(s_spk, true);
+    } else {
+        ESP_LOGW(TAG, "speaker codec not available; beeps disabled");
+        s_spk = NULL;
+    }
+    if (esp_codec_dev_open(s_mic, &fs) != ESP_CODEC_DEV_OK) {
+        ESP_LOGE(TAG, "could not open microphone");
+        return ESP_FAIL;
+    }
+    esp_codec_dev_set_in_gain(s_mic, CONFIG_PUFFS_MIC_GAIN_DB);
+    ESP_LOGI(TAG, "mics open: %d Hz, %d ch, gain %d dB", SAMPLE_RATE, IN_CHANNELS, CONFIG_PUFFS_MIC_GAIN_DB);
+    return ESP_OK;
+}
+
+void audio_beep(int freq_hz, int ms)
+{
+    if (!s_spk) return;
+    const int n = SAMPLE_RATE * ms / 1000;
+    int16_t *buf = heap_caps_malloc(n * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (!buf) return;
+    for (int i = 0; i < n; i++) {
+        // short fade in/out so it chirps instead of clicking
+        float env = fminf(1.0f, fminf(i, n - i) / (SAMPLE_RATE * 0.01f));
+        int16_t v = (int16_t)(sinf(2 * M_PI * freq_hz * i / SAMPLE_RATE) * 9000 * env);
+        buf[2 * i] = buf[2 * i + 1] = v;
+    }
+    esp_codec_dev_set_out_mute(s_spk, false);
+    esp_codec_dev_write(s_spk, buf, n * 2 * sizeof(int16_t));
+    esp_codec_dev_set_out_mute(s_spk, true);
+    free(buf);
+}
+
+// ------------------------------------------------------------------- helpers
+
+static float dbfs(double sum_sq, int n)
+{
+    double rms = sqrt(sum_sq / n) / 32768.0;
+    return rms > 0 ? fmaxf(-90.0f, 20.0f * log10f((float)rms)) : -90.0f;
+}
+
+static void preroll_push(const int16_t *s, size_t n)
+{
+    if (PREROLL_SAMPLES == 0) return;
+    for (size_t i = 0; i < n; i++) {
+        s_preroll[s_preroll_pos] = s[i];
+        s_preroll_pos = (s_preroll_pos + 1) % PREROLL_SAMPLES;
+    }
+    s_preroll_fill = (s_preroll_fill + n > PREROLL_SAMPLES) ? PREROLL_SAMPLES : s_preroll_fill + n;
+}
+
+static uint8_t s_txbuf[sizeof(msg_hdr_t) + MSG_MAX_PAYLOAD];
+
+static bool send_msg(msg_type_t type, rec_kind_t kind, const void *data, size_t len, TickType_t wait)
+{
+    msg_hdr_t h = { .type = type, .kind = kind, .len = len };
+    memcpy(s_txbuf, &h, sizeof(h));
+    if (len) memcpy(s_txbuf + sizeof(h), data, len);
+    return xMessageBufferSend(s_mb, s_txbuf, sizeof(h) + len, wait) > 0;
+}
+
+static void send_audio(const int16_t *s, size_t n)
+{
+    const uint8_t *p = (const uint8_t *)s;
+    size_t bytes = n * sizeof(int16_t);
+    while (bytes) {
+        size_t len = bytes > MSG_MAX_PAYLOAD ? MSG_MAX_PAYLOAD : bytes;
+        // Never block the mics: if the card is too slow, drop and count it.
+        if (!send_msg(MSG_AUDIO, 0, p, len, 0)) atomic_fetch_add(&s_dropped, len);
+        p += len;
+        bytes -= len;
+    }
+}
+
+static int64_t s_ambient_retry_at_us;
+
+static void session_open(rec_kind_t kind, bool with_preroll)
+{
+    uint64_t need = (kind == REC_NOTE) ? MIN_FREE_NOTE : MIN_FREE_AMBIENT;
+    if (!storage_ready() || storage_free_bytes() < need) {
+        if (kind == REC_AMBIENT) {
+            // don't retry (and complain) on every word; try again in a minute
+            s_ambient_retry_at_us = esp_timer_get_time() + 60LL * 1000000;
+        }
+        app_post(EV_REC_FAILED, kind);
+        return;
+    }
+    // Control messages must not be lost; wait for room if needed.
+    send_msg(MSG_OPEN, kind, NULL, 0, pdMS_TO_TICKS(2000));
+    atomic_store(&s_session, kind);
+    atomic_store(&s_session_ms, 0);
+    if (with_preroll && s_preroll_fill) {
+        // oldest sample first
+        size_t start = (s_preroll_pos + PREROLL_SAMPLES - s_preroll_fill) % PREROLL_SAMPLES;
+        size_t first = PREROLL_SAMPLES - start;
+        if (first > s_preroll_fill) first = s_preroll_fill;
+        send_audio(s_preroll + start, first);
+        send_audio(s_preroll, s_preroll_fill - first);
+        atomic_store(&s_session_ms, s_preroll_fill * 1000 / SAMPLE_RATE);
+    }
+    app_post(EV_REC_STARTED, kind);
+}
+
+static void session_close(void)
+{
+    if (atomic_load(&s_session) == SESS_NONE) return;
+    send_msg(MSG_CLOSE, atomic_load(&s_session), NULL, 0, pdMS_TO_TICKS(2000));
+    atomic_store(&s_session, SESS_NONE);
+}
+
+// ------------------------------------------------------------- capture task
+
+static void capture_task(void *arg)
+{
+    int16_t *in = heap_caps_malloc(FRAME_SAMPLES * IN_CHANNELS * sizeof(int16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    int16_t *mono = heap_caps_malloc(FRAME_SAMPLES * sizeof(int16_t), MALLOC_CAP_INTERNAL);
+    assert(in && mono);
+
+    float noise_floor = -60.0f;
+    int voice_run_ms = 0;     // recent voice, for starting
+    int quiet_ms = 0;         // time since last voice, for stopping
+    uint32_t session_ms = 0;
+
+    for (;;) {
+        if (esp_codec_dev_read(s_mic, in, FRAME_SAMPLES * IN_CHANNELS * sizeof(int16_t)) != ESP_CODEC_DEV_OK) {
+            vTaskDelay(pdMS_TO_TICKS(5));
+            continue;
+        }
+
+        double sq = 0, sq0 = 0, sq1 = 0;
+        for (int i = 0; i < FRAME_SAMPLES; i++) {
+            int32_t l = in[i * 2], r = in[i * 2 + 1];
+            int16_t m = (int16_t)((l + r) / 2);
+            mono[i] = m;
+            sq += (double)m * m;
+            sq0 += (double)l * l;
+            sq1 += (double)r * r;
+        }
+        float level = dbfs(sq, FRAME_SAMPLES);
+        s_level = level;
+        s_level_ch[0] = dbfs(sq0, FRAME_SAMPLES);
+        s_level_ch[1] = dbfs(sq1, FRAME_SAMPLES);
+
+        // Voice detector: track the background level (drops fast, rises
+        // slowly), and call anything well above it "voice".
+        if (level < noise_floor) noise_floor += (level - noise_floor) * 0.2f;
+        else                     noise_floor += (level - noise_floor) * 0.002f;
+        float threshold = fmaxf(noise_floor + CONFIG_PUFFS_VAD_MARGIN_DB, (float)CONFIG_PUFFS_VAD_MIN_DBFS);
+        bool voice = level > threshold;
+        voice_run_ms = voice ? voice_run_ms + FRAME_MS : (voice_run_ms > FRAME_MS ? voice_run_ms - FRAME_MS : 0);
+        quiet_ms = voice ? 0 : quiet_ms + FRAME_MS;
+
+        int sess = atomic_load(&s_session);
+
+        // --- note button
+        if (atomic_exchange(&s_req_toggle_note, false)) {
+            if (sess == REC_NOTE) {
+                session_close();
+            } else {
+                if (sess == REC_AMBIENT) session_close();
+                session_open(REC_NOTE, true);
+                quiet_ms = 0;
+                session_ms = 0;
+            }
+            sess = atomic_load(&s_session);
+        }
+
+        // --- automatic stops
+        if (sess == REC_NOTE) {
+            bool too_long = session_ms >= CONFIG_PUFFS_NOTE_MAX_SEC * 1000;
+            bool silent = CONFIG_PUFFS_NOTE_SILENCE_STOP_SEC > 0 &&
+                          quiet_ms >= CONFIG_PUFFS_NOTE_SILENCE_STOP_SEC * 1000;
+            if (too_long || silent) {
+                ESP_LOGI(TAG, "note auto-stop (%s)", too_long ? "max length" : "silence");
+                session_close();
+            }
+        } else if (sess == REC_AMBIENT) {
+            if (!atomic_load(&s_ambient_enabled) || quiet_ms >= CONFIG_PUFFS_VAD_HANGOVER_MS) {
+                session_close();
+            } else if (session_ms >= CONFIG_PUFFS_SEGMENT_MAX_SEC * 1000) {
+                session_close();                      // roll over to a new file
+                session_open(REC_AMBIENT, false);
+                session_ms = 0;
+            }
+        } else if (atomic_load(&s_ambient_enabled) && voice_run_ms >= 200 &&
+                   esp_timer_get_time() >= s_ambient_retry_at_us) {
+            session_open(REC_AMBIENT, true);
+            session_ms = 0;
+        }
+
+        // --- audio out
+        if (atomic_load(&s_session) != SESS_NONE) {
+            send_audio(mono, FRAME_SAMPLES);
+            session_ms += FRAME_MS;
+            atomic_fetch_add(&s_session_ms, FRAME_MS);
+        } else {
+            session_ms = 0;
+        }
+        preroll_push(mono, FRAME_SAMPLES);
+    }
+}
+
+// -------------------------------------------------------------- writer task
+
+static void writer_task(void *arg)
+{
+    uint8_t *rx = heap_caps_malloc(sizeof(msg_hdr_t) + MSG_MAX_PAYLOAD, MALLOC_CAP_INTERNAL);
+    char *filebuf = heap_caps_malloc(FILE_BUF_BYTES, MALLOC_CAP_INTERNAL);
+    assert(rx && filebuf);
+
+    FILE *f = NULL;
+    bool failed = false;
+    uint32_t written = 0;
+    char path[96], part[104];
+
+    for (;;) {
+        size_t n = xMessageBufferReceive(s_mb, rx, sizeof(msg_hdr_t) + MSG_MAX_PAYLOAD, portMAX_DELAY);
+        if (n < sizeof(msg_hdr_t)) continue;
+        msg_hdr_t h;
+        memcpy(&h, rx, sizeof(h));
+        const uint8_t *payload = rx + sizeof(h);
+
+        switch (h.type) {
+        case MSG_OPEN:
+            if (f) fclose(f);   // shouldn't happen; never leave a file open
+            storage_new_name(path, sizeof(path), h.kind == REC_NOTE ? "note" : "amb");
+            snprintf(part, sizeof(part), "%s.part", path);
+            f = fopen(part, "wb");
+            failed = (f == NULL);
+            written = 0;
+            if (f) {
+                setvbuf(f, filebuf, _IOFBF, FILE_BUF_BYTES);
+                wav_write_header(f, SAMPLE_RATE, 1, 0);
+            } else {
+                ESP_LOGE(TAG, "cannot create %s", part);
+            }
+            break;
+
+        case MSG_AUDIO:
+            if (f && fwrite(payload, 1, h.len, f) != h.len) failed = true;
+            written += h.len;
+            break;
+
+        case MSG_CLOSE:
+            if (f) {
+                wav_finalize(f, SAMPLE_RATE, 1, written);
+                if (fclose(f) != 0) failed = true;
+                f = NULL;
+                if (!failed && rename(part, path) != 0) failed = true;
+            }
+            if (!failed) ESP_LOGI(TAG, "saved %s (%.1f s)", path, written / 2.0 / SAMPLE_RATE);
+            app_post(failed ? EV_REC_FAILED : EV_REC_SAVED, h.kind);
+            break;
+        }
+    }
+}
+
+esp_err_t audio_start(void)
+{
+    if (PREROLL_SAMPLES) {
+        s_preroll = heap_caps_calloc(PREROLL_SAMPLES, sizeof(int16_t), MALLOC_CAP_SPIRAM);
+        if (!s_preroll) return ESP_ERR_NO_MEM;
+    }
+    s_mb = xMessageBufferCreateWithCaps(STREAM_BYTES, MALLOC_CAP_SPIRAM);
+    if (!s_mb) return ESP_ERR_NO_MEM;
+    xTaskCreatePinnedToCore(capture_task, "capture", 4096, NULL, 10, NULL, 1);
+    xTaskCreatePinnedToCore(writer_task, "writer", 4096, NULL, 6, NULL, 0);
+    return ESP_OK;
+}

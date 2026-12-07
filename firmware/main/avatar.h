@@ -1,0 +1,15 @@
+// The on-screen critter ("Puffs"), drawn with LVGL shapes.
+//
+// Milestone 1 draws the whole critter from circles and pills so it runs
+// with no image assets. The hi-fi plan (pre-rendered fuzzy body sprites
+// with LVGL-drawn eyes, mouth and effects on top) swaps in later through
+// avatar_set_body_image() without touching the state logic.
+#pragma once
+#include "lvgl.h"
+#include "app.h"
+
+void avatar_init(void);                    // builds the screen
+void avatar_set_mood(mood_t mood);
+void avatar_set_status(const char *text);  // small text near the bottom; NULL hides it
+void avatar_tick(void);                    // call ~10x per second (timer, level ring)
+void avatar_set_body_image(const lv_image_dsc_t *img);  // hi-fi body, later

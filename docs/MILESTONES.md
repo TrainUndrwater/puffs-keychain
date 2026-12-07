@@ -1,0 +1,69 @@
+# Milestones
+
+Each milestone is a separate build of the same code, selected with
+`./flash.sh <number>`. Every milestone includes the ones before it.
+
+| # | What you get | How to tell it works |
+|---|---|---|
+| 0 | **Day-one self-test.** Checks screen, touch, both mics, microSD, both buttons, the charger chip and all 7 onboard chips. | Screen title turns green: "All 9 passed!" |
+| 1 | **Avatar.** The critter breathes and blinks. Press BOOT to cycle through every mood (idle, listening, note, thinking, saved, muted, error). | You see each mood. Tap the screen for a status line. |
+| 2 | **Notes.** Press BOOT: a chirp, red ring and timer, recording starts (including the 1.5 s before you pressed). Press again, or go quiet for 10 s, to save. | The critter hops with a green check. A `*_note.wav` file appears in `puffs/inbox` on the card. |
+| 3 | **Always-on.** Voice-activated capture. When anyone talks, a soft teal ring shows and audio is saved in up-to-5-minute files. **PWR short press = privacy mode** (eyes close, "z Z", nothing recorded). | `*_amb.wav` files appear while people talk, none in silence. |
+| 4 | **Wi-Fi sync.** When plugged into USB the device joins your Wi-Fi as `puffs.local`. The Mac companion collects the files, transcribes them locally, and writes Markdown. | `python3 companion/puffs_sync.py --once` prints the files it synced, and notes appear in your vault. |
+
+## Controls (milestone 2 and up)
+
+| Input | Action |
+|---|---|
+| BOOT short press | Start / stop a note |
+| BOOT hold 1.5 s | Show battery, files waiting, Wi-Fi |
+| Tap screen | Wake the screen and show the same status |
+| PWR short press | Always-on capture on/off (milestone 3+) |
+| PWR hold (several seconds) | Hardware power off, handled by the AXP2101 chip |
+
+The screen turns off after 20 s of nothing happening (it stays on while
+recording a note or syncing). Recording continues with the screen off.
+
+## Design choices worth knowing
+
+* **Audio format:** 16 kHz, 16-bit mono WAV, both mics mixed. That is
+  exactly what whisper.cpp wants, so the Mac never converts anything.
+  About 115 MB per hour; a 32 GB card holds roughly 270 hours.
+* **Nothing is lost on power cuts:** files are written as `.wav.part`
+  and renamed when finished. After a crash the next boot renames
+  leftovers, and the companion repairs their headers.
+* **Slow cards don't drop audio silently:** an 8-second buffer sits
+  between the mics and the card. If it ever overflows, the lost bytes
+  are counted (`audio_dropped_bytes()`).
+* **Voice detector:** simple energy-based detector that learns the room's
+  background level. It triggers on any loud sound, not just speech;
+  whisper filters out noise later, and the companion drops clips with
+  no words. Tune it under `idf.py menuconfig` -> Puffs -> Recording.
+* **Wi-Fi only while charging (default):** Wi-Fi drains the small
+  battery fast, so the device acts like it has a dock. Change with
+  `CONFIG_PUFFS_SYNC_ONLY_WHEN_CHARGING`.
+* **Battery charging is set to 200 mA** for the 320 mAh EEMB cell (about
+  0.6C). Waveshare's example uses 400 mA, which is more than this cell's
+  1C rating.
+* **Clock:** the PCF85063 RTC keeps UTC time. The Mac sets it on every
+  sync, so filenames carry real timestamps after the first sync. Before
+  that, files are named `bootNNNNN-NNNN_*.wav` and the Mac uses the time
+  it collected them.
+
+## Battery life (estimate, not measured yet)
+
+The 320 mAh cell is small. Rough guesses until we measure on the real
+board: always-on capture with the screen mostly off, around 4 to 6 hours;
+with the screen on constantly, around 2 to 3 hours. Measuring this is a
+good first task once milestone 3 runs.
+
+## Later
+
+* **Hi-fi critter:** render fuzzy body sprites (from the avatar design
+  canvas), convert with LVGL's image converter, and pass them to
+  `avatar_set_body_image()`. Eyes, mouth and effects stay LVGL-drawn so
+  every mood keeps working.
+* **Smarter voice detection:** swap the energy detector for ESP-SR's
+  VADNet or WebRTC VAD.
+* **Power:** light sleep between frames, lower CPU clock while idle.
+* **On-device summaries:** not planned; the Mac does all the AI.
