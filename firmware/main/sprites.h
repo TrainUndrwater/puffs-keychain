@@ -1,0 +1,19 @@
+// Hi-fi character sprites, streamed from the microSD card.
+//
+// tools/sprites_to_sd.py turns a sheet exported from the avatar page into
+// /sdcard/puffs/sprites/<set>/<state>.bin. When those files exist, the
+// avatar shows them instead of the simple drawn critter, and LVGL draws the
+// rings, bubbles, badge, rain and text on top.
+#pragma once
+#include <stdbool.h>
+#include "lvgl.h"
+
+typedef enum {
+    SPR_IDLE = 0, SPR_LISTENING, SPR_THINKING, SPR_SAVED, SPR_WORKING, SPR_WEATHER, SPR_COUNT
+} sprite_state_t;
+
+// Checks the card for CONFIG_PUFFS_SPRITE_SET and starts the player task,
+// which draws into `img` (an lv_image). Returns false if there are no sprites.
+bool sprites_start(lv_obj_t *img);
+bool sprites_active(void);
+void sprites_set_state(sprite_state_t st);

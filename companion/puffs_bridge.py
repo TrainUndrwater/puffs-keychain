@@ -22,6 +22,7 @@ puffs_sync.py). See companion/README.md.
 from __future__ import annotations
 
 import argparse
+import hmac
 import datetime as dt
 import http.server
 import io
@@ -188,10 +189,73 @@ def log_exchange(cfg: dict, question: str, answer: str) -> None:
         f.write(f"\n**{puffs_sync.fmt_time(now)}, you:** {question}\n\n**Claude:** {answer}\n")
 
 
+# ------------------------------------------------------------------ Mac jobs
+
+class Jobs:
+    """Background jobs on the Mac that the keychain shows as "working".
+
+    Start one with  puffs_bridge.py run -- <command>  (or POST /task).
+    Jobs that never report back are dropped after job_timeout_minutes.
+    """
+
+    def __init__(self, timeout_s: float = 6 * 3600):
+        self._jobs: dict[str, dict] = {}
+        self._lock = threading.Lock()
+        self.timeout_s = timeout_s
+
+    def start(self, job_id: str, name: str) -> None:
+        with self._lock:
+            self._jobs[job_id] = {"name": name[:40], "started": time.time()}
+
+    def done(self, job_id: str) -> None:
+        with self._lock:
+            self._jobs.pop(job_id, None)
+
+    def running(self) -> list[dict]:
+        now = time.time()
+        with self._lock:
+            for k in [k for k, j in self._jobs.items() if now - j["started"] > self.timeout_s]:
+                del self._jobs[k]
+            jobs = sorted(self._jobs.values(), key=lambda j: j["started"])
+        return [{"name": j["name"], "seconds": int(now - j["started"])} for j in jobs]
+
+
+def status_payload(jobs: Jobs, extras: dict | None = None) -> dict:
+    """What GET /status returns to the keychain. weather and suggestion are
+    filled in by later features; the firmware already understands them."""
+    out = {"tasks": jobs.running(), "weather": None, "suggestion": None}
+    out.update(extras or {})
+    return out
+
+
+def run_job(cfg: dict, name: str, command: list[str]) -> int:
+    """Run a command on the Mac and show it on the keychain while it runs."""
+    import urllib.request
+    import uuid
+    base = f"http://127.0.0.1:{cfg['bridge_port']}/task"
+    job_id = uuid.uuid4().hex[:12]
+
+    def report(state: str) -> None:
+        body = json.dumps({"id": job_id, "name": name, "state": state}).encode()
+        req = urllib.request.Request(base, data=body, method="POST",
+                                     headers={"X-Puffs-Token": cfg["token"], "Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(req, timeout=3).read()
+        except OSError:
+            pass   # bridge not running: still run the job
+
+    report("start")
+    try:
+        return subprocess.call(command)
+    finally:
+        report("done")
+
+
 # ------------------------------------------------------------------ server
 
-def make_handler(cfg: dict, brain: Brain):
+def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None):
     lock = threading.Lock()   # one question at a time
+    jobs = jobs or Jobs()
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -204,10 +268,23 @@ def make_handler(cfg: dict, brain: Brain):
             self.end_headers()
             self.wfile.write(body)
 
+        def _authorized(self) -> bool:
+            tok = cfg["token"]
+            return len(tok) >= 16 and hmac.compare_digest(self.headers.get("X-Puffs-Token", ""), tok)
+
+        def do_GET(self):
+            if self.path != "/status":
+                return self._reply(404, b"not found")
+            if not self._authorized():
+                return self._reply(401, b"bad token")
+            self._reply(200, json.dumps(status_payload(jobs)).encode(), "application/json")
+
         def do_POST(self):
+            if self.path == "/task":
+                return self._task()
             if self.path != "/ask":
                 return self._reply(404, b"not found")
-            if self.headers.get("X-Puffs-Token") != cfg["token"]:
+            if not self._authorized():
                 return self._reply(401, b"bad token")
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
             with lock:
@@ -230,10 +307,32 @@ def make_handler(cfg: dict, brain: Brain):
                     return self._reply(500, str(e).encode()[:200])
             self._reply(200, audio, "audio/wav")
 
+        def _task(self):
+            if not self._authorized():
+                return self._reply(401, b"bad token")
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                if n > 4096:
+                    raise ValueError("too big")
+                msg = json.loads(self.rfile.read(n))
+                job_id, state = str(msg["id"])[:40], msg["state"]
+            except (ValueError, KeyError, TypeError):
+                return self._reply(400, b"expected {id, name, state}")
+            if state == "start":
+                jobs.start(job_id, str(msg.get("name") or "working"))
+            elif state == "done":
+                jobs.done(job_id)
+            else:
+                return self._reply(400, b"state must be start or done")
+            self._reply(200, b"ok")
+
     return Handler
 
 
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["run"]:
+        return run_main(argv[1:])
     p = argparse.ArgumentParser(description="Talk to Claude through the Puffs keychain.")
     p.add_argument("--config", default=str(puffs_sync.CONFIG_PATH))
     p.add_argument("--brain", choices=["claude-code", "api", "command"])
@@ -265,13 +364,32 @@ def main(argv=None) -> int:
             log("setup: " + pr)
         return 2
 
-    srv = http.server.ThreadingHTTPServer(("0.0.0.0", cfg["bridge_port"]), make_handler(cfg, Brain(cfg)))
+    srv = http.server.ThreadingHTTPServer(("0.0.0.0", cfg["bridge_port"]), make_handler(cfg, Brain(cfg), Jobs()))
     log(f"bridge listening on port {cfg['bridge_port']}, brain = {cfg['brain']}, vault = {cfg['vault']}")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
     return 0
+
+
+def run_main(argv: list[str]) -> int:
+    """puffs_bridge.py run [--name NAME] -- command args..."""
+    p = argparse.ArgumentParser(prog="puffs_bridge.py run",
+                                description="Run a command and show it as 'working' on the keychain.")
+    p.add_argument("--config", default=str(puffs_sync.CONFIG_PATH))
+    p.add_argument("--name", help="short label for the keychain (default: the command name)")
+    p.add_argument("command", nargs=argparse.REMAINDER)
+    args = p.parse_args(argv)
+    command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if not command:
+        p.error("give a command after --")
+    cfg = dict(BRIDGE_DEFAULTS)
+    cfg.update(puffs_sync.load_config(argparse.Namespace(config=args.config)))
+    path = Path(args.config).expanduser()
+    if path.exists():
+        cfg.update({k: v for k, v in json.loads(path.read_text()).items() if k in BRIDGE_DEFAULTS})
+    return run_job(cfg, args.name or Path(command[0]).name, command)
 
 
 if __name__ == "__main__":

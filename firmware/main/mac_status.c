@@ -1,0 +1,118 @@
+#include "mac_status.h"
+#include <string.h>
+#include <stdio.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "esp_http_client.h"
+#include "esp_log.h"
+#include "cJSON.h"
+#include "app.h"
+#include "sync.h"
+#include "talk.h"
+
+static const char *TAG = "mac";
+static SemaphoreHandle_t s_lock;
+static bool s_working;
+static int s_count;
+static char s_task[48];
+static char s_wkind[12];
+static char s_wtext[48];
+static char s_sugg[160];
+
+#define POLL_MS     5000
+#define BODY_MAX    2048
+
+static void copy_str(char *dst, size_t n, const cJSON *item)
+{
+    const char *v = cJSON_IsString(item) ? item->valuestring : "";
+    snprintf(dst, n, "%s", v);
+}
+
+static void apply(const char *body)
+{
+    cJSON *root = cJSON_Parse(body);
+    if (!root) return;
+    const cJSON *tasks = cJSON_GetObjectItem(root, "tasks");
+    int count = cJSON_IsArray(tasks) ? cJSON_GetArraySize(tasks) : 0;
+    const cJSON *first = count ? cJSON_GetArrayItem(tasks, 0) : NULL;
+    const cJSON *weather = cJSON_GetObjectItem(root, "weather");
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool was = s_working;
+    s_count = count;
+    s_working = count > 0;
+    copy_str(s_task, sizeof(s_task), first ? cJSON_GetObjectItem(first, "name") : NULL);
+    copy_str(s_wkind, sizeof(s_wkind), cJSON_IsObject(weather) ? cJSON_GetObjectItem(weather, "kind") : NULL);
+    copy_str(s_wtext, sizeof(s_wtext), cJSON_IsObject(weather) ? cJSON_GetObjectItem(weather, "text") : NULL);
+    copy_str(s_sugg, sizeof(s_sugg), cJSON_GetObjectItem(root, "suggestion"));
+    bool now = s_working;
+    xSemaphoreGive(s_lock);
+    cJSON_Delete(root);
+
+    if (now != was) app_post(EV_MAC_WORKING, now);
+}
+
+static void forget(void)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool was = s_working;
+    s_working = false;
+    s_count = 0;
+    s_task[0] = 0;
+    xSemaphoreGive(s_lock);
+    if (was) app_post(EV_MAC_WORKING, 0);
+}
+
+static void poll_task(void *arg)
+{
+    static char body[BODY_MAX];
+    char url[160];
+    snprintf(url, sizeof(url), "%s/status", CONFIG_PUFFS_BRIDGE_URL);
+    int failures = 0;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+        if (!sync_connected() || talk_busy()) {
+            if (!sync_connected()) forget();
+            continue;
+        }
+        esp_http_client_config_t cfg = { .url = url, .timeout_ms = 3000 };
+        esp_http_client_handle_t c = esp_http_client_init(&cfg);
+        esp_http_client_set_header(c, "X-Puffs-Token", CONFIG_PUFFS_SYNC_TOKEN);
+        bool ok = false;
+        if (esp_http_client_open(c, 0) == ESP_OK) {
+            esp_http_client_fetch_headers(c);
+            if (esp_http_client_get_status_code(c) == 200) {
+                int n = 0, k;
+                while (n < BODY_MAX - 1 && (k = esp_http_client_read(c, body + n, BODY_MAX - 1 - n)) > 0) n += k;
+                body[n] = 0;
+                apply(body);
+                ok = true;
+            }
+        }
+        esp_http_client_cleanup(c);
+        if (ok) {
+            failures = 0;
+        } else if (++failures == 3) {   // bridge not running: stop showing old jobs
+            ESP_LOGI(TAG, "bridge not answering /status");
+            forget();
+        }
+    }
+}
+
+void mac_status_start(void)
+{
+    s_lock = xSemaphoreCreateMutex();
+    xTaskCreatePinnedToCore(poll_task, "mac_status", 6144, NULL, 3, NULL, 0);
+}
+
+#define GETTER(name, var) \
+    const char *name(void) { static char out[sizeof(var)]; if (!s_lock) return ""; xSemaphoreTake(s_lock, portMAX_DELAY); \
+        memcpy(out, var, sizeof(var)); xSemaphoreGive(s_lock); return out; }
+GETTER(mac_task_name, s_task)
+GETTER(mac_weather_kind, s_wkind)
+GETTER(mac_weather_text, s_wtext)
+GETTER(mac_suggestion, s_sugg)
+
+bool mac_working(void) { return s_working; }
+int mac_task_count(void) { return s_count; }

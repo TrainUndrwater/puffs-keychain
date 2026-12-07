@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import puffs_bridge  # noqa: E402
 import puffs_sync  # noqa: E402
 
-TOKEN = "test-token-123"
+TOKEN = "test-token-1234567890"
 
 
 def script(path: Path, body: str) -> str:
@@ -66,6 +66,28 @@ class BridgeTest(unittest.TestCase):
 
     def test_bad_token(self):
         self.assertEqual(self.ask("nope")[0], 401)
+
+    def get_status(self, token=TOKEN):
+        import json
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=10)
+        c.request("GET", "/status", headers={"X-Puffs-Token": token})
+        r = c.getresponse()
+        body = r.read()
+        return r.status, (json.loads(body) if r.status == 200 else body)
+
+    def test_jobs_show_on_status(self):
+        cfg = dict(self.cfg, bridge_port=self.srv.server_address[1])
+        self.assertEqual(self.get_status()[1]["tasks"], [])
+        rc = puffs_bridge.run_job(cfg, "backup", [sys.executable, "-c",
+            "import json,urllib.request as u;"
+            f"r=u.Request('http://127.0.0.1:{cfg['bridge_port']}/status',headers={{'X-Puffs-Token':'{TOKEN}'}});"
+            "t=json.load(u.urlopen(r))['tasks'];"
+            "raise SystemExit(0 if t and t[0]['name']=='backup' else 3)"])
+        self.assertEqual(rc, 0)   # the job saw itself listed while running
+        self.assertEqual(self.get_status()[1]["tasks"], [])
+
+    def test_status_needs_token(self):
+        self.assertEqual(self.get_status("nope")[0], 401)
 
     def test_speakable(self):
         self.assertEqual(puffs_bridge.speakable("**Hi** see [docs](https://x.y) - `ok`"), "Hi see docs - ok")

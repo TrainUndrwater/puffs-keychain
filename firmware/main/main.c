@@ -8,6 +8,7 @@
 #include "nvs_flash.h"
 #include "bsp/esp-bsp.h"
 #include "bsp/display.h"
+#include <string.h>
 #include "app.h"
 #include "audio.h"
 #include "avatar.h"
@@ -19,6 +20,7 @@
 #include "storage.h"
 #include "sync.h"
 #include "talk.h"
+#include "mac_status.h"
 
 static const char *TAG = "puffs";
 static QueueHandle_t s_events;
@@ -74,13 +76,20 @@ static void screen_maybe_sleep(bool busy)
 static void show_status_line(void)
 {
     power_status_t p = power_read();
-    char line[96];
+    char line[320];
     int files = storage_count_inbox();
     if (p.battery) {
         snprintf(line, sizeof(line), "%d%%%s  |  %d waiting%s", p.percent, p.charging ? " " LV_SYMBOL_CHARGE : "",
                  files, sync_connected() ? "  |  " LV_SYMBOL_WIFI : "");
     } else {
         snprintf(line, sizeof(line), "USB power  |  %d waiting%s", files, sync_connected() ? "  |  " LV_SYMBOL_WIFI : "");
+    }
+    if (MILESTONE >= 5) {
+        // weather and today's suggestion, when the Mac has them
+        size_t n = strlen(line);
+        const char *w = mac_weather_text(), *sg = mac_suggestion();
+        if (*w) n += snprintf(line + n, sizeof(line) - n, "\n%s", w);
+        if (*sg && n < sizeof(line)) snprintf(line + n, sizeof(line) - n, "\n%s", sg);
     }
     avatar_set_status(line);
 }
@@ -125,6 +134,7 @@ void app_main(void)
     }
     if (MILESTONE >= 3) audio_set_ambient(true);
     if (MILESTONE >= 4) sync_init();
+    if (MILESTONE >= 5) mac_status_start();
 
     mood_t overlay = MOOD_IDLE;      // short-lived moods (saved, error)
     int64_t overlay_until = 0;
@@ -144,7 +154,7 @@ void app_main(void)
             switch (ev.type) {
             case EV_BTN_NOTE:
                 if (MILESTONE == 1) {
-                    demo_mood = (demo_mood + 1) % 9;
+                    demo_mood = (demo_mood + 1) % 10;
                     overlay = (mood_t)demo_mood;
                     overlay_until = now_ms() + 600000;
                 } else {
@@ -203,6 +213,17 @@ void app_main(void)
                     }
                 }
                 break;
+            case EV_MAC_WORKING:
+                if (ev.arg) {
+                    char line[80];
+                    int n = mac_task_count();
+                    snprintf(line, sizeof(line), n > 1 ? "Mac: %s +%d more" : "Mac: %s", mac_task_name(), n - 1);
+                    avatar_set_status(line);
+                } else {
+                    avatar_set_status("Mac: all done");
+                }
+                status_until = now_ms() + 4000;
+                break;
             case EV_TALK_SPEAKING:
                 talk = TALK_SPEAKING;
                 break;
@@ -229,6 +250,7 @@ void app_main(void)
         else if (talk == TALK_SPEAKING)          mood = MOOD_TALKING;
         else if (audio_note_active())            mood = MOOD_NOTE;
         else if (syncing)                        mood = MOOD_THINKING;
+        else if (MILESTONE >= 5 && mac_working()) mood = MOOD_WORKING;
         else if (MILESTONE >= 3 && !audio_ambient_enabled()) mood = MOOD_MUTED;
         else if (audio_ambient_active())         mood = MOOD_LISTENING;
         else                                     mood = MOOD_IDLE;
@@ -256,6 +278,7 @@ void app_main(void)
             }
         }
 
+        if (MILESTONE >= 5) avatar_set_weather(mac_weather_kind());
         avatar_tick();
         screen_maybe_sleep(audio_note_active() || syncing || talk != TALK_IDLE);
         vTaskDelay(pdMS_TO_TICKS(100));

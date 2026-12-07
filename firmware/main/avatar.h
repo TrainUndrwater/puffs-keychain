@@ -12,4 +12,6 @@ void avatar_init(void);                    // builds the screen
 void avatar_set_mood(mood_t mood);
 void avatar_set_status(const char *text);  // small text near the bottom; NULL hides it
 void avatar_tick(void);                    // call ~10x per second (timer, level ring)
+// "rain" or "storm" shows rain, and the umbrella pose with hi-fi sprites
+void avatar_set_weather(const char *kind);
 void avatar_set_body_image(const lv_image_dsc_t *img);  // hi-fi body, later

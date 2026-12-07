@@ -6,3 +6,16 @@ firmware/sdkconfig.old
 firmware/config/secrets.cfg
 __pycache__/
 .DS_Store
+
+# Never commit secrets or personal data (tools/check_secrets.py also blocks these)
+sdkconfig
+sdkconfig.old
+**/config/secrets.cfg
+.env
+.env.*
+config.json
+*.wav
+*.wav.part
+*.pem
+*.key
+build/

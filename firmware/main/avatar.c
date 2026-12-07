@@ -1,7 +1,9 @@
 #include "avatar.h"
 #include <stdio.h>
+#include <string.h>
 #include "bsp/esp-bsp.h"
 #include "audio.h"
+#include "sprites.h"
 
 // ------------------------------------------------------------------ palette
 
@@ -29,7 +31,8 @@ static const critter_t C = { "Mote", 0xB9A6F2, 0xE6DDFC, 0xF2B6D2, 0xF6A9C4 };
 
 static lv_obj_t *s_scr, *s_critter, *s_body, *s_eye[2], *s_shine[2], *s_mouth, *s_omouth;
 static lv_obj_t *s_cheek[2], *s_ring, *s_badge, *s_zz, *s_timer, *s_status;
-static lv_obj_t *s_bubble[3], *s_body_img;
+static lv_obj_t *s_bubble[3], *s_body_img, *s_sprite, *s_rain[14];
+static bool s_rainy;
 static lv_timer_t *s_blink_timer;
 static mood_t s_mood = MOOD_IDLE;
 
@@ -50,6 +53,7 @@ static void anim_translate_y(void *obj, int32_t v) { lv_obj_set_style_translate_
 static void anim_height(void *obj, int32_t v) { lv_obj_set_height(obj, v); }
 static void anim_scale(void *obj, int32_t v) { lv_obj_set_style_transform_scale(obj, v, 0); }
 static void anim_mouth(void *obj, int32_t v) { lv_obj_set_size(obj, 14 + v / 2, v); }
+static void anim_spin(void *obj, int32_t v) { lv_arc_set_rotation(obj, v); }
 
 static void start_anim(void *var, lv_anim_exec_xcb_t cb, int32_t from, int32_t to,
                        uint32_t ms, uint32_t back_ms, int repeat, uint32_t delay)
@@ -224,6 +228,21 @@ void avatar_init(void)
 
     build_critter(s_scr);
 
+    // hi-fi sprites from the microSD card, if present (drawn above the critter, below the effects)
+    s_sprite = lv_image_create(s_scr);
+    lv_obj_remove_flag(s_sprite, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_center(s_sprite);
+    lv_obj_add_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
+
+    // rain streaks for rainy days (LVGL draws them so the sprites stay small)
+    for (int i = 0; i < 14; i++) {
+        s_rain[i] = shape(s_scr, 3, 22, 0x8FA3C8);
+        lv_obj_set_style_radius(s_rain[i], 2, 0);
+        lv_obj_set_style_bg_opa(s_rain[i], LV_OPA_60, 0);
+        lv_obj_align(s_rain[i], LV_ALIGN_TOP_LEFT, 40 + (i * 157) % 386, -30 - (i * 53) % 120);
+        lv_obj_add_flag(s_rain[i], LV_OBJ_FLAG_HIDDEN);
+    }
+
     // thinking bubbles
     for (int i = 0; i < 3; i++) {
         s_bubble[i] = shape(s_scr, 18 + i * 8, 18 + i * 8, 0xFFFFFF);
@@ -259,12 +278,48 @@ void avatar_init(void)
 
     s_blink_timer = lv_timer_create(blink_cb, 3000, NULL);
     bsp_display_unlock();
+
+    // the sprite player has its own task, which takes the display lock itself
+    if (sprites_start(s_sprite)) {
+        bsp_display_lock(-1);
+        lv_obj_add_flag(s_critter, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
+        bsp_display_unlock();
+    }
 }
 
 static void hide(lv_obj_t *o, bool h)
 {
     if (h) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void show_rain(bool on)
+{
+    for (int i = 0; i < 14; i++) {
+        lv_anim_delete(s_rain[i], anim_translate_y);
+        hide(s_rain[i], !on);
+        if (on) start_anim(s_rain[i], anim_translate_y, 0, 520, 900 + (i % 4) * 120, 0, LV_ANIM_REPEAT_INFINITE, (i * 97) % 900);
+    }
+}
+
+static sprite_state_t sprite_for(mood_t m)
+{
+    switch (m) {
+    case MOOD_LISTENING: case MOOD_NOTE: case MOOD_ASKING: return SPR_LISTENING;
+    case MOOD_THINKING:  return SPR_THINKING;
+    case MOOD_SAVED:     return SPR_SAVED;
+    case MOOD_WORKING:   return SPR_WORKING;
+    default:             return s_rainy ? SPR_WEATHER : SPR_IDLE;
+    }
+}
+
+void avatar_set_weather(const char *kind)
+{
+    bool rainy = kind && (!strcmp(kind, "rain") || !strcmp(kind, "storm"));
+    if (rainy == s_rainy) return;
+    s_rainy = rainy;
+    avatar_set_mood(s_mood);   // redraw with or without the umbrella
 }
 
 void avatar_set_mood(mood_t mood)
@@ -283,6 +338,9 @@ void avatar_set_mood(mood_t mood)
     hide(s_timer, true);
     hide(s_ring, true);
     lv_anim_delete(s_omouth, anim_mouth);
+    lv_anim_delete(s_ring, anim_spin);
+    lv_arc_set_rotation(s_ring, 0);
+    lv_arc_set_angles(s_ring, 0, 360);
     lv_obj_set_size(s_omouth, 18, 20);
     hide(s_omouth, true);
     hide(s_mouth, false);
@@ -343,11 +401,32 @@ void avatar_set_mood(mood_t mood)
         hide(s_omouth, false);
         start_anim(s_omouth, anim_mouth, 6, 26, 140, 160, LV_ANIM_REPEAT_INFINITE, 0);
         break;
+    case MOOD_WORKING:
+        // a job is running on the Mac: a short blue arc circles the screen
+        hide(s_ring, false);
+        lv_obj_set_style_arc_color(s_ring, lv_color_hex(COL_SYNC), LV_PART_INDICATOR);
+        lv_obj_set_style_arc_opa(s_ring, LV_OPA_80, LV_PART_INDICATOR);
+        lv_arc_set_angles(s_ring, 0, 70);
+        {
+            lv_anim_t a;
+            lv_anim_init(&a);
+            lv_anim_set_var(&a, s_ring);
+            lv_anim_set_exec_cb(&a, anim_spin);
+            lv_anim_set_values(&a, 0, 360);
+            lv_anim_set_duration(&a, 1600);
+            lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+            lv_anim_start(&a);
+        }
+        break;
     case MOOD_ERROR:
         lv_arc_set_bg_angles(s_mouth, 210, 330);   // frown
         lv_arc_set_angles(s_mouth, 210, 330);
         break;
     }
+    // rainy day: umbrella row and rain, only while nothing else is going on
+    show_rain(s_rainy && mood == MOOD_IDLE);
+    if (sprites_active()) sprites_set_state(sprite_for(mood));
+
     // the saved hop replaces breathing briefly; restart breathing afterwards
     if (mood != MOOD_SAVED) {
         lv_anim_delete(s_critter, anim_translate_y);

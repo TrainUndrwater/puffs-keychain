@@ -28,6 +28,12 @@ fi
 defaults="sdkconfig.defaults;config/$cfg.cfg"
 if [[ -f config/secrets.cfg ]]; then
   defaults="$defaults;config/secrets.cfg"
+  token=$(sed -n 's/^CONFIG_PUFFS_SYNC_TOKEN="\(.*\)"/\1/p' config/secrets.cfg)  # puffs-allow-secret (reads the token, contains none)
+  if [[ "$1" -ge 4 && ( ${#token} -lt 16 || "$token" == "change-me" ) ]]; then
+    echo "Set CONFIG_PUFFS_SYNC_TOKEN in config/secrets.cfg to a random string of 16+ characters:"
+    echo '  python3 -c "import secrets; print(secrets.token_urlsafe(24))"'
+    exit 1
+  fi
 elif [[ "$1" -ge 4 ]]; then
   echo "Milestone $1 needs Wi-Fi settings: cp config/secrets.cfg.example config/secrets.cfg and edit it."
   exit 1

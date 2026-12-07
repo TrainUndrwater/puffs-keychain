@@ -1,0 +1,124 @@
+#include "sprites.h"
+#include <stdio.h>
+#include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "bsp/esp-bsp.h"
+#include "storage.h"
+
+static const char *TAG = "sprites";
+static const char *NAMES[SPR_COUNT] = { "idle", "listening", "thinking", "saved", "working", "weather" };
+
+typedef struct __attribute__((packed)) {
+    char magic[4];
+    uint8_t version, format;
+    uint16_t w, h, frames, loop_ms;
+} sprite_hdr_t;
+
+static lv_obj_t *s_img;
+static volatile sprite_state_t s_want = SPR_IDLE;
+static bool s_active;
+static uint16_t s_w, s_h;
+static uint8_t *s_buf[2];               // double buffer in PSRAM
+static lv_image_dsc_t s_dsc[2];
+static char s_dir[64];
+
+static FILE *open_state(sprite_state_t st, sprite_hdr_t *h)
+{
+    char path[96];
+    snprintf(path, sizeof(path), "%s/%s.bin", s_dir, NAMES[st]);
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    if (fread(h, sizeof(*h), 1, f) != 1 || memcmp(h->magic, "PSPR", 4) || h->version != 1 || h->format != 0 ||
+        h->w != s_w || h->h != s_h || h->frames == 0) {
+        ESP_LOGW(TAG, "%s: bad header or size differs from idle.bin", path);
+        fclose(f);
+        return NULL;
+    }
+    setvbuf(f, NULL, _IOFBF, 16384);
+    return f;
+}
+
+static void player_task(void *arg)
+{
+    sprite_state_t cur = SPR_COUNT;
+    sprite_hdr_t h = {0};
+    FILE *f = NULL;
+    int frame = 0, slot = 0;
+    size_t frame_bytes = (size_t)s_w * s_h * 2;
+    for (;;) {
+        sprite_state_t want = s_want;
+        if (want != cur || !f) {
+            if (f) fclose(f);
+            f = open_state(want, &h);
+            if (!f && want != SPR_IDLE) f = open_state(SPR_IDLE, &h);   // missing row: idle
+            cur = want;
+            frame = 0;
+            if (!f) {
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                continue;
+            }
+        }
+        TickType_t t0 = xTaskGetTickCount();
+        if (frame == h.frames) {
+            frame = 0;
+            fseek(f, sizeof(h), SEEK_SET);
+        }
+        if (fread(s_buf[slot], 1, frame_bytes, f) != frame_bytes) {
+            fclose(f);
+            f = NULL;
+            continue;
+        }
+        bsp_display_lock(-1);
+        lv_image_set_src(s_img, &s_dsc[slot]);
+        lv_obj_invalidate(s_img);
+        bsp_display_unlock();
+        slot ^= 1;
+        frame++;
+        TickType_t period = pdMS_TO_TICKS(h.loop_ms / h.frames);
+        vTaskDelayUntil(&t0, period ? period : 1);   // if the card is slow, it just plays slower
+    }
+}
+
+bool sprites_start(lv_obj_t *img)
+{
+    if (!storage_ready()) return false;
+    snprintf(s_dir, sizeof(s_dir), "/sdcard/puffs/sprites/%s", CONFIG_PUFFS_SPRITE_SET);
+    char path[96];
+    snprintf(path, sizeof(path), "%s/idle.bin", s_dir);
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        ESP_LOGI(TAG, "no sprites at %s; using the drawn critter", s_dir);
+        return false;
+    }
+    sprite_hdr_t h;
+    bool ok = fread(&h, sizeof(h), 1, f) == 1 && !memcmp(h.magic, "PSPR", 4) && h.version == 1 && h.format == 0 &&
+              h.w > 0 && h.w <= 466 && h.h > 0 && h.h <= 466;
+    fclose(f);
+    if (!ok) {
+        ESP_LOGW(TAG, "%s is not a Puffs sprite file", path);
+        return false;
+    }
+    s_w = h.w;
+    s_h = h.h;
+    for (int i = 0; i < 2; i++) {
+        s_buf[i] = heap_caps_malloc((size_t)s_w * s_h * 2, MALLOC_CAP_SPIRAM);
+        if (!s_buf[i]) return false;
+        memset(s_buf[i], 0, (size_t)s_w * s_h * 2);
+        s_dsc[i] = (lv_image_dsc_t){
+            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = s_w, .h = s_h, .stride = s_w * 2 },
+            .data_size = (uint32_t)s_w * s_h * 2,
+            .data = s_buf[i],
+        };
+    }
+    s_img = img;
+    s_active = true;
+    xTaskCreatePinnedToCore(player_task, "sprites", 4096, NULL, 4, NULL, 0);
+    ESP_LOGI(TAG, "playing %s (%dx%d)", s_dir, s_w, s_h);
+    return true;
+}
+
+bool sprites_active(void) { return s_active; }
+void sprites_set_state(sprite_state_t st) { if (st < SPR_COUNT) s_want = st; }

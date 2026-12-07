@@ -30,6 +30,39 @@ cd firmware
 ./flash.sh 0                  # day-one self-test
 ```
 
+## Keeping secrets out of git
+
+Your Wi-Fi password, sync token and bridge address live only in
+`firmware/config/secrets.cfg`, and your Claude sign-in and token live only in
+`~/.config/puffs/config.json`. Git ignores both, along with build output
+(which has your Wi-Fi password baked in), `sdkconfig` and recordings.
+
+Turn on the secret scan once per clone. It blocks a commit or push that
+contains an API key, a real Wi-Fi password or token, a private key, a
+personal email address or a Mac home folder path:
+
+```bash
+git config core.hooksPath .githooks
+python3 tools/check_secrets.py --all   # scan the whole history
+```
+
+The sync token must be 16 or more random characters, and `flash.sh`, the
+keychain and the Mac all refuse the example value.
+
+## Hi-fi characters
+
+`avatar/characters.html` renders Tansy, Flurry and Juniper. Open it, pick a
+character, choose 320 px and 12 frames, then Render sheet and save. Then:
+
+```bash
+pip3 install pillow
+python3 tools/sprites_to_sd.py ~/Downloads/tansy-sprites.png /Volumes/<your SD card>
+```
+
+The keychain streams them from the card (milestone 2 and up) and falls back
+to the simple drawn critter if they are missing. Choose the character with
+`CONFIG_PUFFS_SPRITE_SET` (tansy, flurry or juniper).
+
 ## Status
 
 The firmware compiles against ESP-IDF 5.5 and Waveshare's board package

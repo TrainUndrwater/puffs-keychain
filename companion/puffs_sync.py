@@ -262,8 +262,10 @@ def load_config(args) -> dict:
 
 def check_setup(cfg: dict) -> list[str]:
     problems = []
-    if len(cfg["token"]) < 8:
-        problems.append("token is missing: set it in config.json (same as CONFIG_PUFFS_SYNC_TOKEN)")
+    tok = cfg["token"]
+    if len(tok) < 16 or " " in tok or tok == "change-me":
+        problems.append("token is missing or too short: put a random 16+ character token in config.json "
+                        "(the same as CONFIG_PUFFS_SYNC_TOKEN)")
     if not shutil.which(cfg["whisper_bin"]):
         problems.append(f"'{cfg['whisper_bin']}' not found: run  brew install whisper-cpp")
     if not Path(cfg["model"]).exists():

@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""
+Turn a sprite sheet from the avatar page into files the keychain plays.
+
+    pip3 install pillow
+    python3 tools/sprites_to_sd.py ~/Downloads/tansy-sprites.png  /Volumes/PUFFS
+    python3 tools/sprites_to_sd.py ~/Downloads/flurry-sprites.png /Volumes/PUFFS
+
+Export the sheet from the avatar page ("Render sheet", then save). It has one
+row per state, in this order: idle, listening, thinking, saved, working,
+weather. Each row is one 2.6 second loop. 320 px frames with 12 frames each
+is a good size.
+
+This writes puffs/sprites/<name>/<state>.bin on the microSD card (the second
+argument is the card, or any folder). Then pick the character on the device
+with CONFIG_PUFFS_SPRITE_SET (default "tansy"). If the files are missing, the
+keychain falls back to the simple drawn critter.
+
+File format (little-endian): "PSPR", version u8 = 1, format u8 (0 = RGB565),
+width u16, height u16, frames u16, loop_ms u16, then the frames, row by row.
+"""
+from __future__ import annotations
+
+import argparse
+import struct
+import sys
+from pathlib import Path
+
+STATES = ["idle", "listening", "thinking", "saved", "working", "weather"]
+LOOP_MS = 2600
+
+
+def rgb565(img) -> bytes:
+    px = img.convert("RGB").tobytes()
+    out = bytearray(len(px) // 3 * 2)
+    for i in range(0, len(px), 3):
+        r, g, b = px[i], px[i + 1], px[i + 2]
+        v = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
+        j = i // 3 * 2
+        out[j] = v & 0xFF
+        out[j + 1] = v >> 8
+    return bytes(out)
+
+
+def convert(sheet_path: Path, dest: Path, name: str | None, frames: int | None) -> list[Path]:
+    from PIL import Image  # needs: pip3 install pillow
+    sheet = Image.open(sheet_path)
+    w, h = sheet.size
+    if h % len(STATES):
+        raise SystemExit(f"{sheet_path.name}: height {h} is not {len(STATES)} rows")
+    size = h // len(STATES)
+    n = frames or w // size
+    if n * size != w:
+        raise SystemExit(f"{sheet_path.name}: width {w} is not a whole number of {size}px frames")
+    name = name or sheet_path.stem.replace("-sprites", "").lower()
+    out_dir = dest / "puffs" / "sprites" / name
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written = []
+    for row, state in enumerate(STATES):
+        path = out_dir / f"{state}.bin"
+        with open(path, "wb") as f:
+            f.write(b"PSPR" + struct.pack("<BBHHHH", 1, 0, size, size, n, LOOP_MS))
+            for i in range(n):
+                f.write(rgb565(sheet.crop((i * size, row * size, (i + 1) * size, (row + 1) * size))))
+        written.append(path)
+    return written
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description="Convert avatar sprite sheets for the Puffs keychain.")
+    p.add_argument("sheet", type=Path)
+    p.add_argument("dest", type=Path, help="the microSD card (e.g. /Volumes/PUFFS) or a folder")
+    p.add_argument("--name", help="character folder name (default: from the file name, e.g. tansy)")
+    p.add_argument("--frames", type=int, help="frames per state (default: worked out from the sheet)")
+    a = p.parse_args(argv)
+    files = convert(a.sheet, a.dest, a.name, a.frames)
+    total = sum(f.stat().st_size for f in files)
+    print(f"wrote {len(files)} files, {total / 1048576:.1f} MB, to {files[0].parent}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -22,13 +22,22 @@ static bool s_enabled, s_connected, s_inited;
 
 // ------------------------------------------------------------------ helpers
 
+// Compare without leaking how many characters matched.
+static bool same_secret(const char *a, const char *b)
+{
+    size_t la = strlen(a), lb = strlen(b);
+    unsigned char diff = la != lb;
+    for (size_t i = 0; i < lb; i++) diff |= (unsigned char)(i < la ? a[i] : 0) ^ (unsigned char)b[i];
+    return diff == 0;
+}
+
 static bool authorized(httpd_req_t *req)
 {
     char token[80] = "";
-    if (strlen(CONFIG_PUFFS_SYNC_TOKEN) < 8) {
-        ESP_LOGE(TAG, "refusing requests: set CONFIG_PUFFS_SYNC_TOKEN (8+ chars) in secrets.cfg");
+    if (strlen(CONFIG_PUFFS_SYNC_TOKEN) < 16 || strcmp(CONFIG_PUFFS_SYNC_TOKEN, "change-me") == 0) {
+        ESP_LOGE(TAG, "refusing requests: set a random CONFIG_PUFFS_SYNC_TOKEN (16+ chars) in secrets.cfg");
     } else if (httpd_req_get_hdr_value_str(req, "X-Puffs-Token", token, sizeof(token)) == ESP_OK &&
-               strcmp(token, CONFIG_PUFFS_SYNC_TOKEN) == 0) {
+               same_secret(token, CONFIG_PUFFS_SYNC_TOKEN)) {
         return true;
     }
     httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "bad token");

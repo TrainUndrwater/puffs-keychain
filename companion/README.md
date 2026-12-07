@@ -82,6 +82,19 @@ Other settings: `"voice"` picks a macOS voice (`say -v '?'` lists them),
 `"api_model"` picks the model (`claude-opus-5-5` by default).
 Every exchange is logged to `<vault>/Puffs/Conversations/YYYY-MM-DD.md`.
 
+## Show Mac jobs on the keychain
+
+Wrap any long job so the critter shows "working" (a circling arc, or the
+laptop pose with hi-fi sprites) until it finishes:
+
+```bash
+python3 puffs_bridge.py run --name "Sorting notes" -- ./my-script.sh
+```
+
+The bridge must be running. The keychain checks `GET /status` every few
+seconds while it's on Wi-Fi. Weather and the morning suggestion will come
+through the same call.
+
 ## Test
 
 ```bash

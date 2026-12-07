@@ -84,6 +84,13 @@ menu "Puffs keychain recorder"
     endmenu
 
     menu "Screen"
+        config PUFFS_SPRITE_SET
+            string "Hi-fi character on the microSD card"
+            default "tansy"
+            help
+                Folder name under /sdcard/puffs/sprites/ made by
+                tools/sprites_to_sd.py: tansy, flurry or juniper. If it is
+                missing, the simple drawn critter is shown instead.
         config PUFFS_SCREEN_TIMEOUT_SEC
             int "Turn the screen off after this many idle seconds (0 = never)"
             default 20

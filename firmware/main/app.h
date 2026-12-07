@@ -20,6 +20,7 @@ typedef enum {
     MOOD_ERROR,         // e.g. no SD card: worried face + message
     MOOD_ASKING,        // holding BOOT, talking to Claude: ears up, bright ring
     MOOD_TALKING,       // Claude's reply is playing: mouth moves
+    MOOD_WORKING,       // a job is running on the Mac: orbiting dots
 } mood_t;
 
 typedef enum {
@@ -36,6 +37,7 @@ typedef enum {
     EV_PTT_END,          // BOOT released after a hold
     EV_TALK_SPEAKING,    // reply audio started playing
     EV_TALK_DONE,        // arg: 1 = ok, 0 = failed
+    EV_MAC_WORKING,      // arg: 1 = Mac jobs running, 0 = all done
 } app_event_type_t;
 
 typedef enum { REC_NOTE = 0, REC_AMBIENT = 1 } rec_kind_t;

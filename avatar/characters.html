@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pocket pal avatars</title>
+<meta name="claude:search" content="A real-time 3D render of three original fuzzy characters, a fox, a snowman and a reindeer, for a round 466 by 466 keychain screen. Pick a character, switch between idle, listening, thinking, note saved, working and rainy-day animations, adjust fur detail, and export the animation as a sprite sheet for an ESP32-S3. Looks like soft plush toys on a black round display.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;700;800;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE: warm, toy-like, a little technical underneath
+   IDEA: a product page for a plush that lives in a keychain screen
+   PICTURE: the live 3D fox in its round bezel, large
+   COLOUR and TYPE: oat ground, black glass, fox amber, scarf teal; Nunito
+   LAYOUT: device left, controls right, stacking under 900px */
+:root{color-scheme:light dark;--bg:light-dark(#F1ECE4,#16130F);--ink:light-dark(#1E1A16,#F3EDE4);--soft:light-dark(#5C544B,#B8AEA2);--card:light-dark(#FFFFFF,#221E19);--line:light-dark(#DDD5CA,#3A332B);--amber:#E07A2E;--teal:#2C8C86}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Nunito,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px);max-width:1240px;margin:0 auto}
+h1{font-size:clamp(34px,5vw,50px);line-height:1.05;margin:0 0 8px;font-weight:900;text-wrap:balance}
+.lede{margin:0;color:var(--soft);max-width:62ch;font-size:17px}
+.grid{display:grid;grid-template-columns:minmax(0,560px) minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:start;margin-top:28px}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+.dev{display:flex;flex-direction:column;align-items:center}
+.loop{width:46px;height:46px;border-radius:50%;border:9px solid #A9A29A;margin-bottom:-14px}
+.bez{width:min(100%,520px);aspect-ratio:1;border-radius:50%;background:#26231F;box-shadow:0 26px 50px rgba(30,20,10,.28),inset 0 0 0 3px #3A3630;display:grid;place-items:center}
+.scr{position:relative;width:89.6%;aspect-ratio:1;border-radius:50%;overflow:hidden;background:#000}
+.scr canvas{position:absolute;inset:0;width:100%;height:100%}
+.cap{font-size:14px;color:var(--soft);margin-top:14px;text-align:center}
+.panel{display:flex;flex-direction:column;gap:22px}
+.lab{font-size:14px;font-weight:800;color:var(--soft);margin-bottom:8px}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+button,select{font:inherit;font-weight:800;font-size:16px;min-height:44px;border-radius:22px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);padding:0 18px;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+.go{background:var(--amber);border-color:var(--amber);color:#1E1208}
+input[type=range]{width:100%;accent-color:var(--amber);height:44px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 20px}
+.card p{margin:6px 0 0;color:var(--soft);font-size:15px}
+.stats{font-size:15px;color:var(--soft);margin-top:10px}
+.sheet{margin-top:12px;max-width:100%;overflow-x:auto;background:#000;border-radius:10px;display:none}
+.sheet img{display:block;height:120px}
+ul{margin:8px 0 0;padding-left:20px;color:var(--soft);font-size:15px}
+.note{font-size:13px;color:var(--soft)}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+<div class="band">
+<h1>Pick a pocket pal</h1>
+<p class="lede">Three original fuzzy characters for the 466 × 466 round AMOLED, rendered live in 3D with layered fur. Choose Tansy the fox, Flurry the snowman or Juniper the reindeer, pick a state to see it act, then export the animation as sprite frames for the ESP32-S3.</p>
+
+<div class="grid">
+<div class="dev">
+<div class="loop" aria-hidden="true"></div>
+<div class="bez"><div class="scr"><canvas id="gl" aria-label="Tansy the fox, animated"></canvas><canvas id="ov" aria-hidden="true"></canvas></div></div>
+<div class="cap" id="cap">Loading the 3D renderer…</div>
+</div>
+
+<div class="panel">
+<div>
+<div class="lab">Character</div>
+<div class="row" id="chars"><button type="button" data-c="fox" aria-pressed="true">Tansy the fox</button><button type="button" data-c="snowman" aria-pressed="false">Flurry the snowman</button><button type="button" data-c="reindeer" aria-pressed="false">Juniper the reindeer</button></div>
+</div>
+<div>
+<div class="lab">State</div>
+<div class="row" id="states"></div>
+</div>
+
+<div>
+<div class="lab"><label for="fur">Fur detail: <span id="furv">28</span> layers</label></div>
+<input id="fur" type="range" min="8" max="44" step="4" value="28">
+<div class="note">More layers look softer. Lower it if the animation stutters on your machine.</div>
+</div>
+
+<div class="card">
+<div style="font-weight:900;font-size:18px">Export sprite frames</div>
+<p>Renders the current character alone on black, one row per state, one looping 2.6 second cycle each. The umbrella and laptop are included. The equalizer, bubbles, badge, rain and text are left out so LVGL can draw them on the device.</p>
+<div class="row" style="margin-top:14px">
+<select id="size" aria-label="Frame size"><option value="240">240 px frames</option><option value="320">320 px frames</option><option value="466">466 px frames</option></select>
+<select id="frames" aria-label="Frames per state"><option value="8">8 frames each</option><option value="12" selected>12 frames each</option><option value="16">16 frames each</option></select>
+<button class="go" id="exp" type="button">Render sheet</button>
+<button id="save" type="button" style="display:none">Save PNG</button>
+</div>
+<div class="stats" id="stats"></div>
+<div class="sheet" id="sheetBox"><img id="sheet" alt="Sprite sheet preview"></div>
+</div>
+
+<div class="card">
+<div style="font-weight:900;font-size:18px">Meet the three</div>
+<ul>
+<li><b>Tansy the fox:</b> dark-tipped ears, cream cheek ruffs, teal knitted scarf</li>
+<li><b>Flurry the snowman:</b> fleecy snow, berry beanie with a pom-pom, mustard scarf, red mittens, felt carrot nose</li>
+<li><b>Juniper the reindeer:</b> velvet antlers, floppy side ears, red collar with a gold bell</li>
+<li>All three share one rig and the same six states, so the device can swap characters without new code</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+
+<script>
+{
+const cap = document.getElementById('cap');
+const STATES = [['auto','Auto demo'],['idle','Idle'],['listening','Listening'],['thinking','Thinking'],['saved','Note saved'],['working','Working on Mac'],['weather','Rainy day']];
+const ORDER = ['idle','listening','thinking','saved','working','weather'];
+const STATUS = {idle:'Hold to talk', listening:'Listening…', thinking:'Thinking…', saved:'Saved to notes', working:'Working on your Mac', weather:'58° · Rain from 3 PM'};
+const SUB = {working:'Sorting today’s notes', weather:'Want indoor ideas?'};
+let mode = 'auto', since = 0;
+const sBox = document.getElementById('states');
+sBox.innerHTML = STATES.map(([id,l]) => '<button type="button" data-s="'+id+'" aria-pressed="'+(id===mode)+'">'+l+'</button>').join('');
+sBox.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  mode = b.dataset.s; since = performance.now()/1000;
+  for (const x of sBox.children) x.setAttribute('aria-pressed', x === b);
+});
+
+if (!window.THREE) { cap.textContent = 'The 3D library could not load, so the fox cannot be shown here.'; }
+else {
+const glc = document.getElementById('gl'), ov = document.getElementById('ov');
+const S = 466;
+let renderer;
+try { renderer = new THREE.WebGLRenderer({canvas: glc, antialias: true, preserveDrawingBuffer: true}); }
+catch (err) { cap.textContent = 'WebGL is not available in this browser, so the fox cannot be shown.'; }
+if (renderer) {
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+renderer.setSize(S, S, false);
+renderer.setClearColor(0x000000, 1);
+renderer.outputEncoding = THREE.sRGBEncoding;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
+camera.position.set(0, 1.2, 7.8); camera.lookAt(0, 1.05, 0);
+scene.add(new THREE.AmbientLight(0xffffff, 0.45));
+const dl = new THREE.DirectionalLight(0xffffff, 1.1); dl.position.set(-2, 3, 4); scene.add(dl);
+
+const SH = {
+  uLight: {value: new THREE.Vector3(-0.5, 0.75, 0.55).normalize()},
+  uCam: {value: camera.position}
+};
+const VS = `
+uniform float uLayer; uniform float uLen; uniform vec3 uGravity;
+varying vec3 vBase; varying vec3 vN; varying vec3 vWorld;
+void main(){
+  vBase = position;
+  vec3 n = normalize(normal);
+  vec4 w = modelMatrix * vec4(position + n * uLen * uLayer, 1.0);
+  w.xyz += uGravity * uLayer * uLayer * uLen;
+  vN = normalize(mat3(modelMatrix) * n);
+  vWorld = w.xyz;
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+const FS = `
+uniform float uLayer; uniform float uDensity; uniform float uSplit; uniform float uSoft; uniform float uAxis;
+uniform vec3 uColA; uniform vec3 uColB; uniform vec3 uLight; uniform vec3 uCam;
+varying vec3 vBase; varying vec3 vN; varying vec3 vWorld;
+float h3(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+void main(){
+  vec3 q = mat3(0.8,0.36,-0.48,-0.6,0.48,-0.64,0.0,0.8,0.6) * vBase * uDensity;
+  q += 0.55 * sin(q.yzx * 0.29 + 1.3) + 0.35 * sin(q.zxy * 0.53);
+  vec3 cell = floor(q);
+  float r = h3(cell);
+  if (uLayer > 0.0) {
+    float len = 0.55 + 0.45 * r;
+    float t = uLayer / len;
+    if (t > 1.0) discard;
+    vec3 jit = vec3(h3(cell + 1.7), h3(cell + 3.1), h3(cell + 5.3)) - 0.5;
+    float d = length(fract(q) - 0.5 + jit * 0.3);
+    if (d > 0.7 * pow(1.0 - t, 0.65)) discard;
+  }
+  float g = uAxis < 0.5 ? vBase.y : (uAxis < 1.5 ? vBase.x : vBase.z);
+  vec3 col = mix(uColA, uColB, smoothstep(uSplit - uSoft, uSplit + uSoft, g));
+  col *= 0.93 + 0.14 * r;
+  vec3 N = normalize(vN); vec3 V = normalize(uCam - vWorld);
+  float diff = pow(max(dot(N, uLight) * 0.5 + 0.5, 0.0), 1.7);
+  float ao = mix(0.4, 1.0, pow(uLayer, 0.7));
+  float rim = pow(1.0 - max(dot(N, V), 0.0), 2.4);
+  vec3 c = col * (0.26 + 0.98 * diff) * ao + rim * 0.3 * mix(col, vec3(1.0), 0.45) * ao;
+  gl_FragColor = vec4(pow(c, vec3(1.0/2.2)), 1.0);
+}`;
+const lin = h => new THREE.Color(h).convertSRGBToLinear();
+const C = {amber: '#E47A2C', cream: '#F7E7D0', dark: '#3A2820', teal: '#2C8C86', tealDk: '#1F6E69', blush: '#F28C9C',
+  snow: '#E3E9F0', snowHi: '#FBFCFE', mitten: '#C8364A', mustard: '#E2A93B', mustardDk: '#C38A22', berry: '#C8364A', berryDk: '#8F2133', carrot: '#EE8A2A',
+  deer: '#8C5A38', deerCream: '#EEDCC2', hoof: '#2E211A', ribbon: '#B8323F', antler: '#D2B48C', antlerDk: '#A9865F'};
+const furParts = [];
+let LAYERS = 28;
+function fur(geom, o) {
+  const g = new THREE.Group();
+  furParts.push({g, geom, o});
+  return g;
+}
+function buildShells() {
+  for (const p of furParts) {
+    while (p.g.children.length) { const m = p.g.children.pop(); m.material.dispose(); }
+    const n = p.o.layers ? Math.max(4, Math.round(LAYERS * p.o.layers)) : LAYERS;
+    for (let i = 0; i < n; i++) {
+      const m = new THREE.ShaderMaterial({
+        vertexShader: VS, fragmentShader: FS,
+        uniforms: {
+          uLayer: {value: i / (n - 1)}, uLen: {value: p.o.len}, uGravity: {value: new THREE.Vector3(0, -(p.o.grav || 0.25), 0)},
+          uDensity: {value: p.o.density || 78}, uSplit: {value: p.o.split ?? 99}, uSoft: {value: p.o.soft || 0.04}, uAxis: {value: p.o.axis || 0},
+          uColA: {value: lin(p.o.a)}, uColB: {value: lin(p.o.b || p.o.a)}, uLight: SH.uLight, uCam: SH.uCam
+        }
+      });
+      const mesh = new THREE.Mesh(p.geom, m);
+      mesh.renderOrder = i;
+      p.g.add(mesh);
+    }
+  }
+}
+const ell = (rx, ry, rz, seg) => { const g = new THREE.SphereGeometry(1, seg || 48, Math.round((seg || 48) * 0.75)); g.scale(rx, ry, rz); return g; };
+const at = (obj, x, y, z) => { obj.position.set(x, y, z); return obj; };
+
+// ---- shared pieces ----
+const gloss = new THREE.MeshStandardMaterial({color: 0x0d0907, roughness: 0.18, metalness: 0});
+const shine = new THREE.MeshBasicMaterial({color: 0xffffff});
+function face(head, o) {
+  const eyes = [], happy = [];
+  for (const s of [-1, 1]) {
+    const eg = at(new THREE.Group(), s * o.ex, o.ey, o.ez); head.add(eg);
+    eg.add(new THREE.Mesh(new THREE.SphereGeometry(o.er || 0.12, 32, 24), o.eyeMat || gloss));
+    eg.add(at(new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 10), shine), -0.035, 0.045, 0.1));
+    eg.add(at(new THREE.Mesh(new THREE.SphereGeometry(0.016, 10, 8), shine), 0.04, -0.03, 0.105));
+    eyes.push(eg);
+    const hp = at(new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.022, 10, 24, Math.PI), gloss), s * o.ex, o.ey - 0.02, o.ez + 0.08);
+    hp.visible = false; head.add(hp); happy.push(hp);
+    const bl = new THREE.Mesh(new THREE.CircleGeometry(0.11, 24), new THREE.MeshBasicMaterial({color: lin(C.blush), transparent: true, opacity: 0.5, depthWrite: false}));
+    at(bl, s * o.bx, o.by, o.bz); bl.lookAt(s * 1.3, o.by, 2.2); head.add(bl);
+  }
+  const smile = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.013, 8, 20, Math.PI), gloss);
+  smile.rotation.z = Math.PI; at(smile, 0, o.my, o.mz); head.add(smile);
+  const oMouth = at(new THREE.Mesh(ell(0.045, 0.055, 0.03, 20), gloss), 0, o.my - 0.03, o.mz - 0.01); oMouth.visible = false; head.add(oMouth);
+  const bigMouth = at(new THREE.Mesh(ell(0.09, 0.07, 0.04, 24), new THREE.MeshStandardMaterial({color: 0x3a1218, roughness: 0.35})), 0, o.my - 0.05, o.mz - 0.02); bigMouth.visible = false; head.add(bigMouth);
+  return {eyes, happy, smile, oMouth, bigMouth, eyePos: [[-o.ex, o.ey, o.ez], [o.ex, o.ey, o.ez]]};
+}
+function limbs(body, o) {
+  const arms = [];
+  for (const s of [-1, 1]) {
+    const a = at(new THREE.Group(), s * o.x, o.y, o.z); body.add(a);
+    a.add(at(fur(ell(0.22, 0.42, 0.24, 32), {len: 0.07, a: o.tip, b: o.main, split: -0.16, soft: 0.05}), 0, -0.3, 0));
+    arms.push(a);
+  }
+  return arms;
+}
+function feet(body, col, y) { for (const s of [-1, 1]) body.add(at(fur(ell(0.28, 0.18, 0.36, 32), {len: 0.05, a: col, layers: 0.6}), s * 0.38, y, 0.38)); }
+
+// ---- Tansy the fox ----
+function buildFox() {
+  const root = new THREE.Group(); scene.add(root);
+  const body = new THREE.Group(); root.add(body);
+  body.add(fur(ell(0.92, 0.95, 0.82), {len: 0.08, a: C.amber}));
+  body.add(at(fur(ell(0.58, 0.62, 0.35), {len: 0.1, a: C.cream}), 0, 0.12, 0.58));
+  feet(body, C.dark, -0.92);
+  const tail = at(new THREE.Group(), 0.5, -0.55, -0.45); body.add(tail);
+  tail.add(at(fur(ell(0.32, 0.34, 0.32, 36), {len: 0.13, a: C.amber, grav: 0.4}), 0.25, 0.05, -0.1));
+  tail.add(at(fur(ell(0.36, 0.38, 0.36, 36), {len: 0.14, a: C.amber, grav: 0.4}), 0.6, 0.38, 0.05));
+  tail.add(at(fur(ell(0.3, 0.32, 0.3, 36), {len: 0.14, a: C.amber, b: C.cream, split: 0.02, soft: 0.08, axis: 0, grav: 0.4}), 0.78, 0.72, 0.25));
+  const arms = limbs(body, {x: 0.7, y: 0.4, z: 0.42, tip: C.dark, main: C.amber});
+  const scarfG = new THREE.TorusGeometry(0.6, 0.14, 20, 64); scarfG.rotateX(Math.PI / 2); scarfG.scale(1, 1, 0.92);
+  body.add(at(fur(scarfG, {len: 0.035, a: C.teal, layers: 0.5, density: 90}), 0, 0.82, 0.02));
+  const end = at(fur(ell(0.15, 0.34, 0.09, 32), {len: 0.035, a: C.tealDk, b: C.teal, split: 0.1, soft: 0.2, layers: 0.5, density: 90}), 0.3, 0.5, 0.66);
+  end.rotation.z = 0.22; body.add(end);
+  const head = at(new THREE.Group(), 0, 0.98, 0); head.scale.setScalar(1.12); root.add(head);
+  head.add(at(fur(ell(0.92, 0.78, 0.82), {len: 0.07, a: C.amber}), 0, 0.45, 0));
+  head.add(at(fur(ell(0.37, 0.27, 0.33, 36), {len: 0.05, a: C.cream}), 0, 0.25, 0.62));
+  for (const s of [-1, 1]) head.add(at(fur(ell(0.24, 0.18, 0.22, 32), {len: 0.1, a: C.cream, grav: 0.15}), s * 0.66, 0.2, 0.26));
+  const ears = [];
+  for (const s of [-1, 1]) {
+    const e = at(new THREE.Group(), s * 0.44, 0.98, -0.05); head.add(e);
+    const cg = new THREE.ConeGeometry(0.3, 0.72, 28, 14); cg.scale(1, 1, 0.55);
+    e.add(at(fur(cg, {len: 0.05, a: C.amber, b: C.dark, split: 0.14, soft: 0.04, layers: 0.7}), 0, 0.33, 0));
+    const ig = new THREE.ConeGeometry(0.17, 0.48, 20, 8); ig.scale(1, 1, 0.35);
+    e.add(at(fur(ig, {len: 0.06, a: C.cream, layers: 0.6, grav: 0.05}), 0, 0.25, 0.11));
+    ears.push(e);
+  }
+  head.add(at(new THREE.Mesh(ell(0.1, 0.075, 0.075, 24), gloss), 0, 0.34, 0.96));
+  const f = face(head, {ex: 0.3, ey: 0.52, ez: 0.78, bx: 0.5, by: 0.3, bz: 0.72, my: 0.2, mz: 0.97});
+  return Object.assign({root, head, ears, earBase: 0.36, arms, armRest: 0.18, tail, cam: [1.05, 7.8]}, f);
+}
+
+// ---- Flurry the snowman ----
+function buildSnowman() {
+  const root = new THREE.Group(); scene.add(root);
+  const body = new THREE.Group(); root.add(body);
+  body.add(at(fur(ell(1.0, 0.92, 0.95), {len: 0.075, a: C.snow, b: C.snowHi, split: 0.2, soft: 0.6}), 0, -0.22, 0));
+  for (const y of [0.22, -0.18]) body.add(at(new THREE.Mesh(new THREE.SphereGeometry(0.075, 20, 16), gloss), 0, y, y > 0 ? 0.88 : 1.0));
+  const arms = limbs(body, {x: 0.84, y: 0.3, z: 0.32, tip: C.mitten, main: C.snow});
+  const scarfG = new THREE.TorusGeometry(0.56, 0.15, 20, 64); scarfG.rotateX(Math.PI / 2); scarfG.scale(1, 1, 0.92);
+  body.add(at(fur(scarfG, {len: 0.035, a: C.mustard, layers: 0.5, density: 90}), 0, 0.66, 0.02));
+  const end = at(fur(ell(0.15, 0.34, 0.09, 32), {len: 0.035, a: C.mustardDk, b: C.mustard, split: 0.1, soft: 0.2, layers: 0.5, density: 90}), -0.3, 0.35, 0.66);
+  end.rotation.z = -0.22; body.add(end);
+  const head = at(new THREE.Group(), 0, 0.95, 0); head.scale.setScalar(1.12); root.add(head);
+  head.add(at(fur(ell(0.8, 0.74, 0.76), {len: 0.06, a: C.snow, b: C.snowHi, split: 0.3, soft: 0.5}), 0, 0.42, 0));
+  const hatG = new THREE.SphereGeometry(1, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2); hatG.scale(0.84, 0.66, 0.8);
+  const hat = at(fur(hatG, {len: 0.045, a: C.berryDk, b: C.berry, split: 0.14, soft: 0.02, density: 90}), 0, 0.6, -0.02);
+  hat.rotation.x = -0.18; head.add(hat);
+  const pom = at(new THREE.Group(), 0, 1.22, -0.12); head.add(pom);
+  pom.add(at(fur(ell(0.19, 0.19, 0.19, 32), {len: 0.12, a: C.cream, grav: 0.1}), 0, 0.08, 0));
+  const nose = new THREE.ConeGeometry(0.09, 0.52, 18, 6); nose.rotateX(Math.PI / 2);
+  head.add(at(fur(nose, {len: 0.015, a: C.carrot, layers: 0.4, density: 110}), 0, 0.38, 1.0));
+  const f = face(head, {ex: 0.27, ey: 0.53, ez: 0.72, er: 0.1, bx: 0.47, by: 0.3, bz: 0.64, my: 0.2, mz: 0.76});
+  return Object.assign({root, head, ears: [], earBase: 0, arms, armRest: 0.2, tail: null, bob: pom, cam: [0.95, 7.8]}, f);
+}
+
+// ---- Juniper the reindeer ----
+function buildReindeer() {
+  const root = new THREE.Group(); scene.add(root);
+  const body = new THREE.Group(); root.add(body);
+  body.add(fur(ell(0.9, 0.95, 0.82), {len: 0.07, a: C.deer}));
+  body.add(at(fur(ell(0.55, 0.58, 0.33), {len: 0.09, a: C.deerCream}), 0, 0.1, 0.58));
+  feet(body, C.hoof, -0.92);
+  const tail = at(new THREE.Group(), 0.45, -0.45, -0.55); body.add(tail);
+  tail.add(at(fur(ell(0.2, 0.22, 0.2, 28), {len: 0.12, a: C.deerCream, grav: 0.2}), 0.18, 0.1, 0));
+  const arms = limbs(body, {x: 0.68, y: 0.4, z: 0.42, tip: C.hoof, main: C.deer});
+  const collarG = new THREE.TorusGeometry(0.55, 0.075, 16, 64); collarG.rotateX(Math.PI / 2);
+  body.add(at(fur(collarG, {len: 0.025, a: C.ribbon, layers: 0.4, density: 100}), 0, 0.8, 0.02));
+  const gold = new THREE.MeshStandardMaterial({color: 0xE0AE45, roughness: 0.3, metalness: 0.35, emissive: 0x3a2600});
+  body.add(at(new THREE.Mesh(new THREE.SphereGeometry(0.12, 24, 18), gold), 0, 0.68, 0.7));
+  const head = at(new THREE.Group(), 0, 0.98, 0); head.scale.setScalar(1.12); root.add(head);
+  head.add(at(fur(ell(0.86, 0.76, 0.8), {len: 0.065, a: C.deer}), 0, 0.45, 0));
+  head.add(at(fur(ell(0.4, 0.3, 0.36, 36), {len: 0.05, a: C.deerCream}), 0, 0.24, 0.6));
+  head.add(at(new THREE.Mesh(ell(0.13, 0.09, 0.08, 24), gloss), 0, 0.36, 0.96));
+  const ears = [];
+  for (const s of [-1, 1]) {
+    const e = at(new THREE.Group(), s * 0.68, 0.78, -0.05); head.add(e);
+    e.add(at(fur(ell(0.11, 0.27, 0.07, 28), {len: 0.05, a: C.deer, layers: 0.7}), 0, 0.22, 0));
+    e.add(at(fur(ell(0.055, 0.17, 0.04, 20), {len: 0.05, a: C.deerCream, layers: 0.6}), 0, 0.22, 0.05));
+    ears.push(e);
+  }
+  const velvet = {len: 0.02, a: C.antlerDk, b: C.antler, split: 0, soft: 0.2, layers: 0.4, density: 110};
+  function beam(parent, x, y, len, r, rz, rx) {
+    const g = at(new THREE.Group(), x, y, 0); g.rotation.set(rx || 0, 0, rz); parent.add(g);
+    const cg = new THREE.CylinderGeometry(r * 0.75, r, len, 14, 4); cg.translate(0, 0, 0);
+    g.add(at(fur(cg, velvet), 0, len / 2, 0));
+    g.add(at(fur(new THREE.SphereGeometry(r * 0.75, 14, 10), velvet), 0, len, 0));
+    return g;
+  }
+  for (const s of [-1, 1]) {
+    const base = at(new THREE.Group(), s * 0.3, 1.05, -0.1); head.add(base);
+    const main = beam(base, 0, 0, 0.6, 0.07, -s * 0.45, -0.1);
+    beam(main, 0, 0.28, 0.3, 0.05, s * 0.75, 0);
+    beam(main, 0, 0.6, 0.28, 0.045, -s * 0.55, 0);
+    beam(main, 0, 0.12, 0.2, 0.04, -s * 0.2, 0.9);
+  }
+  const f = face(head, {ex: 0.3, ey: 0.55, ez: 0.77, bx: 0.5, by: 0.32, bz: 0.68, my: 0.18, mz: 0.97});
+  return Object.assign({root, head, ears, earBase: 1.15, arms, armRest: 0.18, tail, cam: [1.25, 8.6]}, f);
+}
+
+const RIGS = {fox: buildFox(), snowman: buildSnowman(), reindeer: buildReindeer()};
+let who = 'fox';
+
+// ---- props: umbrella per character, one shared laptop ----
+const metal = new THREE.MeshStandardMaterial({color: lin('#B9BDC4'), roughness: 0.35, metalness: 0.5});
+const UMB = {fox: ['#F2C14E', 2.15], snowman: ['#2C8C86', 2.05], reindeer: ['#E0604C', 2.85]};
+for (const [k, R] of Object.entries(RIGS)) {
+  const L = UMB[k][1];
+  const u = at(new THREE.Group(), 1.2, 0.8, 0.5); u.rotation.z = 0.5; R.root.add(u);
+  u.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, L, 10), metal), 0, L / 2, 0));
+  const hook = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.025, 8, 16, Math.PI), new THREE.MeshStandardMaterial({color: lin('#5A3B28'), roughness: 0.5}));
+  hook.rotation.z = Math.PI; at(hook, 0.09, 0, 0); u.add(hook);
+  const can = at(new THREE.Mesh(new THREE.ConeGeometry(1.3, 0.55, 8, 1, true), new THREE.MeshStandardMaterial({color: lin(UMB[k][0]), roughness: 0.55, flatShading: true, side: THREE.DoubleSide})), 0, L + 0.16, 0);
+  can.rotation.z = -0.42; u.add(can);
+  can.add(at(new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), metal), 0, 0.3, 0));
+  u.visible = false; R.umbrella = u; R.canopy = can;
+}
+const laptop = at(new THREE.Group(), 0, -0.12, 1.25); laptop.rotation.y = 0.3; laptop.visible = false; scene.add(laptop);
+const alu = new THREE.MeshStandardMaterial({color: lin('#C9CDD3'), roughness: 0.4, metalness: 0.3});
+laptop.add(new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.06, 0.72), alu));
+laptop.add(at(new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.01, 0.34), new THREE.MeshStandardMaterial({color: lin('#2A2C30'), roughness: 0.6})), 0, 0.035, -0.05));
+const lid = at(new THREE.Group(), 0, 0.03, 0.36); lid.rotation.x = 0.25; laptop.add(lid);
+lid.add(at(new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.75, 0.04), alu), 0, 0.375, 0));
+const scr = at(new THREE.Mesh(new THREE.PlaneGeometry(1.03, 0.63), new THREE.MeshBasicMaterial({color: lin('#9FD8FF')})), 0, 0.39, -0.022); scr.rotation.y = Math.PI; lid.add(scr);
+lid.add(at(new THREE.Mesh(new THREE.CircleGeometry(0.06, 20), new THREE.MeshBasicMaterial({color: lin('#2C8C86')})), 0, 0.4, 0.022));
+const camNow = {y: 1.05, d: 7.8};
+function camFor(st) { const c = RIGS[who].cam; return st === 'weather' ? [c[0] + 0.45, c[1] * 1.18] : [c[0], c[1]]; }
+function setCam(st, k) { const [y, d] = camFor(st); camNow.y += (y - camNow.y) * k; camNow.d += (d - camNow.d) * k; camera.position.set(0, camNow.y + 0.15, camNow.d); camera.lookAt(0, camNow.y, 0); }
+function useRig(k) {
+  who = k;
+  for (const [n, r] of Object.entries(RIGS)) r.root.visible = n === k;
+  setCam('idle', 1);
+}
+useRig('fox');
+buildShells();
+
+// ---- poses (everything loops every 2.6 s) ----
+const W = 2 * Math.PI / 2.6;
+function pose(st, t) {
+  const R = RIGS[who];
+  const sn = k => Math.sin(k * W * t);
+  let hop = 0, sy = 1 + 0.015 * sn(2), sx = 1 - 0.008 * sn(2);
+  let hz = 0.05 * sn(1), hx = 0, earOut = 0.36 + 0.04 * sn(1), earTw = 0, eyeS = 1, look = [0, 0];
+  let aL = [0, R.armRest], aR = [0, -R.armRest], bobZ = 0.12 * sn(1);
+  const tailZ = 0.14 * sn(1);
+  if (st === 'listening') { hz = 0.13; hx = 0.1; earOut = 0.14; earTw = 0.07 * Math.max(0, sn(4)); eyeS = 1.12; sy = 1 + 0.02 * sn(4); aL = [-0.3, 0.12]; aR = [-0.3, -0.12]; bobZ = 0.25; }
+  if (st === 'thinking') { hz = -0.17 + 0.03 * sn(1); hx = -0.06; earOut = 0.42; look = [0.035, 0.04]; aR = [-2.45, -0.85]; bobZ = -0.2 + 0.05 * sn(1); }
+  if (st === 'working') { hx = 0.13; look = [0, -0.035]; earOut = 0.3; aL = [-1.25 + 0.12 * sn(8), 0.3]; aR = [-1.25 + 0.12 * Math.cos(8 * W * t), -0.3]; hz = 0.03 * sn(1); }
+  if (st === 'weather') { earOut = 0.28 + 0.03 * sn(1); aR = [-0.3, 2.2]; hz = 0.05 + 0.03 * sn(1); }
+  const p = t % 2.6;
+  if (st === 'saved') {
+    if (p < 0.55) { hop = 0.38 * Math.sin(Math.PI * p / 0.55); sy = 1.05; sx = 0.97; }
+    else if (p < 0.8) { const q = Math.sin(Math.PI * (p - 0.55) / 0.25); sy = 1 - 0.08 * q; sx = 1 + 0.06 * q; }
+    const wig = 0.18 * sn(8);
+    aL = [0, -2.5 + wig]; aR = [0, 2.5 - wig]; earOut = 0.5 + 0.08 * sn(8); hz = 0.06 * sn(4); bobZ = 0.35 * sn(4);
+  }
+  R.root.position.y = hop; R.root.scale.set(sx, sy, sx);
+  R.head.rotation.set(hx, 0, hz);
+  if (R.ears.length) { const d = earOut - 0.36; R.ears[0].rotation.z = R.earBase + d + earTw; R.ears[1].rotation.z = -R.earBase - d - earTw * 0.4; }
+  R.arms[0].rotation.set(aL[0], 0, aL[1]); R.arms[1].rotation.set(aR[0], 0, aR[1]);
+  if (R.tail) R.tail.rotation.z = tailZ;
+  if (R.bob) R.bob.rotation.z = bobZ;
+  for (const r of Object.values(RIGS)) r.umbrella.visible = false;
+  R.umbrella.visible = st === 'weather'; R.umbrella.rotation.z = 0.5 + 0.03 * sn(1);
+  laptop.visible = st === 'working';
+  const blink = st !== 'saved' && p > 2.42;
+  R.eyes.forEach((e, i) => { e.visible = st !== 'saved'; e.scale.set(eyeS, blink ? 0.12 : eyeS, eyeS); const q = R.eyePos[i]; e.position.set(q[0] + look[0], q[1] + look[1], q[2]); });
+  for (const h of R.happy) h.visible = st === 'saved';
+  R.smile.visible = st === 'idle' || st === 'thinking' || st === 'working' || st === 'weather';
+  R.oMouth.visible = st === 'listening';
+  R.bigMouth.visible = st === 'saved';
+  return p;
+}
+
+
+// ---- overlay (stands in for LVGL on the device) ----
+const ctx = ov.getContext('2d');
+const DPR = Math.min(2, window.devicePixelRatio || 1);
+ov.width = S * DPR; ov.height = S * DPR; ctx.scale(DPR, DPR);
+function overlay(st, t, tl, p) {
+  ctx.clearRect(0, 0, S, S);
+  const grd = ctx.createLinearGradient(0, 330, 0, S); grd.addColorStop(0, 'rgba(0,0,0,0)'); grd.addColorStop(1, 'rgba(0,0,0,0.85)');
+  ctx.fillStyle = grd; ctx.fillRect(0, 330, S, S - 330);
+  if (st === 'listening') {
+    const A0 = -1.22, A1 = -0.74, RB = 204, D = Math.PI / 180;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#2FA764'; ctx.lineWidth = 36; ctx.beginPath(); ctx.arc(233, 233, RB, A0, A1); ctx.stroke();
+    ctx.strokeStyle = '#F2FFF6'; ctx.lineWidth = 4.5;
+    const NB = 7;
+    for (let i = 0; i < NB; i++) {
+      const a = A0 + 0.06 + (A1 - A0 - 0.12) * i / (NB - 1);
+      const v = Math.abs(Math.sin(t * 9 + i * 1.3) * Math.sin(t * 3.7 + i * 0.7)) * (0.55 + 0.45 * Math.abs(Math.sin(t * 1.9)));
+      const h = 2 + 11 * v;
+      ctx.beginPath(); ctx.moveTo(233 + Math.cos(a) * (RB - h), 233 + Math.sin(a) * (RB - h)); ctx.lineTo(233 + Math.cos(a) * (RB + h), 233 + Math.sin(a) * (RB + h)); ctx.stroke();
+    }
+    const ma = -0.46, mx = 233 + Math.cos(ma) * 194, my = 233 + Math.sin(ma) * 194;
+    ctx.fillStyle = '#2FA764'; ctx.beginPath(); ctx.arc(mx, my, 24, 0, 7); ctx.fill();
+    ctx.fillStyle = '#F2FFF6'; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(mx - 5.5, my - 13, 11, 17, 5.5) : ctx.rect(mx - 5.5, my - 13, 11, 17); ctx.fill();
+    ctx.strokeStyle = '#F2FFF6'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(mx, my - 3, 9.5, 0.15, Math.PI - 0.15); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(mx, my + 6.5); ctx.lineTo(mx, my + 12); ctx.moveTo(mx - 5, my + 12); ctx.lineTo(mx + 5, my + 12); ctx.stroke();
+    const s = Math.floor(tl), o = 0.55 + 0.4 * Math.sin(t * 4);
+    ctx.fillStyle = 'rgba(255,90,78,' + o + ')'; ctx.beginPath(); ctx.arc(214, 435, 5, 0, 7); ctx.fill();
+    ctx.fillStyle = '#E9E1D6'; ctx.font = '800 14px Nunito, sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText(Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'), 225, 440);
+  }
+  if (st === 'thinking') {
+    [[352, 176, 7], [376, 148, 10], [400, 118, 14]].forEach((b, k) => { const pu = 0.5 + 0.5 * Math.sin(t * 4 - k * 0.9); ctx.fillStyle = 'rgba(240,232,220,' + (0.45 + 0.5 * pu) + ')'; ctx.beginPath(); ctx.arc(b[0], b[1], b[2] * (0.85 + 0.25 * pu), 0, 7); ctx.fill(); });
+  }
+  if (st === 'saved') {
+    const x = Math.max(0, Math.min(1, (p - 0.3) / 0.22)); const c = 1.9; const s = x ? 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2) : 0;
+    for (let k = 0; k < 5; k++) { const a = -2.6 + k * 0.75, d = (44 + 8 * Math.sin(t * 5 + k)) * s; ctx.save(); ctx.translate(352 + Math.cos(a) * d, 96 + Math.sin(a) * d); ctx.scale(s, s); ctx.globalAlpha = 0.5 + 0.45 * Math.sin(t * 6 + k * 1.7); ctx.fillStyle = '#FFE08A'; ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(2, 0); ctx.lineTo(0, 7); ctx.lineTo(-2, 0); ctx.fill(); ctx.restore(); }
+    ctx.save(); ctx.translate(352, 96); ctx.scale(s, s);
+    ctx.fillStyle = '#4CC38A'; ctx.beginPath(); ctx.arc(0, 0, 26, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 5.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(-11, 0); ctx.lineTo(-3, 8); ctx.lineTo(11, -8); ctx.stroke(); ctx.restore();
+  }
+  if (st === 'working') {
+    const a = t * 2.2; ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(63,182,174,0.25)'; ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(233, 233, 226, 0, 7); ctx.stroke();
+    ctx.strokeStyle = '#3FB6AE'; ctx.beginPath(); ctx.arc(233, 233, 226, a, a + 1.1); ctx.stroke();
+  }
+  if (st === 'weather') {
+    const v = new THREE.Vector3(), w = new THREE.Vector3(); RIGS[who].canopy.getWorldPosition(v); w.copy(v); w.x += 1.3;
+    v.project(camera); w.project(camera);
+    const cx = (v.x + 1) / 2 * S, cy = (1 - v.y) / 2 * S, cr = Math.abs(w.x - v.x) / 2 * S;
+    ctx.strokeStyle = 'rgba(170,205,255,0.55)'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+    for (let i = 0; i < 80; i++) {
+      const r1 = Math.abs(Math.sin(i * 12.9898) * 43758.5453) % 1, r2 = Math.abs(Math.sin(i * 78.233) * 12543.21) % 1;
+      const x = r1 * S, y = ((r2 * 560 + t * (420 + r2 * 180)) % 560) - 40;
+      if (Math.abs(x - cx) < cr && y > cy - 12) continue;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 3, y + 14); ctx.stroke();
+    }
+  }
+  const sub = SUB[st];
+  ctx.fillStyle = st === 'listening' ? '#5BD08A' : '#E9E1D6'; ctx.font = '800 19px Nunito, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText(STATUS[st], 233, sub || st === 'listening' ? 416 : 430);
+  if (sub) { ctx.fillStyle = '#BDB3A6'; ctx.font = '700 15px Nunito, sans-serif'; ctx.fillText(sub, 233, 440); }
+}
+
+// ---- loop ----
+let busy = false;
+function frame() {
+  requestAnimationFrame(frame);
+  if (busy) return;
+  const t = performance.now() / 1000;
+  let st, tl;
+  if (mode === 'auto') { const k = Math.floor(t / 5.2); st = ORDER[k % ORDER.length]; tl = t - k * 5.2; }
+  else { st = mode; tl = t - since; }
+  const p = pose(st, st === 'saved' ? tl : t);
+  setCam(st, 0.08);
+  renderer.render(scene, camera);
+  overlay(st, t, tl, p);
+}
+cap.textContent = 'Shown at 1:1, 466 × 466 px. The equalizer, bubbles, badge, rain and text are the parts LVGL would draw. The weather is sample data.';
+requestAnimationFrame(frame);
+
+// ---- character toggle ----
+const cBox = document.getElementById('chars');
+cBox.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; useRig(b.dataset.c); for (const x of cBox.children) x.setAttribute('aria-pressed', x === b); sheetBox.style.display = 'none'; saveBtn.style.display = 'none'; stats.textContent = ''; });
+
+// ---- fur slider ----
+const furIn = document.getElementById('fur'), furV = document.getElementById('furv');
+furIn.addEventListener('change', () => { LAYERS = +furIn.value; furV.textContent = LAYERS; buildShells(); });
+furIn.addEventListener('input', () => { furV.textContent = furIn.value; });
+
+// ---- sprite export ----
+let sheetBlob = null;
+const stats = document.getElementById('stats'), sheetImg = document.getElementById('sheet'), sheetBox = document.getElementById('sheetBox'), saveBtn = document.getElementById('save');
+document.getElementById('exp').addEventListener('click', () => {
+  const fs = +document.getElementById('size').value, n = +document.getElementById('frames').value;
+  busy = true; stats.textContent = 'Rendering ' + (n * ORDER.length) + ' frames…';
+  setTimeout(() => {
+    const sheet = document.createElement('canvas'); sheet.width = fs * n; sheet.height = fs * ORDER.length;
+    const sc = sheet.getContext('2d');
+    renderer.setPixelRatio(1); renderer.setSize(fs, fs, false);
+    ORDER.forEach((st, row) => { for (let i = 0; i < n; i++) { pose(st, i / n * 2.6); setCam(st, 1); renderer.render(scene, camera); sc.drawImage(glc, i * fs, row * fs, fs, fs); } });
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); renderer.setSize(S, S, false);
+    setCam('idle', 1); busy = false;
+    sheet.toBlob(b => {
+      sheetBlob = b;
+      sheetImg.src = URL.createObjectURL(b); sheetBox.style.display = 'block';
+      const raw = fs * fs * 2 * n * ORDER.length, idx = fs * fs * n * ORDER.length;
+      stats.textContent = n * ORDER.length + ' frames at ' + fs + ' × ' + fs + '. PNG ' + (b.size / 1024).toFixed(0) + ' KB. On the device: ' + (raw / 1048576).toFixed(1) + ' MB as raw RGB565, about ' + (idx / 1048576).toFixed(1) + ' MB as 8-bit indexed, before compression.';
+      (window.claude ? claude.use('downloads') : Promise.resolve(null)).then(d => { saveBtn.style.display = d ? '' : 'none'; if (!d) stats.textContent += ' Saving is not available here; right-click the preview to save it.'; });
+    }, 'image/png');
+  }, 30);
+});
+saveBtn.addEventListener('click', async () => {
+  const d = window.claude ? await claude.use('downloads') : null; if (!d || !sheetBlob) return;
+  try { await d.save({filename: ({fox: 'tansy', snowman: 'flurry', reindeer: 'juniper'})[who] + '-sprites.png', data: sheetBlob}); }
+  catch (e) { if (e && e.code !== 'declined') stats.textContent += ' The save did not go through (' + (e.code || 'error') + ').'; }
+});
+}
+}
+}
+</script>
+</body>
+</html>

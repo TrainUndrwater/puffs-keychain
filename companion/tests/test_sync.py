@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import puffs_sync  # noqa: E402
 
-TOKEN = "test-token-123"
+TOKEN = "test-token-1234567890"
 
 
 def wav_bytes(seconds: float, rate=16000, fix_header=True) -> bytes:
