@@ -10,6 +10,10 @@ Markdown (straight into Obsidian if you like). No cloud for your audio. Only
 text goes to Claude: the questions you ask, and your notes so Claude can
 summarize them.
 
+# Software: using your pal
+
+What the keychain and your Mac do, and how to use them.
+
 ## Ways to talk to your pal
 
 There are three, from quickest to always there.
@@ -194,6 +198,94 @@ Original audio is kept in `~/Puffs/audio`.
 * **Git:** No keys, Wi-Fi passwords or personal details. Secrets live in
   `firmware/config/secrets.cfg` (ignored) and a pre-commit check blocks leaks.
 
+
+# Hardware: building your own
+
+## Parts list
+
+Three parts, no soldering and no 3D printing. You also need a USB-C cable
+that carries data, not just charge.
+
+| Part | What it's for | Link | Price |
+|---|---|---|---|
+| Waveshare ESP32-S3-Touch-AMOLED-1.75-B, with case | The whole device: round touchscreen, two mics, speaker, microSD slot, motion sensor, battery charger | Link coming | $47.99 |
+| EEMB 3.7 V 320 mAh LiPo (LP402535), MX1.25 2-pin plug | The battery | Link coming | $9.94 |
+| microSD card, 32 GB | Storage for recordings | Link coming | About $8 |
+| **Total** | | | **about $65.93** |
+
+Prices are what we paid in December 2026, before tax.
+
+## Putting it together
+
+* **Battery:**
+  * The board has two small 2-pin sockets that look alike: one for the
+    battery, one for the speaker. Check the labels printed beside them.
+  * Before plugging it in, check that the red wire lines up with the `+`
+    mark. A reversed battery can destroy the charger chip.
+* **Speaker:** It comes in the box. Plug it into the other socket.
+* **microSD card:** 32 GB or smaller, formatted FAT32. Bigger cards come as
+  exFAT, which the firmware can't read.
+* **Case:** The board ships in its case. Don't pry it out.
+
+## Flashing the firmware
+
+The firmware is built up in steps called milestones. Each one adds a
+feature, so you can check the hardware a piece at a time. The full
+walk-through is in [FLASHING.md](https://github.com/TrainUndrwater/puffs-keychain/blob/main/docs/FLASHING.md).
+
+* **Once, on your Mac:** Install Espressif's ESP-IDF 5.5 tools (about 30
+  minutes).
+* **Day one:** `./flash.sh 0` runs a self-test of the screen, touch, mics,
+  speaker, card and sensors.
+* **Your private settings:** Your Wi-Fi name and password, and your Mac's
+  address, go in `firmware/config/secrets.cfg`.
+  * Git ignores that file, so it never ends up on GitHub.
+* **Then each milestone in turn:**
+
+| Run | It adds |
+|---|---|
+| `./flash.sh 1` | The critter on screen |
+| `./flash.sh 2` | Notes recorded to the card |
+| `./flash.sh 3` | Always-on voice capture |
+| `./flash.sh 4` | Wi-Fi sync to your Mac |
+| `./flash.sh 5` | Talking to Claude |
+| `./flash.sh 6` | The "Hey Muse" wake word |
+
+```bash
+. ~/esp/esp-idf/export.sh     # after the one-time setup
+cd firmware
+./flash.sh 0                  # day-one self-test
+```
+
+### What's in the repo
+
+| Folder | What's in it |
+|---|---|
+| `firmware/` | The keychain's firmware |
+| `companion/` | The Mac side: collects and transcribes recordings, and the bridge to Claude |
+| `avatar/` | The critters' sprite sheets and the page that draws them |
+| `docs/` | This guide, the flashing walk-through and design notes |
+
+## How it talks to Claude
+
+**Keychain** → home Wi-Fi → **your Mac** (speech becomes text) → **Claude**
+(text only) → **your Mac** (text becomes a voice) → **keychain speaker**
+
+* **The keychain:** Records your voice and sends the audio to your Mac over
+  your home Wi-Fi. It never talks to the internet itself.
+* **Your Mac:** A small program, `puffs_bridge.py`, turns the audio into
+  text with whisper.cpp, on the Mac.
+* **Claude:** The bridge sends just that text to Anthropic's Claude API,
+  with the last 15 minutes of chat so follow-ups make sense.
+  * Your Claude sign-in or API key lives on the Mac, never on the keychain.
+  * Each question costs a fraction of a cent.
+* **Back to you:** A built-in macOS voice reads the answer, and the bridge
+  streams it to the keychain's speaker a sentence at a time while the text
+  types itself out on screen.
+* **Notes take the slow road:** They wait on the card until the keychain is
+  plugged in. Then the Mac collects them, transcribes them, asks Claude for
+  a summary and writes Markdown into your vault.
+
 ## Not done yet
 
 * **Later:** Camera, the yes/no card in real use, routing "add to my list"
@@ -201,25 +293,4 @@ Original audio is kept in `~/Puffs/audio`.
 * **Hardware:** None of this has run on the real board yet. The first test
   is the day-one self-test (`./flash.sh 0`).
 
-## Build your own
-
-* **Hardware:**
-  * Waveshare ESP32-S3-Touch-AMOLED-1.75-B: a 1.75" round 466x466 AMOLED,
-    two mics, a speaker, microSD and a case.
-  * A 3.7 V 320 mAh LiPo with an MX1.25 plug.
-  * A microSD card of 32 GB or less.
-
-| Folder | What's in it |
-|---|---|
-| `firmware/` | ESP-IDF firmware for the board, built in milestones 0 to 6 |
-| `companion/` | Mac scripts: collect and transcribe recordings, and the talk-to-Claude bridge |
-| `avatar/` | The critters' sprite sheets and the page that renders them |
-| `docs/FLASHING.md` | **Start here:** Mac setup, flashing, day-one hardware test |
-| `docs/MILESTONES.md` | What each milestone does, controls, design notes |
-
-```bash
-. ~/esp/esp-idf/export.sh     # after the one-time setup in docs/FLASHING.md
-cd firmware
-./flash.sh 0                  # day-one self-test
-```
 MIT licensed (see [LICENSE](LICENSE)).

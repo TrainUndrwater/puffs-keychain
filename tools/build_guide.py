@@ -358,7 +358,9 @@ def section_rows():
 
 MD_HEAD = """# Puffs: what it does
 
-A plain-language guide to everything the keychain and the Mac side can do.
+A plain-language guide in two parts: Software (what the keychain and your Mac
+do, and how to use them) and Hardware (the parts, flashing, and how it talks
+to Claude).
 [guide.html](guide.html) is the same guide with every critter pose animated;
 the pictures here live in [guide-images/](guide-images/). For flashing, see
 [FLASHING.md](FLASHING.md); for build milestones, [MILESTONES.md](MILESTONES.md).
@@ -376,30 +378,122 @@ README_HEAD = """# Puffs: a privacy-first pocket pal
 """
 
 README_TAIL = """
-## Build your own
-
-* **Hardware:**
-  * Waveshare ESP32-S3-Touch-AMOLED-1.75-B: a 1.75" round 466x466 AMOLED,
-    two mics, a speaker, microSD and a case.
-  * A 3.7 V 320 mAh LiPo with an MX1.25 plug.
-  * A microSD card of 32 GB or less.
-
-| Folder | What's in it |
-|---|---|
-| `firmware/` | ESP-IDF firmware for the board, built in milestones 0 to 6 |
-| `companion/` | Mac scripts: collect and transcribe recordings, and the talk-to-Claude bridge |
-| `avatar/` | The critters' sprite sheets and the page that renders them |
-| `docs/FLASHING.md` | **Start here:** Mac setup, flashing, day-one hardware test |
-| `docs/MILESTONES.md` | What each milestone does, controls, design notes |
-
-```bash
-. ~/esp/esp-idf/export.sh     # after the one-time setup in docs/FLASHING.md
-cd firmware
-./flash.sh 0                  # day-one self-test
-```
 MIT licensed (see [LICENSE](LICENSE)).
 """
 
+REPO = "https://github.com/TrainUndrwater/puffs-keychain"
+
+# The parts list. Plain product links only: no order numbers, referral tags or tracking.
+# (part, what it's for, link or None, price in USD before tax)
+PARTS = [
+    ("Waveshare ESP32-S3-Touch-AMOLED-1.75-B, with case",
+     "The whole device: round touchscreen, two mics, speaker, microSD slot, motion sensor, battery charger",
+     None, 47.99),
+    ("EEMB 3.7 V 320 mAh LiPo (LP402535), MX1.25 2-pin plug",
+     "The battery", None, 9.94),
+    ("microSD card, 32 GB",
+     "Storage for recordings", None, None),
+]
+
+
+def parts_table():
+    rows = ["| Part | What it's for | Link | Price |", "|---|---|---|---|"]
+    total = 0.0
+    for name, what, link, price in PARTS:
+        total += price or 0
+        rows.append(f"| {name} | {what} | {f'[Amazon]({link})' if link else 'Link coming'} | "
+                    f"{f'${price:.2f}' if price else 'About $8'} |")
+    approx = "about " if any(p is None for *_, p in PARTS) else ""
+    if approx:
+        total += 8
+    rows.append(f"| **Total** | | | **{approx}${total:.2f}** |")
+    return "\n".join(rows) + "\n"
+
+
+
+
+HARDWARE = """
+# Hardware: building your own
+
+## Parts list
+
+Three parts, no soldering and no 3D printing. You also need a USB-C cable
+that carries data, not just charge.
+
+{PARTS}
+Prices are what we paid in December 2026, before tax.
+
+## Putting it together
+
+* **Battery:**
+  * The board has two small 2-pin sockets that look alike: one for the
+    battery, one for the speaker. Check the labels printed beside them.
+  * Before plugging it in, check that the red wire lines up with the `+`
+    mark. A reversed battery can destroy the charger chip.
+* **Speaker:** It comes in the box. Plug it into the other socket.
+* **microSD card:** 32 GB or smaller, formatted FAT32. Bigger cards come as
+  exFAT, which the firmware can't read.
+* **Case:** The board ships in its case. Don't pry it out.
+
+## Flashing the firmware
+
+The firmware is built up in steps called milestones. Each one adds a
+feature, so you can check the hardware a piece at a time. The full
+walk-through is in [FLASHING.md]({REPO}/blob/main/docs/FLASHING.md).
+
+* **Once, on your Mac:** Install Espressif's ESP-IDF 5.5 tools (about 30
+  minutes).
+* **Day one:** `./flash.sh 0` runs a self-test of the screen, touch, mics,
+  speaker, card and sensors.
+* **Your private settings:** Your Wi-Fi name and password, and your Mac's
+  address, go in `firmware/config/secrets.cfg`.
+  * Git ignores that file, so it never ends up on GitHub.
+* **Then each milestone in turn:**
+
+| Run | It adds |
+|---|---|
+| `./flash.sh 1` | The critter on screen |
+| `./flash.sh 2` | Notes recorded to the card |
+| `./flash.sh 3` | Always-on voice capture |
+| `./flash.sh 4` | Wi-Fi sync to your Mac |
+| `./flash.sh 5` | Talking to Claude |
+| `./flash.sh 6` | The "Hey Muse" wake word |
+
+```bash
+. ~/esp/esp-idf/export.sh     # after the one-time setup
+cd firmware
+./flash.sh 0                  # day-one self-test
+```
+
+### What's in the repo
+
+| Folder | What's in it |
+|---|---|
+| `firmware/` | The keychain's firmware |
+| `companion/` | The Mac side: collects and transcribes recordings, and the bridge to Claude |
+| `avatar/` | The critters' sprite sheets and the page that draws them |
+| `docs/` | This guide, the flashing walk-through and design notes |
+
+## How it talks to Claude
+
+**Keychain** → home Wi-Fi → **your Mac** (speech becomes text) → **Claude**
+(text only) → **your Mac** (text becomes a voice) → **keychain speaker**
+
+* **The keychain:** Records your voice and sends the audio to your Mac over
+  your home Wi-Fi. It never talks to the internet itself.
+* **Your Mac:** A small program, `puffs_bridge.py`, turns the audio into
+  text with whisper.cpp, on the Mac.
+* **Claude:** The bridge sends just that text to Anthropic's Claude API,
+  with the last 15 minutes of chat so follow-ups make sense.
+  * Your Claude sign-in or API key lives on the Mac, never on the keychain.
+  * Each question costs a fraction of a cent.
+* **Back to you:** A built-in macOS voice reads the answer, and the bridge
+  streams it to the keychain's speaker a sentence at a time while the text
+  types itself out on screen.
+* **Notes take the slow road:** They wait on the card until the keychain is
+  plugged in. Then the Mac collects them, transcribes them, asks Claude for
+  a summary and writes Markdown into your vault.
+"""
 
 def build():
     IMGDIR.mkdir(exist_ok=True)
@@ -464,6 +558,10 @@ your home Wi-Fi, transcribes it locally with whisper.cpp, and writes
 Markdown (straight into Obsidian if you like). No cloud for your audio. Only
 text goes to Claude: the questions you ask, and your notes so Claude can
 summarize them.
+
+# Software: using your pal
+
+What the keychain and your Mac do, and how to use them.
 
 ## Ways to talk to your pal
 
@@ -631,6 +729,9 @@ Original audio is kept in `~/Puffs/audio`.
 * **Git:** No keys, Wi-Fi passwords or personal details. Secrets live in
   `firmware/config/secrets.cfg` (ignored) and a pre-commit check blocks leaks.
 
+""")
+    md.append(HARDWARE.replace("{PARTS}", parts_table()).replace("{REPO}", REPO))
+    md.append("""
 ## Not done yet
 
 * **Later:** Camera, the yes/no card in real use, routing "add to my list"
@@ -678,6 +779,10 @@ pre{background:#1b1714;color:#f3ede4;padding:16px 18px;border-radius:14px;overfl
 nav{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
 nav .wrap{display:flex;gap:6px;overflow-x:auto;padding-block:10px}
 nav a{flex:none;color:var(--ink);text-decoration:none;font-weight:800;font-size:15px;padding:8px 14px;border-radius:999px}
+nav a.part{background:var(--ink);color:var(--bg);margin-left:10px}nav a.part:first-child{margin-left:0}
+.partbanner{background:#1b1714;color:#f3ede4;padding:clamp(28px,4vw,48px) 0}
+.partbanner span{display:inline-block;font-weight:900;font-size:14px;letter-spacing:.12em;text-transform:uppercase;color:var(--amber)}
+.partbanner h2{color:#fff;margin:6px 0 8px}.partbanner p{color:#cfc4b5;margin:0;font-size:18px}
 nav a:hover,nav a:focus-visible{background:var(--panel);outline:2px solid var(--orange)}
 section{padding:clamp(32px,5vw,60px) 0;border-bottom:1px solid var(--line)}
 section.alt{background:var(--panel)}
@@ -771,6 +876,10 @@ def md_to_html(md: str, data) -> str:
     while i < len(lines):
         ln = lines[i]
         if ln.startswith("# "):
+            if ":" in ln and ln[2:].split(":")[0] in ("Software", "Hardware"):
+                name, sub = ln[2:].split(":", 1)
+                cur = {"part": name.strip(), "sub": sub.strip(), "tokens": []}
+                sections.append(cur)
             i += 1
             continue
         if ln.startswith("## "):
@@ -875,6 +984,13 @@ def md_to_html(md: str, data) -> str:
     out, nav, flip = [], [], False
     idea = ""
     for sec in sections:
+        if "part" in sec:
+            pid = slug(sec["part"])
+            lede = " ".join(v for k, v in sec["tokens"] if k == "p")
+            nav.append(f'<a class="part" href="#{pid}">{html.escape(sec["part"])}</a>')
+            out.append(f'<section id="{pid}" class="partbanner"><div class="wrap"><span>{html.escape(sec["part"])}</span>'
+                       f'<h2>{html.escape(sec["sub"][0].upper() + sec["sub"][1:])}</h2>' + (f"<p>{lede}</p>" if lede else "") + "</div></section>")
+            continue
         title, tokens = sec["title"], sec["tokens"]
         if title == "The critters and their poses":
             tokens = [t for t in tokens if not (t[0] == "p" and t[1].startswith("While dozing"))]
@@ -916,7 +1032,7 @@ def md_to_html(md: str, data) -> str:
             s8 = data.get("tansy-sleep8")
             if s8:
                 body.append(f'<div class="doze"><img src="{s8}" alt="8-color doze"><p class="lede">While dozing, the screen drops to 8 colors to save power, and the critter switches to a dithered picture.</p></div>')
-        alt = ' class="alt"' if title in ("The critters and their poses", "Wake word", "Power and sleep", "Privacy") else ""
+        alt = ' class="alt"' if title in ("The critters and their poses", "Wake word", "Power and sleep", "Privacy", "Putting it together", "How it talks to Claude") else ""
         out.append(f'<section id="{sid}"{alt}><div class="wrap"><h2>{html.escape(title)}</h2>{"".join(body)}</div></section>')
 
     hero = (f'<header class="hero"><div class="wrap"><div><h1>Puffs, a pocket pal that <span>keeps everything yours</span></h1>'
