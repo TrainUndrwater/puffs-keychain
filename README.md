@@ -1,10 +1,13 @@
 # Puffs: a privacy-first keychain recorder
 
+**New here? Read [docs/GUIDE.md](docs/GUIDE.md)** (or open `docs/guide.html` in a browser for pictures of every pose): what Puffs does, every gesture, mode and setting, and what lands in your vault.
+
 A DIY take on an always-listening AI keychain, where **everything stays
 yours**. The keychain records to its own microSD card. Your Mac collects
 the audio over your home Wi-Fi, transcribes it locally with whisper.cpp,
 and writes Markdown (straight into Obsidian if you like). No cloud for your
-recordings; only questions you choose to ask Claude leave your Mac.
+audio; only text goes to Claude: questions you ask, and the transcripts of
+notetaker recordings so Claude can summarize them.
 
 Hold the button to talk to Claude: your Mac turns your voice into text,
 asks Claude, and the answer plays from the keychain's speaker.

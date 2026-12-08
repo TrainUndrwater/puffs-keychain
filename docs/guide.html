@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Puffs: what it does</title>
+<style>
+:root { --bg:#14110f; --card:#1f1b18; --ink:#f3ede4; --muted:#bdb3a6; --accent:#f08a3c; --line:#3a332d; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+main { max-width:980px; margin:0 auto; padding:40px 24px 80px; }
+h1 { font-size:40px; margin:0 0 4px; } h2 { margin:48px 0 12px; font-size:26px; border-top:1px solid var(--line); padding-top:28px; }
+h3 { margin:28px 0 8px; } p, li { color:var(--ink); } .lead { color:var(--muted); font-size:19px; margin:0 0 8px; }
+a { color:var(--accent); } code { background:#2a2420; padding:1px 6px; border-radius:6px; font-size:15px; }
+table { border-collapse:collapse; width:100%; margin:8px 0 16px; background:var(--card); border-radius:12px; overflow:hidden; }
+th, td { text-align:left; padding:10px 14px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { color:var(--muted); font-weight:600; font-size:14px; text-transform:uppercase; letter-spacing:.04em; }
+.pick { display:flex; gap:8px; margin:16px 0 20px; }
+.pick button { background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:999px; padding:8px 18px; font-size:16px; cursor:pointer; }
+.pick button[aria-pressed=true] { background:var(--accent); border-color:var(--accent); color:#1a120b; font-weight:600; }
+.poses { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:16px; }
+.pose { margin:0; background:var(--card); border-radius:16px; padding:16px; text-align:center; }
+.pose img { border-radius:50%; background:#000; }
+.pose figcaption { margin-top:8px; } .pose b { display:block; font-size:18px; } .pose span { color:var(--muted); font-size:15px; }
+.doze { display:flex; gap:24px; align-items:center; background:var(--card); border-radius:16px; padding:16px; margin-top:16px; }
+.doze img { border-radius:50%; image-rendering:pixelated; }
+.screens { display:flex; flex-wrap:wrap; gap:16px; } .screens figure { margin:0; text-align:center; color:var(--muted); font-size:15px; }
+.screens img { width:200px; height:auto; border-radius:50%; background:#000; }
+.note { color:var(--muted); font-size:15px; }
+</style></head>
+<body><main>
+<h1>Puffs</h1>
+<p class="lead">Everything the keychain and its Mac companion can do, in plain language.</p>
+<p class="note">Kept in the repo at <code>docs/guide.html</code> (same text as <code>docs/GUIDE.md</code>). Pictures come from the avatar sheets via <code>tools/make_guide_images.py</code>.</p>
+<h2>The idea</h2>
+<p>Puffs is a privacy-first pocket pal: a round-screen keychain with a fuzzy critter on it. You can ask it things out loud, have it take notes in a meeting, or let it listen all day, and everything ends up as Markdown on your Mac. Speech is turned into text on your own Mac (whisper.cpp). The only cloud service is Anthropic (Claude), and it only ever gets text.</p>
+<h2>The critters and their poses</h2>
+<p>Pick a critter. Tansy's poses animate; Flurry and Juniper show a still.</p>
+<div class="pick" role="group" aria-label="Critter">
+<button aria-pressed="true" data-c="tansy">Tansy the fox</button>
+<button aria-pressed="false" data-c="flurry">Flurry the snowman</button>
+<button aria-pressed="false" data-c="juniper">Juniper the reindeer</button>
+</div>
+<div class="poses">
+<figure class="pose"><img data-state="idle" src="guide/tansy-idle.gif" alt="Idle" width="160" height="160"><figcaption><b>Idle</b><span>Nothing's happening. It breathes and blinks.</span></figcaption></figure>
+<figure class="pose"><img data-state="listening" src="guide/tansy-listening.gif" alt="Listening" width="160" height="160"><figcaption><b>Listening</b><span>You're asking a question, or the always-on recorder hears voices.</span></figcaption></figure>
+<figure class="pose"><img data-state="thinking" src="guide/tansy-thinking.gif" alt="Thinking" width="160" height="160"><figcaption><b>Thinking</b><span>Waiting for Claude, or syncing with the Mac.</span></figcaption></figure>
+<figure class="pose"><img data-state="saved" src="guide/tansy-saved.gif" alt="Saved" width="160" height="160"><figcaption><b>Saved</b><span>A note or list item was saved: a hop and a check.</span></figcaption></figure>
+<figure class="pose"><img data-state="working" src="guide/tansy-working.gif" alt="Working" width="160" height="160"><figcaption><b>Working</b><span>Claude is using a tool, or a job is running on your Mac.</span></figcaption></figure>
+<figure class="pose"><img data-state="weather" src="guide/tansy-weather.gif" alt="Weather" width="160" height="160"><figcaption><b>Weather</b><span>It's raining outside: out comes the umbrella.</span></figcaption></figure>
+<figure class="pose"><img data-state="notes" src="guide/tansy-notes.gif" alt="Notes" width="160" height="160"><figcaption><b>Notes</b><span>The notetaker is recording a meeting.</span></figcaption></figure>
+<figure class="pose"><img data-state="confirm" src="guide/tansy-confirm.gif" alt="Confirm" width="160" height="160"><figcaption><b>Confirm</b><span>A yes/no card before anything leaves your machines (not used yet).</span></figcaption></figure>
+<figure class="pose"><img data-state="sleep" src="guide/tansy-sleep.gif" alt="Sleep" width="160" height="160"><figcaption><b>Sleep</b><span>Dozing after 2 idle minutes.</span></figcaption></figure>
+<figure class="pose"><img data-state="dizzy" src="guide/tansy-dizzy.gif" alt="Dizzy" width="160" height="160"><figcaption><b>Dizzy</b><span>You shook it.</span></figcaption></figure>
+<figure class="pose"><img data-state="fall" src="guide/tansy-fall.gif" alt="Fall" width="160" height="160"><figcaption><b>Fall</b><span>You shook it hard. It gets back up.</span></figcaption></figure>
+</div>
+<div class="doze"><img id="doze" src="guide/tansy-sleep8.png" width="160" height="160" alt="8-color doze">
+<div><b>Dozing, low-power</b><br><span class="note">While dozing the screen drops to 8 colors to save power. The critter switches to a dithered version that blends back to its real colors at the screen's size.</span></div></div>
+<h2>The screens</h2>
+<div class="screens">
+<figure><img src="guide/screen-3-chat-big-bubbles.png" alt=""><figcaption>Chat (swipe down)</figcaption></figure>
+<figure><img src="guide/screen-1-tray-grey-card.png" alt=""><figcaption>Tray (swipe up)</figcaption></figure>
+<figure><img src="guide/screen-2-notetaker-amber-rec.png" alt=""><figcaption>Notetaker</figcaption></figure>
+<figure><img src="guide/screen-4-settings.png" alt=""><figcaption>Settings</figcaption></figure>
+</div>
+<p class="note">Early design mocks. The chat now docks the small critter at the bottom.</p>
+<h2>Buttons and gestures</h2>
+<table><tr><th>Do this</th><th>It does</th></tr><tr><td>Hold BOOT, talk, let go</td><td><b>Quick ask</b> to Claude</td></tr><tr><td>Say &quot;Hey Muse&quot;, then talk (plugged in)</td><td><b>Quick ask</b> without a button; a short pause sends it</td></tr><tr><td>Tap BOOT</td><td>Start or stop a <b>note</b> (notetaker)</td></tr><tr><td>Hold BOOT 1.5 s (no Claude milestone)</td><td>Battery, files waiting, Wi-Fi</td></tr><tr><td>Press PWR</td><td>Always-on recording on or off (privacy mode)</td></tr><tr><td>Hold PWR several seconds</td><td>Power off</td></tr><tr><td>Tap the screen</td><td>Wake it and show the status line</td></tr><tr><td>Double-tap the case</td><td>Same, even with the screen off</td></tr><tr><td>Pick it up / turn it toward you</td><td>Wakes up (raise to wake)</td></tr><tr><td>Swipe down (anywhere, mid-screen too)</td><td><b>Chat</b>: bubbles above, small critter at the bottom</td></tr><tr><td>Swipe up</td><td><b>Tray</b>: Camera (soon), Notetaker, Settings</td></tr><tr><td>Drag up from the small critter, or press BOOT</td><td>Back home</td></tr></table>
+<p>Sheets follow your finger and spring open or shut when you let go.</p>
+<h2>Quick ask (most of the use)</h2>
+<ol><li>Hold BOOT (or say &quot;Hey Muse&quot;) and talk. Your words appear in your chat bubble as you speak: rough captions made by whisper on the Mac.</li><li>Let go. The screen shows what the Mac heard.</li><li>Claude answers. The voice comes out of the keychain&#x27;s own speaker, one sentence at a time, so it starts talking as soon as the first sentence is ready. In the chat, the reply types itself out in step with the voice.</li><li>A one-line result stays on screen for a moment, like &quot;Added to Christmas list&quot;, and the exchange is saved to your vault.</li></ol>
+<p>If Claude uses a tool (for example the <code>claude-code</code> brain reading your vault), the critter takes its laptop out until it starts talking.</p>
+<h2>Notetaker (meetings)</h2>
+<p>Tap BOOT, or open Notetaker from the tray and press Start. It records until you stop it (or 10 s of silence). When the Mac syncs it, the note gets a title, a summary, decisions and action items (checkboxes) written by Claude, above the full transcript. Only notetaker recordings get summaries; the always-on recorder never does.</p>
+<h2>Always-on recording</h2>
+<p>From milestone 3, it records whenever people talk (and only then), in files up to 5 minutes long. PWR turns it off and on. It runs while the keychain is awake or plugged in; it doesn&#x27;t run while asleep on battery.</p>
+<h2>Wake word and shelf mode</h2>
+<p>Plugged in (say, on a shelf at home), it listens for <b>&quot;Hey Muse&quot;</b>. The word is recognized on the keychain itself, so nothing is sent anywhere until it hears it. On battery it doesn&#x27;t listen for the word, to save power; BOOT still works.</p>
+<h2>Power and sleep</h2>
+<ul><li><b>Plugged in:</b> never sleeps deeply. Dozes after 2 minutes (dim, 8 colors),</li></ul>
+<p>  screen off after 10 more.</p>
+<ul><li><b>On battery:</b> dozes after 2 minutes, then after 1 more minute goes into</li></ul>
+<p>  deep sleep: almost no power. BOOT, a screen tap, a double-tap or picking it   up wakes it in a second or two. A bump that nobody follows up on puts it   back to sleep after 8 seconds. Every 5 minutes it checks for a quarter   second whether it&#x27;s been plugged in.</p>
+<ul><li>Motion is watched by the motion chip itself, not the main processor.</li></ul>
+<h2>On your Mac</h2>
+<p>Two small Python programs in <code>companion/</code>:</p>
+<ul><li><b>puffs_sync.py</b> collects recordings over Wi-Fi when the keychain is</li></ul>
+<p>  plugged in, transcribes them with whisper.cpp, and writes Markdown.</p>
+<ul><li><b>puffs_bridge.py</b> answers quick asks: captions, transcript, Claude, and</li></ul>
+<p>  the voice (macOS voices, sent to the keychain&#x27;s speaker). It also passes   along the weather (Apple Weather via a Shortcut called &quot;Puffs Weather&quot;),   today&#x27;s suggestion (<code>Puffs/Today.md</code>), and Mac jobs started with   <code>puffs_bridge.py run -- &lt;command&gt;</code>, which show the working pose and ping   when done.</p>
+<h3>What lands in your vault (under <code>Puffs/</code>)</h3>
+<table><tr><th>File</th><th>What&#x27;s in it</th></tr><tr><td><code>Notes/&lt;date time&gt; &lt;title&gt;.md</code></td><td>Each notetaker recording: summary, decisions, action items, transcript</td></tr><tr><td><code>Daily/&lt;date&gt;.md</code></td><td>Always-on transcripts by time, plus links to that day&#x27;s notes</td></tr><tr><td><code>Conversations/&lt;date&gt;.md</code></td><td>Every quick ask: your question and Claude&#x27;s answer</td></tr><tr><td><code>Log.md</code></td><td>One line per thing done, and Mac jobs starting and finishing</td></tr><tr><td><code>Today.md</code></td><td>(You or your morning brief write this) the suggestion shown on the keychain</td></tr></table>
+<p>Original audio is kept in <code>~/Puffs/audio</code>.</p>
+<h2>Privacy</h2>
+<ul><li>Speech becomes text on your Mac. No cloud speech services.</li><li>Claude (Anthropic) gets text only: questions and transcripts to summarize.</li><li>The wake word runs on the keychain; nothing leaves until it hears &quot;Hey Muse&quot;.</li><li>No keys, Wi-Fi passwords or personal details go into git: secrets live in</li></ul>
+<p>  <code>firmware/config/secrets.cfg</code> (ignored) and a pre-commit check blocks leaks.</p>
+<h2>Not done yet</h2>
+<p>Camera; the yes/no card being used for real; routing &quot;add to my list&quot; into specific lists; a hi-fi (path-traced) critter. None of this has run on the real board yet: the first test is the day-one self-test (<code>./flash.sh 0</code>).</p>
+</main>
+<script>
+document.querySelectorAll('.pick button').forEach(b => b.addEventListener('click', () => {
+  const c = b.dataset.c;
+  document.querySelectorAll('.pick button').forEach(x => x.setAttribute('aria-pressed', x === b));
+  document.querySelectorAll('.pose img').forEach(img => {
+    img.src = `guide/${c}-${img.dataset.state}.${c === 'tansy' ? 'gif' : 'png'}`;
+  });
+  document.getElementById('doze').src = `guide/${c}-sleep8.png`;
+}));
+</script>
+</body></html>
