@@ -416,7 +416,7 @@ function pose(st, t) {
   if (st === 'weather') { earOut = 0.28 + 0.03 * sn(1); aR = [-0.3, 2.2]; hz = 0.05 + 0.03 * sn(1); }
   if (st === 'notes') { hx = 0.13; look = [0, -0.035]; eyeS = 0.9; earOut = 0.32; aL = [-1.25 + 0.08 * sn(6), 0.3]; aR = [-1.25 + 0.08 * Math.cos(6 * W * t), -0.3]; hz = 0.02 * sn(1); sy = 1 + 0.01 * sn(1); }
   if (st === 'confirm') { hz = 0.14 + 0.03 * sn(1); hx = -0.04; eyeS = 1.08; earOut = 0.26; aR = [-0.4, 1.0 + 0.12 * sn(2)]; }
-  let rz = 0, mouth = null, eyesShut = false, slide = 0;
+  let rz = 0, mouth = null, eyesShut = false, slide = 0, hy = 0;
   if (st === 'sleep') {
     const br = Math.sin(W * t);                       // one slow breath per loop
     hx = 0.2; hz = 0.24 + 0.02 * br; earOut = 0.2; eyesShut = true; sy = 1 + 0.035 * br; sx = 1 - 0.015 * br;
@@ -450,10 +450,11 @@ function pose(st, t) {
     const up = sm(0.15, 0.6);                                   // lift out of the dozing slump
     hx = 0.2 * (1 - up); hz = 0.24 * (1 - up); earOut = 0.2 + 0.2 * up; bobZ = 0.3 * (1 - up);
     eyesShut = q < 0.55 || (q > 0.68 && q < 0.76);              // open, then one sleepy blink
-    if (q > 0.85 && q < 1.45) { const k = (q - 0.85) / 0.6; hz = 0.26 * Math.sin(k * Math.PI * 6) * (1 - k); earTw = 0.1 * Math.abs(Math.sin(k * Math.PI * 6)); }   // head shake
-    const wv = sm(1.4, 1.65) * (1 - sm(2.2, 2.55));             // raise the paw, wave, lower it to idle
-    aR = [-0.2 * wv, -R.armRest + (R.armRest + 2.35) * wv + (q > 1.65 && q < 2.2 ? 0.38 * Math.sin((q - 1.65) * 14) : 0)];
-    if (q > 1.4) { hz = 0.08 * wv; eyeS = 1 + 0.06 * wv; earOut = 0.36 + 0.06 * wv; }
+    if (q > 0.758 && q < 1.65) { const k = (q - 0.758) / 0.892, s = Math.sin(2 * Math.PI * (q - 0.758) / 0.433);   // period = 2 sprite frames, so 12-frame sheets catch each swing
+      hy = 0.48 * s * (1 - 0.55 * k) * Math.min(1, (1.65 - q) / 0.12); hz = 0.04 * s; earTw = 0.08 * Math.abs(s); }   // side-to-side head shake
+    const wv = sm(1.62, 1.85) * (1 - sm(2.25, 2.55));             // raise the paw, wave, lower it to idle
+    aR = [-0.2 * wv, -R.armRest + (R.armRest + 2.35) * wv + (q > 1.85 && q < 2.25 ? 0.38 * Math.sin((q - 1.85) * 14.5) : 0)];
+    if (q > 1.62) { hz = 0.08 * wv; eyeS = 1 + 0.06 * wv; earOut = 0.36 + 0.06 * wv; }
     sy = 1 + 0.03 * up * Math.sin(Math.PI * up); mouth = q < 0.85 ? 'o' : 'smile';
   }
   const p = t % 2.6;
@@ -466,7 +467,7 @@ function pose(st, t) {
   { const px = 0.75, py = -0.95, c = Math.cos(rz), s = Math.sin(rz);   // tip about the right foot
     R.root.rotation.z = rz; R.root.position.set(slide + px - (px * c - py * s), hop + py - (px * s + py * c), 0); }
   R.root.scale.set(sx, sy, sx);
-  R.head.rotation.set(hx, 0, hz);
+  R.head.rotation.set(hx, hy, hz);
   if (R.ears.length) { const d = earOut - 0.36; R.ears[0].rotation.z = R.earBase + d + earTw; R.ears[1].rotation.z = -R.earBase - d - earTw * 0.4; }
   R.arms[0].rotation.set(aL[0], 0, aL[1]); R.arms[1].rotation.set(aR[0], 0, aR[1]);
   if (R.tail) R.tail.rotation.z = tailZ;
@@ -565,7 +566,7 @@ function overlay(st, t, tl, p) {
     for (let k = 0; k < 3; k++) { if (zf <= 0) break; const ph = k / 3 + q * 0.9, x = 300 + 50 * ph + 8 * Math.sin(ph * 6), y = 160 - 90 * ph - 60 * q;
       ctx.globalAlpha = zf * 0.8; ctx.fillStyle = '#CFC6FF'; ctx.font = '900 ' + Math.round(16 + 16 * Math.min(1, ph)) + 'px Nunito, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('z', x, y); }
     ctx.globalAlpha = 1;
-    if (q > 1.4) { ctx.globalAlpha = Math.min(1, (q - 1.4) / 0.25); ctx.fillStyle = '#E9E1D6'; ctx.font = '800 19px Nunito, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('Good morning!', 233, 430); ctx.globalAlpha = 1; }
+    if (q > 1.6) { ctx.globalAlpha = Math.min(1, (q - 1.6) / 0.25); ctx.fillStyle = '#E9E1D6'; ctx.font = '800 19px Nunito, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('Good morning!', 233, 430); ctx.globalAlpha = 1; }
     return;
   }
   if (st === 'dizzy') {

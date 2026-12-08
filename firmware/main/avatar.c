@@ -55,6 +55,11 @@ static lv_obj_t *shape(lv_obj_t *parent, int w, int h, uint32_t color)
     return o;
 }
 
+static void anim_translate_x(void *o, int32_t v)
+{
+    lv_obj_set_style_translate_x((lv_obj_t *)o, v, 0);
+}
+
 static void anim_translate_y(void *obj, int32_t v) { lv_obj_set_style_translate_y(obj, v, 0); }
 static void anim_height(void *obj, int32_t v) { lv_obj_set_height(obj, v); }
 static void anim_scale(void *obj, int32_t v) { lv_obj_set_style_transform_scale(obj, v, 0); }
@@ -494,6 +499,8 @@ void avatar_set_mood(mood_t mood)
     lv_anim_delete(s_omouth, anim_mouth);
     lv_anim_delete(s_ring, anim_spin);
     lv_anim_delete(s_critter, anim_rotate);
+    lv_anim_delete(s_critter, anim_translate_x);
+    lv_obj_set_style_translate_x(s_critter, 0, 0);
     fx_reset();
     lv_obj_set_style_transform_rotation(s_critter, 0, 0);
     lv_arc_set_rotation(s_ring, 0);
@@ -575,8 +582,8 @@ void avatar_set_mood(mood_t mood)
             fx_anim(s_dust[i], fx_dust, 0, 1000, 2600, 0, 1);
         }
         break;
-    case MOOD_WAKE:    // drawn critter: a quick head shake (the sprite also waves)
-        start_anim(s_critter, anim_rotate, -90, 90, 180, 180, 3, 300);
+    case MOOD_WAKE:    // drawn critter: a quick side-to-side shake (the sprite also waves)
+        start_anim(s_critter, anim_translate_x, -10, 10, 110, 110, 3, 850);
         break;
     case MOOD_COUNT:
         break;
