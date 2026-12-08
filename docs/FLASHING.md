@@ -145,7 +145,7 @@ set up the Mac side: see `companion/README.md`.
 running on the Mac; then `./flash.sh 5`. Plug in the little speaker.
 
 **Milestone 6** is milestone 5 plus a wake word for when it sits plugged
-in on a shelf: `./flash.sh 6`, then say "Hey Buddy" and your question.
+in on a shelf: `./flash.sh 6`, then say "Hey Muse" and your question.
 The first flash also writes the wake word model, so it takes a bit longer.
 
 To change other settings (critter, screen timeout, voice sensitivity),
