@@ -53,6 +53,7 @@ typedef enum {
     EV_RAISE,            // picked up / turned toward you
     EV_SHAKE,            // arg 1 = shake (dizzy), 2 = big shake (falls over)
     EV_MAC_DONE,         // a Mac job finished: mac_done_text() says which
+    EV_TAP,              // arg 2: double-tap on the case (motion chip)
     EV_WAKE_WORD,        // the wake word was heard (shelf mode)
 } app_event_type_t;
 

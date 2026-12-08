@@ -666,3 +666,11 @@ void avatar_set_body_image(const lv_image_dsc_t *img)
     }
     bsp_display_unlock();
 }
+
+void avatar_set_low_color(bool on)
+{
+    // 8-color Idle mode: lavender z's would posterize, so draw them white
+    for (int i = 0; i < 3; i++)
+        if (s_sleep_z[i]) lv_obj_set_style_text_color(s_sleep_z[i], lv_color_hex(on ? 0xFFFFFF : 0xCFC6FF), 0);
+    if (sprites_active()) sprites_set_low_color(on);
+}

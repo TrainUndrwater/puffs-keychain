@@ -101,6 +101,31 @@ menu "Puffs keychain recorder"
         config PUFFS_SCREEN_OFF_SEC
             int "Turn the screen off after dozing this many seconds (0 = never)"
             default 600
+        config PUFFS_DOZE_8_COLOR
+            bool "Dozing uses the screen's 8-color low-power mode"
+            default y
+            help
+                CO5300 Idle mode: 1 bit per color, much lower panel power.
+                The sleeping critter is posterized until an 8-color sleep
+                sprite exists.
+        config PUFFS_BATTERY_DEEP_SLEEP
+            bool "On battery, deep-sleep when idle (wake on BOOT, tap or motion)"
+            default y
+            help
+                Plugged in it never sleeps. On battery, always-on recording
+                stops while it sleeps.
+        config PUFFS_DEEP_SLEEP_AFTER_DOZE_SEC
+            int "On battery, deep-sleep after dozing this many seconds"
+            depends on PUFFS_BATTERY_DEEP_SLEEP
+            default 60
+        config PUFFS_MOTION_WAKE_GRACE_SEC
+            int "After a motion wake with no raise, tap or press, sleep again after (s)"
+            depends on PUFFS_BATTERY_DEEP_SLEEP
+            default 8
+        config PUFFS_USB_CHECK_MIN
+            int "While asleep, check for USB power every N minutes (0 = never)"
+            depends on PUFFS_BATTERY_DEEP_SLEEP
+            default 5
         config PUFFS_RAISE_TO_WAKE
             bool "Raise to wake and shake reactions (motion sensor)"
             default y

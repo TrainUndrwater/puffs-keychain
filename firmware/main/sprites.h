@@ -20,3 +20,6 @@ bool sprites_active(void);
 void sprites_set_state(sprite_state_t st);
 // A second image (e.g. half size on the notetaker screen) that shows the same frames.
 void sprites_set_mirror(lv_obj_t *img);
+// While the screen is in its 8-color Idle mode, the sleep state plays
+// sleep8.bin (a dithered 8-color sleep loop) when the card has it.
+void sprites_set_low_color(bool on);

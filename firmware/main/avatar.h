@@ -19,3 +19,5 @@ void avatar_set_weather(const char *kind);
 // your machines or can't be undone. Nothing asks one yet.
 void avatar_set_confirm_question(const char *question);
 void avatar_set_body_image(const lv_image_dsc_t *img);  // hi-fi body, later
+// The screen entered or left its 8-color low-power mode (dozing).
+void avatar_set_low_color(bool on);

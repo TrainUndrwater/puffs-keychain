@@ -1,10 +1,18 @@
-// Motion from the QMI8658 accelerometer: raise to wake, and shakes.
+// Motion from the QMI8658: raise to wake, shakes and taps.
 //
-// Posts EV_RAISE when the keychain is picked up and turned toward you (a
-// tilt of 30+ degrees that then holds still), and EV_SHAKE with arg 1 for a
-// shake (the critter gets dizzy) or 2 for a big, long shake (it falls over
-// and gets back up). Thresholds are first guesses; tune them on the board.
+// The chip's own engines do the watching: Any-Motion and Tap run inside the
+// QMI8658 and pull its INT2 line (GPIO21) when something happens. The S3
+// sleeps on that line, and only reads the accelerometer in a short burst
+// after motion to tell a raise from a shake. INT2 can also wake the S3 from
+// deep sleep later.
+//
+// Posts EV_RAISE (picked up and turned toward you), EV_SHAKE with arg 1 for
+// a shake (dizzy) or 2 for a big shake (falls over), and EV_TAP with arg 2
+// for a double-tap on the case. Thresholds are first guesses; tune them on
+// the board.
 #pragma once
 #include "esp_err.h"
 
 esp_err_t motion_start(void);
+// Before deep sleep: only a real pick-up (or a double-tap) should wake it.
+void motion_prepare_sleep(void);

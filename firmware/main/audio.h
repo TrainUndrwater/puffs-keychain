@@ -27,7 +27,9 @@ float audio_level_dbfs(void);        // latest mono level, about -90..0
 float audio_level_ch_dbfs(int ch);   // 0 = mic 1, 1 = mic 2 (self-test)
 uint32_t audio_dropped_bytes(void);  // audio lost because the card was slow
 
-void audio_beep(int freq_hz, int ms);   // short chirp on the speaker, if fitted
+void audio_beep(int freq_hz, int ms);
+// Before deep sleep: ends any recording cleanly, then turns the codecs off.
+void audio_power_down(void);   // short chirp on the speaker, if fitted
 
 // Push-to-talk capture into memory (not the SD card), for asking Claude.
 void audio_ptt_begin(void);

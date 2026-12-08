@@ -17,6 +17,7 @@ idf_component_register(
         "nav.c"
         "motion.c"
         "wake.c"
+        "pwrsleep.c"
         "puffs_font_bold_22.c"
     INCLUDE_DIRS "."
     REQUIRES
@@ -25,3 +26,5 @@ idf_component_register(
         XPowersLib
     PRIV_REQUIRES esp-sr
 )
+# board.c catches the display's panel IO handle (for the CO5300 Idle mode).
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_new_panel_io_spi")

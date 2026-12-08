@@ -57,9 +57,10 @@ recording a note or syncing). Recording continues with the screen off.
 ## Battery life (estimate, not measured yet)
 
 The 320 mAh cell is small. Rough guesses until we measure on the real
-board: always-on capture with the screen mostly off, around 4 to 6 hours;
-with the screen on constantly, around 2 to 3 hours. Measuring this is a
-good first task once milestone 3 runs.
+board: in use with the screen on, around 2 to 3 hours. Deep sleep on battery
+should stretch standby to days rather than hours, but the board's other
+chips (screen, codecs, motion sensor) still sip power while the S3 sleeps,
+so measure it with the PMU's battery gauge before trusting a number.
 
 ## Screens (milestone 1 and up)
 
@@ -74,15 +75,31 @@ good first task once milestone 3 runs.
 Note-taking still starts from home with a BOOT tap, too. Layouts follow the
 mocks in the avatar thread (`avatar/nav/`).
 
-## Sleep, raise to wake, shakes
+## Sleep, raise to wake, shakes, taps
 
-- After 2 idle minutes the critter dozes and the screen dims to 25%. After
-  10 more minutes the screen turns off. A tap, a button, raising it to look
-  at it, or a shake wakes it. Always-on recordings and syncing don't.
+- After 2 idle minutes the critter dozes. The screen dims to 25% and drops
+  into its 8-color low-power mode, and the critter plays its 8-color sleep
+  loop (`sleep8.bin`, made from `<name>-sleep8.png` by
+  `tools/sprites_to_sd.py`). Anything you do brings full color back.
+- **Plugged in:** it never sleeps deeper than that, and listens for "Hey
+  Muse" (milestone 6). After 10 more minutes the screen turns off.
+- **On battery:** after dozing for 1 minute it goes into deep sleep. Mics,
+  speaker, Wi-Fi and screen are off, and the chip draws almost nothing.
+  BOOT, a tap on the screen, a double-tap on the case or picking it up wakes
+  it (a fresh boot, about a second or two). If it woke from motion but
+  nobody looks at it, presses or taps within 8 seconds, it goes back to
+  sleep. Every 5 minutes it checks for about a quarter second whether it's
+  been plugged in. Always-on recording doesn't run while it's asleep.
+- Motion uses the QMI8658's own engines: Any-Motion and Tap run inside the
+  chip and signal on GPIO21, so the S3 only reads the accelerometer for a
+  moment after something moves. While asleep it only wakes for a real
+  pick-up, not a sway in a pocket.
 - Shake it and the critter gets dizzy. A big, long shake knocks it over and
-  it gets back up.
+  it gets back up. Double-tap the case to see battery and status.
 - Thresholds in `firmware/main/motion.c` are first guesses; tune on the board.
-  Turn it all off with `CONFIG_PUFFS_RAISE_TO_WAKE=n`.
+  Settings: `PUFFS_BATTERY_DEEP_SLEEP`, `PUFFS_DEEP_SLEEP_AFTER_DOZE_SEC`,
+  `PUFFS_MOTION_WAKE_GRACE_SEC`, `PUFFS_USB_CHECK_MIN`, `PUFFS_DOZE_8_COLOR`,
+  `PUFFS_RAISE_TO_WAKE`.
 
 ## Wake word
 

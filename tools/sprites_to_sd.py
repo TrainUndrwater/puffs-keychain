@@ -11,6 +11,9 @@ row per state, in this order: idle, listening, thinking, saved, working,
 weather, notes, confirm, sleep, dizzy, fall (older sheets: --rows 6 or 8). Each row is one 2.6 second loop. 320 px frames with 12 frames each
 is a good size.
 
+If <name>-sleep8.png sits next to the sheet (an 8-color dithered sleep loop
+for the screen's low-power mode), it becomes sleep8.bin too.
+
 This writes puffs/sprites/<name>/<state>.bin on the microSD card (the second
 argument is the card, or any folder). Then pick the character on the device
 with CONFIG_PUFFS_SPRITE_SET (default "tansy"). If the files are missing, the
@@ -64,6 +67,21 @@ def convert(sheet_path: Path, dest: Path, name: str | None, frames: int | None,
             f.write(b"PSPR" + struct.pack("<BBHHHH", 1, 0, size, size, n, LOOP_MS))
             for i in range(n):
                 f.write(rgb565(sheet.crop((i * size, row * size, (i + 1) * size, (row + 1) * size))))
+        written.append(path)
+    # Optional 8-color sleep loop for the screen's low-power mode, next to the
+    # sheet as <name>-sleep8.png (one row). Copied 1:1: every pixel is already
+    # one of the 8 pure colors, which RGB565 holds exactly.
+    s8 = sheet_path.with_name(f"{sheet_path.stem.replace('-sprites', '')}-sleep8.png")
+    if s8.exists():
+        img = Image.open(s8)
+        sw, sh = img.size
+        if sh != size or sw % size:
+            raise SystemExit(f"{s8.name}: expected one row of {size}px frames, got {sw}x{sh}")
+        path = out_dir / "sleep8.bin"
+        with open(path, "wb") as f:
+            f.write(b"PSPR" + struct.pack("<BBHHHH", 1, 0, size, size, sw // size, LOOP_MS))
+            for i in range(sw // size):
+                f.write(rgb565(img.crop((i * size, 0, (i + 1) * size, size))))
         written.append(path)
     return written
 

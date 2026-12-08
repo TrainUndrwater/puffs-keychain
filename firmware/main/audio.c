@@ -419,3 +419,13 @@ esp_err_t audio_start(void)
     xTaskCreatePinnedToCore(writer_task, "writer", 4096, NULL, 6, NULL, 0);
     return ESP_OK;
 }
+
+void audio_power_down(void)
+{
+    audio_set_ambient(false);
+    if (audio_note_active()) audio_note_toggle();
+    for (int i = 0; i < 100 && atomic_load(&s_session) != SESS_NONE; i++) vTaskDelay(pdMS_TO_TICKS(20));
+    vTaskDelay(pdMS_TO_TICKS(300));   // let the writer finish the file on the card
+    if (s_spk) esp_codec_dev_close(s_spk);
+    if (s_mic) esp_codec_dev_close(s_mic);
+}

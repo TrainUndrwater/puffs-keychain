@@ -2,6 +2,8 @@
 #include <math.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "driver/gpio.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "app.h"
@@ -9,17 +11,33 @@
 
 static const char *TAG = "motion";
 static i2c_master_dev_handle_t s_dev;
+static SemaphoreHandle_t s_irq;
 
-// QMI8658 registers (datasheet rev. 0.9)
+// QMI8658A registers (datasheet rev. A)
 #define REG_WHO_AM_I  0x00   // reads 0x05
-#define REG_CTRL1     0x02   // bit 6: register auto-increment
+#define REG_CTRL1     0x02   // bit 6 auto-increment, bit 4 INT2 output on
 #define REG_CTRL2     0x03   // accel full scale [6:4], data rate [3:0]
-#define REG_CTRL7     0x08   // bit 0: accel on
+#define REG_CTRL7     0x08   // bit 5 keep data-ready off INT2, bit 0 accel on
+#define REG_CTRL8     0x09   // engines: bit 7 STATUSINT handshake, bit 1 any-motion, bit 0 tap
+#define REG_CTRL9     0x0A   // host commands
+#define REG_CAL1_L    0x0B   // CAL1_L..CAL4_H: command parameters
+#define REG_STATUSINT 0x2D   // bit 7: command done
+#define REG_STATUS1   0x2F   // bit 5 any-motion, bit 1 tap
 #define REG_AX_L      0x35   // AX, AY, AZ: little-endian int16
-#define ACC_4G_125HZ  0x16   // +/-4 g, 125 Hz
-#define LSB_PER_G     8192.0f
+#define REG_TAP       0x59   // bits 1:0: 1 single, 2 double
 
-#define POLL_MS          20      // 50 Hz is plenty
+#define CMD_ACK            0x00
+#define CMD_CONFIG_TAP     0x0C
+#define CMD_CONFIG_MOTION  0x0E
+
+#define ACC_4G_250HZ  0x15   // +/-4 g, 250 Hz (taps want 200 Hz or more)
+#define LSB_PER_G     8192.0f
+#define PIN_INT2      GPIO_NUM_21
+#define ANY_MOTION_AWAKE   3    // 3/32 g: notices small moves
+#define ANY_MOTION_ASLEEP  12   // 12/32 g: a real pick-up, not a sway in a pocket
+
+#define POLL_MS          20      // burst sampling, 50 Hz
+#define BURST_QUIET_MS   1500    // steady this long: back to sleep on INT2
 #define SHAKE_LEVEL      1.0f    // energy for "dizzy"
 #define BIG_SHAKE_LEVEL  3.2f    // energy for "falls over"
 #define SHAKE_COOLDOWN   3000    // ms between reactions
@@ -30,6 +48,24 @@ static esp_err_t wr(uint8_t reg, uint8_t val)
 {
     uint8_t b[2] = { reg, val };
     return i2c_master_transmit(s_dev, b, 2, 50);
+}
+
+static uint8_t rd(uint8_t reg)
+{
+    uint8_t v = 0;
+    i2c_master_transmit_receive(s_dev, &reg, 1, &v, 1, 50);
+    return v;
+}
+
+// CTRL9 protocol: parameters in CAL1_L..CAL4_H, command, wait for done, ack.
+static esp_err_t ctrl9(uint8_t cmd, const uint8_t cal[8])
+{
+    uint8_t b[9] = { REG_CAL1_L };
+    for (int i = 0; i < 8; i++) b[1 + i] = cal[i];
+    ESP_RETURN_ON_ERROR(i2c_master_transmit(s_dev, b, sizeof(b), 50), TAG, "cal");
+    ESP_RETURN_ON_ERROR(wr(REG_CTRL9, cmd), TAG, "ctrl9");
+    for (int i = 0; i < 50 && !(rd(REG_STATUSINT) & 0x80); i++) vTaskDelay(pdMS_TO_TICKS(2));
+    return wr(REG_CTRL9, CMD_ACK);
 }
 
 static bool read_accel(float g[3])
@@ -52,14 +88,29 @@ static float angle_deg(const float a[3], const float b[3])
     return acosf(c) * 57.2958f;
 }
 
-static void motion_task(void *arg)
+static void IRAM_ATTR on_int2(void *arg)
 {
-    float g[3], rest[3] = { 0, 0, 1 }, slow[3] = { 0, 0, 1 };
+    BaseType_t woke = pdFALSE;
+    xSemaphoreGiveFromISR(s_irq, &woke);
+    if (woke) portYIELD_FROM_ISR();
+}
+
+// gravity direction when last at rest; kept through deep sleep so a motion
+// wake can tell whether it was picked up
+RTC_DATA_ATTR static float s_rest[3] = { 0, 0, 1 };
+RTC_DATA_ATTR static bool s_rest_valid;
+static int64_t s_last_shake = -SHAKE_COOLDOWN;
+
+// After the chip reports motion: sample at 50 Hz until it has been steady
+// for a moment, and decide whether that was a raise or a shake.
+static void burst(int64_t *clock)
+{
+    float g[3], slow[3] = { s_rest[0], s_rest[1], s_rest[2] };
     float energy = 0;
-    int64_t still_ms = 0, last_shake = -SHAKE_COOLDOWN;
-    bool have_rest = false;
+    int64_t still_ms = 0;
+    bool raised = false;
     TickType_t t = xTaskGetTickCount();
-    for (int64_t now = 0;; now += POLL_MS) {
+    for (int64_t start = *clock; *clock - start < 15000; *clock += POLL_MS) {
         vTaskDelayUntil(&t, pdMS_TO_TICKS(POLL_MS));
         if (!read_accel(g)) continue;
         float mag = sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
@@ -67,36 +118,79 @@ static void motion_task(void *arg)
         // shake: energy builds with jolts away from 1 g and drains over ~0.5 s
         float jolt = fabsf(mag - 1.0f) - 0.35f;
         energy = energy * 0.94f + (jolt > 0 ? jolt : 0);
-        if (now - last_shake > SHAKE_COOLDOWN && energy > SHAKE_LEVEL) {
-            // keep listening a moment so a big shake isn't cut short as "dizzy"
+        if (*clock - s_last_shake > SHAKE_COOLDOWN && energy > SHAKE_LEVEL) {
             if (energy > BIG_SHAKE_LEVEL) {
                 app_post(EV_SHAKE, 2);
-                last_shake = now;
+                s_last_shake = *clock;
                 energy = 0;
             } else if (jolt <= 0) {   // the shake has eased off
                 app_post(EV_SHAKE, 1);
-                last_shake = now;
+                s_last_shake = *clock;
                 energy = 0;
             }
         }
 
-        // raise to wake: the resting direction of gravity changes by 30+ degrees
-        // and then holds still, like lifting it up to look at it
+        // raise: gravity's direction moves 30+ degrees, then holds still
         for (int i = 0; i < 3; i++) slow[i] = slow[i] * 0.8f + g[i] * 0.2f;
         bool steady = fabsf(mag - 1.0f) < 0.08f;
         still_ms = steady ? still_ms + POLL_MS : 0;
-        if (still_ms >= RAISE_STILL_MS) {
-            if (!have_rest) {
-                for (int i = 0; i < 3; i++) rest[i] = slow[i];
-                have_rest = true;
-            } else if (angle_deg(rest, slow) > RAISE_ANGLE_DEG) {
-                app_post(EV_RAISE, 0);
-                for (int i = 0; i < 3; i++) rest[i] = slow[i];
-            } else {
-                for (int i = 0; i < 3; i++) rest[i] = rest[i] * 0.99f + slow[i] * 0.01f;   // slow drift
-            }
+        if (!raised && still_ms >= RAISE_STILL_MS && angle_deg(s_rest, slow) > RAISE_ANGLE_DEG) {
+            app_post(EV_RAISE, 0);
+            raised = true;
         }
+        if (still_ms >= BURST_QUIET_MS) break;
     }
+    if (still_ms >= RAISE_STILL_MS) {
+        for (int i = 0; i < 3; i++) s_rest[i] = slow[i];
+        s_rest_valid = true;
+    }
+}
+
+static void motion_task(void *arg)
+{
+    float g[3];
+    vTaskDelay(pdMS_TO_TICKS(200));
+    if (read_accel(g)) {
+        // Woke from deep sleep turned toward you? That counts as a raise.
+        if (s_rest_valid && angle_deg(s_rest, g) > RAISE_ANGLE_DEG) app_post(EV_RAISE, 0);
+        for (int i = 0; i < 3; i++) s_rest[i] = g[i];
+        s_rest_valid = true;
+    }
+    int64_t clock = 0;
+    for (;;) {
+        // Sleep until the chip pulls INT2. The 1 s timeout is only a safety
+        // net for a missed edge: one status read, no accelerometer reads.
+        TickType_t before = xTaskGetTickCount();
+        xSemaphoreTake(s_irq, pdMS_TO_TICKS(1000));
+        clock += (int64_t)(xTaskGetTickCount() - before) * portTICK_PERIOD_MS;
+        uint8_t st = rd(REG_STATUS1);
+        if (st & 0x02) {
+            uint8_t tap = rd(REG_TAP) & 0x03;
+            if (tap == 2) app_post(EV_TAP, 2);
+        }
+        if (st & 0x20) burst(&clock);
+    }
+}
+
+static esp_err_t configure_engines(uint8_t any_thr)
+{
+    // Any-Motion: slope over any_thr/32 g on any axis for 3 samples (12 ms at 250 Hz)
+    const uint8_t mot1[8] = { any_thr, any_thr, any_thr, 0, 0, 0, 0x07 /* any-motion X|Y|Z, OR */, 0x01 };
+    const uint8_t mot2[8] = { 3, 0, 0, 0, 0, 0, 0, 0x02 };
+    // Tap: the datasheet's 500 Hz example values, halved for 250 Hz.
+    // Priority Z > X > Y: taps on the screen or back land on Z.
+    const uint8_t tap1[8] = { 10, 4, 25, 0, 125, 0, 0, 0x01 };   // PeakWindow, Priority, TapWindow, DTapWindow
+    const uint8_t tap2[8] = { 8, 32, 0x20, 0x03, 0x90, 0x01, 0, 0x02 };   // Alpha 1/16, Gamma 1/4, PeakMagThr 0.8 g^2, UDMThr 0.4
+    ESP_RETURN_ON_ERROR(wr(REG_CTRL7, 0x00), TAG, "sensors off");   // engines are configured with sensors off
+    ESP_RETURN_ON_ERROR(wr(REG_CTRL8, 0x80), TAG, "handshake");     // CTRL9 done flag in STATUSINT
+    ESP_RETURN_ON_ERROR(ctrl9(CMD_CONFIG_MOTION, mot1), TAG, "motion 1");
+    ESP_RETURN_ON_ERROR(ctrl9(CMD_CONFIG_MOTION, mot2), TAG, "motion 2");
+    ESP_RETURN_ON_ERROR(ctrl9(CMD_CONFIG_TAP, tap1), TAG, "tap 1");
+    ESP_RETURN_ON_ERROR(ctrl9(CMD_CONFIG_TAP, tap2), TAG, "tap 2");
+    ESP_RETURN_ON_ERROR(wr(REG_CTRL1, 0x50), TAG, "ctrl1");           // auto-increment, INT2 on
+    ESP_RETURN_ON_ERROR(wr(REG_CTRL2, ACC_4G_250HZ), TAG, "ctrl2");
+    ESP_RETURN_ON_ERROR(wr(REG_CTRL8, 0x83), TAG, "engines on");      // any-motion + tap, events on INT2
+    return wr(REG_CTRL7, 0x21);                                       // accel on, data-ready kept off INT2
 }
 
 esp_err_t motion_start(void)
@@ -110,10 +204,28 @@ esp_err_t motion_start(void)
     uint8_t reg = REG_WHO_AM_I, id = 0;
     ESP_RETURN_ON_ERROR(i2c_master_transmit_receive(s_dev, &reg, 1, &id, 1, 50), TAG, "read id");
     if (id != 0x05) ESP_LOGW(TAG, "unexpected WHO_AM_I 0x%02x (expected 0x05)", id);
-    ESP_RETURN_ON_ERROR(wr(REG_CTRL1, 0x40), TAG, "ctrl1");
-    ESP_RETURN_ON_ERROR(wr(REG_CTRL2, ACC_4G_125HZ), TAG, "ctrl2");
-    ESP_RETURN_ON_ERROR(wr(REG_CTRL7, 0x01), TAG, "ctrl7");
+    ESP_RETURN_ON_ERROR(configure_engines(ANY_MOTION_AWAKE), TAG, "engines");
+
+    s_irq = xSemaphoreCreateBinary();
+    gpio_config_t io = {
+        .pin_bit_mask = 1ULL << PIN_INT2,
+        .mode = GPIO_MODE_INPUT,
+        .intr_type = GPIO_INTR_POSEDGE,
+    };
+    ESP_RETURN_ON_ERROR(gpio_config(&io), TAG, "int2 pin");
+    esp_err_t e = gpio_install_isr_service(0);
+    if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) return e;   // already installed is fine
+    ESP_RETURN_ON_ERROR(gpio_isr_handler_add(PIN_INT2, on_int2, NULL), TAG, "isr");
+
     xTaskCreatePinnedToCore(motion_task, "motion", 3072, NULL, 3, NULL, 0);
-    ESP_LOGI(TAG, "accelerometer on: raise to wake, shake to get dizzy");
+    ESP_LOGI(TAG, "motion engines on: any-motion + double-tap on INT2 (GPIO%d)", PIN_INT2);
     return ESP_OK;
+}
+
+void motion_prepare_sleep(void)
+{
+    if (!s_dev) return;
+    gpio_isr_handler_remove(PIN_INT2);
+    if (configure_engines(ANY_MOTION_ASLEEP) != ESP_OK) ESP_LOGW(TAG, "couldn't raise the wake threshold");
+    rd(REG_STATUS1);   // clear anything pending so INT2 starts low
 }

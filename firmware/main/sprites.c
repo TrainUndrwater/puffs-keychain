@@ -25,10 +25,23 @@ static uint8_t *s_buf[2];               // double buffer in PSRAM
 static lv_image_dsc_t s_dsc[2];
 static char s_dir[64];
 
+static volatile bool s_low_color;
+void sprites_set_low_color(bool on) { s_low_color = on; }
+
+static FILE *open_file(const char *name, sprite_hdr_t *h);
 static FILE *open_state(sprite_state_t st, sprite_hdr_t *h)
 {
+    if (st == SPR_SLEEP && s_low_color) {
+        FILE *f = open_file("sleep8", h);
+        if (f) return f;
+    }
+    return open_file(NAMES[st], h);
+}
+
+static FILE *open_file(const char *name, sprite_hdr_t *h)
+{
     char path[96];
-    snprintf(path, sizeof(path), "%s/%s.bin", s_dir, NAMES[st]);
+    snprintf(path, sizeof(path), "%s/%s.bin", s_dir, name);
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
     if (fread(h, sizeof(*h), 1, f) != 1 || memcmp(h->magic, "PSPR", 4) || h->version != 1 || h->format != 0 ||
@@ -44,13 +57,16 @@ static FILE *open_state(sprite_state_t st, sprite_hdr_t *h)
 static void player_task(void *arg)
 {
     sprite_state_t cur = SPR_COUNT;
+    bool cur_low = false;
     sprite_hdr_t h = {0};
     FILE *f = NULL;
     int frame = 0, slot = 0;
     size_t frame_bytes = (size_t)s_w * s_h * 2;
     for (;;) {
         sprite_state_t want = s_want;
-        if (want != cur || !f) {
+        bool low = s_low_color;
+        if (want != cur || !f || (want == SPR_SLEEP && low != cur_low)) {
+            cur_low = low;
             if (f) fclose(f);
             f = open_state(want, &h);
             if (!f && want != SPR_IDLE) f = open_state(SPR_IDLE, &h);   // missing row: idle

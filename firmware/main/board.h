@@ -27,6 +27,10 @@ esp_err_t board_init(void);              // I2C, IO expander
 i2c_master_bus_handle_t board_i2c(void);
 esp_io_expander_handle_t board_expander(void);
 bool board_i2c_probe(uint8_t addr);
+// CO5300 Idle mode (8 colors, much lower panel power), for the dozing critter.
+esp_err_t board_display_idle(bool on);
+// Before deep sleep: display off and panel sleep-in.
+void board_display_sleep(void);
 
 #ifdef __cplusplus
 }

@@ -24,6 +24,7 @@
 #include "nav.h"
 #include "motion.h"
 #include "wake.h"
+#include "pwrsleep.h"
 
 static const char *TAG = "puffs";
 static QueueHandle_t s_events;
@@ -50,6 +51,14 @@ bool app_get_event(app_event_t *ev, TickType_t wait)
 #endif
 #define WAKE_MAX_MS        (1000 * 20)
 
+#if CONFIG_PUFFS_BATTERY_DEEP_SLEEP
+#define DEEP_SLEEP_AFTER_DOZE_MS  (CONFIG_PUFFS_DEEP_SLEEP_AFTER_DOZE_SEC * 1000)
+#define MOTION_WAKE_GRACE_MS      (CONFIG_PUFFS_MOTION_WAKE_GRACE_SEC * 1000)
+#else
+#define DEEP_SLEEP_AFTER_DOZE_MS  0
+#define MOTION_WAKE_GRACE_MS      0
+#endif
+
 #ifdef CONFIG_PUFFS_SYNC_ONLY_WHEN_CHARGING
 static const bool WIFI_ONLY_WHEN_CHARGING = true;
 #else
@@ -70,7 +79,11 @@ static void screen_wake(void)
 {
     s_last_activity = now_ms();
     if (s_screen == SCREEN_OFF) bsp_display_backlight_on();
-    if (s_screen != SCREEN_AWAKE) bsp_display_brightness_set(CONFIG_PUFFS_BRIGHTNESS);
+    if (s_screen != SCREEN_AWAKE) {
+        board_display_idle(false);   // back to full color
+        avatar_set_low_color(false);
+        bsp_display_brightness_set(CONFIG_PUFFS_BRIGHTNESS);
+    }
     s_screen = SCREEN_AWAKE;
 }
 
@@ -84,6 +97,9 @@ static void screen_maybe_sleep(bool busy)
     if (s_screen == SCREEN_AWAKE && idle > CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000) {
         nav_home();                    // doze on the home screen
         bsp_display_brightness_set(CONFIG_PUFFS_SLEEP_BRIGHTNESS);
+#if CONFIG_PUFFS_DOZE_8_COLOR
+        if (board_display_idle(true) == ESP_OK) avatar_set_low_color(true);   // 8 colors, lower power
+#endif
         s_screen = SCREEN_DOZING;
     } else if (s_screen == SCREEN_DOZING && CONFIG_PUFFS_SCREEN_OFF_SEC > 0 &&
                idle > (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC + CONFIG_PUFFS_SCREEN_OFF_SEC) * 1000) {
@@ -131,6 +147,7 @@ void app_main(void)
     // Board basics. Failures are logged; the self-test shows them on screen.
     board_init();
     power_init();
+    wake_reason_t woke = pwrsleep_boot();   // may go straight back to sleep
     wallclock_init();
 
     bsp_display_start();
@@ -171,7 +188,10 @@ void app_main(void)
     bool syncing = false;
     enum { TALK_IDLE, TALK_ASKING, TALK_WAITING, TALK_SPEAKING } talk = TALK_IDLE;
     bool ambient_before_talk = false;
-    bool plugged = false;            // on USB power (shelf mode)
+    bool plugged = true;             // on USB power (shelf mode); assume so until read
+    bool on_battery = false;         // battery and no USB: deep sleep when idle
+    bool used_since_boot = false;    // someone pressed, tapped, raised or talked
+    const int64_t booted_at = now_ms();
     bool ask_by_voice = false;       // this ask began with the wake word, so silence ends it
     bool ask_heard_voice = false;
     int64_t ask_started = 0;
@@ -195,6 +215,7 @@ void app_main(void)
                 break;
             default:
                 screen_wake();
+                used_since_boot = true;
             }
             switch (ev.type) {
             case EV_BTN_NOTE:
@@ -285,6 +306,10 @@ void app_main(void)
                 break;
             case EV_RAISE:
                 break;   // screen_wake() above did the work
+            case EV_TAP:   // double-tap the case: wake up and say how things are
+                show_status_line();
+                status_until = now_ms() + 4000;
+                break;
             case EV_SHAKE:
                 // shaken: dizzy for a few seconds; a big shake: falls over and gets up
                 if (talk == TALK_IDLE && !audio_note_active()) {
@@ -380,6 +405,7 @@ void app_main(void)
             last_power = now_ms();
             power_status_t p = power_read();
             plugged = p.usb;
+            on_battery = p.ok && p.battery && !p.usb;
             if (MILESTONE >= 4) {
                 sync_enable(p.usb || !WIFI_ONLY_WHEN_CHARGING);
             }
@@ -416,6 +442,18 @@ void app_main(void)
             avatar_set_status("I'm okay!");
             fell_at = 0;
         }
+        // Deep sleep on battery (see pwrsleep.h): after dozing a while, or
+        // soon after a motion wake that nobody followed up on.
+        if (DEEP_SLEEP_AFTER_DOZE_MS && on_battery && MILESTONE >= 1 && talk == TALK_IDLE &&
+            !audio_note_active() && !syncing && !confirm_pending) {
+            int64_t idle = now_ms() - s_last_activity;
+            bool dozed_long = s_screen != SCREEN_AWAKE &&
+                              idle > (int64_t)CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 + DEEP_SLEEP_AFTER_DOZE_MS;
+            bool idle_motion_wake = woke == WAKE_MOTION && !used_since_boot &&
+                                    now_ms() - booted_at > MOTION_WAKE_GRACE_MS;
+            if (dozed_long || idle_motion_wake) pwrsleep_now();
+        }
+
         avatar_tick();
         nav_tick();
         screen_maybe_sleep(audio_note_active() || syncing || talk != TALK_IDLE);
