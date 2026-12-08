@@ -216,3 +216,4 @@ Original audio is kept in `~/Puffs/audio`.
 cd firmware
 ./flash.sh 0                  # day-one self-test
 ```
+MIT licensed (see [LICENSE](LICENSE)).

@@ -395,6 +395,7 @@ README_TAIL = """
 cd firmware
 ./flash.sh 0                  # day-one self-test
 ```
+MIT licensed (see [LICENSE](LICENSE)).
 """
 
 
