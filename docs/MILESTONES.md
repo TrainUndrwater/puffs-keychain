@@ -21,7 +21,7 @@ Each milestone is a separate build of the same code, selected with
 | BOOT tap | Wakes the screen and shows the status line, or stops a note that's recording. It never starts anything. |
 | Swipe up, Notetaker, Start | Note-taking: records until you press Stop |
 | Tap screen, double-tap the case, pick it up | Wake the screen and show the status line (battery, Wi-Fi, files waiting) |
-| PWR short press | Always-on capture on/off (milestone 3+). A toast says which for now; a persistent green edge ring is proposed. |
+| PWR short press | Always-on capture on/off (milestone 3+). While it's on, a thin green ring runs around the screen's edge with "Always-on recording" at the top. |
 | PWR hold (several seconds) | Hardware power off, handled by the AXP2101 chip |
 
 The screen turns off after 20 s of nothing happening (it stays on while
@@ -68,7 +68,7 @@ so measure it with the PMU's battery gauge before trusting a number.
 | Swipe up on home | A light grey card bounces up over the dimmed critter: Notetaker and Settings (Camera later). Swipe down or tap outside to close. |
 | Swipe down on home (from anywhere, mid-screen too) | The chat: big, centred bubbles above, the critter shrunk to the bottom (last 20 exchanges). During a quick ask it's live: your bubble fills in with rough captions as you talk, then Claude's reply types itself out in step with the voice. While Claude is using a tool, the small critter opens its laptop. Swipe up at the newest message, or drag up from the small critter, to close. |
 | Notetaker (from the tray) | Warm amber card: voice bars, the critter in a circle, READY or REC, a MIN SEC timer, a big Start/Stop button |
-| Settings (from the tray) | Placeholder rows for now. Proposed: a status screen with battery, Wi-Fi, Mac, files waiting to sync and always-on. |
+| Settings (from the tray) | A status screen: battery, Wi-Fi, Mac, files waiting to sync, always-on, and charging. |
 | Swipe down on Notetaker or Settings | Closes it |
 
 Layouts follow the

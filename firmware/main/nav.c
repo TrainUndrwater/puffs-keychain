@@ -6,6 +6,11 @@
 #include "app.h"
 #include "audio.h"
 #include "sprites.h"
+#include "esp_timer.h"
+#include "power.h"
+#include "storage.h"
+#include "sync.h"
+#include "mac_status.h"
 
 LV_FONT_DECLARE(puffs_font_bold_22);   // big, readable chat text
 
@@ -708,35 +713,53 @@ static void live_tick(void)
 
 // --------------------------------------------------------------- settings
 
+// Settings: a status screen for now (battery, Wi-Fi, Mac, files waiting, always-on).
+enum { SET_BATT, SET_WIFI, SET_MAC, SET_SYNC, SET_AON, SET_ROWS };
+static lv_obj_t *s_set_val[SET_ROWS], *s_set_foot;
+#define COL_AON 0x34D36B
+
 static void build_settings(void)
 {
-    static const char *names[] = { "Connectivity", "Appearance", "Device", "Agent", "Security", "Sound" };
-    static const char *icons[] = { LV_SYMBOL_WIFI, LV_SYMBOL_IMAGE, LV_SYMBOL_BATTERY_FULL,
-                                   LV_SYMBOL_EDIT, LV_SYMBOL_EYE_CLOSE, LV_SYMBOL_VOLUME_MAX };
+    static const char *names[SET_ROWS] = { "Battery", "Wi-Fi", "Mac", "Waiting to sync", "Always-on" };
     s_settings = new_screen();
-    lv_obj_t *t = label(s_settings, &lv_font_montserrat_20, COL_TEXT, "Settings");
-    at(t, 233, 62);
-    for (int i = 0; i < 6; i++) {
-        int y = 92 + i * 50;   // row top
-        if (i == 0) {          // focused row
-            lv_obj_t *pill = box(s_settings, 298, 46, 14, COL_TILE);
-            lv_obj_set_pos(pill, 84, y + 2);
-        }
-        lv_obj_t *chip = box(s_settings, 28, 28, 8, COL_TILE_SEL);
-        lv_obj_set_pos(chip, 96, y + 11);
-        lv_obj_t *ic = label(chip, &lv_font_montserrat_14, 0xFFFFFF, icons[i]);
-        lv_obj_center(ic);
-        lv_obj_t *l = label(s_settings, &lv_font_montserrat_20, COL_TEXT, names[i]);
-        lv_obj_set_pos(l, 138, y + 13);
-        lv_obj_t *chev = label(s_settings, &lv_font_montserrat_14, COL_MUTED, LV_SYMBOL_RIGHT);
-        lv_obj_align(chev, LV_ALIGN_TOP_LEFT, 356, y + 17);
-        if (i < 5) {
-            lv_obj_t *sep = box(s_settings, 286, 2, 0, COL_SEP);
-            lv_obj_set_pos(sep, 90, y + 49);
+    lv_obj_t *t = label(s_settings, &lv_font_montserrat_28, 0xFFFFFF, "Settings");
+    at(t, 233, 66);
+    for (int i = 0; i < SET_ROWS; i++) {
+        int y = 112 + i * 56;   // row top
+        lv_obj_t *l = label(s_settings, &lv_font_montserrat_20, COL_MUTED, names[i]);
+        lv_obj_set_pos(l, 70, y + 4);
+        s_set_val[i] = label(s_settings, &lv_font_montserrat_20, 0xFFFFFF, "");
+        lv_obj_align(s_set_val[i], LV_ALIGN_TOP_RIGHT, -70, y + 4);
+        if (i < SET_ROWS - 1) {
+            lv_obj_t *sep = box(s_settings, 326, 2, 0, COL_SEP);
+            lv_obj_set_pos(sep, 70, y + 42);
         }
     }
-    lv_obj_t *hint = label(s_settings, &lv_font_montserrat_14, COL_MUTED, "Press the button to go back");
-    at(hint, 233, 412);
+    s_set_foot = label(s_settings, &lv_font_montserrat_14, 0x7E766D, "");
+    at(s_set_foot, 233, 406);
+}
+
+static void settings_tick(void)
+{
+    static int64_t last;
+    int64_t now = esp_timer_get_time() / 1000;
+    if (now - last < 1000) return;   // once a second is plenty
+    last = now;
+    power_status_t p = power_read();
+    if (p.battery && p.percent >= 0) lv_label_set_text_fmt(s_set_val[SET_BATT], LV_SYMBOL_BATTERY_3 "  %d%%", p.percent);
+    else lv_label_set_text(s_set_val[SET_BATT], p.battery ? "?" : "No battery");
+    lv_label_set_text(s_set_val[SET_WIFI], sync_connected() ? "Connected" : "Off");
+#if CONFIG_PUFFS_MILESTONE >= 5
+    lv_label_set_text(s_set_val[SET_MAC], mac_online() ? "Online" : "Not found");
+#else
+    lv_label_set_text(s_set_val[SET_MAC], sync_connected() ? "Syncs when plugged in" : "Off");
+#endif
+    int n = storage_count_inbox();
+    lv_label_set_text_fmt(s_set_val[SET_SYNC], n == 1 ? "%d file" : "%d files", n);
+    bool aon = audio_ambient_enabled();
+    lv_label_set_text(s_set_val[SET_AON], aon ? LV_SYMBOL_BULLET " On" : "Off");
+    lv_obj_set_style_text_color(s_set_val[SET_AON], lv_color_hex(aon ? COL_AON : 0xFFFFFF), 0);
+    lv_label_set_text(s_set_foot, p.charging ? LV_SYMBOL_CHARGE " Charging" : (p.usb ? "Plugged in" : ""));
 }
 
 // --------------------------------------------------------------- gestures
@@ -776,6 +799,7 @@ void nav_tick(void)
     if (rec) lv_obj_remove_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
     if (lv_screen_active() == s_notes) notes_tick(rec);
+    if (lv_screen_active() == s_settings) settings_tick();
     live_tick();
     bsp_display_unlock();
 }

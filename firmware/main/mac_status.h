@@ -10,6 +10,8 @@
 
 void mac_status_start(void);
 bool mac_working(void);
+// The Mac bridge answered recently (false until it does, or without Wi-Fi).
+bool mac_online(void);
 // Name of the first running job, for the status line. Empty if none.
 const char *mac_task_name(void);
 int mac_task_count(void);

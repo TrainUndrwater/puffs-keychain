@@ -92,12 +92,13 @@ through.
 * **When:** For a few seconds whenever it wakes up: a tap, a double-tap,
   picking it up, or BOOT.
 
-### Settings (proposed)
+### Settings
 
 ![Settings](guide-images/settings.jpg)
 
 * **Swipe up, then Settings:** A status screen with battery, Wi-Fi, the Mac
   bridge, files waiting to sync and always-on.
+  * It updates every second while it's open. Swipe down to close it.
 
 ## Buttons and gestures
 

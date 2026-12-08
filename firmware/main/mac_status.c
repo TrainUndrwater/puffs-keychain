@@ -14,6 +14,7 @@
 static const char *TAG = "mac";
 static SemaphoreHandle_t s_lock;
 static bool s_working;
+static volatile bool s_online;
 static int s_count;
 static char s_task[48];
 static char s_wkind[12];
@@ -86,7 +87,10 @@ static void poll_task(void *arg)
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(POLL_MS));
         if (!sync_connected() || talk_busy()) {
-            if (!sync_connected()) forget();
+            if (!sync_connected()) {
+                s_online = false;
+                forget();
+            }
             continue;
         }
         esp_http_client_config_t cfg = { .url = url, .timeout_ms = 3000 };
@@ -106,11 +110,18 @@ static void poll_task(void *arg)
         esp_http_client_cleanup(c);
         if (ok) {
             failures = 0;
+            s_online = true;
         } else if (++failures == 3) {   // bridge not running: stop showing old jobs
             ESP_LOGI(TAG, "bridge not answering /status");
+            s_online = false;
             forget();
         }
     }
+}
+
+bool mac_online(void)
+{
+    return s_online;
 }
 
 void mac_status_start(void)

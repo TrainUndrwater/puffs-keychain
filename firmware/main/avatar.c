@@ -27,10 +27,13 @@ static const critter_t C = { "Mote", 0xB9A6F2, 0xE6DDFC, 0xF2B6D2, 0xF6A9C4 };
 #define COL_OK       0x56D67A
 #define COL_INK      0x1B1530
 #define COL_ASK      0xC9A8FF
+#define COL_AON      0x34D36B   // always-on recording
 
 // -------------------------------------------------------------------- state
 
 static lv_obj_t *s_scr, *s_critter, *s_body, *s_eye[2], *s_shine[2], *s_mouth, *s_omouth;
+static lv_obj_t *s_aon_ring, *s_aon_label;
+static bool s_aon;
 static lv_obj_t *s_cheek[2], *s_ring, *s_badge, *s_zz, *s_timer, *s_status;
 static lv_obj_t *s_bubble[3], *s_body_img, *s_sprite, *s_rain[14];
 static lv_obj_t *s_sleep_z[3], *s_star[3], *s_dust[3];
@@ -349,11 +352,12 @@ void avatar_init(void)
     lv_obj_remove_flag(s_scr, LV_OBJ_FLAG_SCROLLABLE);
     // taps (EV_TOUCH) come from nav.c, which tells taps from drags
 
-    // edge ring for listening / recording / syncing
+    // edge ring for listening / recording / syncing; sits 14 px in, so the
+    // always-on ring stays visible outside it
     s_ring = lv_arc_create(s_scr);
     lv_obj_remove_flag(s_ring, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_style(s_ring, NULL, LV_PART_KNOB);
-    lv_obj_set_size(s_ring, 456, 456);
+    lv_obj_set_size(s_ring, 438, 438);
     lv_obj_center(s_ring);
     lv_arc_set_bg_angles(s_ring, 0, 360);
     lv_arc_set_angles(s_ring, 0, 360);
@@ -664,6 +668,37 @@ void avatar_set_body_image(const lv_image_dsc_t *img)
         lv_obj_set_style_bg_opa(s_body, LV_OPA_TRANSP, 0);
         lv_obj_set_style_shadow_opa(s_body, LV_OPA_TRANSP, 0);
     }
+    bsp_display_unlock();
+}
+
+void avatar_set_always_on(bool on)
+{
+    if (on == s_aon && s_aon_ring) return;
+    s_aon = on;
+    bsp_display_lock(-1);
+    if (!s_aon_ring) {
+        lv_obj_t *top = lv_layer_top();
+        s_aon_ring = lv_arc_create(top);
+        lv_obj_remove_flag(s_aon_ring, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_style(s_aon_ring, NULL, LV_PART_KNOB);
+        lv_obj_set_size(s_aon_ring, 464, 464);
+        lv_obj_center(s_aon_ring);
+        lv_arc_set_bg_angles(s_aon_ring, 0, 360);
+        lv_arc_set_angles(s_aon_ring, 0, 360);
+        lv_obj_set_style_arc_opa(s_aon_ring, LV_OPA_TRANSP, LV_PART_MAIN);
+        lv_obj_set_style_arc_width(s_aon_ring, 5, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_rounded(s_aon_ring, false, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_color(s_aon_ring, lv_color_hex(COL_AON), LV_PART_INDICATOR);
+
+        s_aon_label = lv_label_create(top);
+        lv_obj_set_style_text_font(s_aon_label, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(s_aon_label, lv_color_hex(COL_AON), 0);
+        lv_obj_remove_flag(s_aon_label, LV_OBJ_FLAG_CLICKABLE);
+        lv_label_set_text(s_aon_label, LV_SYMBOL_BULLET " Always-on recording");
+        lv_obj_align(s_aon_label, LV_ALIGN_TOP_MID, 0, 52);
+    }
+    hide(s_aon_ring, !on);
+    hide(s_aon_label, !on);
     bsp_display_unlock();
 }
 

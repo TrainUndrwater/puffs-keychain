@@ -115,22 +115,14 @@ static void screen_maybe_sleep(bool busy)
 
 static void show_status_line(void)
 {
+    // One small line: battery, Wi-Fi (when connected), files waiting to sync.
     power_status_t p = power_read();
-    char line[320];
+    char batt[24], line[96];
     int files = storage_count_inbox();
-    if (p.battery) {
-        snprintf(line, sizeof(line), "%d%%%s  |  %d waiting%s", p.percent, p.charging ? " " LV_SYMBOL_CHARGE : "",
-                 files, sync_connected() ? "  |  " LV_SYMBOL_WIFI : "");
-    } else {
-        snprintf(line, sizeof(line), "USB power  |  %d waiting%s", files, sync_connected() ? "  |  " LV_SYMBOL_WIFI : "");
-    }
-    if (MILESTONE >= 5) {
-        // weather and today's suggestion, when the Mac has them
-        size_t n = strlen(line);
-        const char *w = mac_weather_text(), *sg = mac_suggestion();
-        if (*w) n += snprintf(line + n, sizeof(line) - n, "\n%s", w);
-        if (*sg && n < sizeof(line)) snprintf(line + n, sizeof(line) - n, "\n%s", sg);
-    }
+    if (p.battery) snprintf(batt, sizeof(batt), LV_SYMBOL_BATTERY_3 " %d%%%s", p.percent, p.charging ? " " LV_SYMBOL_CHARGE : "");
+    else snprintf(batt, sizeof(batt), LV_SYMBOL_USB " USB");
+    snprintf(line, sizeof(line), "%s%s    " LV_SYMBOL_UPLOAD " %d to sync", batt,
+             sync_connected() ? "    " LV_SYMBOL_WIFI : "", files);
     avatar_set_status(line);
 }
 
@@ -247,7 +239,6 @@ void app_main(void)
                     bool on = !audio_ambient_enabled();
                     audio_set_ambient(on);
                     audio_beep(on ? 990 : 440, 80);
-                    nav_toast(on ? "Always-on recording on" : "Always-on recording off");
                     ESP_LOGI(TAG, "always-on capture %s", on ? "ON" : "OFF (privacy)");
                 }
                 break;
@@ -471,6 +462,7 @@ void app_main(void)
             if (dozed_long || idle_motion_wake) pwrsleep_now();
         }
 
+        avatar_set_always_on(MILESTONE >= 3 && audio_ambient_enabled());
         avatar_tick();
         nav_tick();
         screen_maybe_sleep(audio_note_active() || syncing || talk != TALK_IDLE);
