@@ -139,7 +139,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<I", fixed, 40)[0], len(fixed) - 44)
 
     def test_meeting_summary(self):
-        fake = {"title": "Trip planning: Seattle", "summary": ["Picked dates", "Booked nothing yet"],
+        fake = {"title": "Trip planning: Lisbon", "summary": ["Picked dates", "Booked nothing yet"],
                 "decisions": ["Go in March"],
                 "action_items": [{"task": "Book the ferry", "owner": "Sam", "due": "Friday"},
                                  {"task": "Pack", "owner": "", "due": ""}]}
@@ -147,18 +147,18 @@ class SyncTest(unittest.TestCase):
         orig = puffs_sync.claude_summary
         puffs_sync.claude_summary = lambda c, t: fake
         try:
-            title, md = puffs_sync.summarize(cfg, "we planned the trip to Seattle in March")
+            title, md = puffs_sync.summarize(cfg, "we planned the trip to Lisbon in March")
             self.assertEqual(puffs_sync.summarize(dict(cfg, summarize="off"), "a b c d"), ("", ""))
             self.assertEqual(puffs_sync.summarize(dict(cfg, summary_min_words=99), "a b c"), ("", ""))
         finally:
             puffs_sync.claude_summary = orig
-        self.assertEqual(title, "Trip planning: Seattle")
+        self.assertEqual(title, "Trip planning: Lisbon")
         self.assertIn("## Action items\n- [ ] Book the ferry (Sam, due Friday)\n- [ ] Pack", md)
         self.assertIn("## Decisions\n- Go in March", md)
         import datetime as dt
         out = puffs_sync.write_note(cfg, dt.datetime(2026, 12, 8, 9, 30), 600, "transcript here",
                                     Path("/x.wav"), md, title)
-        self.assertEqual(out.name, "2026-12-08 093000 Trip planning Seattle.md")
+        self.assertEqual(out.name, "2026-12-08 093000 Trip planning Lisbon.md")
         body = out.read_text()
         self.assertLess(body.index("## Summary"), body.index("## Transcript"))
         self.assertIn("meeting]", body)
