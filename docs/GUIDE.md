@@ -2,11 +2,11 @@
 
 A plain-language guide to everything the keychain and the Mac side can do.
 For pictures of every pose, open [guide.html](guide.html) in a browser
-(it reads the images in `docs/guide/`). For flashing, see
+(the pictures are built into the page, so it opens on its own). For flashing, see
 [FLASHING.md](FLASHING.md); for build milestones, [MILESTONES.md](MILESTONES.md).
 
 **Keep this file and guide.html up to date whenever a feature changes.**
-Rebuild the pictures with `python3 tools/make_guide_images.py`.
+Rebuild the pictures in guide.html with `python3 tools/make_guide_images.py`.
 
 ## The idea
 
