@@ -420,7 +420,12 @@ def build():
         img = make()
         img = img.resize((img.width * 260 // 466, img.height * 260 // 466), Image.LANCZOS)
         md_img[key] = keep(key, img, "JPEG", quality=85)
-        make().save(Path("/tmp") / f"guide-{key}.png")   # full size, for review
+        full = make()
+        full.save(Path("/tmp") / f"guide-{key}.png")   # full size, for review
+        big = full.resize((full.width * 480 // 466, full.height * 480 // 466), Image.LANCZOS)
+        buf = io.BytesIO()
+        big.save(buf, "JPEG", quality=84)              # the web page gets sharper pictures
+        data[key] = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
     for name, _ in CHARACTERS:
         sheet = Image.open(ROOT / "avatar" / "sheets" / f"{name}.png")
         cell = sheet_cell(sheet)
@@ -644,38 +649,76 @@ Original audio is kept in `~/Puffs/audio`.
 # ------------------------------------------------------------ tiny Markdown -> HTML for this guide
 
 CSS = """
-:root { --bg:#14110f; --card:#1f1b18; --ink:#f3ede4; --muted:#bdb3a6; --accent:#f08a3c; --line:#3a332d; --green:#34d36b; }
-* { box-sizing:border-box; }
-body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-main { max-width:980px; margin:0 auto; padding:40px 24px 80px; }
-h1 { font-size:40px; margin:0 0 4px; } h2 { margin:48px 0 12px; font-size:26px; border-top:1px solid var(--line); padding-top:28px; }
-h3 { margin:28px 0 8px; font-size:21px; }
-a { color:var(--accent); } code { background:#2a2420; padding:1px 6px; border-radius:6px; font-size:15px; }
-table { border-collapse:collapse; width:100%; margin:8px 0 16px; background:var(--card); border-radius:12px; overflow:hidden; }
-th, td { text-align:left; padding:10px 14px; border-bottom:1px solid var(--line); vertical-align:middle; }
-th { color:var(--muted); font-weight:600; font-size:14px; text-transform:uppercase; letter-spacing:.04em; }
-td img { border-radius:50%; background:#000; width:110px; height:110px; }
-li { margin:4px 0; } li ul { margin:4px 0; }
-.shots { display:flex; flex-wrap:wrap; gap:18px; align-items:center; margin:12px 0; }
-.shots img { width:240px; height:auto; border-radius:50%; background:#000; box-shadow:0 0 0 5px #3a332d; }
-.shots img.device { border-radius:24px; width:300px; box-shadow:none; }
-.shots .arrow { color:var(--muted); font-size:28px; }
-blockquote { margin:12px 0; padding:12px 18px; border-left:5px solid var(--green); background:var(--card); border-radius:10px; }
-blockquote p { margin:0; }
-.row { display:grid; grid-template-columns:150px 200px 1fr; gap:18px; align-items:center; background:var(--card); border-radius:16px; padding:14px 18px; margin:12px 0; }
-.row .g { text-align:center; } .row .g b { display:block; margin-top:2px; }
-.row p { margin:0; color:var(--muted); }
-.row > img { width:190px; border-radius:50%; background:#000; }
-.pick { display:flex; gap:8px; margin:16px 0 20px; }
-.pick label { background:var(--card); border:1px solid var(--line); border-radius:999px; padding:8px 18px; cursor:pointer; }
-.critters input { position:absolute; opacity:0; }
-#c-tansy:checked ~ .pick label[for=c-tansy], #c-flurry:checked ~ .pick label[for=c-flurry], #c-juniper:checked ~ .pick label[for=c-juniper] { background:var(--accent); color:#1a120b; font-weight:600; border-color:var(--accent); }
-.poses { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:16px; }
-.pose { margin:0; background:var(--card); border-radius:16px; padding:16px; text-align:center; }
-.pose img { border-radius:50%; background:#000; width:150px; height:150px; display:none; }
-.pose figcaption b { display:block; font-size:18px; margin-top:8px; } .pose span { color:var(--muted); font-size:15px; }
-#c-tansy:checked ~ .poses img.tansy, #c-flurry:checked ~ .poses img.flurry, #c-juniper:checked ~ .poses img.juniper { display:inline; }
-@media (max-width:720px) { .row { grid-template-columns:1fr; text-align:center; } }
+/* VOICE: warm, playful gadget manual; short sentences, one idea per row
+   IDEA: the keychain's own screens: round amber, cream bubbles, charcoal glass
+   PICTURE: the device in the hero, then each screen beside its words
+   COLOUR and TYPE: cream ground, charcoal hero, amber lead, green only for always-on; Nunito
+   LAYOUT: hero, sticky menu, alternating picture/text rows, critter picker, tables */
+:root{color-scheme:light dark;--bg:light-dark(#fbf6ee,#151210);--panel:light-dark(#fff,#201b17);--ink:light-dark(#2a2420,#f3ede4);--muted:light-dark(#6f655b,#b9ae9f);--amber:#f2be4a;--orange:#ee8a2a;--green:#2fb85c;--line:light-dark(#eadfce,#332b25);--code:light-dark(#f3eadc,#2a231e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Nunito,system-ui,sans-serif;overflow-x:clip}
+html{scroll-padding-top:72px;scroll-behavior:smooth}
+a{color:var(--orange)} code{background:var(--code);padding:1px 6px;border-radius:6px;font-size:.88em;overflow-wrap:anywhere}
+pre{background:#1b1714;color:#f3ede4;padding:16px 18px;border-radius:14px;overflow-x:auto;font-size:14px}
+.wrap{max-width:1100px;margin:0 auto;padding:0 max(4vw,16px)}
+.hero{background:#1b1714;color:#f3ede4;padding:clamp(28px,5vw,64px) 0}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:clamp(20px,4vw,56px);align-items:center}
+.hero h1{font-size:clamp(38px,5vw,56px);line-height:1.04;margin:0 0 14px;font-weight:900;text-wrap:balance}
+.hero h1 span{color:var(--amber)}
+.hero p{color:#cfc4b5;font-size:18px;margin:0 0 12px;max-width:34em}
+.hero b{color:#fff}
+.pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.pills span{background:#2b2520;border:1px solid #3d352e;border-radius:999px;padding:6px 14px;font-weight:700;font-size:15px}
+.hero figure{margin:0}.hero figure img{width:100%;border-radius:28px;display:block}
+nav{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;gap:6px;overflow-x:auto;padding-block:10px}
+nav a{flex:none;color:var(--ink);text-decoration:none;font-weight:800;font-size:15px;padding:8px 14px;border-radius:999px}
+nav a:hover,nav a:focus-visible{background:var(--panel);outline:2px solid var(--orange)}
+section{padding:clamp(32px,5vw,60px) 0;border-bottom:1px solid var(--line)}
+section.alt{background:var(--panel)}
+h2{font-size:clamp(30px,3.6vw,40px);line-height:1.1;margin:0 0 10px;font-weight:900;text-wrap:balance}
+h3{font-size:26px;margin:0 0 8px;line-height:1.15}
+.lede{color:var(--muted);font-size:18px}
+.row{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:clamp(20px,4vw,48px);align-items:center;padding:26px 0;border-top:1px solid var(--line)}
+.row.flip{grid-template-columns:minmax(0,1fr) minmax(0,300px)}
+.row.flip .pic{order:2}
+.pic{display:grid;gap:14px;justify-items:center}
+.pic img{width:100%;max-width:300px;border-radius:50%;background:#000;box-shadow:0 0 0 8px #2b2520,0 18px 40px #0004;display:block}
+.pic img.device{border-radius:24px;box-shadow:0 18px 40px #0004}
+.pic.many{grid-template-columns:repeat(3,minmax(0,1fr))}
+.row.wide{grid-template-columns:1fr}.row.wide .pic.many img{max-width:240px}
+.tag{display:inline-block;font-weight:900;font-size:14px;border-radius:8px;padding:2px 10px;margin-bottom:8px;color:#1c120a;background:var(--amber)}
+.tag.green{background:var(--green);color:#fff}
+ul{padding-left:22px;margin:10px 0}li{margin:6px 0}li::marker{color:var(--orange)}
+li b{color:var(--ink)}
+.note{background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--green);border-radius:14px;padding:12px 16px;margin:14px 0;font-weight:700}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;margin-top:10px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:16px;display:grid;grid-template-columns:96px minmax(0,1fr);gap:14px;align-items:center}
+.card svg{width:96px;height:96px}
+.card img{grid-column:1/-1;width:100%;max-width:200px;justify-self:center;border-radius:50%;background:#000}
+.card h3{font-size:20px;margin:0 0 4px}.card p{margin:0;color:var(--muted);font-size:15.5px}
+.tablewrap{overflow-x:auto;margin:12px 0}
+table{border-collapse:separate;border-spacing:0;width:100%;background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+th,td{text-align:left;padding:11px 16px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+th{font-size:14px;color:var(--muted);font-weight:800;background:color-mix(in srgb,var(--amber) 14%,var(--panel))}
+.critters input{position:absolute;opacity:0;pointer-events:none}
+.pick{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 22px}
+.pick label{font-weight:800;background:var(--bg);border:2px solid var(--line);border-radius:999px;padding:9px 18px;min-height:44px;display:inline-flex;align-items:center;cursor:pointer}
+#c-tansy:checked~.pick label[for=c-tansy],#c-flurry:checked~.pick label[for=c-flurry],#c-juniper:checked~.pick label[for=c-juniper]{background:var(--orange);border-color:var(--orange);color:#fff}
+.critters input:focus-visible~.pick label{outline:2px dashed var(--orange)}
+.poses{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:18px}
+.pose{margin:0;text-align:center}
+.pose img{width:100%;max-width:160px;aspect-ratio:1;border-radius:50%;background:#000;display:none;margin:0 auto}
+#c-tansy:checked~.poses img.tansy,#c-flurry:checked~.poses img.flurry,#c-juniper:checked~.poses img.juniper{display:block}
+.pose b{display:block;font-size:18px;margin-top:6px}.pose span{color:var(--muted);font-size:15px}
+.doze{display:flex;gap:20px;align-items:center;margin-top:22px}
+.doze img{width:120px;border-radius:50%;image-rendering:pixelated;flex:none}
+footer{padding:36px 0;color:var(--muted);font-size:15px}
+@media(max-width:720px){.hero .wrap,.row,.row.flip{grid-template-columns:1fr}.row.flip .pic{order:0}.card{grid-template-columns:72px minmax(0,1fr)}.card svg{width:72px;height:72px}}
+@media(max-width:600px){table{font-size:14px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 """
 
 
@@ -687,129 +730,208 @@ def inline(s: str, data) -> str:
     return s
 
 
+def slug(t: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", t.lower()).strip("-")
+
+
+def bullets(items, data) -> str:
+    o, depth = [], -1
+    for lvl, text, _ in items:
+        while depth < lvl:
+            o.append("<ul>")
+            depth += 1
+        while depth > lvl:
+            o.append("</li></ul>")
+            depth -= 1
+        if o and not o[-1].endswith("<ul>"):
+            o.append("</li>")
+        o.append(f"<li>{inline(text, data)}")
+    while depth >= 0:
+        o.append("</li></ul>")
+        depth -= 1
+    return "".join(o)
+
+
 def md_to_html(md: str, data) -> str:
-    def img_html(alt, path):
+    """Turn the guide's Markdown into the styled page: hero, menu, one section
+    per ## heading, and a picture-beside-text row per ### block."""
+    def img_tag(alt, path):
         key = Path(path).stem
         cls = ' class="device"' if key in ("walkie", "pwr") else ""
         return f'<img{cls} src="{data[key]}" alt="{html.escape(alt)}">'
 
-    out, lines, i = [], md.split("\n"), 0
-    in_poses = False
+    lines = md.split("\n")
+    # --- split into ## sections, each a list of tokens
+    sections, cur = [], None
+    i = 0
     while i < len(lines):
         ln = lines[i]
-        if not ln.strip():
+        if ln.startswith("# "):
             i += 1
             continue
-        if len(out) == 2 and not ln.startswith("#"):
-            # the Markdown preamble is about the files; the page has its own lead line
+        if ln.startswith("## "):
+            cur = {"title": ln[3:].strip(), "tokens": []}
+            sections.append(cur)
             i += 1
             continue
-        m = re.match(r"(#+) (.*)", ln)
-        if m:
-            n = len(m.group(1))
-            out.append(f"<h{n}>{inline(m.group(2), data)}</h{n}>")
-            if n == 1:
-                out.append('<p style="color:var(--muted);font-size:19px">Everything the keychain and its Mac companion can do, in plain language.</p>')
+        if cur is None or not ln.strip():
             i += 1
             continue
-        if ln.startswith("| Pose |"):
-            # the pose table becomes a picker with every critter animated
-            i += 2
-            rows = []
-            while i < len(lines) and lines[i].startswith("|"):
-                cells = [c.strip() for c in lines[i].strip("|").split("|")]
-                st = re.search(r"tansy-(\w+)", cells[1]).group(1)
-                rows.append((st, cells[0], cells[2]))
-                i += 1
-            o = ['<div class="critters">']
-            for k, (name, label) in enumerate(CHARACTERS):
-                o.append(f'<input type="radio" name="critter" id="c-{name}"{" checked" if k == 0 else ""}>')
-            o.append('<div class="pick">' + "".join(f'<label for="c-{n}">{l}</label>' for n, l in CHARACTERS) + "</div>")
-            o.append('<div class="poses">')
-            for st, label, text in rows:
-                imgs = "".join(f'<img class="{n}" src="{data[n + "-" + st]}" alt="{label}">' for n, _ in CHARACTERS)
-                o.append(f'<figure class="pose">{imgs}<figcaption><b>{label}</b><span>{inline(text, data)}</span></figcaption></figure>')
-            o.append("</div></div>")
-            out.append("".join(o))
-            continue
-        if ln.startswith("|"):
-            rows = []
-            while i < len(lines) and lines[i].startswith("|"):
-                rows.append([c.strip() for c in lines[i].strip("|").split("|")])
-                i += 1
-            t = ["<table><tr>" + "".join(f"<th>{inline(c, data)}</th>" for c in rows[0]) + "</tr>"]
-            for r in rows[2:]:
-                t.append("<tr>" + "".join(f"<td>{inline(c, data)}</td>" for c in r) + "</tr>")
-            out.append("".join(t) + "</table>")
-            continue
-        if ln.startswith("!["):
-            imgs = re.findall(r"!\[([^\]]*)\]\(([^)]+)\)", ln)
-            sep = '<span class="arrow">&rarr;</span>' if len(imgs) > 1 and "tray" in imgs[0][1] else ""
-            out.append('<div class="shots">' + sep.join(img_html(a, p) for a, p in imgs) + "</div>")
+        t = cur["tokens"]
+        if ln.startswith("### "):
+            t.append(("h3", ln[4:].strip()))
             i += 1
-            continue
-        if ln.startswith(">"):
+        elif ln.startswith("!["):
+            t.append(("imgs", re.findall(r"!\[([^\]]*)\]\(([^)]+)\)", ln)))
+            i += 1
+        elif ln.startswith(">"):
             body = []
             while i < len(lines) and lines[i].startswith(">"):
                 body.append(lines[i].lstrip("> ").rstrip())
                 i += 1
-            out.append(f"<blockquote><p>{inline(' '.join(body), data)}</p></blockquote>")
-            continue
-        if re.match(r"\d+\. |\* ", ln):
-            # nested bullets: "* " at indent 0 or 2, continuation lines indented
-            items = []   # (level, text, [images])
-            while i < len(lines) and (re.match(r"\s*(\* |\d+\. )", lines[i]) or (lines[i].startswith("  ") and lines[i].strip())):
-                cur = lines[i]
-                m2 = re.match(r"(\s*)(\* |\d+\. )(.*)", cur)
-                if m2:
-                    items.append([len(m2.group(1)) // 2, m2.group(3), []])
-                elif cur.strip().startswith("!["):
-                    items[-1][2] += re.findall(r"!\[([^\]]*)\]\(([^)]+)\)", cur)
-                else:
-                    items[-1][1] += " " + cur.strip()
+            t.append(("note", inline(" ".join(body), data)))
+        elif ln.startswith("```"):
+            j = i + 1
+            while not lines[j].startswith("```"):
+                j += 1
+            t.append(("html", "<pre><code>" + html.escape("\n".join(lines[i + 1:j])) + "</code></pre>"))
+            i = j + 1
+        elif ln.startswith("|"):
+            rows = []
+            while i < len(lines) and lines[i].startswith("|"):
+                rows.append([c.strip() for c in lines[i].strip("|").split("|")])
                 i += 1
-                while i < len(lines) and not lines[i].strip() and i + 1 < len(lines) and lines[i + 1].startswith("  ![" ):
-                    i += 1
-            if items and items[0][2]:
-                # gesture rows: diagram on the left, screen and words on the right
-                rows = {r[1]: r for r in section_rows()}
-                for _, text, imgs in items:
-                    lab = re.match(r"\*\*(.+?):\*\* (.*)", text)
-                    g = rows[lab.group(1)][0]
-                    out.append(f'<div class="row"><div class="g">{G[g]}<b>{html.escape(lab.group(1))}</b></div>'
-                               + "".join(img_html(a, p) for a, p in imgs)
-                               + f'<p>{inline(lab.group(2), data)}</p></div>')
-                continue
-            o, depth = [], -1
-            for lvl, text, _ in items:
-                while depth < lvl:
-                    o.append("<ul>")
-                    depth += 1
-                while depth > lvl:
-                    o.append("</li></ul>")
-                    depth -= 1
-                if o and not o[-1].endswith("<ul>"):
-                    o.append("</li>")
-                o.append(f"<li>{inline(text, data)}")
-            while depth >= 0:
-                o.append("</li></ul>")
-                depth -= 1
-            out.append("".join(o))
-            continue
-        para = [ln.strip()]
-        i += 1
-        while i < len(lines) and lines[i].strip() and not re.match(r"(#|\||!\[|\* |>|\d+\. )", lines[i]):
-            para.append(lines[i].strip())
+            t.append(("table", rows))
+        elif re.match(r"\* ", ln):
+            items = []
+            while i < len(lines) and (re.match(r"\s*\* ", lines[i]) or (lines[i].startswith("  ") and lines[i].strip())):
+                m2 = re.match(r"(\s*)\* (.*)", lines[i])
+                if m2:
+                    items.append([len(m2.group(1)) // 2, m2.group(2), []])
+                elif lines[i].strip().startswith("!["):
+                    items[-1][2] += re.findall(r"!\[([^\]]*)\]\(([^)]+)\)", lines[i])
+                else:
+                    items[-1][1] += " " + lines[i].strip()
+                i += 1
+            t.append(("list", items))
+        else:
+            para = [ln.strip()]
             i += 1
-        out.append(f"<p>{inline(' '.join(para), data)}</p>")
+            while i < len(lines) and lines[i].strip() and not re.match(r"(#|\||!\[|\* |>|```)", lines[i]):
+                para.append(lines[i].strip())
+                i += 1
+            t.append(("p", inline(" ".join(para), data)))
+
+    def render_table(rows):
+        if rows[0][0] == "Pose":
+            o = ['<div class="critters">']
+            for k, (n, _) in enumerate(CHARACTERS):
+                o.append(f'<input type="radio" name="critter" id="c-{n}"{" checked" if k == 0 else ""} aria-label="{n}">')
+            o.append('<div class="pick">' + "".join(f'<label for="c-{n}">{l}</label>' for n, l in CHARACTERS) + "</div>")
+            o.append('<div class="poses">')
+            for r in rows[2:]:
+                st = re.search(r"tansy-(\w+)", r[1]).group(1)
+                imgs = "".join(f'<img class="{n}" src="{data[n + "-" + st]}" alt="{r[0]}">' for n, _ in CHARACTERS)
+                o.append(f'<figure class="pose">{imgs}<b>{r[0]}</b><span>{inline(r[2], data)}</span></figure>')
+            return "".join(o) + "</div></div>"
+        t = ["<div class=\"tablewrap\"><table><tr>" + "".join(f"<th>{inline(c, data)}</th>" for c in rows[0]) + "</tr>"]
+        for r in rows[2:]:
+            t.append("<tr>" + "".join(f"<td>{inline(c, data)}</td>" for c in r) + "</tr>")
+        return "".join(t) + "</table></div>"
+
+    def render_tokens(tokens):
+        o = []
+        for kind, v in tokens:
+            if kind == "p":
+                o.append(f"<p>{v}</p>")
+            elif kind == "note":
+                o.append(f'<div class="note">{v}</div>')
+            elif kind == "html":
+                o.append(v)
+            elif kind == "table":
+                o.append(render_table(v))
+            elif kind == "imgs":
+                if len(v) == 1 and "sleep8" in v[0][1]:
+                    continue   # shown with its caption below
+                o.append('<div class="pic' + (" many" if len(v) > 2 else "") + '">' + "".join(img_tag(a, p) for a, p in v) + "</div>")
+            elif kind == "list":
+                if v and v[0][2]:   # gesture cards
+                    rows = {r[1]: r for r in section_rows()}
+                    o.append('<div class="cards">')
+                    for _, text, imgs in v:
+                        lab = re.match(r"\*\*(.+?):\*\* (.*)", text)
+                        o.append(f'<div class="card">{G[rows[lab.group(1)][0]]}<div><h3>{html.escape(lab.group(1))}</h3>'
+                                 f'<p>{inline(lab.group(2), data)}</p></div>' + "".join(img_tag(a, p) for a, p in imgs) + "</div>")
+                    o.append("</div>")
+                else:
+                    o.append(bullets(v, data))
+        return "".join(o)
+
+    TAGS = {"Walkie-talkie": "", "Note-taking": "", "Always-on": " green"}
+    out, nav, flip = [], [], False
+    idea = ""
+    for sec in sections:
+        title, tokens = sec["title"], sec["tokens"]
+        if title == "The critters and their poses":
+            tokens = [t for t in tokens if not (t[0] == "p" and t[1].startswith("While dozing"))]
+        if title == "The idea":
+            idea = " ".join(v for k, v in tokens if k == "p")
+            continue
+        sid = slug(title)
+        nav.append(f'<a href="#{sid}">{html.escape(title)}</a>')
+        body = []
+        # group into blocks: an optional ### title, then everything up to the next ###
+        blocks, curb = [], {"h3": None, "tokens": []}
+        for tok in tokens:
+            if tok[0] == "h3":
+                blocks.append(curb)
+                curb = {"h3": tok[1], "tokens": []}
+            else:
+                curb["tokens"].append(tok)
+        blocks.append(curb)
+        for b in blocks:
+            if not b["h3"] and not b["tokens"]:
+                continue
+            imgs = [t for t in b["tokens"] if t[0] == "imgs" and "sleep8" not in t[1][0][1]]
+            rest = [t for t in b["tokens"] if t not in imgs]
+            head = ""
+            if b["h3"]:
+                m = re.match(r"\d+\. (.*)", b["h3"])
+                name = m.group(1) if m else b["h3"]
+                head = (f'<span class="tag{TAGS[name]}">{html.escape(name)}</span>' if name in TAGS else "") + \
+                       (f"<h3>{inline(name, data)}</h3>" if name not in TAGS else "")
+            if imgs and len(imgs) == 1 and len(imgs[0][1]) >= 3:
+                body.append(f'<div class="row wide"><div>{head}{render_tokens(rest)}</div>{render_tokens(imgs)}</div>')
+            elif imgs:
+                cls = "row flip" if flip else "row"
+                flip = not flip
+                body.append(f'<div class="{cls}">{render_tokens(imgs)}<div>{head}{render_tokens(rest)}</div></div>')
+            else:
+                body.append((f'<div class="sub">{head}</div>' if head else "") + render_tokens(rest))
+        if title == "The critters and their poses":
+            s8 = data.get("tansy-sleep8")
+            if s8:
+                body.append(f'<div class="doze"><img src="{s8}" alt="8-color doze"><p class="lede">While dozing, the screen drops to 8 colors to save power, and the critter switches to a dithered picture.</p></div>')
+        alt = ' class="alt"' if title in ("The critters and their poses", "Wake word", "Power and sleep", "Privacy") else ""
+        out.append(f'<section id="{sid}"{alt}><div class="wrap"><h2>{html.escape(title)}</h2>{"".join(body)}</div></section>')
+
+    hero = (f'<header class="hero"><div class="wrap"><div><h1>Puffs, a pocket pal that <span>keeps everything yours</span></h1>'
+            f"<p>{idea}</p>"
+            '<div class="pills"><span>Round 1.75" AMOLED</span><span>Speech stays on your Mac</span><span>Markdown into Obsidian</span><span>Only text goes to Claude</span></div></div>'
+            f'<figure><img src="{data["walkie"]}" alt="The keychain, with the BOOT button circled"></figure></div></header>')
     return ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             "<title>Puffs: what it does</title>"
-            '<meta name="claude:search" content="A feature guide for a round-screen keychain companion with a fuzzy animated critter. '
-            'It shows each way to talk to it, every gesture next to the screen it leads to, and every pose for three critters. '
-            'Dark pages with round screen mockups, like a gadget user manual.">'
-            f"<style>{CSS}</style></head><body><main>"
-            + "\n".join(out) + "</main></body></html>\n")
+            '<meta name="claude:search" content="A feature guide for a round-screen keychain companion with a fuzzy animated critter, '
+            'similar to Meta Muse. It shows each way to talk to it, every gesture beside the screen it leads to, and every pose for three critters. '
+            'Warm cream and amber pages with round screen pictures, like a friendly gadget manual.">'
+            '<link rel="preconnect" href="https://fonts.googleapis.com">'
+            '<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;800;900&display=swap" rel="stylesheet">'
+            f"<style>{CSS}</style></head><body>{hero}"
+            f'<nav aria-label="Sections"><div class="wrap">{"".join(nav)}</div></nav><main>'
+            + "\n".join(out) +
+            '</main><footer><div class="wrap">Built by <code>tools/build_guide.py</code>, which also writes the README and docs/GUIDE.md. '
+            'MIT licensed. <a href="https://github.com/TrainUndrwater/puffs-keychain">Source on GitHub</a>.</div></footer></body></html>\n')
 
 
 if __name__ == "__main__":
