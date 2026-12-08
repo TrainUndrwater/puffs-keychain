@@ -4,14 +4,17 @@ Collects recordings from the keychain over Wi-Fi, transcribes them **on
 your Mac** with whisper.cpp, and writes Markdown:
 
 ```
-<vault>/Puffs/Notes/2026-12-08 091503 Voice note.md   one file per BOOT-button note
-<vault>/Puffs/Daily/2026-12-08.md                     always-on transcripts, one section per clip
+<vault>/Notes/2026-12-08 091503 Voice note.md   one file per BOOT-button note
+<vault>/Daily/2026-12-08.md                     always-on transcripts, one section per clip
 ~/Puffs/audio/2026/12/*.wav                            the original audio, kept
 ```
 
-`vault` is just a folder (default `~/Documents/Puffs`). Obsidian is
-optional: point `vault` at your Obsidian vault if you want the notes to
-show up there. Files are only deleted from the keychain after both the audio
+`vault` is a folder of its own, `~/Documents/Puffs` by default, meant to be
+a dedicated Obsidian vault: in Obsidian choose "Open folder as vault" and
+pick it. Everything Puffs writes lands there. To use a subfolder of a vault
+you already have instead, point `vault` at it and set `"folder": "Puffs"`.
+The path lives only in `~/.config/puffs/config.json`, which is never
+committed. Files are only deleted from the keychain after both the audio
 and the Markdown are saved on the Mac.
 
 ## Setup (one time)
@@ -44,7 +47,7 @@ While it syncs, the critter shows its "thinking" bubbles.
 
 ## What ends up in Markdown
 
-Everything is backed up to your vault by default, under `Puffs/`:
+Everything is backed up to the vault by default:
 
 * **Notetaker recordings** (the Notetaker screen):
   `Notes/<date time> <title>.md` with a meeting summary, decisions, action
@@ -93,7 +96,7 @@ strike (**state**: idle, saved, working or weather) and whether it's
 **done**. The instructions are the same every time, so they're cheap. When
 something was saved, Puffs hops and chimes. When a job you started with
 `puffs_bridge.py run` finishes, Puffs tells you without being asked. Every
-exchange is also listed in `<vault>/Puffs/Log.md` for a look back at the day.
+exchange is also listed in `<vault>/Log.md` for a look back at the day.
 
 ```bash
 pip3 install anthropic
@@ -116,7 +119,7 @@ Choose how Claude answers with `"brain"` in config.json:
 
 Other settings: `"voice"` picks a macOS voice (`say -v '?'` lists them),
 `"api_model"` picks the model (`claude-opus-5-5` by default).
-Every exchange is logged to `<vault>/Puffs/Conversations/YYYY-MM-DD.md`.
+Every exchange is logged to `<vault>/Conversations/YYYY-MM-DD.md`.
 
 
 ### Live captions and typed-out replies
@@ -172,7 +175,7 @@ The bridge prints the weather when it starts. To turn weather off, set
 
 ## Today's suggestion (from your morning brief)
 
-The keychain shows one line from `<vault>/Puffs/Today.md` when you tap the
+The keychain shows one line from `<vault>/Today.md` when you tap the
 screen, as long as the file was written today. Have your morning brief in
 Claude write that line, so no other service is involved.
 

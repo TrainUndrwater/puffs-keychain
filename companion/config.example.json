@@ -2,7 +2,7 @@
   "device": "http://puffs.local",
   "token": "paste the same CONFIG_PUFFS_SYNC_TOKEN you put in firmware/config/secrets.cfg",
   "vault": "~/Documents/Puffs",
-  "folder": "Puffs",
+  "folder": "",
   "audio_dir": "~/Puffs/audio",
   "model": "~/Puffs/models/ggml-base.en.bin",
   "whisper_bin": "whisper-cli",

@@ -602,11 +602,15 @@ Two small Python programs in `companion/`:
   * Captions, transcript, Claude, and the voice (macOS voices, played on the
     keychain's speaker).
   * The weather (Apple Weather via a Shortcut called "Puffs Weather") and
-    today's suggestion (`Puffs/Today.md`).
+    today's suggestion (`Today.md` in the vault).
   * Mac jobs started with `puffs_bridge.py run -- <command>`, which show the
     working pose and ping when done.
 
-### What lands in your vault (under `Puffs/`)
+### What lands in your Puffs vault
+
+Puffs gets its own Obsidian vault, `~/Documents/Puffs` by default (in
+Obsidian: "Open folder as vault"). Every conversation, note and transcript
+lands there. Change the path in `~/.config/puffs/config.json` on your Mac.
 
 | File | What's in it |
 |---|---|

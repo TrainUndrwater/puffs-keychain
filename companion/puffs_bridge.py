@@ -11,7 +11,7 @@ audio here. The bridge:
      files in a folder you choose, such as your Obsidian vault,
   3. turns the answer into speech with the Mac's built-in voice,
   4. streams that audio back to the keychain's speaker,
-  5. logs the exchange to <vault>/Puffs/Conversations/YYYY-MM-DD.md
+  5. logs the exchange to <vault>/Conversations/YYYY-MM-DD.md
      ("vault" is just a folder; it defaults to ~/Documents/Puffs).
 
     python3 puffs_bridge.py
@@ -60,7 +60,7 @@ BRIDGE_DEFAULTS = {
     "weather_cmd": 'shortcuts run "Puffs Weather" --output-path {out}',
     "weather_minutes": 30,
     # Today's suggestion: your morning brief writes one line here (relative to vault).
-    "suggestion_file": "Puffs/Today.md",
+    "suggestion_file": "Today.md",   # inside the vault (and "folder", if set)
 }
 SAMPLE_RATE = 16000
 
@@ -237,13 +237,13 @@ class Weather:
 # ------------------------------------------------------------ suggestion
 
 def todays_suggestion(cfg: dict) -> str | None:
-    """First real line of <vault>/Puffs/Today.md, if it was written today.
+    """First real line of <vault>/Today.md, if it was written today.
     Your morning brief in Claude writes it (see README), so nothing else is
     contacted."""
     rel = cfg.get("suggestion_file") or ""
     if not rel:
         return None
-    path = Path(cfg["vault"]).expanduser() / rel
+    path = Path(cfg["vault"]).expanduser() / cfg.get("folder", "") / rel
     try:
         if dt.date.fromtimestamp(path.stat().st_mtime) != dt.date.today():
             return None
@@ -592,7 +592,7 @@ def clean_result(meta: dict) -> dict:
 
 
 def log_activity(cfg: dict, what: str, result: str) -> None:
-    """One line per thing Puffs did, in <vault>/Puffs/Log.md, for a day in review."""
+    """One line per thing Puffs did, in <vault>/Log.md, for a day in review."""
     now = dt.datetime.now().astimezone()
     path = Path(cfg["vault"]) / cfg["folder"] / "Log.md"
     path.parent.mkdir(parents=True, exist_ok=True)
