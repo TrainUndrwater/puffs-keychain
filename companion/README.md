@@ -42,15 +42,38 @@ python3 puffs_sync.py            # keep running, checks every 60 s
 
 While it syncs, the critter shows its "thinking" bubbles.
 
-## Optional: summaries with a local model
+## What ends up in Markdown
 
-Set `summarize_cmd` to any command that reads a transcript on stdin and
-prints a summary. It's used for notes only, and is off by default. For
-example, with Ollama:
+Everything is backed up to your vault by default, under `Puffs/`:
 
-```json
-"summarize_cmd": "ollama run llama3.2 'Summarize this voice note as 1-3 bullet points:'"
-```
+* **Notetaker recordings** (BOOT tap or the notetaker screen):
+  `Notes/<date time> <title>.md` with a meeting summary, decisions, action
+  items as checkboxes, then the full transcript. Each one is also linked
+  from that day's page.
+* **Always-on recordings:** transcripts, by time, in `Daily/<date>.md`.
+  Clips with no speech in them get no text, but their audio is kept in
+  `~/Puffs/audio`.
+* **Quick asks to Claude:** each question and answer in
+  `Conversations/<date>.md`, plus one line each in `Log.md`.
+* **Mac jobs:** start and finish lines in `Log.md`.
+
+The original audio of every recording stays in `~/Puffs/audio`.
+
+## Meeting summaries
+
+Only notetaker recordings get a summary, since that's the button you press
+for a meeting. Always-on audio never does. After the transcript is ready,
+Claude (`claude-opus-5-5`) writes a title, a few bullet points, decisions
+and action items with owner and due date when someone said them. Only the
+transcript text is sent to Anthropic, never audio. It uses the same
+sign-in as the bridge (`ant auth login`, or `ANTHROPIC_API_KEY`).
+
+* Notes under 60 words are kept as-is (`summary_min_words`).
+* No internet or not signed in: the note is still saved with its
+  transcript, just without a summary.
+* `"summarize": "off"` turns it off. `summarize_cmd` swaps in a local
+  model instead, for example
+  `"summarize_cmd": "ollama run llama3.2 'Summarize this as bullet points:'"`.
 
 ## Talk to Claude (milestone 5)
 

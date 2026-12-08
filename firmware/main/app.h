@@ -8,6 +8,11 @@
 
 #define PUFFS_FW_VERSION "0.1.0"
 #define MILESTONE CONFIG_PUFFS_MILESTONE
+#ifdef CONFIG_PUFFS_WAKE_WORD
+#define CONFIG_PUFFS_WAKE_WORD_OR_0 1
+#else
+#define CONFIG_PUFFS_WAKE_WORD_OR_0 0
+#endif
 
 // What the critter is showing.
 typedef enum {
@@ -48,6 +53,7 @@ typedef enum {
     EV_RAISE,            // picked up / turned toward you
     EV_SHAKE,            // arg 1 = shake (dizzy), 2 = big shake (falls over)
     EV_MAC_DONE,         // a Mac job finished: mac_done_text() says which
+    EV_WAKE_WORD,        // the wake word was heard (shelf mode)
 } app_event_type_t;
 
 typedef enum { REC_NOTE = 0, REC_AMBIENT = 1 } rec_kind_t;

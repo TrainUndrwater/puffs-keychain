@@ -131,11 +131,46 @@ class SyncTest(unittest.TestCase):
         d = daily[0].read_text()
         self.assertIn("We talked about the trip.", d)
         self.assertNotIn("BLANK_AUDIO", d)
-        self.assertEqual(d.count("## "), 1, "noise-only clip should not add a section")
+        self.assertEqual(d.count("## "), 2, "one ambient section + one note link; noise adds nothing")
+        self.assertIn("note: [[2026-12-08 171503 Voice note]]", d)
 
         # the power-loss file got its header repaired
         fixed = next(Path(self.cfg["audio_dir"]).rglob("20261208T172000Z_amb.wav")).read_bytes()
         self.assertEqual(struct.unpack_from("<I", fixed, 40)[0], len(fixed) - 44)
+
+    def test_meeting_summary(self):
+        fake = {"title": "Trip planning: Seattle", "summary": ["Picked dates", "Booked nothing yet"],
+                "decisions": ["Go in March"],
+                "action_items": [{"task": "Book the ferry", "owner": "Sam", "due": "Friday"},
+                                 {"task": "Pack", "owner": "", "due": ""}]}
+        cfg = dict(self.cfg, summarize="claude", summary_min_words=3)
+        orig = puffs_sync.claude_summary
+        puffs_sync.claude_summary = lambda c, t: fake
+        try:
+            title, md = puffs_sync.summarize(cfg, "we planned the trip to Seattle in March")
+            self.assertEqual(puffs_sync.summarize(dict(cfg, summarize="off"), "a b c d"), ("", ""))
+            self.assertEqual(puffs_sync.summarize(dict(cfg, summary_min_words=99), "a b c"), ("", ""))
+        finally:
+            puffs_sync.claude_summary = orig
+        self.assertEqual(title, "Trip planning: Seattle")
+        self.assertIn("## Action items\n- [ ] Book the ferry (Sam, due Friday)\n- [ ] Pack", md)
+        self.assertIn("## Decisions\n- Go in March", md)
+        import datetime as dt
+        out = puffs_sync.write_note(cfg, dt.datetime(2026, 12, 8, 9, 30), 600, "transcript here",
+                                    Path("/x.wav"), md, title)
+        self.assertEqual(out.name, "2026-12-08 093000 Trip planning Seattle.md")
+        body = out.read_text()
+        self.assertLess(body.index("## Summary"), body.index("## Transcript"))
+        self.assertIn("meeting]", body)
+
+    def test_summary_failure_keeps_transcript(self):
+        def boom(c, t): raise RuntimeError("offline")
+        orig = puffs_sync.claude_summary
+        puffs_sync.claude_summary = boom
+        try:
+            self.assertEqual(puffs_sync.summarize(dict(self.cfg, summarize="claude", summary_min_words=1), "hi there"), ("", ""))
+        finally:
+            puffs_sync.claude_summary = orig
 
     def test_bad_token(self):
         dev = puffs_sync.Device(self.cfg["device"], "wrong-token")

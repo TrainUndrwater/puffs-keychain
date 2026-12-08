@@ -10,3 +10,6 @@ dependencies:
     version: "9.4.*"
   espressif/mdns:
     version: "^1.8"
+  # Offline wake word (WakeNet). Only runs when CONFIG_PUFFS_WAKE_WORD is on.
+  espressif/esp-sr:
+    version: "2.6.*"

@@ -45,7 +45,11 @@ DEFAULTS = {
     "language": "en",
     "interval": 60,
     "delete_after_sync": True,
-    "summarize_cmd": "",
+    "summarize_cmd": "",           # optional local command instead of Claude
+    # Meeting summaries for note-taking recordings: "claude" (default) or "off".
+    "summarize": "claude",
+    "summary_model": "claude-opus-5-5",
+    "summary_min_words": 60,       # shorter notes are just kept as they are
 }
 # whisper.cpp prints these for silence or noise; treat as "nothing said"
 NOISE_RE = re.compile(r"^\s*(\[[A-Z _]+\]|\([^)]*\)|\*[^*]*\*)\s*$", re.I)
@@ -133,12 +137,89 @@ def transcribe(cfg: dict, wav: Path) -> str:
     return "\n".join(lines).strip()
 
 
-def summarize(cfg: dict, text: str) -> str:
-    """Optional: pipe the transcript into a local command (e.g. an Ollama model)."""
-    if not cfg.get("summarize_cmd") or not text:
-        return ""
-    r = subprocess.run(cfg["summarize_cmd"], shell=True, input=text, capture_output=True, text=True)
-    return r.stdout.strip() if r.returncode == 0 else ""
+SUMMARY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "summary": {"type": "array", "items": {"type": "string"}},
+        "decisions": {"type": "array", "items": {"type": "string"}},
+        "action_items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "task": {"type": "string"},
+                    "owner": {"type": "string"},
+                    "due": {"type": "string"},
+                },
+                "required": ["task", "owner", "due"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["title", "summary", "decisions", "action_items"],
+    "additionalProperties": False,
+}
+SUMMARY_PROMPT = (
+    "You turn a raw voice transcript (a meeting, a conversation or someone thinking out "
+    "loud, recorded on a keychain) into clean notes. The transcript comes from speech "
+    "recognition, so fix obvious mis-hearings from context, but never invent facts. "
+    "title: 3 to 7 words naming what it was about. summary: 3 to 7 short bullet points. "
+    "decisions: anything agreed or decided (empty if none). action_items: concrete "
+    "follow-ups; owner is a name if one was said, otherwise empty; due is a date or "
+    "time if one was said, otherwise empty."
+)
+
+
+def claude_summary(cfg: dict, text: str) -> dict | None:
+    """Summary and action items from Claude. Only the transcript text is sent."""
+    import anthropic  # pip3 install anthropic
+
+    client = anthropic.Anthropic()   # uses `ant auth login` or ANTHROPIC_API_KEY
+    resp = client.messages.create(
+        model=cfg["summary_model"],
+        max_tokens=4000,
+        system=SUMMARY_PROMPT,
+        messages=[{"role": "user", "content": text}],
+        output_config={"effort": "medium",
+                       "format": {"type": "json_schema", "schema": SUMMARY_SCHEMA}},
+    )
+    if resp.stop_reason == "refusal":
+        return None
+    raw = "".join(b.text for b in resp.content if b.type == "text")
+    return json.loads(raw)
+
+
+def render_summary(s: dict) -> str:
+    out = ["## Summary"] + [f"- {b}" for b in s.get("summary", [])]
+    if s.get("decisions"):
+        out += ["", "## Decisions"] + [f"- {d}" for d in s["decisions"]]
+    if s.get("action_items"):
+        out += ["", "## Action items"]
+        for a in s["action_items"]:
+            extra = ", ".join(x for x in (a.get("owner"), f"due {a['due']}" if a.get("due") else "") if x)
+            out.append(f"- [ ] {a['task']}" + (f" ({extra})" if extra else ""))
+    return "\n".join(out)
+
+
+def summarize(cfg: dict, text: str) -> tuple[str, str]:
+    """Returns (title, Markdown sections) for a note-taking recording, or ("", "").
+    Uses Claude by default; summarize_cmd (e.g. a local model) wins if set."""
+    if not text:
+        return "", ""
+    if cfg.get("summarize_cmd"):
+        r = subprocess.run(cfg["summarize_cmd"], shell=True, input=text, capture_output=True, text=True)
+        return "", ("## Summary\n" + r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else ""
+    if cfg.get("summarize") != "claude" or len(text.split()) < cfg.get("summary_min_words", 60):
+        return "", ""
+    try:
+        s = claude_summary(cfg, text)
+    except Exception as e:   # no network, not signed in...: keep the transcript anyway
+        log(f"summary skipped: {e}")
+        return "", ""
+    if not s:
+        return "", ""
+    return s.get("title", "").strip(), render_summary(s)
 
 
 # ------------------------------------------------------------------- markdown
@@ -161,23 +242,29 @@ def fmt_time(t: dt.datetime) -> str:
     return t.strftime("%I:%M %p").lstrip("0")
 
 
-def write_note(cfg: dict, when: dt.datetime, dur: float, text: str, audio: Path, summary: str) -> Path:
+def safe_title(title: str) -> str:
+    title = re.sub(r'[\\/:*?"<>|#^\[\]]', "", title).strip()
+    return title[:60] or "Voice note"
+
+
+def write_note(cfg: dict, when: dt.datetime, dur: float, text: str, audio: Path, summary: str,
+               title: str = "") -> Path:
     folder = Path(cfg["vault"]) / cfg["folder"] / "Notes"
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{when:%Y-%m-%d %H%M%S} Voice note.md"
+    path = folder / f"{when:%Y-%m-%d %H%M%S} {safe_title(title)}.md"
     body = [
         "---",
         "type: puffs-note",
         f"recorded: {when.isoformat(timespec='seconds')}",
         f"duration_s: {round(dur)}",
         f'audio: "{audio}"',
-        "tags: [puffs, voice-note]",
+        "tags: [puffs, voice-note]" if not summary else "tags: [puffs, voice-note, meeting]",
         "---",
-        f"# Voice note, {when:%a %b} {when.day}, {fmt_time(when)}",
+        f"# {title or 'Voice note'}, {when:%a %b} {when.day}, {fmt_time(when)}",
         "",
     ]
     if summary:
-        body += ["## Summary", summary, "", "## Transcript"]
+        body += [summary, "", "## Transcript"]
     body.append(text or "_(nothing intelligible was said)_")
     path.write_text("\n".join(body) + "\n", encoding="utf-8")
     return path
@@ -199,6 +286,22 @@ def append_daily(cfg: dict, when: dt.datetime, dur: float, text: str, audio: Pat
     with open(path, "a", encoding="utf-8") as f:
         f.write(f"\n## {fmt_time(when)} ({fmt_dur(dur)})\n\n{text}\n\n<sub>audio: {audio}</sub>\n")
     return path
+
+
+def link_in_daily(cfg: dict, when: dt.datetime, dur: float, note: Path) -> None:
+    """List each note-taking recording in that day's page too, so the day reads in one place."""
+    folder = Path(cfg["vault"]) / cfg["folder"] / "Daily"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{when:%Y-%m-%d}.md"
+    if not path.exists():
+        path.write_text(
+            "---\ntype: puffs-daily\n"
+            f"date: {when:%Y-%m-%d}\ntags: [puffs, transcript]\n---\n"
+            f"# Heard on {when:%A, %B} {when.day}\n",
+            encoding="utf-8",
+        )
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(f"\n## {fmt_time(when)} ({fmt_dur(dur)}) note: [[{note.stem}]]\n")
 
 
 # ----------------------------------------------------------------------- sync
@@ -232,7 +335,9 @@ def sync_once(cfg: dict, dev: Device) -> int:
             dur = repair_wav(dest)
             text = transcribe(cfg, dest)
             if name.endswith("_note.wav"):
-                out = write_note(cfg, when, dur, text, dest, summarize(cfg, text))
+                title, summary = summarize(cfg, text)
+                out = write_note(cfg, when, dur, text, dest, summary, title)
+                link_in_daily(cfg, when, dur, out)
             else:
                 out = append_daily(cfg, when, dur, text, dest)
             log(f"{name} ({fmt_dur(dur)}) -> {out or 'silence, no text'}")

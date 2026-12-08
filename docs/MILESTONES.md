@@ -11,6 +11,7 @@ Each milestone is a separate build of the same code, selected with
 | 3 | **Always-on.** Voice-activated capture. When anyone talks, a soft teal ring shows and audio is saved in up-to-5-minute files. **PWR short press = privacy mode** (eyes close, "z Z", nothing recorded). | `*_amb.wav` files appear while people talk, none in silence. |
 | 4 | **Wi-Fi sync.** When plugged into USB the device joins your Wi-Fi as `puffs.local`. The Mac companion collects the files, transcribes them locally, and writes Markdown. | `python3 companion/puffs_sync.py --once` prints the files it synced, and notes appear in your vault. |
 | 5 | **Talk to Claude.** Hold BOOT and speak; let go and Claude answers out loud through the speaker while the critter's mouth moves. Needs `companion/puffs_bridge.py` running on the Mac. Wi-Fi stays on in this milestone. | You hear an answer, and the exchange appears in `Puffs/Conversations/`. |
+| 6 | **Wake word (shelf mode).** Everything in 5, plus: while it's plugged in, say "Hey Buddy" and then your question, no button needed. A short pause ends the question. The word is heard on the chip itself (Espressif WakeNet), so nothing leaves the keychain until it triggers. On battery it doesn't listen for the word (BOOT still works), to save the battery. | Say "Hey Buddy": a chirp and the listening face, then an answer. The serial log shows `wake: heard "Hey,Buddy"`. |
 
 ## Controls (milestone 2 and up)
 
@@ -82,6 +83,20 @@ mocks in the avatar thread (`avatar/nav/`).
   it gets back up.
 - Thresholds in `firmware/main/motion.c` are first guesses; tune on the board.
   Turn it all off with `CONFIG_PUFFS_RAISE_TO_WAKE=n`.
+
+## Wake word
+
+`./flash.sh 6` builds milestone 5 with a wake word. Change the word in
+`firmware/config/m6-wake.cfg`; free English choices include Hey Buddy, Hi
+Muse, Hey Nova, Hi Jolly and Hi Fairy. A custom word like "Hey Tansy" is a
+paid model from Espressif. The model lives in its own `model` flash
+partition, which `flash.sh` writes for you.
+
+The word is only listened for when the critter is idle, privacy mode is
+off and (by default) USB power is connected. Turn off
+`PUFFS_WAKE_PLUGGED_IN_ONLY` in menuconfig to listen on battery too, at a
+battery cost. After the word: up to 5 s to start talking, and 0.9 s of
+quiet ends the question.
 
 ## Yes/no card
 

@@ -1,4 +1,5 @@
 #include "audio.h"
+#include "wake.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -63,6 +64,7 @@ static atomic_bool s_ambient_enabled;
 static atomic_int  s_session = SESS_NONE;   // rec_kind_t or SESS_NONE
 static atomic_uint s_session_ms;
 static atomic_uint s_dropped;
+static atomic_uint s_quiet_ms;
 static volatile float s_level = -90, s_level_ch[2] = { -90, -90 };
 
 #define PTT_MAX_SAMPLES (SAMPLE_RATE * CONFIG_PUFFS_TALK_MAX_SEC_OR_30)
@@ -78,6 +80,7 @@ bool audio_ambient_enabled(void) { return atomic_load(&s_ambient_enabled); }
 bool audio_note_active(void) { return atomic_load(&s_session) == REC_NOTE; }
 bool audio_ambient_active(void) { return atomic_load(&s_session) == REC_AMBIENT; }
 uint32_t audio_session_ms(void) { return atomic_load(&s_session_ms); }
+uint32_t audio_quiet_ms(void) { return atomic_load(&s_quiet_ms); }
 float audio_level_dbfs(void) { return s_level; }
 float audio_level_ch_dbfs(int ch) { return (ch == 0 || ch == 1) ? s_level_ch[ch] : -90; }
 uint32_t audio_dropped_bytes(void) { return atomic_load(&s_dropped); }
@@ -290,6 +293,7 @@ static void capture_task(void *arg)
         bool voice = level > threshold;
         voice_run_ms = voice ? voice_run_ms + FRAME_MS : (voice_run_ms > FRAME_MS ? voice_run_ms - FRAME_MS : 0);
         quiet_ms = voice ? 0 : quiet_ms + FRAME_MS;
+        atomic_store(&s_quiet_ms, quiet_ms);
 
         int sess = atomic_load(&s_session);
 
@@ -338,6 +342,7 @@ static void capture_task(void *arg)
             session_ms = 0;
         }
         preroll_push(mono, FRAME_SAMPLES);
+        wake_feed(mono, FRAME_SAMPLES);   // no-op unless shelf mode is listening
 
         // --- push-to-talk question for Claude
         if (atomic_load(&s_ptt_on) && s_ptt_n + FRAME_SAMPLES <= PTT_MAX_SAMPLES) {

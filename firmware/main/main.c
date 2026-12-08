@@ -23,6 +23,7 @@
 #include "mac_status.h"
 #include "nav.h"
 #include "motion.h"
+#include "wake.h"
 
 static const char *TAG = "puffs";
 static QueueHandle_t s_events;
@@ -37,6 +38,17 @@ bool app_get_event(app_event_t *ev, TickType_t wait)
 {
     return xQueueReceive(s_events, ev, wait) == pdTRUE;
 }
+
+#if CONFIG_PUFFS_WAKE_WORD
+#define WAKE_PLUGGED_ONLY  CONFIG_PUFFS_WAKE_PLUGGED_IN_ONLY
+#define WAKE_END_SILENCE   CONFIG_PUFFS_WAKE_END_SILENCE_MS
+#define WAKE_NO_SPEECH     CONFIG_PUFFS_WAKE_NO_SPEECH_MS
+#else
+#define WAKE_PLUGGED_ONLY  1
+#define WAKE_END_SILENCE   900
+#define WAKE_NO_SPEECH     5000
+#endif
+#define WAKE_MAX_MS        (1000 * 20)
 
 #ifdef CONFIG_PUFFS_SYNC_ONLY_WHEN_CHARGING
 static const bool WIFI_ONLY_WHEN_CHARGING = true;
@@ -148,6 +160,9 @@ void app_main(void)
     if (MILESTONE >= 3) audio_set_ambient(true);
     if (MILESTONE >= 4) sync_init();
     if (MILESTONE >= 5) mac_status_start();
+    if (MILESTONE >= 5 && CONFIG_PUFFS_WAKE_WORD_OR_0 && wake_start() != ESP_OK) {
+        ESP_LOGW(TAG, "wake word unavailable; hold BOOT to ask");
+    }
 
     mood_t overlay = MOOD_IDLE;      // short-lived moods (saved, error)
     int64_t overlay_until = 0;
@@ -156,6 +171,10 @@ void app_main(void)
     bool syncing = false;
     enum { TALK_IDLE, TALK_ASKING, TALK_WAITING, TALK_SPEAKING } talk = TALK_IDLE;
     bool ambient_before_talk = false;
+    bool plugged = false;            // on USB power (shelf mode)
+    bool ask_by_voice = false;       // this ask began with the wake word, so silence ends it
+    bool ask_heard_voice = false;
+    int64_t ask_started = 0;
     bool confirm_pending = false;
     int64_t fell_at = 0;             // when it fell over (shake), for "I'm okay!"    // a yes/no card is up (MOOD_CONFIRM)
     int demo_mood = 0;               // milestone 1: BOOT cycles moods
@@ -220,8 +239,12 @@ void app_main(void)
                 avatar_set_status(storage_ready() ? "microSD card is full\nor failing" : "No microSD card");
                 status_until = overlay_until;
                 break;
+            case EV_WAKE_WORD:
             case EV_PTT_START:
                 if (MILESTONE >= 5 && talk == TALK_IDLE) {
+                    ask_by_voice = (ev.type == EV_WAKE_WORD);
+                    ask_heard_voice = false;
+                    ask_started = now_ms();
                     if (audio_note_active()) audio_note_toggle();   // a hold ends any note
                     // don't record our own question/answer as ambient audio
                     ambient_before_talk = audio_ambient_enabled();
@@ -239,7 +262,7 @@ void app_main(void)
                 }
                 break;
             case EV_PTT_END:
-                if (talk == TALK_ASKING) {
+                if (talk == TALK_ASKING && !ask_by_voice) {
                     size_t n;
                     audio_ptt_end(&n);
                     talk_finish(n);
@@ -356,6 +379,7 @@ void app_main(void)
         if (now_ms() - last_power > 2000) {
             last_power = now_ms();
             power_status_t p = power_read();
+            plugged = p.usb;
             if (MILESTONE >= 4) {
                 sync_enable(p.usb || !WIFI_ONLY_WHEN_CHARGING);
             }
@@ -364,6 +388,26 @@ void app_main(void)
                 ESP_LOGW(TAG, "battery critical (%d%%), stopping capture", p.percent);
                 audio_set_ambient(false);
                 if (audio_note_active()) audio_note_toggle();
+            }
+        }
+
+        // Wake word (shelf mode): listen only when idle, not muted, and (by
+        // default) plugged in. A voice ask ends itself after a pause.
+        if (MILESTONE >= 5) {
+            wake_arm(talk == TALK_IDLE && !confirm_pending && !audio_note_active() &&
+                     (MILESTONE < 3 || audio_ambient_enabled()) && (plugged || !WAKE_PLUGGED_ONLY));
+        }
+        if (talk == TALK_ASKING && ask_by_voice) {
+            int64_t t = now_ms() - ask_started;
+            uint32_t quiet = audio_quiet_ms();
+            if (t > 700 && quiet < 200) ask_heard_voice = true;   // past the wake word itself
+            bool done = (ask_heard_voice && quiet >= WAKE_END_SILENCE) || t >= WAKE_MAX_MS;
+            bool nothing = !ask_heard_voice && t >= WAKE_NO_SPEECH;
+            if (done || nothing) {
+                size_t n;
+                audio_ptt_end(&n);
+                talk_finish(nothing ? 0 : n);   // 0 = cancelled quietly
+                talk = TALK_WAITING;
             }
         }
 

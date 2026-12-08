@@ -152,6 +152,28 @@ menu "Puffs keychain recorder"
             default 350
             help
                 A shorter tap still starts/stops a note.
+        config PUFFS_WAKE_WORD
+            bool "Wake word: say it instead of holding BOOT"
+            default n
+            help
+                Runs Espressif's WakeNet on the chip. Nothing is sent anywhere
+                until the word is heard. Pick the word under ESP Speech
+                Recognition > Load Multiple Wake Words (WakeNet9 or WakeNet10).
+        config PUFFS_WAKE_PLUGGED_IN_ONLY
+            bool "Only listen for the wake word while plugged in"
+            depends on PUFFS_WAKE_WORD
+            default y
+            help
+                Shelf mode. Listening all day on the 320 mAh battery would
+                drain it; BOOT still works on battery.
+        config PUFFS_WAKE_END_SILENCE_MS
+            int "After the wake word, a pause this long ends the question (ms)"
+            depends on PUFFS_WAKE_WORD
+            default 900
+        config PUFFS_WAKE_NO_SPEECH_MS
+            int "Give up if nothing is said after the wake word (ms)"
+            depends on PUFFS_WAKE_WORD
+            default 5000
         config PUFFS_SPEAKER_VOLUME
             int "Speaker volume (0-100)"
             default 70

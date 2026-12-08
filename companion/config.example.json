@@ -9,6 +9,8 @@
   "language": "en",
   "interval": 60,
   "delete_after_sync": true,
+  "summarize": "claude",
+  "summary_min_words": 60,
   "summarize_cmd": "",
   "brain": "api",
   "api_model": "claude-opus-5-5",

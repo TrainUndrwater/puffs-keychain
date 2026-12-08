@@ -21,6 +21,8 @@ bool audio_note_active(void);
 bool audio_ambient_active(void);     // an always-on segment is being written
 uint32_t audio_session_ms(void);     // length of the current recording
 
+// How long since the voice detector last heard someone (for ending wake-word asks).
+uint32_t audio_quiet_ms(void);
 float audio_level_dbfs(void);        // latest mono level, about -90..0
 float audio_level_ch_dbfs(int ch);   // 0 = mic 1, 1 = mic 2 (self-test)
 uint32_t audio_dropped_bytes(void);  // audio lost because the card was slow

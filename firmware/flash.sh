@@ -3,6 +3,7 @@
 #
 #   ./flash.sh 0            day-one self-test
 #   ./flash.sh 2            note button
+#   ./flash.sh 6            talk to Claude + wake word on the shelf
 #   ./flash.sh 4 /dev/cu.usbmodem1101   (pick the port yourself)
 #
 # Needs ESP-IDF in this terminal first:  . ~/esp/esp-idf/export.sh
@@ -17,7 +18,8 @@ case "${1:-}" in
   3) cfg=m3-always-on ;;
   4) cfg=m4-sync ;;
   5) cfg=m5-talk ;;
-  *) echo "usage: ./flash.sh <0-5> [port]"; exit 1 ;;
+  6) cfg=m6-wake ;;
+  *) echo "usage: ./flash.sh <0-6> [port]"; exit 1 ;;
 esac
 
 if ! command -v idf.py >/dev/null; then

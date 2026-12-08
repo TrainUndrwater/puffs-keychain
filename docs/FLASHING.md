@@ -144,6 +144,10 @@ set up the Mac side: see `companion/README.md`.
 `config/secrets.cfg` (`CONFIG_PUFFS_BRIDGE_URL`) and `puffs_bridge.py`
 running on the Mac; then `./flash.sh 5`. Plug in the little speaker.
 
+**Milestone 6** is milestone 5 plus a wake word for when it sits plugged
+in on a shelf: `./flash.sh 6`, then say "Hey Buddy" and your question.
+The first flash also writes the wake word model, so it takes a bit longer.
+
 To change other settings (critter, screen timeout, voice sensitivity),
 add lines to `config/secrets.cfg`. The names are in
 `firmware/main/Kconfig.projbuild`. For example:
