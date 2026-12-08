@@ -5,7 +5,8 @@ A plain-language guide to everything the keychain and the Mac side can do.
 the pictures here live in [guide-images/](guide-images/). For flashing, see
 [FLASHING.md](FLASHING.md); for build milestones, [MILESTONES.md](MILESTONES.md).
 
-Both files are built by `python3 tools/build_guide.py`. Edit the text there
+This file, guide.html and the repo's README are built by
+`python3 tools/build_guide.py`. Edit the text there
 and rebuild whenever a feature changes.
 ## The idea
 

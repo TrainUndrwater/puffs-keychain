@@ -363,28 +363,52 @@ A plain-language guide to everything the keychain and the Mac side can do.
 the pictures here live in [guide-images/](guide-images/). For flashing, see
 [FLASHING.md](FLASHING.md); for build milestones, [MILESTONES.md](MILESTONES.md).
 
-Both files are built by `python3 tools/build_guide.py`. Edit the text there
+This file, guide.html and the repo's README are built by
+`python3 tools/build_guide.py`. Edit the text there
 and rebuild whenever a feature changes.
 """
 
 
-README_HEAD = """# Puffs: a privacy-first pocket pal
+README = """# Puffs: a privacy-first pocket pal
 
-This page is the full guide to what it does and how to use it. To build
-your own, jump to [Build your own](#build-your-own). The same guide, with
-every critter pose animated, is `docs/guide.html` (download it and open it
-in a browser).
+A DIY take on an always-listening AI keychain, like Meta's Muse, where
+**everything stays yours**. The keychain records to its own microSD card.
+Your Mac collects the audio over your home Wi-Fi, transcribes it locally
+with whisper.cpp, and writes Markdown (straight into Obsidian if you like).
+No cloud for your audio. Only text goes to Claude: the questions you ask,
+and your meeting notes so Claude can summarize them.
 
-"""
+Hold the button to talk to Claude. Your Mac turns your voice into text,
+asks Claude, and the answer plays from the keychain's own speaker.
 
-README_TAIL = """
-## Build your own
+A small fuzzy critter lives on the round screen and shows what's
+happening: listening, thinking, taking notes, working on your Mac, or
+dozing off. Pick one of three:
 
-* **Hardware:** Waveshare ESP32-S3-Touch-AMOLED-1.75-B (1.75" round 466x466
-  AMOLED, two mics, speaker, microSD, case), a 3.7 V 320 mAh LiPo with an
-  MX1.25 plug, and a microSD card of 32 GB or less.
-* **Status:** The firmware compiles against ESP-IDF 5.5 and Waveshare's
-  board package 3.0.1, but hasn't run on real hardware yet.
+| Tansy the fox | Flurry the snowman | Juniper the reindeer |
+|:---:|:---:|:---:|
+| ![Tansy](docs/guide-images/tansy-idle.webp) | ![Flurry](docs/guide-images/flurry-idle.webp) | ![Juniper](docs/guide-images/juniper-idle.webp) |
+
+## How it works
+
+| Walkie-talkie | Note-taking | Always-on |
+|:---:|:---:|:---:|
+| ![Hold BOOT and talk](docs/guide-images/live.jpg) | ![Notetaker](docs/guide-images/notes-rec.jpg) | ![Always-on recording](docs/guide-images/always-on.jpg) |
+| Hold BOOT, ask, let go. Claude answers out loud while the reply types itself out. | Swipe up, tap Notetaker, press Start. Claude adds a summary and action items. | Press PWR. It keeps only the stretches where people talk, with a green ring while it's on. |
+
+Plugged in, you can also just say **"Hey Muse"** and ask.
+
+**[Read the full guide](docs/GUIDE.md)** for every gesture, pose and
+setting, and for what lands in your vault.
+
+## Hardware
+
+* Waveshare ESP32-S3-Touch-AMOLED-1.75-B: a 1.75" round 466x466 AMOLED,
+  two mics, a speaker, microSD and a case.
+* A 3.7 V 320 mAh LiPo with an MX1.25 plug.
+* A microSD card of 32 GB or less.
+
+## What's in the repo
 
 | Folder | What's in it |
 |---|---|
@@ -392,17 +416,16 @@ README_TAIL = """
 | `companion/` | Mac scripts: collect and transcribe recordings, and the talk-to-Claude bridge |
 | `avatar/` | The critters' sprite sheets and the page that renders them |
 | `docs/FLASHING.md` | **Start here:** Mac setup, flashing, day-one hardware test |
+| `docs/GUIDE.md` | Everything it does, with pictures |
 | `docs/MILESTONES.md` | What each milestone does, controls, design notes |
-| `docs/BUILDING.md` | Keeping secrets out of git, critter sprites, credits |
+
+## Quick start
 
 ```bash
 . ~/esp/esp-idf/export.sh     # after the one-time setup in docs/FLASHING.md
 cd firmware
 ./flash.sh 0                  # day-one self-test
 ```
-
-This README, docs/GUIDE.md and docs/guide.html are all built by
-`python3 tools/build_guide.py`. Edit the text there and rebuild.
 """
 
 
@@ -635,8 +658,7 @@ Original audio is kept in `~/Puffs/audio`.
     (DOCS / "GUIDE.md").write_text("".join(md))
 
     # ---------- README.md: the same guide, so the repo's front page explains it
-    body = "".join(md[1:]).replace("](guide-images/", "](docs/guide-images/")
-    (ROOT / "README.md").write_text(README_HEAD + body + README_TAIL)
+    (ROOT / "README.md").write_text(README)
 
     # ---------- HTML (same text, pictures written into the page)
     page = md_to_html("".join(md), data)
