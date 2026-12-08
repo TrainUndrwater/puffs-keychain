@@ -1,7 +1,7 @@
 # Puffs: what it does
 
 A plain-language guide to everything the keychain and the Mac side can do.
-For pictures of every pose, open [guide.html](guide.html) in a browser
+For pictures of every pose, and a picture of each gesture next to the screen it leads to, open [guide.html](guide.html) in a browser
 (the pictures are built into the page, so it opens on its own). For flashing, see
 [FLASHING.md](FLASHING.md); for build milestones, [MILESTONES.md](MILESTONES.md).
 
