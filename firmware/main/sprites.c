@@ -17,7 +17,7 @@ typedef struct __attribute__((packed)) {
     uint16_t w, h, frames, loop_ms;
 } sprite_hdr_t;
 
-static lv_obj_t *s_img, *s_mirror;
+static lv_obj_t *s_img, *s_mirror[2];
 static volatile sprite_state_t s_want = SPR_IDLE;
 static bool s_active;
 static uint16_t s_w, s_h;
@@ -90,7 +90,8 @@ static void player_task(void *arg)
         bsp_display_lock(-1);
         lv_image_set_src(s_img, &s_dsc[slot]);
         lv_obj_invalidate(s_img);
-        if (s_mirror && lv_obj_is_visible(s_mirror)) lv_image_set_src(s_mirror, &s_dsc[slot]);
+        for (int m = 0; m < 2; m++)
+            if (s_mirror[m] && lv_obj_is_visible(s_mirror[m])) lv_image_set_src(s_mirror[m], &s_dsc[slot]);
         bsp_display_unlock();
         slot ^= 1;
         frame++;
@@ -138,5 +139,9 @@ bool sprites_start(lv_obj_t *img)
 }
 
 bool sprites_active(void) { return s_active; }
-void sprites_set_mirror(lv_obj_t *img) { s_mirror = img; }
+void sprites_set_mirror(lv_obj_t *img)
+{
+    for (int m = 0; m < 2; m++)
+        if (!s_mirror[m] || s_mirror[m] == img) { s_mirror[m] = img; return; }
+}
 void sprites_set_state(sprite_state_t st) { if (st < SPR_COUNT) s_want = st; }

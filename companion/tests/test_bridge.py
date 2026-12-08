@@ -77,12 +77,61 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(frames[0], (b"T", b"What is two plus two?"))   # the echo comes first
             self.assertEqual(frames[1][0], b"R")
             self.assertEqual(json.loads(frames[1][1]), {"state": "idle", "show": "Four.", "done": True})
-            self.assertEqual(frames[2][0], b"A")
-            self.assertGreater(len(frames[2][1]), 1000)
+            self.assertEqual(frames[2][0], b"W")   # the sentence's text and play time...
+            ms, text = frames[2][1].decode().split("\t", 1)
+            self.assertTrue(text.startswith("Four."))
+            self.assertEqual(frames[3][0], b"A")   # ...then its audio, for the keychain's speaker
+            self.assertGreater(len(frames[3][1]), 1000)
+            self.assertEqual(int(ms), len(frames[3][1]) // 32)
         self.assertIn("What is two plus two? → Four.", (Path(self.cfg["vault"]) / "Puffs" / "Log.md").read_text())
         log = next((Path(self.cfg["vault"]) / "Puffs" / "Conversations").glob("*.md")).read_text()
         self.assertIn("What is two plus two?", log)
         self.assertIn("Four.", log)
+
+    def test_live_caption(self):
+        calls = []
+        def fake(path):
+            calls.append(Path(path).stat().st_size)
+            return "Um, what about my"
+        live = puffs_bridge.LiveCaption(self.cfg, transcriber=fake, every=0.05)
+        live.start("s1")
+        live.feed("s1", b"\0" * 44)                  # the keychain's WAV header
+        live.feed("s1", b"\0" * 32000)               # one second of audio
+        import time
+        for _ in range(100):
+            if live.text("s1"):
+                break
+            time.sleep(0.02)
+        self.assertEqual(live.text("s1"), "What about my")   # filler trimmed, like the echo
+        self.assertEqual(calls[0], 44 + 32000)               # a valid WAV of the audio so far
+        live.stop("s1")
+        n = len(calls)
+        live.feed("s1", b"\0" * 32000)
+        time.sleep(0.2)
+        self.assertEqual(len(calls), n, "no more whisper runs after you let go")
+        self.assertEqual(live.text("nope"), "")
+
+    def test_claude_code_tool_use_is_working(self):
+        t = Path(self.tmp.name)
+        fake = script(t / "claude",
+            "import json\n"
+            "print(json.dumps({'type': 'system'}))\n"
+            "print(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Read'}]}}))\n"
+            "print(json.dumps({'type': 'result', 'result': 'Added it. Anything else?', 'session_id': 'abc'}))\n")
+        cfg = dict(self.cfg, brain="claude-code", claude_bin=fake)
+        brain = puffs_bridge.Brain(cfg)
+        events = list(brain.ask_stream("add milk"))
+        self.assertEqual(events[0], ("pose", "working"))
+        self.assertEqual(" ".join(v for k, v in events if k == "say"), "Added it. Anything else?")
+        self.assertEqual(brain.session_id, "abc")
+
+    def test_partial_endpoint(self):
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port, timeout=5)
+        c.request("GET", "/partial?s=unknown", headers={"X-Puffs-Token": TOKEN})
+        r = c.getresponse()
+        self.assertEqual((r.status, r.read()), (200, b""))
+        c.request("GET", "/partial?s=x", headers={"X-Puffs-Token": "wrong-token-123456789"})
+        self.assertEqual(c.getresponse().status, 401)
 
     def test_reply_reader_streams(self):
         reply = json.dumps({"state": "saved", "show": "Added to Christmas list", "done": True,

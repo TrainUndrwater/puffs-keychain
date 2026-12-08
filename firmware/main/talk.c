@@ -1,4 +1,5 @@
 #include "talk.h"
+#include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
@@ -11,9 +12,10 @@
 #include "sync.h"
 #include "wav.h"
 #include "cJSON.h"
+#include "nav.h"
 
 static const char *TAG = "talk";
-static volatile bool s_busy, s_released;
+static volatile bool s_busy, s_released, s_working;
 static volatile size_t s_total;
 static char s_err[64];
 static char s_show[96];
@@ -39,6 +41,36 @@ static void fail(const char *msg)
 {
     snprintf(s_err, sizeof(s_err), "%s", msg);
     ESP_LOGW(TAG, "%s", msg);
+}
+
+// Live captions: while you hold the button, ask the bridge every 0.7 s
+// what it has heard so far (GET /partial) and show it in your chat bubble.
+static void caption_task(void *arg)
+{
+    char url[200];
+    snprintf(url, sizeof(url), "%s/partial?s=%s", CONFIG_PUFFS_BRIDGE_URL, s_session);
+    esp_http_client_config_t cfg = { .url = url, .timeout_ms = 1500, .keep_alive_enable = true };
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    esp_http_client_set_header(c, "X-Puffs-Token", CONFIG_PUFFS_SYNC_TOKEN);
+    static char last[208];
+    last[0] = 0;
+    while (s_busy && !s_released) {
+        vTaskDelay(pdMS_TO_TICKS(700));
+        if (s_released || esp_http_client_open(c, 0) != ESP_OK) continue;
+        char text[208];
+        int n = 0;
+        if (esp_http_client_fetch_headers(c) >= 0 && esp_http_client_get_status_code(c) == 200)
+            n = esp_http_client_read(c, text, sizeof(text) - 1);
+        esp_http_client_close(c);
+        if (n <= 0 || s_released) continue;
+        text[n] = 0;
+        if (strcmp(text, last)) {
+            snprintf(last, sizeof(last), "%s", text);
+            nav_chat_partial(text);
+        }
+    }
+    esp_http_client_cleanup(c);
+    vTaskDelete(NULL);
 }
 
 static void set_caption(const char *text, size_t n)
@@ -85,6 +117,7 @@ static bool play_reply(esp_http_client_handle_t c)
                 if (got <= 0) return started;
                 if (!started) {
                     started = true;
+                    s_working = false;   // talking now
                     app_post(EV_TALK_SPEAKING, 0);
                     audio_speaker_on(true);
                 }
@@ -103,8 +136,14 @@ static bool play_reply(esp_http_client_handle_t c)
                 skip -= k;
             }
             text[keep] = 0;
-            if (type == 'T') {
+            if (type == 'P') {   // Claude is using a tool, not talking: laptop pose
+                s_working = strcmp(text, "working") == 0;
+            } else if (type == 'W') {   // "<ms>\t<sentence>": type it out while its audio plays
+                char *tab = strchr(text, '\t');
+                if (tab) nav_chat_say(tab + 1, atoi(text));
+            } else if (type == 'T') {
                 set_caption(text, keep);
+                nav_chat_heard(text);
                 snprintf(s_heard, sizeof(s_heard), "%.95s", text);
             } else if (type == 'Z') snprintf(s_answer, sizeof(s_answer), "%s", text);
             else if (type == 'R') {
@@ -151,6 +190,7 @@ static void talk_task(void *arg)
         uint8_t hdr[44];
         wav_make_header(hdr, CONFIG_PUFFS_SAMPLE_RATE, 1, 0x7FFFFFF0);
         bool ok = send_chunk(c, hdr, sizeof(hdr));
+        xTaskCreate(caption_task, "caption", 4096, NULL, 4, NULL);
         size_t sent = 0;
         for (;;) {
             size_t have;
@@ -199,6 +239,7 @@ bool talk_start(void)
     if (s_busy) return false;
     s_busy = true;
     s_released = false;
+    s_working = false;
     s_total = 0;
     s_cap_idx = 0;
     s_caption[0][0] = 0;
@@ -215,3 +256,5 @@ void talk_finish(size_t total_samples)
     s_total = total_samples;
     s_released = true;
 }
+
+bool talk_working(void) { return s_working; }

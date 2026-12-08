@@ -35,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.parse
 import time
 import wave
 from pathlib import Path
@@ -282,14 +283,19 @@ class Brain:
 
     def ask_stream(self, text: str):
         """Yields ("result", {state, show, done}) once, and ("say", sentence)
-        a sentence at a time, so speech can start early."""
+        a sentence at a time, so speech can start early. ("pose", "working")
+        means Claude is using a tool (reading files, searching) rather than
+        talking, so the critter can open its laptop until the answer comes."""
         if self._fresh():
             self.session_id, self.history = None, []
         self.last = time.time()
         if self.cfg["brain"] == "api":
             yield from self._api_stream(text)
             return
-        answer = self._answer(text)
+        if self.cfg["brain"] == "claude-code":
+            answer = yield from self._claude_code_stream(text)
+        else:
+            answer = self._answer(text)
         sentences = split_sentences(speakable(answer))
         first = re.split(r"(?<=[.!?])\s", speakable(answer), maxsplit=1)[0]
         yield "result", {"state": "idle", "show": short_line(first), "done": True}
@@ -325,6 +331,41 @@ class Brain:
         self.session_id = out.get("session_id") or self.session_id
         return (out.get("result") or "").strip()
 
+    def _claude_code_stream(self, text: str):
+        """Claude Code with streamed events, so tool use shows as "working".
+        Returns the final answer text."""
+        cmd = [self.cfg["claude_bin"], "-p", text, "--output-format", "stream-json", "--verbose",
+               "--permission-mode", "acceptEdits",
+               "--allowedTools", self.cfg["claude_tools"],
+               "--append-system-prompt", VOICE_STYLE + FILES_STYLE + self.context()]
+        if self.session_id:
+            cmd += ["--resume", self.session_id]
+        proc = subprocess.Popen(cmd, cwd=self.cfg["vault"], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        answer, working = "", False
+        try:
+            for line in proc.stdout:
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if ev.get("type") == "assistant" and not working:
+                    blocks = (ev.get("message") or {}).get("content") or []
+                    if any(b.get("type") == "tool_use" for b in blocks if isinstance(b, dict)):
+                        working = True
+                        yield "pose", "working"
+                elif ev.get("type") == "result":
+                    answer = (ev.get("result") or "").strip()
+                    self.session_id = ev.get("session_id") or self.session_id
+            proc.wait(timeout=300)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        if proc.returncode != 0 and not answer:
+            log(f"claude failed: {proc.stderr.read().strip()[-300:]}")
+            return "Sorry, Claude Code ran into a problem on the Mac."
+        return answer
+
     def _api_stream(self, text: str):
         import anthropic  # pip3 install anthropic
 
@@ -348,7 +389,13 @@ class Brain:
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
         ) as stream:
-            for chunk in stream.text_stream:
+            for event in stream:
+                if event.type == "content_block_start" and "tool_use" in event.content_block.type:
+                    yield "pose", "working"   # e.g. a server tool like web search, if one is added
+                    continue
+                if event.type != "content_block_delta" or event.delta.type != "text_delta":
+                    continue
+                chunk = event.delta.text
                 for sentence in reader.feed(chunk):
                     if not sent_result and reader.meta:
                         sent_result = True
@@ -645,11 +692,73 @@ def run_job(cfg: dict, name: str, command: list[str]) -> int:
         report("done")
 
 
+# ------------------------------------------------------- live captions
+
+class LiveCaption:
+    """Rough captions while you're still talking. As the question streams in,
+    whisper re-reads the audio so far about once a second (on the Mac, like
+    the final transcript) and the keychain polls GET /partial for it. It
+    stops the moment you let go, so the real transcript isn't slowed down."""
+
+    def __init__(self, cfg: dict, transcriber=None, every: float = 0.9):
+        self.cfg = cfg
+        self.transcribe = transcriber or (lambda path: puffs_sync.transcribe(cfg, path))
+        self.every = every
+        self._lock = threading.Lock()
+        self._sessions: dict[str, dict] = {}
+
+    def start(self, sid: str) -> None:
+        if not sid:
+            return
+        st = {"pcm": bytearray(), "text": "", "done": False, "t": time.time()}
+        with self._lock:
+            for k in [k for k, v in self._sessions.items() if time.time() - v["t"] > 120]:
+                del self._sessions[k]   # forget old asks
+            self._sessions[sid] = st
+        threading.Thread(target=self._loop, args=(st,), daemon=True).start()
+
+    def feed(self, sid: str, data: bytes) -> None:
+        st = self._sessions.get(sid)
+        if st is not None:
+            st["pcm"] += data
+
+    def stop(self, sid: str) -> None:
+        st = self._sessions.get(sid)
+        if st is not None:
+            st["done"] = True
+
+    def text(self, sid: str) -> str:
+        st = self._sessions.get(sid)
+        return st["text"] if st else ""
+
+    def _loop(self, st: dict) -> None:
+        done_upto = 0
+        while not st["done"]:
+            time.sleep(self.every)
+            pcm = bytes(st["pcm"][44:])          # skip the keychain's WAV header
+            pcm = pcm[: len(pcm) & ~1]
+            if st["done"] or len(pcm) - done_upto < 16000:   # wait for 0.5 s more audio
+                continue
+            done_upto = len(pcm)
+            try:
+                with tempfile.NamedTemporaryFile(suffix=".wav") as f:
+                    f.write(puffs_sync.wav_header(len(pcm), 16000) + pcm)
+                    f.flush()
+                    text = self.transcribe(Path(f.name))
+            except Exception as e:  # captions are a nicety; never break the ask
+                log(f"caption skipped: {e}")
+                continue
+            if not st["done"] and text:
+                st["text"] = echo_line(text)
+
+
 # ------------------------------------------------------------------ server
 
-def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Weather | None = None):
+def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Weather | None = None,
+                 live: LiveCaption | None = None):
     lock = threading.Lock()   # one question at a time
     jobs = jobs or Jobs()
+    live = live or LiveCaption(cfg)
 
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"   # needed to stream the answer in chunks
@@ -670,10 +779,14 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             return len(tok) >= 16 and hmac.compare_digest(self.headers.get("X-Puffs-Token", ""), tok)
 
         def do_GET(self):
-            if self.path != "/status":
+            path, _, query = self.path.partition("?")
+            if path not in ("/status", "/partial"):
                 return self._reply(404, b"not found")
             if not self._authorized():
                 return self._reply(401, b"bad token")
+            if path == "/partial":   # live caption of the question being asked
+                sid = urllib.parse.parse_qs(query).get("s", [""])[0]
+                return self._reply(200, device_text(live.text(sid)).encode()[:200])
             extras = {"suggestion": device_text(todays_suggestion(cfg))}
             if weather:
                 extras["weather"] = weather.for_device()
@@ -686,13 +799,18 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 return self._reply(404, b"not found")
             if not self._authorized():
                 return self._reply(401, b"bad token")
-            body = self._read_body()
+            sid = self.headers.get("X-Puffs-Session", "")[:32]
+            live.start(sid)
+            try:
+                body = self._read_body(lambda data: live.feed(sid, data))
+            finally:
+                live.stop(sid)   # you let go: the real transcript gets the Mac to itself
             if body is None:
                 return self._reply(400, b"bad upload")
             with lock:
                 self._answer(body)
 
-        def _read_body(self) -> bytes | None:
+        def _read_body(self, on_chunk=None) -> bytes | None:
             """The keychain streams the question while you hold BOOT (chunked
             upload); a plain Content-Length body works too."""
             limit = 64 * 1024 * 1024
@@ -712,7 +830,10 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     return bytes(out)
                 if len(out) + size > limit:
                     return None
-                out += self.rfile.read(size)
+                data = self.rfile.read(size)
+                out += data
+                if on_chunk:
+                    on_chunk(data)
                 self.rfile.readline(4)   # CRLF after each chunk
 
         def _chunk(self, data: bytes):
@@ -728,6 +849,15 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             for i in range(0, len(payload), 0xFFFFFF) if payload else []:
                 part = payload[i:i + 0xFFFFFF]
                 self._chunk(kind + len(part).to_bytes(3, "little") + part)
+
+        def _say(self, sentence: str):
+            """One spoken sentence: W = its text and how long it plays (so the
+            keychain can type it out in step), then A = the audio itself,
+            which plays on the keychain's own speaker."""
+            pcm = synthesize_pcm(cfg, sentence)
+            ms = len(pcm) // 32   # 16 kHz, 16-bit mono
+            self._frame(b"W", f"{ms}\t{device_text(sentence)}".encode()[:400])
+            self._frame(b"A", pcm)
 
         def _answer(self, body: bytes):
             """Transcribe, then stream the spoken answer a sentence at a time.
@@ -758,6 +888,9 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             try:
                 parts = brain.ask_stream(question) if question else iter([("say", "Sorry, I didn't catch that.")])
                 for kind, value in parts:
+                    if kind == "pose":   # Claude is doing work, not talking: laptop pose
+                        self._frame(b"P", str(value).encode())
+                        continue
                     if kind == "result":
                         result = clean_result(value)
                         self._frame(b"R", json.dumps(result).encode())
@@ -766,17 +899,17 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     if not sentence:
                         continue
                     spoken.append(sentence)
-                    self._frame(b"A", synthesize_pcm(cfg, sentence))
+                    self._say(sentence)
                     if first:
                         log(f"first audio after {time.time() - t0:.1f}s")
                         first = False
                 if not spoken:
                     spoken.append("Hmm, I don't have an answer.")
-                    self._frame(b"A", synthesize_pcm(cfg, spoken[0]))
+                    self._say(spoken[0])
             except Exception as e:
                 log(f"error: {e}")
                 try:
-                    self._frame(b"A", synthesize_pcm(cfg, "Sorry, something went wrong on the Mac."))
+                    self._say("Sorry, something went wrong on the Mac.")
                 except Exception:
                     pass
             if weather and question and WEATHER_WORDS.search(question):

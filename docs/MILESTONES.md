@@ -67,7 +67,7 @@ so measure it with the PMU's battery gauge before trusting a number.
 | Gesture | Opens |
 |---|---|
 | Swipe up on home | A light grey card bounces up over the dimmed critter: Camera (soon), Notetaker, Settings. Swipe down or tap outside to close. |
-| Swipe down on home | Chat history with Claude in big, centred bubbles (last 20 exchanges). Swipe up for home. |
+| Swipe down on home (from anywhere, mid-screen too) | The chat: big, centred bubbles above, the critter shrunk to the bottom (last 20 exchanges). During a quick ask it's live: your bubble fills in with rough captions as you talk, then Claude's reply types itself out in step with the voice. While Claude is using a tool, the small critter opens its laptop. Drag up from the small critter to close. |
 | Notetaker (from the tray) | Warm amber card: voice bars, the critter in a circle, READY or REC, a MIN SEC timer, a big Start/Stop button |
 | Settings (from the tray) | Connectivity, Appearance, Device, Agent, Security, Sound (placeholders for now) |
 | BOOT tap on any other screen | Back to home |

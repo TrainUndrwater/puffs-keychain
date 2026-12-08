@@ -29,6 +29,7 @@ LV_FONT_DECLARE(puffs_font_bold_22);   // big, readable chat text
 #define T_INK        0x2A2724
 #define T_SOON       0x6E6963
 #define CHAT_MAX     20
+#define CHAT_LIST_H  346      // chat bubbles above, the small critter below
 
 static lv_obj_t *s_home, *s_tray, *s_tray_veil, *s_notes, *s_chat_list, *s_chat_bfade, *s_settings;
 
@@ -443,7 +444,7 @@ static void build_chat(void)
     // 40 px left pad so bubbles stay centred on 233 and the scrollbar lands at x ~ 420.
     s_chat_list = lv_obj_create(chat);
     lv_obj_remove_style_all(s_chat_list);
-    lv_obj_set_size(s_chat_list, 426, 404);
+    lv_obj_set_size(s_chat_list, 426, CHAT_LIST_H);
     lv_obj_set_pos(s_chat_list, 0, 0);
     lv_obj_set_style_pad_left(s_chat_list, 40, 0);
     lv_obj_set_flex_flow(s_chat_list, LV_FLEX_FLOW_COLUMN);
@@ -461,7 +462,7 @@ static void build_chat(void)
     lv_obj_set_style_bg_color(s_chat_list, lv_color_hex(COL_TEXT), LV_PART_SCROLLBAR);
     lv_obj_set_style_bg_opa(s_chat_list, 71, LV_PART_SCROLLBAR);    // ~28%
     lv_obj_set_style_pad_top(s_chat_list, 110, LV_PART_SCROLLBAR);  // 200 px track from y = 110
-    lv_obj_set_style_pad_bottom(s_chat_list, 404 - 310, LV_PART_SCROLLBAR);
+    lv_obj_set_style_pad_bottom(s_chat_list, CHAT_LIST_H - 300, LV_PART_SCROLLBAR);
     lv_obj_set_style_pad_right(s_chat_list, 2, LV_PART_SCROLLBAR);
     lv_obj_add_event_cb(s_chat_list, chat_scroll_cb, LV_EVENT_SCROLL, NULL);
 
@@ -479,22 +480,30 @@ static void build_chat(void)
     lv_obj_set_style_bg_grad_color(s_chat_bfade, lv_color_black(), 0);
     lv_obj_set_style_bg_main_opa(s_chat_bfade, LV_OPA_TRANSP, 0);
     lv_obj_set_style_bg_grad_opa(s_chat_bfade, LV_OPA_COVER, 0);
-    lv_obj_set_pos(s_chat_bfade, 0, 376);
+    lv_obj_set_pos(s_chat_bfade, 0, CHAT_LIST_H - 28);
     lv_obj_add_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
 
-    // grabber: only a drag starting down here (y > 398) closes chat
-    lv_obj_t *grab = box(chat, 56, 7, 4, 0x9A958F);
-    lv_obj_set_pos(grab, 205, 418);
-    lv_obj_t *zone = box(chat, 466, 466 - 398, 0, 0);
+    // The critter shrinks to the bottom of the chat and is its handle: a drag
+    // starting down here closes chat. Without sprites, a grey grabber pill.
+    if (sprites_active()) {
+        lv_obj_t *mini = lv_image_create(chat);
+        lv_image_set_scale(mini, 256 * 112 / 320);   // ~112 px
+        lv_obj_align(mini, LV_ALIGN_TOP_MID, 0, CHAT_LIST_H + 56 - 160);   // 320 px box, centred on y = CHAT_LIST_H + 56
+        sprites_set_mirror(mini);
+    } else {
+        lv_obj_t *grab = box(chat, 56, 7, 4, 0x9A958F);
+        lv_obj_set_pos(grab, 205, 418);
+    }
+    lv_obj_t *zone = box(chat, 466, 466 - CHAT_LIST_H, 0, 0);
     lv_obj_set_style_bg_opa(zone, LV_OPA_TRANSP, 0);
-    lv_obj_set_pos(zone, 0, 398);
+    lv_obj_set_pos(zone, 0, CHAT_LIST_H);
     lv_obj_add_flag(zone, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE);   // presses reach home's drag handler
 
     lv_obj_t *empty = label(s_chat_list, &puffs_font_bold_22, COL_MUTED, "Hold the button\nto ask Claude.");
     lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
 }
 
-static void bubble(const char *text, bool you)
+static lv_obj_t *bubble(const char *text, bool you)
 {
     lv_obj_t *b = box(s_chat_list, you ? LV_SIZE_CONTENT : 270, LV_SIZE_CONTENT,
                       you ? LV_RADIUS_CIRCLE : 28, you ? C_YOU : C_PAL);
@@ -512,22 +521,172 @@ static void bubble(const char *text, bool you)
     } else {
         lv_obj_set_width(l, 270 - 44);
     }
+    return l;
 }
 
-void nav_add_chat(const char *you, const char *claude)
+// One ask in the chat: your bubble appears as soon as you start talking and
+// fills in with rough captions; when the Mac has the real transcript the
+// pal's bubble appears and types itself out a few words at a time, in step
+// with the voice (each spoken sentence arrives with how long it plays).
+static lv_obj_t *s_you;                  // your bubble's label during an ask
+static lv_obj_t *s_live;                 // label of the newest reply (may still be typing)
+static enum { TURN_NONE, TURN_LISTENING, TURN_REPLYING } s_turn;
+static char s_live_text[640];
+static size_t s_live_len, s_live_shown;
+static float s_live_rate, s_live_carry;  // characters per nav_tick (100 ms)
+
+static void make_room(void)
 {
-    bsp_display_lock(-1);
-    if (s_chat_count == 0) lv_obj_clean(s_chat_list);   // drop the "your chats show up here" hint
+    if (s_chat_count == 0) lv_obj_clean(s_chat_list);   // drop the "hold the button" hint
     while (s_chat_count >= CHAT_MAX) {                  // keep the newest CHAT_MAX exchanges
         lv_obj_delete(lv_obj_get_child(s_chat_list, 0));
         lv_obj_delete(lv_obj_get_child(s_chat_list, 0));
         s_chat_count--;
     }
-    bubble(you && *you ? you : "(not heard)", true);
-    bubble(claude && *claude ? claude : "...", false);
+}
+
+static void follow(void)
+{
+    if (lv_obj_get_scroll_bottom(s_chat_list) < 80) scroll_newest();   // follow along unless scrolled back
+}
+
+static void live_show(void)
+{
+    char buf[sizeof(s_live_text)];
+    memcpy(buf, s_live_text, s_live_shown);
+    buf[s_live_shown] = 0;
+    lv_label_set_text(s_live, s_live_shown ? buf : "...");
+    follow();
+}
+
+static void live_flush(void)
+{
+    if (s_live && s_live_shown < s_live_len) {
+        s_live_shown = s_live_len;
+        live_show();
+    }
+}
+
+static void start_reply(void)
+{
+    s_live = bubble("...", false);
+    s_live_len = s_live_shown = 0;
+    s_live_text[0] = 0;
+    s_turn = TURN_REPLYING;
+    follow();
+}
+
+void nav_chat_listen(void)
+{
+    bsp_display_lock(-1);
+    live_flush();
+    make_room();
+    s_you = bubble("...", true);
+    s_live = NULL;
+    s_turn = TURN_LISTENING;
     s_chat_count++;
     scroll_newest();
     bsp_display_unlock();
+}
+
+void nav_chat_partial(const char *text)
+{
+    bsp_display_lock(-1);
+    if (s_turn == TURN_LISTENING && text && *text) {
+        lv_label_set_text(s_you, text);
+        follow();
+    }
+    bsp_display_unlock();
+}
+
+void nav_chat_heard(const char *you)
+{
+    bsp_display_lock(-1);
+    if (s_turn == TURN_NONE) nav_chat_listen();
+    if (s_turn == TURN_LISTENING) {
+        if (you && *you) lv_label_set_text(s_you, you);
+        start_reply();
+    }
+    bsp_display_unlock();
+}
+
+void nav_chat_say(const char *sentence, int ms)
+{
+    bsp_display_lock(-1);
+    if (s_turn == TURN_LISTENING) start_reply();
+    if (s_turn == TURN_REPLYING) {
+        live_flush();   // the previous sentence has finished playing by now
+        size_t n = strlen(sentence);
+        if (s_live_len && s_live_len + 1 < sizeof(s_live_text)) s_live_text[s_live_len++] = ' ';
+        if (n > sizeof(s_live_text) - 1 - s_live_len) n = sizeof(s_live_text) - 1 - s_live_len;
+        memcpy(s_live_text + s_live_len, sentence, n);
+        s_live_len += n;
+        s_live_text[s_live_len] = 0;
+        int ticks = ms / 100;
+        s_live_rate = (float)(s_live_len - s_live_shown) / (ticks > 1 ? ticks : 1);
+        s_live_carry = 0;
+    }
+    bsp_display_unlock();
+}
+
+void nav_chat_end(const char *you, const char *claude)
+{
+    bsp_display_lock(-1);
+    bool have_answer = claude && *claude;
+    if (s_turn == TURN_LISTENING && !have_answer) {
+        // too short or cancelled: take your bubble back out
+        lv_obj_delete(lv_obj_get_parent(s_you));
+        s_chat_count--;
+        if (s_chat_count == 0) {
+            lv_obj_t *empty = label(s_chat_list, &puffs_font_bold_22, COL_MUTED, "Hold the button\nto ask Claude.");
+            lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
+        }
+        s_turn = TURN_NONE;
+        bsp_display_unlock();
+        return;
+    }
+    if (s_turn == TURN_NONE) {
+        if (!have_answer) {
+            bsp_display_unlock();
+            return;
+        }
+        make_room();
+        s_you = bubble("...", true);
+        s_chat_count++;
+        s_turn = TURN_LISTENING;
+    }
+    if (s_turn == TURN_LISTENING) {
+        lv_label_set_text(s_you, you && *you ? you : "(not heard)");
+        start_reply();
+    }
+    if (s_live_len == 0 && have_answer) {
+        // nothing was streamed (an older bridge): type the whole answer out briskly
+        snprintf(s_live_text, sizeof(s_live_text), "%s", claude);
+        s_live_len = strlen(s_live_text);
+        s_live_rate = 6;                    // ~60 characters a second
+        s_live_carry = 0;
+    }
+    s_turn = TURN_NONE;
+    follow();
+    bsp_display_unlock();
+}
+
+void nav_add_chat(const char *you, const char *claude)
+{
+    nav_chat_end(you, claude);
+}
+
+static void live_tick(void)
+{
+    if (!s_live || s_live_shown >= s_live_len) return;
+    s_live_carry += s_live_rate;
+    size_t step = (size_t)s_live_carry;
+    if (step == 0) return;
+    s_live_carry -= step;
+    size_t to = s_live_shown + step;
+    while (to < s_live_len && s_live_text[to] != ' ') to++;   // whole words only
+    s_live_shown = to < s_live_len ? to : s_live_len;
+    live_show();
 }
 
 // --------------------------------------------------------------- settings
@@ -600,6 +759,16 @@ void nav_tick(void)
     if (rec) lv_obj_remove_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
     if (lv_screen_active() == s_notes) notes_tick(rec);
+    live_tick();
+    bsp_display_unlock();
+}
+
+void nav_close_extras(void)
+{
+    bsp_display_lock(-1);
+    if (lv_screen_active() != s_home) lv_screen_load(s_home);
+    stop_settle(SHEET_TRAY);
+    apply_sheet(SHEET_TRAY, 0);
     bsp_display_unlock();
 }
 

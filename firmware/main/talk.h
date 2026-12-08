@@ -2,16 +2,18 @@
 //
 // While BOOT is held, the question streams to the Mac bridge
 // (companion/puffs_bridge.py) as it is spoken, so nothing is left to upload
-// on release. The bridge transcribes it, Claude's reply starts with a short
-// title of the request (shown on screen as the echo), and the spoken answer
-// streams back a sentence at a time. Live captions while you talk are a
-// possible later refinement.
+// on release. While you talk, rough captions come back from GET /partial
+// (whisper on the Mac). The bridge transcribes it, the echo shows what it
+// heard, and the spoken answer streams back a sentence at a time; it plays
+// on the keychain's own speaker while the text types out in the chat.
 //
 // Reply stream: frames of [type:1][length:3, little-endian][payload]:
 //   'T' what the Mac heard (the echo)    'A' 16 kHz mono 16-bit audio
 //   'R' result JSON {state, show, done}, sent before the speech
 //   'Z' the whole answer as text, at the end (for the chat screen)
 //   'S' text to show at the end (e.g. the weather)
+//   'W' one sentence: "<ms>\t<text>", typed out while its audio plays
+//   'P' pose: "working" while Claude uses a tool
 //   'C' reserved: a yes/no question before an action that leaves your
 //       machines or can't be undone (nothing sends it yet)
 #pragma once
@@ -24,6 +26,8 @@ bool talk_start(void);
 // Call after audio_ptt_end(). Short presses (< 0.25 s) are dropped quietly.
 void talk_finish(size_t total_samples);
 bool talk_busy(void);
+// Claude is doing work (a tool, a Mac job) rather than talking: show the laptop pose.
+bool talk_working(void);
 
 // Posts EV_TALK_CAPTION when the request's title arrives, EV_TALK_SPEAKING when audio starts and
 // EV_TALK_DONE at the end (arg 1 ok, 0 failed, 2 too short / cancelled).

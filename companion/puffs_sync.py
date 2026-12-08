@@ -125,6 +125,12 @@ def repair_wav(path: Path) -> float:
         return data / (rate * block) if rate and block else 0.0
 
 
+def wav_header(data_bytes: int, rate: int = 16000) -> bytes:
+    """44-byte header for 16-bit mono PCM."""
+    return struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + data_bytes, b"WAVE", b"fmt ", 16, 1, 1,
+                       rate, rate * 2, 2, 16, b"data", data_bytes)
+
+
 def transcribe(cfg: dict, wav: Path) -> str:
     with tempfile.TemporaryDirectory() as td:
         out = Path(td) / "t"

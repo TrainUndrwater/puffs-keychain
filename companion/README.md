@@ -118,6 +118,19 @@ Other settings: `"voice"` picks a macOS voice (`say -v '?'` lists them),
 `"api_model"` picks the model (`claude-opus-5-5` by default).
 Every exchange is logged to `<vault>/Puffs/Conversations/YYYY-MM-DD.md`.
 
+
+### Live captions and typed-out replies
+
+While you hold the button, the question streams to the Mac as you speak.
+About once a second the bridge runs whisper on what it has so far, and the
+keychain shows that in your chat bubble. It stops the instant you let go,
+so the final transcript isn't slowed down. Each spoken sentence of the
+answer is sent with its text and length, so the reply types out on screen
+in step with the voice. The voice plays from the keychain's own speaker;
+the Mac only makes the audio (16 kHz, about 32 KB a second, a sentence at
+a time, over your home Wi-Fi). If Claude uses a tool (the `claude-code`
+brain reading your vault, say), the critter shows its laptop until it talks.
+
 ## Show Mac jobs on the keychain
 
 Wrap any long job so the critter shows "working" (a circling arc, or the

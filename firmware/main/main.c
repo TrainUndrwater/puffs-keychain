@@ -271,10 +271,11 @@ void app_main(void)
                     ambient_before_talk = audio_ambient_enabled();
                     audio_set_ambient(false);
                     audio_beep(1175, 50);
-                    nav_home();   // the answer plays out on the home screen
+                    nav_close_extras();   // the answer plays out at home, or in the chat if it's open
                     audio_ptt_begin();
                     if (talk_start()) {
                         talk = TALK_ASKING;
+                        nav_chat_listen();   // your bubble, filled in as you talk
                     } else {
                         size_t n;
                         audio_ptt_end(&n);
@@ -350,13 +351,14 @@ void app_main(void)
                 talk = TALK_IDLE;
                 audio_set_ambient(ambient_before_talk);
                 avatar_set_status(NULL);
+                if (ev.arg != 1) nav_chat_end(talk_heard(), ev.arg == 0 ? talk_last_error() : NULL);
                 if (ev.arg == 0) {
                     overlay = MOOD_ERROR;
                     overlay_until = now_ms() + 4000;
                     avatar_set_status(talk_last_error());
                     status_until = overlay_until;
                 } else if (ev.arg == 1) {
-                    nav_add_chat(talk_heard(), talk_answer());
+                    nav_chat_end(talk_heard(), talk_answer());
                     // the result line stays up a moment, e.g. "Added to Christmas list"
                     char line[160];
                     const char *res = talk_result_show(), *extra = talk_show_text();
@@ -382,7 +384,7 @@ void app_main(void)
         if (now_ms() < overlay_until)            mood = overlay;
         else if (confirm_pending)                mood = MOOD_CONFIRM;
         else if (talk == TALK_ASKING)            mood = MOOD_ASKING;
-        else if (talk == TALK_WAITING)           mood = MOOD_THINKING;
+        else if (talk == TALK_WAITING)           mood = talk_working() ? MOOD_WORKING : MOOD_THINKING;
         else if (talk == TALK_SPEAKING)          mood = MOOD_TALKING;
         else if (audio_note_active())            mood = MOOD_NOTE;
         else if (syncing)                        mood = MOOD_THINKING;
