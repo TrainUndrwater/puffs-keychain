@@ -371,6 +371,8 @@ and rebuild whenever a feature changes.
 
 README_HEAD = """# Puffs: a privacy-first pocket pal
 
+**[See the illustrated guide, with every critter animated](https://trainundrwater.github.io/puffs-keychain/)**
+
 """
 
 README_TAIL = """

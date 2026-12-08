@@ -1,5 +1,7 @@
 # Puffs: a privacy-first pocket pal
 
+**[See the illustrated guide, with every critter animated](https://trainundrwater.github.io/puffs-keychain/)**
+
 Puffs is a DIY, always-listening AI keychain, similar to Meta's Muse, where
 **everything stays yours**. A fuzzy critter lives on its round screen. The
 keychain records to its own microSD card. Your Mac collects the audio over
