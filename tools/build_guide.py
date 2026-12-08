@@ -369,46 +369,18 @@ and rebuild whenever a feature changes.
 """
 
 
-README = """# Puffs: a privacy-first pocket pal
+README_HEAD = """# Puffs: a privacy-first pocket pal
 
-A DIY take on an always-listening AI keychain, like Meta's Muse, where
-**everything stays yours**. The keychain records to its own microSD card.
-Your Mac collects the audio over your home Wi-Fi, transcribes it locally
-with whisper.cpp, and writes Markdown (straight into Obsidian if you like).
-No cloud for your audio. Only text goes to Claude: the questions you ask,
-and your meeting notes so Claude can summarize them.
+"""
 
-Hold the button to talk to Claude. Your Mac turns your voice into text,
-asks Claude, and the answer plays from the keychain's own speaker.
+README_TAIL = """
+## Build your own
 
-A small fuzzy critter lives on the round screen and shows what's
-happening: listening, thinking, taking notes, working on your Mac, or
-dozing off. Pick one of three:
-
-| Tansy the fox | Flurry the snowman | Juniper the reindeer |
-|:---:|:---:|:---:|
-| ![Tansy](docs/guide-images/tansy-idle.webp) | ![Flurry](docs/guide-images/flurry-idle.webp) | ![Juniper](docs/guide-images/juniper-idle.webp) |
-
-## How it works
-
-| Walkie-talkie | Note-taking | Always-on |
-|:---:|:---:|:---:|
-| ![Hold BOOT and talk](docs/guide-images/live.jpg) | ![Notetaker](docs/guide-images/notes-rec.jpg) | ![Always-on recording](docs/guide-images/always-on.jpg) |
-| Hold BOOT, ask, let go. Claude answers out loud while the reply types itself out. | Swipe up, tap Notetaker, press Start. Claude adds a summary and action items. | Press PWR. It keeps only the stretches where people talk, with a green ring while it's on. |
-
-Plugged in, you can also just say **"Hey Muse"** and ask.
-
-**[Read the full guide](docs/GUIDE.md)** for every gesture, pose and
-setting, and for what lands in your vault.
-
-## Hardware
-
-* Waveshare ESP32-S3-Touch-AMOLED-1.75-B: a 1.75" round 466x466 AMOLED,
-  two mics, a speaker, microSD and a case.
-* A 3.7 V 320 mAh LiPo with an MX1.25 plug.
-* A microSD card of 32 GB or less.
-
-## What's in the repo
+* **Hardware:**
+  * Waveshare ESP32-S3-Touch-AMOLED-1.75-B: a 1.75" round 466x466 AMOLED,
+    two mics, a speaker, microSD and a case.
+  * A 3.7 V 320 mAh LiPo with an MX1.25 plug.
+  * A microSD card of 32 GB or less.
 
 | Folder | What's in it |
 |---|---|
@@ -416,10 +388,7 @@ setting, and for what lands in your vault.
 | `companion/` | Mac scripts: collect and transcribe recordings, and the talk-to-Claude bridge |
 | `avatar/` | The critters' sprite sheets and the page that renders them |
 | `docs/FLASHING.md` | **Start here:** Mac setup, flashing, day-one hardware test |
-| `docs/GUIDE.md` | Everything it does, with pictures |
 | `docs/MILESTONES.md` | What each milestone does, controls, design notes |
-
-## Quick start
 
 ```bash
 . ~/esp/esp-idf/export.sh     # after the one-time setup in docs/FLASHING.md
@@ -480,11 +449,13 @@ def build():
     # ---------- Markdown
     md = [MD_HEAD, """## The idea
 
-Puffs is a privacy-first pocket pal: a round-screen keychain with a fuzzy
-critter on it. Ask it things out loud, have it take notes, or let it listen
-all day, and everything ends up as Markdown on your Mac. Speech becomes text
-on your own Mac (whisper.cpp). The only cloud service is Anthropic (Claude),
-and it only ever gets text.
+Puffs is a DIY, always-listening AI keychain, similar to Meta's Muse, where
+**everything stays yours**. A fuzzy critter lives on its round screen. The
+keychain records to its own microSD card. Your Mac collects the audio over
+your home Wi-Fi, transcribes it locally with whisper.cpp, and writes
+Markdown (straight into Obsidian if you like). No cloud for your audio. Only
+text goes to Claude: the questions you ask, and your notes so Claude can
+summarize them.
 
 ## Ways to talk to your pal
 
@@ -658,7 +629,8 @@ Original audio is kept in `~/Puffs/audio`.
     (DOCS / "GUIDE.md").write_text("".join(md))
 
     # ---------- README.md: the same guide, so the repo's front page explains it
-    (ROOT / "README.md").write_text(README)
+    body = "".join(md[1:]).replace("## The idea\n\n", "", 1).replace("](guide-images/", "](docs/guide-images/")
+    (ROOT / "README.md").write_text(README_HEAD + body + README_TAIL)
 
     # ---------- HTML (same text, pictures written into the page)
     page = md_to_html("".join(md), data)

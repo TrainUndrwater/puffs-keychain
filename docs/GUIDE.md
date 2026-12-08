@@ -10,11 +10,13 @@ This file, guide.html and the repo's README are built by
 and rebuild whenever a feature changes.
 ## The idea
 
-Puffs is a privacy-first pocket pal: a round-screen keychain with a fuzzy
-critter on it. Ask it things out loud, have it take notes, or let it listen
-all day, and everything ends up as Markdown on your Mac. Speech becomes text
-on your own Mac (whisper.cpp). The only cloud service is Anthropic (Claude),
-and it only ever gets text.
+Puffs is a DIY, always-listening AI keychain, similar to Meta's Muse, where
+**everything stays yours**. A fuzzy critter lives on its round screen. The
+keychain records to its own microSD card. Your Mac collects the audio over
+your home Wi-Fi, transcribes it locally with whisper.cpp, and writes
+Markdown (straight into Obsidian if you like). No cloud for your audio. Only
+text goes to Claude: the questions you ask, and your notes so Claude can
+summarize them.
 
 ## Ways to talk to your pal
 
