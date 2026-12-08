@@ -388,11 +388,11 @@ REPO = "https://github.com/TrainUndrwater/puffs-keychain"
 PARTS = [
     ("Waveshare ESP32-S3-Touch-AMOLED-1.75-B, with case",
      "The whole device: round touchscreen, two mics, speaker, microSD slot, motion sensor, battery charger",
-     None, 47.99),
+     "https://www.amazon.com/dp/B0F7XTJ7JW", 53.05),
     ("EEMB 3.7 V 320 mAh LiPo (LP402535), MX1.25 2-pin plug",
-     "The battery", None, 9.94),
-    ("microSD card, 32 GB",
-     "Storage for recordings", None, None),
+     "The battery", "https://www.amazon.com/dp/B08215N9R8", 9.94),
+    ("SanDisk Ultra 32 GB microSDHC",
+     "Storage for recordings", "https://www.amazon.com/dp/B00M55C0NS", 21.77),
 ]
 
 
@@ -421,7 +421,7 @@ Three parts, no soldering and no 3D printing. You also need a USB-C cable
 that carries data, not just charge.
 
 {PARTS}
-Prices are what we paid in December 2026, before tax.
+Prices are what we paid in December 2026, tax included.
 
 ## Putting it together
 

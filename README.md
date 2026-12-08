@@ -208,12 +208,12 @@ that carries data, not just charge.
 
 | Part | What it's for | Link | Price |
 |---|---|---|---|
-| Waveshare ESP32-S3-Touch-AMOLED-1.75-B, with case | The whole device: round touchscreen, two mics, speaker, microSD slot, motion sensor, battery charger | Link coming | $47.99 |
-| EEMB 3.7 V 320 mAh LiPo (LP402535), MX1.25 2-pin plug | The battery | Link coming | $9.94 |
-| microSD card, 32 GB | Storage for recordings | Link coming | About $8 |
-| **Total** | | | **about $65.93** |
+| Waveshare ESP32-S3-Touch-AMOLED-1.75-B, with case | The whole device: round touchscreen, two mics, speaker, microSD slot, motion sensor, battery charger | [Amazon](https://www.amazon.com/dp/B0F7XTJ7JW) | $53.05 |
+| EEMB 3.7 V 320 mAh LiPo (LP402535), MX1.25 2-pin plug | The battery | [Amazon](https://www.amazon.com/dp/B08215N9R8) | $9.94 |
+| SanDisk Ultra 32 GB microSDHC | Storage for recordings | [Amazon](https://www.amazon.com/dp/B00M55C0NS) | $21.77 |
+| **Total** | | | **$84.76** |
 
-Prices are what we paid in December 2026, before tax.
+Prices are what we paid in December 2026, tax included.
 
 ## Putting it together
 
