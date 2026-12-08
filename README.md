@@ -173,6 +173,24 @@ Two small Python programs in `companion/`:
   * Mac jobs started with `puffs_bridge.py run -- <command>`, which show the
     working pose and ping when done.
 
+### What you can ask it to do
+
+* **Your notes:** "What did Dana say about Friday?" It searches and reads
+  your vault, past conversations included.
+  * "Add that to my trip notes" adds to a note, or updates it and keeps
+    the rest.
+* **Lists:** "Add a Lego set to the Christmas list."
+* **Email drafts:** "Draft a reply to Dana saying Friday works."
+  * Ask for changes and it revises the same draft, so there's only ever
+    one version.
+  * Drafts land in the vault, and in Fastmail's Drafts folder if you set
+    that up. Nothing is ever sent.
+* **Calendar:** "What's on tomorrow?" It reads Calendar.app on your Mac.
+* **The web:** "When does the hardware store close?" At most two searches
+  a question.
+* **Your style:** Put your writing rules in `Style.md` in the vault, and
+  drafts and answers follow them. Answers stay short for the small screen.
+
 ### What lands in your Puffs vault
 
 Puffs gets its own Obsidian vault, `~/Documents/Puffs` by default (in
@@ -186,14 +204,18 @@ lands there. Change the path in `~/.config/puffs/config.json` on your Mac.
 | `Conversations/<date>.md` | Every quick ask: your question and Claude's answer |
 | `Log.md` | One line per thing done, and Mac jobs starting and finishing |
 | `Today.md` | The suggestion shown on the keychain (you or your morning brief write it) |
+| `Lists/<name>.md` | Your lists, as checklists |
+| `Drafts/<name>.md` | Email drafts, one file per draft, updated in place |
+| `Style.md` | Your writing rules, if you keep them (you write this one) |
 
 Original audio is kept in `~/Puffs/audio`.
 
 ## Privacy
 
 * **Speech:** Becomes text on your Mac. No cloud speech services.
-* **Claude (Anthropic):** Gets text only, meaning questions and transcripts
-  to summarize.
+* **Claude (Anthropic):** Gets text only: your questions, transcripts to
+  summarize, and the bits of your notes, lists or calendar it looks up to
+  answer you.
 * **Wake word:** Runs on the keychain. Nothing leaves until it hears "Hey Muse".
 * **Git:** No keys, Wi-Fi passwords or personal details. Secrets live in
   `firmware/config/secrets.cfg` (ignored) and a pre-commit check blocks leaks.
@@ -279,6 +301,9 @@ cd firmware
   with the last 15 minutes of chat so follow-ups make sense.
   * Your Claude sign-in or API key lives on the Mac, never on the keychain.
   * Each question costs a fraction of a cent.
+* **Claude's helpers:** When it needs your notes, lists, calendar or an
+  email draft, Claude asks the bridge, and the bridge does it on your Mac
+  and hands back only the result. Web searches run at Anthropic.
 * **Back to you:** A built-in macOS voice reads the answer, and the bridge
   streams it to the keychain's speaker a sentence at a time while the text
   types itself out on screen.

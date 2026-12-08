@@ -134,6 +134,34 @@ the Mac only makes the audio (16 kHz, about 32 KB a second, a sentence at
 a time, over your home Wi-Fi). If Claude uses a tool (the `claude-code`
 brain reading your vault, say), the critter shows its laptop until it talks.
 
+## What Puffs can do on your Mac (api brain)
+
+With `"brain": "api"`, Claude can use these while it answers. All of them
+run on this Mac (puffs_tools.py). Only web search runs at Anthropic.
+
+| Ask something like | What happens | Setting |
+|---|---|---|
+| "What did Dana say about Friday?" | Searches and reads your vault: notes, past conversations, daily transcripts | on by default |
+| "Add that to my notes about the trip" | Adds to or updates a note (it reads it first and keeps the rest) | on by default |
+| "Add a Lego set to the Christmas list" | Checklists in `Lists/<Name>.md` | on by default |
+| "Draft a reply to Dana saying Friday works" | One draft per conversation in `Drafts/`, revised in place when you ask for changes. Never sent. | `"mail_drafts": "fastmail"` + `"fastmail_token"` to also put it in Fastmail's Drafts folder |
+| "What's on my calendar tomorrow?" | Reads Calendar.app (or `icalBuddy` if installed) | `"calendar_days"` (default 7) |
+| "When does the hardware store close?" | Web search, at most `"web_searches"` (default 2) per question | `"location"` for local results; `0` turns it off |
+
+* **Your style:** Put your writing rules in `Style.md` in the vault (for
+  example "Short sentences. No exclamation marks."). Claude follows them in
+  drafts and answers. Change the file name with `"style_file"`.
+* **Through Obsidian instead of the folder (optional):** Install the
+  Obsidian *Local REST API* plugin, then set
+  `"obsidian_api": {"url": "https://127.0.0.1:27124", "key": "<the plugin's API key>"}`.
+  The tools then work on whichever vault Obsidian has open (Obsidian must
+  be running). Drafts and the style note stay in the Puffs folder.
+* **Calendar permission:** The first time, macOS asks whether Terminal (or
+  whatever runs the bridge) may use Calendars. Say yes.
+* **Fastmail token:** Fastmail > Settings > Privacy & Security > API
+  tokens, with mail access. It lives only in `~/.config/puffs/config.json`.
+* **Turn it all off:** `"tools": false`.
+
 ## Show Mac jobs on the keychain
 
 Wrap any long job so the critter shows "working" (a circling arc, or the

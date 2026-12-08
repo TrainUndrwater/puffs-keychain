@@ -42,6 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import puffs_sync  # noqa: E402  (shared config + whisper helpers)
+import puffs_tools  # noqa: E402  (vault, lists, drafts, calendar)
 from puffs_sync import log  # noqa: E402
 
 BRIDGE_DEFAULTS = {
@@ -61,13 +62,26 @@ BRIDGE_DEFAULTS = {
     "weather_minutes": 30,
     # Today's suggestion: your morning brief writes one line here (relative to vault).
     "suggestion_file": "Today.md",   # inside the vault (and "folder", if set)
+    "tools": True,                 # api brain: vault, lists, drafts, calendar, web search
+    **puffs_tools.TOOL_DEFAULTS,
 }
 SAMPLE_RATE = 16000
 
 VOICE_STYLE = (
     "You are Puffs, a small, friendly voice assistant living on the user's keychain. "
     "Your reply will be spoken aloud through a tiny speaker, so answer in one to three "
-    "short, natural sentences. No markdown, lists, headings, code, URLs or emoji."
+    "short, natural sentences. No markdown, lists, headings, code, URLs or emoji. "
+    "Be direct and brief: answer first, no preamble, no flattery, no filler, and don't "
+    "repeat the question back."
+)
+# Added when the api brain has tools.
+TOOLS_STYLE = (
+    " You can search, read and update the user's notes vault, keep their lists, write "
+    "email drafts and read their calendar. Check the vault before answering anything about "
+    "the user's own life, people or past conversations. Drafts: never read a whole draft "
+    "aloud; say in one sentence what you wrote or changed, and revise the same draft by name "
+    "when asked for changes. Nothing is ever sent by email. Use web search only for things "
+    "that change or that you don't know."
 )
 # The API brain answers in a fixed shape the keychain understands.
 RESULT_STATES = ["idle", "saved", "working", "weather"]
@@ -268,9 +282,10 @@ def todays_suggestion(cfg: dict) -> str | None:
 class Brain:
     """Remembers the conversation for `memory_minutes`, then starts fresh."""
 
-    def __init__(self, cfg: dict, context=lambda: ""):
+    def __init__(self, cfg: dict, context=lambda: "", tools=None):
         self.cfg = cfg
         self.context = context          # extra facts for Claude, e.g. the weather
+        self.tools = tools              # puffs_tools.Tools, for the api brain
         self.last = 0.0
         self.session_id = None          # claude-code
         self.history: list[dict] = []   # api
@@ -366,55 +381,70 @@ class Brain:
             return "Sorry, Claude Code ran into a problem on the Mac."
         return answer
 
+    MAX_STEPS = 6   # tool rounds per question, so a confused turn can't run forever
+
     def _api_stream(self, text: str):
         import anthropic  # pip3 install anthropic
 
         client = anthropic.Anthropic()   # uses `ant auth login` or ANTHROPIC_API_KEY
         self.history.append({"role": "user", "content": text})
-        reader = ReplyReader()
-        sent_result = False
+        tools = self.tools.definitions() if self.tools else []
         system = [
-            # fixed part first, marked for caching; the weather changes so it goes after
-            {"type": "text", "text": VOICE_STYLE + REPLY_STYLE, "cache_control": {"type": "ephemeral"}},
+            # fixed part first, marked for caching; the weather and time change so they go after
+            {"type": "text", "text": VOICE_STYLE + REPLY_STYLE + (TOOLS_STYLE if tools else ""),
+             "cache_control": {"type": "ephemeral"}},
         ]
-        if self.context():
-            system.append({"type": "text", "text": self.context().strip()})
-        with client.beta.messages.stream(
-            model=self.cfg["api_model"],
-            max_tokens=2000,
-            system=system,
-            messages=self.history,
-            output_config={"effort": "low",           # quick answers for voice
-                           "format": {"type": "json_schema", "schema": REPLY_SCHEMA}},
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-        ) as stream:
-            for event in stream:
-                if event.type == "content_block_start" and "tool_use" in event.content_block.type:
-                    yield "pose", "working"   # e.g. a server tool like web search, if one is added
-                    continue
-                if event.type != "content_block_delta" or event.delta.type != "text_delta":
-                    continue
-                chunk = event.delta.text
-                for sentence in reader.feed(chunk):
+        extra = "\n".join(x for x in (self.context().strip(), self.tools.context() if self.tools else "") if x)
+        if extra:
+            system.append({"type": "text", "text": extra})
+        sent_result = False
+        for _ in range(self.MAX_STEPS):
+            reader = ReplyReader()
+            kwargs = dict(model=self.cfg["api_model"], max_tokens=2000, system=system, messages=self.history,
+                          output_config={"effort": "low",           # quick answers for voice
+                                         "format": {"type": "json_schema", "schema": REPLY_SCHEMA}},
+                          betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+            if tools:
+                kwargs["tools"] = tools
+            with client.beta.messages.stream(**kwargs) as stream:
+                for event in stream:
+                    if event.type == "content_block_start" and "tool_use" in event.content_block.type:
+                        yield "pose", "working"   # reading notes, searching the web...
+                        continue
+                    if event.type != "content_block_delta" or event.delta.type != "text_delta":
+                        continue
+                    for sentence in reader.feed(event.delta.text):
+                        if not sent_result and reader.meta:
+                            sent_result = True
+                            yield "result", reader.meta
+                        yield "say", sentence
                     if not sent_result and reader.meta:
                         sent_result = True
                         yield "result", reader.meta
-                    yield "say", sentence
-                if not sent_result and reader.meta:
-                    sent_result = True
-                    yield "result", reader.meta
-            final = stream.get_final_message()
-        if final.stop_reason == "refusal":
-            self.history.pop()
-            yield "say", "Sorry, I can't help with that one."
+                final = stream.get_final_message()
+            if final.stop_reason == "refusal":
+                self.history.pop()
+                yield "say", "Sorry, I can't help with that one."
+                return
+            self.history.append({"role": "assistant", "content": final.content})
+            if final.stop_reason == "pause_turn":       # a long web search: let the server carry on
+                continue
+            calls = [b for b in final.content if b.type == "tool_use"]
+            if final.stop_reason == "tool_use" and calls and self.tools:
+                results = []
+                for c in calls:
+                    out, err = self.tools.run(c.name, c.input)
+                    log(f"tool {c.name}: {'error: ' if err else ''}{out[:80]!r}")
+                    results.append({"type": "tool_result", "tool_use_id": c.id, "content": out, "is_error": err})
+                self.history.append({"role": "user", "content": results})
+                continue
+            meta, rest = reader.finish()
+            if not sent_result and meta:
+                yield "result", meta
+            for sentence in rest:
+                yield "say", sentence
             return
-        meta, rest = reader.finish()
-        if not sent_result and meta:
-            yield "result", meta
-        for sentence in rest:
-            yield "say", sentence
-        self.history.append({"role": "assistant", "content": final.content})
+        yield "say", "Sorry, that took too many steps. Try asking a simpler way."
 
     def _api(self, text: str) -> str:
         import anthropic  # pip3 install anthropic
@@ -991,10 +1021,16 @@ def main(argv=None) -> int:
     elif cfg["weather_cmd"]:
         w = weather.refresh()
         log("weather: " + (w["spoken"] if w else "no answer from the \"Puffs Weather\" Shortcut yet (see README)"))
+    tools = None
+    if cfg["brain"] == "api" and cfg["tools"]:
+        tools = puffs_tools.Tools(cfg, lambda what, result: log_activity(cfg, what, result))
+        log("tools: vault" + (" (through Obsidian)" if isinstance(tools.vault, puffs_tools.RestVault) else "") +
+            ", lists, drafts" + (" (+ Fastmail)" if tools.mail else "") + ", calendar" +
+            (f", web search (max {cfg['web_searches']})" if cfg["web_searches"] else ""))
     jobs = Jobs()
     jobs.on_done = lambda name: log_activity(cfg, f"Mac job: {name}", "done")
     srv = http.server.ThreadingHTTPServer(("0.0.0.0", cfg["bridge_port"]),
-                                          make_handler(cfg, Brain(cfg, weather.for_claude), jobs, weather))
+                                          make_handler(cfg, Brain(cfg, weather.for_claude, tools), jobs, weather))
     log(f"bridge listening on port {cfg['bridge_port']}, brain = {cfg['brain']}, vault = {cfg['vault']}")
     try:
         srv.serve_forever()
