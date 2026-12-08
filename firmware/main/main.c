@@ -75,6 +75,8 @@ static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 static enum { SCREEN_AWAKE, SCREEN_DOZING, SCREEN_OFF } s_screen = SCREEN_AWAKE;
 static int64_t s_last_activity;
 
+#define WAKE_ANIM_MS 2600   // one pass of the sprite sheet's "wake" row
+static bool s_first_wake = true;
 static bool s_just_woke = true;   // show the status line once after waking (and at boot)
 
 static void screen_wake(void)
@@ -218,7 +220,7 @@ void app_main(void)
                 // and notes start from the tray (swipe up, Notetaker, Start).
                 // A tap only wakes the screen, or stops a note that's recording.
                 if (MILESTONE == 1) {
-                    demo_mood = (demo_mood + 1) % 14;
+                    demo_mood = (demo_mood + 1) % MOOD_COUNT;
                     overlay = (mood_t)demo_mood;
                     overlay_until = now_ms() + 600000;
                 } else if (audio_note_active()) {
@@ -378,8 +380,17 @@ void app_main(void)
         // Waking up (a tap, a double-tap on the case, picking it up, a
         // button): show the status line for a few seconds.
         if (s_just_woke && MILESTONE >= 1) {
+            // waking from a doze, screen-off or deep sleep (not a fresh power-on):
+            // the z's fade, it shakes its head and waves, then carries on
+            if (!s_first_wake || woke != WAKE_POWER_ON) {
+                if (talk == TALK_IDLE && !audio_note_active() && now_ms() >= overlay_until) {
+                    overlay = MOOD_WAKE;
+                    overlay_until = now_ms() + WAKE_ANIM_MS;
+                }
+            }
+            s_first_wake = false;
             s_just_woke = false;
-            if (talk == TALK_IDLE && now_ms() >= overlay_until) {
+            if (talk == TALK_IDLE) {
                 show_status_line();
                 status_until = now_ms() + 4000;
             }
@@ -387,6 +398,8 @@ void app_main(void)
 
         // What should the critter look like right now?
         mood_t mood;
+        // the wake wave gives way at once if you start asking or a note starts
+        if (overlay == MOOD_WAKE && (talk != TALK_IDLE || audio_note_active())) overlay_until = 0;
         if (now_ms() < overlay_until)            mood = overlay;
         else if (confirm_pending)                mood = MOOD_CONFIRM;
         else if (talk == TALK_ASKING)            mood = MOOD_ASKING;

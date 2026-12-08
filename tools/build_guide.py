@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 IMGDIR = DOCS / "guide-images"
 STATES = ["idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm",
-          "sleep", "dizzy", "fall"]
+          "sleep", "dizzy", "fall", "wake"]   # wake: optional 12th row
 CHARACTERS = [("tansy", "Tansy the fox"), ("flurry", "Flurry the snowman"), ("juniper", "Juniper the reindeer")]
 FONT = ROOT / "tools" / "fonts" / "Montserrat-Bold.ttf"   # same face as the keychain's text
 C_YOU, C_PAL, C_PAL_INK, C_MUTED = "#EE8A2A", "#F3EDE4", "#2A2724", "#BDB3A6"
@@ -39,9 +39,15 @@ def font(px):
 
 def pose(name: str, state: str, frame: int = 4, size: int = 320) -> Image.Image:
     sheet = Image.open(ROOT / "avatar" / "sheets" / f"{name}.png").convert("RGB")
-    cell = sheet.height // len(STATES)
+    cell = sheet_cell(sheet)
     row = STATES.index(state)
     return sheet.crop((frame * cell, row * cell, (frame + 1) * cell, (row + 1) * cell)).resize((size, size), Image.LANCZOS)
+
+
+def sheet_cell(sheet) -> int:
+    """Frame size: sheets have 12 rows (with the one-shot wake) or 11."""
+    w, h = sheet.size
+    return next((h // r for r in (12, 11) if h % r == 0 and w % (h // r) == 0), h // 11)
 
 
 def round_screen(img: Image.Image) -> Image.Image:
@@ -384,9 +390,9 @@ def build():
         make().save(Path("/tmp") / f"guide-{key}.png")   # full size, for review
     for name, _ in CHARACTERS:
         sheet = Image.open(ROOT / "avatar" / "sheets" / f"{name}.png")
-        cell = sheet.height // len(STATES)
+        cell = sheet_cell(sheet)
         n = sheet.width // cell
-        for row, state in enumerate(STATES):
+        for row, state in enumerate(STATES[:sheet.height // cell]):
             fr = [sheet.crop((i * cell, row * cell, (i + 1) * cell, (row + 1) * cell)).convert("RGB").resize((150, 150), Image.LANCZOS)
                   for i in range(n)]
             md_img[f"{name}-{state}"] = keep(f"{name}-{state}", fr[0], "WEBP", save_all=True, append_images=fr[1:],
@@ -406,7 +412,9 @@ def build():
              ("confirm", "Confirm", "A yes/no card before anything leaves your machines (not used yet)."),
              ("sleep", "Sleep", "Dozing after 2 idle minutes."),
              ("dizzy", "Dizzy", "You shook it."),
-             ("fall", "Fall", "You shook it hard. It gets back up.")]
+             ("fall", "Fall", "You shook it hard. It gets back up."),
+             ("wake", "Wake", "Just woke up: the z's fade, it shakes its head and waves.")]
+    POSES = [p for p in POSES if f"tansy-{p[0]}" in md_img]   # wake shows once the sheets have it
 
     # ---------- Markdown
     md = [MD_HEAD, """## The idea
@@ -539,6 +547,7 @@ When it's talking, its mouth moves.
   * Deep sleep after 1 more minute: almost no power.
 * **Waking up:**
   * BOOT, a screen tap or picking it up wakes it in a second or two.
+  * Each time it wakes, the z's fade, it shakes its head and waves at you.
   * Every 5 minutes it checks for a quarter second whether it's been
     plugged in.
   * Motion is watched by the motion chip itself, not the main processor.

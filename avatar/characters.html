@@ -111,9 +111,9 @@ ul{margin:8px 0 0;padding-left:20px;color:var(--soft);font-size:15px}
 <script>
 {
 const cap = document.getElementById('cap');
-const STATES = [['auto','Auto demo'],['idle','Idle'],['listening','Listening'],['thinking','Thinking'],['saved','Note saved'],['working','Working on Mac'],['weather','Rainy day'],['notes','Taking notes'],['confirm','Yes / no'],['sleep','Sleeping'],['dizzy','Dizzy'],['fall','Fall over']];
-const ORDER = ['idle','listening','thinking','saved','working','weather','notes','confirm','sleep','dizzy','fall'];
-const STATUS = {idle:'Hold to talk', listening:'Listening…', thinking:'Thinking…', saved:'Added to Christmas list', working:'Working on your Mac', weather:'58° · Rain from 3 PM', notes:'Taking notes', confirm:'', sleep:'', dizzy:'Whoa… so dizzy', fall:'Oof!'};
+const STATES = [['auto','Auto demo'],['idle','Idle'],['listening','Listening'],['thinking','Thinking'],['saved','Note saved'],['working','Working on Mac'],['weather','Rainy day'],['notes','Taking notes'],['confirm','Yes / no'],['sleep','Sleeping'],['dizzy','Dizzy'],['fall','Fall over'],['wake','Wake up']];
+const ORDER = ['idle','listening','thinking','saved','working','weather','notes','confirm','sleep','dizzy','fall','wake'];
+const STATUS = {idle:'Hold to talk', listening:'Listening…', thinking:'Thinking…', saved:'Added to Christmas list', working:'Working on your Mac', weather:'58° · Rain from 3 PM', notes:'Taking notes', confirm:'', sleep:'', dizzy:'Whoa… so dizzy', fall:'Oof!', wake:'Good morning!'};
 const SUB = {saved:'+ Lego set', working:'Sorting today’s notes', weather:'Want indoor ideas?', notes:'Press to stop'};
 let mode = 'auto', since = 0;
 const sBox = document.getElementById('states');
@@ -445,6 +445,17 @@ function pose(st, t) {
     if (q > 1.3 && q < 1.55) { sy = 0.92; sx = 1.05; }
     bobZ = 0.5 * f;
   }
+  if (st === 'wake') {
+    const q = t % 2.6, sm = (a, b) => { const k = Math.min(1, Math.max(0, (q - a) / (b - a))); return k * k * (3 - 2 * k); };
+    const up = sm(0.15, 0.6);                                   // lift out of the dozing slump
+    hx = 0.2 * (1 - up); hz = 0.24 * (1 - up); earOut = 0.2 + 0.2 * up; bobZ = 0.3 * (1 - up);
+    eyesShut = q < 0.55 || (q > 0.68 && q < 0.76);              // open, then one sleepy blink
+    if (q > 0.85 && q < 1.45) { const k = (q - 0.85) / 0.6; hz = 0.26 * Math.sin(k * Math.PI * 6) * (1 - k); earTw = 0.1 * Math.abs(Math.sin(k * Math.PI * 6)); }   // head shake
+    const wv = sm(1.4, 1.65) * (1 - sm(2.2, 2.55));             // raise the paw, wave, lower it to idle
+    aR = [-0.2 * wv, -R.armRest + (R.armRest + 2.35) * wv + (q > 1.65 && q < 2.2 ? 0.38 * Math.sin((q - 1.65) * 14) : 0)];
+    if (q > 1.4) { hz = 0.08 * wv; eyeS = 1 + 0.06 * wv; earOut = 0.36 + 0.06 * wv; }
+    sy = 1 + 0.03 * up * Math.sin(Math.PI * up); mouth = q < 0.85 ? 'o' : 'smile';
+  }
   const p = t % 2.6;
   if (st === 'saved') {
     if (p < 0.55) { hop = 0.38 * Math.sin(Math.PI * p / 0.55); sy = 1.05; sx = 0.97; }
@@ -465,7 +476,7 @@ function pose(st, t) {
   laptop.visible = st === 'working' || st === 'notes';
   notepad.visible = false;
   if (st === 'notes') { const w = (t / 2.6) % 1, line = Math.floor(((t / 2.6) % 4)); pencil.position.set(-0.2 + 0.36 * w, 0.17 - line * 0.12, 0.03); padLines.forEach((ln, i) => { const f = i < line ? 1 : i === line ? Math.max(0.02, w) : 0.001; ln.scale.x = 0.36 * f; ln.position.x = -0.2 + 0.18 * f; }); }
-  const blink = eyesShut || (st !== 'saved' && p > 2.42);
+  const blink = eyesShut || (st !== 'saved' && st !== 'wake' && p > 2.42);
   R.eyes.forEach((e, i) => { e.visible = st !== 'saved'; e.scale.set(eyeS, blink ? 0.12 : eyeS, eyeS); const q = R.eyePos[i]; e.position.set(q[0] + look[0], q[1] + look[1], q[2]); });
   for (const h of R.happy) h.visible = st === 'saved';
   R.smile.visible = mouth ? mouth === 'smile' : ['idle', 'thinking', 'working', 'weather', 'notes', 'confirm'].includes(st);
@@ -547,6 +558,16 @@ function overlay(st, t, tl, p) {
     }
     ctx.globalAlpha = 1; return;
   }
+  if (st === 'wake') {
+    const q = t % 2.6, dim = Math.max(0, 1 - q / 0.5);
+    if (dim > 0) { ctx.fillStyle = 'rgba(0,0,0,' + (0.72 * dim) + ')'; ctx.fillRect(0, 0, S, S); }
+    const zf = Math.max(0, 1 - q / 0.6);                        // z's float off and fade
+    for (let k = 0; k < 3; k++) { if (zf <= 0) break; const ph = k / 3 + q * 0.9, x = 300 + 50 * ph + 8 * Math.sin(ph * 6), y = 160 - 90 * ph - 60 * q;
+      ctx.globalAlpha = zf * 0.8; ctx.fillStyle = '#CFC6FF'; ctx.font = '900 ' + Math.round(16 + 16 * Math.min(1, ph)) + 'px Nunito, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('z', x, y); }
+    ctx.globalAlpha = 1;
+    if (q > 1.4) { ctx.globalAlpha = Math.min(1, (q - 1.4) / 0.25); ctx.fillStyle = '#E9E1D6'; ctx.font = '800 19px Nunito, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('Good morning!', 233, 430); ctx.globalAlpha = 1; }
+    return;
+  }
   if (st === 'dizzy') {
     const v = new THREE.Vector3(); RIGS[who].head.getWorldPosition(v); v.y += ({fox: 1.35, snowman: 1.45, reindeer: 1.75})[who]; v.project(camera);
     const cx = (v.x + 1) / 2 * S, cy = (1 - v.y) / 2 * S;
@@ -599,7 +620,7 @@ function frame() {
   const full = screen === 'notetaker' || screen === 'settings';
   if (full) { st = (screen === 'notetaker' && rec) ? 'notes' : 'idle'; tl = t; }
   const cv = sheetV('chat', t), tv = sheetV('tray', t);
-  const p = pose(st, st === 'saved' || st === 'fall' ? tl : t);
+  const p = pose(st, st === 'saved' || st === 'fall' || st === 'wake' ? tl : t);
   setCam(st, 0.08);
   renderer.render(scene, camera);
   glc.style.visibility = full || cv >= 1 ? 'hidden' : 'visible';
@@ -743,11 +764,12 @@ function shakeIt(hard) {
 }
 document.getElementById('shake').addEventListener('click', () => shakeIt(false));
 document.getElementById('shake2').addEventListener('click', () => shakeIt(true));
-document.getElementById('raise').addEventListener('click', () => { lastInput = performance.now() / 1000; });
+document.getElementById('raise').addEventListener('click', wakeUp);
 let p0 = null, drag = null;
 function pt(e) { const r = ov.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * S, (e.clientY - r.top) / r.height * S]; }
 ov.style.touchAction = 'none'; ov.style.cursor = 'pointer';
-ov.addEventListener('pointerdown', e => { if (asleep) { lastInput = performance.now() / 1000; return; } p0 = pt(e); p0.push(performance.now()); drag = null; try { ov.setPointerCapture(e.pointerId); } catch (_) {} });
+function wakeUp() { const n = performance.now() / 1000; if (asleep) evt = {st: 'wake', at: n, dur: 2.6}; lastInput = n; }
+ov.addEventListener('pointerdown', e => { if (asleep) { wakeUp(); return; } p0 = pt(e); p0.push(performance.now()); drag = null; try { ov.setPointerCapture(e.pointerId); } catch (_) {} });
 ov.addEventListener('pointermove', e => {
   if (!p0) return; const [, y] = pt(e), dy = y - p0[1];
   if (!drag && Math.abs(dy) > 8) {

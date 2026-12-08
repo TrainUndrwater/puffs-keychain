@@ -30,6 +30,8 @@ typedef enum {
     MOOD_SLEEP,         // idle for a while: dozing, screen dimmed
     MOOD_DIZZY,         // shaken: wobbly
     MOOD_FALL,          // shaken hard: falls over and gets back up
+    MOOD_WAKE,          // just woke from dozing or sleep: z's fade, head shake, a wave
+    MOOD_COUNT
 } mood_t;
 
 typedef enum {

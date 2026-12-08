@@ -452,6 +452,7 @@ static sprite_state_t sprite_for(mood_t m)
     case MOOD_SLEEP:     return SPR_SLEEP;
     case MOOD_DIZZY:     return SPR_DIZZY;
     case MOOD_FALL:      return SPR_FALL;
+    case MOOD_WAKE:      return SPR_WAKE;
     case MOOD_NOTE:      return SPR_NOTES;
     case MOOD_CONFIRM:   return SPR_CONFIRM;
     case MOOD_THINKING:  return SPR_THINKING;
@@ -573,6 +574,11 @@ void avatar_set_mood(mood_t mood)
             lv_obj_set_style_opa(s_dust[i], 0, 0);
             fx_anim(s_dust[i], fx_dust, 0, 1000, 2600, 0, 1);
         }
+        break;
+    case MOOD_WAKE:    // drawn critter: a quick head shake (the sprite also waves)
+        start_anim(s_critter, anim_rotate, -90, 90, 180, 180, 3, 300);
+        break;
+    case MOOD_COUNT:
         break;
     case MOOD_ASKING:
         // listening to you, for Claude: bright lavender ring, little "o"

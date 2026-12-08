@@ -136,6 +136,7 @@ snowman or **Juniper** the reindeer. All three have the same poses.
 | Sleep | ![Sleep](guide-images/tansy-sleep.webp) | Dozing after 2 idle minutes. |
 | Dizzy | ![Dizzy](guide-images/tansy-dizzy.webp) | You shook it. |
 | Fall | ![Fall](guide-images/tansy-fall.webp) | You shook it hard. It gets back up. |
+| Wake | ![Wake](guide-images/tansy-wake.webp) | Just woke up: the z's fade, it shakes its head and waves. |
 
 ![8-color doze](guide-images/tansy-sleep8.png)
 
@@ -154,6 +155,7 @@ When it's talking, its mouth moves.
   * Deep sleep after 1 more minute: almost no power.
 * **Waking up:**
   * BOOT, a screen tap or picking it up wakes it in a second or two.
+  * Each time it wakes, the z's fade, it shakes its head and waves at you.
   * Every 5 minutes it checks for a quarter second whether it's been
     plugged in.
   * Motion is watched by the motion chip itself, not the main processor.
