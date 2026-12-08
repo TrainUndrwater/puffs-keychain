@@ -368,6 +368,44 @@ and rebuild whenever a feature changes.
 """
 
 
+README_HEAD = """# Puffs: a privacy-first pocket pal
+
+This page is the full guide to what it does and how to use it. To build
+your own, jump to [Build your own](#build-your-own). The same guide, with
+every critter pose animated, is `docs/guide.html` (download it and open it
+in a browser).
+
+"""
+
+README_TAIL = """
+## Build your own
+
+* **Hardware:** Waveshare ESP32-S3-Touch-AMOLED-1.75-B (1.75" round 466x466
+  AMOLED, two mics, speaker, microSD, case), a 3.7 V 320 mAh LiPo with an
+  MX1.25 plug, and a microSD card of 32 GB or less.
+* **Status:** The firmware compiles against ESP-IDF 5.5 and Waveshare's
+  board package 3.0.1, but hasn't run on real hardware yet.
+
+| Folder | What's in it |
+|---|---|
+| `firmware/` | ESP-IDF firmware for the board, built in milestones 0 to 6 |
+| `companion/` | Mac scripts: collect and transcribe recordings, and the talk-to-Claude bridge |
+| `avatar/` | The critters' sprite sheets and the page that renders them |
+| `docs/FLASHING.md` | **Start here:** Mac setup, flashing, day-one hardware test |
+| `docs/MILESTONES.md` | What each milestone does, controls, design notes |
+| `docs/BUILDING.md` | Keeping secrets out of git, critter sprites, credits |
+
+```bash
+. ~/esp/esp-idf/export.sh     # after the one-time setup in docs/FLASHING.md
+cd firmware
+./flash.sh 0                  # day-one self-test
+```
+
+This README, docs/GUIDE.md and docs/guide.html are all built by
+`python3 tools/build_guide.py`. Edit the text there and rebuild.
+"""
+
+
 def build():
     IMGDIR.mkdir(exist_ok=True)
     for old in IMGDIR.glob("*"):
@@ -595,6 +633,10 @@ Original audio is kept in `~/Puffs/audio`.
   is the day-one self-test (`./flash.sh 0`).
 """)
     (DOCS / "GUIDE.md").write_text("".join(md))
+
+    # ---------- README.md: the same guide, so the repo's front page explains it
+    body = "".join(md[1:]).replace("](guide-images/", "](docs/guide-images/")
+    (ROOT / "README.md").write_text(README_HEAD + body + README_TAIL)
 
     # ---------- HTML (same text, pictures written into the page)
     page = md_to_html("".join(md), data)
