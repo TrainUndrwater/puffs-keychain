@@ -75,9 +75,12 @@ static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 static enum { SCREEN_AWAKE, SCREEN_DOZING, SCREEN_OFF } s_screen = SCREEN_AWAKE;
 static int64_t s_last_activity;
 
+static bool s_just_woke = true;   // show the status line once after waking (and at boot)
+
 static void screen_wake(void)
 {
     s_last_activity = now_ms();
+    if (s_screen != SCREEN_AWAKE) s_just_woke = true;
     if (s_screen == SCREEN_OFF) bsp_display_backlight_on();
     if (s_screen != SCREEN_AWAKE) {
         board_display_idle(false);   // back to full color
@@ -219,19 +222,22 @@ void app_main(void)
             }
             switch (ev.type) {
             case EV_BTN_NOTE:
-                if (!nav_on_home() && !audio_note_active()) {
-                    nav_home();   // "press the button to go back"
-                    break;
-                }
+                // A BOOT tap never starts anything: holding BOOT is the walkie-talkie,
+                // and notes start from the tray (swipe up, Notetaker, Start).
+                // A tap only wakes the screen, or stops a note that's recording.
                 if (MILESTONE == 1) {
                     demo_mood = (demo_mood + 1) % 14;
                     overlay = (mood_t)demo_mood;
                     overlay_until = now_ms() + 600000;
-                } else {
+                } else if (audio_note_active()) {
                     audio_note_toggle();
+                } else {
+                    show_status_line();
+                    status_until = now_ms() + 4000;
                 }
                 break;
-            case EV_BTN_NOTE_LONG:
+            case EV_BTN_NOTE_LONG:   // not posted any more (kept so old builds compile)
+                break;
             case EV_TOUCH:
                 show_status_line();
                 status_until = now_ms() + 4000;
@@ -241,6 +247,7 @@ void app_main(void)
                     bool on = !audio_ambient_enabled();
                     audio_set_ambient(on);
                     audio_beep(on ? 990 : 440, 80);
+                    nav_toast(on ? "Always-on recording on" : "Always-on recording off");
                     ESP_LOGI(TAG, "always-on capture %s", on ? "ON" : "OFF (privacy)");
                 }
                 break;
@@ -307,9 +314,7 @@ void app_main(void)
                 break;
             case EV_RAISE:
                 break;   // screen_wake() above did the work
-            case EV_TAP:   // double-tap the case: wake up and say how things are
-                show_status_line();
-                status_until = now_ms() + 4000;
+            case EV_TAP:   // double-tap the case: another way to wake it
                 break;
             case EV_SHAKE:
                 // shaken: dizzy for a few seconds; a big shake: falls over and gets up
@@ -376,6 +381,16 @@ void app_main(void)
                 break;
             case EV_SYNC_ACTIVE: syncing = true; break;
             case EV_SYNC_IDLE: syncing = false; break;
+            }
+        }
+
+        // Waking up (a tap, a double-tap on the case, picking it up, a
+        // button): show the status line for a few seconds.
+        if (s_just_woke && MILESTONE >= 1) {
+            s_just_woke = false;
+            if (talk == TALK_IDLE && now_ms() >= overlay_until) {
+                show_status_line();
+                status_until = now_ms() + 4000;
             }
         }
 

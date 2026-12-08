@@ -38,7 +38,8 @@ static void scroll_newest(void)
     lv_obj_update_layout(s_chat_list);
     lv_obj_scroll_by(s_chat_list, 0, -lv_obj_get_scroll_bottom(s_chat_list), LV_ANIM_OFF);
 }
-static lv_obj_t *s_tile[3], *s_tile_ring[3], *s_tile_label[3], *s_rec_dot;
+#define TILES 2   // Notetaker, Settings (Camera joins later)
+static lv_obj_t *s_tile[TILES], *s_tile_ring[TILES], *s_tile_label[TILES], *s_rec_dot;
 static lv_obj_t *s_n_status_label, *s_n_timer, *s_n_btn, *s_n_btn_label, *s_n_face;
 static int s_chat_count;
 
@@ -227,7 +228,7 @@ static void drag_cb(lv_event_t *e)
 
 static void select_tile(int which)
 {
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < TILES; i++) {
         bool sel = i == which;
         lv_obj_set_style_bg_color(s_tile[i], lv_color_hex(sel ? T_TILE_SEL : T_TILE), 0);
         if (sel) lv_obj_remove_flag(s_tile_ring[i], LV_OBJ_FLAG_HIDDEN);
@@ -241,9 +242,8 @@ static void tile_cb(lv_event_t *e)
     if (s_last_was_drag) return;
     int which = (int)(intptr_t)lv_event_get_user_data(e);
     select_tile(which);
-    if (which == 0) return;                  // camera: coming later
     tray_show(false);
-    go(which == 1 ? s_notes : s_settings, LV_SCR_LOAD_ANIM_FADE_IN);
+    go(which == 0 ? s_notes : s_settings, LV_SCR_LOAD_ANIM_FADE_IN);
 }
 
 static void tray_tile(int i, int cx, const char *symbol, const char *name)
@@ -284,15 +284,12 @@ static void build_tray(void)
     lv_obj_t *grab = box(s_tray, 44, 6, 3, T_GRAB);
     at(grab, 233, 227);
 
-    tray_tile(0, 123, LV_SYMBOL_IMAGE, "Camera");
-    tray_tile(1, 233, LV_SYMBOL_FILE, "Notetaker");
-    tray_tile(2, 343, LV_SYMBOL_SETTINGS, "Settings");
-    lv_obj_t *soon = label(s_tray, &lv_font_montserrat_14, T_SOON, "Soon");
-    at(soon, 123, 371);
-    s_rec_dot = box(s_tile[1], 12, 12, LV_RADIUS_CIRCLE, COL_RED);   // recording right now
+    tray_tile(0, 178, LV_SYMBOL_FILE, "Notetaker");
+    tray_tile(1, 288, LV_SYMBOL_SETTINGS, "Settings");
+    s_rec_dot = box(s_tile[0], 12, 12, LV_RADIUS_CIRCLE, COL_RED);   // recording right now
     lv_obj_align(s_rec_dot, LV_ALIGN_BOTTOM_RIGHT, -10, -10);
     lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
-    select_tile(1);
+    select_tile(0);
 }
 
 // -------------------------------------------------------------- notetaker
@@ -424,6 +421,24 @@ static void notes_tick(bool rec)
 #define C_PAL      0xF3EDE4
 #define C_PAL_INK  0x2A2724
 
+// Swipe up in the chat: when you're already at the newest message (where
+// it opens), an upward swipe closes the chat. Higher up, it scrolls.
+static bool s_chat_at_newest;
+static lv_point_t s_chat_p0;
+static void chat_swipe_cb(lv_event_t *e)
+{
+    lv_indev_t *indev = lv_indev_active();
+    if (!indev) return;
+    lv_point_t p;
+    lv_indev_get_point(indev, &p);
+    if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
+        s_chat_p0 = p;
+        s_chat_at_newest = lv_obj_get_scroll_bottom(s_chat_list) <= 2;
+    } else if (s_chat_at_newest && s_chat_p0.y - p.y > 50 && LV_ABS(p.x - s_chat_p0.x) < s_chat_p0.y - p.y) {
+        settle(SHEET_CHAT, false);
+    }
+}
+
 static void chat_scroll_cb(lv_event_t *e)
 {
     bool at_newest = lv_obj_get_scroll_bottom(s_chat_list) <= 2;
@@ -465,6 +480,8 @@ static void build_chat(void)
     lv_obj_set_style_pad_bottom(s_chat_list, CHAT_LIST_H - 300, LV_PART_SCROLLBAR);
     lv_obj_set_style_pad_right(s_chat_list, 2, LV_PART_SCROLLBAR);
     lv_obj_add_event_cb(s_chat_list, chat_scroll_cb, LV_EVENT_SCROLL, NULL);
+    lv_obj_add_event_cb(s_chat_list, chat_swipe_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(s_chat_list, chat_swipe_cb, LV_EVENT_RELEASED, NULL);
 
     // older messages fade out at the top
     lv_obj_t *fade = box(chat, 466, 120, 0, 0x000000);
@@ -772,6 +789,17 @@ void nav_close_extras(void)
     bsp_display_unlock();
 }
 
+void nav_show_notetaker(void)
+{
+    bsp_display_lock(-1);
+    stop_settle(SHEET_TRAY);
+    stop_settle(SHEET_CHAT);
+    apply_sheet(SHEET_TRAY, 0);
+    apply_sheet(SHEET_CHAT, 0);
+    if (lv_screen_active() != s_notes) go(s_notes, LV_SCR_LOAD_ANIM_FADE_IN);
+    bsp_display_unlock();
+}
+
 void nav_home(void)
 {
     bsp_display_lock(-1);
@@ -789,4 +817,35 @@ bool nav_on_home(void)
     bool home = lv_screen_active() == s_home && s_v[SHEET_TRAY] <= 0 && s_v[SHEET_CHAT] <= 0;
     bsp_display_unlock();
     return home;
+}
+
+// ------------------------------------------------------------------ toast
+
+static lv_obj_t *s_toast, *s_toast_label;
+
+static void toast_fade(void *obj, int32_t v) { lv_obj_set_style_opa(obj, (lv_opa_t)v, 0); }
+
+void nav_toast(const char *text)
+{
+    bsp_display_lock(-1);
+    if (!s_toast) {
+        s_toast = box(lv_layer_top(), LV_SIZE_CONTENT, LV_SIZE_CONTENT, LV_RADIUS_CIRCLE, 0x6E6862);
+        lv_obj_set_style_pad_hor(s_toast, 20, 0);
+        lv_obj_set_style_pad_ver(s_toast, 10, 0);
+        s_toast_label = label(s_toast, &lv_font_montserrat_20, 0xFFFFFF, "");
+        lv_obj_align(s_toast, LV_ALIGN_BOTTOM_MID, 0, -46);
+    }
+    lv_label_set_text(s_toast_label, text);
+    lv_obj_align(s_toast, LV_ALIGN_BOTTOM_MID, 0, -46);
+    lv_anim_delete(s_toast, toast_fade);
+    lv_obj_set_style_opa(s_toast, LV_OPA_COVER, 0);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_toast);
+    lv_anim_set_exec_cb(&a, toast_fade);
+    lv_anim_set_values(&a, LV_OPA_COVER, LV_OPA_TRANSP);
+    lv_anim_set_delay(&a, 2200);           // stays up ~2.2 s, then fades for 0.4 s
+    lv_anim_set_duration(&a, 400);
+    lv_anim_start(&a);
+    bsp_display_unlock();
 }

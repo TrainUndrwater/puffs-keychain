@@ -50,11 +50,11 @@ menu "Puffs keychain recorder"
 
         config PUFFS_NOTE_MAX_SEC
             int "Longest note (seconds)"
-            default 600
+            default 7200
 
         config PUFFS_NOTE_SILENCE_STOP_SEC
             int "Stop a note after this many seconds of silence (0 = never)"
-            default 10
+            default 0
 
         config PUFFS_PREROLL_MS
             int "Audio kept from before the trigger (ms)"

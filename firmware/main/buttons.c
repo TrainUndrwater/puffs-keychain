@@ -13,7 +13,7 @@
 #define HOLD_EVENT EV_PTT_START
 #else
 #define HOLD_MS LONG_PRESS_MS
-#define HOLD_EVENT EV_BTN_NOTE_LONG
+#define HOLD_EVENT EV_BTN_NOTE    // before milestone 5 a long press is just a press
 #endif
 
 static const char *TAG = "buttons";
@@ -43,7 +43,7 @@ static void buttons_task(void *arg)
             boot_ms += POLL_MS;
             if (!long_sent && boot_ms >= HOLD_MS) {
                 long_sent = true;
-                app_post(HOLD_EVENT, 0);
+                app_post(HOLD_EVENT, 0);   // fires once, while still held
             }
         } else if (boot_prev) {
             if (!long_sent && boot_ms >= 40) app_post(EV_BTN_NOTE, 0);
