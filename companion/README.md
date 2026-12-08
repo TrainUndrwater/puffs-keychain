@@ -46,7 +46,7 @@ While it syncs, the critter shows its "thinking" bubbles.
 
 Everything is backed up to your vault by default, under `Puffs/`:
 
-* **Notetaker recordings** (BOOT tap or the notetaker screen):
+* **Notetaker recordings** (the Notetaker screen):
   `Notes/<date time> <title>.md` with a meeting summary, decisions, action
   items as checkboxes, then the full transcript. Each one is also linked
   from that day's page.

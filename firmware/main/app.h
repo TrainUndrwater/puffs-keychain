@@ -34,7 +34,7 @@ typedef enum {
 
 typedef enum {
     EV_BTN_NOTE,         // BOOT button short press
-    EV_BTN_NOTE_LONG,    // BOOT button held 1.5 s
+    EV_BTN_NOTE_LONG,    // unused (was: BOOT held 1.5 s)
     EV_BTN_PWR,          // PWR button short press
     EV_TOUCH,            // screen tapped
     EV_REC_STARTED,      // arg: rec_kind_t

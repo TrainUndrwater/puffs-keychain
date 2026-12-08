@@ -1,144 +1,200 @@
 # Puffs: what it does
 
 A plain-language guide to everything the keychain and the Mac side can do.
-For pictures of every pose, and a picture of each gesture next to the screen it leads to, open [guide.html](guide.html) in a browser
-(the pictures are built into the page, so it opens on its own). For flashing, see
+[guide.html](guide.html) is the same guide with every critter pose animated;
+the pictures here live in [guide-images/](guide-images/). For flashing, see
 [FLASHING.md](FLASHING.md); for build milestones, [MILESTONES.md](MILESTONES.md).
 
-**Keep this file and guide.html up to date whenever a feature changes.**
-Rebuild the pictures in guide.html with `python3 tools/make_guide_images.py`.
-
+Both files are built by `python3 tools/build_guide.py`. Edit the text there
+and rebuild whenever a feature changes.
 ## The idea
 
 Puffs is a privacy-first pocket pal: a round-screen keychain with a fuzzy
-critter on it. You can ask it things out loud, have it take notes in a
-meeting, or let it listen all day, and everything ends up as Markdown on
-your Mac. Speech is turned into text on your own Mac (whisper.cpp).
-The only cloud service is Anthropic (Claude), and it only ever gets text.
+critter on it. Ask it things out loud, have it take notes, or let it listen
+all day, and everything ends up as Markdown on your Mac. Speech becomes text
+on your own Mac (whisper.cpp). The only cloud service is Anthropic (Claude),
+and it only ever gets text.
 
-## The critters
+## Ways to talk to your pal
 
-Pick one with `CONFIG_PUFFS_SPRITE_SET`: **Tansy** the fox, **Flurry** the
-snowman or **Juniper** the reindeer. All three have the same poses.
+There are three, from quickest to always there.
 
-## Poses
+### 1. Walkie-talkie
+![Hold BOOT and talk](guide-images/walkie.jpg)
 
-| Pose | When you see it |
-|---|---|
-| Idle | Nothing's happening. It breathes and blinks. |
-| Listening | You're asking a question (holding BOOT or after "Hey Muse"), or the always-on recorder hears voices (soft teal ring). |
-| Thinking | Waiting for Claude's answer, or syncing files with the Mac. |
-| Saved | Something was saved: a note, or something Claude added to a list. A little hop and a check mark. |
-| Working | Claude is doing work rather than talking: using a tool, or a job running on your Mac. It has its laptop out. |
-| Weather | It's raining (from Apple Weather on your Mac): it holds an umbrella. |
-| Notes | The notetaker is recording. It types notes on its laptop. |
-| Confirm | A yes/no card before anything that would leave your machines. Built, but nothing uses it yet. |
-| Sleep | Dozing after 2 idle minutes. Uses the screen's 8-color low-power mode with its own dithered picture. |
-| Dizzy | You shook it. |
-| Fall | You shook it hard: it falls over and gets back up ("I'm okay!"). |
+* **Hold BOOT:** Talk while you hold it, let go when you're done.
+  * Your words appear in your chat bubble as you speak.
+  * Claude answers out loud from the keychain's own speaker, one sentence at
+    a time, while the reply types itself out.
+  * If Claude needs a tool, the critter takes out its laptop until it talks.
+* **Holding is BOOT's only job:** A quick tap never starts anything. It
+  wakes the screen, or stops a note that's recording.
 
-When it's talking, its mouth moves. In privacy mode its eyes close.
+### 2. Note-taking
+
+For anything longer: a meeting, a lecture, a thought you want to ramble
+through.
+![Swipe up](guide-images/tray.jpg) ![Notetaker, ready](guide-images/notes-ready.jpg) ![Notetaker, recording](guide-images/notes-rec.jpg)
+
+* **Start:** Swipe up, tap Notetaker, then press Start.
+* **Stop:** Press Stop, or tap BOOT.
+  * It records until you stop it (2 hours at most).
+* **Afterwards:** When the Mac syncs it, Claude adds a title, a summary,
+  decisions and action items above the full transcript.
+  * Only notes get summaries. The always-on recorder never does.
+
+### 3. Always-on
+![Always-on recording](guide-images/always-on.jpg) ![Turn it on with PWR](guide-images/pwr.jpg)
+
+* **On and off:** Press PWR.
+* **While it's on:** A thin green ring runs around the edge of the screen,
+  with "Always-on recording" in green at the top, whenever the screen is
+  on. With it off, there's no ring.
+  * Other rings (asking, notes) sit just inside the green one, so you can
+    always see both.
+* **What it keeps:** Only stretches where people are talking, in files up to
+  5 minutes long. They land in that day's Daily note.
+* **Asleep on battery:** It doesn't record.
+
+## Wake word
+![Hey Muse](guide-images/asking.jpg)
+
+> **Only works when plugged in.** On battery it doesn't listen for the word,
+> to save power. Hold BOOT instead.
+
+* **Say "Hey Muse", then your question:** A short pause sends it. You get
+  the same answer as the walkie-talkie.
+* **Private by design:** The word is recognized on the keychain itself, so
+  nothing leaves it until it hears "Hey Muse".
+
+## Other gestures
+
+* **Swipe down:** Drag down from anywhere on the screen, the middle too. The chat opens on your latest exchange, with the critter shrunk to the bottom. Drag down to scroll back through older ones.
+  ![Swipe down](guide-images/chat.jpg)
+* **Swipe up in the chat:** At the newest message, swipe up (or drag up from the small critter) to close the chat.
+  ![Swipe up in the chat](guide-images/home.jpg)
+* **Tap the screen:** Wakes it and shows the status line for a few seconds.
+  ![Tap the screen](guide-images/status.jpg)
+* **Double-tap the case:** Also wakes it, even with the screen off or asleep on battery.
+  ![Double-tap the case](guide-images/status.jpg)
+* **Pick it up:** Lift it and turn it toward you, like a watch. Also wakes it from deep sleep.
+  ![Pick it up](guide-images/status.jpg)
+* **Shake it:** The critter gets dizzy for a few seconds.
+  ![Shake it](guide-images/dizzy.jpg)
+* **Shake it hard:** It falls over, lies there a beat, then gets back up: "I'm okay!"
+  ![Shake it hard](guide-images/fall.jpg)
+
+### The status line
+
+![Status line](guide-images/status.jpg)
+
+* **What it shows:** Battery, Wi-Fi, and how many files are waiting to sync.
+* **When:** For a few seconds whenever it wakes up: a tap, a double-tap,
+  picking it up, or BOOT.
+
+### Settings (proposed)
+
+![Settings](guide-images/settings.jpg)
+
+* **Swipe up, then Settings:** A status screen with battery, Wi-Fi, the Mac
+  bridge, files waiting to sync and always-on.
 
 ## Buttons and gestures
 
 | Do this | It does |
 |---|---|
-| Hold BOOT, talk, let go | **Quick ask** to Claude |
-| Say "Hey Muse", then talk (plugged in) | **Quick ask** without a button; a short pause sends it |
-| Tap BOOT | Start or stop a **note** (notetaker) |
-| Hold BOOT 1.5 s (no Claude milestone) | Battery, files waiting, Wi-Fi |
-| Press PWR | Always-on recording on or off (privacy mode) |
+| Hold BOOT, talk, let go | **Walkie-talkie:** ask Claude |
+| Tap BOOT | Wakes it, or stops a note that's recording |
+| Say "Hey Muse", then talk | **Wake word:** ask Claude (plugged in only) |
+| Swipe up, Notetaker, Start | **Note-taking** |
+| Press PWR | **Always-on** recording on or off |
 | Hold PWR several seconds | Power off |
-| Tap the screen | Wake it and show the status line |
-| Double-tap the case | Same, even with the screen off |
-| Pick it up / turn it toward you | Wakes up (raise to wake) |
-| Swipe down (anywhere, mid-screen too) | **Chat**: bubbles above, small critter at the bottom |
-| Swipe up | **Tray**: Camera (soon), Notetaker, Settings |
-| Drag up from the small critter, or press BOOT | Back home |
+| Tap the screen, double-tap the case, or pick it up | Wakes it and shows the status line |
+| Swipe down | **Chat:** your latest exchange, scroll up for older ones |
+| Swipe up | **Tray:** Notetaker and Settings |
+| Swipe up in the chat, or drag up from the small critter | Closes the chat |
+| Swipe down on Notetaker or Settings | Closes it |
 
 Sheets follow your finger and spring open or shut when you let go.
 
-## Quick ask (most of the use)
+## The critters and their poses
 
-1. Hold BOOT (or say "Hey Muse") and talk. Your words appear in your chat
-   bubble as you speak: rough captions made by whisper on the Mac.
-2. Let go. The screen shows what the Mac heard.
-3. Claude answers. The voice comes out of the keychain's own speaker, one
-   sentence at a time, so it starts talking as soon as the first sentence is
-   ready. In the chat, the reply types itself out in step with the voice.
-4. A one-line result stays on screen for a moment, like "Added to Christmas
-   list", and the exchange is saved to your vault.
+Pick one with `CONFIG_PUFFS_SPRITE_SET`: **Tansy** the fox, **Flurry** the
+snowman or **Juniper** the reindeer. All three have the same poses.
 
-If Claude uses a tool (for example the `claude-code` brain reading your
-vault), the critter takes its laptop out until it starts talking.
+| Pose | | When you see it |
+|---|---|---|
+| Idle | ![Idle](guide-images/tansy-idle.webp) | Nothing's happening. It breathes and blinks. |
+| Listening | ![Listening](guide-images/tansy-listening.webp) | You're asking something (holding BOOT, or after "Hey Muse"). |
+| Thinking | ![Thinking](guide-images/tansy-thinking.webp) | Waiting for Claude, or syncing with the Mac. |
+| Saved | ![Saved](guide-images/tansy-saved.webp) | A note or list item was saved: a hop and a check. |
+| Working | ![Working](guide-images/tansy-working.webp) | Claude is using a tool, or a job is running on your Mac. |
+| Weather | ![Weather](guide-images/tansy-weather.webp) | It's raining outside: out comes the umbrella. |
+| Notes | ![Notes](guide-images/tansy-notes.webp) | The notetaker is recording. |
+| Confirm | ![Confirm](guide-images/tansy-confirm.webp) | A yes/no card before anything leaves your machines (not used yet). |
+| Sleep | ![Sleep](guide-images/tansy-sleep.webp) | Dozing after 2 idle minutes. |
+| Dizzy | ![Dizzy](guide-images/tansy-dizzy.webp) | You shook it. |
+| Fall | ![Fall](guide-images/tansy-fall.webp) | You shook it hard. It gets back up. |
 
-## Notetaker (meetings)
+![8-color doze](guide-images/tansy-sleep8.png)
 
-Tap BOOT, or open Notetaker from the tray and press Start. It records until
-you stop it (or 10 s of silence). When the Mac syncs it, the note gets a
-title, a summary, decisions and action items (checkboxes) written by
-Claude, above the full transcript. Only notetaker recordings get summaries;
-the always-on recorder never does.
+While dozing, the screen drops to 8 colors to save power and the critter switches to a dithered picture.
 
-## Always-on recording
-
-From milestone 3, it records whenever people talk (and only then), in files
-up to 5 minutes long. PWR turns it off and on. It runs while the keychain is
-awake or plugged in; it doesn't run while asleep on battery.
-
-## Wake word and shelf mode
-
-Plugged in (say, on a shelf at home), it listens for **"Hey Muse"**. The word
-is recognized on the keychain itself, so nothing is sent anywhere until it
-hears it. On battery it doesn't listen for the word, to save power; BOOT
-still works.
+When it's talking, its mouth moves.
 
 ## Power and sleep
 
-* **Plugged in:** never sleeps deeply. Dozes after 2 minutes (dim, 8 colors),
-  screen off after 10 more.
-* **On battery:** dozes after 2 minutes, then after 1 more minute goes into
-  deep sleep: almost no power. BOOT, a screen tap, a double-tap or picking it
-  up wakes it in a second or two. A bump that nobody follows up on puts it
-  back to sleep after 8 seconds. Every 5 minutes it checks for a quarter
-  second whether it's been plugged in.
-* Motion is watched by the motion chip itself, not the main processor.
+* **Plugged in:**
+  * Never sleeps deeply.
+  * Dozes after 2 minutes (dim, 8 colors).
+  * Screen off after 10 more minutes.
+* **On battery:**
+  * Dozes after 2 minutes.
+  * Deep sleep after 1 more minute: almost no power.
+* **Waking up:**
+  * BOOT, a screen tap or picking it up wakes it in a second or two.
+  * Every 5 minutes it checks for a quarter second whether it's been
+    plugged in.
+  * Motion is watched by the motion chip itself, not the main processor.
 
 ## On your Mac
 
 Two small Python programs in `companion/`:
 
-* **puffs_sync.py** collects recordings over Wi-Fi when the keychain is
+* **puffs_sync.py:** Collects recordings over Wi-Fi when the keychain is
   plugged in, transcribes them with whisper.cpp, and writes Markdown.
-* **puffs_bridge.py** answers quick asks: captions, transcript, Claude, and
-  the voice (macOS voices, sent to the keychain's speaker). It also passes
-  along the weather (Apple Weather via a Shortcut called "Puffs Weather"),
-  today's suggestion (`Puffs/Today.md`), and Mac jobs started with
-  `puffs_bridge.py run -- <command>`, which show the working pose and ping
-  when done.
+* **puffs_bridge.py:** Answers quick asks.
+  * Captions, transcript, Claude, and the voice (macOS voices, played on the
+    keychain's speaker).
+  * The weather (Apple Weather via a Shortcut called "Puffs Weather") and
+    today's suggestion (`Puffs/Today.md`).
+  * Mac jobs started with `puffs_bridge.py run -- <command>`, which show the
+    working pose and ping when done.
 
 ### What lands in your vault (under `Puffs/`)
 
 | File | What's in it |
 |---|---|
-| `Notes/<date time> <title>.md` | Each notetaker recording: summary, decisions, action items, transcript |
+| `Notes/<date time> <title>.md` | Each note: summary, decisions, action items, transcript |
 | `Daily/<date>.md` | Always-on transcripts by time, plus links to that day's notes |
 | `Conversations/<date>.md` | Every quick ask: your question and Claude's answer |
 | `Log.md` | One line per thing done, and Mac jobs starting and finishing |
-| `Today.md` | (You or your morning brief write this) the suggestion shown on the keychain |
+| `Today.md` | The suggestion shown on the keychain (you or your morning brief write it) |
 
 Original audio is kept in `~/Puffs/audio`.
 
 ## Privacy
 
-* Speech becomes text on your Mac. No cloud speech services.
-* Claude (Anthropic) gets text only: questions and transcripts to summarize.
-* The wake word runs on the keychain; nothing leaves until it hears "Hey Muse".
-* No keys, Wi-Fi passwords or personal details go into git: secrets live in
+* **Speech:** Becomes text on your Mac. No cloud speech services.
+* **Claude (Anthropic):** Gets text only, meaning questions and transcripts
+  to summarize.
+* **Wake word:** Runs on the keychain. Nothing leaves until it hears "Hey Muse".
+* **Git:** No keys, Wi-Fi passwords or personal details. Secrets live in
   `firmware/config/secrets.cfg` (ignored) and a pre-commit check blocks leaks.
 
 ## Not done yet
 
-Camera; the yes/no card being used for real; routing "add to my list" into
-specific lists; a hi-fi (path-traced) critter. None of this has run on the
-real board yet: the first test is the day-one self-test (`./flash.sh 0`).
+* **Later:** Camera, the yes/no card in real use, routing "add to my list"
+  into specific lists, and a hi-fi (path-traced) critter.
+* **Hardware:** None of this has run on the real board yet. The first test
+  is the day-one self-test (`./flash.sh 0`).
