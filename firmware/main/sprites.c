@@ -1,3 +1,4 @@
+#include "esp_system.h"
 #include <fcntl.h>
 #include "nvs.h"
 #include <math.h>
@@ -739,7 +740,7 @@ static bool read_hdr(const char *pal, sprite_hdr_t *h)
 bool sprites_pal_present(const char *pal)
 {
     sprite_hdr_t h;
-    return storage_ready() && read_hdr(pal, &h) && (!s_w || (h.w == s_w && h.h == s_h));
+    return storage_ready() && read_hdr(pal, &h);   // any size: a different one restarts the player (below)
 }
 
 const char *sprites_pal(void) { return s_pal; }
@@ -747,6 +748,8 @@ const char *sprites_pal(void) { return s_pal; }
 bool sprites_set_pal(const char *pal)
 {
     if (!sprites_pal_present(pal)) return false;
+    sprite_hdr_t h;
+    bool resize = read_hdr(pal, &h) && s_w && (h.w != s_w || h.h != s_h);
     strlcpy(s_pal, pal, sizeof(s_pal));
     snprintf(s_dir, sizeof(s_dir), "/sdcard/puffs/sprites/%s", s_pal);
     s_reopen = true;
@@ -757,6 +760,11 @@ bool sprites_set_pal(const char *pal)
         nvs_close(n);
     }
     ESP_LOGI(TAG, "pal: %s", s_pal);
+    if (resize) {   // a pal drawn at another size: the player sizes itself at boot, so start fresh (a second)
+        ESP_LOGI(TAG, "pal %s is %dx%d (was %dx%d): restarting to switch", s_pal, h.w, h.h, s_w, s_h);
+        vTaskDelay(pdMS_TO_TICKS(150));
+        esp_restart();
+    }
     return true;
 }
 
