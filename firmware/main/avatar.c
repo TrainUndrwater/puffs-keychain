@@ -892,6 +892,9 @@ void avatar_set_low_color(bool on)
 void avatar_cover(bool covered)
 {
     s_covered = covered;
+    // covered by a Watching page: stop reading frames from the card too, not
+    // just hide them (they decoded at ~18 fps behind the draft, 9 Dec audit)
+    sprites_hold(128, covered);
     if (!s_sprite || !sprites_active()) return;
     if (covered) lv_obj_add_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
