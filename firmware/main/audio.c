@@ -122,7 +122,7 @@ static int s_vol = -1;   // speaker volume 0-100, -1: not read from NVS yet
 int audio_volume(void)
 {
     if (s_vol < 0) {
-        uint8_t v = CONFIG_PUFFS_SPEAKER_VOLUME_OR_70;
+        uint8_t v = 100;   // loud by default: kids listen from across the room (owner, 9 Dec)
         nvs_handle_t n;
         if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "vol", &v); nvs_close(n); }
         s_vol = v > 100 ? 100 : v;
@@ -231,7 +231,10 @@ void audio_play(const int16_t *samples, size_t n)
     static int16_t st[512 * 2];
     while (n) {
         size_t k = n > 512 ? 512 : n;
-        for (size_t i = 0; i < k; i++) st[2 * i] = st[2 * i + 1] = samples[i];
+        for (size_t i = 0; i < k; i++) {
+            int32_t v = samples[i] * 2;   // the Mac's voice comes in quiet: double it, clipped
+            st[2 * i] = st[2 * i + 1] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+        }
         esp_codec_dev_write(s_spk, st, k * 2 * sizeof(int16_t));
         samples += k;
         n -= k;
@@ -242,17 +245,20 @@ void audio_chime(bool rising)
 {
     if (!s_spk) return;
     // our own little chime: two soft notes a fifth apart (A5, E6), 85 ms each
-    const int note = SAMPLE_RATE * 85 / 1000, gap = SAMPLE_RATE * 30 / 1000, n = 2 * note + gap;
+    // quiet lead-in while the amplifier wakes, and a quiet tail so muting
+    // after the write never clips the last note (it sounded choppy)
+    const int lead = SAMPLE_RATE * 60 / 1000, tail = SAMPLE_RATE * 150 / 1000;
+    const int note = SAMPLE_RATE * 85 / 1000, gap = SAMPLE_RATE * 30 / 1000, n = lead + 2 * note + gap + tail;
     int16_t *buf = heap_caps_calloc(n * 2, sizeof(int16_t), MALLOC_CAP_SPIRAM);
     if (!buf) return;
     const float f[2] = { rising ? 880.0f : 1318.5f, rising ? 1318.5f : 880.0f };
     for (int k = 0; k < 2; k++) {
-        int o = k * (note + gap);
+        int o = lead + k * (note + gap);
         for (int i = 0; i < note; i++) {
             float t = (float)i / SAMPLE_RATE;
             float env = fminf(1.0f, i / (SAMPLE_RATE * 0.006f)) * expf(-t * 18.0f);   // quick attack, bell-like fade
             float v = sinf(2 * M_PI * f[k] * t) + 0.25f * sinf(4 * M_PI * f[k] * t);   // a touch of shimmer
-            buf[2 * (o + i)] = buf[2 * (o + i) + 1] = (int16_t)(v * 7000 * env);
+            buf[2 * (o + i)] = buf[2 * (o + i) + 1] = (int16_t)(v * 22000 * env);
         }
     }
     esp_codec_dev_set_out_vol(s_spk, audio_volume());
@@ -373,10 +379,25 @@ static void capture_task(void *arg)
     int quiet_ms = 0;         // time since last voice, for stopping
     uint32_t session_ms = 0;
 
+    int diag_ok = 0, diag_fail = 0, diag_zero = 0;   // mic health, logged every 5 s
+    int64_t diag_at = esp_timer_get_time() + 5000000;
     for (;;) {
+        if (esp_timer_get_time() > diag_at) {
+            ESP_LOGI(TAG, "mic: %d frames read, %d failed, %d all-zero; level %.0f dBFS",
+                     diag_ok, diag_fail, diag_zero, s_level);
+            diag_ok = diag_fail = diag_zero = 0;
+            diag_at = esp_timer_get_time() + 5000000;
+        }
         if (esp_codec_dev_read(s_mic, in, FRAME_SAMPLES * IN_CHANNELS * sizeof(int16_t)) != ESP_CODEC_DEV_OK) {
+            diag_fail++;
             vTaskDelay(pdMS_TO_TICKS(5));
             continue;
+        }
+        diag_ok++;
+        {
+            bool z = true;
+            for (int i = 0; i < FRAME_SAMPLES * IN_CHANNELS && z; i++) z = in[i] == 0;
+            diag_zero += z;
         }
 
         double sq = 0, sq0 = 0, sq1 = 0;
