@@ -71,16 +71,27 @@ static esp_lcd_panel_handle_t s_rot_panel;
 // (after the row gap). Paint everything outside that black again, in 2-row
 // windows (the controller ignores odd-sized ones) from a buffer that stays
 // allocated. Call with the display lock held. (Green line, 9 Dec.)
+static volatile bool s_margin_light, s_margin_dirty;
+void board_margin_light(bool light) { if (light != s_margin_light) { s_margin_light = light; s_margin_dirty = true; } }
+bool board_margin_dirty(void) { return s_margin_dirty; }
+
 void board_clear_margins(void)
 {
     if (!s_rot_panel) return;
+    s_margin_dirty = false;
     // Paint black the rows LVGL never writes (before the gap, and after its
     // 466). Only 466 columns wide: a window wider than the controller takes
     // is dropped whole, which is why the earlier 480-wide clear (and the test
     // colours) never reached the glass (green pill, 9 Dec).
+    // the page colour: black, or white in light mode (owner: no black bar, 9 Dec)
     static uint16_t *black;
+    static bool painted_light;
     if (!black) black = heap_caps_calloc(466 * 2, 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!black) return;
+    if (painted_light != s_margin_light) {
+        painted_light = s_margin_light;
+        for (int i = 0; i < 466 * 2; i++) black[i] = painted_light ? 0xFFFF : 0;
+    }
     const int g = CONFIG_PUFFS_ROTATION_ROW_GAP;
     esp_lcd_panel_set_gap(s_rot_panel, 0, 0);
     for (int y = 0; y < 480; y += 2)

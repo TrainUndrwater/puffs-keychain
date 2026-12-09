@@ -646,7 +646,7 @@ void app_main(void)
         {   // green line at the bottom after boot, gone once any sheet opens (owner, 9 Dec):
             // repaint the whole screen once, a few seconds in, the way a sheet does
             static int64_t next_repaint = 5000;   // and every 10 s: nothing old stays on the edge
-            if (now_ms() > next_repaint) {
+            if (now_ms() > next_repaint || board_margin_dirty()) {   // and right after a theme change
                 next_repaint = now_ms() + 10000;
                 bsp_display_lock(-1);
                 lv_obj_invalidate(lv_screen_active());

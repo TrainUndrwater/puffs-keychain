@@ -814,7 +814,7 @@ static void page_title(lv_obj_t *parent, const char *text, bool back)
         lv_obj_align_to(b, l, LV_ALIGN_OUT_LEFT_MID, -4, 0);
         lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(b, list_page_cb, LV_EVENT_CLICKED, (void *)(intptr_t)0);
-        lv_obj_t *c = label(b, &lv_font_montserrat_28, 0x9A9A9A, LV_SYMBOL_LEFT);
+        lv_obj_t *c = label(b, &lv_font_montserrat_28, 0xA0A0A0, LV_SYMBOL_LEFT);
         lv_obj_center(c);
     }
 }
@@ -945,6 +945,7 @@ static void list_fill(void)
         lv_obj_set_style_margin_top(f, 12, 0);
     }
     xSemaphoreGive(s_mu);
+    nav_theme(s_list);   // black text on white in light mode
 }
 
 void watch_open_list(void)

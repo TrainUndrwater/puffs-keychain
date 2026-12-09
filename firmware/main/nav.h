@@ -56,3 +56,4 @@ void nav_chat_show(void);
 bool nav_chat_ready_for_voice(void);      // Messages is open and quiet: hands-free may listen
 void nav_chat_handsfree(bool armed);      // shows the mic badge while it waits for you
 bool nav_chat_open(void);
+void nav_theme(lv_obj_t *root);   // recolour a page for light or dark mode

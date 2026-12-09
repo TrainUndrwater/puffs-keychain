@@ -22,6 +22,7 @@
 #include "mac_status.h"
 #include "talk.h"
 #include "nvs.h"
+#include "board.h"
 #include "esp_wifi.h"
 #include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
 
@@ -2140,7 +2141,7 @@ static void m_title(lv_obj_t *pg, const char *text, bool back)
         lv_obj_align_to(b, t, LV_ALIGN_OUT_LEFT_MID, -4, 0);
         lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(b, m_back_cb, LV_EVENT_CLICKED, NULL);
-        lv_obj_t *c = label(b, &lv_font_montserrat_28, 0x9A9A9A, LV_SYMBOL_LEFT);
+        lv_obj_t *c = label(b, &lv_font_montserrat_28, 0xA0A0A0, LV_SYMBOL_LEFT);
         lv_obj_center(c);
     }
 }
@@ -2316,8 +2317,10 @@ static void build_settings(void)
         s_voice_name[i] = lv_obj_get_child(r, 0);
         lv_obj_align(s_voice_name[i], LV_ALIGN_LEFT_MID, M_PAD + 46, 0);
         lv_obj_set_style_text_color(s_voice_name[i], lv_color_hex(M_VALUE), 0);
-        s_voice_check[i] = label(r, &lv_font_montserrat_20, 0xF2F2F2, LV_SYMBOL_OK);
-        lv_obj_align(s_voice_check[i], LV_ALIGN_RIGHT_MID, -M_PAD, 0);
+        // the check sits left, where the icons are: on the right it fell
+        // outside the round screen on the lower rows (owner, 9 Dec)
+        s_voice_check[i] = label(r, &lv_font_montserrat_22, 0x34C759, LV_SYMBOL_OK);
+        lv_obj_align(s_voice_check[i], LV_ALIGN_LEFT_MID, M_PAD + 6, 0);
         lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_voice_check[i], LV_OBJ_FLAG_HIDDEN);
     }
@@ -2546,6 +2549,8 @@ static const tpair_t T_BG[] = {
     { 0xFEFEFE, 0x007AFF },   // brightness fill: white in dark, blue in light
     { 0x38383A, 0xC6C6C8 },   // Settings separators
     { 0x39393D, 0xE9E9EA },   // switch track (off)
+    { 0x333333, 0xD6D6D6 },   // Muse slider track
+    { 0xBDBDBD, 0x555557 },   // Muse slider fill
 };
 static const tpair_t T_TEXT[] = {
     { 0xFFFFFF, 0x000000 },
@@ -2555,6 +2560,14 @@ static const tpair_t T_TEXT[] = {
     { 0x7E766D, 0x8E8E92 },
     { 0x7A746C, 0xAEAEB2 },   // weak Wi-Fi
     { 0x4A4642, 0xC7C7CC },   // Wi-Fi off
+    // Muse-style Settings and Watching: black text on light (owner, 9 Dec)
+    { 0xECECEC, 0x010101 },   // labels
+    { 0xF2F2F2, 0x020202 },   // titles
+    { 0xA0A0A0, 0x030303 },   // back arrow
+    { 0x8A8A8A, 0x555555 },   // sublines
+    { 0x9A9A9A, 0x565656 },   // values
+    { 0x6A6A6A, 0x8E8E8F },   // chevrons
+    { 0xE9B48C, 0xB0703A },   // warm icons, a shade deeper on white
 };
 
 static uint32_t tmap(const tpair_t *t, int n, uint32_t rgb, bool to_light)
@@ -2597,6 +2610,13 @@ static void theme_obj(lv_obj_t *o)
         uint32_t m = tmap(T_BG, TN(T_BG), bg, L);
         if (m != bg) lv_obj_set_style_bg_color(o, lv_color_hex(m), 0);
     }
+    if (lv_obj_check_type(o, &lv_switch_class)) {   // greyscale toggles, readable on both
+        lv_obj_set_style_bg_color(o, lv_color_hex(L ? 0xCFCFCF : 0x2E2E2E), 0);
+        lv_obj_set_style_bg_color(o, lv_color_hex(L ? 0xCFCFCF : 0x2E2E2E), LV_PART_INDICATOR);
+        lv_obj_set_style_bg_color(o, lv_color_hex(L ? 0x3A3A3A : 0x9A9A9A), LV_PART_INDICATOR | LV_STATE_CHECKED);
+        lv_obj_set_style_bg_color(o, lv_color_hex(L ? 0xFFFFFF : 0x7A7A7A), LV_PART_KNOB);
+        lv_obj_set_style_bg_color(o, lv_color_hex(L ? 0xFFFFFF : 0xF2F2F2), LV_PART_KNOB | LV_STATE_CHECKED);
+    }
     if (lv_obj_check_type(o, &lv_label_class)) {
         uint32_t tc = rgb_of(lv_obj_get_style_text_color(o, 0));
         uint32_t under = backdrop(lv_obj_get_parent(o));
@@ -2614,6 +2634,8 @@ static void theme_apply(lv_obj_t *root)
 {
     if (root) theme_obj(root);
 }
+void nav_theme(lv_obj_t *root) { theme_apply(root); }   // Watching's pages
+bool nav_light(void) { return s_light; }
 
 static void theme_apply_all(void)
 {
@@ -2632,6 +2654,7 @@ static void theme_apply_all(void)
     if (s_theme_label) lv_label_set_text(s_theme_label, s_light ? "Light" : "Dark");
     if (s_settings) lv_obj_set_style_bg_color(s_settings, lv_color_hex(s_light ? 0xF2F2F7 : 0x000000), 0);   // iOS grouped grey
     sprites_set_light(s_light);   // pal video on white, when the pal has it
+    board_margin_light(s_light);   // the edge strip LVGL never draws
     if (s_theme_cut) lv_obj_align(s_theme_cut, LV_ALIGN_CENTER, s_light ? 40 : 16, s_light ? -40 : -12);   // full disc = sun
     // pal pictures are re-made with the new backdrop next time they're shown
     for (int i = 0; i < PALS_N; i++) {
