@@ -292,10 +292,10 @@ menu "Puffs keychain recorder"
             default 5000
         config PUFFS_SPEAKER
             bool "Use the speaker (beeps and spoken replies)"
-            default n
+            default y
             help
-                Off for now: replies show on screen only, and the speaker
-                codec and amplifier stay unpowered.
+                On: beeps and replies read aloud. Turn off for a silent,
+                text-only build (the speaker codec and amplifier stay unpowered).
         config PUFFS_SPEAKER_VOLUME
             int "Speaker volume (0-100)"
             depends on PUFFS_SPEAKER

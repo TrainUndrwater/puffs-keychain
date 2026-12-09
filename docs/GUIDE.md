@@ -79,8 +79,6 @@ cd ~/esp/esp-idf && ./install.sh esp32s3
   * Your Mac's address, for example `http://your-mac.local:8765`. The name is
     in System Settings, General, Sharing, Local hostname.
   * Git ignores this file, so it never ends up on GitHub.
-* **Spoken replies:** Add `CONFIG_PUFFS_SPEAKER=y` to `secrets.cfg`.
-  * The speaker is off unless you do. Without it, answers are text only.
 * **Flash it:** Plug the board in with the data cable, then:
 
 ```bash
@@ -416,7 +414,7 @@ sheets in `avatar/sheets/`; every pal has the same moods.
 * **"Not on Wi-Fi":** Check the Wi-Fi name and password in `secrets.cfg`. It
   must be a 2.4 GHz network.
 * **No voice, only text:**
-  * Was the firmware built with `CONFIG_PUFFS_SPEAKER=y`?
+  * Was it built with the speaker off (`CONFIG_PUFFS_SPEAKER=n`)? It's on by default.
   * Is Read aloud on, and the volume up, in Settings, Sound & voice?
   * Is the speaker in the speaker socket, not the battery one?
 * **The voice list says "Mac offline":** The keychain can't reach the
