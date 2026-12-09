@@ -1595,7 +1595,7 @@ static void gesture_cb(lv_event_t *e)
 // ------------------------------------------------------------- status bar
 //
 // On the Apps page (home stays clean): Wi-Fi strength, the time, battery.
-static lv_obj_t *s_sb, *s_sb_wifi, *s_sb_time, *s_sb_batt;
+static lv_obj_t *s_sb, *s_sb_wifi, *s_sb_time, *s_sb_batt, *s_sb_rec;
 
 static void build_status_bar(void)
 {
@@ -1607,6 +1607,8 @@ static void build_status_bar(void)
     s_sb_wifi = label(s_sb, &lv_font_montserrat_28, 0x4A4642, LV_SYMBOL_WIFI);
     s_sb_time = label(s_sb, &lv_font_montserrat_28, 0xFFFFFF, "--:--");
     s_sb_batt = label(s_sb, &lv_font_montserrat_28, 0x34D36B, LV_SYMBOL_BATTERY_FULL);
+    s_sb_rec = box(s_sb, 12, 12, LV_RADIUS_CIRCLE, 0x34D36B);   // recording is on
+    lv_obj_add_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void set_if_changed(lv_obj_t *l, const char *text)
@@ -1635,6 +1637,10 @@ static void status_bar_tick(void)
         snprintf(t, sizeof(t), "%d:%02d", h ? h : 12, tm.tm_min);
     }
     set_if_changed(s_sb_time, t);
+    if (audio_ambient_enabled() == lv_obj_has_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN)) {
+        if (audio_ambient_enabled()) lv_obj_remove_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN);
+    }
     // Wi-Fi: bright when strong, dim when weak, dark when off
     int rssi = sync_rssi();
     set_color_if_changed(s_sb_wifi, rssi == 0 ? 0x4A4642 : rssi > -60 ? 0xFFFFFF : rssi > -72 ? 0xBDB3A6 : 0x7A746C);

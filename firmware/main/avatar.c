@@ -808,6 +808,7 @@ void avatar_set_body_image(const lv_image_dsc_t *img)
 }
 
 enum { AON_RING = 11, AON_BAND = 56 };   // ring 2 px thicker (owner, 9 Dec)
+static bool s_aon_on, s_covered;   // recording indicator wanted / an app is over home
 void avatar_set_always_on(bool on)
 {
     if (on == s_aon && s_aon_ring) return;
@@ -847,8 +848,10 @@ void avatar_set_always_on(bool on)
     // with sprites, the ring and band are stamped into the frames (cheap)
     if (sprites_active()) sprites_set_overlay(on, COL_AON, AON_RING, AON_BAND);
     // the LVGL ring draws above the black slice (the stamped ring is under it)
-    hide(s_aon_ring, !on);
-    hide(s_aon_label, !on);
+    s_aon_on = on;
+    // the ring and slice belong to the home screen: hidden while an app is open
+    hide(s_aon_ring, !on || s_covered);
+    hide(s_aon_label, !on || s_covered);
     bsp_display_unlock();
 }
 
@@ -864,6 +867,11 @@ void avatar_set_low_color(bool on)
 // new frames don't make LVGL redraw underneath (the panel's own disc still gets them).
 void avatar_cover(bool covered)
 {
+    s_covered = covered;
+    if (s_aon_ring) {
+        hide(s_aon_ring, !s_aon_on || covered);
+        hide(s_aon_label, !s_aon_on || covered);
+    }
     if (!s_sprite || !sprites_active()) return;
     if (covered) lv_obj_add_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);

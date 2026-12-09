@@ -347,8 +347,9 @@ static void capture_task(void *arg)
             session_ms = 0;
         }
 
-        // --- audio out
-        if (atomic_load(&s_session) != SESS_NONE) {
+        // --- audio out (a question to Claude is not also recorded: the
+        // always-on file skips those frames and carries on afterwards)
+        if (atomic_load(&s_session) != SESS_NONE && !atomic_load(&s_ptt_on)) {
             send_audio(mono, FRAME_SAMPLES);
             session_ms += FRAME_MS;
             atomic_fetch_add(&s_session_ms, FRAME_MS);
