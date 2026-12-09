@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import re
 import shutil
 import ssl
@@ -272,7 +273,36 @@ end run
 '''
 
 
-CAL_HELPER = Path(__file__).resolve().parent / "calendar" / "bin" / "puffs-calendar"   # built by calendar/build.sh
+CAL_APP = Path(__file__).resolve().parent / "calendar" / "bin" / "Puffs Calendar.app"   # built by calendar/build.sh
+
+
+def _cal_app(days: int, wait: float = 8.0):
+    """Runs the Puffs Calendar reader (its own app, so it keeps its own Calendars
+    permission) and returns its event rows, or None if it isn't usable."""
+    import tempfile
+    import time
+    fd, out = tempfile.mkstemp(prefix="puffs-cal-", suffix=".txt")
+    os.close(fd)
+    try:
+        subprocess.run(["open", "-g", "-n", "-a", str(CAL_APP), "--stdout", out, "--stderr", "/dev/null",
+                        "--args", str(days)], capture_output=True, timeout=5)
+        end = time.time() + wait
+        while time.time() < end:
+            lines = Path(out).read_text(encoding="utf-8", errors="replace").splitlines()
+            if lines and lines[-1] == "#denied":
+                raise ToolError("Puffs Calendar needs Calendars access: System Settings > Privacy & Security "
+                                "> Calendars, turn on Puffs Calendar")
+            if lines and lines[-1] == "#end":
+                return [ln for ln in lines[:-1] if ln.strip()]
+            time.sleep(0.05)
+        raise ToolError("the calendar didn't answer in time")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        try:
+            os.unlink(out)
+        except OSError:
+            pass
 
 
 def _cal_line(row: str) -> str:
@@ -295,16 +325,10 @@ def calendar_events(days: int) -> list[str]:
     days = max(1, min(int(days), 31))
     if time.time() < _CAL_OFF_UNTIL:
         raise ToolError("the calendar isn't answering right now")
-    if CAL_HELPER.exists():   # EventKit: every account in Calendar.app, repeats expanded, well under a second
-        try:
-            r = subprocess.run([str(CAL_HELPER), str(days)], capture_output=True, text=True, timeout=8)
-        except subprocess.TimeoutExpired:
-            raise ToolError("the calendar didn't answer in time")
-        if r.returncode == 3:
-            raise ToolError("the bridge needs Calendars permission: run companion/calendar/bin/puffs-calendar "
-                            "once in Terminal and allow it, or turn it on in System Settings > Privacy > Calendars")
-        if r.returncode == 0:
-            return [_cal_line(ln) for ln in r.stdout.splitlines() if ln.strip()][:60]
+    if CAL_APP.exists():   # EventKit: every account in Calendar.app, repeats expanded, about a second
+        rows = _cal_app(days)
+        if rows is not None:
+            return [_cal_line(ln) for ln in rows][:60]
     if shutil.which("icalBuddy"):
         r = subprocess.run(["icalBuddy", "-nc", "-nrd", "-b", "", "-iep", "title,datetime",
                             "-df", "%Y-%m-%d", "-tf", "%H:%M", f"eventsToday+{days - 1}"],
