@@ -16,6 +16,8 @@
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include <ctype.h>
+#include <dirent.h>
 #include "power.h"
 #include "storage.h"
 #include "sync.h"
@@ -736,9 +738,45 @@ static void apps_tile_refresh(void)
 //
 // Pick which pal lives on the keychain. Swipe left and right; Choose saves it.
 
-static const char *const PAL_DIR[] = { "tansy", "moss", "pip", "fox", "monster", "flurry", "juniper", "zip", "tansy-hifi" };
-static const char *const PAL_NAME[] = { "Tansy", "Moss", "Pip", "Fox", "Monster", "Flurry", "Juniper", "Zip", "Tansy HD" };   // HD: the Blender idle test; Monster: private, card only
-#define PALS_N 9
+// The list comes from the card: every folder under /sdcard/puffs/sprites with
+// an idle row. The pals that ship come first, in this order, with their names;
+// any other folder (your own pals) follows, named after its folder. Nothing
+// private is ever written into the code.
+#define PALS_MAX 16
+static const char *const KNOWN_DIR[] = { "tansy", "moss", "pip", "fox", "flurry", "juniper", "zip", "tansy-hifi" };
+static const char *const KNOWN_NAME[] = { "Tansy", "Moss", "Pip", "Fox", "Flurry", "Juniper", "Zip", "Tansy HD" };   // HD: the Blender idle test
+static char PAL_DIR[PALS_MAX][24], PAL_NAME[PALS_MAX][24];
+static int PALS_N;
+static void pals_scan(void)
+{
+    int n = 0;
+    for (int k = 0; k < (int)(sizeof(KNOWN_DIR) / sizeof(KNOWN_DIR[0])) && n < PALS_MAX; k++)
+        if (sprites_pal_present(KNOWN_DIR[k])) {
+            strlcpy(PAL_DIR[n], KNOWN_DIR[k], sizeof(PAL_DIR[n]));
+            strlcpy(PAL_NAME[n], KNOWN_NAME[k], sizeof(PAL_NAME[n]));
+            n++;
+        }
+    DIR *d = opendir("/sdcard/puffs/sprites");
+    struct dirent *e;
+    while (d && (e = readdir(d)) && n < PALS_MAX) {
+        if (e->d_name[0] == '.' || strlen(e->d_name) >= sizeof(PAL_DIR[0])) continue;
+        bool known = false;
+        for (int k = 0; k < (int)(sizeof(KNOWN_DIR) / sizeof(KNOWN_DIR[0])); k++) known |= !strcmp(e->d_name, KNOWN_DIR[k]);
+        if (known || !sprites_pal_present(e->d_name)) continue;
+        strlcpy(PAL_DIR[n], e->d_name, sizeof(PAL_DIR[n]));
+        strlcpy(PAL_NAME[n], e->d_name, sizeof(PAL_NAME[n]));
+        PAL_NAME[n][0] = (char)toupper((unsigned char)PAL_NAME[n][0]);
+        n++;
+    }
+    if (d) closedir(d);
+    if (n == 0) {   // no card: still show the first pal, as "not on the card"
+        strlcpy(PAL_DIR[0], KNOWN_DIR[0], sizeof(PAL_DIR[0]));
+        strlcpy(PAL_NAME[0], KNOWN_NAME[0], sizeof(PAL_NAME[0]));
+        n = 1;
+    }
+    PALS_N = n;
+    ESP_LOGI("nav", "pals: %d on the card", n);
+}
 static int s_pal_i;
 // Pal pictures, pre-scaled once into PSRAM at the exact sizes they're shown
 // (big in the middle, small and dimmed at the sides): sliding them is then a
@@ -752,11 +790,11 @@ static int s_pal_i;
 // full size (PAL_STEPS - 1); a drag picks the nearest size each frame, so the
 // incoming pal grows with no live resizing (~0.5 MB of PSRAM per pal)
 #define PAL_STEPS 5   // was 7: with five pals the pre-made sizes filled PSRAM (Tansy HD "Not on card", 9 Dec)
-static uint16_t *s_pal_px[PALS_N][PAL_STEPS];
-static lv_image_dsc_t s_pal_dsc[PALS_N][PAL_STEPS];
+static uint16_t *s_pal_px[PALS_MAX][PAL_STEPS];
+static lv_image_dsc_t s_pal_dsc[PALS_MAX][PAL_STEPS];
 static int s_slot_step[3] = { -1, -1, -1 };   // size step shown in each slot
-static bool s_pal_tried[PALS_N];
-static lv_obj_t *s_pal_title, *s_pal_img[3], *s_pal_none[3], *s_pal_dot[PALS_N], *s_pal_btn, *s_pal_btn_label, *s_pal_check, *s_pal_row;
+static bool s_pal_tried[PALS_MAX];
+static lv_obj_t *s_pal_title, *s_pal_img[3], *s_pal_none[3], *s_pal_dot[PALS_MAX], *s_pal_btn, *s_pal_btn_label, *s_pal_check, *s_pal_row;
 
 static uint16_t *scale_still(const uint16_t *src, int w, int h, int n, int dim256)
 {
@@ -787,7 +825,7 @@ static const lv_image_dsc_t *pal_still_sized(int i, int big)
         s_pal_tried[i] = true;
         int w, h;
         uint8_t *full = sprites_load_still(PAL_DIR[i], &w, &h);
-        static int64_t retry_at[PALS_N];
+        static int64_t retry_at[PALS_MAX];
         if (!full && esp_timer_get_time() > retry_at[i]) {   // try again in a while (not every frame), and say so
             retry_at[i] = esp_timer_get_time() + 3000000;
             s_pal_tried[i] = false;
@@ -1010,9 +1048,9 @@ static void build_pals(void)
     lv_obj_t *ok = label(s_pal_check, &lv_font_montserrat_20, 0x0E2A17, LV_SYMBOL_OK);
     lv_obj_center(ok);
     at(s_pal_check, 233 + PAL_BIG / 2 - 22, PAL_Y - PAL_BIG / 2 + 22);
-    for (int i = 0; i < PALS_N; i++) {
+    for (int i = 0; i < PALS_MAX; i++) {
         s_pal_dot[i] = box(s_pals, 9, 9, LV_RADIUS_CIRCLE, 0x4A4642);
-        at(s_pal_dot[i], 233 + (2 * i - (PALS_N - 1)) * 10, 378);   // centred for any count
+        lv_obj_add_flag(s_pal_dot[i], LV_OBJ_FLAG_HIDDEN);   // placed by open_pals for the card's count
     }
     s_pal_btn = box(s_pals, 170, 50, LV_RADIUS_CIRCLE, A_GREEN);
     lv_obj_add_flag(s_pal_btn, LV_OBJ_FLAG_CLICKABLE);
@@ -1031,6 +1069,22 @@ static void build_pals(void)
 
 static void open_pals(void)
 {
+    // read the card again; if the list changed, the old pictures belong to other pals
+    static char before[PALS_MAX][24];
+    int n_before = PALS_N;
+    memcpy(before, PAL_DIR, sizeof(before));
+    pals_scan();
+    if (n_before != PALS_N || memcmp(before, PAL_DIR, sizeof(before)))
+        for (int i = 0; i < PALS_MAX; i++) {
+            s_pal_tried[i] = false;
+            for (int k = 0; k < PAL_STEPS; k++)
+                if (s_pal_px[i][k]) { lv_image_cache_drop(s_pal_px[i][k]); heap_caps_free(s_pal_px[i][k]); s_pal_px[i][k] = NULL; }
+        }
+    for (int i = 0; i < PALS_MAX; i++) {
+        if (i < PALS_N) at(s_pal_dot[i], 233 + (2 * i - (PALS_N - 1)) * 10, 378);   // centred for any count
+        if (i < PALS_N) lv_obj_remove_flag(s_pal_dot[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_pal_dot[i], LV_OBJ_FLAG_HIDDEN);
+    }
     s_pal_i = 0;
     for (int i = 0; i < PALS_N; i++)
         if (strcmp(sprites_pal(), PAL_DIR[i]) == 0) s_pal_i = i;
@@ -2722,7 +2776,7 @@ static void theme_apply_all(void)
     board_margin_light(s_light);   // the edge strip LVGL never draws
     if (s_theme_cut) lv_obj_align(s_theme_cut, LV_ALIGN_CENTER, s_light ? 40 : 16, s_light ? -40 : -12);   // full disc = sun
     // pal pictures are re-made with the new backdrop next time they're shown
-    for (int i = 0; i < PALS_N; i++) {
+    for (int i = 0; i < PALS_MAX; i++) {
         s_pal_tried[i] = false;
         for (int k = 0; k < PAL_STEPS; k++) {
             if (s_pal_px[i][k]) { lv_image_cache_drop(s_pal_px[i][k]); heap_caps_free(s_pal_px[i][k]); s_pal_px[i][k] = NULL; }
