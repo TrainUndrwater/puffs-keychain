@@ -1240,6 +1240,14 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 # the echo: what the Mac heard, on screen before Claude answers
                 self._frame(b"T", echo_line(question).encode())
 
+            if not question:   # only noise, no words: close quietly (owner, 9 Dec)
+                log("nothing said: no reply")
+                self._frame(b"Z", b"")
+                try:
+                    self.wfile.write(b"0\r\n\r\n")
+                except OSError:
+                    pass
+                return
             spoken, first, result = [], True, None
             try:
                 parts = brain.ask_stream(question) if question else iter([("say", "Sorry, I didn't catch that.")])

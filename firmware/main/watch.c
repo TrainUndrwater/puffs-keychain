@@ -737,7 +737,7 @@ static void draft_result(void)
         if (s_dr.failed) {
             lv_label_set_text(s_dr_status, "Couldn't update it. Try again?");
         } else if (s_dr.nchanged < 0) {
-            lv_label_set_text(s_dr_status, "I didn't catch that");
+            lv_label_set_text(s_dr_status, "");   // nothing said: the beep was enough
             hide(s_dr_heard, true);
         } else {
             lv_label_set_text_fmt(s_dr_saved, "Updated in %s drafts - just now", *s_dr.where ? s_dr.where : "Gmail");

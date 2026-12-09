@@ -272,6 +272,8 @@ static void talk_task(void *arg)
                 fail(m);
             } else if (play_reply(c)) {
                 result = 1;
+            } else if (!*s_heard) {
+                result = 2;   // the Mac heard no words: close quietly, beep only (owner, 9 Dec)
             } else {
                 fail("Empty reply");
             }

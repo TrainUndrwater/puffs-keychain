@@ -32,9 +32,13 @@ def put(img, mask, col, shadow=True):
         sh = blur(np.roll(m, int(0.035 * N), axis=0), int(0.03 * N)) * 0.22
         img = img * (1 - sh[..., None])
     return img * (1 - m[..., None]) + np.asarray(col, float) * m[..., None]
+COVER = inside.reshape(S, SS, S, SS).mean((1, 3))       # edge coverage: the icon's alpha
 def finish(img):
-    img = img * inside[..., None]                       # black outside the squircle
-    return img.reshape(S, SS, S, SS, 3).mean((1, 3))     # downsample: smooth edges
+    # colour averaged over the covered samples only, so the edge keeps its own
+    # colour (no black halo on a light page); the edge softness is the alpha
+    acc = (img * inside[..., None]).reshape(S, SS, S, SS, 3).sum((1, 3))
+    n = inside.reshape(S, SS, S, SS).sum((1, 3))[..., None]
+    return np.where(n > 0, acc / np.maximum(n, 1), 0)
 icons = {}
 # Chat: orange, cream speech bubble with a tail at the bottom left
 img = base('#FFB547', '#F2831D')
@@ -100,17 +104,19 @@ def rgb565(im):
     im = np.clip(np.round(im), 0, 255).astype(np.uint16)
     return (((im[..., 0] >> 3) << 11) | ((im[..., 1] >> 2) << 5) | (im[..., 2] >> 3)).astype('<u2')
 with open(out_c, 'w') as f:
-    f.write('// App drawer icons, rendered on the Mac by tools/make_icons.py (squircle,\n// soft gradient, top highlight, glyph shadow), baked on black. RGB565.\n#include "lvgl.h"\n\n')
+    f.write('// App drawer icons, rendered on the Mac by tools/make_icons.py (rounded\n// square, soft gradient, top highlight, glyph shadow). RGB565 + 8-bit alpha,\n// so the edges look right on black and on white.\n#include "lvgl.h"\n\n')
+    alpha = np.clip(np.round(COVER * 255), 0, 255).astype(np.uint8).tobytes()
     for k, im in icons.items():
-        b = rgb565(im).tobytes()
+        b = rgb565(im).tobytes() + alpha
         f.write(f'static const uint8_t icon_{k}_px[] = {{\n')
         for i in range(0, len(b), 24): f.write('  ' + ','.join(str(x) for x in b[i:i+24]) + ',\n')
         f.write('};\n')
-        f.write(f'const lv_image_dsc_t icon_{k} = {{ .header = {{ .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = {S}, .h = {S}, .stride = {S*2} }}, .data_size = {len(b)}, .data = icon_{k}_px }};\n\n')
+        f.write(f'const lv_image_dsc_t icon_{k} = {{ .header = {{ .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8, .w = {S}, .h = {S}, .stride = {S*2} }}, .data_size = {len(b)}, .data = icon_{k}_px }};\n\n')
 # preview: the drawer on a 466 round screen (icons only; labels are drawn by the keychain)
-P = np.zeros((466, 466, 3))
+P = np.full((466, 466, 3), 255.0)   # light-mode preview
 for k, (cx, cy) in {'chat': (160, 154), 'pals': (306, 154), 'settings': (160, 305), 'watch': (306, 305)}.items():
-    P[cy-50:cy+50, cx-50:cx+50] = icons[k]
+    a = COVER[..., None]
+    P[cy-50:cy+50, cx-50:cx+50] = icons[k] * a + P[cy-50:cy+50, cx-50:cx+50] * (1 - a)
 yy, xx = np.mgrid[0:466, 0:466]
 P[np.hypot(xx - 233, yy - 233) > 233] = 40
 cx, cy = 306 + 50, 305 - 50   # red badge

@@ -60,9 +60,25 @@ LV_FONT_DECLARE(inter_semibold_26);   // big, readable chat text
 
 static lv_obj_t *s_home, *s_apps, *s_pals, *s_notes, *s_chat_list, *s_chat_bfade, *s_settings;
 
+#define CHAT_PAD_TOP_MIN 56
 static void scroll_newest(void)
 {
+    // a short chat still follows the finger and bounces: the column is made
+    // at least a few px taller than the window (extra room at the top)
+    lv_obj_set_style_pad_top(s_chat_list, CHAT_PAD_TOP_MIN, 0);
     lv_obj_update_layout(s_chat_list);
+    uint32_t nc = lv_obj_get_child_count(s_chat_list);
+    if (nc) {
+        lv_area_t a0, a1;
+        lv_obj_get_coords(lv_obj_get_child(s_chat_list, 0), &a0);
+        lv_obj_get_coords(lv_obj_get_child(s_chat_list, nc - 1), &a1);
+        int content = a1.y2 - a0.y1 + CHAT_PAD_TOP_MIN + lv_obj_get_style_pad_bottom(s_chat_list, 0);
+        int need = lv_obj_get_height(s_chat_list) + 4 - content;
+        if (need > 0) {
+            lv_obj_set_style_pad_top(s_chat_list, CHAT_PAD_TOP_MIN + need, 0);
+            lv_obj_update_layout(s_chat_list);
+        }
+    }
     lv_obj_scroll_by(s_chat_list, 0, -lv_obj_get_scroll_bottom(s_chat_list), LV_ANIM_OFF);
 }
 static lv_obj_t *s_n_status_label, *s_n_timer, *s_n_btn, *s_n_btn_label, *s_n_face;
@@ -1287,17 +1303,16 @@ static void chat_swipe_cb(lv_event_t *e)
     if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
         s_chat_p0 = p;
         s_chat_at_newest = lv_obj_get_scroll_bottom(s_chat_list) <= 2;
-    } else if (s_chat_at_newest && s_chat_p0.y - p.y > 50 && LV_ABS(p.x - s_chat_p0.x) < s_chat_p0.y - p.y) {
-        settle(SHEET_CHAT, false);
     }
+    // (a swipe up at the newest used to close chat; now it rubber-bands like
+    // iOS, and the grabber strip at the bottom closes it, owner 9 Dec)
 }
 
 static void chat_scroll_cb(lv_event_t *e)
 {
     chat_touched();
     bool at_newest = lv_obj_get_scroll_bottom(s_chat_list) <= 2;
-    if (at_newest) lv_obj_add_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_remove_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
+    (void)at_newest;   // no edge fades any more (owner: they showed as a white shadow)
 }
 
 static void chat_hint(void)
@@ -1363,6 +1378,7 @@ static void build_chat(void)
     lv_obj_set_style_bg_main_opa(fade, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_grad_opa(fade, LV_OPA_TRANSP, 0);
     lv_obj_set_pos(fade, 0, 0);
+    lv_obj_add_flag(fade, LV_OBJ_FLAG_HIDDEN);   // gone (owner, 9 Dec): the round glass is the edge
 
     // when scrolled back from the newest, fade the bottom edge too
     s_chat_bfade = box(chat, 466, 28, 0, CHAT_C_BG);
@@ -2464,10 +2480,11 @@ static void build_status_bar(void)
     at(s_sb, 233, 66);   // big and readable (owner): 36 px, up from 28
     lv_obj_set_flex_flow(s_sb, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(s_sb, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(s_sb, 14, 0);
-    s_sb_wifi = label(s_sb, &lv_font_montserrat_36, 0x4A4642, LV_SYMBOL_WIFI);
-    s_sb_time = label(s_sb, &inter_semibold_36, 0xFFFFFF, "--:--");
-    s_sb_batt = label(s_sb, &lv_font_montserrat_36, 0x34D36B, LV_SYMBOL_BATTERY_FULL);
+    lv_obj_set_style_pad_column(s_sb, 11, 0);
+    // a little smaller (owner, 9 Dec): 28 px, down from 36
+    s_sb_wifi = label(s_sb, &lv_font_montserrat_28, 0x4A4642, LV_SYMBOL_WIFI);
+    s_sb_time = label(s_sb, &inter_bold_28, 0xFFFFFF, "--:--");
+    s_sb_batt = label(s_sb, &lv_font_montserrat_28, 0x34D36B, LV_SYMBOL_BATTERY_FULL);
     s_sb_rec = box(s_sb, 14, 14, LV_RADIUS_CIRCLE, 0x34D36B);   // recording is on
     lv_obj_add_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN);
 }

@@ -788,10 +788,8 @@ void app_main(void)
                     shown = nothing ? MOOD_IDLE : MOOD_WORKING;
                 }
                 audio_chime(false);   // "stopped listening", every time (owner, 9 Dec)
-                if (nothing && !ask_handsfree && !tap_end) {   // never just give up silently (owner, 9 Dec)
-                    avatar_set_status("I didn't catch that");
-                    status_until = now_ms() + 3000;
-                }
+                // silence ends with the falling beep alone, no "didn't catch
+                // that" (owner, 9 Dec: not speaking is a choice, not a failure)
                 ask_tap = tap_end = false;
                 talk_finish(nothing ? 0 : n);   // 0 = cancelled quietly
                 talk = TALK_WAITING;
