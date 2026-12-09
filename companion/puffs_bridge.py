@@ -172,6 +172,26 @@ def echo_line(question: str, width: int = 60) -> str:
     return text if len(text) <= width else text[:width - 3].rsplit(" ", 1)[0] + "..."
 
 
+# Claude Code works inside the vault: no shell or web, no secrets, and it
+# can't plant anything that would run later (Obsidian plugins, Claude Code
+# settings or hooks, MCP servers).
+DISALLOWED_TOOLS = ",".join([
+    "Bash", "WebFetch", "WebSearch", "Read(~/.config/**)", "Read(~/.ssh/**)",
+    "Write(./.obsidian/**)", "Edit(./.obsidian/**)",
+    "Write(./.claude/**)", "Edit(./.claude/**)",
+    "Write(./.mcp.json)", "Edit(./.mcp.json)",
+])
+
+
+def content_length(headers, limit: int) -> int | None:
+    """Content-Length as a plain non-negative number up to limit, else None."""
+    raw = (headers.get("Content-Length") or "0").strip()
+    if not raw.isdigit():
+        return None
+    n = int(raw)
+    return n if n <= limit else None
+
+
 BOARD_IP_FILE = Path("~/.config/puffs/board_ip").expanduser()
 _board_ip = ""
 
@@ -344,7 +364,9 @@ class Brain:
                "--permission-mode", "acceptEdits",
                "--allowedTools", self.cfg["claude_tools"],
                # file tools stay in the vault; no shell, web, or ~/.config
-               "--disallowedTools", "Bash,WebFetch,WebSearch,Read(~/.config/**),Read(~/.ssh/**)",
+               "--disallowedTools", DISALLOWED_TOOLS,
+               # ignore settings, hooks and MCP servers inside the vault
+               "--setting-sources", "user", "--strict-mcp-config",
                "--append-system-prompt", VOICE_STYLE + FILES_STYLE + self.context()]
         if self.session_id:
             cmd += ["--resume", self.session_id]
@@ -363,7 +385,9 @@ class Brain:
                "--permission-mode", "acceptEdits",
                "--allowedTools", self.cfg["claude_tools"],
                # file tools stay in the vault; no shell, web, or ~/.config
-               "--disallowedTools", "Bash,WebFetch,WebSearch,Read(~/.config/**),Read(~/.ssh/**)",
+               "--disallowedTools", DISALLOWED_TOOLS,
+               # ignore settings, hooks and MCP servers inside the vault
+               "--setting-sources", "user", "--strict-mcp-config",
                "--append-system-prompt", VOICE_STYLE + FILES_STYLE + self.context()]
         if self.session_id:
             cmd += ["--resume", self.session_id]
@@ -849,14 +873,16 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             upload); a plain Content-Length body works too."""
             limit = 8 * 1024 * 1024   # a long question is ~1 MB
             if "chunked" not in self.headers.get("Transfer-Encoding", "").lower():
-                n = int(self.headers.get("Content-Length", 0))
-                return self.rfile.read(n) if n <= limit else None
+                n = content_length(self.headers, limit)
+                return self.rfile.read(n) if n is not None else None
             out = bytearray()
             while True:
                 line = self.rfile.readline(64)
                 try:
                     size = int(line.split(b";")[0].strip(), 16)
                 except ValueError:
+                    return None
+                if size < 0:
                     return None
                 if size == 0:
                     while self.rfile.readline(1024) not in (b"\r\n", b"\n", b""):
@@ -965,9 +991,9 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if not self._authorized():
                 return self._reply(401, b"bad token")
             try:
-                n = int(self.headers.get("Content-Length", 0))
-                if n > 4096:
-                    raise ValueError("too big")
+                n = content_length(self.headers, 4096)
+                if n is None:
+                    raise ValueError("bad length")
                 msg = json.loads(self.rfile.read(n))
                 job_id, state = str(msg["id"])[:40], msg["state"]
             except (ValueError, KeyError, TypeError):

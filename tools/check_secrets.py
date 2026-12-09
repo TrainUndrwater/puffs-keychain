@@ -33,7 +33,7 @@ PATTERNS = [
     ("AWS key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("Slack token", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}")),
     ("private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
-    ("API key assignment", re.compile(r"(?i)(anthropic_api_key|api[_-]?key|secret|password)\s*[=:]\s*['\"]?([A-Za-z0-9_\-]{16,})")),
+    ("API key assignment", re.compile(r"(?i)(anthropic_api_key|api[_-]?key|secret|password|token|x-puffs-token)\s*[=:]\s*['\"]?([A-Za-z0-9_\-]{16,})")),
     ("Mac home folder", re.compile(r"/Users/(?!Shared\b|you\b|me\b|<)[A-Za-z0-9._-]+")),
     ("email address", re.compile(r"[A-Za-z0-9._%+-]+@(?!anthropic\.com|example\.(com|org)|users\.noreply\.github\.com)[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
 ]
@@ -85,7 +85,7 @@ def scan_diff(diff: str, label: str) -> list[str]:
         for name, rx in PATTERNS:
             m = rx.search(text)
             if m and not (name == "API key assignment" and is_placeholder(m.group(2))):
-                problems.append(f"{label}{path}: possible {name}: {text.strip()[:90]}")
+                problems.append(f"{label}{path}: possible {name} (line not shown, so a real secret isn't echoed)")
         for m in CONFIG_SECRET.finditer(text):
             if not is_placeholder(m.group(2)):
                 problems.append(f"{label}{path}: real CONFIG_PUFFS_{m.group(1)} value; keep it in config/secrets.cfg")
