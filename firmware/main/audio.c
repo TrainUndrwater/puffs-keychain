@@ -28,6 +28,11 @@ static const char *TAG = "audio";
 #define FILE_BUF_BYTES  (16 * 1024)   // stdio buffer: fewer, bigger SD writes
 #define MIN_FREE_AMBIENT (64ULL << 20)
 #define MIN_FREE_NOTE    (8ULL << 20)
+#ifdef CONFIG_PUFFS_SPEAKER
+#define CONFIG_PUFFS_SPEAKER_OR_0 1
+#else
+#define CONFIG_PUFFS_SPEAKER_OR_0 0
+#endif
 #ifdef CONFIG_PUFFS_SPEAKER_VOLUME
 #define CONFIG_PUFFS_SPEAKER_VOLUME_OR_70 CONFIG_PUFFS_SPEAKER_VOLUME
 #else
@@ -87,7 +92,11 @@ uint32_t audio_dropped_bytes(void) { return atomic_load(&s_dropped); }
 
 esp_err_t audio_init(void)
 {
+#if CONFIG_PUFFS_SPEAKER
     s_spk = bsp_audio_codec_speaker_init();
+#else
+    s_spk = NULL;   // speaker off (CONFIG_PUFFS_SPEAKER): mics only
+#endif
     s_mic = bsp_audio_codec_microphone_init();
     if (!s_mic) {
         ESP_LOGE(TAG, "ES7210 microphone codec init failed");
@@ -102,8 +111,10 @@ esp_err_t audio_init(void)
     if (s_spk && esp_codec_dev_open(s_spk, &fs) == ESP_CODEC_DEV_OK) {
         esp_codec_dev_set_out_vol(s_spk, 60);
         esp_codec_dev_set_out_mute(s_spk, true);
-    } else {
+    } else if (CONFIG_PUFFS_SPEAKER_OR_0) {
         ESP_LOGW(TAG, "speaker codec not available; beeps disabled");
+        s_spk = NULL;
+    } else {
         s_spk = NULL;
     }
     if (esp_codec_dev_open(s_mic, &fs) != ESP_CODEC_DEV_OK) {
@@ -243,6 +254,9 @@ static void session_open(rec_kind_t kind, bool with_preroll)
         atomic_store(&s_session_ms, s_preroll_fill * 1000 / SAMPLE_RATE);
     }
     app_post(EV_REC_STARTED, kind);
+    ESP_LOGI(TAG, "recording started: internal RAM free %u KB (largest %u KB)",
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
 }
 
 static void session_close(void)

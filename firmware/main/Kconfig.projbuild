@@ -140,6 +140,17 @@ menu "Puffs keychain recorder"
             int "Brightness (percent)"
             default 100
             range 5 100
+        config PUFFS_HOME_STATUS_LINE
+            bool "Show battery and files to sync under the critter on taps"
+            default n
+        config PUFFS_LCD_BUF_LINES
+            int "Screen draw buffer height in internal RAM (lines, x2 buffers)"
+            default 40 if PUFFS_MILESTONE_1
+            default 12
+            range 8 60
+            help
+                Taller strips draw a little faster but take internal RAM that
+                audio, Wi-Fi and the file system also need.
         config PUFFS_LCD_PCLK_MHZ
             int "Screen QSPI clock (MHz)"
             default 80
@@ -213,8 +224,15 @@ menu "Puffs keychain recorder"
             int "Give up if nothing is said after the wake word (ms)"
             depends on PUFFS_WAKE_WORD
             default 5000
+        config PUFFS_SPEAKER
+            bool "Use the speaker (beeps and spoken replies)"
+            default n
+            help
+                Off for now: replies show on screen only, and the speaker
+                codec and amplifier stay unpowered.
         config PUFFS_SPEAKER_VOLUME
             int "Speaker volume (0-100)"
+            depends on PUFFS_SPEAKER
             default 70
     endmenu
 

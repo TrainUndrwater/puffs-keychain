@@ -1,6 +1,8 @@
 // Puffs: a privacy-first keychain recorder with a round screen.
 // Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (-B). See docs/MILESTONES.md.
 #include <stdio.h>
+#include "esp_heap_caps.h"
+#include "esp_system.h"
 #include "display/lv_display_private.h"   // FPS label position
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -123,6 +125,10 @@ static void screen_maybe_sleep(bool busy)
 
 static void show_status_line(void)
 {
+    // The home screen stays clean: battery and files to sync are in Settings.
+#if !CONFIG_PUFFS_HOME_STATUS_LINE
+    return;
+#endif
     // One small line: battery, Wi-Fi (when connected), files waiting to sync.
     power_status_t p = power_read();
     char batt[24], line[96];
@@ -165,6 +171,11 @@ void app_main(void)
         storage_init();   // milestone 1: only for the hi-fi sprites on the card
     }
     buttons_start();
+    ESP_LOGI(TAG, "reset reason %d; internal RAM free %u KB (largest block %u KB), PSRAM free %u KB",
+             (int)esp_reset_reason(),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 
     if (MILESTONE == 0) {
         selftest_run();   // never returns
@@ -180,6 +191,9 @@ void app_main(void)
     bsp_display_unlock();
 #endif
     nav_init(lv_screen_active());   // swipe up: tray, swipe down: chat
+    ESP_LOGI(TAG, "screen up: internal RAM free %u KB (largest block %u KB)",
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
 #if CONFIG_PUFFS_RAISE_TO_WAKE
     if (motion_start() != ESP_OK) ESP_LOGW(TAG, "motion sensor not found: no raise to wake");
 #endif

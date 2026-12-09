@@ -160,6 +160,7 @@ static void build_critter(lv_obj_t *parent)
 {
     s_critter = lv_obj_create(parent);
     lv_obj_remove_style_all(s_critter);
+    lv_obj_add_flag(s_critter, LV_OBJ_FLAG_HIDDEN);   // shown only if there are no sprites (avatar_init)
     lv_obj_remove_flag(s_critter, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_size(s_critter, 380, 380);
     lv_obj_align(s_critter, LV_ALIGN_CENTER, 0, 24);
@@ -445,6 +446,10 @@ void avatar_init(void)
         bsp_display_lock(-1);
         lv_obj_add_flag(s_critter, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
+        bsp_display_unlock();
+    } else {
+        bsp_display_lock(-1);
+        lv_obj_remove_flag(s_critter, LV_OBJ_FLAG_HIDDEN);   // no sprites: the drawn critter
         bsp_display_unlock();
     }
 }

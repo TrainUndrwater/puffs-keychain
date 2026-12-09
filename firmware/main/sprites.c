@@ -11,6 +11,7 @@
 #include "storage.h"
 
 static const char *TAG = "sprites";
+#define BOUNCE_BYTES 32768   // internal RAM is tight once the mics run (milestone 2+)
 static const char *NAMES[SPR_COUNT] = { "idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm", "sleep", "dizzy", "fall", "wake" };
 
 typedef struct __attribute__((packed)) {
@@ -55,7 +56,8 @@ static FILE *open_file(const char *name, sprite_hdr_t *h)
     return f;
 }
 
-static int64_t loop_read_us, n_loop_read;   // card time in the current loop
+static int64_t loop_read_us, n_loop_read;
+static uint8_t *bounce;                     // internal DMA buffer for card reads   // card time in the current loop
 
 static void player_task(void *arg)
 {
@@ -84,9 +86,10 @@ static void player_task(void *arg)
         int fd = fileno(f);   // frames are read with read(): stdio would fetch them in small pieces
         static int64_t loop_t0;
         if (frame == h.frames && loop_t0 && n_loop_read) {   // one line per finished loop
-            ESP_LOGI(TAG, "%s: loop %d ms (target %d), %d frames, card read %d ms/frame",
+            ESP_LOGI(TAG, "%s: loop %d ms (target %d), %d frames, card read %d ms/frame%s; internal RAM free %u KB",
                      NAMES[cur], (int)((esp_timer_get_time() - loop_t0) / 1000), h.loop_ms, h.frames,
-                     (int)(loop_read_us / n_loop_read / 1000));
+                     (int)(loop_read_us / n_loop_read / 1000), bounce ? "" : " (no read buffer)",
+                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
         }
         if (frame == 0 || frame == h.frames) {
             loop_t0 = esp_timer_get_time();
@@ -95,15 +98,14 @@ static void player_task(void *arg)
             lseek(fd, sizeof(h), SEEK_SET);
         }
         int64_t r0 = esp_timer_get_time();
-        // Read through a 32 KB internal DMA buffer: reading straight into the
+        // Read through a 16 KB internal DMA buffer: reading straight into the
         // PSRAM frame makes the SD driver fetch one 512-byte sector at a time.
-        static uint8_t *bounce;
-        if (!bounce) bounce = heap_caps_malloc(32768, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        if (!bounce) bounce = heap_caps_malloc(BOUNCE_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
         size_t got = 0;
         if (bounce) {
             ssize_t k;
             while (got < frame_bytes &&
-                   (k = read(fd, bounce, frame_bytes - got < 32768 ? frame_bytes - got : 32768)) > 0) {
+                   (k = read(fd, bounce, frame_bytes - got < BOUNCE_BYTES ? frame_bytes - got : BOUNCE_BYTES)) > 0) {
                 memcpy(s_buf[slot] + got, bounce, k);
                 got += k;
             }

@@ -62,7 +62,9 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
 {
     esp_lv_adapter_display_config_t fast = *cfg;
     fast.profile.use_psram = false;
-    fast.profile.buffer_height = 40;   // 2 x 466 x 40 x 2 bytes = ~75 KB internal
+    // Internal RAM is shared with audio, Wi-Fi and file locks (milestone 2
+    // aborted in fopen with 40 lines here). 12 lines = 2 x 466 x 12 x 2 = ~22 KB.
+    fast.profile.buffer_height = CONFIG_PUFFS_LCD_BUF_LINES;
     lv_display_t *d = __real_esp_lv_adapter_register_display(&fast);
     if (d) {
         ESP_LOGI(TAG, "LVGL draw buffers in internal RAM");

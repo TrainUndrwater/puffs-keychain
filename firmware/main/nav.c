@@ -7,6 +7,8 @@
 #include "audio.h"
 #include "sprites.h"
 #include "esp_timer.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
 #include "power.h"
 #include "storage.h"
 #include "sync.h"
@@ -88,7 +90,13 @@ static lv_obj_t *new_screen(void)
 
 static void go(lv_obj_t *scr, lv_screen_load_anim_t anim)
 {
-    if (lv_screen_active() != scr) lv_screen_load_anim(scr, anim, 220, 0, false);
+    // No fade: a full-screen cross-fade blends every pixel of both screens for
+    // 220 ms, which stutters. Switch at once.
+    (void)anim;
+    if (lv_screen_active() != scr) lv_screen_load(scr);
+    ESP_LOGI("nav", "screen switch: internal RAM free %u KB (largest %u KB)",
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
 }
 
 // ------------------------------------------------------------------- tray
@@ -223,7 +231,7 @@ static void drag_cb(lv_event_t *e)
         } else if (s_drag == DRAG_NONE) {
             // a tap: outside the tray card closes the tray; on plain home it's EV_TOUCH
             if (sheet_open(SHEET_TRAY)) {
-                if (p.y < 212 || p.y > 392 || p.x < 73 || p.x > 393) tray_show(false);
+                if (p.y < 214 || p.y > 386 || p.x < 53 || p.x > 413) tray_show(false);
             } else if (!sheet_open(SHEET_CHAT)) {
                 app_post(EV_TOUCH, 0);
             }
@@ -256,23 +264,23 @@ static void tile_cb(lv_event_t *e)
 
 static void tray_tile(int i, int cx, const char *symbol, const char *name)
 {
-    s_tile_ring[i] = box(s_tray, 84, 84, 23, 0);
+    s_tile_ring[i] = box(s_tray, 98, 98, 27, 0);
     lv_obj_set_style_bg_opa(s_tile_ring[i], LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_color(s_tile_ring[i], lv_color_hex(T_INK), 0);
     lv_obj_set_style_border_width(s_tile_ring[i], 3, 0);
-    at(s_tile_ring[i], cx, 292);
+    at(s_tile_ring[i], cx, 290);
     lv_obj_add_flag(s_tile_ring[i], LV_OBJ_FLAG_HIDDEN);
 
-    s_tile[i] = box(s_tray, 76, 76, 20, T_TILE);
+    s_tile[i] = box(s_tray, 90, 90, 24, T_TILE);
     lv_obj_add_flag(s_tile[i], LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE);   // drags still reach home
     lv_obj_set_ext_click_area(s_tile[i], 8);
-    at(s_tile[i], cx, 292);
+    at(s_tile[i], cx, 290);
     lv_obj_add_event_cb(s_tile[i], tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-    lv_obj_t *icon = label(s_tile[i], &lv_font_montserrat_28, 0xFFFFFF, symbol);
+    lv_obj_t *icon = label(s_tile[i], &lv_font_montserrat_36, 0xFFFFFF, symbol);
     lv_obj_center(icon);
 
-    s_tile_label[i] = label(s_tray, &lv_font_montserrat_14, T_INK, name);
-    at(s_tile_label[i], cx, 352);
+    s_tile_label[i] = label(s_tray, &lv_font_montserrat_20, T_INK, name);
+    at(s_tile_label[i], cx, 360);
 }
 
 static void build_tray(void)
@@ -287,13 +295,14 @@ static void build_tray(void)
     lv_obj_set_style_bg_opa(s_tray, LV_OPA_TRANSP, 0);
     lv_obj_center(s_tray);   // resized to the card at the end of build_tray
     lv_obj_add_flag(s_tray, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_t *card = box(s_tray, 320, 180, 36, T_CARD);
-    lv_obj_set_pos(card, 73, 212);
+    // a pill: fully round ends, wide enough for both tiles on its straight part
+    lv_obj_t *card = box(s_tray, 360, 172, LV_RADIUS_CIRCLE, T_CARD);
+    lv_obj_set_pos(card, 53, 214);
     lv_obj_t *grab = box(s_tray, 44, 6, 3, T_GRAB);
-    at(grab, 233, 227);
+    at(grab, 233, 226);
 
-    tray_tile(0, 178, LV_SYMBOL_FILE, "Notetaker");
-    tray_tile(1, 288, LV_SYMBOL_SETTINGS, "Settings");
+    tray_tile(0, 173, LV_SYMBOL_FILE, "Notetaker");
+    tray_tile(1, 293, LV_SYMBOL_SETTINGS, "Settings");
     s_rec_dot = box(s_tile[0], 12, 12, LV_RADIUS_CIRCLE, COL_RED);   // recording right now
     lv_obj_align(s_rec_dot, LV_ALIGN_BOTTOM_RIGHT, -10, -10);
     lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
@@ -301,16 +310,16 @@ static void build_tray(void)
 
     // Shrink the sliding layer to just the card. A full-screen layer that
     // moves makes LVGL redraw the whole screen on every frame of the slide;
-    // the card alone is 320x180. Children were placed in screen coordinates
+    // the card alone is 360x172. Children were placed in screen coordinates
     // (at() centres on 233,233), so move them into the card's frame.
-    lv_obj_set_size(s_tray, 320, 180);
+    lv_obj_set_size(s_tray, 360, 172);
     lv_obj_set_align(s_tray, LV_ALIGN_TOP_LEFT);   // it was centred; positions below are screen coordinates
-    lv_obj_set_pos(s_tray, 73, 212);
+    lv_obj_set_pos(s_tray, 53, 214);
     lv_obj_add_flag(s_tray, LV_OBJ_FLAG_EVENT_BUBBLE);   // drags that start on a tile reach home
     for (uint32_t i = 0; i < lv_obj_get_child_count(s_tray); i++) {
         lv_obj_t *c = lv_obj_get_child(s_tray, i);
         if (c == card) lv_obj_set_pos(c, 0, 0);
-        else lv_obj_set_y(c, lv_obj_get_style_y(c, 0) - (302 - 233));   // card centre is y 302
+        else lv_obj_set_y(c, lv_obj_get_style_y(c, 0) - (300 - 233));   // card centre is y 300
     }
 }
 
@@ -365,35 +374,34 @@ static void build_notes(void)
         at(s_n_bar[i], 124 + 18 * i, 178);
     }
 
-    // right disc: the character, cropped to a circle
-    s_n_face = box(s_notes, 136, 136, LV_RADIUS_CIRCLE, 0x141210);
-    lv_obj_set_style_clip_corner(s_n_face, true, 0);
+    // right disc: the character. The sprite frames have a black background,
+    // so a black disc with the whole frame scaled inside needs no clipping
+    // (clipping makes LVGL redraw through an extra layer on every frame).
+    s_n_face = box(s_notes, 136, 136, LV_RADIUS_CIRCLE, 0x000000);
     at(s_n_face, 306, 178);
-    lv_obj_t *crop = box(s_n_face, 128, 128, LV_RADIUS_CIRCLE, 0x141210);
-    lv_obj_set_style_clip_corner(crop, true, 0);
-    lv_obj_center(crop);
-    lv_obj_t *mini = lv_image_create(crop);
-    lv_image_set_scale(mini, 154);            // ~0.6x, head and shoulders fill the circle
-    lv_obj_align(mini, LV_ALIGN_CENTER, 0, 22);
     if (sprites_active()) {
+        lv_obj_t *mini = lv_image_create(s_n_face);
+        lv_image_set_scale(mini, 256 * 128 / 320);   // whole 320 px frame in 128 px
+        lv_obj_center(mini);
         sprites_set_mirror(mini);
     } else {
-        lv_obj_t *l = label(crop, &lv_font_montserrat_28, 0xF3EDE4, "o   o\n  u");
+        lv_obj_t *l = label(s_n_face, &lv_font_montserrat_28, 0xF3EDE4, "o   o\n  u");
         lv_obj_center(l);
     }
 
-    // status and timer row
-    s_n_status_label = label(s_notes, &lv_font_montserrat_14, N_INK, "READY");
-    lv_obj_align(s_n_status_label, LV_ALIGN_TOP_LEFT, 128, 276);
-    s_n_timer = label(s_notes, &lv_font_montserrat_28, N_INK, "00");
-    lv_obj_align(s_n_timer, LV_ALIGN_TOP_RIGHT, -(466 - 236), 268);
+    // status and timer row: READY, then MM MIN SS SEC with the small labels
+    // sitting on the digits' baseline
+    s_n_status_label = label(s_notes, &lv_font_montserrat_20, N_INK, "READY");
+    lv_obj_align(s_n_status_label, LV_ALIGN_TOP_LEFT, 112, 274);
+    s_n_timer = label(s_notes, &lv_font_montserrat_36, N_INK, "00");
+    lv_obj_align(s_n_timer, LV_ALIGN_TOP_RIGHT, -(466 - 240), 262);
+    s_n_sec = label(s_notes, &lv_font_montserrat_36, N_INK, "00");
+    lv_obj_align(s_n_sec, LV_ALIGN_TOP_RIGHT, -(466 - 318), 262);
+    const int32_t base = lv_font_montserrat_36.base_line - lv_font_montserrat_14.base_line;
     s_n_min = label(s_notes, &lv_font_montserrat_14, N_INK, "MIN");
-    lv_obj_align(s_n_min, LV_ALIGN_TOP_LEFT, 240, 282);
-    lv_obj_t *sec_digits = label(s_notes, &lv_font_montserrat_28, N_INK, "00");
-    lv_obj_align(sec_digits, LV_ALIGN_TOP_RIGHT, -(466 - 308), 268);
-    s_n_sec = sec_digits;
+    lv_obj_align_to(s_n_min, s_n_timer, LV_ALIGN_OUT_RIGHT_BOTTOM, 4, -base);
     lv_obj_t *sec = label(s_notes, &lv_font_montserrat_14, N_INK, "SEC");
-    lv_obj_align(sec, LV_ALIGN_TOP_LEFT, 312, 282);
+    lv_obj_align_to(sec, s_n_sec, LV_ALIGN_OUT_RIGHT_BOTTOM, 4, -base);
 
     s_n_btn = lv_button_create(s_notes);
     lv_obj_set_size(s_n_btn, 260, 68);
@@ -408,7 +416,7 @@ static void build_notes(void)
     s_n_btn_label = label(s_n_btn, &lv_font_montserrat_28, 0xFFFFFF, "Start");
     lv_obj_center(s_n_btn_label);
 
-    lv_obj_t *hint = label(s_notes, &lv_font_montserrat_14, N_INK, "Press the button to go back");
+    lv_obj_t *hint = label(s_notes, &lv_font_montserrat_14, N_INK, "Swipe down to go back");
     at(hint, 233, 414);
 }
 
