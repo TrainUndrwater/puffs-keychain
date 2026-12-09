@@ -188,7 +188,26 @@ void app_main(void)
     wake_reason_t woke = pwrsleep_boot();   // may go straight back to sleep
     wallclock_init();
 
+#if CONFIG_PUFFS_ROTATION == 0
     bsp_display_start();
+#else
+    // Same as bsp_display_start(), with the touch turned to match the screen
+    // (board.c turns the panel). The touch reads 180 degrees from the panel,
+    // hence the BSP's mirror x + y; esp_lcd_touch mirrors first, then swaps.
+    //   90:  logical (x, y) = (466 - raw y, raw x): mirror y, swap
+    //   270: logical (x, y) = (raw y, 466 - raw x): mirror x, swap
+    bsp_display_cfg_t disp_cfg = {
+        .lv_adapter_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG(),
+        .rotation = ESP_LV_ADAPTER_ROTATE_0,   // the adapter doesn't rotate QSPI panels
+        .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE,
+        .touch_flags = {
+            .swap_xy = 1,
+            .mirror_x = CONFIG_PUFFS_ROTATION == 270,
+            .mirror_y = CONFIG_PUFFS_ROTATION == 90,
+        },
+    };
+    bsp_display_start_with_config(&disp_cfg);
+#endif
     // The panel's memory holds noise (often white) until LVGL's first draw:
     // keep it dark until the first frame is on the glass (end of startup).
     bsp_display_lock(-1);   // LVGL may be flushing; the SPI bus is shared

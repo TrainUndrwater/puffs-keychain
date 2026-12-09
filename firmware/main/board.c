@@ -52,6 +52,29 @@ esp_err_t __wrap_esp_lcd_new_panel_io_spi(esp_lcd_spi_bus_handle_t bus, const es
     return e;
 }
 
+#if CONFIG_PUFFS_ROTATION != 0
+// Screen rotation (CONFIG_PUFFS_ROTATION). The adapter doesn't rotate QSPI
+// panels in software; the CO5300 does it in hardware: MADCTL MV exchanges
+// rows and columns, MX/MY pick the direction. LVGL keeps drawing the same
+// 466 x 466 picture, so sprites, overlays and widgets need no change.
+//   90 (clockwise):  MV|MX (0x60), logical (x, y) lands on glass (465 - y, x)
+//   270:             MV|MY (0xA0), logical (x, y) lands on glass (y, 465 - x)
+// The visible 466 columns start at column 6 of the controller's memory; with
+// rows and columns exchanged that offset belongs to RASET (y), not CASET (x).
+// The driver keeps the MADCTL value and resends it if it reinitialises.
+#include "esp_lcd_panel_ops.h"
+static void rotate_panel(esp_lcd_panel_handle_t panel)
+{
+    if (!panel) return;
+    bool mx = CONFIG_PUFFS_ROTATION == 90, my = CONFIG_PUFFS_ROTATION == 270;
+    esp_err_t e = esp_lcd_panel_swap_xy(panel, true);
+    if (e == ESP_OK) e = esp_lcd_panel_mirror(panel, mx, my);
+    if (e == ESP_OK) e = esp_lcd_panel_set_gap(panel, 0, CONFIG_PUFFS_ROTATION_ROW_GAP);
+    if (e == ESP_OK) ESP_LOGI(TAG, "screen turned %d degrees (row gap %d)", CONFIG_PUFFS_ROTATION, CONFIG_PUFFS_ROTATION_ROW_GAP);
+    else ESP_LOGE(TAG, "screen rotation failed: %s", esp_err_to_name(e));
+}
+#endif
+
 // The BSP puts LVGL's two 50-line draw buffers in PSRAM. Those aren't
 // aligned for DMA, so every strip is first copied into internal RAM before
 // it goes to the screen (and full-screen PSRAM buffers fail outright: the
@@ -60,6 +83,9 @@ esp_err_t __wrap_esp_lcd_new_panel_io_spi(esp_lcd_spi_bus_handle_t bus, const es
 lv_display_t *__real_esp_lv_adapter_register_display(const esp_lv_adapter_display_config_t *cfg);
 lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_display_config_t *cfg)
 {
+#if CONFIG_PUFFS_ROTATION != 0
+    rotate_panel(cfg->panel);   // before LVGL's first flush
+#endif
     esp_lv_adapter_display_config_t fast = *cfg;
     fast.profile.use_psram = false;
     // Internal RAM is shared with audio, Wi-Fi and file locks (milestone 2
