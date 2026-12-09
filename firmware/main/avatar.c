@@ -245,7 +245,7 @@ static void fx_z(void *obj, int32_t v)          // v 0..1000 over one loop
     float u = v / 1000.0f;
     lv_obj_set_style_translate_x(obj, (int32_t)(40 * u), 0);
     lv_obj_set_style_translate_y(obj, (int32_t)(-60 * u), 0);
-    lv_obj_set_style_transform_scale(obj, (int32_t)(256 * (0.6f + 0.6f * u)), 0);   // ~16 -> 32 px
+    lv_obj_set_style_transform_scale(obj, (int32_t)(256 * (0.5f + 0.29f * u)), 0);   // 14 -> 22 px, small and soft
     float fade = u < 0.2f ? u / 0.2f : (u > 0.7f ? (1 - u) / 0.3f : 1);
     lv_obj_set_style_opa(obj, (lv_opa_t)(255 * fade), 0);
 }
@@ -266,9 +266,9 @@ static void fx_anim(lv_obj_t *o, lv_anim_exec_xcb_t cb, int32_t from, int32_t to
 static void build_fx(void)
 {
     for (int i = 0; i < 3; i++) {
-        s_sleep_z[i] = label(s_scr, &inter_bold_28, 0xCFC6FF);
+        s_sleep_z[i] = label(s_scr, &inter_bold_28, 0xF2F2F2);   // soft white
         lv_label_set_text(s_sleep_z[i], "z");
-        lv_obj_set_pos(s_sleep_z[i], 300, 145);
+        lv_obj_set_pos(s_sleep_z[i], 296, 104);   // just above and right of the head, clear of the new busts
         lv_obj_add_flag(s_sleep_z[i], LV_OBJ_FLAG_HIDDEN);
 
     }
@@ -847,7 +847,7 @@ void avatar_set_low_color(bool on)
 {
     // 8-color Idle mode: lavender z's would posterize, so draw them white
     for (int i = 0; i < 3; i++)
-        if (s_sleep_z[i]) lv_obj_set_style_text_color(s_sleep_z[i], lv_color_hex(on ? 0xFFFFFF : 0xCFC6FF), 0);
+        if (s_sleep_z[i]) lv_obj_set_style_text_color(s_sleep_z[i], lv_color_hex(on ? 0xFFFFFF : 0xF2F2F2), 0);
     if (sprites_active()) sprites_set_low_color(on);
 }
 

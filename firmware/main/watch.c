@@ -674,6 +674,7 @@ void watch_open_card(int index)
 
 // ------------------------------------------------------------------ draft
 static void dr_mic_cb(lv_event_t *e);
+static void ring_tick(lv_timer_t *tm);
 static void dr_change_cb(lv_event_t *e)
 {
     (void)e;
@@ -681,7 +682,7 @@ static void dr_change_cb(lv_event_t *e)
     s_changing = true;
     s_cv_on = true;
     // a conversation like Chat over the dimmed draft (still readable under it)
-    lv_obj_set_style_opa(s_dr_scroll, 72, 0);   // ~28%
+    lv_obj_set_style_opa(s_dr_scroll, 51, 0);   // ~20%: readable, but no fighting the bubbles
     lv_obj_clean(s_dr_conv);
     s_cv_you = s_cv_pal = NULL;
     s_cv_new = false;
@@ -786,10 +787,10 @@ static void build_draft(void)
     // the conversation, Chat style: your words in blue on the right, Puffs on the left
     s_dr_conv = lv_obj_create(s_draft);
     lv_obj_remove_style_all(s_dr_conv);
-    lv_obj_set_size(s_dr_conv, 390, 270);
-    at(s_dr_conv, 233, 212);   // 77..347, over the dimmed draft
+    lv_obj_set_size(s_dr_conv, 390, LV_SIZE_CONTENT);
+    lv_obj_set_style_max_height(s_dr_conv, 258, 0);   // 88..346 at most, then it scrolls
+    lv_obj_align(s_dr_conv, LV_ALIGN_BOTTOM_MID, 0, -(466 - 346));   // its bottom stays just above the mic
     lv_obj_set_flex_flow(s_dr_conv, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(s_dr_conv, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);   // bubbles sit low and push up
     lv_obj_set_style_pad_row(s_dr_conv, 10, 0);
     lv_obj_set_scroll_dir(s_dr_conv, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_dr_conv, LV_SCROLLBAR_MODE_OFF);
@@ -803,11 +804,10 @@ static void build_draft(void)
     lv_obj_set_style_border_width(s_dr_ring, 3, 0);
     lv_obj_set_style_border_color(s_dr_ring, lv_color_hex(COL_PURPLE), 0);
     lv_obj_set_style_border_opa(s_dr_ring, LV_OPA_60, 0);
-    lv_obj_set_style_transform_pivot_x(s_dr_ring, lv_pct(50), 0);
-    lv_obj_set_style_transform_pivot_y(s_dr_ring, lv_pct(50), 0);
     lv_obj_remove_flag(s_dr_ring, LV_OBJ_FLAG_CLICKABLE);
     at(s_dr_ring, 233, 400);
     hide(s_dr_ring, true);
+    lv_timer_create(ring_tick, 33, NULL);
     s_dr_mic = box(s_draft, 96, 96, LV_RADIUS_CIRCLE, COL_PURPLE);
     at(s_dr_mic, 233, 400);
     lv_obj_add_flag(s_dr_mic, LV_OBJ_FLAG_CLICKABLE);   // not listening: tap to talk again
@@ -1206,7 +1206,8 @@ static lv_obj_t *cv_bubble(const char *text, bool you)
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_width(l, LV_SIZE_CONTENT);
     lv_obj_set_style_max_width(l, 300 - 28, 0);
-    lv_obj_scroll_to_view(row, LV_ANIM_ON);
+    lv_obj_update_layout(s_dr_conv);
+    lv_obj_scroll_to_y(s_dr_conv, LV_COORD_MAX, LV_ANIM_ON);   // newest at the bottom
     return l;
 }
 
@@ -1216,40 +1217,44 @@ static void cv_tick(void)
     int64_t t = now_ms();
     static const char *const dots[3] = { ".", "..", "..." };
     // listening: your blue bubble appears and breathes until the words come back
-    if ((s_listening || s_working) && !s_cv_you) {
-        s_cv_you = cv_bubble("...", true);
-        s_cv_pal = NULL;
+    static int last_dots = -1;
+    if (s_working && !s_cv_new && !s_cv_pal) { s_cv_pal = cv_bubble("...", false); last_dots = -1; }   // Puffs is thinking
+    if (s_cv_pal && s_working && !s_cv_new) {
+        int d = (t / 350) % 3;
+        if (d != last_dots) { lv_label_set_text(s_cv_pal, dots[d]); last_dots = d; }   // only when it changes
     }
-    if (s_cv_you && !s_cv_new && (s_listening || s_working) && !lv_obj_has_flag(s_cv_you, LV_OBJ_FLAG_USER_1))
-        lv_label_set_text(s_cv_you, dots[(t / 350) % 3]);
-    if (s_working && s_cv_you && !s_cv_pal) s_cv_pal = cv_bubble("...", false);   // Puffs is thinking
-    if (s_cv_pal && s_working && !s_cv_new) lv_label_set_text(s_cv_pal, dots[(t / 350) % 3]);
     if (s_cv_new) {
         s_cv_new = false;
-        if (s_cv_you) {
-            if (*s_cv_heard) lv_label_set_text(s_cv_you, s_cv_heard);
-            else lv_obj_delete(lv_obj_get_parent(lv_obj_get_parent(s_cv_you)));
-        }
-        if (*s_cv_say) {
-            if (!s_cv_pal) s_cv_pal = cv_bubble(s_cv_say, false);
-            else lv_label_set_text(s_cv_pal, s_cv_say);
-            lv_obj_scroll_to_view(lv_obj_get_parent(lv_obj_get_parent(s_cv_pal)), LV_ANIM_ON);
-        } else if (s_cv_pal) lv_obj_delete(lv_obj_get_parent(lv_obj_get_parent(s_cv_pal)));
-        s_cv_you = s_cv_pal = NULL;   // the next turn makes new ones
+        if (s_cv_pal) lv_obj_delete(lv_obj_get_parent(lv_obj_get_parent(s_cv_pal)));   // the dots go
+        if (*s_cv_heard) cv_bubble(s_cv_heard, true);
+        if (*s_cv_say) cv_bubble(s_cv_say, false);
+        s_cv_you = s_cv_pal = NULL;
     }
-    // the mic: purple with one pulsing ring while it listens; dim grey otherwise (tap to talk)
-    bool on = s_listening;
-    lv_obj_set_style_bg_color(s_dr_mic, lv_color_hex(on ? COL_PURPLE : 0x2C2834), 0);
-    lv_obj_set_style_image_recolor(s_dr_glyph, lv_color_hex(on ? 0xFFFFFF : 0x78748A), 0);
-    lv_obj_set_style_image_recolor_opa(s_dr_glyph, LV_OPA_COVER, 0);
-    hide(s_dr_ring, !on);
-    if (on) {
-        float ph = (t % 1000) / 1000.0f;
-        float lvl = (audio_level_dbfs() + 60.0f) / 45.0f;
-        lvl = lvl < 0 ? 0 : lvl > 1 ? 1 : lvl;
-        lv_obj_set_style_transform_scale(s_dr_ring, (int32_t)(256 + 26 * ph + 20 * lvl), 0);
-        lv_obj_set_style_border_opa(s_dr_ring, (lv_opa_t)(153 * (1.0f - ph)), 0);
+    // the mic: purple while it listens, dim grey otherwise (tap to talk); set only when it flips
+    static int was = -1;
+    int on = s_listening;
+    if (on != was) {
+        was = on;
+        lv_obj_set_style_bg_color(s_dr_mic, lv_color_hex(on ? COL_PURPLE : 0x2C2834), 0);
+        lv_obj_set_style_image_recolor(s_dr_glyph, lv_color_hex(on ? 0xFFFFFF : 0x78748A), 0);
+        lv_obj_set_style_image_recolor_opa(s_dr_glyph, on ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
+        hide(s_dr_ring, !on);
     }
+}
+
+// The ring: its own steady ~30 fps timer, growing a few px and fading over
+// ~1 s (and a little more with your voice). A plain circle border changing
+// size and opacity: no transform, so each tick is one small redraw.
+static void ring_tick(lv_timer_t *tm)
+{
+    (void)tm;
+    if (!s_dr_ring || lv_obj_has_flag(s_dr_ring, LV_OBJ_FLAG_HIDDEN) || !s_listening) return;
+    float ph = (now_ms() % 1000) / 1000.0f;
+    float lvl = (audio_level_dbfs() + 60.0f) / 45.0f;
+    lvl = lvl < 0 ? 0 : lvl > 1 ? 1 : lvl;
+    int d = 96 + 12 + (int)(14 * ph + 8 * lvl) / 2 * 2;   // ~8 px outside the mic, swelling outwards
+    lv_obj_set_size(s_dr_ring, d, d);
+    lv_obj_set_style_border_opa(s_dr_ring, (lv_opa_t)(153 * (1.0f - ph)), 0);
 }
 
 void watch_tick(void)
