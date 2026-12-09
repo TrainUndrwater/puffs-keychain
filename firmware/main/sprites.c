@@ -392,6 +392,21 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     vmic(t, bx, by, white);
 }
 
+// Just the mic badge, where it sits on the voice arc (Messages: no bars, owner 9 Dec).
+// Draws into a size x size RGB565A8 buffer; *x, *y get its top-left on screen.
+void sprites_mic_badge_render(uint16_t *rgb, uint8_t *alpha, int size, int *x, int *y)
+{
+    float ri = (233.0f - V_INSET) - V_BAND;
+    float bx = 233.0f + (ri - 38) * 0.7071f, by = 233.0f - (ri - 38) * 0.7071f;
+    *x = (int)lroundf(bx) - size / 2;
+    *y = (int)lroundf(by) - size / 2;
+    memset(alpha, 0, (size_t)size * size);
+    vtarget_t t = { rgb, alpha, size, size };
+    float c = bx - *x;
+    vdisc(&t, c, by - *y, V_BADGE_R, lv_color_to_u16(lv_color_hex(SPRITES_VOICE_RGB)));
+    vmic(&t, c, by - *y, 0xFFFF);
+}
+
 void sprites_voice_level(float level01)
 {
     if (level01 < 0) level01 = 0;

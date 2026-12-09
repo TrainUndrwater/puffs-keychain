@@ -133,6 +133,7 @@ static void screen_maybe_sleep(bool busy)
 #if CONFIG_PUFFS_DOZE_8_COLOR
         if (board_display_idle(true) == ESP_OK) avatar_set_low_color(true);   // 8 colors, lower power
 #endif
+        lv_obj_invalidate(lv_screen_active());   // repaint every pixel: nothing old stays behind
         bsp_display_unlock();
         s_screen = SCREEN_DOZING;
 #if CONFIG_PUFFS_DOZE_8_COLOR
@@ -356,10 +357,7 @@ void app_main(void)
                     avatar_pal_tap();
                     break;
                 }
-                // around it: how to talk (a hold on BOOT), then the status line if it's on
-                avatar_set_status("Hold BOOT to talk");
-                show_status_line();
-                status_until = now_ms() + 3000;
+                // around it: nothing (owner, 9 Dec: no hint text, gestures are implied)
                 break;
             case EV_BTN_PWR:
                 // a press that wakes the dozing screen only wakes it: toggling

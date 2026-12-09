@@ -521,6 +521,13 @@ static void bright_show(void)
 }
 
 static lv_obj_t *s_set_scroll;
+static void set_scroll_cb(lv_event_t *e)   // timing: how smooth a Settings scroll is
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_SCROLL_BEGIN) anim_clock_start();
+    else if (code == LV_EVENT_SCROLL) s_anim_steps++;
+    else if (code == LV_EVENT_SCROLL_END) anim_clock_log("settings scroll");
+}
 static void bright_cb(lv_event_t *e)
 {
     lv_event_code_t code = lv_event_get_code(e);
@@ -1635,15 +1642,17 @@ static void live_flush(void)
 static float s_pop;
 static void pop_apply(void *obj, int32_t v)
 {
+    // A scaled sheet renders through a full-screen layer (measured 231 ms a
+    // step), so the pop is a short drop from above that overshoots and settles:
+    // a plain move, ~12 ms a step.
     (void)obj;
     s_anim_steps++;
-    int32_t sc = 256 * v / 1000;
-    lv_obj_set_style_transform_scale(s_chat_sheet, sc == 256 ? LV_SCALE_NONE : sc, 0);
+    lv_obj_set_style_translate_y(s_chat_sheet, v, 0);
 }
 static void pop_done(void *obj)
 {
     (void)obj;
-    lv_obj_set_style_transform_scale(s_chat_sheet, LV_SCALE_NONE, 0);
+    lv_obj_set_style_translate_y(s_chat_sheet, 0, 0);
     sprites_hold(HOLD_SHEET, false);
     anim_clock_log("chat pop");
 }
@@ -1654,13 +1663,11 @@ static void reply_arrived(void)
     scroll_newest();
     lv_obj_add_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
     stop_settle(SHEET_CHAT);
-    lv_obj_set_style_transform_pivot_x(s_chat_sheet, 233, 0);
-    lv_obj_set_style_transform_pivot_y(s_chat_sheet, 233, 0);
-    lv_obj_set_style_transform_scale(s_chat_sheet, 218, 0);
-    apply_sheet(SHEET_CHAT, 1.0f);   // in place at once, then the scale springs up
+    apply_sheet(SHEET_CHAT, 1.0f);   // in place at once, then dropped and bounced
+    lv_obj_set_style_translate_y(s_chat_sheet, -90, 0);
     sprites_hold(HOLD_SHEET, true);
     anim_clock_start();
-    gp_spring(&s_pop, pop_apply, pop_done, 850, 1000, 0, 0.35f, 0.62f);
+    gp_spring(&s_pop, pop_apply, pop_done, -90, 0, 0, 0.38f, 0.55f);
 }
 
 static void start_reply(void)
@@ -1853,12 +1860,23 @@ static void voice_tick(void)
     bool talking = s_turn == TURN_LISTENING;
     bool want = (talking || s_handsfree) && s_v[SHEET_CHAT] >= 0.99f && !s_panel;
     if (!s_mic) {
-        s_mic = box(s_chat_sheet, 46, 46, LV_RADIUS_CIRCLE, 0x8E5CF7);   // the purple of the voice arc
+        // the same purple badge and mic as on the voice arc, in the same place
+        enum { MS = 60 };
+        uint8_t *buf = heap_caps_calloc(1, MS * MS * 3, MALLOC_CAP_SPIRAM);
+        if (!buf) return;
+        int x, y;
+        sprites_mic_badge_render((uint16_t *)buf, buf + MS * MS * 2, MS, &x, &y);
+        static lv_image_dsc_t dsc;
+        dsc = (lv_image_dsc_t){
+            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8, .w = MS, .h = MS, .stride = MS * 2 },
+            .data_size = MS * MS * 3,
+            .data = buf,
+        };
+        s_mic = lv_image_create(s_chat_sheet);
+        lv_image_set_src(s_mic, &dsc);
         lv_obj_remove_flag(s_mic, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(s_mic, LV_OBJ_FLAG_FLOATING | LV_OBJ_FLAG_HIDDEN);
-        at(s_mic, 233, 34);
-        lv_obj_t *g = label(s_mic, &lv_font_montserrat_20, 0xFFFFFF, LV_SYMBOL_AUDIO);
-        lv_obj_center(g);
+        lv_obj_set_pos(s_mic, x, y);
     }
     if (!want) {
         if (!lv_obj_has_flag(s_mic, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(s_mic, LV_OBJ_FLAG_HIDDEN);
@@ -1869,8 +1887,9 @@ static void voice_tick(void)
     float k = (db + 60.0f) / 40.0f;
     k = k < 0 ? 0 : k > 1 ? 1 : k;
     bool hearing = talking || audio_voice_run_ms() > 0;
-    lv_opa_t opa = hearing ? (lv_opa_t)(150 + 105 * k) : 90;
-    if (lv_obj_get_style_bg_opa(s_mic, 0) != opa) lv_obj_set_style_bg_opa(s_mic, opa, 0);
+    // a gentle pulse while it hears you; full colour, just a touch dimmer while waiting
+    lv_opa_t opa = hearing ? (lv_opa_t)(200 + 55 * k) : 200;
+    if (lv_obj_get_style_image_opa(s_mic, 0) != opa) lv_obj_set_style_image_opa(s_mic, opa, 0);
     if (lv_obj_has_flag(s_mic, LV_OBJ_FLAG_HIDDEN)) {
         lv_obj_move_foreground(s_mic);
         lv_obj_remove_flag(s_mic, LV_OBJ_FLAG_HIDDEN);
@@ -1982,6 +2001,7 @@ static void build_settings(void)
     lv_obj_remove_flag(s_set_scroll, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(s_set_scroll, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_set_scroll, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_event_cb(s_set_scroll, set_scroll_cb, LV_EVENT_ALL, NULL);
 
     lv_obj_t *t = label(s_set_scroll, &inter_bold_28, 0xFFFFFF, "Settings");
     lv_obj_set_style_margin_bottom(t, 4, 0);
