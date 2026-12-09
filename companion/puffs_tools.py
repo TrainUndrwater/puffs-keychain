@@ -272,6 +272,20 @@ end run
 '''
 
 
+CAL_HELPER = Path(__file__).resolve().parent / "calendar" / "bin" / "puffs-calendar"   # built by calendar/build.sh
+
+
+def _cal_line(row: str) -> str:
+    """start, end, all-day, calendar, title -> 'Wed 2026-12-09 14:00-15:00  Title (Calendar)'."""
+    p = (row.split("\t") + [""] * 5)[:5]
+    try:
+        a, b = dt.datetime.fromisoformat(p[0]), dt.datetime.fromisoformat(p[1])
+    except ValueError:
+        return row.replace("\t", "  ")
+    when = a.strftime("%a %Y-%m-%d") + ("  all day" if p[2] == "1" else f" {a:%H:%M}-{b:%H:%M}")
+    return f"{when}  {p[4]}" + (f" ({p[3]})" if p[3] else "")
+
+
 _CAL_OFF_UNTIL = 0.0   # Calendar.app didn't answer: don't wait on it again for a while
 
 
@@ -281,6 +295,16 @@ def calendar_events(days: int) -> list[str]:
     days = max(1, min(int(days), 31))
     if time.time() < _CAL_OFF_UNTIL:
         raise ToolError("the calendar isn't answering right now")
+    if CAL_HELPER.exists():   # EventKit: every account in Calendar.app, repeats expanded, well under a second
+        try:
+            r = subprocess.run([str(CAL_HELPER), str(days)], capture_output=True, text=True, timeout=8)
+        except subprocess.TimeoutExpired:
+            raise ToolError("the calendar didn't answer in time")
+        if r.returncode == 3:
+            raise ToolError("the bridge needs Calendars permission: run companion/calendar/bin/puffs-calendar "
+                            "once in Terminal and allow it, or turn it on in System Settings > Privacy > Calendars")
+        if r.returncode == 0:
+            return [_cal_line(ln) for ln in r.stdout.splitlines() if ln.strip()][:60]
     if shutil.which("icalBuddy"):
         r = subprocess.run(["icalBuddy", "-nc", "-nrd", "-b", "", "-iep", "title,datetime",
                             "-df", "%Y-%m-%d", "-tf", "%H:%M", f"eventsToday+{days - 1}"],
