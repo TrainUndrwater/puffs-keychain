@@ -711,6 +711,7 @@ void app_main(void)
             if (talk != TALK_IDLE) hf_after = now_ms() + 1200;   // let the reply settle first
             static bool hf_chimed;   // the "your turn" chime once each time it starts listening
             static int64_t hf_open_at;   // when the mic opened after the chime
+            static int hf_base = -1, hf_peak;   // the voice count when the mic opened (the chime's echo), the most since
             // a swipe, a panel or Messages opening ends the home conversation
             if (home_conv_until && (nav_panel_open() || nav_chat_open() || s_screen != SCREEN_AWAKE)) home_conv_until = 0;
             if (watch_active()) home_conv_until = 0;   // Watching has the mic
@@ -720,16 +721,24 @@ void app_main(void)
             static bool chat_hf_over;
             if (!ready) { hf_chimed = false; chat_hf_over = false; }
             bool hf = ready && now_ms() > hf_after && !(chat_hf_over && !home_hf);
+            // a turn happened since Chat opened (or this is home's follow-up): the
+            // mic opens quietly; the rising notes only start a conversation (owner, 9 Dec)
+            static bool hf_turned;
+            if (talk != TALK_IDLE) hf_turned = true;
+            else if (!nav_chat_open() && !home_conv_until) hf_turned = false;
             if (hf && !hf_chimed) {
                 hf_chimed = true;
-                audio_chime_loud(true);   // "your turn": a clearer chime (owner, 9 Dec)
-                hf_after = now_ms() + 450;   // the mics don't take the chime for you speaking
+                bool quiet = home_hf || hf_turned;
+                if (!quiet) audio_chime_loud(true);   // a new conversation: "I'm listening"
+                hf_after = now_ms() + (quiet ? 200 : 450);   // the mics don't take the chime or the last word for you speaking
                 hf_open_at = hf_after;
+                hf_base = -1;   // read when the mic opens
+                hf_peak = 0;
                 chat_hf_until = hf_after + 2500;
                 // home: 2.5 s to start talking, counted from the end of the chime (owner, 9 Dec)
                 if (home_hf && home_conv_until < hf_after + 2500) home_conv_until = hf_after + 2500;
-                ESP_LOGI(TAG, "hands-free: chime, mic open at +450 ms, window until +%lld ms%s",
-                         (long long)((home_hf ? home_conv_until : chat_hf_until) - now_ms()), home_hf ? " (home)" : "");
+                ESP_LOGI(TAG, "hands-free: %s, mic open at +%d ms, window until +%lld ms%s", quiet ? "follow-up turn, no chime" : "chime",
+                         quiet ? 200 : 450, (long long)((home_hf ? home_conv_until : chat_hf_until) - now_ms()), home_hf ? " (home)" : "");
                 hf = false;
             }
             if (hf && !home_hf && now_ms() > chat_hf_until && audio_voice_run_ms() < 300) {
@@ -752,9 +761,19 @@ void app_main(void)
             // a real start of speech, not a bump, a cough or the chime itself: the
             // voice must have begun after the mic opened (the follow-up was ending
             // at once, the chime counted as you talking, 9 Dec)
-            if (hf && audio_voice_run_ms() >= 700 && (int64_t)audio_voice_run_ms() <= now_ms() - hf_open_at + 60) {
+            // The voice count leaks down slowly, so the chime left some in it and a
+            // reply right after added to that: the old "began after the mic
+            // opened" test then never passed (the window closed while you spoke,
+            // 9 Dec). Now: 0.6 s of voice more than there was when the mic opened.
+            if (hf && hf_base < 0) {
+                hf_base = audio_voice_run_ms();
+                ESP_LOGI(TAG, "hands-free: mic open, voice count from the chime %d ms", hf_base);
+            }
+            if (hf && audio_voice_run_ms() - hf_base > hf_peak) hf_peak = audio_voice_run_ms() - hf_base;
+            if (hf && audio_voice_run_ms() >= 600 && audio_voice_run_ms() - hf_base >= 600) {
                 hf_after = now_ms() + 2000;   // one ask per utterance
-                ESP_LOGI(TAG, "hands-free: you started talking%s", home_hf ? " (home)" : "");
+                ESP_LOGI(TAG, "hands-free: you started talking%s, %lld ms after the mic opened", home_hf ? " (home)" : "",
+                         (long long)(now_ms() - hf_open_at));
                 app_post(EV_WAKE_WORD, home_hf ? 4 : 2);
             }
             if (home_conv_until && now_ms() >= home_conv_until && talk == TALK_IDLE) {
@@ -766,7 +785,7 @@ void app_main(void)
                     shown = MOOD_IDLE;
                 }
                 audio_chime(false);   // "stopped listening": the same two notes, falling
-                ESP_LOGI(TAG, "home conversation: no follow-up, stopped listening");
+                ESP_LOGI(TAG, "home conversation: no follow-up, stopped listening (most voice heard %d ms, needs 600)", hf_peak);
             }
             if (reply_until && avatar_reply_busy()) reply_until = now_ms() + 3000;   // still speaking: keep it, then 3 s
             if (reply_until && now_ms() >= reply_until && talk == TALK_IDLE) {

@@ -633,6 +633,10 @@ static void build_talk(void)
     lv_obj_remove_flag(s_talk_tail[0], LV_OBJ_FLAG_CLICKABLE);
     const lv_image_dsc_t *td = nav_tail(COL_CREAM, 25, true);
     if (td) lv_image_set_src(s_talk_tail[0], td);
+    // behind the bubble, never over it: drawn on top, the tail's solid part
+    // covered the first letter at the bottom left ("O" of "One sec", the "h"
+    // of "help", 9 Dec)
+    lv_obj_move_to_index(s_talk_tail[0], lv_obj_get_index(s_talk_bubble));
     s_talk_tail[1] = lv_obj_create(s_scr);   // unused (was a second dot)
     lv_obj_remove_style_all(s_talk_tail[1]);
     lv_obj_set_size(s_talk_tail[1], 0, 0);
@@ -658,6 +662,7 @@ static void build_talk(void)
     lv_obj_add_flag(s_heard, LV_OBJ_FLAG_HIDDEN);
     s_heard_tail = lv_image_create(s_scr);
     lv_obj_remove_flag(s_heard_tail, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_move_to_index(s_heard_tail, lv_obj_get_index(s_heard));   // behind the bubble (see the talk tail)
     lv_obj_add_flag(s_heard_tail, LV_OBJ_FLAG_HIDDEN);
 }
 

@@ -246,6 +246,7 @@ static void say(const char *id, const char *what)
     heap_caps_free(clip);
 }
 
+static volatile bool s_cv_chimed;   // the conversation's "I'm listening" played: later turns open the mic quietly (owner, 9 Dec)
 #define LISTEN_END_MS 2500   // quiet this long ends what you're saying (was 1000: it cut people off)
 // Listen until a pause (or 30 s, or nothing in 6 s); returns the samples, or NULL
 static const int16_t *mic_listen(size_t *n)
@@ -253,9 +254,16 @@ static const int16_t *mic_listen(size_t *n)
     if (s_hush) { *n = 0; return NULL; }
     // never open the mic over our own voice: wait out any reply or read-out, then a beat
     for (int i = 0; i < 200 && (s_speaking || talk_busy()); i++) vTaskDelay(pdMS_TO_TICKS(50));
-    vTaskDelay(pdMS_TO_TICKS(250));
-    audio_chime_loud(true);   // "your turn"
-    vTaskDelay(pdMS_TO_TICKS(450));   // the chime isn't you talking
+    // the rising notes only when a conversation starts; follow-up turns open the
+    // mic quietly once Puffs is done talking (owner, 9 Dec: no chime each turn)
+    bool chime = !(s_cv_on && s_cv_chimed);
+    if (s_cv_on) s_cv_chimed = true;
+    vTaskDelay(pdMS_TO_TICKS(chime ? 250 : 200));   // the speaker's last sound dies away
+    if (chime) {
+        audio_chime_loud(true);
+        vTaskDelay(pdMS_TO_TICKS(450));   // the chime isn't you talking
+    }
+    ESP_LOGI(TAG, "mic open (%s)", chime ? "after the chime" : "follow-up turn, no chime");
     s_boot_stop = false;
     s_listening = true;
     audio_ptt_begin();
@@ -740,6 +748,7 @@ static void dr_change_cb(lv_event_t *e)
     if (s_changing || s_working) return;
     s_changing = true;
     s_cv_on = true;
+    s_cv_chimed = false;   // a new conversation: the rising notes once
     // a conversation like Chat over the dimmed draft (still readable under it)
     lv_obj_set_style_opa(s_dr_scroll, 51, 0);   // ~20%: readable, but no fighting the bubbles
     lv_obj_clean(s_dr_conv);
@@ -1355,6 +1364,7 @@ static lv_obj_t *cv_bubble(const char *text, bool you)
         lv_obj_add_flag(tail, LV_OBJ_FLAG_FLOATING);
         lv_image_set_src(tail, td);
         lv_obj_align(tail, you ? LV_ALIGN_BOTTOM_RIGHT : LV_ALIGN_BOTTOM_LEFT, you ? NAV_TAIL_OUT : -NAV_TAIL_OUT, 0);
+        lv_obj_move_to_index(tail, 0);   // behind the bubble: it never covers the text
     }
     lv_obj_update_layout(s_dr_conv);
     lv_obj_scroll_to_y(s_dr_conv, LV_COORD_MAX, LV_ANIM_ON);   // newest at the bottom

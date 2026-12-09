@@ -1580,6 +1580,7 @@ static lv_obj_t *bubble(const char *text, bool you)
         lv_image_set_src(tail, td);
         if (you) lv_obj_align(tail, LV_ALIGN_BOTTOM_RIGHT, CHAT_TAIL_OUT, 0);
         else lv_obj_align(tail, LV_ALIGN_BOTTOM_LEFT, -CHAT_TAIL_OUT, 0);
+        lv_obj_move_to_index(tail, 0);   // behind the bubble: it never covers the text
     }
     s_last_msg_ms = esp_timer_get_time() / 1000;
     if (s_light) theme_apply(row);
