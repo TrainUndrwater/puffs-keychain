@@ -413,11 +413,8 @@ void app_main(void)
             case EV_BTN_NOTE_LONG:   // not posted any more (kept so old builds compile)
                 break;
             case EV_TOUCH:
-                if (ev.arg) {   // on the pal: it bounces, with hearts
-                    avatar_pal_tap();
-                    break;
-                }
-                // around it: nothing (owner, 9 Dec: no hint text, gestures are implied)
+                // hearts float up from a tap anywhere on home; on the pal it bounces too (owner, 9 Dec)
+                if (!woke_screen) avatar_tap((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023, ev.arg & 1);
                 break;
             case EV_BTN_PWR:
                 // a press that wakes the dozing screen only wakes it: toggling

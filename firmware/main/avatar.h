@@ -29,7 +29,7 @@ void avatar_set_body_image(const lv_image_dsc_t *img);  // hi-fi body, later
 // The screen entered or left its 8-color low-power mode (dozing).
 void avatar_set_low_color(bool on);
 // A tap on the pal: squash bounce and a few floating hearts.
-void avatar_pal_tap(void);
+void avatar_tap(int x, int y, bool on_pal);   // a tap on home: hearts float up; on the pal it bounces too
 // Always-on recording indicator: a thin green ring on the very edge of the
 // screen and "Always-on recording" at the top, on every screen.
 void avatar_set_always_on(bool on);
