@@ -20,6 +20,9 @@ idf_component_register(
         "wake.c"
         "pwrsleep.c"
         "puffs_font_bold_22.c"
+        "inter_bold_28.c"
+        "inter_semibold_22.c"
+        "inter_semibold_36.c"
     INCLUDE_DIRS "."
     REQUIRES
         esp_driver_gpio esp_driver_i2c esp_driver_sdmmc esp_timer nvs_flash fatfs vfs

@@ -19,7 +19,11 @@
 #include "talk.h"
 #include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
 
-LV_FONT_DECLARE(puffs_font_bold_22);   // big, readable chat text
+LV_FONT_DECLARE(puffs_font_bold_22);
+// Inter (rsms/inter v4.1, SIL OFL): iOS-like bold titles and semibold labels
+LV_FONT_DECLARE(inter_bold_28);
+LV_FONT_DECLARE(inter_semibold_22);
+LV_FONT_DECLARE(inter_semibold_36);   // big, readable chat text
 
 // palette from the avatar mocks (avatar/nav/)
 #define COL_PANEL    0x1C1A18
@@ -444,7 +448,7 @@ static void tile_open(int which)
 }
 
 #define APP_TILE 116
-#define APP_LABEL_FONT (&puffs_font_bold_22)   // tile names: bold, like iOS
+#define APP_LABEL_FONT (&inter_semibold_22)   // tile names: semibold, like iOS
 static lv_obj_t *app_tile(int i, int cx, int cy, uint32_t color, const char *symbol, const char *name, bool soon)
 {
     lv_obj_t *t = box(s_apps, APP_TILE, APP_TILE, 18, color);   // rounded square, not a circle
@@ -748,10 +752,7 @@ static void pals_choose_cb(lv_event_t *e)
 static void build_pals(void)
 {
     s_pals = new_screen();
-    s_pal_title = label(s_pals, &puffs_font_bold_22, A_INK, "");
-    lv_obj_set_style_transform_scale(s_pal_title, 320, 0);   // bold 22 shown at ~28 px (static text)
-    lv_obj_set_style_transform_pivot_x(s_pal_title, LV_PCT(50), 0);
-    lv_obj_set_style_transform_pivot_y(s_pal_title, LV_PCT(50), 0);
+    s_pal_title = label(s_pals, &inter_bold_28, A_INK, "");
     at(s_pal_title, 233, 54);
     // the three pictures sit in a full-width row that slides on a swipe
     // full screen tall, so at() positions inside it are screen positions
@@ -780,7 +781,7 @@ static void build_pals(void)
     lv_obj_add_flag(s_pal_btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_pal_btn, pals_choose_cb, LV_EVENT_CLICKED, NULL);
     add_squish(s_pal_btn);
-    s_pal_btn_label = label(s_pal_btn, &puffs_font_bold_22, 0x0E2A17, "Choose");
+    s_pal_btn_label = label(s_pal_btn, &inter_semibold_22, 0x0E2A17, "Choose");
     lv_obj_center(s_pal_btn_label);
     lv_obj_move_foreground(s_pal_title);   // the name always draws above the pictures
     lv_obj_t *bar = box(s_pals, 90, 4, 2, 0x6A6662);
@@ -1573,7 +1574,7 @@ static void build_settings(void)
 {
     static const char *names[SET_ROWS] = { "Battery", "Wi-Fi", "Mac", "Waiting to sync", "Recording" };
     s_settings = new_screen();
-    lv_obj_t *t = label(s_settings, &lv_font_montserrat_28, 0xFFFFFF, "Settings");
+    lv_obj_t *t = label(s_settings, &inter_bold_28, 0xFFFFFF, "Settings");
     at(t, 233, 66);
     for (int i = 0; i < SET_ROWS; i++) {
         int y = 112 + i * 56;   // row top
@@ -1690,7 +1691,7 @@ static void build_status_bar(void)
     lv_obj_set_flex_align(s_sb, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(s_sb, 14, 0);
     s_sb_wifi = label(s_sb, &lv_font_montserrat_36, 0x4A4642, LV_SYMBOL_WIFI);
-    s_sb_time = label(s_sb, &lv_font_montserrat_36, 0xFFFFFF, "--:--");
+    s_sb_time = label(s_sb, &inter_semibold_36, 0xFFFFFF, "--:--");
     s_sb_batt = label(s_sb, &lv_font_montserrat_36, 0x34D36B, LV_SYMBOL_BATTERY_FULL);
     s_sb_rec = box(s_sb, 14, 14, LV_RADIUS_CIRCLE, 0x34D36B);   // recording is on
     lv_obj_add_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN);
