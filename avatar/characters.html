@@ -459,12 +459,14 @@ function base(st, t) {
     aL: [0, rest], aR: [0, -rest], look: [0, 0], eyeS: 1, shut: false, mouth: null, tail: 0, pom: 0};
   if (st === 'idle') {
     const rock = swing(ph, 0.7), settle = (1 - Math.cos(2 * ph)) / 2;   // settles into each end of the rock
-    c.lean = 0.085 * rock; c.slide = -0.5 * c.lean;                    // rolls on its round bottom
-    c.sy = 1.008 - 0.045 * settle; c.hx = -0.015 + 0.04 * settle;
-    c.hz = -0.04 * rock; c.ear = 0.04 * settle;
-    c.aL = [0.06 * rock, rest + 0.1 * settle]; c.aR = [-0.06 * rock, -rest - 0.1 * settle];
-    c.tail = 0.22 * Math.sin(ph - 0.9); c.pom = 0.1 * rock;
-    c.look = [-0.012 * rock, 0];
+    // a big, obvious side-to-side rock (twice the old swing), so the pal
+    // clearly reads as alive at a glance
+    c.lean = 0.17 * rock; c.slide = -0.5 * c.lean;                     // rolls on its round bottom
+    c.sy = 1.012 - 0.07 * settle; c.hx = -0.02 + 0.06 * settle;
+    c.hz = -0.08 * rock; c.ear = 0.07 * settle;
+    c.aL = [0.12 * rock, rest + 0.16 * settle]; c.aR = [-0.12 * rock, -rest - 0.16 * settle];
+    c.tail = 0.38 * Math.sin(ph - 0.9); c.pom = 0.2 * rock;
+    c.look = [-0.02 * rock, 0];
   }
   if (st === 'listening') {
     const h = q < 1.3 ? q : q - 1.3;                                    // two "mm-hm" nods per loop
