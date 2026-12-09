@@ -188,8 +188,9 @@ def parse_weather(raw: str) -> dict | None:
     return {"kind": kind, "text": text, "spoken": spoken}
 
 
-def echo_line(question: str, width: int = 60) -> str:
-    """Whisper's transcript on one short line for the screen, minus filler."""
+def echo_line(question: str, width: int = 400) -> str:
+    """Whisper's transcript for the screen, minus filler. All of it: the bubbles
+    have no cap (owner, 9 Dec: "Seattle or..." was cut at 60 characters)."""
     text = re.sub(r",?\s*\b(um+|uh+|erm|you know)\b[,.]?", "", question, flags=re.I)
     text = re.sub(r"\s+", " ", text).strip(" ,.") or question.strip()
     text = text[:1].upper() + text[1:]
@@ -1094,6 +1095,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     text = {"draft": "Here's a draft.", "updated": "Updated.",
                             "done": "It's in your drafts. Send it when you're ready.",
                             "ok": "Okay.",
+                            "saved": "Sounds good, I'll take it from here.",
+                            "notsaved": "Sorry, I couldn't save that watch. Try again?",
                             "said": watcher.line(iid) if what == "said" else "",
                             "q": wq or (it or {}).get("question", "")}.get(what, "")
                     if not text:
@@ -1110,8 +1113,14 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                         watcher.skip(iid)
                     elif a == "done":
                         watcher.done(iid)
-                    elif a == "confirm":   # Watch it
-                        watcher.confirm(iid)
+                    elif a == "confirm":   # Watch it: the keychain says "Sounds good" only once it's saved
+                        try:
+                            saved = watcher.confirm(iid)
+                        except Exception as e:
+                            log(f"watch {iid} not saved: {e.__class__.__name__}: {e}")
+                            saved = False
+                        log(f"watch: confirm {iid} -> {'saved' if saved else 'not saved'}")
+                        return js({"ok": saved, "saved": saved, "count": watcher.summary()["count"]})
                     elif a in ("cancel", "stop"):
                         watcher.stop(iid)
                     elif a == "keep":

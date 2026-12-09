@@ -516,6 +516,8 @@ void app_main(void)
                 // the Mac's transcript: the words at the bottom (home), your bubble (chat)
                 // (also while waiting: the Mac's final words replace the live guess,
                 // so home shows exactly what Messages will, owner 9 Dec)
+                ESP_LOGI(TAG, "transcript from the Mac: %d chars (live guess was %d)%s", (int)strlen(talk_heard()),
+                         (int)strlen(talk_partial()), (talk == TALK_ASKING || talk == TALK_WAITING) ? "" : ", too late for home");
                 if ((talk == TALK_ASKING || talk == TALK_WAITING) && *talk_heard() && !nav_chat_open())
                     avatar_talk_heard(talk_heard());
                 break;
@@ -813,15 +815,38 @@ void app_main(void)
                 ESP_LOGI(TAG, "Messages swiped away: this answer is dropped (still saved)");
             }
             chat_was_open = open;
-            s_speaking_now = talk == TALK_SPEAKING || talk == TALK_WAITING || avatar_reply_busy();
+            s_speaking_now = talk == TALK_SPEAKING || talk == TALK_WAITING || avatar_reply_busy() ||
+                             (talk == TALK_ASKING && !nav_chat_open()) || home_listening;
             // a swipe up on home while the pal speaks: stop the voice, the falling
-            // notes, and stay home; the drawer doesn't open (owner, 9 Dec)
+            // notes, and stay home; the drawer doesn't open (owner, 9 Dec).
+            // While it listens (an ask, or the follow-up window) the same swipe
+            // cancels the dictation: the mic stops and nothing is sent (owner, 9 Dec)
             if (nav_take_swipe_hush()) {
-                talk_hush();
-                ask_dismissed = true;
-                audio_chime(false);
-                avatar_talk_clear();
-                ESP_LOGI(TAG, "swiped up while talking: stopped, stayed home");
+                if (talk == TALK_ASKING) {
+                    size_t n;
+                    audio_ptt_end(&n);
+                    if (shown == MOOD_ASKING) { avatar_set_mood(MOOD_IDLE); shown = MOOD_IDLE; }
+                    audio_chime(false);
+                    avatar_talk_clear();
+                    ask_tap = tap_end = false;
+                    ask_dismissed = true;
+                    talk_finish(0);   // 0 = cancelled quietly
+                    talk = TALK_WAITING;
+                    nav_chat_released();
+                    ESP_LOGI(TAG, "swiped up while listening: dictation cancelled, nothing sent");
+                } else if (talk == TALK_IDLE && home_listening) {
+                    home_conv_until = 0;
+                    home_listening = false;
+                    if (shown == MOOD_ASKING) { avatar_set_mood(MOOD_IDLE); shown = MOOD_IDLE; }
+                    audio_chime(false);
+                    ESP_LOGI(TAG, "swiped up in the follow-up window: stopped listening");
+                } else {
+                    talk_hush();
+                    ask_dismissed = true;
+                    audio_chime(false);
+                    avatar_talk_clear();
+                    ESP_LOGI(TAG, "swiped up while talking: stopped, stayed home");
+                }
             }
         }
         if (talk == TALK_ASKING && ask_by_voice) {

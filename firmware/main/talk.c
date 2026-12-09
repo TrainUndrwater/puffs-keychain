@@ -29,18 +29,18 @@ static volatile bool s_busy, s_released, s_working;
 static volatile size_t s_total;
 static char s_err[64];
 static char s_show[96];
-static char s_caption[2][96];          // double buffer: readers get a stable copy
+static char s_caption[2][400];          // double buffer: readers get a stable copy
 static volatile int s_cap_idx;
 static char s_session[17];
 static char s_res_show[48], s_res_state[12];
 static char s_res_watch[16], s_res_plan[168];   // a watch to confirm: its id and the whole plan line
-static char s_heard[96];
+static char s_heard[400];   // all of what you said (was 96)
 static char s_answer[320];
-static char s_partial[96];             // newest rough caption while you talk
+static char s_partial[208];             // newest rough caption while you talk
 static volatile bool s_replied;        // the answer has started (EV_TALK_SPEAKING sent)
 // Big scratch buffers live in PSRAM: internal RAM is for Wi-Fi.
 static int16_t *s_pcm;                 // 1024 samples of reply audio
-static char *s_text;                   // 320: one text frame
+static char *s_text;                   // 480: one text frame
 static char *s_last;                   // 208: the last caption fetched
 
 #ifdef CONFIG_PUFFS_SPEAKER
@@ -104,7 +104,7 @@ static void caption_task(void *arg)
         if (strcmp(text, last)) {
             ESP_LOGI(TAG, "live caption: %d chars, %lld ms into the ask", n, (long long)(esp_timer_get_time() / 1000 - s_ask_t0));
             snprintf(last, 208, "%s", text);
-            snprintf(s_partial, sizeof(s_partial), "%.95s", text);
+            snprintf(s_partial, sizeof(s_partial), "%s", text);
             nav_chat_partial(text);
         }
     }
@@ -167,7 +167,7 @@ static bool play_reply(esp_http_client_handle_t c)
             if (len) read_full(c, hdr, len);   // odd byte: skip
         } else {
             char *text = s_text;
-            const uint32_t text_size = 320;
+            const uint32_t text_size = 480;
             uint32_t keep = len < text_size - 1 ? len : text_size - 1;
             if (read_full(c, (uint8_t *)text, keep) != (int)keep) return started;
             for (uint32_t skip = len - keep; skip > 0;) {   // drop the rest of a long text
@@ -189,7 +189,7 @@ static bool play_reply(esp_http_client_handle_t c)
                     if (!s_hush && !voices_chat_replies() && !nav_chat_open()) avatar_talk_say(tab + 1, atoi(text));
                 }
             } else if (type == 'T') {
-                snprintf(s_heard, sizeof(s_heard), "%.95s", text);   // before the event: main reads it
+                snprintf(s_heard, sizeof(s_heard), "%s", text);   // before the event: main reads it
                 set_caption(text, keep);
                 nav_chat_heard(text);
             } else if (type == 'Z') {
@@ -316,7 +316,7 @@ bool talk_start(void)
     s_hush = false;
     if (s_busy) return false;
     if (!s_pcm) s_pcm = heap_caps_malloc(1024 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    if (!s_text) s_text = heap_caps_malloc(320, MALLOC_CAP_SPIRAM);
+    if (!s_text) s_text = heap_caps_malloc(480, MALLOC_CAP_SPIRAM);
     if (!s_last) s_last = heap_caps_malloc(208, MALLOC_CAP_SPIRAM);
     if (!s_pcm || !s_text || !s_last) return false;
     s_busy = true;

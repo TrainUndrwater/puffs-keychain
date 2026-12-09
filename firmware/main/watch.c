@@ -261,9 +261,10 @@ static void say(const char *id, const char *what)
 }
 
 static volatile bool s_cv_chimed;
+static volatile bool s_confirm_tap;   // Watch it was tapped: the falling notes come after "Sounds good" (owner, 9 Dec)
 static volatile bool s_quiet_next;   // the next listen is a follow-up turn: no rising notes (a watch's plan)
 // a watch proposed from + New watch (the worker fills it, the UI shows it)
-static char s_prop_id[16], s_prop_plan[168], s_prop_heard[168];   // the conversation's "I'm listening" played: later turns open the mic quietly (owner, 9 Dec)
+static char s_prop_id[16], s_prop_plan[168], s_prop_heard[400];   // the conversation's "I'm listening" played: later turns open the mic quietly (owner, 9 Dec)
 #define LISTEN_END_MS 2500   // quiet this long ends what you're saying (was 1000: it cut people off)
 // Listen until a pause (or 30 s, or nothing in 6 s); returns the samples, or NULL
 static const int16_t *mic_listen(size_t *n)
@@ -326,7 +327,7 @@ static const int16_t *mic_listen(size_t *n)
         snprintf(lpath, sizeof(lpath), "/watch/partial?s=%s&end=1", sid);
         request(lpath, HTTP_METHOD_POST, NULL, 0, NULL, 0, ltext, sizeof(ltext) - 1, 2000);
     }
-    audio_chime(false);   // "stopped listening"
+    if (!(s_hush && s_confirm_tap)) audio_chime(false);   // "stopped listening"
     ESP_LOGI(TAG, "listened %u samples (voice %d, ends after %d ms quiet)", (unsigned)*n, heard, LISTEN_END_MS);
     return heard && !s_hush ? pcm : NULL;
 }
@@ -365,8 +366,18 @@ static void worker(void *arg)
             break;
         case J_ACT:
             snprintf(path, sizeof(path), "/watch/act?id=%s&a=%s", j.id, j.arg);
-            request(path, HTTP_METHOD_POST, NULL, 0, NULL, 0, buf, 8192, 8000);
+            int got = request(path, HTTP_METHOD_POST, NULL, 0, NULL, 0, buf, 8192, 8000);
             if (!strcmp(j.arg, "done")) { s_hush = false; say(j.id, "done"); }
+            if (!strcmp(j.arg, "confirm")) {   // saved? then "Sounds good, I'll take it from here." (owner, 9 Dec)
+                cJSON *js = got > 0 ? cJSON_Parse(buf) : NULL;
+                bool saved = cJSON_IsTrue(cJSON_GetObjectItem(js, "saved"));
+                cJSON_Delete(js);
+                ESP_LOGI(TAG, "watch %s: %s", j.id, saved ? "saved" : "not saved");
+                s_hush = false;
+                say(j.id, saved ? "saved" : "notsaved");
+                if (s_confirm_tap) audio_chime(false);   // the conversation ends
+                s_confirm_tap = false;
+            }
             s_poll_now = true;
             break;
         case J_SETTINGS:
@@ -680,7 +691,7 @@ static void card_no_cb(lv_event_t *e)
 
 static void card_yes_cb(lv_event_t *e)
 {
-    (void)e;
+    s_confirm_tap = s_cm == CM_PROPOSE && e;   // a tap: the mic closes without its notes, they follow "Sounds good"
     hush_now();
     if (s_cm == CM_PROPOSE || s_cm == CM_WATCH || s_cm == CM_HIT) {
         ESP_LOGI(TAG, "card: %s (%s)", s_cm == CM_PROPOSE ? "watch it" : s_cm == CM_WATCH ? "keep" : "yes", s_cur_id);
