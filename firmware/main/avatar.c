@@ -5,6 +5,8 @@
 #include "bsp/esp-bsp.h"
 #include "audio.h"
 #include "sprites.h"
+#include "esp_random.h"
+#include "esp_heap_caps.h"
 
 // ------------------------------------------------------------------ palette
 
@@ -892,4 +894,93 @@ void avatar_cover(bool covered)
     if (!s_sprite || !sprites_active()) return;
     if (covered) lv_obj_add_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
+}
+
+// ------------------------------------------------------------ tap on the pal
+// A squash-and-stretch bounce and a few hearts floating up (owner, 9 Dec).
+#define HEART_N  5
+#define HEART_PX 26
+static lv_obj_t *s_heart[HEART_N];
+static lv_image_dsc_t s_heart_dsc;
+static uint8_t *s_heart_px;
+
+static void heart_make(void)
+{
+    // an implicit heart, (x^2 + y^2 - 1)^3 - x^2 y^3 <= 0, antialiased into ARGB8888
+    s_heart_px = heap_caps_malloc(HEART_PX * HEART_PX * 4, MALLOC_CAP_SPIRAM);
+    if (!s_heart_px) return;
+    for (int py = 0; py < HEART_PX; py++)
+        for (int px = 0; px < HEART_PX; px++) {
+            int cover = 0;
+            for (int sy = 0; sy < 4; sy++)
+                for (int sx = 0; sx < 4; sx++) {
+                    float x = ((px + (sx + 0.5f) / 4) / HEART_PX - 0.5f) * 2.6f;
+                    float y = -((py + (sy + 0.5f) / 4) / HEART_PX - 0.55f) * 2.6f;
+                    float a = x * x + y * y - 1;
+                    if (a * a * a - x * x * y * y * y <= 0) cover++;
+                }
+            uint8_t *o = s_heart_px + (py * HEART_PX + px) * 4;
+            o[0] = 0x6A; o[1] = 0x45; o[2] = 0xFF;   // B G R: a warm pink-red
+            o[3] = (uint8_t)(cover * 255 / 16);
+        }
+    s_heart_dsc = (lv_image_dsc_t){
+        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = HEART_PX, .h = HEART_PX, .stride = HEART_PX * 4 },
+        .data_size = HEART_PX * HEART_PX * 4, .data = s_heart_px,
+    };
+}
+
+static void anim_opa(void *o, int32_t v) { lv_obj_set_style_opa(o, v, 0); }
+static void anim_zoom_xy(void *o, int32_t v)
+{
+    // v: 0..1000 through the bounce; squash, stretch, settle
+    static const int16_t sx[] = { 256, 300, 230, 270, 248, 256 }, sy[] = { 256, 210, 290, 245, 262, 256 };
+    int i = v / 200, f = v % 200;
+    if (i >= 5) { i = 4; f = 200; }
+    lv_image_set_scale_x(o, sx[i] + (sx[i + 1] - sx[i]) * f / 200);
+    lv_image_set_scale_y(o, sy[i] + (sy[i + 1] - sy[i]) * f / 200);
+}
+
+void avatar_pal_tap(void)
+{
+    bsp_display_lock(-1);
+    if (!s_heart_px) heart_make();
+    lv_obj_t *pal = lv_obj_has_flag(s_sprite, LV_OBJ_FLAG_HIDDEN) ? NULL : s_sprite;
+    if (pal) {
+        lv_image_set_pivot(pal, lv_obj_get_width(pal) / 2, lv_obj_get_height(pal) * 9 / 10);   // squash onto its feet
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, pal);
+        lv_anim_set_exec_cb(&a, anim_zoom_xy);
+        lv_anim_set_values(&a, 0, 1000);
+        lv_anim_set_duration(&a, 420);
+        lv_anim_start(&a);
+    }
+    int n = 3 + (int)(esp_random() % 3);   // 3 to 5 hearts
+    for (int i = 0; i < n && s_heart_px; i++) {
+        if (!s_heart[i]) {
+            s_heart[i] = lv_image_create(s_scr);
+            lv_image_set_src(s_heart[i], &s_heart_dsc);
+            lv_obj_remove_flag(s_heart[i], LV_OBJ_FLAG_CLICKABLE);
+        }
+        lv_obj_t *h = s_heart[i];
+        lv_anim_delete(h, NULL);
+        lv_obj_move_foreground(h);
+        lv_obj_remove_flag(h, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_align(h, LV_ALIGN_CENTER, -60 + (int)(esp_random() % 120), -40 + (int)(esp_random() % 40));
+        lv_obj_set_style_opa(h, LV_OPA_COVER, 0);
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, h);
+        lv_anim_set_delay(&a, i * 90);
+        lv_anim_set_exec_cb(&a, anim_translate_y);
+        lv_anim_set_values(&a, 0, -110 - (int)(esp_random() % 40));
+        lv_anim_set_duration(&a, 1000);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+        lv_anim_start(&a);
+        lv_anim_set_exec_cb(&a, anim_opa);
+        lv_anim_set_values(&a, LV_OPA_COVER, LV_OPA_TRANSP);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_in);
+        lv_anim_start(&a);
+    }
+    bsp_display_unlock();
 }

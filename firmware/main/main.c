@@ -352,8 +352,14 @@ void app_main(void)
             case EV_BTN_NOTE_LONG:   // not posted any more (kept so old builds compile)
                 break;
             case EV_TOUCH:
+                if (ev.arg) {   // on the pal: it bounces, with hearts
+                    avatar_pal_tap();
+                    break;
+                }
+                // around it: how to talk (a hold on BOOT), then the status line if it's on
+                avatar_set_status("Hold BOOT to talk");
                 show_status_line();
-                status_until = now_ms() + 4000;
+                status_until = now_ms() + 3000;
                 break;
             case EV_BTN_PWR:
                 // a press that wakes the dozing screen only wakes it: toggling

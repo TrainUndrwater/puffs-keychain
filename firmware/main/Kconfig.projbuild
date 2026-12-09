@@ -257,7 +257,7 @@ menu "Puffs keychain recorder"
             default 30
         config PUFFS_TALK_HOLD_MS
             int "Hold BOOT this long to start talking (ms)"
-            default 350
+            default 250
             help
                 A shorter tap still starts/stops a note.
         config PUFFS_WAKE_WORD

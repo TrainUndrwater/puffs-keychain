@@ -354,7 +354,9 @@ static void drag_cb(lv_event_t *e)
         } else if (s_drag == DRAG_NONE) {
             // a tap: outside the tray card closes the tray; on plain home it's EV_TOUCH
             if (!sheet_open(SHEET_CHAT)) {
-                app_post(EV_TOUCH, 0);
+                // arg 1: on the pal (the middle of the screen), 0: around it
+                int ddx = p.x - 233, ddy = p.y - 245;
+                app_post(EV_TOUCH, ddx * ddx + ddy * ddy < 150 * 150);
             }
         } else {
             s_last_was_drag = true;
