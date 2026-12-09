@@ -110,7 +110,7 @@ menu "Puffs keychain recorder"
             default 600
         config PUFFS_DOZE_8_COLOR
             bool "Dozing uses the screen's 8-color low-power mode"
-            default y
+            default n   # left a stale, half-drawn screen once (Dec 8); plain dimming until that's understood
             help
                 CO5300 Idle mode: 1 bit per color, much lower panel power.
                 The sleeping critter is posterized until an 8-color sleep

@@ -1,3 +1,4 @@
+#include <math.h>
 #include "sprites.h"
 #include <stdio.h>
 #include <string.h>
@@ -108,6 +109,58 @@ static bool unpack_rows(const uint8_t *p, size_t len, int slot, uint16_t w, uint
     return true;
 }
 
+static volatile int64_t s_hold_since;
+void sprites_hold(uint8_t bit, bool on)
+{
+    if (on) { if (!s_hold) s_hold_since = esp_timer_get_time(); s_hold |= bit; }
+    else s_hold &= ~bit;
+}
+// A slide that gets cut short (a new touch deletes its animation) never runs
+// its "done" callback, so a hold could stick and freeze the fox: holds expire.
+static bool held(void)
+{
+    if (s_hold && esp_timer_get_time() - s_hold_since > 1500000) {
+        ESP_LOGW(TAG, "hold %u expired", (unsigned)s_hold);
+        s_hold = 0;
+    }
+    return s_hold != 0;
+}
+
+// Always-on overlay, stamped into each frame instead of drawn by LVGL: an
+// edge ring and a solid black band at the bottom. As LVGL objects over a
+// full-screen image they were redrawn under every frame (renders went from
+// ~30 to ~80-120 ms); stamping costs a few hundred row writes per frame.
+static volatile bool s_ov_on, s_ov_reset;
+static uint16_t s_ov_color;
+static int s_ov_band, s_ov_width;
+void sprites_set_overlay(bool on, uint32_t rgb, int ring_px, int band_px)
+{
+    s_ov_color = lv_color_to_u16(lv_color_hex(rgb));
+    s_ov_width = ring_px;
+    s_ov_band = band_px;
+    if (s_ov_on && !on) s_ov_reset = true;   // next frames clear the old ring fully
+    s_ov_on = on;
+}
+static void stamp_overlay(uint8_t *buf, int w, int h)
+{
+    uint16_t *px = (uint16_t *)buf;
+    int r = (w < h ? w : h) / 2, cx = w / 2, cy = h / 2, ri = r - s_ov_width;
+    int band_top = h - s_ov_band;
+    for (int y = 0; y < h; y++) {
+        uint16_t *row = px + (size_t)y * w;
+        if (y >= band_top) { memset(row, 0, w * 2); }
+        int dy = y - cy, dy2 = dy * dy;
+        if (dy2 > r * r) continue;
+        int xo = (int)sqrtf((float)(r * r - dy2));
+        int xi = dy2 < ri * ri ? (int)sqrtf((float)(ri * ri - dy2)) : 0;
+        int a0 = cx - xo, a1 = cx - xi, b0 = cx + xi, b1 = cx + xo;
+        if (a0 < 0) a0 = 0;
+        if (b1 > w) b1 = w;
+        for (int x = a0; x < a1; x++) row[x] = s_ov_color;
+        for (int x = b0; x < b1; x++) row[x] = s_ov_color;
+    }
+}
+
 static void player_task(void *arg)
 {
     sprite_state_t cur = SPR_COUNT;
@@ -119,7 +172,7 @@ static void player_task(void *arg)
     for (;;) {
         // While a note records, the card belongs to the recorder: hold the
         // current frame instead of streaming 200 KB frames alongside it.
-        if (s_paused || s_hold) { vTaskDelay(pdMS_TO_TICKS(s_hold ? 20 : 100)); continue; }
+        if (s_paused || held()) { vTaskDelay(pdMS_TO_TICKS(s_paused ? 100 : 20)); continue; }
         sprite_state_t want = s_want;
         bool low = s_low_color;
         if (want != cur || !f || (want == SPR_SLEEP && low != cur_low)) {
@@ -161,6 +214,11 @@ static void player_task(void *arg)
                     s_span[i] = heap_caps_malloc(s_h * 4, MALLOC_CAP_SPIRAM);
                     for (int y = 0; s_span[i] && y < s_h; y++) { s_span[i][2 * y] = 0; s_span[i][2 * y + 1] = s_w; }
                 }
+            if (s_ov_reset && s_span[0] && s_span[1]) {   // overlay just went off: clear whole rows twice (both buffers)
+                for (int i = 0; i < 2; i++)
+                    for (int y = 0; y < s_h; y++) { s_span[i][2 * y] = 0; s_span[i][2 * y + 1] = s_w; }
+                s_ov_reset = false;
+            }
             ok = s_stage && s_span[0] && s_span[1] && read(fd, &len, 4) == 4 && len <= (size_t)s_w * s_h * 2 + s_h * 4 &&
                  read_all(fd, s_stage, len) == len && unpack_rows(s_stage, len, slot, s_w, s_h);
         } else {
@@ -174,6 +232,7 @@ static void player_task(void *arg)
             f = NULL;
             continue;
         }
+        if (s_ov_on) stamp_overlay(s_buf[slot], s_w, s_h);
         bsp_display_lock(-1);
         lv_image_set_src(s_img, &s_dsc[slot]);
         lv_obj_invalidate(s_img);
@@ -221,7 +280,7 @@ bool sprites_start(lv_obj_t *img)
     }
     s_img = img;
     s_active = true;
-    xTaskCreatePinnedToCoreWithCaps(player_task, "sprites", 4096, NULL, 4, NULL, 0, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(player_task, "sprites", 4096, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM);
     ESP_LOGI(TAG, "playing %s (%dx%d)", s_dir, s_w, s_h);
     return true;
 }
@@ -238,5 +297,4 @@ void sprites_set_mirror(lv_obj_t *img)
         }
 }
 void sprites_pause(bool on) { if (s_paused != on) ESP_LOGI(TAG, "%s", on ? "paused for recording" : "resumed"); s_paused = on; }
-void sprites_hold(uint8_t bit, bool on) { if (on) s_hold |= bit; else s_hold &= ~bit; }
 void sprites_set_state(sprite_state_t st) { if (st < SPR_COUNT) s_want = st; }

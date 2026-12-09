@@ -30,3 +30,6 @@ void sprites_set_mirror(lv_obj_t *img);
 // While the screen is in its 8-color Idle mode, the sleep state plays
 // sleep8.bin (a dithered 8-color sleep loop) when the card has it.
 void sprites_set_low_color(bool on);
+// Stamp an edge ring (ring_px wide) and a black bottom band (band_px tall)
+// into every frame. Cheaper than LVGL objects over the animating image.
+void sprites_set_overlay(bool on, uint32_t rgb, int ring_px, int band_px);

@@ -83,6 +83,21 @@ static int64_t s_last_activity;
 static bool s_first_wake = true;
 static bool s_just_woke = true;   // show the status line once after waking (and at boot)
 
+// Main-loop stall finder: the loop runs every ~100 ms; if it hasn't come
+// round in 2 s, say which step it's in (once per stall).
+static volatile const char *s_stage = "start";
+static volatile int64_t s_loop_at;
+#define STAGE(n) (s_stage = (n))
+static void stall_check(void *arg)
+{
+    static int64_t reported;
+    int64_t at = s_loop_at, now = esp_timer_get_time();
+    if (at && now - at > 2000000 && reported != at) {
+        reported = at;
+        ESP_EARLY_LOGW(TAG, "main loop stalled %d ms in '%s'", (int)((now - at) / 1000), (const char *)s_stage);
+    }
+}
+
 static void screen_wake(void)
 {
     s_last_activity = now_ms();
@@ -90,11 +105,16 @@ static void screen_wake(void)
         s_just_woke = true;
         ESP_LOGI(TAG, "screen: awake");
     }
+    // Panel commands share the QSPI bus with frame transfers: send them under
+    // the display lock, or a command lands mid-frame and leaves a torn band.
+    if (s_screen != SCREEN_AWAKE) bsp_display_lock(-1);
     if (s_screen == SCREEN_OFF) bsp_display_backlight_on();
     if (s_screen != SCREEN_AWAKE) {
         board_display_idle(false);   // back to full color
         avatar_set_low_color(false);
         bsp_display_brightness_set(CONFIG_PUFFS_BRIGHTNESS);
+        lv_obj_invalidate(lv_screen_active());
+        bsp_display_unlock();
     }
     s_screen = SCREEN_AWAKE;
 }
@@ -108,15 +128,23 @@ static void screen_maybe_sleep(bool busy)
     int64_t idle = now_ms() - s_last_activity;
     if (s_screen == SCREEN_AWAKE && idle > CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000) {
         nav_home();                    // doze on the home screen
+        bsp_display_lock(-1);
         bsp_display_brightness_set(CONFIG_PUFFS_SLEEP_BRIGHTNESS);
 #if CONFIG_PUFFS_DOZE_8_COLOR
         if (board_display_idle(true) == ESP_OK) avatar_set_low_color(true);   // 8 colors, lower power
 #endif
+        bsp_display_unlock();
         s_screen = SCREEN_DOZING;
+#if CONFIG_PUFFS_DOZE_8_COLOR
         ESP_LOGI(TAG, "screen: dozing (8-color)");
+#else
+        ESP_LOGI(TAG, "screen: dozing (dimmed)");
+#endif
     } else if (s_screen == SCREEN_DOZING && CONFIG_PUFFS_SCREEN_OFF_SEC > 0 &&
                idle > (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC + CONFIG_PUFFS_SCREEN_OFF_SEC) * 1000) {
+        bsp_display_lock(-1);
         bsp_display_backlight_off();   // AMOLED: off pixels cost nothing
+        bsp_display_unlock();
         s_screen = SCREEN_OFF;
         ESP_LOGI(TAG, "screen: off");
     }
@@ -241,7 +269,11 @@ void app_main(void)
     mood_t shown = (mood_t)-1;
     s_last_activity = now_ms();
 
+    const esp_timer_create_args_t wd = { .callback = stall_check, .name = "stall" };
+    esp_timer_handle_t wdh;
+    if (esp_timer_create(&wd, &wdh) == ESP_OK) esp_timer_start_periodic(wdh, 1000000);
     for (;;) {
+        s_loop_at = esp_timer_get_time();
 #if LV_USE_PERF_MONITOR
         static int64_t perf_next;
         if (now_ms() > perf_next) {
@@ -259,6 +291,7 @@ void app_main(void)
             bsp_display_unlock();
         }
 #endif
+        STAGE("events");
         app_event_t ev;
         while (app_get_event(&ev, 0)) {
             // things you do wake the screen; background events (always-on
@@ -498,11 +531,13 @@ void app_main(void)
             avatar_set_mood(mood);
             shown = mood;
         }
+        STAGE("mood");
         if (status_until && now_ms() > status_until) {
             avatar_set_status(NULL);
             status_until = 0;
         }
 
+        STAGE("power");
         // Power: every 2 s
         if (now_ms() - last_power > 2000) {
             last_power = now_ms();
@@ -520,6 +555,7 @@ void app_main(void)
             }
         }
 
+        STAGE("wake/sleep");
         // Wake word (shelf mode): listen only when idle, not muted, and (by
         // default) plugged in. A voice ask ends itself after a pause.
         if (MILESTONE >= 5) {
@@ -556,9 +592,13 @@ void app_main(void)
             if (dozed_long || idle_motion_wake) pwrsleep_now();
         }
 
+        STAGE("always-on");
         avatar_set_always_on(MILESTONE >= 3 && audio_ambient_enabled());
+        STAGE("avatar");
         avatar_tick();
+        STAGE("nav");
         nav_tick();
+        STAGE("screen");
         screen_maybe_sleep(audio_note_active() || syncing || talk != TALK_IDLE);
         vTaskDelay(pdMS_TO_TICKS(100));
     }

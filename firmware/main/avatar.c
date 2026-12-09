@@ -705,6 +705,7 @@ void avatar_set_body_image(const lv_image_dsc_t *img)
     bsp_display_unlock();
 }
 
+enum { AON_RING = 7, AON_BAND = 56 };
 void avatar_set_always_on(bool on)
 {
     if (on == s_aon && s_aon_ring) return;
@@ -712,26 +713,34 @@ void avatar_set_always_on(bool on)
     bsp_display_lock(-1);
     if (!s_aon_ring) {
         lv_obj_t *top = lv_layer_top();
-        s_aon_ring = lv_arc_create(top);
+        // Label first, ring second: the ring draws above the label.
+        // Bottom of the screen on a solid black band, so it reads over the pal.
+        s_aon_label = lv_label_create(top);
+        // Text sits on the solid black band the sprite player stamps across
+        // the bottom (AON_BAND px); with no sprites, the label brings its own.
+        lv_obj_set_style_text_font(s_aon_label, &lv_font_montserrat_20, 0);
+        lv_obj_set_style_text_color(s_aon_label, lv_color_hex(COL_AON), 0);
+        lv_obj_set_style_bg_color(s_aon_label, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(s_aon_label, sprites_active() ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
+        lv_obj_remove_flag(s_aon_label, LV_OBJ_FLAG_CLICKABLE);
+        lv_label_set_text(s_aon_label, "Recording");
+        lv_obj_align(s_aon_label, LV_ALIGN_BOTTOM_MID, 0, -(AON_BAND - 20) / 2 - 2);
+        // The ring is a plain circle border, not an arc: an arc on top of the
+        // whole screen was re-masked under every fox frame (renders went
+        // from ~25 to ~120 ms). A border only touches its 5 px edge rows.
+        s_aon_ring = lv_obj_create(top);
+        lv_obj_remove_style_all(s_aon_ring);
         lv_obj_remove_flag(s_aon_ring, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_remove_style(s_aon_ring, NULL, LV_PART_KNOB);
         lv_obj_set_size(s_aon_ring, 464, 464);
         lv_obj_center(s_aon_ring);
-        lv_arc_set_bg_angles(s_aon_ring, 0, 360);
-        lv_arc_set_angles(s_aon_ring, 0, 360);
-        lv_obj_set_style_arc_opa(s_aon_ring, LV_OPA_TRANSP, LV_PART_MAIN);
-        lv_obj_set_style_arc_width(s_aon_ring, 5, LV_PART_INDICATOR);
-        lv_obj_set_style_arc_rounded(s_aon_ring, false, LV_PART_INDICATOR);
-        lv_obj_set_style_arc_color(s_aon_ring, lv_color_hex(COL_AON), LV_PART_INDICATOR);
-
-        s_aon_label = lv_label_create(top);
-        lv_obj_set_style_text_font(s_aon_label, &lv_font_montserrat_14, 0);
-        lv_obj_set_style_text_color(s_aon_label, lv_color_hex(COL_AON), 0);
-        lv_obj_remove_flag(s_aon_label, LV_OBJ_FLAG_CLICKABLE);
-        lv_label_set_text(s_aon_label, LV_SYMBOL_BULLET " Always-on recording");
-        lv_obj_align(s_aon_label, LV_ALIGN_TOP_MID, 0, 52);
+        lv_obj_set_style_radius(s_aon_ring, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_border_width(s_aon_ring, AON_RING, 0);
+        lv_obj_set_style_border_color(s_aon_ring, lv_color_hex(COL_AON), 0);
+        lv_obj_set_style_border_opa(s_aon_ring, LV_OPA_COVER, 0);
     }
-    hide(s_aon_ring, !on);
+    // with sprites, the ring and band are stamped into the frames (cheap)
+    if (sprites_active()) sprites_set_overlay(on, COL_AON, AON_RING, AON_BAND);
+    hide(s_aon_ring, !on || sprites_active());
     hide(s_aon_label, !on);
     bsp_display_unlock();
 }

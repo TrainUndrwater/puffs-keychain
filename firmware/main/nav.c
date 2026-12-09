@@ -1008,6 +1008,8 @@ void nav_home(void)
     stop_settle(SHEET_CHAT);
     apply_sheet(SHEET_TRAY, 0);
     apply_sheet(SHEET_CHAT, 0);
+    sprites_hold(HOLD_SHEET | HOLD_PANEL | HOLD_DRAG, false);
+    lv_obj_invalidate(lv_screen_active());   // redraw everything: no half-drawn tray left behind
     bsp_display_unlock();
 }
 
