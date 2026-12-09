@@ -474,6 +474,51 @@ static void voice_overlay_make(void)
     bsp_display_unlock();
 }
 
+// ------------------------------------------------- single-loop pals
+// A pal with one loop for every state (idle.bin and talking.bin the same
+// pictures) gets its life from small moves instead (owner 9 Dec): a lift
+// while listening, a bob while talking, a pop on wake. Only a translate:
+// scaling a 380 px frame every tick would cost the frame rate.
+static bool s_single;
+static void single_check(void);
+static void single_check(void)
+{
+    char a[96], b[96];
+    snprintf(a, sizeof(a), "%s/idle.bin", s_dir);
+    snprintf(b, sizeof(b), "%s/talking.bin", s_dir);
+    FILE *fa = fopen(a, "rb"), *fb = fopen(b, "rb");
+    s_single = false;
+    if (fa && fb) {
+        static uint8_t ba[2048], bb[2048];
+        size_t na = fread(ba, 1, sizeof(ba), fa), nb = fread(bb, 1, sizeof(bb), fb);
+        s_single = na == nb && na > 64 && !memcmp(ba, bb, na);
+    }
+    if (fa) fclose(fa);
+    if (fb) fclose(fb);
+    ESP_LOGI(TAG, "%s: %s", s_dir, s_single ? "one loop for every state: lift, bob and pop added" : "a row per state");
+}
+static void single_tick(lv_timer_t *tm)
+{
+    (void)tm;
+    static float y, vy;
+    static sprite_state_t last = SPR_COUNT;
+    if (!s_single || !s_img) {
+        if (y != 0) { y = vy = 0; lv_obj_set_style_translate_y(s_img, 0, 0); }
+        return;
+    }
+    sprite_state_t st = s_want;
+    float t = esp_timer_get_time() / 1e6f, target = 0;
+    if (st == SPR_LISTENING || st == SPR_THINKING) target = -6;   // perks up, held
+    else if (st == SPR_TALKING) target = -2 - 4 * fabsf(sinf(t * 2.2f * (float)M_PI));   // a gentle bob
+    if (st == SPR_WAKE && last != SPR_WAKE) vy = -260;   // a quick pop up
+    last = st;
+    // spring toward the target
+    vy += (-90.0f * (y - target) - 12.0f * vy) * 0.033f;
+    y += vy * 0.033f;
+    int iy = (int)lroundf(y);
+    if (iy != (int)lv_obj_get_style_translate_y(s_img, 0)) lv_obj_set_style_translate_y(s_img, iy, 0);
+}
+
 void sprites_voice_level(float level01)
 {
     if (level01 < 0) level01 = 0;
@@ -827,6 +872,7 @@ bool sprites_set_pal(const char *pal)
         vTaskDelay(pdMS_TO_TICKS(150));
         esp_restart();
     }
+    single_check();
     return true;
 }
 
@@ -921,6 +967,10 @@ bool sprites_start(lv_obj_t *img)
     }
     s_img = img;
     voice_overlay_make();
+    single_check();
+    bsp_display_lock(-1);
+    lv_timer_create(single_tick, 33, NULL);
+    bsp_display_unlock();
     // the new pals (380 px, head and shoulders) sit on the bottom edge so the
     // bust runs off the round glass instead of ending in a straight cut (owner 9 Dec)
     if (s_h == 380) {
