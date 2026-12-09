@@ -1072,7 +1072,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     spoken.append("Hmm, I don't have an answer.")
                     self._say(spoken[0])
             except Exception as e:
-                log(f"error: {e}")
+                import traceback
+                log(f"error: {e.__class__.__name__}: {e}\n" + "".join(traceback.format_exc(limit=6)))
                 try:
                     self._say("Sorry, something went wrong on the Mac.")
                 except Exception:

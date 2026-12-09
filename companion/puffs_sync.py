@@ -59,8 +59,17 @@ NOISE_RE = re.compile(r"^\s*(\[[A-Z _]+\]|\([^)]*\)|\*[^*]*\*)\s*$", re.I)
 NAME_RE = re.compile(r"^(?:(\d{8}T\d{6}Z)|boot\d+-\d+)_(note|amb)\.wav$")
 
 
+LOG_FILE = Path.home() / "Library" / "Logs" / "puffs-bridge.log"   # a copy of what the Terminal shows
+
+
 def log(msg: str) -> None:
-    print(f"[{dt.datetime.now():%H:%M:%S}] {msg}", flush=True)
+    line = f"[{dt.datetime.now():%H:%M:%S}] {msg}"
+    print(line, flush=True)
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
 
 
 # --------------------------------------------------------------------- device
