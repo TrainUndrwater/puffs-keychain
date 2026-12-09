@@ -510,14 +510,20 @@ static lv_obj_t *app_tile(int i, int cx, int cy, uint32_t color, const char *sym
 #define BRIGHT_W   200
 #define BRIGHT_H   34
 #define BRIGHT_MIN 10
-static lv_obj_t *s_bright, *s_bright_fill;
-static int s_bright_pct = 100;
+// One Control Center pill; brightness and (with a speaker) volume use it.
+typedef struct {
+    lv_obj_t *track, *fill;
+    int pct, min;
+    void (*apply)(int pct, bool done);   // done: the finger lifted (save it)
+} pill_t;
+static pill_t s_bright_pill = { .pct = 100, .min = BRIGHT_MIN };
+#define s_bright_pct s_bright_pill.pct
 
 int nav_brightness(void) { return s_bright_pct; }
 
-static void bright_show(void)
+static void pill_show(pill_t *pl)
 {
-    if (s_bright_fill) lv_obj_set_width(s_bright_fill, BRIGHT_H + (BRIGHT_W - BRIGHT_H) * (s_bright_pct - BRIGHT_MIN) / (100 - BRIGHT_MIN));
+    if (pl->fill) lv_obj_set_width(pl->fill, BRIGHT_H + (BRIGHT_W - BRIGHT_H) * (pl->pct - pl->min) / (100 - pl->min));
 }
 
 static lv_obj_t *s_set_scroll;
@@ -528,8 +534,9 @@ static void set_scroll_cb(lv_event_t *e)   // timing: how smooth a Settings scro
     else if (code == LV_EVENT_SCROLL) s_anim_steps++;
     else if (code == LV_EVENT_SCROLL_END) anim_clock_log("settings scroll");
 }
-static void bright_cb(lv_event_t *e)
+static void pill_cb(lv_event_t *e)
 {
+    pill_t *pl = lv_event_get_user_data(e);
     lv_event_code_t code = lv_event_get_code(e);
     // the finger drives the slider, not the list it sits in
     if (s_set_scroll && code == LV_EVENT_PRESSED) lv_obj_remove_flag(s_set_scroll, LV_OBJ_FLAG_SCROLLABLE);
@@ -538,24 +545,47 @@ static void bright_cb(lv_event_t *e)
     lv_indev_get_point(lv_indev_active(), &p);
     if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING) {
         lv_area_t a;
-        lv_obj_get_coords(s_bright, &a);
+        lv_obj_get_coords(pl->track, &a);
         int x = p.x - a.x1 - BRIGHT_H / 2;
-        int pct = BRIGHT_MIN + x * (100 - BRIGHT_MIN) / (BRIGHT_W - BRIGHT_H);
-        pct = pct < BRIGHT_MIN ? BRIGHT_MIN : pct > 100 ? 100 : pct;
-        if (pct != s_bright_pct) {
-            s_bright_pct = pct;
-            bright_show();
-            bsp_display_brightness_set(pct);
+        int pct = pl->min + x * (100 - pl->min) / (BRIGHT_W - BRIGHT_H);
+        pct = pct < pl->min ? pl->min : pct > 100 ? 100 : pct;
+        if (pct != pl->pct) {
+            pl->pct = pct;
+            pill_show(pl);
+            pl->apply(pct, false);
         }
     } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
-        nvs_handle_t n;
-        if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) {
-            nvs_set_u8(n, "bright", (uint8_t)s_bright_pct);
-            nvs_commit(n);
-            nvs_close(n);
-        }
-        ESP_LOGI("nav", "brightness %d%%", s_bright_pct);
+        pl->apply(pl->pct, true);
     }
+}
+
+static void pill_build(lv_obj_t *parent, pill_t *pl)
+{
+    pl->track = box(parent, BRIGHT_W, BRIGHT_H, LV_RADIUS_CIRCLE, 0x3A3A3C);
+    lv_obj_center(pl->track);
+    lv_obj_set_style_clip_corner(pl->track, true, 0);
+    lv_obj_add_flag(pl->track, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(pl->track, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    pl->fill = box(pl->track, BRIGHT_W, BRIGHT_H, LV_RADIUS_CIRCLE, 0xFEFEFE);   // white; blue in light mode
+    lv_obj_align(pl->fill, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_remove_flag(pl->fill, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(pl->track, pill_cb, LV_EVENT_PRESSED, pl);
+    lv_obj_add_event_cb(pl->track, pill_cb, LV_EVENT_PRESSING, pl);
+    lv_obj_add_event_cb(pl->track, pill_cb, LV_EVENT_RELEASED, pl);
+    lv_obj_add_event_cb(pl->track, pill_cb, LV_EVENT_PRESS_LOST, pl);
+    pill_show(pl);
+}
+
+static void bright_apply(int pct, bool done)
+{
+    if (!done) { bsp_display_brightness_set(pct); return; }
+    nvs_handle_t n;
+    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) {
+        nvs_set_u8(n, "bright", (uint8_t)pct);
+        nvs_commit(n);
+        nvs_close(n);
+    }
+    ESP_LOGI("nav", "brightness %d%%", pct);
 }
 
 static void bright_build(lv_obj_t *parent)
@@ -563,21 +593,20 @@ static void bright_build(lv_obj_t *parent)
     nvs_handle_t n;
     uint8_t v = 100;
     if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "bright", &v); nvs_close(n); }
-    s_bright_pct = v < BRIGHT_MIN ? BRIGHT_MIN : v > 100 ? 100 : v;
-    s_bright = box(parent, BRIGHT_W, BRIGHT_H, LV_RADIUS_CIRCLE, 0x3A3A3C);
-    lv_obj_center(s_bright);
-    lv_obj_set_style_clip_corner(s_bright, true, 0);
-    lv_obj_add_flag(s_bright, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(s_bright, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    s_bright_fill = box(s_bright, BRIGHT_W, BRIGHT_H, LV_RADIUS_CIRCLE, 0xFEFEFE);   // white; blue in light mode
-    lv_obj_align(s_bright_fill, LV_ALIGN_LEFT_MID, 0, 0);
-    lv_obj_remove_flag(s_bright_fill, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(s_bright, bright_cb, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(s_bright, bright_cb, LV_EVENT_PRESSING, NULL);
-    lv_obj_add_event_cb(s_bright, bright_cb, LV_EVENT_RELEASED, NULL);
-    lv_obj_add_event_cb(s_bright, bright_cb, LV_EVENT_PRESS_LOST, NULL);
-    bright_show();
+    s_bright_pill.pct = v < BRIGHT_MIN ? BRIGHT_MIN : v > 100 ? 100 : v;
+    s_bright_pill.apply = bright_apply;
+    pill_build(parent, &s_bright_pill);
 }
+
+#if CONFIG_PUFFS_SPEAKER
+// Speaker volume: same pill; a little chime on release so you hear the level.
+static pill_t s_vol_pill = { .min = 0 };
+static void vol_apply(int pct, bool done)
+{
+    audio_set_volume(pct, done);
+    if (done) audio_chime(true);
+}
+#endif
 
 static void build_apps(void)
 {
@@ -905,6 +934,7 @@ static void pals_choose_cb(lv_event_t *e)
     if (sprites_set_pal(PAL_DIR[s_pal_i])) {
         apps_tile_refresh();
         pals_show();
+        go(s_home, LV_SCR_LOAD_ANIM_NONE);   // straight home to meet the new pal (owner, 9 Dec)
     } else {
         pals_show();   // it vanished from the card: show "Not on card yet"
     }
@@ -2035,6 +2065,14 @@ static void build_settings(void)
     r = set_row(c, 0xFF9500, LV_SYMBOL_VOLUME_MAX, "Read aloud");
     s_set_aloud = set_switch(r);
     if (audio_read_aloud()) lv_obj_add_state(s_set_aloud, LV_STATE_CHECKED);
+    r = set_row(c, 0, NULL, NULL);   // quiet speaker, the pill, loud speaker
+    lv_obj_t *v1 = label(r, &lv_font_montserrat_20, SET_GRAY, LV_SYMBOL_VOLUME_MID);
+    lv_obj_align(v1, LV_ALIGN_LEFT_MID, 20, 0);
+    lv_obj_t *v2 = label(r, &lv_font_montserrat_20, SET_GRAY, LV_SYMBOL_VOLUME_MAX);
+    lv_obj_align(v2, LV_ALIGN_RIGHT_MID, -16, 0);
+    s_vol_pill.pct = audio_volume();
+    s_vol_pill.apply = vol_apply;
+    pill_build(r, &s_vol_pill);
 #endif
 
     set_header("RECORDING");

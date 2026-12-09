@@ -22,6 +22,9 @@ bool audio_ambient_saved(void);          // the remembered choice (off by defaul
 bool audio_read_aloud(void);
 // A soft two-note chime: rising = listening, falling = stopped listening.
 void audio_chime(bool rising);
+// Speaker volume 0-100 % (Settings > Sound), saved in NVS.
+int audio_volume(void);
+void audio_set_volume(int pct, bool save);
 void audio_set_read_aloud(bool on);
 
 bool audio_note_active(void);

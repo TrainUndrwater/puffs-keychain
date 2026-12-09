@@ -118,6 +118,26 @@ void audio_set_read_aloud(bool on)
     ESP_LOGI("audio", "read replies aloud %s (saved)", on ? "on" : "off");
 }
 
+static int s_vol = -1;   // speaker volume 0-100, -1: not read from NVS yet
+int audio_volume(void)
+{
+    if (s_vol < 0) {
+        uint8_t v = CONFIG_PUFFS_SPEAKER_VOLUME_OR_70;
+        nvs_handle_t n;
+        if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "vol", &v); nvs_close(n); }
+        s_vol = v > 100 ? 100 : v;
+    }
+    return s_vol;
+}
+void audio_set_volume(int pct, bool save)
+{
+    s_vol = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+    if (!save) return;
+    nvs_handle_t n;
+    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "vol", (uint8_t)s_vol); nvs_commit(n); nvs_close(n); }
+    ESP_LOGI("audio", "volume %d%% (saved)", s_vol);
+}
+
 bool audio_ambient_saved(void)
 {
     uint8_t on = 0;   // off by default
@@ -200,7 +220,7 @@ const int16_t *audio_ptt_end(size_t *samples)
 void audio_speaker_on(bool on)
 {
     if (!s_spk) return;
-    if (on) esp_codec_dev_set_out_vol(s_spk, CONFIG_PUFFS_SPEAKER_VOLUME_OR_70);
+    if (on) esp_codec_dev_set_out_vol(s_spk, audio_volume());
     esp_codec_dev_set_out_mute(s_spk, !on);
 }
 
@@ -235,7 +255,7 @@ void audio_chime(bool rising)
             buf[2 * (o + i)] = buf[2 * (o + i) + 1] = (int16_t)(v * 7000 * env);
         }
     }
-    esp_codec_dev_set_out_vol(s_spk, CONFIG_PUFFS_SPEAKER_VOLUME_OR_70);
+    esp_codec_dev_set_out_vol(s_spk, audio_volume());
     esp_codec_dev_set_out_mute(s_spk, false);
     esp_codec_dev_write(s_spk, buf, n * 2 * sizeof(int16_t));
     esp_codec_dev_set_out_mute(s_spk, true);
