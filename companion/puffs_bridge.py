@@ -66,6 +66,7 @@ BRIDGE_DEFAULTS = {
     "weather_minutes": 30,
     # Today's suggestion: your morning brief writes one line here (relative to vault).
     "suggestion_file": "Today.md",   # inside the vault (and "folder", if set)
+    "read_vaults": [],             # other Obsidian vaults to read (never write): [{"name","path","exclude":[...]}]
     "tools": True,                 # api brain: vault, lists, drafts, calendar, web search
     **puffs_tools.TOOL_DEFAULTS,
 }

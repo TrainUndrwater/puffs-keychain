@@ -370,6 +370,10 @@ class Tools:
     def __init__(self, cfg: dict, log_activity=lambda what, result: None):
         self.cfg = {**TOOL_DEFAULTS, **cfg}
         self.vault = make_vault(self.cfg)
+        # other vaults Puffs may read (never write), e.g. the main Obsidian vault:
+        # [{"name": "Main", "path": "~/Documents/Obsidian Vault", "exclude": ["Journal"]}]
+        self.read_vaults = {v["name"]: (FileVault(Path(v["path"]).expanduser()), [e.strip("/") for e in v.get("exclude", [])])
+                            for v in self.cfg.get("read_vaults") or [] if v.get("name") and v.get("path")}
         self.files = FileVault(Path(self.cfg["vault"]).expanduser() / self.cfg.get("folder", ""))
         self.log_activity = log_activity
         self.mail = Fastmail(self.cfg["fastmail_token"]) if (
@@ -429,12 +433,31 @@ class Tools:
             raise ToolError(f"{what} is missing")
         return v
 
+    @staticmethod
+    def _excluded(rel: str, exclude: list) -> bool:
+        return any(rel == e or rel.startswith(e + "/") for e in exclude)
+
     def t_vault_search(self, query):
-        hits = self.vault.search(self._str(query, "query"))
+        query = self._str(query, "query")
+        hits = self.vault.search(query)
+        for name, (v, exclude) in self.read_vaults.items():   # read-only vaults: paths start "@Name/"
+            hits += [{**h, "path": f"@{name}/{h['path']}"} for h in v.search(query)
+                     if not self._excluded(h["path"], exclude)]
+        hits = hits[:MAX_HITS * 2]
         return json.dumps(hits, ensure_ascii=False) if hits else "Nothing found."
 
     def t_vault_read(self, path):
-        text = self.vault.read(self._str(path, "path"))
+        path = self._str(path, "path")
+        if path.startswith("@") and "/" in path:
+            name, rel = path[1:].split("/", 1)
+            if name not in self.read_vaults:
+                raise ToolError(f"no vault called {name}")
+            v, exclude = self.read_vaults[name]
+            if self._excluded(safe_rel(rel), exclude):
+                raise ToolError("that folder is private")
+            text = v.read(rel)
+        else:
+            text = self.vault.read(path)
         if len(text) > MAX_READ:
             text = text[:MAX_READ] + f"\n[... {len(text) - MAX_READ} more characters]"
         return text
