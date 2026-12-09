@@ -8,6 +8,9 @@
 #include "esp_random.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+LV_FONT_DECLARE(inter_semibold_22);
+LV_FONT_DECLARE(inter_semibold_16);
+LV_FONT_DECLARE(inter_bold_28);
 
 // ------------------------------------------------------------------ palette
 
@@ -282,7 +285,7 @@ static void fx_anim(lv_obj_t *o, lv_anim_exec_xcb_t cb, int32_t from, int32_t to
 static void build_fx(void)
 {
     for (int i = 0; i < 3; i++) {
-        s_sleep_z[i] = label(s_scr, &lv_font_montserrat_28, 0xCFC6FF);
+        s_sleep_z[i] = label(s_scr, &inter_bold_28, 0xCFC6FF);
         lv_label_set_text(s_sleep_z[i], "z");
         lv_obj_set_pos(s_sleep_z[i], 300, 145);
         lv_obj_add_flag(s_sleep_z[i], LV_OBJ_FLAG_HIDDEN);
@@ -343,13 +346,13 @@ static void build_notes_and_confirm(void)
     lv_obj_align_to(s_rec_dot, s_timer, LV_ALIGN_OUT_LEFT_MID, -8, 0);
     lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
 
-    s_note_hint = label(s_scr, &lv_font_montserrat_20, 0xE8E4F4);
+    s_note_hint = label(s_scr, &inter_semibold_22, 0xE8E4F4);
     lv_obj_set_style_text_align(s_note_hint, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(s_note_hint, "Taking notes\n" "Press to stop");
     lv_obj_align(s_note_hint, LV_ALIGN_BOTTOM_MID, 0, -44);
     lv_obj_add_flag(s_note_hint, LV_OBJ_FLAG_HIDDEN);
 
-    s_confirm_q = label(s_scr, &lv_font_montserrat_20, 0xFFFFFF);
+    s_confirm_q = label(s_scr, &inter_semibold_22, 0xFFFFFF);
     lv_obj_set_width(s_confirm_q, 300);
     lv_obj_set_style_text_align(s_confirm_q, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_confirm_q, LV_LABEL_LONG_DOT);
@@ -425,12 +428,12 @@ void avatar_init(void)
     lv_obj_set_style_transform_pivot_y(s_badge, 36, 0);
     lv_obj_add_flag(s_badge, LV_OBJ_FLAG_HIDDEN);
 
-    s_zz = label(s_scr, &lv_font_montserrat_28, 0x9C95B8);
+    s_zz = label(s_scr, &inter_bold_28, 0x9C95B8);
     lv_label_set_text(s_zz, "z Z");
     lv_obj_align(s_zz, LV_ALIGN_CENTER, 96, -130);
     lv_obj_add_flag(s_zz, LV_OBJ_FLAG_HIDDEN);
 
-    s_timer = label(s_scr, &lv_font_montserrat_20, COL_REC);
+    s_timer = label(s_scr, &inter_semibold_22, COL_REC);
     lv_obj_align(s_timer, LV_ALIGN_TOP_MID, 0, 46);
     lv_obj_add_flag(s_timer, LV_OBJ_FLAG_HIDDEN);
 
@@ -438,7 +441,7 @@ void avatar_init(void)
     build_fx();
     build_talk();
 
-    s_status = label(s_scr, &lv_font_montserrat_14, 0xB8B2CC);
+    s_status = label(s_scr, &inter_semibold_16, 0xB8B2CC);
     lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_width(s_status, 260);
     lv_obj_align(s_status, LV_ALIGN_BOTTOM_MID, 0, -40);
@@ -724,7 +727,6 @@ void avatar_tick(void)
 LV_FONT_DECLARE(inter_black_24_rec);   // Inter Black, only the letters of "Recording"
 LV_FONT_DECLARE(puffs_font_bold_22);
 LV_FONT_DECLARE(inter_regular_22);
-LV_FONT_DECLARE(inter_semibold_22);
 #define COL_YOU       0x0A84FF   // iMessage blue: your words
 #define COL_CREAM     0xF3EDE4
 #define COL_CREAM_INK 0x2A2724

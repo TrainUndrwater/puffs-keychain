@@ -954,7 +954,7 @@ static void build_pals(void)
     lv_obj_remove_flag(s_pal_row, LV_OBJ_FLAG_CLICKABLE);
     for (int k = 0; k < 3; k++) {
         s_pal_none[k] = box(s_pal_row, 100, 100, LV_RADIUS_CIRCLE, 0x2A2724);
-        lv_obj_t *q = label(s_pal_none[k], &lv_font_montserrat_36, A_MUTED, "?");
+        lv_obj_t *q = label(s_pal_none[k], &inter_semibold_36, A_MUTED, "?");
         lv_obj_center(q);
         s_pal_img[k] = lv_image_create(s_pal_row);
         lv_obj_remove_flag(s_pal_img[k], LV_OBJ_FLAG_CLICKABLE);
@@ -1062,16 +1062,16 @@ static void build_notes(void)
 
     // status and timer row: READY, then MM MIN SS SEC with the small labels
     // sitting on the digits' baseline
-    s_n_status_label = label(scr, &lv_font_montserrat_20, N_INK, "READY");
+    s_n_status_label = label(scr, &inter_semibold_22, N_INK, "READY");
     lv_obj_align(s_n_status_label, LV_ALIGN_TOP_LEFT, 104, 274);
-    s_n_timer = label(scr, &lv_font_montserrat_36, N_INK, "00");
+    s_n_timer = label(scr, &inter_semibold_36, N_INK, "00");
     lv_obj_align(s_n_timer, LV_ALIGN_TOP_RIGHT, -(466 - 240), 262);
-    s_n_sec = label(scr, &lv_font_montserrat_36, N_INK, "00");
+    s_n_sec = label(scr, &inter_semibold_36, N_INK, "00");
     lv_obj_align(s_n_sec, LV_ALIGN_TOP_RIGHT, -(466 - 330), 262);
-    const int32_t base = lv_font_montserrat_36.base_line - lv_font_montserrat_14.base_line;
-    s_n_min = label(scr, &lv_font_montserrat_14, N_INK, "MIN");
+    const int32_t base = inter_semibold_36.base_line - inter_semibold_16.base_line;
+    s_n_min = label(scr, &inter_semibold_16, N_INK, "MIN");
     lv_obj_align_to(s_n_min, s_n_timer, LV_ALIGN_OUT_RIGHT_BOTTOM, 4, -base);
-    lv_obj_t *sec = label(scr, &lv_font_montserrat_14, N_INK, "SEC");
+    lv_obj_t *sec = label(scr, &inter_semibold_16, N_INK, "SEC");
     lv_obj_align_to(sec, s_n_sec, LV_ALIGN_OUT_RIGHT_BOTTOM, 4, -base);
 
     s_n_btn = lv_button_create(scr);
@@ -1084,7 +1084,7 @@ static void build_notes(void)
     lv_obj_add_event_cb(s_n_btn, squish_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_set_style_transform_pivot_x(s_n_btn, 130, 0);   // scale around its centre
     lv_obj_set_style_transform_pivot_y(s_n_btn, 34, 0);
-    s_n_btn_label = label(s_n_btn, &lv_font_montserrat_28, 0xFFFFFF, "Start");
+    s_n_btn_label = label(s_n_btn, &inter_bold_28, 0xFFFFFF, "Start");
     lv_obj_center(s_n_btn_label);
 
     // home bar: swipe up from here to close
@@ -1099,7 +1099,7 @@ static void notes_tick(bool rec)
     lv_label_set_text_fmt(s_n_timer, "%02lu", (unsigned long)(s / 60));
     lv_label_set_text_fmt(s_n_sec, "%02lu", (unsigned long)(s % 60));
     lv_label_set_text(s_n_status_label, rec ? LV_SYMBOL_BULLET " REC" : "READY");
-    lv_obj_set_style_text_font(s_n_status_label, rec ? &lv_font_montserrat_28 : &lv_font_montserrat_20, 0);   // dot and REC bigger, heavier
+    lv_obj_set_style_text_font(s_n_status_label, rec ? &inter_bold_28 : &inter_semibold_22, 0);   // dot and REC bigger, heavier
     lv_obj_align(s_n_status_label, LV_ALIGN_TOP_LEFT, rec ? 96 : 104, rec ? 268 : 274);
     lv_obj_set_style_text_color(s_n_status_label, lv_color_hex(rec ? N_STOP : N_INK), 0);
     lv_obj_set_style_bg_color(s_n_btn, lv_color_hex(rec ? N_STOP : N_START), 0);
@@ -2504,7 +2504,7 @@ void nav_toast(const char *text)
         s_toast = box(lv_layer_top(), LV_SIZE_CONTENT, LV_SIZE_CONTENT, LV_RADIUS_CIRCLE, 0x6E6862);
         lv_obj_set_style_pad_hor(s_toast, 20, 0);
         lv_obj_set_style_pad_ver(s_toast, 10, 0);
-        s_toast_label = label(s_toast, &lv_font_montserrat_20, 0xFFFFFF, "");
+        s_toast_label = label(s_toast, &inter_semibold_22, 0xFFFFFF, "");
         lv_obj_align(s_toast, LV_ALIGN_BOTTOM_MID, 0, -46);
     }
     lv_label_set_text(s_toast_label, text);
