@@ -32,21 +32,24 @@ Recording catch everything else.
 ### 1. Walkie-talkie
 ![Hold BOOT and talk](guide-images/talk.jpg) ![One sec](guide-images/talk-wait.jpg) ![The answer types out](guide-images/chat.jpg)
 
-* **Tap the pal:** It bounces and a few hearts float up. A tap anywhere else reminds you to hold BOOT to talk.
-* **Hold BOOT and talk:** The pal leans in to listen.
-  * A purple voice arc on the top-right edge, with five big bars that
-    bounce with your voice and a mic badge.
-  * It keeps listening while you hold, even if the Mac can't be reached,
-    and tells you why when you let go.
-* **Let go:** The pal thinks, with a "One sec…" bubble by its head and the
-  words it heard along the bottom.
-* **The answer:** The chat slides down and Claude's reply types itself out.
-  * Swipe up, or wait about 20 seconds, to go back to the pal.
-  * Holding BOOT again over the open chat works the same way.
-* **Holding is BOOT's only job:** A quick tap never starts anything. It
-  just wakes the screen.
-* **Text only for now:** The speaker is off in this build
-  (`CONFIG_PUFFS_SPEAKER`), so answers are read, not heard.
+* **Tap the pal:** It bounces and puffy 3D hearts float up.
+* **Press BOOT and talk:** Two rising notes, and the pal leans in to listen.
+  * The listening signal is a thick purple arc down the top-right rim,
+    with white dots that bounce with your voice. It shows only while the
+    mic is open. There's no separate mic icon.
+  * Your words appear in a blue bubble as you speak.
+* **Stopping:** It stops on its own after a pause.
+  * Press BOOT again to stop at once: what you said is sent, or the ask
+    is cancelled if you said nothing.
+  * Holding BOOT while you talk still works too.
+* **The answer:** The pal thinks with a "One sec…" bubble, then answers out
+  loud while the words appear in a white bubble.
+  * The bubble shows the whole answer. A long one grows, then scrolls
+    with the words.
+  * With Settings > Sound & voice > "Show replies in chat", answers go to
+    the chat instead.
+* **Bubbles:** Every bubble (home, Chat, drafts) has an iMessage-style
+  tail: yours on the right in blue, the pal's on the left.
 
 ### 2. Always-on
 ![Recording](guide-images/recording.jpg) ![Turn it on with PWR](guide-images/pwr.jpg)
@@ -138,23 +141,59 @@ flick and stretches at either end, like Messages.
 * **Choose:** Makes that pal yours, and the keychain remembers it. Your
   current pal has a green check instead.
   * A pal that isn't on the card yet says "Not on card".
+  * Pals come in two sizes. Switching to a pal of the other size restarts
+    the keychain once.
+* **The pals:** Tansy, Moss, Pip, Flurry, Juniper, Zip and Tansy HD.
+  * Moss and Pip are tall 380 px busts that sit on the bottom edge.
+  * While dozing, small white z's float up from the pal's head.
+* **Making a pal (the 4-row sheet):** One PNG with four rows of 380 px
+  cells: idle, listening, talking and wake.
+  * `tools/sprites_to_sd.py` turns it into the card files: thinking
+    reuses listening, and sleep is a dimmed idle.
+  * An optional `<name>-sleep8.png` beside it becomes the 8-color doze.
+  * `tools/puffs_upload_pals.py` sends a pal to the keychain over Wi-Fi.
 * **Close it:** Swipe up from the bottom.
 
 ### Settings
 
 ![Settings](guide-images/settings.jpg)
 
-* **A status screen:** Battery, Wi-Fi, the Mac bridge, files waiting to
-  sync, and Recording.
-  * It updates every second while it's open.
+* **A list, iPhone style:** Display, Sound & voice, Watching and Device,
+  each a page of rows with switches.
+* **Device:** Always on, Charge to 100%, and the status rows (Wi-Fi,
+  battery, Mac and card), updated every second while it's open.
+* **Charge to 100%:** Off by default.
+  * Off: charging stops near 90% (4.1 V), which is kinder to the battery.
+  * On: it fills to 4.2 V.
+
+### Watching and drafts
+
+* **Watching:** Puffs keeps an eye on your inbox for things waiting on
+  you. An orange badge at the top of home shows how many.
+  * Tap the badge for a card. Answer Yes (green) or No (red) by tapping,
+    or press BOOT and say it.
+* **Drafts only, never sent:** A yes makes a draft reply. Puffs never
+  sends mail.
+  * Three bouncing dots show while the first draft is written.
+* **Talking about a draft:** Tap Change (or press BOOT). It's a
+  conversation, styled like Chat:
+  * The draft dims behind the bubbles.
+  * A pulsing purple mic at the bottom shows the mic is open.
+  * Your words appear live in a blue bubble.
+  * Puffs answers in a grey bubble and says it aloud. Then the mic opens
+    again.
+  * Ask for a change and the draft updates. Ask a question ("what's an
+    F5?") and Puffs just answers it.
+* **Buttons:** One style everywhere. No is red; Yes and Looks good are
+  green. Every button bounces when you tap it.
 * **Close it:** Swipe up from the bar at the bottom.
 
 ## Buttons and gestures
 
 | Do this | It does |
 |---|---|
-| Hold BOOT, talk, let go | **Walkie-talkie:** ask Claude |
-| Tap BOOT | Wakes the screen. It never starts anything |
+| Press BOOT and talk | **Ask Claude.** A pause sends it |
+| Press BOOT while it listens | Stop: sends what you said, or cancels |
 | Press PWR | **Recording** (always-on) on or off |
 | Hold PWR several seconds | Power off |
 | Tap the screen, double-tap the case, or pick it up | Wakes it |
@@ -191,6 +230,17 @@ Pick one on the Pals page: **Tansy** the fox, **Flurry** the snowman or
 Dozing in 8 colors saves power, with the critter as a dithered picture. It's off by default for now (`CONFIG_PUFFS_DOZE_8_COLOR`).
 
 ## Power and sleep
+
+* **Battery care:** The board has its own charger chip (an AXP2101).
+  Plug in USB-C and it charges the battery for you.
+  * It charges gently at 200 mA and stops near 90% unless Settings >
+    Device > Charge to 100% is on.
+  * The chip slows charging itself if it gets hot.
+  * Below 3.3 V on battery, Puffs saves what it's doing and turns off
+    cleanly.
+  * Before you plug a battery in, check that its red wire lines up with
+    the + mark on the board's connector. Some cells come wired the other
+    way round.
 
 * **Plugged in:**
   * Never sleeps deeply.
