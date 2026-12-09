@@ -482,7 +482,31 @@ class Brain:
         import anthropic  # pip3 install anthropic
 
         client = anthropic.Anthropic()   # uses `ant auth login` or ANTHROPIC_API_KEY
+        self._drop_old_thinking()
+        start = len(self.history)
         self.history.append({"role": "user", "content": text})
+        try:
+            yield from self._api_turn(client, text)
+        except Exception:
+            del self.history[start:]   # a failed turn leaves nothing half-done behind
+            raise
+
+    def _drop_old_thinking(self):
+        """Thinking blocks are bound to the system prompt they were made under, and
+        ours changes every ask (time, weather). Replaying an old one fails every
+        later ask with "Invalid signature in thinking block" (9 Dec), so finished
+        turns keep only their text and tool calls."""
+        kept = []
+        for m in self.history:
+            if m["role"] == "assistant" and isinstance(m["content"], list):
+                blocks = [b for b in m["content"]
+                          if getattr(b, "type", None if not isinstance(b, dict) else b.get("type"))
+                          not in ("thinking", "redacted_thinking")]
+                m = {"role": "assistant", "content": blocks or [{"type": "text", "text": "(thinking)"}]}
+            kept.append(m)
+        self.history = kept
+
+    def _api_turn(self, client, text: str):
         tools = self.tools.definitions() if self.tools else []
         system = [
             # fixed part first, marked for caching; the weather and time change so they go after
