@@ -110,9 +110,10 @@ static uint8_t *s_stage;                    // version 2: one packed frame, as r
 
 // Read n bytes through the internal bounce buffer (reading straight into
 // PSRAM makes the SD driver fetch one 512-byte sector at a time).
+static volatile bool s_lean;   // listening on home: the pal moves, but card reads leave internal RAM to Wi-Fi
 static size_t read_all_b(int fd, uint8_t *dst, size_t n, bool use_bounce)
 {
-    if (!use_bounce) return read(fd, dst, n);   // other tasks: the player may free the bounce buffer
+    if (!use_bounce || s_lean) return read(fd, dst, n);   // other tasks: the player may free the bounce buffer
     if (!bounce) bounce = heap_caps_malloc(BOUNCE_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!bounce) return read(fd, dst, n);
     size_t got = 0;
@@ -279,16 +280,19 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 // down the arc), and a small purple mic badge inside the arc. Everything is
 // plain pixel writes; the bars stay inside the band, so repainting the band
 // each frame wipes the old bars.
-#define V_A0      (12.0f * (float)M_PI / 180.0f)
-#define V_A1      (78.0f * (float)M_PI / 180.0f)
-#define V_BAND    63        // band width, px (5 px thicker again, owner 9 Dec)
-#define V_INSET   12        // outer edge, px in from the glass
+// Tightened to Muse's proportions (owner 9 Dec): slim, on the rim, a shorter
+// sweep that stays off the face, smaller dots, a small mic circle at 3 o'clock.
+#define V_A0      (16.0f * (float)M_PI / 180.0f)
+#define V_A1      (70.0f * (float)M_PI / 180.0f)
+#define V_BAND    36        // band width, px (was 63)
+#define V_INSET   5         // outer edge, px in from the glass (was 12)
 #define V_BARS    13        // level history (the newest drives the bars)
-#define V_FAT     5         // big bouncy bars
-#define V_BADGE_R 27
+#define V_FAT     6         // bouncy dots
+#define V_BADGE_R 18        // mic circle, 36 px (was 54)
+#define V_MIC_K   0.8f      // mic glyph scale (was 1.35)
 // badge centre: on the band's middle line, 9 degrees below 3 o'clock (just under the arc's end)
-#define V_BADGE_C 0.98769f   // cos 9
-#define V_BADGE_S 0.15643f   // sin 9
+#define V_BADGE_C 0.99863f   // cos 3: just below 3 o'clock, under the band's end
+#define V_BADGE_S 0.05234f   // sin 3
 static volatile bool s_voice_on;
 static uint8_t s_vhist[V_BARS];          // newest first, 0..255
 static volatile int s_vhead;
@@ -319,7 +323,7 @@ static void vdisc(const vtarget_t *t, float cx, float cy, float r, uint16_t c)
 // The mic glyph, white on the badge: a capsule, the U-shaped holder, a stem and a foot.
 static void vmic(const vtarget_t *t, float cx, float cy, uint16_t white)
 {
-    const float k = 1.0f / 1.35f;   // drawn 1.35x: strokes ~5 px thicker overall
+    const float k = 1.0f / V_MIC_K;
     for (int y = (int)cy - 20; y <= (int)cy + 20; y++) {
         float dy = (y + 0.5f - cy) * k;
         int x0 = -1, x1 = -1;
@@ -367,13 +371,13 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     // they overshoot and wobble like a cartoon.
     static float pos[V_FAT], vel[V_FAT];
     static int64_t last_us;
-    static const float weight[V_FAT] = { 0.75f, 0.95f, 1.0f, 0.9f, 0.8f };
+    static const float weight[V_FAT] = { 0.75f, 0.95f, 1.0f, 0.9f, 0.85f, 0.7f };
     int64_t now = esp_timer_get_time();
     float dt = last_us ? (now - last_us) / 1e6f : 0.03f;
     last_us = now;
     if (dt > 0.05f) dt = 0.05f;
     float lvl = s_vhist[s_vhead] / 255.0f;
-    float bar_r = 7.5f;                                   // 15 px thick, round ends
+    float bar_r = 4.0f;                                   // 8 px dots (was 15), round ends
     float maxhl = V_BAND / 2.0f - bar_r - 2.0f;           // stays inside the band
     for (int i = 0; i < V_FAT; i++) {
         // a little per-bar wiggle so equal levels don't look like one block
@@ -390,8 +394,8 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
         float a = V_A1 - (V_A1 - V_A0) * (i + 1.0f) / (V_FAT + 1.0f);
         float ca = cosf(a), sa = sinf(a);
         // keep every dot of the bar at least 3 px inside the purple band
-        float rlo = ri + bar_r + 3.0f, rhi = R - bar_r - 3.0f;
-        for (float r = rm - hl; r <= rm + hl; r += 2.0f) {
+        float rlo = ri + bar_r + 2.0f, rhi = R - bar_r - 2.0f;
+        for (float r = rm - hl; r <= rm + hl; r += 1.0f) {
             float rr = r < rlo ? rlo : r > rhi ? rhi : r;
             vdisc(t, cx + rr * ca, cy - rr * sa, bar_r, white);
         }
@@ -415,6 +419,47 @@ void sprites_mic_badge_render(uint16_t *rgb, uint8_t *alpha, int size, int *x, i
     float c = bx - *x;
     vdisc(&t, c, by - *y, V_BADGE_R, lv_color_to_u16(lv_color_hex(SPRITES_VOICE_RGB)));
     vmic(&t, c, by - *y, 0xFFFF);
+}
+
+// The arc as one small image on the top layer, over the pal at the top-right
+// rim, redrawn ~30 times a second while listening.
+#define VO_X 276
+#define VO_Y 0
+#define VO_W (466 - VO_X)
+#define VO_H 268
+static lv_obj_t *s_vo;
+static uint8_t *s_vo_buf;
+static lv_image_dsc_t s_vo_dsc;
+static void voice_tick(lv_timer_t *tm)
+{
+    (void)tm;
+    if (!s_vo) return;
+    if (!s_voice_on) {
+        if (!lv_obj_has_flag(s_vo, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(s_vo, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    sprites_voice_render((uint16_t *)s_vo_buf, s_vo_buf + VO_W * VO_H * 2, VO_W, VO_H, VO_X, VO_Y);
+    lv_obj_remove_flag(s_vo, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_invalidate(s_vo);
+}
+static void voice_overlay_make(void)
+{
+    if (s_vo) return;
+    s_vo_buf = heap_caps_calloc(1, VO_W * VO_H * 3, MALLOC_CAP_SPIRAM);
+    if (!s_vo_buf) return;
+    s_vo_dsc = (lv_image_dsc_t){
+        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8, .w = VO_W, .h = VO_H, .stride = VO_W * 2 },
+        .data_size = VO_W * VO_H * 3,
+        .data = s_vo_buf,
+    };
+    bsp_display_lock(-1);
+    s_vo = lv_image_create(lv_layer_top());
+    lv_obj_remove_flag(s_vo, LV_OBJ_FLAG_CLICKABLE);
+    lv_image_set_src(s_vo, &s_vo_dsc);
+    lv_obj_set_pos(s_vo, VO_X, VO_Y);
+    lv_obj_add_flag(s_vo, LV_OBJ_FLAG_HIDDEN);
+    lv_timer_create(voice_tick, 33, NULL);
+    bsp_display_unlock();
 }
 
 void sprites_voice_level(float level01)
@@ -443,11 +488,7 @@ void sprites_voice_render(uint16_t *rgb, uint8_t *alpha, int w, int h, int ox, i
 
 static void stamp_overlay(uint8_t *buf, int w, int h)
 {
-    if (s_voice_on) {
-        vtarget_t t = { (uint16_t *)buf, NULL, w, h };
-        // full-height sets fill the glass; narrower ones get the arc on their own edge
-        voice_draw(&t, w / 2.0f, h / 2.0f, (w < h ? w : h) / 2.0f - V_INSET);
-    }
+    // the voice arc is its own overlay now (voice_tick): on the glass's rim for any pal size
     if (s_r2_on) stamp_ring((uint16_t *)buf, w, h, (w < h ? w : h) / 2 - s_r2_inset, s_r2_width, s_r2_color);
     if (!s_ov_on) return;
     uint16_t *px = (uint16_t *)buf;
@@ -587,7 +628,16 @@ static void player_task(void *arg)
             s_close_req = false;
             s_closed = true;
         }
-        if (s_paused || held()) {
+        // listening on home (BOOT, follow-up, hands-free): the listening row keeps
+        // playing from the card under the bars (owner 9 Dec: the face moves),
+        // read straight into PSRAM so Wi-Fi keeps its internal RAM
+        bool listen_anim = !s_paused && s_hold == SPRITES_HOLD_TALK && s_want == SPR_LISTENING;
+        s_lean = listen_anim;
+        if (listen_anim && bounce) {
+            heap_caps_free(bounce);
+            bounce = NULL;
+        }
+        if ((s_paused || held()) && !listen_anim) {
             // a persistent hold (a panel, the chat, a quick ask): no card reads
             // for a while, so the internal DMA read buffer goes back to Wi-Fi
             if ((s_hold & ~7u) && bounce) {
@@ -858,6 +908,14 @@ bool sprites_start(lv_obj_t *img)
         };
     }
     s_img = img;
+    voice_overlay_make();
+    // the new pals (380 px, head and shoulders) sit on the bottom edge so the
+    // bust runs off the round glass instead of ending in a straight cut (owner 9 Dec)
+    if (s_h == 380) {
+        bsp_display_lock(-1);
+        lv_obj_align(img, LV_ALIGN_BOTTOM_MID, 0, 0);
+        bsp_display_unlock();
+    }
     s_active = true;
     xTaskCreatePinnedToCoreWithCaps(player_task, "sprites", 8192, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM);
     ESP_LOGI(TAG, "playing %s (%dx%d)", s_dir, s_w, s_h);
