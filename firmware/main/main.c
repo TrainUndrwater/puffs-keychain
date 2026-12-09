@@ -198,6 +198,10 @@ void app_main(void)
     //   270: logical (x, y) = (raw y, 466 - raw x): mirror x, swap
     bsp_display_cfg_t disp_cfg = {
         .lv_adapter_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG(),
+        // LVGL on core 0, where the display bus interrupt was installed: a
+        // frame queued from core 1 raced that interrupt on core 0 and crashed
+        // in spi_bus_lock (resume_dev_in_isr with no device, 8 Dec 21:31)
+        .lv_adapter_cfg.task_core_id = 0,
         .rotation = ESP_LV_ADAPTER_ROTATE_0,   // the adapter doesn't rotate QSPI panels
         .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE,
         .touch_flags = {

@@ -1,4 +1,6 @@
 #include "nav.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "avatar.h"
 #include <math.h>
 #include <stdio.h>
@@ -2109,6 +2111,8 @@ static void theme_toggle(void)
 
 void nav_init(lv_obj_t *home)
 {
+    TaskHandle_t lv = xTaskGetHandle("lvgl");
+    ESP_LOGI("nav", "lvgl task core: %d", lv ? (int)xTaskGetCoreID(lv) : -2);
     bsp_display_lock(-1);
     s_home = home;
     build_apps();
