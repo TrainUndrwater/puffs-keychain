@@ -46,7 +46,9 @@ import sys
 from pathlib import Path
 
 STATES = ["idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm",
-          "sleep", "dizzy", "fall", "wake"]
+          "sleep", "dizzy", "fall", "wake",
+          # optional one-shot gestures, played in turn while a reply shows
+          "g_nod", "g_shrug", "g_wave", "g_point"]
 LOOP_MS = 2600
 
 
@@ -103,7 +105,7 @@ def convert(sheet_path: Path, dest: Path, name: str | None, frames: int | None,
     sheet = Image.open(sheet_path)
     w, h = sheet.size
     if rows is None:   # 12 rows (with wake) or 11: whichever gives square frames
-        rows = next((r for r in (12, 11) if h % r == 0 and w % (h // r) == 0), 11)
+        rows = next((r for r in (16, 12, 11) if h % r == 0 and w % (h // r) == 0), 11)
     if h % rows:
         raise SystemExit(f"{sheet_path.name}: height {h} is not {rows} rows (use --rows for older sheets)")
     size = h // rows

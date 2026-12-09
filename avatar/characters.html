@@ -111,9 +111,9 @@ ul{margin:8px 0 0;padding-left:20px;color:var(--soft);font-size:15px}
 <script>
 {
 const cap = document.getElementById('cap');
-const STATES = [['auto','Auto demo'],['idle','Idle'],['listening','Listening'],['thinking','Thinking'],['saved','Note saved'],['working','Working on Mac'],['weather','Rainy day'],['notes','Taking notes'],['confirm','Yes / no'],['sleep','Sleeping'],['dizzy','Dizzy'],['fall','Fall over'],['wake','Wake up']];
-const ORDER = ['idle','listening','thinking','saved','working','weather','notes','confirm','sleep','dizzy','fall','wake'];
-const STATUS = {idle:'Hold to talk', listening:'Listening…', thinking:'Thinking…', saved:'Added to Christmas list', working:'Working on your Mac', weather:'58° · Rain from 3 PM', notes:'Taking notes', confirm:'', sleep:'', dizzy:'Whoa… so dizzy', fall:'Oof!', wake:'Good morning!'};
+const STATES = [['auto','Auto demo'],['idle','Idle'],['listening','Listening'],['thinking','Thinking'],['saved','Note saved'],['working','Working on Mac'],['weather','Rainy day'],['notes','Taking notes'],['confirm','Yes / no'],['sleep','Sleeping'],['dizzy','Dizzy'],['fall','Fall over'],['wake','Wake up'],['g_nod','Gesture: nod'],['g_shrug','Gesture: shrug'],['g_wave','Gesture: little wave'],['g_point','Gesture: lean in']];
+const ORDER = ['idle','listening','thinking','saved','working','weather','notes','confirm','sleep','dizzy','fall','wake','g_nod','g_shrug','g_wave','g_point'];
+const STATUS = {idle:'Hold to talk', listening:'Listening…', thinking:'Thinking…', saved:'Added to Christmas list', working:'Working on your Mac', weather:'58° · Rain from 3 PM', notes:'Taking notes', confirm:'', sleep:'', dizzy:'Whoa… so dizzy', fall:'Oof!', wake:'Good morning!', g_nod:'', g_shrug:'', g_wave:'', g_point:''};
 const SUB = {saved:'+ Lego set', working:'Sorting today’s notes', weather:'Want indoor ideas?', notes:'Press to stop'};
 let mode = 'auto', since = 0;
 const sBox = document.getElementById('states');
@@ -592,6 +592,31 @@ function base(st, t) {
     if (q > 1.6) { c.aR = [-0.2 * wv, -rest + (rest + 2.35) * wv + (q > 1.85 && q < 2.25 ? 0.6 * Math.sin((q - 1.85) * 14.5) : 0)];
       c.hz = 0.16 * wv; c.lean = -0.05 * wv; c.eyeS = 1 + 0.15 * wv; c.ear = -0.12 * wv; c.mS = 1.1 + 0.2 * wv; c.sy = 1 - 0.07 * bump(q, 1.6, 1.9) + 0.03 * bump(q, 1.85, 2.1); }
     c.pom = 0.55 * doze; c.tail = 0.5 * Math.sin(3 * ph) * (1 - doze);
+  }
+  // Gestures: one-shots played in turn while a reply shows. Each starts and ends
+  // on the idle rest pose (envelope e = 0 at both ends) so they chain and blend.
+  if (st.startsWith('g_')) {
+    const e = kf(q, [[0, 0], [0.35, 1, 'o'], [2.1, 1], [2.55, 0, 'io']]);
+    c.hop = 0; c.mouth = 'smile';
+    if (st === 'g_nod') {           // two firm nods, eyes closing happily on the second
+      const nd = bump(q, 0.45, 1.0) + bump(q, 1.15, 1.7);
+      c.hx = 0.3 * nd * e; c.sy = 1 - 0.04 * nd; c.ear = -0.12 * nd; c.shut = q > 1.25 && q < 1.6;
+    }
+    if (st === 'g_shrug') {         // paws out, shoulders up, head tipped, little "o"
+      const up = kf(q, [[0, 0], [0.5, 1, 'ob'], [1.8, 1], [2.4, 0, 'io']]);
+      c.aL = [0.5 * up, rest + (1.25 - rest) * up]; c.aR = [0.5 * up, -rest + (-1.25 + rest) * up];
+      c.sy = 1 + 0.05 * up; c.hz = 0.2 * up; c.mouth = up > 0.5 ? 'o' : 'smile'; c.eyeS = 1 + 0.12 * up; c.ear = 0.1 * up;
+    }
+    if (st === 'g_wave') {          // a small, friendly wave low at the side (the wake wave is the big one)
+      const wv = kf(q, [[0, 0], [0.4, 1, 'ob'], [2.0, 1], [2.45, 0, 'io']]);
+      c.aL = [0, rest + (-1.6 - rest) * wv + (q > 0.4 && q < 2.0 ? 0.45 * Math.sin((q - 0.4) * 12) : 0)];
+      c.hz = -0.08 * wv; c.lean = 0.04 * wv; c.mS = 1.1 + 0.15 * wv;
+    }
+    if (st === 'g_point') {         // leans in to share something, paw raised, eyes wide
+      const li = kf(q, [[0, 0], [0.45, 1, 'ob2'], [1.9, 1], [2.45, 0, 'io']]);
+      c.lean = 0.1 * li; c.px = 6 * li; c.aR = [-0.4 * li, -rest + (rest + 1.1) * li]; c.eyeS = 1 + 0.2 * li;
+      c.look = [0.4 * li, -0.1 * li]; c.ear = 0.15 * li; c.mouth = li > 0.6 ? 'o' : 'smile';
+    }
   }
   if (!c.sx) c.sx = 1 / Math.sqrt(c.sy);                                // squash and stretch keep the volume
   return c;

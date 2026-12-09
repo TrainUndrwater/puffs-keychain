@@ -658,6 +658,7 @@ void avatar_set_mood(mood_t mood)
     // rainy day: umbrella row and rain, only while nothing else is going on
     show_rain(s_rainy && mood == MOOD_IDLE);
     if (sprites_active()) {
+        sprites_gestures(mood == MOOD_TALKING);   // a reply is showing: the pal gestures in turn
         sprites_set_state(sprite_for(mood));
         // Over the full-screen pal, an LVGL arc was re-masked under every
         // frame (~85 ms renders). Home shows no back-end state (sync, Mac,

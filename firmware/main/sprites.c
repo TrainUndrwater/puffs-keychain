@@ -2,6 +2,8 @@
 #include "nvs.h"
 #include <math.h>
 #include "sprites.h"
+#include "esp_random.h"
+#include <sys/stat.h>
 #include "vplay.h"
 #include <stdio.h>
 #include <string.h>
@@ -23,7 +25,8 @@ static const char *TAG = "sprites";
 #else
 #define BOUNCE_BYTES 16384
 #endif
-static const char *NAMES[SPR_COUNT] = { "idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm", "sleep", "dizzy", "fall", "wake" };
+static const char *NAMES[SPR_COUNT] = { "idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm", "sleep", "dizzy", "fall", "wake",
+                                              "g_nod", "g_shrug", "g_wave", "g_point" };
 
 typedef struct __attribute__((packed)) {
     char magic[4];
@@ -45,6 +48,22 @@ static char s_dir[64];
 static volatile bool s_low_color;
 void sprites_set_low_color(bool on) { s_low_color = on; }
 static volatile bool s_light_vid;
+static volatile bool s_gest_on;
+void sprites_gestures(bool on) { s_gest_on = on; }
+
+// The next gesture to play: one the pal has, not the one just played.
+static sprite_state_t next_gesture(sprite_state_t last)
+{
+    sprite_state_t have[4];
+    int n = 0;
+    for (int g = SPR_G_NOD; g <= SPR_G_POINT; g++) {
+        char path[96];
+        struct stat st;
+        snprintf(path, sizeof(path), "%s/%s.bin", s_dir, NAMES[g]);
+        if (g != last && stat(path, &st) == 0) have[n++] = (sprite_state_t)g;
+    }
+    return n ? have[esp_random() % n] : SPR_IDLE;
+}
 static volatile bool s_reopen;
 void sprites_set_light(bool on)
 {
@@ -555,6 +574,15 @@ static void player_task(void *arg)
         s_still_shown = SPR_COUNT;
         load_talk_stills();   // once per pal, while the card is free
         sprite_state_t want = s_want;
+        // gestures stand in for idle while a reply shows: a new one at each loop's end
+        static sprite_state_t gest = SPR_COUNT, last_gest = SPR_COUNT;
+        if (!s_gest_on || want != SPR_IDLE) gest = SPR_COUNT;
+        else if (gest == SPR_COUNT || (cur == gest && frame >= h.frames)) {
+            gest = next_gesture(last_gest);
+            if (gest == SPR_IDLE) gest = SPR_COUNT;   // the pal has none
+            else last_gest = gest;
+        }
+        if (gest != SPR_COUNT) want = gest;
         bool low = s_low_color;
         if (want != cur || !f || (want == SPR_SLEEP && low != cur_low) || s_reopen) {
             s_reopen = false;

@@ -1,4 +1,5 @@
 #include "vplay.h"
+#include <stddef.h>
 #include "sdkconfig.h"
 
 #if CONFIG_PUFFS_VIDEO_PALS
