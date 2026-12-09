@@ -128,7 +128,8 @@ static void player_task(void *arg)
         lv_image_set_src(s_img, &s_dsc[slot]);
         lv_obj_invalidate(s_img);
         for (int m = 0; m < 2; m++)
-            if (s_mirror[m] && lv_obj_is_visible(s_mirror[m])) lv_image_set_src(s_mirror[m], &s_dsc[slot]);
+            // ask the parent: an image with no picture yet has no size, so it never looks visible
+            if (s_mirror[m] && lv_obj_is_visible(lv_obj_get_parent(s_mirror[m]))) lv_image_set_src(s_mirror[m], &s_dsc[slot]);
         bsp_display_unlock();
         slot ^= 1;
         frame++;
@@ -179,7 +180,11 @@ bool sprites_active(void) { return s_active; }
 void sprites_set_mirror(lv_obj_t *img)
 {
     for (int m = 0; m < 2; m++)
-        if (!s_mirror[m] || s_mirror[m] == img) { s_mirror[m] = img; return; }
+        if (!s_mirror[m] || s_mirror[m] == img) {
+            s_mirror[m] = img;
+            if (s_dsc[0].data) lv_image_set_src(img, &s_dsc[0]);   // a still frame until the next one
+            return;
+        }
 }
 void sprites_pause(bool on) { if (s_paused != on) ESP_LOGI(TAG, "%s", on ? "paused for recording" : "resumed"); s_paused = on; }
 void sprites_set_state(sprite_state_t st) { if (st < SPR_COUNT) s_want = st; }

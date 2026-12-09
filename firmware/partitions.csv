@@ -5,3 +5,5 @@ phy_init, data, phy,     0xf000,   0x1000,
 factory,  app,  factory, 0x10000,  6M,
 # Wake word models (esp-sr packs and flashes srmodels.bin here).
 model,    data, spiffs,  ,         3M,
+# Crash record: read with idf.py coredump-info after a reset.
+coredump, data, coredump, ,       64K,

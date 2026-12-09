@@ -258,7 +258,10 @@ static void tile_cb(lv_event_t *e)
     if (s_last_was_drag) return;
     int which = (int)(intptr_t)lv_event_get_user_data(e);
     select_tile(which);
-    tray_show(false);
+    // Snap the tray shut while home is hidden; animating it closed off-screen
+    // left it visible for a frame when you came back.
+    stop_settle(SHEET_TRAY);
+    apply_sheet(SHEET_TRAY, 0);
     go(which == 0 ? s_notes : s_settings, LV_SCR_LOAD_ANIM_FADE_IN);
 }
 
@@ -303,7 +306,7 @@ static void build_tray(void)
 
     tray_tile(0, 173, LV_SYMBOL_FILE, "Notetaker");
     tray_tile(1, 293, LV_SYMBOL_SETTINGS, "Settings");
-    s_rec_dot = box(s_tile[0], 12, 12, LV_RADIUS_CIRCLE, COL_RED);   // recording right now
+    s_rec_dot = box(s_tile[0], 18, 18, LV_RADIUS_CIRCLE, COL_RED);   // recording right now
     lv_obj_align(s_rec_dot, LV_ALIGN_BOTTOM_RIGHT, -10, -10);
     lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
     select_tile(0);
@@ -356,28 +359,31 @@ static void squish_cb(lv_event_t *e)
 #define N_BG     0xF4BE4A
 #define N_INK    0x5B3A10
 #define N_DISC   0xF29A2E
-#define N_START  0xEE6A26
+#define N_START  0x2FA84F   // green; Stop stays red
 #define N_STOP   0xC8361F
 
-static lv_obj_t *s_n_bar[5], *s_n_min, *s_n_sec;
+static lv_obj_t *s_n_bar[5], *s_n_min, *s_n_sec, *s_n_body;
 
 static void build_notes(void)
 {
-    s_notes = new_screen();
-    lv_obj_set_style_bg_color(s_notes, lv_color_hex(N_BG), 0);
+    s_notes = new_screen();   // black: shows behind the card as it slides away
+    // Everything sits on one full-screen card, so a swipe up moves one object.
+    s_n_body = box(s_notes, 466, 466, 0, N_BG);
+    lv_obj_center(s_n_body);
+    lv_obj_t *scr = s_n_body;
 
     // left disc: voice bars (dots when ready, moving with your voice while recording)
-    lv_obj_t *disc = box(s_notes, 136, 136, LV_RADIUS_CIRCLE, N_DISC);
+    lv_obj_t *disc = box(scr, 136, 136, LV_RADIUS_CIRCLE, N_DISC);
     at(disc, 160, 178);
     for (int i = 0; i < 5; i++) {
-        s_n_bar[i] = box(s_notes, 10, 10, 5, 0xFFFFFF);
+        s_n_bar[i] = box(scr, 10, 10, 5, 0xFFFFFF);
         at(s_n_bar[i], 124 + 18 * i, 178);
     }
 
     // right disc: the character. The sprite frames have a black background,
     // so a black disc with the whole frame scaled inside needs no clipping
     // (clipping makes LVGL redraw through an extra layer on every frame).
-    s_n_face = box(s_notes, 136, 136, LV_RADIUS_CIRCLE, 0x000000);
+    s_n_face = box(scr, 136, 136, LV_RADIUS_CIRCLE, 0x000000);
     at(s_n_face, 306, 178);
     if (sprites_active()) {
         lv_obj_t *mini = lv_image_create(s_n_face);
@@ -391,19 +397,19 @@ static void build_notes(void)
 
     // status and timer row: READY, then MM MIN SS SEC with the small labels
     // sitting on the digits' baseline
-    s_n_status_label = label(s_notes, &lv_font_montserrat_20, N_INK, "READY");
-    lv_obj_align(s_n_status_label, LV_ALIGN_TOP_LEFT, 112, 274);
-    s_n_timer = label(s_notes, &lv_font_montserrat_36, N_INK, "00");
+    s_n_status_label = label(scr, &lv_font_montserrat_20, N_INK, "READY");
+    lv_obj_align(s_n_status_label, LV_ALIGN_TOP_LEFT, 104, 274);
+    s_n_timer = label(scr, &lv_font_montserrat_36, N_INK, "00");
     lv_obj_align(s_n_timer, LV_ALIGN_TOP_RIGHT, -(466 - 240), 262);
-    s_n_sec = label(s_notes, &lv_font_montserrat_36, N_INK, "00");
-    lv_obj_align(s_n_sec, LV_ALIGN_TOP_RIGHT, -(466 - 318), 262);
+    s_n_sec = label(scr, &lv_font_montserrat_36, N_INK, "00");
+    lv_obj_align(s_n_sec, LV_ALIGN_TOP_RIGHT, -(466 - 330), 262);
     const int32_t base = lv_font_montserrat_36.base_line - lv_font_montserrat_14.base_line;
-    s_n_min = label(s_notes, &lv_font_montserrat_14, N_INK, "MIN");
+    s_n_min = label(scr, &lv_font_montserrat_14, N_INK, "MIN");
     lv_obj_align_to(s_n_min, s_n_timer, LV_ALIGN_OUT_RIGHT_BOTTOM, 4, -base);
-    lv_obj_t *sec = label(s_notes, &lv_font_montserrat_14, N_INK, "SEC");
+    lv_obj_t *sec = label(scr, &lv_font_montserrat_14, N_INK, "SEC");
     lv_obj_align_to(sec, s_n_sec, LV_ALIGN_OUT_RIGHT_BOTTOM, 4, -base);
 
-    s_n_btn = lv_button_create(s_notes);
+    s_n_btn = lv_button_create(scr);
     lv_obj_set_size(s_n_btn, 260, 68);
     lv_obj_set_pos(s_n_btn, 103, 318);
     lv_obj_set_style_radius(s_n_btn, 34, 0);
@@ -416,8 +422,10 @@ static void build_notes(void)
     s_n_btn_label = label(s_n_btn, &lv_font_montserrat_28, 0xFFFFFF, "Start");
     lv_obj_center(s_n_btn_label);
 
-    lv_obj_t *hint = label(s_notes, &lv_font_montserrat_14, N_INK, "Swipe down to go back");
-    at(hint, 233, 414);
+    // home bar: swipe up from here to close
+    lv_obj_t *bar = box(scr, 96, 6, 3, N_INK);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_60, 0);
+    at(bar, 233, 424);
 }
 
 static void notes_tick(bool rec)
@@ -426,20 +434,25 @@ static void notes_tick(bool rec)
     lv_label_set_text_fmt(s_n_timer, "%02lu", (unsigned long)(s / 60));
     lv_label_set_text_fmt(s_n_sec, "%02lu", (unsigned long)(s % 60));
     lv_label_set_text(s_n_status_label, rec ? LV_SYMBOL_BULLET " REC" : "READY");
+    lv_obj_set_style_text_font(s_n_status_label, rec ? &lv_font_montserrat_28 : &lv_font_montserrat_20, 0);   // dot and REC bigger, heavier
+    lv_obj_align(s_n_status_label, LV_ALIGN_TOP_LEFT, rec ? 96 : 104, rec ? 268 : 274);
     lv_obj_set_style_text_color(s_n_status_label, lv_color_hex(rec ? N_STOP : N_INK), 0);
     lv_obj_set_style_bg_color(s_n_btn, lv_color_hex(rec ? N_STOP : N_START), 0);
     lv_label_set_text(s_n_btn_label, rec ? "Stop" : "Start");
-    // voice bars: 10 px dots when ready; 10-44 px with the voice level while recording
+    // voice bars: 10 px dots when ready; up to ~110 px with the voice while
+    // recording. Heights ease toward the target: quick rise, slow fall.
     static const uint8_t shape[5] = { 45, 80, 100, 70, 55 };
     static uint8_t wobble;
+    static float cur[5];
     float db = rec ? audio_level_dbfs() : -90.0f;
-    int level = (int)((db + 60.0f) * 34 / 45);
+    float level = (db + 60.0f) * 100.0f / 45.0f;
     if (level < 0) level = 0;
-    if (level > 34) level = 34;
+    if (level > 100) level = 100;
     wobble++;
     for (int i = 0; i < 5; i++) {
-        int h = 10 + level * shape[(i + wobble / 3) % 5] / 100;
-        lv_obj_set_height(s_n_bar[i], h);
+        float target = level * shape[(i + wobble / 3) % 5] / 100.0f;
+        cur[i] += (target - cur[i]) * (target > cur[i] ? 0.6f : 0.18f);
+        lv_obj_set_height(s_n_bar[i], 10 + (int32_t)cur[i]);
         at(s_n_bar[i], 124 + 18 * i, 178);
     }
 }
@@ -794,6 +807,56 @@ static void settings_tick(void)
 
 // --------------------------------------------------------------- gestures
 
+// Notetaker closes like an iPhone app: drag up from the bottom and the card
+// follows the finger; past a third of the way it slides off, else snaps back.
+static void notes_slide_exec(void *o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
+static void notes_slide_done(lv_anim_t *a)
+{
+    if (lv_obj_get_style_translate_y(s_n_body, 0) <= -400) {
+        go(s_home, LV_SCR_LOAD_ANIM_NONE);
+        lv_obj_set_style_translate_y(s_n_body, 0, 0);
+    }
+}
+static void notes_slide_to(int32_t to)
+{
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_n_body);
+    lv_anim_set_exec_cb(&a, notes_slide_exec);
+    lv_anim_set_values(&a, lv_obj_get_style_translate_y(s_n_body, 0), to);
+    lv_anim_set_duration(&a, 200);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_completed_cb(&a, notes_slide_done);
+    lv_anim_start(&a);
+}
+static void notes_drag_cb(lv_event_t *e)
+{
+    static bool active;
+    static int32_t y0;
+    lv_point_t p;
+    lv_indev_get_point(lv_indev_active(), &p);
+    switch (lv_event_get_code(e)) {
+    case LV_EVENT_PRESSED:
+        active = p.y > 380;   // from the bottom edge, below the Start button
+        y0 = p.y;
+        if (active) lv_anim_delete(s_n_body, notes_slide_exec);
+        break;
+    case LV_EVENT_PRESSING:
+        if (active) {
+            int32_t dy = p.y - y0;
+            lv_obj_set_style_translate_y(s_n_body, dy < 0 ? dy : 0, 0);
+        }
+        break;
+    case LV_EVENT_RELEASED:
+    case LV_EVENT_PRESS_LOST:
+        if (active) notes_slide_to(p.y - y0 < -150 ? -466 : 0);
+        active = false;
+        break;
+    default:
+        break;
+    }
+}
+
 static void gesture_cb(lv_event_t *e)
 {
     // notetaker and settings: swipe down for home
@@ -812,7 +875,10 @@ void nav_init(lv_obj_t *home)
     build_settings();
     apply_sheet(SHEET_TRAY, 0);
     apply_sheet(SHEET_CHAT, 0);
-    lv_obj_add_event_cb(s_notes, gesture_cb, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(s_notes, notes_drag_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(s_notes, notes_drag_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(s_notes, notes_drag_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(s_notes, notes_drag_cb, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_add_event_cb(s_settings, gesture_cb, LV_EVENT_GESTURE, NULL);
     lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_PRESSING, NULL);

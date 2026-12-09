@@ -193,7 +193,8 @@ void app_main(void)
     // that's partly outside the glass. Pull it inside the circle.
     bsp_display_lock(-1);
     lv_display_t *disp = lv_display_get_default();
-    if (disp && disp->perf_label) lv_obj_align(disp->perf_label, LV_ALIGN_TOP_MID, 0, 34);
+    // The numbers go to the log every 10 s instead of on the glass.
+    if (disp && disp->perf_label) lv_obj_add_flag(disp->perf_label, LV_OBJ_FLAG_HIDDEN);
     bsp_display_unlock();
 #endif
     nav_init(lv_screen_active());   // swipe up: tray, swipe down: chat
@@ -241,6 +242,23 @@ void app_main(void)
     s_last_activity = now_ms();
 
     for (;;) {
+#if LV_USE_PERF_MONITOR
+        static int64_t perf_next;
+        if (now_ms() > perf_next) {
+            perf_next = now_ms() + 10000;
+            bsp_display_lock(-1);
+            lv_display_t *d = lv_display_get_default();
+            if (d && d->perf_label) {
+                char t[96];
+                snprintf(t, sizeof(t), "%s", lv_label_get_text(d->perf_label));
+                for (char *c = t; *c; c++) if (*c == '\n') *c = ' ';
+                ESP_LOGI(TAG, "perf: %s; internal RAM free %u KB (lowest %u KB)", t,
+                         (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                         (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024));
+            }
+            bsp_display_unlock();
+        }
+#endif
         app_event_t ev;
         while (app_get_event(&ev, 0)) {
             // things you do wake the screen; background events (always-on
