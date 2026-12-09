@@ -1352,7 +1352,7 @@ void watch_tick(void)
         if (shown_count >= 0) ESP_LOGI(TAG, "%d waiting on you", n);
         shown_count = n;
     }
-    hide(s_badge, n == 0 || !nav_on_home() || s_view != W_NONE || s_listening || talk_busy());
+    hide(s_badge, n == 0 || !nav_on_home() || s_view != W_NONE);   // stays while it listens and talks (owner, 9 Dec)
     hide(s_tile_badge, n == 0);
     if (fresh && s_view == W_LIST) list_fill();
     if (s_dr.fresh) draft_result();

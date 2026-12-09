@@ -136,6 +136,20 @@ static void rotate_panel(esp_lcd_panel_handle_t panel)
 // it goes to the screen (and full-screen PSRAM buffers fail outright: the
 // copy doesn't fit). Draw straight into internal DMA RAM instead; fall back
 // to the BSP's buffers if there isn't room.
+// The CO5300 takes a window only from an even column and row, an even number
+// wide and high. Odd areas (a word appearing, a pulsing ring, a heart) were
+// written shifted by a pixel: a seam through the mic, a clipped first letter,
+// a stray line at the bottom (owner, 9 Dec). Round every redraw out to even.
+#include "esp_lv_adapter_display.h"
+static void round_even(lv_area_t *a, void *ud)
+{
+    (void)ud;
+    a->x1 &= ~1;
+    a->y1 &= ~1;
+    a->x2 |= 1;
+    a->y2 |= 1;
+}
+
 lv_display_t *__real_esp_lv_adapter_register_display(const esp_lv_adapter_display_config_t *cfg);
 lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_display_config_t *cfg)
 {
@@ -150,10 +164,12 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
     lv_display_t *d = __real_esp_lv_adapter_register_display(&fast);
     if (d) {
         ESP_LOGI(TAG, "LVGL draw buffers in internal RAM");
-        return d;
+    } else {
+        ESP_LOGW(TAG, "not enough internal RAM for draw buffers, using PSRAM");
+        d = __real_esp_lv_adapter_register_display(cfg);
     }
-    ESP_LOGW(TAG, "not enough internal RAM for draw buffers, using PSRAM");
-    return __real_esp_lv_adapter_register_display(cfg);
+    if (d) ESP_LOGI(TAG, "even-aligned redraws: %s", esp_err_to_name(esp_lv_adapter_set_area_rounder_cb(d, round_even, NULL)));
+    return d;
 }
 
 // The BSP mounts the microSD card at the default 20 MHz. The card's 1-bit bus

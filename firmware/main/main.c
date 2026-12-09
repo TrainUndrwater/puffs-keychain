@@ -772,6 +772,20 @@ void app_main(void)
                 ESP_LOGI(TAG, "Messages swiped away: this answer is dropped (still saved)");
             }
             chat_was_open = open;
+            // a swipe up on home while the pal speaks: stop the voice, the falling
+            // notes, and stay home (owner, 9 Dec)
+            static bool panel_was;
+            bool panel = nav_panel_open() && !open;
+            if (panel && !panel_was && (talk == TALK_SPEAKING || talk == TALK_WAITING || avatar_reply_busy())) {
+                talk_hush();
+                ask_dismissed = true;
+                audio_chime(false);
+                avatar_talk_clear();
+                nav_close_extras();
+                panel = false;
+                ESP_LOGI(TAG, "swiped up while talking: stopped, back home");
+            }
+            panel_was = panel;
         }
         if (talk == TALK_ASKING && ask_by_voice) {
             int64_t t = now_ms() - ask_started;
