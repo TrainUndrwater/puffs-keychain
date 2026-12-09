@@ -1968,7 +1968,8 @@ bool nav_chat_ready_for_voice(void)
 static void voice_tick(void)
 {
     bool talking = s_turn == TURN_LISTENING;
-    bool want = s_v[SHEET_CHAT] >= 0.99f && !s_panel;   // always there in Messages, in its own clear strip
+    bool want = false;   // no mic badge: the arc shows while it listens, as everywhere (owner, 9 Dec, layout B)
+    (void)talking;
     if (!s_mic) {
         // the same purple badge and mic as on the voice arc, in the same place
         enum { MS = 60 };
@@ -2086,6 +2087,7 @@ static lv_obj_t *set_row(lv_obj_t *card, uint32_t icon_rgb, const char *symbol, 
     return r;
 }
 
+static lv_obj_t *s_set_chg100;
 static void set_switch_cb(lv_event_t *e)
 {
     lv_obj_t *sw = lv_event_get_target(e);
@@ -2096,6 +2098,7 @@ static void set_switch_cb(lv_event_t *e)
     else if (sw == s_set_boost) { audio_set_boost(on); if (on) audio_chime(true); }
     else if (sw == s_set_chatrep) voices_set_chat_replies(on);
     else if (sw == s_set_recdot) s_recdot = on;
+    else if (sw == s_set_chg100) power_set_full_charge(on);
 }
 
 static lv_obj_t *set_switch(lv_obj_t *row)
@@ -2384,6 +2387,8 @@ static void build_settings(void)
     m_title(pg, "Device", true);
     r = m_row(pg, LV_SYMBOL_AUDIO, "Always on", "Record everything to the vault");
     s_set_rec = m_switch(r, CONFIG_PUFFS_MILESTONE >= 3 && audio_ambient_enabled());
+    r = m_row(pg, LV_SYMBOL_CHARGE, "Charge to 100%", "Off stops near 90%: kinder to the battery");
+    s_set_chg100 = m_switch(r, power_full_charge());
     static const char *names[SET_ROWS] = { "Wi-Fi", "Battery", "Mac", "Card" };
     static const char *syms[SET_ROWS] = { LV_SYMBOL_WIFI, LV_SYMBOL_BATTERY_FULL, LV_SYMBOL_DRIVE, LV_SYMBOL_SD_CARD };
     for (int i = 0; i < SET_ROWS; i++) {

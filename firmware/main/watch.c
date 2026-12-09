@@ -71,6 +71,7 @@ static volatile bool s_speaking, s_listening, s_working;
 static char s_cv_heard[400], s_cv_say[800];   // no caps: the whole answer shows
 static volatile bool s_cv_new;   // the worker filled them in
 static volatile bool s_cv_on;
+static volatile bool s_boot_stop;   // BOOT pressed while listening
 static char s_cv_part[200];       // live words so far (the Mac's rough pass), while you talk
 static volatile bool s_cv_part_new;    // the draft conversation is open (the worker can't see the view)
 static volatile bool s_poll_now;
@@ -243,6 +244,7 @@ static const int16_t *mic_listen(size_t *n)
     vTaskDelay(pdMS_TO_TICKS(250));
     audio_chime_loud(true);   // "your turn"
     vTaskDelay(pdMS_TO_TICKS(450));   // the chime isn't you talking
+    s_boot_stop = false;
     s_listening = true;
     audio_ptt_begin();
     int64_t t0 = now_ms();
@@ -259,6 +261,7 @@ static const int16_t *mic_listen(size_t *n)
         vTaskDelay(pdMS_TO_TICKS(50));
         int64_t t = now_ms() - t0;
         if (s_hush) break;
+        if (s_boot_stop) { ESP_LOGI(TAG, "BOOT: stop listening (%s)", heard ? "send what was said" : "nothing said"); break; }
         if (live && heard && now_ms() >= next_part) {
             next_part = now_ms() + 900;
             size_t have = 0;
@@ -531,7 +534,7 @@ static int64_t s_closed_ms;
 bool watch_active(void) { return s_view != W_NONE; }
 // closed in the last 400 ms: the finger that closed it isn't a tap on home (no hearts)
 bool watch_just_closed(void) { return now_ms() - s_closed_ms < 400; }
-bool watch_wants_boot(void) { return s_view == W_CARD || (s_view == W_DRAFT && s_dr_body); }
+bool watch_wants_boot(void) { return s_listening || s_view == W_CARD || (s_view == W_DRAFT && s_dr_body); }
 bool watch_speaking(void) { return s_speaking; }
 bool watch_listening(void) { return s_listening; }
 bool watch_working(void) { return s_working; }
@@ -542,16 +545,19 @@ static void open_draft(void);
 static void show_draft_shell(void);
 
 // ------------------------------------------------------------------ badge
+#define BADGE_X 206   // 98 deg on a 196 px radius: 18 deg past the arc's 80 deg end
+#define BADGE_Y 39
 static void badge_cb(lv_event_t *e) { (void)e; watch_open_card(0); }
 
 static void build_badge(void)
 {
-    s_badge = box(lv_layer_top(), 36, 36, LV_RADIUS_CIRCLE, COL_ORANGE);   // radius 18, as the mic circle (owner, 9 Dec)
-    at(s_badge, 336, 96);
+    // at the top, the arc's width, as far past the arc's top end as the old mic sat past its lower end (owner, 9 Dec)
+    s_badge = box(lv_layer_top(), 54, 54, LV_RADIUS_CIRCLE, COL_ORANGE);
+    at(s_badge, BADGE_X, BADGE_Y);
     lv_obj_add_flag(s_badge, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_ext_click_area(s_badge, 24);   // ~84 px to touch
+    lv_obj_set_ext_click_area(s_badge, 15);   // ~84 px to touch
     lv_obj_add_event_cb(s_badge, badge_cb, LV_EVENT_CLICKED, NULL);
-    s_badge_n = label(s_badge, &inter_semibold_20, 0xFFFFFF, "0");
+    s_badge_n = label(s_badge, &inter_bold_28, 0xFFFFFF, "0");
     lv_obj_center(s_badge_n);
     hide(s_badge, true);
 }
@@ -559,7 +565,7 @@ static void build_badge(void)
 bool watch_badge_hit(int x, int y)
 {
     if (!s_badge || lv_obj_has_flag(s_badge, LV_OBJ_FLAG_HIDDEN)) return false;
-    int dx = x - 336, dy = y - 96;
+    int dx = x - BADGE_X, dy = y - BADGE_Y;
     return dx * dx + dy * dy < 42 * 42;
 }
 
@@ -1205,7 +1211,8 @@ static void close_all(void)
 // ------------------------------------------------------------------ voice
 void watch_boot(void)
 {
-    if (s_listening || s_working) return;
+    if (s_listening) { s_boot_stop = true; return; }   // a second press stops listening (owner, 9 Dec)
+    if (s_working) return;
     if (s_view == W_CARD) {
         s_intent = 0;
         post_job(J_ASK, s_cur_id, "");   // listen again (no question this time)
@@ -1298,10 +1305,11 @@ static void cv_tick(void)
     int on = s_listening;
     if (on != was) {
         was = on;
-        lv_obj_set_style_bg_color(s_dr_mic, lv_color_hex(on ? COL_PURPLE : 0x2C2834), 0);
+        lv_obj_set_style_bg_color(s_dr_mic, lv_color_hex(0x2C2834), 0);
+        hide(s_dr_mic, on);   // listening: the arc says so (owner, 9 Dec, layout B)
         lv_obj_set_style_image_recolor(s_dr_glyph, lv_color_hex(on ? 0xFFFFFF : 0x78748A), 0);
         lv_obj_set_style_image_recolor_opa(s_dr_glyph, on ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
-        hide(s_dr_ring, !on);
+        hide(s_dr_ring, true);
     }
 }
 

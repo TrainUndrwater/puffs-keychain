@@ -381,8 +381,8 @@ void app_main(void)
                 // A press while a note records stops the note.
                 if (MILESTONE >= 5 && watch_wants_boot() && talk == TALK_IDLE) {
                     watch_boot();   // a voice yes/no on the card, or a change to the draft
-                } else if (MILESTONE >= 5 && talk == TALK_ASKING && ask_tap) {
-                    tap_end = true;   // send now (or cancel if nothing was said)
+                } else if (MILESTONE >= 5 && talk == TALK_ASKING && (ask_tap || ask_by_voice)) {
+                    tap_end = true;   // any listening (press, wake word, follow-up, hands-free): send now, or cancel if nothing was said
                 } else if (MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active()) {
                     app_post(EV_PTT_START, 3);   // 3 = a press, not a hold
                 } else if (MILESTONE == 1) {
@@ -671,6 +671,17 @@ void app_main(void)
             on_battery = p.ok && p.battery && !p.usb;
             if (MILESTONE >= 4) {
                 sync_enable(p.usb || !WIFI_ONLY_WHEN_CHARGING);
+            }
+            // battery care: below 3.3 V for ~6 s on battery, finish cleanly and power off
+            // (well above the PMU's own 3.0 V cut, so nothing is left half written)
+            static int low_n;
+            low_n = (p.battery && !p.usb && p.battery_mv > 2500 && p.battery_mv < 3300) ? low_n + 1 : 0;
+            if (low_n >= 3) {
+                ESP_LOGW(TAG, "battery %d mV: turning off cleanly", p.battery_mv);
+                audio_set_ambient(false);
+                if (audio_note_active()) audio_note_toggle();
+                vTaskDelay(pdMS_TO_TICKS(1500));   // the note's file closes
+                power_off();
             }
             if (p.battery && !p.usb && p.percent >= 0 && p.percent <= 5) {
                 // Close any open recording cleanly before the battery dies.

@@ -286,12 +286,12 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 // sweep that stays off the face, smaller dots, a small mic circle at 3 o'clock.
 #define V_A0      (30.0f * (float)M_PI / 180.0f)
 #define V_A1      (80.0f * (float)M_PI / 180.0f)   // traced from Muse: ~12:20 to ~2:00
-#define V_BAND    36        // band width, px (was 63)
+#define V_BAND    54        // band width, px: the orange badge's size (owner, 9 Dec)
 #define V_INSET   5         // outer edge, px in from the glass (was 12)
 #define V_BARS    13        // level history (the newest drives the bars)
 #define V_FAT     7         // a row of seven dots, like Muse
-#define V_BADGE_R 18        // mic circle, 36 px: half the band's thickness (owner, 9 Dec); the orange badge matches
-#define V_MIC_K   0.8f      // mic glyph scale (was 1.35)
+#define V_BADGE_R 27        // mic circle, 54 px: the same as the orange badge (owner, 9 Dec)
+#define V_MIC_K   1.08f     // mic glyph scale, in step with the bigger circle
 // badge centre: on the band's middle line, 9 degrees below 3 o'clock (just under the arc's end)
 // mic: its own circle, inside the rim just under the band's lower end (Muse)
 #define V_BADGE_A  (12.0f * (float)M_PI / 180.0f)
@@ -391,7 +391,7 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     last_us = now;
     if (dt > 0.05f) dt = 0.05f;
     float lvl = s_vhist[s_vhead] / 255.0f;
-    float bar_r = 3.5f;                                   // 7 px dots (was 15), round ends
+    float bar_r = 5.0f;                                   // 10 px dots for the thicker band, round ends
     float maxhl = V_BAND / 2.0f - bar_r - 2.0f;           // stays inside the band
     for (int i = 0; i < V_FAT; i++) {
         // a little per-bar wiggle so equal levels don't look like one block
@@ -414,10 +414,8 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
             vdisc(t, cx + rr * ca, cy - rr * sa, bar_r, white);
         }
     }
-    // mic badge just below the arc's lower end, on the right edge (owner, 9 Dec)
-    float bx = cx + V_BADGE_RR * cosf(V_BADGE_A), by = cy - V_BADGE_RR * sinf(V_BADGE_A);
-    vdisc(t, bx, by, V_BADGE_R, purple);
-    vmic(t, bx, by, white);
+    // no mic badge any more: the arc alone says it's listening (owner, 9 Dec, layout B)
+    (void)vmic;
 }
 
 // Just the mic badge, where it sits on the voice arc (Messages: no bars, owner 9 Dec).
@@ -449,7 +447,8 @@ static void voice_tick(lv_timer_t *tm)
     (void)tm;
     if (!s_vo) return;
     // home only: over a card, a draft or the chat it covered their own mic and words (owner, 9 Dec)
-    if (!s_voice_on || watch_active() || nav_chat_open()) {
+    // only while it's listening, on every screen (home, Chat, drafts, Watching)
+    if (!(s_voice_on || watch_listening())) {
         if (!lv_obj_has_flag(s_vo, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(s_vo, LV_OBJ_FLAG_HIDDEN);
         return;
     }
@@ -978,7 +977,7 @@ bool sprites_start(lv_obj_t *img)
     // bust runs off the round glass instead of ending in a straight cut (owner 9 Dec)
     if (s_h == 380) {
         bsp_display_lock(-1);
-        lv_obj_align(img, LV_ALIGN_BOTTOM_MID, 0, 0);
+        lv_obj_align(img, LV_ALIGN_BOTTOM_MID, !strcmp(s_pal, "moss") ? -5 : 0, 0);   // Moss sits a touch right in his frames (owner, 9 Dec)
         bsp_display_unlock();
     }
     s_active = true;
