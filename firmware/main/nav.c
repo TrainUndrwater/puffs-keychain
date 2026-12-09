@@ -1244,7 +1244,7 @@ static void settings_tick(void)
     lv_label_set_text(s_set_val[SET_WIFI], "Not in this build");
     lv_label_set_text(s_set_val[SET_MAC], "Not in this build");
 #else
-    lv_label_set_text(s_set_val[SET_WIFI], sync_connected() ? "Connected" : "Off");
+    lv_label_set_text(s_set_val[SET_WIFI], sync_connected() ? "Connected" : sync_enabled() ? "Connecting…" : "Off");
 #endif
 #if CONFIG_PUFFS_MILESTONE < 4
 #elif CONFIG_PUFFS_MILESTONE >= 5

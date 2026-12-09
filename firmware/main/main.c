@@ -295,6 +295,7 @@ void app_main(void)
         STAGE("events");
         app_event_t ev;
         while (app_get_event(&ev, 0)) {
+            bool woke_screen = false;
             // things you do wake the screen; background events (always-on
             // recordings, sync, Mac polling) don't
             switch (ev.type) {
@@ -305,6 +306,7 @@ void app_main(void)
             case EV_SYNC_ACTIVE: case EV_SYNC_IDLE: case EV_MAC_WORKING: case EV_TALK_CAPTION:
                 break;
             default:
+                woke_screen = s_screen != SCREEN_AWAKE;
                 screen_wake();
                 used_since_boot = true;
             }
@@ -331,7 +333,9 @@ void app_main(void)
                 status_until = now_ms() + 4000;
                 break;
             case EV_BTN_PWR:
-                if (MILESTONE >= 3) {
+                // a press that wakes the dozing screen only wakes it: toggling
+                // always-on (privacy) takes a press while the screen is on
+                if (MILESTONE >= 3 && !woke_screen) {
                     bool on = !audio_ambient_enabled();
                     audio_set_ambient(on);
                     audio_beep(on ? 990 : 440, 80);

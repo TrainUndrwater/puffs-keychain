@@ -16,4 +16,5 @@
 esp_err_t sync_init(void);       // one-time Wi-Fi/mDNS setup (radio stays off)
 void sync_enable(bool on);       // turn Wi-Fi + server on/off
 bool sync_connected(void);
+bool sync_enabled(void);   // Wi-Fi switched on (may still be joining)
 int sync_rssi(void);   // dBm of the access point, 0 when not connected

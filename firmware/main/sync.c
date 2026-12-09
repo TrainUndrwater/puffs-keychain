@@ -434,3 +434,4 @@ void sync_enable(bool on)
 }
 
 bool sync_connected(void) { return s_connected; }
+bool sync_enabled(void) { return s_enabled; }
