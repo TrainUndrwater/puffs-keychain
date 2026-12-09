@@ -72,7 +72,8 @@ plays in about 2.9 seconds instead of 2.6. Choose the character with
 
 ## Fonts
 
-Titles, labels, buttons, the status-bar clock and the Recording word use
+Titles, labels, buttons, chat bubbles and timestamps, the status-bar clock
+and the Recording word use
 Inter v4.1 (the official rsms/inter release), converted to LVGL C fonts with
 lv_font_conv 1.5.3. lv_font_conv is installed locally in
 `~/Puffs/tools/lv_font_conv` (an npm project, nothing global). To make a
@@ -89,6 +90,14 @@ npx lv_font_conv --font Inter-Bold.ttf \
 The exact options for each font are in the comment at the top of its
 `firmware/main/inter_*.c` file. `inter_black_24_rec.c` holds only the
 letters of "Recording".
+
+## Screen rotation
+
+The keychain is held like a stopwatch (plug at the bottom), so
+`CONFIG_PUFFS_ROTATION` defaults to 90. The screen controller turns the
+picture, so it costs no RAM or drawing time and sprites stay unrotated. An
+older build folder keeps its old choice in its `sdkconfig`: move that file
+aside (or run `idf.py menuconfig`) to pick up the new default.
 
 ## Status
 

@@ -74,7 +74,11 @@ title, a summary, decisions and action items above the full transcript.
 
 ## Gestures
 
-* **Swipe up:** From anywhere on home. The Apps page follows your finger in: Chat, Pals and Settings. Pull it down from anywhere to close it.
+Hold it like a stopwatch: USB plug at the bottom, buttons on top. The
+whole picture and touch are turned 90° by the screen controller (setting
+`PUFFS_ROTATION`, 90 by default; use 270 if a board comes out upside down).
+
+* **Swipe up:** From anywhere on home. The Apps page follows your finger in: Chat, Pals, Settings and Light/Dark. Pull it down from anywhere (the grabber pill at the top shows where) to close it.
   ![Swipe up](guide-images/apps.jpg)
 * **Swipe down:** From anywhere on home, the middle too. The chat slides down over the pal, on your latest exchange. Drag to scroll back through older ones.
   ![Swipe down](guide-images/chat.jpg)
@@ -105,8 +109,13 @@ panels and the Pals pages all move this way.
 * **Swipe up on home:** The Apps page covers the pal.
   * **Status bar:** Wi-Fi, the time (from the internet) and battery (just
     a bolt while it charges), plus a green dot while Recording is on.
-  * **Tiles:** Chat, Pals and Settings. Each one squishes when you press it.
-* **Close it:** Pull down from anywhere.
+  * **Tiles:** A 2×2 grid: Chat and Pals on top, Settings and Light/Dark
+    below. Each one squishes when you press it.
+  * **Light/Dark:** Switches Apps, Pals, Settings and the chat between
+    iOS-style dark and light. Home stays black (the pals are drawn on
+    black). The choice is kept after a restart.
+* **Close it:** A grabber pill sits at the top, above Wi-Fi. Pull down
+  from anywhere.
 
 ### Pals
 
@@ -137,7 +146,7 @@ panels and the Pals pages all move this way.
 | Press PWR | **Recording** (always-on) on or off |
 | Hold PWR several seconds | Power off |
 | Tap the screen, double-tap the case, or pick it up | Wakes it |
-| Swipe up | **Apps:** Chat, Pals and Settings |
+| Swipe up | **Apps:** Chat, Pals, Settings and Light/Dark |
 | Pull down on Apps | Closes it |
 | Swipe down | **Chat:** your latest exchange, drag for older ones |
 | Swipe up in the chat | Closes it |
