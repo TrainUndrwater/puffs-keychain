@@ -33,6 +33,7 @@ typedef struct __attribute__((packed)) {
 static lv_obj_t *s_img, *s_mirror[2];
 static volatile sprite_state_t s_want = SPR_IDLE;
 static volatile bool s_paused;
+static volatile bool s_close_req, s_closed;   // a pal folder is about to be swapped
 static volatile bool s_reopen;   // the pal changed: reopen the current row
 static volatile uint8_t s_hold;   // UI motion in progress (bit per reason)
 static bool s_active;
@@ -422,6 +423,12 @@ static void player_task(void *arg)
     for (;;) {
         // While a note records, the card belongs to the recorder: hold the
         // current frame instead of streaming 200 KB frames alongside it.
+        if (s_close_req) {   // let go of every file so the folder can be renamed
+            if (f) fclose(f);
+            f = NULL;
+            s_close_req = false;
+            s_closed = true;
+        }
         if (s_paused || held()) {
             // a persistent hold (a panel, the chat, a quick ask): no card reads
             // for a while, so the internal DMA read buffer goes back to Wi-Fi
@@ -659,3 +666,19 @@ void sprites_set_mirror(lv_obj_t *img)
 }
 void sprites_pause(bool on) { if (s_paused != on) ESP_LOGI(TAG, "%s", on ? "paused for recording" : "resumed"); s_paused = on; }
 void sprites_set_state(sprite_state_t st) { if (st < SPR_COUNT) s_want = st; }
+
+
+// ---- Wi-Fi pal upload support (sync.c)
+bool sprites_release_files(int timeout_ms)
+{
+    s_closed = false;
+    s_close_req = true;
+    for (int t = 0; t < timeout_ms && !s_closed; t += 20) vTaskDelay(pdMS_TO_TICKS(20));
+    return s_closed;
+}
+
+void sprites_reload(void)
+{
+    s_talk_still_dir[0] = 0;   // re-read the talk stills from the new files
+    s_reopen = true;
+}

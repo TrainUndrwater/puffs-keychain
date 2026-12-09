@@ -67,3 +67,8 @@ void sprites_voice_render(uint16_t *rgb, uint8_t *alpha, int w, int h, int ox, i
 // the card read buffer (internal DMA RAM) is freed for Wi-Fi.
 // (32 is HOLD_SYNC on main.)
 #define SPRITES_HOLD_TALK 64
+
+// Wi-Fi pal upload: close the open sprite file (call while held), and reload
+// the pal's files after its folder was replaced.
+bool sprites_release_files(int timeout_ms);
+void sprites_reload(void);

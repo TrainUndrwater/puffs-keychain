@@ -203,6 +203,115 @@ static esp_err_t h_sync(httpd_req_t *req)
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
+// ------------------------------------------------------- pal upload
+//
+// PUT  /api/sprites/<pal>/<state>.bin   one file into puffs/sprites/<pal>.new/
+// POST /api/sprites/<pal>/commit        <pal> -> <pal>.old-N, <pal>.new -> <pal>
+// Names are lowercase letters, digits, '-' and '_' only. Nothing is deleted.
+
+#define SPRITES_ROOT STORAGE_ROOT "/puffs/sprites"
+
+static bool safe_word(const char *s, size_t n)
+{
+    if (n < 1 || n > 24) return false;
+    for (size_t i = 0; i < n; i++) {
+        char c = s[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) return false;
+    }
+    return true;
+}
+
+// "/api/sprites/<pal>/<rest>": copies pal and rest; false if either is unsafe
+static bool sprite_uri(httpd_req_t *req, char *pal, char *rest)
+{
+    const char *p = req->uri + strlen("/api/sprites/");
+    const char *slash = strchr(p, '/');
+    if (!slash || !safe_word(p, slash - p)) return false;
+    memcpy(pal, p, slash - p);
+    pal[slash - p] = 0;
+    const char *r = slash + 1;
+    size_t n = strlen(r);
+    if (n > 4 && !strcmp(r + n - 4, ".bin") && safe_word(r, n - 4)) { strcpy(rest, r); return true; }
+    if (!strcmp(r, "commit")) { strcpy(rest, r); return true; }
+    return false;
+}
+
+static esp_err_t h_sprite_put(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    char pal[32], file[32], dir[96], path[128], part[136];
+    if (!sprite_uri(req, pal, file) || !strcmp(file, "commit"))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name");
+    if (req->content_len == 0 || req->content_len > 64 * 1024 * 1024)
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad size");
+    mkdir(SPRITES_ROOT, 0775);
+    snprintf(dir, sizeof(dir), SPRITES_ROOT "/%s.new", pal);
+    mkdir(dir, 0775);
+    snprintf(path, sizeof(path), "%s/%s", dir, file);
+    snprintf(part, sizeof(part), "%s.part", path);
+    int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0664);
+    if (fd < 0) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "can't write");
+    // the pal pauses so the card is ours; big DMA-capable chunks
+    sprites_hold(HOLD_SYNC, true);
+    size_t cap = 16384;
+    char *buf = heap_caps_malloc(cap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!buf) { cap = 4096; buf = heap_caps_malloc(cap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); }
+    int64_t t0 = esp_timer_get_time();
+    size_t left = req->content_len, have = 0;
+    bool ok = buf != NULL;
+    while (ok && left > 0) {
+        int n = httpd_req_recv(req, buf + have, cap - have < left ? cap - have : left);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n <= 0) { ok = false; break; }
+        have += n;
+        left -= n;
+        if (have == cap || left == 0) {
+            ok = write(fd, buf, have) == (ssize_t)have;
+            have = 0;
+        }
+    }
+    close(fd);
+    free(buf);
+    sprites_hold(HOLD_SYNC, false);
+    if (!ok) {
+        unlink(part);
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "upload failed");
+    }
+    unlink(path);
+    rename(part, path);
+    int ms = (int)((esp_timer_get_time() - t0) / 1000);
+    ESP_LOGI(TAG, "received %s/%s: %u B in %d ms = %d KB/s", pal, file, (unsigned)req->content_len, ms,
+             ms ? (int)(req->content_len / ms * 1000 / 1024) : 0);
+    return httpd_resp_sendstr(req, "ok");
+}
+
+static esp_err_t h_sprite_commit(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    char pal[32], what[32], cur[96], nw[96], old[112];
+    if (!sprite_uri(req, pal, what) || strcmp(what, "commit"))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name");
+    snprintf(cur, sizeof(cur), SPRITES_ROOT "/%s", pal);
+    snprintf(nw, sizeof(nw), SPRITES_ROOT "/%s.new", pal);
+    struct stat st;
+    if (stat(nw, &st) != 0) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "nothing uploaded");
+    sprites_hold(HOLD_SYNC, true);
+    sprites_release_files(1000);
+    bool ok = true;
+    if (stat(cur, &st) == 0) {   // keep the old set beside it: <pal>.old-1, -2, ...
+        for (int i = 1; i < 100; i++) {
+            snprintf(old, sizeof(old), "%s.old-%d", cur, i);
+            if (stat(old, &st) != 0) break;
+        }
+        ok = rename(cur, old) == 0;
+    }
+    if (ok) ok = rename(nw, cur) == 0;
+    sprites_reload();
+    sprites_hold(HOLD_SYNC, false);
+    ESP_LOGI(TAG, "pal %s: new files %s", pal, ok ? "in place" : "NOT swapped");
+    return ok ? httpd_resp_sendstr(req, "ok") : httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "swap failed");
+}
+
 // ----------------------------------------------------------- server, wi-fi
 
 static void start_server(void)
@@ -224,6 +333,8 @@ static void start_server(void)
         { .uri = "/api/files/*", .method = HTTP_DELETE, .handler = h_delete },
         { .uri = "/api/time",    .method = HTTP_POST,   .handler = h_time },
         { .uri = "/api/sync",    .method = HTTP_POST,   .handler = h_sync },
+        { .uri = "/api/sprites/*", .method = HTTP_PUT,  .handler = h_sprite_put },
+        { .uri = "/api/sprites/*", .method = HTTP_POST, .handler = h_sprite_commit },
     };
     for (int i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) httpd_register_uri_handler(s_server, &uris[i]);
     ESP_LOGI(TAG, "sync server up at http://%s.local", CONFIG_PUFFS_HOSTNAME);

@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""
+Send pal animations to the keychain over Wi-Fi (no need to take the card out).
+
+    python3 tools/puffs_upload_pals.py --host 10.0.4.191
+    python3 tools/puffs_upload_pals.py --host 10.0.4.191 --src ~/Puffs/sd-staging-v3 tansy
+
+Each pal's files go into puffs/sprites/<pal>.new on the keychain's card; when
+all of them arrived it swaps the folder in. The old set is kept beside it as
+<pal>.old-1 (nothing is deleted). Reads the token from
+~/.config/puffs/config.json and never prints it.
+"""
+import argparse
+import json
+import re
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--host", default="puffs.local", help="the keychain's IP address")
+ap.add_argument("--src", default=str(Path.home() / "Puffs/sd-staging-v3"), help="folder holding puffs/sprites/<pal>/")
+ap.add_argument("pals", nargs="*", help="which pals (default: all in --src)")
+args = ap.parse_args()
+
+token = json.loads((Path.home() / ".config/puffs/config.json").read_text())["token"]
+root = Path(args.src).expanduser() / "puffs" / "sprites"
+pals = args.pals or sorted(p.name for p in root.iterdir() if p.is_dir() and re.fullmatch(r"[a-z0-9_-]+", p.name))
+base = "http://" + args.host
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+opener = urllib.request.build_opener(_NoRedirect)
+
+
+def call(method, path, data=None, timeout=300):
+    req = urllib.request.Request(base + path, data=data, method=method,
+                                 headers={"X-Puffs-Token": token, "Content-Type": "application/octet-stream"})
+    with opener.open(req, timeout=timeout) as r:
+        return r.read()
+
+
+total_b, t_all = 0, time.time()
+for pal in pals:
+    files = sorted((root / pal).glob("*.bin"))
+    if not files:
+        print(f"{pal}: no .bin files in {root / pal}, skipping")
+        continue
+    size = sum(f.stat().st_size for f in files)
+    print(f"{pal}: {len(files)} files, {size / 1e6:.1f} MB")
+    for f in files:
+        t = time.time()
+        for attempt in range(3):
+            try:
+                call("PUT", f"/api/sprites/{pal}/{f.name}", f.read_bytes())
+                break
+            except Exception as e:
+                if attempt == 2:
+                    sys.exit(f"  {f.name}: failed ({e}). The old files are untouched; run this again.")
+                print(f"  {f.name}: retrying ({e})")
+                time.sleep(3)
+        dt = time.time() - t
+        total_b += f.stat().st_size
+        print(f"  {f.name}: {f.stat().st_size / 1e6:.1f} MB in {dt:.0f} s ({f.stat().st_size / dt / 1024:.0f} KB/s)")
+    call("POST", f"/api/sprites/{pal}/commit", b"")
+    print(f"{pal}: in place")
+dt = time.time() - t_all
+print(f"Done: {total_b / 1e6:.0f} MB in {dt / 60:.1f} min ({total_b / dt / 1024:.0f} KB/s)")
