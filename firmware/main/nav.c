@@ -17,6 +17,7 @@
 #include "sync.h"
 #include "mac_status.h"
 #include "talk.h"
+#include "nvs.h"
 #include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
 
 LV_FONT_DECLARE(puffs_font_bold_22);
@@ -59,6 +60,9 @@ static void scroll_newest(void)
 static lv_obj_t *s_n_status_label, *s_n_timer, *s_n_btn, *s_n_btn_label, *s_n_face;
 static int s_chat_count;
 
+static bool s_light;                    // light theme on (saved in NVS)
+static void theme_apply(lv_obj_t *root);
+static uint32_t theme_text(uint32_t dark_rgb);
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, const char *text)
 {
     lv_obj_t *l = lv_label_create(parent);
@@ -363,11 +367,14 @@ static void drag_cb(lv_event_t *e)
 #define A_CHAT    0xF2A33A
 #define A_PALS    0x2A2724
 #define A_SET     0x8E8A86
+#define A_THEME   0x5E5CE6   // Light/Dark tile: indigo
+static lv_obj_t *s_theme_label, *s_theme_cut;
+static void theme_toggle(void);
 #define A_SOON    0x2E2C2A
 #define A_INK     0xF3EDE4
 #define A_MUTED   0x8A847C
 #define A_GREEN   0x34D36B
-enum { TILE_CHAT, TILE_PALS, TILE_SETTINGS, TILE_CAMERA, TILES_N };
+enum { TILE_CHAT, TILE_PALS, TILE_SETTINGS, TILE_CAMERA, TILE_THEME, TILES_N };
 
 static lv_obj_t *s_pal_tile_img;
 static lv_obj_t *s_pal_tile_face;
@@ -445,6 +452,7 @@ static void tile_open(int which)
         break;
     case TILE_PALS: open_pals(); break;
     case TILE_SETTINGS: go(s_settings, LV_SCR_LOAD_ANIM_NONE); break;
+    case TILE_THEME: theme_toggle(); break;
     default: break;
     }
 }
@@ -482,7 +490,7 @@ static void build_apps(void)
     s_apps = new_screen();   // opaque, full screen, hidden
     lv_obj_set_style_bg_color(s_apps, lv_color_hex(A_BG), 0);
 
-    lv_obj_t *chat = app_tile(TILE_CHAT, 109, 160, A_CHAT, NULL, "Chat", false);
+    lv_obj_t *chat = app_tile(TILE_CHAT, 168, 165, A_CHAT, NULL, "Chat", false);
     // a speech bubble, iMessage style: a wide oval with a small tail at the
     // bottom left (a square turned 45 degrees, half tucked under the oval).
     // The page is static, so the turned square costs nothing per frame.
@@ -495,7 +503,7 @@ static void build_apps(void)
     lv_obj_align(bub, LV_ALIGN_CENTER, 0, -6);
     lv_obj_remove_flag(bub, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(tail, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_t *pals = app_tile(TILE_PALS, 233, 160, A_PALS, NULL, "Pals", false);
+    lv_obj_t *pals = app_tile(TILE_PALS, 298, 165, A_PALS, NULL, "Pals", false);
     // (no clip_corner: the picture has its rounded corners baked in)
     // a simple face until the pal's own picture loads from the card
     s_pal_tile_face = box(pals, 88, 88, LV_RADIUS_CIRCLE, 0xFFFFFF);
@@ -506,7 +514,16 @@ static void build_apps(void)
     }
     s_pal_tile_img = lv_image_create(pals);
     lv_obj_remove_flag(s_pal_tile_img, LV_OBJ_FLAG_CLICKABLE);
-    app_tile(TILE_SETTINGS, 357, 160, A_SET, LV_SYMBOL_SETTINGS, "Settings", false);
+    app_tile(TILE_SETTINGS, 168, 318, A_SET, LV_SYMBOL_SETTINGS, "Settings", false);
+    // Light / Dark: a half-moon (a white disc with a tile-coloured disc over it)
+    lv_obj_t *th = app_tile(TILE_THEME, 298, 318, A_THEME, NULL, "Dark", false);
+    s_theme_label = lv_obj_get_child(s_apps, lv_obj_get_index(th) + 1);   // the name under it
+    lv_obj_t *moon = box(th, 60, 60, LV_RADIUS_CIRCLE, 0xFFFFFF);
+    lv_obj_center(moon);
+    s_theme_cut = box(th, 50, 50, LV_RADIUS_CIRCLE, A_THEME);
+    lv_obj_align(s_theme_cut, LV_ALIGN_CENTER, 16, -12);
+    lv_obj_remove_flag(moon, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(s_theme_cut, LV_OBJ_FLAG_CLICKABLE);
 
     lv_obj_t *grab = box(s_apps, 54, 5, 3, 0x8E8A86);   // grabber pill at the top: drag down to close
     at(grab, 233, 30);
@@ -555,7 +572,7 @@ static void apps_tile_refresh(void)
             // rounded corners: black outside the corner circles
             int cx = x < R ? R - x : x >= T - R ? x - (T - R - 1) : 0;
             int cy = y < R ? R - y : y >= T - R ? y - (T - R - 1) : 0;
-            if (cx && cy && cx * cx + cy * cy > R * R) c = 0;
+            if (cx && cy && cx * cx + cy * cy > R * R) c = s_light ? 0xFFFF : 0;
             px[y * T + x] = c;
         }
     }
@@ -607,6 +624,7 @@ static uint16_t *scale_still(const uint16_t *src, int w, int h, int n, int dim25
                     r += c >> 11; g += (c >> 5) & 63; b += c & 31; cnt++;
                 }
             r = r * dim256 / cnt / 256; g = g * dim256 / cnt / 256; b = b * dim256 / cnt / 256;
+            if (s_light && r < 3 && g < 6 && b < 3) { r = 31; g = 63; b = 31; }   // black backdrop -> white page
             dst[y * n + x] = (uint16_t)((r << 11) | (g << 5) | b);
         }
     return dst;
@@ -659,7 +677,7 @@ static void pals_show(void)
     }
     lv_label_set_text(s_pal_title, PAL_NAME[s_pal_i]);
     for (int i = 0; i < PALS_N; i++)
-        lv_obj_set_style_bg_color(s_pal_dot[i], lv_color_hex(i == s_pal_i ? A_INK : 0x4A4642), 0);
+        lv_obj_set_style_bg_color(s_pal_dot[i], lv_color_hex(i == s_pal_i ? theme_text(A_INK) : (s_light ? 0xC7C7CC : 0x4A4642)), 0);
     bool here = pal_still(s_pal_i) && sprites_pal_present(PAL_DIR[s_pal_i]);
     bool current = strcmp(sprites_pal(), PAL_DIR[s_pal_i]) == 0;
     if (current) lv_obj_remove_flag(s_pal_check, LV_OBJ_FLAG_HIDDEN);
@@ -669,7 +687,7 @@ static void pals_show(void)
     else lv_obj_remove_flag(s_pal_btn, LV_OBJ_FLAG_HIDDEN);
     lv_label_set_text(s_pal_btn_label, here ? "Choose" : "Not on card");
     lv_obj_set_style_bg_opa(s_pal_btn, here ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-    lv_obj_set_style_text_color(s_pal_btn_label, lv_color_hex(here ? 0x0E2A17 : A_MUTED), 0);
+    lv_obj_set_style_text_color(s_pal_btn_label, lv_color_hex(here ? 0x0E2A17 : theme_text(A_MUTED)), 0);
     lv_obj_set_width(s_pal_btn, here ? 150 : 220);
     at(s_pal_btn, 233, 428);
 }
@@ -990,7 +1008,7 @@ enum { KIND_NONE, KIND_HINT, KIND_TIME, KIND_YOU, KIND_PAL };
 
 static lv_font_t s_chat_font;      // CHAT_FONT_BASE + fallback for curly quotes, ellipsis, degree
 static int s_bubble_r;             // corner radius: half a one-line bubble
-static lv_image_dsc_t s_tail_dsc[2];   // [0] yours (bottom-right), [1] the pal's (bottom-left)
+static lv_image_dsc_t s_tail_dsc[3];   // [0] yours (bottom-right), [1] the pal's (bottom-left), [2] the pal's in light mode
 static int64_t s_last_msg_ms;      // uptime of the newest bubble, 0 = no conversation yet
 
 // Apple's "swoosh" tail, drawn once into PSRAM as ARGB8888 with 4x4
@@ -1105,6 +1123,7 @@ static void build_chat(void)
     s_bubble_r = (lv_font_get_line_height(&s_chat_font) + 2 * CHAT_PAD_V + 1) / 2;
     make_tail(&s_tail_dsc[0], CHAT_C_YOU, false);
     make_tail(&s_tail_dsc[1], CHAT_C_PAL, true);
+    make_tail(&s_tail_dsc[2], 0xE9E9EB, true);   // light mode
 
     // a black full-screen sheet on home that slides down from the top
     s_chat_sheet = box(s_home, 466, 466, 0, CHAT_C_BG);
@@ -1227,7 +1246,7 @@ static lv_obj_t *bubble(const char *text, bool you)
     lv_obj_set_width(l, LV_SIZE_CONTENT);
     lv_obj_set_style_max_width(l, CHAT_BUBBLE_MAX - 2 * CHAT_PAD_H, 0);
 
-    lv_image_dsc_t *td = &s_tail_dsc[you ? 0 : 1];
+    lv_image_dsc_t *td = &s_tail_dsc[you ? 0 : s_light ? 2 : 1];
     if (td->data) {
         lv_obj_t *tail = lv_image_create(row);
         lv_obj_remove_flag(tail, LV_OBJ_FLAG_CLICKABLE);
@@ -1237,6 +1256,7 @@ static lv_obj_t *bubble(const char *text, bool you)
         else lv_obj_align(tail, LV_ALIGN_BOTTOM_LEFT, -CHAT_TAIL_OUT, 0);
     }
     s_last_msg_ms = esp_timer_get_time() / 1000;
+    if (s_light) theme_apply(row);
     regroup();
     return l;
 }
@@ -1625,7 +1645,7 @@ static void settings_tick(void)
     lv_label_set_text_fmt(s_set_val[SET_SYNC], n == 1 ? "%d file" : "%d files", n);
     bool aon = audio_ambient_enabled();
     lv_label_set_text(s_set_val[SET_AON], CONFIG_PUFFS_MILESTONE < 3 ? "Not in this build" : aon ? "On" : "Off");
-    lv_obj_set_style_text_color(s_set_val[SET_AON], lv_color_hex(aon ? COL_AON : 0xFFFFFF), 0);
+    lv_obj_set_style_text_color(s_set_val[SET_AON], lv_color_hex(aon ? COL_AON : theme_text(0xFFFFFF)), 0);
     lv_label_set_text(s_set_foot, p.charging ? LV_SYMBOL_CHARGE " Charging" : (p.usb ? "Plugged in" : ""));
 }
 
@@ -1735,7 +1755,7 @@ static void status_bar_tick(void)
     }
     // Wi-Fi: bright when strong, dim when weak, dark when off
     int rssi = sync_rssi();
-    set_color_if_changed(s_sb_wifi, rssi == 0 ? 0x4A4642 : rssi > -60 ? 0xFFFFFF : rssi > -72 ? 0xBDB3A6 : 0x7A746C);
+    set_color_if_changed(s_sb_wifi, theme_text(rssi == 0 ? 0x4A4642 : rssi > -60 ? 0xFFFFFF : rssi > -72 ? 0xBDB3A6 : 0x7A746C));
     // battery
     power_status_t p = power_read();
     char b[16];
@@ -1747,10 +1767,137 @@ static void status_bar_tick(void)
     if (!p.battery) snprintf(b, sizeof(b), "%s", p.usb ? LV_SYMBOL_CHARGE : "");
     else snprintf(b, sizeof(b), "%s", p.charging ? LV_SYMBOL_CHARGE : sym);   // charging: just the bolt (owner)
     set_if_changed(s_sb_batt, b);
-    set_color_if_changed(s_sb_batt, !p.battery ? 0xFFFFFF : p.percent < 12 && !p.usb ? COL_RED : 0x34D36B);
+    set_color_if_changed(s_sb_batt, !p.battery ? theme_text(0xFFFFFF) : p.percent < 12 && !p.usb ? COL_RED : 0x34D36B);
 }
 
 // --------------------------------------------------------------- public
+
+// ------------------------------------------------------------------ theme
+//
+// Light mode, iOS style. Every screen except home (the pal stays on black)
+// is built with the dark colours; theme_apply walks a screen and swaps each
+// colour for its light partner (or back), so the builders stay simple.
+// Black/white backgrounds swap only on big objects (pages, sheets, the
+// status bar): small white shapes (icons) keep their colour. Text swaps only
+// where it sits on a swapped background, so white text on the blue bubbles
+// and coloured tiles stays white.
+typedef struct { uint32_t dark, light; } tpair_t;
+static const tpair_t T_BG[] = {
+    { 0x262628, 0xE9E9EB },   // the pal's chat bubble
+    { 0x2A2724, 0xE5E5EA },   // empty-pal disc, separators
+    { 0x2E2C2A, 0xD1D1D6 },
+    { 0x4A4642, 0xC7C7CC },   // page dots (off)
+    { 0x6A6662, 0xBDBDC2 },   // home bars
+    { 0x6E6862, 0xE5E5EA },   // toast
+};
+static const tpair_t T_TEXT[] = {
+    { 0xFFFFFF, 0x000000 },
+    { 0xF3EDE4, 0x1C1C1E },   // A_INK
+    { 0xBDB3A6, 0x6C6C70 },   // muted
+    { 0x8A847C, 0x8A8A8E },
+    { 0x7E766D, 0x8E8E92 },
+    { 0x7A746C, 0xAEAEB2 },   // weak Wi-Fi
+    { 0x4A4642, 0xC7C7CC },   // Wi-Fi off
+};
+
+static uint32_t tmap(const tpair_t *t, int n, uint32_t rgb, bool to_light)
+{
+    for (int i = 0; i < n; i++) {
+        if (to_light && t[i].dark == rgb) return t[i].light;
+        if (!to_light && t[i].light == rgb) return t[i].dark;
+    }
+    return rgb;
+}
+#define TN(a) ((int)(sizeof(a) / sizeof((a)[0])))
+
+static uint32_t theme_text(uint32_t dark_rgb)
+{
+    return s_light ? tmap(T_TEXT, TN(T_TEXT), dark_rgb, true) : dark_rgb;
+}
+
+static uint32_t rgb_of(lv_color_t c) { return lv_color_to_u32(c) & 0xFFFFFF; }
+
+// the colour behind o: the nearest ancestor (or o) with an opaque background
+static uint32_t backdrop(lv_obj_t *o)
+{
+    for (; o; o = lv_obj_get_parent(o))
+        if (lv_obj_get_style_bg_opa(o, 0) >= LV_OPA_50) return rgb_of(lv_obj_get_style_bg_color(o, 0));
+    return s_light ? 0xFFFFFF : 0x000000;
+}
+
+static bool page_bg(uint32_t rgb) { return rgb == 0x000000 || rgb == 0xFFFFFF || rgb == 0x1C1C1E || rgb == 0xF2F2F7; }
+
+static void theme_obj(lv_obj_t *o)
+{
+    bool L = s_light;
+    uint32_t bg = rgb_of(lv_obj_get_style_bg_color(o, 0));
+    if (lv_obj_get_width(o) >= 300 && (bg == 0x000000 || bg == 0xFFFFFF)) {
+        uint32_t want = L ? 0xFFFFFF : 0x000000;
+        lv_obj_set_style_bg_color(o, lv_color_hex(want), 0);
+        uint32_t g = rgb_of(lv_obj_get_style_bg_grad_color(o, 0));
+        if (g == 0x000000 || g == 0xFFFFFF) lv_obj_set_style_bg_grad_color(o, lv_color_hex(want), 0);
+    } else {
+        uint32_t m = tmap(T_BG, TN(T_BG), bg, L);
+        if (m != bg) lv_obj_set_style_bg_color(o, lv_color_hex(m), 0);
+    }
+    if (lv_obj_check_type(o, &lv_label_class)) {
+        uint32_t tc = rgb_of(lv_obj_get_style_text_color(o, 0));
+        uint32_t under = backdrop(lv_obj_get_parent(o));
+        bool on_page = page_bg(under) || tmap(T_BG, TN(T_BG), under, !L) != under;
+        if (on_page) {
+            uint32_t m = tmap(T_TEXT, TN(T_TEXT), tc, L);
+            if (m != tc) lv_obj_set_style_text_color(o, lv_color_hex(m), 0);
+        }
+    }
+    uint32_t n = lv_obj_get_child_count(o);
+    for (uint32_t i = 0; i < n; i++) theme_obj(lv_obj_get_child(o, i));
+}
+
+static void theme_apply(lv_obj_t *root)
+{
+    if (root) theme_obj(root);
+}
+
+static void theme_apply_all(void)
+{
+    lv_obj_t *roots[] = { s_apps, s_pals, s_settings, s_notes, s_chat_sheet };
+    for (int i = 0; i < (int)(sizeof(roots) / sizeof(roots[0])); i++) theme_apply(roots[i]);
+    // the pal's chat tails are pictures: swap them
+    if (s_chat_list) {
+        uint32_t n = lv_obj_get_child_count(s_chat_list);
+        for (uint32_t i = 0; i < n; i++) {
+            lv_obj_t *row = lv_obj_get_child(s_chat_list, i);
+            if (kind_of(row) == KIND_PAL && lv_obj_get_child_count(row) > 1)
+                lv_image_set_src(lv_obj_get_child(row, 1), &s_tail_dsc[s_light ? 2 : 1]);
+        }
+    }
+    if (s_chat_list) lv_obj_set_style_bg_color(s_chat_list, lv_color_hex(s_light ? 0x000000 : CHAT_C_SCROLL), LV_PART_SCROLLBAR);
+    if (s_theme_label) lv_label_set_text(s_theme_label, s_light ? "Light" : "Dark");
+    if (s_theme_cut) lv_obj_align(s_theme_cut, LV_ALIGN_CENTER, s_light ? 40 : 16, s_light ? -40 : -12);   // full disc = sun
+    // pal pictures are re-made with the new backdrop next time they're shown
+    for (int i = 0; i < PALS_N; i++) {
+        s_pal_tried[i] = false;
+        for (int k = 0; k < 2; k++) {
+            if (s_pal_px[i][k]) { lv_image_cache_drop(s_pal_px[i][k]); heap_caps_free(s_pal_px[i][k]); s_pal_px[i][k] = NULL; }
+        }
+    }
+    for (int k = 0; k < 3; k++) if (s_pal_img[k]) lv_image_set_src(s_pal_img[k], NULL);
+    apps_tile_refresh();
+    lv_obj_invalidate(lv_screen_active());
+}
+
+static void theme_toggle(void)
+{
+    s_light = !s_light;
+    nvs_handle_t n;
+    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) {
+        nvs_set_u8(n, "light", s_light);
+        nvs_commit(n);
+        nvs_close(n);
+    }
+    ESP_LOGI("nav", "theme: %s", s_light ? "light" : "dark");
+    theme_apply_all();
+}
 
 void nav_init(lv_obj_t *home)
 {
@@ -1775,6 +1922,11 @@ void nav_init(lv_obj_t *home)
         lv_obj_add_event_cb(panels[i], notes_drag_cb, LV_EVENT_PRESS_LOST, NULL);
     }
     // home has no home bar: the gestures are implied (panels keep theirs)
+    nvs_handle_t nh;
+    uint8_t light = 0;
+    if (nvs_open("puffs", NVS_READONLY, &nh) == ESP_OK) { nvs_get_u8(nh, "light", &light); nvs_close(nh); }
+    s_light = light;
+    if (s_light) theme_apply_all();
     apps_tile_refresh();
     lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_PRESSING, NULL);
