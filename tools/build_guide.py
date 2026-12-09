@@ -986,6 +986,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Nunito,system-
 html{scroll-padding-top:72px;scroll-behavior:smooth}
 a{color:var(--orange)} code{background:var(--code);padding:1px 6px;border-radius:6px;font-size:.88em;overflow-wrap:anywhere}
 pre{background:#1b1714;color:#f3ede4;padding:16px 18px;border-radius:14px;overflow-x:auto;font-size:14px}
+pre code{background:none;padding:0;border-radius:0;color:inherit;font-size:inherit;overflow-wrap:normal;white-space:pre}
 .wrap{max-width:1100px;margin:0 auto;padding:0 max(4vw,16px)}
 .hero{background:#1b1714;color:#f3ede4;padding:clamp(28px,5vw,64px) 0}
 .hero .wrap{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:clamp(20px,4vw,56px);align-items:center}
