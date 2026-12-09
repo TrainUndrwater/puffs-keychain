@@ -102,7 +102,7 @@ class SyncTest(unittest.TestCase):
         model = t / "model.bin"
         model.write_bytes(b"x")
         self.cfg = dict(puffs_sync.DEFAULTS, device=f"http://127.0.0.1:{self.srv.server_port}",
-                        token=TOKEN, vault=str(t / "vault"), audio_dir=str(t / "audio"),
+                        token=TOKEN, vault=str(t / "vault"), folder="Puffs", audio_dir=str(t / "audio"),
                         whisper_bin=str(whisper), model=str(model))
 
     def tearDown(self):

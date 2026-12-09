@@ -38,7 +38,7 @@ DEFAULTS = {
     "device": "http://puffs.local",
     "token": "",
     "vault": str(Path.home() / "Documents" / "Puffs"),
-    "folder": "Puffs",
+    "folder": "",          # "" = straight into the vault root
     "audio_dir": str(Path.home() / "Puffs" / "audio"),
     "whisper_bin": "whisper-cli",
     "model": str(Path.home() / "Puffs" / "models" / "ggml-base.en.bin"),
@@ -435,16 +435,26 @@ def main(argv=None) -> int:
 
     dev = Device(cfg["device"], cfg["token"])
     log(f"writing Markdown to {Path(cfg['vault']) / cfg['folder']}")
+    misses = 0
     while True:
         try:
             n = sync_once(cfg, dev)
+            misses = 0
             if n:
                 log(f"synced {n} recording(s)")
         except urllib.error.HTTPError as e:
             log(f"device said {e.code}: {e.reason}" + (" (check the token)" if e.code == 401 else ""))
         except (urllib.error.URLError, OSError) as e:
-            if args.once:
-                log(f"device not reachable ({e}). Is it plugged in and on Wi-Fi?")
+            # A dropped connection mid-pass (Wi-Fi hiccup, the keychain
+            # restarting) is retried; finished files are already off the
+            # keychain, so the next pass resumes where this one stopped.
+            misses += 1
+            if misses <= 5:
+                log(f"device not reachable ({e}); retrying in 15 s ({misses}/5)")
+                time.sleep(15)
+                continue
+            log(f"device not reachable ({e}). Is it plugged in and on Wi-Fi?")
+            misses = 0
         except subprocess.CalledProcessError as e:
             log(f"whisper failed: {e.stderr.decode(errors='replace')[-400:]}")
         if args.once:

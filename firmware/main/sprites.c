@@ -196,7 +196,7 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 // each frame wipes the old bars.
 #define V_A0      (12.0f * (float)M_PI / 180.0f)
 #define V_A1      (78.0f * (float)M_PI / 180.0f)
-#define V_BAND    44        // band width, px (wide: the bars are big and cartoony)
+#define V_BAND    58        // band width, px (wide: the bars are big and cartoony)
 #define V_INSET   12        // outer edge, px in from the glass
 #define V_BARS    13        // level history (the newest drives the bars)
 #define V_FAT     5         // big bouncy bars
@@ -279,14 +279,14 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     // they overshoot and wobble like a cartoon.
     static float pos[V_FAT], vel[V_FAT];
     static int64_t last_us;
-    static const float weight[V_FAT] = { 0.55f, 0.85f, 1.0f, 0.8f, 0.6f };
+    static const float weight[V_FAT] = { 0.75f, 0.95f, 1.0f, 0.9f, 0.8f };
     int64_t now = esp_timer_get_time();
     float dt = last_us ? (now - last_us) / 1e6f : 0.03f;
     last_us = now;
     if (dt > 0.05f) dt = 0.05f;
     float lvl = s_vhist[s_vhead] / 255.0f;
     float bar_r = 6.0f;                                   // 12 px thick, round ends
-    float maxhl = V_BAND / 2.0f - bar_r - 3.0f;           // stays inside the band
+    float maxhl = V_BAND / 2.0f - bar_r - 2.0f;           // stays inside the band
     for (int i = 0; i < V_FAT; i++) {
         // a little per-bar wiggle so equal levels don't look like one block
         float wig = 0.12f * sinf(now / 1e6f * (7.0f + 2.3f * i) + i);

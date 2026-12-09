@@ -705,9 +705,10 @@ void avatar_tick(void)
         lv_obj_set_style_arc_opa(s_ring, opa, LV_PART_INDICATOR);
     }
     if (s_mood == MOOD_ASKING) {
-        // voice bars: speech here peaks around -45..-30 dBFS
+        // voice bars: speech here peaks around -45..-30 dBFS; ordinary
+        // speech (-50..-38) should already swing the bars most of the way
         float db = audio_level_dbfs();
-        sprites_voice_level((db + 62.0f) / 30.0f);
+        sprites_voice_level((db + 60.0f) / 18.0f);
     }
     bsp_display_unlock();
 }

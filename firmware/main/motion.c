@@ -40,7 +40,8 @@ static SemaphoreHandle_t s_irq;
 #define POLL_MS          20      // burst sampling, 50 Hz
 #define BURST_QUIET_MS   1500    // steady this long: back to sleep on INT2
 #define SHAKE_LEVEL      1.0f    // energy for "dizzy"
-#define BIG_SHAKE_LEVEL  3.2f    // energy for "falls over"
+#define DIZZY_SHAKE_MS   2500    // continuous shaking before dizzy
+#define FALL_SHAKE_MS    4000    // ... and before falling over
 #define SHAKE_COOLDOWN   3000    // ms between reactions
 #define RAISE_ANGLE_DEG  30.0f
 #define RAISE_STILL_MS   250
@@ -114,7 +115,7 @@ static void burst(int64_t *clock)
 {
     float g[3], slow[3] = { s_rest[0], s_rest[1], s_rest[2] };
     float energy = 0;
-    int64_t still_ms = 0;
+    int64_t still_ms = 0, shaking_ms = 0, calm_ms = 0;
     bool raised = false;
     TickType_t t = xTaskGetTickCount();
     for (int64_t start = *clock; *clock - start < 15000; *clock += POLL_MS) {
@@ -125,15 +126,22 @@ static void burst(int64_t *clock)
         // shake: energy builds with jolts away from 1 g and drains over ~0.5 s
         float jolt = fabsf(mag - 1.0f) - 0.35f;
         energy = energy * 0.94f + (jolt > 0 ? jolt : 0);
-        if (*clock - s_last_shake > SHAKE_COOLDOWN && energy > SHAKE_LEVEL) {
-            if (energy > BIG_SHAKE_LEVEL) {
-                { ESP_LOGI(TAG, "big shake: fall"); app_post(EV_SHAKE, 2); }
+        // Only sustained, vigorous shaking counts: energy has to stay up
+        // (gaps under ~0.25 s allowed) for 2.5 s before dizzy and 4 s before
+        // falling over. Walking, handling or one jolt never gets there.
+        if (energy > SHAKE_LEVEL) { shaking_ms += POLL_MS; calm_ms = 0; }
+        else if ((calm_ms += POLL_MS) > 250) shaking_ms = 0;
+        if (*clock - s_last_shake > SHAKE_COOLDOWN) {
+            if (shaking_ms >= FALL_SHAKE_MS) {
+                ESP_LOGI(TAG, "big shake (%d ms): fall", (int)shaking_ms);
+                app_post(EV_SHAKE, 2);
                 s_last_shake = *clock;
-                energy = 0;
-            } else if (jolt <= 0) {   // the shake has eased off
-                { ESP_LOGI(TAG, "shake: dizzy"); app_post(EV_SHAKE, 1); }
+                shaking_ms = 0; energy = 0;
+            } else if (shaking_ms >= DIZZY_SHAKE_MS && energy < SHAKE_LEVEL) {   // eased off after 2.5 s+
+                ESP_LOGI(TAG, "shake (%d ms): dizzy", (int)shaking_ms);
+                app_post(EV_SHAKE, 1);
                 s_last_shake = *clock;
-                energy = 0;
+                shaking_ms = 0; energy = 0;
             }
         }
 

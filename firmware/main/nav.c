@@ -876,15 +876,15 @@ static void notes_tick(bool rec)
 #define CHAT_FONT_TIME  (&lv_font_montserrat_16)
 #define CHAT_FONT_HINT  (&s_chat_font)
 
-// Layout (466 x 466 round glass). The column is 322 wide, x 72..394; the newest
+// Layout (466 x 466 round glass). The column is 426 wide, x 20..446 (bubbles may clip on the round edge); the newest
 // bubble's bottom edge sits at y = 388 (78 px up from the bottom).
-#define CHAT_COL_X      72
-#define CHAT_COL_W      322
+#define CHAT_COL_X      20
+#define CHAT_COL_W      426
 #define CHAT_LIST_W     420                              // scrollbar lands at x ~ 416
 #define CHAT_PAD_BOTTOM 12                               // CHAT_LIST_H - 12 = 388
 #define CHAT_PAD_TOP    56                               // oldest message clears the top fade
 #define CHAT_FADE_H     44                               // black-to-clear strip at the top
-#define CHAT_BUBBLE_MAX (CHAT_COL_W * 80 / 100)          // 257
+#define CHAT_BUBBLE_MAX (CHAT_COL_W * 88 / 100)          // 374: long messages fit more per line
 #define CHAT_PAD_H      16
 #define CHAT_PAD_V      11
 #define CHAT_LINE_GAP   2                                // extra px between wrapped lines
@@ -1023,7 +1023,7 @@ static void build_chat(void)
     lv_obj_t *chat = s_chat_sheet;
 
     // a scrolling column from the very top down to y = CHAT_LIST_H, above the
-    // grabber. Rows are the 322 px column (x 72..394); the newest bubble's
+    // grabber. Rows are the 426 px column (x 20..446); the newest bubble's
     // bottom edge sits at y = 388.
     s_chat_list = lv_obj_create(chat);
     lv_obj_remove_style_all(s_chat_list);

@@ -87,3 +87,7 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
 # LVGL draw threads (plain xTaskCreate: internal stacks); 4 KB measured enough below
 CONFIG_LV_DRAW_THREAD_STACK_SIZE=4096
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+
+# Catch heap overruns at the source (cheap): a crash in the display SPI
+# driver on 9 Dec looked like corrupted internal-RAM state
+CONFIG_HEAP_POISONING_LIGHT=y
