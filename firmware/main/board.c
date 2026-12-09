@@ -43,9 +43,53 @@ esp_err_t __real_esp_lcd_new_panel_io_spi(esp_lcd_spi_bus_handle_t bus, const es
 esp_err_t __wrap_esp_lcd_new_panel_io_spi(esp_lcd_spi_bus_handle_t bus, const esp_lcd_panel_io_spi_config_t *cfg,
                                           esp_lcd_panel_io_handle_t *ret_io)
 {
-    esp_err_t e = __real_esp_lcd_new_panel_io_spi(bus, cfg, ret_io);
+    // Waveshare clocks the screen's QSPI link at 40 MHz (about 22 ms to send a
+    // full frame). The ESP32-S3 can drive a write-only link at 80 MHz.
+    esp_lcd_panel_io_spi_config_t fast = *cfg;
+    fast.pclk_hz = CONFIG_PUFFS_LCD_PCLK_MHZ * 1000 * 1000;
+    esp_err_t e = __real_esp_lcd_new_panel_io_spi(bus, &fast, ret_io);
     if (e == ESP_OK && ret_io) s_lcd_io = *ret_io;
     return e;
+}
+
+// The BSP puts LVGL's two 50-line draw buffers in PSRAM. Those aren't
+// aligned for DMA, so every strip is first copied into internal RAM before
+// it goes to the screen (and full-screen PSRAM buffers fail outright: the
+// copy doesn't fit). Draw straight into internal DMA RAM instead; fall back
+// to the BSP's buffers if there isn't room.
+lv_display_t *__real_esp_lv_adapter_register_display(const esp_lv_adapter_display_config_t *cfg);
+lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_display_config_t *cfg)
+{
+    esp_lv_adapter_display_config_t fast = *cfg;
+    fast.profile.use_psram = false;
+    fast.profile.buffer_height = 40;   // 2 x 466 x 40 x 2 bytes = ~75 KB internal
+    lv_display_t *d = __real_esp_lv_adapter_register_display(&fast);
+    if (d) {
+        ESP_LOGI(TAG, "LVGL draw buffers in internal RAM");
+        return d;
+    }
+    ESP_LOGW(TAG, "not enough internal RAM for draw buffers, using PSRAM");
+    return __real_esp_lv_adapter_register_display(cfg);
+}
+
+// The BSP mounts the microSD card at the default 20 MHz. The card's 1-bit bus
+// then tops out near 2.5 MB/s, too slow to stream smooth sprites. Ask for 40 MHz.
+#include "esp_vfs_fat.h"
+#include "driver/sdmmc_host.h"
+esp_err_t __real_esp_vfs_fat_sdmmc_mount(const char *base, const sdmmc_host_t *host, const void *slot,
+                                         const esp_vfs_fat_mount_config_t *cfg, sdmmc_card_t **card);
+esp_err_t __wrap_esp_vfs_fat_sdmmc_mount(const char *base, const sdmmc_host_t *host, const void *slot,
+                                         const esp_vfs_fat_mount_config_t *cfg, sdmmc_card_t **card)
+{
+    sdmmc_host_t fast = *host;
+    fast.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
+    esp_err_t e = __real_esp_vfs_fat_sdmmc_mount(base, &fast, slot, cfg, card);
+    if (e == ESP_OK) {
+        ESP_LOGI(TAG, "microSD bus %d kHz", (*card)->real_freq_khz);
+        return e;
+    }
+    ESP_LOGW(TAG, "microSD at 40 MHz failed (%s), trying the default speed", esp_err_to_name(e));
+    return __real_esp_vfs_fat_sdmmc_mount(base, host, slot, cfg, card);
 }
 
 esp_err_t board_display_idle(bool on)

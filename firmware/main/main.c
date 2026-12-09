@@ -1,6 +1,7 @@
 // Puffs: a privacy-first keychain recorder with a round screen.
 // Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (-B). See docs/MILESTONES.md.
 #include <stdio.h>
+#include "display/lv_display_private.h"   // FPS label position
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -155,6 +156,8 @@ void app_main(void)
     if (use_audio) {
         storage_init();
         if (audio_init() == ESP_OK) audio_start();
+    } else {
+        storage_init();   // milestone 1: only for the hi-fi sprites on the card
     }
     buttons_start();
 
@@ -163,6 +166,14 @@ void app_main(void)
     }
 
     avatar_init();
+#if LV_USE_PERF_MONITOR
+    // LVGL puts the FPS counter against the screen's edge; on a round screen
+    // that's partly outside the glass. Pull it inside the circle.
+    bsp_display_lock(-1);
+    lv_display_t *disp = lv_display_get_default();
+    if (disp && disp->perf_label) lv_obj_align(disp->perf_label, LV_ALIGN_TOP_MID, 0, 34);
+    bsp_display_unlock();
+#endif
     nav_init(lv_screen_active());   // swipe up: tray, swipe down: chat
 #if CONFIG_PUFFS_RAISE_TO_WAKE
     if (motion_start() != ESP_OK) ESP_LOGW(TAG, "motion sensor not found: no raise to wake");
@@ -394,6 +405,27 @@ void app_main(void)
                 show_status_line();
                 status_until = now_ms() + 4000;
             }
+        }
+
+        // Milestone 1 demo: step through every mood by itself, named on screen.
+        static int64_t next_demo;
+        static const char *DEMO_NAMES[MOOD_COUNT] = {
+            "idle", "listening", "note", "thinking", "saved", "muted", "error", "asking",
+            "talking", "working", "confirm", "sleep", "dizzy", "fall", "wake" };
+        if (MILESTONE == 1 && CONFIG_PUFFS_DEMO_CYCLE_SEC > 0 && now_ms() >= next_demo) {
+            if (next_demo) demo_mood = (demo_mood + 1) % MOOD_COUNT;
+            next_demo = now_ms() + CONFIG_PUFFS_DEMO_CYCLE_SEC * 1000LL;
+            overlay = (mood_t)demo_mood;
+            overlay_until = now_ms() + 600000;
+            screen_wake();   // keep the screen on while the demo runs
+            char line[48];
+            snprintf(line, sizeof(line), "%d/%d  %s", demo_mood + 1, MOOD_COUNT, DEMO_NAMES[demo_mood]);
+            ESP_LOGI(TAG, "demo mood %s", line);
+            shown = (mood_t)-1;   // set the mood first, then the label (moods may set their own text)
+            avatar_set_mood(overlay);
+            shown = overlay;
+            avatar_set_status(line);
+            status_until = 0;
         }
 
         // What should the critter look like right now?

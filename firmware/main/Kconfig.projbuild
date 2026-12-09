@@ -84,6 +84,13 @@ menu "Puffs keychain recorder"
     endmenu
 
     menu "Screen"
+        config PUFFS_DEMO_CYCLE_SEC
+            int "Milestone 1: show each mood for this many seconds, then the next (0 = BOOT only)"
+            default 6
+            range 0 600
+            help
+                Cycles through every mood (and its sprite row) by itself, with
+                the mood's name on screen, to check how each animation runs.
         config PUFFS_SPRITE_SET
             string "Hi-fi character on the microSD card"
             default "tansy"
@@ -131,8 +138,15 @@ menu "Puffs keychain recorder"
             default y
         config PUFFS_BRIGHTNESS
             int "Brightness (percent)"
-            default 70
+            default 100
             range 5 100
+        config PUFFS_LCD_PCLK_MHZ
+            int "Screen QSPI clock (MHz)"
+            default 80
+            range 20 80
+            help
+                Waveshare uses 40. 80 halves the time to send a frame.
+                Go back to 40 if the picture shows noise or wrong colours.
     endmenu
 
     menu "Wi-Fi sync"

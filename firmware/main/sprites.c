@@ -1,10 +1,12 @@
 #include "sprites.h"
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "bsp/esp-bsp.h"
 #include "storage.h"
 
@@ -50,7 +52,6 @@ static FILE *open_file(const char *name, sprite_hdr_t *h)
         fclose(f);
         return NULL;
     }
-    setvbuf(f, NULL, _IOFBF, 16384);
     return f;
 }
 
@@ -78,11 +79,36 @@ static void player_task(void *arg)
             }
         }
         TickType_t t0 = xTaskGetTickCount();
-        if (frame == h.frames) {
+        int fd = fileno(f);   // frames are read with read(): stdio would fetch them in small pieces
+        if (frame == 0 || frame == h.frames) {
             frame = 0;
-            fseek(f, sizeof(h), SEEK_SET);
+            lseek(fd, sizeof(h), SEEK_SET);
         }
-        if (fread(s_buf[slot], 1, frame_bytes, f) != frame_bytes) {
+        int64_t r0 = esp_timer_get_time();
+        // Read through a 32 KB internal DMA buffer: reading straight into the
+        // PSRAM frame makes the SD driver fetch one 512-byte sector at a time.
+        static uint8_t *bounce;
+        if (!bounce) bounce = heap_caps_malloc(32768, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        size_t got = 0;
+        if (bounce) {
+            ssize_t k;
+            while (got < frame_bytes &&
+                   (k = read(fd, bounce, frame_bytes - got < 32768 ? frame_bytes - got : 32768)) > 0) {
+                memcpy(s_buf[slot] + got, bounce, k);
+                got += k;
+            }
+        } else {
+            got = read(fd, s_buf[slot], frame_bytes);
+        }
+        static int64_t read_us, n_read;   // how fast the card delivers frames
+        read_us += esp_timer_get_time() - r0;
+        if (++n_read == 100) {
+            ESP_LOGI(TAG, "card read: %d ms per %d KB frame (%.1f MB/s); playing %d frames per %d ms",
+                     (int)(read_us / 100 / 1000), (int)(frame_bytes / 1024),
+                     frame_bytes * 100.0 / read_us, h.frames, h.loop_ms);
+            read_us = n_read = 0;
+        }
+        if (got != frame_bytes) {
             fclose(f);
             f = NULL;
             continue;

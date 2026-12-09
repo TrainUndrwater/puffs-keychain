@@ -21,10 +21,14 @@ idf_component_register(
         "puffs_font_bold_22.c"
     INCLUDE_DIRS "."
     REQUIRES
-        esp_driver_gpio esp_driver_i2c esp_timer nvs_flash fatfs vfs
+        esp_driver_gpio esp_driver_i2c esp_driver_sdmmc esp_timer nvs_flash fatfs vfs
         esp_wifi esp_netif esp_event esp_http_server esp_http_client json
         XPowersLib
     PRIV_REQUIRES esp-sr
 )
 # board.c catches the display's panel IO handle (for the CO5300 Idle mode).
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_new_panel_io_spi")
+# board.c also moves LVGL's draw buffers from PSRAM to internal RAM (faster drawing).
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lv_adapter_register_display")
+# board.c also mounts the microSD card at 40 MHz instead of 20.
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_vfs_fat_sdmmc_mount")
