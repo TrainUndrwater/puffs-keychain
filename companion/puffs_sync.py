@@ -348,10 +348,16 @@ def sync_once(cfg: dict, dev: Device) -> int:
             audio_dir = Path(cfg["audio_dir"]) / f"{when:%Y}" / f"{when:%m}"
             audio_dir.mkdir(parents=True, exist_ok=True)
             dest = audio_dir / name
+            if cfg.get("copy_only") and dest.exists() and dest.stat().st_size == item.get("size"):
+                continue   # already copied; waits on the keychain for transcription
             size = dev.download(name, dest, item.get("size"))
             if size != item.get("size", size):
                 log(f"{name}: size mismatch ({size} vs {item['size']}), will retry next time")
                 dest.unlink(missing_ok=True)
+                continue
+            if cfg.get("copy_only"):
+                log(f"{name}: copied to {dest} (kept on the keychain until it can be transcribed)")
+                done += 1
                 continue
             dur = repair_wav(dest)
             text = transcribe(cfg, dest)
@@ -415,10 +421,17 @@ def main(argv=None) -> int:
     cfg = load_config(args)
 
     problems = check_setup(cfg)
-    if problems:
+    # Without Whisper, still copy the audio over (nothing is deleted from the
+    # keychain until it's transcribed); only a bad token stops everything
+    if any(pr.startswith("token") for pr in problems):
         for pr in problems:
             log("setup: " + pr)
         return 2
+    if problems:
+        for pr in problems:
+            log("setup: " + pr)
+        log("copying audio only: transcription starts once Whisper is set up")
+        cfg["copy_only"] = True
 
     dev = Device(cfg["device"], cfg["token"])
     log(f"writing Markdown to {Path(cfg['vault']) / cfg['folder']}")
