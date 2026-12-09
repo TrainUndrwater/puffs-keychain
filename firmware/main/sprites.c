@@ -602,12 +602,15 @@ static void player_task(void *arg)
 #if CONFIG_PUFFS_VIDEO_PALS
             if (f && !(cur == SPR_SLEEP && low)) {   // the 8-color sleep loop stays frames
                 char vp[96];
+                // clips are named v<size>-<state>.bin so the Wi-Fi upload takes them
+#if CONFIG_PUFFS_VIDEO_LIGHT
                 if (s_light_vid && cur != SPR_SLEEP) {   // the pal on white, if it has it
-                    snprintf(vp, sizeof(vp), "%s/%s-light.h264", s_dir, NAMES[cur]);
+                    snprintf(vp, sizeof(vp), "%s/v%d-%s-light.bin", s_dir, CONFIG_PUFFS_VIDEO_SIZE, NAMES[cur]);
                     vid = vplay_open(vp);
                 }
+#endif
                 if (!vid) {
-                    snprintf(vp, sizeof(vp), "%s/%s.h264", s_dir, NAMES[cur]);
+                    snprintf(vp, sizeof(vp), "%s/v%d-%s.bin", s_dir, CONFIG_PUFFS_VIDEO_SIZE, NAMES[cur]);
                     vid = vplay_open(vp);
                 }
             }

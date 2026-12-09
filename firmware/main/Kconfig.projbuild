@@ -102,10 +102,18 @@ menu "Puffs keychain recorder"
             bool "Pals play H.264 clips when the pal has them (test)"
             default n
             help
-                A state plays <state>.h264 from the pal's folder when it is
-                there (streamed from the card, decoded in software, scaled
-                up); otherwise the usual <state>.bin frames. Clips are made
-                by tools/pals_to_h264.py.
+                A state plays v<size>-<state>.bin (an H.264 clip) from the
+                pal's folder when it is there (streamed from the card,
+                decoded in software, scaled up); otherwise the usual
+                <state>.bin frames. Clips are made by tools/pals_to_h264.py.
+        config PUFFS_VIDEO_SIZE
+            int "Pal video clip size (px)"
+            depends on PUFFS_VIDEO_PALS
+            default 288
+        config PUFFS_VIDEO_LIGHT
+            bool "Light theme plays the pal-on-white clips (v<size>-<state>-light.bin)"
+            depends on PUFFS_VIDEO_PALS
+            default n
         config PUFFS_SCREEN_TIMEOUT_SEC
             int "Doze after this many idle seconds: sleeping critter, dimmed screen (0 = never)"
             default 60

@@ -6,7 +6,8 @@ the keychain can stream (firmware option CONFIG_PUFFS_VIDEO_PALS).
     python3 tools/pals_to_h264.py ~/Puffs/sd-staging-v5/puffs/sprites/tansy ~/Puffs/h264/tansy --size 288
     python3 tools/pals_to_h264.py ... --background white     # for light mode
 
-Writes <state>.h264 per state. Needs ffmpeg with libx264, Pillow and numpy.
+Writes v<size>-<state>.bin per state (an H.264 stream, named .bin so the
+keychain's Wi-Fi upload takes it; --light adds -light). Needs ffmpeg with libx264, Pillow and numpy.
 The clips are constrained baseline (what the keychain's software decoder
 handles): one reference frame, no B-frames, a key frame at the start of
 every loop, an access unit delimiter before each picture and the stream
@@ -82,11 +83,11 @@ def main():
         ap.error("--size must be a multiple of 16")
     a.dst.mkdir(parents=True, exist_ok=True)
     for f in sorted(a.src.glob("*.bin")):
-        if f.stem == "sleep8":
+        if f.stem == "sleep8" or f.stem.startswith("v"):
             continue   # the 8-color doze loop stays frames
         data = f.read_bytes()
         ver, fmt, w, h, n, loop = struct.unpack_from("<BBHHHH", data, 4)
-        out = a.dst / (f.stem + ".h264")
+        out = a.dst / f"v{a.size}-{f.stem}{'-light' if a.background == 'white' else ''}.bin"
         cmd = ["ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
                "-r", f"{n * 1000 / loop:.3f}", "-i", "-", "-vf", f"scale={a.size}:{a.size}:flags=lanczos",
                "-c:v", "libx264", "-profile:v", "baseline", "-level", "3.0", "-pix_fmt", "yuv420p",
