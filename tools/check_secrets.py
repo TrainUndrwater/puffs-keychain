@@ -42,7 +42,8 @@ PATTERNS = [
 def is_placeholder(v: str) -> bool:
     v = v.strip()
     return (v in PLACEHOLDERS or "<" in v or v.lower().startswith(("your", "paste", "my-"))
-            or "example" in v or "change-me" in v)
+            or "example" in v or "change-me" in v
+            or re.fullmatch(r"\{[A-Za-z_][A-Za-z0-9_]*\}", v) is not None)   # a template field like {token}
 
 
 # CONFIG_PUFFS_* values that must stay placeholders in tracked files
