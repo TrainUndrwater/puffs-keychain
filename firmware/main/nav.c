@@ -629,10 +629,11 @@ static int s_pal_i;
 // Pal pictures, pre-scaled once into PSRAM at the exact sizes they're shown
 // (big in the middle, small and dimmed at the sides): sliding them is then a
 // plain copy per frame, no live resampling or recolouring.
-#define PAL_BIG   290
-#define PAL_SMALL 130
-#define PAL_PAGE  260   // drag distance for one page turn (Cover Flow)
-#define PAL_SIDE  178   // a neighbour's centre, px from the middle
+#define PAL_BIG   250
+#define PAL_SMALL 136
+#define PAL_PAGE  230   // drag distance for one page turn (Cover Flow)
+#define PAL_SIDE  170
+#define PAL_Y     222   // picture centre: name above (y 44), dots (378) and Choose (420) below   // a neighbour's centre, px from the middle
 static uint16_t *s_pal_px[PALS_N][2];
 static lv_image_dsc_t s_pal_dsc[PALS_N][2];
 static bool s_pal_tried[PALS_N];
@@ -668,9 +669,9 @@ static const lv_image_dsc_t *pal_still_sized(int i, int big)
         int w, h;
         uint8_t *full = sprites_load_still(PAL_DIR[i], &w, &h);
         if (full) {
-            for (int k = 1; k < 2; k++) {   // only the full-size picture is used now
+            for (int k = 0; k < 2; k++) {   // big (middle) and small, dimmed (sides)
                 int n = k ? PAL_BIG : PAL_SMALL;
-                s_pal_px[i][k] = scale_still((const uint16_t *)full, w, h, n, k ? 256 : 102);   // neighbours at 40%
+                s_pal_px[i][k] = scale_still((const uint16_t *)full, w, h, n, k ? 256 : 120);   // neighbours at ~47%
                 if (s_pal_px[i][k])
                     s_pal_dsc[i][k] = (lv_image_dsc_t){
                         .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = n, .h = n, .stride = n * 2 },
@@ -689,10 +690,10 @@ static void pals_show(void)
 {
     // slot 0: left neighbour, 1: centre, 2: right neighbour
     static const int cx[3] = { 233, 233, 233 };   // pal_layout() spreads them out
-    static const int size[3] = { PAL_BIG, PAL_BIG, PAL_BIG };   // centre picture clear of the name above
+    static const int size[3] = { PAL_SMALL, PAL_BIG, PAL_SMALL };
     for (int k = 0; k < 3; k++) {
         int i = (s_pal_i + k - 1 + PALS_N) % PALS_N;
-        const lv_image_dsc_t *d = pal_still_sized(i, 1);   // every page full size: the next one slides in as it is
+        const lv_image_dsc_t *d = pal_still_sized(i, k == 1);   // middle big, sides small
         if (d) {
             lv_image_set_src(s_pal_img[k], d);   // already the right size: drawn 1:1
             lv_obj_set_size(s_pal_img[k], size[k], size[k]);
@@ -703,8 +704,8 @@ static void pals_show(void)
             lv_obj_remove_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);
             lv_obj_set_size(s_pal_none[k], size[k] * 7 / 10, size[k] * 7 / 10);
         }
-        at(s_pal_img[k], cx[k], 226);   // big, just under the name
-        at(s_pal_none[k], cx[k], 226);
+        at(s_pal_img[k], cx[k], PAL_Y);   // under the name, clear of it
+        at(s_pal_none[k], cx[k], PAL_Y);
     }
     lv_label_set_text(s_pal_title, PAL_NAME[s_pal_i]);
     for (int i = 0; i < PALS_N; i++)
@@ -719,13 +720,8 @@ static void pals_show(void)
     lv_label_set_text(s_pal_btn_label, here ? "Choose" : "Not on card");
     lv_obj_set_style_bg_opa(s_pal_btn, here ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     lv_obj_set_style_text_color(s_pal_btn_label, lv_color_hex(here ? 0x0E2A17 : theme_text(A_MUTED)), 0);
-    lv_obj_set_width(s_pal_btn, here ? 150 : 220);
-    at(s_pal_btn, 233, 428);
-    for (int k = 0; k < 3; k++) {
-        lv_image_set_pivot(s_pal_img[k], PAL_BIG / 2, PAL_BIG / 2);
-        lv_obj_set_style_transform_pivot_x(s_pal_none[k], LV_PCT(50), 0);
-        lv_obj_set_style_transform_pivot_y(s_pal_none[k], LV_PCT(50), 0);
-    }
+    lv_obj_set_width(s_pal_btn, here ? 170 : 230);
+    at(s_pal_btn, 233, 420);
     pal_layout(0);
 }
 
@@ -734,31 +730,27 @@ static void pals_show(void)
 // along by one place, growing the next pal as it reaches the middle.
 static void pal_layout(int32_t dx)
 {
-    int front = 1;
-    float best = 9;
+    // Pictures only slide (no live scaling or fading: drawing three scaled
+    // pictures each frame made the swipe choppy). The sides are small,
+    // pre-dimmed copies; the middle one is full size.
     for (int k = 0; k < 3; k++) {
         float pos = (k - 1) + (float)dx / PAL_PAGE;     // 0 = middle
         float t = fabsf(pos);
-        float off = t <= 1 ? t * PAL_SIDE : PAL_SIDE + (t - 1) * 120;
+        float off = t <= 1 ? t * PAL_SIDE : PAL_SIDE + (t - 1) * 140;
         int x = (int)(pos < 0 ? -off : off);
-        float near = t < 1 ? t : 1;
         lv_obj_set_style_translate_x(s_pal_img[k], x, 0);
         lv_obj_set_style_translate_x(s_pal_none[k], x, 0);
-        lv_image_set_scale(s_pal_img[k], (uint32_t)(256 * (1.0f - 0.46f * near)));
-        lv_obj_set_style_image_opa(s_pal_img[k], (lv_opa_t)(255 - 150 * near), 0);
-        lv_obj_set_style_transform_scale(s_pal_none[k], (int32_t)(256 * (1.0f - 0.46f * near)), 0);
-        if (t < best) { best = t; front = k; }
         if (k == 1) {
             lv_obj_set_style_translate_x(s_pal_check, x, 0);
             if (t > 0.3f) lv_obj_add_flag(s_pal_check, LV_OBJ_FLAG_HIDDEN);
         }
     }
-    // nearest the middle drawn on top, then the other two behind it
-    for (int k = 0; k < 3; k++) if (k != front) { lv_obj_move_to_index(s_pal_none[k], 0); lv_obj_move_to_index(s_pal_img[k], 0); }
-    lv_obj_move_foreground(s_pal_none[front]);
-    lv_obj_move_foreground(s_pal_img[front]);
+    // the big middle picture over the small ones
+    lv_obj_move_foreground(s_pal_none[1]);
+    lv_obj_move_foreground(s_pal_img[1]);
     lv_obj_move_foreground(s_pal_check);
 }
+
 static void pal_slide_exec(void *o, int32_t v) { (void)o; pal_layout(v); }
 
 // The row follows the finger 1:1; on release the flick is projected
@@ -784,7 +776,7 @@ static void pals_swipe_cb(lv_event_t *e)
     switch (lv_event_get_code(e)) {
     case LV_EVENT_PRESSED:
         p0 = p;
-        active = p.y < 380;   // not on the Choose button
+        active = p.y < 392;   // not on the Choose button (y 395..445)
         if (active) {
             lv_anim_delete(s_pal_row, pal_slide_exec);
             if (s_pal_go) pal_glide_done(NULL);   // a glide still running: land it now
@@ -843,7 +835,7 @@ static void build_pals(void)
 {
     s_pals = new_screen();
     s_pal_title = label(s_pals, &inter_bold_28, A_INK, "");
-    at(s_pal_title, 233, 54);
+    at(s_pal_title, 233, 44);
     // the three pictures sit in a full-width row that slides on a swipe
     // full screen tall, so at() positions inside it are screen positions
     // (at 400 px tall every picture sat 33 px higher than asked, over the name)
@@ -861,16 +853,16 @@ static void build_pals(void)
     s_pal_check = box(s_pal_row, 40, 40, LV_RADIUS_CIRCLE, A_GREEN);
     lv_obj_t *ok = label(s_pal_check, &lv_font_montserrat_20, 0x0E2A17, LV_SYMBOL_OK);
     lv_obj_center(ok);
-    at(s_pal_check, 233 + 112, 226 - 118);
+    at(s_pal_check, 233 + PAL_BIG / 2 - 22, PAL_Y - PAL_BIG / 2 + 22);
     for (int i = 0; i < PALS_N; i++) {
         s_pal_dot[i] = box(s_pals, 9, 9, LV_RADIUS_CIRCLE, 0x4A4642);
-        at(s_pal_dot[i], 233 + (i - 1) * 20, 389);
+        at(s_pal_dot[i], 233 + (i - 1) * 20, 378);
     }
-    s_pal_btn = box(s_pals, 150, 44, LV_RADIUS_CIRCLE, A_GREEN);
+    s_pal_btn = box(s_pals, 170, 50, LV_RADIUS_CIRCLE, A_GREEN);
     lv_obj_add_flag(s_pal_btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_pal_btn, pals_choose_cb, LV_EVENT_CLICKED, NULL);
     add_squish(s_pal_btn);
-    s_pal_btn_label = label(s_pal_btn, &inter_semibold_22, 0x0E2A17, "Choose");
+    s_pal_btn_label = label(s_pal_btn, &inter_semibold_26, 0x0E2A17, "Choose");
     lv_obj_center(s_pal_btn_label);
     lv_obj_move_foreground(s_pal_title);   // the name always draws above the pictures
     lv_obj_t *bar = box(s_pals, 90, 4, 2, 0x6A6662);
