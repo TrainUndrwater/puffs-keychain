@@ -348,6 +348,16 @@ void app_main(void)
         static app_event_t deferred[4];
         static int n_deferred;
         static int64_t think_until;   // the laptop pose holds until then
+        static int64_t wait_since;    // when the laptop pose began (0 = not waiting)
+        if (talk == TALK_WAITING) {
+            if (!wait_since) wait_since = now_ms();
+            // the laptop plays ~1.5 loops (2.6 s clip), then Messages comes in and
+            // the answer types out there when it lands (owner, 9 Dec: 3-4 loops was too long)
+            if (now_ms() - wait_since > 3900 && !nav_chat_open() && !ask_handsfree && !n_deferred) {
+                ESP_LOGI(TAG, "reply wait: still waiting after 3.9 s, Messages in");
+                nav_chat_show();
+            }
+        } else wait_since = 0;
         if (n_deferred && now_ms() >= think_until) {   // the answer, now the pal has thought
             for (int i = 0; i < n_deferred; i++) app_post(deferred[i].type, deferred[i].arg);
             n_deferred = 0;
@@ -525,6 +535,7 @@ void app_main(void)
                 break;
             case EV_TALK_SPEAKING:
                 // the answer has started: the chat springs down and it types out there
+                if (wait_since) ESP_LOGI(TAG, "reply wait: first words %lld ms after you stopped talking", now_ms() - wait_since);
                 talk = TALK_SPEAKING;
                 avatar_talk_clear();
                 // hands-free: Messages was swiped away meanwhile? it stays closed (the answer still goes in it)

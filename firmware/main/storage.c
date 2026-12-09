@@ -3,6 +3,8 @@
 #include <string.h>
 #include <time.h>
 #include <dirent.h>
+#include <strings.h>
+#include <unistd.h>
 #include <sys/stat.h>
 #include "bsp/esp-bsp.h"
 #include "esp_vfs_fat.h"
@@ -69,6 +71,35 @@ esp_err_t storage_init(void)
             }
         }
         closedir(d);
+    }
+    // One time (owner, 9 Dec: "nuke those old files"): the recordings that were
+    // waiting for the Mac are deleted, once. Nothing else on the card is touched.
+    {
+        uint8_t done = 0;
+        nvs_handle_t h;
+        if (nvs_open("puffs", NVS_READWRITE, &h) == ESP_OK) {
+            nvs_get_u8(h, "purge1", &done);
+            if (!done) {
+                int gone = 0;
+                DIR *pd = opendir(STORAGE_INBOX);
+                if (pd) {
+                    struct dirent *e;
+                    char path[300];
+                    while ((e = readdir(pd)) != NULL) {
+                        size_t n = strlen(e->d_name);
+                        bool wav = n > 4 && strcasecmp(e->d_name + n - 4, ".wav") == 0;
+                        if (!wav) continue;
+                        snprintf(path, sizeof(path), "%s/%s", STORAGE_INBOX, e->d_name);
+                        if (unlink(path) == 0) gone++;
+                    }
+                    closedir(pd);
+                }
+                ESP_LOGW(TAG, "one-time clear: deleted %d old recordings waiting for the Mac", gone);
+                nvs_set_u8(h, "purge1", 1);
+                nvs_commit(h);
+            }
+            nvs_close(h);
+        }
     }
     s_ready = true;
     ESP_LOGI(TAG, "microSD ready: %llu MB free of %llu MB",
