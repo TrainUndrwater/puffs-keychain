@@ -36,20 +36,6 @@ sheets in `avatar/sheets/`; every pal has the same moods.
 | Sleep | ![Sleep](guide-images/tansy-sleep.webp) | Dozing after a minute of nothing, with Z's drifting up. |
 | Wake | ![Wake](guide-images/tansy-wake.webp) | Just woke up: it shakes off the Z's and waves. |
 
-## Home
-
-![Home](guide-images/home.jpg)
-
-* **Your pal:** It lives on pure black and breathes and blinks while
-  nothing's happening.
-* **Tap the pal:** It bounces and puffy 3D hearts float up.
-* **The orange badge:** The number at the top counts Watching items, things
-  waiting on you. Tap it to go through them.
-* **Dozing:** After about a minute of nothing, the screen dims, the pal
-  falls asleep and Z's drift up from its head.
-  * Tap the screen, press BOOT, double-tap the case or pick it up to wake
-    it. It shakes off the Z's and waves.
-
 ## Buttons and gestures
 
 * **Press BOOT:** Start talking. Press it again to send right away, or to cancel if you haven't said anything.
@@ -75,6 +61,20 @@ sheets in `avatar/sheets/`; every pal has the same moods.
 | Tap, double-tap the case, pick it up, or press BOOT | Wakes it |
 | Swipe up from the bottom of Pals or Settings | Back home |
 | Hold PWR several seconds | Power off |
+
+## Home
+
+![Home](guide-images/home.jpg)
+
+* **Your pal:** It lives on pure black and breathes and blinks while
+  nothing's happening.
+* **Tap the pal:** It bounces and puffy 3D hearts float up.
+* **The orange badge:** The number at the top counts Watching items, things
+  waiting on you. Tap it to go through them.
+* **Dozing:** After about a minute of nothing, the screen dims, the pal
+  falls asleep and Z's drift up from its head.
+  * Tap the screen, press BOOT, double-tap the case or pick it up to wake
+    it. It shakes off the Z's and waves.
 
 ## The app drawer
 
@@ -213,25 +213,6 @@ sheets in `avatar/sheets/`; every pal has the same moods.
   card.
   * Always on is an experiment, off by default.
 
-## Battery and sleep
-
-* **Charging:** Plug in USB-C. The board's charger chip does the rest.
-  * It charges gently, at 200 mA, and starts a flat cell at 25 mA.
-  * It slows down by itself if it gets hot.
-* **Charge to 100%:** In Settings, Device. Off by default.
-  * Off: charging stops at 4.1 V, about 85 to 90 percent. That's kinder to
-    the battery, which mostly sits plugged in.
-  * On: it charges all the way to 4.2 V.
-* **Low battery:** Below 3.3 V on battery, Puffs finishes what it's doing
-  and turns itself off cleanly. Plug it in to charge.
-* **Plugged in:** It dozes after a minute, and the screen turns off after
-  10 more minutes.
-* **On battery:** It dozes after a minute, then goes into deep sleep a
-  minute later, using almost no power.
-  * BOOT, a tap, a double-tap on the case or picking it up wakes it.
-* **Battery polarity:** If you ever swap the battery, check the red wire
-  against the `+` mark again before plugging it in.
-
 ## Making your own pals
 
 * **The sheet:** One PNG with four rows, in this order: idle, listening,
@@ -270,6 +251,25 @@ python3 tools/puffs_upload_pals.py --src ~/Puffs/pals zip
 * **Finding the keychain:** The tool tries `puffs.local` first, then the
   address the bridge last saw. `--host <address>` overrides both.
 * **Then pick it:** Swipe up, Pals, Choose.
+
+## Battery and sleep
+
+* **Charging:** Plug in USB-C. The board's charger chip does the rest.
+  * It charges gently, at 200 mA, and starts a flat cell at 25 mA.
+  * It slows down by itself if it gets hot.
+* **Charge to 100%:** In Settings, Device. Off by default.
+  * Off: charging stops at 4.1 V, about 85 to 90 percent. That's kinder to
+    the battery, which mostly sits plugged in.
+  * On: it charges all the way to 4.2 V.
+* **Low battery:** Below 3.3 V on battery, Puffs finishes what it's doing
+  and turns itself off cleanly. Plug it in to charge.
+* **Plugged in:** It dozes after a minute, and the screen turns off after
+  10 more minutes.
+* **On battery:** It dozes after a minute, then goes into deep sleep a
+  minute later, using almost no power.
+  * BOOT, a tap, a double-tap on the case or picking it up wakes it.
+* **Battery polarity:** If you ever swap the battery, check the red wire
+  against the `+` mark again before plugging it in.
 
 
 # Setup: build it, flash it, connect your Mac

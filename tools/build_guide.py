@@ -977,8 +977,8 @@ def build():
     sec.update(split(PALS_HOWTO))
     sec["The pals and their moods"] = sec["The pals and their moods"].rstrip("\n") + "\n" + moods + "\n"
     sec.update(split(TROUBLE.replace("{REPO}", REPO)))
-    ORDER = [("Using it: your pal day to day", ["The pals and their moods", "Home", "Buttons and gestures", "The app drawer",
-                                              "Talking to your pal", "Settings", "Battery and sleep", "Making your own pals"]),
+    ORDER = [("Using it: your pal day to day", ["The pals and their moods", "Buttons and gestures", "Home", "The app drawer",
+                                              "Talking to your pal", "Settings", "Making your own pals", "Battery and sleep"]),
              ("Setup: build it, flash it, connect your Mac", ["Parts and assembly", "Flashing the firmware",
                                                               "Your Mac: the bridge", "Troubleshooting"])]
     md = [MD_HEAD, "\n" + WHAT_IT_IS]
