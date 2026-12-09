@@ -314,8 +314,15 @@ end run
 '''
 
 
+_CAL_OFF_UNTIL = 0.0   # Calendar.app didn't answer: don't wait on it again for a while
+
+
 def calendar_events(days: int) -> list[str]:
+    global _CAL_OFF_UNTIL
+    import time
     days = max(1, min(int(days), 31))
+    if time.time() < _CAL_OFF_UNTIL:
+        raise ToolError("the calendar isn't answering right now")
     if shutil.which("icalBuddy"):
         r = subprocess.run(["icalBuddy", "-nc", "-nrd", "-b", "", "-iep", "title,datetime",
                             "-df", "%Y-%m-%d", "-tf", "%H:%M", f"eventsToday+{days - 1}"],
@@ -324,8 +331,12 @@ def calendar_events(days: int) -> list[str]:
         return lines[:60]
     if not shutil.which("osascript"):
         raise ToolError("no calendar on this computer")
-    r = subprocess.run(["osascript", "-e", APPLESCRIPT_EVENTS, str(days)],
-                       capture_output=True, text=True, timeout=60)
+    try:   # a voice answer can't wait a minute (8:19, 9 Dec: a 60 s wait, then the keychain gave up)
+        r = subprocess.run(["osascript", "-e", APPLESCRIPT_EVENTS, str(days)],
+                           capture_output=True, text=True, timeout=8)
+    except subprocess.TimeoutExpired:
+        _CAL_OFF_UNTIL = time.time() + 1800
+        raise ToolError("the calendar didn't answer in time (Calendar.app may need permission for the bridge)")
     if r.returncode != 0:
         raise ToolError("Calendar.app didn't answer (allow the bridge in System Settings > Privacy > Calendars)")
     rows = sorted(ln for ln in r.stdout.splitlines() if ln.strip())

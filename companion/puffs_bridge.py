@@ -66,6 +66,7 @@ BRIDGE_DEFAULTS = {
     "weather_minutes": 30,
     # Today's suggestion: your morning brief writes one line here (relative to vault).
     "suggestion_file": "Today.md",   # inside the vault (and "folder", if set)
+    "profile_note": "About me.md",  # in the Puffs vault: who the user is, sent with every ask (cached)
     "read_vaults": [],             # other Obsidian vaults to read (never write): [{"name","path","exclude":[...]}]
     "tools": True,                 # api brain: vault, lists, drafts, calendar, web search
     **puffs_tools.TOOL_DEFAULTS,
@@ -86,7 +87,11 @@ TOOLS_STYLE = (
     "the user's own life, people or past conversations. Drafts: never read a whole draft "
     "aloud; say in one sentence what you wrote or changed, and revise the same draft by name "
     "when asked for changes. Nothing is ever sent by email. Use web search only for things "
-    "that change or that you don't know."
+    "that change or that you don't know. Notes paths starting @Main/ are the user's own main "
+    "Obsidian vault (their career, job search, projects, plans): for questions about the user "
+    "themselves, search it with a few key words in one go and answer from the snippets; read a "
+    "note only if the snippets aren't enough. Conversations/ are past keychain chats, often the "
+    "kids playing: never facts about the user."
 )
 # The API brain answers in a fixed shape the keychain understands.
 RESULT_STATES = ["idle", "saved", "working", "weather"]
@@ -510,9 +515,15 @@ class Brain:
 
     def _api_turn(self, client, text: str):
         tools = self.tools.definitions() if self.tools else []
+        profile = ""
+        if self.cfg.get("profile_note"):   # who the user is, so "what do you know about me" needs no search
+            pf = Path(self.cfg["vault"]) / self.cfg.get("folder", "") / self.cfg["profile_note"]
+            if pf.exists():
+                profile = "\n\nAbout the user (from their notes; use it, don't recite it all):\n" + \
+                          pf.read_text(errors="replace")[:4000]
         system = [
             # fixed part first, marked for caching; the weather and time change so they go after
-            {"type": "text", "text": VOICE_STYLE + REPLY_STYLE + (TOOLS_STYLE if tools else ""),
+            {"type": "text", "text": VOICE_STYLE + REPLY_STYLE + (TOOLS_STYLE if tools else "") + profile,
              "cache_control": {"type": "ephemeral"}},
         ]
         extra = "\n".join(x for x in (self.context().strip(), self.tools.context() if self.tools else "") if x)
