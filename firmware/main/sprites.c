@@ -656,19 +656,6 @@ static void player_task(void *arg)
                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                      (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
-            // diagnosis (green chord at the bottom, 9 Dec): green pixels in the bottom 24 rows of both buffers
-            for (int b = 0; b < 2; b++) {
-                const uint16_t *px = (const uint16_t *)s_buf[b];
-                int n = 0, y0 = s_h > 24 ? s_h - 24 : 0, ymin = -1;
-                for (int y = y0; px && y < s_h; y++)
-                    for (int x = 0; x < s_w; x++) {
-                        uint16_t c = px[(size_t)y * s_w + x];
-                        int r = (c >> 11) << 3, g = ((c >> 5) & 63) << 2, bl = (c & 31) << 3;
-                        if (g > 120 && g > r + 40 && g > bl + 20) { n++; if (ymin < 0) ymin = y; }
-                    }
-                if (n) ESP_LOGW(TAG, "green at the bottom of buffer %d: %d px from row %d (ring %d, ring2 %d, voice %d, %dx%d)",
-                                b, n, ymin, s_ov_on, s_r2_on, s_voice_on, s_w, s_h);
-            }
         }
         if (vid && frame == h.frames && loop_t0)
             ESP_LOGI(TAG, "%s: video loop %d ms (target %d), last picture decode %d ms + scale %d ms",
@@ -726,19 +713,6 @@ static void player_task(void *arg)
             // if the overlay is gone by then (a green cap stayed at the bottom
             // after Recording went off, 9 Dec)
             spans_full(slot);
-        }
-        if (frame == 40 || frame == 400) {   // green-line hunt (9 Dec): is it in the pal's own picture?
-            const uint16_t *b = (const uint16_t *)s_buf[slot];
-            int green = 0, first = -1;
-            for (int y = s_h * 3 / 4; y < s_h; y++)
-                for (int x = 0; x < s_w; x++) {
-                    uint16_t v = b[(size_t)y * s_w + x];
-                    v = (uint16_t)((v >> 8) | (v << 8));   // the frames are byte-swapped for the panel
-                    int r = v >> 11, g = (v >> 5) & 63, bl = v & 31;
-                    if (g > 40 && r < 14 && bl < 20) { green++; if (first < 0) first = y; }
-                }
-            ESP_LOGW(TAG, "green-line hunt: frame %d of %dx%d, %d green px in the bottom quarter (first row %d); overlay %d ring2 %d voice %d",
-                     frame, s_w, s_h, green, first, s_ov_on, s_r2_on, s_voice_on);
         }
         bsp_display_lock(-1);
         show_slot(slot);

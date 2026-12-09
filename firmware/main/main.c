@@ -13,7 +13,6 @@
 #include "bsp/esp-bsp.h"
 #include "bsp/display.h"
 #include <string.h>
-#include <math.h>
 #include "app.h"
 #include "audio.h"
 #include "avatar.h"
@@ -746,14 +745,7 @@ void app_main(void)
             }
             if (done || nothing) {
                 size_t n;
-                const int16_t *pcm = audio_ptt_end(&n);
-                if (ask_tap && pcm && n > 16000) {   // how loud the ~1.5 s before the press was, and the rest
-                    double a = 0, b = 0; size_t k = n < 24000 ? n : 24000;
-                    for (size_t i = 0; i < k; i++) a += (double)pcm[i] * pcm[i];
-                    for (size_t i = k; i < n; i++) b += (double)pcm[i] * pcm[i];
-                    ESP_LOGI(TAG, "BOOT press: %u ms kept; RMS before the press %.0f, after %.0f",
-                             (unsigned)(n / 16), sqrt(a / k), n > k ? sqrt(b / (n - k)) : 0.0);
-                }
+                audio_ptt_end(&n);
                 ask_tap = tap_end = false;
                 talk_finish(nothing ? 0 : n);   // 0 = cancelled quietly
                 talk = TALK_WAITING;
