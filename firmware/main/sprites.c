@@ -498,13 +498,31 @@ static void talk_step(int *slot)
     bsp_display_unlock();
 }
 
+// State changes cross-fade over ~0.3 s (5 frames at the usual 18 fps)
+#define FADE_FRAMES 5
+// dst = dst * (32 - k) / 32 + old * k / 32, per RGB565 channel
+static void blend565(uint16_t *dst, const uint16_t *old, size_t n, int k)
+{
+    for (size_t i = 0; i < n; i++) {
+        uint32_t a = dst[i], b = old[i];
+        if (a == b) continue;
+        // spread to 0x07E0F81F so all three channels blend in one multiply
+        a = (a | a << 16) & 0x07E0F81F;
+        b = (b | b << 16) & 0x07E0F81F;
+        uint32_t c = ((a * (32 - k) + b * k) >> 5) & 0x07E0F81F;
+        dst[i] = (uint16_t)(c | c >> 16);
+    }
+}
+
 static void player_task(void *arg)
 {
     sprite_state_t cur = SPR_COUNT;
     bool cur_low = false;
     sprite_hdr_t h = {0};
     FILE *f = NULL;
-    vplay_t *vid = NULL;   // this row as video (CONFIG_PUFFS_VIDEO_PALS), when the pal has a clip
+    vplay_t *vid = NULL;
+    uint16_t *fade_from = NULL;   // last picture of the previous state, blended out over ~0.3 s
+    int fade_left = 0;   // this row as video (CONFIG_PUFFS_VIDEO_PALS), when the pal has a clip
     int frame = 0, slot = 0;
     size_t frame_bytes = (size_t)s_w * s_h * 2;
     for (;;) {
@@ -541,6 +559,11 @@ static void player_task(void *arg)
         if (want != cur || !f || (want == SPR_SLEEP && low != cur_low) || s_reopen) {
             s_reopen = false;
             cur_low = low;
+            // a new state (not the first): fade from the picture on screen now
+            if (cur != SPR_COUNT && want != cur && s_buf[slot ^ 1]) {
+                if (!fade_from) fade_from = heap_caps_malloc((size_t)s_w * s_h * 2, MALLOC_CAP_SPIRAM);
+                if (fade_from) { memcpy(fade_from, s_buf[slot ^ 1], (size_t)s_w * s_h * 2); fade_left = FADE_FRAMES; }
+            }
             if (f) fclose(f);
             vplay_close(vid);
             vid = NULL;
@@ -622,6 +645,11 @@ static void player_task(void *arg)
             fclose(f);
             f = NULL;
             continue;
+        }
+        if (fade_left > 0 && fade_from) {
+            blend565((uint16_t *)s_buf[slot], fade_from, (size_t)s_w * s_h, fade_left * 32 / (FADE_FRAMES + 1));
+            for (int y = 0; s_span[slot] && y < s_h; y++) { s_span[slot][2 * y] = 0; s_span[slot][2 * y + 1] = s_w; }
+            if (--fade_left == 0) { heap_caps_free(fade_from); fade_from = NULL; }
         }
         if (s_ov_on || s_r2_on || s_voice_on) stamp_overlay(s_buf[slot], s_w, s_h);
         bsp_display_lock(-1);
