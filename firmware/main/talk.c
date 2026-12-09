@@ -220,10 +220,12 @@ static void talk_task(void *arg)
     esp_http_client_set_header(c, "X-Puffs-Token", CONFIG_PUFFS_SYNC_TOKEN);
     esp_http_client_set_header(c, "X-Puffs-Session", s_session);
 
-    if (!sync_connected()) {
-        fail("Not on Wi-Fi");
-    } else if (esp_http_client_open(c, -1) != ESP_OK) {   // -1: chunked upload
-        fail("Can't reach the Mac bridge");
+    bool reachable = sync_connected() && esp_http_client_open(c, -1) == ESP_OK;   // -1: chunked upload
+    if (!reachable) {
+        // Keep listening while BOOT is held (the voice arc and bars still
+        // move), and say what went wrong only when you let go
+        for (int t = 0; t < 30000 && !s_released; t += 50) vTaskDelay(pdMS_TO_TICKS(50));
+        fail(!sync_connected() ? "Not on Wi-Fi" : "Can't reach your Mac");
     } else {
         // WAV header with an open-ended length, then audio as it's captured
         uint8_t hdr[44];
