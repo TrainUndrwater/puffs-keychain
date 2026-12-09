@@ -171,7 +171,7 @@ menu "Puffs keychain recorder"
 
         choice PUFFS_ROTATION_CHOICE
             prompt "Screen rotation"
-            default PUFFS_ROTATION_0
+            default PUFFS_ROTATION_90
             help
                 Turns the whole picture (critter, menus, touch) on the glass.
                 The screen controller does it (MADCTL row/column exchange),
@@ -181,7 +181,7 @@ menu "Puffs keychain recorder"
                 Motion (raise, shake, fall, double-tap) doesn't care which
                 way is up and needs no change.
             config PUFFS_ROTATION_0
-                bool "0 (as Waveshare ships it)"
+                bool "0 (as Waveshare ships it: plug on the side)"
             config PUFFS_ROTATION_90
                 bool "90 degrees clockwise"
             config PUFFS_ROTATION_270

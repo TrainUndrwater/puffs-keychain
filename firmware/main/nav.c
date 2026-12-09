@@ -527,8 +527,8 @@ static void build_apps(void)
     lv_obj_remove_flag(moon, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(s_theme_cut, LV_OBJ_FLAG_CLICKABLE);
 
-    lv_obj_t *grab = box(s_apps, 54, 5, 3, 0x8E8A86);   // grabber pill at the top: drag down to close
-    at(grab, 233, 30);
+    lv_obj_t *grab = box(s_apps, 120, 6, 3, 0xA8A8AD);   // grabber pill at the top (as wide as chat's): drag down to close
+    at(grab, 233, 26);
 }
 
 // the Pals tile shows the current pal's face (its first idle frame, zoomed in)
@@ -1790,6 +1790,7 @@ static const tpair_t T_BG[] = {
     { 0x2E2C2A, 0xD1D1D6 },
     { 0x4A4642, 0xC7C7CC },   // page dots (off)
     { 0x6A6662, 0xBDBDC2 },   // home bars
+    { 0xA8A8AD, 0xC6C6CB },   // Apps grabber
     { 0x6E6862, 0xE5E5EA },   // toast
 };
 static const tpair_t T_TEXT[] = {
