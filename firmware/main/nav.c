@@ -1,4 +1,5 @@
 #include "nav.h"
+#include "voices.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "avatar.h"
@@ -1959,6 +1960,12 @@ static void chat_idle_tick(void)
 // Battery, Mac, Card (live). Built dark; theme_apply swaps the colours.
 enum { SET_WIFI, SET_BATT, SET_MAC, SET_CARD, SET_ROWS };
 static lv_obj_t *s_set_val[SET_ROWS], *s_set_dark, *s_set_rec, *s_set_aloud, *s_set_boost;
+// Settings > Voices: a "Voice" row that opens the list of the Mac's voices
+#define VOICE_ROWS 6
+static lv_obj_t *s_voice_val, *s_voice_row[VOICE_ROWS], *s_voice_sep[VOICE_ROWS], *s_voice_name[VOICE_ROWS],
+                *s_voice_check[VOICE_ROWS], *s_set_chatrep;
+static bool s_voices_open;
+static int s_voice_shown = -2;   // which check is showing
 #define SET_W     330
 #define SET_ROW_H 54
 #define SET_CARD_BG 0x1C1C1E   // light: 0xFFFFFE (theme table)
@@ -2012,6 +2019,7 @@ static void set_switch_cb(lv_event_t *e)
     else if (sw == s_set_rec) audio_set_ambient_saved(on);
     else if (sw == s_set_aloud) audio_set_read_aloud(on);
     else if (sw == s_set_boost) { audio_set_boost(on); if (on) audio_chime(true); }
+    else if (sw == s_set_chatrep) voices_set_chat_replies(on);
 }
 
 static lv_obj_t *set_switch(lv_obj_t *row)
@@ -2026,6 +2034,38 @@ static lv_obj_t *set_switch(lv_obj_t *row)
     lv_obj_set_style_pad_all(sw, -2, LV_PART_KNOB);
     lv_obj_add_event_cb(sw, set_switch_cb, LV_EVENT_VALUE_CHANGED, NULL);
     return sw;
+}
+
+static void voices_show(void)
+{
+    int n = voices_count(), cur = voices_current();
+    lv_label_set_text(s_voice_val, n == 0 ? (mac_online() ? "Loading" : "Mac offline")
+                                          : cur >= 0 ? voices_name(cur) : "");
+    for (int i = 0; i < VOICE_ROWS; i++) {
+        bool vis = s_voices_open && i < n;
+        if (lv_obj_has_flag(s_voice_row[i], LV_OBJ_FLAG_HIDDEN) == vis) {
+            if (vis) { lv_obj_remove_flag(s_voice_row[i], LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(s_voice_sep[i], LV_OBJ_FLAG_HIDDEN); }
+            else { lv_obj_add_flag(s_voice_row[i], LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(s_voice_sep[i], LV_OBJ_FLAG_HIDDEN); }
+        }
+        if (i < n) lv_label_set_text(s_voice_name[i], voices_name(i));
+        bool chk = i == cur;
+        if (lv_obj_has_flag(s_voice_check[i], LV_OBJ_FLAG_HIDDEN) == chk) {
+            if (chk) lv_obj_remove_flag(s_voice_check[i], LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(s_voice_check[i], LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    s_voice_shown = cur;
+}
+
+static void voice_cb(lv_event_t *e)
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    if (i < 0) {   // the "Voice" row: open or close the list
+        s_voices_open = !s_voices_open;
+        if (!voices_count()) voices_refresh();
+    } else if (!voices_busy()) {
+        voices_pick(i);   // it says "Hey, I'm ..." in that voice
+    }
+    voices_show();
 }
 
 static void build_settings(void)
@@ -2083,6 +2123,32 @@ static void build_settings(void)
     if (audio_boost()) lv_obj_add_state(s_set_boost, LV_STATE_CHECKED);
 #endif
 
+    set_header("VOICES");
+    c = set_card();
+    r = set_row(c, 0xAF52DE, LV_SYMBOL_AUDIO, "Voice");
+    lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(r, voice_cb, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
+    s_voice_val = label(r, &inter_semibold_20, SET_GRAY, "");
+    lv_obj_align(s_voice_val, LV_ALIGN_RIGHT_MID, -16, 0);
+    for (int i = 0; i < VOICE_ROWS; i++) {
+        r = set_row(c, 0, NULL, NULL);
+        s_voice_sep[i] = lv_obj_get_child(c, (int32_t)lv_obj_get_index(r) - 1);
+        s_voice_row[i] = r;
+        lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(r, voice_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        s_voice_name[i] = label(r, &inter_semibold_20, 0xFFFFFF, "");
+        lv_obj_align(s_voice_name[i], LV_ALIGN_LEFT_MID, 58, 0);
+        s_voice_check[i] = label(r, &lv_font_montserrat_20, 0x34C759, LV_SYMBOL_OK);
+        lv_obj_align(s_voice_check[i], LV_ALIGN_RIGHT_MID, -20, 0);
+        lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_voice_sep[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_voice_check[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    r = set_row(c, 0x007AFF, LV_SYMBOL_LIST, "Show replies in chat");
+    s_set_chatrep = set_switch(r);
+    if (voices_chat_replies()) lv_obj_add_state(s_set_chatrep, LV_STATE_CHECKED);
+    voices_refresh();
+
     set_header("RECORDING");
     c = set_card();
     r = set_row(c, 0x34C759, LV_SYMBOL_AUDIO, "Always on");
@@ -2108,8 +2174,15 @@ static void settings_tick(void)
 {
     static int64_t last;
     int64_t now = esp_timer_get_time() / 1000;
+    if (s_voice_val && (voices_current() != s_voice_shown || (s_voices_open && voices_count() &&
+        lv_obj_has_flag(s_voice_row[0], LV_OBJ_FLAG_HIDDEN)))) voices_show();   // a pick or the list just landed
     if (now - last < 1000) return;   // once a second is plenty
     last = now;
+    if (s_voice_val) {
+        static int64_t asked;
+        if (!voices_count() && now - asked > 5000) { asked = now; voices_refresh(); }
+        voices_show();
+    }
     // the switches follow the real state (the power button can change recording)
     if (lv_obj_has_state(s_set_dark, LV_STATE_CHECKED) == s_light) {
         if (s_light) lv_obj_remove_state(s_set_dark, LV_STATE_CHECKED); else lv_obj_add_state(s_set_dark, LV_STATE_CHECKED);

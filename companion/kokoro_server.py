@@ -13,6 +13,8 @@ Mac's own voice if this server is down or slow.
 import argparse
 import http.server
 import io
+import re
+import urllib.parse
 import time
 import wave
 
@@ -47,17 +49,34 @@ def main() -> None:
     ap.add_argument("--speed", type=float, default=1.0)
     a = ap.parse_args()
 
-    pipe = KPipeline(lang_code="a")   # American English
-    list(pipe("Ready.", voice=a.voice))   # warm up: loads the model and the voice
+    pipes = {"a": KPipeline(lang_code="a")}   # American English; British ("b") loads when first asked
+    list(pipes["a"]("Ready.", voice=a.voice))   # warm up: loads the model and the voice
+
+    def pipe_for(voice: str):
+        lang = voice[0] if voice[:1] in ("a", "b") else "a"
+        if lang not in pipes:
+            pipes[lang] = KPipeline(lang_code=lang, repo_id="hexgrad/Kokoro-82M", model=pipes["a"].model)   # same model, other accent
+        return pipes[lang]
 
     class H(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
-            if self.path != "/tts":
+            path, _, query = self.path.partition("?")
+            if path != "/tts":
                 self.send_error(404)
                 return
+            # ?voice=af_bella: one of Kokoro's voice packs (name checked; unknown falls back)
+            voice = urllib.parse.parse_qs(query).get("voice", [a.voice])[0]
+            if not re.fullmatch(r"[ab][fm]_[a-z]{2,20}", voice):
+                voice = a.voice
             text = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8", "replace").strip()
             t0 = time.monotonic()
-            parts = [r.audio.numpy() for r in pipe(text or ".", voice=a.voice, speed=a.speed) if r.audio is not None]
+            try:
+                parts = [r.audio.numpy() for r in pipe_for(voice)(text or ".", voice=voice, speed=a.speed)
+                         if r.audio is not None]
+            except Exception as e:   # voice pack missing: the default voice
+                print(f"[kokoro] voice {voice} failed ({e.__class__.__name__}); using {a.voice}", flush=True)
+                parts = [r.audio.numpy() for r in pipes["a"](text or ".", voice=a.voice, speed=a.speed)
+                         if r.audio is not None]
             audio = np.concatenate(parts) if parts else np.zeros(1, dtype=np.float32)
             body = wav_bytes(to_16k(audio))
             print(f"[kokoro] {len(text)} chars in {time.monotonic() - t0:.2f}s", flush=True)

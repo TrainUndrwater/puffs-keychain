@@ -256,6 +256,25 @@ def content_length(headers, limit: int) -> int | None:
 
 
 BOARD_IP_FILE = Path("~/.config/puffs/board_ip").expanduser()
+# Kokoro voices the keychain can pick from (Settings > Voices); the choice is
+# kept in its own small file so the main config (with its tokens) is never rewritten
+VOICES = [("af_heart", "Ava"), ("af_bella", "Bella"), ("am_michael", "Michael"), ("bf_emma", "Emma")]
+VOICE_FILE = Path("~/.config/puffs/voice.json").expanduser()
+
+
+def current_voice() -> str:
+    try:
+        v = json.loads(VOICE_FILE.read_text()).get("voice", "")
+    except (OSError, ValueError):
+        v = ""
+    return v if v in dict(VOICES) else VOICES[0][0]
+
+
+def set_voice(v: str) -> None:
+    VOICE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = VOICE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"voice": v}))
+    tmp.replace(VOICE_FILE)
 _board_ip = ""
 
 
@@ -757,8 +776,8 @@ def synthesize_pcm(cfg: dict, text: str) -> bytes:
 def synthesize(cfg: dict, text: str) -> bytes:
     if cfg["tts"] == "kokoro":
         try:
-            req = urllib.request.Request(cfg.get("kokoro_url") or "http://127.0.0.1:8766/tts",
-                                         data=text.encode("utf-8"), method="POST")
+            url = (cfg.get("kokoro_url") or "http://127.0.0.1:8766/tts") + "?voice=" + current_voice()
+            req = urllib.request.Request(url, data=text.encode("utf-8"), method="POST")
             with urllib.request.urlopen(req, timeout=6) as r:
                 data = r.read()
             with wave.open(io.BytesIO(data), "rb") as w:
@@ -992,10 +1011,13 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
 
         def do_GET(self):
             path, _, query = self.path.partition("?")
-            if path not in ("/status", "/partial"):
+            if path not in ("/status", "/partial", "/voices"):
                 return self._reply(404, b"not found")
             if not self._authorized():
                 return self._reply(401, b"bad token")
+            if path == "/voices":
+                body = {"current": current_voice(), "voices": [{"id": i, "name": n} for i, n in VOICES]}
+                return self._reply(200, json.dumps(body).encode(), "application/json")
             if path == "/partial":   # live caption of the question being asked
                 sid = urllib.parse.parse_qs(query).get("s", [""])[0]
                 return self._reply(200, device_text(live.text(sid)).encode()[:200])
@@ -1007,6 +1029,21 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
         def do_POST(self):
             if self.path == "/task":
                 return self._task()
+            if self.path.startswith("/voice?"):   # pick a voice; the answer is it saying hello (16 kHz PCM)
+                if not self._authorized():
+                    return self._reply(401, b"bad token")
+                vid = urllib.parse.parse_qs(self.path.partition("?")[2]).get("id", [""])[0]
+                names = dict(VOICES)
+                if vid not in names:
+                    return self._reply(400, b"unknown voice")
+                set_voice(vid)
+                log(f"voice: {names[vid]} ({vid})")
+                try:
+                    pcm = synthesize_pcm(cfg, f"Hey, I'm {names[vid]}!") if cfg["tts"] == "kokoro" else b""
+                except Exception as e:
+                    log(f"voice preview failed: {e.__class__.__name__}")
+                    pcm = b""
+                return self._reply(200, pcm, "application/octet-stream")
             if self.path != "/ask":
                 return self._reply(404, b"not found")
             if not self._authorized():

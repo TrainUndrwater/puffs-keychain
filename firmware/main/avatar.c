@@ -786,10 +786,30 @@ void avatar_talk_wait(const char *heard)
     avatar_talk_heard(heard);
 }
 
+// The pal's answer on home (Show replies in chat off): the same spot as your
+// words, in the pal's grey, at most two lines from the start
+void avatar_talk_reply(const char *text)
+{
+    if (!text || !*text) return;
+    bsp_display_lock(-1);
+    lv_obj_set_style_bg_color(s_heard, lv_color_hex(0x3A3A3C), 0);
+    size_t n = strlen(text);
+    if (n > 56) {
+        int cut = 53;
+        while (cut > 0 && (text[cut] & 0xC0) == 0x80) cut--;   // not mid-character
+        lv_label_set_text_fmt(s_heard, "%.*s\xE2\x80\xA6", cut, text);
+    } else {
+        lv_label_set_text(s_heard, text);
+    }
+    hide(s_heard, false);
+    bsp_display_unlock();
+}
+
 void avatar_talk_heard(const char *heard)
 {
     if (!heard || !*heard) return;
     bsp_display_lock(-1);
+    lv_obj_set_style_bg_color(s_heard, lv_color_hex(COL_YOU), 0);
     // at most two lines: keep the end of what you said
     size_t n = strlen(heard);
     if (n > 56) {

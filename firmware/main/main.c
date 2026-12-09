@@ -25,6 +25,7 @@
 #include "storage.h"
 #include "sync.h"
 #include "talk.h"
+#include "voices.h"
 #include "mac_status.h"
 #include "nav.h"
 #include "motion.h"
@@ -313,6 +314,9 @@ void app_main(void)
     bool ask_tap = false;            // this ask began with a BOOT press: a pause (or a second press) ends it
     bool tap_end = false;            // the second press came
     bool ask_dismissed = false;      // Messages was swiped away during this answer
+    bool ask_home = false;           // a hands-free follow-up on home (replies not in chat)
+    int64_t home_conv_until = 0;     // home listens for a follow-up until then (Settings > Voices)
+    int64_t reply_until = 0;         // the answer stays on home until then
     bool ask_heard_voice = false;
     int64_t ask_started = 0;
     bool confirm_pending = false;
@@ -353,7 +357,8 @@ void app_main(void)
             if (!wait_since) wait_since = now_ms();
             // the laptop plays ~1.5 loops (2.6 s clip), then Messages comes in and
             // the answer types out there when it lands (owner, 9 Dec: 3-4 loops was too long)
-            if (now_ms() - wait_since > 3900 && !nav_chat_open() && !ask_handsfree && !ask_dismissed && !n_deferred) {
+            if (now_ms() - wait_since > 3900 && !nav_chat_open() && !ask_handsfree && !ask_dismissed && !n_deferred &&
+                voices_chat_replies()) {
                 ESP_LOGI(TAG, "reply wait: still waiting after 3.9 s, Messages in");
                 nav_chat_show();
             }
@@ -452,9 +457,12 @@ void app_main(void)
                     tap_end = false;
                     ask_by_voice = (ev.type == EV_WAKE_WORD) || ask_tap;
                     // hands-free in Messages (arg 2): you're already talking, silence ends it
-                    bool handsfree = ev.type == EV_WAKE_WORD && ev.arg == 2;
+                    bool handsfree = ev.type == EV_WAKE_WORD && (ev.arg == 2 || ev.arg == 4);
                     ask_heard_voice = handsfree;
                     ask_handsfree = handsfree;
+                    ask_home = ev.type == EV_WAKE_WORD && ev.arg == 4;
+                    home_conv_until = 0;   // re-armed after this answer
+                    reply_until = 0;
                     ask_started = now_ms();
                     if (audio_note_active()) audio_note_toggle();   // a hold ends any note
                     // don't record our own question/answer as ambient audio
@@ -542,7 +550,10 @@ void app_main(void)
                 talk = TALK_SPEAKING;
                 avatar_talk_clear();
                 // hands-free: Messages was swiped away meanwhile? it stays closed (the answer still goes in it)
-                if (!ask_dismissed && !(ask_handsfree && !nav_chat_open())) nav_chat_show();
+                if (!voices_chat_replies() && !nav_chat_open()) {
+                    // Settings > Voices, "Show replies in chat" off: the pal answers out loud on home
+                    if (*talk_result_show()) avatar_talk_reply(talk_result_show());
+                } else if (!ask_dismissed && !(ask_handsfree && !nav_chat_open())) nav_chat_show();
                 sprites_hold(SPRITES_HOLD_TALK, false);   // the chat holds the pal from here
                 break;
             case EV_TALK_DONE:
@@ -572,8 +583,15 @@ void app_main(void)
                 } else if (ev.arg == 1) {
                     // the answer goes in Messages (opened if it isn't), never on home;
                     // a hands-free answer after you swiped Messages away doesn't reopen it
-                    if (!ask_dismissed && !(ask_handsfree && !nav_chat_open())) nav_chat_show();
-                    nav_chat_end(talk_heard(), *talk_answer() ? talk_answer() : talk_result_show());
+                    bool home_reply = !voices_chat_replies() && !nav_chat_open();
+                    if (!home_reply && !ask_dismissed && !(ask_handsfree && !nav_chat_open())) nav_chat_show();
+                    nav_chat_end(talk_heard(), *talk_answer() ? talk_answer() : talk_result_show());   // history either way
+                    if (home_reply && !ask_dismissed) {
+                        avatar_talk_reply(*talk_result_show() ? talk_result_show() : talk_answer());
+                        reply_until = now_ms() + 8000;
+                        home_conv_until = now_ms() + 15000;   // then listen for a follow-up on home
+                        ESP_LOGI(TAG, "home conversation: listening for a follow-up");
+                    }
                     if (strcmp(talk_result_state(), "saved") == 0) {
                         overlay = MOOD_SAVED;
                         overlay_until = now_ms() + 2500;
@@ -701,7 +719,10 @@ void app_main(void)
             static int64_t hf_after;
             if (talk != TALK_IDLE) hf_after = now_ms() + 1200;   // let the reply settle first
             static bool hf_chimed;   // the "your turn" chime once each time it starts listening
-            bool ready = MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active() && nav_chat_ready_for_voice();
+            // a swipe, a panel or Messages opening ends the home conversation
+            if (home_conv_until && (nav_panel_open() || nav_chat_open() || s_screen != SCREEN_AWAKE)) home_conv_until = 0;
+            bool home_hf = MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active() && now_ms() < home_conv_until;
+            bool ready = home_hf || (MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active() && nav_chat_ready_for_voice());
             if (!ready) hf_chimed = false;
             bool hf = ready && now_ms() > hf_after;
             if (hf && !hf_chimed) {
@@ -710,11 +731,25 @@ void app_main(void)
                 hf_after = now_ms() + 450;   // the mics don't take the chime for you speaking
                 hf = false;
             }
-            nav_chat_handsfree(hf);
+            nav_chat_handsfree(hf && !home_hf);
+            {   // on home: a small "Listening…" under the pal while it waits for you
+                static bool home_shown;
+                if (hf && home_hf && !home_shown) { avatar_set_status("Listening…"); status_until = home_conv_until; }
+                else if (home_shown && !(hf && home_hf)) { avatar_set_status(NULL); status_until = 0; }
+                home_shown = hf && home_hf;
+            }
             if (hf && audio_voice_run_ms() >= 700) {   // a real start of speech, not a bump or a cough
                 hf_after = now_ms() + 2000;   // one ask per utterance
-                ESP_LOGI(TAG, "hands-free: you started talking");
-                app_post(EV_WAKE_WORD, 2);
+                ESP_LOGI(TAG, "hands-free: you started talking%s", home_hf ? " (home)" : "");
+                app_post(EV_WAKE_WORD, home_hf ? 4 : 2);
+            }
+            if (home_conv_until && now_ms() >= home_conv_until && talk == TALK_IDLE) {
+                home_conv_until = 0;
+                ESP_LOGI(TAG, "home conversation: no follow-up, stopped listening");
+            }
+            if (reply_until && now_ms() >= reply_until && talk == TALK_IDLE) {
+                reply_until = 0;
+                avatar_talk_clear();
             }
         }
         // swiping Messages away while it talks stops the voice at once (owner, 9 Dec)
@@ -739,8 +774,8 @@ void app_main(void)
                 ESP_LOGI(TAG, "BOOT press: %s", ask_heard_voice ? "send now" : "cancelled");
             }
             // hands-free: Messages closed, or 15 s of noise that never pauses: stop listening, send nothing
-            if (ask_handsfree && (!nav_chat_open() || t >= 15000)) {
-                ESP_LOGI(TAG, "hands-free: stopped listening (%s)", nav_chat_open() ? "15 s" : "Messages closed");
+            if (ask_handsfree && ((!ask_home && !nav_chat_open()) || (ask_home && nav_panel_open()) || t >= 15000)) {
+                ESP_LOGI(TAG, "hands-free: stopped listening (%s)", t >= 15000 ? "15 s" : "Messages closed");
                 nothing = true;
             }
             if (done || nothing) {
@@ -786,7 +821,7 @@ void app_main(void)
         STAGE("nav");
         nav_tick();
         STAGE("screen");
-        screen_maybe_sleep(audio_note_active() || syncing || talk != TALK_IDLE);
+        screen_maybe_sleep(audio_note_active() || syncing || talk != TALK_IDLE || now_ms() < home_conv_until);
         vTaskDelay(pdMS_TO_TICKS(100));
     }
 }

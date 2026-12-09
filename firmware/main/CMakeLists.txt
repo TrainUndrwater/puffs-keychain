@@ -14,6 +14,7 @@ idf_component_register(
         "selftest.c"
         "sync.c"
         "talk.c"
+        "voices.c"
         "mac_status.c"
         "sprites.c"
         "nav.c"

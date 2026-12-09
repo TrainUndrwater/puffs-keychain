@@ -17,6 +17,7 @@ void avatar_tick(void);                    // call ~10x per second (timer, level
 // and the words heard so far at the bottom. heard may be NULL or empty.
 void avatar_talk_wait(const char *heard);
 void avatar_talk_heard(const char *heard); // the Mac's transcript replaces the rough caption
+void avatar_talk_reply(const char *text); // the answer, on home (replies not in chat)
 void avatar_talk_clear(void);              // the reply arrived (the chat slides down), or it failed
 // "rain" or "storm" shows rain, and the umbrella pose with hi-fi sprites
 void avatar_set_weather(const char *kind);
