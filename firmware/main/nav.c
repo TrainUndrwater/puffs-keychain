@@ -708,9 +708,9 @@ static void apps_tile_refresh(void)
 //
 // Pick which pal lives on the keychain. Swipe left and right; Choose saves it.
 
-static const char *const PAL_DIR[] = { "tansy", "flurry", "juniper", "zip" };
-static const char *const PAL_NAME[] = { "Tansy", "Flurry", "Juniper", "Zip" };
-#define PALS_N 4
+static const char *const PAL_DIR[] = { "tansy", "flurry", "juniper", "zip", "tansy-hifi" };
+static const char *const PAL_NAME[] = { "Tansy", "Flurry", "Juniper", "Zip", "Tansy HD" };   // HD: the Blender idle test
+#define PALS_N 5
 static int s_pal_i;
 // Pal pictures, pre-scaled once into PSRAM at the exact sizes they're shown
 // (big in the middle, small and dimmed at the sides): sliding them is then a
