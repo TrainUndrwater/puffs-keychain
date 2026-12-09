@@ -1186,7 +1186,10 @@ static int64_t s_last_msg_ms;      // uptime of the newest bubble, 0 = no conver
 static bool tail_inside(float x, float y, float r)
 {
     if (y < 0 || y > r) return false;
-    if (x >= -r && x <= 0) return true;                       // squared-off corner
+    // squared-off corner: only the bit outside the bubble's own rounded corner
+    // (the tail sits on top of the bubble, so painting the whole square hid the
+    // bottom of the last letter, owner 9 Dec); 1 px of overlap so no seam shows
+    if (x >= -r && x <= 0) return (x + r) * (x + r) + (y - r) * (y - r) > (r - 1.0f) * (r - 1.0f);
     const float out = CHAT_TAIL_OUT, ht = CHAT_TAIL_UP;
     if (x < 0 || x > out || y > ht) return false;
     // concave edge: outside a circle tangent to the side at (0, ht) through the tip (out, 0)
