@@ -330,6 +330,77 @@ static esp_err_t h_sprite_commit(httpd_req_t *req)
     return ok ? httpd_resp_sendstr(req, "ok") : httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "swap failed");
 }
 
+// GET  /api/sprites                      every folder in puffs/sprites with its size
+// POST /api/sprites-retire?name=<folder>  moves it to puffs/sprites-retired/ (nothing
+//                                          is deleted; it can be moved back)
+#define RETIRED_ROOT STORAGE_ROOT "/puffs/sprites-retired"
+static bool safe_folder(const char *s)
+{
+    size_t n = strlen(s);
+    if (n < 1 || n > 30 || s[0] == '.') return false;
+    for (size_t i = 0; i < n; i++) {
+        char c = s[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.')) return false;
+    }
+    return !strstr(s, "..");
+}
+static esp_err_t h_sprite_list(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    httpd_resp_set_type(req, "text/plain");
+    const char *roots[2] = { SPRITES_ROOT, RETIRED_ROOT };
+    char line[160], path[192];
+    for (int r = 0; r < 2; r++) {
+        DIR *d = opendir(roots[r]);
+        struct dirent *e;
+        while (d && (e = readdir(d))) {
+            if (e->d_name[0] == '.') continue;
+            snprintf(path, sizeof(path), "%s/%.40s", roots[r], e->d_name);
+            DIR *f = opendir(path);
+            if (!f) continue;
+            uint64_t bytes = 0;
+            int files = 0;
+            struct dirent *g;
+            struct stat st;
+            char fp[256];
+            while ((g = readdir(f))) {
+                snprintf(fp, sizeof(fp), "%.190s/%.60s", path, g->d_name);
+                if (stat(fp, &st) == 0 && S_ISREG(st.st_mode)) { bytes += st.st_size; files++; }
+            }
+            closedir(f);
+            snprintf(line, sizeof(line), "%s%.40s\t%d files\t%.1f MB%s\n", r ? "retired/" : "", e->d_name, files,
+                     bytes / 1048576.0, !r && !strcmp(e->d_name, sprites_pal()) ? "\tcurrent" : "");
+            httpd_resp_sendstr_chunk(req, line);
+        }
+        if (d) closedir(d);
+    }
+    return httpd_resp_sendstr_chunk(req, NULL);
+}
+static esp_err_t h_sprite_retire(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    char name[40] = "", from[96], to[128];
+    char q[64];
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK || httpd_query_key_value(q, "name", name, sizeof(name)) != ESP_OK ||
+        !safe_folder(name))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name");
+    snprintf(from, sizeof(from), SPRITES_ROOT "/%s", name);
+    struct stat st;
+    if (stat(from, &st) != 0) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "no such folder");
+    mkdir(RETIRED_ROOT, 0775);
+    snprintf(to, sizeof(to), RETIRED_ROOT "/%s", name);
+    for (int i = 2; stat(to, &st) == 0 && i < 50; i++) snprintf(to, sizeof(to), RETIRED_ROOT "/%s~%d", name, i);
+    bool current = !strcmp(name, sprites_pal());
+    sprites_hold(HOLD_SYNC, true);
+    sprites_release_files(1000);
+    bool ok = rename(from, to) == 0;
+    if (ok && current) sprites_set_pal("moss");   // the pal you had is gone: Moss
+    sprites_reload();
+    sprites_hold(HOLD_SYNC, false);
+    ESP_LOGI(TAG, "pal folder %s %s%s", name, ok ? "moved to sprites-retired" : "NOT moved", ok && current ? " (was current: now Moss)" : "");
+    return ok ? httpd_resp_sendstr(req, "ok") : httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "move failed");
+}
+
 // ----------------------------------------------------------- server, wi-fi
 
 // The Messages history (puffs/chat.txt) is the one thing that lives only on
@@ -389,7 +460,7 @@ static void start_server(void)
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 6144;
     cfg.lru_purge_enable = true;
-    cfg.max_uri_handlers = 12;
+    cfg.max_uri_handlers = 16;
     if (httpd_start(&s_server, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "http server failed to start");
         return;
@@ -403,6 +474,8 @@ static void start_server(void)
         { .uri = "/api/sync",    .method = HTTP_POST,   .handler = h_sync },
         { .uri = "/api/chat",    .method = HTTP_GET,    .handler = h_chat_get },
         { .uri = "/api/chat",    .method = HTTP_PUT,    .handler = h_chat_put },
+        { .uri = "/api/sprites",   .method = HTTP_GET,  .handler = h_sprite_list },
+        { .uri = "/api/sprites-retire", .method = HTTP_POST, .handler = h_sprite_retire },
         { .uri = "/api/sprites/*", .method = HTTP_PUT,  .handler = h_sprite_put },
         { .uri = "/api/sprites/*", .method = HTTP_POST, .handler = h_sprite_commit },
     };
