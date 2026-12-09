@@ -301,8 +301,12 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
         float hl = 1.0f + p * maxhl / 1.15f;
         float a = V_A1 - (V_A1 - V_A0) * (i + 1.0f) / (V_FAT + 1.0f);
         float ca = cosf(a), sa = sinf(a);
-        for (float r = rm - hl; r <= rm + hl; r += 2.0f)
-            vdisc(t, cx + r * ca, cy - r * sa, bar_r, white);
+        // keep every dot of the bar at least 3 px inside the purple band
+        float rlo = ri + bar_r + 3.0f, rhi = R - bar_r - 3.0f;
+        for (float r = rm - hl; r <= rm + hl; r += 2.0f) {
+            float rr = r < rlo ? rlo : r > rhi ? rhi : r;
+            vdisc(t, cx + rr * ca, cy - rr * sa, bar_r, white);
+        }
     }
     // mic badge inside the arc, at 45 degrees
     float bx = cx + (ri - 38) * 0.7071f, by = cy - (ri - 38) * 0.7071f;
