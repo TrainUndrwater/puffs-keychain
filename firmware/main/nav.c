@@ -39,15 +39,13 @@ LV_FONT_DECLARE(puffs_font_bold_22);   // big, readable chat text
 #define CHAT_MAX     20
 #define CHAT_LIST_H  346      // chat bubbles above, the small critter below
 
-static lv_obj_t *s_home, *s_tray, *s_tray_veil, *s_notes, *s_chat_list, *s_chat_bfade, *s_settings;
+static lv_obj_t *s_home, *s_apps, *s_pals, *s_notes, *s_chat_list, *s_chat_bfade, *s_settings;
 
 static void scroll_newest(void)
 {
     lv_obj_update_layout(s_chat_list);
     lv_obj_scroll_by(s_chat_list, 0, -lv_obj_get_scroll_bottom(s_chat_list), LV_ANIM_OFF);
 }
-#define TILES 2   // Notetaker, Settings (Camera joins later)
-static lv_obj_t *s_tile[TILES], *s_tile_ring[TILES], *s_tile_label[TILES], *s_rec_dot;
 static lv_obj_t *s_n_status_label, *s_n_timer, *s_n_btn, *s_n_btn_label, *s_n_face;
 static int s_chat_count;
 
@@ -108,7 +106,21 @@ static lv_obj_t *new_screen(void)
 }
 
 static void panel_exec(void *o, int32_t v) { s_anim_steps++; lv_obj_set_style_translate_y(o, v, 0); }
-static void panel_opened(lv_anim_t *a) { avatar_cover(true); sprites_hold(HOLD_PANEL, false); anim_clock_log("panel slide"); }
+enum { HOLD_COVER = 8 };      // a full-screen app is over the pal: no decoding at all
+static lv_obj_t *s_prev_panel;  // stays up under a panel sliding over it, then hides
+static void panel_opened(lv_anim_t *a)
+{
+    avatar_cover(true);
+    sprites_hold(HOLD_PANEL, false);
+    // opaque apps hide the pal completely; the Notetaker disc still animates it
+    sprites_hold(HOLD_COVER, s_panel != s_notes);
+    if (s_prev_panel && s_prev_panel != s_panel) {
+        lv_obj_add_flag(s_prev_panel, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_translate_y(s_prev_panel, 0, 0);
+    }
+    s_prev_panel = NULL;
+    anim_clock_log("panel slide");
+}
 static void panel_closed(lv_anim_t *a)
 {
     lv_obj_add_flag(a->var, LV_OBJ_FLAG_HIDDEN);
@@ -149,12 +161,13 @@ static void go(lv_obj_t *target, lv_screen_load_anim_t anim)
         lv_obj_t *p = s_panel;
         s_panel = NULL;
         avatar_cover(false);
+        sprites_hold(HOLD_COVER, false);
         panel_slide(p, -466, true);   // both leave upward (swipe up to close)
         log_ram("panel closing");
         return;
     }
     if (s_panel == target) return;
-    if (s_panel) panel_closed(&(lv_anim_t){ .var = s_panel });
+    s_prev_panel = s_panel;   // hidden once the new one has slid over it
     s_panel = target;
     lv_obj_move_foreground(target);
     lv_obj_set_style_translate_y(target, 466, 0);
@@ -169,8 +182,11 @@ static void panel_close_now(void)
     if (!s_panel) return;
     lv_anim_delete(s_panel, panel_exec);
     panel_closed(&(lv_anim_t){ .var = s_panel });
+    if (s_prev_panel) panel_closed(&(lv_anim_t){ .var = s_prev_panel });
+    s_prev_panel = NULL;
     s_panel = NULL;
     avatar_cover(false);
+    sprites_hold(HOLD_COVER, false);
 }
 
 // ------------------------------------------------------------------- tray
@@ -189,18 +205,15 @@ static void apply_sheet(int which, float v)
     s_v[which] = v;
     float shown = v < 0 ? 0 : v;
     if (which == SHEET_TRAY) {
-        lv_obj_set_style_translate_y(s_tray, (int32_t)((1.0f - v) * 240), 0);
-        float veil = shown > 1 ? 1 : shown;
-        // The veil covers the whole screen, so every change to it redraws all
-        // 466x466 pixels. Fade in 4 steps instead of on every frame.
-        lv_opa_t opa = (lv_opa_t)(153 * ((int)(veil * 4 + 0.5f)) / 4);   // up to 60% black
-        if (lv_obj_get_style_bg_opa(s_tray_veil, 0) != opa) lv_obj_set_style_bg_opa(s_tray_veil, opa, 0);
+        // The Apps page rises from the bottom with the finger. It is opaque,
+        // so the pal under it is held still (no frames to redraw).
+        lv_obj_set_style_translate_y(s_apps, (int32_t)((1.0f - v) * 466), 0);
         if (shown > 0) {
-            lv_obj_remove_flag(s_tray, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_remove_flag(s_tray_veil, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_add_flag(s_tray, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(s_tray_veil, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(s_apps, LV_OBJ_FLAG_HIDDEN);
+            sprites_hold(HOLD_DRAG, true);
+        } else if (s_panel != s_apps) {
+            lv_obj_add_flag(s_apps, LV_OBJ_FLAG_HIDDEN);
+            sprites_hold(HOLD_DRAG, false);
         }
     } else {
         lv_obj_set_style_translate_y(s_chat_sheet, (int32_t)((v - 1.0f) * 466), 0);
@@ -212,7 +225,14 @@ static void apply_sheet(int which, float v)
 static void settle_exec_tray(void *unused, int32_t v) { s_anim_steps++; apply_sheet(SHEET_TRAY, v / 1000.0f); }
 static void settle_exec_chat(void *unused, int32_t v) { s_anim_steps++; apply_sheet(SHEET_CHAT, v / 1000.0f); }
 
-static void settle_done(lv_anim_t *a) { sprites_hold(HOLD_SHEET, false); anim_clock_log("sheet settle"); }
+static void apps_became_panel(void);
+static void settle_done(lv_anim_t *a)
+{
+    sprites_hold(HOLD_SHEET, false);
+    anim_clock_log("sheet settle");
+    if (a->exec_cb == (lv_anim_exec_xcb_t)settle_exec_tray && s_v[SHEET_TRAY] >= 1.0f) apps_became_panel();
+    else if (a->exec_cb == (lv_anim_exec_xcb_t)settle_exec_tray) sprites_hold(HOLD_DRAG, false);
+}
 
 // spring from wherever the finger let go to fully open or closed
 static void settle(int which, bool open)
@@ -225,7 +245,9 @@ static void settle(int which, bool open)
     lv_anim_set_exec_cb(&a, cb);
     lv_anim_set_values(&a, (int32_t)(s_v[which] * 1000), open ? 1000 : 0);
     lv_anim_set_duration(&a, 450);
-    lv_anim_set_path_cb(&a, open ? lv_anim_path_overshoot : lv_anim_path_ease_out);
+    // the chat springs past open; the opaque Apps page just eases in
+    lv_anim_set_path_cb(&a, open && which == SHEET_CHAT ? lv_anim_path_overshoot : lv_anim_path_ease_out);
+    lv_anim_set_duration(&a, which == SHEET_TRAY ? 300 : 450);
     lv_anim_set_completed_cb(&a, settle_done);
     sprites_hold(HOLD_SHEET, true);
     anim_clock_start();
@@ -239,7 +261,6 @@ static void stop_settle(int which)
 
 static bool sheet_open(int which) { return s_v[which] > 0.5f; }
 
-static void tray_show(bool open) { settle(SHEET_TRAY, open); }
 
 // ------------------------------------------------------------------ drag
 
@@ -297,7 +318,7 @@ static void drag_cb(lv_event_t *e)
             stop_settle(s_drag == DRAG_CHAT ? SHEET_CHAT : SHEET_TRAY);
         }
         if (s_drag == DRAG_CHAT) apply_sheet(SHEET_CHAT, rubber(s_base + dy / 466.0f));
-        else if (s_drag == DRAG_TRAY) apply_sheet(SHEET_TRAY, rubber(s_base - dy / 240.0f));
+        else if (s_drag == DRAG_TRAY) apply_sheet(SHEET_TRAY, rubber(s_base - dy / 466.0f));
         return;
     }
     if (code == LV_EVENT_RELEASED) {
@@ -309,9 +330,7 @@ static void drag_cb(lv_event_t *e)
             s_last_was_drag = true;
         } else if (s_drag == DRAG_NONE) {
             // a tap: outside the tray card closes the tray; on plain home it's EV_TOUCH
-            if (sheet_open(SHEET_TRAY)) {
-                if (p.y < 214 || p.y > 386 || p.x < 53 || p.x > 413) tray_show(false);
-            } else if (!sheet_open(SHEET_CHAT)) {
+            if (!sheet_open(SHEET_CHAT)) {
                 app_post(EV_TOUCH, 0);
             }
         } else {
@@ -321,88 +340,294 @@ static void drag_cb(lv_event_t *e)
     }
 }
 
-static void select_tile(int which)
+// ------------------------------------------------------------------- apps
+//
+// Swipe up on home: a full-screen, opaque Apps page with a 3-column grid of
+// rounded tiles. It follows the finger in, then becomes a panel (swipe up on
+// its home bar to close). Tiles open the chat, Pals and Settings.
+
+#define A_BG      0x000000
+#define A_CHAT    0xF2A33A
+#define A_PALS    0x2A2724
+#define A_SET     0x8E8A86
+#define A_SOON    0x2E2C2A
+#define A_INK     0xF3EDE4
+#define A_MUTED   0x8A847C
+#define A_GREEN   0x34D36B
+enum { TILE_CHAT, TILE_PALS, TILE_SETTINGS, TILE_CAMERA, TILES_N };
+
+static lv_obj_t *s_pal_tile_img;
+static uint8_t *s_tile_still;            // current pal's first idle frame, for the Pals tile
+static lv_image_dsc_t s_tile_dsc;
+
+static void open_pals(void);
+static void apps_became_panel(void)
 {
-    for (int i = 0; i < TILES; i++) {
-        bool sel = i == which;
-        lv_obj_set_style_bg_color(s_tile[i], lv_color_hex(sel ? T_TILE_SEL : T_TILE), 0);
-        if (sel) lv_obj_remove_flag(s_tile_ring[i], LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(s_tile_ring[i], LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_style_text_color(s_tile_label[i], lv_color_hex(T_INK), 0);
-    }
+    stop_settle(SHEET_TRAY);
+    s_v[SHEET_TRAY] = 0;   // the sheet is done; from here it is a panel
+    lv_obj_set_style_translate_y(s_apps, 0, 0);
+    sprites_hold(HOLD_DRAG, false);
+    s_prev_panel = NULL;
+    s_panel = s_apps;
+    panel_opened(&(lv_anim_t){ .var = s_apps });
+    log_ram("apps open");
+}
+
+// every button squishes when pressed and springs back with a little overshoot
+static void press_exec(void *o, int32_t v)
+{
+    lv_obj_set_style_transform_scale(o, v, 0);
+}
+static void press_anim(lv_obj_t *o, int32_t from, int32_t to, uint32_t ms, lv_anim_path_cb_t path)
+{
+    lv_anim_delete(o, press_exec);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, o);
+    lv_anim_set_exec_cb(&a, press_exec);
+    lv_anim_set_values(&a, from, to);
+    lv_anim_set_duration(&a, ms);
+    lv_anim_set_path_cb(&a, path);
+    lv_anim_start(&a);
+}
+static void press_cb(lv_event_t *e)
+{
+    lv_obj_t *o = lv_event_get_current_target(e);
+    int32_t now = lv_obj_get_style_transform_scale_x(o, 0);
+    if (lv_event_get_code(e) == LV_EVENT_PRESSED) press_anim(o, now ? now : 256, 230, 90, lv_anim_path_ease_out);
+    else press_anim(o, now ? now : 230, 256, 320, lv_anim_path_overshoot);
+}
+static void add_squish(lv_obj_t *o)
+{
+    lv_obj_set_style_transform_pivot_x(o, LV_PCT(50), 0);
+    lv_obj_set_style_transform_pivot_y(o, LV_PCT(50), 0);
+    lv_obj_add_event_cb(o, press_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(o, press_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(o, press_cb, LV_EVENT_PRESS_LOST, NULL);
 }
 
 static void tile_cb(lv_event_t *e)
 {
-    if (s_last_was_drag) return;
     int which = (int)(intptr_t)lv_event_get_user_data(e);
-    select_tile(which);
-    // Snap the tray shut while home is hidden; animating it closed off-screen
-    // left it visible for a frame when you came back.
-    stop_settle(SHEET_TRAY);
-    apply_sheet(SHEET_TRAY, 0);
-    go(which == 0 ? s_notes : s_settings, LV_SCR_LOAD_ANIM_FADE_IN);
-}
-
-static void tray_tile(int i, int cx, const char *symbol, const char *name)
-{
-    s_tile_ring[i] = box(s_tray, 98, 98, 27, 0);
-    lv_obj_set_style_bg_opa(s_tile_ring[i], LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_color(s_tile_ring[i], lv_color_hex(T_INK), 0);
-    lv_obj_set_style_border_width(s_tile_ring[i], 3, 0);
-    at(s_tile_ring[i], cx, 290);
-    lv_obj_add_flag(s_tile_ring[i], LV_OBJ_FLAG_HIDDEN);
-
-    s_tile[i] = box(s_tray, 90, 90, 24, T_TILE);
-    lv_obj_add_flag(s_tile[i], LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE);   // drags still reach home
-    lv_obj_set_ext_click_area(s_tile[i], 8);
-    at(s_tile[i], cx, 290);
-    lv_obj_add_event_cb(s_tile[i], tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-    lv_obj_t *icon = label(s_tile[i], &lv_font_montserrat_36, 0xFFFFFF, symbol);
-    lv_obj_center(icon);
-
-    s_tile_label[i] = label(s_tray, &lv_font_montserrat_20, T_INK, name);
-    at(s_tile_label[i], cx, 360);
-}
-
-static void build_tray(void)
-{
-    // the tray lives on the home screen, over the dimmed critter
-    s_tray_veil = box(s_home, 466, 466, 0, 0x000000);
-    lv_obj_set_style_bg_opa(s_tray_veil, 0, 0);
-    lv_obj_add_flag(s_tray_veil, LV_OBJ_FLAG_HIDDEN);
-
-    // a see-through full-screen layer that slides; the card sits inside it
-    s_tray = box(s_home, 466, 466, 0, 0);
-    lv_obj_set_style_bg_opa(s_tray, LV_OPA_TRANSP, 0);
-    lv_obj_center(s_tray);   // resized to the card at the end of build_tray
-    lv_obj_add_flag(s_tray, LV_OBJ_FLAG_HIDDEN);
-    // a pill: fully round ends, wide enough for both tiles on its straight part
-    lv_obj_t *card = box(s_tray, 360, 172, LV_RADIUS_CIRCLE, T_CARD);
-    lv_obj_set_pos(card, 53, 214);
-    lv_obj_t *grab = box(s_tray, 44, 6, 3, T_GRAB);
-    at(grab, 233, 226);
-
-    tray_tile(0, 173, LV_SYMBOL_FILE, "Notetaker");
-    tray_tile(1, 293, LV_SYMBOL_SETTINGS, "Settings");
-    s_rec_dot = box(s_tile[0], 18, 18, LV_RADIUS_CIRCLE, COL_RED);   // recording right now
-    lv_obj_align(s_rec_dot, LV_ALIGN_BOTTOM_RIGHT, -10, -10);
-    lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
-    select_tile(0);
-
-    // Shrink the sliding layer to just the card. A full-screen layer that
-    // moves makes LVGL redraw the whole screen on every frame of the slide;
-    // the card alone is 360x172. Children were placed in screen coordinates
-    // (at() centres on 233,233), so move them into the card's frame.
-    lv_obj_set_size(s_tray, 360, 172);
-    lv_obj_set_align(s_tray, LV_ALIGN_TOP_LEFT);   // it was centred; positions below are screen coordinates
-    lv_obj_set_pos(s_tray, 53, 214);
-    lv_obj_add_flag(s_tray, LV_OBJ_FLAG_EVENT_BUBBLE);   // drags that start on a tile reach home
-    for (uint32_t i = 0; i < lv_obj_get_child_count(s_tray); i++) {
-        lv_obj_t *c = lv_obj_get_child(s_tray, i);
-        if (c == card) lv_obj_set_pos(c, 0, 0);
-        else lv_obj_set_y(c, lv_obj_get_style_y(c, 0) - (300 - 233));   // card centre is y 300
+    switch (which) {
+    case TILE_CHAT:
+        // chat is a sheet on home: close Apps under it, then pull the chat down
+        panel_close_now();
+        scroll_newest();
+        settle(SHEET_CHAT, true);
+        break;
+    case TILE_PALS: open_pals(); break;
+    case TILE_SETTINGS: go(s_settings, LV_SCR_LOAD_ANIM_NONE); break;
+    default: break;
     }
+}
+
+static lv_obj_t *app_tile(int i, int cx, int cy, uint32_t color, const char *symbol, const char *name, bool soon)
+{
+    lv_obj_t *t = box(s_apps, 90, 90, 24, color);
+    at(t, cx, cy);
+    if (!soon) {
+        lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_ext_click_area(t, 10);
+        lv_obj_add_event_cb(t, tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        add_squish(t);
+    }
+    if (symbol) {
+        lv_obj_t *icon = label(t, &lv_font_montserrat_48, soon ? A_MUTED : 0xFFFFFF, symbol);
+        lv_obj_center(icon);
+    }
+    lv_obj_t *l = label(s_apps, &lv_font_montserrat_14, soon ? A_MUTED : A_INK, name);
+    at(l, cx, cy + 62);
+    return t;
+}
+
+static void build_apps(void)
+{
+    s_apps = new_screen();   // opaque, full screen, hidden
+    lv_obj_set_style_bg_color(s_apps, lv_color_hex(A_BG), 0);
+    lv_obj_t *title = label(s_apps, &lv_font_montserrat_14, A_MUTED, "APPS");
+    lv_obj_set_style_text_letter_space(title, 3, 0);
+    at(title, 233, 74);
+
+    app_tile(TILE_CHAT, 123, 160, A_CHAT, LV_SYMBOL_AUDIO, "Chat", false);
+    lv_obj_t *pals = app_tile(TILE_PALS, 233, 160, A_PALS, NULL, "Pals", false);
+    lv_obj_set_style_clip_corner(pals, true, 0);
+    s_pal_tile_img = lv_image_create(pals);
+    lv_obj_remove_flag(s_pal_tile_img, LV_OBJ_FLAG_CLICKABLE);
+    app_tile(TILE_SETTINGS, 343, 160, A_SET, LV_SYMBOL_SETTINGS, "Settings", false);
+    app_tile(TILE_CAMERA, 123, 282, A_SOON, LV_SYMBOL_IMAGE, "Coming later", true);
+
+    lv_obj_t *bar = box(s_apps, 120, 5, 3, 0x9A9A9A);
+    at(bar, 233, 438);
+}
+
+// the Pals tile shows the current pal's face (its first idle frame, zoomed in)
+static void apps_tile_refresh(void)
+{
+    if (!sprites_active()) return;
+    int w, h;
+    uint8_t *still = sprites_load_still(sprites_pal(), &w, &h);
+    if (!still) return;
+    lv_image_set_src(s_pal_tile_img, NULL);
+    heap_caps_free(s_tile_still);
+    s_tile_still = still;
+    s_tile_dsc = (lv_image_dsc_t){
+        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = w, .h = h, .stride = w * 2 },
+        .data_size = (uint32_t)w * h * 2, .data = still,
+    };
+    lv_image_set_src(s_pal_tile_img, &s_tile_dsc);
+    lv_image_set_scale(s_pal_tile_img, 256 * 150 / w);   // ~150 px tall: the head fills the tile
+    lv_obj_align(s_pal_tile_img, LV_ALIGN_CENTER, 0, 150 * 120 / 466);   // head (upper quarter) in the middle
+}
+
+// ------------------------------------------------------------------- pals
+//
+// Pick which pal lives on the keychain. Swipe left and right; Choose saves it.
+
+static const char *const PAL_DIR[] = { "tansy", "flurry", "juniper" };
+static const char *const PAL_NAME[] = { "Tansy", "Flurry", "Juniper" };
+#define PALS_N 3
+static int s_pal_i;
+static uint8_t *s_pal_still[PALS_N];
+static lv_image_dsc_t s_pal_dsc[PALS_N];
+static bool s_pal_tried[PALS_N];
+static lv_obj_t *s_pal_title, *s_pal_img[3], *s_pal_none[3], *s_pal_dot[PALS_N], *s_pal_btn, *s_pal_btn_label, *s_pal_check, *s_pal_row;
+
+static const lv_image_dsc_t *pal_still(int i)
+{
+    if (!s_pal_tried[i]) {
+        s_pal_tried[i] = true;
+        int w, h;
+        s_pal_still[i] = sprites_load_still(PAL_DIR[i], &w, &h);
+        if (s_pal_still[i])
+            s_pal_dsc[i] = (lv_image_dsc_t){
+                .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = w, .h = h, .stride = w * 2 },
+                .data_size = (uint32_t)w * h * 2, .data = s_pal_still[i],
+            };
+    }
+    return s_pal_still[i] ? &s_pal_dsc[i] : NULL;
+}
+
+static void pals_show(void)
+{
+    // slot 0: left neighbour, 1: centre, 2: right neighbour
+    static const int cx[3] = { 233 - 205, 233, 233 + 205 };
+    static const int size[3] = { 130, 250, 130 };
+    for (int k = 0; k < 3; k++) {
+        int i = (s_pal_i + k - 1 + PALS_N) % PALS_N;
+        const lv_image_dsc_t *d = pal_still(i);
+        if (d) {
+            lv_image_set_src(s_pal_img[k], d);
+            lv_image_set_scale(s_pal_img[k], 256 * size[k] / d->header.w);
+            lv_obj_remove_flag(s_pal_img[k], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_pal_img[k], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_size(s_pal_none[k], size[k] * 7 / 10, size[k] * 7 / 10);
+        }
+        at(s_pal_img[k], cx[k], 218);
+        at(s_pal_none[k], cx[k], 218);
+    }
+    lv_label_set_text(s_pal_title, PAL_NAME[s_pal_i]);
+    for (int i = 0; i < PALS_N; i++)
+        lv_obj_set_style_bg_color(s_pal_dot[i], lv_color_hex(i == s_pal_i ? A_INK : 0x4A4642), 0);
+    bool here = pal_still(s_pal_i) && sprites_pal_present(PAL_DIR[s_pal_i]);
+    bool current = strcmp(sprites_pal(), PAL_DIR[s_pal_i]) == 0;
+    if (current) lv_obj_remove_flag(s_pal_check, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(s_pal_check, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(s_pal_btn_label, current ? "With you" : here ? "Choose" : "Not on card yet");
+    lv_obj_set_style_bg_color(s_pal_btn, lv_color_hex(here && !current ? A_GREEN : 0x3A3632), 0);
+    lv_obj_set_style_text_color(s_pal_btn_label, lv_color_hex(here && !current ? 0x0E2A17 : A_MUTED), 0);
+    lv_obj_set_width(s_pal_btn, here || current ? 150 : 190);
+    at(s_pal_btn, 233, 404);
+}
+
+static void pal_slide_exec(void *o, int32_t v) { lv_obj_set_style_translate_x(o, v, 0); }
+static void pals_step(int dir)
+{
+    s_pal_i = (s_pal_i + dir + PALS_N) % PALS_N;
+    pals_show();
+    lv_anim_t a;   // the row arrives from the side it was swiped toward
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_pal_row);
+    lv_anim_set_exec_cb(&a, pal_slide_exec);
+    lv_anim_set_values(&a, dir * 120, 0);
+    lv_anim_set_duration(&a, 220);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_start(&a);
+}
+
+static void pals_swipe_cb(lv_event_t *e)
+{
+    static lv_point_t p0;
+    lv_point_t p;
+    lv_indev_get_point(lv_indev_active(), &p);
+    if (lv_event_get_code(e) == LV_EVENT_PRESSED) { p0 = p; return; }
+    int dx = p.x - p0.x, dy = p.y - p0.y;
+    if (p0.y < 380 && LV_ABS(dx) > 50 && LV_ABS(dx) > LV_ABS(dy)) pals_step(dx < 0 ? 1 : -1);
+}
+
+static void pals_choose_cb(lv_event_t *e)
+{
+    if (strcmp(sprites_pal(), PAL_DIR[s_pal_i]) == 0) return;
+    if (sprites_set_pal(PAL_DIR[s_pal_i])) {
+        apps_tile_refresh();
+        pals_show();
+    } else {
+        pals_show();   // it vanished from the card: show "Not on card yet"
+    }
+}
+
+static void build_pals(void)
+{
+    s_pals = new_screen();
+    s_pal_title = label(s_pals, &lv_font_montserrat_28, A_INK, "");
+    at(s_pal_title, 233, 66);
+    // the three pictures sit in a full-width row that slides on a swipe
+    s_pal_row = box(s_pals, 466, 300, 0, 0);
+    lv_obj_set_style_bg_opa(s_pal_row, LV_OPA_TRANSP, 0);
+    lv_obj_set_pos(s_pal_row, 0, 0);
+    lv_obj_remove_flag(s_pal_row, LV_OBJ_FLAG_CLICKABLE);
+    for (int k = 0; k < 3; k++) {
+        s_pal_none[k] = box(s_pal_row, 100, 100, LV_RADIUS_CIRCLE, 0x2A2724);
+        lv_obj_t *q = label(s_pal_none[k], &lv_font_montserrat_36, A_MUTED, "?");
+        lv_obj_center(q);
+        s_pal_img[k] = lv_image_create(s_pal_row);
+        lv_obj_remove_flag(s_pal_img[k], LV_OBJ_FLAG_CLICKABLE);
+        if (k != 1) {   // neighbours peek in dimly
+            lv_obj_set_style_image_recolor(s_pal_img[k], lv_color_black(), 0);
+            lv_obj_set_style_image_recolor_opa(s_pal_img[k], LV_OPA_60, 0);
+            lv_obj_set_style_opa(s_pal_none[k], LV_OPA_50, 0);
+        }
+    }
+    s_pal_check = box(s_pal_row, 40, 40, LV_RADIUS_CIRCLE, A_GREEN);
+    lv_obj_t *ok = label(s_pal_check, &lv_font_montserrat_20, 0x0E2A17, LV_SYMBOL_OK);
+    lv_obj_center(ok);
+    at(s_pal_check, 233 + 92, 218 - 110);
+    for (int i = 0; i < PALS_N; i++) {
+        s_pal_dot[i] = box(s_pals, 9, 9, LV_RADIUS_CIRCLE, 0x4A4642);
+        at(s_pal_dot[i], 233 + (i - 1) * 20, 358);
+    }
+    s_pal_btn = box(s_pals, 150, 48, LV_RADIUS_CIRCLE, A_GREEN);
+    lv_obj_add_flag(s_pal_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_pal_btn, pals_choose_cb, LV_EVENT_CLICKED, NULL);
+    add_squish(s_pal_btn);
+    s_pal_btn_label = label(s_pal_btn, &lv_font_montserrat_20, 0x0E2A17, "Choose");
+    lv_obj_center(s_pal_btn_label);
+    lv_obj_t *bar = box(s_pals, 120, 5, 3, 0x9A9A9A);
+    at(bar, 233, 446);
+    lv_obj_add_event_cb(s_pals, pals_swipe_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(s_pals, pals_swipe_cb, LV_EVENT_RELEASED, NULL);
+}
+
+static void open_pals(void)
+{
+    s_pal_i = 0;
+    for (int i = 0; i < PALS_N; i++)
+        if (strcmp(sprites_pal(), PAL_DIR[i]) == 0) s_pal_i = i;
+    pals_show();
+    go(s_pals, LV_SCR_LOAD_ANIM_NONE);
 }
 
 // -------------------------------------------------------------- notetaker
@@ -946,20 +1171,27 @@ void nav_init(lv_obj_t *home)
 {
     bsp_display_lock(-1);
     s_home = home;
-    build_tray();
+    build_apps();
+    build_pals();
+#if CONFIG_PUFFS_NOTETAKER
     build_notes();
+#endif
     build_chat();
     build_settings();
     apply_sheet(SHEET_TRAY, 0);
     apply_sheet(SHEET_CHAT, 0);
-    lv_obj_add_event_cb(s_notes, notes_drag_cb, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(s_notes, notes_drag_cb, LV_EVENT_PRESSING, NULL);
-    lv_obj_add_event_cb(s_notes, notes_drag_cb, LV_EVENT_RELEASED, NULL);
-    lv_obj_add_event_cb(s_notes, notes_drag_cb, LV_EVENT_PRESS_LOST, NULL);
-    lv_obj_add_event_cb(s_settings, notes_drag_cb, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(s_settings, notes_drag_cb, LV_EVENT_PRESSING, NULL);
-    lv_obj_add_event_cb(s_settings, notes_drag_cb, LV_EVENT_RELEASED, NULL);
-    lv_obj_add_event_cb(s_settings, notes_drag_cb, LV_EVENT_PRESS_LOST, NULL);
+    lv_obj_t *panels[] = { s_notes, s_settings, s_apps, s_pals };
+    for (int i = 0; i < 4; i++) {
+        if (!panels[i]) continue;
+        lv_obj_add_event_cb(panels[i], notes_drag_cb, LV_EVENT_PRESSED, NULL);
+        lv_obj_add_event_cb(panels[i], notes_drag_cb, LV_EVENT_PRESSING, NULL);
+        lv_obj_add_event_cb(panels[i], notes_drag_cb, LV_EVENT_RELEASED, NULL);
+        lv_obj_add_event_cb(panels[i], notes_drag_cb, LV_EVENT_PRESS_LOST, NULL);
+    }
+    // home: a thin home bar says "swipe up"
+    lv_obj_t *bar = box(s_home, 120, 5, 3, 0x9A9A9A);
+    at(bar, 233, 456);
+    apps_tile_refresh();
     lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_PRESSING, NULL);
     lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_RELEASED, NULL);
@@ -971,10 +1203,7 @@ void nav_init(lv_obj_t *home)
 void nav_tick(void)
 {
     bsp_display_lock(-1);
-    bool rec = audio_note_active();
-    if (rec) lv_obj_remove_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
-    if (s_panel == s_notes) notes_tick(rec);
+    if (s_notes && s_panel == s_notes) notes_tick(audio_note_active());
     if (s_panel == s_settings) settings_tick();
     live_tick();
     bsp_display_unlock();
@@ -996,7 +1225,7 @@ void nav_show_notetaker(void)
     stop_settle(SHEET_CHAT);
     apply_sheet(SHEET_TRAY, 0);
     apply_sheet(SHEET_CHAT, 0);
-    go(s_notes, LV_SCR_LOAD_ANIM_NONE);
+    if (s_notes) go(s_notes, LV_SCR_LOAD_ANIM_NONE);
     bsp_display_unlock();
 }
 
@@ -1008,7 +1237,7 @@ void nav_home(void)
     stop_settle(SHEET_CHAT);
     apply_sheet(SHEET_TRAY, 0);
     apply_sheet(SHEET_CHAT, 0);
-    sprites_hold(HOLD_SHEET | HOLD_PANEL | HOLD_DRAG, false);
+    sprites_hold(HOLD_SHEET | HOLD_PANEL | HOLD_DRAG | HOLD_COVER, false);
     lv_obj_invalidate(lv_screen_active());   // redraw everything: no half-drawn tray left behind
     bsp_display_unlock();
 }
@@ -1051,3 +1280,5 @@ void nav_toast(const char *text)
     lv_anim_start(&a);
     bsp_display_unlock();
 }
+
+bool nav_panel_open(void) { return s_panel != NULL || s_v[SHEET_TRAY] > 0 || s_v[SHEET_CHAT] > 0; }

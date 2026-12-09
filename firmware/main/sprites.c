@@ -1,3 +1,5 @@
+#include <fcntl.h>
+#include "nvs.h"
 #include <math.h>
 #include "sprites.h"
 #include <stdio.h>
@@ -24,6 +26,7 @@ typedef struct __attribute__((packed)) {
 static lv_obj_t *s_img, *s_mirror[2];
 static volatile sprite_state_t s_want = SPR_IDLE;
 static volatile bool s_paused;
+static volatile bool s_reopen;   // the pal changed: reopen the current row
 static volatile uint8_t s_hold;   // UI motion in progress (bit per reason)
 static bool s_active;
 static uint16_t s_w, s_h;
@@ -119,9 +122,11 @@ void sprites_hold(uint8_t bit, bool on)
 // its "done" callback, so a hold could stick and freeze the fox: holds expire.
 static bool held(void)
 {
-    if (s_hold && esp_timer_get_time() - s_hold_since > 1500000) {
-        ESP_LOGW(TAG, "hold %u expired", (unsigned)s_hold);
-        s_hold = 0;
+    // bits 1..4 are slide holds and expire; 8 and up (a full-screen app is
+    // covering the pal) last until released
+    if ((s_hold & 7) && esp_timer_get_time() - s_hold_since > 1500000) {
+        ESP_LOGW(TAG, "hold %u expired", (unsigned)(s_hold & 7));
+        s_hold &= ~7;
     }
     return s_hold != 0;
 }
@@ -130,7 +135,17 @@ static bool held(void)
 // edge ring and a solid black band at the bottom. As LVGL objects over a
 // full-screen image they were redrawn under every frame (renders went from
 // ~30 to ~80-120 ms); stamping costs a few hundred row writes per frame.
-static volatile bool s_ov_on, s_ov_reset;
+static volatile bool s_ov_on, s_ov_reset, s_r2_on;
+static uint16_t s_r2_color;
+static int s_r2_inset, s_r2_width;
+void sprites_set_ring2(bool on, uint32_t rgb, int inset, int width)
+{
+    s_r2_color = lv_color_to_u16(lv_color_hex(rgb));
+    s_r2_inset = inset;
+    s_r2_width = width;
+    if (s_r2_on && !on) s_ov_reset = true;
+    s_r2_on = on;
+}
 static uint16_t s_ov_color;
 static int s_ov_band, s_ov_width;
 void sprites_set_overlay(bool on, uint32_t rgb, int ring_px, int band_px)
@@ -141,8 +156,26 @@ void sprites_set_overlay(bool on, uint32_t rgb, int ring_px, int band_px)
     if (s_ov_on && !on) s_ov_reset = true;   // next frames clear the old ring fully
     s_ov_on = on;
 }
+static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t color)
+{
+    int cx = w / 2, cy = h / 2, ri = r - width;
+    for (int y = cy - r; y < cy + r; y++) {
+        if (y < 0 || y >= h) continue;
+        int dy = y - cy, dy2 = dy * dy;
+        if (dy2 > r * r) continue;
+        uint16_t *row = px + (size_t)y * w;
+        int xo = (int)sqrtf((float)(r * r - dy2));
+        int xi = dy2 < ri * ri ? (int)sqrtf((float)(ri * ri - dy2)) : 0;
+        int a0 = cx - xo < 0 ? 0 : cx - xo, b1 = cx + xo > w ? w : cx + xo;
+        for (int x = a0; x < cx - xi; x++) row[x] = color;
+        for (int x = cx + xi; x < b1; x++) row[x] = color;
+    }
+}
+
 static void stamp_overlay(uint8_t *buf, int w, int h)
 {
+    if (s_r2_on) stamp_ring((uint16_t *)buf, w, h, (w < h ? w : h) / 2 - s_r2_inset, s_r2_width, s_r2_color);
+    if (!s_ov_on) return;
     uint16_t *px = (uint16_t *)buf;
     int r = (w < h ? w : h) / 2, cx = w / 2, cy = h / 2, ri = r - s_ov_width;
     int band_top = h - s_ov_band;
@@ -175,7 +208,8 @@ static void player_task(void *arg)
         if (s_paused || held()) { vTaskDelay(pdMS_TO_TICKS(s_paused ? 100 : 20)); continue; }
         sprite_state_t want = s_want;
         bool low = s_low_color;
-        if (want != cur || !f || (want == SPR_SLEEP && low != cur_low)) {
+        if (want != cur || !f || (want == SPR_SLEEP && low != cur_low) || s_reopen) {
+            s_reopen = false;
             cur_low = low;
             if (f) fclose(f);
             f = open_state(want, &h);
@@ -232,7 +266,7 @@ static void player_task(void *arg)
             f = NULL;
             continue;
         }
-        if (s_ov_on) stamp_overlay(s_buf[slot], s_w, s_h);
+        if (s_ov_on || s_r2_on) stamp_overlay(s_buf[slot], s_w, s_h);
         bsp_display_lock(-1);
         lv_image_set_src(s_img, &s_dsc[slot]);
         lv_obj_invalidate(s_img);
@@ -247,10 +281,97 @@ static void player_task(void *arg)
     }
 }
 
+// ------------------------------------------------------------------ pals
+// Which pal plays is saved in NVS ("puffs"/"pal"); the Kconfig set is the default.
+static char s_pal[16];
+
+static bool read_hdr(const char *pal, sprite_hdr_t *h)
+{
+    char path[96];
+    snprintf(path, sizeof(path), "/sdcard/puffs/sprites/%s/idle.bin", pal);
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    bool ok = fread(h, sizeof(*h), 1, f) == 1 && !memcmp(h->magic, "PSPR", 4) && (h->version == 1 || h->version == 2) &&
+              h->format == 0 && h->w > 0 && h->w <= 466 && h->h > 0 && h->h <= 466;
+    fclose(f);
+    return ok;
+}
+
+bool sprites_pal_present(const char *pal)
+{
+    sprite_hdr_t h;
+    return storage_ready() && read_hdr(pal, &h) && (!s_w || (h.w == s_w && h.h == s_h));
+}
+
+const char *sprites_pal(void) { return s_pal; }
+
+bool sprites_set_pal(const char *pal)
+{
+    if (!sprites_pal_present(pal)) return false;
+    strlcpy(s_pal, pal, sizeof(s_pal));
+    snprintf(s_dir, sizeof(s_dir), "/sdcard/puffs/sprites/%s", s_pal);
+    s_reopen = true;
+    nvs_handle_t n;
+    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) {
+        nvs_set_str(n, "pal", s_pal);
+        nvs_commit(n);
+        nvs_close(n);
+    }
+    ESP_LOGI(TAG, "pal: %s", s_pal);
+    return true;
+}
+
+// First idle frame of a pal as a still picture (PSRAM, w x h RGB565), for the
+// Pals app and the Apps tile. Free with heap_caps_free.
+uint8_t *sprites_load_still(const char *pal, int *w, int *h)
+{
+    sprite_hdr_t hd;
+    if (!storage_ready() || !read_hdr(pal, &hd)) return NULL;
+    char path[96];
+    snprintf(path, sizeof(path), "/sdcard/puffs/sprites/%s/idle.bin", pal);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return NULL;
+    size_t bytes = (size_t)hd.w * hd.h * 2;
+    uint8_t *buf = heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM), *stage = NULL;
+    bool ok = buf && lseek(fd, sizeof(hd), SEEK_SET) == sizeof(hd);
+    if (ok && hd.version == 2) {
+        uint32_t len = 0;
+        stage = heap_caps_malloc(bytes + hd.h * 4, MALLOC_CAP_SPIRAM);
+        ok = stage && read(fd, &len, 4) == 4 && len <= bytes + hd.h * 4 && read_all(fd, stage, len) == len;
+        // unpack without the span bookkeeping (buffer starts black)
+        const uint8_t *p = stage, *end = stage + len;
+        for (int y = 0; ok && y < hd.h; y++) {
+            if (end - p < 4) { ok = false; break; }
+            uint16_t x0 = p[0] | p[1] << 8, n = p[2] | p[3] << 8;
+            p += 4;
+            if (x0 + n > hd.w || end - p < n * 2) { ok = false; break; }
+            memcpy(buf + ((size_t)y * hd.w + x0) * 2, p, n * 2);
+            p += n * 2;
+        }
+    } else if (ok) {
+        ok = read_all(fd, buf, bytes) == bytes;
+    }
+    close(fd);
+    heap_caps_free(stage);
+    if (!ok) { heap_caps_free(buf); return NULL; }
+    *w = hd.w;
+    *h = hd.h;
+    return buf;
+}
+
 bool sprites_start(lv_obj_t *img)
 {
     if (!storage_ready()) return false;
-    snprintf(s_dir, sizeof(s_dir), "/sdcard/puffs/sprites/%s", CONFIG_PUFFS_SPRITE_SET);
+    strlcpy(s_pal, CONFIG_PUFFS_SPRITE_SET, sizeof(s_pal));
+    nvs_handle_t n;
+    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) {
+        char saved[16];
+        size_t len = sizeof(saved);
+        sprite_hdr_t hd;
+        if (nvs_get_str(n, "pal", saved, &len) == ESP_OK && read_hdr(saved, &hd)) strlcpy(s_pal, saved, sizeof(s_pal));
+        nvs_close(n);
+    }
+    snprintf(s_dir, sizeof(s_dir), "/sdcard/puffs/sprites/%s", s_pal);
     char path[96];
     snprintf(path, sizeof(path), "%s/idle.bin", s_dir);
     FILE *f = fopen(path, "rb");

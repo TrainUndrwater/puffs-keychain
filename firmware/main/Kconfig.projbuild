@@ -140,7 +140,13 @@ menu "Puffs keychain recorder"
             int "Brightness (percent)"
             default 100
             range 5 100
-        config PUFFS_HOME_STATUS_LINE
+        config PUFFS_NOTETAKER
+        bool "Notetaker app (tap Start to record a note)"
+        default n
+        help
+            Off since Dec 9: talk-only (hold BOOT), and always-on captures the rest.
+
+    config PUFFS_HOME_STATUS_LINE
             bool "Show battery and files to sync under the critter on taps"
             default n
         config PUFFS_LCD_BUF_LINES

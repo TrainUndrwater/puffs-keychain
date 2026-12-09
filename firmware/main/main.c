@@ -593,7 +593,7 @@ void app_main(void)
         }
 
         STAGE("always-on");
-        avatar_set_always_on(MILESTONE >= 3 && audio_ambient_enabled());
+        avatar_set_always_on(MILESTONE >= 3 && audio_ambient_enabled() && !nav_panel_open());   // ring and band on home only
         STAGE("avatar");
         avatar_tick();
         STAGE("nav");

@@ -22,7 +22,8 @@ void nav_init(lv_obj_t *home);
 void nav_tick(void);                       // ~10x per second: timer, button state
 void nav_home(void);
 void nav_show_notetaker(void);            // the one "a note is recording" view                       // back to the plain home screen
-bool nav_on_home(void);                    // home with the tray closed
+bool nav_on_home(void);
+bool nav_panel_open(void);                 // an app, the chat or the Apps page is up                    // home with the tray closed
 // Back to home but leave the chat open if it is (asking from the chat view).
 void nav_close_extras(void);
 // A short note at the bottom of any screen (white on a grey pill), gone after ~2.5 s.

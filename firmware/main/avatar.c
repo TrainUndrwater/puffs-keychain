@@ -651,7 +651,17 @@ void avatar_set_mood(mood_t mood)
     }
     // rainy day: umbrella row and rain, only while nothing else is going on
     show_rain(s_rainy && mood == MOOD_IDLE);
-    if (sprites_active()) sprites_set_state(sprite_for(mood));
+    if (sprites_active()) {
+        sprites_set_state(sprite_for(mood));
+        // Over the full-screen pal, the status ring (an LVGL arc) was re-masked
+        // under every frame: ~85 ms renders and a stalled main loop whenever
+        // always-on heard something. Stamp it into the frames instead (no spin).
+        bool ring = !lv_obj_has_flag(s_ring, LV_OBJ_FLAG_HIDDEN);
+        lv_anim_delete(s_ring, anim_spin);
+        hide(s_ring, true);
+        lv_color_t c = lv_obj_get_style_arc_color(s_ring, LV_PART_INDICATOR);
+        sprites_set_ring2(ring, lv_color_to_u32(c) & 0xFFFFFF, 14, 10);
+    }
 
     // the saved hop replaces breathing briefly; restart breathing afterwards
     if (mood != MOOD_SAVED) {

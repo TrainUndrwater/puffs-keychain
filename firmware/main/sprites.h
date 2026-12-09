@@ -32,4 +32,10 @@ void sprites_set_mirror(lv_obj_t *img);
 void sprites_set_low_color(bool on);
 // Stamp an edge ring (ring_px wide) and a black bottom band (band_px tall)
 // into every frame. Cheaper than LVGL objects over the animating image.
+// Pals: folders under /sdcard/puffs/sprites/. The choice is saved in NVS.
+bool sprites_pal_present(const char *pal);   // its idle row is on the card, same size
+const char *sprites_pal(void);
+bool sprites_set_pal(const char *pal);       // switch now and remember
+uint8_t *sprites_load_still(const char *pal, int *w, int *h);   // first idle frame, PSRAM; heap_caps_free it
+void sprites_set_ring2(bool on, uint32_t rgb, int inset, int width);   // status ring, stamped too
 void sprites_set_overlay(bool on, uint32_t rgb, int ring_px, int band_px);
