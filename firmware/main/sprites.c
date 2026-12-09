@@ -322,13 +322,14 @@ static void vdisc(const vtarget_t *t, float cx, float cy, float r, uint16_t c)
 }
 
 // The mic glyph, white on the badge: a capsule, the U-shaped holder, a stem and a foot.
-static void vmic(const vtarget_t *t, float cx, float cy, uint16_t white)
+static void vmic_s(const vtarget_t *t, float cx, float cy, uint16_t white, float scale)
 {
-    const float k = 1.0f / V_MIC_K;
-    for (int y = (int)cy - 20; y <= (int)cy + 20; y++) {
+    const float k = 1.0f / scale;
+    int ext = (int)(16.0f * scale) + 2;
+    for (int y = (int)cy - ext; y <= (int)cy + ext; y++) {
         float dy = (y + 0.5f - cy) * k;
         int x0 = -1, x1 = -1;
-        for (int x = (int)cx - 20; x <= (int)cx + 20; x++) {
+        for (int x = (int)cx - ext; x <= (int)cx + ext; x++) {
             float dx = (x + 0.5f - cx) * k;
             bool on = false;
             // capsule: 10 x 17, centred 4 px above the middle
@@ -344,6 +345,16 @@ static void vmic(const vtarget_t *t, float cx, float cy, uint16_t white)
         }
         if (x0 >= 0) vput_span(t, y, x0, x1, white);
     }
+}
+
+static void vmic(const vtarget_t *t, float cx, float cy, uint16_t white) { vmic_s(t, cx, cy, white, V_MIC_K); }
+
+// The same mic glyph alone, white on clear, for buttons (RGB565A8, size x size)
+void sprites_mic_glyph_render(uint16_t *rgb, uint8_t *alpha, int size, float scale)
+{
+    memset(alpha, 0, (size_t)size * size);
+    vtarget_t t = { rgb, alpha, size, size };
+    vmic_s(&t, size / 2.0f, size / 2.0f + scale, 0xFFFF, scale);
 }
 
 // cx, cy, R: the circle in the target's own pixels (R = outer edge of the band)

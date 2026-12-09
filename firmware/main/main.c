@@ -400,7 +400,7 @@ void app_main(void)
                 break;
             case EV_TOUCH:
                 // hearts float up from a tap anywhere on home; on the pal it bounces too (owner, 9 Dec)
-                if (!woke_screen && !watch_active() && !watch_badge_hit((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023)) avatar_tap((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023, ev.arg & 1);
+                if (!woke_screen && !watch_active() && !watch_just_closed() && !watch_badge_hit((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023)) avatar_tap((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023, ev.arg & 1);
                 break;
             case EV_BTN_PWR:
                 // a press that wakes the dozing screen only wakes it: toggling

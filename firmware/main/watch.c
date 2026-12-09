@@ -17,6 +17,7 @@
 #include "nav.h"
 #include "sync.h"
 #include "talk.h"
+#include "sprites.h"
 #include "wav.h"
 #include "sdkconfig.h"
 
@@ -225,10 +226,14 @@ static void say(const char *id, const char *what)
     heap_caps_free(clip);
 }
 
-// Listen until a pause (or 15 s, or nothing in 6 s); returns the samples, or NULL
+#define LISTEN_END_MS 2500   // quiet this long ends what you're saying (was 1000: it cut people off)
+// Listen until a pause (or 30 s, or nothing in 6 s); returns the samples, or NULL
 static const int16_t *mic_listen(size_t *n)
 {
     if (s_hush) { *n = 0; return NULL; }
+    // never open the mic over our own voice: wait out any reply or read-out, then a beat
+    for (int i = 0; i < 200 && (s_speaking || talk_busy()); i++) vTaskDelay(pdMS_TO_TICKS(50));
+    vTaskDelay(pdMS_TO_TICKS(250));
     audio_chime_loud(true);   // "your turn"
     vTaskDelay(pdMS_TO_TICKS(450));   // the chime isn't you talking
     s_listening = true;
@@ -240,14 +245,14 @@ static const int16_t *mic_listen(size_t *n)
         int64_t t = now_ms() - t0;
         if (s_hush) break;
         if (audio_voice_run_ms() > 250) heard = true;
-        if (heard && audio_quiet_ms() >= 1000) break;
+        if (heard && audio_quiet_ms() >= LISTEN_END_MS) break;   // a real pause, not a breath (owner 9 Dec)
         if (!heard && t > 6000) break;
-        if (t > 15000) break;
+        if (t > 30000) break;
     }
     const int16_t *pcm = audio_ptt_end(n);
     s_listening = false;
     audio_chime(false);   // "stopped listening"
-    ESP_LOGI(TAG, "listened %u samples (voice %d)", (unsigned)*n, heard);
+    ESP_LOGI(TAG, "listened %u samples (voice %d, ends after %d ms quiet)", (unsigned)*n, heard, LISTEN_END_MS);
     return heard && !s_hush ? pcm : NULL;
 }
 
@@ -358,12 +363,48 @@ static lv_obj_t *box(lv_obj_t *parent, int w, int h, int radius, uint32_t color)
 static void at(lv_obj_t *o, int cx, int cy) { lv_obj_align(o, LV_ALIGN_CENTER, cx - 233, cy - 233); }
 static void hide(lv_obj_t *o, bool h) { if (o) { if (h) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); } }
 
+// pressed: shrinks to ~92%, springs back on release (owner 9 Dec)
+static void squish(lv_obj_t *b)
+{
+    static const lv_style_prop_t props[] = { LV_STYLE_TRANSFORM_SCALE_X, LV_STYLE_TRANSFORM_SCALE_Y, 0 };
+    static lv_style_transition_dsc_t in, out;
+    static bool made;
+    if (!made) {
+        lv_style_transition_dsc_init(&in, props, lv_anim_path_ease_out, 90, 0, NULL);
+        lv_style_transition_dsc_init(&out, props, lv_anim_path_overshoot, 260, 0, NULL);
+        made = true;
+    }
+    lv_obj_set_style_transform_pivot_x(b, lv_pct(50), 0);
+    lv_obj_set_style_transform_pivot_y(b, lv_pct(50), 0);
+    lv_obj_set_style_transform_scale(b, 236, LV_STATE_PRESSED);
+    lv_obj_set_style_transition(b, &in, LV_STATE_PRESSED);
+    lv_obj_set_style_transition(b, &out, 0);
+}
+
+// a white mic picture (the one on the voice arc), size x size
+static lv_obj_t *mic_img(lv_obj_t *parent, int size, float scale)
+{
+    uint8_t *px = heap_caps_calloc(1, (size_t)size * size * 3, MALLOC_CAP_SPIRAM);
+    lv_image_dsc_t *d = heap_caps_calloc(1, sizeof(*d), MALLOC_CAP_SPIRAM);
+    lv_obj_t *im = lv_image_create(parent);
+    if (!px || !d) return im;
+    sprites_mic_glyph_render((uint16_t *)px, px + size * size * 2, size, scale);
+    *d = (lv_image_dsc_t){
+        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8, .w = size, .h = size, .stride = size * 2 },
+        .data_size = (uint32_t)size * size * 3, .data = px,
+    };
+    lv_image_set_src(im, d);
+    lv_obj_remove_flag(im, LV_OBJ_FLAG_CLICKABLE);
+    return im;
+}
+
 static lv_obj_t *button(lv_obj_t *parent, int w, int h, uint32_t color, const char *text, lv_event_cb_t cb, void *ud)
 {
     lv_obj_t *b = box(parent, w, h, LV_RADIUS_CIRCLE, color);
     lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(b, 8);
     lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, ud);
+    squish(b);
     lv_obj_t *l = label(b, &inter_semibold_22, 0xFFFFFF, text);
     lv_obj_center(l);
     return b;
@@ -392,7 +433,10 @@ static lv_obj_t *s_draft, *s_dr_head, *s_dr_saved, *s_dr_scroll, *s_dr_subject, 
 static lv_obj_t *s_list;
 
 int watch_count(void) { return s_d.count; }
+static int64_t s_closed_ms;
 bool watch_active(void) { return s_view != W_NONE; }
+// closed in the last 400 ms: the finger that closed it isn't a tap on home (no hearts)
+bool watch_just_closed(void) { return now_ms() - s_closed_ms < 400; }
 bool watch_wants_boot(void) { return s_view == W_CARD || (s_view == W_DRAFT && s_dr_body); }
 bool watch_speaking(void) { return s_speaking; }
 bool watch_listening(void) { return s_listening; }
@@ -571,6 +615,9 @@ static void dr_change_cb(lv_event_t *e)
     if (s_changing || s_working) return;
     s_changing = true;
     lv_obj_set_style_opa(s_dr_scroll, LV_OPA_40, 0);
+    lv_obj_set_height(s_dr_scroll, 152);   // the draft moves up out of the way: 91..243
+    at(s_dr_scroll, 233, 167);
+    lv_obj_scroll_to_y(s_dr_scroll, LV_COORD_MAX, LV_ANIM_ON);   // the end, where the change usually goes
     hide(s_dr_btns, true);
     hide(s_dr_mic, false);
     lv_label_set_text(s_dr_heard, "");
@@ -595,8 +642,7 @@ static void dr_good_cb(lv_event_t *e)
     if (s_d.count > 0) s_d.count--;
     s_d.fresh = true;
     xSemaphoreGive(s_mu);
-    close_all();
-    avatar_tap(233, 233, true);   // the pal cheers: a bounce and hearts
+    close_all();   // no hearts here: the tap was on the button, not home (owner 9 Dec)
 }
 
 static void dr_gesture_cb(lv_event_t *e)
@@ -637,17 +683,18 @@ static void build_draft(void)
     lv_obj_set_width(s_dr_heard, 340);
     lv_obj_set_style_text_align(s_dr_heard, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_dr_heard, LV_LABEL_LONG_MODE_WRAP);
-    at(s_dr_heard, 233, 300);
+    lv_obj_set_height(s_dr_heard, 56);   // two lines at most, its own band above the mic
+    lv_label_set_long_mode(s_dr_heard, LV_LABEL_LONG_MODE_DOTS);
+    at(s_dr_heard, 233, 280);
     s_dr_status = label(s_draft, &inter_semibold_16, COL_GREY, "");
-    at(s_dr_status, 233, 354);
+    at(s_dr_status, 233, 326);
     s_dr_btns = box(s_draft, 300, 60, 0, 0x000000);
     lv_obj_set_style_bg_opa(s_dr_btns, LV_OPA_TRANSP, 0);
     at(s_dr_btns, 233, 396);
-    lv_obj_t *ch = button(s_dr_btns, 140, 56, COL_PURPLE, LV_SYMBOL_AUDIO " Change", dr_change_cb, NULL);
-    lv_obj_set_style_text_font(lv_obj_get_child(ch, 0), &lv_font_montserrat_20, 0);
-    lv_label_set_text(lv_obj_get_child(ch, 0), LV_SYMBOL_AUDIO);
+    lv_obj_t *ch = button(s_dr_btns, 140, 56, COL_PURPLE, "", dr_change_cb, NULL);
+    lv_obj_t *chm = mic_img(ch, 30, 0.8f);   // the mic from the voice arc, not a music note
     lv_obj_t *chl = label(ch, &inter_semibold_20, 0xFFFFFF, "Change");
-    lv_obj_align(lv_obj_get_child(ch, 0), LV_ALIGN_LEFT_MID, 18, 0);
+    lv_obj_align(chm, LV_ALIGN_LEFT_MID, 14, 0);
     lv_obj_align(chl, LV_ALIGN_LEFT_MID, 46, 0);
     lv_obj_align(ch, LV_ALIGN_LEFT_MID, 0, 0);
     lv_obj_t *ok = button(s_dr_btns, 150, 56, COL_BLUE, "Looks good", dr_good_cb, NULL);
@@ -655,7 +702,7 @@ static void build_draft(void)
     lv_obj_align(ok, LV_ALIGN_RIGHT_MID, 0, 0);
     s_dr_mic = box(s_draft, 96, 96, LV_RADIUS_CIRCLE, COL_PURPLE);
     at(s_dr_mic, 233, 400);
-    lv_obj_t *m = label(s_dr_mic, &lv_font_montserrat_48, 0xFFFFFF, LV_SYMBOL_AUDIO);
+    lv_obj_t *m = mic_img(s_dr_mic, 60, 1.6f);
     lv_obj_center(m);
     hide(s_dr_mic, true);
     hide(s_draft, true);
@@ -679,6 +726,8 @@ static void show_draft_shell(void)
     lv_label_set_text(s_dr_body, "");
     lv_label_set_text(s_dr_status, "");
     lv_obj_set_style_opa(s_dr_scroll, LV_OPA_COVER, 0);
+    lv_obj_set_height(s_dr_scroll, 250);
+    at(s_dr_scroll, 233, 216);
     hide(s_dr_btns, true);
     hide(s_dr_mic, true);
     hide(s_dr_heard, true);
@@ -733,6 +782,8 @@ static void draft_result(void)
         hide(s_dr_mic, true);
         hide(s_dr_btns, false);
         lv_obj_set_style_opa(s_dr_scroll, LV_OPA_COVER, 0);
+        lv_obj_set_height(s_dr_scroll, 250);
+        at(s_dr_scroll, 233, 216);
         if (*s_dr.heard) lv_label_set_text_fmt(s_dr_heard, "\"%s\"", s_dr.heard);
         if (s_dr.failed) {
             lv_label_set_text(s_dr_status, "Couldn't update it. Try again?");
@@ -997,6 +1048,7 @@ static void close_all(void)
     if (s_view == W_DRAFT || s_view == W_LIST) avatar_cover(false);
     s_view = W_NONE;
     s_changing = false;
+    s_closed_ms = now_ms();
 }
 
 // ------------------------------------------------------------------ voice

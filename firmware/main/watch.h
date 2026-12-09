@@ -15,7 +15,8 @@ void watch_tick(void);             // main loop, ~10x a second (takes the displa
 int watch_count(void);             // items waiting on you
 void watch_open_list(void);        // the Watching app
 void watch_open_card(int index);   // the item card over home
-bool watch_active(void);           // a card, draft or list is up: no asks, no hands-free
+bool watch_active(void);
+bool watch_just_closed(void);           // a card, draft or list is up: no asks, no hands-free
 bool watch_wants_boot(void);       // BOOT goes to Watching (voice yes/no or a change)
 void watch_boot(void);
 bool watch_speaking(void);         // the pal is saying a line
