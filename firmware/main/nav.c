@@ -721,6 +721,7 @@ static void pals_swipe_cb(lv_event_t *e)
         int dx = p.x - p0.x;
         float rest = gp_project((float)dx, gp_velocity(&tr));
         s_pal_go = rest < -PAL_PAGE / 2 ? 1 : rest > PAL_PAGE / 2 ? -1 : 0;
+        if (LV_ABS(dx) < 24) s_pal_go = 0;   // a tap that jiggled is not a page turn
         ESP_LOGI("nav", "pals swipe: dx %d, projected %d, go %d", dx, (int)rest, s_pal_go);
         lv_anim_t a;
         lv_anim_init(&a);
