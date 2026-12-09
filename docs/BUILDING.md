@@ -99,6 +99,13 @@ picture, so it costs no RAM or drawing time and sprites stay unrotated. An
 older build folder keeps its old choice in its `sdkconfig`: move that file
 aside (or run `idf.py menuconfig`) to pick up the new default.
 
+## Hey Muse (milestone 6)
+
+`config/m6-wake.cfg` builds and runs (36 FPS), with the wake task's stack in
+PSRAM. But internal RAM dips to about 7 KB at boot with the word model
+loaded, too close to the edge, so the keychain stays on the milestone 5
+build until more internal RAM is freed.
+
 ## Status
 
 The firmware builds against ESP-IDF 5.5 and Waveshare's board package
