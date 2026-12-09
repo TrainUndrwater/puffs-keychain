@@ -304,6 +304,7 @@ static void build_tray(void)
     // the card alone is 320x180. Children were placed in screen coordinates
     // (at() centres on 233,233), so move them into the card's frame.
     lv_obj_set_size(s_tray, 320, 180);
+    lv_obj_set_align(s_tray, LV_ALIGN_TOP_LEFT);   // it was centred; positions below are screen coordinates
     lv_obj_set_pos(s_tray, 73, 212);
     lv_obj_add_flag(s_tray, LV_OBJ_FLAG_EVENT_BUBBLE);   // drags that start on a tile reach home
     for (uint32_t i = 0; i < lv_obj_get_child_count(s_tray); i++) {

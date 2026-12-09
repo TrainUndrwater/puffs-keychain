@@ -55,6 +55,8 @@ static FILE *open_file(const char *name, sprite_hdr_t *h)
     return f;
 }
 
+static int64_t loop_read_us, n_loop_read;   // card time in the current loop
+
 static void player_task(void *arg)
 {
     sprite_state_t cur = SPR_COUNT;
@@ -80,7 +82,15 @@ static void player_task(void *arg)
         }
         TickType_t t0 = xTaskGetTickCount();
         int fd = fileno(f);   // frames are read with read(): stdio would fetch them in small pieces
+        static int64_t loop_t0;
+        if (frame == h.frames && loop_t0 && n_loop_read) {   // one line per finished loop
+            ESP_LOGI(TAG, "%s: loop %d ms (target %d), %d frames, card read %d ms/frame",
+                     NAMES[cur], (int)((esp_timer_get_time() - loop_t0) / 1000), h.loop_ms, h.frames,
+                     (int)(loop_read_us / n_loop_read / 1000));
+        }
         if (frame == 0 || frame == h.frames) {
+            loop_t0 = esp_timer_get_time();
+            loop_read_us = n_loop_read = 0;
             frame = 0;
             lseek(fd, sizeof(h), SEEK_SET);
         }
@@ -100,14 +110,8 @@ static void player_task(void *arg)
         } else {
             got = read(fd, s_buf[slot], frame_bytes);
         }
-        static int64_t read_us, n_read;   // how fast the card delivers frames
-        read_us += esp_timer_get_time() - r0;
-        if (++n_read == 100) {
-            ESP_LOGI(TAG, "card read: %d ms per %d KB frame (%.1f MB/s); playing %d frames per %d ms",
-                     (int)(read_us / 100 / 1000), (int)(frame_bytes / 1024),
-                     frame_bytes * 100.0 / read_us, h.frames, h.loop_ms);
-            read_us = n_read = 0;
-        }
+        loop_read_us += esp_timer_get_time() - r0;
+        n_loop_read++;
         if (got != frame_bytes) {
             fclose(f);
             f = NULL;
