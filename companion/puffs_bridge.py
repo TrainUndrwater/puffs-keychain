@@ -183,6 +183,44 @@ DISALLOWED_TOOLS = ",".join([
 ])
 
 
+class HomeOnlyServer(http.server.ThreadingHTTPServer):
+    """Answers only the Mac itself and the home network: the subnet set as
+    home_subnet in config.json (e.g. "10.0.4.0/24"), else the /24 the
+    keychain was last seen on (board_ip), else private addresses only.
+    On a café or hotel network the keychain's subnet won't match, so other
+    devices there get no answer at all."""
+    daemon_threads = True
+    home_subnet = ""
+
+    def allowed(self, ip: str) -> bool:
+        import ipaddress
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            return False
+        if addr.is_loopback:
+            return True
+        net = self.home_subnet
+        if not net:
+            try:
+                board = BOARD_IP_FILE.read_text().strip()
+                net = str(ipaddress.ip_network(board + "/24", strict=False)) if board else ""
+            except (OSError, ValueError):
+                net = ""
+        if net:
+            try:
+                return addr in ipaddress.ip_network(net, strict=False)
+            except ValueError:
+                return False
+        return addr.is_private
+
+    def verify_request(self, request, client_address) -> bool:
+        ok = self.allowed(client_address[0])
+        if not ok:
+            log(f"refused a connection from {client_address[0]} (not the home network)")
+        return ok
+
+
 def content_length(headers, limit: int) -> int | None:
     """Content-Length as a plain non-negative number up to limit, else None."""
     raw = (headers.get("Content-Length") or "0").strip()
@@ -201,8 +239,8 @@ def remember_board_ip(ip: str) -> None:
     note it each time the keychain checks in, so the Mac tools can fall back
     to it when puffs.local doesn't resolve. Never hardcoded."""
     global _board_ip
-    if not ip or ip == _board_ip:
-        return
+    if not ip or ip == _board_ip or ip.startswith("127.") or ip == "::1":
+        return   # the Mac itself (tests, local tools) is not the keychain
     _board_ip = ip
     try:
         BOARD_IP_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -1055,8 +1093,9 @@ def main(argv=None) -> int:
     jobs.on_done = lambda name: log_activity(cfg, f"Mac job: {name}", "done")
     # bind_host: "0.0.0.0" listens on every network; set it to the Mac's LAN IP
     # in config.json to keep the bridge off other networks (VPN, hotspot)
-    srv = http.server.ThreadingHTTPServer((cfg.get("bind_host") or "0.0.0.0", cfg["bridge_port"]),
-                                          make_handler(cfg, Brain(cfg, weather.for_claude), jobs, weather))
+    srv = HomeOnlyServer((cfg.get("bind_host") or "0.0.0.0", cfg["bridge_port"]),
+                         make_handler(cfg, Brain(cfg, weather.for_claude), jobs, weather))
+    srv.home_subnet = cfg.get("home_subnet", "")
     log(f"bridge listening on port {cfg['bridge_port']}, brain = {cfg['brain']}, vault = {cfg['vault']}")
     try:
         srv.serve_forever()
