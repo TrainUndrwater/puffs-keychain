@@ -443,15 +443,15 @@ static void tile_open(int which)
     }
 }
 
-#define APP_TILE 104
-#define APP_LABEL_FONT (&lv_font_montserrat_16)   // tile names, 14-17 px
+#define APP_TILE 116
+#define APP_LABEL_FONT (&puffs_font_bold_22)   // tile names: bold, like iOS
 static lv_obj_t *app_tile(int i, int cx, int cy, uint32_t color, const char *symbol, const char *name, bool soon)
 {
     lv_obj_t *t = box(s_apps, APP_TILE, APP_TILE, 18, color);   // rounded square, not a circle
     at(t, cx, cy);
     if (!soon) {
         lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_ext_click_area(t, 6);   // gaps are 14 px: touch areas must not overlap
+        lv_obj_set_ext_click_area(t, 3);   // gaps are 8 px: touch areas must not overlap
         lv_obj_add_event_cb(t, tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         add_squish(t);
     }
@@ -466,7 +466,7 @@ static lv_obj_t *app_tile(int i, int cx, int cy, uint32_t color, const char *sym
     }
     if (name) {
         lv_obj_t *l = label(s_apps, APP_LABEL_FONT, A_INK, name);
-        at(l, cx, cy + APP_TILE / 2 + 17);
+        at(l, cx, cy + APP_TILE / 2 + 20);
     }
     return t;
 }
@@ -476,10 +476,10 @@ static void build_apps(void)
     s_apps = new_screen();   // opaque, full screen, hidden
     lv_obj_set_style_bg_color(s_apps, lv_color_hex(A_BG), 0);
 
-    lv_obj_t *chat = app_tile(TILE_CHAT, 115, 160, A_CHAT, NULL, "Chat", false);
+    lv_obj_t *chat = app_tile(TILE_CHAT, 109, 160, A_CHAT, NULL, "Chat", false);
     // a bold speech bubble (no such glyph in the built-in font): a rounded
     // body with a square bottom-left corner as its tail
-    lv_obj_t *bub = box(chat, 80, 60, 22, 0xFFFFFF);
+    lv_obj_t *bub = box(chat, 88, 66, 24, 0xFFFFFF);
     lv_obj_align(bub, LV_ALIGN_CENTER, 3, -6);
     lv_obj_t *tail = box(chat, 26, 26, 0, 0xFFFFFF);
     lv_obj_align_to(tail, bub, LV_ALIGN_BOTTOM_LEFT, 0, 11);
@@ -489,7 +489,7 @@ static void build_apps(void)
     lv_obj_t *pals = app_tile(TILE_PALS, 233, 160, A_PALS, NULL, "Pals", false);
     // (no clip_corner: the picture has its rounded corners baked in)
     // a simple face until the pal's own picture loads from the card
-    s_pal_tile_face = box(pals, 80, 80, LV_RADIUS_CIRCLE, 0xFFFFFF);
+    s_pal_tile_face = box(pals, 88, 88, LV_RADIUS_CIRCLE, 0xFFFFFF);
     lv_obj_center(s_pal_tile_face);
     for (int e = -1; e <= 1; e += 2) {
         lv_obj_t *eye = box(s_pal_tile_face, 12, 16, LV_RADIUS_CIRCLE, A_PALS);
@@ -497,7 +497,7 @@ static void build_apps(void)
     }
     s_pal_tile_img = lv_image_create(pals);
     lv_obj_remove_flag(s_pal_tile_img, LV_OBJ_FLAG_CLICKABLE);
-    app_tile(TILE_SETTINGS, 351, 160, A_SET, LV_SYMBOL_SETTINGS, "Settings", false);
+    app_tile(TILE_SETTINGS, 357, 160, A_SET, LV_SYMBOL_SETTINGS, "Settings", false);
 
     lv_obj_t *grab = box(s_apps, 54, 5, 3, 0x8E8A86);   // grabber pill at the top: drag down to close
     at(grab, 233, 30);
@@ -574,7 +574,7 @@ static int s_pal_i;
 // Pal pictures, pre-scaled once into PSRAM at the exact sizes they're shown
 // (big in the middle, small and dimmed at the sides): sliding them is then a
 // plain copy per frame, no live resampling or recolouring.
-#define PAL_BIG   230
+#define PAL_BIG   290
 #define PAL_SMALL 130
 static uint16_t *s_pal_px[PALS_N][2];
 static lv_image_dsc_t s_pal_dsc[PALS_N][2];
@@ -644,8 +644,8 @@ static void pals_show(void)
             lv_obj_remove_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);
             lv_obj_set_size(s_pal_none[k], size[k] * 7 / 10, size[k] * 7 / 10);
         }
-        at(s_pal_img[k], cx[k], 233);   // the middle of the screen
-        at(s_pal_none[k], cx[k], 233);
+        at(s_pal_img[k], cx[k], 226);   // big, just under the name
+        at(s_pal_none[k], cx[k], 226);
     }
     lv_label_set_text(s_pal_title, PAL_NAME[s_pal_i]);
     for (int i = 0; i < PALS_N; i++)
@@ -657,11 +657,11 @@ static void pals_show(void)
     // the green check says "this one"; Choose only for another pal on the card
     if (current) lv_obj_add_flag(s_pal_btn, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(s_pal_btn, LV_OBJ_FLAG_HIDDEN);
-    lv_label_set_text(s_pal_btn_label, here ? "Choose" : "Not on card yet");
+    lv_label_set_text(s_pal_btn_label, here ? "Choose" : "Not on card");
     lv_obj_set_style_bg_opa(s_pal_btn, here ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     lv_obj_set_style_text_color(s_pal_btn_label, lv_color_hex(here ? 0x0E2A17 : A_MUTED), 0);
     lv_obj_set_width(s_pal_btn, here ? 150 : 220);
-    at(s_pal_btn, 233, 430);
+    at(s_pal_btn, 233, 428);
 }
 
 static void pal_slide_exec(void *o, int32_t v) { lv_obj_set_style_translate_x(o, v, 0); }
@@ -703,8 +703,11 @@ static void pals_choose_cb(lv_event_t *e)
 static void build_pals(void)
 {
     s_pals = new_screen();
-    s_pal_title = label(s_pals, &lv_font_montserrat_28, A_INK, "");
-    at(s_pal_title, 233, 62);
+    s_pal_title = label(s_pals, &puffs_font_bold_22, A_INK, "");
+    lv_obj_set_style_transform_scale(s_pal_title, 320, 0);   // bold 22 shown at ~28 px (static text)
+    lv_obj_set_style_transform_pivot_x(s_pal_title, LV_PCT(50), 0);
+    lv_obj_set_style_transform_pivot_y(s_pal_title, LV_PCT(50), 0);
+    at(s_pal_title, 233, 54);
     // the three pictures sit in a full-width row that slides on a swipe
     s_pal_row = box(s_pals, 466, 400, 0, 0);
     lv_obj_set_style_bg_opa(s_pal_row, LV_OPA_TRANSP, 0);
@@ -721,12 +724,12 @@ static void build_pals(void)
     s_pal_check = box(s_pal_row, 40, 40, LV_RADIUS_CIRCLE, A_GREEN);
     lv_obj_t *ok = label(s_pal_check, &lv_font_montserrat_20, 0x0E2A17, LV_SYMBOL_OK);
     lv_obj_center(ok);
-    at(s_pal_check, 233 + 88, 233 - 92);
+    at(s_pal_check, 233 + 112, 226 - 118);
     for (int i = 0; i < PALS_N; i++) {
         s_pal_dot[i] = box(s_pals, 9, 9, LV_RADIUS_CIRCLE, 0x4A4642);
-        at(s_pal_dot[i], 233 + (i - 1) * 20, 378);
+        at(s_pal_dot[i], 233 + (i - 1) * 20, 389);
     }
-    s_pal_btn = box(s_pals, 140, 44, LV_RADIUS_CIRCLE, A_GREEN);
+    s_pal_btn = box(s_pals, 150, 44, LV_RADIUS_CIRCLE, A_GREEN);
     lv_obj_add_flag(s_pal_btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_pal_btn, pals_choose_cb, LV_EVENT_CLICKED, NULL);
     add_squish(s_pal_btn);
