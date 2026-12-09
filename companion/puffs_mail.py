@@ -229,6 +229,81 @@ class Gmail:
         return self._api("/profile")["emailAddress"]
 
 
+class GmailImap:
+    """Saves drafts to Gmail over IMAP with an app password (no Google Cloud
+    app needed). Never sends: it only appends to, and removes from, Drafts.
+    Note: an app password opens the whole mailbox, unlike gmail.compose."""
+
+    HOST = "imap.gmail.com"
+
+    def __init__(self, address: str, app_password: str):
+        self.address, self.password = address, app_password.replace(" ", "")
+        self._drafts = None
+
+    def _conn(self):
+        import imaplib
+        try:
+            c = imaplib.IMAP4_SSL(self.HOST, timeout=15)
+            c.login(self.address, self.password)
+        except imaplib.IMAP4.error:
+            raise MailError(f"Gmail {self.address} turned down the app password; make a new one")
+        if self._drafts is None:
+            typ, rows = c.list()
+            for r in rows or []:
+                line = r.decode(errors="replace")
+                if "\\Drafts" in line:
+                    self._drafts = line.rsplit(' "/" ', 1)[-1].strip()
+                    break
+            self._drafts = self._drafts or '"[Gmail]/Drafts"'
+        return c
+
+    def _remove(self, c, msg_id: str) -> None:
+        c.select(self._drafts)
+        typ, data = c.search(None, "HEADER", "Message-ID", f'"{msg_id}"')
+        for n in (data[0].split() if data and data[0] else []):
+            c.store(n, "+FLAGS", "\\Deleted")
+        c.expunge()
+
+    def save(self, to: list[str], subject: str, body: str, replace_id: str = "") -> str:
+        """Gmail drafts can't be edited over IMAP, so a revision is a new
+        draft that replaces the old one. Returns the draft's Message-ID."""
+        import imaplib
+        m = email.message.EmailMessage()
+        m["From"] = self.address
+        if to:
+            m["To"] = ", ".join(to)
+        m["Subject"] = subject
+        m["Date"] = email.utils.formatdate(localtime=True)
+        mid = email.utils.make_msgid(domain="puffs.local")
+        m["Message-ID"] = mid
+        m.set_content(body)
+        c = self._conn()
+        try:
+            typ, _ = c.append(self._drafts, "(\\Draft \\Seen)", imaplib.Time2Internaldate(time.time()),
+                              m.as_bytes())
+            if typ != "OK":
+                raise MailError("Gmail didn't take the draft")
+            if replace_id:
+                self._remove(c, replace_id)
+        finally:
+            try:
+                c.logout()
+            except Exception:
+                pass
+        return mid
+
+    def delete(self, draft_id: str) -> None:
+        c = self._conn()
+        try:
+            self._remove(c, draft_id)
+        finally:
+            c.logout()
+
+    def whoami(self) -> str:
+        self._conn().logout()
+        return self.address
+
+
 def gmail_login(address: str, token_file: Path, client_file: Path = GMAIL_CLIENT,
                 open_browser=webbrowser.open) -> str:
     """Installed-app OAuth with PKCE on a one-shot 127.0.0.1 listener.
@@ -310,7 +385,9 @@ class Mailboxes:
         client = Path(cfg.get("gmail_client") or GMAIL_CLIENT).expanduser()
         self.backends = {}
         for a in self.accounts:
-            if a["provider"] == "gmail":
+            if a["provider"] == "gmail" and a.get("app_password"):
+                self.backends[a["name"]] = GmailImap(a["address"], a["app_password"])
+            elif a["provider"] == "gmail":
                 tf = a.get("token_file") or CONFIG_DIR / f"gmail-{re.sub(r'[^a-z0-9]+', '-', a['name'].lower())}.json"
                 self.backends[a["name"]] = Gmail(a["address"], tf, client)
             elif a.get("token"):
@@ -370,6 +447,9 @@ def main(argv=None) -> int:
         if args.cmd == "login":
             name = boxes.resolve(args.account)
             box = boxes.get(name)
+            if isinstance(box, GmailImap):
+                print(f"{name} uses an app password, no sign-in needed.")
+                return 0
             if not isinstance(box, Gmail):
                 print(f"{name} is Fastmail: it uses its API token, no sign-in needed.")
                 return 0

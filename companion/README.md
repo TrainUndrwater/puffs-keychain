@@ -183,7 +183,12 @@ run on this Mac (puffs_tools.py). Only web search runs at Anthropic.
 * **Fastmail token:** Fastmail > Settings > Privacy & Security > API
   tokens, with mail access. It goes in that account's `"token"`. The old
   `"mail_drafts": "fastmail"` + `"fastmail_token"` settings still work.
-* **Gmail sign-in (once per Mac, then once per account):** no packages to
+* **Gmail, the quick way (app password):** turn on 2-Step Verification,
+  make an app password at myaccount.google.com/apppasswords, and put it in
+  that account's `"app_password"`. Puffs then saves drafts over IMAP. Simpler,
+  but an app password opens the whole mailbox (the Google Cloud way below
+  is drafts-only). Revoke it on the same page.
+* **Gmail, the drafts-only way (Google Cloud app) (once per Mac, then once per account):** no packages to
   install. Puffs asks Google only for `gmail.compose` (make and change
   drafts), and it never sends.
   1. Go to [console.cloud.google.com](https://console.cloud.google.com),

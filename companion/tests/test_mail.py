@@ -126,5 +126,33 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual(b.default, "")
 
 
+class GmailImapTest(unittest.TestCase):
+    def test_save_and_replace(self):
+        import imaplib
+        from unittest import mock
+        import puffs_mail
+        fake = mock.MagicMock()
+        fake.list.return_value = ("OK", [b'(\\HasNoChildren \\Drafts) "/" "[Gmail]/Drafts"'])
+        fake.append.return_value = ("OK", [b""])
+        fake.search.return_value = ("OK", [b"7"])
+        with mock.patch.object(imaplib, "IMAP4_SSL", return_value=fake):
+            box = puffs_mail.GmailImap("me@example.com", "abcd efgh ijkl mnop")
+            first = box.save(["dana@example.com"], "Hi", "Friday works")
+            second = box.save(["dana@example.com"], "Hi", "Saturday works", first)
+        self.assertNotEqual(first, second)
+        fake.login.assert_called_with("me@example.com", "abcdefghijklmnop")
+        self.assertEqual(fake.append.call_args[0][0], '"[Gmail]/Drafts"')
+        self.assertIn("\\Draft", fake.append.call_args[0][1])
+        fake.store.assert_called_with(b"7", "+FLAGS", "\\Deleted")
+        fake.send.assert_not_called()
+
+    def test_picked_when_app_password_set(self):
+        import puffs_mail
+        b = puffs_mail.Mailboxes({"mail_accounts": [
+            {"name": "p", "provider": "gmail", "address": "me@example.com", "app_password": "x"}]})
+        self.assertIsInstance(b.get("p"), puffs_mail.GmailImap)
+
+
+
 if __name__ == "__main__":
     unittest.main()
