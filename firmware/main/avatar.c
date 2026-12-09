@@ -817,24 +817,20 @@ void avatar_set_always_on(bool on)
         lv_obj_t *top = lv_layer_top();
         // Label first, ring second: the ring draws above the label.
         // Bottom of the screen on a solid black band, so it reads over the pal.
-        s_aon_label = lv_label_create(top);
-        // Text sits on the solid black band the sprite player stamps across
-        // the bottom (AON_BAND px); with no sprites, the label brings its own.
-        lv_obj_set_style_text_font(s_aon_label, &lv_font_montserrat_20, 0);
-        lv_obj_set_style_text_color(s_aon_label, lv_color_white(), 0);   // white on black reads best; the ring stays green
+        // A solid black slice straight across the bottom of the screen
+        // (edge to edge, nothing shows through), with the text in bold on it.
+        s_aon_label = lv_obj_create(top);
+        lv_obj_remove_style_all(s_aon_label);
+        lv_obj_set_size(s_aon_label, 466, AON_BAND);
+        lv_obj_align(s_aon_label, LV_ALIGN_BOTTOM_MID, 0, 0);
         lv_obj_set_style_bg_color(s_aon_label, lv_color_black(), 0);
-        lv_obj_set_style_bg_opa(s_aon_label, sprites_active() ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_opa(s_aon_label, LV_OPA_COVER, 0);
         lv_obj_remove_flag(s_aon_label, LV_OBJ_FLAG_CLICKABLE);
-        lv_label_set_text(s_aon_label, "Recording");
-        lv_obj_align(s_aon_label, LV_ALIGN_BOTTOM_MID, 0, -(AON_BAND - 20) / 2 - 4);
-        // Faux bold until a bold font lands: the same text again, 1 px right.
-        lv_obj_t *bold = lv_label_create(s_aon_label);
-        lv_obj_set_style_text_font(bold, &lv_font_montserrat_20, 0);
-        lv_obj_set_style_text_color(bold, lv_color_white(), 0);
-        lv_label_set_text(bold, "Recording");
-        lv_obj_set_pos(bold, 1, 0);
-        lv_obj_add_flag(s_aon_label, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
-        lv_obj_remove_flag(bold, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_t *txt = lv_label_create(s_aon_label);
+        lv_obj_set_style_text_font(txt, &puffs_font_bold_22, 0);
+        lv_obj_set_style_text_color(txt, lv_color_white(), 0);
+        lv_label_set_text(txt, "Always-on recording");
+        lv_obj_align(txt, LV_ALIGN_TOP_MID, 0, 6);   // in the wider top part of the slice
         // The ring is a plain circle border, not an arc: an arc on top of the
         // whole screen was re-masked under every fox frame (renders went
         // from ~25 to ~120 ms). A border only touches its 5 px edge rows.
