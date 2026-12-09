@@ -65,7 +65,7 @@ ALLOW = "puffs-allow-secret"
 
 
 def git(*args: str) -> str:
-    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+    return subprocess.run(["git", *args], capture_output=True, text=True, errors="replace", check=True).stdout   # binary diffs (pictures) are not UTF-8
 
 
 def scan_diff(diff: str, label: str) -> list[str]:
