@@ -101,17 +101,22 @@ class Fastmail:
         if self._s is None:
             s = self._req(self.SESSION)
             acct = s["primaryAccounts"]["urn:ietf:params:jmap:mail"]
-            r = self._call(s["apiUrl"], [
-                ["Mailbox/query", {"accountId": acct, "filter": {"role": "drafts"}}, "m"],
-                ["Identity/get", {"accountId": acct}, "i"]])
-            idents = r["i"]["list"]
-            ident = next((i for i in idents if i["email"].lower() == self.address.lower()), idents[0])
+            # A drafts-only token (Email scope, no sending) has no submission
+            # capability; asking for it gets a 403, so only use what's offered.
+            self._using = [u for u in self.USING if u in s.get("capabilities", {})]
+            calls = [["Mailbox/query", {"accountId": acct, "filter": {"role": "drafts"}}, "m"]]
+            if "urn:ietf:params:jmap:submission" in self._using:
+                calls.append(["Identity/get", {"accountId": acct}, "i"])
+            r = self._call(s["apiUrl"], calls)
+            idents = (r.get("i") or {}).get("list") or []
+            ident = next((i for i in idents if i["email"].lower() == self.address.lower()),
+                         idents[0] if idents else {"name": "", "email": self.address or s.get("username", "")})
             self._s = {"api": s["apiUrl"], "acct": acct, "drafts": r["m"]["ids"][0],
                        "from": {"name": ident.get("name") or "", "email": ident["email"]}}
         return self._s
 
     def _call(self, api: str, calls: list) -> dict:
-        out = self._req(api, {"using": self.USING, "methodCalls": calls})
+        out = self._req(api, {"using": getattr(self, "_using", None) or self.USING, "methodCalls": calls})
         res = {}
         for name, args, tag in out["methodResponses"]:
             if name == "error":
