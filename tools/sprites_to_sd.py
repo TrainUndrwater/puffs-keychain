@@ -12,7 +12,9 @@ idle, listening, thinking (the laptop "One sec" pose), talking (while a reply
 is spoken), sleep, wake (a one-shot wake-up). Older 12-row sheets (idle,
 listening, thinking, saved, working, weather, notes, confirm, sleep, dizzy,
 fall, wake) still convert with --legacy; the keychain plays their working row
-as thinking and idle as talking. The row count is worked out from the sheet. Each row is one 2.6 second loop. 320 px frames with 48 frames each
+as thinking and idle as talking. A four-row reduced sheet (idle, listening,
+talking, wake) also converts: thinking becomes a copy of listening and sleep a
+dimmed idle, so the keychain needs nothing new. The row count is worked out from the sheet. Each row is one 2.6 second loop. 320 px frames with 48 frames each
 play smoothly (about 16 fps from the card); 12 frames each looks choppy.
 
 If <name>-sleep8.png sits next to the sheet (an 8-color dithered sleep loop
@@ -48,6 +50,11 @@ import sys
 from pathlib import Path
 
 STATES = ["idle", "listening", "thinking", "talking", "sleep", "wake"]
+# The reduced set (owner, 9 Dec): four rows, no thinking and no sleep. The
+# converter fills those in so the keychain needs nothing new: thinking plays
+# the listening row, sleep plays a dimmed idle.
+REDUCED_STATES = ["idle", "listening", "talking", "wake"]
+FRAME_SIZES = (288, 320, 380, 466)   # the sizes sheets are rendered at
 LEGACY_STATES = ["idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm",
                  "sleep", "dizzy", "fall", "wake"]
 LOOP_MS = 2600
@@ -99,15 +106,46 @@ def rotated(img, cw: int):
     return img.transpose({90: Image.Transpose.ROTATE_270, 270: Image.Transpose.ROTATE_90}[cw])
 
 
+def _copy_state(out_dir: Path, src: str, dst: str, dim: float = 1.0, pack: bool = True) -> Path:
+    """dst.bin from src.bin; with dim < 1 every pixel is scaled down (a dozing pal)."""
+    data = (out_dir / f"{src}.bin").read_bytes()
+    if dim < 1.0:
+        import numpy as np
+        ver, _, w, h, n, _ = struct.unpack_from("<BBHHHH", data, 4)
+        out, o = bytearray(data[:14]), 14
+
+        def scale(px: bytes) -> bytes:
+            v = np.frombuffer(px, "<u2").astype(np.uint32)
+            r_, g_, b_ = (v >> 11) & 31, (v >> 5) & 63, v & 31
+            v = ((r_ * dim).astype(np.uint32) << 11) | ((g_ * dim).astype(np.uint32) << 5) | (b_ * dim).astype(np.uint32)
+            return v.astype("<u2").tobytes()
+
+        for _ in range(n):
+            if ver == 1:
+                out += scale(data[o:o + w * h * 2]); o += w * h * 2
+                continue
+            size = struct.unpack_from("<I", data, o)[0]; o += 4
+            end, fr = o + size, bytearray()
+            while o < end:
+                x0, cnt = struct.unpack_from("<HH", data, o); o += 4
+                fr += struct.pack("<HH", x0, cnt) + scale(data[o:o + cnt * 2]); o += cnt * 2
+            out += struct.pack("<I", len(fr)) + fr
+        data = bytes(out)
+    path = out_dir / f"{dst}.bin"
+    path.write_bytes(data)
+    return path
+
+
 def convert(sheet_path: Path, dest: Path, name: str | None, frames: int | None,
             rows: int | None = None, pack: bool = True, shift_up: int = 0,
             rotate: int = 0, legacy: bool = False) -> list[Path]:
     from PIL import Image  # needs: pip3 install pillow
     sheet = Image.open(sheet_path)
     w, h = sheet.size
-    if rows is None:   # 6 rows (the contract), or an older 12/11-row sheet: whichever gives square frames
-        rows = next((r for r in (6, 12, 11) if h % r == 0 and w % (h // r) == 0), 6)
-    states = STATES if rows <= 6 and not legacy else LEGACY_STATES
+    if rows is None:   # 6 rows (the contract), 4 (reduced) or an older 12/11-row sheet
+        fits = [r for r in (6, 4, 12, 11) if h % r == 0 and w % (h // r) == 0]
+        rows = next((r for r in fits if h // r in FRAME_SIZES), fits[0] if fits else 6)
+    states = REDUCED_STATES if rows == 4 else STATES if rows <= 6 and not legacy else LEGACY_STATES
     if h % rows:
         raise SystemExit(f"{sheet_path.name}: height {h} is not {rows} rows (use --rows for older sheets)")
     size = h // rows
@@ -127,6 +165,9 @@ def convert(sheet_path: Path, dest: Path, name: str | None, frames: int | None,
                 cell = rotated(cell, rotate)
                 f.write(packed(cell) if pack else rgb565(cell))
         written.append(path)
+    if rows == 4:   # fill in the two rows the reduced set leaves out
+        written.append(_copy_state(out_dir, "listening", "thinking"))
+        written.append(_copy_state(out_dir, "idle", "sleep", dim=0.45, pack=pack))
     # Optional 8-color sleep loop for the screen's low-power mode, next to the
     # sheet as <name>-sleep8.png (one row). Copied 1:1: every pixel is already
     # one of the 8 pure colors, which RGB565 holds exactly.
