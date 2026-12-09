@@ -13,6 +13,7 @@
 #include "cJSON.h"
 #include "bsp/esp-bsp.h"
 #include "audio.h"
+#include <math.h>
 #include "avatar.h"
 #include "nav.h"
 #include "sync.h"
@@ -492,6 +493,7 @@ static lv_obj_t *s_card, *s_card_pill, *s_card_q, *s_card_title;
 static lv_obj_t *s_draft, *s_dr_head, *s_dr_saved, *s_dr_scroll, *s_dr_subject, *s_dr_body,
                 *s_dr_btns, *s_dr_mic, *s_dr_heard, *s_dr_status;
 static lv_obj_t *s_dr_conv, *s_dr_ring, *s_dr_glyph, *s_cv_you, *s_cv_pal;
+static lv_obj_t *s_dr_typing, *s_dr_tdot[3];   // "writing your draft": three dots in a bubble
 static lv_obj_t *s_list;
 
 int watch_count(void) { return s_d.count; }
@@ -772,6 +774,15 @@ static void build_draft(void)
     lv_obj_t *ok = button(s_dr_btns, 150, 56, COL_BLUE, "Looks good", dr_good_cb, NULL);
     lv_obj_set_style_text_font(lv_obj_get_child(ok, 0), &inter_semibold_20, 0);
     lv_obj_align(ok, LV_ALIGN_RIGHT_MID, 0, 0);
+    // while the first draft is written (10-20 s): a bubble of three dots that
+    // rise and glow in turn, like someone typing (owner 9 Dec: not left in the dark)
+    s_dr_typing = box(s_draft, 112, 52, 26, 0x262628);
+    at(s_dr_typing, 233, 216);
+    for (int i = 0; i < 3; i++) {
+        s_dr_tdot[i] = box(s_dr_typing, 14, 14, LV_RADIUS_CIRCLE, 0xBDBDBD);
+        lv_obj_align(s_dr_tdot[i], LV_ALIGN_CENTER, (i - 1) * 24, 0);
+    }
+    hide(s_dr_typing, true);
     // the conversation, Chat style: your words in blue on the right, Puffs on the left
     s_dr_conv = lv_obj_create(s_draft);
     lv_obj_remove_style_all(s_dr_conv);
@@ -822,7 +833,8 @@ static void show_draft_shell(void)
     snprintf(head, sizeof(head), "Draft - to %s", s_idx < s_d.n && *s_d.items[s_idx].to ? s_d.items[s_idx].to : "...");
     xSemaphoreGive(s_mu);
     lv_label_set_text(s_dr_head, head);
-    lv_label_set_text(s_dr_saved, "Writing it...");
+    lv_label_set_text(s_dr_saved, "Writing your draft...");
+    hide(s_dr_typing, false);
     lv_label_set_text(s_dr_subject, "");
     lv_label_set_text(s_dr_body, "");
     lv_label_set_text(s_dr_status, "");
@@ -877,6 +889,7 @@ static void render_body(bool flash)
 static void draft_result(void)
 {
     s_dr.fresh = false;
+    hide(s_dr_typing, true);
     if (s_view != W_DRAFT) return;
     if (s_changing && s_dr.nchanged >= 0 && !s_dr.failed) {   // an edit mid-conversation: the draft changes under it
         lv_label_set_text_fmt(s_dr_saved, "Updated in %s drafts - just now", *s_dr.where ? s_dr.where : "Gmail");
@@ -1260,6 +1273,15 @@ void watch_tick(void)
     if (s_flash_until && now_ms() > s_flash_until) { s_flash_until = 0; if (s_view == W_DRAFT) render_body(false); }
     // (the conversation shows Puffs thinking in its own bubble: cv_tick)
     cv_tick();
+    if (s_view == W_DRAFT && s_dr_typing && !lv_obj_has_flag(s_dr_typing, LV_OBJ_FLAG_HIDDEN)) {
+        int64_t t = now_ms();
+        for (int i = 0; i < 3; i++) {   // a wave across the dots, ~1.2 s round
+            float ph = ((t + i * 180) % 1200) / 1200.0f;
+            float k = ph < 0.4f ? sinf(ph / 0.4f * (float)M_PI) : 0;   // up and back, then rest
+            lv_obj_set_style_bg_opa(s_dr_tdot[i], (lv_opa_t)(90 + 165 * k), 0);
+            lv_obj_align(s_dr_tdot[i], LV_ALIGN_CENTER, (i - 1) * 24, (int32_t)(-6 * k));
+        }
+    }
     if (s_intent) {
         char a = s_intent;
         s_intent = 0;
