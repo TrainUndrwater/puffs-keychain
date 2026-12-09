@@ -10,8 +10,8 @@ Export the sheet from the avatar page ("Render sheet", then save). It has one
 row per state, in this order: idle, listening, thinking, saved, working,
 weather, notes, confirm, sleep, dizzy, fall, and optionally wake (a one-shot
 wake-up: z's fade, head shake, wave). The row count is worked out from the
-sheet; older sheets may need --rows 6 or 8. Each row is one 2.6 second loop. 320 px frames with 12 frames each
-is a good size.
+sheet; older sheets may need --rows 6 or 8. Each row is one 2.6 second loop. 320 px frames with 48 frames each
+play smoothly (about 16 fps from the card); 12 frames each looks choppy.
 
 If <name>-sleep8.png sits next to the sheet (an 8-color dithered sleep loop
 for the screen's low-power mode), it becomes sleep8.bin too.
