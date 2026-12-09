@@ -709,7 +709,9 @@ static void build_pals(void)
     lv_obj_set_style_transform_pivot_y(s_pal_title, LV_PCT(50), 0);
     at(s_pal_title, 233, 54);
     // the three pictures sit in a full-width row that slides on a swipe
-    s_pal_row = box(s_pals, 466, 400, 0, 0);
+    // full screen tall, so at() positions inside it are screen positions
+    // (at 400 px tall every picture sat 33 px higher than asked, over the name)
+    s_pal_row = box(s_pals, 466, 466, 0, 0);
     lv_obj_set_style_bg_opa(s_pal_row, LV_OPA_TRANSP, 0);
     lv_obj_set_pos(s_pal_row, 0, 0);
     lv_obj_remove_flag(s_pal_row, LV_OBJ_FLAG_CLICKABLE);
@@ -735,6 +737,7 @@ static void build_pals(void)
     add_squish(s_pal_btn);
     s_pal_btn_label = label(s_pal_btn, &puffs_font_bold_22, 0x0E2A17, "Choose");
     lv_obj_center(s_pal_btn_label);
+    lv_obj_move_foreground(s_pal_title);   // the name always draws above the pictures
     lv_obj_t *bar = box(s_pals, 90, 4, 2, 0x6A6662);
     at(bar, 233, 458);
     lv_obj_add_event_cb(s_pals, pals_swipe_cb, LV_EVENT_PRESSED, NULL);
