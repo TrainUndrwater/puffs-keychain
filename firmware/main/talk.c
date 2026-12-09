@@ -7,6 +7,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_http_client.h"
+#include "esp_wifi.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
@@ -223,6 +224,10 @@ static void talk_task(void *arg)
     s_replied = false;
     char url[160];
     snprintf(url, sizeof(url), "%s/ask", CONFIG_PUFFS_BRIDGE_URL);
+    // the radio stays awake for the whole ask: in power save the keychain lost
+    // the router's beacons mid-answer and dropped the reply ("No answer from
+    // the Mac", Wi-Fi back 10 s later, 9 Dec)
+    esp_wifi_set_ps(WIFI_PS_NONE);
     esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 60000, .buffer_size = 4096 };
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     esp_http_client_set_header(c, "Content-Type", "audio/wav");
@@ -281,6 +286,7 @@ static void talk_task(void *arg)
     }
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
+    esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
     ESP_LOGI(TAG, "ask %s: %u samples captured, %u sent%s", result == 1 ? "answered" : result == 2 ? "dropped (too short)" : "failed",
              (unsigned)s_total, (unsigned)(s_total), *s_err ? "" : "");
     s_busy = false;
