@@ -481,15 +481,18 @@ static void build_apps(void)
     lv_obj_set_style_bg_color(s_apps, lv_color_hex(A_BG), 0);
 
     lv_obj_t *chat = app_tile(TILE_CHAT, 109, 160, A_CHAT, NULL, "Chat", false);
-    // a bold speech bubble (no such glyph in the built-in font): a rounded
-    // body with a square bottom-left corner as its tail
-    lv_obj_t *bub = box(chat, 88, 66, 24, 0xFFFFFF);
-    lv_obj_align(bub, LV_ALIGN_CENTER, 3, -6);
-    lv_obj_t *tail = box(chat, 26, 26, 0, 0xFFFFFF);
-    lv_obj_align_to(tail, bub, LV_ALIGN_BOTTOM_LEFT, 0, 11);
-    lv_obj_t *cut = box(chat, 17, 14, 0, A_CHAT);   // notch so the tail points down-left
-    lv_obj_align_to(cut, tail, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
-    for (lv_obj_t *o = bub; o; o = o == bub ? tail : o == tail ? cut : NULL) lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    // a speech bubble, iMessage style: a wide oval with a small tail at the
+    // bottom left (a square turned 45 degrees, half tucked under the oval).
+    // The page is static, so the turned square costs nothing per frame.
+    lv_obj_t *tail = box(chat, 22, 22, 3, 0xFFFFFF);
+    lv_obj_align(tail, LV_ALIGN_CENTER, -26, 22);
+    lv_obj_set_style_transform_rotation(tail, 450, 0);
+    lv_obj_set_style_transform_pivot_x(tail, LV_PCT(50), 0);
+    lv_obj_set_style_transform_pivot_y(tail, LV_PCT(50), 0);
+    lv_obj_t *bub = box(chat, 86, 64, LV_RADIUS_CIRCLE, 0xFFFFFF);
+    lv_obj_align(bub, LV_ALIGN_CENTER, 0, -6);
+    lv_obj_remove_flag(bub, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(tail, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_t *pals = app_tile(TILE_PALS, 233, 160, A_PALS, NULL, "Pals", false);
     // (no clip_corner: the picture has its rounded corners baked in)
     // a simple face until the pal's own picture loads from the card
@@ -1740,7 +1743,7 @@ static void status_bar_tick(void)
     // one icon: no battery -> just the bolt on USB; with a battery, the level
     // plus a bolt only while it charges
     if (!p.battery) snprintf(b, sizeof(b), "%s", p.usb ? LV_SYMBOL_CHARGE : "");
-    else snprintf(b, sizeof(b), "%s%s", p.charging ? LV_SYMBOL_CHARGE " " : "", sym);
+    else snprintf(b, sizeof(b), "%s", p.charging ? LV_SYMBOL_CHARGE : sym);   // charging: just the bolt (owner)
     set_if_changed(s_sb_batt, b);
     set_color_if_changed(s_sb_batt, !p.battery ? 0xFFFFFF : p.percent < 12 && !p.usb ? COL_RED : 0x34D36B);
 }

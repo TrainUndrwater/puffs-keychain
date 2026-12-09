@@ -13,6 +13,7 @@ docs/guide-images/. Run it again whenever a feature or a sheet changes.
 import base64
 import html
 import io
+import math
 import re
 from pathlib import Path
 
@@ -24,11 +25,13 @@ IMGDIR = DOCS / "guide-images"
 STATES = ["idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm",
           "sleep", "dizzy", "fall", "wake"]   # wake: optional 12th row
 CHARACTERS = [("tansy", "Tansy the fox"), ("flurry", "Flurry the snowman"), ("juniper", "Juniper the reindeer")]
-FONT = ROOT / "tools" / "fonts" / "Montserrat-Bold.ttf"   # same face as the keychain's text
-C_YOU, C_PAL, C_PAL_INK, C_MUTED = "#EE8A2A", "#F3EDE4", "#2A2724", "#BDB3A6"
-GREEN = "#34D36B"        # always-on recording: outer edge ring + label
-ASK = "#C9A8FF"          # quick-ask ring (avatar.c COL_ASK)
-REC = "#FF4D5E"          # note ring (avatar.c COL_REC)
+FONT = ROOT / "tools" / "fonts" / "Montserrat-Bold.ttf"   # the chat and Recording face (titles on the keychain are Inter)
+C_PAL_INK, C_MUTED, C_CREAM = "#2A2724", "#BDB3A6", "#F3EDE4"
+GREEN = "#34D36B"        # Recording (always-on): edge ring and word (avatar.c COL_AON)
+VOICE = "#C98BE6"        # talk: purple voice arc (sprites.h SPRITES_VOICE_RGB)
+YOU_BLUE = "#0A84FF"     # chat: your bubbles (nav.c CHAT_C_YOU)
+PAL_GREY = "#262628"     # chat: the pal's bubbles (nav.c CHAT_C_PAL)
+TIME_GREY = "#8E8E93"    # chat: timestamp, typing dots
 
 
 # ------------------------------------------------------------ drawing helpers
@@ -59,72 +62,97 @@ def round_screen(img: Image.Image) -> Image.Image:
     return out
 
 
-def ctext(d, y, text, f, fill):
+def ctext(d, y, text, f, fill, cx=233):
     w = d.textlength(text, font=f)
-    d.text(((466 - w) / 2, y), text, font=f, fill=fill)
+    d.text((cx - w / 2, y), text, font=f, fill=fill)
 
 
-def battery_icon(d, x, y, pct=0.84, col="#F3EDE4", charging=False):
-    d.rounded_rectangle((x, y, x + 30, y + 15), radius=3, outline=col, width=2)
-    d.rectangle((x + 31, y + 4, x + 33, y + 11), fill=col)
-    d.rectangle((x + 4, y + 4, x + 4 + int(22 * pct), y + 11), fill=col)
-    if charging:
-        d.polygon([(x + 17, y - 3), (x + 10, y + 9), (x + 15, y + 9), (x + 13, y + 19), (x + 21, y + 6), (x + 16, y + 6)],
-                  fill="#F2C14E", outline="#000000")
+def battery_icon(d, x, y, col=GREEN, s=1.0):
+    d.rounded_rectangle((x, y, x + 34 * s, y + 18 * s), radius=4 * s, outline=col, width=round(3 * s))
+    d.rectangle((x + 35 * s, y + 5 * s, x + 38 * s, y + 13 * s), fill=col)
+    d.rectangle((x + 5 * s, y + 5 * s, x + 29 * s, y + 13 * s), fill=col)
 
 
-def wifi_icon(d, cx, by, col="#F3EDE4"):
-    for r in (6, 12, 18):
-        d.arc((cx - r, by - r, cx + r, by + r), 225, 315, fill=col, width=3)
-    d.ellipse((cx - 2, by - 2, cx + 2, by + 2), fill=col)
+def wifi_icon(d, cx, by, col=C_CREAM, s=1.0):
+    for r in (6, 13, 20):
+        r *= s
+        d.arc((cx - r, by - r, cx + r, by + r), 225, 315, fill=col, width=round(4 * s))
+    d.ellipse((cx - 3 * s, by - 3 * s, cx + 3 * s, by + 3 * s), fill=col)
 
 
-def sync_icon(d, cx, cy, col="#F3EDE4"):
-    d.line((cx, cy + 8, cx, cy - 6), fill=col, width=3)
-    d.polygon([(cx - 7, cy - 2), (cx + 7, cy - 2), (cx, cy - 10)], fill=col)
-    d.line((cx - 9, cy + 10, cx + 9, cy + 10), fill=col, width=3)
+def recording(d):
+    """Recording (always-on) on home: a solid black slice straight across the
+    bottom with 'Recording' in bold green on it, and a thick green ring round
+    the edge drawn on top of the slice."""
+    d.rectangle((0, 466 - 56, 466, 466), fill="#000000")
+    ctext(d, 466 - 56 + 6, "Recording", font(22), GREEN)
+    d.ellipse((1, 1, 464, 464), outline=GREEN, width=14)
 
 
-def status_line(d, y=398):
-    """The small status line: battery, Wi-Fi, files waiting to sync."""
-    f = font(21)
-    parts = ["84%", "3 to sync"]
-    w = 34 + 8 + d.textlength(parts[0], font=f) + 22 + 24 + 22 + 22 + 6 + d.textlength(parts[1], font=f)
-    x = (466 - w) / 2
-    battery_icon(d, x, y + 4)
-    x += 42
-    d.text((x, y), parts[0], font=f, fill=C_MUTED)
-    x += d.textlength(parts[0], font=f) + 22
-    wifi_icon(d, x + 12, y + 20, C_MUTED)
-    x += 24 + 22
-    sync_icon(d, x + 9, y + 10, C_MUTED)
-    x += 28
-    d.text((x, y), parts[1], font=f, fill=C_MUTED)
-
-
-def always_on(d):
-    """Thin green ring on the very edge plus a label at the top."""
-    d.ellipse((2, 2, 463, 463), outline=GREEN, width=5)
-    f = font(17)
-    t = "Always-on recording"
-    w = d.textlength(t, font=f) + 18
-    x = (466 - w) / 2
-    d.ellipse((x, 59, x + 10, 69), fill=GREEN)
-    d.text((x + 18, 54), t, font=f, fill=GREEN)
-
-
-def home(state="idle", name="tansy", ring="", status=False, aon=False, caption="") -> Image.Image:
-    img = Image.new("RGB", (466, 466), "#000000")
-    img.paste(pose(name, state), (73, 58 if (status or caption) else 73))
+def voice_arc(img, level=0.8):
+    """Holding BOOT: a purple band on the top-right edge with five fat white
+    level bars inside it and a purple mic badge (sprites.c voice_draw)."""
+    cx = cy = 233
+    R, band = 233 - 12, 58
+    ri, rm = R - band, R - band / 2
+    a0, a1 = 12, 78                       # degrees above the horizontal
+    m = Image.new("L", img.size, 0)
+    md = ImageDraw.Draw(m)
+    md.pieslice((cx - R, cy - R, cx + R, cy + R), -a1, -a0, fill=255)
+    md.ellipse((cx - ri, cy - ri, cx + ri, cy + ri), fill=0)
+    for a in (a0, a1):                    # round ends
+        x, y = cx + rm * math.cos(math.radians(a)), cy - rm * math.sin(math.radians(a))
+        md.ellipse((x - band / 2, y - band / 2, x + band / 2, y + band / 2), fill=255)
+    img.paste(Image.new("RGB", img.size, VOICE), (0, 0), m)
     d = ImageDraw.Draw(img)
-    if ring:   # activity rings sit 12 px in, so the always-on ring stays visible outside them
-        d.ellipse((14, 14, 451, 451), outline=ring, width=9)
+    bar_r = 6
+    maxhl = band / 2 - bar_r - 2
+    for i, w in enumerate((0.75, 0.95, 1.0, 0.9, 0.8)):
+        a = math.radians(a1 - (a1 - a0) * (i + 1) / 6)
+        hl = 1 + level * w * maxhl
+        lo, hi = max(rm - hl, ri + bar_r + 3), min(rm + hl, R - bar_r - 3)
+        p0 = (cx + lo * math.cos(a), cy - lo * math.sin(a))
+        p1 = (cx + hi * math.cos(a), cy - hi * math.sin(a))
+        d.line((p0, p1), fill="#FFFFFF", width=bar_r * 2)
+        for x, y in (p0, p1):
+            d.ellipse((x - bar_r, y - bar_r, x + bar_r, y + bar_r), fill="#FFFFFF")
+    bx, by = cx + (ri - 38) * 0.7071, cy - (ri - 38) * 0.7071
+    d.ellipse((bx - 27, by - 27, bx + 27, by + 27), fill=VOICE)
+    k = 1.35                              # the mic glyph: capsule, holder, stem, foot
+    d.rounded_rectangle((bx - 5 * k, by - 12.5 * k, bx + 5 * k, by + 4.5 * k), radius=5 * k, fill="#FFFFFF")
+    d.arc((bx - 9.5 * k, by - 10 * k, bx + 9.5 * k, by + 8.5 * k), 0, 180, fill="#FFFFFF", width=round(2 * k))
+    d.rectangle((bx - 1.2 * k, by + 8 * k, bx + 1.2 * k, by + 12 * k), fill="#FFFFFF")
+    d.rectangle((bx - 5.5 * k, by + 11 * k, bx + 5.5 * k, by + 13.5 * k), fill="#FFFFFF")
+
+
+def one_sec(d, heard):
+    """After you let go: a cream 'One sec...' bubble by the pal's head, and
+    the words the Mac heard on a black pill at the bottom (avatar.c build_talk)."""
+    f = font(22)
+    t = "One sec…"
+    w, h = d.textlength(t, font=f) + 44, 52
+    x, y = 233 + 78 - w / 2, 233 - 150 - h / 2
+    d.rounded_rectangle((x, y, x + w, y + h), radius=26, fill=C_CREAM)
+    d.text((x + 22, y + 13), t, font=f, fill=C_PAL_INK)
+    for (dx, dy), r in (((34, -112), 7), ((18, -98), 4.5)):
+        d.ellipse((233 + dx - r, 233 + dy - r, 233 + dx + r, 233 + dy + r), fill=C_CREAM)
+    f = font(19)
+    lines = wrap(d, heard, f, 276)[:2]
+    d.rounded_rectangle((83, 408 - 60, 383, 408), radius=14, fill="#000000")
+    for i, l in enumerate(lines):
+        ctext(d, 408 - 60 + 6 + i * 24 + (12 if len(lines) == 1 else 0), l, f, C_CREAM)
+
+
+def home(state="idle", name="tansy", aon=False, voice=False, heard="") -> Image.Image:
+    img = Image.new("RGB", (466, 466), "#000000")
+    img.paste(pose(name, state), (73, 73))
+    if voice:
+        voice_arc(img)
+    d = ImageDraw.Draw(img)
+    if heard:
+        one_sec(d, heard)
     if aon:
-        always_on(d)
-    if status:
-        status_line(d)
-    if caption:
-        ctext(d, 392, caption, font(21), C_MUTED)
+        recording(d)
     return round_screen(img)
 
 
@@ -140,8 +168,10 @@ def wrap(d, text, f, width):
     return lines + [cur]
 
 
-def chat(pairs, mini_state="idle", name="tansy") -> Image.Image:
-    """Chat sheet: bubbles above, the critter shrunk to the bottom."""
+def chat(pairs, typing=False) -> Image.Image:
+    """The chat sheet, like iMessage: black, your bubbles blue on the right,
+    the pal's dark grey on the left with a tail on the last of a run, one grey
+    timestamp, typing dots while the pal thinks, a grabber at the bottom."""
     img = Image.new("RGB", (466, 466), "#000000")
     d = ImageDraw.Draw(img)
     f = font(22)
@@ -150,93 +180,103 @@ def chat(pairs, mini_state="idle", name="tansy") -> Image.Image:
         blocks.append((you, True))
         if pal is not None:
             blocks.append((pal, False))
-    y = 340
-    for text, you in reversed(blocks):     # newest at the bottom, stacked upward
-        lines = wrap(d, text, f, 226)
-        h = len(lines) * 29 + 26
-        w = max(d.textlength(l, font=f) for l in lines) + 44 if you else 270
-        cx = 233 + (26 if you else -26)
+    y = 388
+    if typing:                                      # the pal is thinking
+        d.rounded_rectangle((40, y - 46, 132, y), radius=23, fill=PAL_GREY)
+        for i in range(3):
+            d.ellipse((60 + i * 20, y - 29, 72 + i * 20, y - 17), fill=TIME_GREY)
+        y -= 46 + 10
+    for text, you in reversed(blocks):              # newest at the bottom, stacked upward
+        lines = wrap(d, text, f, 300)
+        h = len(lines) * 28 + 22
+        w = max(d.textlength(l, font=f) for l in lines) + 36
+        x0 = 446 - 20 - w if you else 40
         y -= h
-        d.rounded_rectangle((cx - w / 2, y, cx + w / 2, y + h), radius=h / 2 if you else 28,
-                            fill=C_YOU if you else C_PAL)
+        d.rounded_rectangle((x0, y, x0 + w, y + h), radius=min(h / 2, 23), fill=YOU_BLUE if you else PAL_GREY)
+        tx = x0 + w - 4 if you else x0 + 4          # Apple's little tail at the bottom corner
+        d.polygon([(tx, y + h - 18), (tx + (14 if you else -14), y + h), (tx - (10 if you else -10), y + h - 2)],
+                  fill=YOU_BLUE if you else PAL_GREY)
         for i, l in enumerate(lines):
-            lw = d.textlength(l, font=f)
-            d.text((cx - lw / 2, y + 13 + i * 29), l, font=f, fill="#FFFFFF" if you else C_PAL_INK)
-        y -= 14
-    fade = Image.linear_gradient("L").resize((466, 120)).transpose(Image.FLIP_TOP_BOTTOM)
-    img.paste(Image.new("RGB", (466, 120), "#000000"), (0, 0), fade)
-    img.paste(pose(name, mini_state, size=112), (177, 346))
+            d.text((x0 + 18, y + 10 + i * 28), l, font=f, fill="#FFFFFF")
+        y -= 10
+    ctext(d, y - 28, "Today 9:41 PM", font(16), TIME_GREY)
+    fade = Image.linear_gradient("L").resize((466, 90)).transpose(Image.FLIP_TOP_BOTTOM)
+    img.paste(Image.new("RGB", (466, 90), "#000000"), (0, 0), fade)
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((173, 430, 293, 435), radius=3, fill="#9A9A9A")
     return round_screen(img)
 
 
-def doc_icon(d, cx, cy, col):
-    d.rounded_rectangle((cx - 14, cy - 18, cx + 14, cy + 18), radius=4, fill=col)
-    for i in range(3):
-        d.rectangle((cx - 8, cy - 9 + i * 8, cx + 8, cy - 6 + i * 8), fill="#57524D")
-
-
-def gear_icon(d, cx, cy, col):
-    import math
+def gear_icon(d, cx, cy, col, bg, s=1.0):
     pts = []
     for i in range(16):
-        r = 19 if i % 2 == 0 else 14
+        r = (19 if i % 2 == 0 else 14) * s
         a = math.pi * 2 * i / 16
         pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
     d.polygon(pts, fill=col)
-    d.ellipse((cx - 11, cy - 11, cx + 11, cy + 11), fill=col)
-    d.ellipse((cx - 6, cy - 6, cx + 6, cy + 6), fill="#8A8580")
+    d.ellipse((cx - 11 * s, cy - 11 * s, cx + 11 * s, cy + 11 * s), fill=col)
+    d.ellipse((cx - 6 * s, cy - 6 * s, cx + 6 * s, cy + 6 * s), fill=bg)
 
 
-def tray(selected=0) -> Image.Image:
+def apps(rec=True) -> Image.Image:
+    """Swipe up on home: the Apps page. Status bar (Wi-Fi, time, battery, and a
+    green dot while Recording is on) and three tiles (nav.c build_apps)."""
     img = Image.new("RGB", (466, 466), "#000000")
-    img.paste(pose("tansy", "idle"), (73, 73))
-    img = Image.blend(img, Image.new("RGB", img.size, "#000000"), 0.55)
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle((96, 236, 370, 408), radius=30, fill="#E4E1DC")
-    d.rounded_rectangle((210, 248, 256, 254), radius=3, fill="#B9B4AE")
-    for i, (label, icon) in enumerate((("Notetaker", doc_icon), ("Settings", gear_icon))):
-        cx = 178 + i * 110
-        sel = i == selected
-        box = (cx - 42, 268, cx + 42, 352)
-        if sel:
-            d.rounded_rectangle((box[0] - 5, box[1] - 5, box[2] + 5, box[3] + 5), radius=26, outline="#3F3B37", width=3)
-        d.rounded_rectangle(box, radius=22, fill="#57524D" if sel else "#8A8580")
-        icon(d, cx, 310, "#FFFFFF")
-        f = font(17)
-        w = d.textlength(label, font=f)
-        d.text((cx - w / 2, 362), label, font=f, fill="#2A2724" if sel else "#4A4540")
+    d.rounded_rectangle((206, 28, 260, 33), radius=3, fill="#8E8A86")     # grabber: pull down to close
+    ft = font(36)
+    t = "9:41"
+    w = 40 + 14 + d.textlength(t, font=ft) + 14 + 40 + (14 + 14 if rec else 0)
+    x = 233 - w / 2
+    wifi_icon(d, x + 20, 80, "#FFFFFF", s=1.3)
+    x += 40 + 14
+    d.text((x, 66 - 22), t, font=ft, fill="#FFFFFF")
+    x += d.textlength(t, font=ft) + 14
+    battery_icon(d, x, 57, GREEN, s=1.0)
+    x += 40 + 14
+    if rec:
+        d.ellipse((x, 59, x + 14, 73), fill=GREEN)
+    tiles = (("Chat", "#F2A33A"), ("Pals", "#2A2724"), ("Settings", "#8E8A86"))
+    for i, (name, col) in enumerate(tiles):
+        cx, cy = 109 + i * 124, 160
+        d.rounded_rectangle((cx - 58, cy - 58, cx + 58, cy + 58), radius=18, fill=col)
+        if name == "Chat":                 # a bold speech bubble
+            d.rounded_rectangle((cx - 41, cy - 39, cx + 47, cy + 27), radius=24, fill="#FFFFFF")
+            d.polygon([(cx - 41, cy + 5), (cx - 41, cy + 40), (cx - 10, cy + 26)], fill="#FFFFFF")
+        elif name == "Pals":               # the current pal's face
+            face = pose("tansy", "idle", size=200).crop((42, 20, 158, 136))
+            m = Image.new("L", face.size, 0)
+            ImageDraw.Draw(m).rounded_rectangle((0, 0, 115, 115), radius=18, fill=255)
+            img.paste(face, (cx - 58, cy - 58), m)
+            d = ImageDraw.Draw(img)
+        else:
+            gear_icon(d, cx, cy, "#FFFFFF", col, s=2.1)
+        ctext(d, cy + 58 + 8, name, font(22), C_CREAM, cx=cx)
     return round_screen(img)
 
 
-def notetaker(recording=True) -> Image.Image:
-    img = Image.new("RGB", (466, 466), "#F2BE4A")
+def pals(name="flurry", current=False) -> Image.Image:
+    """Apps, then Pals: one pal per page, full size, 300 px apart; swipe for
+    the next. A green check on the chosen pal, Choose on the others."""
+    order = [n for n, _ in CHARACTERS]
+    i = order.index(name)
+    img = Image.new("RGB", (466, 466), "#000000")
+    for k, dx in ((-1, -300), (1, 300), (0, 0)):
+        p = pose(order[(i + k) % 3], "idle", size=290)
+        if k:
+            p = Image.blend(p, Image.new("RGB", p.size, "#000000"), 0.5)
+        img.paste(p, (233 + dx - 145, 226 - 145))
     d = ImageDraw.Draw(img)
-    d.ellipse((92, 118, 222, 248), fill="#F0A030")              # voice disc
-    for i, h in enumerate((10, 22, 34, 22, 14)):
-        x = 129 + i * 14
-        d.rounded_rectangle((x, 183 - h, x + 7, 183 + h), radius=3, fill="#FFFFFF")
-    d.ellipse((240, 116, 376, 252), fill="#000000")              # pal disc
-    disc = pose("tansy", "notes" if recording else "idle", size=150)
-    m = Image.new("L", (150, 150), 0)
-    ImageDraw.Draw(m).ellipse((8, 8, 141, 141), fill=255)
-    img.paste(disc, (233, 109), m)
-    d = ImageDraw.Draw(img)
-    big, small = font(34), font(13)
-    x = 112
-    if recording:
-        d.ellipse((x, 283, x + 9, 292), fill="#C9381F")
-        d.text((x + 14, 277), "REC", font=font(17), fill="#C9381F")
+    ctext(d, 54 - 18, name.capitalize(), font(28), C_CREAM)
+    for j in range(3):
+        x = 233 + (j - 1) * 20
+        d.ellipse((x - 4.5, 389 - 4.5, x + 4.5, 389 + 4.5), fill=C_CREAM if j == i else "#4A4642")
+    if current:
+        d.ellipse((345 - 20, 108 - 20, 345 + 20, 108 + 20), fill=GREEN)
+        d.line(((334, 108), (342, 116), (357, 100)), fill="#0E2A17", width=5)
     else:
-        d.text((x - 6, 277), "READY", font=font(17), fill="#8A5A12")
-    x = 200
-    for num, unit in (("01", "MIN"), ("22", "SEC")) if recording else (("00", "MIN"), ("00", "SEC")):
-        d.text((x, 268), num, font=big, fill="#5A3A0A")
-        x += d.textlength(num, font=big) + 4
-        d.text((x, 285), unit, font=small, fill="#5A3A0A")
-        x += d.textlength(unit, font=small) + 16
-    col, label = ("#C9381F", "Stop") if recording else ("#EE7A1E", "Start")
-    d.rounded_rectangle((113, 326, 353, 390), radius=32, fill=col)
-    ctext(d, 340, label, font(30), "#FFFFFF")
+        d.rounded_rectangle((233 - 75, 428 - 22, 233 + 75, 428 + 22), radius=22, fill=GREEN)
+        ctext(d, 428 - 14, "Choose", font(22), "#0E2A17")
     return round_screen(img)
 
 
@@ -244,24 +284,20 @@ def settings() -> Image.Image:
     """Settings: a status screen. Read-only for now."""
     img = Image.new("RGB", (466, 466), "#000000")
     d = ImageDraw.Draw(img)
-    ctext(d, 52, "Settings", font(26), "#FFFFFF")
+    ctext(d, 46, "Settings", font(28), "#FFFFFF")
     lab, val = font(19), font(22)
-    rows = [("Battery", "84%", "battery"), ("Wi-Fi", "Connected", "wifi"), ("Mac", "Online", None),
-            ("Waiting to sync", "3 files", "sync"), ("Always-on", "On", "aon")]
+    rows = [("Battery", "84%"), ("Wi-Fi", "Connected"), ("Mac", "Online"),
+            ("Waiting to sync", "3 files"), ("Recording", "On")]
     y = 112
-    for i, (k, v, icon) in enumerate(rows):
+    for i, (k, v) in enumerate(rows):
         d.text((70, y + 3), k, font=lab, fill=C_MUTED)
-        fill = GREEN if icon == "aon" else "#FFFFFF"
         w = d.textlength(v, font=val)
-        d.text((396 - w, y), v, font=val, fill=fill)
-        if icon == "battery":
-            battery_icon(d, 396 - w - 46, y + 6, charging=True)
-        if icon == "aon":
-            d.ellipse((396 - w - 22, y + 8, 396 - w - 10, y + 20), fill=GREEN)
+        d.text((396 - w, y), v, font=val, fill=GREEN if k == "Recording" else "#FFFFFF")
         if i < len(rows) - 1:
             d.line((70, y + 42, 396, y + 42), fill="#2E2A27", width=2)
         y += 56
     ctext(d, 398, "Charging", font(16), "#7E766D")
+    d.rounded_rectangle((185, 436, 281, 442), radius=3, fill="#FFFFFF")   # home bar: swipe up to close
     return round_screen(img)
 
 
@@ -288,27 +324,21 @@ def device(screen: Image.Image, mark: str = "boot") -> Image.Image:
     return img
 
 
+CHAT = [("What's the weather tomorrow?", "Rain after 3, so grab the umbrella."),
+        ("Add oat milk to my list", "Done, oat milk is on your shopping list.")]
 MOCKS = {
     "home": lambda: home(),
-    "status": lambda: home(status=True),
-    "chat": lambda: chat([("Add oat milk to my list", "Done, oat milk is on your shopping list."),
-                          ("What's the weather?", "Rain after 3, so grab the umbrella.")]),
-    "live": lambda: chat([("Add oat milk to my list", "Done, oat milk is on your shopping list."),
-                          ("What's on my calendar", None)], mini_state="listening"),
-    "working": lambda: chat([("Find my notes from Tuesday", "...")], mini_state="working"),
-    "walkie": lambda: device(chat([("What's the weather?", "Rain after 3, so grab the umbrella."),
-                                   ("Add oat milk", None)], mini_state="listening")),
+    "talk": lambda: home("listening", voice=True),
+    "talk-wait": lambda: home("thinking", heard="Add oat milk to my list"),
+    "chat": lambda: chat(CHAT),
+    "walkie": lambda: device(home("listening", voice=True)),
     "pwr": lambda: device(home(aon=True), mark="pwr"),
-    "asking": lambda: home("listening", ring=ASK),
-    "tray": lambda: tray(0),
-    "tray-settings": lambda: tray(1),
-    "notes-ready": lambda: notetaker(False),
-    "notes-rec": lambda: notetaker(True),
-    "always-on": lambda: home(aon=True),
-    "always-on-asking": lambda: home("listening", ring=ASK, aon=True),
+    "recording": lambda: home(aon=True),
+    "apps": lambda: apps(),
+    "pals": lambda: pals("flurry"),
     "settings": settings,
-    "dizzy": lambda: home("dizzy", caption="Whoa... so dizzy"),
-    "fall": lambda: home("fall", caption="Oof!"),
+    "dizzy": lambda: home("dizzy"),
+    "fall": lambda: home("fall"),
 }
 
 
