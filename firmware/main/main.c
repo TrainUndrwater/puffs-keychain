@@ -83,7 +83,10 @@ static bool s_just_woke = true;   // show the status line once after waking (and
 static void screen_wake(void)
 {
     s_last_activity = now_ms();
-    if (s_screen != SCREEN_AWAKE) s_just_woke = true;
+    if (s_screen != SCREEN_AWAKE) {
+        s_just_woke = true;
+        ESP_LOGI(TAG, "screen: awake");
+    }
     if (s_screen == SCREEN_OFF) bsp_display_backlight_on();
     if (s_screen != SCREEN_AWAKE) {
         board_display_idle(false);   // back to full color
@@ -107,10 +110,12 @@ static void screen_maybe_sleep(bool busy)
         if (board_display_idle(true) == ESP_OK) avatar_set_low_color(true);   // 8 colors, lower power
 #endif
         s_screen = SCREEN_DOZING;
+        ESP_LOGI(TAG, "screen: dozing (8-color)");
     } else if (s_screen == SCREEN_DOZING && CONFIG_PUFFS_SCREEN_OFF_SEC > 0 &&
                idle > (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC + CONFIG_PUFFS_SCREEN_OFF_SEC) * 1000) {
         bsp_display_backlight_off();   // AMOLED: off pixels cost nothing
         s_screen = SCREEN_OFF;
+        ESP_LOGI(TAG, "screen: off");
     }
 }
 

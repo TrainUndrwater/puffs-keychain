@@ -120,11 +120,11 @@ static void burst(int64_t *clock)
         energy = energy * 0.94f + (jolt > 0 ? jolt : 0);
         if (*clock - s_last_shake > SHAKE_COOLDOWN && energy > SHAKE_LEVEL) {
             if (energy > BIG_SHAKE_LEVEL) {
-                app_post(EV_SHAKE, 2);
+                { ESP_LOGI(TAG, "big shake: fall"); app_post(EV_SHAKE, 2); }
                 s_last_shake = *clock;
                 energy = 0;
             } else if (jolt <= 0) {   // the shake has eased off
-                app_post(EV_SHAKE, 1);
+                { ESP_LOGI(TAG, "shake: dizzy"); app_post(EV_SHAKE, 1); }
                 s_last_shake = *clock;
                 energy = 0;
             }
@@ -135,7 +135,7 @@ static void burst(int64_t *clock)
         bool steady = fabsf(mag - 1.0f) < 0.08f;
         still_ms = steady ? still_ms + POLL_MS : 0;
         if (!raised && still_ms >= RAISE_STILL_MS && angle_deg(s_rest, slow) > RAISE_ANGLE_DEG) {
-            app_post(EV_RAISE, 0);
+            { ESP_LOGI(TAG, "raised"); app_post(EV_RAISE, 0); }
             raised = true;
         }
         if (still_ms >= BURST_QUIET_MS) break;
@@ -152,7 +152,7 @@ static void motion_task(void *arg)
     vTaskDelay(pdMS_TO_TICKS(200));
     if (read_accel(g)) {
         // Woke from deep sleep turned toward you? That counts as a raise.
-        if (s_rest_valid && angle_deg(s_rest, g) > RAISE_ANGLE_DEG) app_post(EV_RAISE, 0);
+        if (s_rest_valid && angle_deg(s_rest, g) > RAISE_ANGLE_DEG) { ESP_LOGI(TAG, "raised (tilt)"); app_post(EV_RAISE, 0); }
         for (int i = 0; i < 3; i++) s_rest[i] = g[i];
         s_rest_valid = true;
     }
@@ -166,7 +166,7 @@ static void motion_task(void *arg)
         uint8_t st = rd(REG_STATUS1);
         if (st & 0x02) {
             uint8_t tap = rd(REG_TAP) & 0x03;
-            if (tap == 2) app_post(EV_TAP, 2);
+            if (tap == 2) { ESP_LOGI(TAG, "double-tap"); app_post(EV_TAP, 2); }
         }
         if (st & 0x20) burst(&clock);
     }
