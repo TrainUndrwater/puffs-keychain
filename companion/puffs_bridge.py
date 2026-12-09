@@ -1203,9 +1203,16 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 self.rfile.readline(4)   # CRLF after each chunk
 
         def _chunk(self, data: bytes):
-            if data:
+            # the keychain went away mid-reply (restarted, out of Wi-Fi): say so
+            # once and stop sending, not two tracebacks (owner, 9 Dec)
+            if not data or getattr(self, "_gone", False):
+                return
+            try:
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
                 self.wfile.flush()
+            except (TimeoutError, BrokenPipeError, ConnectionResetError, OSError):
+                self._gone = True
+                log("keychain disconnected mid-reply")
 
         def _frame(self, kind: bytes, payload: bytes):
             """Reply stream for the keychain: [type][3-byte length][payload].
@@ -1273,9 +1280,13 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     if not sentence:
                         continue
                     spoken.append(sentence)
+                    if getattr(self, "_gone", False):
+                        continue   # nobody to send it to; keep the answer for the log
+                    t_text = time.time()
                     self._say(sentence)
                     if first:
-                        log(f"first audio after {time.time() - t0:.1f}s")
+                        log(f"first audio after {time.time() - t0:.1f}s (Claude's first sentence at "
+                            f"{t_text - t0:.1f}s, voice {time.time() - t_text:.1f}s)")
                         first = False
                 if not spoken:
                     spoken.append("Hmm, I don't have an answer.")
