@@ -476,7 +476,8 @@ class Brain:
             return "Sorry, Claude Code ran into a problem on the Mac."
         return answer
 
-    MAX_STEPS = 6   # tool rounds per question, so a confused turn can't run forever
+    MAX_STEPS = 10   # tool rounds per question, so a confused turn can't run forever;
+                     # the last round must answer with what it found (no more tools)
 
     def _api_stream(self, text: str):
         import anthropic  # pip3 install anthropic
@@ -517,7 +518,7 @@ class Brain:
         if extra:
             system.append({"type": "text", "text": extra})
         sent_result = False
-        for _ in range(self.MAX_STEPS):
+        for step in range(self.MAX_STEPS):
             reader = ReplyReader()
             kwargs = dict(model=self.cfg["api_model"], max_tokens=2000, system=system, messages=self.history,
                           output_config={"effort": "low",           # quick answers for voice
@@ -525,6 +526,8 @@ class Brain:
                           betas=["server-side-fallback-2026-07-01"], fallbacks="default")
             if tools:
                 kwargs["tools"] = tools
+                if step == self.MAX_STEPS - 1:
+                    kwargs["tool_choice"] = {"type": "none"}   # out of rounds: answer from what it has
             with client.beta.messages.stream(**kwargs) as stream:
                 for event in stream:
                     if event.type == "content_block_start" and "tool_use" in event.content_block.type:
@@ -700,6 +703,7 @@ def speakable(text: str) -> str:
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)     # [label](url) -> label
     text = re.sub(r"https?://\S+", "a link", text)
     text = re.sub(r"[*_`#>|]+", "", text)
+    text = re.sub(r'["}\]]+\s*$', "", text)   # a stray JSON end ("}) after the last sentence
     text = re.sub(r"^\s*[-•]\s+", "", text, flags=re.M)
     return re.sub(r"\s+", " ", text).strip()
 
