@@ -403,13 +403,17 @@ class Mailboxes:
     def _addr(self, name: str) -> str:
         return next((a["address"] for a in self.accounts if a["name"] == name), "")
 
+    def _aliases(self, name: str) -> list:
+        a = next((a for a in self.accounts if a["name"] == name), {})
+        return [str(x).strip().lower() for x in a.get("aliases") or []]
+
     def resolve(self, what: str = "") -> str:
         """An account name from a name, an address or a piece of one ("example.com")."""
         w = (what or "").strip().lower()
         if not w:
             return self.default
         for n in self.backends:
-            if w in (n.lower(), self._addr(n).lower()):
+            if w in (n.lower(), self._addr(n).lower()) or w in self._aliases(n):
                 return n
         hits = [n for n in self.backends if w in n.lower() or (self._addr(n) and w in self._addr(n).lower())]
         if len(hits) == 1:
