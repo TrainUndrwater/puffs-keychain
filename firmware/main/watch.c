@@ -16,6 +16,7 @@
 #include <math.h>
 #include "avatar.h"
 #include "nav.h"
+#include "gesture_physics.h"
 #include "sync.h"
 #include "talk.h"
 #include "sprites.h"
@@ -643,8 +644,10 @@ static void card_yes_cb(lv_event_t *e)
 
 // swipe up: back to home (owner, 9 Dec). Speech stops, the mic closes with
 // its falling beep, and the item stays waiting unless you already chose.
+static bool s_sheet_drag;   // a finger-tracked swipe already handled this touch
 static void swipe_home(void)
 {
+    if (s_sheet_drag) return;   // the drag closes it (or springs it back) itself
     ESP_LOGI(TAG, "swiped up: home");
     hush_now();
     close_all();
@@ -1217,6 +1220,86 @@ void watch_open_list(void)
     ESP_LOGI(TAG, "Watching opened: %d waiting", s_d.count);
 }
 
+// ---------------------------------------------------- swipe away, finger-tracked
+// Like the app drawer and Chat (owner, 9 Dec): from the bottom of a card,
+// draft or the list the page follows the finger up, then springs off to home
+// or back, with the same physics (gesture_physics.c). Polled from watch_tick,
+// so buttons and scrolling underneath keep their own touches.
+static float s_sw_y;   // the page's offset, px (0 = in place, -466 = gone)
+static lv_obj_t *view_root(void)
+{
+    return s_view == W_CARD ? s_card : s_view == W_DRAFT ? s_draft : s_view == W_LIST ? s_list : NULL;
+}
+static void sw_apply(void *o, int32_t v)
+{
+    (void)o;
+    s_sw_y = v;
+    lv_obj_t *r = view_root();
+    if (r) lv_obj_set_style_translate_y(r, v & ~1, 0);
+    if (s_view == W_LIST && s_list_strip) lv_obj_set_style_translate_y(s_list_strip, v & ~1, 0);
+}
+static void sw_done_close(void *o)
+{
+    (void)o;
+    lv_obj_t *r = view_root();
+    ESP_LOGI(TAG, "swiped away: home");
+    hush_now();
+    close_all();
+    if (r) lv_obj_set_style_translate_y(r, 0, 0);
+    if (s_list_strip) lv_obj_set_style_translate_y(s_list_strip, 0, 0);
+    s_sw_y = 0;
+}
+static void sw_done_back(void *o)
+{
+    (void)o;
+    if (s_view == W_DRAFT || s_view == W_LIST) avatar_cover(true);   // nothing to show underneath again
+}
+static void swipe_tick(void)
+{
+    static bool down, active;
+    static lv_point_t p0;
+    static gp_tracker_t tr;
+    lv_indev_t *in = lv_indev_get_next(NULL);
+    while (in && lv_indev_get_type(in) != LV_INDEV_TYPE_POINTER) in = lv_indev_get_next(in);
+    if (!in || s_view == W_NONE) { down = active = false; return; }
+    lv_point_t p;
+    lv_indev_get_point(in, &p);
+    bool pressed = lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED;
+    uint32_t t = lv_tick_get();
+    if (pressed && !down) {   // a new touch: only from the bottom of the page
+        down = true;
+        active = false;
+        p0 = p;
+        s_sheet_drag = false;
+        gp_track_reset(&tr);
+        gp_track(&tr, t, p.y);
+        if (p.y < 360) down = false, s_sheet_drag = false;   // not ours; wait for the release
+        if (!down) { active = false; down = true; p0.y = -1000; }
+        return;
+    }
+    if (pressed && down) {
+        if (p0.y < 0) return;   // a touch that started higher up
+        gp_track(&tr, t, p.y);
+        int dy = p.y - p0.y, dx = p.x - p0.x;
+        if (!active && dy < -12 && LV_ABS(dy) > LV_ABS(dx)) {
+            active = s_sheet_drag = true;
+            gp_spring_stop(&s_sw_y);
+            avatar_cover(false);   // the pal shows underneath as the page lifts
+            lv_indev_reset(in, NULL);   // the button under the finger gets PRESS_LOST, not a click
+        }
+        if (active) sw_apply(NULL, dy < 0 ? dy : 0);
+        return;
+    }
+    if (!pressed && down) {
+        down = false;
+        if (!active) return;
+        active = false;
+        float v = gp_velocity(&tr);
+        bool gone = gp_project(s_sw_y, v) < -233;
+        gp_spring(&s_sw_y, sw_apply, gone ? sw_done_close : sw_done_back, s_sw_y, gone ? -466 : 0, v, 0.40f, 0.90f);
+    }
+}
+
 static void close_all(void)
 {
     hide(s_card, true);
@@ -1427,6 +1510,7 @@ void watch_tick(void)
     if (s_flash_until && now_ms() > s_flash_until) { s_flash_until = 0; if (s_view == W_DRAFT) render_body(false); }
     // (the conversation shows Puffs thinking in its own bubble: cv_tick)
     cv_tick();
+    swipe_tick();
     if (s_intent) {
         char a = s_intent;
         s_intent = 0;

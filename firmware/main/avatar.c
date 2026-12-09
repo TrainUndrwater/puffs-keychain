@@ -242,13 +242,26 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
 // --------------------------------------------------------- little effects
 // Sleep z's, dizzy stars and landing dust: a few small objects, so cheap.
 
-static void fx_z(void *obj, int32_t v)          // v 0..1000 over one loop
+// Cartoon Z's (approved mockup, 9 Dec): three chunky Inter Black Z's, white
+// with a purple outline and glow, pre-drawn and pre-tilted (zzz.c). Beside the
+// head on the right, one at a time: each rises and drifts right while it
+// grows in, then fades. v runs 0..1000 over the whole 3.6 s loop.
+extern const int zzz0_w, zzz0_h, zzz1_w, zzz1_h, zzz2_w, zzz2_h;
+extern const uint8_t zzz0[], zzz1[], zzz2[];
+static lv_image_dsc_t s_zdsc[3];
+static const int16_t ZX[3] = { 388, 404, 406 }, ZY[3] = { 222, 165, 118 };   // centres on the screen
+static void fx_z(void *obj, int32_t v)
 {
-    float u = v / 1000.0f;
-    lv_obj_set_style_translate_x(obj, (int32_t)(40 * u), 0);
-    lv_obj_set_style_translate_y(obj, (int32_t)(-60 * u), 0);
-    lv_obj_set_style_transform_scale(obj, (int32_t)(256 * (0.5f + 0.29f * u)), 0);   // 14 -> 22 px, small and soft
-    float fade = u < 0.2f ? u / 0.2f : (u > 0.7f ? (1 - u) / 0.3f : 1);
+    int i = 0;
+    while (i < 2 && obj != s_sleep_z[i]) i++;
+    // each Z has its own 0.45-long slice of the loop, starting a third apart
+    float u = (v / 1000.0f - i / 3.0f) / 0.45f;
+    if (u < 0 || u > 1) { if (lv_obj_get_style_opa(obj, 0) != 0) lv_obj_set_style_opa(obj, 0, 0); return; }
+    float fade = u < 0.3f ? u / 0.3f : (u > 0.7f ? (1 - u) / 0.3f : 1);
+    float grow = u < 0.3f ? 0.7f + u : 1.0f;
+    lv_image_set_scale(obj, (uint32_t)(256 * grow));
+    int w = s_zdsc[i].header.w, h = s_zdsc[i].header.h;
+    lv_obj_set_pos(obj, (ZX[i] - w / 2 + (int)(10 * u)) & ~1, (ZY[i] - h / 2 + 14 - (int)(28 * u)) & ~1);
     lv_obj_set_style_opa(obj, (lv_opa_t)(255 * fade), 0);
 }
 
@@ -268,9 +281,17 @@ static void fx_anim(lv_obj_t *o, lv_anim_exec_xcb_t cb, int32_t from, int32_t to
 static void build_fx(void)
 {
     for (int i = 0; i < 3; i++) {
-        s_sleep_z[i] = label(s_scr, &inter_bold_28, 0xF2F2F2);   // soft white
-        lv_label_set_text(s_sleep_z[i], "z");
-        lv_obj_set_pos(s_sleep_z[i], 296, 104);   // just above and right of the head, clear of the new busts
+        static const uint8_t *const px[3] = { zzz0, zzz1, zzz2 };
+        const int w = i == 0 ? zzz0_w : i == 1 ? zzz1_w : zzz2_w, h = i == 0 ? zzz0_h : i == 1 ? zzz1_h : zzz2_h;
+        s_zdsc[i] = (lv_image_dsc_t){
+            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = w, .h = h, .stride = w * 4 },
+            .data_size = (uint32_t)(w * h * 4),
+            .data = px[i],
+        };
+        s_sleep_z[i] = lv_image_create(s_scr);
+        lv_obj_remove_flag(s_sleep_z[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_image_set_src(s_sleep_z[i], &s_zdsc[i]);
+        lv_image_set_pivot(s_sleep_z[i], w / 2, h / 2);
         lv_obj_add_flag(s_sleep_z[i], LV_OBJ_FLAG_HIDDEN);
 
     }
@@ -474,7 +495,7 @@ void avatar_set_mood(mood_t mood)
         for (int i = 0; i < 3; i++) {
             hide(s_sleep_z[i], false);
             lv_obj_set_style_opa(s_sleep_z[i], 0, 0);
-            fx_anim(s_sleep_z[i], fx_z, 0, 1000, 2600, i * 867, LV_ANIM_REPEAT_INFINITE);
+            fx_anim(s_sleep_z[i], fx_z, 0, 1000, 3600, 0, LV_ANIM_REPEAT_INFINITE);
         }
         break;
     case MOOD_WAKE:    // drawn critter: a quick side-to-side shake (the sprite also waves)
