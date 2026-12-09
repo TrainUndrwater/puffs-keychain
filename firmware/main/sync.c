@@ -244,6 +244,9 @@ static esp_err_t h_sprite_put(httpd_req_t *req)
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name");
     if (req->content_len == 0 || req->content_len > 64 * 1024 * 1024)
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad size");
+    // never fill the card: recordings always keep at least 512 MB
+    if (storage_free_bytes() < (uint64_t)req->content_len + 512ull * 1024 * 1024)
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "card nearly full");
     mkdir(SPRITES_ROOT, 0775);
     snprintf(dir, sizeof(dir), SPRITES_ROOT "/%s.new", pal);
     mkdir(dir, 0775);
@@ -299,9 +302,16 @@ static esp_err_t h_sprite_commit(httpd_req_t *req)
     sprites_release_files(1000);
     bool ok = true;
     if (stat(cur, &st) == 0) {   // keep the old set beside it: <pal>.old-1, -2, ...
-        for (int i = 1; i < 100; i++) {
+        int i = 1;
+        for (; i <= 5; i++) {   // at most 5 old sets are kept
             snprintf(old, sizeof(old), "%s.old-%d", cur, i);
             if (stat(old, &st) != 0) break;
+        }
+        if (i > 5) {
+            sprites_reload();
+            sprites_hold(HOLD_SYNC, false);
+            ESP_LOGW(TAG, "pal %s: 5 old sets already kept; not swapped", pal);
+            return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "5 old sets kept already: remove some on the card");
         }
         ok = rename(cur, old) == 0;
     }
