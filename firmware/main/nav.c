@@ -629,8 +629,8 @@ static int s_pal_i;
 // Pal pictures, pre-scaled once into PSRAM at the exact sizes they're shown
 // (big in the middle, small and dimmed at the sides): sliding them is then a
 // plain copy per frame, no live resampling or recolouring.
-#define PAL_BIG   250
-#define PAL_SMALL 136
+#define PAL_BIG   300   // 380 px pals sit in 466 px frames: the box is bigger, the pal about the same
+#define PAL_SMALL 150
 #define PAL_PAGE  230   // drag distance for one page turn (Cover Flow)
 #define PAL_SIDE  170
 #define PAL_Y     222   // picture centre: name above (y 44), dots (378) and Choose (420) below   // a neighbour's centre, px from the middle
@@ -2098,6 +2098,7 @@ static void theme_apply_all(void)
     }
     if (s_chat_list) lv_obj_set_style_bg_color(s_chat_list, lv_color_hex(s_light ? 0x000000 : CHAT_C_SCROLL), LV_PART_SCROLLBAR);
     if (s_theme_label) lv_label_set_text(s_theme_label, s_light ? "Light" : "Dark");
+    sprites_set_light(s_light);   // pal video on white, when the pal has it
     if (s_theme_cut) lv_obj_align(s_theme_cut, LV_ALIGN_CENTER, s_light ? 40 : 16, s_light ? -40 : -12);   // full disc = sun
     // pal pictures are re-made with the new backdrop next time they're shown
     for (int i = 0; i < PALS_N; i++) {
@@ -2154,6 +2155,7 @@ void nav_init(lv_obj_t *home)
     if (nvs_open("puffs", NVS_READONLY, &nh) == ESP_OK) { nvs_get_u8(nh, "light", &light); nvs_close(nh); }
     s_light = light;
     if (s_light) theme_apply_all();
+    sprites_set_light(s_light);
     apps_tile_refresh();
     lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_PRESSING, NULL);

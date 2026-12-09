@@ -30,6 +30,9 @@ void sprites_set_mirror(lv_obj_t *img);
 // While the screen is in its 8-color Idle mode, the sleep state plays
 // sleep8.bin (a dithered 8-color sleep loop) when the card has it.
 void sprites_set_low_color(bool on);
+// Light theme: pal video plays <state>-light.h264 (the pal on white) when the
+// pal has it. Sleep and doze stay dark.
+void sprites_set_light(bool on);
 // Stamp an edge ring (ring_px wide) and a black bottom band (band_px tall)
 // into every frame. Cheaper than LVGL objects over the animating image.
 // Pals: folders under /sdcard/puffs/sprites/. The choice is saved in NVS.

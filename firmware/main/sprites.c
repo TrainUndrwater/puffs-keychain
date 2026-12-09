@@ -2,6 +2,7 @@
 #include "nvs.h"
 #include <math.h>
 #include "sprites.h"
+#include "vplay.h"
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -34,7 +35,6 @@ static lv_obj_t *s_img, *s_mirror[2];
 static volatile sprite_state_t s_want = SPR_IDLE;
 static volatile bool s_paused;
 static volatile bool s_close_req, s_closed;   // a pal folder is about to be swapped
-static volatile bool s_reopen;   // the pal changed: reopen the current row
 static volatile uint8_t s_hold;   // UI motion in progress (bit per reason)
 static bool s_active;
 static uint16_t s_w, s_h;
@@ -44,6 +44,12 @@ static char s_dir[64];
 
 static volatile bool s_low_color;
 void sprites_set_low_color(bool on) { s_low_color = on; }
+static volatile bool s_light_vid;
+static volatile bool s_reopen;
+void sprites_set_light(bool on)
+{
+    if (on != s_light_vid) { s_light_vid = on; s_reopen = true; }
+}
 
 static FILE *open_file(const char *name, sprite_hdr_t *h);
 static FILE *open_state(sprite_state_t st, sprite_hdr_t *h)
@@ -498,6 +504,7 @@ static void player_task(void *arg)
     bool cur_low = false;
     sprite_hdr_t h = {0};
     FILE *f = NULL;
+    vplay_t *vid = NULL;   // this row as video (CONFIG_PUFFS_VIDEO_PALS), when the pal has a clip
     int frame = 0, slot = 0;
     size_t frame_bytes = (size_t)s_w * s_h * 2;
     for (;;) {
@@ -507,6 +514,8 @@ static void player_task(void *arg)
             idle_cache_drop();   // the pal is being replaced
             if (f) fclose(f);
             f = NULL;
+            vplay_close(vid);
+            vid = NULL;
             s_close_req = false;
             s_closed = true;
         }
@@ -533,10 +542,25 @@ static void player_task(void *arg)
             s_reopen = false;
             cur_low = low;
             if (f) fclose(f);
+            vplay_close(vid);
+            vid = NULL;
             f = open_state(want, &h);
             if (!f && want != SPR_IDLE) f = open_state(SPR_IDLE, &h);   // missing row: idle
             cur = want;
             frame = 0;
+#if CONFIG_PUFFS_VIDEO_PALS
+            if (f && !(cur == SPR_SLEEP && low)) {   // the 8-color sleep loop stays frames
+                char vp[96];
+                if (s_light_vid && cur != SPR_SLEEP) {   // the pal on white, if it has it
+                    snprintf(vp, sizeof(vp), "%s/%s-light.h264", s_dir, NAMES[cur]);
+                    vid = vplay_open(vp);
+                }
+                if (!vid) {
+                    snprintf(vp, sizeof(vp), "%s/%s.h264", s_dir, NAMES[cur]);
+                    vid = vplay_open(vp);
+                }
+            }
+#endif
             if (!f) {
                 vTaskDelay(pdMS_TO_TICKS(1000));
                 continue;
@@ -555,6 +579,10 @@ static void player_task(void *arg)
                      (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
         }
+        if (vid && frame == h.frames && loop_t0)
+            ESP_LOGI(TAG, "%s: video loop %d ms (target %d), last picture decode %d ms + scale %d ms",
+                     NAMES[cur], (int)((esp_timer_get_time() - loop_t0) / 1000), h.loop_ms,
+                     vplay_last_decode_us(vid) / 1000, vplay_last_convert_us(vid) / 1000);
         if (frame == 0 || frame == h.frames) {
             loop_t0 = esp_timer_get_time();
             loop_read_us = n_loop_read = 0;
@@ -565,7 +593,11 @@ static void player_task(void *arg)
         int64_t r0 = esp_timer_get_time();
         size_t got = 0;
         bool ok;
-        if (h.version == 2) {
+        if (vid) {
+            ok = vplay_frame(vid, (uint16_t *)s_buf[slot], s_w, s_h);
+            for (int y = 0; ok && s_span[slot] && y < s_h; y++) { s_span[slot][2 * y] = 0; s_span[slot][2 * y + 1] = s_w; }
+            if (!ok) { vplay_close(vid); vid = NULL; ok = true; frame = 0; continue; }   // broken clip: back to frames
+        } else if (h.version == 2) {
             uint32_t len = 0;
             if (!s_stage) s_stage = heap_caps_malloc((size_t)s_w * s_h * 2 + s_h * 4, MALLOC_CAP_SPIRAM);
             for (int i = 0; i < 2; i++)   // spans start "whole row", so the first frames clear any old picture
@@ -732,7 +764,7 @@ bool sprites_start(lv_obj_t *img)
     }
     s_img = img;
     s_active = true;
-    xTaskCreatePinnedToCoreWithCaps(player_task, "sprites", 4096, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(player_task, "sprites", 8192, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM);
     ESP_LOGI(TAG, "playing %s (%dx%d)", s_dir, s_w, s_h);
     return true;
 }
