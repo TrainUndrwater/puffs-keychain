@@ -16,6 +16,8 @@ esp_err_t audio_start(void);   // starts the capture + writer tasks
 void audio_note_toggle(void);        // BOOT button
 void audio_set_ambient(bool on);     // always-on capture on/off
 bool audio_ambient_enabled(void);
+void audio_set_ambient_saved(bool on);   // and remember it (NVS)
+bool audio_ambient_saved(void);          // the remembered choice (off by default)
 
 bool audio_note_active(void);
 bool audio_ambient_active(void);     // an always-on segment is being written

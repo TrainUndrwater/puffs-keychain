@@ -261,7 +261,7 @@ void app_main(void)
         avatar_set_mood(MOOD_ERROR);
         avatar_set_status("No microSD card.\nInsert a FAT32 card and restart.");
     }
-    if (MILESTONE >= 3) audio_set_ambient(true);
+    if (MILESTONE >= 3) audio_set_ambient(audio_ambient_saved());   // off until you turn it on
     if (MILESTONE >= 4) sync_init();
     if (MILESTONE >= 5) mac_status_start();
     if (MILESTONE >= 5 && CONFIG_PUFFS_WAKE_WORD_OR_0 && wake_start() != ESP_OK) {
@@ -356,7 +356,7 @@ void app_main(void)
                 // always-on (privacy) takes a press while the screen is on
                 if (MILESTONE >= 3 && !woke_screen) {
                     bool on = !audio_ambient_enabled();
-                    audio_set_ambient(on);
+                    audio_set_ambient_saved(on);
                     audio_beep(on ? 990 : 440, 80);
                     ESP_LOGI(TAG, "always-on capture %s", on ? "ON" : "OFF (privacy)");
                 }

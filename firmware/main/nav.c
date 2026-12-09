@@ -212,8 +212,10 @@ enum { SHEET_TRAY = 0, SHEET_CHAT = 1 };
 static float s_v[2];                    // progress of each sheet
 static lv_obj_t *s_chat_sheet;
 
+static void chat_restore_once(void);
 static void apply_sheet(int which, float v)
 {
+    if (which == SHEET_CHAT && v > 0) chat_restore_once();
     s_v[which] = v;
     float shown = v < 0 ? 0 : v;
     if (which == SHEET_TRAY) {
@@ -370,13 +372,23 @@ static void drag_cb(lv_event_t *e)
 #define A_PALS    0x2A2724
 #define A_SET     0x8E8A86
 #define A_THEME   0x5E5CE6   // Light/Dark tile: indigo
+#define A_REC_ON  0x34C759   // Recording tile while listening: iOS green
+static lv_obj_t *s_rec_tile, *s_rec_dot;
+static void rec_tile_refresh(void)
+{
+    if (!s_rec_tile) return;
+    bool on = audio_ambient_enabled();
+    lv_obj_set_style_bg_color(s_rec_tile, lv_color_hex(on ? A_REC_ON : A_SET), 0);
+    if (on) lv_obj_remove_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
+}
 static lv_obj_t *s_theme_label, *s_theme_cut;
 static void theme_toggle(void);
 #define A_SOON    0x2E2C2A
 #define A_INK     0xF3EDE4
 #define A_MUTED   0x8A847C
 #define A_GREEN   0x34D36B
-enum { TILE_CHAT, TILE_PALS, TILE_SETTINGS, TILE_CAMERA, TILE_THEME, TILES_N };
+enum { TILE_CHAT, TILE_PALS, TILE_SETTINGS, TILE_CAMERA, TILE_THEME, TILE_REC, TILES_N };
 
 static lv_obj_t *s_pal_tile_img;
 static lv_obj_t *s_pal_tile_face;
@@ -455,6 +467,7 @@ static void tile_open(int which)
     case TILE_PALS: open_pals(); break;
     case TILE_SETTINGS: go(s_settings, LV_SCR_LOAD_ANIM_NONE); break;
     case TILE_THEME: theme_toggle(); break;
+    case TILE_REC: audio_set_ambient_saved(!audio_ambient_enabled()); rec_tile_refresh(); break;
     default: break;
     }
 }
@@ -492,7 +505,7 @@ static void build_apps(void)
     s_apps = new_screen();   // opaque, full screen, hidden
     lv_obj_set_style_bg_color(s_apps, lv_color_hex(A_BG), 0);
 
-    lv_obj_t *chat = app_tile(TILE_CHAT, 168, 165, A_CHAT, NULL, "Chat", false);
+    lv_obj_t *chat = app_tile(TILE_CHAT, 109, 165, A_CHAT, NULL, "Chat", false);
     // a speech bubble, iMessage style: a wide oval with a small tail at the
     // bottom left (a square turned 45 degrees, half tucked under the oval).
     // The page is static, so the turned square costs nothing per frame.
@@ -505,7 +518,7 @@ static void build_apps(void)
     lv_obj_align(bub, LV_ALIGN_CENTER, 0, -6);
     lv_obj_remove_flag(bub, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(tail, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_t *pals = app_tile(TILE_PALS, 298, 165, A_PALS, NULL, "Pals", false);
+    lv_obj_t *pals = app_tile(TILE_PALS, 233, 165, A_PALS, NULL, "Pals", false);
     // (no clip_corner: the picture has its rounded corners baked in)
     // a simple face until the pal's own picture loads from the card
     s_pal_tile_face = box(pals, 88, 88, LV_RADIUS_CIRCLE, 0xFFFFFF);
@@ -518,6 +531,18 @@ static void build_apps(void)
     lv_obj_remove_flag(s_pal_tile_img, LV_OBJ_FLAG_CLICKABLE);
     app_tile(TILE_SETTINGS, 168, 318, A_SET, LV_SYMBOL_SETTINGS, "Settings", false);
     // Light / Dark: a half-moon (a white disc with a tile-coloured disc over it)
+    // Recording (always-on listening): green while on, grey while off; saved
+    s_rec_tile = app_tile(TILE_REC, 357, 165, A_SET, NULL, "Recording", false);
+    lv_obj_t *ring = box(s_rec_tile, 64, 64, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(ring, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_color(ring, lv_color_white(), 0);
+    lv_obj_set_style_border_width(ring, 6, 0);
+    lv_obj_center(ring);
+    s_rec_dot = box(s_rec_tile, 30, 30, LV_RADIUS_CIRCLE, 0xFFFFFF);
+    lv_obj_center(s_rec_dot);
+    lv_obj_remove_flag(ring, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(s_rec_dot, LV_OBJ_FLAG_CLICKABLE);
+    rec_tile_refresh();
     lv_obj_t *th = app_tile(TILE_THEME, 298, 318, A_THEME, NULL, "Dark", false);
     s_theme_label = lv_obj_get_child(s_apps, lv_obj_get_index(th) + 1);   // the name under it
     lv_obj_t *moon = box(th, 60, 60, LV_RADIUS_CIRCLE, 0xFFFFFF);
@@ -1346,8 +1371,150 @@ static char s_live_text[640];
 static size_t s_live_len, s_live_shown;
 static float s_live_rate, s_live_carry;  // characters per nav_tick (100 ms)
 
+// --------------------------------------------------------- chat history
+//
+// Each finished exchange is appended to the card, so the chat survives a
+// restart: "T <unix time>", "Y <your words>", "C <the answer>", one per line
+// (newlines inside a message stored as \n). On the first open after boot the
+// newest CHAT_MAX exchanges are put back. The file is cut back to its newest
+// part when it passes 64 KB.
+#define CHAT_FILE  STORAGE_ROOT "/puffs/chat.txt"
+#define CHAT_KEEP  (64 * 1024)
+#define CHAT_TAIL  (12 * 1024)
+
+static void chat_put_line(FILE *f, char kind, const char *text)
+{
+    fputc(kind, f);
+    fputc(' ', f);
+    for (const char *c = text; *c; c++) {
+        if (*c == '\n') fputs("\\n", f);
+        else if (*c == '\\') fputs("\\\\", f);
+        else if (*c != '\r') fputc(*c, f);
+    }
+    fputc('\n', f);
+}
+
+static void chat_save(const char *you, const char *claude)
+{
+    if (!storage_ready() || !you || !claude || !*claude) return;
+    FILE *f = fopen(CHAT_FILE, "a");
+    if (!f) return;
+    fprintf(f, "T %lld\n", (long long)time(NULL));
+    chat_put_line(f, 'Y', you);
+    chat_put_line(f, 'C', claude);
+    fclose(f);
+}
+
+static void chat_unescape(char *s)
+{
+    char *w = s;
+    for (char *r = s; *r; r++) {
+        if (*r == '\\' && r[1]) { r++; *w++ = *r == 'n' ? '\n' : *r; }
+        else *w++ = *r;
+    }
+    *w = 0;
+}
+
+static void stamp_text(time_t t, char *out, size_t n)
+{
+    if (t < 1735689600) { snprintf(out, n, "Earlier"); return; }
+    struct tm tm, today;
+    time_t now = time(NULL);
+    localtime_r(&t, &tm);
+    localtime_r(&now, &today);
+    int h = tm.tm_hour % 12;
+    char hm[24];
+    snprintf(hm, sizeof(hm), "%d:%02d %s", h ? h : 12, tm.tm_min, tm.tm_hour < 12 ? "AM" : "PM");
+    int days = (int)((now - t) / 86400);
+    static const char *wd[] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+    if (tm.tm_yday == today.tm_yday && tm.tm_year == today.tm_year) snprintf(out, n, "Today %s", hm);
+    else if (days < 2 && (today.tm_yday - tm.tm_yday == 1 || (today.tm_yday == 0 && days < 2))) snprintf(out, n, "Yesterday %s", hm);
+    else if (days < 7) snprintf(out, n, "%s %s", wd[tm.tm_wday], hm);
+    else snprintf(out, n, "%d/%d/%02d %s", tm.tm_mon + 1, tm.tm_mday, tm.tm_year % 100, hm);
+}
+
+static void chat_restore_once(void)
+{
+    static bool done;
+    if (done || !s_chat_list || !storage_ready()) return;
+    done = true;
+    if (s_chat_count) return;   // a conversation already started this boot
+    FILE *f = fopen(CHAT_FILE, "r");
+    if (!f) return;
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    long from = size > CHAT_TAIL ? size - CHAT_TAIL : 0;
+    char *buf = heap_caps_malloc(CHAT_TAIL + 1, MALLOC_CAP_SPIRAM);
+    if (!buf) { fclose(f); return; }
+    fseek(f, from, SEEK_SET);
+    size_t n = fread(buf, 1, CHAT_TAIL, f);
+    fclose(f);
+    buf[n] = 0;
+    if (size > CHAT_KEEP) {   // keep the file small: rewrite just the tail
+        char *start = strstr(buf, "\nT ");
+        FILE *w = start ? fopen(CHAT_FILE ".new", "w") : NULL;
+        if (w) {
+            fputs(start + 1, w);
+            fclose(w);
+            remove(CHAT_FILE ".old");
+            rename(CHAT_FILE, CHAT_FILE ".old");
+            if (rename(CHAT_FILE ".new", CHAT_FILE) == 0) remove(CHAT_FILE ".old");
+        }
+    }
+    // find the exchanges: line starts of each "T "
+    char *ex[64];
+    int nex = 0;
+    for (char *p = buf; p && *p; ) {
+        if (p[0] == 'T' && p[1] == ' ' && (p == buf || p[-1] == '\n')) { if (nex < 64) ex[nex++] = p; else { memmove(ex, ex + 1, sizeof(ex[0]) * 63); ex[63] = p; } }
+        p = strchr(p, '\n');
+        if (p) p++;
+    }
+    if (from && nex) { memmove(ex, ex + 1, sizeof(ex[0]) * (nex - 1)); nex--; }   // the first may be cut
+    int first = nex > CHAT_MAX ? nex - CHAT_MAX : 0;
+    time_t last = 0;
+    int restored = 0;
+    for (int i = first; i < nex; i++) {
+        char *end = i + 1 < nex ? ex[i + 1] : buf + n;
+        end[-1] = 0;   // cut at the newline before the next exchange
+        char *you = NULL, *claude = NULL;
+        time_t t = (time_t)strtoll(ex[i] + 2, NULL, 10);
+        for (char *line = ex[i]; line && line < end; ) {
+            char *nl = strchr(line, '\n');
+            if (nl) *nl = 0;
+            if (line[0] == 'Y' && line[1] == ' ') you = line + 2;
+            if (line[0] == 'C' && line[1] == ' ') claude = line + 2;
+            line = nl ? nl + 1 : NULL;
+        }
+        if (!you || !claude) continue;
+        chat_unescape(you);
+        chat_unescape(claude);
+        if (restored == 0) lv_obj_clean(s_chat_list);   // the "hold the button" hint
+        if (!last || t - last > CHAT_CONV_GAP_MS / 1000) {
+            char st[48];
+            stamp_text(t, st, sizeof(st));
+            lv_obj_t *row = chat_row(KIND_TIME);
+            lv_obj_t *l = label(row, CHAT_FONT_TIME, s_light ? 0x8E8E93 : CHAT_C_TIME, st);
+            lv_obj_set_width(l, LV_PCT(100));
+            lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+        }
+        last = t;
+        bubble(you, true);
+        bubble(claude, false);
+        restored++;
+    }
+    heap_caps_free(buf);
+    s_chat_count = restored;
+    s_last_msg_ms = 0;   // the next question opens with a fresh timestamp
+    if (restored) {
+        ESP_LOGI("nav", "chat: %d exchanges back from the card", restored);
+        regroup();
+        scroll_newest();
+    }
+}
+
 static void make_room(void)
 {
+    chat_restore_once();
     if (s_chat_count == 0) {   // drop the "hold the button" hint (and any stray timestamp)
         lv_obj_clean(s_chat_list);
         s_last_msg_ms = 0;
@@ -1542,6 +1709,7 @@ void nav_chat_end(const char *you, const char *claude)
         lv_label_set_text(s_you, you && *you ? you : "(not heard)");
         start_reply();
     }
+    if (have_answer) chat_save(you && *you ? you : "(not heard)", claude);
     if (s_live_len == 0 && have_answer) {
         // nothing was streamed (an older bridge): type the whole answer out briskly
         snprintf(s_live_text, sizeof(s_live_text), "%s", claude);
@@ -1983,7 +2151,7 @@ void nav_tick(void)
 {
     bsp_display_lock(-1);
     if (s_notes && s_panel == s_notes) notes_tick(audio_note_active());
-    if (s_panel == s_apps || s_v[SHEET_TRAY] > 0) status_bar_tick();
+    if (s_panel == s_apps || s_v[SHEET_TRAY] > 0) { status_bar_tick(); rec_tile_refresh(); }
     if (s_panel == s_settings) settings_tick();
     live_tick();
     voice_tick();

@@ -88,6 +88,7 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
 CONFIG_LV_DRAW_THREAD_STACK_SIZE=4096
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
-# Catch heap overruns at the source (cheap): a crash in the display SPI
-# driver on 9 Dec looked like corrupted internal-RAM state
-CONFIG_HEAP_POISONING_LIGHT=y
+# Heap poisoning (the 9 Dec crash trap) is off again: it never caught the
+# display-SPI crash and cost ~18 KB of internal RAM. Turn
+# CONFIG_HEAP_POISONING_LIGHT back on to hunt a heap overrun.
+CONFIG_HEAP_POISONING_DISABLED=y

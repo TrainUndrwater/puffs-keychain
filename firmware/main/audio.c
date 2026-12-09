@@ -1,3 +1,4 @@
+#include "nvs.h"
 #include "audio.h"
 #include "wake.h"
 #include <math.h>
@@ -82,6 +83,27 @@ static volatile size_t s_ptt_n;
 void audio_note_toggle(void) { atomic_store(&s_req_toggle_note, true); }
 void audio_set_ambient(bool on) { atomic_store(&s_ambient_enabled, on); }
 bool audio_ambient_enabled(void) { return atomic_load(&s_ambient_enabled); }
+
+// The owner's choice, kept in NVS: off until they turn it on.
+void audio_set_ambient_saved(bool on)
+{
+    audio_set_ambient(on);
+    nvs_handle_t n;
+    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) {
+        nvs_set_u8(n, "rec", on);
+        nvs_commit(n);
+        nvs_close(n);
+    }
+    ESP_LOGI("audio", "recording %s (saved)", on ? "on" : "off");
+}
+
+bool audio_ambient_saved(void)
+{
+    uint8_t on = 0;   // off by default
+    nvs_handle_t n;
+    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "rec", &on); nvs_close(n); }
+    return on;
+}
 bool audio_note_active(void) { return atomic_load(&s_session) == REC_NOTE; }
 bool audio_ambient_active(void) { return atomic_load(&s_session) == REC_AMBIENT; }
 uint32_t audio_session_ms(void) { return atomic_load(&s_session_ms); }

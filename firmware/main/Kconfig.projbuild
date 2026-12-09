@@ -100,7 +100,7 @@ menu "Puffs keychain recorder"
                 missing, the simple drawn critter is shown instead.
         config PUFFS_SCREEN_TIMEOUT_SEC
             int "Doze after this many idle seconds: sleeping critter, dimmed screen (0 = never)"
-            default 120
+            default 60
         config PUFFS_SLEEP_BRIGHTNESS
             int "Brightness while dozing (percent)"
             default 25

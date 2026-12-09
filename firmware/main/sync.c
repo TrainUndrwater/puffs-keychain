@@ -122,6 +122,10 @@ static esp_err_t h_list(httpd_req_t *req)
     return send_json(req, r);
 }
 
+// While a file moves, keep the radio fully awake: in modem sleep every TCP
+// ACK waits for the next beacon, which held card downloads near 40 KB/s.
+static void radio_fast(bool on) { esp_wifi_set_ps(on ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM); }
+
 static esp_err_t h_get(httpd_req_t *req)
 {
     if (!authorized(req)) return ESP_OK;
@@ -136,6 +140,7 @@ static esp_err_t h_get(httpd_req_t *req)
     // While a file goes out the pal pauses (no card reads competing), and the
     // card is read in big multi-sector chunks straight into a DMA buffer.
     sprites_hold(HOLD_SYNC, true);
+    radio_fast(true);
     int fd = open(path, O_RDONLY);
     size_t cap = 16384;
     char *buf = heap_caps_malloc(cap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
@@ -155,8 +160,9 @@ static esp_err_t h_get(httpd_req_t *req)
     }
     if (fd >= 0) close(fd);
     free(buf);
-    sprites_hold(HOLD_SYNC, false);
     if (r == ESP_OK) r = httpd_resp_send_chunk(req, NULL, 0);
+    radio_fast(false);
+    sprites_hold(HOLD_SYNC, false);
     int ms = (int)((esp_timer_get_time() - t0) / 1000);
     ESP_LOGI(TAG, "sent %s: %u B in %d ms = %d KB/s (card %d ms, %u B chunks)", name, (unsigned)total, ms,
              ms ? (int)(total / ms * 1000 / 1024) : 0, (int)(t_read / 1000), (unsigned)cap);
@@ -256,6 +262,7 @@ static esp_err_t h_sprite_put(httpd_req_t *req)
     if (fd < 0) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "can't write");
     // the pal pauses so the card is ours; big DMA-capable chunks
     sprites_hold(HOLD_SYNC, true);
+    radio_fast(true);
     size_t cap = 16384;
     char *buf = heap_caps_malloc(cap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!buf) { cap = 4096; buf = heap_caps_malloc(cap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); }
@@ -275,6 +282,7 @@ static esp_err_t h_sprite_put(httpd_req_t *req)
     }
     close(fd);
     free(buf);
+    radio_fast(false);
     sprites_hold(HOLD_SYNC, false);
     if (!ok) {
         unlink(part);
