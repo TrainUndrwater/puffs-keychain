@@ -42,3 +42,14 @@ void nav_chat_partial(const char *text);
 void nav_chat_heard(const char *you);
 void nav_chat_say(const char *sentence, int ms);
 void nav_chat_end(const char *you, const char *claude);
+// Push-to-talk (milestone 5):
+//   released: BOOT let go; the pal's "One sec..." bubble goes under yours
+//   show:     the answer has started: if the chat is shut it springs down
+//             (say does this too); the reply types out in a big cream bubble
+//   open:     the chat sheet is out (any amount)
+// While BOOT is held with the chat open, the purple voice arc, level bars and
+// mic badge show over it (nav_tick). The open chat goes back to the pal on a
+// swipe up or after ~20 s with nothing happening.
+void nav_chat_released(void);
+void nav_chat_show(void);
+bool nav_chat_open(void);

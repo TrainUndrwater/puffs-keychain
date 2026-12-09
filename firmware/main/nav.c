@@ -16,6 +16,8 @@
 #include "storage.h"
 #include "sync.h"
 #include "mac_status.h"
+#include "talk.h"
+#include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
 
 LV_FONT_DECLARE(puffs_font_bold_22);   // big, readable chat text
 
@@ -273,8 +275,12 @@ static float rubber(float raw)
 }
 static gp_tracker_t s_track;
 
+static int64_t s_chat_touch_at;   // last touch, ask or typed word in the chat (ms)
+static void chat_touched(void) { s_chat_touch_at = esp_timer_get_time() / 1000; }
+
 static void drag_cb(lv_event_t *e)
 {
+    chat_touched();
     if (s_panel) return;
     lv_event_code_t code = lv_event_get_code(e);
     lv_indev_t *indev = lv_indev_active();
@@ -812,6 +818,7 @@ static void chat_swipe_cb(lv_event_t *e)
 {
     lv_indev_t *indev = lv_indev_active();
     if (!indev) return;
+    chat_touched();
     lv_point_t p;
     lv_indev_get_point(indev, &p);
     if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
@@ -824,6 +831,7 @@ static void chat_swipe_cb(lv_event_t *e)
 
 static void chat_scroll_cb(lv_event_t *e)
 {
+    chat_touched();
     bool at_newest = lv_obj_get_scroll_bottom(s_chat_list) <= 2;
     if (at_newest) lv_obj_add_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
@@ -902,12 +910,14 @@ static void build_chat(void)
     lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
 }
 
+// The pal's replies get a big cream bubble, nearly the width of the glass.
+#define PAL_BUBBLE_W 320
 static lv_obj_t *bubble(const char *text, bool you)
 {
-    lv_obj_t *b = box(s_chat_list, you ? LV_SIZE_CONTENT : 270, LV_SIZE_CONTENT,
-                      you ? LV_RADIUS_CIRCLE : 28, you ? C_YOU : C_PAL);
-    lv_obj_set_style_max_width(b, 270, 0);
-    lv_obj_set_style_translate_x(b, you ? 26 : -26, 0);   // yours lean right, the pal's lean left
+    lv_obj_t *b = box(s_chat_list, you ? LV_SIZE_CONTENT : PAL_BUBBLE_W, LV_SIZE_CONTENT,
+                      you ? LV_RADIUS_CIRCLE : 30, you ? C_YOU : C_PAL);
+    lv_obj_set_style_max_width(b, you ? 270 : PAL_BUBBLE_W, 0);
+    lv_obj_set_style_translate_x(b, you ? 26 : -8, 0);   // yours lean right, the pal's lean left
     lv_obj_set_style_pad_hor(b, 22, 0);
     lv_obj_set_style_pad_ver(b, 13, 0);
     lv_obj_t *l = label(b, &puffs_font_bold_22, you ? 0xFFFFFF : C_PAL_INK, text);
@@ -918,7 +928,7 @@ static lv_obj_t *bubble(const char *text, bool you)
         lv_obj_set_width(l, LV_SIZE_CONTENT);
         lv_obj_set_style_max_width(l, 270 - 44, 0);
     } else {
-        lv_obj_set_width(l, 270 - 44);
+        lv_obj_set_width(l, PAL_BUBBLE_W - 44);
     }
     return l;
 }
@@ -927,6 +937,7 @@ static lv_obj_t *bubble(const char *text, bool you)
 // fills in with rough captions; when the Mac has the real transcript the
 // pal's bubble appears and types itself out a few words at a time, in step
 // with the voice (each spoken sentence arrives with how long it plays).
+#define ONE_SEC "One sec\xE2\x80\xA6"   // the pal's bubble until the answer types out
 static lv_obj_t *s_you;                  // your bubble's label during an ask
 static lv_obj_t *s_live;                 // label of the newest reply (may still be typing)
 static enum { TURN_NONE, TURN_LISTENING, TURN_REPLYING } s_turn;
@@ -954,7 +965,7 @@ static void live_show(void)
     char buf[sizeof(s_live_text)];
     memcpy(buf, s_live_text, s_live_shown);
     buf[s_live_shown] = 0;
-    lv_label_set_text(s_live, s_live_shown ? buf : "...");
+    lv_label_set_text(s_live, s_live_shown ? buf : ONE_SEC);
     follow();
 }
 
@@ -966,9 +977,20 @@ static void live_flush(void)
     }
 }
 
+// The reply has arrived: if the chat is shut (asked from home), it slides
+// down on the spring, opening at the newest message.
+static void reply_arrived(void)
+{
+    chat_touched();
+    if (s_v[SHEET_CHAT] >= 1.0f || s_drag == DRAG_CHAT || s_panel) return;
+    scroll_newest();
+    lv_obj_add_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
+    settle(SHEET_CHAT, true);
+}
+
 static void start_reply(void)
 {
-    s_live = bubble("...", false);
+    s_live = bubble(ONE_SEC, false);
     s_live_len = s_live_shown = 0;
     s_live_text[0] = 0;
     s_turn = TURN_REPLYING;
@@ -978,6 +1000,7 @@ static void start_reply(void)
 void nav_chat_listen(void)
 {
     bsp_display_lock(-1);
+    chat_touched();
     live_flush();
     make_room();
     s_you = bubble("...", true);
@@ -1002,19 +1025,46 @@ void nav_chat_heard(const char *you)
 {
     bsp_display_lock(-1);
     if (s_turn == TURN_NONE) nav_chat_listen();
-    if (s_turn == TURN_LISTENING) {
-        if (you && *you) lv_label_set_text(s_you, you);
-        start_reply();
-    }
+    if (s_turn == TURN_LISTENING) start_reply();
+    // the Mac's transcript replaces the rough caption (still "One sec..." below it)
+    if (s_turn == TURN_REPLYING && s_you && you && *you) lv_label_set_text(s_you, you);
+    follow();
     bsp_display_unlock();
 }
+
+void nav_chat_released(void)
+{
+    bsp_display_lock(-1);
+    chat_touched();
+    if (s_turn == TURN_LISTENING) start_reply();   // "One sec..." under your words
+    bsp_display_unlock();
+}
+
+void nav_chat_show(void)
+{
+    bsp_display_lock(-1);
+    reply_arrived();
+    bsp_display_unlock();
+}
+
+bool nav_chat_open(void) { return s_v[SHEET_CHAT] > 0; }
+
+#ifdef CONFIG_PUFFS_SPEAKER
+#define NAV_SPEAKER 1
+#else
+#define NAV_SPEAKER 0
+#endif
+#define TYPE_CHARS_PER_TICK 4.5f   // no voice to keep pace with: ~45 characters a second
 
 void nav_chat_say(const char *sentence, int ms)
 {
     bsp_display_lock(-1);
     if (s_turn == TURN_LISTENING) start_reply();
+    reply_arrived();
     if (s_turn == TURN_REPLYING) {
-        live_flush();   // the previous sentence has finished playing by now
+        // with the voice, the previous sentence has finished playing by now;
+        // without it, sentences arrive at network speed and queue up to type
+        if (NAV_SPEAKER) live_flush();
         size_t n = strlen(sentence);
         if (s_live_len && s_live_len + 1 < sizeof(s_live_text)) s_live_text[s_live_len++] = ' ';
         if (n > sizeof(s_live_text) - 1 - s_live_len) n = sizeof(s_live_text) - 1 - s_live_len;
@@ -1022,8 +1072,8 @@ void nav_chat_say(const char *sentence, int ms)
         s_live_len += n;
         s_live_text[s_live_len] = 0;
         int ticks = ms / 100;
-        s_live_rate = (float)(s_live_len - s_live_shown) / (ticks > 1 ? ticks : 1);
-        s_live_carry = 0;
+        s_live_rate = NAV_SPEAKER ? (float)(s_live_len - s_live_shown) / (ticks > 1 ? ticks : 1) : TYPE_CHARS_PER_TICK;
+        if (NAV_SPEAKER) s_live_carry = 0;
     }
     bsp_display_unlock();
 }
@@ -1032,6 +1082,12 @@ void nav_chat_end(const char *you, const char *claude)
 {
     bsp_display_lock(-1);
     bool have_answer = claude && *claude;
+    if (s_turn == TURN_REPLYING && !have_answer && s_live_len == 0 && s_live) {
+        // let go, then cancelled or too short: take "One sec..." back out
+        lv_obj_delete(lv_obj_get_parent(s_live));
+        s_live = NULL;
+        s_turn = TURN_LISTENING;
+    }
     if (s_turn == TURN_LISTENING && !have_answer) {
         // too short or cancelled: take your bubble back out
         lv_obj_delete(lv_obj_get_parent(s_you));
@@ -1062,7 +1118,7 @@ void nav_chat_end(const char *you, const char *claude)
         // nothing was streamed (an older bridge): type the whole answer out briskly
         snprintf(s_live_text, sizeof(s_live_text), "%s", claude);
         s_live_len = strlen(s_live_text);
-        s_live_rate = 6;                    // ~60 characters a second
+        s_live_rate = NAV_SPEAKER ? 6 : TYPE_CHARS_PER_TICK;
         s_live_carry = 0;
     }
     s_turn = TURN_NONE;
@@ -1086,6 +1142,62 @@ static void live_tick(void)
     while (to < s_live_len && s_live_text[to] != ' ') to++;   // whole words only
     s_live_shown = to < s_live_len ? to : s_live_len;
     live_show();
+    chat_touched();   // the idle clock starts once the answer has typed out
+}
+
+// ----------------------------------------------------- voice over the chat
+//
+// Holding BOOT with the chat open: the same purple arc, level bars and mic
+// badge as on home (sprites.c draws them), here in a small RGB565A8 image in
+// PSRAM over the top-right of the chat. The pal is hidden and held, so only
+// this box redraws, ~10 times a second.
+static lv_obj_t *s_voice_img;
+static uint8_t *s_voice_buf;
+static lv_image_dsc_t s_voice_dsc;
+
+static void voice_tick(void)
+{
+    bool want = s_turn == TURN_LISTENING && s_v[SHEET_CHAT] >= 0.99f && !s_panel;
+    if (!want) {
+        if (s_voice_img && !lv_obj_has_flag(s_voice_img, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(s_voice_img, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    const int w = SPRITES_VOICE_W, h = SPRITES_VOICE_H;
+    if (!s_voice_buf) {
+        s_voice_buf = heap_caps_calloc(1, (size_t)w * h * 3, MALLOC_CAP_SPIRAM);
+        if (!s_voice_buf) return;
+        s_voice_dsc = (lv_image_dsc_t){
+            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8, .w = w, .h = h, .stride = w * 2 },
+            .data_size = (uint32_t)w * h * 3,
+            .data = s_voice_buf,
+        };
+    }
+    if (!s_voice_img) {
+        s_voice_img = lv_image_create(s_chat_sheet);
+        lv_obj_remove_flag(s_voice_img, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_pos(s_voice_img, SPRITES_VOICE_X, SPRITES_VOICE_Y);
+    }
+    sprites_voice_render((uint16_t *)s_voice_buf, s_voice_buf + (size_t)w * h * 2, w, h, SPRITES_VOICE_X, SPRITES_VOICE_Y);
+    lv_image_cache_drop(&s_voice_dsc);
+    lv_image_set_src(s_voice_img, &s_voice_dsc);
+    lv_obj_move_foreground(s_voice_img);
+    lv_obj_remove_flag(s_voice_img, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_invalidate(s_voice_img);
+}
+
+// ~20 s with nothing happening in the open chat: back to the pal.
+#define CHAT_IDLE_MS 20000
+static void chat_idle_tick(void)
+{
+    if (s_v[SHEET_CHAT] < 1.0f || s_drag == DRAG_CHAT || gp_spring_running(&s_v[SHEET_CHAT])) {
+        if (s_v[SHEET_CHAT] <= 0) chat_touched();   // the clock starts when it opens
+        return;
+    }
+    if (talk_busy() || s_turn != TURN_NONE || (s_live && s_live_shown < s_live_len)) {
+        chat_touched();
+        return;
+    }
+    if (esp_timer_get_time() / 1000 - s_chat_touch_at > CHAT_IDLE_MS) settle(SHEET_CHAT, false);
 }
 
 // --------------------------------------------------------------- settings
@@ -1302,6 +1414,8 @@ void nav_tick(void)
     if (s_panel == s_apps || s_v[SHEET_TRAY] > 0) status_bar_tick();
     if (s_panel == s_settings) settings_tick();
     live_tick();
+    voice_tick();
+    chat_idle_tick();
     bsp_display_unlock();
 }
 

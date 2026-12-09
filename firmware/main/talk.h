@@ -43,3 +43,16 @@ const char *talk_result_state(void);
 // What the Mac heard (T frame) and the full spoken answer (Z frame), for the chat screen.
 const char *talk_heard(void);
 const char *talk_answer(void);
+// The newest rough caption (GET /partial) while you held BOOT. Empty if none.
+const char *talk_partial(void);
+
+// EV_TALK_SPEAKING now means "the answer has started": its first sentence
+// (W), the whole text (Z) or audio (A), whichever comes first. With the
+// speaker off (CONFIG_PUFFS_SPEAKER, the default) audio frames are read and
+// dropped.
+
+// Conversation log on the card: /sdcard/puffs/Conversations/<date time>.md,
+// one file per conversation (first answer until the chat goes back to the pal).
+void talk_log_exchange(const char *you, const char *claude);   // main task (SD writes)
+bool talk_conversation_active(void);
+void talk_conversation_end(void);                              // the next answer starts a new file

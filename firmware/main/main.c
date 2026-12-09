@@ -368,6 +368,10 @@ void app_main(void)
                     audio_set_ambient(false);
                     audio_beep(1175, 50);
                     nav_close_extras();   // the answer plays out at home, or in the chat if it's open
+                    avatar_talk_clear();
+                    // Wi-Fi carries the question from here on: the pal stops
+                    // reading the card (listening/thinking come from stills)
+                    sprites_hold(SPRITES_HOLD_TALK, true);
                     audio_ptt_begin();
                     if (talk_start()) {
                         talk = TALK_ASKING;
@@ -376,6 +380,7 @@ void app_main(void)
                         size_t n;
                         audio_ptt_end(&n);
                         audio_set_ambient(ambient_before_talk);
+                        sprites_hold(SPRITES_HOLD_TALK, false);
                     }
                 }
                 break;
@@ -385,6 +390,9 @@ void app_main(void)
                     audio_ptt_end(&n);
                     talk_finish(n);
                     talk = TALK_WAITING;
+                    // thinking pose, "One sec..." and what you said so far
+                    nav_chat_released();
+                    if (!nav_chat_open()) avatar_talk_wait(talk_partial());
                 }
                 break;
             case EV_MAC_WORKING:
@@ -431,19 +439,24 @@ void app_main(void)
                 confirm_pending = false;
                 break;
             case EV_TALK_CAPTION:
-                // a short title of your request: the echo
-                if (talk != TALK_IDLE && *talk_caption()) {
-                    avatar_set_status(talk_caption());
-                    status_until = 0;   // stays up until the answer is done
-                }
+                // the Mac's transcript: the words at the bottom (home), your bubble (chat)
+                if ((talk == TALK_WAITING || talk == TALK_ASKING) && *talk_heard() && !nav_chat_open())
+                    avatar_talk_heard(talk_heard());
                 break;
             case EV_TALK_SPEAKING:
+                // the answer has started: the chat springs down and it types out there
                 talk = TALK_SPEAKING;
+                avatar_talk_clear();
+                nav_chat_show();
+                sprites_hold(SPRITES_HOLD_TALK, false);   // the chat holds the pal from here
                 break;
             case EV_TALK_DONE:
                 talk = TALK_IDLE;
                 audio_set_ambient(ambient_before_talk);
                 avatar_set_status(NULL);
+                avatar_talk_clear();
+                sprites_hold(SPRITES_HOLD_TALK, false);
+                if (ev.arg == 1) talk_log_exchange(talk_heard(), *talk_answer() ? talk_answer() : talk_result_show());
                 if (ev.arg != 1) nav_chat_end(talk_heard(), ev.arg == 0 ? talk_last_error() : NULL);
                 if (ev.arg == 0) {
                     overlay = MOOD_ERROR;
@@ -574,6 +587,8 @@ void app_main(void)
                 audio_ptt_end(&n);
                 talk_finish(nothing ? 0 : n);   // 0 = cancelled quietly
                 talk = TALK_WAITING;
+                nav_chat_released();
+                if (!nothing && !nav_chat_open()) avatar_talk_wait(talk_partial());
             }
         }
 
@@ -592,6 +607,11 @@ void app_main(void)
                                     now_ms() - booted_at > MOTION_WAKE_GRACE_MS;
             if (dozed_long || idle_motion_wake) pwrsleep_now();
         }
+
+        // The chat went back to the pal (swipe up, ~20 s idle, doze): that
+        // conversation's log file is finished; the next answer starts a new one.
+        if (MILESTONE >= 5 && talk == TALK_IDLE && !nav_chat_open() && talk_conversation_active())
+            talk_conversation_end();
 
         STAGE("always-on");
         avatar_set_always_on(MILESTONE >= 3 && audio_ambient_enabled() && !nav_panel_open());   // ring and band on home only

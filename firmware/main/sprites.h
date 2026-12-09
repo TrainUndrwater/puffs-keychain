@@ -42,3 +42,28 @@ void sprites_set_overlay(bool on, uint32_t rgb, int ring_px, int band_px);
 
 // a Wi-Fi file transfer is running: the pal pauses so the card is free
 enum { HOLD_SYNC = 32 };
+
+// ---- push-to-talk voice overlay (milestone 5)
+// A purple arc along the top-right edge with radial white level bars inside
+// its band, and a small mic badge. Stamped into each frame like the rings
+// (an LVGL arc over the full-screen pal costs 80-120 ms a frame).
+#define SPRITES_VOICE_RGB 0xC98BE6
+void sprites_set_voice(bool on);
+void sprites_voice_level(float level01);   // push one level sample (~10 per second)
+// Draws the same overlay into an RGB565A8 region of the 466x466 screen (for
+// the open chat, where the pal is hidden). ox, oy: the region's top-left on
+// the screen. Clears the region first (alpha 0).
+void sprites_voice_render(uint16_t *rgb, uint8_t *alpha, int w, int h, int ox, int oy);
+// The screen box the overlay occupies, for sizing that region.
+#define SPRITES_VOICE_X 254
+#define SPRITES_VOICE_Y 8
+#define SPRITES_VOICE_W 206
+#define SPRITES_VOICE_H 204
+
+// Hold bit for a quick ask on home: while Wi-Fi uploads the question and
+// waits for the answer, the card is left alone. The listening and thinking
+// poses come from stills preloaded into PSRAM, and the voice bars animate by
+// re-stamping the shown frame. Bits 8 and up never expire; while one is set
+// the card read buffer (internal DMA RAM) is freed for Wi-Fi.
+// (32 is HOLD_SYNC on main.)
+#define SPRITES_HOLD_TALK 64

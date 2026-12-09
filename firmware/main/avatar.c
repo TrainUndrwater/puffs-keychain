@@ -33,6 +33,8 @@ static const critter_t C = { "Mote", 0xB9A6F2, 0xE6DDFC, 0xF2B6D2, 0xF6A9C4 };
 
 static lv_obj_t *s_scr, *s_critter, *s_body, *s_eye[2], *s_shine[2], *s_mouth, *s_omouth;
 static lv_obj_t *s_aon_ring, *s_aon_label;
+static lv_obj_t *s_talk_bubble, *s_talk_tail[2], *s_heard;   // quick ask on home
+static void build_talk(void);
 static bool s_aon;
 static lv_obj_t *s_cheek[2], *s_ring, *s_badge, *s_zz, *s_timer, *s_status;
 static lv_obj_t *s_bubble[3], *s_body_img, *s_sprite, *s_rain[14];
@@ -431,6 +433,7 @@ void avatar_init(void)
 
     build_notes_and_confirm();
     build_fx();
+    build_talk();
 
     s_status = label(s_scr, &lv_font_montserrat_14, 0xB8B2CC);
     lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_CENTER, 0);
@@ -559,7 +562,8 @@ void avatar_set_mood(mood_t mood)
         hide(s_ring, false);
         lv_obj_set_style_arc_color(s_ring, lv_color_hex(COL_SYNC), LV_PART_INDICATOR);
         lv_obj_set_style_arc_opa(s_ring, LV_OPA_60, LV_PART_INDICATOR);
-        for (int i = 0; i < 3; i++) {
+        // a quick ask shows its "One sec..." bubble instead of the dots
+        for (int i = 0; i < 3 && lv_obj_has_flag(s_talk_bubble, LV_OBJ_FLAG_HIDDEN); i++) {
             hide(s_bubble[i], false);
             start_anim(s_bubble[i], anim_translate_y, 0, -14, 450, 450, LV_ANIM_REPEAT_INFINITE, i * 180);
         }
@@ -653,17 +657,15 @@ void avatar_set_mood(mood_t mood)
     show_rain(s_rainy && mood == MOOD_IDLE);
     if (sprites_active()) {
         sprites_set_state(sprite_for(mood));
-        // Over the full-screen pal, the status ring (an LVGL arc) was re-masked
-        // under every frame: ~85 ms renders and a stalled main loop whenever
-        // always-on heard something. Stamp it into the frames instead (no spin).
-        bool ring = !lv_obj_has_flag(s_ring, LV_OBJ_FLAG_HIDDEN);
+        // Over the full-screen pal, an LVGL arc was re-masked under every
+        // frame (~85 ms renders). Home shows no back-end state (sync, Mac,
+        // always-on): only talking, as the purple voice arc with level bars
+        // and a mic badge, stamped into the frames by the sprite player.
         lv_anim_delete(s_ring, anim_spin);
         hide(s_ring, true);
-        lv_color_t c = lv_obj_get_style_arc_color(s_ring, LV_PART_INDICATOR);
-        // Home shows no back-end state (always-on listening was an aqua ring
-        // flickering with every clip; sync and Mac rings too): only talking.
-        sprites_set_ring2(ring && mood == MOOD_ASKING, lv_color_to_u32(c) & 0xFFFFFF, 14, 10);
+        sprites_set_ring2(false, 0, 14, 10);
     }
+    sprites_set_voice(mood == MOOD_ASKING);   // also drives the arc over the open chat (nav.c)
 
     // the saved hop replaces breathing briefly; restart breathing afterwards
     if (mood != MOOD_SAVED) {
@@ -702,6 +704,93 @@ void avatar_tick(void)
         if (opa > 255) opa = 255;
         lv_obj_set_style_arc_opa(s_ring, opa, LV_PART_INDICATOR);
     }
+    if (s_mood == MOOD_ASKING) {
+        // voice bars: speech here peaks around -45..-30 dBFS
+        float db = audio_level_dbfs();
+        sprites_voice_level((db + 62.0f) / 30.0f);
+    }
+    bsp_display_unlock();
+}
+
+// ---------------------------------------------------------- quick ask
+//
+// After you let go of BOOT on home: a cream "One sec..." bubble by the pal's
+// head and the words the Mac heard at the bottom, on a black pill so they
+// read over the pal. Small opaque boxes (no masks): cheap to draw over the
+// frames.
+LV_FONT_DECLARE(puffs_font_bold_22);
+#define COL_CREAM     0xF3EDE4
+#define COL_CREAM_INK 0x2A2724
+
+static void build_talk(void)
+{
+    s_talk_bubble = lv_obj_create(s_scr);
+    lv_obj_remove_style_all(s_talk_bubble);
+    lv_obj_remove_flag(s_talk_bubble, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(s_talk_bubble, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_color(s_talk_bubble, lv_color_hex(COL_CREAM), 0);
+    lv_obj_set_style_bg_opa(s_talk_bubble, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_talk_bubble, 26, 0);
+    lv_obj_set_style_pad_hor(s_talk_bubble, 22, 0);
+    lv_obj_set_style_pad_ver(s_talk_bubble, 12, 0);
+    lv_obj_t *l = lv_label_create(s_talk_bubble);
+    lv_obj_set_style_text_font(l, &puffs_font_bold_22, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(COL_CREAM_INK), 0);
+    lv_label_set_text(l, "One sec\xE2\x80\xA6");
+    lv_obj_align(s_talk_bubble, LV_ALIGN_CENTER, 78, -150);
+    lv_obj_add_flag(s_talk_bubble, LV_OBJ_FLAG_HIDDEN);
+    // two small dots lead from the bubble down to the pal's head
+    for (int i = 0; i < 2; i++) {
+        s_talk_tail[i] = shape(s_scr, 14 - i * 5, 14 - i * 5, COL_CREAM);
+        lv_obj_align(s_talk_tail[i], LV_ALIGN_CENTER, 34 - i * 16, -112 + i * 14);
+        lv_obj_add_flag(s_talk_tail[i], LV_OBJ_FLAG_HIDDEN);
+    }
+
+    s_heard = lv_label_create(s_scr);
+    lv_obj_remove_flag(s_heard, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_text_font(s_heard, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(s_heard, lv_color_hex(COL_CREAM), 0);
+    lv_obj_set_style_text_align(s_heard, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_bg_color(s_heard, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_heard, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_heard, 14, 0);
+    lv_obj_set_style_pad_hor(s_heard, 12, 0);
+    lv_obj_set_style_pad_ver(s_heard, 6, 0);
+    lv_obj_set_width(s_heard, 300);
+    lv_obj_set_height(s_heard, 2 * 24 + 12);   // two lines, then "..."
+    lv_label_set_long_mode(s_heard, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_align(s_heard, LV_ALIGN_BOTTOM_MID, 0, -58);
+    lv_obj_add_flag(s_heard, LV_OBJ_FLAG_HIDDEN);
+}
+
+void avatar_talk_wait(const char *heard)
+{
+    bsp_display_lock(-1);
+    hide(s_talk_bubble, false);
+    for (int i = 0; i < 2; i++) hide(s_talk_tail[i], false);
+    for (int i = 0; i < 3; i++) {
+        lv_anim_delete(s_bubble[i], anim_translate_y);
+        hide(s_bubble[i], true);
+    }
+    bsp_display_unlock();
+    avatar_talk_heard(heard);
+}
+
+void avatar_talk_heard(const char *heard)
+{
+    if (!heard || !*heard) return;
+    bsp_display_lock(-1);
+    lv_label_set_text(s_heard, heard);
+    hide(s_heard, false);
+    bsp_display_unlock();
+}
+
+void avatar_talk_clear(void)
+{
+    bsp_display_lock(-1);
+    hide(s_talk_bubble, true);
+    for (int i = 0; i < 2; i++) hide(s_talk_tail[i], true);
+    hide(s_heard, true);
     bsp_display_unlock();
 }
 

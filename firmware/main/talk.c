@@ -2,6 +2,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <time.h>
+#include <sys/stat.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_http_client.h"
@@ -14,6 +16,8 @@
 #include "wav.h"
 #include "cJSON.h"
 #include "nav.h"
+#include "storage.h"
+#include "wallclock.h"
 
 static const char *TAG = "talk";
 static volatile bool s_busy, s_released, s_working;
@@ -26,6 +30,18 @@ static char s_session[17];
 static char s_res_show[48], s_res_state[12];
 static char s_heard[96];
 static char s_answer[320];
+static char s_partial[96];             // newest rough caption while you talk
+static volatile bool s_replied;        // the answer has started (EV_TALK_SPEAKING sent)
+// Big scratch buffers live in PSRAM: internal RAM is for Wi-Fi.
+static int16_t *s_pcm;                 // 1024 samples of reply audio
+static char *s_text;                   // 320: one text frame
+static char *s_last;                   // 208: the last caption fetched
+
+#ifdef CONFIG_PUFFS_SPEAKER
+#define SPEAKER_ON 1
+#else
+#define SPEAKER_ON 0                   // replies show on screen only; audio frames are skipped
+#endif
 
 #define MIN_SAMPLES (CONFIG_PUFFS_SAMPLE_RATE / 4)
 
@@ -37,6 +53,16 @@ const char *talk_result_state(void) { return s_res_state; }
 const char *talk_heard(void) { return s_heard; }
 const char *talk_answer(void) { return s_answer; }
 const char *talk_caption(void) { return s_caption[s_cap_idx]; }
+const char *talk_partial(void) { return s_partial; }
+
+// The answer has begun (its first sentence, text or audio): once per ask.
+static void replied(void)
+{
+    if (s_replied) return;
+    s_replied = true;
+    s_working = false;
+    app_post(EV_TALK_SPEAKING, 0);
+}
 
 static void fail(const char *msg)
 {
@@ -53,7 +79,7 @@ static void caption_task(void *arg)
     esp_http_client_config_t cfg = { .url = url, .timeout_ms = 1500, .keep_alive_enable = true };
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     esp_http_client_set_header(c, "X-Puffs-Token", CONFIG_PUFFS_SYNC_TOKEN);
-    static char last[208];
+    char *last = s_last;
     last[0] = 0;
     while (s_busy && !s_released) {
         vTaskDelay(pdMS_TO_TICKS(700));
@@ -66,7 +92,8 @@ static void caption_task(void *arg)
         if (n <= 0 || s_released) continue;
         text[n] = 0;
         if (strcmp(text, last)) {
-            snprintf(last, sizeof(last), "%s", text);
+            snprintf(last, 208, "%s", text);
+            snprintf(s_partial, sizeof(s_partial), "%.95s", text);
             nav_chat_partial(text);
         }
     }
@@ -105,30 +132,32 @@ static int read_full(esp_http_client_handle_t c, uint8_t *buf, int n)
 
 static bool play_reply(esp_http_client_handle_t c)
 {
-    static int16_t samples[1024];
-    bool started = false;
+    int16_t *samples = s_pcm;
+    const size_t samples_bytes = 1024 * sizeof(int16_t);
+    bool started = false, spk = false;
     uint8_t hdr[4];
     while (read_full(c, hdr, 4) == 4) {
         uint8_t type = hdr[0];
         uint32_t len = hdr[1] | (hdr[2] << 8) | ((uint32_t)hdr[3] << 16);
         if (type == 'A') {
             while (len >= 2) {
-                int want = len > sizeof(samples) ? sizeof(samples) : (len & ~1u);
+                int want = len > samples_bytes ? samples_bytes : (len & ~1u);
                 int got = read_full(c, (uint8_t *)samples, want);
                 if (got <= 0) return started;
-                if (!started) {
-                    started = true;
-                    s_working = false;   // talking now
-                    app_post(EV_TALK_SPEAKING, 0);
+                started = true;
+                replied();
+                if (SPEAKER_ON && !spk) {
+                    spk = true;
                     audio_speaker_on(true);
                 }
-                audio_play(samples, got / 2);
+                if (SPEAKER_ON) audio_play(samples, got / 2);
                 len -= got;
             }
             if (len) read_full(c, hdr, len);   // odd byte: skip
         } else {
-            static char text[320];
-            uint32_t keep = len < sizeof(text) - 1 ? len : sizeof(text) - 1;
+            char *text = s_text;
+            const uint32_t text_size = 320;
+            uint32_t keep = len < text_size - 1 ? len : text_size - 1;
             if (read_full(c, (uint8_t *)text, keep) != (int)keep) return started;
             for (uint32_t skip = len - keep; skip > 0;) {   // drop the rest of a long text
                 uint8_t junk[32];
@@ -141,12 +170,19 @@ static bool play_reply(esp_http_client_handle_t c)
                 s_working = strcmp(text, "working") == 0;
             } else if (type == 'W') {   // "<ms>\t<sentence>": type it out while its audio plays
                 char *tab = strchr(text, '\t');
-                if (tab) nav_chat_say(tab + 1, atoi(text));
+                if (tab) {
+                    started = true;   // text counts as the answer when there is no audio
+                    replied();
+                    nav_chat_say(tab + 1, atoi(text));
+                }
             } else if (type == 'T') {
+                snprintf(s_heard, sizeof(s_heard), "%.95s", text);   // before the event: main reads it
                 set_caption(text, keep);
                 nav_chat_heard(text);
-                snprintf(s_heard, sizeof(s_heard), "%.95s", text);
-            } else if (type == 'Z') snprintf(s_answer, sizeof(s_answer), "%s", text);
+            } else if (type == 'Z') {
+                snprintf(s_answer, sizeof(s_answer), "%s", text);
+                if (*text) { started = true; replied(); }
+            }
             else if (type == 'R') {
                 cJSON *r = cJSON_Parse(text);
                 const cJSON *show = cJSON_GetObjectItem(r, "show"), *st = cJSON_GetObjectItem(r, "state");
@@ -161,7 +197,7 @@ static bool play_reply(esp_http_client_handle_t c)
             else ESP_LOGI(TAG, "ignoring frame '%c'", type);   // 'C' confirm: not used yet
         }
     }
-    if (started) audio_speaker_on(false);
+    if (spk) audio_speaker_on(false);
     return started;
 }
 
@@ -174,6 +210,8 @@ static void talk_task(void *arg)
     s_res_state[0] = 0;
     s_heard[0] = 0;
     s_answer[0] = 0;
+    s_partial[0] = 0;
+    s_replied = false;
     char url[160];
     snprintf(url, sizeof(url), "%s/ask", CONFIG_PUFFS_BRIDGE_URL);
     esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 60000, .buffer_size = 4096 };
@@ -238,6 +276,10 @@ static void talk_task(void *arg)
 bool talk_start(void)
 {
     if (s_busy) return false;
+    if (!s_pcm) s_pcm = heap_caps_malloc(1024 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (!s_text) s_text = heap_caps_malloc(320, MALLOC_CAP_SPIRAM);
+    if (!s_last) s_last = heap_caps_malloc(208, MALLOC_CAP_SPIRAM);
+    if (!s_pcm || !s_text || !s_last) return false;
     s_busy = true;
     s_released = false;
     s_working = false;
@@ -259,3 +301,64 @@ void talk_finish(size_t total_samples)
 }
 
 bool talk_working(void) { return s_working; }
+
+// ------------------------------------------------------------ conversations
+//
+// Each conversation (from the first answer until the chat goes back to the
+// pal) is one Markdown file on the card, in the vault's layout:
+//   /sdcard/puffs/Conversations/2026-12-08 17.15.03.md
+// Same front matter and lines as the Mac bridge's Conversations/<date>.md.
+#define CONV_DIR STORAGE_ROOT "/puffs/Conversations"
+static char s_conv_path[80];
+
+bool talk_conversation_active(void) { return s_conv_path[0] != 0; }
+void talk_conversation_end(void) { s_conv_path[0] = 0; }
+
+static void clock_text(char *out, size_t n, const struct tm *tm)   // "5:15 PM"
+{
+    int h = tm->tm_hour % 12;
+    snprintf(out, n, "%d:%02d %s", h ? h : 12, tm->tm_min, tm->tm_hour < 12 ? "AM" : "PM");
+}
+
+void talk_log_exchange(const char *you, const char *claude)
+{
+    if (!storage_ready() || !claude || !*claude) return;
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    bool dated = wallclock_valid();
+    FILE *f;
+    if (!s_conv_path[0]) {
+        mkdir(CONV_DIR, 0775);
+        if (dated) strftime(s_conv_path, sizeof(s_conv_path), CONV_DIR "/%Y-%m-%d %H.%M.%S.md", &tm);
+        else snprintf(s_conv_path, sizeof(s_conv_path), CONV_DIR "/undated %08lx.md", (unsigned long)esp_random());
+        f = fopen(s_conv_path, "w");
+        if (!f) {
+            ESP_LOGW(TAG, "can't create %s", s_conv_path);
+            s_conv_path[0] = 0;
+            return;
+        }
+        static const char *const DAY[] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+        static const char *const MON[] = { "January", "February", "March", "April", "May", "June", "July",
+                                           "August", "September", "October", "November", "December" };
+        char date[16] = "unknown", hm[12] = "";
+        if (dated) {
+            strftime(date, sizeof(date), "%Y-%m-%d", &tm);
+            clock_text(hm, sizeof(hm), &tm);
+        }
+        fprintf(f, "---\ntype: puffs-conversation\ndate: %s\nsource: keychain\ntags: [puffs, claude]\n---\n", date);
+        if (dated) fprintf(f, "# Talk with Claude, %s, %s %d, %s\n", DAY[tm.tm_wday], MON[tm.tm_mon], tm.tm_mday, hm);
+        else fprintf(f, "# Talk with Claude\n");
+        ESP_LOGI(TAG, "conversation log: %s", s_conv_path);
+    } else {
+        f = fopen(s_conv_path, "a");
+        if (!f) {
+            ESP_LOGW(TAG, "can't append to %s", s_conv_path);
+            return;
+        }
+    }
+    char hm[12] = "";
+    if (dated) clock_text(hm, sizeof(hm), &tm);
+    fprintf(f, "\n**%s%syou:** %s\n\n**Claude:** %s\n", hm, *hm ? ", " : "", you && *you ? you : "(not heard)", claude);
+    if (fclose(f) != 0) ESP_LOGW(TAG, "conversation log: write failed");
+}

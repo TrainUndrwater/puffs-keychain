@@ -70,13 +70,16 @@ static FILE *open_file(const char *name, sprite_hdr_t *h)
 }
 
 static int64_t loop_read_us, n_loop_read;
+static size_t read_all_b(int fd, uint8_t *dst, size_t n, bool use_bounce);
+#define read_all(fd, dst, n) read_all_b(fd, dst, n, true)   // player task only
 static uint8_t *bounce;                     // internal DMA buffer for card reads
 static uint8_t *s_stage;                    // version 2: one packed frame, as read from the card
 
 // Read n bytes through the internal bounce buffer (reading straight into
 // PSRAM makes the SD driver fetch one 512-byte sector at a time).
-static size_t read_all(int fd, uint8_t *dst, size_t n)
+static size_t read_all_b(int fd, uint8_t *dst, size_t n, bool use_bounce)
 {
+    if (!use_bounce) return read(fd, dst, n);   // other tasks: the player may free the bounce buffer
     if (!bounce) bounce = heap_caps_malloc(BOUNCE_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!bounce) return read(fd, dst, n);
     size_t got = 0;
@@ -179,8 +182,141 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
     }
 }
 
+// ------------------------------------------------------------ voice arc
+//
+// Listening: a purple band along the top-right edge (12..78 degrees, round
+// ends), radial white level bars inside it (newest at the top, scrolling
+// down the arc), and a small purple mic badge inside the arc. Everything is
+// plain pixel writes; the bars stay inside the band, so repainting the band
+// each frame wipes the old bars.
+#define V_A0      (12.0f * (float)M_PI / 180.0f)
+#define V_A1      (78.0f * (float)M_PI / 180.0f)
+#define V_BAND    26        // band width, px
+#define V_INSET   12        // outer edge, px in from the glass
+#define V_BARS    13
+#define V_BADGE_R 20
+static volatile bool s_voice_on;
+static uint8_t s_vhist[V_BARS];          // newest first, 0..255
+static volatile int s_vhead;
+
+typedef struct { uint16_t *px; uint8_t *a; int w, h; } vtarget_t;
+
+static inline void vput_span(const vtarget_t *t, int y, int x0, int x1, uint16_t c)
+{
+    if (y < 0 || y >= t->h) return;
+    if (x0 < 0) x0 = 0;
+    if (x1 > t->w) x1 = t->w;
+    if (x0 >= x1) return;
+    uint16_t *row = t->px + (size_t)y * t->w;
+    for (int x = x0; x < x1; x++) row[x] = c;
+    if (t->a) memset(t->a + (size_t)y * t->w + x0, 0xFF, x1 - x0);
+}
+
+static void vdisc(const vtarget_t *t, float cx, float cy, float r, uint16_t c)
+{
+    for (int y = (int)floorf(cy - r); y <= (int)ceilf(cy + r); y++) {
+        float dy = y + 0.5f - cy;
+        if (dy * dy > r * r) continue;
+        float hw = sqrtf(r * r - dy * dy);
+        vput_span(t, y, (int)lroundf(cx - hw), (int)lroundf(cx + hw), c);
+    }
+}
+
+// The mic glyph, white on the badge: a capsule, the U-shaped holder, a stem and a foot.
+static void vmic(const vtarget_t *t, float cx, float cy, uint16_t white)
+{
+    for (int y = (int)cy - 14; y <= (int)cy + 14; y++) {
+        float dy = y + 0.5f - cy;
+        int x0 = -1, x1 = -1;
+        for (int x = (int)cx - 14; x <= (int)cx + 14; x++) {
+            float dx = x + 0.5f - cx;
+            bool on = false;
+            // capsule: 10 x 17, centred 4 px above the middle
+            float cyy = dy + 4.0f, ady = fabsf(cyy) > 3.5f ? fabsf(cyy) - 3.5f : 0;
+            if (dx * dx + ady * ady <= 25.0f) on = true;
+            // holder: a ring 8.5..10.5 px round the capsule's lower half
+            float rr = dx * dx + (dy + 1.0f) * (dy + 1.0f);
+            if (dy + 1.0f >= 0 && rr >= 72.0f && rr <= 110.0f) on = true;
+            if (fabsf(dx) <= 1.2f && dy >= 9.0f && dy <= 13.0f) on = true;     // stem
+            if (fabsf(dx) <= 5.5f && dy >= 12.0f && dy <= 14.5f) on = true;    // foot
+            if (on) { if (x0 < 0) x0 = x; x1 = x + 1; }
+            else if (x0 >= 0) { vput_span(t, y, x0, x1, white); x0 = -1; }
+        }
+        if (x0 >= 0) vput_span(t, y, x0, x1, white);
+    }
+}
+
+// cx, cy, R: the circle in the target's own pixels (R = outer edge of the band)
+static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
+{
+    uint16_t purple = lv_color_to_u16(lv_color_hex(SPRITES_VOICE_RGB));
+    uint16_t white = 0xFFFF;
+    float ri = R - V_BAND, rm = R - V_BAND / 2.0f;
+    float t0 = tanf(V_A0), t1 = tanf(V_A1);
+    // band, row by row: annulus span on the right, cut to the angle range
+    for (int y = (int)(cy - R); y < (int)(cy - ri * sinf(V_A0)) + 1; y++) {
+        float dy = cy - (y + 0.5f);   // up is positive
+        if (dy <= 0 || dy > R) continue;
+        float xo = sqrtf(R * R - dy * dy);
+        float xi = dy < ri ? sqrtf(ri * ri - dy * dy) : 0;
+        float lo = dy / t1, hi = dy / t0;   // angle <= 78, angle >= 12
+        if (xi > lo) lo = xi;
+        if (xo < hi) hi = xo;
+        if (lo < hi) vput_span(t, y, (int)lroundf(cx + lo), (int)lroundf(cx + hi), purple);
+    }
+    // round ends
+    vdisc(t, cx + rm * cosf(V_A0), cy - rm * sinf(V_A0), V_BAND / 2.0f, purple);
+    vdisc(t, cx + rm * cosf(V_A1), cy - rm * sinf(V_A1), V_BAND / 2.0f, purple);
+    // radial level bars, clamped inside the band (2 px clear each side)
+    int head = s_vhead;
+    for (int i = 0; i < V_BARS; i++) {
+        float a = V_A1 - (V_A1 - V_A0) * (i + 0.5f) / V_BARS;
+        float lvl = s_vhist[(head + V_BARS - i) % V_BARS] / 255.0f;
+        float hl = 2.0f + lvl * (V_BAND / 2.0f - 6.0f);       // half length
+        float ca = cosf(a), sa = sinf(a);
+        for (float r = rm - hl; r <= rm + hl; r += 1.0f) {
+            float px = cx + r * ca, py = cy - r * sa;
+            for (int yy = (int)lroundf(py) - 2; yy < (int)lroundf(py) + 2; yy++)
+                vput_span(t, yy, (int)lroundf(px) - 2, (int)lroundf(px) + 2, white);
+        }
+    }
+    // mic badge inside the arc, at 45 degrees
+    float bx = cx + (ri - 34) * 0.7071f, by = cy - (ri - 34) * 0.7071f;
+    vdisc(t, bx, by, V_BADGE_R, purple);
+    vmic(t, bx, by, white);
+}
+
+void sprites_voice_level(float level01)
+{
+    if (level01 < 0) level01 = 0;
+    if (level01 > 1) level01 = 1;
+    int h = (s_vhead + 1) % V_BARS;
+    s_vhist[h] = (uint8_t)(level01 * 255);
+    s_vhead = h;
+}
+
+void sprites_set_voice(bool on)
+{
+    if (s_voice_on == on) return;
+    if (!on) s_ov_reset = true;   // next frames clear whole rows (both buffers)
+    else memset(s_vhist, 0, sizeof(s_vhist));
+    s_voice_on = on;
+}
+
+void sprites_voice_render(uint16_t *rgb, uint8_t *alpha, int w, int h, int ox, int oy)
+{
+    memset(alpha, 0, (size_t)w * h);
+    vtarget_t t = { rgb, alpha, w, h };
+    voice_draw(&t, 233.0f - ox, 233.0f - oy, 233.0f - V_INSET);
+}
+
 static void stamp_overlay(uint8_t *buf, int w, int h)
 {
+    if (s_voice_on) {
+        vtarget_t t = { (uint16_t *)buf, NULL, w, h };
+        // full-height sets fill the glass; narrower ones get the arc on their own edge
+        voice_draw(&t, w / 2.0f, h / 2.0f, (w < h ? w : h) / 2.0f - V_INSET);
+    }
     if (s_r2_on) stamp_ring((uint16_t *)buf, w, h, (w < h ? w : h) / 2 - s_r2_inset, s_r2_width, s_r2_color);
     if (!s_ov_on) return;
     uint16_t *px = (uint16_t *)buf;
@@ -201,6 +337,80 @@ static void stamp_overlay(uint8_t *buf, int w, int h)
     }
 }
 
+// ------------------------------------------------------- quick-ask stills
+//
+// While a quick ask runs on home (SPRITES_HOLD_TALK), Wi-Fi is busy and the
+// card stays idle: the listening and thinking poses come from their first
+// frames, loaded into PSRAM beforehand, and the voice bars move by stamping
+// the shown frame again.
+static uint8_t *load_still_file(const char *path, int *w, int *h, bool player);
+static uint8_t *s_talk_still[2];          // SPR_LISTENING, SPR_THINKING
+static char s_talk_still_dir[64];
+static sprite_state_t s_still_shown = SPR_COUNT;
+
+static void load_talk_stills(void)
+{
+    if (!strcmp(s_talk_still_dir, s_dir)) return;   // this pal's are loaded
+    strlcpy(s_talk_still_dir, s_dir, sizeof(s_talk_still_dir));
+    static const sprite_state_t st[2] = { SPR_LISTENING, SPR_THINKING };
+    for (int i = 0; i < 2; i++) {
+        heap_caps_free(s_talk_still[i]);
+        char path[96];
+        int w = 0, h = 0;
+        snprintf(path, sizeof(path), "%s/%s.bin", s_talk_still_dir, NAMES[st[i]]);
+        s_talk_still[i] = load_still_file(path, &w, &h, true);
+        if (s_talk_still[i] && (w != s_w || h != s_h)) {
+            heap_caps_free(s_talk_still[i]);
+            s_talk_still[i] = NULL;
+        }
+    }
+    ESP_LOGI(TAG, "quick-ask stills: listening %s, thinking %s",
+             s_talk_still[0] ? "yes" : "no", s_talk_still[1] ? "yes" : "no");
+}
+
+static void spans_full(int slot)   // the next unpack into this buffer clears whole rows
+{
+    for (int y = 0; s_span[slot] && y < s_h; y++) { s_span[slot][2 * y] = 0; s_span[slot][2 * y + 1] = s_w; }
+}
+
+static void show_slot(int slot)
+{
+    lv_image_set_src(s_img, &s_dsc[slot]);
+    lv_obj_invalidate(s_img);
+    // mirrors: ask the parent (an image with no picture yet has no size, so it never looks visible)
+    for (int m = 0; m < 2; m++)
+        if (s_mirror[m] && lv_obj_is_visible(lv_obj_get_parent(s_mirror[m]))) lv_image_set_src(s_mirror[m], &s_dsc[slot]);
+}
+
+static void talk_step(int *slot)
+{
+    sprite_state_t want = s_want;
+    // listening while you hold BOOT; anything after (thinking, working) is the thinking still
+    int i = want == SPR_LISTENING ? 0 : 1;
+    if (!s_talk_still[i]) i ^= 1;   // the pal has no such row: the other pose
+    if (!s_talk_still[i]) i = -1;   // neither: the frame stays as it was, no arc stamped
+    if (i >= 0 && want != s_still_shown) {   // new pose: copy its still in (also wipes the old arc)
+        uint8_t *dst = s_buf[*slot];
+        memcpy(dst, s_talk_still[i], (size_t)s_w * s_h * 2);
+        spans_full(*slot);
+        if (s_ov_on || s_r2_on || s_voice_on) stamp_overlay(dst, s_w, s_h);
+        bsp_display_lock(-1);
+        show_slot(*slot);
+        bsp_display_unlock();
+        s_still_shown = want;
+        *slot ^= 1;
+        return;
+    }
+    // only stamp over a still of our own: a later still copy wipes it again
+    if (!s_voice_on || s_still_shown == SPR_COUNT) return;
+    int shown = *slot ^ 1;   // the frame LVGL has now: stamp the bars again in place
+    bsp_display_lock(-1);
+    stamp_overlay(s_buf[shown], s_w, s_h);
+    spans_full(shown);
+    lv_obj_invalidate(s_img);
+    bsp_display_unlock();
+}
+
 static void player_task(void *arg)
 {
     sprite_state_t cur = SPR_COUNT;
@@ -212,7 +422,23 @@ static void player_task(void *arg)
     for (;;) {
         // While a note records, the card belongs to the recorder: hold the
         // current frame instead of streaming 200 KB frames alongside it.
-        if (s_paused || held()) { vTaskDelay(pdMS_TO_TICKS(s_paused ? 100 : 20)); continue; }
+        if (s_paused || held()) {
+            // a persistent hold (a panel, the chat, a quick ask): no card reads
+            // for a while, so the internal DMA read buffer goes back to Wi-Fi
+            if ((s_hold & ~7u) && bounce) {
+                heap_caps_free(bounce);
+                bounce = NULL;
+            }
+            if (!s_paused && s_hold == SPRITES_HOLD_TALK) {
+                talk_step(&slot);
+                vTaskDelay(pdMS_TO_TICKS(80));
+                continue;
+            }
+            vTaskDelay(pdMS_TO_TICKS(s_paused ? 100 : 20));
+            continue;
+        }
+        s_still_shown = SPR_COUNT;
+        load_talk_stills();   // once per pal, while the card is free
         sprite_state_t want = s_want;
         bool low = s_low_color;
         if (want != cur || !f || (want == SPR_SLEEP && low != cur_low) || s_reopen) {
@@ -273,13 +499,9 @@ static void player_task(void *arg)
             f = NULL;
             continue;
         }
-        if (s_ov_on || s_r2_on) stamp_overlay(s_buf[slot], s_w, s_h);
+        if (s_ov_on || s_r2_on || s_voice_on) stamp_overlay(s_buf[slot], s_w, s_h);
         bsp_display_lock(-1);
-        lv_image_set_src(s_img, &s_dsc[slot]);
-        lv_obj_invalidate(s_img);
-        for (int m = 0; m < 2; m++)
-            // ask the parent: an image with no picture yet has no size, so it never looks visible
-            if (s_mirror[m] && lv_obj_is_visible(lv_obj_get_parent(s_mirror[m]))) lv_image_set_src(s_mirror[m], &s_dsc[slot]);
+        show_slot(slot);
         bsp_display_unlock();
         slot ^= 1;
         frame++;
@@ -328,14 +550,15 @@ bool sprites_set_pal(const char *pal)
     return true;
 }
 
-// First idle frame of a pal as a still picture (PSRAM, w x h RGB565), for the
-// Pals app and the Apps tile. Free with heap_caps_free.
-uint8_t *sprites_load_still(const char *pal, int *w, int *h)
+static uint8_t *load_still_file(const char *path, int *w, int *h, bool player)
 {
     sprite_hdr_t hd;
-    if (!storage_ready() || !read_hdr(pal, &hd)) return NULL;
-    char path[96];
-    snprintf(path, sizeof(path), "/sdcard/puffs/sprites/%s/idle.bin", pal);
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    bool hdr_ok = fread(&hd, sizeof(hd), 1, f) == 1 && !memcmp(hd.magic, "PSPR", 4) && (hd.version == 1 || hd.version == 2) &&
+                  hd.format == 0 && hd.w > 0 && hd.w <= 466 && hd.h > 0 && hd.h <= 466;
+    fclose(f);
+    if (!hdr_ok) return NULL;
     int fd = open(path, O_RDONLY);
     if (fd < 0) return NULL;
     size_t bytes = (size_t)hd.w * hd.h * 2;
@@ -344,7 +567,7 @@ uint8_t *sprites_load_still(const char *pal, int *w, int *h)
     if (ok && hd.version == 2) {
         uint32_t len = 0;
         stage = heap_caps_malloc(bytes + hd.h * 4, MALLOC_CAP_SPIRAM);
-        ok = stage && read(fd, &len, 4) == 4 && len <= bytes + hd.h * 4 && read_all(fd, stage, len) == len;
+        ok = stage && read(fd, &len, 4) == 4 && len <= bytes + hd.h * 4 && read_all_b(fd, stage, len, player) == len;
         // unpack without the span bookkeeping (buffer starts black)
         const uint8_t *p = stage, *end = stage + len;
         for (int y = 0; ok && y < hd.h; y++) {
@@ -356,7 +579,7 @@ uint8_t *sprites_load_still(const char *pal, int *w, int *h)
             p += n * 2;
         }
     } else if (ok) {
-        ok = read_all(fd, buf, bytes) == bytes;
+        ok = read_all_b(fd, buf, bytes, player) == bytes;
     }
     close(fd);
     heap_caps_free(stage);
@@ -364,6 +587,16 @@ uint8_t *sprites_load_still(const char *pal, int *w, int *h)
     *w = hd.w;
     *h = hd.h;
     return buf;
+}
+
+// First idle frame of a pal as a still picture (PSRAM, w x h RGB565), for the
+// Pals app and the Apps tile. Free with heap_caps_free.
+uint8_t *sprites_load_still(const char *pal, int *w, int *h)
+{
+    if (!storage_ready()) return NULL;
+    char path[96];
+    snprintf(path, sizeof(path), "/sdcard/puffs/sprites/%s/idle.bin", pal);
+    return load_still_file(path, w, h, false);
 }
 
 bool sprites_start(lv_obj_t *img)
