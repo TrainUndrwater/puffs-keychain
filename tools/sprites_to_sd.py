@@ -21,8 +21,17 @@ argument is the card, or any folder). Then pick the character on the device
 with CONFIG_PUFFS_SPRITE_SET (default "tansy"). If the files are missing, the
 keychain falls back to the simple drawn critter.
 
-File format (little-endian): "PSPR", version u8 = 1, format u8 (0 = RGB565),
-width u16, height u16, frames u16, loop_ms u16, then the frames, row by row.
+File format (little-endian): "PSPR", version u8, format u8 (0 = RGB565),
+width u16, height u16, frames u16, loop_ms u16, then the frames.
+  version 1: each frame is width x height RGB565 pixels, row by row.
+  version 2 (--packed, the default): each frame is u32 byte count, then per
+    row u16 first x, u16 count and that many RGB565 pixels. The black at both
+    ends of every row is left out (it's pixels off on the AMOLED), so frames
+    are about 40% of the size and read from the card that much faster.
+
+--shift-up N moves the picture up N pixels inside the frame (466 px sheets:
+12 puts the fox's ears about 15 px from the top and its base about 10 px
+from the bottom of the round screen).
 """
 from __future__ import annotations
 
@@ -48,8 +57,34 @@ def rgb565(img) -> bytes:
     return bytes(out)
 
 
+def packed(img) -> bytes:
+    """Version 2 frame: rows without their black ends."""
+    import numpy as np
+    px = np.asarray(img.convert("RGB"), dtype=np.uint16)
+    v = ((px[..., 0] & 0xF8) << 8) | ((px[..., 1] & 0xFC) << 3) | (px[..., 2] >> 3)
+    out = bytearray()
+    for row in v:
+        nz = np.flatnonzero(row)
+        if len(nz) == 0:
+            out += struct.pack("<HH", 0, 0)
+            continue
+        x0, x1 = int(nz[0]), int(nz[-1]) + 1
+        out += struct.pack("<HH", x0, x1 - x0) + row[x0:x1].astype("<u2").tobytes()
+    return struct.pack("<I", len(out)) + bytes(out)
+
+
+def shifted(img, up: int):
+    if not up:
+        return img
+    from PIL import Image
+    w, h = img.size
+    out = Image.new("RGB", (w, h))
+    out.paste(img.convert("RGB").crop((0, up, w, h)), (0, 0))
+    return out
+
+
 def convert(sheet_path: Path, dest: Path, name: str | None, frames: int | None,
-            rows: int | None = None) -> list[Path]:
+            rows: int | None = None, pack: bool = True, shift_up: int = 0) -> list[Path]:
     from PIL import Image  # needs: pip3 install pillow
     sheet = Image.open(sheet_path)
     w, h = sheet.size
@@ -68,9 +103,10 @@ def convert(sheet_path: Path, dest: Path, name: str | None, frames: int | None,
     for row, state in enumerate(STATES[:rows]):
         path = out_dir / f"{state}.bin"
         with open(path, "wb") as f:
-            f.write(b"PSPR" + struct.pack("<BBHHHH", 1, 0, size, size, n, LOOP_MS))
+            f.write(b"PSPR" + struct.pack("<BBHHHH", 2 if pack else 1, 0, size, size, n, LOOP_MS))
             for i in range(n):
-                f.write(rgb565(sheet.crop((i * size, row * size, (i + 1) * size, (row + 1) * size))))
+                cell = shifted(sheet.crop((i * size, row * size, (i + 1) * size, (row + 1) * size)), shift_up)
+                f.write(packed(cell) if pack else rgb565(cell))
         written.append(path)
     # Optional 8-color sleep loop for the screen's low-power mode, next to the
     # sheet as <name>-sleep8.png (one row). Copied 1:1: every pixel is already
@@ -98,8 +134,10 @@ def main(argv=None) -> int:
     p.add_argument("--rows", type=int, default=None, choices=[6, 8, 11, 12],
                    help="rows in the sheet (default: worked out; older sheets have 6 or 8)")
     p.add_argument("--frames", type=int, help="frames per state (default: worked out from the sheet)")
+    p.add_argument("--raw", action="store_true", help="write version 1 (full frames) for older firmware")
+    p.add_argument("--shift-up", type=int, default=0, help="move the picture up this many pixels")
     a = p.parse_args(argv)
-    files = convert(a.sheet, a.dest, a.name, a.frames, a.rows)
+    files = convert(a.sheet, a.dest, a.name, a.frames, a.rows, not a.raw, a.shift_up)
     total = sum(f.stat().st_size for f in files)
     print(f"wrote {len(files)} files, {total / 1048576:.1f} MB, to {files[0].parent}")
     return 0

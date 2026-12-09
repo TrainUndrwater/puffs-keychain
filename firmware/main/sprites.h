@@ -19,6 +19,7 @@ typedef enum {
 // which draws into `img` (an lv_image). Returns false if there are no sprites.
 bool sprites_start(lv_obj_t *img);
 bool sprites_active(void);
+int sprites_frame_w(void);   // 320 or 466 (full-height sets)
 void sprites_set_state(sprite_state_t st);
 // Extra images (up to 2: the notetaker face, the critter under the chat) that show the same frames.
 void sprites_pause(bool on);   // hold the current frame (card busy recording)

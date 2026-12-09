@@ -445,7 +445,7 @@ static void build_notes(void)
     at(s_n_face, 306, 178);
     if (sprites_active()) {
         lv_obj_t *mini = lv_image_create(s_n_face);
-        lv_image_set_scale(mini, 256 * 128 / 320);   // whole 320 px frame in 128 px
+        lv_image_set_scale(mini, 256 * 128 / sprites_frame_w());   // whole 320 px frame in 128 px
         lv_obj_center(mini);
         sprites_set_mirror(mini);
     } else {
@@ -605,7 +605,7 @@ static void build_chat(void)
     // starting down here closes chat. Without sprites, a grey grabber pill.
     if (sprites_active()) {
         lv_obj_t *mini = lv_image_create(chat);
-        lv_image_set_scale(mini, 256 * 112 / 320);   // ~112 px
+        lv_image_set_scale(mini, 256 * 112 / sprites_frame_w());   // ~112 px
         lv_obj_align(mini, LV_ALIGN_TOP_MID, 0, CHAT_LIST_H + 56 - 160);   // 320 px box, centred on y = CHAT_LIST_H + 56
         sprites_set_mirror(mini);
     } else {

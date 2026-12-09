@@ -48,7 +48,7 @@ static FILE *open_file(const char *name, sprite_hdr_t *h)
     snprintf(path, sizeof(path), "%s/%s.bin", s_dir, name);
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
-    if (fread(h, sizeof(*h), 1, f) != 1 || memcmp(h->magic, "PSPR", 4) || h->version != 1 || h->format != 0 ||
+    if (fread(h, sizeof(*h), 1, f) != 1 || memcmp(h->magic, "PSPR", 4) || (h->version != 1 && h->version != 2) || h->format != 0 ||
         h->w != s_w || h->h != s_h || h->frames == 0) {
         ESP_LOGW(TAG, "%s: bad header or size differs from idle.bin", path);
         fclose(f);
@@ -58,7 +58,41 @@ static FILE *open_file(const char *name, sprite_hdr_t *h)
 }
 
 static int64_t loop_read_us, n_loop_read;
-static uint8_t *bounce;                     // internal DMA buffer for card reads   // card time in the current loop
+static uint8_t *bounce;                     // internal DMA buffer for card reads
+static uint8_t *s_stage;                    // version 2: one packed frame, as read from the card
+
+// Read n bytes through the internal bounce buffer (reading straight into
+// PSRAM makes the SD driver fetch one 512-byte sector at a time).
+static size_t read_all(int fd, uint8_t *dst, size_t n)
+{
+    if (!bounce) bounce = heap_caps_malloc(BOUNCE_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!bounce) return read(fd, dst, n);
+    size_t got = 0;
+    ssize_t k;
+    while (got < n && (k = read(fd, bounce, n - got < BOUNCE_BYTES ? n - got : BOUNCE_BYTES)) > 0) {
+        memcpy(dst + got, bounce, k);
+        got += k;
+    }
+    return got;
+}
+
+// Version 2 frames are row-trimmed: per row, u16 first x and u16 count, then
+// that many RGB565 pixels; everything else is black (pixels off). A frame is
+// u32 byte count + rows. About 40% of a full frame, so it reads faster.
+static bool unpack_rows(const uint8_t *p, size_t len, uint8_t *dst, uint16_t w, uint16_t h)
+{
+    const uint8_t *end = p + len;
+    memset(dst, 0, (size_t)w * h * 2);
+    for (uint16_t y = 0; y < h; y++) {
+        if (end - p < 4) return false;
+        uint16_t x0 = p[0] | p[1] << 8, n = p[2] | p[3] << 8;
+        p += 4;
+        if (x0 + n > w || end - p < n * 2) return false;
+        memcpy(dst + ((size_t)y * w + x0) * 2, p, n * 2);
+        p += n * 2;
+    }
+    return true;
+}   // card time in the current loop
 
 static void player_task(void *arg)
 {
@@ -103,23 +137,20 @@ static void player_task(void *arg)
             lseek(fd, sizeof(h), SEEK_SET);
         }
         int64_t r0 = esp_timer_get_time();
-        // Read through a 16 KB internal DMA buffer: reading straight into the
-        // PSRAM frame makes the SD driver fetch one 512-byte sector at a time.
-        if (!bounce) bounce = heap_caps_malloc(BOUNCE_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
         size_t got = 0;
-        if (bounce) {
-            ssize_t k;
-            while (got < frame_bytes &&
-                   (k = read(fd, bounce, frame_bytes - got < BOUNCE_BYTES ? frame_bytes - got : BOUNCE_BYTES)) > 0) {
-                memcpy(s_buf[slot] + got, bounce, k);
-                got += k;
-            }
+        bool ok;
+        if (h.version == 2) {
+            uint32_t len = 0;
+            if (!s_stage) s_stage = heap_caps_malloc((size_t)s_w * s_h * 2 + s_h * 4, MALLOC_CAP_SPIRAM);
+            ok = s_stage && read(fd, &len, 4) == 4 && len <= (size_t)s_w * s_h * 2 + s_h * 4 &&
+                 read_all(fd, s_stage, len) == len && unpack_rows(s_stage, len, s_buf[slot], s_w, s_h);
         } else {
-            got = read(fd, s_buf[slot], frame_bytes);
+            got = read_all(fd, s_buf[slot], frame_bytes);
+            ok = got == frame_bytes;
         }
         loop_read_us += esp_timer_get_time() - r0;
         n_loop_read++;
-        if (got != frame_bytes) {
+        if (!ok) {
             fclose(f);
             f = NULL;
             continue;
@@ -150,7 +181,7 @@ bool sprites_start(lv_obj_t *img)
         return false;
     }
     sprite_hdr_t h;
-    bool ok = fread(&h, sizeof(h), 1, f) == 1 && !memcmp(h.magic, "PSPR", 4) && h.version == 1 && h.format == 0 &&
+    bool ok = fread(&h, sizeof(h), 1, f) == 1 && !memcmp(h.magic, "PSPR", 4) && (h.version == 1 || h.version == 2) && h.format == 0 &&
               h.w > 0 && h.w <= 466 && h.h > 0 && h.h <= 466;
     fclose(f);
     if (!ok) {
@@ -177,6 +208,7 @@ bool sprites_start(lv_obj_t *img)
 }
 
 bool sprites_active(void) { return s_active; }
+int sprites_frame_w(void) { return s_w; }
 void sprites_set_mirror(lv_obj_t *img)
 {
     for (int m = 0; m < 2; m++)
