@@ -41,7 +41,7 @@ LV_FONT_DECLARE(puffs_font_bold_22);   // big, readable chat text
 #define T_INK        0x2A2724
 #define T_SOON       0x6E6963
 #define CHAT_MAX     20
-#define CHAT_LIST_H  346      // chat bubbles above, the small critter below
+#define CHAT_LIST_H  400      // the chat scrolls above this; the grabber below
 
 static lv_obj_t *s_home, *s_apps, *s_pals, *s_notes, *s_chat_list, *s_chat_bfade, *s_settings;
 
@@ -431,6 +431,7 @@ static void tile_cb(lv_event_t *e)
 }
 
 #define APP_TILE 104
+#define APP_LABEL_FONT (&lv_font_montserrat_16)   // tile names, 14-17 px
 static lv_obj_t *app_tile(int i, int cx, int cy, uint32_t color, const char *symbol, const char *name, bool soon)
 {
     lv_obj_t *t = box(s_apps, APP_TILE, APP_TILE, 18, color);   // rounded square, not a circle
@@ -451,8 +452,8 @@ static lv_obj_t *app_tile(int i, int cx, int cy, uint32_t color, const char *sym
         lv_obj_center(icon);
     }
     if (name) {
-        lv_obj_t *l = label(s_apps, &lv_font_montserrat_20, A_INK, name);
-        at(l, cx, cy + APP_TILE / 2 + 20);
+        lv_obj_t *l = label(s_apps, APP_LABEL_FONT, A_INK, name);
+        at(l, cx, cy + APP_TILE / 2 + 17);
     }
     return t;
 }
@@ -805,11 +806,124 @@ static void notes_tick(bool rec)
 }
 
 // ------------------------------------------------------------------- chat
+//
+// Looks like iMessage: black, no header, messages use the full height. Your
+// bubbles sit on the right in blue, the pal's on the left in dark grey. Bubbles
+// from one sender stack close together; the last of a run gets Apple's curved
+// tail. One small grey timestamp opens each conversation. While the pal thinks,
+// a grey bubble with three bouncing dots.
+//
+// One palette and one set of fonts for the whole chat, so a light theme and
+// Inter can drop in later.
+#define CHAT_C_BG       0x000000
+#define CHAT_C_YOU      0x0A84FF   // iMessage blue (Puffs orange: 0xFF8A1F)
+#define CHAT_C_YOU_INK  0xFFFFFF
+#define CHAT_C_PAL      0x262628
+#define CHAT_C_PAL_INK  0xFFFFFF
+#define CHAT_C_TIME     0x8E8E93   // timestamp and the empty-chat hint
+#define CHAT_C_DOTS     0x8E8E93   // typing indicator dots
+#define CHAT_C_GRABBER  0x9A9A9A
+#define CHAT_C_SCROLL   0xFFFFFF
 
-// big, centred bubbles (avatar/nav/3-chat-big-bubbles.png)
-#define C_YOU      0xEE8A2A
-#define C_PAL      0xF3EDE4
-#define C_PAL_INK  0x2A2724
+#define CHAT_FONT_BASE  lv_font_montserrat_22   // bubble text (copied, with a fallback for curly quotes)
+#define CHAT_FONT_TIME  (&lv_font_montserrat_16)
+#define CHAT_FONT_HINT  (&s_chat_font)
+
+// Layout (466 x 466 round glass). The column is 322 wide, x 72..394; the newest
+// bubble's bottom edge sits at y = 388 (78 px up from the bottom).
+#define CHAT_COL_X      72
+#define CHAT_COL_W      322
+#define CHAT_LIST_W     420                              // scrollbar lands at x ~ 416
+#define CHAT_PAD_BOTTOM 12                               // CHAT_LIST_H - 12 = 388
+#define CHAT_PAD_TOP    56                               // oldest message clears the top fade
+#define CHAT_FADE_H     44                               // black-to-clear strip at the top
+#define CHAT_BUBBLE_MAX (CHAT_COL_W * 80 / 100)          // 257
+#define CHAT_PAD_H      16
+#define CHAT_PAD_V      11
+#define CHAT_LINE_GAP   2                                // extra px between wrapped lines
+#define CHAT_GAP_SAME   5                                // same sender, stacked
+#define CHAT_GAP_GROUP  14                               // between senders
+#define CHAT_GAP_TIME   18                               // above a timestamp
+#define CHAT_GAP_AFTER_TIME 8
+#define CHAT_TAIL_OUT   9                                // how far the tail tip sticks out
+#define CHAT_TAIL_UP    18                               // where the tail leaves the bubble's side
+#define CHAT_CONV_GAP_MS (30 * 60 * 1000)                // a pause this long starts a new conversation
+
+enum { KIND_NONE, KIND_HINT, KIND_TIME, KIND_YOU, KIND_PAL };
+
+static lv_font_t s_chat_font;      // CHAT_FONT_BASE + fallback for curly quotes, ellipsis, degree
+static int s_bubble_r;             // corner radius: half a one-line bubble
+static lv_image_dsc_t s_tail_dsc[2];   // [0] yours (bottom-right), [1] the pal's (bottom-left)
+static int64_t s_last_msg_ms;      // uptime of the newest bubble, 0 = no conversation yet
+
+// Apple's "swoosh" tail, drawn once into PSRAM as ARGB8888 with 4x4
+// supersampling. In tail space (x outward from the bubble's side, y up from its
+// bottom): the square under the bubble's rounded corner, plus a horn that
+// leaves the side CHAT_TAIL_UP px up, curves concavely outward and ends in a
+// point at the bottom, CHAT_TAIL_OUT px past the bubble.
+static bool tail_inside(float x, float y, float r)
+{
+    if (y < 0 || y > r) return false;
+    if (x >= -r && x <= 0) return true;                       // squared-off corner
+    const float out = CHAT_TAIL_OUT, ht = CHAT_TAIL_UP;
+    if (x < 0 || x > out || y > ht) return false;
+    // concave edge: outside a circle tangent to the side at (0, ht) through the tip (out, 0)
+    float cx = (out * out + ht * ht) / (2 * out), cy = ht;
+    return (x - cx) * (x - cx) + (y - cy) * (y - cy) > cx * cx;
+}
+
+static void make_tail(lv_image_dsc_t *dsc, uint32_t rgb, bool left)
+{
+    const int r = s_bubble_r, w = r + CHAT_TAIL_OUT, h = r;
+    uint32_t *px = heap_caps_malloc((size_t)w * h * 4, MALLOC_CAP_SPIRAM);
+    if (!px) return;
+    for (int j = 0; j < h; j++) {
+        for (int i = 0; i < w; i++) {
+            int hits = 0;
+            for (int sy = 0; sy < 4; sy++)
+                for (int sx = 0; sx < 4; sx++) {
+                    float x = i + (sx + 0.5f) / 4 - r;      // image column -> tail x (bubble side at 0)
+                    float y = h - (j + (sy + 0.5f) / 4);   // image row -> height above the bottom
+                    hits += tail_inside(x, y, r);
+                }
+            int col = left ? w - 1 - i : i;
+            px[j * w + col] = ((uint32_t)(hits * 255 / 16) << 24) | (rgb & 0xFFFFFF);
+        }
+    }
+    *dsc = (lv_image_dsc_t){
+        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = w, .h = h, .stride = w * 4 },
+        .data_size = (uint32_t)w * h * 4,
+        .data = (const uint8_t *)px,
+    };
+}
+
+static int kind_of(lv_obj_t *o) { return o ? (int)(intptr_t)lv_obj_get_user_data(o) : KIND_NONE; }
+
+// Spacing and tails follow who sent what: close stacks within a run, a wider
+// gap between runs, and a tail only on the last bubble of a run.
+static void regroup(void)
+{
+    uint32_t n = lv_obj_get_child_count(s_chat_list);
+    int prev = KIND_NONE;
+    for (uint32_t i = 0; i < n; i++) {
+        lv_obj_t *row = lv_obj_get_child(s_chat_list, i);
+        int k = kind_of(row);
+        int next = i + 1 < n ? kind_of(lv_obj_get_child(s_chat_list, i + 1)) : KIND_NONE;
+        int gap = prev == KIND_NONE ? 0
+                : k == KIND_TIME    ? CHAT_GAP_TIME
+                : prev == KIND_TIME ? CHAT_GAP_AFTER_TIME
+                : prev == k         ? CHAT_GAP_SAME : CHAT_GAP_GROUP;
+        if (lv_obj_get_style_margin_top(row, 0) != gap) lv_obj_set_style_margin_top(row, gap, 0);
+        if (k == KIND_YOU || k == KIND_PAL) {
+            lv_obj_t *tail = lv_obj_get_child(row, 1);
+            if (tail) {
+                if (next == k) lv_obj_add_flag(tail, LV_OBJ_FLAG_HIDDEN);
+                else lv_obj_remove_flag(tail, LV_OBJ_FLAG_HIDDEN);
+            }
+        }
+        prev = k;
+    }
+}
 
 // Swipe up in the chat: when you're already at the newest message (where
 // it opens), an upward swipe closes the chat. Higher up, it scrolls.
@@ -838,27 +952,43 @@ static void chat_scroll_cb(lv_event_t *e)
     else lv_obj_remove_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
 }
 
+static void chat_hint(void)
+{
+    lv_obj_t *empty = label(s_chat_list, CHAT_FONT_HINT, CHAT_C_TIME, "Hold the button\nto ask Claude.");
+    lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_user_data(empty, (void *)(intptr_t)KIND_HINT);
+}
+
 static void build_chat(void)
 {
+    // bubble text: the built-in font, falling back to Puffs' bold 22 for the
+    // few glyphs it lacks (curly quotes, ellipsis, degree sign)
+    s_chat_font = CHAT_FONT_BASE;
+    s_chat_font.fallback = &puffs_font_bold_22;
+    s_bubble_r = (lv_font_get_line_height(&s_chat_font) + 2 * CHAT_PAD_V + 1) / 2;
+    make_tail(&s_tail_dsc[0], CHAT_C_YOU, false);
+    make_tail(&s_tail_dsc[1], CHAT_C_PAL, true);
+
     // a black full-screen sheet on home that slides down from the top
-    s_chat_sheet = box(s_home, 466, 466, 0, 0x000000);
+    s_chat_sheet = box(s_home, 466, 466, 0, CHAT_C_BG);
     lv_obj_center(s_chat_sheet);
     lv_obj_add_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN);
     lv_obj_t *chat = s_chat_sheet;
 
-    // a scrolling column, clipped at y = 404 so it never covers the grabber.
-    // The newest message's bottom edge sits at y = 392. It is 426 wide with a
-    // 40 px left pad so bubbles stay centred on 233 and the scrollbar lands at x ~ 420.
+    // a scrolling column from the very top down to y = CHAT_LIST_H, above the
+    // grabber. Rows are the 322 px column (x 72..394); the newest bubble's
+    // bottom edge sits at y = 388.
     s_chat_list = lv_obj_create(chat);
     lv_obj_remove_style_all(s_chat_list);
-    lv_obj_set_size(s_chat_list, 426, CHAT_LIST_H);
+    lv_obj_set_size(s_chat_list, CHAT_LIST_W, CHAT_LIST_H);
     lv_obj_set_pos(s_chat_list, 0, 0);
-    lv_obj_set_style_pad_left(s_chat_list, 40, 0);
+    lv_obj_set_style_pad_left(s_chat_list, CHAT_COL_X, 0);
+    lv_obj_set_style_pad_right(s_chat_list, CHAT_LIST_W - CHAT_COL_X - CHAT_COL_W, 0);
     lv_obj_set_flex_flow(s_chat_list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_chat_list, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(s_chat_list, 14, 0);
-    lv_obj_set_style_pad_top(s_chat_list, 120, 0);
-    lv_obj_set_style_pad_bottom(s_chat_list, 12, 0);
+    lv_obj_set_style_pad_row(s_chat_list, 0, 0);   // gaps are per row (regroup)
+    lv_obj_set_style_pad_top(s_chat_list, CHAT_PAD_TOP, 0);
+    lv_obj_set_style_pad_bottom(s_chat_list, CHAT_PAD_BOTTOM, 0);
     // dragging anywhere but the grabber scrolls the history (with momentum)
     lv_obj_add_flag(s_chat_list, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM);
     lv_obj_remove_flag(s_chat_list, LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -866,36 +996,34 @@ static void build_chat(void)
     lv_obj_set_scrollbar_mode(s_chat_list, LV_SCROLLBAR_MODE_ACTIVE);
     lv_obj_set_style_width(s_chat_list, 4, LV_PART_SCROLLBAR);
     lv_obj_set_style_radius(s_chat_list, 2, LV_PART_SCROLLBAR);
-    lv_obj_set_style_bg_color(s_chat_list, lv_color_hex(COL_TEXT), LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_color(s_chat_list, lv_color_hex(CHAT_C_SCROLL), LV_PART_SCROLLBAR);
     lv_obj_set_style_bg_opa(s_chat_list, 71, LV_PART_SCROLLBAR);    // ~28%
-    lv_obj_set_style_pad_top(s_chat_list, 110, LV_PART_SCROLLBAR);  // 200 px track from y = 110
-    lv_obj_set_style_pad_bottom(s_chat_list, CHAT_LIST_H - 300, LV_PART_SCROLLBAR);
+    lv_obj_set_style_pad_top(s_chat_list, 110, LV_PART_SCROLLBAR);  // track y 110..320
+    lv_obj_set_style_pad_bottom(s_chat_list, CHAT_LIST_H - 320, LV_PART_SCROLLBAR);
     lv_obj_set_style_pad_right(s_chat_list, 2, LV_PART_SCROLLBAR);
     lv_obj_add_event_cb(s_chat_list, chat_scroll_cb, LV_EVENT_SCROLL, NULL);
     lv_obj_add_event_cb(s_chat_list, chat_swipe_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(s_chat_list, chat_swipe_cb, LV_EVENT_RELEASED, NULL);
 
-    // older messages fade out at the top
-    lv_obj_t *fade = box(chat, 466, 120, 0, 0x000000);
+    // a short fade at the top so scrolled messages don't clip hard on the glass
+    lv_obj_t *fade = box(chat, 466, CHAT_FADE_H, 0, CHAT_C_BG);
     lv_obj_set_style_bg_grad_dir(fade, LV_GRAD_DIR_VER, 0);
-    lv_obj_set_style_bg_grad_color(fade, lv_color_black(), 0);
+    lv_obj_set_style_bg_grad_color(fade, lv_color_hex(CHAT_C_BG), 0);
     lv_obj_set_style_bg_main_opa(fade, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_grad_opa(fade, LV_OPA_TRANSP, 0);
     lv_obj_set_pos(fade, 0, 0);
 
-    // when scrolled back from the newest, fade the bottom edge (y 376-404)
-    s_chat_bfade = box(chat, 466, 28, 0, 0x000000);
+    // when scrolled back from the newest, fade the bottom edge too
+    s_chat_bfade = box(chat, 466, 28, 0, CHAT_C_BG);
     lv_obj_set_style_bg_grad_dir(s_chat_bfade, LV_GRAD_DIR_VER, 0);
-    lv_obj_set_style_bg_grad_color(s_chat_bfade, lv_color_black(), 0);
+    lv_obj_set_style_bg_grad_color(s_chat_bfade, lv_color_hex(CHAT_C_BG), 0);
     lv_obj_set_style_bg_main_opa(s_chat_bfade, LV_OPA_TRANSP, 0);
     lv_obj_set_style_bg_grad_opa(s_chat_bfade, LV_OPA_COVER, 0);
     lv_obj_set_pos(s_chat_bfade, 0, CHAT_LIST_H - 28);
     lv_obj_add_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
 
-    // The critter shrinks to the bottom of the chat and is its handle: a drag
-    // starting down here closes chat. Without sprites, a grey grabber pill.
-    // a plain grabber at the bottom; the sheet is solid black edge to edge
-    lv_obj_t *grab = box(chat, 120, 5, 3, 0x9A9A9A);
+    // a grabber pill at the bottom: a drag starting down here closes the chat
+    lv_obj_t *grab = box(chat, 120, 5, 3, CHAT_C_GRABBER);
     lv_obj_set_pos(grab, 173, 430);
     lv_obj_t *zone = box(chat, 466, 466 - CHAT_LIST_H, 0, 0);
     lv_obj_set_style_bg_opa(zone, LV_OPA_TRANSP, 0);
@@ -907,40 +1035,116 @@ static void build_chat(void)
     lv_obj_add_event_cb(zone, drag_cb, LV_EVENT_PRESSING, NULL);
     lv_obj_add_event_cb(zone, drag_cb, LV_EVENT_RELEASED, NULL);
 
-    lv_obj_t *empty = label(s_chat_list, &puffs_font_bold_22, COL_MUTED, "Hold the button\nto ask Claude.");
-    lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
+    chat_hint();
 }
 
-// The pal's replies get a big cream bubble, nearly the width of the glass.
-#define PAL_BUBBLE_W 320
+// A transparent row the width of the column, so each bubble can hug its side.
+static lv_obj_t *chat_row(int kind)
+{
+    lv_obj_t *row = lv_obj_create(s_chat_list);
+    lv_obj_remove_style_all(row);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(row, LV_OBJ_FLAG_OVERFLOW_VISIBLE);   // the tail pokes out past the column
+    lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_user_data(row, (void *)(intptr_t)kind);
+    return row;
+}
+
+// One small centred timestamp opens each conversation ("Today 9:41 PM").
+static void maybe_timestamp(void)
+{
+    int64_t now = esp_timer_get_time() / 1000;
+    bool fresh = s_last_msg_ms == 0 || now - s_last_msg_ms > CHAT_CONV_GAP_MS;
+    s_last_msg_ms = now;
+    uint32_t n = lv_obj_get_child_count(s_chat_list);
+    if (!fresh || (n && kind_of(lv_obj_get_child(s_chat_list, n - 1)) == KIND_TIME)) return;
+    char t[24] = "Today";
+    time_t wall = time(NULL);
+    if (wall > 1735689600) {   // after 2025: the clock has been set
+        struct tm tm;
+        localtime_r(&wall, &tm);
+        int h = tm.tm_hour % 12;
+        snprintf(t, sizeof(t), "Today %d:%02d %s", h ? h : 12, tm.tm_min, tm.tm_hour < 12 ? "AM" : "PM");
+    }
+    lv_obj_t *row = chat_row(KIND_TIME);
+    lv_obj_t *l = label(row, CHAT_FONT_TIME, CHAT_C_TIME, t);
+    lv_obj_set_width(l, LV_PCT(100));
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+}
+
+// A bubble at the bottom of the chat; returns its label. Yours: right, blue.
+// The pal's: left, dark grey. Each has its tail, shown when it ends a run.
 static lv_obj_t *bubble(const char *text, bool you)
 {
-    lv_obj_t *b = box(s_chat_list, you ? LV_SIZE_CONTENT : PAL_BUBBLE_W, LV_SIZE_CONTENT,
-                      you ? LV_RADIUS_CIRCLE : 30, you ? C_YOU : C_PAL);
-    lv_obj_set_style_max_width(b, you ? 270 : PAL_BUBBLE_W, 0);
-    lv_obj_set_style_translate_x(b, you ? 26 : -8, 0);   // yours lean right, the pal's lean left
-    lv_obj_set_style_pad_hor(b, 22, 0);
-    lv_obj_set_style_pad_ver(b, 13, 0);
-    lv_obj_t *l = label(b, &puffs_font_bold_22, you ? 0xFFFFFF : C_PAL_INK, text);
+    lv_obj_t *row = chat_row(you ? KIND_YOU : KIND_PAL);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, you ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    lv_obj_t *b = box(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT, s_bubble_r, you ? CHAT_C_YOU : CHAT_C_PAL);
+    lv_obj_set_style_max_width(b, CHAT_BUBBLE_MAX, 0);
+    lv_obj_set_style_pad_hor(b, CHAT_PAD_H, 0);
+    lv_obj_set_style_pad_ver(b, CHAT_PAD_V, 0);
+    lv_obj_t *l = label(b, &s_chat_font, you ? CHAT_C_YOU_INK : CHAT_C_PAL_INK, text);
     lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
-    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_line_space(l, 29 - lv_font_get_line_height(&puffs_font_bold_22), 0);   // 29 px lines
-    if (you) {
-        lv_obj_set_width(l, LV_SIZE_CONTENT);
-        lv_obj_set_style_max_width(l, 270 - 44, 0);
-    } else {
-        lv_obj_set_width(l, PAL_BUBBLE_W - 44);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_style_text_line_space(l, CHAT_LINE_GAP, 0);
+    lv_obj_set_width(l, LV_SIZE_CONTENT);
+    lv_obj_set_style_max_width(l, CHAT_BUBBLE_MAX - 2 * CHAT_PAD_H, 0);
+
+    lv_image_dsc_t *td = &s_tail_dsc[you ? 0 : 1];
+    if (td->data) {
+        lv_obj_t *tail = lv_image_create(row);
+        lv_obj_remove_flag(tail, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(tail, LV_OBJ_FLAG_FLOATING);   // outside the row's flex
+        lv_image_set_src(tail, td);
+        if (you) lv_obj_align(tail, LV_ALIGN_BOTTOM_RIGHT, CHAT_TAIL_OUT, 0);
+        else lv_obj_align(tail, LV_ALIGN_BOTTOM_LEFT, -CHAT_TAIL_OUT, 0);
     }
+    s_last_msg_ms = esp_timer_get_time() / 1000;
+    regroup();
     return l;
+}
+
+static void row_delete(lv_obj_t *lbl)
+{
+    if (lbl) lv_obj_delete(lv_obj_get_parent(lv_obj_get_parent(lbl)));   // label -> bubble -> row
+}
+
+// Apple's typing indicator: three grey dots in the pal's bubble, bouncing one
+// after another, until the first words of the answer replace them.
+static void dot_exec(void *o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
+static lv_obj_t *typing_dots(lv_obj_t *bub)
+{
+    const int d = 10, gap = 6;
+    lv_obj_t *c = lv_obj_create(bub);
+    lv_obj_remove_style_all(c);
+    lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(c, 3 * d + 2 * gap, lv_font_get_line_height(&s_chat_font));
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *dot = box(c, d, d, LV_RADIUS_CIRCLE, CHAT_C_DOTS);
+        lv_obj_align(dot, LV_ALIGN_LEFT_MID, i * (d + gap), 0);
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, dot);
+        lv_anim_set_exec_cb(&a, dot_exec);
+        lv_anim_set_values(&a, 0, -5);
+        lv_anim_set_duration(&a, 300);
+        lv_anim_set_reverse_duration(&a, 300);
+        lv_anim_set_repeat_delay(&a, 600);
+        lv_anim_set_delay(&a, i * 150);
+        lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+        lv_anim_start(&a);
+    }
+    return c;
 }
 
 // One ask in the chat: your bubble appears as soon as you start talking and
 // fills in with rough captions; when the Mac has the real transcript the
 // pal's bubble appears and types itself out a few words at a time, in step
 // with the voice (each spoken sentence arrives with how long it plays).
-#define ONE_SEC "One sec\xE2\x80\xA6"   // the pal's bubble until the answer types out
 static lv_obj_t *s_you;                  // your bubble's label during an ask
 static lv_obj_t *s_live;                 // label of the newest reply (may still be typing)
+static lv_obj_t *s_live_dots;            // the typing indicator in s_live's bubble, until words arrive
 static enum { TURN_NONE, TURN_LISTENING, TURN_REPLYING } s_turn;
 static char s_live_text[640];
 static size_t s_live_len, s_live_shown;
@@ -948,10 +1152,18 @@ static float s_live_rate, s_live_carry;  // characters per nav_tick (100 ms)
 
 static void make_room(void)
 {
-    if (s_chat_count == 0) lv_obj_clean(s_chat_list);   // drop the "hold the button" hint
-    while (s_chat_count >= CHAT_MAX) {                  // keep the newest CHAT_MAX exchanges
-        lv_obj_delete(lv_obj_get_child(s_chat_list, 0));
-        lv_obj_delete(lv_obj_get_child(s_chat_list, 0));
+    if (s_chat_count == 0) {   // drop the "hold the button" hint (and any stray timestamp)
+        lv_obj_clean(s_chat_list);
+        s_last_msg_ms = 0;
+    }
+    while (s_chat_count >= CHAT_MAX) {   // keep the newest CHAT_MAX exchanges
+        // the oldest exchange: your bubble and the reply under it. A timestamp
+        // at the top stays unless the next exchange opens a conversation of its own.
+        uint32_t at = kind_of(lv_obj_get_child(s_chat_list, 0)) == KIND_TIME ? 1 : 0;
+        lv_obj_t *c;
+        if ((c = lv_obj_get_child(s_chat_list, at)) && kind_of(c) == KIND_YOU) lv_obj_delete(c);
+        while ((c = lv_obj_get_child(s_chat_list, at)) && kind_of(c) == KIND_PAL) lv_obj_delete(c);
+        if (at && kind_of(lv_obj_get_child(s_chat_list, 1)) != KIND_YOU) lv_obj_delete(lv_obj_get_child(s_chat_list, 0));
         s_chat_count--;
     }
 }
@@ -963,10 +1175,17 @@ static void follow(void)
 
 static void live_show(void)
 {
+    if (!s_live_shown) return;   // still the bouncing dots
+    if (s_live_dots) {
+        lv_obj_delete(s_live_dots);
+        s_live_dots = NULL;
+        lv_obj_remove_flag(s_live, LV_OBJ_FLAG_HIDDEN);
+    }
     char buf[sizeof(s_live_text)];
     memcpy(buf, s_live_text, s_live_shown);
     buf[s_live_shown] = 0;
-    lv_label_set_text(s_live, s_live_shown ? buf : ONE_SEC);
+    lv_label_set_text(s_live, buf);
+    s_last_msg_ms = esp_timer_get_time() / 1000;
     follow();
 }
 
@@ -991,7 +1210,9 @@ static void reply_arrived(void)
 
 static void start_reply(void)
 {
-    s_live = bubble(ONE_SEC, false);
+    s_live = bubble("", false);
+    lv_obj_add_flag(s_live, LV_OBJ_FLAG_HIDDEN);
+    s_live_dots = typing_dots(lv_obj_get_parent(s_live));
     s_live_len = s_live_shown = 0;
     s_live_text[0] = 0;
     s_turn = TURN_REPLYING;
@@ -1004,8 +1225,10 @@ void nav_chat_listen(void)
     chat_touched();
     live_flush();
     make_room();
+    maybe_timestamp();
     s_you = bubble("...", true);
     s_live = NULL;
+    s_live_dots = NULL;
     s_turn = TURN_LISTENING;
     s_chat_count++;
     scroll_newest();
@@ -1027,7 +1250,7 @@ void nav_chat_heard(const char *you)
     bsp_display_lock(-1);
     if (s_turn == TURN_NONE) nav_chat_listen();
     if (s_turn == TURN_LISTENING) start_reply();
-    // the Mac's transcript replaces the rough caption (still "One sec..." below it)
+    // the Mac's transcript replaces the rough caption (the dots still below it)
     if (s_turn == TURN_REPLYING && s_you && you && *you) lv_label_set_text(s_you, you);
     follow();
     bsp_display_unlock();
@@ -1037,7 +1260,7 @@ void nav_chat_released(void)
 {
     bsp_display_lock(-1);
     chat_touched();
-    if (s_turn == TURN_LISTENING) start_reply();   // "One sec..." under your words
+    if (s_turn == TURN_LISTENING) start_reply();   // the typing dots under your words
     bsp_display_unlock();
 }
 
@@ -1084,19 +1307,26 @@ void nav_chat_end(const char *you, const char *claude)
     bsp_display_lock(-1);
     bool have_answer = claude && *claude;
     if (s_turn == TURN_REPLYING && !have_answer && s_live_len == 0 && s_live) {
-        // let go, then cancelled or too short: take "One sec..." back out
-        lv_obj_delete(lv_obj_get_parent(s_live));
+        // let go, then cancelled or too short: take the typing dots back out
+        row_delete(s_live);
         s_live = NULL;
+        s_live_dots = NULL;
         s_turn = TURN_LISTENING;
     }
     if (s_turn == TURN_LISTENING && !have_answer) {
         // too short or cancelled: take your bubble back out
-        lv_obj_delete(lv_obj_get_parent(s_you));
+        row_delete(s_you);
+        s_you = NULL;
         s_chat_count--;
+        uint32_t n = lv_obj_get_child_count(s_chat_list);
         if (s_chat_count == 0) {
-            lv_obj_t *empty = label(s_chat_list, &puffs_font_bold_22, COL_MUTED, "Hold the button\nto ask Claude.");
-            lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
+            lv_obj_clean(s_chat_list);
+            s_last_msg_ms = 0;
+            chat_hint();
+        } else if (n && kind_of(lv_obj_get_child(s_chat_list, n - 1)) == KIND_TIME) {
+            lv_obj_delete(lv_obj_get_child(s_chat_list, n - 1));   // a timestamp with nothing under it
         }
+        regroup();
         s_turn = TURN_NONE;
         bsp_display_unlock();
         return;
@@ -1107,6 +1337,7 @@ void nav_chat_end(const char *you, const char *claude)
             return;
         }
         make_room();
+        maybe_timestamp();
         s_you = bubble("...", true);
         s_chat_count++;
         s_turn = TURN_LISTENING;

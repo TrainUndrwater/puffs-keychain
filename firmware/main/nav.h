@@ -33,7 +33,7 @@ void nav_add_chat(const char *you, const char *claude);
 // Live chat while a quick ask plays out (safe from any task):
 //   listen:  you started talking; your bubble appears
 //   partial: rough caption of what you've said so far
-//   heard:   the Mac's transcript; the pal's bubble appears with "..."
+//   heard:   the Mac's transcript; the pal's typing bubble appears
 //   say:     one spoken sentence and how long its audio lasts; it types out
 //            a few words at a time over that long, in step with the voice
 //   end:     the whole answer (fills in anything not streamed), or NULL
@@ -43,9 +43,9 @@ void nav_chat_heard(const char *you);
 void nav_chat_say(const char *sentence, int ms);
 void nav_chat_end(const char *you, const char *claude);
 // Push-to-talk (milestone 5):
-//   released: BOOT let go; the pal's "One sec..." bubble goes under yours
+//   released: BOOT let go; the pal's typing bubble (three bouncing dots) goes under yours
 //   show:     the answer has started: if the chat is shut it springs down
-//             (say does this too); the reply types out in a big cream bubble
+//             (say does this too); the reply types out in the pal's grey bubble
 //   open:     the chat sheet is out (any amount)
 // While BOOT is held with the chat open, the purple voice arc, level bars and
 // mic badge show over it (nav_tick). The open chat goes back to the pal on a
