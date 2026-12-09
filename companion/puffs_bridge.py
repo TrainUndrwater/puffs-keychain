@@ -49,7 +49,7 @@ BRIDGE_DEFAULTS = {
     "brain": "api",                # "api" (straight to Claude), "claude-code" (can edit files), or "command"
     "claude_bin": "claude",
     "claude_tools": "Read(./**),Write(./**),Edit(./**),Glob,Grep",   # vault only
-    "api_model": "claude-opus-5-5",
+    "api_model": "claude-sonnet-5-5",   # talk brain: Sonnet for speed (owner, 9 Dec)
     "brain_cmd": "",               # for brain = "command": reads prompt on stdin
     "tts": "say",                  # "say" (macOS voice) or "command"
     "voice": "",                   # e.g. "Samantha"; empty = system default
