@@ -854,7 +854,7 @@ void avatar_talk_heard(const char *heard)
     if (s_heard_shown > strlen(heard) || strncmp(heard, s_heard_want, s_heard_shown)) s_heard_shown = 0;
     strlcpy(s_heard_want, heard, sizeof(s_heard_want));
     if (s_heard_shown > strlen(s_heard_want)) s_heard_shown = strlen(s_heard_want);
-    if (!s_heard_timer) s_heard_timer = lv_timer_create(heard_tick, 75, NULL);   // ~13 words a second
+    if (!s_heard_timer) s_heard_timer = lv_timer_create(heard_tick, 107, NULL);   // ~9 words a second (30% slower, owner 9 Dec)
     lv_timer_resume(s_heard_timer);
     if (!s_heard_shown) heard_tick(s_heard_timer);   // the first word at once
     bsp_display_unlock();

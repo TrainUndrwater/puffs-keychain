@@ -1945,7 +1945,7 @@ bool nav_chat_open(void) { return s_v[SHEET_CHAT] > 0; }
 #else
 #define NAV_SPEAKER 0
 #endif
-#define TYPE_CHARS_PER_TICK 4.5f   // no voice to keep pace with: ~45 characters a second
+#define TYPE_CHARS_PER_TICK 3.2f   // no voice to keep pace with: ~32 characters a second (30% slower, owner 9 Dec)
 
 void nav_chat_say(const char *sentence, int ms)
 {
@@ -2019,7 +2019,7 @@ void nav_chat_end(const char *you, const char *claude)
         // nothing was streamed (an older bridge): type the whole answer out briskly
         snprintf(s_live_text, sizeof(s_live_text), "%s", claude);
         s_live_len = strlen(s_live_text);
-        s_live_rate = NAV_SPEAKER ? 6 : TYPE_CHARS_PER_TICK;
+        s_live_rate = NAV_SPEAKER ? 4.2f : TYPE_CHARS_PER_TICK;
         s_live_carry = 0;
     }
     s_turn = TURN_NONE;
