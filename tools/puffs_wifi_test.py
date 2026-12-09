@@ -16,11 +16,16 @@ import time
 import urllib.request
 from pathlib import Path
 
+sys_path_dir = Path(__file__).resolve().parent
+import sys
+sys.path.insert(0, str(sys_path_dir))
+from puffs_host import keychain_base
+
 cfg = json.loads((Path.home() / ".config/puffs/config.json").read_text())
 ap = argparse.ArgumentParser()
 ap.add_argument("--host", help="the keychain's IP address (from its log or your router), instead of puffs.local")
 args = ap.parse_args()
-base, token = cfg.get("device", "http://puffs.local").rstrip("/"), cfg["token"]
+base, token = keychain_base(cfg.get("device", "http://puffs.local")), cfg["token"]
 if args.host:
     base = "http://" + args.host
 

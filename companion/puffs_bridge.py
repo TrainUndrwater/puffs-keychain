@@ -172,6 +172,25 @@ def echo_line(question: str, width: int = 60) -> str:
     return text if len(text) <= width else text[:width - 3].rsplit(" ", 1)[0] + "..."
 
 
+BOARD_IP_FILE = Path("~/.config/puffs/board_ip").expanduser()
+_board_ip = ""
+
+
+def remember_board_ip(ip: str) -> None:
+    """The keychain's address changes when the router hands out a new one:
+    note it each time the keychain checks in, so the Mac tools can fall back
+    to it when puffs.local doesn't resolve. Never hardcoded."""
+    global _board_ip
+    if not ip or ip == _board_ip:
+        return
+    _board_ip = ip
+    try:
+        BOARD_IP_FILE.parent.mkdir(parents=True, exist_ok=True)
+        BOARD_IP_FILE.write_text(ip + "\n")
+    except OSError:
+        pass
+
+
 def device_text(text: str | None) -> str | None:
     """The keychain's fonts are plain ASCII, so tidy up what it shows."""
     if not text:
@@ -788,7 +807,10 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
         def _authorized(self) -> bool:
             tok = cfg["token"]
             got = self.headers.get("X-Puffs-Token", "").encode("utf-8", "replace")
-            return len(tok) >= 16 and hmac.compare_digest(got, tok.encode())
+            ok = len(tok) >= 16 and hmac.compare_digest(got, tok.encode())
+            if ok:
+                remember_board_ip(self.client_address[0])
+            return ok
 
         def do_GET(self):
             path, _, query = self.path.partition("?")

@@ -18,8 +18,12 @@ import time
 import urllib.request
 from pathlib import Path
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from puffs_host import keychain_base
+
 ap = argparse.ArgumentParser()
-ap.add_argument("--host", default="puffs.local", help="the keychain's IP address")
+ap.add_argument("--host", help="the keychain's IP address (default: puffs.local, then its last known address)")
 ap.add_argument("--src", default=str(Path.home() / "Puffs/sd-staging-v3"), help="folder holding puffs/sprites/<pal>/")
 ap.add_argument("pals", nargs="*", help="which pals (default: all in --src)")
 args = ap.parse_args()
@@ -27,7 +31,7 @@ args = ap.parse_args()
 token = json.loads((Path.home() / ".config/puffs/config.json").read_text())["token"]
 root = Path(args.src).expanduser() / "puffs" / "sprites"
 pals = args.pals or sorted(p.name for p in root.iterdir() if p.is_dir() and re.fullmatch(r"[a-z0-9_-]+", p.name))
-base = "http://" + args.host
+base = "http://" + args.host if args.host else keychain_base()
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
