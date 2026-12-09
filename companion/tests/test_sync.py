@@ -29,6 +29,7 @@ def wav_bytes(seconds: float, rate=16000, fix_header=True) -> bytes:
 
 class FakeDevice(http.server.BaseHTTPRequestHandler):
     files = {}
+    chat = None
     clock = None
     sync_states = []
 
@@ -55,6 +56,10 @@ class FakeDevice(http.server.BaseHTTPRequestHandler):
             return
         if self.path == "/api/status":
             return self._ok({"battery_percent": 80, "files_waiting": len(self.files), "sd_free_mb": 30000})
+        if self.path == "/api/chat":
+            if FakeDevice.chat is None:
+                return self.send_error(404)
+            return self._ok(FakeDevice.chat, "text/plain")
         if self.path == "/api/files":
             return self._ok({"files": [{"name": k, "size": len(v)} for k, v in self.files.items()]})
         name = self.path.split("/api/files/", 1)[1]
@@ -118,7 +123,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(FakeDevice.sync_states, ["begin", "end"])
         self.assertIsNotNone(FakeDevice.clock)
 
-        vault = Path(self.cfg["vault"])
+        vault = Path(self.cfg["vault"]) / self.cfg["folder"]
         notes = list((vault / "Notes").glob("*.md"))
         self.assertEqual(len(notes), 1)
         note = notes[0].read_text()
@@ -132,7 +137,8 @@ class SyncTest(unittest.TestCase):
         self.assertIn("We talked about the trip.", d)
         self.assertNotIn("BLANK_AUDIO", d)
         self.assertEqual(d.count("## "), 2, "one ambient section + one note link; noise adds nothing")
-        self.assertIn("note: [[2026-12-08 171503 Voice note]]", d)
+        # the note's time is local (this test runs in any timezone)
+        self.assertRegex(d, r"note: \[\[2026-12-0[78] \d{6} Voice note\]\]")
 
         # the power-loss file got its header repaired
         fixed = next(Path(self.cfg["audio_dir"]).rglob("20261208T172000Z_amb.wav")).read_bytes()
@@ -171,6 +177,21 @@ class SyncTest(unittest.TestCase):
             self.assertEqual(puffs_sync.summarize(dict(self.cfg, summarize="claude", summary_min_words=1), "hi there"), ("", ""))
         finally:
             puffs_sync.claude_summary = orig
+
+    def test_chat_history_backup(self):
+        dev = puffs_sync.Device(self.cfg["device"], TOKEN)
+        dest = Path(self.cfg["vault"]) / self.cfg["folder"] / "Keychain" / "chat.txt"
+        FakeDevice.chat = None
+        self.assertIsNone(puffs_sync.backup_chat(self.cfg, dev))   # none yet: nothing written
+        self.assertFalse(dest.exists())
+        FakeDevice.chat = b"T 1765000000\nY hi\nC hello\n"
+        self.assertEqual(puffs_sync.backup_chat(self.cfg, dev), dest)
+        self.assertEqual(dest.read_bytes(), FakeDevice.chat)
+        FakeDevice.chat += b"Y again\nC sure\n"
+        puffs_sync.backup_chat(self.cfg, dev)
+        self.assertEqual(dest.read_bytes(), FakeDevice.chat)
+        self.assertEqual(dest.with_name("chat.prev.txt").read_bytes(), b"T 1765000000\nY hi\nC hello\n")
+        FakeDevice.chat = None
 
     def test_bad_token(self):
         dev = puffs_sync.Device(self.cfg["device"], "wrong-token")

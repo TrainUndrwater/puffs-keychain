@@ -110,6 +110,16 @@ class Device:
         tmp.replace(dest)
         return dest.stat().st_size
 
+    def chat_history(self) -> bytes | None:
+        """The keychain's Messages history (puffs/chat.txt), or None if it has none."""
+        try:
+            with self._req("GET", "/api/chat") as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None   # no history yet, or older firmware
+            raise
+
     def delete(self, name: str):
         return self.json("DELETE", "/api/files/" + urllib.parse.quote(name))
 
@@ -330,11 +340,36 @@ def link_in_daily(cfg: dict, when: dt.datetime, dur: float, note: Path) -> None:
 
 # ----------------------------------------------------------------------- sync
 
+def backup_chat(cfg: dict, dev: Device) -> Path | None:
+    """Copies the Messages history (the one thing that lives only on the card)
+    to <vault>/<folder>/Keychain/chat.txt; the previous copy stays as chat.prev.txt.
+    tools/puffs_restore_card.py puts it back on a fresh card."""
+    try:
+        data = dev.chat_history()
+    except (urllib.error.URLError, OSError) as e:
+        log(f"chat history backup skipped ({e})")
+        return None
+    if not data:
+        return None
+    dest = Path(cfg["vault"]) / cfg["folder"] / "Keychain" / "chat.txt"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        if dest.read_bytes() == data:
+            return dest
+        shutil.copy2(dest, dest.with_name("chat.prev.txt"))
+    tmp = dest.with_name("chat.txt.part")
+    tmp.write_bytes(data)
+    os.replace(tmp, dest)
+    log(f"chat history backed up ({len(data)} bytes) -> {dest}")
+    return dest
+
+
 def sync_once(cfg: dict, dev: Device) -> int:
     st = dev.status()
     log(f"connected: battery {st.get('battery_percent')}%, {st.get('files_waiting')} waiting, "
         f"{st.get('sd_free_mb')} MB free")
     dev.set_time()
+    backup_chat(cfg, dev)
     files = dev.files()
     if not files:
         return 0

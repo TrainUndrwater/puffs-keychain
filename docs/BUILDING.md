@@ -114,6 +114,27 @@ measured at about 90 KB of internal RAM free (lowest about 49 KB) and 35 to
 37 frames a second. The companion has automated tests against a fake
 device.
 
+## If the card is lost: a fresh card in three steps
+
+Nearly everything on the card is a copy of something the Mac keeps:
+
+| On the card | Where else it lives |
+|---|---|
+| `puffs/sprites/<pal>/` (pals, video clips) | `~/Puffs/sd-staging-v6-380` (and the older staging folders); made from `avatar/` with `tools/` |
+| `puffs/chat.txt` (Messages history) | backed up to `<vault>/Keychain/chat.txt` on each sync |
+| `puffs/Conversations/` (talk logs) | the bridge writes each exchange to `<vault>/Conversations/` |
+| `puffs/inbox/` (recordings) | collected into the vault by each sync |
+
+Wi-Fi, the token and the settings live in the keychain's own memory, and
+the firmware on the chip, so neither needs the card. To set up a new card:
+
+1. Format it FAT32 on the Mac (Disk Utility: MS-DOS (FAT), Master Boot Record).
+2. Put it in the keychain and turn it on; it makes its own folders.
+3. Run `python3 tools/puffs_restore_card.py --host <keychain IP>`. It sends the
+   pals and puts the Messages history back (restart to see it).
+
+Only recordings made since the last sync would be lost.
+
 ## Tests in progress (not in the default build)
 
 * **Pal video** (`config/video.cfg`): a pal state plays `<state>.h264` from

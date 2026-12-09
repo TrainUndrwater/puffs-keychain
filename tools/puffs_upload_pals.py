@@ -24,7 +24,7 @@ from puffs_host import keychain_base
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--host", help="the keychain's IP address (default: puffs.local, then its last known address)")
-ap.add_argument("--src", default=str(Path.home() / "Puffs/sd-staging-v3"), help="folder holding puffs/sprites/<pal>/")
+ap.add_argument("--src", default=str(Path.home() / "Puffs/sd-staging-v6-380"), help="folder holding puffs/sprites/<pal>/")
 ap.add_argument("pals", nargs="*", help="which pals (default: all in --src)")
 args = ap.parse_args()
 

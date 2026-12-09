@@ -332,6 +332,55 @@ static esp_err_t h_sprite_commit(httpd_req_t *req)
 
 // ----------------------------------------------------------- server, wi-fi
 
+// The Messages history (puffs/chat.txt) is the one thing that lives only on
+// the card: the Mac backs it up on each sync (GET) and puts it back on a fresh
+// card (PUT, refused when the card already has one unless ?replace=1).
+#define CHAT_PATH STORAGE_ROOT "/puffs/chat.txt"
+#define CHAT_MAX  (256 * 1024)
+static esp_err_t h_chat_get(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    FILE *f = fopen(CHAT_PATH, "rb");
+    if (!f) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "no chat history");
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    char *buf = malloc(4096);
+    size_t n;
+    esp_err_t r = ESP_OK;
+    while (buf && (n = fread(buf, 1, 4096, f)) > 0)
+        if ((r = httpd_resp_send_chunk(req, buf, n)) != ESP_OK) break;
+    fclose(f);
+    free(buf);
+    return r == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : r;
+}
+
+static esp_err_t h_chat_put(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    if (!storage_ready()) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no card");
+    if (req->content_len > CHAT_MAX) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "too big");
+    char v[4] = "";
+    struct stat st;
+    if (stat(CHAT_PATH, &st) == 0 && st.st_size > 0 && !(query_value(req, "replace", v, sizeof(v)) && v[0] == '1'))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "the card already has chat history (add ?replace=1)");
+    FILE *f = fopen(CHAT_PATH ".part", "wb");
+    if (!f) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "can't write");
+    char *buf = malloc(4096);
+    size_t left = req->content_len;
+    bool ok = buf != NULL;
+    while (ok && left) {
+        int n = httpd_req_recv(req, buf, left < 4096 ? left : 4096);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n <= 0 || fwrite(buf, 1, n, f) != (size_t)n) ok = false;
+        else left -= n;
+    }
+    free(buf);
+    fclose(f);
+    if (ok) { remove(CHAT_PATH); ok = rename(CHAT_PATH ".part", CHAT_PATH) == 0; }
+    else remove(CHAT_PATH ".part");
+    ESP_LOGI(TAG, "chat history %s (%u B)", ok ? "restored" : "NOT restored", (unsigned)req->content_len);
+    return ok ? httpd_resp_sendstr(req, "{\"ok\":true}") : httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "write failed");
+}
+
 static void start_server(void)
 {
     if (s_server) return;
@@ -340,6 +389,7 @@ static void start_server(void)
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 6144;
     cfg.lru_purge_enable = true;
+    cfg.max_uri_handlers = 12;
     if (httpd_start(&s_server, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "http server failed to start");
         return;
@@ -351,6 +401,8 @@ static void start_server(void)
         { .uri = "/api/files/*", .method = HTTP_DELETE, .handler = h_delete },
         { .uri = "/api/time",    .method = HTTP_POST,   .handler = h_time },
         { .uri = "/api/sync",    .method = HTTP_POST,   .handler = h_sync },
+        { .uri = "/api/chat",    .method = HTTP_GET,    .handler = h_chat_get },
+        { .uri = "/api/chat",    .method = HTTP_PUT,    .handler = h_chat_put },
         { .uri = "/api/sprites/*", .method = HTTP_PUT,  .handler = h_sprite_put },
         { .uri = "/api/sprites/*", .method = HTTP_POST, .handler = h_sprite_commit },
     };
