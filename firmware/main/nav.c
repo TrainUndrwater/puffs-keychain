@@ -109,7 +109,10 @@ static void apply_sheet(int which, float v)
     if (which == SHEET_TRAY) {
         lv_obj_set_style_translate_y(s_tray, (int32_t)((1.0f - v) * 240), 0);
         float veil = shown > 1 ? 1 : shown;
-        lv_obj_set_style_bg_opa(s_tray_veil, (lv_opa_t)(153 * veil), 0);   // up to 60% black
+        // The veil covers the whole screen, so every change to it redraws all
+        // 466x466 pixels. Fade in 4 steps instead of on every frame.
+        lv_opa_t opa = (lv_opa_t)(153 * ((int)(veil * 4 + 0.5f)) / 4);   // up to 60% black
+        if (lv_obj_get_style_bg_opa(s_tray_veil, 0) != opa) lv_obj_set_style_bg_opa(s_tray_veil, opa, 0);
         if (shown > 0) {
             lv_obj_remove_flag(s_tray, LV_OBJ_FLAG_HIDDEN);
             lv_obj_remove_flag(s_tray_veil, LV_OBJ_FLAG_HIDDEN);
@@ -282,7 +285,7 @@ static void build_tray(void)
     // a see-through full-screen layer that slides; the card sits inside it
     s_tray = box(s_home, 466, 466, 0, 0);
     lv_obj_set_style_bg_opa(s_tray, LV_OPA_TRANSP, 0);
-    lv_obj_center(s_tray);
+    lv_obj_center(s_tray);   // resized to the card at the end of build_tray
     lv_obj_add_flag(s_tray, LV_OBJ_FLAG_HIDDEN);
     lv_obj_t *card = box(s_tray, 320, 180, 36, T_CARD);
     lv_obj_set_pos(card, 73, 212);
@@ -295,6 +298,19 @@ static void build_tray(void)
     lv_obj_align(s_rec_dot, LV_ALIGN_BOTTOM_RIGHT, -10, -10);
     lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
     select_tile(0);
+
+    // Shrink the sliding layer to just the card. A full-screen layer that
+    // moves makes LVGL redraw the whole screen on every frame of the slide;
+    // the card alone is 320x180. Children were placed in screen coordinates
+    // (at() centres on 233,233), so move them into the card's frame.
+    lv_obj_set_size(s_tray, 320, 180);
+    lv_obj_set_pos(s_tray, 73, 212);
+    lv_obj_add_flag(s_tray, LV_OBJ_FLAG_EVENT_BUBBLE);   // drags that start on a tile reach home
+    for (uint32_t i = 0; i < lv_obj_get_child_count(s_tray); i++) {
+        lv_obj_t *c = lv_obj_get_child(s_tray, i);
+        if (c == card) lv_obj_set_pos(c, 0, 0);
+        else lv_obj_set_y(c, lv_obj_get_style_y(c, 0) - (302 - 233));   // card centre is y 302
+    }
 }
 
 // -------------------------------------------------------------- notetaker
@@ -519,7 +535,12 @@ static void build_chat(void)
     lv_obj_t *zone = box(chat, 466, 466 - CHAT_LIST_H, 0, 0);
     lv_obj_set_style_bg_opa(zone, LV_OPA_TRANSP, 0);
     lv_obj_set_pos(zone, 0, CHAT_LIST_H);
-    lv_obj_add_flag(zone, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE);   // presses reach home's drag handler
+    // Presses here drive home's drag handler directly. (Event bubbling would
+    // stop at the chat sheet, which doesn't bubble, so the handle never closed chat.)
+    lv_obj_add_flag(zone, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(zone, drag_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(zone, drag_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(zone, drag_cb, LV_EVENT_RELEASED, NULL);
 
     lv_obj_t *empty = label(s_chat_list, &puffs_font_bold_22, COL_MUTED, "Hold the button\nto ask Claude.");
     lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);

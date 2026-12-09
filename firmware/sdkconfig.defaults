@@ -36,6 +36,15 @@ CONFIG_LV_USE_CLIB_SPRINTF=y
 CONFIG_LV_DEF_REFR_PERIOD=20
 CONFIG_LV_OBJ_STYLE_CACHE=y
 CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2
+# Cache the critter's soft glow (36 px shadow around a ~117 px radius body)
+# instead of recomputing it for every 50-line strip, every frame.
+CONFIG_LV_DRAW_SW_SHADOW_CACHE_SIZE=160
+CONFIG_LV_DRAW_SW_CIRCLE_CACHE_SIZE=16
+# FPS / CPU counter at the top of the screen, while we tune drawing speed.
+# Remove these two lines to hide it.
+CONFIG_LV_USE_SYSMON=y
+CONFIG_LV_USE_PERF_MONITOR=y
+CONFIG_LV_PERF_MONITOR_ALIGN_TOP_MID=y
 CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM=y
 CONFIG_LV_FONT_MONTSERRAT_14=y
 CONFIG_LV_FONT_MONTSERRAT_20=y

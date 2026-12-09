@@ -67,6 +67,20 @@ static void anim_mouth(void *obj, int32_t v) { lv_obj_set_size(obj, 14 + v / 2, 
 static void anim_spin(void *obj, int32_t v) { lv_arc_set_rotation(obj, v); }
 static void anim_rotate(void *obj, int32_t v) { lv_obj_set_style_transform_rotation(obj, v, 0); }
 
+// Breathing moves only the face (eyes, cheeks, mouth), not the whole critter:
+// a few small rectangles to redraw per frame instead of the 380x380 critter
+// with its glow.
+static int s_face_bob;
+static void anim_face(void *unused, int32_t v)
+{
+    for (int i = 0; i < 2; i++) {
+        lv_obj_set_style_translate_y(s_eye[i], v, 0);
+        lv_obj_set_style_translate_y(s_cheek[i], v, 0);
+    }
+    lv_obj_set_style_translate_y(s_mouth, v, 0);
+    lv_obj_set_style_translate_y(s_omouth, v, 0);
+}
+
 static void start_anim(void *var, lv_anim_exec_xcb_t cb, int32_t from, int32_t to,
                        uint32_t ms, uint32_t back_ms, int repeat, uint32_t delay)
 {
@@ -202,7 +216,7 @@ static void build_critter(lv_obj_t *parent)
     lv_obj_add_flag(s_omouth, LV_OBJ_FLAG_HIDDEN);
 
     // breathing
-    start_anim(s_critter, anim_translate_y, 0, -6, 1400, 1400, LV_ANIM_REPEAT_INFINITE, 0);
+    start_anim(&s_face_bob, anim_face, 0, -4, 1400, 1400, LV_ANIM_REPEAT_INFINITE, 0);
 }
 
 // --------------------------------------------------------------- overlays
@@ -637,7 +651,9 @@ void avatar_set_mood(mood_t mood)
     // the saved hop replaces breathing briefly; restart breathing afterwards
     if (mood != MOOD_SAVED) {
         lv_anim_delete(s_critter, anim_translate_y);
-        start_anim(s_critter, anim_translate_y, 0, -6, 1400, 1400, LV_ANIM_REPEAT_INFINITE, 0);
+        lv_obj_set_style_translate_y(s_critter, 0, 0);
+        lv_anim_delete(&s_face_bob, anim_face);
+        start_anim(&s_face_bob, anim_face, 0, -4, 1400, 1400, LV_ANIM_REPEAT_INFINITE, 0);
     }
     bsp_display_unlock();
 }
