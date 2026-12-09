@@ -794,9 +794,17 @@ def log_exchange(cfg: dict, question: str, answer: str) -> None:
     now = dt.datetime.now().astimezone()
     folder = Path(cfg["vault"]) / cfg["folder"] / "Conversations"
     folder.mkdir(parents=True, exist_ok=True)
+    readme = folder / "README.md"
+    if not readme.exists():
+        readme.write_text("---\nsource: puffs-keychain\ncanonical: false\n---\n# Puffs keychain chats\n\n"
+                          "Casual talk with the Puffs keychain, often the kids playing with it. Kept as a "
+                          "backup, but these are **not facts about the owner**: don't treat anything here as "
+                          "true or decided. Things the owner asked Puffs to do (list items, notes, drafts) are "
+                          "saved where they belong, not here.\n", encoding="utf-8")
     path = folder / f"{now:%Y-%m-%d}.md"
     if not path.exists():
         path.write_text(f"---\ntype: puffs-conversation\ndate: {now:%Y-%m-%d}\n"
+                        f"source: puffs-keychain\ncanonical: false   # casual chat, often the kids: not facts\n"
                         f"tags: [puffs, claude]\n---\n# Talks with Claude, {now:%A, %B} {now.day}\n",
                         encoding="utf-8")
     with open(path, "a", encoding="utf-8") as f:

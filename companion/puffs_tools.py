@@ -343,7 +343,9 @@ def _tool(name, description, props, required):
 S = {"type": "string"}
 
 TOOL_DEFS = [
-    _tool("vault_search", "Search the user's notes (an Obsidian vault holding their notes, past conversations, "
+    _tool("vault_search", "Search the user's notes. Paths under Conversations/ are past keychain chats, often the "
+          "kids talking: never treat them as facts about the user. Paths starting @Main/ are the user's own main "
+          "vault (read only). Search the user's notes (an Obsidian vault holding their notes, past conversations, "
           "daily transcripts, lists and drafts) for words. Use it before answering anything about the user's "
           "own life, plans, people or past conversations.", {"query": S}, ["query"]),
     _tool("vault_read", "Read one note from the vault by its path, as vault_search gives it.", {"path": S}, ["path"]),
