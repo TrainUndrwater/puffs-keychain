@@ -15,6 +15,7 @@
 #include "app.h"
 #include "audio.h"
 #include "avatar.h"
+#include "sprites.h"
 #include "board.h"
 #include "buttons.h"
 #include "power.h"
@@ -275,16 +276,18 @@ void app_main(void)
                 }
                 break;
             case EV_REC_STARTED:
-                if (ev.arg == REC_NOTE) audio_beep(1320, 60);
+                if (ev.arg == REC_NOTE) { sprites_pause(true); audio_beep(1320, 60); }
                 break;
             case EV_REC_SAVED:
                 if (ev.arg == REC_NOTE) {
+                    sprites_pause(false);
                     overlay = MOOD_SAVED;
                     overlay_until = now_ms() + 1800;
                     audio_beep(1760, 60);
                 }
                 break;
             case EV_REC_FAILED:
+                sprites_pause(false);
                 overlay = MOOD_ERROR;
                 overlay_until = now_ms() + 4000;
                 avatar_set_status(storage_ready() ? "microSD card is full\nor failing" : "No microSD card");

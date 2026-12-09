@@ -22,6 +22,7 @@ typedef struct __attribute__((packed)) {
 
 static lv_obj_t *s_img, *s_mirror[2];
 static volatile sprite_state_t s_want = SPR_IDLE;
+static volatile bool s_paused;
 static bool s_active;
 static uint16_t s_w, s_h;
 static uint8_t *s_buf[2];               // double buffer in PSRAM
@@ -68,6 +69,9 @@ static void player_task(void *arg)
     int frame = 0, slot = 0;
     size_t frame_bytes = (size_t)s_w * s_h * 2;
     for (;;) {
+        // While a note records, the card belongs to the recorder: hold the
+        // current frame instead of streaming 200 KB frames alongside it.
+        if (s_paused) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
         sprite_state_t want = s_want;
         bool low = s_low_color;
         if (want != cur || !f || (want == SPR_SLEEP && low != cur_low)) {
@@ -86,10 +90,11 @@ static void player_task(void *arg)
         int fd = fileno(f);   // frames are read with read(): stdio would fetch them in small pieces
         static int64_t loop_t0;
         if (frame == h.frames && loop_t0 && n_loop_read) {   // one line per finished loop
-            ESP_LOGI(TAG, "%s: loop %d ms (target %d), %d frames, card read %d ms/frame%s; internal RAM free %u KB",
+            ESP_LOGI(TAG, "%s: loop %d ms (target %d), %d frames, card read %d ms/frame%s; internal RAM free %u KB (lowest %u KB)",
                      NAMES[cur], (int)((esp_timer_get_time() - loop_t0) / 1000), h.loop_ms, h.frames,
                      (int)(loop_read_us / n_loop_read / 1000), bounce ? "" : " (no read buffer)",
-                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                     (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024));
         }
         if (frame == 0 || frame == h.frames) {
             loop_t0 = esp_timer_get_time();
@@ -176,4 +181,5 @@ void sprites_set_mirror(lv_obj_t *img)
     for (int m = 0; m < 2; m++)
         if (!s_mirror[m] || s_mirror[m] == img) { s_mirror[m] = img; return; }
 }
+void sprites_pause(bool on) { if (s_paused != on) ESP_LOGI(TAG, "%s", on ? "paused for recording" : "resumed"); s_paused = on; }
 void sprites_set_state(sprite_state_t st) { if (st < SPR_COUNT) s_want = st; }

@@ -408,6 +408,10 @@ static void writer_task(void *arg)
             break;
 
         case MSG_CLOSE:
+            ESP_LOGI(TAG, "closing note: internal RAM free %u KB (lowest %u KB), writer stack left %u B",
+                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                     (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                     (unsigned)uxTaskGetStackHighWaterMark(NULL));
             if (f) {
                 wav_finalize(f, SAMPLE_RATE, 1, written);
                 if (fclose(f) != 0) failed = true;
