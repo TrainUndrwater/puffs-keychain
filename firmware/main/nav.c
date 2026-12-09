@@ -402,8 +402,9 @@ static void press_cb(lv_event_t *e)
 {
     lv_obj_t *o = lv_event_get_current_target(e);
     int32_t now = lv_obj_get_style_transform_scale_x(o, 0);
-    if (lv_event_get_code(e) == LV_EVENT_PRESSED) press_anim(o, now ? now : 256, 230, 90, lv_anim_path_ease_out);
-    else press_anim(o, now ? now : 230, 256, 320, lv_anim_path_overshoot);
+    // cartoon squish: in to 86% fast, then a big springy pop back past 100%
+    if (lv_event_get_code(e) == LV_EVENT_PRESSED) press_anim(o, now ? now : 256, 220, 70, lv_anim_path_ease_out);
+    else press_anim(o, now ? now : 220, 256, 300, lv_anim_path_overshoot);
 }
 static void add_squish(lv_obj_t *o)
 {
@@ -414,9 +415,21 @@ static void add_squish(lv_obj_t *o)
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_PRESS_LOST, NULL);
 }
 
+static void tile_open(int which);
+static void tile_open_timer(lv_timer_t *t)
+{
+    int which = (int)(intptr_t)lv_timer_get_user_data(t);
+    lv_timer_delete(t);
+    tile_open(which);
+}
 static void tile_cb(lv_event_t *e)
 {
-    int which = (int)(intptr_t)lv_event_get_user_data(e);
+    // the tile pops back first (~120 ms), then the app slides in
+    lv_timer_t *t = lv_timer_create(tile_open_timer, 140, lv_event_get_user_data(e));
+    lv_timer_set_repeat_count(t, 1);
+}
+static void tile_open(int which)
+{
     switch (which) {
     case TILE_CHAT:
         // chat is a sheet on home: close Apps under it, then pull the chat down
@@ -473,7 +486,7 @@ static void build_apps(void)
     lv_obj_align_to(cut, tail, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
     for (lv_obj_t *o = bub; o; o = o == bub ? tail : o == tail ? cut : NULL) lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_t *pals = app_tile(TILE_PALS, 233, 160, A_PALS, NULL, "Pals", false);
-    lv_obj_set_style_clip_corner(pals, true, 0);
+    // (no clip_corner: the picture has its rounded corners baked in)
     // a simple face until the pal's own picture loads from the card
     s_pal_tile_face = box(pals, 80, 80, LV_RADIUS_CIRCLE, 0xFFFFFF);
     lv_obj_center(s_pal_tile_face);
@@ -502,17 +515,51 @@ static void apps_tile_refresh(void)
         if (s_pal_tile_face) lv_obj_remove_flag(s_pal_tile_face, LV_OBJ_FLAG_HIDDEN);
         return;
     }
+    // Bake the tile picture once: the head region, scaled down to the tile
+    // (2x2 box filter) with the rounded corners already black. Drawn as a
+    // plain 1:1 image, it costs nothing extra when the Apps page slides; a
+    // stretched 466 px image in a corner-clipped tile was re-sampled and
+    // masked on every frame of every slide.
+    const int T = APP_TILE, R = 18;
+    uint16_t *px = heap_caps_malloc(T * T * 2, MALLOC_CAP_SPIRAM);
+    if (!px) { heap_caps_free(still); return; }
+    const uint16_t *src = (const uint16_t *)still;
+    // tile window in source pixels: the picture zoomed to 200 px with the
+    // head (upper quarter) in the middle, as before
+    float k = (float)w / 200.0f;
+    float x0 = (100 - T / 2) * k, y0 = (100 - 200 * 110 / 466 - T / 2) * k;
+    for (int y = 0; y < T; y++) {
+        for (int x = 0; x < T; x++) {
+            int sx = (int)(x0 + x * k), sy = (int)(y0 + y * k);
+            if (sx < 0) sx = 0;
+            if (sy < 0) sy = 0;
+            if (sx > w - 2) sx = w - 2;
+            if (sy > h - 2) sy = h - 2;
+            uint32_t r = 0, g = 0, b = 0;
+            for (int dy = 0; dy < 2; dy++)
+                for (int dx = 0; dx < 2; dx++) {
+                    uint16_t c = src[(sy + dy) * w + sx + dx];
+                    r += c >> 11; g += (c >> 5) & 63; b += c & 31;
+                }
+            uint16_t c = (uint16_t)(((r / 4) << 11) | ((g / 4) << 5) | (b / 4));
+            // rounded corners: black outside the corner circles
+            int cx = x < R ? R - x : x >= T - R ? x - (T - R - 1) : 0;
+            int cy = y < R ? R - y : y >= T - R ? y - (T - R - 1) : 0;
+            if (cx && cy && cx * cx + cy * cy > R * R) c = 0;
+            px[y * T + x] = c;
+        }
+    }
+    heap_caps_free(still);
     lv_image_set_src(s_pal_tile_img, NULL);
     heap_caps_free(s_tile_still);
-    s_tile_still = still;
+    s_tile_still = (uint8_t *)px;
     s_tile_dsc = (lv_image_dsc_t){
-        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = w, .h = h, .stride = w * 2 },
-        .data_size = (uint32_t)w * h * 2, .data = still,
+        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = T, .h = T, .stride = T * 2 },
+        .data_size = (uint32_t)T * T * 2, .data = s_tile_still,
     };
     lv_image_set_src(s_pal_tile_img, &s_tile_dsc);
-    lv_image_set_inner_align(s_pal_tile_img, LV_IMAGE_ALIGN_STRETCH);
-    lv_obj_set_size(s_pal_tile_img, 200, 200);   // zoomed so the head fills the tile
-    lv_obj_align(s_pal_tile_img, LV_ALIGN_CENTER, 0, 200 * 110 / 466);   // head (upper quarter) in the middle
+    lv_obj_set_size(s_pal_tile_img, T, T);
+    lv_obj_center(s_pal_tile_img);
 }
 
 // ------------------------------------------------------------------- pals

@@ -126,7 +126,11 @@ static bool unpack_rows(const uint8_t *p, size_t len, int slot, uint16_t w, uint
 static volatile int64_t s_hold_since;
 void sprites_hold(uint8_t bit, bool on)
 {
-    if (on) { if (!s_hold) s_hold_since = esp_timer_get_time(); s_hold |= bit; }
+    // every set restarts the clock: a drag re-sets its hold on each move, and
+    // a slide hold set while a cover hold is already on must not count from
+    // when the cover went on (it expired at once and the pal kept decoding
+    // under every slide: 45-55 ms frames instead of ~12)
+    if (on) { s_hold_since = esp_timer_get_time(); s_hold |= bit; }
     else s_hold &= ~bit;
 }
 // A slide that gets cut short (a new touch deletes its animation) never runs

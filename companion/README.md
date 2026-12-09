@@ -36,8 +36,8 @@ Plug the keychain into USB power (it joins Wi-Fi only while charging, by
 default), then:
 
 ```bash
-python3 puffs_sync.py --once     # one pass
-python3 puffs_sync.py            # keep running, checks every 60 s
+.venv/bin/python puffs_sync.py --once     # one pass
+.venv/bin/python puffs_sync.py     # keep running, checks every 60 s
 ```
 
 While it syncs, the critter shows its "thinking" bubbles.
@@ -96,9 +96,9 @@ something was saved, Puffs hops and chimes. When a job you started with
 exchange is also listed in `<vault>/Puffs/Log.md` for a look back at the day.
 
 ```bash
-pip3 install anthropic
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ant auth login            # or: export ANTHROPIC_API_KEY=...  (Claude Console account)
-python3 puffs_bridge.py   # leave it running
+.venv/bin/python puffs_bridge.py   # leave it running
 ```
 
 Then in `firmware/config/secrets.cfg` set
@@ -137,7 +137,7 @@ Wrap any long job so the critter shows "working" (a circling arc, or the
 laptop pose with hi-fi sprites) until it finishes:
 
 ```bash
-python3 puffs_bridge.py run --name "Sorting notes" -- ./my-script.sh
+.venv/bin/python puffs_bridge.py run --name "Sorting notes" -- ./my-script.sh
 ```
 
 The bridge must be running. The keychain checks `GET /status` every few

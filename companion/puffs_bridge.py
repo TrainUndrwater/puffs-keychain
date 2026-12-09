@@ -208,8 +208,12 @@ class Weather:
                 return self.current
             raw = out.read_text(errors="replace") if out.exists() else r.stdout
             if r.returncode != 0 and not raw.strip():
-                log(f"weather: {r.stderr.strip()[-200:] or 'Shortcut failed'}")
+                msg = r.stderr.strip()[-200:] or "Shortcut failed"
+                if msg != getattr(self, "_last_err", None):   # say it once, not every poll
+                    log(f"weather: {msg} (optional; weather stays off until the Shortcut exists)")
+                    self._last_err = msg
                 return self.current
+            self._last_err = None
         w = parse_weather(raw)
         with self._lock:
             self.current = w or self.current
