@@ -634,8 +634,13 @@ static int s_pal_i;
 #define PAL_PAGE  230   // drag distance for one page turn (Cover Flow)
 #define PAL_SIDE  170
 #define PAL_Y     222   // picture centre: name above (y 44), dots (378) and Choose (420) below   // a neighbour's centre, px from the middle
-static uint16_t *s_pal_px[PALS_N][2];
-static lv_image_dsc_t s_pal_dsc[PALS_N][2];
+// Cover Flow: each pal pre-made at PAL_STEPS sizes, small and dim (0) to
+// full size (PAL_STEPS - 1); a drag picks the nearest size each frame, so the
+// incoming pal grows with no live resizing (~0.5 MB of PSRAM per pal)
+#define PAL_STEPS 7
+static uint16_t *s_pal_px[PALS_N][PAL_STEPS];
+static lv_image_dsc_t s_pal_dsc[PALS_N][PAL_STEPS];
+static int s_slot_step[3] = { -1, -1, -1 };   // size step shown in each slot
 static bool s_pal_tried[PALS_N];
 static lv_obj_t *s_pal_title, *s_pal_img[3], *s_pal_none[3], *s_pal_dot[PALS_N], *s_pal_btn, *s_pal_btn_label, *s_pal_check, *s_pal_row;
 
@@ -669,9 +674,9 @@ static const lv_image_dsc_t *pal_still_sized(int i, int big)
         int w, h;
         uint8_t *full = sprites_load_still(PAL_DIR[i], &w, &h);
         if (full) {
-            for (int k = 0; k < 2; k++) {   // big (middle) and small, dimmed (sides)
-                int n = k ? PAL_BIG : PAL_SMALL;
-                s_pal_px[i][k] = scale_still((const uint16_t *)full, w, h, n, k ? 256 : 120);   // neighbours at ~47%
+            for (int k = 0; k < PAL_STEPS; k++) {
+                int n = PAL_SMALL + (PAL_BIG - PAL_SMALL) * k / (PAL_STEPS - 1);
+                s_pal_px[i][k] = scale_still((const uint16_t *)full, w, h, n, 120 + 136 * k / (PAL_STEPS - 1));   // sides at ~47%
                 if (s_pal_px[i][k])
                     s_pal_dsc[i][k] = (lv_image_dsc_t){
                         .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = n, .h = n, .stride = n * 2 },
@@ -683,7 +688,12 @@ static const lv_image_dsc_t *pal_still_sized(int i, int big)
     }
     return s_pal_px[i][big] ? &s_pal_dsc[i][big] : NULL;
 }
-static const lv_image_dsc_t *pal_still(int i) { return pal_still_sized(i, 1); }
+static const lv_image_dsc_t *pal_step_dsc(int i, int step)
+{
+    pal_still_sized(i, 0);   // makes them all on first use
+    return s_pal_px[i][step] ? &s_pal_dsc[i][step] : NULL;
+}
+static const lv_image_dsc_t *pal_still(int i) { return pal_still_sized(i, PAL_STEPS - 1); }
 
 static void pal_layout(int32_t dx);
 static void pals_show(void)
@@ -693,7 +703,8 @@ static void pals_show(void)
     static const int size[3] = { PAL_SMALL, PAL_BIG, PAL_SMALL };
     for (int k = 0; k < 3; k++) {
         int i = (s_pal_i + k - 1 + PALS_N) % PALS_N;
-        const lv_image_dsc_t *d = pal_still_sized(i, k == 1);   // middle big, sides small
+        const lv_image_dsc_t *d = pal_still_sized(i, k == 1 ? PAL_STEPS - 1 : 0);   // middle big, sides small
+        s_slot_step[k] = k == 1 ? PAL_STEPS - 1 : 0;
         if (d) {
             lv_image_set_src(s_pal_img[k], d);   // already the right size: drawn 1:1
             lv_obj_set_size(s_pal_img[k], size[k], size[k]);
@@ -730,9 +741,9 @@ static void pals_show(void)
 // along by one place, growing the next pal as it reaches the middle.
 static void pal_layout(int32_t dx)
 {
-    // Pictures only slide (no live scaling or fading: drawing three scaled
-    // pictures each frame made the swipe choppy). The sides are small,
-    // pre-dimmed copies; the middle one is full size.
+    // No live scaling or fading (three scaled pictures a frame made the
+    // swipe choppy): each slot shows the pre-made size step nearest to how
+    // close it is to the middle, so the incoming pal grows as you drag.
     for (int k = 0; k < 3; k++) {
         float pos = (k - 1) + (float)dx / PAL_PAGE;     // 0 = middle
         float t = fabsf(pos);
@@ -740,14 +751,26 @@ static void pal_layout(int32_t dx)
         int x = (int)(pos < 0 ? -off : off);
         lv_obj_set_style_translate_x(s_pal_img[k], x, 0);
         lv_obj_set_style_translate_x(s_pal_none[k], x, 0);
+        int step = (int)((1.0f - (t < 1 ? t : 1)) * (PAL_STEPS - 1) + 0.5f);
+        if (step != s_slot_step[k]) {
+            const lv_image_dsc_t *d = pal_step_dsc((s_pal_i + k - 1 + PALS_N) % PALS_N, step);
+            if (d) {
+                lv_image_set_src(s_pal_img[k], d);   // pre-made at this size: drawn 1:1
+                lv_obj_set_size(s_pal_img[k], d->header.w, d->header.h);
+                at(s_pal_img[k], 233, PAL_Y);
+            }
+            s_slot_step[k] = step;
+        }
         if (k == 1) {
             lv_obj_set_style_translate_x(s_pal_check, x, 0);
             if (t > 0.3f) lv_obj_add_flag(s_pal_check, LV_OBJ_FLAG_HIDDEN);
         }
     }
-    // the big middle picture over the small ones
-    lv_obj_move_foreground(s_pal_none[1]);
-    lv_obj_move_foreground(s_pal_img[1]);
+    // the picture nearest the middle (the biggest) over the others
+    int front = 1, best = -1;
+    for (int k = 0; k < 3; k++) if (s_slot_step[k] > best) { best = s_slot_step[k]; front = k; }
+    lv_obj_move_foreground(s_pal_none[front]);
+    lv_obj_move_foreground(s_pal_img[front]);
     lv_obj_move_foreground(s_pal_check);
 }
 
@@ -2079,7 +2102,7 @@ static void theme_apply_all(void)
     // pal pictures are re-made with the new backdrop next time they're shown
     for (int i = 0; i < PALS_N; i++) {
         s_pal_tried[i] = false;
-        for (int k = 0; k < 2; k++) {
+        for (int k = 0; k < PAL_STEPS; k++) {
             if (s_pal_px[i][k]) { lv_image_cache_drop(s_pal_px[i][k]); heap_caps_free(s_pal_px[i][k]); s_pal_px[i][k] = NULL; }
         }
     }
