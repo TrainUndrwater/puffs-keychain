@@ -92,6 +92,59 @@ static size_t read_all_b(int fd, uint8_t *dst, size_t n, bool use_bounce)
     return got;
 }
 
+// The idle loop plays most of the time, so when PSRAM has room it is read
+// once into memory and played from there: no card reads, so no hitches while
+// the card is busy (syncing, recording). Kept only with PSRAM_KEEP_FREE left
+// over for Wi-Fi, chat and the rest; otherwise idle streams as before.
+#define PSRAM_KEEP_FREE (1536 * 1024)
+static char s_pal[16];          // the chosen pal (see "pals" below)
+static uint8_t *s_idle_mem;     // the whole idle .bin, header included
+static size_t s_idle_size, s_idle_pos;
+static char s_idle_pal[16];
+static bool s_from_mem;         // this loop reads from s_idle_mem
+
+static void idle_cache_drop(void)
+{
+    heap_caps_free(s_idle_mem);
+    s_idle_mem = NULL;
+    s_idle_size = 0;
+    s_idle_pal[0] = 0;
+    s_from_mem = false;
+}
+
+static void idle_cache_try(int fd, const char *pal)
+{
+    if (s_idle_mem && !strcmp(s_idle_pal, pal)) return;
+    idle_cache_drop();
+    off_t size = lseek(fd, 0, SEEK_END);
+    size_t psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    if (size <= 0 || (size_t)size + PSRAM_KEEP_FREE > psram) {
+        ESP_LOGI(TAG, "idle: %u KB, PSRAM free %u KB: streaming from the card", (unsigned)(size / 1024), (unsigned)(psram / 1024));
+        return;
+    }
+    uint8_t *m = heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
+    lseek(fd, 0, SEEK_SET);
+    if (m && read_all(fd, m, size) == (size_t)size) {
+        s_idle_mem = m;
+        s_idle_size = size;
+        strlcpy(s_idle_pal, pal, sizeof(s_idle_pal));
+        ESP_LOGI(TAG, "idle: %u KB kept in PSRAM (%u KB left)", (unsigned)(size / 1024),
+                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+    } else {
+        heap_caps_free(m);
+    }
+}
+
+// a frame's bytes: from memory for a cached idle loop, else from the card
+static size_t src_read(int fd, void *dst, size_t n)
+{
+    if (!s_from_mem) return read_all(fd, dst, n);
+    if (s_idle_pos + n > s_idle_size) n = s_idle_size - s_idle_pos;
+    memcpy(dst, s_idle_mem + s_idle_pos, n);
+    s_idle_pos += n;
+    return n;
+}
+
 // Version 2 frames are row-trimmed: per row, u16 first x and u16 count, then
 // that many RGB565 pixels; everything else is black (pixels off). A frame is
 // u32 byte count + rows. About 40% of a full frame, so it reads faster.
@@ -451,6 +504,7 @@ static void player_task(void *arg)
         // While a note records, the card belongs to the recorder: hold the
         // current frame instead of streaming 200 KB frames alongside it.
         if (s_close_req) {   // let go of every file so the folder can be renamed
+            idle_cache_drop();   // the pal is being replaced
             if (f) fclose(f);
             f = NULL;
             s_close_req = false;
@@ -487,22 +541,26 @@ static void player_task(void *arg)
                 vTaskDelay(pdMS_TO_TICKS(1000));
                 continue;
             }
+            if (cur == SPR_IDLE && want == SPR_IDLE) idle_cache_try(fileno(f), s_pal);
+            s_from_mem = cur == SPR_IDLE && s_idle_mem && !strcmp(s_idle_pal, s_pal);
         }
         TickType_t t0 = xTaskGetTickCount();
         int fd = fileno(f);   // frames are read with read(): stdio would fetch them in small pieces
         static int64_t loop_t0;
         if (frame == h.frames && loop_t0 && n_loop_read) {   // one line per finished loop
-            ESP_LOGI(TAG, "%s: loop %d ms (target %d), %d frames, card read %d ms/frame%s; internal RAM free %u KB (lowest %u KB)",
-                     NAMES[cur], (int)((esp_timer_get_time() - loop_t0) / 1000), h.loop_ms, h.frames,
+            ESP_LOGI(TAG, "%s: loop %d ms (target %d), %d frames, %s read %d ms/frame%s; internal RAM free %u KB (lowest %u KB), PSRAM free %u KB",
+                     NAMES[cur], (int)((esp_timer_get_time() - loop_t0) / 1000), h.loop_ms, h.frames, s_from_mem ? "memory" : "card",
                      (int)(loop_read_us / n_loop_read / 1000), bounce ? "" : " (no read buffer)",
                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
-                     (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024));
+                     (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
         }
         if (frame == 0 || frame == h.frames) {
             loop_t0 = esp_timer_get_time();
             loop_read_us = n_loop_read = 0;
             frame = 0;
             lseek(fd, sizeof(h), SEEK_SET);
+            s_idle_pos = sizeof(h);
         }
         int64_t r0 = esp_timer_get_time();
         size_t got = 0;
@@ -520,10 +578,10 @@ static void player_task(void *arg)
                     for (int y = 0; y < s_h; y++) { s_span[i][2 * y] = 0; s_span[i][2 * y + 1] = s_w; }
                 s_ov_reset = false;
             }
-            ok = s_stage && s_span[0] && s_span[1] && read(fd, &len, 4) == 4 && len <= (size_t)s_w * s_h * 2 + s_h * 4 &&
-                 read_all(fd, s_stage, len) == len && unpack_rows(s_stage, len, slot, s_w, s_h);
+            ok = s_stage && s_span[0] && s_span[1] && src_read(fd, &len, 4) == 4 && len <= (size_t)s_w * s_h * 2 + s_h * 4 &&
+                 src_read(fd, s_stage, len) == len && unpack_rows(s_stage, len, slot, s_w, s_h);
         } else {
-            got = read_all(fd, s_buf[slot], frame_bytes);
+            got = src_read(fd, s_buf[slot], frame_bytes);
             ok = got == frame_bytes;
         }
         loop_read_us += esp_timer_get_time() - r0;
@@ -546,7 +604,6 @@ static void player_task(void *arg)
 
 // ------------------------------------------------------------------ pals
 // Which pal plays is saved in NVS ("puffs"/"pal"); the Kconfig set is the default.
-static char s_pal[16];
 
 static bool read_hdr(const char *pal, sprite_hdr_t *h)
 {
