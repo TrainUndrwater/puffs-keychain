@@ -425,7 +425,7 @@ void app_main(void)
                     talk = TALK_WAITING;
                     // thinking pose, "One sec..." and what you said so far
                     nav_chat_released();
-                    if (!nav_chat_open()) avatar_talk_wait(talk_partial());
+                    nav_chat_show();   // "One sec": Messages springs in; the answer lands there, never on home
                 }
                 break;
             case EV_MAC_WORKING:
@@ -462,7 +462,7 @@ void app_main(void)
                 break;
             case EV_TALK_CAPTION:
                 // the Mac's transcript: the words at the bottom (home), your bubble (chat)
-                if ((talk == TALK_WAITING || talk == TALK_ASKING) && *talk_heard() && !nav_chat_open())
+                if (talk == TALK_ASKING && *talk_heard() && !nav_chat_open())
                     avatar_talk_heard(talk_heard());
                 break;
             case EV_TALK_SPEAKING:
@@ -486,15 +486,9 @@ void app_main(void)
                     avatar_set_status(talk_last_error());
                     status_until = overlay_until;
                 } else if (ev.arg == 1) {
-                    nav_chat_end(talk_heard(), talk_answer());
-                    // the result line stays up a moment, e.g. "Added to Christmas list"
-                    char line[160];
-                    const char *res = talk_result_show(), *extra = talk_show_text();
-                    snprintf(line, sizeof(line), "%s%s%s", res, (*res && *extra) ? "\n" : "", extra);
-                    if (*line) {
-                        avatar_set_status(line);
-                        status_until = now_ms() + 8000;
-                    }
+                    // the answer goes in Messages (opened if it isn't), never on home
+                    nav_chat_show();
+                    nav_chat_end(talk_heard(), *talk_answer() ? talk_answer() : talk_result_show());
                     if (strcmp(talk_result_state(), "saved") == 0) {
                         overlay = MOOD_SAVED;
                         overlay_until = now_ms() + 2500;
@@ -610,7 +604,7 @@ void app_main(void)
                 talk_finish(nothing ? 0 : n);   // 0 = cancelled quietly
                 talk = TALK_WAITING;
                 nav_chat_released();
-                if (!nothing && !nav_chat_open()) avatar_talk_wait(talk_partial());
+                if (!nothing) nav_chat_show();
             }
         }
 

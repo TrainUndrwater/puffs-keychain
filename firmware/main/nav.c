@@ -1145,7 +1145,7 @@ static void notes_tick(bool rec)
 // bubble's bottom edge sits at y = 388 (78 px up from the bottom).
 #define CHAT_COL_X      20
 #define CHAT_COL_W      426
-#define CHAT_LIST_W     420                              // scrollbar lands at x ~ 416
+#define CHAT_LIST_W     466                              // full width: only the round glass clips your bubbles
 #define CHAT_PAD_BOTTOM 12                               // CHAT_LIST_H - 12 = 388
 #define CHAT_PAD_TOP    56                               // oldest message clears the top fade
 #define CHAT_FADE_H     44                               // black-to-clear strip at the top
@@ -1314,7 +1314,7 @@ static void build_chat(void)
     lv_obj_set_style_bg_opa(s_chat_list, 71, LV_PART_SCROLLBAR);    // ~28%
     lv_obj_set_style_pad_top(s_chat_list, 110, LV_PART_SCROLLBAR);  // track y 110..320
     lv_obj_set_style_pad_bottom(s_chat_list, CHAT_LIST_H - 320, LV_PART_SCROLLBAR);
-    lv_obj_set_style_pad_right(s_chat_list, 2, LV_PART_SCROLLBAR);
+    lv_obj_set_style_pad_right(s_chat_list, 48, LV_PART_SCROLLBAR);   // scrollbar stays at x ~ 416
     lv_obj_add_event_cb(s_chat_list, chat_scroll_cb, LV_EVENT_SCROLL, NULL);
     lv_obj_add_event_cb(s_chat_list, chat_swipe_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(s_chat_list, chat_swipe_cb, LV_EVENT_RELEASED, NULL);
