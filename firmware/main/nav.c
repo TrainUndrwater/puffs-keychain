@@ -23,7 +23,9 @@ LV_FONT_DECLARE(puffs_font_bold_22);
 // Inter (rsms/inter v4.1, SIL OFL): iOS-like bold titles and semibold labels
 LV_FONT_DECLARE(inter_bold_28);
 LV_FONT_DECLARE(inter_semibold_22);
-LV_FONT_DECLARE(inter_semibold_36);   // big, readable chat text
+LV_FONT_DECLARE(inter_semibold_36);
+LV_FONT_DECLARE(inter_regular_22);
+LV_FONT_DECLARE(inter_semibold_16);   // big, readable chat text
 
 // palette from the avatar mocks (avatar/nav/)
 #define COL_PANEL    0x1C1A18
@@ -960,8 +962,8 @@ static void notes_tick(bool rec)
 #define CHAT_C_GRABBER  0x9A9A9A
 #define CHAT_C_SCROLL   0xFFFFFF
 
-#define CHAT_FONT_BASE  lv_font_montserrat_22   // bubble text (copied, with a fallback for curly quotes)
-#define CHAT_FONT_TIME  (&lv_font_montserrat_16)
+#define CHAT_FONT_BASE  inter_regular_22   // bubble text: Inter, the closest open font to Apple's SF (copied, with a fallback)
+#define CHAT_FONT_TIME  (&inter_semibold_16)
 #define CHAT_FONT_HINT  (&s_chat_font)
 
 // Layout (466 x 466 round glass). The column is 426 wide, x 20..446 (bubbles may clip on the round edge); the newest
@@ -975,7 +977,7 @@ static void notes_tick(bool rec)
 #define CHAT_BUBBLE_MAX (CHAT_COL_W * 88 / 100)          // 374: long messages fit more per line
 #define CHAT_PAD_H      16
 #define CHAT_PAD_V      11
-#define CHAT_LINE_GAP   2                                // extra px between wrapped lines
+#define CHAT_LINE_GAP   0                                // extra px between wrapped lines
 #define CHAT_GAP_SAME   5                                // same sender, stacked
 #define CHAT_GAP_GROUP  14                               // between senders
 #define CHAT_GAP_TIME   18                               // above a timestamp
@@ -1099,7 +1101,7 @@ static void build_chat(void)
     // bubble text: the built-in font, falling back to Puffs' bold 22 for the
     // few glyphs it lacks (curly quotes, ellipsis, degree sign)
     s_chat_font = CHAT_FONT_BASE;
-    s_chat_font.fallback = &puffs_font_bold_22;
+    s_chat_font.fallback = &lv_font_montserrat_22;   // symbols Inter lacks
     s_bubble_r = (lv_font_get_line_height(&s_chat_font) + 2 * CHAT_PAD_V + 1) / 2;
     make_tail(&s_tail_dsc[0], CHAT_C_YOU, false);
     make_tail(&s_tail_dsc[1], CHAT_C_PAL, true);
