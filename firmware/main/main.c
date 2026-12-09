@@ -161,8 +161,11 @@ void app_main(void)
     wallclock_init();
 
     bsp_display_start();
-    bsp_display_backlight_on();
-    bsp_display_brightness_set(CONFIG_PUFFS_BRIGHTNESS);
+    // The panel's memory holds noise (often white) until LVGL's first draw:
+    // keep it dark until the first frame is on the glass (end of startup).
+    bsp_display_lock(-1);   // LVGL may be flushing; the SPI bus is shared
+    bsp_display_brightness_set(0);
+    bsp_display_unlock();
 
     bool use_audio = (MILESTONE == 0 || MILESTONE >= 2);
     if (use_audio) {
@@ -179,6 +182,8 @@ void app_main(void)
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 
     if (MILESTONE == 0) {
+        bsp_display_backlight_on();
+        bsp_display_brightness_set(CONFIG_PUFFS_BRIGHTNESS);
         selftest_run();   // never returns
     }
 
@@ -192,6 +197,12 @@ void app_main(void)
     bsp_display_unlock();
 #endif
     nav_init(lv_screen_active());   // swipe up: tray, swipe down: chat
+    bsp_display_lock(-1);
+    lv_obj_invalidate(lv_screen_active());
+    lv_refr_now(NULL);   // black (or the first fox frame) is now in the panel
+    bsp_display_backlight_on();
+    bsp_display_brightness_set(CONFIG_PUFFS_BRIGHTNESS);
+    bsp_display_unlock();
     ESP_LOGI(TAG, "screen up: internal RAM free %u KB (largest block %u KB)",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
