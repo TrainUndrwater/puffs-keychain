@@ -828,8 +828,8 @@ void avatar_set_always_on(bool on)
         lv_obj_remove_flag(s_aon_label, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_t *txt = lv_label_create(s_aon_label);
         lv_obj_set_style_text_font(txt, &puffs_font_bold_22, 0);
-        lv_obj_set_style_text_color(txt, lv_color_white(), 0);
-        lv_label_set_text(txt, "Always-on recording");
+        lv_obj_set_style_text_color(txt, lv_color_hex(COL_AON), 0);   // bold green on black
+        lv_label_set_text(txt, "Recording");
         lv_obj_align(txt, LV_ALIGN_TOP_MID, 0, 6);   // in the wider top part of the slice
         // The ring is a plain circle border, not an arc: an arc on top of the
         // whole screen was re-masked under every fox frame (renders went
@@ -846,7 +846,8 @@ void avatar_set_always_on(bool on)
     }
     // with sprites, the ring and band are stamped into the frames (cheap)
     if (sprites_active()) sprites_set_overlay(on, COL_AON, AON_RING, AON_BAND);
-    hide(s_aon_ring, !on || sprites_active());
+    // the LVGL ring draws above the black slice (the stamped ring is under it)
+    hide(s_aon_ring, !on);
     hide(s_aon_label, !on);
     bsp_display_unlock();
 }
