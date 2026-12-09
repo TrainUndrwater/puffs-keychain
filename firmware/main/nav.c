@@ -595,7 +595,7 @@ static void pals_show(void)
 {
     // slot 0: left neighbour, 1: centre, 2: right neighbour
     static const int cx[3] = { 233 - 215, 233, 233 + 215 };
-    static const int size[3] = { 150, 290, 150 };
+    static const int size[3] = { 130, 230, 130 };   // centre picture clear of the name above
     for (int k = 0; k < 3; k++) {
         int i = (s_pal_i + k - 1 + PALS_N) % PALS_N;
         const lv_image_dsc_t *d = pal_still(i);
@@ -610,8 +610,8 @@ static void pals_show(void)
             lv_obj_remove_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);
             lv_obj_set_size(s_pal_none[k], size[k] * 7 / 10, size[k] * 7 / 10);
         }
-        at(s_pal_img[k], cx[k], 238);
-        at(s_pal_none[k], cx[k], 238);
+        at(s_pal_img[k], cx[k], 233);   // the middle of the screen
+        at(s_pal_none[k], cx[k], 233);
     }
     lv_label_set_text(s_pal_title, PAL_NAME[s_pal_i]);
     for (int i = 0; i < PALS_N; i++)
@@ -691,10 +691,10 @@ static void build_pals(void)
     s_pal_check = box(s_pal_row, 40, 40, LV_RADIUS_CIRCLE, A_GREEN);
     lv_obj_t *ok = label(s_pal_check, &lv_font_montserrat_20, 0x0E2A17, LV_SYMBOL_OK);
     lv_obj_center(ok);
-    at(s_pal_check, 233 + 104, 238 - 112);
+    at(s_pal_check, 233 + 88, 233 - 92);
     for (int i = 0; i < PALS_N; i++) {
         s_pal_dot[i] = box(s_pals, 9, 9, LV_RADIUS_CIRCLE, 0x4A4642);
-        at(s_pal_dot[i], 233 + (i - 1) * 20, 396);
+        at(s_pal_dot[i], 233 + (i - 1) * 20, 378);
     }
     s_pal_btn = box(s_pals, 140, 44, LV_RADIUS_CIRCLE, A_GREEN);
     lv_obj_add_flag(s_pal_btn, LV_OBJ_FLAG_CLICKABLE);
@@ -1558,13 +1558,15 @@ static void notes_drag_cb(lv_event_t *e)
         y0 = p.y;
         gp_track_reset(&tr);
         gp_track(&tr, lv_tick_get(), p.y);
-        if (active && s_panel) { gp_spring_stop(s_panel); avatar_cover(false); }
-        else active = false;   // the fox shows underneath
+        if (active && s_panel) gp_spring_stop(s_panel);   // the pal is uncovered only once it moves
+        else active = false;
         break;
     case LV_EVENT_PRESSING:
         if (active) {
             int32_t dy = p.y - y0;
             gp_track(&tr, lv_tick_get(), p.y);
+            // a real drag (not a tap on a button down here): show the pal underneath
+            if ((s_panel == s_apps ? dy : -dy) > 6) avatar_cover(false);
             if (s_panel == s_apps) lv_obj_set_style_translate_y(s_panel, dy > 0 ? dy : 0, 0);
             else lv_obj_set_style_translate_y(s_panel, dy < 0 ? dy : 0, 0);
         }
