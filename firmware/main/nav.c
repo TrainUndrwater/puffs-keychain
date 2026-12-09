@@ -571,37 +571,71 @@ static const char *const PAL_DIR[] = { "tansy", "flurry", "juniper" };
 static const char *const PAL_NAME[] = { "Tansy", "Flurry", "Juniper" };
 #define PALS_N 3
 static int s_pal_i;
-static uint8_t *s_pal_still[PALS_N];
-static lv_image_dsc_t s_pal_dsc[PALS_N];
+// Pal pictures, pre-scaled once into PSRAM at the exact sizes they're shown
+// (big in the middle, small and dimmed at the sides): sliding them is then a
+// plain copy per frame, no live resampling or recolouring.
+#define PAL_BIG   230
+#define PAL_SMALL 130
+static uint16_t *s_pal_px[PALS_N][2];
+static lv_image_dsc_t s_pal_dsc[PALS_N][2];
 static bool s_pal_tried[PALS_N];
 static lv_obj_t *s_pal_title, *s_pal_img[3], *s_pal_none[3], *s_pal_dot[PALS_N], *s_pal_btn, *s_pal_btn_label, *s_pal_check, *s_pal_row;
 
-static const lv_image_dsc_t *pal_still(int i)
+static uint16_t *scale_still(const uint16_t *src, int w, int h, int n, int dim256)
+{
+    uint16_t *dst = heap_caps_malloc((size_t)n * n * 2, MALLOC_CAP_SPIRAM);
+    if (!dst) return NULL;
+    float k = (float)w / n;
+    int box = (int)k < 1 ? 1 : (int)k;
+    for (int y = 0; y < n; y++)
+        for (int x = 0; x < n; x++) {
+            int sx = (int)(x * k), sy = (int)(y * k);
+            uint32_t r = 0, g = 0, b = 0, cnt = 0;
+            for (int dy = 0; dy < box && sy + dy < h; dy += box > 2 ? box / 2 : 1)
+                for (int dx = 0; dx < box && sx + dx < w; dx += box > 2 ? box / 2 : 1) {
+                    uint16_t c = src[(sy + dy) * w + sx + dx];
+                    r += c >> 11; g += (c >> 5) & 63; b += c & 31; cnt++;
+                }
+            r = r * dim256 / cnt / 256; g = g * dim256 / cnt / 256; b = b * dim256 / cnt / 256;
+            dst[y * n + x] = (uint16_t)((r << 11) | (g << 5) | b);
+        }
+    return dst;
+}
+
+// big = 1: the middle picture; 0: a dimmed neighbour
+static const lv_image_dsc_t *pal_still_sized(int i, int big)
 {
     if (!s_pal_tried[i]) {
         s_pal_tried[i] = true;
         int w, h;
-        s_pal_still[i] = sprites_load_still(PAL_DIR[i], &w, &h);
-        if (s_pal_still[i])
-            s_pal_dsc[i] = (lv_image_dsc_t){
-                .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = w, .h = h, .stride = w * 2 },
-                .data_size = (uint32_t)w * h * 2, .data = s_pal_still[i],
-            };
+        uint8_t *full = sprites_load_still(PAL_DIR[i], &w, &h);
+        if (full) {
+            for (int k = 0; k < 2; k++) {
+                int n = k ? PAL_BIG : PAL_SMALL;
+                s_pal_px[i][k] = scale_still((const uint16_t *)full, w, h, n, k ? 256 : 102);   // neighbours at 40%
+                if (s_pal_px[i][k])
+                    s_pal_dsc[i][k] = (lv_image_dsc_t){
+                        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = n, .h = n, .stride = n * 2 },
+                        .data_size = (uint32_t)n * n * 2, .data = (const uint8_t *)s_pal_px[i][k],
+                    };
+            }
+            heap_caps_free(full);
+        }
     }
-    return s_pal_still[i] ? &s_pal_dsc[i] : NULL;
+    return s_pal_px[i][big] ? &s_pal_dsc[i][big] : NULL;
 }
+static const lv_image_dsc_t *pal_still(int i) { return pal_still_sized(i, 1); }
 
 static void pals_show(void)
 {
     // slot 0: left neighbour, 1: centre, 2: right neighbour
     static const int cx[3] = { 233 - 215, 233, 233 + 215 };
-    static const int size[3] = { 130, 230, 130 };   // centre picture clear of the name above
+    static const int size[3] = { PAL_SMALL, PAL_BIG, PAL_SMALL };   // centre picture clear of the name above
     for (int k = 0; k < 3; k++) {
         int i = (s_pal_i + k - 1 + PALS_N) % PALS_N;
-        const lv_image_dsc_t *d = pal_still(i);
+        const lv_image_dsc_t *d = pal_still_sized(i, k == 1);
         if (d) {
-            lv_image_set_src(s_pal_img[k], d);
-            lv_image_set_inner_align(s_pal_img[k], LV_IMAGE_ALIGN_STRETCH);   // the object is the picture's size
+            lv_image_set_src(s_pal_img[k], d);   // already the right size: drawn 1:1
             lv_obj_set_size(s_pal_img[k], size[k], size[k]);
             lv_obj_remove_flag(s_pal_img[k], LV_OBJ_FLAG_HIDDEN);
             lv_obj_add_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);
@@ -626,7 +660,7 @@ static void pals_show(void)
     lv_label_set_text(s_pal_btn_label, here ? "Choose" : "Not on card yet");
     lv_obj_set_style_bg_opa(s_pal_btn, here ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     lv_obj_set_style_text_color(s_pal_btn_label, lv_color_hex(here ? 0x0E2A17 : A_MUTED), 0);
-    lv_obj_set_width(s_pal_btn, here ? 140 : 200);
+    lv_obj_set_width(s_pal_btn, here ? 150 : 220);
     at(s_pal_btn, 233, 430);
 }
 
@@ -682,11 +716,7 @@ static void build_pals(void)
         lv_obj_center(q);
         s_pal_img[k] = lv_image_create(s_pal_row);
         lv_obj_remove_flag(s_pal_img[k], LV_OBJ_FLAG_CLICKABLE);
-        if (k != 1) {   // neighbours peek in dimly
-            lv_obj_set_style_image_recolor(s_pal_img[k], lv_color_black(), 0);
-            lv_obj_set_style_image_recolor_opa(s_pal_img[k], LV_OPA_60, 0);
-            lv_obj_set_style_opa(s_pal_none[k], LV_OPA_50, 0);
-        }
+        if (k != 1) lv_obj_set_style_opa(s_pal_none[k], LV_OPA_50, 0);   // neighbours' pictures come pre-dimmed
     }
     s_pal_check = box(s_pal_row, 40, 40, LV_RADIUS_CIRCLE, A_GREEN);
     lv_obj_t *ok = label(s_pal_check, &lv_font_montserrat_20, 0x0E2A17, LV_SYMBOL_OK);
@@ -700,7 +730,7 @@ static void build_pals(void)
     lv_obj_add_flag(s_pal_btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_pal_btn, pals_choose_cb, LV_EVENT_CLICKED, NULL);
     add_squish(s_pal_btn);
-    s_pal_btn_label = label(s_pal_btn, &lv_font_montserrat_20, 0x0E2A17, "Choose");
+    s_pal_btn_label = label(s_pal_btn, &puffs_font_bold_22, 0x0E2A17, "Choose");
     lv_obj_center(s_pal_btn_label);
     lv_obj_t *bar = box(s_pals, 90, 4, 2, 0x6A6662);
     at(bar, 233, 458);
