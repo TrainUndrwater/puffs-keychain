@@ -196,7 +196,7 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 // each frame wipes the old bars.
 #define V_A0      (12.0f * (float)M_PI / 180.0f)
 #define V_A1      (78.0f * (float)M_PI / 180.0f)
-#define V_BAND    58        // band width, px (wide: the bars are big and cartoony)
+#define V_BAND    63        // band width, px (5 px thicker again, owner 9 Dec)
 #define V_INSET   12        // outer edge, px in from the glass
 #define V_BARS    13        // level history (the newest drives the bars)
 #define V_FAT     5         // big bouncy bars
@@ -285,16 +285,16 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     last_us = now;
     if (dt > 0.05f) dt = 0.05f;
     float lvl = s_vhist[s_vhead] / 255.0f;
-    float bar_r = 6.0f;                                   // 12 px thick, round ends
+    float bar_r = 7.5f;                                   // 15 px thick, round ends
     float maxhl = V_BAND / 2.0f - bar_r - 2.0f;           // stays inside the band
     for (int i = 0; i < V_FAT; i++) {
         // a little per-bar wiggle so equal levels don't look like one block
-        float wig = 0.12f * sinf(now / 1e6f * (7.0f + 2.3f * i) + i);
+        float wig = 0.22f * sinf(now / 1e6f * (9.0f + 2.9f * i) + i);   // lively, cartoon
         float target = lvl * weight[i] + (lvl > 0.05f ? wig : 0);
         if (target < 0) target = 0;
         for (float left = dt; left > 0; left -= 0.004f) {  // stiff, under-damped: bouncy
             float h = left < 0.004f ? left : 0.004f;
-            vel[i] += (-320.0f * (pos[i] - target) - 9.0f * vel[i]) * h;
+            vel[i] += (-420.0f * (pos[i] - target) - 7.0f * vel[i]) * h;   // springier: more overshoot
             pos[i] += vel[i] * h;
         }
         float p = pos[i] < 0 ? 0 : pos[i] > 1.15f ? 1.15f : pos[i];
