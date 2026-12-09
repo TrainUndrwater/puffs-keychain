@@ -114,6 +114,23 @@ measured at about 90 KB of internal RAM free (lowest about 49 KB) and 35 to
 37 frames a second. The companion has automated tests against a fake
 device.
 
+## Tests in progress (not in the default build)
+
+* **Pal video** (`config/video.cfg`): a pal state plays `<state>.h264` from
+  the pal's folder when it's there, streamed from the card a piece at a time
+  and decoded with Espressif's `esp_h264` (version 1.5.1, pinned in
+  `main/idf_component.yml`), then scaled up to the frame. In the light theme
+  it plays `<state>-light.h264` (the pal on white). Make clips with
+  `tools/pals_to_h264.py` (ffmpeg with libx264). Build with
+  `-D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;config/m5-talk.cfg;config/video.cfg;config/secrets.cfg"`.
+* **RAM tests**, one at a time, each measured (reset reason, internal heap
+  minimum, frame rate): `config/ram-wifi-tx8.cfg` (two fewer Wi-Fi transmit
+  buffers) and `config/ram-reserve16.cfg` (smaller internal reserve).
+* **Gestures:** the character page has four one-shots (nod, shrug, little
+  wave, lean in) as rows 13 to 16 of the sheet; `tools/sprites_to_sd.py`
+  reads 16-row sheets. While a reply shows, the pal plays the gestures it has
+  in turn.
+
 ## Credits
 
 Pin map and board support from Waveshare's official repository

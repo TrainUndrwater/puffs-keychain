@@ -22,6 +22,7 @@ Recording catch everything else.
 ### 1. Walkie-talkie
 ![Hold BOOT and talk](docs/guide-images/talk.jpg) ![One sec](docs/guide-images/talk-wait.jpg) ![The answer types out](docs/guide-images/chat.jpg)
 
+* **Tap the pal:** It bounces and a few hearts float up. A tap anywhere else reminds you to hold BOOT to talk.
 * **Hold BOOT and talk:** The pal leans in to listen.
   * A purple voice arc on the top-right edge, with five big bars that
     bounce with your voice and a mic badge.
