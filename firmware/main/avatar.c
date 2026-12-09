@@ -849,8 +849,13 @@ void avatar_set_always_on(bool on)
     if (sprites_active()) sprites_set_overlay(on, COL_AON, AON_RING, AON_BAND);
     // the LVGL ring draws above the black slice (the stamped ring is under it)
     s_aon_on = on;
+    // With sprites, the black slice and the ring are stamped into each frame
+    // (ring after the slice, so it stays on top) and LVGL only draws the
+    // text: an LVGL ring or opaque slice over the full-screen pal cost
+    // ~85 ms a frame (11 FPS). Without sprites, LVGL draws all three.
+    lv_obj_set_style_bg_opa(s_aon_label, sprites_active() ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
     // the ring and slice belong to the home screen: hidden while an app is open
-    hide(s_aon_ring, !on || s_covered);
+    hide(s_aon_ring, !on || s_covered || sprites_active());
     hide(s_aon_label, !on || s_covered);
     bsp_display_unlock();
 }
@@ -869,7 +874,7 @@ void avatar_cover(bool covered)
 {
     s_covered = covered;
     if (s_aon_ring) {
-        hide(s_aon_ring, !s_aon_on || covered);
+        hide(s_aon_ring, !s_aon_on || covered || sprites_active());
         hide(s_aon_label, !s_aon_on || covered);
     }
     if (!s_sprite || !sprites_active()) return;
