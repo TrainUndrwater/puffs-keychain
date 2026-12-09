@@ -320,8 +320,6 @@ void app_main(void)
     int64_t reply_until = 0;         // the answer stays on home until then
     bool ask_heard_voice = false;
     int64_t ask_started = 0;
-    bool confirm_pending = false;
-    int64_t fell_at = 0;             // when it fell over (shake), for "I'm okay!"    // a yes/no card is up (MOOD_CONFIRM)
     int demo_mood = 0;               // milestone 1: BOOT cycles moods
     mood_t shown = (mood_t)-1;
     s_last_activity = now_ms();
@@ -433,8 +431,6 @@ void app_main(void)
             case EV_REC_SAVED:
                 if (ev.arg == REC_NOTE) {
                     sprites_pause(false);
-                    overlay = MOOD_SAVED;
-                    overlay_until = now_ms() + 1800;
                     audio_beep(1760, 60);
                 }
                 break;
@@ -514,28 +510,10 @@ void app_main(void)
                 break;   // screen_wake() above did the work
             case EV_TAP:   // double-tap the case: another way to wake it
                 break;
-            case EV_SHAKE:
-                // shaken: dizzy for a few seconds; a big shake: falls over and gets up
-                if (talk == TALK_IDLE && !audio_note_active()) {
-                    overlay = ev.arg == 2 ? MOOD_FALL : MOOD_DIZZY;
-                    overlay_until = now_ms() + (ev.arg == 2 ? 2600 : 3200);
-                    if (ev.arg == 2) audio_beep(330, 120);
-                    // no caption: the animation says it
-                    fell_at = ev.arg == 2 ? now_ms() : 0;
-                }
-                break;
             case EV_MAC_DONE:
-                // the "when it's done" ping: a happy hop, a chime and what finished
-                overlay = MOOD_SAVED;
-                overlay_until = now_ms() + 2500;
+                // the "when it's done" ping: a chime and what finished
                 audio_beep(1568, 70);
                 screen_wake();
-                break;
-            case EV_CONFIRM:
-                // Nothing asks yet. When something does (e.g. "Send this email?"),
-                // it sets confirm_pending and acts on ev.arg here.
-                ESP_LOGI(TAG, "confirm card answered: %s", ev.arg ? "yes" : "no");
-                confirm_pending = false;
                 break;
             case EV_TALK_CAPTION:
                 // the Mac's transcript: the words at the bottom (home), your bubble (chat)
@@ -592,11 +570,7 @@ void app_main(void)
                         home_conv_until = now_ms() + 15000;   // then listen for a follow-up on home
                         ESP_LOGI(TAG, "home conversation: listening for a follow-up");
                     }
-                    if (strcmp(talk_result_state(), "saved") == 0) {
-                        overlay = MOOD_SAVED;
-                        overlay_until = now_ms() + 2500;
-                        audio_beep(1568, 70);
-                    }
+                    if (strcmp(talk_result_state(), "saved") == 0) audio_beep(1568, 70);
                 }
                 break;
             case EV_SYNC_ACTIVE: syncing = true; break;
@@ -626,8 +600,8 @@ void app_main(void)
         // Milestone 1 demo: step through every mood by itself, named on screen.
         static int64_t next_demo;
         static const char *DEMO_NAMES[MOOD_COUNT] = {
-            "idle", "listening", "note", "thinking", "saved", "muted", "error", "asking",
-            "talking", "working", "confirm", "sleep", "dizzy", "fall", "wake" };
+            "idle", "listening", "note", "thinking", "muted", "error", "asking",
+            "talking", "working", "sleep", "wake" };
         if (MILESTONE == 1 && CONFIG_PUFFS_DEMO_CYCLE_SEC > 0 && now_ms() >= next_demo) {
             if (next_demo) demo_mood = (demo_mood + 1) % MOOD_COUNT;
             next_demo = now_ms() + CONFIG_PUFFS_DEMO_CYCLE_SEC * 1000LL;
@@ -649,7 +623,6 @@ void app_main(void)
         // the wake wave gives way at once if you start asking or a note starts
         if (overlay == MOOD_WAKE && (talk != TALK_IDLE || audio_note_active())) overlay_until = 0;
         if (now_ms() < overlay_until)            mood = overlay;
-        else if (confirm_pending)                mood = MOOD_CONFIRM;
         else if (talk == TALK_ASKING || home_listening) mood = MOOD_ASKING;   // follow-up window: mic badge + bars
         else if (talk == TALK_WAITING)           mood = MOOD_WORKING;   // on its laptop (owner, 9 Dec)
         else if (talk == TALK_SPEAKING)          mood = MOOD_TALKING;
@@ -707,7 +680,7 @@ void app_main(void)
         // Wake word (shelf mode): listen only when idle, not muted, and (by
         // default) plugged in. A voice ask ends itself after a pause.
         if (MILESTONE >= 5) {
-            wake_arm(talk == TALK_IDLE && !confirm_pending && !audio_note_active() &&
+            wake_arm(talk == TALK_IDLE && !audio_note_active() &&
                      (MILESTONE < 3 || audio_ambient_enabled()) && (plugged || !WAKE_PLUGGED_ONLY));
         }
         // Hands-free conversation (owner, 9 Dec): while Messages is open and
@@ -797,14 +770,10 @@ void app_main(void)
             }
         }
 
-        if (MILESTONE >= 5) avatar_set_weather(mac_weather_kind());
-        if (fell_at && now_ms() - fell_at > 1600) {   // back on its feet
-            fell_at = 0;   // back on its feet (no caption: the animation says it)
-        }
         // Deep sleep on battery (see pwrsleep.h): after dozing a while, or
         // soon after a motion wake that nobody followed up on.
         if (DEEP_SLEEP_AFTER_DOZE_MS && on_battery && MILESTONE >= 1 && talk == TALK_IDLE &&
-            !audio_note_active() && !syncing && !confirm_pending) {
+            !audio_note_active() && !syncing) {
             int64_t idle = now_ms() - s_last_activity;
             bool dozed_long = s_screen != SCREEN_AWAKE &&
                               idle > (int64_t)CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 + DEEP_SLEEP_AFTER_DOZE_MS;

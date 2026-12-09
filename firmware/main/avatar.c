@@ -42,11 +42,10 @@ static lv_obj_t *s_aon_ring, *s_aon_label;
 static lv_obj_t *s_talk_bubble, *s_talk_tail[2], *s_heard;   // quick ask on home
 static void build_talk(void);
 static bool s_aon;
-static lv_obj_t *s_cheek[2], *s_ring, *s_badge, *s_zz, *s_timer, *s_status;
-static lv_obj_t *s_bubble[3], *s_body_img, *s_sprite, *s_rain[14];
-static lv_obj_t *s_sleep_z[3], *s_star[3], *s_dust[3];
-static lv_obj_t *s_veil, *s_rec_dot, *s_note_hint, *s_confirm_q, *s_btn_no, *s_btn_yes;
-static bool s_rainy;
+static lv_obj_t *s_cheek[2], *s_ring, *s_zz, *s_timer, *s_status;
+static lv_obj_t *s_bubble[3], *s_body_img, *s_sprite;
+static lv_obj_t *s_sleep_z[3];
+static lv_obj_t *s_veil, *s_rec_dot, *s_note_hint;
 static lv_timer_t *s_blink_timer;
 static mood_t s_mood = MOOD_IDLE;
 
@@ -253,22 +252,6 @@ static void fx_z(void *obj, int32_t v)          // v 0..1000 over one loop
     lv_obj_set_style_opa(obj, (lv_opa_t)(255 * fade), 0);
 }
 
-static void fx_star(void *obj, int32_t v)       // v in milliradians
-{
-    float a = v / 1000.0f;
-    lv_obj_set_style_translate_x(obj, (int32_t)(39 * cosf(a)), 0);
-    lv_obj_set_style_translate_y(obj, (int32_t)(8 * sinf(a)), 0);
-    lv_obj_set_style_transform_scale(obj, (int32_t)(256 * (0.9f + 0.15f * sinf(a))), 0);   // 0.75-1.05: depth
-}
-
-static void fx_dust(void *obj, int32_t v)       // v 0..1000 over the fall
-{
-    float u = v / 1000.0f, k = (u - 0.18f) / 0.2f;   // puffs from ~0.48 s to 1.0 s of 2.6 s
-    if (k < 0 || k > 1) { lv_obj_set_style_opa(obj, 0, 0); return; }
-    lv_obj_set_style_transform_scale(obj, (int32_t)(256 * (0.5f + k)), 0);
-    lv_obj_set_style_opa(obj, (lv_opa_t)(200 * (1 - k)), 0);
-}
-
 static void fx_anim(lv_obj_t *o, lv_anim_exec_xcb_t cb, int32_t from, int32_t to, uint32_t ms, uint32_t delay, uint32_t repeat)
 {
     lv_anim_t a;
@@ -290,16 +273,6 @@ static void build_fx(void)
         lv_obj_set_pos(s_sleep_z[i], 300, 145);
         lv_obj_add_flag(s_sleep_z[i], LV_OBJ_FLAG_HIDDEN);
 
-        s_star[i] = label(s_scr, &lv_font_montserrat_28, 0xFFD45E);
-        lv_label_set_text(s_star[i], "*");
-        lv_obj_align(s_star[i], LV_ALIGN_CENTER, 0, -128);   // just above the head
-        lv_obj_add_flag(s_star[i], LV_OBJ_FLAG_HIDDEN);
-
-        s_dust[i] = shape(s_scr, 34, 22, 0xB8B0A4);
-        lv_obj_align(s_dust[i], LV_ALIGN_CENTER, -70 + i * 70, 120);   // where it lands
-        lv_obj_set_style_transform_pivot_x(s_dust[i], 17, 0);
-        lv_obj_set_style_transform_pivot_y(s_dust[i], 11, 0);
-        lv_obj_add_flag(s_dust[i], LV_OBJ_FLAG_HIDDEN);
     }
 }
 
@@ -307,31 +280,12 @@ static void fx_reset(void)
 {
     for (int i = 0; i < 3; i++) {
         lv_anim_delete(s_sleep_z[i], fx_z);
-        lv_anim_delete(s_star[i], fx_star);
-        lv_anim_delete(s_dust[i], fx_dust);
         lv_obj_add_flag(s_sleep_z[i], LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(s_star[i], LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(s_dust[i], LV_OBJ_FLAG_HIDDEN);
     }
 }
 
-static void confirm_cb(lv_event_t *e) { app_post(EV_CONFIRM, (int)(intptr_t)lv_event_get_user_data(e)); }
-
-static lv_obj_t *round_button(int cx, int cy, uint32_t color, const char *symbol, int answer)
-{
-    lv_obj_t *b = shape(s_scr, 54, 54, color);   // r 27, centred on (cx, cy)
-    lv_obj_set_pos(b, cx - 27, cy - 27);
-    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_ext_click_area(b, 12);
-    lv_obj_add_event_cb(b, confirm_cb, LV_EVENT_CLICKED, (void *)(intptr_t)answer);
-    lv_obj_t *l = label(b, &lv_font_montserrat_28, 0xFFFFFF);
-    lv_label_set_text(l, symbol);
-    lv_obj_center(l);
-    return b;
-}
-
-// Note-taking look (dimmed character, REC dot and timer, hint) and the yes/no card.
-static void build_notes_and_confirm(void)
+// Note-taking look (dimmed character, REC dot and timer, hint).
+static void build_notes(void)
 {
     s_veil = lv_obj_create(s_scr);           // ~38% black over the character
     lv_obj_remove_style_all(s_veil);
@@ -352,22 +306,6 @@ static void build_notes_and_confirm(void)
     lv_obj_align(s_note_hint, LV_ALIGN_BOTTOM_MID, 0, -44);
     lv_obj_add_flag(s_note_hint, LV_OBJ_FLAG_HIDDEN);
 
-    s_confirm_q = label(s_scr, &inter_semibold_22, 0xFFFFFF);
-    lv_obj_set_width(s_confirm_q, 300);
-    lv_obj_set_style_text_align(s_confirm_q, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_long_mode(s_confirm_q, LV_LABEL_LONG_DOT);
-    lv_obj_set_height(s_confirm_q, 52);           // two lines
-    lv_obj_align(s_confirm_q, LV_ALIGN_TOP_MID, 0, 60);
-    lv_obj_add_flag(s_confirm_q, LV_OBJ_FLAG_HIDDEN);
-    s_btn_no = round_button(178, 408, 0x5A5470, LV_SYMBOL_CLOSE, 0);
-    s_btn_yes = round_button(288, 408, COL_OK, LV_SYMBOL_OK, 1);
-}
-
-void avatar_set_confirm_question(const char *question)
-{
-    bsp_display_lock(-1);
-    lv_label_set_text(s_confirm_q, question ? question : "");
-    bsp_display_unlock();
 }
 
 void avatar_init(void)
@@ -401,14 +339,6 @@ void avatar_init(void)
     lv_obj_center(s_sprite);
     lv_obj_add_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
 
-    // rain streaks for rainy days (LVGL draws them so the sprites stay small)
-    for (int i = 0; i < 14; i++) {
-        s_rain[i] = shape(s_scr, 3, 22, 0x8FA3C8);
-        lv_obj_set_style_radius(s_rain[i], 2, 0);
-        lv_obj_set_style_bg_opa(s_rain[i], LV_OPA_60, 0);
-        lv_obj_align(s_rain[i], LV_ALIGN_TOP_LEFT, 40 + (i * 157) % 386, -30 - (i * 53) % 120);
-        lv_obj_add_flag(s_rain[i], LV_OBJ_FLAG_HIDDEN);
-    }
 
     // thinking bubbles
     for (int i = 0; i < 3; i++) {
@@ -417,16 +347,6 @@ void avatar_init(void)
         lv_obj_align(s_bubble[i], LV_ALIGN_CENTER, 70 + i * 34, -150 - i * 22);
         lv_obj_add_flag(s_bubble[i], LV_OBJ_FLAG_HIDDEN);
     }
-
-    // "saved" badge
-    s_badge = shape(s_scr, 72, 72, COL_OK);
-    lv_obj_align(s_badge, LV_ALIGN_CENTER, 110, 110);
-    lv_obj_t *tick = label(s_badge, &lv_font_montserrat_28, 0xFFFFFF);
-    lv_label_set_text(tick, LV_SYMBOL_OK);
-    lv_obj_center(tick);
-    lv_obj_set_style_transform_pivot_x(s_badge, 36, 0);
-    lv_obj_set_style_transform_pivot_y(s_badge, 36, 0);
-    lv_obj_add_flag(s_badge, LV_OBJ_FLAG_HIDDEN);
 
     s_zz = label(s_scr, &inter_bold_28, 0x9C95B8);
     lv_label_set_text(s_zz, "z Z");
@@ -437,7 +357,7 @@ void avatar_init(void)
     lv_obj_align(s_timer, LV_ALIGN_TOP_MID, 0, 46);
     lv_obj_add_flag(s_timer, LV_OBJ_FLAG_HIDDEN);
 
-    build_notes_and_confirm();
+    build_notes();
     build_fx();
     build_talk();
 
@@ -469,38 +389,16 @@ static void hide(lv_obj_t *o, bool h)
     else lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
 }
 
-static void show_rain(bool on)
-{
-    for (int i = 0; i < 14; i++) {
-        lv_anim_delete(s_rain[i], anim_translate_y);
-        hide(s_rain[i], !on);
-        if (on) start_anim(s_rain[i], anim_translate_y, 0, 520, 900 + (i % 4) * 120, 0, LV_ANIM_REPEAT_INFINITE, (i * 97) % 900);
-    }
-}
-
-static sprite_state_t sprite_for(mood_t m)
+static sprite_state_t sprite_for(mood_t m)   // the six rows (owner, 9 Dec)
 {
     switch (m) {
-    case MOOD_LISTENING: case MOOD_ASKING: return SPR_LISTENING;
+    case MOOD_LISTENING: case MOOD_ASKING: case MOOD_NOTE: return SPR_LISTENING;
+    case MOOD_THINKING:  case MOOD_WORKING:                return SPR_THINKING;   // the laptop
+    case MOOD_TALKING:   return SPR_TALKING;
     case MOOD_SLEEP:     return SPR_SLEEP;
-    case MOOD_DIZZY:     return SPR_DIZZY;
-    case MOOD_FALL:      return SPR_FALL;
     case MOOD_WAKE:      return SPR_WAKE;
-    case MOOD_NOTE:      return SPR_NOTES;
-    case MOOD_CONFIRM:   return SPR_CONFIRM;
-    case MOOD_THINKING:  return SPR_THINKING;
-    case MOOD_SAVED:     return SPR_SAVED;
-    case MOOD_WORKING:   return SPR_WORKING;
-    default:             return s_rainy ? SPR_WEATHER : SPR_IDLE;
+    default:             return SPR_IDLE;
     }
-}
-
-void avatar_set_weather(const char *kind)
-{
-    bool rainy = kind && (!strcmp(kind, "rain") || !strcmp(kind, "storm"));
-    if (rainy == s_rainy) return;
-    s_rainy = rainy;
-    avatar_set_mood(s_mood);   // redraw with or without the umbrella
 }
 
 void avatar_set_mood(mood_t mood)
@@ -513,16 +411,11 @@ void avatar_set_mood(mood_t mood)
         lv_anim_delete(s_bubble[i], anim_translate_y);
         hide(s_bubble[i], true);
     }
-    lv_anim_delete(s_badge, anim_scale);
-    hide(s_badge, true);
     hide(s_zz, true);
     hide(s_timer, true);
     hide(s_veil, true);
     hide(s_rec_dot, true);
     hide(s_note_hint, true);
-    hide(s_confirm_q, true);
-    hide(s_btn_no, true);
-    hide(s_btn_yes, true);
     hide(s_ring, true);
     lv_anim_delete(s_omouth, anim_mouth);
     lv_anim_delete(s_ring, anim_spin);
@@ -574,13 +467,6 @@ void avatar_set_mood(mood_t mood)
             start_anim(s_bubble[i], anim_translate_y, 0, -14, 450, 450, LV_ANIM_REPEAT_INFINITE, i * 180);
         }
         break;
-    case MOOD_SAVED:
-        hide(s_badge, false);
-        start_anim(s_badge, anim_scale, 64, 256, 280, 0, 1, 0);
-        start_anim(s_critter, anim_translate_y, 0, -40, 220, 260, 1, 0);
-        lv_arc_set_bg_angles(s_mouth, 10, 170);   // bigger smile
-        lv_arc_set_angles(s_mouth, 10, 170);
-        break;
     case MOOD_MUTED:   // Recording off is the everyday state now: the pal just idles,
         break;         // no "z Z" (it read as sleeping while awake, owner 9 Dec)
     case MOOD_SLEEP:   // dozing (the screen is dimmed too): z's drift up and right
@@ -589,24 +475,6 @@ void avatar_set_mood(mood_t mood)
             hide(s_sleep_z[i], false);
             lv_obj_set_style_opa(s_sleep_z[i], 0, 0);
             fx_anim(s_sleep_z[i], fx_z, 0, 1000, 2600, i * 867, LV_ANIM_REPEAT_INFINITE);
-        }
-        break;
-    case MOOD_DIZZY:   // wobbles side to side (drawn critter; sprites have their own row)
-        hide(s_mouth, true);
-        hide(s_omouth, false);
-        start_anim(s_critter, anim_rotate, -120, 120, 260, 260, LV_ANIM_REPEAT_INFINITE, 0);
-        for (int i = 0; i < 3; i++) {   // stars circling the head, ~5 rad/s
-            hide(s_star[i], false);
-            fx_anim(s_star[i], fx_star, i * 2094, i * 2094 + 6283, 1257, 0, LV_ANIM_REPEAT_INFINITE);
-        }
-        break;
-    case MOOD_FALL:    // tips over, lies there a beat, gets back up
-        set_eyes_closed(true);
-        start_anim(s_critter, anim_rotate, 0, 850, 450, 700, 1, 0);
-        for (int i = 0; i < 3; i++) {   // dust where it lands
-            hide(s_dust[i], false);
-            lv_obj_set_style_opa(s_dust[i], 0, 0);
-            fx_anim(s_dust[i], fx_dust, 0, 1000, 2600, 0, 1);
         }
         break;
     case MOOD_WAKE:    // drawn critter: a quick side-to-side shake (the sprite also waves)
@@ -647,20 +515,12 @@ void avatar_set_mood(mood_t mood)
             lv_anim_start(&a);
         }
         break;
-    case MOOD_CONFIRM:
-        hide(s_confirm_q, false);
-        hide(s_btn_no, false);
-        hide(s_btn_yes, false);
-        break;
     case MOOD_ERROR:
         lv_arc_set_bg_angles(s_mouth, 210, 330);   // frown
         lv_arc_set_angles(s_mouth, 210, 330);
         break;
     }
-    // rainy day: umbrella row and rain, only while nothing else is going on
-    show_rain(s_rainy && mood == MOOD_IDLE);
     if (sprites_active()) {
-        sprites_gestures(mood == MOOD_TALKING);   // a reply is showing: the pal gestures in turn
         sprites_set_state(sprite_for(mood));
         // Over the full-screen pal, an LVGL arc was re-masked under every
         // frame (~85 ms renders). Home shows no back-end state (sync, Mac,
@@ -672,8 +532,7 @@ void avatar_set_mood(mood_t mood)
     }
     sprites_set_voice(mood == MOOD_ASKING);   // also drives the arc over the open chat (nav.c)
 
-    // the saved hop replaces breathing briefly; restart breathing afterwards
-    if (mood != MOOD_SAVED) {
+    {   // breathing
         lv_anim_delete(s_critter, anim_translate_y);
         lv_obj_set_style_translate_y(s_critter, 0, 0);
         lv_anim_delete(&s_face_bob, anim_face);
@@ -788,10 +647,12 @@ void avatar_talk_wait(const char *heard)
 
 // The pal's answer on home (Show replies in chat off): the same spot as your
 // words, in the pal's grey, at most two lines from the start
+static void heard_stop(void);
 void avatar_talk_reply(const char *text)
 {
     if (!text || !*text) return;
     bsp_display_lock(-1);
+    heard_stop();
     lv_obj_set_style_bg_color(s_heard, lv_color_hex(0x3A3A3C), 0);
     size_t n = strlen(text);
     if (n > 56) {
@@ -805,27 +666,63 @@ void avatar_talk_reply(const char *text)
     bsp_display_unlock();
 }
 
+// What you said appears a word at a time, as if being dictated (owner, 9 Dec),
+// catching up with the words heard so far
+static char s_heard_want[320];
+static size_t s_heard_shown;
+static lv_timer_t *s_heard_timer;
+
+static void heard_render(void)   // display lock held
+{
+    char *w = s_heard_want;
+    size_t n = s_heard_shown;
+    // at most two lines: keep the end of what you said
+    if (n > 56) {
+        const char *t = w + n - 53;
+        while (t < w + n && (*t & 0xC0) == 0x80) t++;   // not mid-character
+        lv_label_set_text_fmt(s_heard, "\xE2\x80\xA6%.*s", (int)(w + n - t), t);
+    } else {
+        lv_label_set_text_fmt(s_heard, "%.*s", (int)n, w);
+    }
+    hide(s_heard, n == 0);
+}
+
+static void heard_tick(lv_timer_t *t)
+{
+    size_t len = strlen(s_heard_want), i = s_heard_shown;
+    if (i >= len) { lv_timer_pause(t); return; }
+    while (i < len && s_heard_want[i] == ' ') i++;   // the next word
+    while (i < len && s_heard_want[i] != ' ') i++;
+    s_heard_shown = i;
+    heard_render();
+}
+
+static void heard_stop(void)   // display lock held
+{
+    if (s_heard_timer) lv_timer_pause(s_heard_timer);
+    s_heard_want[0] = 0;
+    s_heard_shown = 0;
+}
+
 void avatar_talk_heard(const char *heard)
 {
     if (!heard || !*heard) return;
     bsp_display_lock(-1);
     lv_obj_set_style_bg_color(s_heard, lv_color_hex(COL_YOU), 0);
-    // at most two lines: keep the end of what you said
-    size_t n = strlen(heard);
-    if (n > 56) {
-        const char *t = heard + n - 53;
-        while (*t && (*t & 0xC0) == 0x80) t++;   // not mid-character
-        lv_label_set_text_fmt(s_heard, "\xE2\x80\xA6%s", t);
-    } else {
-        lv_label_set_text(s_heard, heard);
-    }
-    hide(s_heard, false);
+    // a later transcript usually extends the last one: keep what's already shown
+    if (s_heard_shown > strlen(heard) || strncmp(heard, s_heard_want, s_heard_shown)) s_heard_shown = 0;
+    strlcpy(s_heard_want, heard, sizeof(s_heard_want));
+    if (s_heard_shown > strlen(s_heard_want)) s_heard_shown = strlen(s_heard_want);
+    if (!s_heard_timer) s_heard_timer = lv_timer_create(heard_tick, 75, NULL);   // ~13 words a second
+    lv_timer_resume(s_heard_timer);
+    if (!s_heard_shown) heard_tick(s_heard_timer);   // the first word at once
     bsp_display_unlock();
 }
 
 void avatar_talk_clear(void)
 {
     bsp_display_lock(-1);
+    heard_stop();
     hide(s_talk_bubble, true);
     for (int i = 0; i < 2; i++) hide(s_talk_tail[i], true);
     hide(s_heard, true);
@@ -922,35 +819,133 @@ void avatar_cover(bool covered)
 
 // ------------------------------------------------------------ tap on the pal
 // A squash-and-stretch bounce and a few hearts floating up (owner, 9 Dec).
-#define HEART_N  5
-#define HEART_PX 26
+#define HEART_N  12   // at most this many on screen; more taps reuse the oldest
+#define HEART_PX 64
 static lv_obj_t *s_heart[HEART_N];
+static int s_heart_next;
 static lv_image_dsc_t s_heart_dsc;
 static uint8_t *s_heart_px;
+typedef struct { int16_t x0, y0, rise, wob, s0, s1; float ph; } heart_fly_t;
+static heart_fly_t s_fly[HEART_N];
+
+static bool heart_in(float x, float y)   // our own implicit heart, x right, y up, about -1.3..1.3
+{
+    float a = x * x + y * y - 1;
+    return a * a * a - x * x * y * y * y <= 0;
+}
 
 static void heart_make(void)
 {
-    // an implicit heart, (x^2 + y^2 - 1)^3 - x^2 y^3 <= 0, antialiased into ARGB8888
-    s_heart_px = heap_caps_malloc(HEART_PX * HEART_PX * 4, MALLOC_CAP_SPIRAM);
-    if (!s_heart_px) return;
-    for (int py = 0; py < HEART_PX; py++)
-        for (int px = 0; px < HEART_PX; px++) {
-            int cover = 0;
-            for (int sy = 0; sy < 4; sy++)
-                for (int sx = 0; sx < 4; sx++) {
-                    float x = ((px + (sx + 0.5f) / 4) / HEART_PX - 0.5f) * 2.6f;
-                    float y = -((py + (sy + 0.5f) / 4) / HEART_PX - 0.55f) * 2.6f;
-                    float a = x * x + y * y - 1;
-                    if (a * a * a - x * x * y * y * y <= 0) cover++;
-                }
-            uint8_t *o = s_heart_px + (py * HEART_PX + px) * 4;
-            o[0] = 0x6A; o[1] = 0x45; o[2] = 0xFF;   // B G R: a warm pink-red
-            o[3] = (uint8_t)(cover * 255 / 16);
+    // a soft, puffy heart (owner, 9 Dec): pale peach-pink, lit from the top left,
+    // a little darker round the bottom, a soft highlight. Drawn here, once.
+    enum { N = HEART_PX, SS = 4, R = 14 };
+    static uint8_t cov[N * N];
+    s_heart_px = heap_caps_malloc(N * N * 4, MALLOC_CAP_SPIRAM);
+    float *dome = heap_caps_malloc(N * N * sizeof(float), MALLOC_CAP_SPIRAM);
+    if (!s_heart_px || !dome) { heap_caps_free(s_heart_px); heap_caps_free(dome); s_heart_px = NULL; return; }
+    for (int py = 0; py < N; py++)
+        for (int px = 0; px < N; px++) {
+            int c = 0;
+            for (int sy = 0; sy < SS; sy++)
+                for (int sx = 0; sx < SS; sx++)
+                    c += heart_in(((px + (sx + 0.5f) / SS) / N - 0.5f) * 2.7f, -((py + (sy + 0.5f) / SS) / N - 0.56f) * 2.7f);
+            cov[py * N + px] = c * 255 / (SS * SS);
         }
+    // height: how far inside the edge, rounded into a dome
+    for (int py = 0; py < N; py++)
+        for (int px = 0; px < N; px++) {
+            float d = R;
+            if (cov[py * N + px] < 128) d = 0;
+            else
+                for (int dy = -R; dy <= R; dy++)
+                    for (int dx = -R; dx <= R; dx++) {
+                        int qx = px + dx, qy = py + dy;
+                        bool out = qx < 0 || qy < 0 || qx >= N || qy >= N || cov[qy * N + qx] < 128;
+                        if (out) { float e = sqrtf(dx * dx + dy * dy); if (e < d) d = e; }
+                    }
+            float t = d / R;
+            dome[py * N + px] = sqrtf(t * (2 - t));   // a round shoulder, flat top
+        }
+    const float L[3] = { -0.45f, -0.55f, 0.70f };   // light from the top left, toward you
+    for (int py = 0; py < N; py++)
+        for (int px = 0; px < N; px++) {
+            float hx = (dome[py * N + (px < N - 1 ? px + 1 : px)] - dome[py * N + (px ? px - 1 : px)]) * 0.5f;
+            float hy = (dome[(py < N - 1 ? py + 1 : py) * N + px] - dome[(py ? py - 1 : py) * N + px]) * 0.5f;
+            float nx = -hx * 5, ny = -hy * 5, nz = 1, nl = sqrtf(nx * nx + ny * ny + nz * nz);
+            nx /= nl; ny /= nl; nz /= nl;
+            float dif = nx * L[0] + ny * L[1] + nz * L[2];
+            if (dif < 0) dif = 0;
+            float hz = nz + 1, hlen = sqrtf(nx * nx + ny * ny + hz * hz);   // half vector toward the viewer
+            float spec = powf(fmaxf(0, (nx * L[0] + ny * L[1] + hz * L[2]) / hlen), 30) * 0.22f;   // a gentle highlight
+            float k = 0.80f + 0.25f * dif - 0.06f * ((float)py / N);   // a slight 3D hint, low contrast (owner, 9 Dec)
+            float r = 229 * k + 255 * spec, g = 48 * k + 255 * spec, b = 59 * k + 255 * spec;   // heart red #E5303B
+            uint8_t *o = s_heart_px + (py * N + px) * 4;
+            o[0] = (uint8_t)fminf(255, b); o[1] = (uint8_t)fminf(255, g); o[2] = (uint8_t)fminf(255, r);
+            o[3] = cov[py * N + px];
+        }
+    heap_caps_free(dome);
     s_heart_dsc = (lv_image_dsc_t){
-        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = HEART_PX, .h = HEART_PX, .stride = HEART_PX * 4 },
-        .data_size = HEART_PX * HEART_PX * 4, .data = s_heart_px,
+        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = N, .h = N, .stride = N * 4 },
+        .data_size = N * N * 4, .data = s_heart_px,
     };
+}
+
+// one animation drives each heart: up, a little sway, a little bigger, fading at the end
+static void heart_fly(void *o, int32_t v)   // v: 0..1000
+{
+    int i = (int)(intptr_t)lv_obj_get_user_data(o);
+    const heart_fly_t *f = &s_fly[i];
+    float t = v / 1000.0f, up = 1 - (1 - t) * (1 - t);   // ease out
+    lv_obj_set_pos(o, f->x0 + (int)(f->wob * sinf(f->ph + t * 6.0f)), f->y0 - (int)(f->rise * up));
+    lv_image_set_scale(o, f->s0 + (int)((f->s1 - f->s0) * t));
+    int opa = t < 0.06f ? (int)(255 * t / 0.06f) : t > 0.67f ? (int)(255 * (1 - t) / 0.33f) : 255;   // fades in the last third
+    lv_obj_set_style_opa(o, opa, 0);
+}
+static void heart_done(lv_anim_t *a) { lv_obj_add_flag(a->var, LV_OBJ_FLAG_HIDDEN); }
+
+static void hearts_burst(int tx, int ty)   // display lock held
+{
+    if (!s_heart_px) heart_make();
+    if (!s_heart_px) return;
+    int n = 6 + (int)(esp_random() % 4);   // 6 to 9
+    for (int j = 0; j < n; j++) {
+        int i = s_heart_next;
+        s_heart_next = (s_heart_next + 1) % HEART_N;
+        if (!s_heart[i]) {
+            s_heart[i] = lv_image_create(s_scr);
+            lv_image_set_src(s_heart[i], &s_heart_dsc);
+            lv_obj_remove_flag(s_heart[i], LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_user_data(s_heart[i], (void *)(intptr_t)i);
+            lv_image_set_pivot(s_heart[i], HEART_PX / 2, HEART_PX / 2);
+        }
+        lv_obj_t *h = s_heart[i];
+        lv_anim_delete(h, NULL);
+        lv_obj_move_foreground(h);
+        // scattered round where you tapped, out to 70-110 px (owner, 9 Dec)
+        float ang = (esp_random() % 628) / 100.0f, rad = 70 + (int)(esp_random() % 41) * ((j % 3) ? 1.0f : 0.4f);
+        int cx = tx + (int)(rad * cosf(ang)), cy = ty + (int)(rad * sinf(ang));
+        int size = 14 + (int)(esp_random() % 47);   // 14..60 px
+        heart_fly_t *f = &s_fly[i];
+        f->x0 = cx - HEART_PX / 2;
+        f->y0 = cy - HEART_PX / 2;
+        f->rise = 60 + (int)(esp_random() % 61);
+        f->wob = 4 + (int)(esp_random() % 9);
+        f->ph = (esp_random() % 628) / 100.0f;
+        f->s0 = size * 256 / HEART_PX;
+        f->s1 = f->s0 * 118 / 100;
+        lv_obj_set_style_opa(h, LV_OPA_TRANSP, 0);
+        heart_fly(h, 0);
+        lv_obj_remove_flag(h, LV_OBJ_FLAG_HIDDEN);
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, h);
+        lv_anim_set_exec_cb(&a, heart_fly);
+        lv_anim_set_values(&a, 0, 1000);
+        lv_anim_set_delay(&a, j * 70);
+        lv_anim_set_duration(&a, 2500 + (int)(esp_random() % 500));   // longer on screen (owner, 9 Dec)
+        lv_anim_set_completed_cb(&a, heart_done);
+        lv_anim_start(&a);
+    }
 }
 
 static void anim_opa(void *o, int32_t v) { lv_obj_set_style_opa(o, v, 0); }
@@ -964,12 +959,11 @@ static void anim_zoom_xy(void *o, int32_t v)
     lv_image_set_scale_y(o, sy[i] + (sy[i + 1] - sy[i]) * f / 200);
 }
 
-void avatar_pal_tap(void)
+void avatar_tap(int x, int y, bool on_pal)
 {
     bsp_display_lock(-1);
-    if (!s_heart_px) heart_make();
     lv_obj_t *pal = lv_obj_has_flag(s_sprite, LV_OBJ_FLAG_HIDDEN) ? NULL : s_sprite;
-    if (pal) {
+    if (pal && on_pal) {   // the pal bounces too
         lv_image_set_pivot(pal, lv_obj_get_width(pal) / 2, lv_obj_get_height(pal) * 9 / 10);   // squash onto its feet
         lv_anim_t a;
         lv_anim_init(&a);
@@ -979,32 +973,6 @@ void avatar_pal_tap(void)
         lv_anim_set_duration(&a, 420);
         lv_anim_start(&a);
     }
-    int n = 3 + (int)(esp_random() % 3);   // 3 to 5 hearts
-    for (int i = 0; i < n && s_heart_px; i++) {
-        if (!s_heart[i]) {
-            s_heart[i] = lv_image_create(s_scr);
-            lv_image_set_src(s_heart[i], &s_heart_dsc);
-            lv_obj_remove_flag(s_heart[i], LV_OBJ_FLAG_CLICKABLE);
-        }
-        lv_obj_t *h = s_heart[i];
-        lv_anim_delete(h, NULL);
-        lv_obj_move_foreground(h);
-        lv_obj_remove_flag(h, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_align(h, LV_ALIGN_CENTER, -60 + (int)(esp_random() % 120), -40 + (int)(esp_random() % 40));
-        lv_obj_set_style_opa(h, LV_OPA_COVER, 0);
-        lv_anim_t a;
-        lv_anim_init(&a);
-        lv_anim_set_var(&a, h);
-        lv_anim_set_delay(&a, i * 90);
-        lv_anim_set_exec_cb(&a, anim_translate_y);
-        lv_anim_set_values(&a, 0, -110 - (int)(esp_random() % 40));
-        lv_anim_set_duration(&a, 1000);
-        lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-        lv_anim_start(&a);
-        lv_anim_set_exec_cb(&a, anim_opa);
-        lv_anim_set_values(&a, LV_OPA_COVER, LV_OPA_TRANSP);
-        lv_anim_set_path_cb(&a, lv_anim_path_ease_in);
-        lv_anim_start(&a);
-    }
+    hearts_burst(x, y);   // hearts for a tap anywhere on home (owner, 9 Dec)
     bsp_display_unlock();
 }

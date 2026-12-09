@@ -9,11 +9,10 @@
 #include "lvgl.h"
 
 typedef enum {
-    SPR_IDLE = 0, SPR_LISTENING, SPR_THINKING, SPR_SAVED, SPR_WORKING, SPR_WEATHER,
-    SPR_NOTES, SPR_CONFIRM, SPR_SLEEP, SPR_DIZZY, SPR_FALL,
-    SPR_WAKE,   // optional 12th row; plays once, idle if the card doesn't have it
-    // optional one-shot gestures, played in turn while a reply is on screen
-    SPR_G_NOD, SPR_G_SHRUG, SPR_G_WAVE, SPR_G_POINT,
+    // the six rows a pal has (owner, 9 Dec). Older 12-row sets still play:
+    // thinking comes from their working.bin (the laptop), talking from idle.bin
+    SPR_IDLE = 0, SPR_LISTENING, SPR_THINKING, SPR_TALKING, SPR_SLEEP,
+    SPR_WAKE,   // plays once; idle if the card doesn't have it
     SPR_COUNT
 } sprite_state_t;
 
@@ -37,7 +36,6 @@ void sprites_set_low_color(bool on);
 void sprites_set_light(bool on);
 // While on (a reply is being shown), idle is replaced by the pal's gesture
 // one-shots in turn (never the same twice running); off: back to idle.
-void sprites_gestures(bool on);
 // Stamp an edge ring (ring_px wide) and a black bottom band (band_px tall)
 // into every frame. Cheaper than LVGL objects over the animating image.
 // Pals: folders under /sdcard/puffs/sprites/. The choice is saved in NVS.

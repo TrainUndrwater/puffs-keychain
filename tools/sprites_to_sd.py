@@ -6,11 +6,13 @@ Turn a sprite sheet from the avatar page into files the keychain plays.
     python3 tools/sprites_to_sd.py ~/Downloads/tansy-sprites.png  /Volumes/PUFFS
     python3 tools/sprites_to_sd.py ~/Downloads/flurry-sprites.png /Volumes/PUFFS
 
-Export the sheet from the avatar page ("Render sheet", then save). It has one
-row per state, in this order: idle, listening, thinking, saved, working,
-weather, notes, confirm, sleep, dizzy, fall, and optionally wake (a one-shot
-wake-up: z's fade, head shake, wave). The row count is worked out from the
-sheet; older sheets may need --rows 6 or 8. Each row is one 2.6 second loop. 320 px frames with 48 frames each
+Export the sheet (the avatar page's "Render sheet", or a Blender render). It
+has one row per state. The six-row contract (owner, 9 Dec) is, in order:
+idle, listening, thinking (the laptop "One sec" pose), talking (while a reply
+is spoken), sleep, wake (a one-shot wake-up). Older 12-row sheets (idle,
+listening, thinking, saved, working, weather, notes, confirm, sleep, dizzy,
+fall, wake) still convert with --legacy; the keychain plays their working row
+as thinking and idle as talking. The row count is worked out from the sheet. Each row is one 2.6 second loop. 320 px frames with 48 frames each
 play smoothly (about 16 fps from the card); 12 frames each looks choppy.
 
 If <name>-sleep8.png sits next to the sheet (an 8-color dithered sleep loop
@@ -45,10 +47,9 @@ import struct
 import sys
 from pathlib import Path
 
-STATES = ["idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm",
-          "sleep", "dizzy", "fall", "wake",
-          # optional one-shot gestures, played in turn while a reply shows
-          "g_nod", "g_shrug", "g_wave", "g_point"]
+STATES = ["idle", "listening", "thinking", "talking", "sleep", "wake"]
+LEGACY_STATES = ["idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm",
+                 "sleep", "dizzy", "fall", "wake"]
 LOOP_MS = 2600
 
 
@@ -100,12 +101,13 @@ def rotated(img, cw: int):
 
 def convert(sheet_path: Path, dest: Path, name: str | None, frames: int | None,
             rows: int | None = None, pack: bool = True, shift_up: int = 0,
-            rotate: int = 0) -> list[Path]:
+            rotate: int = 0, legacy: bool = False) -> list[Path]:
     from PIL import Image  # needs: pip3 install pillow
     sheet = Image.open(sheet_path)
     w, h = sheet.size
-    if rows is None:   # 12 rows (with wake) or 11: whichever gives square frames
-        rows = next((r for r in (16, 12, 11) if h % r == 0 and w % (h // r) == 0), 11)
+    if rows is None:   # 6 rows (the contract), or an older 12/11-row sheet: whichever gives square frames
+        rows = next((r for r in (6, 12, 11) if h % r == 0 and w % (h // r) == 0), 6)
+    states = STATES if rows <= 6 and not legacy else LEGACY_STATES
     if h % rows:
         raise SystemExit(f"{sheet_path.name}: height {h} is not {rows} rows (use --rows for older sheets)")
     size = h // rows
@@ -116,7 +118,7 @@ def convert(sheet_path: Path, dest: Path, name: str | None, frames: int | None,
     out_dir = dest / "puffs" / "sprites" / name
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []
-    for row, state in enumerate(STATES[:rows]):
+    for row, state in enumerate(states[:rows]):
         path = out_dir / f"{state}.bin"
         with open(path, "wb") as f:
             f.write(b"PSPR" + struct.pack("<BBHHHH", 2 if pack else 1, 0, size, size, n, LOOP_MS))
@@ -151,12 +153,13 @@ def main(argv=None) -> int:
     p.add_argument("--rows", type=int, default=None, choices=[6, 8, 11, 12],
                    help="rows in the sheet (default: worked out; older sheets have 6 or 8)")
     p.add_argument("--frames", type=int, help="frames per state (default: worked out from the sheet)")
+    p.add_argument("--legacy", action="store_true", help="an older 12-row sheet (saved, working, weather... rows)")
     p.add_argument("--raw", action="store_true", help="write version 1 (full frames) for older firmware")
     p.add_argument("--shift-up", type=int, default=0, help="move the picture up this many pixels")
     p.add_argument("--rotate", type=int, default=0, choices=[0, 90, 270],
                    help="turn frames clockwise (only for software-rotated firmware; see above)")
     a = p.parse_args(argv)
-    files = convert(a.sheet, a.dest, a.name, a.frames, a.rows, not a.raw, a.shift_up, a.rotate)
+    files = convert(a.sheet, a.dest, a.name, a.frames, a.rows, not a.raw, a.shift_up, a.rotate, a.legacy)
     total = sum(f.stat().st_size for f in files)
     print(f"wrote {len(files)} files, {total / 1048576:.1f} MB, to {files[0].parent}")
     return 0

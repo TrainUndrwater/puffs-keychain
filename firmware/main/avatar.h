@@ -19,12 +19,6 @@ void avatar_talk_wait(const char *heard);
 void avatar_talk_heard(const char *heard); // the Mac's transcript replaces the rough caption
 void avatar_talk_reply(const char *text); // the answer, on home (replies not in chat)
 void avatar_talk_clear(void);              // the reply arrived (the chat slides down), or it failed
-// "rain" or "storm" shows rain, and the umbrella pose with hi-fi sprites
-void avatar_set_weather(const char *kind);
-// Yes/no card (MOOD_CONFIRM): the question shows at the top, with X and
-// check buttons that post EV_CONFIRM. Use it before anything that leaves
-// your machines or can't be undone. Nothing asks one yet.
-void avatar_set_confirm_question(const char *question);
 void avatar_set_body_image(const lv_image_dsc_t *img);  // hi-fi body, later
 // The screen entered or left its 8-color low-power mode (dozing).
 void avatar_set_low_color(bool on);

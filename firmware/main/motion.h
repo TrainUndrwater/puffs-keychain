@@ -6,7 +6,7 @@
 // after motion to tell a raise from a shake. INT2 can also wake the S3 from
 // deep sleep later.
 //
-// Posts EV_RAISE (picked up and turned toward you), EV_SHAKE with arg 1 for
+// Posts EV_RAISE (picked up and turned toward you), (shake detection removed) ... for
 // a shake (dizzy) or 2 for a big shake (falls over), and EV_TAP with arg 2
 // for a double-tap on the case. Thresholds are first guesses; tune them on
 // the board.

@@ -20,16 +20,12 @@ typedef enum {
     MOOD_LISTENING,     // always-on capture caught voice: soft ring
     MOOD_NOTE,          // recording a note: red ring + timer
     MOOD_THINKING,      // syncing with the Mac: bubbles
-    MOOD_SAVED,         // note just saved: hop + check badge
     MOOD_MUTED,         // privacy mode: eyes closed, zz
     MOOD_ERROR,         // e.g. no SD card: worried face + message
     MOOD_ASKING,        // holding BOOT, talking to Claude: ears up, bright ring
     MOOD_TALKING,       // Claude's reply is playing: mouth moves
     MOOD_WORKING,       // a job is running on the Mac: orbiting dots
-    MOOD_CONFIRM,       // yes/no card before an action that leaves your machines
     MOOD_SLEEP,         // idle for a while: dozing, screen dimmed
-    MOOD_DIZZY,         // shaken: wobbly
-    MOOD_FALL,          // shaken hard: falls over and gets back up
     MOOD_WAKE,          // just woke from dozing or sleep: z's fade, head shake, a wave
     MOOD_COUNT
 } mood_t;
@@ -50,10 +46,8 @@ typedef enum {
     EV_TALK_DONE,        // arg: 1 = ok, 0 = failed, 2 = too short
     EV_TALK_CAPTION,     // talk_caption() changed
     EV_MAC_WORKING,      // arg: 1 = Mac jobs running, 0 = all done
-    EV_CONFIRM,          // yes/no card answered: arg 1 = yes, 0 = no
     EV_UI_NOTE_TOGGLE,   // Start/Stop on the notetaker screen
     EV_RAISE,            // picked up / turned toward you
-    EV_SHAKE,            // arg 1 = shake (dizzy), 2 = big shake (falls over)
     EV_MAC_DONE,         // a Mac job finished: mac_done_text() says which
     EV_TAP,              // arg 2: double-tap on the case (motion chip)
     EV_WAKE_WORD,        // the wake word was heard (shelf mode)

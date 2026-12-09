@@ -25,8 +25,7 @@ static const char *TAG = "sprites";
 #else
 #define BOUNCE_BYTES 16384
 #endif
-static const char *NAMES[SPR_COUNT] = { "idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm", "sleep", "dizzy", "fall", "wake",
-                                              "g_nod", "g_shrug", "g_wave", "g_point" };
+static const char *NAMES[SPR_COUNT] = { "idle", "listening", "thinking", "talking", "sleep", "wake" };
 
 typedef struct __attribute__((packed)) {
     char magic[4];
@@ -48,22 +47,6 @@ static char s_dir[64];
 static volatile bool s_low_color;
 void sprites_set_low_color(bool on) { s_low_color = on; }
 static volatile bool s_light_vid;
-static volatile bool s_gest_on;
-void sprites_gestures(bool on) { s_gest_on = on; }
-
-// The next gesture to play: one the pal has, not the one just played.
-static sprite_state_t next_gesture(sprite_state_t last)
-{
-    sprite_state_t have[4];
-    int n = 0;
-    for (int g = SPR_G_NOD; g <= SPR_G_POINT; g++) {
-        char path[96];
-        struct stat st;
-        snprintf(path, sizeof(path), "%s/%s.bin", s_dir, NAMES[g]);
-        if (g != last && stat(path, &st) == 0) have[n++] = (sprite_state_t)g;
-    }
-    return n ? have[esp_random() % n] : SPR_IDLE;
-}
 static volatile bool s_reopen;
 void sprites_set_light(bool on)
 {
@@ -71,13 +54,36 @@ void sprites_set_light(bool on)
 }
 
 static FILE *open_file(const char *name, sprite_hdr_t *h);
+
+// The file a state plays from in this pal's folder. Six-row sets have each
+// row by name; older 12-row sets have no talking.bin, and their laptop pose
+// is working.bin ("thinking" there is the looking-up pose).
+static const char *state_file(sprite_state_t st)
+{
+    static char dir[64];
+    static bool six, has_working;
+    if (strcmp(dir, s_dir)) {
+        strlcpy(dir, s_dir, sizeof(dir));
+        char path[96];
+        struct stat sb;
+        snprintf(path, sizeof(path), "%s/talking.bin", s_dir);
+        six = stat(path, &sb) == 0;
+        snprintf(path, sizeof(path), "%s/working.bin", s_dir);
+        has_working = stat(path, &sb) == 0;
+        ESP_LOGI(TAG, "%s: %s set", s_dir, six ? "six-row" : "older 12-row");
+    }
+    if (!six && st == SPR_THINKING && has_working) return "working";
+    if (!six && st == SPR_TALKING) return "idle";
+    return NAMES[st];
+}
+
 static FILE *open_state(sprite_state_t st, sprite_hdr_t *h)
 {
     if (st == SPR_SLEEP && s_low_color) {
         FILE *f = open_file("sleep8", h);
         if (f) return f;
     }
-    return open_file(NAMES[st], h);
+    return open_file(state_file(st), h);
 }
 
 static FILE *open_file(const char *name, sprite_hdr_t *h)
@@ -468,7 +474,7 @@ static void stamp_overlay(uint8_t *buf, int w, int h)
 // frames, loaded into PSRAM beforehand, and the voice bars move by stamping
 // the shown frame again.
 static uint8_t *load_still_file(const char *path, int *w, int *h, bool player);
-static uint8_t *s_talk_still[2];          // SPR_LISTENING, SPR_WORKING (the laptop "One sec", owner 9 Dec)
+static uint8_t *s_talk_still[2];          // SPR_LISTENING, SPR_THINKING (the laptop "One sec", owner 9 Dec)
 static char s_talk_still_dir[64];
 static sprite_state_t s_still_shown = SPR_COUNT;
 
@@ -476,12 +482,12 @@ static void load_talk_stills(void)
 {
     if (!strcmp(s_talk_still_dir, s_dir)) return;   // this pal's are loaded
     strlcpy(s_talk_still_dir, s_dir, sizeof(s_talk_still_dir));
-    static const sprite_state_t st[2] = { SPR_LISTENING, SPR_WORKING };
+    static const sprite_state_t st[2] = { SPR_LISTENING, SPR_THINKING };
     for (int i = 0; i < 2; i++) {
         heap_caps_free(s_talk_still[i]);
         char path[96];
         int w = 0, h = 0;
-        snprintf(path, sizeof(path), "%s/%s.bin", s_talk_still_dir, NAMES[st[i]]);
+        snprintf(path, sizeof(path), "%s/%s.bin", s_talk_still_dir, state_file(st[i]));
         s_talk_still[i] = load_still_file(path, &w, &h, true);
         if (s_talk_still[i] && (w != s_w || h != s_h)) {
             heap_caps_free(s_talk_still[i]);
@@ -598,15 +604,6 @@ static void player_task(void *arg)
         s_still_shown = SPR_COUNT;
         load_talk_stills();   // once per pal, while the card is free
         sprite_state_t want = s_want;
-        // gestures stand in for idle while a reply shows: a new one at each loop's end
-        static sprite_state_t gest = SPR_COUNT, last_gest = SPR_COUNT;
-        if (!s_gest_on || want != SPR_IDLE) gest = SPR_COUNT;
-        else if (gest == SPR_COUNT || (cur == gest && frame >= h.frames)) {
-            gest = next_gesture(last_gest);
-            if (gest == SPR_IDLE) gest = SPR_COUNT;   // the pal has none
-            else last_gest = gest;
-        }
-        if (gest != SPR_COUNT) want = gest;
         bool low = s_low_color;
         if (want != cur || !f || (want == SPR_SLEEP && low != cur_low) || s_reopen) {
             s_reopen = false;
@@ -629,12 +626,12 @@ static void player_task(void *arg)
                 // clips are named v<size>-<state>.bin so the Wi-Fi upload takes them
 #if CONFIG_PUFFS_VIDEO_LIGHT
                 if (s_light_vid && cur != SPR_SLEEP) {   // the pal on white, if it has it
-                    snprintf(vp, sizeof(vp), "%s/v%d-%s-light.bin", s_dir, CONFIG_PUFFS_VIDEO_SIZE, NAMES[cur]);
+                    snprintf(vp, sizeof(vp), "%s/v%d-%s-light.bin", s_dir, CONFIG_PUFFS_VIDEO_SIZE, state_file(cur));
                     vid = vplay_open(vp);
                 }
 #endif
                 if (!vid) {
-                    snprintf(vp, sizeof(vp), "%s/v%d-%s.bin", s_dir, CONFIG_PUFFS_VIDEO_SIZE, NAMES[cur]);
+                    snprintf(vp, sizeof(vp), "%s/v%d-%s.bin", s_dir, CONFIG_PUFFS_VIDEO_SIZE, state_file(cur));
                     vid = vplay_open(vp);
                 }
             }

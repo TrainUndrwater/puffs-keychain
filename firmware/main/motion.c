@@ -131,19 +131,7 @@ static void burst(int64_t *clock)
         // falling over. Walking, handling or one jolt never gets there.
         if (energy > SHAKE_LEVEL) { shaking_ms += POLL_MS; calm_ms = 0; }
         else if ((calm_ms += POLL_MS) > 250) shaking_ms = 0;
-        if (*clock - s_last_shake > SHAKE_COOLDOWN) {
-            if (shaking_ms >= FALL_SHAKE_MS) {
-                ESP_LOGI(TAG, "big shake (%d ms): fall", (int)shaking_ms);
-                app_post(EV_SHAKE, 2);
-                s_last_shake = *clock;
-                shaking_ms = 0; energy = 0;
-            } else if (shaking_ms >= DIZZY_SHAKE_MS && energy < SHAKE_LEVEL) {   // eased off after 2.5 s+
-                ESP_LOGI(TAG, "shake (%d ms): dizzy", (int)shaking_ms);
-                app_post(EV_SHAKE, 1);
-                s_last_shake = *clock;
-                shaking_ms = 0; energy = 0;
-            }
-        }
+        (void)shaking_ms;   // shake no longer does anything (dizzy/fall removed, owner 9 Dec)
 
         // raise: gravity's direction moves 30+ degrees, then holds still
         for (int i = 0; i < 3; i++) slow[i] = slow[i] * 0.8f + g[i] * 0.2f;
