@@ -36,7 +36,7 @@ class BridgeTest(unittest.TestCase):
                        "w.writeframes(b'\\x10\\x00' * (len(text) * 100)); w.close()\n")
         (t / "model.bin").write_bytes(b"x")
         self.cfg = dict(puffs_sync.DEFAULTS, **puffs_bridge.BRIDGE_DEFAULTS)
-        self.cfg.update(token=TOKEN, vault=str(t / "vault"), folder="Puffs", whisper_bin=whisper, model=str(t / "model.bin"),
+        self.cfg.update(token=TOKEN, vault=str(t / "vault"), whisper_bin=whisper, model=str(t / "model.bin"),
                         brain="command", brain_cmd=brain, tts="command", tts_cmd=voice + " {out}")
         Path(self.cfg["vault"]).mkdir()
         handler = puffs_bridge.make_handler(self.cfg, puffs_bridge.Brain(self.cfg))
@@ -83,8 +83,8 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(frames[3][0], b"A")   # ...then its audio, for the keychain's speaker
             self.assertGreater(len(frames[3][1]), 1000)
             self.assertEqual(int(ms), len(frames[3][1]) // 32)
-        self.assertIn("What is two plus two? → Four.", (Path(self.cfg["vault"]) / "Puffs" / "Log.md").read_text())
-        log = next((Path(self.cfg["vault"]) / "Puffs" / "Conversations").glob("*.md")).read_text()
+        self.assertIn("What is two plus two? → Four.", (Path(self.cfg["vault"]) / "Log.md").read_text())
+        log = next((Path(self.cfg["vault"]) / "Conversations").glob("*.md")).read_text()
         self.assertIn("What is two plus two?", log)
         self.assertIn("Four.", log)
 
@@ -190,8 +190,7 @@ class BridgeTest(unittest.TestCase):
 
     def test_weather_and_suggestion_on_status(self):
         t = Path(self.cfg["vault"])
-        (t / "Puffs").mkdir()
-        (t / "Puffs" / "Today.md").write_text("# Puffs\n- Take an umbrella — rain from 3 PM\n")
+        (t / "Today.md").write_text("# Puffs\n- Take an umbrella — rain from 3 PM\n")
         self.cfg["weather_cmd"] = "printf '%s' '{\"condition\":\"Rain\",\"temp\":\"58°F\",\"rain\":\"80\"}' > {out}"
         w = puffs_bridge.Weather(self.cfg)
         self.assertEqual(w.refresh()["kind"], "rain")
@@ -209,8 +208,8 @@ class BridgeTest(unittest.TestCase):
 
     def test_old_suggestion_ignored(self):
         import os
-        f = Path(self.cfg["vault"]) / "Puffs" / "Today.md"
-        f.parent.mkdir()
+        f = Path(self.cfg["vault"]) / "Today.md"
+        f.parent.mkdir(exist_ok=True)
         f.write_text("Yesterday's idea")
         os.utime(f, (0, 0))
         self.assertIsNone(puffs_bridge.todays_suggestion(self.cfg))

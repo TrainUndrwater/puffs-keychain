@@ -118,7 +118,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(FakeDevice.sync_states, ["begin", "end"])
         self.assertIsNotNone(FakeDevice.clock)
 
-        vault = Path(self.cfg["vault"]) / "Puffs"
+        vault = Path(self.cfg["vault"])
         notes = list((vault / "Notes").glob("*.md"))
         self.assertEqual(len(notes), 1)
         note = notes[0].read_text()

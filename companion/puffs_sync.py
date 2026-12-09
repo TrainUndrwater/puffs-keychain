@@ -37,6 +37,9 @@ CONFIG_PATH = Path.home() / ".config" / "puffs" / "config.json"
 DEFAULTS = {
     "device": "http://puffs.local",
     "token": "",
+    # A dedicated Obsidian vault just for Puffs: open this folder in Obsidian
+    # ("Open folder as vault"). Set "folder" to put everything in a subfolder
+    # of an existing vault instead.
     "vault": str(Path.home() / "Documents" / "Puffs"),
     "folder": "",          # "" = straight into the vault root
     "audio_dir": str(Path.home() / "Puffs" / "audio"),

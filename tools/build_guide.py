@@ -373,9 +373,9 @@ def section_rows():
     Only the first row needs a picture; the others may have none."""
     return [
         ("swipe-up", "Swipe up", ["apps"],
-         "From anywhere on home. The Apps page follows your finger in: Chat, Pals and Settings. Pull it down from anywhere to close it."),
+         "From anywhere on home. The Apps page follows your finger in: Chat, Pals, Recording, Settings and Light/Dark. Pull it down from anywhere (the grabber pill at the top shows where) to close it."),
         ("swipe-down", "Swipe down", ["chat"],
-         "From anywhere on home, the middle too. The chat slides down over the pal, on your latest exchange. Drag to scroll back through older ones."),
+         "From anywhere on home, the middle too. The chat slides down over the pal, on your latest exchange. Drag to scroll back through older ones. Your last 20 exchanges are kept on the card, so they are still there after a restart."),
         ("swipe-up", "Swipe up in the chat", ["home"],
          "At the newest message, or drag up from the grabber at the bottom, to close the chat. It also closes by itself after about 20 quiet seconds."),
         ("tap", "Tap the screen", [], "Wakes it."),
@@ -388,7 +388,9 @@ def section_rows():
 
 MD_HEAD = """# Puffs: what it does
 
-A plain-language guide to everything the keychain and the Mac side can do.
+A plain-language guide in two parts: Software (what the keychain and your Mac
+do, and how to use them) and Hardware (the parts, flashing, and how it talks
+to Claude).
 [guide.html](guide.html) is the same guide with every critter pose animated;
 the pictures here live in [guide-images/](guide-images/). For flashing, see
 [FLASHING.md](FLASHING.md); for build milestones, [MILESTONES.md](MILESTONES.md).
@@ -406,41 +408,16 @@ README_HEAD = """# Puffs: a privacy-first pocket pal
 """
 
 README_TAIL = """
-## Build your own
-
-* **Hardware:**
-  * Waveshare ESP32-S3-Touch-AMOLED-1.75-B: a 1.75" round 466x466 AMOLED,
-    two mics, a speaker, microSD and a case.
-  * A 3.7 V 320 mAh LiPo with an MX1.25 plug.
-  * A microSD card of 32 GB or less.
-* **Software:** ESP-IDF 5.5 and LVGL 9.4 on the keychain; Python 3 and
-  whisper.cpp on the Mac.
-
-| Folder | What's in it |
-|---|---|
-| `firmware/` | ESP-IDF firmware for the board, built in milestones 0 to 6 |
-| `companion/` | Mac scripts: collect and transcribe recordings, and the talk-to-Claude bridge |
-| `tools/` | Pal upload over Wi-Fi, sprite export, the Wi-Fi test, the sync token, the secret scan and this guide |
-| `avatar/` | The critters' sprite sheets and the page that renders them |
-| `docs/FLASHING.md` | **Start here:** Mac setup, flashing, day-one hardware test |
-| `docs/MILESTONES.md` | What each milestone does, controls, design notes |
-| `docs/BUILDING.md` | Secrets, sprites, fonts and credits |
-
-```bash
-. ~/esp/esp-idf/export.sh     # after the one-time setup in docs/FLASHING.md
-cd firmware
-./flash.sh 0                  # day-one self-test
-```
-
 ## Credits / licences
 
-* **Inter** (titles, labels, buttons, the status-bar clock and the
-  Recording word): Inter v4.1 by Rasmus Andersson
+* **Inter** (titles, labels, buttons, chat bubbles and timestamps, the
+  status-bar clock and the Recording word): Inter v4.1 by Rasmus Andersson
   ([rsms/inter](https://github.com/rsms/inter), official release), under
   the SIL Open Font License 1.1. Converted to LVGL fonts with lv_font_conv
-  1.5.3 as `firmware/main/inter_bold_28.c`, `inter_semibold_22.c`,
-  `inter_semibold_36.c` and `inter_black_24_rec.c`.
-* **Montserrat** (chat text, the "One sec…" bubble, LVGL's built-in sizes
+  1.5.3 as `firmware/main/inter_*.c` (Bold 28, SemiBold 16/20/22/26/36,
+  Regular 22 for chat bubbles, and Black 24 for the Recording word).
+* **Montserrat** (icons, a fallback for symbols Inter lacks, the "One sec…"
+  bubble, LVGL's built-in sizes
   and the guide's pictures): SIL Open Font License 1.1.
 * **Board support:** pin map and board package from Waveshare (Apache-2.0);
   XPowersLib by Lewis He (MIT).
@@ -449,6 +426,122 @@ Puffs itself is MIT licensed (see [LICENSE](LICENSE)). The fonts keep their
 own licence.
 """
 
+REPO = "https://github.com/TrainUndrwater/puffs-keychain"
+
+# The parts list. Plain product links only: no order numbers, referral tags or tracking.
+# (part, what it's for, link or None, price in USD before tax)
+PARTS = [
+    ("Waveshare ESP32-S3-Touch-AMOLED-1.75-B, with case",
+     "The whole device: round touchscreen, two mics, speaker, microSD slot, motion sensor, battery charger",
+     "https://www.amazon.com/dp/B0F7XTJ7JW", 53.05),
+    ("EEMB 3.7 V 320 mAh LiPo (LP402535), MX1.25 2-pin plug",
+     "The battery", "https://www.amazon.com/dp/B08215N9R8", 9.94),
+    ("SanDisk Ultra 32 GB microSDHC",
+     "Storage for recordings", "https://www.amazon.com/dp/B00M55C0NS", 21.77),
+]
+
+
+def parts_table():
+    rows = ["| Part | What it's for | Link | Price |", "|---|---|---|---|"]
+    total = 0.0
+    for name, what, link, price in PARTS:
+        total += price or 0
+        rows.append(f"| {name} | {what} | {f'[Amazon]({link})' if link else 'Link coming'} | "
+                    f"{f'${price:.2f}' if price else 'About $8'} |")
+    approx = "about " if any(p is None for *_, p in PARTS) else ""
+    if approx:
+        total += 8
+    rows.append(f"| **Total** | | | **{approx}${total:.2f}** |")
+    return "\n".join(rows) + "\n"
+
+
+
+
+HARDWARE = """
+# Hardware: building your own
+
+## Parts list
+
+Three parts, no soldering and no 3D printing. You also need a USB-C cable
+that carries data, not just charge.
+
+{PARTS}
+Prices are what we paid in December 2026, tax included.
+
+## Putting it together
+
+* **Battery:**
+  * The board has two small 2-pin sockets that look alike: one for the
+    battery, one for the speaker. Check the labels printed beside them.
+  * Before plugging it in, check that the red wire lines up with the `+`
+    mark. A reversed battery can destroy the charger chip.
+* **Speaker:** It comes in the box. Plug it into the other socket.
+* **microSD card:** 32 GB or smaller, formatted FAT32. Bigger cards come as
+  exFAT, which the firmware can't read.
+* **Case:** The board ships in its case. Don't pry it out.
+
+## Flashing the firmware
+
+The firmware is built up in steps called milestones. Each one adds a
+feature, so you can check the hardware a piece at a time. The full
+walk-through is in [FLASHING.md]({REPO}/blob/main/docs/FLASHING.md).
+
+* **Once, on your Mac:** Install Espressif's ESP-IDF 5.5 tools (about 30
+  minutes).
+* **Day one:** `./flash.sh 0` runs a self-test of the screen, touch, mics,
+  speaker, card and sensors.
+* **Your private settings:** Your Wi-Fi name and password, and your Mac's
+  address, go in `firmware/config/secrets.cfg`.
+  * Git ignores that file, so it never ends up on GitHub.
+* **Then each milestone in turn:**
+
+| Run | It adds |
+|---|---|
+| `./flash.sh 1` | The critter on screen |
+| `./flash.sh 2` | Notes recorded to the card |
+| `./flash.sh 3` | Always-on voice capture |
+| `./flash.sh 4` | Wi-Fi sync to your Mac |
+| `./flash.sh 5` | Talking to Claude |
+| `./flash.sh 6` | The "Hey Muse" wake word |
+
+```bash
+. ~/esp/esp-idf/export.sh     # after the one-time setup
+cd firmware
+./flash.sh 0                  # day-one self-test
+```
+
+### What's in the repo
+
+| Folder | What's in it |
+|---|---|
+| `firmware/` | The keychain's firmware |
+| `companion/` | The Mac side: collects and transcribes recordings, and the bridge to Claude |
+| `avatar/` | The critters' sprite sheets and the page that draws them |
+| `docs/` | This guide, the flashing walk-through and design notes |
+
+## How it talks to Claude
+
+**Keychain** → home Wi-Fi → **your Mac** (speech becomes text) → **Claude**
+(text only) → **your Mac** (text becomes a voice) → **keychain speaker**
+
+* **The keychain:** Records your voice and sends the audio to your Mac over
+  your home Wi-Fi. It never talks to the internet itself.
+* **Your Mac:** A small program, `puffs_bridge.py`, turns the audio into
+  text with whisper.cpp, on the Mac.
+* **Claude:** The bridge sends just that text to Anthropic's Claude API,
+  with the last 15 minutes of chat so follow-ups make sense.
+  * Your Claude sign-in or API key lives on the Mac, never on the keychain.
+  * Each question costs a fraction of a cent.
+* **Claude's helpers:** When it needs your notes, lists, calendar or an
+  email draft, Claude asks the bridge, and the bridge does it on your Mac
+  and hands back only the result. Web searches run at Anthropic.
+* **Back to you:** A built-in macOS voice reads the answer, and the bridge
+  streams it to the keychain's speaker a sentence at a time while the text
+  types itself out on screen.
+* **Notes take the slow road:** They wait on the card until the keychain is
+  plugged in. Then the Mac collects them, transcribes them, asks Claude for
+  a summary and writes Markdown into your vault.
+"""
 
 def build():
     IMGDIR.mkdir(exist_ok=True)
@@ -514,6 +607,10 @@ Markdown (straight into Obsidian if you like). No cloud for your audio. Only
 text goes to Claude: the questions you ask, and your notes so Claude can
 summarize them.
 
+# Software: using your pal
+
+What the keychain and your Mac do, and how to use them.
+
 ## Ways to talk to your pal
 
 Puffs is talk-only for now, like Muse: hold a button to ask, and let
@@ -572,6 +669,10 @@ title, a summary, decisions and action items above the full transcript.
 
 ## Gestures
 
+Hold it like a stopwatch: USB plug at the bottom, buttons on top. The
+whole picture and touch are turned 90° by the screen controller (setting
+`PUFFS_ROTATION`, 90 by default; use 270 if a board comes out upside down).
+
 """)
     for g, label, mocks, text in section_rows():
         md.append(f"* **{label}:** {text}\n" + ("  " + " ".join(f"![{label}]({md_img[m]})" for m in mocks) + "\n" if mocks else ""))
@@ -582,7 +683,8 @@ Everything you drag follows your finger one to one, like an iPhone. Let go
 and it carries on at your finger's speed: a quick flick opens or closes
 from a short drag, pulling past the end stretches like a rubber band, and
 a soft spring settles it without a jump. The Apps page, the chat, the
-panels and the Pals pages all move this way.
+panels and the Pals pages all move this way. The chat coasts after a
+flick and stretches at either end, like Messages.
 
 ## Apps
 
@@ -593,15 +695,24 @@ panels and the Pals pages all move this way.
 * **Swipe up on home:** The Apps page covers the pal.
   * **Status bar:** Wi-Fi, the time (from the internet) and battery (just
     a bolt while it charges), plus a green dot while Recording is on.
-  * **Tiles:** Chat, Pals and Settings. Each one squishes when you press it.
-* **Close it:** Pull down from anywhere.
+  * **Tiles:** Chat, Pals and Recording on top; Settings and Light/Dark
+    below. Each one squishes when you press it.
+  * **Recording:** Turns always-on listening on (green tile) or off (grey).
+    It starts off, and your choice is kept after a restart. The power
+    button still toggles it too.
+  * **Light/Dark:** Switches Apps, Pals, Settings and the chat between
+    iOS-style dark and light. Home stays black (the pals are drawn on
+    black). The choice is kept after a restart.
+* **Close it:** A grabber pill sits at the top, above Wi-Fi. Pull down
+  from anywhere.
 
 ### Pals
 
 ![Pals]({md_img['pals']})
 
-* **Swipe left or right:** One pal per page, full size. The next one slides
-  in with your finger, and its name follows the page in view.
+* **Swipe left or right:** Cover Flow style: your pal big in the middle,
+  the others smaller and dimmer at the sides. Drag and the next one grows
+  into the middle with your finger; its name follows the one in view.
 * **Choose:** Makes that pal yours, and the keychain remembers it. Your
   current pal has a green check instead.
   * A pal that isn't on the card yet says "Not on card".
@@ -625,7 +736,7 @@ panels and the Pals pages all move this way.
 | Press PWR | **Recording** (always-on) on or off |
 | Hold PWR several seconds | Power off |
 | Tap the screen, double-tap the case, or pick it up | Wakes it |
-| Swipe up | **Apps:** Chat, Pals and Settings |
+| Swipe up | **Apps:** Chat, Pals, Recording, Settings and Light/Dark |
 | Pull down on Apps | Closes it |
 | Swipe down | **Chat:** your latest exchange, drag for older ones |
 | Swipe up in the chat | Closes it |
@@ -650,10 +761,10 @@ Pick one on the Pals page: **Tansy** the fox, **Flurry** the snowman or
 
 * **Plugged in:**
   * Never sleeps deeply.
-  * Dozes after 2 minutes (dimmed).
+  * Dozes after 1 minute (dimmed).
   * Screen off after 10 more minutes.
 * **On battery:**
-  * Dozes after 2 minutes.
+  * Dozes after 1 minute.
   * Deep sleep after 1 more minute: almost no power.
 * **Waking up:**
   * BOOT, a screen tap or picking it up wakes it in a second or two.
@@ -683,7 +794,7 @@ ant auth login
 * **puffs_bridge.py:** Answers quick asks.
   * Captions, transcript and Claude.
   * The weather (Apple Weather via a Shortcut called "Puffs Weather") and
-    today's suggestion (`Puffs/Today.md`).
+    today's suggestion (`Today.md` in the vault).
   * Mac jobs started with `puffs_bridge.py run -- <command>`, which show the
     working pose and ping when done.
   * Each time the keychain checks in, the bridge notes its address in
@@ -705,7 +816,29 @@ In `tools/`, run with `python3`:
   address the bridge last saw (`board_ip`), because the router can hand
   out a new one. `--host` overrides both. Nothing is hardcoded.
 
-### What lands in your vault (under `Puffs/`)
+### What you can ask it to do
+
+* **Your notes:** "What did Dana say about Friday?" It searches and reads
+  your vault, past conversations included.
+  * "Add that to my trip notes" adds to a note, or updates it and keeps
+    the rest.
+* **Lists:** "Add a Lego set to the Christmas list."
+* **Email drafts:** "Draft a reply to Dana saying Friday works."
+  * Ask for changes and it revises the same draft, so there's only ever
+    one version.
+  * Drafts land in the vault, and in Fastmail's Drafts folder if you set
+    that up. Nothing is ever sent.
+* **Calendar:** "What's on tomorrow?" It reads Calendar.app on your Mac.
+* **The web:** "When does the hardware store close?" At most two searches
+  a question.
+* **Your style:** Put your writing rules in `Style.md` in the vault, and
+  drafts and answers follow them. Answers stay short for the small screen.
+
+### What lands in your Puffs vault
+
+Puffs gets its own Obsidian vault, `~/Documents/Puffs` by default (in
+Obsidian: "Open folder as vault"). Every conversation, note and transcript
+lands there. Change the path in `~/.config/puffs/config.json` on your Mac.
 
 | File | What's in it |
 |---|---|
@@ -714,19 +847,26 @@ In `tools/`, run with `python3`:
 | `Log.md` | One line per thing done, and Mac jobs starting and finishing |
 | `Today.md` | The suggestion shown on the keychain (you or your morning brief write it) |
 | `Notes/<date time> <title>.md` | Each note, when the Notetaker is on: summary, decisions, action items, transcript |
+| `Lists/<name>.md` | Your lists, as checklists |
+| `Drafts/<name>.md` | Email drafts, one file per draft, updated in place |
+| `Style.md` | Your writing rules, if you keep them (you write this one) |
 
 Original audio is kept in `~/Puffs/audio`.
 
 ## Privacy
 
 * **Speech:** Becomes text on your Mac. No cloud speech services.
-* **Claude (Anthropic):** Gets text only, meaning questions and transcripts
-  to summarize.
+* **Claude (Anthropic):** Gets text only: your questions, transcripts to
+  summarize, and the bits of your notes, lists or calendar it looks up to
+  answer you.
 * **Wake word:** Runs on the keychain. Nothing leaves until it hears "Hey Muse".
 * **Git:** No keys, Wi-Fi passwords or personal details. Secrets live in
   `firmware/config/secrets.cfg` and `~/.config/puffs/config.json` (both
   ignored), and a pre-commit check blocks leaks.
 
+""")
+    md.append(HARDWARE.replace("{PARTS}", parts_table()).replace("{REPO}", REPO))
+    md.append("""
 ## Not done yet
 
 * **Later:** Camera, the speaker, the yes/no card in real use, and routing
@@ -776,6 +916,10 @@ pre{background:#1b1714;color:#f3ede4;padding:16px 18px;border-radius:14px;overfl
 nav{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
 nav .wrap{display:flex;gap:6px;overflow-x:auto;padding-block:10px}
 nav a{flex:none;color:var(--ink);text-decoration:none;font-weight:800;font-size:15px;padding:8px 14px;border-radius:999px}
+nav a.part{background:var(--ink);color:var(--bg);margin-left:10px}nav a.part:first-child{margin-left:0}
+.partbanner{background:#1b1714;color:#f3ede4;padding:clamp(28px,4vw,48px) 0}
+.partbanner span{display:inline-block;font-weight:900;font-size:14px;letter-spacing:.12em;text-transform:uppercase;color:var(--amber)}
+.partbanner h2{color:#fff;margin:6px 0 8px}.partbanner p{color:#cfc4b5;margin:0;font-size:18px}
 nav a:hover,nav a:focus-visible{background:var(--panel);outline:2px solid var(--orange)}
 section{padding:clamp(32px,5vw,60px) 0;border-bottom:1px solid var(--line)}
 section.alt{background:var(--panel)}
@@ -869,6 +1013,10 @@ def md_to_html(md: str, data) -> str:
     while i < len(lines):
         ln = lines[i]
         if ln.startswith("# "):
+            if ":" in ln and ln[2:].split(":")[0] in ("Software", "Hardware"):
+                name, sub = ln[2:].split(":", 1)
+                cur = {"part": name.strip(), "sub": sub.strip(), "tokens": []}
+                sections.append(cur)
             i += 1
             continue
         if ln.startswith("## "):
@@ -973,6 +1121,13 @@ def md_to_html(md: str, data) -> str:
     out, nav, flip = [], [], False
     idea = ""
     for sec in sections:
+        if "part" in sec:
+            pid = slug(sec["part"])
+            lede = " ".join(v for k, v in sec["tokens"] if k == "p")
+            nav.append(f'<a class="part" href="#{pid}">{html.escape(sec["part"])}</a>')
+            out.append(f'<section id="{pid}" class="partbanner"><div class="wrap"><span>{html.escape(sec["part"])}</span>'
+                       f'<h2>{html.escape(sec["sub"][0].upper() + sec["sub"][1:])}</h2>' + (f"<p>{lede}</p>" if lede else "") + "</div></section>")
+            continue
         title, tokens = sec["title"], sec["tokens"]
         if title == "The critters and their poses":
             tokens = [t for t in tokens if not (t[0] == "p" and t[1].startswith("Dozing in 8 colors"))]
@@ -1014,7 +1169,7 @@ def md_to_html(md: str, data) -> str:
             s8 = data.get("tansy-sleep8")
             if s8:
                 body.append(f'<div class="doze"><img src="{s8}" alt="8-color doze"><p class="lede">Dozing in 8 colors saves power, with the critter as a dithered picture. It&#39;s off by default for now (<code>CONFIG_PUFFS_DOZE_8_COLOR</code>).</p></div>')
-        alt = ' class="alt"' if title in ("The critters and their poses", "Wake word", "Apps", "Power and sleep", "Privacy") else ""
+        alt = ' class="alt"' if title in ("The critters and their poses", "Wake word", "Apps", "Power and sleep", "Privacy", "Putting it together", "How it talks to Claude") else ""
         out.append(f'<section id="{sid}"{alt}><div class="wrap"><h2>{html.escape(title)}</h2>{"".join(body)}</div></section>')
 
     hero = (f'<header class="hero"><div class="wrap"><div><h1>Puffs, a pocket pal that <span>keeps everything yours</span></h1>'

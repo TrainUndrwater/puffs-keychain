@@ -18,5 +18,13 @@
   "voice": "",
   "tts": "say",
   "bridge_port": 8765,
-  "memory_minutes": 15
+  "memory_minutes": 15,
+  "tools": true,
+  "web_searches": 2,
+  "location": null,
+  "style_file": "Style.md",
+  "obsidian_api": null,
+  "mail_drafts": "",
+  "fastmail_token": "",
+  "calendar_days": 7
 }

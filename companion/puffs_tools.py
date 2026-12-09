@@ -1,0 +1,498 @@
+#!/usr/bin/env python3
+"""
+Puffs tools: what Claude can do on your Mac when you talk to the keychain.
+
+Used by puffs_bridge.py with brain = "api". Everything here runs on your Mac.
+Nothing is sent anywhere except the results Claude asked for, back to Claude.
+
+  * Vault: search, read, append to and update Markdown notes. By default it
+    works on the Puffs vault folder directly. With the Obsidian Local REST
+    API plugin set up ("obsidian_api" in the config), it works through
+    Obsidian instead, on whichever vault Obsidian has open.
+  * Lists: add to and read checklists in <vault>/Lists/.
+  * Email drafts: "draft a reply to Dana" writes one draft per conversation
+    to <vault>/Drafts/, and revisions update that same draft. With a
+    Fastmail API token it also lands in Fastmail's Drafts folder. Nothing
+    is ever sent.
+  * Calendar: reads upcoming events from Calendar.app (or icalBuddy).
+
+Web search is a server tool run by Anthropic; puffs_bridge.py adds it.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+import shutil
+import ssl
+import subprocess
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+TOOL_DEFAULTS = {
+    # Obsidian Local REST API plugin, optional: {"url": "https://127.0.0.1:27124", "key": "..."}
+    "obsidian_api": None,
+    # Email drafts: "" keeps them in the vault only, "fastmail" also saves them to Fastmail.
+    "mail_drafts": "",
+    "fastmail_token": "",          # Fastmail > Settings > Privacy & Security > API tokens (mail access)
+    # Your writing style for drafts and answers, a note in the vault. Optional.
+    "style_file": "Style.md",
+    # Where you are, for local web results. Example:
+    # {"city": "Lisbon", "region": "Lisbon", "country": "PT", "timezone": "Europe/Lisbon"}
+    "location": None,
+    "web_searches": 2,             # most web searches per question; 0 turns web search off
+    "calendar_days": 7,            # how far ahead the calendar tool may look
+}
+
+MAX_READ = 6000      # characters of a note handed to Claude at once
+MAX_HITS = 8
+
+
+class ToolError(Exception):
+    """A problem Claude should hear about, in plain words."""
+
+
+# ------------------------------------------------------------------ vault
+
+def safe_rel(path: str) -> str:
+    """A vault-relative Markdown path, refusing anything that could step outside."""
+    p = str(path or "").strip().replace("\\", "/").lstrip("/")
+    if not p or any(part in ("", ".", "..") for part in p.split("/")):
+        raise ToolError(f"not a usable note path: {path!r}")
+    if p.split("/")[0].startswith("."):
+        raise ToolError("hidden folders (like .obsidian) are off limits")
+    if not p.lower().endswith(".md"):
+        p += ".md"
+    return p
+
+
+class FileVault:
+    """The vault as a plain folder of Markdown files."""
+
+    def __init__(self, root: Path):
+        self.root = Path(root).expanduser()
+
+    def _path(self, rel: str) -> Path:
+        p = (self.root / safe_rel(rel)).resolve()
+        if self.root.resolve() not in p.parents:
+            raise ToolError("that path is outside the vault")
+        return p
+
+    def search(self, query: str) -> list[dict]:
+        words = [w.lower() for w in re.findall(r"\w+", query) if len(w) > 1]
+        if not words:
+            raise ToolError("search for at least one word")
+        hits = []
+        for f in self.root.rglob("*.md"):
+            rel = f.relative_to(self.root).as_posix()
+            if rel.startswith("."):
+                continue
+            try:
+                text = f.read_text(errors="replace")
+            except OSError:
+                continue
+            low = (rel + "\n" + text).lower()
+            score = sum(low.count(w) for w in words)
+            if score and all(w in low for w in words):
+                i = min((text.lower().find(w) for w in words if w in text.lower()), default=0)
+                snippet = text[max(0, i - 80):i + 160].replace("\n", " ").strip()
+                hits.append({"path": rel, "score": score, "modified": f.stat().st_mtime, "snippet": snippet})
+        hits.sort(key=lambda h: (-h["score"], -h["modified"]))
+        for h in hits:
+            h["modified"] = dt.datetime.fromtimestamp(h["modified"]).strftime("%Y-%m-%d")
+            del h["score"]
+        return hits[:MAX_HITS]
+
+    def read(self, rel: str) -> str:
+        p = self._path(rel)
+        if not p.exists():
+            raise ToolError(f"no note at {safe_rel(rel)}")
+        return p.read_text(errors="replace")
+
+    def exists(self, rel: str) -> bool:
+        return self._path(rel).exists()
+
+    def write(self, rel: str, text: str) -> None:
+        p = self._path(rel)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text if text.endswith("\n") else text + "\n")
+
+    def append(self, rel: str, text: str) -> None:
+        p = self._path(rel)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        old = p.read_text(errors="replace") if p.exists() else ""
+        sep = "" if not old or old.endswith("\n") else "\n"
+        p.write_text(old + sep + text.rstrip("\n") + "\n")
+
+    def recent(self, folder: str, days: int = 3) -> list[tuple[str, str]]:
+        d = self.root / folder
+        cutoff = dt.datetime.now().timestamp() - days * 86400
+        out = []
+        for f in sorted(d.glob("*.md"), key=lambda f: -f.stat().st_mtime) if d.exists() else []:
+            if f.stat().st_mtime >= cutoff:
+                out.append((f"{folder}/{f.name}", f.read_text(errors="replace")))
+        return out
+
+
+class RestVault(FileVault):
+    """The vault through Obsidian's Local REST API plugin (Obsidian must be open)."""
+
+    def __init__(self, url: str, key: str, root: Path):
+        super().__init__(root)
+        self.url = url.rstrip("/")
+        self.key = key
+        host = urllib.parse.urlparse(self.url).hostname
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            raise ValueError("obsidian_api must point at this Mac (127.0.0.1)")
+        # The plugin uses its own self-signed certificate, and only on this Mac.
+        self.ctx = ssl.create_default_context()
+        self.ctx.check_hostname = False
+        self.ctx.verify_mode = ssl.CERT_NONE
+
+    def _call(self, method: str, path: str, body: str | None = None, ctype="text/markdown"):
+        req = urllib.request.Request(self.url + path, method=method,
+                                     data=body.encode() if body is not None else None,
+                                     headers={"Authorization": f"Bearer {self.key}", "Content-Type": ctype})
+        try:
+            with urllib.request.urlopen(req, timeout=10, context=self.ctx) as r:
+                return r.status, r.read().decode(errors="replace")
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode(errors="replace")
+        except OSError as e:
+            raise ToolError(f"Obsidian isn't answering ({e.__class__.__name__}); is it open?")
+
+    @staticmethod
+    def _q(rel: str) -> str:
+        return "/vault/" + urllib.parse.quote(safe_rel(rel))
+
+    def search(self, query: str) -> list[dict]:
+        code, body = self._call("POST", "/search/simple/?" + urllib.parse.urlencode(
+            {"query": query, "contextLength": 120}), "", "application/json")
+        if code != 200:
+            raise ToolError(f"Obsidian search failed ({code})")
+        hits = []
+        for h in json.loads(body)[:MAX_HITS]:
+            ctx = " ... ".join(m.get("context", "") for m in h.get("matches", [])[:2])
+            hits.append({"path": h.get("filename"), "snippet": re.sub(r"\s+", " ", ctx).strip()[:300]})
+        return hits
+
+    def read(self, rel: str) -> str:
+        code, body = self._call("GET", self._q(rel))
+        if code == 404:
+            raise ToolError(f"no note at {safe_rel(rel)}")
+        if code != 200:
+            raise ToolError(f"Obsidian couldn't read it ({code})")
+        return body
+
+    def exists(self, rel: str) -> bool:
+        return self._call("GET", self._q(rel))[0] == 200
+
+    def write(self, rel: str, text: str) -> None:
+        code, _ = self._call("PUT", self._q(rel), text)
+        if code not in (200, 204):
+            raise ToolError(f"Obsidian couldn't save it ({code})")
+
+    def append(self, rel: str, text: str) -> None:
+        code, _ = self._call("POST", self._q(rel), "\n" + text.rstrip("\n") + "\n")
+        if code not in (200, 204):
+            raise ToolError(f"Obsidian couldn't add to it ({code})")
+
+
+def make_vault(cfg: dict):
+    root = Path(cfg["vault"]).expanduser() / cfg.get("folder", "")
+    api = cfg.get("obsidian_api")
+    if api and api.get("url") and api.get("key"):
+        return RestVault(api["url"], api["key"], root)
+    return FileVault(root)
+
+
+# ------------------------------------------------------------------ drafts
+
+def slugify(text: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
+    return s[:50] or "draft"
+
+
+def draft_note(name: str, to: str, subject: str, body: str, mail_id: str = "") -> str:
+    head = {"to": to, "subject": subject, "updated": dt.datetime.now().strftime("%Y-%m-%d %H:%M")}
+    if mail_id:
+        head["mail_id"] = mail_id
+    fm = "\n".join(f"{k}: {json.dumps(v)}" for k, v in head.items())
+    return f"---\n{fm}\n---\n# {subject or name}\n\n{body.strip()}\n"
+
+
+def parse_draft(text: str) -> dict:
+    m = re.match(r"---\n(.*?)\n---\n(?:# [^\n]*\n\n)?(.*)", text, re.S)
+    if not m:
+        return {"body": text}
+    out = {}
+    for line in m.group(1).splitlines():
+        k, _, v = line.partition(":")
+        try:
+            out[k.strip()] = json.loads(v.strip())
+        except ValueError:
+            out[k.strip()] = v.strip()
+    out["body"] = m.group(2).strip()
+    return out
+
+
+class Fastmail:
+    """Saves drafts to Fastmail's Drafts folder over JMAP. Never sends."""
+
+    SESSION = "https://api.fastmail.com/jmap/session"
+    USING = ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission"]
+
+    def __init__(self, token: str):
+        self.token = token
+        self._s = None
+
+    def _req(self, url: str, payload=None) -> dict:
+        req = urllib.request.Request(url, data=json.dumps(payload).encode() if payload is not None else None,
+                                     headers={"Authorization": f"Bearer {self.token}",
+                                              "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.loads(r.read())
+
+    def _session(self) -> dict:
+        if self._s is None:
+            s = self._req(self.SESSION)
+            acct = s["primaryAccounts"]["urn:ietf:params:jmap:mail"]
+            r = self._call(s, acct, [
+                ["Mailbox/query", {"accountId": acct, "filter": {"role": "drafts"}}, "m"],
+                ["Identity/get", {"accountId": acct}, "i"]])
+            drafts = r["m"]["ids"][0]
+            ident = r["i"]["list"][0]
+            self._s = {"api": s["apiUrl"], "acct": acct, "drafts": drafts,
+                       "from": {"name": ident.get("name") or "", "email": ident["email"]}}
+        return self._s
+
+    def _call(self, s: dict, acct: str, calls: list) -> dict:
+        out = self._req(s["apiUrl"], {"using": self.USING, "methodCalls": calls})
+        res = {}
+        for name, args, tag in out["methodResponses"]:
+            if name == "error":
+                raise ToolError(f"Fastmail said: {args.get('type')}")
+            res[tag] = args
+        return res
+
+    def save(self, to: list[str], subject: str, body: str, replace_id: str = "") -> str:
+        """Creates the draft (replacing the old one, since mail can't be edited
+        in place) and returns its new id."""
+        s = self._session()
+        email = {"mailboxIds": {s["drafts"]: True}, "keywords": {"$draft": True, "$seen": True},
+                 "from": [s["from"]], "to": [{"email": a} for a in to], "subject": subject,
+                 "bodyValues": {"b": {"value": body}}, "textBody": [{"partId": "b", "type": "text/plain"}]}
+        args = {"accountId": s["acct"], "create": {"d": email}}
+        if replace_id:
+            args["destroy"] = [replace_id]
+        out = self._req(s["api"], {"using": self.USING, "methodCalls": [["Email/set", args, "e"]]})
+        resp = out["methodResponses"][0]
+        if resp[0] == "error" or "d" not in (resp[1].get("created") or {}):
+            raise ToolError("Fastmail didn't take the draft")
+        return resp[1]["created"]["d"]["id"]
+
+
+# ------------------------------------------------------------------ calendar
+
+APPLESCRIPT_EVENTS = '''
+on run argv
+  set n to (item 1 of argv) as integer
+  set d0 to current date
+  set time of d0 to 0
+  set d1 to d0 + n * days
+  set out to ""
+  tell application "Calendar"
+    repeat with c in calendars
+      repeat with e in (every event of c whose start date is greater than or equal to d0 and start date is less than d1)
+        set out to out & ((start date of e) as «class isot» as string) & tab & (summary of e) & linefeed
+      end repeat
+    end repeat
+  end tell
+  return out
+end run
+'''
+
+
+def calendar_events(days: int) -> list[str]:
+    days = max(1, min(int(days), 31))
+    if shutil.which("icalBuddy"):
+        r = subprocess.run(["icalBuddy", "-nc", "-nrd", "-b", "", "-iep", "title,datetime",
+                            "-df", "%Y-%m-%d", "-tf", "%H:%M", f"eventsToday+{days - 1}"],
+                           capture_output=True, text=True, timeout=20)
+        lines = [ln.strip() for ln in r.stdout.splitlines() if ln.strip()]
+        return lines[:60]
+    if not shutil.which("osascript"):
+        raise ToolError("no calendar on this computer")
+    r = subprocess.run(["osascript", "-e", APPLESCRIPT_EVENTS, str(days)],
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        raise ToolError("Calendar.app didn't answer (allow the bridge in System Settings > Privacy > Calendars)")
+    rows = sorted(ln for ln in r.stdout.splitlines() if ln.strip())
+    return [f"{t[:16].replace('T', ' ')}  {s}" for t, _, s in (row.partition("\t") for row in rows)][:60]
+
+
+# ------------------------------------------------------------------ the tool set
+
+def _tool(name, description, props, required):
+    return {"name": name, "description": description, "eager_input_streaming": True,
+            "input_schema": {"type": "object", "properties": props, "required": required,
+                             "additionalProperties": False}}
+
+
+S = {"type": "string"}
+
+TOOL_DEFS = [
+    _tool("vault_search", "Search the user's notes (an Obsidian vault holding their notes, past conversations, "
+          "daily transcripts, lists and drafts) for words. Use it before answering anything about the user's "
+          "own life, plans, people or past conversations.", {"query": S}, ["query"]),
+    _tool("vault_read", "Read one note from the vault by its path, as vault_search gives it.", {"path": S}, ["path"]),
+    _tool("vault_append", "Add text to the end of a note, creating it if needed. Use for adding to an existing "
+          "note without losing anything.", {"path": S, "text": S}, ["path", "text"]),
+    _tool("vault_update", "Replace a note's whole text. Read it first and keep everything the user didn't ask "
+          "to change.", {"path": S, "text": S}, ["path", "text"]),
+    _tool("list_add", "Add items to one of the user's lists (Christmas, groceries, to-do...). The list is "
+          "created if it doesn't exist.", {"list": S, "items": {"type": "array", "items": S}}, ["list", "items"]),
+    _tool("list_read", "Read one of the user's lists.", {"list": S}, ["list"]),
+    _tool("draft_email", "Write or revise an email draft. Never sends anything. Use the same name to revise a "
+          "draft, so there is only ever one version of it. Write the body in the user's style.",
+          {"name": {"type": "string", "description": "Short name for this draft, e.g. 'reply to Dana about Friday'. "
+                                                     "Reuse it for every revision."},
+           "to": {"type": "array", "items": S, "description": "Email addresses, if known"},
+           "subject": S, "body": S}, ["name", "subject", "body"]),
+    _tool("draft_read", "Read an email draft by its name.", {"name": S}, ["name"]),
+    _tool("calendar", "List the user's calendar events from today on.",
+          {"days": {"type": "integer", "description": "How many days, from 1"}}, ["days"]),
+]
+
+
+class Tools:
+    def __init__(self, cfg: dict, log_activity=lambda what, result: None):
+        self.cfg = {**TOOL_DEFAULTS, **cfg}
+        self.vault = make_vault(self.cfg)
+        self.files = FileVault(Path(self.cfg["vault"]).expanduser() / self.cfg.get("folder", ""))
+        self.log_activity = log_activity
+        self.mail = Fastmail(self.cfg["fastmail_token"]) if (
+            self.cfg["mail_drafts"] == "fastmail" and self.cfg["fastmail_token"]) else None
+
+    # ---- what goes to Claude
+    def definitions(self) -> list[dict]:
+        defs = [dict(d) for d in TOOL_DEFS]
+        n = int(self.cfg.get("web_searches") or 0)
+        if n > 0:
+            ws = {"type": "web_search_20260318", "name": "web_search", "max_uses": n}
+            loc = self.cfg.get("location")
+            if loc:
+                ws["user_location"] = {"type": "approximate",
+                                       **{k: v for k, v in loc.items() if k in ("city", "region", "country", "timezone")}}
+            defs.append(ws)
+        return defs
+
+    def style(self) -> str:
+        """The user's own style note, if they keep one."""
+        try:
+            return self.files.read(self.cfg["style_file"]).strip()[:3000] if self.cfg["style_file"] else ""
+        except ToolError:
+            return ""
+
+    def context(self) -> str:
+        parts = [f"Now: {dt.datetime.now().strftime('%A %Y-%m-%d %H:%M')}."]
+        style = self.style()
+        if style:
+            parts.append("The user's style rules (follow them in drafts and answers):\n" + style)
+        drafts = [parse_draft(t) | {"path": p} for p, t in self.files.recent("Drafts", days=3)]
+        if drafts:
+            parts.append("Recent email drafts (revise these by name rather than starting new ones): " +
+                         "; ".join(f"{Path(d['path']).stem} (subject: {d.get('subject', '')})" for d in drafts[:5]))
+        return "\n".join(parts)
+
+    # ---- running a tool call
+    def run(self, name: str, args: dict) -> tuple[str, bool]:
+        """Returns (text for Claude, is_error)."""
+        try:
+            if not isinstance(args, dict):
+                raise ToolError("the tool input wasn't understood; try again")
+            fn = getattr(self, "t_" + name, None)
+            if fn is None:
+                raise ToolError(f"unknown tool {name}")
+            return fn(**args), False
+        except TypeError:
+            return "The tool input was incomplete or malformed; try again.", True
+        except ToolError as e:
+            return str(e), True
+        except Exception as e:   # keep the conversation going whatever happens
+            return f"That didn't work ({e.__class__.__name__}).", True
+
+    @staticmethod
+    def _str(v, what):
+        if not isinstance(v, str) or not v.strip():
+            raise ToolError(f"{what} is missing")
+        return v
+
+    def t_vault_search(self, query):
+        hits = self.vault.search(self._str(query, "query"))
+        return json.dumps(hits, ensure_ascii=False) if hits else "Nothing found."
+
+    def t_vault_read(self, path):
+        text = self.vault.read(self._str(path, "path"))
+        if len(text) > MAX_READ:
+            text = text[:MAX_READ] + f"\n[... {len(text) - MAX_READ} more characters]"
+        return text
+
+    def t_vault_append(self, path, text):
+        self.vault.append(self._str(path, "path"), self._str(text, "text"))
+        self.log_activity(f"Added to {safe_rel(path)}", "done")
+        return f"Added to {safe_rel(path)}."
+
+    def t_vault_update(self, path, text):
+        self.vault.write(self._str(path, "path"), self._str(text, "text"))
+        self.log_activity(f"Updated {safe_rel(path)}", "done")
+        return f"Saved {safe_rel(path)}."
+
+    def _list_path(self, name):
+        return f"Lists/{re.sub(r'[^A-Za-z0-9 ]+', '', self._str(name, 'list')).strip().title()}.md"
+
+    def t_list_add(self, list, items):
+        if not isinstance(items, (tuple, type([]))) or not items:
+            raise ToolError("no items to add")
+        path = self._list_path(list)
+        new = "\n".join(f"- [ ] {str(i).strip()}" for i in items if str(i).strip())
+        if not self.vault.exists(path):
+            new = f"# {Path(path).stem}\n\n" + new
+        self.vault.append(path, new)
+        self.log_activity(f"Added to {Path(path).stem} list: {', '.join(map(str, items))}"[:120], "done")
+        return f"Added {len(items)} to {Path(path).stem}."
+
+    def t_list_read(self, list):
+        try:
+            return self.vault.read(self._list_path(list))
+        except ToolError:
+            return "That list doesn't exist yet."
+
+    def t_draft_email(self, name, subject, body, to=None):
+        to = [a for a in (to or []) if isinstance(a, str) and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a.strip())]
+        path = f"Drafts/{slugify(self._str(name, 'name'))}.md"
+        old = parse_draft(self.files.read(path)) if self.files.exists(path) else {}
+        mail_id, note = old.get("mail_id", ""), ""
+        if self.mail:
+            try:
+                mail_id = self.mail.save([a.strip() for a in to], subject, body, old.get("mail_id", ""))
+            except (ToolError, OSError, KeyError, ValueError) as e:
+                note = f" Fastmail didn't take it ({e.__class__.__name__}), so it's only in the vault."
+        self.files.write(path, draft_note(name, ", ".join(to), subject, body, mail_id))
+        self.log_activity(f"{'Revised' if old else 'Drafted'} email: {subject}"[:120], "done")
+        where = "your vault and Fastmail drafts" if self.mail and not note else "your vault"
+        return f"{'Updated' if old else 'Saved'} the draft '{Path(path).stem}' in {where}.{note}"
+
+    def t_draft_read(self, name):
+        path = f"Drafts/{slugify(self._str(name, 'name'))}.md"
+        if not self.files.exists(path):
+            raise ToolError("no draft by that name")
+        return self.files.read(path)
+
+    def t_calendar(self, days):
+        if not isinstance(days, int):
+            raise ToolError("days must be a whole number")
+        days = min(days, int(self.cfg.get("calendar_days") or 7))
+        ev = calendar_events(days)
+        return "\n".join(ev) if ev else "No events."

@@ -4,14 +4,17 @@ Collects recordings from the keychain over Wi-Fi, transcribes them **on
 your Mac** with whisper.cpp, and writes Markdown:
 
 ```
-<vault>/Puffs/Notes/2026-12-08 091503 Voice note.md   one file per BOOT-button note
-<vault>/Puffs/Daily/2026-12-08.md                     always-on transcripts, one section per clip
+<vault>/Notes/2026-12-08 091503 Voice note.md   one file per BOOT-button note
+<vault>/Daily/2026-12-08.md                     always-on transcripts, one section per clip
 ~/Puffs/audio/2026/12/*.wav                            the original audio, kept
 ```
 
-`vault` is just a folder (default `~/Documents/Puffs`). Obsidian is
-optional: point `vault` at your Obsidian vault if you want the notes to
-show up there. Files are only deleted from the keychain after both the audio
+`vault` is a folder of its own, `~/Documents/Puffs` by default, meant to be
+a dedicated Obsidian vault: in Obsidian choose "Open folder as vault" and
+pick it. Everything Puffs writes lands there. To use a subfolder of a vault
+you already have instead, point `vault` at it and set `"folder": "Puffs"`.
+The path lives only in `~/.config/puffs/config.json`, which is never
+committed. Files are only deleted from the keychain after both the audio
 and the Markdown are saved on the Mac.
 
 ## Setup (one time)
@@ -44,7 +47,7 @@ While it syncs, the critter shows its "thinking" bubbles.
 
 ## What ends up in Markdown
 
-Everything is backed up to your vault by default, under `Puffs/`:
+Everything is backed up to the vault by default:
 
 * **Notetaker recordings** (the Notetaker screen):
   `Notes/<date time> <title>.md` with a meeting summary, decisions, action
@@ -95,7 +98,7 @@ strike (**state**: idle, saved, working or weather) and whether it's
 **done**. The instructions are the same every time, so they're cheap. When
 something was saved, Puffs hops and chimes. When a job you started with
 `puffs_bridge.py run` finishes, Puffs tells you without being asked. Every
-exchange is also listed in `<vault>/Puffs/Log.md` for a look back at the day.
+exchange is also listed in `<vault>/Log.md` for a look back at the day.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
@@ -118,7 +121,7 @@ Choose how Claude answers with `"brain"` in config.json:
 
 Other settings: `"voice"` picks a macOS voice (`say -v '?'` lists them),
 `"api_model"` picks the model (`claude-opus-5-5` by default).
-Every exchange is logged to `<vault>/Puffs/Conversations/YYYY-MM-DD.md`.
+Every exchange is logged to `<vault>/Conversations/YYYY-MM-DD.md`.
 
 
 ### Live captions and typed-out replies
@@ -132,6 +135,34 @@ in step with the voice. The voice plays from the keychain's own speaker;
 the Mac only makes the audio (16 kHz, about 32 KB a second, a sentence at
 a time, over your home Wi-Fi). If Claude uses a tool (the `claude-code`
 brain reading your vault, say), the critter shows its laptop until it talks.
+
+## What Puffs can do on your Mac (api brain)
+
+With `"brain": "api"`, Claude can use these while it answers. All of them
+run on this Mac (puffs_tools.py). Only web search runs at Anthropic.
+
+| Ask something like | What happens | Setting |
+|---|---|---|
+| "What did Dana say about Friday?" | Searches and reads your vault: notes, past conversations, daily transcripts | on by default |
+| "Add that to my notes about the trip" | Adds to or updates a note (it reads it first and keeps the rest) | on by default |
+| "Add a Lego set to the Christmas list" | Checklists in `Lists/<Name>.md` | on by default |
+| "Draft a reply to Dana saying Friday works" | One draft per conversation in `Drafts/`, revised in place when you ask for changes. Never sent. | `"mail_drafts": "fastmail"` + `"fastmail_token"` to also put it in Fastmail's Drafts folder |
+| "What's on my calendar tomorrow?" | Reads Calendar.app (or `icalBuddy` if installed) | `"calendar_days"` (default 7) |
+| "When does the hardware store close?" | Web search, at most `"web_searches"` (default 2) per question | `"location"` for local results; `0` turns it off |
+
+* **Your style:** Put your writing rules in `Style.md` in the vault (for
+  example "Short sentences. No exclamation marks."). Claude follows them in
+  drafts and answers. Change the file name with `"style_file"`.
+* **Through Obsidian instead of the folder (optional):** Install the
+  Obsidian *Local REST API* plugin, then set
+  `"obsidian_api": {"url": "https://127.0.0.1:27124", "key": "<the plugin's API key>"}`.
+  The tools then work on whichever vault Obsidian has open (Obsidian must
+  be running). Drafts and the style note stay in the Puffs folder.
+* **Calendar permission:** The first time, macOS asks whether Terminal (or
+  whatever runs the bridge) may use Calendars. Say yes.
+* **Fastmail token:** Fastmail > Settings > Privacy & Security > API
+  tokens, with mail access. It lives only in `~/.config/puffs/config.json`.
+* **Turn it all off:** `"tools": false`.
 
 ## Show Mac jobs on the keychain
 
@@ -176,7 +207,7 @@ The bridge prints the weather when it starts. To turn weather off, set
 
 ## Today's suggestion (from your morning brief)
 
-The keychain shows one line from `<vault>/Puffs/Today.md` when you tap the
+The keychain shows one line from `<vault>/Today.md` when you tap the
 screen, as long as the file was written today. Have your morning brief in
 Claude write that line, so no other service is involved.
 
