@@ -481,6 +481,21 @@ static void tile_open(int which)
     }
 }
 
+extern const lv_image_dsc_t icon_chat, icon_pals, icon_settings, icon_watch;
+static lv_obj_t *icon_tile(int i, int cx, int cy, const lv_image_dsc_t *img, const char *name)
+{
+    lv_obj_t *t = lv_image_create(s_apps);
+    lv_image_set_src(t, img);
+    at(t, cx, cy);
+    lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(t, 10);
+    lv_obj_add_event_cb(t, tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    add_squish(t);
+    lv_obj_t *l = label(s_apps, &inter_semibold_16, 0xF2F2F2, name);
+    at(l, cx, cy + 50 + 9 + 10);   // 9 px under the icon
+    return t;
+}
+
 #define APP_TILE 116
 #define APP_LABEL_FONT (&inter_semibold_26)   // tile names: semibold, like iOS
 static lv_obj_t *app_tile(int i, int cx, int cy, uint32_t color, const char *symbol, const char *name, bool soon)
@@ -618,33 +633,12 @@ static void build_apps(void)
     s_apps = new_screen();   // opaque, full screen, hidden
     lv_obj_set_style_bg_color(s_apps, lv_color_hex(A_BG), 0);
 
-    lv_obj_t *chat = app_tile(TILE_CHAT, 109, 186, A_CHAT, NULL, "Chat", false);
-    // a speech bubble, iMessage style: a wide oval with a small tail at the
-    // bottom left (a square turned 45 degrees, half tucked under the oval).
-    // The page is static, so the turned square costs nothing per frame.
-    lv_obj_t *tail = box(chat, 22, 22, 3, 0xFFFFFF);
-    lv_obj_align(tail, LV_ALIGN_CENTER, -26, 22);
-    lv_obj_set_style_transform_rotation(tail, 450, 0);
-    lv_obj_set_style_transform_pivot_x(tail, LV_PCT(50), 0);
-    lv_obj_set_style_transform_pivot_y(tail, LV_PCT(50), 0);
-    lv_obj_t *bub = box(chat, 86, 64, LV_RADIUS_CIRCLE, 0xFFFFFF);
-    lv_obj_align(bub, LV_ALIGN_CENTER, 0, -6);
-    lv_obj_remove_flag(bub, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(tail, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_t *pals = app_tile(TILE_PALS, 233, 186, A_PALS, NULL, "Pals", false);
-    // (no clip_corner: the picture has its rounded corners baked in)
-    // a simple face until the pal's own picture loads from the card
-    s_pal_tile_face = box(pals, 88, 88, LV_RADIUS_CIRCLE, 0xFFFFFF);
-    lv_obj_center(s_pal_tile_face);
-    for (int e = -1; e <= 1; e += 2) {
-        lv_obj_t *eye = box(s_pal_tile_face, 12, 16, LV_RADIUS_CIRCLE, A_PALS);
-        lv_obj_align(eye, LV_ALIGN_CENTER, e * 15, -5);
-    }
-    s_pal_tile_img = lv_image_create(pals);
-    lv_obj_remove_flag(s_pal_tile_img, LV_OBJ_FLAG_CLICKABLE);
-    app_tile(TILE_SETTINGS, 357, 186, A_SET, LV_SYMBOL_SETTINGS, "Settings", false);
-    // Watching: what's waiting on you (mail, to-do), a blue eye with the count
-    lv_obj_t *watch = app_tile(TILE_WATCH, 233, 334, 0x0A84FF, LV_SYMBOL_EYE_OPEN, "Watching", false);
+    // 2 x 2, iOS-style icons (owner's mockup A, 9 Dec): pre-rendered on the
+    // Mac (tools/make_icons.py), drawn 1:1, so they cost nothing to slide
+    icon_tile(TILE_CHAT, 160, 154, &icon_chat, "Chat");
+    icon_tile(TILE_PALS, 306, 154, &icon_pals, "Pals");
+    icon_tile(TILE_SETTINGS, 160, 305, &icon_settings, "Settings");
+    lv_obj_t *watch = icon_tile(TILE_WATCH, 306, 305, &icon_watch, "Watching");
     watch_attach_tile_badge(watch);
     // Dark mode, Recording and Brightness live in Settings (owner, layout A)
     lv_obj_t *grab = box(s_apps, 120, 6, 3, 0xA8A8AD);   // grabber pill at the top (as wide as chat's): drag down to close
@@ -654,6 +648,7 @@ static void build_apps(void)
 // the Pals tile shows the current pal's face (its first idle frame, zoomed in)
 static void apps_tile_refresh(void)
 {
+    if (!s_pal_tile_img) return;   // the Pals icon is a fixed picture now
     if (s_pal_tile_face) lv_obj_add_flag(s_pal_tile_face, LV_OBJ_FLAG_HIDDEN);
     if (!sprites_active() && s_pal_tile_face) lv_obj_remove_flag(s_pal_tile_face, LV_OBJ_FLAG_HIDDEN);
     if (!sprites_active()) return;

@@ -426,9 +426,12 @@ bool watch_badge_hit(int x, int y)
 
 void watch_attach_tile_badge(lv_obj_t *tile)
 {
-    s_tile_badge = box(lv_obj_get_parent(tile), 40, 40, LV_RADIUS_CIRCLE, COL_ORANGE);
-    lv_obj_align_to(s_tile_badge, tile, LV_ALIGN_TOP_RIGHT, 14, -14);
-    s_tile_badge_n = label(s_tile_badge, &inter_semibold_22, 0xFFFFFF, "0");
+    s_tile_badge = box(lv_obj_get_parent(tile), 30, 30, LV_RADIUS_CIRCLE, 0xFF3B30);   // iPhone red
+    lv_obj_set_width(s_tile_badge, LV_SIZE_CONTENT);   // a pill: grows for 10+
+    lv_obj_set_style_min_width(s_tile_badge, 30, 0);
+    lv_obj_set_style_pad_hor(s_tile_badge, 8, 0);
+    lv_obj_align_to(s_tile_badge, tile, LV_ALIGN_TOP_RIGHT, 9, -9);
+    s_tile_badge_n = label(s_tile_badge, &inter_semibold_16, 0xFFFFFF, "0");
     lv_obj_center(s_tile_badge_n);
     hide(s_tile_badge, true);
 }

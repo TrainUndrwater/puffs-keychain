@@ -15,7 +15,7 @@ idf_component_register(
         "sync.c"
         "talk.c"
         "voices.c"
-        "watch.c"
+        "watch.c" "app_icons.c"
         "mac_status.c"
         "sprites.c"
         "nav.c"
