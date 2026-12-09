@@ -25,9 +25,19 @@
   "style_file": "Style.md",
   "obsidian_api": null,
   "mail_accounts": [
-    {"name": "personal", "provider": "gmail", "address": "you@example.com"},
-    {"name": "work", "provider": "fastmail", "address": "you@example.org", "token": ""}
+    {
+      "name": "personal",
+      "provider": "gmail",
+      "address": "you@example.com"
+    },
+    {
+      "name": "work",
+      "provider": "fastmail",
+      "address": "you@example.org",
+      "token": ""
+    }
   ],
   "mail_default": "personal",
-  "calendar_days": 7
+  "calendar_days": 7,
+  "email_style_file": "~/Documents/Obsidian Vault/Claude/Email style.md"
 }

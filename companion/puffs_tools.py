@@ -47,6 +47,9 @@ TOOL_DEFAULTS = {
     "fastmail_token": "",
     # Your writing style for drafts and answers, a note in the vault. Optional.
     "style_file": "Style.md",
+    # How the user formats emails: a note (path, ~ allowed, or relative to the vault)
+    # that is followed for every email draft. Read fresh on each ask. Optional.
+    "email_style_file": "",
     # Where you are, for local web results. Example:
     # {"city": "Lisbon", "region": "Lisbon", "country": "PT", "timezone": "Europe/Lisbon"}
     "location": None,
@@ -323,7 +326,7 @@ TOOL_DEFS = [
           "created if it doesn't exist.", {"list": S, "items": {"type": "array", "items": S}}, ["list", "items"]),
     _tool("list_read", "Read one of the user's lists.", {"list": S}, ["list"]),
     _tool("draft_email", "Write or revise an email draft. Never sends anything. Use the same name to revise a "
-          "draft, so there is only ever one version of it. Write the body in the user's style.",
+          "draft, so there is only ever one version of it. Write the body in the user's style and follow their email style guide when one is given.",
           {"name": {"type": "string", "description": "Short name for this draft, e.g. 'reply to Dana about Friday'. "
                                                      "Reuse it for every revision."},
            "to": {"type": "array", "items": S, "description": "Email addresses, if known"},
@@ -374,11 +377,28 @@ class Tools:
         except ToolError:
             return ""
 
+    def email_style(self) -> str:
+        """The user's email formatting guide, if configured."""
+        f = (self.cfg.get("email_style_file") or "").strip()
+        if not f:
+            return ""
+        try:
+            p = Path(f).expanduser()
+            if p.is_absolute():
+                return p.read_text(encoding="utf-8").strip()[:6000]
+            return self.files.read(f).strip()[:6000]
+        except (OSError, ToolError, UnicodeDecodeError):
+            return ""
+
     def context(self) -> str:
         parts = [f"Now: {dt.datetime.now().strftime('%A %Y-%m-%d %H:%M')}."]
         style = self.style()
         if style:
             parts.append("The user's style rules (follow them in drafts and answers):\n" + style)
+        estyle = self.email_style()
+        if estyle:
+            parts.append("The user's email style guide. Follow it exactly for every email draft "
+                         "(greeting, sign-off, formatting, length):\n" + estyle)
         if self.mail:
             parts.append("Email accounts for drafts: " + self.mail.describe() + ".")
         drafts = [parse_draft(t) | {"path": p} for p, t in (self.actions or self.files).recent("Drafts", days=3)]

@@ -22,6 +22,16 @@ class ToolsTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_email_style_in_context(self):
+        guide = self.root / "elsewhere" / "Email style.md"
+        guide.parent.mkdir()
+        guide.write_text("Sign off with just my first name.")
+        t = puffs_tools.Tools({"vault": str(self.root), "email_style_file": str(guide)})
+        self.assertIn("Sign off with just my first name.", t.context())
+        self.assertIn("email style guide", t.context())
+        guide.unlink()                       # missing file: no error, no guide
+        self.assertNotIn("email style guide", t.context())
+
     def test_vault_append_update_read_search(self):
         out, err = self.tools.run("vault_append", {"path": "People/Dana", "text": "Likes hiking."})
         self.assertFalse(err, out)
@@ -218,6 +228,7 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(brain.history[-2]["content"][0]["tool_use_id"], "t1")
         self.assertEqual(len(calls), 2)
         self.assertIn("web_search", {t["name"] for t in calls[0]["tools"]})
+
 
 
 if __name__ == "__main__":
