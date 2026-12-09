@@ -807,7 +807,7 @@ void avatar_set_body_image(const lv_image_dsc_t *img)
     bsp_display_unlock();
 }
 
-enum { AON_RING = 9, AON_BAND = 56 };
+enum { AON_RING = 11, AON_BAND = 56 };   // ring 2 px thicker (owner, 9 Dec)
 void avatar_set_always_on(bool on)
 {
     if (on == s_aon && s_aon_ring) return;
