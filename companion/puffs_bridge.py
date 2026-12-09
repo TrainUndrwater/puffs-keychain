@@ -1131,7 +1131,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                             return js({"heard": "", "intent": "unclear"})
                         in_draft = (q.get("mode") or [""])[0] == "draft"
                         u = watcher.understand(iid, heard, in_draft)
-                        out = {"heard": device_text(heard) or "", **u}
+                        out = {"heard": device_text(heard) or "", **u, "say": device_text(u.get("say", "")) or ""}
                         if u["intent"] == "edit" and in_draft:
                             out.update(self._draft_out(watcher.revise(iid, heard)))
                         elif u["intent"] == "edit":   # what to say: write the draft with it

@@ -59,8 +59,8 @@ no placeholders like [Name] unless something is truly unknown. Answer with the b
 
 UNDERSTAND = """The person is answering their voice keychain about one item that's waiting on them
 (an email or to-do). Decide what they mean. Answer with JSON only:
-{"intent": "yes" | "no" | "edit" | "handled" | "snooze" | "rule" | "unclear",
- "say": "<a short spoken confirmation, under 10 words>",
+{"intent": "yes" | "no" | "edit" | "question" | "handled" | "snooze" | "rule" | "unclear",
+ "say": "<a short spoken confirmation, under 10 words; for question: the answer, 1-2 plain sentences, under 40 words>",
  "snooze_hours": <number, only for snooze>, "rule_from": "<sender address or name to stop flagging, only for rule>"}
 yes: they want the draft written (e.g. "yes", "sure, reply", "go ahead").
 no: they don't want to deal with it now / don't need a reply.
@@ -68,6 +68,10 @@ edit: they're saying what the reply should say or how to change the draft ("tell
 handled: it's already dealt with ("I already responded", "he called me", "that's done", "ignore this one").
 snooze: remind them later ("remind me tomorrow", "later tonight" -> hours from now).
 rule: never flag things like this again ("don't flag emails from this sender").
+question: they're asking something (about the email, the thread, a word in it, what to do) or thinking
+out loud rather than changing the text ("what is the F5?", "is Friday the 12th?", "should I mention the
+battery?"). Answer it in "say" from the item and the draft; if you don't know, say so briefly. The draft
+is not changed. Never claim to have sent anything.
 unclear: anything else."""
 
 REVISE = """Here is an email draft and what the person said to change about it. Apply the change and
@@ -402,8 +406,10 @@ class Watcher:
             out = {"intent": "no"}
         else:
             try:
+                draft = (it.get("body") or "") if in_draft else ""
                 raw = self._claude(UNDERSTAND, json.dumps({"item": it["context"], "question": it["question"],
-                                                           "draft_open": in_draft, "they_said": said}), 300)
+                                                           "draft_open": in_draft, "draft": draft[:3000],
+                                                           "they_said": said}), 400)
                 out = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
             except Exception as e:
                 log(f"understanding failed: {e.__class__.__name__}")
@@ -431,7 +437,11 @@ class Watcher:
             out.setdefault("say", "Got it, I won't flag those again.")
         elif intent == "unclear":
             out.setdefault("say", "Sorry, I didn't get that.")
-        it["say"] = _short(out.get("say") or "", 100)
+        elif intent == "edit":
+            out.setdefault("say", "Updated.")
+        elif intent == "question":   # answered, nothing changed
+            out.setdefault("say", "I'm not sure.")
+        it["say"] = _short(out.get("say") or "", 240 if intent == "question" else 100)
         return {"intent": intent, "say": it["say"]}
 
     def _drop(self, iid: str, delete_draft: bool) -> None:

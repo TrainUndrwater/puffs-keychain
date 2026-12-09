@@ -66,6 +66,10 @@ static struct {
 } s_dr;
 
 static volatile bool s_speaking, s_listening, s_working;
+// the draft conversation (Chat style): what you said and what Puffs answered
+static char s_cv_heard[200], s_cv_say[260];
+static volatile bool s_cv_new;   // the worker filled them in
+static volatile bool s_cv_on;    // the draft conversation is open (the worker can't see the view)
 static volatile bool s_poll_now;
 
 // ------------------------------------------------------------------ http
@@ -301,6 +305,7 @@ static void worker(void *arg)
         case J_ASK:     // the card: the pal asks, then listens for the answer
         case J_VOICE: { // the draft: Change (or BOOT)
             bool card = j.k == J_ASK;
+            if (!card && !s_cv_on) break;   // the conversation ended meanwhile
             if (card && !strcmp(j.arg, "speak")) say(j.id, "q");
             size_t n = 0;
             const int16_t *pcm = mic_listen(&n);
@@ -320,16 +325,28 @@ static void worker(void *arg)
             cJSON *js = got > 0 ? cJSON_Parse(buf) : NULL;
             const cJSON *in = cJSON_GetObjectItem(js, "intent");
             const char *intent = cJSON_IsString(in) ? in->valuestring : "unclear";
+            if (!card) {
+                const cJSON *hd = cJSON_GetObjectItem(js, "heard"), *sy = cJSON_GetObjectItem(js, "say");
+                strlcpy(s_cv_heard, cJSON_IsString(hd) ? hd->valuestring : "", sizeof(s_cv_heard));
+                strlcpy(s_cv_say, cJSON_IsString(sy) ? sy->valuestring : (got > 0 ? "" : "I couldn't reach the Mac."), sizeof(s_cv_say));
+                s_cv_new = true;
+            }
             ESP_LOGI(TAG, "voice: %s (%lld ms on the Mac)", intent, now_ms() - t0);
             char k = !strcmp(intent, "yes") ? 'y' : !strcmp(intent, "no") ? 'n' : !strcmp(intent, "edit") ? 'e' :
+                     !strcmp(intent, "question") ? 'a' :
                      (!strcmp(intent, "handled") || !strcmp(intent, "snooze") || !strcmp(intent, "rule")) ? 'c' : '?';
             if (k == 'e') parse_draft(buf);   // the draft, changed in place
             cJSON_Delete(js);
             if (!card && (k == 'y' || k == 'n')) k = '?';   // in the draft, yes/no means nothing new
-            if (!card && k == '?') { s_dr.heard[0] = 0; s_dr.failed = false; s_dr.nchanged = -1; s_dr.fresh = true; }
             s_intent = k;
-            if (k == 'c' || k == '?') say(j.id, "said");   // "Got it, marked as handled."
-            else if (k == 'e' && !card) say(j.id, "updated");
+            if (card) {
+                if (k == 'c' || k == '?') say(j.id, "said");   // "Got it, marked as handled."
+                break;
+            }
+            // the draft: Puffs answers out loud (an edit's short "Updated", a
+            // question's answer), then listens again: a back-and-forth like Chat
+            if (k != 'c') say(j.id, "said");
+            if (k != 'c' && !s_hush && s_cv_on) post_job(J_VOICE, j.id, NULL);
             break;
         }
         }
@@ -474,6 +491,7 @@ static lv_obj_t *s_badge, *s_badge_n, *s_tile_badge, *s_tile_badge_n;
 static lv_obj_t *s_card, *s_card_pill, *s_card_q, *s_card_title;
 static lv_obj_t *s_draft, *s_dr_head, *s_dr_saved, *s_dr_scroll, *s_dr_subject, *s_dr_body,
                 *s_dr_btns, *s_dr_mic, *s_dr_heard, *s_dr_status;
+static lv_obj_t *s_dr_conv, *s_dr_ring, *s_dr_glyph, *s_cv_you, *s_cv_pal;
 static lv_obj_t *s_list;
 
 int watch_count(void) { return s_d.count; }
@@ -653,21 +671,31 @@ void watch_open_card(int index)
 }
 
 // ------------------------------------------------------------------ draft
+static void dr_mic_cb(lv_event_t *e);
 static void dr_change_cb(lv_event_t *e)
 {
     (void)e;
     if (s_changing || s_working) return;
     s_changing = true;
-    lv_obj_set_style_opa(s_dr_scroll, LV_OPA_40, 0);
-    lv_obj_set_height(s_dr_scroll, 152);   // the draft moves up out of the way: 91..243
-    at(s_dr_scroll, 233, 167);
-    lv_obj_scroll_to_y(s_dr_scroll, LV_COORD_MAX, LV_ANIM_ON);   // the end, where the change usually goes
+    s_cv_on = true;
+    // a conversation like Chat over the dimmed draft (still readable under it)
+    lv_obj_set_style_opa(s_dr_scroll, 72, 0);   // ~28%
+    lv_obj_clean(s_dr_conv);
+    s_cv_you = s_cv_pal = NULL;
+    s_cv_new = false;
+    hide(s_dr_conv, false);
     hide(s_dr_btns, true);
     hide(s_dr_mic, false);
-    lv_label_set_text(s_dr_heard, "");
-    hide(s_dr_heard, false);
-    lv_label_set_text(s_dr_status, "Listening... say what to change");
+    hide(s_dr_heard, true);
+    lv_label_set_text(s_dr_status, "");
     post_job(J_VOICE, s_cur_id, NULL);
+}
+
+static void dr_mic_cb(lv_event_t *e)
+{
+    (void)e;
+    if (!s_changing || s_listening || s_working || s_speaking) return;
+    post_job(J_VOICE, s_cur_id, NULL);   // another turn
 }
 
 static void dr_good_cb(lv_event_t *e)
@@ -744,10 +772,38 @@ static void build_draft(void)
     lv_obj_t *ok = button(s_dr_btns, 150, 56, COL_BLUE, "Looks good", dr_good_cb, NULL);
     lv_obj_set_style_text_font(lv_obj_get_child(ok, 0), &inter_semibold_20, 0);
     lv_obj_align(ok, LV_ALIGN_RIGHT_MID, 0, 0);
+    // the conversation, Chat style: your words in blue on the right, Puffs on the left
+    s_dr_conv = lv_obj_create(s_draft);
+    lv_obj_remove_style_all(s_dr_conv);
+    lv_obj_set_size(s_dr_conv, 390, 270);
+    at(s_dr_conv, 233, 212);   // 77..347, over the dimmed draft
+    lv_obj_set_flex_flow(s_dr_conv, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(s_dr_conv, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);   // bubbles sit low and push up
+    lv_obj_set_style_pad_row(s_dr_conv, 10, 0);
+    lv_obj_set_scroll_dir(s_dr_conv, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(s_dr_conv, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_remove_flag(s_dr_conv, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    hide(s_dr_conv, true);
+    // one thin ring round the mic while it listens (owner 9 Dec: small, just "it's listening")
+    s_dr_ring = lv_obj_create(s_draft);
+    lv_obj_remove_style_all(s_dr_ring);
+    lv_obj_set_size(s_dr_ring, 96 + 16, 96 + 16);
+    lv_obj_set_style_radius(s_dr_ring, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_width(s_dr_ring, 3, 0);
+    lv_obj_set_style_border_color(s_dr_ring, lv_color_hex(COL_PURPLE), 0);
+    lv_obj_set_style_border_opa(s_dr_ring, LV_OPA_60, 0);
+    lv_obj_set_style_transform_pivot_x(s_dr_ring, lv_pct(50), 0);
+    lv_obj_set_style_transform_pivot_y(s_dr_ring, lv_pct(50), 0);
+    lv_obj_remove_flag(s_dr_ring, LV_OBJ_FLAG_CLICKABLE);
+    at(s_dr_ring, 233, 400);
+    hide(s_dr_ring, true);
     s_dr_mic = box(s_draft, 96, 96, LV_RADIUS_CIRCLE, COL_PURPLE);
     at(s_dr_mic, 233, 400);
-    lv_obj_t *m = mic_img(s_dr_mic, 60, 1.6f);
-    lv_obj_center(m);
+    lv_obj_add_flag(s_dr_mic, LV_OBJ_FLAG_CLICKABLE);   // not listening: tap to talk again
+    lv_obj_add_event_cb(s_dr_mic, dr_mic_cb, LV_EVENT_CLICKED, NULL);
+    squish(s_dr_mic);
+    s_dr_glyph = mic_img(s_dr_mic, 60, 1.6f);
+    lv_obj_center(s_dr_glyph);
     hide(s_dr_mic, true);
     hide(s_draft, true);
 }
@@ -760,6 +816,7 @@ static void show_draft_shell(void)
     avatar_cover(true);
     s_view = W_DRAFT;
     s_changing = false;
+    s_cv_on = false;
     char head[80];
     xSemaphoreTake(s_mu, portMAX_DELAY);
     snprintf(head, sizeof(head), "Draft - to %s", s_idx < s_d.n && *s_d.items[s_idx].to ? s_d.items[s_idx].to : "...");
@@ -821,14 +878,22 @@ static void draft_result(void)
 {
     s_dr.fresh = false;
     if (s_view != W_DRAFT) return;
-    if (s_changing) {   // back from a change
+    if (s_changing && s_dr.nchanged >= 0 && !s_dr.failed) {   // an edit mid-conversation: the draft changes under it
+        lv_label_set_text_fmt(s_dr_saved, "Updated in %s drafts - just now", *s_dr.where ? s_dr.where : "Gmail");
+        render_body(true);
+        s_flash_until = now_ms() + 2500;
+        return;
+    }
+    if (s_changing) {   // the conversation is over (nothing more said): back to the buttons
         s_changing = false;
+    s_cv_on = false;
         hide(s_dr_mic, true);
+        hide(s_dr_conv, true);
         hide(s_dr_btns, false);
         lv_obj_set_style_opa(s_dr_scroll, LV_OPA_COVER, 0);
         lv_obj_set_height(s_dr_scroll, 250);
         at(s_dr_scroll, 233, 216);
-        if (*s_dr.heard) lv_label_set_text_fmt(s_dr_heard, "\"%s\"", s_dr.heard);
+        hide(s_dr_heard, true);
         if (s_dr.failed) {
             lv_label_set_text(s_dr_status, "Couldn't update it. Try again?");
         } else if (s_dr.nchanged < 0) {
@@ -1092,6 +1157,7 @@ static void close_all(void)
     if (s_view == W_DRAFT || s_view == W_LIST) avatar_cover(false);
     s_view = W_NONE;
     s_changing = false;
+    s_cv_on = false;
     s_closed_ms = now_ms();
 }
 
@@ -1110,6 +1176,69 @@ void watch_boot(void)
 }
 
 // ------------------------------------------------------------------ tick
+// a Chat-style bubble in the draft conversation; returns its label
+static lv_obj_t *cv_bubble(const char *text, bool you)
+{
+    lv_obj_t *row = lv_obj_create(s_dr_conv);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, you ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *b = box(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT, 20, you ? 0x0A84FF : 0x262628);
+    lv_obj_set_style_max_width(b, 300, 0);
+    lv_obj_set_style_pad_hor(b, 14, 0);
+    lv_obj_set_style_pad_ver(b, 9, 0);
+    lv_obj_t *l = label(b, &inter_semibold_20, 0xFFFFFF, text);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_width(l, LV_SIZE_CONTENT);
+    lv_obj_set_style_max_width(l, 300 - 28, 0);
+    lv_obj_scroll_to_view(row, LV_ANIM_ON);
+    return l;
+}
+
+static void cv_tick(void)
+{
+    if (s_view != W_DRAFT || !s_changing || !s_dr_conv) return;
+    int64_t t = now_ms();
+    static const char *const dots[3] = { ".", "..", "..." };
+    // listening: your blue bubble appears and breathes until the words come back
+    if ((s_listening || s_working) && !s_cv_you) {
+        s_cv_you = cv_bubble("...", true);
+        s_cv_pal = NULL;
+    }
+    if (s_cv_you && !s_cv_new && (s_listening || s_working) && !lv_obj_has_flag(s_cv_you, LV_OBJ_FLAG_USER_1))
+        lv_label_set_text(s_cv_you, dots[(t / 350) % 3]);
+    if (s_working && s_cv_you && !s_cv_pal) s_cv_pal = cv_bubble("...", false);   // Puffs is thinking
+    if (s_cv_pal && s_working && !s_cv_new) lv_label_set_text(s_cv_pal, dots[(t / 350) % 3]);
+    if (s_cv_new) {
+        s_cv_new = false;
+        if (s_cv_you) {
+            if (*s_cv_heard) lv_label_set_text(s_cv_you, s_cv_heard);
+            else lv_obj_delete(lv_obj_get_parent(lv_obj_get_parent(s_cv_you)));
+        }
+        if (*s_cv_say) {
+            if (!s_cv_pal) s_cv_pal = cv_bubble(s_cv_say, false);
+            else lv_label_set_text(s_cv_pal, s_cv_say);
+            lv_obj_scroll_to_view(lv_obj_get_parent(lv_obj_get_parent(s_cv_pal)), LV_ANIM_ON);
+        } else if (s_cv_pal) lv_obj_delete(lv_obj_get_parent(lv_obj_get_parent(s_cv_pal)));
+        s_cv_you = s_cv_pal = NULL;   // the next turn makes new ones
+    }
+    // the mic: purple with one pulsing ring while it listens; dim grey otherwise (tap to talk)
+    bool on = s_listening;
+    lv_obj_set_style_bg_color(s_dr_mic, lv_color_hex(on ? COL_PURPLE : 0x2C2834), 0);
+    lv_obj_set_style_image_recolor(s_dr_glyph, lv_color_hex(on ? 0xFFFFFF : 0x78748A), 0);
+    lv_obj_set_style_image_recolor_opa(s_dr_glyph, LV_OPA_COVER, 0);
+    hide(s_dr_ring, !on);
+    if (on) {
+        float ph = (t % 1000) / 1000.0f;
+        float lvl = (audio_level_dbfs() + 60.0f) / 45.0f;
+        lvl = lvl < 0 ? 0 : lvl > 1 ? 1 : lvl;
+        lv_obj_set_style_transform_scale(s_dr_ring, (int32_t)(256 + 26 * ph + 20 * lvl), 0);
+        lv_obj_set_style_border_opa(s_dr_ring, (lv_opa_t)(153 * (1.0f - ph)), 0);
+    }
+}
+
 void watch_tick(void)
 {
     static int shown_count = -1;
@@ -1129,10 +1258,8 @@ void watch_tick(void)
     if (fresh && s_view == W_LIST) list_fill();
     if (s_dr.fresh) draft_result();
     if (s_flash_until && now_ms() > s_flash_until) { s_flash_until = 0; if (s_view == W_DRAFT) render_body(false); }
-    if (s_view == W_DRAFT && s_changing) {
-        if (s_working) lv_label_set_text(s_dr_status, "Updating...");
-        if (s_listening) lv_obj_set_style_bg_opa(s_dr_mic, (now_ms() / 400) % 2 ? LV_OPA_COVER : LV_OPA_COVER, 0);
-    }
+    // (the conversation shows Puffs thinking in its own bubble: cv_tick)
+    cv_tick();
     if (s_intent) {
         char a = s_intent;
         s_intent = 0;
