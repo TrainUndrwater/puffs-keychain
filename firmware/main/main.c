@@ -419,16 +419,7 @@ void app_main(void)
                 }
                 break;
             case EV_MAC_WORKING:
-                if (ev.arg) {
-                    char line[80];
-                    int n = mac_task_count();
-                    snprintf(line, sizeof(line), n > 1 ? "Mac: %s +%d more" : "Mac: %s", mac_task_name(), n - 1);
-                    avatar_set_status(line);
-                } else {
-                    avatar_set_status("Mac: all done");
-                }
-                status_until = now_ms() + 4000;
-                break;
+                break;   // the Mac works in the background: nothing on home (owner)
             case EV_UI_NOTE_TOGGLE:   // Start/Stop on the notetaker screen
                 if (MILESTONE >= 2) audio_note_toggle();
                 break;
@@ -451,8 +442,6 @@ void app_main(void)
                 overlay = MOOD_SAVED;
                 overlay_until = now_ms() + 2500;
                 audio_beep(1568, 70);
-                avatar_set_status(mac_done_text());
-                status_until = now_ms() + 6000;
                 screen_wake();
                 break;
             case EV_CONFIRM:
