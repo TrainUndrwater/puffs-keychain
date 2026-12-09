@@ -268,7 +268,11 @@ void audio_play(const int16_t *samples, size_t n)
     }
 }
 
-void audio_chime(bool rising)
+static void chime(bool rising, float gain);
+void audio_chime(bool rising) { chime(rising, 1.0f); }
+void audio_chime_loud(bool rising) { chime(rising, 1.45f); }   // the "your turn" chime: easier to notice
+
+static void chime(bool rising, float gain)
 {
     if (!s_spk) return;
     // our own little chime: two soft notes a fifth apart (A5, E6), 85 ms each
@@ -285,7 +289,9 @@ void audio_chime(bool rising)
             float t = (float)i / SAMPLE_RATE;
             float env = fminf(1.0f, i / (SAMPLE_RATE * 0.006f)) * expf(-t * 18.0f);   // quick attack, bell-like fade
             float v = sinf(2 * M_PI * f[k] * t) + 0.25f * sinf(4 * M_PI * f[k] * t);   // a touch of shimmer
-            buf[2 * (o + i)] = buf[2 * (o + i) + 1] = (int16_t)(v * 22000 * env);
+            float x = v * 22000 * gain * env;
+            if (x > 32000) x = 32000; else if (x < -32000) x = -32000;
+            buf[2 * (o + i)] = buf[2 * (o + i) + 1] = (int16_t)x;
         }
     }
     esp_codec_dev_set_out_vol(s_spk, audio_volume());

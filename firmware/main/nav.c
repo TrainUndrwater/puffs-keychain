@@ -357,7 +357,8 @@ static void drag_cb(lv_event_t *e)
             if (!sheet_open(SHEET_CHAT)) {
                 // arg 1: on the pal (the middle of the screen), 0: around it
                 int ddx = p.x - 233, ddy = p.y - 245;
-                app_post(EV_TOUCH, ddx * ddx + ddy * ddy < 150 * 150);
+                // arg: bit 0 on the pal, then x and y (10 bits each)
+                app_post(EV_TOUCH, (ddx * ddx + ddy * ddy < 150 * 150) | (int)p.x << 1 | (int)p.y << 11);
             }
         } else {
             s_last_was_drag = true;
@@ -723,7 +724,7 @@ static int s_pal_i;
 // Cover Flow: each pal pre-made at PAL_STEPS sizes, small and dim (0) to
 // full size (PAL_STEPS - 1); a drag picks the nearest size each frame, so the
 // incoming pal grows with no live resizing (~0.5 MB of PSRAM per pal)
-#define PAL_STEPS 7
+#define PAL_STEPS 5   // was 7: with five pals the pre-made sizes filled PSRAM (Tansy HD "Not on card", 9 Dec)
 static uint16_t *s_pal_px[PALS_N][PAL_STEPS];
 static lv_image_dsc_t s_pal_dsc[PALS_N][PAL_STEPS];
 static int s_slot_step[3] = { -1, -1, -1 };   // size step shown in each slot
@@ -759,6 +760,13 @@ static const lv_image_dsc_t *pal_still_sized(int i, int big)
         s_pal_tried[i] = true;
         int w, h;
         uint8_t *full = sprites_load_still(PAL_DIR[i], &w, &h);
+        static int64_t retry_at[PALS_N];
+        if (!full && esp_timer_get_time() > retry_at[i]) {   // try again in a while (not every frame), and say so
+            retry_at[i] = esp_timer_get_time() + 3000000;
+            s_pal_tried[i] = false;
+            ESP_LOGW("nav", "pals: no still for %s (PSRAM free %u KB)", PAL_DIR[i],
+                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+        }
         if (full) {
             for (int k = 0; k < PAL_STEPS; k++) {
                 int n = PAL_SMALL + (PAL_BIG - PAL_SMALL) * k / (PAL_STEPS - 1);
@@ -814,6 +822,8 @@ static void pals_show(void)
     // the green check says "this one"; Choose only for another pal on the card
     if (current) lv_obj_add_flag(s_pal_btn, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(s_pal_btn, LV_OBJ_FLAG_HIDDEN);
+    ESP_LOGI("nav", "pals: %s here %d (still %d, on card %d), current %d", PAL_DIR[s_pal_i], here, pal_still(s_pal_i) != 0,
+             sprites_pal_present(PAL_DIR[s_pal_i]), current);
     lv_label_set_text(s_pal_btn_label, here ? "Choose" : "Not on card");
     lv_obj_set_style_bg_opa(s_pal_btn, here ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     lv_obj_set_style_text_color(s_pal_btn_label, lv_color_hex(here ? 0x0E2A17 : theme_text(A_MUTED)), 0);
@@ -874,6 +884,15 @@ static void pal_glide_done(lv_anim_t *a)
     }
     s_pal_go = 0;
     pals_show();   // also lays the three out again and brings back the check
+    // keep pictures only for the three on screen and the chosen pal: five pals'
+    // worth of sizes filled PSRAM and the next ones read "Not on card" (9 Dec)
+    for (int i = 0; i < PALS_N; i++) {
+        int d = (i - s_pal_i + PALS_N) % PALS_N;
+        if (d == 0 || d == 1 || d == PALS_N - 1 || !strcmp(sprites_pal(), PAL_DIR[i])) continue;
+        s_pal_tried[i] = false;
+        for (int k = 0; k < PAL_STEPS; k++)
+            if (s_pal_px[i][k]) { lv_image_cache_drop(s_pal_px[i][k]); heap_caps_free(s_pal_px[i][k]); s_pal_px[i][k] = NULL; }
+    }
 }
 static void pals_swipe_cb(lv_event_t *e)
 {
@@ -1740,7 +1759,7 @@ void nav_chat_partial(const char *text)
     if (s_turn == TURN_LISTENING && text && *text) {
         lv_label_set_text(s_you, text);
         follow();
-    }
+    } else ESP_LOGI("nav", "live caption not shown (turn %d)", (int)s_turn);
     bsp_display_unlock();
 }
 
@@ -1929,7 +1948,8 @@ static void voice_tick(void)
     bool hearing = talking || audio_voice_run_ms() > 0;
     // a gentle pulse while it hears you; full colour, just a touch dimmer while waiting
     // full colour while it listens (hands-free or BOOT); faded while a reply is on its way
-    lv_opa_t opa = (talking || s_handsfree || hearing) ? LV_OPA_COVER : LV_OPA_40;
+    (void)hearing;
+    lv_opa_t opa = LV_OPA_COVER;   // always solid (owner, 9 Dec: the fading read as blinking)
     if (lv_obj_get_style_image_opa(s_mic, 0) != opa) lv_obj_set_style_image_opa(s_mic, opa, 0);
     if (lv_obj_has_flag(s_mic, LV_OBJ_FLAG_HIDDEN)) {
         lv_obj_move_foreground(s_mic);
@@ -1966,7 +1986,7 @@ static lv_obj_t *s_voice_val, *s_voice_row[VOICE_ROWS], *s_voice_sep[VOICE_ROWS]
                 *s_voice_check[VOICE_ROWS], *s_set_chatrep;
 static bool s_voices_open;
 static int s_voice_shown = -2;   // which check is showing
-#define SET_W     330
+#define SET_W     466   // edge to edge (owner, 9 Dec: clipping at the round edge is fine)
 #define SET_ROW_H 54
 #define SET_CARD_BG 0x1C1C1E   // light: 0xFFFFFE (theme table)
 #define SET_GRAY  0x8E8E93
@@ -1983,7 +2003,7 @@ static void set_header(const char *text)
 
 static lv_obj_t *set_card(void)
 {
-    lv_obj_t *c = box(s_set_scroll, SET_W, LV_SIZE_CONTENT, 18, SET_CARD_BG);
+    lv_obj_t *c = box(s_set_scroll, SET_W, LV_SIZE_CONTENT, 0, SET_CARD_BG);
     lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
     lv_obj_add_flag(c, LV_OBJ_FLAG_EVENT_BUBBLE);
     return c;
@@ -2322,9 +2342,13 @@ static void status_bar_tick(void)
         if (audio_ambient_enabled()) lv_obj_remove_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN);
     }
-    // Wi-Fi: bright when strong, dim when weak, dark when off
+    // Wi-Fi: white when connected (a weak signal looked "off", owner 9 Dec),
+    // softer only when very weak, dark only when off
     int rssi = sync_rssi();
-    set_color_if_changed(s_sb_wifi, theme_text(rssi == 0 ? 0x4A4642 : rssi > -60 ? 0xFFFFFF : rssi > -72 ? 0xBDB3A6 : 0x7A746C));
+    bool on = sync_connected();
+    static int logged_rssi = 1;
+    if ((rssi / 5) != (logged_rssi / 5)) { logged_rssi = rssi; ESP_LOGI("nav", "wifi icon: connected %d, rssi %d", on, rssi); }
+    set_color_if_changed(s_sb_wifi, theme_text(!on ? 0x4A4642 : (rssi == 0 || rssi > -82) ? 0xFFFFFF : 0xBDB3A6));
     // battery
     power_status_t p = power_read();
     char b[16];

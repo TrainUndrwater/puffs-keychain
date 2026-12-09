@@ -1,5 +1,6 @@
 #include "avatar.h"
 #include <math.h>
+#include "esp_timer.h"
 #include <stdio.h>
 #include <string.h>
 #include "bsp/esp-bsp.h"
@@ -33,15 +34,12 @@ static const critter_t C = { "Mote", 0xB9A6F2, 0xE6DDFC, 0xF2B6D2, 0xF6A9C4 };
 #define COL_OK       0x56D67A
 #define COL_INK      0x1B1530
 #define COL_ASK      0xC9A8FF
-#define COL_AON      0x34D36B   // always-on recording
 
 // -------------------------------------------------------------------- state
 
 static lv_obj_t *s_scr, *s_critter, *s_body, *s_eye[2], *s_shine[2], *s_mouth, *s_omouth;
-static lv_obj_t *s_aon_ring, *s_aon_label;
 static lv_obj_t *s_talk_bubble, *s_talk_tail[2], *s_heard;   // quick ask on home
 static void build_talk(void);
-static bool s_aon;
 static lv_obj_t *s_cheek[2], *s_ring, *s_zz, *s_timer, *s_status;
 static lv_obj_t *s_bubble[3], *s_body_img, *s_sprite;
 static lv_obj_t *s_sleep_z[3];
@@ -645,24 +643,122 @@ void avatar_talk_wait(const char *heard)
     avatar_talk_heard(heard);
 }
 
-// The pal's answer on home (Show replies in chat off): the same spot as your
-// words, in the pal's grey, at most two lines from the start
+// The pal's answer on home (Show replies in chat off), owner 9 Dec: a white
+// bubble, the words appearing as they're spoken (each sentence's words spread
+// over its audio), wrapping onto more lines and growing taller; past ~5 lines
+// the oldest words scroll off the top.
+#define SAY_MAX   480
+#define SAY_WORDS 128
+#define SAY_SHOW  130          // about five lines in the bubble
+#define SAY_LEAD_MS 250        // the audio starts a moment after its words arrive (jitter buffer)
+static char s_say[SAY_MAX];
+static size_t s_say_len, s_say_shown;
+static uint16_t s_say_end[SAY_WORDS];   // where each queued word ends in s_say
+static uint16_t s_say_gap[SAY_WORDS];   // ms before that word shows
+static int s_say_n, s_say_i;
+static int64_t s_say_due;
+static lv_timer_t *s_say_timer;
+static bool s_say_on;
+
 static void heard_stop(void);
+static void say_render(void)   // display lock held
+{
+    const char *t = s_say;
+    size_t n = s_say_shown;
+    if (n > SAY_SHOW) {   // keep the newest words: start at a word boundary
+        t = s_say + n - SAY_SHOW;
+        while (*t && *t != ' ' && t < s_say + n) t++;
+        while (*t == ' ') t++;
+    }
+    lv_label_set_text_fmt(s_heard, "%.*s", (int)(s_say + n - t), t);
+    hide(s_heard, n == 0);
+}
+
+static void say_tick(lv_timer_t *tm)
+{
+    int64_t now = esp_timer_get_time() / 1000;
+    bool changed = false;
+    while (s_say_i < s_say_n && now >= s_say_due) {
+        s_say_shown = s_say_end[s_say_i++];
+        changed = true;
+        if (s_say_i < s_say_n) s_say_due += s_say_gap[s_say_i];
+    }
+    if (changed && s_say_on) say_render();
+    if (s_say_i >= s_say_n) lv_timer_pause(tm);
+}
+
+static void say_style(void)   // display lock held
+{
+    heard_stop();
+    lv_obj_set_style_bg_color(s_heard, lv_color_white(), 0);
+    lv_obj_set_style_text_color(s_heard, lv_color_black(), 0);
+}
+
+void avatar_reply_reset(void)
+{
+    bsp_display_lock(-1);
+    s_say_len = s_say_shown = 0;
+    s_say[0] = 0;
+    s_say_n = s_say_i = 0;
+    s_say_on = false;
+    if (s_say_timer) lv_timer_pause(s_say_timer);
+    lv_obj_set_style_text_color(s_heard, lv_color_white(), 0);
+    bsp_display_unlock();
+}
+
+void avatar_talk_say(const char *sentence, int ms)
+{
+    if (!sentence || !*sentence) return;
+    bsp_display_lock(-1);
+    if (!s_say_on) { say_style(); s_say_on = true; }
+    int64_t now = esp_timer_get_time() / 1000;
+    // its words: count them, then spread the sentence's audio time over them
+    size_t start = s_say_len;
+    if (start && start < SAY_MAX - 1) s_say[s_say_len++] = ' ';
+    size_t room = SAY_MAX - 1 - s_say_len, k = strlen(sentence);
+    if (k > room) k = room;
+    memcpy(s_say + s_say_len, sentence, k);
+    s_say_len += k;
+    s_say[s_say_len] = 0;
+    int words = 0;
+    for (size_t i = start; i < s_say_len; i++)
+        if (s_say[i] != ' ' && (i + 1 == s_say_len || s_say[i + 1] == ' ')) words++;
+    int per = words ? (ms > 0 ? ms : 300 * words) / words : 0;
+    bool idle = s_say_i >= s_say_n;
+    int first = s_say_n;
+    for (size_t i = start; i < s_say_len && s_say_n < SAY_WORDS; i++)
+        if (s_say[i] != ' ' && (i + 1 == s_say_len || s_say[i + 1] == ' ')) {
+            s_say_end[s_say_n] = (uint16_t)(i + 1);
+            s_say_gap[s_say_n] = (uint16_t)(s_say_n == first ? 0 : per);
+            s_say_n++;
+        }
+    if (s_say_n == SAY_WORDS && s_say_end[SAY_WORDS - 1] < s_say_len) s_say_end[SAY_WORDS - 1] = (uint16_t)s_say_len;
+    // the first word of this sentence: when its audio starts (right after the
+    // last sentence's words, or a moment from now if nothing is playing)
+    if (idle) s_say_due = now + (s_say_shown ? per : SAY_LEAD_MS);
+    else if (first < s_say_n) s_say_gap[first] = (uint16_t)per;
+    if (!s_say_timer) s_say_timer = lv_timer_create(say_tick, 30, NULL);
+    lv_timer_resume(s_say_timer);
+    bsp_display_unlock();
+}
+
+bool avatar_reply_busy(void) { return s_say_on && s_say_i < s_say_n; }
+
+// No word timings (an answer with no audio): show it all at once, same bubble
 void avatar_talk_reply(const char *text)
 {
     if (!text || !*text) return;
     bsp_display_lock(-1);
-    heard_stop();
-    lv_obj_set_style_bg_color(s_heard, lv_color_hex(0x3A3A3C), 0);
-    size_t n = strlen(text);
-    if (n > 56) {
-        int cut = 53;
-        while (cut > 0 && (text[cut] & 0xC0) == 0x80) cut--;   // not mid-character
-        lv_label_set_text_fmt(s_heard, "%.*s\xE2\x80\xA6", cut, text);
-    } else {
-        lv_label_set_text(s_heard, text);
+    if (s_say_n) {   // the words are coming in time with the speech: let them
+        if (s_say_on) say_render();
+        bsp_display_unlock();
+        return;
     }
-    hide(s_heard, false);
+    say_style();
+    s_say_on = true;
+    strlcpy(s_say, text, sizeof(s_say));
+    s_say_len = s_say_shown = strlen(s_say);
+    say_render();
     bsp_display_unlock();
 }
 
@@ -709,6 +805,7 @@ void avatar_talk_heard(const char *heard)
     if (!heard || !*heard) return;
     bsp_display_lock(-1);
     lv_obj_set_style_bg_color(s_heard, lv_color_hex(COL_YOU), 0);
+    lv_obj_set_style_text_color(s_heard, lv_color_white(), 0);
     // a later transcript usually extends the last one: keep what's already shown
     if (s_heard_shown > strlen(heard) || strncmp(heard, s_heard_want, s_heard_shown)) s_heard_shown = 0;
     strlcpy(s_heard_want, heard, sizeof(s_heard_want));
@@ -741,59 +838,10 @@ void avatar_set_body_image(const lv_image_dsc_t *img)
     bsp_display_unlock();
 }
 
-enum { AON_RING = 14, AON_BAND = 56 };   // thicker again (owner, 9 Dec)
-static bool s_aon_on, s_covered;   // recording indicator wanted / an app is over home
-void avatar_set_always_on(bool on)
-{
-    if (on == s_aon && s_aon_ring) return;
-    ESP_LOGI("avatar", "Recording ring/band %s (sprites %d, first %d)", on ? "ON" : "off", sprites_active(), s_aon_ring == NULL);
-    s_aon = on;
-    bsp_display_lock(-1);
-    if (!s_aon_ring) {
-        lv_obj_t *top = lv_layer_top();
-        // Label first, ring second: the ring draws above the label.
-        // Bottom of the screen on a solid black band, so it reads over the pal.
-        // A solid black slice straight across the bottom of the screen
-        // (edge to edge, nothing shows through), with the text in bold on it.
-        s_aon_label = lv_obj_create(top);
-        lv_obj_remove_style_all(s_aon_label);
-        lv_obj_set_size(s_aon_label, 466, AON_BAND);
-        lv_obj_align(s_aon_label, LV_ALIGN_BOTTOM_MID, 0, 0);
-        lv_obj_set_style_bg_color(s_aon_label, lv_color_black(), 0);
-        lv_obj_set_style_bg_opa(s_aon_label, LV_OPA_COVER, 0);
-        lv_obj_remove_flag(s_aon_label, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_t *txt = lv_label_create(s_aon_label);
-        lv_obj_set_style_text_font(txt, &inter_black_24_rec, 0);   // heaviest weight (owner)
-        lv_obj_set_style_text_color(txt, lv_color_hex(COL_AON), 0);   // bold green on black
-        lv_label_set_text(txt, "Recording");
-        lv_obj_align(txt, LV_ALIGN_TOP_MID, 0, 3);   // in the wider top part of the slice
-        // The ring is a plain circle border, not an arc: an arc on top of the
-        // whole screen was re-masked under every fox frame (renders went
-        // from ~25 to ~120 ms). A border only touches its 5 px edge rows.
-        s_aon_ring = lv_obj_create(top);
-        lv_obj_remove_style_all(s_aon_ring);
-        lv_obj_remove_flag(s_aon_ring, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_size(s_aon_ring, 464, 464);
-        lv_obj_center(s_aon_ring);
-        lv_obj_set_style_radius(s_aon_ring, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_border_width(s_aon_ring, AON_RING, 0);
-        lv_obj_set_style_border_color(s_aon_ring, lv_color_hex(COL_AON), 0);
-        lv_obj_set_style_border_opa(s_aon_ring, LV_OPA_COVER, 0);
-    }
-    // with sprites, the ring and band are stamped into the frames (cheap)
-    if (sprites_active()) sprites_set_overlay(on, COL_AON, AON_RING, AON_BAND);
-    // the LVGL ring draws above the black slice (the stamped ring is under it)
-    s_aon_on = on;
-    // With sprites, the black slice and the ring are stamped into each frame
-    // (ring after the slice, so it stays on top) and LVGL only draws the
-    // text: an LVGL ring or opaque slice over the full-screen pal cost
-    // ~85 ms a frame (11 FPS). Without sprites, LVGL draws all three.
-    lv_obj_set_style_bg_opa(s_aon_label, sprites_active() ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
-    // the ring and slice belong to the home screen: hidden while an app is open
-    hide(s_aon_ring, !on || s_covered || sprites_active());
-    hide(s_aon_label, !on || s_covered);
-    bsp_display_unlock();
-}
+// The old Recording ring and band on home are gone (owner, 9 Dec: "nuke
+// it"); Recording still lives in Settings and the status line's dot.
+static bool s_covered;   // an app is over home
+void avatar_set_always_on(bool on) { (void)on; }
 
 void avatar_set_low_color(bool on)
 {
@@ -808,10 +856,6 @@ void avatar_set_low_color(bool on)
 void avatar_cover(bool covered)
 {
     s_covered = covered;
-    if (s_aon_ring) {
-        hide(s_aon_ring, !s_aon_on || covered || sprites_active());
-        hide(s_aon_label, !s_aon_on || covered);
-    }
     if (!s_sprite || !sprites_active()) return;
     if (covered) lv_obj_add_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);

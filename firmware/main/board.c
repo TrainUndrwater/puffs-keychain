@@ -74,15 +74,17 @@ static esp_lcd_panel_handle_t s_rot_panel;
 void board_clear_margins(void)
 {
     if (!s_rot_panel) return;
+    // Paint black the rows LVGL never writes (before the gap, and after its
+    // 466). Only 466 columns wide: a window wider than the controller takes
+    // is dropped whole, which is why the earlier 480-wide clear (and the test
+    // colours) never reached the glass (green pill, 9 Dec).
     static uint16_t *black;
-    if (!black) black = heap_caps_calloc(480 * 2, 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!black) black = heap_caps_calloc(466 * 2, 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!black) return;
     const int g = CONFIG_PUFFS_ROTATION_ROW_GAP;
     esp_lcd_panel_set_gap(s_rot_panel, 0, 0);
-    for (int y = 0; y < 480; y += 2) {
-        if (y < g || y >= 466 + g) esp_lcd_panel_draw_bitmap(s_rot_panel, 0, y, 480, y + 2, black);
-        else esp_lcd_panel_draw_bitmap(s_rot_panel, 466, y, 480, y + 2, black);
-    }
+    for (int y = 0; y < 480; y += 2)
+        if (y < g || y >= 466 + g) esp_lcd_panel_draw_bitmap(s_rot_panel, 0, y, 466, y + 2, black);
     esp_lcd_panel_disp_on_off(s_rot_panel, true);   // waits for the writes above
     esp_lcd_panel_set_gap(s_rot_panel, 0, g);
 }
@@ -92,23 +94,26 @@ static void rotate_panel(esp_lcd_panel_handle_t panel)
     s_rot_panel = panel;
     if (!panel) return;
     bool mx = CONFIG_PUFFS_ROTATION == 90, my = CONFIG_PUFFS_ROTATION == 270;
-    esp_err_t e = esp_lcd_panel_swap_xy(panel, true);
-    if (e == ESP_OK) e = esp_lcd_panel_mirror(panel, mx, my);
-    // Paint all of the controller's rows black first, gap included: LVGL only
-    // ever writes the 466 rows after the gap, and the rows before it kept
-    // whatever was there (a green chord at the bottom of the glass, 9 Dec).
-    if (e == ESP_OK) e = esp_lcd_panel_set_gap(panel, 0, 0);
-    if (e == ESP_OK) {
-        enum { ROWS = 8 };
-        // all 480 x 480 of the controller's memory: turned 90 degrees, the
-        // glass's bottom edge is the far end of the other axis
-        uint16_t *black = heap_caps_calloc(480 * ROWS, 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-        if (black) {
-            for (int y = 0; y < 480; y += ROWS) esp_lcd_panel_draw_bitmap(panel, 0, y, 480, y + ROWS, black);
-            esp_lcd_panel_disp_on_off(panel, true);   // a command: waits for the rows above to go out
-            free(black);
-        }
+    // Green pill (9 Dec): the panel keeps its memory across resets and
+    // flashes, so a strip LVGL never writes shows whatever an old build left
+    // there (the old Recording ring). Paint the controller's whole memory
+    // black, unrotated and rotated, in every window width it might accept
+    // (a window it doesn't take is simply dropped), before LVGL starts.
+    enum { ROWS = 8 };
+    uint16_t *black = heap_caps_calloc(480 * ROWS, 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    static const int widths[] = { 480, 472, 466 };
+    esp_err_t e = ESP_OK;
+    for (int pass = 0; pass < 2 && black; pass++) {
+        esp_lcd_panel_swap_xy(panel, pass == 1);
+        esp_lcd_panel_mirror(panel, pass == 1 && mx, pass == 1 && my);
+        esp_lcd_panel_set_gap(panel, 0, 0);
+        for (int k = 0; k < 3; k++)
+            for (int y = 0; y < 480; y += ROWS) esp_lcd_panel_draw_bitmap(panel, 0, y, widths[k], y + ROWS, black);
+        esp_lcd_panel_disp_on_off(panel, true);   // a command: waits for the rows above to go out
     }
+    free(black);
+    e = esp_lcd_panel_swap_xy(panel, true);
+    if (e == ESP_OK) e = esp_lcd_panel_mirror(panel, mx, my);
     if (e == ESP_OK) e = esp_lcd_panel_set_gap(panel, 0, CONFIG_PUFFS_ROTATION_ROW_GAP);
     if (e == ESP_OK) ESP_LOGI(TAG, "screen turned %d degrees (row gap %d)", CONFIG_PUFFS_ROTATION, CONFIG_PUFFS_ROTATION_ROW_GAP);
     else ESP_LOGE(TAG, "screen rotation failed: %s", esp_err_to_name(e));

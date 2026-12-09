@@ -121,21 +121,6 @@ static void screen_wake(void)
     s_screen = SCREEN_AWAKE;
 }
 
-// diagnosis (green chord at the bottom, 9 Dec): every visible object that reaches the bottom rows
-static void log_bottom_objects(lv_obj_t *o, int depth)
-{
-    if (!o || lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN) || depth > 8) return;
-    lv_area_t a;
-    lv_obj_get_coords(o, &a);
-    if (a.y2 >= 440 && a.y1 < 466 && a.x2 > 160 && a.x1 < 306) {
-        lv_color_t bg = lv_obj_get_style_bg_color(o, 0), bd = lv_obj_get_style_border_color(o, 0), tx = lv_obj_get_style_text_color(o, 0);
-        ESP_LOGW(TAG, "bottom obj d%d %p (%d,%d)-(%d,%d) bg %02x%02x%02x/%d border %d %02x%02x%02x text %02x%02x%02x img %d",
-                 depth, (void *)o, (int)a.x1, (int)a.y1, (int)a.x2, (int)a.y2, bg.red, bg.green, bg.blue,
-                 (int)lv_obj_get_style_bg_opa(o, 0), (int)lv_obj_get_style_border_width(o, 0), bd.red, bd.green, bd.blue,
-                 tx.red, tx.green, tx.blue, lv_obj_check_type(o, &lv_image_class));
-    }
-    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) log_bottom_objects(lv_obj_get_child(o, i), depth + 1);
-}
 
 // After you let go of BOOT the pal works on its laptop with "One sec" for at
 // least this long, even if the answer is quicker, so the steps read clearly
@@ -157,8 +142,6 @@ static void screen_maybe_sleep(bool busy)
         if (board_display_idle(true) == ESP_OK) avatar_set_low_color(true);   // 8 colors, lower power
 #endif
         lv_obj_invalidate(lv_screen_active());   // repaint every pixel: nothing old stays behind
-        log_bottom_objects(lv_screen_active(), 0);
-        log_bottom_objects(lv_layer_top(), 0);
         bsp_display_unlock();
         s_screen = SCREEN_DOZING;
 #if CONFIG_PUFFS_DOZE_8_COLOR
@@ -196,6 +179,7 @@ static void show_status_line(void)
 }
 
 // ------------------------------------------------------------------- main
+
 
 void app_main(void)
 {
@@ -465,6 +449,7 @@ void app_main(void)
                     if (!handsfree) audio_chime(true);   // "I'm listening": two rising notes
                     nav_close_extras();   // the answer plays out at home, or in the chat if it's open
                     avatar_talk_clear();
+                    avatar_reply_reset();
                     // Wi-Fi carries the question from here on: the pal stops
                     // reading the card (listening/thinking come from stills)
                     sprites_hold(SPRITES_HOLD_TALK, true);
@@ -571,8 +556,10 @@ void app_main(void)
                     nav_chat_end(talk_heard(), *talk_answer() ? talk_answer() : talk_result_show());   // history either way
                     if (home_reply && !ask_dismissed) {
                         avatar_talk_reply(*talk_result_show() ? talk_result_show() : talk_answer());
-                        reply_until = now_ms() + 8000;
-                        home_conv_until = now_ms() + 15000;   // then listen for a follow-up on home
+                        reply_until = now_ms() + 5000;
+                        // then listen for a follow-up on home: 1.2 s for the reply to settle, the
+                        // chime, then 2.5 s to start talking (owner, 9 Dec: 15 s was too long)
+                        home_conv_until = now_ms() + 1200 + 450 + 2500;
                         ESP_LOGI(TAG, "home conversation: listening for a follow-up");
                     }
                     if (strcmp(talk_result_state(), "saved") == 0) audio_beep(1568, 70);
@@ -651,9 +638,9 @@ void app_main(void)
         STAGE("mood");
         {   // green line at the bottom after boot, gone once any sheet opens (owner, 9 Dec):
             // repaint the whole screen once, a few seconds in, the way a sheet does
-            static bool repainted;
-            if (!repainted && now_ms() > 5000) {
-                repainted = true;
+            static int64_t next_repaint = 5000;   // and every 10 s: nothing old stays on the edge
+            if (now_ms() > next_repaint) {
+                next_repaint = now_ms() + 10000;
                 bsp_display_lock(-1);
                 lv_obj_invalidate(lv_screen_active());
                 lv_obj_invalidate(lv_layer_top());
@@ -661,7 +648,6 @@ void app_main(void)
                 board_clear_margins();
 #endif
                 bsp_display_unlock();
-                ESP_LOGI(TAG, "green-line: whole screen repainted once");
             }
         }
         if (status_until && now_ms() > status_until) {
@@ -707,15 +693,33 @@ void app_main(void)
             if (home_conv_until && (nav_panel_open() || nav_chat_open() || s_screen != SCREEN_AWAKE)) home_conv_until = 0;
             bool home_hf = MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active() && now_ms() < home_conv_until;
             bool ready = home_hf || (MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active() && nav_chat_ready_for_voice());
-            if (!ready) hf_chimed = false;
-            bool hf = ready && now_ms() > hf_after;
+            static int64_t chat_hf_until;   // Messages: 2.5 s to start talking after the chime
+            static bool chat_hf_over;
+            if (!ready) { hf_chimed = false; chat_hf_over = false; }
+            bool hf = ready && now_ms() > hf_after && !(chat_hf_over && !home_hf);
             if (hf && !hf_chimed) {
                 hf_chimed = true;
-                audio_chime(true);
+                audio_chime_loud(true);   // "your turn": a clearer chime (owner, 9 Dec)
                 hf_after = now_ms() + 450;   // the mics don't take the chime for you speaking
+                chat_hf_until = hf_after + 2500;
                 hf = false;
             }
+            if (hf && !home_hf && now_ms() > chat_hf_until && audio_voice_run_ms() < 300) {
+                chat_hf_over = true;   // nobody started talking: stop listening until the next answer
+                hf = false;
+                ESP_LOGI(TAG, "hands-free (Messages): no follow-up in 2.5 s, stopped listening");
+                audio_chime(false);
+            }
             nav_chat_handsfree(hf && !home_hf);
+            {   // Messages was listening and you swiped it away: the falling "stopped" beep (owner, 9 Dec)
+                static bool chat_listening;
+                bool now_listening = hf && !home_hf;
+                if (chat_listening && !now_listening && !nav_chat_open() && talk == TALK_IDLE) {
+                    ESP_LOGI(TAG, "hands-free (Messages): swiped away, stopped listening");
+                    audio_chime(false);
+                }
+                chat_listening = now_listening;
+            }
             home_listening = hf && home_hf;   // the mic badge and bars say it, no text (owner, 9 Dec)
             if (hf && audio_voice_run_ms() >= 700) {   // a real start of speech, not a bump or a cough
                 hf_after = now_ms() + 2000;   // one ask per utterance
@@ -733,6 +737,7 @@ void app_main(void)
                 audio_chime(false);   // "stopped listening": the same two notes, falling
                 ESP_LOGI(TAG, "home conversation: no follow-up, stopped listening");
             }
+            if (reply_until && avatar_reply_busy()) reply_until = now_ms() + 3000;   // still speaking: keep it, then 3 s
             if (reply_until && now_ms() >= reply_until && talk == TALK_IDLE) {
                 reply_until = 0;
                 avatar_talk_clear();

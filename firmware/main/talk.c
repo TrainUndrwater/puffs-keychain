@@ -8,6 +8,7 @@
 #include "freertos/task.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "esp_random.h"
 #include "app.h"
@@ -16,6 +17,8 @@
 #include "wav.h"
 #include "cJSON.h"
 #include "nav.h"
+#include "voices.h"
+#include "avatar.h"
 #include "storage.h"
 #include "wallclock.h"
 
@@ -73,8 +76,10 @@ static void fail(const char *msg)
 
 // Live captions: while you hold the button, ask the bridge every 0.7 s
 // what it has heard so far (GET /partial) and show it in your chat bubble.
+static int64_t s_ask_t0;
 static void caption_task(void *arg)
 {
+    s_ask_t0 = esp_timer_get_time() / 1000;
     char url[200];
     snprintf(url, sizeof(url), "%s/partial?s=%s", CONFIG_PUFFS_BRIDGE_URL, s_session);
     esp_http_client_config_t cfg = { .url = url, .timeout_ms = 1500, .keep_alive_enable = true };
@@ -93,6 +98,7 @@ static void caption_task(void *arg)
         if (n <= 0 || s_released) continue;
         text[n] = 0;
         if (strcmp(text, last)) {
+            ESP_LOGI(TAG, "live caption: %d chars, %lld ms into the ask", n, (long long)(esp_timer_get_time() / 1000 - s_ask_t0));
             snprintf(last, 208, "%s", text);
             snprintf(s_partial, sizeof(s_partial), "%.95s", text);
             nav_chat_partial(text);
@@ -175,6 +181,8 @@ static bool play_reply(esp_http_client_handle_t c)
                     started = true;   // text counts as the answer when there is no audio
                     replied();
                     nav_chat_say(tab + 1, atoi(text));
+                    // replies spoken on home (Settings > Voices): the words appear as they're said
+                    if (!s_hush && !voices_chat_replies() && !nav_chat_open()) avatar_talk_say(tab + 1, atoi(text));
                 }
             } else if (type == 'T') {
                 snprintf(s_heard, sizeof(s_heard), "%.95s", text);   // before the event: main reads it
