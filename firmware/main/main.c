@@ -479,6 +479,7 @@ void app_main(void)
                     if (handsfree || ask_tap) audio_ptt_begin_preroll();
                     else audio_ptt_begin();
                     if (talk_start()) {
+                        ESP_LOGI(TAG, "ask: listening (%s)", ask_home ? "home follow-up" : handsfree ? "hands-free" : ask_tap ? "BOOT press" : "wake word");
                         talk = TALK_ASKING;
                         nav_chat_listen();   // your bubble, filled in as you talk
                     } else {
@@ -781,6 +782,13 @@ void app_main(void)
             if (done || nothing) {
                 size_t n;
                 audio_ptt_end(&n);
+                ESP_LOGI(TAG, "ask: %s after %lld ms (voice heard %d, quiet %u ms)", nothing ? "cancelled, nothing sent" : "sent",
+                         t, ask_heard_voice, (unsigned)quiet);
+                if (nothing && !ask_handsfree && !tap_end) {   // never just give up silently (owner, 9 Dec)
+                    avatar_set_status("I didn't catch that");
+                    status_until = now_ms() + 3000;
+                    audio_chime(false);
+                }
                 ask_tap = tap_end = false;
                 talk_finish(nothing ? 0 : n);   // 0 = cancelled quietly
                 talk = TALK_WAITING;
