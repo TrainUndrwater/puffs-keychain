@@ -10,6 +10,7 @@
 
 void avatar_init(void);                    // builds the screen
 void avatar_set_mood(mood_t mood);
+void avatar_cover(bool covered);   // a panel covers home: hide the fox
 void avatar_set_status(const char *text);  // small text near the bottom; NULL hides it
 void avatar_tick(void);                    // call ~10x per second (timer, level ring)
 // "rain" or "storm" shows rain, and the umbrella pose with hi-fi sprites

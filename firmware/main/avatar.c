@@ -743,3 +743,12 @@ void avatar_set_low_color(bool on)
         if (s_sleep_z[i]) lv_obj_set_style_text_color(s_sleep_z[i], lv_color_hex(on ? 0xFFFFFF : 0xCFC6FF), 0);
     if (sprites_active()) sprites_set_low_color(on);
 }
+
+// A full-screen panel (Notetaker, Settings) covers home: hide the fox so its
+// new frames don't make LVGL redraw underneath (the panel's own disc still gets them).
+void avatar_cover(bool covered)
+{
+    if (!s_sprite || !sprites_active()) return;
+    if (covered) lv_obj_add_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_remove_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
+}

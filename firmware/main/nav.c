@@ -1,4 +1,5 @@
 #include "nav.h"
+#include "avatar.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -79,24 +80,82 @@ static void at(lv_obj_t *o, int cx, int cy)
     lv_obj_align(o, LV_ALIGN_CENTER, cx - 233, cy - 233);
 }
 
+// Notetaker and Settings are full-screen panels on the home screen that
+// slide in and out (like the chat sheet), not separate LVGL screens: a screen
+// swap redraws everything at once and stutters. While a panel covers home,
+// the fox underneath is hidden so its frames don't cost redraws.
+static lv_obj_t *s_panel;   // the open panel, or NULL on home
+
 static lv_obj_t *new_screen(void)
 {
-    lv_obj_t *s = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(s, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(s, LV_OPA_COVER, 0);
-    lv_obj_remove_flag(s, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *s = box(s_home, 466, 466, 0, 0x000000);
+    lv_obj_center(s);
+    lv_obj_add_flag(s, LV_OBJ_FLAG_CLICKABLE);   // touches stop here, not on home
+    lv_obj_remove_flag(s, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_flag(s, LV_OBJ_FLAG_HIDDEN);
     return s;
 }
 
-static void go(lv_obj_t *scr, lv_screen_load_anim_t anim)
+static void panel_exec(void *o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
+static void panel_opened(lv_anim_t *a) { avatar_cover(true); }
+static void panel_closed(lv_anim_t *a)
 {
-    // No fade: a full-screen cross-fade blends every pixel of both screens for
-    // 220 ms, which stutters. Switch at once.
-    (void)anim;
-    if (lv_screen_active() != scr) lv_screen_load(scr);
-    ESP_LOGI("nav", "screen switch: internal RAM free %u KB (largest %u KB)",
+    lv_obj_add_flag(a->var, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_translate_y(a->var, 0, 0);
+}
+static void panel_slide(lv_obj_t *o, int32_t to, bool closing)
+{
+    lv_anim_delete(o, panel_exec);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, o);
+    lv_anim_set_exec_cb(&a, panel_exec);
+    lv_anim_set_values(&a, lv_obj_get_style_translate_y(o, 0), to);
+    lv_anim_set_duration(&a, 260);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_completed_cb(&a, closing ? panel_closed : panel_opened);
+    lv_anim_start(&a);
+}
+
+static void log_ram(const char *what)
+{
+    ESP_LOGI("nav", "%s: internal RAM free %u KB (largest %u KB)", what,
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
+}
+
+// slide a panel in from the bottom, or (target = home) slide the open one away:
+// Notetaker leaves upward (swipe up to close), Settings downward
+static void go(lv_obj_t *target, lv_screen_load_anim_t anim)
+{
+    (void)anim;
+    if (target == s_home) {
+        if (!s_panel) return;
+        lv_obj_t *p = s_panel;
+        s_panel = NULL;
+        avatar_cover(false);
+        panel_slide(p, p == s_notes ? -466 : 466, true);
+        log_ram("panel closing");
+        return;
+    }
+    if (s_panel == target) return;
+    if (s_panel) panel_closed(&(lv_anim_t){ .var = s_panel });
+    s_panel = target;
+    lv_obj_move_foreground(target);
+    lv_obj_set_style_translate_y(target, 466, 0);
+    lv_obj_remove_flag(target, LV_OBJ_FLAG_HIDDEN);
+    panel_slide(target, 0, false);
+    log_ram("panel opening");
+}
+
+// close at once (doze, wake): no animation
+static void panel_close_now(void)
+{
+    if (!s_panel) return;
+    lv_anim_delete(s_panel, panel_exec);
+    panel_closed(&(lv_anim_t){ .var = s_panel });
+    s_panel = NULL;
+    avatar_cover(false);
 }
 
 // ------------------------------------------------------------------- tray
@@ -179,7 +238,7 @@ static float rubber(float raw)
 
 static void drag_cb(lv_event_t *e)
 {
-    if (lv_screen_active() != s_home) return;
+    if (s_panel) return;
     lv_event_code_t code = lv_event_get_code(e);
     lv_indev_t *indev = lv_indev_active();
     if (!indev) return;
@@ -366,11 +425,10 @@ static lv_obj_t *s_n_bar[5], *s_n_min, *s_n_sec, *s_n_body;
 
 static void build_notes(void)
 {
-    s_notes = new_screen();   // black: shows behind the card as it slides away
-    // Everything sits on one full-screen card, so a swipe up moves one object.
-    s_n_body = box(s_notes, 466, 466, 0, N_BG);
-    lv_obj_center(s_n_body);
-    lv_obj_t *scr = s_n_body;
+    s_notes = new_screen();
+    lv_obj_set_style_bg_color(s_notes, lv_color_hex(N_BG), 0);
+    s_n_body = s_notes;   // a swipe up moves this one panel
+    lv_obj_t *scr = s_notes;
 
     // left disc: voice bars (dots when ready, moving with your voice while recording)
     lv_obj_t *disc = box(scr, 136, 136, LV_RADIUS_CIRCLE, N_DISC);
@@ -809,26 +867,7 @@ static void settings_tick(void)
 
 // Notetaker closes like an iPhone app: drag up from the bottom and the card
 // follows the finger; past a third of the way it slides off, else snaps back.
-static void notes_slide_exec(void *o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
-static void notes_slide_done(lv_anim_t *a)
-{
-    if (lv_obj_get_style_translate_y(s_n_body, 0) <= -400) {
-        go(s_home, LV_SCR_LOAD_ANIM_NONE);
-        lv_obj_set_style_translate_y(s_n_body, 0, 0);
-    }
-}
-static void notes_slide_to(int32_t to)
-{
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, s_n_body);
-    lv_anim_set_exec_cb(&a, notes_slide_exec);
-    lv_anim_set_values(&a, lv_obj_get_style_translate_y(s_n_body, 0), to);
-    lv_anim_set_duration(&a, 200);
-    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-    lv_anim_set_completed_cb(&a, notes_slide_done);
-    lv_anim_start(&a);
-}
+static void notes_slide_back(void) { panel_slide(s_notes, 0, false); }
 static void notes_drag_cb(lv_event_t *e)
 {
     static bool active;
@@ -839,7 +878,7 @@ static void notes_drag_cb(lv_event_t *e)
     case LV_EVENT_PRESSED:
         active = p.y > 380;   // from the bottom edge, below the Start button
         y0 = p.y;
-        if (active) lv_anim_delete(s_n_body, notes_slide_exec);
+        if (active) { lv_anim_delete(s_notes, panel_exec); avatar_cover(false); }   // the fox shows underneath
         break;
     case LV_EVENT_PRESSING:
         if (active) {
@@ -849,7 +888,10 @@ static void notes_drag_cb(lv_event_t *e)
         break;
     case LV_EVENT_RELEASED:
     case LV_EVENT_PRESS_LOST:
-        if (active) notes_slide_to(p.y - y0 < -150 ? -466 : 0);
+        if (active) {
+            if (p.y - y0 < -150) go(s_home, LV_SCR_LOAD_ANIM_NONE);
+            else notes_slide_back();
+        }
         active = false;
         break;
     default:
@@ -894,8 +936,8 @@ void nav_tick(void)
     bool rec = audio_note_active();
     if (rec) lv_obj_remove_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
-    if (lv_screen_active() == s_notes) notes_tick(rec);
-    if (lv_screen_active() == s_settings) settings_tick();
+    if (s_panel == s_notes) notes_tick(rec);
+    if (s_panel == s_settings) settings_tick();
     live_tick();
     bsp_display_unlock();
 }
@@ -903,7 +945,7 @@ void nav_tick(void)
 void nav_close_extras(void)
 {
     bsp_display_lock(-1);
-    if (lv_screen_active() != s_home) lv_screen_load(s_home);
+    panel_close_now();
     stop_settle(SHEET_TRAY);
     apply_sheet(SHEET_TRAY, 0);
     bsp_display_unlock();
@@ -916,14 +958,14 @@ void nav_show_notetaker(void)
     stop_settle(SHEET_CHAT);
     apply_sheet(SHEET_TRAY, 0);
     apply_sheet(SHEET_CHAT, 0);
-    if (lv_screen_active() != s_notes) go(s_notes, LV_SCR_LOAD_ANIM_FADE_IN);
+    go(s_notes, LV_SCR_LOAD_ANIM_NONE);
     bsp_display_unlock();
 }
 
 void nav_home(void)
 {
     bsp_display_lock(-1);
-    if (lv_screen_active() != s_home) lv_screen_load(s_home);
+    panel_close_now();
     stop_settle(SHEET_TRAY);
     stop_settle(SHEET_CHAT);
     apply_sheet(SHEET_TRAY, 0);
@@ -934,7 +976,7 @@ void nav_home(void)
 bool nav_on_home(void)
 {
     bsp_display_lock(-1);
-    bool home = lv_screen_active() == s_home && s_v[SHEET_TRAY] <= 0 && s_v[SHEET_CHAT] <= 0;
+    bool home = !s_panel && s_v[SHEET_TRAY] <= 0 && s_v[SHEET_CHAT] <= 0;
     bsp_display_unlock();
     return home;
 }

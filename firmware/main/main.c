@@ -377,8 +377,7 @@ void app_main(void)
                     overlay = ev.arg == 2 ? MOOD_FALL : MOOD_DIZZY;
                     overlay_until = now_ms() + (ev.arg == 2 ? 2600 : 3200);
                     if (ev.arg == 2) audio_beep(330, 120);
-                    avatar_set_status(ev.arg == 2 ? "Oof!" : "Whoa... so dizzy");
-                    status_until = overlay_until;
+                    // no caption: the animation says it
                     fell_at = ev.arg == 2 ? now_ms() : 0;
                 }
                 break;
@@ -543,8 +542,7 @@ void app_main(void)
 
         if (MILESTONE >= 5) avatar_set_weather(mac_weather_kind());
         if (fell_at && now_ms() - fell_at > 1600) {   // back on its feet
-            avatar_set_status("I'm okay!");
-            fell_at = 0;
+            fell_at = 0;   // back on its feet (no caption: the animation says it)
         }
         // Deep sleep on battery (see pwrsleep.h): after dozing a while, or
         // soon after a motion wake that nobody followed up on.
