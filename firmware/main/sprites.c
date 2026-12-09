@@ -279,6 +279,9 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 #define V_BARS    13        // level history (the newest drives the bars)
 #define V_FAT     5         // big bouncy bars
 #define V_BADGE_R 27
+// badge centre: on the band's middle line, 9 degrees below 3 o'clock (just under the arc's end)
+#define V_BADGE_C 0.98769f   // cos 9
+#define V_BADGE_S 0.15643f   // sin 9
 static volatile bool s_voice_on;
 static uint8_t s_vhist[V_BARS];          // newest first, 0..255
 static volatile int s_vhead;
@@ -386,8 +389,8 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
             vdisc(t, cx + rr * ca, cy - rr * sa, bar_r, white);
         }
     }
-    // mic badge inside the arc, at 45 degrees
-    float bx = cx + (ri - 38) * 0.7071f, by = cy - (ri - 38) * 0.7071f;
+    // mic badge just below the arc's lower end, on the right edge (owner, 9 Dec)
+    float bx = cx + rm * V_BADGE_C, by = cy + rm * V_BADGE_S;
     vdisc(t, bx, by, V_BADGE_R, purple);
     vmic(t, bx, by, white);
 }
@@ -396,8 +399,8 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
 // Draws into a size x size RGB565A8 buffer; *x, *y get its top-left on screen.
 void sprites_mic_badge_render(uint16_t *rgb, uint8_t *alpha, int size, int *x, int *y)
 {
-    float ri = (233.0f - V_INSET) - V_BAND;
-    float bx = 233.0f + (ri - 38) * 0.7071f, by = 233.0f - (ri - 38) * 0.7071f;
+    float rm = (233.0f - V_INSET) - V_BAND / 2.0f;
+    float bx = 233.0f + rm * V_BADGE_C, by = 233.0f + rm * V_BADGE_S;
     *x = (int)lroundf(bx) - size / 2;
     *y = (int)lroundf(by) - size / 2;
     memset(alpha, 0, (size_t)size * size);

@@ -1123,12 +1123,13 @@ static void notes_tick(bool rec)
 // Layout (466 x 466 round glass). The column is 426 wide, x 20..446 (bubbles may clip on the round edge); the newest
 // bubble's bottom edge sits at y = 388 (78 px up from the bottom).
 #define CHAT_COL_X      20
+#define CHAT_MIC_ROOM   56   // the column stops short of the mic badge (owner, 9 Dec)
 #define CHAT_COL_W      426
 #define CHAT_LIST_W     466                              // full width: only the round glass clips your bubbles
 #define CHAT_PAD_BOTTOM 12                               // CHAT_LIST_H - 12 = 388
 #define CHAT_PAD_TOP    56                               // oldest message clears the top fade
 #define CHAT_FADE_H     44                               // black-to-clear strip at the top
-#define CHAT_BUBBLE_MAX (CHAT_COL_W * 88 / 100)          // 374: long messages fit more per line
+#define CHAT_BUBBLE_MAX ((CHAT_COL_W - CHAT_MIC_ROOM) * 95 / 100)   // 351: long messages fit more per line, clear of the mic
 #define CHAT_PAD_H      16
 #define CHAT_PAD_V      11
 #define CHAT_LINE_GAP   0                                // extra px between wrapped lines
@@ -1275,7 +1276,8 @@ static void build_chat(void)
     lv_obj_set_size(s_chat_list, CHAT_LIST_W, CHAT_LIST_H);
     lv_obj_set_pos(s_chat_list, 0, 0);
     lv_obj_set_style_pad_left(s_chat_list, CHAT_COL_X, 0);
-    lv_obj_set_style_pad_right(s_chat_list, CHAT_LIST_W - CHAT_COL_X - CHAT_COL_W, 0);
+    // + room on the right for the mic badge (right edge, just under where the arc would end)
+    lv_obj_set_style_pad_right(s_chat_list, CHAT_LIST_W - CHAT_COL_X - CHAT_COL_W + CHAT_MIC_ROOM, 0);
     lv_obj_set_flex_flow(s_chat_list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_chat_list, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(s_chat_list, 0, 0);   // gaps are per row (regroup)
@@ -1859,7 +1861,7 @@ bool nav_chat_ready_for_voice(void)
 static void voice_tick(void)
 {
     bool talking = s_turn == TURN_LISTENING;
-    bool want = (talking || s_handsfree) && s_v[SHEET_CHAT] >= 0.99f && !s_panel;
+    bool want = s_v[SHEET_CHAT] >= 0.99f && !s_panel;   // always there in Messages, in its own clear strip
     if (!s_mic) {
         // the same purple badge and mic as on the voice arc, in the same place
         enum { MS = 60 };
@@ -1889,8 +1891,8 @@ static void voice_tick(void)
     k = k < 0 ? 0 : k > 1 ? 1 : k;
     bool hearing = talking || audio_voice_run_ms() > 0;
     // a gentle pulse while it hears you; full colour, just a touch dimmer while waiting
-    lv_opa_t opa = LV_OPA_COVER;   // exactly the arc's badge: full colour (owner, 9 Dec)
-    (void)hearing;
+    // full colour while it listens (hands-free or BOOT); faded while a reply is on its way
+    lv_opa_t opa = (talking || s_handsfree || hearing) ? LV_OPA_COVER : LV_OPA_40;
     if (lv_obj_get_style_image_opa(s_mic, 0) != opa) lv_obj_set_style_image_opa(s_mic, opa, 0);
     if (lv_obj_has_flag(s_mic, LV_OBJ_FLAG_HIDDEN)) {
         lv_obj_move_foreground(s_mic);
