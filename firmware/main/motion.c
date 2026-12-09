@@ -2,6 +2,7 @@
 #include <math.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_heap_caps.h"
 #include "freertos/semphr.h"
 #include "driver/gpio.h"
 #include "esp_check.h"
@@ -217,7 +218,7 @@ esp_err_t motion_start(void)
     if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) return e;   // already installed is fine
     ESP_RETURN_ON_ERROR(gpio_isr_handler_add(PIN_INT2, on_int2, NULL), TAG, "isr");
 
-    xTaskCreatePinnedToCore(motion_task, "motion", 3072, NULL, 3, NULL, 0);
+    xTaskCreatePinnedToCoreWithCaps(motion_task, "motion", 3072, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
     ESP_LOGI(TAG, "motion engines on: any-motion + double-tap on INT2 (GPIO%d)", PIN_INT2);
     return ESP_OK;
 }

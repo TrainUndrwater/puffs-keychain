@@ -3,6 +3,7 @@
 #include "board.h"
 #include "driver/gpio.h"
 #include "freertos/task.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 
 #define POLL_MS       20
@@ -72,7 +73,7 @@ esp_err_t buttons_start(void)
         .pull_up_en = GPIO_PULLUP_ENABLE,   // board has an external pull-up too
     };
     gpio_config(&io);
-    if (xTaskCreate(buttons_task, "buttons", 3072, NULL, 5, NULL) != pdPASS) {
+    if (xTaskCreateWithCaps(buttons_task, "buttons", 3072, NULL, 5, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
         ESP_LOGE(TAG, "task create failed");
         return ESP_FAIL;
     }

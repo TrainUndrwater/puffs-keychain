@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_heap_caps.h"
 #include "freertos/semphr.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
@@ -127,7 +128,7 @@ bool mac_online(void)
 void mac_status_start(void)
 {
     s_lock = xSemaphoreCreateMutex();
-    xTaskCreatePinnedToCore(poll_task, "mac_status", 6144, NULL, 3, NULL, 0);
+    xTaskCreatePinnedToCoreWithCaps(poll_task, "mac_status", 6144, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
 }
 
 #define GETTER(name, var) \

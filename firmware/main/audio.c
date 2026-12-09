@@ -434,7 +434,7 @@ esp_err_t audio_start(void)
     s_mb = xMessageBufferCreateWithCaps(STREAM_BYTES, MALLOC_CAP_SPIRAM);
     if (!s_mb) return ESP_ERR_NO_MEM;
     xTaskCreatePinnedToCore(capture_task, "capture", 4096, NULL, 10, NULL, 1);
-    xTaskCreatePinnedToCore(writer_task, "writer", 4096, NULL, 6, NULL, 0);
+    xTaskCreatePinnedToCoreWithCaps(writer_task, "writer", 4096, NULL, 6, NULL, 0, MALLOC_CAP_SPIRAM);
     return ESP_OK;
 }
 

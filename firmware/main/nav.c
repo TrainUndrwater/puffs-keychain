@@ -80,6 +80,17 @@ static void at(lv_obj_t *o, int cx, int cy)
     lv_obj_align(o, LV_ALIGN_CENTER, cx - 233, cy - 233);
 }
 
+// Profile slides: animation steps and wall time per slide (the log shows ms/step).
+static int64_t s_anim_t0;
+static int s_anim_steps;
+static void anim_clock_start(void) { s_anim_t0 = esp_timer_get_time(); s_anim_steps = 0; }
+static void anim_clock_log(const char *what)
+{
+    int ms = (int)((esp_timer_get_time() - s_anim_t0) / 1000);
+    if (s_anim_steps) ESP_LOGI("nav", "%s: %d steps in %d ms (%d ms/step)", what, s_anim_steps, ms, ms / s_anim_steps);
+}
+enum { HOLD_SHEET = 1, HOLD_DRAG = 2, HOLD_PANEL = 4 };
+
 // Notetaker and Settings are full-screen panels on the home screen that
 // slide in and out (like the chat sheet), not separate LVGL screens: a screen
 // swap redraws everything at once and stutters. While a panel covers home,
@@ -96,12 +107,14 @@ static lv_obj_t *new_screen(void)
     return s;
 }
 
-static void panel_exec(void *o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
-static void panel_opened(lv_anim_t *a) { avatar_cover(true); }
+static void panel_exec(void *o, int32_t v) { s_anim_steps++; lv_obj_set_style_translate_y(o, v, 0); }
+static void panel_opened(lv_anim_t *a) { avatar_cover(true); sprites_hold(HOLD_PANEL, false); anim_clock_log("panel slide"); }
 static void panel_closed(lv_anim_t *a)
 {
     lv_obj_add_flag(a->var, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_style_translate_y(a->var, 0, 0);
+    sprites_hold(HOLD_PANEL, false);
+    if (a->exec_cb) anim_clock_log("panel slide");
 }
 static void panel_slide(lv_obj_t *o, int32_t to, bool closing)
 {
@@ -114,6 +127,8 @@ static void panel_slide(lv_obj_t *o, int32_t to, bool closing)
     lv_anim_set_duration(&a, 260);
     lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
     lv_anim_set_completed_cb(&a, closing ? panel_closed : panel_opened);
+    sprites_hold(HOLD_PANEL, true);
+    anim_clock_start();
     lv_anim_start(&a);
 }
 
@@ -194,8 +209,10 @@ static void apply_sheet(int which, float v)
     }
 }
 
-static void settle_exec_tray(void *unused, int32_t v) { apply_sheet(SHEET_TRAY, v / 1000.0f); }
-static void settle_exec_chat(void *unused, int32_t v) { apply_sheet(SHEET_CHAT, v / 1000.0f); }
+static void settle_exec_tray(void *unused, int32_t v) { s_anim_steps++; apply_sheet(SHEET_TRAY, v / 1000.0f); }
+static void settle_exec_chat(void *unused, int32_t v) { s_anim_steps++; apply_sheet(SHEET_CHAT, v / 1000.0f); }
+
+static void settle_done(lv_anim_t *a) { sprites_hold(HOLD_SHEET, false); anim_clock_log("sheet settle"); }
 
 // spring from wherever the finger let go to fully open or closed
 static void settle(int which, bool open)
@@ -209,6 +226,9 @@ static void settle(int which, bool open)
     lv_anim_set_values(&a, (int32_t)(s_v[which] * 1000), open ? 1000 : 0);
     lv_anim_set_duration(&a, 450);
     lv_anim_set_path_cb(&a, open ? lv_anim_path_overshoot : lv_anim_path_ease_out);
+    lv_anim_set_completed_cb(&a, settle_done);
+    sprites_hold(HOLD_SHEET, true);
+    anim_clock_start();
     lv_anim_start(&a);
 }
 
@@ -442,6 +462,7 @@ static void build_notes(void)
     // so a black disc with the whole frame scaled inside needs no clipping
     // (clipping makes LVGL redraw through an extra layer on every frame).
     s_n_face = box(scr, 136, 136, LV_RADIUS_CIRCLE, 0x000000);
+    lv_obj_set_style_clip_corner(s_n_face, true, 0);   // the frame is square; 136 px of masking is cheap
     at(s_n_face, 306, 178);
     if (sprites_active()) {
         lv_obj_t *mini = lv_image_create(s_n_face);
@@ -852,8 +873,14 @@ static void settings_tick(void)
     power_status_t p = power_read();
     if (p.battery && p.percent >= 0) lv_label_set_text_fmt(s_set_val[SET_BATT], LV_SYMBOL_BATTERY_3 "  %d%%", p.percent);
     else lv_label_set_text(s_set_val[SET_BATT], p.battery ? "?" : "No battery");
+#if CONFIG_PUFFS_MILESTONE < 4
+    lv_label_set_text(s_set_val[SET_WIFI], "Not in this build");
+    lv_label_set_text(s_set_val[SET_MAC], "Not in this build");
+#else
     lv_label_set_text(s_set_val[SET_WIFI], sync_connected() ? "Connected" : "Off");
-#if CONFIG_PUFFS_MILESTONE >= 5
+#endif
+#if CONFIG_PUFFS_MILESTONE < 4
+#elif CONFIG_PUFFS_MILESTONE >= 5
     lv_label_set_text(s_set_val[SET_MAC], mac_online() ? "Online" : "Not found");
 #else
     lv_label_set_text(s_set_val[SET_MAC], sync_connected() ? "Syncs when plugged in" : "Off");
@@ -861,7 +888,7 @@ static void settings_tick(void)
     int n = storage_count_inbox();
     lv_label_set_text_fmt(s_set_val[SET_SYNC], n == 1 ? "%d file" : "%d files", n);
     bool aon = audio_ambient_enabled();
-    lv_label_set_text(s_set_val[SET_AON], aon ? LV_SYMBOL_BULLET " On" : "Off");
+    lv_label_set_text(s_set_val[SET_AON], CONFIG_PUFFS_MILESTONE < 3 ? "Not in this build" : aon ? LV_SYMBOL_BULLET " On" : "Off");
     lv_obj_set_style_text_color(s_set_val[SET_AON], lv_color_hex(aon ? COL_AON : 0xFFFFFF), 0);
     lv_label_set_text(s_set_foot, p.charging ? LV_SYMBOL_CHARGE " Charging" : (p.usb ? "Plugged in" : ""));
 }

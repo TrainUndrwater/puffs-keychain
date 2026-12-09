@@ -9,6 +9,7 @@
 #include "esp_event.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "mdns.h"
 #include "cJSON.h"
 #include "app.h"
@@ -184,6 +185,7 @@ static void start_server(void)
 {
     if (s_server) return;
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.task_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;   // its stack in PSRAM: internal RAM is tight
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 6144;
     cfg.lru_purge_enable = true;

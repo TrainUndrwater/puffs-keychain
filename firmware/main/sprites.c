@@ -11,7 +11,7 @@
 #include "storage.h"
 
 static const char *TAG = "sprites";
-#define BOUNCE_BYTES 32768   // internal RAM is tight once the mics run (milestone 2+)
+#define BOUNCE_BYTES 16384   // internal RAM is tight once the mics run (milestone 2+)
 static const char *NAMES[SPR_COUNT] = { "idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm", "sleep", "dizzy", "fall", "wake" };
 
 typedef struct __attribute__((packed)) {
@@ -23,6 +23,7 @@ typedef struct __attribute__((packed)) {
 static lv_obj_t *s_img, *s_mirror[2];
 static volatile sprite_state_t s_want = SPR_IDLE;
 static volatile bool s_paused;
+static volatile uint8_t s_hold;   // UI motion in progress (bit per reason)
 static bool s_active;
 static uint16_t s_w, s_h;
 static uint8_t *s_buf[2];               // double buffer in PSRAM
@@ -79,20 +80,33 @@ static size_t read_all(int fd, uint8_t *dst, size_t n)
 // Version 2 frames are row-trimmed: per row, u16 first x and u16 count, then
 // that many RGB565 pixels; everything else is black (pixels off). A frame is
 // u32 byte count + rows. About 40% of a full frame, so it reads faster.
-static bool unpack_rows(const uint8_t *p, size_t len, uint8_t *dst, uint16_t w, uint16_t h)
+static uint16_t *s_span[2];   // per frame buffer, per row: [x0, x1) last drawn there
+
+static bool unpack_rows(const uint8_t *p, size_t len, int slot, uint16_t w, uint16_t h)
 {
+    // Clear only what the last frame in this buffer drew outside the new
+    // row's span: clearing the whole 434 KB frame in PSRAM each time slowed
+    // everything sharing PSRAM (LVGL reads the other buffer at the same time).
+    uint8_t *dst = s_buf[slot];
+    uint16_t *span = s_span[slot];
     const uint8_t *end = p + len;
-    memset(dst, 0, (size_t)w * h * 2);
     for (uint16_t y = 0; y < h; y++) {
         if (end - p < 4) return false;
         uint16_t x0 = p[0] | p[1] << 8, n = p[2] | p[3] << 8;
         p += 4;
         if (x0 + n > w || end - p < n * 2) return false;
-        memcpy(dst + ((size_t)y * w + x0) * 2, p, n * 2);
+        uint8_t *row = dst + (size_t)y * w * 2;
+        uint16_t o0 = span[2 * y], o1 = span[2 * y + 1], x1 = x0 + n;
+        if (n == 0) x0 = x1 = o0;   // empty row: clear all of the old span
+        if (o0 < x0) memset(row + o0 * 2, 0, ((o1 < x0 ? o1 : x0) - o0) * 2);
+        if (o1 > x1) { uint16_t a = o0 > x1 ? o0 : x1; memset(row + a * 2, 0, (o1 - a) * 2); }
+        memcpy(row + x0 * 2, p, n * 2);
+        span[2 * y] = n ? x0 : 0;
+        span[2 * y + 1] = n ? x1 : 0;
         p += n * 2;
     }
     return true;
-}   // card time in the current loop
+}
 
 static void player_task(void *arg)
 {
@@ -105,7 +119,7 @@ static void player_task(void *arg)
     for (;;) {
         // While a note records, the card belongs to the recorder: hold the
         // current frame instead of streaming 200 KB frames alongside it.
-        if (s_paused) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
+        if (s_paused || s_hold) { vTaskDelay(pdMS_TO_TICKS(s_hold ? 20 : 100)); continue; }
         sprite_state_t want = s_want;
         bool low = s_low_color;
         if (want != cur || !f || (want == SPR_SLEEP && low != cur_low)) {
@@ -142,8 +156,13 @@ static void player_task(void *arg)
         if (h.version == 2) {
             uint32_t len = 0;
             if (!s_stage) s_stage = heap_caps_malloc((size_t)s_w * s_h * 2 + s_h * 4, MALLOC_CAP_SPIRAM);
-            ok = s_stage && read(fd, &len, 4) == 4 && len <= (size_t)s_w * s_h * 2 + s_h * 4 &&
-                 read_all(fd, s_stage, len) == len && unpack_rows(s_stage, len, s_buf[slot], s_w, s_h);
+            for (int i = 0; i < 2; i++)   // spans start "whole row", so the first frames clear any old picture
+                if (!s_span[i]) {
+                    s_span[i] = heap_caps_malloc(s_h * 4, MALLOC_CAP_SPIRAM);
+                    for (int y = 0; s_span[i] && y < s_h; y++) { s_span[i][2 * y] = 0; s_span[i][2 * y + 1] = s_w; }
+                }
+            ok = s_stage && s_span[0] && s_span[1] && read(fd, &len, 4) == 4 && len <= (size_t)s_w * s_h * 2 + s_h * 4 &&
+                 read_all(fd, s_stage, len) == len && unpack_rows(s_stage, len, slot, s_w, s_h);
         } else {
             got = read_all(fd, s_buf[slot], frame_bytes);
             ok = got == frame_bytes;
@@ -202,7 +221,7 @@ bool sprites_start(lv_obj_t *img)
     }
     s_img = img;
     s_active = true;
-    xTaskCreatePinnedToCore(player_task, "sprites", 4096, NULL, 4, NULL, 0);
+    xTaskCreatePinnedToCoreWithCaps(player_task, "sprites", 4096, NULL, 4, NULL, 0, MALLOC_CAP_SPIRAM);
     ESP_LOGI(TAG, "playing %s (%dx%d)", s_dir, s_w, s_h);
     return true;
 }
@@ -219,4 +238,5 @@ void sprites_set_mirror(lv_obj_t *img)
         }
 }
 void sprites_pause(bool on) { if (s_paused != on) ESP_LOGI(TAG, "%s", on ? "paused for recording" : "resumed"); s_paused = on; }
+void sprites_hold(uint8_t bit, bool on) { if (on) s_hold |= bit; else s_hold &= ~bit; }
 void sprites_set_state(sprite_state_t st) { if (st < SPR_COUNT) s_want = st; }
