@@ -125,7 +125,7 @@ static void log_ram(const char *what)
 }
 
 // slide a panel in from the bottom, or (target = home) slide the open one away:
-// Notetaker leaves upward (swipe up to close), Settings downward
+// both leave upward, like closing an app on a phone
 static void go(lv_obj_t *target, lv_screen_load_anim_t anim)
 {
     (void)anim;
@@ -134,7 +134,7 @@ static void go(lv_obj_t *target, lv_screen_load_anim_t anim)
         lv_obj_t *p = s_panel;
         s_panel = NULL;
         avatar_cover(false);
-        panel_slide(p, p == s_notes ? -466 : 466, true);
+        panel_slide(p, -466, true);   // both leave upward (swipe up to close)
         log_ram("panel closing");
         return;
     }
@@ -836,6 +836,9 @@ static void build_settings(void)
             lv_obj_set_pos(sep, 70, y + 42);
         }
     }
+    lv_obj_t *bar = box(s_settings, 96, 6, 3, 0xFFFFFF);   // home bar: swipe up from here to close
+    lv_obj_set_style_bg_opa(bar, LV_OPA_50, 0);
+    at(bar, 233, 424);
     s_set_foot = label(s_settings, &lv_font_montserrat_14, 0x7E766D, "");
     at(s_set_foot, 233, 406);
 }
@@ -867,7 +870,7 @@ static void settings_tick(void)
 
 // Notetaker closes like an iPhone app: drag up from the bottom and the card
 // follows the finger; past a third of the way it slides off, else snaps back.
-static void notes_slide_back(void) { panel_slide(s_notes, 0, false); }
+static void notes_slide_back(void) { if (s_panel) panel_slide(s_panel, 0, false); }
 static void notes_drag_cb(lv_event_t *e)
 {
     static bool active;
@@ -878,12 +881,13 @@ static void notes_drag_cb(lv_event_t *e)
     case LV_EVENT_PRESSED:
         active = p.y > 380;   // from the bottom edge, below the Start button
         y0 = p.y;
-        if (active) { lv_anim_delete(s_notes, panel_exec); avatar_cover(false); }   // the fox shows underneath
+        if (active && s_panel) { lv_anim_delete(s_panel, panel_exec); avatar_cover(false); }
+        else active = false;   // the fox shows underneath
         break;
     case LV_EVENT_PRESSING:
         if (active) {
             int32_t dy = p.y - y0;
-            lv_obj_set_style_translate_y(s_n_body, dy < 0 ? dy : 0, 0);
+            lv_obj_set_style_translate_y(s_panel, dy < 0 ? dy : 0, 0);
         }
         break;
     case LV_EVENT_RELEASED:
@@ -921,7 +925,10 @@ void nav_init(lv_obj_t *home)
     lv_obj_add_event_cb(s_notes, notes_drag_cb, LV_EVENT_PRESSING, NULL);
     lv_obj_add_event_cb(s_notes, notes_drag_cb, LV_EVENT_RELEASED, NULL);
     lv_obj_add_event_cb(s_notes, notes_drag_cb, LV_EVENT_PRESS_LOST, NULL);
-    lv_obj_add_event_cb(s_settings, gesture_cb, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(s_settings, notes_drag_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(s_settings, notes_drag_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(s_settings, notes_drag_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(s_settings, notes_drag_cb, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_PRESSING, NULL);
     lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_RELEASED, NULL);
