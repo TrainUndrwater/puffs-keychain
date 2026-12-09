@@ -1534,7 +1534,7 @@ static void settings_tick(void)
     int n = storage_count_inbox();
     lv_label_set_text_fmt(s_set_val[SET_SYNC], n == 1 ? "%d file" : "%d files", n);
     bool aon = audio_ambient_enabled();
-    lv_label_set_text(s_set_val[SET_AON], CONFIG_PUFFS_MILESTONE < 3 ? "Not in this build" : aon ? LV_SYMBOL_BULLET " On" : "Off");
+    lv_label_set_text(s_set_val[SET_AON], CONFIG_PUFFS_MILESTONE < 3 ? "Not in this build" : aon ? "On" : "Off");
     lv_obj_set_style_text_color(s_set_val[SET_AON], lv_color_hex(aon ? COL_AON : 0xFFFFFF), 0);
     lv_label_set_text(s_set_foot, p.charging ? LV_SYMBOL_CHARGE " Charging" : (p.usb ? "Plugged in" : ""));
 }

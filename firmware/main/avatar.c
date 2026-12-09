@@ -821,7 +821,7 @@ void avatar_set_always_on(bool on)
         // Text sits on the solid black band the sprite player stamps across
         // the bottom (AON_BAND px); with no sprites, the label brings its own.
         lv_obj_set_style_text_font(s_aon_label, &lv_font_montserrat_20, 0);
-        lv_obj_set_style_text_color(s_aon_label, lv_color_hex(COL_AON), 0);
+        lv_obj_set_style_text_color(s_aon_label, lv_color_white(), 0);   // white on black reads best; the ring stays green
         lv_obj_set_style_bg_color(s_aon_label, lv_color_black(), 0);
         lv_obj_set_style_bg_opa(s_aon_label, sprites_active() ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
         lv_obj_remove_flag(s_aon_label, LV_OBJ_FLAG_CLICKABLE);
@@ -830,7 +830,7 @@ void avatar_set_always_on(bool on)
         // Faux bold until a bold font lands: the same text again, 1 px right.
         lv_obj_t *bold = lv_label_create(s_aon_label);
         lv_obj_set_style_text_font(bold, &lv_font_montserrat_20, 0);
-        lv_obj_set_style_text_color(bold, lv_color_hex(COL_AON), 0);
+        lv_obj_set_style_text_color(bold, lv_color_white(), 0);
         lv_label_set_text(bold, "Recording");
         lv_obj_set_pos(bold, 1, 0);
         lv_obj_add_flag(s_aon_label, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
