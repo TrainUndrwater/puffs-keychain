@@ -413,9 +413,10 @@ void app_main(void)
                     audio_ptt_end(&n);
                     talk_finish(n);
                     talk = TALK_WAITING;
-                    // thinking pose, "One sec..." and what you said so far
+                    // straight into the conversation: the chat slides down
+                    // with your words and the typing dots; the answer types out there
                     nav_chat_released();
-                    if (!nav_chat_open()) avatar_talk_wait(talk_partial());
+                    nav_chat_show();
                 }
                 break;
             case EV_MAC_WORKING:
