@@ -92,3 +92,5 @@ CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 # display-SPI crash and cost ~18 KB of internal RAM. Turn
 # CONFIG_HEAP_POISONING_LIGHT back on to hunt a heap overrun.
 CONFIG_HEAP_POISONING_DISABLED=y
+# monospace page titles (Muse-style Settings)
+CONFIG_LV_FONT_UNSCII_16=y

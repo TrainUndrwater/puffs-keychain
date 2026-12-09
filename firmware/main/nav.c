@@ -22,6 +22,7 @@
 #include "mac_status.h"
 #include "talk.h"
 #include "nvs.h"
+#include "esp_wifi.h"
 #include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
 
 LV_FONT_DECLARE(puffs_font_bold_22);
@@ -1990,6 +1991,8 @@ static lv_obj_t *s_set_val[SET_ROWS], *s_set_dark, *s_set_rec, *s_set_aloud, *s_
 static lv_obj_t *s_voice_val, *s_voice_row[VOICE_ROWS], *s_voice_sep[VOICE_ROWS], *s_voice_name[VOICE_ROWS],
                 *s_voice_check[VOICE_ROWS], *s_set_chatrep;
 static bool s_voices_open;
+static lv_obj_t *s_set_recdot, *s_set_wifiname, *s_set_macval;
+static bool s_recdot = true;   // the green dot in the status line while always-on records
 static int s_voice_shown = -2;   // which check is showing
 #define SET_W     466   // edge to edge (owner, 9 Dec: clipping at the round edge is fine)
 #define SET_ROW_H 54
@@ -2045,6 +2048,7 @@ static void set_switch_cb(lv_event_t *e)
     else if (sw == s_set_aloud) audio_set_read_aloud(on);
     else if (sw == s_set_boost) { audio_set_boost(on); if (on) audio_chime(true); }
     else if (sw == s_set_chatrep) voices_set_chat_replies(on);
+    else if (sw == s_set_recdot) s_recdot = on;
 }
 
 static lv_obj_t *set_switch(lv_obj_t *row)
@@ -2095,106 +2099,239 @@ static void voice_cb(lv_event_t *e)
     voices_show();
 }
 
+// ------------------------------------------------- Settings, Muse style (owner, 9 Dec)
+// Plain black pages, no cards: a spaced monospace title, rows of a warm line
+// icon, a label (and a grey subline), and a grey value, chevron or greyscale
+// toggle on the right. Settings is a short list of sections; a row opens its
+// page, and a swipe right goes back. Clipping at the round edge is fine.
+#define M_PAD    78
+#define M_ROW_H  62
+#define M_ICON   0xE9B48C
+#define M_LABEL  0xECECEC
+#define M_SUB    0x8A8A8A
+#define M_VALUE  0x9A9A9A
+#define M_CHEV   0x6A6A6A
+enum { MP_HOME, MP_CONN, MP_LOOK, MP_SOUND, MP_DEVICE, MP_COUNT };
+static lv_obj_t *s_mpage[MP_COUNT];
+
+static lv_obj_t *m_page(void)
+{
+    lv_obj_t *pg = lv_obj_create(s_set_scroll);
+    lv_obj_remove_style_all(pg);
+    lv_obj_remove_flag(pg, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(pg, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_set_size(pg, 466, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(pg, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(pg, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    return pg;
+}
+
+static void m_title(lv_obj_t *pg, const char *text)
+{
+    lv_obj_t *t = label(pg, &lv_font_unscii_16, 0xE8E8E8, text);
+    lv_obj_set_style_text_letter_space(t, 5, 0);
+    lv_obj_set_style_transform_scale(t, 330, 0);   // ~21 px; static, so free per frame
+    lv_obj_set_style_transform_pivot_x(t, LV_PCT(50), 0);
+    lv_obj_set_style_transform_pivot_y(t, LV_PCT(50), 0);
+    lv_obj_set_style_margin_top(t, 10, 0);
+    lv_obj_set_style_margin_bottom(t, 26, 0);
+}
+
+static lv_obj_t *m_row(lv_obj_t *pg, const char *sym, const char *name, const char *sub)
+{
+    lv_obj_t *r = lv_obj_create(pg);
+    lv_obj_remove_style_all(r);
+    lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(r, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_set_size(r, 466, M_ROW_H);
+    if (sym) {
+        lv_obj_t *ic = label(r, &lv_font_montserrat_22, M_ICON, sym);
+        lv_obj_align(ic, LV_ALIGN_LEFT_MID, M_PAD, 0);
+    }
+    int x = M_PAD + (sym ? 42 : 0);
+    lv_obj_t *l = label(r, &inter_semibold_22, M_LABEL, name);
+    lv_obj_align(l, sub ? LV_ALIGN_TOP_LEFT : LV_ALIGN_LEFT_MID, x, sub ? 8 : 0);
+    if (sub) {
+        lv_obj_t *sl = label(r, &inter_semibold_16, M_SUB, sub);
+        lv_obj_align(sl, LV_ALIGN_BOTTOM_LEFT, x, -7);
+    }
+    return r;
+}
+
+static lv_obj_t *m_value(lv_obj_t *r, const char *text, bool chevron)
+{
+    if (chevron) {
+        lv_obj_t *c = label(r, &lv_font_montserrat_20, M_CHEV, LV_SYMBOL_RIGHT);
+        lv_obj_align(c, LV_ALIGN_RIGHT_MID, -M_PAD, 0);
+    }
+    if (!text) return NULL;
+    lv_obj_t *v = label(r, &inter_semibold_20, M_VALUE, text);
+    lv_obj_align(v, LV_ALIGN_RIGHT_MID, -M_PAD - (chevron ? 26 : 0), 0);
+    return v;
+}
+
+static lv_obj_t *m_switch(lv_obj_t *r, bool on)
+{
+    lv_obj_t *sw = lv_switch_create(r);
+    lv_obj_set_size(sw, 50, 28);
+    lv_obj_align(sw, LV_ALIGN_RIGHT_MID, -M_PAD, 0);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0x2E2E2E), 0);
+    lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0x2E2E2E), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0x9A9A9A), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0x7A7A7A), LV_PART_KNOB);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0xF2F2F2), LV_PART_KNOB | LV_STATE_CHECKED);
+    lv_obj_set_style_pad_all(sw, -3, LV_PART_KNOB);   // 22 px knob in the 28 px track
+    lv_obj_set_style_anim_duration(sw, 120, 0);
+    if (on) lv_obj_add_state(sw, LV_STATE_CHECKED);
+    lv_obj_add_event_cb(sw, set_switch_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    return sw;
+}
+
+// a slider on its own line under its row, indented
+static void m_slider(lv_obj_t *pg, pill_t *pl)
+{
+    lv_obj_t *r = lv_obj_create(pg);
+    lv_obj_remove_style_all(r);
+    lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(r, 466, 44);
+    pill_build(r, pl);
+    lv_obj_align(pl->track, LV_ALIGN_LEFT_MID, M_PAD + 42, 0);
+    lv_obj_set_style_bg_color(pl->track, lv_color_hex(0x333333), 0);
+    lv_obj_set_style_bg_color(pl->fill, lv_color_hex(0xBDBDBD), 0);
+}
+
+static void m_show(int page)
+{
+    for (int k = 0; k < MP_COUNT; k++)
+        if (s_mpage[k]) { if (k == page) lv_obj_remove_flag(s_mpage[k], LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(s_mpage[k], LV_OBJ_FLAG_HIDDEN); }
+    lv_obj_scroll_to_y(s_set_scroll, 0, LV_ANIM_OFF);
+}
+static void m_open_cb(lv_event_t *e)
+{
+    int page = (int)(intptr_t)lv_event_get_user_data(e);
+    if (page < 0) { go(s_home, LV_SCR_LOAD_ANIM_NONE); m_show(MP_HOME); watch_open_list(); return; }
+    m_show(page);
+}
+static void m_gesture_cb(lv_event_t *e)
+{
+    (void)e;
+    if (lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_RIGHT) m_show(MP_HOME);   // back
+}
+static lv_obj_t *m_link(lv_obj_t *pg, const char *sym, const char *name, int page)
+{
+    lv_obj_t *r = m_row(pg, sym, name, NULL);
+    lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(r, m_open_cb, LV_EVENT_CLICKED, (void *)(intptr_t)page);
+    m_value(r, NULL, true);
+    return r;
+}
+
 static void build_settings(void)
 {
     s_settings = new_screen();
+    lv_obj_set_style_bg_color(s_settings, lv_color_black(), 0);
     s_set_scroll = lv_obj_create(s_settings);
     lv_obj_remove_style_all(s_set_scroll);
     lv_obj_set_size(s_set_scroll, 466, 392);   // the strip below is the swipe-up-to-close zone
     lv_obj_set_pos(s_set_scroll, 0, 0);
     lv_obj_set_flex_flow(s_set_scroll, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_set_scroll, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_top(s_set_scroll, 46, 0);
+    lv_obj_set_style_pad_top(s_set_scroll, 52, 0);
     lv_obj_set_style_pad_bottom(s_set_scroll, 70, 0);
     lv_obj_add_flag(s_set_scroll, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
     lv_obj_remove_flag(s_set_scroll, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(s_set_scroll, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_set_scroll, LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_event_cb(s_set_scroll, set_scroll_cb, LV_EVENT_ALL, NULL);
+    lv_obj_add_event_cb(s_set_scroll, m_gesture_cb, LV_EVENT_GESTURE, NULL);
+    lv_obj_t *r;
 
-    lv_obj_t *t = label(s_set_scroll, &inter_bold_28, 0xFFFFFF, "Settings");
-    lv_obj_set_style_margin_bottom(t, 4, 0);
+    // SETTINGS: the sections
+    lv_obj_t *pg = s_mpage[MP_HOME] = m_page();
+    m_title(pg, "SETTINGS");
+    m_link(pg, LV_SYMBOL_WIFI, "Connectivity", MP_CONN);
+    m_link(pg, LV_SYMBOL_IMAGE, "Appearance", MP_LOOK);
+    m_link(pg, LV_SYMBOL_VOLUME_MAX, "Sound & voice", MP_SOUND);
+    m_link(pg, LV_SYMBOL_EYE_OPEN, "Watching", -1);
+    m_link(pg, LV_SYMBOL_SETTINGS, "Device", MP_DEVICE);
 
-    set_header("DISPLAY");
-    lv_obj_t *c = set_card();
-    lv_obj_t *r = set_row(c, 0, NULL, NULL);   // small sun, the pill, big sun
-    lv_obj_t *sun1 = box(r, 10, 10, LV_RADIUS_CIRCLE, SET_GRAY);
-    lv_obj_align(sun1, LV_ALIGN_LEFT_MID, 26, 0);
-    lv_obj_t *sun2 = box(r, 18, 18, LV_RADIUS_CIRCLE, SET_GRAY);
-    lv_obj_align(sun2, LV_ALIGN_RIGHT_MID, -22, 0);
-    for (int i = 0; i < 8; i++) {   // rays round the big sun
-        float a = i * 3.14159f / 4;
-        lv_obj_t *ray = box(r, 3, 3, LV_RADIUS_CIRCLE, SET_GRAY);
-        lv_obj_align(ray, LV_ALIGN_RIGHT_MID, -30 + (int)lroundf(14 * cosf(a)), (int)lroundf(14 * sinf(a)));
+    // CONNECTIVITY
+    pg = s_mpage[MP_CONN] = m_page();
+    m_title(pg, "CONNECTIVITY");
+    r = m_row(pg, LV_SYMBOL_WIFI, "Wi-Fi", NULL);
+    s_set_wifiname = m_value(r, "", false);
+    r = m_row(pg, LV_SYMBOL_DRIVE, "Mac", "Asks, drafts, sync");
+    s_set_macval = m_value(r, "", false);
+
+    // APPEARANCE
+    pg = s_mpage[MP_LOOK] = m_page();
+    m_title(pg, "APPEARANCE");
+    m_row(pg, LV_SYMBOL_IMAGE, "Brightness", NULL);
+    {
+        nvs_handle_t n;
+        uint8_t v = 100;
+        if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "bright", &v); nvs_close(n); }
+        s_bright_pill.pct = v < BRIGHT_MIN ? BRIGHT_MIN : v > 100 ? 100 : v;
+        s_bright_pill.apply = bright_apply;
+        m_slider(pg, &s_bright_pill);
     }
-    bright_build(r);
-    r = set_row(c, 0x5E5CE6, LV_SYMBOL_EYE_CLOSE, "Dark mode");
-    s_set_dark = set_switch(r);
+    r = m_row(pg, LV_SYMBOL_EYE_CLOSE, "Dark mode", NULL);
+    s_set_dark = m_switch(r, !s_light);
+    r = m_row(pg, LV_SYMBOL_AUDIO, "Recording dot", "Shows when always-on is on");
+    s_set_recdot = m_switch(r, s_recdot);
 
+    // SOUND & VOICE
+    pg = s_mpage[MP_SOUND] = m_page();
+    m_title(pg, "SOUND & VOICE");
 #if NAV_SPEAKER
-    set_header("SOUND");
-    c = set_card();
-    r = set_row(c, 0xFF9500, LV_SYMBOL_VOLUME_MAX, "Read aloud");
-    s_set_aloud = set_switch(r);
-    if (audio_read_aloud()) lv_obj_add_state(s_set_aloud, LV_STATE_CHECKED);
-    r = set_row(c, 0, NULL, NULL);   // quiet speaker, the pill, loud speaker
-    lv_obj_t *v1 = label(r, &lv_font_montserrat_20, SET_GRAY, LV_SYMBOL_VOLUME_MID);
-    lv_obj_align(v1, LV_ALIGN_LEFT_MID, 20, 0);
-    lv_obj_t *v2 = label(r, &lv_font_montserrat_20, SET_GRAY, LV_SYMBOL_VOLUME_MAX);
-    lv_obj_align(v2, LV_ALIGN_RIGHT_MID, -16, 0);
+    m_row(pg, LV_SYMBOL_VOLUME_MAX, "Volume", NULL);
     s_vol_pill.pct = audio_volume();
     s_vol_pill.apply = vol_apply;
-    pill_build(r, &s_vol_pill);
-    r = set_row(c, 0xFF3B30, LV_SYMBOL_PLUS, "Boost");
-    s_set_boost = set_switch(r);
-    if (audio_boost()) lv_obj_add_state(s_set_boost, LV_STATE_CHECKED);
+    m_slider(pg, &s_vol_pill);
+    r = m_row(pg, LV_SYMBOL_VOLUME_MID, "Read aloud", NULL);
+    s_set_aloud = m_switch(r, audio_read_aloud());
+    r = m_row(pg, LV_SYMBOL_PLUS, "Boost", "Louder than max");
+    s_set_boost = m_switch(r, audio_boost());
 #endif
-
-    set_header("VOICES");
-    c = set_card();
-    r = set_row(c, 0xAF52DE, LV_SYMBOL_AUDIO, "Voice");
+    r = m_row(pg, LV_SYMBOL_AUDIO, "Voice", NULL);
     lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(r, voice_cb, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
-    s_voice_val = label(r, &inter_semibold_20, SET_GRAY, "");
-    lv_obj_align(s_voice_val, LV_ALIGN_RIGHT_MID, -16, 0);
+    s_voice_val = m_value(r, "", true);
     for (int i = 0; i < VOICE_ROWS; i++) {
-        r = set_row(c, 0, NULL, NULL);
-        s_voice_sep[i] = lv_obj_get_child(c, (int32_t)lv_obj_get_index(r) - 1);
+        r = m_row(pg, NULL, "", NULL);
+        s_voice_sep[i] = r;   // (no separators in this style: the row stands in)
         s_voice_row[i] = r;
         lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(r, voice_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-        s_voice_name[i] = label(r, &inter_semibold_20, 0xFFFFFF, "");
-        lv_obj_align(s_voice_name[i], LV_ALIGN_LEFT_MID, 58, 0);
-        s_voice_check[i] = label(r, &lv_font_montserrat_20, 0x34C759, LV_SYMBOL_OK);
-        lv_obj_align(s_voice_check[i], LV_ALIGN_RIGHT_MID, -20, 0);
+        s_voice_name[i] = lv_obj_get_child(r, 0);
+        lv_obj_align(s_voice_name[i], LV_ALIGN_LEFT_MID, M_PAD + 42, 0);
+        lv_obj_set_style_text_color(s_voice_name[i], lv_color_hex(M_VALUE), 0);
+        s_voice_check[i] = label(r, &lv_font_montserrat_20, 0xF2F2F2, LV_SYMBOL_OK);
+        lv_obj_align(s_voice_check[i], LV_ALIGN_RIGHT_MID, -M_PAD, 0);
         lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(s_voice_sep[i], LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_voice_check[i], LV_OBJ_FLAG_HIDDEN);
     }
-    r = set_row(c, 0x007AFF, LV_SYMBOL_LIST, "Show replies in chat");
-    s_set_chatrep = set_switch(r);
-    if (voices_chat_replies()) lv_obj_add_state(s_set_chatrep, LV_STATE_CHECKED);
+    r = m_row(pg, LV_SYMBOL_LIST, "Replies in chat", "Off: the pal answers on home");
+    s_set_chatrep = m_switch(r, voices_chat_replies());
     // (the list is fetched once Settings is open and Wi-Fi is up: at build time
     // the network isn't started yet, and asking then crashed at boot, 9 Dec)
 
-    set_header("RECORDING");
-    c = set_card();
-    r = set_row(c, 0x34C759, LV_SYMBOL_AUDIO, "Always on");
-    s_set_rec = set_switch(r);
-
-    set_header("STATUS");
-    c = set_card();
+    // DEVICE
+    pg = s_mpage[MP_DEVICE] = m_page();
+    m_title(pg, "DEVICE");
+    r = m_row(pg, LV_SYMBOL_AUDIO, "Always on", "Record everything to the vault");
+    s_set_rec = m_switch(r, CONFIG_PUFFS_MILESTONE >= 3 && audio_ambient_enabled());
     static const char *names[SET_ROWS] = { "Wi-Fi", "Battery", "Mac", "Card" };
     static const char *syms[SET_ROWS] = { LV_SYMBOL_WIFI, LV_SYMBOL_BATTERY_FULL, LV_SYMBOL_DRIVE, LV_SYMBOL_SD_CARD };
-    static const uint32_t cols[SET_ROWS] = { 0x007AFF, 0x34C759, 0x8E8E93, 0xFF9500 };
     for (int i = 0; i < SET_ROWS; i++) {
-        r = set_row(c, cols[i], syms[i], names[i]);
-        s_set_val[i] = label(r, &inter_semibold_20, SET_GRAY, "");
-        lv_obj_align(s_set_val[i], LV_ALIGN_RIGHT_MID, -16, 0);
+        r = m_row(pg, syms[i], names[i], NULL);
+        s_set_val[i] = m_value(r, "", false);
     }
 
+    m_show(MP_HOME);
     lv_obj_t *bar = box(s_settings, 96, 6, 3, 0xFFFFFF);   // home bar: swipe up from here to close
-    lv_obj_set_style_bg_opa(bar, LV_OPA_50, 0);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_30, 0);
     at(bar, 233, 424);
 }
 
@@ -2235,6 +2372,12 @@ static void settings_tick(void)
     lv_label_set_text(s_set_val[SET_MAC], sync_connected() ? "When plugged in" : "Off");
 #endif
 #endif
+    lv_label_set_text(s_set_macval, lv_label_get_text(s_set_val[SET_MAC]));
+    {   // the network's name (the keychain knows it; nothing secret)
+        wifi_ap_record_t ap;
+        if (sync_connected() && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) lv_label_set_text_fmt(s_set_wifiname, "%.20s", (char *)ap.ssid);
+        else lv_label_set_text(s_set_wifiname, lv_label_get_text(s_set_val[SET_WIFI]));
+    }
     if (!storage_ready()) lv_label_set_text(s_set_val[SET_CARD], "No card");
     else {
         int n = storage_count_inbox();
@@ -2343,8 +2486,9 @@ static void status_bar_tick(void)
         snprintf(t, sizeof(t), "%d:%02d", h ? h : 12, tm.tm_min);
     }
     set_if_changed(s_sb_time, t);
-    if (audio_ambient_enabled() == lv_obj_has_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN)) {
-        if (audio_ambient_enabled()) lv_obj_remove_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN);
+    bool dot = audio_ambient_enabled() && s_recdot;   // Settings > Appearance > Recording dot
+    if (dot == lv_obj_has_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN)) {
+        if (dot) lv_obj_remove_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN);
     }
     // Wi-Fi: white when connected (a weak signal looked "off", owner 9 Dec),

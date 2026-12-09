@@ -188,10 +188,9 @@ static void parse_draft(const char *buf)
 }
 
 // ------------------------------------------------------------------ worker
-typedef enum { J_SAY, J_DRAFT, J_ACT, J_SETTINGS, J_YESNO, J_CHANGE } jkind_t;
+typedef enum { J_SAY, J_DRAFT, J_ACT, J_SETTINGS, J_ASK, J_VOICE } jkind_t;
 typedef struct { jkind_t k; char id[24]; char arg[48]; } job_t;
 static QueueHandle_t s_q;
-static volatile char s_yesno;   // 'y', 'n', '?' after a voice answer, 0 while none
 
 static void post_job(jkind_t k, const char *id, const char *arg)
 {
@@ -201,18 +200,24 @@ static void post_job(jkind_t k, const char *id, const char *arg)
     if (s_q) xQueueSend(s_q, &j, 0);
 }
 
+static volatile bool s_hush;   // No / close: stop talking and listening at once
+
 static void say(const char *id, const char *what)
 {
+    if (s_hush) return;
     char path[96];
     snprintf(path, sizeof(path), "/watch/say?id=%s&what=%s", id, what);
     const int cap = 16000 * 2 * 12;
     char *clip = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
     if (!clip) return;
     int got = request(path, HTTP_METHOD_GET, NULL, 0, NULL, 0, clip, cap, 15000);
-    if (got >= 2 && !talk_busy()) {
+    if (got >= 2 && !talk_busy() && !s_hush) {
         s_speaking = true;
         audio_speaker_on(true);
-        audio_play((const int16_t *)clip, got / 2);
+        // a fifth of a second at a time, so No stops it at once
+        const int16_t *pcm = (const int16_t *)clip;
+        size_t n = got / 2, step = 3200;
+        for (size_t o = 0; o < n && !s_hush; o += step) audio_play(pcm + o, n - o < step ? n - o : step);
         audio_speaker_on(false);
         s_speaking = false;
     }
@@ -222,7 +227,8 @@ static void say(const char *id, const char *what)
 // Listen until a pause (or 15 s, or nothing in 6 s); returns the samples, or NULL
 static const int16_t *mic_listen(size_t *n)
 {
-    audio_chime_loud(true);
+    if (s_hush) { *n = 0; return NULL; }
+    audio_chime_loud(true);   // "your turn"
     vTaskDelay(pdMS_TO_TICKS(450));   // the chime isn't you talking
     s_listening = true;
     audio_ptt_begin();
@@ -231,6 +237,7 @@ static const int16_t *mic_listen(size_t *n)
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(50));
         int64_t t = now_ms() - t0;
+        if (s_hush) break;
         if (audio_voice_run_ms() > 250) heard = true;
         if (heard && audio_quiet_ms() >= 1000) break;
         if (!heard && t > 6000) break;
@@ -238,10 +245,14 @@ static const int16_t *mic_listen(size_t *n)
     }
     const int16_t *pcm = audio_ptt_end(n);
     s_listening = false;
-    audio_chime(false);
+    audio_chime(false);   // "stopped listening"
     ESP_LOGI(TAG, "listened %u samples (voice %d)", (unsigned)*n, heard);
-    return heard ? pcm : NULL;
+    return heard && !s_hush ? pcm : NULL;
 }
+
+// what a spoken answer meant: 'y' yes, 'n' no, 'e' edit (s_dr has the draft),
+// 'c' context (handled / snooze / rule: the item is gone), '?' unclear, 'x' nothing heard
+static volatile char s_intent;
 
 static void worker(void *arg)
 {
@@ -258,7 +269,8 @@ static void worker(void *arg)
             }
             continue;
         }
-        char path[96];
+        if (j.k != J_ACT && j.k != J_SETTINGS) s_hush = false;   // a new turn
+        char path[112];
         switch (j.k) {
         case J_SAY:
             say(j.id, j.arg);
@@ -273,36 +285,45 @@ static void worker(void *arg)
         case J_ACT:
             snprintf(path, sizeof(path), "/watch/act?id=%s&a=%s", j.id, j.arg);
             request(path, HTTP_METHOD_POST, NULL, 0, NULL, 0, buf, 8192, 8000);
-            if (!strcmp(j.arg, "done")) say(j.id, "done");
+            if (!strcmp(j.arg, "done")) { s_hush = false; say(j.id, "done"); }
             s_poll_now = true;
             break;
         case J_SETTINGS:
             request("/watch/settings", HTTP_METHOD_POST, j.arg, strlen(j.arg), NULL, 0, buf, 8192, 8000);
             s_poll_now = true;
             break;
-        case J_YESNO:
-        case J_CHANGE: {
+        case J_ASK:     // the card: the pal asks, then listens for the answer
+        case J_VOICE: { // the draft: Change (or BOOT)
+            bool card = j.k == J_ASK;
+            if (card && !strcmp(j.arg, "speak")) say(j.id, "q");
             size_t n = 0;
             const int16_t *pcm = mic_listen(&n);
             if (!pcm) {
-                if (j.k == J_YESNO) s_yesno = '?';
-                else { s_dr.heard[0] = 0; s_dr.failed = false; s_dr.nchanged = -1; s_dr.fresh = true; }
+                if (!s_hush) s_intent = 'x';
+                if (!card) { s_dr.heard[0] = 0; s_dr.failed = false; s_dr.nchanged = -1; s_dr.fresh = true; }
                 break;
             }
             uint8_t hdr[44];
             wav_make_header(hdr, CONFIG_PUFFS_SAMPLE_RATE, 1, n * 2);
-            snprintf(path, sizeof(path), "/watch/%s?id=%s", j.k == J_YESNO ? "yesno" : "change", j.id);
-            s_working = j.k == J_CHANGE;
+            snprintf(path, sizeof(path), "/watch/voice?id=%s&mode=%s", j.id, card ? "card" : "draft");
+            s_working = true;
+            int64_t t0 = now_ms();
             int got = request(path, HTTP_METHOD_POST, hdr, 44, pcm, n * 2, buf, 8192, 60000);
             s_working = false;
-            if (j.k == J_YESNO) {
-                s_yesno = got > 0 && strstr(buf, "\"answer\": \"yes\"") ? 'y' :
-                          got > 0 && strstr(buf, "\"answer\": \"no\"") ? 'n' : '?';
-                ESP_LOGI(TAG, "voice answer: %c", s_yesno);
-            } else {
-                parse_draft(got > 0 ? buf : NULL);
-                if (!s_dr.failed && s_dr.nchanged >= 0) say(j.id, "updated");
-            }
+            if (s_hush) break;
+            cJSON *js = got > 0 ? cJSON_Parse(buf) : NULL;
+            const cJSON *in = cJSON_GetObjectItem(js, "intent");
+            const char *intent = cJSON_IsString(in) ? in->valuestring : "unclear";
+            ESP_LOGI(TAG, "voice: %s (%lld ms on the Mac)", intent, now_ms() - t0);
+            char k = !strcmp(intent, "yes") ? 'y' : !strcmp(intent, "no") ? 'n' : !strcmp(intent, "edit") ? 'e' :
+                     (!strcmp(intent, "handled") || !strcmp(intent, "snooze") || !strcmp(intent, "rule")) ? 'c' : '?';
+            if (k == 'e') parse_draft(buf);   // the draft, changed in place
+            cJSON_Delete(js);
+            if (!card && (k == 'y' || k == 'n')) k = '?';   // in the draft, yes/no means nothing new
+            if (!card && k == '?') { s_dr.heard[0] = 0; s_dr.failed = false; s_dr.nchanged = -1; s_dr.fresh = true; }
+            s_intent = k;
+            if (k == 'c' || k == '?') say(j.id, "said");   // "Got it, marked as handled."
+            else if (k == 'e' && !card) say(j.id, "updated");
             break;
         }
         }
@@ -379,6 +400,7 @@ bool watch_working(void) { return s_working; }
 static void close_all(void);
 static void show_card(int idx);
 static void open_draft(void);
+static void show_draft_shell(void);
 
 // ------------------------------------------------------------------ badge
 static void badge_cb(lv_event_t *e) { (void)e; watch_open_card(0); }
@@ -412,22 +434,42 @@ void watch_attach_tile_badge(lv_obj_t *tile)
 }
 
 // ------------------------------------------------------------------ card
+static void hush_now(void)   // stop talking and listening, drop what was queued
+{
+    s_hush = true;
+    if (s_q) xQueueReset(s_q);
+}
+
+static void remove_current(void)
+{
+    xSemaphoreTake(s_mu, portMAX_DELAY);   // gone from the queue right away
+    for (int i = 0; i < s_d.n; i++)
+        if (!strcmp(s_d.items[i].id, s_cur_id)) {
+            memmove(&s_d.items[i], &s_d.items[i + 1], (s_d.n - i - 1) * sizeof(witem_t));
+            s_d.n--;
+            break;
+        }
+    if (s_d.count > 0) s_d.count--;
+    s_d.fresh = true;
+    xSemaphoreGive(s_mu);
+}
+
+// No: gone, silently and at once (owner, 9 Dec): no readout, back to home
 static void card_no_cb(lv_event_t *e)
 {
     (void)e;
     ESP_LOGI(TAG, "card: no (%s)", s_cur_id);
+    hush_now();
     post_job(J_ACT, s_cur_id, "no");
-    xSemaphoreTake(s_mu, portMAX_DELAY);   // gone from the queue right away
-    if (s_idx < s_d.n) { memmove(&s_d.items[s_idx], &s_d.items[s_idx + 1], (s_d.n - s_idx - 1) * sizeof(witem_t)); s_d.n--; }
-    if (s_d.count > 0) s_d.count--;
-    xSemaphoreGive(s_mu);
-    if (s_d.n > 0) show_card(s_idx < s_d.n ? s_idx : 0); else close_all();
+    remove_current();
+    close_all();
 }
 
 static void card_yes_cb(lv_event_t *e)
 {
     (void)e;
     ESP_LOGI(TAG, "card: yes (%s): making the draft", s_cur_id);
+    hush_now();
     open_draft();
 }
 
@@ -436,9 +478,11 @@ static void card_gesture_cb(lv_event_t *e)
     lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
     if (d == LV_DIR_LEFT) {   // skip: the next one (it goes to the back of the queue)
         ESP_LOGI(TAG, "card: skipped (%s)", s_cur_id);
+        hush_now();
         post_job(J_ACT, s_cur_id, "skip");
         if (s_d.n > 1) show_card((s_idx + 1) % s_d.n); else close_all();
     } else if (d == LV_DIR_BOTTOM || d == LV_DIR_RIGHT) {
+        hush_now();
         close_all();
     }
     (void)e;
@@ -491,8 +535,8 @@ static void show_card(int idx)
     hide(s_card, false);
     hide(s_list, true);
     s_view = W_CARD;
-    s_yesno = 0;
-    post_job(J_SAY, it.id, "q");   // the pal asks
+    s_intent = 0;
+    post_job(J_ASK, it.id, "speak");   // the pal asks, then listens for the answer (chime, mic, bars)
 }
 
 void watch_open_card(int index)
@@ -518,7 +562,7 @@ static void dr_change_cb(lv_event_t *e)
     lv_label_set_text(s_dr_heard, "");
     hide(s_dr_heard, false);
     lv_label_set_text(s_dr_status, "Listening... say what to change");
-    post_job(J_CHANGE, s_cur_id, NULL);
+    post_job(J_VOICE, s_cur_id, NULL);
 }
 
 static void dr_good_cb(lv_event_t *e)
@@ -602,7 +646,7 @@ static void build_draft(void)
     hide(s_draft, true);
 }
 
-static void open_draft(void)
+static void show_draft_shell(void)
 {
     if (!s_draft) build_draft();
     hide(s_card, true);
@@ -623,6 +667,11 @@ static void open_draft(void)
     hide(s_dr_btns, true);
     hide(s_dr_mic, true);
     hide(s_dr_heard, true);
+}
+
+static void open_draft(void)
+{
+    show_draft_shell();
     heap_caps_free(s_dr.body);
     s_dr.body = NULL;
     post_job(J_DRAFT, s_cur_id, NULL);
@@ -873,8 +922,8 @@ void watch_boot(void)
 {
     if (s_listening || s_working) return;
     if (s_view == W_CARD) {
-        s_yesno = 0;
-        post_job(J_YESNO, s_cur_id, NULL);
+        s_intent = 0;
+        post_job(J_ASK, s_cur_id, "");   // listen again (no question this time)
     } else if (s_view == W_DRAFT && s_dr.body && !s_changing) {
         bsp_display_lock(-1);
         dr_change_cb(NULL);
@@ -906,11 +955,19 @@ void watch_tick(void)
         if (s_working) lv_label_set_text(s_dr_status, "Updating...");
         if (s_listening) lv_obj_set_style_bg_opa(s_dr_mic, (now_ms() / 400) % 2 ? LV_OPA_COVER : LV_OPA_COVER, 0);
     }
-    if (s_yesno && s_view == W_CARD) {
-        char a = s_yesno;
-        s_yesno = 0;
-        if (a == 'y') card_yes_cb(NULL);
-        else if (a == 'n') card_no_cb(NULL);
+    if (s_intent) {
+        char a = s_intent;
+        s_intent = 0;
+        ESP_LOGI(TAG, "answer in %s: %c", s_view == W_CARD ? "card" : s_view == W_DRAFT ? "draft" : "-", a);
+        if (s_view == W_CARD) {
+            if (a == 'y') card_yes_cb(NULL);
+            else if (a == 'n') card_no_cb(NULL);
+            else if (a == 'e') { show_draft_shell(); s_dr.fresh = false; draft_result(); }   // written with what you said
+            else if (a == 'c') { remove_current(); close_all(); }   // handled / later / never: the pal confirms
+        } else if (s_view == W_DRAFT && a == 'c') {
+            remove_current();
+            close_all();
+        }
     }
     if (s_view == W_CARD && !nav_on_home()) close_all();   // an app opened over it
     bsp_display_unlock();

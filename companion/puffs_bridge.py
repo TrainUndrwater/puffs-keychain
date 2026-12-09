@@ -1091,11 +1091,12 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     it = next((i for i in watcher.summary()["items"] if i["id"] == iid), None)
                     text = {"draft": "Here's a draft.", "updated": "Updated.",
                             "done": "It's in your drafts. Send it when you're ready.",
+                            "said": watcher.line(iid) if what == "said" else "",
                             "q": (it or {}).get("question", "")}.get(what, "")
                     if not text:
                         return self._reply(404, b"nothing to say")
                     pcm = _watch_lines.get(text) or synthesize_pcm(cfg, text)
-                    if what != "q":
+                    if what not in ("q", "said"):
                         _watch_lines[text] = pcm
                     return self._reply(200, pcm, "application/octet-stream")
                 if path == "/watch/act":
@@ -1116,7 +1117,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 if path == "/watch/draft":
                     d = watcher.make_draft(iid)
                     return js(self._draft_out(d))
-                if path in ("/watch/change", "/watch/yesno"):
+                if path in ("/watch/change", "/watch/yesno", "/watch/voice"):
                     body = self._read_body()
                     if not body or len(body) < 44 + 3200:
                         return js({"heard": "", "answer": "unknown"})
@@ -1125,6 +1126,18 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                         f.flush()
                         heard = (puffs_sync.transcribe(cfg, Path(f.name)) or "").strip()
                     log(f"watch heard: {heard}")
+                    if path == "/watch/voice":   # card or draft: edit, or context about the item?
+                        if not heard:
+                            return js({"heard": "", "intent": "unclear"})
+                        in_draft = (q.get("mode") or [""])[0] == "draft"
+                        u = watcher.understand(iid, heard, in_draft)
+                        out = {"heard": device_text(heard) or "", **u}
+                        if u["intent"] == "edit" and in_draft:
+                            out.update(self._draft_out(watcher.revise(iid, heard)))
+                        elif u["intent"] == "edit":   # what to say: write the draft with it
+                            watcher.make_draft(iid)
+                            out.update(self._draft_out(watcher.revise(iid, heard)))
+                        return js(out)
                     if path == "/watch/yesno":
                         w = heard.lower()
                         ans = ("no" if re.search(r"\b(no|nope|nah|skip|not now|later)\b", w) else

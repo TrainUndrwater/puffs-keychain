@@ -57,6 +57,19 @@ DRAFT = """Write the email draft for this item, in the person's voice. Short and
 Follow the email style guide below exactly if there is one. Plain text only, no subject line,
 no placeholders like [Name] unless something is truly unknown. Answer with the body only."""
 
+UNDERSTAND = """The person is answering their voice keychain about one item that's waiting on them
+(an email or to-do). Decide what they mean. Answer with JSON only:
+{"intent": "yes" | "no" | "edit" | "handled" | "snooze" | "rule" | "unclear",
+ "say": "<a short spoken confirmation, under 10 words>",
+ "snooze_hours": <number, only for snooze>, "rule_from": "<sender address or name to stop flagging, only for rule>"}
+yes: they want the draft written (e.g. "yes", "sure, reply", "go ahead").
+no: they don't want to deal with it now / don't need a reply.
+edit: they're saying what the reply should say or how to change the draft ("tell him Friday works", "make it shorter").
+handled: it's already dealt with ("I already responded", "he called me", "that's done", "ignore this one").
+snooze: remind them later ("remind me tomorrow", "later tonight" -> hours from now).
+rule: never flag things like this again ("don't flag emails from this sender").
+unclear: anything else."""
+
 REVISE = """Here is an email draft and what the person said to change about it. Apply the change and
 keep everything else as it was. Follow the email style guide if there is one. Plain text only.
 Answer with the full new body only."""
@@ -193,7 +206,8 @@ class Watcher:
         self.tools = tools
         self.lock = threading.RLock()
         self.state = {"settings": {"mail": True, "todo": True, "drafts": True, "every": 15},
-                      "items": [], "seen": [], "drafts": [], "last_check": 0, "notes": []}
+                      "items": [], "seen": [], "drafts": [], "last_check": 0, "notes": [],
+                      "rules": []}
         try:
             saved = json.loads(STATE_PATH.read_text())
             self.state.update({k: v for k, v in saved.items() if k in self.state})
@@ -244,7 +258,9 @@ class Watcher:
         seen = set(self.state["seen"])
         if st.get("mail", True):
             msgs, notes = read_new_mail(getattr(tools, "mail", None))
-            new += [m for m in msgs if m["key"] not in seen]
+            muted = [str(x).lower() for x in self.state.get("rules", [])]
+            new += [m for m in msgs if m["key"] not in seen and not any(
+                r and (r in m["from_addr"].lower() or r == m["from_name"].lower()) for r in muted)]
         todos = read_todo(tools.files) if st.get("todo", True) else []
         new += [{**t, "ts": time.time()} for t in todos if t["key"] not in seen]
         # to-do items that were checked off leave the queue
@@ -298,7 +314,8 @@ class Watcher:
         with self.lock:
             now = time.time()
             items = [{"id": i["id"], "title": i["title"], "source": i["source"], "question": i["question"],
-                      "to": i["to_name"], "age_min": int((now - i["ts"]) / 60)} for i in self.state["items"]]
+                      "to": i["to_name"], "age_min": int((now - i["ts"]) / 60)} for i in self.state["items"]
+                     if i.get("snooze_until", 0) <= now]
             drafts = [{"title": d["title"], "to": d["to_name"], "done": d.get("done", False),
                        "age_min": int((now - d["ts"]) / 60)} for d in self.state["drafts"][-10:]][::-1]
             return {"count": len(items), "items": items[:12], "drafts": drafts,
@@ -370,6 +387,72 @@ class Watcher:
                 changed += range(j1, j2)
         log(f"draft changed for {it['title']!r} ({len(changed)} words)")
         return {"id": iid, "to": it["to_name"], "subject": it["subject"], "body": body, "changed": changed[:200]}
+
+    def understand(self, iid: str, said: str, in_draft: bool) -> dict:
+        """What did they mean? One quick Claude call (plain yes/no skip it).
+        Acts on context (handled, snooze, rule) without touching the draft."""
+        with self.lock:
+            it = self._item(iid)
+            if not it:
+                raise KeyError(iid)
+        w = said.lower().strip(" .!?")
+        if not in_draft and re.fullmatch(r"(yes|yeah|yep|sure|ok|okay|yes please|go ahead|do it)", w):
+            out = {"intent": "yes"}
+        elif not in_draft and re.fullmatch(r"(no|nope|nah|no thanks|not now|skip)", w):
+            out = {"intent": "no"}
+        else:
+            try:
+                raw = self._claude(UNDERSTAND, json.dumps({"item": it["context"], "question": it["question"],
+                                                           "draft_open": in_draft, "they_said": said}), 300)
+                out = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
+            except Exception as e:
+                log(f"understanding failed: {e.__class__.__name__}")
+                out = {"intent": "unclear"}
+        intent = out.get("intent", "unclear")
+        log(f"heard {said!r} -> {intent}")
+        if intent == "handled":
+            self._drop(iid, delete_draft=True)
+            out.setdefault("say", "Got it, marked as handled.")
+        elif intent == "no":
+            self._drop(iid, delete_draft=False)
+        elif intent == "snooze":
+            hours = out.get("snooze_hours") or 18
+            with self.lock:
+                it["snooze_until"] = time.time() + float(hours) * 3600
+                self._save()
+            out.setdefault("say", "Okay, I'll bring it up later.")
+        elif intent == "rule":
+            who = (out.get("rule_from") or it.get("to_addr") or "").strip().lower()
+            with self.lock:
+                if who and who not in self.state["rules"]:
+                    self.state["rules"].append(who)
+                self._save()
+            self._drop(iid, delete_draft=True)
+            out.setdefault("say", "Got it, I won't flag those again.")
+        elif intent == "unclear":
+            out.setdefault("say", "Sorry, I didn't get that.")
+        it["say"] = _short(out.get("say") or "", 100)
+        return {"intent": intent, "say": it["say"]}
+
+    def _drop(self, iid: str, delete_draft: bool) -> None:
+        with self.lock:
+            it = self._item(iid)
+            if not it:
+                return
+            if delete_draft and it.get("draft_id"):   # only drafts Puffs made
+                try:
+                    self._tools().mail.get(it["draft_account"]).delete(it["draft_id"])
+                    self.state["drafts"] = [d for d in self.state["drafts"] if d["id"] != iid]
+                    log(f"unused draft removed for {it['title']!r}")
+                except Exception as e:
+                    log(f"couldn't remove the draft: {e.__class__.__name__}")
+            # it stays out of the queue: its key is in "seen"
+            self.state["items"] = [i for i in self.state["items"] if i["id"] != iid]
+            self._save()
+
+    def line(self, iid: str) -> str:
+        it = self._item(iid)
+        return (it or {}).get("say", "")
 
     def done(self, iid: str) -> None:
         with self.lock:
