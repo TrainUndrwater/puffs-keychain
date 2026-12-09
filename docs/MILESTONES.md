@@ -7,21 +7,21 @@ Each milestone is a separate build of the same code, selected with
 |---|---|---|
 | 0 | **Day-one self-test.** Checks screen, touch, both mics, microSD, both buttons, the charger chip and all 7 onboard chips. | Screen title turns green: "All 9 passed!" |
 | 1 | **Avatar.** The critter breathes and blinks. Press BOOT to cycle through every mood (idle, listening, note, thinking, saved, muted, error). | You see each mood. Tap the screen for a status line. |
-| 2 | **Notes.** Swipe up, tap Notetaker, press Start: a chirp, and the REC timer runs (the recording includes the 1.5 s before you pressed). Press Stop, or tap BOOT, to save. It runs until you stop it (2 hours at most). | The critter hops with a green check. A `*_note.wav` file appears in `puffs/inbox` on the card. |
-| 3 | **Always-on.** Voice-activated capture. When anyone talks, a soft teal ring shows and audio is saved in up-to-5-minute files. **PWR short press turns it on or off.** | `*_amb.wav` files appear while people talk, none in silence. |
+| 2 | **Notes.** (The Notetaker is switched off by default while Puffs is talk-only; turn it on with `CONFIG_PUFFS_NOTETAKER=y`.) Swipe up, tap Notetaker, press Start: a chirp, and the REC timer runs (the recording includes the 1.5 s before you pressed). Press Stop, or tap BOOT, to save. It runs until you stop it (2 hours at most). | The critter hops with a green check. A `*_note.wav` file appears in `puffs/inbox` on the card. |
+| 3 | **Always-on.** Voice-activated capture. Audio is saved in up-to-5-minute files when anyone talks. **PWR short press turns it on or off.** While it's on, home shows a thick green ring and a black slice across the bottom with "Recording" in green; inside the apps a green dot in the status bar shows it instead. | `*_amb.wav` files appear while people talk, none in silence. |
 | 4 | **Wi-Fi sync.** When plugged into USB the device joins your Wi-Fi as `puffs.local`. The Mac companion collects the files, transcribes them locally, and writes Markdown. | `python3 companion/puffs_sync.py --once` prints the files it synced, and notes appear in your vault. |
-| 5 | **Talk to Claude.** Hold BOOT and speak; let go and Claude answers out loud through the speaker while the critter's mouth moves. Needs `companion/puffs_bridge.py` running on the Mac. Wi-Fi stays on in this milestone. | You hear an answer, and the exchange appears in `Puffs/Conversations/`. |
+| 5 | **Talk to Claude.** Hold BOOT and speak: a purple voice arc with bouncing bars. Let go: "One sec…" and the words heard, then the chat slides down and the answer types out. The speaker is off by default (`CONFIG_PUFFS_SPEAKER`), so the answer is text. Needs `companion/puffs_bridge.py` running on the Mac. Wi-Fi stays on in this milestone. | The answer types out in the chat, and the exchange appears in `Puffs/Conversations/` (also on the card in `puffs/Conversations/`). |
 | 6 | **Wake word (shelf mode).** Everything in 5, plus: while it's plugged in, say "Hey Muse" and then your question, no button needed. A short pause ends the question. The word is heard on the chip itself (Espressif WakeNet), so nothing leaves the keychain until it triggers. On battery it doesn't listen for the word (BOOT still works), to save the battery. | Say "Hey Muse": a chirp and the listening face, then an answer. The serial log shows `wake: heard "Hi/Hey Muse"` (the exact name comes from the model). |
 
 ## Controls (milestone 2 and up)
 
 | Input | Action |
 |---|---|
-| BOOT hold (milestone 5) | Walkie-talkie: talk to Claude, release to send. The screen shows what it heard, then you hear the answer. This is BOOT's only job. |
-| BOOT tap | Wakes the screen and shows the status line, or stops a note that's recording. It never starts anything. |
-| Swipe up, Notetaker, Start | Note-taking: records until you press Stop |
-| Tap screen, double-tap the case, pick it up | Wake the screen and show the status line (battery, Wi-Fi, files waiting) |
-| PWR short press | Always-on capture on/off (milestone 3+). While it's on, a thin green ring runs around the screen's edge with "Always-on recording" at the top. |
+| BOOT hold (milestone 5) | Walkie-talkie: talk to Claude, release to send. The screen shows what it heard, then the answer types out in the chat. This is BOOT's only job. |
+| BOOT tap | Wakes the screen, or stops a note that's recording. It never starts anything. |
+| Swipe up, Notetaker, Start | Note-taking, when the Notetaker is built in: records until you press Stop |
+| Tap screen, double-tap the case, pick it up | Wake the screen (the home status line is off by default: `CONFIG_PUFFS_HOME_STATUS_LINE`) |
+| PWR short press | Always-on capture on/off (milestone 3+). A press that only wakes a dozing screen doesn't toggle it. While it's on, home shows the green Recording ring and slice. |
 | PWR hold (several seconds) | Hardware power off, handled by the AXP2101 chip |
 
 The screen turns off after 20 s of nothing happening (it stays on while
@@ -65,11 +65,17 @@ so measure it with the PMU's battery gauge before trusting a number.
 
 | Gesture | Opens |
 |---|---|
-| Swipe up on home | A light grey card bounces up over the dimmed critter: Notetaker and Settings (Camera later). Swipe down or tap outside to close. |
-| Swipe down on home (from anywhere, mid-screen too) | The chat: big, centred bubbles above, the critter shrunk to the bottom (last 20 exchanges). During a quick ask it's live: your bubble fills in with rough captions as you talk, then Claude's reply types itself out in step with the voice. While Claude is using a tool, the small critter opens its laptop. Swipe up at the newest message, or drag up from the small critter, to close. |
-| Notetaker (from the tray) | Warm amber card: voice bars, the critter in a circle, READY or REC, a MIN SEC timer, a big Start/Stop button |
-| Settings (from the tray) | A status screen: battery, Wi-Fi, Mac, files waiting to sync, always-on, and charging. |
-| Swipe down on Notetaker or Settings | Closes it |
+| Swipe up on home | The Apps page follows the finger in: a status bar (Wi-Fi, time, battery, a green dot while recording) and tiles for Chat, Pals and Settings. Pull down anywhere to close. |
+| Swipe down on home (from anywhere, mid-screen too) | The chat, like iMessage: black, your bubbles blue on the right, the pal's dark grey on the left, one timestamp per conversation, typing dots while the pal thinks. Swipe up at the newest message, or drag up from the grabber at the bottom, to close; it also closes after about 20 quiet seconds. |
+| Pals (from Apps) | One pal per page, full size; swipe left or right and the next slides in with the finger (a turn needs at least 24 px of drag). Choose saves the pick; the current pal has a green check. |
+| Settings (from Apps) | A status screen: battery, Wi-Fi, Mac, files waiting to sync, Recording, and charging. |
+| Swipe up from the bottom of Pals or Settings | Closes it |
+
+Every drag uses the same iOS-style physics (`firmware/main/gesture_physics.c`):
+the finger's speed over the last ~70 ms, a projection of where a flick would
+come to rest (UIScrollView deceleration), a rubber band past the ends, and a
+damped spring that starts at the finger's speed. A quick flick opens or
+closes from a short drag.
 
 Layouts follow the
 mocks in the avatar thread (`avatar/nav/`).

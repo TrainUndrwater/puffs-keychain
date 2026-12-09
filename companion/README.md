@@ -77,10 +77,12 @@ sign-in as the bridge (`ant auth login`, or `ANTHROPIC_API_KEY`).
 
 ## Talk to Claude (milestone 5)
 
-`puffs_bridge.py` lets you hold BOOT, ask a question out loud, and hear
-Claude answer through the keychain's speaker. Your Mac does the speech
-work: whisper.cpp turns your voice into text, and the built-in macOS voice
-reads the answer. Only the text of your question goes to Anthropic.
+`puffs_bridge.py` lets you hold BOOT, ask a question out loud, and read
+Claude's answer as it types out in the keychain's chat. Your Mac does the
+speech work: whisper.cpp turns your voice into text. Only the text of your
+question goes to Anthropic. (With `CONFIG_PUFFS_SPEAKER=y` in the firmware,
+the built-in macOS voice also reads the answer through the keychain's
+speaker; it's off by default.)
 
 To keep quick asks fast, the question streams to the Mac while you're still
 talking. As soon as whisper has it, the keychain shows what it heard (with
@@ -141,7 +143,9 @@ laptop pose with hi-fi sprites) until it finishes:
 ```
 
 The bridge must be running. The keychain checks `GET /status` every few
-seconds while it's on Wi-Fi. Weather and the morning suggestion will come
+seconds while it's on Wi-Fi. Each time it does, the bridge writes the
+keychain's address to `~/.config/puffs/board_ip`, so the tools in `tools/`
+can still find it when `puffs.local` doesn't resolve on the Mac. Weather and the morning suggestion will come
 through the same call.
 
 ## Weather (Apple Weather, through a Shortcut)

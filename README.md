@@ -12,111 +12,135 @@ summarize them.
 
 ## Ways to talk to your pal
 
-There are three, from quickest to always there.
+Puffs is talk-only for now, like Muse: hold a button to ask, and let
+Recording catch everything else.
 
 ### 1. Walkie-talkie
-![Hold BOOT and talk](docs/guide-images/walkie.jpg)
+![Hold BOOT and talk](docs/guide-images/talk.jpg) ![One sec](docs/guide-images/talk-wait.jpg) ![The answer types out](docs/guide-images/chat.jpg)
 
-* **Hold BOOT:** Talk while you hold it, let go when you're done.
-  * Your words appear in your chat bubble as you speak.
-  * Claude answers out loud from the keychain's own speaker, one sentence at
-    a time, while the reply types itself out.
-  * If Claude needs a tool, the critter takes out its laptop until it talks.
+* **Hold BOOT and talk:** The pal leans in to listen.
+  * A purple voice arc on the top-right edge, with five big bars that
+    bounce with your voice and a mic badge.
+  * It keeps listening while you hold, even if the Mac can't be reached,
+    and tells you why when you let go.
+* **Let go:** The pal thinks, with a "One sec…" bubble by its head and the
+  words it heard along the bottom.
+* **The answer:** The chat slides down and Claude's reply types itself out.
+  * Swipe up, or wait about 20 seconds, to go back to the pal.
+  * Holding BOOT again over the open chat works the same way.
 * **Holding is BOOT's only job:** A quick tap never starts anything. It
-  wakes the screen, or stops a note that's recording.
+  just wakes the screen.
+* **Text only for now:** The speaker is off in this build
+  (`CONFIG_PUFFS_SPEAKER`), so answers are read, not heard.
 
-### 2. Note-taking
+### 2. Always-on
+![Recording](docs/guide-images/recording.jpg) ![Turn it on with PWR](docs/guide-images/pwr.jpg)
 
-For anything longer: a meeting, a lecture, a thought you want to ramble
-through.
-![Swipe up](docs/guide-images/tray.jpg) ![Notetaker, ready](docs/guide-images/notes-ready.jpg) ![Notetaker, recording](docs/guide-images/notes-rec.jpg)
-
-* **Start:** Swipe up, tap Notetaker, then press Start.
-* **Stop:** Press Stop, or tap BOOT.
-  * It records until you stop it (2 hours at most).
-* **Afterwards:** When the Mac syncs it, Claude adds a title, a summary,
-  decisions and action items above the full transcript.
-  * Only notes get summaries. The always-on recorder never does.
-
-### 3. Always-on
-![Always-on recording](docs/guide-images/always-on.jpg) ![Turn it on with PWR](docs/guide-images/pwr.jpg)
-
-* **On and off:** Press PWR.
-* **While it's on:** A thin green ring runs around the edge of the screen,
-  with "Always-on recording" in green at the top, whenever the screen is
-  on. With it off, there's no ring.
-  * Other rings (asking, notes) sit just inside the green one, so you can
-    always see both.
+* **On and off:** Press PWR. A press that only wakes a dozing screen
+  doesn't change it.
+* **While it's on:** Home shows a thick green ring round the edge and a
+  black slice across the bottom with **Recording** in heavy green letters. The ring
+  sits on top of the slice.
+  * Inside the apps the ring and slice are hidden. A green dot in the Apps
+    status bar shows it's still on.
 * **What it keeps:** Only stretches where people are talking, in files up to
   5 minutes long. They land in that day's Daily note.
+  * A question you ask Claude isn't also written into the recording.
 * **Asleep on battery:** It doesn't record.
 
-## Wake word
-![Hey Muse](docs/guide-images/asking.jpg)
+### 3. Note-taking (off for now)
 
-> **Only works when plugged in.** On battery it doesn't listen for the word,
-> to save power. Hold BOOT instead.
+The Notetaker is still in the code but switched off while Puffs is
+talk-only (`CONFIG_PUFFS_NOTETAKER`). With it on, Claude gives each note a
+title, a summary, decisions and action items above the full transcript.
+
+## Wake word
+
+> **Milestone 6, plugged in only.** It's off in the milestone 5 build, and
+> on battery it doesn't listen for the word, to save power. Hold BOOT instead.
 
 * **Say "Hey Muse", then your question:** A short pause sends it. You get
   the same answer as the walkie-talkie.
 * **Private by design:** The word is recognized on the keychain itself, so
   nothing leaves it until it hears "Hey Muse".
 
-## Other gestures
+## Gestures
 
-* **Swipe down:** Drag down from anywhere on the screen, the middle too. The chat opens on your latest exchange, with the critter shrunk to the bottom. Drag down to scroll back through older ones.
+* **Swipe up:** From anywhere on home. The Apps page follows your finger in: Chat, Pals and Settings. Pull it down from anywhere to close it.
+  ![Swipe up](docs/guide-images/apps.jpg)
+* **Swipe down:** From anywhere on home, the middle too. The chat slides down over the pal, on your latest exchange. Drag to scroll back through older ones.
   ![Swipe down](docs/guide-images/chat.jpg)
-* **Swipe up in the chat:** At the newest message, swipe up (or drag up from the small critter) to close the chat.
+* **Swipe up in the chat:** At the newest message, or drag up from the grabber at the bottom, to close the chat. It also closes by itself after about 20 quiet seconds.
   ![Swipe up in the chat](docs/guide-images/home.jpg)
-* **Tap the screen:** Wakes it and shows the status line for a few seconds.
-  ![Tap the screen](docs/guide-images/status.jpg)
+* **Tap the screen:** Wakes it.
 * **Double-tap the case:** Also wakes it, even with the screen off or asleep on battery.
-  ![Double-tap the case](docs/guide-images/status.jpg)
 * **Pick it up:** Lift it and turn it toward you, like a watch. Also wakes it from deep sleep.
-  ![Pick it up](docs/guide-images/status.jpg)
-* **Shake it:** The critter gets dizzy for a few seconds.
+* **Shake it:** Keep shaking for about 2.5 seconds and the pal gets dizzy.
   ![Shake it](docs/guide-images/dizzy.jpg)
-* **Shake it hard:** It falls over, lies there a beat, then gets back up: "I'm okay!"
-  ![Shake it hard](docs/guide-images/fall.jpg)
+* **Keep shaking:** About 4 seconds of shaking and it falls over, lies there a beat, then gets back up.
+  ![Keep shaking](docs/guide-images/fall.jpg)
 
-### The status line
+### How it moves
 
-![Status line](docs/guide-images/status.jpg)
+Everything you drag follows your finger one to one, like an iPhone. Let go
+and it carries on at your finger's speed: a quick flick opens or closes
+from a short drag, pulling past the end stretches like a rubber band, and
+a soft spring settles it without a jump. The Apps page, the chat, the
+panels and the Pals pages all move this way.
 
-* **What it shows:** Battery, Wi-Fi, and how many files are waiting to sync.
-* **When:** For a few seconds whenever it wakes up: a tap, a double-tap,
-  picking it up, or BOOT.
+## Apps
+
+### Apps page
+
+![Apps page](docs/guide-images/apps.jpg)
+
+* **Swipe up on home:** The Apps page covers the pal.
+  * **Status bar:** Wi-Fi, the time (from the internet) and battery (just
+    a bolt while it charges), plus a green dot while Recording is on.
+  * **Tiles:** Chat, Pals and Settings. Each one squishes when you press it.
+* **Close it:** Pull down from anywhere.
+
+### Pals
+
+![Pals](docs/guide-images/pals.jpg)
+
+* **Swipe left or right:** One pal per page, full size. The next one slides
+  in with your finger, and its name follows the page in view.
+* **Choose:** Makes that pal yours, and the keychain remembers it. Your
+  current pal has a green check instead.
+  * A pal that isn't on the card yet says "Not on card".
+* **Close it:** Swipe up from the bottom.
 
 ### Settings
 
 ![Settings](docs/guide-images/settings.jpg)
 
-* **Swipe up, then Settings:** A status screen with battery, Wi-Fi, the Mac
-  bridge, files waiting to sync and always-on.
-  * It updates every second while it's open. Swipe down to close it.
+* **A status screen:** Battery, Wi-Fi, the Mac bridge, files waiting to
+  sync, and Recording.
+  * It updates every second while it's open.
+* **Close it:** Swipe up from the bar at the bottom.
 
 ## Buttons and gestures
 
 | Do this | It does |
 |---|---|
 | Hold BOOT, talk, let go | **Walkie-talkie:** ask Claude |
-| Tap BOOT | Wakes it, or stops a note that's recording |
-| Say "Hey Muse", then talk | **Wake word:** ask Claude (plugged in only) |
-| Swipe up, Notetaker, Start | **Note-taking** |
-| Press PWR | **Always-on** recording on or off |
+| Tap BOOT | Wakes the screen. It never starts anything |
+| Press PWR | **Recording** (always-on) on or off |
 | Hold PWR several seconds | Power off |
-| Tap the screen, double-tap the case, or pick it up | Wakes it and shows the status line |
-| Swipe down | **Chat:** your latest exchange, scroll up for older ones |
-| Swipe up | **Tray:** Notetaker and Settings |
-| Swipe up in the chat, or drag up from the small critter | Closes the chat |
-| Swipe down on Notetaker or Settings | Closes it |
-
-Sheets follow your finger and spring open or shut when you let go.
+| Tap the screen, double-tap the case, or pick it up | Wakes it |
+| Swipe up | **Apps:** Chat, Pals and Settings |
+| Pull down on Apps | Closes it |
+| Swipe down | **Chat:** your latest exchange, drag for older ones |
+| Swipe up in the chat | Closes it |
+| Swipe left or right on Pals | The next pal |
+| Swipe up from the bottom of Pals or Settings | Back home |
+| Say "Hey Muse", then talk | **Wake word:** ask Claude (milestone 6, plugged in) |
 
 ## The critters and their poses
 
-Pick one with `CONFIG_PUFFS_SPRITE_SET`: **Tansy** the fox, **Flurry** the
-snowman or **Juniper** the reindeer. All three have the same poses.
+Pick one on the Pals page: **Tansy** the fox, **Flurry** the snowman or
+**Juniper** the reindeer. All three have the same cartoon poses.
 
 | Pose | | When you see it |
 |---|---|---|
@@ -135,15 +159,13 @@ snowman or **Juniper** the reindeer. All three have the same poses.
 
 ![8-color doze](docs/guide-images/tansy-sleep8.png)
 
-While dozing, the screen drops to 8 colors to save power and the critter switches to a dithered picture.
-
-When it's talking, its mouth moves.
+Dozing in 8 colors saves power, with the critter as a dithered picture. It's off by default for now (`CONFIG_PUFFS_DOZE_8_COLOR`).
 
 ## Power and sleep
 
 * **Plugged in:**
   * Never sleeps deeply.
-  * Dozes after 2 minutes (dim, 8 colors).
+  * Dozes after 2 minutes (dimmed).
   * Screen off after 10 more minutes.
 * **On battery:**
   * Dozes after 2 minutes.
@@ -157,27 +179,56 @@ When it's talking, its mouth moves.
 
 ## On your Mac
 
-Two small Python programs in `companion/`:
+Two small Python programs in `companion/`, run from their own virtual
+environment. Sign in to Claude once with `ant auth login` (or set
+`ANTHROPIC_API_KEY`).
+
+```bash
+cd companion
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+ant auth login
+.venv/bin/python puffs_bridge.py     # leave it running
+.venv/bin/python puffs_sync.py       # collects recordings while it's plugged in
+```
 
 * **puffs_sync.py:** Collects recordings over Wi-Fi when the keychain is
   plugged in, transcribes them with whisper.cpp, and writes Markdown.
+  * It copies the audio over even before whisper.cpp is set up; the
+    keychain keeps its copy until it's transcribed.
 * **puffs_bridge.py:** Answers quick asks.
-  * Captions, transcript, Claude, and the voice (macOS voices, played on the
-    keychain's speaker).
+  * Captions, transcript and Claude.
   * The weather (Apple Weather via a Shortcut called "Puffs Weather") and
     today's suggestion (`Puffs/Today.md`).
   * Mac jobs started with `puffs_bridge.py run -- <command>`, which show the
     working pose and ping when done.
+  * Each time the keychain checks in, the bridge notes its address in
+    `~/.config/puffs/board_ip`.
+
+### Tools
+
+In `tools/`, run with `python3`:
+
+* **puffs_upload_pals.py:** Sends new pal animations over Wi-Fi, so the
+  card can stay in the keychain.
+  * Files go to `puffs/sprites/<pal>.new` and swap in once they've all
+    arrived. The old set is kept as `<pal>.old-N`; nothing is deleted.
+* **puffs_wifi_test.py:** Status, the file list, and a copy of one
+  recording. It never deletes anything or prints secrets.
+* **set_sync_token.py:** Writes one random sync token to both the firmware
+  settings and the Mac config.
+* **Finding the keychain:** The tools try `puffs.local` first, then the
+  address the bridge last saw (`board_ip`), because the router can hand
+  out a new one. `--host` overrides both. Nothing is hardcoded.
 
 ### What lands in your vault (under `Puffs/`)
 
 | File | What's in it |
 |---|---|
-| `Notes/<date time> <title>.md` | Each note: summary, decisions, action items, transcript |
-| `Daily/<date>.md` | Always-on transcripts by time, plus links to that day's notes |
+| `Daily/<date>.md` | Always-on transcripts by time |
 | `Conversations/<date>.md` | Every quick ask: your question and Claude's answer |
 | `Log.md` | One line per thing done, and Mac jobs starting and finishing |
 | `Today.md` | The suggestion shown on the keychain (you or your morning brief write it) |
+| `Notes/<date time> <title>.md` | Each note, when the Notetaker is on: summary, decisions, action items, transcript |
 
 Original audio is kept in `~/Puffs/audio`.
 
@@ -188,14 +239,17 @@ Original audio is kept in `~/Puffs/audio`.
   to summarize.
 * **Wake word:** Runs on the keychain. Nothing leaves until it hears "Hey Muse".
 * **Git:** No keys, Wi-Fi passwords or personal details. Secrets live in
-  `firmware/config/secrets.cfg` (ignored) and a pre-commit check blocks leaks.
+  `firmware/config/secrets.cfg` and `~/.config/puffs/config.json` (both
+  ignored), and a pre-commit check blocks leaks.
 
 ## Not done yet
 
-* **Later:** Camera, the yes/no card in real use, routing "add to my list"
-  into specific lists, and a hi-fi (path-traced) critter.
-* **Hardware:** None of this has run on the real board yet. The first test
-  is the day-one self-test (`./flash.sh 0`).
+* **Later:** Camera, the speaker, the yes/no card in real use, and routing
+  "add to my list" into specific lists.
+* **Security:** Signed requests, so the sync token never crosses Wi-Fi, are
+  built but not merged. Flash encryption is still undecided.
+* **On the board:** The milestone 5 talk build runs with Wi-Fi, at about
+  35 to 37 frames a second with about 90 KB of fast memory free.
 
 ## Build your own
 
@@ -204,18 +258,37 @@ Original audio is kept in `~/Puffs/audio`.
     two mics, a speaker, microSD and a case.
   * A 3.7 V 320 mAh LiPo with an MX1.25 plug.
   * A microSD card of 32 GB or less.
+* **Software:** ESP-IDF 5.5 and LVGL 9.4 on the keychain; Python 3 and
+  whisper.cpp on the Mac.
 
 | Folder | What's in it |
 |---|---|
 | `firmware/` | ESP-IDF firmware for the board, built in milestones 0 to 6 |
 | `companion/` | Mac scripts: collect and transcribe recordings, and the talk-to-Claude bridge |
+| `tools/` | Pal upload over Wi-Fi, sprite export, the Wi-Fi test, the sync token, the secret scan and this guide |
 | `avatar/` | The critters' sprite sheets and the page that renders them |
 | `docs/FLASHING.md` | **Start here:** Mac setup, flashing, day-one hardware test |
 | `docs/MILESTONES.md` | What each milestone does, controls, design notes |
+| `docs/BUILDING.md` | Secrets, sprites, fonts and credits |
 
 ```bash
 . ~/esp/esp-idf/export.sh     # after the one-time setup in docs/FLASHING.md
 cd firmware
 ./flash.sh 0                  # day-one self-test
 ```
-MIT licensed (see [LICENSE](LICENSE)).
+
+## Credits / licences
+
+* **Inter** (titles, labels, buttons, the status-bar clock and the
+  Recording word): Inter v4.1 by Rasmus Andersson
+  ([rsms/inter](https://github.com/rsms/inter), official release), under
+  the SIL Open Font License 1.1. Converted to LVGL fonts with lv_font_conv
+  1.5.3 as `firmware/main/inter_bold_28.c`, `inter_semibold_22.c`,
+  `inter_semibold_36.c` and `inter_black_24_rec.c`.
+* **Montserrat** (chat text, the "One sec…" bubble, LVGL's built-in sizes
+  and the guide's pictures): SIL Open Font License 1.1.
+* **Board support:** pin map and board package from Waveshare (Apache-2.0);
+  XPowersLib by Lewis He (MIT).
+
+Puffs itself is MIT licensed (see [LICENSE](LICENSE)). The fonts keep their
+own licence.

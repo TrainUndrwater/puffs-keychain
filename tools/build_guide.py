@@ -25,7 +25,7 @@ IMGDIR = DOCS / "guide-images"
 STATES = ["idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm",
           "sleep", "dizzy", "fall", "wake"]   # wake: optional 12th row
 CHARACTERS = [("tansy", "Tansy the fox"), ("flurry", "Flurry the snowman"), ("juniper", "Juniper the reindeer")]
-FONT = ROOT / "tools" / "fonts" / "Montserrat-Bold.ttf"   # the chat and Recording face (titles on the keychain are Inter)
+FONT = ROOT / "tools" / "fonts" / "Montserrat-Bold.ttf"   # stands in for every face (the keychain also uses Inter)
 C_PAL_INK, C_MUTED, C_CREAM = "#2A2724", "#BDB3A6", "#F3EDE4"
 GREEN = "#34D36B"        # Recording (always-on): edge ring and word (avatar.c COL_AON)
 VOICE = "#C98BE6"        # talk: purple voice arc (sprites.h SPRITES_VOICE_RGB)
@@ -82,10 +82,10 @@ def wifi_icon(d, cx, by, col=C_CREAM, s=1.0):
 
 def recording(d):
     """Recording (always-on) on home: a solid black slice straight across the
-    bottom with 'Recording' in bold green on it, and a thick green ring round
-    the edge drawn on top of the slice."""
+    bottom with 'Recording' in heavy green letters on it (Inter Black 24 on
+    the keychain), and a thick green ring round the edge drawn on top."""
     d.rectangle((0, 466 - 56, 466, 466), fill="#000000")
-    ctext(d, 466 - 56 + 6, "Recording", font(22), GREEN)
+    ctext(d, 466 - 56 + 2, "Recording", font(24), GREEN)
     d.ellipse((1, 1, 464, 464), outline=GREEN, width=14)
 
 
@@ -240,9 +240,9 @@ def apps(rec=True) -> Image.Image:
     for i, (name, col) in enumerate(tiles):
         cx, cy = 109 + i * 124, 160
         d.rounded_rectangle((cx - 58, cy - 58, cx + 58, cy + 58), radius=18, fill=col)
-        if name == "Chat":                 # a bold speech bubble
-            d.rounded_rectangle((cx - 41, cy - 39, cx + 47, cy + 27), radius=24, fill="#FFFFFF")
-            d.polygon([(cx - 41, cy + 5), (cx - 41, cy + 40), (cx - 10, cy + 26)], fill="#FFFFFF")
+        if name == "Chat":                 # an iMessage-style oval bubble with a small tail
+            d.polygon([(cx - 26, cy + 7), (cx - 11, cy + 22), (cx - 26, cy + 37), (cx - 41, cy + 22)], fill="#FFFFFF")
+            d.ellipse((cx - 43, cy - 38, cx + 43, cy + 26), fill="#FFFFFF")
         elif name == "Pals":               # the current pal's face
             face = pose("tansy", "idle", size=200).crop((42, 20, 158, 136))
             m = Image.new("L", face.size, 0)
@@ -369,20 +369,20 @@ G = {
 # ------------------------------------------------------------ the guide's content
 
 def section_rows():
-    """(gesture key, label, [mock keys], text) rows for the other-gestures section."""
+    """(gesture key, label, [mock keys], text) rows for the gestures section.
+    Only the first row needs a picture; the others may have none."""
     return [
+        ("swipe-up", "Swipe up", ["apps"],
+         "From anywhere on home. The Apps page follows your finger in: Chat, Pals and Settings. Pull it down from anywhere to close it."),
         ("swipe-down", "Swipe down", ["chat"],
-         "Drag down from anywhere on the screen, the middle too. The chat opens on your latest exchange, with the critter shrunk to the bottom. Drag down to scroll back through older ones."),
+         "From anywhere on home, the middle too. The chat slides down over the pal, on your latest exchange. Drag to scroll back through older ones."),
         ("swipe-up", "Swipe up in the chat", ["home"],
-         "At the newest message, swipe up (or drag up from the small critter) to close the chat."),
-        ("tap", "Tap the screen", ["status"],
-         "Wakes it and shows the status line for a few seconds."),
-        ("double-tap", "Double-tap the case", ["status"],
-         "Also wakes it, even with the screen off or asleep on battery."),
-        ("pick-up", "Pick it up", ["status"],
-         "Lift it and turn it toward you, like a watch. Also wakes it from deep sleep."),
-        ("shake", "Shake it", ["dizzy"], "The critter gets dizzy for a few seconds."),
-        ("shake-hard", "Shake it hard", ["fall"], "It falls over, lies there a beat, then gets back up: \"I'm okay!\""),
+         "At the newest message, or drag up from the grabber at the bottom, to close the chat. It also closes by itself after about 20 quiet seconds."),
+        ("tap", "Tap the screen", [], "Wakes it."),
+        ("double-tap", "Double-tap the case", [], "Also wakes it, even with the screen off or asleep on battery."),
+        ("pick-up", "Pick it up", [], "Lift it and turn it toward you, like a watch. Also wakes it from deep sleep."),
+        ("shake", "Shake it", ["dizzy"], "Keep shaking for about 2.5 seconds and the pal gets dizzy."),
+        ("shake-hard", "Keep shaking", ["fall"], "About 4 seconds of shaking and it falls over, lies there a beat, then gets back up."),
     ]
 
 
@@ -413,21 +413,40 @@ README_TAIL = """
     two mics, a speaker, microSD and a case.
   * A 3.7 V 320 mAh LiPo with an MX1.25 plug.
   * A microSD card of 32 GB or less.
+* **Software:** ESP-IDF 5.5 and LVGL 9.4 on the keychain; Python 3 and
+  whisper.cpp on the Mac.
 
 | Folder | What's in it |
 |---|---|
 | `firmware/` | ESP-IDF firmware for the board, built in milestones 0 to 6 |
 | `companion/` | Mac scripts: collect and transcribe recordings, and the talk-to-Claude bridge |
+| `tools/` | Pal upload over Wi-Fi, sprite export, the Wi-Fi test, the sync token, the secret scan and this guide |
 | `avatar/` | The critters' sprite sheets and the page that renders them |
 | `docs/FLASHING.md` | **Start here:** Mac setup, flashing, day-one hardware test |
 | `docs/MILESTONES.md` | What each milestone does, controls, design notes |
+| `docs/BUILDING.md` | Secrets, sprites, fonts and credits |
 
 ```bash
 . ~/esp/esp-idf/export.sh     # after the one-time setup in docs/FLASHING.md
 cd firmware
 ./flash.sh 0                  # day-one self-test
 ```
-MIT licensed (see [LICENSE](LICENSE)).
+
+## Credits / licences
+
+* **Inter** (titles, labels, buttons, the status-bar clock and the
+  Recording word): Inter v4.1 by Rasmus Andersson
+  ([rsms/inter](https://github.com/rsms/inter), official release), under
+  the SIL Open Font License 1.1. Converted to LVGL fonts with lv_font_conv
+  1.5.3 as `firmware/main/inter_bold_28.c`, `inter_semibold_22.c`,
+  `inter_semibold_36.c` and `inter_black_24_rec.c`.
+* **Montserrat** (chat text, the "One sec…" bubble, LVGL's built-in sizes
+  and the guide's pictures): SIL Open Font License 1.1.
+* **Board support:** pin map and board package from Waveshare (Apache-2.0);
+  XPowersLib by Lewis He (MIT).
+
+Puffs itself is MIT licensed (see [LICENSE](LICENSE)). The fonts keep their
+own licence.
 """
 
 
@@ -497,104 +516,127 @@ summarize them.
 
 ## Ways to talk to your pal
 
-There are three, from quickest to always there.
+Puffs is talk-only for now, like Muse: hold a button to ask, and let
+Recording catch everything else.
 
 ### 1. Walkie-talkie
 """]
-    md.append(f"![Hold BOOT and talk]({md_img['walkie']})\n")
+    md.append(f"![Hold BOOT and talk]({md_img['talk']}) ![One sec]({md_img['talk-wait']}) ![The answer types out]({md_img['chat']})\n")
     md.append("""
-* **Hold BOOT:** Talk while you hold it, let go when you're done.
-  * Your words appear in your chat bubble as you speak.
-  * Claude answers out loud from the keychain's own speaker, one sentence at
-    a time, while the reply types itself out.
-  * If Claude needs a tool, the critter takes out its laptop until it talks.
+* **Hold BOOT and talk:** The pal leans in to listen.
+  * A purple voice arc on the top-right edge, with five big bars that
+    bounce with your voice and a mic badge.
+  * It keeps listening while you hold, even if the Mac can't be reached,
+    and tells you why when you let go.
+* **Let go:** The pal thinks, with a "One sec…" bubble by its head and the
+  words it heard along the bottom.
+* **The answer:** The chat slides down and Claude's reply types itself out.
+  * Swipe up, or wait about 20 seconds, to go back to the pal.
+  * Holding BOOT again over the open chat works the same way.
 * **Holding is BOOT's only job:** A quick tap never starts anything. It
-  wakes the screen, or stops a note that's recording.
+  just wakes the screen.
+* **Text only for now:** The speaker is off in this build
+  (`CONFIG_PUFFS_SPEAKER`), so answers are read, not heard.
 
-### 2. Note-taking
-
-For anything longer: a meeting, a lecture, a thought you want to ramble
-through.
+### 2. Always-on
 """)
-    md.append(f"![Swipe up]({md_img['tray']}) ![Notetaker, ready]({md_img['notes-ready']}) ![Notetaker, recording]({md_img['notes-rec']})\n")
+    md.append(f"![Recording]({md_img['recording']}) ![Turn it on with PWR]({md_img['pwr']})\n")
     md.append("""
-* **Start:** Swipe up, tap Notetaker, then press Start.
-* **Stop:** Press Stop, or tap BOOT.
-  * It records until you stop it (2 hours at most).
-* **Afterwards:** When the Mac syncs it, Claude adds a title, a summary,
-  decisions and action items above the full transcript.
-  * Only notes get summaries. The always-on recorder never does.
-
-### 3. Always-on
-""")
-    md.append(f"![Always-on recording]({md_img['always-on']}) ![Turn it on with PWR]({md_img['pwr']})\n")
-    md.append("""
-* **On and off:** Press PWR.
-* **While it's on:** A thin green ring runs around the edge of the screen,
-  with "Always-on recording" in green at the top, whenever the screen is
-  on. With it off, there's no ring.
-  * Other rings (asking, notes) sit just inside the green one, so you can
-    always see both.
+* **On and off:** Press PWR. A press that only wakes a dozing screen
+  doesn't change it.
+* **While it's on:** Home shows a thick green ring round the edge and a
+  black slice across the bottom with **Recording** in heavy green letters. The ring
+  sits on top of the slice.
+  * Inside the apps the ring and slice are hidden. A green dot in the Apps
+    status bar shows it's still on.
 * **What it keeps:** Only stretches where people are talking, in files up to
   5 minutes long. They land in that day's Daily note.
+  * A question you ask Claude isn't also written into the recording.
 * **Asleep on battery:** It doesn't record.
 
+### 3. Note-taking (off for now)
+
+The Notetaker is still in the code but switched off while Puffs is
+talk-only (`CONFIG_PUFFS_NOTETAKER`). With it on, Claude gives each note a
+title, a summary, decisions and action items above the full transcript.
+
 ## Wake word
-""")
-    md.append(f"![Hey Muse]({md_img['asking']})\n")
-    md.append("""
-> **Only works when plugged in.** On battery it doesn't listen for the word,
-> to save power. Hold BOOT instead.
+
+> **Milestone 6, plugged in only.** It's off in the milestone 5 build, and
+> on battery it doesn't listen for the word, to save power. Hold BOOT instead.
 
 * **Say "Hey Muse", then your question:** A short pause sends it. You get
   the same answer as the walkie-talkie.
 * **Private by design:** The word is recognized on the keychain itself, so
   nothing leaves it until it hears "Hey Muse".
 
-## Other gestures
+## Gestures
 
 """)
     for g, label, mocks, text in section_rows():
-        md.append(f"* **{label}:** {text}\n  " + " ".join(f"![{label}]({md_img[m]})" for m in mocks) + "\n")
+        md.append(f"* **{label}:** {text}\n" + ("  " + " ".join(f"![{label}]({md_img[m]})" for m in mocks) + "\n" if mocks else ""))
     md.append(f"""
-### The status line
+### How it moves
 
-![Status line]({md_img['status']})
+Everything you drag follows your finger one to one, like an iPhone. Let go
+and it carries on at your finger's speed: a quick flick opens or closes
+from a short drag, pulling past the end stretches like a rubber band, and
+a soft spring settles it without a jump. The Apps page, the chat, the
+panels and the Pals pages all move this way.
 
-* **What it shows:** Battery, Wi-Fi, and how many files are waiting to sync.
-* **When:** For a few seconds whenever it wakes up: a tap, a double-tap,
-  picking it up, or BOOT.
+## Apps
+
+### Apps page
+
+![Apps page]({md_img['apps']})
+
+* **Swipe up on home:** The Apps page covers the pal.
+  * **Status bar:** Wi-Fi, the time (from the internet) and battery (just
+    a bolt while it charges), plus a green dot while Recording is on.
+  * **Tiles:** Chat, Pals and Settings. Each one squishes when you press it.
+* **Close it:** Pull down from anywhere.
+
+### Pals
+
+![Pals]({md_img['pals']})
+
+* **Swipe left or right:** One pal per page, full size. The next one slides
+  in with your finger, and its name follows the page in view.
+* **Choose:** Makes that pal yours, and the keychain remembers it. Your
+  current pal has a green check instead.
+  * A pal that isn't on the card yet says "Not on card".
+* **Close it:** Swipe up from the bottom.
 
 ### Settings
 
 ![Settings]({md_img['settings']})
 
-* **Swipe up, then Settings:** A status screen with battery, Wi-Fi, the Mac
-  bridge, files waiting to sync and always-on.
-  * It updates every second while it's open. Swipe down to close it.
+* **A status screen:** Battery, Wi-Fi, the Mac bridge, files waiting to
+  sync, and Recording.
+  * It updates every second while it's open.
+* **Close it:** Swipe up from the bar at the bottom.
 
 ## Buttons and gestures
 
 | Do this | It does |
 |---|---|
 | Hold BOOT, talk, let go | **Walkie-talkie:** ask Claude |
-| Tap BOOT | Wakes it, or stops a note that's recording |
-| Say "Hey Muse", then talk | **Wake word:** ask Claude (plugged in only) |
-| Swipe up, Notetaker, Start | **Note-taking** |
-| Press PWR | **Always-on** recording on or off |
+| Tap BOOT | Wakes the screen. It never starts anything |
+| Press PWR | **Recording** (always-on) on or off |
 | Hold PWR several seconds | Power off |
-| Tap the screen, double-tap the case, or pick it up | Wakes it and shows the status line |
-| Swipe down | **Chat:** your latest exchange, scroll up for older ones |
-| Swipe up | **Tray:** Notetaker and Settings |
-| Swipe up in the chat, or drag up from the small critter | Closes the chat |
-| Swipe down on Notetaker or Settings | Closes it |
-
-Sheets follow your finger and spring open or shut when you let go.
+| Tap the screen, double-tap the case, or pick it up | Wakes it |
+| Swipe up | **Apps:** Chat, Pals and Settings |
+| Pull down on Apps | Closes it |
+| Swipe down | **Chat:** your latest exchange, drag for older ones |
+| Swipe up in the chat | Closes it |
+| Swipe left or right on Pals | The next pal |
+| Swipe up from the bottom of Pals or Settings | Back home |
+| Say "Hey Muse", then talk | **Wake word:** ask Claude (milestone 6, plugged in) |
 
 ## The critters and their poses
 
-Pick one with `CONFIG_PUFFS_SPRITE_SET`: **Tansy** the fox, **Flurry** the
-snowman or **Juniper** the reindeer. All three have the same poses.
+Pick one on the Pals page: **Tansy** the fox, **Flurry** the snowman or
+**Juniper** the reindeer. All three have the same cartoon poses.
 
 | Pose | | When you see it |
 |---|---|---|
@@ -602,15 +644,13 @@ snowman or **Juniper** the reindeer. All three have the same poses.
     for st, label, text in POSES:
         md.append(f"| {label} | ![{label}]({md_img['tansy-' + st]}) | {text} |\n")
     if "tansy-sleep8" in md_img:
-        md.append(f"\n![8-color doze]({md_img['tansy-sleep8']})\n\nWhile dozing, the screen drops to 8 colors to save power and the critter switches to a dithered picture.\n")
+        md.append(f"\n![8-color doze]({md_img['tansy-sleep8']})\n\nDozing in 8 colors saves power, with the critter as a dithered picture. It's off by default for now (`CONFIG_PUFFS_DOZE_8_COLOR`).\n")
     md.append("""
-When it's talking, its mouth moves.
-
 ## Power and sleep
 
 * **Plugged in:**
   * Never sleeps deeply.
-  * Dozes after 2 minutes (dim, 8 colors).
+  * Dozes after 2 minutes (dimmed).
   * Screen off after 10 more minutes.
 * **On battery:**
   * Dozes after 2 minutes.
@@ -624,27 +664,56 @@ When it's talking, its mouth moves.
 
 ## On your Mac
 
-Two small Python programs in `companion/`:
+Two small Python programs in `companion/`, run from their own virtual
+environment. Sign in to Claude once with `ant auth login` (or set
+`ANTHROPIC_API_KEY`).
+
+```bash
+cd companion
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+ant auth login
+.venv/bin/python puffs_bridge.py     # leave it running
+.venv/bin/python puffs_sync.py       # collects recordings while it's plugged in
+```
 
 * **puffs_sync.py:** Collects recordings over Wi-Fi when the keychain is
   plugged in, transcribes them with whisper.cpp, and writes Markdown.
+  * It copies the audio over even before whisper.cpp is set up; the
+    keychain keeps its copy until it's transcribed.
 * **puffs_bridge.py:** Answers quick asks.
-  * Captions, transcript, Claude, and the voice (macOS voices, played on the
-    keychain's speaker).
+  * Captions, transcript and Claude.
   * The weather (Apple Weather via a Shortcut called "Puffs Weather") and
     today's suggestion (`Puffs/Today.md`).
   * Mac jobs started with `puffs_bridge.py run -- <command>`, which show the
     working pose and ping when done.
+  * Each time the keychain checks in, the bridge notes its address in
+    `~/.config/puffs/board_ip`.
+
+### Tools
+
+In `tools/`, run with `python3`:
+
+* **puffs_upload_pals.py:** Sends new pal animations over Wi-Fi, so the
+  card can stay in the keychain.
+  * Files go to `puffs/sprites/<pal>.new` and swap in once they've all
+    arrived. The old set is kept as `<pal>.old-N`; nothing is deleted.
+* **puffs_wifi_test.py:** Status, the file list, and a copy of one
+  recording. It never deletes anything or prints secrets.
+* **set_sync_token.py:** Writes one random sync token to both the firmware
+  settings and the Mac config.
+* **Finding the keychain:** The tools try `puffs.local` first, then the
+  address the bridge last saw (`board_ip`), because the router can hand
+  out a new one. `--host` overrides both. Nothing is hardcoded.
 
 ### What lands in your vault (under `Puffs/`)
 
 | File | What's in it |
 |---|---|
-| `Notes/<date time> <title>.md` | Each note: summary, decisions, action items, transcript |
-| `Daily/<date>.md` | Always-on transcripts by time, plus links to that day's notes |
+| `Daily/<date>.md` | Always-on transcripts by time |
 | `Conversations/<date>.md` | Every quick ask: your question and Claude's answer |
 | `Log.md` | One line per thing done, and Mac jobs starting and finishing |
 | `Today.md` | The suggestion shown on the keychain (you or your morning brief write it) |
+| `Notes/<date time> <title>.md` | Each note, when the Notetaker is on: summary, decisions, action items, transcript |
 
 Original audio is kept in `~/Puffs/audio`.
 
@@ -655,14 +724,17 @@ Original audio is kept in `~/Puffs/audio`.
   to summarize.
 * **Wake word:** Runs on the keychain. Nothing leaves until it hears "Hey Muse".
 * **Git:** No keys, Wi-Fi passwords or personal details. Secrets live in
-  `firmware/config/secrets.cfg` (ignored) and a pre-commit check blocks leaks.
+  `firmware/config/secrets.cfg` and `~/.config/puffs/config.json` (both
+  ignored), and a pre-commit check blocks leaks.
 
 ## Not done yet
 
-* **Later:** Camera, the yes/no card in real use, routing "add to my list"
-  into specific lists, and a hi-fi (path-traced) critter.
-* **Hardware:** None of this has run on the real board yet. The first test
-  is the day-one self-test (`./flash.sh 0`).
+* **Later:** Camera, the speaker, the yes/no card in real use, and routing
+  "add to my list" into specific lists.
+* **Security:** Signed requests, so the sync token never crosses Wi-Fi, are
+  built but not merged. Flash encryption is still undecided.
+* **On the board:** The milestone 5 talk build runs with Wi-Fi, at about
+  35 to 37 frames a second with about 90 KB of fast memory free.
 """)
     (DOCS / "GUIDE.md").write_text("".join(md))
 
@@ -903,7 +975,7 @@ def md_to_html(md: str, data) -> str:
     for sec in sections:
         title, tokens = sec["title"], sec["tokens"]
         if title == "The critters and their poses":
-            tokens = [t for t in tokens if not (t[0] == "p" and t[1].startswith("While dozing"))]
+            tokens = [t for t in tokens if not (t[0] == "p" and t[1].startswith("Dozing in 8 colors"))]
         if title == "The idea":
             idea = " ".join(v for k, v in tokens if k == "p")
             continue
@@ -941,8 +1013,8 @@ def md_to_html(md: str, data) -> str:
         if title == "The critters and their poses":
             s8 = data.get("tansy-sleep8")
             if s8:
-                body.append(f'<div class="doze"><img src="{s8}" alt="8-color doze"><p class="lede">While dozing, the screen drops to 8 colors to save power, and the critter switches to a dithered picture.</p></div>')
-        alt = ' class="alt"' if title in ("The critters and their poses", "Wake word", "Power and sleep", "Privacy") else ""
+                body.append(f'<div class="doze"><img src="{s8}" alt="8-color doze"><p class="lede">Dozing in 8 colors saves power, with the critter as a dithered picture. It&#39;s off by default for now (<code>CONFIG_PUFFS_DOZE_8_COLOR</code>).</p></div>')
+        alt = ' class="alt"' if title in ("The critters and their poses", "Wake word", "Apps", "Power and sleep", "Privacy") else ""
         out.append(f'<section id="{sid}"{alt}><div class="wrap"><h2>{html.escape(title)}</h2>{"".join(body)}</div></section>')
 
     hero = (f'<header class="hero"><div class="wrap"><div><h1>Puffs, a pocket pal that <span>keeps everything yours</span></h1>'
@@ -961,7 +1033,7 @@ def md_to_html(md: str, data) -> str:
             f'<nav aria-label="Sections"><div class="wrap">{"".join(nav)}</div></nav><main>'
             + "\n".join(out) +
             '</main><footer><div class="wrap">Built by <code>tools/build_guide.py</code>, which also writes the README and docs/GUIDE.md. '
-            'MIT licensed. <a href="https://github.com/TrainUndrwater/puffs-keychain">Source on GitHub</a>.</div></footer></body></html>\n')
+            'MIT licensed. Fonts: Inter v4.1 by Rasmus Andersson and Montserrat, both SIL Open Font License 1.1. <a href="https://github.com/TrainUndrwater/puffs-keychain">Source on GitHub</a>.</div></footer></body></html>\n')
 
 
 if __name__ == "__main__":
