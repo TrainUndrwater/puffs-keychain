@@ -21,6 +21,7 @@
 void nav_init(lv_obj_t *home);
 void nav_tick(void);                       // ~10x per second: timer, button state
 void nav_home(void);
+int nav_brightness(void);                  // the Apps slider, 10-100 % (saved)
 void nav_show_notetaker(void);            // the one "a note is recording" view                       // back to the plain home screen
 bool nav_on_home(void);
 bool nav_panel_open(void);                 // an app, the chat or the Apps page is up                    // home with the tray closed

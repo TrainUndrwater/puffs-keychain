@@ -112,7 +112,7 @@ static void screen_wake(void)
     if (s_screen != SCREEN_AWAKE) {
         board_display_idle(false);   // back to full color
         avatar_set_low_color(false);
-        bsp_display_brightness_set(CONFIG_PUFFS_BRIGHTNESS);
+        bsp_display_brightness_set(nav_brightness());
         lv_obj_invalidate(lv_screen_active());
         bsp_display_unlock();
     }
@@ -129,7 +129,7 @@ static void screen_maybe_sleep(bool busy)
     if (s_screen == SCREEN_AWAKE && idle > CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000) {
         nav_home();                    // doze on the home screen
         bsp_display_lock(-1);
-        bsp_display_brightness_set(CONFIG_PUFFS_SLEEP_BRIGHTNESS);
+        bsp_display_brightness_set(LV_MAX(3, CONFIG_PUFFS_SLEEP_BRIGHTNESS * nav_brightness() / 100));   // doze dims relative to the slider
 #if CONFIG_PUFFS_DOZE_8_COLOR
         if (board_display_idle(true) == ESP_OK) avatar_set_low_color(true);   // 8 colors, lower power
 #endif
@@ -234,7 +234,7 @@ void app_main(void)
 
     if (MILESTONE == 0) {
         bsp_display_backlight_on();
-        bsp_display_brightness_set(CONFIG_PUFFS_BRIGHTNESS);
+        bsp_display_brightness_set(nav_brightness());
         selftest_run();   // never returns
     }
 
@@ -253,7 +253,7 @@ void app_main(void)
     lv_obj_invalidate(lv_screen_active());
     lv_refr_now(NULL);   // black (or the first fox frame) is now in the panel
     bsp_display_backlight_on();
-    bsp_display_brightness_set(CONFIG_PUFFS_BRIGHTNESS);
+    bsp_display_brightness_set(nav_brightness());
     bsp_display_unlock();
     ESP_LOGI(TAG, "screen up: internal RAM free %u KB (largest block %u KB)",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),

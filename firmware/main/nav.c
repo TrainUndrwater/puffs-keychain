@@ -504,12 +504,86 @@ static lv_obj_t *app_tile(int i, int cx, int cy, uint32_t color, const char *sym
     return t;
 }
 
+// ------------------------------------------------- brightness (Apps drawer)
+// Control Center style: a wide pill with a sun; drag anywhere on it and the
+// fill follows the finger. 10-100 %, saved in NVS ("puffs"/"bright").
+#define BRIGHT_W   230
+#define BRIGHT_H   44
+#define BRIGHT_MIN 10
+static lv_obj_t *s_bright, *s_bright_fill;
+static int s_bright_pct = 100;
+
+int nav_brightness(void) { return s_bright_pct; }
+
+static void bright_show(void)
+{
+    if (s_bright_fill) lv_obj_set_width(s_bright_fill, BRIGHT_H + (BRIGHT_W - BRIGHT_H) * (s_bright_pct - BRIGHT_MIN) / (100 - BRIGHT_MIN));
+}
+
+static void bright_cb(lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_point_t p;
+    lv_indev_get_point(lv_indev_active(), &p);
+    if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING) {
+        lv_area_t a;
+        lv_obj_get_coords(s_bright, &a);
+        int x = p.x - a.x1 - BRIGHT_H / 2;
+        int pct = BRIGHT_MIN + x * (100 - BRIGHT_MIN) / (BRIGHT_W - BRIGHT_H);
+        pct = pct < BRIGHT_MIN ? BRIGHT_MIN : pct > 100 ? 100 : pct;
+        if (pct != s_bright_pct) {
+            s_bright_pct = pct;
+            bright_show();
+            bsp_display_brightness_set(pct);
+        }
+    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        nvs_handle_t n;
+        if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) {
+            nvs_set_u8(n, "bright", (uint8_t)s_bright_pct);
+            nvs_commit(n);
+            nvs_close(n);
+        }
+        ESP_LOGI("nav", "brightness %d%%", s_bright_pct);
+    }
+}
+
+static void bright_build(void)
+{
+    nvs_handle_t n;
+    uint8_t v = 100;
+    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "bright", &v); nvs_close(n); }
+    s_bright_pct = v < BRIGHT_MIN ? BRIGHT_MIN : v > 100 ? 100 : v;
+    s_bright = box(s_apps, BRIGHT_W, BRIGHT_H, LV_RADIUS_CIRCLE, 0x3A3A3C);
+    at(s_bright, 233, 404);
+    lv_obj_set_style_clip_corner(s_bright, true, 0);
+    lv_obj_add_flag(s_bright, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(s_bright, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    s_bright_fill = box(s_bright, BRIGHT_W, BRIGHT_H, LV_RADIUS_CIRCLE, 0xFFFFFF);
+    lv_obj_align(s_bright_fill, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_remove_flag(s_bright_fill, LV_OBJ_FLAG_CLICKABLE);
+    // a small sun at the left, on the fill: grey disc and eight rays
+    lv_obj_t *sun = box(s_bright, 12, 12, LV_RADIUS_CIRCLE, 0x8E8E93);
+    lv_obj_align(sun, LV_ALIGN_LEFT_MID, 16, 0);
+    lv_obj_remove_flag(sun, LV_OBJ_FLAG_CLICKABLE);
+    for (int i = 0; i < 8; i++) {
+        float ang = i * 3.14159f / 4;
+        lv_obj_t *ray = box(s_bright, 3, 3, LV_RADIUS_CIRCLE, 0x8E8E93);
+        lv_obj_align(ray, LV_ALIGN_LEFT_MID, 16 + 4 + (int)(10 * cosf(ang)), (int)(10 * sinf(ang)));
+        lv_obj_remove_flag(ray, LV_OBJ_FLAG_CLICKABLE);
+    }
+    lv_obj_add_event_cb(s_bright, bright_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(s_bright, bright_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(s_bright, bright_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(s_bright, bright_cb, LV_EVENT_PRESS_LOST, NULL);
+    bright_show();
+}
+
 static void build_apps(void)
 {
     s_apps = new_screen();   // opaque, full screen, hidden
     lv_obj_set_style_bg_color(s_apps, lv_color_hex(A_BG), 0);
 
-    lv_obj_t *chat = app_tile(TILE_CHAT, 109, 165, A_CHAT, NULL, "Chat", false);
+    lv_obj_t *chat = app_tile(TILE_CHAT, 109, 135, A_CHAT, NULL, "Chat", false);
     // a speech bubble, iMessage style: a wide oval with a small tail at the
     // bottom left (a square turned 45 degrees, half tucked under the oval).
     // The page is static, so the turned square costs nothing per frame.
@@ -522,7 +596,7 @@ static void build_apps(void)
     lv_obj_align(bub, LV_ALIGN_CENTER, 0, -6);
     lv_obj_remove_flag(bub, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(tail, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_t *pals = app_tile(TILE_PALS, 233, 165, A_PALS, NULL, "Pals", false);
+    lv_obj_t *pals = app_tile(TILE_PALS, 233, 135, A_PALS, NULL, "Pals", false);
     // (no clip_corner: the picture has its rounded corners baked in)
     // a simple face until the pal's own picture loads from the card
     s_pal_tile_face = box(pals, 88, 88, LV_RADIUS_CIRCLE, 0xFFFFFF);
@@ -533,10 +607,10 @@ static void build_apps(void)
     }
     s_pal_tile_img = lv_image_create(pals);
     lv_obj_remove_flag(s_pal_tile_img, LV_OBJ_FLAG_CLICKABLE);
-    app_tile(TILE_SETTINGS, 168, 318, A_SET, LV_SYMBOL_SETTINGS, "Settings", false);
+    app_tile(TILE_SETTINGS, 168, 288, A_SET, LV_SYMBOL_SETTINGS, "Settings", false);
     // Light / Dark: a half-moon (a white disc with a tile-coloured disc over it)
     // Recording (always-on listening): green while on, grey while off; saved
-    s_rec_tile = app_tile(TILE_REC, 357, 165, A_SET, NULL, "Recording", false);
+    s_rec_tile = app_tile(TILE_REC, 357, 135, A_SET, NULL, "Recording", false);
     lv_obj_t *ring = box(s_rec_tile, 64, 64, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(ring, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_color(ring, lv_color_white(), 0);
@@ -547,7 +621,7 @@ static void build_apps(void)
     lv_obj_remove_flag(ring, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(s_rec_dot, LV_OBJ_FLAG_CLICKABLE);
     rec_tile_refresh();
-    lv_obj_t *th = app_tile(TILE_THEME, 298, 318, A_THEME, NULL, "Dark", false);
+    lv_obj_t *th = app_tile(TILE_THEME, 298, 288, A_THEME, NULL, "Dark", false);
     s_theme_label = lv_obj_get_child(s_apps, lv_obj_get_index(th) + 1);   // the name under it
     lv_obj_t *moon = box(th, 60, 60, LV_RADIUS_CIRCLE, 0xFFFFFF);
     lv_obj_center(moon);
@@ -556,6 +630,7 @@ static void build_apps(void)
     lv_obj_remove_flag(moon, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(s_theme_cut, LV_OBJ_FLAG_CLICKABLE);
 
+    bright_build();
     lv_obj_t *grab = box(s_apps, 120, 6, 3, 0xA8A8AD);   // grabber pill at the top (as wide as chat's): drag down to close
     at(grab, 233, 26);
 }
@@ -2016,6 +2091,7 @@ static const tpair_t T_BG[] = {
     { 0x6A6662, 0xBDBDC2 },   // home bars
     { 0xA8A8AD, 0xC6C6CB },   // Apps grabber
     { 0x6E6862, 0xE5E5EA },   // toast
+    { 0x3A3A3C, 0xD1D1D6 },   // brightness track
 };
 static const tpair_t T_TEXT[] = {
     { 0xFFFFFF, 0x000000 },
