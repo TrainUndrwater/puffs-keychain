@@ -304,6 +304,7 @@ void app_main(void)
     int64_t last_power = 0;
     bool syncing = false;
     enum { TALK_IDLE, TALK_ASKING, TALK_WAITING, TALK_SPEAKING } talk = TALK_IDLE;
+    bool home_listening = false;   // home follow-up window, mics open
     bool ambient_before_talk = false;
     bool plugged = true;             // on USB power (shelf mode); assume so until read
     bool on_battery = false;         // battery and no USB: deep sleep when idle
@@ -494,6 +495,7 @@ void app_main(void)
                 if (talk == TALK_ASKING && !ask_by_voice) {
                     size_t n;
                     audio_ptt_end(&n);
+                    audio_chime(false);   // "stopped listening"
                     talk_finish(n);
                     talk = TALK_WAITING;
                     // thinking pose, "One sec..." and what you said so far, on the pal;
@@ -651,7 +653,7 @@ void app_main(void)
         if (overlay == MOOD_WAKE && (talk != TALK_IDLE || audio_note_active())) overlay_until = 0;
         if (now_ms() < overlay_until)            mood = overlay;
         else if (confirm_pending)                mood = MOOD_CONFIRM;
-        else if (talk == TALK_ASKING)            mood = MOOD_ASKING;
+        else if (talk == TALK_ASKING || home_listening) mood = MOOD_ASKING;   // follow-up window: mic badge + bars
         else if (talk == TALK_WAITING)           mood = MOOD_WORKING;   // on its laptop (owner, 9 Dec)
         else if (talk == TALK_SPEAKING)          mood = MOOD_TALKING;
         else if (audio_note_active())            mood = MOOD_NOTE;
@@ -733,12 +735,7 @@ void app_main(void)
                 hf = false;
             }
             nav_chat_handsfree(hf && !home_hf);
-            {   // on home: a small "Listening…" under the pal while it waits for you
-                static bool home_shown;
-                if (hf && home_hf && !home_shown) { avatar_set_status("Listening…"); status_until = home_conv_until; }
-                else if (home_shown && !(hf && home_hf)) { avatar_set_status(NULL); status_until = 0; }
-                home_shown = hf && home_hf;
-            }
+            home_listening = hf && home_hf;   // the mic badge and bars say it, no text (owner, 9 Dec)
             if (hf && audio_voice_run_ms() >= 700) {   // a real start of speech, not a bump or a cough
                 hf_after = now_ms() + 2000;   // one ask per utterance
                 ESP_LOGI(TAG, "hands-free: you started talking%s", home_hf ? " (home)" : "");
@@ -746,6 +743,8 @@ void app_main(void)
             }
             if (home_conv_until && now_ms() >= home_conv_until && talk == TALK_IDLE) {
                 home_conv_until = 0;
+                home_listening = false;
+                audio_chime(false);   // "stopped listening": the same two notes, falling
                 ESP_LOGI(TAG, "home conversation: no follow-up, stopped listening");
             }
             if (reply_until && now_ms() >= reply_until && talk == TALK_IDLE) {
@@ -782,12 +781,12 @@ void app_main(void)
             if (done || nothing) {
                 size_t n;
                 audio_ptt_end(&n);
-                ESP_LOGI(TAG, "ask: %s after %lld ms (voice heard %d, quiet %u ms)", nothing ? "cancelled, nothing sent" : "sent",
-                         t, ask_heard_voice, (unsigned)quiet);
+                ESP_LOGI(TAG, "ask: %s after %lld ms, %u samples (voice heard %d, quiet %u ms)", nothing ? "cancelled, nothing sent" : "sent",
+                         t, (unsigned)n, ask_heard_voice, (unsigned)quiet);
+                audio_chime(false);   // "stopped listening", every time (owner, 9 Dec)
                 if (nothing && !ask_handsfree && !tap_end) {   // never just give up silently (owner, 9 Dec)
                     avatar_set_status("I didn't catch that");
                     status_until = now_ms() + 3000;
-                    audio_chime(false);
                 }
                 ask_tap = tap_end = false;
                 talk_finish(nothing ? 0 : n);   // 0 = cancelled quietly
@@ -829,6 +828,12 @@ void app_main(void)
         STAGE("nav");
         nav_tick();
         STAGE("screen");
+        // any touch (a tap, a swipe up to Apps or down to Settings) wakes the
+        // screen to your brightness, and counts as use (owner, 9 Dec)
+        if (lv_display_get_inactive_time(NULL) < 400) {
+            if (s_screen != SCREEN_AWAKE) ESP_LOGI(TAG, "screen: touched while dozing");
+            screen_wake();
+        }
         screen_maybe_sleep(audio_note_active() || syncing || talk != TALK_IDLE || now_ms() < home_conv_until);
         vTaskDelay(pdMS_TO_TICKS(100));
     }

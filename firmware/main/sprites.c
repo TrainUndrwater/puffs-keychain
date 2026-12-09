@@ -468,7 +468,7 @@ static void stamp_overlay(uint8_t *buf, int w, int h)
 // frames, loaded into PSRAM beforehand, and the voice bars move by stamping
 // the shown frame again.
 static uint8_t *load_still_file(const char *path, int *w, int *h, bool player);
-static uint8_t *s_talk_still[2];          // SPR_LISTENING, SPR_THINKING
+static uint8_t *s_talk_still[2];          // SPR_LISTENING, SPR_WORKING (the laptop "One sec", owner 9 Dec)
 static char s_talk_still_dir[64];
 static sprite_state_t s_still_shown = SPR_COUNT;
 
@@ -476,7 +476,7 @@ static void load_talk_stills(void)
 {
     if (!strcmp(s_talk_still_dir, s_dir)) return;   // this pal's are loaded
     strlcpy(s_talk_still_dir, s_dir, sizeof(s_talk_still_dir));
-    static const sprite_state_t st[2] = { SPR_LISTENING, SPR_THINKING };
+    static const sprite_state_t st[2] = { SPR_LISTENING, SPR_WORKING };
     for (int i = 0; i < 2; i++) {
         heap_caps_free(s_talk_still[i]);
         char path[96];
@@ -488,7 +488,7 @@ static void load_talk_stills(void)
             s_talk_still[i] = NULL;
         }
     }
-    ESP_LOGI(TAG, "quick-ask stills: listening %s, thinking %s",
+    ESP_LOGI(TAG, "quick-ask stills: listening %s, laptop %s",
              s_talk_still[0] ? "yes" : "no", s_talk_still[1] ? "yes" : "no");
 }
 
@@ -777,19 +777,19 @@ static uint8_t *load_still_file(const char *path, int *w, int *h, bool player)
     size_t bytes = (size_t)hd.w * hd.h * 2;
     uint8_t *buf = heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM), *stage = NULL;
     bool ok = buf && lseek(fd, sizeof(hd), SEEK_SET) == sizeof(hd);
+    if (!buf) ESP_LOGW(TAG, "still %s: no room for %u KB (PSRAM largest %u KB)", path, (unsigned)(bytes / 1024),
+                       (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
     if (ok && hd.version == 2) {
+        // row by row, straight into the picture: no second whole-frame buffer
+        // (that one failed once PSRAM got tight: pals "Not on card", 9 Dec)
         uint32_t len = 0;
-        stage = heap_caps_malloc(bytes + hd.h * 4, MALLOC_CAP_SPIRAM);
-        ok = stage && read(fd, &len, 4) == 4 && len <= bytes + hd.h * 4 && read_all_b(fd, stage, len, player) == len;
-        // unpack without the span bookkeeping (buffer starts black)
-        const uint8_t *p = stage, *end = stage + len;
+        ok = read(fd, &len, 4) == 4 && len <= bytes + hd.h * 4;
         for (int y = 0; ok && y < hd.h; y++) {
-            if (end - p < 4) { ok = false; break; }
-            uint16_t x0 = p[0] | p[1] << 8, n = p[2] | p[3] << 8;
-            p += 4;
-            if (x0 + n > hd.w || end - p < n * 2) { ok = false; break; }
-            memcpy(buf + ((size_t)y * hd.w + x0) * 2, p, n * 2);
-            p += n * 2;
+            uint8_t rh[4];
+            if (read(fd, rh, 4) != 4) { ok = false; break; }
+            uint16_t x0 = rh[0] | rh[1] << 8, n = rh[2] | rh[3] << 8;
+            if (x0 + n > hd.w) { ok = false; break; }
+            if (n && read_all_b(fd, buf + ((size_t)y * hd.w + x0) * 2, n * 2, player) != (size_t)n * 2) { ok = false; break; }
         }
     } else if (ok) {
         ok = read_all_b(fd, buf, bytes, player) == bytes;

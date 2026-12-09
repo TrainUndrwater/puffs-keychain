@@ -271,6 +271,8 @@ static void talk_task(void *arg)
     }
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
+    ESP_LOGI(TAG, "ask %s: %u samples captured, %u sent%s", result == 1 ? "answered" : result == 2 ? "dropped (too short)" : "failed",
+             (unsigned)s_total, (unsigned)(s_total), *s_err ? "" : "");
     s_busy = false;
     app_post(EV_TALK_DONE, result);
     vTaskDeleteWithCaps(NULL);
