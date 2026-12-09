@@ -719,6 +719,7 @@ void avatar_tick(void)
 // head and the words the Mac heard at the bottom, on a black pill so they
 // read over the pal. Small opaque boxes (no masks): cheap to draw over the
 // frames.
+LV_FONT_DECLARE(inter_black_24_rec);   // Inter Black, only the letters of "Recording"
 LV_FONT_DECLARE(puffs_font_bold_22);
 #define COL_CREAM     0xF3EDE4
 #define COL_CREAM_INK 0x2A2724
@@ -828,10 +829,10 @@ void avatar_set_always_on(bool on)
         lv_obj_set_style_bg_opa(s_aon_label, LV_OPA_COVER, 0);
         lv_obj_remove_flag(s_aon_label, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_t *txt = lv_label_create(s_aon_label);
-        lv_obj_set_style_text_font(txt, &puffs_font_bold_22, 0);
+        lv_obj_set_style_text_font(txt, &inter_black_24_rec, 0);   // heaviest weight (owner)
         lv_obj_set_style_text_color(txt, lv_color_hex(COL_AON), 0);   // bold green on black
         lv_label_set_text(txt, "Recording");
-        lv_obj_align(txt, LV_ALIGN_TOP_MID, 0, 6);   // in the wider top part of the slice
+        lv_obj_align(txt, LV_ALIGN_TOP_MID, 0, 3);   // in the wider top part of the slice
         // The ring is a plain circle border, not an arc: an arc on top of the
         // whole screen was re-masked under every fox frame (renders went
         // from ~25 to ~120 ms). A border only touches its 5 px edge rows.

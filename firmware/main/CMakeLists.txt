@@ -23,6 +23,7 @@ idf_component_register(
         "inter_bold_28.c"
         "inter_semibold_22.c"
         "inter_semibold_36.c"
+        "inter_black_24_rec.c"
     INCLUDE_DIRS "."
     REQUIRES
         esp_driver_gpio esp_driver_i2c esp_driver_sdmmc esp_timer nvs_flash fatfs vfs
