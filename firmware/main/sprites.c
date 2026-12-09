@@ -721,6 +721,19 @@ static void player_task(void *arg)
             // after Recording went off, 9 Dec)
             spans_full(slot);
         }
+        if (frame == 40 || frame == 400) {   // green-line hunt (9 Dec): is it in the pal's own picture?
+            const uint16_t *b = (const uint16_t *)s_buf[slot];
+            int green = 0, first = -1;
+            for (int y = s_h * 3 / 4; y < s_h; y++)
+                for (int x = 0; x < s_w; x++) {
+                    uint16_t v = b[(size_t)y * s_w + x];
+                    v = (uint16_t)((v >> 8) | (v << 8));   // the frames are byte-swapped for the panel
+                    int r = v >> 11, g = (v >> 5) & 63, bl = v & 31;
+                    if (g > 40 && r < 14 && bl < 20) { green++; if (first < 0) first = y; }
+                }
+            ESP_LOGW(TAG, "green-line hunt: frame %d of %dx%d, %d green px in the bottom quarter (first row %d); overlay %d ring2 %d voice %d",
+                     frame, s_w, s_h, green, first, s_ov_on, s_r2_on, s_voice_on);
+        }
         bsp_display_lock(-1);
         show_slot(slot);
         bsp_display_unlock();

@@ -7,6 +7,7 @@
 #include "sprites.h"
 #include "esp_random.h"
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 
 // ------------------------------------------------------------------ palette
 
@@ -825,6 +826,7 @@ static bool s_aon_on, s_covered;   // recording indicator wanted / an app is ove
 void avatar_set_always_on(bool on)
 {
     if (on == s_aon && s_aon_ring) return;
+    ESP_LOGI("avatar", "Recording ring/band %s (sprites %d, first %d)", on ? "ON" : "off", sprites_active(), s_aon_ring == NULL);
     s_aon = on;
     bsp_display_lock(-1);
     if (!s_aon_ring) {

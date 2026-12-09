@@ -13,6 +13,7 @@
 #include "bsp/esp-bsp.h"
 #include "bsp/display.h"
 #include <string.h>
+#include <math.h>
 #include "app.h"
 #include "audio.h"
 #include "avatar.h"
@@ -310,6 +311,8 @@ void app_main(void)
     const int64_t booted_at = now_ms();
     bool ask_handsfree = false;      // this ask started by itself in Messages (no BOOT)
     bool ask_by_voice = false;       // this ask began with the wake word, so silence ends it
+    bool ask_tap = false;            // this ask began with a BOOT press: a pause (or a second press) ends it
+    bool tap_end = false;            // the second press came
     bool ask_heard_voice = false;
     int64_t ask_started = 0;
     bool confirm_pending = false;
@@ -373,10 +376,14 @@ void app_main(void)
             }
             switch (ev.type) {
             case EV_BTN_NOTE:
-                // A BOOT tap never starts anything: holding BOOT is the walkie-talkie,
-                // and notes start from the tray (swipe up, Notetaker, Start).
-                // A tap only wakes the screen, or stops a note that's recording.
-                if (MILESTONE == 1) {
+                // A BOOT press starts listening; it ends when you pause, or at a
+                // second press (owner, 9 Dec). Holding BOOT still works as before.
+                // A press while a note records stops the note.
+                if (MILESTONE >= 5 && talk == TALK_ASKING && ask_tap) {
+                    tap_end = true;   // send now (or cancel if nothing was said)
+                } else if (MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active()) {
+                    app_post(EV_PTT_START, 3);   // 3 = a press, not a hold
+                } else if (MILESTONE == 1) {
                     demo_mood = (demo_mood + 1) % MOOD_COUNT;
                     overlay = (mood_t)demo_mood;
                     overlay_until = now_ms() + 600000;
@@ -427,8 +434,12 @@ void app_main(void)
                 break;
             case EV_WAKE_WORD:
             case EV_PTT_START:
-                if (MILESTONE >= 5 && talk == TALK_IDLE) {
-                    ask_by_voice = (ev.type == EV_WAKE_WORD);
+                if (MILESTONE >= 5 && talk == TALK_ASKING && ask_tap && ev.type == EV_PTT_START) {
+                    tap_end = true;   // holding BOOT while a press listens: same as a second press
+                } else if (MILESTONE >= 5 && talk == TALK_IDLE) {
+                    ask_tap = ev.type == EV_PTT_START && ev.arg == 3;
+                    tap_end = false;
+                    ask_by_voice = (ev.type == EV_WAKE_WORD) || ask_tap;
                     // hands-free in Messages (arg 2): you're already talking, silence ends it
                     bool handsfree = ev.type == EV_WAKE_WORD && ev.arg == 2;
                     ask_heard_voice = handsfree;
@@ -444,7 +455,9 @@ void app_main(void)
                     // Wi-Fi carries the question from here on: the pal stops
                     // reading the card (listening/thinking come from stills)
                     sprites_hold(SPRITES_HOLD_TALK, true);
-                    if (handsfree) audio_ptt_begin_preroll();   // the words that set it off are kept
+                    // the words that set it off are kept; a press keeps the ~1.5 s before it too,
+                    // so you can start talking as you press
+                    if (handsfree || ask_tap) audio_ptt_begin_preroll();
                     else audio_ptt_begin();
                     if (talk_start()) {
                         talk = TALK_ASKING;
@@ -620,6 +633,18 @@ void app_main(void)
             shown = mood;
         }
         STAGE("mood");
+        {   // green line at the bottom after boot, gone once any sheet opens (owner, 9 Dec):
+            // repaint the whole screen once, a few seconds in, the way a sheet does
+            static bool repainted;
+            if (!repainted && now_ms() > 5000) {
+                repainted = true;
+                bsp_display_lock(-1);
+                lv_obj_invalidate(lv_screen_active());
+                lv_obj_invalidate(lv_layer_top());
+                bsp_display_unlock();
+                ESP_LOGI(TAG, "green-line: whole screen repainted once");
+            }
+        }
         if (status_until && now_ms() > status_until) {
             avatar_set_status(NULL);
             status_until = 0;
@@ -686,8 +711,12 @@ void app_main(void)
             int64_t t = now_ms() - ask_started;
             uint32_t quiet = audio_quiet_ms();
             if (t > 700 && quiet < 200) ask_heard_voice = true;   // past the wake word itself
-            bool done = (ask_heard_voice && quiet >= WAKE_END_SILENCE) || t >= WAKE_MAX_MS;
-            bool nothing = !ask_heard_voice && t >= WAKE_NO_SPEECH;
+            bool done = (ask_heard_voice && quiet >= WAKE_END_SILENCE) || t >= (ask_tap ? 15000 : WAKE_MAX_MS);
+            bool nothing = !ask_heard_voice && t >= (ask_tap ? 15000 : WAKE_NO_SPEECH);
+            if (tap_end) {   // second press: send what you said, or cancel if nothing yet
+                if (ask_heard_voice) done = true; else nothing = true;
+                ESP_LOGI(TAG, "BOOT press: %s", ask_heard_voice ? "send now" : "cancelled");
+            }
             // hands-free: Messages closed, or 15 s of noise that never pauses: stop listening, send nothing
             if (ask_handsfree && (!nav_chat_open() || t >= 15000)) {
                 ESP_LOGI(TAG, "hands-free: stopped listening (%s)", nav_chat_open() ? "15 s" : "Messages closed");
@@ -695,7 +724,15 @@ void app_main(void)
             }
             if (done || nothing) {
                 size_t n;
-                audio_ptt_end(&n);
+                const int16_t *pcm = audio_ptt_end(&n);
+                if (ask_tap && pcm && n > 16000) {   // how loud the ~1.5 s before the press was, and the rest
+                    double a = 0, b = 0; size_t k = n < 24000 ? n : 24000;
+                    for (size_t i = 0; i < k; i++) a += (double)pcm[i] * pcm[i];
+                    for (size_t i = k; i < n; i++) b += (double)pcm[i] * pcm[i];
+                    ESP_LOGI(TAG, "BOOT press: %u ms kept; RMS before the press %.0f, after %.0f",
+                             (unsigned)(n / 16), sqrt(a / k), n > k ? sqrt(b / (n - k)) : 0.0);
+                }
+                ask_tap = tap_end = false;
                 talk_finish(nothing ? 0 : n);   // 0 = cancelled quietly
                 talk = TALK_WAITING;
                 nav_chat_released();
