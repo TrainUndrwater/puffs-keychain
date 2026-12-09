@@ -391,7 +391,7 @@ const pc = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.36, 10), ne
 pencil.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.05, 10), new THREE.MeshStandardMaterial({color: lin('#E88A9A')})), 0, 0.38, 0));
 const tip = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.06, 10), new THREE.MeshStandardMaterial({color: lin('#3A2A20')})); tip.rotation.x = Math.PI; tip.position.y = -0.03; pencil.add(tip);
 pencil.rotation.z = -0.5;
-const camNow = {y: 1.05, d: 7.8};
+const camNow = {x: 0, y: 1.05, d: 7.8};
 // Frame each character's rest pose full height: ~15 px of 466 above the ear tips, feet just inside the bottom.
 const TAN15 = Math.tan(15 * Math.PI / 180);
 function fitCam(R) {
@@ -419,9 +419,9 @@ function fitCam(R) {
   }
   return [y, d];
 }
-const ZOOM = {weather: 1.24, confirm: 1.06, dizzy: 1.06, saved: 1.15};   // pull back for the umbrella and the big moves, feet stay put
-function camFor(st) { const c = RIGS[who].cam; if (st === 'fall') return [c[0] - 0.35, c[1] * 1.32]; const k = ZOOM[st] || 1; return [c[0] + (k - 1) * c[1] * TAN15, c[1] * k]; }
-function setCam(st, k) { const [y, d] = camFor(st); camNow.y += (y - camNow.y) * k; camNow.d += (d - camNow.d) * k; camera.position.set(0, camNow.y + 0.15, camNow.d); camera.lookAt(0, camNow.y, 0); }
+const ZOOM = {listening: 1.03, working: 1.02, notes: 1.01, sleep: 1.03, weather: 1.24, confirm: 1.12, dizzy: 1.06, saved: 1.25, wake: 1.08};   // pull back for the umbrella and the big moves, feet stay put
+function camFor(st) { const c = RIGS[who].cam; if (st === 'fall') return [c[0] - 0.4, c[1] * 1.36, 0.5]; const k = ZOOM[st] || 1; return [c[0] + (k - 1) * c[1] * TAN15, c[1] * k, 0]; }   // fall: pan toward where it lands
+function setCam(st, k) { const [y, d, x] = camFor(st); camNow.x += (x - camNow.x) * k; camNow.y += (y - camNow.y) * k; camNow.d += (d - camNow.d) * k; camera.position.set(camNow.x, camNow.y + 0.15, camNow.d); camera.lookAt(camNow.x, camNow.y, 0); }
 function useRig(k) {
   who = k;
   for (const [n, r] of Object.entries(RIGS)) r.root.visible = n === k;
@@ -437,7 +437,8 @@ const EASE = {
   i3: k => k * k * k,
   o: k => 1 - (1 - k) * (1 - k),                          // decelerate (out of a push)
   o3: k => 1 - Math.pow(1 - k, 3),
-  ob: k => { const c = 1.7; return 1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2); }   // overshoot and settle
+  ob: k => { const c = 1.7; return 1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2); },  // overshoot and settle
+  ob2: k => { const c = 2.8; return 1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2); }   // big cartoon overshoot
 };
 // keyframes [[time, value, ease into this key]], held before the first and after the last
 function kf(q, K) {
@@ -456,131 +457,141 @@ function base(st, t) {
   const R = RIGS[who], rest = R.armRest;
   const q = ((t % P) + P) % P, ph = W * q;
   const c = {hop: 0, sy: 1, sx: 0, lean: 0, px: 0, slide: 0, hz: 0, hx: 0, hy: 0, ear: 0, earTw: 0,
-    aL: [0, rest], aR: [0, -rest], look: [0, 0], eyeS: 1, shut: false, mouth: null, tail: 0, pom: 0};
+    aL: [0, rest], aR: [0, -rest], look: [0, 0], look2: null, eyeS: 1, eyeY: 1, shut: false, mouth: null, mS: 1, tail: 0, pom: 0};
   if (st === 'idle') {
     const rock = swing(ph, 0.7), settle = (1 - Math.cos(2 * ph)) / 2;   // settles into each end of the rock
-    // a big, obvious side-to-side rock (twice the old swing), so the pal
-    // clearly reads as alive at a glance
+    // a big, obvious side-to-side rock that squashes into each end, the head lagging the other way
     c.lean = 0.17 * rock; c.slide = -0.5 * c.lean;                     // rolls on its round bottom
-    c.sy = 1.012 - 0.07 * settle; c.hx = -0.02 + 0.06 * settle;
-    c.hz = -0.08 * rock; c.ear = 0.07 * settle;
-    c.aL = [0.12 * rock, rest + 0.16 * settle]; c.aR = [-0.12 * rock, -rest - 0.16 * settle];
-    c.tail = 0.38 * Math.sin(ph - 0.9); c.pom = 0.2 * rock;
-    c.look = [-0.02 * rock, 0];
+    c.sy = 1.012 - 0.1 * settle; c.hx = -0.02 + 0.1 * settle;
+    c.hz = -0.15 * rock; c.ear = 0.16 * settle;
+    c.aL = [0.24 * rock, rest + 0.3 * settle]; c.aR = [-0.24 * rock, -rest - 0.3 * settle];
+    c.tail = 0.55 * Math.sin(ph - 0.9); c.pom = 0.38 * rock;
+    c.look = [-0.04 * rock, 0.012 * settle];
   }
   if (st === 'listening') {
-    const h = q < 1.3 ? q : q - 1.3;                                    // two "mm-hm" nods per loop
-    const nod = kf(h, [[0, 0], [0.22, 1, 'i'], [0.5, -0.35, 'o'], [0.85, 0, 'io']]);
-    c.hz = 0.14 + 0.02 * Math.sin(ph); c.hx = 0.06 + 0.11 * nod;
-    c.sy = 1 - 0.035 * Math.max(0, nod) + 0.008 * Math.max(0, -nod);
-    c.lean = -0.025 * Math.sin(ph); c.ear = -0.13;
-    c.earTw = 0.14 * bump(q, 0.55, 0.8) + 0.1 * bump(q, 1.85, 2.1);   // ear twitch after each nod
-    c.eyeS = 1.12; c.mouth = 'o';
-    c.aL = [-0.3 - 0.06 * Math.max(0, nod), 0.12]; c.aR = [-0.3 - 0.06 * Math.max(0, nod), -0.12];
-    c.tail = 0.12 * Math.sin(ph); c.pom = 0.2;
+    const h = q < 1.3 ? q : q - 1.3;                                    // two big "mm-HM!" nods per loop: chin up, snap down, rebound
+    const nod = kf(h, [[0, 0], [0.12, -0.4, 'o'], [0.3, 1, 'i'], [0.5, -0.5, 'o'], [0.74, 0.12, 'io'], [0.95, 0, 'io']]);
+    c.hz = 0.24 + 0.05 * Math.sin(ph); c.hx = 0.05 + 0.25 * nod;
+    c.sy = 1 - 0.075 * Math.max(0, nod) + 0.03 * Math.max(0, -nod);
+    c.lean = -0.06 * Math.sin(ph); c.ear = -0.22;
+    c.earTw = 0.34 * bump(q, 0.48, 0.74) + 0.28 * bump(q, 1.78, 2.04);   // ear twitch after each nod
+    c.eyeS = 1.22; c.eyeY = 1.1 + 0.08 * Math.max(0, -nod); c.mouth = 'o'; c.mS = 1.25 + 0.35 * Math.max(0, -nod);
+    c.aL = [-0.42 - 0.2 * Math.max(0, nod), 0.16 + 0.12 * Math.max(0, nod)]; c.aR = [-0.42 - 0.2 * Math.max(0, nod), -0.16 - 0.12 * Math.max(0, nod)];
+    c.tail = 0.32 * Math.sin(ph) + 0.25 * nod; c.pom = 0.32 + 0.2 * nod;
   }
   if (st === 'thinking') {
-    // look up one way, hold, swing the head over to the other side with a little overshoot, hold, come back
-    const side = kf(q, [[0, 1], [0.95, 1], [1.35, -1, 'ob'], [2.15, -1], [2.6, 1, 'io']]);
-    c.hz = -0.06 + 0.13 * side; c.hx = -0.07; c.lean = -0.035 * side;
-    c.sy = 1 - 0.03 * (bump(q, 0.95, 1.45) + bump(q, 2.15, 2.6));      // dips as the weight shifts
-    c.look = [0.035 * side, 0.042]; c.ear = 0.05;
-    const tap = bump(q, 0.3, 0.45) + bump(q, 0.5, 0.65) + bump(q, 1.6, 1.75) + bump(q, 1.8, 1.95);   // taps the chin
-    c.aR = [-2.45 + 0.16 * tap, -0.85]; c.aL = [0, rest + 0.05 * side];
-    c.tail = 0.18 * side; c.pom = -0.2 * side;
+    // wind up the other way, swing the head over to look up at the far side with a big overshoot, hold, and back
+    const side = kf(q, [[0, 1], [0.86, 1], [1.0, 1.18, 'o'], [1.36, -1, 'ob2'], [2.06, -1], [2.18, -1.18, 'o'], [2.6, 1, 'ob']]);
+    c.hz = -0.05 + 0.27 * side; c.hx = -0.15; c.lean = -0.085 * side;
+    c.sy = 1 - 0.075 * (bump(q, 0.95, 1.5) + bump(q, 2.15, 2.6));       // dips as the weight shifts
+    c.look = [0.065 * side, 0.065]; c.ear = 0.08; c.mS = 0.75;
+    const tap = bump(q, 0.25, 0.4) + bump(q, 0.46, 0.61) + bump(q, 0.67, 0.82) + bump(q, 1.6, 1.75) + bump(q, 1.8, 1.95);   // drums the chin
+    c.aR = [-2.45 + 0.34 * tap, -0.85]; c.aL = [0.1 * side, rest + 0.14 * side];
+    c.tail = 0.45 * side; c.pom = -0.45 * side;
   }
   if (st === 'saved') {
-    // anticipation crouch, launch stretch, hang, stretch down, squash on landing, rebound, then a happy wiggle
-    c.sy = kf(q, [[0, 1], [0.3, 0.8, 'o'], [0.42, 1.13, 'o'], [0.62, 1.0, 'io'], [0.8, 1.08, 'i'], [0.87, 0.78, 'o'], [1.07, 1.06, 'o'], [1.25, 0.97, 'io'], [1.42, 1, 'io'],
-      [1.72, 0.93, 'io'], [1.86, 1.03, 'o'], [2.02, 1, 'io'], [2.2, 0.94, 'io'], [2.34, 1.02, 'o'], [2.6, 1, 'io']]);
-    if (q > 0.38 && q < 0.86) { const k = (q - 0.38) / 0.48; c.hop = 0.42 * 4 * k * (1 - k); }      // gravity arc: eases in at the top
-    if (q > 1.84 && q < 2.04) { const k = (q - 1.84) / 0.2; c.hop = 0.07 * 4 * k * (1 - k); }
-    if (q > 2.32 && q < 2.52) { const k = (q - 2.32) / 0.2; c.hop = 0.07 * 4 * k * (1 - k); }
-    const up = kf(q, [[0, 0], [0.3, -0.25, 'io'], [0.5, 1, 'o'], [2.25, 1], [2.6, 0, 'io']]);
-    const wig = q > 0.9 && q < 2.25 ? 0.2 * Math.sin(2 * Math.PI * (q - 0.9) / 0.45) * Math.min(1, (q - 0.9) / 0.2, (2.25 - q) / 0.2) : 0;
+    // deep crouch, launch into a big stretch, hang, stretch down, splat on landing, rebound, then two happy bounces and a wiggle
+    c.sy = kf(q, [[0, 1], [0.3, 0.7, 'o'], [0.42, 1.24, 'o'], [0.62, 1.0, 'io'], [0.8, 1.14, 'i'], [0.87, 0.7, 'o'], [1.07, 1.12, 'o'], [1.25, 0.94, 'io'], [1.42, 1, 'io'],
+      [1.72, 0.86, 'io'], [1.86, 1.08, 'o'], [2.02, 1, 'io'], [2.2, 0.86, 'io'], [2.34, 1.08, 'o'], [2.6, 1, 'io']]);
+    if (q > 0.38 && q < 0.86) { const k = (q - 0.38) / 0.48; c.hop = 0.72 * 4 * k * (1 - k); }      // gravity arc: eases in at the top
+    if (q > 1.84 && q < 2.04) { const k = (q - 1.84) / 0.2; c.hop = 0.16 * 4 * k * (1 - k); }
+    if (q > 2.32 && q < 2.52) { const k = (q - 2.32) / 0.2; c.hop = 0.16 * 4 * k * (1 - k); }
+    const up = kf(q, [[0, 0], [0.3, -0.45, 'io'], [0.5, 1, 'o'], [2.25, 1], [2.6, 0, 'io']]);
+    const wig = q > 0.9 && q < 2.25 ? 0.42 * Math.sin(2 * Math.PI * (q - 0.9) / 0.45) * Math.min(1, (q - 0.9) / 0.2, (2.25 - q) / 0.2) : 0;
     c.aL = [0, rest + (-2.5 - rest) * up + wig]; c.aR = [0, -rest + (2.5 + rest) * up - wig];
-    c.hx = kf(q, [[0, 0], [0.3, 0.14, 'o'], [0.5, -0.12, 'o'], [0.9, 0.06, 'io'], [1.2, 0, 'io'], [2.6, 0]]);
-    c.lean = 0.07 * Math.sin(2 * Math.PI * Math.max(0, q - 1.4) / 0.6) * bump(q, 1.4, 2.6) ** 0.5;
-    c.hz = -0.6 * c.lean + 0.05 * Math.sin(2 * ph);
-    c.ear = 0.1 * up; c.tail = 0.4 * Math.sin(4 * ph); c.pom = 0.2 * Math.sin(2 * ph);
+    c.hx = kf(q, [[0, 0], [0.3, 0.24, 'o'], [0.5, -0.22, 'o'], [0.9, 0.12, 'io'], [1.2, 0, 'io'], [2.6, 0]]);
+    c.lean = 0.15 * Math.sin(2 * Math.PI * Math.max(0, q - 1.4) / 0.6) * bump(q, 1.4, 2.6) ** 0.5;
+    c.hz = -0.7 * c.lean + 0.1 * Math.sin(2 * ph);
+    c.ear = 0.2 * up; c.tail = 0.7 * Math.sin(4 * ph); c.pom = 0.4 * Math.sin(2 * ph);
+    c.mS = 1.15 + 0.2 * up + 0.12 * Math.sin(4 * ph);
   }
   if (st === 'working' || st === 'notes') {
     const wk = st === 'working', rate = wk ? 11 : 7;
-    // bursts of typing with a pause to read the screen (working) or to look up and nod along (notes)
+    // bursts of eager typing, the head bobbling with every key, then a pause to read the screen (working) or to look up and nod along (notes)
     const env = wk ? kf(q, [[0, 1], [1.45, 1], [1.65, 0, 'o'], [2.25, 0], [2.45, 1, 'i'], [2.6, 1]])
                    : kf(q, [[0, 1], [0.95, 1], [1.15, 0, 'o'], [1.85, 0], [2.05, 1, 'i'], [2.6, 1]]);
     const dL = stroke(frac(q * rate / P)) * env, dR = stroke(frac(q * rate / P + 0.5)) * env;
     const pause = 1 - env;
     const nod = wk ? kf(q, [[0, 0], [1.95, 0], [2.07, 1, 'i'], [2.22, 0, 'o'], [2.6, 0]])
                    : kf(q, [[0, 0], [1.35, 0], [1.47, 1, 'i'], [1.6, 0, 'o'], [1.62, 0], [1.72, 0.7, 'i'], [1.84, 0, 'o'], [2.6, 0]]);
-    c.hx = 0.14 + 0.03 * (dL + dR) / 2 - (wk ? 0.05 : 0.16) * pause + 0.1 * nod;
-    c.hz = (wk ? 0.08 : -0.06) * pause + 0.02 * Math.sin(ph);
-    c.look = [0, wk ? -0.035 + 0.01 * pause : -0.035 + 0.045 * pause];
-    c.sy = 1 - 0.012 * (dL + dR) / 2 - 0.02 * nod; c.lean = 0.012 * (dL - dR) + (wk ? 0.02 : -0.02) * pause;
-    c.aL = [-1.25 + 0.2 * dL, 0.3]; c.aR = [-1.25 + 0.2 * dR, -0.3];
-    c.ear = wk ? 0.02 - 0.12 * pause : 0.03 - 0.16 * pause; c.eyeS = wk ? 1 : 0.92 + 0.12 * pause;
-    c.tail = 0.1 * Math.sin(ph); c.pom = 0.05 * Math.sin(ph);
+    c.hx = 0.14 + 0.08 * (dL + dR) / 2 - (wk ? 0.1 : 0.26) * pause + 0.24 * nod;
+    c.hz = (wk ? 0.2 : -0.15) * pause + 0.07 * (dL - dR) + 0.03 * Math.sin(ph);
+    c.look = [0.02 * (dL - dR), wk ? -0.04 + 0.015 * pause : -0.04 + 0.075 * pause];
+    c.sy = 1 - 0.035 * (dL + dR) / 2 - 0.05 * nod; c.lean = 0.045 * (dL - dR) + (wk ? 0.05 : -0.05) * pause;
+    c.aL = [-1.42 + 0.42 * dL, 0.34 + 0.1 * dL]; c.aR = [-1.42 + 0.42 * dR, -0.34 - 0.1 * dR];
+    c.ear = wk ? 0.04 - 0.22 * pause : 0.05 - 0.3 * pause; c.eyeS = wk ? 1.04 + 0.14 * pause : 0.9 + 0.3 * pause;
+    c.mS = 1 + 0.25 * pause;
+    c.tail = 0.3 * Math.sin(ph) + 0.12 * (dL - dR); c.pom = 0.12 * Math.sin(2 * ph) + 0.1 * (dL - dR);
   }
   if (st === 'weather') {
-    const rock = swing(ph, 0.6), settle = (1 - Math.cos(2 * ph)) / 2;  // humming along under the umbrella
-    c.lean = 0.07 * rock; c.slide = -0.4 * c.lean; c.sy = 1.005 - 0.04 * settle;
-    c.hz = 0.05 - 0.05 * rock; c.hx = 0.03 * settle; c.ear = 0.1;
-    c.aR = [-0.3, 2.2]; c.aL = [0.1 * rock, rest + 0.12 * settle]; c.tail = 0.25 * Math.sin(ph - 0.8);
-    c.look = [-0.015 * rock, 0.01];
+    const rock = swing(ph, 0.6), settle = (1 - Math.cos(2 * ph)) / 2;  // humming along under the umbrella, swaying big
+    c.lean = 0.14 * rock; c.slide = -0.45 * c.lean; c.sy = 1.012 - 0.09 * settle;
+    c.hz = 0.06 - 0.13 * rock; c.hx = -0.02 + 0.08 * settle; c.ear = 0.14 + 0.1 * settle;
+    c.aR = [-0.3, 2.2 + 0.1 * rock]; c.aL = [0.3 * rock, rest + 0.35 * settle]; c.tail = 0.55 * Math.sin(ph - 0.8);
+    c.look = [-0.035 * rock, 0.02]; c.pom = 0.3 * rock; c.mS = 1.1 + 0.15 * settle;
   }
   if (st === 'confirm') {
-    const h = q < 1.3 ? q : q - 1.3, s = q < 1.3 ? 1 : -1;            // eager bounce on its toes, head tilt flips each bounce
-    c.sy = kf(h, [[0, 1], [0.22, 0.93, 'io'], [0.38, 1.03, 'o'], [0.6, 0.99, 'io'], [0.8, 1, 'io']]);
-    if (h > 0.3 && h < 0.56) { const k = (h - 0.3) / 0.26; c.hop = 0.06 * 4 * k * (1 - k); }
-    const tilt = kf(q, [[0, -1], [0.25, -1], [0.55, 1, 'ob'], [1.55, 1], [1.85, -1, 'ob'], [2.6, -1]]);
-    c.hz = 0.08 + 0.09 * tilt; c.hx = -0.04; c.lean = -0.02 * tilt;
-    c.eyeS = 1.08; c.ear = -0.1; c.earTw = 0.12 * (bump(q, 0.45, 0.7) + bump(q, 1.75, 2.0));
-    c.look = [0.02 * tilt, 0.01];
-    c.aR = [-0.4, 1.0 + 0.15 * Math.sin(4 * ph)]; c.aL = [0, rest + 0.08 * s];
-    c.tail = 0.3 * Math.sin(2 * ph); c.pom = 0.15 * tilt;
+    const h = q < 1.3 ? q : q - 1.3;                                    // eager bounce up off its toes, head tilt flips each bounce
+    c.sy = kf(h, [[0, 1], [0.2, 0.84, 'io'], [0.32, 1.11, 'o'], [0.5, 1.02, 'io'], [0.58, 0.87, 'o'], [0.76, 1.05, 'o'], [0.98, 1, 'io']]);
+    if (h > 0.3 && h < 0.56) { const k = (h - 0.3) / 0.26; c.hop = 0.17 * 4 * k * (1 - k); }
+    const tilt = kf(q, [[0, -1], [0.25, -1], [0.55, 1, 'ob2'], [1.55, 1], [1.85, -1, 'ob2'], [2.6, -1]]);
+    c.hz = 0.07 + 0.2 * tilt; c.hx = -0.07; c.lean = -0.05 * tilt;
+    c.eyeS = 1.2; c.eyeY = 1.08; c.ear = -0.16; c.earTw = 0.3 * (bump(q, 0.45, 0.7) + bump(q, 1.75, 2.0));
+    c.look = [0.045 * tilt, 0.02]; c.mS = 1.25;
+    c.aR = [-0.5, 1.1 + 0.38 * Math.sin(4 * ph)]; c.aL = [0, rest - 0.2 * tilt + 0.12 * Math.sin(4 * ph)];
+    c.tail = 0.6 * Math.sin(2 * ph); c.pom = 0.35 * tilt;
   }
   if (st === 'sleep') {
-    const br = kf(q, [[0, 0], [1.05, 1, 'io'], [2.6, 0, 'io']]);        // quicker in-breath, long sigh out
-    c.sy = 0.955 + 0.035 * br; c.hx = 0.13 - 0.05 * br; c.hz = 0.17 - 0.03 * br; c.lean = 0.02 * br;
-    c.ear = 0.14 - 0.06 * br; c.shut = true; c.mouth = 'smile';
-    c.aL = [0.15, rest + 0.12 - 0.05 * br]; c.aR = [0.15, -rest - 0.12 + 0.05 * br]; c.pom = 0.35; c.tail = -0.1 + 0.05 * br;
+    const br = kf(q, [[0, 0], [1.05, 1, 'io'], [2.6, 0, 'io']]);        // big in-breath that swells the body, long slumping sigh out
+    c.sy = 0.91 + 0.085 * br; c.hx = 0.25 - 0.11 * br; c.hz = 0.27 - 0.08 * br; c.lean = -0.02 + 0.05 * br;
+    c.ear = 0.28 - 0.14 * br; c.shut = true; c.mouth = br > 0.55 ? 'o' : 'smile'; c.mS = 0.8 + 0.4 * br;
+    c.aL = [0.25, rest + 0.24 - 0.14 * br]; c.aR = [0.25, -rest - 0.24 + 0.14 * br]; c.pom = 0.55 - 0.1 * br; c.tail = -0.2 + 0.15 * br;
   }
   if (st === 'dizzy') {
-    const a = 2 * ph + 0.45 * Math.sin(2 * ph);                          // lurching circles, twice a loop
-    c.lean = 0.09 * Math.sin(a); c.slide = -0.45 * c.lean; c.hz = 0.16 * Math.sin(a + 0.5); c.hx = 0.1 * Math.cos(a);
-    c.sy = 1 - 0.045 * (1 - Math.cos(2 * a)) / 2;                       // knees buckle at each side
-    c.look = [0.045 * Math.cos(a * 1.5), 0.04 * Math.sin(a * 1.5)]; c.eyeS = 1.05; c.mouth = 'o';
-    c.ear = 0.1; c.aL = [-0.2, 0.9 + 0.35 * Math.sin(a)]; c.aR = [-0.2, -0.9 + 0.35 * Math.sin(a + 1)];
-    c.tail = 0.3 * Math.sin(a); c.pom = 0.2 * Math.sin(a);
+    const a = 2 * ph + 0.55 * Math.sin(2 * ph);                          // wild lurching circles, twice a loop
+    c.lean = 0.19 * Math.sin(a); c.slide = -0.5 * c.lean; c.hz = 0.3 * Math.sin(a + 0.6); c.hx = 0.2 * Math.cos(a);
+    c.sy = 1 - 0.1 * (1 - Math.cos(2 * a)) / 2;                         // knees buckle at each side
+    const e = 1.5 * a;                                                   // googly eyes rolling opposite ways
+    c.look = [0.07 * Math.cos(e), 0.06 * Math.sin(e)]; c.look2 = [-0.07 * Math.cos(e), 0.06 * Math.sin(e)];
+    c.eyeS = 1.2; c.mouth = 'o'; c.mS = 1.3 + 0.3 * Math.sin(a);
+    c.ear = 0.18; c.aL = [-0.3 + 0.25 * Math.cos(a), 1.0 + 0.7 * Math.sin(a)]; c.aR = [-0.3 + 0.25 * Math.cos(a + 1), -1.0 + 0.7 * Math.sin(a + 1)];
+    c.tail = 0.6 * Math.sin(a); c.pom = 0.45 * Math.sin(a);
   }
   if (st === 'fall') {
-    // wobble back, topple (accelerating), squash flat on impact, lie there, squish, pop up with overshoot, land, shake it off
-    const f = kf(q, [[0, 0], [0.26, -0.12, 'o'], [0.62, 1, 'i3'], [0.7, 0.93, 'o'], [0.8, 1, 'i'], [1.38, 1], [1.5, 1.03, 'io'], [1.86, 0, 'ob'], [2.6, 0]]);
+    // wobble back, topple (accelerating), splat and bounce on impact, lie there, squish, pop up with big overshoot, land, shake it off
+    const f = kf(q, [[0, 0], [0.24, -0.18, 'o'], [0.62, 1, 'i3'], [0.7, 0.88, 'o'], [0.8, 1, 'i'], [0.9, 0.96, 'o'], [0.98, 1, 'i'], [1.36, 1], [1.5, 1.07, 'io'], [1.86, 0, 'ob2'], [2.6, 0]]);
     c.px = 0.75; c.lean = -1.42 * f; c.slide = -1.75 * Math.max(0, f);
-    const imp = bump(q, 0.6, 0.82), squish = bump(q, 1.3, 1.52), land = bump(q, 1.8, 2.02);
-    c.sx = 1 - 0.14 * imp - 0.08 * squish + 0.04 * land; c.sy = 1 + 0.06 * imp + 0.05 * squish - 0.1 * land + 0.05 * bump(q, 1.5, 1.8) - 0.04 * bump(q, 0, 0.26);
-    c.shut = q > 0.55 && q < 1.5; c.mouth = q > 1.86 ? 'smile' : 'o';
+    if (q > 0.64 && q < 0.82) { const k = (q - 0.64) / 0.18; c.hop = 0.16 * 4 * k * (1 - k); }   // bounces off the floor
+    if (q > 0.82 && q < 0.94) { const k = (q - 0.82) / 0.12; c.hop = 0.05 * 4 * k * (1 - k); }
+    const imp = bump(q, 0.58, 0.72), imp2 = bump(q, 0.8, 0.9), squish = bump(q, 1.26, 1.5), land = bump(q, 1.8, 2.02);
+    c.sx = 1 - 0.24 * imp - 0.1 * imp2 - 0.14 * squish + 0.1 * land;
+    c.sy = 1 + 0.12 * imp + 0.05 * imp2 + 0.1 * squish - 0.2 * land + 0.12 * bump(q, 1.5, 1.8) - 0.08 * bump(q, 0, 0.24);
+    c.shut = q > 0.55 && q < 1.5; c.mouth = q > 1.86 ? 'smile' : 'o'; c.mS = 1.28;
+    c.eyeS = kf(q, [[0, 1.12], [0.24, 1.28, 'o'], [0.55, 1.2], [1.5, 1], [1.86, 1], [2.02, 1.2, 'ob'], [2.4, 1.12]]);   // wide-eyed going over, proud popping back up
     const ff = Math.min(1, Math.max(0, f));
-    c.aL = [0, 0.4 + 1.6 * ff + 0.5 * bump(q, 0, 0.3)]; c.aR = [0, -0.4 - 1.2 * ff - 0.5 * bump(q, 0, 0.3)];
-    if (q > 1.95) { const k = (q - 1.95) / 0.65; c.hz = 0.24 * Math.sin(k * Math.PI * 5) * (1 - k) ** 1.5; c.earTw = 0.1 * Math.abs(Math.sin(k * Math.PI * 5)) * (1 - k); }
-    c.ear = 0.06 + 0.1 * ff; c.pom = 0.5 * ff; c.tail = 0.3 * ff;
+    c.aL = [0, 0.4 + 1.9 * ff + 0.9 * bump(q, 0, 0.34)]; c.aR = [0, -0.4 - 1.5 * ff - 0.9 * bump(q, 0, 0.34)];
+    if (q > 1.95) { const k = (q - 1.95) / 0.65; c.hz = 0.42 * Math.sin(k * Math.PI * 5) * (1 - k) ** 1.5; c.earTw = 0.26 * Math.abs(Math.sin(k * Math.PI * 5)) * (1 - k); }
+    c.ear = 0.06 + 0.2 * ff; c.pom = 0.7 * ff; c.tail = 0.5 * ff;
   }
   if (st === 'wake') {
-    // still dozing, sink (anticipation), big stretch and yawn, settle and open the eyes, shake the sleep off, wave
+    // still dozing, sink (anticipation), huge stretch and yawn, settle and pop the eyes open, shake the sleep off, big wave
     const doze = kf(q, [[0, 1], [0.5, 1], [0.8, 0, 'o']]);
-    const stretch = kf(q, [[0, 0], [0.2, 0], [0.42, -1, 'io'], [0.66, 1, 'o'], [0.82, 1], [1.0, -0.35, 'io'], [1.14, 0, 'io']]);
-    c.sy = 1 - 0.045 * doze * (1 + Math.min(0, stretch)) + (stretch > 0 ? 0.05 : 0.07) * stretch; c.hx = 0.13 * doze - 0.12 * Math.max(0, stretch) + 0.06 * Math.max(0, -stretch) * doze;
-    c.hz = 0.17 * doze; c.ear = 0.14 * doze - 0.1 * Math.max(0, stretch);
+    const stretch = kf(q, [[0, 0], [0.2, 0], [0.42, -1, 'io'], [0.66, 1, 'ob'], [0.84, 1], [1.0, -0.45, 'io'], [1.14, 0, 'io']]);
+    c.sy = 1 - 0.09 * doze * (1 + Math.min(0, stretch)) + (stretch > 0 ? 0.13 : 0.1) * stretch;
+    c.hx = 0.25 * doze - 0.22 * Math.max(0, stretch) + 0.1 * Math.max(0, -stretch) * doze;
+    c.hz = 0.27 * doze; c.ear = 0.28 * doze - 0.18 * Math.max(0, stretch);
+    c.lean = 0.07 * bump(q, 0.5, 0.98);
     const armsUp = kf(q, [[0, 0], [0.42, 0], [0.66, 1, 'o'], [0.86, 1], [1.08, 0, 'io']]);
-    c.aL = [0, rest + (-2.7 - rest) * armsUp]; c.aR = [0, -rest + (2.7 + rest) * armsUp];
+    c.aL = [0.25 * doze, rest + 0.24 * doze + (-2.75 - rest) * armsUp]; c.aR = [0.25 * doze, -rest - 0.24 * doze + (2.75 + rest) * armsUp];
     c.shut = q < 0.9 || (q > 1.0 && q < 1.07);
-    c.mouth = q > 0.48 && q < 0.9 ? 'big' : q < 1.0 ? 'o' : 'smile';
+    c.mouth = q > 0.48 && q < 0.9 ? 'big' : q < 1.0 ? 'o' : 'smile'; c.mS = q > 0.48 && q < 0.9 ? 1 + 0.55 * bump(q, 0.48, 0.92) ** 0.5 : 1.1;
+    c.eyeS = q > 1.07 && q < 1.6 ? 1.22 : 1;
     if (q > 1.0 && q < 1.65) { const k = (q - 1.0) / 0.65, s = Math.sin(2 * Math.PI * (q - 1.0) / 0.433);   // period = 2 sprite frames, so 12-frame sheets catch each swing
-      c.hy = 0.48 * s * (1 - 0.5 * k) * Math.min(1, (1.65 - q) / 0.12, (q - 1.0) / 0.06); c.hz = 0.05 * s; }
-    const wv = kf(q, [[0, 0], [1.62, 0], [1.85, 1, 'o'], [2.25, 1], [2.55, 0, 'io']]);   // raise the paw, wave, lower it
-    if (q > 1.6) { c.aR = [-0.2 * wv, -rest + (rest + 2.35) * wv + (q > 1.85 && q < 2.25 ? 0.38 * Math.sin((q - 1.85) * 14.5) : 0)];
-      c.hz = 0.08 * wv; c.eyeS = 1 + 0.06 * wv; c.ear = -0.06 * wv; c.sy = 1 - 0.025 * bump(q, 1.6, 1.9); }
-    c.pom = 0.35 * doze; c.tail = 0.25 * Math.sin(3 * ph) * (1 - doze);
+      c.hy = 0.72 * s * (1 - 0.5 * k) * Math.min(1, (1.65 - q) / 0.12, (q - 1.0) / 0.06); c.hz = 0.1 * s; c.earTw = 0.2 * Math.abs(s); }
+    const wv = kf(q, [[0, 0], [1.62, 0], [1.85, 1, 'ob'], [2.25, 1], [2.55, 0, 'io']]);   // fling the paw up, wave hard, lower it
+    if (q > 1.6) { c.aR = [-0.2 * wv, -rest + (rest + 2.35) * wv + (q > 1.85 && q < 2.25 ? 0.6 * Math.sin((q - 1.85) * 14.5) : 0)];
+      c.hz = 0.16 * wv; c.lean = -0.05 * wv; c.eyeS = 1 + 0.15 * wv; c.ear = -0.12 * wv; c.mS = 1.1 + 0.2 * wv; c.sy = 1 - 0.07 * bump(q, 1.6, 1.9) + 0.03 * bump(q, 1.85, 2.1); }
+    c.pom = 0.55 * doze; c.tail = 0.5 * Math.sin(3 * ph) * (1 - doze);
   }
   if (!c.sx) c.sx = 1 / Math.sqrt(c.sy);                                // squash and stretch keep the volume
   return c;
@@ -589,12 +600,13 @@ function base(st, t) {
 // Secondary motion: each loose part is a damped spring trailing a primary channel. The response is a weighted sum of
 // past poses (the spring's impulse response), so a frame depends only on t and the loop stays seamless.
 const FD = 1 / 40, FN = 36;
+const soft = (x, m) => m * Math.tanh(x / m);                            // limits a spring swing smoothly
 function springW(hz, zeta) {
   const w = 2 * Math.PI * hz, wd = w * Math.sqrt(1 - zeta * zeta), out = []; let s = 0;
   for (let k = 0; k < FN; k++) { const tau = k * FD, g = Math.exp(-zeta * w * tau) * Math.sin(wd * tau); out.push(g); s += g; }
   return out.map(g => g / s);
 }
-const SPR = {slow: springW(1.6, 0.4), mid: springW(2.4, 0.3), fast: springW(3.4, 0.28), stiff: springW(4.5, 0.35)};
+const SPR = {slow: springW(1.6, 0.32), mid: springW(2.4, 0.22), fast: springW(3.4, 0.2), stiff: springW(4.5, 0.35)};   // loose, so the floppy bits wobble and overshoot
 function pose(st, t) {
   const R = RIGS[who];
   const hist = [];
@@ -611,27 +623,28 @@ function pose(st, t) {
   R.root.scale.set(c.sx, c.sy, c.sx);
   R.head.rotation.set(c.hx, c.hy, c.hz + 0.7 * bodyLag);
   if (R.ears.length) {
-    const g = R.earGain || 1, d = c.ear, roll = 1.5 * g * headFast, flap = -2.2 * g * yLag;
-    R.ears[0].rotation.z = R.earBase + d + c.earTw + roll + flap; R.ears[1].rotation.z = -R.earBase - d - c.earTw * 0.4 + roll - flap;
-    for (const e of R.ears) e.rotation.x = -1.4 * g * nodLag;
+    const g = R.earGain || 1, d = c.ear, roll = 2.2 * g * headFast, flap = -3.0 * g * yLag;
+    R.ears[0].rotation.z = R.earBase + d + c.earTw + soft(roll + flap, 0.8); R.ears[1].rotation.z = -R.earBase - d - c.earTw * 0.4 + soft(roll - flap, 0.8);
+    for (const e of R.ears) e.rotation.x = soft(-2.0 * g * nodLag, 0.5);   // big flops, but never folded flat
   }
-  if (R.antlers) for (const a of R.antlers) { a.rotation.z = 0.35 * headFast; a.rotation.x = -0.3 * nodLag + 0.25 * yLag; }
-  const sw = 1.1 * bodyLag;                                             // arms swing a beat behind the body
-  R.arms[0].rotation.set(c.aL[0] - 0.4 * yMid, 0, c.aL[1] + sw - 0.8 * yMid); R.arms[1].rotation.set(c.aR[0] - 0.4 * yMid, 0, c.aR[1] + sw + 0.8 * yMid);
-  if (R.tail) { R.tail.rotation.z = c.tail + 1.8 * bodyLag; R.tail.rotation.x = 1.6 * yMid; }
-  if (R.bob) { R.bob.rotation.z = c.pom + 2.2 * headLag; R.bob.rotation.x = -1.8 * yLag + 1.2 * nodLag; }
-  if (R.scarf) { R.scarf.rotation.z = R.scarfZ + 1.6 * bodyLag; R.scarf.rotation.x = -2.4 * yMid; }
+  if (R.antlers) for (const a of R.antlers) { a.rotation.z = 0.55 * headFast; a.rotation.x = -0.45 * nodLag + 0.4 * yLag; }
+  const sw = 1.5 * bodyLag;                                             // arms swing a beat behind the body
+  R.arms[0].rotation.set(c.aL[0] - 0.6 * yMid, 0, c.aL[1] + sw - 1.2 * yMid); R.arms[1].rotation.set(c.aR[0] - 0.6 * yMid, 0, c.aR[1] + sw + 1.2 * yMid);
+  if (R.tail) { R.tail.rotation.z = c.tail + 2.6 * bodyLag; R.tail.rotation.x = soft(1.8 * yMid, 0.7); }
+  if (R.bob) { R.bob.rotation.z = c.pom + 3.0 * headLag; R.bob.rotation.x = -2.6 * yLag + 1.6 * nodLag; }
+  if (R.scarf) { R.scarf.rotation.z = R.scarfZ + 2.2 * bodyLag; R.scarf.rotation.x = soft(-3.2 * yMid, 0.6); }
   for (const r of Object.values(RIGS)) r.umbrella.visible = false;
-  R.umbrella.visible = st === 'weather'; R.umbrella.rotation.z = 0.5 + 0.9 * bodyLag; R.umbrella.rotation.x = 0.6 * yMid;
+  R.umbrella.visible = st === 'weather'; R.umbrella.rotation.z = 0.5 + 1.3 * bodyLag; R.umbrella.rotation.x = 0.8 * yMid;
   laptop.visible = st === 'working' || st === 'notes';
   notepad.visible = false;
   if (st === 'notes') { const w = (t / 2.6) % 1, line = Math.floor(((t / 2.6) % 4)); pencil.position.set(-0.2 + 0.36 * w, 0.17 - line * 0.12, 0.03); padLines.forEach((ln, i) => { const f = i < line ? 1 : i === line ? Math.max(0.02, w) : 0.001; ln.scale.x = 0.36 * f; ln.position.x = -0.2 + 0.18 * f; }); }
   const blink = c.shut || (st !== 'saved' && st !== 'wake' && st !== 'fall' && q > 2.44);
-  R.eyes.forEach((e, i) => { e.visible = st !== 'saved'; e.scale.set(c.eyeS, blink ? 0.12 : c.eyeS, c.eyeS); const p = R.eyePos[i]; e.position.set(p[0] + c.look[0], p[1] + c.look[1], p[2]); });
+  R.eyes.forEach((e, i) => { e.visible = st !== 'saved'; e.scale.set(c.eyeS, blink ? 0.12 : c.eyeS * c.eyeY, c.eyeS); const p = R.eyePos[i], lk = i && c.look2 ? c.look2 : c.look; e.position.set(p[0] + lk[0], p[1] + lk[1], p[2]); });
   for (const h of R.happy) h.visible = st === 'saved';
   R.smile.visible = c.mouth ? c.mouth === 'smile' : ['idle', 'thinking', 'working', 'weather', 'notes', 'confirm'].includes(st);
   R.oMouth.visible = st === 'listening' || c.mouth === 'o';
   R.bigMouth.visible = st === 'saved' || c.mouth === 'big';
+  for (const m of [R.smile, R.oMouth, R.bigMouth]) m.scale.setScalar(c.mS);
   return q;
 }
 buildShells();
