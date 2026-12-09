@@ -1,3 +1,4 @@
+#include <ctype.h>
 // Puffs: a privacy-first keychain recorder with a round screen.
 // Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (-B). See docs/MILESTONES.md.
 #include <stdio.h>
@@ -119,6 +120,27 @@ static void screen_wake(void)
     s_screen = SCREEN_AWAKE;
 }
 
+// diagnosis (green chord at the bottom, 9 Dec): every visible object that reaches the bottom rows
+static void log_bottom_objects(lv_obj_t *o, int depth)
+{
+    if (!o || lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN) || depth > 8) return;
+    lv_area_t a;
+    lv_obj_get_coords(o, &a);
+    if (a.y2 >= 440 && a.y1 < 466 && a.x2 > 160 && a.x1 < 306) {
+        lv_color_t bg = lv_obj_get_style_bg_color(o, 0), bd = lv_obj_get_style_border_color(o, 0), tx = lv_obj_get_style_text_color(o, 0);
+        ESP_LOGW(TAG, "bottom obj d%d %p (%d,%d)-(%d,%d) bg %02x%02x%02x/%d border %d %02x%02x%02x text %02x%02x%02x img %d",
+                 depth, (void *)o, (int)a.x1, (int)a.y1, (int)a.x2, (int)a.y2, bg.red, bg.green, bg.blue,
+                 (int)lv_obj_get_style_bg_opa(o, 0), (int)lv_obj_get_style_border_width(o, 0), bd.red, bd.green, bd.blue,
+                 tx.red, tx.green, tx.blue, lv_obj_check_type(o, &lv_image_class));
+    }
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) log_bottom_objects(lv_obj_get_child(o, i), depth + 1);
+}
+
+// After you let go of BOOT the pal works on its laptop with "One sec" for at
+// least this long, even if the answer is quicker, so the steps read clearly
+// (owner, 9 Dec): talking to the pal, it thinking, then Messages.
+#define TALK_MIN_THINK_MS 1800
+
 static void screen_maybe_sleep(bool busy)
 {
     if (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC == 0 || busy) {
@@ -134,6 +156,8 @@ static void screen_maybe_sleep(bool busy)
         if (board_display_idle(true) == ESP_OK) avatar_set_low_color(true);   // 8 colors, lower power
 #endif
         lv_obj_invalidate(lv_screen_active());   // repaint every pixel: nothing old stays behind
+        log_bottom_objects(lv_screen_active(), 0);
+        log_bottom_objects(lv_layer_top(), 0);
         bsp_display_unlock();
         s_screen = SCREEN_DOZING;
 #if CONFIG_PUFFS_DOZE_8_COLOR
@@ -284,6 +308,7 @@ void app_main(void)
     bool on_battery = false;         // battery and no USB: deep sleep when idle
     bool used_since_boot = false;    // someone pressed, tapped, raised or talked
     const int64_t booted_at = now_ms();
+    bool ask_handsfree = false;      // this ask started by itself in Messages (no BOOT)
     bool ask_by_voice = false;       // this ask began with the wake word, so silence ends it
     bool ask_heard_voice = false;
     int64_t ask_started = 0;
@@ -317,8 +342,20 @@ void app_main(void)
         }
 #endif
         STAGE("events");
+        static app_event_t deferred[4];
+        static int n_deferred;
+        static int64_t think_until;   // the laptop pose holds until then
+        if (n_deferred && now_ms() >= think_until) {   // the answer, now the pal has thought
+            for (int i = 0; i < n_deferred; i++) app_post(deferred[i].type, deferred[i].arg);
+            n_deferred = 0;
+        }
         app_event_t ev;
         while (app_get_event(&ev, 0)) {
+            if ((ev.type == EV_TALK_SPEAKING || (ev.type == EV_TALK_DONE && ev.arg == 1)) &&
+                (now_ms() < think_until || n_deferred) && n_deferred < 4) {
+                deferred[n_deferred++] = ev;   // too soon: shown after the minimum
+                continue;
+            }
             bool woke_screen = false;
             // things you do wake the screen; background events (always-on
             // recordings, sync, Mac polling) don't
@@ -395,6 +432,7 @@ void app_main(void)
                     // hands-free in Messages (arg 2): you're already talking, silence ends it
                     bool handsfree = ev.type == EV_WAKE_WORD && ev.arg == 2;
                     ask_heard_voice = handsfree;
+                    ask_handsfree = handsfree;
                     ask_started = now_ms();
                     if (audio_note_active()) audio_note_toggle();   // a hold ends any note
                     // don't record our own question/answer as ambient audio
@@ -425,9 +463,14 @@ void app_main(void)
                     audio_ptt_end(&n);
                     talk_finish(n);
                     talk = TALK_WAITING;
-                    // thinking pose, "One sec..." and what you said so far
+                    // thinking pose, "One sec..." and what you said so far, on the pal;
+                    // Messages pops in only when the answer arrives (owner, 9 Dec)
                     nav_chat_released();
-                    nav_chat_show();   // "One sec": Messages springs in; the answer lands there, never on home
+                    if (!nav_chat_open()) {
+                        avatar_talk_wait(talk_partial());
+                        think_until = now_ms() + TALK_MIN_THINK_MS;
+                        sprites_hold(SPRITES_HOLD_TALK, false);   // the laptop animation plays from the card
+                    }
                 }
                 break;
             case EV_MAC_WORKING:
@@ -471,7 +514,8 @@ void app_main(void)
                 // the answer has started: the chat springs down and it types out there
                 talk = TALK_SPEAKING;
                 avatar_talk_clear();
-                nav_chat_show();
+                // hands-free: Messages was swiped away meanwhile? it stays closed (the answer still goes in it)
+                if (!(ask_handsfree && !nav_chat_open())) nav_chat_show();
                 sprites_hold(SPRITES_HOLD_TALK, false);   // the chat holds the pal from here
                 break;
             case EV_TALK_DONE:
@@ -480,6 +524,17 @@ void app_main(void)
                 avatar_set_status(NULL);
                 avatar_talk_clear();
                 sprites_hold(SPRITES_HOLD_TALK, false);
+                if (ev.arg == 1 && ask_handsfree) {
+                    // hands-free heard only noise (no real words): no bubbles, no answer, no log
+                    int letters = 0;
+                    for (const char *c = talk_heard(); *c; c++) if (isalnum((unsigned char)*c) || (*c & 0x80)) letters++;
+                    if (letters < 2) {
+                        ESP_LOGI(TAG, "hands-free: only noise, dropped");
+                        nav_chat_end(talk_heard(), NULL);
+                        ask_handsfree = false;
+                        break;
+                    }
+                }
                 if (ev.arg == 1) talk_log_exchange(talk_heard(), *talk_answer() ? talk_answer() : talk_result_show());
                 if (ev.arg != 1) nav_chat_end(talk_heard(), ev.arg == 0 ? talk_last_error() : NULL);
                 if (ev.arg == 0) {
@@ -488,8 +543,9 @@ void app_main(void)
                     avatar_set_status(talk_last_error());
                     status_until = overlay_until;
                 } else if (ev.arg == 1) {
-                    // the answer goes in Messages (opened if it isn't), never on home
-                    nav_chat_show();
+                    // the answer goes in Messages (opened if it isn't), never on home;
+                    // a hands-free answer after you swiped Messages away doesn't reopen it
+                    if (!(ask_handsfree && !nav_chat_open())) nav_chat_show();
                     nav_chat_end(talk_heard(), *talk_answer() ? talk_answer() : talk_result_show());
                     if (strcmp(talk_result_state(), "saved") == 0) {
                         overlay = MOOD_SAVED;
@@ -550,7 +606,7 @@ void app_main(void)
         if (now_ms() < overlay_until)            mood = overlay;
         else if (confirm_pending)                mood = MOOD_CONFIRM;
         else if (talk == TALK_ASKING)            mood = MOOD_ASKING;
-        else if (talk == TALK_WAITING)           mood = talk_working() ? MOOD_WORKING : MOOD_THINKING;
+        else if (talk == TALK_WAITING)           mood = MOOD_WORKING;   // on its laptop (owner, 9 Dec)
         else if (talk == TALK_SPEAKING)          mood = MOOD_TALKING;
         else if (audio_note_active())            mood = MOOD_NOTE;
         else if (syncing)                        mood = MOOD_THINKING;
@@ -605,7 +661,7 @@ void app_main(void)
             bool hf = MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active() &&
                       nav_chat_ready_for_voice() && now_ms() > hf_after;
             nav_chat_handsfree(hf);
-            if (hf && audio_voice_run_ms() >= 300) {
+            if (hf && audio_voice_run_ms() >= 450) {   // a real start of speech, not a bump or a cough
                 hf_after = now_ms() + 2000;   // one ask per utterance
                 ESP_LOGI(TAG, "hands-free: you started talking");
                 app_post(EV_WAKE_WORD, 2);
@@ -623,7 +679,11 @@ void app_main(void)
                 talk_finish(nothing ? 0 : n);   // 0 = cancelled quietly
                 talk = TALK_WAITING;
                 nav_chat_released();
-                if (!nothing) nav_chat_show();
+                if (!nothing && !nav_chat_open()) {
+                    avatar_talk_wait(talk_partial());
+                    think_until = now_ms() + TALK_MIN_THINK_MS;
+                    sprites_hold(SPRITES_HOLD_TALK, false);
+                }
             }
         }
 

@@ -4,6 +4,8 @@
 #include "bsp/esp-bsp.h"
 #include "esp_log.h"
 #include "esp_check.h"
+#include "esp_heap_caps.h"
+#include <stdlib.h>
 
 static const char *TAG = "board";
 static esp_io_expander_handle_t s_expander;
@@ -69,6 +71,21 @@ static void rotate_panel(esp_lcd_panel_handle_t panel)
     bool mx = CONFIG_PUFFS_ROTATION == 90, my = CONFIG_PUFFS_ROTATION == 270;
     esp_err_t e = esp_lcd_panel_swap_xy(panel, true);
     if (e == ESP_OK) e = esp_lcd_panel_mirror(panel, mx, my);
+    // Paint all of the controller's rows black first, gap included: LVGL only
+    // ever writes the 466 rows after the gap, and the rows before it kept
+    // whatever was there (a green chord at the bottom of the glass, 9 Dec).
+    if (e == ESP_OK) e = esp_lcd_panel_set_gap(panel, 0, 0);
+    if (e == ESP_OK) {
+        enum { ROWS = 8 };
+        // all 480 x 480 of the controller's memory: turned 90 degrees, the
+        // glass's bottom edge is the far end of the other axis
+        uint16_t *black = heap_caps_calloc(480 * ROWS, 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        if (black) {
+            for (int y = 0; y < 480; y += ROWS) esp_lcd_panel_draw_bitmap(panel, 0, y, 480, y + ROWS, black);
+            esp_lcd_panel_disp_on_off(panel, true);   // a command: waits for the rows above to go out
+            free(black);
+        }
+    }
     if (e == ESP_OK) e = esp_lcd_panel_set_gap(panel, 0, CONFIG_PUFFS_ROTATION_ROW_GAP);
     if (e == ESP_OK) ESP_LOGI(TAG, "screen turned %d degrees (row gap %d)", CONFIG_PUFFS_ROTATION, CONFIG_PUFFS_ROTATION_ROW_GAP);
     else ESP_LOGE(TAG, "screen rotation failed: %s", esp_err_to_name(e));

@@ -647,6 +647,19 @@ static void player_task(void *arg)
                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                      (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+            // diagnosis (green chord at the bottom, 9 Dec): green pixels in the bottom 24 rows of both buffers
+            for (int b = 0; b < 2; b++) {
+                const uint16_t *px = (const uint16_t *)s_buf[b];
+                int n = 0, y0 = s_h > 24 ? s_h - 24 : 0, ymin = -1;
+                for (int y = y0; px && y < s_h; y++)
+                    for (int x = 0; x < s_w; x++) {
+                        uint16_t c = px[(size_t)y * s_w + x];
+                        int r = (c >> 11) << 3, g = ((c >> 5) & 63) << 2, bl = (c & 31) << 3;
+                        if (g > 120 && g > r + 40 && g > bl + 20) { n++; if (ymin < 0) ymin = y; }
+                    }
+                if (n) ESP_LOGW(TAG, "green at the bottom of buffer %d: %d px from row %d (ring %d, ring2 %d, voice %d, %dx%d)",
+                                b, n, ymin, s_ov_on, s_r2_on, s_voice_on, s_w, s_h);
+            }
         }
         if (vid && frame == h.frames && loop_t0)
             ESP_LOGI(TAG, "%s: video loop %d ms (target %d), last picture decode %d ms + scale %d ms",

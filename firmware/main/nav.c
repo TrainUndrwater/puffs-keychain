@@ -1373,6 +1373,7 @@ static lv_obj_t *bubble(const char *text, bool you)
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, you ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
     lv_obj_t *b = box(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT, s_bubble_r, you ? CHAT_C_YOU : CHAT_C_PAL);
+    if (!you) lv_obj_set_style_margin_left(b, 5, 0);   // 5 px in from the round edge (owner, 9 Dec)
     lv_obj_set_style_max_width(b, CHAT_BUBBLE_MAX, 0);
     lv_obj_set_style_pad_hor(b, CHAT_PAD_H, 0);
     lv_obj_set_style_pad_ver(b, CHAT_PAD_V, 0);
@@ -1888,7 +1889,8 @@ static void voice_tick(void)
     k = k < 0 ? 0 : k > 1 ? 1 : k;
     bool hearing = talking || audio_voice_run_ms() > 0;
     // a gentle pulse while it hears you; full colour, just a touch dimmer while waiting
-    lv_opa_t opa = hearing ? (lv_opa_t)(200 + 55 * k) : 200;
+    lv_opa_t opa = LV_OPA_COVER;   // exactly the arc's badge: full colour (owner, 9 Dec)
+    (void)hearing;
     if (lv_obj_get_style_image_opa(s_mic, 0) != opa) lv_obj_set_style_image_opa(s_mic, opa, 0);
     if (lv_obj_has_flag(s_mic, LV_OBJ_FLAG_HIDDEN)) {
         lv_obj_move_foreground(s_mic);
