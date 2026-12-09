@@ -669,7 +669,7 @@ void app_main(void)
                 hf = false;
             }
             nav_chat_handsfree(hf);
-            if (hf && audio_voice_run_ms() >= 450) {   // a real start of speech, not a bump or a cough
+            if (hf && audio_voice_run_ms() >= 700) {   // a real start of speech, not a bump or a cough
                 hf_after = now_ms() + 2000;   // one ask per utterance
                 ESP_LOGI(TAG, "hands-free: you started talking");
                 app_post(EV_WAKE_WORD, 2);
@@ -681,6 +681,11 @@ void app_main(void)
             if (t > 700 && quiet < 200) ask_heard_voice = true;   // past the wake word itself
             bool done = (ask_heard_voice && quiet >= WAKE_END_SILENCE) || t >= WAKE_MAX_MS;
             bool nothing = !ask_heard_voice && t >= WAKE_NO_SPEECH;
+            // hands-free: Messages closed, or 15 s of noise that never pauses: stop listening, send nothing
+            if (ask_handsfree && (!nav_chat_open() || t >= 15000)) {
+                ESP_LOGI(TAG, "hands-free: stopped listening (%s)", nav_chat_open() ? "15 s" : "Messages closed");
+                nothing = true;
+            }
             if (done || nothing) {
                 size_t n;
                 audio_ptt_end(&n);

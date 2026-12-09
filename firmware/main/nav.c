@@ -1779,7 +1779,8 @@ void nav_chat_say(const char *sentence, int ms)
 {
     bsp_display_lock(-1);
     if (s_turn == TURN_LISTENING) start_reply();
-    reply_arrived();
+    // no reply_arrived() here: the chat pops once, from main (EV_TALK_SPEAKING),
+    // so a chat you swiped away doesn't spring back for every sentence (owner)
     if (s_turn == TURN_REPLYING) {
         // with the voice, the previous sentence has finished playing by now;
         // without it, sentences arrive at network speed and queue up to type
