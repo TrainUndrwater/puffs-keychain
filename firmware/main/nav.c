@@ -26,7 +26,9 @@ LV_FONT_DECLARE(inter_bold_28);
 LV_FONT_DECLARE(inter_semibold_22);
 LV_FONT_DECLARE(inter_semibold_36);
 LV_FONT_DECLARE(inter_regular_22);
-LV_FONT_DECLARE(inter_semibold_16);   // big, readable chat text
+LV_FONT_DECLARE(inter_semibold_16);
+LV_FONT_DECLARE(inter_semibold_20);
+LV_FONT_DECLARE(inter_semibold_26);   // big, readable chat text
 
 // palette from the avatar mocks (avatar/nav/)
 #define COL_PANEL    0x1C1A18
@@ -458,7 +460,7 @@ static void tile_open(int which)
 }
 
 #define APP_TILE 116
-#define APP_LABEL_FONT (&inter_semibold_22)   // tile names: semibold, like iOS
+#define APP_LABEL_FONT (&inter_semibold_26)   // tile names: semibold, like iOS
 static lv_obj_t *app_tile(int i, int cx, int cy, uint32_t color, const char *symbol, const char *name, bool soon)
 {
     lv_obj_t *t = box(s_apps, APP_TILE, APP_TILE, 18, color);   // rounded square, not a circle
@@ -480,7 +482,7 @@ static lv_obj_t *app_tile(int i, int cx, int cy, uint32_t color, const char *sym
     }
     if (name) {
         lv_obj_t *l = label(s_apps, APP_LABEL_FONT, A_INK, name);
-        at(l, cx, cy + APP_TILE / 2 + 20);
+        at(l, cx, cy + APP_TILE / 2 + 22);
     }
     return t;
 }
@@ -981,7 +983,7 @@ static void notes_tick(bool rec)
 #define CHAT_C_SCROLL   0xFFFFFF
 
 #define CHAT_FONT_BASE  inter_regular_22   // bubble text: Inter, the closest open font to Apple's SF (copied, with a fallback)
-#define CHAT_FONT_TIME  (&inter_semibold_16)
+#define CHAT_FONT_TIME  (&inter_semibold_20)
 #define CHAT_FONT_HINT  (&s_chat_font)
 
 // Layout (466 x 466 round glass). The column is 426 wide, x 20..446 (bubbles may clip on the round edge); the newest
