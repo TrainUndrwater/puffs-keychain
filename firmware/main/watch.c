@@ -38,6 +38,9 @@ LV_FONT_DECLARE(inter_bold_28);
 #define COL_GREY   0x8E8E93
 #define COL_ROW    0x1C1C1E
 #define COL_BTN    0x3A3A3C
+// one button style everywhere (owner, 9 Dec): every no is red, every yes green
+#define COL_NO     0xFF453A
+#define COL_YES    0x30D158
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
@@ -361,6 +364,8 @@ static void worker(void *arg)
                 const cJSON *hd = cJSON_GetObjectItem(js, "heard"), *sy = cJSON_GetObjectItem(js, "say");
                 strlcpy(s_cv_heard, cJSON_IsString(hd) ? hd->valuestring : "", sizeof(s_cv_heard));
                 strlcpy(s_cv_say, cJSON_IsString(sy) ? sy->valuestring : (got > 0 ? "" : "I couldn't reach the Mac."), sizeof(s_cv_say));
+                // never leave you with nothing: an older bridge sends no "heard"/"say" (9 Dec)
+                if (!*s_cv_say) strlcpy(s_cv_say, !strcmp(intent, "edit") ? "Updated." : "Sorry, I didn't catch that. Try again?", sizeof(s_cv_say));
                 s_cv_new = true;
             }
             ESP_LOGI(TAG, "voice: %s (%lld ms on the Mac)", intent, now_ms() - t0);
@@ -413,21 +418,27 @@ static void at(lv_obj_t *o, int cx, int cy) { lv_obj_align(o, LV_ALIGN_CENTER, c
 static void hide(lv_obj_t *o, bool h) { if (o) { if (h) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); } }
 
 // pressed: shrinks to ~92%, springs back on release (owner 9 Dec)
+// Buttons grow and shrink by their drawn size (transform width/height), not
+// by a scale transform: a scaled widget is drawn through an extra layer in
+// strips, which tore and clipped its left side mid-bounce (owner, 9 Dec).
+// v: size in 1/256 (256 = as built).
+static void grow(lv_obj_t *b, int32_t v)
+{
+    int32_t w = lv_obj_get_width(b), h = lv_obj_get_height(b);
+    lv_obj_set_style_transform_width(b, w * (v - 256) / 512, 0);
+    lv_obj_set_style_transform_height(b, h * (v - 256) / 512, 0);
+}
+static void squish_cb(lv_event_t *e)
+{
+    lv_obj_t *b = lv_event_get_target(e);
+    lv_event_code_t c = lv_event_get_code(e);
+    if (c == LV_EVENT_PRESSED) { lv_anim_delete(b, NULL); grow(b, 225); }   // ~0.88 while held
+    else if (c == LV_EVENT_PRESS_LOST) grow(b, 256);
+}
 static void squish(lv_obj_t *b)
 {
-    static const lv_style_prop_t props[] = { LV_STYLE_TRANSFORM_SCALE_X, LV_STYLE_TRANSFORM_SCALE_Y, 0 };
-    static lv_style_transition_dsc_t in, out;
-    static bool made;
-    if (!made) {
-        lv_style_transition_dsc_init(&in, props, lv_anim_path_ease_out, 90, 0, NULL);
-        lv_style_transition_dsc_init(&out, props, lv_anim_path_overshoot, 260, 0, NULL);
-        made = true;
-    }
-    lv_obj_set_style_transform_pivot_x(b, lv_pct(50), 0);
-    lv_obj_set_style_transform_pivot_y(b, lv_pct(50), 0);
-    lv_obj_set_style_transform_scale(b, 225, LV_STATE_PRESSED);   // ~0.88
-    lv_obj_set_style_transition(b, &in, LV_STATE_PRESSED);
-    lv_obj_set_style_transition(b, &out, 0);
+    lv_obj_add_event_cb(b, squish_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(b, squish_cb, LV_EVENT_PRESS_LOST, NULL);
 }
 
 // a white mic picture (the one on the voice arc), size x size
@@ -451,7 +462,7 @@ static lv_obj_t *mic_img(lv_obj_t *parent, int size, float scale)
 // what it does happens once you've seen that (~220 ms), so the bounce reads
 // even when the button goes away (owner 9 Dec)
 typedef struct { lv_event_cb_t cb; void *ud; lv_obj_t *b; } bounce_t;
-static void bounce_scale(void *o, int32_t v) { lv_obj_set_style_transform_scale(o, v, 0); }
+static void bounce_scale(void *o, int32_t v) { grow(o, v); }
 static void bounce_fire(lv_timer_t *t)
 {
     bounce_t *k = lv_timer_get_user_data(t);
@@ -545,8 +556,8 @@ static void open_draft(void);
 static void show_draft_shell(void);
 
 // ------------------------------------------------------------------ badge
-#define BADGE_X 206   // 98 deg on a 196 px radius: 18 deg past the arc's 80 deg end
-#define BADGE_Y 39
+#define BADGE_X 233   // 12 o'clock on a 196 px radius, 18 deg before the arc's top end (owner, 9 Dec)
+#define BADGE_Y 37
 static void badge_cb(lv_event_t *e) { (void)e; watch_open_card(0); }
 
 static void build_badge(void)
@@ -670,9 +681,9 @@ static void build_card(void)
     lv_obj_set_style_max_width(s_card_q, 340, 0);
     lv_label_set_long_mode(s_card_q, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_align(s_card_q, LV_ALIGN_BOTTOM_MID, 0, -104);
-    lv_obj_t *no = button(s_card, 84, 60, COL_BTN, "No", card_no_cb, NULL);
+    lv_obj_t *no = button(s_card, 84, 60, COL_NO, "No", card_no_cb, NULL);
     at(no, 175, 400);
-    lv_obj_t *yes = button(s_card, 84, 60, COL_ORANGE, "Yes", card_yes_cb, NULL);
+    lv_obj_t *yes = button(s_card, 84, 60, COL_YES, "Yes", card_yes_cb, NULL);
     at(yes, 291, 400);
     hide(s_card, true);
 }
@@ -809,7 +820,7 @@ static void build_draft(void)
     lv_obj_align(chm, LV_ALIGN_LEFT_MID, 14, 0);
     lv_obj_align(chl, LV_ALIGN_LEFT_MID, 46, 0);
     lv_obj_align(ch, LV_ALIGN_LEFT_MID, 0, 0);
-    lv_obj_t *ok = button(s_dr_btns, 150, 56, COL_BLUE, "Looks good", dr_good_cb, NULL);
+    lv_obj_t *ok = button(s_dr_btns, 150, 56, COL_YES, "Looks good", dr_good_cb, NULL);
     lv_obj_set_style_text_font(lv_obj_get_child(ok, 0), &inter_semibold_20, 0);
     lv_obj_align(ok, LV_ALIGN_RIGHT_MID, 0, 0);
     // while the first draft is written (10-20 s): a bubble of three dots that
@@ -1305,11 +1316,10 @@ static void cv_tick(void)
     int on = s_listening;
     if (on != was) {
         was = on;
-        lv_obj_set_style_bg_color(s_dr_mic, lv_color_hex(0x2C2834), 0);
-        hide(s_dr_mic, on);   // listening: the arc says so (owner, 9 Dec, layout B)
+        lv_obj_set_style_bg_color(s_dr_mic, lv_color_hex(on ? COL_PURPLE : 0x2C2834), 0);   // purple and pulsing while it listens (owner prefers this, 9 Dec)
         lv_obj_set_style_image_recolor(s_dr_glyph, lv_color_hex(on ? 0xFFFFFF : 0x78748A), 0);
         lv_obj_set_style_image_recolor_opa(s_dr_glyph, on ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
-        hide(s_dr_ring, true);
+        hide(s_dr_ring, !on);
     }
 }
 

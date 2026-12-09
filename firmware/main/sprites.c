@@ -284,8 +284,8 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 // each frame wipes the old bars.
 // Tightened to Muse's proportions (owner 9 Dec): slim, on the rim, a shorter
 // sweep that stays off the face, smaller dots, a small mic circle at 3 o'clock.
-#define V_A0      (30.0f * (float)M_PI / 180.0f)
-#define V_A1      (80.0f * (float)M_PI / 180.0f)   // traced from Muse: ~12:20 to ~2:00
+#define V_A0      (22.0f * (float)M_PI / 180.0f)
+#define V_A1      (72.0f * (float)M_PI / 180.0f)   // 50 deg, turned 8 deg down the rim to keep the gap below the top-centre badge
 #define V_BAND    54        // band width, px: the orange badge's size (owner, 9 Dec)
 #define V_INSET   5         // outer edge, px in from the glass (was 12)
 #define V_BARS    13        // level history (the newest drives the bars)
@@ -448,7 +448,8 @@ static void voice_tick(lv_timer_t *tm)
     if (!s_vo) return;
     // home only: over a card, a draft or the chat it covered their own mic and words (owner, 9 Dec)
     // only while it's listening, on every screen (home, Chat, drafts, Watching)
-    if (!(s_voice_on || watch_listening())) {
+    // home and Chat; drafts and cards have their own pulsing mic at the bottom
+    if (!s_voice_on || watch_active()) {
         if (!lv_obj_has_flag(s_vo, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(s_vo, LV_OBJ_FLAG_HIDDEN);
         return;
     }
@@ -977,7 +978,7 @@ bool sprites_start(lv_obj_t *img)
     // bust runs off the round glass instead of ending in a straight cut (owner 9 Dec)
     if (s_h == 380) {
         bsp_display_lock(-1);
-        lv_obj_align(img, LV_ALIGN_BOTTOM_MID, !strcmp(s_pal, "moss") ? -5 : 0, 0);   // Moss sits a touch right in his frames (owner, 9 Dec)
+        lv_obj_align(img, LV_ALIGN_BOTTOM_MID, !strcmp(s_pal, "moss") ? -10 : 0, 0);   // Moss's head sits 10 px right of his frame's centre (measured, 9 Dec)
         bsp_display_unlock();
     }
     s_active = true;
