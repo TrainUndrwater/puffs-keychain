@@ -192,10 +192,11 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 // each frame wipes the old bars.
 #define V_A0      (12.0f * (float)M_PI / 180.0f)
 #define V_A1      (78.0f * (float)M_PI / 180.0f)
-#define V_BAND    26        // band width, px
+#define V_BAND    44        // band width, px (wide: the bars are big and cartoony)
 #define V_INSET   12        // outer edge, px in from the glass
-#define V_BARS    13
-#define V_BADGE_R 20
+#define V_BARS    13        // level history (the newest drives the bars)
+#define V_FAT     5         // big bouncy bars
+#define V_BADGE_R 27
 static volatile bool s_voice_on;
 static uint8_t s_vhist[V_BARS];          // newest first, 0..255
 static volatile int s_vhead;
@@ -226,11 +227,12 @@ static void vdisc(const vtarget_t *t, float cx, float cy, float r, uint16_t c)
 // The mic glyph, white on the badge: a capsule, the U-shaped holder, a stem and a foot.
 static void vmic(const vtarget_t *t, float cx, float cy, uint16_t white)
 {
-    for (int y = (int)cy - 14; y <= (int)cy + 14; y++) {
-        float dy = y + 0.5f - cy;
+    const float k = 1.0f / 1.35f;   // drawn 1.35x: strokes ~5 px thicker overall
+    for (int y = (int)cy - 20; y <= (int)cy + 20; y++) {
+        float dy = (y + 0.5f - cy) * k;
         int x0 = -1, x1 = -1;
-        for (int x = (int)cx - 14; x <= (int)cx + 14; x++) {
-            float dx = x + 0.5f - cx;
+        for (int x = (int)cx - 20; x <= (int)cx + 20; x++) {
+            float dx = (x + 0.5f - cx) * k;
             bool on = false;
             // capsule: 10 x 17, centred 4 px above the middle
             float cyy = dy + 4.0f, ady = fabsf(cyy) > 3.5f ? fabsf(cyy) - 3.5f : 0;
@@ -268,21 +270,38 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     // round ends
     vdisc(t, cx + rm * cosf(V_A0), cy - rm * sinf(V_A0), V_BAND / 2.0f, purple);
     vdisc(t, cx + rm * cosf(V_A1), cy - rm * sinf(V_A1), V_BAND / 2.0f, purple);
-    // radial level bars, clamped inside the band (2 px clear each side)
-    int head = s_vhead;
-    for (int i = 0; i < V_BARS; i++) {
-        float a = V_A1 - (V_A1 - V_A0) * (i + 0.5f) / V_BARS;
-        float lvl = s_vhist[(head + V_BARS - i) % V_BARS] / 255.0f;
-        float hl = 2.0f + lvl * (V_BAND / 2.0f - 6.0f);       // half length
-        float ca = cosf(a), sa = sinf(a);
-        for (float r = rm - hl; r <= rm + hl; r += 1.0f) {
-            float px = cx + r * ca, py = cy - r * sa;
-            for (int yy = (int)lroundf(py) - 2; yy < (int)lroundf(py) + 2; yy++)
-                vput_span(t, yy, (int)lroundf(px) - 2, (int)lroundf(px) + 2, white);
+    // five fat, bouncy radial bars (cartoon equalizer), inside the band.
+    // Each bar is a spring chasing the voice level with its own weight, so
+    // they overshoot and wobble like a cartoon.
+    static float pos[V_FAT], vel[V_FAT];
+    static int64_t last_us;
+    static const float weight[V_FAT] = { 0.55f, 0.85f, 1.0f, 0.8f, 0.6f };
+    int64_t now = esp_timer_get_time();
+    float dt = last_us ? (now - last_us) / 1e6f : 0.03f;
+    last_us = now;
+    if (dt > 0.05f) dt = 0.05f;
+    float lvl = s_vhist[s_vhead] / 255.0f;
+    float bar_r = 6.0f;                                   // 12 px thick, round ends
+    float maxhl = V_BAND / 2.0f - bar_r - 3.0f;           // stays inside the band
+    for (int i = 0; i < V_FAT; i++) {
+        // a little per-bar wiggle so equal levels don't look like one block
+        float wig = 0.12f * sinf(now / 1e6f * (7.0f + 2.3f * i) + i);
+        float target = lvl * weight[i] + (lvl > 0.05f ? wig : 0);
+        if (target < 0) target = 0;
+        for (float left = dt; left > 0; left -= 0.004f) {  // stiff, under-damped: bouncy
+            float h = left < 0.004f ? left : 0.004f;
+            vel[i] += (-320.0f * (pos[i] - target) - 9.0f * vel[i]) * h;
+            pos[i] += vel[i] * h;
         }
+        float p = pos[i] < 0 ? 0 : pos[i] > 1.15f ? 1.15f : pos[i];
+        float hl = 1.0f + p * maxhl / 1.15f;
+        float a = V_A1 - (V_A1 - V_A0) * (i + 1.0f) / (V_FAT + 1.0f);
+        float ca = cosf(a), sa = sinf(a);
+        for (float r = rm - hl; r <= rm + hl; r += 2.0f)
+            vdisc(t, cx + r * ca, cy - r * sa, bar_r, white);
     }
     // mic badge inside the arc, at 45 degrees
-    float bx = cx + (ri - 34) * 0.7071f, by = cy - (ri - 34) * 0.7071f;
+    float bx = cx + (ri - 38) * 0.7071f, by = cy - (ri - 38) * 0.7071f;
     vdisc(t, bx, by, V_BADGE_R, purple);
     vmic(t, bx, by, white);
 }

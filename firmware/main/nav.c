@@ -485,8 +485,8 @@ static void build_apps(void)
     lv_obj_remove_flag(s_pal_tile_img, LV_OBJ_FLAG_CLICKABLE);
     app_tile(TILE_SETTINGS, 351, 160, A_SET, LV_SYMBOL_SETTINGS, "Settings", false);
 
-    lv_obj_t *bar = box(s_apps, 90, 4, 2, 0x6A6662);   // pull down to close
-    at(bar, 233, 446);
+    lv_obj_t *grab = box(s_apps, 54, 5, 3, 0x8E8A86);   // grabber pill at the top: drag down to close
+    at(grab, 233, 30);
 }
 
 // the Pals tile shows the current pal's face (its first idle frame, zoomed in)
