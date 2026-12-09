@@ -85,7 +85,9 @@ esp_err_t wake_start(void)
     s_sb = xStreamBufferCreateWithCaps(CONFIG_PUFFS_SAMPLE_RATE, s_chunk * sizeof(int16_t),
                                        MALLOC_CAP_SPIRAM);
     if (!s_sb) return ESP_ERR_NO_MEM;
-    xTaskCreatePinnedToCore(wake_task, "wake", 8192, NULL, 5, NULL, 0);
+    // the 8 KB stack lives in PSRAM: internal RAM is what Wi-Fi and audio need
+    if (xTaskCreatePinnedToCoreWithCaps(wake_task, "wake", 8192, NULL, 5, NULL, 0, MALLOC_CAP_SPIRAM) != pdPASS)
+        return ESP_ERR_NO_MEM;
     ESP_LOGI(TAG, "wake word \"%s\" (%s), %d-sample chunks", s_word, name, s_chunk);
     return ESP_OK;
 }
