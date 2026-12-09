@@ -16,6 +16,8 @@
 #include "esp_timer.h"
 #include "bsp/esp-bsp.h"
 #include "storage.h"
+#include "watch.h"
+#include "nav.h"
 
 static const char *TAG = "sprites";
 // Card reads go through a small internal DMA buffer (multi-sector reads).
@@ -288,7 +290,7 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 #define V_INSET   5         // outer edge, px in from the glass (was 12)
 #define V_BARS    13        // level history (the newest drives the bars)
 #define V_FAT     7         // a row of seven dots, like Muse
-#define V_BADGE_R 20        // mic circle, 40 px (was 54)
+#define V_BADGE_R 18        // mic circle, 36 px: half the band's thickness (owner, 9 Dec); the orange badge matches
 #define V_MIC_K   0.8f      // mic glyph scale (was 1.35)
 // badge centre: on the band's middle line, 9 degrees below 3 o'clock (just under the arc's end)
 // mic: its own circle, inside the rim just under the band's lower end (Muse)
@@ -446,7 +448,8 @@ static void voice_tick(lv_timer_t *tm)
 {
     (void)tm;
     if (!s_vo) return;
-    if (!s_voice_on) {
+    // home only: over a card, a draft or the chat it covered their own mic and words (owner, 9 Dec)
+    if (!s_voice_on || watch_active() || nav_chat_open()) {
         if (!lv_obj_has_flag(s_vo, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(s_vo, LV_OBJ_FLAG_HIDDEN);
         return;
     }

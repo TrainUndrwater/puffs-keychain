@@ -6,6 +6,7 @@
 #include "bsp/esp-bsp.h"
 #include "audio.h"
 #include "sprites.h"
+#include "nav.h"
 #include "esp_random.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -38,7 +39,8 @@ static const critter_t C = { "Mote", 0xB9A6F2, 0xE6DDFC, 0xF2B6D2, 0xF6A9C4 };
 // -------------------------------------------------------------------- state
 
 static lv_obj_t *s_scr, *s_critter, *s_body, *s_eye[2], *s_shine[2], *s_mouth, *s_omouth;
-static lv_obj_t *s_talk_bubble, *s_talk_tail[2], *s_heard;   // quick ask on home
+static lv_obj_t *s_talk_bubble, *s_talk_tail[2], *s_heard, *s_heard_tail;
+static bool s_heard_you = true;   // whose words s_heard holds: yours (blue, tail right) or the pal's (white, tail left)   // quick ask on home
 static void build_talk(void);
 static lv_obj_t *s_cheek[2], *s_ring, *s_zz, *s_timer, *s_status;
 static lv_obj_t *s_bubble[3], *s_body_img, *s_sprite;
@@ -596,7 +598,7 @@ static void build_talk(void)
     lv_obj_set_size(s_talk_bubble, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_style_bg_color(s_talk_bubble, lv_color_hex(COL_CREAM), 0);
     lv_obj_set_style_bg_opa(s_talk_bubble, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(s_talk_bubble, 26, 0);
+    lv_obj_set_style_radius(s_talk_bubble, 25, 0);
     lv_obj_set_style_pad_hor(s_talk_bubble, 22, 0);
     lv_obj_set_style_pad_ver(s_talk_bubble, 12, 0);
     lv_obj_t *l = lv_label_create(s_talk_bubble);
@@ -605,12 +607,15 @@ static void build_talk(void)
     lv_label_set_text(l, "One sec\xE2\x80\xA6");
     lv_obj_align(s_talk_bubble, LV_ALIGN_CENTER, 78, -150);
     lv_obj_add_flag(s_talk_bubble, LV_OBJ_FLAG_HIDDEN);
-    // two small dots lead from the bubble down to the pal's head
-    for (int i = 0; i < 2; i++) {
-        s_talk_tail[i] = shape(s_scr, 14 - i * 5, 14 - i * 5, COL_CREAM);
-        lv_obj_align(s_talk_tail[i], LV_ALIGN_CENTER, 34 - i * 16, -112 + i * 14);
-        lv_obj_add_flag(s_talk_tail[i], LV_OBJ_FLAG_HIDDEN);
-    }
+    // the iMessage tail, bottom left, toward the pal (the shared one)
+    s_talk_tail[0] = lv_image_create(s_scr);
+    lv_obj_remove_flag(s_talk_tail[0], LV_OBJ_FLAG_CLICKABLE);
+    const lv_image_dsc_t *td = nav_tail(COL_CREAM, 25, true);
+    if (td) lv_image_set_src(s_talk_tail[0], td);
+    s_talk_tail[1] = lv_obj_create(s_scr);   // unused (was a second dot)
+    lv_obj_remove_style_all(s_talk_tail[1]);
+    lv_obj_set_size(s_talk_tail[1], 0, 0);
+    for (int i = 0; i < 2; i++) lv_obj_add_flag(s_talk_tail[i], LV_OBJ_FLAG_HIDDEN);
 
     s_heard = lv_label_create(s_scr);
     lv_obj_remove_flag(s_heard, LV_OBJ_FLAG_CLICKABLE);
@@ -625,15 +630,37 @@ static void build_talk(void)
     lv_obj_set_style_pad_ver(s_heard, 10, 0);
     lv_obj_set_width(s_heard, LV_SIZE_CONTENT);
     lv_obj_set_style_max_width(s_heard, 320, 0);
+    lv_obj_set_style_max_height(s_heard, 340, 0);   // no line cap: past ~12 lines it scrolls, following the words
+    lv_obj_set_scrollbar_mode(s_heard, LV_SCROLLBAR_MODE_OFF);
     lv_label_set_long_mode(s_heard, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_align(s_heard, LV_ALIGN_BOTTOM_MID, 0, -58);
     lv_obj_add_flag(s_heard, LV_OBJ_FLAG_HIDDEN);
+    s_heard_tail = lv_image_create(s_scr);
+    lv_obj_remove_flag(s_heard_tail, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(s_heard_tail, LV_OBJ_FLAG_HIDDEN);
+}
+
+// show or hide s_heard with its tail at the bottom corner (display lock held)
+static void heard_vis(bool show)
+{
+    hide(s_heard, !show);
+    if (show) {
+        const lv_image_dsc_t *td = nav_tail(s_heard_you ? COL_YOU : 0xFFFFFF, 22, !s_heard_you);
+        if (td) lv_image_set_src(s_heard_tail, td);
+        lv_obj_update_layout(s_heard);
+        lv_obj_scroll_to_y(s_heard, LV_COORD_MAX, LV_ANIM_OFF);   // the newest words in view
+        lv_obj_align_to(s_heard_tail, s_heard, s_heard_you ? LV_ALIGN_BOTTOM_RIGHT : LV_ALIGN_BOTTOM_LEFT,
+                        s_heard_you ? NAV_TAIL_OUT : -NAV_TAIL_OUT, 0);
+    }
+    hide(s_heard_tail, !show || !lv_image_get_src(s_heard_tail));
 }
 
 void avatar_talk_wait(const char *heard)
 {
     bsp_display_lock(-1);
     hide(s_talk_bubble, false);
+    lv_obj_update_layout(s_talk_bubble);
+    lv_obj_align_to(s_talk_tail[0], s_talk_bubble, LV_ALIGN_BOTTOM_LEFT, -NAV_TAIL_OUT, 0);
     for (int i = 0; i < 2; i++) hide(s_talk_tail[i], false);
     for (int i = 0; i < 3; i++) {
         lv_anim_delete(s_bubble[i], anim_translate_y);
@@ -647,9 +674,8 @@ void avatar_talk_wait(const char *heard)
 // bubble, the words appearing as they're spoken (each sentence's words spread
 // over its audio), wrapping onto more lines and growing taller; past ~5 lines
 // the oldest words scroll off the top.
-#define SAY_MAX   480
-#define SAY_WORDS 128
-#define SAY_SHOW  130          // about five lines in the bubble
+#define SAY_MAX   1600
+#define SAY_WORDS 320
 #define SAY_LEAD_MS 250        // the audio starts a moment after its words arrive (jitter buffer)
 static char s_say[SAY_MAX];
 static size_t s_say_len, s_say_shown;
@@ -663,15 +689,9 @@ static bool s_say_on;
 static void heard_stop(void);
 static void say_render(void)   // display lock held
 {
-    const char *t = s_say;
-    size_t n = s_say_shown;
-    if (n > SAY_SHOW) {   // keep the newest words: start at a word boundary
-        t = s_say + n - SAY_SHOW;
-        while (*t && *t != ' ' && t < s_say + n) t++;
-        while (*t == ' ') t++;
-    }
-    lv_label_set_text_fmt(s_heard, "%.*s", (int)(s_say + n - t), t);
-    hide(s_heard, n == 0);
+    size_t n = s_say_shown;   // all of it: the bubble grows, then scrolls (owner, 9 Dec)
+    lv_label_set_text_fmt(s_heard, "%.*s", (int)n, s_say);
+    heard_vis(n != 0);
 }
 
 static void say_tick(lv_timer_t *tm)
@@ -690,6 +710,7 @@ static void say_tick(lv_timer_t *tm)
 static void say_style(void)   // display lock held
 {
     heard_stop();
+    s_heard_you = false;
     lv_obj_set_style_bg_color(s_heard, lv_color_white(), 0);
     lv_obj_set_style_text_color(s_heard, lv_color_black(), 0);
 }
@@ -764,7 +785,7 @@ void avatar_talk_reply(const char *text)
 
 // What you said appears a word at a time, as if being dictated (owner, 9 Dec),
 // catching up with the words heard so far
-static char s_heard_want[320];
+static char s_heard_want[640];
 static size_t s_heard_shown;
 static lv_timer_t *s_heard_timer;
 
@@ -772,15 +793,8 @@ static void heard_render(void)   // display lock held
 {
     char *w = s_heard_want;
     size_t n = s_heard_shown;
-    // at most two lines: keep the end of what you said
-    if (n > 56) {
-        const char *t = w + n - 53;
-        while (t < w + n && (*t & 0xC0) == 0x80) t++;   // not mid-character
-        lv_label_set_text_fmt(s_heard, "\xE2\x80\xA6%.*s", (int)(w + n - t), t);
-    } else {
-        lv_label_set_text_fmt(s_heard, "%.*s", (int)n, w);
-    }
-    hide(s_heard, n == 0);
+    lv_label_set_text_fmt(s_heard, "%.*s", (int)n, w);   // all of it (owner, 9 Dec)
+    heard_vis(n != 0);
 }
 
 static void heard_tick(lv_timer_t *t)
@@ -804,6 +818,7 @@ void avatar_talk_heard(const char *heard)
 {
     if (!heard || !*heard) return;
     bsp_display_lock(-1);
+    s_heard_you = true;
     lv_obj_set_style_bg_color(s_heard, lv_color_hex(COL_YOU), 0);
     lv_obj_set_style_text_color(s_heard, lv_color_white(), 0);
     // a later transcript usually extends the last one: keep what's already shown
@@ -822,7 +837,7 @@ void avatar_talk_clear(void)
     heard_stop();
     hide(s_talk_bubble, true);
     for (int i = 0; i < 2; i++) hide(s_talk_tail[i], true);
-    hide(s_heard, true);
+    heard_vis(false);
     bsp_display_unlock();
 }
 
@@ -864,74 +879,51 @@ void avatar_cover(bool covered)
 // ------------------------------------------------------------ tap on the pal
 // A squash-and-stretch bounce and a few hearts floating up (owner, 9 Dec).
 #define HEART_N  12   // at most this many on screen; more taps reuse the oldest
-#define HEART_PX 64
 static lv_obj_t *s_heart[HEART_N];
 static int s_heart_next;
-static lv_image_dsc_t s_heart_dsc;
-static uint8_t *s_heart_px;
-typedef struct { int16_t x0, y0, rise, wob, s0, s1; float ph; } heart_fly_t;
+// The puffy 3D heart (approved 9 Dec) comes ready-made (heart3d.c) and is
+// scaled down here once into every size the hearts take, 2 px apart: each
+// frame just picks one, so nothing is scaled while drawing (scaling while
+// drawing left a stray line at band edges now and then).
+extern const int heart3d_px;
+extern const uint8_t heart3d[];
+#define HEART_MIN 14
+#define HEART_MAX 72
+#define HEART_SIZES ((HEART_MAX - HEART_MIN) / 2 + 1)
+static lv_image_dsc_t s_heart_dsc[HEART_SIZES];
+static uint8_t *s_heart_px;   // all sizes, one block
+typedef struct { int16_t cx, cy, rise, wob, s0, s1; float ph; } heart_fly_t;
 static heart_fly_t s_fly[HEART_N];
-
-static bool heart_in(float x, float y)   // our own implicit heart, x right, y up, about -1.3..1.3
-{
-    float a = x * x + y * y - 1;
-    return a * a * a - x * x * y * y * y <= 0;
-}
 
 static void heart_make(void)
 {
-    // a soft, puffy heart (owner, 9 Dec): pale peach-pink, lit from the top left,
-    // a little darker round the bottom, a soft highlight. Drawn here, once.
-    enum { N = HEART_PX, SS = 4, R = 14 };
-    static uint8_t cov[N * N];
-    s_heart_px = heap_caps_malloc(N * N * 4, MALLOC_CAP_SPIRAM);
-    float *dome = heap_caps_malloc(N * N * sizeof(float), MALLOC_CAP_SPIRAM);
-    if (!s_heart_px || !dome) { heap_caps_free(s_heart_px); heap_caps_free(dome); s_heart_px = NULL; return; }
-    for (int py = 0; py < N; py++)
-        for (int px = 0; px < N; px++) {
-            int c = 0;
-            for (int sy = 0; sy < SS; sy++)
-                for (int sx = 0; sx < SS; sx++)
-                    c += heart_in(((px + (sx + 0.5f) / SS) / N - 0.5f) * 2.7f, -((py + (sy + 0.5f) / SS) / N - 0.56f) * 2.7f);
-            cov[py * N + px] = c * 255 / (SS * SS);
-        }
-    // height: how far inside the edge, rounded into a dome
-    for (int py = 0; py < N; py++)
-        for (int px = 0; px < N; px++) {
-            float d = R;
-            if (cov[py * N + px] < 128) d = 0;
-            else
-                for (int dy = -R; dy <= R; dy++)
-                    for (int dx = -R; dx <= R; dx++) {
-                        int qx = px + dx, qy = py + dy;
-                        bool out = qx < 0 || qy < 0 || qx >= N || qy >= N || cov[qy * N + qx] < 128;
-                        if (out) { float e = sqrtf(dx * dx + dy * dy); if (e < d) d = e; }
+    size_t total = 0;
+    for (int k = 0; k < HEART_SIZES; k++) { int n = HEART_MIN + 2 * k; total += (size_t)n * n * 4; }
+    s_heart_px = heap_caps_malloc(total, MALLOC_CAP_SPIRAM);
+    if (!s_heart_px) return;
+    const int M = heart3d_px;
+    uint8_t *o = s_heart_px;
+    for (int k = 0; k < HEART_SIZES; k++) {
+        int n = HEART_MIN + 2 * k;
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++) {   // area average, colour weighted by alpha
+                int x0 = x * M / n, x1 = (x + 1) * M / n, y0 = y * M / n, y1 = (y + 1) * M / n;
+                uint32_t sb = 0, sg = 0, sr = 0, sa = 0, cnt = 0;
+                for (int v = y0; v < y1; v++)
+                    for (int u = x0; u < x1; u++) {
+                        const uint8_t *p = heart3d + ((size_t)v * M + u) * 4;
+                        sb += p[0] * p[3]; sg += p[1] * p[3]; sr += p[2] * p[3]; sa += p[3]; cnt++;
                     }
-            float t = d / R;
-            dome[py * N + px] = sqrtf(t * (2 - t));   // a round shoulder, flat top
-        }
-    const float L[3] = { -0.45f, -0.55f, 0.70f };   // light from the top left, toward you
-    for (int py = 0; py < N; py++)
-        for (int px = 0; px < N; px++) {
-            float hx = (dome[py * N + (px < N - 1 ? px + 1 : px)] - dome[py * N + (px ? px - 1 : px)]) * 0.5f;
-            float hy = (dome[(py < N - 1 ? py + 1 : py) * N + px] - dome[(py ? py - 1 : py) * N + px]) * 0.5f;
-            float nx = -hx * 5, ny = -hy * 5, nz = 1, nl = sqrtf(nx * nx + ny * ny + nz * nz);
-            nx /= nl; ny /= nl; nz /= nl;
-            float dif = nx * L[0] + ny * L[1] + nz * L[2];
-            if (dif < 0) dif = 0;
-            float hz = nz + 1, hlen = sqrtf(nx * nx + ny * ny + hz * hz);   // half vector toward the viewer
-            float spec = powf(fmaxf(0, (nx * L[0] + ny * L[1] + hz * L[2]) / hlen), 30) * 0.22f;   // a gentle highlight
-            float k = 0.80f + 0.25f * dif - 0.06f * ((float)py / N);   // a slight 3D hint, low contrast (owner, 9 Dec)
-            float r = 229 * k + 255 * spec, g = 48 * k + 255 * spec, b = 59 * k + 255 * spec;   // heart red #E5303B
-            uint8_t *o = s_heart_px + (py * N + px) * 4;
-            o[0] = (uint8_t)fminf(255, b); o[1] = (uint8_t)fminf(255, g); o[2] = (uint8_t)fminf(255, r);
-            o[3] = cov[py * N + px];
-        }
-    heap_caps_free(dome);
-    s_heart_dsc = (lv_image_dsc_t){
-        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = N, .h = N, .stride = N * 4 },
-        .data_size = N * N * 4, .data = s_heart_px,
-    };
+                uint8_t *q = o + ((size_t)y * n + x) * 4;
+                if (sa) { q[0] = sb / sa; q[1] = sg / sa; q[2] = sr / sa; } else q[0] = q[1] = q[2] = 0;
+                q[3] = cnt ? sa / cnt : 0;
+            }
+        s_heart_dsc[k] = (lv_image_dsc_t){
+            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = n, .h = n, .stride = n * 4 },
+            .data_size = (uint32_t)n * n * 4, .data = o,
+        };
+        o += (size_t)n * n * 4;
+    }
 }
 
 // one animation drives each heart: up, a little sway, a little bigger, fading at the end
@@ -940,8 +932,12 @@ static void heart_fly(void *o, int32_t v)   // v: 0..1000
     int i = (int)(intptr_t)lv_obj_get_user_data(o);
     const heart_fly_t *f = &s_fly[i];
     float t = v / 1000.0f, up = 1 - (1 - t) * (1 - t);   // ease out
-    lv_obj_set_pos(o, f->x0 + (int)(f->wob * sinf(f->ph + t * 6.0f)), f->y0 - (int)(f->rise * up));
-    lv_image_set_scale(o, f->s0 + (int)((f->s1 - f->s0) * t));
+    int size = f->s0 + (int)((f->s1 - f->s0) * t);
+    int k = (size - HEART_MIN + 1) / 2;
+    k = k < 0 ? 0 : k >= HEART_SIZES ? HEART_SIZES - 1 : k;
+    if (lv_image_get_src(o) != &s_heart_dsc[k]) lv_image_set_src(o, &s_heart_dsc[k]);
+    int n = HEART_MIN + 2 * k;
+    lv_obj_set_pos(o, f->cx - n / 2 + (int)(f->wob * sinf(f->ph + t * 6.0f)), f->cy - n / 2 - (int)(f->rise * up));
     int opa = t < 0.06f ? (int)(255 * t / 0.06f) : t > 0.67f ? (int)(255 * (1 - t) / 0.33f) : 255;   // fades in the last third
     lv_obj_set_style_opa(o, opa, 0);
 }
@@ -957,10 +953,9 @@ static void hearts_burst(int tx, int ty)   // display lock held
         s_heart_next = (s_heart_next + 1) % HEART_N;
         if (!s_heart[i]) {
             s_heart[i] = lv_image_create(s_scr);
-            lv_image_set_src(s_heart[i], &s_heart_dsc);
+            lv_image_set_src(s_heart[i], &s_heart_dsc[0]);
             lv_obj_remove_flag(s_heart[i], LV_OBJ_FLAG_CLICKABLE);
             lv_obj_set_user_data(s_heart[i], (void *)(intptr_t)i);
-            lv_image_set_pivot(s_heart[i], HEART_PX / 2, HEART_PX / 2);
         }
         lv_obj_t *h = s_heart[i];
         lv_anim_delete(h, NULL);
@@ -970,13 +965,13 @@ static void hearts_burst(int tx, int ty)   // display lock held
         int cx = tx + (int)(rad * cosf(ang)), cy = ty + (int)(rad * sinf(ang));
         int size = 14 + (int)(esp_random() % 47);   // 14..60 px
         heart_fly_t *f = &s_fly[i];
-        f->x0 = cx - HEART_PX / 2;
-        f->y0 = cy - HEART_PX / 2;
+        f->cx = cx;
+        f->cy = cy;
         f->rise = 60 + (int)(esp_random() % 61);
         f->wob = 4 + (int)(esp_random() % 9);
         f->ph = (esp_random() % 628) / 100.0f;
-        f->s0 = size * 256 / HEART_PX;
-        f->s1 = f->s0 * 118 / 100;
+        f->s0 = size;
+        f->s1 = size * 118 / 100;
         lv_obj_set_style_opa(h, LV_OPA_TRANSP, 0);
         heart_fly(h, 0);
         lv_obj_remove_flag(h, LV_OBJ_FLAG_HIDDEN);

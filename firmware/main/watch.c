@@ -68,7 +68,7 @@ static struct {
 
 static volatile bool s_speaking, s_listening, s_working;
 // the draft conversation (Chat style): what you said and what Puffs answered
-static char s_cv_heard[200], s_cv_say[260];
+static char s_cv_heard[400], s_cv_say[800];   // no caps: the whole answer shows
 static volatile bool s_cv_new;   // the worker filled them in
 static volatile bool s_cv_on;
 static char s_cv_part[200];       // live words so far (the Mac's rough pass), while you talk
@@ -546,12 +546,12 @@ static void badge_cb(lv_event_t *e) { (void)e; watch_open_card(0); }
 
 static void build_badge(void)
 {
-    s_badge = box(lv_layer_top(), 54, 54, LV_RADIUS_CIRCLE, COL_ORANGE);
+    s_badge = box(lv_layer_top(), 36, 36, LV_RADIUS_CIRCLE, COL_ORANGE);   // radius 18, as the mic circle (owner, 9 Dec)
     at(s_badge, 336, 96);
     lv_obj_add_flag(s_badge, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_ext_click_area(s_badge, 15);   // ~84 px to touch
+    lv_obj_set_ext_click_area(s_badge, 24);   // ~84 px to touch
     lv_obj_add_event_cb(s_badge, badge_cb, LV_EVENT_CLICKED, NULL);
-    s_badge_n = label(s_badge, &inter_bold_28, 0xFFFFFF, "0");
+    s_badge_n = label(s_badge, &inter_semibold_20, 0xFFFFFF, "0");
     lv_obj_center(s_badge_n);
     hide(s_badge, true);
 }
@@ -818,6 +818,7 @@ static void build_draft(void)
     lv_obj_set_style_max_height(s_dr_conv, 258, 0);   // 88..346 at most, then it scrolls
     lv_obj_align(s_dr_conv, LV_ALIGN_BOTTOM_MID, 0, -(466 - 346));   // its bottom stays just above the mic
     lv_obj_set_flex_flow(s_dr_conv, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_hor(s_dr_conv, NAV_TAIL_OUT + 2, 0);   // room for the tails
     lv_obj_set_style_pad_row(s_dr_conv, 10, 0);
     lv_obj_set_scroll_dir(s_dr_conv, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_dr_conv, LV_SCROLLBAR_MODE_OFF);
@@ -1233,6 +1234,16 @@ static lv_obj_t *cv_bubble(const char *text, bool you)
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_width(l, LV_SIZE_CONTENT);
     lv_obj_set_style_max_width(l, 300 - 28, 0);
+    // the iMessage tail at the bottom corner, toward whoever's speaking
+    lv_obj_add_flag(row, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    const lv_image_dsc_t *td = nav_tail(you ? 0x0A84FF : 0x262628, 20, !you);
+    if (td) {
+        lv_obj_t *tail = lv_image_create(row);
+        lv_obj_remove_flag(tail, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(tail, LV_OBJ_FLAG_FLOATING);
+        lv_image_set_src(tail, td);
+        lv_obj_align(tail, you ? LV_ALIGN_BOTTOM_RIGHT : LV_ALIGN_BOTTOM_LEFT, you ? NAV_TAIL_OUT : -NAV_TAIL_OUT, 0);
+    }
     lv_obj_update_layout(s_dr_conv);
     lv_obj_scroll_to_y(s_dr_conv, LV_COORD_MAX, LV_ANIM_ON);   // newest at the bottom
     return l;

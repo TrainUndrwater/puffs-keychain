@@ -10,6 +10,7 @@ idf_component_register(
         "wav.c"
         "audio.c"
         "avatar.c"
+        "heart3d.c"
         "vplay.c"
         "selftest.c"
         "sync.c"

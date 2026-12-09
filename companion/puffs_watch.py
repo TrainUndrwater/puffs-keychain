@@ -441,7 +441,7 @@ class Watcher:
             out.setdefault("say", "Updated.")
         elif intent == "question":   # answered, nothing changed
             out.setdefault("say", "I'm not sure.")
-        it["say"] = _short(out.get("say") or "", 240 if intent == "question" else 100)
+        it["say"] = _short(out.get("say") or "", 700 if intent == "question" else 100)
         return {"intent": intent, "say": it["say"]}
 
     def _drop(self, iid: str, delete_draft: bool) -> None:

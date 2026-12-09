@@ -1206,8 +1206,8 @@ static void notes_tick(bool rec)
 #define CHAT_GAP_GROUP  14                               // between senders
 #define CHAT_GAP_TIME   18                               // above a timestamp
 #define CHAT_GAP_AFTER_TIME 8
-#define CHAT_TAIL_OUT   9                                // how far the tail tip sticks out
-#define CHAT_TAIL_UP    18                               // where the tail leaves the bubble's side
+#define CHAT_TAIL_OUT   13                               // how far the tail tip sticks out
+#define CHAT_TAIL_UP    24                               // where the tail leaves the bubble's side
 #define CHAT_CONV_GAP_MS (30 * 60 * 1000)                // a pause this long starts a new conversation
 
 enum { KIND_NONE, KIND_HINT, KIND_TIME, KIND_YOU, KIND_PAL };
@@ -1229,16 +1229,18 @@ static bool tail_inside(float x, float y, float r)
     // (the tail sits on top of the bubble, so painting the whole square hid the
     // bottom of the last letter, owner 9 Dec); 1 px of overlap so no seam shows
     if (x >= -r && x <= 0) return (x + r) * (x + r) + (y - r) * (y - r) > (r - 1.0f) * (r - 1.0f);
-    const float out = CHAT_TAIL_OUT, ht = CHAT_TAIL_UP;
+    const float out = CHAT_TAIL_OUT, ht = CHAT_TAIL_UP < r ? CHAT_TAIL_UP : r;
     if (x < 0 || x > out || y > ht) return false;
     // concave edge: outside a circle tangent to the side at (0, ht) through the tip (out, 0)
     float cx = (out * out + ht * ht) / (2 * out), cy = ht;
     return (x - cx) * (x - cx) + (y - cy) * (y - cy) > cx * cx;
 }
 
-static void make_tail(lv_image_dsc_t *dsc, uint32_t rgb, bool left)
+static void make_tail_r(lv_image_dsc_t *dsc, uint32_t rgb, bool left, int r);
+static void make_tail(lv_image_dsc_t *dsc, uint32_t rgb, bool left) { make_tail_r(dsc, rgb, left, s_bubble_r); }
+static void make_tail_r(lv_image_dsc_t *dsc, uint32_t rgb, bool left, int r)
 {
-    const int r = s_bubble_r, w = r + CHAT_TAIL_OUT, h = r;
+    const int w = r + CHAT_TAIL_OUT, h = r;
     uint32_t *px = heap_caps_malloc((size_t)w * h * 4, MALLOC_CAP_SPIRAM);
     if (!px) return;
     for (int j = 0; j < h; j++) {
@@ -1259,6 +1261,22 @@ static void make_tail(lv_image_dsc_t *dsc, uint32_t rgb, bool left)
         .data_size = (uint32_t)w * h * 4,
         .data = (const uint8_t *)px,
     };
+}
+
+// The same iMessage tail for any bubble (home, drafts): made once per colour,
+// side and corner radius. Place it at the bubble's bottom corner, sticking
+// NAV_TAIL_OUT px past its side (left: the pal's, right: yours).
+const lv_image_dsc_t *nav_tail(uint32_t rgb, int radius, bool left)
+{
+    static struct { uint32_t rgb; int r; bool left; lv_image_dsc_t d; } cache[10];
+    static int n;
+    for (int i = 0; i < n; i++)
+        if (cache[i].rgb == rgb && cache[i].r == radius && cache[i].left == left) return &cache[i].d;
+    if (n == 10) return NULL;
+    make_tail_r(&cache[n].d, rgb, left, radius);
+    if (!cache[n].d.data) return NULL;
+    cache[n].rgb = rgb; cache[n].r = radius; cache[n].left = left;
+    return &cache[n++].d;
 }
 
 static int kind_of(lv_obj_t *o) { return o ? (int)(intptr_t)lv_obj_get_user_data(o) : KIND_NONE; }
