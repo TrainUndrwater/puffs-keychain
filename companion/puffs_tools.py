@@ -11,9 +11,9 @@ Nothing is sent anywhere except the results Claude asked for, back to Claude.
     Obsidian instead, on whichever vault Obsidian has open.
   * Lists: add to and read checklists in <vault>/Lists/.
   * Email drafts: "draft a reply to Dana" writes one draft per conversation
-    to <vault>/Drafts/, and revisions update that same draft. With a
-    Fastmail API token it also lands in Fastmail's Drafts folder. Nothing
-    is ever sent.
+    to <vault>/Drafts/, and revisions update that same draft. With mail
+    accounts set up (Gmail and/or Fastmail, see puffs_mail.py) it also
+    lands in that account's Drafts folder. Nothing is ever sent.
   * Calendar: reads upcoming events from Calendar.app (or icalBuddy).
 
 Web search is a server tool run by Anthropic; puffs_bridge.py adds it.
@@ -30,13 +30,21 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from puffs_mail import Fastmail, MailError, Mailboxes  # noqa: F401  (Fastmail kept importable here)
+
 TOOL_DEFAULTS = {
     "actions_dir": "",   # lists and drafts go here (e.g. a folder in the main vault)
     # Obsidian Local REST API plugin, optional: {"url": "https://127.0.0.1:27124", "key": "..."}
     "obsidian_api": None,
-    # Email drafts: "" keeps them in the vault only, "fastmail" also saves them to Fastmail.
+    # Email drafts also go to these accounts' Drafts folders (see puffs_mail.py):
+    # [{"name": "personal", "provider": "gmail", "address": "..."},
+    #  {"name": "work", "provider": "fastmail", "address": "...", "token": "..."}]
+    "mail_accounts": [],
+    "mail_default": "",            # account name or address used when you don't say which
+    "gmail_client": "~/.config/puffs/gmail-client.json",
+    # Older single-account form, still understood: "mail_drafts": "fastmail" + "fastmail_token".
     "mail_drafts": "",
-    "fastmail_token": "",          # Fastmail > Settings > Privacy & Security > API tokens (mail access)
+    "fastmail_token": "",
     # Your writing style for drafts and answers, a note in the vault. Optional.
     "style_file": "Style.md",
     # Where you are, for local web results. Example:
@@ -215,8 +223,10 @@ def slugify(text: str) -> str:
     return s[:50] or "draft"
 
 
-def draft_note(name: str, to: str, subject: str, body: str, mail_id: str = "") -> str:
+def draft_note(name: str, to: str, subject: str, body: str, mail_id: str = "", account: str = "") -> str:
     head = {"to": to, "subject": subject, "updated": dt.datetime.now().strftime("%Y-%m-%d %H:%M")}
+    if account:
+        head["account"] = account
     if mail_id:
         head["mail_id"] = mail_id
     fm = "\n".join(f"{k}: {json.dumps(v)}" for k, v in head.items())
@@ -236,62 +246,6 @@ def parse_draft(text: str) -> dict:
             out[k.strip()] = v.strip()
     out["body"] = m.group(2).strip()
     return out
-
-
-class Fastmail:
-    """Saves drafts to Fastmail's Drafts folder over JMAP. Never sends."""
-
-    SESSION = "https://api.fastmail.com/jmap/session"
-    USING = ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission"]
-
-    def __init__(self, token: str):
-        self.token = token
-        self._s = None
-
-    def _req(self, url: str, payload=None) -> dict:
-        req = urllib.request.Request(url, data=json.dumps(payload).encode() if payload is not None else None,
-                                     headers={"Authorization": f"Bearer {self.token}",
-                                              "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=15) as r:
-            return json.loads(r.read())
-
-    def _session(self) -> dict:
-        if self._s is None:
-            s = self._req(self.SESSION)
-            acct = s["primaryAccounts"]["urn:ietf:params:jmap:mail"]
-            r = self._call(s, acct, [
-                ["Mailbox/query", {"accountId": acct, "filter": {"role": "drafts"}}, "m"],
-                ["Identity/get", {"accountId": acct}, "i"]])
-            drafts = r["m"]["ids"][0]
-            ident = r["i"]["list"][0]
-            self._s = {"api": s["apiUrl"], "acct": acct, "drafts": drafts,
-                       "from": {"name": ident.get("name") or "", "email": ident["email"]}}
-        return self._s
-
-    def _call(self, s: dict, acct: str, calls: list) -> dict:
-        out = self._req(s["apiUrl"], {"using": self.USING, "methodCalls": calls})
-        res = {}
-        for name, args, tag in out["methodResponses"]:
-            if name == "error":
-                raise ToolError(f"Fastmail said: {args.get('type')}")
-            res[tag] = args
-        return res
-
-    def save(self, to: list[str], subject: str, body: str, replace_id: str = "") -> str:
-        """Creates the draft (replacing the old one, since mail can't be edited
-        in place) and returns its new id."""
-        s = self._session()
-        email = {"mailboxIds": {s["drafts"]: True}, "keywords": {"$draft": True, "$seen": True},
-                 "from": [s["from"]], "to": [{"email": a} for a in to], "subject": subject,
-                 "bodyValues": {"b": {"value": body}}, "textBody": [{"partId": "b", "type": "text/plain"}]}
-        args = {"accountId": s["acct"], "create": {"d": email}}
-        if replace_id:
-            args["destroy"] = [replace_id]
-        out = self._req(s["api"], {"using": self.USING, "methodCalls": [["Email/set", args, "e"]]})
-        resp = out["methodResponses"][0]
-        if resp[0] == "error" or "d" not in (resp[1].get("created") or {}):
-            raise ToolError("Fastmail didn't take the draft")
-        return resp[1]["created"]["d"]["id"]
 
 
 # ------------------------------------------------------------------ calendar
@@ -373,6 +327,9 @@ TOOL_DEFS = [
           {"name": {"type": "string", "description": "Short name for this draft, e.g. 'reply to Dana about Friday'. "
                                                      "Reuse it for every revision."},
            "to": {"type": "array", "items": S, "description": "Email addresses, if known"},
+           "account": {"type": "string", "description": "Which of the user's mail accounts it's from (name or "
+                                                        "address). Leave out for the default, or to keep a "
+                                                        "revised draft where it is."},
            "subject": S, "body": S}, ["name", "subject", "body"]),
     _tool("draft_read", "Read an email draft by its name.", {"name": S}, ["name"]),
     _tool("calendar", "List the user's calendar events from today on.",
@@ -395,8 +352,7 @@ class Tools:
         ad = self.cfg.get("actions_dir")
         self.actions = FileVault(Path(ad).expanduser()) if ad else None
         self.log_activity = log_activity
-        self.mail = Fastmail(self.cfg["fastmail_token"]) if (
-            self.cfg["mail_drafts"] == "fastmail" and self.cfg["fastmail_token"]) else None
+        self.mail = Mailboxes(self.cfg)
 
     # ---- what goes to Claude
     def definitions(self) -> list[dict]:
@@ -423,10 +379,13 @@ class Tools:
         style = self.style()
         if style:
             parts.append("The user's style rules (follow them in drafts and answers):\n" + style)
+        if self.mail:
+            parts.append("Email accounts for drafts: " + self.mail.describe() + ".")
         drafts = [parse_draft(t) | {"path": p} for p, t in (self.actions or self.files).recent("Drafts", days=3)]
         if drafts:
             parts.append("Recent email drafts (revise these by name rather than starting new ones): " +
-                         "; ".join(f"{Path(d['path']).stem} (subject: {d.get('subject', '')})" for d in drafts[:5]))
+                         "; ".join(f"{Path(d['path']).stem} (subject: {d.get('subject', '')}"
+                                   f"{', in ' + d['account'] if d.get('account') else ''})" for d in drafts[:5]))
         return "\n".join(parts)
 
     # ---- running a tool call
@@ -512,20 +471,37 @@ class Tools:
         except ToolError:
             return "That list doesn't exist yet."
 
-    def t_draft_email(self, name, subject, body, to=None):
-        to = [a for a in (to or []) if isinstance(a, str) and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a.strip())]
+    def t_draft_email(self, name, subject, body, to=None, account=None):
+        to = [a.strip() for a in (to or []) if isinstance(a, str) and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a.strip())]
         path = f"Drafts/{slugify(self._str(name, 'name'))}.md"
         files = self.actions or self.files
         old = parse_draft(files.read(path)) if files.exists(path) else {}
-        mail_id, note = old.get("mail_id", ""), ""
+        old_acct, old_id = old.get("account", ""), old.get("mail_id", "")
+        acct, mail_id, note, in_mail = "", "", "", False
         if self.mail:
             try:
-                mail_id = self.mail.save([a.strip() for a in to], subject, body, old.get("mail_id", ""))
-            except (ToolError, OSError, KeyError, ValueError) as e:
-                note = f" Fastmail didn't take it ({e.__class__.__name__}), so it's only in the vault."
-        files.write(path, draft_note(name, ", ".join(to), subject, body, mail_id))
+                acct = self.mail.resolve(account if isinstance(account, str) and account.strip()
+                                         else (old_acct if old_acct in self.mail.backends else ""))
+            except MailError as e:
+                raise ToolError(str(e))
+            if not old_acct and old_id and self.mail.default == acct:
+                old_acct = acct                    # saved before accounts had names
+            moving = old_id and old_acct and old_acct != acct
+            try:
+                mail_id = self.mail.get(acct).save(to, subject, body, "" if moving else old_id)
+                in_mail = True
+                if moving and old_acct in self.mail.backends:
+                    try:                           # one draft only: take it out of the old account
+                        self.mail.get(old_acct).delete(old_id)
+                    except Exception:
+                        note = f" The old copy in {old_acct} is still there."
+            except Exception as e:
+                acct, mail_id = old_acct, old_id
+                msg = str(e) if isinstance(e, MailError) else e.__class__.__name__
+                note = f" {acct or 'The mail account'} didn't take it ({msg}), so it's only in the vault."
+        files.write(path, draft_note(name, ", ".join(to), subject, body, mail_id, acct if mail_id else ""))
         self.log_activity(f"{'Revised' if old else 'Drafted'} email: {subject}"[:120], "done")
-        where = "your vault and Fastmail drafts" if self.mail and not note else "your vault"
+        where = f"your vault and {acct} drafts" if in_mail else "your vault"
         return f"{'Updated' if old else 'Saved'} the draft '{Path(path).stem}' in {where}.{note}"
 
     def t_draft_read(self, name):

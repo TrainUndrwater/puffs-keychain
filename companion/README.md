@@ -146,7 +146,7 @@ run on this Mac (puffs_tools.py). Only web search runs at Anthropic.
 | "What did Dana say about Friday?" | Searches and reads your vault: notes, past conversations, daily transcripts | on by default |
 | "Add that to my notes about the trip" | Adds to or updates a note (it reads it first and keeps the rest) | on by default |
 | "Add a Lego set to the Christmas list" | Checklists in `Lists/<Name>.md` | on by default |
-| "Draft a reply to Dana saying Friday works" | One draft per conversation in `Drafts/`, revised in place when you ask for changes. Never sent. | `"mail_drafts": "fastmail"` + `"fastmail_token"` to also put it in Fastmail's Drafts folder |
+| "Draft a reply to Dana saying Friday works" (add "from my work email" to pick an account) | One draft per conversation in `Drafts/`, revised in place when you ask for changes. Never sent. | `"mail_accounts"` to also put it in Gmail's or Fastmail's Drafts folder (see below) |
 | "What's on my calendar tomorrow?" | Reads Calendar.app (or `icalBuddy` if installed) | `"calendar_days"` (default 7) |
 | "When does the hardware store close?" | Web search, at most `"web_searches"` (default 2) per question | `"location"` for local results; `0` turns it off |
 
@@ -160,8 +160,54 @@ run on this Mac (puffs_tools.py). Only web search runs at Anthropic.
   be running). Drafts and the style note stay in the Puffs folder.
 * **Calendar permission:** The first time, macOS asks whether Terminal (or
   whatever runs the bridge) may use Calendars. Say yes.
+* **Mail accounts (Gmail and Fastmail, as many as you like):** list them
+  in `~/.config/puffs/config.json`. Addresses and tokens live only there.
+
+  ```json
+  "mail_accounts": [
+    {"name": "personal", "provider": "gmail",    "address": "you@example.com"},
+    {"name": "second",   "provider": "gmail",    "address": "other@example.com"},
+    {"name": "home",     "provider": "fastmail", "address": "you@example.org", "token": "<API token>"}
+  ],
+  "mail_default": "personal"
+  ```
+
+  * Say which account in the ask: "from my second email", or a piece of the
+    address. Without one it uses `mail_default`, and a revision stays in
+    the account the draft is already in.
+  * One draft, always: a revision replaces the draft in place. Moving it to
+    another account deletes it from the first.
+  * If an account can't be reached, the draft still lands in the vault and
+    Claude says so.
+  * Check them all, without making a draft: `python3 puffs_mail.py check`.
 * **Fastmail token:** Fastmail > Settings > Privacy & Security > API
-  tokens, with mail access. It lives only in `~/.config/puffs/config.json`.
+  tokens, with mail access. It goes in that account's `"token"`. The old
+  `"mail_drafts": "fastmail"` + `"fastmail_token"` settings still work.
+* **Gmail sign-in (once per Mac, then once per account):** no packages to
+  install. Puffs asks Google only for `gmail.compose` (make and change
+  drafts), and it never sends.
+  1. Go to [console.cloud.google.com](https://console.cloud.google.com),
+     make a project (any name, like "Puffs"), and turn on the
+     **Gmail API** (APIs & Services > Library).
+  2. **Google Auth Platform > Branding:** app name "Puffs", your email as
+     support and developer contact.
+  3. **Audience:** External. Under test users, add every Gmail address you
+     listed.
+  4. **Data Access > Add or remove scopes:** add
+     `https://www.googleapis.com/auth/gmail.compose`.
+  5. **Clients > Create client > Desktop app.** Download the JSON and save it
+     as `~/.config/puffs/gmail-client.json`.
+  6. For each Gmail account: `python3 puffs_mail.py login personal`. A
+     browser opens. Pick that account and allow it. Google warns the app
+     isn't verified, which is expected for your own app: choose
+     *Continue*. The sign-in is saved to `~/.config/puffs/gmail-<name>.json`,
+     readable only by you.
+  * **Weekly sign-in:** while the app's Audience says *Testing*, Google ends
+    the sign-in after 7 days, and Claude will say "Gmail sign-in expired".
+    Run the login again. Pressing **Publish app** under Audience (it stays
+    unverified and only you use it) makes it last, when Google allows it.
+  * To remove access: myaccount.google.com/permissions, then delete the
+    `gmail-<name>.json` file.
 * **Turn it all off:** `"tools": false`.
 
 ## Show Mac jobs on the keychain

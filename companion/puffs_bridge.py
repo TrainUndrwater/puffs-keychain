@@ -1253,7 +1253,7 @@ def main(argv=None) -> int:
     if cfg["brain"] == "api" and cfg["tools"]:
         tools = puffs_tools.Tools(cfg, lambda what, result: log_activity(cfg, what, result))
         log("tools: vault" + (" (through Obsidian)" if isinstance(tools.vault, puffs_tools.RestVault) else "") +
-            ", lists, drafts" + (" (+ Fastmail)" if tools.mail else "") + ", calendar" +
+            ", lists, drafts" + (f" (+ {tools.mail.describe()})" if tools.mail else "") + ", calendar" +
             (f", web search (max {cfg['web_searches']})" if cfg["web_searches"] else ""))
     jobs = Jobs()
     jobs.on_done = lambda name: log_activity(cfg, f"Mac job: {name}", "done")

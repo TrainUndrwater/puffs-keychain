@@ -827,8 +827,9 @@ In `tools/`, run with `python3`:
 * **Email drafts:** "Draft a reply to Dana saying Friday works."
   * Ask for changes and it revises the same draft, so there's only ever
     one version.
-  * Drafts land in the vault, and in Fastmail's Drafts folder if you set
-    that up. Nothing is ever sent.
+  * Drafts land in the vault, and in Gmail's or Fastmail's Drafts folder if
+    you set up mail accounts. Nothing is ever sent.
+  * With several accounts, say which: "from my work email".
 * **Calendar:** "What's on tomorrow?" It reads Calendar.app on your Mac.
 * **The web:** "When does the hardware store close?" At most two searches
   a question.

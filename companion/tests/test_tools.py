@@ -68,19 +68,79 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(d["body"], "Friday works, see you at 6.")
         self.assertIn("reply-to-dana", self.tools.context())
 
-    def test_fastmail_draft_replaces_the_old_one(self):
-        saved = []
+    def _fake_accounts(self):
+        calls = []
 
-        class FakeMail:
+        class FakeBox:
+            def __init__(self, label):
+                self.label, self.n = label, 0
+
             def save(self, to, subject, body, replace_id=""):
-                saved.append(replace_id)
-                return f"id{len(saved)}"
-        self.tools.mail = FakeMail()
+                calls.append(("save", self.label, replace_id))
+                if replace_id:
+                    return replace_id if self.label == "home" else f"{self.label}-new"
+                self.n += 1
+                return f"{self.label}{self.n}"
+
+            def delete(self, draft_id):
+                calls.append(("delete", self.label, draft_id))
+        boxes = puffs_tools.Mailboxes({"mail_accounts": [
+            {"name": "home", "provider": "gmail", "address": "me@example.com"},
+            {"name": "work", "provider": "fastmail", "address": "me@example.org", "token": "x" * 20}],
+            "mail_default": "home"})
+        boxes.backends = {"home": FakeBox("home"), "work": FakeBox("work")}
+        self.tools.mail = boxes
+        return calls
+
+    def test_mail_draft_revised_in_place_in_one_account(self):
+        calls = self._fake_accounts()
         self.tools.run("draft_email", {"name": "x", "subject": "s", "body": "one"})
-        self.tools.run("draft_email", {"name": "x", "subject": "s", "body": "two"})
-        self.assertEqual(saved, ["", "id1"])
+        out, err = self.tools.run("draft_email", {"name": "x", "subject": "s", "body": "two"})
+        self.assertFalse(err, out)
+        self.assertIn("home drafts", out)
+        self.assertEqual(calls, [("save", "home", ""), ("save", "home", "home1")])
         d = puffs_tools.parse_draft((self.root / "Drafts/x.md").read_text())
-        self.assertEqual(d["mail_id"], "id2")
+        self.assertEqual((d["account"], d["mail_id"]), ("home", "home1"))
+        self.assertIn("work (me@example.org)", self.tools.context())
+
+    def test_moving_a_draft_to_another_account_deletes_the_old_one(self):
+        calls = self._fake_accounts()
+        self.tools.run("draft_email", {"name": "x", "subject": "s", "body": "one"})
+        out, err = self.tools.run("draft_email", {"name": "x", "subject": "s", "body": "two",
+                                                  "account": "example.org"})
+        self.assertFalse(err, out)
+        self.assertEqual(calls[1:], [("save", "work", ""), ("delete", "home", "home1")])
+        d = puffs_tools.parse_draft((self.root / "Drafts/x.md").read_text())
+        self.assertEqual((d["account"], d["mail_id"]), ("work", "work1"))
+        # a later revision without naming an account stays in work
+        self.tools.run("draft_email", {"name": "x", "subject": "s", "body": "three"})
+        self.assertEqual(calls[-1], ("save", "work", "work1"))
+
+    def test_unknown_or_ambiguous_account_is_an_error(self):
+        self._fake_accounts()
+        out, err = self.tools.run("draft_email", {"name": "x", "subject": "s", "body": "b", "account": "school"})
+        self.assertTrue(err)
+        self.assertIn("home, work", out)
+        out, err = self.tools.run("draft_email", {"name": "x", "subject": "s", "body": "b", "account": "example"})
+        self.assertTrue(err)
+
+    def test_mail_failure_keeps_the_vault_copy(self):
+        self._fake_accounts()
+
+        def boom(*a, **k):
+            raise puffs_tools.MailError("Gmail sign-in expired. Run puffs_mail.py login again")
+        self.tools.mail.backends["home"].save = boom
+        out, err = self.tools.run("draft_email", {"name": "x", "subject": "s", "body": "one"})
+        self.assertFalse(err, out)
+        self.assertIn("only in the vault", out)
+        self.assertIn("sign-in expired", out)
+        self.assertTrue((self.root / "Drafts/x.md").exists())
+
+    def test_old_single_fastmail_setting_still_works(self):
+        t = puffs_tools.Tools({"vault": str(self.root), "mail_drafts": "fastmail", "fastmail_token": "t" * 20})
+        self.assertEqual(list(t.mail.backends), ["fastmail"])
+        self.assertIsInstance(t.mail.get("fastmail"), puffs_tools.Fastmail)
+        self.assertFalse(self.tools.mail)
 
     def test_style_note_and_web_search(self):
         (self.root / "Style.md").write_text("Short sentences. No exclamation marks.\n")

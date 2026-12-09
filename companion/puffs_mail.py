@@ -1,0 +1,388 @@
+#!/usr/bin/env python3
+"""
+Puffs mail: saves email drafts to your mail accounts. Never sends.
+
+Used by puffs_tools.py for the draft_email tool. You can list several
+accounts (Gmail and Fastmail, as many as you like) and say which one a
+draft is from: "draft a reply to Dana from my work email". Each draft
+exists once: a revision replaces it in place, and moving it to another
+account deletes it from the first.
+
+Accounts live in ~/.config/puffs/config.json, never in the repo:
+
+    "mail_accounts": [
+      {"name": "personal", "provider": "gmail",    "address": "you@example.com"},
+      {"name": "work",     "provider": "fastmail", "address": "you@example.org",
+       "token": "<Fastmail API token>"}
+    ],
+    "mail_default": "personal"
+
+Gmail sign-in (once per Gmail account, see companion/README.md for the
+Google Cloud steps):
+
+    python3 puffs_mail.py login personal
+    python3 puffs_mail.py check            # every account, no draft made
+
+Gmail uses only the gmail.compose permission (make and change drafts).
+Its sign-in token is stored in ~/.config/puffs/gmail-<name>.json, readable
+only by you. No packages needed: Python's standard library does it all.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import datetime as dt
+import email.message
+import email.utils
+import hashlib
+import http.server
+import json
+import os
+import re
+import secrets
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+CONFIG_DIR = Path.home() / ".config" / "puffs"
+CONFIG_PATH = CONFIG_DIR / "config.json"
+GMAIL_CLIENT = CONFIG_DIR / "gmail-client.json"   # the OAuth client you download from Google Cloud
+GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.compose"
+GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me"
+GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
+
+
+class MailError(Exception):
+    """A problem to tell Claude (and so the user) in a few plain words."""
+
+
+def _http(url: str, data=None, headers=None, method=None, form=False, timeout=15):
+    if data is not None:
+        data = urllib.parse.urlencode(data).encode() if form else json.dumps(data).encode()
+    h = {"Content-Type": "application/x-www-form-urlencoded" if form else "application/json", **(headers or {})}
+    req = urllib.request.Request(url, data=data, headers=h, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        body = r.read()
+    return json.loads(body) if body else {}
+
+
+def write_private(path: Path, obj: dict) -> None:
+    """Writes a JSON file only you can read (0600), in a folder only you can open."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(obj, f, indent=2)
+    os.replace(tmp, path)
+
+
+# ------------------------------------------------------------------ Fastmail
+
+class Fastmail:
+    """Saves drafts to Fastmail's Drafts folder over JMAP. Never sends."""
+
+    SESSION = "https://api.fastmail.com/jmap/session"
+    USING = ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission"]
+
+    def __init__(self, token: str, address: str = ""):
+        self.token, self.address = token, address
+        self._s = None
+
+    def _req(self, url: str, payload=None) -> dict:
+        return _http(url, payload, {"Authorization": f"Bearer {self.token}"})
+
+    def _session(self) -> dict:
+        if self._s is None:
+            s = self._req(self.SESSION)
+            acct = s["primaryAccounts"]["urn:ietf:params:jmap:mail"]
+            r = self._call(s["apiUrl"], [
+                ["Mailbox/query", {"accountId": acct, "filter": {"role": "drafts"}}, "m"],
+                ["Identity/get", {"accountId": acct}, "i"]])
+            idents = r["i"]["list"]
+            ident = next((i for i in idents if i["email"].lower() == self.address.lower()), idents[0])
+            self._s = {"api": s["apiUrl"], "acct": acct, "drafts": r["m"]["ids"][0],
+                       "from": {"name": ident.get("name") or "", "email": ident["email"]}}
+        return self._s
+
+    def _call(self, api: str, calls: list) -> dict:
+        out = self._req(api, {"using": self.USING, "methodCalls": calls})
+        res = {}
+        for name, args, tag in out["methodResponses"]:
+            if name == "error":
+                raise MailError(f"Fastmail said: {args.get('type')}")
+            res[tag] = args
+        return res
+
+    def save(self, to: list[str], subject: str, body: str, replace_id: str = "") -> str:
+        """Creates the draft (replacing the old one, since JMAP mail can't be
+        edited in place) and returns its new id."""
+        s = self._session()
+        mail = {"mailboxIds": {s["drafts"]: True}, "keywords": {"$draft": True, "$seen": True},
+                "from": [s["from"]], "to": [{"email": a} for a in to], "subject": subject,
+                "bodyValues": {"b": {"value": body}}, "textBody": [{"partId": "b", "type": "text/plain"}]}
+        args = {"accountId": s["acct"], "create": {"d": mail}}
+        if replace_id:
+            args["destroy"] = [replace_id]
+        r = self._call(s["api"], [["Email/set", args, "e"]])["e"]
+        if "d" not in (r.get("created") or {}):
+            raise MailError("Fastmail didn't take the draft")
+        return r["created"]["d"]["id"]
+
+    def delete(self, draft_id: str) -> None:
+        s = self._session()
+        self._call(s["api"], [["Email/set", {"accountId": s["acct"], "destroy": [draft_id]}, "e"]])
+
+    def whoami(self) -> str:
+        return self._session()["from"]["email"]
+
+
+# ------------------------------------------------------------------ Gmail
+
+def gmail_client(path: Path = GMAIL_CLIENT) -> dict:
+    try:
+        c = json.loads(Path(path).expanduser().read_text())
+    except (OSError, ValueError):
+        raise MailError(f"no Gmail OAuth client at {path} (see companion/README.md)")
+    c = c.get("installed") or c.get("web") or c
+    if not c.get("client_id"):
+        raise MailError(f"{path} isn't a Google OAuth client file")
+    return c
+
+
+class Gmail:
+    """Saves drafts to Gmail through the Gmail API (gmail.compose only). Never sends."""
+
+    def __init__(self, address: str, token_file: Path, client_file: Path = GMAIL_CLIENT):
+        self.address = address
+        self.token_file = Path(token_file).expanduser()
+        self.client_file = Path(client_file).expanduser()
+        self._tok = None
+
+    # ---- sign-in token
+    def _token(self) -> str:
+        if self._tok is None:
+            try:
+                self._tok = json.loads(self.token_file.read_text())
+            except (OSError, ValueError):
+                raise MailError(f"Gmail {self.address or ''} isn't signed in. Run puffs_mail.py login")
+        if self._tok.get("access_token") and self._tok.get("expiry", 0) > time.time() + 60:
+            return self._tok["access_token"]
+        c = gmail_client(self.client_file)
+        try:
+            r = _http(GOOGLE_TOKEN, {"client_id": c["client_id"], "client_secret": c.get("client_secret", ""),
+                                     "refresh_token": self._tok.get("refresh_token", ""),
+                                     "grant_type": "refresh_token"}, form=True)
+        except urllib.error.HTTPError as e:
+            if e.code in (400, 401):
+                raise MailError("Gmail sign-in expired. Run puffs_mail.py login again")
+            raise
+        self._tok.update(access_token=r["access_token"], expiry=time.time() + int(r.get("expires_in", 3600)))
+        write_private(self.token_file, self._tok)
+        return self._tok["access_token"]
+
+    def _api(self, path: str, data=None, method=None) -> dict:
+        return _http(GMAIL_API + path, data, {"Authorization": f"Bearer {self._token()}"}, method=method)
+
+    # ---- drafts
+    def _raw(self, to: list[str], subject: str, body: str) -> str:
+        m = email.message.EmailMessage()
+        if self.address:
+            m["From"] = self.address
+        if to:
+            m["To"] = ", ".join(to)
+        m["Subject"] = subject
+        m["Date"] = email.utils.formatdate(localtime=True)
+        m.set_content(body)
+        return base64.urlsafe_b64encode(m.as_bytes()).decode()
+
+    def save(self, to: list[str], subject: str, body: str, replace_id: str = "") -> str:
+        """Updates the draft in place (Gmail keeps the same draft id), or
+        creates it. Returns the draft id."""
+        msg = {"message": {"raw": self._raw(to, subject, body)}}
+        if replace_id:
+            try:
+                return self._api(f"/drafts/{replace_id}", {"id": replace_id, **msg}, "PUT")["id"]
+            except urllib.error.HTTPError as e:
+                if e.code != 404:    # deleted in Gmail meanwhile: make a fresh one
+                    raise
+        return self._api("/drafts", msg, "POST")["id"]
+
+    def delete(self, draft_id: str) -> None:
+        try:
+            self._api(f"/drafts/{draft_id}", method="DELETE")
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+
+    def whoami(self) -> str:
+        return self._api("/profile")["emailAddress"]
+
+
+def gmail_login(address: str, token_file: Path, client_file: Path = GMAIL_CLIENT,
+                open_browser=webbrowser.open) -> str:
+    """Installed-app OAuth with PKCE on a one-shot 127.0.0.1 listener.
+    Returns the address that signed in."""
+    c = gmail_client(client_file)
+    verifier = secrets.token_urlsafe(64)
+    state = secrets.token_urlsafe(16)
+    got = {}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            if q.get("state", [""])[0] == state:
+                got.update({k: v[0] for k, v in q.items()})
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b"Puffs: done, you can close this tab." if "code" in got
+                             else b"Puffs: sign-in didn't finish. Check the terminal.")
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    redirect = f"http://127.0.0.1:{srv.server_port}"
+    params = {"client_id": c["client_id"], "redirect_uri": redirect, "response_type": "code",
+              "scope": GMAIL_SCOPE, "access_type": "offline", "prompt": "consent", "state": state,
+              "code_challenge": base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+              .decode().rstrip("="), "code_challenge_method": "S256"}
+    if address:
+        params["login_hint"] = address
+    url = GOOGLE_AUTH + "?" + urllib.parse.urlencode(params)
+    print(f"Opening Google sign-in{' for ' + address if address else ''}. If no browser opens, visit:\n{url}\n")
+    open_browser(url)
+    srv.timeout = 300
+    deadline = time.time() + 300
+    while "code" not in got and "error" not in got and time.time() < deadline:
+        srv.handle_request()
+    srv.server_close()
+    if "code" not in got:
+        raise MailError(f"sign-in didn't finish ({got.get('error', 'timed out')})")
+    r = _http(GOOGLE_TOKEN, {"client_id": c["client_id"], "client_secret": c.get("client_secret", ""),
+                             "code": got["code"], "code_verifier": verifier, "redirect_uri": redirect,
+                             "grant_type": "authorization_code"}, form=True)
+    if "refresh_token" not in r:
+        raise MailError("Google sent no refresh token; remove Puffs at myaccount.google.com/permissions and retry")
+    tok = {"refresh_token": r["refresh_token"], "access_token": r["access_token"],
+           "expiry": time.time() + int(r.get("expires_in", 3600)), "scope": r.get("scope", "")}
+    who = _http(GMAIL_API + "/profile", headers={"Authorization": f"Bearer {tok['access_token']}"})["emailAddress"]
+    if address and who.lower() != address.lower():
+        raise MailError(f"you signed in as {who}, but this account is {address}. Nothing saved; try again")
+    tok["address"], tok["saved"] = who, dt.datetime.now().isoformat(timespec="seconds")
+    write_private(Path(token_file).expanduser(), tok)
+    return who
+
+
+# ------------------------------------------------------------------ accounts
+
+def account_list(cfg: dict) -> list[dict]:
+    """The configured accounts, normalised. The old single-Fastmail settings
+    ("mail_drafts": "fastmail" + "fastmail_token") still work."""
+    accts = cfg.get("mail_accounts") or []
+    if not accts and cfg.get("mail_drafts") == "fastmail" and cfg.get("fastmail_token"):
+        accts = [{"name": "fastmail", "provider": "fastmail", "token": cfg["fastmail_token"]}]
+    out = []
+    for a in accts:
+        if not isinstance(a, dict) or a.get("provider") not in ("gmail", "fastmail"):
+            continue
+        name = str(a.get("name") or a.get("address") or a["provider"]).strip()
+        out.append({**a, "name": name, "address": str(a.get("address") or "").strip()})
+    return out
+
+
+class Mailboxes:
+    """Every configured mail account, by name."""
+
+    def __init__(self, cfg: dict):
+        self.accounts = account_list(cfg)
+        client = Path(cfg.get("gmail_client") or GMAIL_CLIENT).expanduser()
+        self.backends = {}
+        for a in self.accounts:
+            if a["provider"] == "gmail":
+                tf = a.get("token_file") or CONFIG_DIR / f"gmail-{re.sub(r'[^a-z0-9]+', '-', a['name'].lower())}.json"
+                self.backends[a["name"]] = Gmail(a["address"], tf, client)
+            elif a.get("token"):
+                self.backends[a["name"]] = Fastmail(a["token"], a["address"])
+        names = [a["name"] for a in self.accounts if a["name"] in self.backends]
+        d = cfg.get("mail_default") or ""
+        self.default = next((n for n in names if n.lower() == d.lower() or
+                             self._addr(n).lower() == d.lower()), names[0] if names else "")
+
+    def __bool__(self):
+        return bool(self.backends)
+
+    def _addr(self, name: str) -> str:
+        return next((a["address"] for a in self.accounts if a["name"] == name), "")
+
+    def resolve(self, what: str = "") -> str:
+        """An account name from a name, an address or a piece of one ("example.com")."""
+        w = (what or "").strip().lower()
+        if not w:
+            return self.default
+        for n in self.backends:
+            if w in (n.lower(), self._addr(n).lower()):
+                return n
+        hits = [n for n in self.backends if w in n.lower() or (self._addr(n) and w in self._addr(n).lower())]
+        if len(hits) == 1:
+            return hits[0]
+        raise MailError(f"no single mail account matches {what!r}; accounts: {', '.join(self.backends)}")
+
+    def describe(self) -> str:
+        return "; ".join(f"{n} ({self._addr(n) or 'address not set'}"
+                         f"{', default' if n == self.default else ''})" for n in self.backends)
+
+    def get(self, name: str):
+        return self.backends[name]
+
+
+# ------------------------------------------------------------------ command line
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description="Sign Puffs in to your mail accounts (drafts only).")
+    p.add_argument("--config", default=str(CONFIG_PATH))
+    sub = p.add_subparsers(dest="cmd", required=True)
+    lg = sub.add_parser("login", help="sign in to a Gmail account")
+    lg.add_argument("account", help="the account's name (or address) from mail_accounts")
+    sub.add_parser("check", help="show each account and whether it's signed in")
+    args = p.parse_args(argv)
+    try:
+        cfg = json.loads(Path(args.config).expanduser().read_text())
+    except (OSError, ValueError) as e:
+        print(f"Couldn't read {args.config}: {e}", file=sys.stderr)
+        return 2
+    boxes = Mailboxes(cfg)
+    if not boxes:
+        print("No mail accounts in the config yet. Add \"mail_accounts\" (see companion/README.md).")
+        return 1
+    try:
+        if args.cmd == "login":
+            name = boxes.resolve(args.account)
+            box = boxes.get(name)
+            if not isinstance(box, Gmail):
+                print(f"{name} is Fastmail: it uses its API token, no sign-in needed.")
+                return 0
+            print(f"Signed in to {name} as {gmail_login(box.address, box.token_file, box.client_file)}. "
+                  "Puffs can now save drafts there (never send).")
+            return 0
+        bad = 0
+        for name in boxes.backends:
+            try:
+                print(f"  {name}: ok, {boxes.get(name).whoami()}{'  (default)' if name == boxes.default else ''}")
+            except (MailError, OSError, KeyError, ValueError) as e:
+                bad += 1
+                print(f"  {name}: {e}")
+        return 1 if bad else 0
+    except MailError as e:
+        print(e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
