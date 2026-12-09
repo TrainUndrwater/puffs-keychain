@@ -1634,15 +1634,15 @@ static lv_obj_t *s_sb, *s_sb_wifi, *s_sb_time, *s_sb_batt, *s_sb_rec;
 
 static void build_status_bar(void)
 {
-    s_sb = box(s_apps, 260, 40, 0, 0x000000);
-    at(s_sb, 233, 62);
+    s_sb = box(s_apps, 320, 48, 0, 0x000000);
+    at(s_sb, 233, 66);   // big and readable (owner): 36 px, up from 28
     lv_obj_set_flex_flow(s_sb, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(s_sb, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(s_sb, 12, 0);
-    s_sb_wifi = label(s_sb, &lv_font_montserrat_28, 0x4A4642, LV_SYMBOL_WIFI);
-    s_sb_time = label(s_sb, &lv_font_montserrat_28, 0xFFFFFF, "--:--");
-    s_sb_batt = label(s_sb, &lv_font_montserrat_28, 0x34D36B, LV_SYMBOL_BATTERY_FULL);
-    s_sb_rec = box(s_sb, 12, 12, LV_RADIUS_CIRCLE, 0x34D36B);   // recording is on
+    lv_obj_set_style_pad_column(s_sb, 14, 0);
+    s_sb_wifi = label(s_sb, &lv_font_montserrat_36, 0x4A4642, LV_SYMBOL_WIFI);
+    s_sb_time = label(s_sb, &lv_font_montserrat_36, 0xFFFFFF, "--:--");
+    s_sb_batt = label(s_sb, &lv_font_montserrat_36, 0x34D36B, LV_SYMBOL_BATTERY_FULL);
+    s_sb_rec = box(s_sb, 14, 14, LV_RADIUS_CIRCLE, 0x34D36B);   // recording is on
     lv_obj_add_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN);
 }
 

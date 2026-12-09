@@ -538,8 +538,8 @@ void avatar_set_mood(mood_t mood)
     case MOOD_IDLE:
         break;
     case MOOD_LISTENING:
-        hide(s_ring, false);
-        lv_obj_set_style_arc_color(s_ring, lv_color_hex(COL_LISTEN), LV_PART_INDICATOR);
+        // no ring: an aqua ring here showed inside the green Recording ring
+        // whenever the always-on mic heard speech (owner, 9 Dec)
         hide(s_mouth, true);
         hide(s_omouth, false);
         break;
@@ -807,7 +807,7 @@ void avatar_set_body_image(const lv_image_dsc_t *img)
     bsp_display_unlock();
 }
 
-enum { AON_RING = 11, AON_BAND = 56 };   // ring 2 px thicker (owner, 9 Dec)
+enum { AON_RING = 14, AON_BAND = 56 };   // thicker again (owner, 9 Dec)
 static bool s_aon_on, s_covered;   // recording indicator wanted / an app is over home
 void avatar_set_always_on(bool on)
 {
