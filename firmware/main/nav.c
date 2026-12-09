@@ -404,6 +404,7 @@ static uint8_t *s_tile_still;            // current pal's first idle frame, for 
 static lv_image_dsc_t s_tile_dsc;
 
 static void open_pals(void);
+static void m_show(int page);
 static void apps_became_panel(void)
 {
     stop_settle(SHEET_TRAY);
@@ -473,7 +474,7 @@ static void tile_open(int which)
         settle(SHEET_CHAT, true);
         break;
     case TILE_PALS: open_pals(); break;
-    case TILE_SETTINGS: go(s_settings, LV_SCR_LOAD_ANIM_NONE); break;
+    case TILE_SETTINGS: m_show(0); go(s_settings, LV_SCR_LOAD_ANIM_NONE); break;   // always the top list
     case TILE_WATCH: go(s_home, LV_SCR_LOAD_ANIM_NONE); watch_open_list(); break;
     case TILE_THEME: theme_toggle(); break;
     case TILE_REC: audio_set_ambient_saved(!audio_ambient_enabled()); rec_tile_refresh(); break;
@@ -2099,8 +2100,8 @@ static void voice_cb(lv_event_t *e)
 // icon, a label (and a grey subline), and a grey value, chevron or greyscale
 // toggle on the right. Settings is a short list of sections; a row opens its
 // page, and a swipe right goes back. Clipping at the round edge is fine.
-#define M_PAD    78
-#define M_ROW_H  62
+#define M_PAD    20   // edge to edge (owner): the round screen clips the top and bottom rows
+#define M_ROW_H  72
 #define M_ICON   0xE9B48C
 #define M_LABEL  0xECECEC
 #define M_SUB    0x8A8A8A
@@ -2121,15 +2122,27 @@ static lv_obj_t *m_page(void)
     return pg;
 }
 
-static void m_title(lv_obj_t *pg, const char *text)
+static void m_back_cb(lv_event_t *e);
+static void m_title(lv_obj_t *pg, const char *text, bool back)
 {
-    lv_obj_t *t = label(pg, &lv_font_unscii_16, 0xE8E8E8, text);
-    lv_obj_set_style_text_letter_space(t, 5, 0);
-    lv_obj_set_style_transform_scale(t, 330, 0);   // ~21 px; static, so free per frame
-    lv_obj_set_style_transform_pivot_x(t, LV_PCT(50), 0);
-    lv_obj_set_style_transform_pivot_y(t, LV_PCT(50), 0);
-    lv_obj_set_style_margin_top(t, 10, 0);
-    lv_obj_set_style_margin_bottom(t, 26, 0);
+    lv_obj_t *h = lv_obj_create(pg);
+    lv_obj_remove_style_all(h);
+    lv_obj_remove_flag(h, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(h, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_set_size(h, 466, 64);
+    lv_obj_set_style_margin_bottom(h, 14, 0);
+    lv_obj_t *t = label(h, &inter_bold_28, 0xF2F2F2, text);   // Inter, like everything else
+    lv_obj_center(t);
+    if (back) {   // back one level: a grey chevron with a 60 px target
+        lv_obj_t *b = lv_obj_create(h);
+        lv_obj_remove_style_all(b);
+        lv_obj_set_size(b, 60, 60);
+        lv_obj_align_to(b, t, LV_ALIGN_OUT_LEFT_MID, -4, 0);
+        lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(b, m_back_cb, LV_EVENT_CLICKED, NULL);
+        lv_obj_t *c = label(b, &lv_font_montserrat_28, 0x9A9A9A, LV_SYMBOL_LEFT);
+        lv_obj_center(c);
+    }
 }
 
 static lv_obj_t *m_row(lv_obj_t *pg, const char *sym, const char *name, const char *sub)
@@ -2140,11 +2153,11 @@ static lv_obj_t *m_row(lv_obj_t *pg, const char *sym, const char *name, const ch
     lv_obj_add_flag(r, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_set_size(r, 466, M_ROW_H);
     if (sym) {
-        lv_obj_t *ic = label(r, &lv_font_montserrat_22, M_ICON, sym);
+        lv_obj_t *ic = label(r, &lv_font_montserrat_28, M_ICON, sym);
         lv_obj_align(ic, LV_ALIGN_LEFT_MID, M_PAD, 0);
     }
-    int x = M_PAD + (sym ? 42 : 0);
-    lv_obj_t *l = label(r, &inter_semibold_22, M_LABEL, name);
+    int x = M_PAD + (sym ? 46 : 0);
+    lv_obj_t *l = label(r, &inter_semibold_26, M_LABEL, name);
     lv_obj_align(l, sub ? LV_ALIGN_TOP_LEFT : LV_ALIGN_LEFT_MID, x, sub ? 8 : 0);
     if (sub) {
         lv_obj_t *sl = label(r, &inter_semibold_16, M_SUB, sub);
@@ -2156,19 +2169,19 @@ static lv_obj_t *m_row(lv_obj_t *pg, const char *sym, const char *name, const ch
 static lv_obj_t *m_value(lv_obj_t *r, const char *text, bool chevron)
 {
     if (chevron) {
-        lv_obj_t *c = label(r, &lv_font_montserrat_20, M_CHEV, LV_SYMBOL_RIGHT);
+        lv_obj_t *c = label(r, &lv_font_montserrat_22, M_CHEV, LV_SYMBOL_RIGHT);
         lv_obj_align(c, LV_ALIGN_RIGHT_MID, -M_PAD, 0);
     }
     if (!text) return NULL;
-    lv_obj_t *v = label(r, &inter_semibold_20, M_VALUE, text);
-    lv_obj_align(v, LV_ALIGN_RIGHT_MID, -M_PAD - (chevron ? 26 : 0), 0);
+    lv_obj_t *v = label(r, &inter_semibold_22, M_VALUE, text);
+    lv_obj_align(v, LV_ALIGN_RIGHT_MID, -M_PAD - (chevron ? 30 : 0), 0);
     return v;
 }
 
 static lv_obj_t *m_switch(lv_obj_t *r, bool on)
 {
     lv_obj_t *sw = lv_switch_create(r);
-    lv_obj_set_size(sw, 50, 28);
+    lv_obj_set_size(sw, 56, 32);
     lv_obj_align(sw, LV_ALIGN_RIGHT_MID, -M_PAD, 0);
     lv_obj_set_style_bg_color(sw, lv_color_hex(0x2E2E2E), 0);
     lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, 0);
@@ -2191,7 +2204,7 @@ static void m_slider(lv_obj_t *pg, pill_t *pl)
     lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_size(r, 466, 44);
     pill_build(r, pl);
-    lv_obj_align(pl->track, LV_ALIGN_LEFT_MID, M_PAD + 42, 0);
+    lv_obj_align(pl->track, LV_ALIGN_LEFT_MID, M_PAD + 46, 0);
     lv_obj_set_style_bg_color(pl->track, lv_color_hex(0x333333), 0);
     lv_obj_set_style_bg_color(pl->fill, lv_color_hex(0xBDBDBD), 0);
 }
@@ -2208,6 +2221,7 @@ static void m_open_cb(lv_event_t *e)
     if (page < 0) { go(s_home, LV_SCR_LOAD_ANIM_NONE); m_show(MP_HOME); watch_open_list(); return; }
     m_show(page);
 }
+static void m_back_cb(lv_event_t *e) { (void)e; m_show(MP_HOME); }
 static void m_gesture_cb(lv_event_t *e)
 {
     (void)e;
@@ -2232,7 +2246,7 @@ static void build_settings(void)
     lv_obj_set_pos(s_set_scroll, 0, 0);
     lv_obj_set_flex_flow(s_set_scroll, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_set_scroll, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_top(s_set_scroll, 52, 0);
+    lv_obj_set_style_pad_top(s_set_scroll, 40, 0);
     lv_obj_set_style_pad_bottom(s_set_scroll, 70, 0);
     lv_obj_add_flag(s_set_scroll, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
     lv_obj_remove_flag(s_set_scroll, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -2244,7 +2258,7 @@ static void build_settings(void)
 
     // SETTINGS: the sections
     lv_obj_t *pg = s_mpage[MP_HOME] = m_page();
-    m_title(pg, "SETTINGS");
+    m_title(pg, "Settings", false);
     m_link(pg, LV_SYMBOL_WIFI, "Connectivity", MP_CONN);
     m_link(pg, LV_SYMBOL_IMAGE, "Appearance", MP_LOOK);
     m_link(pg, LV_SYMBOL_VOLUME_MAX, "Sound & voice", MP_SOUND);
@@ -2253,7 +2267,7 @@ static void build_settings(void)
 
     // CONNECTIVITY
     pg = s_mpage[MP_CONN] = m_page();
-    m_title(pg, "CONNECTIVITY");
+    m_title(pg, "Connectivity", true);
     r = m_row(pg, LV_SYMBOL_WIFI, "Wi-Fi", NULL);
     s_set_wifiname = m_value(r, "", false);
     r = m_row(pg, LV_SYMBOL_DRIVE, "Mac", "Asks, drafts, sync");
@@ -2261,7 +2275,7 @@ static void build_settings(void)
 
     // APPEARANCE
     pg = s_mpage[MP_LOOK] = m_page();
-    m_title(pg, "APPEARANCE");
+    m_title(pg, "Appearance", true);
     m_row(pg, LV_SYMBOL_IMAGE, "Brightness", NULL);
     {
         nvs_handle_t n;
@@ -2278,7 +2292,7 @@ static void build_settings(void)
 
     // SOUND & VOICE
     pg = s_mpage[MP_SOUND] = m_page();
-    m_title(pg, "SOUND & VOICE");
+    m_title(pg, "Sound & voice", true);
 #if NAV_SPEAKER
     m_row(pg, LV_SYMBOL_VOLUME_MAX, "Volume", NULL);
     s_vol_pill.pct = audio_volume();
@@ -2300,7 +2314,7 @@ static void build_settings(void)
         lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(r, voice_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         s_voice_name[i] = lv_obj_get_child(r, 0);
-        lv_obj_align(s_voice_name[i], LV_ALIGN_LEFT_MID, M_PAD + 42, 0);
+        lv_obj_align(s_voice_name[i], LV_ALIGN_LEFT_MID, M_PAD + 46, 0);
         lv_obj_set_style_text_color(s_voice_name[i], lv_color_hex(M_VALUE), 0);
         s_voice_check[i] = label(r, &lv_font_montserrat_20, 0xF2F2F2, LV_SYMBOL_OK);
         lv_obj_align(s_voice_check[i], LV_ALIGN_RIGHT_MID, -M_PAD, 0);
@@ -2314,7 +2328,7 @@ static void build_settings(void)
 
     // DEVICE
     pg = s_mpage[MP_DEVICE] = m_page();
-    m_title(pg, "DEVICE");
+    m_title(pg, "Device", true);
     r = m_row(pg, LV_SYMBOL_AUDIO, "Always on", "Record everything to the vault");
     s_set_rec = m_switch(r, CONFIG_PUFFS_MILESTONE >= 3 && audio_ambient_enabled());
     static const char *names[SET_ROWS] = { "Wi-Fi", "Battery", "Mac", "Card" };

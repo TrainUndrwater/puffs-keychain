@@ -24,6 +24,7 @@ static const char *TAG = "watch";
 
 LV_FONT_DECLARE(inter_semibold_16);
 LV_FONT_DECLARE(inter_semibold_20);
+LV_FONT_DECLARE(inter_semibold_26);
 LV_FONT_DECLARE(inter_semibold_22);
 LV_FONT_DECLARE(inter_regular_22);
 LV_FONT_DECLARE(inter_bold_28);
@@ -476,9 +477,19 @@ static void card_yes_cb(lv_event_t *e)
     open_draft();
 }
 
+// swipe up: back to home (owner, 9 Dec). Speech stops, the mic closes with
+// its falling beep, and the item stays waiting unless you already chose.
+static void swipe_home(void)
+{
+    ESP_LOGI(TAG, "swiped up: home");
+    hush_now();
+    close_all();
+}
+
 static void card_gesture_cb(lv_event_t *e)
 {
     lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
+    if (d == LV_DIR_TOP) { swipe_home(); return; }
     if (d == LV_DIR_LEFT) {   // skip: the next one (it goes to the back of the queue)
         ESP_LOGI(TAG, "card: skipped (%s)", s_cur_id);
         hush_now();
@@ -592,7 +603,8 @@ static void dr_gesture_cb(lv_event_t *e)
 {
     (void)e;
     lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
-    if ((d == LV_DIR_RIGHT || d == LV_DIR_BOTTOM) && !s_changing) close_all();   // the draft stays in Gmail
+    if (d == LV_DIR_TOP) swipe_home();   // the draft stays in your drafts
+    else if ((d == LV_DIR_RIGHT || d == LV_DIR_BOTTOM) && !s_changing) close_all();
 }
 
 static void build_draft(void)
@@ -751,13 +763,18 @@ static void draft_result(void)
 
 // ------------------------------------------------------------------ list (the Watching app)
 static void list_row_cb(lv_event_t *e) { watch_open_card((int)(intptr_t)lv_event_get_user_data(e)); }
-static void list_done_cb(lv_event_t *e) { (void)e; close_all(); }
+static int s_list_page;   // 0: what's waiting, 1: Watching settings
+static void list_fill(void);
 static void list_gesture_cb(lv_event_t *e)
 {
     (void)e;
     lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
-    if (d == LV_DIR_RIGHT || d == LV_DIR_LEFT) close_all();
+    if (d == LV_DIR_TOP) swipe_home();
+    else if (d == LV_DIR_RIGHT && s_list_page) { s_list_page = 0; list_fill(); }   // back one level
+    else if (d == LV_DIR_RIGHT || d == LV_DIR_LEFT) close_all();
 }
+// the list scrolls, so its swipe-up-home lives in a strip along the bottom
+static lv_obj_t *s_list_strip;
 static void list_switch_cb(lv_event_t *e)
 {
     lv_obj_t *sw = lv_event_get_target(e);
@@ -766,119 +783,167 @@ static void list_switch_cb(lv_event_t *e)
     snprintf(js, sizeof(js), "{\"%s\": %s}", key, lv_obj_has_state(sw, LV_STATE_CHECKED) ? "true" : "false");
     post_job(J_SETTINGS, NULL, js);
 }
-static void list_every_cb(lv_event_t *e)
-{
-    int every = (int)(intptr_t)lv_event_get_user_data(e);
-    char js[32];
-    snprintf(js, sizeof(js), "{\"every\": %d}", every);
-    s_d.every = every;
-    post_job(J_SETTINGS, NULL, js);
-    s_d.fresh = true;   // redraw the choice
-}
 
+// Muse-style pages (owner, 9 Dec): plain black, edge to edge with a little
+// padding (clipped by the round screen at the top and bottom is fine), Inter,
+// warm icons, grey values, greyscale toggles. The orange dot is the only colour.
+#define W_PAD   20
+#define W_ICON  0xE9B48C
+static void list_page_cb(lv_event_t *e)
+{
+    s_list_page = (int)(intptr_t)lv_event_get_user_data(e);
+    s_d.fresh = true;
+    list_fill();
+    lv_obj_scroll_to_y(s_list, 0, LV_ANIM_OFF);
+}
 static lv_obj_t *row(lv_obj_t *parent, int h)
 {
-    lv_obj_t *r = box(parent, 466, h, 0, COL_ROW);
-    lv_obj_add_flag(r, LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_t *r = box(parent, 466, h, 0, 0x000000);
+    lv_obj_add_flag(r, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
     return r;
 }
-static void header(lv_obj_t *parent, const char *text)
+static void page_title(lv_obj_t *parent, const char *text, bool back)
 {
-    lv_obj_t *h = box(parent, 466, 40, 0, 0x000000);
-    lv_obj_t *l = label(h, &inter_semibold_16, COL_GREY, text);
-    lv_obj_align(l, LV_ALIGN_BOTTOM_MID, 0, -6);
+    lv_obj_t *h = box(parent, 466, 64, 0, 0x000000);
+    lv_obj_add_flag(h, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_t *l = label(h, &inter_bold_28, 0xF2F2F2, text);
+    lv_obj_center(l);
+    if (back) {   // back one level: a big grey chevron (60 px to tap)
+        lv_obj_t *b = box(h, 60, 60, 0, 0x000000);
+        lv_obj_set_style_bg_opa(b, LV_OPA_TRANSP, 0);
+        lv_obj_align_to(b, l, LV_ALIGN_OUT_LEFT_MID, -4, 0);
+        lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(b, list_page_cb, LV_EVENT_CLICKED, (void *)(intptr_t)0);
+        lv_obj_t *c = label(b, &lv_font_montserrat_28, 0x9A9A9A, LV_SYMBOL_LEFT);
+        lv_obj_center(c);
+    }
 }
-static void toggle_row(lv_obj_t *parent, const char *name, bool on, const char *key)
+static void caption(lv_obj_t *parent, const char *text)
 {
-    lv_obj_t *r = row(parent, 56);
-    lv_obj_t *l = label(r, &inter_semibold_20, 0xFFFFFF, name);
-    lv_obj_align(l, LV_ALIGN_LEFT_MID, 96, 0);
+    lv_obj_t *h = box(parent, 466, 36, 0, 0x000000);
+    lv_obj_add_flag(h, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_t *l = label(h, &inter_semibold_16, 0x8A8A8A, text);
+    lv_obj_set_style_text_letter_space(l, 2, 0);
+    lv_obj_align(l, LV_ALIGN_BOTTOM_LEFT, W_PAD + 4, -6);
+}
+static lv_obj_t *two_lines(lv_obj_t *r, int x, const char *name, const char *sub, int w)
+{
+    lv_obj_t *l = label(r, &inter_semibold_26, 0xECECEC, name);
+    lv_obj_set_width(l, w);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_align(l, sub ? LV_ALIGN_TOP_LEFT : LV_ALIGN_LEFT_MID, x, sub ? 8 : 0);
+    if (sub) {
+        lv_obj_t *s2 = label(r, &inter_semibold_16, 0x8A8A8A, sub);
+        lv_obj_set_width(s2, w);
+        lv_label_set_long_mode(s2, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_align(s2, LV_ALIGN_BOTTOM_LEFT, x, -8);
+    }
+    return l;
+}
+static void chevron(lv_obj_t *r)
+{
+    lv_obj_t *c = label(r, &lv_font_montserrat_22, 0x6A6A6A, LV_SYMBOL_RIGHT);
+    lv_obj_align(c, LV_ALIGN_RIGHT_MID, -W_PAD, 0);
+}
+static void toggle_row(lv_obj_t *parent, const char *sym, const char *name, const char *sub, bool on, const char *key)
+{
+    lv_obj_t *r = row(parent, 72);
+    lv_obj_t *ic = label(r, &lv_font_montserrat_28, W_ICON, sym);
+    lv_obj_align(ic, LV_ALIGN_LEFT_MID, W_PAD, 0);
+    two_lines(r, W_PAD + 46, name, sub, 300);
     lv_obj_t *sw = lv_switch_create(r);
-    lv_obj_set_size(sw, 51, 31);
-    lv_obj_align(sw, LV_ALIGN_RIGHT_MID, -96, 0);
-    lv_obj_set_style_bg_color(sw, lv_color_hex(0x39393D), 0);
-    lv_obj_set_style_bg_color(sw, lv_color_hex(0x34C759), LV_PART_INDICATOR | LV_STATE_CHECKED);
-    lv_obj_set_style_bg_color(sw, lv_color_white(), LV_PART_KNOB);
-    lv_obj_set_style_pad_all(sw, -2, LV_PART_KNOB);
+    lv_obj_set_size(sw, 56, 32);
+    lv_obj_align(sw, LV_ALIGN_RIGHT_MID, -W_PAD, 0);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0x2E2E2E), 0);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0x9A9A9A), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0x7A7A7A), LV_PART_KNOB);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0xF2F2F2), LV_PART_KNOB | LV_STATE_CHECKED);
+    lv_obj_set_style_pad_all(sw, -3, LV_PART_KNOB);
     if (on) lv_obj_add_state(sw, LV_STATE_CHECKED);
     lv_obj_add_event_cb(sw, list_switch_cb, LV_EVENT_VALUE_CHANGED, (void *)key);
+}
+static void every_cycle_cb(lv_event_t *e)
+{
+    (void)e;
+    int nx = s_d.every == 5 ? 15 : s_d.every == 15 ? 60 : 5;
+    char js[32];
+    snprintf(js, sizeof(js), "{\"every\": %d}", nx);
+    s_d.every = nx;
+    post_job(J_SETTINGS, NULL, js);
+    list_fill();
 }
 
 static void list_fill(void)
 {
     lv_obj_clean(s_list);
-    char t[64], a[24];
+    char t[96], a[24];
     xSemaphoreTake(s_mu, portMAX_DELAY);
-    lv_obj_t *done = button(s_list, 90, 36, 0x2C2C2E, "Done", list_done_cb, NULL);
-    lv_obj_set_style_text_font(lv_obj_get_child(done, 0), &inter_semibold_16, 0);
-    snprintf(t, sizeof(t), "Waiting on you - %d", s_d.count);
-    lv_obj_t *title = label(s_list, &inter_bold_28, 0xFFFFFF, t);
-    lv_obj_set_style_margin_top(title, 6, 0);
-    if (s_d.n == 0) {
-        lv_obj_t *r = row(s_list, 64);
-        lv_obj_t *l = label(r, &inter_semibold_20, COL_GREY, "Nothing right now");
-        lv_obj_center(l);
-    }
-    for (int i = 0; i < s_d.n; i++) {
-        witem_t *w = &s_d.items[i];
-        lv_obj_t *r = row(s_list, 68);
+    if (s_list_page == 0) {
+        page_title(s_list, "Watching", false);
+        snprintf(t, sizeof(t), "WAITING ON YOU - %d", s_d.count);
+        caption(s_list, t);
+        if (s_d.n == 0) {
+            lv_obj_t *r = row(s_list, 64);
+            two_lines(r, W_PAD + 4, "Nothing right now", NULL, 400);
+            lv_obj_set_style_text_color(lv_obj_get_child(r, 0), lv_color_hex(0x8A8A8A), 0);
+        }
+        for (int i = 0; i < s_d.n; i++) {
+            witem_t *w = &s_d.items[i];
+            lv_obj_t *r = row(s_list, 72);
+            lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_add_event_cb(r, list_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+            lv_obj_t *dot = box(r, 10, 10, LV_RADIUS_CIRCLE, 0xFF9F0A);
+            lv_obj_align(dot, LV_ALIGN_LEFT_MID, W_PAD + 10, 0);
+            snprintf(t, sizeof(t), "%s - %s", w->source, age_text(w->age, a, sizeof(a)));
+            two_lines(r, W_PAD + 46, w->title, t, 340);
+            chevron(r);
+        }
+        if (s_d.nd) {
+            caption(s_list, "DRAFTS");
+            for (int i = 0; i < s_d.nd; i++) {
+                wdraft_t *d = &s_d.drafts[i];
+                lv_obj_t *r = row(s_list, 72);
+                lv_obj_t *ic = label(r, &lv_font_montserrat_28, W_ICON, LV_SYMBOL_ENVELOPE);
+                lv_obj_align(ic, LV_ALIGN_LEFT_MID, W_PAD, 0);
+                snprintf(t, sizeof(t), "to %s - %s - %s", d->to, d->done ? "ready to send" : "in drafts", age_text(d->age, a, sizeof(a)));
+                two_lines(r, W_PAD + 46, d->title, t, 360);
+            }
+        }
+        lv_obj_t *r = row(s_list, 72);
+        lv_obj_set_style_margin_top(r, 10, 0);
         lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(r, list_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-        lv_obj_t *dot = box(r, 12, 12, LV_RADIUS_CIRCLE, COL_ORANGE);
-        lv_obj_align(dot, LV_ALIGN_LEFT_MID, 70, 0);
-        lv_obj_t *l = label(r, &inter_semibold_20, 0xFFFFFF, w->title);
-        lv_obj_set_width(l, 280);
-        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_align(l, LV_ALIGN_TOP_LEFT, 94, 10);
-        snprintf(t, sizeof(t), "%s - %s", w->source, age_text(w->age, a, sizeof(a)));
-        lv_obj_t *s = label(r, &inter_semibold_16, COL_GREY, t);
-        lv_obj_align(s, LV_ALIGN_BOTTOM_LEFT, 94, -10);
-        lv_obj_t *c = label(r, &lv_font_montserrat_16, COL_GREY, LV_SYMBOL_RIGHT);
-        lv_obj_align(c, LV_ALIGN_RIGHT_MID, -70, 0);
+        lv_obj_add_event_cb(r, list_page_cb, LV_EVENT_CLICKED, (void *)(intptr_t)1);
+        lv_obj_t *ic = label(r, &lv_font_montserrat_28, W_ICON, LV_SYMBOL_SETTINGS);
+        lv_obj_align(ic, LV_ALIGN_LEFT_MID, W_PAD, 0);
+        two_lines(r, W_PAD + 46, "Watching settings", NULL, 300);
+        chevron(r);
+    } else {
+        page_title(s_list, "Watch", true);
+        toggle_row(s_list, LV_SYMBOL_ENVELOPE, "Mail", "Your inboxes", s_d.mail, "mail");
+        toggle_row(s_list, LV_SYMBOL_LIST, "To-do list", "Lists/To-Do", s_d.todo, "todo");
+        snprintf(t, sizeof(t), "%d made", s_d.nd);
+        toggle_row(s_list, LV_SYMBOL_EDIT, "Drafts", t, s_d.drafts_on, "drafts");
+        lv_obj_t *r = row(s_list, 72);
+        lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(r, every_cycle_cb, LV_EVENT_CLICKED, NULL);
+        lv_obj_t *ic = label(r, &lv_font_montserrat_28, W_ICON, LV_SYMBOL_REFRESH);
+        lv_obj_align(ic, LV_ALIGN_LEFT_MID, W_PAD, 0);
+        if (s_d.last_check >= 0) snprintf(t, sizeof(t), "Last check %s", age_text(s_d.last_check, a, sizeof(a)));
+        else snprintf(t, sizeof(t), "Not checked yet");
+        two_lines(r, W_PAD + 46, "How often", t, 220);
+        snprintf(t, sizeof(t), "%d min", s_d.every);
+        lv_obj_t *v = label(r, &inter_semibold_22, 0x9A9A9A, t);
+        lv_obj_align(v, LV_ALIGN_RIGHT_MID, -W_PAD - 28, 0);
+        chevron(r);
+        if (*s_d.note) {
+            lv_obj_t *n = label(s_list, &inter_semibold_16, 0x8A8A8A, s_d.note);
+            lv_obj_set_width(n, 340);
+            lv_label_set_long_mode(n, LV_LABEL_LONG_MODE_WRAP);
+            lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
+        }
+        lv_obj_t *f = label(s_list, &inter_semibold_16, 0x6A6A6A, "Puffs only makes drafts. You send them.");
+        lv_obj_set_style_margin_top(f, 12, 0);
     }
-    header(s_list, "DRAFTS");
-    if (s_d.nd == 0) {
-        lv_obj_t *r = row(s_list, 56);
-        lv_obj_t *l = label(r, &inter_semibold_20, COL_GREY, "No drafts yet");
-        lv_obj_center(l);
-    }
-    for (int i = 0; i < s_d.nd; i++) {
-        wdraft_t *d = &s_d.drafts[i];
-        lv_obj_t *r = row(s_list, 64);
-        lv_obj_t *l = label(r, &inter_semibold_20, 0xFFFFFF, d->title);
-        lv_obj_set_width(l, 300);
-        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_align(l, LV_ALIGN_TOP_LEFT, 80, 8);
-        snprintf(t, sizeof(t), "to %s - %s - %s", d->to, d->done ? "ready to send" : "in drafts", age_text(d->age, a, sizeof(a)));
-        lv_obj_t *s = label(r, &inter_semibold_16, COL_GREY, t);
-        lv_obj_align(s, LV_ALIGN_BOTTOM_LEFT, 80, -8);
-    }
-    header(s_list, "WATCHING");
-    toggle_row(s_list, "Mail", s_d.mail, "mail");
-    toggle_row(s_list, "To-do list", s_d.todo, "todo");
-    toggle_row(s_list, "Drafts", s_d.drafts_on, "drafts");
-    lv_obj_t *r = row(s_list, 64);
-    lv_obj_t *l = label(r, &inter_semibold_20, 0xFFFFFF, "How often");
-    lv_obj_align(l, LV_ALIGN_LEFT_MID, 70, 0);
-    static const int ev[3] = { 5, 15, 60 };
-    for (int k = 0; k < 3; k++) {
-        snprintf(t, sizeof(t), "%d", ev[k]);
-        lv_obj_t *b = button(r, 52, 40, s_d.every == ev[k] ? COL_BLUE : COL_BTN, t, list_every_cb, (void *)(intptr_t)ev[k]);
-        lv_obj_set_style_text_font(lv_obj_get_child(b, 0), &inter_semibold_20, 0);
-        lv_obj_align(b, LV_ALIGN_RIGHT_MID, -70 - (2 - k) * 58, 0);
-    }
-    lv_obj_t *m = label(s_list, &inter_semibold_16, COL_GREY, "minutes");
-    lv_obj_set_style_margin_top(m, -6, 0);
-    if (s_d.last_check >= 0) snprintf(t, sizeof(t), "Last checked %s", age_text(s_d.last_check, a, sizeof(a)));
-    else snprintf(t, sizeof(t), "Not checked yet");
-    label(s_list, &inter_semibold_16, COL_GREY, t);
-    if (*s_d.note) {
-        lv_obj_t *n = label(s_list, &inter_semibold_16, COL_GREY, s_d.note);
-        lv_obj_set_width(n, 320);
-        lv_label_set_long_mode(n, LV_LABEL_LONG_MODE_WRAP);
-        lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
-    }
-    label(s_list, &inter_semibold_16, COL_GREY, "Puffs only makes drafts. You send them.");
     xSemaphoreGive(s_mu);
 }
 
@@ -893,11 +958,23 @@ void watch_open_list(void)
         lv_obj_set_scrollbar_mode(s_list, LV_SCROLLBAR_MODE_OFF);
         lv_obj_set_flex_flow(s_list, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(s_list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_top(s_list, 24, 0);
+        lv_obj_set_style_pad_top(s_list, 40, 0);
         lv_obj_set_style_pad_bottom(s_list, 90, 0);
-        lv_obj_set_style_pad_row(s_list, 2, 0);
+        lv_obj_set_style_pad_row(s_list, 0, 0);
         lv_obj_add_event_cb(s_list, list_gesture_cb, LV_EVENT_GESTURE, NULL);
+        s_list_strip = lv_obj_create(lv_layer_top());
+        lv_obj_remove_style_all(s_list_strip);
+        lv_obj_set_size(s_list_strip, 466, 66);
+        lv_obj_set_pos(s_list_strip, 0, 400);
+        lv_obj_add_flag(s_list_strip, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_flag(s_list_strip, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(s_list_strip, list_gesture_cb, LV_EVENT_GESTURE, NULL);
+        lv_obj_t *bar = box(s_list_strip, 90, 4, 2, 0x8A8A8A);   // home bar
+        lv_obj_align(bar, LV_ALIGN_TOP_MID, 0, 22);
     }
+    hide(s_list_strip, false);
+    lv_obj_move_foreground(s_list_strip);
+    s_list_page = 0;
     list_fill();
     lv_obj_scroll_to_y(s_list, 0, LV_ANIM_OFF);
     hide(s_list, false);
@@ -915,6 +992,7 @@ static void close_all(void)
     hide(s_card, true);
     hide(s_draft, true);
     hide(s_list, true);
+    if (s_list_strip) hide(s_list_strip, true);
     if (s_view == W_DRAFT || s_view == W_LIST) avatar_cover(false);
     s_view = W_NONE;
     s_changing = false;
