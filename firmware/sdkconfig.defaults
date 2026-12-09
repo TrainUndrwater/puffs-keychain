@@ -76,3 +76,7 @@ CONFIG_ESP_WIFI_RX_BA_WIN=6
 # Task stacks that never touch flash live in PSRAM (xTaskCreate...WithCaps)
 CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY=y
 CONFIG_MDNS_TASK_CREATE_FROM_SPIRAM=y
+
+# The main task builds the UI, loads stills from the card and runs the app;
+# 3.5 KB overflowed at boot (Dec 9). The perf line logs what is left.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144

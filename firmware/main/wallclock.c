@@ -1,3 +1,4 @@
+#include "sdkconfig.h"
 #include "wallclock.h"
 #include <string.h>
 #include <sys/time.h>
@@ -52,6 +53,8 @@ esp_err_t wallclock_init(void)
     time_t epoch = mktime(&t);
     struct timeval tv = { .tv_sec = epoch };
     settimeofday(&tv, NULL);
+    setenv("TZ", CONFIG_PUFFS_TZ, 1);   // the clock on screen is local; file names use gmtime
+    tzset();
     ESP_LOGI(TAG, "time from RTC: %04d-%02d-%02d %02d:%02d:%02d UTC",
              t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec);
     return ESP_OK;

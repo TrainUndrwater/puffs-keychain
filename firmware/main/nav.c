@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include "bsp/esp-bsp.h"
 #include "app.h"
 #include "audio.h"
@@ -87,7 +88,7 @@ static void anim_clock_log(const char *what)
     int ms = (int)((esp_timer_get_time() - s_anim_t0) / 1000);
     if (s_anim_steps) ESP_LOGI("nav", "%s: %d steps in %d ms (%d ms/step)", what, s_anim_steps, ms, ms / s_anim_steps);
 }
-enum { HOLD_SHEET = 1, HOLD_DRAG = 2, HOLD_PANEL = 4 };
+enum { HOLD_SHEET = 1, HOLD_DRAG = 2, HOLD_PANEL = 4, HOLD_CHAT = 16 };
 
 // Notetaker and Settings are full-screen panels on the home screen that
 // slide in and out (like the chat sheet), not separate LVGL screens: a screen
@@ -162,7 +163,7 @@ static void go(lv_obj_t *target, lv_screen_load_anim_t anim)
         s_panel = NULL;
         avatar_cover(false);
         sprites_hold(HOLD_COVER, false);
-        panel_slide(p, -466, true);   // both leave upward (swipe up to close)
+        panel_slide(p, p == s_apps ? 466 : -466, true);   // Apps drops back down; apps leave upward
         log_ram("panel closing");
         return;
     }
@@ -219,6 +220,9 @@ static void apply_sheet(int which, float v)
         lv_obj_set_style_translate_y(s_chat_sheet, (int32_t)((v - 1.0f) * 466), 0);
         if (shown > 0) lv_obj_remove_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN);
+        // the pal holds still while the chat is out, and hides once it's covered
+        sprites_hold(HOLD_CHAT, shown > 0);
+        if (!s_panel) avatar_cover(shown >= 0.999f);
     }
 }
 
@@ -433,11 +437,18 @@ static lv_obj_t *app_tile(int i, int cx, int cy, uint32_t color, const char *sym
         add_squish(t);
     }
     if (symbol) {
-        lv_obj_t *icon = label(t, &lv_font_montserrat_48, soon ? A_MUTED : 0xFFFFFF, symbol);
+        // 48 px is the biggest built-in glyph; scaled up 1.3x to fill ~70% of the
+        // tile (the page is static, so the transform costs nothing per frame)
+        lv_obj_t *icon = label(t, &lv_font_montserrat_48, soon ? 0x6A6662 : 0xFFFFFF, symbol);
+        lv_obj_set_style_transform_scale(icon, 333, 0);
+        lv_obj_set_style_transform_pivot_x(icon, LV_PCT(50), 0);
+        lv_obj_set_style_transform_pivot_y(icon, LV_PCT(50), 0);
         lv_obj_center(icon);
     }
-    lv_obj_t *l = label(s_apps, &lv_font_montserrat_14, soon ? A_MUTED : A_INK, name);
-    at(l, cx, cy + 62);
+    if (name) {
+        lv_obj_t *l = label(s_apps, &lv_font_montserrat_20, A_INK, name);
+        at(l, cx, cy + 64);
+    }
     return t;
 }
 
@@ -445,9 +456,6 @@ static void build_apps(void)
 {
     s_apps = new_screen();   // opaque, full screen, hidden
     lv_obj_set_style_bg_color(s_apps, lv_color_hex(A_BG), 0);
-    lv_obj_t *title = label(s_apps, &lv_font_montserrat_14, A_MUTED, "APPS");
-    lv_obj_set_style_text_letter_space(title, 3, 0);
-    at(title, 233, 74);
 
     app_tile(TILE_CHAT, 123, 160, A_CHAT, LV_SYMBOL_AUDIO, "Chat", false);
     lv_obj_t *pals = app_tile(TILE_PALS, 233, 160, A_PALS, NULL, "Pals", false);
@@ -455,10 +463,10 @@ static void build_apps(void)
     s_pal_tile_img = lv_image_create(pals);
     lv_obj_remove_flag(s_pal_tile_img, LV_OBJ_FLAG_CLICKABLE);
     app_tile(TILE_SETTINGS, 343, 160, A_SET, LV_SYMBOL_SETTINGS, "Settings", false);
-    app_tile(TILE_CAMERA, 123, 282, A_SOON, LV_SYMBOL_IMAGE, "Coming later", true);
+    app_tile(TILE_CAMERA, 123, 290, A_SOON, LV_SYMBOL_IMAGE, NULL, true);   // camera: later
 
-    lv_obj_t *bar = box(s_apps, 120, 5, 3, 0x9A9A9A);
-    at(bar, 233, 438);
+    lv_obj_t *bar = box(s_apps, 90, 4, 2, 0x6A6662);   // pull down to close
+    at(bar, 233, 446);
 }
 
 // the Pals tile shows the current pal's face (its first idle frame, zoomed in)
@@ -476,8 +484,9 @@ static void apps_tile_refresh(void)
         .data_size = (uint32_t)w * h * 2, .data = still,
     };
     lv_image_set_src(s_pal_tile_img, &s_tile_dsc);
-    lv_image_set_scale(s_pal_tile_img, 256 * 150 / w);   // ~150 px tall: the head fills the tile
-    lv_obj_align(s_pal_tile_img, LV_ALIGN_CENTER, 0, 150 * 120 / 466);   // head (upper quarter) in the middle
+    lv_image_set_inner_align(s_pal_tile_img, LV_IMAGE_ALIGN_STRETCH);
+    lv_obj_set_size(s_pal_tile_img, 170, 170);   // zoomed so the head fills the tile
+    lv_obj_align(s_pal_tile_img, LV_ALIGN_CENTER, 0, 170 * 110 / 466);   // head (upper quarter) in the middle
 }
 
 // ------------------------------------------------------------------- pals
@@ -511,14 +520,15 @@ static const lv_image_dsc_t *pal_still(int i)
 static void pals_show(void)
 {
     // slot 0: left neighbour, 1: centre, 2: right neighbour
-    static const int cx[3] = { 233 - 205, 233, 233 + 205 };
-    static const int size[3] = { 130, 250, 130 };
+    static const int cx[3] = { 233 - 215, 233, 233 + 215 };
+    static const int size[3] = { 150, 290, 150 };
     for (int k = 0; k < 3; k++) {
         int i = (s_pal_i + k - 1 + PALS_N) % PALS_N;
         const lv_image_dsc_t *d = pal_still(i);
         if (d) {
             lv_image_set_src(s_pal_img[k], d);
-            lv_image_set_scale(s_pal_img[k], 256 * size[k] / d->header.w);
+            lv_image_set_inner_align(s_pal_img[k], LV_IMAGE_ALIGN_STRETCH);   // the object is the picture's size
+            lv_obj_set_size(s_pal_img[k], size[k], size[k]);
             lv_obj_remove_flag(s_pal_img[k], LV_OBJ_FLAG_HIDDEN);
             lv_obj_add_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);
         } else {
@@ -526,8 +536,8 @@ static void pals_show(void)
             lv_obj_remove_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);
             lv_obj_set_size(s_pal_none[k], size[k] * 7 / 10, size[k] * 7 / 10);
         }
-        at(s_pal_img[k], cx[k], 218);
-        at(s_pal_none[k], cx[k], 218);
+        at(s_pal_img[k], cx[k], 238);
+        at(s_pal_none[k], cx[k], 238);
     }
     lv_label_set_text(s_pal_title, PAL_NAME[s_pal_i]);
     for (int i = 0; i < PALS_N; i++)
@@ -536,11 +546,14 @@ static void pals_show(void)
     bool current = strcmp(sprites_pal(), PAL_DIR[s_pal_i]) == 0;
     if (current) lv_obj_remove_flag(s_pal_check, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(s_pal_check, LV_OBJ_FLAG_HIDDEN);
-    lv_label_set_text(s_pal_btn_label, current ? "With you" : here ? "Choose" : "Not on card yet");
-    lv_obj_set_style_bg_color(s_pal_btn, lv_color_hex(here && !current ? A_GREEN : 0x3A3632), 0);
-    lv_obj_set_style_text_color(s_pal_btn_label, lv_color_hex(here && !current ? 0x0E2A17 : A_MUTED), 0);
-    lv_obj_set_width(s_pal_btn, here || current ? 150 : 190);
-    at(s_pal_btn, 233, 404);
+    // the green check says "this one"; Choose only for another pal on the card
+    if (current) lv_obj_add_flag(s_pal_btn, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_remove_flag(s_pal_btn, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(s_pal_btn_label, here ? "Choose" : "Not on card yet");
+    lv_obj_set_style_bg_opa(s_pal_btn, here ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_text_color(s_pal_btn_label, lv_color_hex(here ? 0x0E2A17 : A_MUTED), 0);
+    lv_obj_set_width(s_pal_btn, here ? 140 : 200);
+    at(s_pal_btn, 233, 430);
 }
 
 static void pal_slide_exec(void *o, int32_t v) { lv_obj_set_style_translate_x(o, v, 0); }
@@ -583,9 +596,9 @@ static void build_pals(void)
 {
     s_pals = new_screen();
     s_pal_title = label(s_pals, &lv_font_montserrat_28, A_INK, "");
-    at(s_pal_title, 233, 66);
+    at(s_pal_title, 233, 62);
     // the three pictures sit in a full-width row that slides on a swipe
-    s_pal_row = box(s_pals, 466, 300, 0, 0);
+    s_pal_row = box(s_pals, 466, 400, 0, 0);
     lv_obj_set_style_bg_opa(s_pal_row, LV_OPA_TRANSP, 0);
     lv_obj_set_pos(s_pal_row, 0, 0);
     lv_obj_remove_flag(s_pal_row, LV_OBJ_FLAG_CLICKABLE);
@@ -604,19 +617,19 @@ static void build_pals(void)
     s_pal_check = box(s_pal_row, 40, 40, LV_RADIUS_CIRCLE, A_GREEN);
     lv_obj_t *ok = label(s_pal_check, &lv_font_montserrat_20, 0x0E2A17, LV_SYMBOL_OK);
     lv_obj_center(ok);
-    at(s_pal_check, 233 + 92, 218 - 110);
+    at(s_pal_check, 233 + 104, 238 - 112);
     for (int i = 0; i < PALS_N; i++) {
         s_pal_dot[i] = box(s_pals, 9, 9, LV_RADIUS_CIRCLE, 0x4A4642);
-        at(s_pal_dot[i], 233 + (i - 1) * 20, 358);
+        at(s_pal_dot[i], 233 + (i - 1) * 20, 396);
     }
-    s_pal_btn = box(s_pals, 150, 48, LV_RADIUS_CIRCLE, A_GREEN);
+    s_pal_btn = box(s_pals, 140, 44, LV_RADIUS_CIRCLE, A_GREEN);
     lv_obj_add_flag(s_pal_btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_pal_btn, pals_choose_cb, LV_EVENT_CLICKED, NULL);
     add_squish(s_pal_btn);
     s_pal_btn_label = label(s_pal_btn, &lv_font_montserrat_20, 0x0E2A17, "Choose");
     lv_obj_center(s_pal_btn_label);
-    lv_obj_t *bar = box(s_pals, 120, 5, 3, 0x9A9A9A);
-    at(bar, 233, 446);
+    lv_obj_t *bar = box(s_pals, 90, 4, 2, 0x6A6662);
+    at(bar, 233, 458);
     lv_obj_add_event_cb(s_pals, pals_swipe_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(s_pals, pals_swipe_cb, LV_EVENT_RELEASED, NULL);
 }
@@ -853,15 +866,9 @@ static void build_chat(void)
 
     // The critter shrinks to the bottom of the chat and is its handle: a drag
     // starting down here closes chat. Without sprites, a grey grabber pill.
-    if (sprites_active()) {
-        lv_obj_t *mini = lv_image_create(chat);
-        lv_image_set_scale(mini, 256 * 112 / sprites_frame_w());   // ~112 px
-        lv_obj_align(mini, LV_ALIGN_TOP_MID, 0, CHAT_LIST_H + 56 - 160);   // 320 px box, centred on y = CHAT_LIST_H + 56
-        sprites_set_mirror(mini);
-    } else {
-        lv_obj_t *grab = box(chat, 56, 7, 4, 0x9A958F);
-        lv_obj_set_pos(grab, 205, 418);
-    }
+    // a plain grabber at the bottom; the sheet is solid black edge to edge
+    lv_obj_t *grab = box(chat, 120, 5, 3, 0x9A9A9A);
+    lv_obj_set_pos(grab, 173, 430);
     lv_obj_t *zone = box(chat, 466, 466 - CHAT_LIST_H, 0, 0);
     lv_obj_set_style_bg_opa(zone, LV_OPA_TRANSP, 0);
     lv_obj_set_pos(zone, 0, CHAT_LIST_H);
@@ -1135,7 +1142,8 @@ static void notes_drag_cb(lv_event_t *e)
     lv_indev_get_point(lv_indev_active(), &p);
     switch (lv_event_get_code(e)) {
     case LV_EVENT_PRESSED:
-        active = p.y > 380;   // from the bottom edge, below the Start button
+        // Apps closes by pulling down from anywhere; other panels by swiping up from the bottom
+        active = s_panel == s_apps ? true : p.y > 380;
         y0 = p.y;
         if (active && s_panel) { lv_anim_delete(s_panel, panel_exec); avatar_cover(false); }
         else active = false;   // the fox shows underneath
@@ -1143,13 +1151,14 @@ static void notes_drag_cb(lv_event_t *e)
     case LV_EVENT_PRESSING:
         if (active) {
             int32_t dy = p.y - y0;
-            lv_obj_set_style_translate_y(s_panel, dy < 0 ? dy : 0, 0);
+            if (s_panel == s_apps) lv_obj_set_style_translate_y(s_panel, dy > 0 ? dy : 0, 0);
+            else lv_obj_set_style_translate_y(s_panel, dy < 0 ? dy : 0, 0);
         }
         break;
     case LV_EVENT_RELEASED:
     case LV_EVENT_PRESS_LOST:
         if (active) {
-            if (p.y - y0 < -150) go(s_home, LV_SCR_LOAD_ANIM_NONE);
+            if (s_panel == s_apps ? p.y - y0 > 120 : p.y - y0 < -150) go(s_home, LV_SCR_LOAD_ANIM_NONE);
             else notes_slide_back();
         }
         active = false;
@@ -1165,6 +1174,63 @@ static void gesture_cb(lv_event_t *e)
     if (lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_BOTTOM) go(s_home, LV_SCR_LOAD_ANIM_FADE_IN);
 }
 
+// ------------------------------------------------------------- status bar
+//
+// On the Apps page (home stays clean): Wi-Fi strength, the time, battery.
+static lv_obj_t *s_sb, *s_sb_wifi, *s_sb_time, *s_sb_batt;
+
+static void build_status_bar(void)
+{
+    s_sb = box(s_apps, 260, 40, 0, 0x000000);
+    at(s_sb, 233, 62);
+    lv_obj_set_flex_flow(s_sb, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(s_sb, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(s_sb, 12, 0);
+    s_sb_wifi = label(s_sb, &lv_font_montserrat_28, 0x4A4642, LV_SYMBOL_WIFI);
+    s_sb_time = label(s_sb, &lv_font_montserrat_28, 0xFFFFFF, "--:--");
+    s_sb_batt = label(s_sb, &lv_font_montserrat_28, 0x34D36B, LV_SYMBOL_BATTERY_FULL);
+}
+
+static void set_if_changed(lv_obj_t *l, const char *text)
+{
+    if (strcmp(lv_label_get_text(l), text) != 0) lv_label_set_text(l, text);
+}
+static void set_color_if_changed(lv_obj_t *l, uint32_t rgb)
+{
+    if (lv_color_to_u32(lv_obj_get_style_text_color(l, 0)) != lv_color_to_u32(lv_color_hex(rgb)))
+        lv_obj_set_style_text_color(l, lv_color_hex(rgb), 0);
+}
+
+static void status_bar_tick(void)
+{
+    static int64_t last;
+    int64_t now_ms = esp_timer_get_time() / 1000;
+    if (last && now_ms - last < 5000) return;   // labels only change when the text does
+    last = now_ms;
+    // time, h:mm, 12-hour, local
+    char t[8] = "--:--";
+    time_t now = time(NULL);
+    if (now > 1735689600) {   // after 2025: the clock has been set
+        struct tm tm;
+        localtime_r(&now, &tm);
+        int h = tm.tm_hour % 12;
+        snprintf(t, sizeof(t), "%d:%02d", h ? h : 12, tm.tm_min);
+    }
+    set_if_changed(s_sb_time, t);
+    // Wi-Fi: bright when strong, dim when weak, dark when off
+    int rssi = sync_rssi();
+    set_color_if_changed(s_sb_wifi, rssi == 0 ? 0x4A4642 : rssi > -60 ? 0xFFFFFF : rssi > -72 ? 0xBDB3A6 : 0x7A746C);
+    // battery
+    power_status_t p = power_read();
+    char b[16];
+    const char *sym = !p.battery ? LV_SYMBOL_BATTERY_EMPTY
+                    : p.percent >= 85 ? LV_SYMBOL_BATTERY_FULL : p.percent >= 60 ? LV_SYMBOL_BATTERY_3
+                    : p.percent >= 35 ? LV_SYMBOL_BATTERY_2 : p.percent >= 12 ? LV_SYMBOL_BATTERY_1 : LV_SYMBOL_BATTERY_EMPTY;
+    snprintf(b, sizeof(b), "%s%s", p.usb ? LV_SYMBOL_CHARGE " " : "", sym);
+    set_if_changed(s_sb_batt, b);
+    set_color_if_changed(s_sb_batt, !p.battery ? 0x7A746C : p.percent < 12 && !p.usb ? COL_RED : 0x34D36B);
+}
+
 // --------------------------------------------------------------- public
 
 void nav_init(lv_obj_t *home)
@@ -1172,6 +1238,7 @@ void nav_init(lv_obj_t *home)
     bsp_display_lock(-1);
     s_home = home;
     build_apps();
+    build_status_bar();
     build_pals();
 #if CONFIG_PUFFS_NOTETAKER
     build_notes();
@@ -1204,6 +1271,7 @@ void nav_tick(void)
 {
     bsp_display_lock(-1);
     if (s_notes && s_panel == s_notes) notes_tick(audio_note_active());
+    if (s_panel == s_apps || s_v[SHEET_TRAY] > 0) status_bar_tick();
     if (s_panel == s_settings) settings_tick();
     live_tick();
     bsp_display_unlock();
@@ -1237,7 +1305,7 @@ void nav_home(void)
     stop_settle(SHEET_CHAT);
     apply_sheet(SHEET_TRAY, 0);
     apply_sheet(SHEET_CHAT, 0);
-    sprites_hold(HOLD_SHEET | HOLD_PANEL | HOLD_DRAG | HOLD_COVER, false);
+    sprites_hold(HOLD_SHEET | HOLD_PANEL | HOLD_DRAG | HOLD_COVER | HOLD_CHAT, false);
     lv_obj_invalidate(lv_screen_active());   // redraw everything: no half-drawn tray left behind
     bsp_display_unlock();
 }

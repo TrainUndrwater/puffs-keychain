@@ -284,9 +284,10 @@ void app_main(void)
                 char t[96];
                 snprintf(t, sizeof(t), "%s", lv_label_get_text(d->perf_label));
                 for (char *c = t; *c; c++) if (*c == '\n') *c = ' ';
-                ESP_LOGI(TAG, "perf: %s; internal RAM free %u KB (lowest %u KB)", t,
+                ESP_LOGI(TAG, "perf: %s; internal RAM free %u KB (lowest %u KB); main stack left %u B", t,
                          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
-                         (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024));
+                         (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                         (unsigned)uxTaskGetStackHighWaterMark(NULL));
             }
             bsp_display_unlock();
         }

@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include "esp_wifi.h"
+#include "esp_sntp.h"
 #include "esp_netif.h"
 #include "esp_event.h"
 #include "esp_http_server.h"
@@ -213,6 +214,29 @@ static void stop_server(void)
     }
 }
 
+// Internet time whenever Wi-Fi is up; it also sets the RTC for next boot.
+static void sntp_synced(struct timeval *tv)
+{
+    wallclock_set(tv->tv_sec);
+    ESP_LOGI(TAG, "time set from the internet");
+}
+static void start_sntp(void)
+{
+    static bool started;
+    if (started) return;
+    started = true;
+    esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
+    esp_sntp_setservername(0, "pool.ntp.org");
+    sntp_set_time_sync_notification_cb(sntp_synced);
+    esp_sntp_init();
+}
+
+int sync_rssi(void)
+{
+    wifi_ap_record_t ap;
+    return s_connected && esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+}
+
 static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
@@ -226,6 +250,7 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         ESP_LOGI(TAG, "joined Wi-Fi, IP " IPSTR, IP2STR(&e->ip_info.ip));
         s_connected = true;
         start_server();
+        start_sntp();
     }
 }
 

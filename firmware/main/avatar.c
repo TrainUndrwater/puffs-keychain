@@ -660,7 +660,9 @@ void avatar_set_mood(mood_t mood)
         lv_anim_delete(s_ring, anim_spin);
         hide(s_ring, true);
         lv_color_t c = lv_obj_get_style_arc_color(s_ring, LV_PART_INDICATOR);
-        sprites_set_ring2(ring, lv_color_to_u32(c) & 0xFFFFFF, 14, 10);
+        // Home shows no back-end state (always-on listening was an aqua ring
+        // flickering with every clip; sync and Mac rings too): only talking.
+        sprites_set_ring2(ring && mood == MOOD_ASKING, lv_color_to_u32(c) & 0xFFFFFF, 14, 10);
     }
 
     // the saved hop replaces breathing briefly; restart breathing afterwards
@@ -715,7 +717,7 @@ void avatar_set_body_image(const lv_image_dsc_t *img)
     bsp_display_unlock();
 }
 
-enum { AON_RING = 7, AON_BAND = 56 };
+enum { AON_RING = 9, AON_BAND = 56 };
 void avatar_set_always_on(bool on)
 {
     if (on == s_aon && s_aon_ring) return;
