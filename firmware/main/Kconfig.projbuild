@@ -168,6 +168,46 @@ menu "Puffs keychain recorder"
             help
                 Waveshare uses 40. 80 halves the time to send a frame.
                 Go back to 40 if the picture shows noise or wrong colours.
+
+        choice PUFFS_ROTATION_CHOICE
+            prompt "Screen rotation"
+            default PUFFS_ROTATION_0
+            help
+                Turns the whole picture (critter, menus, touch) on the glass.
+                The screen controller does it (MADCTL row/column exchange),
+                so it costs no RAM and no drawing time. 90 is meant for
+                holding it like a stopwatch: USB plug at the bottom, buttons
+                on top. If that comes out the wrong way round, use 270.
+                Motion (raise, shake, fall, double-tap) doesn't care which
+                way is up and needs no change.
+            config PUFFS_ROTATION_0
+                bool "0 (as Waveshare ships it)"
+            config PUFFS_ROTATION_90
+                bool "90 degrees clockwise"
+            config PUFFS_ROTATION_270
+                bool "270 degrees clockwise (90 counter-clockwise)"
+        endchoice
+
+        config PUFFS_ROTATION
+            int
+            default 0 if PUFFS_ROTATION_0
+            default 90 if PUFFS_ROTATION_90
+            default 270 if PUFFS_ROTATION_270
+
+        config PUFFS_ROTATION_ROW_GAP
+            int "Rotated: first panel column in the controller's memory"
+            depends on !PUFFS_ROTATION_0
+            default 8 if PUFFS_ROTATION_90
+            default 6
+            range 0 14
+            help
+                The 466 visible columns start at column 6 of the CO5300's
+                memory. Turned 90 or 270 degrees that offset moves to the
+                other axis, and at 90 the column order is also reversed, so it
+                becomes (memory width - 466 - 6): 8 if the memory is 480
+                wide. If a thin stripe of noise shows along one edge and the
+                picture is cut off at the opposite edge, try 6 or 8 (even
+                numbers only).
     endmenu
 
     menu "Wi-Fi sync"

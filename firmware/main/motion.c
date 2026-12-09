@@ -96,6 +96,12 @@ static void IRAM_ATTR on_int2(void *arg)
     if (woke) portYIELD_FROM_ISR();
 }
 
+// Screen rotation (CONFIG_PUFFS_ROTATION) needs nothing here: raise compares
+// two gravity directions (an angle, the same in any frame), shake and fall
+// use only the size of the jolt, and taps come in on Z, the screen's normal,
+// which a turn in the screen's plane leaves alone. Anything added later that
+// cares about left/right/up/down in screen terms must turn X/Y to match.
+
 // gravity direction when last at rest; kept through deep sleep so a motion
 // wake can tell whether it was picked up
 RTC_DATA_ATTR static float s_rest[3] = { 0, 0, 1 };

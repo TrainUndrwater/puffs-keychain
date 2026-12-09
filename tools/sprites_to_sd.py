@@ -32,6 +32,11 @@ width u16, height u16, frames u16, loop_ms u16, then the frames.
 --shift-up N moves the picture up N pixels inside the frame (466 px sheets:
 12 puts the fox's ears about 15 px from the top and its base about 10 px
 from the bottom of the round screen).
+
+--rotate 90|270 turns every frame clockwise by that much (after --shift-up).
+Only for firmware that turns the rest of the picture in software. The
+default firmware turns the screen in the controller (CONFIG_PUFFS_ROTATION),
+which turns the sprites too: there, leave sprites unrotated.
 """
 from __future__ import annotations
 
@@ -83,8 +88,17 @@ def shifted(img, up: int):
     return out
 
 
+def rotated(img, cw: int):
+    """Turn a frame clockwise by 0, 90 or 270 degrees."""
+    if not cw:
+        return img
+    from PIL import Image
+    return img.transpose({90: Image.Transpose.ROTATE_270, 270: Image.Transpose.ROTATE_90}[cw])
+
+
 def convert(sheet_path: Path, dest: Path, name: str | None, frames: int | None,
-            rows: int | None = None, pack: bool = True, shift_up: int = 0) -> list[Path]:
+            rows: int | None = None, pack: bool = True, shift_up: int = 0,
+            rotate: int = 0) -> list[Path]:
     from PIL import Image  # needs: pip3 install pillow
     sheet = Image.open(sheet_path)
     w, h = sheet.size
@@ -106,6 +120,7 @@ def convert(sheet_path: Path, dest: Path, name: str | None, frames: int | None,
             f.write(b"PSPR" + struct.pack("<BBHHHH", 2 if pack else 1, 0, size, size, n, LOOP_MS))
             for i in range(n):
                 cell = shifted(sheet.crop((i * size, row * size, (i + 1) * size, (row + 1) * size)), shift_up)
+                cell = rotated(cell, rotate)
                 f.write(packed(cell) if pack else rgb565(cell))
         written.append(path)
     # Optional 8-color sleep loop for the screen's low-power mode, next to the
@@ -121,7 +136,7 @@ def convert(sheet_path: Path, dest: Path, name: str | None, frames: int | None,
         with open(path, "wb") as f:
             f.write(b"PSPR" + struct.pack("<BBHHHH", 1, 0, size, size, sw // size, LOOP_MS))
             for i in range(sw // size):
-                f.write(rgb565(img.crop((i * size, 0, (i + 1) * size, size))))
+                f.write(rgb565(rotated(img.crop((i * size, 0, (i + 1) * size, size)), rotate)))
         written.append(path)
     return written
 
@@ -136,8 +151,10 @@ def main(argv=None) -> int:
     p.add_argument("--frames", type=int, help="frames per state (default: worked out from the sheet)")
     p.add_argument("--raw", action="store_true", help="write version 1 (full frames) for older firmware")
     p.add_argument("--shift-up", type=int, default=0, help="move the picture up this many pixels")
+    p.add_argument("--rotate", type=int, default=0, choices=[0, 90, 270],
+                   help="turn frames clockwise (only for software-rotated firmware; see above)")
     a = p.parse_args(argv)
-    files = convert(a.sheet, a.dest, a.name, a.frames, a.rows, not a.raw, a.shift_up)
+    files = convert(a.sheet, a.dest, a.name, a.frames, a.rows, not a.raw, a.shift_up, a.rotate)
     total = sum(f.stat().st_size for f in files)
     print(f"wrote {len(files)} files, {total / 1048576:.1f} MB, to {files[0].parent}")
     return 0
