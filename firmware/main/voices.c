@@ -77,22 +77,27 @@ static void pick_task(void *arg)
     char path[48];
     snprintf(path, sizeof(path), "/voice?id=%s", s_id[i]);
     esp_http_client_handle_t c = client(path, HTTP_METHOD_POST);
-    int16_t *pcm = heap_caps_malloc(2048, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    // the whole hello is fetched into PSRAM first, then played in one go:
+    // playing it as it arrived stuttered whenever Wi-Fi hiccuped (owner, 9 Dec)
+    const int cap = 16000 * 2 * 6;   // up to 6 s
+    uint8_t *clip = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
     bool ok = false, spk = false;
-    if (c && pcm && esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 &&
+    int got = 0;
+    if (c && clip && esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 &&
         esp_http_client_get_status_code(c) == 200) {
         ok = true;
         s_cur = i;
         int k;
-        while ((k = esp_http_client_read(c, (char *)pcm, 2048)) > 0) {
-            if (talk_busy()) continue;   // an ask started meanwhile: don't talk over it
-            if (!spk) { spk = true; audio_speaker_on(true); }
-            audio_play(pcm, k / 2);
-        }
+        while (got < cap && (k = esp_http_client_read(c, (char *)clip + got, cap - got)) > 0) got += k;
     }
+    if (got >= 2 && !talk_busy()) {   // an ask started meanwhile: don't talk over it
+        spk = true;
+        audio_speaker_on(true);
+        audio_play((const int16_t *)clip, got / 2);
+    }
+    heap_caps_free(clip);
     if (spk) audio_speaker_on(false);
     if (c) esp_http_client_cleanup(c);
-    heap_caps_free(pcm);
     ESP_LOGI(TAG, "voice %s %s", s_name[i], ok ? "chosen" : "not set (Mac not answering)");
     s_busy = false;
     vTaskDelete(NULL);

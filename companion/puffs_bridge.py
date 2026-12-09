@@ -260,6 +260,7 @@ BOARD_IP_FILE = Path("~/.config/puffs/board_ip").expanduser()
 # kept in its own small file so the main config (with its tokens) is never rewritten
 VOICES = [("af_heart", "Ava"), ("af_bella", "Bella"), ("am_michael", "Michael"), ("bf_emma", "Emma")]
 VOICE_FILE = Path("~/.config/puffs/voice.json").expanduser()
+_previews: dict[str, bytes] = {}   # voice id -> its hello, 16 kHz PCM
 
 
 def current_voice() -> str:
@@ -1038,8 +1039,11 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     return self._reply(400, b"unknown voice")
                 set_voice(vid)
                 log(f"voice: {names[vid]} ({vid})")
-                try:
-                    pcm = synthesize_pcm(cfg, f"Hey, I'm {names[vid]}!") if cfg["tts"] == "kokoro" else b""
+                try:   # made once per voice, then served from memory
+                    pcm = _previews.get(vid) or (synthesize_pcm(cfg, f"Hey, I'm {names[vid]}! It's so great to meet you!")
+                                                 if cfg["tts"] == "kokoro" else b"")
+                    if pcm:
+                        _previews[vid] = pcm
                 except Exception as e:
                     log(f"voice preview failed: {e.__class__.__name__}")
                     pcm = b""
