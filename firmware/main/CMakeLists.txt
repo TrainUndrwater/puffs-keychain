@@ -15,6 +15,7 @@ idf_component_register(
         "mac_status.c"
         "sprites.c"
         "nav.c"
+        "gesture_physics.c"
         "motion.c"
         "wake.c"
         "pwrsleep.c"

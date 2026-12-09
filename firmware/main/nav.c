@@ -8,6 +8,7 @@
 #include "app.h"
 #include "audio.h"
 #include "sprites.h"
+#include "gesture_physics.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -107,6 +108,7 @@ static lv_obj_t *new_screen(void)
 }
 
 static void panel_exec(void *o, int32_t v) { s_anim_steps++; lv_obj_set_style_translate_y(o, v, 0); }
+static float s_release_v;   // px/ms of the finger that let a panel go (0 for taps)
 enum { HOLD_COVER = 8 };      // a full-screen app is over the pal: no decoding at all
 static lv_obj_t *s_prev_panel;  // stays up under a panel sliding over it, then hides
 static void panel_opened(lv_anim_t *a)
@@ -129,20 +131,15 @@ static void panel_closed(lv_anim_t *a)
     sprites_hold(HOLD_PANEL, false);
     if (a->exec_cb) anim_clock_log("panel slide");
 }
+static void panel_opened_cb(void *o) { panel_opened(&(lv_anim_t){ .var = o, .exec_cb = (lv_anim_exec_xcb_t)panel_exec }); }
+static void panel_closed_cb(void *o) { panel_closed(&(lv_anim_t){ .var = o, .exec_cb = (lv_anim_exec_xcb_t)panel_exec }); }
 static void panel_slide(lv_obj_t *o, int32_t to, bool closing)
 {
-    lv_anim_delete(o, panel_exec);
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, o);
-    lv_anim_set_exec_cb(&a, panel_exec);
-    lv_anim_set_values(&a, lv_obj_get_style_translate_y(o, 0), to);
-    lv_anim_set_duration(&a, 260);
-    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-    lv_anim_set_completed_cb(&a, closing ? panel_closed : panel_opened);
     sprites_hold(HOLD_PANEL, true);
     anim_clock_start();
-    lv_anim_start(&a);
+    gp_spring(o, panel_exec, closing ? panel_closed_cb : panel_opened_cb,
+              lv_obj_get_style_translate_y(o, 0), to, s_release_v, 0.40f, 0.92f);
+    s_release_v = 0;
 }
 
 static void log_ram(const char *what)
@@ -181,7 +178,7 @@ static void go(lv_obj_t *target, lv_screen_load_anim_t anim)
 static void panel_close_now(void)
 {
     if (!s_panel) return;
-    lv_anim_delete(s_panel, panel_exec);
+    gp_spring_stop(s_panel);
     panel_closed(&(lv_anim_t){ .var = s_panel });
     if (s_prev_panel) panel_closed(&(lv_anim_t){ .var = s_prev_panel });
     s_prev_panel = NULL;
@@ -226,42 +223,36 @@ static void apply_sheet(int which, float v)
     }
 }
 
-static void settle_exec_tray(void *unused, int32_t v) { s_anim_steps++; apply_sheet(SHEET_TRAY, v / 1000.0f); }
-static void settle_exec_chat(void *unused, int32_t v) { s_anim_steps++; apply_sheet(SHEET_CHAT, v / 1000.0f); }
+// Sheets move in px (0 closed .. 466 open) on the shared spring, which starts
+// with the finger's release velocity (gesture_physics.c).
+#define SHEET_D 466.0f
+static void sheet_apply(void *obj, int32_t px)
+{
+    s_anim_steps++;
+    apply_sheet(obj == &s_v[SHEET_TRAY] ? SHEET_TRAY : SHEET_CHAT, px / SHEET_D);
+}
 
 static void apps_became_panel(void);
-static void settle_done(lv_anim_t *a)
+static void settle_done(void *obj)
 {
     sprites_hold(HOLD_SHEET, false);
     anim_clock_log("sheet settle");
-    if (a->exec_cb == (lv_anim_exec_xcb_t)settle_exec_tray && s_v[SHEET_TRAY] >= 1.0f) apps_became_panel();
-    else if (a->exec_cb == (lv_anim_exec_xcb_t)settle_exec_tray) sprites_hold(HOLD_DRAG, false);
+    if (obj == &s_v[SHEET_TRAY] && s_v[SHEET_TRAY] >= 1.0f) apps_became_panel();
+    else if (obj == &s_v[SHEET_TRAY]) sprites_hold(HOLD_DRAG, false);
 }
 
-// spring from wherever the finger let go to fully open or closed
-static void settle(int which, bool open)
+// spring from wherever the finger let go to fully open or closed;
+// v_open: finger speed toward "open" in px/ms
+static void settle_v(int which, bool open, float v_open)
 {
-    lv_anim_exec_xcb_t cb = which == SHEET_TRAY ? settle_exec_tray : settle_exec_chat;
-    lv_anim_delete(&s_v[which], cb);
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, &s_v[which]);
-    lv_anim_set_exec_cb(&a, cb);
-    lv_anim_set_values(&a, (int32_t)(s_v[which] * 1000), open ? 1000 : 0);
-    lv_anim_set_duration(&a, 450);
-    // the chat springs past open; the opaque Apps page just eases in
-    lv_anim_set_path_cb(&a, open && which == SHEET_CHAT ? lv_anim_path_overshoot : lv_anim_path_ease_out);
-    lv_anim_set_duration(&a, which == SHEET_TRAY ? 300 : 450);
-    lv_anim_set_completed_cb(&a, settle_done);
     sprites_hold(HOLD_SHEET, true);
     anim_clock_start();
-    lv_anim_start(&a);
+    gp_spring(&s_v[which], sheet_apply, settle_done, s_v[which] * SHEET_D, open ? SHEET_D : 0, v_open,
+              0.40f, which == SHEET_CHAT ? 0.80f : 0.90f);
 }
+static void settle(int which, bool open) { settle_v(which, open, 0); }
 
-static void stop_settle(int which)
-{
-    lv_anim_delete(&s_v[which], which == SHEET_TRAY ? settle_exec_tray : settle_exec_chat);
-}
+static void stop_settle(int which) { gp_spring_stop(&s_v[which]); }
 
 static bool sheet_open(int which) { return s_v[which] > 0.5f; }
 
@@ -277,9 +268,10 @@ static float s_base, s_vel;             // velocity in px/ms, positive = finger 
 
 static float rubber(float raw)
 {
-    if (raw > 1) return 1 + (raw - 1) * 0.25f;
+    if (raw > 1) return 1 + gp_rubber((raw - 1) * SHEET_D, SHEET_D) / SHEET_D;
     return raw < 0 ? 0 : raw;
 }
+static gp_tracker_t s_track;
 
 static void drag_cb(lv_event_t *e)
 {
@@ -297,6 +289,8 @@ static void drag_cb(lv_event_t *e)
         s_p0 = s_plast = p;
         s_tlast = now;
         s_vel = 0;
+        gp_track_reset(&s_track);
+        gp_track(&s_track, now, p.y);
         return;
     }
     int dx = p.x - s_p0.x, dy = p.y - s_p0.y;
@@ -304,6 +298,7 @@ static void drag_cb(lv_event_t *e)
         uint32_t dt = now - s_tlast;
         if (dt > 0) {   // smoothed finger speed
             s_vel = 0.6f * s_vel + 0.4f * (float)(p.y - s_plast.y) / (float)dt;
+            gp_track(&s_track, now, p.y);
             s_plast = p;
             s_tlast = now;
         }
@@ -328,9 +323,11 @@ static void drag_cb(lv_event_t *e)
     if (code == LV_EVENT_RELEASED) {
         if (s_drag == DRAG_CHAT || s_drag == DRAG_TRAY) {
             int which = s_drag == DRAG_CHAT ? SHEET_CHAT : SHEET_TRAY;
-            float toward_open = which == SHEET_CHAT ? s_vel : -s_vel;
-            bool open = toward_open > 0.6f ? true : toward_open < -0.6f ? false : s_v[which] > 0.5f;
-            settle(which, open);
+            float v = gp_velocity(&s_track);              // px/ms, + = finger down
+            float toward_open = which == SHEET_CHAT ? v : -v;
+            // project where the flick would come to rest; snap to the nearer end
+            bool open = gp_project(s_v[which] * SHEET_D, toward_open) > SHEET_D / 2;
+            settle_v(which, open, toward_open);
             s_last_was_drag = true;
         } else if (s_drag == DRAG_NONE) {
             // a tap: outside the tray card closes the tray; on plain home it's EV_TOUCH
@@ -1138,6 +1135,7 @@ static void notes_drag_cb(lv_event_t *e)
 {
     static bool active;
     static int32_t y0;
+    static gp_tracker_t tr;
     lv_point_t p;
     lv_indev_get_point(lv_indev_active(), &p);
     switch (lv_event_get_code(e)) {
@@ -1145,12 +1143,15 @@ static void notes_drag_cb(lv_event_t *e)
         // Apps closes by pulling down from anywhere; other panels by swiping up from the bottom
         active = s_panel == s_apps ? true : p.y > 380;
         y0 = p.y;
-        if (active && s_panel) { lv_anim_delete(s_panel, panel_exec); avatar_cover(false); }
+        gp_track_reset(&tr);
+        gp_track(&tr, lv_tick_get(), p.y);
+        if (active && s_panel) { gp_spring_stop(s_panel); avatar_cover(false); }
         else active = false;   // the fox shows underneath
         break;
     case LV_EVENT_PRESSING:
         if (active) {
             int32_t dy = p.y - y0;
+            gp_track(&tr, lv_tick_get(), p.y);
             if (s_panel == s_apps) lv_obj_set_style_translate_y(s_panel, dy > 0 ? dy : 0, 0);
             else lv_obj_set_style_translate_y(s_panel, dy < 0 ? dy : 0, 0);
         }
@@ -1158,7 +1159,11 @@ static void notes_drag_cb(lv_event_t *e)
     case LV_EVENT_RELEASED:
     case LV_EVENT_PRESS_LOST:
         if (active) {
-            if (s_panel == s_apps ? p.y - y0 > 120 : p.y - y0 < -150) go(s_home, LV_SCR_LOAD_ANIM_NONE);
+            // project the flick: a quick one closes even from a short drag
+            float v = gp_velocity(&tr);
+            float rest = gp_project((float)(p.y - y0), v);
+            s_release_v = v;
+            if (s_panel == s_apps ? rest > 233 : rest < -233) go(s_home, LV_SCR_LOAD_ANIM_NONE);
             else notes_slide_back();
         }
         active = false;
