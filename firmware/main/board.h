@@ -31,6 +31,8 @@ bool board_i2c_probe(uint8_t addr);
 esp_err_t board_display_idle(bool on);
 // Before deep sleep: display off and panel sleep-in.
 void board_display_sleep(void);
+// Paint the controller memory LVGL never draws black (display lock held).
+void board_clear_margins(void);
 
 #ifdef __cplusplus
 }

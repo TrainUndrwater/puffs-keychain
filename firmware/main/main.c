@@ -313,6 +313,7 @@ void app_main(void)
     bool ask_by_voice = false;       // this ask began with the wake word, so silence ends it
     bool ask_tap = false;            // this ask began with a BOOT press: a pause (or a second press) ends it
     bool tap_end = false;            // the second press came
+    bool ask_dismissed = false;      // Messages was swiped away during this answer
     bool ask_heard_voice = false;
     int64_t ask_started = 0;
     bool confirm_pending = false;
@@ -353,7 +354,7 @@ void app_main(void)
             if (!wait_since) wait_since = now_ms();
             // the laptop plays ~1.5 loops (2.6 s clip), then Messages comes in and
             // the answer types out there when it lands (owner, 9 Dec: 3-4 loops was too long)
-            if (now_ms() - wait_since > 3900 && !nav_chat_open() && !ask_handsfree && !n_deferred) {
+            if (now_ms() - wait_since > 3900 && !nav_chat_open() && !ask_handsfree && !ask_dismissed && !n_deferred) {
                 ESP_LOGI(TAG, "reply wait: still waiting after 3.9 s, Messages in");
                 nav_chat_show();
             }
@@ -448,6 +449,7 @@ void app_main(void)
                     audio_note_toggle();   // a press while a note records stops the note
                 } else if (MILESTONE >= 5 && talk == TALK_IDLE) {
                     ask_tap = ev.type == EV_PTT_START && ev.arg == 3;
+                    ask_dismissed = false;
                     tap_end = false;
                     ask_by_voice = (ev.type == EV_WAKE_WORD) || ask_tap;
                     // hands-free in Messages (arg 2): you're already talking, silence ends it
@@ -530,7 +532,9 @@ void app_main(void)
                 break;
             case EV_TALK_CAPTION:
                 // the Mac's transcript: the words at the bottom (home), your bubble (chat)
-                if (talk == TALK_ASKING && *talk_heard() && !nav_chat_open())
+                // (also while waiting: the Mac's final words replace the live guess,
+                // so home shows exactly what Messages will, owner 9 Dec)
+                if ((talk == TALK_ASKING || talk == TALK_WAITING) && *talk_heard() && !nav_chat_open())
                     avatar_talk_heard(talk_heard());
                 break;
             case EV_TALK_SPEAKING:
@@ -539,7 +543,7 @@ void app_main(void)
                 talk = TALK_SPEAKING;
                 avatar_talk_clear();
                 // hands-free: Messages was swiped away meanwhile? it stays closed (the answer still goes in it)
-                if (!(ask_handsfree && !nav_chat_open())) nav_chat_show();
+                if (!ask_dismissed && !(ask_handsfree && !nav_chat_open())) nav_chat_show();
                 sprites_hold(SPRITES_HOLD_TALK, false);   // the chat holds the pal from here
                 break;
             case EV_TALK_DONE:
@@ -569,7 +573,7 @@ void app_main(void)
                 } else if (ev.arg == 1) {
                     // the answer goes in Messages (opened if it isn't), never on home;
                     // a hands-free answer after you swiped Messages away doesn't reopen it
-                    if (!(ask_handsfree && !nav_chat_open())) nav_chat_show();
+                    if (!ask_dismissed && !(ask_handsfree && !nav_chat_open())) nav_chat_show();
                     nav_chat_end(talk_heard(), *talk_answer() ? talk_answer() : talk_result_show());
                     if (strcmp(talk_result_state(), "saved") == 0) {
                         overlay = MOOD_SAVED;
@@ -652,6 +656,9 @@ void app_main(void)
                 bsp_display_lock(-1);
                 lv_obj_invalidate(lv_screen_active());
                 lv_obj_invalidate(lv_layer_top());
+#if CONFIG_PUFFS_ROTATION != 0
+                board_clear_margins();
+#endif
                 bsp_display_unlock();
                 ESP_LOGI(TAG, "green-line: whole screen repainted once");
             }
@@ -715,7 +722,11 @@ void app_main(void)
         {
             static bool chat_was_open;
             bool open = nav_chat_open();
-            if (talk == TALK_SPEAKING && chat_was_open && !open) talk_hush();
+            if ((talk == TALK_SPEAKING || talk == TALK_WAITING) && chat_was_open && !open) {
+                talk_hush();          // no more voice
+                ask_dismissed = true; // and the answer doesn't come back on screen (it's still saved)
+                ESP_LOGI(TAG, "Messages swiped away: this answer is dropped (still saved)");
+            }
             chat_was_open = open;
         }
         if (talk == TALK_ASKING && ask_by_voice) {

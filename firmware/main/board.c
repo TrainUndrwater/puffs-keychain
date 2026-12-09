@@ -65,8 +65,31 @@ esp_err_t __wrap_esp_lcd_new_panel_io_spi(esp_lcd_spi_bus_handle_t bus, const es
 // rows and columns exchanged that offset belongs to RASET (y), not CASET (x).
 // The driver keeps the MADCTL value and resends it if it reinitialises.
 #include "esp_lcd_panel_ops.h"
+static esp_lcd_panel_handle_t s_rot_panel;
+
+// The controller holds 480 x 480 but LVGL only ever writes 466 x 466 of it
+// (after the row gap). Paint everything outside that black again, in 2-row
+// windows (the controller ignores odd-sized ones) from a buffer that stays
+// allocated. Call with the display lock held. (Green line, 9 Dec.)
+void board_clear_margins(void)
+{
+    if (!s_rot_panel) return;
+    static uint16_t *black;
+    if (!black) black = heap_caps_calloc(480 * 2, 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!black) return;
+    const int g = CONFIG_PUFFS_ROTATION_ROW_GAP;
+    esp_lcd_panel_set_gap(s_rot_panel, 0, 0);
+    for (int y = 0; y < 480; y += 2) {
+        if (y < g || y >= 466 + g) esp_lcd_panel_draw_bitmap(s_rot_panel, 0, y, 480, y + 2, black);
+        else esp_lcd_panel_draw_bitmap(s_rot_panel, 466, y, 480, y + 2, black);
+    }
+    esp_lcd_panel_disp_on_off(s_rot_panel, true);   // waits for the writes above
+    esp_lcd_panel_set_gap(s_rot_panel, 0, g);
+}
+
 static void rotate_panel(esp_lcd_panel_handle_t panel)
 {
+    s_rot_panel = panel;
     if (!panel) return;
     bool mx = CONFIG_PUFFS_ROTATION == 90, my = CONFIG_PUFFS_ROTATION == 270;
     esp_err_t e = esp_lcd_panel_swap_xy(panel, true);
