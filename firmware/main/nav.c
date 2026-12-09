@@ -1146,7 +1146,7 @@ static void notes_tick(bool rec)
 #define CHAT_C_GRABBER  0x9A9A9A
 #define CHAT_C_SCROLL   0xFFFFFF
 
-#define CHAT_FONT_BASE  puffs_font_bold_22   // bubble text: the same face, size and weight as "One sec..." (owner)
+#define CHAT_FONT_BASE  inter_semibold_22   // bubble text: Inter SemiBold 22, the same as "One sec..." and your words on home (owner, 9 Dec)
 #define CHAT_FONT_TIME  (&inter_semibold_20)
 #define CHAT_FONT_HINT  (&s_chat_font)
 
