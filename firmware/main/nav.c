@@ -2061,7 +2061,9 @@ static void voice_cb(lv_event_t *e)
     int i = (int)(intptr_t)lv_event_get_user_data(e);
     if (i < 0) {   // the "Voice" row: open or close the list
         s_voices_open = !s_voices_open;
-        if (!voices_count()) voices_refresh();
+#if CONFIG_PUFFS_MILESTONE >= 5
+        if (!voices_count() && sync_connected()) voices_refresh();
+#endif
     } else if (!voices_busy()) {
         voices_pick(i);   // it says "Hey, I'm ..." in that voice
     }
@@ -2147,7 +2149,8 @@ static void build_settings(void)
     r = set_row(c, 0x007AFF, LV_SYMBOL_LIST, "Show replies in chat");
     s_set_chatrep = set_switch(r);
     if (voices_chat_replies()) lv_obj_add_state(s_set_chatrep, LV_STATE_CHECKED);
-    voices_refresh();
+    // (the list is fetched once Settings is open and Wi-Fi is up: at build time
+    // the network isn't started yet, and asking then crashed at boot, 9 Dec)
 
     set_header("RECORDING");
     c = set_card();
@@ -2180,7 +2183,9 @@ static void settings_tick(void)
     last = now;
     if (s_voice_val) {
         static int64_t asked;
-        if (!voices_count() && now - asked > 5000) { asked = now; voices_refresh(); }
+#if CONFIG_PUFFS_MILESTONE >= 5
+        if (!voices_count() && sync_connected() && now - asked > 5000) { asked = now; voices_refresh(); }
+#endif
         voices_show();
     }
     // the switches follow the real state (the power button can change recording)
