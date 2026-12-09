@@ -150,7 +150,7 @@ static bool play_reply(esp_http_client_handle_t c)
                     spk = true;
                     audio_speaker_on(true);
                 }
-                if (SPEAKER_ON) audio_play(samples, got / 2);
+                if (SPEAKER_ON && audio_read_aloud()) audio_play(samples, got / 2);
                 len -= got;
             }
             if (len) read_full(c, hdr, len);   // odd byte: skip

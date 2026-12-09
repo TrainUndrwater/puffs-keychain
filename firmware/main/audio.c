@@ -99,6 +99,25 @@ void audio_set_ambient_saved(bool on)
     ESP_LOGI("audio", "recording %s (saved)", on ? "on" : "off");
 }
 
+static int8_t s_aloud = -1;   // -1: not read from NVS yet
+bool audio_read_aloud(void)
+{
+    if (s_aloud < 0) {
+        uint8_t on = 1;   // on by default: easier than reading long answers (owner, 9 Dec)
+        nvs_handle_t n;
+        if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "aloud", &on); nvs_close(n); }
+        s_aloud = on ? 1 : 0;
+    }
+    return s_spk && s_aloud == 1;
+}
+void audio_set_read_aloud(bool on)
+{
+    s_aloud = on;
+    nvs_handle_t n;
+    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "aloud", on); nvs_commit(n); nvs_close(n); }
+    ESP_LOGI("audio", "read replies aloud %s (saved)", on ? "on" : "off");
+}
+
 bool audio_ambient_saved(void)
 {
     uint8_t on = 0;   // off by default
@@ -197,6 +216,30 @@ void audio_play(const int16_t *samples, size_t n)
         samples += k;
         n -= k;
     }
+}
+
+void audio_chime(bool rising)
+{
+    if (!s_spk) return;
+    // our own little chime: two soft notes a fifth apart (A5, E6), 85 ms each
+    const int note = SAMPLE_RATE * 85 / 1000, gap = SAMPLE_RATE * 30 / 1000, n = 2 * note + gap;
+    int16_t *buf = heap_caps_calloc(n * 2, sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (!buf) return;
+    const float f[2] = { rising ? 880.0f : 1318.5f, rising ? 1318.5f : 880.0f };
+    for (int k = 0; k < 2; k++) {
+        int o = k * (note + gap);
+        for (int i = 0; i < note; i++) {
+            float t = (float)i / SAMPLE_RATE;
+            float env = fminf(1.0f, i / (SAMPLE_RATE * 0.006f)) * expf(-t * 18.0f);   // quick attack, bell-like fade
+            float v = sinf(2 * M_PI * f[k] * t) + 0.25f * sinf(4 * M_PI * f[k] * t);   // a touch of shimmer
+            buf[2 * (o + i)] = buf[2 * (o + i) + 1] = (int16_t)(v * 7000 * env);
+        }
+    }
+    esp_codec_dev_set_out_vol(s_spk, CONFIG_PUFFS_SPEAKER_VOLUME_OR_70);
+    esp_codec_dev_set_out_mute(s_spk, false);
+    esp_codec_dev_write(s_spk, buf, n * 2 * sizeof(int16_t));
+    esp_codec_dev_set_out_mute(s_spk, true);
+    free(buf);
 }
 
 void audio_beep(int freq_hz, int ms)

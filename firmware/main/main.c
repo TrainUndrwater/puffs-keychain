@@ -438,7 +438,7 @@ void app_main(void)
                     // don't record our own question/answer as ambient audio
                     ambient_before_talk = audio_ambient_enabled();
                     audio_set_ambient(false);
-                    if (!handsfree) audio_beep(1175, 50);
+                    if (!handsfree) audio_chime(true);   // "I'm listening": two rising notes
                     nav_close_extras();   // the answer plays out at home, or in the chat if it's open
                     avatar_talk_clear();
                     // Wi-Fi carries the question from here on: the pal stops
@@ -658,8 +658,16 @@ void app_main(void)
         {
             static int64_t hf_after;
             if (talk != TALK_IDLE) hf_after = now_ms() + 1200;   // let the reply settle first
-            bool hf = MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active() &&
-                      nav_chat_ready_for_voice() && now_ms() > hf_after;
+            static bool hf_chimed;   // the "your turn" chime once each time it starts listening
+            bool ready = MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active() && nav_chat_ready_for_voice();
+            if (!ready) hf_chimed = false;
+            bool hf = ready && now_ms() > hf_after;
+            if (hf && !hf_chimed) {
+                hf_chimed = true;
+                audio_chime(true);
+                hf_after = now_ms() + 450;   // the mics don't take the chime for you speaking
+                hf = false;
+            }
             nav_chat_handsfree(hf);
             if (hf && audio_voice_run_ms() >= 450) {   // a real start of speech, not a bump or a cough
                 hf_after = now_ms() + 2000;   // one ask per utterance

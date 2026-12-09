@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS
         "main.c"
+        "lv_mem_psram.c"
         "board.c"
         "power.cpp"
         "wallclock.c"
@@ -42,3 +43,6 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_new_panel_i
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lv_adapter_register_display")
 # board.c also mounts the microSD card at 40 MHz instead of 20.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_vfs_fat_sdmmc_mount")
+
+# lv_mem_psram.c is only reached from LVGL's library: pull it in explicitly
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-u lv_malloc_core")

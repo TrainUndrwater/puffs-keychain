@@ -678,9 +678,9 @@ static void apps_tile_refresh(void)
 //
 // Pick which pal lives on the keychain. Swipe left and right; Choose saves it.
 
-static const char *const PAL_DIR[] = { "tansy", "flurry", "juniper" };
-static const char *const PAL_NAME[] = { "Tansy", "Flurry", "Juniper" };
-#define PALS_N 3
+static const char *const PAL_DIR[] = { "tansy", "flurry", "juniper", "zip" };
+static const char *const PAL_NAME[] = { "Tansy", "Flurry", "Juniper", "Zip" };
+#define PALS_N 4
 static int s_pal_i;
 // Pal pictures, pre-scaled once into PSRAM at the exact sizes they're shown
 // (big in the middle, small and dimmed at the sides): sliding them is then a
@@ -935,7 +935,7 @@ static void build_pals(void)
     at(s_pal_check, 233 + PAL_BIG / 2 - 22, PAL_Y - PAL_BIG / 2 + 22);
     for (int i = 0; i < PALS_N; i++) {
         s_pal_dot[i] = box(s_pals, 9, 9, LV_RADIUS_CIRCLE, 0x4A4642);
-        at(s_pal_dot[i], 233 + (i - 1) * 20, 378);
+        at(s_pal_dot[i], 233 + (2 * i - (PALS_N - 1)) * 10, 378);   // centred for any count
     }
     s_pal_btn = box(s_pals, 170, 50, LV_RADIUS_CIRCLE, A_GREEN);
     lv_obj_add_flag(s_pal_btn, LV_OBJ_FLAG_CLICKABLE);
@@ -1879,7 +1879,9 @@ static void voice_tick(void)
         lv_image_set_src(s_mic, &dsc);
         lv_obj_remove_flag(s_mic, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(s_mic, LV_OBJ_FLAG_FLOATING | LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_pos(s_mic, x, y);
+        // in Messages it sits higher than on the talk screen: about 2 o'clock on the rim (owner, 9 Dec)
+        (void)x; (void)y;
+        lv_obj_set_pos(s_mic, 233 + (int)lroundf(205 * 0.8660f) - MS / 2, 233 - (int)lroundf(205 * 0.5f) - MS / 2);
     }
     if (!want) {
         if (!lv_obj_has_flag(s_mic, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(s_mic, LV_OBJ_FLAG_HIDDEN);
@@ -1922,7 +1924,7 @@ static void chat_idle_tick(void)
 // DISPLAY: brightness, Dark mode. RECORDING: Always on. STATUS: Wi-Fi,
 // Battery, Mac, Card (live). Built dark; theme_apply swaps the colours.
 enum { SET_WIFI, SET_BATT, SET_MAC, SET_CARD, SET_ROWS };
-static lv_obj_t *s_set_val[SET_ROWS], *s_set_dark, *s_set_rec;
+static lv_obj_t *s_set_val[SET_ROWS], *s_set_dark, *s_set_rec, *s_set_aloud;
 #define SET_W     330
 #define SET_ROW_H 54
 #define SET_CARD_BG 0x1C1C1E   // light: 0xFFFFFE (theme table)
@@ -1974,6 +1976,7 @@ static void set_switch_cb(lv_event_t *e)
     bool on = lv_obj_has_state(sw, LV_STATE_CHECKED);
     if (sw == s_set_dark) { if (on == s_light) theme_toggle(); }   // on = dark
     else if (sw == s_set_rec) audio_set_ambient_saved(on);
+    else if (sw == s_set_aloud) audio_set_read_aloud(on);
 }
 
 static lv_obj_t *set_switch(lv_obj_t *row)
@@ -2025,6 +2028,14 @@ static void build_settings(void)
     bright_build(r);
     r = set_row(c, 0x5E5CE6, LV_SYMBOL_EYE_CLOSE, "Dark mode");
     s_set_dark = set_switch(r);
+
+#if NAV_SPEAKER
+    set_header("SOUND");
+    c = set_card();
+    r = set_row(c, 0xFF9500, LV_SYMBOL_VOLUME_MAX, "Read aloud");
+    s_set_aloud = set_switch(r);
+    if (audio_read_aloud()) lv_obj_add_state(s_set_aloud, LV_STATE_CHECKED);
+#endif
 
     set_header("RECORDING");
     c = set_card();

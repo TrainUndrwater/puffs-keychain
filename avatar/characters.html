@@ -64,7 +64,7 @@ ul{margin:8px 0 0;padding-left:20px;color:var(--soft);font-size:15px}
 <div class="panel">
 <div>
 <div class="lab">Character</div>
-<div class="row" id="chars"><button type="button" data-c="fox" aria-pressed="true">Tansy the fox</button><button type="button" data-c="snowman" aria-pressed="false">Flurry the snowman</button><button type="button" data-c="reindeer" aria-pressed="false">Juniper the reindeer</button></div>
+<div class="row" id="chars"><button type="button" data-c="fox" aria-pressed="true">Tansy the fox</button><button type="button" data-c="snowman" aria-pressed="false">Flurry the snowman</button><button type="button" data-c="reindeer" aria-pressed="false">Juniper the reindeer</button><button type="button" data-c="hedgehog" aria-pressed="false">Zip the hedgehog</button></div>
 </div>
 <div>
 <div class="lab">State</div>
@@ -189,7 +189,8 @@ void main(){
 const lin = h => new THREE.Color(h).convertSRGBToLinear();
 const C = {amber: '#E47A2C', cream: '#F7E7D0', dark: '#3A2820', teal: '#2C8C86', tealDk: '#1F6E69', blush: '#F28C9C',
   snow: '#E3E9F0', snowHi: '#FBFCFE', mitten: '#C8364A', mustard: '#E2A93B', mustardDk: '#C38A22', berry: '#C8364A', berryDk: '#8F2133', carrot: '#EE8A2A',
-  deer: '#8C5A38', deerCream: '#EEDCC2', hoof: '#2E211A', ribbon: '#B8323F', antler: '#D2B48C', antlerDk: '#A9865F'};
+  deer: '#8C5A38', deerCream: '#EEDCC2', hoof: '#2E211A', ribbon: '#B8323F', antler: '#D2B48C', antlerDk: '#A9865F',
+  zip: '#2F6FE0', zipDk: '#1C47A8', peach: '#F4D2A8', shoe: '#FF8A1F', sole: '#FFFFFF', goggle: '#26303C', lens: '#7FD6FF'};
 const furParts = [];
 let LAYERS = 28;
 function fur(geom, o) {
@@ -355,12 +356,65 @@ function buildReindeer() {
   return Object.assign({root, head, ears, earBase: 1.15, earGain: 1.4, antlers, arms, armRest: 0.18, tail, cam: [1.25, 8.6]}, f);
 }
 
-const RIGS = {fox: buildFox(), snowman: buildSnowman(), reindeer: buildReindeer()};
+function buildHedgehog() {
+  const root = new THREE.Group(); scene.add(root);
+  const body = new THREE.Group(); root.add(body);
+  body.add(fur(ell(0.88, 0.92, 0.8), {len: 0.08, a: C.zip}));
+  body.add(at(fur(ell(0.56, 0.6, 0.34), {len: 0.07, a: C.peach}), 0, 0.08, 0.56));
+  const shoeM = new THREE.MeshStandardMaterial({color: lin(C.shoe), roughness: 0.45});
+  const soleM = new THREE.MeshStandardMaterial({color: lin(C.sole), roughness: 0.6});
+  for (const s of [-1, 1]) {
+    const sh = at(new THREE.Group(), s * 0.4, -0.9, 0.42); body.add(sh);
+    sh.add(new THREE.Mesh(ell(0.3, 0.2, 0.44, 32), shoeM));
+    sh.add(at(new THREE.Mesh(ell(0.31, 0.07, 0.45, 32), soleM), 0, -0.12, 0));
+    const stripe = at(new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.035, 8, 24, Math.PI), soleM), 0, 0.02, 0.12); stripe.rotation.y = Math.PI / 2; sh.add(stripe);
+  }
+  const arms = limbs(body, {x: 0.7, y: 0.4, z: 0.42, tip: C.peach, main: C.zip});
+  const tail = at(new THREE.Group(), 0, -0.3, -0.7); body.add(tail);
+  for (const [x, y] of [[0, 0], [-0.22, 0.12], [0.22, 0.12]]) {
+    const cg = new THREE.ConeGeometry(0.16, 0.5, 20, 8); cg.rotateX(Math.PI / 2);
+    const sp = at(fur(cg, {len: 0.05, a: C.zip, layers: 0.6}), x, y, -0.15); sp.lookAt(x * 3, y + 0.5, -3); tail.add(sp);
+  }
+  const head = at(new THREE.Group(), 0, 0.98, 0); head.scale.setScalar(1.12); root.add(head);
+  head.add(at(fur(ell(0.9, 0.78, 0.8), {len: 0.07, a: C.zip}), 0, 0.45, 0));
+  head.add(at(fur(ell(0.42, 0.3, 0.34, 36), {len: 0.05, a: C.peach}), 0, 0.24, 0.58));
+  const spikes = [[0, 1, -0.45, 0.85], [0.5, 0.9, -0.45, 0.8], [-0.5, 0.9, -0.45, 0.8], [0.92, 0.45, -0.45, 0.75], [-0.92, 0.45, -0.45, 0.75],
+                  [0.85, -0.05, -0.6, 0.6], [-0.85, -0.05, -0.6, 0.6], [0.28, 0.7, -0.9, 0.8], [-0.28, 0.7, -0.9, 0.8], [0, 0.25, -1, 0.85]];
+  for (const [x, y, z, L] of spikes) {
+    const d = new THREE.Vector3(x, y, z).normalize(), c = new THREE.Vector3(0, 0.45, 0);
+    const cg = new THREE.ConeGeometry(0.24, L, 24, 10); cg.rotateX(Math.PI / 2); cg.translate(0, 0, L / 2);
+    const sp = fur(cg, {len: 0.05, a: C.zip, b: C.zipDk, split: 0.05, soft: 0.2, axis: 2, layers: 0.6});
+    sp.position.copy(c.clone().add(new THREE.Vector3(d.x * 0.7, d.y * 0.6, d.z * 0.6))); sp.lookAt(sp.position.clone().add(d)); head.add(sp);
+  }
+  const ears = [];
+  for (const s of [-1, 1]) {
+    const e = at(new THREE.Group(), s * 0.5, 0.98, 0.1); head.add(e);
+    const cg = new THREE.ConeGeometry(0.2, 0.42, 24, 10); cg.scale(1, 1, 0.6);
+    e.add(at(fur(cg, {len: 0.04, a: C.zip, layers: 0.6}), 0, 0.18, 0));
+    const ig = new THREE.ConeGeometry(0.11, 0.28, 18, 6); ig.scale(1, 1, 0.35);
+    e.add(at(fur(ig, {len: 0.04, a: C.peach, layers: 0.5}), 0, 0.15, 0.07));
+    ears.push(e);
+  }
+  const gm = new THREE.MeshStandardMaterial({color: lin(C.goggle), roughness: 0.35, metalness: 0.2});
+  const lm = new THREE.MeshStandardMaterial({color: lin(C.lens), roughness: 0.08, metalness: 0.1, emissive: lin('#1E6C8F')});
+  const band = new THREE.TorusGeometry(0.86, 0.045, 10, 64); band.rotateX(Math.PI / 2 - 0.35);
+  head.add(at(new THREE.Mesh(band, gm), 0, 0.78, -0.02));
+  for (const s of [-1, 1]) {
+    const g = at(new THREE.Group(), s * 0.25, 0.93, 0.7); g.rotation.x = -0.6; g.rotation.y = s * 0.25; head.add(g);
+    g.add(new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.045, 12, 28), gm));
+    g.add(at(new THREE.Mesh(ell(0.135, 0.135, 0.06, 28), lm), 0, 0, 0.01));
+  }
+  head.add(at(new THREE.Mesh(ell(0.1, 0.075, 0.075, 24), gloss), 0, 0.33, 0.92));
+  const f = face(head, {ex: 0.27, ey: 0.55, ez: 0.74, bx: 0.48, by: 0.32, bz: 0.7, my: 0.19, mz: 0.92});
+  return Object.assign({root, head, ears, earBase: 0.2, arms, armRest: 0.18, tail, cam: [1.0, 8.7]}, f);
+}
+
+const RIGS = {fox: buildFox(), snowman: buildSnowman(), reindeer: buildReindeer(), hedgehog: buildHedgehog()};
 let who = 'fox';
 
 // ---- props: umbrella per character, one shared laptop ----
 const metal = new THREE.MeshStandardMaterial({color: lin('#B9BDC4'), roughness: 0.35, metalness: 0.5});
-const UMB = {fox: ['#F2C14E', 2.15], snowman: ['#2C8C86', 2.05], reindeer: ['#E0604C', 2.85]};
+const UMB = {fox: ['#F2C14E', 2.15], snowman: ['#2C8C86', 2.05], reindeer: ['#E0604C', 2.85], hedgehog: ['#FF8A1F', 2.15]};
 for (const [k, R] of Object.entries(RIGS)) {
   const L = UMB[k][1];
   const u = at(new THREE.Group(), 1.2, 0.8, 0.5); u.rotation.z = 0.5; R.root.add(u);
@@ -760,7 +814,7 @@ function overlay(st, t, tl, p) {
     return;
   }
   if (st === 'dizzy') {
-    const v = new THREE.Vector3(); RIGS[who].head.getWorldPosition(v); v.y += ({fox: 1.35, snowman: 1.45, reindeer: 1.75})[who]; v.project(camera);
+    const v = new THREE.Vector3(); RIGS[who].head.getWorldPosition(v); v.y += ({fox: 1.35, snowman: 1.45, reindeer: 1.75, hedgehog: 1.6})[who]; v.project(camera);
     const cx = (v.x + 1) / 2 * S, cy = (1 - v.y) / 2 * S;
     for (let k = 0; k < 3; k++) {
       const a = t * 5 + k * 2.094, x = cx + Math.cos(a) * 78, y = cy + Math.sin(a) * 16, sc = 0.75 + 0.3 * Math.sin(a);
@@ -1035,7 +1089,7 @@ document.getElementById('exp').addEventListener('click', () => {
 });
 saveBtn.addEventListener('click', async () => {
   const d = window.claude ? await claude.use('downloads') : null; if (!d || !sheetBlob) return;
-  try { await d.save({filename: ({fox: 'tansy', snowman: 'flurry', reindeer: 'juniper'})[who] + '-sprites.png', data: sheetBlob}); }
+  try { await d.save({filename: ({fox: 'tansy', snowman: 'flurry', reindeer: 'juniper', hedgehog: 'zip'})[who] + '-sprites.png', data: sheetBlob}); }
   catch (e) { if (e && e.code !== 'declined') stats.textContent += ' The save did not go through (' + (e.code || 'error') + ').'; }
 });
 }
