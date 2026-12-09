@@ -364,7 +364,8 @@ void app_main(void)
             case EV_BTN_PWR:
                 // a press that wakes the dozing screen only wakes it: toggling
                 // always-on (privacy) takes a press while the screen is on
-                if (MILESTONE >= 3 && !woke_screen) {
+                // (not in the first seconds: the press that turned it on isn't a toggle)
+                if (MILESTONE >= 3 && !woke_screen && now_ms() > 6000) {
                     bool on = !audio_ambient_enabled();
                     audio_set_ambient_saved(on);
                     audio_beep(on ? 990 : 440, 80);

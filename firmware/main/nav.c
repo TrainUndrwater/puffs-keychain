@@ -507,8 +507,8 @@ static lv_obj_t *app_tile(int i, int cx, int cy, uint32_t color, const char *sym
 // ------------------------------------------------- brightness (Apps drawer)
 // Control Center style: a wide pill with a sun; drag anywhere on it and the
 // fill follows the finger. 10-100 %, saved in NVS ("puffs"/"bright").
-#define BRIGHT_W   230
-#define BRIGHT_H   44
+#define BRIGHT_W   200
+#define BRIGHT_H   34
 #define BRIGHT_MIN 10
 static lv_obj_t *s_bright, *s_bright_fill;
 static int s_bright_pct = 100;
@@ -520,9 +520,13 @@ static void bright_show(void)
     if (s_bright_fill) lv_obj_set_width(s_bright_fill, BRIGHT_H + (BRIGHT_W - BRIGHT_H) * (s_bright_pct - BRIGHT_MIN) / (100 - BRIGHT_MIN));
 }
 
+static lv_obj_t *s_set_scroll;
 static void bright_cb(lv_event_t *e)
 {
     lv_event_code_t code = lv_event_get_code(e);
+    // the finger drives the slider, not the list it sits in
+    if (s_set_scroll && code == LV_EVENT_PRESSED) lv_obj_remove_flag(s_set_scroll, LV_OBJ_FLAG_SCROLLABLE);
+    if (s_set_scroll && (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST)) lv_obj_add_flag(s_set_scroll, LV_OBJ_FLAG_SCROLLABLE);
     lv_point_t p;
     lv_indev_get_point(lv_indev_active(), &p);
     if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING) {
@@ -547,30 +551,20 @@ static void bright_cb(lv_event_t *e)
     }
 }
 
-static void bright_build(void)
+static void bright_build(lv_obj_t *parent)
 {
     nvs_handle_t n;
     uint8_t v = 100;
     if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "bright", &v); nvs_close(n); }
     s_bright_pct = v < BRIGHT_MIN ? BRIGHT_MIN : v > 100 ? 100 : v;
-    s_bright = box(s_apps, BRIGHT_W, BRIGHT_H, LV_RADIUS_CIRCLE, 0x3A3A3C);
-    at(s_bright, 233, 404);
+    s_bright = box(parent, BRIGHT_W, BRIGHT_H, LV_RADIUS_CIRCLE, 0x3A3A3C);
+    lv_obj_center(s_bright);
     lv_obj_set_style_clip_corner(s_bright, true, 0);
     lv_obj_add_flag(s_bright, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(s_bright, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    s_bright_fill = box(s_bright, BRIGHT_W, BRIGHT_H, LV_RADIUS_CIRCLE, 0xFFFFFF);
+    s_bright_fill = box(s_bright, BRIGHT_W, BRIGHT_H, LV_RADIUS_CIRCLE, 0xFEFEFE);   // white; blue in light mode
     lv_obj_align(s_bright_fill, LV_ALIGN_LEFT_MID, 0, 0);
     lv_obj_remove_flag(s_bright_fill, LV_OBJ_FLAG_CLICKABLE);
-    // a small sun at the left, on the fill: grey disc and eight rays
-    lv_obj_t *sun = box(s_bright, 12, 12, LV_RADIUS_CIRCLE, 0x8E8E93);
-    lv_obj_align(sun, LV_ALIGN_LEFT_MID, 16, 0);
-    lv_obj_remove_flag(sun, LV_OBJ_FLAG_CLICKABLE);
-    for (int i = 0; i < 8; i++) {
-        float ang = i * 3.14159f / 4;
-        lv_obj_t *ray = box(s_bright, 3, 3, LV_RADIUS_CIRCLE, 0x8E8E93);
-        lv_obj_align(ray, LV_ALIGN_LEFT_MID, 16 + 4 + (int)(10 * cosf(ang)), (int)(10 * sinf(ang)));
-        lv_obj_remove_flag(ray, LV_OBJ_FLAG_CLICKABLE);
-    }
     lv_obj_add_event_cb(s_bright, bright_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(s_bright, bright_cb, LV_EVENT_PRESSING, NULL);
     lv_obj_add_event_cb(s_bright, bright_cb, LV_EVENT_RELEASED, NULL);
@@ -583,7 +577,7 @@ static void build_apps(void)
     s_apps = new_screen();   // opaque, full screen, hidden
     lv_obj_set_style_bg_color(s_apps, lv_color_hex(A_BG), 0);
 
-    lv_obj_t *chat = app_tile(TILE_CHAT, 109, 135, A_CHAT, NULL, "Chat", false);
+    lv_obj_t *chat = app_tile(TILE_CHAT, 109, 220, A_CHAT, NULL, "Chat", false);
     // a speech bubble, iMessage style: a wide oval with a small tail at the
     // bottom left (a square turned 45 degrees, half tucked under the oval).
     // The page is static, so the turned square costs nothing per frame.
@@ -596,7 +590,7 @@ static void build_apps(void)
     lv_obj_align(bub, LV_ALIGN_CENTER, 0, -6);
     lv_obj_remove_flag(bub, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(tail, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_t *pals = app_tile(TILE_PALS, 233, 135, A_PALS, NULL, "Pals", false);
+    lv_obj_t *pals = app_tile(TILE_PALS, 233, 220, A_PALS, NULL, "Pals", false);
     // (no clip_corner: the picture has its rounded corners baked in)
     // a simple face until the pal's own picture loads from the card
     s_pal_tile_face = box(pals, 88, 88, LV_RADIUS_CIRCLE, 0xFFFFFF);
@@ -607,30 +601,8 @@ static void build_apps(void)
     }
     s_pal_tile_img = lv_image_create(pals);
     lv_obj_remove_flag(s_pal_tile_img, LV_OBJ_FLAG_CLICKABLE);
-    app_tile(TILE_SETTINGS, 168, 288, A_SET, LV_SYMBOL_SETTINGS, "Settings", false);
-    // Light / Dark: a half-moon (a white disc with a tile-coloured disc over it)
-    // Recording (always-on listening): green while on, grey while off; saved
-    s_rec_tile = app_tile(TILE_REC, 357, 135, A_SET, NULL, "Recording", false);
-    lv_obj_t *ring = box(s_rec_tile, 64, 64, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_opa(ring, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_color(ring, lv_color_white(), 0);
-    lv_obj_set_style_border_width(ring, 6, 0);
-    lv_obj_center(ring);
-    s_rec_dot = box(s_rec_tile, 30, 30, LV_RADIUS_CIRCLE, 0xFFFFFF);
-    lv_obj_center(s_rec_dot);
-    lv_obj_remove_flag(ring, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(s_rec_dot, LV_OBJ_FLAG_CLICKABLE);
-    rec_tile_refresh();
-    lv_obj_t *th = app_tile(TILE_THEME, 298, 288, A_THEME, NULL, "Dark", false);
-    s_theme_label = lv_obj_get_child(s_apps, lv_obj_get_index(th) + 1);   // the name under it
-    lv_obj_t *moon = box(th, 60, 60, LV_RADIUS_CIRCLE, 0xFFFFFF);
-    lv_obj_center(moon);
-    s_theme_cut = box(th, 50, 50, LV_RADIUS_CIRCLE, A_THEME);
-    lv_obj_align(s_theme_cut, LV_ALIGN_CENTER, 16, -12);
-    lv_obj_remove_flag(moon, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(s_theme_cut, LV_OBJ_FLAG_CLICKABLE);
-
-    bright_build();
+    app_tile(TILE_SETTINGS, 357, 220, A_SET, LV_SYMBOL_SETTINGS, "Settings", false);
+    // Dark mode, Recording and Brightness live in Settings (owner, layout A)
     lv_obj_t *grab = box(s_apps, 120, 6, 3, 0xA8A8AD);   // grabber pill at the top (as wide as chat's): drag down to close
     at(grab, 233, 26);
 }
@@ -1656,13 +1628,38 @@ static void live_flush(void)
 
 // The reply has arrived: if the chat is shut (asked from home), it slides
 // down on the spring, opening at the newest message.
+// Messages pops in (owner, 9 Dec: "pops in and bounces", more native than a
+// slide): from 85 % on a springy, underdamped scale, pivot at the centre.
+// The swipe-down sheet still slides when you open it by hand.
+static float s_pop;
+static void pop_apply(void *obj, int32_t v)
+{
+    (void)obj;
+    s_anim_steps++;
+    int32_t sc = 256 * v / 1000;
+    lv_obj_set_style_transform_scale(s_chat_sheet, sc == 256 ? LV_SCALE_NONE : sc, 0);
+}
+static void pop_done(void *obj)
+{
+    (void)obj;
+    lv_obj_set_style_transform_scale(s_chat_sheet, LV_SCALE_NONE, 0);
+    sprites_hold(HOLD_SHEET, false);
+    anim_clock_log("chat pop");
+}
 static void reply_arrived(void)
 {
     chat_touched();
     if (s_v[SHEET_CHAT] >= 1.0f || s_drag == DRAG_CHAT || s_panel) return;
     scroll_newest();
     lv_obj_add_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
-    settle(SHEET_CHAT, true);
+    stop_settle(SHEET_CHAT);
+    lv_obj_set_style_transform_pivot_x(s_chat_sheet, 233, 0);
+    lv_obj_set_style_transform_pivot_y(s_chat_sheet, 233, 0);
+    lv_obj_set_style_transform_scale(s_chat_sheet, 218, 0);
+    apply_sheet(SHEET_CHAT, 1.0f);   // in place at once, then the scale springs up
+    sprites_hold(HOLD_SHEET, true);
+    anim_clock_start();
+    gp_spring(&s_pop, pop_apply, pop_done, 850, 1000, 0, 0.35f, 0.62f);
 }
 
 static void start_reply(void)
@@ -1893,32 +1890,132 @@ static void chat_idle_tick(void)
 // --------------------------------------------------------------- settings
 
 // Settings: a status screen for now (battery, Wi-Fi, Mac, files waiting, always-on).
-enum { SET_BATT, SET_WIFI, SET_MAC, SET_SYNC, SET_AON, SET_ROWS };
-static lv_obj_t *s_set_val[SET_ROWS], *s_set_foot;
-#define COL_AON 0x34D36B
+// Settings, layout A (owner, 9 Dec): one scrolling iOS-style grouped list.
+// DISPLAY: brightness, Dark mode. RECORDING: Always on. STATUS: Wi-Fi,
+// Battery, Mac, Card (live). Built dark; theme_apply swaps the colours.
+enum { SET_WIFI, SET_BATT, SET_MAC, SET_CARD, SET_ROWS };
+static lv_obj_t *s_set_val[SET_ROWS], *s_set_dark, *s_set_rec;
+#define SET_W     330
+#define SET_ROW_H 54
+#define SET_CARD_BG 0x1C1C1E   // light: 0xFFFFFE (theme table)
+#define SET_GRAY  0x8E8E93
+
+static void set_header(const char *text)
+{
+    lv_obj_t *h = lv_obj_create(s_set_scroll);
+    lv_obj_remove_style_all(h);
+    lv_obj_remove_flag(h, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(h, SET_W, 34);
+    lv_obj_t *l = label(h, &inter_semibold_16, SET_GRAY, text);
+    lv_obj_align(l, LV_ALIGN_BOTTOM_LEFT, 16, -6);
+}
+
+static lv_obj_t *set_card(void)
+{
+    lv_obj_t *c = box(s_set_scroll, SET_W, LV_SIZE_CONTENT, 18, SET_CARD_BG);
+    lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
+    lv_obj_add_flag(c, LV_OBJ_FLAG_EVENT_BUBBLE);
+    return c;
+}
+
+// a row: optional separator above, a coloured rounded-square icon, a name
+static lv_obj_t *set_row(lv_obj_t *card, uint32_t icon_rgb, const char *symbol, const char *name)
+{
+    if (lv_obj_get_child_count(card) > 0) {
+        lv_obj_t *sep = box(card, SET_W - 58, 1, 0, 0x38383A);
+        lv_obj_set_style_margin_left(sep, 58, 0);
+    }
+    lv_obj_t *r = lv_obj_create(card);
+    lv_obj_remove_style_all(r);
+    lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(r, LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_set_size(r, SET_W, SET_ROW_H);
+    if (name) {
+        lv_obj_t *ic = box(r, 32, 32, 8, icon_rgb);
+        lv_obj_align(ic, LV_ALIGN_LEFT_MID, 14, 0);
+        if (symbol) { lv_obj_t *g = label(ic, &lv_font_montserrat_16, 0xFFFFFF, symbol); lv_obj_center(g); }
+        lv_obj_t *l = label(r, &inter_semibold_20, 0xFFFFFF, name);
+        lv_obj_align(l, LV_ALIGN_LEFT_MID, 58, 0);
+    }
+    return r;
+}
+
+static void set_switch_cb(lv_event_t *e)
+{
+    lv_obj_t *sw = lv_event_get_target(e);
+    bool on = lv_obj_has_state(sw, LV_STATE_CHECKED);
+    if (sw == s_set_dark) { if (on == s_light) theme_toggle(); }   // on = dark
+    else if (sw == s_set_rec) audio_set_ambient_saved(on);
+}
+
+static lv_obj_t *set_switch(lv_obj_t *row)
+{
+    lv_obj_t *sw = lv_switch_create(row);
+    lv_obj_set_size(sw, 51, 31);
+    lv_obj_align(sw, LV_ALIGN_RIGHT_MID, -14, 0);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0x39393D), 0);   // off track (light: 0xE9E9EA)
+    lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0x34C759), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(sw, lv_color_white(), LV_PART_KNOB);
+    lv_obj_set_style_pad_all(sw, -2, LV_PART_KNOB);
+    lv_obj_add_event_cb(sw, set_switch_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    return sw;
+}
 
 static void build_settings(void)
 {
-    static const char *names[SET_ROWS] = { "Battery", "Wi-Fi", "Mac", "Waiting to sync", "Recording" };
     s_settings = new_screen();
-    lv_obj_t *t = label(s_settings, &inter_bold_28, 0xFFFFFF, "Settings");
-    at(t, 233, 66);
-    for (int i = 0; i < SET_ROWS; i++) {
-        int y = 112 + i * 56;   // row top
-        lv_obj_t *l = label(s_settings, &lv_font_montserrat_20, COL_MUTED, names[i]);
-        lv_obj_set_pos(l, 70, y + 4);
-        s_set_val[i] = label(s_settings, &lv_font_montserrat_20, 0xFFFFFF, "");
-        lv_obj_align(s_set_val[i], LV_ALIGN_TOP_RIGHT, -70, y + 4);
-        if (i < SET_ROWS - 1) {
-            lv_obj_t *sep = box(s_settings, 326, 2, 0, COL_SEP);
-            lv_obj_set_pos(sep, 70, y + 42);
-        }
+    s_set_scroll = lv_obj_create(s_settings);
+    lv_obj_remove_style_all(s_set_scroll);
+    lv_obj_set_size(s_set_scroll, 466, 392);   // the strip below is the swipe-up-to-close zone
+    lv_obj_set_pos(s_set_scroll, 0, 0);
+    lv_obj_set_flex_flow(s_set_scroll, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(s_set_scroll, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_top(s_set_scroll, 46, 0);
+    lv_obj_set_style_pad_bottom(s_set_scroll, 70, 0);
+    lv_obj_add_flag(s_set_scroll, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
+    lv_obj_remove_flag(s_set_scroll, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_scroll_dir(s_set_scroll, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(s_set_scroll, LV_SCROLLBAR_MODE_OFF);
+
+    lv_obj_t *t = label(s_set_scroll, &inter_bold_28, 0xFFFFFF, "Settings");
+    lv_obj_set_style_margin_bottom(t, 4, 0);
+
+    set_header("DISPLAY");
+    lv_obj_t *c = set_card();
+    lv_obj_t *r = set_row(c, 0, NULL, NULL);   // small sun, the pill, big sun
+    lv_obj_t *sun1 = box(r, 10, 10, LV_RADIUS_CIRCLE, SET_GRAY);
+    lv_obj_align(sun1, LV_ALIGN_LEFT_MID, 26, 0);
+    lv_obj_t *sun2 = box(r, 18, 18, LV_RADIUS_CIRCLE, SET_GRAY);
+    lv_obj_align(sun2, LV_ALIGN_RIGHT_MID, -22, 0);
+    for (int i = 0; i < 8; i++) {   // rays round the big sun
+        float a = i * 3.14159f / 4;
+        lv_obj_t *ray = box(r, 3, 3, LV_RADIUS_CIRCLE, SET_GRAY);
+        lv_obj_align(ray, LV_ALIGN_RIGHT_MID, -30 + (int)lroundf(14 * cosf(a)), (int)lroundf(14 * sinf(a)));
     }
+    bright_build(r);
+    r = set_row(c, 0x5E5CE6, LV_SYMBOL_EYE_CLOSE, "Dark mode");
+    s_set_dark = set_switch(r);
+
+    set_header("RECORDING");
+    c = set_card();
+    r = set_row(c, 0x34C759, LV_SYMBOL_AUDIO, "Always on");
+    s_set_rec = set_switch(r);
+
+    set_header("STATUS");
+    c = set_card();
+    static const char *names[SET_ROWS] = { "Wi-Fi", "Battery", "Mac", "Card" };
+    static const char *syms[SET_ROWS] = { LV_SYMBOL_WIFI, LV_SYMBOL_BATTERY_FULL, LV_SYMBOL_DRIVE, LV_SYMBOL_SD_CARD };
+    static const uint32_t cols[SET_ROWS] = { 0x007AFF, 0x34C759, 0x8E8E93, 0xFF9500 };
+    for (int i = 0; i < SET_ROWS; i++) {
+        r = set_row(c, cols[i], syms[i], names[i]);
+        s_set_val[i] = label(r, &inter_semibold_20, SET_GRAY, "");
+        lv_obj_align(s_set_val[i], LV_ALIGN_RIGHT_MID, -16, 0);
+    }
+
     lv_obj_t *bar = box(s_settings, 96, 6, 3, 0xFFFFFF);   // home bar: swipe up from here to close
     lv_obj_set_style_bg_opa(bar, LV_OPA_50, 0);
     at(bar, 233, 424);
-    s_set_foot = label(s_settings, &lv_font_montserrat_14, 0x7E766D, "");
-    at(s_set_foot, 233, 406);
 }
 
 static void settings_tick(void)
@@ -1927,27 +2024,34 @@ static void settings_tick(void)
     int64_t now = esp_timer_get_time() / 1000;
     if (now - last < 1000) return;   // once a second is plenty
     last = now;
+    // the switches follow the real state (the power button can change recording)
+    if (lv_obj_has_state(s_set_dark, LV_STATE_CHECKED) == s_light) {
+        if (s_light) lv_obj_remove_state(s_set_dark, LV_STATE_CHECKED); else lv_obj_add_state(s_set_dark, LV_STATE_CHECKED);
+    }
+    bool aon = CONFIG_PUFFS_MILESTONE >= 3 && audio_ambient_enabled();
+    if (lv_obj_has_state(s_set_rec, LV_STATE_CHECKED) != aon) {
+        if (aon) lv_obj_add_state(s_set_rec, LV_STATE_CHECKED); else lv_obj_remove_state(s_set_rec, LV_STATE_CHECKED);
+    }
     power_status_t p = power_read();
-    if (p.battery && p.percent >= 0) lv_label_set_text_fmt(s_set_val[SET_BATT], LV_SYMBOL_BATTERY_3 "  %d%%", p.percent);
+    if (p.battery && p.percent >= 0) lv_label_set_text_fmt(s_set_val[SET_BATT], "%d%%%s", p.percent, p.charging ? " " LV_SYMBOL_CHARGE : "");
     else lv_label_set_text(s_set_val[SET_BATT], p.battery ? "?" : "No battery");
 #if CONFIG_PUFFS_MILESTONE < 4
-    lv_label_set_text(s_set_val[SET_WIFI], "Not in this build");
-    lv_label_set_text(s_set_val[SET_MAC], "Not in this build");
+    lv_label_set_text(s_set_val[SET_WIFI], "Off");
+    lv_label_set_text(s_set_val[SET_MAC], "Off");
 #else
     lv_label_set_text(s_set_val[SET_WIFI], sync_connected() ? "Connected" : sync_enabled() ? "Connecting…" : "Off");
-#endif
-#if CONFIG_PUFFS_MILESTONE < 4
-#elif CONFIG_PUFFS_MILESTONE >= 5
+#if CONFIG_PUFFS_MILESTONE >= 5
     lv_label_set_text(s_set_val[SET_MAC], mac_online() ? "Online" : "Not found");
 #else
-    lv_label_set_text(s_set_val[SET_MAC], sync_connected() ? "Syncs when plugged in" : "Off");
+    lv_label_set_text(s_set_val[SET_MAC], sync_connected() ? "When plugged in" : "Off");
 #endif
-    int n = storage_count_inbox();
-    lv_label_set_text_fmt(s_set_val[SET_SYNC], n == 1 ? "%d file" : "%d files", n);
-    bool aon = audio_ambient_enabled();
-    lv_label_set_text(s_set_val[SET_AON], CONFIG_PUFFS_MILESTONE < 3 ? "Not in this build" : aon ? "On" : "Off");
-    lv_obj_set_style_text_color(s_set_val[SET_AON], lv_color_hex(aon ? COL_AON : theme_text(0xFFFFFF)), 0);
-    lv_label_set_text(s_set_foot, p.charging ? LV_SYMBOL_CHARGE " Charging" : (p.usb ? "Plugged in" : ""));
+#endif
+    if (!storage_ready()) lv_label_set_text(s_set_val[SET_CARD], "No card");
+    else {
+        int n = storage_count_inbox();
+        if (n) lv_label_set_text_fmt(s_set_val[SET_CARD], "%d to sync", n);
+        else lv_label_set_text(s_set_val[SET_CARD], "Ready");
+    }
 }
 
 // --------------------------------------------------------------- gestures
@@ -2092,6 +2196,10 @@ static const tpair_t T_BG[] = {
     { 0xA8A8AD, 0xC6C6CB },   // Apps grabber
     { 0x6E6862, 0xE5E5EA },   // toast
     { 0x3A3A3C, 0xD1D1D6 },   // brightness track
+    { 0x1C1C1E, 0xFFFFFE },   // Settings cards (0xFFFFFE: not mistaken for white icons)
+    { 0xFEFEFE, 0x007AFF },   // brightness fill: white in dark, blue in light
+    { 0x38383A, 0xC6C6C8 },   // Settings separators
+    { 0x39393D, 0xE9E9EA },   // switch track (off)
 };
 static const tpair_t T_TEXT[] = {
     { 0xFFFFFF, 0x000000 },
@@ -2176,6 +2284,7 @@ static void theme_apply_all(void)
     }
     if (s_chat_list) lv_obj_set_style_bg_color(s_chat_list, lv_color_hex(s_light ? 0x000000 : CHAT_C_SCROLL), LV_PART_SCROLLBAR);
     if (s_theme_label) lv_label_set_text(s_theme_label, s_light ? "Light" : "Dark");
+    if (s_settings) lv_obj_set_style_bg_color(s_settings, lv_color_hex(s_light ? 0xF2F2F7 : 0x000000), 0);   // iOS grouped grey
     sprites_set_light(s_light);   // pal video on white, when the pal has it
     if (s_theme_cut) lv_obj_align(s_theme_cut, LV_ALIGN_CENTER, s_light ? 40 : 16, s_light ? -40 : -12);   // full disc = sun
     // pal pictures are re-made with the new backdrop next time they're shown
