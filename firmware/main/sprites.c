@@ -14,7 +14,14 @@
 #include "storage.h"
 
 static const char *TAG = "sprites";
-#define BOUNCE_BYTES 16384   // internal RAM is tight once the mics run (milestone 2+)
+// Card reads go through a small internal DMA buffer (multi-sector reads).
+// With Wi-Fi (milestone 4+) internal RAM is for the radio: 8 KB, not 16 KB.
+// Measured: 16 KB 70 ms/frame, none 76 ms/frame, so little is lost.
+#if CONFIG_PUFFS_MILESTONE >= 4
+#define BOUNCE_BYTES 8192
+#else
+#define BOUNCE_BYTES 16384
+#endif
 static const char *NAMES[SPR_COUNT] = { "idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm", "sleep", "dizzy", "fall", "wake" };
 
 typedef struct __attribute__((packed)) {

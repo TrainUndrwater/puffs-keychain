@@ -6,6 +6,7 @@
 #include "freertos/task.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "esp_random.h"
 #include "app.h"
 #include "audio.h"
@@ -70,7 +71,7 @@ static void caption_task(void *arg)
         }
     }
     esp_http_client_cleanup(c);
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
 }
 
 static void set_caption(const char *text, size_t n)
@@ -190,7 +191,7 @@ static void talk_task(void *arg)
         uint8_t hdr[44];
         wav_make_header(hdr, CONFIG_PUFFS_SAMPLE_RATE, 1, 0x7FFFFFF0);
         bool ok = send_chunk(c, hdr, sizeof(hdr));
-        xTaskCreate(caption_task, "caption", 4096, NULL, 4, NULL);
+        xTaskCreateWithCaps(caption_task, "caption", 4096, NULL, 4, NULL, MALLOC_CAP_SPIRAM);   // stacks in PSRAM: internal RAM is for Wi-Fi
         size_t sent = 0;
         for (;;) {
             size_t have;
@@ -231,7 +232,7 @@ static void talk_task(void *arg)
     esp_http_client_cleanup(c);
     s_busy = false;
     app_post(EV_TALK_DONE, result);
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
 }
 
 bool talk_start(void)
@@ -244,7 +245,7 @@ bool talk_start(void)
     s_cap_idx = 0;
     s_caption[0][0] = 0;
     snprintf(s_session, sizeof(s_session), "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
-    if (xTaskCreate(talk_task, "talk", 6144, NULL, 5, NULL) != pdPASS) {
+    if (xTaskCreateWithCaps(talk_task, "talk", 6144, NULL, 5, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
         s_busy = false;
         return false;
     }
