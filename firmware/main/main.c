@@ -488,6 +488,11 @@ void app_main(void)
                 if (talk == TALK_ASKING && !ask_by_voice) {
                     size_t n;
                     audio_ptt_end(&n);
+                    if (shown == MOOD_ASKING) {
+                        ESP_LOGI(TAG, "mic badge and bars hidden (BOOT let go)");
+                        avatar_set_mood(MOOD_WORKING);
+                        shown = MOOD_WORKING;
+                    }
                     audio_chime(false);   // "stopped listening"
                     talk_finish(n);
                     talk = TALK_WAITING;
@@ -623,7 +628,9 @@ void app_main(void)
         // the wake wave gives way at once if you start asking or a note starts
         if (overlay == MOOD_WAKE && (talk != TALK_IDLE || audio_note_active())) overlay_until = 0;
         if (now_ms() < overlay_until)            mood = overlay;
-        else if (talk == TALK_ASKING || home_listening) mood = MOOD_ASKING;   // follow-up window: mic badge + bars
+        // the mic badge and bars only while a capture is really listening: an ask, or
+        // the home follow-up window while it's still open (never the background mic)
+        else if (talk == TALK_ASKING || (home_listening && now_ms() < home_conv_until)) mood = MOOD_ASKING;
         else if (talk == TALK_WAITING)           mood = MOOD_WORKING;   // on its laptop (owner, 9 Dec)
         else if (talk == TALK_SPEAKING)          mood = MOOD_TALKING;
         else if (audio_note_active())            mood = MOOD_NOTE;
@@ -633,6 +640,10 @@ void app_main(void)
         else if (MILESTONE >= 3 && !audio_ambient_enabled()) mood = MOOD_MUTED;
         else if (audio_ambient_active())         mood = MOOD_LISTENING;
         else                                     mood = MOOD_IDLE;
+        if ((mood == MOOD_ASKING) != (shown == MOOD_ASKING))
+            ESP_LOGI(TAG, "mic badge and bars %s (%s)", mood == MOOD_ASKING ? "shown" : "hidden",
+                     mood == MOOD_ASKING ? (talk == TALK_ASKING ? "an ask is listening" : "home follow-up window")
+                                         : talk == TALK_WAITING ? "ask sent" : talk == TALK_IDLE ? "stopped listening" : "reply");
         if (mood != shown) {
             avatar_set_mood(mood);
             shown = mood;
@@ -714,6 +725,11 @@ void app_main(void)
             if (home_conv_until && now_ms() >= home_conv_until && talk == TALK_IDLE) {
                 home_conv_until = 0;
                 home_listening = false;
+                if (shown == MOOD_ASKING) {   // bars and badge go with the beep, not a loop later
+                    ESP_LOGI(TAG, "mic badge and bars hidden (follow-up window over)");
+                    avatar_set_mood(MOOD_IDLE);
+                    shown = MOOD_IDLE;
+                }
                 audio_chime(false);   // "stopped listening": the same two notes, falling
                 ESP_LOGI(TAG, "home conversation: no follow-up, stopped listening");
             }
@@ -753,6 +769,11 @@ void app_main(void)
                 audio_ptt_end(&n);
                 ESP_LOGI(TAG, "ask: %s after %lld ms, %u samples (voice heard %d, quiet %u ms)", nothing ? "cancelled, nothing sent" : "sent",
                          t, (unsigned)n, ask_heard_voice, (unsigned)quiet);
+                if (shown == MOOD_ASKING) {   // bars and badge go with the beep
+                    ESP_LOGI(TAG, "mic badge and bars hidden (%s)", nothing ? "nothing to send" : "ask sent");
+                    avatar_set_mood(nothing ? MOOD_IDLE : MOOD_WORKING);
+                    shown = nothing ? MOOD_IDLE : MOOD_WORKING;
+                }
                 audio_chime(false);   // "stopped listening", every time (owner, 9 Dec)
                 if (nothing && !ask_handsfree && !tap_end) {   // never just give up silently (owner, 9 Dec)
                     avatar_set_status("I didn't catch that");
