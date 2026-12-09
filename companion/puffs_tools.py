@@ -31,6 +31,7 @@ import urllib.request
 from pathlib import Path
 
 TOOL_DEFAULTS = {
+    "actions_dir": "",   # lists and drafts go here (e.g. a folder in the main vault)
     # Obsidian Local REST API plugin, optional: {"url": "https://127.0.0.1:27124", "key": "..."}
     "obsidian_api": None,
     # Email drafts: "" keeps them in the vault only, "fastmail" also saves them to Fastmail.
@@ -388,6 +389,11 @@ class Tools:
         self.read_vaults = {v["name"]: (FileVault(Path(v["path"]).expanduser()), [e.strip("/") for e in v.get("exclude", [])])
                             for v in self.cfg.get("read_vaults") or [] if v.get("name") and v.get("path")}
         self.files = FileVault(Path(self.cfg["vault"]).expanduser() / self.cfg.get("folder", ""))
+        # things you explicitly ask for (lists, email drafts) go where your other
+        # Claude reads them, e.g. "~/Documents/Obsidian Vault/Claude/From Puffs";
+        # unset = the Puffs vault (owner, 9 Dec)
+        ad = self.cfg.get("actions_dir")
+        self.actions = FileVault(Path(ad).expanduser()) if ad else None
         self.log_activity = log_activity
         self.mail = Fastmail(self.cfg["fastmail_token"]) if (
             self.cfg["mail_drafts"] == "fastmail" and self.cfg["fastmail_token"]) else None
@@ -417,7 +423,7 @@ class Tools:
         style = self.style()
         if style:
             parts.append("The user's style rules (follow them in drafts and answers):\n" + style)
-        drafts = [parse_draft(t) | {"path": p} for p, t in self.files.recent("Drafts", days=3)]
+        drafts = [parse_draft(t) | {"path": p} for p, t in (self.actions or self.files).recent("Drafts", days=3)]
         if drafts:
             parts.append("Recent email drafts (revise these by name rather than starting new ones): " +
                          "; ".join(f"{Path(d['path']).stem} (subject: {d.get('subject', '')})" for d in drafts[:5]))
@@ -493,38 +499,41 @@ class Tools:
             raise ToolError("no items to add")
         path = self._list_path(list)
         new = "\n".join(f"- [ ] {str(i).strip()}" for i in items if str(i).strip())
-        if not self.vault.exists(path):
+        dest = self.actions or self.vault
+        if not dest.exists(path):
             new = f"# {Path(path).stem}\n\n" + new
-        self.vault.append(path, new)
+        dest.append(path, new)
         self.log_activity(f"Added to {Path(path).stem} list: {', '.join(map(str, items))}"[:120], "done")
         return f"Added {len(items)} to {Path(path).stem}."
 
     def t_list_read(self, list):
         try:
-            return self.vault.read(self._list_path(list))
+            return (self.actions or self.vault).read(self._list_path(list))
         except ToolError:
             return "That list doesn't exist yet."
 
     def t_draft_email(self, name, subject, body, to=None):
         to = [a for a in (to or []) if isinstance(a, str) and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a.strip())]
         path = f"Drafts/{slugify(self._str(name, 'name'))}.md"
-        old = parse_draft(self.files.read(path)) if self.files.exists(path) else {}
+        files = self.actions or self.files
+        old = parse_draft(files.read(path)) if files.exists(path) else {}
         mail_id, note = old.get("mail_id", ""), ""
         if self.mail:
             try:
                 mail_id = self.mail.save([a.strip() for a in to], subject, body, old.get("mail_id", ""))
             except (ToolError, OSError, KeyError, ValueError) as e:
                 note = f" Fastmail didn't take it ({e.__class__.__name__}), so it's only in the vault."
-        self.files.write(path, draft_note(name, ", ".join(to), subject, body, mail_id))
+        files.write(path, draft_note(name, ", ".join(to), subject, body, mail_id))
         self.log_activity(f"{'Revised' if old else 'Drafted'} email: {subject}"[:120], "done")
         where = "your vault and Fastmail drafts" if self.mail and not note else "your vault"
         return f"{'Updated' if old else 'Saved'} the draft '{Path(path).stem}' in {where}.{note}"
 
     def t_draft_read(self, name):
         path = f"Drafts/{slugify(self._str(name, 'name'))}.md"
-        if not self.files.exists(path):
+        files = self.actions or self.files
+        if not files.exists(path):
             raise ToolError("no draft by that name")
-        return self.files.read(path)
+        return files.read(path)
 
     def t_calendar(self, days):
         if not isinstance(days, int):

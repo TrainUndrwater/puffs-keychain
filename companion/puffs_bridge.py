@@ -67,7 +67,8 @@ BRIDGE_DEFAULTS = {
     # Today's suggestion: your morning brief writes one line here (relative to vault).
     "suggestion_file": "Today.md",   # inside the vault (and "folder", if set)
     "profile_note": "About me.md",  # in the Puffs vault: who the user is, sent with every ask (cached)
-    "read_vaults": [],             # other Obsidian vaults to read (never write): [{"name","path","exclude":[...]}]
+    "read_vaults": [],
+    "actions_dir": "",             # other Obsidian vaults to read (never write): [{"name","path","exclude":[...]}]
     "tools": True,                 # api brain: vault, lists, drafts, calendar, web search
     **puffs_tools.TOOL_DEFAULTS,
 }
