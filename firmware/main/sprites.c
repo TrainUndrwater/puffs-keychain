@@ -282,17 +282,18 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 // each frame wipes the old bars.
 // Tightened to Muse's proportions (owner 9 Dec): slim, on the rim, a shorter
 // sweep that stays off the face, smaller dots, a small mic circle at 3 o'clock.
-#define V_A0      (16.0f * (float)M_PI / 180.0f)
-#define V_A1      (70.0f * (float)M_PI / 180.0f)
+#define V_A0      (30.0f * (float)M_PI / 180.0f)
+#define V_A1      (80.0f * (float)M_PI / 180.0f)   // traced from Muse: ~12:20 to ~2:00
 #define V_BAND    36        // band width, px (was 63)
 #define V_INSET   5         // outer edge, px in from the glass (was 12)
 #define V_BARS    13        // level history (the newest drives the bars)
-#define V_FAT     6         // bouncy dots
-#define V_BADGE_R 18        // mic circle, 36 px (was 54)
+#define V_FAT     7         // a row of seven dots, like Muse
+#define V_BADGE_R 20        // mic circle, 40 px (was 54)
 #define V_MIC_K   0.8f      // mic glyph scale (was 1.35)
 // badge centre: on the band's middle line, 9 degrees below 3 o'clock (just under the arc's end)
-#define V_BADGE_C 0.99863f   // cos 3: just below 3 o'clock, under the band's end
-#define V_BADGE_S 0.05234f   // sin 3
+// mic: its own circle, inside the rim just under the band's lower end (Muse)
+#define V_BADGE_A  (12.0f * (float)M_PI / 180.0f)
+#define V_BADGE_RR 190.0f   // distance from the centre
 static volatile bool s_voice_on;
 static uint8_t s_vhist[V_BARS];          // newest first, 0..255
 static volatile int s_vhead;
@@ -371,13 +372,13 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     // they overshoot and wobble like a cartoon.
     static float pos[V_FAT], vel[V_FAT];
     static int64_t last_us;
-    static const float weight[V_FAT] = { 0.75f, 0.95f, 1.0f, 0.9f, 0.85f, 0.7f };
+    static const float weight[V_FAT] = { 0.7f, 0.85f, 0.95f, 1.0f, 0.9f, 0.8f, 0.7f };
     int64_t now = esp_timer_get_time();
     float dt = last_us ? (now - last_us) / 1e6f : 0.03f;
     last_us = now;
     if (dt > 0.05f) dt = 0.05f;
     float lvl = s_vhist[s_vhead] / 255.0f;
-    float bar_r = 4.0f;                                   // 8 px dots (was 15), round ends
+    float bar_r = 3.5f;                                   // 7 px dots (was 15), round ends
     float maxhl = V_BAND / 2.0f - bar_r - 2.0f;           // stays inside the band
     for (int i = 0; i < V_FAT; i++) {
         // a little per-bar wiggle so equal levels don't look like one block
@@ -401,7 +402,7 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
         }
     }
     // mic badge just below the arc's lower end, on the right edge (owner, 9 Dec)
-    float bx = cx + rm * V_BADGE_C, by = cy + rm * V_BADGE_S;
+    float bx = cx + V_BADGE_RR * cosf(V_BADGE_A), by = cy - V_BADGE_RR * sinf(V_BADGE_A);
     vdisc(t, bx, by, V_BADGE_R, purple);
     vmic(t, bx, by, white);
 }
@@ -410,8 +411,8 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
 // Draws into a size x size RGB565A8 buffer; *x, *y get its top-left on screen.
 void sprites_mic_badge_render(uint16_t *rgb, uint8_t *alpha, int size, int *x, int *y)
 {
-    float rm = (233.0f - V_INSET) - V_BAND / 2.0f;
-    float bx = 233.0f + rm * V_BADGE_C, by = 233.0f + rm * V_BADGE_S;
+    // (same place as on the arc)
+    float bx = 233.0f + V_BADGE_RR * cosf(V_BADGE_A), by = 233.0f - V_BADGE_RR * sinf(V_BADGE_A);
     *x = (int)lroundf(bx) - size / 2;
     *y = (int)lroundf(by) - size / 2;
     memset(alpha, 0, (size_t)size * size);
@@ -423,10 +424,10 @@ void sprites_mic_badge_render(uint16_t *rgb, uint8_t *alpha, int size, int *x, i
 
 // The arc as one small image on the top layer, over the pal at the top-right
 // rim, redrawn ~30 times a second while listening.
-#define VO_X 276
+#define VO_X 248
 #define VO_Y 0
 #define VO_W (466 - VO_X)
-#define VO_H 268
+#define VO_H 222
 static lv_obj_t *s_vo;
 static uint8_t *s_vo_buf;
 static lv_image_dsc_t s_vo_dsc;
