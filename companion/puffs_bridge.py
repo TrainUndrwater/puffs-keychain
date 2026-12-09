@@ -27,6 +27,7 @@ import datetime as dt
 import http.server
 import io
 import json
+import os
 import re
 import shlex
 import shutil
@@ -36,6 +37,8 @@ import sys
 import tempfile
 import threading
 import urllib.parse
+import urllib.error
+import urllib.request
 import time
 import wave
 from pathlib import Path
@@ -52,7 +55,8 @@ BRIDGE_DEFAULTS = {
     "claude_tools": "Read(./**),Write(./**),Edit(./**),Glob,Grep",   # vault only
     "api_model": "claude-sonnet-5-5",   # talk brain: Sonnet for speed (owner, 9 Dec)
     "brain_cmd": "",               # for brain = "command": reads prompt on stdin
-    "tts": "say",                  # "say" (macOS voice) or "command"
+    "tts": "say",                  # "say" (macOS voice), "kokoro" (kokoro_server.py, falls back to say) or "command"
+    "kokoro_url": "http://127.0.0.1:8766/tts",
     "voice": "",                   # e.g. "Samantha"; empty = system default
     "tts_cmd": "",                 # for tts = "command": text on stdin, writes WAV to {out}
     "memory_minutes": 15,          # keep conversation context this long between questions
@@ -684,11 +688,44 @@ def clean_wav(pcm: bytes) -> bytes:
             b"data" + struct.pack("<I", n) + pcm)
 
 
+def start_kokoro(cfg: dict) -> None:
+    """Start kokoro_server.py (in .venv-tts) beside the bridge if it isn't up yet."""
+    url = cfg.get("kokoro_url") or "http://127.0.0.1:8766/tts"
+    try:
+        urllib.request.urlopen(url.rsplit("/", 1)[0] + "/", timeout=1)
+    except urllib.error.HTTPError:
+        log("kokoro: voice server already running")
+        return
+    except Exception:
+        pass
+    here = Path(__file__).resolve().parent
+    py = here / ".venv-tts" / "bin" / "python"
+    if not py.exists():
+        log("kokoro: companion/.venv-tts missing; using the Mac voice")
+        return
+    subprocess.Popen([str(py), "-I", str(here / "kokoro_server.py")], cwd=str(here),
+                     env={**os.environ, "HF_HUB_OFFLINE": "1"},
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=False)
+    log("kokoro: starting the voice server (about 10 s; the Mac voice fills in meanwhile)")
+
+
 def synthesize_pcm(cfg: dict, text: str) -> bytes:
     return synthesize(cfg, text)[44:]
 
 
 def synthesize(cfg: dict, text: str) -> bytes:
+    if cfg["tts"] == "kokoro":
+        try:
+            req = urllib.request.Request(cfg.get("kokoro_url") or "http://127.0.0.1:8766/tts",
+                                         data=text.encode("utf-8"), method="POST")
+            with urllib.request.urlopen(req, timeout=6) as r:
+                data = r.read()
+            with wave.open(io.BytesIO(data), "rb") as w:
+                if (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (SAMPLE_RATE, 1, 2):
+                    return clean_wav(w.readframes(w.getnframes()))
+        except Exception as e:   # server down or slow: the Mac's own voice instead
+            log(f"kokoro unavailable ({e.__class__.__name__}); using the Mac voice")
+        cfg = {**cfg, "tts": "say"}
     with tempfile.TemporaryDirectory() as td:
         out = Path(td) / "reply.wav"
         if cfg["tts"] == "say":
@@ -1104,6 +1141,8 @@ def main(argv=None) -> int:
             problems.append("Claude API library missing: run  pip3 install anthropic")
     if cfg["brain"] == "claude-code" and not shutil.which(cfg["claude_bin"]):
         problems.append("Claude Code not found: install it from https://claude.com/claude-code")
+    if cfg["tts"] == "kokoro":
+        start_kokoro(cfg)
     if cfg["tts"] == "say" and not shutil.which("say"):
         problems.append("macOS 'say' not found (set tts to \"command\" on other systems)")
     Path(cfg["vault"]).mkdir(parents=True, exist_ok=True)   # plain folder is fine; Obsidian optional
