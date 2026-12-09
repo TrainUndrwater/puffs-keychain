@@ -213,7 +213,7 @@ environment. Sign in to Claude once with `ant auth login` (or set
 
 ```bash
 cd companion
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+python3 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements.txt
 ant auth login
 .venv/bin/python puffs_bridge.py     # leave it running
 .venv/bin/python puffs_sync.py       # collects recordings while it's plugged in

@@ -101,7 +101,7 @@ something was saved, Puffs hops and chimes. When a job you started with
 exchange is also listed in `<vault>/Log.md` for a look back at the day.
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+python3 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements.txt
 ant auth login            # or: export ANTHROPIC_API_KEY=...  (Claude Console account)
 .venv/bin/python puffs_bridge.py   # leave it running
 ```
