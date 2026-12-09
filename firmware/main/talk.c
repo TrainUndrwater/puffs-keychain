@@ -33,6 +33,7 @@ static char s_caption[2][96];          // double buffer: readers get a stable co
 static volatile int s_cap_idx;
 static char s_session[17];
 static char s_res_show[48], s_res_state[12];
+static char s_res_watch[16], s_res_plan[168];   // a watch to confirm: its id and the whole plan line
 static char s_heard[96];
 static char s_answer[320];
 static char s_partial[96];             // newest rough caption while you talk
@@ -55,6 +56,8 @@ const char *talk_last_error(void) { return s_err; }
 const char *talk_show_text(void) { return s_show; }
 const char *talk_result_show(void) { return s_res_show; }
 const char *talk_result_state(void) { return s_res_state; }
+const char *talk_result_watch(void) { return s_res_watch; }
+const char *talk_result_plan(void) { return s_res_plan; }
 const char *talk_heard(void) { return s_heard; }
 const char *talk_answer(void) { return s_answer; }
 const char *talk_caption(void) { return s_caption[s_cap_idx]; }
@@ -201,6 +204,12 @@ static bool play_reply(esp_http_client_handle_t c)
                     if (*s_res_show) set_caption(s_res_show, strlen(s_res_show));   // result replaces the echo
                 }
                 if (cJSON_IsString(st)) snprintf(s_res_state, sizeof(s_res_state), "%s", st->valuestring);
+                const cJSON *wid = cJSON_GetObjectItem(r, "watch");
+                if (cJSON_IsString(wid)) {
+                    snprintf(s_res_watch, sizeof(s_res_watch), "%s", wid->valuestring);
+                    snprintf(s_res_plan, sizeof(s_res_plan), "%s", cJSON_IsString(show) ? show->valuestring : "");
+                    ESP_LOGI(TAG, "a watch to confirm: %s", s_res_watch);
+                }
                 cJSON_Delete(r);
             }
             else if (type == 'S') snprintf(s_show, sizeof(s_show), "%.95s", text);
@@ -218,6 +227,8 @@ static void talk_task(void *arg)
     s_show[0] = 0;
     s_res_show[0] = 0;
     s_res_state[0] = 0;
+    s_res_watch[0] = 0;
+    s_res_plan[0] = 0;
     s_heard[0] = 0;
     s_answer[0] = 0;
     s_partial[0] = 0;

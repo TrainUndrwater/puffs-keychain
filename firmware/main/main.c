@@ -714,6 +714,16 @@ void app_main(void)
             static int hf_base = -1, hf_peak;   // the voice count when the mic opened (the chime's echo), the most since
             // a swipe, a panel or Messages opening ends the home conversation
             if (home_conv_until && (nav_panel_open() || nav_chat_open() || s_screen != SCREEN_AWAKE)) home_conv_until = 0;
+            {   // the answer set up a watch: once Puffs has said the plan, Cancel / Watch it (owner, 9 Dec)
+                static char prop_shown[16];
+                const char *wid = talk_result_watch();
+                if (*wid && strcmp(wid, prop_shown) && talk == TALK_IDLE && !avatar_reply_busy()) {
+                    strlcpy(prop_shown, wid, sizeof(prop_shown));
+                    avatar_talk_clear();
+                    home_conv_until = 0;
+                    watch_propose(wid, talk_heard(), talk_result_plan());
+                }
+            }
             if (watch_active()) home_conv_until = 0;   // Watching has the mic
             bool home_hf = MILESTONE >= 5 && !watch_active() && talk == TALK_IDLE && !audio_note_active() && now_ms() < home_conv_until;
             bool ready = home_hf || (MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active() && nav_chat_ready_for_voice());

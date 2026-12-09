@@ -598,10 +598,50 @@ static uint8_t *s_talk_still[2];          // SPR_LISTENING, SPR_THINKING (the la
 static char s_talk_still_dir[64];
 static sprite_state_t s_still_shown = SPR_COUNT;
 
+// The top-right of the pal's head, in its own frame (measured from the first
+// idle frame), for the dozing Z's: they start there and rise up and right,
+// whatever the pal's size and padding (owner, 9 Dec)
+static int s_head_x = -1, s_head_y = -1;
+static void measure_head(void)
+{
+    char path[96];
+    int w = 0, h = 0;
+    snprintf(path, sizeof(path), "%s/idle.bin", s_dir);
+    uint16_t *px = (uint16_t *)load_still_file(path, &w, &h, true);
+    s_head_x = s_head_y = -1;
+    if (!px) return;
+    int top = -1, bottom = -1;
+    for (int y = 0; y < h; y += 2)
+        for (int x = 0; x < w; x += 2) {
+            uint16_t c = px[y * w + x];
+            if ((c >> 11) > 3 || ((c >> 5) & 63) > 7 || (c & 31) > 3) { if (top < 0) top = y; bottom = y; break; }
+        }
+    if (top >= 0) {
+        int band = top + (bottom - top) / 4, right = -1;   // the head: the top quarter of the body
+        for (int y = top; y <= band; y += 2)
+            for (int x = w - 1; x > right; x -= 2) {
+                uint16_t c = px[y * w + x];
+                if ((c >> 11) > 3 || ((c >> 5) & 63) > 7 || (c & 31) > 3) { right = x; break; }
+            }
+        s_head_x = right;
+        s_head_y = top;
+    }
+    heap_caps_free(px);
+    ESP_LOGI(TAG, "%s: head's top right at %d,%d in the frame", s_dir, s_head_x, s_head_y);
+}
+bool sprites_head_corner(int *x, int *y)   // on the screen
+{
+    if (s_head_x < 0 || !s_w) return false;
+    *x = (466 - s_w) / 2 + pal_dx() + s_head_x;
+    *y = 466 - s_h + pal_dy() + s_head_y;
+    return true;
+}
+
 static void load_talk_stills(void)
 {
     if (!strcmp(s_talk_still_dir, s_dir)) return;   // this pal's are loaded
     strlcpy(s_talk_still_dir, s_dir, sizeof(s_talk_still_dir));
+    measure_head();
     static const sprite_state_t st[2] = { SPR_LISTENING, SPR_THINKING };
     for (int i = 0; i < 2; i++) {
         heap_caps_free(s_talk_still[i]);

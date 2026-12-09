@@ -42,6 +42,8 @@ const char *talk_show_text(void);
 // pose to strike, "idle", "saved", "working" or "weather". Empty if none.
 const char *talk_result_show(void);
 const char *talk_result_state(void);
+const char *talk_result_watch(void);   // a watch to confirm (its id), or ""
+const char *talk_result_plan(void);    // its plan line ("... Watch it?")
 // What the Mac heard (T frame) and the full spoken answer (Z frame), for the chat screen.
 const char *talk_heard(void);
 const char *talk_answer(void);

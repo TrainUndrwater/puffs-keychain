@@ -39,6 +39,7 @@ void sprites_set_light(bool on);
 // Stamp an edge ring (ring_px wide) and a black bottom band (band_px tall)
 // into every frame. Cheaper than LVGL objects over the animating image.
 // Pals: folders under /sdcard/puffs/sprites/. The choice is saved in NVS.
+bool sprites_head_corner(int *x, int *y);   // top right of the pal's head on the screen (the Z's)
 bool sprites_pal_present(const char *pal);   // its idle row is on the card, same size
 const char *sprites_pal(void);
 bool sprites_set_pal(const char *pal);       // switch now and remember

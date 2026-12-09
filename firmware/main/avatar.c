@@ -249,7 +249,23 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
 extern const int zzz0_w, zzz0_h, zzz1_w, zzz1_h, zzz2_w, zzz2_h;
 extern const uint8_t zzz0[], zzz1[], zzz2[];
 static lv_image_dsc_t s_zdsc[3];
-static const int16_t ZX[3] = { 388, 404, 406 }, ZY[3] = { 222, 165, 118 };   // centres on the screen
+static int16_t ZX[3] = { 388, 404, 406 }, ZY[3] = { 222, 165, 118 };   // centres on the screen
+// From the top right of the pal's head: the first Z partly over it, the next
+// two up and to the right (owner, 9 Dec); kept inside the round screen
+static void z_place(void)
+{
+    int hx, hy;
+    if (!sprites_head_corner(&hx, &hy)) return;
+    static const int16_t DX[3] = { -14, 18, 46 }, DY[3] = { 8, -50, -104 };
+    for (int i = 0; i < 3; i++) {
+        int x = hx + DX[i], y = hy + DY[i];
+        if (y < 70) y = 70;
+        float dx = x - 233, dy = y - 233, r = sqrtf(dx * dx + dy * dy);
+        if (r > 196) { x = 233 + (int)(dx * 196 / r); y = 233 + (int)(dy * 196 / r); }
+        ZX[i] = x;
+        ZY[i] = y;
+    }
+}
 static void fx_z(void *obj, int32_t v)
 {
     int i = 0;
@@ -492,6 +508,7 @@ void avatar_set_mood(mood_t mood)
         break;         // no "z Z" (it read as sleeping while awake, owner 9 Dec)
     case MOOD_SLEEP:   // dozing (the screen is dimmed too): z's drift up and right
         set_eyes_closed(true);
+        z_place();
         for (int i = 0; i < 3; i++) {
             hide(s_sleep_z[i], false);
             lv_obj_set_style_opa(s_sleep_z[i], 0, 0);

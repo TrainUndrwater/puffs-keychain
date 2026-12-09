@@ -48,13 +48,17 @@ static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 // ------------------------------------------------------------------ data
 #define MAX_ITEMS  12
 #define MAX_DRAFTS 8
-typedef struct { char id[24], title[48], source[12], question[168], to[40]; int age; } witem_t;
+typedef struct { char id[24], title[48], source[12], question[168], to[40], kind[8]; int age; } witem_t;
+#define MAX_WATCHES 10
+typedef struct { char id[16], title[48], line[64], status[168]; } wwatch_t;   // your own watches (owner, 9 Dec)
 typedef struct { char title[48], to[40]; bool done; int age; } wdraft_t;
 static struct {
     witem_t items[MAX_ITEMS];
     int n, count;
     wdraft_t drafts[MAX_DRAFTS];
     int nd;
+    wwatch_t watches[MAX_WATCHES];
+    int nw;
     bool mail, todo, drafts_on;
     int every, last_check;
     char note[100];
@@ -144,6 +148,7 @@ static void parse_summary(const char *buf)
         copy_str(w->source, sizeof(w->source), cJSON_GetObjectItem(it, "source"));
         copy_str(w->question, sizeof(w->question), cJSON_GetObjectItem(it, "question"));
         copy_str(w->to, sizeof(w->to), cJSON_GetObjectItem(it, "to"));
+        copy_str(w->kind, sizeof(w->kind), cJSON_GetObjectItem(it, "kind"));
         const cJSON *a = cJSON_GetObjectItem(it, "age_min");
         w->age = cJSON_IsNumber(a) ? a->valueint : 0;
     }
@@ -156,6 +161,15 @@ static void parse_summary(const char *buf)
         d->done = cJSON_IsTrue(cJSON_GetObjectItem(it, "done"));
         const cJSON *a = cJSON_GetObjectItem(it, "age_min");
         d->age = cJSON_IsNumber(a) ? a->valueint : 0;
+    }
+    s_d.nw = 0;
+    cJSON_ArrayForEach(it, cJSON_GetObjectItem(j, "watches")) {
+        if (s_d.nw >= MAX_WATCHES) break;
+        wwatch_t *w = &s_d.watches[s_d.nw++];
+        copy_str(w->id, sizeof(w->id), cJSON_GetObjectItem(it, "id"));
+        copy_str(w->title, sizeof(w->title), cJSON_GetObjectItem(it, "title"));
+        copy_str(w->line, sizeof(w->line), cJSON_GetObjectItem(it, "line"));
+        copy_str(w->status, sizeof(w->status), cJSON_GetObjectItem(it, "status"));
     }
     const cJSON *st = cJSON_GetObjectItem(j, "settings");
     if (st) {
@@ -246,7 +260,10 @@ static void say(const char *id, const char *what)
     heap_caps_free(clip);
 }
 
-static volatile bool s_cv_chimed;   // the conversation's "I'm listening" played: later turns open the mic quietly (owner, 9 Dec)
+static volatile bool s_cv_chimed;
+static volatile bool s_quiet_next;   // the next listen is a follow-up turn: no rising notes (a watch's plan)
+// a watch proposed from + New watch (the worker fills it, the UI shows it)
+static char s_prop_id[16], s_prop_plan[168], s_prop_heard[168];   // the conversation's "I'm listening" played: later turns open the mic quietly (owner, 9 Dec)
 #define LISTEN_END_MS 2500   // quiet this long ends what you're saying (was 1000: it cut people off)
 // Listen until a pause (or 30 s, or nothing in 6 s); returns the samples, or NULL
 static const int16_t *mic_listen(size_t *n)
@@ -256,7 +273,8 @@ static const int16_t *mic_listen(size_t *n)
     for (int i = 0; i < 200 && (s_speaking || talk_busy()); i++) vTaskDelay(pdMS_TO_TICKS(50));
     // the rising notes only when a conversation starts; follow-up turns open the
     // mic quietly once Puffs is done talking (owner, 9 Dec: no chime each turn)
-    bool chime = !(s_cv_on && s_cv_chimed);
+    bool chime = !(s_cv_on && s_cv_chimed) && !s_quiet_next;
+    s_quiet_next = false;
     if (s_cv_on) s_cv_chimed = true;
     vTaskDelay(pdMS_TO_TICKS(chime ? 250 : 200));   // the speaker's last sound dies away
     if (chime) {
@@ -387,6 +405,16 @@ static void worker(void *arg)
                 s_cv_new = true;
             }
             ESP_LOGI(TAG, "voice: %s (%lld ms on the Mac)", intent, now_ms() - t0);
+            if (card && !strcmp(intent, "proposed")) {   // + New watch, or a change: the plan to confirm
+                copy_str(s_prop_id, sizeof(s_prop_id), cJSON_GetObjectItem(js, "watch"));
+                copy_str(s_prop_plan, sizeof(s_prop_plan), cJSON_GetObjectItem(js, "plan"));
+                copy_str(s_prop_heard, sizeof(s_prop_heard), cJSON_GetObjectItem(js, "heard"));
+                cJSON_Delete(js);
+                ESP_LOGI(TAG, "watch proposed: %s", s_prop_id);
+                s_intent = 'p';
+                say(s_prop_id, "said");   // the plan, out loud ("... Watch it?")
+                break;
+            }
             char k = !strcmp(intent, "yes") ? 'y' : !strcmp(intent, "no") ? 'n' : !strcmp(intent, "edit") ? 'e' :
                      !strcmp(intent, "question") ? 'a' :
                      (!strcmp(intent, "handled") || !strcmp(intent, "snooze") || !strcmp(intent, "rule")) ? 'c' : '?';
@@ -551,12 +579,19 @@ static bool s_changing;            // draft: the mic is open for a change
 static int64_t s_flash_until;      // changed words stay yellow until then
 static lv_obj_t *s_badge, *s_badge_n, *s_tile_badge, *s_tile_badge_n;
 static lv_obj_t *s_card, *s_card_pill, *s_card_q, *s_card_title;
+static lv_obj_t *s_card_you, *s_card_no, *s_card_yes;   // your words (blue), the two buttons
+// what the card is about: an item waiting on you, a watch's hit, a watch to
+// confirm (Cancel / Watch it), a running watch (Stop / Keep), a new watch
+typedef enum { CM_ITEM, CM_HIT, CM_PROPOSE, CM_WATCH, CM_NEW } cmode_t;
+static cmode_t s_cm;
+static void card_mode(cmode_t m, const char *you, const char *text);
 static lv_obj_t *s_draft, *s_dr_head, *s_dr_saved, *s_dr_scroll, *s_dr_subject, *s_dr_body,
                 *s_dr_btns, *s_dr_mic, *s_dr_heard, *s_dr_status;
 static lv_obj_t *s_dr_conv, *s_dr_ring, *s_dr_glyph, *s_cv_you, *s_cv_pal;
 static lv_obj_t *s_dr_typing;
 static lv_obj_t *live_lbl;   // your live words bubble this turn   // "writing your draft": three dots in a bubble
 static lv_obj_t *s_list;
+static lv_obj_t *s_list_strip;
 
 int watch_count(void) { return s_d.count; }
 static int64_t s_closed_ms;
@@ -635,18 +670,28 @@ static void remove_current(void)
 static void card_no_cb(lv_event_t *e)
 {
     (void)e;
-    ESP_LOGI(TAG, "card: no (%s)", s_cur_id);
+    ESP_LOGI(TAG, "card: %s (%s)", s_cm == CM_PROPOSE ? "cancel" : s_cm == CM_WATCH ? "stop" : "no", s_cur_id);
     hush_now();
-    post_job(J_ACT, s_cur_id, "no");
-    remove_current();
+    if (s_cm == CM_PROPOSE) post_job(J_ACT, s_cur_id, "cancel");
+    else if (s_cm == CM_WATCH) { post_job(J_ACT, s_cur_id, "stop"); s_poll_now = true; }
+    else if (s_cm != CM_NEW) { post_job(J_ACT, s_cur_id, "no"); remove_current(); }
     close_all();
 }
 
 static void card_yes_cb(lv_event_t *e)
 {
     (void)e;
-    ESP_LOGI(TAG, "card: yes (%s): making the draft", s_cur_id);
     hush_now();
+    if (s_cm == CM_PROPOSE || s_cm == CM_WATCH || s_cm == CM_HIT) {
+        ESP_LOGI(TAG, "card: %s (%s)", s_cm == CM_PROPOSE ? "watch it" : s_cm == CM_WATCH ? "keep" : "yes", s_cur_id);
+        post_job(J_ACT, s_cur_id, s_cm == CM_PROPOSE ? "confirm" : s_cm == CM_WATCH ? "keep" : "yes");
+        if (s_cm == CM_HIT) remove_current();
+        s_poll_now = true;
+        close_all();
+        return;
+    }
+    if (s_cm == CM_NEW) return;
+    ESP_LOGI(TAG, "card: yes (%s): making the draft", s_cur_id);
     open_draft();
 }
 
@@ -691,8 +736,8 @@ static void build_card(void)
     lv_obj_center(l);
     s_card_title = label(s_card, &inter_semibold_16, COL_GREY, "");
     lv_obj_align(s_card_title, LV_ALIGN_BOTTOM_MID, 0, -176);
-    s_card_q = label(s_card, &inter_semibold_22, 0xFFFFFF, "");
-    lv_obj_set_style_bg_color(s_card_q, lv_color_hex(COL_ROW), 0);
+    s_card_q = label(s_card, &inter_semibold_22, 0x000000, "");   // Puffs speaks in white bubbles (owner, 9 Dec)
+    lv_obj_set_style_bg_color(s_card_q, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(s_card_q, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(s_card_q, 22, 0);
     lv_obj_set_style_pad_hor(s_card_q, 16, 0);
@@ -701,11 +746,49 @@ static void build_card(void)
     lv_obj_set_style_max_width(s_card_q, 340, 0);
     lv_label_set_long_mode(s_card_q, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_align(s_card_q, LV_ALIGN_BOTTOM_MID, 0, -104);
-    lv_obj_t *no = button(s_card, 84, 60, COL_NO, "No", card_no_cb, NULL);
-    at(no, 175, 400);
-    lv_obj_t *yes = button(s_card, 84, 60, COL_YES, "Yes", card_yes_cb, NULL);
-    at(yes, 291, 400);
+    // your words, as your blue bubble above Puffs' (a watch you're setting up)
+    s_card_you = label(s_card, &inter_semibold_22, 0xFFFFFF, "");
+    lv_obj_set_style_bg_color(s_card_you, lv_color_hex(0x0A84FF), 0);
+    lv_obj_set_style_bg_opa(s_card_you, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_card_you, 22, 0);
+    lv_obj_set_style_pad_hor(s_card_you, 16, 0);
+    lv_obj_set_style_pad_ver(s_card_you, 10, 0);
+    lv_obj_set_width(s_card_you, LV_SIZE_CONTENT);
+    lv_obj_set_style_max_width(s_card_you, 300, 0);
+    lv_label_set_long_mode(s_card_you, LV_LABEL_LONG_MODE_WRAP);
+    hide(s_card_you, true);
+    s_card_no = button(s_card, 84, 60, COL_NO, "No", card_no_cb, NULL);
+    at(s_card_no, 175, 400);
+    s_card_yes = button(s_card, 84, 60, COL_YES, "Yes", card_yes_cb, NULL);
+    at(s_card_yes, 291, 400);
     hide(s_card, true);
+}
+
+// The card's look for each kind (display lock held): which buttons, which
+// bubbles. Items keep "1 of N - Mail" at the top; nothing else has the pill.
+static void card_mode(cmode_t m, const char *you, const char *text)
+{
+    s_cm = m;
+    static const char *const NO[] = { "No", "No", "Cancel", "Stop", "" };
+    static const char *const YES[] = { "Yes", "Yes", "Watch it", "Keep", "" };
+    int w = m == CM_PROPOSE ? 136 : 96;
+    lv_obj_set_width(s_card_no, w);
+    lv_obj_set_width(s_card_yes, w);
+    at(s_card_no, 233 - w / 2 - 10, 400);
+    at(s_card_yes, 233 + w / 2 + 10, 400);
+    lv_label_set_text(lv_obj_get_child(s_card_no, 0), NO[m]);
+    lv_label_set_text(lv_obj_get_child(s_card_yes, 0), YES[m]);
+    hide(s_card_no, m == CM_NEW);
+    hide(s_card_yes, m == CM_NEW);
+    hide(s_card_pill, m != CM_ITEM);
+    hide(s_card_title, m != CM_ITEM && m != CM_HIT);
+    lv_label_set_text(s_card_q, text ? text : "");
+    hide(s_card_you, !you || !*you);
+    if (you && *you) {
+        lv_label_set_text(s_card_you, you);
+        lv_obj_update_layout(s_card);
+        lv_obj_align_to(s_card_you, s_card_q, LV_ALIGN_OUT_TOP_RIGHT, 0, -12);
+    }
 }
 
 static void show_card(int idx)
@@ -720,12 +803,44 @@ static void show_card(int idx)
     snprintf(s_cur_id, sizeof(s_cur_id), "%s", it.id);
     lv_label_set_text_fmt(lv_obj_get_child(s_card_pill, 0), "%d of %d - %s", idx + 1, n, it.source);
     lv_label_set_text(s_card_title, it.title);
-    lv_label_set_text(s_card_q, it.question);
+    card_mode(!strcmp(it.kind, "hit") ? CM_HIT : CM_ITEM, NULL, it.question);
     hide(s_card, false);
     hide(s_list, true);
     s_view = W_CARD;
     s_intent = 0;
     post_job(J_ASK, it.id, "speak");   // the pal asks, then listens for the answer (chime, mic, bars)
+}
+
+// a watch's card (display lock held): + New watch, or tapping one in the list
+static void open_watch_card(cmode_t m, const char *id, const char *text)
+{
+    if (!s_card) build_card();
+    snprintf(s_cur_id, sizeof(s_cur_id), "%s", id);
+    card_mode(m, NULL, text);
+    if (s_view == W_LIST) { hide(s_list, true); hide(s_list_strip, true); avatar_cover(false); }
+    nav_home();
+    hide(s_card, false);
+    s_view = W_CARD;
+    s_intent = 0;
+    post_job(J_ASK, id, "speak");   // the pal says it, then listens (the pulsing mic, no arc)
+}
+
+// After a reply on home that set up a watch: your words, the plan, Cancel and
+// Watch it; the mic stays open for "yes", "no" or "check it hourly"
+void watch_propose(const char *id, const char *heard, const char *plan)
+{
+    bsp_display_lock(-1);
+    if (!s_card) build_card();
+    snprintf(s_cur_id, sizeof(s_cur_id), "%s", id);
+    card_mode(CM_PROPOSE, heard, plan);
+    hide(s_card, false);
+    hide(s_list, true);
+    s_view = W_CARD;
+    s_intent = 0;
+    bsp_display_unlock();
+    s_quiet_next = true;   // a follow-up turn: no chime
+    post_job(J_ASK, id, "");   // already said on home: just listen
+    ESP_LOGI(TAG, "watch to confirm: %s", id);
 }
 
 void watch_open_card(int index)
@@ -1004,6 +1119,25 @@ static void draft_result(void)
 
 // ------------------------------------------------------------------ list (the Watching app)
 static void list_row_cb(lv_event_t *e) { watch_open_card((int)(intptr_t)lv_event_get_user_data(e)); }
+static void open_watch_card(cmode_t m, const char *id, const char *text);
+static void watch_row_cb(lv_event_t *e)   // tap a watch: the pal says how it's going; Stop or Keep
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    char id[16], st[168];
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    bool ok = i < s_d.nw;
+    if (ok) { strlcpy(id, s_d.watches[i].id, sizeof(id)); strlcpy(st, s_d.watches[i].status, sizeof(st)); }
+    xSemaphoreGive(s_mu);
+    if (!ok) return;
+    ESP_LOGI(TAG, "watch tapped: %s", id);
+    open_watch_card(CM_WATCH, id, st);
+}
+static void new_watch_cb(lv_event_t *e)
+{
+    (void)e;
+    ESP_LOGI(TAG, "+ New watch");
+    open_watch_card(CM_NEW, "new", "What should I keep an eye on?");
+}
 static int s_list_page;   // 0: what's waiting, 1: Watching settings
 static void list_fill(void);
 static void list_gesture_cb(lv_event_t *e)
@@ -1138,6 +1272,28 @@ static void list_fill(void)
             snprintf(t, sizeof(t), "%s - %s", w->source, age_text(w->age, a, sizeof(a)));
             two_lines(r, W_PAD + 46, w->title, t, 340);
             chevron(r);
+        }
+        // your own watches (owner, 9 Dec): grey dots, the latest in grey, then + New watch
+        snprintf(t, sizeof(t), "KEEPING AN EYE ON - %d", s_d.nw);
+        caption(s_list, t);
+        for (int i = 0; i < s_d.nw; i++) {
+            wwatch_t *w = &s_d.watches[i];
+            lv_obj_t *r = row(s_list, 72);
+            lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_add_event_cb(r, watch_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+            lv_obj_t *dot = box(r, 10, 10, LV_RADIUS_CIRCLE, 0x8E8E93);
+            lv_obj_align(dot, LV_ALIGN_LEFT_MID, W_PAD + 10, 0);
+            two_lines(r, W_PAD + 46, w->title, w->line, 340);
+            chevron(r);
+        }
+        {
+            lv_obj_t *r = row(s_list, 64);
+            lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_add_event_cb(r, new_watch_cb, LV_EVENT_CLICKED, NULL);
+            lv_obj_t *ic = label(r, &lv_font_montserrat_28, 0x0A84FF, LV_SYMBOL_PLUS);
+            lv_obj_align(ic, LV_ALIGN_LEFT_MID, W_PAD + 2, 0);
+            lv_obj_t *l = label(r, &inter_semibold_22, 0x0A84FF, "New watch");
+            lv_obj_align(l, LV_ALIGN_LEFT_MID, W_PAD + 46, 0);
         }
         if (s_d.nd) {
             caption(s_list, "DRAFTS");
@@ -1530,6 +1686,15 @@ void watch_tick(void)
             else if (a == 'n') card_no_cb(NULL);
             else if (a == 'e') { show_draft_shell(); s_dr.fresh = false; draft_result(); }   // written with what you said
             else if (a == 'c') { remove_current(); close_all(); }   // handled / later / never: the pal confirms
+            else if (a == 'p') {   // a watch to confirm: your words, the plan, Cancel / Watch it
+                snprintf(s_cur_id, sizeof(s_cur_id), "%s", s_prop_id);
+                card_mode(CM_PROPOSE, s_prop_heard, s_prop_plan);
+                s_quiet_next = true;
+                post_job(J_ASK, s_prop_id, "");
+            } else if (a == '?' && s_cm >= CM_PROPOSE) {   // not understood: it said so; listen once more
+                s_quiet_next = true;
+                post_job(J_ASK, s_cur_id, "");
+            }
         } else if (s_view == W_DRAFT && a == 'c') {
             remove_current();
             close_all();
