@@ -34,6 +34,8 @@
 #include "pwrsleep.h"
 
 static const char *TAG = "puffs";
+static volatile bool s_speaking_now;   // the pal is answering out loud (for the swipe up)
+static bool speaking_now(void) { return s_speaking_now; }
 static QueueHandle_t s_events;
 
 void app_post(app_event_type_t type, int arg)
@@ -259,6 +261,7 @@ void app_main(void)
     if (disp && disp->perf_label) lv_obj_add_flag(disp->perf_label, LV_OBJ_FLAG_HIDDEN);
     bsp_display_unlock();
 #endif
+    nav_talking_hook = speaking_now;
     nav_init(lv_screen_active());   // swipe up: tray, swipe down: chat
     watch_init();   // the "waiting on you" queue from the Mac
     bsp_display_lock(-1);
@@ -772,20 +775,16 @@ void app_main(void)
                 ESP_LOGI(TAG, "Messages swiped away: this answer is dropped (still saved)");
             }
             chat_was_open = open;
+            s_speaking_now = talk == TALK_SPEAKING || talk == TALK_WAITING || avatar_reply_busy();
             // a swipe up on home while the pal speaks: stop the voice, the falling
-            // notes, and stay home (owner, 9 Dec)
-            static bool panel_was;
-            bool panel = nav_panel_open() && !open;
-            if (panel && !panel_was && (talk == TALK_SPEAKING || talk == TALK_WAITING || avatar_reply_busy())) {
+            // notes, and stay home; the drawer doesn't open (owner, 9 Dec)
+            if (nav_take_swipe_hush()) {
                 talk_hush();
                 ask_dismissed = true;
                 audio_chime(false);
                 avatar_talk_clear();
-                nav_close_extras();
-                panel = false;
-                ESP_LOGI(TAG, "swiped up while talking: stopped, back home");
+                ESP_LOGI(TAG, "swiped up while talking: stopped, stayed home");
             }
-            panel_was = panel;
         }
         if (talk == TALK_ASKING && ask_by_voice) {
             int64_t t = now_ms() - ask_started;

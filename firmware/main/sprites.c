@@ -449,7 +449,9 @@ static void voice_tick(lv_timer_t *tm)
     // home only: over a card, a draft or the chat it covered their own mic and words (owner, 9 Dec)
     // only while it's listening, on every screen (home, Chat, drafts, Watching)
     // home and Chat; drafts and cards have their own pulsing mic at the bottom
-    if (!s_voice_on || watch_active()) {
+    // and never Watching's own listening: swiping home from a draft mid-answer
+    // flashed the arc for a moment (owner, 9 Dec)
+    if (!s_voice_on || watch_active() || watch_listening() || !(nav_on_home() || nav_chat_open())) {
         if (!lv_obj_has_flag(s_vo, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(s_vo, LV_OBJ_FLAG_HIDDEN);
         return;
     }

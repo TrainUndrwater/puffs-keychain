@@ -72,6 +72,10 @@ static struct {
 static volatile bool s_speaking, s_listening, s_working;
 // the draft conversation (Chat style): what you said and what Puffs answered
 static char s_cv_heard[400], s_cv_say[800];   // no caps: the whole answer shows
+typedef struct { lv_obj_t *lbl; int shown; int64_t next; int h; } reveal_t;
+static reveal_t s_rv_you, s_rv_pal;
+static int64_t s_pal_at;   // when Puffs' answer arrived
+static bool s_pal_wait;    // answer in, voice not started yet
 static volatile bool s_cv_new;   // the worker filled them in
 static volatile bool s_cv_on;
 static volatile bool s_boot_stop;   // BOOT pressed while listening
@@ -214,6 +218,8 @@ static void post_job(jkind_t k, const char *id, const char *arg)
 }
 
 static volatile bool s_hush;   // No / close: stop talking and listening at once
+static volatile int64_t s_say_t0;   // when the last spoken clip started (ms)
+static volatile int s_say_ms;       // and how long it runs: Puffs' words follow it
 
 static void say(const char *id, const char *what)
 {
@@ -226,6 +232,8 @@ static void say(const char *id, const char *what)
     int got = request(path, HTTP_METHOD_GET, NULL, 0, NULL, 0, clip, cap, 15000);
     if (got >= 2 && !talk_busy() && !s_hush) {
         s_speaking = true;
+        s_say_ms = (int)(got / 2 / 16);
+        s_say_t0 = now_ms();
         audio_speaker_on(true);
         // a fifth of a second at a time, so No stops it at once
         const int16_t *pcm = (const int16_t *)clip;
@@ -275,7 +283,8 @@ static const int16_t *mic_listen(size_t *n)
                 sent = have;
                 if (got > 0) {
                     ltext[got] = 0;
-                    if (*ltext && strcmp(ltext, s_cv_part)) { strlcpy(s_cv_part, ltext, sizeof(s_cv_part)); s_cv_part_new = true; }
+                    if (*ltext && strcmp(ltext, s_cv_part)) { strlcpy(s_cv_part, ltext, sizeof(s_cv_part)); s_cv_part_new = true;
+                        ESP_LOGI(TAG, "live words at %lld ms: %d chars", now_ms(), (int)strlen(ltext)); }
                 }
             }
         }
@@ -733,6 +742,8 @@ static void dr_change_cb(lv_event_t *e)
     lv_obj_clean(s_dr_conv);
     s_cv_you = s_cv_pal = NULL;
     live_lbl = NULL;
+    s_rv_you.lbl = s_rv_pal.lbl = NULL;
+    s_pal_wait = false;
     s_cv_new = false;
     hide(s_dr_conv, false);
     hide(s_dr_btns, true);
@@ -1282,6 +1293,38 @@ static lv_obj_t *cv_typing(bool you)
     return row;
 }
 
+// Words appear one at a time at a steady pace, like home, whatever size the
+// pieces arrive in (the Mac's rough pass every ~1 s, or a whole answer).
+static bool reveal_step(reveal_t *r, const char *src, int upto, int gap_ms)
+{
+    if (r->lbl && !lv_obj_is_valid(r->lbl)) r->lbl = NULL;
+    if (!r->lbl || r->shown >= upto || now_ms() < r->next) return false;
+    int n = r->shown;
+    while (n < upto && src[n] == ' ') n++;
+    while (n < upto && src[n] != ' ') n++;
+    char buf[sizeof(s_cv_say)];
+    int k = n < (int)sizeof(buf) - 1 ? n : (int)sizeof(buf) - 1;
+    memcpy(buf, src, k);
+    buf[k] = 0;
+    lv_label_set_text(r->lbl, buf);
+    r->shown = n;
+    r->next = now_ms() + gap_ms;
+    lv_obj_update_layout(s_dr_conv);
+    lv_obj_t *b = lv_obj_get_parent(r->lbl);
+    int h = lv_obj_get_height(b);
+    if (h != r->h) {
+        ESP_LOGI(TAG, "%s bubble %d -> %d px tall at %lld ms (%d chars)", r == &s_rv_you ? "your" : "Puffs'", r->h, h, now_ms(), n);
+        r->h = h;
+        lv_obj_scroll_to_y(s_dr_conv, LV_COORD_MAX, LV_ANIM_ON);   // a new line: glide up to show it
+    }
+    return true;
+}
+static void reveal_start(reveal_t *r, lv_obj_t *lbl)
+{
+    *r = (reveal_t){ .lbl = lbl };
+    lv_label_set_text(lbl, "");
+}
+
 static void cv_tick(void)
 {
     if (s_view != W_DRAFT || !s_changing || !s_dr_conv) return;
@@ -1294,11 +1337,13 @@ static void cv_tick(void)
             lv_obj_delete(s_cv_you);
             live_lbl = cv_bubble(s_cv_part, true);
             s_cv_you = lv_obj_get_parent(lv_obj_get_parent(live_lbl));   // its row
-        } else {
-            lv_label_set_text(live_lbl, s_cv_part);
-            lv_obj_update_layout(s_dr_conv);
-            lv_obj_scroll_to_y(s_dr_conv, LV_COORD_MAX, LV_ANIM_ON);
+            reveal_start(&s_rv_you, live_lbl);
         }
+    }
+    // your words: a new one every 110 ms until it catches up with the Mac
+    if (live_lbl && s_rv_you.lbl == live_lbl) {
+        if (s_rv_you.shown > (int)strlen(s_cv_part)) s_rv_you.shown = 0;   // the rough pass rewrote itself
+        reveal_step(&s_rv_you, s_cv_part, strlen(s_cv_part), 110);
     }
     if (!s_listening && s_cv_you && !s_working && !s_cv_new && !live_lbl) { lv_obj_delete(s_cv_you); s_cv_you = NULL; }   // nothing said
     if (s_working && !s_cv_new && !s_cv_pal) s_cv_pal = cv_typing(false);   // Puffs is thinking
@@ -1306,10 +1351,33 @@ static void cv_tick(void)
         s_cv_new = false;
         live_lbl = NULL;   // the final words replace the rough ones
         if (s_cv_you) lv_obj_delete(s_cv_you);
-        if (s_cv_pal) lv_obj_delete(s_cv_pal);
         if (*s_cv_heard) cv_bubble(s_cv_heard, true);
-        if (*s_cv_say) cv_bubble(s_cv_say, false);
-        s_cv_you = s_cv_pal = NULL;
+        s_rv_you.lbl = NULL;
+        s_rv_pal.lbl = NULL;
+        s_pal_wait = *s_cv_say != 0;   // Puffs keeps typing until the voice starts
+        s_pal_at = now_ms();
+        if (s_cv_pal && s_pal_wait) lv_obj_move_to_index(s_cv_pal, -1);   // below your words
+        else if (s_cv_pal) { lv_obj_delete(s_cv_pal); s_cv_pal = NULL; }
+        s_cv_you = NULL;
+    }
+    // Puffs' words follow the voice: as far through the text as the clip is
+    // through its time; with no voice within 2.5 s, three words a second
+    if (s_pal_wait && (s_say_t0 >= s_pal_at || now_ms() - s_pal_at > 2500)) {
+        s_pal_wait = false;
+        if (s_cv_pal && lv_obj_is_valid(s_cv_pal)) lv_obj_delete(s_cv_pal);
+        s_cv_pal = NULL;
+        reveal_start(&s_rv_pal, cv_bubble(s_cv_say, false));
+    }
+    if (s_rv_pal.lbl) {
+        int len = strlen(s_cv_say), upto = 0;
+        if (s_say_t0 >= s_pal_at && s_say_ms > 0) {
+            int64_t el = now_ms() - s_say_t0 + 250;   // a word just ahead of the voice
+            upto = el >= s_say_ms ? len : (int)(len * el / s_say_ms);
+        } else if (now_ms() - s_pal_at > 2500) {
+            upto = len;
+        }
+        if (upto > 0) reveal_step(&s_rv_pal, s_cv_say, upto < len ? upto : len, s_say_t0 >= s_pal_at ? 60 : 330);
+        if (s_rv_pal.shown >= len) s_rv_pal.lbl = NULL;
     }
     // the mic: purple while it listens, dim grey otherwise (tap to talk); set only when it flips
     static int was = -1;

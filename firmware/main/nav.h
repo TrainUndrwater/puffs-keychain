@@ -56,6 +56,8 @@ void nav_chat_show(void);
 bool nav_chat_ready_for_voice(void);      // Messages is open and quiet: hands-free may listen
 void nav_chat_handsfree(bool armed);      // shows the mic badge while it waits for you
 bool nav_chat_open(void);
+extern bool (*nav_talking_hook)(void);   // set by main: is the pal speaking?
+bool nav_take_swipe_hush(void);          // a swipe up asked to stop it
 #define NAV_TAIL_OUT 13   // how far a bubble's tail sticks out past its side
 const lv_image_dsc_t *nav_tail(uint32_t rgb, int radius, bool left);   // iMessage tail, shared
 lv_obj_t *nav_typing_bubble(lv_obj_t *parent, bool you);   // Chat's typing dots in a bubble (blue: you)

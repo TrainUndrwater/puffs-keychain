@@ -298,6 +298,9 @@ static bool sheet_open(int which) { return s_v[which] > 0.5f; }
 // ------------------------------------------------------------------ drag
 
 enum { DRAG_NONE, DRAG_TRAY, DRAG_CHAT, DRAG_IGNORE };
+bool (*nav_talking_hook)(void);
+static volatile bool s_swipe_hush;
+bool nav_take_swipe_hush(void) { bool h = s_swipe_hush; s_swipe_hush = false; return h; }
 static int s_drag = DRAG_NONE;
 static bool s_last_was_drag;
 static lv_point_t s_p0, s_plast;
@@ -355,6 +358,11 @@ static void drag_cb(lv_event_t *e)
                 scroll_newest();   // open at the newest
                 lv_obj_add_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
             }
+            else if (nav_talking_hook && nav_talking_hook()) {   // the pal is speaking: the swipe stops it, no drawer (owner, 9 Dec)
+                s_drag = DRAG_IGNORE;
+                s_swipe_hush = true;
+                return;
+            }
             else                             { s_drag = DRAG_TRAY; s_base = 0; }
             stop_settle(s_drag == DRAG_CHAT ? SHEET_CHAT : SHEET_TRAY);
         }
@@ -362,7 +370,7 @@ static void drag_cb(lv_event_t *e)
         else if (s_drag == DRAG_TRAY) apply_sheet(SHEET_TRAY, rubber(s_base - dy / 466.0f));
         return;
     }
-    if (code == LV_EVENT_RELEASED) {
+    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
         if (s_drag == DRAG_CHAT || s_drag == DRAG_TRAY) {
             int which = s_drag == DRAG_CHAT ? SHEET_CHAT : SHEET_TRAY;
             float v = gp_velocity(&s_track);              // px/ms, + = finger down
@@ -1419,6 +1427,7 @@ static void build_chat(void)
     lv_obj_add_event_cb(zone, drag_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(zone, drag_cb, LV_EVENT_PRESSING, NULL);
     lv_obj_add_event_cb(zone, drag_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(zone, drag_cb, LV_EVENT_PRESS_LOST, NULL);
 
     chat_hint();
 }
@@ -2772,6 +2781,7 @@ void nav_init(lv_obj_t *home)
     lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_PRESSING, NULL);
     lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_remove_flag(s_home, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_flag(s_home, LV_OBJ_FLAG_CLICKABLE);
     // a flick coasts like iOS (0.998 per ms ~ 2% per 10 ms step; LVGL's default is 10%)
@@ -2789,6 +2799,16 @@ void nav_tick(void)
     live_tick();
     voice_tick();
     chat_idle_tick();
+    // a sheet never stays half open: no finger on it and no spring running
+    // means a lost release (owner's drawer stuck half way, 9 Dec)
+    if (s_drag == DRAG_NONE)
+        for (int w = 0; w < 2; w++) {
+            int which = w ? SHEET_CHAT : SHEET_TRAY;
+            if (s_v[which] > 0.001f && s_v[which] < 0.999f && !gp_spring_running(&s_v[which])) {
+                ESP_LOGW("nav", "sheet %d left at %.2f: settling it", which, s_v[which]);
+                settle(which, s_v[which] > 0.5f);
+            }
+        }
     bsp_display_unlock();
 }
 
