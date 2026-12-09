@@ -1481,16 +1481,18 @@ static void row_delete(lv_obj_t *lbl)
 // Apple's typing indicator: three grey dots in the pal's bubble, bouncing one
 // after another, until the first words of the answer replace them.
 static void dot_exec(void *o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
-static lv_obj_t *typing_dots(lv_obj_t *bub)
+static lv_obj_t *typing_dots_c(lv_obj_t *bub, uint32_t color, bool inset);
+static lv_obj_t *typing_dots(lv_obj_t *bub) { return typing_dots_c(bub, CHAT_C_DOTS, true); }
+static lv_obj_t *typing_dots_c(lv_obj_t *bub, uint32_t color, bool inset)
 {
     const int d = 10, gap = 6;
     lv_obj_t *c = lv_obj_create(bub);
     lv_obj_remove_style_all(c);
     lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_size(c, 3 * d + 2 * gap, lv_font_get_line_height(&s_chat_font));
-    lv_obj_set_style_margin_left(c, 5, 0);   // 5 px in from the round edge (owner)
+    if (inset) lv_obj_set_style_margin_left(c, 5, 0);   // 5 px in from the round edge (owner)
     for (int i = 0; i < 3; i++) {
-        lv_obj_t *dot = box(c, d, d, LV_RADIUS_CIRCLE, CHAT_C_DOTS);
+        lv_obj_t *dot = box(c, d, d, LV_RADIUS_CIRCLE, color);
         lv_obj_align(dot, LV_ALIGN_LEFT_MID, i * (d + gap), 0);
         lv_anim_t a;
         lv_anim_init(&a);
@@ -1506,6 +1508,20 @@ static lv_obj_t *typing_dots(lv_obj_t *bub)
         lv_anim_start(&a);
     }
     return c;
+}
+
+// The same typing bubble for anywhere else (Watching, drafts): Chat's grey
+// bubble with its three bouncing dots, or yours in blue with white dots
+// while you talk. Returns the bubble; delete it to remove it.
+lv_obj_t *nav_typing_bubble(lv_obj_t *parent, bool you)
+{
+    if (!s_bubble_r) s_bubble_r = (lv_font_get_line_height(&s_chat_font) + 2 * CHAT_PAD_V + 1) / 2;
+    lv_obj_t *b = box(parent, LV_SIZE_CONTENT, LV_SIZE_CONTENT, s_bubble_r, you ? CHAT_C_YOU : CHAT_C_PAL);
+    lv_obj_set_style_pad_hor(b, CHAT_PAD_H, 0);
+    lv_obj_set_style_pad_ver(b, CHAT_PAD_V, 0);
+    lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    typing_dots_c(b, you ? 0xFFFFFF : CHAT_C_DOTS, false);
+    return b;
 }
 
 // One ask in the chat: your bubble appears as soon as you start talking and

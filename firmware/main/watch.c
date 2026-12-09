@@ -493,7 +493,7 @@ static lv_obj_t *s_card, *s_card_pill, *s_card_q, *s_card_title;
 static lv_obj_t *s_draft, *s_dr_head, *s_dr_saved, *s_dr_scroll, *s_dr_subject, *s_dr_body,
                 *s_dr_btns, *s_dr_mic, *s_dr_heard, *s_dr_status;
 static lv_obj_t *s_dr_conv, *s_dr_ring, *s_dr_glyph, *s_cv_you, *s_cv_pal;
-static lv_obj_t *s_dr_typing, *s_dr_tdot[3];   // "writing your draft": three dots in a bubble
+static lv_obj_t *s_dr_typing;   // "writing your draft": three dots in a bubble
 static lv_obj_t *s_list;
 
 int watch_count(void) { return s_d.count; }
@@ -777,12 +777,8 @@ static void build_draft(void)
     lv_obj_align(ok, LV_ALIGN_RIGHT_MID, 0, 0);
     // while the first draft is written (10-20 s): a bubble of three dots that
     // rise and glow in turn, like someone typing (owner 9 Dec: not left in the dark)
-    s_dr_typing = box(s_draft, 112, 52, 26, 0x262628);
+    s_dr_typing = nav_typing_bubble(s_draft, false);   // Chat's own typing bubble
     at(s_dr_typing, 233, 216);
-    for (int i = 0; i < 3; i++) {
-        s_dr_tdot[i] = box(s_dr_typing, 14, 14, LV_RADIUS_CIRCLE, 0xBDBDBD);
-        lv_obj_align(s_dr_tdot[i], LV_ALIGN_CENTER, (i - 1) * 24, 0);
-    }
     hide(s_dr_typing, true);
     // the conversation, Chat style: your words in blue on the right, Puffs on the left
     s_dr_conv = lv_obj_create(s_draft);
@@ -1211,21 +1207,33 @@ static lv_obj_t *cv_bubble(const char *text, bool you)
     return l;
 }
 
+// a row holding Chat's typing bubble: blue on the right while you talk, grey on the left while Puffs thinks
+static lv_obj_t *cv_typing(bool you)
+{
+    lv_obj_t *row = lv_obj_create(s_dr_conv);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, you ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    nav_typing_bubble(row, you);
+    lv_obj_update_layout(s_dr_conv);
+    lv_obj_scroll_to_y(s_dr_conv, LV_COORD_MAX, LV_ANIM_ON);
+    return row;
+}
+
 static void cv_tick(void)
 {
     if (s_view != W_DRAFT || !s_changing || !s_dr_conv) return;
-    int64_t t = now_ms();
-    static const char *const dots[3] = { ".", "..", "..." };
     // listening: your blue bubble appears and breathes until the words come back
-    static int last_dots = -1;
-    if (s_working && !s_cv_new && !s_cv_pal) { s_cv_pal = cv_bubble("...", false); last_dots = -1; }   // Puffs is thinking
-    if (s_cv_pal && s_working && !s_cv_new) {
-        int d = (t / 350) % 3;
-        if (d != last_dots) { lv_label_set_text(s_cv_pal, dots[d]); last_dots = d; }   // only when it changes
-    }
+    // s_cv_you / s_cv_pal here are the typing rows (deleted when the words arrive)
+    if (s_listening && !s_cv_you) s_cv_you = cv_typing(true);   // you're talking
+    if (!s_listening && s_cv_you && !s_working && !s_cv_new) { lv_obj_delete(s_cv_you); s_cv_you = NULL; }   // nothing said
+    if (s_working && !s_cv_new && !s_cv_pal) s_cv_pal = cv_typing(false);   // Puffs is thinking
     if (s_cv_new) {
         s_cv_new = false;
-        if (s_cv_pal) lv_obj_delete(lv_obj_get_parent(lv_obj_get_parent(s_cv_pal)));   // the dots go
+        if (s_cv_you) lv_obj_delete(s_cv_you);
+        if (s_cv_pal) lv_obj_delete(s_cv_pal);
         if (*s_cv_heard) cv_bubble(s_cv_heard, true);
         if (*s_cv_say) cv_bubble(s_cv_say, false);
         s_cv_you = s_cv_pal = NULL;
@@ -1278,15 +1286,6 @@ void watch_tick(void)
     if (s_flash_until && now_ms() > s_flash_until) { s_flash_until = 0; if (s_view == W_DRAFT) render_body(false); }
     // (the conversation shows Puffs thinking in its own bubble: cv_tick)
     cv_tick();
-    if (s_view == W_DRAFT && s_dr_typing && !lv_obj_has_flag(s_dr_typing, LV_OBJ_FLAG_HIDDEN)) {
-        int64_t t = now_ms();
-        for (int i = 0; i < 3; i++) {   // a wave across the dots, ~1.2 s round
-            float ph = ((t + i * 180) % 1200) / 1200.0f;
-            float k = ph < 0.4f ? sinf(ph / 0.4f * (float)M_PI) : 0;   // up and back, then rest
-            lv_obj_set_style_bg_opa(s_dr_tdot[i], (lv_opa_t)(90 + 165 * k), 0);
-            lv_obj_align(s_dr_tdot[i], LV_ALIGN_CENTER, (i - 1) * 24, (int32_t)(-6 * k));
-        }
-    }
     if (s_intent) {
         char a = s_intent;
         s_intent = 0;
