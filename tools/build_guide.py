@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Build the feature guide: docs/GUIDE.md, docs/guide.html and docs/guide-images/.
+"""Build the user guide: docs/GUIDE.md, docs/guide.html, docs/guide-images/ and README.md.
 
     pip3 install pillow
     python3 tools/build_guide.py
 
-One source for both files. The screen mockups are drawn here (466 x 466, the
-keychain's size) from the critter sprite sheets in avatar/sheets/. guide.html
-has every picture written straight into the page (no script needed, so it
-shows up in any viewer), and GUIDE.md points at the same pictures saved in
-docs/guide-images/. Run it again whenever a feature or a sheet changes.
+One source for every file. The screen pictures are drawn here (466 x 466, the
+keychain's size) from the pal sprite sheets in avatar/sheets/ and the app
+icons in firmware/main/app_icons.c (read only). guide.html has every picture
+written straight into the page (no script needed, so it shows up in any
+viewer), and GUIDE.md points at the same pictures saved in docs/guide-images/.
+README.md is README_HEAD + the guide + README_TAIL. Run it again whenever a
+feature or a sheet changes.
 """
 import base64
+import functools
 import html
 import io
 import math
@@ -22,16 +25,20 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 IMGDIR = DOCS / "guide-images"
+# The sheets in avatar/sheets/ are the older 12-row kind; these are their rows.
 STATES = ["idle", "listening", "thinking", "saved", "working", "weather", "notes", "confirm",
-          "sleep", "dizzy", "fall", "wake"]   # wake: optional 12th row
+          "sleep", "dizzy", "fall", "wake"]
 CHARACTERS = [("tansy", "Tansy the fox"), ("flurry", "Flurry the snowman"), ("juniper", "Juniper the reindeer")]
-FONT = ROOT / "tools" / "fonts" / "Montserrat-Bold.ttf"   # stands in for every face (the keychain also uses Inter)
+FONT = ROOT / "tools" / "fonts" / "Montserrat-Bold.ttf"   # stands in for every face (the keychain uses Inter)
 C_PAL_INK, C_MUTED, C_CREAM = "#2A2724", "#BDB3A6", "#F3EDE4"
-GREEN = "#34D36B"        # Recording (always-on): edge ring and word (avatar.c COL_AON)
-VOICE = "#C98BE6"        # talk: purple voice arc (sprites.h SPRITES_VOICE_RGB)
-YOU_BLUE = "#0A84FF"     # chat: your bubbles (nav.c CHAT_C_YOU)
-PAL_GREY = "#262628"     # chat: the pal's bubbles (nav.c CHAT_C_PAL)
-TIME_GREY = "#8E8E93"    # chat: timestamp, typing dots
+GREEN = "#30D158"        # Yes and Looks good (watch.c COL_YES)
+RED = "#FF453A"          # No (watch.c COL_NO)
+ORANGE = "#FF9F0A"       # the Watching badge on home (watch.c COL_ORANGE)
+VOICE = "#C98BE6"        # the listening arc (sprites.h SPRITES_VOICE_RGB)
+MIC_PURPLE = "#AF52DE"   # the pulsing mic in a draft conversation (watch.c COL_PURPLE)
+YOU_BLUE = "#0A84FF"     # your bubbles (nav.c, avatar.c COL_YOU)
+PAL_GREY = "#262628"     # Puffs' bubbles in Chat
+TIME_GREY = "#8E8E93"    # timestamps, typing dots, subtitles
 
 
 # ------------------------------------------------------------ drawing helpers
@@ -40,17 +47,22 @@ def font(px):
     return ImageFont.truetype(str(FONT), px)
 
 
-def pose(name: str, state: str, frame: int = 4, size: int = 320) -> Image.Image:
-    sheet = Image.open(ROOT / "avatar" / "sheets" / f"{name}.png").convert("RGB")
-    cell = sheet_cell(sheet)
-    row = STATES.index(state)
-    return sheet.crop((frame * cell, row * cell, (frame + 1) * cell, (row + 1) * cell)).resize((size, size), Image.LANCZOS)
+@functools.lru_cache(maxsize=None)
+def sheet(name: str) -> Image.Image:
+    return Image.open(ROOT / "avatar" / "sheets" / f"{name}.png").convert("RGB")
 
 
-def sheet_cell(sheet) -> int:
-    """Frame size: sheets have 12 rows (with the one-shot wake) or 11."""
-    w, h = sheet.size
+def sheet_cell(sh) -> int:
+    """Frame size: these sheets have 12 rows (with the one-shot wake) or 11."""
+    w, h = sh.size
     return next((h // r for r in (12, 11) if h % r == 0 and w % (h // r) == 0), h // 11)
+
+
+def pose(name: str, state: str, frame: int = 4, size: int = 320) -> Image.Image:
+    sh = sheet(name)
+    cell = sheet_cell(sh)
+    row = STATES.index(state)
+    return sh.crop((frame * cell, row * cell, (frame + 1) * cell, (row + 1) * cell)).resize((size, size), Image.LANCZOS)
 
 
 def round_screen(img: Image.Image) -> Image.Image:
@@ -67,95 +79,6 @@ def ctext(d, y, text, f, fill, cx=233):
     d.text((cx - w / 2, y), text, font=f, fill=fill)
 
 
-def battery_icon(d, x, y, col=GREEN, s=1.0):
-    d.rounded_rectangle((x, y, x + 34 * s, y + 18 * s), radius=4 * s, outline=col, width=round(3 * s))
-    d.rectangle((x + 35 * s, y + 5 * s, x + 38 * s, y + 13 * s), fill=col)
-    d.rectangle((x + 5 * s, y + 5 * s, x + 29 * s, y + 13 * s), fill=col)
-
-
-def wifi_icon(d, cx, by, col=C_CREAM, s=1.0):
-    for r in (6, 13, 20):
-        r *= s
-        d.arc((cx - r, by - r, cx + r, by + r), 225, 315, fill=col, width=round(4 * s))
-    d.ellipse((cx - 3 * s, by - 3 * s, cx + 3 * s, by + 3 * s), fill=col)
-
-
-def recording(d):
-    """Recording (always-on) on home: a solid black slice straight across the
-    bottom with 'Recording' in heavy green letters on it (Inter Black 24 on
-    the keychain), and a thick green ring round the edge drawn on top."""
-    d.rectangle((0, 466 - 56, 466, 466), fill="#000000")
-    ctext(d, 466 - 56 + 2, "Recording", font(24), GREEN)
-    d.ellipse((1, 1, 464, 464), outline=GREEN, width=14)
-
-
-def voice_arc(img, level=0.8):
-    """Holding BOOT: a purple band on the top-right edge with five fat white
-    level bars inside it and a purple mic badge (sprites.c voice_draw)."""
-    cx = cy = 233
-    R, band = 233 - 12, 58
-    ri, rm = R - band, R - band / 2
-    a0, a1 = 12, 78                       # degrees above the horizontal
-    m = Image.new("L", img.size, 0)
-    md = ImageDraw.Draw(m)
-    md.pieslice((cx - R, cy - R, cx + R, cy + R), -a1, -a0, fill=255)
-    md.ellipse((cx - ri, cy - ri, cx + ri, cy + ri), fill=0)
-    for a in (a0, a1):                    # round ends
-        x, y = cx + rm * math.cos(math.radians(a)), cy - rm * math.sin(math.radians(a))
-        md.ellipse((x - band / 2, y - band / 2, x + band / 2, y + band / 2), fill=255)
-    img.paste(Image.new("RGB", img.size, VOICE), (0, 0), m)
-    d = ImageDraw.Draw(img)
-    bar_r = 6
-    maxhl = band / 2 - bar_r - 2
-    for i, w in enumerate((0.75, 0.95, 1.0, 0.9, 0.8)):
-        a = math.radians(a1 - (a1 - a0) * (i + 1) / 6)
-        hl = 1 + level * w * maxhl
-        lo, hi = max(rm - hl, ri + bar_r + 3), min(rm + hl, R - bar_r - 3)
-        p0 = (cx + lo * math.cos(a), cy - lo * math.sin(a))
-        p1 = (cx + hi * math.cos(a), cy - hi * math.sin(a))
-        d.line((p0, p1), fill="#FFFFFF", width=bar_r * 2)
-        for x, y in (p0, p1):
-            d.ellipse((x - bar_r, y - bar_r, x + bar_r, y + bar_r), fill="#FFFFFF")
-    bx, by = cx + (ri - 38) * 0.7071, cy - (ri - 38) * 0.7071
-    d.ellipse((bx - 27, by - 27, bx + 27, by + 27), fill=VOICE)
-    k = 1.35                              # the mic glyph: capsule, holder, stem, foot
-    d.rounded_rectangle((bx - 5 * k, by - 12.5 * k, bx + 5 * k, by + 4.5 * k), radius=5 * k, fill="#FFFFFF")
-    d.arc((bx - 9.5 * k, by - 10 * k, bx + 9.5 * k, by + 8.5 * k), 0, 180, fill="#FFFFFF", width=round(2 * k))
-    d.rectangle((bx - 1.2 * k, by + 8 * k, bx + 1.2 * k, by + 12 * k), fill="#FFFFFF")
-    d.rectangle((bx - 5.5 * k, by + 11 * k, bx + 5.5 * k, by + 13.5 * k), fill="#FFFFFF")
-
-
-def one_sec(d, heard):
-    """After you let go: a cream 'One sec...' bubble by the pal's head, and
-    the words the Mac heard on a black pill at the bottom (avatar.c build_talk)."""
-    f = font(22)
-    t = "One sec…"
-    w, h = d.textlength(t, font=f) + 44, 52
-    x, y = 233 + 78 - w / 2, 233 - 150 - h / 2
-    d.rounded_rectangle((x, y, x + w, y + h), radius=26, fill=C_CREAM)
-    d.text((x + 22, y + 13), t, font=f, fill=C_PAL_INK)
-    for (dx, dy), r in (((34, -112), 7), ((18, -98), 4.5)):
-        d.ellipse((233 + dx - r, 233 + dy - r, 233 + dx + r, 233 + dy + r), fill=C_CREAM)
-    f = font(19)
-    lines = wrap(d, heard, f, 276)[:2]
-    d.rounded_rectangle((83, 408 - 60, 383, 408), radius=14, fill="#000000")
-    for i, l in enumerate(lines):
-        ctext(d, 408 - 60 + 6 + i * 24 + (12 if len(lines) == 1 else 0), l, f, C_CREAM)
-
-
-def home(state="idle", name="tansy", aon=False, voice=False, heard="") -> Image.Image:
-    img = Image.new("RGB", (466, 466), "#000000")
-    img.paste(pose(name, state), (73, 73))
-    if voice:
-        voice_arc(img)
-    d = ImageDraw.Draw(img)
-    if heard:
-        one_sec(d, heard)
-    if aon:
-        recording(d)
-    return round_screen(img)
-
-
 def wrap(d, text, f, width):
     words, lines, cur = text.split(), [], ""
     for w in words:
@@ -168,141 +91,255 @@ def wrap(d, text, f, width):
     return lines + [cur]
 
 
-def chat(pairs, typing=False) -> Image.Image:
-    """The chat sheet, like iMessage: black, your bubbles blue on the right,
-    the pal's dark grey on the left with a tail on the last of a run, one grey
-    timestamp, typing dots while the pal thinks, a grabber at the bottom."""
+def bubble(d, text, fill, ink, you, bottom, cx=233, x0=None, maxw=320, f=None):
+    """An iMessage-style bubble with its tail at the bottom corner: yours on
+    the right, Puffs' on the left. Returns its top edge."""
+    f = f or font(21)
+    lines = wrap(d, text, f, maxw - 32)
+    h = len(lines) * 28 + 20
+    w = max(d.textlength(l, font=f) for l in lines) + 32
+    x = x0 if x0 is not None else cx - w / 2
+    y = bottom - h
+    d.rounded_rectangle((x, y, x + w, bottom), radius=min(h / 2, 22), fill=fill)
+    tx = x + w - 4 if you else x + 4
+    d.polygon([(tx, bottom - 18), (tx + (14 if you else -14), bottom), (tx - (10 if you else -10), bottom - 2)], fill=fill)
+    for i, l in enumerate(lines):
+        d.text((x + 16, y + 9 + i * 28), l, font=f, fill=ink)
+    return y
+
+
+def voice_arc(img, level=0.8):
+    """Listening: a thick purple band on the top-right rim (22 to 72 degrees,
+    round ends) with seven white dots bouncing with your voice. No mic badge:
+    the arc alone says the mic is open (sprites.c voice_draw)."""
+    cx = cy = 233
+    R, band = 233 - 5, 54
+    ri, rm = R - band, R - band / 2
+    a0, a1 = 22, 72
+    m = Image.new("L", img.size, 0)
+    md = ImageDraw.Draw(m)
+    md.pieslice((cx - R, cy - R, cx + R, cy + R), -a1, -a0, fill=255)
+    md.ellipse((cx - ri, cy - ri, cx + ri, cy + ri), fill=0)
+    for a in (a0, a1):                    # round ends
+        x, y = cx + rm * math.cos(math.radians(a)), cy - rm * math.sin(math.radians(a))
+        md.ellipse((x - band / 2, y - band / 2, x + band / 2, y + band / 2), fill=255)
+    img.paste(Image.new("RGB", img.size, VOICE), (0, 0), m)
+    d = ImageDraw.Draw(img)
+    r = 5
+    maxhl = band / 2 - r - 2
+    for i, w in enumerate((0.7, 0.85, 0.95, 1.0, 0.9, 0.8, 0.7)):
+        a = math.radians(a1 - (a1 - a0) * (i + 1) / 8)
+        hl = 1 + level * w * maxhl * (0.6 + 0.4 * math.sin(i * 1.7) ** 2)
+        lo, hi = max(rm - hl, ri + r + 2), min(rm + hl, R - r - 2)
+        p0 = (cx + lo * math.cos(a), cy - lo * math.sin(a))
+        p1 = (cx + hi * math.cos(a), cy - hi * math.sin(a))
+        d.line((p0, p1), fill="#FFFFFF", width=r * 2)
+        for x, y in (p0, p1):
+            d.ellipse((x - r, y - r, x + r, y + r), fill="#FFFFFF")
+
+
+def badge(d, n=2):
+    """The orange Watching badge at the top of home (watch.c build_badge)."""
+    d.ellipse((233 - 27, 37 - 27, 233 + 27, 37 + 27), fill=ORANGE)
+    ctext(d, 37 - 17, str(n), font(28), "#FFFFFF")
+
+
+def one_sec(d):
+    """While Puffs thinks: a cream 'One sec...' bubble by the pal's head (avatar.c build_talk)."""
+    f = font(22)
+    t = "One sec…"
+    w, h = d.textlength(t, font=f) + 44, 50
+    x, y = 233 + 78 - w / 2, 233 - 150 - h / 2
+    d.rounded_rectangle((x, y, x + w, y + h), radius=25, fill=C_CREAM)
+    d.polygon([(x + 4, y + h - 18), (x - 10, y + h), (x + 14, y + h - 2)], fill=C_CREAM)
+    d.text((x + 22, y + 12), t, font=f, fill=C_PAL_INK)
+
+
+def heart(d, cx, cy, s, col="#FF5C8A"):
+    d.ellipse((cx - s, cy - s * 0.9, cx, cy + s * 0.1), fill=col)
+    d.ellipse((cx, cy - s * 0.9, cx + s, cy + s * 0.1), fill=col)
+    d.polygon([(cx - s * 0.97, cy - s * 0.25), (cx + s * 0.97, cy - s * 0.25), (cx, cy + s * 0.95)], fill=col)
+    d.ellipse((cx - s * 0.62, cy - s * 0.62, cx - s * 0.32, cy - s * 0.38), fill="#FFC2D4")
+
+
+def home(state="idle", name="tansy", listening=False, thinking=False, heard="", say="",
+         count=2, hearts=False) -> Image.Image:
+    img = Image.new("RGB", (466, 466), "#000000")
+    img.paste(pose(name, state), (73, 73))
+    if listening:
+        voice_arc(img)
+    d = ImageDraw.Draw(img)
+    if count:
+        badge(d, count)
+    if thinking:
+        one_sec(d)
+    if heard:
+        bubble(d, heard, YOU_BLUE, "#FFFFFF", True, 408)
+    if say:
+        bubble(d, say, "#FFFFFF", "#000000", False, 408)
+    if hearts:
+        for x, y, s in ((205, 150, 26), (262, 112, 20), (300, 168, 16), (178, 96, 14)):
+            heart(d, x, y, s)
+    return round_screen(img)
+
+
+def chat(pairs) -> Image.Image:
+    """Chat, like Messages: black, your bubbles blue on the right, Puffs' dark
+    grey on the left, one grey timestamp, a grabber at the bottom."""
     img = Image.new("RGB", (466, 466), "#000000")
     d = ImageDraw.Draw(img)
-    f = font(22)
     blocks = []
     for you, pal in pairs:
         blocks.append((you, True))
         if pal is not None:
             blocks.append((pal, False))
     y = 388
-    if typing:                                      # the pal is thinking
-        d.rounded_rectangle((40, y - 46, 132, y), radius=23, fill=PAL_GREY)
-        for i in range(3):
-            d.ellipse((60 + i * 20, y - 29, 72 + i * 20, y - 17), fill=TIME_GREY)
-        y -= 46 + 10
-    for text, you in reversed(blocks):              # newest at the bottom, stacked upward
-        lines = wrap(d, text, f, 300)
-        h = len(lines) * 28 + 22
-        w = max(d.textlength(l, font=f) for l in lines) + 36
-        x0 = 446 - 20 - w if you else 40
-        y -= h
-        d.rounded_rectangle((x0, y, x0 + w, y + h), radius=min(h / 2, 23), fill=YOU_BLUE if you else PAL_GREY)
-        tx = x0 + w - 4 if you else x0 + 4          # Apple's little tail at the bottom corner
-        d.polygon([(tx, y + h - 18), (tx + (14 if you else -14), y + h), (tx - (10 if you else -10), y + h - 2)],
-                  fill=YOU_BLUE if you else PAL_GREY)
-        for i, l in enumerate(lines):
-            d.text((x0 + 18, y + 10 + i * 28), l, font=f, fill="#FFFFFF")
-        y -= 10
-    ctext(d, y - 28, "Today 9:41 PM", font(16), TIME_GREY)
+    f = font(21)
+    for text, you in reversed(blocks):
+        lines = wrap(d, text, f, 300 - 32)
+        w = max(d.textlength(l, font=f) for l in lines) + 32
+        x0 = 404 - w if you else 56
+        top = bubble(d, text, YOU_BLUE if you else PAL_GREY, "#FFFFFF", you, y, x0=x0, maxw=300, f=f)
+        y = top - 10
+    ctext(d, y - 28, "Today 9:41 AM", font(16), TIME_GREY)
     fade = Image.linear_gradient("L").resize((466, 90)).transpose(Image.FLIP_TOP_BOTTOM)
     img.paste(Image.new("RGB", (466, 90), "#000000"), (0, 0), fade)
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle((173, 430, 293, 435), radius=3, fill="#9A9A9A")
+    d.rounded_rectangle((173, 430, 293, 436), radius=3, fill="#9A9A9A")
     return round_screen(img)
 
 
-def gear_icon(d, cx, cy, col, bg, s=1.0):
-    pts = []
-    for i in range(16):
-        r = (19 if i % 2 == 0 else 14) * s
-        a = math.pi * 2 * i / 16
-        pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
-    d.polygon(pts, fill=col)
-    d.ellipse((cx - 11 * s, cy - 11 * s, cx + 11 * s, cy + 11 * s), fill=col)
-    d.ellipse((cx - 6 * s, cy - 6 * s, cx + 6 * s, cy + 6 * s), fill=bg)
+@functools.lru_cache(maxsize=None)
+def app_icon(key: str) -> Image.Image:
+    """One drawer icon, read from firmware/main/app_icons.c (100 x 100 RGB565
+    then 8-bit alpha). Read only: the firmware is never changed here."""
+    src = (ROOT / "firmware" / "main" / "app_icons.c").read_text()
+    m = re.search(r"icon_%s_px\[\] = \{(.*?)\};" % key, src, re.S)
+    b = bytes(int(x) for x in re.findall(r"\d+", m.group(1)))
+    n = 100 * 100
+    rgb = Image.new("RGB", (100, 100))
+    px = []
+    for i in range(n):
+        v = b[2 * i] | b[2 * i + 1] << 8
+        px.append((((v >> 11) & 31) * 255 // 31, ((v >> 5) & 63) * 255 // 63, (v & 31) * 255 // 31))
+    rgb.putdata(px)
+    rgb.putalpha(Image.frombytes("L", (100, 100), b[2 * n:3 * n]))
+    return rgb
 
 
-def apps(rec=True) -> Image.Image:
-    """Swipe up on home: the Apps page. Status bar (Wi-Fi, time, battery, and a
-    green dot while Recording is on) and three tiles (nav.c build_apps)."""
+def apps(count=2) -> Image.Image:
+    """Swipe up on home: the drawer, four icons in a 2 x 2 grid (nav.c build_apps)."""
     img = Image.new("RGB", (466, 466), "#000000")
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle((206, 28, 260, 33), radius=3, fill="#8E8A86")     # grabber: pull down to close
-    ft = font(36)
-    t = "9:41"
-    w = 40 + 14 + d.textlength(t, font=ft) + 14 + 40 + (14 + 14 if rec else 0)
-    x = 233 - w / 2
-    wifi_icon(d, x + 20, 80, "#FFFFFF", s=1.3)
-    x += 40 + 14
-    d.text((x, 66 - 22), t, font=ft, fill="#FFFFFF")
-    x += d.textlength(t, font=ft) + 14
-    battery_icon(d, x, 57, GREEN, s=1.0)
-    x += 40 + 14
-    if rec:
-        d.ellipse((x, 59, x + 14, 73), fill=GREEN)
-    tiles = (("Chat", "#F2A33A"), ("Pals", "#2A2724"), ("Settings", "#8E8A86"))
-    for i, (name, col) in enumerate(tiles):
-        cx, cy = 109 + i * 124, 160
-        d.rounded_rectangle((cx - 58, cy - 58, cx + 58, cy + 58), radius=18, fill=col)
-        if name == "Chat":                 # an iMessage-style oval bubble with a small tail
-            d.polygon([(cx - 26, cy + 7), (cx - 11, cy + 22), (cx - 26, cy + 37), (cx - 41, cy + 22)], fill="#FFFFFF")
-            d.ellipse((cx - 43, cy - 38, cx + 43, cy + 26), fill="#FFFFFF")
-        elif name == "Pals":               # the current pal's face
-            face = pose("tansy", "idle", size=200).crop((42, 20, 158, 136))
-            m = Image.new("L", face.size, 0)
-            ImageDraw.Draw(m).rounded_rectangle((0, 0, 115, 115), radius=18, fill=255)
-            img.paste(face, (cx - 58, cy - 58), m)
-            d = ImageDraw.Draw(img)
-        else:
-            gear_icon(d, cx, cy, "#FFFFFF", col, s=2.1)
-        ctext(d, cy + 58 + 8, name, font(22), C_CREAM, cx=cx)
+    d.rounded_rectangle((173, 23, 293, 29), radius=3, fill="#A8A8AD")     # grabber: pull down to close
+    for key, name, cx, cy in (("chat", "Chat", 160, 154), ("pals", "Pals", 306, 154),
+                              ("settings", "Settings", 160, 305), ("watch", "Watching", 306, 305)):
+        ic = app_icon(key)
+        img.paste(ic, (cx - 50, cy - 50), ic)
+        d = ImageDraw.Draw(img)
+        ctext(d, cy + 60, name, font(16), "#F2F2F2", cx=cx)
+        if key == "watch" and count:
+            bx, by = cx + 50, cy - 50
+            d.ellipse((bx - 15, by - 15, bx + 15, by + 15), fill="#FF3B30")
+            ctext(d, by - 10, str(count), font(16), "#FFFFFF", cx=bx)
     return round_screen(img)
 
 
 def pals(name="flurry", current=False) -> Image.Image:
-    """Apps, then Pals: one pal per page, full size, 300 px apart; swipe for
-    the next. A green check on the chosen pal, Choose on the others."""
+    """Pals: Cover Flow. The pal in view big in the middle, its neighbours small
+    and dim at the sides; Choose underneath (a green check on your pal)."""
     order = [n for n, _ in CHARACTERS]
     i = order.index(name)
     img = Image.new("RGB", (466, 466), "#000000")
-    for k, dx in ((-1, -300), (1, 300), (0, 0)):
-        p = pose(order[(i + k) % 3], "idle", size=290)
+    for k, dx in ((-1, -170), (1, 170), (0, 0)):
+        p = pose(order[(i + k) % 3], "idle", size=300 if k == 0 else 150)
         if k:
             p = Image.blend(p, Image.new("RGB", p.size, "#000000"), 0.5)
-        img.paste(p, (233 + dx - 145, 226 - 145))
+        img.paste(p, (233 + dx - p.width // 2, 222 - p.height // 2))
     d = ImageDraw.Draw(img)
-    ctext(d, 54 - 18, name.capitalize(), font(28), C_CREAM)
-    for j in range(3):
-        x = 233 + (j - 1) * 20
-        d.ellipse((x - 4.5, 389 - 4.5, x + 4.5, 389 + 4.5), fill=C_CREAM if j == i else "#4A4642")
+    ctext(d, 44 - 16, name.capitalize(), font(28), "#FFFFFF")
+    for j in range(7):
+        x = 233 + (j - 3) * 18
+        d.ellipse((x - 4, 378 - 4, x + 4, 378 + 4), fill="#FFFFFF" if j == i else "#4A4642")
     if current:
         d.ellipse((345 - 20, 108 - 20, 345 + 20, 108 + 20), fill=GREEN)
         d.line(((334, 108), (342, 116), (357, 100)), fill="#0E2A17", width=5)
     else:
-        d.rounded_rectangle((233 - 75, 428 - 22, 233 + 75, 428 + 22), radius=22, fill=GREEN)
-        ctext(d, 428 - 14, "Choose", font(22), "#0E2A17")
+        d.rounded_rectangle((233 - 80, 420 - 26, 233 + 80, 420 + 26), radius=26, fill=GREEN)
+        ctext(d, 420 - 16, "Choose", font(24), "#0E2A17")
     return round_screen(img)
 
 
 def settings() -> Image.Image:
-    """Settings: a status screen. Read-only for now."""
+    """Settings: plain black pages; the top one lists the sections (nav.c build_settings)."""
     img = Image.new("RGB", (466, 466), "#000000")
     d = ImageDraw.Draw(img)
-    ctext(d, 46, "Settings", font(28), "#FFFFFF")
-    lab, val = font(19), font(22)
-    rows = [("Battery", "84%"), ("Wi-Fi", "Connected"), ("Mac", "Online"),
-            ("Waiting to sync", "3 files"), ("Recording", "On")]
-    y = 112
-    for i, (k, v) in enumerate(rows):
-        d.text((70, y + 3), k, font=lab, fill=C_MUTED)
-        w = d.textlength(v, font=val)
-        d.text((396 - w, y), v, font=val, fill=GREEN if k == "Recording" else "#FFFFFF")
-        if i < len(rows) - 1:
-            d.line((70, y + 42, 396, y + 42), fill="#2E2A27", width=2)
+    ctext(d, 52, "Settings", font(28), "#F2F2F2")
+    y = 104
+    for name in ("Connectivity", "Appearance", "Sound & voice", "Watching", "Device"):
+        d.rounded_rectangle((72, y + 22, 96, y + 46), radius=6, outline="#E9B48C", width=3)
+        d.text((114, y + 20), name, font=font(22), fill="#ECECEC")
+        d.line(((372, y + 25), (380, y + 34), (372, y + 43)), fill="#6A6A6A", width=3)
         y += 56
-    ctext(d, 398, "Charging", font(16), "#7E766D")
-    d.rounded_rectangle((185, 436, 281, 442), radius=3, fill="#FFFFFF")   # home bar: swipe up to close
+    d.rounded_rectangle((185, 421, 281, 427), radius=3, fill="#4D4D4D")   # home bar: swipe up to close
     return round_screen(img)
 
 
-def device(screen: Image.Image, mark: str = "boot") -> Image.Image:
-    """The keychain itself, with the button to press circled in green."""
+def watch_card() -> Image.Image:
+    """A Watching item over home: which one, a short line, the question, No and Yes (watch.c build_card)."""
+    img = Image.new("RGB", (466, 466), "#000000")
+    img.paste(pose("tansy", "listening"), (73, 40))
+    voice_arc(img, 0.5)
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((233 - 105, 52 - 20, 233 + 105, 52 + 20), radius=20, fill="#2C2C2E")
+    ctext(d, 52 - 12, "1 of 2 - Mail", font(19), "#FFFFFF")
+    ctext(d, 262, "Book club · Friday", font(16), TIME_GREY)
+    f = font(20)
+    q = "Your book club asked if you can host Friday. Want me to draft a reply?"
+    lines = wrap(d, q, f, 300)
+    h = len(lines) * 26 + 20
+    w = max(d.textlength(l, font=f) for l in lines) + 32
+    d.rounded_rectangle((233 - w / 2, 362 - h, 233 + w / 2, 362), radius=22, fill="#1C1C1E")
+    for i, l in enumerate(lines):
+        ctext(d, 362 - h + 10 + i * 26, l, f, "#FFFFFF")
+    for cx, col, t in ((175, RED, "No"), (291, GREEN, "Yes")):
+        d.rounded_rectangle((cx - 42, 400 - 30, cx + 42, 400 + 30), radius=30, fill=col)
+        ctext(d, 400 - 13, t, font(22), "#FFFFFF", cx=cx)
+    return round_screen(img)
+
+
+def mic_badge(d, cx, cy, r=32):
+    d.ellipse((cx - r - 10, cy - r - 10, cx + r + 10, cy + r + 10), outline="#5E2F78", width=6)   # the pulse
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=MIC_PURPLE)
+    k = 1.25
+    d.rounded_rectangle((cx - 5 * k, cy - 12.5 * k, cx + 5 * k, cy + 4.5 * k), radius=5 * k, fill="#FFFFFF")
+    d.arc((cx - 9.5 * k, cy - 10 * k, cx + 9.5 * k, cy + 8.5 * k), 0, 180, fill="#FFFFFF", width=round(2 * k))
+    d.rectangle((cx - 1.2 * k, cy + 8 * k, cx + 1.2 * k, cy + 12 * k), fill="#FFFFFF")
+    d.rectangle((cx - 5.5 * k, cy + 11 * k, cx + 5.5 * k, cy + 13.5 * k), fill="#FFFFFF")
+
+
+def draft_talk() -> Image.Image:
+    """Changing a draft by voice: the draft dimmed behind a Chat-style
+    conversation, and the pulsing purple mic while it listens."""
+    img = Image.new("RGB", (466, 466), "#000000")
+    d = ImageDraw.Draw(img)
+    ctext(d, 30, "Draft", font(20), "#FFFFFF")
+    f = font(18)
+    body = ("Hi all, happy to host on Friday. Come by around seven and I'll have tea and snacks ready. "
+            "Let me know if you're bringing anyone.")
+    for i, l in enumerate(wrap(d, body, f, 330)):
+        ctext(d, 66 + i * 26, l, f, "#3A3A3C")
+    fy = font(21)
+    t = "Make it say six instead"
+    w = d.textlength(t, font=fy) + 32
+    y = bubble(d, t, YOU_BLUE, "#FFFFFF", True, 262, x0=420 - w, f=fy)
+    bubble(d, "Done, it says six now.", PAL_GREY, "#FFFFFF", False, 330, x0=52, f=fy)
+    mic_badge(d, 233, 392)
+    return round_screen(img)
+
+
+def device(screen: Image.Image) -> Image.Image:
+    """The keychain itself, with BOOT circled."""
     W = 720
     img = Image.new("RGB", (W, 560), "#1F1B18")
     d = ImageDraw.Draw(img)
@@ -315,30 +352,28 @@ def device(screen: Image.Image, mark: str = "boot") -> Image.Image:
     m = Image.new("L", s.size, 0)
     ImageDraw.Draw(m).ellipse((0, 0, 409, 409), fill=255)
     img.paste(s, (cx - 205, cy - 205), m)
-    by = cy - 61 if mark == "boot" else cy + 61
-    d.ellipse((cx + R - 36, by - 46, cx + R + 46, by + 46), outline=GREEN, width=6)
-    f = font(22)
-    d.text((cx + R + 54, by - 14), "Hold BOOT" if mark == "boot" else "Press PWR", font=f, fill=GREEN)
-    other = "PWR" if mark == "boot" else "BOOT"
-    d.text((cx + R + 30, (cy + 61 if mark == "boot" else cy - 61) - 12), other, font=font(18), fill="#8C857D")
+    by = cy - 61
+    d.ellipse((cx + R - 36, by - 46, cx + R + 46, by + 46), outline=VOICE, width=6)
+    d.text((cx + R + 54, by - 14), "Press BOOT", font=font(22), fill=VOICE)
+    d.text((cx + R + 30, cy + 61 - 12), "PWR", font=font(18), fill="#8C857D")
     return img
 
 
-CHAT = [("What's the weather tomorrow?", "Rain after 3, so grab the umbrella."),
-        ("Add oat milk to my list", "Done, oat milk is on your shopping list.")]
+CHAT = [("What's on my calendar tomorrow?", "Dentist at 10, then lunch with your sister at 1."),
+        ("Add oat milk to my shopping list", "Done, oat milk is on your shopping list.")]
 MOCKS = {
     "home": lambda: home(),
-    "talk": lambda: home("listening", voice=True),
-    "talk-wait": lambda: home("thinking", heard="Add oat milk to my list"),
+    "listening": lambda: home("listening", listening=True, heard="What's the weather tomorrow"),
+    "thinking": lambda: home("working", thinking=True, heard="What's the weather tomorrow?"),
+    "speaking": lambda: home("idle", say="Rain after three, so take an umbrella."),
+    "hearts": lambda: home(hearts=True),
     "chat": lambda: chat(CHAT),
-    "walkie": lambda: device(home("listening", voice=True)),
-    "pwr": lambda: device(home(aon=True), mark="pwr"),
-    "recording": lambda: home(aon=True),
     "apps": lambda: apps(),
     "pals": lambda: pals("flurry"),
     "settings": settings,
-    "dizzy": lambda: home("dizzy"),
-    "fall": lambda: home("fall"),
+    "watch-card": watch_card,
+    "draft-talk": draft_talk,
+    "device": lambda: device(home("listening", listening=True, count=0)),
 }
 
 
@@ -360,65 +395,55 @@ G = {
     "tap": svg(BTNS + TAP + FINGER.format(x=76, y=80)),
     "double-tap": svg(BTNS + TAP + '<text x="76" y="86" font-size="18" fill="#f3ede4" text-anchor="middle">x2</text>'),
     "pick-up": svg(BTNS + '<path d="M30 130 Q 20 70 60 40" fill="none" stroke="#f08a3c" stroke-width="5" marker-end="url(#ah)"/>'),
-    "shake": svg(BTNS + '<path d="M8 60 l8 0 M4 80 l12 0 M8 100 l8 0 M136 60 l8 0 M136 80 l12 0 M136 100 l8 0" stroke="#f08a3c" stroke-width="4" stroke-linecap="round"/>'),
-    "shake-hard": svg(BTNS + '<path d="M4 50 l14 0 M0 80 l18 0 M4 110 l14 0 M134 50 l14 0 M134 80 l18 0 M134 110 l14 0" stroke="#ff5a4e" stroke-width="5" stroke-linecap="round"/>'),
-    "boot-tap": svg('<rect x="134" y="52" width="10" height="20" rx="3" fill="#34d36b"/><rect x="134" y="90" width="10" height="20" rx="3" fill="#5c5650"/><text x="76" y="86" font-size="18" fill="#f3ede4" text-anchor="middle">tap</text>'),
+    "boot-tap": svg('<rect x="134" y="52" width="10" height="20" rx="3" fill="#c98be6"/><rect x="134" y="90" width="10" height="20" rx="3" fill="#5c5650"/><text x="76" y="86" font-size="18" fill="#f3ede4" text-anchor="middle">press</text>'),
 }
 
 
 # ------------------------------------------------------------ the guide's content
 
 def section_rows():
-    """(gesture key, label, [mock keys], text) rows for the gestures section.
+    """(gesture key, label, [mock keys], text) rows for the gestures cards.
     Only the first row needs a picture; the others may have none."""
     return [
-        ("swipe-up", "Swipe up", ["apps"],
-         "From anywhere on home. The Apps page follows your finger in: Chat, Pals, Recording, Settings and Light/Dark. Pull it down from anywhere (the grabber pill at the top shows where) to close it."),
-        ("swipe-down", "Swipe down", ["chat"],
-         "From anywhere on home, the middle too. The chat slides down over the pal, on your latest exchange. Drag to scroll back through older ones. Your last 20 exchanges are kept on the card, so they are still there after a restart."),
-        ("swipe-up", "Swipe up in the chat", ["home"],
-         "At the newest message, or drag up from the grabber at the bottom, to close the chat. It also closes by itself after about 20 quiet seconds."),
-        ("tap", "Tap the screen", [], "Wakes it."),
-        ("double-tap", "Double-tap the case", [], "Also wakes it, even with the screen off or asleep on battery."),
-        ("pick-up", "Pick it up", [], "Lift it and turn it toward you, like a watch. Also wakes it from deep sleep."),
-        ("shake", "Shake it", ["dizzy"], "Keep shaking for about 2.5 seconds and the pal gets dizzy."),
-        ("shake-hard", "Keep shaking", ["fall"], "About 4 seconds of shaking and it falls over, lies there a beat, then gets back up."),
+        ("boot-tap", "Press BOOT", ["listening"],
+         "Start talking. Press it again to send right away, or to cancel if you haven't said anything."),
+        ("swipe-up", "Swipe up on home", ["apps"],
+         "Opens the app drawer. Pull it back down to close it."),
+        ("swipe-up", "Swipe up while Puffs talks", [],
+         "Stops it mid-sentence with two falling notes. You stay on home; the drawer doesn't open."),
+        ("swipe-down", "Swipe down on home", ["chat"],
+         "Opens Chat on your latest exchange."),
+        ("tap", "Tap the pal", ["hearts"],
+         "It bounces and puffy hearts float up. A tap anywhere on home sends up hearts too."),
+        ("double-tap", "Double-tap the case", [], "Wakes it, even with the screen off."),
+        ("pick-up", "Pick it up", [], "Lift it and turn it toward you, like a watch, to wake it."),
     ]
 
 
-MD_HEAD = """# Puffs: what it does
+MD_HEAD = """# Puffs: the guide
 
-A plain-language guide in two parts: Software (what the keychain and your Mac
-do, and how to use them) and Hardware (the parts, flashing, and how it talks
-to Claude).
-[guide.html](guide.html) is the same guide with every critter pose animated;
-the pictures here live in [guide-images/](guide-images/). For flashing, see
-[FLASHING.md](FLASHING.md); for build milestones, [MILESTONES.md](MILESTONES.md).
-
-This file, guide.html and the repo's README are built by
-`python3 tools/build_guide.py`. Edit the text there
-and rebuild whenever a feature changes.
+How to build, set up and use Puffs. [guide.html](guide.html) is the same
+guide with every pal animated; the pictures here live in
+[guide-images/](guide-images/). This file, guide.html and the repo's README
+are built by `python3 tools/build_guide.py`. Edit the text there and rebuild.
 """
 
 
 README_HEAD = """# Puffs: a privacy-first pocket pal
 
-**[See the illustrated guide, with every critter animated](https://trainundrwater.github.io/puffs-keychain/)**
+**[See the illustrated guide, with the pals animated](https://trainundrwater.github.io/puffs-keychain/)**
 
 """
 
 README_TAIL = """
-## Credits / licences
+## Credits and licences
 
-* **Inter** (titles, labels, buttons, chat bubbles and timestamps, the
-  status-bar clock and the Recording word): Inter v4.1 by Rasmus Andersson
-  ([rsms/inter](https://github.com/rsms/inter), official release), under
-  the SIL Open Font License 1.1. Converted to LVGL fonts with lv_font_conv
-  1.5.3 as `firmware/main/inter_*.c` (Bold 28, SemiBold 16/20/22/26/36,
-  Regular 22 for chat bubbles, and Black 24 for the Recording word).
-* **Montserrat** (icons, a fallback for symbols Inter lacks, the "One sec…"
-  bubble, LVGL's built-in sizes
-  and the guide's pictures): SIL Open Font License 1.1.
+* **Inter** (titles, labels, buttons and speech bubbles on the keychain):
+  Inter v4.1 by Rasmus Andersson ([rsms/inter](https://github.com/rsms/inter),
+  official release), under the SIL Open Font License 1.1. Converted to LVGL
+  fonts with lv_font_conv 1.5.3 as `firmware/main/inter_*.c`.
+* **Montserrat** (icons, a fallback for symbols Inter lacks, LVGL's
+  built-in sizes and the guide's pictures): SIL Open Font License 1.1.
 * **Board support:** pin map and board package from Waveshare (Apache-2.0);
   XPowersLib by Lewis He (MIT).
 
@@ -437,7 +462,7 @@ PARTS = [
     ("EEMB 3.7 V 320 mAh LiPo (LP402535), MX1.25 2-pin plug",
      "The battery", "https://www.amazon.com/dp/B08215N9R8", 9.94),
     ("SanDisk Ultra 32 GB microSDHC",
-     "Storage for recordings", "https://www.amazon.com/dp/B00M55C0NS", 21.77),
+     "Holds the pals' animations and your chat history", "https://www.amazon.com/dp/B00M55C0NS", 21.77),
 ]
 
 
@@ -455,93 +480,429 @@ def parts_table():
     return "\n".join(rows) + "\n"
 
 
+SETUP = """
+# Setup: build it, flash it, connect your Mac
 
-
-HARDWARE = """
-# Hardware: building your own
-
-## Parts list
+## Parts and assembly
 
 Three parts, no soldering and no 3D printing. You also need a USB-C cable
 that carries data, not just charge.
 
 {PARTS}
-Prices are what we paid in December 2026, tax included.
+Prices are in US dollars, before tax.
 
-## Putting it together
-
-* **Battery:**
+* **The board:** It ships in its case. Leave it in there.
+* **Speaker:** It comes in the box.
   * The board has two small 2-pin sockets that look alike: one for the
-    battery, one for the speaker. Check the labels printed beside them.
-  * Before plugging it in, check that the red wire lines up with the `+`
-    mark. A reversed battery can destroy the charger chip.
-* **Speaker:** It comes in the box. Plug it into the other socket.
-* **microSD card:** 32 GB or smaller, formatted FAT32. Bigger cards come as
-  exFAT, which the firmware can't read.
-* **Case:** The board ships in its case. Don't pry it out.
+    speaker, one for the battery.
+  * Check the labels printed beside them and plug the speaker into its own.
+* **Battery:** Check the polarity before you plug it in.
+  * The red wire must line up with the `+` mark on the board's battery
+    socket.
+  * Small battery plugs aren't standard, and some cells come wired the
+    other way round. A reversed battery can destroy the charger chip.
+  * If it's reversed, don't force it. Swap the two pins in the plug (a pin
+    or needle lifts the little latch), or use another cell.
+* **microSD card:** 32 GB or smaller, formatted FAT32.
+  * Bigger cards come as exFAT, which the keychain can't read.
+  * On a Mac: Disk Utility, View, Show All Devices. Pick the card itself,
+    then Erase as MS-DOS (FAT) with Master Boot Record.
+  * It holds the pals' animations and your last 20 chats.
 
 ## Flashing the firmware
 
-The firmware is built up in steps called milestones. Each one adds a
-feature, so you can check the hardware a piece at a time. The full
-walk-through is in [FLASHING.md]({REPO}/blob/main/docs/FLASHING.md).
+The full walk-through, with fixes for common problems, is in
+[FLASHING.md]({REPO}/blob/main/docs/FLASHING.md).
 
-* **Once, on your Mac:** Install Espressif's ESP-IDF 5.5 tools (about 30
-  minutes).
-* **Day one:** `./flash.sh 0` runs a self-test of the screen, touch, mics,
-  speaker, card and sensors.
-* **Your private settings:** Your Wi-Fi name and password, and your Mac's
-  address, go in `firmware/config/secrets.cfg`.
-  * Git ignores that file, so it never ends up on GitHub.
-* **Then each milestone in turn:**
-
-| Run | It adds |
-|---|---|
-| `./flash.sh 1` | The critter on screen |
-| `./flash.sh 2` | Notes recorded to the card |
-| `./flash.sh 3` | Always-on voice capture |
-| `./flash.sh 4` | Wi-Fi sync to your Mac |
-| `./flash.sh 5` | Talking to Claude |
-| `./flash.sh 6` | The "Hey Muse" wake word |
+* **Tools, once (about 30 minutes):** Apple's command-line tools, a few
+  Homebrew packages and Espressif's ESP-IDF 5.5.5.
 
 ```bash
-. ~/esp/esp-idf/export.sh     # after the one-time setup
-cd firmware
-./flash.sh 0                  # day-one self-test
+xcode-select --install
+brew install cmake ninja dfu-util python3
+mkdir -p ~/esp && cd ~/esp
+git clone -b v5.5.5 --recursive https://github.com/espressif/esp-idf.git
+cd ~/esp/esp-idf && ./install.sh esp32s3
 ```
 
-### What's in the repo
+* **Your private settings:** Copy `firmware/config/secrets.cfg.example` to
+  `firmware/config/secrets.cfg` and fill it in.
+  * Your Wi-Fi name and password. It must be a 2.4 GHz network.
+  * A sync token: a long random string the keychain and the Mac share.
+    `python3 tools/set_sync_token.py` makes one and writes it to both places.
+  * Your Mac's address, for example `http://your-mac.local:8765`. The name is
+    in System Settings, General, Sharing, Local hostname.
+  * Git ignores this file, so it never ends up on GitHub.
+* **Spoken replies:** Add `CONFIG_PUFFS_SPEAKER=y` to `secrets.cfg`.
+  * The speaker is off unless you do. Without it, answers are text only.
+* **Flash it:** Plug the board in with the data cable, then:
 
-| Folder | What's in it |
-|---|---|
-| `firmware/` | The keychain's firmware |
-| `companion/` | The Mac side: collects and transcribes recordings, and the bridge to Claude |
-| `avatar/` | The critters' sprite sheets and the page that draws them |
-| `docs/` | This guide, the flashing walk-through and design notes |
+```bash
+. ~/esp/esp-idf/export.sh     # once per Terminal window
+cd firmware
+./flash.sh 0                  # day one: a self-test of screen, touch, mics, card and buttons
+./flash.sh 5                  # the everyday firmware
+```
 
-## How it talks to Claude
+* **What the numbers mean:** `0` is a hardware check. `5` is the full
+  Puffs. The steps in between were stepping stones while it was built, and
+  you can skip them.
+* **Closing the log:** The flash ends in a live log. Quit it with Ctrl+].
 
-**Keychain** → home Wi-Fi → **your Mac** (speech becomes text) → **Claude**
-(text only) → **your Mac** (text becomes a voice) → **keychain speaker**
+## Your Mac: the bridge
 
-* **The keychain:** Records your voice and sends the audio to your Mac over
-  your home Wi-Fi. It never talks to the internet itself.
-* **Your Mac:** A small program, `puffs_bridge.py`, turns the audio into
-  text with whisper.cpp, on the Mac.
-* **Claude:** The bridge sends just that text to Anthropic's Claude API,
-  with the last 15 minutes of chat so follow-ups make sense.
-  * Your Claude sign-in or API key lives on the Mac, never on the keychain.
-  * Each question costs a fraction of a cent.
-* **Claude's helpers:** When it needs your notes, lists, calendar or an
-  email draft, Claude asks the bridge, and the bridge does it on your Mac
-  and hands back only the result. Web searches run at Anthropic.
-* **Back to you:** A built-in macOS voice reads the answer, and the bridge
-  streams it to the keychain's speaker a sentence at a time while the text
-  types itself out on screen.
-* **Notes take the slow road:** They wait on the card until the keychain is
-  plugged in. Then the Mac collects them, transcribes them, asks Claude for
-  a summary and writes Markdown into your vault.
+The bridge is a small Python program, `companion/puffs_bridge.py`. It hears
+what you said, asks Claude, speaks the answer, and keeps an eye on your mail.
+Leave it running while you use Puffs.
+
+```bash
+brew install whisper-cpp
+mkdir -p ~/Puffs/models
+curl -L -o ~/Puffs/models/ggml-base.en.bin \\
+  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
+cd companion
+python3 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements.txt
+mkdir -p ~/.config/puffs && cp config.example.json ~/.config/puffs/config.json
+ant auth login                    # or set ANTHROPIC_API_KEY
+.venv/bin/python puffs_bridge.py  # leave it running
+```
+
+* **Settings file:** `~/.config/puffs/config.json`, on your Mac only.
+  * `token` must match the firmware's (`set_sync_token.py` does this).
+  * `vault` is the folder Puffs writes to, `~/Documents/Puffs` by default.
+    Open it in Obsidian as a vault if you like.
+* **First run:** macOS may ask whether Python can accept incoming
+  connections. Allow it, or the keychain can't reach the bridge.
+* **Speech to text:** whisper.cpp turns your voice into text on the Mac.
+  * Your words show up on the keychain while you're still talking.
+  * No audio leaves your Mac. Only the text goes to Claude.
+* **Spoken replies:** The bridge turns each sentence into speech and sends
+  it to the keychain's speaker as it goes.
+  * By default it uses the Mac's own voice (`"voice"` picks one; `say -v '?'`
+    lists them).
+  * For a warmer voice, set `"tts": "kokoro"` and put the Kokoro package in
+    its own environment, `companion/.venv-tts`. The bridge starts the voice
+    server itself, and falls back to the Mac voice if it isn't there.
+  * With Kokoro you can pick Ava, Bella, Michael or Emma on the keychain.
+* **Email drafts:** Drafts only, never sent. Puffs has no way to send mail.
+  * "Draft a reply saying Friday works" makes one draft. Ask for changes
+    and the same draft is updated, so there's only ever one version.
+  * Every draft is saved in the vault's `Drafts/` folder.
+  * To also put it in your Gmail or Fastmail drafts folder, list your
+    accounts under `"mail_accounts"`. The setup for each is in
+    [companion/README.md]({REPO}/blob/main/companion/README.md).
+  * With several accounts, say which: "from my work email".
+  * Watching (below) also needs to read your mail: a Gmail app password or
+    a Fastmail token with mail access.
+* **Calendar:** Ask "what's on tomorrow?". Puffs reads the Calendar app,
+  never changes it.
+  * Build the small calendar reader once with `companion/calendar/build.sh`
+    (it needs Apple's command-line tools).
+  * The first time, macOS asks whether Puffs Calendar may use your
+    calendars. Say yes.
+* **Other things it can do:** Search and add to your notes in the vault,
+  keep lists like `Lists/Shopping.md`, and search the web (at most two
+  searches a question).
+* **Your style:** Put writing rules in `Style.md` in the vault, and answers
+  and drafts follow them.
 """
+
+USING = """
+# Using it: your pal day to day
+
+## Home
+
+![Home]({home})
+
+* **Your pal:** It lives on pure black and breathes and blinks while
+  nothing's happening.
+* **Tap the pal:** It bounces and puffy 3D hearts float up.
+* **The orange badge:** The number at the top counts Watching items, things
+  waiting on you. Tap it to go through them.
+* **Dozing:** After about a minute of nothing, the screen dims, the pal
+  falls asleep and Z's drift up from its head.
+  * Tap the screen, press BOOT, double-tap the case or pick it up to wake
+    it. It shakes off the Z's and waves.
+
+## Talking to your pal
+
+![Listening]({listening}) ![Thinking]({thinking}) ![Speaking]({speaking})
+
+* **Press BOOT and talk:** Two rising notes, and the pal leans in to listen.
+  * You can start talking as you press. The moment before is kept.
+  * Holding BOOT while you talk and letting go works too.
+* **The purple arc:** A thick purple arc round the top-right of the rim,
+  with white dots that bounce with your voice, means it's listening.
+  * It shows on home and in Chat, only while the mic is open.
+* **Your words:** They appear a word at a time in a blue bubble as you speak.
+* **Stopping:** A short pause after you finish sends it.
+  * Press BOOT again to send at once. If you haven't said anything yet,
+    that cancels instead.
+  * If you never start talking, it gives up after 15 seconds.
+  * Two falling notes mean it has stopped listening.
+* **Thinking:** The pal works on its laptop with a "One sec…" bubble.
+* **The answer:** Puffs says it out loud, and the words appear in a white
+  bubble as they're spoken.
+  * A long answer grows, then scrolls with the words.
+  * To read answers in Chat instead, turn on Settings, Sound & voice,
+    Replies in chat.
+* **Follow-ups:** After an answer it chimes and listens for a couple of
+  seconds. Just keep talking, or say nothing and it stops.
+* **Stop it talking:** Swipe up while it speaks. It stops with two falling
+  notes and stays on home.
+* **If something's wrong:** A short message shows for a few seconds, like
+  "Can't reach your Mac" or "Not on Wi-Fi".
+
+## Buttons and gestures
+
+""" + "{CARDS}" + """
+| Do this | It does |
+|---|---|
+| Press BOOT | Start talking; press again to send now or cancel |
+| Swipe up on home | The app drawer |
+| Swipe up while Puffs talks | Stops it, stays on home |
+| Swipe down on home | Chat |
+| Tap the pal | Hearts |
+| Tap, double-tap the case, pick it up, or press BOOT | Wakes it |
+| Swipe up from the bottom of Pals or Settings | Back home |
+| Hold PWR several seconds | Power off |
+
+## The app drawer
+
+![The app drawer]({apps})
+
+* **Swipe up on home:** Four apps: Chat, Pals, Watching and Settings.
+  * Each icon squishes when you tap it.
+  * The red number on Watching is how many items wait on you.
+* **Close it:** Pull down from anywhere. The grabber at the top shows where.
+
+### Chat
+
+![Chat]({chat})
+
+* **Your conversation:** Your words in blue on the right, Puffs' in grey on
+  the left, with the time above.
+  * Swipe down on home is a shortcut to it.
+  * Drag to scroll back. Your last 20 exchanges are kept on the card, so
+    they're still there after a restart.
+* **Talking in Chat:** Press BOOT, or just speak. When Chat is open and
+  quiet it chimes and listens for a couple of seconds.
+  * The purple arc shows while it listens, like on home.
+* **Close it:** Drag up from the grabber at the bottom. It also closes by
+  itself after about 20 quiet seconds.
+  * Closing it while Puffs talks stops the voice. The answer is still saved.
+
+### Pals
+
+![Pals]({pals})
+
+* **Browse:** Swipe left or right. The pal in view is big in the middle,
+  its neighbours small at the sides.
+* **Choose:** Makes it your pal, and the keychain remembers it.
+  * Your current pal has a green check instead.
+  * A pal whose files aren't on the card says "Not on card".
+  * Pals come in different sizes. Switching to one of another size
+    restarts the keychain once.
+* **The pals:** Tansy, Moss, Pip, Fox, Zip, Flurry the snowman and
+  Juniper the reindeer.
+  * Moss, Pip and Fox are tall head-and-shoulders pals that sit on the
+    bottom edge of the screen.
+* **Close it:** Swipe up from the bottom.
+
+### Watching
+
+![A Watching item]({watch-card}) ![Changing a draft]({draft-talk})
+
+* **What it watches:** Every 15 minutes the Mac looks at your new mail and
+  your to-do list (`Lists/To-Do.md` in the vault).
+  * Claude picks out what needs you: a real person asking something, or a
+    to-do an email would move along. Newsletters, receipts and
+    notifications are skipped.
+  * Each one becomes a short spoken question.
+* **An item:** Tap the orange badge, or a row in Watching. Puffs asks the
+  question out loud.
+  * Tap No (red) or Yes (green), or press BOOT and answer out loud.
+  * You can also say things like "I already replied", "remind me
+    tomorrow" or "stop flagging these".
+  * Swipe left to skip to the next one. Swipe up to go home; it stays
+    waiting.
+* **Yes makes a draft:** "Writing your draft…", then the draft itself, saved
+  to your mail's drafts folder.
+* **Changing a draft by voice:** Tap Change, or press BOOT. It works like
+  Chat.
+  * The draft dims behind the conversation.
+  * Your words appear in blue on the right, Puffs' answers in grey on the
+    left, and Puffs says them out loud.
+  * A pulsing purple mic at the bottom means it's listening.
+  * Ask for a change ("make it shorter") and the draft updates. Ask a
+    question and Puffs just answers it.
+* **Looks good:** Marks it done. The draft waits in your drafts folder.
+* **The buttons:** One style everywhere: No is red, Yes and Looks good are
+  green.
+* **Nothing is ever sent:** Puffs only makes drafts. You send them yourself,
+  from your mail app.
+* **The Watching app:** The items waiting on you, the drafts it made, and
+  Watching settings.
+  * Mail, To-do list and Drafts can each be switched off.
+  * How often: 5, 15 or 60 minutes, and when it last checked.
+* **What it needs:** A mail account it can read: Gmail with an app password,
+  or Fastmail with a token that has mail access. A drafts-only Gmail
+  sign-in can't read mail, so Watching skips it and says so.
+
+## Settings
+
+![Settings]({settings})
+
+* **Getting around:** Tap a row to open its page. Swipe right to go back.
+  Swipe up from the bar at the bottom to go home.
+* **Connectivity:** The Wi-Fi network, and whether the Mac is Online or
+  Not found.
+* **Appearance:**
+  * Brightness: a slider. Dozing dims relative to it.
+  * Dark mode: on by default. Off switches the drawer, Pals, Settings,
+    Chat and Watching to light. Home stays black.
+* **Sound & voice:**
+  * Volume, with a chime so you hear the level.
+  * Read aloud: on by default. Off keeps answers silent.
+  * Boost: louder than the top of the volume slider.
+  * Volume, Read aloud and Boost show when the speaker is turned on in the
+    firmware.
+  * Voice: the voices your Mac offers. Tap one and it says hello in it.
+  * Replies in chat: off by default, so Puffs answers on home. On sends
+    answers to Chat.
+* **Watching:** Opens the Watching app.
+* **Device:** Charge to 100%, and live status for Wi-Fi, battery, Mac and
+  card.
+  * Always on is an experiment, off by default.
+
+## Battery and sleep
+
+* **Charging:** Plug in USB-C. The board's charger chip does the rest.
+  * It charges gently, at 200 mA, and starts a flat cell at 25 mA.
+  * It slows down by itself if it gets hot.
+* **Charge to 100%:** In Settings, Device. Off by default.
+  * Off: charging stops at 4.1 V, about 85 to 90 percent. That's kinder to
+    the battery, which mostly sits plugged in.
+  * On: it charges all the way to 4.2 V.
+* **Low battery:** Below 3.3 V on battery, Puffs finishes what it's doing
+  and turns itself off cleanly. Plug it in to charge.
+* **Plugged in:** It dozes after a minute, and the screen turns off after
+  10 more minutes.
+* **On battery:** It dozes after a minute, then goes into deep sleep a
+  minute later, using almost no power.
+  * BOOT, a tap, a double-tap on the case or picking it up wakes it.
+* **Battery polarity:** If you ever swap the battery, check the red wire
+  against the `+` mark again before plugging it in.
+"""
+
+PALS_HOWTO = """
+## Making your own pals
+
+* **The sheet:** One PNG with four rows, in this order: idle, listening,
+  talking, wake.
+  * Every frame is a square cell: 288, 320, 380 or 466 px. The current
+    pals use 380.
+  * Each row is one 2.6 second loop. About 48 frames a row plays smoothly;
+    12 looks choppy.
+  * Draw on pure black. Black is "off" on this screen, and it's what home
+    looks like around your pal.
+  * Thinking and sleep are made for you: thinking reuses listening, and
+    sleep is a dimmed idle.
+  * Wake plays once, when the pal wakes from a doze.
+* **Which slot:** The Pals page lists a fixed set of names: tansy, moss,
+  pip, fox, zip, flurry and juniper. Name your sheet after one, or use `--name`,
+  to put your art in that slot.
+* **Convert it:** `tools/sprites_to_sd.py` turns the sheet into the files
+  the keychain plays, in `puffs/sprites/<name>/` under the folder you give.
+
+```bash
+/usr/bin/python3 -m pip install --user pillow numpy   # once
+python3 tools/sprites_to_sd.py zip.png ~/Puffs/pals            # into a folder on the Mac
+python3 tools/sprites_to_sd.py zip.png /Volumes/<your card>    # or straight onto the card
+```
+
+* **Upload over Wi-Fi:** The card can stay in the keychain.
+
+```bash
+python3 tools/puffs_upload_pals.py --src ~/Puffs/pals zip
+```
+
+* **How the upload works:** The files go to `puffs/sprites/zip.new` and
+  swap in once they've all arrived.
+  * The old set is kept beside it as `zip.old-1`. Nothing is deleted.
+  * It reads the token from your Mac's settings file and never prints it.
+* **Finding the keychain:** The tool tries `puffs.local` first, then the
+  address the bridge last saw. `--host <address>` overrides both.
+* **Then pick it:** Swipe up, Pals, Choose.
+
+## The pals and their moods
+
+Pick one to see its moods. These are the older Tansy, Flurry and Juniper
+sheets in `avatar/sheets/`; every pal has the same moods.
+
+| Pose | | When you see it |
+|---|---|---|
+"""
+
+TROUBLE = """
+## Troubleshooting
+
+* **"Can't reach your Mac", or Mac says Not found:**
+  * Is `puffs_bridge.py` running?
+  * Are the keychain and the Mac on the same Wi-Fi?
+  * Does `CONFIG_PUFFS_BRIDGE_URL` in `secrets.cfg` match your Mac's Local
+    hostname, with port 8765? Flash again after changing it.
+  * Did macOS ask about incoming connections for Python? Allow it in System
+    Settings, Network, Firewall.
+  * Is the token the same in `secrets.cfg` and your Mac's settings file?
+    `python3 tools/set_sync_token.py` sets both, then flash again.
+* **"Not on Wi-Fi":** Check the Wi-Fi name and password in `secrets.cfg`. It
+  must be a 2.4 GHz network.
+* **No voice, only text:**
+  * Was the firmware built with `CONFIG_PUFFS_SPEAKER=y`?
+  * Is Read aloud on, and the volume up, in Settings, Sound & voice?
+  * Is the speaker in the speaker socket, not the battery one?
+* **The voice list says "Mac offline":** The keychain can't reach the
+  bridge. See the first item.
+* **A plainer voice than you picked:** The Kokoro voice server isn't
+  running, so the bridge used the Mac voice. Check that
+  `companion/.venv-tts` exists and the bridge's log.
+* **"No card", "Not on card", or a simple drawn critter instead of your pal:**
+  * The card must be 32 GB or smaller and FAT32.
+  * The pal's files must be in `puffs/sprites/<name>/` on the card.
+* **Watching stays empty:**
+  * It needs a mail account it can read (see Watching).
+  * Watching settings shows when it last checked, and a note if a mail
+    account was skipped.
+* **"Gmail sign-in expired":** Run `python3 puffs_mail.py login <account>`
+  in `companion/` again.
+* **Calendar questions fail:** Allow Puffs Calendar in System Settings,
+  Privacy & Security, Calendars.
+* **The upload tool can't find the keychain:** Pass `--host` with its
+  address, or let the bridge see it once.
+* **The Mac can't find the board when flashing:** Try another USB-C cable
+  (data, not charge-only), straight into the Mac.
+  * Still stuck: hold BOOT while you plug it in, then flash again.
+  * More fixes are in [FLASHING.md]({REPO}/blob/main/docs/FLASHING.md).
+"""
+
+WHAT_IT_IS = """## What it is
+
+Puffs is a privacy-first pocket pal: a little animated character on a round
+1.75-inch AMOLED keychain, built on Waveshare's ESP32-S3 board. Press a
+button and talk. A small program on your Mac hears you, asks Claude, and the
+pal answers out loud.
+
+* **Your Mac does the listening:** Speech becomes text on your Mac, with
+  whisper.cpp. Only text goes to Claude.
+* **The keychain stays home:** It talks only to your Mac, over your home
+  Wi-Fi.
+* **Drafts, never sent:** Puffs can write email drafts for you. It never
+  sends anything.
+* **Secrets stay out of git:** Wi-Fi details and tokens live in files git
+  ignores.
+"""
+
 
 def build():
     IMGDIR.mkdir(exist_ok=True)
@@ -559,380 +920,52 @@ def build():
 
     md_img = {}
     for key, make in MOCKS.items():
-        img = make()
-        img = img.resize((img.width * 260 // 466, img.height * 260 // 466), Image.LANCZOS)
-        md_img[key] = keep(key, img, "JPEG", quality=85)
         full = make()
-        full.save(Path("/tmp") / f"guide-{key}.png")   # full size, for review
+        img = full.resize((full.width * 260 // 466, full.height * 260 // 466), Image.LANCZOS)
+        md_img[key] = keep(key, img, "JPEG", quality=85)
         big = full.resize((full.width * 480 // 466, full.height * 480 // 466), Image.LANCZOS)
         buf = io.BytesIO()
         big.save(buf, "JPEG", quality=84)              # the web page gets sharper pictures
         data[key] = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+    POSES = [("idle", "Idle", "Nothing's happening. It breathes and blinks."),
+             ("listening", "Listening", "The mic is open: you pressed BOOT, or it's waiting for a follow-up."),
+             ("working", "Thinking", "Working on its laptop while the Mac and Claude find the answer."),
+             ("sleep", "Sleep", "Dozing after a minute of nothing, with Z's drifting up."),
+             ("wake", "Wake", "Just woke up: it shakes off the Z's and waves.")]
     for name, _ in CHARACTERS:
-        sheet = Image.open(ROOT / "avatar" / "sheets" / f"{name}.png")
-        cell = sheet_cell(sheet)
-        n = sheet.width // cell
-        for row, state in enumerate(STATES[:sheet.height // cell]):
-            fr = [sheet.crop((i * cell, row * cell, (i + 1) * cell, (row + 1) * cell)).convert("RGB").resize((150, 150), Image.LANCZOS)
+        sh = sheet(name)
+        cell = sheet_cell(sh)
+        n = sh.width // cell
+        for state, *_ in POSES:
+            row = STATES.index(state)
+            if row >= sh.height // cell:
+                continue
+            fr = [sh.crop((i * cell, row * cell, (i + 1) * cell, (row + 1) * cell)).resize((150, 150), Image.LANCZOS)
                   for i in range(n)]
             md_img[f"{name}-{state}"] = keep(f"{name}-{state}", fr[0], "WEBP", save_all=True, append_images=fr[1:],
                                               duration=2600 // n, loop=0, quality=60, method=6)
-        s8 = ROOT / "avatar" / "sheets" / f"{name}-sleep8.png"
-        if s8.exists():
-            im = Image.open(s8).convert("RGB")
-            md_img[f"{name}-sleep8"] = keep(f"{name}-sleep8", im.crop((0, 0, im.height, im.height)), "PNG", optimize=True)
+    POSES = [p for p in POSES if f"tansy-{p[0]}" in md_img]
 
-    POSES = [("idle", "Idle", "Nothing's happening. It breathes and blinks."),
-             ("listening", "Listening", "You're asking something (holding BOOT, or after \"Hey Muse\")."),
-             ("thinking", "Thinking", "Waiting for Claude, or syncing with the Mac."),
-             ("saved", "Saved", "A note or list item was saved: a hop and a check."),
-             ("working", "Working", "Claude is using a tool, or a job is running on your Mac."),
-             ("weather", "Weather", "It's raining outside: out comes the umbrella."),
-             ("notes", "Notes", "The notetaker is recording."),
-             ("confirm", "Confirm", "A yes/no card before anything leaves your machines (not used yet)."),
-             ("sleep", "Sleep", "Dozing after 2 idle minutes."),
-             ("dizzy", "Dizzy", "You shook it."),
-             ("fall", "Fall", "You shook it hard. It gets back up."),
-             ("wake", "Wake", "Just woke up: the z's fade, it shakes its head and waves.")]
-    POSES = [p for p in POSES if f"tansy-{p[0]}" in md_img]   # wake shows once the sheets have it
+    def pic(text):
+        return re.sub(r"\(\{([a-z-]+)\}\)", lambda m: f"({md_img[m.group(1)]})", text)
+
+    cards = "".join(f"* **{label}:** {text}\n" + ("  " + " ".join(f"![{label}]({md_img[m]})" for m in mocks) + "\n" if mocks else "")
+                    for g, label, mocks, text in section_rows())
 
     # ---------- Markdown
-    md = [MD_HEAD, """## The idea
-
-Puffs is a DIY, always-listening AI keychain, similar to Meta's Muse, where
-**everything stays yours**. A fuzzy critter lives on its round screen. The
-keychain records to its own microSD card. Your Mac collects the audio over
-your home Wi-Fi, transcribes it locally with whisper.cpp, and writes
-Markdown (straight into Obsidian if you like). No cloud for your audio. Only
-text goes to Claude: the questions you ask, and your notes so Claude can
-summarize them.
-
-# Software: using your pal
-
-What the keychain and your Mac do, and how to use them.
-
-## Ways to talk to your pal
-
-Puffs is talk-only for now, like Muse: hold a button to ask, and let
-Recording catch everything else.
-
-### 1. Walkie-talkie
-"""]
-    md.append(f"![Hold BOOT and talk]({md_img['talk']}) ![One sec]({md_img['talk-wait']}) ![The answer types out]({md_img['chat']})\n")
-    md.append("""
-* **Tap the pal:** It bounces and puffy 3D hearts float up.
-* **Press BOOT and talk:** Two rising notes, and the pal leans in to listen.
-  * The listening signal is a thick purple arc down the top-right rim,
-    with white dots that bounce with your voice. It shows only while the
-    mic is open. There's no separate mic icon.
-  * Your words appear in a blue bubble as you speak.
-* **Stopping:** It stops on its own after a pause.
-  * Press BOOT again to stop at once: what you said is sent, or the ask
-    is cancelled if you said nothing.
-  * Holding BOOT while you talk still works too.
-* **The answer:** The pal thinks with a "One sec…" bubble, then answers out
-  loud while the words appear in a white bubble.
-  * The bubble shows the whole answer. A long one grows, then scrolls
-    with the words.
-  * With Settings > Sound & voice > "Show replies in chat", answers go to
-    the chat instead.
-* **Bubbles:** Every bubble (home, Chat, drafts) has an iMessage-style
-  tail: yours on the right in blue, the pal's on the left.
-
-### 2. Always-on
-""")
-    md.append(f"![Recording]({md_img['recording']}) ![Turn it on with PWR]({md_img['pwr']})\n")
-    md.append("""
-* **On and off:** Press PWR. A press that only wakes a dozing screen
-  doesn't change it.
-* **While it's on:** Home shows a thick green ring round the edge and a
-  black slice across the bottom with **Recording** in heavy green letters. The ring
-  sits on top of the slice.
-  * Inside the apps the ring and slice are hidden. A green dot in the Apps
-    status bar shows it's still on.
-* **What it keeps:** Only stretches where people are talking, in files up to
-  5 minutes long. They land in that day's Daily note.
-  * A question you ask Claude isn't also written into the recording.
-* **Asleep on battery:** It doesn't record.
-
-### 3. Note-taking (off for now)
-
-The Notetaker is still in the code but switched off while Puffs is
-talk-only (`CONFIG_PUFFS_NOTETAKER`). With it on, Claude gives each note a
-title, a summary, decisions and action items above the full transcript.
-
-## Wake word
-
-> **Milestone 6, plugged in only.** It's off in the milestone 5 build, and
-> on battery it doesn't listen for the word, to save power. Hold BOOT instead.
-
-* **Say "Hey Muse", then your question:** A short pause sends it. You get
-  the same answer as the walkie-talkie.
-* **Private by design:** The word is recognized on the keychain itself, so
-  nothing leaves it until it hears "Hey Muse".
-
-## Gestures
-
-Hold it like a stopwatch: USB plug at the bottom, buttons on top. The
-whole picture and touch are turned 90° by the screen controller (setting
-`PUFFS_ROTATION`, 90 by default; use 270 if a board comes out upside down).
-
-""")
-    for g, label, mocks, text in section_rows():
-        md.append(f"* **{label}:** {text}\n" + ("  " + " ".join(f"![{label}]({md_img[m]})" for m in mocks) + "\n" if mocks else ""))
-    md.append(f"""
-### How it moves
-
-Everything you drag follows your finger one to one, like an iPhone. Let go
-and it carries on at your finger's speed: a quick flick opens or closes
-from a short drag, pulling past the end stretches like a rubber band, and
-a soft spring settles it without a jump. The Apps page, the chat, the
-panels and the Pals pages all move this way. The chat coasts after a
-flick and stretches at either end, like Messages.
-
-## Apps
-
-### Apps page
-
-![Apps page]({md_img['apps']})
-
-* **Swipe up on home:** The Apps page covers the pal.
-  * **Status bar:** Wi-Fi, the time (from the internet) and battery (just
-    a bolt while it charges), plus a green dot while Recording is on.
-  * **Tiles:** Chat, Pals and Recording on top; Settings and Light/Dark
-    below. Each one squishes when you press it.
-  * **Recording:** Turns always-on listening on (green tile) or off (grey).
-    It starts off, and your choice is kept after a restart. The power
-    button still toggles it too.
-  * **Light/Dark:** Switches Apps, Pals, Settings and the chat between
-    iOS-style dark and light. Home stays black (the pals are drawn on
-    black). The choice is kept after a restart.
-* **Close it:** A grabber pill sits at the top, above Wi-Fi. Pull down
-  from anywhere.
-
-### Pals
-
-![Pals]({md_img['pals']})
-
-* **Swipe left or right:** Cover Flow style: your pal big in the middle,
-  the others smaller and dimmer at the sides. Drag and the next one grows
-  into the middle with your finger; its name follows the one in view.
-* **Choose:** Makes that pal yours, and the keychain remembers it. Your
-  current pal has a green check instead.
-  * A pal that isn't on the card yet says "Not on card".
-  * Pals come in two sizes. Switching to a pal of the other size restarts
-    the keychain once.
-* **The pals:** Tansy, Moss, Pip, Flurry, Juniper, Zip and Tansy HD.
-  * Moss and Pip are tall 380 px busts that sit on the bottom edge.
-  * While dozing, small white z's float up from the pal's head.
-* **Making a pal (the 4-row sheet):** One PNG with four rows of 380 px
-  cells: idle, listening, talking and wake.
-  * `tools/sprites_to_sd.py` turns it into the card files: thinking
-    reuses listening, and sleep is a dimmed idle.
-  * An optional `<name>-sleep8.png` beside it becomes the 8-color doze.
-  * `tools/puffs_upload_pals.py` sends a pal to the keychain over Wi-Fi.
-* **Close it:** Swipe up from the bottom.
-
-### Settings
-
-![Settings]({md_img['settings']})
-
-* **A list, iPhone style:** Display, Sound & voice, Watching and Device,
-  each a page of rows with switches.
-* **Device:** Always on, Charge to 100%, and the status rows (Wi-Fi,
-  battery, Mac and card), updated every second while it's open.
-* **Charge to 100%:** Off by default.
-  * Off: charging stops near 90% (4.1 V), which is kinder to the battery.
-  * On: it fills to 4.2 V.
-
-### Watching and drafts
-
-* **Watching:** Puffs keeps an eye on your inbox for things waiting on
-  you. An orange badge at the top of home shows how many.
-  * Tap the badge for a card. Answer Yes (green) or No (red) by tapping,
-    or press BOOT and say it.
-* **Drafts only, never sent:** A yes makes a draft reply. Puffs never
-  sends mail.
-  * Three bouncing dots show while the first draft is written.
-* **Talking about a draft:** Tap Change (or press BOOT). It's a
-  conversation, styled like Chat:
-  * The draft dims behind the bubbles.
-  * A pulsing purple mic at the bottom shows the mic is open.
-  * Your words appear live in a blue bubble.
-  * Puffs answers in a grey bubble and says it aloud. Then the mic opens
-    again.
-  * Ask for a change and the draft updates. Ask a question ("what's an
-    F5?") and Puffs just answers it.
-* **Buttons:** One style everywhere. No is red; Yes and Looks good are
-  green. Every button bounces when you tap it.
-* **Close it:** Swipe up from the bar at the bottom.
-
-## Buttons and gestures
-
-| Do this | It does |
-|---|---|
-| Press BOOT and talk | **Ask Claude.** A pause sends it |
-| Press BOOT while it listens | Stop: sends what you said, or cancels |
-| Press PWR | **Recording** (always-on) on or off |
-| Hold PWR several seconds | Power off |
-| Tap the screen, double-tap the case, or pick it up | Wakes it |
-| Swipe up | **Apps:** Chat, Pals, Recording, Settings and Light/Dark |
-| Pull down on Apps | Closes it |
-| Swipe down | **Chat:** your latest exchange, drag for older ones |
-| Swipe up in the chat | Closes it |
-| Swipe left or right on Pals | The next pal |
-| Swipe up from the bottom of Pals or Settings | Back home |
-| Say "Hey Muse", then talk | **Wake word:** ask Claude (milestone 6, plugged in) |
-
-## The critters and their poses
-
-Pick one on the Pals page: **Tansy** the fox, **Flurry** the snowman or
-**Juniper** the reindeer. All three have the same cartoon poses.
-
-| Pose | | When you see it |
-|---|---|---|
-""")
+    md = [MD_HEAD, "\n" + WHAT_IT_IS]
+    md.append(SETUP.replace("{PARTS}", parts_table()).replace("{REPO}", REPO))
+    md.append(pic(USING).replace("{CARDS}", cards + "\n"))
+    md.append(PALS_HOWTO)
     for st, label, text in POSES:
         md.append(f"| {label} | ![{label}]({md_img['tansy-' + st]}) | {text} |\n")
-    if "tansy-sleep8" in md_img:
-        md.append(f"\n![8-color doze]({md_img['tansy-sleep8']})\n\nDozing in 8 colors saves power, with the critter as a dithered picture. It's off by default for now (`CONFIG_PUFFS_DOZE_8_COLOR`).\n")
-    md.append("""
-## Power and sleep
-
-* **Battery care:** The board has its own charger chip (an AXP2101).
-  Plug in USB-C and it charges the battery for you.
-  * It charges gently at 200 mA and stops near 90% unless Settings >
-    Device > Charge to 100% is on.
-  * The chip slows charging itself if it gets hot.
-  * Below 3.3 V on battery, Puffs saves what it's doing and turns off
-    cleanly.
-  * Before you plug a battery in, check that its red wire lines up with
-    the + mark on the board's connector. Some cells come wired the other
-    way round.
-
-* **Plugged in:**
-  * Never sleeps deeply.
-  * Dozes after 1 minute (dimmed).
-  * Screen off after 10 more minutes.
-* **On battery:**
-  * Dozes after 1 minute.
-  * Deep sleep after 1 more minute: almost no power.
-* **Waking up:**
-  * BOOT, a screen tap or picking it up wakes it in a second or two.
-  * Each time it wakes, the z's fade, it shakes its head and waves at you.
-  * Every 5 minutes it checks for a quarter second whether it's been
-    plugged in.
-  * Motion is watched by the motion chip itself, not the main processor.
-
-## On your Mac
-
-Two small Python programs in `companion/`, run from their own virtual
-environment. Sign in to Claude once with `ant auth login` (or set
-`ANTHROPIC_API_KEY`).
-
-```bash
-cd companion
-python3 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements.txt
-ant auth login
-.venv/bin/python puffs_bridge.py     # leave it running
-.venv/bin/python puffs_sync.py       # collects recordings while it's plugged in
-```
-
-* **puffs_sync.py:** Collects recordings over Wi-Fi when the keychain is
-  plugged in, transcribes them with whisper.cpp, and writes Markdown.
-  * It copies the audio over even before whisper.cpp is set up; the
-    keychain keeps its copy until it's transcribed.
-* **puffs_bridge.py:** Answers quick asks.
-  * Captions, transcript and Claude.
-  * The weather (Apple Weather via a Shortcut called "Puffs Weather") and
-    today's suggestion (`Today.md` in the vault).
-  * Mac jobs started with `puffs_bridge.py run -- <command>`, which show the
-    working pose and ping when done.
-  * Each time the keychain checks in, the bridge notes its address in
-    `~/.config/puffs/board_ip`.
-
-### Tools
-
-In `tools/`, run with `python3`:
-
-* **puffs_upload_pals.py:** Sends new pal animations over Wi-Fi, so the
-  card can stay in the keychain.
-  * Files go to `puffs/sprites/<pal>.new` and swap in once they've all
-    arrived. The old set is kept as `<pal>.old-N`; nothing is deleted.
-* **puffs_wifi_test.py:** Status, the file list, and a copy of one
-  recording. It never deletes anything or prints secrets.
-* **set_sync_token.py:** Writes one random sync token to both the firmware
-  settings and the Mac config.
-* **Finding the keychain:** The tools try `puffs.local` first, then the
-  address the bridge last saw (`board_ip`), because the router can hand
-  out a new one. `--host` overrides both. Nothing is hardcoded.
-
-### What you can ask it to do
-
-* **Your notes:** "What did Dana say about Friday?" It searches and reads
-  your vault, past conversations included.
-  * "Add that to my trip notes" adds to a note, or updates it and keeps
-    the rest.
-* **Lists:** "Add a Lego set to the Christmas list."
-* **Email drafts:** "Draft a reply to Dana saying Friday works."
-  * Ask for changes and it revises the same draft, so there's only ever
-    one version.
-  * Drafts land in the vault, and in Gmail's or Fastmail's Drafts folder if
-    you set up mail accounts. Nothing is ever sent.
-  * With several accounts, say which: "from my work email".
-* **Calendar:** "What's on tomorrow?" It reads Calendar.app on your Mac.
-* **The web:** "When does the hardware store close?" At most two searches
-  a question.
-* **Your style:** Put your writing rules in `Style.md` in the vault, and
-  drafts and answers follow them. Answers stay short for the small screen.
-
-### What lands in your Puffs vault
-
-Puffs gets its own Obsidian vault, `~/Documents/Puffs` by default (in
-Obsidian: "Open folder as vault"). Every conversation, note and transcript
-lands there. Change the path in `~/.config/puffs/config.json` on your Mac.
-
-| File | What's in it |
-|---|---|
-| `Daily/<date>.md` | Always-on transcripts by time |
-| `Conversations/<date>.md` | Every quick ask: your question and Claude's answer |
-| `Log.md` | One line per thing done, and Mac jobs starting and finishing |
-| `Today.md` | The suggestion shown on the keychain (you or your morning brief write it) |
-| `Notes/<date time> <title>.md` | Each note, when the Notetaker is on: summary, decisions, action items, transcript |
-| `Lists/<name>.md` | Your lists, as checklists |
-| `Drafts/<name>.md` | Email drafts, one file per draft, updated in place |
-| `Style.md` | Your writing rules, if you keep them (you write this one) |
-
-Original audio is kept in `~/Puffs/audio`.
-
-## Privacy
-
-* **Speech:** Becomes text on your Mac. No cloud speech services.
-* **Claude (Anthropic):** Gets text only: your questions, transcripts to
-  summarize, and the bits of your notes, lists or calendar it looks up to
-  answer you.
-* **Wake word:** Runs on the keychain. Nothing leaves until it hears "Hey Muse".
-* **Git:** No keys, Wi-Fi passwords or personal details. Secrets live in
-  `firmware/config/secrets.cfg` and `~/.config/puffs/config.json` (both
-  ignored), and a pre-commit check blocks leaks.
-
-""")
-    md.append(HARDWARE.replace("{PARTS}", parts_table()).replace("{REPO}", REPO))
-    md.append("""
-## Not done yet
-
-* **Later:** Camera, the speaker, the yes/no card in real use, and routing
-  "add to my list" into specific lists.
-* **Security:** Signed requests, so the sync token never crosses Wi-Fi, are
-  built but not merged. Flash encryption is still undecided.
-* **On the board:** The milestone 5 talk build runs with Wi-Fi, at about
-  35 to 37 frames a second with about 90 KB of fast memory free.
-""")
+    md.append(TROUBLE.replace("{REPO}", REPO))
     (DOCS / "GUIDE.md").write_text("".join(md))
 
     # ---------- README.md: the same guide, so the repo's front page explains it
-    body = "".join(md[1:]).replace("## The idea\n\n", "", 1).replace("](guide-images/", "](docs/guide-images/")
-    (ROOT / "README.md").write_text(README_HEAD + body + README_TAIL)
+    body = "".join(md[1:]).replace("](guide-images/", "](docs/guide-images/")
+    (ROOT / "README.md").write_text(README_HEAD + body.lstrip("\n") + README_TAIL)
 
     # ---------- HTML (same text, pictures written into the page)
     page = md_to_html("".join(md), data)
@@ -946,7 +979,7 @@ CSS = """
 /* VOICE: warm, playful gadget manual; short sentences, one idea per row
    IDEA: the keychain's own screens: round amber, cream bubbles, charcoal glass
    PICTURE: the device in the hero, then each screen beside its words
-   COLOUR and TYPE: cream ground, charcoal hero, amber lead, green only for always-on; Nunito
+   COLOUR and TYPE: cream ground, charcoal hero, amber lead; Nunito
    LAYOUT: hero, sticky menu, alternating picture/text rows, critter picker, tables */
 :root{color-scheme:light dark;--bg:light-dark(#fbf6ee,#151210);--panel:light-dark(#fff,#201b17);--ink:light-dark(#2a2420,#f3ede4);--muted:light-dark(#6f655b,#b9ae9f);--amber:#f2be4a;--orange:#ee8a2a;--green:#2fb85c;--line:light-dark(#eadfce,#332b25);--code:light-dark(#f3eadc,#2a231e)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -1055,7 +1088,7 @@ def md_to_html(md: str, data) -> str:
     per ## heading, and a picture-beside-text row per ### block."""
     def img_tag(alt, path):
         key = Path(path).stem
-        cls = ' class="device"' if key in ("walkie", "pwr") else ""
+        cls = ' class="device"' if key == "device" else ""
         return f'<img{cls} src="{data[key]}" alt="{html.escape(alt)}">'
 
     lines = md.split("\n")
@@ -1065,7 +1098,7 @@ def md_to_html(md: str, data) -> str:
     while i < len(lines):
         ln = lines[i]
         if ln.startswith("# "):
-            if ":" in ln and ln[2:].split(":")[0] in ("Software", "Hardware"):
+            if ":" in ln and ln[2:].split(":")[0] in ("Setup", "Using it"):
                 name, sub = ln[2:].split(":", 1)
                 cur = {"part": name.strip(), "sub": sub.strip(), "tokens": []}
                 sections.append(cur)
@@ -1169,7 +1202,7 @@ def md_to_html(md: str, data) -> str:
                     o.append(bullets(v, data))
         return "".join(o)
 
-    TAGS = {"Walkie-talkie": "", "Note-taking": "", "Always-on": " green"}
+    TAGS = {}
     out, nav, flip = [], [], False
     idea = ""
     for sec in sections:
@@ -1181,11 +1214,9 @@ def md_to_html(md: str, data) -> str:
                        f'<h2>{html.escape(sec["sub"][0].upper() + sec["sub"][1:])}</h2>' + (f"<p>{lede}</p>" if lede else "") + "</div></section>")
             continue
         title, tokens = sec["title"], sec["tokens"]
-        if title == "The critters and their poses":
-            tokens = [t for t in tokens if not (t[0] == "p" and t[1].startswith("Dozing in 8 colors"))]
-        if title == "The idea":
+        if title == "What it is":   # its words go in the hero; its list stays as a section
             idea = " ".join(v for k, v in tokens if k == "p")
-            continue
+            tokens = [t for t in tokens if t[0] != "p"]
         sid = slug(title)
         nav.append(f'<a href="#{sid}">{html.escape(title)}</a>')
         body = []
@@ -1217,22 +1248,18 @@ def md_to_html(md: str, data) -> str:
                 body.append(f'<div class="{cls}">{render_tokens(imgs)}<div>{head}{render_tokens(rest)}</div></div>')
             else:
                 body.append((f'<div class="sub">{head}</div>' if head else "") + render_tokens(rest))
-        if title == "The critters and their poses":
-            s8 = data.get("tansy-sleep8")
-            if s8:
-                body.append(f'<div class="doze"><img src="{s8}" alt="8-color doze"><p class="lede">Dozing in 8 colors saves power, with the critter as a dithered picture. It&#39;s off by default for now (<code>CONFIG_PUFFS_DOZE_8_COLOR</code>).</p></div>')
-        alt = ' class="alt"' if title in ("The critters and their poses", "Wake word", "Apps", "Power and sleep", "Privacy", "Putting it together", "How it talks to Claude") else ""
+        alt = ' class="alt"' if title in ("What it is", "Flashing the firmware", "Talking to your pal", "The app drawer", "Battery and sleep", "The pals and their moods") else ""
         out.append(f'<section id="{sid}"{alt}><div class="wrap"><h2>{html.escape(title)}</h2>{"".join(body)}</div></section>')
 
     hero = (f'<header class="hero"><div class="wrap"><div><h1>Puffs, a pocket pal that <span>keeps everything yours</span></h1>'
             f"<p>{idea}</p>"
-            '<div class="pills"><span>Round 1.75" AMOLED</span><span>Speech stays on your Mac</span><span>Markdown into Obsidian</span><span>Only text goes to Claude</span></div></div>'
-            f'<figure><img src="{data["walkie"]}" alt="The keychain, with the BOOT button circled"></figure></div></header>')
+            '<div class="pills"><span>Round 1.75" AMOLED</span><span>Speech stays on your Mac</span><span>Drafts, never sent</span><span>Only text goes to Claude</span></div></div>'
+            f'<figure><img src="{data["device"]}" alt="The keychain listening, with the BOOT button circled"></figure></div></header>')
     return ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            "<title>Puffs: what it does</title>"
-            '<meta name="claude:search" content="A feature guide for a round-screen keychain companion with a fuzzy animated critter, '
-            'similar to Meta Muse. It shows each way to talk to it, every gesture beside the screen it leads to, and every pose for three critters. '
+            "<title>Puffs: the guide</title>"
+            '<meta name="claude:search" content="The user guide for Puffs, a privacy-first round-screen keychain pal that talks to a bridge on your Mac. '
+            'Parts, flashing, Mac setup, talking to it, the app drawer, Watching and drafts, settings, battery care, making pals and troubleshooting. '
             'Warm cream and amber pages with round screen pictures, like a friendly gadget manual.">'
             '<link rel="preconnect" href="https://fonts.googleapis.com">'
             '<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;800;900&display=swap" rel="stylesheet">'
