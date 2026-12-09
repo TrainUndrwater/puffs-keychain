@@ -70,7 +70,9 @@ static volatile bool s_speaking, s_listening, s_working;
 // the draft conversation (Chat style): what you said and what Puffs answered
 static char s_cv_heard[200], s_cv_say[260];
 static volatile bool s_cv_new;   // the worker filled them in
-static volatile bool s_cv_on;    // the draft conversation is open (the worker can't see the view)
+static volatile bool s_cv_on;
+static char s_cv_part[200];       // live words so far (the Mac's rough pass), while you talk
+static volatile bool s_cv_part_new;    // the draft conversation is open (the worker can't see the view)
 static volatile bool s_poll_now;
 
 // ------------------------------------------------------------------ http
@@ -245,10 +247,32 @@ static const int16_t *mic_listen(size_t *n)
     audio_ptt_begin();
     int64_t t0 = now_ms();
     bool heard = false;
+    // live words (drafts): the new audio goes to the Mac about once a second
+    // and its rough transcript grows your bubble while you talk
+    bool live = s_cv_on;
+    char sid[20], lpath[64], ltext[200];
+    snprintf(sid, sizeof(sid), "w%lld", (long long)(t0 % 100000000));
+    size_t sent = 0;
+    int64_t next_part = t0 + 1000;
+    s_cv_part[0] = 0;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(50));
         int64_t t = now_ms() - t0;
         if (s_hush) break;
+        if (live && heard && now_ms() >= next_part) {
+            next_part = now_ms() + 900;
+            size_t have = 0;
+            const int16_t *pk = audio_ptt_peek(&have);
+            if (pk && have > sent) {
+                snprintf(lpath, sizeof(lpath), "/watch/partial?s=%s", sid);
+                int got = request(lpath, HTTP_METHOD_POST, NULL, 0, pk + sent, (int)((have - sent) * 2), ltext, sizeof(ltext) - 1, 3000);
+                sent = have;
+                if (got > 0) {
+                    ltext[got] = 0;
+                    if (*ltext && strcmp(ltext, s_cv_part)) { strlcpy(s_cv_part, ltext, sizeof(s_cv_part)); s_cv_part_new = true; }
+                }
+            }
+        }
         if (audio_voice_run_ms() > 250) heard = true;
         if (heard && audio_quiet_ms() >= LISTEN_END_MS) break;   // a real pause, not a breath (owner 9 Dec)
         if (!heard && t > 6000) break;
@@ -256,6 +280,10 @@ static const int16_t *mic_listen(size_t *n)
     }
     const int16_t *pcm = audio_ptt_end(n);
     s_listening = false;
+    if (live && sent) {   // the Mac can stop its rough passes
+        snprintf(lpath, sizeof(lpath), "/watch/partial?s=%s&end=1", sid);
+        request(lpath, HTTP_METHOD_POST, NULL, 0, NULL, 0, ltext, sizeof(ltext) - 1, 2000);
+    }
     audio_chime(false);   // "stopped listening"
     ESP_LOGI(TAG, "listened %u samples (voice %d, ends after %d ms quiet)", (unsigned)*n, heard, LISTEN_END_MS);
     return heard && !s_hush ? pcm : NULL;
@@ -459,6 +487,7 @@ static lv_obj_t *button(lv_obj_t *parent, int w, int h, uint32_t color, const ch
     lv_obj_t *b = box(parent, w, h, LV_RADIUS_CIRCLE, color);
     lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(b, 8);
+    lv_obj_add_flag(parent, LV_OBJ_FLAG_OVERFLOW_VISIBLE);   // the bounce may grow past its row: don't clip it
     bounce_t *k = heap_caps_calloc(1, sizeof(*k), MALLOC_CAP_SPIRAM);
     if (k) {
         *k = (bounce_t){ cb, ud, b };
@@ -493,7 +522,8 @@ static lv_obj_t *s_card, *s_card_pill, *s_card_q, *s_card_title;
 static lv_obj_t *s_draft, *s_dr_head, *s_dr_saved, *s_dr_scroll, *s_dr_subject, *s_dr_body,
                 *s_dr_btns, *s_dr_mic, *s_dr_heard, *s_dr_status;
 static lv_obj_t *s_dr_conv, *s_dr_ring, *s_dr_glyph, *s_cv_you, *s_cv_pal;
-static lv_obj_t *s_dr_typing;   // "writing your draft": three dots in a bubble
+static lv_obj_t *s_dr_typing;
+static lv_obj_t *live_lbl;   // your live words bubble this turn   // "writing your draft": three dots in a bubble
 static lv_obj_t *s_list;
 
 int watch_count(void) { return s_d.count; }
@@ -685,6 +715,7 @@ static void dr_change_cb(lv_event_t *e)
     lv_obj_set_style_opa(s_dr_scroll, 51, 0);   // ~20%: readable, but no fighting the bubbles
     lv_obj_clean(s_dr_conv);
     s_cv_you = s_cv_pal = NULL;
+    live_lbl = NULL;
     s_cv_new = false;
     hide(s_dr_conv, false);
     hide(s_dr_btns, true);
@@ -1228,10 +1259,23 @@ static void cv_tick(void)
     // listening: your blue bubble appears and breathes until the words come back
     // s_cv_you / s_cv_pal here are the typing rows (deleted when the words arrive)
     if (s_listening && !s_cv_you) s_cv_you = cv_typing(true);   // you're talking
-    if (!s_listening && s_cv_you && !s_working && !s_cv_new) { lv_obj_delete(s_cv_you); s_cv_you = NULL; }   // nothing said
+    if (s_cv_part_new && s_cv_you && (s_listening || s_working) && !s_cv_new) {   // your words, growing as you talk
+        s_cv_part_new = false;
+        if (!live_lbl) {
+            lv_obj_delete(s_cv_you);
+            live_lbl = cv_bubble(s_cv_part, true);
+            s_cv_you = lv_obj_get_parent(lv_obj_get_parent(live_lbl));   // its row
+        } else {
+            lv_label_set_text(live_lbl, s_cv_part);
+            lv_obj_update_layout(s_dr_conv);
+            lv_obj_scroll_to_y(s_dr_conv, LV_COORD_MAX, LV_ANIM_ON);
+        }
+    }
+    if (!s_listening && s_cv_you && !s_working && !s_cv_new && !live_lbl) { lv_obj_delete(s_cv_you); s_cv_you = NULL; }   // nothing said
     if (s_working && !s_cv_new && !s_cv_pal) s_cv_pal = cv_typing(false);   // Puffs is thinking
     if (s_cv_new) {
         s_cv_new = false;
+        live_lbl = NULL;   // the final words replace the rough ones
         if (s_cv_you) lv_obj_delete(s_cv_you);
         if (s_cv_pal) lv_obj_delete(s_cv_pal);
         if (*s_cv_heard) cv_bubble(s_cv_heard, true);

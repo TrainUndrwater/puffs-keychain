@@ -1117,6 +1117,16 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 if path == "/watch/draft":
                     d = watcher.make_draft(iid)
                     return js(self._draft_out(d))
+                if path == "/watch/partial":   # live words while you talk to a card or a draft
+                    sid = (q.get("s") or [""])[0][:24]
+                    data = self._read_body() or b""
+                    if sid and sid not in live._sessions:
+                        live.start(sid)
+                        live.feed(sid, b"\0" * 44)   # where the keychain's WAV header would be
+                    live.feed(sid, data)
+                    if (q.get("end") or [""])[0] == "1":
+                        live.stop(sid)
+                    return self._reply(200, device_text(live.text(sid)).encode()[:200])
                 if path in ("/watch/change", "/watch/yesno", "/watch/voice"):
                     body = self._read_body()
                     if not body or len(body) < 44 + 3200:
