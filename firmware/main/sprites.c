@@ -461,99 +461,6 @@ static void stamp_overlay(uint8_t *buf, int w, int h)
     }
 }
 
-
-// ------------------------------------------------------------ state glow
-//
-// A soft glow in the state's colour around the edge of the glass, behind the
-// pal (only black pixels are painted), cross-fading over ~0.3 s when the state
-// changes instead of snapping (muse learnings item 3, 9 Dec).
-#define GLOW_W    30        // px in from the edge
-#define GLOW_PEAK 0.55f     // brightness at the very edge
-#define GLOW_FADE_US 300000
-static uint8_t *s_glow_a;   // alpha 0..32 for each pixel of the band, row by row
-static int16_t *s_glow_sp;  // per row: left x0, x1, right x0, x1
-static int s_glow_w, s_glow_h;
-static float s_glow_rgb[3], s_glow_from[3], s_glow_to[3];
-static int64_t s_glow_t0;
-static sprite_state_t s_glow_state = SPR_COUNT;
-
-static uint32_t glow_rgb_of(sprite_state_t st)
-{
-    switch (st) {
-    case SPR_IDLE:      return 0x6E5AA8;   // soft lavender
-    case SPR_LISTENING: return SPRITES_VOICE_RGB;
-    case SPR_THINKING:  return 0xE0A040;   // warm amber
-    case SPR_WORKING:   return 0x3FB8B0;   // teal
-    default:            return 0;          // no glow
-    }
-}
-
-static bool glow_build(int w, int h)
-{
-    if (s_glow_a && s_glow_w == w && s_glow_h == h) return true;
-    heap_caps_free(s_glow_a); heap_caps_free(s_glow_sp);
-    s_glow_a = NULL; s_glow_sp = heap_caps_malloc((size_t)h * 4 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    if (!s_glow_sp) return false;
-    float r = (w < h ? w : h) / 2.0f, ri = r - GLOW_W, cx = w / 2.0f, cy = h / 2.0f;
-    size_t n = 0;
-    for (int y = 0; y < h; y++) {
-        float dy = y + 0.5f - cy, dy2 = dy * dy;
-        int16_t *sp = s_glow_sp + 4 * y;
-        if (dy2 >= r * r) { sp[0] = sp[1] = sp[2] = sp[3] = 0; continue; }
-        int xo = (int)sqrtf(r * r - dy2), xi = dy2 < ri * ri ? (int)sqrtf(ri * ri - dy2) : 0;
-        sp[0] = (int16_t)(cx - xo < 0 ? 0 : cx - xo); sp[1] = (int16_t)(cx - xi);
-        sp[2] = (int16_t)(cx + xi); sp[3] = (int16_t)(cx + xo > w ? w : cx + xo);
-        n += (sp[1] - sp[0]) + (sp[3] - sp[2]);
-    }
-    s_glow_a = heap_caps_malloc(n ? n : 1, MALLOC_CAP_SPIRAM);
-    if (!s_glow_a) return false;
-    size_t k = 0;
-    for (int y = 0; y < h; y++) {
-        int16_t *sp = s_glow_sp + 4 * y;
-        float dy = y + 0.5f - cy;
-        for (int part = 0; part < 2; part++)
-            for (int x = sp[2 * part]; x < sp[2 * part + 1]; x++) {
-                float dx = x + 0.5f - cx, d = r - sqrtf(dx * dx + dy * dy);   // px in from the edge
-                float t = d <= 0 ? 1.0f : d >= GLOW_W ? 0.0f : 1.0f - d / GLOW_W;
-                s_glow_a[k++] = (uint8_t)(t * t * GLOW_PEAK * 32.0f + 0.5f);
-            }
-    }
-    s_glow_w = w; s_glow_h = h;
-    return true;
-}
-
-// true if anything was painted (the rows then need a full wipe next time)
-static bool stamp_glow(uint8_t *buf, int w, int h, sprite_state_t st)
-{
-    int64_t now = esp_timer_get_time();
-    if (st != s_glow_state) {   // start a cross-fade from wherever the colour is now
-        uint32_t to = glow_rgb_of(st);
-        for (int c = 0; c < 3; c++) { s_glow_from[c] = s_glow_rgb[c]; s_glow_to[c] = (to >> (16 - 8 * c)) & 0xFF; }
-        s_glow_t0 = now;
-        s_glow_state = st;
-    }
-    float f = (now - s_glow_t0) / (float)GLOW_FADE_US;
-    if (f > 1) f = 1;
-    f = f * f * (3 - 2 * f);   // ease in and out
-    for (int c = 0; c < 3; c++) s_glow_rgb[c] = s_glow_from[c] + (s_glow_to[c] - s_glow_from[c]) * f;
-    if (s_glow_rgb[0] + s_glow_rgb[1] + s_glow_rgb[2] < 3) return false;
-    if (!glow_build(w, h)) return false;
-    uint16_t lut[33];
-    for (int a = 0; a <= 32; a++)
-        lut[a] = lv_color_to_u16(lv_color_make((uint8_t)(s_glow_rgb[0] * a / 32), (uint8_t)(s_glow_rgb[1] * a / 32),
-                                               (uint8_t)(s_glow_rgb[2] * a / 32)));
-    uint16_t *px = (uint16_t *)buf;
-    const uint8_t *al = s_glow_a;
-    for (int y = 0; y < h; y++) {
-        const int16_t *sp = s_glow_sp + 4 * y;
-        uint16_t *row = px + (size_t)y * w;
-        for (int part = 0; part < 2; part++)
-            for (int x = sp[2 * part]; x < sp[2 * part + 1]; x++, al++)
-                if (*al && row[x] == 0) row[x] = lut[*al];
-    }
-    return true;
-}
-
 // ------------------------------------------------------- quick-ask stills
 //
 // While a quick ask runs on home (SPRITES_HOLD_TALK), Wi-Fi is busy and the
@@ -799,8 +706,6 @@ static void player_task(void *arg)
             for (int y = 0; s_span[slot] && y < s_h; y++) { s_span[slot][2 * y] = 0; s_span[slot][2 * y + 1] = s_w; }
             if (--fade_left == 0) { heap_caps_free(fade_from); fade_from = NULL; }
         }
-        bool glowed = !s_low_color && stamp_glow(s_buf[slot], s_w, s_h, cur);
-        if (glowed && !(s_ov_on || s_r2_on || s_voice_on)) spans_full(slot);
         if (s_ov_on || s_r2_on || s_voice_on) {
             stamp_overlay(s_buf[slot], s_w, s_h);
             // the ring, band and arc sit outside the pal's own row spans: mark
