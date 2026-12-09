@@ -576,6 +576,7 @@ static int s_pal_i;
 // plain copy per frame, no live resampling or recolouring.
 #define PAL_BIG   290
 #define PAL_SMALL 130
+#define PAL_PAGE  300   // page spacing: neighbours peek ~80 px in at the edges
 static uint16_t *s_pal_px[PALS_N][2];
 static lv_image_dsc_t s_pal_dsc[PALS_N][2];
 static bool s_pal_tried[PALS_N];
@@ -610,7 +611,7 @@ static const lv_image_dsc_t *pal_still_sized(int i, int big)
         int w, h;
         uint8_t *full = sprites_load_still(PAL_DIR[i], &w, &h);
         if (full) {
-            for (int k = 0; k < 2; k++) {
+            for (int k = 1; k < 2; k++) {   // only the full-size picture is used now
                 int n = k ? PAL_BIG : PAL_SMALL;
                 s_pal_px[i][k] = scale_still((const uint16_t *)full, w, h, n, k ? 256 : 102);   // neighbours at 40%
                 if (s_pal_px[i][k])
@@ -629,11 +630,11 @@ static const lv_image_dsc_t *pal_still(int i) { return pal_still_sized(i, 1); }
 static void pals_show(void)
 {
     // slot 0: left neighbour, 1: centre, 2: right neighbour
-    static const int cx[3] = { 233 - 215, 233, 233 + 215 };
-    static const int size[3] = { PAL_SMALL, PAL_BIG, PAL_SMALL };   // centre picture clear of the name above
+    static const int cx[3] = { 233 - PAL_PAGE, 233, 233 + PAL_PAGE };   // whole pages, edges peek in
+    static const int size[3] = { PAL_BIG, PAL_BIG, PAL_BIG };   // centre picture clear of the name above
     for (int k = 0; k < 3; k++) {
         int i = (s_pal_i + k - 1 + PALS_N) % PALS_N;
-        const lv_image_dsc_t *d = pal_still_sized(i, k == 1);
+        const lv_image_dsc_t *d = pal_still_sized(i, 1);   // every page full size: the next one slides in as it is
         if (d) {
             lv_image_set_src(s_pal_img[k], d);   // already the right size: drawn 1:1
             lv_obj_set_size(s_pal_img[k], size[k], size[k]);
@@ -674,6 +675,7 @@ static void pal_glide_done(lv_anim_t *a)
     (void)a;
     if (s_pal_go) {
         s_pal_i = (s_pal_i + s_pal_go + PALS_N) % PALS_N;
+        ESP_LOGI("nav", "pals: now %s", PAL_NAME[s_pal_i]);
         lv_obj_set_style_translate_x(s_pal_row, 0, 0);
         pals_show();
     }
@@ -700,7 +702,12 @@ static void pals_swipe_cb(lv_event_t *e)
     case LV_EVENT_PRESSING:
         if (active) {
             gp_track(&tr, lv_tick_get(), p.x);
-            lv_obj_set_style_translate_x(s_pal_row, p.x - p0.x, 0);
+            int dx = p.x - p0.x;
+            lv_obj_set_style_translate_x(s_pal_row, dx, 0);
+            // the name follows whichever page is mostly in view
+            int near = dx < -PAL_PAGE / 2 ? 1 : dx > PAL_PAGE / 2 ? -1 : 0;
+            const char *nm = PAL_NAME[(s_pal_i + near + PALS_N) % PALS_N];
+            if (strcmp(lv_label_get_text(s_pal_title), nm)) lv_label_set_text(s_pal_title, nm);
         }
         break;
     case LV_EVENT_RELEASED:
@@ -709,12 +716,13 @@ static void pals_swipe_cb(lv_event_t *e)
         active = false;
         int dx = p.x - p0.x;
         float rest = gp_project((float)dx, gp_velocity(&tr));
-        s_pal_go = rest < -107 ? 1 : rest > 107 ? -1 : 0;
+        s_pal_go = rest < -PAL_PAGE / 2 ? 1 : rest > PAL_PAGE / 2 ? -1 : 0;
+        ESP_LOGI("nav", "pals swipe: dx %d, projected %d, go %d", dx, (int)rest, s_pal_go);
         lv_anim_t a;
         lv_anim_init(&a);
         lv_anim_set_var(&a, s_pal_row);
         lv_anim_set_exec_cb(&a, pal_slide_exec);
-        lv_anim_set_values(&a, dx, -s_pal_go * 215);
+        lv_anim_set_values(&a, dx, -s_pal_go * PAL_PAGE);
         lv_anim_set_duration(&a, s_pal_go ? 200 : 260);
         lv_anim_set_path_cb(&a, s_pal_go ? lv_anim_path_ease_out : lv_anim_path_overshoot);
         lv_anim_set_completed_cb(&a, pal_glide_done);
