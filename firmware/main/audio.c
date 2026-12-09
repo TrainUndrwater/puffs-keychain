@@ -25,7 +25,7 @@ static const char *TAG = "audio";
 #define IN_CHANNELS     2          // ES7210 delivers MIC1 / MIC2 as L / R
 #define PREROLL_SAMPLES (SAMPLE_RATE * CONFIG_PUFFS_PREROLL_MS / 1000)
 #define STREAM_BYTES    (256 * 1024)   // ~8 s of slack for slow SD writes
-#define FILE_BUF_BYTES  (16 * 1024)   // stdio buffer: fewer, bigger SD writes
+#define FILE_BUF_BYTES  (8 * 1024)    // stdio buffer: fewer, bigger SD writes (8 KB: internal RAM is for Wi-Fi)
 #define MIN_FREE_AMBIENT (64ULL << 20)
 #define MIN_FREE_NOTE    (8ULL << 20)
 #ifdef CONFIG_PUFFS_SPEAKER
@@ -204,7 +204,7 @@ static void preroll_push(const int16_t *s, size_t n)
     s_preroll_fill = (s_preroll_fill + n > PREROLL_SAMPLES) ? PREROLL_SAMPLES : s_preroll_fill + n;
 }
 
-static uint8_t s_txbuf[sizeof(msg_hdr_t) + MSG_MAX_PAYLOAD];
+static EXT_RAM_BSS_ATTR uint8_t s_txbuf[sizeof(msg_hdr_t) + MSG_MAX_PAYLOAD];   // PSRAM: only memcpy'd
 
 static bool send_msg(msg_type_t type, rec_kind_t kind, const void *data, size_t len, TickType_t wait)
 {
@@ -370,7 +370,7 @@ static void capture_task(void *arg)
 
 static void writer_task(void *arg)
 {
-    uint8_t *rx = heap_caps_malloc(sizeof(msg_hdr_t) + MSG_MAX_PAYLOAD, MALLOC_CAP_INTERNAL);
+    uint8_t *rx = heap_caps_malloc(sizeof(msg_hdr_t) + MSG_MAX_PAYLOAD, MALLOC_CAP_SPIRAM);
     char *filebuf = heap_caps_malloc(FILE_BUF_BYTES, MALLOC_CAP_INTERNAL);
     assert(rx && filebuf);
 

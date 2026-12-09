@@ -48,7 +48,7 @@ BRIDGE_DEFAULTS = {
     "bridge_port": 8765,
     "brain": "api",                # "api" (straight to Claude), "claude-code" (can edit files), or "command"
     "claude_bin": "claude",
-    "claude_tools": "Read,Write,Edit,Glob,Grep",
+    "claude_tools": "Read(./**),Write(./**),Edit(./**),Glob,Grep",   # vault only
     "api_model": "claude-opus-5-5",
     "brain_cmd": "",               # for brain = "command": reads prompt on stdin
     "tts": "say",                  # "say" (macOS voice) or "command"
@@ -317,13 +317,15 @@ class Brain:
     def _claude_code(self, text: str) -> str:
         # Claude Code in headless mode, working inside your vault, with file
         # tools only (no shell). --resume keeps a short-term conversation.
-        cmd = [self.cfg["claude_bin"], "-p", text, "--output-format", "json",
+        cmd = [self.cfg["claude_bin"], "-p", "--output-format", "json",
                "--permission-mode", "acceptEdits",
                "--allowedTools", self.cfg["claude_tools"],
+               # file tools stay in the vault; no shell, web, or ~/.config
+               "--disallowedTools", "Bash,WebFetch,WebSearch,Read(~/.config/**),Read(~/.ssh/**)",
                "--append-system-prompt", VOICE_STYLE + FILES_STYLE + self.context()]
         if self.session_id:
             cmd += ["--resume", self.session_id]
-        r = subprocess.run(cmd, cwd=self.cfg["vault"], capture_output=True, text=True, timeout=300)
+        r = subprocess.run(cmd, cwd=self.cfg["vault"], input=text, capture_output=True, text=True, timeout=300)
         if r.returncode != 0:
             log(f"claude failed: {r.stderr.strip()[-300:]}")
             return "Sorry, Claude Code ran into a problem on the Mac."
@@ -334,14 +336,18 @@ class Brain:
     def _claude_code_stream(self, text: str):
         """Claude Code with streamed events, so tool use shows as "working".
         Returns the final answer text."""
-        cmd = [self.cfg["claude_bin"], "-p", text, "--output-format", "stream-json", "--verbose",
+        cmd = [self.cfg["claude_bin"], "-p", "--output-format", "stream-json", "--verbose",
                "--permission-mode", "acceptEdits",
                "--allowedTools", self.cfg["claude_tools"],
+               # file tools stay in the vault; no shell, web, or ~/.config
+               "--disallowedTools", "Bash,WebFetch,WebSearch,Read(~/.config/**),Read(~/.ssh/**)",
                "--append-system-prompt", VOICE_STYLE + FILES_STYLE + self.context()]
         if self.session_id:
             cmd += ["--resume", self.session_id]
-        proc = subprocess.Popen(cmd, cwd=self.cfg["vault"], stdout=subprocess.PIPE,
+        proc = subprocess.Popen(cmd, cwd=self.cfg["vault"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True)
+        proc.stdin.write(text)   # the question goes on stdin: never parsed as an option
+        proc.stdin.close()
         answer, working = "", False
         try:
             for line in proc.stdout:
@@ -574,7 +580,7 @@ def synthesize(cfg: dict, text: str) -> bytes:
             cmd = ["say", "-o", str(out), "--file-format=WAVE", f"--data-format=LEI16@{SAMPLE_RATE}"]
             if cfg.get("voice"):
                 cmd += ["-v", cfg["voice"]]
-            subprocess.run(cmd + [text], check=True, capture_output=True)
+            subprocess.run(cmd + ["--", text], check=True, capture_output=True)   # "--": text is never an option
         else:
             subprocess.run(cfg["tts_cmd"].replace("{out}", shlex.quote(str(out))), shell=True,
                            input=text, text=True, check=True, capture_output=True)
@@ -761,6 +767,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
     live = live or LiveCaption(cfg)
 
     class Handler(http.server.BaseHTTPRequestHandler):
+        timeout = 30   # a stalled client can't hold a thread forever
         protocol_version = "HTTP/1.1"   # needed to stream the answer in chunks
         def log_message(self, *a):
             pass
@@ -776,7 +783,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
 
         def _authorized(self) -> bool:
             tok = cfg["token"]
-            return len(tok) >= 16 and hmac.compare_digest(self.headers.get("X-Puffs-Token", ""), tok)
+            got = self.headers.get("X-Puffs-Token", "").encode("utf-8", "replace")
+            return len(tok) >= 16 and hmac.compare_digest(got, tok.encode())
 
         def do_GET(self):
             path, _, query = self.path.partition("?")
@@ -813,7 +821,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
         def _read_body(self, on_chunk=None) -> bytes | None:
             """The keychain streams the question while you hold BOOT (chunked
             upload); a plain Content-Length body works too."""
-            limit = 64 * 1024 * 1024
+            limit = 8 * 1024 * 1024   # a long question is ~1 MB
             if "chunked" not in self.headers.get("Transfer-Encoding", "").lower():
                 n = int(self.headers.get("Content-Length", 0))
                 return self.rfile.read(n) if n <= limit else None
@@ -993,7 +1001,9 @@ def main(argv=None) -> int:
         log("weather: " + (w["spoken"] if w else "no answer from the \"Puffs Weather\" Shortcut yet (see README)"))
     jobs = Jobs()
     jobs.on_done = lambda name: log_activity(cfg, f"Mac job: {name}", "done")
-    srv = http.server.ThreadingHTTPServer(("0.0.0.0", cfg["bridge_port"]),
+    # bind_host: "0.0.0.0" listens on every network; set it to the Mac's LAN IP
+    # in config.json to keep the bridge off other networks (VPN, hotspot)
+    srv = http.server.ThreadingHTTPServer((cfg.get("bind_host") or "0.0.0.0", cfg["bridge_port"]),
                                           make_handler(cfg, Brain(cfg, weather.for_claude), jobs, weather))
     log(f"bridge listening on port {cfg['bridge_port']}, brain = {cfg['brain']}, vault = {cfg['vault']}")
     try:

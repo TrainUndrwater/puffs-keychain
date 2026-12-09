@@ -25,10 +25,18 @@ if args.host:
     base = "http://" + args.host
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def get(path, timeout=60):
     req = urllib.request.Request(base + path, headers={"X-Puffs-Token": token})
     t = time.time()
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with _OPENER.open(req, timeout=timeout) as r:   # no redirects: the token stays here
         return r.read(), time.time() - t
 
 
@@ -47,10 +55,13 @@ real = sorted((f for f in files if f.get("size", 0) > 50_000), key=lambda f: f["
 if not real:
     raise SystemExit("No recordings big enough to test with yet.")
 f = real[0]
+name = Path(f["name"]).name   # never a path from the device
+if name != f["name"] or not name.endswith(".wav"):
+    raise SystemExit("The keychain sent an odd file name; stopping.")
 data, dt = get("/api/files/" + f["name"], 120)
 out = Path.home() / "Puffs" / "wifi-test"
 out.mkdir(parents=True, exist_ok=True)
-(out / f["name"]).write_bytes(data)
+(out / name).write_bytes(data)
 ok = len(data) == f["size"]
 print(f"Copied {f['name']}: {len(data):,} of {f['size']:,} bytes in {dt:.1f} s ({len(data) / dt / 1024:.0f} KB/s) "
       f"-> {out / f['name']}  {'OK' if ok else 'SIZE MISMATCH'}")

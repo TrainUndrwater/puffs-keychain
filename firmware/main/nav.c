@@ -358,6 +358,7 @@ static void drag_cb(lv_event_t *e)
 enum { TILE_CHAT, TILE_PALS, TILE_SETTINGS, TILE_CAMERA, TILES_N };
 
 static lv_obj_t *s_pal_tile_img;
+static lv_obj_t *s_pal_tile_face;
 static uint8_t *s_tile_still;            // current pal's first idle frame, for the Pals tile
 static lv_image_dsc_t s_tile_dsc;
 
@@ -454,13 +455,28 @@ static void build_apps(void)
     s_apps = new_screen();   // opaque, full screen, hidden
     lv_obj_set_style_bg_color(s_apps, lv_color_hex(A_BG), 0);
 
-    app_tile(TILE_CHAT, 123, 160, A_CHAT, LV_SYMBOL_AUDIO, "Chat", false);
+    lv_obj_t *chat = app_tile(TILE_CHAT, 123, 160, A_CHAT, NULL, "Chat", false);
+    // a bold speech bubble (no such glyph in the built-in font): a rounded
+    // body with a square bottom-left corner as its tail
+    lv_obj_t *bub = box(chat, 56, 42, 16, 0xFFFFFF);
+    lv_obj_align(bub, LV_ALIGN_CENTER, 2, -4);
+    lv_obj_t *tail = box(chat, 18, 18, 0, 0xFFFFFF);
+    lv_obj_align_to(tail, bub, LV_ALIGN_BOTTOM_LEFT, 0, 8);
+    lv_obj_t *cut = box(chat, 12, 10, 0, A_CHAT);   // notch so the tail points down-left
+    lv_obj_align_to(cut, tail, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+    for (lv_obj_t *o = bub; o; o = o == bub ? tail : o == tail ? cut : NULL) lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_t *pals = app_tile(TILE_PALS, 233, 160, A_PALS, NULL, "Pals", false);
     lv_obj_set_style_clip_corner(pals, true, 0);
+    // a simple face until the pal's own picture loads from the card
+    s_pal_tile_face = box(pals, 58, 58, LV_RADIUS_CIRCLE, 0xFFFFFF);
+    lv_obj_center(s_pal_tile_face);
+    for (int e = -1; e <= 1; e += 2) {
+        lv_obj_t *eye = box(s_pal_tile_face, 9, 12, LV_RADIUS_CIRCLE, A_PALS);
+        lv_obj_align(eye, LV_ALIGN_CENTER, e * 11, -4);
+    }
     s_pal_tile_img = lv_image_create(pals);
     lv_obj_remove_flag(s_pal_tile_img, LV_OBJ_FLAG_CLICKABLE);
     app_tile(TILE_SETTINGS, 343, 160, A_SET, LV_SYMBOL_SETTINGS, "Settings", false);
-    app_tile(TILE_CAMERA, 123, 290, A_SOON, LV_SYMBOL_IMAGE, NULL, true);   // camera: later
 
     lv_obj_t *bar = box(s_apps, 90, 4, 2, 0x6A6662);   // pull down to close
     at(bar, 233, 446);
@@ -469,10 +485,16 @@ static void build_apps(void)
 // the Pals tile shows the current pal's face (its first idle frame, zoomed in)
 static void apps_tile_refresh(void)
 {
+    if (s_pal_tile_face) lv_obj_add_flag(s_pal_tile_face, LV_OBJ_FLAG_HIDDEN);
+    if (!sprites_active() && s_pal_tile_face) lv_obj_remove_flag(s_pal_tile_face, LV_OBJ_FLAG_HIDDEN);
     if (!sprites_active()) return;
     int w, h;
     uint8_t *still = sprites_load_still(sprites_pal(), &w, &h);
-    if (!still) return;
+    if (!still) {
+        ESP_LOGW("nav", "Pals tile: no picture for %s", sprites_pal());
+        if (s_pal_tile_face) lv_obj_remove_flag(s_pal_tile_face, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
     lv_image_set_src(s_pal_tile_img, NULL);
     heap_caps_free(s_tile_still);
     s_tile_still = still;
@@ -1231,9 +1253,12 @@ static void status_bar_tick(void)
     const char *sym = !p.battery ? LV_SYMBOL_BATTERY_EMPTY
                     : p.percent >= 85 ? LV_SYMBOL_BATTERY_FULL : p.percent >= 60 ? LV_SYMBOL_BATTERY_3
                     : p.percent >= 35 ? LV_SYMBOL_BATTERY_2 : p.percent >= 12 ? LV_SYMBOL_BATTERY_1 : LV_SYMBOL_BATTERY_EMPTY;
-    snprintf(b, sizeof(b), "%s%s", p.usb ? LV_SYMBOL_CHARGE " " : "", sym);
+    // one icon: no battery -> just the bolt on USB; with a battery, the level
+    // plus a bolt only while it charges
+    if (!p.battery) snprintf(b, sizeof(b), "%s", p.usb ? LV_SYMBOL_CHARGE : "");
+    else snprintf(b, sizeof(b), "%s%s", p.charging ? LV_SYMBOL_CHARGE " " : "", sym);
     set_if_changed(s_sb_batt, b);
-    set_color_if_changed(s_sb_batt, !p.battery ? 0x7A746C : p.percent < 12 && !p.usb ? COL_RED : 0x34D36B);
+    set_color_if_changed(s_sb_batt, !p.battery ? 0xFFFFFF : p.percent < 12 && !p.usb ? COL_RED : 0x34D36B);
 }
 
 // --------------------------------------------------------------- public
@@ -1260,9 +1285,7 @@ void nav_init(lv_obj_t *home)
         lv_obj_add_event_cb(panels[i], notes_drag_cb, LV_EVENT_RELEASED, NULL);
         lv_obj_add_event_cb(panels[i], notes_drag_cb, LV_EVENT_PRESS_LOST, NULL);
     }
-    // home: a thin home bar says "swipe up"
-    lv_obj_t *bar = box(s_home, 120, 5, 3, 0x9A9A9A);
-    at(bar, 233, 456);
+    // home has no home bar: the gestures are implied (panels keep theirs)
     apps_tile_refresh();
     lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_PRESSING, NULL);

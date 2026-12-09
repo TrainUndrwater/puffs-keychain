@@ -736,7 +736,15 @@ void avatar_set_always_on(bool on)
         lv_obj_set_style_bg_opa(s_aon_label, sprites_active() ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
         lv_obj_remove_flag(s_aon_label, LV_OBJ_FLAG_CLICKABLE);
         lv_label_set_text(s_aon_label, "Recording");
-        lv_obj_align(s_aon_label, LV_ALIGN_BOTTOM_MID, 0, -(AON_BAND - 20) / 2 - 2);
+        lv_obj_align(s_aon_label, LV_ALIGN_BOTTOM_MID, 0, -(AON_BAND - 20) / 2 - 4);
+        // Faux bold until a bold font lands: the same text again, 1 px right.
+        lv_obj_t *bold = lv_label_create(s_aon_label);
+        lv_obj_set_style_text_font(bold, &lv_font_montserrat_20, 0);
+        lv_obj_set_style_text_color(bold, lv_color_hex(COL_AON), 0);
+        lv_label_set_text(bold, "Recording");
+        lv_obj_set_pos(bold, 1, 0);
+        lv_obj_add_flag(s_aon_label, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+        lv_obj_remove_flag(bold, LV_OBJ_FLAG_CLICKABLE);
         // The ring is a plain circle border, not an arc: an arc on top of the
         // whole screen was re-masked under every fox frame (renders went
         // from ~25 to ~120 ms). A border only touches its 5 px edge rows.

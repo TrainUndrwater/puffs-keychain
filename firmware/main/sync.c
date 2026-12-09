@@ -17,6 +17,10 @@
 #include "power.h"
 #include "wallclock.h"
 #include "storage.h"
+#include "sprites.h"
+#include "esp_timer.h"
+#include <fcntl.h>
+#include <unistd.h>
 
 static const char *TAG = "sync";
 static httpd_handle_t s_server;
@@ -128,15 +132,34 @@ static esp_err_t h_get(httpd_req_t *req)
     FILE *f = fopen(path, "rb");
     if (!f) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "no such file");
     httpd_resp_set_type(req, "audio/wav");
-    char *buf = malloc(8192);
-    size_t n;
-    esp_err_t r = ESP_OK;
-    while (buf && (n = fread(buf, 1, 8192, f)) > 0) {
-        if ((r = httpd_resp_send_chunk(req, buf, n)) != ESP_OK) break;
-    }
     fclose(f);
+    // While a file goes out the pal pauses (no card reads competing), and the
+    // card is read in big multi-sector chunks straight into a DMA buffer.
+    sprites_hold(HOLD_SYNC, true);
+    int fd = open(path, O_RDONLY);
+    size_t cap = 16384;
+    char *buf = heap_caps_malloc(cap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!buf) { cap = 4096; buf = heap_caps_malloc(cap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); }
+    if (!buf) { cap = 8192; buf = malloc(cap); }
+    int64_t t0 = esp_timer_get_time(), t_read = 0;
+    size_t total = 0;
+    ssize_t n;
+    esp_err_t r = ESP_OK;
+    while (buf && fd >= 0) {
+        int64_t t = esp_timer_get_time();
+        n = read(fd, buf, cap);
+        t_read += esp_timer_get_time() - t;
+        if (n <= 0) break;
+        if ((r = httpd_resp_send_chunk(req, buf, n)) != ESP_OK) break;
+        total += n;
+    }
+    if (fd >= 0) close(fd);
     free(buf);
+    sprites_hold(HOLD_SYNC, false);
     if (r == ESP_OK) r = httpd_resp_send_chunk(req, NULL, 0);
+    int ms = (int)((esp_timer_get_time() - t0) / 1000);
+    ESP_LOGI(TAG, "sent %s: %u B in %d ms = %d KB/s (card %d ms, %u B chunks)", name, (unsigned)total, ms,
+             ms ? (int)(total / ms * 1000 / 1024) : 0, (int)(t_read / 1000), (unsigned)cap);
     return r;
 }
 

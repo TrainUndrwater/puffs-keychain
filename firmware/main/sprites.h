@@ -39,3 +39,6 @@ bool sprites_set_pal(const char *pal);       // switch now and remember
 uint8_t *sprites_load_still(const char *pal, int *w, int *h);   // first idle frame, PSRAM; heap_caps_free it
 void sprites_set_ring2(bool on, uint32_t rgb, int inset, int width);   // status ring, stamped too
 void sprites_set_overlay(bool on, uint32_t rgb, int ring_px, int band_px);
+
+// a Wi-Fi file transfer is running: the pal pauses so the card is free
+enum { HOLD_SYNC = 32 };

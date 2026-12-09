@@ -34,6 +34,7 @@ def main() -> None:
     if n == 0:
         new = text.rstrip("\n") + f'\nCONFIG_PUFFS_SYNC_TOKEN="{token}"\n'
     SECRETS.write_text(new)
+    os.chmod(SECRETS, 0o600)   # only you can read it
 
     cfg = json.loads(MAC_CFG.read_text()) if MAC_CFG.exists() else json.loads(EXAMPLE_CFG.read_text())
     if not MAC_CFG.exists():

@@ -62,6 +62,14 @@ def log(msg: str) -> None:
 
 # --------------------------------------------------------------------- device
 
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+_NO_REDIRECT = urllib.request.build_opener(_NoRedirect)
+
 class Device:
     def __init__(self, base: str, token: str, timeout: float = 15):
         self.base = base.rstrip("/")
@@ -73,7 +81,7 @@ class Device:
         if query:
             url += "?" + urllib.parse.urlencode(query)
         req = urllib.request.Request(url, method=method, headers={"X-Puffs-Token": self.token})
-        return urllib.request.urlopen(req, timeout=self.timeout)
+        return _NO_REDIRECT.open(req, timeout=self.timeout)   # never carry the token to another host
 
     def json(self, method: str, path: str, query: dict | None = None):
         with self._req(method, path, query) as r:
@@ -85,10 +93,17 @@ class Device:
     def files(self):
         return self.json("GET", "/api/files").get("files", [])
 
-    def download(self, name: str, dest: Path) -> int:
+    def download(self, name: str, dest: Path, size: int | None = None) -> int:
         tmp = dest.with_suffix(dest.suffix + ".download")
+        cap = (size or 512 * 1024 * 1024) + 64 * 1024   # never more than the listed size
+        got = 0
         with self._req("GET", "/api/files/" + urllib.parse.quote(name)) as r, open(tmp, "wb") as f:
-            shutil.copyfileobj(r, f, 64 * 1024)
+            while chunk := r.read(64 * 1024):
+                got += len(chunk)
+                if got > cap:
+                    tmp.unlink(missing_ok=True)
+                    raise OSError(f"{name}: device sent more than its listed size")
+                f.write(chunk)
         tmp.replace(dest)
         return dest.stat().st_size
 
@@ -333,7 +348,7 @@ def sync_once(cfg: dict, dev: Device) -> int:
             audio_dir = Path(cfg["audio_dir"]) / f"{when:%Y}" / f"{when:%m}"
             audio_dir.mkdir(parents=True, exist_ok=True)
             dest = audio_dir / name
-            size = dev.download(name, dest)
+            size = dev.download(name, dest, item.get("size"))
             if size != item.get("size", size):
                 log(f"{name}: size mismatch ({size} vs {item['size']}), will retry next time")
                 dest.unlink(missing_ok=True)
