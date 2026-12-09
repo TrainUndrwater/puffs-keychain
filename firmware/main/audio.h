@@ -35,6 +35,8 @@ void audio_power_down(void);   // short chirp on the speaker, if fitted
 
 // Push-to-talk capture into memory (not the SD card), for asking Claude.
 void audio_ptt_begin(void);
+void audio_ptt_begin_preroll(void);   // same, starting with the last moment before (hands-free asks)
+int audio_voice_run_ms(void);          // how long voice has been going (0 when quiet)
 // Stops capture; returns the mono 16-bit samples (caller must not free;
 // valid until the next audio_ptt_begin).
 const int16_t *audio_ptt_end(size_t *samples);

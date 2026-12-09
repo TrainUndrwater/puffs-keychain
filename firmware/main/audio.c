@@ -76,6 +76,8 @@ static volatile float s_level = -90, s_level_ch[2] = { -90, -90 };
 #define PTT_MAX_SAMPLES (SAMPLE_RATE * CONFIG_PUFFS_TALK_MAX_SEC_OR_30)
 static int16_t *s_ptt;
 static atomic_bool s_ptt_on;
+static atomic_bool s_ptt_preroll;   // start the next PTT buffer with the pre-roll (hands-free asks)
+static atomic_int s_voice_run_ms;
 static volatile size_t s_ptt_n;
 
 // ---------------------------------------------------------------- public API
@@ -147,6 +149,13 @@ esp_err_t audio_init(void)
     ESP_LOGI(TAG, "mics open: %d Hz, %d ch, gain %d dB", SAMPLE_RATE, IN_CHANNELS, CONFIG_PUFFS_MIC_GAIN_DB);
     return ESP_OK;
 }
+
+void audio_ptt_begin_preroll(void)
+{
+    atomic_store(&s_ptt_preroll, true);
+    audio_ptt_begin();
+}
+int audio_voice_run_ms(void) { return atomic_load(&s_voice_run_ms); }
 
 void audio_ptt_begin(void)
 {
@@ -329,6 +338,7 @@ static void capture_task(void *arg)
         bool voice = level > threshold;
         voice_run_ms = voice ? voice_run_ms + FRAME_MS : (voice_run_ms > FRAME_MS ? voice_run_ms - FRAME_MS : 0);
         quiet_ms = voice ? 0 : quiet_ms + FRAME_MS;
+        atomic_store(&s_voice_run_ms, (int)voice_run_ms);
         atomic_store(&s_quiet_ms, quiet_ms);
 
         int sess = atomic_load(&s_session);
@@ -382,6 +392,13 @@ static void capture_task(void *arg)
         wake_feed(mono, FRAME_SAMPLES);   // no-op unless shelf mode is listening
 
         // --- push-to-talk question for Claude
+        if (atomic_load(&s_ptt_on) && atomic_exchange(&s_ptt_preroll, false) && s_ptt_n == 0 && PREROLL_SAMPLES) {
+            // the words that started it are already behind us: the ring's last ~PREROLL ms go first
+            size_t n = s_preroll_fill < PTT_MAX_SAMPLES ? s_preroll_fill : PTT_MAX_SAMPLES;
+            size_t start = (s_preroll_pos + PREROLL_SAMPLES - n) % PREROLL_SAMPLES;
+            for (size_t i = 0; i < n; i++) s_ptt[i] = s_preroll[(start + i) % PREROLL_SAMPLES];
+            s_ptt_n = n;
+        }
         if (atomic_load(&s_ptt_on) && s_ptt_n + FRAME_SAMPLES <= PTT_MAX_SAMPLES) {
             memcpy(s_ptt + s_ptt_n, mono, FRAME_SAMPLES * sizeof(int16_t));
             s_ptt_n += FRAME_SAMPLES;

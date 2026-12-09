@@ -682,7 +682,14 @@ static void player_task(void *arg)
             for (int y = 0; s_span[slot] && y < s_h; y++) { s_span[slot][2 * y] = 0; s_span[slot][2 * y + 1] = s_w; }
             if (--fade_left == 0) { heap_caps_free(fade_from); fade_from = NULL; }
         }
-        if (s_ov_on || s_r2_on || s_voice_on) stamp_overlay(s_buf[slot], s_w, s_h);
+        if (s_ov_on || s_r2_on || s_voice_on) {
+            stamp_overlay(s_buf[slot], s_w, s_h);
+            // the ring, band and arc sit outside the pal's own row spans: mark
+            // the rows whole, so the next frame in this buffer wipes them even
+            // if the overlay is gone by then (a green cap stayed at the bottom
+            // after Recording went off, 9 Dec)
+            spans_full(slot);
+        }
         bsp_display_lock(-1);
         show_slot(slot);
         bsp_display_unlock();

@@ -1406,6 +1406,7 @@ static lv_obj_t *typing_dots(lv_obj_t *bub)
     lv_obj_remove_style_all(c);
     lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_size(c, 3 * d + 2 * gap, lv_font_get_line_height(&s_chat_font));
+    lv_obj_set_style_margin_left(c, 5, 0);   // 5 px in from the round edge (owner)
     for (int i = 0; i < 3; i++) {
         lv_obj_t *dot = box(c, d, d, LV_RADIUS_CIRCLE, CHAT_C_DOTS);
         lv_obj_align(dot, LV_ALIGN_LEFT_MID, i * (d + gap), 0);
@@ -1834,42 +1835,46 @@ static void live_tick(void)
 
 // ----------------------------------------------------- voice over the chat
 //
-// Holding BOOT with the chat open: the same purple arc, level bars and mic
-// badge as on home (sprites.c draws them), here in a small RGB565A8 image in
-// PSRAM over the top-right of the chat. The pal is hidden and held, so only
-// this box redraws, ~10 times a second.
-static lv_obj_t *s_voice_img;
-static uint8_t *s_voice_buf;
-static lv_image_dsc_t s_voice_dsc;
+// In Messages there's no equalizer (owner, 9 Dec): only a mic badge at the
+// top right, dim while it waits for you to speak (hands-free), bright and
+// gently pulsing while it hears you or while BOOT is held.
+static lv_obj_t *s_mic;
+static bool s_handsfree;
+void nav_chat_handsfree(bool armed) { s_handsfree = armed; }
+
+bool nav_chat_ready_for_voice(void)
+{
+    return s_v[SHEET_CHAT] >= 0.99f && !s_panel && s_drag == DRAG_NONE && s_turn == TURN_NONE &&
+           !(s_live && s_live_shown < s_live_len) && !gp_spring_running(&s_v[SHEET_CHAT]);
+}
 
 static void voice_tick(void)
 {
-    bool want = s_turn == TURN_LISTENING && s_v[SHEET_CHAT] >= 0.99f && !s_panel;
+    bool talking = s_turn == TURN_LISTENING;
+    bool want = (talking || s_handsfree) && s_v[SHEET_CHAT] >= 0.99f && !s_panel;
+    if (!s_mic) {
+        s_mic = box(s_chat_sheet, 46, 46, LV_RADIUS_CIRCLE, 0x8E5CF7);   // the purple of the voice arc
+        lv_obj_remove_flag(s_mic, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(s_mic, LV_OBJ_FLAG_FLOATING | LV_OBJ_FLAG_HIDDEN);
+        at(s_mic, 233, 34);
+        lv_obj_t *g = label(s_mic, &lv_font_montserrat_20, 0xFFFFFF, LV_SYMBOL_AUDIO);
+        lv_obj_center(g);
+    }
     if (!want) {
-        if (s_voice_img && !lv_obj_has_flag(s_voice_img, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(s_voice_img, LV_OBJ_FLAG_HIDDEN);
+        if (!lv_obj_has_flag(s_mic, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(s_mic, LV_OBJ_FLAG_HIDDEN);
         return;
     }
-    const int w = SPRITES_VOICE_W, h = SPRITES_VOICE_H;
-    if (!s_voice_buf) {
-        s_voice_buf = heap_caps_calloc(1, (size_t)w * h * 3, MALLOC_CAP_SPIRAM);
-        if (!s_voice_buf) return;
-        s_voice_dsc = (lv_image_dsc_t){
-            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8, .w = w, .h = h, .stride = w * 2 },
-            .data_size = (uint32_t)w * h * 3,
-            .data = s_voice_buf,
-        };
+    // level -60..-20 dBFS -> 40..100 % (a gentle pulse); dim while only waiting
+    float db = audio_level_dbfs();
+    float k = (db + 60.0f) / 40.0f;
+    k = k < 0 ? 0 : k > 1 ? 1 : k;
+    bool hearing = talking || audio_voice_run_ms() > 0;
+    lv_opa_t opa = hearing ? (lv_opa_t)(150 + 105 * k) : 90;
+    if (lv_obj_get_style_bg_opa(s_mic, 0) != opa) lv_obj_set_style_bg_opa(s_mic, opa, 0);
+    if (lv_obj_has_flag(s_mic, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_move_foreground(s_mic);
+        lv_obj_remove_flag(s_mic, LV_OBJ_FLAG_HIDDEN);
     }
-    if (!s_voice_img) {
-        s_voice_img = lv_image_create(s_chat_sheet);
-        lv_obj_remove_flag(s_voice_img, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_pos(s_voice_img, SPRITES_VOICE_X, SPRITES_VOICE_Y);
-    }
-    sprites_voice_render((uint16_t *)s_voice_buf, s_voice_buf + (size_t)w * h * 2, w, h, SPRITES_VOICE_X, SPRITES_VOICE_Y);
-    lv_image_cache_drop(&s_voice_dsc);
-    lv_image_set_src(s_voice_img, &s_voice_dsc);
-    lv_obj_move_foreground(s_voice_img);
-    lv_obj_remove_flag(s_voice_img, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_invalidate(s_voice_img);
 }
 
 // ~20 s with nothing happening in the open chat: back to the pal.

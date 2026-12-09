@@ -394,19 +394,22 @@ void app_main(void)
             case EV_PTT_START:
                 if (MILESTONE >= 5 && talk == TALK_IDLE) {
                     ask_by_voice = (ev.type == EV_WAKE_WORD);
-                    ask_heard_voice = false;
+                    // hands-free in Messages (arg 2): you're already talking, silence ends it
+                    bool handsfree = ev.type == EV_WAKE_WORD && ev.arg == 2;
+                    ask_heard_voice = handsfree;
                     ask_started = now_ms();
                     if (audio_note_active()) audio_note_toggle();   // a hold ends any note
                     // don't record our own question/answer as ambient audio
                     ambient_before_talk = audio_ambient_enabled();
                     audio_set_ambient(false);
-                    audio_beep(1175, 50);
+                    if (!handsfree) audio_beep(1175, 50);
                     nav_close_extras();   // the answer plays out at home, or in the chat if it's open
                     avatar_talk_clear();
                     // Wi-Fi carries the question from here on: the pal stops
                     // reading the card (listening/thinking come from stills)
                     sprites_hold(SPRITES_HOLD_TALK, true);
-                    audio_ptt_begin();
+                    if (handsfree) audio_ptt_begin_preroll();   // the words that set it off are kept
+                    else audio_ptt_begin();
                     if (talk_start()) {
                         talk = TALK_ASKING;
                         nav_chat_listen();   // your bubble, filled in as you talk
@@ -592,6 +595,23 @@ void app_main(void)
         if (MILESTONE >= 5) {
             wake_arm(talk == TALK_IDLE && !confirm_pending && !audio_note_active() &&
                      (MILESTONE < 3 || audio_ambient_enabled()) && (plugged || !WAKE_PLUGGED_ONLY));
+        }
+        // Hands-free conversation (owner, 9 Dec): while Messages is open and
+        // quiet, speaking starts an ask (with the moment before kept) and a
+        // pause sends it. Never while a reply is pending or typing out; the
+        // chat's own 20 s idle close ends it. Separate from Always on: only
+        // the chat is kept.
+        {
+            static int64_t hf_after;
+            if (talk != TALK_IDLE) hf_after = now_ms() + 1200;   // let the reply settle first
+            bool hf = MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active() &&
+                      nav_chat_ready_for_voice() && now_ms() > hf_after;
+            nav_chat_handsfree(hf);
+            if (hf && audio_voice_run_ms() >= 300) {
+                hf_after = now_ms() + 2000;   // one ask per utterance
+                ESP_LOGI(TAG, "hands-free: you started talking");
+                app_post(EV_WAKE_WORD, 2);
+            }
         }
         if (talk == TALK_ASKING && ask_by_voice) {
             int64_t t = now_ms() - ask_started;
