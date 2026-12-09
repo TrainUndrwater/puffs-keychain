@@ -665,28 +665,65 @@ static void pals_show(void)
 }
 
 static void pal_slide_exec(void *o, int32_t v) { lv_obj_set_style_translate_x(o, v, 0); }
-static void pals_step(int dir)
-{
-    s_pal_i = (s_pal_i + dir + PALS_N) % PALS_N;
-    pals_show();
-    lv_anim_t a;   // the row arrives from the side it was swiped toward
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, s_pal_row);
-    lv_anim_set_exec_cb(&a, pal_slide_exec);
-    lv_anim_set_values(&a, dir * 120, 0);
-    lv_anim_set_duration(&a, 220);
-    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-    lv_anim_start(&a);
-}
 
+// The row follows the finger 1:1; on release the flick is projected
+// (like the sheets) and the row glides on to the next pal or springs back.
+static int s_pal_go;   // -1/0/+1: where the glide is heading
+static void pal_glide_done(lv_anim_t *a)
+{
+    (void)a;
+    if (s_pal_go) {
+        s_pal_i = (s_pal_i + s_pal_go + PALS_N) % PALS_N;
+        lv_obj_set_style_translate_x(s_pal_row, 0, 0);
+        pals_show();
+    }
+    s_pal_go = 0;
+}
 static void pals_swipe_cb(lv_event_t *e)
 {
     static lv_point_t p0;
+    static bool active;
+    static gp_tracker_t tr;
     lv_point_t p;
     lv_indev_get_point(lv_indev_active(), &p);
-    if (lv_event_get_code(e) == LV_EVENT_PRESSED) { p0 = p; return; }
-    int dx = p.x - p0.x, dy = p.y - p0.y;
-    if (p0.y < 380 && LV_ABS(dx) > 50 && LV_ABS(dx) > LV_ABS(dy)) pals_step(dx < 0 ? 1 : -1);
+    switch (lv_event_get_code(e)) {
+    case LV_EVENT_PRESSED:
+        p0 = p;
+        active = p.y < 380;   // not on the Choose button
+        if (active) {
+            lv_anim_delete(s_pal_row, pal_slide_exec);
+            if (s_pal_go) pal_glide_done(NULL);   // a glide still running: land it now
+            gp_track_reset(&tr);
+            gp_track(&tr, lv_tick_get(), p.x);
+        }
+        break;
+    case LV_EVENT_PRESSING:
+        if (active) {
+            gp_track(&tr, lv_tick_get(), p.x);
+            lv_obj_set_style_translate_x(s_pal_row, p.x - p0.x, 0);
+        }
+        break;
+    case LV_EVENT_RELEASED:
+    case LV_EVENT_PRESS_LOST: {
+        if (!active) break;
+        active = false;
+        int dx = p.x - p0.x;
+        float rest = gp_project((float)dx, gp_velocity(&tr));
+        s_pal_go = rest < -107 ? 1 : rest > 107 ? -1 : 0;
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, s_pal_row);
+        lv_anim_set_exec_cb(&a, pal_slide_exec);
+        lv_anim_set_values(&a, dx, -s_pal_go * 215);
+        lv_anim_set_duration(&a, s_pal_go ? 200 : 260);
+        lv_anim_set_path_cb(&a, s_pal_go ? lv_anim_path_ease_out : lv_anim_path_overshoot);
+        lv_anim_set_completed_cb(&a, pal_glide_done);
+        lv_anim_start(&a);
+        break;
+    }
+    default:
+        break;
+    }
 }
 
 static void pals_choose_cb(lv_event_t *e)
@@ -742,6 +779,8 @@ static void build_pals(void)
     at(bar, 233, 458);
     lv_obj_add_event_cb(s_pals, pals_swipe_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(s_pals, pals_swipe_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(s_pals, pals_swipe_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(s_pals, pals_swipe_cb, LV_EVENT_PRESS_LOST, NULL);
 }
 
 static void open_pals(void)
