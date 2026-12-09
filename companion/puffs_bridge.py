@@ -95,7 +95,7 @@ TOOLS_STYLE = (
     "kids playing: never facts about the user."
 )
 # The API brain answers in a fixed shape the keychain understands.
-RESULT_STATES = ["idle", "saved", "working", "weather"]
+RESULT_STATES = ["idle", "saved", "working", "weather", "watch"]
 REPLY_SCHEMA = {
     "type": "object",
     "properties": {   # in this order, so the screen line arrives before the speech
@@ -1089,10 +1089,13 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 if path == "/watch/say":   # a short spoken line (never a draft)
                     what = (q.get("what") or ["q"])[0]
                     it = next((i for i in watcher.summary()["items"] if i["id"] == iid), None)
+                    wq = ("What should I keep an eye on?" if iid == "new" else
+                          watcher.watch_line(iid) if iid.startswith("v") else "")
                     text = {"draft": "Here's a draft.", "updated": "Updated.",
                             "done": "It's in your drafts. Send it when you're ready.",
+                            "ok": "Okay.",
                             "said": watcher.line(iid) if what == "said" else "",
-                            "q": (it or {}).get("question", "")}.get(what, "")
+                            "q": wq or (it or {}).get("question", "")}.get(what, "")
                     if not text:
                         return self._reply(404, b"nothing to say")
                     pcm = _watch_lines.get(text) or synthesize_pcm(cfg, text)
@@ -1107,8 +1110,16 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                         watcher.skip(iid)
                     elif a == "done":
                         watcher.done(iid)
+                    elif a == "confirm":   # Watch it
+                        watcher.confirm(iid)
+                    elif a in ("cancel", "stop"):
+                        watcher.stop(iid)
+                    elif a == "keep":
+                        pass
+                    elif a == "yes":   # a watch hit: do the step it offered (never buys or sends)
+                        watcher.act_yes(iid)
                     else:
-                        return self._reply(400, b"a must be no, skip or done")
+                        return self._reply(400, b"a must be no, skip, done, confirm, cancel, stop, keep or yes")
                     log(f"watch: {a} {iid}")
                     return js({"ok": True, "count": watcher.summary()["count"]})
                 if path == "/watch/settings":
@@ -1136,6 +1147,12 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                         f.flush()
                         heard = (puffs_sync.transcribe(cfg, Path(f.name)) or "").strip()
                     log(f"watch heard: {heard}")
+                    if path == "/watch/voice" and (iid == "new" or iid.startswith("v")):   # your own watches
+                        if not heard:
+                            return js({"heard": "", "intent": "unclear"})
+                        u = watcher.plan_new(heard) if iid == "new" else watcher.answer_watch(iid, heard)
+                        return js({"heard": device_text(heard) or "", **u, "say": device_text(u.get("say", "")) or "",
+                                   **({"plan": device_text(u["plan"]) or ""} if u.get("plan") else {})})
                     if path == "/watch/voice":   # card or draft: edit, or context about the item?
                         if not heard:
                             return js({"heard": "", "intent": "unclear"})
@@ -1266,6 +1283,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     pass
                 return
             spoken, first, result = [], True, None
+            if getattr(brain, "tools", None):
+                brain.tools.last_proposal = None
             try:
                 parts = brain.ask_stream(question) if question else iter([("say", "Sorry, I didn't catch that.")])
                 for kind, value in parts:
@@ -1298,6 +1317,12 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     self._say("Sorry, something went wrong on the Mac.")
                 except Exception:
                     pass
+            prop = getattr(getattr(brain, "tools", None), "last_proposal", None)
+            if prop and prop.get("status") == "proposed":
+                # a watch to confirm: the keychain shows the plan with Cancel and Watch it
+                self._frame(b"R", json.dumps({"state": "watch", "show": device_text(prop["plan"]) or "",
+                                              "done": True, "watch": prop["id"]}).encode())
+                log(f"watch proposed to the keychain: {prop['id']}")
             if weather and question and WEATHER_WORDS.search(question):
                 w = weather.for_device()
                 if w:
@@ -1389,6 +1414,8 @@ def main(argv=None) -> int:
     if cfg.get("watch", True) and cfg["brain"] == "api":
         import puffs_watch
         watcher = puffs_watch.Watcher(cfg, tools)
+        if tools:
+            tools.watcher = watcher   # create_watch and friends
         watcher.start()
         log(f"watching: mail and to-do every {watcher.state['settings']['every']} min (drafts only, never sends)")
     jobs = Jobs()

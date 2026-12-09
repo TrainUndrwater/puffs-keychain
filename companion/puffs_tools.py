@@ -385,6 +385,24 @@ TOOL_DEFS = [
     _tool("draft_read", "Read an email draft by its name.", {"name": S}, ["name"]),
     _tool("calendar", "List the user's calendar events from today on.",
           {"days": {"type": "integer", "description": "How many days, from 1"}}, ["days"]),
+    # your own watches (owner, 9 Dec): any wording; Puffs picks the source and schedule
+    _tool("create_watch", "Set up something to keep an eye on when the user asks you to watch for, track, "
+          "monitor or tell them when something happens (a reply, an email from someone, a price, stock, news, "
+          "a to-do coming due). It is only a proposal: the user confirms it with Watch it. After calling it, say "
+          "ONLY the plan line, nothing else. Mail and to-do are checked every 15 minutes; web things (prices, "
+          "stock, news) daily unless the user asks otherwise. Never buys, orders or sends anything.",
+          {"title": {"type": "string", "description": "2-5 words, e.g. 'Lego calendar price'"},
+           "source": {"type": "string", "enum": ["mail", "todo", "web"]},
+           "what": {"type": "string", "description": "Precise description for the checker: who/what, the condition"},
+           "every": {"type": "string", "enum": ["15min", "hourly", "daily"]},
+           "until": {"type": "string", "description": "YYYY-MM-DD when to stop, or empty"},
+           "once": {"type": "boolean", "description": "true: ends after it fires once; false: standing watch"},
+           "plan": {"type": "string", "description": "One short spoken line ending with 'Watch it?', e.g. "
+                                                    "'I'll check prices every morning until Christmas. Watch it?'"}},
+          ["title", "source", "what", "every", "once", "plan"]),
+    _tool("confirm_watch", "Start a proposed watch (the user said yes), optionally with a new schedule.",
+          {"id": S, "every": {"type": "string", "enum": ["15min", "hourly", "daily"]}}, ["id"]),
+    _tool("stop_watch", "Cancel a proposed watch or stop a running one.", {"id": S}, ["id"]),
 ]
 
 
@@ -449,6 +467,11 @@ class Tools:
                          "(greeting, sign-off, formatting, length):\n" + estyle)
         if self.mail:
             parts.append("Email accounts for drafts: " + self.mail.describe() + ".")
+        watcher = getattr(self, "watcher", None)
+        if watcher:
+            wl = watcher.list_for_brain()
+            if wl:
+                parts.append(wl)
         drafts = [parse_draft(t) | {"path": p} for p, t in (self.actions or self.files).recent("Drafts", days=3)]
         if drafts:
             parts.append("Recent email drafts (revise these by name rather than starting new ones): " +
@@ -532,6 +555,33 @@ class Tools:
         dest.append(path, new)
         self.log_activity(f"Added to {Path(path).stem} list: {', '.join(map(str, items))}"[:120], "done")
         return f"Added {len(items)} to {Path(path).stem}."
+
+    # ---- your own watches (the bridge sets self.watcher)
+    def _watcher(self):
+        w = getattr(self, "watcher", None)
+        if w is None:
+            raise ToolError("watching is off on this Mac")
+        return w
+
+    def t_create_watch(self, title, source, what, every, once, plan, until=""):
+        try:
+            w = self._watcher().propose(title, source, what, every, until or "", bool(once), plan)
+        except ValueError as e:
+            raise ToolError(str(e))
+        self.last_proposal = w
+        return f"Proposed watch {w['id']}. Now say only: {w['plan']}"
+
+    def t_confirm_watch(self, id, every=""):
+        if not self._watcher().confirm(self._str(id, "id"), every or ""):
+            raise ToolError("no such watch")
+        self.last_proposal = None
+        return "Watching it now."
+
+    def t_stop_watch(self, id):
+        if not self._watcher().stop(self._str(id, "id")):
+            raise ToolError("no such watch")
+        self.last_proposal = None
+        return "Stopped."
 
     def t_list_read(self, list):
         try:

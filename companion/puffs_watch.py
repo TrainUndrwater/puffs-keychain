@@ -79,6 +79,51 @@ keep everything else as it was. Follow the email style guide if there is one. Pl
 Answer with the full new body only."""
 
 
+# ---------------------------------------------------------------- your own watches
+# "Watch for Dana's email about the lease", "tell me if the Lego calendar drops
+# under $30": started by voice, confirmed with Watch it (owner, 9 Dec). Stored in
+# watch.json with the rest (never in git). Puffs never sends or buys.
+WATCH_MAX = 10
+WATCH_EVERY = {"15min": 15, "hourly": 60, "daily": 1440}
+SOURCE_LABEL = {"mail": "Mail", "todo": "To-do", "web": "Web"}
+
+MATCH = """The person asked their keychain to watch for some things. Here are their watches and some
+new emails and to-do items. Which items match a watch? Be strict: only clear matches.
+For each match write "question": one short spoken line (under 22 words) saying what came in and asking a
+yes/no question about the next step, e.g. "Dana replied about the lease. Want me to draft a reply?", and
+"title": a 2-5 word label. Answer with JSON only:
+{"matches": [{"watch": "<watch id>", "key": "<item key>", "title": ..., "question": ...}]} (empty list if none)."""
+
+WEB_CHECK = """You check one thing on the web for the person's keychain, once. Search (one or two searches),
+then answer with JSON only:
+{"latest": "<what you found now, under 36 characters, e.g. '$39.99 at Target'>",
+ "hit": true | false,
+ "title": "<2-5 word label>",
+ "question": "<only when hit: one short spoken line, under 24 words, saying what happened and asking a
+              yes/no question about a sensible next step, e.g. 'Lego calendar is $27 at Target. Add it to your
+              Christmas list?'>",
+ "action": "<only when hit: what to do if they say yes, e.g. 'add Lego advent calendar ($27, Target) to the
+             Christmas list'. Never buy, order, send or pay for anything: lists, notes or drafts only.>"}
+hit is true only when the watch's condition is met now (and wasn't already reported: see 'reported')."""
+
+PLAN_NEW = """The person told their keychain what to keep an eye on. Turn it into one watch. Answer with
+JSON only: {"title": "<2-5 words>", "source": "mail" | "todo" | "web", "what": "<precise description for the
+checker>", "every": "15min" | "hourly" | "daily", "until": "<YYYY-MM-DD or empty>", "once": true | false,
+"plan": "<one short spoken line ending with 'Watch it?', e.g. 'I'll check the price every morning until
+Christmas. Watch it?'>"}
+mail and to-do are checked every 15 minutes (every = "15min"). Prices, stock, news and other web things are
+checked daily unless they ask otherwise. once: true for a single event (a reply, a delivery, a price drop),
+false for a standing watch ("anything from the bank"). If what they said isn't something to watch, answer
+{"none": true, "say": "<short spoken reply>"}."""
+
+WATCH_ANSWER = """The person is answering their keychain about a watch it proposed or is running.
+Answer with JSON only: {"intent": "yes" | "no" | "change" | "unclear", "every": "15min" | "hourly" | "daily"
+(only if they changed how often), "until": "<YYYY-MM-DD, only if they changed when it ends>",
+"plan": "<only for change: the new one-line plan ending with 'Watch it?'>", "say": "<short spoken reply>"}
+For a proposed watch: yes = start it, no = cancel, change = they want it different ("check it hourly").
+For a running watch: yes = keep watching, no = stop it."""
+
+
 def log(msg: str) -> None:
     try:
         from puffs_sync import log as _log   # the bridge's log file
@@ -211,7 +256,7 @@ class Watcher:
         self.lock = threading.RLock()
         self.state = {"settings": {"mail": True, "todo": True, "drafts": True, "every": 15},
                       "items": [], "seen": [], "drafts": [], "last_check": 0, "notes": [],
-                      "rules": []}
+                      "rules": [], "watches": []}
         try:
             saved = json.loads(STATE_PATH.read_text())
             self.state.update({k: v for k, v in saved.items() if k in self.state})
@@ -273,6 +318,7 @@ class Watcher:
             self.state["items"] = [i for i in self.state["items"]
                                    if not i["key"].startswith("todo:") or i["key"] in open_todo or not st.get("todo", True)]
         picked = self._classify(new) if new else []
+        hits = self._match_watches(new) if new else []
         with self.lock:
             byk = {n["key"]: n for n in new}
             for p in picked:
@@ -290,11 +336,22 @@ class Watcher:
                     "context": _short(json.dumps({k: src.get(k) for k in ("from_name", "subject", "text")}), 1800),
                     "account": src.get("account", ""), "ts": src.get("ts", time.time()),
                 })
+            for h in hits:
+                src = byk.get(h.get("key"))
+                w = self._w(h.get("watch", ""))
+                if not src or not w or any(i["key"] == src["key"] for i in self.state["items"]):
+                    continue
+                self._add_hit(w, src["key"], h.get("title") or src.get("subject") or src.get("text", ""),
+                              h.get("question") or "", "Mail" if src["key"].startswith("mail:") else "To-do",
+                              json.dumps({k: src.get(k) for k in ("from_name", "subject", "text")}),
+                              src.get("from_name", ""), src.get("from_addr", ""), "Re: " + src.get("subject", ""),
+                              src.get("account", ""))
             self.state["seen"] = (self.state["seen"] + [n["key"] for n in new])[-500:]
             self.state["last_check"] = time.time()
             self.state["notes"] = notes
             self._save()
-        log(f"checked: {len(new)} new, {len(picked)} need you, {len(self.state['items'])} waiting"
+        self._check_web()
+        log(f"checked: {len(new)} new, {len(picked)} need you, {len(hits)} watch hits, {len(self.state['items'])} waiting"
             + (f" ({'; '.join(notes)})" if notes else ""))
 
     def _classify(self, new: list[dict]) -> list[dict]:
@@ -318,11 +375,14 @@ class Watcher:
         with self.lock:
             now = time.time()
             items = [{"id": i["id"], "title": i["title"], "source": i["source"], "question": i["question"],
-                      "to": i["to_name"], "age_min": int((now - i["ts"]) / 60)} for i in self.state["items"]
-                     if i.get("snooze_until", 0) <= now]
+                      "to": i["to_name"], "age_min": int((now - i["ts"]) / 60),
+                      "kind": "hit" if i.get("watch") and not i.get("to_addr") else ""}
+                     for i in self.state["items"] if i.get("snooze_until", 0) <= now]
+            watches = [{"id": w["id"], "title": w["title"], "line": self._w_short(w), "status": self.watch_line(w["id"])}
+                       for w in self.state["watches"] if w["status"] == "active"]
             drafts = [{"title": d["title"], "to": d["to_name"], "done": d.get("done", False),
                        "age_min": int((now - d["ts"]) / 60)} for d in self.state["drafts"][-10:]][::-1]
-            return {"count": len(items), "items": items[:12], "drafts": drafts,
+            return {"count": len(items), "items": items[:12], "drafts": drafts, "watches": watches[:WATCH_MAX],
                     "settings": self.state["settings"], "last_check_min": int((now - self.state["last_check"]) / 60)
                     if self.state["last_check"] else -1, "notes": self.state["notes"][:3]}
 
@@ -461,7 +521,7 @@ class Watcher:
             self._save()
 
     def line(self, iid: str) -> str:
-        it = self._item(iid)
+        it = self._item(iid) or self._w(iid)
         return (it or {}).get("say", "")
 
     def done(self, iid: str) -> None:
@@ -471,6 +531,269 @@ class Watcher:
                     d["done"] = True
             self.state["items"] = [i for i in self.state["items"] if i["id"] != iid]
             self._save()
+
+    # -------------------------------------------------------------- your watches
+    def _w(self, wid: str) -> dict | None:
+        return next((w for w in self.state["watches"] if w["id"] == wid), None)
+
+    def _w_short(self, w: dict) -> str:
+        """The grey line under a watch in the list: "Web · $39.99 this morning"."""
+        src = SOURCE_LABEL.get(w["source"], "Watch")
+        return _short(f"{src} · {w.get('latest') or 'nothing yet'}", 44)
+
+    def watch_line(self, wid: str) -> str:
+        """What the pal says when you tap a watch, ending with its question."""
+        w = self._w(wid)
+        if not w:
+            return ""
+        if w["status"] == "proposed":
+            return w.get("plan", "")
+        how = {"15min": "with your mail", "hourly": "every hour", "daily": "every morning"}.get(w["every"], "")
+        if w["source"] == "todo":
+            how = "on your to-do list"
+        latest = w.get("latest") or "Nothing yet"
+        return _short(f"{latest.rstrip('.')}. I'll keep checking {how}. Stop watching it?", 160)
+
+    def propose(self, title: str, source: str, what: str, every: str = "", until: str = "",
+                once: bool = True, plan: str = "") -> dict:
+        source = source if source in SOURCE_LABEL else "web"
+        every = every if every in WATCH_EVERY else ("daily" if source == "web" else "15min")
+        if source != "web":
+            every = "15min"   # mail and to-do go with the regular check
+        with self.lock:
+            active = [w for w in self.state["watches"] if w["status"] == "active"]
+            if len(active) >= WATCH_MAX:
+                raise ValueError(f"already watching {WATCH_MAX} things; stop one first")
+            # one proposal at a time: an unanswered one is replaced
+            self.state["watches"] = [w for w in self.state["watches"] if w["status"] != "proposed"]
+            w = {"id": f"v{int(time.time() * 1000) % 10**9}", "title": _short(title or what, 32),
+                 "source": source, "what": _short(what, 400), "every": every,
+                 "until": until if re.fullmatch(r"\d{4}-\d{2}-\d{2}", until or "") else "",
+                 "once": bool(once), "status": "proposed", "created": time.time(), "last_run": 0,
+                 "latest": "", "reported": [],
+                 "plan": _short(plan or f"I'll keep an eye on {title or what}. Watch it?", 160)}
+            self.state["watches"].append(w)
+            self._save()
+        log(f"watch proposed: {w['title']!r} ({source}, {every})")
+        return w
+
+    def confirm(self, wid: str, every: str = "") -> bool:
+        with self.lock:
+            w = self._w(wid)
+            if not w:
+                return False
+            if every in WATCH_EVERY and w["source"] == "web":
+                w["every"] = every
+            w["status"] = "active"
+            self._save()
+        log(f"watching: {w['title']!r}")
+        self._wake.set()   # a first look now
+        return True
+
+    def stop(self, wid: str) -> bool:
+        with self.lock:
+            n = len(self.state["watches"])
+            self.state["watches"] = [w for w in self.state["watches"] if w["id"] != wid]
+            self._save()
+        log(f"watch stopped: {wid}")
+        return len(self.state["watches"]) < n
+
+    def list_for_brain(self) -> str:
+        with self.lock:
+            ws = list(self.state["watches"])
+        if not ws:
+            return ""
+        parts = []
+        for w in ws:
+            parts.append(f"{w['id']} [{w['status']}] {w['title']} ({w['source']}, {w['every']}"
+                         f"{', until ' + w['until'] if w['until'] else ''}): {w.get('latest') or 'nothing yet'}")
+        return "Your watches (ids for confirm/cancel/stop_watch): " + "; ".join(parts)
+
+    def _add_hit(self, w: dict, key: str, title: str, question: str, source: str, context: str,
+                 to_name: str = "", to_addr: str = "", subject: str = "", account: str = "", action: str = "") -> None:
+        """A watch found something: it joins Waiting on you (lock held)."""
+        self.state["items"].append({
+            "id": f"w{int(time.time() * 1000) % 10**9}{len(self.state['items'])}", "key": key,
+            "source": source, "title": _short(title, 40), "question": _short(question, 160),
+            "to_name": _short(to_name, 40), "to_addr": to_addr, "subject": _short(subject, 120),
+            "context": _short(context, 1800), "account": account, "ts": time.time(),
+            "watch": w["id"], "action": _short(action, 300)})
+        w["latest"] = _short(title, 36)
+        if w.get("once"):
+            w["status"] = "done"
+            self.state["watches"] = [x for x in self.state["watches"] if x is not w]
+        log(f"watch hit: {w['title']!r} -> {title!r}")
+
+    def _expire(self) -> None:
+        today = dt.date.today().isoformat()
+        with self.lock:
+            keep = [w for w in self.state["watches"] if not (w["until"] and w["until"] < today)]
+            if len(keep) != len(self.state["watches"]):
+                self.state["watches"] = keep
+                self._save()
+
+    def _match_watches(self, new: list[dict]) -> list[dict]:
+        self._expire()
+        with self.lock:
+            ws = [w for w in self.state["watches"] if w["status"] == "active" and w["source"] in ("mail", "todo")]
+        if not ws:
+            return []
+        rows = []
+        for n in new[:30]:
+            if n["key"].startswith("mail:"):
+                rows.append({"key": n["key"], "kind": "email", "from": f"{n['from_name']} <{n['from_addr']}>",
+                             "subject": n["subject"], "text": n["text"][:800]})
+            else:
+                rows.append({"key": n["key"], "kind": "to-do", "text": n["text"]})
+        try:
+            out = self._claude(MATCH, json.dumps({"watches": [{"id": w["id"], "source": w["source"], "what": w["what"]}
+                                                              for w in ws], "items": rows}, ensure_ascii=False), 800)
+            matches = json.loads(out[out.find("{"): out.rfind("}") + 1]).get("matches", [])
+        except Exception as e:
+            log(f"watch matching failed: {e.__class__.__name__}")
+            return []
+        with self.lock:
+            for w in ws:
+                w["last_run"] = time.time()
+        return matches
+
+    def _check_web(self) -> None:
+        self._expire()
+        now = time.time()
+        with self.lock:
+            due = [w for w in self.state["watches"] if w["status"] == "active" and w["source"] == "web"
+                   and now - w.get("last_run", 0) >= WATCH_EVERY.get(w["every"], 1440) * 60 - 120]
+        for w in due:
+            try:
+                res = self._web_check(w)
+            except Exception as e:
+                log(f"web watch {w['title']!r} failed: {e.__class__.__name__}: {e}")
+                continue
+            with self.lock:
+                w["last_run"] = time.time()
+                stamp = {"15min": "", "hourly": " at " + dt.datetime.now().strftime("%-I %p").lower(),
+                         "daily": " this morning" if dt.datetime.now().hour < 12 else " today"}.get(w["every"], "")
+                if res.get("latest"):
+                    w["latest"] = _short(str(res["latest"]), 30) + stamp
+                if res.get("hit") and res.get("question"):
+                    key = f"watch:{w['id']}:{_short(str(res.get('latest', '')), 40)}"
+                    if key not in w["reported"]:
+                        w["reported"] = (w["reported"] + [key])[-20:]
+                        self._add_hit(w, key, res.get("title") or w["title"], res["question"], "Web",
+                                      json.dumps({"watch": w["what"], "found": res.get("latest")}),
+                                      action=res.get("action") or "")
+                self._save()
+            log(f"web watch {w['title']!r}: {w.get('latest')!r}{' (hit)' if res.get('hit') else ''}")
+
+    def _web_check(self, w: dict) -> dict:
+        import anthropic
+        client = anthropic.Anthropic()
+        msgs = [{"role": "user", "content": json.dumps({"watch": w["what"], "today": dt.date.today().isoformat(),
+                                                        "last_time": w.get("latest", ""),
+                                                        "reported": w.get("reported", [])[-5:]})}]
+        tools = [{"type": "web_search_20260318", "name": "web_search", "max_uses": 2}]
+        loc = self.cfg.get("location")
+        if loc:
+            tools[0]["user_location"] = {"type": "approximate",
+                                         **{k: v for k, v in loc.items() if k in ("city", "region", "country", "timezone")}}
+        for _ in range(4):
+            resp = client.messages.create(model=self.cfg.get("api_model") or "claude-sonnet-5-5", max_tokens=1200,
+                                          system=WEB_CHECK, messages=msgs, tools=tools)
+            if resp.stop_reason == "pause_turn":
+                msgs.append({"role": "assistant", "content": resp.content})
+                continue
+            break
+        text = "".join(b.text for b in resp.content if b.type == "text")
+        return json.loads(text[text.find("{"): text.rfind("}") + 1])
+
+    def act_yes(self, iid: str) -> None:
+        """Yes on a watch hit: do the one safe step it offered (a list, a note,
+        a draft), in the background. Never buys, orders or sends."""
+        with self.lock:
+            it = self._item(iid)
+            if not it:
+                raise KeyError(iid)
+            action = it.get("action") or it.get("question", "")
+            self.state["items"] = [i for i in self.state["items"] if i["id"] != iid]
+            self._save()
+
+        def run():
+            try:
+                import anthropic
+                tools = self._tools()
+                defs = [d for d in tools.definitions() if d.get("name") in ("list_add", "vault_append", "list_read",
+                                                                             "draft_email")]
+                msgs = [{"role": "user", "content": f"Do this now for the user: {action}"}]
+                client = anthropic.Anthropic()
+                for _ in range(4):
+                    resp = client.messages.create(model=self.cfg.get("api_model") or "claude-sonnet-5-5",
+                                                  max_tokens=800, messages=msgs, tools=defs,
+                                                  system="Do the one step with the tools. Never buy, order, pay or "
+                                                         "send anything. Reply with one short line when done.")
+                    msgs.append({"role": "assistant", "content": resp.content})
+                    calls = [b for b in resp.content if b.type == "tool_use"]
+                    if not calls:
+                        break
+                    msgs.append({"role": "user", "content": [
+                        {"type": "tool_result", "tool_use_id": c.id, "content": tools.run(c.name, c.input)[0]}
+                        for c in calls]})
+                log(f"watch yes: {action[:80]!r} done")
+            except Exception as e:
+                log(f"watch yes failed: {e.__class__.__name__}: {e}")
+        threading.Thread(target=run, daemon=True).start()
+
+    def plan_new(self, said: str) -> dict:
+        """+ New watch: what they said becomes a proposal (or a short reply)."""
+        raw = self._claude(PLAN_NEW + f"\nToday is {dt.date.today().isoformat()}.", said, 500)
+        p = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
+        if p.get("none"):
+            return {"intent": "unclear", "say": _short(p.get("say") or "Sorry, what should I keep an eye on?", 120)}
+        w = self.propose(p.get("title", ""), p.get("source", "web"), p.get("what", said), p.get("every", ""),
+                         p.get("until", ""), bool(p.get("once", True)), p.get("plan", ""))
+        w["say"] = w["plan"]
+        return {"intent": "proposed", "watch": w["id"], "plan": w["plan"], "say": w["plan"]}
+
+    def answer_watch(self, wid: str, said: str) -> dict:
+        """Voice on a proposed or running watch: yes, no, or a change."""
+        w = self._w(wid)
+        if not w:
+            raise KeyError(wid)
+        t = said.lower().strip(" .!?")
+        proposed = w["status"] == "proposed"
+        if re.fullmatch(r"(yes|yeah|yep|sure|ok|okay|yes please|go ahead|do it|watch it|keep|keep it|keep watching)", t):
+            out = {"intent": "yes"}
+        elif re.fullmatch(r"(no|nope|nah|no thanks|cancel|stop|stop it|stop watching|never mind)", t):
+            out = {"intent": "no"}
+        else:
+            try:
+                raw = self._claude(WATCH_ANSWER, json.dumps({"watch": {k: w[k] for k in ("title", "what", "every", "until")},
+                                                             "state": w["status"], "they_said": said,
+                                                             "today": dt.date.today().isoformat()}), 400)
+                out = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
+            except Exception as e:
+                log(f"watch answer not understood: {e.__class__.__name__}")
+                out = {"intent": "unclear"}
+        intent = out.get("intent", "unclear")
+        with self.lock:
+            if out.get("every") in WATCH_EVERY and w["source"] == "web":
+                w["every"] = out["every"]
+            if out.get("until") and re.fullmatch(r"\d{4}-\d{2}-\d{2}", out["until"]):
+                w["until"] = out["until"]
+            if intent == "change":
+                if proposed:
+                    w["plan"] = _short(out.get("plan") or w["plan"], 160)
+                    intent = "proposed"
+                    out["say"] = w["plan"]
+                else:
+                    intent = "yes"   # running: changed and kept
+                    out.setdefault("say", "Okay, changed.")
+            self._save()
+        w["say"] = _short(out.get("say") or {"yes": "", "no": "", "unclear": "Sorry, I didn't get that."}.get(intent, ""), 160)
+        log(f"watch {wid}: heard {said!r} -> {intent}")
+        res = {"intent": intent, "say": w["say"]}
+        if intent == "proposed":
+            res.update({"watch": wid, "plan": w["plan"]})
+        return res
 
     def set_settings(self, new: dict) -> dict:
         with self.lock:
