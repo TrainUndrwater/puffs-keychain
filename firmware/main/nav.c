@@ -2132,7 +2132,7 @@ static void settings_tick(void)
     if (!storage_ready()) lv_label_set_text(s_set_val[SET_CARD], "No card");
     else {
         int n = storage_count_inbox();
-        if (n) lv_label_set_text_fmt(s_set_val[SET_CARD], "%d to sync", n);
+        if (n) lv_label_set_text_fmt(s_set_val[SET_CARD], "%d recording%s for the Mac", n, n == 1 ? "" : "s");
         else lv_label_set_text(s_set_val[SET_CARD], "Ready");
     }
 }

@@ -42,13 +42,22 @@ static void buttons_task(void *arg)
         bool boot = buttons_boot_down();
         if (boot) {
             boot_ms += POLL_MS;
+#if CONFIG_PUFFS_MILESTONE >= 5
+            // Milestone 5: the press itself starts listening; a pause ends it.
+            // Releasing, holding or pressing again does nothing (owner, 9 Dec).
+            if (!long_sent && boot_ms >= 40) {
+                long_sent = true;
+                app_post(EV_PTT_START, 3);
+            }
+#else
             if (!long_sent && boot_ms >= HOLD_MS) {
                 long_sent = true;
                 app_post(HOLD_EVENT, 0);   // fires once, while still held
             }
+#endif
         } else if (boot_prev) {
-            if (!long_sent && boot_ms >= 40) app_post(EV_BTN_NOTE, 0);
-            if (long_sent && HOLD_EVENT == EV_PTT_START) app_post(EV_PTT_END, 0);
+            if (!long_sent && boot_ms >= 40) app_post(EV_BTN_NOTE, 0);   // (milestone 5 never gets here unsent)
+            if (long_sent && HOLD_EVENT == EV_PTT_START && CONFIG_PUFFS_MILESTONE < 5) app_post(EV_PTT_END, 0);
             boot_ms = 0;
             long_sent = false;
         }

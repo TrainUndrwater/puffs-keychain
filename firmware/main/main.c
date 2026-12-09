@@ -434,8 +434,8 @@ void app_main(void)
                 break;
             case EV_WAKE_WORD:
             case EV_PTT_START:
-                if (MILESTONE >= 5 && talk == TALK_ASKING && ask_tap && ev.type == EV_PTT_START) {
-                    tap_end = true;   // holding BOOT while a press listens: same as a second press
+                if (ev.type == EV_PTT_START && ev.arg == 3 && audio_note_active()) {
+                    audio_note_toggle();   // a press while a note records stops the note
                 } else if (MILESTONE >= 5 && talk == TALK_IDLE) {
                     ask_tap = ev.type == EV_PTT_START && ev.arg == 3;
                     tap_end = false;
