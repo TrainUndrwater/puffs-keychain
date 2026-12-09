@@ -531,7 +531,13 @@ static void talk_step(int *slot)
     bsp_display_lock(-1);
     stamp_overlay(s_buf[shown], s_w, s_h);
     spans_full(shown);
-    lv_obj_invalidate(s_img);
+    // redraw only the band's corner (top right, down past 3 o'clock for the mic
+    // badge), not the whole pal: ~a third of the pixels, so the bars move smoothly
+    lv_area_t a;
+    lv_obj_get_coords(s_img, &a);
+    lv_area_t band = { a.x1 + s_w / 2, a.y1, a.x2, a.y1 + s_h / 2 + 80 };
+    if (band.y2 > a.y2) band.y2 = a.y2;
+    lv_obj_invalidate_area(s_img, &band);
     bsp_display_unlock();
 }
 
@@ -583,7 +589,7 @@ static void player_task(void *arg)
             }
             if (!s_paused && s_hold == SPRITES_HOLD_TALK) {
                 talk_step(&slot);
-                vTaskDelay(pdMS_TO_TICKS(80));
+                vTaskDelay(pdMS_TO_TICKS(30));   // ~30 fps bars (was 80 ms: ~10 fps, owner 9 Dec)
                 continue;
             }
             vTaskDelay(pdMS_TO_TICKS(s_paused ? 100 : 20));
