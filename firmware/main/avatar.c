@@ -681,6 +681,14 @@ void avatar_talk_wait(const char *heard)
     bsp_display_lock(-1);
     hide(s_talk_bubble, false);
     lv_obj_update_layout(s_talk_bubble);
+    lv_obj_invalidate(s_talk_bubble);   // its final size, after layout (the "O" came out half drawn)
+    {
+        lv_area_t b, l;
+        lv_obj_get_coords(s_talk_bubble, &b);
+        lv_obj_get_coords(lv_obj_get_child(s_talk_bubble, 0), &l);
+        ESP_LOGI("avatar", "one-sec bubble %ld,%ld-%ld,%ld text %ld,%ld-%ld,%ld", (long)b.x1, (long)b.y1, (long)b.x2, (long)b.y2,
+                 (long)l.x1, (long)l.y1, (long)l.x2, (long)l.y2);
+    }
     lv_obj_align_to(s_talk_tail[0], s_talk_bubble, LV_ALIGN_BOTTOM_LEFT, -NAV_TAIL_OUT, 0);
     for (int i = 0; i < 2; i++) hide(s_talk_tail[i], false);
     for (int i = 0; i < 3; i++) {

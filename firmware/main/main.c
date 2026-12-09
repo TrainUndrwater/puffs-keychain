@@ -710,6 +710,7 @@ void app_main(void)
             static int64_t hf_after;
             if (talk != TALK_IDLE) hf_after = now_ms() + 1200;   // let the reply settle first
             static bool hf_chimed;   // the "your turn" chime once each time it starts listening
+            static int64_t hf_open_at;   // when the mic opened after the chime
             // a swipe, a panel or Messages opening ends the home conversation
             if (home_conv_until && (nav_panel_open() || nav_chat_open() || s_screen != SCREEN_AWAKE)) home_conv_until = 0;
             if (watch_active()) home_conv_until = 0;   // Watching has the mic
@@ -723,7 +724,12 @@ void app_main(void)
                 hf_chimed = true;
                 audio_chime_loud(true);   // "your turn": a clearer chime (owner, 9 Dec)
                 hf_after = now_ms() + 450;   // the mics don't take the chime for you speaking
+                hf_open_at = hf_after;
                 chat_hf_until = hf_after + 2500;
+                // home: 2.5 s to start talking, counted from the end of the chime (owner, 9 Dec)
+                if (home_hf && home_conv_until < hf_after + 2500) home_conv_until = hf_after + 2500;
+                ESP_LOGI(TAG, "hands-free: chime, mic open at +450 ms, window until +%lld ms%s",
+                         (long long)((home_hf ? home_conv_until : chat_hf_until) - now_ms()), home_hf ? " (home)" : "");
                 hf = false;
             }
             if (hf && !home_hf && now_ms() > chat_hf_until && audio_voice_run_ms() < 300) {
@@ -743,7 +749,10 @@ void app_main(void)
                 chat_listening = now_listening;
             }
             home_listening = hf && home_hf;   // the mic badge and bars say it, no text (owner, 9 Dec)
-            if (hf && audio_voice_run_ms() >= 700) {   // a real start of speech, not a bump or a cough
+            // a real start of speech, not a bump, a cough or the chime itself: the
+            // voice must have begun after the mic opened (the follow-up was ending
+            // at once, the chime counted as you talking, 9 Dec)
+            if (hf && audio_voice_run_ms() >= 700 && (int64_t)audio_voice_run_ms() <= now_ms() - hf_open_at + 60) {
                 hf_after = now_ms() + 2000;   // one ask per utterance
                 ESP_LOGI(TAG, "hands-free: you started talking%s", home_hf ? " (home)" : "");
                 app_post(EV_WAKE_WORD, home_hf ? 4 : 2);

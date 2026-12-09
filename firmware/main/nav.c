@@ -796,19 +796,49 @@ static int s_slot_step[3] = { -1, -1, -1 };   // size step shown in each slot
 static bool s_pal_tried[PALS_MAX];
 static lv_obj_t *s_pal_title, *s_pal_img[3], *s_pal_none[3], *s_pal_dot[PALS_MAX], *s_pal_btn, *s_pal_btn_label, *s_pal_check, *s_pal_row;
 
+// The square of the source picture to show: the pal's own body (its non-black
+// pixels), centred, with a little room, so every pal fills the preview the same
+// whatever padding its frames have (the busts looked too big, 9 Dec).
+static void still_crop(const uint16_t *src, int w, int h, int *cx0, int *cy0, int *side)
+{
+    int x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (int y = 0; y < h; y += 2)
+        for (int x = 0; x < w; x += 2) {
+            uint16_t c = src[y * w + x];
+            if ((c >> 11) > 3 || ((c >> 5) & 63) > 7 || (c & 31) > 3) {
+                if (x < x0) x0 = x;
+                if (x > x1) x1 = x;
+                if (y < y0) y0 = y;
+                if (y > y1) y1 = y;
+            }
+        }
+    if (x1 < 0) { *cx0 = 0; *cy0 = 0; *side = w; return; }
+    int bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    int sd = (bw > bh ? bw : bh) * 108 / 100;
+    *side = sd;
+    *cx0 = (x0 + x1) / 2 - sd / 2;
+    *cy0 = (y0 + y1) / 2 - sd / 2;
+}
 static uint16_t *scale_still(const uint16_t *src, int w, int h, int n, int dim256)
 {
     uint16_t *dst = heap_caps_malloc((size_t)n * n * 2, MALLOC_CAP_SPIRAM);
-    if (!dst) return NULL;
-    float k = (float)w / n;
+    if (!dst) {
+        ESP_LOGW("nav", "pals: no room for a %d px preview (PSRAM largest block %u KB)", n,
+                 (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+        return NULL;
+    }
+    int ox, oy, side;
+    still_crop(src, w, h, &ox, &oy, &side);
+    float k = (float)side / n;
     int box = (int)k < 1 ? 1 : (int)k;
     for (int y = 0; y < n; y++)
         for (int x = 0; x < n; x++) {
-            int sx = (int)(x * k), sy = (int)(y * k);
+            int sx = ox + (int)(x * k), sy = oy + (int)(y * k);
             uint32_t r = 0, g = 0, b = 0, cnt = 0;
-            for (int dy = 0; dy < box && sy + dy < h; dy += box > 2 ? box / 2 : 1)
-                for (int dx = 0; dx < box && sx + dx < w; dx += box > 2 ? box / 2 : 1) {
-                    uint16_t c = src[(sy + dy) * w + sx + dx];
+            for (int dy = 0; dy < box; dy += box > 2 ? box / 2 : 1)
+                for (int dx = 0; dx < box; dx += box > 2 ? box / 2 : 1) {
+                    int px = sx + dx, py = sy + dy;
+                    uint16_t c = (px >= 0 && py >= 0 && px < w && py < h) ? src[py * w + px] : 0;   // outside the frame: black
                     r += c >> 11; g += (c >> 5) & 63; b += c & 31; cnt++;
                 }
             r = r * dim256 / cnt / 256; g = g * dim256 / cnt / 256; b = b * dim256 / cnt / 256;
@@ -845,6 +875,9 @@ static const lv_image_dsc_t *pal_still_sized(int i, int big)
             heap_caps_free(full);
         }
     }
+    if (big && !s_pal_px[i][big])   // the biggest didn't fit: the largest one that did
+        for (int k = PAL_STEPS - 2; k >= 0; k--)
+            if (s_pal_px[i][k]) return &s_pal_dsc[i][k];
     return s_pal_px[i][big] ? &s_pal_dsc[i][big] : NULL;
 }
 static const lv_image_dsc_t *pal_step_dsc(int i, int step)

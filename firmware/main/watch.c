@@ -1423,10 +1423,10 @@ static void cv_tick(void)
             reveal_start(&s_rv_you, live_lbl);
         }
     }
-    // your words: a new one every 110 ms until it catches up with the Mac
+    // your words: a new one every 160 ms until it catches up with the Mac
     if (live_lbl && s_rv_you.lbl == live_lbl) {
         if (s_rv_you.shown > (int)strlen(s_cv_part)) s_rv_you.shown = 0;   // the rough pass rewrote itself
-        reveal_step(&s_rv_you, s_cv_part, strlen(s_cv_part), 110);
+        reveal_step(&s_rv_you, s_cv_part, strlen(s_cv_part), 160);   // ~30% slower (owner, 9 Dec)
     }
     if (!s_listening && s_cv_you && !s_working && !s_cv_new && !live_lbl) { lv_obj_delete(s_cv_you); s_cv_you = NULL; }   // nothing said
     if (s_working && !s_cv_new && !s_cv_pal) s_cv_pal = cv_typing(false);   // Puffs is thinking
@@ -1459,7 +1459,7 @@ static void cv_tick(void)
         } else if (now_ms() - s_pal_at > 2500) {
             upto = len;
         }
-        if (upto > 0) reveal_step(&s_rv_pal, s_cv_say, upto < len ? upto : len, s_say_t0 >= s_pal_at ? 60 : 330);
+        if (upto > 0) reveal_step(&s_rv_pal, s_cv_say, upto < len ? upto : len, s_say_t0 >= s_pal_at ? 60 : 470);   // the voice sets the pace; without it ~2 words a second
         if (s_rv_pal.shown >= len) s_rv_pal.lbl = NULL;
     }
     // the mic: purple while it listens, dim grey otherwise (tap to talk); set only when it flips
