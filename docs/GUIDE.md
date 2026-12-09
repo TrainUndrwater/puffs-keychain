@@ -21,6 +21,257 @@ pal answers out loud.
 * **Secrets stay out of git:** Wi-Fi details and tokens live in files git
   ignores.
 
+# Using it: your pal day to day
+
+## The pals and their moods
+
+Pick one to see its moods. These are the older Tansy, Flurry and Juniper
+sheets in `avatar/sheets/`; every pal has the same moods.
+
+| Pose | | When you see it |
+|---|---|---|
+| Idle | ![Idle](guide-images/tansy-idle.webp) | Nothing's happening. It breathes and blinks. |
+| Listening | ![Listening](guide-images/tansy-listening.webp) | The mic is open: you pressed BOOT, or it's waiting for a follow-up. |
+| Thinking | ![Thinking](guide-images/tansy-working.webp) | Working on its laptop while the Mac and Claude find the answer. |
+| Sleep | ![Sleep](guide-images/tansy-sleep.webp) | Dozing after a minute of nothing, with Z's drifting up. |
+| Wake | ![Wake](guide-images/tansy-wake.webp) | Just woke up: it shakes off the Z's and waves. |
+
+## Home
+
+![Home](guide-images/home.jpg)
+
+* **Your pal:** It lives on pure black and breathes and blinks while
+  nothing's happening.
+* **Tap the pal:** It bounces and puffy 3D hearts float up.
+* **The orange badge:** The number at the top counts Watching items, things
+  waiting on you. Tap it to go through them.
+* **Dozing:** After about a minute of nothing, the screen dims, the pal
+  falls asleep and Z's drift up from its head.
+  * Tap the screen, press BOOT, double-tap the case or pick it up to wake
+    it. It shakes off the Z's and waves.
+
+## Buttons and gestures
+
+* **Press BOOT:** Start talking. Press it again to send right away, or to cancel if you haven't said anything.
+  ![Press BOOT](guide-images/listening.jpg)
+* **Swipe up on home:** Opens the app drawer. Pull it back down to close it.
+  ![Swipe up on home](guide-images/apps.jpg)
+* **Swipe up while Puffs talks:** Stops it mid-sentence with two falling notes. You stay on home; the drawer doesn't open.
+* **Swipe down on home:** Opens Chat on your latest exchange.
+  ![Swipe down on home](guide-images/chat.jpg)
+* **Tap the pal:** It bounces and puffy hearts float up. A tap anywhere on home sends up hearts too.
+  ![Tap the pal](guide-images/hearts.jpg)
+* **Double-tap the case:** Wakes it, even with the screen off.
+* **Pick it up:** Lift it and turn it toward you, like a watch, to wake it.
+
+
+| Do this | It does |
+|---|---|
+| Press BOOT | Start talking; press again to send now or cancel |
+| Swipe up on home | The app drawer |
+| Swipe up while Puffs talks | Stops it, stays on home |
+| Swipe down on home | Chat |
+| Tap the pal | Hearts |
+| Tap, double-tap the case, pick it up, or press BOOT | Wakes it |
+| Swipe up from the bottom of Pals or Settings | Back home |
+| Hold PWR several seconds | Power off |
+
+## The app drawer
+
+![The app drawer](guide-images/apps.jpg)
+
+* **Swipe up on home:** Four apps: Chat, Pals, Watching and Settings.
+  * Each icon squishes when you tap it.
+  * The red number on Watching is how many items wait on you.
+* **Close it:** Pull down from anywhere. The grabber at the top shows where.
+
+### Chat
+
+![Chat](guide-images/chat.jpg)
+
+* **Your conversation:** Your words in blue on the right, Puffs' in grey on
+  the left, with the time above.
+  * Swipe down on home is a shortcut to it.
+  * Drag to scroll back. Your last 20 exchanges are kept on the card, so
+    they're still there after a restart.
+* **Talking in Chat:** Press BOOT, or just speak. When Chat is open and
+  quiet it chimes and listens for a couple of seconds.
+  * The purple arc shows while it listens, like on home.
+* **Close it:** Drag up from the grabber at the bottom. It also closes by
+  itself after about 20 quiet seconds.
+  * Closing it while Puffs talks stops the voice. The answer is still saved.
+
+### Pals
+
+![Pals](guide-images/pals.jpg)
+
+* **Browse:** Swipe left or right. The pal in view is big in the middle,
+  its neighbours small at the sides.
+* **Choose:** Makes it your pal, and the keychain remembers it.
+  * Your current pal has a green check instead.
+  * A pal whose files aren't on the card says "Not on card".
+  * Pals come in different sizes. Switching to one of another size
+    restarts the keychain once.
+* **The pals:** Tansy, Moss, Pip, Fox, Zip, Flurry the snowman and
+  Juniper the reindeer.
+  * Moss, Pip and Fox are tall head-and-shoulders pals that sit on the
+    bottom edge of the screen.
+* **Close it:** Swipe up from the bottom.
+
+### Watching
+
+![A Watching item](guide-images/watch-card.jpg) ![Changing a draft](guide-images/draft-talk.jpg)
+
+* **What it watches:** Every 15 minutes the Mac looks at your new mail and
+  your to-do list (`Lists/To-Do.md` in the vault).
+  * Claude picks out what needs you: a real person asking something, or a
+    to-do an email would move along. Newsletters, receipts and
+    notifications are skipped.
+  * Each one becomes a short spoken question.
+* **An item:** Tap the orange badge, or a row in Watching. Puffs asks the
+  question out loud.
+  * Tap No (red) or Yes (green), or press BOOT and answer out loud.
+  * You can also say things like "I already replied", "remind me
+    tomorrow" or "stop flagging these".
+  * Swipe left to skip to the next one. Swipe up to go home; it stays
+    waiting.
+* **Yes makes a draft:** "Writing your draft…", then the draft itself, saved
+  to your mail's drafts folder.
+* **Changing a draft by voice:** Tap Change, or press BOOT. It works like
+  Chat.
+  * The draft dims behind the conversation.
+  * Your words appear in blue on the right, Puffs' answers in grey on the
+    left, and Puffs says them out loud.
+  * A pulsing purple mic at the bottom means it's listening.
+  * Ask for a change ("make it shorter") and the draft updates. Ask a
+    question and Puffs just answers it.
+* **Looks good:** Marks it done. The draft waits in your drafts folder.
+* **The buttons:** One style everywhere: No is red, Yes and Looks good are
+  green.
+* **Nothing is ever sent:** Puffs only makes drafts. You send them yourself,
+  from your mail app.
+* **The Watching app:** The items waiting on you, the drafts it made, and
+  Watching settings.
+  * Mail, To-do list and Drafts can each be switched off.
+  * How often: 5, 15 or 60 minutes, and when it last checked.
+* **What it needs:** A mail account it can read: Gmail with an app password,
+  or Fastmail with a token that has mail access. A drafts-only Gmail
+  sign-in can't read mail, so Watching skips it and says so.
+
+## Talking to your pal
+
+![Listening](guide-images/listening.jpg) ![Thinking](guide-images/thinking.jpg) ![Speaking](guide-images/speaking.jpg)
+
+* **Press BOOT and talk:** Two rising notes, and the pal leans in to listen.
+  * You can start talking as you press. The moment before is kept.
+  * Holding BOOT while you talk and letting go works too.
+* **The purple arc:** A thick purple arc round the top-right of the rim,
+  with white dots that bounce with your voice, means it's listening.
+  * It shows on home and in Chat, only while the mic is open.
+* **Your words:** They appear a word at a time in a blue bubble as you speak.
+* **Stopping:** A short pause after you finish sends it.
+  * Press BOOT again to send at once. If you haven't said anything yet,
+    that cancels instead.
+  * If you never start talking, it gives up after 15 seconds.
+  * Two falling notes mean it has stopped listening.
+* **Thinking:** The pal works on its laptop with a "One sec…" bubble.
+* **The answer:** Puffs says it out loud, and the words appear in a white
+  bubble as they're spoken.
+  * A long answer grows, then scrolls with the words.
+  * To read answers in Chat instead, turn on Settings, Sound & voice,
+    Replies in chat.
+* **Follow-ups:** After an answer it chimes and listens for a couple of
+  seconds. Just keep talking, or say nothing and it stops.
+* **Stop it talking:** Swipe up while it speaks. It stops with two falling
+  notes and stays on home.
+* **If something's wrong:** A short message shows for a few seconds, like
+  "Can't reach your Mac" or "Not on Wi-Fi".
+
+## Settings
+
+![Settings](guide-images/settings.jpg)
+
+* **Getting around:** Tap a row to open its page. Swipe right to go back.
+  Swipe up from the bar at the bottom to go home.
+* **Connectivity:** The Wi-Fi network, and whether the Mac is Online or
+  Not found.
+* **Appearance:**
+  * Brightness: a slider. Dozing dims relative to it.
+  * Dark mode: on by default. Off switches the drawer, Pals, Settings,
+    Chat and Watching to light. Home stays black.
+* **Sound & voice:**
+  * Volume, with a chime so you hear the level.
+  * Read aloud: on by default. Off keeps answers silent.
+  * Boost: louder than the top of the volume slider.
+  * Volume, Read aloud and Boost show when the speaker is turned on in the
+    firmware.
+  * Voice: the voices your Mac offers. Tap one and it says hello in it.
+  * Replies in chat: off by default, so Puffs answers on home. On sends
+    answers to Chat.
+* **Watching:** Opens the Watching app.
+* **Device:** Charge to 100%, and live status for Wi-Fi, battery, Mac and
+  card.
+  * Always on is an experiment, off by default.
+
+## Battery and sleep
+
+* **Charging:** Plug in USB-C. The board's charger chip does the rest.
+  * It charges gently, at 200 mA, and starts a flat cell at 25 mA.
+  * It slows down by itself if it gets hot.
+* **Charge to 100%:** In Settings, Device. Off by default.
+  * Off: charging stops at 4.1 V, about 85 to 90 percent. That's kinder to
+    the battery, which mostly sits plugged in.
+  * On: it charges all the way to 4.2 V.
+* **Low battery:** Below 3.3 V on battery, Puffs finishes what it's doing
+  and turns itself off cleanly. Plug it in to charge.
+* **Plugged in:** It dozes after a minute, and the screen turns off after
+  10 more minutes.
+* **On battery:** It dozes after a minute, then goes into deep sleep a
+  minute later, using almost no power.
+  * BOOT, a tap, a double-tap on the case or picking it up wakes it.
+* **Battery polarity:** If you ever swap the battery, check the red wire
+  against the `+` mark again before plugging it in.
+
+## Making your own pals
+
+* **The sheet:** One PNG with four rows, in this order: idle, listening,
+  talking, wake.
+  * Every frame is a square cell: 288, 320, 380 or 466 px. The current
+    pals use 380.
+  * Each row is one 2.6 second loop. About 48 frames a row plays smoothly;
+    12 looks choppy.
+  * Draw on pure black. Black is "off" on this screen, and it's what home
+    looks like around your pal.
+  * Thinking and sleep are made for you: thinking reuses listening, and
+    sleep is a dimmed idle.
+  * Wake plays once, when the pal wakes from a doze.
+* **Which slot:** The Pals page lists a fixed set of names: tansy, moss,
+  pip, fox, zip, flurry and juniper. Name your sheet after one, or use `--name`,
+  to put your art in that slot.
+* **Convert it:** `tools/sprites_to_sd.py` turns the sheet into the files
+  the keychain plays, in `puffs/sprites/<name>/` under the folder you give.
+
+```bash
+/usr/bin/python3 -m pip install --user pillow numpy   # once
+python3 tools/sprites_to_sd.py zip.png ~/Puffs/pals            # into a folder on the Mac
+python3 tools/sprites_to_sd.py zip.png /Volumes/<your card>    # or straight onto the card
+```
+
+* **Upload over Wi-Fi:** The card can stay in the keychain.
+
+```bash
+python3 tools/puffs_upload_pals.py --src ~/Puffs/pals zip
+```
+
+* **How the upload works:** The files go to `puffs/sprites/zip.new` and
+  swap in once they've all arrived.
+  * The old set is kept beside it as `zip.old-1`. Nothing is deleted.
+  * It reads the token from your Mac's settings file and never prints it.
+* **Finding the keychain:** The tool tries `puffs.local` first, then the
+  address the bridge last saw. `--host <address>` overrides both.
+* **Then pick it:** Swipe up, Pals, Choose.
+
+
 # Setup: build it, flash it, connect your Mac
 
 ## Parts and assembly
@@ -150,256 +401,6 @@ ant auth login                    # or set ANTHROPIC_API_KEY
 * **Your style:** Put writing rules in `Style.md` in the vault, and answers
   and drafts follow them.
 
-# Using it: your pal day to day
-
-## Home
-
-![Home](guide-images/home.jpg)
-
-* **Your pal:** It lives on pure black and breathes and blinks while
-  nothing's happening.
-* **Tap the pal:** It bounces and puffy 3D hearts float up.
-* **The orange badge:** The number at the top counts Watching items, things
-  waiting on you. Tap it to go through them.
-* **Dozing:** After about a minute of nothing, the screen dims, the pal
-  falls asleep and Z's drift up from its head.
-  * Tap the screen, press BOOT, double-tap the case or pick it up to wake
-    it. It shakes off the Z's and waves.
-
-## Talking to your pal
-
-![Listening](guide-images/listening.jpg) ![Thinking](guide-images/thinking.jpg) ![Speaking](guide-images/speaking.jpg)
-
-* **Press BOOT and talk:** Two rising notes, and the pal leans in to listen.
-  * You can start talking as you press. The moment before is kept.
-  * Holding BOOT while you talk and letting go works too.
-* **The purple arc:** A thick purple arc round the top-right of the rim,
-  with white dots that bounce with your voice, means it's listening.
-  * It shows on home and in Chat, only while the mic is open.
-* **Your words:** They appear a word at a time in a blue bubble as you speak.
-* **Stopping:** A short pause after you finish sends it.
-  * Press BOOT again to send at once. If you haven't said anything yet,
-    that cancels instead.
-  * If you never start talking, it gives up after 15 seconds.
-  * Two falling notes mean it has stopped listening.
-* **Thinking:** The pal works on its laptop with a "One sec…" bubble.
-* **The answer:** Puffs says it out loud, and the words appear in a white
-  bubble as they're spoken.
-  * A long answer grows, then scrolls with the words.
-  * To read answers in Chat instead, turn on Settings, Sound & voice,
-    Replies in chat.
-* **Follow-ups:** After an answer it chimes and listens for a couple of
-  seconds. Just keep talking, or say nothing and it stops.
-* **Stop it talking:** Swipe up while it speaks. It stops with two falling
-  notes and stays on home.
-* **If something's wrong:** A short message shows for a few seconds, like
-  "Can't reach your Mac" or "Not on Wi-Fi".
-
-## Buttons and gestures
-
-* **Press BOOT:** Start talking. Press it again to send right away, or to cancel if you haven't said anything.
-  ![Press BOOT](guide-images/listening.jpg)
-* **Swipe up on home:** Opens the app drawer. Pull it back down to close it.
-  ![Swipe up on home](guide-images/apps.jpg)
-* **Swipe up while Puffs talks:** Stops it mid-sentence with two falling notes. You stay on home; the drawer doesn't open.
-* **Swipe down on home:** Opens Chat on your latest exchange.
-  ![Swipe down on home](guide-images/chat.jpg)
-* **Tap the pal:** It bounces and puffy hearts float up. A tap anywhere on home sends up hearts too.
-  ![Tap the pal](guide-images/hearts.jpg)
-* **Double-tap the case:** Wakes it, even with the screen off.
-* **Pick it up:** Lift it and turn it toward you, like a watch, to wake it.
-
-
-| Do this | It does |
-|---|---|
-| Press BOOT | Start talking; press again to send now or cancel |
-| Swipe up on home | The app drawer |
-| Swipe up while Puffs talks | Stops it, stays on home |
-| Swipe down on home | Chat |
-| Tap the pal | Hearts |
-| Tap, double-tap the case, pick it up, or press BOOT | Wakes it |
-| Swipe up from the bottom of Pals or Settings | Back home |
-| Hold PWR several seconds | Power off |
-
-## The app drawer
-
-![The app drawer](guide-images/apps.jpg)
-
-* **Swipe up on home:** Four apps: Chat, Pals, Watching and Settings.
-  * Each icon squishes when you tap it.
-  * The red number on Watching is how many items wait on you.
-* **Close it:** Pull down from anywhere. The grabber at the top shows where.
-
-### Chat
-
-![Chat](guide-images/chat.jpg)
-
-* **Your conversation:** Your words in blue on the right, Puffs' in grey on
-  the left, with the time above.
-  * Swipe down on home is a shortcut to it.
-  * Drag to scroll back. Your last 20 exchanges are kept on the card, so
-    they're still there after a restart.
-* **Talking in Chat:** Press BOOT, or just speak. When Chat is open and
-  quiet it chimes and listens for a couple of seconds.
-  * The purple arc shows while it listens, like on home.
-* **Close it:** Drag up from the grabber at the bottom. It also closes by
-  itself after about 20 quiet seconds.
-  * Closing it while Puffs talks stops the voice. The answer is still saved.
-
-### Pals
-
-![Pals](guide-images/pals.jpg)
-
-* **Browse:** Swipe left or right. The pal in view is big in the middle,
-  its neighbours small at the sides.
-* **Choose:** Makes it your pal, and the keychain remembers it.
-  * Your current pal has a green check instead.
-  * A pal whose files aren't on the card says "Not on card".
-  * Pals come in different sizes. Switching to one of another size
-    restarts the keychain once.
-* **The pals:** Tansy, Moss, Pip, Fox, Zip, Flurry the snowman and
-  Juniper the reindeer.
-  * Moss, Pip and Fox are tall head-and-shoulders pals that sit on the
-    bottom edge of the screen.
-* **Close it:** Swipe up from the bottom.
-
-### Watching
-
-![A Watching item](guide-images/watch-card.jpg) ![Changing a draft](guide-images/draft-talk.jpg)
-
-* **What it watches:** Every 15 minutes the Mac looks at your new mail and
-  your to-do list (`Lists/To-Do.md` in the vault).
-  * Claude picks out what needs you: a real person asking something, or a
-    to-do an email would move along. Newsletters, receipts and
-    notifications are skipped.
-  * Each one becomes a short spoken question.
-* **An item:** Tap the orange badge, or a row in Watching. Puffs asks the
-  question out loud.
-  * Tap No (red) or Yes (green), or press BOOT and answer out loud.
-  * You can also say things like "I already replied", "remind me
-    tomorrow" or "stop flagging these".
-  * Swipe left to skip to the next one. Swipe up to go home; it stays
-    waiting.
-* **Yes makes a draft:** "Writing your draft…", then the draft itself, saved
-  to your mail's drafts folder.
-* **Changing a draft by voice:** Tap Change, or press BOOT. It works like
-  Chat.
-  * The draft dims behind the conversation.
-  * Your words appear in blue on the right, Puffs' answers in grey on the
-    left, and Puffs says them out loud.
-  * A pulsing purple mic at the bottom means it's listening.
-  * Ask for a change ("make it shorter") and the draft updates. Ask a
-    question and Puffs just answers it.
-* **Looks good:** Marks it done. The draft waits in your drafts folder.
-* **The buttons:** One style everywhere: No is red, Yes and Looks good are
-  green.
-* **Nothing is ever sent:** Puffs only makes drafts. You send them yourself,
-  from your mail app.
-* **The Watching app:** The items waiting on you, the drafts it made, and
-  Watching settings.
-  * Mail, To-do list and Drafts can each be switched off.
-  * How often: 5, 15 or 60 minutes, and when it last checked.
-* **What it needs:** A mail account it can read: Gmail with an app password,
-  or Fastmail with a token that has mail access. A drafts-only Gmail
-  sign-in can't read mail, so Watching skips it and says so.
-
-## Settings
-
-![Settings](guide-images/settings.jpg)
-
-* **Getting around:** Tap a row to open its page. Swipe right to go back.
-  Swipe up from the bar at the bottom to go home.
-* **Connectivity:** The Wi-Fi network, and whether the Mac is Online or
-  Not found.
-* **Appearance:**
-  * Brightness: a slider. Dozing dims relative to it.
-  * Dark mode: on by default. Off switches the drawer, Pals, Settings,
-    Chat and Watching to light. Home stays black.
-* **Sound & voice:**
-  * Volume, with a chime so you hear the level.
-  * Read aloud: on by default. Off keeps answers silent.
-  * Boost: louder than the top of the volume slider.
-  * Volume, Read aloud and Boost show when the speaker is turned on in the
-    firmware.
-  * Voice: the voices your Mac offers. Tap one and it says hello in it.
-  * Replies in chat: off by default, so Puffs answers on home. On sends
-    answers to Chat.
-* **Watching:** Opens the Watching app.
-* **Device:** Charge to 100%, and live status for Wi-Fi, battery, Mac and
-  card.
-  * Always on is an experiment, off by default.
-
-## Battery and sleep
-
-* **Charging:** Plug in USB-C. The board's charger chip does the rest.
-  * It charges gently, at 200 mA, and starts a flat cell at 25 mA.
-  * It slows down by itself if it gets hot.
-* **Charge to 100%:** In Settings, Device. Off by default.
-  * Off: charging stops at 4.1 V, about 85 to 90 percent. That's kinder to
-    the battery, which mostly sits plugged in.
-  * On: it charges all the way to 4.2 V.
-* **Low battery:** Below 3.3 V on battery, Puffs finishes what it's doing
-  and turns itself off cleanly. Plug it in to charge.
-* **Plugged in:** It dozes after a minute, and the screen turns off after
-  10 more minutes.
-* **On battery:** It dozes after a minute, then goes into deep sleep a
-  minute later, using almost no power.
-  * BOOT, a tap, a double-tap on the case or picking it up wakes it.
-* **Battery polarity:** If you ever swap the battery, check the red wire
-  against the `+` mark again before plugging it in.
-
-## Making your own pals
-
-* **The sheet:** One PNG with four rows, in this order: idle, listening,
-  talking, wake.
-  * Every frame is a square cell: 288, 320, 380 or 466 px. The current
-    pals use 380.
-  * Each row is one 2.6 second loop. About 48 frames a row plays smoothly;
-    12 looks choppy.
-  * Draw on pure black. Black is "off" on this screen, and it's what home
-    looks like around your pal.
-  * Thinking and sleep are made for you: thinking reuses listening, and
-    sleep is a dimmed idle.
-  * Wake plays once, when the pal wakes from a doze.
-* **Which slot:** The Pals page lists a fixed set of names: tansy, moss,
-  pip, fox, zip, flurry and juniper. Name your sheet after one, or use `--name`,
-  to put your art in that slot.
-* **Convert it:** `tools/sprites_to_sd.py` turns the sheet into the files
-  the keychain plays, in `puffs/sprites/<name>/` under the folder you give.
-
-```bash
-/usr/bin/python3 -m pip install --user pillow numpy   # once
-python3 tools/sprites_to_sd.py zip.png ~/Puffs/pals            # into a folder on the Mac
-python3 tools/sprites_to_sd.py zip.png /Volumes/<your card>    # or straight onto the card
-```
-
-* **Upload over Wi-Fi:** The card can stay in the keychain.
-
-```bash
-python3 tools/puffs_upload_pals.py --src ~/Puffs/pals zip
-```
-
-* **How the upload works:** The files go to `puffs/sprites/zip.new` and
-  swap in once they've all arrived.
-  * The old set is kept beside it as `zip.old-1`. Nothing is deleted.
-  * It reads the token from your Mac's settings file and never prints it.
-* **Finding the keychain:** The tool tries `puffs.local` first, then the
-  address the bridge last saw. `--host <address>` overrides both.
-* **Then pick it:** Swipe up, Pals, Choose.
-
-## The pals and their moods
-
-Pick one to see its moods. These are the older Tansy, Flurry and Juniper
-sheets in `avatar/sheets/`; every pal has the same moods.
-
-| Pose | | When you see it |
-|---|---|---|
-| Idle | ![Idle](guide-images/tansy-idle.webp) | Nothing's happening. It breathes and blinks. |
-| Listening | ![Listening](guide-images/tansy-listening.webp) | The mic is open: you pressed BOOT, or it's waiting for a follow-up. |
-| Thinking | ![Thinking](guide-images/tansy-working.webp) | Working on its laptop while the Mac and Claude find the answer. |
-| Sleep | ![Sleep](guide-images/tansy-sleep.webp) | Dozing after a minute of nothing, with Z's drifting up. |
-| Wake | ![Wake](guide-images/tansy-wake.webp) | Just woke up: it shakes off the Z's and waves. |
-
 ## Troubleshooting
 
 * **"Can't reach your Mac", or Mac says Not found:**
@@ -439,3 +440,4 @@ sheets in `avatar/sheets/`; every pal has the same moods.
   (data, not charge-only), straight into the Mac.
   * Still stuck: hold BOOT while you plug it in, then flash again.
   * More fixes are in [FLASHING.md](https://github.com/TrainUndrwater/puffs-keychain/blob/main/docs/FLASHING.md).
+

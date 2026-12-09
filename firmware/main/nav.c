@@ -759,7 +759,9 @@ static void pals_scan(void)
     DIR *d = opendir("/sdcard/puffs/sprites");
     struct dirent *e;
     while (d && (e = readdir(d)) && n < PALS_MAX) {
-        if (e->d_name[0] == '.' || strlen(e->d_name) >= sizeof(PAL_DIR[0])) continue;
+        // skip hidden folders and the uploader's "x.new" / "x.old-1": a half-copied
+        // set showed up and froze when picked (Santa, 9 Dec)
+        if (e->d_name[0] == '.' || strchr(e->d_name, '.') || strlen(e->d_name) >= sizeof(PAL_DIR[0])) continue;
         bool known = false;
         for (int k = 0; k < (int)(sizeof(KNOWN_DIR) / sizeof(KNOWN_DIR[0])); k++) known |= !strcmp(e->d_name, KNOWN_DIR[k]);
         if (known || !sprites_pal_present(e->d_name)) continue;

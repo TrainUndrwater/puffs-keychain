@@ -276,8 +276,15 @@ def settings() -> Image.Image:
     d = ImageDraw.Draw(img)
     ctext(d, 52, "Settings", font(28), "#F2F2F2")
     y = 104
-    for name in ("Connectivity", "Appearance", "Sound & voice", "Watching", "Device"):
-        d.rounded_rectangle((72, y + 22, 96, y + 46), radius=6, outline="#E9B48C", width=3)
+    # the real icons, the same Font Awesome glyphs LVGL draws on the keychain
+    # (nav.c m_link: LV_SYMBOL_WIFI, IMAGE, VOLUME_MAX, EYE_OPEN, SETTINGS);
+    # tools/guide-assets/ holds them as 4-bit masks from lv_font_montserrat_28
+    for name, icon in (("Connectivity", "wifi"), ("Appearance", "image"), ("Sound & voice", "volume"),
+                       ("Watching", "eye"), ("Device", "settings")):
+        m = Image.open(ROOT / "tools" / "guide-assets" / f"icon-{icon}.png").convert("L")
+        k = 24 / max(m.size)
+        m = m.resize((round(m.width * k), round(m.height * k)), Image.LANCZOS)
+        img.paste(Image.new("RGB", m.size, "#E9B48C"), (84 - m.width // 2, y + 34 - m.height // 2), m)
         d.text((114, y + 20), name, font=font(22), fill="#ECECEC")
         d.line(((372, y + 25), (380, y + 34), (372, y + 43)), fill="#6A6A6A", width=3)
         y += 56
@@ -444,6 +451,9 @@ README_TAIL = """
   fonts with lv_font_conv 1.5.3 as `firmware/main/inter_*.c`.
 * **Montserrat** (icons, a fallback for symbols Inter lacks, LVGL's
   built-in sizes and the guide's pictures): SIL Open Font License 1.1.
+* **Icons** (the symbols in Settings and elsewhere, built into LVGL's fonts,
+  and the copies in `tools/guide-assets/`): Font Awesome Free by Fonticons,
+  icons under CC BY 4.0.
 * **Board support:** pin map and board package from Waveshare (Apache-2.0);
   XPowersLib by Lewis He (MIT).
 
@@ -952,13 +962,34 @@ def build():
                     for g, label, mocks, text in section_rows())
 
     # ---------- Markdown
+    # what Puffs is and how you use it first, the technical setup last (owner, 9 Dec)
+    def split(text):
+        out = {}
+        for chunk in re.split(r"(?m)^(?=## )", text):
+            m = re.match(r"## (.+)", chunk)
+            if m:
+                out[m.group(1).strip()] = chunk.rstrip("\n") + "\n\n"
+        return out
+    moods = "".join(f"| {label} | ![{label}]({md_img['tansy-' + st]}) | {text} |\n" for st, label, text in POSES)
+    sec = {}
+    sec.update(split(SETUP.replace("{PARTS}", parts_table()).replace("{REPO}", REPO)))
+    sec.update(split(pic(USING).replace("{CARDS}", cards + "\n")))
+    sec.update(split(PALS_HOWTO))
+    sec["The pals and their moods"] = sec["The pals and their moods"].rstrip("\n") + "\n" + moods + "\n"
+    sec.update(split(TROUBLE.replace("{REPO}", REPO)))
+    ORDER = [("Using it: your pal day to day", ["The pals and their moods", "Home", "Buttons and gestures", "The app drawer",
+                                              "Talking to your pal", "Settings", "Battery and sleep", "Making your own pals"]),
+             ("Setup: build it, flash it, connect your Mac", ["Parts and assembly", "Flashing the firmware",
+                                                              "Your Mac: the bridge", "Troubleshooting"])]
     md = [MD_HEAD, "\n" + WHAT_IT_IS]
-    md.append(SETUP.replace("{PARTS}", parts_table()).replace("{REPO}", REPO))
-    md.append(pic(USING).replace("{CARDS}", cards + "\n"))
-    md.append(PALS_HOWTO)
-    for st, label, text in POSES:
-        md.append(f"| {label} | ![{label}]({md_img['tansy-' + st]}) | {text} |\n")
-    md.append(TROUBLE.replace("{REPO}", REPO))
+    used = set()
+    for part, names in ORDER:
+        md.append(f"\n# {part}\n\n")
+        for n in names:
+            md.append(sec[n])
+            used.add(n)
+    missing = set(sec) - used
+    assert not missing, f"sections left out of the order: {missing}"
     (DOCS / "GUIDE.md").write_text("".join(md))
 
     # ---------- README.md: the same guide, so the repo's front page explains it
