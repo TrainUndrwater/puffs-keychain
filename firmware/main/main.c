@@ -26,6 +26,7 @@
 #include "sync.h"
 #include "talk.h"
 #include "voices.h"
+#include "watch.h"
 #include "mac_status.h"
 #include "nav.h"
 #include "motion.h"
@@ -259,6 +260,7 @@ void app_main(void)
     bsp_display_unlock();
 #endif
     nav_init(lv_screen_active());   // swipe up: tray, swipe down: chat
+    watch_init();   // the "waiting on you" queue from the Mac
     bsp_display_lock(-1);
     lv_obj_invalidate(lv_screen_active());
     lv_refr_now(NULL);   // black (or the first fox frame) is now in the panel
@@ -377,7 +379,9 @@ void app_main(void)
                 // A BOOT press starts listening; it ends when you pause, or at a
                 // second press (owner, 9 Dec). Holding BOOT still works as before.
                 // A press while a note records stops the note.
-                if (MILESTONE >= 5 && talk == TALK_ASKING && ask_tap) {
+                if (MILESTONE >= 5 && watch_wants_boot() && talk == TALK_IDLE) {
+                    watch_boot();   // a voice yes/no on the card, or a change to the draft
+                } else if (MILESTONE >= 5 && talk == TALK_ASKING && ask_tap) {
                     tap_end = true;   // send now (or cancel if nothing was said)
                 } else if (MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active()) {
                     app_post(EV_PTT_START, 3);   // 3 = a press, not a hold
@@ -396,7 +400,7 @@ void app_main(void)
                 break;
             case EV_TOUCH:
                 // hearts float up from a tap anywhere on home; on the pal it bounces too (owner, 9 Dec)
-                if (!woke_screen) avatar_tap((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023, ev.arg & 1);
+                if (!woke_screen && !watch_active() && !watch_badge_hit((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023)) avatar_tap((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023, ev.arg & 1);
                 break;
             case EV_BTN_PWR:
                 // a press that wakes the dozing screen only wakes it: toggling
@@ -615,6 +619,9 @@ void app_main(void)
         // the wake wave gives way at once if you start asking or a note starts
         if (overlay == MOOD_WAKE && (talk != TALK_IDLE || audio_note_active())) overlay_until = 0;
         if (now_ms() < overlay_until)            mood = overlay;
+        else if (watch_listening())              mood = MOOD_ASKING;    // the mic badge and bars
+        else if (watch_speaking())               mood = MOOD_TALKING;
+        else if (watch_working())                mood = MOOD_WORKING;
         // the mic badge and bars only while a capture is really listening: an ask, or
         // the home follow-up window while it's still open (never the background mic)
         else if (talk == TALK_ASKING || (home_listening && now_ms() < home_conv_until)) mood = MOOD_ASKING;
@@ -691,7 +698,8 @@ void app_main(void)
             static bool hf_chimed;   // the "your turn" chime once each time it starts listening
             // a swipe, a panel or Messages opening ends the home conversation
             if (home_conv_until && (nav_panel_open() || nav_chat_open() || s_screen != SCREEN_AWAKE)) home_conv_until = 0;
-            bool home_hf = MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active() && now_ms() < home_conv_until;
+            if (watch_active()) home_conv_until = 0;   // Watching has the mic
+            bool home_hf = MILESTONE >= 5 && !watch_active() && talk == TALK_IDLE && !audio_note_active() && now_ms() < home_conv_until;
             bool ready = home_hf || (MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active() && nav_chat_ready_for_voice());
             static int64_t chat_hf_until;   // Messages: 2.5 s to start talking after the chime
             static bool chat_hf_over;
@@ -819,6 +827,7 @@ void app_main(void)
         avatar_tick();
         STAGE("nav");
         nav_tick();
+        watch_tick();
         STAGE("screen");
         // any touch (a tap, a swipe up to Apps or down to Settings) wakes the
         // screen to your brightness, and counts as use (owner, 9 Dec)

@@ -1,0 +1,927 @@
+#include "watch.h"
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "esp_http_client.h"
+#include "esp_heap_caps.h"
+#include "esp_timer.h"
+#include "esp_log.h"
+#include "cJSON.h"
+#include "bsp/esp-bsp.h"
+#include "audio.h"
+#include "avatar.h"
+#include "nav.h"
+#include "sync.h"
+#include "talk.h"
+#include "wav.h"
+#include "sdkconfig.h"
+
+static const char *TAG = "watch";
+
+LV_FONT_DECLARE(inter_semibold_16);
+LV_FONT_DECLARE(inter_semibold_20);
+LV_FONT_DECLARE(inter_semibold_22);
+LV_FONT_DECLARE(inter_regular_22);
+LV_FONT_DECLARE(inter_bold_28);
+
+#define COL_ORANGE 0xFF9F0A
+#define COL_PURPLE 0xAF52DE
+#define COL_BLUE   0x0A84FF
+#define COL_YELLOW 0xFFD60A
+#define COL_GREY   0x8E8E93
+#define COL_ROW    0x1C1C1E
+#define COL_BTN    0x3A3A3C
+
+static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
+
+// ------------------------------------------------------------------ data
+#define MAX_ITEMS  12
+#define MAX_DRAFTS 8
+typedef struct { char id[24], title[48], source[12], question[168], to[40]; int age; } witem_t;
+typedef struct { char title[48], to[40]; bool done; int age; } wdraft_t;
+static struct {
+    witem_t items[MAX_ITEMS];
+    int n, count;
+    wdraft_t drafts[MAX_DRAFTS];
+    int nd;
+    bool mail, todo, drafts_on;
+    int every, last_check;
+    char note[100];
+    bool fresh;   // new data for the UI
+} s_d = { .mail = true, .todo = true, .drafts_on = true, .every = 15, .last_check = -1 };
+static SemaphoreHandle_t s_mu;
+
+// the draft being shown
+static struct {
+    char id[24], to[40], subject[128], where[16], heard[160];
+    char *body;            // PSRAM
+    int changed[200], nchanged;
+    bool fresh, failed;
+} s_dr;
+
+static volatile bool s_speaking, s_listening, s_working;
+static volatile bool s_poll_now;
+
+// ------------------------------------------------------------------ http
+static esp_http_client_handle_t client(const char *path, esp_http_client_method_t m, int timeout)
+{
+    char url[200];
+    snprintf(url, sizeof(url), "%s%s", CONFIG_PUFFS_BRIDGE_URL, path);
+    esp_http_client_config_t cfg = { .url = url, .method = m, .timeout_ms = timeout, .buffer_size = 2048 };
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (c) esp_http_client_set_header(c, "X-Puffs-Token", CONFIG_PUFFS_SYNC_TOKEN);
+    return c;
+}
+
+// one request; body optional (head + body2 are sent back to back). Returns bytes read, -1 on failure.
+static int request(const char *path, esp_http_client_method_t m, const void *head, int hlen,
+                   const void *body2, int blen, char *out, int cap, int timeout)
+{
+    esp_http_client_handle_t c = client(path, m, timeout);
+    if (!c) return -1;
+    int got = -1;
+    if (esp_http_client_open(c, hlen + blen) == ESP_OK) {
+        bool ok = true;
+        for (int off = 0; ok && off < hlen;) {
+            int k = esp_http_client_write(c, (const char *)head + off, hlen - off);
+            if (k <= 0) ok = false; else off += k;
+        }
+        for (int off = 0; ok && off < blen;) {
+            int k = esp_http_client_write(c, (const char *)body2 + off, blen - off > 4096 ? 4096 : blen - off);
+            if (k <= 0) ok = false; else off += k;
+        }
+        if (ok && esp_http_client_fetch_headers(c) >= 0 && esp_http_client_get_status_code(c) == 200) {
+            got = 0;
+            int k;
+            while (got < cap - 1 && (k = esp_http_client_read(c, out + got, cap - 1 - got)) > 0) got += k;
+            out[got] = 0;
+        }
+    }
+    esp_http_client_cleanup(c);
+    return got;
+}
+
+static void copy_str(char *dst, size_t n, const cJSON *j)
+{
+    snprintf(dst, n, "%s", cJSON_IsString(j) ? j->valuestring : "");
+}
+
+static void parse_summary(const char *buf)
+{
+    cJSON *j = cJSON_Parse(buf);
+    if (!j) return;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    const cJSON *cnt = cJSON_GetObjectItem(j, "count"), *items = cJSON_GetObjectItem(j, "items"), *it;
+    s_d.count = cJSON_IsNumber(cnt) ? cnt->valueint : 0;
+    s_d.n = 0;
+    cJSON_ArrayForEach(it, items) {
+        if (s_d.n >= MAX_ITEMS) break;
+        witem_t *w = &s_d.items[s_d.n++];
+        copy_str(w->id, sizeof(w->id), cJSON_GetObjectItem(it, "id"));
+        copy_str(w->title, sizeof(w->title), cJSON_GetObjectItem(it, "title"));
+        copy_str(w->source, sizeof(w->source), cJSON_GetObjectItem(it, "source"));
+        copy_str(w->question, sizeof(w->question), cJSON_GetObjectItem(it, "question"));
+        copy_str(w->to, sizeof(w->to), cJSON_GetObjectItem(it, "to"));
+        const cJSON *a = cJSON_GetObjectItem(it, "age_min");
+        w->age = cJSON_IsNumber(a) ? a->valueint : 0;
+    }
+    s_d.nd = 0;
+    cJSON_ArrayForEach(it, cJSON_GetObjectItem(j, "drafts")) {
+        if (s_d.nd >= MAX_DRAFTS) break;
+        wdraft_t *d = &s_d.drafts[s_d.nd++];
+        copy_str(d->title, sizeof(d->title), cJSON_GetObjectItem(it, "title"));
+        copy_str(d->to, sizeof(d->to), cJSON_GetObjectItem(it, "to"));
+        d->done = cJSON_IsTrue(cJSON_GetObjectItem(it, "done"));
+        const cJSON *a = cJSON_GetObjectItem(it, "age_min");
+        d->age = cJSON_IsNumber(a) ? a->valueint : 0;
+    }
+    const cJSON *st = cJSON_GetObjectItem(j, "settings");
+    if (st) {
+        s_d.mail = !cJSON_IsFalse(cJSON_GetObjectItem(st, "mail"));
+        s_d.todo = !cJSON_IsFalse(cJSON_GetObjectItem(st, "todo"));
+        s_d.drafts_on = !cJSON_IsFalse(cJSON_GetObjectItem(st, "drafts"));
+        const cJSON *e = cJSON_GetObjectItem(st, "every");
+        if (cJSON_IsNumber(e)) s_d.every = e->valueint;
+    }
+    const cJSON *lc = cJSON_GetObjectItem(j, "last_check_min");
+    s_d.last_check = cJSON_IsNumber(lc) ? lc->valueint : -1;
+    const cJSON *notes = cJSON_GetObjectItem(j, "notes");
+    copy_str(s_d.note, sizeof(s_d.note), cJSON_IsArray(notes) ? cJSON_GetArrayItem(notes, 0) : NULL);
+    s_d.fresh = true;
+    xSemaphoreGive(s_mu);
+    cJSON_Delete(j);
+}
+
+static void parse_draft(const char *buf)
+{
+    cJSON *j = cJSON_Parse(buf);
+    s_dr.failed = !j || cJSON_GetObjectItem(j, "error");
+    if (j && !s_dr.failed) {
+        const cJSON *b = cJSON_GetObjectItem(j, "body");
+        if (cJSON_IsString(b) && *b->valuestring) {
+            copy_str(s_dr.to, sizeof(s_dr.to), cJSON_GetObjectItem(j, "to"));
+            copy_str(s_dr.subject, sizeof(s_dr.subject), cJSON_GetObjectItem(j, "subject"));
+            copy_str(s_dr.where, sizeof(s_dr.where), cJSON_GetObjectItem(j, "where"));
+            size_t n = strlen(b->valuestring) + 1;
+            char *nb = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+            if (nb) {
+                memcpy(nb, b->valuestring, n);
+                for (char *p = nb; *p; p++) if (*p == '#') *p = ' ';   // '#' is the recolour marker
+                char *old = s_dr.body;
+                s_dr.body = nb;
+                heap_caps_free(old);
+            }
+            s_dr.nchanged = 0;
+            const cJSON *c;
+            cJSON_ArrayForEach(c, cJSON_GetObjectItem(j, "changed"))
+                if (s_dr.nchanged < 200 && cJSON_IsNumber(c)) s_dr.changed[s_dr.nchanged++] = c->valueint;
+        }
+        copy_str(s_dr.heard, sizeof(s_dr.heard), cJSON_GetObjectItem(j, "heard"));
+    }
+    if (s_dr.failed) ESP_LOGW(TAG, "draft: the Mac didn't make it (%.80s)", buf ? buf : "no answer");
+    s_dr.fresh = true;
+    cJSON_Delete(j);
+}
+
+// ------------------------------------------------------------------ worker
+typedef enum { J_SAY, J_DRAFT, J_ACT, J_SETTINGS, J_YESNO, J_CHANGE } jkind_t;
+typedef struct { jkind_t k; char id[24]; char arg[48]; } job_t;
+static QueueHandle_t s_q;
+static volatile char s_yesno;   // 'y', 'n', '?' after a voice answer, 0 while none
+
+static void post_job(jkind_t k, const char *id, const char *arg)
+{
+    job_t j = { .k = k };
+    snprintf(j.id, sizeof(j.id), "%s", id ? id : "");
+    snprintf(j.arg, sizeof(j.arg), "%s", arg ? arg : "");
+    if (s_q) xQueueSend(s_q, &j, 0);
+}
+
+static void say(const char *id, const char *what)
+{
+    char path[96];
+    snprintf(path, sizeof(path), "/watch/say?id=%s&what=%s", id, what);
+    const int cap = 16000 * 2 * 12;
+    char *clip = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
+    if (!clip) return;
+    int got = request(path, HTTP_METHOD_GET, NULL, 0, NULL, 0, clip, cap, 15000);
+    if (got >= 2 && !talk_busy()) {
+        s_speaking = true;
+        audio_speaker_on(true);
+        audio_play((const int16_t *)clip, got / 2);
+        audio_speaker_on(false);
+        s_speaking = false;
+    }
+    heap_caps_free(clip);
+}
+
+// Listen until a pause (or 15 s, or nothing in 6 s); returns the samples, or NULL
+static const int16_t *mic_listen(size_t *n)
+{
+    audio_chime_loud(true);
+    vTaskDelay(pdMS_TO_TICKS(450));   // the chime isn't you talking
+    s_listening = true;
+    audio_ptt_begin();
+    int64_t t0 = now_ms();
+    bool heard = false;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+        int64_t t = now_ms() - t0;
+        if (audio_voice_run_ms() > 250) heard = true;
+        if (heard && audio_quiet_ms() >= 1000) break;
+        if (!heard && t > 6000) break;
+        if (t > 15000) break;
+    }
+    const int16_t *pcm = audio_ptt_end(n);
+    s_listening = false;
+    audio_chime(false);
+    ESP_LOGI(TAG, "listened %u samples (voice %d)", (unsigned)*n, heard);
+    return heard ? pcm : NULL;
+}
+
+static void worker(void *arg)
+{
+    char *buf = heap_caps_malloc(8192, MALLOC_CAP_SPIRAM);
+    job_t j;
+    int64_t next_poll = 15000;
+    for (;;) {
+        if (xQueueReceive(s_q, &j, pdMS_TO_TICKS(500)) != pdTRUE) {
+            if ((s_poll_now || now_ms() > next_poll) && sync_connected() && !talk_busy()) {
+                s_poll_now = false;
+                next_poll = now_ms() + 60000;   // the bridge does the real checking; this is cheap
+                int got = request("/watch", HTTP_METHOD_GET, NULL, 0, NULL, 0, buf, 8192, 6000);
+                if (got > 0) parse_summary(buf);
+            }
+            continue;
+        }
+        char path[96];
+        switch (j.k) {
+        case J_SAY:
+            say(j.id, j.arg);
+            break;
+        case J_DRAFT:
+            s_working = true;
+            snprintf(path, sizeof(path), "/watch/draft?id=%s", j.id);
+            parse_draft(request(path, HTTP_METHOD_POST, NULL, 0, NULL, 0, buf, 8192, 60000) > 0 ? buf : NULL);
+            s_working = false;
+            if (!s_dr.failed) say(j.id, "draft");
+            break;
+        case J_ACT:
+            snprintf(path, sizeof(path), "/watch/act?id=%s&a=%s", j.id, j.arg);
+            request(path, HTTP_METHOD_POST, NULL, 0, NULL, 0, buf, 8192, 8000);
+            if (!strcmp(j.arg, "done")) say(j.id, "done");
+            s_poll_now = true;
+            break;
+        case J_SETTINGS:
+            request("/watch/settings", HTTP_METHOD_POST, j.arg, strlen(j.arg), NULL, 0, buf, 8192, 8000);
+            s_poll_now = true;
+            break;
+        case J_YESNO:
+        case J_CHANGE: {
+            size_t n = 0;
+            const int16_t *pcm = mic_listen(&n);
+            if (!pcm) {
+                if (j.k == J_YESNO) s_yesno = '?';
+                else { s_dr.heard[0] = 0; s_dr.failed = false; s_dr.nchanged = -1; s_dr.fresh = true; }
+                break;
+            }
+            uint8_t hdr[44];
+            wav_make_header(hdr, CONFIG_PUFFS_SAMPLE_RATE, 1, n * 2);
+            snprintf(path, sizeof(path), "/watch/%s?id=%s", j.k == J_YESNO ? "yesno" : "change", j.id);
+            s_working = j.k == J_CHANGE;
+            int got = request(path, HTTP_METHOD_POST, hdr, 44, pcm, n * 2, buf, 8192, 60000);
+            s_working = false;
+            if (j.k == J_YESNO) {
+                s_yesno = got > 0 && strstr(buf, "\"answer\": \"yes\"") ? 'y' :
+                          got > 0 && strstr(buf, "\"answer\": \"no\"") ? 'n' : '?';
+                ESP_LOGI(TAG, "voice answer: %c", s_yesno);
+            } else {
+                parse_draft(got > 0 ? buf : NULL);
+                if (!s_dr.failed && s_dr.nchanged >= 0) say(j.id, "updated");
+            }
+            break;
+        }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ UI helpers
+static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, const char *text)
+{
+    lv_obj_t *l = lv_label_create(parent);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    lv_label_set_text(l, text);
+    lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+    return l;
+}
+
+static lv_obj_t *box(lv_obj_t *parent, int w, int h, int radius, uint32_t color)
+{
+    lv_obj_t *o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(o, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_size(o, w, h);
+    lv_obj_set_style_radius(o, radius, 0);
+    lv_obj_set_style_bg_color(o, lv_color_hex(color), 0);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    return o;
+}
+
+static void at(lv_obj_t *o, int cx, int cy) { lv_obj_align(o, LV_ALIGN_CENTER, cx - 233, cy - 233); }
+static void hide(lv_obj_t *o, bool h) { if (o) { if (h) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); } }
+
+static lv_obj_t *button(lv_obj_t *parent, int w, int h, uint32_t color, const char *text, lv_event_cb_t cb, void *ud)
+{
+    lv_obj_t *b = box(parent, w, h, LV_RADIUS_CIRCLE, color);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(b, 8);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, ud);
+    lv_obj_t *l = label(b, &inter_semibold_22, 0xFFFFFF, text);
+    lv_obj_center(l);
+    return b;
+}
+
+static const char *age_text(int min, char *buf, size_t n)
+{
+    if (min < 1) snprintf(buf, n, "just now");
+    else if (min < 60) snprintf(buf, n, "%d min ago", min);
+    else if (min < 48 * 60) snprintf(buf, n, "%d h ago", min / 60);
+    else snprintf(buf, n, "%d days ago", min / 1440);
+    return buf;
+}
+
+// ------------------------------------------------------------------ state
+typedef enum { W_NONE, W_CARD, W_DRAFT, W_LIST } wview_t;
+static wview_t s_view;
+static int s_idx;                  // the card's item
+static char s_cur_id[24];          // the item the card / draft is about
+static bool s_changing;            // draft: the mic is open for a change
+static int64_t s_flash_until;      // changed words stay yellow until then
+static lv_obj_t *s_badge, *s_badge_n, *s_tile_badge, *s_tile_badge_n;
+static lv_obj_t *s_card, *s_card_pill, *s_card_q, *s_card_title;
+static lv_obj_t *s_draft, *s_dr_head, *s_dr_saved, *s_dr_scroll, *s_dr_subject, *s_dr_body,
+                *s_dr_btns, *s_dr_mic, *s_dr_heard, *s_dr_status;
+static lv_obj_t *s_list;
+
+int watch_count(void) { return s_d.count; }
+bool watch_active(void) { return s_view != W_NONE; }
+bool watch_wants_boot(void) { return s_view == W_CARD || (s_view == W_DRAFT && s_dr_body); }
+bool watch_speaking(void) { return s_speaking; }
+bool watch_listening(void) { return s_listening; }
+bool watch_working(void) { return s_working; }
+
+static void close_all(void);
+static void show_card(int idx);
+static void open_draft(void);
+
+// ------------------------------------------------------------------ badge
+static void badge_cb(lv_event_t *e) { (void)e; watch_open_card(0); }
+
+static void build_badge(void)
+{
+    s_badge = box(lv_layer_top(), 54, 54, LV_RADIUS_CIRCLE, COL_ORANGE);
+    at(s_badge, 336, 96);
+    lv_obj_add_flag(s_badge, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(s_badge, 15);   // ~84 px to touch
+    lv_obj_add_event_cb(s_badge, badge_cb, LV_EVENT_CLICKED, NULL);
+    s_badge_n = label(s_badge, &inter_bold_28, 0xFFFFFF, "0");
+    lv_obj_center(s_badge_n);
+    hide(s_badge, true);
+}
+
+bool watch_badge_hit(int x, int y)
+{
+    if (!s_badge || lv_obj_has_flag(s_badge, LV_OBJ_FLAG_HIDDEN)) return false;
+    int dx = x - 336, dy = y - 96;
+    return dx * dx + dy * dy < 42 * 42;
+}
+
+void watch_attach_tile_badge(lv_obj_t *tile)
+{
+    s_tile_badge = box(lv_obj_get_parent(tile), 40, 40, LV_RADIUS_CIRCLE, COL_ORANGE);
+    lv_obj_align_to(s_tile_badge, tile, LV_ALIGN_TOP_RIGHT, 14, -14);
+    s_tile_badge_n = label(s_tile_badge, &inter_semibold_22, 0xFFFFFF, "0");
+    lv_obj_center(s_tile_badge_n);
+    hide(s_tile_badge, true);
+}
+
+// ------------------------------------------------------------------ card
+static void card_no_cb(lv_event_t *e)
+{
+    (void)e;
+    ESP_LOGI(TAG, "card: no (%s)", s_cur_id);
+    post_job(J_ACT, s_cur_id, "no");
+    xSemaphoreTake(s_mu, portMAX_DELAY);   // gone from the queue right away
+    if (s_idx < s_d.n) { memmove(&s_d.items[s_idx], &s_d.items[s_idx + 1], (s_d.n - s_idx - 1) * sizeof(witem_t)); s_d.n--; }
+    if (s_d.count > 0) s_d.count--;
+    xSemaphoreGive(s_mu);
+    if (s_d.n > 0) show_card(s_idx < s_d.n ? s_idx : 0); else close_all();
+}
+
+static void card_yes_cb(lv_event_t *e)
+{
+    (void)e;
+    ESP_LOGI(TAG, "card: yes (%s): making the draft", s_cur_id);
+    open_draft();
+}
+
+static void card_gesture_cb(lv_event_t *e)
+{
+    lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
+    if (d == LV_DIR_LEFT) {   // skip: the next one (it goes to the back of the queue)
+        ESP_LOGI(TAG, "card: skipped (%s)", s_cur_id);
+        post_job(J_ACT, s_cur_id, "skip");
+        if (s_d.n > 1) show_card((s_idx + 1) % s_d.n); else close_all();
+    } else if (d == LV_DIR_BOTTOM || d == LV_DIR_RIGHT) {
+        close_all();
+    }
+    (void)e;
+}
+
+static void build_card(void)
+{
+    s_card = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(s_card);
+    lv_obj_set_size(s_card, 466, 466);
+    lv_obj_add_flag(s_card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(s_card, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(s_card, card_gesture_cb, LV_EVENT_GESTURE, NULL);
+    s_card_pill = box(s_card, 210, 40, LV_RADIUS_CIRCLE, 0x2C2C2E);
+    at(s_card_pill, 233, 52);
+    lv_obj_t *l = label(s_card_pill, &inter_semibold_20, 0xFFFFFF, "");
+    lv_obj_center(l);
+    s_card_title = label(s_card, &inter_semibold_16, COL_GREY, "");
+    lv_obj_align(s_card_title, LV_ALIGN_BOTTOM_MID, 0, -176);
+    s_card_q = label(s_card, &inter_semibold_22, 0xFFFFFF, "");
+    lv_obj_set_style_bg_color(s_card_q, lv_color_hex(COL_ROW), 0);
+    lv_obj_set_style_bg_opa(s_card_q, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_card_q, 22, 0);
+    lv_obj_set_style_pad_hor(s_card_q, 16, 0);
+    lv_obj_set_style_pad_ver(s_card_q, 10, 0);
+    lv_obj_set_width(s_card_q, LV_SIZE_CONTENT);
+    lv_obj_set_style_max_width(s_card_q, 340, 0);
+    lv_label_set_long_mode(s_card_q, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_align(s_card_q, LV_ALIGN_BOTTOM_MID, 0, -104);
+    lv_obj_t *no = button(s_card, 84, 60, COL_BTN, "No", card_no_cb, NULL);
+    at(no, 175, 400);
+    lv_obj_t *yes = button(s_card, 84, 60, COL_ORANGE, "Yes", card_yes_cb, NULL);
+    at(yes, 291, 400);
+    hide(s_card, true);
+}
+
+static void show_card(int idx)
+{
+    if (!s_card) build_card();
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    if (idx >= s_d.n) idx = 0;
+    s_idx = idx;
+    witem_t it = s_d.items[idx];
+    int n = s_d.n;
+    xSemaphoreGive(s_mu);
+    snprintf(s_cur_id, sizeof(s_cur_id), "%s", it.id);
+    lv_label_set_text_fmt(lv_obj_get_child(s_card_pill, 0), "%d of %d - %s", idx + 1, n, it.source);
+    lv_label_set_text(s_card_title, it.title);
+    lv_label_set_text(s_card_q, it.question);
+    hide(s_card, false);
+    hide(s_list, true);
+    s_view = W_CARD;
+    s_yesno = 0;
+    post_job(J_SAY, it.id, "q");   // the pal asks
+}
+
+void watch_open_card(int index)
+{
+    if (s_d.n == 0) return;
+    bsp_display_lock(-1);
+    if (s_view == W_LIST) { hide(s_list, true); avatar_cover(false); }
+    nav_home();
+    show_card(index);
+    bsp_display_unlock();
+    ESP_LOGI(TAG, "card: item %d of %d", index + 1, s_d.n);
+}
+
+// ------------------------------------------------------------------ draft
+static void dr_change_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_changing || s_working) return;
+    s_changing = true;
+    lv_obj_set_style_opa(s_dr_scroll, LV_OPA_40, 0);
+    hide(s_dr_btns, true);
+    hide(s_dr_mic, false);
+    lv_label_set_text(s_dr_heard, "");
+    hide(s_dr_heard, false);
+    lv_label_set_text(s_dr_status, "Listening... say what to change");
+    post_job(J_CHANGE, s_cur_id, NULL);
+}
+
+static void dr_good_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_changing || s_working) return;
+    ESP_LOGI(TAG, "draft: looks good (%s)", s_cur_id);
+    post_job(J_ACT, s_cur_id, "done");
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    for (int i = 0; i < s_d.n; i++)
+        if (!strcmp(s_d.items[i].id, s_cur_id)) {
+            memmove(&s_d.items[i], &s_d.items[i + 1], (s_d.n - i - 1) * sizeof(witem_t));
+            s_d.n--;
+            break;
+        }
+    if (s_d.count > 0) s_d.count--;
+    s_d.fresh = true;
+    xSemaphoreGive(s_mu);
+    close_all();
+    avatar_tap(233, 233, true);   // the pal cheers: a bounce and hearts
+}
+
+static void dr_gesture_cb(lv_event_t *e)
+{
+    (void)e;
+    lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
+    if ((d == LV_DIR_RIGHT || d == LV_DIR_BOTTOM) && !s_changing) close_all();   // the draft stays in Gmail
+}
+
+static void build_draft(void)
+{
+    s_draft = box(lv_layer_top(), 466, 466, 0, 0x000000);
+    lv_obj_add_flag(s_draft, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(s_draft, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(s_draft, dr_gesture_cb, LV_EVENT_GESTURE, NULL);
+    s_dr_head = label(s_draft, &inter_semibold_20, 0xFFFFFF, "Draft");
+    at(s_dr_head, 233, 42);
+    s_dr_saved = label(s_draft, &inter_semibold_16, COL_GREY, "");
+    at(s_dr_saved, 233, 68);
+    s_dr_scroll = lv_obj_create(s_draft);
+    lv_obj_remove_style_all(s_dr_scroll);
+    lv_obj_set_size(s_dr_scroll, 370, 250);
+    at(s_dr_scroll, 233, 216);
+    lv_obj_set_flex_flow(s_dr_scroll, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(s_dr_scroll, 8, 0);
+    lv_obj_set_scroll_dir(s_dr_scroll, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(s_dr_scroll, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_remove_flag(s_dr_scroll, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    s_dr_subject = label(s_dr_scroll, &inter_semibold_20, COL_GREY, "");
+    lv_obj_set_width(s_dr_subject, 370);
+    lv_label_set_long_mode(s_dr_subject, LV_LABEL_LONG_MODE_WRAP);
+    s_dr_body = label(s_dr_scroll, &inter_regular_22, 0xFFFFFF, "");
+    lv_obj_set_width(s_dr_body, 370);
+    lv_label_set_long_mode(s_dr_body, LV_LABEL_LONG_MODE_WRAP);
+    lv_label_set_recolor(s_dr_body, true);
+    s_dr_heard = label(s_draft, &inter_semibold_22, COL_ORANGE, "");
+    lv_obj_set_width(s_dr_heard, 340);
+    lv_obj_set_style_text_align(s_dr_heard, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(s_dr_heard, LV_LABEL_LONG_MODE_WRAP);
+    at(s_dr_heard, 233, 300);
+    s_dr_status = label(s_draft, &inter_semibold_16, COL_GREY, "");
+    at(s_dr_status, 233, 354);
+    s_dr_btns = box(s_draft, 300, 60, 0, 0x000000);
+    lv_obj_set_style_bg_opa(s_dr_btns, LV_OPA_TRANSP, 0);
+    at(s_dr_btns, 233, 396);
+    lv_obj_t *ch = button(s_dr_btns, 140, 56, COL_PURPLE, LV_SYMBOL_AUDIO " Change", dr_change_cb, NULL);
+    lv_obj_set_style_text_font(lv_obj_get_child(ch, 0), &lv_font_montserrat_20, 0);
+    lv_label_set_text(lv_obj_get_child(ch, 0), LV_SYMBOL_AUDIO);
+    lv_obj_t *chl = label(ch, &inter_semibold_20, 0xFFFFFF, "Change");
+    lv_obj_align(lv_obj_get_child(ch, 0), LV_ALIGN_LEFT_MID, 18, 0);
+    lv_obj_align(chl, LV_ALIGN_LEFT_MID, 46, 0);
+    lv_obj_align(ch, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_t *ok = button(s_dr_btns, 150, 56, COL_BLUE, "Looks good", dr_good_cb, NULL);
+    lv_obj_set_style_text_font(lv_obj_get_child(ok, 0), &inter_semibold_20, 0);
+    lv_obj_align(ok, LV_ALIGN_RIGHT_MID, 0, 0);
+    s_dr_mic = box(s_draft, 96, 96, LV_RADIUS_CIRCLE, COL_PURPLE);
+    at(s_dr_mic, 233, 400);
+    lv_obj_t *m = label(s_dr_mic, &lv_font_montserrat_48, 0xFFFFFF, LV_SYMBOL_AUDIO);
+    lv_obj_center(m);
+    hide(s_dr_mic, true);
+    hide(s_draft, true);
+}
+
+static void open_draft(void)
+{
+    if (!s_draft) build_draft();
+    hide(s_card, true);
+    hide(s_draft, false);
+    avatar_cover(true);
+    s_view = W_DRAFT;
+    s_changing = false;
+    char head[80];
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    snprintf(head, sizeof(head), "Draft - to %s", s_idx < s_d.n && *s_d.items[s_idx].to ? s_d.items[s_idx].to : "...");
+    xSemaphoreGive(s_mu);
+    lv_label_set_text(s_dr_head, head);
+    lv_label_set_text(s_dr_saved, "Writing it...");
+    lv_label_set_text(s_dr_subject, "");
+    lv_label_set_text(s_dr_body, "");
+    lv_label_set_text(s_dr_status, "");
+    lv_obj_set_style_opa(s_dr_scroll, LV_OPA_COVER, 0);
+    hide(s_dr_btns, true);
+    hide(s_dr_mic, true);
+    hide(s_dr_heard, true);
+    heap_caps_free(s_dr.body);
+    s_dr.body = NULL;
+    post_job(J_DRAFT, s_cur_id, NULL);
+}
+
+// the body with the changed words in yellow (word index = whitespace-separated)
+static void render_body(bool flash)
+{
+    if (!s_dr.body) return;
+    if (!flash || s_dr.nchanged <= 0) { lv_label_set_text(s_dr_body, s_dr.body); return; }
+    size_t cap = strlen(s_dr.body) + s_dr.nchanged * 12 + 16;
+    char *out = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
+    if (!out) { lv_label_set_text(s_dr_body, s_dr.body); return; }
+    size_t o = 0;
+    int word = -1;
+    int in = 0;   // 0 between words, 1 in a word, 2 in a changed (yellow) word
+    for (const char *p = s_dr.body; *p && o + 12 < cap; p++) {
+        bool sp = *p == ' ' || *p == '\n' || *p == '\t';
+        if (!sp && !in) {
+            word++;
+            bool ch = false;
+            for (int k = 0; k < s_dr.nchanged; k++) if (s_dr.changed[k] == word) { ch = true; break; }
+            if (ch) { memcpy(out + o, "#FFD60A ", 8); o += 8; }
+            in = ch ? 2 : 1;
+        }
+        if (sp && in) {
+            if (in == 2) out[o++] = '#';
+            in = 0;
+        }
+        out[o++] = *p;
+    }
+    if (in == 2) out[o++] = '#';
+    out[o] = 0;
+    lv_label_set_text(s_dr_body, out);
+    heap_caps_free(out);
+}
+
+static void draft_result(void)
+{
+    s_dr.fresh = false;
+    if (s_view != W_DRAFT) return;
+    if (s_changing) {   // back from a change
+        s_changing = false;
+        hide(s_dr_mic, true);
+        hide(s_dr_btns, false);
+        lv_obj_set_style_opa(s_dr_scroll, LV_OPA_COVER, 0);
+        if (*s_dr.heard) lv_label_set_text_fmt(s_dr_heard, "\"%s\"", s_dr.heard);
+        if (s_dr.failed) {
+            lv_label_set_text(s_dr_status, "Couldn't update it. Try again?");
+        } else if (s_dr.nchanged < 0) {
+            lv_label_set_text(s_dr_status, "I didn't catch that");
+            hide(s_dr_heard, true);
+        } else {
+            lv_label_set_text_fmt(s_dr_saved, "Updated in %s drafts - just now", *s_dr.where ? s_dr.where : "Gmail");
+            lv_label_set_text(s_dr_status, "");
+            render_body(true);
+            s_flash_until = now_ms() + 2500;
+            lv_obj_scroll_to_y(s_dr_scroll, 0, LV_ANIM_ON);
+        }
+        return;
+    }
+    if (s_dr.failed || !s_dr.body) {
+        lv_label_set_text(s_dr_saved, "The Mac couldn't make the draft");
+        hide(s_dr_btns, true);
+        return;
+    }
+    lv_label_set_text_fmt(s_dr_head, "Draft - to %s", *s_dr.to ? s_dr.to : "...");
+    lv_label_set_text_fmt(s_dr_saved, "Saved to %s drafts", *s_dr.where ? s_dr.where : "Gmail");
+    lv_label_set_text(s_dr_subject, s_dr.subject);
+    render_body(false);
+    hide(s_dr_btns, false);
+    ESP_LOGI(TAG, "draft shown (%u chars)", (unsigned)strlen(s_dr.body));
+}
+
+// ------------------------------------------------------------------ list (the Watching app)
+static void list_row_cb(lv_event_t *e) { watch_open_card((int)(intptr_t)lv_event_get_user_data(e)); }
+static void list_done_cb(lv_event_t *e) { (void)e; close_all(); }
+static void list_gesture_cb(lv_event_t *e)
+{
+    (void)e;
+    lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
+    if (d == LV_DIR_RIGHT || d == LV_DIR_LEFT) close_all();
+}
+static void list_switch_cb(lv_event_t *e)
+{
+    lv_obj_t *sw = lv_event_get_target(e);
+    const char *key = lv_event_get_user_data(e);
+    char js[48];
+    snprintf(js, sizeof(js), "{\"%s\": %s}", key, lv_obj_has_state(sw, LV_STATE_CHECKED) ? "true" : "false");
+    post_job(J_SETTINGS, NULL, js);
+}
+static void list_every_cb(lv_event_t *e)
+{
+    int every = (int)(intptr_t)lv_event_get_user_data(e);
+    char js[32];
+    snprintf(js, sizeof(js), "{\"every\": %d}", every);
+    s_d.every = every;
+    post_job(J_SETTINGS, NULL, js);
+    s_d.fresh = true;   // redraw the choice
+}
+
+static lv_obj_t *row(lv_obj_t *parent, int h)
+{
+    lv_obj_t *r = box(parent, 466, h, 0, COL_ROW);
+    lv_obj_add_flag(r, LV_OBJ_FLAG_EVENT_BUBBLE);
+    return r;
+}
+static void header(lv_obj_t *parent, const char *text)
+{
+    lv_obj_t *h = box(parent, 466, 40, 0, 0x000000);
+    lv_obj_t *l = label(h, &inter_semibold_16, COL_GREY, text);
+    lv_obj_align(l, LV_ALIGN_BOTTOM_MID, 0, -6);
+}
+static void toggle_row(lv_obj_t *parent, const char *name, bool on, const char *key)
+{
+    lv_obj_t *r = row(parent, 56);
+    lv_obj_t *l = label(r, &inter_semibold_20, 0xFFFFFF, name);
+    lv_obj_align(l, LV_ALIGN_LEFT_MID, 96, 0);
+    lv_obj_t *sw = lv_switch_create(r);
+    lv_obj_set_size(sw, 51, 31);
+    lv_obj_align(sw, LV_ALIGN_RIGHT_MID, -96, 0);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0x39393D), 0);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0x34C759), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(sw, lv_color_white(), LV_PART_KNOB);
+    lv_obj_set_style_pad_all(sw, -2, LV_PART_KNOB);
+    if (on) lv_obj_add_state(sw, LV_STATE_CHECKED);
+    lv_obj_add_event_cb(sw, list_switch_cb, LV_EVENT_VALUE_CHANGED, (void *)key);
+}
+
+static void list_fill(void)
+{
+    lv_obj_clean(s_list);
+    char t[64], a[24];
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    lv_obj_t *done = button(s_list, 90, 36, 0x2C2C2E, "Done", list_done_cb, NULL);
+    lv_obj_set_style_text_font(lv_obj_get_child(done, 0), &inter_semibold_16, 0);
+    snprintf(t, sizeof(t), "Waiting on you - %d", s_d.count);
+    lv_obj_t *title = label(s_list, &inter_bold_28, 0xFFFFFF, t);
+    lv_obj_set_style_margin_top(title, 6, 0);
+    if (s_d.n == 0) {
+        lv_obj_t *r = row(s_list, 64);
+        lv_obj_t *l = label(r, &inter_semibold_20, COL_GREY, "Nothing right now");
+        lv_obj_center(l);
+    }
+    for (int i = 0; i < s_d.n; i++) {
+        witem_t *w = &s_d.items[i];
+        lv_obj_t *r = row(s_list, 68);
+        lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(r, list_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_t *dot = box(r, 12, 12, LV_RADIUS_CIRCLE, COL_ORANGE);
+        lv_obj_align(dot, LV_ALIGN_LEFT_MID, 70, 0);
+        lv_obj_t *l = label(r, &inter_semibold_20, 0xFFFFFF, w->title);
+        lv_obj_set_width(l, 280);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_align(l, LV_ALIGN_TOP_LEFT, 94, 10);
+        snprintf(t, sizeof(t), "%s - %s", w->source, age_text(w->age, a, sizeof(a)));
+        lv_obj_t *s = label(r, &inter_semibold_16, COL_GREY, t);
+        lv_obj_align(s, LV_ALIGN_BOTTOM_LEFT, 94, -10);
+        lv_obj_t *c = label(r, &lv_font_montserrat_16, COL_GREY, LV_SYMBOL_RIGHT);
+        lv_obj_align(c, LV_ALIGN_RIGHT_MID, -70, 0);
+    }
+    header(s_list, "DRAFTS");
+    if (s_d.nd == 0) {
+        lv_obj_t *r = row(s_list, 56);
+        lv_obj_t *l = label(r, &inter_semibold_20, COL_GREY, "No drafts yet");
+        lv_obj_center(l);
+    }
+    for (int i = 0; i < s_d.nd; i++) {
+        wdraft_t *d = &s_d.drafts[i];
+        lv_obj_t *r = row(s_list, 64);
+        lv_obj_t *l = label(r, &inter_semibold_20, 0xFFFFFF, d->title);
+        lv_obj_set_width(l, 300);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_align(l, LV_ALIGN_TOP_LEFT, 80, 8);
+        snprintf(t, sizeof(t), "to %s - %s - %s", d->to, d->done ? "ready to send" : "in drafts", age_text(d->age, a, sizeof(a)));
+        lv_obj_t *s = label(r, &inter_semibold_16, COL_GREY, t);
+        lv_obj_align(s, LV_ALIGN_BOTTOM_LEFT, 80, -8);
+    }
+    header(s_list, "WATCHING");
+    toggle_row(s_list, "Mail", s_d.mail, "mail");
+    toggle_row(s_list, "To-do list", s_d.todo, "todo");
+    toggle_row(s_list, "Drafts", s_d.drafts_on, "drafts");
+    lv_obj_t *r = row(s_list, 64);
+    lv_obj_t *l = label(r, &inter_semibold_20, 0xFFFFFF, "How often");
+    lv_obj_align(l, LV_ALIGN_LEFT_MID, 70, 0);
+    static const int ev[3] = { 5, 15, 60 };
+    for (int k = 0; k < 3; k++) {
+        snprintf(t, sizeof(t), "%d", ev[k]);
+        lv_obj_t *b = button(r, 52, 40, s_d.every == ev[k] ? COL_BLUE : COL_BTN, t, list_every_cb, (void *)(intptr_t)ev[k]);
+        lv_obj_set_style_text_font(lv_obj_get_child(b, 0), &inter_semibold_20, 0);
+        lv_obj_align(b, LV_ALIGN_RIGHT_MID, -70 - (2 - k) * 58, 0);
+    }
+    lv_obj_t *m = label(s_list, &inter_semibold_16, COL_GREY, "minutes");
+    lv_obj_set_style_margin_top(m, -6, 0);
+    if (s_d.last_check >= 0) snprintf(t, sizeof(t), "Last checked %s", age_text(s_d.last_check, a, sizeof(a)));
+    else snprintf(t, sizeof(t), "Not checked yet");
+    label(s_list, &inter_semibold_16, COL_GREY, t);
+    if (*s_d.note) {
+        lv_obj_t *n = label(s_list, &inter_semibold_16, COL_GREY, s_d.note);
+        lv_obj_set_width(n, 320);
+        lv_label_set_long_mode(n, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
+    }
+    label(s_list, &inter_semibold_16, COL_GREY, "Puffs only makes drafts. You send them.");
+    xSemaphoreGive(s_mu);
+}
+
+void watch_open_list(void)
+{
+    bsp_display_lock(-1);
+    if (!s_list) {
+        s_list = box(lv_layer_top(), 466, 466, 0, 0x000000);
+        lv_obj_add_flag(s_list, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
+        lv_obj_remove_flag(s_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_scroll_dir(s_list, LV_DIR_VER);
+        lv_obj_set_scrollbar_mode(s_list, LV_SCROLLBAR_MODE_OFF);
+        lv_obj_set_flex_flow(s_list, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(s_list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_top(s_list, 24, 0);
+        lv_obj_set_style_pad_bottom(s_list, 90, 0);
+        lv_obj_set_style_pad_row(s_list, 2, 0);
+        lv_obj_add_event_cb(s_list, list_gesture_cb, LV_EVENT_GESTURE, NULL);
+    }
+    list_fill();
+    lv_obj_scroll_to_y(s_list, 0, LV_ANIM_OFF);
+    hide(s_list, false);
+    hide(s_card, true);
+    hide(s_draft, true);
+    avatar_cover(true);
+    s_view = W_LIST;
+    s_poll_now = true;
+    bsp_display_unlock();
+    ESP_LOGI(TAG, "Watching opened: %d waiting", s_d.count);
+}
+
+static void close_all(void)
+{
+    hide(s_card, true);
+    hide(s_draft, true);
+    hide(s_list, true);
+    if (s_view == W_DRAFT || s_view == W_LIST) avatar_cover(false);
+    s_view = W_NONE;
+    s_changing = false;
+}
+
+// ------------------------------------------------------------------ voice
+void watch_boot(void)
+{
+    if (s_listening || s_working) return;
+    if (s_view == W_CARD) {
+        s_yesno = 0;
+        post_job(J_YESNO, s_cur_id, NULL);
+    } else if (s_view == W_DRAFT && s_dr.body && !s_changing) {
+        bsp_display_lock(-1);
+        dr_change_cb(NULL);
+        bsp_display_unlock();
+    }
+}
+
+// ------------------------------------------------------------------ tick
+void watch_tick(void)
+{
+    static int shown_count = -1;
+    bsp_display_lock(-1);
+    if (!s_badge) build_badge();
+    bool fresh = s_d.fresh;
+    s_d.fresh = false;
+    int n = s_d.count;
+    if (n != shown_count) {
+        lv_label_set_text_fmt(s_badge_n, "%d", n > 99 ? 99 : n);
+        if (s_tile_badge_n) lv_label_set_text_fmt(s_tile_badge_n, "%d", n > 99 ? 99 : n);
+        if (shown_count >= 0) ESP_LOGI(TAG, "%d waiting on you", n);
+        shown_count = n;
+    }
+    hide(s_badge, n == 0 || !nav_on_home() || s_view != W_NONE || s_listening || talk_busy());
+    hide(s_tile_badge, n == 0);
+    if (fresh && s_view == W_LIST) list_fill();
+    if (s_dr.fresh) draft_result();
+    if (s_flash_until && now_ms() > s_flash_until) { s_flash_until = 0; if (s_view == W_DRAFT) render_body(false); }
+    if (s_view == W_DRAFT && s_changing) {
+        if (s_working) lv_label_set_text(s_dr_status, "Updating...");
+        if (s_listening) lv_obj_set_style_bg_opa(s_dr_mic, (now_ms() / 400) % 2 ? LV_OPA_COVER : LV_OPA_COVER, 0);
+    }
+    if (s_yesno && s_view == W_CARD) {
+        char a = s_yesno;
+        s_yesno = 0;
+        if (a == 'y') card_yes_cb(NULL);
+        else if (a == 'n') card_no_cb(NULL);
+    }
+    if (s_view == W_CARD && !nav_on_home()) close_all();   // an app opened over it
+    bsp_display_unlock();
+}
+
+void watch_init(void)
+{
+#if CONFIG_PUFFS_MILESTONE >= 5
+    if (s_q) return;
+    s_mu = xSemaphoreCreateMutex();
+    s_q = xQueueCreate(6, sizeof(job_t));
+    xTaskCreatePinnedToCoreWithCaps(worker, "watch", 8192, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
+#endif
+}

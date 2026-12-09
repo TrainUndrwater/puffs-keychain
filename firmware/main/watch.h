@@ -1,0 +1,25 @@
+// Watching: the "waiting on you" queue from the Mac (mail and to-do).
+//
+// The bridge checks mail and the to-do list every few minutes and keeps a
+// short queue of items that need you. Here: an orange count badge on home,
+// the item card (the pal asks, No / Yes, swipe left to skip, BOOT to answer
+// by voice), the draft view (Change by voice, Looks good) and the Watching
+// app (the queue, drafts and settings). Puffs never sends mail: a yes makes
+// one draft in your mail account, and you send it yourself.
+#pragma once
+#include <stdbool.h>
+#include "lvgl.h"
+
+void watch_init(void);             // after Wi-Fi: starts polling the bridge
+void watch_tick(void);             // main loop, ~10x a second (takes the display lock)
+int watch_count(void);             // items waiting on you
+void watch_open_list(void);        // the Watching app
+void watch_open_card(int index);   // the item card over home
+bool watch_active(void);           // a card, draft or list is up: no asks, no hands-free
+bool watch_wants_boot(void);       // BOOT goes to Watching (voice yes/no or a change)
+void watch_boot(void);
+bool watch_speaking(void);         // the pal is saying a line
+bool watch_listening(void);        // the mic is open for an answer or a change
+bool watch_working(void);          // waiting on the Mac (a draft is being written)
+bool watch_badge_hit(int x, int y);
+void watch_attach_tile_badge(lv_obj_t *tile);   // the Apps tile shows the count too

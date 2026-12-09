@@ -1,5 +1,6 @@
 #include "nav.h"
 #include "voices.h"
+#include "watch.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "avatar.h"
@@ -394,7 +395,7 @@ static void theme_toggle(void);
 #define A_INK     0xF3EDE4
 #define A_MUTED   0x8A847C
 #define A_GREEN   0x34D36B
-enum { TILE_CHAT, TILE_PALS, TILE_SETTINGS, TILE_CAMERA, TILE_THEME, TILE_REC, TILES_N };
+enum { TILE_CHAT, TILE_PALS, TILE_SETTINGS, TILE_CAMERA, TILE_THEME, TILE_REC, TILE_WATCH, TILES_N };
 
 static lv_obj_t *s_pal_tile_img;
 static lv_obj_t *s_pal_tile_face;
@@ -472,6 +473,7 @@ static void tile_open(int which)
         break;
     case TILE_PALS: open_pals(); break;
     case TILE_SETTINGS: go(s_settings, LV_SCR_LOAD_ANIM_NONE); break;
+    case TILE_WATCH: go(s_home, LV_SCR_LOAD_ANIM_NONE); watch_open_list(); break;
     case TILE_THEME: theme_toggle(); break;
     case TILE_REC: audio_set_ambient_saved(!audio_ambient_enabled()); rec_tile_refresh(); break;
     default: break;
@@ -615,7 +617,7 @@ static void build_apps(void)
     s_apps = new_screen();   // opaque, full screen, hidden
     lv_obj_set_style_bg_color(s_apps, lv_color_hex(A_BG), 0);
 
-    lv_obj_t *chat = app_tile(TILE_CHAT, 109, 220, A_CHAT, NULL, "Chat", false);
+    lv_obj_t *chat = app_tile(TILE_CHAT, 109, 186, A_CHAT, NULL, "Chat", false);
     // a speech bubble, iMessage style: a wide oval with a small tail at the
     // bottom left (a square turned 45 degrees, half tucked under the oval).
     // The page is static, so the turned square costs nothing per frame.
@@ -628,7 +630,7 @@ static void build_apps(void)
     lv_obj_align(bub, LV_ALIGN_CENTER, 0, -6);
     lv_obj_remove_flag(bub, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(tail, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_t *pals = app_tile(TILE_PALS, 233, 220, A_PALS, NULL, "Pals", false);
+    lv_obj_t *pals = app_tile(TILE_PALS, 233, 186, A_PALS, NULL, "Pals", false);
     // (no clip_corner: the picture has its rounded corners baked in)
     // a simple face until the pal's own picture loads from the card
     s_pal_tile_face = box(pals, 88, 88, LV_RADIUS_CIRCLE, 0xFFFFFF);
@@ -639,7 +641,10 @@ static void build_apps(void)
     }
     s_pal_tile_img = lv_image_create(pals);
     lv_obj_remove_flag(s_pal_tile_img, LV_OBJ_FLAG_CLICKABLE);
-    app_tile(TILE_SETTINGS, 357, 220, A_SET, LV_SYMBOL_SETTINGS, "Settings", false);
+    app_tile(TILE_SETTINGS, 357, 186, A_SET, LV_SYMBOL_SETTINGS, "Settings", false);
+    // Watching: what's waiting on you (mail, to-do), a blue eye with the count
+    lv_obj_t *watch = app_tile(TILE_WATCH, 233, 334, 0x0A84FF, LV_SYMBOL_EYE_OPEN, "Watching", false);
+    watch_attach_tile_badge(watch);
     // Dark mode, Recording and Brightness live in Settings (owner, layout A)
     lv_obj_t *grab = box(s_apps, 120, 6, 3, 0xA8A8AD);   // grabber pill at the top (as wide as chat's): drag down to close
     at(grab, 233, 26);

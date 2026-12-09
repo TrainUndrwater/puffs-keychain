@@ -982,10 +982,12 @@ class LiveCaption:
 # ------------------------------------------------------------------ server
 
 def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Weather | None = None,
-                 live: LiveCaption | None = None):
+                 live: LiveCaption | None = None, watcher=None):
     lock = threading.Lock()   # one question at a time
     jobs = jobs or Jobs()
     live = live or LiveCaption(cfg)
+
+    _watch_lines: dict = {}   # the fixed spoken lines, made once
 
     class Handler(http.server.BaseHTTPRequestHandler):
         timeout = 30   # a stalled client can't hold a thread forever
@@ -1012,10 +1014,12 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
 
         def do_GET(self):
             path, _, query = self.path.partition("?")
-            if path not in ("/status", "/partial", "/voices"):
+            if path not in ("/status", "/partial", "/voices", "/watch", "/watch/say"):
                 return self._reply(404, b"not found")
             if not self._authorized():
                 return self._reply(401, b"bad token")
+            if path.startswith("/watch"):
+                return self._watch("GET", path, urllib.parse.parse_qs(query))
             if path == "/voices":
                 body = {"current": current_voice(), "voices": [{"id": i, "name": n} for i, n in VOICES]}
                 return self._reply(200, json.dumps(body).encode(), "application/json")
@@ -1030,6 +1034,11 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
         def do_POST(self):
             if self.path == "/task":
                 return self._task()
+            if self.path.startswith("/watch/"):
+                if not self._authorized():
+                    return self._reply(401, b"bad token")
+                path, _, query = self.path.partition("?")
+                return self._watch("POST", path, urllib.parse.parse_qs(query))
             if self.path.startswith("/voice?"):   # pick a voice; the answer is it saying hello (16 kHz PCM)
                 if not self._authorized():
                     return self._reply(401, b"bad token")
@@ -1062,6 +1071,85 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 return self._reply(400, b"bad upload")
             with lock:
                 self._answer(body)
+
+        # ------------------------------------------------ watching (puffs_watch)
+        def _watch(self, method: str, path: str, q: dict):
+            """The keychain's "waiting on you" queue. Puffs never sends mail:
+            a yes makes one draft per item, a change replaces it in place."""
+            if watcher is None:
+                return self._reply(404, b"watching is off")
+            iid = (q.get("id") or [""])[0][:40]
+            js = lambda obj: self._reply(200, json.dumps(obj, ensure_ascii=False).encode(), "application/json")
+            try:
+                if path == "/watch":
+                    out = watcher.summary()
+                    for i in out["items"]:
+                        i["title"], i["question"] = device_text(i["title"].replace("·", "-")) or "", device_text(i["question"]) or ""
+                    return js(out)
+                if path == "/watch/say":   # a short spoken line (never a draft)
+                    what = (q.get("what") or ["q"])[0]
+                    it = next((i for i in watcher.summary()["items"] if i["id"] == iid), None)
+                    text = {"draft": "Here's a draft.", "updated": "Updated.",
+                            "done": "It's in your drafts. Send it when you're ready.",
+                            "q": (it or {}).get("question", "")}.get(what, "")
+                    if not text:
+                        return self._reply(404, b"nothing to say")
+                    pcm = _watch_lines.get(text) or synthesize_pcm(cfg, text)
+                    if what != "q":
+                        _watch_lines[text] = pcm
+                    return self._reply(200, pcm, "application/octet-stream")
+                if path == "/watch/act":
+                    a = (q.get("a") or [""])[0]
+                    if a == "no":
+                        watcher.answer_no(iid)
+                    elif a == "skip":
+                        watcher.skip(iid)
+                    elif a == "done":
+                        watcher.done(iid)
+                    else:
+                        return self._reply(400, b"a must be no, skip or done")
+                    log(f"watch: {a} {iid}")
+                    return js({"ok": True, "count": watcher.summary()["count"]})
+                if path == "/watch/settings":
+                    n = content_length(self.headers, 2048)
+                    return js(watcher.set_settings(json.loads(self.rfile.read(n) or b"{}") if n else {}))
+                if path == "/watch/draft":
+                    d = watcher.make_draft(iid)
+                    return js(self._draft_out(d))
+                if path in ("/watch/change", "/watch/yesno"):
+                    body = self._read_body()
+                    if not body or len(body) < 44 + 3200:
+                        return js({"heard": "", "answer": "unknown"})
+                    with tempfile.NamedTemporaryFile(suffix=".wav") as f:
+                        f.write(puffs_sync.wav_header(len(body) - 44, SAMPLE_RATE) + body[44:])
+                        f.flush()
+                        heard = (puffs_sync.transcribe(cfg, Path(f.name)) or "").strip()
+                    log(f"watch heard: {heard}")
+                    if path == "/watch/yesno":
+                        w = heard.lower()
+                        ans = ("no" if re.search(r"\b(no|nope|nah|skip|not now|later)\b", w) else
+                               "yes" if re.search(r"\b(yes|yeah|yep|sure|ok|okay|please|do it|go ahead)\b", w) else "unknown")
+                        return js({"heard": device_text(heard) or "", "answer": ans})
+                    if not heard:
+                        return js({"heard": "", "body": ""})
+                    d = watcher.revise(iid, heard)
+                    return js({**self._draft_out(d), "heard": device_text(heard) or ""})
+            except KeyError:
+                return self._reply(404, b"no such item")
+            except Exception as e:
+                log(f"watch {path} failed: {e.__class__.__name__}: {e}")
+                return js({"error": device_text(str(e))[:120] if str(e) else e.__class__.__name__})
+            return self._reply(404, b"not found")
+
+        def _draft_out(self, d: dict) -> dict:
+            where = "Gmail"
+            try:
+                be = watcher._tools().mail.get(watcher._item(d["id"]).get("draft_account"))
+                where = "Fastmail" if be.__class__.__name__ == "Fastmail" else "Gmail"
+            except Exception:
+                pass
+            return {"id": d["id"], "to": device_text(d["to"]) or "", "subject": device_text(d["subject"]) or "",
+                    "body": (device_text(d["body"]) or "")[:2400], "changed": d.get("changed", []), "where": where}
 
         def _read_body(self, on_chunk=None) -> bytes | None:
             """The keychain streams the question while you hold BOOT (chunked
@@ -1255,12 +1343,18 @@ def main(argv=None) -> int:
         log("tools: vault" + (" (through Obsidian)" if isinstance(tools.vault, puffs_tools.RestVault) else "") +
             ", lists, drafts" + (f" (+ {tools.mail.describe()})" if tools.mail else "") + ", calendar" +
             (f", web search (max {cfg['web_searches']})" if cfg["web_searches"] else ""))
+    watcher = None
+    if cfg.get("watch", True) and cfg["brain"] == "api":
+        import puffs_watch
+        watcher = puffs_watch.Watcher(cfg, tools)
+        watcher.start()
+        log(f"watching: mail and to-do every {watcher.state['settings']['every']} min (drafts only, never sends)")
     jobs = Jobs()
     jobs.on_done = lambda name: log_activity(cfg, f"Mac job: {name}", "done")
     # bind_host: "0.0.0.0" listens on every network; set it to the Mac's LAN IP
     # in config.json to keep the bridge off other networks (VPN, hotspot)
     srv = HomeOnlyServer((cfg.get("bind_host") or "0.0.0.0", cfg["bridge_port"]),
-                         make_handler(cfg, Brain(cfg, weather.for_claude, tools), jobs, weather))
+                         make_handler(cfg, Brain(cfg, weather.for_claude, tools), jobs, weather, watcher=watcher))
     srv.home_subnet = cfg.get("home_subnet", "")
     log(f"bridge listening on port {cfg['bridge_port']}, brain = {cfg['brain']}, vault = {cfg['vault']}")
     try:
