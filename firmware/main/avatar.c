@@ -721,6 +721,8 @@ void avatar_tick(void)
 // frames.
 LV_FONT_DECLARE(inter_black_24_rec);   // Inter Black, only the letters of "Recording"
 LV_FONT_DECLARE(puffs_font_bold_22);
+LV_FONT_DECLARE(inter_regular_22);
+#define COL_YOU       0x0A84FF   // iMessage blue: your words
 #define COL_CREAM     0xF3EDE4
 #define COL_CREAM_INK 0x2A2724
 
@@ -750,17 +752,18 @@ static void build_talk(void)
 
     s_heard = lv_label_create(s_scr);
     lv_obj_remove_flag(s_heard, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_text_font(s_heard, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(s_heard, lv_color_hex(COL_CREAM), 0);
-    lv_obj_set_style_text_align(s_heard, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_bg_color(s_heard, lv_color_black(), 0);
+    // what you said, as your blue iMessage bubble (the chat's look)
+    lv_obj_set_style_text_font(s_heard, &inter_regular_22, 0);
+    lv_obj_set_style_text_color(s_heard, lv_color_white(), 0);
+    lv_obj_set_style_text_align(s_heard, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_style_bg_color(s_heard, lv_color_hex(COL_YOU), 0);
     lv_obj_set_style_bg_opa(s_heard, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(s_heard, 14, 0);
-    lv_obj_set_style_pad_hor(s_heard, 12, 0);
-    lv_obj_set_style_pad_ver(s_heard, 6, 0);
-    lv_obj_set_width(s_heard, 300);
-    lv_obj_set_height(s_heard, 2 * 24 + 12);   // two lines, then "..."
-    lv_label_set_long_mode(s_heard, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_radius(s_heard, 22, 0);
+    lv_obj_set_style_pad_hor(s_heard, 16, 0);
+    lv_obj_set_style_pad_ver(s_heard, 10, 0);
+    lv_obj_set_width(s_heard, LV_SIZE_CONTENT);
+    lv_obj_set_style_max_width(s_heard, 320, 0);
+    lv_label_set_long_mode(s_heard, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_align(s_heard, LV_ALIGN_BOTTOM_MID, 0, -58);
     lv_obj_add_flag(s_heard, LV_OBJ_FLAG_HIDDEN);
 }
@@ -782,7 +785,15 @@ void avatar_talk_heard(const char *heard)
 {
     if (!heard || !*heard) return;
     bsp_display_lock(-1);
-    lv_label_set_text(s_heard, heard);
+    // at most two lines: keep the end of what you said
+    size_t n = strlen(heard);
+    if (n > 56) {
+        const char *t = heard + n - 53;
+        while (*t && (*t & 0xC0) == 0x80) t++;   // not mid-character
+        lv_label_set_text_fmt(s_heard, "\xE2\x80\xA6%s", t);
+    } else {
+        lv_label_set_text(s_heard, heard);
+    }
     hide(s_heard, false);
     bsp_display_unlock();
 }

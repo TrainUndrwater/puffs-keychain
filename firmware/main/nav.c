@@ -604,7 +604,8 @@ static int s_pal_i;
 // plain copy per frame, no live resampling or recolouring.
 #define PAL_BIG   290
 #define PAL_SMALL 130
-#define PAL_PAGE  300   // page spacing: neighbours peek ~80 px in at the edges
+#define PAL_PAGE  260   // drag distance for one page turn (Cover Flow)
+#define PAL_SIDE  178   // a neighbour's centre, px from the middle
 static uint16_t *s_pal_px[PALS_N][2];
 static lv_image_dsc_t s_pal_dsc[PALS_N][2];
 static bool s_pal_tried[PALS_N];
@@ -656,10 +657,11 @@ static const lv_image_dsc_t *pal_still_sized(int i, int big)
 }
 static const lv_image_dsc_t *pal_still(int i) { return pal_still_sized(i, 1); }
 
+static void pal_layout(int32_t dx);
 static void pals_show(void)
 {
     // slot 0: left neighbour, 1: centre, 2: right neighbour
-    static const int cx[3] = { 233 - PAL_PAGE, 233, 233 + PAL_PAGE };   // whole pages, edges peek in
+    static const int cx[3] = { 233, 233, 233 };   // pal_layout() spreads them out
     static const int size[3] = { PAL_BIG, PAL_BIG, PAL_BIG };   // centre picture clear of the name above
     for (int k = 0; k < 3; k++) {
         int i = (s_pal_i + k - 1 + PALS_N) % PALS_N;
@@ -692,9 +694,45 @@ static void pals_show(void)
     lv_obj_set_style_text_color(s_pal_btn_label, lv_color_hex(here ? 0x0E2A17 : theme_text(A_MUTED)), 0);
     lv_obj_set_width(s_pal_btn, here ? 150 : 220);
     at(s_pal_btn, 233, 428);
+    for (int k = 0; k < 3; k++) {
+        lv_image_set_pivot(s_pal_img[k], PAL_BIG / 2, PAL_BIG / 2);
+        lv_obj_set_style_transform_pivot_x(s_pal_none[k], LV_PCT(50), 0);
+        lv_obj_set_style_transform_pivot_y(s_pal_none[k], LV_PCT(50), 0);
+    }
+    pal_layout(0);
 }
 
-static void pal_slide_exec(void *o, int32_t v) { lv_obj_set_style_translate_x(o, v, 0); }
+// Cover Flow: the middle pal full size; neighbours smaller, dimmer and to
+// the side. dx is the drag (or glide) in px: one PAL_PAGE moves everything
+// along by one place, growing the next pal as it reaches the middle.
+static void pal_layout(int32_t dx)
+{
+    int front = 1;
+    float best = 9;
+    for (int k = 0; k < 3; k++) {
+        float pos = (k - 1) + (float)dx / PAL_PAGE;     // 0 = middle
+        float t = fabsf(pos);
+        float off = t <= 1 ? t * PAL_SIDE : PAL_SIDE + (t - 1) * 120;
+        int x = (int)(pos < 0 ? -off : off);
+        float near = t < 1 ? t : 1;
+        lv_obj_set_style_translate_x(s_pal_img[k], x, 0);
+        lv_obj_set_style_translate_x(s_pal_none[k], x, 0);
+        lv_image_set_scale(s_pal_img[k], (uint32_t)(256 * (1.0f - 0.46f * near)));
+        lv_obj_set_style_image_opa(s_pal_img[k], (lv_opa_t)(255 - 150 * near), 0);
+        lv_obj_set_style_transform_scale(s_pal_none[k], (int32_t)(256 * (1.0f - 0.46f * near)), 0);
+        if (t < best) { best = t; front = k; }
+        if (k == 1) {
+            lv_obj_set_style_translate_x(s_pal_check, x, 0);
+            if (t > 0.3f) lv_obj_add_flag(s_pal_check, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    // nearest the middle drawn on top, then the other two behind it
+    for (int k = 0; k < 3; k++) if (k != front) { lv_obj_move_to_index(s_pal_none[k], 0); lv_obj_move_to_index(s_pal_img[k], 0); }
+    lv_obj_move_foreground(s_pal_none[front]);
+    lv_obj_move_foreground(s_pal_img[front]);
+    lv_obj_move_foreground(s_pal_check);
+}
+static void pal_slide_exec(void *o, int32_t v) { (void)o; pal_layout(v); }
 
 // The row follows the finger 1:1; on release the flick is projected
 // (like the sheets) and the row glides on to the next pal or springs back.
@@ -705,10 +743,9 @@ static void pal_glide_done(lv_anim_t *a)
     if (s_pal_go) {
         s_pal_i = (s_pal_i + s_pal_go + PALS_N) % PALS_N;
         ESP_LOGI("nav", "pals: now %s", PAL_NAME[s_pal_i]);
-        lv_obj_set_style_translate_x(s_pal_row, 0, 0);
-        pals_show();
     }
     s_pal_go = 0;
+    pals_show();   // also lays the three out again and brings back the check
 }
 static void pals_swipe_cb(lv_event_t *e)
 {
@@ -732,7 +769,7 @@ static void pals_swipe_cb(lv_event_t *e)
         if (active) {
             gp_track(&tr, lv_tick_get(), p.x);
             int dx = p.x - p0.x;
-            lv_obj_set_style_translate_x(s_pal_row, dx, 0);
+            pal_layout(dx);
             // the name follows whichever page is mostly in view
             int near = dx < -PAL_PAGE / 2 ? 1 : dx > PAL_PAGE / 2 ? -1 : 0;
             const char *nm = PAL_NAME[(s_pal_i + near + PALS_N) % PALS_N];
@@ -793,7 +830,6 @@ static void build_pals(void)
         lv_obj_center(q);
         s_pal_img[k] = lv_image_create(s_pal_row);
         lv_obj_remove_flag(s_pal_img[k], LV_OBJ_FLAG_CLICKABLE);
-        if (k != 1) lv_obj_set_style_opa(s_pal_none[k], LV_OPA_50, 0);   // neighbours' pictures come pre-dimmed
     }
     s_pal_check = box(s_pal_row, 40, 40, LV_RADIUS_CIRCLE, A_GREEN);
     lv_obj_t *ok = label(s_pal_check, &lv_font_montserrat_20, 0x0E2A17, LV_SYMBOL_OK);
@@ -1148,8 +1184,9 @@ static void build_chat(void)
     lv_obj_set_style_pad_top(s_chat_list, CHAT_PAD_TOP, 0);
     lv_obj_set_style_pad_bottom(s_chat_list, CHAT_PAD_BOTTOM, 0);
     // dragging anywhere but the grabber scrolls the history (with momentum)
-    lv_obj_add_flag(s_chat_list, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM);
-    lv_obj_remove_flag(s_chat_list, LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    // iOS feel: momentum that coasts a long way, and a rubber band at the ends
+    lv_obj_add_flag(s_chat_list, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
+    lv_obj_remove_flag(s_chat_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(s_chat_list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_chat_list, LV_SCROLLBAR_MODE_ACTIVE);
     lv_obj_set_style_width(s_chat_list, 4, LV_PART_SCROLLBAR);
@@ -1936,6 +1973,9 @@ void nav_init(lv_obj_t *home)
     lv_obj_add_event_cb(s_home, drag_cb, LV_EVENT_RELEASED, NULL);
     lv_obj_remove_flag(s_home, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_flag(s_home, LV_OBJ_FLAG_CLICKABLE);
+    // a flick coasts like iOS (0.998 per ms ~ 2% per 10 ms step; LVGL's default is 10%)
+    for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))
+        if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER) lv_indev_set_scroll_throw(in, 3);
     bsp_display_unlock();
 }
 
