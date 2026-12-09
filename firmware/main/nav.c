@@ -524,7 +524,7 @@ static void notes_tick(bool rec)
     static uint8_t wobble;
     static float cur[5];
     float db = rec ? audio_level_dbfs() : -90.0f;
-    float level = (db + 60.0f) * 100.0f / 45.0f;
+    float level = (db + 60.0f) * 100.0f / 30.0f;   // speech here is about -45..-30 dBFS
     if (level < 0) level = 0;
     if (level > 100) level = 100;
     wobble++;
@@ -534,6 +534,10 @@ static void notes_tick(bool rec)
         lv_obj_set_height(s_n_bar[i], 10 + (int32_t)cur[i]);
         at(s_n_bar[i], 124 + 18 * i, 178);
     }
+    static int n;
+    if (rec && ++n % 10 == 0)   // once a second while recording: is the voice reaching the bars?
+        ESP_LOGI("nav", "bars: mic %d dBFS, middle bar %d px, shown %d",
+                 (int)db, (int)lv_obj_get_height(s_n_bar[2]), (int)lv_obj_is_visible(s_n_bar[2]));
 }
 
 // ------------------------------------------------------------------- chat
