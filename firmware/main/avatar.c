@@ -577,10 +577,8 @@ void avatar_set_mood(mood_t mood)
         lv_arc_set_bg_angles(s_mouth, 10, 170);   // bigger smile
         lv_arc_set_angles(s_mouth, 10, 170);
         break;
-    case MOOD_MUTED:
-        set_eyes_closed(true);
-        hide(s_zz, false);
-        break;
+    case MOOD_MUTED:   // Recording off is the everyday state now: the pal just idles,
+        break;         // no "z Z" (it read as sleeping while awake, owner 9 Dec)
     case MOOD_SLEEP:   // dozing (the screen is dimmed too): z's drift up and right
         set_eyes_closed(true);
         for (int i = 0; i < 3; i++) {

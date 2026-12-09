@@ -1955,7 +1955,7 @@ static void chat_idle_tick(void)
 // DISPLAY: brightness, Dark mode. RECORDING: Always on. STATUS: Wi-Fi,
 // Battery, Mac, Card (live). Built dark; theme_apply swaps the colours.
 enum { SET_WIFI, SET_BATT, SET_MAC, SET_CARD, SET_ROWS };
-static lv_obj_t *s_set_val[SET_ROWS], *s_set_dark, *s_set_rec, *s_set_aloud;
+static lv_obj_t *s_set_val[SET_ROWS], *s_set_dark, *s_set_rec, *s_set_aloud, *s_set_boost;
 #define SET_W     330
 #define SET_ROW_H 54
 #define SET_CARD_BG 0x1C1C1E   // light: 0xFFFFFE (theme table)
@@ -2008,6 +2008,7 @@ static void set_switch_cb(lv_event_t *e)
     if (sw == s_set_dark) { if (on == s_light) theme_toggle(); }   // on = dark
     else if (sw == s_set_rec) audio_set_ambient_saved(on);
     else if (sw == s_set_aloud) audio_set_read_aloud(on);
+    else if (sw == s_set_boost) { audio_set_boost(on); if (on) audio_chime(true); }
 }
 
 static lv_obj_t *set_switch(lv_obj_t *row)
@@ -2074,6 +2075,9 @@ static void build_settings(void)
     s_vol_pill.pct = audio_volume();
     s_vol_pill.apply = vol_apply;
     pill_build(r, &s_vol_pill);
+    r = set_row(c, 0xFF3B30, LV_SYMBOL_PLUS, "Boost");
+    s_set_boost = set_switch(r);
+    if (audio_boost()) lv_obj_add_state(s_set_boost, LV_STATE_CHECKED);
 #endif
 
     set_header("RECORDING");

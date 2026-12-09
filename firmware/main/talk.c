@@ -20,6 +20,7 @@
 #include "wallclock.h"
 
 static const char *TAG = "talk";
+static volatile bool s_hush;   // Messages swiped away: stop speaking this answer
 static volatile bool s_busy, s_released, s_working;
 static volatile size_t s_total;
 static char s_err[64];
@@ -150,7 +151,7 @@ static bool play_reply(esp_http_client_handle_t c)
                     spk = true;
                     audio_speaker_on(true);
                 }
-                if (SPEAKER_ON && audio_read_aloud()) audio_play(samples, got / 2);
+                if (SPEAKER_ON && audio_read_aloud() && !s_hush) audio_play(samples, got / 2);
                 len -= got;
             }
             if (len) read_full(c, hdr, len);   // odd byte: skip
@@ -275,8 +276,15 @@ static void talk_task(void *arg)
     vTaskDeleteWithCaps(NULL);
 }
 
+void talk_hush(void)
+{
+    if (!s_hush) ESP_LOGI(TAG, "speech stopped (Messages closed)");
+    s_hush = true;
+}
+
 bool talk_start(void)
 {
+    s_hush = false;
     if (s_busy) return false;
     if (!s_pcm) s_pcm = heap_caps_malloc(1024 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
     if (!s_text) s_text = heap_caps_malloc(320, MALLOC_CAP_SPIRAM);

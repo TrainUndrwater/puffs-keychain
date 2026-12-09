@@ -25,6 +25,8 @@
 bool talk_start(void);
 // Call after audio_ptt_end(). Short presses (< 0.25 s) are dropped quietly.
 void talk_finish(size_t total_samples);
+// Stop speaking the current answer now (Messages swiped away); its text still arrives.
+void talk_hush(void);
 bool talk_busy(void);
 // Claude is doing work (a tool, a Mac job) rather than talking: show the laptop pose.
 bool talk_working(void);

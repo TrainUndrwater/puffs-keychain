@@ -138,6 +138,15 @@ void audio_set_volume(int pct, bool save)
     ESP_LOGI("audio", "volume %d%% (saved)", s_vol);
 }
 
+static bool s_boost;   // Settings > Sound > Boost
+static void boost_load(void)
+{
+    uint8_t on = 0;
+    nvs_handle_t n;
+    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "boost", &on); nvs_close(n); }
+    s_boost = on;
+}
+
 bool audio_ambient_saved(void)
 {
     uint8_t on = 0;   // off by default
@@ -160,6 +169,7 @@ esp_err_t audio_init(void)
 #else
     s_spk = NULL;   // speaker off (CONFIG_PUFFS_SPEAKER): mics only
 #endif
+    boost_load();
     s_mic = bsp_audio_codec_microphone_init();
     if (!s_mic) {
         ESP_LOGE(TAG, "ES7210 microphone codec init failed");
@@ -224,6 +234,26 @@ void audio_speaker_on(bool on)
     esp_codec_dev_set_out_mute(s_spk, !on);
 }
 
+// The Mac's voice comes in quiet: double it. Boost (Settings) goes to 3x with a
+// soft knee above ~70% so peaks round off instead of crackling.
+bool audio_boost(void) { return s_boost; }
+void audio_set_boost(bool on)
+{
+    s_boost = on;
+    nvs_handle_t n;
+    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "boost", on); nvs_commit(n); nvs_close(n); }
+    ESP_LOGI("audio", "volume boost %s (saved)", on ? "on" : "off");
+}
+static inline int16_t voice_gain(int16_t s)
+{
+    float x = s * (s_boost ? 3.0f : 2.0f) / 32768.0f;
+    const float knee = 0.7f;
+    float a = fabsf(x);
+    if (a > knee) a = knee + (1 - knee) * tanhf((a - knee) / (1 - knee));
+    float y = x < 0 ? -a : a;
+    return (int16_t)(y * 32767);
+}
+
 void audio_play(const int16_t *samples, size_t n)
 {
     if (!s_spk) return;
@@ -231,10 +261,7 @@ void audio_play(const int16_t *samples, size_t n)
     static int16_t st[512 * 2];
     while (n) {
         size_t k = n > 512 ? 512 : n;
-        for (size_t i = 0; i < k; i++) {
-            int32_t v = samples[i] * 2;   // the Mac's voice comes in quiet: double it, clipped
-            st[2 * i] = st[2 * i + 1] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
-        }
+        for (size_t i = 0; i < k; i++) st[2 * i] = st[2 * i + 1] = voice_gain(samples[i]);
         esp_codec_dev_write(s_spk, st, k * 2 * sizeof(int16_t));
         samples += k;
         n -= k;

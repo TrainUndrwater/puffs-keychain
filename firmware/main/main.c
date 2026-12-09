@@ -675,6 +675,13 @@ void app_main(void)
                 app_post(EV_WAKE_WORD, 2);
             }
         }
+        // swiping Messages away while it talks stops the voice at once (owner, 9 Dec)
+        {
+            static bool chat_was_open;
+            bool open = nav_chat_open();
+            if (talk == TALK_SPEAKING && chat_was_open && !open) talk_hush();
+            chat_was_open = open;
+        }
         if (talk == TALK_ASKING && ask_by_voice) {
             int64_t t = now_ms() - ask_started;
             uint32_t quiet = audio_quiet_ms();

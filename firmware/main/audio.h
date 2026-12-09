@@ -25,6 +25,9 @@ void audio_chime(bool rising);
 // Speaker volume 0-100 % (Settings > Sound), saved in NVS.
 int audio_volume(void);
 void audio_set_volume(int pct, bool save);
+// Volume boost past max (software gain with a soft limiter), off by default.
+bool audio_boost(void);
+void audio_set_boost(bool on);
 void audio_set_read_aloud(bool on);
 
 bool audio_note_active(void);
