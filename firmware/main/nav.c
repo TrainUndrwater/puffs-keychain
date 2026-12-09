@@ -1488,7 +1488,7 @@ static lv_obj_t *s_set_val[SET_ROWS], *s_set_foot;
 
 static void build_settings(void)
 {
-    static const char *names[SET_ROWS] = { "Battery", "Wi-Fi", "Mac", "Waiting to sync", "Always-on" };
+    static const char *names[SET_ROWS] = { "Battery", "Wi-Fi", "Mac", "Waiting to sync", "Recording" };
     s_settings = new_screen();
     lv_obj_t *t = label(s_settings, &lv_font_montserrat_28, 0xFFFFFF, "Settings");
     at(t, 233, 66);
