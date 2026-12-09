@@ -430,13 +430,14 @@ static void tile_cb(lv_event_t *e)
     }
 }
 
+#define APP_TILE 104
 static lv_obj_t *app_tile(int i, int cx, int cy, uint32_t color, const char *symbol, const char *name, bool soon)
 {
-    lv_obj_t *t = box(s_apps, 90, 90, 24, color);
+    lv_obj_t *t = box(s_apps, APP_TILE, APP_TILE, 18, color);   // rounded square, not a circle
     at(t, cx, cy);
     if (!soon) {
         lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_ext_click_area(t, 10);
+        lv_obj_set_ext_click_area(t, 6);   // gaps are 14 px: touch areas must not overlap
         lv_obj_add_event_cb(t, tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         add_squish(t);
     }
@@ -444,14 +445,14 @@ static lv_obj_t *app_tile(int i, int cx, int cy, uint32_t color, const char *sym
         // 48 px is the biggest built-in glyph; scaled up 1.3x to fill ~70% of the
         // tile (the page is static, so the transform costs nothing per frame)
         lv_obj_t *icon = label(t, &lv_font_montserrat_48, soon ? 0x6A6662 : 0xFFFFFF, symbol);
-        lv_obj_set_style_transform_scale(icon, 333, 0);
+        lv_obj_set_style_transform_scale(icon, 448, 0);   // 48 px x1.75: the icon fills ~80% of the tile
         lv_obj_set_style_transform_pivot_x(icon, LV_PCT(50), 0);
         lv_obj_set_style_transform_pivot_y(icon, LV_PCT(50), 0);
         lv_obj_center(icon);
     }
     if (name) {
         lv_obj_t *l = label(s_apps, &lv_font_montserrat_20, A_INK, name);
-        at(l, cx, cy + 64);
+        at(l, cx, cy + APP_TILE / 2 + 20);
     }
     return t;
 }
@@ -461,28 +462,28 @@ static void build_apps(void)
     s_apps = new_screen();   // opaque, full screen, hidden
     lv_obj_set_style_bg_color(s_apps, lv_color_hex(A_BG), 0);
 
-    lv_obj_t *chat = app_tile(TILE_CHAT, 123, 160, A_CHAT, NULL, "Chat", false);
+    lv_obj_t *chat = app_tile(TILE_CHAT, 115, 160, A_CHAT, NULL, "Chat", false);
     // a bold speech bubble (no such glyph in the built-in font): a rounded
     // body with a square bottom-left corner as its tail
-    lv_obj_t *bub = box(chat, 56, 42, 16, 0xFFFFFF);
-    lv_obj_align(bub, LV_ALIGN_CENTER, 2, -4);
-    lv_obj_t *tail = box(chat, 18, 18, 0, 0xFFFFFF);
-    lv_obj_align_to(tail, bub, LV_ALIGN_BOTTOM_LEFT, 0, 8);
-    lv_obj_t *cut = box(chat, 12, 10, 0, A_CHAT);   // notch so the tail points down-left
+    lv_obj_t *bub = box(chat, 80, 60, 22, 0xFFFFFF);
+    lv_obj_align(bub, LV_ALIGN_CENTER, 3, -6);
+    lv_obj_t *tail = box(chat, 26, 26, 0, 0xFFFFFF);
+    lv_obj_align_to(tail, bub, LV_ALIGN_BOTTOM_LEFT, 0, 11);
+    lv_obj_t *cut = box(chat, 17, 14, 0, A_CHAT);   // notch so the tail points down-left
     lv_obj_align_to(cut, tail, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
     for (lv_obj_t *o = bub; o; o = o == bub ? tail : o == tail ? cut : NULL) lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_t *pals = app_tile(TILE_PALS, 233, 160, A_PALS, NULL, "Pals", false);
     lv_obj_set_style_clip_corner(pals, true, 0);
     // a simple face until the pal's own picture loads from the card
-    s_pal_tile_face = box(pals, 58, 58, LV_RADIUS_CIRCLE, 0xFFFFFF);
+    s_pal_tile_face = box(pals, 80, 80, LV_RADIUS_CIRCLE, 0xFFFFFF);
     lv_obj_center(s_pal_tile_face);
     for (int e = -1; e <= 1; e += 2) {
-        lv_obj_t *eye = box(s_pal_tile_face, 9, 12, LV_RADIUS_CIRCLE, A_PALS);
-        lv_obj_align(eye, LV_ALIGN_CENTER, e * 11, -4);
+        lv_obj_t *eye = box(s_pal_tile_face, 12, 16, LV_RADIUS_CIRCLE, A_PALS);
+        lv_obj_align(eye, LV_ALIGN_CENTER, e * 15, -5);
     }
     s_pal_tile_img = lv_image_create(pals);
     lv_obj_remove_flag(s_pal_tile_img, LV_OBJ_FLAG_CLICKABLE);
-    app_tile(TILE_SETTINGS, 343, 160, A_SET, LV_SYMBOL_SETTINGS, "Settings", false);
+    app_tile(TILE_SETTINGS, 351, 160, A_SET, LV_SYMBOL_SETTINGS, "Settings", false);
 
     lv_obj_t *bar = box(s_apps, 90, 4, 2, 0x6A6662);   // pull down to close
     at(bar, 233, 446);
@@ -510,8 +511,8 @@ static void apps_tile_refresh(void)
     };
     lv_image_set_src(s_pal_tile_img, &s_tile_dsc);
     lv_image_set_inner_align(s_pal_tile_img, LV_IMAGE_ALIGN_STRETCH);
-    lv_obj_set_size(s_pal_tile_img, 170, 170);   // zoomed so the head fills the tile
-    lv_obj_align(s_pal_tile_img, LV_ALIGN_CENTER, 0, 170 * 110 / 466);   // head (upper quarter) in the middle
+    lv_obj_set_size(s_pal_tile_img, 200, 200);   // zoomed so the head fills the tile
+    lv_obj_align(s_pal_tile_img, LV_ALIGN_CENTER, 0, 200 * 110 / 466);   // head (upper quarter) in the middle
 }
 
 // ------------------------------------------------------------------- pals
