@@ -333,7 +333,11 @@ class Weather:
     def refresh(self) -> dict | None:
         if self.open_meteo():
             try:
-                w = puffs_forecast.fetch()
+                got = puffs_forecast.fetch_raw()
+                if not got:
+                    return None
+                self.raw, self.loc = got
+                w = puffs_forecast.build(self.raw, self.loc["city"], puffs_forecast.local_now(self.loc["timezone"]))
             except Exception as e:   # network, HTTP, odd JSON: say so once
                 if not self.failed:
                     log(f"weather: Open-Meteo unreachable ({type(e).__name__}: {str(e)[:120]})")
@@ -388,7 +392,12 @@ class Weather:
         """The card for a weather question: refreshed first when it's stale."""
         if self.open_meteo() and time.time() - self.checked > self.FRESH_FOR_QUESTION:
             self.refresh()
-        return None if self.failed else self.card
+        if self.failed or not getattr(self, "raw", None):
+            return None if self.failed else self.card
+        try:   # made now, so the hours start at this hour even from a cached forecast
+            return puffs_forecast.build(self.raw, self.loc["city"], puffs_forecast.local_now(self.loc["timezone"]))["card"]
+        except Exception:
+            return self.card
 
     def for_claude(self) -> str:
         if self.open_meteo():

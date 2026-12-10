@@ -247,6 +247,22 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual([d["k"] for d in c["daily"]], ["rain", "partly", "sun", "snow", "storm"])
         self.assertEqual(w["kind"], "rain")
 
+    def test_hours_start_now_days_today(self):
+        hours = [f"2026-12-10T{h:02d}:00" for h in range(24)] + [f"2026-12-11T{h:02d}:00" for h in range(24)]
+        data = {
+            "current": {"time": "2026-12-10T04:00", "temperature_2m": 40, "weather_code": 3},
+            "hourly": {"time": hours, "temperature_2m": list(range(48)), "weather_code": [3] * 48},
+            "daily": {"time": ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14"],
+                      "temperature_2m_max": [1, 2, 3, 4, 5, 6], "temperature_2m_min": [0, 1, 2, 3, 4, 5],
+                      "weather_code": [3] * 6},
+        }
+        import datetime as dt
+        c = puffs_forecast.build(data, "T", dt.datetime(2026, 12, 10, 9, 40))["card"]
+        self.assertEqual([h["t"] for h in c["hourly"][:3]], ["Now", "10AM", "11AM"])
+        self.assertEqual(c["hourly"][1]["v"], 10)
+        self.assertEqual(c["daily"][0]["d"], "Today")
+        self.assertEqual(c["daily"][0]["hi"], 2)
+
 
 class ForecastCodesTest(unittest.TestCase):
     ALL = [0, 1, 2, 3, 45, 48, *range(51, 58), *range(61, 68), *range(71, 78), 80, 81, 82, 85, 86, 95, 96, 99]

@@ -72,15 +72,27 @@ def hour_label(t: dt.datetime) -> str:
     return f"{h}{'AM' if t.hour < 12 else 'PM'}"
 
 
-def build(data: dict, city: str) -> dict:
-    """Open-Meteo's JSON -> {"card": ..., "kind", "text", "spoken", "claude"}."""
+def local_now(tz: str) -> dt.datetime:
+    """The time where the forecast is, without a zone (as Open-Meteo writes it)."""
+    try:
+        from zoneinfo import ZoneInfo
+        return dt.datetime.now(ZoneInfo(tz)).replace(tzinfo=None)
+    except Exception:
+        return dt.datetime.now()
+
+
+def build(data: dict, city: str, now: dt.datetime | None = None) -> dict:
+    """Open-Meteo's JSON -> {"card": ..., "kind", "text", "spoken", "claude"}.
+    The hours start at the current hour and the days at today, by `now` (the
+    local time there; Open-Meteo's lists start at midnight)."""
     cur = data["current"]
-    now = dt.datetime.fromisoformat(cur["time"])
+    now = now or dt.datetime.fromisoformat(cur["time"])
     temp = round(cur["temperature_2m"])
     kind, cond = code(cur["weather_code"], bool(cur.get("is_day", 1)), cur.get("wind_speed_10m"))
     hourly = data["hourly"]
     times = [dt.datetime.fromisoformat(t) for t in hourly["time"]]
-    start = next((i for i, t in enumerate(times) if t > now - dt.timedelta(hours=1)), 0)
+    hour = now.replace(minute=0, second=0, microsecond=0)
+    start = next((i for i, t in enumerate(times) if t >= hour), 0)
     hours = []
     is_day = hourly.get("is_day") or [1] * len(times)
     winds = hourly.get("wind_speed_10m") or [None] * len(times)
@@ -91,9 +103,11 @@ def build(data: dict, city: str) -> dict:
     rain_now = (hourly.get("precipitation_probability") or [None] * len(times))[start]
     daily = data["daily"]
     days = []
-    for i, d in enumerate(daily["time"][:5]):
+    first = next((i for i, d in enumerate(daily["time"]) if dt.date.fromisoformat(d) >= now.date()), 0)
+    for i in range(first, min(first + 5, len(daily["time"]))):
+        d = daily["time"][i]
         k, _ = code(daily["weather_code"][i], True, (daily.get("wind_speed_10m_max") or [None] * 9)[i])
-        name = "Today" if i == 0 else dt.date.fromisoformat(d).strftime("%a")
+        name = "Today" if dt.date.fromisoformat(d) == now.date() else dt.date.fromisoformat(d).strftime("%a")
         days.append({"d": name, "k": k, "lo": round(daily["temperature_2m_min"][i]),
                      "hi": round(daily["temperature_2m_max"][i])})
     hi, lo = days[0]["hi"], days[0]["lo"]
@@ -107,7 +121,7 @@ def build(data: dict, city: str) -> dict:
         home_kind = "rain"
     next_hours = ", ".join(f"{hours[j]['t']} {hours[j]['v']}° {code_words(hourly, start + j)}"
                            for j in range(1, min(len(hours), 13), 3))
-    week = "; ".join(f"{d['d']} {d['lo']}-{d['hi']}° {code(daily['weather_code'][i])[1].lower()}"
+    week = "; ".join(f"{d['d']} {d['lo']}-{d['hi']}° {code(daily['weather_code'][first + i])[1].lower()}"
                      for i, d in enumerate(days))
     claude = (f"{city}: now {temp}°F and {cond.lower()}, today high {hi}° low {lo}°. "
               f"Coming hours: {next_hours}. Next days: {week}.")
@@ -122,7 +136,8 @@ def code_words(hourly: dict, i: int) -> str:
         return ""
 
 
-def fetch(timeout: float = 10) -> dict | None:
+def fetch_raw(timeout: float = 10) -> tuple[dict, dict] | None:
+    """(Open-Meteo's JSON, the location), or None without a location file."""
     loc = location()
     if not loc:
         return None
@@ -135,8 +150,15 @@ def fetch(timeout: float = 10) -> dict | None:
     })
     req = urllib.request.Request(f"{ENDPOINT}?{q}", headers={"User-Agent": "puffs-bridge"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        data = json.load(r)
-    return build(data, loc["city"])
+        return json.load(r), loc
+
+
+def fetch(timeout: float = 10) -> dict | None:
+    got = fetch_raw(timeout)
+    if not got:
+        return None
+    data, loc = got
+    return build(data, loc["city"], local_now(loc["timezone"]))
 
 
 if __name__ == "__main__":
