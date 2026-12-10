@@ -247,6 +247,9 @@ static void show_status_line(void)
 // ------------------------------------------------------------------- main
 
 
+static volatile int s_frames_drawn;   // renders that drew something (perf log)
+static void frame_drawn_cb(lv_event_t *e) { (void)e; s_frames_drawn++; }
+
 void app_main(void)
 {
     ESP_LOGI(TAG, "Puffs firmware %s, milestone %d", PUFFS_FW_VERSION, MILESTONE);
@@ -336,6 +339,7 @@ void app_main(void)
     lv_display_t *disp = lv_display_get_default();
     // The numbers go to the log every 10 s instead of on the glass.
     if (disp && disp->perf_label) lv_obj_add_flag(disp->perf_label, LV_OBJ_FLAG_HIDDEN);
+    if (disp) lv_display_add_event_cb(disp, frame_drawn_cb, LV_EVENT_RENDER_START, NULL);
     bsp_display_unlock();
 #endif
     nav_talking_hook = speaking_now;
@@ -414,9 +418,30 @@ void app_main(void)
                 char t[96];
                 snprintf(t, sizeof(t), "%s", lv_label_get_text(d->perf_label));
                 for (char *c = t; *c; c++) if (*c == '\n') *c = ' ';
-                ESP_LOGI(TAG, "perf: %s; internal RAM free %u KB (lowest %u KB); main stack left %u B", t,
+                // what the efficiency work is measured by (10 Dec): frames actually
+                // drawn (LVGL's FPS counts refreshes, drawn or not), each core's
+                // idle time, and PSRAM
+                static uint32_t idle_prev[2];
+                static int64_t idle_at;
+                int64_t now_us = esp_timer_get_time();
+                int idle_pct[2] = { -1, -1 };
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+                for (int core = 0; core < 2; core++) {
+                    uint32_t v = (uint32_t)ulTaskGetIdleRunTimeCounterForCore(core);
+                    if (idle_at) idle_pct[core] = (int)((uint64_t)(v - idle_prev[core]) * 100 / (uint64_t)(now_us - idle_at));
+                    idle_prev[core] = v;
+                }
+#endif
+                int drawn = s_frames_drawn;
+                s_frames_drawn = 0;
+                int span_ms = idle_at ? (int)((now_us - idle_at) / 1000) : 0;
+                idle_at = now_us;
+                ESP_LOGI(TAG, "perf: %s; drawn %.1f/s; idle core0 %d%% core1 %d%%; internal RAM free %u KB (lowest %u KB); "
+                         "PSRAM free %u KB; main stack left %u B", t, span_ms ? drawn * 1000.0f / span_ms : 0.0f,
+                         idle_pct[0], idle_pct[1],
                          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                          (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                         (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                          (unsigned)uxTaskGetStackHighWaterMark(NULL));
             }
             bsp_display_unlock();
