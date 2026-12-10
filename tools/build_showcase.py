@@ -123,13 +123,14 @@ def page(pals, shots_dir) -> str:
     software = "".join([
         tile(screen(s("listening"), "Listening"),
              "<b>Just ask.</b> Press the side button or say “Hey Puff”, and it answers out loud."),
-        tile(bubbles([("me", "Remember I like my coffee black."), ("p", "Got it. Black, no fuss."), ("n", "Saved to memory")]),
+        tile(screen(s("memory"), "Saved to memory") or
+             bubbles([("me", "Remember I like my coffee black."), ("p", "Got it. Black, no fuss."), ("n", "Saved to memory")]),
              "<b>Learns as you use it.</b> Tell it once and it remembers."),
-        tile('<div class="badge">2</div>',
+        tile(screen(s("watching"), "A Watching card") or '<div class="badge">2</div>',
              "<b>Tells you what needs you.</b> Important emails &amp; to-dos show up as a small orange badge."),
         tile(screen(s("draft"), "An email draft"),
              "<b>Writes your emails.</b> In your style, saved as a draft. Edit it by voice right on the keychain, then send it yourself."),
-        tile(ICON_MAC + '<div class="pill">Working on it…</div>',
+        tile(screen(s("jobs"), "A Mac job, working on it") or ICON_MAC + '<div class="pill">Working on it…</div>',
              "<b>Sends big jobs to your Mac.</b> Research and plans run in the background."),
         tile(screen(s("weather"), "Weather card"),
              "<b>The forecast, at a glance.</b> Hourly &amp; five-day preview."),
@@ -204,7 +205,6 @@ def page(pals, shots_dir) -> str:
         ("Say “Hey Puff”", "The same, hands-free (Settings › Sound › Wake word)."),
         ("Swipe down", "Open Chat: every conversation, newest at the bottom."),
         ("Swipe up", "Open Apps. In Chat, swipe up from the bottom to close it."),
-        ("Tap the pal", "Hearts."),
         ("Pick it up", "Wakes it, like a watch."),
     ]
     control_rows = "".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in controls)

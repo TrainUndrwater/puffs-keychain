@@ -45,8 +45,6 @@ sheets in `avatar/sheets/`; every pal has the same moods.
 * **Swipe up while Puffs talks:** Stops it mid-sentence with two falling notes. You stay on home; the drawer doesn't open.
 * **Swipe down on home:** Opens Chat on your latest exchange.
   ![Swipe down on home](guide-images/chat.jpg)
-* **Tap the pal:** It bounces and puffy hearts float up. A tap anywhere on home sends up hearts too.
-  ![Tap the pal](guide-images/hearts.jpg)
 * **Double-tap the case:** Wakes it, even with the screen off.
 * **Pick it up:** Lift it and turn it toward you, like a watch, to wake it.
 
@@ -57,7 +55,6 @@ sheets in `avatar/sheets/`; every pal has the same moods.
 | Swipe up on home | The app drawer |
 | Swipe up while Puffs talks | Stops it, stays on home |
 | Swipe down on home | Chat |
-| Tap the pal | Hearts |
 | Tap, double-tap the case, pick it up, or press BOOT | Wakes it |
 | Swipe up from the bottom of Pals or Settings | Back home |
 | Hold PWR several seconds | Power off |
@@ -68,7 +65,6 @@ sheets in `avatar/sheets/`; every pal has the same moods.
 
 * **Your pal:** It lives on pure black and breathes and blinks while
   nothing's happening.
-* **Tap the pal:** It bounces and puffy 3D hearts float up.
 * **The orange badge:** The number at the top counts Watching items, things
   waiting on you. Tap it to go through them.
 * **Dozing:** After about a minute of nothing, the screen dims, the pal
