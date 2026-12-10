@@ -526,6 +526,10 @@ def todays_suggestion(cfg: dict) -> str | None:
 
 # ---------------------------------------------------------------- brains
 
+class TookTooLong(Exception):
+    """Claude didn't start answering within the budget."""
+
+
 class Brain:
     """Remembers the conversation for `memory_minutes`, then starts fresh."""
 
@@ -638,20 +642,33 @@ class Brain:
             return "Sorry, Claude Code ran into a problem on the Mac."
         return answer
 
+    ANSWER_BUDGET = 30.0   # seconds for Claude to start answering
+    MAX_VAULT_ROUNDS = 3   # rounds of note lookups per question
     MAX_STEPS = 10   # tool rounds per question, so a confused turn can't run forever;
                      # the last round must answer with what it found (no more tools)
 
     def _api_stream(self, text: str):
         import anthropic  # pip3 install anthropic
 
-        client = anthropic.Anthropic()   # uses `ant auth login` or ANTHROPIC_API_KEY
+        # a stalled answer gives up after 40 s of silence instead of the SDK's 10
+        # minutes: "How old is my daughter?" hung with the API connection open and
+        # nothing arriving, and the keychain showed "Empty reply" (10 Dec)
+        client = anthropic.Anthropic(timeout=40.0, max_retries=1)
         self._drop_old_thinking()
         start = len(self.history)
         self.history.append({"role": "user", "content": text})
         try:
             yield from self._api_turn(client, text)
-        except Exception:
+        except TookTooLong as e:
+            del self.history[start:]   # nothing half-done left behind
+            log(f"claude: gave up after {e}")
+            yield "say", "Sorry, that took too long. Try again?"
+        except Exception as e:
             del self.history[start:]   # a failed turn leaves nothing half-done behind
+            if "Timeout" in type(e).__name__:   # a round stalled past what was left of the budget
+                log(f"claude: gave up, {type(e).__name__}")
+                yield "say", "Sorry, that took too long. Try again?"
+                return
             raise
 
     def _drop_old_thinking(self):
@@ -686,18 +703,32 @@ class Brain:
         if extra:
             system.append({"type": "text", "text": extra})
         sent_result = False
+        # Claude gets 30 s to start answering (owner, 10 Dec: "How old is my
+        # daughter?" ran eight vault searches, one round stalled 46 s, and the
+        # keychain gave up). Once it is talking, it may finish.
+        t0 = time.time()
+        deadline = t0 + self.ANSWER_BUDGET
+        said = False
+        vault_rounds = 0
+        def check(where):
+            if not said and time.time() > deadline:
+                raise TookTooLong(f"{time.time() - t0:.0f}s ({where}, step {step + 1})")
         for step in range(self.MAX_STEPS):
+            check("before a round")
             reader = ReplyReader()
             kwargs = dict(model=self.cfg["api_model"], max_tokens=2000, system=system, messages=self.history,
                           output_config={"effort": "low",           # quick answers for voice
                                          "format": {"type": "json_schema", "schema": REPLY_SCHEMA}},
                           betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+            if not said:   # one stalled round can't use more than what is left
+                kwargs["timeout"] = max(3.0, deadline - time.time())
             if tools:
                 kwargs["tools"] = tools
-                if step == self.MAX_STEPS - 1:
+                if step == self.MAX_STEPS - 1 or vault_rounds >= self.MAX_VAULT_ROUNDS:
                     kwargs["tool_choice"] = {"type": "none"}   # out of rounds: answer from what it has
             with client.beta.messages.stream(**kwargs) as stream:
                 for event in stream:
+                    check("waiting for the answer")
                     if event.type == "content_block_start" and "tool_use" in event.content_block.type:
                         yield "pose", "working"   # reading notes, searching the web...
                         continue
@@ -707,6 +738,7 @@ class Brain:
                         if not sent_result and reader.meta:
                             sent_result = True
                             yield "result", reader.meta
+                        said = True
                         yield "say", sentence
                     if not sent_result and reader.meta:
                         sent_result = True
@@ -722,6 +754,8 @@ class Brain:
             calls = [b for b in final.content if b.type == "tool_use"]
             if final.stop_reason == "tool_use" and calls and self.tools:
                 results = []
+                if any(c.name in ("vault_search", "vault_read") for c in calls):
+                    vault_rounds += 1   # after 3 rounds of note lookups it answers with what it found
                 for c in calls:
                     out, err = self.tools.run(c.name, c.input)
                     log(f"tool {c.name}: {'error: ' if err else ''}{out[:80]!r}")
@@ -739,7 +773,7 @@ class Brain:
     def _api(self, text: str) -> str:
         import anthropic  # pip3 install anthropic
 
-        client = anthropic.Anthropic()   # uses `ant auth login` or ANTHROPIC_API_KEY
+        client = anthropic.Anthropic(timeout=40.0, max_retries=1)
         self.history.append({"role": "user", "content": text})
         resp = client.beta.messages.create(
             model=self.cfg["api_model"],

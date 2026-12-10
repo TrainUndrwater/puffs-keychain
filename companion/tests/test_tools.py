@@ -226,7 +226,7 @@ class LoopTest(unittest.TestCase):
                 calls.append(kw)
                 return script.pop(0)
         fake = types.ModuleType("anthropic")
-        fake.Anthropic = lambda: ns(beta=ns(messages=Messages()))
+        fake.Anthropic = lambda **kw: ns(beta=ns(messages=Messages()))
         sys.modules["anthropic"] = fake
         self.addCleanup(sys.modules.pop, "anthropic")
 
