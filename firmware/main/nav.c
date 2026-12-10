@@ -63,12 +63,13 @@ LV_FONT_DECLARE(inter_semibold_26);   // big, readable chat text
 #define T_INK        0x2A2724
 #define T_SOON       0x6E6963
 #define CHAT_MAX     20
-#define CHAT_LIST_H  400      // the chat scrolls above this; the grabber below
+#define CHAT_LIST_H  466      // the chat runs to the very bottom edge (owner, 10 Dec): content scrolls under the round glass
+#define CHAT_GRAB_Y  400      // the grabber's swipe zone floats over the bottom of it
 
 static lv_obj_t *s_home, *s_apps, *s_pals, *s_notes, *s_chat_list, *s_chat_bfade, *s_settings;
 
 #define CHAT_PAD_TOP_MIN 56
-#define CHAT_PAD_BOTTOM_MIN 12
+#define CHAT_PAD_BOTTOM_MIN (12 + CHAT_LIST_H - CHAT_GRAB_Y)   // the newest bubble rests above the grabber
 static int kind_of(lv_obj_t *o);
 // Top-aligned (owner, 10 Dec): the newest conversation opens at the top of
 // the screen, under its timestamp, and grows down; follow-ups append below,
@@ -1375,7 +1376,7 @@ static void notes_tick(bool rec)
 #define CHAT_MIC_ROOM   0    // no mic badge any more (the arc alone shows listening)
 #define CHAT_COL_W      386
 #define CHAT_LIST_W     466                              // full width: only the round glass clips your bubbles
-#define CHAT_PAD_BOTTOM 12                               // CHAT_LIST_H - 12 = 388
+#define CHAT_PAD_BOTTOM CHAT_PAD_BOTTOM_MIN              // above the grabber
 #define CHAT_PAD_TOP    56                               // oldest message clears the top fade
 #define CHAT_FADE_H     44                               // black-to-clear strip at the top
 #define CHAT_BUBBLE_MAX ((CHAT_COL_W - CHAT_MIC_ROOM) * 95 / 100)   // 351: long messages fit more per line, clear of the mic
@@ -1617,15 +1618,16 @@ static void build_chat(void)
     lv_obj_set_style_bg_grad_color(s_chat_bfade, lv_color_hex(CHAT_C_BG), 0);
     lv_obj_set_style_bg_main_opa(s_chat_bfade, LV_OPA_TRANSP, 0);
     lv_obj_set_style_bg_grad_opa(s_chat_bfade, LV_OPA_COVER, 0);
-    lv_obj_set_pos(s_chat_bfade, 0, CHAT_LIST_H - 28);
+    lv_obj_set_pos(s_chat_bfade, 0, CHAT_GRAB_Y - 28);
     lv_obj_add_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
 
     // a grabber pill at the bottom: a drag starting down here closes the chat
     lv_obj_t *grab = box(chat, 120, 5, 3, CHAT_C_GRABBER);
     lv_obj_set_pos(grab, 173, 430);
-    lv_obj_t *zone = box(chat, 466, 466 - CHAT_LIST_H, 0, 0);
+    lv_obj_t *zone = box(chat, 466, 466 - CHAT_GRAB_Y, 0, 0);
     lv_obj_set_style_bg_opa(zone, LV_OPA_TRANSP, 0);
-    lv_obj_set_pos(zone, 0, CHAT_LIST_H);
+    lv_obj_set_pos(zone, 0, CHAT_GRAB_Y);
+    lv_obj_move_foreground(grab);   // the pill floats on the content, no band behind it
     // Presses here drive home's drag handler directly. (Event bubbling would
     // stop at the chat sheet, which doesn't bubble, so the handle never closed chat.)
     lv_obj_add_flag(zone, LV_OBJ_FLAG_CLICKABLE);
@@ -2235,7 +2237,7 @@ bool nav_chat_ready_for_voice(void)
            !(s_live && s_live_shown < s_live_len) && !gp_spring_running(&s_v[SHEET_CHAT]);
 }
 
-// ~20 s with nothing happening in the open chat: back to the pal.
+// The chat used to close itself after ~20 s idle; now it stays until swiped away.
 #define CHAT_IDLE_MS 20000
 static bool s_chat_timed_out;
 bool nav_chat_take_timed_out(void) { bool t = s_chat_timed_out; s_chat_timed_out = false; return t; }
@@ -2249,10 +2251,8 @@ static void chat_idle_tick(void)
         chat_touched();
         return;
     }
-    if (esp_timer_get_time() / 1000 - s_chat_touch_at > CHAT_IDLE_MS) {
-        s_chat_timed_out = true;   // closed by itself: no end chime (main)
-        settle(SHEET_CHAT, false);
-    }
+    // the chat is persistent (owner, 10 Dec): it only closes when you swipe it
+    // away, so no idle close any more (CHAT_IDLE_MS kept for the touch clock)
 }
 
 // --------------------------------------------------------------- settings
