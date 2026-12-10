@@ -636,7 +636,7 @@ static void bright_apply(int pct, bool done)
 
 #if CONFIG_PUFFS_SPEAKER
 // Speaker volume: same pill; a little chime on release so you hear the level.
-static pill_t s_vol_pill = { .min = 0 };
+static pill_t s_vol_pill = { .min = 10 };   // never silent: Incognito is the mute (owner, 10 Dec)
 static void vol_apply(int pct, bool done)
 {
     audio_set_volume(pct, done);

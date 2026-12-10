@@ -121,20 +121,24 @@ void audio_set_read_aloud(bool on)
     ESP_LOGI("audio", "read replies aloud %s (saved)", on ? "on" : "off");
 }
 
-static int s_vol = -1;   // speaker volume 0-100, -1: not read from NVS yet
+static int s_vol = -1;   // speaker volume 10-100, -1: not read from NVS yet
+// Never fully silent (owner, 10 Dec: the slider at 0 muted every answer);
+// Incognito is the only mute. A saved value under this is raised on boot.
+#define VOL_MIN 10
 int audio_volume(void)
 {
     if (s_vol < 0) {
         uint8_t v = 100;   // loud by default: kids listen from across the room (owner, 9 Dec)
         nvs_handle_t n;
         if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "vol", &v); nvs_close(n); }
-        s_vol = v > 100 ? 100 : v;
+        s_vol = v > 100 ? 100 : v < VOL_MIN ? VOL_MIN : v;
+        if (v < VOL_MIN) ESP_LOGI("audio", "saved volume %u%% raised to %d%% (never silent)", v, VOL_MIN);
     }
     return s_vol;
 }
 void audio_set_volume(int pct, bool save)
 {
-    s_vol = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+    s_vol = pct < VOL_MIN ? VOL_MIN : pct > 100 ? 100 : pct;
     if (!save) return;
     nvs_handle_t n;
     if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "vol", (uint8_t)s_vol); nvs_commit(n); nvs_close(n); }
