@@ -763,7 +763,7 @@ void app_main(void)
                         home_conv_until = now_ms() + 1200 + 450 + FOLLOWUP_MS;
                         ESP_LOGI(TAG, "home conversation: listening for a follow-up");
                     }
-                    if (strcmp(talk_result_state(), "saved") == 0) audio_beep(1568, 70);
+                    // (no "saved" beep any more: sounds only start and end a conversation, owner 10 Dec)
                 }
                 if (barge) {   // you pressed BOOT mid-answer: your turn now, no chime
                     barge = false;

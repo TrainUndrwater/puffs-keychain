@@ -348,7 +348,10 @@ void talk_interrupt(void)
     s_cut_at = esp_timer_get_time();
     s_cut = true;
     s_hush = true;
-    ESP_LOGI(TAG, "interrupted: voice stopped");
+    // silence now: the sound already queued for the speaker (up to ~100 ms) would
+    // otherwise still play out after the press
+    if (SPEAKER_ON) audio_speaker_on(false);
+    ESP_LOGI(TAG, "interrupted: voice stopped (muted in %lld us)", esp_timer_get_time() - s_cut_at);
 }
 
 bool talk_start(void)
