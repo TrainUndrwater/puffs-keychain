@@ -179,7 +179,19 @@ static bool send_chunk(esp_http_client_handle_t c, const void *data, size_t len)
 static int read_full(esp_http_client_handle_t c, uint8_t *buf, int n)
 {
     int got = 0, k;
-    while (got < n && (k = sync_http_read(c, s_ask_seal, (char *)buf + got, n - got)) > 0) got += k;
+    for (;;) {
+        // interrupted: short reads, and no waiting past 0.8 s for the Mac's next
+        // sentence (it blocked here for seconds while the mic waited, 10 Dec tests)
+        if (s_cut) {
+            if (esp_timer_get_time() - s_cut_at > 800000) return got;
+            esp_http_client_set_timeout_ms(c, 250);
+        }
+        if (got >= n) break;
+        k = sync_http_read(c, s_ask_seal, (char *)buf + got, n - got);
+        if (k > 0) { got += k; continue; }
+        if (s_cut && esp_timer_get_time() - s_cut_at <= 800000) continue;   // a timeout: check again
+        break;
+    }
     return got;
 }
 
@@ -194,7 +206,7 @@ static bool play_reply(esp_http_client_handle_t c)
     while (read_full(c, hdr, 4) == 4) {
         // interrupted: the rest of the answer comes in as fast as the Mac sends
         // it (no voice), but at most 4 s, then the line is dropped
-        if (s_cut && esp_timer_get_time() - s_cut_at > 1200000) {   // 1.2 s: the mic waits on this (was 4 s; the press keeps 1.5 s of you anyway)
+        if (s_cut && esp_timer_get_time() - s_cut_at > 800000) {   // 0.8 s: the mic waits on this (was 4 s; the press keeps 1.5 s of you, so nothing said meanwhile is lost)
             ESP_LOGI(TAG, "interrupted: stopped reading the rest of the answer");
             return started;
         }

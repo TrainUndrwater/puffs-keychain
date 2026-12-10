@@ -74,6 +74,7 @@ static lv_obj_t *s_home, *s_apps, *s_pals, *s_notes, *s_chat_list, *s_chat_bfade
 #define CHAT_PAD_TOP_MIN 56
 #define CHAT_PAD_BOTTOM_MIN (12 + CHAT_LIST_H - CHAT_GRAB_Y)   // the newest bubble rests above the grabber
 static int kind_of(lv_obj_t *o);
+static void pop_cut(void);
 // Top-aligned (owner, 10 Dec): the newest conversation opens at the top of
 // the screen, under its timestamp, and grows down; follow-ups append below,
 // nothing clears between turns. Older conversations are above (scroll up).
@@ -392,7 +393,7 @@ static void drag_cb(lv_event_t *e)
         if (s_drag == DRAG_NONE) {
             if (LV_ABS(dx) < 8 && LV_ABS(dy) < 8) return;          // still a tap
             if (LV_ABS(dx) > LV_ABS(dy)) { s_drag = DRAG_IGNORE; return; }
-            if (sheet_open(SHEET_CHAT))      { s_drag = DRAG_CHAT; s_base = 1; }
+            if (sheet_open(SHEET_CHAT))      { s_drag = DRAG_CHAT; s_base = 1; pop_cut(); }
             else if (sheet_open(SHEET_TRAY)) { s_drag = DRAG_TRAY; s_base = 1; }
             else if (dy > 0) {
                 s_drag = DRAG_CHAT;
@@ -2020,6 +2021,10 @@ static void pop_done(void *obj)
     lv_obj_set_style_translate_y(s_chat_sheet, 0, 0);
     sprites_hold(HOLD_SHEET, false);
     anim_clock_log("chat pop");
+}
+static void pop_cut(void)   // a swipe while the chat is still dropping in: it follows the finger at once
+{
+    if (gp_spring_running(&s_pop)) { gp_spring_stop(&s_pop); pop_done(NULL); }
 }
 static void reply_arrived(void)
 {

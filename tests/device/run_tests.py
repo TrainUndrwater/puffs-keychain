@@ -406,7 +406,7 @@ def barge_in_with_boot(k: Kit):
     t1 = time.time()
     st = k.d.wait(lambda s: s["talk"] == "asking", 4, every=0.1)
     check(st, "BOOT didn't interrupt the answer")
-    check(time.time() - t1 < 2.0, f"listening started {time.time() - t1:.1f} s after the press")
+    check(time.time() - t1 < 1.5, f"listening started {time.time() - t1:.1f} s after the press")
     k.d.audio(speech("Never mind"))
     check(k.d.wait(lambda s: s["talk"] == "idle", 40), "the interrupting ask never finished")
 
@@ -506,6 +506,11 @@ def chaos(d: Device, minutes: float, seed: int, log, replay: list | None = None)
     dots_since = None
     arc_since = None
     d.mock("echo")
+    counts = {"boot_presses": 0, "swipes": 0, "taps": 0, "questions": 0, "wake_words": 0,
+              "wifi_drops": 0, "mac_drops": 0, "mac_stalls": 0, "noise_bursts": 0, "reboots": 0}
+    heap_first = d.state()["heap"]
+    heap_low = dict(heap_first)
+    t_start = time.time()
     i = 0
     while (replay is not None and i < len(replay)) or (replay is None and time.time() < end):
         a = replay[i]["action"] if replay is not None else rng.choices(names, weights)[0]
@@ -516,6 +521,15 @@ def chaos(d: Device, minutes: float, seed: int, log, replay: list | None = None)
             arg = {"ask": rng.choice(SHORT), "followup": rng.choice([FOLLOW, "Yes please", "No thanks"]),
                    "wait": round(rng.uniform(0.3, 6), 1), "tap": [rng.randint(80, 386), rng.randint(80, 386)],
                    "rapid": rng.randint(3, 8)}.get(a)
+        counts["boot_presses"] += a in ("boot", "ask", "mac_drop", "mac_slow")
+        counts["questions"] += a in ("ask", "followup", "long", "mac_drop", "mac_slow")
+        counts["swipes"] += a.startswith("swipe_") + (arg if a == "rapid" else 0)
+        counts["taps"] += a == "tap"
+        counts["wake_words"] += a == "wake"
+        counts["wifi_drops"] += a == "wifi_drop"
+        counts["mac_drops"] += a == "mac_drop"
+        counts["mac_stalls"] += a == "mac_slow"
+        counts["noise_bursts"] += a == "noise"
         f.write(json.dumps({"step": steps, "t": round(time.time(), 2), "action": a, "arg": arg}) + "\n")
         f.flush()
         try:
@@ -569,7 +583,10 @@ def chaos(d: Device, minutes: float, seed: int, log, replay: list | None = None)
             continue
         # ---- invariants
         bad = []
+        for hk in ("internal_free", "psram_free", "psram_largest"):
+            heap_low[hk] = min(heap_low[hk], st["heap"][hk])
         if st["uptime_ms"] < last_uptime:
+            counts["reboots"] += 1
             bad.append(f"REBOOTED (reset reason {st['reset_reason']})")
         last_uptime = st["uptime_ms"]
         listening = st["talk"] == "asking" or st["chat_listening"] or st["home_listening"]
@@ -609,7 +626,10 @@ def chaos(d: Device, minutes: float, seed: int, log, replay: list | None = None)
             log(f"step {steps} after {a}: {b}")
             d.screenshot(RESULTS / f"chaos-{seed}-step{steps}.png")
     f.close()
-    return {"seed": seed, "steps": steps, "problems": problems, "log": str(out)}
+    return {"seed": seed, "steps": steps, "minutes": round((time.time() - t_start) / 60, 1), "counts": counts,
+            "heap_start": heap_first, "heap_lowest": heap_low,
+            "battery": "not measured (powered over USB for the logs)",
+            "problems": problems, "log": str(out)}
 
 
 def main():
@@ -649,7 +669,9 @@ def main():
             seed = a.seed if a.seed is not None else random.randrange(10**6)
             log(f"chaos: seed {seed}, {a.minutes:.0f} min" + (" (replay)" if replay else ""))
             c = chaos(d, a.minutes, seed, log, replay)
-            log(f"chaos: {c['steps']} steps, {len(c['problems'])} problems")
+            log(f"chaos: {c['steps']} steps in {c['minutes']} min, {len(c['problems'])} problems; {c['counts']}")
+            log(f"heap: internal {c['heap_start']['internal_free']} -> lowest {c['heap_lowest']['internal_free']}, "
+                f"PSRAM {c['heap_start']['psram_free']} -> lowest {c['heap_lowest']['psram_free']}")
             summary["chaos"] = c
     finally:
         d.cmd("audio stop")
