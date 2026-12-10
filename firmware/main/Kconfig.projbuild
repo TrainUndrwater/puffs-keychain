@@ -118,8 +118,8 @@ menu "Puffs keychain recorder"
             int "Doze after this many idle seconds: sleeping critter, dimmed screen (0 = never)"
             default 60
         config PUFFS_SLEEP_BRIGHTNESS
-            int "Brightness while dozing (percent)"
-            default 50
+            int "Brightness while dozing (percent of the slider)"
+            default 75
             range 1 100
         config PUFFS_SCREEN_OFF_SEC
             int "Turn the screen off after dozing this many seconds (0 = never)"

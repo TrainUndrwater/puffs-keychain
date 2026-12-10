@@ -144,7 +144,8 @@ static void screen_maybe_sleep(bool busy)
     if (s_screen == SCREEN_AWAKE && idle > CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000) {
         nav_home();                    // doze on the home screen
         bsp_display_lock(-1);
-        bsp_display_brightness_set(LV_MAX(3, CONFIG_PUFFS_SLEEP_BRIGHTNESS * nav_brightness() / 100));   // doze dims relative to the slider
+        int doze_pct = LV_MAX(3, CONFIG_PUFFS_SLEEP_BRIGHTNESS * nav_brightness() / 100);   // doze dims relative to the slider
+        bsp_display_brightness_set(doze_pct);
 #if CONFIG_PUFFS_DOZE_8_COLOR
         if (board_display_idle(true) == ESP_OK) avatar_set_low_color(true);   // 8 colors, lower power
 #endif
@@ -154,7 +155,8 @@ static void screen_maybe_sleep(bool busy)
 #if CONFIG_PUFFS_DOZE_8_COLOR
         ESP_LOGI(TAG, "screen: dozing (8-color)");
 #else
-        ESP_LOGI(TAG, "screen: dozing (dimmed)");
+        ESP_LOGI(TAG, "screen: dozing (dimmed to %d%% of your %d%%: panel %d of 255)", CONFIG_PUFFS_SLEEP_BRIGHTNESS,
+                 nav_brightness(), doze_pct * 255 / 100);
 #endif
     } else if (s_screen == SCREEN_DOZING && CONFIG_PUFFS_SCREEN_OFF_SEC > 0 &&
                idle > (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC + CONFIG_PUFFS_SCREEN_OFF_SEC) * 1000) {
@@ -901,7 +903,7 @@ void app_main(void)
                     audio_ptt_end(&n);
                     if (shown == MOOD_ASKING) { avatar_set_mood(MOOD_IDLE); shown = MOOD_IDLE; }
                     audio_chime(false);
-                    avatar_talk_clear();
+                    avatar_talk_fly_away();
                     ask_tap = tap_end = false;
                     ask_dismissed = true;
                     talk_finish(0);   // 0 = cancelled quietly
@@ -913,13 +915,14 @@ void app_main(void)
                     home_listening = false;
                     if (shown == MOOD_ASKING) { avatar_set_mood(MOOD_IDLE); shown = MOOD_IDLE; }
                     audio_chime(false);
+                    avatar_talk_fly_away();   // the last answer flies off too
+                    reply_until = 0;
                     ESP_LOGI(TAG, "swiped up in the follow-up window: stopped listening");
                 } else {
                     talk_hush();
                     ask_dismissed = true;
                     audio_chime(false);
-                    avatar_talk_clear();
-                    avatar_reply_reset();   // the reply's words stop typing out (they came back after the clear)
+                    avatar_talk_fly_away();   // the bubbles fly off the top; the words stop typing and are forgotten
                     home_conv_until = 0;    // and no follow-up: back to the plain pal (owner, 9 Dec)
                     home_listening = false;
                     reply_until = 0;

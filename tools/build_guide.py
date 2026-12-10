@@ -829,7 +829,7 @@ USING = """
   and turns itself off cleanly. Plug it in to charge.
 * **Plugged in:** It dozes after a minute, and the screen turns off after
   10 more minutes.
-  * Dozing dims the screen to half your brightness, and Z's float up from
+  * Dozing dims the screen to three quarters of your brightness, and Z's float up from
     the pal's head.
 * **On battery:** It dozes after a minute, then goes into deep sleep a
   minute later, using almost no power.

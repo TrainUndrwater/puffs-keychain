@@ -927,6 +927,52 @@ void avatar_talk_clear(void)
     bsp_display_unlock();
 }
 
+// Swipe up to end a conversation: the bubbles fly up off the top while the
+// falling notes play, then they're gone (owner, 9 Dec)
+static void fly_y(void *o, int32_t v) { lv_obj_set_style_translate_y((lv_obj_t *)o, v, 0); }
+static void fly_done(lv_anim_t *a)
+{
+    lv_obj_t *o = (lv_obj_t *)a->var;
+    hide(o, true);
+    lv_obj_set_style_translate_y(o, 0, 0);
+    if (o == s_talk_bubble) {   // once: the words are forgotten and nothing types back in
+        s_say_len = s_say_shown = 0;
+        s_say[0] = 0;
+        s_say_n = s_say_i = 0;
+        s_say_on = false;
+        heard_vis(false);
+    }
+}
+void avatar_talk_fly_away(void)
+{
+    bsp_display_lock(-1);
+    heard_stop();
+    s_say_n = s_say_i;   // the words stop typing where they are
+    lv_obj_t *objs[] = { s_talk_bubble, s_talk_tail[0], s_talk_tail[1], s_heard, s_heard_tail };
+    bool any = false;
+    for (unsigned i = 0; i < sizeof(objs) / sizeof(objs[0]); i++) {
+        lv_obj_t *o = objs[i];
+        if (!o || lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) continue;
+        any = true;
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, o);
+        lv_anim_set_exec_cb(&a, fly_y);
+        lv_anim_set_values(&a, 0, -(lv_obj_get_y2(o) + 20));   // all the way off the top
+        lv_anim_set_duration(&a, 380);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_in);
+        lv_anim_set_completed_cb(&a, fly_done);
+        lv_anim_start(&a);
+    }
+    if (!any || lv_obj_has_flag(s_talk_bubble, LV_OBJ_FLAG_HIDDEN)) {   // nothing (or no answer bubble) to fly: forget the words now
+        s_say_len = s_say_shown = 0;
+        s_say[0] = 0;
+        s_say_n = s_say_i = 0;
+        s_say_on = false;
+    }
+    bsp_display_unlock();
+}
+
 void avatar_set_body_image(const lv_image_dsc_t *img)
 {
     bsp_display_lock(-1);
