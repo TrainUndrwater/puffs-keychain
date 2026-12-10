@@ -136,6 +136,30 @@ def _copy_state(out_dir: Path, src: str, dst: str, dim: float = 1.0, pack: bool 
     return path
 
 
+PREVIEW = 300
+
+
+def write_preview(cell, out_dir: Path, shift_up: int = 0, rotate: int = 0) -> Path:
+    """The pal's body (its non-black pixels) in a square with 8% room, scaled to
+    PREVIEW px: the same crop the keychain makes when a set has no preview."""
+    from PIL import Image
+    cell = rotated(shifted(cell, shift_up), rotate).convert("RGB")
+    box = cell.point(lambda v: 255 if v > 24 else 0).convert("L").getbbox()
+    if box:
+        x0, y0, x1, y1 = box
+        side = max(x1 - x0, y1 - y0) * 108 // 100
+        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+        sq = Image.new("RGB", (side, side))
+        sq.paste(cell.crop((cx - side // 2, cy - side // 2, cx - side // 2 + side, cy - side // 2 + side)), (0, 0))
+        cell = sq
+    cell = cell.resize((PREVIEW, PREVIEW), Image.LANCZOS)
+    path = out_dir / "preview.bin"
+    with open(path, "wb") as f:
+        f.write(b"PSPR" + struct.pack("<BBHHHH", 1, 0, PREVIEW, PREVIEW, 1, 1000))
+        f.write(rgb565(cell))
+    return path
+
+
 def convert(sheet_path: Path, dest: Path, name: str | None, frames: int | None,
             rows: int | None = None, pack: bool = True, shift_up: int = 0,
             rotate: int = 0, legacy: bool = False) -> list[Path]:
@@ -165,6 +189,9 @@ def convert(sheet_path: Path, dest: Path, name: str | None, frames: int | None,
                 cell = rotated(cell, rotate)
                 f.write(packed(cell) if pack else rgb565(cell))
         written.append(path)
+    # A small ready-cropped still for the Pals list (preview.bin, 300 px, one
+    # RGB565 frame): the list then never decodes whole frames (9 Dec freeze)
+    written.append(write_preview(sheet.crop((0, 0, size, size)), out_dir, shift_up, rotate))
     if rows == 4:   # fill in the two rows the reduced set leaves out
         written.append(_copy_state(out_dir, "listening", "thinking"))
         written.append(_copy_state(out_dir, "idle", "sleep", dim=0.45, pack=pack))

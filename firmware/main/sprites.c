@@ -973,6 +973,38 @@ uint8_t *sprites_load_still(const char *pal, int *w, int *h)
     return load_still_file(path, w, h, false);
 }
 
+// The Pals list's picture: a small ready-cropped still in <pal>/preview.bin
+// (one RGB565 frame, the same file format), so the list never decodes whole
+// 380 px frames (9 Dec: it froze in the Pals list on battery). Sets made by
+// tools/sprites_to_sd.py come with one; for others the keychain makes it once
+// from the first idle frame and keeps it on the card.
+uint16_t *sprites_load_preview(const char *pal, int *side)
+{
+    if (!storage_ready()) return NULL;
+    char path[96];
+    int w = 0, h = 0;
+    snprintf(path, sizeof(path), "/sdcard/puffs/sprites/%s/preview.bin", pal);
+    uint16_t *px = (uint16_t *)load_still_file(path, &w, &h, false);
+    if (px && w == h) { *side = w; return px; }
+    if (px) heap_caps_free(px);
+    return NULL;
+}
+
+bool sprites_save_preview(const char *pal, const uint16_t *px, int side)
+{
+    char path[96], tmp[100];
+    snprintf(path, sizeof(path), "/sdcard/puffs/sprites/%s/preview.bin", pal);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) return false;
+    sprite_hdr_t hd = { .magic = {'P', 'S', 'P', 'R'}, .version = 1, .format = 0, .w = side, .h = side, .frames = 1, .loop_ms = 1000 };
+    bool ok = fwrite(&hd, sizeof(hd), 1, f) == 1 && fwrite(px, 2, (size_t)side * side, f) == (size_t)side * side;
+    ok = fclose(f) == 0 && ok;
+    if (ok) { unlink(path); ok = rename(tmp, path) == 0; }
+    if (!ok) unlink(tmp);
+    return ok;
+}
+
 bool sprites_start(lv_obj_t *img)
 {
     if (!storage_ready()) return false;

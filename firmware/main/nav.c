@@ -790,7 +790,7 @@ static void still_crop(const uint16_t *src, int w, int h, int *cx0, int *cy0, in
     *cx0 = (x0 + x1) / 2 - sd / 2;
     *cy0 = (y0 + y1) / 2 - sd / 2;
 }
-static uint16_t *scale_still(const uint16_t *src, int w, int h, int n, int dim256)
+static uint16_t *scale_still_ex(const uint16_t *src, int w, int h, int n, int dim256, bool crop, bool light)
 {
     uint16_t *dst = heap_caps_malloc((size_t)n * n * 2, MALLOC_CAP_SPIRAM);
     if (!dst) {
@@ -798,8 +798,8 @@ static uint16_t *scale_still(const uint16_t *src, int w, int h, int n, int dim25
                  (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
         return NULL;
     }
-    int ox, oy, side;
-    still_crop(src, w, h, &ox, &oy, &side);
+    int ox = 0, oy = 0, side = w;
+    if (crop) still_crop(src, w, h, &ox, &oy, &side);
     float k = (float)side / n;
     int box = (int)k < 1 ? 1 : (int)k;
     for (int y = 0; y < n; y++)
@@ -813,10 +813,28 @@ static uint16_t *scale_still(const uint16_t *src, int w, int h, int n, int dim25
                     r += c >> 11; g += (c >> 5) & 63; b += c & 31; cnt++;
                 }
             r = r * dim256 / cnt / 256; g = g * dim256 / cnt / 256; b = b * dim256 / cnt / 256;
-            if (s_light && r < 3 && g < 6 && b < 3) { r = 31; g = 63; b = 31; }   // black backdrop -> white page
+            if (light && r < 3 && g < 6 && b < 3) { r = 31; g = 63; b = 31; }   // black backdrop -> white page
             dst[y * n + x] = (uint16_t)((r << 11) | (g << 5) | b);
         }
     return dst;
+}
+
+// The pal's ready-cropped PAL_BIG square: preview.bin on the card, or made
+// once from the first idle frame and saved there for next time
+static uint16_t *pal_preview(int i, int *side)
+{
+    uint16_t *pv = sprites_load_preview(PAL_DIR[i], side);
+    if (pv) return pv;
+    int w, h;
+    uint8_t *full = sprites_load_still(PAL_DIR[i], &w, &h);
+    if (!full) return NULL;
+    pv = scale_still_ex((const uint16_t *)full, w, h, PAL_BIG, 256, true, false);
+    heap_caps_free(full);
+    if (!pv) return NULL;
+    *side = PAL_BIG;
+    bool saved = sprites_save_preview(PAL_DIR[i], pv, PAL_BIG);
+    ESP_LOGI("nav", "pals: made %s/preview.bin (%s)", PAL_DIR[i], saved ? "saved" : "couldn't save");
+    return pv;
 }
 
 // big = 1: the middle picture; 0: a dimmed neighbour
@@ -824,8 +842,8 @@ static const lv_image_dsc_t *pal_still_sized(int i, int big)
 {
     if (!s_pal_tried[i]) {
         s_pal_tried[i] = true;
-        int w, h;
-        uint8_t *full = sprites_load_still(PAL_DIR[i], &w, &h);
+        int side = 0;
+        uint16_t *full = pal_preview(i, &side);
         static int64_t retry_at[PALS_MAX];
         if (!full && esp_timer_get_time() > retry_at[i]) {   // try again in a while (not every frame), and say so
             retry_at[i] = esp_timer_get_time() + 3000000;
@@ -836,7 +854,7 @@ static const lv_image_dsc_t *pal_still_sized(int i, int big)
         if (full) {
             for (int k = 0; k < PAL_STEPS; k++) {
                 int n = PAL_SMALL + (PAL_BIG - PAL_SMALL) * k / (PAL_STEPS - 1);
-                s_pal_px[i][k] = scale_still((const uint16_t *)full, w, h, n, 120 + 136 * k / (PAL_STEPS - 1));   // sides at ~47%
+                s_pal_px[i][k] = scale_still_ex(full, side, side, n, 120 + 136 * k / (PAL_STEPS - 1), false, s_light);   // sides at ~47%
                 if (s_pal_px[i][k])
                     s_pal_dsc[i][k] = (lv_image_dsc_t){
                         .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = n, .h = n, .stride = n * 2 },

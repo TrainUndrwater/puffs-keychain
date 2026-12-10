@@ -70,6 +70,7 @@ static const char *name_from_uri(httpd_req_t *req)
     const char *prefix = "/api/files/";
     if (strncmp(req->uri, prefix, strlen(prefix)) != 0) return NULL;
     const char *n = req->uri + strlen(prefix);
+    if (!strcmp(n, "events.log") || !strcmp(n, "events.old")) return n;   // the card's event log
     return safe_name(n) ? n : NULL;
 }
 

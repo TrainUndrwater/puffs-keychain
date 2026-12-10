@@ -14,6 +14,7 @@
 #include "bsp/esp-bsp.h"
 #include "bsp/display.h"
 #include <string.h>
+#include "esp_attr.h"
 #include "app.h"
 #include "audio.h"
 #include "avatar.h"
@@ -97,6 +98,12 @@ static bool s_just_woke = true;   // show the status line once after waking (and
 static volatile const char *s_stage = "start";
 static volatile int64_t s_loop_at;
 #define STAGE(n) (s_stage = (n))
+// A real freeze (20 s with the loop stuck, 9 Dec: it froze in the Pals list on
+// battery and only a replug brought it back) restarts it, and the next boot
+// writes where it was stuck into events.log.
+#define FREEZE_RESTART_US 20000000
+static RTC_NOINIT_ATTR char s_froze_in[24];
+static RTC_NOINIT_ATTR uint32_t s_froze_magic, s_froze_ms;
 static void stall_check(void *arg)
 {
     static int64_t reported;
@@ -104,6 +111,13 @@ static void stall_check(void *arg)
     if (at && now - at > 2000000 && reported != at) {
         reported = at;
         ESP_EARLY_LOGW(TAG, "main loop stalled %d ms in '%s'", (int)((now - at) / 1000), (const char *)s_stage);
+    }
+    if (at && now - at > FREEZE_RESTART_US) {
+        strlcpy(s_froze_in, (const char *)s_stage, sizeof(s_froze_in));
+        s_froze_ms = (uint32_t)((now - at) / 1000);
+        s_froze_magic = 0xF20CE;
+        ESP_EARLY_LOGE(TAG, "frozen %d s in '%s': restarting", (int)((now - at) / 1000000), s_froze_in);
+        esp_restart();
     }
 }
 
@@ -287,6 +301,11 @@ void app_main(void)
         int r = (int)esp_reset_reason();
         storage_event("boot: reset reason %d (%s), battery %s %d mV, usb %d", r, r < 16 ? why[r] : "?",
                       bp.battery ? "in" : "not seen", bp.battery_mv, bp.usb);
+        if (s_froze_magic == 0xF20CE) {
+            s_froze_in[sizeof(s_froze_in) - 1] = 0;
+            storage_event("boot: restarted after a freeze, %lu ms stuck in '%s'", (unsigned long)s_froze_ms, s_froze_in);
+        }
+        s_froze_magic = 0;
     }
     ESP_LOGI(TAG, "reset reason %d; internal RAM free %u KB (largest block %u KB), PSRAM free %u KB",
              (int)esp_reset_reason(),
