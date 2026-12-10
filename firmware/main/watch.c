@@ -622,8 +622,8 @@ static void open_draft(void);
 static void show_draft_shell(void);
 
 // ------------------------------------------------------------------ badge
-#define BADGE_X 233   // 12 o'clock on a 196 px radius, 18 deg before the arc's top end (owner, 9 Dec)
-#define BADGE_Y 62   // just under the battery number at the top (owner, 9 Dec)
+#define BADGE_X 206   // back where it was, level with the start of the listening arc (owner, 10 Dec: layout A)
+#define BADGE_Y 39    // the battery % sits on this line, left of it (avatar_badge_beside)
 static void badge_cb(lv_event_t *e) { (void)e; watch_open_card(0); }
 
 static void build_badge(void)
@@ -1708,6 +1708,7 @@ void watch_tick(void)
         shown_count = n;
     }
     hide(s_badge, n == 0 || !nav_on_home() || s_view != W_NONE);   // stays while it listens and talks (owner, 9 Dec)
+    avatar_badge_beside(!lv_obj_has_flag(s_badge, LV_OBJ_FLAG_HIDDEN), BADGE_X - 27, BADGE_Y);
     hide(s_tile_badge, n == 0);
     if (fresh && s_view == W_LIST) list_fill();
     if (s_dr.fresh) draft_result();

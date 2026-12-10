@@ -28,6 +28,9 @@ void avatar_reply_reset(void);             // a new ask: forget the last answer
 bool avatar_reply_busy(void);              // words still to appear
 void avatar_reply_flush(void);
 void avatar_talk_fly_away(void);
+// The Watching badge is up at (left_x, mid_y): the battery % sits left of it on
+// that line; with no badge it goes back to the middle at the top.
+void avatar_badge_beside(bool badge, int left_x, int mid_y);
 void avatar_set_incognito(bool on);         // the small hat-and-glasses beside the battery           // swipe up: the bubbles fly off the top, then clear
 void avatar_set_battery(int percent, bool charging);   // the small number at the top of home             // show every word now (voice interrupted)
 void avatar_talk_clear(void);              // the reply arrived (the chat slides down), or it failed

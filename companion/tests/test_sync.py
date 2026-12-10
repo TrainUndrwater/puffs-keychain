@@ -201,3 +201,12 @@ class SyncTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HallucinationTest(unittest.TestCase):
+    def test_silence_phrases_and_repeats_dropped(self):
+        from puffs_sync import is_hallucination as h
+        for t in ["Just, just, just, just.", "Thank you for watching!", "you", "Bye."]:
+            self.assertTrue(h(t), t)
+        for t in ["What is the weather?", "no no no", "Remind me to buy milk", "okay okay", ""]:
+            self.assertFalse(h(t), t)

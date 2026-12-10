@@ -669,7 +669,7 @@ static void build_talk(void)
     lv_obj_set_style_text_font(l, &inter_semibold_22, 0);   // one font for all talk text (owner, 9 Dec)
     lv_obj_set_style_text_color(l, lv_color_hex(COL_CREAM_INK), 0);
     lv_label_set_text(l, "One sec\xE2\x80\xA6");
-    lv_obj_align(s_talk_bubble, LV_ALIGN_CENTER, 78, -150);
+    lv_obj_align(s_talk_bubble, LV_ALIGN_CENTER, 78, -104);   // below the Watching badge (y 62), clear of it (owner, 10 Dec)
     lv_obj_add_flag(s_talk_bubble, LV_OBJ_FLAG_HIDDEN);
     // the iMessage tail, bottom left, toward the pal (the shared one)
     s_talk_tail[0] = lv_image_create(s_scr);
@@ -1078,26 +1078,41 @@ bool avatar_pal_blur(uint16_t *dst, int S)
         for (int y = 0; y < N; y++) blur_line(a + y * N * 3, b + y * N * 3, N, 3);
         for (int x = 0; x < N; x++) blur_line(b + x * 3, a + x * 3, N, N * 3);
     }
-    // 3. back to full size (bilinear), at half brightness
+    int64_t t1 = esp_timer_get_time();
+    // 3. back to full size (bilinear), at half brightness. Each output row:
+    // the two source rows mixed once (vrow), then across with fixed per-column
+    // weights; built in internal RAM and copied out (187 ms before, 10 Dec)
+    static int16_t xs0[466], xs1[466];
+    static uint16_t wxs[466];
+    int32_t *vrow = heap_caps_malloc(N * 3 * sizeof(int32_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    uint16_t *line = heap_caps_malloc(S * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!vrow || !line || S > 466) { free(vrow); free(line); heap_caps_free(a); return false; }
+    for (int x = 0; x < S; x++) {
+        int fx = (x * 256 + 128) / BLUR_Q - 128;
+        if (fx < 0) fx = 0;
+        xs0[x] = (int16_t)((fx >> 8) * 3);
+        xs1[x] = (int16_t)(((fx >> 8) + 1 < N ? (fx >> 8) + 1 : (fx >> 8)) * 3);
+        wxs[x] = (uint16_t)(fx & 255);
+    }
     for (int y = 0; y < S; y++) {
-        int fy = (y * 256 + 128) / BLUR_Q - 128;   // 8.8 fixed point, centre of the source cell
+        int fy = (y * 256 + 128) / BLUR_Q - 128;
         if (fy < 0) fy = 0;
         int y0 = fy >> 8, wy = fy & 255, y1 = y0 + 1 < N ? y0 + 1 : y0;
         const uint8_t *r0 = a + y0 * N * 3, *r1 = a + y1 * N * 3;
-        uint16_t *out = dst + y * S;
+        for (int i = 0; i < N * 3; i++) vrow[i] = r0[i] * (256 - wy) + r1[i] * wy;
         for (int x = 0; x < S; x++) {
-            int fx = (x * 256 + 128) / BLUR_Q - 128;
-            if (fx < 0) fx = 0;
-            int x0 = fx >> 8, wx = fx & 255, x1 = x0 + 1 < N ? x0 + 1 : x0;
-            int c[3];
-            for (int k = 0; k < 3; k++) {
-                int top = r0[x0 * 3 + k] * (256 - wx) + r0[x1 * 3 + k] * wx;
-                int bot = r1[x0 * 3 + k] * (256 - wx) + r1[x1 * 3 + k] * wx;
-                c[k] = ((top * (256 - wy) + bot * wy) >> 16) >> 1;   // >> 1: 50% darker
-            }
-            out[x] = (uint16_t)(((c[0] >> 3) << 11) | ((c[1] >> 2) << 5) | (c[2] >> 3));
+            const int32_t *p0 = vrow + xs0[x], *p1 = vrow + xs1[x];
+            int wx = wxs[x], ix = 256 - wx;
+            int r = (p0[0] * ix + p1[0] * wx) >> 17;   // >> 16 back to 8 bits, >> 1 for 50% darker
+            int g = (p0[1] * ix + p1[1] * wx) >> 17;
+            int bb = (p0[2] * ix + p1[2] * wx) >> 17;
+            line[x] = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (bb >> 3));
         }
+        memcpy(dst + y * S, line, S * 2);
     }
+    free(vrow);
+    free(line);
+    ESP_LOGI("avatar", "chat backdrop: shrink+blur %d ms, scale up %d ms", (int)((t1 - t0) / 1000), (int)((esp_timer_get_time() - t1) / 1000));
     heap_caps_free(a);
     ESP_LOGI("avatar", "chat backdrop: pal frame %dx%d blurred in %d ms", w, h, (int)((esp_timer_get_time() - t0) / 1000));
     return true;
@@ -1257,6 +1272,19 @@ void avatar_set_battery(int percent, bool charging)
         else lv_obj_add_flag(s_batt_bolt, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_HIDDEN);
     }
+    bsp_display_unlock();
+}
+
+void avatar_badge_beside(bool badge, int left_x, int mid_y)
+{
+    static int8_t was = -1;
+    if (!s_batt || was == badge) return;
+    was = badge;
+    bsp_display_lock(-1);
+    if (badge) {
+        lv_obj_update_layout(s_batt);
+        lv_obj_align(s_batt, LV_ALIGN_TOP_RIGHT, -(466 - (left_x - 10)), mid_y - lv_obj_get_height(s_batt) / 2);   // right edge fixed: the number can change width
+    } else lv_obj_align(s_batt, LV_ALIGN_TOP_MID, 0, 4);
     bsp_display_unlock();
 }
 

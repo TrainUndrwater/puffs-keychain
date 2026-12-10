@@ -177,7 +177,28 @@ def transcribe(cfg: dict, wav: Path) -> str:
         text = (out.with_suffix(".txt")).read_text(encoding="utf-8", errors="replace")
     lines = [ln.strip() for ln in text.splitlines()]
     lines = [ln for ln in lines if ln and not NOISE_RE.match(ln)]
-    return "\n".join(lines).strip()
+    text = "\n".join(lines).strip()
+    return "" if is_hallucination(text) else text
+
+
+# What whisper says to silence or noise (owner, 10 Dec: "Just, just, just, just"
+# came back from a quiet ask). The whole text must be one of these to be dropped.
+SILENCE_PHRASES = {
+    "you", "bye", "thank you for watching", "thanks for watching", "thank you for watching bye",
+    "please subscribe", "subscribe", "like and subscribe", "see you next time",
+    "subtitles by the amaraorg community", "subtitles by", "transcribed by", "",
+}
+
+
+def is_hallucination(text: str) -> bool:
+    words = re.findall(r"[a-z0-9']+", text.lower())
+    if " ".join(re.findall(r"[a-z0-9]+", text.lower().replace(".", ""))) in SILENCE_PHRASES and len(words) <= 6:
+        return bool(text.strip())
+    if len(words) >= 4:   # one word over and over ("just, just, just, just")
+        top = max(words.count(w) for w in set(words))
+        if len(set(words)) <= 2 and top >= 0.75 * len(words):
+            return True
+    return False
 
 
 SUMMARY_SCHEMA = {

@@ -524,6 +524,23 @@ static esp_err_t h_screen(httpd_req_t *req)
     bsp_display_lock(-1);
     int64_t t0 = esp_timer_get_time();
     lv_draw_buf_t *db = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+    // the top layer too (the Watching badge, the listening arc, the green dot), blended over
+    lv_draw_buf_t *top = db ? lv_snapshot_take(lv_layer_top(), LV_COLOR_FORMAT_ARGB8888) : NULL;
+    if (top && top->header.w == db->header.w && top->header.h == db->header.h) {
+        for (uint32_t y = 0; y < db->header.h; y++) {
+            uint16_t *d = (uint16_t *)(db->data + y * db->header.stride);
+            const uint8_t *t = top->data + y * top->header.stride;
+            for (uint32_t x = 0; x < db->header.w; x++, t += 4) {
+                unsigned a = t[3];
+                if (!a) continue;
+                unsigned p = d[x];
+                unsigned r = ((p >> 11) << 3), g = (((p >> 5) & 63) << 2), bl = ((p & 31) << 3);
+                r = (t[2] * a + r * (255 - a)) / 255; g = (t[1] * a + g * (255 - a)) / 255; bl = (t[0] * a + bl * (255 - a)) / 255;
+                d[x] = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (bl >> 3));
+            }
+        }
+    }
+    if (top) lv_draw_buf_destroy(top);
     int ms = (int)((esp_timer_get_time() - t0) / 1000);
     bsp_display_unlock();
     if (!db) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory for the snapshot");

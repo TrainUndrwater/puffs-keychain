@@ -530,16 +530,18 @@ static void tile_open(int which)
 }
 
 extern const lv_image_dsc_t icon_chat, icon_pals, icon_settings, icon_watch;
+static lv_obj_t *s_apps_grid;   // the app icons: scrolls up when there are more rows than fit
 static lv_obj_t *icon_tile(int i, int cx, int cy, const lv_image_dsc_t *img, const char *name)
 {
-    lv_obj_t *t = lv_image_create(s_apps);
+    lv_obj_t *par = s_apps_grid ? s_apps_grid : s_apps;
+    lv_obj_t *t = lv_image_create(par);
     lv_image_set_src(t, img);
     at(t, cx, cy);
     lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(t, 10);
     lv_obj_add_event_cb(t, tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     add_squish(t);
-    lv_obj_t *l = label(s_apps, &inter_semibold_16, 0xF2F2F2, name);
+    lv_obj_t *l = label(par, &inter_semibold_16, 0xF2F2F2, name);
     at(l, cx, cy + 50 + 9 + 10);   // 9 px under the icon
     return t;
 }
@@ -645,7 +647,7 @@ static void vol_apply(int pct, bool done)
 // Incognito (owner, 10 Dec, approved mockup): a pill at the top of the drawer.
 // On: no chimes, no voice, replies as text only. Off: dark grey, grey text;
 // on: white, black text.
-extern const lv_image_dsc_t icon_incognito_22;
+extern const lv_image_dsc_t icon_incognito_40;
 static lv_obj_t *s_incog_pill, *s_incog_icon, *s_incog_label;
 static void incog_show(void)
 {
@@ -668,14 +670,33 @@ static void build_apps(void)
     s_apps = new_screen();   // opaque, full screen, hidden
     lv_obj_set_style_bg_color(s_apps, lv_color_hex(A_BG), 0);
 
-    // 2 x 2, iOS-style icons (owner's mockup A, 9 Dec): pre-rendered on the
-    // Mac (tools/make_icons.py), drawn 1:1, so they cost nothing to slide
-    icon_tile(TILE_CHAT, 160, 188, &icon_chat, "Chat");   // grid 34 px lower: Incognito sits above it
-    icon_tile(TILE_PALS, 306, 188, &icon_pals, "Pals");
-    icon_tile(TILE_SETTINGS, 160, 339, &icon_settings, "Settings");
-    lv_obj_t *watch = icon_tile(TILE_WATCH, 306, 339, &icon_watch, "Watching");
-    s_incog_pill = box(s_apps, 172, 38, LV_RADIUS_CIRCLE, 0x2C2C2E);
-    at(s_incog_pill, 233, 117);
+    // Three across (owner, 10 Dec, mockup incognito-3across): iOS-style icons
+    // pre-rendered on the Mac (tools/make_icons.py), drawn 1:1, 24 px apart.
+    // The grid starts under the Incognito pill and scrolls up for rows below
+    // the glass; lower rows may clip at the round edge on purpose. Pulling
+    // down (with the grid at its top) still closes the drawer (notes_drag_cb).
+    #define APPS_GRID_Y  186                 // just under the pill
+    #define APPS_COL(c)  (233 + ((c) - 1) * 124)   // 100 px icons, 24 px gaps: 109, 233, 357
+    #define APPS_ROW(r)  (256 - APPS_GRID_Y + (r) * 151)   // first row's icon centre at y 256 on screen
+    s_apps_grid = lv_obj_create(s_apps);
+    lv_obj_remove_style_all(s_apps_grid);
+    lv_obj_set_size(s_apps_grid, 466, 466 - APPS_GRID_Y);
+    lv_obj_set_pos(s_apps_grid, 0, APPS_GRID_Y);
+    lv_obj_set_style_pad_bottom(s_apps_grid, 48, 0);   // the last labels can come up clear of the bottom edge
+    lv_obj_add_flag(s_apps_grid, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_remove_flag(s_apps_grid, LV_OBJ_FLAG_SCROLL_ELASTIC);   // at the top a pull down is the drawer's, not a rubber band
+    lv_obj_set_scroll_dir(s_apps_grid, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(s_apps_grid, LV_SCROLLBAR_MODE_OFF);
+    // at() places by screen centre: the grid's children are offset by its top
+    icon_tile(TILE_CHAT, APPS_COL(0), APPS_ROW(0) + 233 - (466 - APPS_GRID_Y) / 2 - 0, &icon_chat, "Chat");
+    icon_tile(TILE_PALS, APPS_COL(1), APPS_ROW(0) + 233 - (466 - APPS_GRID_Y) / 2, &icon_pals, "Pals");
+    icon_tile(TILE_SETTINGS, APPS_COL(2), APPS_ROW(0) + 233 - (466 - APPS_GRID_Y) / 2, &icon_settings, "Settings");
+    lv_obj_t *watch = icon_tile(TILE_WATCH, APPS_COL(0), APPS_ROW(1) + 233 - (466 - APPS_GRID_Y) / 2, &icon_watch, "Watching");
+    // Incognito: a big pill, as tall as Watching's Change / Looks good buttons
+    // (56 px), 40 px glyph, 26 px label; 30 px under the status row and 30 px
+    // above the icons (owner, 10 Dec)
+    s_incog_pill = box(s_apps, 220, 56, LV_RADIUS_CIRCLE, 0x2C2C2E);
+    at(s_incog_pill, 233, 90 + 30 + 28);
     lv_obj_set_flex_flow(s_incog_pill, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(s_incog_pill, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(s_incog_pill, 8, 0);
@@ -683,9 +704,9 @@ static void build_apps(void)
     lv_obj_set_ext_click_area(s_incog_pill, 8);
     lv_obj_add_event_cb(s_incog_pill, incog_cb, LV_EVENT_CLICKED, NULL);
     s_incog_icon = lv_image_create(s_incog_pill);
-    lv_image_set_src(s_incog_icon, &icon_incognito_22);
+    lv_image_set_src(s_incog_icon, &icon_incognito_40);
     lv_obj_set_style_image_recolor_opa(s_incog_icon, LV_OPA_COVER, 0);
-    s_incog_label = label(s_incog_pill, &inter_semibold_20, 0x8E8E93, "Incognito");
+    s_incog_label = label(s_incog_pill, &inter_semibold_26, 0x8E8E93, "Incognito");
     add_squish(s_incog_pill);
     incog_show();
     watch_attach_tile_badge(watch);
@@ -1367,9 +1388,69 @@ static void chat_press_cb(lv_event_t *e)
     ESP_LOGI("nav", "chat press: can scroll %ld px up, %ld px down, %d exchanges",
              (long)lv_obj_get_scroll_top(s_chat_list), (long)lv_obj_get_scroll_bottom(s_chat_list), s_chat_count);
 }
+// The glass is round: a bubble low (or high) on the screen would have its
+// outer edge and tail cut off. Each row slides in just enough to keep its
+// bubble and tail inside the circle at that height (owner, 10 Dec): yours to
+// the left, Puffs' to the right. Run on scroll and as bubbles grow.
+#define ROUND_R      233
+#define ROUND_MARGIN 4
+static int round_edge(int y)   // x of the circle's left edge at screen row y (0 off the glass)
+{
+    int dy = y - ROUND_R;
+    if (dy < 0) dy = -dy;
+    if (dy >= ROUND_R) return ROUND_R;
+    return ROUND_R - (int)sqrtf((float)(ROUND_R * ROUND_R - dy * dy));
+}
+static void chat_fit_round(void)
+{
+    if (!s_chat_list || lv_obj_has_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN)) return;
+    lv_obj_update_layout(s_chat_list);
+    lv_area_t L;
+    lv_obj_get_coords(s_chat_list, &L);
+    int sy = lv_obj_get_style_translate_y(s_chat_sheet, 0);   // the sheet may be sliding
+    uint32_t n = lv_obj_get_child_count(s_chat_list);
+    for (uint32_t i = 0; i < n; i++) {
+        lv_obj_t *row = lv_obj_get_child(s_chat_list, i);
+        int k = kind_of(row);
+        if (k != KIND_YOU && k != KIND_PAL) continue;
+        lv_obj_t *b = NULL, *tail = NULL;
+        for (uint32_t j = 0; j < lv_obj_get_child_count(row); j++) {
+            lv_obj_t *c = lv_obj_get_child(row, j);
+            if (lv_obj_check_type(c, &lv_image_class)) tail = c; else b = c;
+        }
+        if (!b) continue;
+        lv_area_t a;
+        lv_obj_get_coords(b, &a);
+        int tx = lv_obj_get_style_translate_x(row, 0);
+        int y1 = a.y1 - sy, y2 = a.y2 - sy;
+        if (y2 < L.y1 - sy || y1 > L.y2 - sy) continue;   // scrolled out of view: leave it
+        int x1 = a.x1 - tx, x2 = a.x2 - tx;               // where the layout put it
+        int r = s_bubble_r;
+        // the bubble's outer side: test near its corners (the rounding keeps them in)
+        int edge = round_edge(y1 + r / 2);
+        int e2 = round_edge(y2 - r / 2);
+        if (e2 > edge) edge = e2;
+        int out = (tail && !lv_obj_has_flag(tail, LV_OBJ_FLAG_HIDDEN)) ? CHAT_TAIL_OUT : 0;
+        int want = 0;
+        if (k == KIND_PAL) {
+            want = edge + ROUND_MARGIN + out - x1;           // push right
+            if (want < 0) want = 0;
+            int room = (466 - CHAT_COL_X) - x2;              // never past the right side of the column
+            if (want > room) want = room > 0 ? room : 0;
+        } else {
+            want = (466 - edge - ROUND_MARGIN - out) - x2;   // push left (negative)
+            if (want > 0) want = 0;
+            int room = CHAT_COL_X - x1;
+            if (want < room) want = room < 0 ? room : 0;
+        }
+        if (want != tx) lv_obj_set_style_translate_x(row, want, 0);
+    }
+}
+
 static void chat_scroll_cb(lv_event_t *e)
 {
     chat_touched();
+    if (lv_event_get_code(e) == LV_EVENT_SCROLL) chat_fit_round();
     if (lv_event_get_code(e) == LV_EVENT_SCROLL_BEGIN) ESP_LOGI("nav", "chat scrolling");
 }
 
@@ -1560,7 +1641,7 @@ static lv_obj_t *bubble(const char *text, bool you)
         lv_obj_add_flag(tail, LV_OBJ_FLAG_FLOATING);   // outside the row's flex
         lv_image_set_src(tail, td);
         if (you) lv_obj_align(tail, LV_ALIGN_BOTTOM_RIGHT, CHAT_TAIL_OUT, 0);
-        else lv_obj_align(tail, LV_ALIGN_BOTTOM_LEFT, -CHAT_TAIL_OUT, 0);
+        else lv_obj_align(tail, LV_ALIGN_BOTTOM_LEFT, -CHAT_TAIL_OUT + 5, 0);   // + the bubble's 5 px inset: a white bubble showed the gap as a dark curl (10 Dec)
         lv_obj_move_to_index(tail, 0);   // behind the bubble: it never covers the text
     }
     s_last_msg_ms = esp_timer_get_time() / 1000;
@@ -2488,7 +2569,8 @@ static void notes_drag_cb(lv_event_t *e)
     switch (lv_event_get_code(e)) {
     case LV_EVENT_PRESSED:
         // Apps closes by pulling down from anywhere; other panels by swiping up from the bottom
-        active = s_panel == s_apps ? true : p.y > 380;
+        // (with the app grid scrolled down, the drag is the grid's own scroll)
+        active = s_panel == s_apps ? !(s_apps_grid && lv_obj_get_scroll_y(s_apps_grid) > 0) : p.y > 380;
         y0 = p.y;
         gp_track_reset(&tr);
         gp_track(&tr, lv_tick_get(), p.y);
@@ -2807,6 +2889,7 @@ void nav_tick(void)
     if (s_panel == s_apps || s_v[SHEET_TRAY] > 0) { status_bar_tick(); rec_tile_refresh(); }
     if (s_panel == s_settings) settings_tick();
     live_tick();
+    if (s_v[SHEET_CHAT] > 0) chat_fit_round();   // bubbles that grew or were added
     chat_idle_tick();
     // a sheet never stays half open: no finger on it and no spring running
     // means a lost release (owner's drawer stuck half way, 9 Dec)

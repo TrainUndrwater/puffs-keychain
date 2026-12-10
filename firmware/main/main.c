@@ -1073,7 +1073,10 @@ void app_main(void)
                 talk_finish(nothing ? 0 : n);   // 0 = cancelled quietly
                 talk = TALK_WAITING;
                 nav_chat_released();
-                if (!nothing && !nav_chat_open()) {
+                if (!nothing && !nav_chat_open() && voices_chat_replies() && !ask_handsfree && !ask_dismissed) {
+                    ESP_LOGI(TAG, "ask: sent, Messages in");   // one chat (owner, 10 Dec)
+                    nav_chat_show();
+                } else if (!nothing && !nav_chat_open()) {
                     avatar_talk_wait(talk_partial());
                     think_until = now_ms() + TALK_MIN_THINK_MS;
                     sprites_hold(SPRITES_HOLD_TALK, false);
