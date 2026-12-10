@@ -2,7 +2,7 @@
 """Put today's weather card (Open-Meteo, as the bridge makes it) straight into
 the keychain's chat, to see how it looks without asking. Loads the token from
 the companion config itself; never prints it.
-Usage: tools/puffs_card.py [--host 10.0.4.191] [--scroll PX]"""
+Usage: tools/puffs_card.py [--host 10.0.4.191] [--city NAME]"""
 import argparse, json, os, sys, urllib.request
 from pathlib import Path
 
@@ -11,12 +11,15 @@ import puffs_forecast  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--host", default="10.0.4.191")
+ap.add_argument("--city", help="show this city name instead (for screenshots)")
 a = ap.parse_args()
 cfg = json.loads(Path("~/.config/puffs/config.json").expanduser().read_text())
 token = os.environ.get("PUFFS_TOKEN") or cfg.get("token", "")
 w = puffs_forecast.fetch()
 if not w:
     sys.exit("no ~/.config/puffs/weather.json")
+if a.city:
+    w["card"]["city"] = a.city
 body = json.dumps(w["card"], ensure_ascii=False).encode()
 req = urllib.request.Request(f"http://{a.host}/api/card", data=body, method="POST",
                              headers={"X-Puffs-Token": token, "Content-Type": "application/json"})

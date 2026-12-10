@@ -271,7 +271,7 @@ footer {{ background:#f5f5f7; color:var(--muted); font-size:12px; padding:24px 0
   <table>{control_rows}</table>
   <h3>Go deeper</h3>
   <table>
-    <tr><th>The full manual</th><td><a href="GUIDE.md">GUIDE.md</a>: every screen, setting and gesture, building it, flashing it, setting up the Mac bridge and fixing problems.</td></tr>
+    <tr><th>The full manual</th><td><a href="GUIDE.md">GUIDE.md</a> (or <a href="manual.html">with pictures</a>): every screen, setting and gesture, building it, flashing it, setting up the Mac bridge and fixing problems.</td></tr>
     <tr><th>Building it</th><td><a href="../BUILDING.md">BUILDING.md</a>: firmware, the wake word, making your own pals.</td></tr>
   </table>
 </div></section>

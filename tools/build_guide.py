@@ -1046,9 +1046,11 @@ def build():
     (ROOT / "README.md").write_text(README_HEAD + body.lstrip("\n") + README_TAIL)
 
     # ---------- HTML (same text, pictures written into the page)
+    # guide.html is the showcase page now (tools/build_showcase.py); the full
+    # manual with pictures goes to manual.html
     page = md_to_html("".join(md), data)
-    (DOCS / "guide.html").write_text(page)
-    print(f"GUIDE.md, guide.html ({(DOCS / 'guide.html').stat().st_size / 1e6:.1f} MB), {len(data)} pictures")
+    (DOCS / "manual.html").write_text(page)
+    print(f"GUIDE.md, manual.html ({(DOCS / 'manual.html').stat().st_size / 1e6:.1f} MB), {len(data)} pictures")
 
 
 # ------------------------------------------------------------ tiny Markdown -> HTML for this guide
