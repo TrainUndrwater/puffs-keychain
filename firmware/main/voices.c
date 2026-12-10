@@ -9,6 +9,7 @@
 #include "esp_http_client.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "nvs.h"
 #include "cJSON.h"
 #include "audio.h"
@@ -21,11 +22,21 @@ static char s_id[MAX_VOICES][24], s_name[MAX_VOICES][20];
 static volatile int s_n, s_cur = -1;
 static volatile bool s_busy;
 static int s_pick;
+// a pick in progress (owner, 10 Dec): the check moves at once, dots while the
+// Mac makes the hello, a sound wave while it plays; a newer tap wins
+static volatile int s_pending = -1, s_phase;   // phase: 0 none, 1 loading, 2 playing
+static volatile unsigned s_gen;
+static char s_fail[48];
+static volatile int64_t s_fail_until;
 
 int voices_count(void) { return s_n; }
 const char *voices_name(int i) { return i >= 0 && i < s_n ? s_name[i] : ""; }
 int voices_current(void) { return s_cur; }
 bool voices_busy(void) { return s_busy; }
+int voices_shown_current(void) { return s_pending >= 0 ? s_pending : s_cur; }
+int voices_pending(void) { return s_pending; }
+int voices_phase(void) { return s_pending >= 0 ? s_phase : 0; }
+const char *voices_failed(void) { return esp_timer_get_time() < s_fail_until ? s_fail : ""; }
 
 #if CONFIG_PUFFS_MILESTONE >= 5
 static esp_http_client_handle_t client(const char *path, esp_http_client_method_t m, sync_seal_t **seal)
@@ -79,7 +90,9 @@ static void list_task(void *arg)
 
 static void pick_task(void *arg)
 {
-    int i = s_pick;
+    int i = (int)(intptr_t)arg;
+    unsigned gen = s_gen;
+    int64_t t0 = esp_timer_get_time();
     char path[48];
     snprintf(path, sizeof(path), "/voice?id=%s", s_id[i]);
     sync_seal_t *seal = NULL;
@@ -93,21 +106,35 @@ static void pick_task(void *arg)
     if (c && clip && esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 &&
         esp_http_client_get_status_code(c) == 200) {
         ok = true;
-        s_cur = i;
         int k;
         while (got < cap && (k = sync_http_read(c, seal, (char *)clip + got, cap - got)) > 0) got += k;
     }
-    if (got >= 2 && !talk_busy()) {   // an ask started meanwhile: don't talk over it
-        spk = true;
-        audio_speaker_on(true);
-        audio_play((const int16_t *)clip, got / 2);
+    bool late = esp_timer_get_time() - t0 > 8000000;   // more than 8 s: treat it as not loaded
+    if (gen != s_gen) {
+        ok = false;   // another voice was tapped meanwhile: that one wins
+    } else if (!ok || late) {
+        ok = false;
+        snprintf(s_fail, sizeof(s_fail), "Couldn't load %s", s_name[i]);
+        s_fail_until = esp_timer_get_time() + 2000000;
+        s_pending = -1;   // the check goes back to the voice you had
+        s_phase = 0;
+    } else {
+        s_cur = i;
+        if (got >= 2 && !talk_busy()) {   // an ask started meanwhile: don't talk over it
+            s_phase = 2;                  // the sound wave while it says hello
+            spk = true;
+            audio_speaker_on(true);
+            audio_play((const int16_t *)clip, got / 2);
+        }
+        if (gen == s_gen) { s_pending = -1; s_phase = 0; }
     }
     heap_caps_free(clip);
     if (spk) audio_speaker_on(false);
     if (c) esp_http_client_cleanup(c);
     sync_http_done(&seal);
-    ESP_LOGI(TAG, "voice %s %s", s_name[i], ok ? "chosen" : "not set (Mac not answering)");
-    s_busy = false;
+    ESP_LOGI(TAG, "voice %s %s after %lld ms", s_name[i], ok ? "chosen" : gen != s_gen ? "overtaken by another pick" :
+             "not set (Mac not answering or too slow)", (esp_timer_get_time() - t0) / 1000);
+    if (gen == s_gen) s_busy = false;
     vTaskDelete(NULL);
 }
 #endif
@@ -124,10 +151,19 @@ void voices_refresh(void)
 void voices_pick(int i)
 {
 #if CONFIG_PUFFS_MILESTONE >= 5
-    if (s_busy || i < 0 || i >= s_n) return;
+    if (i < 0 || i >= s_n || i == s_pending) return;
+    if (s_busy && s_pending < 0) return;   // the list is still loading
     s_busy = true;
     s_pick = i;
-    if (xTaskCreatePinnedToCoreWithCaps(pick_task, "voice", 6144, NULL, 4, NULL, 0, MALLOC_CAP_SPIRAM) != pdPASS) s_busy = false;
+    s_gen++;              // a pick still loading is overtaken by this one
+    s_pending = i;        // the check moves now
+    s_phase = 1;          // dots until the hello arrives
+    s_fail_until = 0;
+    if (xTaskCreatePinnedToCoreWithCaps(pick_task, "voice", 6144, (void *)(intptr_t)i, 4, NULL, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
+        s_busy = false;
+        s_pending = -1;
+        s_phase = 0;
+    }
 #endif
 }
 

@@ -686,30 +686,31 @@ static void build_apps(void)
 
     // Three across (owner, 10 Dec, mockup incognito-3across): iOS-style icons
     // pre-rendered on the Mac (tools/make_icons.py), drawn 1:1, 24 px apart.
-    // The grid starts under the Incognito pill and scrolls up for rows below
-    // the glass; lower rows may clip at the round edge on purpose. Pulling
-    // down (with the grid at its top) still closes the drawer (notes_drag_cb).
+    // The whole drawer is one page that scrolls together (owner, 10 Dec): the
+    // status row, the Incognito pill and the icons; no part stays fixed. Lower
+    // rows may clip at the round edge on purpose. Pulling down (with the page
+    // at its top) still closes the drawer (notes_drag_cb).
     #define APPS_GRID_Y  186                 // just under the pill
     #define APPS_COL(c)  (233 + ((c) - 1) * 124)   // 100 px icons, 24 px gaps: 109, 233, 357
     #define APPS_ROW(r)  (271 - APPS_GRID_Y + (r) * 151)   // first row's icon centre at y 271: 45 px under the pill (owner, 10 Dec)
     s_apps_grid = lv_obj_create(s_apps);
     lv_obj_remove_style_all(s_apps_grid);
-    lv_obj_set_size(s_apps_grid, 466, 466 - APPS_GRID_Y);
-    lv_obj_set_pos(s_apps_grid, 0, APPS_GRID_Y);
+    lv_obj_set_size(s_apps_grid, 466, 466);
+    lv_obj_set_pos(s_apps_grid, 0, 0);
     lv_obj_set_style_pad_bottom(s_apps_grid, 48, 0);   // the last labels can come up clear of the bottom edge
     lv_obj_add_flag(s_apps_grid, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_remove_flag(s_apps_grid, LV_OBJ_FLAG_SCROLL_ELASTIC);   // at the top a pull down is the drawer's, not a rubber band
     lv_obj_set_scroll_dir(s_apps_grid, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_apps_grid, LV_SCROLLBAR_MODE_OFF);
-    // at() places by screen centre: the grid's children are offset by its top
-    icon_tile(TILE_CHAT, APPS_COL(0), APPS_ROW(0) + 233 - (466 - APPS_GRID_Y) / 2 - 0, &icon_chat, "Chat");
-    icon_tile(TILE_PALS, APPS_COL(1), APPS_ROW(0) + 233 - (466 - APPS_GRID_Y) / 2, &icon_pals, "Pals");
-    icon_tile(TILE_SETTINGS, APPS_COL(2), APPS_ROW(0) + 233 - (466 - APPS_GRID_Y) / 2, &icon_settings, "Settings");
-    lv_obj_t *watch = icon_tile(TILE_WATCH, APPS_COL(0), APPS_ROW(1) + 233 - (466 - APPS_GRID_Y) / 2, &icon_watch, "Watching");
+    // the page covers the screen, so at() takes screen positions as they are
+    icon_tile(TILE_CHAT, APPS_COL(0), APPS_ROW(0) + APPS_GRID_Y, &icon_chat, "Chat");
+    icon_tile(TILE_PALS, APPS_COL(1), APPS_ROW(0) + APPS_GRID_Y, &icon_pals, "Pals");
+    icon_tile(TILE_SETTINGS, APPS_COL(2), APPS_ROW(0) + APPS_GRID_Y, &icon_settings, "Settings");
+    lv_obj_t *watch = icon_tile(TILE_WATCH, APPS_COL(0), APPS_ROW(1) + APPS_GRID_Y, &icon_watch, "Watching");
     // Incognito: a big pill, as tall as Watching's Change / Looks good buttons
     // (56 px), 40 px glyph, 26 px label; 30 px under the status row and 30 px
     // above the icons (owner, 10 Dec)
-    s_incog_pill = box(s_apps, 220, 56, LV_RADIUS_CIRCLE, 0x2C2C2E);
+    s_incog_pill = box(s_apps_grid, 220, 56, LV_RADIUS_CIRCLE, 0x2C2C2E);
     at(s_incog_pill, 233, 90 + 30 + 28);
     lv_obj_set_flex_flow(s_incog_pill, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(s_incog_pill, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -725,7 +726,7 @@ static void build_apps(void)
     incog_show();
     watch_attach_tile_badge(watch);
     // Dark mode, Recording and Brightness live in Settings (owner, layout A)
-    lv_obj_t *grab = box(s_apps, 120, 6, 3, 0xA8A8AD);   // grabber pill at the top (as wide as chat's): drag down to close
+    lv_obj_t *grab = box(s_apps_grid, 120, 6, 3, 0xA8A8AD);   // grabber pill at the top (as wide as chat's): drag down to close
     at(grab, 233, 26);
 }
 
@@ -2339,11 +2340,66 @@ static lv_obj_t *s_set_val[SET_ROWS], *s_set_dark, *s_set_rec, *s_set_aloud, *s_
 // Settings > Voices: a "Voice" row that opens the list of the Mac's voices
 #define VOICE_ROWS 6
 static lv_obj_t *s_voice_val, *s_voice_row[VOICE_ROWS], *s_voice_sep[VOICE_ROWS], *s_voice_name[VOICE_ROWS],
-                *s_voice_check[VOICE_ROWS], *s_set_chatrep, *s_set_wake;
+                *s_voice_check[VOICE_ROWS], *s_set_chatrep, *s_set_wake,
+                *s_voice_busy[VOICE_ROWS];   // per row: three bouncing dots (loading) and a green wave (talking)
+static int s_voice_busy_kind[VOICE_ROWS];      // what each row shows now: 0 nothing, 1 dots, 2 wave
+
+// Voices loading (owner-approved mockup, 10 Dec): grey dots bounce while the Mac
+// makes the hello; a small green wave moves while it says it
+static void bob_cb(void *o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
+static void bar_cb(void *o, int32_t v) { lv_obj_set_height(o, v); }
+static void voice_busy_set(int i, int kind)
+{
+    if (s_voice_busy_kind[i] == kind) return;
+    s_voice_busy_kind[i] = kind;
+    lv_obj_t *b = s_voice_busy[i];
+    for (uint32_t k = 0; k < lv_obj_get_child_count(b); k++) lv_anim_delete(lv_obj_get_child(b, k), NULL);
+    lv_obj_clean(b);
+    if (!kind) { lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN); return; }
+    lv_obj_remove_flag(b, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_update_layout(s_voice_name[i]);
+    lv_obj_align_to(b, s_voice_name[i], LV_ALIGN_OUT_RIGHT_MID, 12, 0);
+    int n = kind == 1 ? 3 : 5;
+    for (int k = 0; k < n; k++) {
+        lv_obj_t *d = lv_obj_create(b);
+        lv_obj_remove_style_all(d);
+        lv_obj_remove_flag(d, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, d);
+        lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+        lv_anim_set_playback_duration(&a, kind == 1 ? 300 : 220);
+        if (kind == 1) {   // dots: 7 px, grey, bouncing one after another
+            lv_obj_set_size(d, 7, 7);
+            lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_color(d, lv_color_hex(0x8E8E93), 0);
+            lv_obj_set_pos(d, k * 12, 10);
+            lv_anim_set_exec_cb(&a, bob_cb);
+            lv_anim_set_values(&a, 0, -7);
+            lv_anim_set_duration(&a, 300);
+            lv_anim_set_delay(&a, k * 150);
+            lv_anim_set_repeat_delay(&a, 300);
+        } else {           // wave: 5 green bars, 3 px wide, rising and falling out of step
+            lv_obj_set_width(d, 3);
+            lv_obj_set_height(d, 6);
+            lv_obj_set_style_radius(d, 2, 0);
+            lv_obj_set_style_bg_color(d, lv_color_hex(0x34C759), 0);
+            lv_obj_set_align(d, LV_ALIGN_LEFT_MID);
+            lv_obj_set_x(d, k * 6);
+            lv_anim_set_exec_cb(&a, bar_cb);
+            lv_anim_set_values(&a, 5, 10 + (k * 7) % 12);
+            lv_anim_set_duration(&a, 220 + k * 37);
+            lv_anim_set_delay(&a, k * 60);
+        }
+        lv_anim_start(&a);
+    }
+}
 static bool s_voices_open;
 static lv_obj_t *s_set_recdot, *s_set_wifiname, *s_set_macval;
 static bool s_recdot = true;   // the green dot in the status line while always-on records
 static int s_voice_shown = -2;   // which check is showing
+static int s_voice_phase_shown = -1;   // dots, wave or failure line last drawn
 #define SET_W     466   // edge to edge (owner, 9 Dec: clipping at the round edge is fine)
 #define SET_ROW_H 54
 #define SET_CARD_BG 0x1C1C1E   // light: 0xFFFFFE (theme table)
@@ -2367,9 +2423,11 @@ static void set_switch_cb(lv_event_t *e)
 
 static void voices_show(void)
 {
-    int n = voices_count(), cur = voices_current();
-    lv_label_set_text(s_voice_val, n == 0 ? (mac_online() ? "Loading" : !sync_connected() ? "No Wi-Fi yet" : "Mac offline")
-                                          : cur >= 0 ? voices_name(cur) : "");
+    int n = voices_count(), cur = voices_shown_current();
+    const char *failed = voices_failed();
+    lv_label_set_text(s_voice_val, *failed ? failed
+                                   : n == 0 ? (mac_online() ? "Loading" : !sync_connected() ? "No Wi-Fi yet" : "Mac offline")
+                                   : cur >= 0 ? voices_name(cur) : "");
     for (int i = 0; i < VOICE_ROWS; i++) {
         bool vis = s_voices_open && i < n;
         if (lv_obj_has_flag(s_voice_row[i], LV_OBJ_FLAG_HIDDEN) == vis) {
@@ -2381,8 +2439,10 @@ static void voices_show(void)
         if (lv_obj_has_flag(s_voice_check[i], LV_OBJ_FLAG_HIDDEN) == chk) {
             if (chk) lv_obj_remove_flag(s_voice_check[i], LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(s_voice_check[i], LV_OBJ_FLAG_HIDDEN);
         }
+        voice_busy_set(i, s_voices_open && i == voices_pending() ? voices_phase() : 0);
     }
     s_voice_shown = cur;
+    s_voice_phase_shown = voices_phase() * 16 + voices_pending() + (*failed ? 8 : 0);
 }
 
 static const char *wake_word_name(void)
@@ -2408,8 +2468,8 @@ static void voice_cb(lv_event_t *e)
 #if CONFIG_PUFFS_MILESTONE >= 5
         if (!voices_count() && sync_connected()) voices_refresh();
 #endif
-    } else if (!voices_busy()) {
-        voices_pick(i);   // it says "Hey, I'm ..." in that voice
+    } else {
+        voices_pick(i);   // the check moves now; it says "Hey, I'm ..." in that voice when the Mac has it
     }
     voices_show();
 }
@@ -2644,6 +2704,11 @@ static void build_settings(void)
         // outside the round screen on the lower rows (owner, 9 Dec)
         s_voice_check[i] = label(r, &lv_font_montserrat_22, 0x34C759, LV_SYMBOL_OK);
         lv_obj_align(s_voice_check[i], LV_ALIGN_LEFT_MID, M_PAD + 6, 0);
+        s_voice_busy[i] = lv_obj_create(r);
+        lv_obj_remove_style_all(s_voice_busy[i]);
+        lv_obj_remove_flag(s_voice_busy[i], LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_size(s_voice_busy[i], 40, 24);
+        lv_obj_add_flag(s_voice_busy[i], LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_voice_check[i], LV_OBJ_FLAG_HIDDEN);
     }
@@ -2681,7 +2746,9 @@ static void settings_tick(void)
 {
     static int64_t last;
     int64_t now = esp_timer_get_time() / 1000;
-    if (s_voice_val && (voices_current() != s_voice_shown || (s_voices_open && voices_count() &&
+    if (s_voice_val && (voices_shown_current() != s_voice_shown ||
+        voices_phase() * 16 + voices_pending() + (*voices_failed() ? 8 : 0) != s_voice_phase_shown ||
+        (s_voices_open && voices_count() &&
         lv_obj_has_flag(s_voice_row[0], LV_OBJ_FLAG_HIDDEN)))) voices_show();   // a pick or the list just landed
     if (now - last < 1000) return;   // once a second is plenty
     last = now;
@@ -2786,7 +2853,7 @@ static lv_obj_t *s_sb, *s_sb_wifi, *s_sb_time, *s_sb_batt, *s_sb_pct, *s_sb_rec;
 
 static void build_status_bar(void)
 {
-    s_sb = box(s_apps, 320, 48, 0, 0x000000);
+    s_sb = box(s_apps_grid ? s_apps_grid : s_apps, 320, 48, 0, 0x000000);   // scrolls with the drawer
     at(s_sb, 233, 66);   // big and readable (owner): 36 px, up from 28
     lv_obj_set_flex_flow(s_sb, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(s_sb, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
