@@ -2,6 +2,7 @@
 // (the header, audio.h, describes how it is used)
 #include "nvs.h"
 #include "audio.h"
+#include "test.h"
 #include "wake.h"
 #include <math.h>
 #include <stdio.h>
@@ -442,6 +443,7 @@ static void chime_task(void *arg)
         if (xQueuePeek(s_chime_q, &msg, 0) == pdTRUE) continue;   // another chime right behind it: play only that one
         esp_codec_dev_set_out_vol(s_spk, audio_volume());
         esp_codec_dev_set_out_mute(s_spk, false);
+        test_note_chime(v == 4 ? 2 : (v & 1));
         esp_codec_dev_write(s_spk, buf, n * 2 * sizeof(int16_t));
         if (!s_spk_held) esp_codec_dev_set_out_mute(s_spk, true);   // never cut the voice off
     }
@@ -622,6 +624,9 @@ static void capture_task(void *arg)
             continue;
         }
         diag_ok++;
+#if CONFIG_PUFFS_TEST_HOOKS
+        test_audio_frame(in, FRAME_SAMPLES, IN_CHANNELS);   // the Mac's test audio in place of the mics
+#endif
         {
             bool z = true;
             for (int i = 0; i < FRAME_SAMPLES * IN_CHANNELS && z; i++) z = in[i] == 0;

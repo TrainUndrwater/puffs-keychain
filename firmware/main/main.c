@@ -27,6 +27,7 @@
 #include "storage.h"
 #include "sync.h"
 #include "talk.h"
+#include "test.h"
 #include "voices.h"
 #include "watch.h"
 #include "mac_status.h"
@@ -677,6 +678,9 @@ void app_main(void)
                     else audio_ptt_begin();
                     if (talk_start()) {
                         if (now_ms() - t_ui > 150) ESP_LOGW(TAG, "ask: screen work took %lld ms before listening", now_ms() - t_ui);
+#if CONFIG_PUFFS_TEST_HOOKS
+                        g_test_main.asks++;
+#endif
                         ESP_LOGI(TAG, "ask: listening (%s)", ask_home ? "home follow-up" : handsfree ? "hands-free" : ask_tap ? "BOOT press" : "wake word");
                         talk = TALK_ASKING;
                         nav_chat_listen();   // your bubble, filled in as you talk
@@ -1258,6 +1262,24 @@ void app_main(void)
             screen_wake();
         }
         screen_maybe_sleep(audio_note_active() || syncing || talk != TALK_IDLE || now_ms() < home_conv_until);
+#if CONFIG_PUFFS_TEST_HOOKS
+        {   // for the Mac's tests (GET /api/test/state)
+            static int64_t last_pass;
+            int64_t t = now_ms();
+            int pass_ms = last_pass ? (int)(t - last_pass) : 0;
+            last_pass = t;
+            g_test_main.talk = talk;
+            g_test_main.screen = s_screen;
+            g_test_main.mood = shown;
+            g_test_main.arc = shown == MOOD_ASKING;
+            g_test_main.mic_recording = talk == TALK_ASKING;
+            g_test_main.home_listening = home_listening;
+            g_test_main.chat_listening = chat_listening_now;
+            g_test_main.followup = now_ms() < home_conv_until;
+            g_test_main.voice_run_ms = audio_voice_run_ms();
+            if (pass_ms > g_test_main.loop_ms_max) g_test_main.loop_ms_max = pass_ms;
+        }
+#endif
         vTaskDelay(pdMS_TO_TICKS(100));
     }
 }

@@ -1,6 +1,7 @@
 // nav.c: Screens beyond the home critter, and swipe gestures between them.
 // (the header, nav.h, describes how it is used)
 #include "nav.h"
+#include "cJSON.h"
 #include "wake.h"
 #include "voices.h"
 #include "watch.h"
@@ -2185,6 +2186,48 @@ static void chat_scroll_test(int variant)
     s_st_timer = lv_timer_create(st_tick, 16, NULL);
 }
 
+#if CONFIG_PUFFS_TEST_HOOKS
+static bool s_handsfree;   // (defined with the chat's hands-free code below)
+// the first label's text under o (a bubble row), for the test state dump
+static const char *row_text(lv_obj_t *o)
+{
+    if (lv_obj_check_type(o, &lv_label_class)) return lv_label_get_text(o);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) {
+        const char *t = row_text(lv_obj_get_child(o, i));
+        if (t && *t) return t;
+    }
+    return NULL;
+}
+void nav_test_dump(cJSON *o)
+{
+    bsp_display_lock(-1);
+    cJSON_AddBoolToObject(o, "chat_open", nav_chat_open());
+    cJSON_AddBoolToObject(o, "panel_open", nav_panel_open());
+    cJSON_AddBoolToObject(o, "on_home", nav_on_home());
+    cJSON_AddNumberToObject(o, "chat_turn", s_turn);
+    cJSON_AddBoolToObject(o, "chat_handsfree_badge", s_handsfree);
+    cJSON_AddBoolToObject(o, "pal_dots", s_live_dots != NULL);
+    cJSON_AddBoolToObject(o, "you_dots", s_you_dots != NULL);
+    cJSON *rows = cJSON_AddArrayToObject(o, "rows");
+    static const char *kinds[] = { "none", "hint", "time", "you", "pal", "card" };
+    uint32_t n = s_chat_list ? lv_obj_get_child_count(s_chat_list) : 0;
+    for (uint32_t i = n > 10 ? n - 10 : 0; i < n; i++) {
+        lv_obj_t *r = lv_obj_get_child(s_chat_list, i);
+        int k = kind_of(r);
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddStringToObject(e, "kind", k >= 0 && k <= 5 ? kinds[k] : "?");
+        const char *t = row_text(r);
+        char buf[161];
+        snprintf(buf, sizeof(buf), "%s", t ? t : "");
+        cJSON_AddStringToObject(e, "text", buf);
+        cJSON_AddBoolToObject(e, "hidden", lv_obj_has_flag(r, LV_OBJ_FLAG_HIDDEN));
+        cJSON_AddItemToArray(rows, e);
+    }
+    bsp_display_unlock();
+}
+#endif
+
+static void m_show(int page);
 bool nav_show(const char *what)
 {
     if (!strcmp(what, "chatcard")) {   // the newest weather card's last rows in view
@@ -2216,6 +2259,7 @@ bool nav_show(const char *what)
     else if (!strcmp(what, "chat")) tile_open(TILE_CHAT);
     else if (!strcmp(what, "pals")) tile_open(TILE_PALS);
     else if (!strcmp(what, "settings")) tile_open(TILE_SETTINGS);
+    else if (!strcmp(what, "sound")) { tile_open(TILE_SETTINGS); m_show(3 /* MP_SOUND */); lv_obj_scroll_to_y(s_set_scroll, 260, LV_ANIM_OFF); }
     else if (!strcmp(what, "watching")) { bsp_display_unlock(); nav_home(); bsp_display_lock(-1); tile_open(TILE_WATCH); }
     else ok = false;
     bsp_display_unlock();

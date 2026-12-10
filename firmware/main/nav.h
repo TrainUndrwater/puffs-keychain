@@ -62,7 +62,11 @@ void nav_chat_show(void);
 bool nav_chat_ready_for_voice(void);      // Messages is open and quiet: hands-free may listen
 void nav_chat_handsfree(bool armed);      // shows the mic badge while it waits for you
 bool nav_chat_open(void);
-bool nav_show(const char *what);   // "home", "apps", "chat", "pals", "settings", "watching" (POST /api/show)
+bool nav_show(const char *what);
+#if CONFIG_PUFFS_TEST_HOOKS
+#include "cJSON.h"
+void nav_test_dump(cJSON *o);   // chat state and the newest rows, for tests (GET /api/test/state)
+#endif   // "home", "apps", "chat", "pals", "settings", "watching" (POST /api/show)
 bool nav_chat_take_timed_out(void);
 bool nav_chat_take_swiped_away(void);  // the chat was swiped away by hand since the last call (read once)
 void nav_chat_fail(const char *you, const char *msg);   // a failed ask: the dots become a grey line saying so   // the last close was the 20 s idle close (read once)

@@ -1,6 +1,7 @@
 // buttons.c: BOOT button (GPIO0) and PWR button (via TCA9554 P4).
 // (the header, buttons.h, describes how it is used)
 #include "buttons.h"
+#include "test.h"
 #include "app.h"
 #include "board.h"
 #include "driver/gpio.h"
@@ -41,7 +42,7 @@ static void buttons_task(void *arg)
     int boot_ms = 0, up_ms = 0;   // up_ms: how long BOOT has been let go (debounce)
     int pwr_div = 0;
     for (;;) {
-        bool raw = buttons_boot_down();
+        bool raw = buttons_boot_down() || test_boot_down();   // (a press from the Mac's tests)
         // The switch bounces: one press read as press, let go, press within
         // ~60-90 ms, so listening started and at once cancelled (start then
         // end chime, 10 Dec). A let-go counts only after 80 ms up.

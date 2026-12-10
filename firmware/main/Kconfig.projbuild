@@ -258,6 +258,15 @@ menu "Puffs keychain recorder"
             help
                 The Mac companion sends this in the X-Puffs-Token header.
                 Requests without it are refused.
+        config PUFFS_TEST_HOOKS
+            bool "Test hooks (automated tests from the Mac)"
+            default n
+            help
+                Debug builds only. Adds /api/test: inject BOOT presses,
+                touches and swipes, wake-word events and audio in place of
+                the mics, drop Wi-Fi, and read the state as JSON. Used by
+                tests/device on the Mac. Needs the sync token like every
+                other route.
         config PUFFS_HOSTNAME
             string "Network name (puffs -> puffs.local)"
             default "puffs"

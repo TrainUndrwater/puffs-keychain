@@ -4,6 +4,7 @@
 #include "nav.h"
 #include "wake.h"
 #include "talk.h"
+#include "test.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -739,6 +740,51 @@ static esp_err_t h_show(httpd_req_t *req)
     return nav_show(what) ? httpd_resp_sendstr(req, "{\"ok\":true}") : httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "unknown screen");
 }
 
+#if CONFIG_PUFFS_TEST_HOOKS
+// POST /api/test: one command ("boot", "swipe up", "tap 233 233", "wake",
+// "mics fake", "wifi_off 10", "show chat", ...), see test.c
+static esp_err_t h_test(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    char cmd[64] = "", reply[96];
+    int n = req->content_len > 0 && req->content_len < (int)sizeof(cmd) ? httpd_req_recv(req, cmd, req->content_len) : 0;
+    cmd[n > 0 ? n : 0] = 0;
+    bool ok = test_command(cmd, reply, sizeof(reply));
+    httpd_resp_set_type(req, "application/json");
+    if (!ok) httpd_resp_set_status(req, "400 Bad Request");
+    return httpd_resp_sendstr(req, reply);
+}
+// PUT /api/test/audio: 16 kHz mono 16-bit PCM, fed in place of the mics now
+static esp_err_t h_test_audio(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    int16_t *buf = test_pcm_buffer();
+    if (!buf) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
+    size_t want = req->content_len;
+    if (want > TEST_PCM_MAX * 2) want = TEST_PCM_MAX * 2;
+    size_t got = 0;
+    while (got < want) {
+        int k = httpd_req_recv(req, (char *)buf + got, want - got > 8192 ? 8192 : want - got);
+        if (k == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (k <= 0) return ESP_FAIL;
+        got += k;
+    }
+    test_pcm_start(got / 2);
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+// GET /api/test/state: what it's doing, as JSON
+static esp_err_t h_test_state(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    char *j = test_state_json();
+    if (!j) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
+    httpd_resp_set_type(req, "application/json");
+    esp_err_t e = httpd_resp_sendstr(req, j);
+    free(j);
+    return e;
+}
+#endif
+
 // GET /api/screen: what's on the display now, as raw RGB565 (466x466,
 // little-endian; X-Width / X-Height headers). tools/puffs_screen.py makes a PNG.
 static esp_err_t h_screen(httpd_req_t *req)
@@ -789,7 +835,7 @@ static void start_server(void)
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 10240;   // the screenshot renders the screen in this task: the weather card's gradients overflowed 6 KB (10 Dec)
     cfg.lru_purge_enable = true;
-    cfg.max_uri_handlers = 18;
+    cfg.max_uri_handlers = 22;
     if (httpd_start(&s_server, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "http server failed to start");
         return;
@@ -812,6 +858,11 @@ static void start_server(void)
         { .uri = "/api/screen",    .method = HTTP_GET,  .handler = h_screen },
         { .uri = "/api/card",      .method = HTTP_POST, .handler = h_card },
         { .uri = "/api/show",      .method = HTTP_POST, .handler = h_show },
+#if CONFIG_PUFFS_TEST_HOOKS
+        { .uri = "/api/test",       .method = HTTP_POST, .handler = h_test },
+        { .uri = "/api/test/audio", .method = HTTP_PUT,  .handler = h_test_audio },
+        { .uri = "/api/test/state", .method = HTTP_GET,  .handler = h_test_state },
+#endif
     };
     for (int i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) httpd_register_uri_handler(s_server, &uris[i]);
     ESP_LOGI(TAG, "sync server up at http://%s.local", CONFIG_PUFFS_HOSTNAME);
