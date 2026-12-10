@@ -1,3 +1,5 @@
+// audio.c: Microphone capture, voice detection, and WAV recording to microSD.
+// (the header, audio.h, describes how it is used)
 #include "nvs.h"
 #include "audio.h"
 #include "wake.h"

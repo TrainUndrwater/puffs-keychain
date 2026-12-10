@@ -1,3 +1,5 @@
+// motion.c: Motion from the QMI8658: raise to wake, shakes and taps.
+// (the header, motion.h, describes how it is used)
 #include "motion.h"
 #include <math.h>
 #include "freertos/FreeRTOS.h"
@@ -107,7 +109,6 @@ static void IRAM_ATTR on_int2(void *arg)
 // wake can tell whether it was picked up
 RTC_DATA_ATTR static float s_rest[3] = { 0, 0, 1 };
 RTC_DATA_ATTR static bool s_rest_valid;
-static int64_t s_last_shake = -SHAKE_COOLDOWN;
 
 // After the chip reports motion: sample at 50 Hz until it has been steady
 // for a moment, and decide whether that was a raise or a shake.

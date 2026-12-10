@@ -1,3 +1,5 @@
+// watch.c: Watching: the "waiting on you" queue from the Mac (mail and to-do), and the watches you start by voice.
+// (the header, watch.h, describes how it is used)
 #include "watch.h"
 #include <stdio.h>
 #include <string.h>

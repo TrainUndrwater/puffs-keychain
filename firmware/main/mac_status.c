@@ -1,3 +1,5 @@
+// mac_status.c: What the Mac is up to (milestone 5+).
+// (the header, mac_status.h, describes how it is used)
 #include "mac_status.h"
 #include <string.h>
 #include <stdio.h>

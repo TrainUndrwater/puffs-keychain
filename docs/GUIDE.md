@@ -95,7 +95,10 @@ sheets in `avatar/sheets/`; every pal has the same moods.
   * Drag to scroll back. Your last 20 exchanges are kept on the card, so
     they're still there after a restart.
 * **Talking in Chat:** Press BOOT, or just speak. When Chat is open and
-  quiet it chimes and listens for a couple of seconds.
+  quiet it chimes once and listens for a few seconds. Later turns don't
+  chime: it just listens again after each answer.
+  * While your words are being written down, a blue bubble with three
+    white dots stands in for them.
   * The purple arc shows while it listens, like on home.
 * **Close it:** Drag up from the grabber at the bottom. It also closes by
   itself after about 20 quiet seconds.
@@ -150,8 +153,19 @@ sheets in `avatar/sheets/`; every pal has the same moods.
   green.
 * **Nothing is ever sent:** Puffs only makes drafts. You send them yourself,
   from your mail app.
-* **The Watching app:** The items waiting on you, the drafts it made, and
-  Watching settings.
+* **Your own watches:** Ask Puffs to keep an eye on something, like "tell
+  me if I get an email from Dana" or "watch for concert tickets in
+  Seattle".
+  * It says its plan and asks "Watch it?". Tap Watch it (green) or Cancel
+    (red), or just say yes, no or a change ("check it hourly").
+  * Once it's saved, Puffs says "Sounds good, I'll take it from here."
+  * Mail and to-do watches are checked every 15 minutes, web watches daily
+    (or hourly). A one-off watch ends once it finds what you asked for.
+  * Up to 10 at a time. A hit joins the items waiting on you.
+* **The Watching app:** The items waiting on you, your watches under
+  Keeping an eye on (tap one to hear how it's going, with Stop and Keep),
+  "+ New watch", the drafts it made, and Watching settings.
+  * Swipe up anywhere to close it, once the list is at its end.
   * Mail, To-do list and Drafts can each be switched off.
   * How often: 5, 15 or 60 minutes, and when it last checked.
 * **What it needs:** A mail account it can read: Gmail with an app password,
@@ -180,10 +194,14 @@ sheets in `avatar/sheets/`; every pal has the same moods.
   * A long answer grows, then scrolls with the words.
   * To read answers in Chat instead, turn on Settings, Sound & voice,
     Replies in chat.
-* **Follow-ups:** After an answer it chimes and listens for a couple of
-  seconds. Just keep talking, or say nothing and it stops.
-* **Stop it talking:** Swipe up while it speaks. It stops with two falling
-  notes and stays on home.
+* **Follow-ups:** After an answer it listens again for about four
+  seconds, with no chime. Just keep talking, or say nothing and it stops
+  with two falling notes.
+  * The rising notes only start a conversation; the falling notes only end
+    one.
+* **Stop it:** Swipe up at any point: while it listens, thinks or speaks.
+  It stops with two falling notes and home goes back to the plain pal.
+  While it's listening, nothing is sent.
 * **If something's wrong:** A short message shows for a few seconds, like
   "Can't reach your Mac" or "Not on Wi-Fi".
 
@@ -265,6 +283,8 @@ python3 tools/puffs_upload_pals.py --src ~/Puffs/pals zip
   and turns itself off cleanly. Plug it in to charge.
 * **Plugged in:** It dozes after a minute, and the screen turns off after
   10 more minutes.
+  * Dozing dims the screen to half your brightness, and Z's float up from
+    the pal's head.
 * **On battery:** It dozes after a minute, then goes into deep sleep a
   minute later, using almost no power.
   * BOOT, a tap, a double-tap on the case or picking it up wakes it.

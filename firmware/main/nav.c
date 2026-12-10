@@ -1,3 +1,5 @@
+// nav.c: Screens beyond the home critter, and swipe gestures between them.
+// (the header, nav.h, describes how it is used)
 #include "nav.h"
 #include "voices.h"
 #include "watch.h"
@@ -83,7 +85,7 @@ static void scroll_newest(void)
     }
     lv_obj_scroll_by(s_chat_list, 0, -lv_obj_get_scroll_bottom(s_chat_list), LV_ANIM_OFF);
 }
-static lv_obj_t *s_n_status_label, *s_n_timer, *s_n_btn, *s_n_btn_label, *s_n_face;
+static lv_obj_t *s_n_status_label, *s_n_timer, *s_n_btn, *s_n_btn_label;
 static int s_chat_count;
 
 static bool s_light;                    // light theme on (saved in NVS)
@@ -526,31 +528,6 @@ static lv_obj_t *icon_tile(int i, int cx, int cy, const lv_image_dsc_t *img, con
 
 #define APP_TILE 116
 #define APP_LABEL_FONT (&inter_semibold_26)   // tile names: semibold, like iOS
-static lv_obj_t *app_tile(int i, int cx, int cy, uint32_t color, const char *symbol, const char *name, bool soon)
-{
-    lv_obj_t *t = box(s_apps, APP_TILE, APP_TILE, 18, color);   // rounded square, not a circle
-    at(t, cx, cy);
-    if (!soon) {
-        lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_ext_click_area(t, 3);   // gaps are 8 px: touch areas must not overlap
-        lv_obj_add_event_cb(t, tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-        add_squish(t);
-    }
-    if (symbol) {
-        // 48 px is the biggest built-in glyph; scaled up 1.3x to fill ~70% of the
-        // tile (the page is static, so the transform costs nothing per frame)
-        lv_obj_t *icon = label(t, &lv_font_montserrat_48, soon ? 0x6A6662 : 0xFFFFFF, symbol);
-        lv_obj_set_style_transform_scale(icon, 448, 0);   // 48 px x1.75: the icon fills ~80% of the tile
-        lv_obj_set_style_transform_pivot_x(icon, LV_PCT(50), 0);
-        lv_obj_set_style_transform_pivot_y(icon, LV_PCT(50), 0);
-        lv_obj_center(icon);
-    }
-    if (name) {
-        lv_obj_t *l = label(s_apps, APP_LABEL_FONT, A_INK, name);
-        at(l, cx, cy + APP_TILE / 2 + 22);
-    }
-    return t;
-}
 
 // ------------------------------------------------- brightness (Apps drawer)
 // Control Center style: a wide pill with a sun; drag anywhere on it and the
@@ -636,15 +613,6 @@ static void bright_apply(int pct, bool done)
     ESP_LOGI("nav", "brightness %d%%", pct);
 }
 
-static void bright_build(lv_obj_t *parent)
-{
-    nvs_handle_t n;
-    uint8_t v = 100;
-    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "bright", &v); nvs_close(n); }
-    s_bright_pill.pct = v < BRIGHT_MIN ? BRIGHT_MIN : v > 100 ? 100 : v;
-    s_bright_pill.apply = bright_apply;
-    pill_build(parent, &s_bright_pill);
-}
 
 #if CONFIG_PUFFS_SPEAKER
 // Speaker volume: same pill; a little chime on release so you hear the level.
@@ -1129,32 +1097,8 @@ static void open_pals(void)
 
 // -------------------------------------------------------------- notetaker
 
-static void notes_btn_cb(lv_event_t *e) { app_post(EV_UI_NOTE_TOGGLE, 0); }
 
-// squish to 90%, then spring past 100% and settle (380 ms); only the button redraws
-static void squish_exec(void *obj, int32_t v)
-{
-    float u = v / 1000.0f, sc;
-    if (u < 0.3f) {
-        sc = 1.0f - 0.1f * (u / 0.3f);
-    } else {
-        float w = (u - 0.3f) / 0.7f;
-        sc = 1.0f - 0.1f * cosf(6.2832f * w) * (1.0f - w);
-    }
-    lv_obj_set_style_transform_scale(obj, (int32_t)(256 * sc), 0);
-}
 
-static void squish_cb(lv_event_t *e)
-{
-    lv_obj_t *b = lv_event_get_target(e);
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, b);
-    lv_anim_set_exec_cb(&a, squish_exec);
-    lv_anim_set_values(&a, 0, 1000);
-    lv_anim_set_duration(&a, 380);
-    lv_anim_start(&a);
-}
 
 // warm amber card look (avatar/nav/2-notetaker-amber-*.png)
 #define N_BG     0xF4BE4A
@@ -1163,71 +1107,8 @@ static void squish_cb(lv_event_t *e)
 #define N_START  0x2FA84F   // green; Stop stays red
 #define N_STOP   0xC8361F
 
-static lv_obj_t *s_n_bar[5], *s_n_min, *s_n_sec, *s_n_body;
+static lv_obj_t *s_n_bar[5], *s_n_sec;
 
-static void build_notes(void)
-{
-    s_notes = new_screen();
-    lv_obj_set_style_bg_color(s_notes, lv_color_hex(N_BG), 0);
-    s_n_body = s_notes;   // a swipe up moves this one panel
-    lv_obj_t *scr = s_notes;
-
-    // left disc: voice bars (dots when ready, moving with your voice while recording)
-    lv_obj_t *disc = box(scr, 136, 136, LV_RADIUS_CIRCLE, N_DISC);
-    at(disc, 160, 178);
-    for (int i = 0; i < 5; i++) {
-        s_n_bar[i] = box(scr, 10, 10, 5, 0xFFFFFF);
-        at(s_n_bar[i], 124 + 18 * i, 178);
-    }
-
-    // right disc: the character. The sprite frames have a black background,
-    // so a black disc with the whole frame scaled inside needs no clipping
-    // (clipping makes LVGL redraw through an extra layer on every frame).
-    s_n_face = box(scr, 136, 136, LV_RADIUS_CIRCLE, 0x000000);
-    lv_obj_set_style_clip_corner(s_n_face, true, 0);   // the frame is square; 136 px of masking is cheap
-    at(s_n_face, 306, 178);
-    if (sprites_active()) {
-        lv_obj_t *mini = lv_image_create(s_n_face);
-        lv_image_set_scale(mini, 256 * 128 / sprites_frame_w());   // whole 320 px frame in 128 px
-        lv_obj_center(mini);
-        sprites_set_mirror(mini);
-    } else {
-        lv_obj_t *l = label(s_n_face, &lv_font_montserrat_28, 0xF3EDE4, "o   o\n  u");
-        lv_obj_center(l);
-    }
-
-    // status and timer row: READY, then MM MIN SS SEC with the small labels
-    // sitting on the digits' baseline
-    s_n_status_label = label(scr, &inter_semibold_22, N_INK, "READY");
-    lv_obj_align(s_n_status_label, LV_ALIGN_TOP_LEFT, 104, 274);
-    s_n_timer = label(scr, &inter_semibold_36, N_INK, "00");
-    lv_obj_align(s_n_timer, LV_ALIGN_TOP_RIGHT, -(466 - 240), 262);
-    s_n_sec = label(scr, &inter_semibold_36, N_INK, "00");
-    lv_obj_align(s_n_sec, LV_ALIGN_TOP_RIGHT, -(466 - 330), 262);
-    const int32_t base = inter_semibold_36.base_line - inter_semibold_16.base_line;
-    s_n_min = label(scr, &inter_semibold_16, N_INK, "MIN");
-    lv_obj_align_to(s_n_min, s_n_timer, LV_ALIGN_OUT_RIGHT_BOTTOM, 4, -base);
-    lv_obj_t *sec = label(scr, &inter_semibold_16, N_INK, "SEC");
-    lv_obj_align_to(sec, s_n_sec, LV_ALIGN_OUT_RIGHT_BOTTOM, 4, -base);
-
-    s_n_btn = lv_button_create(scr);
-    lv_obj_set_size(s_n_btn, 260, 68);
-    lv_obj_set_pos(s_n_btn, 103, 318);
-    lv_obj_set_style_radius(s_n_btn, 34, 0);
-    lv_obj_set_style_shadow_width(s_n_btn, 0, 0);
-    lv_obj_set_style_bg_color(s_n_btn, lv_color_hex(N_START), 0);
-    lv_obj_add_event_cb(s_n_btn, notes_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(s_n_btn, squish_cb, LV_EVENT_PRESSED, NULL);
-    lv_obj_set_style_transform_pivot_x(s_n_btn, 130, 0);   // scale around its centre
-    lv_obj_set_style_transform_pivot_y(s_n_btn, 34, 0);
-    s_n_btn_label = label(s_n_btn, &inter_bold_28, 0xFFFFFF, "Start");
-    lv_obj_center(s_n_btn_label);
-
-    // home bar: swipe up from here to close
-    lv_obj_t *bar = box(scr, 96, 6, 3, N_INK);
-    lv_obj_set_style_bg_opa(bar, LV_OPA_60, 0);
-    at(bar, 233, 424);
-}
 
 static void notes_tick(bool rec)
 {
@@ -1404,30 +1285,20 @@ static void regroup(void)
     }
 }
 
-// Swipe up in the chat: when you're already at the newest message (where
-// it opens), an upward swipe closes the chat. Higher up, it scrolls.
-static bool s_chat_at_newest;
-static lv_point_t s_chat_p0;
-static void chat_swipe_cb(lv_event_t *e)
+// Chat scrolls itself (LVGL momentum, a rubber band at the ends); the grabber
+// strip at the bottom closes it. Each press logs how far it can scroll, so a
+// "it won't scroll" report can be measured (owner, 9 Dec).
+static void chat_press_cb(lv_event_t *e)
 {
-    lv_indev_t *indev = lv_indev_active();
-    if (!indev) return;
+    (void)e;
     chat_touched();
-    lv_point_t p;
-    lv_indev_get_point(indev, &p);
-    if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
-        s_chat_p0 = p;
-        s_chat_at_newest = lv_obj_get_scroll_bottom(s_chat_list) <= 2;
-    }
-    // (a swipe up at the newest used to close chat; now it rubber-bands like
-    // iOS, and the grabber strip at the bottom closes it, owner 9 Dec)
+    ESP_LOGI("nav", "chat press: can scroll %ld px up, %ld px down, %d exchanges",
+             (long)lv_obj_get_scroll_top(s_chat_list), (long)lv_obj_get_scroll_bottom(s_chat_list), s_chat_count);
 }
-
 static void chat_scroll_cb(lv_event_t *e)
 {
     chat_touched();
-    bool at_newest = lv_obj_get_scroll_bottom(s_chat_list) <= 2;
-    (void)at_newest;   // no edge fades any more (owner: they showed as a white shadow)
+    if (lv_event_get_code(e) == LV_EVENT_SCROLL_BEGIN) ESP_LOGI("nav", "chat scrolling");
 }
 
 static void chat_hint(void)
@@ -1483,8 +1354,8 @@ static void build_chat(void)
     lv_obj_set_style_pad_bottom(s_chat_list, CHAT_LIST_H - 320, LV_PART_SCROLLBAR);
     lv_obj_set_style_pad_right(s_chat_list, 48, LV_PART_SCROLLBAR);   // scrollbar stays at x ~ 416
     lv_obj_add_event_cb(s_chat_list, chat_scroll_cb, LV_EVENT_SCROLL, NULL);
-    lv_obj_add_event_cb(s_chat_list, chat_swipe_cb, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(s_chat_list, chat_swipe_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(s_chat_list, chat_scroll_cb, LV_EVENT_SCROLL_BEGIN, NULL);
+    lv_obj_add_event_cb(s_chat_list, chat_press_cb, LV_EVENT_PRESSED, NULL);
 
     // a short fade at the top so scrolled messages don't clip hard on the glass
     lv_obj_t *fade = box(chat, 466, CHAT_FADE_H, 0, CHAT_C_BG);
@@ -2066,10 +1937,7 @@ static void live_tick(void)
 
 // ----------------------------------------------------- voice over the chat
 //
-// In Messages there's no equalizer (owner, 9 Dec): only a mic badge at the
-// top right, dim while it waits for you to speak (hands-free), bright and
-// gently pulsing while it hears you or while BOOT is held.
-static lv_obj_t *s_mic;
+// In Messages the purple arc shows while it listens, as on home (owner, 9 Dec).
 static bool s_handsfree;
 void nav_chat_handsfree(bool armed) { s_handsfree = armed; }
 
@@ -2077,52 +1945,6 @@ bool nav_chat_ready_for_voice(void)
 {
     return s_v[SHEET_CHAT] >= 0.99f && !s_panel && s_drag == DRAG_NONE && s_turn == TURN_NONE &&
            !(s_live && s_live_shown < s_live_len) && !gp_spring_running(&s_v[SHEET_CHAT]);
-}
-
-static void voice_tick(void)
-{
-    bool talking = s_turn == TURN_LISTENING;
-    bool want = false;   // no mic badge: the arc shows while it listens, as everywhere (owner, 9 Dec, layout B)
-    (void)talking;
-    if (!s_mic) {
-        // the same purple badge and mic as on the voice arc, in the same place
-        enum { MS = 60 };
-        uint8_t *buf = heap_caps_calloc(1, MS * MS * 3, MALLOC_CAP_SPIRAM);
-        if (!buf) return;
-        int x, y;
-        sprites_mic_badge_render((uint16_t *)buf, buf + MS * MS * 2, MS, &x, &y);
-        static lv_image_dsc_t dsc;
-        dsc = (lv_image_dsc_t){
-            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8, .w = MS, .h = MS, .stride = MS * 2 },
-            .data_size = MS * MS * 3,
-            .data = buf,
-        };
-        s_mic = lv_image_create(s_chat_sheet);
-        lv_image_set_src(s_mic, &dsc);
-        lv_obj_remove_flag(s_mic, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_flag(s_mic, LV_OBJ_FLAG_FLOATING | LV_OBJ_FLAG_HIDDEN);
-        // in Messages it sits higher than on the talk screen: about 2 o'clock on the rim (owner, 9 Dec)
-        (void)x; (void)y;
-        lv_obj_set_pos(s_mic, 233 + (int)lroundf(205 * 0.8660f) - MS / 2, 233 - (int)lroundf(205 * 0.5f) - MS / 2);
-    }
-    if (!want) {
-        if (!lv_obj_has_flag(s_mic, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(s_mic, LV_OBJ_FLAG_HIDDEN);
-        return;
-    }
-    // level -60..-20 dBFS -> 40..100 % (a gentle pulse); dim while only waiting
-    float db = audio_level_dbfs();
-    float k = (db + 60.0f) / 40.0f;
-    k = k < 0 ? 0 : k > 1 ? 1 : k;
-    bool hearing = talking || audio_voice_run_ms() > 0;
-    // a gentle pulse while it hears you; full colour, just a touch dimmer while waiting
-    // full colour while it listens (hands-free or BOOT); faded while a reply is on its way
-    (void)hearing;
-    lv_opa_t opa = LV_OPA_COVER;   // always solid (owner, 9 Dec: the fading read as blinking)
-    if (lv_obj_get_style_image_opa(s_mic, 0) != opa) lv_obj_set_style_image_opa(s_mic, opa, 0);
-    if (lv_obj_has_flag(s_mic, LV_OBJ_FLAG_HIDDEN)) {
-        lv_obj_move_foreground(s_mic);
-        lv_obj_remove_flag(s_mic, LV_OBJ_FLAG_HIDDEN);
-    }
 }
 
 // ~20 s with nothing happening in the open chat: back to the pal.
@@ -2161,45 +1983,8 @@ static int s_voice_shown = -2;   // which check is showing
 #define SET_CARD_BG 0x1C1C1E   // light: 0xFFFFFE (theme table)
 #define SET_GRAY  0x8E8E93
 
-static void set_header(const char *text)
-{
-    lv_obj_t *h = lv_obj_create(s_set_scroll);
-    lv_obj_remove_style_all(h);
-    lv_obj_remove_flag(h, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_size(h, SET_W, 34);
-    lv_obj_t *l = label(h, &inter_semibold_16, SET_GRAY, text);
-    lv_obj_align(l, LV_ALIGN_BOTTOM_LEFT, 16, -6);
-}
 
-static lv_obj_t *set_card(void)
-{
-    lv_obj_t *c = box(s_set_scroll, SET_W, LV_SIZE_CONTENT, 0, SET_CARD_BG);
-    lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
-    lv_obj_add_flag(c, LV_OBJ_FLAG_EVENT_BUBBLE);
-    return c;
-}
 
-// a row: optional separator above, a coloured rounded-square icon, a name
-static lv_obj_t *set_row(lv_obj_t *card, uint32_t icon_rgb, const char *symbol, const char *name)
-{
-    if (lv_obj_get_child_count(card) > 0) {
-        lv_obj_t *sep = box(card, SET_W - 58, 1, 0, 0x38383A);
-        lv_obj_set_style_margin_left(sep, 58, 0);
-    }
-    lv_obj_t *r = lv_obj_create(card);
-    lv_obj_remove_style_all(r);
-    lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(r, LV_OBJ_FLAG_EVENT_BUBBLE);
-    lv_obj_set_size(r, SET_W, SET_ROW_H);
-    if (name) {
-        lv_obj_t *ic = box(r, 32, 32, 8, icon_rgb);
-        lv_obj_align(ic, LV_ALIGN_LEFT_MID, 14, 0);
-        if (symbol) { lv_obj_t *g = label(ic, &lv_font_montserrat_16, 0xFFFFFF, symbol); lv_obj_center(g); }
-        lv_obj_t *l = label(r, &inter_semibold_20, 0xFFFFFF, name);
-        lv_obj_align(l, LV_ALIGN_LEFT_MID, 58, 0);
-    }
-    return r;
-}
 
 static lv_obj_t *s_set_chg100;
 static void set_switch_cb(lv_event_t *e)
@@ -2215,19 +2000,6 @@ static void set_switch_cb(lv_event_t *e)
     else if (sw == s_set_chg100) power_set_full_charge(on);
 }
 
-static lv_obj_t *set_switch(lv_obj_t *row)
-{
-    lv_obj_t *sw = lv_switch_create(row);
-    lv_obj_set_size(sw, 51, 31);
-    lv_obj_align(sw, LV_ALIGN_RIGHT_MID, -14, 0);
-    lv_obj_set_style_bg_color(sw, lv_color_hex(0x39393D), 0);   // off track (light: 0xE9E9EA)
-    lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(sw, lv_color_hex(0x34C759), LV_PART_INDICATOR | LV_STATE_CHECKED);
-    lv_obj_set_style_bg_color(sw, lv_color_white(), LV_PART_KNOB);
-    lv_obj_set_style_pad_all(sw, -2, LV_PART_KNOB);
-    lv_obj_add_event_cb(sw, set_switch_cb, LV_EVENT_VALUE_CHANGED, NULL);
-    return sw;
-}
 
 static void voices_show(void)
 {
@@ -2616,11 +2388,6 @@ static void notes_drag_cb(lv_event_t *e)
     }
 }
 
-static void gesture_cb(lv_event_t *e)
-{
-    // notetaker and settings: swipe down for home
-    if (lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_BOTTOM) go(s_home, LV_SCR_LOAD_ANIM_FADE_IN);
-}
 
 // ------------------------------------------------------------- status bar
 //
@@ -2902,7 +2669,6 @@ void nav_tick(void)
     if (s_panel == s_apps || s_v[SHEET_TRAY] > 0) { status_bar_tick(); rec_tile_refresh(); }
     if (s_panel == s_settings) settings_tick();
     live_tick();
-    voice_tick();
     chat_idle_tick();
     // a sheet never stays half open: no finger on it and no spring running
     // means a lost release (owner's drawer stuck half way, 9 Dec)

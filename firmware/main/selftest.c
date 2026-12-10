@@ -1,3 +1,5 @@
+// selftest.c: Milestone 0: day-one hardware check. Shows a checklist on the screen and
+// (the header, selftest.h, describes how it is used)
 #include "selftest.h"
 #include <stdio.h>
 #include <string.h>

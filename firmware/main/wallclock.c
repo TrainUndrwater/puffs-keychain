@@ -1,3 +1,5 @@
+// wallclock.c: PCF85063 real-time clock. Keeps UTC time across reboots so file names
+// (the header, wallclock.h, describes how it is used)
 #include "sdkconfig.h"
 #include "wallclock.h"
 #include <string.h>

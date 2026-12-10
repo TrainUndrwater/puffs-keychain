@@ -1,3 +1,5 @@
+// gesture_physics.c: iOS-style gesture physics, after Apple's "Designing Fluid Interfaces":
+// (the header, gesture_physics.h, describes how it is used)
 #include "gesture_physics.h"
 #include <math.h>
 #include <string.h>

@@ -1,3 +1,5 @@
+// voices.c: Settings > Voices: the Mac's Kokoro voices, picked from the keychain.
+// (the header, voices.h, describes how it is used)
 #include "voices.h"
 #include <stdio.h>
 #include <string.h>

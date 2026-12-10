@@ -1,3 +1,5 @@
+// board.c: Board bring-up helpers on top of Waveshare's BSP.
+// (the header, board.h, describes how it is used)
 #include "board.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"

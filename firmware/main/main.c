@@ -1,3 +1,4 @@
+// main.c: boot, the event loop, and the moods and conversations that tie the modules together.
 #include <ctype.h>
 // Puffs: a privacy-first keychain recorder with a round screen.
 // Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (-B). See docs/MILESTONES.md.

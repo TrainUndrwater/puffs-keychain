@@ -62,7 +62,6 @@ void sprites_voice_level(float level01);   // push one level sample (~10 per sec
 // the screen. Clears the region first (alpha 0).
 void sprites_mic_glyph_render(uint16_t *rgb, uint8_t *alpha, int size, float scale);   // white mic, clear around
 void sprites_voice_render(uint16_t *rgb, uint8_t *alpha, int w, int h, int ox, int oy);
-void sprites_mic_badge_render(uint16_t *rgb, uint8_t *alpha, int size, int *x, int *y);
 // The screen box the overlay occupies, for sizing that region.
 #define SPRITES_VOICE_X 254
 #define SPRITES_VOICE_Y 8

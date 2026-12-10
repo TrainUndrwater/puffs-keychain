@@ -1,3 +1,5 @@
+// buttons.c: BOOT button (GPIO0) and PWR button (via TCA9554 P4).
+// (the header, buttons.h, describes how it is used)
 #include "buttons.h"
 #include "app.h"
 #include "board.h"

@@ -1,3 +1,5 @@
+// storage.c: microSD card: mounting, folders, file names.
+// (the header, storage.h, describes how it is used)
 #include "storage.h"
 #include <stdio.h>
 #include <string.h>

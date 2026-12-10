@@ -1,3 +1,5 @@
+// sync.c: Wi-Fi + a tiny HTTP API that the Mac companion uses to collect recordings.
+// (the header, sync.h, describes how it is used)
 #include "sync.h"
 #include <string.h>
 #include <stdio.h>

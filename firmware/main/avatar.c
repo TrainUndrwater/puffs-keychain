@@ -1,3 +1,5 @@
+// avatar.c: The on-screen critter ("Puffs"), drawn with LVGL shapes.
+// (the header, avatar.h, describes how it is used)
 #include "avatar.h"
 #include <math.h>
 #include "esp_timer.h"
@@ -69,7 +71,6 @@ static void anim_translate_x(void *o, int32_t v)
 
 static void anim_translate_y(void *obj, int32_t v) { lv_obj_set_style_translate_y(obj, v, 0); }
 static void anim_height(void *obj, int32_t v) { lv_obj_set_height(obj, v); }
-static void anim_scale(void *obj, int32_t v) { lv_obj_set_style_transform_scale(obj, v, 0); }
 static void anim_mouth(void *obj, int32_t v) { lv_obj_set_size(obj, 14 + v / 2, v); }
 static void anim_spin(void *obj, int32_t v) { lv_arc_set_rotation(obj, v); }
 static void anim_rotate(void *obj, int32_t v) { lv_obj_set_style_transform_rotation(obj, v, 0); }
@@ -1041,7 +1042,6 @@ static void hearts_burst(int tx, int ty)   // display lock held
     }
 }
 
-static void anim_opa(void *o, int32_t v) { lv_obj_set_style_opa(o, v, 0); }
 static void anim_zoom_xy(void *o, int32_t v)
 {
     // v: 0..1000 through the bounce; squash, stretch, settle

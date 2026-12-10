@@ -1,3 +1,5 @@
+// talk.c: Milestone 5: quick asks to Claude, out loud.
+// (the header, talk.h, describes how it is used)
 #include "talk.h"
 #include <stdlib.h>
 #include <string.h>

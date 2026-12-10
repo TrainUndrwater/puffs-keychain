@@ -1,3 +1,5 @@
+// wav.c: Minimal 16-bit PCM WAV writer.
+// (the header, wav.h, describes how it is used)
 #include "wav.h"
 #include <string.h>
 

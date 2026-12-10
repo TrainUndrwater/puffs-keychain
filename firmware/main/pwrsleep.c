@@ -1,3 +1,5 @@
+// pwrsleep.c: Battery saving: deep sleep when it's on battery and nobody is using it.
+// (the header, pwrsleep.h, describes how it is used)
 #include "pwrsleep.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"

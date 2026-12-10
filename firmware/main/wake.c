@@ -1,3 +1,5 @@
+// wake.c: Wake word for shelf mode: say "Hi Jolly" (or another built-in word) instead
+// (the header, wake.h, describes how it is used)
 #include "wake.h"
 #include "sdkconfig.h"
 

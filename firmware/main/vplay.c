@@ -1,3 +1,5 @@
+// vplay.c: Pal video (test): H.264 clips streamed from the card, one access unit at a
+// (the header, vplay.h, describes how it is used)
 #include "vplay.h"
 #include <stddef.h>
 #include "sdkconfig.h"

@@ -1,3 +1,5 @@
+// sprites.c: Hi-fi character sprites, streamed from the microSD card.
+// (the header, sprites.h, describes how it is used)
 #include "esp_system.h"
 #include <fcntl.h>
 #include "nvs.h"
@@ -416,21 +418,6 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     }
     // no mic badge any more: the arc alone says it's listening (owner, 9 Dec, layout B)
     (void)vmic;
-}
-
-// Just the mic badge, where it sits on the voice arc (Messages: no bars, owner 9 Dec).
-// Draws into a size x size RGB565A8 buffer; *x, *y get its top-left on screen.
-void sprites_mic_badge_render(uint16_t *rgb, uint8_t *alpha, int size, int *x, int *y)
-{
-    // (same place as on the arc)
-    float bx = 233.0f + V_BADGE_RR * cosf(V_BADGE_A), by = 233.0f - V_BADGE_RR * sinf(V_BADGE_A);
-    *x = (int)lroundf(bx) - size / 2;
-    *y = (int)lroundf(by) - size / 2;
-    memset(alpha, 0, (size_t)size * size);
-    vtarget_t t = { rgb, alpha, size, size };
-    float c = bx - *x;
-    vdisc(&t, c, by - *y, V_BADGE_R, lv_color_to_u16(lv_color_hex(SPRITES_VOICE_RGB)));
-    vmic(&t, c, by - *y, 0xFFFF);
 }
 
 // The arc as one small image on the top layer, over the pal at the top-right
