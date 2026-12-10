@@ -623,7 +623,7 @@ static void show_draft_shell(void);
 
 // ------------------------------------------------------------------ badge
 #define BADGE_X 233   // 12 o'clock on a 196 px radius, 18 deg before the arc's top end (owner, 9 Dec)
-#define BADGE_Y 37
+#define BADGE_Y 62   // just under the battery number at the top (owner, 9 Dec)
 static void badge_cb(lv_event_t *e) { (void)e; watch_open_card(0); }
 
 static void build_badge(void)

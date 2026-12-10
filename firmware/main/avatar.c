@@ -230,6 +230,7 @@ static void build_critter(lv_obj_t *parent)
 
 // --------------------------------------------------------------- overlays
 
+static lv_obj_t *s_batt, *s_batt_bolt, *s_batt_n;
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
 {
     lv_obj_t *l = lv_label_create(parent);
@@ -404,6 +405,23 @@ void avatar_init(void)
     lv_obj_set_width(s_status, 260);
     lv_obj_align(s_status, LV_ALIGN_BOTTOM_MID, 0, -40);
     lv_obj_add_flag(s_status, LV_OBJ_FLAG_HIDDEN);
+
+    // the battery: a small grey number at 12 o'clock, a green bolt beside it
+    // while it charges (owner, 9 Dec)
+    s_batt = lv_obj_create(s_scr);
+    lv_obj_remove_style_all(s_batt);
+    lv_obj_set_size(s_batt, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(s_batt, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(s_batt, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(s_batt, 3, 0);
+    lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_SCROLLABLE);
+    s_batt_bolt = label(s_batt, &lv_font_montserrat_16, 0x34C759);
+    lv_label_set_text(s_batt_bolt, LV_SYMBOL_CHARGE);
+    s_batt_n = label(s_batt, &inter_semibold_16, 0x9A9A9A);
+    lv_label_set_text(s_batt_n, "");
+    lv_obj_align(s_batt, LV_ALIGN_TOP_MID, 0, 4);
+    lv_obj_add_flag(s_batt, LV_OBJ_FLAG_HIDDEN);
 
     s_blink_timer = lv_timer_create(blink_cb, 3000, NULL);
     bsp_display_unlock();
@@ -1083,5 +1101,23 @@ void avatar_tap(int x, int y, bool on_pal)
         lv_anim_start(&a);
     }
     hearts_burst(x, y);   // hearts for a tap anywhere on home (owner, 9 Dec)
+    bsp_display_unlock();
+}
+
+// the battery number at the top of home (percent < 0: no battery, hidden)
+void avatar_set_battery(int percent, bool charging)
+{
+    static int last_p = -2, last_c = -1;
+    if (!s_batt || (percent == last_p && (int)charging == last_c)) return;
+    last_p = percent;
+    last_c = charging;
+    bsp_display_lock(-1);
+    if (percent < 0) lv_obj_add_flag(s_batt, LV_OBJ_FLAG_HIDDEN);
+    else {
+        lv_label_set_text_fmt(s_batt_n, "%d%%", percent);
+        if (charging) lv_obj_remove_flag(s_batt_bolt, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_batt_bolt, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_HIDDEN);
+    }
     bsp_display_unlock();
 }

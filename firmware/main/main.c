@@ -461,9 +461,30 @@ void app_main(void)
                 break;
             case EV_WAKE_WORD:
             case EV_PTT_START:
-                if (ev.type == EV_PTT_START && ev.arg == 3 && audio_note_active()) {
+                // a BOOT press (buttons.c posts EV_PTT_START 3 the moment it goes down)
+                if (ev.type == EV_PTT_START && ev.arg == 3 && !barge_ask)
+                    ESP_LOGI(TAG, "BOOT press (talk %d, words still typing %d)", (int)talk, (int)avatar_reply_busy());
+                if (MILESTONE >= 5 && ev.type == EV_PTT_START && ev.arg == 3 && !barge_ask && talk == TALK_SPEAKING) {
+                    // cutting in: the voice stops, the whole answer shows, and the mic
+                    // opens for you as soon as this answer's line is closed (owner, 9 Dec)
+                    if (!barge) {
+                        barge = true;
+                        talk_interrupt();
+                        avatar_reply_flush();
+                        nav_chat_flush();
+                        ESP_LOGI(TAG, "BOOT press mid-answer: interrupting");
+                    }
+                } else if (MILESTONE >= 5 && ev.type == EV_PTT_START && ev.arg == 3 && !barge_ask &&
+                           talk == TALK_ASKING && (ask_tap || ask_by_voice)) {
+                    tap_end = true;   // a second press while it listens: send now, or cancel if nothing was said
+                } else if (ev.type == EV_PTT_START && ev.arg == 3 && audio_note_active()) {
                     audio_note_toggle();   // a press while a note records stops the note
                 } else if (MILESTONE >= 5 && talk == TALK_IDLE) {
+                    if (ev.type == EV_PTT_START && ev.arg == 3 && avatar_reply_busy()) {
+                        avatar_reply_flush();   // the voice is done but the words still type: all of them, then listen
+                        nav_chat_flush();
+                        barge_ask = true;
+                    }
                     ask_tap = ev.type == EV_PTT_START && ev.arg == 3;
                     ask_dismissed = false;
                     tap_end = false;
@@ -725,6 +746,7 @@ void app_main(void)
                              p.battery ? "connected" : "not seen", p.usb, p.charging, p.percent, p.gauge, p.battery_mv);
                 }
             }
+            avatar_set_battery(p.ok && p.battery ? p.percent : -1, p.charging);
             if (MILESTONE >= 4) {
                 sync_enable(p.usb || !WIFI_ONLY_WHEN_CHARGING);
             }

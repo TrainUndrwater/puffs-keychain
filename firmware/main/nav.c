@@ -2419,7 +2419,7 @@ static void notes_drag_cb(lv_event_t *e)
 // ------------------------------------------------------------- status bar
 //
 // On the Apps page (home stays clean): Wi-Fi strength, the time, battery.
-static lv_obj_t *s_sb, *s_sb_wifi, *s_sb_time, *s_sb_batt, *s_sb_rec;
+static lv_obj_t *s_sb, *s_sb_wifi, *s_sb_time, *s_sb_batt, *s_sb_pct, *s_sb_rec;
 
 static void build_status_bar(void)
 {
@@ -2431,7 +2431,9 @@ static void build_status_bar(void)
     // a little smaller (owner, 9 Dec): 28 px, down from 36
     s_sb_wifi = label(s_sb, &lv_font_montserrat_28, 0x4A4642, LV_SYMBOL_WIFI);
     s_sb_time = label(s_sb, &inter_bold_28, 0xFFFFFF, "--:--");
-    s_sb_batt = label(s_sb, &lv_font_montserrat_28, 0x34D36B, LV_SYMBOL_BATTERY_FULL);
+    s_sb_batt = label(s_sb, &lv_font_montserrat_28, 0x34D36B, LV_SYMBOL_CHARGE);   // the bolt, while it charges
+    s_sb_pct = label(s_sb, &inter_semibold_22, 0x9A9A9A, "");                       // the percent (owner, 9 Dec)
+    lv_obj_set_style_pad_left(s_sb_pct, -6, 0);   // tight to the bolt
     s_sb_rec = box(s_sb, 14, 14, LV_RADIUS_CIRCLE, 0x34D36B);   // recording is on
     lv_obj_add_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN);
 }
@@ -2474,18 +2476,19 @@ static void status_bar_tick(void)
     static int logged_rssi = 1;
     if ((rssi / 5) != (logged_rssi / 5)) { logged_rssi = rssi; ESP_LOGI("nav", "wifi icon: connected %d, rssi %d", on, rssi); }
     set_color_if_changed(s_sb_wifi, theme_text(!on ? 0x4A4642 : (rssi == 0 || rssi > -82) ? 0xFFFFFF : 0xBDB3A6));
-    // battery
+    // battery: the percent in small grey, a green bolt before it while it
+    // charges (no battery: just the bolt on USB)
     power_status_t p = power_read();
+    bool bolt = p.battery ? p.charging : p.usb;
+    if (bolt == lv_obj_has_flag(s_sb_batt, LV_OBJ_FLAG_HIDDEN)) {
+        if (bolt) lv_obj_remove_flag(s_sb_batt, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_sb_batt, LV_OBJ_FLAG_HIDDEN);
+    }
     char b[16];
-    const char *sym = !p.battery ? LV_SYMBOL_BATTERY_EMPTY
-                    : p.percent >= 85 ? LV_SYMBOL_BATTERY_FULL : p.percent >= 60 ? LV_SYMBOL_BATTERY_3
-                    : p.percent >= 35 ? LV_SYMBOL_BATTERY_2 : p.percent >= 12 ? LV_SYMBOL_BATTERY_1 : LV_SYMBOL_BATTERY_EMPTY;
-    // one icon: no battery -> just the bolt on USB; with a battery, the level
-    // plus a bolt only while it charges
-    if (!p.battery) snprintf(b, sizeof(b), "%s", p.usb ? LV_SYMBOL_CHARGE : "");
-    else snprintf(b, sizeof(b), "%s", p.charging ? LV_SYMBOL_CHARGE : sym);   // charging: just the bolt (owner)
-    set_if_changed(s_sb_batt, b);
-    set_color_if_changed(s_sb_batt, !p.battery ? theme_text(0xFFFFFF) : p.percent < 12 && !p.usb ? COL_RED : 0x34D36B);
+    if (p.battery && p.percent >= 0) snprintf(b, sizeof(b), "%d%%", p.percent);
+    else b[0] = 0;
+    set_if_changed(s_sb_pct, b);
+    set_color_if_changed(s_sb_pct, p.battery && p.percent < 12 && !p.usb ? COL_RED : 0x9A9A9A);
 }
 
 // --------------------------------------------------------------- public
