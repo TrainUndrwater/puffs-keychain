@@ -1018,6 +1018,91 @@ void avatar_cover(bool covered)
     else lv_obj_remove_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
 }
 
+// ------------------------------------------------------- chat backdrop
+// One still of the pal behind the open chat (owner, 10 Dec): instead of a
+// live pal under a dark veil, the frame on screen when the chat opens is
+// averaged down to quarter size (4x4 blocks), box-blurred twice each way
+// (close to a Gaussian), halved in brightness and scaled back up. Drawn once;
+// the chat then shows it as a plain picture and the pal is paused.
+#define BLUR_Q 4
+#define BLUR_R 2
+static void blur_line(const uint8_t *in, uint8_t *out, int n, int step)   // one row or column, 3 channels
+{
+    for (int i = 0; i < n; i++)
+        for (int k = 0; k < 3; k++) {
+            int sum = 0;
+            for (int d = -BLUR_R; d <= BLUR_R; d++) {
+                int j = i + d;
+                j = j < 0 ? 0 : j >= n ? n - 1 : j;
+                sum += in[j * step + k];
+            }
+            out[i * step + k] = (uint8_t)(sum / (2 * BLUR_R + 1));
+        }
+}
+
+bool avatar_pal_blur(uint16_t *dst, int S)
+{
+    if (!dst || !s_sprite || !sprites_active() || lv_obj_has_flag(s_sprite, LV_OBJ_FLAG_HIDDEN)) return false;
+    const void *src = lv_image_get_src(s_sprite);
+    if (!src || lv_image_src_get_type(src) != LV_IMAGE_SRC_VARIABLE) return false;
+    const lv_image_dsc_t *d = (const lv_image_dsc_t *)src;
+    if (d->header.cf != LV_COLOR_FORMAT_RGB565 || !d->data) return false;
+    int64_t t0 = esp_timer_get_time();
+    const int w = d->header.w, h = d->header.h, stride = d->header.stride ? d->header.stride / 2 : w;
+    const int ox = (S - w) / 2, oy = (S - h) / 2;
+    const uint16_t *px = (const uint16_t *)d->data;
+    const int N = (S + BLUR_Q - 1) / BLUR_Q;
+    uint8_t *a = heap_caps_malloc((size_t)N * N * 3 * 2, MALLOC_CAP_SPIRAM);
+    if (!a) return false;
+    uint8_t *b = a + N * N * 3;
+    // 1. quarter size: the average of each 4x4 block (outside the frame is black)
+    for (int cy = 0; cy < N; cy++)
+        for (int cx = 0; cx < N; cx++) {
+            int r = 0, g = 0, bl = 0;
+            for (int j = 0; j < BLUR_Q; j++) {
+                int fy = cy * BLUR_Q + j - oy;
+                if (fy < 0 || fy >= h) continue;
+                const uint16_t *row = px + fy * stride;
+                for (int i = 0; i < BLUR_Q; i++) {
+                    int fx = cx * BLUR_Q + i - ox;
+                    if (fx < 0 || fx >= w) continue;
+                    uint16_t p = row[fx];
+                    r += (p >> 11) << 3; g += ((p >> 5) & 0x3F) << 2; bl += (p & 0x1F) << 3;
+                }
+            }
+            uint8_t *o = a + (cy * N + cx) * 3;
+            o[0] = r / (BLUR_Q * BLUR_Q); o[1] = g / (BLUR_Q * BLUR_Q); o[2] = bl / (BLUR_Q * BLUR_Q);
+        }
+    // 2. box blur, twice across and twice down
+    for (int pass = 0; pass < 2; pass++) {
+        for (int y = 0; y < N; y++) blur_line(a + y * N * 3, b + y * N * 3, N, 3);
+        for (int x = 0; x < N; x++) blur_line(b + x * 3, a + x * 3, N, N * 3);
+    }
+    // 3. back to full size (bilinear), at half brightness
+    for (int y = 0; y < S; y++) {
+        int fy = (y * 256 + 128) / BLUR_Q - 128;   // 8.8 fixed point, centre of the source cell
+        if (fy < 0) fy = 0;
+        int y0 = fy >> 8, wy = fy & 255, y1 = y0 + 1 < N ? y0 + 1 : y0;
+        const uint8_t *r0 = a + y0 * N * 3, *r1 = a + y1 * N * 3;
+        uint16_t *out = dst + y * S;
+        for (int x = 0; x < S; x++) {
+            int fx = (x * 256 + 128) / BLUR_Q - 128;
+            if (fx < 0) fx = 0;
+            int x0 = fx >> 8, wx = fx & 255, x1 = x0 + 1 < N ? x0 + 1 : x0;
+            int c[3];
+            for (int k = 0; k < 3; k++) {
+                int top = r0[x0 * 3 + k] * (256 - wx) + r0[x1 * 3 + k] * wx;
+                int bot = r1[x0 * 3 + k] * (256 - wx) + r1[x1 * 3 + k] * wx;
+                c[k] = ((top * (256 - wy) + bot * wy) >> 16) >> 1;   // >> 1: 50% darker
+            }
+            out[x] = (uint16_t)(((c[0] >> 3) << 11) | ((c[1] >> 2) << 5) | (c[2] >> 3));
+        }
+    }
+    heap_caps_free(a);
+    ESP_LOGI("avatar", "chat backdrop: pal frame %dx%d blurred in %d ms", w, h, (int)((esp_timer_get_time() - t0) / 1000));
+    return true;
+}
+
 // ------------------------------------------------------------ tap on the pal
 // A squash-and-stretch bounce and a few hearts floating up (owner, 9 Dec).
 #define HEART_N  12   // at most this many on screen; more taps reuse the oldest

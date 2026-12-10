@@ -22,6 +22,8 @@
 #include "storage.h"
 #include "sprites.h"
 #include "esp_timer.h"
+#include "bsp/esp-bsp.h"
+#include "lvgl.h"
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -514,6 +516,31 @@ static esp_err_t h_chat_put(httpd_req_t *req)
     return ok ? httpd_resp_sendstr(req, "{\"ok\":true}") : httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "write failed");
 }
 
+// GET /api/screen: what's on the display now, as raw RGB565 (466x466,
+// little-endian; X-Width / X-Height headers). tools/puffs_screen.py makes a PNG.
+static esp_err_t h_screen(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    bsp_display_lock(-1);
+    int64_t t0 = esp_timer_get_time();
+    lv_draw_buf_t *db = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+    int ms = (int)((esp_timer_get_time() - t0) / 1000);
+    bsp_display_unlock();
+    if (!db) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory for the snapshot");
+    ESP_LOGI(TAG, "screenshot: %dx%d in %d ms", (int)db->header.w, (int)db->header.h, ms);
+    char w[8], h[8], st[8];
+    snprintf(w, sizeof(w), "%d", (int)db->header.w);
+    snprintf(h, sizeof(h), "%d", (int)db->header.h);
+    snprintf(st, sizeof(st), "%d", (int)db->header.stride);
+    httpd_resp_set_type(req, "application/octet-stream");
+    httpd_resp_set_hdr(req, "X-Width", w);
+    httpd_resp_set_hdr(req, "X-Height", h);
+    httpd_resp_set_hdr(req, "X-Stride", st);
+    esp_err_t r = httpd_resp_send(req, (const char *)db->data, (ssize_t)db->header.stride * db->header.h);
+    lv_draw_buf_destroy(db);
+    return r;
+}
+
 static void start_server(void)
 {
     if (s_server) return;
@@ -542,6 +569,7 @@ static void start_server(void)
         { .uri = "/api/sprites/*", .method = HTTP_POST, .handler = h_sprite_commit },
         { .uri = "/api/wake/choice", .method = HTTP_POST, .handler = h_wake_choice },
         { .uri = "/api/wake/*",    .method = HTTP_PUT,  .handler = h_wake_put },
+        { .uri = "/api/screen",    .method = HTTP_GET,  .handler = h_screen },
     };
     for (int i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) httpd_register_uri_handler(s_server, &uris[i]);
     ESP_LOGI(TAG, "sync server up at http://%s.local", CONFIG_PUFFS_HOSTNAME);

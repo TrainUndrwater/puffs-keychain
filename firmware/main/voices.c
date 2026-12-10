@@ -129,9 +129,12 @@ static int s_chat = -1;
 bool voices_chat_replies(void)
 {
     if (s_chat < 0) {
-        uint8_t v = 0;   // default off: the pal answers out loud on home (owner, 9 Dec)
+        // default on (owner, 10 Dec): one chat for home and Messages, over the
+        // blurred pal. A new key, so the old "off" from 9 Dec doesn't carry over;
+        // the Settings switch still brings back the home bubbles.
+        uint8_t v = 1;
         nvs_handle_t n;
-        if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "chatrep", &v); nvs_close(n); }
+        if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "chatrep2", &v); nvs_close(n); }
         s_chat = v;
     }
     return s_chat;
@@ -141,5 +144,5 @@ void voices_set_chat_replies(bool on)
 {
     s_chat = on;
     nvs_handle_t n;
-    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "chatrep", on); nvs_commit(n); nvs_close(n); }
+    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "chatrep2", on); nvs_commit(n); nvs_close(n); }
 }

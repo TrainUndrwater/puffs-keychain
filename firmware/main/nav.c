@@ -66,22 +66,36 @@ LV_FONT_DECLARE(inter_semibold_26);   // big, readable chat text
 static lv_obj_t *s_home, *s_apps, *s_pals, *s_notes, *s_chat_list, *s_chat_bfade, *s_settings;
 
 #define CHAT_PAD_TOP_MIN 56
+#define CHAT_PAD_BOTTOM_MIN 12
+static int kind_of(lv_obj_t *o);
+// Top-aligned (owner, 10 Dec): the newest conversation opens at the top of
+// the screen, under its timestamp, and grows down; follow-ups append below,
+// nothing clears between turns. Older conversations are above (scroll up).
+// Once the conversation fills the screen it follows the newest bubble.
 static void scroll_newest(void)
 {
-    // a short chat still follows the finger and bounces: the column is made
-    // at least a few px taller than the window (extra room at the top)
+    int H = lv_obj_get_height(s_chat_list);
     lv_obj_set_style_pad_top(s_chat_list, CHAT_PAD_TOP_MIN, 0);
+    lv_obj_set_style_pad_bottom(s_chat_list, CHAT_PAD_BOTTOM_MIN, 0);
     lv_obj_update_layout(s_chat_list);
     uint32_t nc = lv_obj_get_child_count(s_chat_list);
     if (nc) {
-        lv_area_t a0, a1;
-        lv_obj_get_coords(lv_obj_get_child(s_chat_list, 0), &a0);
-        lv_obj_get_coords(lv_obj_get_child(s_chat_list, nc - 1), &a1);
-        int content = a1.y2 - a0.y1 + CHAT_PAD_TOP_MIN + lv_obj_get_style_pad_bottom(s_chat_list, 0);
-        int need = lv_obj_get_height(s_chat_list) + 4 - content;
-        if (need > 0) {
-            lv_obj_set_style_pad_top(s_chat_list, CHAT_PAD_TOP_MIN + need, 0);
+        lv_obj_t *anchor = lv_obj_get_child(s_chat_list, 0);
+        for (int i = (int)nc - 1; i >= 0; i--)
+            if (kind_of(lv_obj_get_child(s_chat_list, i)) == 2 /* KIND_TIME */) { anchor = lv_obj_get_child(s_chat_list, i); break; }
+        lv_area_t a, z, L;
+        lv_obj_get_coords(anchor, &a);
+        lv_obj_get_coords(lv_obj_get_child(s_chat_list, nc - 1), &z);
+        int span = z.y2 - a.y1;
+        if (span < H - CHAT_PAD_TOP_MIN - CHAT_PAD_BOTTOM_MIN) {
+            // room under it so its start can sit at the top (and a few px more:
+            // a short chat still follows the finger and bounces)
+            lv_obj_set_style_pad_bottom(s_chat_list, H - CHAT_PAD_TOP_MIN - span + 4, 0);
             lv_obj_update_layout(s_chat_list);
+            lv_obj_get_coords(anchor, &a);
+            lv_obj_get_coords(s_chat_list, &L);
+            lv_obj_scroll_by(s_chat_list, 0, -((a.y1 - L.y1) - CHAT_PAD_TOP_MIN), LV_ANIM_OFF);
+            return;
         }
     }
     lv_obj_scroll_by(s_chat_list, 0, -lv_obj_get_scroll_bottom(s_chat_list), LV_ANIM_OFF);
@@ -240,6 +254,7 @@ static float s_v[2];                    // progress of each sheet
 static lv_obj_t *s_chat_sheet;
 
 static void chat_restore_once(void);
+static void chat_backdrop(bool opening);
 static void apply_sheet(int which, float v)
 {
     if (which == SHEET_CHAT && v > 0) chat_restore_once();
@@ -258,8 +273,10 @@ static void apply_sheet(int which, float v)
         }
     } else {
         lv_obj_set_style_translate_y(s_chat_sheet, (int32_t)((v - 1.0f) * 466), 0);
+        bool was_hidden = lv_obj_has_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN);
+        if (shown > 0 && was_hidden) chat_backdrop(true);   // the pal as it is now, before the sheet covers it
         if (shown > 0) lv_obj_remove_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN);
+        else if (!was_hidden) { lv_obj_add_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN); chat_backdrop(false); }
         // the pal holds still while the chat is out, and hides once it's covered
         sprites_hold(HOLD_CHAT, shown > 0);
         if (!s_panel) avatar_cover(shown >= 0.999f);
@@ -1210,8 +1227,9 @@ static void notes_tick(bool rec)
 #define CHAT_C_BG       0x000000
 #define CHAT_C_YOU      0x0A84FF   // iMessage blue (Puffs orange: 0xFF8A1F)
 #define CHAT_C_YOU_INK  0xFFFFFF
-#define CHAT_C_PAL      0x262628
-#define CHAT_C_PAL_INK  0xFFFFFF
+#define CHAT_C_PAL      0xFDFDFD   // Puffs answers in white with black ink (owner, 10 Dec); not 0xFFFFFF, which the theme swaps on big objects
+#define CHAT_C_PAL_INK  0x000000
+#define CHAT_C_PAL_LIGHT 0xE8E8EA  // the same bubble in light mode
 #define CHAT_C_TIME     0x8E8E93   // timestamp and the empty-chat hint
 #define CHAT_C_DOTS     0x8E8E93   // typing indicator dots
 #define CHAT_C_GRABBER  0x9A9A9A
@@ -1362,6 +1380,37 @@ static void chat_hint(void)
     lv_obj_set_user_data(empty, (void *)(intptr_t)KIND_HINT);
 }
 
+// Behind the chat: the pal, blurred and darkened, as one still picture
+// (avatar_pal_blur), taken each time the chat opens. The pal is paused under
+// it (HOLD_CHAT, then hidden), so nothing animates behind the bubbles. Dark
+// mode only; with no pal on screen (or light mode) the sheet stays plain.
+static lv_obj_t *s_chat_bg;
+static lv_image_dsc_t s_chat_bg_dsc;
+static uint16_t *s_chat_bg_px;
+static void chat_backdrop(bool opening)
+{
+    if (!s_chat_bg) return;
+    bool ok = false;
+    if (opening && !s_light) {
+        if (!s_chat_bg_px) s_chat_bg_px = heap_caps_malloc(466 * 466 * 2, MALLOC_CAP_SPIRAM);
+        ok = avatar_pal_blur(s_chat_bg_px, 466);
+    }
+    if (ok) {
+        s_chat_bg_dsc = (lv_image_dsc_t){
+            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = 466, .h = 466, .stride = 466 * 2 },
+            .data_size = 466 * 466 * 2,
+            .data = (const uint8_t *)s_chat_bg_px,
+        };
+        lv_image_cache_drop(&s_chat_bg_dsc);   // same buffer, new picture
+        lv_image_set_src(s_chat_bg, &s_chat_bg_dsc);
+        lv_obj_remove_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_opa(s_chat_sheet, LV_OPA_TRANSP, 0);   // the picture covers it all: no black fill under it
+    } else {
+        lv_obj_add_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_opa(s_chat_sheet, LV_OPA_COVER, 0);
+    }
+}
+
 static void build_chat(void)
 {
     // bubble text: the built-in font, falling back to Puffs' bold 22 for the
@@ -1371,13 +1420,18 @@ static void build_chat(void)
     s_bubble_r = (lv_font_get_line_height(&s_chat_font) + 2 * CHAT_PAD_V + 1) / 2;
     make_tail(&s_tail_dsc[0], CHAT_C_YOU, false);
     make_tail(&s_tail_dsc[1], CHAT_C_PAL, true);
-    make_tail(&s_tail_dsc[2], 0xE9E9EB, true);   // light mode
+    make_tail(&s_tail_dsc[2], CHAT_C_PAL_LIGHT, true);   // light mode
 
     // a black full-screen sheet on home that slides down from the top
     s_chat_sheet = box(s_home, 466, 466, 0, CHAT_C_BG);
     lv_obj_center(s_chat_sheet);
     lv_obj_add_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN);
     lv_obj_t *chat = s_chat_sheet;
+    s_chat_bg = lv_image_create(chat);   // first child: under everything
+    lv_obj_remove_flag(s_chat_bg, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(s_chat_bg, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_pos(s_chat_bg, 0, 0);
+    lv_obj_add_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN);
 
     // a scrolling column from the very top down to y = CHAT_LIST_H, above the
     // grabber. Rows are the 426 px column (x 20..446); the newest bubble's
@@ -1390,7 +1444,7 @@ static void build_chat(void)
     // + room on the right for the mic badge (right edge, just under where the arc would end)
     lv_obj_set_style_pad_right(s_chat_list, CHAT_LIST_W - CHAT_COL_X - CHAT_COL_W + CHAT_MIC_ROOM, 0);
     lv_obj_set_flex_flow(s_chat_list, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(s_chat_list, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_flex_align(s_chat_list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);   // top-aligned (scroll_newest)
     lv_obj_set_style_pad_row(s_chat_list, 0, 0);   // gaps are per row (regroup)
     lv_obj_set_style_pad_top(s_chat_list, CHAT_PAD_TOP, 0);
     lv_obj_set_style_pad_bottom(s_chat_list, CHAT_PAD_BOTTOM, 0);
@@ -2338,7 +2392,7 @@ static void build_settings(void)
         lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_voice_check[i], LV_OBJ_FLAG_HIDDEN);
     }
-    r = m_row(pg, LV_SYMBOL_LIST, "Replies in chat", "Off: the pal answers on home");
+    r = m_row(pg, LV_SYMBOL_LIST, "Replies in chat", "Off: bubbles on home instead");
     s_set_chatrep = m_switch(r, voices_chat_replies());
 #if CONFIG_PUFFS_WAKE_WORD
     // tap to step through Hey Puffs, Hey Muse and Off (Hey Puffs only once its model is on the card)
@@ -2557,7 +2611,8 @@ static void status_bar_tick(void)
 // and coloured tiles stays white.
 typedef struct { uint32_t dark, light; } tpair_t;
 static const tpair_t T_BG[] = {
-    { 0x262628, 0xE9E9EB },   // the pal's chat bubble
+    { 0xFDFDFD, 0xE8E8EA },   // the pal's chat bubble (white, 10 Dec)
+    { 0x262628, 0xE9E9EB },   // the old grey one
     { 0x2A2724, 0xE5E5EA },   // empty-pal disc, separators
     { 0x2E2C2A, 0xD1D1D6 },
     { 0x4A4642, 0xC7C7CC },   // page dots (off)

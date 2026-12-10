@@ -5,12 +5,17 @@
 // with LVGL-drawn eyes, mouth and effects on top) swaps in later through
 // avatar_set_body_image() without touching the state logic.
 #pragma once
+#include <stdint.h>
 #include "lvgl.h"
 #include "app.h"
 
 void avatar_init(void);                    // builds the screen
 void avatar_set_mood(mood_t mood);
 void avatar_cover(bool covered);   // a panel covers home: hide the fox
+// The pal's current frame, blurred and darkened, as a side x side RGB565
+// picture of the whole screen (the chat's backdrop). False when there is no
+// pal frame on screen to take.
+bool avatar_pal_blur(uint16_t *dst, int side);
 void avatar_set_status(const char *text);  // small text near the bottom; NULL hides it
 void avatar_tick(void);                    // call ~10x per second (timer, level ring, voice bars)
 // Quick ask on home, after BOOT is let go: a "One sec..." bubble by the pal

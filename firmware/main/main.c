@@ -610,7 +610,12 @@ void app_main(void)
                     // thinking pose, "One sec..." and what you said so far, on the pal;
                     // Messages pops in only when the answer arrives (owner, 9 Dec)
                     nav_chat_released();
-                    if (!nav_chat_open()) {
+                    if (!nav_chat_open() && voices_chat_replies() && !ask_handsfree && !ask_dismissed) {
+                        // one chat (owner, 10 Dec): it comes down as you let go, your words
+                        // already in it and the typing dots under them, over the blurred pal
+                        ESP_LOGI(TAG, "ask: let go, Messages in");
+                        nav_chat_show();
+                    } else if (!nav_chat_open()) {
                         avatar_talk_wait(talk_partial());
                         think_until = now_ms() + TALK_MIN_THINK_MS;
                         sprites_hold(SPRITES_HOLD_TALK, false);   // the laptop animation plays from the card
