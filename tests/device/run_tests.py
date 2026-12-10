@@ -353,17 +353,17 @@ def mac_unreachable_shows_error_line(k: Kit):
 
 @test
 def slow_mac_times_out(k: Kit):
-    """The Mac takes too long: an error line within ~22 s, never stuck dots."""
-    k.d.mock("echo", slow=30)
+    """The Mac goes quiet: an error line after the 40 s backstop, never stuck dots."""
+    k.d.mock("echo", slow=50)
     t0 = time.time()
-    st = k.ask_boot("Tell me a fun fact", timeout=45)
+    st = k.ask_boot("Tell me a fun fact", timeout=65)
     k.d.mock("echo")
     check(st, "never gave up on a slow Mac")
     st = k.d.wait(lambda s: not s["pal_dots"], 10)
     check(st, "dots stuck after the timeout")
     texts = " ".join(r["text"] for r in st["rows"])
     check("Try again" in texts, f"no timeout line: {texts[-160:]!r}")
-    check(time.time() - t0 < 40, f"took {time.time() - t0:.0f} s")
+    check(time.time() - t0 < 55, f"took {time.time() - t0:.0f} s")
 
 
 @test
@@ -569,7 +569,7 @@ def chaos(d: Device, minutes: float, seed: int, log, replay: list | None = None)
                 time.sleep(8)
                 d.mock("echo")
             elif a == "mac_slow":
-                d.mock("echo", slow=25)
+                d.mock("echo", slow=45)
                 d.cmd("boot")
                 time.sleep(0.4)
                 d.audio(speech("Tell me a fun fact"))

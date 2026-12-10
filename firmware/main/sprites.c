@@ -361,11 +361,9 @@ void sprites_mic_glyph_render(uint16_t *rgb, uint8_t *alpha, int size, float sca
     vmic_s(&t, size / 2.0f, size / 2.0f + scale, 0xFFFF, scale);
 }
 
-// cx, cy, R: the circle in the target's own pixels (R = outer edge of the band)
-static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
+// the purple band with its round ends
+static void voice_band(const vtarget_t *t, float cx, float cy, float R, uint16_t purple)
 {
-    uint16_t purple = lv_color_to_u16(lv_color_hex(SPRITES_VOICE_RGB));
-    uint16_t white = 0xFFFF;
     float ri = R - V_BAND, rm = R - V_BAND / 2.0f;
     float t0 = tanf(V_A0), t1 = tanf(V_A1);
     // band, row by row: annulus span on the right, cut to the angle range
@@ -382,31 +380,44 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     // round ends
     vdisc(t, cx + rm * cosf(V_A0), cy - rm * sinf(V_A0), V_BAND / 2.0f, purple);
     vdisc(t, cx + rm * cosf(V_A1), cy - rm * sinf(V_A1), V_BAND / 2.0f, purple);
-    // five fat, bouncy radial bars (cartoon equalizer), inside the band.
-    // Each bar is a spring chasing the voice level with its own weight, so
-    // they overshoot and wobble like a cartoon.
-    static float pos[V_FAT], vel[V_FAT];
+}
+
+// cx, cy, R: the circle in the target's own pixels (R = outer edge of the band)
+static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
+{
+    uint16_t purple = lv_color_to_u16(lv_color_hex(SPRITES_VOICE_RGB));
+    uint16_t white = 0xFFFF;
+    float ri = R - V_BAND, rm = R - V_BAND / 2.0f;
+    voice_band(t, cx, cy, R, purple);
+    // fat radial bars inside the band, each a spring chasing the voice level
+    // with its own weight. Calmer since 10 Dec (owner: "a bit extreme and
+    // super reactive"): the level goes through an envelope (60 ms attack,
+    // 200 ms release), the springs are nearly critically damped (no
+    // overshoot), the wiggle is small and slow, and bars travel ~65% as far.
+    static float pos[V_FAT], vel[V_FAT], env;
     static int64_t last_us;
     static const float weight[V_FAT] = { 0.7f, 0.85f, 0.95f, 1.0f, 0.9f, 0.8f, 0.7f };
     int64_t now = esp_timer_get_time();
     float dt = last_us ? (now - last_us) / 1e6f : 0.03f;
     last_us = now;
     if (dt > 0.05f) dt = 0.05f;
-    float lvl = s_vhist[s_vhead] / 255.0f;
+    float raw = s_vhist[s_vhead] / 255.0f;
+    env += (raw - env) * (1.0f - expf(-dt / (raw > env ? 0.06f : 0.20f)));
+    float lvl = env;
     float bar_r = 5.0f;                                   // 10 px dots for the thicker band, round ends
     float maxhl = V_BAND / 2.0f - bar_r - 2.0f;           // stays inside the band
     for (int i = 0; i < V_FAT; i++) {
         // a little per-bar wiggle so equal levels don't look like one block
-        float wig = 0.22f * sinf(now / 1e6f * (9.0f + 2.9f * i) + i);   // lively, cartoon
+        float wig = 0.07f * sinf(now / 1e6f * (3.5f + 1.1f * i) + i);   // a gentle sway
         float target = lvl * weight[i] + (lvl > 0.05f ? wig : 0);
         if (target < 0) target = 0;
         for (float left = dt; left > 0; left -= 0.004f) {  // stiff, under-damped: bouncy
             float h = left < 0.004f ? left : 0.004f;
-            vel[i] += (-420.0f * (pos[i] - target) - 7.0f * vel[i]) * h;   // springier: more overshoot
+            vel[i] += (-420.0f * (pos[i] - target) - 34.0f * vel[i]) * h;   // ~0.83 of critical damping
             pos[i] += vel[i] * h;
         }
         float p = pos[i] < 0 ? 0 : pos[i] > 1.15f ? 1.15f : pos[i];
-        float hl = 1.0f + p * maxhl / 1.15f;
+        float hl = 1.0f + p * maxhl * 0.65f / 1.15f;   // ~65% of the old travel
         float a = V_A1 - (V_A1 - V_A0) * (i + 1.0f) / (V_FAT + 1.0f);
         float ca = cosf(a), sa = sinf(a);
         // keep every dot of the bar at least 3 px inside the purple band
@@ -544,9 +555,63 @@ void sprites_set_voice(bool on)
     s_voice_on = on;
 }
 
+// A soft drop shadow under the arc, so it reads as floating over the bubbles
+// and the pal (owner, 10 Dec, mockup arc-shadow-v2): black at 70%, 3 px left
+// and 6 px down, blurred ~5 px. Worked out once per size as an alpha mask;
+// each frame only copies it in under the band (no blur while drawing).
+#define V_SH_DX  (-3)
+#define V_SH_DY  6
+#define V_SH_R   4      // box blur radius; three passes, about a 4.5 px Gaussian
+#define V_SH_OPA 0.70f
+static uint8_t *s_sh;   // w * h alpha
+static int s_sh_w, s_sh_h, s_sh_ox, s_sh_oy;
+
+static void box_pass(uint8_t *a, uint8_t *tmp, int w, int h, int r)
+{
+    for (int y = 0; y < h; y++) {   // across
+        uint8_t *row = a + (size_t)y * w;
+        int sum = 0;
+        for (int x = -r; x <= r; x++) sum += row[x < 0 ? 0 : x >= w ? w - 1 : x];
+        for (int x = 0; x < w; x++) {
+            tmp[(size_t)y * w + x] = (uint8_t)(sum / (2 * r + 1));
+            int xa = x + r + 1, xr = x - r;
+            sum += row[xa >= w ? w - 1 : xa] - row[xr < 0 ? 0 : xr];
+        }
+    }
+    for (int x = 0; x < w; x++) {   // down
+        int sum = 0;
+        for (int y = -r; y <= r; y++) sum += tmp[(size_t)(y < 0 ? 0 : y >= h ? h - 1 : y) * w + x];
+        for (int y = 0; y < h; y++) {
+            a[(size_t)y * w + x] = (uint8_t)(sum / (2 * r + 1));
+            int ya = y + r + 1, yr = y - r;
+            sum += tmp[(size_t)(ya >= h ? h - 1 : ya) * w + x] - tmp[(size_t)(yr < 0 ? 0 : yr) * w + x];
+        }
+    }
+}
+
+static void shadow_make(int w, int h, int ox, int oy)
+{
+    heap_caps_free(s_sh);
+    s_sh = heap_caps_calloc(1, (size_t)w * h, MALLOC_CAP_SPIRAM);
+    uint8_t *tmp = heap_caps_malloc((size_t)w * h, MALLOC_CAP_SPIRAM);
+    uint16_t *px = heap_caps_malloc((size_t)w * h * 2, MALLOC_CAP_SPIRAM);
+    if (!s_sh || !tmp || !px) { heap_caps_free(s_sh); s_sh = NULL; heap_caps_free(tmp); heap_caps_free(px); return; }
+    vtarget_t t = { px, s_sh, w, h };
+    voice_band(&t, 233.0f - ox + V_SH_DX, 233.0f - oy + V_SH_DY, 233.0f - V_INSET, 0);
+    for (int i = 0; i < 3; i++) box_pass(s_sh, tmp, w, h, V_SH_R);
+    for (size_t i = 0; i < (size_t)w * h; i++) s_sh[i] = (uint8_t)(s_sh[i] * V_SH_OPA);
+    heap_caps_free(tmp);
+    heap_caps_free(px);
+    s_sh_w = w; s_sh_h = h; s_sh_ox = ox; s_sh_oy = oy;
+}
+
 void sprites_voice_render(uint16_t *rgb, uint8_t *alpha, int w, int h, int ox, int oy)
 {
-    memset(alpha, 0, (size_t)w * h);
+    if (!s_sh || s_sh_w != w || s_sh_h != h || s_sh_ox != ox || s_sh_oy != oy) shadow_make(w, h, ox, oy);
+    if (s_sh) {   // the shadow first (black, its own alpha); the band covers its middle
+        memset(rgb, 0, (size_t)w * h * 2);
+        memcpy(alpha, s_sh, (size_t)w * h);
+    } else memset(alpha, 0, (size_t)w * h);
     vtarget_t t = { rgb, alpha, w, h };
     voice_draw(&t, 233.0f - ox, 233.0f - oy, 233.0f - V_INSET);
 }

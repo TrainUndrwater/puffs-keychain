@@ -581,7 +581,7 @@ void app_main(void)
             case EV_BTN_NOTE_LONG:   // not posted any more (kept so old builds compile)
                 break;
             case EV_TOUCH:
-                // hearts float up from a tap anywhere on home; on the pal it bounces too (owner, 9 Dec)
+                // a tap on the pal bounces it (owner, 9 Dec; no hearts since 10 Dec)
                 if (!woke_screen && !watch_active() && !watch_just_closed() && !watch_badge_hit((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023)) avatar_tap((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023, ev.arg & 1);
                 break;
             case EV_BTN_PWR:

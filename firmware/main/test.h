@@ -23,7 +23,13 @@ bool test_pcm_load(const int16_t *pcm, size_t n);
 void test_note_chime(int kind);   // 0 end, 1 start, 2 error cue
 bool test_command(const char *cmd, char *reply, size_t reply_n);
 char *test_state_json(void);      // free() it
+bool test_no_history(void);
+int16_t *test_play_buffer(void);   // PUT /api/test/play fills it
+size_t test_play_max(void);
+bool test_play_start(size_t samples);
+const int16_t *test_record(size_t *n);   // the mics while it played (n 0 while still playing)   // "history off": no chat history shown or saved (the guide's screenshots)
 #else
 static inline bool test_boot_down(void) { return false; }
+static inline bool test_no_history(void) { return false; }
 static inline void test_note_chime(int kind) { (void)kind; }
 #endif

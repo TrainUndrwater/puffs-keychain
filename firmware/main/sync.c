@@ -4,6 +4,9 @@
 #include "nav.h"
 #include "wake.h"
 #include "talk.h"
+#include "src/core/lv_refr_private.h"   // lv_obj_redraw, for the screenshot in strips
+#include "src/display/lv_display_private.h"
+#include "src/draw/lv_draw_private.h"
 #include "test.h"
 #include <string.h>
 #include <stdio.h>
@@ -779,6 +782,32 @@ static esp_err_t h_test_audio(httpd_req_t *req)
     test_pcm_start(got / 2);
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
+// PUT /api/test/play: 16 kHz mono PCM played on the speaker as it comes, the
+// real mics recorded meanwhile; GET /api/test/record returns that recording
+static esp_err_t h_test_play(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    int16_t *buf = test_play_buffer();
+    if (!buf) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
+    size_t want = req->content_len, got = 0;
+    if (want > test_play_max() * 2) want = test_play_max() * 2;
+    while (got < want) {
+        int k = httpd_req_recv(req, (char *)buf + got, want - got > 8192 ? 8192 : want - got);
+        if (k == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (k <= 0) return ESP_FAIL;
+        got += k;
+    }
+    if (!test_play_start(got / 2)) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "busy");
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+static esp_err_t h_test_record(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    size_t n;
+    const int16_t *r = test_record(&n);
+    httpd_resp_set_type(req, "application/octet-stream");
+    return httpd_resp_send(req, r ? (const char *)r : "", r ? n * 2 : 0);
+}
 // GET /api/test/state: what it's doing, as JSON
 static esp_err_t h_test_state(httpd_req_t *req)
 {
@@ -794,43 +823,73 @@ static esp_err_t h_test_state(httpd_req_t *req)
 
 // GET /api/screen: what's on the display now, as raw RGB565 (466x466,
 // little-endian; X-Width / X-Height headers). tools/puffs_screen.py makes a PNG.
+// The screen is drawn in one go when 434 KB fits in one block, else in strips
+// of 120 rows, sent as it goes (10 Dec): an open chat often didn't leave that
+// much ("no memory for the snapshot"). Strips can show a faint seam where a
+// scaled image crosses one, so whole is better when it fits. Each strip is the screen and
+// then the top layer (the Watching badge, the listening arc, the green dot)
+// drawn into the same small buffer, so LVGL blends them itself.
+#define SHOT_ROWS 120
+static void shot_strip(lv_obj_t *scr, lv_draw_buf_t *buf, int32_t w, int32_t y0, int32_t rows)
+{
+    lv_area_t a = { 0, y0, w - 1, y0 + rows - 1 };
+    lv_draw_buf_clear(buf, NULL);
+    lv_layer_t layer;
+    lv_layer_init(&layer);
+    layer.draw_buf = buf;
+    layer.buf_area = a;
+    layer.color_format = LV_COLOR_FORMAT_RGB565;
+    layer._clip_area = a;
+    layer.phy_clip_area = a;
+    lv_display_t *disp_old = lv_refr_get_disp_refreshing();
+    lv_display_t *disp = lv_obj_get_display(scr);
+    lv_layer_t *layer_old = disp->layer_head;
+    disp->layer_head = &layer;
+    lv_refr_set_disp_refreshing(disp);
+    lv_obj_redraw(&layer, scr);
+    lv_obj_redraw(&layer, lv_layer_top());
+    while (layer.draw_task_head) {
+        lv_draw_dispatch_wait_for_request();
+        lv_draw_dispatch();
+    }
+    disp->layer_head = layer_old;
+    lv_refr_set_disp_refreshing(disp_old);
+}
+
 static esp_err_t h_screen(httpd_req_t *req)
 {
     if (!authorized(req)) return ESP_OK;
     bsp_display_lock(-1);
-    int64_t t0 = esp_timer_get_time();
-    lv_draw_buf_t *db = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
-    // the top layer too (the Watching badge, the listening arc, the green dot), blended over
-    lv_draw_buf_t *top = db ? lv_snapshot_take(lv_layer_top(), LV_COLOR_FORMAT_ARGB8888) : NULL;
-    if (top && top->header.w == db->header.w && top->header.h == db->header.h) {
-        for (uint32_t y = 0; y < db->header.h; y++) {
-            uint16_t *d = (uint16_t *)(db->data + y * db->header.stride);
-            const uint8_t *t = top->data + y * top->header.stride;
-            for (uint32_t x = 0; x < db->header.w; x++, t += 4) {
-                unsigned a = t[3];
-                if (!a) continue;
-                unsigned p = d[x];
-                unsigned r = ((p >> 11) << 3), g = (((p >> 5) & 63) << 2), bl = ((p & 31) << 3);
-                r = (t[2] * a + r * (255 - a)) / 255; g = (t[1] * a + g * (255 - a)) / 255; bl = (t[0] * a + bl * (255 - a)) / 255;
-                d[x] = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (bl >> 3));
-            }
-        }
-    }
-    if (top) lv_draw_buf_destroy(top);
-    int ms = (int)((esp_timer_get_time() - t0) / 1000);
+    lv_obj_t *scr = lv_screen_active();
+    int32_t w = lv_obj_get_width(scr), h = lv_obj_get_height(scr);
     bsp_display_unlock();
-    if (!db) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory for the snapshot");
-    ESP_LOGI(TAG, "screenshot: %dx%d in %d ms", (int)db->header.w, (int)db->header.h, ms);
-    char w[8], h[8], st[8];
-    snprintf(w, sizeof(w), "%d", (int)db->header.w);
-    snprintf(h, sizeof(h), "%d", (int)db->header.h);
-    snprintf(st, sizeof(st), "%d", (int)db->header.stride);
+    int32_t step = h;
+    lv_draw_buf_t *buf = lv_draw_buf_create(w, h, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
+    if (!buf) {
+        step = SHOT_ROWS;
+        buf = lv_draw_buf_create(w, SHOT_ROWS, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
+    }
+    if (!buf) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory for the snapshot");
+    char ws[8], hs[8], st[8];
+    snprintf(ws, sizeof(ws), "%d", (int)w);
+    snprintf(hs, sizeof(hs), "%d", (int)h);
+    snprintf(st, sizeof(st), "%d", (int)buf->header.stride);
     httpd_resp_set_type(req, "application/octet-stream");
-    httpd_resp_set_hdr(req, "X-Width", w);
-    httpd_resp_set_hdr(req, "X-Height", h);
+    httpd_resp_set_hdr(req, "X-Width", ws);
+    httpd_resp_set_hdr(req, "X-Height", hs);
     httpd_resp_set_hdr(req, "X-Stride", st);
-    esp_err_t r = httpd_resp_send(req, (const char *)db->data, (ssize_t)db->header.stride * db->header.h);
-    lv_draw_buf_destroy(db);
+    int64_t t0 = esp_timer_get_time();
+    esp_err_t r = ESP_OK;
+    for (int32_t y = 0; y < h && r == ESP_OK; y += step) {
+        int32_t rows = h - y < step ? h - y : step;
+        bsp_display_lock(-1);   // one strip at a time: the screen keeps drawing in between
+        shot_strip(scr, buf, w, y, rows);
+        bsp_display_unlock();
+        r = httpd_resp_send_chunk(req, (const char *)buf->data, (ssize_t)buf->header.stride * rows);
+    }
+    if (r == ESP_OK) r = httpd_resp_send_chunk(req, NULL, 0);
+    lv_draw_buf_destroy(buf);
+    ESP_LOGI(TAG, "screenshot: %dx%d in %d ms (%s)", (int)w, (int)h, (int)((esp_timer_get_time() - t0) / 1000), step == h ? "whole" : "strips");
     return r;
 }
 
@@ -842,7 +901,7 @@ static void start_server(void)
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 10240;   // the screenshot renders the screen in this task: the weather card's gradients overflowed 6 KB (10 Dec)
     cfg.lru_purge_enable = true;
-    cfg.max_uri_handlers = 22;
+    cfg.max_uri_handlers = 24;
     if (httpd_start(&s_server, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "http server failed to start");
         return;
@@ -869,6 +928,8 @@ static void start_server(void)
         { .uri = "/api/test",       .method = HTTP_POST, .handler = h_test },
         { .uri = "/api/test/audio", .method = HTTP_PUT,  .handler = h_test_audio },
         { .uri = "/api/test/state", .method = HTTP_GET,  .handler = h_test_state },
+        { .uri = "/api/test/play",  .method = HTTP_PUT,  .handler = h_test_play },
+        { .uri = "/api/test/record", .method = HTTP_GET, .handler = h_test_record },
 #endif
     };
     for (int i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) httpd_register_uri_handler(s_server, &uris[i]);

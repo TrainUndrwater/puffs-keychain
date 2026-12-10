@@ -15,6 +15,8 @@ import email
 import email.policy
 import email.utils
 import re
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import puffs_mail
@@ -68,6 +70,84 @@ def read(mail: "puffs_mail.Mailboxes", mid: str) -> dict:
 
 
 # ------------------------------------------------------------------ Gmail (IMAP)
+# One warm, read-only connection per account, reused between asks (10 Dec: a
+# fresh connect, login, LIST and SELECT for every search and every read cost
+# seconds each, and mail asks ran past the answer budget). A connection idle
+# for a while gets a NOOP first; one that fails is replaced once.
+_POOL: dict[int, dict] = {}
+_POOL_LOCK = threading.Lock()
+
+
+class _Warm:
+    def __init__(self, be):
+        with _POOL_LOCK:
+            self.slot = _POOL.setdefault(id(be), {"c": None, "used": 0.0, "box": None, "lock": threading.Lock()})
+        self.be = be
+
+    def __enter__(self):
+        sl = self.slot
+        sl["lock"].acquire()
+        c = sl["c"]
+        if c is not None and time.time() - sl["used"] > 60:
+            try:
+                c.noop()
+            except Exception:
+                c = None
+        if c is None:
+            sl["c"] = None
+            try:
+                c = self.be._conn()
+                sl["box"] = sl["box"] or _imap_all_mail(c)
+                c.select(sl["box"], readonly=True)
+            except BaseException:
+                sl["lock"].release()   # __exit__ won't run for a failed __enter__
+                raise
+            sl["c"] = c
+        return c
+
+    def __exit__(self, et, ev, tb):
+        sl = self.slot
+        if et is not None:   # something broke: start fresh next time
+            try:
+                if sl["c"] is not None:
+                    sl["c"].logout()
+            except Exception:
+                pass
+            sl["c"] = None
+        sl["used"] = time.time()
+        sl["lock"].release()
+        return False
+
+
+def _imap(be, fn):
+    """fn(conn) on the warm connection; on a dropped one, once more on a fresh one."""
+    for attempt in (0, 1):
+        try:
+            with _Warm(be) as c:
+                return fn(c)
+        except (OSError, EOFError) + _imap_errors() as e:
+            if attempt or isinstance(e, puffs_mail.MailError):
+                raise
+
+
+def _imap_errors() -> tuple:
+    import imaplib
+    return (imaplib.IMAP4.abort,)
+
+
+def warm(mail: "puffs_mail.Mailboxes") -> None:
+    """Open the Gmail connections ahead of the first ask (in the background)."""
+    def go():
+        for name in list(mail.backends):
+            be = mail.get(name)
+            if isinstance(be, puffs_mail.GmailImap):
+                try:
+                    _imap(be, lambda c: c.noop())
+                except Exception:
+                    pass
+    threading.Thread(target=go, daemon=True).start()
+
+
 def _imap_all_mail(c) -> str:
     typ, rows = c.list()
     for r in rows or []:
@@ -78,9 +158,11 @@ def _imap_all_mail(c) -> str:
 
 
 def _imap_search(be, account, query, days, unread_only, limit):
-    c = be._conn()
-    try:
-        c.select(_imap_all_mail(c), readonly=True)
+    return _imap(be, lambda c: _imap_search_on(c, account, query, days, unread_only, limit))
+
+
+def _imap_search_on(c, account, query, days, unread_only, limit):
+    if True:
         raw = f"newer_than:{days}d" + (" is:unread" if unread_only else "") + " -in:drafts -in:sent"
         if query.strip():
             raw = query.strip() + " " + raw
@@ -113,29 +195,19 @@ def _imap_search(be, account, query, days, unread_only, limit):
         return [{"id": f"{account}|{m['_uid']}", "account": account, "from": m.get("from", ""),
                  "subject": m.get("subject", ""), "snippet": m.get("snippet", ""), "unread": m["unread"],
                  "ts": m.get("ts", 0)} for m in msgs]
-    finally:
-        try:
-            c.logout()
-        except Exception:
-            pass
 
 
 def _imap_read(be, account, uid):
     if not uid.isdigit():
         raise puffs_mail.MailError("bad message id")
-    c = be._conn()
-    try:
-        c.select(_imap_all_mail(c), readonly=True)
+
+    def fetch(c):
         typ, d = c.uid("FETCH", uid, "(BODY.PEEK[]<0.60000>)")
-        raw = next((p[1] for p in d or [] if isinstance(p, tuple)), b"")
-        if not raw:
-            raise puffs_mail.MailError("that message is gone")
-        return _message(account, email.message_from_bytes(raw, policy=email.policy.default))
-    finally:
-        try:
-            c.logout()
-        except Exception:
-            pass
+        return next((p[1] for p in d or [] if isinstance(p, tuple)), b"")
+    raw = _imap(be, fetch)
+    if not raw:
+        raise puffs_mail.MailError("that message is gone")
+    return _message(account, email.message_from_bytes(raw, policy=email.policy.default))
 
 
 def _body(m) -> str:
@@ -171,8 +243,10 @@ def _message(account, m) -> dict:
 def _jmap_search(be, account, query, days, unread_only, limit):
     s = be._session()
     since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    roles = be._call(s["api"], [["Mailbox/get", {"accountId": s["acct"], "properties": ["role"]}, "m"]])["m"]["list"]
-    skip = [m["id"] for m in roles if m.get("role") in ("drafts", "sent", "trash", "junk")]
+    skip = s.get("skip_boxes")
+    if skip is None:   # once per session: the folders a search leaves out
+        roles = be._call(s["api"], [["Mailbox/get", {"accountId": s["acct"], "properties": ["role"]}, "m"]])["m"]["list"]
+        skip = s["skip_boxes"] = [m["id"] for m in roles if m.get("role") in ("drafts", "sent", "trash", "junk")]
     f = {"after": since}
     if skip:
         f["inMailboxOtherThan"] = skip
@@ -180,12 +254,15 @@ def _jmap_search(be, account, query, days, unread_only, limit):
         f["text"] = query.strip()
     if unread_only:
         f["notKeyword"] = "$seen"
-    q = be._call(s["api"], [["Email/query", {"accountId": s["acct"], "filter": f, "limit": limit,
-                                             "sort": [{"property": "receivedAt", "isAscending": False}]}, "q"]])["q"]["ids"]
-    if not q:
+    # the query and the get in one round trip (a JMAP back-reference)
+    r = be._call(s["api"], [["Email/query", {"accountId": s["acct"], "filter": f, "limit": limit,
+                                             "sort": [{"property": "receivedAt", "isAscending": False}]}, "q"],
+                            ["Email/get", {"accountId": s["acct"],
+                                           "#ids": {"resultOf": "q", "name": "Email/query", "path": "/ids"},
+                                           "properties": ["from", "subject", "receivedAt", "preview", "keywords"]}, "g"]])
+    if not r["q"]["ids"]:
         return []
-    g = be._call(s["api"], [["Email/get", {"accountId": s["acct"], "ids": q,
-                                           "properties": ["from", "subject", "receivedAt", "preview", "keywords"]}, "g"]])["g"]
+    g = r["g"]
     out = []
     for e in g.get("list", []):
         frm = (e.get("from") or [{}])[0]

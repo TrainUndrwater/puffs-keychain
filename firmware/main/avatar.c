@@ -1126,115 +1126,7 @@ bool avatar_pal_blur(uint16_t *dst, int S)
 }
 
 // ------------------------------------------------------------ tap on the pal
-// A squash-and-stretch bounce and a few hearts floating up (owner, 9 Dec).
-#define HEART_N  12   // at most this many on screen; more taps reuse the oldest
-static lv_obj_t *s_heart[HEART_N];
-static int s_heart_next;
-// The puffy 3D heart (approved 9 Dec) comes ready-made (heart3d.c) and is
-// scaled down here once into every size the hearts take, 2 px apart: each
-// frame just picks one, so nothing is scaled while drawing (scaling while
-// drawing left a stray line at band edges now and then).
-extern const int heart3d_px;
-extern const uint8_t heart3d[];
-#define HEART_MIN 14
-#define HEART_MAX 72
-#define HEART_SIZES ((HEART_MAX - HEART_MIN) / 2 + 1)
-static lv_image_dsc_t s_heart_dsc[HEART_SIZES];
-static uint8_t *s_heart_px;   // all sizes, one block
-typedef struct { int16_t cx, cy, rise, wob, s0, s1; float ph; } heart_fly_t;
-static heart_fly_t s_fly[HEART_N];
-
-static void heart_make(void)
-{
-    size_t total = 0;
-    for (int k = 0; k < HEART_SIZES; k++) { int n = HEART_MIN + 2 * k; total += (size_t)n * n * 4; }
-    s_heart_px = heap_caps_malloc(total, MALLOC_CAP_SPIRAM);
-    if (!s_heart_px) return;
-    const int M = heart3d_px;
-    uint8_t *o = s_heart_px;
-    for (int k = 0; k < HEART_SIZES; k++) {
-        int n = HEART_MIN + 2 * k;
-        for (int y = 0; y < n; y++)
-            for (int x = 0; x < n; x++) {   // area average, colour weighted by alpha
-                int x0 = x * M / n, x1 = (x + 1) * M / n, y0 = y * M / n, y1 = (y + 1) * M / n;
-                uint32_t sb = 0, sg = 0, sr = 0, sa = 0, cnt = 0;
-                for (int v = y0; v < y1; v++)
-                    for (int u = x0; u < x1; u++) {
-                        const uint8_t *p = heart3d + ((size_t)v * M + u) * 4;
-                        sb += p[0] * p[3]; sg += p[1] * p[3]; sr += p[2] * p[3]; sa += p[3]; cnt++;
-                    }
-                uint8_t *q = o + ((size_t)y * n + x) * 4;
-                if (sa) { q[0] = sb / sa; q[1] = sg / sa; q[2] = sr / sa; } else q[0] = q[1] = q[2] = 0;
-                q[3] = cnt ? sa / cnt : 0;
-            }
-        s_heart_dsc[k] = (lv_image_dsc_t){
-            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = n, .h = n, .stride = n * 4 },
-            .data_size = (uint32_t)n * n * 4, .data = o,
-        };
-        o += (size_t)n * n * 4;
-    }
-}
-
-// one animation drives each heart: up, a little sway, a little bigger, fading at the end
-static void heart_fly(void *o, int32_t v)   // v: 0..1000
-{
-    int i = (int)(intptr_t)lv_obj_get_user_data(o);
-    const heart_fly_t *f = &s_fly[i];
-    float t = v / 1000.0f, up = 1 - (1 - t) * (1 - t);   // ease out
-    int size = f->s0 + (int)((f->s1 - f->s0) * t);
-    int k = (size - HEART_MIN + 1) / 2;
-    k = k < 0 ? 0 : k >= HEART_SIZES ? HEART_SIZES - 1 : k;
-    if (lv_image_get_src(o) != &s_heart_dsc[k]) lv_image_set_src(o, &s_heart_dsc[k]);
-    int n = HEART_MIN + 2 * k;
-    lv_obj_set_pos(o, f->cx - n / 2 + (int)(f->wob * sinf(f->ph + t * 6.0f)), f->cy - n / 2 - (int)(f->rise * up));
-    int opa = t < 0.06f ? (int)(255 * t / 0.06f) : t > 0.67f ? (int)(255 * (1 - t) / 0.33f) : 255;   // fades in the last third
-    lv_obj_set_style_opa(o, opa, 0);
-}
-static void heart_done(lv_anim_t *a) { lv_obj_add_flag(a->var, LV_OBJ_FLAG_HIDDEN); }
-
-static void hearts_burst(int tx, int ty)   // display lock held
-{
-    if (!s_heart_px) heart_make();
-    if (!s_heart_px) return;
-    int n = 6 + (int)(esp_random() % 4);   // 6 to 9
-    for (int j = 0; j < n; j++) {
-        int i = s_heart_next;
-        s_heart_next = (s_heart_next + 1) % HEART_N;
-        if (!s_heart[i]) {
-            s_heart[i] = lv_image_create(s_scr);
-            lv_image_set_src(s_heart[i], &s_heart_dsc[0]);
-            lv_obj_remove_flag(s_heart[i], LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_set_user_data(s_heart[i], (void *)(intptr_t)i);
-        }
-        lv_obj_t *h = s_heart[i];
-        lv_anim_delete(h, NULL);
-        lv_obj_move_foreground(h);
-        // scattered round where you tapped, out to 70-110 px (owner, 9 Dec)
-        float ang = (esp_random() % 628) / 100.0f, rad = 70 + (int)(esp_random() % 41) * ((j % 3) ? 1.0f : 0.4f);
-        int cx = tx + (int)(rad * cosf(ang)), cy = ty + (int)(rad * sinf(ang));
-        int size = 14 + (int)(esp_random() % 47);   // 14..60 px
-        heart_fly_t *f = &s_fly[i];
-        f->cx = cx;
-        f->cy = cy;
-        f->rise = 60 + (int)(esp_random() % 61);
-        f->wob = 4 + (int)(esp_random() % 9);
-        f->ph = (esp_random() % 628) / 100.0f;
-        f->s0 = size;
-        f->s1 = size * 118 / 100;
-        lv_obj_set_style_opa(h, LV_OPA_TRANSP, 0);
-        heart_fly(h, 0);
-        lv_obj_remove_flag(h, LV_OBJ_FLAG_HIDDEN);
-        lv_anim_t a;
-        lv_anim_init(&a);
-        lv_anim_set_var(&a, h);
-        lv_anim_set_exec_cb(&a, heart_fly);
-        lv_anim_set_values(&a, 0, 1000);
-        lv_anim_set_delay(&a, j * 70);
-        lv_anim_set_duration(&a, 2500 + (int)(esp_random() % 500));   // longer on screen (owner, 9 Dec)
-        lv_anim_set_completed_cb(&a, heart_done);
-        lv_anim_start(&a);
-    }
-}
+// A squash-and-stretch bounce (owner, 9 Dec). The floating hearts are gone (owner, 10 Dec).
 
 static void anim_zoom_xy(void *o, int32_t v)
 {
@@ -1260,7 +1152,6 @@ void avatar_tap(int x, int y, bool on_pal)
         lv_anim_set_duration(&a, 420);
         lv_anim_start(&a);
     }
-    hearts_burst(x, y);   // hearts for a tap anywhere on home (owner, 9 Dec)
     bsp_display_unlock();
 }
 

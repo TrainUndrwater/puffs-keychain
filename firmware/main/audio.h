@@ -65,3 +65,4 @@ const int16_t *audio_ptt_peek(size_t *samples);
 // Speaker output for spoken replies (mono 16-bit at CONFIG_PUFFS_SAMPLE_RATE).
 void audio_speaker_on(bool on);
 void audio_play(const int16_t *samples, size_t n);
+void audio_play_raw(const int16_t *samples, size_t n);   // test hooks only: no voice gain

@@ -24,6 +24,7 @@
 #include "avatar.h"
 #include "storage.h"
 #include "wallclock.h"
+#include "test.h"
 
 static const char *TAG = "talk";
 static volatile bool s_hush;   // Messages swiped away: stop speaking this answer
@@ -81,9 +82,10 @@ static void replied(void)
 // the upload, the Wi-Fi or the Mac (owner, 10 Dec)
 static int64_t s_t_start, s_t_sent, s_t_headers;
 // The Mac speaks within 5 s, or says "Checking your mail." and answers within
-// 15 s more (it says "took too long" itself past that); this is the backstop
-// for a Mac that went quiet: 20 s with nothing arriving ends the ask
-#define REPLY_WAIT_MS 20000
+// 30 s more (15 s for the calendar or the web; it says "took too long" itself
+// past that); this is the backstop for a Mac that went quiet: 40 s with
+// nothing arriving ends the ask (was 20 s; mail needs longer, owner 10 Dec)
+#define REPLY_WAIT_MS 40000
 static void fail_why(const char *code, const char *msg)
 {
     snprintf(s_err, sizeof(s_err), "%s", msg);
@@ -506,7 +508,7 @@ static void clock_text(char *out, size_t n, const struct tm *tm)   // "5:15 PM"
 
 void talk_log_exchange(const char *you, const char *claude)
 {
-    if (!storage_ready() || !claude || !*claude) return;
+    if (!storage_ready() || !claude || !*claude || test_no_history()) return;
     time_t now = time(NULL);
     struct tm tm;
     localtime_r(&now, &tm);

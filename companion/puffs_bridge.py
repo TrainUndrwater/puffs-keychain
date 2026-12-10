@@ -389,6 +389,15 @@ TEST_ONLY = False   # --test: a second bridge just for the tests (canned replies
 TEST_HEARD: list[dict] = []   # the newest transcripts, for the tests to check
 
 
+# made-up cards for the guide's screenshots (test bridge, "guide" mode only)
+GUIDE_WATCH = {"count": 1, "items": [
+    {"id": "g1", "title": "Book club - Sam", "source": "Mail", "to": "Sam", "kind": "", "age_min": 12,
+     "question": "Sam asked if Thursday at 7 still works for book club. Want me to draft a yes?"}],
+    "drafts": [], "watches": [{"id": "jg1", "title": "Weekend plan", "line": "Working on it - 2 min",
+                              "status": "Still working on it. Tap Stop to cancel."}],
+    "settings": {"every": 15}, "last_check_min": 1, "notes": []}
+
+
 def test_mock_mode() -> str:
     if TEST_MOCK["mode"] and time.time() < TEST_MOCK["until"]:
         return TEST_MOCK["mode"]
@@ -405,6 +414,21 @@ def test_mock_stream(question: str):
         yield "filler", "Looking that up."
         time.sleep(1.0)
     yield "result", {"state": "idle", "show": "Test reply", "done": True, "tone": "neutral"}
+    if mode == "guide":   # made-up answers for the guide's screenshots (tools/puffs_guide_shots.py)
+        q = question.lower()
+        if "weather" in q:
+            yield "say", "Tomorrow looks sunny and mild, with a high of 68 and a light breeze in the afternoon."
+        elif "remember" in q:
+            yield "say", "Got it. I'll remember that you like oat milk in your coffee."
+            yield "note", "Saved to memory"
+        elif "pack" in q or "list" in q:
+            yield "say", "Here's what to bring.\n- A warm jacket.\n- Snacks for the drive.\n- A charger for your phone."
+        elif "plan" in q or "trip" in q:
+            yield "say", "Sure, I'll put a weekend plan together on the Mac and let you know when it's ready."
+            yield "note", "Working on it on the Mac"
+        else:
+            yield "say", "Happy to help. Ask me anything."
+        return
     if mode == "list":
         yield "say", "Here are three things.\n- The blue box is on the shelf.\n- The red kite needs string.\n- The garden gate squeaks."
     elif mode == "long":
@@ -694,7 +718,10 @@ class Brain:
         return answer
 
     ANSWER_BUDGET = 5.0    # seconds for Claude to start answering (owner, 10 Dec: "not gonna wait 30 seconds")
-    SLOW_BUDGET = 15.0     # ...when it needs mail, the calendar or the web, after saying it's checking
+    SLOW_BUDGET = 15.0     # ...when it needs the calendar or the web, after saying it's checking
+    MAIL_BUDGET = 30.0     # ...and mail, which takes longest (owner, 10 Dec: mail asks kept timing out)
+    RETRY_WORDS = re.compile(r"^\W*(yes|yeah|yep|sure|ok(ay)?|please)?\W*(please\W*)?(try( it| that)? again|"
+                             r"retry|again|go ahead|yes|yeah|yep|sure|ok(ay)?|do it|please do)\b[\w\s,.!']{0,24}$", re.I)
     SLOW_TOOLS = {"mail_search": "Checking your mail.", "mail_read": "Checking your mail.",
                   "calendar": "Checking your calendar.", "web_search": "Looking that up.",
                   "web_fetch": "Looking that up."}
@@ -711,21 +738,40 @@ class Brain:
         # nothing arriving, and the keychain showed "Empty reply" (10 Dec)
         client = anthropic.Anthropic(timeout=40.0, max_retries=1)
         self._drop_old_thinking()
+        # "Yes" / "try again" after a timeout retries THAT request (owner, 10 Dec:
+        # the timed-out mail ask was dropped from the history, so "yes, try
+        # again" got an answer about the topic before it)
+        timed_out = getattr(self, "timed_out", None)
+        self.timed_out = None
+        if timed_out and time.time() - timed_out[1] < 600 and self.RETRY_WORDS.match(text.strip()):
+            log(f"claude: retrying the ask that took too long ({text.strip()!r})")
+            text = f"{text.strip()} (Trying again: {timed_out[0]})"
         start = len(self.history)
         self.history.append({"role": "user", "content": text})
         try:
             yield from self._api_turn(client, text)
         except TookTooLong as e:
-            del self.history[start:]   # nothing half-done left behind
             log(f"claude: gave up after {e}")
-            yield "say", "Sorry, that took too long. Try again?"
+            yield from self._gave_up(start, text)
         except Exception as e:
-            del self.history[start:]   # a failed turn leaves nothing half-done behind
             if "Timeout" in type(e).__name__:   # a round stalled past what was left of the budget
                 log(f"claude: gave up, {type(e).__name__}")
-                yield "say", "Sorry, that took too long. Try again?"
+                yield from self._gave_up(start, text)
                 return
+            del self.history[start:]   # a failed turn leaves nothing half-done behind
             raise
+
+    def _gave_up(self, start: int, text: str):
+        """The turn ran out of time: keep the question (not the half-done tool
+        calls) and the "took too long" in the history, so the next turn knows
+        what "try again" means."""
+        del self.history[start:]
+        line = "Sorry, that took too long. Try again?"
+        self.history.append({"role": "user", "content": text})
+        self.history.append({"role": "assistant", "content": [{"type": "text", "text":
+                             f"(That took too long to look up, so I said: {line})"}]})
+        self.timed_out = (text, time.time())
+        yield "say", line
 
     def _drop_old_thinking(self):
         """Thinking blocks are bound to the system prompt they were made under, and
@@ -835,7 +881,8 @@ class Brain:
                         line = self.SLOW_TOOLS.get(getattr(event.content_block, "name", ""))
                         if line and not st["said"] and not checking:
                             checking = True
-                            st["deadline"] = time.time() + self.SLOW_BUDGET
+                            st["deadline"] = time.time() + (self.MAIL_BUDGET if line.startswith("Checking your mail")
+                                                            else self.SLOW_BUDGET)
                             log(f"claude: {line} ({time.time() - t0:.1f}s)")
                             yield "filler", line   # spoken while it waits, never shown in the bubble
                         continue
@@ -1507,6 +1554,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
         def _watch(self, method: str, path: str, q: dict):
             """The keychain's "waiting on you" queue. Puffs never sends mail:
             a yes makes one draft per item, a change replaces it in place."""
+            if watcher is None and TEST_ONLY and test_mock_mode() == "guide" and path == "/watch":
+                return self._reply(200, json.dumps(GUIDE_WATCH).encode(), "application/json")
             if watcher is None:
                 return self._reply(404, b"watching is off")
             iid = (q.get("id") or [""])[0][:40]
@@ -1746,7 +1795,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if question:
                 # the echo: what the Mac heard, on screen before Claude answers
                 self._frame(b"T", echo_line(question).encode())
-                if weather and WEATHER_WORDS.search(question):
+                if weather and WEATHER_WORDS.search(question) and not TEST_ONLY:   # never the real weather in tests
                     card = weather.for_question()
                     if card:   # Puffs' answer in the chat is the card; the voice says one line
                         self._frame(b"F", json.dumps(card, ensure_ascii=False).encode())
@@ -1778,6 +1827,9 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 for kind, value in parts:
                     if kind == "pose":   # Claude is doing work, not talking: laptop pose
                         self._frame(b"P", str(value).encode())
+                        continue
+                    if kind == "note":   # test mode: a quiet note in the chat
+                        self._frame(b"N", str(value).encode())
                         continue
                     if kind == "result":
                         tone = value.get("tone") if value.get("tone") in TONES else None
@@ -1819,7 +1871,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 self._frame(b"R", json.dumps({"state": "watch", "show": device_text(prop["plan"]) or "",
                                               "done": True, "watch": prop["id"]}).encode())
                 log(f"watch proposed to the keychain: {prop['id']}")
-            if weather and question and WEATHER_WORDS.search(question) and not weather_card_sent:
+            if weather and question and WEATHER_WORDS.search(question) and not weather_card_sent \
+                    and not test_mock_mode():   # the test bridge's made-up answers get no real weather card
                 w = weather.for_device()
                 if w:
                     self._frame(b"S", w["text"].encode())   # shown after the answer

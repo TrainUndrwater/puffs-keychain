@@ -294,14 +294,61 @@ static inline int16_t voice_gain(int16_t s)
     return (int16_t)(y * 32767);
 }
 
+#if CONFIG_PUFFS_TEST_HOOKS
+// As it comes, no voice gain: the test sweep that measures the speaker
+void audio_play_raw(const int16_t *samples, size_t n)
+{
+    if (!s_spk) return;
+    static int16_t st[512 * 2];
+    while (n) {
+        size_t k = n > 512 ? 512 : n;
+        for (size_t i = 0; i < k; i++) st[2 * i] = st[2 * i + 1] = samples[i];
+        esp_codec_dev_write(s_spk, st, k * 2 * sizeof(int16_t));
+        samples += k;
+        n -= k;
+    }
+}
+#endif
+
+// Loudness compensation keyed to the volume (owner, 10 Dec; as phones do):
+// quiet, the ear loses the low end first, so the lowest band this speaker
+// really plays (~1 kHz; measured 10 Dec, nothing much below 800 Hz) gets up
+// to +6 dB at 10% volume, tapering to none at 70% and up, where more would
+// only push the little driver into distortion. The whole voice comes down by
+// half the boost so the peaks keep their headroom under the soft knee.
+static float s_lc_b[3], s_lc_a[2], s_lc_x[2], s_lc_y[2], s_lc_pre = 1.0f;
+static int s_lc_vol = -1;
+static void loudness_setup(int vol)
+{
+    float db = vol >= 70 ? 0.0f : 6.0f * (70 - vol) / 60.0f;
+    if (db > 6.0f) db = 6.0f;
+    float A = powf(10.0f, db / 40.0f), w = 2 * (float)M_PI * 1000.0f / SAMPLE_RATE, al = sinf(w) / (2 * 0.9f);
+    float a0 = 1 + al / A;
+    s_lc_b[0] = (1 + al * A) / a0; s_lc_b[1] = -2 * cosf(w) / a0; s_lc_b[2] = (1 - al * A) / a0;
+    s_lc_a[0] = -2 * cosf(w) / a0; s_lc_a[1] = (1 - al / A) / a0;
+    s_lc_pre = powf(10.0f, -db / 40.0f);
+    s_lc_vol = vol;
+    ESP_LOGI(TAG, "loudness: +%.1f dB at 1 kHz for volume %d%%", db, vol);
+}
+static inline int16_t loudness(int16_t s)
+{
+    float x = s * s_lc_pre;
+    float y = s_lc_b[0] * x + s_lc_b[1] * s_lc_x[0] + s_lc_b[2] * s_lc_x[1] - s_lc_a[0] * s_lc_y[0] - s_lc_a[1] * s_lc_y[1];
+    s_lc_x[1] = s_lc_x[0]; s_lc_x[0] = x;
+    s_lc_y[1] = s_lc_y[0]; s_lc_y[0] = y;
+    if (y > 32767) y = 32767; else if (y < -32768) y = -32768;
+    return (int16_t)y;
+}
+
 void audio_play(const int16_t *samples, size_t n)
 {
     if (!s_spk || audio_incognito()) return;
+    if (audio_volume() != s_lc_vol) loudness_setup(audio_volume());
     // The codec runs 2-channel; duplicate mono into both.
     static int16_t st[512 * 2];
     while (n) {
         size_t k = n > 512 ? 512 : n;
-        for (size_t i = 0; i < k; i++) st[2 * i] = st[2 * i + 1] = voice_gain(samples[i]);
+        for (size_t i = 0; i < k; i++) st[2 * i] = st[2 * i + 1] = voice_gain(loudness(samples[i]));
         esp_codec_dev_write(s_spk, st, k * 2 * sizeof(int16_t));
         samples += k;
         n -= k;
@@ -322,7 +369,10 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
     float *m;
     int n;
     if (style == 1) {   // Settings > Chimes: Bubble
-    const float dur = 0.16f, f0 = rising ? 500.0f : 800.0f, f1 = rising ? 900.0f : 450.0f;
+    // louder since 10 Dec (owner: "almost imperceptible"): higher, where the
+    // little speaker is loud (700-1250 Hz, was 450-900), a touch longer,
+    // with some 2nd and 3rd harmonic for presence
+    const float dur = 0.22f, f0 = rising ? 700.0f : 1150.0f, f1 = rising ? 1250.0f : 650.0f;
     const int body = (int)(SAMPLE_RATE * dur);
     n = lead + body + SAMPLE_RATE * 80 / 1000;
     m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
@@ -332,7 +382,7 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
         float u = (float)i / body;
         float f = f0 * powf(f1 / f0, u);   // a geometric glide
         ph += 2 * (float)M_PI * f / SAMPLE_RATE;
-        m[lead + i] = sinf(ph) * powf(sinf((float)M_PI * u), 1.5f);
+        m[lead + i] = (sinf(ph) + 0.25f * sinf(2 * ph) + 0.1f * sinf(3 * ph)) * sinf((float)M_PI * u);
     }
     } else {   // Kalimba (the default)
     static const float hz[3] = { 523.25f, 659.26f, 783.99f };   // MIDI 72, 76, 79
@@ -356,7 +406,11 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
     for (int i = 0; i < n; i++) peak = fmaxf(peak, fabsf(m[i]));
     int16_t *buf = heap_caps_malloc(n * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
     if (!buf) { free(m); return 0; }
-    float k = 0.6f * 32767 * gain / peak;   // the peak at 0.6 of full scale (more for the "your turn" one)
+    // the peak at 0.6 of full scale (more for the "your turn" one). Bubble at
+    // 0.40: measured with the keychain's own mics (10 Dec), the old bubble was
+    // 16 dB quieter than Kalimba (-37.7 vs -21.9 dBFS); the new one at 0.85
+    // was 8 dB louder (-13.8), so 0.40 lands about 1.5 dB over Kalimba
+    float k = fminf(0.92f, (style == 1 ? 0.40f : 0.6f) * gain) * 32767 / peak;
     for (int i = 0; i < n; i++) {
         float x = m[i] * k;
         if (x > 30000) x = 30000; else if (x < -30000) x = -30000;

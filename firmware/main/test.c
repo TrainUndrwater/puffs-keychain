@@ -33,6 +33,9 @@ static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
 // ---- BOOT
 static volatile int64_t s_boot_until;
+static bool s_no_history;   // "history off": the chat starts empty and nothing is saved to the card
+bool test_no_history(void) { return s_no_history; }
+
 bool test_boot_down(void) { return now_ms() < s_boot_until; }
 
 // ---- audio in place of the mics
@@ -41,8 +44,47 @@ static volatile size_t s_pcm_n, s_pcm_pos;
 static volatile bool s_fake_mics;  // the room is replaced by a quiet noise floor
 static uint32_t s_rng = 12345;
 
+// PUT /api/test/play: a clip played on the speaker as it comes, the real mics
+// recorded meanwhile (GET /api/test/record): measures the speaker (10 Dec)
+#define TEST_REC_MAX (16000 * 16)
+static int16_t *s_rec, *s_play;
+static volatile size_t s_rec_n, s_play_n;
+static volatile bool s_rec_on;
+
+static void play_task(void *arg)
+{
+    (void)arg;
+    s_rec_n = 0;
+    s_rec_on = true;
+    vTaskDelay(pdMS_TO_TICKS(300));   // some room before the sound
+    audio_speaker_on(true);
+    audio_play_raw(s_play, s_play_n);
+    vTaskDelay(pdMS_TO_TICKS(500));
+    audio_speaker_on(false);
+    s_rec_on = false;
+    ESP_LOGI(TAG, "played %.1f s, recorded %.1f s", s_play_n / 16000.0, s_rec_n / 16000.0);
+    vTaskDelete(NULL);
+}
+
+int16_t *test_play_buffer(void)
+{
+    if (!s_play) s_play = heap_caps_malloc(TEST_REC_MAX * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (!s_rec) s_rec = heap_caps_malloc(TEST_REC_MAX * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    return s_play && s_rec ? s_play : NULL;
+}
+size_t test_play_max(void) { return TEST_REC_MAX - 16000; }
+bool test_play_start(size_t n)
+{
+    if (s_rec_on || !s_play) return false;
+    s_play_n = n;
+    return xTaskCreatePinnedToCore(play_task, "testplay", 4096, NULL, 8, NULL, 1) == pdPASS;
+}
+const int16_t *test_record(size_t *n) { *n = s_rec_on ? 0 : s_rec_n; return s_rec; }
+
 void test_audio_frame(int16_t *in, int frames, int channels)
 {
+    if (s_rec_on && s_rec)   // the real mics, before any test audio replaces them
+        for (int i = 0; i < frames && s_rec_n < TEST_REC_MAX; i++) s_rec[s_rec_n++] = in[i * channels];
     size_t n = s_pcm_n, pos = s_pcm_pos;
     if (!s_fake_mics && pos >= n) return;   // the real mics
     for (int i = 0; i < frames; i++) {
@@ -207,6 +249,7 @@ bool test_command(const char *cmd, char *reply, size_t reply_n)
     if (sscanf(cmd, "volume %d", &a) == 1) { audio_set_volume(a, false); return true; }
     if (!strcmp(cmd, "reset_counters")) { for (int k = 0; k < 3; k++) atomic_store(&s_chimes[k], 0); return true; }
     if (sscanf(cmd, "show %23s", w) == 1) return nav_show(w);
+    if (sscanf(cmd, "history %23s", w) == 1) { s_no_history = !strcmp(w, "off"); return true; }
     if (!strcmp(cmd, "reboot")) { esp_restart(); return true; }
     snprintf(reply, reply_n, "{\"ok\":false,\"error\":\"unknown command\"}");
     return false;

@@ -34,6 +34,7 @@
 #include "board.h"
 #include "esp_wifi.h"
 #include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
+#include "test.h"
 
 LV_FONT_DECLARE(puffs_font_bold_22);
 // Inter (rsms/inter v4.1, SIL OFL): iOS-like bold titles and semibold labels
@@ -1826,7 +1827,7 @@ static char *s_card_json;   // this answer's weather card, saved with it ("W <js
 
 static void chat_save(const char *you, const char *claude)
 {
-    if (!storage_ready() || !you || !claude || !*claude) return;
+    if (!storage_ready() || !you || !claude || !*claude || test_no_history()) return;
     FILE *f = fopen(CHAT_FILE, "a");
     if (!f) return;
     fprintf(f, "T %lld\n", (long long)time(NULL));
@@ -1871,6 +1872,7 @@ static void chat_restore_once(void)
     static bool done;
     if (done || !s_chat_list || !storage_ready()) return;
     done = true;
+    if (test_no_history()) return;
     if (s_chat_count) return;   // a conversation already started this boot
     FILE *f = fopen(CHAT_FILE, "r");
     if (!f) return;
@@ -2244,6 +2246,17 @@ bool nav_show(const char *what)
                 lv_obj_scroll_to_view_recursive(lv_obj_get_child(card, lv_obj_get_child_count(card) - 1), LV_ANIM_OFF);
                 break;
             }
+        }
+        bsp_display_unlock();
+        return true;
+    }
+    if (!strcmp(what, "chatfit") && s_chat_list) {   // the newest row's bottom near the screen's bottom (guide shots)
+        bsp_display_lock(-1);
+        uint32_t n = lv_obj_get_child_count(s_chat_list);
+        if (n) {
+            lv_area_t a;
+            lv_obj_get_coords(lv_obj_get_child(s_chat_list, n - 1), &a);
+            lv_obj_scroll_by(s_chat_list, 0, 400 - a.y2, LV_ANIM_OFF);
         }
         bsp_display_unlock();
         return true;

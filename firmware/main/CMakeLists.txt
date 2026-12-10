@@ -11,7 +11,7 @@ idf_component_register(
         "audio.c"
         "icon_incognito.c"
         "avatar.c"
-        "heart3d.c" "zzz.c"
+        "zzz.c"
         "vplay.c"
         "selftest.c"
         "sync.c"

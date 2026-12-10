@@ -33,7 +33,36 @@ KEYCHAIN = {
     "target_dbfs": -19.0,    # speech level (RMS of the voiced part)
     "limit": 0.42,           # peak ceiling; the keychain doubles it, its soft knee starts at 0.7
 }
-PRESETS = {"keychain": KEYCHAIN}
+# Measured 10 Dec with the keychain's own mics (tools/speaker_measure.py, a
+# sine sweep at 0.1 of full scale): the speaker makes almost nothing below
+# ~800 Hz (-30 to -60 dB against its peak), rises steeply through 1-1.25 kHz,
+# peaks at 1.6-2 kHz, dips ~11 dB at 2.5-3.2 kHz, comes back at 4-5 kHz and
+# falls off above 6 kHz. Below ~800 Hz what you hear is mostly distortion
+# (harmonics louder than the tone itself): so the old 350 Hz warmth and the
+# virtual-bass harmonics (170-520 Hz) mostly made crackle, and the 2 kHz
+# peak is the "tinny" part. The new presets keep energy where the speaker
+# works: a steep high-pass below it, warmth as high as it can go (~1 kHz,
+# the bottom of what it plays), the 1.8 kHz peak cut, the 2.8 kHz dip
+# filled a little, and peaks kept ~3 dB under the keychain's soft knee.
+# The maker's curves for this speaker (Waveshare "8 ohm 2 W Speaker B", the
+# 2030 sealed cavity) agree: impedance peak (F0) at ~1.25 kHz, output falling
+# ~24 dB/octave below it, a +8 dB peak at 1.3-1.4 kHz, flat 2-7 kHz. In the
+# keychain's case the peak sits higher (1.6-2 kHz, measured), so the measured
+# numbers win. To re-tune for another speaker: run tools/speaker_measure.py
+# and move highpass_hz (about half an octave under F0), warmth_hz (the bottom
+# of the usable range) and peak_hz/peak_db (the measured peak).
+WARM = {
+    "highpass_hz": 600, "highpass_order": 4,   # ~half an octave under F0: less excursion, less crackle
+    "bass_harmonics": 0.0,
+    "warmth_hz": 1000, "warmth_db": 6.0, "warmth_q": 0.9,
+    "peak_hz": 1800, "peak_db": -7.0, "peak_q": 1.4,
+    "harsh_hz": 2800, "harsh_db": 3.0,
+    "deess_hz": 5500, "deess_db": -4.0,
+    "target_dbfs": -19.0,
+    "limit": 0.35,           # x2 on the keychain = 0.70, just at its soft knee: no rounding off
+}
+CLEAR = dict(WARM, highpass_hz=750, warmth_db=3.5, peak_db=-5.0, harsh_db=5.0, deess_hz=6500, deess_db=-2.0)
+PRESETS = {"keychain": KEYCHAIN, "warm": WARM, "clear": CLEAR}
 
 
 def _peaking(f0: float, db: float, q: float):
@@ -87,15 +116,19 @@ def shape(x: np.ndarray, s: dict | None) -> np.ndarray:
     if s is None or len(x) == 0:
         return x
     x = x.astype(np.float64)
+    s = {"highpass_order": 2, "warmth_q": 0.8, "peak_hz": 1800, "peak_db": 0.0, "peak_q": 1.4, **s}
     # virtual bass: the low band, rectified (makes 2nd/4th harmonics), band-limited back
     if s["bass_harmonics"] > 0:
         low = sosfilt(butter(2, [80, s["highpass_hz"]], "bandpass", fs=RATE, output="sos"), x)
         harm = sosfilt(butter(2, [s["highpass_hz"], 520], "bandpass", fs=RATE, output="sos"), np.abs(low))
         x = x + s["bass_harmonics"] * 2.0 * harm
-    y = sosfilt(butter(2, s["highpass_hz"], "highpass", fs=RATE, output="sos"), x)
-    sos = np.vstack([_peaking(s["warmth_hz"], s["warmth_db"], 0.8),
-                     _peaking(s["harsh_hz"], s["harsh_db"], 1.2),
-                     _high_shelf(s["deess_hz"], s["deess_db"])])
+    y = sosfilt(butter(int(s["highpass_order"]), s["highpass_hz"], "highpass", fs=RATE, output="sos"), x)
+    rows = [_peaking(s["warmth_hz"], s["warmth_db"], s["warmth_q"]),
+            _peaking(s["harsh_hz"], s["harsh_db"], 1.2),
+            _high_shelf(s["deess_hz"], s["deess_db"])]
+    if s["peak_db"]:
+        rows.append(_peaking(s["peak_hz"], s["peak_db"], s["peak_q"]))
+    sos = np.vstack(rows)
     y = sosfilt(sos, y)
     # level: the speech part to target, then a soft compressor and a limiter
     y *= 10 ** (s["target_dbfs"] / 20) / speech_rms(y)
