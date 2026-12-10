@@ -191,7 +191,7 @@ static void screen_maybe_sleep(bool busy)
         bsp_display_lock(-1);
         if (s_on_battery) {   // dark but for the green dot, as dim as the panel goes
             rest_show(true);
-            bsp_display_brightness_set(1);
+            bsp_display_brightness_set(6);   // 1% was too dim to see
             lv_obj_invalidate(lv_layer_top());
         } else {
             bsp_display_backlight_off();   // AMOLED: off pixels cost nothing
@@ -784,6 +784,16 @@ void app_main(void)
             power_status_t p = power_read();
             plugged = p.usb;
             on_battery = p.ok && p.battery && !p.usb;
+            // plugging in or unplugging counts as using it: back to home, and the
+            // doze / dark timers start over (owner, 9 Dec: unplugging went
+            // straight to a dark screen, the USB timer had already run out)
+            static int8_t was_batt = -1;
+            if (p.ok && was_batt >= 0 && was_batt != (int8_t)on_battery) {
+                ESP_LOGI(TAG, "power: %s, timers start over", on_battery ? "unplugged" : "plugged in");
+                s_on_battery = on_battery;
+                screen_wake();
+            }
+            if (p.ok) was_batt = on_battery;
             s_on_battery = on_battery;
             {   // the battery in the log: on any change, and every 5 minutes
                 static int64_t blog;
