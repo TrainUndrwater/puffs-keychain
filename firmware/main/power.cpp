@@ -106,8 +106,14 @@ extern "C" power_status_t power_read(void)
         // The gauge counts 4.2 V as full; charging stops at 4.1 V, which it
         // calls about 90%. Shown so the cap reads 100%, in steps of 5, and 100
         // once the charger says it's done (status 0x01 bits 2:0 = 4).
+        // a new cell: the gauge starts at 0, then creeps up from a wrong guess
+        // (5% at 4.08 V, 9 Dec) until it has learned it; while it's far from the
+        // voltage's estimate, the estimate is shown
         int g = st.gauge;
-        if (g == 0 && st.battery_mv > 3450) g = from_voltage(st.battery_mv - (st.charging ? 100 : 0));
+        if (st.battery_mv > 3000) {
+            int v = from_voltage(st.battery_mv - (st.charging ? 100 : 0));
+            if (g < 0 || g - v > 25 || v - g > 25) g = v;
+        }
         if (g >= 0) {
             int p = (g * 100 + 45) / 90;
             p = (p + 2) / 5 * 5;

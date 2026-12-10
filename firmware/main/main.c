@@ -947,15 +947,16 @@ void app_main(void)
                 if (!ask_heard_voice) ESP_LOGI(TAG, "ask: voice heard through the live caption (%u chars)", (unsigned)cl);
                 ask_heard_voice = true;
             }
-            bool cap_quiet = cap_voice && now_ms() - cap_at >= 1500 && quiet >= WAKE_END_SILENCE / 2;
+            // the Mac's live words come in every 0.8 to 1.9 s while you talk (9 Dec
+            // log), so "unchanged for 1.5 s" happened mid-sentence: 2.5 s now
+            bool cap_quiet = cap_voice && now_ms() - cap_at >= 2500 && quiet >= 600;
             // Once you've started, only a real pause ends it: 1.2 s under the
             // level detector, and the Mac's live words not still growing (soft
             // syllables and breaths between phrases dip under the detector;
             // 900 ms alone cut people off mid-sentence, owner 9 Dec)
             const uint32_t end_quiet = WAKE_END_SILENCE > 1200 ? WAKE_END_SILENCE : 1200;
-            bool words_growing = cl > 0 && now_ms() - cap_at < 1200;
-            bool done = (ask_heard_voice && quiet >= end_quiet && !words_growing &&
-                         !(cap_voice && now_ms() - cap_at < 1500)) ||
+            bool words_growing = cl > 0 && now_ms() - cap_at < 2000;
+            bool done = (ask_heard_voice && quiet >= end_quiet && !words_growing) ||
                         cap_quiet || t >= (ask_tap ? 15000 : WAKE_MAX_MS);
             bool nothing = !ask_heard_voice && t >= (ask_tap ? 15000 : WAKE_NO_SPEECH);
             if (tap_end) {   // second press: send what you said, or cancel if nothing yet
