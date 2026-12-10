@@ -534,8 +534,7 @@ static esp_err_t h_card(httpd_req_t *req)
     }
     json[got] = 0;
     if (got == req->content_len) {
-        nav_chat_weather(json);
-        nav_chat_show();
+        nav_chat_card_preview(json);
     }
     heap_caps_free(json);
     return got == req->content_len ? httpd_resp_sendstr(req, "{\"ok\":true}")

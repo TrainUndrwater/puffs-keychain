@@ -75,6 +75,7 @@ static int kind_of(lv_obj_t *o);
 // Once the conversation fills the screen it follows the newest bubble.
 static void scroll_newest(void)
 {
+    lv_area_t a_card_tmp, L_card_tmp;
     int H = lv_obj_get_height(s_chat_list);
     lv_obj_set_style_pad_top(s_chat_list, CHAT_PAD_TOP_MIN, 0);
     lv_obj_set_style_pad_bottom(s_chat_list, CHAT_PAD_BOTTOM_MIN, 0);
@@ -84,6 +85,14 @@ static void scroll_newest(void)
         lv_obj_t *anchor = lv_obj_get_child(s_chat_list, 0);
         for (int i = (int)nc - 1; i >= 0; i--)
             if (kind_of(lv_obj_get_child(s_chat_list, i)) == 2 /* KIND_TIME */) { anchor = lv_obj_get_child(s_chat_list, i); break; }
+        // the weather card as the newest row: its top at the top, the rest a scroll away
+        lv_obj_t *last = lv_obj_get_child(s_chat_list, nc - 1);
+        if (kind_of(last) == 5 /* KIND_CARD */) {
+            lv_obj_get_coords(last, &a_card_tmp);
+            lv_obj_get_coords(s_chat_list, &L_card_tmp);
+            lv_obj_scroll_by(s_chat_list, 0, -((a_card_tmp.y1 - L_card_tmp.y1) - CHAT_PAD_TOP_MIN), LV_ANIM_OFF);
+            return;
+        }
         lv_area_t a, z, L;
         lv_obj_get_coords(anchor, &a);
         lv_obj_get_coords(lv_obj_get_child(s_chat_list, nc - 1), &z);
@@ -1475,9 +1484,9 @@ static void build_chat(void)
     lv_obj_remove_style_all(s_chat_list);
     lv_obj_set_size(s_chat_list, CHAT_LIST_W, CHAT_LIST_H);
     lv_obj_set_pos(s_chat_list, 0, 0);
-    lv_obj_set_style_pad_left(s_chat_list, CHAT_COL_X, 0);
+    lv_obj_set_style_pad_left(s_chat_list, 0, 0);   // rows are the column's width, centred (CHAT_COL_X..); the weather card spans it all
     // + room on the right for the mic badge (right edge, just under where the arc would end)
-    lv_obj_set_style_pad_right(s_chat_list, CHAT_LIST_W - CHAT_COL_X - CHAT_COL_W + CHAT_MIC_ROOM, 0);
+    lv_obj_set_style_pad_right(s_chat_list, 0, 0);
     lv_obj_set_flex_flow(s_chat_list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_chat_list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);   // top-aligned (scroll_newest)
     lv_obj_set_style_pad_row(s_chat_list, 0, 0);   // gaps are per row (regroup)
@@ -1542,7 +1551,7 @@ static lv_obj_t *chat_row(int kind)
     lv_obj_remove_style_all(row);
     lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(row, LV_OBJ_FLAG_OVERFLOW_VISIBLE);   // the tail pokes out past the column
-    lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_size(row, kind == KIND_CARD ? CHAT_LIST_W : CHAT_COL_W - CHAT_MIC_ROOM, LV_SIZE_CONTENT);
     lv_obj_set_user_data(row, (void *)(intptr_t)kind);
     return row;
 }
@@ -2118,9 +2127,18 @@ static void live_tick(void)
 static bool s_handsfree;
 void nav_chat_handsfree(bool armed) { s_handsfree = armed; }
 
+static bool s_card_preview;   // a card shown from the Mac's test route: the chat doesn't listen
+void nav_chat_card_preview(const char *json)
+{
+    s_card_preview = true;
+    nav_chat_weather(json);
+    nav_chat_show();
+}
+
 bool nav_chat_ready_for_voice(void)
 {
-    return s_v[SHEET_CHAT] >= 0.99f && !s_panel && s_drag == DRAG_NONE && s_turn == TURN_NONE &&
+    if (s_card_preview && s_v[SHEET_CHAT] < 0.01f) s_card_preview = false;
+    return !s_card_preview && s_v[SHEET_CHAT] >= 0.99f && !s_panel && s_drag == DRAG_NONE && s_turn == TURN_NONE &&
            !(s_live && s_live_shown < s_live_len) && !gp_spring_running(&s_v[SHEET_CHAT]);
 }
 
