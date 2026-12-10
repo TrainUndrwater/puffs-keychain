@@ -105,3 +105,21 @@ class JobsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MailReadTest(unittest.TestCase):
+    def test_blank_plain_part_falls_back_to_html(self):
+        import email
+        import email.policy
+        import puffs_mailread
+        raw = (b"Content-Type: multipart/alternative; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\n \r\n"
+               b"--x\r\nContent-Type: text/html\r\n\r\n<style>p{}</style><p>Zoo trip Thursday.</p><p>Bring a lunch &amp; water.</p>\r\n--x--\r\n")
+        text = puffs_mailread._body(email.message_from_bytes(raw, policy=email.policy.default))
+        self.assertIn("Zoo trip Thursday.", text)
+        self.assertIn("lunch & water", text)
+        self.assertNotIn("p{}", text)
+
+    def test_jobs_may_read_mail_but_not_write(self):
+        self.assertIn("mail_read", puffs_jobs.READ_ONLY)
+        for w in ("draft_email", "vault_update", "vault_append", "list_add", "remember", "start_job"):
+            self.assertNotIn(w, puffs_jobs.READ_ONLY)

@@ -383,6 +383,17 @@ TOOL_DEFS = [
                                                         "revised draft where it is."},
            "subject": S, "body": S}, ["name", "subject", "body"]),
     _tool("draft_read", "Read an email draft by its name.", {"name": S}, ["name"]),
+    _tool("mail_search", "Search the user's email (read-only: every account that can read). Use it for "
+          "any question about their mail: 'anything from the school today?', 'did Sam reply?', 'what's "
+          "new in my inbox?'. Newest first, with a short snippet of each.",
+          {"query": {"type": "string", "description": "Words, a sender's name or address, or empty for all "
+                                                      "recent mail; Gmail search words like from: work too"},
+           "days": {"type": "integer", "description": "How far back, in days (default 7)"},
+           "unread_only": {"type": "boolean"},
+           "account": {"type": "string", "description": "Optional: one account's name or address"}},
+          ["query"]),
+    _tool("mail_read", "Read one email in full by the id mail_search gave. Read-only: it stays unread.",
+          {"id": S}, ["id"]),
     _tool("calendar", "List the user's calendar events from today on.",
           {"days": {"type": "integer", "description": "How many days, from 1"}}, ["days"]),
     # your own watches (owner, 9 Dec): any wording; Puffs picks the source and schedule
@@ -749,6 +760,28 @@ class Tools:
         if not files.exists(path):
             raise ToolError("no draft by that name")
         return files.read(path)
+
+    def t_mail_search(self, query="", days=7, unread_only=False, account=""):
+        import puffs_mailread
+        if not self.mail:
+            raise ToolError("no mail account is set up on this Mac")
+        try:
+            hits, notes = puffs_mailread.search(self.mail, str(query or ""), int(days or 7), str(account or ""),
+                                                bool(unread_only))
+        except (MailError, ValueError) as e:
+            raise ToolError(str(e))
+        if not hits:
+            return "No mail found." + (" (" + "; ".join(notes) + ")" if notes else "")
+        return json.dumps({"messages": hits, "notes": notes}, ensure_ascii=False)
+
+    def t_mail_read(self, id):
+        import puffs_mailread
+        if not self.mail:
+            raise ToolError("no mail account is set up on this Mac")
+        try:
+            return json.dumps(puffs_mailread.read(self.mail, self._str(id, "id")), ensure_ascii=False)
+        except MailError as e:
+            raise ToolError(str(e))
 
     def t_calendar(self, days):
         if not isinstance(days, int):

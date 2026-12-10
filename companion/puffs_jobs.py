@@ -4,7 +4,7 @@ You ask the keychain for something you'd normally sit down at the Mac for
 ("put together a brief on Acme before Thursday", "compare three kids' bikes",
 "summarise today's Puffs chats into a note"). Puffs says one line and carries
 on; the Mac works on it in the background with Claude and a read-only set of
-tools: your notes, lists, drafts, calendar and web search. It never sends,
+tools: your notes, lists, drafts, mail, calendar and web search. It never sends,
 buys, deletes or runs anything. The result is one new note in the folder
 Puffs writes to (Claude/From Puffs, or the Puffs vault), and a "Ready" item
 in Watching with a two or three line summary.
@@ -26,12 +26,12 @@ from pathlib import Path
 STATE_PATH = Path("~/.config/puffs/jobs.json").expanduser()
 MAX_RUNNING = 2
 MAX_STEPS = 40          # tool rounds per job
-READ_ONLY = ("vault_search", "vault_read", "list_read", "draft_read", "calendar")
+READ_ONLY = ("vault_search", "vault_read", "list_read", "draft_read", "calendar", "mail_search", "mail_read")
 
 JOB_STYLE = (
     "You are Puffs, the user's helper, working on a longer task at their Mac while they're out. "
     "Nobody is waiting on the line: take the time to do it well. Use the tools to read their notes, "
-    "lists, drafts and calendar, and search the web when the task needs outside facts (cite sources "
+    "lists, drafts, email and calendar, and search the web when the task needs outside facts (cite sources "
     "as links). You can only read: never claim to have sent, bought, booked or deleted anything. "
     "If the task asks for something you can't do (sending, buying), do the preparation and say what's "
     "left for them. Your final answer is saved for you as a new note in their vault, so don't ask "

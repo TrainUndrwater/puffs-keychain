@@ -107,7 +107,9 @@ VOICE_STYLE = (
 # Added when the api brain has tools.
 TOOLS_STYLE = (
     " You can search, read and update the user's notes vault, keep their lists, write "
-    "email drafts and read their calendar. Check the vault before answering anything about "
+    "email drafts, read (never send) their email with mail_search and mail_read, and read their "
+    "calendar. For any question about their mail or schedule, look it up with those tools and "
+    "answer briefly. Check the vault before answering anything about "
     "the user's own life, people or past conversations. Drafts: never read a whole draft "
     "aloud; say in one sentence what you wrote or changed, and revise the same draft by name "
     "when asked for changes. Nothing is ever sent by email. Use web search only for things "
