@@ -26,6 +26,7 @@ void audio_set_incognito(bool on);
 void audio_chime(bool rising);
 void audio_chime_warm(void);   // make the chime sounds at boot
 void audio_chime_loud(bool rising);   // the same, louder (the hands-free "your turn")
+void audio_error_cue(void);           // two soft falling notes: an ask failed (silent in Incognito)
 int audio_chime_settle_ms(void);       // from a start chime to opening the mic
 // Speaker volume 0-100 % (Settings > Sound), saved in NVS.
 int audio_volume(void);

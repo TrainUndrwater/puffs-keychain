@@ -315,6 +315,7 @@ static void settle_done(void *obj)
 
 // spring from wherever the finger let go to fully open or closed;
 // v_open: finger speed toward "open" in px/ms
+static bool s_chat_swiped;   // the chat was just swiped away by hand (read once by main)
 static void settle_v(int which, bool open, float v_open)
 {
     sprites_hold(HOLD_SHEET, true);
@@ -411,6 +412,7 @@ static void drag_cb(lv_event_t *e)
             float toward_open = which == SHEET_CHAT ? v : -v;
             // project where the flick would come to rest; snap to the nearer end
             bool open = gp_project(s_v[which] * SHEET_D, toward_open) > SHEET_D / 2;
+            if (which == SHEET_CHAT && !open && s_base == 1) s_chat_swiped = true;   // you closed it: it stays closed
             settle_v(which, open, toward_open);
             s_last_was_drag = true;
         } else if (s_drag == DRAG_NONE) {
@@ -2091,8 +2093,53 @@ bool nav_chat_open(void) { return s_v[SHEET_CHAT] > 0; }
 
 // For the guide's screenshots (POST /api/show): open a screen the way a tap would,
 // with no sound and no listening. Returns false for an unknown name.
+// Scroll test (POST /api/show "chatscroll"): scrolls the open chat up and down
+// for 4 s, as a finger would, and logs frames drawn and render time. It is how
+// the choppy chat scrolling was measured (owner, 10 Dec).
+static int64_t s_st_t0, s_st_render, s_st_start;
+static int s_st_frames, s_st_steps, s_st_max;
+static lv_timer_t *s_st_timer;
+static void st_render_cb(lv_event_t *e)
+{
+    int64_t now = esp_timer_get_time();
+    if (lv_event_get_code(e) == LV_EVENT_RENDER_START) { s_st_start = now; return; }
+    if (!s_st_start) return;
+    int ms = (int)((now - s_st_start) / 1000);
+    s_st_render += now - s_st_start;
+    s_st_start = 0;
+    s_st_frames++;
+    if (ms > s_st_max) s_st_max = ms;
+}
+static void st_tick(lv_timer_t *t)
+{
+    int64_t now = esp_timer_get_time();
+    if (now - s_st_t0 > 4000000 || !s_chat_list) {
+        lv_display_t *d = lv_display_get_default();
+        lv_display_remove_event_cb_with_user_data(d, st_render_cb, NULL);
+        ESP_LOGI("nav", "chatscroll: %d frames in 4 s (%.1f fps), render avg %d ms, max %d ms, %d steps",
+                 s_st_frames, s_st_frames / 4.0f, s_st_frames ? (int)(s_st_render / 1000 / s_st_frames) : 0, s_st_max, s_st_steps);
+        lv_timer_delete(t);
+        s_st_timer = NULL;
+        return;
+    }
+    // 24 px a step, turning every 20 steps
+    lv_obj_scroll_by(s_chat_list, 0, (s_st_steps / 20) % 2 ? -24 : 24, LV_ANIM_OFF);
+    s_st_steps++;
+}
+static void chat_scroll_test(void)
+{
+    if (s_st_timer || !s_chat_list) return;
+    s_st_t0 = esp_timer_get_time();
+    s_st_render = 0; s_st_frames = 0; s_st_steps = 0; s_st_max = 0; s_st_start = 0;
+    lv_display_t *d = lv_display_get_default();
+    lv_display_add_event_cb(d, st_render_cb, LV_EVENT_RENDER_START, NULL);
+    lv_display_add_event_cb(d, st_render_cb, LV_EVENT_RENDER_READY, NULL);
+    s_st_timer = lv_timer_create(st_tick, 16, NULL);
+}
+
 bool nav_show(const char *what)
 {
+    if (!strcmp(what, "chatscroll")) { bsp_display_lock(-1); chat_scroll_test(); bsp_display_unlock(); return true; }
     bool ok = true;
     bsp_display_lock(-1);
     if (!strcmp(what, "home")) {
@@ -2210,6 +2257,38 @@ void nav_chat_end(const char *you, const char *claude)
     bsp_display_unlock();
 }
 
+// A failed ask (owner, 10 Dec): the typing dots give way, in place, to a short
+// grey line saying what went wrong and what to do; your bubble keeps your
+// words, or goes if nothing was heard (never the blue dots left behind). Not
+// saved in the history: it's about that moment only.
+void nav_chat_fail(const char *you, const char *msg)
+{
+    bsp_display_lock(-1);
+    if (s_turn == TURN_NONE && !s_you_dots) {   // nothing of this ask on screen
+        bsp_display_unlock();
+        return;
+    }
+    if (s_you && (s_turn != TURN_NONE || s_you_dots)) {   // only this ask's bubble
+        if (you && *you) you_set(you);
+        else if (s_you_dots) {
+            row_delete(s_you);
+            s_you = NULL;
+            s_you_dots = NULL;
+        }
+    }
+    if (s_turn == TURN_LISTENING || !s_live) start_reply();
+    if (s_live_dots) { lv_obj_delete(s_live_dots); s_live_dots = NULL; }
+    snprintf(s_live_text, sizeof(s_live_text), "%s", msg && *msg ? msg : "That didn't work. Try again.");
+    s_live_len = s_live_shown = strlen(s_live_text);
+    lv_obj_remove_flag(s_live, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(s_live, s_live_text);
+    lv_obj_set_style_text_color(s_live, lv_color_hex(0x8E8E93), 0);
+    s_live = NULL;   // done: the next answer starts a new bubble
+    s_turn = TURN_NONE;
+    follow();
+    bsp_display_unlock();
+}
+
 // The weather card instead of the reply bubble: the typing dots (or the start
 // of the reply) make way for it; the spoken line still plays but isn't typed.
 void nav_chat_weather(const char *json)
@@ -2314,6 +2393,7 @@ bool nav_chat_ready_for_voice(void)
 // The chat used to close itself after ~20 s idle; now it stays until swiped away.
 #define CHAT_IDLE_MS 20000
 static bool s_chat_timed_out;
+bool nav_chat_take_swiped_away(void) { bool t = s_chat_swiped; s_chat_swiped = false; return t; }
 bool nav_chat_take_timed_out(void) { bool t = s_chat_timed_out; s_chat_timed_out = false; return t; }
 static void chat_idle_tick(void)
 {

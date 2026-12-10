@@ -488,6 +488,15 @@ void app_main(void)
         static int n_deferred;
         static int64_t think_until;   // the laptop pose holds until then
         static int64_t wait_since;    // when the laptop pose began (0 = not waiting)
+        // swiped the chat away by hand: closed for good. Checked before anything
+        // below can bring it back (owner, 10 Dec: while it waited, each swipe
+        // came straight back down, "reply wait ... Messages in", 4 times)
+        if (nav_chat_take_swiped_away() && (talk == TALK_WAITING || talk == TALK_SPEAKING) && !ask_dismissed) {
+            talk_hush();
+            ask_dismissed = true;
+            ESP_LOGI(TAG, "Messages swiped away while %s: this ask stays closed (a late answer is only saved)",
+                     talk == TALK_WAITING ? "waiting" : "talking");
+        }
         if (talk == TALK_WAITING) {
             if (!wait_since) wait_since = now_ms();
             // the laptop plays ~1.5 loops (2.6 s clip), then Messages comes in and
@@ -761,7 +770,12 @@ void app_main(void)
                     break;
                 }
                 if (ev.arg == 1) talk_log_exchange(talk_heard(), *talk_answer() ? talk_answer() : talk_result_show());
-                if (ev.arg != 1) nav_chat_end(talk_heard(), ev.arg == 0 ? talk_last_error() : NULL);
+                if (ev.arg == 0) {
+                    // a failed ask: the dots become a grey line with what went wrong, and
+                    // the two soft falling notes (none in Incognito, none once swiped away)
+                    nav_chat_fail(talk_heard(), talk_last_error());
+                    if (!ask_dismissed) audio_error_cue();
+                } else if (ev.arg != 1) nav_chat_end(talk_heard(), NULL);
                 if (ev.arg == 0) {
                     overlay = MOOD_ERROR;
                     overlay_until = now_ms() + 4000;

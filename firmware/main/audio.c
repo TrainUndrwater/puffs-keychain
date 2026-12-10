@@ -363,21 +363,51 @@ static int chime_render(bool rising, float gain, int16_t **out)
     return n;
 }
 
-// all four chimes (start/end, normal/loud) made once, at boot: a press plays
-// at once instead of after the sound is worked out (10 Dec)
-static int16_t *s_chime_buf[4];
-static int s_chime_n[4];
+// The "that didn't work" cue (owner, 10 Dec: a failed ask had no sound, and
+// nothing to read when you aren't looking): two soft kalimba notes falling a
+// minor third, G4 then E4, 140 ms apart, a little quieter than the chimes.
+static int error_render(int16_t **out)
+{
+    const int lead = SAMPLE_RATE * 60 / 1000, step = SAMPLE_RATE * 140 / 1000;
+    const int len = SAMPLE_RATE * 500 / 1000, fade = SAMPLE_RATE * 40 / 1000, n = lead + step + len;
+    static const float hz[2] = { 392.00f, 329.63f };
+    float *m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
+    int16_t *buf = heap_caps_malloc(n * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (!m || !buf) { heap_caps_free(m); heap_caps_free(buf); return 0; }
+    for (int k = 0; k < 2; k++) {
+        for (int i = 0; i < len; i++) {
+            float t = (float)i / SAMPLE_RATE;
+            float env = fminf(1.0f, t / 0.004f) * expf(-t / 0.16f);
+            if (i > len - fade) env *= (float)(len - i) / fade;
+            m[lead + k * step + i] += (sinf(2 * (float)M_PI * hz[k] * t) + 0.12f * sinf(6 * (float)M_PI * hz[k] * t)) * env;
+        }
+    }
+    float peak = 1e-6f;
+    for (int i = 0; i < n; i++) peak = fmaxf(peak, fabsf(m[i]));
+    float g = 0.45f * 32767 / peak;
+    for (int i = 0; i < n; i++) buf[2 * i] = buf[2 * i + 1] = (int16_t)(m[i] * g);
+    heap_caps_free(m);
+    *out = buf;
+    return n;
+}
+
+// all four chimes (start/end, normal/loud) and the error cue made once, at
+// boot: a press plays at once instead of after the sound is worked out (10 Dec)
+static int16_t *s_chime_buf[5];
+static int s_chime_n[5];
 static void chime_task(void *arg)
 {
     int64_t t0 = esp_timer_get_time();
     for (int v = 0; v < 4; v++) s_chime_n[v] = chime_render(v & 1, (v & 2) ? 1.3f : 1.0f, &s_chime_buf[v]);
+    s_chime_n[4] = error_render(&s_chime_buf[4]);
     ESP_LOGI(TAG, "chimes ready in %lld ms", (esp_timer_get_time() - t0) / 1000);
     for (;;) {
         int msg;
         xQueueReceive(s_chime_q, &msg, portMAX_DELAY);
         if (!s_spk || audio_incognito()) continue;
-        int16_t *buf = s_chime_buf[msg & 3];
-        int n = s_chime_n[msg & 3];
+        int v = msg == 4 ? 4 : msg & 3;
+        int16_t *buf = s_chime_buf[v];
+        int n = s_chime_n[v];
         if (!n) continue;
         if (xQueuePeek(s_chime_q, &msg, 0) == pdTRUE) continue;   // another chime right behind it: play only that one
         esp_codec_dev_set_out_vol(s_spk, audio_volume());
@@ -404,7 +434,14 @@ static void chime(bool rising, bool loud)
     s_chime_quiet_at = esp_timer_get_time() / 1000 + audio_chime_settle_ms();
 }
 void audio_chime(bool rising) { chime(rising, false); }
-void audio_chime_loud(bool rising) { chime(rising, true); }   // the "your turn" chime: easier to notice
+void audio_chime_loud(bool rising) { chime(rising, true); }
+void audio_error_cue(void)   // a failed ask (not in Incognito)
+{
+    if (!s_spk || audio_incognito()) return;
+    audio_chime_warm();
+    int msg = 4;
+    xQueueSend(s_chime_q, &msg, 0);
+}   // the "your turn" chime: easier to notice
 
 // how long after starting a chime the mic can open without hearing it as you
 int audio_chime_settle_ms(void)
