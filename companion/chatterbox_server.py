@@ -50,8 +50,11 @@ def clean_tags(text: str) -> str:
 
 
 def to_16k(audio: np.ndarray, rate: int) -> bytes:
-    n_out = int(len(audio) * OUT_RATE / rate)
-    x = np.interp(np.linspace(0, len(audio) - 1, n_out), np.arange(len(audio)), audio)
+    """Proper (filtered) resampling: plain interpolation dulled the 5-8 kHz air and breath."""
+    from math import gcd
+    from scipy.signal import resample_poly
+    g = gcd(OUT_RATE, rate)
+    x = resample_poly(audio, OUT_RATE // g, rate // g) if rate != OUT_RATE else audio
     return (np.clip(x, -1, 1) * 32767).astype("<i2").tobytes()
 
 

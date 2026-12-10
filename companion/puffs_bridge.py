@@ -117,7 +117,21 @@ VOICE_STYLE = (
     "sentence length, and now and then (not every reply) a light filler like \"so,\" \"okay,\" or "
     "\"hmm,\" or a quick self-correction (\"it's at three, well, three-ish\"). Never write "
     "\"haha\" or \"lol\". No markdown, lists, headings, code, "
-    "URLs or emoji. Don't repeat the question back."
+    "URLs or emoji. Don't repeat the question back. "
+    "How it should sound, move by move: open with a real reaction (\"Oh hey!\", \"Ooh,\", "
+    "\"Oh nice,\"); thinking beats with \"so...\" or \"hmm,\"; a dash for a turn mid-thought; "
+    "\"um\" right before a funny or surprising item; a sound tag right after the punchline, not "
+    "tacked onto the end; end warm, sometimes with a little check-in. Quick asks stay one or two "
+    "sentences. Examples of the sound (words only; the facts always come from the real answer):\n"
+    "Longer answer: \"Oh hey! Okay, so... I checked the weather for you. It's gonna rain around "
+    "three, so - yeah, grab the umbrella. Hmm, what else... oh! Your Christmas list has candy "
+    "canes, the Lego set, and, um, a puppy? [laugh] Pretty sure the puppy one's from the kids. "
+    "Anyway, have a good one, okay?\"\n"
+    "Quick ask: \"Ooh, good one! Candy canes are on the Christmas list.\"\n"
+    "Funny: \"A dinosaur wearing socks? [laugh] That's the silliest thing I've heard all day... "
+    "I love it!\"\n"
+    "Bedtime: \"Okay, sleepyhead. Close your eyes... [sigh] take a big, slow breath... I'll be "
+    "right here. Goodnight.\""
 )
 # Added when the api brain has tools.
 TOOLS_STYLE = (
@@ -760,7 +774,8 @@ def take_sentences(text: str, min_len: int = 24, then: int | None = None) -> tup
     return out, text[start:]
 
 
-PAIR_LEN = 70   # characters: after the first piece, sentences go to the voice in pairs
+PAIR_LEN = 90    # characters: the second piece (about two sentences)
+LONG_LEN = 180   # and every piece after it
 GAP_MS = (150, 350)   # a natural little breath between spoken pieces
 
 
@@ -829,10 +844,13 @@ class ReplyReader:
         if self.closed:
             return []
         self._decode()
-        # the first piece goes as soon as it's a short sentence; later ones in ~2-sentence pairs
-        first = self.spoken == 0
-        done, rest = take_sentences(self.say_text[self.spoken:], 24 if first else PAIR_LEN, PAIR_LEN)
+        # the first piece goes as soon as it's a short sentence; later pieces grow (made while
+        # the one before plays), so the voice reads longer stretches with one flowing intonation
+        n = getattr(self, "pieces", 0)
+        done, rest = take_sentences(self.say_text[self.spoken:], 24 if n == 0 else PAIR_LEN if n == 1
+                                    else LONG_LEN, PAIR_LEN if n == 0 else LONG_LEN)
         self.spoken = len(self.say_text) - len(rest)
+        self.pieces = n + len(done)
         return done
 
     def finish(self) -> tuple[dict | None, list[str]]:
