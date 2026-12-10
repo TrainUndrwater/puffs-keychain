@@ -5,7 +5,7 @@
 // hours at a time (up to 24), and the next five days with low-to-high bars.
 //
 // The Mac sends it as JSON (frame 'F'), already formatted:
-//   {"city":"Seattle","temp":44,"cond":"Light Rain","kind":"rain","hi":47,"lo":39,
+//   {"city":"Springfield","temp":44,"cond":"Light Rain","kind":"rain","hi":47,"lo":39,
 //    "hourly":[{"t":"Now","k":"rain","v":44}, ...],
 //    "daily":[{"d":"Today","k":"rain","lo":39,"hi":47}, ...]}
 // Missing parts are left out of the card (no hourly row without "hourly").
