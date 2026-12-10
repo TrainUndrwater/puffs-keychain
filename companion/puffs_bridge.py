@@ -53,7 +53,7 @@ from puffs_sync import log  # noqa: E402
 BRIDGE_DEFAULTS = {
     "bridge_port": 8765,
     "away_key": "",                # 32+ chars: turns on the away port for Tailscale Funnel (docs/AWAY.md)
-    "away_port": 8767,             # listens on 127.0.0.1 only (8766 is Kokoro)
+    "away_port": 8767,             # listens on 127.0.0.1 only (8766 is Kokoro, 8768 Chatterbox)
     "brain": "api",                # "api" (straight to Claude), "claude-code" (can edit files), or "command"
     "claude_bin": "claude",
     "claude_tools": "Read(./**),Write(./**),Edit(./**),Glob,Grep",   # vault only
@@ -62,7 +62,7 @@ BRIDGE_DEFAULTS = {
     # "say" (macOS voice), "chatterbox" (chatterbox_server.py, falls back to Kokoro, then say),
     # "kokoro" (kokoro_server.py, falls back to say) or "command"
     "tts": "say",
-    "chatterbox_url": "http://127.0.0.1:8767/tts",
+    "chatterbox_url": "http://127.0.0.1:8768/tts",
     "chatterbox_idle_minutes": 10,   # the voice model (3-5 GB) unloads after this long with no asks
     "kokoro_url": "http://127.0.0.1:8766/tts",
     "voice": "",                   # e.g. "Samantha"; empty = system default
@@ -921,7 +921,7 @@ def start_kokoro(cfg: dict) -> None:
 def start_chatterbox(cfg: dict) -> None:
     """Start chatterbox_server.py (in .venv-voice) beside the bridge if it isn't up yet.
     It loads the model in the background (a few seconds); Kokoro speaks meanwhile."""
-    url = cfg.get("chatterbox_url") or "http://127.0.0.1:8767/tts"
+    url = cfg.get("chatterbox_url") or "http://127.0.0.1:8768/tts"
     try:
         urllib.request.urlopen(url.rsplit("/", 1)[0] + "/status", timeout=1)
         log("chatterbox: voice server already running")
@@ -933,7 +933,7 @@ def start_chatterbox(cfg: dict) -> None:
     if not py.exists():
         log("chatterbox: companion/.venv-voice missing; using Kokoro")
         return
-    port = urllib.parse.urlsplit(url).port or 8767
+    port = urllib.parse.urlsplit(url).port or 8768
     subprocess.Popen([str(py), "-I", str(here / "chatterbox_server.py"), "--port", str(port),
                       "--idle", str(cfg.get("chatterbox_idle_minutes", 10))], cwd=str(here),
                      env={**os.environ, "HF_HUB_OFFLINE": "1"},
@@ -946,7 +946,7 @@ def warm_voice(cfg: dict) -> None:
     so it's ready by the time Claude's first sentence arrives."""
     if cfg.get("tts") != "chatterbox":
         return
-    url = (cfg.get("chatterbox_url") or "http://127.0.0.1:8767/tts").rsplit("/", 1)[0] + "/warm"
+    url = (cfg.get("chatterbox_url") or "http://127.0.0.1:8768/tts").rsplit("/", 1)[0] + "/warm"
     try:
         urllib.request.urlopen(urllib.request.Request(url, data=b"", method="POST"), timeout=0.5)
     except Exception:
@@ -998,7 +998,7 @@ def synthesize(cfg: dict, text: str, tone: str | None = None) -> bytes:
     vid = current_voice()
     if cfg["tts"] == "chatterbox":
         try:
-            url = (cfg.get("chatterbox_url") or "http://127.0.0.1:8767/tts") + "?voice=" + vid
+            url = (cfg.get("chatterbox_url") or "http://127.0.0.1:8768/tts") + "?voice=" + vid
             # ~2.5 s for a short sentence, a little more for long ones; then Kokoro takes over
             wav = _wav_from(url, voice_text(text, tone), timeout=2.5 + 0.04 * len(text))
             last_voice_source = "chatterbox"

@@ -122,7 +122,7 @@ Choose how Claude answers with `"brain"` in config.json:
 ### The voice (Chatterbox Turbo)
 
 Puffs speaks with Chatterbox Turbo, run on the Mac with Apple's MLX
-(`chatterbox_server.py`, port 8767, 127.0.0.1 only). Kokoro
+(`chatterbox_server.py`, port 8768, 127.0.0.1 only). Kokoro
 (`kokoro_server.py`, `.venv-tts`) stands in while it loads and is the
 fallback, then the Mac's `say`. Set `"tts": "chatterbox"` in config.json.
 

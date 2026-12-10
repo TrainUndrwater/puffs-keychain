@@ -5,7 +5,7 @@ warm beside the bridge so each sentence comes back fast.
 
     companion/.venv-voice/bin/python -I companion/chatterbox_server.py
 
-Listens on 127.0.0.1 only (default port 8767). POST /tts?voice=<id> with the
+Listens on 127.0.0.1 only (default port 8768). POST /tts?voice=<id> with the
 sentence as the body; the answer is a 16 kHz mono 16-bit WAV, what the
 keychain plays. The text may carry Chatterbox's own sound tags ([laugh],
 [chuckle], [sigh], [gasp], [whispering]); any other [tag] is dropped.
@@ -164,7 +164,7 @@ class Voice:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, default=8767)
+    ap.add_argument("--port", type=int, default=8768)
     ap.add_argument("--voices", default=str(Path("~/.config/puffs/voices").expanduser()))
     ap.add_argument("--idle", type=float, default=10, help="minutes without asks before unloading")
     ap.add_argument("--temperature", type=float, default=0.8,
