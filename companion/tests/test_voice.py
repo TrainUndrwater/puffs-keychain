@@ -146,3 +146,10 @@ class FallbackTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpeakableKeepsTags(unittest.TestCase):
+    def test_closing_tag_survives(self):
+        self.assertEqual(b.speakable("That's a hot dog! [laugh]"), "That's a hot dog! [laugh]")
+        self.assertEqual(b.speakable('All done."}'), "All done.")
+

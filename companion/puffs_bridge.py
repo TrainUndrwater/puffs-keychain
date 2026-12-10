@@ -165,9 +165,11 @@ REPLY_STYLE = (
     "something is still in progress. tone: how your voice should sound for this reply: neutral "
     "for plain facts, happy for warm friendly answers, excited for real good news or a giddy "
     "kid, calm for gentle or serious things, bedtime for winding down at night (it's whispered). "
-    "In say you may add a voice sound right where it happens: [laugh] or [chuckle] only when "
-    "something is genuinely funny, [sigh] for a soft sigh, [gasp] for real surprise. At most one "
-    "per reply, often none; they're heard, never shown."
+    "In say, put voice sounds right where they happen, like a real person: a playful or funny "
+    "reply gets a [chuckle] or [laugh] (for example after the punchline); [sigh] for a sleepy, "
+    "relieved or sympathetic moment; [gasp] for real surprise; a bedtime reply can start "
+    "[whispering] and may add a soft [sigh]. Plain facts get none. At most one sound per two "
+    "sentences; they're heard, never shown."
 )
 # Added only for brain = "claude-code", which works inside the folder.
 FILES_STYLE = (
@@ -861,7 +863,8 @@ def speakable(text: str) -> str:
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)     # [label](url) -> label
     text = re.sub(r"https?://\S+", "a link", text)
     text = re.sub(r"[*_`#>|]+", "", text)
-    text = re.sub(r'["}\]]+\s*$', "", text)   # a stray JSON end ("}) after the last sentence
+    if not re.search(r"\[[A-Za-z ]{2,20}\]\s*$", text):   # keep a closing [laugh]
+        text = re.sub(r'["}\]]+\s*$', "", text)   # a stray JSON end ("}) after the last sentence
     text = re.sub(r"^\s*[-•]\s+", "", text, flags=re.M)
     return re.sub(r"\s+", " ", text).strip()
 
