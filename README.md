@@ -14,7 +14,7 @@ Puffs runs on Claude through your Mac. It helps you get things done, remembers w
 
 * **Just ask:** Press the side button or say "Hey Puff", and it answers out loud.
 * **Learns as you use it:** Tell it once and it remembers.
-* **Tells you what needs you:** Important emails & to-dos show up as a small orange badge.
+* **Tells you what needs your attention:** Important emails & to-dos show up as a small orange badge.
 * **Writes your emails:** In your style, saved as a draft. Edit it by voice right on the keychain, then send it yourself. Puffs never sends anything.
 * **Sends big jobs to your Mac:** Research and plans run in the background.
 * **The forecast, at a glance:** Hourly & five-day preview.
@@ -24,21 +24,23 @@ Puffs runs on Claude through your Mac. It helps you get things done, remembers w
 
 ## Device: small, round, full of life
 
+Build your AI assistant with off-the-shelf parts from Amazon.
+
 <p><img src="docs/guide-images/device-angle.webp" width="300" alt="The Waveshare round AMOLED board in its case"> <img src="docs/guide-images/battery.webp" width="260" alt="The EEMB 320 mAh battery"></p>
 
-* **$85, three parts:** A round-screen board with the speaker built in, a battery & a microSD card. No custom boards, no 3D printer.
-* **1.75″ round AMOLED:** A bright round touchscreen, 466 × 466, deep blacks, edge to edge.
+* **$85, three parts:** You're the key. No custom boards. No 3D printer.
+* **1.75″ round AMOLED:** Bright round touchscreen, 466 × 466.
 * **ESP32-S3:** Two 240 MHz cores, Wi-Fi & 8 MB of memory.
-* **320 mAh battery:** About 4 hours (estimated, not yet measured). Intelligent charging over USB-C stops at 4.1 V to keep it healthy.
+* **320 mAh battery:** About 4 hours (estimated, not yet measured). Intelligent charging over USB-C.
 * **2 mics & a speaker:** Two mics to hear you clearly, and a speaker to answer.
-* **Motion sensor:** Pick it up and the pal wakes with a wave.
+* **Motion sensor:** Raise it and the pal wakes with a wave.
 
 ## How it works: private, built by you, tested hard
 
 * **Your voice stays private:** The wake word is heard on the keychain itself. Speech becomes text on your own Mac (whisper.cpp), and only that text goes to Claude. No recordings leave your house, and nothing goes to Meta.
-  * The keychain talks only to your Mac, over your home Wi-Fi.
+  * The Puffs Keychain talks only to your Mac, over your home Wi-Fi.
   * Wi-Fi details and keys live in files git ignores.
-* **Tested hard:** 21 automated regression tests run on the real keychain over USB, pressing, swiping and talking like a person would. Plus a 365-step chaos monkey that hunts for what breaks. Zero crashes.
+* **Tested hard:** 21 automated regression tests run on a real Puffs Keychain over USB, pressing, swiping and talking like a person would. Plus a 365-step chaos monkey that hunts for what breaks. Zero crashes.
   * The tests live in [tests/device](tests/device) (see [tests/README.md](tests/README.md)).
 * **Open source:** MIT licensed. Every line is in the repo.
 
@@ -67,7 +69,7 @@ The [full manual](docs/GUIDE.md) walks through each step, every screen, setting 
 | Chip | ESP32-S3: two 240 MHz cores, Wi-Fi, 8 MB PSRAM |
 | Listening | Two microphones; the wake word is heard on the keychain itself |
 | Sound | Built-in speaker; voices are made on your Mac |
-| Sensors | Motion sensor: pick it up to wake it |
+| Sensors | Motion sensor: raise to wake |
 | Storage | microSD (32 GB, FAT32) for pals and chat history |
 | Battery | 320 mAh LiPo, USB-C charging, stops at 4.1 V; about 4 hours (estimated) |
 | AI | Claude, through the Mac bridge on your Mac |

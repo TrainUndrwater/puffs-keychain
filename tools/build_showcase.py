@@ -49,7 +49,7 @@ PHOTO = {
     "battery": IMG / "battery.webp",
 }
 BUY = [
-    ("Waveshare ESP32-S3 1.75″ round AMOLED, with case", "The whole device: screen, chip, two mics, speaker, motion sensor, charger.",
+    ("Waveshare ESP32-S3 1.75″ round AMOLED, with case", "Includes screen, chip, 2 microphones, speaker, and battery charger.",
      "https://www.amazon.com/dp/B0F7XTJ7JW", "($53)", "angle"),
     ("EEMB 320 mAh LiPo battery (LP402535, MX1.25 plug)", "Clips inside the case. Check the plug’s polarity first.",
      "https://www.amazon.com/dp/B08215N9R8", "($10)", "battery"),
@@ -126,8 +126,8 @@ def page(pals, shots_dir) -> str:
         tile(screen(s("memory"), "Saved to memory") or
              bubbles([("me", "Remember I like my coffee black."), ("p", "Got it. Black, no fuss."), ("n", "Saved to memory")]),
              "<b>Learns as you use it.</b> Tell it once and it remembers."),
-        tile(screen(s("watching"), "A Watching card") or '<div class="badge">2</div>',
-             "<b>Tells you what needs you.</b> Important emails &amp; to-dos show up as a small orange badge."),
+        tile('<div class="badge">2</div>',
+             "<b>Tells you what needs your attention.</b> Important emails &amp; to-dos show up as a small orange badge."),
         tile(screen(s("draft"), "An email draft"),
              "<b>Writes your emails.</b> In your style, saved as a draft. Edit it by voice right on the keychain, then send it yourself."),
         tile(screen(s("jobs"), "A Mac job, working on it") or ICON_MAC + '<div class="pill">Working on it…</div>',
@@ -145,13 +145,12 @@ def page(pals, shots_dir) -> str:
     battery = m["battery_hours"] or "Battery life being measured"
     battery_big = m["battery_hours"] or BATTERY_ESTIMATE
     device_tiles = "".join([
-        tile(big("$85", "three parts"), "<b>You’re the key.</b> A round-screen board with the speaker built in, a battery "
-             "&amp; a microSD card. No custom boards, no 3D printer."),
-        tile(big("1.75″", "round AMOLED"), "<b>A bright round touchscreen.</b> 466 × 466, deep blacks, edge to edge."),
+        tile(big("$85", "three parts"), "<b>You’re the key.</b> No custom boards. No 3D printer."),
+        tile(big("1.75″", "round AMOLED"), "<b>Bright round touchscreen.</b> 466 × 466."),
         tile(big("240", "MHz × 2 cores"), "<b>ESP32-S3.</b> Two 240 MHz cores, Wi-Fi &amp; 8 MB of memory."),
-        tile(big(e(battery_big), "battery life (estimated)"), "<b>320 mAh battery.</b> Intelligent charging over USB-C stops at 4.1 V to keep it healthy."),
+        tile(big(e(battery_big), "battery life (estimated)"), "<b>320 mAh battery.</b> Intelligent charging over USB-C."),
         tile(big("2 + 1", "mics &amp; speaker"), "<b>Hears you, talks back.</b> Two mics to hear you clearly, and a speaker to answer."),
-        tile(big("↑", "pick up to wake"), "<b>Motion sensor.</b> Pick it up and the pal wakes with a wave."),
+        tile(big("↑", "raise to wake"), "<b>Motion sensor.</b> Raise it and the pal wakes with a wave."),
     ])
     part_cards = "".join(
         f'<div class="part"><div class="ph{" board" if k == "angle" else ""}"><img src="{photo(k)}" alt="{e(n)}"></div>'
@@ -163,7 +162,7 @@ def page(pals, shots_dir) -> str:
         f'<figcaption><b>{e(p["name"])}</b><span>{e(p["line"])}</span></figcaption></figure>' for p in pals)
 
     if m["tests"] and m["soak"]:
-        tested = ("<b>Tested hard.</b> Every build runs on the real keychain over USB, pressing, swiping and talking "
+        tested = ("<b>Tested hard.</b> Every build runs on a real Puffs Keychain over USB, pressing, swiping and talking "
                   f"like a person would. Plus a {e(m['soak'])} chaos monkey that hunts for what breaks. Zero crashes.")
         tested_big = big(e(m["tests"]), "automated regression tests")
     else:
@@ -171,7 +170,7 @@ def page(pals, shots_dir) -> str:
                   "in hundreds of random steps. Results coming soon.")
         tested_big = big("✓✓✓", "regression + chaos soak")
     how = "".join([
-        tile('<div class="flow"><span class="g">Keychain</span><i>↓ your Wi-Fi</i><span class="g">Your Mac</span>'
+        tile('<div class="flow"><span class="g">Puffs Keychain</span><i>↓ your Wi-Fi</i><span class="g">Your Mac</span>'
              '<i>↓ text only</i><span>Claude</span></div>',
              "<b>Your voice stays private.</b> Speech becomes text on your own Mac. No recordings leave your house, "
              "and nothing goes to Meta."),
@@ -191,7 +190,7 @@ def page(pals, shots_dir) -> str:
         ("Chip", "ESP32-S3: two cores, Wi-Fi, 8 MB PSRAM"),
         ("Listening", "Two microphones; the wake word is heard on the keychain itself"),
         ("Sound", "Built-in speaker; voices are made on your Mac"),
-        ("Sensors", "Motion sensor: pick it up to wake it"),
+        ("Sensors", "Motion sensor: raise to wake"),
         ("Storage", "microSD (32 GB, FAT32) for pals and chat history"),
         ("Battery", f"320 mAh LiPo, USB-C charging, stops at 4.1 V. {battery}."),
         ("AI", "Claude, through the Mac bridge on your Mac"),
@@ -205,7 +204,7 @@ def page(pals, shots_dir) -> str:
         ("Say “Hey Puff”", "The same, hands-free (Settings › Sound › Wake word)."),
         ("Swipe down", "Open Chat: every conversation, newest at the bottom."),
         ("Swipe up", "Open Apps. In Chat, swipe up from the bottom to close it."),
-        ("Pick it up", "Wakes it, like a watch."),
+        ("Raise it", "Wakes it, like a watch."),
     ]
     control_rows = "".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in controls)
     hero_pal = data_uri(pals[0]["file"])
@@ -222,6 +221,7 @@ def page(pals, shots_dir) -> str:
 <style>
 :root {{ --ink:#1d1d1f; --muted:#6e6e73; --soft:#f5f5f7; --line:#d2d2d7; --blue:#0071e3; }}
 * {{ box-sizing:border-box; }}
+html, body {{ overflow-x:hidden; overscroll-behavior-x:none; }}
 body {{ margin:0; font-family:-apple-system, BlinkMacSystemFont, "SF Pro Display", Inter, "Helvetica Neue", Arial, sans-serif;
        color:var(--ink); background:#fff; -webkit-font-smoothing:antialiased; }}
 .w {{ max-width:1080px; margin:0 auto; padding:0 24px; }}
@@ -330,7 +330,7 @@ td {{ color:var(--muted); }}
 section a {{ color:#0066cc; text-decoration:none; }}
 footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24px 0; }}
 @media (max-width:820px) {{
-  .grid, .grid.four, .pals-row, .steps {{ grid-template-columns:1fr; }}
+  .grid, .grid.four, .pals-row, .steps, .parts {{ grid-template-columns:1fr; }}
   .device-hero {{ grid-template-columns:1fr; padding:40px 28px; }}
   .tile {{ min-height:0; }}
   nav a {{ display:none; }}
@@ -360,7 +360,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 <section id="device"><div class="w">
   <p class="eyebrow">Device</p>
   <h2>Small. Round.<br>Full of life.</h2>
-  <p class="lede">A 1.75-inch round screen on your keys, with a pal that breathes, blinks and listens in a plain black circle.</p>
+  <p class="lede">Build your AI assistant with off-the-shelf parts from Amazon.</p>
   <div class="parts">{part_cards}</div>
   <div class="grid">{device_tiles}</div>
   <div class="pals-row">{pal_cards}</div>
