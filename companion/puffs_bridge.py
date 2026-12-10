@@ -642,8 +642,13 @@ class Brain:
             return "Sorry, Claude Code ran into a problem on the Mac."
         return answer
 
-    ANSWER_BUDGET = 30.0   # seconds for Claude to start answering
-    MAX_VAULT_ROUNDS = 3   # rounds of note lookups per question
+    ANSWER_BUDGET = 5.0    # seconds for Claude to start answering (owner, 10 Dec: "not gonna wait 30 seconds")
+    SLOW_BUDGET = 15.0     # ...when it needs mail, the calendar or the web, after saying it's checking
+    SLOW_TOOLS = {"mail_search": "Checking your mail.", "mail_read": "Checking your mail.",
+                  "calendar": "Checking your calendar.", "web_search": "Looking that up.",
+                  "web_fetch": "Looking that up."}
+    MAX_TOOL_ROUNDS = 2    # rounds of the Mac's own tools (mail, calendar, notes...) before it must answer
+    MAX_VAULT_ROUNDS = 1   # extra note lookups per question: the best snippets come with it
     MAX_STEPS = 10   # tool rounds per question, so a confused turn can't run forever;
                      # the last round must answer with what it found (no more tools)
 
@@ -699,38 +704,89 @@ class Brain:
             {"type": "text", "text": VOICE_STYLE + REPLY_STYLE + (TOOLS_STYLE if tools else "") + profile,
              "cache_control": {"type": "ephemeral"}},
         ]
-        extra = "\n".join(x for x in (self.context().strip(), self.tools.context() if self.tools else "") if x)
+        notes = self.tools.notes_for(text) if self.tools and hasattr(self.tools, "notes_for") else ""
+        if notes:
+            log(f"notes: {self.tools.last_notes_count} snippets found on the Mac in {self.tools.last_notes_ms:.0f} ms")
+        extra = "\n".join(x for x in (self.context().strip(), self.tools.context() if self.tools else "", notes) if x)
         if extra:
             system.append({"type": "text", "text": extra})
-        sent_result = False
-        # Claude gets 30 s to start answering (owner, 10 Dec: "How old is my
+        # Claude gets 5 s to start answering, or 15 s after it has said it's
+        # checking mail, the calendar or the web (owner, 10 Dec: "How old is my
         # daughter?" ran eight vault searches, one round stalled 46 s, and the
-        # keychain gave up). Once it is talking, it may finish.
+        # keychain gave up). Once it is answering, it may finish.
         t0 = time.time()
-        deadline = t0 + self.ANSWER_BUDGET
-        said = False
-        vault_rounds = 0
-        def check(where):
-            if not said and time.time() > deadline:
-                raise TookTooLong(f"{time.time() - t0:.0f}s ({where}, step {step + 1})")
+        st = {"deadline": t0 + self.ANSWER_BUDGET, "said": False, "t0": t0}
+        yield from self._rounds(client, tools, system, st)
+
+    @staticmethod
+    def _timed(work, st, where):
+        """Runs work() (a generator) in a thread and passes on what it yields, but
+        gives up with TookTooLong once the budget is spent and nothing has been
+        said: a silent API stream or a slow mail search can't hold the answer
+        past its time. The thread is left to finish on its own (read-only)."""
+        import queue
+        q, stop = queue.Queue(), threading.Event()
+        def run():
+            try:
+                for item in work():
+                    if stop.is_set():
+                        return
+                    q.put(("item", item))
+                q.put(("end", None))
+            except BaseException as e:
+                q.put(("err", e))
+        threading.Thread(target=run, daemon=True).start()
+        while True:
+            wait = 60.0 if st["said"] else st["deadline"] - time.time()
+            try:
+                kind, item = q.get(timeout=max(0.01, wait))
+            except queue.Empty:
+                if st["said"]:
+                    continue
+                stop.set()
+                raise TookTooLong(f"{time.time() - st['t0']:.1f}s ({where})")
+            if kind == "end":
+                return
+            if kind == "err":
+                raise item
+            yield item
+
+    def _rounds(self, client, tools, system, st):
+        t0 = st["t0"]
+        sent_result = False
+        checking = False   # a "Checking your mail." line went out: the longer budget
+        tool_rounds = 0
         for step in range(self.MAX_STEPS):
-            check("before a round")
+            if not st["said"] and time.time() > st["deadline"]:
+                raise TookTooLong(f"{time.time() - t0:.1f}s (before round {step + 1})")
             reader = ReplyReader()
             kwargs = dict(model=self.cfg["api_model"], max_tokens=2000, system=system, messages=self.history,
                           output_config={"effort": "low",           # quick answers for voice
                                          "format": {"type": "json_schema", "schema": REPLY_SCHEMA}},
                           betas=["server-side-fallback-2026-07-01"], fallbacks="default")
-            if not said:   # one stalled round can't use more than what is left
-                kwargs["timeout"] = max(3.0, deadline - time.time())
+            kwargs["timeout"] = 40.0   # (_timed keeps to the budget; this only ends a dead connection)
             if tools:
                 kwargs["tools"] = tools
-                if step == self.MAX_STEPS - 1 or vault_rounds >= self.MAX_VAULT_ROUNDS:
+                if step == self.MAX_STEPS - 1 or tool_rounds >= self.MAX_TOOL_ROUNDS:
                     kwargs["tool_choice"] = {"type": "none"}   # out of rounds: answer from what it has
-            with client.beta.messages.stream(**kwargs) as stream:
-                for event in stream:
-                    check("waiting for the answer")
+            def stream_round(kwargs=kwargs):
+                with client.beta.messages.stream(**kwargs) as stream:
+                    for event in stream:
+                        yield "event", event
+                    yield "final", stream.get_final_message()
+            final = None
+            for what, event in self._timed(stream_round, st, f"waiting for Claude, round {step + 1}"):
+                    if what == "final":
+                        final = event
+                        continue
                     if event.type == "content_block_start" and "tool_use" in event.content_block.type:
                         yield "pose", "working"   # reading notes, searching the web...
+                        line = self.SLOW_TOOLS.get(getattr(event.content_block, "name", ""))
+                        if line and not st["said"] and not checking:
+                            checking = True
+                            st["deadline"] = time.time() + self.SLOW_BUDGET
+                            log(f"claude: {line} ({time.time() - t0:.1f}s)")
+                            yield "say", line
                         continue
                     if event.type != "content_block_delta" or event.delta.type != "text_delta":
                         continue
@@ -738,12 +794,11 @@ class Brain:
                         if not sent_result and reader.meta:
                             sent_result = True
                             yield "result", reader.meta
-                        said = True
+                        st["said"] = True
                         yield "say", sentence
                     if not sent_result and reader.meta:
                         sent_result = True
                         yield "result", reader.meta
-                final = stream.get_final_message()
             if final.stop_reason == "refusal":
                 self.history.pop()
                 yield "say", "Sorry, I can't help with that one."
@@ -754,11 +809,14 @@ class Brain:
             calls = [b for b in final.content if b.type == "tool_use"]
             if final.stop_reason == "tool_use" and calls and self.tools:
                 results = []
+                tool_rounds += 1   # two rounds (say a mail search, then reading one), then it answers
                 if any(c.name in ("vault_search", "vault_read") for c in calls):
-                    vault_rounds += 1   # after 3 rounds of note lookups it answers with what it found
+                    tool_rounds = max(tool_rounds, self.MAX_TOOL_ROUNDS - 1 + self.MAX_VAULT_ROUNDS)   # one note lookup, then answer
                 for c in calls:
-                    out, err = self.tools.run(c.name, c.input)
-                    log(f"tool {c.name}: {'error: ' if err else ''}{out[:80]!r}")
+                    def run_tool(c=c):
+                        yield self.tools.run(c.name, c.input)
+                    out, err = next(iter(self._timed(run_tool, st, f"tool {c.name}")))
+                    log(f"tool {c.name}: {'error: ' if err else ''}{out[:80]!r} ({time.time() - t0:.1f}s)")
                     results.append({"type": "tool_result", "tool_use_id": c.id, "content": out, "is_error": err})
                 self.history.append({"role": "user", "content": results})
                 continue

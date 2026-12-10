@@ -24,6 +24,7 @@ import datetime as dt
 import json
 import os
 import re
+import time
 import shutil
 import ssl
 import subprocess
@@ -210,6 +211,112 @@ class RestVault(FileVault):
         code, _ = self._call("POST", self._q(rel), "\n" + text.rstrip("\n") + "\n")
         if code not in (200, 204):
             raise ToolError(f"Obsidian couldn't add to it ({code})")
+
+
+# ------------------------------------------------------------- local note search
+#
+# Personal questions ("How old is my daughter?") are answered from the notes on
+# this Mac first: the best few snippets go to Claude with the question, so one
+# call is usually enough (owner, 10 Dec: eight rounds of vault_search took three
+# minutes). The text of every note is kept in memory and re-read only when a
+# file changes, so a search is a few milliseconds.
+
+STOP = set("""a an and are as at be been but by can could did do does for from had has have he her
+hers him his how i if in into is it its me my mine of on or our she so than that the their them
+then there these they this to us was we were what when where which who whom why will with would
+you your yours about any anything know tell remember please puff puffs hey muse much many old""".split())
+# a few everyday words and what notes tend to say instead
+ALSO = {"old": ["born", "birthday", "age"], "age": ["born", "birthday"], "birthday": ["born"],
+        "daughter": ["kid", "child", "kids", "children"], "son": ["kid", "child", "kids", "children"],
+        "wife": ["partner", "spouse"], "husband": ["partner", "spouse"], "address": ["lives", "street"],
+        "phone": ["number", "mobile"], "doctor": ["dr", "pediatrician"]}
+
+
+class NoteIndex:
+    MAX_FILE = 200_000   # characters of one note kept for searching
+    RESCAN_S = 30        # the folders are checked for changes at most this often
+
+    def __init__(self, roots: list):
+        self.roots = roots            # [(label, Path, exclude list)]
+        self.files = {}               # key -> (mtime, text, low)
+        self.scanned = 0.0
+
+    def _scan(self):
+        seen = set()
+        for label, root, exclude in self.roots:
+            if not root.exists():
+                continue
+            for f in root.rglob("*.md"):
+                rel = f.relative_to(root).as_posix()
+                if rel.startswith(".") or "/." in rel or any(rel == e or rel.startswith(e + "/") for e in exclude):
+                    continue
+                key = (label + rel) if label else rel
+                seen.add(key)
+                try:
+                    m = f.stat().st_mtime
+                    old = self.files.get(key)
+                    if old and old[0] == m:
+                        continue
+                    text = f.read_text(errors="replace")[:self.MAX_FILE]
+                except OSError:
+                    continue
+                self.files[key] = (m, text, (rel + "\n" + text).lower())
+        for k in list(self.files):
+            if k not in seen:
+                del self.files[k]
+        self.scanned = time.time()
+
+    @staticmethod
+    def terms(question: str) -> list:
+        words = [w for w in re.findall(r"[a-z0-9']+", question.lower()) if len(w) > 2 or w.isdigit()]
+        words = [re.sub(r"'(s|re|ll|ve|d|t|m)$", "", w).strip("'") for w in words]
+        out = [w for w in words if w and w not in STOP]
+        for w in words:
+            out += ALSO.get(w, [])
+        return list(dict.fromkeys(out))
+
+    def snippets(self, question: str, limit: int = 4000, top: int = 5) -> list:
+        if time.time() - self.scanned > self.RESCAN_S:
+            self._scan()
+        terms = self.terms(question)
+        if not terms:
+            return []
+        n = max(1, len(self.files))
+        df = {t: sum(1 for v in self.files.values() if t in v[2]) for t in terms}
+        scored = []
+        for key, (m, text, low) in self.files.items():
+            score = 0.0
+            for t in terms:
+                c = low.count(t)
+                if c:
+                    w = 1.0 + (n / (1 + df[t])) ** 0.5
+                    score += w * min(c, 5) ** 0.5 + (2 * w if t in key.lower() else 0)
+            if score:
+                scored.append((score, m, key, text))
+        scored.sort(key=lambda x: (-x[0], -x[1]))
+        out, used = [], 0
+        for score, m, key, text in scored[:top]:
+            lines = text.splitlines()
+            keep = set()
+            for i, line in enumerate(lines):
+                l = line.lower()
+                if any(t in l for t in terms):
+                    keep.update((i - 1, i, i + 1))
+            parts, size = [], 0
+            for i in sorted(k for k in keep if 0 <= k < len(lines)):
+                line = lines[i].strip()
+                if not line or size > 700:
+                    continue
+                parts.append(line[:300])
+                size += len(line[:300])
+            body = "\n".join(parts) or text[:300]
+            if used + len(body) > limit:
+                body = body[:max(0, limit - used)]
+            if not body:
+                break
+            out.append((key, body))
+            used += len(body)
+        return out
 
 
 def make_vault(cfg: dict):
@@ -452,6 +559,8 @@ class Tools:
         self.read_vaults = {v["name"]: (FileVault(Path(v["path"]).expanduser()), [e.strip("/") for e in v.get("exclude", [])])
                             for v in self.cfg.get("read_vaults") or [] if v.get("name") and v.get("path")}
         self.files = FileVault(Path(self.cfg["vault"]).expanduser() / self.cfg.get("folder", ""))
+        self.notes = NoteIndex([("", self.vault.root, [])] +
+                               [(f"@{name}/", v.root, exclude) for name, (v, exclude) in self.read_vaults.items()])
         # things you explicitly ask for (lists, email drafts) go where your other
         # Claude reads them, e.g. "~/Documents/Obsidian Vault/Claude/From Puffs";
         # unset = the Puffs vault (owner, 9 Dec)
@@ -492,6 +601,25 @@ class Tools:
             return self.files.read(f).strip()[:6000]
         except (OSError, ToolError, UnicodeDecodeError):
             return ""
+
+    def notes_for(self, question: str) -> str:
+        """The few note snippets that best match the question, found on this Mac."""
+        t0 = time.time()
+        try:
+            hits = self.notes.snippets(question)
+        except Exception as e:   # never let the search stop an answer
+            print(f"notes: local search failed ({e.__class__.__name__})", flush=True)
+            return ""
+        self.last_notes_ms = (time.time() - t0) * 1000
+        self.last_notes_count = len(hits)
+        if not hits:
+            return ("Notes search on this Mac for this question found nothing. If memory above doesn't answer "
+                    "it either, say briefly that you couldn't find it in their notes.")
+        return ("Notes that match this question, already searched on this Mac (the best "
+                f"{len(hits)} of {len(self.notes.files)} notes). Answer from these and from memory. Use vault_search "
+                "or vault_read at most once more, only if these clearly point to a note you need; if the answer "
+                "isn't here, say briefly that you couldn't find it in their notes.\n\n" +
+                "\n\n".join(f"[{path}]\n{body}" for path, body in hits))
 
     def context(self) -> str:
         parts = [f"Now: {dt.datetime.now().strftime('%A %Y-%m-%d %H:%M')}."]
