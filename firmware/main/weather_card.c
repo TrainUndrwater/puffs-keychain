@@ -32,7 +32,7 @@ LV_FONT_DECLARE(inter_semibold_16);
 static const char *TAG = "weather";
 
 #define CARD_W      466
-#define CONTENT_W   330          // what sits inside the glass at any height
+#define CONTENT_W   424          // wide: near the top and bottom the round glass clips the ends (owner likes that)
 #define ICON        34
 #define HOURS_PAGE  5
 #define C_TOP       0x4B6D93
@@ -345,7 +345,7 @@ static void daily(lv_obj_t *col, const cJSON *days)
     }
     int span = hi_all - lo_all > 0 ? hi_all - lo_all : 1;
     heading(col, n == 5 ? "NEXT 5 DAYS" : "NEXT DAYS");
-    const int day_w = 82, temp_w = 50, bar_w = CONTENT_W - day_w - ICON - 2 * temp_w - 4 * 10;
+    const int day_w = 92, temp_w = 56, bar_w = CONTENT_W - day_w - ICON - 2 * temp_w - 4 * 10;
     for (int i = 0; i < n; i++) {
         const cJSON *d = cJSON_GetArrayItem(days, i);
         lv_obj_t *row = plain(col);
@@ -402,8 +402,8 @@ lv_obj_t *weather_card_create(lv_obj_t *parent, const char *json)
     lv_obj_set_style_bg_grad_color(card, lv_color_hex(C_BOTTOM), 0);
     lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_top(card, 26, 0);
-    lv_obj_set_style_pad_bottom(card, 34, 0);
+    lv_obj_set_style_pad_top(card, 40, 0);
+    lv_obj_set_style_pad_bottom(card, 52, 0);
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 

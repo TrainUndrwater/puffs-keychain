@@ -1382,6 +1382,7 @@ static void regroup(void)
         int gap = prev == KIND_NONE ? 0
                 : k == KIND_TIME    ? CHAT_GAP_TIME
                 : prev == KIND_TIME ? CHAT_GAP_AFTER_TIME
+                : k == KIND_CARD || prev == KIND_CARD ? 22   // clear space around the weather card (owner, 10 Dec)
                 : prev == k         ? CHAT_GAP_SAME : CHAT_GAP_GROUP;
         if (lv_obj_get_style_margin_top(row, 0) != gap) lv_obj_set_style_margin_top(row, gap, 0);
         if (k == KIND_YOU || k == KIND_PAL) {
