@@ -19,6 +19,8 @@
 #include "model_path.h"
 #include "app.h"
 #include "mww.h"
+#include "storage.h"
+#include <math.h>
 #include "esp_system.h"
 
 static const char *TAG = "wake";
@@ -119,6 +121,27 @@ void wake_feed(const int16_t *samples, size_t n)
     if (s_sb && atomic_load(&s_armed)) xStreamBufferSend(s_sb, samples, n * sizeof(int16_t), 0);
 }
 
+// How loud the last second was: the loudest quarter second, in dBFS. A wake
+// from across the house (owner, 10 Dec: "hey Mark" to the dog, a room away)
+// is much quieter than someone talking to the keychain, so a wake word heard
+// quieter than WAKE_MIN_DBFS is let go. Every wake logs its level, to tune it.
+#define WAKE_MIN_DBFS (-50.0f)
+#define LEVEL_CHUNKS 32            // ~1 s of 32 ms chunks
+static float s_energy[LEVEL_CHUNKS];
+static int s_energy_i;
+static float recent_dbfs(void)
+{
+    const int win = 8;             // 256 ms
+    float best = 0;
+    for (int st = 0; st < LEVEL_CHUNKS; st++) {
+        float e = 0;
+        for (int k = 0; k < win; k++) e += s_energy[(st + k) % LEVEL_CHUNKS];
+        if (e > best) best = e;
+    }
+    best /= win;
+    return best > 0 ? 10.0f * log10f(best / (32768.0f * 32768.0f)) : -120.0f;
+}
+
 static void wake_task(void *arg)
 {
     const size_t bytes = s_chunk * sizeof(int16_t);
@@ -140,6 +163,12 @@ static void wake_task(void *arg)
         static int64_t t_sum, t_max, t_log;
         static int t_n;
         bool puffs = wake_choice() == 2;
+        {
+            float e = 0;
+            for (size_t i = 0; i < s_chunk; i++) e += (float)buf[i] * buf[i];
+            s_energy[s_energy_i] = e / s_chunk;
+            s_energy_i = (s_energy_i + 1) % LEVEL_CHUNKS;
+        }
         int64_t t0 = esp_timer_get_time();
         bool heard = puffs ? mww_feed(buf, s_chunk) : s_wn->detect(s_wd, buf) == WAKENET_DETECTED;
         int64_t dt = esp_timer_get_time() - t0;
@@ -154,7 +183,17 @@ static void wake_task(void *arg)
             t_log = t0; t_sum = t_max = 0; t_n = 0;
         }
         if (heard) {
-            ESP_LOGI(TAG, "heard \"%s\"", puffs ? "Hey Puff" : s_word);
+            float lvl = recent_dbfs();
+            if (lvl < WAKE_MIN_DBFS) {
+                ESP_LOGI(TAG, "heard \"%s\" but only at %.0f dBFS (needs %.0f): too far away, ignored",
+                         puffs ? "Hey Puff" : s_word, lvl, WAKE_MIN_DBFS);
+                storage_event("wake: ignored a quiet \"%s\" at %.0f dBFS", puffs ? "Hey Puff" : s_word, lvl);
+                s_wn->clean(s_wd);
+                mww_reset();
+                continue;
+            }
+            ESP_LOGI(TAG, "heard \"%s\" at %.0f dBFS", puffs ? "Hey Puff" : s_word, lvl);
+            storage_event("wake: heard \"%s\" at %.0f dBFS", puffs ? "Hey Puff" : s_word, lvl);
             atomic_store(&s_armed, false);   // main re-arms once the ask is over
             app_post(EV_WAKE_WORD, 0);
         }

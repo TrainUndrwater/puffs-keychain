@@ -694,7 +694,16 @@ static void writer_task(void *arg)
                 wav_finalize(f, SAMPLE_RATE, 1, written);
                 if (fclose(f) != 0) { failed = true; storage_event("recording: close failed (errno %d)", errno); }
                 f = NULL;
-                if (!failed && rename(part, path) != 0) { failed = true; storage_event("recording: rename failed (errno %d)", errno); }
+                if (!failed && rename(part, path) != 0) {
+                    int err = errno;
+                    // a recording from the same second already has this name (several
+                    // short ones in a row, 10 Dec): keep both, as "..._2.wav"
+                    char alt[sizeof(path) + 4];
+                    const char *dot = strrchr(path, '.');
+                    snprintf(alt, sizeof(alt), "%.*s_2%s", dot ? (int)(dot - path) : (int)strlen(path), path, dot ? dot : "");
+                    if (err == EEXIST && strlen(alt) < sizeof(path) && rename(part, alt) == 0) memcpy(path, alt, strlen(alt) + 1);
+                    else { failed = true; storage_event("recording: rename failed (errno %d)", err); }
+                }
             }
             if (!failed) ESP_LOGI(TAG, "saved %s (%.1f s)", path, written / 2.0 / SAMPLE_RATE);
             app_post(failed ? EV_REC_FAILED : EV_REC_SAVED, h.kind);

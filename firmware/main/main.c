@@ -422,6 +422,8 @@ void app_main(void)
     const int64_t booted_at = now_ms();
     bool ask_handsfree = false;      // this ask started by itself in Messages (no BOOT)
     bool ask_by_voice = false;       // this ask began with the wake word, so silence ends it
+    bool ask_tap_started = false;    // this ask began with a press (kept after ask_tap is cleared)
+    bool ask_chat_was_open = false;  // Messages was already open when this ask began
     bool ask_tap = false;            // this ask began with a BOOT press: a pause (or a second press) ends it
     bool barge = false;              // BOOT pressed mid-answer: listen again as soon as it's closed
     bool barge_ask = false;          // this ask is that interruption: no chime, the answer stays on screen
@@ -621,6 +623,8 @@ void app_main(void)
                         barge_ask = true;
                     }
                     ask_tap = ev.type == EV_PTT_START && ev.arg == 3;
+                    ask_tap_started = ask_tap;
+                    ask_chat_was_open = nav_chat_open();
                     ask_dismissed = false;
                     tap_end = false;
                     ask_by_voice = (ev.type == EV_WAKE_WORD) || ask_tap;
@@ -745,6 +749,16 @@ void app_main(void)
                         ask_handsfree = false;
                         break;
                     }
+                }
+                if (ev.arg == 0 && !ask_tap_started && !*talk_heard()) {
+                    // woken by the word, but nothing the Mac heard: most likely a false
+                    // wake (owner, 10 Dec: "hey Mark" to the dog from the kitchen gave
+                    // "(not heard)" and "Upload failed"). Not an error: end it quietly.
+                    ESP_LOGI(TAG, "wake word ask failed with nothing heard (%s): dropped quietly", talk_last_error());
+                    nav_chat_end(NULL, NULL);
+                    if (!ask_chat_was_open && nav_chat_open()) nav_home();   // it opened for this: back to the pal
+                    ask_handsfree = false;
+                    break;
                 }
                 if (ev.arg == 1) talk_log_exchange(talk_heard(), *talk_answer() ? talk_answer() : talk_result_show());
                 if (ev.arg != 1) nav_chat_end(talk_heard(), ev.arg == 0 ? talk_last_error() : NULL);
