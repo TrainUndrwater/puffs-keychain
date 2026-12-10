@@ -76,6 +76,20 @@ extern "C" void power_off(void)
     if (s_ok) s_pmu.shutdown();
 }
 
+// The gauge reads 0% until it has learned a new battery: until then, an
+// estimate from the voltage (a typical lithium cell at rest, 4.2 V = 100%).
+static int from_voltage(int mv)
+{
+    static const int16_t t[][2] = {{3300, 0}, {3500, 5}, {3600, 12}, {3700, 30}, {3750, 42}, {3800, 52},
+                                   {3850, 62}, {3900, 70}, {3950, 77}, {4000, 83}, {4050, 88}, {4100, 92},
+                                   {4200, 100}};
+    if (mv <= t[0][0]) return 0;
+    for (int i = 1; i < 13; i++)
+        if (mv <= t[i][0])
+            return t[i - 1][1] + (mv - t[i - 1][0]) * (t[i][1] - t[i - 1][1]) / (t[i][0] - t[i - 1][0]);
+    return 100;
+}
+
 extern "C" power_status_t power_read(void)
 {
     power_status_t st = {};
@@ -92,8 +106,10 @@ extern "C" power_status_t power_read(void)
         // The gauge counts 4.2 V as full; charging stops at 4.1 V, which it
         // calls about 90%. Shown so the cap reads 100%, in steps of 5, and 100
         // once the charger says it's done (status 0x01 bits 2:0 = 4).
-        if (st.gauge >= 0) {
-            int p = (st.gauge * 100 + 45) / 90;
+        int g = st.gauge;
+        if (g == 0 && st.battery_mv > 3450) g = from_voltage(st.battery_mv - (st.charging ? 100 : 0));
+        if (g >= 0) {
+            int p = (g * 100 + 45) / 90;
             p = (p + 2) / 5 * 5;
             if (st.usb && (s_pmu.readRegister(0x01) & 0x07) == 4) p = 100;
             st.percent = p > 100 ? 100 : p;

@@ -27,6 +27,8 @@
 
 static const char *TAG = "talk";
 static volatile bool s_hush;   // Messages swiped away: stop speaking this answer
+static volatile bool s_cut;    // BOOT pressed mid-answer: no more voice, the rest of the words at once
+static int64_t s_cut_at;
 static volatile bool s_busy, s_released, s_working;
 static volatile size_t s_total;
 static char s_err[64];
@@ -150,6 +152,12 @@ static bool play_reply(esp_http_client_handle_t c)
     bool started = false, spk = false;
     uint8_t hdr[4];
     while (read_full(c, hdr, 4) == 4) {
+        // interrupted: the rest of the answer comes in as fast as the Mac sends
+        // it (no voice), but at most 4 s, then the line is dropped
+        if (s_cut && esp_timer_get_time() - s_cut_at > 4000000) {
+            ESP_LOGI(TAG, "interrupted: stopped reading the rest of the answer");
+            return started;
+        }
         uint8_t type = hdr[0];
         uint32_t len = hdr[1] | (hdr[2] << 8) | ((uint32_t)hdr[3] << 16);
         if (type == 'A') {
@@ -186,9 +194,10 @@ static bool play_reply(esp_http_client_handle_t c)
                 if (tab) {
                     started = true;   // text counts as the answer when there is no audio
                     replied();
-                    nav_chat_say(tab + 1, atoi(text));
+                    int ms = s_cut ? -1 : atoi(text);   // interrupted: all at once
+                    nav_chat_say(tab + 1, ms);
                     // replies spoken on home (Settings > Voices): the words appear as they're said
-                    if (!s_hush && !voices_chat_replies() && !nav_chat_open()) avatar_talk_say(tab + 1, atoi(text));
+                    if ((!s_hush || s_cut) && !voices_chat_replies() && !nav_chat_open()) avatar_talk_say(tab + 1, ms);
                 }
             } else if (type == 'T') {
                 snprintf(s_heard, sizeof(s_heard), "%s", text);   // before the event: main reads it
@@ -313,9 +322,21 @@ void talk_hush(void)
     s_hush = true;
 }
 
+// BOOT while it answers: the voice stops now, every word of the answer shows,
+// and main opens the mic for your next turn once this one is closed
+void talk_interrupt(void)
+{
+    if (s_cut) return;
+    s_cut_at = esp_timer_get_time();
+    s_cut = true;
+    s_hush = true;
+    ESP_LOGI(TAG, "interrupted: voice stopped");
+}
+
 bool talk_start(void)
 {
     s_hush = false;
+    s_cut = false;
     if (s_busy) return false;
     if (!s_pcm) s_pcm = heap_caps_malloc(1024 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
     if (!s_text) s_text = heap_caps_malloc(480, MALLOC_CAP_SPIRAM);

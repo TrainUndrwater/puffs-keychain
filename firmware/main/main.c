@@ -313,6 +313,8 @@ void app_main(void)
     bool ask_handsfree = false;      // this ask started by itself in Messages (no BOOT)
     bool ask_by_voice = false;       // this ask began with the wake word, so silence ends it
     bool ask_tap = false;            // this ask began with a BOOT press: a pause (or a second press) ends it
+    bool barge = false;              // BOOT pressed mid-answer: listen again as soon as it's closed
+    bool barge_ask = false;          // this ask is that interruption: no chime, the answer stays on screen
     bool tap_end = false;            // the second press came
     bool ask_dismissed = false;      // Messages was swiped away during this answer
     bool ask_home = false;           // a hands-free follow-up on home (replies not in chat)
@@ -395,6 +397,20 @@ void app_main(void)
                 // A press while a note records stops the note.
                 if (MILESTONE >= 5 && watch_wants_boot() && talk == TALK_IDLE) {
                     watch_boot();   // a voice yes/no on the card, or a change to the draft
+                } else if (MILESTONE >= 5 && talk == TALK_SPEAKING && !barge) {
+                    // interrupting: the voice stops, the whole answer shows, and the
+                    // mic opens for you as soon as this answer's line is closed (owner, 9 Dec)
+                    barge = true;
+                    talk_interrupt();
+                    avatar_reply_flush();
+                    nav_chat_flush();
+                    ESP_LOGI(TAG, "BOOT press mid-answer: interrupting");
+                } else if (MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active() && avatar_reply_busy()) {
+                    // the voice is done but the words are still typing: all of them, then listen
+                    avatar_reply_flush();
+                    nav_chat_flush();
+                    barge_ask = true;
+                    app_post(EV_PTT_START, 3);
                 } else if (MILESTONE >= 5 && talk == TALK_ASKING && (ask_tap || ask_by_voice)) {
                     tap_end = true;   // any listening (press, wake word, follow-up, hands-free): send now, or cancel if nothing was said
                 } else if (MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active()) {
@@ -464,10 +480,14 @@ void app_main(void)
                     // don't record our own question/answer as ambient audio
                     ambient_before_talk = audio_ambient_enabled();
                     audio_set_ambient(false);
-                    if (!handsfree) audio_chime(true);   // "I'm listening": two rising notes
+                    if (!handsfree && !barge_ask) audio_chime(true);   // "I'm listening": two rising notes (not when you cut in)
                     nav_close_extras();   // the answer plays out at home, or in the chat if it's open
-                    avatar_talk_clear();
-                    avatar_reply_reset();
+                    if (!barge_ask) {     // cutting in: the answer you stopped stays up while you talk
+                        avatar_talk_clear();
+                        avatar_reply_reset();
+                    }
+                    barge_ask = false;
+                    barge = false;
                     // Wi-Fi carries the question from here on: the pal stops
                     // reading the card (listening/thinking come from stills)
                     sprites_hold(SPRITES_HOLD_TALK, true);
@@ -583,6 +603,16 @@ void app_main(void)
                         ESP_LOGI(TAG, "home conversation: listening for a follow-up");
                     }
                     if (strcmp(talk_result_state(), "saved") == 0) audio_beep(1568, 70);
+                }
+                if (barge) {   // you pressed BOOT mid-answer: your turn now, no chime
+                    barge = false;
+                    home_conv_until = 0;
+                    reply_until = 0;
+                    if (!ask_dismissed) {
+                        barge_ask = true;
+                        app_post(EV_PTT_START, 3);
+                        ESP_LOGI(TAG, "interrupted: listening for you");
+                    }
                 }
                 break;
             case EV_SYNC_ACTIVE: syncing = true; break;
@@ -896,7 +926,14 @@ void app_main(void)
                 ask_heard_voice = true;
             }
             bool cap_quiet = cap_voice && now_ms() - cap_at >= 1500 && quiet >= WAKE_END_SILENCE / 2;
-            bool done = (ask_heard_voice && quiet >= WAKE_END_SILENCE && !(cap_voice && now_ms() - cap_at < 1500)) ||
+            // Once you've started, only a real pause ends it: 1.2 s under the
+            // level detector, and the Mac's live words not still growing (soft
+            // syllables and breaths between phrases dip under the detector;
+            // 900 ms alone cut people off mid-sentence, owner 9 Dec)
+            const uint32_t end_quiet = WAKE_END_SILENCE > 1200 ? WAKE_END_SILENCE : 1200;
+            bool words_growing = cl > 0 && now_ms() - cap_at < 1200;
+            bool done = (ask_heard_voice && quiet >= end_quiet && !words_growing &&
+                         !(cap_voice && now_ms() - cap_at < 1500)) ||
                         cap_quiet || t >= (ask_tap ? 15000 : WAKE_MAX_MS);
             bool nothing = !ask_heard_voice && t >= (ask_tap ? 15000 : WAKE_NO_SPEECH);
             if (tap_end) {   // second press: send what you said, or cancel if nothing yet
@@ -911,8 +948,9 @@ void app_main(void)
             if (done || nothing) {
                 size_t n;
                 audio_ptt_end(&n);
-                ESP_LOGI(TAG, "ask: %s after %lld ms, %u samples (voice heard %d, quiet %u ms)", nothing ? "cancelled, nothing sent" : "sent",
-                         t, (unsigned)n, ask_heard_voice, (unsigned)quiet);
+                ESP_LOGI(TAG, "ask: %s after %lld ms, %u samples (voice heard %d, quiet %u ms, words last changed %lld ms ago)",
+                         nothing ? "cancelled, nothing sent" : "sent", t, (unsigned)n, ask_heard_voice, (unsigned)quiet,
+                         now_ms() - cap_at);
                 if (shown == MOOD_ASKING) {   // bars and badge go with the beep
                     ESP_LOGI(TAG, "mic badge and bars hidden (%s)", nothing ? "nothing to send" : "ask sent");
                     avatar_set_mood(nothing ? MOOD_IDLE : MOOD_WORKING);

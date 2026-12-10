@@ -42,6 +42,7 @@ void nav_chat_listen(void);
 void nav_chat_partial(const char *text);
 void nav_chat_heard(const char *you);
 void nav_chat_say(const char *sentence, int ms);
+void nav_chat_flush(void);   // every word of the answer so far, now
 void nav_chat_end(const char *you, const char *claude);
 // Push-to-talk (milestone 5):
 //   released: BOOT let go; the pal's typing bubble (three bouncing dots) goes under yours

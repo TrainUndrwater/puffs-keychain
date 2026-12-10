@@ -21,6 +21,7 @@ void avatar_talk_reply(const char *text); // the answer, on home (replies not in
 void avatar_talk_say(const char *sentence, int ms);   // a spoken sentence: its words appear over ms, on home
 void avatar_reply_reset(void);             // a new ask: forget the last answer
 bool avatar_reply_busy(void);              // words still to appear
+void avatar_reply_flush(void);             // show every word now (voice interrupted)
 void avatar_talk_clear(void);              // the reply arrived (the chat slides down), or it failed
 void avatar_set_body_image(const lv_image_dsc_t *img);  // hi-fi body, later
 // The screen entered or left its 8-color low-power mode (dozing).

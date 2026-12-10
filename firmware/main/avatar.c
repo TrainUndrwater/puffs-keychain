@@ -810,12 +810,28 @@ void avatar_talk_say(const char *sentence, int ms)
     // last sentence's words, or a moment from now if nothing is playing)
     if (idle) s_say_due = now + (s_say_shown ? per : SAY_LEAD_MS);
     else if (first < s_say_n) s_say_gap[first] = (uint16_t)per;
+    if (ms < 0) {   // all at once (the voice was interrupted)
+        s_say_i = s_say_n;
+        s_say_shown = s_say_len;
+        say_render();
+    }
     if (!s_say_timer) s_say_timer = lv_timer_create(say_tick, 30, NULL);
     lv_timer_resume(s_say_timer);
     bsp_display_unlock();
 }
 
 bool avatar_reply_busy(void) { return s_say_on && s_say_i < s_say_n; }
+
+void avatar_reply_flush(void)
+{
+    bsp_display_lock(-1);
+    if (s_say_on && s_say_i < s_say_n) {
+        s_say_i = s_say_n;
+        s_say_shown = s_say_len;
+        say_render();
+    }
+    bsp_display_unlock();
+}
 
 // No word timings (an answer with no audio): show it all at once, same bubble
 void avatar_talk_reply(const char *text)

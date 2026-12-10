@@ -19,6 +19,7 @@
 #include "model_path.h"
 #include "app.h"
 #include "mww.h"
+#include "esp_system.h"
 
 static const char *TAG = "wake";
 static const esp_wn_iface_t *s_wn;
@@ -81,12 +82,12 @@ bool wake_available(void) { return s_wd != NULL; }
 
 // Settings > Sound > Wake word, saved in flash ("wakeword"): 0 off, 1 "Hey
 // Muse" (Espressif's WakeNet), 2 "Hey Puffs" (our microWakeWord model, from
-// the card). Hey Puffs is the default once its model is on the card.
+// the card). Hey Muse is the default until Hey Puffs has passed a false-wake test.
 static int s_choice = -1;
 int wake_choice(void)
 {
     if (s_choice < 0) {
-        uint8_t v = 2;
+        uint8_t v = 1;
         nvs_handle_t n;
         if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "wakeword", &v); nvs_close(n); }
         s_choice = v > 2 ? 2 : v;
@@ -167,9 +168,14 @@ static bool guard(int set)   // set: 1 on, 0 off, -1 read
 {
     nvs_handle_t h;
     uint8_t v = 0;
-    if (nvs_open("puffs", set < 0 ? NVS_READONLY : NVS_READWRITE, &h) != ESP_OK) return false;
+    esp_err_t e = nvs_open("puffs", set < 0 ? NVS_READONLY : NVS_READWRITE, &h);
+    if (e != ESP_OK) { ESP_LOGW(TAG, "crash guard: can't open settings (%s)", esp_err_to_name(e)); return false; }
     if (set < 0) nvs_get_u8(h, "wake_setup", &v);
-    else { nvs_set_u8(h, "wake_setup", (uint8_t)set); nvs_commit(h); }
+    else {
+        e = nvs_set_u8(h, "wake_setup", (uint8_t)set);
+        if (e == ESP_OK) e = nvs_commit(h);
+        if (e != ESP_OK) ESP_LOGW(TAG, "crash guard: can't save (%s)", esp_err_to_name(e));
+    }
     nvs_close(h);
     return v;
 }
@@ -177,6 +183,12 @@ static bool guard(int set)   // set: 1 on, 0 off, -1 read
 static esp_err_t wake_setup(void);
 esp_err_t wake_start(void)
 {
+    // only a real crash counts (panic, watchdog, brownout): a reset from the
+    // USB cable or a flash mid-setup isn't the setup's fault
+    esp_reset_reason_t why = esp_reset_reason();
+    bool crashed = why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT ||
+                   why == ESP_RST_WDT || why == ESP_RST_BROWNOUT;
+    if (guard(-1) && !crashed) guard(0);
     if (guard(-1)) {
         guard(0);
         ESP_LOGE(TAG, "the wake word's setup crashed last time: skipped this boot");

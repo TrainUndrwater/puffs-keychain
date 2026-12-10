@@ -176,7 +176,10 @@ sheets in `avatar/sheets/`; every pal has the same moods.
 * **Or just say "Hey Muse":** While it's plugged in, saying "Hey Muse" (or
   "Hi Muse") does the same as pressing BOOT. Then ask your question; a pause
   sends it. It works from across the room.
-  * Settings, Sound & voice, Wake word turns it off.
+  * Settings, Sound & voice, Wake word: tap it to switch between Hey Muse,
+    Hey Puffs and Off.
+  * "Hey Puffs" is our own word, trained on the Mac. It appears once its model
+    is on the card (see BUILDING.md) and is still being tested.
   * The word is heard on the keychain itself: nothing leaves it until then.
 * **Press BOOT and talk:** Two rising notes, and the pal leans in to listen.
   * You can start talking as you press. The moment before is kept.
@@ -201,6 +204,12 @@ sheets in `avatar/sheets/`; every pal has the same moods.
   with two falling notes.
   * The rising notes only start a conversation; the falling notes only end
     one.
+* **Cut in:** Press BOOT while it's talking. The voice stops, the whole
+  answer appears, and it listens to you straight away, with no chime. Pause
+  when you're done and it answers that.
+* **Pauses:** While you talk, it waits for a real pause (over a second) once
+  the words have stopped coming in, so a breath mid-sentence doesn't cut you
+  off.
 * **Stop it:** Swipe up at any point: while it listens, thinks or speaks.
   It stops with two falling notes and home goes back to the plain pal.
   While it's listening, nothing is sent.
@@ -229,8 +238,7 @@ sheets in `avatar/sheets/`; every pal has the same moods.
   * Replies in chat: off by default, so Puffs answers on home. On sends
     answers to Chat.
 * **Watching:** Opens the Watching app.
-* **Device:** Charge to 100%, and live status for Wi-Fi, battery, Mac and
-  card.
+* **Device:** Live status for Wi-Fi, battery, Mac and card.
   * Always on is an experiment, off by default.
 
 ## Making your own pals
@@ -277,10 +285,12 @@ python3 tools/puffs_upload_pals.py --src ~/Puffs/pals zip
 * **Charging:** Plug in USB-C. The board's charger chip does the rest.
   * It charges gently, at 200 mA, and starts a flat cell at 25 mA.
   * It slows down by itself if it gets hot.
-* **Charge to 100%:** In Settings, Device. Off by default.
-  * Off: charging stops at 4.1 V, about 85 to 90 percent. That's kinder to
-    the battery, which mostly sits plugged in.
-  * On: it charges all the way to 4.2 V.
+* **Full is 4.1 V:** Charging always stops there, a little short of the
+  cell's 4.2 V, which is kinder to a battery that mostly sits plugged in.
+* **How full:** Settings, Device, Battery shows it, like "85% - Charging",
+  in steps of 5, with 4.1 V as 100%.
+  * The charger chip's fuel gauge learns a new battery over its first full
+    charge. Until then the percentage is estimated from the voltage.
 * **Low battery:** Below 3.3 V on battery, Puffs finishes what it's doing
   and turns itself off cleanly. Plug it in to charge.
 * **Plugged in:** It dozes after a minute, and the screen turns off after
@@ -291,7 +301,9 @@ python3 tools/puffs_upload_pals.py --src ~/Puffs/pals zip
   minute later, using almost no power.
   * BOOT, a tap, a double-tap on the case or picking it up wakes it.
 * **Battery polarity:** If you ever swap the battery, check the red wire
-  against the `+` mark again before plugging it in.
+  against the `+` mark again before plugging it in. Some batteries come wired
+  the other way round, and the plug still fits: if the keychain shows "No
+  battery", unplug it and check the wires.
 
 
 # Setup: build it, flash it, connect your Mac

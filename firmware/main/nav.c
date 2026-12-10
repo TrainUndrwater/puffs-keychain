@@ -1859,6 +1859,14 @@ void nav_chat_say(const char *sentence, int ms)
     bsp_display_unlock();
 }
 
+// every word of the answer so far, now (the voice was interrupted)
+void nav_chat_flush(void)
+{
+    bsp_display_lock(-1);
+    if (s_turn == TURN_REPLYING && s_live_len > s_live_shown) s_live_rate = (float)(s_live_len - s_live_shown);
+    bsp_display_unlock();
+}
+
 void nav_chat_end(const char *you, const char *claude)
 {
     bsp_display_lock(-1);

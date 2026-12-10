@@ -27,6 +27,7 @@ bool talk_start(void);
 void talk_finish(size_t total_samples);
 // Stop speaking the current answer now (Messages swiped away); its text still arrives.
 void talk_hush(void);
+void talk_interrupt(void);   // BOOT mid-answer: stop the voice, show all the words
 bool talk_busy(void);
 // Claude is doing work (a tool, a Mac job) rather than talking: show the laptop pose.
 bool talk_working(void);
