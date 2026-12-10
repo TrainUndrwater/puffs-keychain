@@ -1,0 +1,13 @@
+# Fixed buffers of the screen, chat, Watching and talk code live in PSRAM, not
+# internal RAM (which Wi-Fi, audio, the card and the wake word share).
+# None of these files touch their statics from an interrupt, over DMA or with
+# spinlocks or atomics, which is what would need internal RAM.
+[mapping:puffs_extram]
+archive: libmain.a
+entries:
+    avatar (extram_bss)
+    nav (extram_bss)
+    watch (extram_bss)
+    talk (extram_bss)
+    mac_status (extram_bss)
+    sprites (extram_bss)

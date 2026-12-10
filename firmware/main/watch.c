@@ -65,7 +65,7 @@ static struct {
     int every, last_check;
     char note[100];
     bool fresh;   // new data for the UI
-} s_d = { .mail = true, .todo = true, .drafts_on = true, .every = 15, .last_check = -1 };
+} s_d;   // in PSRAM (extram.lf): its defaults are set in watch_init
 static SemaphoreHandle_t s_mu;
 
 // the draft being shown
@@ -1744,6 +1744,11 @@ void watch_tick(void)
 
 void watch_init(void)
 {
+    if (!s_d.every) {
+        s_d.mail = s_d.todo = s_d.drafts_on = true;
+        s_d.every = 15;
+        s_d.last_check = -1;
+    }
 #if CONFIG_PUFFS_MILESTONE >= 5
     if (s_q) return;
     s_mu = xSemaphoreCreateMutex();

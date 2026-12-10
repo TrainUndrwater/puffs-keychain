@@ -287,9 +287,15 @@ void app_main(void)
     if (MILESTONE >= 3) audio_set_ambient(audio_ambient_saved());   // off until you turn it on
     if (MILESTONE >= 4) sync_init();
     if (MILESTONE >= 5) mac_status_start();
+    int wk_low0 = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024;
+    size_t wk_free0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     if (MILESTONE >= 5 && CONFIG_PUFFS_WAKE_WORD_OR_0 && wake_start() != ESP_OK) {
         ESP_LOGW(TAG, "wake word unavailable; hold BOOT to ask");
     }
+    if (CONFIG_PUFFS_WAKE_WORD_OR_0)
+        ESP_LOGI(TAG, "wake word setup used %d KB of internal RAM; lowest before %d KB, after %d KB",
+                 (int)((int)wk_free0 - (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL)) / 1024, wk_low0,
+                 (int)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024));
 
     mood_t overlay = MOOD_IDLE;      // short-lived moods (saved, error)
     int64_t overlay_until = 0;
@@ -705,8 +711,8 @@ void app_main(void)
         // Wake word (shelf mode): listen only when idle, not muted, and (by
         // default) plugged in. A voice ask ends itself after a pause.
         if (MILESTONE >= 5) {
-            wake_arm(talk == TALK_IDLE && !audio_note_active() &&
-                     (MILESTONE < 3 || audio_ambient_enabled()) && (plugged || !WAKE_PLUGGED_ONLY));
+            wake_arm(talk == TALK_IDLE && !audio_note_active() && wake_enabled() &&
+                     (plugged || !WAKE_PLUGGED_ONLY));
         }
         // Hands-free conversation (owner, 9 Dec): while Messages is open and
         // quiet, speaking starts an ask (with the moment before kept) and a
@@ -863,7 +869,25 @@ void app_main(void)
             int64_t t = now_ms() - ask_started;
             uint32_t quiet = audio_quiet_ms();
             if (t > 700 && quiet < 200) ask_heard_voice = true;   // past the wake word itself
-            bool done = (ask_heard_voice && quiet >= WAKE_END_SILENCE) || t >= (ask_tap ? 15000 : WAKE_MAX_MS);
+            // Across the room (wake word) the voice can stay under the level
+            // detector while the Mac still writes the words down: a live
+            // caption of 8+ characters counts as speech too, and the words
+            // stopping for 1.5 s ends it (the tail of the word alone gives ~3).
+            static size_t cap_len;
+            static int64_t cap_at;
+            static bool cap_voice;
+            static int64_t cap_ask;
+            if (cap_ask != ask_started) { cap_ask = ask_started; cap_len = 0; cap_at = now_ms(); cap_voice = false; }   // a new ask
+            size_t cl = strlen(talk_partial());
+            if (cl != cap_len) { cap_len = cl; cap_at = now_ms(); }
+            if (!ask_tap && !ask_handsfree && t > 700 && cl >= 8 && !cap_voice) {   // wake-word asks only
+                cap_voice = true;
+                if (!ask_heard_voice) ESP_LOGI(TAG, "ask: voice heard through the live caption (%u chars)", (unsigned)cl);
+                ask_heard_voice = true;
+            }
+            bool cap_quiet = cap_voice && now_ms() - cap_at >= 1500 && quiet >= WAKE_END_SILENCE / 2;
+            bool done = (ask_heard_voice && quiet >= WAKE_END_SILENCE && !(cap_voice && now_ms() - cap_at < 1500)) ||
+                        cap_quiet || t >= (ask_tap ? 15000 : WAKE_MAX_MS);
             bool nothing = !ask_heard_voice && t >= (ask_tap ? 15000 : WAKE_NO_SPEECH);
             if (tap_end) {   // second press: send what you said, or cancel if nothing yet
                 if (ask_heard_voice) done = true; else nothing = true;

@@ -101,10 +101,21 @@ aside (or run `idf.py menuconfig`) to pick up the new default.
 
 ## Hey Muse (milestone 6)
 
-`config/m6-wake.cfg` builds and runs (36 FPS), with the wake task's stack in
-PSRAM. But internal RAM dips to about 7 KB at boot with the word model
-loaded, too close to the edge, so the keychain stays on the milestone 5
-build until more internal RAM is freed.
+The keychain runs this build: `config/m6-wake.cfg` on top of the talk build.
+
+```bash
+idf.py -B build/m11 -D SDKCONFIG=build/m11/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;config/m5-talk.cfg;config/m6-wake.cfg;config/secrets.cfg" build
+```
+
+* The word model is set up with its memory in PSRAM (`wake.c` redirects the
+  speech library's allocations during setup only). A flag in flash skips the
+  wake word for one boot if its setup ever crashed, so it can't crash-loop.
+* `main/extram.lf` puts the fixed buffers of the screen, chat, Watching and
+  talk code in PSRAM (31 KB of internal RAM back, for every build).
+* Measured (9 Dec): internal RAM free 81 KB, lowest 40 KB; listening costs
+  7 ms per 32 ms of sound (22% of one core); 46 to 50 FPS.
+* It listens while plugged in, when Settings, Sound, Wake word is on (the
+  default). Each minute of listening logs its cost.
 
 ## Status
 

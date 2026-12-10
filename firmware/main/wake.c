@@ -10,7 +10,10 @@
 #include "freertos/task.h"
 #include "freertos/stream_buffer.h"
 #include "esp_heap_caps.h"
+#include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "nvs.h"
 #include "esp_wn_iface.h"
 #include "esp_wn_models.h"
 #include "model_path.h"
@@ -24,12 +27,82 @@ static atomic_bool s_armed, s_flush;
 static int s_chunk;              // samples per detect() call (30 ms)
 static char s_word[48];
 
+// While the wake word model is being set up (only then, and only on the task
+// doing it), the speech library's allocations go to PSRAM instead of internal
+// RAM: it otherwise took ~50 KB of internal RAM at its peak and kept 20 KB,
+// leaving too little for Wi-Fi. DMA and executable memory are left alone.
+// The wrappers sit in IRAM: allocations also happen with the flash cache off.
+static TaskHandle_t s_to_psram;
+static inline IRAM_ATTR bool redirect(uint32_t caps)
+{
+    return s_to_psram && !(caps & (MALLOC_CAP_DMA | MALLOC_CAP_EXEC)) &&
+           xTaskGetCurrentTaskHandle() == s_to_psram;
+}
+static inline uint32_t psram_caps(uint32_t caps) { return (caps & ~MALLOC_CAP_INTERNAL) | MALLOC_CAP_SPIRAM; }
+void *__real_heap_caps_malloc(size_t n, uint32_t caps);
+void *__real_heap_caps_calloc(size_t c, size_t n, uint32_t caps);
+void *__real_heap_caps_aligned_alloc(size_t a, size_t n, uint32_t caps);
+void *__real_heap_caps_aligned_calloc(size_t a, size_t c, size_t n, uint32_t caps);
+void *__real_malloc(size_t n);
+void *__real_calloc(size_t c, size_t n);
+IRAM_ATTR void *__wrap_heap_caps_malloc(size_t n, uint32_t caps)
+{
+    void *p = redirect(caps) ? __real_heap_caps_malloc(n, psram_caps(caps)) : NULL;
+    return p ? p : __real_heap_caps_malloc(n, caps);
+}
+IRAM_ATTR void *__wrap_heap_caps_calloc(size_t c, size_t n, uint32_t caps)
+{
+    void *p = redirect(caps) ? __real_heap_caps_calloc(c, n, psram_caps(caps)) : NULL;
+    return p ? p : __real_heap_caps_calloc(c, n, caps);
+}
+IRAM_ATTR void *__wrap_heap_caps_aligned_alloc(size_t a, size_t n, uint32_t caps)
+{
+    void *p = redirect(caps) ? __real_heap_caps_aligned_alloc(a, n, psram_caps(caps)) : NULL;
+    return p ? p : __real_heap_caps_aligned_alloc(a, n, caps);
+}
+IRAM_ATTR void *__wrap_heap_caps_aligned_calloc(size_t a, size_t c, size_t n, uint32_t caps)
+{
+    void *p = redirect(caps) ? __real_heap_caps_aligned_calloc(a, c, n, psram_caps(caps)) : NULL;
+    return p ? p : __real_heap_caps_aligned_calloc(a, c, n, caps);
+}
+IRAM_ATTR void *__wrap_malloc(size_t n)
+{
+    void *p = redirect(0) ? __real_heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+    return p ? p : __real_malloc(n);
+}
+IRAM_ATTR void *__wrap_calloc(size_t c, size_t n)
+{
+    void *p = redirect(0) ? __real_heap_caps_calloc(c, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+    return p ? p : __real_calloc(c, n);
+}
+
 bool wake_available(void) { return s_wd != NULL; }
+
+// Settings > Sound > Wake word, saved on the card's flash ("wakeword"); on by default.
+static int s_enabled = -1;
+bool wake_enabled(void)
+{
+    if (s_enabled < 0) {
+        uint8_t v = 1;
+        nvs_handle_t n;
+        if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "wakeword", &v); nvs_close(n); }
+        s_enabled = v;
+    }
+    return s_enabled;
+}
+void wake_set_enabled(bool on)
+{
+    s_enabled = on;
+    nvs_handle_t n;
+    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "wakeword", on); nvs_commit(n); nvs_close(n); }
+    ESP_LOGI(TAG, "wake word %s", on ? "on" : "off");
+}
 const char *wake_word(void) { return s_word; }
 
 void wake_arm(bool on)
 {
     if (!s_wd) return;
+    if (on != atomic_load(&s_armed)) ESP_LOGI(TAG, "%s", on ? "listening for the word" : "not listening");
     if (on && !atomic_load(&s_armed)) atomic_store(&s_flush, true);   // drop stale audio
     atomic_store(&s_armed, on);
 }
@@ -55,7 +128,20 @@ static void wake_task(void *arg)
         if (got < bytes) continue;
         got = 0;
         if (!atomic_load(&s_armed)) continue;
-        if (s_wn->detect(s_wd, buf) == WAKENET_DETECTED) {
+        // its cost, logged once a minute while it listens: time per 32 ms chunk
+        static int64_t t_sum, t_max, t_log;
+        static int t_n;
+        int64_t t0 = esp_timer_get_time();
+        wakenet_state_t r = s_wn->detect(s_wd, buf);
+        int64_t dt = esp_timer_get_time() - t0;
+        t_sum += dt; t_n++; if (dt > t_max) t_max = dt;
+        if (t0 - t_log > 60000000) {
+            if (t_log) ESP_LOGI(TAG, "listening costs %.1f ms per %d ms of sound (%.0f%% of a core), longest %.1f ms",
+                                t_sum / 1000.0 / t_n, s_chunk * 1000 / CONFIG_PUFFS_SAMPLE_RATE,
+                                100.0 * t_sum / t_n / (s_chunk * 1e6 / CONFIG_PUFFS_SAMPLE_RATE), t_max / 1000.0);
+            t_log = t0; t_sum = t_max = 0; t_n = 0;
+        }
+        if (r == WAKENET_DETECTED) {
             ESP_LOGI(TAG, "heard \"%s\"", s_word);
             atomic_store(&s_armed, false);   // main re-arms once the ask is over
             app_post(EV_WAKE_WORD, 0);
@@ -63,7 +149,37 @@ static void wake_task(void *arg)
     }
 }
 
+// A guard against a crash loop: a flag in flash is set while the model is set
+// up and cleared once it's running. If the keychain restarts with it still
+// set, the last setup crashed, so this boot skips the wake word.
+static bool guard(int set)   // set: 1 on, 0 off, -1 read
+{
+    nvs_handle_t h;
+    uint8_t v = 0;
+    if (nvs_open("puffs", set < 0 ? NVS_READONLY : NVS_READWRITE, &h) != ESP_OK) return false;
+    if (set < 0) nvs_get_u8(h, "wake_setup", &v);
+    else { nvs_set_u8(h, "wake_setup", (uint8_t)set); nvs_commit(h); }
+    nvs_close(h);
+    return v;
+}
+
+static esp_err_t wake_setup(void);
 esp_err_t wake_start(void)
+{
+    if (guard(-1)) {
+        guard(0);
+        ESP_LOGE(TAG, "the wake word's setup crashed last time: skipped this boot");
+        return ESP_FAIL;
+    }
+    guard(1);
+    s_to_psram = xTaskGetCurrentTaskHandle();
+    esp_err_t e = wake_setup();
+    s_to_psram = NULL;
+    guard(0);
+    return e;
+}
+
+static esp_err_t wake_setup(void)
 {
     srmodel_list_t *models = esp_srmodel_init("model");
     char *name = models ? esp_srmodel_filter(models, ESP_WN_PREFIX, NULL) : NULL;
@@ -73,6 +189,7 @@ esp_err_t wake_start(void)
     }
     s_wn = esp_wn_handle_from_name(name);
     s_wd = s_wn ? s_wn->create(name, DET_MODE_95) : NULL;
+    s_to_psram = NULL;   // the model is set up; task control blocks must stay internal
     if (!s_wd) return ESP_FAIL;
     if (s_wn->get_samp_rate(s_wd) != CONFIG_PUFFS_SAMPLE_RATE) {
         ESP_LOGE(TAG, "model wants %d Hz, mics run at %d", s_wn->get_samp_rate(s_wd), CONFIG_PUFFS_SAMPLE_RATE);
@@ -97,6 +214,8 @@ esp_err_t wake_start(void)
 #else   // wake word turned off in menuconfig
 
 esp_err_t wake_start(void) { return ESP_ERR_NOT_SUPPORTED; }
+bool wake_enabled(void) { return false; }
+void wake_set_enabled(bool on) { (void)on; }
 bool wake_available(void) { return false; }
 void wake_arm(bool on) { (void)on; }
 const char *wake_word(void) { return ""; }

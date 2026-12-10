@@ -13,6 +13,8 @@
 esp_err_t wake_start(void);       // loads the model from the "model" partition
 bool wake_available(void);        // model loaded
 void wake_arm(bool on);           // listen for the word (off while busy or on battery)
+bool wake_enabled(void);          // Settings > Sound > Wake word (saved; on unless turned off)
+void wake_set_enabled(bool on);
 const char *wake_word(void);      // e.g. "Hi,Jolly", "" if none
 // Audio frames from the capture task (16 kHz mono). Never blocks.
 void wake_feed(const int16_t *samples, size_t n);

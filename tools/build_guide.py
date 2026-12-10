@@ -636,6 +636,11 @@ USING = """
 
 ![Listening]({listening}) ![Thinking]({thinking}) ![Speaking]({speaking})
 
+* **Or just say "Hey Muse":** While it's plugged in, saying "Hey Muse" (or
+  "Hi Muse") does the same as pressing BOOT. Then ask your question; a pause
+  sends it. It works from across the room.
+  * Settings, Sound & voice, Wake word turns it off.
+  * The word is heard on the keychain itself: nothing leaves it until then.
 * **Press BOOT and talk:** Two rising notes, and the pal leans in to listen.
   * You can start talking as you press. The moment before is kept.
   * Holding BOOT while you talk and letting go works too.

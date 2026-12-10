@@ -1,6 +1,7 @@
 // nav.c: Screens beyond the home critter, and swipe gestures between them.
 // (the header, nav.h, describes how it is used)
 #include "nav.h"
+#include "wake.h"
 #include "voices.h"
 #include "watch.h"
 #include "freertos/FreeRTOS.h"
@@ -1973,7 +1974,7 @@ static lv_obj_t *s_set_val[SET_ROWS], *s_set_dark, *s_set_rec, *s_set_aloud, *s_
 // Settings > Voices: a "Voice" row that opens the list of the Mac's voices
 #define VOICE_ROWS 6
 static lv_obj_t *s_voice_val, *s_voice_row[VOICE_ROWS], *s_voice_sep[VOICE_ROWS], *s_voice_name[VOICE_ROWS],
-                *s_voice_check[VOICE_ROWS], *s_set_chatrep;
+                *s_voice_check[VOICE_ROWS], *s_set_chatrep, *s_set_wake;
 static bool s_voices_open;
 static lv_obj_t *s_set_recdot, *s_set_wifiname, *s_set_macval;
 static bool s_recdot = true;   // the green dot in the status line while always-on records
@@ -1996,6 +1997,7 @@ static void set_switch_cb(lv_event_t *e)
     else if (sw == s_set_aloud) audio_set_read_aloud(on);
     else if (sw == s_set_boost) { audio_set_boost(on); if (on) audio_chime(true); }
     else if (sw == s_set_chatrep) voices_set_chat_replies(on);
+    else if (sw == s_set_wake) wake_set_enabled(on);
     else if (sw == s_set_recdot) s_recdot = on;
     else if (sw == s_set_chg100) power_set_full_charge(on);
 }
@@ -2265,6 +2267,10 @@ static void build_settings(void)
     }
     r = m_row(pg, LV_SYMBOL_LIST, "Replies in chat", "Off: the pal answers on home");
     s_set_chatrep = m_switch(r, voices_chat_replies());
+#if CONFIG_PUFFS_WAKE_WORD
+    r = m_row(pg, LV_SYMBOL_BELL, "Wake word", "Say \"Hey Muse\" while plugged in");
+    s_set_wake = m_switch(r, wake_enabled());
+#endif
     // (the list is fetched once Settings is open and Wi-Fi is up: at build time
     // the network isn't started yet, and asking then crashed at boot, 9 Dec)
 

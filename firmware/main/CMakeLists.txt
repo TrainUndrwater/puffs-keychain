@@ -34,6 +34,7 @@ idf_component_register(
         "inter_semibold_20.c"
         "inter_semibold_26.c"
     INCLUDE_DIRS "."
+    LDFRAGMENTS "extram.lf"
     REQUIRES
         esp_driver_gpio esp_driver_i2c esp_driver_sdmmc esp_timer nvs_flash fatfs vfs
         esp_wifi esp_netif esp_event esp_http_server esp_http_client json
@@ -49,3 +50,9 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_vfs_fat_sdmmc_m
 
 # lv_mem_psram.c is only reached from LVGL's library: pull it in explicitly
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-u lv_malloc_core")
+# wake.c sends the speech library's setup allocations to PSRAM (Hey Muse builds only).
+if(CONFIG_PUFFS_WAKE_WORD)
+    foreach(f heap_caps_malloc heap_caps_calloc heap_caps_aligned_alloc heap_caps_aligned_calloc malloc calloc)
+        target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${f}")
+    endforeach()
+endif()
