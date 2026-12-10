@@ -685,6 +685,16 @@ void app_main(void)
             power_status_t p = power_read();
             plugged = p.usb;
             on_battery = p.ok && p.battery && !p.usb;
+            {   // the battery in the log: on any change, and every 5 minutes
+                static int64_t blog;
+                static int bkey = -2;
+                int key = p.battery * 1000 + p.usb * 100 + p.charging * 10000 + p.percent;
+                if (key != bkey || now_ms() - blog > 300000) {
+                    bkey = key; blog = now_ms();
+                    ESP_LOGI(TAG, "battery: %s, usb %d, charging %d, %d%% (gauge %d%%), %d mV",
+                             p.battery ? "connected" : "not seen", p.usb, p.charging, p.percent, p.gauge, p.battery_mv);
+                }
+            }
             if (MILESTONE >= 4) {
                 sync_enable(p.usb || !WIFI_ONLY_WHEN_CHARGING);
             }

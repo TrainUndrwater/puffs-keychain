@@ -28,48 +28,34 @@ extern "C" esp_err_t power_init(void)
     s_pmu.enableSystemVoltageMeasure();
     s_pmu.enableBattDetection();
 
-    // Charging profile for the EEMB LP402535 (3.7 V, 320 mAh), gentle for a
-    // long life (owner, 9 Dec): 200 mA (~0.6C, under 1C) to fill, 25 mA to
-    // start a flat cell and to call it full, and to 4.1 V (~85-90%) unless
-    // Settings > Device > "Charge to 100%" is on (4.2 V). The keychain
-    // mostly sits plugged in, and a lower top voltage is what saves a cell.
-    s_pmu.setPrechargeCurr(XPOWERS_AXP2101_PRECHARGE_25MA);
+    // Charging profile for the EEMB LP402535 (3.7 V, 320 mAh), fixed and gentle
+    // for a long life (owner, 9 Dec: no "charge to 100%" option): 200 mA
+    // (~0.6C) to fill, 25 mA to start a flat cell and to call it full, and to
+    // 4.1 V (~85-90% of the cell's capacity). The keychain mostly sits plugged
+    // in, and a lower top voltage is what saves a cell.
+    // Precharge is written directly: XPowersLib masks only two of the four
+    // current bits of 0x61, which left the chip's default 125 mA in place.
+    s_pmu.writeRegister(0x61, (s_pmu.readRegister(0x61) & 0xF0) | 0x01);   // 25 mA steps: 1 = 25 mA
     s_pmu.setChargerConstantCurr(XPOWERS_AXP2101_CHG_CUR_200MA);
     s_pmu.setChargerTerminationCurr(XPOWERS_AXP2101_CHG_ITERM_25MA);
-    s_pmu.setChargeTargetVoltage(power_full_charge() ? XPOWERS_AXP2101_CHG_VOL_4V2 : XPOWERS_AXP2101_CHG_VOL_4V1);
+    s_pmu.setChargeTargetVoltage(XPOWERS_AXP2101_CHG_VOL_4V1);
     s_pmu.enableCellbatteryCharge();
     s_pmu.enableDieOverTempDetect();   // the chip slows charging itself when hot
     // the PMU's own last-resort cut-off; the firmware turns off cleanly first, at 3.3 V
     s_pmu.setSysPowerDownVoltage(3000);
     power_log_regs();
+    {   // the old "Charge to 100%" setting is gone (owner, 9 Dec): drop its key
+        nvs_handle_t n;
+        if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) {
+            if (nvs_erase_key(n, "chg100") == ESP_OK) nvs_commit(n);
+            nvs_close(n);
+        }
+    }
 
     power_status_t st = power_read();
-    ESP_LOGI(TAG, "battery=%d usb=%d charging=%d %d%% %dmV",
-             st.battery, st.usb, st.charging, st.percent, st.battery_mv);
+    ESP_LOGI(TAG, "battery=%d usb=%d charging=%d %d%% (gauge %d%%) %dmV",
+             st.battery, st.usb, st.charging, st.percent, st.gauge, st.battery_mv);
     return ESP_OK;
-}
-
-static bool s_full = false, s_full_read = false;
-extern "C" bool power_full_charge(void)
-{
-    if (!s_full_read) {
-        s_full_read = true;
-        nvs_handle_t n;
-        uint8_t v = 0;
-        if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "chg100", &v); nvs_close(n); }
-        s_full = v;
-    }
-    return s_full;
-}
-
-extern "C" void power_set_full_charge(bool on)
-{
-    s_full = on; s_full_read = true;
-    nvs_handle_t n;
-    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "chg100", on); nvs_commit(n); nvs_close(n); }
-    if (s_ok) s_pmu.setChargeTargetVoltage(on ? XPOWERS_AXP2101_CHG_VOL_4V2 : XPOWERS_AXP2101_CHG_VOL_4V1);
-    ESP_LOGI(TAG, "charge to %s", on ? "4.2 V (100%)" : "4.1 V (~90%)");
-    power_log_regs();
 }
 
 // the charger's registers, read back, so what's set can be checked in the log
@@ -99,9 +85,19 @@ extern "C" power_status_t power_read(void)
     st.battery = s_pmu.isBatteryConnect();
     st.usb = s_pmu.isVbusIn();
     st.charging = s_pmu.isCharging();
+    st.gauge = -1;
     if (st.battery) {
-        st.percent = s_pmu.getBatteryPercent();
+        st.gauge = s_pmu.getBatteryPercent();
         st.battery_mv = s_pmu.getBattVoltage();
+        // The gauge counts 4.2 V as full; charging stops at 4.1 V, which it
+        // calls about 90%. Shown so the cap reads 100%, in steps of 5, and 100
+        // once the charger says it's done (status 0x01 bits 2:0 = 4).
+        if (st.gauge >= 0) {
+            int p = (st.gauge * 100 + 45) / 90;
+            p = (p + 2) / 5 * 5;
+            if (st.usb && (s_pmu.readRegister(0x01) & 0x07) == 4) p = 100;
+            st.percent = p > 100 ? 100 : p;
+        }
     }
     if (st.usb) st.usb_mv = s_pmu.getVbusVoltage();
     return st;

@@ -12,15 +12,14 @@ typedef struct {
     bool battery;        // battery connected
     bool usb;            // USB power present
     bool charging;
-    int  percent;        // -1 if unknown
+    int  percent;        // -1 if unknown; 100 at the 4.1 V cap, in steps of 5
+    int  gauge;          // the chip's own fuel-gauge percent (-1 if unknown)
     int  battery_mv;
     int  usb_mv;
 } power_status_t;
 
 esp_err_t power_init(void);
 power_status_t power_read(void);
-bool power_full_charge(void);            // Settings: charge to 4.2 V (else 4.1 V, kinder to the cell)
-void power_set_full_charge(bool on);
 void power_log_regs(void);
 void power_off(void);                    // the PMU turns everything off
 

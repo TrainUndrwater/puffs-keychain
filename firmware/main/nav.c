@@ -1987,7 +1987,6 @@ static int s_voice_shown = -2;   // which check is showing
 
 
 
-static lv_obj_t *s_set_chg100;
 static void set_switch_cb(lv_event_t *e)
 {
     lv_obj_t *sw = lv_event_get_target(e);
@@ -1999,7 +1998,6 @@ static void set_switch_cb(lv_event_t *e)
     else if (sw == s_set_chatrep) voices_set_chat_replies(on);
     else if (sw == s_set_wake) wake_set_enabled(on);
     else if (sw == s_set_recdot) s_recdot = on;
-    else if (sw == s_set_chg100) power_set_full_charge(on);
 }
 
 
@@ -2279,8 +2277,6 @@ static void build_settings(void)
     m_title(pg, "Device", true);
     r = m_row(pg, LV_SYMBOL_AUDIO, "Always on", "Record everything to the vault");
     s_set_rec = m_switch(r, CONFIG_PUFFS_MILESTONE >= 3 && audio_ambient_enabled());
-    r = m_row(pg, LV_SYMBOL_CHARGE, "Charge to 100%", "Off stops near 90%: kinder to the battery");
-    s_set_chg100 = m_switch(r, power_full_charge());
     static const char *names[SET_ROWS] = { "Wi-Fi", "Battery", "Mac", "Card" };
     static const char *syms[SET_ROWS] = { LV_SYMBOL_WIFI, LV_SYMBOL_BATTERY_FULL, LV_SYMBOL_DRIVE, LV_SYMBOL_SD_CARD };
     for (int i = 0; i < SET_ROWS; i++) {
@@ -2318,7 +2314,7 @@ static void settings_tick(void)
         if (aon) lv_obj_add_state(s_set_rec, LV_STATE_CHECKED); else lv_obj_remove_state(s_set_rec, LV_STATE_CHECKED);
     }
     power_status_t p = power_read();
-    if (p.battery && p.percent >= 0) lv_label_set_text_fmt(s_set_val[SET_BATT], "%d%%%s", p.percent, p.charging ? " " LV_SYMBOL_CHARGE : "");
+    if (p.battery && p.percent >= 0) lv_label_set_text_fmt(s_set_val[SET_BATT], "%d%%%s", p.percent, p.charging ? " - Charging" : "");
     else lv_label_set_text(s_set_val[SET_BATT], p.battery ? "?" : "No battery");
 #if CONFIG_PUFFS_MILESTONE < 4
     lv_label_set_text(s_set_val[SET_WIFI], "Off");
