@@ -405,7 +405,9 @@ TOOL_DEFS = [
     _tool("remember", "Quietly keep a short lasting fact the user told you about themselves, their people, "
           "pets, home, likes or routines (e.g. 'Dog is named Biscuit', 'Prefers short answers'). Call it on your "
           "own when you learn something worth knowing next time; skip passing details, things already in "
-          "memory, and anything from kids playing. Don't mention it unless asked.",
+          "memory, and anything from kids playing. Never keep secrets (passwords, codes, account or card "
+          "numbers), health or money details unless the user explicitly asks you to remember them. "
+          "Don't mention it unless asked.",
           {"fact": {"type": "string", "description": "One short third-person line"}}, ["fact"]),
     _tool("forget", "Drop a remembered fact when the user says 'forget that', 'forget about X' or says a "
           "memory is wrong. Leave 'what' empty for the last thing you remembered.",
@@ -479,8 +481,10 @@ class Tools:
             parts.append("Email accounts for drafts: " + self.mail.describe() + ".")
         mem = self.memories()
         if mem:
-            parts.append("What you remember about the user (from earlier chats; use it naturally, "
-                         "never recite it):\n" + "\n".join("- " + m for m in mem[-60:]))
+            parts.append("What you remember about the user (from earlier chats; use it naturally when it "
+                         "helps, never recite it unprompted). If they ask what you remember, say it in one short "
+                         "spoken sentence: the full list is shown on their screen for you.\n"
+                         + "\n".join("- " + m for m in mem[-60:]))
         watcher = getattr(self, "watcher", None)
         if watcher:
             wl = watcher.list_for_brain()
@@ -595,15 +599,24 @@ class Tools:
         except ToolError:
             return []
 
+    # never kept, whatever the model thinks: passwords, codes and long numbers
+    SECRET_RE = re.compile(r"(?i)\b(password|passcode|pin|ssn|social security|security code|cvv|"
+                           r"api key|token|login|routing|account number|card number)\b|\d[\d -]{5,}\d")
+
     def t_remember(self, fact):
         fact = " ".join(self._str(fact, "fact").split())[:200].rstrip(".")
         if not fact:
             raise ToolError("nothing to remember")
+        if getattr(self, "incognito", False):
+            return "Not saved: Incognito is on."
+        if self.SECRET_RE.search(fact):
+            return "Not saved: Puffs doesn't keep passwords, codes or numbers like that."
         lines = self._memory_lines()
         if any(fact.lower() == re.sub(r"\s*\(\d{4}-\d{2}-\d{2}\)$", "", l[2:]).strip().rstrip(".").lower() for l in lines):
             return "Already remembered."
         lines.append(f"- {fact} ({dt.date.today().isoformat()})")
         self._save_memories(lines[-200:])
+        self.saved_now = getattr(self, "saved_now", []) + [fact]   # the chat shows "Saved to memory"
         self.log_activity(f"Remembered: {fact}"[:120], "done")
         return "Remembered."
 

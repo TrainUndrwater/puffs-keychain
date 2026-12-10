@@ -120,6 +120,8 @@ TOOLS_STYLE = (
     "words."
 )
 # The API brain answers in a fixed shape the keychain understands.
+# "what do you remember about me", "what do you know about me"
+MEMORY_ASK = re.compile(r"(?i)\bwhat (?:do|did) you (?:remember|know) about me\b|\bwhat(?:'s| is) in your memory\b")
 RESULT_STATES = ["idle", "saved", "working", "weather", "watch"]
 REPLY_SCHEMA = {
     "type": "object",
@@ -1385,6 +1387,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             spoken, first, result = [], True, None
             if getattr(brain, "tools", None):
                 brain.tools.last_proposal = None
+                brain.tools.saved_now = []
+                brain.tools.incognito = getattr(self, "_silent", False)   # nothing new is remembered
             try:
                 parts = brain.ask_stream(question) if question else iter([("say", "Sorry, I didn't catch that.")])
                 for kind, value in parts:
@@ -1427,6 +1431,14 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 w = weather.for_device()
                 if w:
                     self._frame(b"S", w["text"].encode())   # shown after the answer
+            tools = getattr(brain, "tools", None)
+            if tools and question and MEMORY_ASK.search(question):
+                mem = tools.memories()   # everything, on screen only (the voice gave a one-line summary)
+                if mem:
+                    self._frame(b"L", ("What I remember:\n" + "\n".join("• " + m for m in mem[-40:]))[:4000].encode())
+            if tools and getattr(tools, "saved_now", None) and not getattr(self, "_silent", False):
+                self._frame(b"N", b"Saved to memory")   # quiet: a small note in the chat, no sound
+                log(f"memory: saved {len(tools.saved_now)} ({'; '.join(tools.saved_now)[:120]})")
             answer = " ".join(spoken)
             self._frame(b"Z", (device_text(answer) or "")[:300].encode())   # for the chat screen
             log(f"claude: {answer}  ({time.time() - t0:.1f}s)")
