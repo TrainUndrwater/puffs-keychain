@@ -637,9 +637,11 @@ static void bright_apply(int pct, bool done)
 #if CONFIG_PUFFS_SPEAKER
 // Speaker volume: same pill; a little chime on release so you hear the level.
 static pill_t s_vol_pill = { .min = 10 };   // never silent: Incognito is the mute (owner, 10 Dec)
+static lv_obj_t *s_vol_val;   // "45%" at the right of the Volume row, live (owner, 10 Dec)
 static void vol_apply(int pct, bool done)
 {
     audio_set_volume(pct, done);
+    if (s_vol_val) lv_label_set_text_fmt(s_vol_val, "%d%%", audio_volume());
     if (done) audio_chime(true);
 }
 #endif
@@ -2444,7 +2446,12 @@ static void build_settings(void)
     pg = s_mpage[MP_SOUND] = m_page();
     m_title(pg, "Sound & voice", true);
 #if NAV_SPEAKER
-    m_row(pg, LV_SYMBOL_VOLUME_MAX, "Volume", NULL);
+    {
+        lv_obj_t *vr = m_row(pg, LV_SYMBOL_VOLUME_MAX, "Volume", NULL);
+        char vt[8];
+        snprintf(vt, sizeof(vt), "%d%%", audio_volume());
+        s_vol_val = m_value(vr, vt, false);
+    }
     s_vol_pill.pct = audio_volume();
     s_vol_pill.apply = vol_apply;
     m_slider(pg, &s_vol_pill);
