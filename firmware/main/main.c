@@ -251,6 +251,36 @@ static void show_status_line(void)
 
 static volatile int s_frames_drawn;   // renders that drew something (perf log)
 static void frame_drawn_cb(lv_event_t *e) { (void)e; s_frames_drawn++; }
+// which areas get redrawn (perf log): the 4 most frequent rectangles per 10 s
+#define INV_SLOTS 12
+static struct { int16_t x1, y1, x2, y2; int n; } s_inv[INV_SLOTS];
+static void invalidate_cb(lv_event_t *e)
+{
+    const lv_area_t *a = lv_event_get_param(e);
+    if (!a) return;
+    int free_i = -1;
+    for (int i = 0; i < INV_SLOTS; i++) {
+        if (s_inv[i].n && s_inv[i].x1 == a->x1 && s_inv[i].y1 == a->y1 && s_inv[i].x2 == a->x2 && s_inv[i].y2 == a->y2) { s_inv[i].n++; return; }
+        if (!s_inv[i].n && free_i < 0) free_i = i;
+    }
+    if (free_i >= 0) s_inv[free_i] = (typeof(s_inv[0])){ a->x1, a->y1, a->x2, a->y2, 1 };
+}
+static void invalidate_report(int span_ms)
+{
+    char line[200];
+    int len = 0;
+    for (int k = 0; k < 4; k++) {
+        int best = -1;
+        for (int i = 0; i < INV_SLOTS; i++) if (s_inv[i].n && (best < 0 || s_inv[i].n > s_inv[best].n)) best = i;
+        if (best < 0) break;
+        len += snprintf(line + len, sizeof(line) - len, " %d,%d-%d,%d x%.1f/s", s_inv[best].x1, s_inv[best].y1, s_inv[best].x2,
+                        s_inv[best].y2, span_ms ? s_inv[best].n * 1000.0f / span_ms : 0);
+        s_inv[best].n = -s_inv[best].n;   // reported
+        if (len >= (int)sizeof(line)) break;
+    }
+    memset(s_inv, 0, sizeof(s_inv));
+    if (len) ESP_LOGI(TAG, "perf: redrawn areas%s", line);
+}
 
 void app_main(void)
 {
@@ -342,6 +372,7 @@ void app_main(void)
     // The numbers go to the log every 10 s instead of on the glass.
     if (disp && disp->perf_label) lv_obj_add_flag(disp->perf_label, LV_OBJ_FLAG_HIDDEN);
     if (disp) lv_display_add_event_cb(disp, frame_drawn_cb, LV_EVENT_RENDER_START, NULL);
+    if (disp) lv_display_add_event_cb(disp, invalidate_cb, LV_EVENT_INVALIDATE_AREA, NULL);
     bsp_display_unlock();
 #endif
     nav_talking_hook = speaking_now;
@@ -445,6 +476,7 @@ void app_main(void)
                          (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
                          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                          (unsigned)uxTaskGetStackHighWaterMark(NULL));
+                invalidate_report(span_ms);
             }
             bsp_display_unlock();
         }
