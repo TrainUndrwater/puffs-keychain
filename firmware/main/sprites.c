@@ -514,7 +514,7 @@ static void single_tick(lv_timer_t *tm)
     // put it back and say what it was (owner saw a gap under Moss, 9 Dec)
     if (s_img && s_h == 380) {
         int32_t want_x = (466 - s_w) / 2 + pal_dx(), want_y = 466 - s_h + pal_dy();
-        int32_t x = lv_obj_get_x(s_img), y = lv_obj_get_y(s_img), w = lv_obj_get_width(s_img), h = lv_obj_get_height(s_img);
+        int32_t x = lv_obj_get_x(s_img), y = lv_obj_get_y(s_img) - lv_obj_get_style_translate_y(s_img, 0), w = lv_obj_get_width(s_img), h = lv_obj_get_height(s_img);
         if (y != want_y || x != want_x || h != s_h || w != s_w) {
             ESP_LOGW(TAG, "picture was at %ld,%ld size %ldx%ld; back on the bottom edge", (long)x, (long)y, (long)w, (long)h);
             lv_obj_set_size(s_img, s_w, s_h);

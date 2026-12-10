@@ -723,7 +723,7 @@ void app_main(void)
             {   // the answer set up a watch: once Puffs has said the plan, Cancel / Watch it (owner, 9 Dec)
                 static char prop_shown[16];
                 const char *wid = talk_result_watch();
-                if (*wid && strcmp(wid, prop_shown) && talk == TALK_IDLE && !avatar_reply_busy()) {
+                if (*wid && strcmp(wid, prop_shown) && talk == TALK_IDLE && !avatar_reply_busy() && !ask_dismissed) {
                     strlcpy(prop_shown, wid, sizeof(prop_shown));
                     avatar_talk_clear();
                     home_conv_until = 0;
@@ -850,7 +850,11 @@ void app_main(void)
                     ask_dismissed = true;
                     audio_chime(false);
                     avatar_talk_clear();
-                    ESP_LOGI(TAG, "swiped up while talking: stopped, stayed home");
+                    avatar_reply_reset();   // the reply's words stop typing out (they came back after the clear)
+                    home_conv_until = 0;    // and no follow-up: back to the plain pal (owner, 9 Dec)
+                    home_listening = false;
+                    reply_until = 0;
+                    ESP_LOGI(TAG, "swiped up while talking: stopped, cleared, stayed home");
                 }
             }
         }
