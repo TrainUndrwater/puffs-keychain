@@ -25,6 +25,10 @@
 #include "sprites.h"
 #include "esp_timer.h"
 #include "esp_attr.h"
+#include "esp_random.h"
+#include "esp_crt_bundle.h"
+#include "mbedtls/md.h"
+#include <time.h>
 #include "bsp/esp-bsp.h"
 #include "lvgl.h"
 #include <fcntl.h>
@@ -63,6 +67,42 @@ bool sync_away(void) { return s_net == 1; }
 const char *sync_bridge_url(void)
 {
     return s_net == 1 && CONFIG_PUFFS_BRIDGE_URL_AWAY[0] ? CONFIG_PUFFS_BRIDGE_URL_AWAY : CONFIG_PUFFS_BRIDGE_URL;
+}
+
+void sync_http_tls(esp_http_client_config_t *cfg)
+{
+    cfg->crt_bundle_attach = esp_crt_bundle_attach;   // only used for https URLs
+}
+
+static bool away_signing(void)
+{
+    return s_net == 1 && CONFIG_PUFFS_BRIDGE_URL_AWAY[0] && strlen(CONFIG_PUFFS_AWAY_KEY) >= 32;
+}
+
+void sync_http_auth(esp_http_client_handle_t c, esp_http_client_method_t m, const char *url)
+{
+    if (!c) return;
+    if (!away_signing()) {
+        esp_http_client_set_header(c, "X-Puffs-Token", CONFIG_PUFFS_SYNC_TOKEN);
+        return;
+    }
+    esp_http_client_delete_header(c, "X-Puffs-Token");   // the home token never leaves home
+    const char *p = strstr(url, "://");
+    p = p ? strchr(p + 3, '/') : NULL;
+    if (!p) p = "/";
+    uint8_t rnd[16], mac[32];
+    esp_fill_random(rnd, sizeof(rnd));
+    char nonce[33], hex[65], msg[320], hdr[128];
+    for (int i = 0; i < 16; i++) sprintf(nonce + 2 * i, "%02x", rnd[i]);
+    long long ts = (long long)time(NULL);
+    int n = snprintf(msg, sizeof(msg), "v1\n%s\n%s\n%lld\n%s", m == HTTP_METHOD_POST ? "POST" : "GET", p, ts, nonce);
+    if (n < 0 || n >= (int)sizeof(msg)) n = sizeof(msg) - 1;
+    mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
+                    (const unsigned char *)CONFIG_PUFFS_AWAY_KEY, strlen(CONFIG_PUFFS_AWAY_KEY),  // puffs-allow-secret (setting name only)
+                    (const unsigned char *)msg, n, mac);
+    for (int i = 0; i < 32; i++) sprintf(hex + 2 * i, "%02x", mac[i]);
+    snprintf(hdr, sizeof(hdr), "v1 %lld %s %s", ts, nonce, hex);
+    esp_http_client_set_header(c, "X-Puffs-Auth", hdr);
 }
 
 static void home_scan_tick(void *arg)

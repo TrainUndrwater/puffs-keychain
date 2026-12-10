@@ -51,6 +51,8 @@ from puffs_sync import log  # noqa: E402
 
 BRIDGE_DEFAULTS = {
     "bridge_port": 8765,
+    "away_key": "",                # 32+ chars: turns on the away port for Tailscale Funnel (docs/AWAY.md)
+    "away_port": 8767,             # listens on 127.0.0.1 only (8766 is Kokoro)
     "brain": "api",                # "api" (straight to Claude), "claude-code" (can edit files), or "command"
     "claude_bin": "claude",
     "claude_tools": "Read(./**),Write(./**),Edit(./**),Glob,Grep",   # vault only
@@ -1580,6 +1582,8 @@ def main(argv=None) -> int:
     srv = HomeOnlyServer((cfg.get("bind_host") or "0.0.0.0", cfg["bridge_port"]),
                          make_handler(cfg, Brain(cfg, weather.for_claude, tools), jobs, weather, watcher=watcher))
     srv.home_subnet = cfg.get("home_subnet", "")
+    import puffs_away
+    puffs_away.start(cfg, srv.RequestHandlerClass, log)   # off unless away_key is set
     log(f"bridge listening on port {cfg['bridge_port']}, brain = {cfg['brain']}, vault = {cfg['vault']}")
     try:
         srv.serve_forever()

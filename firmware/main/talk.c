@@ -91,13 +91,15 @@ static void caption_task(void *arg)
     char url[200];
     snprintf(url, sizeof(url), "%s/partial?s=%s", sync_bridge_url(), s_session);
     esp_http_client_config_t cfg = { .url = url, .timeout_ms = 1500, .keep_alive_enable = true };
+    sync_http_tls(&cfg);
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
-    esp_http_client_set_header(c, "X-Puffs-Token", CONFIG_PUFFS_SYNC_TOKEN);
     char *last = s_last;
     last[0] = 0;
     while (s_busy && !s_released) {
         vTaskDelay(pdMS_TO_TICKS(700));
-        if (s_released || esp_http_client_open(c, 0) != ESP_OK) continue;
+        if (s_released) continue;
+        sync_http_auth(c, HTTP_METHOD_GET, url);   // a fresh signature each time when away
+        if (esp_http_client_open(c, 0) != ESP_OK) continue;
         char text[208];
         int n = 0;
         if (esp_http_client_fetch_headers(c) >= 0 && esp_http_client_get_status_code(c) == 200)
@@ -273,9 +275,10 @@ static void talk_task(void *arg)
     // the Mac", Wi-Fi back 10 s later, 9 Dec)
     esp_wifi_set_ps(WIFI_PS_NONE);
     esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 60000, .buffer_size = 4096 };
+    sync_http_tls(&cfg);
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     esp_http_client_set_header(c, "Content-Type", "audio/wav");
-    esp_http_client_set_header(c, "X-Puffs-Token", CONFIG_PUFFS_SYNC_TOKEN);
+    sync_http_auth(c, HTTP_METHOD_POST, url);
     esp_http_client_set_header(c, "X-Puffs-Session", s_session);
     if (audio_incognito()) esp_http_client_set_header(c, "X-Puffs-Silent", "1");   // no voice made on the Mac
 

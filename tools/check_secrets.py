@@ -50,7 +50,7 @@ def is_placeholder(v: str) -> bool:
 
 
 # CONFIG_PUFFS_* values that must stay placeholders in tracked files
-CONFIG_SECRET = re.compile(r'CONFIG_PUFFS_(WIFI2?_SSID|WIFI2?_PASSWORD|SYNC_TOKEN|BRIDGE_URL(?:_AWAY)?)\s*=\s*"([^"]*)"')
+CONFIG_SECRET = re.compile(r'CONFIG_PUFFS_(WIFI2?_SSID|WIFI2?_PASSWORD|SYNC_TOKEN|AWAY_KEY|BRIDGE_URL(?:_AWAY)?)\s*=\s*"([^"]*)"')
 JSON_TOKEN = re.compile(r'"token"\s*:\s*"([^"]*)"')
 
 BLOCKED_FILES = [

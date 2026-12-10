@@ -1,6 +1,6 @@
 ---
 title: Puffs away from home (design, 2026-12-10)
-status: two-network Wi-Fi built; tunnel option not yet chosen (A recommended)
+status: Option A chosen 2026-12-10 and built (off until set up); not yet tested on a hotspot
 ---
 # Puffs away from home
 
@@ -27,7 +27,7 @@ status: two-network Wi-Fi built; tunnel option not yet chosen (A recommended)
   - Internal RAM on Puffs is already tight (see the RAM notes in firmware/main).
 
 ## Options
-- A. Tailscale Funnel on the Mac, HTTPS from the keychain (recommended for now)
+- A. Tailscale Funnel on the Mac, HTTPS from the keychain (CHOSEN 2026-12-10)
   - The Mac runs Tailscale and publishes only the bridge port with Funnel, at a https://<mac>.<tailnet>.ts.net address.
     - Funnel makes an outbound connection from the Mac, so no router port is opened.
     - TLS ends on the Mac, so Tailscale's relays only see encrypted traffic.
@@ -44,7 +44,31 @@ status: two-network Wi-Fi built; tunnel option not yet chosen (A recommended)
   - The keychain uses the ESPHome WireGuard component, which works on IDF 5.5.
   - Adds a server to look after, and the relay sees the bridge traffic unless it's also TLS. Not recommended.
 
-## Built now either way (behind settings, no UI change)
+## How Option A is built
+- Bridge (companion/puffs_away.py)
+  - With "away_key" (32+ chars) in ~/.config/puffs/config.json, a second port opens on 127.0.0.1:8767 ("away_port"; 8766 is the Kokoro voice) only.
+  - Funnel forwards https://<mac>.<tailnet>.ts.net to it. The home port and its home-network rule don't change.
+  - The away port takes only signed requests (header X-Puffs-Auth: v1 time nonce HMAC-SHA256 of method, path, time, nonce).
+    - The home token is refused there. Time must be within 2 minutes, and each nonce works once.
+    - After 10 bad requests in 10 minutes it refuses bad ones quietly for 15 minutes; signed ones still pass. The Mac-only /task route is off.
+- Keychain (sync.c)
+  - On the away network with CONFIG_PUFFS_BRIDGE_URL_AWAY and CONFIG_PUFFS_AWAY_KEY set, every bridge request is signed and the home token is never sent.
+  - https uses ESP-IDF's certificate bundle. Add config/away.cfg to the build so TLS buffers use PSRAM.
+- Tests: companion/tests/test_away.py.
+
+## Setting it up (once)
+- On the Mac
+  - Install Tailscale from tailscale.com or the Mac App Store and sign in.
+  - Make a key: python3 -c "import secrets; print(secrets.token_urlsafe(32))". Put it in config.json as "away_key", then restart the bridge.
+  - Run: tailscale funnel --bg --https=443 localhost:8767. The first time it opens a page to turn on HTTPS and Funnel for the tailnet.
+  - It prints the https://<mac>.<tailnet>.ts.net address. Turn it off with the same command plus "off".
+- On the keychain (config/secrets.cfg)
+  - CONFIG_PUFFS_WIFI2_SSID and CONFIG_PUFFS_WIFI2_PASSWORD: the phone hotspot (iPhone: Maximize Compatibility on).
+  - CONFIG_PUFFS_BRIDGE_URL_AWAY: the https address above. CONFIG_PUFFS_AWAY_KEY: the same key.
+  - Build with config/away.cfg added to the defaults, then flash.
+- To revoke: change away_key on the Mac (the keychain stops working away until reflashed), or turn Funnel off.
+
+## Built either way (behind settings, no UI change)
 - Keychain: a second Wi-Fi network (the phone hotspot) next to home Wi-Fi, picked by whichever is in range, home first.
 - Keychain: a second bridge address used when on the hotspot.
 - Secrets stay in firmware/config/secrets.cfg and ~/.config/puffs/config.json only. Never in git.
@@ -53,7 +77,13 @@ status: two-network Wi-Fi built; tunnel option not yet chosen (A recommended)
 - Phone model (iPhone or Android) and hotspot name. The hotspot must offer 2.4 GHz (iPhone: turn on Maximize Compatibility).
 - Is Tailscale already installed on the Mac?
 
+## Left for the security review
+- The ts.net name shows up in public certificate logs, so expect scanners; they get 401s and go unlogged once the quiet period starts.
+- The away key sits in the keychain's flash unencrypted; a stolen keychain means changing away_key.
+- Request bodies aren't signed; TLS protects them in transit.
+
 ## Sources
 - MicroLink Tailscale client: https://components.espressif.com/components/fugo101/microlink/versions/3.2.2/readme
 - ESP32-S3 Tailscale field test: https://lilting.ch/en/articles/m5stack-cores3-tailscale-direct-voice-server
 - ESPHome WireGuard component: https://components.espressif.com/components/esphome/wireguard
+- Tailscale Funnel CLI: https://tailscale.com/docs/reference/tailscale-cli/funnel

@@ -39,7 +39,7 @@ idf_component_register(
     LDFRAGMENTS "extram.lf"
     REQUIRES
         esp_driver_gpio esp_driver_i2c esp_driver_sdmmc esp_timer nvs_flash fatfs vfs
-        esp_wifi esp_netif esp_event esp_http_server esp_http_client json
+        esp_wifi esp_netif esp_event esp_http_server esp_http_client json mbedtls
         XPowersLib
     PRIV_REQUIRES esp-sr esp_h264 esp-tflite-micro microfrontend
 )

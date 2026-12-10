@@ -106,8 +106,9 @@ static void poll_task(void *arg)
             continue;
         }
         esp_http_client_config_t cfg = { .url = url, .timeout_ms = 3000 };
+        sync_http_tls(&cfg);
         esp_http_client_handle_t c = esp_http_client_init(&cfg);
-        esp_http_client_set_header(c, "X-Puffs-Token", CONFIG_PUFFS_SYNC_TOKEN);
+        sync_http_auth(c, HTTP_METHOD_GET, url);
         bool ok = false;
         if (esp_http_client_open(c, 0) == ESP_OK) {
             esp_http_client_fetch_headers(c);
