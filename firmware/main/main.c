@@ -195,7 +195,7 @@ static void screen_maybe_sleep(bool busy)
     }
     int64_t idle = now_ms() - s_last_activity;
     if (s_screen == SCREEN_AWAKE && idle > CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000) {
-        nav_home();                    // doze on the home screen
+        if (!nav_chat_open()) nav_home();   // doze on the home screen; an open chat stays (owner, 10 Dec)
         bsp_display_lock(-1);
         int doze_pct = LV_MAX(3, CONFIG_PUFFS_SLEEP_BRIGHTNESS * nav_brightness() / 100);   // doze dims relative to the slider
         bsp_display_brightness_set(doze_pct);
@@ -668,9 +668,9 @@ void app_main(void)
             case EV_TAP:   // double-tap the case: another way to wake it
                 break;
             case EV_MAC_DONE:
-                // the "when it's done" ping: a chime and what finished
-                audio_beep(1568, 70);
-                screen_wake();
+                // something the Mac did finished: in the background, no sound and no
+                // screen change (owner, 10 Dec: notifications arrive silently)
+                ESP_LOGI(TAG, "the Mac finished something (silent)");
                 break;
             case EV_TALK_CAPTION:
                 // the Mac's transcript: the words at the bottom (home), your bubble (chat)
@@ -911,7 +911,11 @@ void app_main(void)
             {   // the answer set up a watch: once Puffs has said the plan, Cancel / Watch it (owner, 9 Dec)
                 static char prop_shown[16];
                 const char *wid = talk_result_watch();
-                if (*wid && strcmp(wid, prop_shown) && talk == TALK_IDLE && !avatar_reply_busy() && !ask_dismissed) {
+                if (*wid && strcmp(wid, prop_shown) && talk == TALK_IDLE && nav_chat_open()) {
+                    // in the chat: never taken out of it (owner, 10 Dec); the plan is in Puffs' reply
+                    strlcpy(prop_shown, wid, sizeof(prop_shown));
+                    ESP_LOGI(TAG, "watch %s proposed while in the chat: left for Watching, the chat stays", wid);
+                } else if (*wid && strcmp(wid, prop_shown) && talk == TALK_IDLE && !avatar_reply_busy() && !ask_dismissed) {
                     strlcpy(prop_shown, wid, sizeof(prop_shown));
                     avatar_talk_clear();
                     home_conv_until = 0;
@@ -920,16 +924,18 @@ void app_main(void)
             }
             if (watch_active()) home_conv_until = 0;   // Watching has the mic
             bool home_hf = MILESTONE >= 5 && !watch_active() && talk == TALK_IDLE && !audio_note_active() && now_ms() < home_conv_until;
-            bool ready = home_hf || (MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active() && nav_chat_ready_for_voice());
-            static int64_t chat_hf_until;   // Messages: 2.5 s to start talking after the chime
-            static bool chat_hf_over;
-            if (!ready) { hf_chimed = false; chat_hf_over = false; }
-            bool hf = ready && now_ms() > hf_after && !(chat_hf_over && !home_hf);
             // a turn happened since Chat opened (or this is home's follow-up): the
             // mic opens quietly; the rising notes only start a conversation (owner, 9 Dec)
             static bool hf_turned;
             if (talk != TALK_IDLE) hf_turned = true;
             else if (!nav_chat_open() && !home_conv_until) hf_turned = false;
+            // Messages listens only as the follow-up to an ask: swiping it open just
+            // shows the history, no mic, arc or chime (owner, 10 Dec)
+            bool ready = home_hf || (MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active() && hf_turned && nav_chat_ready_for_voice());
+            static int64_t chat_hf_until;   // Messages: 2.5 s to start talking after the chime
+            static bool chat_hf_over;
+            if (!ready) { hf_chimed = false; chat_hf_over = false; }
+            bool hf = ready && now_ms() > hf_after && !(chat_hf_over && !home_hf);
             if (hf && !hf_chimed) {
                 hf_chimed = true;
                 bool quiet = home_hf || hf_turned;
@@ -948,8 +954,7 @@ void app_main(void)
             if (hf && !home_hf && now_ms() > chat_hf_until && audio_voice_run_ms() < 300) {
                 chat_hf_over = true;   // nobody started talking: stop listening until the next answer
                 hf = false;
-                ESP_LOGI(TAG, "hands-free (Messages): no follow-up in 2.5 s, stopped listening");
-                end_chime();
+                ESP_LOGI(TAG, "hands-free (Messages): no follow-up in 2.5 s, stopped listening (the chat stays open)");
             }
             nav_chat_handsfree(hf && !home_hf);
             {   // Messages was listening and you swiped it away: the falling "stopped" beep (owner, 9 Dec)
