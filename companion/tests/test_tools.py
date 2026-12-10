@@ -32,6 +32,18 @@ class ToolsTest(unittest.TestCase):
         guide.unlink()                       # missing file: no error, no guide
         self.assertNotIn("email style guide", t.context())
 
+    def test_remember_and_forget(self):
+        self.assertEqual(self.tools.run("remember", {"fact": "Dog is named Biscuit."})[0], "Remembered.")
+        self.tools.run("remember", {"fact": "Prefers short answers"})
+        self.assertEqual(self.tools.run("remember", {"fact": "dog is named biscuit"})[0], "Already remembered.")
+        self.assertEqual(self.tools.memories(), ["Dog is named Biscuit", "Prefers short answers"])
+        self.assertIn("Dog is named Biscuit", self.tools.context())
+        self.assertEqual(self.tools.run("forget", {"what": "that"})[0], "Forgot: Prefers short answers")
+        self.assertEqual(self.tools.run("forget", {"what": "the dog's name"})[0], "Forgot: Dog is named Biscuit")
+        self.assertEqual(self.tools.memories(), [])
+        self.assertEqual(self.tools.run("forget", {"what": ""})[0], "There was nothing remembered.")
+        self.assertIn("Memory", (self.root / "Memory.md").read_text())
+
     def test_vault_append_update_read_search(self):
         out, err = self.tools.run("vault_append", {"path": "People/Dana", "text": "Likes hiking."})
         self.assertFalse(err, out)

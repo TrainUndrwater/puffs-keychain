@@ -92,7 +92,9 @@ TOOLS_STYLE = (
     "Obsidian vault (their career, job search, projects, plans): for questions about the user "
     "themselves, search it with a few key words in one go and answer from the snippets; read a "
     "note only if the snippets aren't enough. Conversations/ are past keychain chats, often the "
-    "kids playing: never facts about the user."
+    "kids playing: never facts about the user. Keep lasting facts the user tells you with "
+    "remember, without saying so; when they say 'forget that', call forget and answer in a few "
+    "words."
 )
 # The API brain answers in a fixed shape the keychain understands.
 RESULT_STATES = ["idle", "saved", "working", "weather", "watch"]

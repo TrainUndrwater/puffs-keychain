@@ -400,6 +400,16 @@ TOOL_DEFS = [
            "plan": {"type": "string", "description": "One short spoken line ending with 'Watch it?', e.g. "
                                                     "'I'll check prices every morning until Christmas. Watch it?'"}},
           ["title", "source", "what", "every", "once", "plan"]),
+    # auto-learned memory (roadmap 1): short facts Puffs keeps without being asked,
+    # in Memory.md in the Puffs vault, and drops on "forget that"
+    _tool("remember", "Quietly keep a short lasting fact the user told you about themselves, their people, "
+          "pets, home, likes or routines (e.g. 'Dog is named Biscuit', 'Prefers short answers'). Call it on your "
+          "own when you learn something worth knowing next time; skip passing details, things already in "
+          "memory, and anything from kids playing. Don't mention it unless asked.",
+          {"fact": {"type": "string", "description": "One short third-person line"}}, ["fact"]),
+    _tool("forget", "Drop a remembered fact when the user says 'forget that', 'forget about X' or says a "
+          "memory is wrong. Leave 'what' empty for the last thing you remembered.",
+          {"what": {"type": "string", "description": "Words from the fact, or empty for the latest"}}, ["what"]),
     _tool("confirm_watch", "Start a proposed watch (the user said yes), optionally with a new schedule.",
           {"id": S, "every": {"type": "string", "enum": ["15min", "hourly", "daily"]}}, ["id"]),
     _tool("stop_watch", "Cancel a proposed watch or stop a running one.", {"id": S}, ["id"]),
@@ -467,6 +477,10 @@ class Tools:
                          "(greeting, sign-off, formatting, length):\n" + estyle)
         if self.mail:
             parts.append("Email accounts for drafts: " + self.mail.describe() + ".")
+        mem = self.memories()
+        if mem:
+            parts.append("What you remember about the user (from earlier chats; use it naturally, "
+                         "never recite it):\n" + "\n".join("- " + m for m in mem[-60:]))
         watcher = getattr(self, "watcher", None)
         if watcher:
             wl = watcher.list_for_brain()
@@ -555,6 +569,63 @@ class Tools:
         dest.append(path, new)
         self.log_activity(f"Added to {Path(path).stem} list: {', '.join(map(str, items))}"[:120], "done")
         return f"Added {len(items)} to {Path(path).stem}."
+
+    # ---- memory
+    MEMORY_FILE = "Memory.md"
+
+    def memories(self) -> list[str]:
+        try:
+            text = self.files.read(self.MEMORY_FILE)
+        except ToolError:
+            return []
+        out = []
+        for ln in text.splitlines():
+            ln = ln.strip()
+            if ln.startswith("- "):
+                out.append(re.sub(r"\s*\(\d{4}-\d{2}-\d{2}\)$", "", ln[2:]).strip())
+        return [m for m in out if m]
+
+    def _save_memories(self, lines: list[str]) -> None:
+        self.files.write(self.MEMORY_FILE, "# Memory\n\nThings Puffs picked up in conversation. Edit or delete "
+                         "freely; saying \"forget that\" removes one.\n\n" + "".join(l + "\n" for l in lines))
+
+    def _memory_lines(self) -> list[str]:
+        try:
+            return [ln.strip() for ln in self.files.read(self.MEMORY_FILE).splitlines() if ln.strip().startswith("- ")]
+        except ToolError:
+            return []
+
+    def t_remember(self, fact):
+        fact = " ".join(self._str(fact, "fact").split())[:200].rstrip(".")
+        if not fact:
+            raise ToolError("nothing to remember")
+        lines = self._memory_lines()
+        if any(fact.lower() == re.sub(r"\s*\(\d{4}-\d{2}-\d{2}\)$", "", l[2:]).strip().rstrip(".").lower() for l in lines):
+            return "Already remembered."
+        lines.append(f"- {fact} ({dt.date.today().isoformat()})")
+        self._save_memories(lines[-200:])
+        self.log_activity(f"Remembered: {fact}"[:120], "done")
+        return "Remembered."
+
+    def t_forget(self, what=""):
+        what = " ".join(str(what or "").split()).lower()
+        lines = self._memory_lines()
+        if not lines:
+            return "There was nothing remembered."
+        if what in ("", "that", "it", "this", "the last thing", "last"):
+            i = len(lines) - 1
+        else:
+            def stems(t):   # "dog's" and "dogs" match "dog"
+                return {re.sub(r"(?:'s|s)$", "", w) for w in re.findall(r"[a-z0-9']+", t.lower())}
+            words = stems(what) - {"the", "a", "an", "my", "that", "about", "i", "i", "is", "forget", "name", ""}
+            scored = [(len(words & stems(l)), n) for n, l in enumerate(lines)]
+            best, i = max(scored)
+            if best == 0:
+                return "Nothing remembered matches that."
+        gone = re.sub(r"\s*\(\d{4}-\d{2}-\d{2}\)$", "", lines.pop(i)[2:]).strip()
+        self._save_memories(lines)
+        self.log_activity(f"Forgot: {gone}"[:120], "done")
+        return f"Forgot: {gone}"
 
     # ---- your own watches (the bridge sets self.watcher)
     def _watcher(self):
