@@ -208,6 +208,7 @@ esp_err_t audio_init(void)
     }
     esp_codec_dev_set_in_gain(s_mic, CONFIG_PUFFS_MIC_GAIN_DB);
     ESP_LOGI(TAG, "mics open: %d Hz, %d ch, gain %d dB", SAMPLE_RATE, IN_CHANNELS, CONFIG_PUFFS_MIC_GAIN_DB);
+    if (s_spk) audio_chime_warm();
     return ESP_OK;
 }
 
@@ -331,7 +332,8 @@ static int chime_render(bool rising, float gain, int16_t **out)
     }
 #else
     static const float hz[3] = { 523.25f, 659.26f, 783.99f };   // MIDI 72, 76, 79
-    const int step = SAMPLE_RATE * 80 / 1000, len = SAMPLE_RATE * 1200 / 1000, fade = SAMPLE_RATE * 30 / 1000;
+    // 0.7 s rings (were 1.2 s, 10 Dec): the same three notes, done in under a second
+    const int step = SAMPLE_RATE * 80 / 1000, len = SAMPLE_RATE * 700 / 1000, fade = SAMPLE_RATE * 40 / 1000;
     const int n = lead + 2 * step + len;
     float *m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
     if (!m) return 0;
@@ -340,7 +342,7 @@ static int chime_render(bool rising, float gain, int16_t **out)
         int o = lead + k * step;
         for (int i = 0; i < len; i++) {
             float t = (float)i / SAMPLE_RATE;
-            float env = fminf(1.0f, t / 0.003f) * expf(-t / 0.28f);
+            float env = fminf(1.0f, t / 0.003f) * expf(-t / 0.2f);
             if (i > len - fade) env *= (float)(len - i) / fade;
             m[o + i] += (sinf(2 * (float)M_PI * f * t) + 0.15f * sinf(6 * (float)M_PI * f * t)) * env;
         }
@@ -361,30 +363,42 @@ static int chime_render(bool rising, float gain, int16_t **out)
     return n;
 }
 
+// all four chimes (start/end, normal/loud) made once, at boot: a press plays
+// at once instead of after the sound is worked out (10 Dec)
+static int16_t *s_chime_buf[4];
+static int s_chime_n[4];
 static void chime_task(void *arg)
 {
+    int64_t t0 = esp_timer_get_time();
+    for (int v = 0; v < 4; v++) s_chime_n[v] = chime_render(v & 1, (v & 2) ? 1.3f : 1.0f, &s_chime_buf[v]);
+    ESP_LOGI(TAG, "chimes ready in %lld ms", (esp_timer_get_time() - t0) / 1000);
     for (;;) {
         int msg;
         xQueueReceive(s_chime_q, &msg, portMAX_DELAY);
         if (!s_spk || audio_incognito()) continue;
-        int16_t *buf = NULL;
-        int n = chime_render(msg & 1, (msg & 2) ? 1.3f : 1.0f, &buf);
+        int16_t *buf = s_chime_buf[msg & 3];
+        int n = s_chime_n[msg & 3];
         if (!n) continue;
+        if (xQueuePeek(s_chime_q, &msg, 0) == pdTRUE) continue;   // another chime right behind it: play only that one
         esp_codec_dev_set_out_vol(s_spk, audio_volume());
         esp_codec_dev_set_out_mute(s_spk, false);
         esp_codec_dev_write(s_spk, buf, n * 2 * sizeof(int16_t));
         if (!s_spk_held) esp_codec_dev_set_out_mute(s_spk, true);   // never cut the voice off
-        free(buf);
     }
 }
 
+void audio_chime_warm(void)   // at boot: the chime task and its sounds, ready before the first press
+{
+    if (s_chime_q) return;
+    s_chime_q = xQueueCreate(2, sizeof(int));
+    xTaskCreatePinnedToCoreWithCaps(chime_task, "chime", 4096, NULL, 5, NULL, 0, MALLOC_CAP_SPIRAM);
+}
+
+void audio_chime_warm(void);
 static void chime(bool rising, bool loud)
 {
     if (!s_spk || audio_incognito()) return;
-    if (!s_chime_q) {
-        s_chime_q = xQueueCreate(2, sizeof(int));
-        xTaskCreatePinnedToCoreWithCaps(chime_task, "chime", 4096, NULL, 5, NULL, 0, MALLOC_CAP_SPIRAM);
-    }
+    audio_chime_warm();
     int msg = (rising ? 1 : 0) | (loud ? 2 : 0);
     xQueueSend(s_chime_q, &msg, 0);
     s_chime_quiet_at = esp_timer_get_time() / 1000 + audio_chime_settle_ms();
@@ -398,7 +412,7 @@ int audio_chime_settle_ms(void)
 #if CONFIG_PUFFS_CHIME_BUBBLE
     return 450;
 #else
-    return 750;   // the last note's ring is down about 17 dB by then
+    return 500;   // the last note's ring is down about 17 dB by then (0.2 s decay)
 #endif
 }
 

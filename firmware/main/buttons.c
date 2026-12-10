@@ -38,10 +38,16 @@ bool buttons_pwr_down(void)
 static void buttons_task(void *arg)
 {
     bool boot_prev = false, pwr_prev = false, long_sent = false;
-    int boot_ms = 0;
+    int boot_ms = 0, up_ms = 0;   // up_ms: how long BOOT has been let go (debounce)
     int pwr_div = 0;
     for (;;) {
-        bool boot = buttons_boot_down();
+        bool raw = buttons_boot_down();
+        // The switch bounces: one press read as press, let go, press within
+        // ~60-90 ms, so listening started and at once cancelled (start then
+        // end chime, 10 Dec). A let-go counts only after 80 ms up.
+        if (raw) up_ms = 0;
+        else if (up_ms < 1000) up_ms += POLL_MS;
+        bool boot = raw || (boot_prev && up_ms < 80);
         if (boot) {
             boot_ms += POLL_MS;
 #if CONFIG_PUFFS_MILESTONE >= 5

@@ -632,11 +632,14 @@ void app_main(void)
                     home_conv_until = 0;   // re-armed after this answer
                     reply_until = 0;
                     ask_started = now_ms();
+                    // the chime first, before anything that touches the card or the screen (owner, 10 Dec:
+                    // "a delay between pressing boot and the chime")
+                    if (!handsfree && !barge_ask) audio_chime(true);   // "I'm listening": rising notes (not when you cut in)
                     if (audio_note_active()) audio_note_toggle();   // a hold ends any note
                     // don't record our own question/answer as ambient audio
                     ambient_before_talk = audio_ambient_enabled();
                     audio_set_ambient(false);
-                    if (!handsfree && !barge_ask) audio_chime(true);   // "I'm listening": two rising notes (not when you cut in)
+                    int64_t t_ui = now_ms();
                     nav_close_extras();   // the answer plays out at home, or in the chat if it's open
                     if (!barge_ask) {     // cutting in: the answer you stopped stays up while you talk
                         avatar_talk_clear();
@@ -652,6 +655,7 @@ void app_main(void)
                     if (handsfree || ask_tap) audio_ptt_begin_preroll();
                     else audio_ptt_begin();
                     if (talk_start()) {
+                        if (now_ms() - t_ui > 150) ESP_LOGW(TAG, "ask: screen work took %lld ms before listening", now_ms() - t_ui);
                         ESP_LOGI(TAG, "ask: listening (%s)", ask_home ? "home follow-up" : handsfree ? "hands-free" : ask_tap ? "BOOT press" : "wake word");
                         talk = TALK_ASKING;
                         nav_chat_listen();   // your bubble, filled in as you talk

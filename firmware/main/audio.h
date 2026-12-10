@@ -24,6 +24,7 @@ bool audio_incognito(void);          // Incognito: no chimes, no voice, speaker 
 void audio_set_incognito(bool on);
 // The start / end chime (kalimba up or down; bubble with CONFIG_PUFFS_CHIME_BUBBLE). Plays in the background.
 void audio_chime(bool rising);
+void audio_chime_warm(void);   // make the chime sounds at boot
 void audio_chime_loud(bool rising);   // the same, louder (the hands-free "your turn")
 int audio_chime_settle_ms(void);       // from a start chime to opening the mic
 // Speaker volume 0-100 % (Settings > Sound), saved in NVS.
