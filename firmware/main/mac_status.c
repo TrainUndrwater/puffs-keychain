@@ -15,7 +15,6 @@
 #include "sync.h"
 #include "talk.h"
 
-static const char *TAG = "mac";
 static SemaphoreHandle_t s_lock;
 static bool s_working;
 static volatile bool s_online;
@@ -88,7 +87,7 @@ static void poll_task(void *arg)
 {
     static char body[BODY_MAX];
     char url[160];
-    snprintf(url, sizeof(url), "%s/status", CONFIG_PUFFS_BRIDGE_URL);
+    snprintf(url, sizeof(url), "%s/status", sync_bridge_url());
     int failures = 0;
     for (;;) {
         // 5 s when in use, 20 s when idle; a touch while idle polls again within 5 s

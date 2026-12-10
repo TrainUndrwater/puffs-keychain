@@ -3,6 +3,7 @@
 #include "sync.h"
 #include "nav.h"
 #include "wake.h"
+#include "talk.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +24,7 @@
 #include "storage.h"
 #include "sprites.h"
 #include "esp_timer.h"
+#include "esp_attr.h"
 #include "bsp/esp-bsp.h"
 #include "lvgl.h"
 #include <fcntl.h>
@@ -31,6 +33,44 @@
 static const char *TAG = "sync";
 static httpd_handle_t s_server;
 static bool s_enabled, s_connected, s_inited;
+
+// Two networks: home Wi-Fi and an optional away one (the phone hotspot).
+// The last one that worked is tried first (kept across deep sleep); after
+// NET_TRIES failed joins the other one is tried. While on the away network
+// a quiet scan every few minutes moves back to home Wi-Fi when it's in range.
+#define NET_TRIES 3
+#define HOME_SCAN_US (3 * 60 * 1000000LL)
+RTC_DATA_ATTR static int s_last_net;   // 0 = home, 1 = away
+static int s_net, s_fails;
+static esp_timer_handle_t s_home_scan;
+
+static bool have_away(void) { return CONFIG_PUFFS_WIFI2_SSID[0] != 0; }
+
+static void use_net(int n)
+{
+    if (n && !have_away()) n = 0;
+    wifi_config_t wc = { 0 };
+    strlcpy((char *)wc.sta.ssid, n ? CONFIG_PUFFS_WIFI2_SSID : CONFIG_PUFFS_WIFI_SSID, sizeof(wc.sta.ssid));
+    strlcpy((char *)wc.sta.password, n ? CONFIG_PUFFS_WIFI2_PASSWORD : CONFIG_PUFFS_WIFI_PASSWORD,  // puffs-allow-secret (macro names, no value)
+            sizeof(wc.sta.password));
+    s_net = n;
+    s_fails = 0;
+    esp_wifi_set_config(WIFI_IF_STA, &wc);
+}
+
+bool sync_away(void) { return s_net == 1; }
+
+const char *sync_bridge_url(void)
+{
+    return s_net == 1 && CONFIG_PUFFS_BRIDGE_URL_AWAY[0] ? CONFIG_PUFFS_BRIDGE_URL_AWAY : CONFIG_PUFFS_BRIDGE_URL;
+}
+
+static void home_scan_tick(void *arg)
+{
+    if (!s_enabled || s_net != 1) return;
+    wifi_scan_config_t sc = { .ssid = (uint8_t *)CONFIG_PUFFS_WIFI_SSID, .show_hidden = false };
+    esp_wifi_scan_start(&sc, false);   // answer arrives as WIFI_EVENT_SCAN_DONE
+}
 
 // ------------------------------------------------------------------ helpers
 
@@ -668,13 +708,33 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         if (s_connected) storage_event("wifi: lost (reason %d)", ((wifi_event_sta_disconnected_t *)data)->reason);
         s_connected = false;
         stop_server();
+        if (have_away() && ++s_fails >= NET_TRIES) {
+            use_net(!s_net);
+            storage_event("wifi: trying the %s network", s_net ? "away" : "home");
+        }
         if (s_enabled) esp_wifi_connect();   // keep trying while enabled
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
+        uint16_t n = 0;
+        esp_wifi_scan_get_ap_num(&n);
+        esp_wifi_clear_ap_list();
+        if (n > 0 && s_net == 1 && s_enabled && !talk_busy()) {   // home is back (never mid-conversation)
+            storage_event("wifi: home network in range, moving back");
+            use_net(0);
+            esp_wifi_disconnect();   // the DISCONNECTED event reconnects, now to home
+        }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *e = data;
-        storage_event("wifi: joined, IP " IPSTR, IP2STR(&e->ip_info.ip));
+        storage_event("wifi: joined %s, IP " IPSTR, s_net ? "away network" : "home", IP2STR(&e->ip_info.ip));
         s_connected = true;
-        start_server();
+        s_fails = 0;
+        s_last_net = s_net;
+        // The recordings API is for the Mac at home: never offered on a hotspot.
+        if (s_net == 0) start_server();
         start_sntp();
+        if (s_home_scan) {
+            esp_timer_stop(s_home_scan);
+            if (s_net == 1) esp_timer_start_periodic(s_home_scan, HOME_SCAN_US);
+        }
     }
 }
 
@@ -692,11 +752,12 @@ esp_err_t sync_init(void)
     esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event, NULL);
 
-    wifi_config_t wc = { 0 };
-    strlcpy((char *)wc.sta.ssid, CONFIG_PUFFS_WIFI_SSID, sizeof(wc.sta.ssid));
-    strlcpy((char *)wc.sta.password, CONFIG_PUFFS_WIFI_PASSWORD, sizeof(wc.sta.password));
     esp_wifi_set_mode(WIFI_MODE_STA);
-    esp_wifi_set_config(WIFI_IF_STA, &wc);
+    use_net(s_last_net);
+    if (have_away()) {
+        const esp_timer_create_args_t ta = { .callback = home_scan_tick, .name = "home_scan" };
+        esp_timer_create(&ta, &s_home_scan);
+    }
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
 
     if (mdns_init() == ESP_OK) {
@@ -719,6 +780,7 @@ void sync_enable(bool on)
         ESP_LOGI(TAG, "Wi-Fi off");
         stop_server();
         s_connected = false;
+        if (s_home_scan) esp_timer_stop(s_home_scan);
         esp_wifi_stop();
     }
 }

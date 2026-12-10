@@ -94,7 +94,7 @@ static volatile bool s_poll_now;
 static esp_http_client_handle_t client(const char *path, esp_http_client_method_t m, int timeout)
 {
     char url[200];
-    snprintf(url, sizeof(url), "%s%s", CONFIG_PUFFS_BRIDGE_URL, path);
+    snprintf(url, sizeof(url), "%s%s", sync_bridge_url(), path);
     esp_http_client_config_t cfg = { .url = url, .method = m, .timeout_ms = timeout, .buffer_size = 2048 };
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     if (c) esp_http_client_set_header(c, "X-Puffs-Token", CONFIG_PUFFS_SYNC_TOKEN);

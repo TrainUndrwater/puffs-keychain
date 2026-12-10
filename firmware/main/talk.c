@@ -89,7 +89,7 @@ static void caption_task(void *arg)
 {
     s_ask_t0 = esp_timer_get_time() / 1000;
     char url[200];
-    snprintf(url, sizeof(url), "%s/partial?s=%s", CONFIG_PUFFS_BRIDGE_URL, s_session);
+    snprintf(url, sizeof(url), "%s/partial?s=%s", sync_bridge_url(), s_session);
     esp_http_client_config_t cfg = { .url = url, .timeout_ms = 1500, .keep_alive_enable = true };
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     esp_http_client_set_header(c, "X-Puffs-Token", CONFIG_PUFFS_SYNC_TOKEN);
@@ -267,7 +267,7 @@ static void talk_task(void *arg)
     s_partial[0] = 0;
     s_replied = false;
     char url[160];
-    snprintf(url, sizeof(url), "%s/ask", CONFIG_PUFFS_BRIDGE_URL);
+    snprintf(url, sizeof(url), "%s/ask", sync_bridge_url());
     // the radio stays awake for the whole ask: in power save the keychain lost
     // the router's beacons mid-answer and dropped the reply ("No answer from
     // the Mac", Wi-Fi back 10 s later, 9 Dec)
