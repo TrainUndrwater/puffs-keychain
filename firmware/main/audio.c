@@ -236,9 +236,32 @@ const int16_t *audio_ptt_end(size_t *samples)
     return s_ptt;
 }
 
+// Incognito (owner, 10 Dec): no sound at all, the speaker stays muted; replies
+// come as text only. Saved in NVS ("incog").
+static int8_t s_incog = -1;
+bool audio_incognito(void)
+{
+    if (s_incog < 0) {
+        uint8_t on = 0;
+        nvs_handle_t n;
+        if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "incog", &on); nvs_close(n); }
+        s_incog = on ? 1 : 0;
+    }
+    return s_incog == 1;
+}
+void audio_set_incognito(bool on)
+{
+    s_incog = on;
+    nvs_handle_t n;
+    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "incog", on); nvs_commit(n); nvs_close(n); }
+    if (on && s_spk) esp_codec_dev_set_out_mute(s_spk, true);
+    ESP_LOGI("audio", "incognito %s (saved)", on ? "on: no sound" : "off");
+}
+
 void audio_speaker_on(bool on)
 {
     if (!s_spk) return;
+    if (on && audio_incognito()) return;   // stays muted
     if (on) esp_codec_dev_set_out_vol(s_spk, audio_volume());
     esp_codec_dev_set_out_mute(s_spk, !on);
 }
@@ -265,7 +288,7 @@ static inline int16_t voice_gain(int16_t s)
 
 void audio_play(const int16_t *samples, size_t n)
 {
-    if (!s_spk) return;
+    if (!s_spk || audio_incognito()) return;
     // The codec runs 2-channel; duplicate mono into both.
     static int16_t st[512 * 2];
     while (n) {
@@ -283,7 +306,7 @@ void audio_chime_loud(bool rising) { chime(rising, 1.45f); }   // the "your turn
 
 static void chime(bool rising, float gain)
 {
-    if (!s_spk) return;
+    if (!s_spk || audio_incognito()) return;
     // our own little chime: two soft notes a fifth apart (A5, E6), 85 ms each
     // quiet lead-in while the amplifier wakes, and a quiet tail so muting
     // after the write never clips the last note (it sounded choppy)
@@ -312,7 +335,7 @@ static void chime(bool rising, float gain)
 
 void audio_beep(int freq_hz, int ms)
 {
-    if (!s_spk) return;
+    if (!s_spk || audio_incognito()) return;
     const int n = SAMPLE_RATE * ms / 1000;
     int16_t *buf = heap_caps_malloc(n * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
     if (!buf) return;

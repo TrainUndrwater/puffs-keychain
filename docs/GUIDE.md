@@ -84,6 +84,14 @@ sheets in `avatar/sheets/`; every pal has the same moods.
   * Each icon squishes when you tap it.
   * The red number on Watching is how many items wait on you.
 * **Close it:** Pull down from anywhere. The grabber at the top shows where.
+* **Incognito:** The pill above the apps turns all sound off: no chimes, no
+  spoken replies. You still talk to it as usual, and the answers come as
+  text only. The Mac doesn't make the voice at all, so answers arrive
+  sooner.
+  * On, the pill turns white, and a small hat-and-glasses icon sits beside
+    the battery number on home.
+  * Chats and memories are still saved; only the sound is off.
+  * It stays on after a restart until you tap it again.
 
 ### Chat
 

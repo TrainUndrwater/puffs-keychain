@@ -9,6 +9,7 @@ idf_component_register(
         "storage.c"
         "wav.c"
         "audio.c"
+        "icon_incognito.c"
         "avatar.c"
         "heart3d.c" "zzz.c"
         "vplay.c"

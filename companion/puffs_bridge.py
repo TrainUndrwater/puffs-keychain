@@ -1065,6 +1065,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if not self._authorized():
                 return self._reply(401, b"bad token")
             sid = self.headers.get("X-Puffs-Session", "")[:32]
+            # Incognito on the keychain: no voice at all, so none is made (owner, 10 Dec)
+            self._silent = self.headers.get("X-Puffs-Silent", "") == "1"
             live.start(sid)
             try:
                 body = self._read_body(lambda data: live.feed(sid, data))
@@ -1258,6 +1260,10 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             """One spoken sentence: W = its text and how long it plays (so the
             keychain can type it out in step), then A = the audio itself,
             which plays on the keychain's own speaker."""
+            if getattr(self, "_silent", False):   # Incognito: text only, typed at reading pace
+                ms = max(600, len(sentence) * 45)
+                self._frame(b"W", f"{ms}\t{device_text(sentence)}".encode()[:400])
+                return
             pcm = synthesize_pcm(cfg, sentence)
             ms = len(pcm) // 32   # 16 kHz, 16-bit mono
             self._frame(b"W", f"{ms}\t{device_text(sentence)}".encode()[:400])

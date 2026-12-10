@@ -230,7 +230,8 @@ static void build_critter(lv_obj_t *parent)
 
 // --------------------------------------------------------------- overlays
 
-static lv_obj_t *s_batt, *s_batt_bolt, *s_batt_n;
+static lv_obj_t *s_batt, *s_batt_bolt, *s_batt_n, *s_batt_incog;
+extern const lv_image_dsc_t icon_incognito_16;
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
 {
     lv_obj_t *l = lv_label_create(parent);
@@ -416,6 +417,12 @@ void avatar_init(void)
     lv_obj_set_style_pad_column(s_batt, 3, 0);
     lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_SCROLLABLE);
+    s_batt_incog = lv_image_create(s_batt);   // Incognito is on: a small grey hat and glasses
+    lv_image_set_src(s_batt_incog, &icon_incognito_16);
+    lv_obj_set_style_image_recolor(s_batt_incog, lv_color_hex(0x9A9A9A), 0);
+    lv_obj_set_style_image_recolor_opa(s_batt_incog, LV_OPA_COVER, 0);
+    lv_obj_set_style_margin_right(s_batt_incog, 3, 0);
+    if (!audio_incognito()) lv_obj_add_flag(s_batt_incog, LV_OBJ_FLAG_HIDDEN);
     s_batt_bolt = label(s_batt, &lv_font_montserrat_16, 0x34C759);
     lv_label_set_text(s_batt_bolt, LV_SYMBOL_CHARGE);
     s_batt_n = label(s_batt, &inter_semibold_16, 0x9A9A9A);
@@ -1165,5 +1172,14 @@ void avatar_set_battery(int percent, bool charging)
         else lv_obj_add_flag(s_batt_bolt, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_HIDDEN);
     }
+    bsp_display_unlock();
+}
+
+void avatar_set_incognito(bool on)
+{
+    if (!s_batt_incog) return;
+    bsp_display_lock(-1);
+    if (on) lv_obj_remove_flag(s_batt_incog, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(s_batt_incog, LV_OBJ_FLAG_HIDDEN);
     bsp_display_unlock();
 }

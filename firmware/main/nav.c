@@ -625,6 +625,27 @@ static void vol_apply(int pct, bool done)
 }
 #endif
 
+// Incognito (owner, 10 Dec, approved mockup): a pill at the top of the drawer.
+// On: no chimes, no voice, replies as text only. Off: dark grey, grey text;
+// on: white, black text.
+extern const lv_image_dsc_t icon_incognito_22;
+static lv_obj_t *s_incog_pill, *s_incog_icon, *s_incog_label;
+static void incog_show(void)
+{
+    bool on = audio_incognito();
+    lv_obj_set_style_bg_color(s_incog_pill, lv_color_hex(on ? 0xF2F2F2 : 0x2C2C2E), 0);
+    uint32_t ink = on ? 0x000000 : 0x8E8E93;
+    lv_obj_set_style_text_color(s_incog_label, lv_color_hex(ink), 0);
+    lv_obj_set_style_image_recolor(s_incog_icon, lv_color_hex(ink), 0);
+}
+static void incog_cb(lv_event_t *e)
+{
+    (void)e;
+    audio_set_incognito(!audio_incognito());
+    incog_show();
+    avatar_set_incognito(audio_incognito());
+}
+
 static void build_apps(void)
 {
     s_apps = new_screen();   // opaque, full screen, hidden
@@ -632,10 +653,24 @@ static void build_apps(void)
 
     // 2 x 2, iOS-style icons (owner's mockup A, 9 Dec): pre-rendered on the
     // Mac (tools/make_icons.py), drawn 1:1, so they cost nothing to slide
-    icon_tile(TILE_CHAT, 160, 154, &icon_chat, "Chat");
-    icon_tile(TILE_PALS, 306, 154, &icon_pals, "Pals");
-    icon_tile(TILE_SETTINGS, 160, 305, &icon_settings, "Settings");
-    lv_obj_t *watch = icon_tile(TILE_WATCH, 306, 305, &icon_watch, "Watching");
+    icon_tile(TILE_CHAT, 160, 188, &icon_chat, "Chat");   // grid 34 px lower: Incognito sits above it
+    icon_tile(TILE_PALS, 306, 188, &icon_pals, "Pals");
+    icon_tile(TILE_SETTINGS, 160, 339, &icon_settings, "Settings");
+    lv_obj_t *watch = icon_tile(TILE_WATCH, 306, 339, &icon_watch, "Watching");
+    s_incog_pill = box(s_apps, 172, 38, LV_RADIUS_CIRCLE, 0x2C2C2E);
+    at(s_incog_pill, 233, 117);
+    lv_obj_set_flex_flow(s_incog_pill, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(s_incog_pill, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(s_incog_pill, 8, 0);
+    lv_obj_add_flag(s_incog_pill, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(s_incog_pill, 8);
+    lv_obj_add_event_cb(s_incog_pill, incog_cb, LV_EVENT_CLICKED, NULL);
+    s_incog_icon = lv_image_create(s_incog_pill);
+    lv_image_set_src(s_incog_icon, &icon_incognito_22);
+    lv_obj_set_style_image_recolor_opa(s_incog_icon, LV_OPA_COVER, 0);
+    s_incog_label = label(s_incog_pill, &inter_semibold_20, 0x8E8E93, "Incognito");
+    add_squish(s_incog_pill);
+    incog_show();
     watch_attach_tile_badge(watch);
     // Dark mode, Recording and Brightness live in Settings (owner, layout A)
     lv_obj_t *grab = box(s_apps, 120, 6, 3, 0xA8A8AD);   // grabber pill at the top (as wide as chat's): drag down to close

@@ -255,6 +255,7 @@ static void talk_task(void *arg)
     esp_http_client_set_header(c, "Content-Type", "audio/wav");
     esp_http_client_set_header(c, "X-Puffs-Token", CONFIG_PUFFS_SYNC_TOKEN);
     esp_http_client_set_header(c, "X-Puffs-Session", s_session);
+    if (audio_incognito()) esp_http_client_set_header(c, "X-Puffs-Silent", "1");   // no voice made on the Mac
 
     bool reachable = sync_connected() && esp_http_client_open(c, -1) == ESP_OK;   // -1: chunked upload
     if (!reachable) {

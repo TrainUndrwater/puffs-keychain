@@ -20,6 +20,8 @@ void audio_set_ambient_saved(bool on);   // and remember it (NVS)
 bool audio_ambient_saved(void);          // the remembered choice (off by default)
 // Read replies aloud on the speaker (Settings; remembered, on by default)
 bool audio_read_aloud(void);
+bool audio_incognito(void);          // Incognito: no chimes, no voice, speaker muted (saved)
+void audio_set_incognito(bool on);
 // A soft two-note chime: rising = listening, falling = stopped listening.
 void audio_chime(bool rising);
 void audio_chime_loud(bool rising);   // the same, louder (the hands-free "your turn")
