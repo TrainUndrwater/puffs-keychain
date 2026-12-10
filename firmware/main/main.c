@@ -82,9 +82,16 @@ static const bool WIFI_ONLY_WHEN_CHARGING = false;
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 // The falling two notes ("beep boop"): the conversation is over. Once per
 // ending, however many paths notice it (audio_chime is silent in Incognito).
+// Only after listening actually started (wake word, side button or a
+// follow-up): opening the chat and swiping it away, or swiping up on home with
+// nothing going on, closes silently (owner, 10 Dec).
 static int64_t s_end_chime_at;
+static bool s_listened;
+static void listening_began(void) { s_listened = true; }
 static void end_chime(void)
 {
+    if (!s_listened) { ESP_LOGI("puffs", "end chime skipped: nothing was listened to"); return; }
+    s_listened = false;
     if (now_ms() - s_end_chime_at < 800) return;
     s_end_chime_at = now_ms();
     audio_chime(false);
@@ -665,6 +672,7 @@ void app_main(void)
                     sprites_hold(SPRITES_HOLD_TALK, true);
                     // the words that set it off are kept; a press keeps the ~1.5 s before it too,
                     // so you can start talking as you press
+                    listening_began();
                     if (handsfree || ask_tap) audio_ptt_begin_preroll();
                     else audio_ptt_begin();
                     if (talk_start()) {
@@ -1003,6 +1011,7 @@ void app_main(void)
             if (hf && !hf_chimed) {
                 hf_chimed = true;
                 bool quiet = home_hf || hf_turned;
+                listening_began();
                 if (!quiet) audio_chime_loud(true);   // a new conversation: "I'm listening"
                 hf_after = now_ms() + (quiet ? 200 : audio_chime_settle_ms());   // the mics don't take the chime or the last word for you speaking
                 hf_open_at = hf_after;
