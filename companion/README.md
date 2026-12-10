@@ -140,10 +140,11 @@ and `mlx-community/S3TokenizerV2` at `e0c9886f0e1c`, about 3.5 GB. Check
 each file's sha256 against the one Hugging Face lists before first use.
 The server only ever reads them offline.
 
-Voices: Juniper is the model's own voice. The others copy a 7-10 s clip in
-`~/.config/puffs/voices/<id>.wav` (not in git): Puffs was described in words
-to Qwen3-TTS, Hazel and Miles are Kokoro's Heart and Michael, Marcus and
-Theo were described in words too. None is a copy of a real person.
+Voices: Juniper is the model's own voice (or `juniper.wav`, if present).
+The others copy a 7-10 s clip in `~/.config/puffs/voices/<id>.wav` (not in
+git): Puffs, Marcus and Theo were described in words to Qwen3-TTS. None is a
+copy of a real person. After the first piece of a reply, sentences go to
+the voice in pairs so the intonation flows, with a 150-350 ms pause after each.
 
 Each reply carries a `tone` (neutral, happy, excited, calm, bedtime). Claude
 may put one of `[laugh]` `[chuckle]` `[sigh]` `[gasp]` in what it says;

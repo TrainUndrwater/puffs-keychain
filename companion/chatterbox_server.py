@@ -10,7 +10,7 @@ sentence as the body; the answer is a 16 kHz mono 16-bit WAV, what the
 keychain plays. The text may carry Chatterbox's own sound tags ([laugh],
 [chuckle], [sigh], [gasp], [whispering]); any other [tag] is dropped.
 
-Voices: "juniper" is the model's built-in voice. Every other voice is a short
+Voices: "juniper" is the model's built-in voice (unless juniper.wav is given). Every other voice is a short
 reference clip, <voices dir>/<id>.wav (5-15 s of clean speech), which
 Chatterbox copies; each clip is read once and kept in memory.
 
@@ -68,8 +68,9 @@ def wav_bytes(pcm: bytes) -> bytes:
 class Voice:
     """The model, loaded on demand and dropped after a quiet spell."""
 
-    def __init__(self, voices_dir: Path, idle_s: float):
+    def __init__(self, voices_dir: Path, idle_s: float, temperature: float = 0.8):
         self.voices_dir = voices_dir
+        self.temperature = temperature
         self.idle_s = idle_s
         self.model = None
         self.default_conds = None
@@ -122,17 +123,18 @@ class Voice:
                 print("[chatterbox] idle: unloaded", flush=True)
 
     def _conds_for(self, voice: str):
-        if voice == "juniper" or not re.fullmatch(r"[a-z0-9_-]{1,23}", voice):
+        if not re.fullmatch(r"[a-z0-9_-]{1,23}", voice):
             return self.default_conds
         if voice not in self.conds:
             clip = self.voices_dir / f"{voice}.wav"
-            if not clip.exists():
-                print(f"[chatterbox] no clip for {voice}; built-in voice", flush=True)
+            if not clip.exists():   # Juniper: the model's own voice unless a clip is given
+                if voice != "juniper":
+                    print(f"[chatterbox] no clip for {voice}; built-in voice", flush=True)
                 return self.default_conds
             self.conds[voice] = self.model._build_conditionals(str(clip))
         return self.conds[voice]
 
-    def speak(self, text: str, voice: str) -> bytes | None:
+    def speak(self, text: str, voice: str, temperature: float | None = None) -> bytes | None:
         """16 kHz PCM, or None while the model isn't loaded (and starts it)."""
         self.last = time.monotonic()
         if self.model is None:
@@ -145,7 +147,8 @@ class Voice:
                 return None
             m._conds = self._conds_for(voice)
             parts = [np.array(r.audio, dtype=np.float32).reshape(-1)
-                     for r in m.generate(text=clean_tags(text) or ".")]
+                     for r in m.generate(text=clean_tags(text) or ".",
+                                         temperature=temperature or self.temperature)]
             m._conds = self.default_conds
             mx.clear_cache()
             self.last = time.monotonic()
@@ -159,13 +162,15 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8767)
     ap.add_argument("--voices", default=str(Path("~/.config/puffs/voices").expanduser()))
     ap.add_argument("--idle", type=float, default=10, help="minutes without asks before unloading")
+    ap.add_argument("--temperature", type=float, default=0.8,
+                    help="sampling: higher = livelier and less even, lower = steadier")
     ap.add_argument("--models", default=str(Path("~/Puffs/voice-models").expanduser()),
                     help="Hugging Face cache that holds the pinned weights")
     a = ap.parse_args()
     os.environ["HF_HOME"] = a.models          # before huggingface_hub is imported
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
-    v = Voice(Path(a.voices), a.idle * 60)
+    v = Voice(Path(a.voices), a.idle * 60, a.temperature)
     v.load_soon()   # warm at start, like Kokoro
 
     class H(http.server.BaseHTTPRequestHandler):
@@ -193,10 +198,15 @@ def main() -> None:
                 self.end_headers()
                 return
             from urllib.parse import parse_qs
-            voice = parse_qs(query).get("voice", ["juniper"])[0]
+            q = parse_qs(query)
+            voice = q.get("voice", ["juniper"])[0]
+            try:   # ?temp=0.95 tries a livelier read for one sentence
+                temp = min(1.2, max(0.5, float(q["temp"][0]))) if "temp" in q else None
+            except ValueError:
+                temp = None
             t0 = time.monotonic()
             try:
-                pcm = v.speak(text, voice)
+                pcm = v.speak(text, voice, temp)
             except Exception as e:
                 print(f"[chatterbox] failed: {e.__class__.__name__}: {e}", flush=True)
                 self.send_error(500)

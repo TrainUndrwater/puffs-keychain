@@ -103,7 +103,9 @@ class VoiceListTest(unittest.TestCase):
 
     def test_old_kokoro_pick_maps_to_new_voice(self):
         b.VOICE_FILE.write_text(json.dumps({"voice": "am_michael"}))
-        self.assertEqual(b.current_voice(), "miles")
+        self.assertEqual(b.current_voice(), "theo")
+        b.VOICE_FILE.write_text(json.dumps({"voice": "hazel"}))
+        self.assertEqual(b.current_voice(), "juniper")
         b.set_voice("marcus")
         self.assertEqual(b.current_voice(), "marcus")
 
@@ -112,7 +114,7 @@ class FallbackTest(unittest.TestCase):
     def setUp(self):
         self.old = b.VOICE_FILE
         b.VOICE_FILE = Path(tempfile.mkdtemp()) / "voice.json"
-        b.set_voice("miles")
+        b.set_voice("theo")
 
     def tearDown(self):
         b.VOICE_FILE = self.old
@@ -124,7 +126,7 @@ class FallbackTest(unittest.TestCase):
             pcm = b.synthesize_pcm(cfg, "[laugh] Socks!", "happy")
             self.assertEqual(len(pcm), 3200)
             self.assertEqual(b.last_voice_source, "chatterbox")
-            self.assertEqual(cb.calls, [("/tts?voice=miles", "[laugh] Socks!")])
+            self.assertEqual(cb.calls, [("/tts?voice=theo", "[laugh] Socks!")])
             self.assertEqual(kk.calls, [])
         finally:
             cb.close()

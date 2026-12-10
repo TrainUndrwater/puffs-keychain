@@ -22,6 +22,7 @@ puffs_sync.py). See companion/README.md.
 from __future__ import annotations
 
 import argparse
+import random
 import hmac
 import datetime as dt
 import http.server
@@ -112,7 +113,10 @@ VOICE_STYLE = (
     "let's). A small natural reaction now and then (\"Ooh,\" \"Oh nice,\" \"Hmm,\" \"Okay so,\"), "
     "never the same one twice in a row and never on every reply. Punctuation is your stage "
     "direction: commas and \"...\" for little pauses, a dash for a quick change of thought, \"!\" "
-    "only when you mean it. Never write \"haha\" or \"lol\". No markdown, lists, headings, code, "
+    "only when you mean it. Sound like a real person thinking out loud, not a script: vary "
+    "sentence length, and now and then (not every reply) a light filler like \"so,\" \"okay,\" or "
+    "\"hmm,\" or a quick self-correction (\"it's at three, well, three-ish\"). Never write "
+    "\"haha\" or \"lol\". No markdown, lists, headings, code, "
     "URLs or emoji. Don't repeat the question back."
 )
 # Added when the api brain has tools.
@@ -315,11 +319,12 @@ BOARD_IP_FILE = Path("~/.config/puffs/board_ip").expanduser()
 # when Chatterbox is loading or down. The choice is kept in its own small file
 # so the main config (with its tokens) is never rewritten.
 VOICES = [("juniper", "Juniper", "af_heart"), ("puffs", "Puffs", "af_heart"),
-          ("hazel", "Hazel", "af_heart"), ("miles", "Miles", "am_michael"),
           ("marcus", "Marcus", "am_michael"), ("theo", "Theo", "am_michael")]
 VOICE_NAMES = {v[0]: v[1] for v in VOICES}
 KOKORO_FOR = {v[0]: v[2] for v in VOICES}
-OLD_VOICES = {"af_heart": "hazel", "af_bella": "juniper", "am_michael": "miles", "bf_emma": "juniper"}
+# earlier picks (Kokoro voices, and Hazel and Miles, retired 10 Dec) -> the nearest voice now
+OLD_VOICES = {"af_heart": "juniper", "af_bella": "juniper", "am_michael": "theo", "bf_emma": "juniper",
+              "hazel": "juniper", "miles": "theo"}
 VOICE_FILE = Path("~/.config/puffs/voice.json").expanduser()
 _previews: dict[str, bytes] = {}   # voice id -> its hello, 16 kHz PCM
 
@@ -740,15 +745,21 @@ class Brain:
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'])")
 
 
-def take_sentences(text: str, min_len: int = 24) -> tuple[list[str], str]:
+def take_sentences(text: str, min_len: int = 24, then: int | None = None) -> tuple[list[str], str]:
     """Splits finished sentences off the front of streaming text. Short ones
-    are kept together so the voice doesn't pause after every few words."""
+    are kept together so the voice doesn't pause after every few words.
+    `then`: a longer minimum after the first piece, so later sentences go to
+    the voice in pairs and their intonation flows (the first stays quick)."""
     out, start = [], 0
     for m in _SENTENCE_END.finditer(text):
-        if m.start() - start >= min_len:
+        if m.start() - start >= (min_len if not out or then is None else then):
             out.append(text[start:m.start()].strip())
             start = m.end()
     return out, text[start:]
+
+
+PAIR_LEN = 70   # characters: after the first piece, sentences go to the voice in pairs
+GAP_MS = (150, 350)   # a natural little breath between spoken pieces
 
 
 def short_line(text: str, width: int = 32) -> str:
@@ -816,7 +827,9 @@ class ReplyReader:
         if self.closed:
             return []
         self._decode()
-        done, rest = take_sentences(self.say_text[self.spoken:])
+        # the first piece goes as soon as it's a short sentence; later ones in ~2-sentence pairs
+        first = self.spoken == 0
+        done, rest = take_sentences(self.say_text[self.spoken:], 24 if first else PAIR_LEN, PAIR_LEN)
         self.spoken = len(self.say_text) - len(rest)
         return done
 
@@ -1484,6 +1497,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 self._frame(b"W", f"{ms}\t{device_text(shown)}".encode()[:400])
                 return
             pcm = synthesize_pcm(cfg, sentence, tone)
+            pcm += bytes(2 * 16 * random.randint(*GAP_MS))   # a short, slightly varied pause after it
             ms = len(pcm) // 32   # 16 kHz, 16-bit mono
             self._frame(b"W", f"{ms}\t{device_text(shown)}".encode()[:400])
             self._frame(b"A", pcm)

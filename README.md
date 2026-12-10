@@ -242,7 +242,7 @@ sheets in `avatar/sheets/`; every pal has the same moods.
   * Boost: louder than the top of the volume slider.
   * Volume, Read aloud and Boost show when the speaker is turned on in the
     firmware.
-  * Voice: Juniper (the default), Puffs, Hazel, Miles, Marcus and Theo.
+  * Voice: Juniper (the default), Puffs, Marcus and Theo.
     Tap one and it says "Hey, I'm ..." in that voice.
   * Replies in chat: off by default, so Puffs answers on home. On sends
     answers to Chat.
