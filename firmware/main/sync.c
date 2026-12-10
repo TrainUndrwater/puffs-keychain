@@ -579,12 +579,13 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        if (s_connected) storage_event("wifi: lost (reason %d)", ((wifi_event_sta_disconnected_t *)data)->reason);
         s_connected = false;
         stop_server();
         if (s_enabled) esp_wifi_connect();   // keep trying while enabled
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *e = data;
-        ESP_LOGI(TAG, "joined Wi-Fi, IP " IPSTR, IP2STR(&e->ip_info.ip));
+        storage_event("wifi: joined, IP " IPSTR, IP2STR(&e->ip_info.ip));
         s_connected = true;
         start_server();
         start_sntp();

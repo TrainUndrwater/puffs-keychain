@@ -1,6 +1,7 @@
 // mac_status.c: What the Mac is up to (milestone 5+).
 // (the header, mac_status.h, describes how it is used)
 #include "mac_status.h"
+#include "storage.h"
 #include <string.h>
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
@@ -112,10 +113,11 @@ static void poll_task(void *arg)
         }
         esp_http_client_cleanup(c);
         if (ok) {
+            if (failures >= 3) storage_event("mac: bridge answering again");
             failures = 0;
             s_online = true;
         } else if (++failures == 3) {   // bridge not running: stop showing old jobs
-            ESP_LOGI(TAG, "bridge not answering /status");
+            storage_event("mac: bridge not answering /status (Wi-Fi up)");
             s_online = false;
             forget();
         }

@@ -2011,7 +2011,7 @@ static void set_switch_cb(lv_event_t *e)
 static void voices_show(void)
 {
     int n = voices_count(), cur = voices_current();
-    lv_label_set_text(s_voice_val, n == 0 ? (mac_online() ? "Loading" : "Mac offline")
+    lv_label_set_text(s_voice_val, n == 0 ? (mac_online() ? "Loading" : !sync_connected() ? "No Wi-Fi yet" : "Mac offline")
                                           : cur >= 0 ? voices_name(cur) : "");
     for (int i = 0; i < VOICE_ROWS; i++) {
         bool vis = s_voices_open && i < n;
