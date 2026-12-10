@@ -679,7 +679,7 @@ static void build_apps(void)
     // down (with the grid at its top) still closes the drawer (notes_drag_cb).
     #define APPS_GRID_Y  186                 // just under the pill
     #define APPS_COL(c)  (233 + ((c) - 1) * 124)   // 100 px icons, 24 px gaps: 109, 233, 357
-    #define APPS_ROW(r)  (256 - APPS_GRID_Y + (r) * 151)   // first row's icon centre at y 256 on screen
+    #define APPS_ROW(r)  (271 - APPS_GRID_Y + (r) * 151)   // first row's icon centre at y 271: 45 px under the pill (owner, 10 Dec)
     s_apps_grid = lv_obj_create(s_apps);
     lv_obj_remove_style_all(s_apps_grid);
     lv_obj_set_size(s_apps_grid, 466, 466 - APPS_GRID_Y);
@@ -898,8 +898,12 @@ static uint16_t *scale_still_ex(const uint16_t *src, int w, int h, int n, int di
 // once from the first idle frame and saved there for next time
 static uint16_t *pal_preview(int i, int *side)
 {
+    int64_t t0 = esp_timer_get_time();
     uint16_t *pv = sprites_load_preview(PAL_DIR[i], side);
-    if (pv) return pv;
+    if (pv) {
+        ESP_LOGI("nav", "pals: %s preview read in %d ms", PAL_DIR[i], (int)((esp_timer_get_time() - t0) / 1000));
+        return pv;
+    }
     int w, h;
     uint8_t *full = sprites_load_still(PAL_DIR[i], &w, &h);
     if (!full) return NULL;
@@ -908,7 +912,8 @@ static uint16_t *pal_preview(int i, int *side)
     if (!pv) return NULL;
     *side = PAL_BIG;
     bool saved = sprites_save_preview(PAL_DIR[i], pv, PAL_BIG);
-    ESP_LOGI("nav", "pals: made %s/preview.bin (%s)", PAL_DIR[i], saved ? "saved" : "couldn't save");
+    ESP_LOGI("nav", "pals: made %s/preview.bin in %d ms (%s)", PAL_DIR[i], (int)((esp_timer_get_time() - t0) / 1000),
+             saved ? "saved" : "couldn't save");
     return pv;
 }
 
@@ -1431,6 +1436,12 @@ static void chat_backdrop(bool opening)
     } else {
         lv_obj_add_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_bg_opa(s_chat_sheet, LV_OPA_COVER, 0);
+        if (!opening && s_chat_bg_px) {   // the 434 KB picture goes back to PSRAM (Pals' stills need it)
+            lv_image_set_src(s_chat_bg, NULL);
+            lv_image_cache_drop(&s_chat_bg_dsc);
+            heap_caps_free(s_chat_bg_px);
+            s_chat_bg_px = NULL;
+        }
     }
 }
 
