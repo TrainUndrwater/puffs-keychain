@@ -590,7 +590,7 @@ static void start_server(void)
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.task_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;   // its stack in PSRAM: internal RAM is tight
     cfg.uri_match_fn = httpd_uri_match_wildcard;
-    cfg.stack_size = 6144;
+    cfg.stack_size = 10240;   // the screenshot renders the screen in this task: the weather card's gradients overflowed 6 KB (10 Dec)
     cfg.lru_purge_enable = true;
     cfg.max_uri_handlers = 18;
     if (httpd_start(&s_server, &cfg) != ESP_OK) {
