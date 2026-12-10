@@ -36,7 +36,9 @@ CONFIG_LV_USE_CLIB_STRING=y
 CONFIG_LV_USE_CLIB_SPRINTF=y
 CONFIG_LV_DEF_REFR_PERIOD=20
 CONFIG_LV_OBJ_STYLE_CACHE=y
-CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2
+# One drawing thread: with two, handing every small piece between them cost
+# more than it saved (chat scrolling 58 -> 45 ms a frame, 10 Dec)
+CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1
 # Cache the critter's soft glow (36 px shadow around a ~117 px radius body)
 # instead of recomputing it for every 50-line strip, every frame.
 # 0: the 25 KB shadow cache sat in internal RAM; only the drawn fallback critter casts a shadow

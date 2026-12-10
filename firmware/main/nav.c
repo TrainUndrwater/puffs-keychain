@@ -11,6 +11,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include <time.h>
 #include "bsp/esp-bsp.h"
 #include "app.h"
@@ -309,6 +310,10 @@ static void settle_done(void *obj)
 {
     sprites_hold(HOLD_SHEET, false);
     anim_clock_log("sheet settle");
+    // the chat settled (open or shut): one full redraw, so no stale strip of it
+    // can stay behind at the bottom edge (owner, 10 Dec: blue from the weather
+    // card under the home bar)
+    if (obj == &s_v[SHEET_CHAT]) lv_obj_invalidate(lv_screen_active());
     if (obj == &s_v[SHEET_TRAY] && s_v[SHEET_TRAY] >= 1.0f) apps_became_panel();
     else if (obj == &s_v[SHEET_TRAY]) sprites_hold(HOLD_DRAG, false);
 }
@@ -1506,6 +1511,7 @@ static void chat_scroll_cb(lv_event_t *e)
 {
     chat_touched();
     if (lv_event_get_code(e) == LV_EVENT_SCROLL_BEGIN) ESP_LOGI("nav", "chat scrolling");
+    if (lv_event_get_code(e) == LV_EVENT_SCROLL_END) lv_obj_invalidate(lv_screen_active());   // the bottom strip too
 }
 
 static void chat_hint(void)
@@ -1604,6 +1610,7 @@ static void build_chat(void)
     lv_obj_set_style_pad_right(s_chat_list, 48, LV_PART_SCROLLBAR);   // scrollbar stays at x ~ 416
     lv_obj_add_event_cb(s_chat_list, chat_scroll_cb, LV_EVENT_SCROLL, NULL);
     lv_obj_add_event_cb(s_chat_list, chat_scroll_cb, LV_EVENT_SCROLL_BEGIN, NULL);
+    lv_obj_add_event_cb(s_chat_list, chat_scroll_cb, LV_EVENT_SCROLL_END, NULL);
     lv_obj_add_event_cb(s_chat_list, chat_press_cb, LV_EVENT_PRESSED, NULL);
 
     // a short fade at the top so scrolled messages don't clip hard on the glass
@@ -2099,9 +2106,27 @@ bool nav_chat_open(void) { return s_v[SHEET_CHAT] > 0; }
 static int64_t s_st_t0, s_st_render, s_st_start;
 static int s_st_frames, s_st_steps, s_st_max;
 static lv_timer_t *s_st_timer;
+static lv_obj_t *s_st_hidden[160];
+static int s_st_nhidden, s_st_variant;
+static void st_hide(lv_obj_t *o)
+{
+    if (o && !lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN) && s_st_nhidden < 160) {
+        lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+        s_st_hidden[s_st_nhidden++] = o;
+    }
+}
+static int64_t s_st_wait, s_st_wait0, s_st_flush_t, s_st_flush0;
+static int s_st_flushes;
 static void st_render_cb(lv_event_t *e)
 {
     int64_t now = esp_timer_get_time();
+    switch (lv_event_get_code(e)) {
+    case LV_EVENT_FLUSH_WAIT_START: s_st_wait0 = now; return;
+    case LV_EVENT_FLUSH_WAIT_FINISH: if (s_st_wait0) s_st_wait += now - s_st_wait0; s_st_wait0 = 0; return;
+    case LV_EVENT_FLUSH_START: s_st_flush0 = now; s_st_flushes++; return;
+    case LV_EVENT_FLUSH_FINISH: if (s_st_flush0) s_st_flush_t += now - s_st_flush0; s_st_flush0 = 0; return;
+    default: break;
+    }
     if (lv_event_get_code(e) == LV_EVENT_RENDER_START) { s_st_start = now; return; }
     if (!s_st_start) return;
     int ms = (int)((now - s_st_start) / 1000);
@@ -2116,8 +2141,14 @@ static void st_tick(lv_timer_t *t)
     if (now - s_st_t0 > 4000000 || !s_chat_list) {
         lv_display_t *d = lv_display_get_default();
         lv_display_remove_event_cb_with_user_data(d, st_render_cb, NULL);
-        ESP_LOGI("nav", "chatscroll: %d frames in 4 s (%.1f fps), render avg %d ms, max %d ms, %d steps",
-                 s_st_frames, s_st_frames / 4.0f, s_st_frames ? (int)(s_st_render / 1000 / s_st_frames) : 0, s_st_max, s_st_steps);
+        for (int i = 0; i < s_st_nhidden; i++) lv_obj_remove_flag(s_st_hidden[i], LV_OBJ_FLAG_HIDDEN);
+        if (s_st_variant == 1 && !lv_obj_has_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN)) lv_obj_set_style_bg_opa(s_chat_sheet, LV_OPA_TRANSP, 0);
+        s_st_nhidden = 0;
+        ESP_LOGI("nav", "chatscroll %d: %d frames in 4 s (%.1f fps), render avg %d ms, max %d ms, %d steps; "
+                 "per frame %.1f flushes, %.1f ms waiting for the panel, %.1f ms in flush calls",
+                 s_st_variant, s_st_frames, s_st_frames / 4.0f, s_st_frames ? (int)(s_st_render / 1000 / s_st_frames) : 0, s_st_max, s_st_steps,
+                 s_st_frames ? (float)s_st_flushes / s_st_frames : 0, s_st_frames ? s_st_wait / 1000.0f / s_st_frames : 0,
+                 s_st_frames ? s_st_flush_t / 1000.0f / s_st_frames : 0);
         lv_timer_delete(t);
         s_st_timer = NULL;
         return;
@@ -2126,20 +2157,50 @@ static void st_tick(lv_timer_t *t)
     lv_obj_scroll_by(s_chat_list, 0, (s_st_steps / 20) % 2 ? -24 : 24, LV_ANIM_OFF);
     s_st_steps++;
 }
-static void chat_scroll_test(void)
+// variant 0: the chat as it is; 1: the floor, nothing but plain black
+// (10 Dec: 16.5 fps -> 22 fps with one drawing thread and 48-line strips;
+// the floor is ~48 fps. Hiding the weather card, the text or the tails each
+// changed little: the cost is every object drawn again in every strip.)
+static void chat_scroll_test(int variant)
 {
     if (s_st_timer || !s_chat_list) return;
+    s_st_variant = variant;
+    s_st_nhidden = 0;
+    if (variant == 1) {
+        st_hide(s_chat_bg);
+        lv_obj_set_style_bg_opa(s_chat_sheet, LV_OPA_COVER, 0);
+        for (uint32_t i = 0; i < lv_obj_get_child_count(s_chat_list); i++) st_hide(lv_obj_get_child(s_chat_list, i));
+    }
     s_st_t0 = esp_timer_get_time();
     s_st_render = 0; s_st_frames = 0; s_st_steps = 0; s_st_max = 0; s_st_start = 0;
+    s_st_wait = s_st_flush_t = 0; s_st_flushes = 0; s_st_wait0 = s_st_flush0 = 0;
     lv_display_t *d = lv_display_get_default();
     lv_display_add_event_cb(d, st_render_cb, LV_EVENT_RENDER_START, NULL);
     lv_display_add_event_cb(d, st_render_cb, LV_EVENT_RENDER_READY, NULL);
+    lv_display_add_event_cb(d, st_render_cb, LV_EVENT_FLUSH_START, NULL);
+    lv_display_add_event_cb(d, st_render_cb, LV_EVENT_FLUSH_FINISH, NULL);
+    lv_display_add_event_cb(d, st_render_cb, LV_EVENT_FLUSH_WAIT_START, NULL);
+    lv_display_add_event_cb(d, st_render_cb, LV_EVENT_FLUSH_WAIT_FINISH, NULL);
     s_st_timer = lv_timer_create(st_tick, 16, NULL);
 }
 
 bool nav_show(const char *what)
 {
-    if (!strcmp(what, "chatscroll")) { bsp_display_lock(-1); chat_scroll_test(); bsp_display_unlock(); return true; }
+    if (!strcmp(what, "chatcard")) {   // the newest weather card's last rows in view
+        bsp_display_lock(-1);
+        for (int i = (int)lv_obj_get_child_count(s_chat_list) - 1; i >= 0; i--) {
+            lv_obj_t *row = lv_obj_get_child(s_chat_list, i);
+            lv_obj_t *card = kind_of(row) == KIND_CARD ? lv_obj_get_child(row, 0) : NULL;
+            if (card && lv_obj_get_child_count(card)) {
+                lv_obj_scroll_to_view_recursive(lv_obj_get_child(card, lv_obj_get_child_count(card) - 1), LV_ANIM_OFF);
+                break;
+            }
+        }
+        bsp_display_unlock();
+        return true;
+    }
+    if (!strcmp(what, "chatdown")) { bsp_display_lock(-1); if (s_chat_list) lv_obj_scroll_by(s_chat_list, 0, -420, LV_ANIM_OFF); bsp_display_unlock(); return true; }
+    if (!strncmp(what, "chatscroll", 10)) { bsp_display_lock(-1); chat_scroll_test(atoi(what + 10)); bsp_display_unlock(); return true; }
     bool ok = true;
     bsp_display_lock(-1);
     if (!strcmp(what, "home")) {

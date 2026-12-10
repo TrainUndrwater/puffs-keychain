@@ -161,11 +161,16 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
     esp_lv_adapter_display_config_t fast = *cfg;
     fast.profile.use_psram = false;
     // Internal RAM is shared with audio, Wi-Fi and file locks (milestone 2
-    // aborted in fopen with 40 lines here). 12 lines = 2 x 466 x 12 x 2 = ~22 KB.
-    fast.profile.buffer_height = CONFIG_PUFFS_LCD_BUF_LINES;
+    // aborted in fopen with 2 x 40 lines here). One buffer of 2 x 24 = 48
+    // lines (466 x 48 x 2 = ~44 KB, the same RAM as two of 24): every strip
+    // draws every object in it again, so half as many strips is faster even
+    // though drawing waits for each strip to reach the panel (~1 ms). Chat
+    // scrolling 20.8 -> 22 fps (10 Dec). Strips in PSRAM were far slower.
+    fast.profile.require_double_buffer = false;
+    fast.profile.buffer_height = 2 * CONFIG_PUFFS_LCD_BUF_LINES;
     lv_display_t *d = __real_esp_lv_adapter_register_display(&fast);
     if (d) {
-        ESP_LOGI(TAG, "LVGL draw buffers in internal RAM");
+        ESP_LOGI(TAG, "LVGL draw buffers: %d x %d lines in %s", fast.profile.require_double_buffer ? 2 : 1, fast.profile.buffer_height, fast.profile.use_psram ? "PSRAM" : "internal RAM");
     } else {
         ESP_LOGW(TAG, "not enough internal RAM for draw buffers, using PSRAM");
         d = __real_esp_lv_adapter_register_display(cfg);
