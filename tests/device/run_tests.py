@@ -392,7 +392,7 @@ def filler_is_heard_not_shown(k: Kit):
 
 @test
 def barge_in_with_boot(k: Kit):
-    """BOOT while Puffs talks: it stops and listens to you."""
+    """BOOT while Puffs talks: it stops, and what you say straight after the press is all kept."""
     k.d.mock("long")
     k.d.cmd("boot")
     check(k.d.wait(lambda s: s["talk"] == "asking", 3), "didn't listen")
@@ -402,13 +402,17 @@ def barge_in_with_boot(k: Kit):
     check(st, "never started speaking")
     time.sleep(1.0)
     k.d.mock("echo")
+    cut = "Actually stop | tell me about the red kites"
+    pcm = speech(cut)
+    t0 = time.time()
     k.d.cmd("boot")
-    t1 = time.time()
+    k.d.audio(pcm)   # talking straight away, before the mic has formally opened
     st = k.d.wait(lambda s: s["talk"] == "asking", 4, every=0.1)
     check(st, "BOOT didn't interrupt the answer")
-    check(time.time() - t1 < 1.5, f"listening started {time.time() - t1:.1f} s after the press")
-    k.d.audio(speech("Never mind"))
+    check(time.time() - t0 < 2.0, f"listening started {time.time() - t0:.1f} s after the press")
     check(k.d.wait(lambda s: s["talk"] == "idle", 40), "the interrupting ask never finished")
+    heard = k.last_heard(t0) or ""
+    check("actually" in heard.lower() and "kite" in heard.lower(), f"lost the start of what was said: {heard!r}")
 
 
 @test
@@ -458,6 +462,7 @@ def chat_history_continues_below(k: Kit):
 def run_regression(d: Device, only: str | None, log) -> dict:
     k = Kit(d, log)
     results = {}
+    last_up = d.state()["uptime_ms"]
     for fn in TESTS:
         if only and only not in fn.__name__:
             continue
@@ -477,7 +482,9 @@ def run_regression(d: Device, only: str | None, log) -> dict:
             log(f"ERROR {name}: {e.__class__.__name__}: {e}\n{traceback.format_exc(limit=3)}")
         try:
             st = d.state()
-            if st["uptime_ms"] < 30000:
+            rebooted = st["uptime_ms"] < last_up   # the clock went back: it restarted
+            last_up = st["uptime_ms"]
+            if rebooted:
                 log(f"  !! the keychain rebooted during {name} (reset reason {st['reset_reason']})")
                 results[name] += " [REBOOT]"
         except Exception:
