@@ -101,7 +101,7 @@ void wake_set_choice(int c)
     nvs_handle_t n;
     if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "wakeword", (uint8_t)c); nvs_commit(n); nvs_close(n); }
     atomic_store(&s_flush, true);
-    ESP_LOGI(TAG, "wake word: %s", c == 0 ? "off" : c == 1 ? "Hey Muse" : "Hey Puffs");
+    ESP_LOGI(TAG, "wake word: %s", c == 0 ? "off" : c == 1 ? "Hey Muse" : "Hey Puff");
 }
 bool wake_enabled(void) { return wake_choice() != 0; }
 bool wake_puffs_available(void) { return mww_ready(); }
@@ -146,15 +146,15 @@ static void wake_task(void *arg)
         t_sum += dt; t_n++; if (dt > t_max) t_max = dt;
         if (t0 - t_log > 60000000) {
             if (t_log) ESP_LOGI(TAG, "%s: listening costs %.1f ms per %d ms of sound (%.0f%% of a core), longest %.1f ms%s",
-                                puffs ? "Hey Puffs" : "Hey Muse",
+                                puffs ? "Hey Puff" : "Hey Muse",
                                 t_sum / 1000.0 / t_n, s_chunk * 1000 / CONFIG_PUFFS_SAMPLE_RATE,
                                 100.0 * t_sum / t_n / (s_chunk * 1e6 / CONFIG_PUFFS_SAMPLE_RATE), t_max / 1000.0, "");
-            if (t_log && puffs) ESP_LOGI(TAG, "Hey Puffs: highest score this minute %d of 255 (wakes above %d)",
+            if (t_log && puffs) ESP_LOGI(TAG, "Hey Puff: highest score this minute %d of 255 (wakes above %d)",
                                          mww_last_peak(), (int)(mww_cutoff() * 255));
             t_log = t0; t_sum = t_max = 0; t_n = 0;
         }
         if (heard) {
-            ESP_LOGI(TAG, "heard \"%s\"", puffs ? "Hey Puffs" : s_word);
+            ESP_LOGI(TAG, "heard \"%s\"", puffs ? "Hey Puff" : s_word);
             atomic_store(&s_armed, false);   // main re-arms once the ask is over
             app_post(EV_WAKE_WORD, 0);
         }

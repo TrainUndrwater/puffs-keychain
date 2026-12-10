@@ -1808,6 +1808,7 @@ static void chat_put_line(FILE *f, char kind, const char *text)
 }
 
 static bool s_card_preview;   // (defined below)
+static void notes_flush(void);
 static char *s_card_json;   // this answer's weather card, saved with it ("W <json>")
 
 static void chat_save(const char *you, const char *claude)
@@ -2202,6 +2203,7 @@ void nav_chat_end(const char *you, const char *claude)
         s_live_rate = NAV_SPEAKER ? 4.2f : TYPE_CHARS_PER_TICK;
         s_live_carry = 0;
     }
+    if (have_answer) notes_flush();
     s_turn = TURN_NONE;
     follow();
     bsp_display_unlock();
@@ -2236,6 +2238,36 @@ void nav_chat_weather(const char *json)
         chat_touched();
     }
     bsp_display_unlock();
+}
+
+// Notes for this answer (from the Mac, before its last words): put under the
+// answer when it ends. A note is a small grey line ("Saved to memory"); a list
+// is a Puffs bubble that isn't spoken ("what do you remember about me").
+static char *s_note_text, *s_note_list;
+void nav_chat_note(const char *text, bool list)
+{
+    if (!text || !*text) return;
+    bsp_display_lock(-1);
+    char **slot = list ? &s_note_list : &s_note_text;
+    free(*slot);
+    *slot = strdup(text);
+    bsp_display_unlock();
+}
+static void notes_flush(void)   // display lock held
+{
+    if (s_note_list) {
+        bubble(s_note_list, false);
+        free(s_note_list);
+        s_note_list = NULL;
+    }
+    if (s_note_text) {
+        lv_obj_t *row = chat_row(KIND_TIME);
+        lv_obj_t *l = label(row, CHAT_FONT_TIME, s_light ? 0x8E8E93 : CHAT_C_TIME, s_note_text);
+        lv_obj_set_width(l, LV_PCT(100));
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+        free(s_note_text);
+        s_note_text = NULL;
+    }
 }
 
 void nav_add_chat(const char *you, const char *claude)
@@ -2356,7 +2388,7 @@ static void voices_show(void)
 static const char *wake_word_name(void)
 {
     int c = wake_choice();
-    return c == 0 ? "Off" : c == 1 ? "Hey Muse" : "Hey Puffs";
+    return c == 0 ? "Off" : c == 1 ? "Hey Muse" : "Hey Puff";
 }
 static void wake_row_cb(lv_event_t *e)
 {

@@ -175,7 +175,7 @@ static bool play_reply(esp_http_client_handle_t c)
                 len -= got;
             }
             if (len) read_full(c, hdr, len);   // odd byte: skip
-        } else if (type == 'F' && len < 8192) {   // the weather card (JSON), read whole
+        } else if ((type == 'F' || type == 'L') && len < 8192) {   // the weather card (JSON) or a list for the chat, read whole
             char *json = heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM);
             if (!json) {
                 for (uint32_t skip = len; skip > 0;) {
@@ -188,9 +188,13 @@ static bool play_reply(esp_http_client_handle_t c)
             }
             if (read_full(c, (uint8_t *)json, len) != (int)len) { heap_caps_free(json); return started; }
             json[len] = 0;
-            started = true;
-            replied();
-            nav_chat_weather(json);
+            if (type == 'L') {
+                nav_chat_note(json, true);   // e.g. everything Puffs remembers: shown, never spoken
+            } else {
+                started = true;
+                replied();
+                nav_chat_weather(json);
+            }
             heap_caps_free(json);
         } else {
             char *text = s_text;
@@ -241,6 +245,7 @@ static bool play_reply(esp_http_client_handle_t c)
                 cJSON_Delete(r);
             }
             else if (type == 'S') snprintf(s_show, sizeof(s_show), "%.95s", text);
+            else if (type == 'N') nav_chat_note(text, false);   // a quiet note under the answer ("Saved to memory")
             else ESP_LOGI(TAG, "ignoring frame '%c'", type);   // 'C' confirm: not used yet
         }
     }

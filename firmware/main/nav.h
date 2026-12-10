@@ -46,6 +46,7 @@ void nav_chat_flush(void);   // every word of the answer so far, now
 void nav_chat_end(const char *you, const char *claude);
 // Puffs' answer is the weather card (frame 'F'): it takes the place of the reply bubble
 void nav_chat_weather(const char *json);
+void nav_chat_note(const char *text, bool list);   // under this answer: a small grey note, or a Puffs bubble that isn't spoken
 // the same from the Mac's test route (POST /api/card): opens the chat without listening
 void nav_chat_card_preview(const char *json);
 // Push-to-talk (milestone 5):
