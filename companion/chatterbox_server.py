@@ -27,14 +27,19 @@ import argparse
 import gc
 import http.server
 import io
+import json
 import os
 import re
+import sys
 import threading
 import time
 import wave
 from pathlib import Path
 
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # -I leaves the script's folder off the path
+import speaker_eq  # noqa: E402
 
 OUT_RATE = 16000
 MODEL_REPO = "mlx-community/chatterbox-turbo-fp16"
@@ -49,12 +54,16 @@ def clean_tags(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def to_16k(audio: np.ndarray, rate: int) -> bytes:
+def to_16k(audio: np.ndarray, rate: int) -> np.ndarray:
     """Proper (filtered) resampling: plain interpolation dulled the 5-8 kHz air and breath."""
     from math import gcd
     from scipy.signal import resample_poly
     g = gcd(OUT_RATE, rate)
     x = resample_poly(audio, OUT_RATE // g, rate // g) if rate != OUT_RATE else audio
+    return x
+
+
+def pcm16(x: np.ndarray) -> bytes:
     return (np.clip(x, -1, 1) * 32767).astype("<i2").tobytes()
 
 
@@ -71,7 +80,8 @@ def wav_bytes(pcm: bytes) -> bytes:
 class Voice:
     """The model, loaded on demand and dropped after a quiet spell."""
 
-    def __init__(self, voices_dir: Path, idle_s: float, temperature: float = 0.8):
+    def __init__(self, voices_dir: Path, idle_s: float, temperature: float = 0.8, eq: dict | None = None):
+        self.eq = eq   # speaker_eq settings, None = off
         self.voices_dir = voices_dir
         self.temperature = temperature
         self.idle_s = idle_s
@@ -137,7 +147,7 @@ class Voice:
             self.conds[voice] = self.model._build_conditionals(str(clip))
         return self.conds[voice]
 
-    def speak(self, text: str, voice: str, temperature: float | None = None) -> bytes | None:
+    def speak(self, text: str, voice: str, temperature: float | None = None, eq: bool = True) -> bytes | None:
         """16 kHz PCM, or None while the model isn't loaded (and starts it)."""
         self.last = time.monotonic()
         if self.model is None:
@@ -159,7 +169,10 @@ class Voice:
             self.last = time.monotonic()
             rate = m.sample_rate
         audio = np.concatenate(parts) if parts else np.zeros(1, np.float32)
-        return to_16k(audio, rate)
+        x = to_16k(audio, rate)
+        if eq and self.eq:
+            x = speaker_eq.shape(x, self.eq)
+        return pcm16(x)
 
 
 def main() -> None:
@@ -167,6 +180,8 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8768)
     ap.add_argument("--voices", default=str(Path("~/.config/puffs/voices").expanduser()))
     ap.add_argument("--idle", type=float, default=10, help="minutes without asks before unloading")
+    ap.add_argument("--eq", default="keychain", help='speaker shaping preset ("keychain" or "off")')
+    ap.add_argument("--eq-gains", default="", help='JSON overrides, e.g. {"warmth_db": 5}')
     ap.add_argument("--temperature", type=float, default=0.8,
                     help="sampling: higher = livelier and less even, lower = steadier")
     ap.add_argument("--models", default=str(Path("~/Puffs/voice-models").expanduser()),
@@ -175,7 +190,11 @@ def main() -> None:
     os.environ["HF_HOME"] = a.models          # before huggingface_hub is imported
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
-    v = Voice(Path(a.voices), a.idle * 60, a.temperature)
+    try:
+        gains = json.loads(a.eq_gains) if a.eq_gains else {}
+    except ValueError:
+        gains = {}
+    v = Voice(Path(a.voices), a.idle * 60, a.temperature, speaker_eq.settings(a.eq, gains))
     v.load_soon()   # warm at start, like Kokoro
 
     class H(http.server.BaseHTTPRequestHandler):
@@ -209,9 +228,10 @@ def main() -> None:
                 temp = min(1.2, max(0.5, float(q["temp"][0]))) if "temp" in q else None
             except ValueError:
                 temp = None
+            eq = q.get("eq", ["on"])[0] != "off"   # ?eq=off: the plain voice, for listening tests
             t0 = time.monotonic()
             try:
-                pcm = v.speak(text, voice, temp)
+                pcm = v.speak(text, voice, temp, eq)
             except Exception as e:
                 print(f"[chatterbox] failed: {e.__class__.__name__}: {e}", flush=True)
                 self.send_error(500)

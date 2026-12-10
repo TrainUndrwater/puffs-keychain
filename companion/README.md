@@ -145,7 +145,14 @@ The others copy a 7-10 s clip in `~/.config/puffs/voices/<id>.wav` (not in
 git): Puffs, Marcus and Theo were described in words to Qwen3-TTS. None is a
 copy of a real person. Bedtime whispers reliably only when the voice copies
 a whispered clip, so `<id>-whisper.wav` (made by Chatterbox itself in that
-voice) is used for any piece that starts `[whispering]`. After the first piece of a reply, sentences go to
+voice) is used for any piece that starts `[whispering]`.
+
+Speaker EQ (`speaker_eq.py`, config `"speaker_eq": "keychain"` or `"off"`):
+every piece is high-passed at 170 Hz (the tiny speaker can't play lower),
+given "virtual bass" (harmonics the ear reads as bass), warmed around 350 Hz,
+trimmed at 3.2 kHz and above 6.5 kHz, then levelled to -19 dBFS speech with a
+soft limiter at 0.42 (the keychain doubles it). Tune with
+`"speaker_eq_gains"`, e.g. `{"warmth_db": 5, "target_dbfs": -18}`. After the first piece of a reply, sentences go to
 the voice in pairs so the intonation flows, with a 150-350 ms pause after each.
 
 Each reply carries a `tone` (neutral, happy, excited, calm, bedtime). Claude
