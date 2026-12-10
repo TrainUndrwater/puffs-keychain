@@ -119,6 +119,38 @@ Choose how Claude answers with `"brain"` in config.json:
 | `"api"` (default) | Straight to Claude. Fast, for questions and chat. Remembers the last 15 minutes. | Claude Console sign-in (`ant auth login`) or API key; usage is billed per question (fractions of a cent) |
 | `"claude-code"` | Claude Code working inside your `vault` folder, so "back this up to Obsidian" or "add milk to my shopping list" actually edits files. File tools only, no shell commands. | Claude Code installed and signed in |
 
+### The voice (Chatterbox Turbo)
+
+Puffs speaks with Chatterbox Turbo, run on the Mac with Apple's MLX
+(`chatterbox_server.py`, port 8767, 127.0.0.1 only). Kokoro
+(`kokoro_server.py`, `.venv-tts`) stands in while it loads and is the
+fallback, then the Mac's `say`. Set `"tts": "chatterbox"` in config.json.
+
+Install, all pinned, every file hash-checked:
+
+```bash
+cd companion && /opt/homebrew/bin/python3.12 -m venv .venv-voice
+.venv-voice/bin/pip install pip==26.3.1
+.venv-voice/bin/pip install --require-hashes --only-binary=:all: -r requirements-voice.txt
+```
+
+The weights (safetensors only) go in `~/Puffs/voice-models` (a Hugging Face
+cache): `mlx-community/chatterbox-turbo-fp16` at commit `b2d0a13aa7cf`
+and `mlx-community/S3TokenizerV2` at `e0c9886f0e1c`, about 3.5 GB. Check
+each file's sha256 against the one Hugging Face lists before first use.
+The server only ever reads them offline.
+
+Voices: Juniper is the model's own voice. The others copy a 7-10 s clip in
+`~/.config/puffs/voices/<id>.wav` (not in git): Puffs was described in words
+to Qwen3-TTS, Hazel and Miles are Kokoro's Heart and Michael, Marcus and
+Theo were described in words too. None is a copy of a real person.
+
+Each reply carries a `tone` (neutral, happy, excited, calm, bedtime). Claude
+may put one of `[laugh]` `[chuckle]` `[sigh]` `[gasp]` in what it says;
+bedtime adds `[whispering]`. Tags are stripped from the screen, the chat
+and the logs. Memory: 3-5 GB while loaded; it unloads after
+`"chatterbox_idle_minutes"` (10) with no asks, and each ask warms it again.
+
 Other settings: `"voice"` picks a macOS voice (`say -v '?'` lists them),
 `"api_model"` picks the model (`claude-opus-5-5` by default).
 Every exchange is logged to `<vault>/Conversations/YYYY-MM-DD.md`.

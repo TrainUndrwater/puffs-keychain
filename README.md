@@ -242,7 +242,8 @@ sheets in `avatar/sheets/`; every pal has the same moods.
   * Boost: louder than the top of the volume slider.
   * Volume, Read aloud and Boost show when the speaker is turned on in the
     firmware.
-  * Voice: the voices your Mac offers. Tap one and it says hello in it.
+  * Voice: Juniper (the default), Puffs, Hazel, Miles, Marcus and Theo.
+    Tap one and it says "Hey, I'm ..." in that voice.
   * Replies in chat: off by default, so Puffs answers on home. On sends
     answers to Chat.
 * **Watching:** Opens the Watching app.
@@ -421,10 +422,16 @@ ant auth login                    # or set ANTHROPIC_API_KEY
   it to the keychain's speaker as it goes.
   * By default it uses the Mac's own voice (`"voice"` picks one; `say -v '?'`
     lists them).
-  * For a warmer voice, set `"tts": "kokoro"` and put the Kokoro package in
-    its own environment, `companion/.venv-tts`. The bridge starts the voice
-    server itself, and falls back to the Mac voice if it isn't there.
-  * With Kokoro you can pick Ava, Bella, Michael or Emma on the keychain.
+  * The lifelike voice is Chatterbox Turbo (Resemble AI, MIT licence, free),
+    running on the Mac: `"tts": "chatterbox"`. It can laugh, chuckle, sigh
+    and whisper, and Claude picks a tone for each reply (happy, excited,
+    calm, bedtime). The sounds are heard, never shown on screen.
+  * If Chatterbox is still loading, slow (over about 2.5 s for a sentence)
+    or down, that sentence is spoken by Kokoro, then the Mac voice.
+  * It uses 3 to 5 GB of memory while loaded, so it unloads after 10 minutes
+    with no asks (`"chatterbox_idle_minutes"`). The next ask loads it again
+    in about 4 s while Claude thinks.
+  * Setup is in [companion/README.md](https://github.com/TrainUndrwater/puffs-keychain/blob/main/companion/README.md).
 * **Email drafts:** Drafts only, never sent. Puffs has no way to send mail.
   * "Draft a reply saying Friday works" makes one draft. Ask for changes
     and the same draft is updated, so there's only ever one version.
@@ -466,9 +473,10 @@ ant auth login                    # or set ANTHROPIC_API_KEY
   * Is the speaker in the speaker socket, not the battery one?
 * **The voice list says "Mac offline":** The keychain can't reach the
   bridge. See the first item.
-* **A plainer voice than you picked:** The Kokoro voice server isn't
-  running, so the bridge used the Mac voice. Check that
-  `companion/.venv-tts` exists and the bridge's log.
+* **A plainer voice than you picked:** Chatterbox was loading (the first
+  ask after 10 quiet minutes) or isn't set up, so Kokoro or the Mac voice
+  spoke instead. Check that `companion/.venv-voice` exists and the
+  bridge's log, which names the voice used for the first sentence.
 * **"No card", "Not on card", or a simple drawn critter instead of your pal:**
   * The card must be 32 GB or smaller and FAT32.
   * The pal's files must be in `puffs/sprites/<name>/` on the card.

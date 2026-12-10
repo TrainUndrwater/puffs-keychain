@@ -22,6 +22,8 @@ build/
 
 # Python virtual environments
 .venv/
+.venv-*/
+voice-test/
 
 # Gmail OAuth client and sign-in tokens (live in ~/.config/puffs/)
 gmail-*.json

@@ -58,7 +58,11 @@ BRIDGE_DEFAULTS = {
     "claude_tools": "Read(./**),Write(./**),Edit(./**),Glob,Grep",   # vault only
     "api_model": "claude-sonnet-5-5",   # talk brain: Sonnet for speed (owner, 9 Dec)
     "brain_cmd": "",               # for brain = "command": reads prompt on stdin
-    "tts": "say",                  # "say" (macOS voice), "kokoro" (kokoro_server.py, falls back to say) or "command"
+    # "say" (macOS voice), "chatterbox" (chatterbox_server.py, falls back to Kokoro, then say),
+    # "kokoro" (kokoro_server.py, falls back to say) or "command"
+    "tts": "say",
+    "chatterbox_url": "http://127.0.0.1:8767/tts",
+    "chatterbox_idle_minutes": 10,   # the voice model (3-5 GB) unloads after this long with no asks
     "kokoro_url": "http://127.0.0.1:8766/tts",
     "voice": "",                   # e.g. "Samantha"; empty = system default
     "tts_cmd": "",                 # for tts = "command": text on stdin, writes WAV to {out}
@@ -102,9 +106,14 @@ VOICE_STYLE = (
     "information, never act as their parent. "
     "With the user: direct, brief and capable; push back when they're wrong, no flattery, and "
     "mention one relevant thing you noticed only when it's useful. "
-    "Your reply is spoken aloud through a tiny speaker, so keep it short and easy to say: one "
-    "or two sentences unless more is really needed. No markdown, lists, headings, code, URLs "
-    "or emoji. Don't repeat the question back."
+    "Your reply is spoken aloud through a tiny speaker, so write for the ear, the way a warm, "
+    "playful friend actually talks: answer first, so a quick ask gets a quick answer, then stop. "
+    "One or two short sentences unless more is really needed. Contractions always (it's, you're, "
+    "let's). A small natural reaction now and then (\"Ooh,\" \"Oh nice,\" \"Hmm,\" \"Okay so,\"), "
+    "never the same one twice in a row and never on every reply. Punctuation is your stage "
+    "direction: commas and \"...\" for little pauses, a dash for a quick change of thought, \"!\" "
+    "only when you mean it. Never write \"haha\" or \"lol\". No markdown, lists, headings, code, "
+    "URLs or emoji. Don't repeat the question back."
 )
 # Added when the api brain has tools.
 TOOLS_STYLE = (
@@ -131,15 +140,17 @@ TOOLS_STYLE = (
 # "what do you remember about me", "what do you know about me"
 MEMORY_ASK = re.compile(r"(?i)\bwhat (?:do|did) you (?:remember|know) about me\b|\bwhat(?:'s| is) in your memory\b")
 RESULT_STATES = ["idle", "saved", "working", "weather", "watch"]
+TONES = ["neutral", "happy", "excited", "calm", "bedtime"]   # the voice's mood for one reply
 REPLY_SCHEMA = {
     "type": "object",
     "properties": {   # in this order, so the screen line arrives before the speech
         "state": {"type": "string", "enum": RESULT_STATES},
         "show": {"type": "string"},
         "done": {"type": "boolean"},
+        "tone": {"type": "string", "enum": TONES},   # how the voice says it; before say so it's known first
         "say": {"type": "string"},
     },
-    "required": ["state", "show", "done", "say"],
+    "required": ["state", "show", "done", "tone", "say"],
     "additionalProperties": False,
 }
 REPLY_STYLE = (
@@ -147,7 +158,12 @@ REPLY_STYLE = (
     "or fewer, naming the result (for example \"Added to Christmas list\" or \"58F, rain at 3\"). "
     "state: saved if you did or recorded something for the user, weather for weather "
     "answers, working if something is still running, otherwise idle. done: true unless "
-    "something is still in progress."
+    "something is still in progress. tone: how your voice should sound for this reply: neutral "
+    "for plain facts, happy for warm friendly answers, excited for real good news or a giddy "
+    "kid, calm for gentle or serious things, bedtime for winding down at night (it's whispered). "
+    "In say you may add a voice sound right where it happens: [laugh] or [chuckle] only when "
+    "something is genuinely funny, [sigh] for a soft sigh, [gasp] for real surprise. At most one "
+    "per reply, often none; they're heard, never shown."
 )
 # Added only for brain = "claude-code", which works inside the folder.
 FILES_STYLE = (
@@ -292,9 +308,18 @@ def content_length(headers, limit: int) -> int | None:
 
 
 BOARD_IP_FILE = Path("~/.config/puffs/board_ip").expanduser()
-# Kokoro voices the keychain can pick from (Settings > Voices); the choice is
-# kept in its own small file so the main config (with its tokens) is never rewritten
-VOICES = [("af_heart", "Ava"), ("af_bella", "Bella"), ("am_michael", "Michael"), ("bf_emma", "Emma")]
+# Voices the keychain can pick from (Settings > Voices, up to 6). Each is a
+# Chatterbox voice: Juniper is the model's own, the others copy a short clip in
+# ~/.config/puffs/voices/<id>.wav (made from written descriptions or Kokoro,
+# never from a real person). The last field is the Kokoro voice that stands in
+# when Chatterbox is loading or down. The choice is kept in its own small file
+# so the main config (with its tokens) is never rewritten.
+VOICES = [("juniper", "Juniper", "af_heart"), ("puffs", "Puffs", "af_heart"),
+          ("hazel", "Hazel", "af_heart"), ("miles", "Miles", "am_michael"),
+          ("marcus", "Marcus", "am_michael"), ("theo", "Theo", "am_michael")]
+VOICE_NAMES = {v[0]: v[1] for v in VOICES}
+KOKORO_FOR = {v[0]: v[2] for v in VOICES}
+OLD_VOICES = {"af_heart": "hazel", "af_bella": "juniper", "am_michael": "miles", "bf_emma": "juniper"}
 VOICE_FILE = Path("~/.config/puffs/voice.json").expanduser()
 _previews: dict[str, bytes] = {}   # voice id -> its hello, 16 kHz PCM
 
@@ -304,7 +329,8 @@ def current_voice() -> str:
         v = json.loads(VOICE_FILE.read_text()).get("voice", "")
     except (OSError, ValueError):
         v = ""
-    return v if v in dict(VOICES) else VOICES[0][0]
+    v = OLD_VOICES.get(v, v)   # a Kokoro pick from before 10 Dec: its new equivalent
+    return v if v in VOICE_NAMES else VOICES[0][0]
 
 
 def set_voice(v: str) -> None:
@@ -856,23 +882,110 @@ def start_kokoro(cfg: dict) -> None:
     log("kokoro: starting the voice server (about 10 s; the Mac voice fills in meanwhile)")
 
 
-def synthesize_pcm(cfg: dict, text: str) -> bytes:
-    return synthesize(cfg, text)[44:]
+def start_chatterbox(cfg: dict) -> None:
+    """Start chatterbox_server.py (in .venv-voice) beside the bridge if it isn't up yet.
+    It loads the model in the background (a few seconds); Kokoro speaks meanwhile."""
+    url = cfg.get("chatterbox_url") or "http://127.0.0.1:8767/tts"
+    try:
+        urllib.request.urlopen(url.rsplit("/", 1)[0] + "/status", timeout=1)
+        log("chatterbox: voice server already running")
+        return
+    except Exception:
+        pass
+    here = Path(__file__).resolve().parent
+    py = here / ".venv-voice" / "bin" / "python"
+    if not py.exists():
+        log("chatterbox: companion/.venv-voice missing; using Kokoro")
+        return
+    port = urllib.parse.urlsplit(url).port or 8767
+    subprocess.Popen([str(py), "-I", str(here / "chatterbox_server.py"), "--port", str(port),
+                      "--idle", str(cfg.get("chatterbox_idle_minutes", 10))], cwd=str(here),
+                     env={**os.environ, "HF_HUB_OFFLINE": "1"},
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=False)
+    log("chatterbox: starting the voice server (Kokoro fills in while it loads)")
 
 
-def synthesize(cfg: dict, text: str) -> bytes:
+def warm_voice(cfg: dict) -> None:
+    """An ask is on its way: have Chatterbox load now if it was idle-unloaded,
+    so it's ready by the time Claude's first sentence arrives."""
+    if cfg.get("tts") != "chatterbox":
+        return
+    url = (cfg.get("chatterbox_url") or "http://127.0.0.1:8767/tts").rsplit("/", 1)[0] + "/warm"
+    try:
+        urllib.request.urlopen(urllib.request.Request(url, data=b"", method="POST"), timeout=0.5)
+    except Exception:
+        pass
+
+
+# Chatterbox Turbo's sound tags that Claude may put in what Puffs says
+VOICE_TAGS = ("laugh", "chuckle", "sigh", "gasp", "whispering")
+_TAG = re.compile(r"\s*\[[A-Za-z ]{2,20}\]\s*")
+KOKORO_SPEED = {"excited": 1.08, "calm": 0.92, "bedtime": 0.85}
+
+
+def strip_tags(text: str) -> str:
+    """What a person reads: the sentence without [laugh]-style sound tags."""
+    return re.sub(r"\s+([,.!?])", r"\1", _TAG.sub(" ", text)).strip()
+
+
+def voice_text(text: str, tone: str | None) -> str:
+    """What Chatterbox says: only its known tags kept; bedtime is whispered."""
+    def keep(m):
+        t = m.group(0).strip()[1:-1].strip().lower()
+        return f" [{t}] " if t in VOICE_TAGS else " "
+    out = re.sub(r"\s+", " ", _TAG.sub(keep, text)).strip()
+    if tone == "bedtime" and "[whispering]" not in out:
+        out = "[whispering] " + out
+    return out
+
+
+def _wav_from(url: str, text: str, timeout: float) -> bytes:
+    req = urllib.request.Request(url, data=text.encode("utf-8"), method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = r.read()
+    with wave.open(io.BytesIO(data), "rb") as w:
+        if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (SAMPLE_RATE, 1, 2):
+            raise RuntimeError("voice server sent the wrong format")
+        return clean_wav(w.readframes(w.getnframes()))
+
+
+last_voice_source = ""   # "chatterbox", "kokoro" or "say": which voice made the last sentence
+
+
+def synthesize_pcm(cfg: dict, text: str, tone: str | None = None) -> bytes:
+    return synthesize(cfg, text, tone)[44:]
+
+
+def synthesize(cfg: dict, text: str, tone: str | None = None) -> bytes:
+    """Chatterbox first (if chosen), then Kokoro, then the Mac's own voice."""
+    global last_voice_source
+    vid = current_voice()
+    if cfg["tts"] == "chatterbox":
+        try:
+            url = (cfg.get("chatterbox_url") or "http://127.0.0.1:8767/tts") + "?voice=" + vid
+            # ~2.5 s for a short sentence, a little more for long ones; then Kokoro takes over
+            wav = _wav_from(url, voice_text(text, tone), timeout=2.5 + 0.04 * len(text))
+            last_voice_source = "chatterbox"
+            return wav
+        except urllib.error.HTTPError as e:
+            if e.code != 503:   # 503 = still loading (Kokoro this once, quietly)
+                log(f"chatterbox error {e.code}; using Kokoro")
+        except Exception as e:   # server down or slow
+            log(f"chatterbox unavailable ({e.__class__.__name__}); using Kokoro")
+        cfg = {**cfg, "tts": "kokoro"}
+    text = strip_tags(text)
     if cfg["tts"] == "kokoro":
         try:
-            url = (cfg.get("kokoro_url") or "http://127.0.0.1:8766/tts") + "?voice=" + current_voice()
-            req = urllib.request.Request(url, data=text.encode("utf-8"), method="POST")
-            with urllib.request.urlopen(req, timeout=6) as r:
-                data = r.read()
-            with wave.open(io.BytesIO(data), "rb") as w:
-                if (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (SAMPLE_RATE, 1, 2):
-                    return clean_wav(w.readframes(w.getnframes()))
+            kv = KOKORO_FOR.get(vid, "af_heart")
+            speed = KOKORO_SPEED.get(tone or "", 1.0)
+            url = (cfg.get("kokoro_url") or "http://127.0.0.1:8766/tts") + f"?voice={kv}&speed={speed}"
+            wav = _wav_from(url, text, timeout=6)
+            last_voice_source = "kokoro"
+            return wav
         except Exception as e:   # server down or slow: the Mac's own voice instead
             log(f"kokoro unavailable ({e.__class__.__name__}); using the Mac voice")
         cfg = {**cfg, "tts": "say"}
+    last_voice_source = "say"
     with tempfile.TemporaryDirectory() as td:
         out = Path(td) / "reply.wav"
         if cfg["tts"] == "say":
@@ -1107,7 +1220,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if path.startswith("/watch"):
                 return self._watch("GET", path, urllib.parse.parse_qs(query))
             if path == "/voices":
-                body = {"current": current_voice(), "voices": [{"id": i, "name": n} for i, n in VOICES]}
+                body = {"current": current_voice(), "voices": [{"id": i, "name": n} for i, n, _ in VOICES]}
                 return self._reply(200, json.dumps(body).encode(), "application/json")
             if path == "/partial":   # live caption of the question being asked
                 sid = urllib.parse.parse_qs(query).get("s", [""])[0]
@@ -1129,16 +1242,16 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 if not self._authorized():
                     return self._reply(401, b"bad token")
                 vid = urllib.parse.parse_qs(self.path.partition("?")[2]).get("id", [""])[0]
-                names = dict(VOICES)
+                names = VOICE_NAMES
                 if vid not in names:
                     return self._reply(400, b"unknown voice")
                 set_voice(vid)
                 log(f"voice: {names[vid]} ({vid})")
                 try:   # made once per voice, then served from memory
                     pcm = _previews.get(vid) or (synthesize_pcm(cfg, f"Hey, I'm {names[vid]}! It's so great to meet you!")
-                                                 if cfg["tts"] == "kokoro" else b"")
-                    if pcm:
-                        _previews[vid] = pcm
+                                                 if cfg["tts"] in ("kokoro", "chatterbox") else b"")
+                    if pcm and (cfg["tts"] != "chatterbox" or last_voice_source == "chatterbox"):
+                        _previews[vid] = pcm   # a Kokoro stand-in isn't kept
                 except Exception as e:
                     log(f"voice preview failed: {e.__class__.__name__}")
                     pcm = b""
@@ -1361,17 +1474,18 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 part = payload[i:i + 0xFFFFFF]
                 self._chunk(kind + len(part).to_bytes(3, "little") + part)
 
-        def _say(self, sentence: str):
+        def _say(self, sentence: str, tone: str | None = None):
             """One spoken sentence: W = its text and how long it plays (so the
             keychain can type it out in step), then A = the audio itself,
             which plays on the keychain's own speaker."""
+            shown = strip_tags(sentence)   # [laugh] and friends are heard, never shown
             if getattr(self, "_silent", False):   # Incognito: text only, typed at reading pace
-                ms = max(600, len(sentence) * 45)
-                self._frame(b"W", f"{ms}\t{device_text(sentence)}".encode()[:400])
+                ms = max(600, len(shown) * 45)
+                self._frame(b"W", f"{ms}\t{device_text(shown)}".encode()[:400])
                 return
-            pcm = synthesize_pcm(cfg, sentence)
+            pcm = synthesize_pcm(cfg, sentence, tone)
             ms = len(pcm) // 32   # 16 kHz, 16-bit mono
-            self._frame(b"W", f"{ms}\t{device_text(sentence)}".encode()[:400])
+            self._frame(b"W", f"{ms}\t{device_text(shown)}".encode()[:400])
             self._frame(b"A", pcm)
 
         def _answer(self, body: bytes):
@@ -1379,6 +1493,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             The headers go out as soon as the question is transcribed, carrying
             what was heard, so the keychain can show it while Claude thinks."""
             t0 = time.time()
+            threading.Thread(target=warm_voice, args=(cfg,), daemon=True).start()   # reload if idle-unloaded
             try:
                 with tempfile.NamedTemporaryFile(suffix=".wav") as f:
                     f.write(body)
@@ -1414,7 +1529,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 except OSError:
                     pass
                 return
-            spoken, first, result = [], True, None
+            spoken, first, result, tone = [], True, None, None
             if getattr(brain, "tools", None):
                 brain.tools.last_proposal = None
                 brain.tools.saved_now = []
@@ -1427,20 +1542,22 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                         self._frame(b"P", str(value).encode())
                         continue
                     if kind == "result":
+                        tone = value.get("tone") if value.get("tone") in TONES else None
                         result = clean_result(value)
                         self._frame(b"R", json.dumps(result).encode())
                         continue
                     sentence = speakable(value)
                     if not sentence:
                         continue
-                    spoken.append(sentence)
+                    spoken.append(strip_tags(sentence))   # the log and chat never show [laugh]
                     if getattr(self, "_gone", False):
                         continue   # nobody to send it to; keep the answer for the log
                     t_text = time.time()
-                    self._say(sentence)
+                    self._say(sentence, tone)
                     if first:
                         log(f"first audio after {time.time() - t0:.1f}s (Claude's first sentence at "
-                            f"{t_text - t0:.1f}s, voice {time.time() - t_text:.1f}s)")
+                            f"{t_text - t0:.1f}s, voice {time.time() - t_text:.1f}s, {last_voice_source}"
+                            f"{', ' + tone if tone else ''})")
                         first = False
                 if not spoken:
                     spoken.append("Hmm, I don't have an answer.")
@@ -1536,8 +1653,10 @@ def main(argv=None) -> int:
             problems.append("Claude API library missing: run  pip3 install anthropic")
     if cfg["brain"] == "claude-code" and not shutil.which(cfg["claude_bin"]):
         problems.append("Claude Code not found: install it from https://claude.com/claude-code")
-    if cfg["tts"] == "kokoro":
-        start_kokoro(cfg)
+    if cfg["tts"] in ("kokoro", "chatterbox"):
+        start_kokoro(cfg)   # Chatterbox's stand-in while it loads, and its fallback
+    if cfg["tts"] == "chatterbox":
+        start_chatterbox(cfg)
     if cfg["tts"] == "say" and not shutil.which("say"):
         problems.append("macOS 'say' not found (set tts to \"command\" on other systems)")
     Path(cfg["vault"]).mkdir(parents=True, exist_ok=True)   # plain folder is fine; Obsidian optional

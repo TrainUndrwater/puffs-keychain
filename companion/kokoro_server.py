@@ -65,17 +65,22 @@ def main() -> None:
                 self.send_error(404)
                 return
             # ?voice=af_bella: one of Kokoro's voice packs (name checked; unknown falls back)
-            voice = urllib.parse.parse_qs(query).get("voice", [a.voice])[0]
+            q = urllib.parse.parse_qs(query)
+            voice = q.get("voice", [a.voice])[0]
+            try:   # ?speed=0.85: slower for bedtime, a touch quicker when excited
+                speed = min(1.3, max(0.7, float(q.get("speed", [a.speed])[0])))
+            except ValueError:
+                speed = a.speed
             if not re.fullmatch(r"[ab][fm]_[a-z]{2,20}", voice):
                 voice = a.voice
             text = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8", "replace").strip()
             t0 = time.monotonic()
             try:
-                parts = [r.audio.numpy() for r in pipe_for(voice)(text or ".", voice=voice, speed=a.speed)
+                parts = [r.audio.numpy() for r in pipe_for(voice)(text or ".", voice=voice, speed=speed)
                          if r.audio is not None]
             except Exception as e:   # voice pack missing: the default voice
                 print(f"[kokoro] voice {voice} failed ({e.__class__.__name__}); using {a.voice}", flush=True)
-                parts = [r.audio.numpy() for r in pipes["a"](text or ".", voice=a.voice, speed=a.speed)
+                parts = [r.audio.numpy() for r in pipes["a"](text or ".", voice=a.voice, speed=speed)
                          if r.audio is not None]
             audio = np.concatenate(parts) if parts else np.zeros(1, dtype=np.float32)
             body = wav_bytes(to_16k(audio))
