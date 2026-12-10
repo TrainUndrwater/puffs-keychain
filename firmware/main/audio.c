@@ -262,11 +262,13 @@ void audio_set_incognito(bool on)
     ESP_LOGI("audio", "incognito %s (saved)", on ? "on: no sound" : "off");
 }
 
+static volatile bool s_spk_held;   // audio_speaker_on(true): the voice owns the speaker
 void audio_speaker_on(bool on)
 {
     if (!s_spk) return;
     if (on && audio_incognito()) return;   // stays muted
     if (on) esp_codec_dev_set_out_vol(s_spk, audio_volume());
+    s_spk_held = on;
     esp_codec_dev_set_out_mute(s_spk, !on);
 }
 
@@ -304,37 +306,100 @@ void audio_play(const int16_t *samples, size_t n)
     }
 }
 
-static void chime(bool rising, float gain);
-void audio_chime(bool rising) { chime(rising, 1.0f); }
-void audio_chime_loud(bool rising) { chime(rising, 1.45f); }   // the "your turn" chime: easier to notice
+// Start and end chimes (owner, 10 Dec: the two-note beep grated): a kalimba
+// arpeggio, C5 E5 G5 up to start and down to end, 80 ms apart, each note a
+// sine plus a soft third harmonic with a 3 ms attack and a 0.28 s decay. The
+// backup (CONFIG_PUFFS_CHIME_BUBBLE) is a 0.16 s bubble glide. Made and played
+// by a small task, so the screen never waits on the ~1.4 s of sound.
+static QueueHandle_t s_chime_q;
+static volatile int64_t s_chime_quiet_at;
 
-static void chime(bool rising, float gain)
+static int chime_render(bool rising, float gain, int16_t **out)
 {
-    if (!s_spk || audio_incognito()) return;
-    // our own little chime: two soft notes a fifth apart (A5, E6), 85 ms each
-    // quiet lead-in while the amplifier wakes, and a quiet tail so muting
-    // after the write never clips the last note (it sounded choppy)
-    const int lead = SAMPLE_RATE * 60 / 1000, tail = SAMPLE_RATE * 150 / 1000;
-    const int note = SAMPLE_RATE * 85 / 1000, gap = SAMPLE_RATE * 30 / 1000, n = lead + 2 * note + gap + tail;
-    int16_t *buf = heap_caps_calloc(n * 2, sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    if (!buf) return;
-    const float f[2] = { rising ? 880.0f : 1318.5f, rising ? 1318.5f : 880.0f };
-    for (int k = 0; k < 2; k++) {
-        int o = lead + k * (note + gap);
-        for (int i = 0; i < note; i++) {
+    const int lead = SAMPLE_RATE * 60 / 1000;   // quiet while the amplifier wakes
+#if CONFIG_PUFFS_CHIME_BUBBLE
+    const float dur = 0.16f, f0 = rising ? 500.0f : 800.0f, f1 = rising ? 900.0f : 450.0f;
+    const int body = (int)(SAMPLE_RATE * dur), n = lead + body + SAMPLE_RATE * 80 / 1000;
+    float *m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
+    if (!m) return 0;
+    float ph = 0;
+    for (int i = 0; i < body; i++) {
+        float u = (float)i / body;
+        float f = f0 * powf(f1 / f0, u);   // a geometric glide
+        ph += 2 * (float)M_PI * f / SAMPLE_RATE;
+        m[lead + i] = sinf(ph) * powf(sinf((float)M_PI * u), 1.5f);
+    }
+#else
+    static const float hz[3] = { 523.25f, 659.26f, 783.99f };   // MIDI 72, 76, 79
+    const int step = SAMPLE_RATE * 80 / 1000, len = SAMPLE_RATE * 1200 / 1000, fade = SAMPLE_RATE * 30 / 1000;
+    const int n = lead + 2 * step + len;
+    float *m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
+    if (!m) return 0;
+    for (int k = 0; k < 3; k++) {
+        float f = hz[rising ? k : 2 - k];
+        int o = lead + k * step;
+        for (int i = 0; i < len; i++) {
             float t = (float)i / SAMPLE_RATE;
-            float env = fminf(1.0f, i / (SAMPLE_RATE * 0.006f)) * expf(-t * 18.0f);   // quick attack, bell-like fade
-            float v = sinf(2 * M_PI * f[k] * t) + 0.25f * sinf(4 * M_PI * f[k] * t);   // a touch of shimmer
-            float x = v * 22000 * gain * env;
-            if (x > 32000) x = 32000; else if (x < -32000) x = -32000;
-            buf[2 * (o + i)] = buf[2 * (o + i) + 1] = (int16_t)x;
+            float env = fminf(1.0f, t / 0.003f) * expf(-t / 0.28f);
+            if (i > len - fade) env *= (float)(len - i) / fade;
+            m[o + i] += (sinf(2 * (float)M_PI * f * t) + 0.15f * sinf(6 * (float)M_PI * f * t)) * env;
         }
     }
-    esp_codec_dev_set_out_vol(s_spk, audio_volume());
-    esp_codec_dev_set_out_mute(s_spk, false);
-    esp_codec_dev_write(s_spk, buf, n * 2 * sizeof(int16_t));
-    esp_codec_dev_set_out_mute(s_spk, true);
-    free(buf);
+#endif
+    float peak = 1e-6f;
+    for (int i = 0; i < n; i++) peak = fmaxf(peak, fabsf(m[i]));
+    int16_t *buf = heap_caps_malloc(n * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (!buf) { free(m); return 0; }
+    float k = 0.6f * 32767 * gain / peak;   // the peak at 0.6 of full scale (more for the "your turn" one)
+    for (int i = 0; i < n; i++) {
+        float x = m[i] * k;
+        if (x > 30000) x = 30000; else if (x < -30000) x = -30000;
+        buf[2 * i] = buf[2 * i + 1] = (int16_t)x;
+    }
+    free(m);
+    *out = buf;
+    return n;
+}
+
+static void chime_task(void *arg)
+{
+    for (;;) {
+        int msg;
+        xQueueReceive(s_chime_q, &msg, portMAX_DELAY);
+        if (!s_spk || audio_incognito()) continue;
+        int16_t *buf = NULL;
+        int n = chime_render(msg & 1, (msg & 2) ? 1.3f : 1.0f, &buf);
+        if (!n) continue;
+        esp_codec_dev_set_out_vol(s_spk, audio_volume());
+        esp_codec_dev_set_out_mute(s_spk, false);
+        esp_codec_dev_write(s_spk, buf, n * 2 * sizeof(int16_t));
+        if (!s_spk_held) esp_codec_dev_set_out_mute(s_spk, true);   // never cut the voice off
+        free(buf);
+    }
+}
+
+static void chime(bool rising, bool loud)
+{
+    if (!s_spk || audio_incognito()) return;
+    if (!s_chime_q) {
+        s_chime_q = xQueueCreate(2, sizeof(int));
+        xTaskCreatePinnedToCoreWithCaps(chime_task, "chime", 4096, NULL, 5, NULL, 0, MALLOC_CAP_SPIRAM);
+    }
+    int msg = (rising ? 1 : 0) | (loud ? 2 : 0);
+    xQueueSend(s_chime_q, &msg, 0);
+    s_chime_quiet_at = esp_timer_get_time() / 1000 + audio_chime_settle_ms();
+}
+void audio_chime(bool rising) { chime(rising, false); }
+void audio_chime_loud(bool rising) { chime(rising, true); }   // the "your turn" chime: easier to notice
+
+// how long after starting a chime the mic can open without hearing it as you
+int audio_chime_settle_ms(void)
+{
+#if CONFIG_PUFFS_CHIME_BUBBLE
+    return 450;
+#else
+    return 750;   // the last note's ring is down about 17 dB by then
+#endif
 }
 
 void audio_beep(int freq_hz, int ms)

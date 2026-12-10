@@ -282,7 +282,7 @@ static const int16_t *mic_listen(size_t *n)
     vTaskDelay(pdMS_TO_TICKS(chime ? 250 : 200));   // the speaker's last sound dies away
     if (chime) {
         audio_chime_loud(true);
-        vTaskDelay(pdMS_TO_TICKS(450));   // the chime isn't you talking
+        vTaskDelay(pdMS_TO_TICKS(audio_chime_settle_ms()));   // the chime isn't you talking
     }
     ESP_LOGI(TAG, "mic open (%s)", chime ? "after the chime" : "follow-up turn, no chime");
     s_boot_stop = false;

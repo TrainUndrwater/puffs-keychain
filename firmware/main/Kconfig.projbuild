@@ -41,6 +41,13 @@ menu "Puffs keychain recorder"
     endchoice
 
     menu "Recording"
+        config PUFFS_CHIME_BUBBLE
+            bool "Bubble start/end chimes instead of the kalimba"
+            default n
+            help
+                The conversation's start and end sounds: a C-E-G kalimba
+                arpeggio (up to start, down to end), or a short bubble glide.
+
         config PUFFS_SAMPLE_RATE
             int "Sample rate (Hz)"
             default 16000

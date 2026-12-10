@@ -940,7 +940,7 @@ void app_main(void)
                 hf_chimed = true;
                 bool quiet = home_hf || hf_turned;
                 if (!quiet) audio_chime_loud(true);   // a new conversation: "I'm listening"
-                hf_after = now_ms() + (quiet ? 200 : 450);   // the mics don't take the chime or the last word for you speaking
+                hf_after = now_ms() + (quiet ? 200 : audio_chime_settle_ms());   // the mics don't take the chime or the last word for you speaking
                 hf_open_at = hf_after;
                 hf_base = -1;   // read when the mic opens
                 hf_peak = 0;
@@ -948,7 +948,7 @@ void app_main(void)
                 // home: 2.5 s to start talking, counted from the end of the chime (owner, 9 Dec)
                 if (home_hf && home_conv_until < hf_after + FOLLOWUP_MS) home_conv_until = hf_after + FOLLOWUP_MS;
                 ESP_LOGI(TAG, "hands-free: %s, mic open at +%d ms, window until +%lld ms%s", quiet ? "follow-up turn, no chime" : "chime",
-                         quiet ? 200 : 450, (long long)((home_hf ? home_conv_until : chat_hf_until) - now_ms()), home_hf ? " (home)" : "");
+                         quiet ? 200 : audio_chime_settle_ms(), (long long)((home_hf ? home_conv_until : chat_hf_until) - now_ms()), home_hf ? " (home)" : "");
                 hf = false;
             }
             if (hf && !home_hf && now_ms() > chat_hf_until && audio_voice_run_ms() < 300) {

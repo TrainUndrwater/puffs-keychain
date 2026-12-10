@@ -22,9 +22,10 @@ bool audio_ambient_saved(void);          // the remembered choice (off by defaul
 bool audio_read_aloud(void);
 bool audio_incognito(void);          // Incognito: no chimes, no voice, speaker muted (saved)
 void audio_set_incognito(bool on);
-// A soft two-note chime: rising = listening, falling = stopped listening.
+// The start / end chime (kalimba up or down; bubble with CONFIG_PUFFS_CHIME_BUBBLE). Plays in the background.
 void audio_chime(bool rising);
 void audio_chime_loud(bool rising);   // the same, louder (the hands-free "your turn")
+int audio_chime_settle_ms(void);       // from a start chime to opening the mic
 // Speaker volume 0-100 % (Settings > Sound), saved in NVS.
 int audio_volume(void);
 void audio_set_volume(int pct, bool save);
