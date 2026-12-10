@@ -412,6 +412,20 @@ TOOL_DEFS = [
     _tool("forget", "Drop a remembered fact when the user says 'forget that', 'forget about X' or says a "
           "memory is wrong. Leave 'what' empty for the last thing you remembered.",
           {"what": {"type": "string", "description": "Words from the fact, or empty for the latest"}}, ["what"]),
+    # long jobs on the Mac (roadmap 6)
+    _tool("start_job", "Hand a longer task to the Mac to work on in the background: anything that needs "
+          "minutes rather than seconds, like researching a brief, comparing products, writing something "
+          "from their notes, summarising or tidying notes, or planning a trip. The Mac can read notes, "
+          "lists, drafts and the calendar and search the web, and writes the result as a new note; it "
+          "never sends, buys or deletes. Use it instead of trying to do the whole thing now, then say "
+          "one short line like 'On it, I'll let you know when it's ready.'",
+          {"title": {"type": "string", "description": "A short name, e.g. 'Acme interview brief'"},
+           "task": {"type": "string", "description": "The full task in the user's terms, with every detail "
+                                                     "they gave (who, what, dates, budget, which notes)"}},
+          ["title", "task"]),
+    _tool("cancel_job", "Stop a Mac job that's still running ('cancel that job', 'stop the bike research').",
+          {"which": {"type": "string", "description": "Words from its title, or empty for the latest"}},
+          ["which"]),
     _tool("confirm_watch", "Start a proposed watch (the user said yes), optionally with a new schedule.",
           {"id": S, "every": {"type": "string", "enum": ["15min", "hourly", "daily"]}}, ["id"]),
     _tool("stop_watch", "Cancel a proposed watch or stop a running one.", {"id": S}, ["id"]),
@@ -485,6 +499,11 @@ class Tools:
                          "helps, never recite it unprompted). If they ask what you remember, say it in one short "
                          "spoken sentence: the full list is shown on their screen for you.\n"
                          + "\n".join("- " + m for m in mem[-60:]))
+        jobs = getattr(self, "jobs", None)
+        if jobs:
+            jl = jobs.for_brain()
+            if jl:
+                parts.append(jl)
         watcher = getattr(self, "watcher", None)
         if watcher:
             wl = watcher.list_for_brain()
@@ -654,6 +673,24 @@ class Tools:
             raise ToolError(str(e))
         self.last_proposal = w
         return f"Proposed watch {w['id']}. Now say only: {w['plan']}"
+
+    def t_start_job(self, title, task):
+        jobs = getattr(self, "jobs", None)
+        if jobs is None:
+            raise ToolError("Mac jobs are off on this Mac")
+        try:
+            j = jobs.start(self._str(title, "title"), self._str(task, "task"))
+        except ValueError as e:
+            raise ToolError(str(e))
+        self.job_started = j
+        return f"Started {j['id']}. Now say one short line, like: On it, I'll let you know when it's ready."
+
+    def t_cancel_job(self, which=""):
+        jobs = getattr(self, "jobs", None)
+        if jobs is None:
+            raise ToolError("Mac jobs are off on this Mac")
+        j = jobs.cancel(str(which or ""))
+        return f"Stopped: {j['title']}." if j else "No Mac job is running."
 
     def t_confirm_watch(self, id, every=""):
         if not self._watcher().confirm(self._str(id, "id"), every or ""):

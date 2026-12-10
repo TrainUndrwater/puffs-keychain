@@ -159,7 +159,7 @@ class BridgeTest(unittest.TestCase):
     def test_echo_line(self):
         self.assertEqual(puffs_bridge.echo_line("Um, add milk to, uh, my shopping list"),
                          "Add milk to my shopping list")
-        self.assertTrue(puffs_bridge.echo_line("word " * 40).endswith("..."))
+        self.assertTrue(puffs_bridge.echo_line("word " * 100).endswith("..."))   # bubbles show up to 400 characters
 
     def test_sentences(self):
         done, rest = puffs_bridge.take_sentences("It's 58 degrees and raining. Take an umbrella. Also a")

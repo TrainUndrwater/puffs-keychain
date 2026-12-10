@@ -117,7 +117,11 @@ TOOLS_STYLE = (
     "note only if the snippets aren't enough. Conversations/ are past keychain chats, often the "
     "kids playing: never facts about the user. Keep lasting facts the user tells you with "
     "remember, without saying so; when they say 'forget that', call forget and answer in a few "
-    "words."
+    "words. When the user asks you to make something (a note, summary, brief, comparison, plan, "
+    "document) or to research, compare or file things, call start_job straight away, before "
+    "reading anything: the Mac does it properly in the background. Don't do that work yourself in "
+    "this turn; say one short line like 'On it, I'll let you know when "
+    "it's ready.' Never call a tool you don't need, and never make a draft nobody asked for."
 )
 # The API brain answers in a fixed shape the keychain understands.
 # "what do you remember about me", "what do you know about me"
@@ -1161,8 +1165,30 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             iid = (q.get("id") or [""])[0][:40]
             js = lambda obj: self._reply(200, json.dumps(obj, ensure_ascii=False).encode(), "application/json")
             try:
+                longjobs = getattr(getattr(brain, "tools", None), "jobs", None)
+                if iid.startswith("j") and longjobs and path in ("/watch/say", "/watch/act"):
+                    # a Mac job (puffs_jobs): Working on it (Stop cancels), or Ready (any answer clears it)
+                    if path == "/watch/say":
+                        text = longjobs.say(iid)
+                        if not text:
+                            return self._reply(404, b"nothing to say")
+                        pcm = _watch_lines.get(text) or synthesize_pcm(cfg, text)
+                        _watch_lines[text] = pcm
+                        return self._reply(200, pcm, "application/octet-stream")
+                    a = (q.get("a") or [""])[0]
+                    if a in ("stop", "cancel"):
+                        longjobs.cancel(iid)
+                    elif a != "keep":
+                        longjobs.dismiss(iid)
+                    log(f"watch: {a} {iid} (Mac job)")
+                    return js({"ok": True, "count": watcher.summary()["count"] + len(longjobs.watching()[0])})
                 if path == "/watch":
                     out = watcher.summary()
+                    if longjobs:
+                        ji, jw = longjobs.watching()
+                        out["items"] = ji + out["items"]
+                        out["count"] += len(ji)
+                        out["watches"] = jw + out.get("watches", [])
                     for i in out["items"]:
                         i["title"], i["question"] = device_text(i["title"].replace("·", "-")) or "", device_text(i["question"]) or ""
                     for w in out.get("watches", []):   # the keychain's fonts are ASCII: no boxes for · or — (9 Dec)
@@ -1388,6 +1414,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if getattr(brain, "tools", None):
                 brain.tools.last_proposal = None
                 brain.tools.saved_now = []
+                brain.tools.job_started = None
                 brain.tools.incognito = getattr(self, "_silent", False)   # nothing new is remembered
             try:
                 parts = brain.ask_stream(question) if question else iter([("say", "Sorry, I didn't catch that.")])
@@ -1436,6 +1463,12 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 mem = tools.memories()   # everything, on screen only (the voice gave a one-line summary)
                 if mem:
                     self._frame(b"L", ("What I remember:\n" + "\n".join("• " + m for m in mem[-40:]))[:4000].encode())
+            if tools and getattr(tools, "job_started", None):
+                self._frame(b"N", b"Working on it on the Mac")
+                tools.job_started = None
+            longjobs = getattr(tools, "jobs", None)
+            for note in (longjobs.take_notes() if longjobs else [])[-1:]:
+                self._frame(b"N", device_text(note).encode()[:120])
             if tools and getattr(tools, "saved_now", None) and not getattr(self, "_silent", False):
                 self._frame(b"N", b"Saved to memory")   # quiet: a small note in the chat, no sound
                 log(f"memory: saved {len(tools.saved_now)} ({'; '.join(tools.saved_now)[:120]})")
@@ -1533,6 +1566,11 @@ def main(argv=None) -> int:
             tools.watcher = watcher   # create_watch and friends
         watcher.start()
         log(f"watching: mail and to-do every {watcher.state['settings']['every']} min (drafts only, never sends)")
+    if tools and cfg.get("long_jobs", True):
+        import puffs_jobs
+        tools.jobs = puffs_jobs.LongJobs(cfg, tools, log, lambda what, result: log_activity(cfg, what, result))
+        log(f"Mac jobs: read-only notes, calendar and web search, {tools.jobs.limit_s / 60:.0f} min limit, "
+            f"results in {'actions_dir' if tools.actions else 'the Puffs vault'}")
     jobs = Jobs()
     jobs.on_done = lambda name: log_activity(cfg, f"Mac job: {name}", "done")
     # bind_host: "0.0.0.0" listens on every network; set it to the Mac's LAN IP
