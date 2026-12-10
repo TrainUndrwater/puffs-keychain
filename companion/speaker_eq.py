@@ -54,6 +54,7 @@ KEYCHAIN = {
 WARM = {
     "highpass_hz": 600, "highpass_order": 4,   # ~half an octave under F0: less excursion, less crackle
     "bass_harmonics": 0.0,
+    "fake_bass": 0.0,        # harmonics of the 120-500 Hz voice placed at 0.9-2 kHz (0 = off)
     "warmth_hz": 1000, "warmth_db": 6.0, "warmth_q": 0.9,
     "peak_hz": 1800, "peak_db": -7.0, "peak_q": 1.4,
     "harsh_hz": 2800, "harsh_db": 3.0,
@@ -62,7 +63,11 @@ WARM = {
     "limit": 0.35,           # x2 on the keychain = 0.70, just at its soft knee: no rounding off
 }
 CLEAR = dict(WARM, highpass_hz=750, warmth_db=3.5, peak_db=-5.0, harsh_db=5.0, deess_hz=6500, deess_db=-2.0)
-PRESETS = {"keychain": KEYCHAIN, "warm": WARM, "clear": CLEAR}
+# "Fake bass" (as phones do): the voice's low notes, which this speaker can't
+# play, made into their own overtones in the range it can; the ear hears the
+# missing low pitch from those. 0.5 = the overtones at half the low band's level.
+WARM_BASS = dict(WARM, fake_bass=0.5)
+PRESETS = {"keychain": KEYCHAIN, "warm": WARM, "clear": CLEAR, "warm_bass": WARM_BASS}
 
 
 def _peaking(f0: float, db: float, q: float):
@@ -122,6 +127,13 @@ def shape(x: np.ndarray, s: dict | None) -> np.ndarray:
         low = sosfilt(butter(2, [80, s["highpass_hz"]], "bandpass", fs=RATE, output="sos"), x)
         harm = sosfilt(butter(2, [s["highpass_hz"], 520], "bandpass", fs=RATE, output="sos"), np.abs(low))
         x = x + s["bass_harmonics"] * 2.0 * harm
+    if s.get("fake_bass", 0) > 0:
+        low = sosfilt(butter(2, [120, 500], "bandpass", fs=RATE, output="sos"), x)
+        env = sosfilt(butter(1, 30, "lowpass", fs=RATE, output="sos"), np.abs(low)) + 1e-4
+        gen = np.abs(low) + env * np.tanh(2.5 * low / env)   # even + odd overtones, level follows the voice
+        harm = sosfilt(butter(4, [900, 2000], "bandpass", fs=RATE, output="sos"), gen)
+        rl, rh = np.sqrt(np.mean(low ** 2)) + 1e-9, np.sqrt(np.mean(harm ** 2)) + 1e-9
+        x = x + s["fake_bass"] * (rl / rh) * harm
     y = sosfilt(butter(int(s["highpass_order"]), s["highpass_hz"], "highpass", fs=RATE, output="sos"), x)
     rows = [_peaking(s["warmth_hz"], s["warmth_db"], s["warmth_q"]),
             _peaking(s["harsh_hz"], s["harsh_db"], 1.2),

@@ -180,7 +180,7 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8768)
     ap.add_argument("--voices", default=str(Path("~/.config/puffs/voices").expanduser()))
     ap.add_argument("--idle", type=float, default=10, help="minutes without asks before unloading")
-    ap.add_argument("--eq", default="keychain", help='speaker shaping preset ("keychain" or "off")')
+    ap.add_argument("--eq", default="warm", help="speaker shaping preset: warm, warm_bass, clear, keychain or off")
     ap.add_argument("--eq-gains", default="", help='JSON overrides, e.g. {"warmth_db": 5}')
     ap.add_argument("--temperature", type=float, default=0.8,
                     help="sampling: higher = livelier and less even, lower = steadier")

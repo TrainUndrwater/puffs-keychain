@@ -64,7 +64,7 @@ BRIDGE_DEFAULTS = {
     "tts": "say",
     "chatterbox_url": "http://127.0.0.1:8768/tts",
     "chatterbox_idle_minutes": 10,
-    "speaker_eq": "keychain",      # voice shaping for the tiny speaker ("off" for the plain voice)
+    "speaker_eq": "warm",          # voice shaping for the tiny speaker: warm (owner's pick, 10 Dec), warm_bass, clear, keychain, off
     "speaker_eq_gains": {},        # overrides, e.g. {"warmth_db": 5, "target_dbfs": -18} (speaker_eq.py)   # the voice model (3-5 GB) unloads after this long with no asks
     "kokoro_url": "http://127.0.0.1:8766/tts",
     "voice": "",                   # e.g. "Samantha"; empty = system default
@@ -1152,7 +1152,7 @@ def start_chatterbox(cfg: dict) -> None:
     port = urllib.parse.urlsplit(url).port or 8768
     subprocess.Popen([str(py), "-I", str(here / "chatterbox_server.py"), "--port", str(port),
                       "--idle", str(cfg.get("chatterbox_idle_minutes", 10)),
-                      "--eq", str(cfg.get("speaker_eq", "keychain")),
+                      "--eq", str(cfg.get("speaker_eq", "warm")),
                       "--eq-gains", json.dumps(cfg.get("speaker_eq_gains") or {})], cwd=str(here),
                      env={**os.environ, "HF_HUB_OFFLINE": "1"},
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=False)
