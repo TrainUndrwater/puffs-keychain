@@ -1264,9 +1264,9 @@ static void notes_tick(bool rec)
 
 // Layout (466 x 466 round glass). The column is 426 wide, x 20..446 (bubbles may clip on the round edge); the newest
 // bubble's bottom edge sits at y = 388 (78 px up from the bottom).
-#define CHAT_COL_X      20
-#define CHAT_MIC_ROOM   56   // the column stops short of the mic badge (owner, 9 Dec)
-#define CHAT_COL_W      426
+#define CHAT_COL_X      40   // one fixed column, x 40..426 (owner, 10 Dec): bubbles move only up and down; near the top and bottom the round glass clips them
+#define CHAT_MIC_ROOM   0    // no mic badge any more (the arc alone shows listening)
+#define CHAT_COL_W      386
 #define CHAT_LIST_W     466                              // full width: only the round glass clips your bubbles
 #define CHAT_PAD_BOTTOM 12                               // CHAT_LIST_H - 12 = 388
 #define CHAT_PAD_TOP    56                               // oldest message clears the top fade
@@ -1390,69 +1390,9 @@ static void chat_press_cb(lv_event_t *e)
     ESP_LOGI("nav", "chat press: can scroll %ld px up, %ld px down, %d exchanges",
              (long)lv_obj_get_scroll_top(s_chat_list), (long)lv_obj_get_scroll_bottom(s_chat_list), s_chat_count);
 }
-// The glass is round: a bubble low (or high) on the screen would have its
-// outer edge and tail cut off. Each row slides in just enough to keep its
-// bubble and tail inside the circle at that height (owner, 10 Dec): yours to
-// the left, Puffs' to the right. Run on scroll and as bubbles grow.
-#define ROUND_R      233
-#define ROUND_MARGIN 4
-static int round_edge(int y)   // x of the circle's left edge at screen row y (0 off the glass)
-{
-    int dy = y - ROUND_R;
-    if (dy < 0) dy = -dy;
-    if (dy >= ROUND_R) return ROUND_R;
-    return ROUND_R - (int)sqrtf((float)(ROUND_R * ROUND_R - dy * dy));
-}
-static void chat_fit_round(void)
-{
-    if (!s_chat_list || lv_obj_has_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN)) return;
-    lv_obj_update_layout(s_chat_list);
-    lv_area_t L;
-    lv_obj_get_coords(s_chat_list, &L);
-    int sy = lv_obj_get_style_translate_y(s_chat_sheet, 0);   // the sheet may be sliding
-    uint32_t n = lv_obj_get_child_count(s_chat_list);
-    for (uint32_t i = 0; i < n; i++) {
-        lv_obj_t *row = lv_obj_get_child(s_chat_list, i);
-        int k = kind_of(row);
-        if (k != KIND_YOU && k != KIND_PAL) continue;
-        lv_obj_t *b = NULL, *tail = NULL;
-        for (uint32_t j = 0; j < lv_obj_get_child_count(row); j++) {
-            lv_obj_t *c = lv_obj_get_child(row, j);
-            if (lv_obj_check_type(c, &lv_image_class)) tail = c; else b = c;
-        }
-        if (!b) continue;
-        lv_area_t a;
-        lv_obj_get_coords(b, &a);
-        int tx = lv_obj_get_style_translate_x(row, 0);
-        int y1 = a.y1 - sy, y2 = a.y2 - sy;
-        if (y2 < L.y1 - sy || y1 > L.y2 - sy) continue;   // scrolled out of view: leave it
-        int x1 = a.x1 - tx, x2 = a.x2 - tx;               // where the layout put it
-        int r = s_bubble_r;
-        // the bubble's outer side: test near its corners (the rounding keeps them in)
-        int edge = round_edge(y1 + r / 2);
-        int e2 = round_edge(y2 - r / 2);
-        if (e2 > edge) edge = e2;
-        int out = (tail && !lv_obj_has_flag(tail, LV_OBJ_FLAG_HIDDEN)) ? CHAT_TAIL_OUT : 0;
-        int want = 0;
-        if (k == KIND_PAL) {
-            want = edge + ROUND_MARGIN + out - x1;           // push right
-            if (want < 0) want = 0;
-            int room = (466 - CHAT_COL_X) - x2;              // never past the right side of the column
-            if (want > room) want = room > 0 ? room : 0;
-        } else {
-            want = (466 - edge - ROUND_MARGIN - out) - x2;   // push left (negative)
-            if (want > 0) want = 0;
-            int room = CHAT_COL_X - x1;
-            if (want < room) want = room < 0 ? room : 0;
-        }
-        if (want != tx) lv_obj_set_style_translate_x(row, want, 0);
-    }
-}
-
 static void chat_scroll_cb(lv_event_t *e)
 {
     chat_touched();
-    if (lv_event_get_code(e) == LV_EVENT_SCROLL) chat_fit_round();
     if (lv_event_get_code(e) == LV_EVENT_SCROLL_BEGIN) ESP_LOGI("nav", "chat scrolling");
 }
 
@@ -1625,7 +1565,6 @@ static lv_obj_t *bubble(const char *text, bool you)
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, you ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
     lv_obj_t *b = box(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT, s_bubble_r, you ? CHAT_C_YOU : CHAT_C_PAL);
-    if (!you) lv_obj_set_style_margin_left(b, 5, 0);   // 5 px in from the round edge (owner, 9 Dec)
     lv_obj_set_style_max_width(b, CHAT_BUBBLE_MAX, 0);
     lv_obj_set_style_pad_hor(b, CHAT_PAD_H, 0);
     lv_obj_set_style_pad_ver(b, CHAT_PAD_V, 0);
@@ -1643,7 +1582,7 @@ static lv_obj_t *bubble(const char *text, bool you)
         lv_obj_add_flag(tail, LV_OBJ_FLAG_FLOATING);   // outside the row's flex
         lv_image_set_src(tail, td);
         if (you) lv_obj_align(tail, LV_ALIGN_BOTTOM_RIGHT, CHAT_TAIL_OUT, 0);
-        else lv_obj_align(tail, LV_ALIGN_BOTTOM_LEFT, -CHAT_TAIL_OUT + 5, 0);   // + the bubble's 5 px inset: a white bubble showed the gap as a dark curl (10 Dec)
+        else lv_obj_align(tail, LV_ALIGN_BOTTOM_LEFT, -CHAT_TAIL_OUT, 0);   // flush with the bubble's side (an inset left a dark curl, 10 Dec)
         lv_obj_move_to_index(tail, 0);   // behind the bubble: it never covers the text
     }
     s_last_msg_ms = esp_timer_get_time() / 1000;
@@ -2901,7 +2840,6 @@ void nav_tick(void)
     if (s_panel == s_apps || s_v[SHEET_TRAY] > 0) { status_bar_tick(); rec_tile_refresh(); }
     if (s_panel == s_settings) settings_tick();
     live_tick();
-    if (s_v[SHEET_CHAT] > 0) chat_fit_round();   // bubbles that grew or were added
     chat_idle_tick();
     // a sheet never stays half open: no finger on it and no spring running
     // means a lost release (owner's drawer stuck half way, 9 Dec)
