@@ -218,6 +218,16 @@ def page(pals, shots_dir) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Puffs Keychain</title>
+<meta name="description" content="A little AI pal on your keys. Build it yourself from three off-the-shelf parts. Private, open source.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Puffs Keychain">
+<meta property="og:description" content="A little AI pal on your keys. Build it yourself from three off-the-shelf parts. Private, open source.">
+<meta property="og:url" content="https://trainundrwater.github.io/puffs-keychain/guide.html">
+<meta property="og:image" content="https://trainundrwater.github.io/puffs-keychain/guide-images/og-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://trainundrwater.github.io/puffs-keychain/guide-images/og-card.png">
 <style>
 :root {{ --ink:#1d1d1f; --muted:#6e6e73; --soft:#f5f5f7; --line:#d2d2d7; --blue:#0071e3; }}
 * {{ box-sizing:border-box; }}
