@@ -27,7 +27,9 @@ static char s_sugg[160];
 static char s_done[48];
 static int s_done_seq = -1;   // -1: not seen yet, so old news isn't announced at boot
 
-#define POLL_MS     5000
+#define POLL_MS     5000    // while you're using it, or the Mac is working on something
+#define POLL_IDLE_MS 20000  // nobody around: a quarter of the Wi-Fi wake-ups (efficiency, 10 Dec)
+#define ACTIVE_MS   120000
 #define BODY_MAX    2048
 
 static void copy_str(char *dst, size_t n, const cJSON *item)
@@ -89,7 +91,14 @@ static void poll_task(void *arg)
     snprintf(url, sizeof(url), "%s/status", CONFIG_PUFFS_BRIDGE_URL);
     int failures = 0;
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+        // 5 s when in use, 20 s when idle; a touch while idle polls again within 5 s
+        int64_t since = 0;
+        for (;;) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            since += 1000;
+            bool busy = s_working || app_idle_ms() < ACTIVE_MS;
+            if (since >= (busy ? POLL_MS : POLL_IDLE_MS)) break;
+        }
         if (!sync_connected() || talk_busy()) {
             if (!sync_connected()) {
                 s_online = false;

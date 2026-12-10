@@ -97,6 +97,8 @@ static void end_chime(void)
 // A tap, a button, raising it or shaking it wakes it up.
 static enum { SCREEN_AWAKE, SCREEN_DOZING, SCREEN_OFF } s_screen = SCREEN_AWAKE;
 static int64_t s_last_activity;
+// how long since someone pressed, tapped, raised or talked (mac_status polls slower when idle)
+int64_t app_idle_ms(void) { return esp_timer_get_time() / 1000 - s_last_activity; }
 
 #define WAKE_ANIM_MS 2600   // one pass of the sprite sheet's "wake" row
 static bool s_first_wake = true;
