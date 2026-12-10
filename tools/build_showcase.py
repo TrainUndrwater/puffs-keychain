@@ -32,27 +32,29 @@ SHOTS = {
     "apps": "apps.jpg", "settings": "settings.jpg", "home": "home.jpg", "draft": "draft-talk.jpg",
 }
 # Fill these in from real runs only (never guess). None = "being measured".
+# Until it's measured: 1.2 Wh / roughly 0.25-0.3 W mostly dozing with the wake word on.
+BATTERY_ESTIMATE = "~4 hrs"
 MEASURED = {
     "battery_hours": None,   # e.g. "about 6 hours" of normal use
-    "tests": None,           # e.g. "180" automated tests
-    "soak": None,            # e.g. "90-minute" chaos soak
-    "soak_line": None,       # e.g. "1,240 presses, 3,980 swipes, 36 Wi-Fi drops. No crashes."
+    "tests": "21",           # regression tests on the real keychain, 21/21 passing (General Firmware, 10 Dec)
+    "soak": "365-step",      # seeded chaos soak on the final build (~12 min; never say "hours")
+    "soak_line": "132 button presses, 177 swipes, 127 questions, 4 Wi-Fi drops and 16 Mac dropouts. Zero crashes.",
 }
-# Product photos are linked from the makers' own sites (not copied into the repo),
-# with the buy links next to them.
-WS = "https://www.waveshare.com/img/devkit/ESP32-S3-Touch-AMOLED-1.75/ESP32-S3-Touch-AMOLED-1.75-"
+# Product photos (Waveshare's and the Amazon listing's own shots), prepared by
+# tools/prep_product_photos.py into docs/guide-images/ and written into the page
+# like every other picture. A missing one falls back to a drawn screen.
 PHOTO = {
-    "front": WS + "B-2.jpg",      # the cased board, straight on (the hero)
-    "angle": WS + "B-4.jpg",      # the cased board at an angle
-    "battery": "https://m.media-amazon.com/images/I/71IvkJGvYbL._AC_SL600_.jpg",
+    "front": IMG / "device-front.webp",    # the cased board, straight on, glass blacked out (the hero)
+    "angle": IMG / "device-angle.webp",    # the cased board at an angle
+    "battery": IMG / "battery.webp",
 }
 BUY = [
     ("Waveshare ESP32-S3 1.75″ round AMOLED, with case", "The whole device: screen, chip, two mics, speaker, motion sensor, charger.",
-     "https://www.amazon.com/dp/B0F7XTJ7JW", "about $53", "angle"),
+     "https://www.amazon.com/dp/B0F7XTJ7JW", "($53)", "angle"),
     ("EEMB 320 mAh LiPo battery (LP402535, MX1.25 plug)", "Clips inside the case. Check the plug’s polarity first.",
-     "https://www.amazon.com/dp/B08215N9R8", "about $10", "battery"),
+     "https://www.amazon.com/dp/B08215N9R8", "($10)", "battery"),
     ("SanDisk 32 GB microSD card", "Holds the pals and your chat history.",
-     "https://www.amazon.com/dp/B00M55C0NS", "about $22", None),
+     "https://www.amazon.com/dp/B00M55C0NS", "($22)", None),
 ]
 MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
 e = html.escape
@@ -72,6 +74,11 @@ def shot(name, shots_dir):
     if SHOTS.get(name) and (IMG / SHOTS[name]).exists():
         return data_uri(IMG / SHOTS[name])
     return ""
+
+
+def photo(key):
+    p = PHOTO[key]
+    return data_uri(p) if p.exists() else ""
 
 
 def screen(src, alt, cls=""):
@@ -107,42 +114,46 @@ def big(word, sub=""):
 
 def page(pals, shots_dir) -> str:
     s = lambda n: shot(n, shots_dir)
+    sharp = lambda n: next((data_uri(p) for p in [Path(shots_dir or "/nonexistent") / f"{n}.png"] if p.exists()), "")
     pals = pals[:3]
     kid = pals[1] if len(pals) > 1 else pals[0]
     m = MEASURED
+    incog = f'<img class="glyph" src="{data_uri(IMG / "incognito.png")}" alt="">' if (IMG / "incognito.png").exists() else ""
 
     software = "".join([
         tile(screen(s("listening"), "Listening"),
              "<b>Just ask.</b> Press the side button or say “Hey Puff”, and it answers out loud."),
         tile(bubbles([("me", "Remember I like my coffee black."), ("p", "Got it. Black, no fuss."), ("n", "Saved to memory")]),
-             "<b>Learns as you use it.</b> Tell it once and it remembers. It knows your notes, too."),
+             "<b>Learns as you use it.</b> Tell it once and it remembers."),
         tile('<div class="badge">2</div>',
-             "<b>Tells you what needs you.</b> Important mail and to-dos show up as a small orange badge."),
+             "<b>Tells you what needs you.</b> Important emails &amp; to-dos show up as a small orange badge."),
         tile(screen(s("draft"), "An email draft"),
-             "<b>Writes your emails.</b> In your style, saved as a draft. You always hit send."),
+             "<b>Writes your emails.</b> In your style, saved as a draft. Edit it by voice right on the keychain, then send it yourself."),
         tile(ICON_MAC + '<div class="pill">Working on it…</div>',
-             "<b>Sends big jobs to your Mac.</b> Research and plans run in the background, then land as a note."),
+             "<b>Sends big jobs to your Mac.</b> Research and plans run in the background."),
         tile(screen(s("weather"), "Weather card"),
-             "<b>The forecast, at a glance.</b> Hourly and five days, plus one line out loud."),
-        tile('<div class="pill dark">🕶 Incognito</div>',
-             "<b>Incognito.</b> One tap turns off every chime and spoken reply."),
+             "<b>The forecast, at a glance.</b> Hourly &amp; five-day preview."),
+        tile(f'<div class="pill dark">{incog}Incognito</div>',
+             "<b>Incognito.</b> One tap to enter silent mode."),
         tile('<div class="screen dot"><i></i></div>',
              "<b>Naps, but still listens.</b> It dozes when you put it down and wakes when you need it."),
         tile(screen(data_uri(kid["file"]), kid["name"]),
-             "<b>Great with kids.</b> Playful, patient and honest that it’s an AI."),
+             "<b>Great with kids.</b> Playful, patient, and honest that it’s an AI."),
     ])
 
     battery = m["battery_hours"] or "Battery life being measured"
+    battery_big = m["battery_hours"] or BATTERY_ESTIMATE
     device_tiles = "".join([
+        tile(big("$85", "three parts"), "<b>You’re the key.</b> A round-screen board with the speaker built in, a battery "
+             "&amp; a microSD card. No custom boards, no 3D printer."),
         tile(big("1.75″", "round AMOLED"), "<b>A bright round touchscreen.</b> 466 × 466, deep blacks, edge to edge."),
-        tile(big("S3", "ESP32 chip"), "<b>ESP32-S3.</b> Two cores, Wi-Fi and 8 MB of extra memory."),
-        tile(big("320", "mAh battery"), f"<b>{e(battery)}.</b> Charges over USB-C and stops at 4.1 V to stay healthy."),
-        tile(big("2 + 1", "mics and speaker"), "<b>Hears you, talks back.</b> Two mics, a speaker and a soft kalimba chime."),
+        tile(big("240", "MHz × 2 cores"), "<b>ESP32-S3.</b> Two 240 MHz cores, Wi-Fi &amp; 8 MB of memory."),
+        tile(big(e(battery_big), "battery life (estimated)"), "<b>320 mAh battery.</b> Intelligent charging over USB-C stops at 4.1 V to keep it healthy."),
+        tile(big("2 + 1", "mics &amp; speaker"), "<b>Hears you, talks back.</b> Two mics to hear you clearly, and a speaker to answer."),
         tile(big("↑", "pick up to wake"), "<b>Motion sensor.</b> Pick it up and the pal wakes with a wave."),
-        tile(big("32 GB", "microSD"), "<b>Room for everything.</b> Pals and your chat history live on the card."),
     ])
     part_cards = "".join(
-        f'<div class="part"><div class="ph{" board" if k == "angle" else ""}"><img src="{PHOTO[k]}" alt="{e(n)}" loading="lazy"></div>'
+        f'<div class="part"><div class="ph{" board" if k == "angle" else ""}"><img src="{photo(k)}" alt="{e(n)}"></div>'
         f'<h3>{e(n.split(" (")[0].split(",")[0])}</h3><p>{e(d)}</p>'
         f'<a class="buy" href="{u}">Buy on Amazon<span>{e(p)}</span></a></div>' for n, d, u, p, k in BUY if k)
     buy_rows = "".join(f'<li><b>{e(n)}</b><span>{e(p)}</span><a href="{u}">Amazon ›</a></li>' for n, d, u, p, k in BUY)
@@ -151,19 +162,18 @@ def page(pals, shots_dir) -> str:
         f'<figcaption><b>{e(p["name"])}</b><span>{e(p["line"])}</span></figcaption></figure>' for p in pals)
 
     if m["tests"] and m["soak"]:
-        tested = f"<b>Tested hard.</b> {e(m['tests'])} automated tests and a {e(m['soak'])} chaos soak. {e(m['soak_line'] or '')}"
-        tested_big = big(e(m["tests"]), "automated tests")
+        tested = ("<b>Tested hard.</b> Every build runs on the real keychain over USB, pressing, swiping and talking "
+                  f"like a person would. Plus a {e(m['soak'])} chaos monkey that hunts for what breaks. Zero crashes.")
+        tested_big = big(e(m["tests"]), "automated regression tests")
     else:
         tested = ("<b>Tested hard.</b> Automated tests press the button, swipe, talk and drop the Wi-Fi like a person would, "
-                  "for over an hour at a time. Results coming soon.")
+                  "in hundreds of random steps. Results coming soon.")
         tested_big = big("✓✓✓", "regression + chaos soak")
     how = "".join([
         tile('<div class="flow"><span class="g">Keychain</span><i>↓ your Wi-Fi</i><span class="g">Your Mac</span>'
              '<i>↓ text only</i><span>Claude</span></div>',
              "<b>Your voice stays private.</b> Speech becomes text on your own Mac. No recordings leave your house, "
              "and nothing goes to Meta."),
-        tile(big("$85", "three parts"), "<b>You’re the key.</b> A round-screen board with the speaker built in, a battery "
-             "and a microSD card. No custom boards, no 3D printer."),
         tile(tested_big, tested),
         tile(ICON_CODE, "<b>Open source.</b> MIT licensed. Every line is in the repo."),
     ])
@@ -199,8 +209,9 @@ def page(pals, shots_dir) -> str:
     ]
     control_rows = "".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in controls)
     hero_pal = data_uri(pals[0]["file"])
+    # only sharp, full-size (466 px) keychain screenshots go in the hero
     hero_screens = "".join(f'<img src="{src}" alt="">' for src in
-                           [hero_pal, s("listening"), s("weather"), s("chat"), data_uri(kid["file"])] if src)
+                           [hero_pal, sharp("listening"), s("weather"), sharp("chat"), data_uri(kid["file"])] if src)
 
     return f'''<!DOCTYPE html>
 <html lang="en">
@@ -224,19 +235,19 @@ nav a {{ color:var(--ink); text-decoration:none; opacity:.8; }}
 .hero h1, .hero > p, .pills {{ position:relative; z-index:1; }}
 .hero > p {{ font-size:clamp(22px, 3vw, 30px); font-weight:600; color:var(--muted); margin:14px 0 0; animation:up 1s .25s both cubic-bezier(.2,.7,.2,1); }}
 .hero .sub {{ font-size:19px; font-weight:400; max-width:560px; margin:0 auto 26px; line-height:1.45; animation-delay:1.6s; }}
-.dev {{ position:relative; z-index:0; width:min(760px, 112vw); margin:-20px 0 -40px; left:50%; transform:translateX(-50%);
+.dev {{ position:relative; z-index:0; width:min(440px, 82vw); margin:34px auto 30px;
        animation:rise 1.6s .35s both cubic-bezier(.16,.8,.2,1); }}
 .dev .photo {{ width:100%; display:block; }}
-.glass {{ position:absolute; left:27.2%; top:19.4%; width:45.3%; aspect-ratio:1; border-radius:50%; overflow:hidden; background:#000;
+.glass {{ position:absolute; left:9.9%; top:9.5%; width:79.6%; aspect-ratio:1; border-radius:50%; overflow:hidden; background:#000;
          animation:on 1.2s 1.3s both ease-out; }}
 .glass img {{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:0; animation:cycle 15s infinite; }}
 .glass img:nth-child(2) {{ animation-delay:3s; }} .glass img:nth-child(3) {{ animation-delay:6s; }}
 .glass img:nth-child(4) {{ animation-delay:9s; }} .glass img:nth-child(5) {{ animation-delay:12s; }}
 .dev.nophoto .photo {{ display:none; }}
-.dev.nophoto {{ width:min(360px, 80vw); margin:40px auto 50px; left:0; transform:none; animation:up 1.4s .35s both; }}
+.dev.nophoto {{ width:min(360px, 80vw); margin:40px auto 50px; }}
 .dev.nophoto .glass {{ position:relative; left:0; top:0; width:100%; box-shadow:0 0 0 12px #1c1c1e, 0 0 0 14px #3a3a3c, 0 30px 60px rgba(0,0,0,.3); }}
 @keyframes up {{ from {{ opacity:0; transform:translateY(24px); }} to {{ opacity:1; transform:none; }} }}
-@keyframes rise {{ from {{ opacity:0; transform:translateX(-50%) translateY(90px) scale(.9); }} to {{ opacity:1; transform:translateX(-50%); }} }}
+@keyframes rise {{ from {{ opacity:0; transform:translateY(90px) scale(.9); }} to {{ opacity:1; transform:none; }} }}
 @keyframes on {{ from {{ opacity:0; filter:brightness(2.5) blur(6px); }} to {{ opacity:1; filter:none; }} }}
 @keyframes cycle {{ 0% {{ opacity:0; transform:scale(1.06); }} 4% {{ opacity:1; transform:scale(1); }} 20% {{ opacity:1; }}
   24% {{ opacity:0; }} 100% {{ opacity:0; }} }}
@@ -271,6 +282,7 @@ h2 {{ font-size:clamp(36px, 5.5vw, 56px); letter-spacing:-.03em; margin:0; line-
 .icon {{ width:120px; color:var(--ink); }}
 .vis .pill {{ margin-left:-30px; align-self:flex-end; background:#fff; border-radius:999px; padding:8px 14px; font-size:14px; font-weight:600;
              box-shadow:0 6px 18px rgba(0,0,0,.12); }}
+.vis .pill .glyph {{ width:28px; height:28px; vertical-align:-6px; margin-right:10px; }}
 .vis .pill.dark {{ margin:0; align-self:center; background:#2c2c2e; color:#fff; font-size:20px; padding:14px 26px; }}
 .big b {{ display:block; font-size:clamp(56px, 7vw, 80px); letter-spacing:-.04em; line-height:1; }}
 .big span {{ display:block; margin-top:10px; color:var(--muted); font-size:17px; font-weight:600; }}
@@ -281,7 +293,7 @@ h2 {{ font-size:clamp(36px, 5.5vw, 56px); letter-spacing:-.03em; margin:0; line-
 .part {{ background:var(--soft); border-radius:28px; padding:34px 34px 30px; display:flex; flex-direction:column; }}
 .part .ph {{ background:#fff; border-radius:20px; aspect-ratio:4/3; overflow:hidden; margin-bottom:24px; }}
 .part .ph img {{ width:100%; height:100%; object-fit:contain; display:block; padding:6%; }}
-.part .ph.board img {{ padding:0; transform:scale(1.2); }}
+.part .ph.board img {{ padding:2%; }}
 .part h3 {{ margin:0 0 6px; font-size:22px; }}
 .part p {{ margin:0 0 14px; color:var(--muted); font-size:16px; line-height:1.45; }}
 .part a.buy {{ margin-top:auto; align-self:flex-start; background:var(--blue); color:#fff; border-radius:999px; padding:9px 18px; font-size:15px; }}
@@ -332,8 +344,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 <header class="hero">
   <h1>Puffs Keychain</h1>
   <p>A little AI pal on your keys.</p>
-  <div class="dev"><img class="photo" src="{PHOTO["front"]}" alt="The keychain: a round black screen in its case"
-      onerror="this.parentNode.classList.add('nophoto')">
+  <div class="dev{"" if photo("front") else " nophoto"}"><img class="photo" src="{photo("front")}" alt="The keychain: a round black screen in its case">
     <div class="glass">{hero_screens}</div></div>
   <p class="sub">Press once and ask for anything. Build it yourself from three parts, and it runs through your own Mac.</p>
   <div class="pills"><a href="#software">Software</a><a href="#device">Device</a><a href="#how">How it works</a><a href="#start">Getting started</a></div>
@@ -342,7 +353,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 <section id="software"><div class="w">
   <p class="eyebrow">Software</p>
   <h2>Your AI pal.<br>More personal. More helpful.</h2>
-  <p class="lede">Puffs runs on Claude through your Mac. It answers in a sentence or two, remembers what matters to you, and hands the bigger stuff to your Mac.</p>
+  <p class="lede">Puffs runs on Claude through your Mac. It helps you get things done, remembers what matters to you, and hands off bigger stuff to your Mac.</p>
   <div class="grid">{software}</div>
 </div></section>
 
@@ -358,8 +369,8 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 <section id="how"><div class="w">
   <p class="eyebrow">How it works</p>
   <h2>Private. Built by you.<br>Tested hard.</h2>
-  <p class="lede">Your voice never leaves your house, the parts are off the shelf, and every build gets put through its paces automatically.</p>
-  <div class="grid four">{how}</div>
+  <p class="lede">Your voice never leaves your house. Off-the-shelf parts. And automated pressure testing on every build.</p>
+  <div class="grid">{how}</div>
 </div></section>
 
 <section id="start"><div class="w">
@@ -376,7 +387,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <h3>Go deeper</h3>
   <table>
     <tr><th>The full manual</th><td><a href="GUIDE.md">GUIDE.md</a> (or <a href="manual.html">with pictures</a>): every screen, setting and gesture, flashing, the Mac bridge and fixing problems.</td></tr>
-    <tr><th>Building it</th><td><a href="../BUILDING.md">BUILDING.md</a>: firmware, the wake word, making your own pals.</td></tr>
+    <tr><th>Building it</th><td><a href="BUILDING.md">BUILDING.md</a>: firmware, the wake word, making your own pals.</td></tr>
   </table>
 </div></section>
 

@@ -35,3 +35,4 @@ companion/calendar/bin/
 # on-device test runs (tests/device): logs, screenshots, synthesised audio
 tests/device/results/
 tests/device/audio-cache/
+docs/guide-images/originals/
