@@ -938,7 +938,10 @@ void app_main(void)
                 ESP_LOGI(TAG, "Messages swiped away: this answer is dropped (still saved)");
             }
             chat_was_open = open;
-            s_speaking_now = talk == TALK_SPEAKING || talk == TALK_WAITING || avatar_reply_busy() ||
+            // once a swipe (or Messages) dismissed the answer, the rest of it still
+            // streams in quietly: that's home again, so the next swipe opens the
+            // drawer instead of being taken as another cancel (owner, 9 Dec)
+            s_speaking_now = (!ask_dismissed && (talk == TALK_SPEAKING || talk == TALK_WAITING || avatar_reply_busy())) ||
                              (talk == TALK_ASKING && !nav_chat_open()) || home_listening;
             // a swipe up on home while the pal speaks: stop the voice, the falling
             // notes, and stay home; the drawer doesn't open (owner, 9 Dec).
