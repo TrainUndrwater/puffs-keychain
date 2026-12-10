@@ -274,26 +274,47 @@ static void talk_task(void *arg)
     // the router's beacons mid-answer and dropped the reply ("No answer from
     // the Mac", Wi-Fi back 10 s later, 9 Dec)
     esp_wifi_set_ps(WIFI_PS_NONE);
-    esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 60000, .buffer_size = 4096 };
-    sync_http_tls(&cfg);
-    esp_http_client_handle_t c = esp_http_client_init(&cfg);
-    esp_http_client_set_header(c, "Content-Type", "audio/wav");
-    sync_http_auth(c, HTTP_METHOD_POST, url);
-    esp_http_client_set_header(c, "X-Puffs-Session", s_session);
-    if (audio_incognito()) esp_http_client_set_header(c, "X-Puffs-Silent", "1");   // no voice made on the Mac
+    // One retry when the upload breaks off (Wi-Fi dropped for a moment: "Upload
+    // failed" at 9:11, Wi-Fi back 1.6 s later, 10 Dec). The whole question is
+    // still in memory, so it's sent again from the start once Wi-Fi is back.
+    // Only the upload is retried: once the Mac has all of it, it may already be
+    // acting on it, so later failures are never sent twice.
+    esp_http_client_handle_t c = NULL;
+    bool caption_up = false;
+    for (int attempt = 0; attempt < 2; attempt++) {
+        if (attempt) {
+            esp_http_client_close(c);
+            esp_http_client_cleanup(c);
+            s_err[0] = 0;
+            set_caption("One sec...", 10);
+            ESP_LOGW(TAG, "upload broke off: waiting for Wi-Fi, then sending the question again");
+            for (int t = 0; t < 5000 && !sync_connected(); t += 100) vTaskDelay(pdMS_TO_TICKS(100));
+        }
+        esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 60000, .buffer_size = 4096 };
+        sync_http_tls(&cfg);
+        c = esp_http_client_init(&cfg);
+        esp_http_client_set_header(c, "Content-Type", "audio/wav");
+        sync_http_auth(c, HTTP_METHOD_POST, url);   // a fresh signature for every try (single use when away)
+        esp_http_client_set_header(c, "X-Puffs-Session", s_session);
+        if (audio_incognito()) esp_http_client_set_header(c, "X-Puffs-Silent", "1");   // no voice made on the Mac
 
-    bool reachable = sync_connected() && esp_http_client_open(c, -1) == ESP_OK;   // -1: chunked upload
-    if (!reachable) {
-        // Keep listening while BOOT is held (the voice arc and bars still
-        // move), and say what went wrong only when you let go
-        for (int t = 0; t < 30000 && !s_released; t += 50) vTaskDelay(pdMS_TO_TICKS(50));
-        fail(!sync_connected() ? "Not on Wi-Fi" : "Can't reach your Mac");
-    } else {
+        bool reachable = sync_connected() && esp_http_client_open(c, -1) == ESP_OK;   // -1: chunked upload
+        if (!reachable) {
+            if (attempt == 0 && s_total >= MIN_SAMPLES / 4) continue;   // already talking: try once more
+            // Keep listening while BOOT is held (the voice arc and bars still
+            // move), and say what went wrong only when you let go
+            for (int t = 0; t < 30000 && !s_released; t += 50) vTaskDelay(pdMS_TO_TICKS(50));
+            fail(!sync_connected() ? "Not on Wi-Fi" : "Can't reach your Mac");
+            break;
+        }
         // WAV header with an open-ended length, then audio as it's captured
         uint8_t hdr[44];
         wav_make_header(hdr, CONFIG_PUFFS_SAMPLE_RATE, 1, 0x7FFFFFF0);
         bool ok = send_chunk(c, hdr, sizeof(hdr));
-        xTaskCreateWithCaps(caption_task, "caption", 4096, NULL, 4, NULL, MALLOC_CAP_SPIRAM);   // stacks in PSRAM: internal RAM is for Wi-Fi
+        if (!caption_up) {
+            caption_up = true;
+            xTaskCreateWithCaps(caption_task, "caption", 4096, NULL, 4, NULL, MALLOC_CAP_SPIRAM);   // stacks in PSRAM: internal RAM is for Wi-Fi
+        }
         size_t sent = 0;
         for (;;) {
             size_t have;
@@ -310,11 +331,16 @@ static void talk_task(void *arg)
             if (!ok || released) break;
             vTaskDelay(pdMS_TO_TICKS(60));
         }
+        if (!ok && attempt == 0) {   // broke off mid-question: wait for the let-go, then send it all again
+            for (int t = 0; t < 30000 && !s_released; t += 50) vTaskDelay(pdMS_TO_TICKS(50));
+            if (s_total >= MIN_SAMPLES) continue;
+        }
         if (s_total < MIN_SAMPLES) {
             result = 2;   // just a tap-and-hold blip: drop it quietly
         } else if (!ok || !send_chunk(c, NULL, 0)) {
             fail("Upload failed");
         } else {
+            if (attempt) ESP_LOGI(TAG, "question sent on the second try");
             int len = esp_http_client_fetch_headers(c);
             int status = esp_http_client_get_status_code(c);
             if (len < 0) {
@@ -331,6 +357,7 @@ static void talk_task(void *arg)
                 fail("Empty reply");
             }
         }
+        break;
     }
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
