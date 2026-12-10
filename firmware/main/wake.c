@@ -18,6 +18,7 @@
 #include "esp_wn_models.h"
 #include "model_path.h"
 #include "app.h"
+#include "mww.h"
 
 static const char *TAG = "wake";
 static const esp_wn_iface_t *s_wn;
@@ -78,26 +79,31 @@ IRAM_ATTR void *__wrap_calloc(size_t c, size_t n)
 
 bool wake_available(void) { return s_wd != NULL; }
 
-// Settings > Sound > Wake word, saved on the card's flash ("wakeword"); on by default.
-static int s_enabled = -1;
-bool wake_enabled(void)
+// Settings > Sound > Wake word, saved in flash ("wakeword"): 0 off, 1 "Hey
+// Muse" (Espressif's WakeNet), 2 "Hey Puffs" (our microWakeWord model, from
+// the card). Hey Puffs is the default once its model is on the card.
+static int s_choice = -1;
+int wake_choice(void)
 {
-    if (s_enabled < 0) {
-        uint8_t v = 1;
+    if (s_choice < 0) {
+        uint8_t v = 2;
         nvs_handle_t n;
         if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "wakeword", &v); nvs_close(n); }
-        s_enabled = v;
+        s_choice = v > 2 ? 2 : v;
     }
-    return s_enabled;
+    if (s_choice == 2 && !mww_ready()) return 1;   // no Hey Puffs model: Hey Muse
+    return s_choice;
 }
-void wake_set_enabled(bool on)
+void wake_set_choice(int c)
 {
-    s_enabled = on;
+    s_choice = c;
     nvs_handle_t n;
-    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "wakeword", on); nvs_commit(n); nvs_close(n); }
-    ESP_LOGI(TAG, "wake word %s", on ? "on" : "off");
+    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "wakeword", (uint8_t)c); nvs_commit(n); nvs_close(n); }
+    atomic_store(&s_flush, true);
+    ESP_LOGI(TAG, "wake word: %s", c == 0 ? "off" : c == 1 ? "Hey Muse" : "Hey Puffs");
 }
-const char *wake_word(void) { return s_word; }
+bool wake_enabled(void) { return wake_choice() != 0; }
+bool wake_puffs_available(void) { return mww_ready(); }
 
 void wake_arm(bool on)
 {
@@ -123,6 +129,7 @@ static void wake_task(void *arg)
         if (atomic_exchange(&s_flush, false)) {
             got = 0;
             s_wn->clean(s_wd);
+            mww_reset();
             continue;
         }
         if (got < bytes) continue;
@@ -131,18 +138,22 @@ static void wake_task(void *arg)
         // its cost, logged once a minute while it listens: time per 32 ms chunk
         static int64_t t_sum, t_max, t_log;
         static int t_n;
+        bool puffs = wake_choice() == 2;
         int64_t t0 = esp_timer_get_time();
-        wakenet_state_t r = s_wn->detect(s_wd, buf);
+        bool heard = puffs ? mww_feed(buf, s_chunk) : s_wn->detect(s_wd, buf) == WAKENET_DETECTED;
         int64_t dt = esp_timer_get_time() - t0;
         t_sum += dt; t_n++; if (dt > t_max) t_max = dt;
         if (t0 - t_log > 60000000) {
-            if (t_log) ESP_LOGI(TAG, "listening costs %.1f ms per %d ms of sound (%.0f%% of a core), longest %.1f ms",
+            if (t_log) ESP_LOGI(TAG, "%s: listening costs %.1f ms per %d ms of sound (%.0f%% of a core), longest %.1f ms%s",
+                                puffs ? "Hey Puffs" : "Hey Muse",
                                 t_sum / 1000.0 / t_n, s_chunk * 1000 / CONFIG_PUFFS_SAMPLE_RATE,
-                                100.0 * t_sum / t_n / (s_chunk * 1e6 / CONFIG_PUFFS_SAMPLE_RATE), t_max / 1000.0);
+                                100.0 * t_sum / t_n / (s_chunk * 1e6 / CONFIG_PUFFS_SAMPLE_RATE), t_max / 1000.0, "");
+            if (t_log && puffs) ESP_LOGI(TAG, "Hey Puffs: highest score this minute %d of 255 (wakes above %d)",
+                                         mww_last_peak(), (int)(mww_cutoff() * 255));
             t_log = t0; t_sum = t_max = 0; t_n = 0;
         }
-        if (r == WAKENET_DETECTED) {
-            ESP_LOGI(TAG, "heard \"%s\"", s_word);
+        if (heard) {
+            ESP_LOGI(TAG, "heard \"%s\"", puffs ? "Hey Puffs" : s_word);
             atomic_store(&s_armed, false);   // main re-arms once the ask is over
             app_post(EV_WAKE_WORD, 0);
         }
@@ -208,6 +219,7 @@ static esp_err_t wake_setup(void)
     if (xTaskCreatePinnedToCoreWithCaps(wake_task, "wake", 8192, NULL, 5, NULL, 0, MALLOC_CAP_SPIRAM) != pdPASS)
         return ESP_ERR_NO_MEM;
     ESP_LOGI(TAG, "wake word \"%s\" (%s), %d-sample chunks", s_word, name, s_chunk);
+    mww_load("/sdcard/puffs/wake");   // "Hey Puffs", if its model is on the card
     return ESP_OK;
 }
 
@@ -215,7 +227,9 @@ static esp_err_t wake_setup(void)
 
 esp_err_t wake_start(void) { return ESP_ERR_NOT_SUPPORTED; }
 bool wake_enabled(void) { return false; }
-void wake_set_enabled(bool on) { (void)on; }
+int wake_choice(void) { return 0; }
+void wake_set_choice(int c) { (void)c; }
+bool wake_puffs_available(void) { return false; }
 bool wake_available(void) { return false; }
 void wake_arm(bool on) { (void)on; }
 const char *wake_word(void) { return ""; }

@@ -114,8 +114,31 @@ idf.py -B build/m11 -D SDKCONFIG=build/m11/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkc
   talk code in PSRAM (31 KB of internal RAM back, for every build).
 * Measured (9 Dec): internal RAM free 81 KB, lowest 40 KB; listening costs
   7 ms per 32 ms of sound (22% of one core); 46 to 50 FPS.
-* It listens while plugged in, when Settings, Sound, Wake word is on (the
-  default). Each minute of listening logs its cost.
+* It listens while plugged in. Settings, Sound, Wake word taps through
+  Hey Puffs, Hey Muse and Off (`POST /api/wake/choice` with 0, 1 or 2 does
+  the same over Wi-Fi). Each minute of listening logs its cost.
+
+## Hey Puffs (our own wake word)
+
+A [microWakeWord](https://github.com/OHF-Voice/micro-wake-word) model, run
+with `esp-tflite-micro`. `components/microfrontend` is TensorFlow's micro
+audio front end, copied unchanged from the `pymicro-features` 2.0.2 source
+package (the one microWakeWord trains with), so the keychain's features match
+training. The model is not in git: it lives on the card as
+`puffs/wake/hey_puffs.tflite`, with `hey_puffs.json` beside it (cutoff and
+averaging window). Without it the keychain uses Hey Muse.
+
+Training (on the Mac, about half an hour, no GPU needed): Piper voices say
+"hey puffs" 3,000 times plus near misses ("hey pups", "hey buffs", ...) and
+random phrases as negatives, mixed with room echoes and noise, following
+microWakeWord's training notebook. The training sets have mixed licences, so a
+model trained with them is for personal use only. Put a model on the card with:
+
+```bash
+python3 tools/puffs_upload_wake.py ~/Puffs/wakeword/out
+```
+
+and restart the keychain.
 
 ## Status
 

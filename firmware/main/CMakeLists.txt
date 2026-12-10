@@ -17,6 +17,7 @@ idf_component_register(
         "talk.c"
         "voices.c"
         "watch.c" "app_icons.c"
+        "mww.cc"
         "mac_status.c"
         "sprites.c"
         "nav.c"
@@ -39,7 +40,7 @@ idf_component_register(
         esp_driver_gpio esp_driver_i2c esp_driver_sdmmc esp_timer nvs_flash fatfs vfs
         esp_wifi esp_netif esp_event esp_http_server esp_http_client json
         XPowersLib
-    PRIV_REQUIRES esp-sr esp_h264
+    PRIV_REQUIRES esp-sr esp_h264 esp-tflite-micro microfrontend
 )
 # board.c catches the display's panel IO handle (for the CO5300 Idle mode).
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_new_panel_io_spi")

@@ -11,3 +11,4 @@ entries:
     talk (extram_bss)
     mac_status (extram_bss)
     sprites (extram_bss)
+    mww (extram_bss)

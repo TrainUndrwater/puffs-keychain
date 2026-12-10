@@ -1,6 +1,7 @@
 // sync.c: Wi-Fi + a tiny HTTP API that the Mac companion uses to collect recordings.
 // (the header, sync.h, describes how it is used)
 #include "sync.h"
+#include "wake.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -298,6 +299,61 @@ static esp_err_t h_sprite_put(httpd_req_t *req)
     return httpd_resp_sendstr(req, "ok");
 }
 
+// PUT /api/wake/hey_puffs.tflite or hey_puffs.json: the "Hey Puffs" model on
+// the card (puffs/wake). The file it replaces is kept as <name>.old.
+static esp_err_t h_wake_put(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    const char *f = req->uri + strlen("/api/wake/");
+    if (strcmp(f, "hey_puffs.tflite") && strcmp(f, "hey_puffs.json"))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name");
+    if (req->content_len == 0 || req->content_len > 512 * 1024)
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad size");
+    char path[96], part[104], old[104];
+    mkdir(STORAGE_ROOT "/puffs/wake", 0775);
+    snprintf(path, sizeof(path), STORAGE_ROOT "/puffs/wake/%s", f);
+    snprintf(part, sizeof(part), "%s.part", path);
+    snprintf(old, sizeof(old), "%s.old", path);
+    FILE *o = fopen(part, "wb");
+    if (!o) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "can't write");
+    char buf[2048];
+    size_t left = req->content_len;
+    bool ok = true;
+    while (ok && left > 0) {
+        int n = httpd_req_recv(req, buf, left < sizeof(buf) ? left : sizeof(buf));
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n <= 0) { ok = false; break; }
+        ok = fwrite(buf, 1, n, o) == (size_t)n;
+        left -= n;
+    }
+    fclose(o);
+    struct stat st;
+    if (ok && stat(path, &st) == 0) { unlink(old); rename(path, old); }
+    if (ok) ok = rename(part, path) == 0;
+    if (!ok) {
+        unlink(part);
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "upload failed");
+    }
+    ESP_LOGI(TAG, "wake word file %s: %u bytes (used from the next start)", f, (unsigned)req->content_len);
+    httpd_resp_sendstr(req, "ok");
+    return ESP_OK;
+}
+
+// POST /api/wake/choice with "0" (off), "1" (Hey Muse) or "2" (Hey Puffs)
+static esp_err_t h_wake_choice(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    char b[4] = {0};
+    if (req->content_len < 1 || req->content_len > 2 || httpd_req_recv(req, b, req->content_len) <= 0 ||
+        b[0] < '0' || b[0] > '2')
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "0, 1 or 2");
+    wake_set_choice(b[0] - '0');
+    char out[8];
+    snprintf(out, sizeof(out), "%d", wake_choice());
+    httpd_resp_sendstr(req, out);
+    return ESP_OK;
+}
+
 static esp_err_t h_sprite_commit(httpd_req_t *req)
 {
     if (!authorized(req)) return ESP_OK;
@@ -480,6 +536,8 @@ static void start_server(void)
         { .uri = "/api/sprites-retire", .method = HTTP_POST, .handler = h_sprite_retire },
         { .uri = "/api/sprites/*", .method = HTTP_PUT,  .handler = h_sprite_put },
         { .uri = "/api/sprites/*", .method = HTTP_POST, .handler = h_sprite_commit },
+        { .uri = "/api/wake/choice", .method = HTTP_POST, .handler = h_wake_choice },
+        { .uri = "/api/wake/*",    .method = HTTP_PUT,  .handler = h_wake_put },
     };
     for (int i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) httpd_register_uri_handler(s_server, &uris[i]);
     ESP_LOGI(TAG, "sync server up at http://%s.local", CONFIG_PUFFS_HOSTNAME);

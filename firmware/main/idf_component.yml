@@ -13,6 +13,11 @@ dependencies:
   # Offline wake word (WakeNet). Only runs when CONFIG_PUFFS_WAKE_WORD is on.
   espressif/esp-sr:
     version: "2.6.*"
+  # Espressif's official TensorFlow Lite Micro, for the "Hey Puffs" model
+  # (microWakeWord, trained on the Mac). Exact version; dependencies.lock
+  # records its checksum.
+  espressif/esp-tflite-micro:
+    version: "1.4.3"
   # Espressif's official H.264 decoder, for the pal video test (owner's yes, 9 Dec).
   # Exact version; dependencies.lock records its checksum.
   espressif/esp_h264:

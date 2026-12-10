@@ -1996,7 +1996,6 @@ static void set_switch_cb(lv_event_t *e)
     else if (sw == s_set_aloud) audio_set_read_aloud(on);
     else if (sw == s_set_boost) { audio_set_boost(on); if (on) audio_chime(true); }
     else if (sw == s_set_chatrep) voices_set_chat_replies(on);
-    else if (sw == s_set_wake) wake_set_enabled(on);
     else if (sw == s_set_recdot) s_recdot = on;
 }
 
@@ -2019,6 +2018,21 @@ static void voices_show(void)
         }
     }
     s_voice_shown = cur;
+}
+
+static const char *wake_word_name(void)
+{
+    int c = wake_choice();
+    return c == 0 ? "Off" : c == 1 ? "Hey Muse" : "Hey Puffs";
+}
+static void wake_row_cb(lv_event_t *e)
+{
+    (void)e;
+    int c = wake_choice();
+    // Hey Puffs -> Hey Muse -> Off -> Hey Puffs (skipping Hey Puffs without its model)
+    int next = c == 2 ? 1 : c == 1 ? 0 : (wake_puffs_available() ? 2 : 1);
+    wake_set_choice(next);
+    lv_label_set_text(s_set_wake, wake_word_name());
 }
 
 static void voice_cb(lv_event_t *e)
@@ -2266,8 +2280,11 @@ static void build_settings(void)
     r = m_row(pg, LV_SYMBOL_LIST, "Replies in chat", "Off: the pal answers on home");
     s_set_chatrep = m_switch(r, voices_chat_replies());
 #if CONFIG_PUFFS_WAKE_WORD
-    r = m_row(pg, LV_SYMBOL_BELL, "Wake word", "Say \"Hey Muse\" while plugged in");
-    s_set_wake = m_switch(r, wake_enabled());
+    // tap to step through Hey Puffs, Hey Muse and Off (Hey Puffs only once its model is on the card)
+    r = m_row(pg, LV_SYMBOL_BELL, "Wake word", "While plugged in. Tap to change");
+    lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(r, wake_row_cb, LV_EVENT_CLICKED, NULL);
+    s_set_wake = m_value(r, wake_word_name(), true);
 #endif
     // (the list is fetched once Settings is open and Wi-Fi is up: at build time
     // the network isn't started yet, and asking then crashed at boot, 9 Dec)
