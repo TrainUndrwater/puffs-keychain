@@ -38,6 +38,22 @@ MEASURED = {
     "soak": None,            # e.g. "90-minute" chaos soak
     "soak_line": None,       # e.g. "1,240 presses, 3,980 swipes, 36 Wi-Fi drops. No crashes."
 }
+# Product photos are linked from the makers' own sites (not copied into the repo),
+# with the buy links next to them.
+WS = "https://www.waveshare.com/img/devkit/ESP32-S3-Touch-AMOLED-1.75/ESP32-S3-Touch-AMOLED-1.75-"
+PHOTO = {
+    "front": WS + "B-2.jpg",      # the cased board, straight on (the hero)
+    "angle": WS + "B-4.jpg",      # the cased board at an angle
+    "battery": "https://m.media-amazon.com/images/I/71IvkJGvYbL._AC_SL600_.jpg",
+}
+BUY = [
+    ("Waveshare ESP32-S3 1.75″ round AMOLED, with case", "The whole device: screen, chip, two mics, speaker, motion sensor, charger.",
+     "https://www.amazon.com/dp/B0F7XTJ7JW", "about $53", "angle"),
+    ("EEMB 320 mAh LiPo battery (LP402535, MX1.25 plug)", "Clips inside the case. Check the plug’s polarity first.",
+     "https://www.amazon.com/dp/B08215N9R8", "about $10", "battery"),
+    ("SanDisk 32 GB microSD card", "Holds the pals and your chat history.",
+     "https://www.amazon.com/dp/B00M55C0NS", "about $22", None),
+]
 MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
 e = html.escape
 
@@ -125,6 +141,11 @@ def page(pals, shots_dir) -> str:
         tile(big("↑", "pick up to wake"), "<b>Motion sensor.</b> Pick it up and the pal wakes with a wave."),
         tile(big("32 GB", "microSD"), "<b>Room for everything.</b> Pals and your chat history live on the card."),
     ])
+    part_cards = "".join(
+        f'<div class="part"><div class="ph{" board" if k == "angle" else ""}"><img src="{PHOTO[k]}" alt="{e(n)}" loading="lazy"></div>'
+        f'<h3>{e(n.split(" (")[0].split(",")[0])}</h3><p>{e(d)}</p>'
+        f'<a class="buy" href="{u}">Buy on Amazon<span>{e(p)}</span></a></div>' for n, d, u, p, k in BUY if k)
+    buy_rows = "".join(f'<li><b>{e(n)}</b><span>{e(p)}</span><a href="{u}">Amazon ›</a></li>' for n, d, u, p, k in BUY)
     pal_cards = "".join(
         f'<figure class="pal">{screen(data_uri(p["file"]), p["name"])}'
         f'<figcaption><b>{e(p["name"])}</b><span>{e(p["line"])}</span></figcaption></figure>' for p in pals)
@@ -141,8 +162,8 @@ def page(pals, shots_dir) -> str:
              '<i>↓ text only</i><span>Claude</span></div>',
              "<b>Your voice stays private.</b> Speech becomes text on your own Mac. No recordings leave your house, "
              "and nothing goes to Meta."),
-        tile(big("$85", "four parts"), "<b>You’re the key.</b> A round-screen board, a battery, a speaker and a microSD card. "
-             "No custom boards, no 3D printer."),
+        tile(big("$85", "three parts"), "<b>You’re the key.</b> A round-screen board with the speaker built in, a battery "
+             "and a microSD card. No custom boards, no 3D printer."),
         tile(tested_big, tested),
         tile(ICON_CODE, "<b>Open source.</b> MIT licensed. Every line is in the repo."),
     ])
@@ -164,7 +185,7 @@ def page(pals, shots_dir) -> str:
         ("Battery", f"320 mAh LiPo, USB-C charging, stops at 4.1 V. {battery}."),
         ("AI", "Claude, through the Mac bridge on your Mac"),
         ("Speech to text", "whisper.cpp, on your Mac"),
-        ("Parts", "About $85: the Waveshare board and case, a battery, a speaker and a microSD card"),
+        ("Parts", "About $85: the Waveshare board and case (speaker built in), a battery and a microSD card"),
         ("License", "MIT"),
     ]
     spec_rows = "".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in specs)
@@ -178,6 +199,8 @@ def page(pals, shots_dir) -> str:
     ]
     control_rows = "".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in controls)
     hero_pal = data_uri(pals[0]["file"])
+    hero_screens = "".join(f'<img src="{src}" alt="">' for src in
+                           [hero_pal, s("listening"), s("weather"), s("chat"), data_uri(kid["file"])] if src)
 
     return f'''<!DOCTYPE html>
 <html lang="en">
@@ -196,10 +219,29 @@ nav {{ position:sticky; top:0; z-index:5; background:rgba(255,255,255,.82); back
 nav .w {{ display:flex; align-items:center; gap:26px; height:48px; font-size:13px; }}
 nav b {{ font-size:19px; margin-right:auto; letter-spacing:-.01em; }}
 nav a {{ color:var(--ink); text-decoration:none; opacity:.8; }}
-.top {{ padding:56px 24px 8px; }}
-.top h1 {{ font-size:clamp(40px, 6vw, 64px); letter-spacing:-.03em; margin:0; line-height:1.05; }}
-.top p {{ font-size:21px; color:var(--muted); margin:12px 0 24px; max-width:620px; line-height:1.4; }}
-.pills {{ display:flex; gap:8px; flex-wrap:wrap; }}
+.hero {{ text-align:center; padding:64px 24px 72px; overflow:hidden; background:#fff; }}
+.hero h1 {{ font-size:clamp(48px, 8vw, 96px); letter-spacing:-.035em; margin:0; line-height:1; animation:up 1s .1s both cubic-bezier(.2,.7,.2,1); }}
+.hero h1, .hero > p, .pills {{ position:relative; z-index:1; }}
+.hero > p {{ font-size:clamp(22px, 3vw, 30px); font-weight:600; color:var(--muted); margin:14px 0 0; animation:up 1s .25s both cubic-bezier(.2,.7,.2,1); }}
+.hero .sub {{ font-size:19px; font-weight:400; max-width:560px; margin:0 auto 26px; line-height:1.45; animation-delay:1.6s; }}
+.dev {{ position:relative; z-index:0; width:min(760px, 112vw); margin:-20px 0 -40px; left:50%; transform:translateX(-50%);
+       animation:rise 1.6s .35s both cubic-bezier(.16,.8,.2,1); }}
+.dev .photo {{ width:100%; display:block; }}
+.glass {{ position:absolute; left:27.2%; top:19.4%; width:45.3%; aspect-ratio:1; border-radius:50%; overflow:hidden; background:#000;
+         animation:on 1.2s 1.3s both ease-out; }}
+.glass img {{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:0; animation:cycle 15s infinite; }}
+.glass img:nth-child(2) {{ animation-delay:3s; }} .glass img:nth-child(3) {{ animation-delay:6s; }}
+.glass img:nth-child(4) {{ animation-delay:9s; }} .glass img:nth-child(5) {{ animation-delay:12s; }}
+.dev.nophoto .photo {{ display:none; }}
+.dev.nophoto {{ width:min(360px, 80vw); margin:40px auto 50px; left:0; transform:none; animation:up 1.4s .35s both; }}
+.dev.nophoto .glass {{ position:relative; left:0; top:0; width:100%; box-shadow:0 0 0 12px #1c1c1e, 0 0 0 14px #3a3a3c, 0 30px 60px rgba(0,0,0,.3); }}
+@keyframes up {{ from {{ opacity:0; transform:translateY(24px); }} to {{ opacity:1; transform:none; }} }}
+@keyframes rise {{ from {{ opacity:0; transform:translateX(-50%) translateY(90px) scale(.9); }} to {{ opacity:1; transform:translateX(-50%); }} }}
+@keyframes on {{ from {{ opacity:0; filter:brightness(2.5) blur(6px); }} to {{ opacity:1; filter:none; }} }}
+@keyframes cycle {{ 0% {{ opacity:0; transform:scale(1.06); }} 4% {{ opacity:1; transform:scale(1); }} 20% {{ opacity:1; }}
+  24% {{ opacity:0; }} 100% {{ opacity:0; }} }}
+@media (prefers-reduced-motion: reduce) {{ *, *::before, *::after {{ animation:none !important; }} .glass img:first-child {{ opacity:1; }} }}
+.pills {{ display:flex; gap:8px; flex-wrap:wrap; justify-content:center; animation:up 1s 1.7s both; }}
 .pills a {{ font-size:15px; border-radius:999px; padding:10px 18px; background:var(--soft); color:var(--ink); text-decoration:none; }}
 section {{ padding:88px 0; }}
 section + section {{ border-top:1px solid var(--line); }}
@@ -235,6 +277,19 @@ h2 {{ font-size:clamp(36px, 5.5vw, 56px); letter-spacing:-.03em; margin:0; line-
 .flow {{ display:flex; flex-direction:column; gap:6px; font-weight:700; font-size:22px; }}
 .flow i {{ font-style:normal; color:var(--muted); font-size:14px; font-weight:500; }}
 .flow .g {{ color:#248a3d; }}
+.parts {{ display:grid; grid-template-columns:1.25fr 1fr; gap:20px; margin-bottom:20px; }}
+.part {{ background:var(--soft); border-radius:28px; padding:34px 34px 30px; display:flex; flex-direction:column; }}
+.part .ph {{ background:#fff; border-radius:20px; aspect-ratio:4/3; overflow:hidden; margin-bottom:24px; }}
+.part .ph img {{ width:100%; height:100%; object-fit:contain; display:block; padding:6%; }}
+.part .ph.board img {{ padding:0; transform:scale(1.2); }}
+.part h3 {{ margin:0 0 6px; font-size:22px; }}
+.part p {{ margin:0 0 14px; color:var(--muted); font-size:16px; line-height:1.45; }}
+.part a.buy {{ margin-top:auto; align-self:flex-start; background:var(--blue); color:#fff; border-radius:999px; padding:9px 18px; font-size:15px; }}
+.part a.buy span {{ opacity:.8; margin-left:6px; }}
+.buylist {{ list-style:none; padding:0; margin:0 0 48px; }}
+.buylist li {{ display:flex; gap:16px; align-items:baseline; padding:14px 0; border-top:1px solid var(--line); }}
+.buylist li b {{ flex:1; font-weight:600; }}
+.buylist li span {{ color:var(--muted); }}
 .device-hero {{ display:grid; grid-template-columns:1fr 1fr; gap:40px; align-items:center; margin-bottom:20px;
                background:#000; color:#f5f5f7; border-radius:28px; padding:56px; }}
 .device-hero p {{ color:#a1a1a6; font-size:19px; line-height:1.45; margin:0; }}
@@ -274,9 +329,13 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 <nav><div class="w"><b>Puffs Keychain</b><a href="#software">Software</a><a href="#device">Device</a>
 <a href="#how">How it works</a><a href="#start">Getting started</a></div></nav>
 
-<header class="top w">
+<header class="hero">
   <h1>Puffs Keychain</h1>
-  <p>A little AI pal on your keys. Press once and ask for anything. You build it yourself, and it runs through your own Mac.</p>
+  <p>A little AI pal on your keys.</p>
+  <div class="dev"><img class="photo" src="{PHOTO["front"]}" alt="The keychain: a round black screen in its case"
+      onerror="this.parentNode.classList.add('nophoto')">
+    <div class="glass">{hero_screens}</div></div>
+  <p class="sub">Press once and ask for anything. Build it yourself from three parts, and it runs through your own Mac.</p>
   <div class="pills"><a href="#software">Software</a><a href="#device">Device</a><a href="#how">How it works</a><a href="#start">Getting started</a></div>
 </header>
 
@@ -291,12 +350,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <p class="eyebrow">Device</p>
   <h2>Small. Round.<br>Full of life.</h2>
   <p class="lede">A 1.75-inch round screen on your keys, with a pal that breathes, blinks and listens in a plain black circle.</p>
-  <div class="device-hero">
-    <div><div class="keychain"><div class="ring"></div><div class="btn" style="top:38%;height:46px"></div>
-      <div class="btn" style="top:56%;height:30px"></div>{screen(hero_pal, pals[0]["name"])}</div></div>
-    <p><b>Built from off-the-shelf parts.</b> A Waveshare ESP32-S3 board with a round AMOLED in its own case, a small battery,
-      a speaker and a microSD card. The side button starts a conversation, and touch does the rest.</p>
-  </div>
+  <div class="parts">{part_cards}</div>
   <div class="grid">{device_tiles}</div>
   <div class="pals-row">{pal_cards}</div>
 </div></section>
@@ -311,7 +365,9 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 <section id="start"><div class="w">
   <p class="eyebrow">Getting started</p>
   <h2>Up and running<br>in four steps.</h2>
-  <p class="lede">The <a href="GUIDE.md">full manual</a> walks through each one, with fixes for the usual snags.</p>
+  <p class="lede">Three parts from Amazon, about $85 in all. The <a href="GUIDE.md">full manual</a> walks through each step, with fixes for the usual snags.</p>
+  <h3>What to buy</h3>
+  <ul class="buylist">{buy_rows}</ul>
   <ol class="steps">{step_html}</ol>
   <h3>Tech specs</h3>
   <table>{spec_rows}</table>
