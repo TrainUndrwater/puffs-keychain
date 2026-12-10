@@ -437,6 +437,7 @@ void app_main(void)
     bool barge_ask = false;          // this ask is that interruption: no chime, the answer stays on screen
     bool tap_end = false;            // the second press came
     bool ask_dismissed = false;      // Messages was swiped away during this answer
+    bool ask_swiped = false;         // Messages was swiped away while this ask listened: cancel it
     bool ask_home = false;           // a hands-free follow-up on home (replies not in chat)
     int64_t home_conv_until = 0;     // home listens for a follow-up until then (Settings > Voices)
     int64_t reply_until = 0;         // the answer stays on home until then
@@ -653,6 +654,7 @@ void app_main(void)
                     home_conv_until = 0;   // re-armed after this answer
                     reply_until = 0;
                     ask_started = now_ms();
+                    ask_swiped = false;
                     // the chime first, before anything that touches the card or the screen (owner, 10 Dec:
                     // "a delay between pressing boot and the chime")
                     if (!handsfree && !barge_ask) audio_chime(true);   // "I'm listening": rising notes (not when you cut in)
@@ -1099,6 +1101,12 @@ void app_main(void)
                 ESP_LOGI(TAG, "Messages closed%s (talk %d)", timed_out ? " by itself, no chime" : ": end chime", (int)talk);
                 if (!timed_out) end_chime();
             }
+            if (talk == TALK_ASKING && chat_was_open && !open && !ask_swiped) {
+                // swiped away while it listened (a press in the chat): the mic and
+                // arc stop now and nothing is sent (owner, 10 Dec; found by the tests)
+                ask_swiped = true;
+                ESP_LOGI(TAG, "Messages swiped away while listening: cancelled");
+            }
             if ((talk == TALK_SPEAKING || talk == TALK_WAITING) && chat_was_open && !open) {
                 talk_hush();          // no more voice
                 ask_dismissed = true; // and the answer doesn't come back on screen (it's still saved)
@@ -1190,10 +1198,11 @@ void app_main(void)
             }
             // hands-free: Messages closed (swiped away): stop listening, send nothing.
             // 20 s that never pause: send what was said if the Mac heard words, else nothing
-            if (ask_handsfree && ((!ask_home && !nav_chat_open()) || (ask_home && nav_panel_open()))) {
-                ESP_LOGI(TAG, "hands-free: stopped listening (Messages closed)");
+            if (ask_swiped || (ask_handsfree && ((!ask_home && !nav_chat_open()) || (ask_home && nav_panel_open())))) {
+                ESP_LOGI(TAG, "%s: stopped listening (Messages closed)", ask_handsfree ? "hands-free" : "ask");
                 nothing = true;
                 done = false;
+                tap_end = false;
             } else if (ask_handsfree && t >= WAKE_MAX_MS) {
                 ESP_LOGI(TAG, "hands-free: %.0f s without a pause, %s", WAKE_MAX_MS / 1000.0, cl >= 8 ? "sending what was said" : "nothing heard");
                 if (cl >= 8) done = true; else nothing = true;

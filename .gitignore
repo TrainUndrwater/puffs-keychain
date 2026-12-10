@@ -31,3 +31,7 @@ client_secret*.json
 
 # Built calendar reader (calendar/build.sh)
 companion/calendar/bin/
+
+# on-device test runs (tests/device): logs, screenshots, synthesised audio
+tests/device/results/
+tests/device/audio-cache/

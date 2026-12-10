@@ -66,8 +66,15 @@ static void use_net(int n)
 static bool away_ready(void);
 bool sync_away(void) { return s_net == 1; }
 
+#if CONFIG_PUFFS_TEST_HOOKS
+static char s_test_bridge[64];   // the Mac's test bridge while tests run (RAM only: a reboot forgets it)
+void sync_set_test_bridge(const char *url) { snprintf(s_test_bridge, sizeof(s_test_bridge), "%s", url ? url : ""); }
+#endif
 const char *sync_bridge_url(void)
 {
+#if CONFIG_PUFFS_TEST_HOOKS
+    if (s_net != 1 && s_test_bridge[0]) return s_test_bridge;
+#endif
     if (s_net != 1) return CONFIG_PUFFS_BRIDGE_URL;
     // Away: only the https away address, and only with a signing key. Otherwise
     // nowhere (a closed local port), so the home address and its token are

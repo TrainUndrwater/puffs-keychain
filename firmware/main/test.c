@@ -24,6 +24,7 @@
 #include "bsp/esp-bsp.h"
 #include "app.h"
 #include "nav.h"
+#include "audio.h"
 
 #if CONFIG_PUFFS_TEST_HOOKS
 
@@ -168,7 +169,7 @@ bool test_command(const char *cmd, char *reply, size_t reply_n)
     if (sscanf(cmd, "drag %d %d %d %d %d", &a, &b, &c, &d, &e) == 5) { stroke(a, b, c, d, e, 30); return true; }
     if (sscanf(cmd, "swipe %23s", w) == 1) {
         // from well inside the round glass, quick like a flick
-        if (!strcmp(w, "up")) stroke(233, 400, 233, 90, 220, 30);
+        if (!strcmp(w, "up")) stroke(233, 452, 233, 120, 220, 30);   // from the bottom edge (the chat's grabber strip)
         else if (!strcmp(w, "down")) stroke(233, 40, 233, 380, 220, 30);
         else if (!strcmp(w, "left")) stroke(400, 233, 70, 233, 220, 30);
         else if (!strcmp(w, "right")) stroke(70, 233, 400, 233, 220, 30);
@@ -193,6 +194,17 @@ bool test_command(const char *cmd, char *reply, size_t reply_n)
         esp_timer_start_once(s_wifi_timer, (uint64_t)a * 1000000);
         return true;
     }
+    {
+        char url[64];
+        if (sscanf(cmd, "bridge %63s", url) == 1) {   // "bridge http://10.0.4.2:8790" or "bridge default"
+            extern void sync_set_test_bridge(const char *url);
+            sync_set_test_bridge(strcmp(url, "default") ? url : "");
+            ESP_LOGI(TAG, "bridge: %s", strcmp(url, "default") ? "the Mac's test bridge" : "the usual one");
+            return true;
+        }
+    }
+    if (sscanf(cmd, "incognito %23s", w) == 1) { audio_set_incognito(!strcmp(w, "on")); return true; }
+    if (sscanf(cmd, "volume %d", &a) == 1) { audio_set_volume(a, false); return true; }
     if (!strcmp(cmd, "reset_counters")) { for (int k = 0; k < 3; k++) atomic_store(&s_chimes[k], 0); return true; }
     if (sscanf(cmd, "show %23s", w) == 1) return nav_show(w);
     if (!strcmp(cmd, "reboot")) { esp_restart(); return true; }
@@ -227,6 +239,8 @@ char *test_state_json(void)
     cJSON_AddNumberToObject(ch, "last_ms_ago", s_chime_at ? (double)(now_ms() - s_chime_at) : -1);
     cJSON_AddBoolToObject(o, "audio_injecting", s_pcm_pos < s_pcm_n);
     cJSON_AddBoolToObject(o, "fake_mics", s_fake_mics);
+    cJSON_AddNumberToObject(o, "volume", audio_volume());
+    cJSON_AddBoolToObject(o, "incognito", audio_incognito());
     nav_test_dump(o);
     cJSON *h = cJSON_AddObjectToObject(o, "heap");
     cJSON_AddNumberToObject(h, "internal_free", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));

@@ -381,6 +381,41 @@ def remember_board_ip(ip: str) -> None:
         pass
 
 
+# ---- test mode (tests/device on this Mac): canned replies instead of Claude,
+# so the keychain's conversation handling can be pressure-tested without API
+# cost. Set from the Mac itself only (POST /test/mock); expires on its own.
+TEST_MOCK = {"mode": "", "until": 0.0, "slow": 0.0}
+TEST_ONLY = False   # --test: a second bridge just for the tests (canned replies, nothing saved)
+TEST_HEARD: list[dict] = []   # the newest transcripts, for the tests to check
+
+
+def test_mock_mode() -> str:
+    if TEST_MOCK["mode"] and time.time() < TEST_MOCK["until"]:
+        return TEST_MOCK["mode"]
+    return ""
+
+
+def test_mock_stream(question: str):
+    """Made-up replies in the same shape as Brain.ask_stream."""
+    mode = test_mock_mode()
+    if TEST_MOCK["slow"]:
+        time.sleep(TEST_MOCK["slow"])
+    if mode == "filler":
+        yield "pose", "working"
+        yield "filler", "Looking that up."
+        time.sleep(1.0)
+    yield "result", {"state": "idle", "show": "Test reply", "done": True, "tone": "neutral"}
+    if mode == "list":
+        yield "say", "Here are three things.\n- The blue box is on the shelf.\n- The red kite needs string.\n- The garden gate squeaks."
+    elif mode == "long":
+        yield "say", "This is a longer test answer. It goes on for a few sentences so the chat has to scroll."
+        yield "say", "The second part talks about nothing much at all. It is only here to take up some room."
+        yield "say", "And this is the end of the long answer."
+    else:
+        words = re.sub(r"\s+", " ", question).strip()
+        yield "say", f"Test reply. I heard {len(words.split())} words."
+
+
 def tail_caption(t: str, limit: int = 200) -> str:
     """The newest words of a live caption, at most `limit` bytes. The first
     200 bytes froze once you talked past them, and the keychain took the
@@ -1385,6 +1420,9 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
 
         def do_GET(self):
             path, _, query = self.path.partition("?")
+            if path == "/test/heard" and self.client_address[0] in ("127.0.0.1", "::1"):
+                return self._reply(200, json.dumps({"mode": test_mock_mode(), "heard": TEST_HEARD[-50:]}).encode(),
+                                   "application/json")
             if path not in ("/status", "/partial", "/voices", "/watch", "/watch/say"):
                 return self._reply(404, b"not found")
             if not self._authorized():
@@ -1405,6 +1443,18 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
         def do_POST(self):
             if self.path == "/task":
                 return self._task()
+            if self.path == "/test/mock" and self.client_address[0] in ("127.0.0.1", "::1"):
+                try:
+                    req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0) or 0)) or b"{}")
+                except ValueError:
+                    return self._reply(400, b"bad json")
+                TEST_MOCK["mode"] = str(req.get("mode", ""))[:16]
+                TEST_MOCK["slow"] = float(req.get("slow", 0) or 0)
+                TEST_MOCK["until"] = time.time() + 60 * float(req.get("minutes", 30))
+                if req.get("clear"):
+                    TEST_HEARD.clear()
+                log(f"test mode: {TEST_MOCK['mode'] or 'off'}" + (f", {TEST_MOCK['slow']:.0f}s slow" if TEST_MOCK["slow"] else ""))
+                return self._reply(200, b"{}", "application/json")
             if self.path.startswith("/watch/"):
                 if not self._authorized():
                     return self._reply(401, b"bad token")
@@ -1433,6 +1483,14 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if not self._authorized():
                 return self._reply(401, b"bad token")
             sid = self.headers.get("X-Puffs-Session", "")[:32]
+            if test_mock_mode() == "drop":   # tests: the Mac goes away mid-ask
+                log("test mode: dropping this ask")
+                self.close_connection = True
+                try:
+                    self.connection.shutdown(2)
+                except OSError:
+                    pass
+                return
             # Incognito on the keychain: no voice at all, so none is made (owner, 10 Dec)
             self._silent = self.headers.get("X-Puffs-Silent", "") == "1"
             live.start(sid)
@@ -1711,7 +1769,12 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 brain.tools.job_started = None
                 brain.tools.incognito = getattr(self, "_silent", False)   # nothing new is remembered
             try:
-                parts = brain.ask_stream(question) if question else iter([("say", "Sorry, I didn't catch that.")])
+                if test_mock_mode():
+                    TEST_HEARD.append({"t": time.time(), "text": question, "silent": getattr(self, "_silent", False)})
+                    del TEST_HEARD[:-200]
+                    parts = test_mock_stream(question) if question else iter([("say", "Sorry, I didn't catch that.")])
+                else:
+                    parts = brain.ask_stream(question) if question else iter([("say", "Sorry, I didn't catch that.")])
                 for kind, value in parts:
                     if kind == "pose":   # Claude is doing work, not talking: laptop pose
                         self._frame(b"P", str(value).encode())
@@ -1778,7 +1841,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             on_screen = "".join(x if x.startswith("\n") or i == 0 else " " + x for i, x in enumerate(shown_all)).strip()
             self._frame(b"Z", (device_text(on_screen or answer) or "")[:300].encode())   # for the chat screen
             log(f"claude: {answer}  ({time.time() - t0:.1f}s)")
-            if question:
+            if question and not TEST_ONLY:   # the test bridge keeps nothing
                 log_exchange(cfg, question, answer)
                 log_activity(cfg, question, (result or {}).get("show") or short_line(answer))
             try:
@@ -1816,6 +1879,10 @@ def main(argv=None) -> int:
     p.add_argument("--config", default=str(puffs_sync.CONFIG_PATH))
     p.add_argument("--brain", choices=["claude-code", "api", "command"])
     p.add_argument("--port", type=int, dest="bridge_port")
+    p.add_argument("--test", action="store_true",
+                   help="a test bridge for tests/device: canned replies (POST /test/mock picks them), "
+                        "no mail watching, Mac jobs or away access, nothing written to the vault; "
+                        "its own log (puffs-bridge-test.log). Use with --port 8790.")
     args = p.parse_args(argv)
 
     cfg = dict(BRIDGE_DEFAULTS)
@@ -1826,6 +1893,14 @@ def main(argv=None) -> int:
     for k in ("brain", "bridge_port"):
         if getattr(args, k):
             cfg[k] = getattr(args, k)
+    if args.test:
+        global TEST_ONLY
+        TEST_ONLY = True
+        puffs_sync.LOG_FILE = puffs_sync.LOG_FILE.with_name("puffs-bridge-test.log")
+        TEST_MOCK.update(mode="echo", until=time.time() + 365 * 86400)
+        cfg["watch"] = False
+        cfg["long_jobs"] = False
+        cfg["away_key"] = ""
 
     problems = puffs_sync.check_setup(cfg)
     if cfg["brain"] == "api":
@@ -1851,7 +1926,9 @@ def main(argv=None) -> int:
     if cfg["weather_cmd"].startswith("shortcuts ") and not shutil.which("shortcuts"):
         log("weather: the 'shortcuts' command needs macOS 12 or later; weather is off")
         cfg["weather_cmd"] = ""
-    if weather.open_meteo():
+    if TEST_ONLY:
+        pass   # no weather lookups for the test bridge
+    elif weather.open_meteo():
         w = weather.refresh()
         log("weather: Open-Meteo, " + (w["spoken"] if w else "unreachable for now"))
     elif cfg["weather_cmd"]:
@@ -1884,7 +1961,8 @@ def main(argv=None) -> int:
                          make_handler(cfg, Brain(cfg, weather.for_claude, tools), jobs, weather, watcher=watcher))
     srv.home_subnet = cfg.get("home_subnet", "")
     import puffs_away
-    puffs_away.start(cfg, srv.RequestHandlerClass, log)   # off unless away_key is set
+    if not TEST_ONLY:
+        puffs_away.start(cfg, srv.RequestHandlerClass, log)   # off unless away_key is set
     log(f"bridge listening on port {cfg['bridge_port']}, brain = {cfg['brain']}, vault = {cfg['vault']}")
     try:
         srv.serve_forever()

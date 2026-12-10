@@ -194,7 +194,7 @@ static bool play_reply(esp_http_client_handle_t c)
     while (read_full(c, hdr, 4) == 4) {
         // interrupted: the rest of the answer comes in as fast as the Mac sends
         // it (no voice), but at most 4 s, then the line is dropped
-        if (s_cut && esp_timer_get_time() - s_cut_at > 4000000) {
+        if (s_cut && esp_timer_get_time() - s_cut_at > 1200000) {   // 1.2 s: the mic waits on this (was 4 s; the press keeps 1.5 s of you anyway)
             ESP_LOGI(TAG, "interrupted: stopped reading the rest of the answer");
             return started;
         }
