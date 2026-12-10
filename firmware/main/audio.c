@@ -5,6 +5,7 @@
 #include "wake.h"
 #include <math.h>
 #include <stdio.h>
+#include <errno.h>
 #include <string.h>
 #include <stdatomic.h>
 #include "freertos/FreeRTOS.h"
@@ -378,6 +379,8 @@ static void session_open(rec_kind_t kind, bool with_preroll)
             // don't retry (and complain) on every word; try again in a minute
             s_ambient_retry_at_us = esp_timer_get_time() + 60LL * 1000000;
         }
+        storage_event("recording: not started (card %s, %llu MB free)", storage_ready() ? "mounted" : "missing",
+                      (unsigned long long)(storage_free_bytes() >> 20));
         app_post(EV_REC_FAILED, kind);
         return;
     }
@@ -563,12 +566,16 @@ static void writer_task(void *arg)
                 setvbuf(f, filebuf, _IOFBF, FILE_BUF_BYTES);
                 wav_write_header(f, SAMPLE_RATE, 1, 0);
             } else {
-                ESP_LOGE(TAG, "cannot create %s", part);
+                storage_event("recording: can't create %s (errno %d), card %s, %llu MB free", part, errno,
+                              storage_ready() ? "mounted" : "missing", (unsigned long long)(storage_free_bytes() >> 20));
             }
             break;
 
         case MSG_AUDIO:
-            if (f && fwrite(payload, 1, h.len, f) != h.len) failed = true;
+            if (f && !failed && fwrite(payload, 1, h.len, f) != h.len) {
+                failed = true;
+                storage_event("recording: write failed after %lu bytes (errno %d)", (unsigned long)written, errno);
+            }
             written += h.len;
             break;
 
@@ -579,9 +586,9 @@ static void writer_task(void *arg)
                      (unsigned)uxTaskGetStackHighWaterMark(NULL));
             if (f) {
                 wav_finalize(f, SAMPLE_RATE, 1, written);
-                if (fclose(f) != 0) failed = true;
+                if (fclose(f) != 0) { failed = true; storage_event("recording: close failed (errno %d)", errno); }
                 f = NULL;
-                if (!failed && rename(part, path) != 0) failed = true;
+                if (!failed && rename(part, path) != 0) { failed = true; storage_event("recording: rename failed (errno %d)", errno); }
             }
             if (!failed) ESP_LOGI(TAG, "saved %s (%.1f s)", path, written / 2.0 / SAMPLE_RATE);
             app_post(failed ? EV_REC_FAILED : EV_REC_SAVED, h.kind);

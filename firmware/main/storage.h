@@ -21,3 +21,6 @@ uint64_t storage_total_bytes(void);
 // Builds "<inbox>/<stamp>_<kind>.wav". kind is "note" or "amb".
 void storage_new_name(char *out, size_t len, const char *kind);
 int storage_count_inbox(void);
+// One line in /sdcard/puffs/events.log (boots, failed recordings, power):
+// evidence for what happened while no logger was attached.
+void storage_event(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

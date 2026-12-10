@@ -245,6 +245,15 @@ void app_main(void)
         storage_init();   // milestone 1: only for the hi-fi sprites on the card
     }
     buttons_start();
+    {
+        power_status_t bp = power_read();
+        static const char *why[] = {"unknown", "power on", "external pin", "software", "panic", "interrupt watchdog",
+                                    "task watchdog", "other watchdog", "deep sleep", "brownout", "SDIO", "USB",
+                                    "JTAG", "eFuse", "power glitch", "CPU lockup"};
+        int r = (int)esp_reset_reason();
+        storage_event("boot: reset reason %d (%s), battery %s %d mV, usb %d", r, r < 16 ? why[r] : "?",
+                      bp.battery ? "in" : "not seen", bp.battery_mv, bp.usb);
+    }
     ESP_LOGI(TAG, "reset reason %d; internal RAM free %u KB (largest block %u KB), PSRAM free %u KB",
              (int)esp_reset_reason(),
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
@@ -458,7 +467,10 @@ void app_main(void)
                 sprites_pause(false);
                 overlay = MOOD_ERROR;
                 overlay_until = now_ms() + 4000;
-                avatar_set_status(storage_ready() ? "microSD card is full\nor failing" : "No microSD card");
+                // "full" only when it is; otherwise the recording just didn't save (events.log says why)
+                avatar_set_status(!storage_ready() ? "No microSD card"
+                                  : storage_free_bytes() < 600ull * 1024 * 1024 ? "microSD card is full"
+                                  : "Couldn't save\nthe recording");
                 status_until = overlay_until;
                 break;
             case EV_WAKE_WORD:
@@ -757,7 +769,7 @@ void app_main(void)
             static int low_n;
             low_n = (p.battery && !p.usb && p.battery_mv > 2500 && p.battery_mv < 3300) ? low_n + 1 : 0;
             if (low_n >= 3) {
-                ESP_LOGW(TAG, "battery %d mV: turning off cleanly", p.battery_mv);
+                storage_event("battery %d mV: turning off cleanly", p.battery_mv);
                 audio_set_ambient(false);
                 if (audio_note_active()) audio_note_toggle();
                 vTaskDelay(pdMS_TO_TICKS(1500));   // the note's file closes
@@ -1006,7 +1018,10 @@ void app_main(void)
                               idle > (int64_t)CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 + DEEP_SLEEP_AFTER_DOZE_MS;
             bool idle_motion_wake = woke == WAKE_MOTION && !used_since_boot &&
                                     now_ms() - booted_at > MOTION_WAKE_GRACE_MS;
-            if (dozed_long || idle_motion_wake) pwrsleep_now();
+            if (dozed_long || idle_motion_wake) {
+                storage_event("deep sleep (%s), battery %d mV", dozed_long ? "dozed long" : "no motion", power_read().battery_mv);
+                pwrsleep_now();
+            }
         }
 
         // The chat went back to the pal (swipe up, ~20 s idle, doze): that

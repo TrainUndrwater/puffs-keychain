@@ -2,6 +2,9 @@
 // (the header, storage.h, describes how it is used)
 #include "storage.h"
 #include <stdio.h>
+#include <stdarg.h>
+#include <errno.h>
+#include "esp_timer.h"
 #include <string.h>
 #include <time.h>
 #include <dirent.h>
@@ -156,4 +159,29 @@ int storage_count_inbox(void)
     }
     closedir(d);
     return count;
+}
+
+void storage_event(const char *fmt, ...)
+{
+    char line[200];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    ESP_LOGI("event", "%s", line);
+    if (!s_ready) return;
+    const char *path = STORAGE_ROOT "/puffs/events.log";
+    struct stat st;
+    if (stat(path, &st) == 0 && st.st_size > 256 * 1024) {   // keep it small: one old copy
+        unlink(STORAGE_ROOT "/puffs/events.old");
+        rename(path, STORAGE_ROOT "/puffs/events.old");
+    }
+    FILE *f = fopen(path, "a");
+    if (!f) return;
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    if (tm.tm_year > 120) fprintf(f, "%04d-%02d-%02d %02d:%02d:%02d ", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+    fprintf(f, "+%llds %s\n", (long long)(esp_timer_get_time() / 1000000), line);
+    fclose(f);
 }
