@@ -148,7 +148,9 @@ class Voice:
             m = self.model
             if m is None:
                 return None
-            m._conds = self._conds_for(voice)
+            # a whisper only holds when the voice copies a whispered clip: <voice>-whisper.wav
+            whisper = "[whispering]" in text and (self.voices_dir / f"{voice}-whisper.wav").exists()
+            m._conds = self._conds_for(f"{voice}-whisper" if whisper else voice)
             parts = [np.array(r.audio, dtype=np.float32).reshape(-1)
                      for r in m.generate(text=clean_tags(text) or ".",
                                          temperature=temperature or self.temperature)]

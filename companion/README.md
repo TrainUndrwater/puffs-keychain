@@ -143,7 +143,9 @@ The server only ever reads them offline.
 Voices: Juniper is the model's own voice (or `juniper.wav`, if present).
 The others copy a 7-10 s clip in `~/.config/puffs/voices/<id>.wav` (not in
 git): Puffs, Marcus and Theo were described in words to Qwen3-TTS. None is a
-copy of a real person. After the first piece of a reply, sentences go to
+copy of a real person. Bedtime whispers reliably only when the voice copies
+a whispered clip, so `<id>-whisper.wav` (made by Chatterbox itself in that
+voice) is used for any piece that starts `[whispering]`. After the first piece of a reply, sentences go to
 the voice in pairs so the intonation flows, with a 150-350 ms pause after each.
 
 Each reply carries a `tone` (neutral, happy, excited, calm, bedtime). Claude

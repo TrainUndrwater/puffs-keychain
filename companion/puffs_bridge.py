@@ -130,8 +130,8 @@ VOICE_STYLE = (
     "Quick ask: \"Ooh, good one! Candy canes are on the Christmas list.\"\n"
     "Funny: \"A dinosaur wearing socks? [laugh] That's the silliest thing I've heard all day... "
     "I love it!\"\n"
-    "Bedtime: \"Okay, sleepyhead. Close your eyes... [sigh] take a big, slow breath... I'll be "
-    "right here. Goodnight.\""
+    "Bedtime (tone bedtime): \"[whispering] Okay, sleepyhead. Close your eyes... [sigh] take a "
+    "big, slow breath... I'll be right here. Goodnight.\""
 )
 # Added when the api brain has tools.
 TOOLS_STYLE = (
@@ -847,7 +847,9 @@ class ReplyReader:
         # the first piece goes as soon as it's a short sentence; later pieces grow (made while
         # the one before plays), so the voice reads longer stretches with one flowing intonation
         n = getattr(self, "pieces", 0)
-        done, rest = take_sentences(self.say_text[self.spoken:], 24 if n == 0 else PAIR_LEN if n == 1
+        # bedtime: no hurry, and a whisper only holds over a longer stretch, so bigger pieces
+        first_len = 70 if re.search(r'"tone"\s*:\s*"bedtime"', self.buf) else 24
+        done, rest = take_sentences(self.say_text[self.spoken:], first_len if n == 0 else PAIR_LEN if n == 1
                                     else LONG_LEN, PAIR_LEN if n == 0 else LONG_LEN)
         self.spoken = len(self.say_text) - len(rest)
         self.pieces = n + len(done)
