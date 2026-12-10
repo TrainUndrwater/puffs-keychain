@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Build guide.html: the Puffs Keychain showcase page (Apple-style: one idea per
-section, usefulness first, the tech at the bottom). docs/GUIDE.md stays the
+"""Build guide.html: the Puffs Keychain showcase page, laid out like an Apple
+product page (owner, 10 Dec): a short title, then Software, Device and How it
+works as dense grids of tiles (one big picture and a few words each), then
+Getting started (install steps and the specs table). docs/GUIDE.md stays the
 full text manual.
 
-    python3 tools/build_showcase.py                       # docs/guide.html, our own pals
-    python3 tools/build_showcase.py --pals PALS.json --shots DIR --out FILE
+    python3 tools/build_showcase.py --pals PALS.json --shots DIR [--out FILE]
 
 Every picture is written into the page, so it's one file that opens anywhere.
---pals is a JSON list of {"name", "file", "line"} for the "Meet the pals" row;
---shots is a folder of keychain screenshots (466 x 466 PNG) named like the
-SHOTS keys below; a missing one falls back to the drawn picture in
+--pals is a JSON list of {"name", "file", "line"} for "Meet the pals" (the first
+three are used); --shots is a folder of keychain screenshots (466 x 466) named
+like the SHOTS keys below; a missing one falls back to the drawn picture in
 docs/guide-images/. No third-party Python packages needed.
+
+Numbers that haven't been measured yet (battery life, soak-test counts) live in
+MEASURED below; leave a value as None and the tile says it's being measured.
 """
 import argparse
 import base64
@@ -22,17 +26,20 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 IMG = DOCS / "guide-images"
 
-OWN_PALS = [
-    {"name": "Tansy", "file": str(IMG / "tansy-idle.webp"), "line": "A curious little fox."},
-    {"name": "Flurry", "file": str(IMG / "flurry-idle.webp"), "line": "A snowman who never melts."},
-    {"name": "Juniper", "file": str(IMG / "juniper-idle.webp"), "line": "A reindeer with places to be."},
-]
 # screenshot name -> the drawn stand-in in docs/guide-images/
 SHOTS = {
-    "home": "home.jpg", "listening": "listening.jpg", "chat": "chat.jpg", "weather": None,
-    "watching": "watch-card.jpg", "apps": "apps.jpg", "settings": "settings.jpg", "pals": "pals.jpg",
+    "listening": "listening.jpg", "chat": "chat.jpg", "weather": None, "watching": "watch-card.jpg",
+    "apps": "apps.jpg", "settings": "settings.jpg", "home": "home.jpg", "draft": "draft-talk.jpg",
+}
+# Fill these in from real runs only (never guess). None = "being measured".
+MEASURED = {
+    "battery_hours": None,   # e.g. "about 6 hours" of normal use
+    "tests": None,           # e.g. "180" automated tests
+    "soak": None,            # e.g. "90-minute" chaos soak
+    "soak_line": None,       # e.g. "1,240 presses, 3,980 swipes, 36 Wi-Fi drops. No crashes."
 }
 MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+e = html.escape
 
 
 def data_uri(path) -> str:
@@ -46,69 +53,131 @@ def shot(name, shots_dir):
             p = Path(shots_dir) / f"{name}{ext}"
             if p.exists():
                 return data_uri(p)
-    if SHOTS.get(name):
+    if SHOTS.get(name) and (IMG / SHOTS[name]).exists():
         return data_uri(IMG / SHOTS[name])
     return ""
 
 
 def screen(src, alt, cls=""):
     """A round keychain screen."""
-    if not src:
-        return ""
-    return f'<div class="screen {cls}"><img src="{src}" alt="{html.escape(alt)}"></div>'
+    return f'<div class="screen {cls}"><img src="{src}" alt="{e(alt)}"></div>' if src else ""
+
+
+def bubbles(rows):
+    """A small drawn chat: rows of ("me" | "p" | "n", text)."""
+    out = "".join(f'<div class="note">{e(t)}</div>' if w == "n" else f'<div class="b {w}">{e(t)}</div>'
+                  for w, t in rows)
+    return f'<div class="screen drawn"><div class="chat">{out}</div></div>'
+
+
+ICON_MAC = ('<svg viewBox="0 0 120 80" class="icon" aria-hidden="true"><rect x="18" y="6" width="84" height="56" rx="6" '
+            'fill="none" stroke="currentColor" stroke-width="5"/><path d="M6 68h108l-6 8H12z" fill="currentColor"/>'
+            '<circle cx="48" cy="34" r="4" fill="#0a84ff"/><circle cx="60" cy="34" r="4" fill="#0a84ff" opacity=".6"/>'
+            '<circle cx="72" cy="34" r="4" fill="#0a84ff" opacity=".3"/></svg>')
+ICON_LOCK = ('<svg viewBox="0 0 80 96" class="icon" aria-hidden="true"><path d="M20 40V28a20 20 0 0 1 40 0v12" fill="none" '
+             'stroke="currentColor" stroke-width="7"/><rect x="8" y="40" width="64" height="50" rx="10" fill="currentColor"/>'
+             '<circle cx="40" cy="62" r="6" fill="#fff"/><rect x="37" y="62" width="6" height="14" rx="3" fill="#fff"/></svg>')
+ICON_CODE = ('<svg viewBox="0 0 100 70" class="icon" aria-hidden="true"><path d="M30 12 8 35l22 23M70 12l22 23-22 23M58 6 42 64" '
+             'fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>')
+
+
+def tile(visual, text, cls=""):
+    return f'<div class="tile {cls}"><div class="vis">{visual}</div><p>{text}</p></div>'
+
+
+def big(word, sub=""):
+    return f'<div class="big"><b>{word}</b>{f"<span>{sub}</span>" if sub else ""}</div>'
 
 
 def page(pals, shots_dir) -> str:
     s = lambda n: shot(n, shots_dir)
-    e = html.escape
-    hero_pal = pals[0]
-    pal_cards = "\n".join(
+    pals = pals[:3]
+    kid = pals[1] if len(pals) > 1 else pals[0]
+    m = MEASURED
+
+    software = "".join([
+        tile(screen(s("listening"), "Listening"),
+             "<b>Just ask.</b> Press the side button or say “Hey Puff”, and it answers out loud."),
+        tile(bubbles([("me", "Remember I like my coffee black."), ("p", "Got it. Black, no fuss."), ("n", "Saved to memory")]),
+             "<b>Learns as you use it.</b> Tell it once and it remembers. It knows your notes, too."),
+        tile('<div class="badge">2</div>',
+             "<b>Tells you what needs you.</b> Important mail and to-dos show up as a small orange badge."),
+        tile(screen(s("draft"), "An email draft"),
+             "<b>Writes your emails.</b> In your style, saved as a draft. You always hit send."),
+        tile(ICON_MAC + '<div class="pill">Working on it…</div>',
+             "<b>Sends big jobs to your Mac.</b> Research and plans run in the background, then land as a note."),
+        tile(screen(s("weather"), "Weather card"),
+             "<b>The forecast, at a glance.</b> Hourly and five days, plus one line out loud."),
+        tile('<div class="pill dark">🕶 Incognito</div>',
+             "<b>Incognito.</b> One tap turns off every chime and spoken reply."),
+        tile('<div class="screen dot"><i></i></div>',
+             "<b>Naps, but still listens.</b> It dozes when you put it down and wakes when you need it."),
+        tile(screen(data_uri(kid["file"]), kid["name"]),
+             "<b>Great with kids.</b> Playful, patient and honest that it’s an AI."),
+    ])
+
+    battery = m["battery_hours"] or "Battery life being measured"
+    device_tiles = "".join([
+        tile(big("1.75″", "round AMOLED"), "<b>A bright round touchscreen.</b> 466 × 466, deep blacks, edge to edge."),
+        tile(big("S3", "ESP32 chip"), "<b>ESP32-S3.</b> Two cores, Wi-Fi and 8 MB of extra memory."),
+        tile(big("320", "mAh battery"), f"<b>{e(battery)}.</b> Charges over USB-C and stops at 4.1 V to stay healthy."),
+        tile(big("2 + 1", "mics and speaker"), "<b>Hears you, talks back.</b> Two mics, a speaker and a soft kalimba chime."),
+        tile(big("↑", "pick up to wake"), "<b>Motion sensor.</b> Pick it up and the pal wakes with a wave."),
+        tile(big("32 GB", "microSD"), "<b>Room for everything.</b> Pals and your chat history live on the card."),
+    ])
+    pal_cards = "".join(
         f'<figure class="pal">{screen(data_uri(p["file"]), p["name"])}'
-        f'<figcaption><b>{e(p["name"])}</b><span>{e(p["line"])}</span></figcaption></figure>'
-        for p in pals)
-    highlights = [
-        ("Just ask", "Press the side button or say “Hey Muse”."),
-        ("Weather", "A full forecast, right in the chat."),
-        ("Watching", "It keeps an eye on mail and to-dos."),
-        ("Private", "Your voice turns into text on your own Mac."),
-        ("Pals", "Little characters with real personality."),
+        f'<figcaption><b>{e(p["name"])}</b><span>{e(p["line"])}</span></figcaption></figure>' for p in pals)
+
+    if m["tests"] and m["soak"]:
+        tested = f"<b>Tested hard.</b> {e(m['tests'])} automated tests and a {e(m['soak'])} chaos soak. {e(m['soak_line'] or '')}"
+        tested_big = big(e(m["tests"]), "automated tests")
+    else:
+        tested = ("<b>Tested hard.</b> Automated tests press the button, swipe, talk and drop the Wi-Fi like a person would, "
+                  "for over an hour at a time. Results coming soon.")
+        tested_big = big("✓✓✓", "regression + chaos soak")
+    how = "".join([
+        tile('<div class="flow"><span class="g">Keychain</span><i>↓ your Wi-Fi</i><span class="g">Your Mac</span>'
+             '<i>↓ text only</i><span>Claude</span></div>',
+             "<b>Your voice stays private.</b> Speech becomes text on your own Mac. No recordings leave your house, "
+             "and nothing goes to Meta."),
+        tile(big("$85", "four parts"), "<b>You’re the key.</b> A round-screen board, a battery, a speaker and a microSD card. "
+             "No custom boards, no 3D printer."),
+        tile(tested_big, tested),
+        tile(ICON_CODE, "<b>Open source.</b> MIT licensed. Every line is in the repo."),
+    ])
+
+    steps = [
+        ("Flash the keychain", "Plug it into your Mac over USB-C and flash the firmware."),
+        ("Copy the pals", "Put the pal files on the microSD card and slide it in."),
+        ("Start the Mac bridge", "Install it, add your Claude key, and it starts with your Mac."),
+        ("Join Wi-Fi and say hi", "Pick your network on the keychain, press the side button and ask."),
     ]
-    hl = "\n".join(f'<li><b>{e(a)}</b><span>{e(b)}</span></li>' for a, b in highlights)
-
-    def feature(kicker, title, body, img, flip=False, extra=""):
-        return f'''
-<section class="feature{' flip' if flip else ''}">
-  <div class="copy">
-    <p class="kicker">{kicker}</p>
-    <h2>{title}</h2>
-    {body}
-    {extra}
-  </div>
-  <div class="art">{img}</div>
-</section>'''
-
+    step_html = "".join(f'<li><span>{i}</span><b>{e(a)}</b><p>{e(b)}</p></li>' for i, (a, b) in enumerate(steps, 1))
     specs = [
         ("Display", "1.75-inch round AMOLED touchscreen, 466 × 466"),
-        ("Brains", "ESP32-S3: two cores, Wi-Fi, 8 MB PSRAM"),
-        ("Listening", "Two microphones, wake word heard on the keychain itself"),
-        ("Sound", "Built-in speaker"),
-        ("Sensors", "Motion sensor: pick it up to wake it, double-tap the case"),
+        ("Chip", "ESP32-S3: two cores, Wi-Fi, 8 MB PSRAM"),
+        ("Listening", "Two microphones; the wake word is heard on the keychain itself"),
+        ("Sound", "Built-in speaker; voices are made on your Mac"),
+        ("Sensors", "Motion sensor: pick it up to wake it"),
         ("Storage", "microSD (32 GB, FAT32) for pals and chat history"),
-        ("Battery", "320 mAh LiPo, USB-C charging, stops at 4.1 V to stay healthy"),
-        ("Brain", "Claude, through the Mac bridge on your Mac"),
+        ("Battery", f"320 mAh LiPo, USB-C charging, stops at 4.1 V. {battery}."),
+        ("AI", "Claude, through the Mac bridge on your Mac"),
         ("Speech to text", "whisper.cpp, on your Mac"),
-        ("Parts", "About $85: the Waveshare board and case, a battery and a microSD card"),
+        ("Parts", "About $85: the Waveshare board and case, a battery, a speaker and a microSD card"),
+        ("License", "MIT"),
     ]
-    spec_rows = "\n".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in specs)
+    spec_rows = "".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in specs)
     controls = [
         ("Press the side button", "Start talking. Press again to send, or to cancel."),
-        ("Say “Hey Muse”", "The same, hands-free (Settings › Sound › Wake word)."),
+        ("Say “Hey Puff”", "The same, hands-free (Settings › Sound › Wake word)."),
         ("Swipe down", "Open Chat: every conversation, newest at the bottom."),
         ("Swipe up", "Open Apps. In Chat, swipe up from the bottom to close it."),
         ("Tap the pal", "Hearts."),
         ("Pick it up", "Wakes it, like a watch."),
     ]
-    control_rows = "\n".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in controls)
+    control_rows = "".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in controls)
+    hero_pal = data_uri(pals[0]["file"])
 
     return f'''<!DOCTYPE html>
 <html lang="en">
@@ -117,166 +186,145 @@ def page(pals, shots_dir) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Puffs Keychain</title>
 <style>
-:root {{ --ink:#1d1d1f; --muted:#6e6e73; --bg:#fbfbfd; --dark:#000; --line:#d2d2d7; --accent:#2997ff; }}
+:root {{ --ink:#1d1d1f; --muted:#6e6e73; --soft:#f5f5f7; --line:#d2d2d7; --blue:#0071e3; }}
 * {{ box-sizing:border-box; }}
 body {{ margin:0; font-family:-apple-system, BlinkMacSystemFont, "SF Pro Display", Inter, "Helvetica Neue", Arial, sans-serif;
-       color:var(--ink); background:var(--bg); -webkit-font-smoothing:antialiased; }}
-.wrap {{ max-width:1040px; margin:0 auto; padding:0 24px; }}
-nav {{ position:sticky; top:0; z-index:5; background:rgba(251,251,253,.8); backdrop-filter:saturate(180%) blur(20px);
+       color:var(--ink); background:#fff; -webkit-font-smoothing:antialiased; }}
+.w {{ max-width:1080px; margin:0 auto; padding:0 24px; }}
+nav {{ position:sticky; top:0; z-index:5; background:rgba(255,255,255,.82); backdrop-filter:saturate(180%) blur(20px);
        border-bottom:1px solid rgba(0,0,0,.08); }}
-nav .wrap {{ display:flex; align-items:center; gap:28px; height:48px; font-size:13px; }}
+nav .w {{ display:flex; align-items:center; gap:26px; height:48px; font-size:13px; }}
 nav b {{ font-size:19px; margin-right:auto; letter-spacing:-.01em; }}
 nav a {{ color:var(--ink); text-decoration:none; opacity:.8; }}
-.hero {{ background:var(--dark); color:#f5f5f7; text-align:center; padding:72px 0 0; overflow:hidden; }}
-.hero h1 {{ font-size:clamp(48px, 8vw, 88px); margin:0; letter-spacing:-.03em; font-weight:700; }}
-.hero p {{ font-size:clamp(22px, 3vw, 30px); margin:10px 0 0; color:#a1a1a6; font-weight:600; letter-spacing:-.01em; }}
-.hero .screen {{ width:min(420px, 80vw); margin:48px auto 0; transform:translateY(12%); }}
-.screen {{ aspect-ratio:1; border-radius:50%; overflow:hidden; background:#000;
-          box-shadow:0 0 0 10px #1c1c1e, 0 0 0 12px #3a3a3c, 0 30px 60px rgba(0,0,0,.35); }}
+.top {{ padding:56px 24px 8px; }}
+.top h1 {{ font-size:clamp(40px, 6vw, 64px); letter-spacing:-.03em; margin:0; line-height:1.05; }}
+.top p {{ font-size:21px; color:var(--muted); margin:12px 0 24px; max-width:620px; line-height:1.4; }}
+.pills {{ display:flex; gap:8px; flex-wrap:wrap; }}
+.pills a {{ font-size:15px; border-radius:999px; padding:10px 18px; background:var(--soft); color:var(--ink); text-decoration:none; }}
+section {{ padding:88px 0; }}
+section + section {{ border-top:1px solid var(--line); }}
+.eyebrow {{ color:#bf4800; font-weight:600; font-size:17px; margin:0 0 8px; }}
+h2 {{ font-size:clamp(36px, 5.5vw, 56px); letter-spacing:-.03em; margin:0; line-height:1.06; }}
+.lede {{ font-size:21px; color:var(--muted); max-width:680px; line-height:1.42; margin:16px 0 40px; }}
+.grid {{ display:grid; grid-template-columns:repeat(3, 1fr); gap:20px; }}
+.grid.four {{ grid-template-columns:repeat(2, 1fr); }}
+.tile {{ background:var(--soft); border-radius:28px; padding:34px 30px 30px; display:flex; flex-direction:column; text-align:center; min-height:380px; }}
+.tile .vis {{ flex:1; display:flex; align-items:center; justify-content:center; margin-bottom:24px; }}
+.tile p {{ margin:0; font-size:17px; line-height:1.42; color:var(--muted); }}
+.tile p b {{ color:var(--ink); }}
+.tile .screen {{ width:min(210px, 70%); }}
+.screen {{ position:relative; aspect-ratio:1; border-radius:50%; overflow:hidden; background:#000;
+          box-shadow:0 0 0 8px #1c1c1e, 0 0 0 10px #3a3a3c, 0 18px 36px rgba(0,0,0,.25); }}
 .screen img {{ width:100%; height:100%; object-fit:cover; display:block; }}
-.highlights {{ background:#f5f5f7; padding:56px 0; }}
-.highlights h2 {{ font-size:40px; margin:0 0 28px; letter-spacing:-.02em; }}
-.highlights ul {{ list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:16px; }}
-.highlights li {{ background:#fff; border-radius:18px; padding:22px; }}
-.highlights b {{ display:block; font-size:21px; margin-bottom:6px; }}
-.highlights span {{ color:var(--muted); font-size:15px; line-height:1.4; }}
-.pals {{ background:var(--dark); color:#f5f5f7; padding:96px 0; text-align:center; }}
-.pals h2, .feature h2, .family h2 {{ font-size:clamp(36px, 5.5vw, 56px); margin:0; letter-spacing:-.025em; line-height:1.07; }}
-.pals .lede {{ color:#a1a1a6; font-size:21px; max-width:640px; margin:18px auto 56px; line-height:1.4; }}
-.pal-row {{ display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:40px; }}
-.pal .screen {{ width:100%; max-width:240px; margin:0 auto; }}
-.pal figcaption {{ margin-top:22px; }}
-.pal b {{ display:block; font-size:21px; }}
-.pal span {{ color:#a1a1a6; font-size:15px; }}
-.feature {{ display:grid; grid-template-columns:1.05fr 1fr; gap:56px; align-items:center; max-width:1040px; margin:0 auto;
-           padding:104px 24px; border-bottom:1px solid var(--line); }}
-.feature.flip .copy {{ order:2; }}
-.kicker {{ color:#bf4800; font-weight:600; font-size:17px; margin:0 0 10px; }}
-.feature p, .family p {{ font-size:19px; line-height:1.47; color:var(--muted); }}
-.feature p b, .family p b {{ color:var(--ink); }}
-.feature .art .screen {{ width:min(380px, 80vw); margin:0 auto; }}
-.facts {{ display:flex; gap:32px; margin-top:26px; flex-wrap:wrap; }}
-.facts div b {{ display:block; font-size:34px; letter-spacing:-.02em; color:var(--ink); }}
-.facts div span {{ font-size:14px; color:var(--muted); }}
-.family {{ background:#f5f5f7; padding:104px 0; text-align:center; }}
-.family .cols {{ display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:20px; margin-top:44px; text-align:left; }}
-.family .card {{ background:#fff; border-radius:22px; padding:30px; }}
-.family .card h3 {{ font-size:24px; margin:0 0 8px; }}
-.family .card p {{ font-size:17px; margin:0; }}
-.family .card q {{ display:block; margin-top:14px; font-size:17px; color:var(--ink); font-style:italic; quotes:"“" "”"; }}
-.tech {{ padding:96px 0 120px; }}
-.tech h2 {{ font-size:40px; letter-spacing:-.02em; margin:0 0 8px; }}
-.tech .lede {{ color:var(--muted); font-size:19px; margin:0 0 36px; }}
-.tech h3 {{ font-size:22px; margin:44px 0 12px; }}
+.drawn .chat {{ position:absolute; inset:18% 12% 16%; display:flex; flex-direction:column; justify-content:center; gap:5px;
+               font-size:11px; line-height:1.25; text-align:left; }}
+.b {{ max-width:88%; padding:6px 10px; border-radius:14px; font-weight:600; }}
+.b.me {{ align-self:flex-end; background:#0a84ff; color:#fff; border-bottom-right-radius:4px; }}
+.b.p {{ align-self:flex-start; background:#2c2c2e; color:#fff; border-bottom-left-radius:4px; }}
+.note {{ align-self:center; color:#8e8e93; font-size:.9em; }}
+.screen.dot i {{ position:absolute; top:14%; left:50%; width:12px; height:12px; margin-left:-6px; border-radius:50%; background:#30d158;
+                box-shadow:0 0 12px #30d158; }}
+.badge {{ width:92px; height:92px; border-radius:50%; background:#ff9f0a; color:#fff; font-size:46px; font-weight:700;
+         display:grid; place-items:center; box-shadow:0 12px 30px rgba(255,159,10,.4); }}
+.icon {{ width:120px; color:var(--ink); }}
+.vis .pill {{ margin-left:-30px; align-self:flex-end; background:#fff; border-radius:999px; padding:8px 14px; font-size:14px; font-weight:600;
+             box-shadow:0 6px 18px rgba(0,0,0,.12); }}
+.vis .pill.dark {{ margin:0; align-self:center; background:#2c2c2e; color:#fff; font-size:20px; padding:14px 26px; }}
+.big b {{ display:block; font-size:clamp(56px, 7vw, 80px); letter-spacing:-.04em; line-height:1; }}
+.big span {{ display:block; margin-top:10px; color:var(--muted); font-size:17px; font-weight:600; }}
+.flow {{ display:flex; flex-direction:column; gap:6px; font-weight:700; font-size:22px; }}
+.flow i {{ font-style:normal; color:var(--muted); font-size:14px; font-weight:500; }}
+.flow .g {{ color:#248a3d; }}
+.device-hero {{ display:grid; grid-template-columns:1fr 1fr; gap:40px; align-items:center; margin-bottom:20px;
+               background:#000; color:#f5f5f7; border-radius:28px; padding:56px; }}
+.device-hero p {{ color:#a1a1a6; font-size:19px; line-height:1.45; margin:0; }}
+.device-hero p b {{ color:#f5f5f7; }}
+.keychain {{ position:relative; width:min(320px, 70vw); margin:0 auto; padding-top:34px; }}
+.keychain .ring {{ position:absolute; top:0; left:50%; width:46px; height:46px; margin-left:-23px; border-radius:50%;
+                  border:6px solid #8e8e93; }}
+.keychain .screen {{ width:100%; box-shadow:0 0 0 14px #2c2c2e, 0 0 0 16px #48484a, 0 30px 60px rgba(0,0,0,.6); }}
+.keychain .btn {{ position:absolute; right:-24px; width:10px; border-radius:4px; background:#48484a; }}
+.photo-note {{ color:#6e6e73; font-size:12px; margin-top:22px; text-align:center; }}
+.pals-row {{ display:grid; grid-template-columns:repeat(3, 1fr); gap:20px; margin-top:20px; }}
+.pal {{ margin:0; background:var(--soft); border-radius:28px; padding:34px 24px 28px; text-align:center; }}
+.pal .screen {{ width:min(190px, 70%); margin:0 auto; }}
+.pal b {{ display:block; font-size:19px; margin-top:22px; }}
+.pal span {{ color:var(--muted); font-size:15px; }}
+.steps {{ list-style:none; padding:0; margin:0 0 56px; display:grid; grid-template-columns:repeat(4, 1fr); gap:20px; }}
+.steps span {{ display:inline-grid; place-items:center; width:36px; height:36px; border-radius:50%; background:var(--ink); color:#fff;
+              font-weight:700; margin-bottom:14px; }}
+.steps b {{ display:block; font-size:19px; margin-bottom:6px; }}
+.steps p {{ margin:0; color:var(--muted); font-size:15px; line-height:1.45; }}
+h3 {{ font-size:24px; margin:40px 0 12px; }}
 table {{ width:100%; border-collapse:collapse; font-size:16px; }}
 th, td {{ text-align:left; padding:14px 0; border-top:1px solid var(--line); vertical-align:top; }}
 th {{ width:32%; font-weight:600; padding-right:20px; }}
 td {{ color:var(--muted); }}
-.tech a {{ color:#0066cc; }}
-footer {{ background:#f5f5f7; color:var(--muted); font-size:12px; padding:24px 0; }}
-@media (max-width:760px) {{ .feature {{ grid-template-columns:1fr; padding:72px 24px; }} .feature.flip .copy {{ order:0; }} nav a {{ display:none; }} }}
+section a {{ color:#0066cc; text-decoration:none; }}
+footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24px 0; }}
+@media (max-width:820px) {{
+  .grid, .grid.four, .pals-row, .steps {{ grid-template-columns:1fr; }}
+  .device-hero {{ grid-template-columns:1fr; padding:40px 28px; }}
+  .tile {{ min-height:0; }}
+  nav a {{ display:none; }}
+}}
 </style>
 </head>
 <body>
-<nav><div class="wrap"><b>Puffs Keychain</b><a href="#pals">Pals</a><a href="#ask">Ask</a><a href="#weather">Weather</a>
-<a href="#watching">Watching</a><a href="#private">Privacy</a><a href="#tech">Tech specs</a></div></nav>
+<nav><div class="w"><b>Puffs Keychain</b><a href="#software">Software</a><a href="#device">Device</a>
+<a href="#how">How it works</a><a href="#start">Getting started</a></div></nav>
 
-<header class="hero">
+<header class="top w">
   <h1>Puffs Keychain</h1>
-  <p>A little friend. Right on your keys.</p>
-  {screen(data_uri(hero_pal["file"]), hero_pal["name"])}
+  <p>A little AI pal on your keys. Press once and ask for anything. You build it yourself, and it runs through your own Mac.</p>
+  <div class="pills"><a href="#software">Software</a><a href="#device">Device</a><a href="#how">How it works</a><a href="#start">Getting started</a></div>
 </header>
 
-<section class="highlights"><div class="wrap">
-  <h2>Get the highlights.</h2>
-  <ul>{hl}</ul>
+<section id="software"><div class="w">
+  <p class="eyebrow">Software</p>
+  <h2>Your AI pal.<br>More personal. More helpful.</h2>
+  <p class="lede">Puffs runs on Claude through your Mac. It answers in a sentence or two, remembers what matters to you, and hands the bigger stuff to your Mac.</p>
+  <div class="grid">{software}</div>
 </div></section>
 
-<section class="pals" id="pals"><div class="wrap">
-  <h2>Meet the pals.<br>Full of personality.</h2>
-  <p class="lede">Each pal lives on the round screen in pure black. It breathes, blinks and listens.
-  It gets to work while Puffs thinks, and dozes off when you put it down. Tap one and hearts float up.</p>
-  <div class="pal-row">{pal_cards}</div>
-</div></section>
-
-{feature("Just ask", "Press. Ask.<br>That’s it.",
-  "<p>Press the <b>side button</b> or say <b>“Hey Muse”</b> from across the room. A soft kalimba rises, "
-  "a purple arc dances with your voice, and your words appear as you speak. Pause, and Puffs answers "
-  "out loud in a sentence or two. Then just keep talking for a follow-up.</p>",
-  screen(s("listening"), "Listening"), extra='<div class="facts"><div><b>1 press</b><span>or two words to start</span></div>'
-  '<div><b>A few seconds</b><span>to the first word of an answer</span></div></div>')}
-
-<span id="ask"></span>
-{feature("Chat", "Every answer.<br>Right where you left it.",
-  "<p>Swipe down for <b>Chat</b>: every conversation, with Puffs on the left and you on the right. "
-  "It opens quietly, so you can read without it listening. It stays open until you swipe it away.</p>",
-  screen(s("chat"), "Chat"), flip=True)}
-
-<span id="weather"></span>
-{feature("Weather", "The forecast.<br>At a glance.",
-  "<p>Ask “What’s the weather?” and a full forecast card appears in the chat: right now, the next "
-  "24 hours a swipe at a time, and the next five days. Puffs says the bit you need: "
-  "<b>“52 and drizzly, so grab a jacket.”</b></p>",
-  screen(s("weather"), "Weather card"))}
-
-<span id="watching"></span>
-{feature("Watching", "Keeps an eye out.<br>So you don’t have to.",
-  "<p>Puffs looks through your mail and to-dos while you get on with your day, and the orange badge counts "
-  "what needs you. Tap it and Puffs walks you through each one: say yes, no, or “later”.</p>"
-  "<p><b>Tell it what to look out for.</b> “Let me know when the package email comes.” It sets up a "
-  "watch, and you hear about it when it lands. It can write replies for you. They stay drafts: "
-  "<b>Puffs never sends anything.</b></p>",
-  screen(s("watching"), "Watching"), flip=True)}
-
-<section class="family"><div class="wrap">
-  <h2>Made for the whole family.</h2>
-  <div class="cols">
-    <div class="card"><h3>A best friend for you.</h3><p>Warm, quick and on your side. Direct when you need it,
-      honest when an idea isn’t great, and never just telling you what you want to hear.</p>
-      <q>Morning! It’s 44 and drizzly, so grab a jacket.</q></div>
-    <div class="card"><h3>A fun uncle for the kids.</h3><p>Playful, patient and safe. Simple words, a fun
-      “did you know”, and grown-up topics go to a grown-up.</p>
-      <q>I’m brand new! I was made this December, and I love hanging out with you.</q></div>
-    <div class="card"><h3>Honest about what it is.</h3><p>Ask if it’s real and it tells you: a friendly AI helper.
-      It points kids back to the people who love them and never keeps secrets from parents.</p>
-      <q>I’m an AI helper, not a person, but I’m really on your side.</q></div>
+<section id="device"><div class="w">
+  <p class="eyebrow">Device</p>
+  <h2>Small. Round.<br>Full of life.</h2>
+  <p class="lede">A 1.75-inch round screen on your keys, with a pal that breathes, blinks and listens in a plain black circle.</p>
+  <div class="device-hero">
+    <div><div class="keychain"><div class="ring"></div><div class="btn" style="top:38%;height:46px"></div>
+      <div class="btn" style="top:56%;height:30px"></div>{screen(hero_pal, pals[0]["name"])}</div></div>
+    <p><b>Built from off-the-shelf parts.</b> A Waveshare ESP32-S3 board with a round AMOLED in its own case, a small battery,
+      a speaker and a microSD card. The side button starts a conversation, and touch does the rest.</p>
   </div>
+  <div class="grid">{device_tiles}</div>
+  <div class="pals-row">{pal_cards}</div>
 </div></section>
 
-<span id="private"></span>
-{feature("Private by design", "Your voice.<br>Your Mac.",
-  "<p>The wake word is heard on the keychain itself. Your speech turns into text on <b>your own Mac</b>, "
-  "and only that text goes to Claude. There are no recordings in the cloud, and the keychain only talks to "
-  "your Mac over your home Wi-Fi.</p>"
-  "<p><b>Incognito</b> turns off every sound with one tap: no chimes, no voice.</p>",
-  screen(s("apps"), "Apps and Incognito"))}
+<section id="how"><div class="w">
+  <p class="eyebrow">How it works</p>
+  <h2>Private. Built by you.<br>Tested hard.</h2>
+  <p class="lede">Your voice never leaves your house, the parts are off the shelf, and every build gets put through its paces automatically.</p>
+  <div class="grid four">{how}</div>
+</div></section>
 
-{feature("Battery", "Naps when you don’t need it.<br>Wakes when you do.",
-  "<p>Put it down and the pal dozes off, the screen dims and little z’s drift up. On battery, the screen "
-  "soon goes dark except for a small green dot, so you know it’s still there and still listening for "
-  "the wake word. <b>Pick it up</b> and it wakes with a wave.</p>",
-  screen(s("home"), "Home"), flip=True,
-  extra='<div class="facts"><div><b>USB-C</b><span>gentle charging</span></div><div><b>4.1 V</b><span>full, to keep the battery healthy</span></div></div>')}
-
-{feature("Little touches", "Thoughtful.<br>Down to the chime.",
-  "<p>A soft kalimba starts each conversation and the same notes going down end it. Nothing chimes in between. "
-  "<b>Settings</b> has brightness, Dark mode, volume (never below 10%), the voice Puffs speaks with, and the wake word.</p>",
-  screen(s("settings"), "Settings"))}
-
-<section class="tech" id="tech"><div class="wrap">
-  <h2>Tech specs.</h2>
-  <p class="lede">A personal project, built from three parts with no soldering. Everything else is open in the repo.</p>
+<section id="start"><div class="w">
+  <p class="eyebrow">Getting started</p>
+  <h2>Up and running<br>in four steps.</h2>
+  <p class="lede">The <a href="GUIDE.md">full manual</a> walks through each one, with fixes for the usual snags.</p>
+  <ol class="steps">{step_html}</ol>
+  <h3>Tech specs</h3>
   <table>{spec_rows}</table>
   <h3>Controls</h3>
   <table>{control_rows}</table>
   <h3>Go deeper</h3>
   <table>
-    <tr><th>The full manual</th><td><a href="GUIDE.md">GUIDE.md</a> (or <a href="manual.html">with pictures</a>): every screen, setting and gesture, building it, flashing it, setting up the Mac bridge and fixing problems.</td></tr>
+    <tr><th>The full manual</th><td><a href="GUIDE.md">GUIDE.md</a> (or <a href="manual.html">with pictures</a>): every screen, setting and gesture, flashing, the Mac bridge and fixing problems.</td></tr>
     <tr><th>Building it</th><td><a href="../BUILDING.md">BUILDING.md</a>: firmware, the wake word, making your own pals.</td></tr>
   </table>
 </div></section>
 
-<footer><div class="wrap">Puffs Keychain is a personal project, not a product. Claude is made by Anthropic. The ESP32-S3 board is made by Waveshare.</div></footer>
+<footer><div class="w">Puffs Keychain is a personal project, not a product. Claude is made by Anthropic. The ESP32-S3 board is made by Waveshare.</div></footer>
 </body>
 </html>
 '''
@@ -284,11 +332,11 @@ footer {{ background:#f5f5f7; color:var(--muted); font-size:12px; padding:24px 0
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--pals", help="JSON list of {name, file, line}")
-    ap.add_argument("--shots", help="folder of keychain screenshots (home.png, chat.png, weather.png, ...)")
+    ap.add_argument("--pals", required=True, help="JSON list of {name, file, line}")
+    ap.add_argument("--shots", help="folder of keychain screenshots (listening.png, weather.png, ...)")
     ap.add_argument("--out", default=str(DOCS / "guide.html"))
     a = ap.parse_args()
-    pals = json.loads(Path(a.pals).read_text()) if a.pals else OWN_PALS
+    pals = json.loads(Path(a.pals).read_text())
     out = Path(a.out)
     out.write_text(page(pals, a.shots))
     print(f"wrote {out} ({out.stat().st_size // 1024} KB)")
