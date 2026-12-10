@@ -59,6 +59,9 @@ bool app_get_event(app_event_t *ev, TickType_t wait)
 #define WAKE_NO_SPEECH     5000
 #endif
 #define WAKE_MAX_MS        (1000 * 20)
+// how long a follow-up turn waits for you to start talking (was 2.5 s: every
+// window on 9 Dec closed with no voice in it, people start later than that)
+#define FOLLOWUP_MS        4500
 
 #if CONFIG_PUFFS_BATTERY_DEEP_SLEEP
 #define DEEP_SLEEP_AFTER_DOZE_MS  (CONFIG_PUFFS_DEEP_SLEEP_AFTER_DOZE_SEC * 1000)
@@ -294,6 +297,7 @@ void app_main(void)
     bool syncing = false;
     enum { TALK_IDLE, TALK_ASKING, TALK_WAITING, TALK_SPEAKING } talk = TALK_IDLE;
     bool home_listening = false;   // home follow-up window, mics open
+    bool chat_listening_now = false;   // Messages' mic is open for your turn (the arc shows, owner 9 Dec)
     bool ambient_before_talk = false;
     bool plugged = true;             // on USB power (shelf mode); assume so until read
     bool on_battery = false;         // battery and no USB: deep sleep when idle
@@ -568,7 +572,7 @@ void app_main(void)
                         reply_until = now_ms() + 5000;
                         // then listen for a follow-up on home: 1.2 s for the reply to settle, the
                         // chime, then 2.5 s to start talking (owner, 9 Dec: 15 s was too long)
-                        home_conv_until = now_ms() + 1200 + 450 + 2500;
+                        home_conv_until = now_ms() + 1200 + 450 + FOLLOWUP_MS;
                         ESP_LOGI(TAG, "home conversation: listening for a follow-up");
                     }
                     if (strcmp(talk_result_state(), "saved") == 0) audio_beep(1568, 70);
@@ -629,7 +633,7 @@ void app_main(void)
         else if (watch_working())                mood = MOOD_WORKING;
         // the mic badge and bars only while a capture is really listening: an ask, or
         // the home follow-up window while it's still open (never the background mic)
-        else if (talk == TALK_ASKING || (home_listening && now_ms() < home_conv_until)) mood = MOOD_ASKING;
+        else if (talk == TALK_ASKING || (home_listening && now_ms() < home_conv_until) || chat_listening_now) mood = MOOD_ASKING;
         else if (talk == TALK_WAITING)           mood = MOOD_WORKING;   // on its laptop (owner, 9 Dec)
         else if (talk == TALK_SPEAKING)          mood = MOOD_TALKING;
         else if (audio_note_active())            mood = MOOD_NOTE;
@@ -746,9 +750,9 @@ void app_main(void)
                 hf_open_at = hf_after;
                 hf_base = -1;   // read when the mic opens
                 hf_peak = 0;
-                chat_hf_until = hf_after + 2500;
+                chat_hf_until = hf_after + FOLLOWUP_MS;
                 // home: 2.5 s to start talking, counted from the end of the chime (owner, 9 Dec)
-                if (home_hf && home_conv_until < hf_after + 2500) home_conv_until = hf_after + 2500;
+                if (home_hf && home_conv_until < hf_after + FOLLOWUP_MS) home_conv_until = hf_after + FOLLOWUP_MS;
                 ESP_LOGI(TAG, "hands-free: %s, mic open at +%d ms, window until +%lld ms%s", quiet ? "follow-up turn, no chime" : "chime",
                          quiet ? 200 : 450, (long long)((home_hf ? home_conv_until : chat_hf_until) - now_ms()), home_hf ? " (home)" : "");
                 hf = false;
@@ -768,6 +772,7 @@ void app_main(void)
                     audio_chime(false);
                 }
                 chat_listening = now_listening;
+                chat_listening_now = now_listening && nav_chat_open();
             }
             home_listening = hf && home_hf;   // the mic badge and bars say it, no text (owner, 9 Dec)
             // a real start of speech, not a bump, a cough or the chime itself: the

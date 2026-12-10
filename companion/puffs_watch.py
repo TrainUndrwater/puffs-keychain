@@ -539,7 +539,7 @@ class Watcher:
     def _w_short(self, w: dict) -> str:
         """The grey line under a watch in the list: "Web · $39.99 this morning"."""
         src = SOURCE_LABEL.get(w["source"], "Watch")
-        return _short(f"{src} · {w.get('latest') or 'nothing yet'}", 44)
+        return _short(f"{src} · {w.get('latest') or 'nothing yet'}", 80)
 
     def watch_line(self, wid: str) -> str:
         """What the pal says when you tap a watch, ending with its question."""

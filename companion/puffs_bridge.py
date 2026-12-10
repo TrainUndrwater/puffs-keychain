@@ -300,9 +300,9 @@ def device_text(text: str | None) -> str | None:
     if not text:
         return text
     for a, b in (("°F", "F"), ("°C", "C"), ("°", ""), ("’", "'"), ("‘", "'"), ("“", '"'), ("”", '"'),
-                 ("–", "-"), ("—", "-"), ("…", "...")):
+                 ("–", "-"), ("—", " - "), ("…", "..."), ("·", "-"), ("•", "-")):
         text = text.replace(a, b)
-    return text.encode("ascii", "ignore").decode()
+    return re.sub(r"(?<=\S)  +(?=\S)", " ", text).encode("ascii", "ignore").decode()
 
 
 WEATHER_WORDS = re.compile(r"\b(weather|rain\w*|umbrella|forecast|temperature|snow\w*|sunny|cold|warm|hot|jacket|coat)\b", re.I)
@@ -1086,6 +1086,9 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     out = watcher.summary()
                     for i in out["items"]:
                         i["title"], i["question"] = device_text(i["title"].replace("·", "-")) or "", device_text(i["question"]) or ""
+                    for w in out.get("watches", []):   # the keychain's fonts are ASCII: no boxes for · or — (9 Dec)
+                        for k in ("title", "line", "status"):
+                            w[k] = device_text(w.get(k)) or ""
                     return js(out)
                 if path == "/watch/say":   # a short spoken line (never a draft)
                     what = (q.get("what") or ["q"])[0]

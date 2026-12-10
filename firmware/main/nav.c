@@ -1646,6 +1646,20 @@ lv_obj_t *nav_typing_bubble(lv_obj_t *parent, bool you)
 // pal's bubble appears and types itself out a few words at a time, in step
 // with the voice (each spoken sentence arrives with how long it plays).
 static lv_obj_t *s_you;                  // your bubble's label during an ask
+static lv_obj_t *s_you_dots;             // your blue typing bubble's dots, until your words arrive (owner, 9 Dec)
+static void you_set(const char *text)    // your words replace the dots
+{
+    if (!s_you) return;
+    if (s_you_dots) { lv_obj_delete(s_you_dots); s_you_dots = NULL; }
+    lv_obj_remove_flag(s_you, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(s_you, text);
+}
+static void you_typing(void)             // your bubble as the blue typing bubble: white dots
+{
+    s_you = bubble("", true);
+    lv_obj_add_flag(s_you, LV_OBJ_FLAG_HIDDEN);
+    s_you_dots = typing_dots_c(lv_obj_get_parent(s_you), 0xFFFFFF, false);
+}
 static lv_obj_t *s_live;                 // label of the newest reply (may still be typing)
 static lv_obj_t *s_live_dots;            // the typing indicator in s_live's bubble, until words arrive
 static enum { TURN_NONE, TURN_LISTENING, TURN_REPLYING } s_turn;
@@ -1896,7 +1910,7 @@ void nav_chat_listen(void)
     live_flush();
     make_room();
     maybe_timestamp();
-    s_you = bubble("...", true);
+    you_typing();
     s_live = NULL;
     s_live_dots = NULL;
     s_turn = TURN_LISTENING;
@@ -1909,7 +1923,7 @@ void nav_chat_partial(const char *text)
 {
     bsp_display_lock(-1);
     if (s_turn == TURN_LISTENING && text && *text) {
-        lv_label_set_text(s_you, text);
+        you_set(text);
         follow();
     } else ESP_LOGI("nav", "live caption not shown (turn %d)", (int)s_turn);
     bsp_display_unlock();
@@ -1921,7 +1935,7 @@ void nav_chat_heard(const char *you)
     if (s_turn == TURN_NONE) nav_chat_listen();
     if (s_turn == TURN_LISTENING) start_reply();
     // the Mac's transcript replaces the rough caption (the dots still below it)
-    if (s_turn == TURN_REPLYING && s_you && you && *you) lv_label_set_text(s_you, you);
+    if (s_turn == TURN_REPLYING && s_you && you && *you) you_set(you);
     follow();
     bsp_display_unlock();
 }
@@ -1988,6 +2002,7 @@ void nav_chat_end(const char *you, const char *claude)
         // too short or cancelled: take your bubble back out
         row_delete(s_you);
         s_you = NULL;
+        s_you_dots = NULL;
         s_chat_count--;
         uint32_t n = lv_obj_get_child_count(s_chat_list);
         if (s_chat_count == 0) {
@@ -2009,12 +2024,12 @@ void nav_chat_end(const char *you, const char *claude)
         }
         make_room();
         maybe_timestamp();
-        s_you = bubble("...", true);
+        you_typing();
         s_chat_count++;
         s_turn = TURN_LISTENING;
     }
     if (s_turn == TURN_LISTENING) {
-        lv_label_set_text(s_you, you && *you ? you : "(not heard)");
+        you_set(you && *you ? you : "(not heard)");
         start_reply();
     }
     if (have_answer) chat_save(you && *you ? you : "(not heard)", claude);

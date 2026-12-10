@@ -50,7 +50,7 @@ static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 #define MAX_DRAFTS 8
 typedef struct { char id[24], title[48], source[12], question[168], to[40], kind[8]; int age; } witem_t;
 #define MAX_WATCHES 10
-typedef struct { char id[16], title[48], line[64], status[168]; } wwatch_t;   // your own watches (owner, 9 Dec)
+typedef struct { char id[16], title[48], line[96], status[168]; } wwatch_t;   // your own watches (owner, 9 Dec)
 typedef struct { char title[48], to[40]; bool done; int age; } wdraft_t;
 static struct {
     witem_t items[MAX_ITEMS];
@@ -840,6 +840,7 @@ static void open_watch_card(cmode_t m, const char *id, const char *text)
 // Watch it; the mic stays open for "yes", "no" or "check it hourly"
 void watch_propose(const char *id, const char *heard, const char *plan)
 {
+    nav_home();   // asked in Messages: the card closed at once behind it, with no buttons to tap (owner, 9 Dec)
     bsp_display_lock(-1);
     if (!s_card) build_card();
     snprintf(s_cur_id, sizeof(s_cur_id), "%s", id);
@@ -1218,13 +1219,34 @@ static lv_obj_t *two_lines(lv_obj_t *r, int x, const char *name, const char *sub
     lv_obj_set_width(l, w);
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(l, sub ? LV_ALIGN_TOP_LEFT : LV_ALIGN_LEFT_MID, x, sub ? 8 : 0);
+    // one line each: DOTS needs a set height, or the label wraps and grows
+    // up over the title (owner's photo, 9 Dec)
+    lv_obj_set_height(l, lv_font_get_line_height(&inter_semibold_26));
     if (sub) {
         lv_obj_t *s2 = label(r, &inter_semibold_16, 0x8A8A8A, sub);
         lv_obj_set_width(s2, w);
+        lv_obj_set_height(s2, lv_font_get_line_height(&inter_semibold_16));
         lv_label_set_long_mode(s2, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_align(s2, LV_ALIGN_BOTTOM_LEFT, x, -8);
     }
     return l;
+}
+// a watch: its title, then up to two grey lines under it; the row grows to fit
+static void watch_lines(lv_obj_t *r, int x, const char *name, const char *sub, int w)
+{
+    int th = lv_font_get_line_height(&inter_semibold_26), sh = lv_font_get_line_height(&inter_semibold_16);
+    lv_obj_t *l = label(r, &inter_semibold_26, 0xECECEC, name);
+    lv_obj_set_size(l, w, th);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_align(l, LV_ALIGN_TOP_LEFT, x, 10);
+    lv_obj_t *s2 = label(r, &inter_semibold_16, 0x8A8A8A, sub ? sub : "");
+    lv_obj_set_width(s2, w);
+    lv_obj_update_layout(s2);
+    int lines = lv_obj_get_height(s2) > sh + 2 ? 2 : 1;
+    lv_obj_set_height(s2, sh * lines);
+    lv_label_set_long_mode(s2, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_align(s2, LV_ALIGN_TOP_LEFT, x, 10 + th + 2);
+    lv_obj_set_height(r, 10 + th + 2 + sh * lines + 12);
 }
 static void chevron(lv_obj_t *r)
 {
@@ -1292,9 +1314,9 @@ static void list_fill(void)
             lv_obj_t *r = row(s_list, 72);
             lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_add_event_cb(r, watch_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-            lv_obj_t *dot = box(r, 10, 10, LV_RADIUS_CIRCLE, 0x8E8E93);
-            lv_obj_align(dot, LV_ALIGN_LEFT_MID, W_PAD + 10, 0);
-            two_lines(r, W_PAD + 46, w->title, w->line, 340);
+            watch_lines(r, W_PAD + 46, w->title, w->line, 300);
+            lv_obj_t *dot = box(r, 10, 10, LV_RADIUS_CIRCLE, 0x8E8E93);   // level with the title
+            lv_obj_align(dot, LV_ALIGN_TOP_LEFT, W_PAD + 10, 10 + (lv_font_get_line_height(&inter_semibold_26) - 10) / 2);
             chevron(r);
         }
         {
@@ -1442,14 +1464,17 @@ static void swipe_tick(void)
     lv_indev_get_point(in, &p);
     bool pressed = lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED;
     uint32_t t = lv_tick_get();
-    if (pressed && !down) {   // a new touch: only from the bottom of the page
+    if (pressed && !down) {   // a new touch: like Messages, from anywhere (owner, 9 Dec)
         down = true;
         active = false;
         p0 = p;
         s_sheet_drag = false;
         gp_track_reset(&tr);
         gp_track(&tr, t, p.y);
-        if (p.y < 360) down = false, s_sheet_drag = false;   // not ours; wait for the release
+        // the list scrolls first: the swipe takes over once it's at its end
+        // (the draft keeps its bottom edge: its text scrolls and has buttons)
+        bool ours = s_view == W_CARD || (s_view == W_LIST && lv_obj_get_scroll_bottom(s_list) <= 2) || p.y >= 360;
+        if (!ours) down = false, s_sheet_drag = false;   // not ours; wait for the release
         if (!down) { active = false; down = true; p0.y = -1000; }
         return;
     }

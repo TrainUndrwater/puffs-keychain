@@ -164,6 +164,11 @@ uint32_t audio_dropped_bytes(void) { return atomic_load(&s_dropped); }
 
 esp_err_t audio_init(void)
 {
+    // the question buffer (~1 MB for 30 s) is taken at boot, while PSRAM is
+    // still in one piece: taken on the first ask, after the pal's frames had
+    // split PSRAM up, it failed and every ask sent 0 samples (9 Dec)
+    if (!s_ptt) s_ptt = heap_caps_malloc(PTT_MAX_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    ESP_LOGI(TAG, "question buffer %u KB: %s", (unsigned)(PTT_MAX_SAMPLES * sizeof(int16_t) / 1024), s_ptt ? "ok" : "FAILED");
 #if CONFIG_PUFFS_SPEAKER
     s_spk = bsp_audio_codec_speaker_init();
 #else
@@ -209,6 +214,7 @@ int audio_voice_run_ms(void) { return atomic_load(&s_voice_run_ms); }
 void audio_ptt_begin(void)
 {
     if (!s_ptt) s_ptt = heap_caps_malloc(PTT_MAX_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (!s_ptt) ESP_LOGE(TAG, "no question buffer: PSRAM largest block %u KB", (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
     s_ptt_n = 0;
     atomic_store(&s_ptt_on, s_ptt != NULL);
 }
