@@ -290,10 +290,10 @@ menu "Puffs keychain recorder"
             default ""
             help
                 On the away network every request to the bridge is signed
-                with this key (HMAC-SHA256 over method, path, time and a
-                one-time nonce) instead of sending the home token. The bridge
-                checks it on its away port only. Separate from the home token
-                so it can be changed on its own. See docs/AWAY.md.
+                with this key and every body, both ways, is sealed with
+                AES-256-GCM keyed from it (seal.h). The home token is never
+                sent there. Separate from the home token so it can be
+                changed on its own. See docs/AWAY.md.
         config PUFFS_TALK_MAX_SEC
             int "Longest question (seconds)"
             default 30

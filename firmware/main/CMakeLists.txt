@@ -15,6 +15,7 @@ idf_component_register(
         "vplay.c"
         "selftest.c"
         "sync.c"
+        "seal.c"
         "talk.c"
         "voices.c"
         "watch.c" "app_icons.c" "weather_card.c" "inter_regular_80_num.c"

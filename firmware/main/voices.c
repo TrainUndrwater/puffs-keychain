@@ -28,28 +28,30 @@ int voices_current(void) { return s_cur; }
 bool voices_busy(void) { return s_busy; }
 
 #if CONFIG_PUFFS_MILESTONE >= 5
-static esp_http_client_handle_t client(const char *path, esp_http_client_method_t m)
+static esp_http_client_handle_t client(const char *path, esp_http_client_method_t m, sync_seal_t **seal)
 {
     char url[160];
     snprintf(url, sizeof(url), "%s%s", sync_bridge_url(), path);
     esp_http_client_config_t cfg = { .url = url, .method = m, .timeout_ms = 8000, .buffer_size = 2048 };
     sync_http_tls(&cfg);
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
-    sync_http_auth(c, m, url);
+    sync_http_auth(c, m, url, false, seal);
     return c;
 }
 
 static void list_task(void *arg)
 {
-    esp_http_client_handle_t c = client("/voices", HTTP_METHOD_GET);
+    sync_seal_t *seal = NULL;
+    esp_http_client_handle_t c = client("/voices", HTTP_METHOD_GET, &seal);
     char *buf = heap_caps_calloc(1, 1024, MALLOC_CAP_SPIRAM);
     int got = 0;
     if (c && buf && esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 &&
         esp_http_client_get_status_code(c) == 200) {
         int k;
-        while (got < 1023 && (k = esp_http_client_read(c, buf + got, 1023 - got)) > 0) got += k;
+        while (got < 1023 && (k = sync_http_read(c, seal, buf + got, 1023 - got)) > 0) got += k;
     }
     if (c) esp_http_client_cleanup(c);
+    sync_http_done(&seal);
     cJSON *j = got > 0 ? cJSON_Parse(buf) : NULL;
     const cJSON *arr = cJSON_GetObjectItem(j, "voices"), *cur = cJSON_GetObjectItem(j, "current");
     if (cJSON_IsArray(arr)) {
@@ -80,7 +82,8 @@ static void pick_task(void *arg)
     int i = s_pick;
     char path[48];
     snprintf(path, sizeof(path), "/voice?id=%s", s_id[i]);
-    esp_http_client_handle_t c = client(path, HTTP_METHOD_POST);
+    sync_seal_t *seal = NULL;
+    esp_http_client_handle_t c = client(path, HTTP_METHOD_POST, &seal);
     // the whole hello is fetched into PSRAM first, then played in one go:
     // playing it as it arrived stuttered whenever Wi-Fi hiccuped (owner, 9 Dec)
     const int cap = 16000 * 2 * 6;   // up to 6 s
@@ -92,7 +95,7 @@ static void pick_task(void *arg)
         ok = true;
         s_cur = i;
         int k;
-        while (got < cap && (k = esp_http_client_read(c, (char *)clip + got, cap - got)) > 0) got += k;
+        while (got < cap && (k = sync_http_read(c, seal, (char *)clip + got, cap - got)) > 0) got += k;
     }
     if (got >= 2 && !talk_busy()) {   // an ask started meanwhile: don't talk over it
         spk = true;
@@ -102,6 +105,7 @@ static void pick_task(void *arg)
     heap_caps_free(clip);
     if (spk) audio_speaker_on(false);
     if (c) esp_http_client_cleanup(c);
+    sync_http_done(&seal);
     ESP_LOGI(TAG, "voice %s %s", s_name[i], ok ? "chosen" : "not set (Mac not answering)");
     s_busy = false;
     vTaskDelete(NULL);

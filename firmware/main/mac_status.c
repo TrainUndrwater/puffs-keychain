@@ -87,7 +87,7 @@ static void poll_task(void *arg)
 {
     static char body[BODY_MAX];
     char url[160];
-    snprintf(url, sizeof(url), "%s/status", sync_bridge_url());
+    sync_seal_t *seal = NULL;
     int failures = 0;
     for (;;) {
         // 5 s when in use, 20 s when idle; a touch while idle polls again within 5 s
@@ -105,22 +105,26 @@ static void poll_task(void *arg)
             }
             continue;
         }
+        snprintf(url, sizeof(url), "%s/status", sync_bridge_url());   // home or away, as of now
         esp_http_client_config_t cfg = { .url = url, .timeout_ms = 3000 };
         sync_http_tls(&cfg);
         esp_http_client_handle_t c = esp_http_client_init(&cfg);
-        sync_http_auth(c, HTTP_METHOD_GET, url);
+        sync_http_auth(c, HTTP_METHOD_GET, url, false, &seal);
         bool ok = false;
         if (esp_http_client_open(c, 0) == ESP_OK) {
             esp_http_client_fetch_headers(c);
             if (esp_http_client_get_status_code(c) == 200) {
                 int n = 0, k;
-                while (n < BODY_MAX - 1 && (k = esp_http_client_read(c, body + n, BODY_MAX - 1 - n)) > 0) n += k;
+                while (n < BODY_MAX - 1 && (k = sync_http_read(c, seal, body + n, BODY_MAX - 1 - n)) > 0) n += k;
                 body[n] = 0;
-                apply(body);
-                ok = true;
+                if (sync_http_complete(seal) || n == BODY_MAX - 1) {
+                    apply(body);
+                    ok = true;
+                }
             }
         }
         esp_http_client_cleanup(c);
+        sync_http_done(&seal);
         if (ok) {
             if (failures >= 3) storage_event("mac: bridge answering again");
             failures = 0;

@@ -27,7 +27,7 @@
 #include "esp_attr.h"
 #include "esp_random.h"
 #include "esp_crt_bundle.h"
-#include "mbedtls/md.h"
+#include "seal.h"
 #include <time.h>
 #include "bsp/esp-bsp.h"
 #include "lvgl.h"
@@ -62,47 +62,155 @@ static void use_net(int n)
     esp_wifi_set_config(WIFI_IF_STA, &wc);
 }
 
+static bool away_ready(void);
 bool sync_away(void) { return s_net == 1; }
 
 const char *sync_bridge_url(void)
 {
-    return s_net == 1 && CONFIG_PUFFS_BRIDGE_URL_AWAY[0] ? CONFIG_PUFFS_BRIDGE_URL_AWAY : CONFIG_PUFFS_BRIDGE_URL;
+    if (s_net != 1) return CONFIG_PUFFS_BRIDGE_URL;
+    // Away: only the https away address, and only with a signing key. Otherwise
+    // nowhere (a closed local port), so the home address and its token are
+    // never tried on someone else's network.
+    return away_ready() ? CONFIG_PUFFS_BRIDGE_URL_AWAY : "http://127.0.0.1:9";
 }
 
 void sync_http_tls(esp_http_client_config_t *cfg)
 {
     cfg->crt_bundle_attach = esp_crt_bundle_attach;   // only used for https URLs
+    // every away request starts with a TLS handshake over the phone's connection
+    if (s_net == 1 && cfg->timeout_ms < 8000) cfg->timeout_ms = 8000;
 }
 
-static bool away_signing(void)
+// Away settings complete: an https address and a 32+ character key.
+static bool away_ready(void)
 {
-    return s_net == 1 && CONFIG_PUFFS_BRIDGE_URL_AWAY[0] && strlen(CONFIG_PUFFS_AWAY_KEY) >= 32;
+    return strncmp(CONFIG_PUFFS_BRIDGE_URL_AWAY, "https://", 8) == 0 && strlen(CONFIG_PUFFS_AWAY_KEY) >= 32;
 }
 
-void sync_http_auth(esp_http_client_handle_t c, esp_http_client_method_t m, const char *url)
+struct sync_seal {
+    seal_t s;
+    uint8_t rec[4 + SEAL_REC + 16], plain[SEAL_REC];
+    int have, pos;
+    bool rx_started, bad;
+};
+
+void sync_http_done(sync_seal_t **seal)
+{
+    if (!seal || !*seal) return;
+    seal_free(&(*seal)->s);
+    memset((*seal)->plain, 0, sizeof((*seal)->plain));
+    heap_caps_free(*seal);
+    *seal = NULL;
+}
+
+void sync_http_auth(esp_http_client_handle_t c, esp_http_client_method_t m, const char *url,
+                    bool body, sync_seal_t **seal)
 {
     if (!c) return;
-    if (!away_signing()) {
+    if (s_net != 1) {
+        sync_http_done(seal);
         esp_http_client_set_header(c, "X-Puffs-Token", CONFIG_PUFFS_SYNC_TOKEN);
         return;
     }
-    esp_http_client_delete_header(c, "X-Puffs-Token");   // the home token never leaves home
-    const char *p = strstr(url, "://");
-    p = p ? strchr(p + 3, '/') : NULL;
-    if (!p) p = "/";
-    uint8_t rnd[16], mac[32];
+    // On the away network the home token is never sent, whatever is configured.
+    esp_http_client_delete_header(c, "X-Puffs-Token");
+    esp_http_client_delete_header(c, "X-Puffs-Auth");
+    if (!seal || !away_ready()) return;   // unsigned: the bridge will refuse it
+    sync_seal_t *sl = *seal;
+    if (sl) seal_free(&sl->s);
+    else sl = *seal = heap_caps_malloc(sizeof(*sl), MALLOC_CAP_SPIRAM);
+    if (!sl) return;
+    sl->have = sl->pos = 0;
+    sl->rx_started = sl->bad = false;
+    const char *path = strstr(url, "://");
+    path = path ? strchr(path + 3, '/') : NULL;
+    if (!path) path = "/";
+    uint8_t rnd[16];
+    char hdr[128];
     esp_fill_random(rnd, sizeof(rnd));
-    char nonce[33], hex[65], msg[320], hdr[128];
-    for (int i = 0; i < 16; i++) sprintf(nonce + 2 * i, "%02x", rnd[i]);
-    long long ts = (long long)time(NULL);
-    int n = snprintf(msg, sizeof(msg), "v1\n%s\n%s\n%lld\n%s", m == HTTP_METHOD_POST ? "POST" : "GET", p, ts, nonce);
-    if (n < 0 || n >= (int)sizeof(msg)) n = sizeof(msg) - 1;
-    mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
-                    (const unsigned char *)CONFIG_PUFFS_AWAY_KEY, strlen(CONFIG_PUFFS_AWAY_KEY),  // puffs-allow-secret (setting name only)
-                    (const unsigned char *)msg, n, mac);
-    for (int i = 0; i < 32; i++) sprintf(hex + 2 * i, "%02x", mac[i]);
-    snprintf(hdr, sizeof(hdr), "v1 %lld %s %s", ts, nonce, hex);
-    esp_http_client_set_header(c, "X-Puffs-Auth", hdr);
+    if (seal_begin(&sl->s, CONFIG_PUFFS_AWAY_KEY, m == HTTP_METHOD_POST ? "POST" : "GET", path, body,  // puffs-allow-secret (setting name only)
+                   (long long)time(NULL), rnd, hdr, sizeof(hdr))) {
+        esp_http_client_set_header(c, "X-Puffs-Auth", hdr);
+    } else {
+        sl->bad = true;
+    }
+}
+
+int sync_http_len(sync_seal_t *seal, int n)
+{
+    return seal && n > 0 ? (int)seal_sealed_len(n) : n;
+}
+
+static bool write_all(esp_http_client_handle_t c, const void *data, int n)
+{
+    for (int off = 0; off < n;) {
+        int k = esp_http_client_write(c, (const char *)data + off, n - off > 4096 ? 4096 : n - off);
+        if (k <= 0) return false;
+        off += k;
+    }
+    return true;
+}
+
+int sync_http_record(sync_seal_t *seal, const void *data, int n, bool last, const uint8_t **out)
+{
+    if (!seal || seal->bad) return 0;
+    *out = seal->rec;
+    return (int)seal_record(&seal->s, data, n, last, seal->rec);
+}
+
+bool sync_http_write(esp_http_client_handle_t c, sync_seal_t *seal, const void *data, int n, bool last)
+{
+    if (n <= 0) return true;
+    if (!seal) return s_net != 1 && write_all(c, data, n);   // away, nothing goes out unsealed
+    for (int off = 0; off < n;) {
+        int part = n - off > SEAL_REC ? SEAL_REC : n - off;
+        const uint8_t *rec;
+        int k = sync_http_record(seal, (const uint8_t *)data + off, part, last && off + part == n, &rec);
+        if (!k || !write_all(c, rec, k)) return false;
+        off += part;
+    }
+    return true;
+}
+
+static bool read_all(esp_http_client_handle_t c, uint8_t *buf, int n)
+{
+    int got = 0, k;
+    while (got < n && (k = esp_http_client_read(c, (char *)buf + got, n - got)) > 0) got += k;
+    return got == n;
+}
+
+int sync_http_read(esp_http_client_handle_t c, sync_seal_t *seal, char *buf, int len)
+{
+    if (!seal) return s_net == 1 ? -1 : esp_http_client_read(c, buf, len);   // away, nothing is read unsealed
+    if (seal->bad) return -1;
+    while (seal->pos == seal->have) {
+        if (seal_rx_complete(&seal->s)) return 0;
+        if (!seal->rx_started) {
+            uint8_t ns[SEAL_NS];
+            if (!read_all(c, ns, sizeof(ns)) || !seal_rx_begin(&seal->s, ns, esp_http_client_get_status_code(c))) goto bad;
+            seal->rx_started = true;
+        }
+        int n;
+        if (!read_all(c, seal->rec, 4) || (n = seal_rx_len(seal->rec)) < 0 ||
+            !read_all(c, seal->rec + 4, n + 16) ||
+            !seal_rx_record(&seal->s, seal->rec, seal->rec + 4, seal->plain, NULL)) goto bad;
+        seal->have = n;
+        seal->pos = 0;
+    }
+    int k = seal->have - seal->pos;
+    if (k > len) k = len;
+    memcpy(buf, seal->plain + seal->pos, k);
+    seal->pos += k;
+    return k;
+bad:
+    if (!seal->bad) ESP_LOGW(TAG, "away: an answer was cut short or failed its check; dropped");
+    seal->bad = true;
+    return -1;
+}
+
+bool sync_http_complete(sync_seal_t *seal)
+{
+    return seal ? !seal->bad && seal_rx_complete(&seal->s) && seal->pos == seal->have : s_net != 1;
 }
 
 static void home_scan_tick(void *arg)

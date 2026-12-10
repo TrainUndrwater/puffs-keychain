@@ -93,17 +93,18 @@ static void caption_task(void *arg)
     esp_http_client_config_t cfg = { .url = url, .timeout_ms = 1500, .keep_alive_enable = true };
     sync_http_tls(&cfg);
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    sync_seal_t *seal = NULL;
     char *last = s_last;
     last[0] = 0;
     while (s_busy && !s_released) {
         vTaskDelay(pdMS_TO_TICKS(700));
         if (s_released) continue;
-        sync_http_auth(c, HTTP_METHOD_GET, url);   // a fresh signature each time when away
+        sync_http_auth(c, HTTP_METHOD_GET, url, false, &seal);   // a fresh signature each time when away
         if (esp_http_client_open(c, 0) != ESP_OK) continue;
         char text[208];
         int n = 0;
         if (esp_http_client_fetch_headers(c) >= 0 && esp_http_client_get_status_code(c) == 200)
-            n = esp_http_client_read(c, text, sizeof(text) - 1);
+            n = sync_http_read(c, seal, text, sizeof(text) - 1);
         esp_http_client_close(c);
         if (n <= 0 || s_released) continue;
         text[n] = 0;
@@ -115,6 +116,7 @@ static void caption_task(void *arg)
         }
     }
     esp_http_client_cleanup(c);
+    sync_http_done(&seal);
     vTaskDeleteWithCaps(NULL);
 }
 
@@ -129,8 +131,11 @@ static void set_caption(const char *text, size_t n)
     app_post(EV_TALK_CAPTION, 0);
 }
 
+// Away from home the question and the answer are sealed (sync.h); NULL at home.
+static sync_seal_t *s_ask_seal;
+
 // One HTTP chunk of the upload.
-static bool send_chunk(esp_http_client_handle_t c, const void *data, size_t len)
+static bool send_raw_chunk(esp_http_client_handle_t c, const void *data, size_t len)
 {
     char head[12];
     int h = snprintf(head, sizeof(head), "%x\r\n", (unsigned)len);
@@ -139,11 +144,30 @@ static bool send_chunk(esp_http_client_handle_t c, const void *data, size_t len)
            esp_http_client_write(c, "\r\n", 2) == 2;
 }
 
+// A piece of the question (len 0 = the end). Away, it goes out as sealed
+// records, and the end is a sealed "last" record so a cut-off question is refused.
+static bool send_chunk(esp_http_client_handle_t c, const void *data, size_t len)
+{
+    if (!s_ask_seal) return !sync_away() && send_raw_chunk(c, data, len);   // away, nothing goes out unsealed
+    const uint8_t *rec;
+    if (len == 0) {
+        int k = sync_http_record(s_ask_seal, NULL, 0, true, &rec);
+        return k && send_raw_chunk(c, rec, k) && send_raw_chunk(c, NULL, 0);
+    }
+    for (size_t off = 0; off < len;) {
+        size_t part = len - off > 4096 ? 4096 : len - off;
+        int k = sync_http_record(s_ask_seal, (const uint8_t *)data + off, part, false, &rec);
+        if (!k || !send_raw_chunk(c, rec, k)) return false;
+        off += part;
+    }
+    return true;
+}
+
 // Reads exactly n bytes (or fewer at the end of the stream).
 static int read_full(esp_http_client_handle_t c, uint8_t *buf, int n)
 {
     int got = 0, k;
-    while (got < n && (k = esp_http_client_read(c, (char *)buf + got, n - got)) > 0) got += k;
+    while (got < n && (k = sync_http_read(c, s_ask_seal, (char *)buf + got, n - got)) > 0) got += k;
     return got;
 }
 
@@ -294,7 +318,7 @@ static void talk_task(void *arg)
         sync_http_tls(&cfg);
         c = esp_http_client_init(&cfg);
         esp_http_client_set_header(c, "Content-Type", "audio/wav");
-        sync_http_auth(c, HTTP_METHOD_POST, url);   // a fresh signature for every try (single use when away)
+        sync_http_auth(c, HTTP_METHOD_POST, url, true, &s_ask_seal);   // a fresh signature for every try (single use when away)
         esp_http_client_set_header(c, "X-Puffs-Session", s_session);
         if (audio_incognito()) esp_http_client_set_header(c, "X-Puffs-Silent", "1");   // no voice made on the Mac
 
@@ -313,7 +337,7 @@ static void talk_task(void *arg)
         bool ok = send_chunk(c, hdr, sizeof(hdr));
         if (!caption_up) {
             caption_up = true;
-            xTaskCreateWithCaps(caption_task, "caption", 4096, NULL, 4, NULL, MALLOC_CAP_SPIRAM);   // stacks in PSRAM: internal RAM is for Wi-Fi
+            xTaskCreateWithCaps(caption_task, "caption", 8192, NULL, 4, NULL, MALLOC_CAP_SPIRAM);   // stacks in PSRAM: internal RAM is for Wi-Fi; 8 KB because away each poll is a TLS handshake plus the seal
         }
         size_t sent = 0;
         for (;;) {
@@ -361,6 +385,7 @@ static void talk_task(void *arg)
     }
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
+    sync_http_done(&s_ask_seal);
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
     ESP_LOGI(TAG, "ask %s: %u samples captured, %u sent%s", result == 1 ? "answered" : result == 2 ? "dropped (too short)" : "failed",
              (unsigned)s_total, (unsigned)(s_total), *s_err ? "" : "");

@@ -91,14 +91,15 @@ static volatile bool s_cv_part_new;    // the draft conversation is open (the wo
 static volatile bool s_poll_now;
 
 // ------------------------------------------------------------------ http
-static esp_http_client_handle_t client(const char *path, esp_http_client_method_t m, int timeout)
+static esp_http_client_handle_t client(const char *path, esp_http_client_method_t m, int timeout,
+                                       bool body, sync_seal_t **seal)
 {
     char url[200];
     snprintf(url, sizeof(url), "%s%s", sync_bridge_url(), path);
     esp_http_client_config_t cfg = { .url = url, .method = m, .timeout_ms = timeout, .buffer_size = 2048 };
     sync_http_tls(&cfg);
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
-    sync_http_auth(c, m, url);
+    sync_http_auth(c, m, url, body, seal);
     return c;
 }
 
@@ -106,27 +107,25 @@ static esp_http_client_handle_t client(const char *path, esp_http_client_method_
 static int request(const char *path, esp_http_client_method_t m, const void *head, int hlen,
                    const void *body2, int blen, char *out, int cap, int timeout)
 {
-    esp_http_client_handle_t c = client(path, m, timeout);
+    sync_seal_t *seal = NULL;
+    if (hlen < 0) hlen = 0;
+    if (blen < 0) blen = 0;
+    esp_http_client_handle_t c = client(path, m, timeout, hlen + blen > 0, &seal);
     if (!c) return -1;
     int got = -1;
-    if (esp_http_client_open(c, hlen + blen) == ESP_OK) {
-        bool ok = true;
-        for (int off = 0; ok && off < hlen;) {
-            int k = esp_http_client_write(c, (const char *)head + off, hlen - off);
-            if (k <= 0) ok = false; else off += k;
-        }
-        for (int off = 0; ok && off < blen;) {
-            int k = esp_http_client_write(c, (const char *)body2 + off, blen - off > 4096 ? 4096 : blen - off);
-            if (k <= 0) ok = false; else off += k;
-        }
+    // away from home the body goes out sealed (a little longer), and the answer is opened
+    if (esp_http_client_open(c, sync_http_len(seal, hlen) + sync_http_len(seal, blen)) == ESP_OK) {
+        bool ok = sync_http_write(c, seal, head, hlen, blen == 0) && sync_http_write(c, seal, body2, blen, true);
         if (ok && esp_http_client_fetch_headers(c) >= 0 && esp_http_client_get_status_code(c) == 200) {
             got = 0;
             int k;
-            while (got < cap - 1 && (k = esp_http_client_read(c, out + got, cap - 1 - got)) > 0) got += k;
+            while (got < cap - 1 && (k = sync_http_read(c, seal, out + got, cap - 1 - got)) > 0) got += k;
             out[got] = 0;
+            if (!sync_http_complete(seal) && got < cap - 1) got = -1;   // cut short or forged: not an answer
         }
     }
     esp_http_client_cleanup(c);
+    sync_http_done(&seal);
     return got;
 }
 

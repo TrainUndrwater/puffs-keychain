@@ -20,10 +20,35 @@ bool sync_connected(void);
 bool sync_enabled(void);   // Wi-Fi switched on (may still be joining)
 bool sync_away(void);      // joined to the away network (phone hotspot), not home Wi-Fi
 const char *sync_bridge_url(void);   // the Mac bridge address for the network we're on
-// Call before every request to the bridge (again before each reopen): at home it
-// adds the X-Puffs-Token header; on the away network, an X-Puffs-Auth signature
-// (one-time, so it must be redone per request). url = the full request URL.
-void sync_http_auth(esp_http_client_handle_t c, esp_http_client_method_t m, const char *url);
+// Talking to the bridge. At home a request carries the X-Puffs-Token header and
+// nothing else changes. On the away network it's signed (X-Puffs-Auth, single
+// use) and every body, both ways, is sealed with the away key (seal.h): the home
+// token is never sent there, and nothing is sent at all if the away settings
+// are incomplete.
+//
+//   sync_seal_t *seal = NULL;
+//   sync_http_auth(c, method, url, has_body, &seal);   // before EVERY open, also a retry
+//   open with sync_http_len(seal, n) as the length; send with sync_http_write
+//   (or sync_http_record for a streamed upload); read with sync_http_read
+//   sync_http_done(&seal);
+//
+// seal stays NULL at home, and every call accepts NULL and then does the plain thing.
+typedef struct sync_seal sync_seal_t;
+void sync_http_auth(esp_http_client_handle_t c, esp_http_client_method_t m, const char *url,
+                    bool body, sync_seal_t **seal);
+// Length on the wire of one sync_http_write of n bytes (n itself at home).
+int sync_http_len(sync_seal_t *seal, int n);
+// Sends n bytes of body; last = nothing follows. False if the connection broke.
+bool sync_http_write(esp_http_client_handle_t c, sync_seal_t *seal, const void *data, int n, bool last);
+// For a streamed upload: seals up to 4096 bytes and gives back the record to
+// send (valid until the next call). 0 on error. Only when seal isn't NULL.
+int sync_http_record(sync_seal_t *seal, const void *data, int n, bool last, const uint8_t **out);
+// Like esp_http_client_read: bytes read, 0 at the end, below 0 on failure. Away,
+// that is the opened answer; a forged or cut-short answer gives -1 from then on.
+int sync_http_read(esp_http_client_handle_t c, sync_seal_t *seal, char *buf, int len);
+// After reading: true at home; away, only if the whole answer arrived intact.
+bool sync_http_complete(sync_seal_t *seal);
+void sync_http_done(sync_seal_t **seal);
 // Lets a bridge request use https (the away address): attaches the CA bundle.
 void sync_http_tls(esp_http_client_config_t *cfg);
 int sync_rssi(void);   // dBm of the access point, 0 when not connected

@@ -1,6 +1,6 @@
 ---
 title: Puffs away from home (design, 2026-12-10)
-status: Option A chosen 2026-12-10 and built (off until set up); not yet tested on a hotspot
+status: Option A chosen 2026-12-10 and built with sealed requests (off until set up); not yet tested on a hotspot
 ---
 # Puffs away from home
 
@@ -45,22 +45,56 @@ status: Option A chosen 2026-12-10 and built (off until set up); not yet tested 
   - Adds a server to look after, and the relay sees the bridge traffic unless it's also TLS. Not recommended.
 
 ## How Option A is built
+- Two locks, one inside the other
+  - Outer: https to the Mac's ts.net address. Tailscale's relays pass it through; it ends on the Mac.
+  - Inner: every request is signed and every body, both ways, is sealed with AES-256-GCM. Keys come from the away key by HMAC-SHA-256.
+    - No public-key step is involved, so the inner lock doesn't rest on elliptic curves or any other maths a quantum computer (or the December 2026 findings) threatens.
+    - If https were broken or a certificate forged, requests and answers still couldn't be read, changed, replayed or cut short.
+    - Format: firmware/main/seal.h. The keychain's C code is checked byte for byte against the Mac's Python (companion/tests/seal_host_test.c).
 - Bridge (companion/puffs_away.py)
-  - With "away_key" (32+ chars) in ~/.config/puffs/config.json, a second port opens on 127.0.0.1:8767 ("away_port"; 8766 is the Kokoro voice) only.
+  - With "away_key" (32+ chars) in ~/.config/puffs/config.json, a second port opens on 127.0.0.1:8767 ("away_port") only.
   - Funnel forwards https://<mac>.<tailnet>.ts.net to it. The home port and its home-network rule don't change.
-  - The away port takes only signed requests (header X-Puffs-Auth: v1 time nonce HMAC-SHA256 of method, path, time, nonce).
-    - The home token is refused there. Time must be within 2 minutes, and each nonce works once.
-    - After 10 bad requests in 10 minutes it refuses bad ones quietly for 15 minutes; signed ones still pass. The Mac-only /task route is off.
-- Keychain (sync.c)
-  - On the away network with CONFIG_PUFFS_BRIDGE_URL_AWAY and CONFIG_PUFFS_AWAY_KEY set, every bridge request is signed and the home token is never sent.
+  - The home token is refused there. A signature works once, within 2 minutes, and never if made before the bridge last started.
+  - The signature covers the method, path, time, nonce and whether a body follows. The HTTP status of an answer is sealed in too.
+  - After 10 bad requests in 10 minutes it refuses bad ones quietly for 15 minutes; signed ones still pass.
+  - At most 8 requests at once; a stalled one is dropped after 30 s. The Mac-only /task route is off.
+- Keychain (sync.c, seal.c)
+  - On the away network the home token is never sent, and the home address is never tried.
+  - With the away settings incomplete (no https address, or a key under 32 chars) nothing is sent at all.
+  - Nothing unsealed is ever read as an answer there.
   - https uses ESP-IDF's certificate bundle. Add config/away.cfg to the build so TLS buffers use PSRAM.
 - Tests: companion/tests/test_away.py.
+
+## Why this shape (security review, 10 Dec 2026)
+- The news
+  - 2 Dec 2026: the NSA, CISA and eight large companies said to speed up the move to post-quantum cryptography, after AI labs disclosed new mathematics against some public-key systems.
+  - Nothing is confirmed broken. The flagged families include 256-bit elliptic curves (P-256, and by most readings X25519 and Ed25519).
+  - Symmetric cryptography (AES-256, SHA-2, HMAC) isn't affected; the advice there is only "use 256-bit keys".
+  - The general advice is hybrid key exchange (X25519 + ML-KEM-768). WireGuard and OpenVPN also point people to their pre-shared-key options meanwhile.
+- What that means here
+  - The keychain's https can only do the flagged curves. Espressif's post-quantum TLS (esp-pqc) needs ESP-IDF 6; this firmware is on 5.5.
+  - Let's Encrypt certificates for ts.net names are P-256 today, and browsers stop trusting P-256 chains in March 2027, so that will change under us.
+  - So https is treated as a wrapper that may fail, and the inner lock carries the security. It uses a pre-shared 256-bit key and symmetric algorithms only.
+  - When the firmware moves to ESP-IDF 6, turn on hybrid TLS as well; nothing here needs to change.
+- What the inner lock doesn't give
+  - Forward secrecy: someone who records traffic and later gets the away key (from the Mac or the keychain's flash) can read the recordings. See "Lost keychain".
+  - Hiding that requests happen, how big they are, or their path (/ask, /status): those stay visible to whoever can see inside https.
+
+## Lost keychain
+- The keychain's flash holds, unencrypted: home Wi-Fi name and password, hotspot name and password, the home token and the away key.
+- What a finder can do: talk to Puffs from anywhere (ask about mail, calendar, notes; save drafts and list items). It can never send mail.
+- What to do: change "away_key" in config.json and restart the bridge (the away address is dead at once), change "token", and change the two Wi-Fi passwords.
+- Options to shrink this, not built:
+  - A one-line "lost keychain" command on the Mac that swaps both keys and restarts the bridge.
+  - An away mode with fewer powers (for example no mail reading unless at home).
+  - ESP32 flash encryption, so the keys can't be read out of a stolen keychain. It burns one-time fuses: it can't be undone, and a mistake can brick the board.
 
 ## Setting it up (once)
 - On the Mac
   - Install Tailscale from tailscale.com or the Mac App Store and sign in.
   - Make a key: python3 -c "import secrets; print(secrets.token_urlsafe(32))". Put it in config.json as "away_key", then restart the bridge.
   - Run: tailscale funnel --bg --https=443 localhost:8767. The first time it opens a page to turn on HTTPS and Funnel for the tailnet.
+  - Check it from the Mac: python3 companion/puffs_away.py check https://<mac>.<tailnet>.ts.net (signs a request, opens the sealed answer).
   - It prints the https://<mac>.<tailnet>.ts.net address. Turn it off with the same command plus "off".
 - On the keychain (config/secrets.cfg)
   - CONFIG_PUFFS_WIFI2_SSID and CONFIG_PUFFS_WIFI2_PASSWORD: the phone hotspot (iPhone: Maximize Compatibility on).
@@ -77,13 +111,18 @@ status: Option A chosen 2026-12-10 and built (off until set up); not yet tested 
 - Phone model (iPhone or Android) and hotspot name. The hotspot must offer 2.4 GHz (iPhone: turn on Maximize Compatibility).
 - Is Tailscale already installed on the Mac?
 
-## Left for the security review
-- The ts.net name shows up in public certificate logs, so expect scanners; they get 401s and go unlogged once the quiet period starts.
-- The away key sits in the keychain's flash unencrypted; a stolen keychain means changing away_key.
-- Request bodies aren't signed; TLS protects them in transit.
+## Still open
+- Not yet tried on a real hotspot through Funnel (needs Tailscale on the Mac).
+- The Tailscale account is now part of the picture: use two-factor sign-in on it, and keep Tailscale on 1.106.4 or later (hybrid post-quantum between Tailscale devices).
+- The ts.net name shows up in public certificate logs, so expect scanners; they get 401s, unlogged once the quiet period starts.
+- The keychain's clock must be within 2 minutes of the Mac's (it sets itself from the internet on joining Wi-Fi).
 
 ## Sources
 - MicroLink Tailscale client: https://components.espressif.com/components/fugo101/microlink/versions/3.2.2/readme
 - ESP32-S3 Tailscale field test: https://lilting.ch/en/articles/m5stack-cores3-tailscale-direct-voice-server
 - ESPHome WireGuard component: https://components.espressif.com/components/esphome/wireguard
 - Tailscale Funnel CLI: https://tailscale.com/docs/reference/tailscale-cli/funnel
+- NSA advisory and what followed, timeline: https://www.precursorsecurity.com/blog/ai-cryptography-discoveries-post-quantum-live-updates
+- Cloudflare, "Post-quantum cryptography is still safe": https://blog.cloudflare.com/pq-is-still-safe/
+- Espressif post-quantum on ESP32 (needs ESP-IDF 6): https://developer.espressif.com/blog/2026/10/esp32-post-quantum-cryptography/
+- Tailscale 1.106 hybrid handshakes: https://lilting.ch/en/articles/tailscale-1-106-post-quantum-hybrid-handshake
