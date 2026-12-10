@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the user guide: docs/GUIDE.md, docs/guide.html, docs/guide-images/ and README.md.
+"""Build the full manual: docs/GUIDE.md and docs/guide-images/ (README.md is hand-written; guide.html comes from build_showcase.py).
 
     pip3 install pillow
     python3 tools/build_guide.py
@@ -9,7 +9,7 @@ keychain's size) from the pal sprite sheets in avatar/sheets/ and the app
 icons in firmware/main/app_icons.c (read only). guide.html has every picture
 written straight into the page (no script needed, so it shows up in any
 viewer), and GUIDE.md points at the same pictures saved in docs/guide-images/.
-README.md is README_HEAD + the guide + README_TAIL. Run it again whenever a
+README.md is written by hand now. Run it again whenever a
 feature or a sheet changes.
 """
 import base64
@@ -420,8 +420,6 @@ def section_rows():
          "Stops it mid-sentence with two falling notes. You stay on home; the drawer doesn't open."),
         ("swipe-down", "Swipe down on home", ["chat"],
          "Opens Chat on your latest exchange."),
-        ("tap", "Tap the pal", ["hearts"],
-         "It bounces and puffy hearts float up. A tap anywhere on home sends up hearts too."),
         ("double-tap", "Double-tap the case", [], "Wakes it, even with the screen off."),
         ("pick-up", "Pick it up", [], "Lift it and turn it toward you, like a watch, to wake it."),
     ]
@@ -429,10 +427,10 @@ def section_rows():
 
 MD_HEAD = """# Puffs: the guide
 
-How to build, set up and use Puffs. [guide.html](guide.html) is the same
-guide with every pal animated; the pictures here live in
-[guide-images/](guide-images/). This file, guide.html and the repo's README
-are built by `python3 tools/build_guide.py`. Edit the text there and rebuild.
+How to build, set up and use Puffs. [guide.html](guide.html) is the showcase
+page; this is the full manual. The pictures live in
+[guide-images/](guide-images/). This file is built by
+`python3 tools/build_guide.py`. Edit the text there and rebuild.
 """
 
 
@@ -624,7 +622,6 @@ USING = """
 
 * **Your pal:** It lives on pure black and breathes and blinks while
   nothing's happening.
-* **Tap the pal:** It bounces and puffy 3D hearts float up.
 * **The orange badge:** The number at the top counts Watching items, things
   waiting on you. Tap it to go through them.
 * **Dozing:** After about a minute of nothing, the screen dims, the pal
@@ -688,7 +685,6 @@ USING = """
 | Swipe up on home | The app drawer |
 | Swipe up while Puffs talks | Stops it, stays on home |
 | Swipe down on home | Chat |
-| Tap the pal | Hearts |
 | Tap, double-tap the case, pick it up, or press BOOT | Wakes it |
 | Swipe up from the bottom of Pals or Settings | Back home |
 | Hold PWR several seconds | Power off |
@@ -1041,16 +1037,10 @@ def build():
     assert not missing, f"sections left out of the order: {missing}"
     (DOCS / "GUIDE.md").write_text("".join(md))
 
-    # ---------- README.md: the same guide, so the repo's front page explains it
-    body = "".join(md[1:]).replace("](guide-images/", "](docs/guide-images/")
-    (ROOT / "README.md").write_text(README_HEAD + body.lstrip("\n") + README_TAIL)
-
-    # ---------- HTML (same text, pictures written into the page)
-    # guide.html is the showcase page now (tools/build_showcase.py); the full
-    # manual with pictures goes to manual.html
-    page = md_to_html("".join(md), data)
-    (DOCS / "manual.html").write_text(page)
-    print(f"GUIDE.md, manual.html ({(DOCS / 'manual.html').stat().st_size / 1e6:.1f} MB), {len(data)} pictures")
+    # README.md is written by hand to match the showcase (owner, 10 Dec), and
+    # the old pictured manual (manual.html) is gone: guide.html
+    # (tools/build_showcase.py) is the page.
+    print(f"GUIDE.md, {len(data)} pictures")
 
 
 # ------------------------------------------------------------ tiny Markdown -> HTML for this guide

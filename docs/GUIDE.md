@@ -1,9 +1,9 @@
 # Puffs: the guide
 
-How to build, set up and use Puffs. [guide.html](guide.html) is the same
-guide with every pal animated; the pictures here live in
-[guide-images/](guide-images/). This file, guide.html and the repo's README
-are built by `python3 tools/build_guide.py`. Edit the text there and rebuild.
+How to build, set up and use Puffs. [guide.html](guide.html) is the showcase
+page; this is the full manual. The pictures live in
+[guide-images/](guide-images/). This file is built by
+`python3 tools/build_guide.py`. Edit the text there and rebuild.
 
 ## What it is
 
