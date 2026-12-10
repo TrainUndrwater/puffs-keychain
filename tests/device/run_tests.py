@@ -518,6 +518,7 @@ def chaos(d: Device, minutes: float, seed: int, log, replay: list | None = None)
     heap_first = d.state()["heap"]
     heap_low = dict(heap_first)
     t_start = time.time()
+    seen = {}
     i = 0
     while (replay is not None and i < len(replay)) or (replay is None and time.time() < end):
         a = replay[i]["action"] if replay is not None else rng.choices(names, weights)[0]
@@ -630,13 +631,16 @@ def chaos(d: Device, minutes: float, seed: int, log, replay: list | None = None)
                 bad.append(f"PSRAM falling: {heap0['psram_free']} -> {h['psram_free']}")
         for b in bad:
             problems.append({"step": steps, "action": a, "problem": b})
-            log(f"step {steps} after {a}: {b}")
-            d.screenshot(RESULTS / f"chaos-{seed}-step{steps}.png")
+            kind = b.split(":")[0]
+            seen[kind] = seen.get(kind, 0) + 1
+            if seen[kind] <= 3:   # the first few of each kind in full, then a count at the end
+                log(f"step {steps} after {a}: {b}")
+                d.screenshot(RESULTS / f"chaos-{seed}-step{steps}.png")
     f.close()
     return {"seed": seed, "steps": steps, "minutes": round((time.time() - t_start) / 60, 1), "counts": counts,
             "heap_start": heap_first, "heap_lowest": heap_low,
             "battery": "not measured (powered over USB for the logs)",
-            "problems": problems, "log": str(out)}
+            "problem_kinds": seen, "problems": problems, "log": str(out)}
 
 
 def main():
