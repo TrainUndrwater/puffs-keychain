@@ -57,6 +57,7 @@ void nav_chat_show(void);
 bool nav_chat_ready_for_voice(void);      // Messages is open and quiet: hands-free may listen
 void nav_chat_handsfree(bool armed);      // shows the mic badge while it waits for you
 bool nav_chat_open(void);
+bool nav_chat_take_timed_out(void);   // the last close was the 20 s idle close (read once)
 extern bool (*nav_talking_hook)(void);   // set by main: is the pal speaking?
 bool nav_take_swipe_hush(void);          // a swipe up asked to stop it
 #define NAV_TAIL_OUT 13   // how far a bubble's tail sticks out past its side

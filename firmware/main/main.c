@@ -80,6 +80,15 @@ static const bool WIFI_ONLY_WHEN_CHARGING = false;
 #endif
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
+// The falling two notes ("beep boop"): the conversation is over. Once per
+// ending, however many paths notice it (audio_chime is silent in Incognito).
+static int64_t s_end_chime_at;
+static void end_chime(void)
+{
+    if (now_ms() - s_end_chime_at < 800) return;
+    s_end_chime_at = now_ms();
+    audio_chime(false);
+}
 
 // ----------------------------------------------------------------- screen
 
@@ -604,7 +613,7 @@ void app_main(void)
                         avatar_set_mood(MOOD_WORKING);
                         shown = MOOD_WORKING;
                     }
-                    audio_chime(false);   // "stopped listening"
+                    end_chime();   // "stopped listening"
                     talk_finish(n);
                     talk = TALK_WAITING;
                     // thinking pose, "One sec..." and what you said so far, on the pal;
@@ -913,7 +922,7 @@ void app_main(void)
                 chat_hf_over = true;   // nobody started talking: stop listening until the next answer
                 hf = false;
                 ESP_LOGI(TAG, "hands-free (Messages): no follow-up in 2.5 s, stopped listening");
-                audio_chime(false);
+                end_chime();
             }
             nav_chat_handsfree(hf && !home_hf);
             {   // Messages was listening and you swiped it away: the falling "stopped" beep (owner, 9 Dec)
@@ -921,7 +930,7 @@ void app_main(void)
                 bool now_listening = hf && !home_hf;
                 if (chat_listening && !now_listening && !nav_chat_open() && talk == TALK_IDLE) {
                     ESP_LOGI(TAG, "hands-free (Messages): swiped away, stopped listening");
-                    audio_chime(false);
+                    end_chime();
                 }
                 chat_listening = now_listening;
                 chat_listening_now = now_listening && nav_chat_open();
@@ -953,7 +962,7 @@ void app_main(void)
                     avatar_set_mood(MOOD_IDLE);
                     shown = MOOD_IDLE;
                 }
-                audio_chime(false);   // "stopped listening": the same two notes, falling
+                end_chime();   // "stopped listening": the same two notes, falling
                 ESP_LOGI(TAG, "home conversation: no follow-up, stopped listening (most voice heard %d ms, needs 600)", hf_peak);
             }
             if (reply_until && avatar_reply_busy()) reply_until = now_ms() + 3000;   // still speaking: keep it, then 3 s
@@ -966,6 +975,13 @@ void app_main(void)
         {
             static bool chat_was_open;
             bool open = nav_chat_open();
+            // swiping the chat away always ends the conversation with the falling notes
+            // (owner, 10 Dec): listening, talking or idle after the answer
+            if (chat_was_open && !open) {
+                bool timed_out = nav_chat_take_timed_out();   // closed itself after 20 s idle: quietly
+                ESP_LOGI(TAG, "Messages closed%s (talk %d)", timed_out ? " by itself, no chime" : ": end chime", (int)talk);
+                if (!timed_out) end_chime();
+            }
             if ((talk == TALK_SPEAKING || talk == TALK_WAITING) && chat_was_open && !open) {
                 talk_hush();          // no more voice
                 ask_dismissed = true; // and the answer doesn't come back on screen (it's still saved)
@@ -986,7 +1002,7 @@ void app_main(void)
                     size_t n;
                     audio_ptt_end(&n);
                     if (shown == MOOD_ASKING) { avatar_set_mood(MOOD_IDLE); shown = MOOD_IDLE; }
-                    audio_chime(false);
+                    end_chime();
                     avatar_talk_fly_away();
                     ask_tap = tap_end = false;
                     ask_dismissed = true;
@@ -998,14 +1014,14 @@ void app_main(void)
                     home_conv_until = 0;
                     home_listening = false;
                     if (shown == MOOD_ASKING) { avatar_set_mood(MOOD_IDLE); shown = MOOD_IDLE; }
-                    audio_chime(false);
+                    end_chime();
                     avatar_talk_fly_away();   // the last answer flies off too
                     reply_until = 0;
                     ESP_LOGI(TAG, "swiped up in the follow-up window: stopped listening");
                 } else {
                     talk_hush();
                     ask_dismissed = true;
-                    audio_chime(false);
+                    end_chime();
                     avatar_talk_fly_away();   // the bubbles fly off the top; the words stop typing and are forgotten
                     home_conv_until = 0;    // and no follow-up: back to the plain pal (owner, 9 Dec)
                     home_listening = false;
@@ -1066,7 +1082,7 @@ void app_main(void)
                     avatar_set_mood(nothing ? MOOD_IDLE : MOOD_WORKING);
                     shown = nothing ? MOOD_IDLE : MOOD_WORKING;
                 }
-                audio_chime(false);   // "stopped listening", every time (owner, 9 Dec)
+                end_chime();   // "stopped listening", every time (owner, 9 Dec)
                 // silence ends with the falling beep alone, no "didn't catch
                 // that" (owner, 9 Dec: not speaking is a choice, not a failure)
                 ask_tap = tap_end = false;

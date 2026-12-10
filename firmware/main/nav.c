@@ -2148,6 +2148,8 @@ bool nav_chat_ready_for_voice(void)
 
 // ~20 s with nothing happening in the open chat: back to the pal.
 #define CHAT_IDLE_MS 20000
+static bool s_chat_timed_out;
+bool nav_chat_take_timed_out(void) { bool t = s_chat_timed_out; s_chat_timed_out = false; return t; }
 static void chat_idle_tick(void)
 {
     if (s_v[SHEET_CHAT] < 1.0f || s_drag == DRAG_CHAT || gp_spring_running(&s_v[SHEET_CHAT])) {
@@ -2158,7 +2160,10 @@ static void chat_idle_tick(void)
         chat_touched();
         return;
     }
-    if (esp_timer_get_time() / 1000 - s_chat_touch_at > CHAT_IDLE_MS) settle(SHEET_CHAT, false);
+    if (esp_timer_get_time() / 1000 - s_chat_touch_at > CHAT_IDLE_MS) {
+        s_chat_timed_out = true;   // closed by itself: no end chime (main)
+        settle(SHEET_CHAT, false);
+    }
 }
 
 // --------------------------------------------------------------- settings
