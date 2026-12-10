@@ -1807,6 +1807,9 @@ static void chat_put_line(FILE *f, char kind, const char *text)
     fputc('\n', f);
 }
 
+static bool s_card_preview;   // (defined below)
+static char *s_card_json;   // this answer's weather card, saved with it ("W <json>")
+
 static void chat_save(const char *you, const char *claude)
 {
     if (!storage_ready() || !you || !claude || !*claude) return;
@@ -1815,7 +1818,10 @@ static void chat_save(const char *you, const char *claude)
     fprintf(f, "T %lld\n", (long long)time(NULL));
     chat_put_line(f, 'Y', you);
     chat_put_line(f, 'C', claude);
+    if (s_card_json) chat_put_line(f, 'W', s_card_json);   // after a reboot it comes back as the card
     fclose(f);
+    free(s_card_json);
+    s_card_json = NULL;
 }
 
 static void chat_unescape(char *s)
@@ -1889,13 +1895,14 @@ static void chat_restore_once(void)
     for (int i = first; i < nex; i++) {
         char *end = i + 1 < nex ? ex[i + 1] : buf + n;
         end[-1] = 0;   // cut at the newline before the next exchange
-        char *you = NULL, *claude = NULL;
+        char *you = NULL, *claude = NULL, *card = NULL;
         time_t t = (time_t)strtoll(ex[i] + 2, NULL, 10);
         for (char *line = ex[i]; line && line < end; ) {
             char *nl = strchr(line, '\n');
             if (nl) *nl = 0;
             if (line[0] == 'Y' && line[1] == ' ') you = line + 2;
             if (line[0] == 'C' && line[1] == ' ') claude = line + 2;
+            if (line[0] == 'W' && line[1] == ' ') card = line + 2;
             line = nl ? nl + 1 : NULL;
         }
         if (!you || !claude) continue;
@@ -1912,7 +1919,13 @@ static void chat_restore_once(void)
         }
         last = t;
         bubble(you, true);
-        bubble(claude, false);
+        lv_obj_t *crow = NULL;
+        if (card) {   // a weather answer: the card again, as it was shown
+            chat_unescape(card);
+            crow = chat_row(KIND_CARD);
+            if (!weather_card_create(crow, card)) { lv_obj_delete(crow); crow = NULL; }
+        }
+        if (!crow) bubble(claude, false);
         restored++;
     }
     heap_caps_free(buf);
@@ -2074,6 +2087,30 @@ void nav_chat_show(void)
 
 bool nav_chat_open(void) { return s_v[SHEET_CHAT] > 0; }
 
+// For the guide's screenshots (POST /api/show): open a screen the way a tap would,
+// with no sound and no listening. Returns false for an unknown name.
+bool nav_show(const char *what)
+{
+    bool ok = true;
+    bsp_display_lock(-1);
+    if (!strcmp(what, "home")) {
+        bsp_display_unlock();
+        nav_home();
+        return true;
+    }
+    panel_close_now();
+    stop_settle(SHEET_CHAT);
+    apply_sheet(SHEET_CHAT, 0);
+    if (!strcmp(what, "apps")) settle(SHEET_TRAY, true);
+    else if (!strcmp(what, "chat")) tile_open(TILE_CHAT);
+    else if (!strcmp(what, "pals")) tile_open(TILE_PALS);
+    else if (!strcmp(what, "settings")) tile_open(TILE_SETTINGS);
+    else if (!strcmp(what, "watching")) { bsp_display_unlock(); nav_home(); bsp_display_lock(-1); tile_open(TILE_WATCH); }
+    else ok = false;
+    bsp_display_unlock();
+    return ok;
+}
+
 #ifdef CONFIG_PUFFS_SPEAKER
 #define NAV_SPEAKER 1
 #else
@@ -2188,6 +2225,10 @@ void nav_chat_weather(const char *json)
     lv_obj_t *card = weather_card_create(row, json);
     if (!card) lv_obj_delete(row);
     else {
+        if (!s_card_preview) {   // an answer's card: kept with the answer in the history
+            free(s_card_json);
+            s_card_json = strdup(json);
+        }
         if (s_turn == TURN_LISTENING) s_turn = TURN_REPLYING;
         s_last_msg_ms = esp_timer_get_time() / 1000;
         regroup();

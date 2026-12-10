@@ -541,6 +541,16 @@ static esp_err_t h_card(httpd_req_t *req)
                                    : httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "short");
 }
 
+// POST /api/show with a screen name: opens it quietly (the guide's screenshots)
+static esp_err_t h_show(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    char what[16] = "";
+    int n = req->content_len > 0 && req->content_len < (int)sizeof(what) ? httpd_req_recv(req, what, req->content_len) : 0;
+    what[n > 0 ? n : 0] = 0;
+    return nav_show(what) ? httpd_resp_sendstr(req, "{\"ok\":true}") : httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "unknown screen");
+}
+
 // GET /api/screen: what's on the display now, as raw RGB565 (466x466,
 // little-endian; X-Width / X-Height headers). tools/puffs_screen.py makes a PNG.
 static esp_err_t h_screen(httpd_req_t *req)
@@ -613,6 +623,7 @@ static void start_server(void)
         { .uri = "/api/wake/*",    .method = HTTP_PUT,  .handler = h_wake_put },
         { .uri = "/api/screen",    .method = HTTP_GET,  .handler = h_screen },
         { .uri = "/api/card",      .method = HTTP_POST, .handler = h_card },
+        { .uri = "/api/show",      .method = HTTP_POST, .handler = h_show },
     };
     for (int i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) httpd_register_uri_handler(s_server, &uris[i]);
     ESP_LOGI(TAG, "sync server up at http://%s.local", CONFIG_PUFFS_HOSTNAME);
