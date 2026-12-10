@@ -587,6 +587,7 @@ def chaos(d: Device, minutes: float, seed: int, log, replay: list | None = None)
         except Exception as e:
             problems.append({"step": steps, "action": a, "problem": f"no answer from the keychain: {e}"})
             log(f"step {steps} {a}: keychain not answering ({e})")
+            arc_since = dots_since = None   # unseen for a while: don't count that time against it
             time.sleep(10)
             continue
         # ---- invariants
