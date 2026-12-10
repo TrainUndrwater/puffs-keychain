@@ -133,14 +133,16 @@ menu "Puffs keychain recorder"
                 sprite exists.
         config PUFFS_BATTERY_DEEP_SLEEP
             bool "On battery, deep-sleep when idle (wake on BOOT, tap or motion)"
-            default y
+            # off (owner, 9 Dec): it read as "shutting off after 2 minutes";
+            # idle now dozes, then the screen goes off
+            default n
             help
                 Plugged in it never sleeps. On battery, always-on recording
                 stops while it sleeps.
         config PUFFS_DEEP_SLEEP_AFTER_DOZE_SEC
             int "On battery, deep-sleep after dozing this many seconds"
             depends on PUFFS_BATTERY_DEEP_SLEEP
-            default 60
+            default 900
         config PUFFS_MOTION_WAKE_GRACE_SEC
             int "After a motion wake with no raise, tap or press, sleep again after (s)"
             depends on PUFFS_BATTERY_DEEP_SLEEP

@@ -107,6 +107,34 @@ static void stall_check(void *arg)
     }
 }
 
+// On battery the dozing pal stays 5 minutes, then the screen goes dark but for
+// a small dim green dot at the top: it's still on, just resting (owner, 9 Dec)
+#define BATTERY_DOZE_SEC 300
+static bool s_on_battery;
+static lv_obj_t *s_rest;
+static void rest_show(bool on)   // display lock held
+{
+    if (on && !s_rest) {
+        s_rest = lv_obj_create(lv_layer_top());
+        lv_obj_remove_style_all(s_rest);
+        lv_obj_set_size(s_rest, LV_PCT(100), LV_PCT(100));
+        lv_obj_set_style_bg_color(s_rest, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(s_rest, LV_OPA_COVER, 0);
+        lv_obj_remove_flag(s_rest, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_t *dot = lv_obj_create(s_rest);
+        lv_obj_remove_style_all(dot);
+        lv_obj_set_size(dot, 8, 8);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(dot, lv_color_hex(0x34C759), 0);
+        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+        lv_obj_align(dot, LV_ALIGN_TOP_MID, 0, 10);
+    }
+    if (s_rest) {
+        if (on) lv_obj_remove_flag(s_rest, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_rest, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 static void screen_wake(void)
 {
     s_last_activity = now_ms();
@@ -117,7 +145,7 @@ static void screen_wake(void)
     // Panel commands share the QSPI bus with frame transfers: send them under
     // the display lock, or a command lands mid-frame and leaves a torn band.
     if (s_screen != SCREEN_AWAKE) bsp_display_lock(-1);
-    if (s_screen == SCREEN_OFF) bsp_display_backlight_on();
+    if (s_screen == SCREEN_OFF) { rest_show(false); bsp_display_backlight_on(); }
     if (s_screen != SCREEN_AWAKE) {
         board_display_idle(false);   // back to full color
         avatar_set_low_color(false);
@@ -159,12 +187,18 @@ static void screen_maybe_sleep(bool busy)
                  nav_brightness(), doze_pct * 255 / 100);
 #endif
     } else if (s_screen == SCREEN_DOZING && CONFIG_PUFFS_SCREEN_OFF_SEC > 0 &&
-               idle > (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC + CONFIG_PUFFS_SCREEN_OFF_SEC) * 1000) {
+               idle > (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC + (s_on_battery ? BATTERY_DOZE_SEC : CONFIG_PUFFS_SCREEN_OFF_SEC)) * 1000) {
         bsp_display_lock(-1);
-        bsp_display_backlight_off();   // AMOLED: off pixels cost nothing
+        if (s_on_battery) {   // dark but for the green dot, as dim as the panel goes
+            rest_show(true);
+            bsp_display_brightness_set(1);
+            lv_obj_invalidate(lv_layer_top());
+        } else {
+            bsp_display_backlight_off();   // AMOLED: off pixels cost nothing
+        }
         bsp_display_unlock();
         s_screen = SCREEN_OFF;
-        ESP_LOGI(TAG, "screen: off");
+        ESP_LOGI(TAG, "screen: %s after %lld s idle", s_on_battery ? "dark, green dot (battery)" : "off", (long long)(idle / 1000));
     }
 }
 
@@ -750,6 +784,7 @@ void app_main(void)
             power_status_t p = power_read();
             plugged = p.usb;
             on_battery = p.ok && p.battery && !p.usb;
+            s_on_battery = on_battery;
             {   // the battery in the log: on any change, and every 5 minutes
                 static int64_t blog;
                 static int bkey = -2;

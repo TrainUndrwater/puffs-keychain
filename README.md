@@ -297,9 +297,13 @@ python3 tools/puffs_upload_pals.py --src ~/Puffs/pals zip
   10 more minutes.
   * Dozing dims the screen to three quarters of your brightness, and Z's float up from
     the pal's head.
-* **On battery:** It dozes after a minute, then goes into deep sleep a
-  minute later, using almost no power.
-  * BOOT, a tap, a double-tap on the case or picking it up wakes it.
+* **On battery:** It never turns itself off just for sitting idle. It
+  dozes after a minute, and five minutes later the screen goes dark except
+  for a small green dot at the top, so you know it's still on. It keeps
+  listening for the wake word the whole time.
+  * A tap, BOOT or the wake word brings it back.
+  * It only powers off by itself when the battery is truly empty (below
+    3.3 V).
 * **Battery polarity:** If you ever swap the battery, check the red wire
   against the `+` mark again before plugging it in. Some batteries come wired
   the other way round, and the plug still fits: if the keychain shows "No
