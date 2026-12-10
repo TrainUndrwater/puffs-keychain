@@ -30,6 +30,7 @@ idf_component_register(
         "puffs_font_bold_22.c"
         "inter_bold_28.c"
         "inter_semibold_22.c"
+        "inter_medium_22.c"
         "inter_semibold_36.c"
         "inter_black_24_rec.c"
         "inter_regular_22.c"

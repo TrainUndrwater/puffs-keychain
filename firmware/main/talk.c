@@ -188,6 +188,8 @@ static bool play_reply(esp_http_client_handle_t c)
     int16_t *samples = s_pcm;
     const size_t samples_bytes = 1024 * sizeof(int16_t);
     bool started = false, spk = false;
+    uint32_t voice_n = 0, played_n = 0;   // samples of voice from the Mac / sent to the speaker
+    int peak = 0;
     uint8_t hdr[4];
     while (read_full(c, hdr, 4) == 4) {
         // interrupted: the rest of the answer comes in as fast as the Mac sends
@@ -209,7 +211,9 @@ static bool play_reply(esp_http_client_handle_t c)
                     spk = true;
                     audio_speaker_on(true);
                 }
-                if (SPEAKER_ON && audio_read_aloud() && !s_hush) audio_play(samples, got / 2);
+                voice_n += got / 2;
+                for (int i = 0; i < got / 2; i += 8) { int v = abs(samples[i]); if (v > peak) peak = v; }
+                if (SPEAKER_ON && audio_read_aloud() && !s_hush) { audio_play(samples, got / 2); played_n += got / 2; }
                 len -= got;
             }
             if (len) read_full(c, hdr, len);   // odd byte: skip
@@ -288,6 +292,11 @@ static bool play_reply(esp_http_client_handle_t c)
         }
     }
     if (spk) audio_speaker_on(false);
+    // why a reply could be silent (owner, 10 Dec: a mail answer showed but wasn't heard)
+    ESP_LOGI(TAG, "answer voice: %.1f s from the Mac, %.1f s played (peak %d%s%s%s%s)",
+             voice_n / (float)CONFIG_PUFFS_SAMPLE_RATE, played_n / (float)CONFIG_PUFFS_SAMPLE_RATE, peak,
+             audio_read_aloud() ? "" : ", read aloud off", s_hush ? ", hushed" : "",
+             audio_incognito() ? ", incognito" : "", SPEAKER_ON ? "" : ", no speaker");
     return started;
 }
 

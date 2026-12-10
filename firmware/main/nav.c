@@ -38,6 +38,7 @@ LV_FONT_DECLARE(puffs_font_bold_22);
 // Inter (rsms/inter v4.1, SIL OFL): iOS-like bold titles and semibold labels
 LV_FONT_DECLARE(inter_bold_28);
 LV_FONT_DECLARE(inter_semibold_22);
+LV_FONT_DECLARE(inter_medium_22);
 LV_FONT_DECLARE(inter_semibold_36);
 LV_FONT_DECLARE(inter_regular_22);
 LV_FONT_DECLARE(inter_semibold_16);
@@ -1374,7 +1375,7 @@ static void notes_tick(bool rec)
 #define CHAT_C_GRABBER  0x9A9A9A
 #define CHAT_C_SCROLL   0xFFFFFF
 
-#define CHAT_FONT_BASE  inter_semibold_22   // bubble text: Inter SemiBold 22, the same as "One sec..." and your words on home (owner, 9 Dec)
+#define CHAT_FONT_BASE  inter_medium_22     // bubble text: Inter Medium 22 (was SemiBold; owner, 10 Dec: lighter, ~500 weight)
 #define CHAT_FONT_TIME  (&inter_semibold_20)
 #define CHAT_FONT_HINT  (&s_chat_font)
 
@@ -2239,7 +2240,8 @@ void nav_chat_say(const char *sentence, int ms)
         // without it, sentences arrive at network speed and queue up to type
         if (NAV_SPEAKER) live_flush();
         size_t n = strlen(sentence);
-        if (s_live_len && s_live_len + 1 < sizeof(s_live_text)) s_live_text[s_live_len++] = ' ';
+        // a piece starting a bullet list line ("\n• item") brings its own line break
+        if (s_live_len && sentence[0] != '\n' && s_live_len + 1 < sizeof(s_live_text)) s_live_text[s_live_len++] = ' ';
         if (n > sizeof(s_live_text) - 1 - s_live_len) n = sizeof(s_live_text) - 1 - s_live_len;
         memcpy(s_live_text + s_live_len, sentence, n);
         s_live_len += n;
@@ -2591,6 +2593,15 @@ static const char *wake_word_name(void)
     int c = wake_choice();
     return c == 0 ? "Off" : c == 1 ? "Hey Muse" : "Hey Puff";
 }
+static lv_obj_t *s_set_chime;
+static void chime_row_cb(lv_event_t *e)
+{
+    (void)e;
+    int next = audio_chime_style() ? 0 : 1;
+    audio_set_chime_style(next);
+    lv_label_set_text(s_set_chime, next ? "Bubble" : "Kalimba");
+}
+
 static void wake_row_cb(lv_event_t *e)
 {
     (void)e;
@@ -2827,6 +2838,11 @@ static void build_settings(void)
     s_set_aloud = m_switch(r, audio_read_aloud());
     r = m_row(pg, LV_SYMBOL_PLUS, "Boost", "Louder than max");
     s_set_boost = m_switch(r, audio_boost());
+    // tap to switch between the two chime sets; each tap plays the new start chime (owner, 10 Dec)
+    r = m_row(pg, LV_SYMBOL_BELL, "Chimes", "Tap to change");
+    lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(r, chime_row_cb, LV_EVENT_CLICKED, NULL);
+    s_set_chime = m_value(r, audio_chime_style() ? "Bubble" : "Kalimba", true);
 #endif
     r = m_row(pg, LV_SYMBOL_AUDIO, "Voice", NULL);
     lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);

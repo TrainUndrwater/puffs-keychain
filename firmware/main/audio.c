@@ -315,13 +315,16 @@ void audio_play(const int16_t *samples, size_t n)
 static QueueHandle_t s_chime_q;
 static volatile int64_t s_chime_quiet_at;
 
-static int chime_render(bool rising, float gain, int16_t **out)
+static int chime_render(bool rising, float gain, int16_t **out, int style)
 {
     const int lead = SAMPLE_RATE * 60 / 1000;   // quiet while the amplifier wakes
-#if CONFIG_PUFFS_CHIME_BUBBLE
+    float *m;
+    int n;
+    if (style == 1) {   // Settings > Chimes: Bubble
     const float dur = 0.16f, f0 = rising ? 500.0f : 800.0f, f1 = rising ? 900.0f : 450.0f;
-    const int body = (int)(SAMPLE_RATE * dur), n = lead + body + SAMPLE_RATE * 80 / 1000;
-    float *m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
+    const int body = (int)(SAMPLE_RATE * dur);
+    n = lead + body + SAMPLE_RATE * 80 / 1000;
+    m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
     if (!m) return 0;
     float ph = 0;
     for (int i = 0; i < body; i++) {
@@ -330,12 +333,12 @@ static int chime_render(bool rising, float gain, int16_t **out)
         ph += 2 * (float)M_PI * f / SAMPLE_RATE;
         m[lead + i] = sinf(ph) * powf(sinf((float)M_PI * u), 1.5f);
     }
-#else
+    } else {   // Kalimba (the default)
     static const float hz[3] = { 523.25f, 659.26f, 783.99f };   // MIDI 72, 76, 79
     // 0.7 s rings (were 1.2 s, 10 Dec): the same three notes, done in under a second
     const int step = SAMPLE_RATE * 80 / 1000, len = SAMPLE_RATE * 700 / 1000, fade = SAMPLE_RATE * 40 / 1000;
-    const int n = lead + 2 * step + len;
-    float *m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
+    n = lead + 2 * step + len;
+    m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
     if (!m) return 0;
     for (int k = 0; k < 3; k++) {
         float f = hz[rising ? k : 2 - k];
@@ -347,7 +350,7 @@ static int chime_render(bool rising, float gain, int16_t **out)
             m[o + i] += (sinf(2 * (float)M_PI * f * t) + 0.15f * sinf(6 * (float)M_PI * f * t)) * env;
         }
     }
-#endif
+    }
     float peak = 1e-6f;
     for (int i = 0; i < n; i++) peak = fmaxf(peak, fabsf(m[i]));
     int16_t *buf = heap_caps_malloc(n * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
@@ -395,15 +398,42 @@ static int error_render(int16_t **out)
 // boot: a press plays at once instead of after the sound is worked out (10 Dec)
 static int16_t *s_chime_buf[5];
 static int s_chime_n[5];
+// Settings > Chimes: 0 Kalimba (default), 1 Bubble (owner, 10 Dec)
+static int8_t s_chime_style = -1;
+int audio_chime_style(void)
+{
+    if (s_chime_style < 0) {
+        uint8_t v = 0;
+        nvs_handle_t h;
+        if (nvs_open("puffs", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "chime", &v); nvs_close(h); }
+        s_chime_style = v == 1 ? 1 : 0;
+    }
+    return s_chime_style;
+}
+static void chimes_make(void)
+{
+    int style = audio_chime_style();
+    for (int v = 0; v < 4; v++) {
+        heap_caps_free(s_chime_buf[v]);
+        s_chime_buf[v] = NULL;
+        s_chime_n[v] = chime_render(v & 1, (v & 2) ? 1.3f : 1.0f, &s_chime_buf[v], style);
+    }
+}
+#define CHIME_MSG_RESTYLE 8
 static void chime_task(void *arg)
 {
     int64_t t0 = esp_timer_get_time();
-    for (int v = 0; v < 4; v++) s_chime_n[v] = chime_render(v & 1, (v & 2) ? 1.3f : 1.0f, &s_chime_buf[v]);
+    chimes_make();
     s_chime_n[4] = error_render(&s_chime_buf[4]);
     ESP_LOGI(TAG, "chimes ready in %lld ms", (esp_timer_get_time() - t0) / 1000);
     for (;;) {
         int msg;
         xQueueReceive(s_chime_q, &msg, portMAX_DELAY);
+        if (msg == CHIME_MSG_RESTYLE) {   // a new set picked: make it, then play its start chime
+            chimes_make();
+            ESP_LOGI(TAG, "chimes: %s", audio_chime_style() ? "bubble" : "kalimba");
+            msg = 1;
+        }
         if (!s_spk || audio_incognito()) continue;
         int v = msg == 4 ? 4 : msg & 3;
         int16_t *buf = s_chime_buf[v];
@@ -421,7 +451,9 @@ void audio_chime_warm(void)   // at boot: the chime task and its sounds, ready b
 {
     if (s_chime_q) return;
     s_chime_q = xQueueCreate(2, sizeof(int));
-    xTaskCreatePinnedToCoreWithCaps(chime_task, "chime", 4096, NULL, 5, NULL, 0, MALLOC_CAP_SPIRAM);
+    // above the screen (LVGL runs at 6 on this core): at 5 a busy frame, like the
+    // chat opening, left the I2S queue empty and the chime stuttered (10 Dec)
+    xTaskCreatePinnedToCoreWithCaps(chime_task, "chime", 4096, NULL, 9, NULL, 0, MALLOC_CAP_SPIRAM);
 }
 
 void audio_chime_warm(void);
@@ -434,6 +466,15 @@ static void chime(bool rising, bool loud)
     s_chime_quiet_at = esp_timer_get_time() / 1000 + audio_chime_settle_ms();
 }
 void audio_chime(bool rising) { chime(rising, false); }
+void audio_set_chime_style(int style)
+{
+    s_chime_style = style == 1 ? 1 : 0;
+    nvs_handle_t h;
+    if (nvs_open("puffs", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "chime", s_chime_style); nvs_commit(h); nvs_close(h); }
+    audio_chime_warm();
+    int msg = CHIME_MSG_RESTYLE;
+    xQueueSend(s_chime_q, &msg, 0);
+}
 void audio_chime_loud(bool rising) { chime(rising, true); }
 void audio_error_cue(void)   // a failed ask (not in Incognito)
 {

@@ -1024,10 +1024,18 @@ void app_main(void)
                          quiet ? 200 : audio_chime_settle_ms(), (long long)((home_hf ? home_conv_until : chat_hf_until) - now_ms()), home_hf ? " (home)" : "");
                 hf = false;
             }
-            if (hf && !home_hf && now_ms() > chat_hf_until && audio_voice_run_ms() < 300) {
-                chat_hf_over = true;   // nobody started talking: stop listening until the next answer
+            // nobody started talking: stop listening until the next answer. The
+            // voice count leaks down slowly after you've talked (13.7 s of it at
+            // the window's start, 10 Dec log), so "under 300 ms" never came and
+            // the arc stayed for 18 s (owner): now measured from when the mic
+            // opened, and 3 s past the window it closes anyway.
+            if (hf && !home_hf && now_ms() > chat_hf_until &&
+                (audio_voice_run_ms() < 300 || audio_voice_run_ms() - (hf_base < 0 ? 0 : hf_base) < 300 ||
+                 now_ms() > chat_hf_until + 3000)) {
+                chat_hf_over = true;
                 hf = false;
-                ESP_LOGI(TAG, "hands-free (Messages): no follow-up in 2.5 s, stopped listening (the chat stays open)");
+                ESP_LOGI(TAG, "hands-free (Messages): no follow-up in the window, stopped listening (the chat stays open; voice count %d ms)",
+                         audio_voice_run_ms());
             }
             nav_chat_handsfree(hf && !home_hf);
             {   // Messages was listening and you swiped it away: the falling "stopped" beep (owner, 9 Dec)
@@ -1158,23 +1166,33 @@ void app_main(void)
             // the Mac's live words come in every 0.8 to 1.9 s while you talk (9 Dec
             // log), so "unchanged for 1.5 s" happened mid-sentence: 2.5 s now
             bool cap_quiet = cap_voice && now_ms() - cap_at >= 2500 && quiet >= 600;
+            // the Mac's words stopped for 3 s: you're done, even if the room is
+            // never quiet (owner, 10 Dec: a follow-up with a noisy room ran 15 s
+            // and was then thrown away)
+            bool cap_stalled = cl >= 8 && t > 3000 && now_ms() - cap_at >= 3000;
             // Once you've started, only a real pause ends it: 1.2 s under the
             // level detector, and the Mac's live words not still growing (soft
             // syllables and breaths between phrases dip under the detector;
             // 900 ms alone cut people off mid-sentence, owner 9 Dec)
-            const uint32_t end_quiet = WAKE_END_SILENCE > 1200 ? WAKE_END_SILENCE : 1200;
+            // follow-ups get 1.6 s: people pause to think mid-reply (owner, 10 Dec: cut off)
+            const uint32_t end_quiet = ask_handsfree ? 1600 : WAKE_END_SILENCE > 1200 ? WAKE_END_SILENCE : 1200;
             bool words_growing = cl > 0 && now_ms() - cap_at < 2000;
             bool done = (ask_heard_voice && quiet >= end_quiet && !words_growing) ||
-                        cap_quiet || t >= (ask_tap ? 15000 : WAKE_MAX_MS);
+                        cap_quiet || cap_stalled || t >= (ask_tap ? 15000 : WAKE_MAX_MS);
             bool nothing = !ask_heard_voice && t >= (ask_tap ? 15000 : WAKE_NO_SPEECH);
             if (tap_end) {   // second press: send what you said, or cancel if nothing yet
                 if (ask_heard_voice) done = true; else nothing = true;
                 ESP_LOGI(TAG, "BOOT press: %s", ask_heard_voice ? "send now" : "cancelled");
             }
-            // hands-free: Messages closed, or 15 s of noise that never pauses: stop listening, send nothing
-            if (ask_handsfree && ((!ask_home && !nav_chat_open()) || (ask_home && nav_panel_open()) || t >= 15000)) {
-                ESP_LOGI(TAG, "hands-free: stopped listening (%s)", t >= 15000 ? "15 s" : "Messages closed");
+            // hands-free: Messages closed (swiped away): stop listening, send nothing.
+            // 20 s that never pause: send what was said if the Mac heard words, else nothing
+            if (ask_handsfree && ((!ask_home && !nav_chat_open()) || (ask_home && nav_panel_open()))) {
+                ESP_LOGI(TAG, "hands-free: stopped listening (Messages closed)");
                 nothing = true;
+                done = false;
+            } else if (ask_handsfree && t >= WAKE_MAX_MS) {
+                ESP_LOGI(TAG, "hands-free: %.0f s without a pause, %s", WAKE_MAX_MS / 1000.0, cl >= 8 ? "sending what was said" : "nothing heard");
+                if (cl >= 8) done = true; else nothing = true;
             }
             if (done || nothing) {
                 size_t n;

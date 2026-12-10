@@ -185,7 +185,9 @@ REPLY_STYLE = (
     "reply gets a [chuckle] or [laugh] (for example after the punchline); [sigh] for a sleepy, "
     "relieved or sympathetic moment; [gasp] for real surprise; a bedtime reply can start "
     "[whispering] and may add a soft [sigh]. Plain facts get none. At most one sound per two "
-    "sentences; they're heard, never shown."
+    "sentences; they're heard, never shown. When say lists three or more things (emails, "
+    "events, steps), say a short lead sentence, then put each item on its own line starting "
+    "with \"- \" (it's shown as a bullet list; the voice reads it naturally)."
 )
 # Added only for brain = "claude-code", which works inside the folder.
 FILES_STYLE = (
@@ -379,14 +381,28 @@ def remember_board_ip(ip: str) -> None:
         pass
 
 
+def tail_caption(t: str, limit: int = 200) -> str:
+    """The newest words of a live caption, at most `limit` bytes. The first
+    200 bytes froze once you talked past them, and the keychain took the
+    still caption as you being done (10 Dec)."""
+    if len(t.encode()) <= limit:
+        return t
+    t = t[-(limit - 3):]
+    while len(("..." + t).encode()) > limit:
+        t = t[1:]
+    return "..." + t
+
+
 def device_text(text: str | None) -> str | None:
     """The keychain's fonts are plain ASCII, so tidy up what it shows."""
     if not text:
         return text
     for a, b in (("°F", "F"), ("°C", "C"), ("°", ""), ("’", "'"), ("‘", "'"), ("“", '"'), ("”", '"'),
-                 ("–", "-"), ("—", " - "), ("…", "..."), ("·", "-"), ("•", "-")):
+                 ("–", "-"), ("—", " - "), ("…", "..."), ("·", "-")):
         text = text.replace(a, b)
-    return re.sub(r"(?<=\S)  +(?=\S)", " ", text).encode("ascii", "ignore").decode()
+    # plain ASCII, plus the bullet (in the keychain's Inter fonts) for lists
+    text = re.sub(r"(?<=\S)  +(?=\S)", " ", text)
+    return "".join(c for c in text if c.isascii() or c == "\u2022")
 
 
 WEATHER_WORDS = re.compile(r"\b(weather|rain\w*|umbrella|forecast|temperature|snow\w*|sunny|cold|warm|hot|jacket|coat)\b", re.I)
@@ -786,7 +802,7 @@ class Brain:
                             checking = True
                             st["deadline"] = time.time() + self.SLOW_BUDGET
                             log(f"claude: {line} ({time.time() - t0:.1f}s)")
-                            yield "say", line
+                            yield "filler", line   # spoken while it waits, never shown in the bubble
                         continue
                     if event.type != "content_block_delta" or event.delta.type != "text_delta":
                         continue
@@ -913,7 +929,7 @@ class ReplyReader:
                     out.append(chr(int(self.buf[i + 2:i + 6], 16)))
                     i += 6
                     continue
-                out.append({"n": " ", "t": " ", "r": " ", "b": "", "f": ""}.get(e, e))
+                out.append({"n": "\n", "t": " ", "r": " ", "b": "", "f": ""}.get(e, e))   # \n kept: list lines
                 i += 2
                 continue
             out.append(c)
@@ -971,6 +987,28 @@ def split_sentences(text: str) -> list[str]:
     return done + ([rest.strip()] if rest.strip() else [])
 
 
+def screen_text(text: str) -> str:
+    """What the chat bubble shows for a spoken piece: like speakable(), but
+    list lines ("- item") become bullet lines (owner, 10 Dec: lists as bullets)."""
+    lines = [ln.strip() for ln in text.split("\n")]
+    out = []
+    for ln in lines:
+        if not ln:
+            continue
+        m = re.match(r"^[-•*]\s+(.*)", ln)
+        item = speakable(m.group(1) if m else ln)
+        if item:
+            out.append(("\u2022 " + item) if m else item)
+    if not out:
+        return ""
+    # a piece that starts with a bullet starts on a new line; the bubble joins the rest with spaces
+    first_bullet = out[0].startswith("\u2022")
+    joined = out[0]
+    for prev, cur in zip(out, out[1:]):
+        joined += ("\n" if cur.startswith("\u2022") or prev.startswith("\u2022") else " ") + cur
+    return ("\n" if first_bullet else "") + joined
+
+
 def speakable(text: str) -> str:
     """Strip markdown that sounds silly when read aloud."""
     text = re.sub(r"```.*?```", " ", text, flags=re.S)
@@ -979,6 +1017,8 @@ def speakable(text: str) -> str:
     text = re.sub(r"[*_`#>|]+", "", text)
     if not re.search(r"\[[A-Za-z ]{2,20}\]\s*$", text):   # keep a closing [laugh]
         text = re.sub(r'["}\]]+\s*$', "", text)   # a stray JSON end ("}) after the last sentence
+    # list lines: a pause between items even without their own full stops
+    text = re.sub(r"(?<=[^\s.!?,:;])[ \t]*\n(?=\s*[-•]\s)", ".\n", text)
     text = re.sub(r"^\s*[-•]\s+", "", text, flags=re.M)
     return re.sub(r"\s+", " ", text).strip()
 
@@ -1356,7 +1396,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 return self._reply(200, json.dumps(body).encode(), "application/json")
             if path == "/partial":   # live caption of the question being asked
                 sid = urllib.parse.parse_qs(query).get("s", [""])[0]
-                return self._reply(200, device_text(live.text(sid)).encode()[:200])
+                return self._reply(200, tail_caption(device_text(live.text(sid))).encode())
             extras = {"suggestion": device_text(todays_suggestion(cfg))}
             if weather:
                 extras["weather"] = weather.for_device()
@@ -1503,7 +1543,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     live.feed(sid, data)
                     if (q.get("end") or [""])[0] == "1":
                         live.stop(sid)
-                    return self._reply(200, device_text(live.text(sid)).encode()[:200])
+                    return self._reply(200, tail_caption(device_text(live.text(sid))).encode())
                 if path in ("/watch/change", "/watch/yesno", "/watch/voice"):
                     body = self._read_body()
                     if not body or len(body) < 44 + 3200:
@@ -1606,11 +1646,11 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 part = payload[i:i + 0xFFFFFF]
                 self._chunk(kind + len(part).to_bytes(3, "little") + part)
 
-        def _say(self, sentence: str, tone: str | None = None):
+        def _say(self, sentence: str, tone: str | None = None, shown: str | None = None, audio_only: bool = False):
             """One spoken sentence: W = its text and how long it plays (so the
             keychain can type it out in step), then A = the audio itself,
             which plays on the keychain's own speaker."""
-            shown = strip_tags(sentence)   # [laugh] and friends are heard, never shown
+            shown = strip_tags(shown if shown is not None else sentence)   # [laugh] and friends are heard, never shown
             if getattr(self, "_silent", False):   # Incognito: text only, typed at reading pace
                 ms = max(600, len(shown) * 45)
                 self._frame(b"W", f"{ms}\t{device_text(shown)}".encode()[:400])
@@ -1618,7 +1658,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             pcm = synthesize_pcm(cfg, sentence, tone)
             pcm += bytes(2 * 16 * random.randint(*GAP_MS))   # a short, slightly varied pause after it
             ms = len(pcm) // 32   # 16 kHz, 16-bit mono
-            self._frame(b"W", f"{ms}\t{device_text(shown)}".encode()[:400])
+            if not audio_only:
+                self._frame(b"W", f"{ms}\t{device_text(shown)}".encode()[:400])
             self._frame(b"A", pcm)
 
         def _answer(self, body: bytes):
@@ -1663,6 +1704,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     pass
                 return
             spoken, first, result, tone = [], True, None, None
+            shown_all = []
             if getattr(brain, "tools", None):
                 brain.tools.last_proposal = None
                 brain.tools.saved_now = []
@@ -1682,11 +1724,17 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     sentence = speakable(value)
                     if not sentence:
                         continue
+                    if kind == "filler":   # "Checking your mail.": heard while it waits, not in the bubble
+                        if not getattr(self, "_gone", False) and not getattr(self, "_silent", False):
+                            self._say(sentence, tone, audio_only=True)
+                        continue
+                    shown = strip_tags(screen_text(value)) or strip_tags(sentence)
                     spoken.append(strip_tags(sentence))   # the log and chat never show [laugh]
+                    shown_all.append(shown)
                     if getattr(self, "_gone", False):
                         continue   # nobody to send it to; keep the answer for the log
                     t_text = time.time()
-                    self._say(sentence, tone)
+                    self._say(sentence, tone, shown=shown)
                     if first:
                         log(f"first audio after {time.time() - t0:.1f}s (Claude's first sentence at "
                             f"{t_text - t0:.1f}s, voice {time.time() - t_text:.1f}s, {last_voice_source}"
@@ -1727,7 +1775,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 self._frame(b"N", b"Saved to memory")   # quiet: a small note in the chat, no sound
                 log(f"memory: saved {len(tools.saved_now)} ({'; '.join(tools.saved_now)[:120]})")
             answer = " ".join(spoken)
-            self._frame(b"Z", (device_text(answer) or "")[:300].encode())   # for the chat screen
+            on_screen = "".join(x if x.startswith("\n") or i == 0 else " " + x for i, x in enumerate(shown_all)).strip()
+            self._frame(b"Z", (device_text(on_screen or answer) or "")[:300].encode())   # for the chat screen
             log(f"claude: {answer}  ({time.time() - t0:.1f}s)")
             if question:
                 log_exchange(cfg, question, answer)
