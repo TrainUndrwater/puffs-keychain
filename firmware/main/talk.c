@@ -175,6 +175,23 @@ static bool play_reply(esp_http_client_handle_t c)
                 len -= got;
             }
             if (len) read_full(c, hdr, len);   // odd byte: skip
+        } else if (type == 'F' && len < 8192) {   // the weather card (JSON), read whole
+            char *json = heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM);
+            if (!json) {
+                for (uint32_t skip = len; skip > 0;) {
+                    uint8_t junk[32];
+                    int k = read_full(c, junk, skip > sizeof(junk) ? sizeof(junk) : skip);
+                    if (k <= 0) return started;
+                    skip -= k;
+                }
+                continue;
+            }
+            if (read_full(c, (uint8_t *)json, len) != (int)len) { heap_caps_free(json); return started; }
+            json[len] = 0;
+            started = true;
+            replied();
+            nav_chat_weather(json);
+            heap_caps_free(json);
         } else {
             char *text = s_text;
             const uint32_t text_size = 480;

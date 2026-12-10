@@ -44,6 +44,8 @@ void nav_chat_heard(const char *you);
 void nav_chat_say(const char *sentence, int ms);
 void nav_chat_flush(void);   // every word of the answer so far, now
 void nav_chat_end(const char *you, const char *claude);
+// Puffs' answer is the weather card (frame 'F'): it takes the place of the reply bubble
+void nav_chat_weather(const char *json);
 // Push-to-talk (milestone 5):
 //   released: BOOT let go; the pal's typing bubble (three bouncing dots) goes under yours
 //   show:     the answer has started: if the chat is shut it springs down

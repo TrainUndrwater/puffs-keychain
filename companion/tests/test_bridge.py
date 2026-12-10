@@ -13,6 +13,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import puffs_bridge  # noqa: E402
 import puffs_sync  # noqa: E402
+import puffs_forecast  # noqa: E402
+
+# the tests never ask Open-Meteo: no location file
+puffs_forecast.LOCATION_FILE = Path(tempfile.gettempdir()) / "puffs-test-no-weather.json"
 
 TOKEN = "test-token-1234567890"
 
@@ -220,3 +224,46 @@ class BridgeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ForecastTest(unittest.TestCase):
+    def test_build_card(self):
+        hours = [f"2026-12-10T{h:02d}:00" for h in range(24)] + [f"2026-12-11T{h:02d}:00" for h in range(24)]
+        data = {
+            "current": {"time": "2026-12-10T07:30", "temperature_2m": 44.4, "weather_code": 61},
+            "hourly": {"time": hours, "temperature_2m": [40 + i % 10 for i in range(48)],
+                       "weather_code": [3] * 48, "precipitation_probability": [70] * 48},
+            "daily": {"time": ["2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14", "2026-12-15"],
+                      "temperature_2m_max": [47, 50, 51, 49, 48, 46], "temperature_2m_min": [39, 40, 41, 38, 37, 36],
+                      "weather_code": [61, 2, 0, 71, 95, 45]},
+        }
+        w = puffs_forecast.build(data, "Town")
+        c = w["card"]
+        self.assertEqual((c["temp"], c["cond"], c["kind"], c["hi"], c["lo"]), (44, "Light Rain", "rain", 47, 39))
+        self.assertEqual(len(c["hourly"]), 24)
+        self.assertEqual(c["hourly"][0]["t"], "Now")
+        self.assertEqual(c["hourly"][1]["t"], "8AM")
+        self.assertEqual([d["d"] for d in c["daily"]], ["Today", "Fri", "Sat", "Sun", "Mon"])
+        self.assertEqual([d["k"] for d in c["daily"]], ["rain", "partly", "sun", "snow", "storm"])
+        self.assertEqual(w["kind"], "rain")
+
+
+class ForecastCodesTest(unittest.TestCase):
+    ALL = [0, 1, 2, 3, 45, 48, *range(51, 58), *range(61, 68), *range(71, 78), 80, 81, 82, 85, 86, 95, 96, 99]
+
+    def test_every_code_has_an_icon(self):
+        for c in self.ALL:
+            for day in (True, False):
+                for wind in (None, 5, 25):
+                    kind, words = puffs_forecast.code(c, day, wind)
+                    self.assertIn(kind, puffs_forecast.ICONS, (c, day, wind))
+                    self.assertTrue(words, c)
+
+    def test_night_and_wind(self):
+        self.assertEqual(puffs_forecast.code(0, False)[0], "moon")
+        self.assertEqual(puffs_forecast.code(2, False)[0], "partly_night")
+        self.assertEqual(puffs_forecast.code(3, True, 25), ("wind", "Windy"))
+        self.assertEqual(puffs_forecast.code(63, True, 25)[0], "rain")   # rain wins over wind
+        self.assertEqual(puffs_forecast.code(65)[0], "heavy_rain")
+        self.assertEqual(puffs_forecast.code(66)[0], "sleet")
+        self.assertEqual(puffs_forecast.code(53)[0], "drizzle")

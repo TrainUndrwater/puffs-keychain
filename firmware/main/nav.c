@@ -26,6 +26,7 @@
 #include "sync.h"
 #include "mac_status.h"
 #include "talk.h"
+#include "weather_card.h"
 #include "nvs.h"
 #include "board.h"
 #include "esp_wifi.h"
@@ -1288,7 +1289,7 @@ static void notes_tick(bool rec)
 #define CHAT_TAIL_UP    24                               // where the tail leaves the bubble's side
 #define CHAT_CONV_GAP_MS (30 * 60 * 1000)                // a pause this long starts a new conversation
 
-enum { KIND_NONE, KIND_HINT, KIND_TIME, KIND_YOU, KIND_PAL };
+enum { KIND_NONE, KIND_HINT, KIND_TIME, KIND_YOU, KIND_PAL, KIND_CARD };
 
 static lv_font_t s_chat_font;      // CHAT_FONT_BASE + fallback for curly quotes, ellipsis, degree
 static int s_bubble_r;             // corner radius: half a one-line bubble
@@ -1833,7 +1834,7 @@ static void make_room(void)
         uint32_t at = kind_of(lv_obj_get_child(s_chat_list, 0)) == KIND_TIME ? 1 : 0;
         lv_obj_t *c;
         if ((c = lv_obj_get_child(s_chat_list, at)) && kind_of(c) == KIND_YOU) lv_obj_delete(c);
-        while ((c = lv_obj_get_child(s_chat_list, at)) && kind_of(c) == KIND_PAL) lv_obj_delete(c);
+        while ((c = lv_obj_get_child(s_chat_list, at)) && (kind_of(c) == KIND_PAL || kind_of(c) == KIND_CARD)) lv_obj_delete(c);
         if (at && kind_of(lv_obj_get_child(s_chat_list, 1)) != KIND_YOU) lv_obj_delete(lv_obj_get_child(s_chat_list, 0));
         s_chat_count--;
     }
@@ -2062,6 +2063,33 @@ void nav_chat_end(const char *you, const char *claude)
     }
     s_turn = TURN_NONE;
     follow();
+    bsp_display_unlock();
+}
+
+// The weather card instead of the reply bubble: the typing dots (or the start
+// of the reply) make way for it; the spoken line still plays but isn't typed.
+void nav_chat_weather(const char *json)
+{
+    bsp_display_lock(-1);
+    if (s_turn == TURN_NONE) {   // not during an ask (the Mac's test route): a card on its own
+        make_room();
+        maybe_timestamp();
+    }
+    if (s_live) {
+        row_delete(s_live);
+        s_live = NULL;
+        s_live_dots = NULL;
+    }
+    lv_obj_t *row = chat_row(KIND_CARD);
+    lv_obj_t *card = weather_card_create(row, json);
+    if (!card) lv_obj_delete(row);
+    else {
+        if (s_turn == TURN_LISTENING) s_turn = TURN_REPLYING;
+        s_last_msg_ms = esp_timer_get_time() / 1000;
+        regroup();
+        follow();
+        chat_touched();
+    }
     bsp_display_unlock();
 }
 

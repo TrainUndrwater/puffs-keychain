@@ -1,6 +1,7 @@
 // sync.c: Wi-Fi + a tiny HTTP API that the Mac companion uses to collect recordings.
 // (the header, sync.h, describes how it is used)
 #include "sync.h"
+#include "nav.h"
 #include "wake.h"
 #include <string.h>
 #include <stdio.h>
@@ -516,6 +517,31 @@ static esp_err_t h_chat_put(httpd_req_t *req)
     return ok ? httpd_resp_sendstr(req, "{\"ok\":true}") : httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "write failed");
 }
 
+// POST /api/card: a weather card straight into the chat (the JSON of frame
+// 'F'), to check how it looks without asking (tools/puffs_card.py).
+static esp_err_t h_card(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    if (req->content_len <= 0 || req->content_len > 8192) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "size");
+    char *json = heap_caps_malloc(req->content_len + 1, MALLOC_CAP_SPIRAM);
+    if (!json) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "memory");
+    size_t got = 0;
+    while (got < req->content_len) {
+        int n = httpd_req_recv(req, json + got, req->content_len - got);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n <= 0) break;
+        got += n;
+    }
+    json[got] = 0;
+    if (got == req->content_len) {
+        nav_chat_weather(json);
+        nav_chat_show();
+    }
+    heap_caps_free(json);
+    return got == req->content_len ? httpd_resp_sendstr(req, "{\"ok\":true}")
+                                   : httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "short");
+}
+
 // GET /api/screen: what's on the display now, as raw RGB565 (466x466,
 // little-endian; X-Width / X-Height headers). tools/puffs_screen.py makes a PNG.
 static esp_err_t h_screen(httpd_req_t *req)
@@ -566,7 +592,7 @@ static void start_server(void)
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 6144;
     cfg.lru_purge_enable = true;
-    cfg.max_uri_handlers = 16;
+    cfg.max_uri_handlers = 18;
     if (httpd_start(&s_server, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "http server failed to start");
         return;
@@ -587,6 +613,7 @@ static void start_server(void)
         { .uri = "/api/wake/choice", .method = HTTP_POST, .handler = h_wake_choice },
         { .uri = "/api/wake/*",    .method = HTTP_PUT,  .handler = h_wake_put },
         { .uri = "/api/screen",    .method = HTTP_GET,  .handler = h_screen },
+        { .uri = "/api/card",      .method = HTTP_POST, .handler = h_card },
     };
     for (int i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) httpd_register_uri_handler(s_server, &uris[i]);
     ESP_LOGI(TAG, "sync server up at http://%s.local", CONFIG_PUFFS_HOSTNAME);

@@ -1,0 +1,144 @@
+"""Weather from Open-Meteo (owner's choice, 10 Dec): free, no key, no account.
+
+Only the rough location in ~/.config/puffs/weather.json is sent (city-level
+coordinates, two decimals at most) with the forecast fields we need; no
+identifiers. The file stays on this Mac, out of git:
+
+    {"city": "...", "lat": 00.00, "lon": -000.00, "timezone": "Area/City"}
+
+fetch() returns the keychain's weather card (frame 'F'), a short summary for
+home and Claude, or None when the forecast can't be reached.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+LOCATION_FILE = Path.home() / ".config" / "puffs" / "weather.json"
+ENDPOINT = "https://api.open-meteo.com/v1/forecast"
+
+# WMO weather codes -> (the card's icon by day, words). Night swaps sun ->
+# moon and partly -> partly_night; a sustained wind of WINDY_MPH or more with
+# nothing falling shows the wind icon instead.
+CODES = {
+    0: ("sun", "Clear"), 1: ("sun", "Mostly Clear"), 2: ("partly", "Partly Cloudy"), 3: ("cloud", "Cloudy"),
+    45: ("fog", "Fog"), 48: ("fog", "Freezing Fog"),
+    51: ("drizzle", "Light Drizzle"), 53: ("drizzle", "Drizzle"), 55: ("drizzle", "Heavy Drizzle"),
+    56: ("sleet", "Freezing Drizzle"), 57: ("sleet", "Freezing Drizzle"),
+    61: ("rain", "Light Rain"), 63: ("rain", "Rain"), 65: ("heavy_rain", "Heavy Rain"),
+    66: ("sleet", "Freezing Rain"), 67: ("sleet", "Freezing Rain"),
+    71: ("snow", "Light Snow"), 73: ("snow", "Snow"), 75: ("snow", "Heavy Snow"), 77: ("snow", "Snow Grains"),
+    80: ("rain", "Light Showers"), 81: ("rain", "Showers"), 82: ("heavy_rain", "Heavy Showers"),
+    85: ("snow", "Snow Showers"), 86: ("snow", "Heavy Snow Showers"),
+    95: ("storm", "Thunderstorm"), 96: ("storm", "Thunderstorm, Hail"), 99: ("storm", "Thunderstorm, Hail"),
+}
+ICONS = {"sun", "moon", "partly", "partly_night", "cloud", "fog", "drizzle", "rain", "heavy_rain",
+         "sleet", "snow", "storm", "wind"}
+NIGHT = {"sun": "moon", "partly": "partly_night"}
+DRY = {"sun", "moon", "partly", "partly_night", "cloud"}
+WINDY_MPH = 20
+# home's poses know sun, cloud, rain, snow, storm and fog
+HOME_KIND = {"moon": "sun", "partly": "cloud", "partly_night": "cloud", "wind": "cloud",
+             "drizzle": "rain", "heavy_rain": "rain", "sleet": "rain"}
+
+
+def location() -> dict | None:
+    try:
+        loc = json.loads(LOCATION_FILE.read_text())
+        return {"city": str(loc.get("city", "")), "lat": round(float(loc["lat"]), 2),
+                "lon": round(float(loc["lon"]), 2), "timezone": str(loc.get("timezone", "auto"))}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def code(c, day=True, wind=None) -> tuple[str, str]:
+    """A WMO code (+ day or night, + wind in mph) -> (icon, words)."""
+    try:
+        kind, words = CODES.get(int(c), ("cloud", "Cloudy"))
+    except (TypeError, ValueError):
+        kind, words = "cloud", "Cloudy"
+    if wind is not None and wind >= WINDY_MPH and kind in DRY:
+        return "wind", "Windy"
+    if not day:
+        kind = NIGHT.get(kind, kind)
+    return kind, words
+
+
+def hour_label(t: dt.datetime) -> str:
+    h = t.hour % 12 or 12
+    return f"{h}{'AM' if t.hour < 12 else 'PM'}"
+
+
+def build(data: dict, city: str) -> dict:
+    """Open-Meteo's JSON -> {"card": ..., "kind", "text", "spoken", "claude"}."""
+    cur = data["current"]
+    now = dt.datetime.fromisoformat(cur["time"])
+    temp = round(cur["temperature_2m"])
+    kind, cond = code(cur["weather_code"], bool(cur.get("is_day", 1)), cur.get("wind_speed_10m"))
+    hourly = data["hourly"]
+    times = [dt.datetime.fromisoformat(t) for t in hourly["time"]]
+    start = next((i for i, t in enumerate(times) if t > now - dt.timedelta(hours=1)), 0)
+    hours = []
+    is_day = hourly.get("is_day") or [1] * len(times)
+    winds = hourly.get("wind_speed_10m") or [None] * len(times)
+    for i in range(start, min(start + 24, len(times))):
+        k = kind if not hours else code(hourly["weather_code"][i], bool(is_day[i]), winds[i])[0]
+        hours.append({"t": "Now" if not hours else hour_label(times[i]), "k": k,
+                      "v": temp if not hours else round(hourly["temperature_2m"][i])})
+    rain_now = (hourly.get("precipitation_probability") or [None] * len(times))[start]
+    daily = data["daily"]
+    days = []
+    for i, d in enumerate(daily["time"][:5]):
+        k, _ = code(daily["weather_code"][i], True, (daily.get("wind_speed_10m_max") or [None] * 9)[i])
+        name = "Today" if i == 0 else dt.date.fromisoformat(d).strftime("%a")
+        days.append({"d": name, "k": k, "lo": round(daily["temperature_2m_min"][i]),
+                     "hi": round(daily["temperature_2m_max"][i])})
+    hi, lo = days[0]["hi"], days[0]["lo"]
+    card = {"city": city, "temp": temp, "cond": cond, "kind": kind, "hi": hi, "lo": lo,
+            "hourly": hours, "daily": days}
+    text = f"{temp}°, {cond}"
+    if rain_now is not None and rain_now >= 30 and kind in DRY | {"wind", "fog"}:
+        text += f", {rain_now}% rain"
+    home_kind = HOME_KIND.get(kind, kind)
+    if (rain_now or 0) >= 60 and home_kind not in ("storm", "snow"):
+        home_kind = "rain"
+    next_hours = ", ".join(f"{hours[j]['t']} {hours[j]['v']}° {code_words(hourly, start + j)}"
+                           for j in range(1, min(len(hours), 13), 3))
+    week = "; ".join(f"{d['d']} {d['lo']}-{d['hi']}° {code(daily['weather_code'][i])[1].lower()}"
+                     for i, d in enumerate(days))
+    claude = (f"{city}: now {temp}°F and {cond.lower()}, today high {hi}° low {lo}°. "
+              f"Coming hours: {next_hours}. Next days: {week}.")
+    return {"card": card, "kind": home_kind, "text": text[:44],
+            "spoken": f"{text}, high {hi}, low {lo}", "claude": claude}
+
+
+def code_words(hourly: dict, i: int) -> str:
+    try:
+        return code(hourly["weather_code"][i])[1].lower()
+    except IndexError:
+        return ""
+
+
+def fetch(timeout: float = 10) -> dict | None:
+    loc = location()
+    if not loc:
+        return None
+    q = urllib.parse.urlencode({
+        "latitude": f"{loc['lat']:.2f}", "longitude": f"{loc['lon']:.2f}",
+        "current": "temperature_2m,weather_code,is_day,wind_speed_10m",
+        "hourly": "temperature_2m,weather_code,precipitation_probability,is_day,wind_speed_10m",
+        "daily": "temperature_2m_max,temperature_2m_min,weather_code,wind_speed_10m_max",
+        "temperature_unit": "fahrenheit", "wind_speed_unit": "mph", "timezone": loc["timezone"], "forecast_days": 6,
+    })
+    req = urllib.request.Request(f"{ENDPOINT}?{q}", headers={"User-Agent": "puffs-bridge"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.load(r)
+    return build(data, loc["city"])
+
+
+if __name__ == "__main__":
+    w = fetch()
+    print(json.dumps(w, indent=1, ensure_ascii=False) if w else "no location file")

@@ -46,6 +46,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import puffs_sync  # noqa: E402  (shared config + whisper helpers)
 import puffs_tools  # noqa: E402  (vault, lists, drafts, calendar)
+import puffs_forecast  # noqa: E402  (Open-Meteo: current, 24 h, 5 days)
 from puffs_sync import log  # noqa: E402
 
 BRIDGE_DEFAULTS = {
@@ -311,15 +312,40 @@ WEATHER_WORDS = re.compile(r"\b(weather|rain\w*|umbrella|forecast|temperature|sn
 
 
 class Weather:
-    """Asks Apple Weather (through the Shortcut) every weather_minutes."""
+    """Open-Meteo when ~/.config/puffs/weather.json gives a rough location
+    (owner, 10 Dec: the forecast for the weather card); otherwise Apple Weather
+    through the Shortcut. Refreshed every weather_minutes, and on a weather
+    question when it's over 10 minutes old."""
+
+    FRESH_FOR_QUESTION = 10 * 60
 
     def __init__(self, cfg: dict):
         self.cfg = cfg
         self.current: dict | None = None
+        self.card: dict | None = None
+        self.failed = False          # Open-Meteo couldn't be reached last time
         self.checked = 0.0
         self._lock = threading.Lock()
 
+    def open_meteo(self) -> bool:
+        return puffs_forecast.location() is not None
+
     def refresh(self) -> dict | None:
+        if self.open_meteo():
+            try:
+                w = puffs_forecast.fetch()
+            except Exception as e:   # network, HTTP, odd JSON: say so once
+                if not self.failed:
+                    log(f"weather: Open-Meteo unreachable ({type(e).__name__}: {str(e)[:120]})")
+                self.failed = True
+                self.checked = time.time()
+                return None
+            with self._lock:
+                self.failed = False
+                self.current = {k: w[k] for k in ("kind", "text", "spoken", "claude")}
+                self.card = w["card"]
+                self.checked = time.time()
+            return self.current
         cmd = self.cfg.get("weather_cmd") or ""
         if not cmd:
             return None
@@ -348,7 +374,7 @@ class Weather:
     def get(self) -> dict | None:
         """Cached weather; refreshes in the background when it's stale."""
         stale = time.time() - self.checked > self.cfg.get("weather_minutes", 30) * 60
-        if stale and self.cfg.get("weather_cmd") and self._lock.acquire(blocking=False):
+        if stale and (self.cfg.get("weather_cmd") or self.open_meteo()) and self._lock.acquire(blocking=False):
             self.checked = time.time()   # don't start two refreshes
             self._lock.release()
             threading.Thread(target=self.refresh, daemon=True).start()
@@ -358,7 +384,23 @@ class Weather:
         w = self.get()
         return {"kind": w["kind"], "text": device_text(w["text"])} if w else None
 
+    def for_question(self) -> dict | None:
+        """The card for a weather question: refreshed first when it's stale."""
+        if self.open_meteo() and time.time() - self.checked > self.FRESH_FOR_QUESTION:
+            self.refresh()
+        return None if self.failed else self.card
+
     def for_claude(self) -> str:
+        if self.open_meteo():
+            if self.failed:
+                return (" The weather forecast can't be reached right now: if asked about the weather, "
+                        "say you can't reach the weather right now.")
+            w = self.get()
+            if not w:
+                return ""
+            return (f" Local weather (Open-Meteo): {w['claude']} When the user asks about the weather, answer "
+                    "in ONE short spoken sentence, like \"44 and light rain, drying out tomorrow\": the keychain "
+                    "shows a weather card with the hourly and 5-day details, so don't list them.")
         w = self.get()
         return f" Current local weather (from Apple Weather on the user's Mac): {w['spoken']}." if w else ""
 
@@ -1290,9 +1332,16 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             self.send_header("Connection", "close")
             self.end_headers()
             self.close_connection = True
+            weather_card_sent = False
             if question:
                 # the echo: what the Mac heard, on screen before Claude answers
                 self._frame(b"T", echo_line(question).encode())
+                if weather and WEATHER_WORDS.search(question):
+                    card = weather.for_question()
+                    if card:   # Puffs' answer in the chat is the card; the voice says one line
+                        self._frame(b"F", json.dumps(card, ensure_ascii=False).encode())
+                        log(f"weather card: {card['temp']}°, {card['cond']}")
+                        weather_card_sent = True
 
             if not question:   # only noise, no words: close quietly (owner, 9 Dec)
                 log("nothing said: no reply")
@@ -1343,7 +1392,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 self._frame(b"R", json.dumps({"state": "watch", "show": device_text(prop["plan"]) or "",
                                               "done": True, "watch": prop["id"]}).encode())
                 log(f"watch proposed to the keychain: {prop['id']}")
-            if weather and question and WEATHER_WORDS.search(question):
+            if weather and question and WEATHER_WORDS.search(question) and not weather_card_sent:
                 w = weather.for_device()
                 if w:
                     self._frame(b"S", w["text"].encode())   # shown after the answer
@@ -1421,6 +1470,9 @@ def main(argv=None) -> int:
     if cfg["weather_cmd"].startswith("shortcuts ") and not shutil.which("shortcuts"):
         log("weather: the 'shortcuts' command needs macOS 12 or later; weather is off")
         cfg["weather_cmd"] = ""
+    if weather.open_meteo():
+        w = weather.refresh()
+        log("weather: Open-Meteo, " + (w["spoken"] if w else "unreachable for now"))
     elif cfg["weather_cmd"]:
         w = weather.refresh()
         log("weather: " + (w["spoken"] if w else "no answer from the \"Puffs Weather\" Shortcut yet (see README)"))
