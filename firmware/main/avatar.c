@@ -273,6 +273,13 @@ static void fx_z(void *obj, int32_t v)
 {
     int i = 0;
     while (i < 2 && obj != s_sleep_z[i]) i++;
+    // 10 steps a second is plenty for drifting z's: the anim ticks at 50 and every
+    // change redrew that corner (doze drew 50 frames a second, efficiency 10 Dec)
+    static int32_t last[3] = { -1, -1, -1 };
+    if (nav_chat_open() || nav_panel_open()) return;   // covered: nothing to draw
+    v -= v % 28;
+    if (v == last[i]) return;
+    last[i] = v;
     // each Z has its own 0.45-long slice of the loop, starting a third apart
     float u = (v / 1000.0f - i / 3.0f) / 0.45f;
     if (u < 0 || u > 1) { if (lv_obj_get_style_opa(obj, 0) != 0) lv_obj_set_style_opa(obj, 0, 0); return; }
