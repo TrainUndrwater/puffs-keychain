@@ -135,10 +135,13 @@ static esp_err_t h_get(httpd_req_t *req)
     const char *name = name_from_uri(req);
     if (!name) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name");
     char path[300];
-    snprintf(path, sizeof(path), "%s/%s", STORAGE_INBOX, name);
+    // the card's event log (boots, crashes, power, Wi-Fi) is readable too
+    bool events = !strcmp(name, "events.log") || !strcmp(name, "events.old");
+    if (events) snprintf(path, sizeof(path), "%s/puffs/%s", STORAGE_ROOT, name);
+    else snprintf(path, sizeof(path), "%s/%s", STORAGE_INBOX, name);
     FILE *f = fopen(path, "rb");
     if (!f) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "no such file");
-    httpd_resp_set_type(req, "audio/wav");
+    httpd_resp_set_type(req, events ? "text/plain" : "audio/wav");
     fclose(f);
     // While a file goes out the pal pauses (no card reads competing), and the
     // card is read in big multi-sector chunks straight into a DMA buffer.
