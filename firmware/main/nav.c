@@ -6,6 +6,7 @@
 #include "watch.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
 #include "avatar.h"
 #include <math.h>
 #include <stdio.h>
@@ -837,19 +838,20 @@ static int s_pal_i;
 // Pal pictures, pre-scaled once into PSRAM at the exact sizes they're shown
 // (big in the middle, small and dimmed at the sides): sliding them is then a
 // plain copy per frame, no live resampling or recolouring.
-#define PAL_BIG   300   // 380 px pals sit in 466 px frames: the box is bigger, the pal about the same
-#define PAL_SMALL 150
+#define PAL_BIG   240   // low-res is fine (owner, 10 Dec): 115 KB, not 180 KB, per picture
+#define PAL_SMALL 120
 #define PAL_PAGE  230   // drag distance for one page turn (Cover Flow)
 #define PAL_SIDE  170
 #define PAL_Y     222   // picture centre: name above (y 44), dots (378) and Choose (420) below   // a neighbour's centre, px from the middle
 // Cover Flow: each pal pre-made at PAL_STEPS sizes, small and dim (0) to
 // full size (PAL_STEPS - 1); a drag picks the nearest size each frame, so the
 // incoming pal grows with no live resizing (~0.5 MB of PSRAM per pal)
-#define PAL_STEPS 5   // was 7: with five pals the pre-made sizes filled PSRAM (Tansy HD "Not on card", 9 Dec)
+#define PAL_STEPS 4   // 120, 160, 200, 240 px: ~275 KB per pal (was 5 steps to 300 px, ~530 KB: Moss went missing, 10 Dec)
 static uint16_t *s_pal_px[PALS_MAX][PAL_STEPS];
 static lv_image_dsc_t s_pal_dsc[PALS_MAX][PAL_STEPS];
 static int s_slot_step[3] = { -1, -1, -1 };   // size step shown in each slot
 static bool s_pal_tried[PALS_MAX];
+static lv_obj_t *s_pal_none_name[3];
 static lv_obj_t *s_pal_title, *s_pal_img[3], *s_pal_none[3], *s_pal_dot[PALS_MAX], *s_pal_btn, *s_pal_btn_label, *s_pal_check, *s_pal_row;
 
 // The square of the source picture to show: the pal's own body (its non-black
@@ -905,54 +907,137 @@ static uint16_t *scale_still_ex(const uint16_t *src, int w, int h, int n, int di
 }
 
 // The pal's ready-cropped PAL_BIG square: preview.bin on the card, or made
-// once from the first idle frame and saved there for next time
-static uint16_t *pal_preview(int i, int *side)
+// once from the first idle frame and saved there for next time. An older,
+// bigger preview.bin is shrunk to PAL_BIG and saved again (a smaller read).
+static uint16_t *pal_preview(const char *dir, int *side)
 {
     int64_t t0 = esp_timer_get_time();
-    uint16_t *pv = sprites_load_preview(PAL_DIR[i], side);
+    uint16_t *pv = sprites_load_preview(dir, side);
+    if (pv && *side != PAL_BIG) {
+        uint16_t *small = scale_still_ex(pv, *side, *side, PAL_BIG, 256, false, false);
+        heap_caps_free(pv);
+        pv = small;
+        if (pv) {
+            *side = PAL_BIG;
+            ESP_LOGI("nav", "pals: %s/preview.bin made %d px (%s)", dir, PAL_BIG,
+                     sprites_save_preview(dir, pv, PAL_BIG) ? "saved" : "couldn't save");
+        }
+    }
     if (pv) {
-        ESP_LOGI("nav", "pals: %s preview read in %d ms", PAL_DIR[i], (int)((esp_timer_get_time() - t0) / 1000));
+        ESP_LOGI("nav", "pals: %s preview read in %d ms", dir, (int)((esp_timer_get_time() - t0) / 1000));
         return pv;
     }
     int w, h;
-    uint8_t *full = sprites_load_still(PAL_DIR[i], &w, &h);
+    uint8_t *full = sprites_load_still(dir, &w, &h);
     if (!full) return NULL;
     pv = scale_still_ex((const uint16_t *)full, w, h, PAL_BIG, 256, true, false);
     heap_caps_free(full);
     if (!pv) return NULL;
     *side = PAL_BIG;
-    bool saved = sprites_save_preview(PAL_DIR[i], pv, PAL_BIG);
-    ESP_LOGI("nav", "pals: made %s/preview.bin in %d ms (%s)", PAL_DIR[i], (int)((esp_timer_get_time() - t0) / 1000),
+    bool saved = sprites_save_preview(dir, pv, PAL_BIG);
+    ESP_LOGI("nav", "pals: made %s/preview.bin in %d ms (%s)", dir, (int)((esp_timer_get_time() - t0) / 1000),
              saved ? "saved" : "couldn't save");
     return pv;
 }
 
-// big = 1: the middle picture; 0: a dimmed neighbour
+// Pictures are made off the screen's thread (owner, 10 Dec: the switcher
+// was janky): a small task reads the card and makes the sizes, then hands
+// them over. A swipe never waits on the card; a pal not ready yet shows its
+// name in a soft circle. Kept: the pal in the middle and its neighbours, and
+// the next ones out when PSRAM allows.
+typedef struct { int i; char dir[24]; } pal_job_t;
+static QueueHandle_t s_pal_q;
+static bool s_pal_queued[PALS_MAX];
+static void pal_slots_refresh(void);
+static void pal_free(int i)
+{
+    s_pal_tried[i] = false;
+    for (int k = 0; k < PAL_STEPS; k++)
+        if (s_pal_px[i][k]) { lv_image_cache_drop(s_pal_px[i][k]); heap_caps_free(s_pal_px[i][k]); s_pal_px[i][k] = NULL; }
+}
+static int pal_dist(int i)
+{
+    int d = (i - s_pal_i + PALS_N) % PALS_N;
+    return d <= PALS_N / 2 ? d : PALS_N - d;
+}
+static bool pal_wanted(int i)
+{
+    int d = pal_dist(i);
+    return d <= 1 || (d == 2 && heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > 1100 * 1024);
+}
+static void pal_prep_task(void *arg)
+{
+    pal_job_t job;
+    for (;;) {
+        if (xQueueReceive(s_pal_q, &job, portMAX_DELAY) != pdTRUE) continue;
+        int64_t t0 = esp_timer_get_time();
+        int side = 0;
+        uint16_t *full = pal_preview(job.dir, &side);
+        uint16_t *px[PAL_STEPS] = { 0 };
+        bool light = s_light;
+        for (int k = 0; full && k < PAL_STEPS; k++) {
+            int n = PAL_SMALL + (PAL_BIG - PAL_SMALL) * k / (PAL_STEPS - 1);
+            px[k] = scale_still_ex(full, side, side, n, 120 + 136 * k / (PAL_STEPS - 1), false, light);   // sides at ~47%
+        }
+        if (full) heap_caps_free(full);
+        bsp_display_lock(-1);
+        bool keep = job.i < PALS_N && !strcmp(PAL_DIR[job.i], job.dir) && light == s_light && pal_wanted(job.i);
+        s_pal_queued[job.i] = false;
+        if (keep) {
+            pal_free(job.i);
+            for (int k = 0; k < PAL_STEPS; k++) {
+                int n = PAL_SMALL + (PAL_BIG - PAL_SMALL) * k / (PAL_STEPS - 1);
+                s_pal_px[job.i][k] = px[k];
+                if (px[k])
+                    s_pal_dsc[job.i][k] = (lv_image_dsc_t){
+                        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = n, .h = n, .stride = n * 2 },
+                        .data_size = (uint32_t)n * n * 2, .data = (const uint8_t *)px[k],
+                    };
+            }
+            s_pal_tried[job.i] = true;
+            if (!full || !px[PAL_STEPS - 1])
+                ESP_LOGW("nav", "pals: no picture for %s (PSRAM free %u KB, largest %u KB)", job.dir,
+                         (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                         (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+            if (s_pals && lv_obj_is_visible(s_pals)) pal_slots_refresh();
+        } else {
+            for (int k = 0; k < PAL_STEPS; k++) if (px[k]) heap_caps_free(px[k]);
+        }
+        bsp_display_unlock();
+        ESP_LOGI("nav", "pals: %s ready in %d ms%s", job.dir, (int)((esp_timer_get_time() - t0) / 1000), keep ? "" : " (not needed now)");
+    }
+}
+static void pal_request(int i)
+{
+    if (i < 0 || i >= PALS_N || s_pal_tried[i] || s_pal_queued[i]) return;
+    if (!s_pal_q) {
+        s_pal_q = xQueueCreate(PALS_MAX, sizeof(pal_job_t));
+        // its stack in PSRAM: internal RAM is tight; it only touches the card and PSRAM
+        xTaskCreatePinnedToCoreWithCaps(pal_prep_task, "palprep", 6144, NULL, 2, NULL, 1, MALLOC_CAP_SPIRAM);
+    }
+    pal_job_t job = { .i = i };
+    strlcpy(job.dir, PAL_DIR[i], sizeof(job.dir));
+    if (xQueueSend(s_pal_q, &job, 0) == pdTRUE) s_pal_queued[i] = true;
+}
+// keep what's near the middle, ask for what's missing (nearest first)
+static void pal_window(void)
+{
+    for (int i = 0; i < PALS_N; i++) if (!pal_wanted(i) && s_pal_px[i][0]) pal_free(i);
+    for (int d = 0; d <= 2; d++)
+        for (int sgn = 1; sgn >= -1; sgn -= 2) {
+            int i = (s_pal_i + sgn * d + PALS_N) % PALS_N;
+            if (pal_wanted(i)) pal_request(i);
+            if (d == 0) break;
+        }
+}
+
+// big = 1: the middle picture; 0: a dimmed neighbour. NULL until the
+// background task has made it (asked for here).
 static const lv_image_dsc_t *pal_still_sized(int i, int big)
 {
     if (!s_pal_tried[i]) {
-        s_pal_tried[i] = true;
-        int side = 0;
-        uint16_t *full = pal_preview(i, &side);
-        static int64_t retry_at[PALS_MAX];
-        if (!full && esp_timer_get_time() > retry_at[i]) {   // try again in a while (not every frame), and say so
-            retry_at[i] = esp_timer_get_time() + 3000000;
-            s_pal_tried[i] = false;
-            ESP_LOGW("nav", "pals: no still for %s (PSRAM free %u KB)", PAL_DIR[i],
-                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
-        }
-        if (full) {
-            for (int k = 0; k < PAL_STEPS; k++) {
-                int n = PAL_SMALL + (PAL_BIG - PAL_SMALL) * k / (PAL_STEPS - 1);
-                s_pal_px[i][k] = scale_still_ex(full, side, side, n, 120 + 136 * k / (PAL_STEPS - 1), false, s_light);   // sides at ~47%
-                if (s_pal_px[i][k])
-                    s_pal_dsc[i][k] = (lv_image_dsc_t){
-                        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = n, .h = n, .stride = n * 2 },
-                        .data_size = (uint32_t)n * n * 2, .data = (const uint8_t *)s_pal_px[i][k],
-                    };
-            }
-            heap_caps_free(full);
-        }
+        pal_request(i);
+        return NULL;
     }
     if (big && !s_pal_px[i][big])   // the biggest didn't fit: the largest one that did
         for (int k = PAL_STEPS - 2; k >= 0; k--)
@@ -961,7 +1046,7 @@ static const lv_image_dsc_t *pal_still_sized(int i, int big)
 }
 static const lv_image_dsc_t *pal_step_dsc(int i, int step)
 {
-    pal_still_sized(i, 0);   // makes them all on first use
+    if (!s_pal_tried[i]) { pal_request(i); return NULL; }
     return s_pal_px[i][step] ? &s_pal_dsc[i][step] : NULL;
 }
 static const lv_image_dsc_t *pal_still(int i) { return pal_still_sized(i, PAL_STEPS - 1); }
@@ -981,10 +1066,11 @@ static void pals_show(void)
             lv_obj_set_size(s_pal_img[k], size[k], size[k]);
             lv_obj_remove_flag(s_pal_img[k], LV_OBJ_FLAG_HIDDEN);
             lv_obj_add_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);
-        } else {
+        } else {   // not made yet (or not on the card): its name in a soft circle
             lv_obj_add_flag(s_pal_img[k], LV_OBJ_FLAG_HIDDEN);
             lv_obj_remove_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_size(s_pal_none[k], size[k] * 7 / 10, size[k] * 7 / 10);
+            lv_obj_set_size(s_pal_none[k], size[k] * 8 / 10, size[k] * 8 / 10);
+            lv_label_set_text(s_pal_none_name[k], PAL_NAME[i]);
         }
         at(s_pal_img[k], cx[k], PAL_Y);   // under the name, clear of it
         at(s_pal_none[k], cx[k], PAL_Y);
@@ -992,7 +1078,7 @@ static void pals_show(void)
     lv_label_set_text(s_pal_title, PAL_NAME[s_pal_i]);
     for (int i = 0; i < PALS_N; i++)
         lv_obj_set_style_bg_color(s_pal_dot[i], lv_color_hex(i == s_pal_i ? theme_text(A_INK) : (s_light ? 0xC7C7CC : 0x4A4642)), 0);
-    bool here = pal_still(s_pal_i) && sprites_pal_present(PAL_DIR[s_pal_i]);
+    bool here = sprites_pal_present(PAL_DIR[s_pal_i]);   // not the picture: it may still be on its way
     bool current = strcmp(sprites_pal(), PAL_DIR[s_pal_i]) == 0;
     if (current) lv_obj_remove_flag(s_pal_check, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(s_pal_check, LV_OBJ_FLAG_HIDDEN);
@@ -1007,6 +1093,23 @@ static void pals_show(void)
     lv_obj_set_width(s_pal_btn, here ? 170 : 230);
     at(s_pal_btn, 233, 420);
     pal_layout(0);
+    pal_window();
+}
+
+// a picture arrived from the background task: show it where its pal is
+static void pal_slots_refresh(void)
+{
+    for (int k = 0; k < 3; k++) {
+        int i = (s_pal_i + k - 1 + PALS_N) % PALS_N;
+        const lv_image_dsc_t *d = s_pal_px[i][s_slot_step[k] < 0 ? 0 : s_slot_step[k]] ? &s_pal_dsc[i][s_slot_step[k] < 0 ? 0 : s_slot_step[k]] : NULL;
+        if (!d || !lv_obj_has_flag(s_pal_img[k], LV_OBJ_FLAG_HIDDEN)) continue;
+        lv_image_set_src(s_pal_img[k], d);
+        lv_obj_set_size(s_pal_img[k], d->header.w, d->header.h);
+        at(s_pal_img[k], 233, PAL_Y);
+        lv_obj_set_style_translate_x(s_pal_img[k], lv_obj_get_style_translate_x(s_pal_none[k], 0), 0);
+        lv_obj_remove_flag(s_pal_img[k], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 // Cover Flow: the middle pal full size; neighbours smaller, dimmer and to
@@ -1031,6 +1134,8 @@ static void pal_layout(int32_t dx)
                 lv_image_set_src(s_pal_img[k], d);   // pre-made at this size: drawn 1:1
                 lv_obj_set_size(s_pal_img[k], d->header.w, d->header.h);
                 at(s_pal_img[k], 233, PAL_Y);
+                lv_obj_remove_flag(s_pal_img[k], LV_OBJ_FLAG_HIDDEN);
+                lv_obj_add_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);
             }
             s_slot_step[k] = step;
         }
@@ -1060,16 +1165,7 @@ static void pal_glide_done(lv_anim_t *a)
         ESP_LOGI("nav", "pals: now %s", PAL_NAME[s_pal_i]);
     }
     s_pal_go = 0;
-    pals_show();   // also lays the three out again and brings back the check
-    // keep pictures only for the three on screen and the chosen pal: five pals'
-    // worth of sizes filled PSRAM and the next ones read "Not on card" (9 Dec)
-    for (int i = 0; i < PALS_N; i++) {
-        int d = (i - s_pal_i + PALS_N) % PALS_N;
-        if (d == 0 || d == 1 || d == PALS_N - 1 || !strcmp(sprites_pal(), PAL_DIR[i])) continue;
-        s_pal_tried[i] = false;
-        for (int k = 0; k < PAL_STEPS; k++)
-            if (s_pal_px[i][k]) { lv_image_cache_drop(s_pal_px[i][k]); heap_caps_free(s_pal_px[i][k]); s_pal_px[i][k] = NULL; }
-    }
+    pals_show();   // also lays the three out again, brings back the check and keeps only the pictures near the middle
 }
 static void pals_swipe_cb(lv_event_t *e)
 {
@@ -1151,8 +1247,8 @@ static void build_pals(void)
     lv_obj_remove_flag(s_pal_row, LV_OBJ_FLAG_CLICKABLE);
     for (int k = 0; k < 3; k++) {
         s_pal_none[k] = box(s_pal_row, 100, 100, LV_RADIUS_CIRCLE, 0x2A2724);
-        lv_obj_t *q = label(s_pal_none[k], &inter_semibold_36, A_MUTED, "?");
-        lv_obj_center(q);
+        s_pal_none_name[k] = label(s_pal_none[k], &inter_semibold_22, A_MUTED, "");
+        lv_obj_center(s_pal_none_name[k]);
         s_pal_img[k] = lv_image_create(s_pal_row);
         lv_obj_remove_flag(s_pal_img[k], LV_OBJ_FLAG_CLICKABLE);
     }
@@ -1187,11 +1283,7 @@ static void open_pals(void)
     memcpy(before, PAL_DIR, sizeof(before));
     pals_scan();
     if (n_before != PALS_N || memcmp(before, PAL_DIR, sizeof(before)))
-        for (int i = 0; i < PALS_MAX; i++) {
-            s_pal_tried[i] = false;
-            for (int k = 0; k < PAL_STEPS; k++)
-                if (s_pal_px[i][k]) { lv_image_cache_drop(s_pal_px[i][k]); heap_caps_free(s_pal_px[i][k]); s_pal_px[i][k] = NULL; }
-        }
+        for (int i = 0; i < PALS_MAX; i++) pal_free(i);
     for (int i = 0; i < PALS_MAX; i++) {
         if (i < PALS_N) at(s_pal_dot[i], 233 + (2 * i - (PALS_N - 1)) * 10, 378);   // centred for any count
         if (i < PALS_N) lv_obj_remove_flag(s_pal_dot[i], LV_OBJ_FLAG_HIDDEN);
@@ -2823,12 +2915,7 @@ static void theme_apply_all(void)
     board_margin_light(s_light);   // the edge strip LVGL never draws
     if (s_theme_cut) lv_obj_align(s_theme_cut, LV_ALIGN_CENTER, s_light ? 40 : 16, s_light ? -40 : -12);   // full disc = sun
     // pal pictures are re-made with the new backdrop next time they're shown
-    for (int i = 0; i < PALS_MAX; i++) {
-        s_pal_tried[i] = false;
-        for (int k = 0; k < PAL_STEPS; k++) {
-            if (s_pal_px[i][k]) { lv_image_cache_drop(s_pal_px[i][k]); heap_caps_free(s_pal_px[i][k]); s_pal_px[i][k] = NULL; }
-        }
-    }
+    for (int i = 0; i < PALS_MAX; i++) pal_free(i);
     for (int k = 0; k < 3; k++) if (s_pal_img[k]) lv_image_set_src(s_pal_img[k], NULL);
     apps_tile_refresh();
     lv_obj_invalidate(lv_screen_active());
