@@ -256,6 +256,7 @@ class Rules(unittest.TestCase):
         self.assertIn("queue_length(c) > 0", body)
         self.assertIn("x-rincon-queue:%s#0", body)
         self.assertIn("s_empty = true", body)
+        self.assertIn('snprintf(s_err, sizeof(s_err), "701")', body)   # 10:06: counted as "no answer" and sent to the Mac
         self.assertIn("play_group(c)", self.SD[self.SD.index("bool sd_act("):])
         w = self.MU[self.MU.index("case J_ACT:"):self.MU.index("case J_PLAY:")]
         self.assertIn("sd_nothing_loaded()", w)

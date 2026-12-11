@@ -496,6 +496,7 @@ static bool play_group(const sp_zone_t *c)
         return false;
     }
     s_empty = true;
+    snprintf(s_err, sizeof(s_err), "701");   // the speaker's own answer (queue_length's success cleared it)
     ESP_LOGI(TAG, "play: nothing loaded and the queue is empty");
     return false;
 }
