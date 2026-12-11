@@ -327,6 +327,18 @@ static void invalidate_report(int span_ms)
     if (len) ESP_LOGI(TAG, "perf: redrawn areas%s", line);
 }
 
+// PSRAM audit (11 Dec 9:41): free PSRAM at each start-up step, so the big owners show
+// in the log by difference. mem_mark("x") logs what x took since the last mark.
+static size_t s_mark_free;
+void mem_mark(const char *what)
+{
+    size_t f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    ESP_LOGI("mem", "%s: PSRAM free %u KB (largest %u KB), %+d KB since last mark", what, (unsigned)(f / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024),
+             s_mark_free ? (int)((long)s_mark_free - (long)f) / -1024 : 0);
+    s_mark_free = f;
+}
+
 void app_main(void)
 {
     ESP_LOGI(TAG, "Puffs firmware %s, milestone %d", PUFFS_FW_VERSION, MILESTONE);
@@ -343,6 +355,7 @@ void app_main(void)
     power_init();
     wake_reason_t woke = pwrsleep_boot();   // may go straight back to sleep
     wallclock_init();
+    mem_mark("start");
 
 #if CONFIG_PUFFS_ROTATION == 0
     bsp_display_start();
@@ -368,6 +381,7 @@ void app_main(void)
     };
     bsp_display_start_with_config(&disp_cfg);
 #endif
+    mem_mark("screen and draw buffers");
     // The panel's memory holds noise (often white) until LVGL's first draw:
     // keep it dark until the first frame is on the glass (end of startup).
     bsp_display_lock(-1);   // LVGL may be flushing; the SPI bus is shared
@@ -378,6 +392,7 @@ void app_main(void)
     if (use_audio) {
         storage_init();
         if (audio_init() == ESP_OK) audio_start();
+        mem_mark("card and audio");
     } else {
         storage_init();   // milestone 1: only for the hi-fi sprites on the card
     }
@@ -409,6 +424,7 @@ void app_main(void)
     }
 
     avatar_init();
+    mem_mark("pal (avatar)");
 #if LV_USE_PERF_MONITOR
     // LVGL puts the FPS counter against the screen's edge; on a round screen
     // that's partly outside the glass. Pull it inside the circle.
@@ -422,8 +438,11 @@ void app_main(void)
 #endif
     nav_talking_hook = speaking_now;
     nav_init(lv_screen_active());   // swipe up: tray, swipe down: chat
+    mem_mark("nav: home, drawer, chat");
     watch_init();   // the "waiting on you" queue from the Mac
+    mem_mark("alerts");
     music_init();   // Sonos, through the Mac (the Music app)
+    mem_mark("music");
     bsp_display_lock(-1);
     lv_obj_invalidate(lv_screen_active());
     lv_refr_now(NULL);   // black (or the first fox frame) is now in the panel
@@ -443,11 +462,13 @@ void app_main(void)
     if (MILESTONE >= 3) audio_set_ambient(audio_ambient_saved());   // off until you turn it on
     if (MILESTONE >= 4) sync_init();
     if (MILESTONE >= 5) mac_status_start();
+    mem_mark("sync and Mac status");
     int wk_low0 = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024;
     size_t wk_free0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     if (MILESTONE >= 5 && CONFIG_PUFFS_WAKE_WORD_OR_0 && wake_start() != ESP_OK) {
         ESP_LOGW(TAG, "wake word unavailable; hold BOOT to ask");
     }
+    mem_mark("wake word");
     if (CONFIG_PUFFS_WAKE_WORD_OR_0)
         ESP_LOGI(TAG, "wake word setup used %d KB of internal RAM; lowest before %d KB, after %d KB",
                  (int)((int)wk_free0 - (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL)) / 1024, wk_low0,

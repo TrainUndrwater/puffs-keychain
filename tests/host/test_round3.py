@@ -324,3 +324,19 @@ class DeviceTestsShareOneGestureHelper(unittest.TestCase):
         runs = (ROOT / "tests/device/run_tests.py").read_text()
         self.assertNotIn('cmd("swipe', runs)
         self.assertIn("def swipe(self, direction: str)", (ROOT / "tests/device/puffs_device.py").read_text())
+
+
+class FrameMeterAndMemAudit(unittest.TestCase):
+    """One swipe frame meter for every screen, and PSRAM marks (owner, 11 Dec 9:38)."""
+    def test_fpsswipe_feeds_the_real_touch_path_and_times_frames(self):
+        fps = (ROOT / "firmware/main/ui_fps.c").read_text()
+        self.assertIn("lv_indev_set_read_cb(s_in, read_cb);", fps)
+        self.assertIn("LV_EVENT_RENDER_READY", fps)
+        self.assertIn("over 50 ms", fps)
+        self.assertIn('"fpsswipe "', (ROOT / "firmware/main/nav.c").read_text())
+
+    def test_start_up_and_panels_mark_psram(self):
+        main = (ROOT / "firmware/main/main.c").read_text()
+        for step in ("screen and draw buffers", "card and audio", "pal (avatar)", "music", "wake word"):
+            self.assertIn(f'mem_mark("{step}");', main)
+        self.assertIn('"Music open"', (ROOT / "firmware/main/nav.c").read_text())

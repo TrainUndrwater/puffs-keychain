@@ -2,7 +2,7 @@ idf_component_register(
     SRCS
         "main.c"
         "ui_press.c"
-        "ui_drag.c"
+        "ui_drag.c" "ui_fps.c"
         "lv_mem_psram.c"
         "board.c"
         "power.cpp"

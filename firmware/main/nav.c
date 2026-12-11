@@ -3,6 +3,8 @@
 #include "nav.h"
 #include "ui_press.h"
 #include "ui_drag.h"
+#include "ui_fps.h"
+void mem_mark(const char *what);   // main.c: PSRAM audit line
 #include "cJSON.h"
 #include "wake.h"
 #include "voices.h"
@@ -185,6 +187,7 @@ static void panel_exec(void *o, int32_t v) { s_anim_steps++; lv_obj_set_style_tr
 static float s_release_v;   // px/ms of the finger that let a panel go (0 for taps)
 enum { HOLD_COVER = 8 };      // a full-screen app is over the pal: no decoding at all
 static lv_obj_t *s_prev_panel;  // stays up under a panel sliding over it, then hides
+static lv_obj_t *s_music;   // (tentative: set further down)
 static void panel_opened(lv_anim_t *a)
 {
     avatar_cover(true);
@@ -197,6 +200,7 @@ static void panel_opened(lv_anim_t *a)
     }
     s_prev_panel = NULL;
     anim_clock_log("panel slide");
+    mem_mark(s_panel == s_pals ? "Pals open" : (s_music && s_panel == s_music) ? "Music open" : "panel open");
 }
 static void pals_closed(void);
 static lv_obj_t *s_music;   // the Music app's panel (music.c fills it), made on first open
@@ -208,6 +212,7 @@ static void panel_closed(lv_anim_t *a)
     lv_obj_set_style_translate_y(a->var, 0, 0);
     sprites_hold(HOLD_PANEL, false);
     if (a->exec_cb) anim_clock_log("panel slide");
+    mem_mark(a->var == s_pals ? "Pals closed" : (s_music && a->var == s_music) ? "Music closed" : "panel closed");
 }
 static void panel_opened_cb(void *o) { panel_opened(&(lv_anim_t){ .var = o, .exec_cb = (lv_anim_exec_xcb_t)panel_exec }); }
 static void panel_closed_cb(void *o) { panel_closed(&(lv_anim_t){ .var = o, .exec_cb = (lv_anim_exec_xcb_t)panel_exec }); }
@@ -2352,6 +2357,8 @@ bool nav_show(const char *what)
     }
     if (!strcmp(what, "alerts")) { nav_home(); watch_show_stack(); return true; }
     if (!strcmp(what, "alertdrag")) { nav_home(); watch_drag_test(); return true; }
+    if (!strcmp(what, "mem")) { mem_mark("asked"); return true; }
+    if (!strncmp(what, "fpsswipe ", 9)) { bsp_display_lock(-1); bool r = ui_fps_swipe(what + 9); bsp_display_unlock(); return r; }
     if (!strncmp(what, "chatscroll", 10)) { bsp_display_lock(-1); chat_scroll_test(atoi(what + 10)); bsp_display_unlock(); return true; }
     bool ok = true;
     bsp_display_lock(-1);
