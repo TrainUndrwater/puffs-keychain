@@ -353,6 +353,29 @@ class Logic(unittest.TestCase):
         self.assertEqual(g(B(False, False, True, False, False), 5), 2)
         self.assertEqual(g(B(False, False, False, False, False), 5), -1)
 
+    def test_backdrop_strips(self):
+        # owner's keychain, 11 Dec 12:51: largest PSRAM piece 376 KB, free 718 KB: the 424 KB one never fit
+        f = self.lib.music_backdrop_strips
+        f.argtypes = [ctypes.c_size_t, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_size_t]
+        KB = 1024
+        n = f(718 * KB, 376 * KB, 466, 8, 200 * KB)
+        self.assertEqual(n, 3)                                   # 156 rows, 142 KB each <= half of 376
+        self.assertLessEqual(-(-466 // n) * 466 * 2, 376 * KB // 2)
+        self.assertEqual(f(718 * KB, 150 * KB, 466, 8, 200 * KB), 6)   # small pieces: more strips
+        self.assertEqual(f(600 * KB, 376 * KB, 466, 8, 200 * KB), 0)   # not 200 KB left over: the 3x one
+        self.assertEqual(f(2000 * KB, 40 * KB, 466, 8, 200 * KB), 0)   # pieces too small even for 8
+        # strips made apart meet with no seam: the same pixels as made whole
+        g, rows = self.lib.music_upscale_backdrop_rows, self.lib.music_upscale_backdrop
+        sn, dn = 156, 466
+        src = (ctypes.c_uint16 * (sn * sn))(*[(i * 2654435761) & 0xFFFF for i in range(sn * sn)])
+        whole = (ctypes.c_uint16 * (dn * dn))()
+        rows(src, sn, whole, dn)
+        part = (ctypes.c_uint16 * (dn * dn))()
+        for y0 in range(0, dn, 117):
+            y1 = min(dn, y0 + 117)
+            g(src, sn, ctypes.byref(part, y0 * dn * 2), dn, y0, y1)
+        self.assertEqual(list(part), list(whole))
+
     def test_sonos_playing_anywhere_counts(self):
         f = self.lib.music_pick_playing
         f.restype = ctypes.c_int
@@ -448,7 +471,7 @@ class BackdropOffWhileMoving(unittest.TestCase):
         self.assertIn("!s_finger_down && !gp_spring_running(&s_off) && !gp_spring_running(&s_vp_x)", tick)
 
     def test_new_picture_mid_swipe_stays_hidden(self):
-        self.assertIn("hide(bgs[b], s_moving && !s_bg_big);", self.SRC)   # the 3x fallback only
+        self.assertIn("backdrop_vis();   // the 3x one: not mid-swipe", self.SRC)
 
     def test_tint_behind_it(self):
         self.assertIn("backdrop_tint(s_bgpic.px, BG_N);", self.SRC)
@@ -468,10 +491,15 @@ class PlayingScreenWhite(unittest.TestCase):
         self.assertNotIn("rep ? 0xFFFFFF : COL_GREY", self.src)
 
     def test_backdrop_stays_through_swipes(self):
-        b = self.src[self.src.index("static void backdrops_moving(bool moving)"):][:400]
-        self.assertIn("bool off = (moving && !s_bg_big) || !s_bg_have;", b)   # only the 3x fallback steps aside
-        self.assertIn("music_upscale_backdrop(s_bgpic.px, BG_N, s_bg_big, BG_BIG);", self.src)
-        self.assertIn("if (largest > big + BG_BIG_SPARE) s_bg_big = heap_caps_malloc(big, MALLOC_CAP_SPIRAM);", self.src)
+        v = self.src[self.src.index("static void backdrop_vis(void)"):][:600]
+        self.assertIn("hide(s_bg, !s_bg_have || big || s_moving);", v)          # only the 3x fallback steps aside
+        self.assertIn("hide(s_bg_strip[w][i], !s_bg_have || !big || i >= s_bg_n);", v)   # the strips stay up
+        m = self.src[self.src.index("static bool bg_big_make(void)"):]
+        m = m[:m.index("\n}\n")]
+        self.assertIn("music_backdrop_strips(free_total, largest, BG_BIG, BG_STRIPS, BG_BIG_SPARE)", m)
+        self.assertIn("music_upscale_backdrop_rows(s_bgpic.px, BG_N, s_bg_big[i], BG_BIG, y0, y1);", m)
+        self.assertIn("bg_big_free();\n            return false;", m)   # one strip short: all freed, the 3x one
+        self.assertIn("#define BG_BIG_SPARE (200 * 1024)", self.src)
         h = self.src[self.src.index("void music_hidden(void)"):]
         self.assertIn("bg_big_free();", h[:h.index("\n}\n")])   # freed on close: Pals needs the room
 

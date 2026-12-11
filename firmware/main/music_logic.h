@@ -21,6 +21,9 @@ int music_slider_value(int x, int w);
 bool music_untick_allowed(bool ticked, int ticked_count);
 
 // The grey line under a Recent title: "Album · 3 min ago", "Playlist · Favorite".
+#include <stddef.h>
+void music_upscale_backdrop_rows(const uint16_t *src, int sn, uint16_t *dst, int dn, int y0, int y1);
+int music_backdrop_strips(size_t free_total, size_t largest, int dn, int max_strips, size_t margin);
 void music_upscale_backdrop(const uint16_t *src, int sn, uint16_t *dst, int dn);
 void music_order_selected(const bool *selected, int n, int *order);
 int music_playing_index(const bool *playing, int n);

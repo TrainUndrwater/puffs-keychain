@@ -99,8 +99,30 @@ int music_pick_playing(const bool *playing, const bool *leads, const bool *selec
 // RGB565. Then a swipe only copies it (owner, 11 Dec 12:33: 3x blocks, and it vanished on swipes).
 void music_upscale_backdrop(const uint16_t *src, int sn, uint16_t *dst, int dn)
 {
+    music_upscale_backdrop_rows(src, sn, dst, dn, 0, dn);
+}
+
+// How many strips the screen-sized backdrop goes in: PSRAM is in pieces (the 466 px one, 424 KB,
+// never fit: largest piece 376 KB on the keychain, 11 Dec 12:51), so it's cut into rows, each its
+// own allocation. The fewest strips (2..max) that each take at most half the largest piece, and
+// only with margin left over in all; 0 = no room: the 3x-scaled fallback.
+int music_backdrop_strips(size_t free_total, size_t largest, int dn, int max_strips, size_t margin)
+{
+    size_t total = (size_t)dn * dn * 2;
+    if (free_total < total + margin) return 0;
+    for (int n = 2; n <= max_strips; n++) {
+        size_t rows = (size_t)(dn + n - 1) / n;
+        if (rows * dn * 2 <= largest / 2) return n;   // two fit in the largest piece: the next one likely fits too
+    }
+    return 0;
+}
+
+// rows y0..y1-1 of the screen-sized picture into dst (dst's first row is y0). The dither and the
+// sampling use the screen's own y, so strips made separately meet with no seam.
+void music_upscale_backdrop_rows(const uint16_t *src, int sn, uint16_t *dst, int dn, int row0, int row1)
+{
     static const uint8_t bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
-    for (int y = 0; y < dn; y++) {
+    for (int y = row0; y < row1; y++) {
         int fy = ((2 * y + 1) * sn * 256) / (2 * dn) - 128;   // source y, 8.8 fixed, pixel centres
         if (fy < 0) fy = 0;
         int y0 = fy >> 8, wy = fy & 255, y1 = y0 + 1 < sn ? y0 + 1 : y0;
@@ -124,7 +146,7 @@ void music_upscale_backdrop(const uint16_t *src, int sn, uint16_t *dst, int dn)
             r = r < 0 ? 0 : r > 255 ? 255 : r;
             g = g < 0 ? 0 : g > 255 ? 255 : g;
             b = b < 0 ? 0 : b > 255 ? 255 : b;
-            dst[y * dn + x] = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+            dst[(y - row0) * dn + x] = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
         }
     }
 }

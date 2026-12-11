@@ -58,7 +58,8 @@ enum { PG_NOW = 0, PG_CTRL = 1, PG_SPEAKERS = 2, PG_RECENT = 3 };   // swipe lef
 #define THUMB_N 80             // a Recent card
 #define CARD_N  64             // the chat's music card
 #define BG_BIG  466            // the backdrop made screen-sized once per track (434 KB, only while Music is open)
-#define BG_BIG_SPARE (160 * 1024)   // PSRAM left over after it, for the rest of Music
+#define BG_BIG_SPARE (200 * 1024)   // PSRAM left over after it, for the rest of Music
+#define BG_STRIPS 8                 // at most: rows of the screen-sized backdrop, each its own allocation
 #define BG_N    156            // the backdrop: blurred and dimmed on the Mac, drawn 3x
 #define MAX_ROOMS 10
 #define MAX_REC   16
@@ -712,22 +713,70 @@ static bool s_moving;      // the backdrops are hidden for a swipe
 // The screen-sized backdrop (466 px, made once per track) is only copied when things move, so it
 // stays up through swipes (owner, 11 Dec 12:33). Only the 3x-scaled fallback (no room for the
 // big one) still steps aside while things move, for the frame rate.
-static uint16_t *s_bg_big;
-static lv_image_dsc_t s_bg_big_dsc;
+// PSRAM is in pieces (largest 376 KB with Music open, 11 Dec 12:51), so the 424 KB picture is cut
+// into rows, each its own allocation and its own image, edge to edge (music_backdrop_strips).
+static uint16_t *s_bg_big[BG_STRIPS];   // s_bg_big[0] set = the strips are up
+static lv_image_dsc_t s_bg_big_dsc[BG_STRIPS];
+static lv_obj_t *s_bg_strip[2][BG_STRIPS];   // [0] behind the pages, [1] behind the Volume panel
+static int s_bg_n;
+static void backdrop_vis(void)   // the strips, or the 3x one (not while things move), or neither
+{
+    bool big = s_bg_big[0] != NULL;
+    hide(s_bg, !s_bg_have || big || s_moving);
+    hide(s_vp_bg, !s_bg_have || big || s_moving);
+    for (int w = 0; w < 2; w++)
+        for (int i = 0; i < BG_STRIPS; i++) hide(s_bg_strip[w][i], !s_bg_have || !big || i >= s_bg_n);
+}
 static void backdrops_moving(bool moving)
 {
     if (moving == s_moving) return;
     s_moving = moving;
-    bool off = (moving && !s_bg_big) || !s_bg_have;
-    hide(s_bg, off);
-    hide(s_vp_bg, off);
+    backdrop_vis();
 }
 static void bg_big_free(void)
 {
-    if (!s_bg_big) return;
-    lv_image_cache_drop(&s_bg_big_dsc);
-    heap_caps_free(s_bg_big);
-    s_bg_big = NULL;
+    for (int i = 0; i < BG_STRIPS; i++) {
+        for (int w = 0; w < 2; w++) if (s_bg_strip[w][i]) lv_image_set_src(s_bg_strip[w][i], NULL);
+        if (!s_bg_big[i]) continue;
+        lv_image_cache_drop(&s_bg_big_dsc[i]);
+        heap_caps_free(s_bg_big[i]);
+        s_bg_big[i] = NULL;
+    }
+    s_bg_n = 0;
+}
+// made once per track from the small blurred one; false = no room (the 3x fallback)
+static bool bg_big_make(void)
+{
+    size_t free_total = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    int n = music_backdrop_strips(free_total, largest, BG_BIG, BG_STRIPS, BG_BIG_SPARE);
+    if (!n) {
+        ESP_LOGW(TAG, "backdrop: no room (free %u KB, largest %u KB): drawn 3x", (unsigned)(free_total / 1024), (unsigned)(largest / 1024));
+        return false;
+    }
+    int64_t t0 = esp_timer_get_time();
+    int rows = (BG_BIG + n - 1) / n;
+    for (int i = 0; i < n; i++) {
+        int y0 = i * rows, y1 = y0 + rows < BG_BIG ? y0 + rows : BG_BIG;
+        s_bg_big[i] = heap_caps_malloc((size_t)(y1 - y0) * BG_BIG * 2, MALLOC_CAP_SPIRAM);
+        if (!s_bg_big[i]) {
+            ESP_LOGW(TAG, "backdrop: strip %d of %d didn't fit: drawn 3x", i + 1, n);
+            bg_big_free();
+            return false;
+        }
+        music_upscale_backdrop_rows(s_bgpic.px, BG_N, s_bg_big[i], BG_BIG, y0, y1);
+        s_bg_big_dsc[i] = (lv_image_dsc_t){
+            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = BG_BIG, .h = y1 - y0, .stride = BG_BIG * 2 },
+            .data_size = (uint32_t)((y1 - y0) * BG_BIG * 2), .data = (const uint8_t *)s_bg_big[i] };
+        for (int w = 0; w < 2; w++) {
+            lv_image_set_src(s_bg_strip[w][i], &s_bg_big_dsc[i]);
+            lv_obj_align(s_bg_strip[w][i], LV_ALIGN_CENTER, 0, y0 + (y1 - y0) / 2 - BG_BIG / 2);   // edge to edge
+        }
+    }
+    s_bg_n = n;
+    ESP_LOGI(TAG, "backdrop: %d px in %d strips, made in %d ms; PSRAM free %u KB, largest %u KB -> %u KB", BG_BIG, n,
+             (int)((esp_timer_get_time() - t0) / 1000), (unsigned)(free_total / 1024), (unsigned)(largest / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    return true;
 }
 static void backdrop_tint(const uint16_t *px, int n)   // the picture's average colour, behind it
 {
@@ -792,6 +841,16 @@ static void backdrop(lv_obj_t *img)   // the art, blurred and dimmed on the Mac,
     lv_image_set_antialias(img, false);   // already soft: the plain 3x is cheaper to draw
     lv_obj_center(img);
     hide(img, true);
+}
+
+static void backdrop_strips(lv_obj_t *par, int w)   // the screen-sized one's rows, right over the 3x one
+{
+    for (int i = 0; i < BG_STRIPS; i++) {
+        lv_obj_t *img = s_bg_strip[w][i] = lv_image_create(par);
+        lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
+        lv_image_set_antialias(img, false);
+        hide(img, true);
+    }
 }
 
 // ---- 1. Now playing: the speaker chip, the art, the title, artist · album. Nothing else.
@@ -1014,6 +1073,7 @@ static void build_vp(lv_obj_t *panel)
     lv_obj_add_flag(s_vp, LV_OBJ_FLAG_CLICKABLE);   // touches stop here, not on Controls under it
     s_vp_bg = lv_image_create(s_vp);
     backdrop(s_vp_bg);
+    backdrop_strips(s_vp, 1);
     s_vp_list = lv_obj_create(s_vp);
     lv_obj_remove_style_all(s_vp_list);
     lv_obj_set_size(s_vp_list, PAGE_W, 466);
@@ -1534,29 +1594,17 @@ static void take_pics(void)   // display lock held
             s_bgpic.key = p.key;
             s_bgpic.px = p.px;
             s_bgpic.dsc = dsc_for(p.px, BG_N);
-            // screen-sized once, if PSRAM has a 434 KB piece to spare (with room left); else the
-            // small one drawn 3x as before
+            // screen-sized once, in strips; the small one drawn 3x only as the last resort
             bg_big_free();
-            size_t big = BG_BIG * BG_BIG * 2, largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
-            if (largest > big + BG_BIG_SPARE) s_bg_big = heap_caps_malloc(big, MALLOC_CAP_SPIRAM);
-            if (s_bg_big) {
-                int64_t t0 = esp_timer_get_time();
-                music_upscale_backdrop(s_bgpic.px, BG_N, s_bg_big, BG_BIG);
-                s_bg_big_dsc = dsc_for(s_bg_big, BG_BIG);
-                ESP_LOGI(TAG, "backdrop: %d px made in %d ms; PSRAM largest %u KB -> %u KB", BG_BIG,
-                         (int)((esp_timer_get_time() - t0) / 1000), (unsigned)(largest / 1024),
-                         (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
-            } else {
-                ESP_LOGW(TAG, "backdrop: no %u KB piece (largest %u KB): drawn 3x", (unsigned)(big / 1024), (unsigned)(largest / 1024));
-            }
+            bool big = bg_big_make();
             lv_obj_t *bgs[] = { s_bg, s_vp_bg };   // behind the pages and the Volume panel
             for (int b = 0; b < 2; b++) {
-                lv_image_set_src(bgs[b], s_bg_big ? &s_bg_big_dsc : &s_bgpic.dsc);
-                lv_image_set_scale(bgs[b], s_bg_big ? 256 : 256 * 3);
+                lv_image_set_src(bgs[b], big ? NULL : &s_bgpic.dsc);
+                lv_image_set_scale(bgs[b], 256 * 3);
                 lv_obj_center(bgs[b]);
-                hide(bgs[b], s_moving && !s_bg_big);   // the 3x one: not mid-swipe
             }
             s_bg_have = true;
+            backdrop_vis();   // the 3x one: not mid-swipe
             backdrop_tint(s_bgpic.px, BG_N);
         } else {   // a Recent thumbnail: into a free (or the oldest) slot
             int k = 0;
@@ -1583,6 +1631,7 @@ void music_build(lv_obj_t *panel)
     // pages slide over it (mockup v5, owner 11 Dec 11:26); the Volume panel has its own
     s_bg = lv_image_create(panel);
     backdrop(s_bg);
+    backdrop_strips(panel, 0);
     s_strip = lv_obj_create(panel);
     lv_obj_remove_style_all(s_strip);
     lv_obj_set_size(s_strip, PAGE_W * PAGES, 466);
@@ -1652,9 +1701,8 @@ void music_hidden(void)
     pic_keep(&s_artpic.px, &s_artpic.dsc, s_artpic.key, ART_N);   // kept while PSRAM has room (PC_FLOOR)
     lv_image_set_src(s_bg, NULL);
     lv_image_set_src(s_vp_bg, NULL);
-    hide(s_bg, true);
-    hide(s_vp_bg, true);
     s_bg_have = s_moving = false;
+    backdrop_vis();
     backdrop_tint(NULL, 0);
     pic_keep(&s_bgpic.px, &s_bgpic.dsc, s_bgpic.key, BG_N);
     bg_big_free();   // made again from the small one next time: Pals needs the room
@@ -1742,7 +1790,7 @@ void music_tick(void)
     bsp_display_lock(-1);
     take_pics();
     // a list scrolling (finger or flick) redraws over the 3x backdrop every frame: hidden then too
-    bool lists = !s_bg_big && ((s_rec_list && lv_obj_is_scrolling(s_rec_list)) || (s_spk_list && lv_obj_is_scrolling(s_spk_list))
+    bool lists = !s_bg_big[0] && ((s_rec_list && lv_obj_is_scrolling(s_rec_list)) || (s_spk_list && lv_obj_is_scrolling(s_spk_list))
                  || (s_vp_list && lv_obj_is_scrolling(s_vp_list)));   // only the 3x fallback steps aside
     if (lists && s_open) backdrops_moving(true);
     else if (s_moving && !s_finger_down && !gp_spring_running(&s_off) && !gp_spring_running(&s_vp_x)) backdrops_moving(false);
@@ -1760,8 +1808,9 @@ void music_tick(void)
             if (vp_open() && !s_vol_held) vp_refresh();
             spk_fill();   // in place always; it re-sorts or rebuilds only when that's safe
             if (!*s_d->now.art) {
-                hide(s_art, true); hide(s_bg, true); hide(s_vp_bg, true);
+                hide(s_art, true);
                 if (s_bg_have) { s_bg_have = false; backdrop_tint(NULL, 0); }
+                backdrop_vis();
             }
         }
         if (fr && !(s_cur == PG_RECENT && lv_obj_get_scroll_y(s_rec_list) > 0)) rec_fill();
