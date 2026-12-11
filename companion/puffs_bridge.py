@@ -1532,6 +1532,9 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if path == "/test/heard" and self.client_address[0] in ("127.0.0.1", "::1"):
                 return self._reply(200, json.dumps({"mode": test_mock_mode(), "heard": TEST_HEARD[-50:]}).encode(),
                                    "application/json")
+            if path == "/health" and self.client_address[0] in ("127.0.0.1", "::1"):   # bridge.sh, the single-instance check
+                return self._reply(200, json.dumps({"ok": True, "pid": os.getpid(),
+                                                    "up_s": round(time.time() - STARTED)}).encode(), "application/json")
             if path not in ("/status", "/partial", "/voices", "/watch", "/watch/say"):
                 return self._reply(404, b"not found")
             if not self._authorized():
@@ -2028,6 +2031,19 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
     return Handler
 
 
+STARTED = time.time()
+
+
+def already_running(port: int) -> int | None:
+    """The pid of a bridge already answering on this port, else None (owner, 11 Dec 7:22:
+    a second start printed an "Address already in use" traceback)."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as r:
+            return int(json.loads(r.read()).get("pid") or 0) or -1
+    except Exception:
+        return None
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["run"]:
@@ -2114,8 +2130,23 @@ def main(argv=None) -> int:
     jobs.on_done = lambda name: log_activity(cfg, f"Mac job: {name}", "done")
     # bind_host: "0.0.0.0" listens on every network; set it to the Mac's LAN IP
     # in config.json to keep the bridge off other networks (VPN, hotspot)
-    srv = HomeOnlyServer((cfg.get("bind_host") or "0.0.0.0", cfg["bridge_port"]),
-                         make_handler(cfg, Brain(cfg, weather.for_claude, tools), jobs, weather, watcher=watcher))
+    pid = already_running(cfg["bridge_port"])
+    if pid:
+        print(f"the Puffs bridge is already running (pid {pid}); tools/bridge.sh restart restarts it")
+        return 0
+    # a stuck ask can be seen: kill -USR1 <pid> writes every thread's stack to the log
+    import faulthandler, signal
+    faulthandler.register(signal.SIGUSR1, file=open(Path("~/Library/Logs/puffs-bridge.log").expanduser(), "a"),
+                          all_threads=True)
+    try:
+        srv = HomeOnlyServer((cfg.get("bind_host") or "0.0.0.0", cfg["bridge_port"]),
+                             make_handler(cfg, Brain(cfg, weather.for_claude, tools), jobs, weather, watcher=watcher))
+    except OSError as e:
+        if e.errno != 48:   # EADDRINUSE
+            raise
+        print(f"port {cfg['bridge_port']} is taken: a Puffs bridge (an older one) is probably running already; "
+              "tools/bridge.sh status shows it")
+        return 1
     srv.home_subnet = cfg.get("home_subnet", "")
     import puffs_away
     if not TEST_ONLY:
