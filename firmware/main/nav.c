@@ -2763,13 +2763,16 @@ static void chime_row_cb(lv_event_t *e)
         s_chime_wait_from = esp_timer_get_time() / 1000;
         s_chime_wait_row = i;
         s_chime_playing_until = 0;
-        audio_set_chime_style(s_chime_order[i]);   // saved; its sounds are made, then the start chime plays
-        // until it plays: the chat's three bouncing dots alone, no check yet
+        // until it plays: the chat's three bouncing dots alone, no check yet. Drawn
+        // and on the glass BEFORE the slow save (owner, 11 Dec 7:38: a gap between
+        // the tap and the dots, while the flash write ran first)
         for (int k = 0; k < CHIME_ROWS; k++) {
             row_busy_set(s_chime_busy[k], s_chime_name[k], &s_chime_busy_kind[k], k == i ? 1 : 0);
             lv_obj_add_flag(s_chime_check[k], LV_OBJ_FLAG_HIDDEN);
         }
-        lv_label_set_text(s_set_chime, audio_chime_name(audio_chime_style()));
+        lv_label_set_text(s_set_chime, audio_chime_name(s_chime_order[i]));
+        lv_refr_now(NULL);
+        audio_set_chime_style(s_chime_order[i]);   // saved; its sounds are made, then the start chime plays
         return;
     }
     chimes_show();
@@ -3099,14 +3102,15 @@ static void settings_tick(void)
     int64_t now = esp_timer_get_time() / 1000;
 #if NAV_SPEAKER
     if (s_chime_wait_from && (audio_chime_played_at() >= s_chime_wait_from || now - s_chime_wait_from > 4000)) {
-        // it's playing (or can't, muted): the dots go, the green wave and the check come
+        // it's playing (or can't, muted): the dots go and the check comes. No green
+        // wave beside the name (owner, 11 Dec 7:38)
         bool played = audio_chime_played_at() >= s_chime_wait_from;
         int i = s_chime_wait_row;
         s_chime_wait_from = 0;
         s_chime_wait_row = -1;
         for (int k = 0; k < CHIME_ROWS; k++)
-            row_busy_set(s_chime_busy[k], s_chime_name[k], &s_chime_busy_kind[k], played && k == i ? 2 : 0);
-        if (played) s_chime_playing_until = now + 1200;
+            row_busy_set(s_chime_busy[k], s_chime_name[k], &s_chime_busy_kind[k], 0);
+        (void)played; (void)i;
         chimes_show();
     }
     if (s_chime_playing_until && now > s_chime_playing_until) {   // the chime has played: the wave goes

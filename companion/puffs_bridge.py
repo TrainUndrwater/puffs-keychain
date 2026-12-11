@@ -566,6 +566,26 @@ class Weather:
         except Exception:
             return self.card
 
+    def for_place(self, question: str) -> dict | None:
+        """Another town named in a weather question ("weather in <town>,
+        <state>"): that town's forecast from Open-Meteo, as the full build()
+        result (card and the line for Claude). None when no place is named, it's
+        home, or it can't be found (owner, 11 Dec 7:38: home's card came instead)."""
+        where = puffs_forecast.place_in(question)
+        home = puffs_forecast.location()
+        if not where or (home and where[0].lower() == home["city"].split(",")[0].strip().lower()):
+            return None
+        try:
+            loc = puffs_forecast.geocode(*where)
+            if not loc:
+                log(f"weather: couldn't find {where[0]!r}")
+                return None
+            raw, loc = puffs_forecast.fetch_raw(loc=loc)
+            return puffs_forecast.build(raw, loc["city"], puffs_forecast.local_now(loc["timezone"]))
+        except Exception as e:
+            log(f"weather for {where[0]!r}: {type(e).__name__}")
+            return None
+
     def for_claude(self) -> str:
         if self.open_meteo():
             if self.failed:
@@ -1805,6 +1825,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             what was heard, so the keychain can show it while Claude thinks."""
             t0 = time.time()
             threading.Thread(target=warm_voice, args=(cfg,), daemon=True).start()   # reload if idle-unloaded
+            place_w = None   # another town's weather, when one is named
             if typed:   # a tap: the button's word is what you said
                 question = typed
                 log(f"you (tapped{' on ' + about if about else ''}): {question}")
@@ -1829,8 +1850,10 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if question:
                 # the echo: what the Mac heard, on screen before Claude answers
                 self._frame(b"T", echo_line(question).encode())
+                place_w = None
                 if weather and WEATHER_WORDS.search(question) and not TEST_ONLY:   # never the real weather in tests
-                    card = weather.for_question()
+                    place_w = weather.for_place(question)
+                    card = place_w["card"] if place_w else weather.for_question()
                     if card:   # Puffs' answer in the chat is the card; the voice says one line
                         self._frame(b"F", json.dumps(card, ensure_ascii=False).encode())
                         log(f"weather card: {card['temp']}°, {card['cond']}")
@@ -1859,6 +1882,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     parts = test_mock_stream(question) if question else iter([("say", "Sorry, I didn't catch that.")])
                 else:
                     said = f"{question} (tapped under the alert {about})" if typed and about else question
+                    if place_w:   # the named town's forecast, so Claude can answer at once (no lookup)
+                        said += f" (Weather there from Open-Meteo: {place_w['claude']})"
                     parts = brain.ask_stream(said) if question else iter([("say", "Sorry, I didn't catch that.")])
                 for kind, value in parts:
                     if kind == "pose":   # Claude is doing work, not talking: laptop pose
