@@ -24,40 +24,36 @@ Rules for every change to the keychain and the Mac bridge.
 - Record every flash in the changelog below:
   - Give the commit, the time, what changed and which tests ran.
 
-## Test branches
+## Branches
 
-How a change reaches the keychain (owner, 11 Dec). All of it is local git; nothing goes to GitHub until the owner says so.
+How a change reaches the keychain (owner, 11 Dec 6:37; replaces the per-topic test branches). All of it is local git.
 
-- The main line is `claude/project-thread-uhlarv`:
-  - It holds only what the owner has tested on the keychain and passed.
-  - The board goes back to a main-line build whenever a test fails.
-- Each change set gets its own test branch:
-  - Name it `test/<topic>-<date>`, for example `test/font-everywhere-2026-12-11`.
-  - Branch it from the main line and put only the fixes for that report on it.
-  - It passes `tools/preflash.sh` and gets its regression tests before any flash.
-- One test branch on the board at a time:
-  - Flash it without asking first (owner, 11 Dec 6:11: "flash without my approval"), once `tools/preflash.sh` passes.
-  - Never flash while they're testing something; they say when they are.
-  - Send a short check list with it: 3 to 5 things to look at on the keychain.
-- The owner decides the result:
-  - Pass: merge the test branch into the main line and delete it.
-  - Fail: fix it on the same test branch and flash it again, or drop it and flash the main line back.
-- Record it in the flash changelog:
-  - Give the branch, its commit, the check list result, and "merged" or "dropped".
+- `dev` is the one development branch:
+  - Every bug fix and feature is built there, and the keychain is flashed from there.
+  - A large change may be built on its own feature branch first, then merged into `dev` once its gate passes.
+- `main` is the stable line:
+  - `dev` merges into `main` only after the owner says it has been stable for a day or two.
+  - `main` is what goes to GitHub, and only when the owner says so in words (run `tools/check_secrets.py` first).
+- `claude/project-thread-uhlarv` is retired as the working line: kept as it is, not deleted.
+- Before every flash:
+  - `tools/preflash.sh` passes (the regression gate), and every bug fixed has its regression test.
+  - Flash without asking first (owner, 11 Dec 6:11: "flash without my approval"), never while they're testing something.
+- Every flash gets a changelog entry with its numbered check list. Items stay in the table below until they pass.
 
-## Open test batches
+## On dev, not yet in main
 
-Every test branch on the keychain, until it passes and is merged or is dropped. Kept current at every flash and merge.
-
-| Test branch | Flashed | Check list items | Status | Merged |
-|---|---|---|---|---|
-| test/font-everywhere-2026-12-11 | 11 Dec 6:13 PM | 1, 2, 3, 4 | Awaiting test | No |
-| test/alert-bubble-scroll-2026-12-11 | 11 Dec 6:13 PM, fixed 6:20 PM | 5 | Failed at 6:15, fixed, awaiting test | No |
-| test/chat-turn-chime-2026-12-11 | 11 Dec 6:13 PM | 6 | Awaiting test | No |
-| test/invite-accept-question-2026-12-11 | Bridge only, needs a bridge restart | 7 | Awaiting restart | No |
-| test/repeat-loop-2026-12-11 | 11 Dec 6:26 PM | 8 | Awaiting test | No |
-| test/chime-waiting-dots-2026-12-11 | 11 Dec 6:26 PM | 9 | Awaiting test | No |
-| feature/chat-only-watching | Not yet (being built) | 10 and on | Building | No |
+| # | What to check | Since | Result |
+|---|---|---|---|
+| 1 | Drawer names, Incognito, Settings rows, Watching list, home reply, weather line and battery % all in the chat's Regular 26 | 6:13 PM | Waiting |
+| 2 | Settings, Voice and Chime rows not cut off | 6:13 PM | Waiting |
+| 3 | Watching list and home reply in the new font | 6:13 PM | Waiting |
+| 4 | Weather line and battery % in the new font | 6:13 PM | Waiting |
+| 5 | A long alert shows every line | 6:20 PM | Failed 6:15, fixed 6:20, waiting |
+| 6 | One listening chime each time Messages starts listening | 6:13 PM | Waiting |
+| 7 | Invites ask "Should I accept on your behalf?" | Needs a bridge restart | Waiting |
+| 8 | A draft turn with no words adds nothing and stops listening | 6:26 PM | Waiting |
+| 9 | Picking a chime shows only the dots until it plays | 6:26 PM | Waiting |
+| 10-15 | Chat-only Watching (feature/chat-only-watching, 100065d): built, gate passed, not yet merged into dev; needs a bridge restart with its flash | - | Not flashed |
 
 ## Flash changelog
 
