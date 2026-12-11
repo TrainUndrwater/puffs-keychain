@@ -77,7 +77,7 @@ class Kit:
         d.cmd("audio stop")
         st = d.state()
         if st["talk"] != "idle" or st["chat_open"] or st["panel_open"]:
-            d.cmd("swipe up")
+            d.swipe("up")
             time.sleep(1.2)
         d.cmd("show home")
         st = d.wait(lambda s: s["talk"] == "idle" and not s["arc"], 25)
@@ -554,7 +554,7 @@ def chaos(d: Device, minutes: float, seed: int, log, replay: list | None = None)
             elif a == "noise":
                 d.audio(noise(3, seed=steps))
             elif a.startswith("swipe_"):
-                d.cmd("swipe " + a[6:])
+                d.swipe(a[6:])
             elif a == "tap":
                 d.cmd(f"tap {arg[0]} {arg[1]}")
             elif a == "wake":
