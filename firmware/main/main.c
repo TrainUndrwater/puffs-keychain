@@ -865,7 +865,10 @@ void app_main(void)
                 if (!nav_chat_take_tap(tid, sizeof(tid), word, sizeof(word))) break;
                 if (!strcmp(word, "Ask")) {   // Ask under an alert: the mic opens, as a press would (owner, 11 Dec 8:13)
                     ESP_LOGI(TAG, "Ask on %s: listening", tid);
-                    if (talk == TALK_IDLE && !audio_note_active()) app_post(EV_PTT_START, 3);
+                    if (talk == TALK_IDLE && !audio_note_active()) {
+                        talk_ask_about(tid);   // the question carries the alert: "who is Sam?" (owner, 11 Dec 9:36)
+                        app_post(EV_PTT_START, 3);
+                    }
                     break;
                 }
                 if (talk != TALK_IDLE || audio_note_active()) { ESP_LOGW(TAG, "tap on %s while busy: ignored", tid); break; }

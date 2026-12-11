@@ -1594,7 +1594,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if body is None:
                 return self._reply(400, b"bad upload")
             with lock:
-                self._answer(body)
+                # Ask under an alert (owner, 11 Dec 9:36): the spoken question is about that alert
+                self._answer(body, about=self.headers.get("X-Puffs-Alert", "")[:24])
 
         # ------------------------------------------------ watching (puffs_watch)
         def _watch(self, method: str, path: str, q: dict):
@@ -1882,6 +1883,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     parts = test_mock_stream(question) if question else iter([("say", "Sorry, I didn't catch that.")])
                 else:
                     said = f"{question} (tapped under the alert {about})" if typed and about else question
+                    if about and not typed and watcher:   # asked by voice about one alert: that alert is the context
+                        said = f"{question} {watcher.about_alert(about)}"
                     quick = watcher.tap(about, question) if typed and about and watcher else None
                     if place_w:   # the named town's forecast, so Claude can answer at once (no lookup)
                         said += f" (Weather there from Open-Meteo: {place_w['claude']})"

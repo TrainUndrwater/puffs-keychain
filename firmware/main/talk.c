@@ -38,6 +38,7 @@ static char s_caption[2][400];          // double buffer: readers get a stable c
 static volatile int s_cap_idx;
 static char s_session[17];
 static char s_typed[24], s_typed_alert[24];   // a tapped turn: the word and the alert it answers
+static char s_ask_alert[24];   // Ask under an alert: the next spoken question is about it (owner, 11 Dec 9:36)
 static char s_res_show[48], s_res_state[12];
 static char s_res_watch[16], s_res_plan[168];   // a watch to confirm: its id and the whole plan line
 static char s_res_draft[24];   // an email draft written this turn: shown to review (owner, 11 Dec)
@@ -395,6 +396,7 @@ static void talk_task(void *arg)
         esp_http_client_set_header(c, "Content-Type", "audio/wav");
         sync_http_auth(c, HTTP_METHOD_POST, url, true, &s_ask_seal);   // a fresh signature for every try (single use when away)
         esp_http_client_set_header(c, "X-Puffs-Session", s_session);
+        if (*s_ask_alert) esp_http_client_set_header(c, "X-Puffs-Alert", s_ask_alert);   // about that alert
         if (audio_incognito()) esp_http_client_set_header(c, "X-Puffs-Silent", "1");   // no voice made on the Mac
 
         bool reachable = sync_connected() && esp_http_client_open(c, -1) == ESP_OK;   // -1: chunked upload
@@ -465,6 +467,7 @@ static void talk_task(void *arg)
         break;
     }
 done:
+    s_ask_alert[0] = 0;   // only the one question
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
     sync_http_done(&s_ask_seal);
@@ -518,6 +521,8 @@ bool talk_start(void)
     }
     return true;
 }
+
+void talk_ask_about(const char *alert) { strlcpy(s_ask_alert, alert ? alert : "", sizeof(s_ask_alert)); }
 
 bool talk_start_text(const char *word, const char *alert)
 {

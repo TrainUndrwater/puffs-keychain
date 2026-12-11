@@ -19,6 +19,7 @@
 #include "bsp/esp-bsp.h"
 #include "audio.h"
 #include "avatar.h"
+#include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
 #include "nav.h"
 #include "gesture_physics.h"
 #include "app.h"
@@ -695,39 +696,75 @@ static void every_cycle_cb(lv_event_t *e)
 }
 
 // ---- the alert stack (owner, 11 Dec 8:13, from the approved mockup): rounded cards
-// 10 px apart, newest first. Tap one: only that alert opens in Messages. Drag one
-// sideways: it follows the finger; let go past half its width and it flies off and
-// is cleared, under half it springs back. Nothing is answered in the stack itself.
-#define CARD_W 392
+// 14 px apart, newest first, each with a coloured icon for its kind (owner, 11 Dec 9:33).
+// Tap one: it squeezes and springs back, then only that alert opens in Messages. Drag
+// one sideways: it follows the finger over red with a bin; let go past half its width
+// and it flies off, is cleared, and the cards below slide up; under half it springs back.
+#define CARD_W   392
+#define CARD_GAP 14
+#define COL_DEL  0xFF3B30
 static struct { lv_obj_t *c; lv_point_t p0; int dx; bool h, v; } s_cd;
 static char s_clear_id[24];
 static bool s_card_busy;   // a card is under the finger or flying: no refill under it
+static lv_obj_t *slot_of(lv_obj_t *c) { return lv_obj_get_parent(c); }
+static void slot_red(lv_obj_t *slot, bool on)   // the red and the bins only while it's dragged
+{
+    lv_obj_set_style_bg_opa(slot, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    for (uint32_t k = 0; k + 1 < lv_obj_get_child_count(slot); k++) {   // the bins (the card is last)
+        lv_obj_t *b = lv_obj_get_child(slot, k);
+        if (on) lv_obj_remove_flag(b, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);
+    }
+}
 static void card_x(void *o, int32_t v)
 {
-    lv_obj_set_style_translate_x(o, v, 0);
-    int a = 255 - LV_MIN(255, LV_ABS(v) * 153 / CARD_W);   // fades to 40% at a full width
-    lv_obj_set_style_opa(o, a, 0);
+    lv_obj_set_style_translate_x(o, v, 0);   // follows the finger 1:1; the red shows where it was
+}
+static void slot_h(void *o, int32_t v)
+{
+    lv_obj_set_height(o, v);
+    lv_obj_set_style_margin_bottom(o, v * CARD_GAP / LV_MAX(1, (int32_t)(intptr_t)lv_obj_get_user_data(o)), 0);
+}
+static void slot_gone(lv_anim_t *a)
+{
+    lv_obj_t *slot = a->var;
+    s_card_busy = false;
+    lv_obj_delete_async(slot);
+    if (s_d.n == 0) s_d.fresh = true;   // the last one: "You're all caught up"
 }
 static void card_gone(lv_anim_t *a)
 {
-    (void)a;
-    s_card_busy = false;
-    if (!*s_clear_id) return;
-    xSemaphoreTake(s_mu, portMAX_DELAY);
-    for (int i = 0; i < s_d.n; i++)
-        if (!strcmp(s_d.items[i].id, s_clear_id)) {
-            memmove(&s_d.items[i], &s_d.items[i + 1], (s_d.n - i - 1) * sizeof(witem_t));
-            s_d.n--;
-            if (s_d.count > 0) s_d.count--;
-            break;
-        }
-    xSemaphoreGive(s_mu);
-    ESP_LOGI(TAG, "alert %s swiped away: cleared", s_clear_id);
-    post_job(J_ACT, s_clear_id, "no");
-    s_clear_id[0] = 0;
-    list_fill();
+    lv_obj_t *slot = slot_of(a->var);
+    if (*s_clear_id) {
+        xSemaphoreTake(s_mu, portMAX_DELAY);
+        for (int i = 0; i < s_d.n; i++)
+            if (!strcmp(s_d.items[i].id, s_clear_id)) {
+                memmove(&s_d.items[i], &s_d.items[i + 1], (s_d.n - i - 1) * sizeof(witem_t));
+                s_d.n--;
+                if (s_d.count > 0) s_d.count--;
+                break;
+            }
+        xSemaphoreGive(s_mu);
+        ESP_LOGI(TAG, "alert %s swiped away: cleared", s_clear_id);
+        post_job(J_ACT, s_clear_id, "no");
+        s_clear_id[0] = 0;
+    }
+    // the cards below slide up into its place
+    int h = lv_obj_get_height(slot);
+    lv_obj_set_user_data(slot, (void *)(intptr_t)h);
+    lv_obj_set_style_bg_opa(slot, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(a->var, LV_OBJ_FLAG_HIDDEN);
+    for (uint32_t k = 0; k < lv_obj_get_child_count(slot); k++) lv_obj_add_flag(lv_obj_get_child(slot, k), LV_OBJ_FLAG_HIDDEN);
+    lv_anim_t b;
+    lv_anim_init(&b);
+    lv_anim_set_var(&b, slot);
+    lv_anim_set_exec_cb(&b, slot_h);
+    lv_anim_set_values(&b, h, 0);
+    lv_anim_set_duration(&b, 220);
+    lv_anim_set_path_cb(&b, lv_anim_path_ease_out);
+    lv_anim_set_completed_cb(&b, slot_gone);
+    lv_anim_start(&b);
 }
-static void card_back(lv_anim_t *a) { (void)a; s_card_busy = false; }
+static void card_back(lv_anim_t *a) { s_card_busy = false; slot_red(slot_of(a->var), false); }
 static void card_fly(lv_obj_t *c, int from, int to, bool gone)
 {
     lv_anim_t a;
@@ -742,6 +779,25 @@ static void card_fly(lv_obj_t *c, int from, int to, bool gone)
 }
 // the decision on letting go: past half the card's width it's gone
 static bool card_should_clear(int dx) { return LV_ABS(dx) > CARD_W / 2; }
+static void card_scale(void *o, int32_t v) { lv_obj_set_style_transform_scale(o, v, 0); }
+static void card_squeeze(lv_obj_t *c, bool in)   // a tap: in to 95%, then a springy pop back
+{
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, c);
+    lv_anim_set_exec_cb(&a, card_scale);
+    int32_t now = lv_obj_get_style_transform_scale_x(c, 0);
+    lv_anim_set_values(&a, now ? now : 256, in ? 243 : 256);
+    lv_anim_set_duration(&a, in ? 70 : 260);
+    lv_anim_set_path_cb(&a, in ? lv_anim_path_ease_out : lv_anim_path_overshoot);
+    lv_anim_start(&a);
+}
+static char s_open_after[24];
+static void card_open_timer(lv_timer_t *t)
+{
+    lv_timer_delete(t);
+    if (*s_open_after) { char id[24]; strlcpy(id, s_open_after, sizeof(id)); s_open_after[0] = 0; open_alert(id); }
+}
 static void card_cb(lv_event_t *e)
 {
     lv_event_code_t code = lv_event_get_code(e);
@@ -755,13 +811,20 @@ static void card_cb(lv_event_t *e)
         s_cd.dx = 0;
         s_cd.h = s_cd.v = false;
         s_card_busy = true;
+        card_squeeze(c, true);
     } else if (code == LV_EVENT_PRESSING && s_cd.c == c) {
         int dx = p.x - s_cd.p0.x, dy = p.y - s_cd.p0.y;
         if (!s_cd.h && !s_cd.v) {
             if (LV_ABS(dx) > 12 && LV_ABS(dx) > LV_ABS(dy)) {
                 s_cd.h = true;   // sideways: the card is ours, the list doesn't scroll under it
                 lv_obj_remove_flag(s_list, LV_OBJ_FLAG_SCROLLABLE);
-            } else if (LV_ABS(dy) > 12) s_cd.v = true;   // a scroll of the list
+                lv_anim_delete(c, card_scale);
+                card_scale(c, 256);
+                slot_red(slot_of(c), true);
+            } else if (LV_ABS(dy) > 12) {
+                s_cd.v = true;   // a scroll of the list
+                card_squeeze(c, false);
+            }
         }
         if (s_cd.h) {
             s_cd.dx = dx;
@@ -769,7 +832,7 @@ static void card_cb(lv_event_t *e)
         }
     } else if ((code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) && s_cd.c == c) {
         lv_obj_add_flag(s_list, LV_OBJ_FLAG_SCROLLABLE);
-        if (!s_cd.h) { s_card_busy = false; return; }
+        if (!s_cd.h) { card_squeeze(c, false); s_card_busy = false; return; }
         if (card_should_clear(s_cd.dx)) {
             strlcpy(s_clear_id, lv_obj_get_user_data(c) ? (const char *)lv_obj_get_user_data(c) : "", sizeof(s_clear_id));
             card_fly(c, s_cd.dx, s_cd.dx > 0 ? 520 : -520, true);
@@ -777,40 +840,84 @@ static void card_cb(lv_event_t *e)
     } else if (code == LV_EVENT_CLICKED && s_cd.c == c && !s_cd.h && !s_cd.v) {
         const char *id = lv_obj_get_user_data(c);
         s_card_busy = false;
-        if (id && *id) {
-            char copy[24];
-            strlcpy(copy, id, sizeof(copy));
-            open_alert(copy);
+        if (id && *id && !*s_open_after) {   // it pops back first (~150 ms), then Messages opens
+            strlcpy(s_open_after, id, sizeof(s_open_after));
+            lv_timer_t *t = lv_timer_create(card_open_timer, 150, NULL);
+            lv_timer_set_repeat_count(t, 1);
         }
     }
 }
 static void card_free_cb(lv_event_t *e) { free(lv_event_get_user_data(e)); }
+// the icon for each kind (owner, 11 Dec 9:33): a red calendar for an invite, blue mail
+// for a reply, purple ? for a question, orange list for a to-do, binoculars (the
+// Watching app's icon) for a watch
+extern const lv_image_dsc_t icon_watch;
+static lv_obj_t *alert_icon(lv_obj_t *parent, const char *type)
+{
+    if (!strcmp(type, "watch")) {
+        lv_obj_t *im = lv_image_create(parent);
+        lv_image_set_src(im, &icon_watch);
+        lv_image_set_inner_align(im, LV_IMAGE_ALIGN_STRETCH);   // drawn small, not cropped
+        lv_obj_set_size(im, 40, 40);
+        return im;
+    }
+    uint32_t col = !strcmp(type, "invite") ? 0xFF3B30 : !strcmp(type, "reply") ? COL_BLUE
+                 : !strcmp(type, "todo") ? COL_ORANGE : COL_PURPLE;
+    lv_obj_t *sq = box(parent, 40, 40, 10, col);
+    if (!strcmp(type, "invite")) {   // a little calendar page: white, a red top, two rings
+        lv_obj_t *pg = box(sq, 24, 22, 4, 0xFFFFFF);
+        lv_obj_align(pg, LV_ALIGN_CENTER, 0, 2);
+        lv_obj_t *top = box(pg, 24, 7, 0, 0xB0201A);
+        lv_obj_align(top, LV_ALIGN_TOP_MID, 0, 0);
+        for (int k = -1; k <= 1; k += 2) {
+            lv_obj_t *ring = box(sq, 3, 7, 1, 0xFFFFFF);
+            lv_obj_align(ring, LV_ALIGN_CENTER, k * 6, -10);
+        }
+        return sq;
+    }
+    const char *g = !strcmp(type, "reply") ? LV_SYMBOL_ENVELOPE : !strcmp(type, "todo") ? LV_SYMBOL_LIST : "?";
+    lv_obj_t *l = label(sq, *g == '?' ? &inter_bold_28 : &lv_font_montserrat_22, 0xFFFFFF, g);
+    lv_obj_center(l);
+    return sq;
+}
 static void alert_card(lv_obj_t *parent, const witem_t *w)
 {
     char t[64], a[24];
-    lv_obj_t *c = box(parent, CARD_W, LV_SIZE_CONTENT, 22, COL_ROW);
+    // the slot: red with a bin at each end, seen only where the card has been dragged off
+    lv_obj_t *slot = box(parent, CARD_W, LV_SIZE_CONTENT, 22, COL_DEL);
+    lv_obj_set_style_bg_opa(slot, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_margin_bottom(slot, CARD_GAP, 0);
+    lv_obj_add_flag(slot, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    for (int k = 0; k < 2; k++) {
+        lv_obj_t *bin = label(slot, &lv_font_montserrat_28, 0xFFFFFF, LV_SYMBOL_TRASH);
+        lv_obj_align(bin, k ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, k ? -28 : 28, 0);
+        lv_obj_add_flag(bin, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
+    }
+    lv_obj_t *c = box(slot, CARD_W, LV_SIZE_CONTENT, 22, COL_ROW);
     lv_obj_remove_flag(c, LV_OBJ_FLAG_GESTURE_BUBBLE);   // a sideways drag is the card's, not "close"
     lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_margin_bottom(c, 10, 0);   // the chat's gap between bubbles
+    lv_obj_set_style_transform_pivot_x(c, LV_PCT(50), 0);
+    lv_obj_set_style_transform_pivot_y(c, LV_PCT(50), 0);
     lv_obj_set_style_pad_ver(c, 14, 0);
-    lv_obj_set_style_pad_left(c, 46, 0);
+    lv_obj_set_style_pad_left(c, 74, 0);
     lv_obj_set_style_pad_right(c, 18, 0);
     lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(c, 2, 0);
-    lv_obj_t *dot = box(c, 12, 12, LV_RADIUS_CIRCLE, COL_ORANGE);
-    lv_obj_add_flag(dot, LV_OBJ_FLAG_FLOATING);
-    lv_obj_align(dot, LV_ALIGN_LEFT_MID, -46 + 18, 0);   // in the card's vertical middle (owner, 11 Dec 8:00)
+    lv_obj_t *ic = alert_icon(c, w->type);
+    lv_obj_add_flag(ic, LV_OBJ_FLAG_FLOATING);
+    lv_obj_align(ic, LV_ALIGN_LEFT_MID, -74 + 18, 0);   // in the card's vertical middle (owner, 11 Dec 8:00)
+    int tw = CARD_W - 74 - 18;
     lv_obj_t *tl = label(c, &inter_semibold_22, 0xF2F2F2, w->title);
-    lv_obj_set_width(tl, CARD_W - 46 - 18);
+    lv_obj_set_width(tl, tw);
     lv_label_set_long_mode(tl, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_height(tl, lv_font_get_line_height(&inter_semibold_22));
     lv_obj_t *q = label(c, &inter_regular_22, 0x8E8E93, w->question);
-    lv_obj_set_width(q, CARD_W - 46 - 18);
+    lv_obj_set_width(q, tw);
     lv_label_set_long_mode(q, LV_LABEL_LONG_MODE_DOTS);
     {   // up to two lines, then "..."
         lv_point_t sz;
         int lh = lv_font_get_line_height(&inter_regular_22);
-        lv_text_get_size(&sz, w->question, &inter_regular_22, 0, 0, CARD_W - 46 - 18, LV_TEXT_FLAG_NONE);
+        lv_text_get_size(&sz, w->question, &inter_regular_22, 0, 0, tw, LV_TEXT_FLAG_NONE);
         if (sz.y > 2 * lh) lv_obj_set_height(q, 2 * lh);
     }
     snprintf(t, sizeof(t), "%s - %s", w->source, age_text(w->age, a, sizeof(a)));
@@ -819,6 +926,80 @@ static void alert_card(lv_obj_t *parent, const witem_t *w)
     lv_obj_set_user_data(c, id);
     lv_obj_add_event_cb(c, card_free_cb, LV_EVENT_DELETE, id);
     lv_obj_add_event_cb(c, card_cb, LV_EVENT_ALL, NULL);
+}
+
+// Drag test (POST /api/show "alertdrag"): the first card is dragged right and back for
+// 4 s, over the red, as a finger would, and frames drawn and render time are logged
+// (owner, 11 Dec 9:36: "run some FPS checks")
+static lv_timer_t *s_dt_timer;
+static lv_obj_t *s_dt_card;
+static int64_t s_dt_t0, s_dt_start, s_dt_render;
+static int s_dt_frames, s_dt_max, s_dt_step;
+static void dt_render_cb(lv_event_t *e)
+{
+    int64_t now = esp_timer_get_time();
+    if (lv_event_get_code(e) == LV_EVENT_RENDER_START) { s_dt_start = now; return; }
+    if (!s_dt_start) return;
+    int ms = (int)((now - s_dt_start) / 1000);
+    s_dt_render += now - s_dt_start;
+    s_dt_start = 0;
+    s_dt_frames++;
+    if (ms > s_dt_max) s_dt_max = ms;
+}
+static void dt_tick(lv_timer_t *t)
+{
+    if (esp_timer_get_time() - s_dt_t0 > 4000000 || s_view != W_LIST || !s_dt_card) {
+        lv_display_remove_event_cb_with_user_data(lv_display_get_default(), dt_render_cb, NULL);
+        if (s_dt_card && s_view == W_LIST) { card_x(s_dt_card, 0); slot_red(slot_of(s_dt_card), false); }
+        ESP_LOGI(TAG, "alertdrag: %d frames in 4 s (%.1f fps), render avg %d ms, max %d ms", s_dt_frames,
+                 s_dt_frames / 4.0f, s_dt_frames ? (int)(s_dt_render / 1000 / s_dt_frames) : 0, s_dt_max);
+        lv_timer_delete(t);
+        s_dt_timer = NULL;
+        s_dt_card = NULL;
+        s_card_busy = false;
+        return;
+    }
+    int x = (s_dt_step % 40) < 20 ? (s_dt_step % 20) * 12 : (20 - s_dt_step % 20) * 12;   // 0..228 and back
+    card_x(s_dt_card, x);
+    s_dt_step++;
+}
+
+// Behind the stack: the pal, blurred and darkened (the chat's backdrop, owner 11 Dec 9:33),
+// one still taken as it opens; freed when it closes.
+static lv_obj_t *s_stack_bg;
+static lv_image_dsc_t s_stack_bg_dsc;
+static uint16_t *s_stack_bg_px;
+static void stack_backdrop(bool on)
+{
+    if (on && !s_stack_bg_px) s_stack_bg_px = heap_caps_malloc(466 * 466 * 2, MALLOC_CAP_SPIRAM);
+    if (on && s_stack_bg_px && avatar_pal_blur(s_stack_bg_px, 466)) {
+        if (!s_stack_bg) {
+            s_stack_bg = lv_image_create(lv_layer_top());
+            lv_obj_remove_flag(s_stack_bg, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_pos(s_stack_bg, 0, 0);
+        }
+        s_stack_bg_dsc = (lv_image_dsc_t){
+            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = 466, .h = 466, .stride = 466 * 2 },
+            .data_size = 466 * 466 * 2, .data = (const uint8_t *)s_stack_bg_px,
+        };
+        lv_image_cache_drop(&s_stack_bg_dsc);
+        lv_image_set_src(s_stack_bg, &s_stack_bg_dsc);
+        lv_obj_remove_flag(s_stack_bg, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_background(s_stack_bg);
+        lv_obj_set_style_bg_opa(s_list, LV_OPA_TRANSP, 0);   // the picture shows through the page
+        return;
+    }
+    if (s_list) lv_obj_set_style_bg_opa(s_list, LV_OPA_COVER, 0);
+    if (s_stack_bg) {
+        lv_obj_add_flag(s_stack_bg, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_translate_y(s_stack_bg, 0, 0);
+        lv_image_set_src(s_stack_bg, NULL);
+    }
+    if (s_stack_bg_px) {   // 434 KB back to PSRAM (the chat's backdrop and Pals need it)
+        lv_image_cache_drop(&s_stack_bg_dsc);
+        heap_caps_free(s_stack_bg_px);
+        s_stack_bg_px = NULL;
+    }
 }
 
 static void list_fill(void)
@@ -955,6 +1136,29 @@ static void list_fill(void)
 
 static void list_open(int page);
 void watch_open_list(void) { list_open(0); }
+void watch_drag_test(void)
+{
+    if (s_dt_timer) return;
+    bsp_display_lock(-1);
+    close_all();
+    bsp_display_unlock();
+    list_open(3);   // takes the lock itself
+    bsp_display_lock(-1);
+    lv_obj_t *slot = s_list && lv_obj_get_child_count(s_list) > 1 ? lv_obj_get_child(s_list, 1) : NULL;   // after the title
+    s_dt_card = slot && lv_obj_get_child_count(slot) == 3 ? lv_obj_get_child(slot, 2) : NULL;
+    if (s_dt_card) {
+        s_card_busy = true;
+        slot_red(slot, true);
+        s_dt_t0 = esp_timer_get_time();
+        s_dt_frames = s_dt_max = s_dt_step = 0;
+        s_dt_render = s_dt_start = 0;
+        lv_display_t *d = lv_display_get_default();
+        lv_display_add_event_cb(d, dt_render_cb, LV_EVENT_RENDER_START, NULL);
+        lv_display_add_event_cb(d, dt_render_cb, LV_EVENT_RENDER_READY, NULL);
+        s_dt_timer = lv_timer_create(dt_tick, 16, NULL);
+    } else ESP_LOGI(TAG, "alertdrag: no card to drag");
+    bsp_display_unlock();
+}
 static void open_alert_stack(void) { close_all(); list_open(3); }   // the badge (owner, 11 Dec 8:13)
 static void list_open(int page)
 {
@@ -987,6 +1191,7 @@ static void list_open(int page)
     list_fill();
     lv_obj_scroll_to_y(s_list, 0, LV_ANIM_OFF);
     hide(s_list, false);
+    stack_backdrop(page == 3);   // the blurred pal, taken before it's covered
     avatar_cover(true);
     s_view = W_LIST;
     s_poll_now = true;
@@ -1011,6 +1216,8 @@ static void sw_apply(void *o, int32_t v)
     lv_obj_t *r = view_root();
     if (r) lv_obj_set_style_translate_y(r, v & ~1, 0);
     if (s_view == W_LIST && s_list_strip) lv_obj_set_style_translate_y(s_list_strip, v & ~1, 0);
+    if (s_view == W_LIST && s_stack_bg && !lv_obj_has_flag(s_stack_bg, LV_OBJ_FLAG_HIDDEN))
+        lv_obj_set_style_translate_y(s_stack_bg, v & ~1, 0);
 }
 static void sw_done_close(void *o)
 {
@@ -1026,6 +1233,14 @@ static void sw_done_back(void *o)
 {
     (void)o;
     if (s_view == W_LIST) avatar_cover(true);   // nothing to show underneath again
+}
+// a minute untouched (nav's shared idle rule, owner 11 Dec 9:39): it swipes itself away
+void watch_idle_close(void)
+{
+    if (s_view == W_NONE || s_sheet_drag) return;
+    ESP_LOGI(TAG, "idle: Watching closes itself");
+    avatar_cover(false);
+    gp_spring(&s_sw_y, sw_apply, sw_done_close, 0, -466, 0, 0.40f, 0.90f);
 }
 static void swipe_tick(void)
 {
@@ -1078,6 +1293,7 @@ static void swipe_tick(void)
 
 static void close_all(void)
 {
+    stack_backdrop(false);
     hide(s_list, true);
     if (s_list_strip) hide(s_list_strip, true);
     if (s_view == W_LIST) avatar_cover(false);
