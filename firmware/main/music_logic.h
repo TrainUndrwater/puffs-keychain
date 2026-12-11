@@ -33,7 +33,8 @@ void music_rec_line(char *out, size_t n, const char *kind, const char *room, con
 
 uint32_t music_region_avg(const uint16_t *px, int n, int x0, int x1, int y0, int y1, int pct);
 void music_grad_tile(uint32_t left, uint32_t right, uint16_t *dst, int w, int h);
-void music_glow_tile(uint32_t color, uint8_t *dst, int w, int h, int start_pct);
+void music_band_tile(uint32_t left, uint32_t right, uint32_t bot, uint16_t *dst, int w, int rows,
+                     int band_y, int band_h, int h, int start_y);
 enum { MG_WAIT, MG_VERTICAL, MG_VOLUME, MG_CLOSE, MG_PAGE, MG_IGNORE };
 #define MG_EDGE_PX 40
 int music_vol_gesture(int dx, int dy, bool vp_open, bool on_row, int x0);

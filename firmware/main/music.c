@@ -693,63 +693,80 @@ static bool s_finger_down; // a touch is on the Music panel (drag_tick)
 static bool s_bg_have;     // the gradient has the cover's colours
 
 // The backdrop is three soft glows of the Now playing cover's own colours (220 px, not dimmed) on a
-// dark base: top-left to top-right across the panel, and the bottom rising over it, each at 65%
-// brightness so white text reads (owner, 11 Dec 12:59: the cheap gradient; mockup option B).
-// LVGL's own gradients banded in RGB565 ("too blocky", 1:07), so the two are small tiles drawn
-// here with an ordered dither (music_grad_tile, music_glow_tile) that LVGL repeats unscaled:
-// ~22 KB, made once per track, nothing scaled while pages move. No cover: a quiet default.
-#define GT_H   8      // the base tile: the screen's width x 8 rows, RGB565 (7 KB)
-#define GL_W   8      // the glow tile: 8 columns x the screen's height, ARGB8888 (15 KB)
-#define GLOW_START 40 // % of the height where the bottom glow begins
-#define BACK_PCT   65 // the colours' brightness
+// dark base: top-left to top-right across the panel, and the bottom colour rising over it, each at
+// 65% brightness so white text reads (owner, 11 Dec 12:59: the cheap gradient; mockup option B).
+// LVGL's own gradients banded in RGB565 ("too blocky", 1:07), and a see-through glow over the whole
+// screen cost every swiped frame a full blend (15 fps, 1:17). So it's opaque bands of small
+// dithered tiles (music_band_tile), unscaled: every frame a plain copy, nothing hidden while
+// moving. The top (no glow) is one tile LVGL repeats; below, each 8-row band has its own tile, so
+// the rise is exact (16-row bands repeating an 8-row tile left a faint 16 px sawtooth of about one
+// green step). ~275 KB in 7 KB pieces while Music is open, freed when it closes. No cover: a quiet
+// default.
+#define BT_ROWS    8     // a band's tile: the screen's width x 8 rows, RGB565 (7 KB)
+#define BAND_H     8     // the bands below the glow's start: one tile each
+#define GLOW_Y     184   // where the bottom colour starts rising (~40%, a multiple of 8)
+#define NBANDS     (1 + (466 - GLOW_Y + BAND_H - 1) / BAND_H)   // the top (no glow) + the rest
+#define BACK_PCT   65    // the colours' brightness
 #define BACK_DEF_TL  0x2C3448   // with no cover
 #define BACK_DEF_TR  0x3A2C44
 #define BACK_DEF_BOT 0x1E3A44
-static uint16_t *s_gt;
-static uint8_t *s_gl;
-static lv_image_dsc_t s_gt_dsc, s_gl_dsc;
-static lv_obj_t *s_gt_img[2], *s_gl_img[2];   // [0] behind the pages, [1] behind the Volume panel
-static lv_obj_t *tile_img(lv_obj_t *par)
+static uint16_t *s_bands[NBANDS];   // a tile each, separate 7 KB pieces (no big block needed)
+static lv_image_dsc_t s_band_dsc[NBANDS];
+static lv_obj_t *s_band_img[2][NBANDS];   // [0] behind the pages, [1] behind the Volume panel
+static int band_y(int b) { return b ? GLOW_Y + (b - 1) * BAND_H : 0; }
+static int band_h(int b) { int y = band_y(b), e = b ? y + BAND_H : GLOW_Y; return (e < 466 ? e : 466) - y; }
+static void glow_init(lv_obj_t *par, int w)   // the band images, made once with the panel
 {
-    lv_obj_t *o = lv_image_create(par);
-    lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_size(o, PAGE_W, 466);
-    lv_obj_set_pos(o, 0, 0);
-    lv_image_set_inner_align(o, LV_IMAGE_ALIGN_TILE);
-    hide(o, true);
-    return o;
+    for (int b = 0; b < NBANDS; b++) {
+        lv_obj_t *o = s_band_img[w][b] = lv_image_create(par);
+        lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_size(o, PAGE_W, band_h(b));
+        lv_obj_set_pos(o, 0, band_y(b));
+        lv_image_set_inner_align(o, LV_IMAGE_ALIGN_TILE);
+        hide(o, true);
+    }
 }
-static void glow_init(lv_obj_t *par, int w)   // made once with the panel; only the tiles' colours change
+static void bands_free(void)   // Music closing: Pals needs the room
 {
-    if (!s_gt) s_gt = heap_caps_malloc(PAGE_W * GT_H * 2, MALLOC_CAP_SPIRAM);
-    if (!s_gl) s_gl = heap_caps_malloc(GL_W * 466 * 4, MALLOC_CAP_SPIRAM);
-    s_gt_dsc = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = PAGE_W, .h = GT_H,
-                                             .stride = PAGE_W * 2 }, .data_size = PAGE_W * GT_H * 2, .data = (const uint8_t *)s_gt };
-    s_gl_dsc = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = GL_W, .h = 466,
-                                             .stride = GL_W * 4 }, .data_size = GL_W * 466 * 4, .data = s_gl };
-    s_gt_img[w] = tile_img(par);
-    s_gl_img[w] = tile_img(par);
+    for (int b = 0; b < NBANDS; b++) {
+        for (int w = 0; w < 2; w++) if (s_band_img[w][b]) { lv_image_set_src(s_band_img[w][b], NULL); hide(s_band_img[w][b], true); }
+        if (!s_bands[b]) continue;
+        lv_image_cache_drop(&s_band_dsc[b]);
+        heap_caps_free(s_bands[b]);
+        s_bands[b] = NULL;
+    }
 }
 static void backdrop_tint(const uint16_t *px, int n)   // the cover's colours, or NULL: a quiet default
 {
-    bool on = s_gt && s_gl;
-    if (on) {
-        bool art = px && n >= 4;   // no cover yet: slate and plum, never plain black (owner, 1:11)
-        uint32_t tl = art ? music_region_avg(px, n, 0, n / 2, 0, n / 2, BACK_PCT) : BACK_DEF_TL;
-        uint32_t tr = art ? music_region_avg(px, n, n / 2, n, 0, n / 2, BACK_PCT) : BACK_DEF_TR;
-        uint32_t bot = art ? music_region_avg(px, n, 0, n, n / 2, n, BACK_PCT) : BACK_DEF_BOT;
-        music_grad_tile(tl, tr, s_gt, PAGE_W, GT_H);
-        music_glow_tile(bot, s_gl, GL_W, 466, GLOW_START);
-        lv_image_cache_drop(&s_gt_dsc);
-        lv_image_cache_drop(&s_gl_dsc);
-    }
-    for (int w = 0; w < 2; w++) {
-        if (!s_gt_img[w]) continue;
-        lv_image_set_src(s_gt_img[w], on ? &s_gt_dsc : NULL);
-        lv_image_set_src(s_gl_img[w], on ? &s_gl_dsc : NULL);
-        hide(s_gt_img[w], !on);
-        hide(s_gl_img[w], !on);
-        if (on) { lv_obj_invalidate(s_gt_img[w]); lv_obj_invalidate(s_gl_img[w]); }
+    const size_t tile = PAGE_W * BT_ROWS;
+    bool fresh = !s_bands[0];
+    for (int b = 0; b < NBANDS; b++)
+        if (!s_bands[b] && !(s_bands[b] = heap_caps_malloc(tile * 2, MALLOC_CAP_SPIRAM))) {
+            ESP_LOGW(TAG, "backdrop: no room for the bands");
+            bands_free();
+            return;   // the panel's own black
+        }
+    if (fresh) ESP_LOGI(TAG, "backdrop: %d bands, %u KB; PSRAM free %u KB, largest %u KB", NBANDS, (unsigned)(NBANDS * tile * 2 / 1024),
+                        (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                        (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    bool art = px && n >= 4;   // no cover yet: slate and plum, never plain black (owner, 1:11)
+    uint32_t tl = art ? music_region_avg(px, n, 0, n / 2, 0, n / 2, BACK_PCT) : BACK_DEF_TL;
+    uint32_t tr = art ? music_region_avg(px, n, n / 2, n, 0, n / 2, BACK_PCT) : BACK_DEF_TR;
+    uint32_t bot = art ? music_region_avg(px, n, 0, n, n / 2, n, BACK_PCT) : BACK_DEF_BOT;
+    for (int b = 0; b < NBANDS; b++) {
+        uint16_t *t = s_bands[b];
+        lv_image_cache_drop(&s_band_dsc[b]);
+        music_band_tile(tl, tr, bot, t, PAGE_W, BT_ROWS, band_y(b), b ? BAND_H : BT_ROWS, 466, GLOW_Y);
+        s_band_dsc[b] = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = PAGE_W,
+                                                      .h = BT_ROWS, .stride = PAGE_W * 2 },
+                                          .data_size = (uint32_t)(tile * 2), .data = (const uint8_t *)t };
+        for (int w = 0; w < 2; w++) {
+            lv_obj_t *o = s_band_img[w][b];
+            if (!o) continue;
+            lv_image_set_src(o, &s_band_dsc[b]);
+            hide(o, false);
+            lv_obj_invalidate(o);
+        }
     }
 }
 
@@ -1600,6 +1617,7 @@ void music_build(lv_obj_t *panel)
 
 void music_shown(void)
 {
+    if (!s_bands[0]) backdrop_tint(NULL, 0);   // the bands again (freed on close), till the cover comes
     gp_spring_stop(&s_off);
     s_cur = PG_NOW;   // it always opens on Now playing
     strip_apply(NULL, -PAGE_W * PG_NOW);
@@ -1631,7 +1649,7 @@ void music_hidden(void)
     hide(s_art, true);
     pic_keep(&s_artpic.px, &s_artpic.dsc, s_artpic.key, ART_N);   // kept while PSRAM has room (PC_FLOOR)
     s_bg_have = false;
-    backdrop_tint(NULL, 0);
+    bands_free();   // made again when it opens
     // closed: the playing track's pair stays only with plenty of room (Pals needs ~825 KB in one
     // piece: 11 Dec 11:24, kept art left Pals 136 KB); otherwise it's all freed and fetched again
     if (music_keep_on_close(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM), ART_N * ART_N * 2))

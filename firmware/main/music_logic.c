@@ -149,22 +149,34 @@ void music_grad_tile(uint32_t left, uint32_t right, uint16_t *dst, int w, int h)
     }
 }
 
-// The bottom glow: one colour whose opacity rises smoothly (smoothstep) from start_pct of the
-// height to full at the bottom, with the same dither in the opacity. w x h, LVGL's ARGB8888
-// (bytes B, G, R, A). Clear above start_pct.
-void music_glow_tile(uint32_t color, uint8_t *dst, int w, int h, int start_pct)
+// The backdrop as opaque bands (owner's swipes ran 15 fps with a full-screen see-through glow
+// blended every frame, 11 Dec 1:17): the left-to-right base, already mixed toward the bottom
+// colour by smoothstep(y) from start_y down. One tile of `rows` rows for the band at band_y (band_h
+// tall, repeated by LVGL): tile row r stands for the band's middle rows, so where it repeats the
+// mix is off by at most band_h/2 rows (a fraction of one RGB565 step; dithered). Dithered with the
+// screen's own y (band_y a multiple of 4), so neighbouring bands meet without a step.
+void music_band_tile(uint32_t left, uint32_t right, uint32_t bot, uint16_t *dst, int w, int rows,
+                     int band_y, int band_h, int h, int start_y)
 {
-    int y0 = h * start_pct / 100;
-    for (int y = 0; y < h; y++) {
-        int a = 0;
-        if (y > y0) {
-            int t = (y - y0) * 1024 / (h - 1 - y0 > 0 ? h - 1 - y0 : 1);   // 0..1024
-            a = (int)((int64_t)t * t * (3 * 1024 - 2 * t) * 255 / (1024LL * 1024 * 1024));
+    for (int r = 0; r < rows; r++) {
+        int y = band_y + r + (band_h - rows) / 2;      // the row this tile row stands for
+        int f = 0;                                     // 0..1024: how much of the bottom colour
+        if (y > start_y) {
+            int t = (y - start_y) * 1024 / (h - 1 - start_y > 0 ? h - 1 - start_y : 1);
+            if (t > 1024) t = 1024;
+            f = (int)((int64_t)t * t * (3 * 1024 - 2 * t) / (1024LL * 1024));
         }
         for (int x = 0; x < w; x++) {
-            int aa = a ? clamp8(a + BAYER4[y & 3][x & 3] - 8) : 0;
-            uint8_t *o = dst + (y * w + x) * 4;
-            o[0] = (uint8_t)ch(color, 0); o[1] = (uint8_t)ch(color, 8); o[2] = (uint8_t)ch(color, 16); o[3] = (uint8_t)aa;
+            int t = w > 1 ? x * 256 / (w - 1) : 0;
+            int c[3];
+            for (int k = 0; k < 3; k++) {
+                int sh = 16 - 8 * k;
+                int base = ch(left, sh) * 256 + (ch(right, sh) - ch(left, sh)) * t;   // x 256
+                c[k] = (base * (1024 - f) + ch(bot, sh) * 256 * f) / (1024 * 256 / 16);   // x 16
+            }
+            int d = BAYER4[(band_y + r) & 3][x & 3];   // 0..15 sixteenths of a step, as >> truncates
+            int rr = clamp8((c[0] + d * 8) / 16), gg = clamp8((c[1] + d * 4) / 16), bb = clamp8((c[2] + d * 8) / 16);
+            dst[r * w + x] = (uint16_t)(((rr >> 3) << 11) | ((gg >> 2) << 5) | (bb >> 3));
         }
     }
 }

@@ -546,25 +546,39 @@ class GradientBackdrop(unittest.TestCase):
         col = [out[y * w + 200] >> 11 for y in range(h)]
         self.assertGreater(len(set(col)) + len(set(out[y * w + 201] >> 11 for y in range(h))), 2)
 
-    def test_glow_smooth_and_clear_on_top(self):
-        f = self.lib.music_glow_tile
-        w, h = 8, 466
-        out = (ctypes.c_uint8 * (w * h * 4))()
-        f(ctypes.c_uint32(0x804020), out, w, h, 40)
-        alpha = lambda x, y: out[(y * w + x) * 4 + 3]
-        self.assertEqual(max(alpha(x, y) for y in range(0, 180) for x in range(w)), 0)   # clear above 40%
-        self.assertGreater(alpha(0, h - 1), 240)
-        self.assertEqual((out[0], out[1], out[2]), (0x20, 0x40, 0x80))                 # B, G, R
-        means = [sum(alpha(x, y) for x in range(w) for y in range(y0, y0 + 4)) / (4 * w) for y0 in range(188, h - 3, 4)]
-        self.assertTrue(all(means[i + 1] >= means[i] - 1 for i in range(len(means) - 1)))   # rises gradually
-        self.assertTrue(all(means[i + 1] - means[i] < 8 for i in range(len(means) - 1)))    # no jumps
+    def test_bands_meet_without_a_step(self):
+        # owner, 1:17: opaque bands with the glow baked in; neighbours continue smoothly
+        f = self.lib.music_band_tile
+        w, rows, h, gy, bh = 466, 8, 466, 184, 8
+        def band(y, bh_):
+            out = (ctypes.c_uint16 * (w * rows))()
+            f(ctypes.c_uint32(0x283040), ctypes.c_uint32(0x402830), ctypes.c_uint32(0x804020), out, w, rows, y, bh_, h, gy)
+            return out
+        def red_mean(tile, r):   # one tile row, the whole width, 8-bit
+            return sum((tile[r * w + x] >> 11) * 8 for x in range(w)) / w
+        prev = None
+        means = []
+        bands = [(0, gy)] + [(gy + i * bh, bh) for i in range((h - gy + bh - 1) // bh)]
+        for y, b in bands:
+            tile = band(y, b if y else rows)        # the top: one tile repeated, no glow
+            for r in range(min(b, h - y)):          # as LVGL repeats the tile down the band
+                means.append(red_mean(tile, r % rows))
+        self.assertEqual(len(means), h)
+        quad = [sum(means[i:i + 4]) / 4 for i in range(0, h - 3, 4)]   # the dither's 4-row period, as the eye sees it
+        jumps = [abs(quad[i + 1] - quad[i]) for i in range(len(quad) - 1)]
+        self.assertLess(max(jumps), 4.0)            # under half a 5-bit step anywhere, band edges too
+        self.assertLess(abs(means[0] - (0x28 + 0x40) / 2), 4.5)   # the top: the base only
+        self.assertGreater(means[-1], 0x70)          # the bottom: the bottom colour
 
-    def test_tiles_unscaled_and_static(self):
-        self.assertIn("lv_image_set_inner_align(o, LV_IMAGE_ALIGN_TILE);", self.src)
-        self.assertNotIn("lv_image_set_scale", self.body("static lv_obj_t *tile_img("))
-        t = self.body("static void backdrop_tint(")
-        self.assertNotIn("malloc", t)        # tiles made once (glow_init), redrawn per track
-        self.assertNotIn("hide(s_gt_img[w], s_", t)
+    def test_opaque_and_static(self):
+        # no see-through layer over the screen (a full blend every swiped frame: 15 fps, 1:17)
+        for gone in ("ARGB8888", "music_glow_tile", "s_gl_img", "bg_opa(s_glow"):
+            self.assertNotIn(gone, self.src, gone)
+        self.assertIn(".cf = LV_COLOR_FORMAT_RGB565", self.body("static void backdrop_tint("))
+        self.assertIn("lv_image_set_inner_align(o, LV_IMAGE_ALIGN_TILE);", self.body("static void glow_init("))
+        self.assertNotIn("lv_image_set_scale", self.body("static void glow_init("))
+        self.assertIn("bands_free();", self.body("void music_hidden(void)"))       # Pals gets the room back
+        self.assertIn("if (!s_bands[0]) backdrop_tint(NULL, 0);", self.body("void music_shown(void)"))
 
     def test_cache_keeps_one(self):
         self.assertIn("#define PC_KEEP  1 ", self.src)
