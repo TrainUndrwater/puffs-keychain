@@ -75,6 +75,14 @@ class ChatDraftTest(unittest.TestCase):
         self.assertIsNone(self.watcher._item(iid))
 
 
+class InviteWordingTest(unittest.TestCase):
+    def test_invite_asks_to_accept(self):
+        # 11 Dec 6:15: "if it's a calendar invite, the question should be, should I accept on your behalf?"
+        import puffs_watch
+        self.assertIn('"Should I accept on your behalf?"', puffs_watch.CLASSIFY)
+        self.assertIn("nothing is sent", puffs_watch.CLASSIFY)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -126,3 +134,4 @@ class DraftRegressionTest(unittest.TestCase):
         import puffs_bridge
         said = ("word " * 80).strip()   # 400 characters
         self.assertEqual(len(puffs_bridge.echo_line(said)), len(said.capitalize()))
+
