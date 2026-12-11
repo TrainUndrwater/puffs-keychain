@@ -370,7 +370,56 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
     const int lead = SAMPLE_RATE * 60 / 1000;   // quiet while the amplifier wakes
     float *m;
     int n;
-    if (style == 2) {   // Beep (classic): two soft notes a fifth apart, A5 and E6, 85 ms each (the first chime, 8 Dec)
+    if (style == 4 || style == 5) {   // Marimba (two notes) or Glass bell (one long strike): struck partials
+    // {Hz, level, decay s} per partial; the marimba's second note 150 ms on
+    static const float mar[3][2] = { { 1.0f, 0.0f }, { 4.0f, 0.251f }, { 10.0f, 0.056f } };   // x f0: 0, -12, -25 dB
+    const float glass_up[3][2] = { { 1320.0f, 1.0f }, { 3640.0f, 0.316f }, { 7120.0f, 0.112f } };
+    const float glass_dn[3][2] = { { 880.0f, 1.0f }, { 2430.0f, 0.282f }, { 4750.0f, 0.089f } };
+    const bool bell = style == 5;
+    const int step = SAMPLE_RATE * 150 / 1000, len = SAMPLE_RATE * (bell ? 1300 : 700) / 1000;
+    n = lead + (bell ? 0 : step) + len;
+    m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
+    if (!m) return 0;
+    const int notes = bell ? 1 : 2;
+    for (int k = 0; k < notes; k++) {
+        float f0 = rising ? (k ? 1046.5f : 784.0f) : (k ? 784.0f : 1046.5f);
+        int o = lead + k * step;
+        for (int i = 0; i < len; i++) {
+            float t = (float)i / SAMPLE_RATE, v = 0;
+            float att = fminf(1.0f, t / 0.002f);
+            for (int q = 0; q < 3; q++) {
+                float hz = bell ? (rising ? glass_up : glass_dn)[q][0] : f0 * mar[q][0];
+                float a = bell ? (rising ? glass_up : glass_dn)[q][1] : mar[q][1];
+                float dec = (bell ? 0.35f : 0.17f) / (1.0f + q);   // higher partials die sooner (about 1 s and 0.5 s to quiet)
+                if (hz < SAMPLE_RATE / 2) v += a * sinf(2 * (float)M_PI * hz * t) * expf(-t / dec);
+            }
+            if (i > len - SAMPLE_RATE / 50) v *= (float)(len - i) / (SAMPLE_RATE / 50);
+            m[o + i] += v * att;
+        }
+    }
+    } else if (style == 6) {   // Breath: a soft swell of noise (700-1500 Hz on this speaker) over a faint sine
+    const int body = SAMPLE_RATE * 400 / 1000;
+    n = lead + body + SAMPLE_RATE * 60 / 1000;
+    m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
+    if (!m) return 0;
+    uint32_t seed = 12345;
+    float lp1 = 0, lp2 = 0, hp_prev_in = 0, hp = 0;
+    const float a_lp = 1.0f - expf(-2 * (float)M_PI * 1500.0f / SAMPLE_RATE);
+    const float a_hp = expf(-2 * (float)M_PI * 700.0f / SAMPLE_RATE);
+    const float fs = rising ? 660.0f : 440.0f;
+    for (int i = 0; i < body; i++) {
+        float t = (float)i / SAMPLE_RATE;
+        seed = seed * 1664525u + 1013904223u;
+        float w = ((seed >> 8) / 8388608.0f) - 1.0f;
+        lp1 += a_lp * (w - lp1);
+        lp2 += a_lp * (lp1 - lp2);            // two poles: low-passed at 1.5 kHz
+        hp = a_hp * (hp + lp2 - hp_prev_in);  // then high-passed at 700 Hz
+        hp_prev_in = lp2;
+        float env = t < 0.2f ? t / 0.2f : t > 0.25f ? fmaxf(0.0f, 1.0f - (t - 0.25f) / 0.15f) : 1.0f;
+        env = env * env * (3 - 2 * env);      // smooth
+        m[lead + i] = (hp * 4.0f + 0.25f * sinf(2 * (float)M_PI * fs * t)) * env;
+    }
+    } else if (style == 2) {   // Beep (classic): two soft notes a fifth apart, A5 and E6, 85 ms each (the first chime, 8 Dec)
     const int note = SAMPLE_RATE * 85 / 1000, gap = SAMPLE_RATE * 30 / 1000;
     n = lead + 2 * note + gap + SAMPLE_RATE * 150 / 1000;
     m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
@@ -429,7 +478,8 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
     // Kalimba at 0.6; 0.92 gives it +3.7 dB, the same pure sound. It can't
     // match Kalimba: this speaker is 30-40 dB quieter at 500-900 Hz than at 2 kHz
     // Beep at 0.6 too: it sits at 880-1320 Hz, where this speaker is already loud
-    float k = fminf(0.92f, (style == 1 ? 0.92f : 0.6f) * gain) * 32767 / peak;
+    // Breath at 0.85: noise has a low peak-to-loudness, and it sits low on this speaker
+    float k = fminf(0.92f, (style == 1 ? 0.92f : style == 6 ? 0.85f : 0.6f) * gain) * 32767 / peak;
     for (int i = 0; i < n; i++) {
         float x = m[i] * k;
         if (x > 30000) x = 30000; else if (x < -30000) x = -30000;
@@ -477,7 +527,8 @@ static int8_t s_chime_style = -1;
 // Settings > Sound > Chime (owner, 11 Dec: pick like a voice); saved as 0-3, kept as they were
 const char *audio_chime_name(int style)
 {
-    return style == 1 ? "Bubble (louder)" : style == 2 ? "Beep" : style == 3 ? "Bubble" : "Kalimba";
+    return style == 1 ? "Bubble (louder)" : style == 2 ? "Beep" : style == 3 ? "Bubble" : style == 4 ? "Marimba" :
+           style == 5 ? "Glass bell" : style == 6 ? "Breath" : "Kalimba";
 }
 int audio_chime_style(void)
 {
@@ -485,7 +536,7 @@ int audio_chime_style(void)
         uint8_t v = 0;
         nvs_handle_t h;
         if (nvs_open("puffs", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "chime", &v); nvs_close(h); }
-        s_chime_style = v <= 3 ? v : 0;
+        s_chime_style = v <= 6 ? v : 0;
     }
     return s_chime_style;
 }
@@ -548,7 +599,7 @@ static void chime(bool rising, bool loud)
 void audio_chime(bool rising) { chime(rising, false); }
 void audio_set_chime_style(int style)
 {
-    s_chime_style = style >= 0 && style <= 3 ? style : 0;
+    s_chime_style = style >= 0 && style <= 6 ? style : 0;
     nvs_handle_t h;
     if (nvs_open("puffs", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "chime", s_chime_style); nvs_commit(h); nvs_close(h); }
     audio_chime_warm();

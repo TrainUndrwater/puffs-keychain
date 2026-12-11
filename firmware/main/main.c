@@ -52,6 +52,8 @@ bool app_get_event(app_event_t *ev, TickType_t wait)
     return xQueueReceive(s_events, ev, wait) == pdTRUE;
 }
 
+#define WAKE_LOW_PCT 10   // at or below: no wake word on battery, deep sleep as before
+static bool wake_on_battery(int pct) { return MILESTONE >= 5 && wake_enabled() && !(pct >= 0 && pct <= WAKE_LOW_PCT); }
 #if CONFIG_PUFFS_WAKE_WORD
 #define WAKE_PLUGGED_ONLY  CONFIG_PUFFS_WAKE_PLUGGED_IN_ONLY
 #define WAKE_END_SILENCE   CONFIG_PUFFS_WAKE_END_SILENCE_MS
@@ -425,6 +427,7 @@ void app_main(void)
     bool chat_listening_now = false;   // Messages' mic is open for your turn (the arc shows, owner 9 Dec)
     bool ambient_before_talk = false;
     bool plugged = true;             // on USB power (shelf mode); assume so until read
+    int batt_pct = -1;               // battery percent, -1 unknown
     bool on_battery = false;         // battery and no USB: deep sleep when idle
     bool used_since_boot = false;    // someone pressed, tapped, raised or talked
     const int64_t booted_at = now_ms();
@@ -922,6 +925,7 @@ void app_main(void)
             power_status_t p = power_read();
             plugged = p.usb;
             on_battery = p.ok && p.battery && !p.usb;
+            batt_pct = p.ok ? p.percent : -1;
             // plugging in or unplugging counts as using it: back to home, and the
             // doze / dark timers start over (owner, 9 Dec: unplugging went
             // straight to a dark screen, the USB timer had already run out)
@@ -970,8 +974,10 @@ void app_main(void)
         // Wake word (shelf mode): listen only when idle, not muted, and (by
         // default) plugged in. A voice ask ends itself after a pause.
         if (MILESTONE >= 5) {
+            // on battery too (owner, 11 Dec: "Hey Puff" always, worth the battery),
+            // down to WAKE_LOW_PCT, where it stops so the battery lasts for an ask
             wake_arm(talk == TALK_IDLE && !audio_note_active() && wake_enabled() &&
-                     (plugged || !WAKE_PLUGGED_ONLY));
+                     (plugged || !WAKE_PLUGGED_ONLY || wake_on_battery(batt_pct)));
         }
         // Hands-free conversation (owner, 9 Dec): while Messages is open and
         // quiet, speaking starts an ask (with the moment before kept) and a
@@ -1257,8 +1263,23 @@ void app_main(void)
 
         // Deep sleep on battery (see pwrsleep.h): after dozing a while, or
         // soon after a motion wake that nobody followed up on.
+        // While "Hey Puff" listens on battery it never deep-sleeps (the screen
+        // just goes dark); at WAKE_LOW_PCT the old deep sleep comes back.
+        {
+            static bool low_said;
+            bool low = on_battery && wake_enabled() && batt_pct >= 0 && batt_pct <= WAKE_LOW_PCT;
+            if (low && !low_said) {
+                low_said = true;
+                ESP_LOGW(TAG, "battery %d%%: \"Hey Puff\" off until it's charged; deep sleep when idle", batt_pct);
+                storage_event("battery %d%%: wake word off, deep sleep back on", batt_pct);
+                avatar_set_status("Battery low: Hey Puff is off");
+                status_until = now_ms() + 8000;
+                audio_error_cue();
+            }
+            if (!on_battery) low_said = false;
+        }
         if (DEEP_SLEEP_AFTER_DOZE_MS && on_battery && MILESTONE >= 1 && talk == TALK_IDLE &&
-            !audio_note_active() && !syncing) {
+            !audio_note_active() && !syncing && !wake_on_battery(batt_pct)) {
             int64_t idle = now_ms() - s_last_activity;
             bool dozed_long = s_screen != SCREEN_AWAKE &&
                               idle > (int64_t)CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 + DEEP_SLEEP_AFTER_DOZE_MS;

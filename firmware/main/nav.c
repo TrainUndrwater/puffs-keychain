@@ -2657,8 +2657,8 @@ static const char *wake_word_name(void)
 }
 // Settings > Sound & voice > Chime: a list like Voice (owner, 11 Dec): tap the
 // row to open it, tap a chime to hear its start sound and pick it (green check)
-#define CHIME_ROWS 4
-static const int s_chime_order[CHIME_ROWS] = { 2, 0, 3, 1 };   // Beep, Kalimba, Bubble, Bubble (louder): the samples' order
+#define CHIME_ROWS 7
+static const int s_chime_order[CHIME_ROWS] = { 4, 5, 0, 3, 1, 6, 2 };   // Marimba, Glass bell, Kalimba, Bubble, Bubble (louder), Breath, Beep
 static lv_obj_t *s_set_chime, *s_chime_row[CHIME_ROWS], *s_chime_check[CHIME_ROWS];
 static bool s_chimes_open;
 static void chimes_show(void)
@@ -2962,7 +2962,7 @@ static void build_settings(void)
     s_set_chatrep = m_switch(r, voices_chat_replies());
 #if CONFIG_PUFFS_WAKE_WORD
     // tap to step through Hey Puffs, Hey Muse and Off (Hey Puffs only once its model is on the card)
-    r = m_row(pg, LV_SYMBOL_BELL, "Wake word", "While plugged in. Tap to change");
+    r = m_row(pg, LV_SYMBOL_BELL, "Wake word", "Always, down to 10% battery");
     lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(r, wake_row_cb, LV_EVENT_CLICKED, NULL);
     s_set_wake = m_value(r, wake_word_name(), true);
