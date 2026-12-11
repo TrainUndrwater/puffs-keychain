@@ -28,3 +28,10 @@ int ui_drag_release(ui_drag_t *g, int32_t pos, int32_t page, int32_t min_px)
     float rest = ui_drag_rest(g);
     return rest > page / 2 ? 1 : rest < -page / 2 ? -1 : 0;
 }
+
+int ui_drag_edge(int32_t start_y, int32_t screen_h, int32_t edge_px)
+{
+    if (start_y < edge_px) return -1;
+    if (start_y >= screen_h - edge_px) return 1;
+    return 0;
+}
