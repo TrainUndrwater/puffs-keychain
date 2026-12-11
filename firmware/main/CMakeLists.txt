@@ -36,6 +36,7 @@ idf_component_register(
         "inter_black_24_rec.c"
         "inter_regular_22.c"
         "inter_regular_24.c"
+        "inter_regular_26.c"
         "inter_semibold_16.c"
         "inter_semibold_20.c"
         "inter_semibold_26.c"
