@@ -42,8 +42,8 @@ class Font28Test(unittest.TestCase):
                 self.assertLessEqual(width(self.f, a) / 2 + width(self.f, b) / 2 + 8, 124 * (c2 - c1), (a, b))
 
     def test_incognito_pill(self):
-        self.assertIn('label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Incognito")', self.nav)
-        self.assertLessEqual(40 + 8 + width(self.f, "Incognito") + 2 * 16, 220)   # icon, gap, text, ends
+        self.assertIn('label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Silent")', self.nav)
+        self.assertLessEqual(40 + 8 + width(self.f, "Silent") + 2 * 16, 220)   # icon, gap, text, ends
 
     def test_settings_rows(self):
         self.assertIn("label(r, &inter_regular_28, M_LABEL, name)", self.nav)

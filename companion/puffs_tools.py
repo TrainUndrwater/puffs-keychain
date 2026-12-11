@@ -816,7 +816,7 @@ class Tools:
         if not fact:
             raise ToolError("nothing to remember")
         if getattr(self, "incognito", False):
-            return "Not saved: Incognito is on."
+            return "Not saved: Silent is on."
         if self.SECRET_RE.search(fact):
             return "Not saved: Puffs doesn't keep passwords, codes or numbers like that."
         lines = self._memory_lines()

@@ -731,7 +731,7 @@ static void build_apps(void)
     s_incog_icon = lv_image_create(s_incog_pill);
     lv_image_set_src(s_incog_icon, &icon_incognito_40);
     lv_obj_set_style_image_recolor_opa(s_incog_icon, LV_OPA_COVER, 0);
-    s_incog_label = label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Incognito");
+    s_incog_label = label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Silent");
     add_squish(s_incog_pill);
     incog_show();
     watch_attach_tile_badge(watch);
