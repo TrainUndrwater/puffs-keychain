@@ -24,6 +24,8 @@
 #include "sync.h"
 #include "talk.h"
 #include "app.h"
+#include "sonos_direct.h"
+#include "storage.h"
 
 static const char *TAG = "music";
 
@@ -60,7 +62,7 @@ typedef struct { char name[40], line[64], with[40]; bool playing, selected; } mr
 typedef struct { char id[12], title[64], kind[10], service[10], art[16], ago[16]; bool playing; } mrec_t;
 typedef struct {
     bool ok, shuffle;
-    char room[40], title[80], artist[64], container[64], art[16], state[10], repeat[4], error[64];
+    char room[40], title[80], artist[64], container[64], art[320], state[10], repeat[4], error[64];   // art: an id, or the speaker's link
     int volume;
     struct { char name[40]; int volume; } mem[MAX_MEMBERS];   // the speakers playing together
     int nmem;
@@ -74,12 +76,14 @@ typedef struct {
     int nrec;
     char rec_room[40];
     bool fresh_now, fresh_rec;
+    bool rec_never;                 // no Recent list yet, from the Mac or the card: "Needs your Mac"
 } mdata_t;
 static mdata_t *s_d;             // PSRAM
 static SemaphoreHandle_t s_mu;
 static volatile bool s_open;      // the panel is up: poll now-playing, fetch pictures
 static volatile bool s_want_open; // a wake found music playing: open it (music_tick)
 static volatile bool s_vol_held;  // the volume slider is under a finger: no refresh under it
+static volatile bool vp_open_flag; // the Volume panel is up: ask each speaker's own volume too
 
 // pictures fetched by the worker, handed to the UI (music_tick) through these slots
 typedef struct { char id[16]; int n; uint16_t *px; bool card; } mpic_t;
@@ -172,6 +176,15 @@ static bool parse_summary(const char *buf)
         s_d->everywhere = cJSON_IsTrue(JS(j, "everywhere"));
     }
     s_d->any_playing = cJSON_IsTrue(JS(j, "any_playing")) || (now && !strcmp(s_d->now.state, "playing"));
+    const cJSON *hosts = JS(j, "hosts");   // the speakers the Mac knows: the keychain asks them itself from now on
+    if (cJSON_IsArray(hosts)) {
+        const char *ips[16];
+        int nh = 0;
+        cJSON_ArrayForEach(it, hosts) if (cJSON_IsString(it) && nh < 16) ips[nh++] = it->valuestring;
+        xSemaphoreGive(s_mu);
+        sd_learn(ips, nh);
+        xSemaphoreTake(s_mu, portMAX_DELAY);
+    }
     s_d->fresh_now = true;
     xSemaphoreGive(s_mu);
     cJSON_Delete(j);
@@ -234,8 +247,12 @@ static bool fetch_pic(const char *id, const char *size, int n, bool card)
     int bytes = n * n * 2;
     char *px = heap_caps_malloc(bytes + 1, MALLOC_CAP_SPIRAM);
     if (!px) return false;
-    char path[64];
-    snprintf(path, sizeof(path), "/music/art?id=%s&s=%s", id, size);
+    static char path[1100];   // worker task only; PSRAM (extram.lf)
+    if (!strncmp(id, "http", 4)) {   // direct: the speaker's own link; the Mac fetches and shrinks it
+        static char enc[1000];
+        url_encode(enc, sizeof(enc), id);
+        snprintf(path, sizeof(path), "/music/art?u=%s&s=%s", enc, size);
+    } else snprintf(path, sizeof(path), "/music/art?id=%s&s=%s", id, size);
     int got = request(path, HTTP_METHOD_GET, px, bytes + 1, 6000);
     if (got != bytes) { heap_caps_free(px); return false; }
     xSemaphoreTake(s_mu, portMAX_DELAY);
@@ -252,27 +269,92 @@ static bool fetch_pic(const char *id, const char *size, int n, bool card)
 // fails waits PIC_RETRY_MS before it's asked for again and never holds up the rest
 // (11 Dec: the playing track's picture failed, was asked for again every pass, and
 // so the Recent pictures were never asked for at all).
-static char s_have_art[16], s_have_bg[16];
+static char s_have_art[320], s_have_bg[320];
 #define WANT_THUMBS MAX_REC
 static char s_have_thumb[WANT_THUMBS][16];
 #define PIC_RETRY_MS 30000
 static int64_t s_art_retry, s_bg_retry, s_thumb_retry[WANT_THUMBS];
 
+// ---- the Recent list: from the Mac (it logs what plays all day), kept on the card so it
+// still shows, and still plays (straight on the speakers), with the Mac off
+#define REC_CACHE STORAGE_ROOT "/puffs/music_recents.json"
+#define MBUF (96 * 1024)    // the Recent list carries each entry's play info
+static char *s_rec_json;    // PSRAM: the last list, for its play info
+static void recents_keep(const char *buf, bool save)
+{
+    if (!s_rec_json) s_rec_json = heap_caps_malloc(MBUF, MALLOC_CAP_SPIRAM);
+    if (!s_rec_json) return;
+    snprintf(s_rec_json, MBUF, "%s", buf);
+    if (save && storage_ready()) {
+        FILE *f = fopen(REC_CACHE, "w");
+        if (f) { fputs(buf, f); fclose(f); }
+    }
+}
+static bool recents_from_card(char *buf)
+{
+    if (!storage_ready()) return false;
+    FILE *f = fopen(REC_CACHE, "r");
+    if (!f) return false;
+    size_t n = fread(buf, 1, MBUF - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    return n > 0;
+}
+// a Recent entry's play info (uri + metadata), by id, from the last list
+static bool recent_uri(const char *id, char **uri, char **meta, cJSON **hold)
+{
+    *hold = s_rec_json ? cJSON_Parse(s_rec_json) : NULL;
+    const cJSON *it;
+    if (*hold) cJSON_ArrayForEach(it, JS(*hold, "items")) {
+        const cJSON *i = JS(it, "id"), *u = JS(it, "uri"), *m = JS(it, "meta");
+        if (cJSON_IsString(i) && !strcmp(i->valuestring, id) && cJSON_IsString(u)) {
+            *uri = u->valuestring;
+            *meta = cJSON_IsString(m) ? m->valuestring : "";
+            return true;
+        }
+    }
+    return false;
+}
+
+// now playing, straight from the speakers; false = they can't be reached (ask the Mac)
+static bool direct_state(char *buf)
+{
+    static bool measured;
+    size_t before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    int n = sd_summary(buf, MBUF, vp_open_flag);
+    if (!measured && n > 0) {   // what one round with the speakers costs in internal RAM
+        measured = true;
+        ESP_LOGI(TAG, "direct: internal RAM %u free before, %u after (min ever %u)", (unsigned)before,
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    }
+    return n > 0 && parse_summary(buf);
+}
+
 static void worker(void *arg)
 {
-    #define MBUF 12288
     char *buf = heap_caps_malloc(MBUF, MALLOC_CAP_SPIRAM);
     job_t j;
     int64_t next_state = 0;
+    bool set_up = false;
     for (;;) {
         bool got_job = xQueueReceive(s_q, &j, pdMS_TO_TICKS(250)) == pdTRUE;
-        if (!sync_connected()) continue;
+        if (!sync_connected()) continue;   // the home Wi-Fi
+        if (!set_up && storage_ready()) { sd_setup(); set_up = true; }
         char path[160], enc[100];
         if (got_job) {
             int n = -1;
+            bool direct = false;
             switch (j.k) {
             case J_STATE:
             case J_WAKE:
+                if (j.k == J_WAKE && sd_refresh(false)) {   // the wake check, straight from the speakers
+                    direct = true;
+                    n = 1;
+                    if (sd_any_playing()) { ESP_LOGI(TAG, "woke with music playing: Now playing"); s_want_open = true; }
+                    break;
+                }
+                if ((direct = direct_state(buf))) { n = 1; break; }
                 n = request("/music", HTTP_METHOD_GET, buf, MBUF, j.k == J_WAKE ? 2500 : 5000);
                 if (n > 0 && parse_summary(buf) && j.k == J_WAKE && s_d->any_playing) {
                     ESP_LOGI(TAG, "woke with music playing: Now playing");
@@ -281,20 +363,39 @@ static void worker(void *arg)
                 break;
             case J_RECENTS:
                 n = request("/music/recents", HTTP_METHOD_GET, buf, MBUF, 6000);
-                if (n > 0) parse_recents(buf);
+                if (n > 0) { parse_recents(buf); recents_keep(buf, true); s_d->rec_never = false; }
+                else if (!s_rec_json && recents_from_card(buf)) {   // the Mac is off: the list from the card
+                    parse_recents(buf);
+                    recents_keep(buf, false);
+                    s_d->rec_never = false;
+                    n = 1;
+                } else if (!s_rec_json) { s_d->rec_never = true; s_d->fresh_rec = true; }
                 break;
             case J_ACT:
+                if (sd_ready() && sd_act(j.a, j.v)) { direct = true; n = direct_state(buf) ? 1 : 0; break; }
                 snprintf(path, sizeof(path), "/music/act?a=%s&v=%s", j.a, j.v);
                 n = request(path, HTTP_METHOD_POST, buf, MBUF, 6000);
                 if (n > 0) parse_summary(buf);
                 break;
-            case J_PLAY:
+            case J_PLAY: {
+                char *uri, *meta;
+                cJSON *hold = NULL;
+                if (sd_ready() && recent_uri(j.v, &uri, &meta, &hold) && sd_play(uri, meta)) {
+                    direct = true;
+                    cJSON_Delete(hold);
+                    n = direct_state(buf) ? 1 : 0;
+                    post_job(J_RECENTS, NULL, NULL);   // the Mac notes it, if it's up
+                    break;
+                }
+                cJSON_Delete(hold);
                 snprintf(path, sizeof(path), "/music/play?id=%s", j.v);
                 n = request(path, HTTP_METHOD_POST, buf, MBUF, 8000);
                 if (n > 0) parse_summary(buf);
                 post_job(J_RECENTS, NULL, NULL);
                 break;
+            }
             case J_ROOM:
+                if (!strcmp(j.a, "toggle") && sd_ready() && sd_toggle_room(j.v)) { direct = true; n = direct_state(buf) ? 1 : 0; break; }
                 url_encode(enc, sizeof(enc), j.v);
                 snprintf(path, sizeof(path), !strcmp(j.a, "everywhere") ? "/music/room?everywhere=1"
                          : !strcmp(j.a, "toggle") ? "/music/room?toggle=1&name=%s" : "/music/room?name=%s", enc);
@@ -303,6 +404,7 @@ static void worker(void *arg)
                 post_job(J_RECENTS, NULL, NULL);   // "Plays in <rooms>"
                 break;
             case J_SVOL:   // one speaker's own volume: a = the volume, v = the room
+                if (sd_ready() && sd_svol(j.v, atoi(j.a))) { direct = true; n = 1; break; }
                 url_encode(enc, sizeof(enc), j.v);
                 snprintf(path, sizeof(path), "/music/act?a=svol&v=%s&room=%s", j.a, enc);
                 n = request(path, HTTP_METHOD_POST, buf, MBUF, 6000);
@@ -312,17 +414,18 @@ static void worker(void *arg)
                 fetch_pic(j.v, "64", CARD_N, true);
                 break;
             }
-            if (n <= 0 && j.k != J_CARD && j.k != J_WAKE) ESP_LOGW(TAG, "bridge didn't answer (job %d)", j.k);
+            if (n <= 0 && j.k != J_CARD && j.k != J_WAKE && j.k != J_RECENTS)
+                ESP_LOGW(TAG, "%s didn't answer (job %d)", direct ? "the speakers" : "the Mac", j.k);
             if (j.k != J_CARD) next_state = now_ms() + 3000;
             continue;
         }
         if (!s_open) continue;
         if (now_ms() >= next_state && !talk_busy()) {   // now playing, every few seconds while it's up
             next_state = now_ms() + 3000;
-            if (request("/music", HTTP_METHOD_GET, buf, MBUF, 5000) > 0) parse_summary(buf);
+            if (!direct_state(buf) && request("/music", HTTP_METHOD_GET, buf, MBUF, 5000) > 0) parse_summary(buf);
         }
         // pictures: the art, the backdrop, then the Recent thumbnails, one per pass
-        char want[16];
+        static char want[320];
         xSemaphoreTake(s_mu, portMAX_DELAY);
         snprintf(want, sizeof(want), "%s", s_d->now.art);
         xSemaphoreGive(s_mu);
@@ -678,6 +781,8 @@ static void vp_show(bool open, float v)
         vp_fill();
         lv_obj_scroll_to_y(s_vp_list, 0, LV_ANIM_OFF);
     }
+    vp_open_flag = open;
+    if (open) post_job(J_STATE, NULL, NULL);   // each speaker's own volume, now
     gp_spring(&s_vp_x, vp_apply, vp_done, s_vp_x, open ? 0 : PAGE_W, v, 0.40f, 0.90f);
 }
 
@@ -827,7 +932,8 @@ static void rec_fill(void)
     set_text(s_rec_sub, sub);
     for (int i = 0; i < MAX_REC; i++) { s_rec_img[i] = NULL; s_rec_img_id[i][0] = 0; }
     if (!s_d->nrec) {
-        lv_obj_t *l = one_line(label(s_rec_list, &inter_regular_17, COL_GREY, "Play something on Sonos and it shows up here."), 320);
+        lv_obj_t *l = one_line(label(s_rec_list, &inter_regular_17, COL_GREY, s_d->rec_never
+                               ? "Needs your Mac to list what you played." : "Play something on Sonos and it shows up here."), 320);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     }
     const int tx = 20 + THUMB_N + 16;   // text starts right of the art
@@ -1212,6 +1318,7 @@ void music_hidden(void)
     if (!s_open) return;
     s_open = false;
     s_vol_held = false;
+    vp_open_flag = false;
     if (s_drag_timer) { lv_timer_delete(s_drag_timer); s_drag_timer = NULL; }
     // ~240 KB of pictures back to PSRAM (Pals and the chat's backdrop need it)
     lv_image_set_src(s_art, NULL);

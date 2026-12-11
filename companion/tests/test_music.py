@@ -585,3 +585,44 @@ class Discovery(Base):
         self.assertIn("No route to host", text)
         self.assertIn("Local Network", text)
         self.assertNotIn("10.9.9.11", text)
+
+
+class DirectKeychain(Base):
+    """11 Dec 8:47: the keychain talks to the speakers itself. The bridge hands it the
+    speakers' addresses, the Recent list with play info, and shrinks pictures by link."""
+    def test_art_by_link_only_for_known_speakers(self):
+        self.s.topology()
+        ok = self.s.art_for_url("http://10.9.9.11:1400/getaa?s=1&u=x")
+        self.assertTrue(ok)
+        self.assertEqual(len(self.s.art(ok, "220")), 220 * 220 * 2)
+        for bad in ("http://10.9.9.99:1400/getaa?s=1", "http://10.9.9.11:80/x", "https://evil.example/a.jpg",
+                    "http://10.9.9.11.evil.example:1400/x", "file:///etc/passwd", ""):
+            self.assertEqual(self.s.art_for_url(bad), "", bad)
+
+    def test_remembered_hosts_count_as_known(self):
+        self.s.state["hosts"] = ["10.9.9.11"]
+        self.assertTrue(self.s.art_for_url("http://10.9.9.11:1400/getaa?s=1"))
+
+    def test_recents_carry_play_info_and_stop_at_16(self):
+        self.s.state["recents"] = [{"id": f"r{i}", "uri": f"x-rincon-cpcontainer:{i}?sid=204", "title": f"List {i}",
+                                    "meta": f"<DIDL-Lite>{i}</DIDL-Lite>", "t": 1000} for i in range(30)]
+        out = self.s.recents_out(limit=16, play_info=True)
+        self.assertEqual(len(out["items"]), 16)
+        self.assertEqual(out["items"][0]["uri"], "x-rincon-cpcontainer:0?sid=204")
+        self.assertEqual(out["items"][0]["meta"], "<DIDL-Lite>0</DIDL-Lite>")
+        self.assertNotIn("uri", self.s.recents_out()["items"][0])   # the voice side doesn't need it
+
+    def test_play_info_reaches_the_keychain_untouched(self):
+        import puffs_bridge
+        meta = '<DIDL-Lite><dc:title>Café — “mix”</dc:title></DIDL-Lite>'
+        out = puffs_bridge.music_device({"items": [{"title": "Café — mix", "uri": "x?sid=204", "meta": meta}],
+                                         "hosts": ["10.9.9.11"]})
+        self.assertEqual(out["items"][0]["meta"], meta)          # exactly as Sonos wants it back
+        self.assertEqual(out["items"][0]["title"], "Caf - mix")  # shown text: plain for the fonts
+        self.assertEqual(out["hosts"], ["10.9.9.11"])
+
+    def test_summary_route_sends_hosts_and_art_route_takes_a_link(self):
+        src = (Path(__file__).resolve().parents[1] / "puffs_bridge.py").read_text()
+        self.assertIn("dict(sonos.summary(), hosts=sonos.hosts_known())", src)
+        self.assertIn('aid = sonos.art_for_url(u) if u else arg("id")', src)
+        self.assertIn("sonos.recents_out(limit=16, play_info=True)", src)
