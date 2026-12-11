@@ -1064,18 +1064,22 @@ static void rec_fill(void)
 }
 
 // ---- 4. Speakers: multi-select; a tap adds the room to the music or takes it out
-static void radio(lv_obj_t *r, bool on)
+static void radio_set(lv_obj_t *c, bool on)
 {
-    lv_obj_t *c = box(r, 30, 30, LV_RADIUS_CIRCLE, on ? COL_GREEN : 0x000000);
-    if (!on) {
-        lv_obj_set_style_bg_opa(c, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_width(c, 3, 0);
-        lv_obj_set_style_border_color(c, lv_color_hex(0x5A5A5E), 0);
-    } else {
-        lv_obj_t *k = label(c, &lv_font_montserrat_16, 0x000000, LV_SYMBOL_OK);
-        lv_obj_center(k);
-    }
+    lv_obj_set_style_bg_color(c, lv_color_hex(on ? COL_GREEN : 0x000000), 0);
+    lv_obj_set_style_bg_opa(c, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(c, on ? 0 : 3, 0);
+    lv_obj_set_style_border_color(c, lv_color_hex(0x5A5A5E), 0);
+    hide(lv_obj_get_child(c, 0), !on);   // the tick
+}
+
+static lv_obj_t *radio(lv_obj_t *r, bool on)
+{
+    lv_obj_t *c = box(r, 30, 30, LV_RADIUS_CIRCLE, COL_GREEN);
+    lv_obj_center(label(c, &lv_font_montserrat_16, 0x000000, LV_SYMBOL_OK));
+    radio_set(c, on);
     lv_obj_align(c, LV_ALIGN_RIGHT_MID, -22, 0);
+    return c;
 }
 
 static void room_cb(lv_event_t *e)
@@ -1096,20 +1100,44 @@ static void room_cb(lv_event_t *e)
     post_job(J_ROOM, "toggle", s_room_names[i]);
 }
 
+// The rows stay put while their rooms do: a refresh only changes the tick, the icon and the grey
+// line. Rebuilding them every update deleted the card under the finger, so a tap on the card was
+// lost (owner, 11 Dec 10:52: "only selecting whenever I tap the icon directly").
+static lv_obj_t *s_spk_ic[MAX_ROOMS], *s_spk_line[MAX_ROOMS], *s_spk_radio[MAX_ROOMS];
+static int s_spk_n = -1;
+static bool spk_same_rooms(void)
+{
+    if (s_spk_n != s_d->nr) return false;
+    for (int i = 0; i < s_d->nr; i++) if (strcmp(s_room_names[i], s_d->rooms[i].name)) return false;
+    return true;
+}
+
 static void spk_fill(void)
 {
+    if (spk_same_rooms()) {
+        for (int i = 0; i < s_d->nr; i++) {
+            const mroom_t *m = &s_d->rooms[i];
+            lv_obj_set_style_text_color(s_spk_ic[i], lv_color_hex(m->playing ? 0xFFFFFF : COL_GREY), 0);
+            if (strcmp(lv_label_get_text(s_spk_line[i]), m->line)) lv_label_set_text(s_spk_line[i], m->line);
+            radio_set(s_spk_radio[i], m->selected);
+        }
+        return;
+    }
+    if (s_finger_down) return;   // new rooms: rebuilt once the finger is up (the next update)
     while (lv_obj_get_child_count(s_spk_list) > 2) lv_obj_delete(lv_obj_get_child(s_spk_list, 2));
+    s_spk_n = s_d->nr;
     for (int i = 0; i < s_d->nr; i++) {
         const mroom_t *m = &s_d->rooms[i];
         snprintf(s_room_names[i], sizeof(s_room_names[i]), "%s", m->name);
+        // the whole card is the button: icon, names and tick don't take touches (label(), box())
         lv_obj_t *r = list_row(s_spk_list, 76, room_cb, (void *)(intptr_t)i);
-        lv_obj_t *ic = label(r, &lv_font_montserrat_22, m->playing ? 0xFFFFFF : COL_GREY, LV_SYMBOL_VOLUME_MAX);
+        lv_obj_t *ic = s_spk_ic[i] = label(r, &lv_font_montserrat_22, m->playing ? 0xFFFFFF : COL_GREY, LV_SYMBOL_VOLUME_MAX);
         lv_obj_align(ic, LV_ALIGN_LEFT_MID, 22, 0);
         lv_obj_t *t = one_line(label(r, &inter_semibold_20, 0xFFFFFF, m->name), 250);
         lv_obj_align(t, LV_ALIGN_TOP_LEFT, 62, 12);
-        lv_obj_t *s = one_line(label(r, &inter_regular_15, COL_GREY, m->line), 250);
+        lv_obj_t *s = s_spk_line[i] = one_line(label(r, &inter_regular_15, COL_GREY, m->line), 250);
         lv_obj_align(s, LV_ALIGN_TOP_LEFT, 62, 42);
-        radio(r, m->selected);
+        s_spk_radio[i] = radio(r, m->selected);
     }
     if (!s_d->nr) {
         lv_obj_t *l = one_line(label(s_spk_list, &inter_regular_17, COL_GREY, "No Sonos speakers found yet."), 300);
@@ -1370,6 +1398,7 @@ void music_build(lv_obj_t *panel)
     build_now(s_page[PG_NOW]);
     build_ctrl(s_page[PG_CTRL]);
     s_spk_list = list_page(s_page[PG_SPEAKERS], "Speakers", "Tap to add or remove", NULL);
+    s_spk_n = -1;   // a new list: its rows are built afresh
     s_rec_list = list_page(s_page[PG_RECENT], "Recent", "", &s_rec_sub);
     // page dots at the bottom
     lv_obj_t *dots = lv_obj_create(panel);

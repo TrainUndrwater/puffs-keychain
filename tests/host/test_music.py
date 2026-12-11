@@ -260,6 +260,24 @@ class Logic(unittest.TestCase):
         self.lib.music_rec_line(buf, 64, b"playlist", b"", b"")
         self.assertEqual(buf.value.decode(), "Playlist")
 
+    def test_speaker_card_tap_anywhere(self):
+        # owner, 11 Dec 10:52: a tap on the card (not just the tick) picks the speaker. The card is
+        # the button; what's on it takes no touches; and a refresh no longer deletes the card under
+        # the finger (that's what lost the taps).
+        i = MUSIC.index("static void spk_fill(void)")
+        body = MUSIC[i:MUSIC.index("\n}\n", i)]
+        self.assertIn("list_row(s_spk_list, 76, room_cb", body)
+        fast = body[:body.index("if (s_finger_down) return;")]
+        self.assertIn("spk_same_rooms()", fast)
+        self.assertNotIn("lv_obj_delete", fast)          # same rooms: updated in place
+        self.assertIn("if (s_finger_down) return;", body)   # new rooms: never under a finger
+        for helper in ("static lv_obj_t *label(", "static lv_obj_t *box("):
+            j = MUSIC.index(helper)
+            self.assertIn("LV_OBJ_FLAG_CLICKABLE", MUSIC[j:MUSIC.index("\n}\n", j)])   # removed: taps go to the card
+        j = MUSIC.index("static void pressable(")
+        self.assertIn("lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE)", MUSIC[j:j + 200])
+        self.assertIn("ui_press_add(o)", MUSIC[j:j + 200])
+
     def test_no_plays_in_line_on_recent(self):
         self.assertNotIn('"Plays in %s"', MUSIC)
         self.assertIn("hide(s_rec_sub, true);", MUSIC)
