@@ -139,6 +139,39 @@ class AskEnds(unittest.TestCase):
         self.assertGreaterEqual(after, 0)
 
 
+def chat_turn(voice_db, room_db, talk_at=None, seed=3, settle=0.45):
+    """A Messages follow-up turn that starts with the chime (11 Dec 6:09): the mic opens at
+    `settle`; returns the voice run (ms) the detector counts in the first 2.5 s after that."""
+    rng = np.random.default_rng(seed)
+    n = int((settle + 2.5) * SR)
+    sig = rng.standard_normal(n) * 32768 * 10 ** (room_db / 20)
+    t = np.arange(n) / SR
+    ring = np.sin(2 * np.pi * 880 * t) * np.exp(-t / 0.2 * 1.95)   # ~17 dB down by 0.5 s
+    sig += ring * 32768 * 10 ** (-22 / 20)
+    if talk_at is not None:
+        a = int((settle + talk_at) * SR)
+        sig[a:] += speech((n - a) / SR, rng)[: n - a] * 32768 * 10 ** (voice_db / 20)
+    floor, run = -60.0, 0
+    for i in range(int(settle * SR) // F, n // F):   # the mic is closed until the chime settles
+        fr = sig[i * F:(i + 1) * F]
+        lvl = 20 * np.log10(max(np.sqrt(np.mean(fr ** 2)) / 32768, 1e-9))
+        floor += (lvl - floor) * (0.2 if lvl < floor else 0.002)
+        if lvl > max(floor + 12, -55):
+            run += 20
+    return run
+
+
+class ChatTurnChime(unittest.TestCase):
+    def test_chime_not_heard_as_you_talking(self):
+        # the chime before every chat turn doesn't count as speech: nobody talks, the window closes
+        for room in (-70, -60, -54):
+            self.assertLess(chat_turn(-47, room), 300, f"room {room} dBFS")
+
+    def test_you_still_heard_after_the_chime(self):
+        for v, room in ((-45, -60), (-50, -70), (-47, -54)):
+            self.assertGreaterEqual(chat_turn(v, room, talk_at=0.3), 300, f"voice {v}, room {room}")
+
+
 class SourceGuards(unittest.TestCase):
     def test_bridge_down_says_couldnt_reach_your_mac(self):
         # 11 Dec 5:24: "Hey Puff" with the bridge down was dropped silently
@@ -169,6 +202,18 @@ class SourceGuards(unittest.TestCase):
         # 11 Dec 5:56: "slightly larger and not bolded", like the laptop's 14 pt at 300-400
         nav = (ROOT / "firmware/main/nav.c").read_text()
         self.assertIn("#define CHAT_FONT_BASE  inter_regular_24", nav)
+
+    def test_chat_turn_plays_listening_chime(self):
+        # 11 Dec 6:09: "within chat, any time it starts listening ... play the listening chime"
+        self.assertIn("bool quiet = home_hf;", MAIN_C)
+        # one chime per listening start: only when the window opens (hf_chimed guards it)
+        self.assertIn("if (hf && !hf_chimed) {", MAIN_C)
+        self.assertIn("if (!quiet) audio_chime_loud(true);", MAIN_C)
+        # the mic opens only after the chime has settled, so it isn't heard as you talking
+        self.assertIn("hf_after = now_ms() + (quiet ? 200 : audio_chime_settle_ms());", MAIN_C)
+        # the 30 s draft window and the 2.5 s window both count from the end of the chime
+        self.assertIn("if (s_draft_turn) s_draft_until = hf_after + DRAFT_FOLLOWUP_MS;", MAIN_C)
+        self.assertIn("chat_hf_until = hf_after + FOLLOWUP_MS;", MAIN_C)
 
     def test_chime_choice_saved_and_checked(self):
         nav = (ROOT / "firmware/main/nav.c").read_text()
