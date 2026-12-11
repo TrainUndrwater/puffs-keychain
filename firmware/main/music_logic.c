@@ -35,9 +35,11 @@ bool music_untick_allowed(bool ticked, int ticked_count)
     return !ticked || ticked_count > 1;
 }
 
-void music_rec_line(char *out, size_t n, const char *kind, const char *ago)
+// "Album · Bedroom · 2 h ago": the room it last played in (owner, 11 Dec 10:18), each part if known
+void music_rec_line(char *out, size_t n, const char *kind, const char *room, const char *ago)
 {
     const char *k = !strcmp(kind, "album") ? "Album" : !strcmp(kind, "station") ? "Station" : "Playlist";
-    if (ago && *ago) snprintf(out, n, "%s · %s", k, ago);
-    else snprintf(out, n, "%s", k);
+    int o = snprintf(out, n, "%s", k);
+    if (room && *room && o >= 0 && (size_t)o < n) o += snprintf(out + o, n - o, " · %s", room);
+    if (ago && *ago && o >= 0 && (size_t)o < n) snprintf(out + o, n - o, " · %s", ago);
 }

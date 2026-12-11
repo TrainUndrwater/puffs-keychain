@@ -253,10 +253,16 @@ class Logic(unittest.TestCase):
 
     def test_recent_grey_line(self):
         buf = ctypes.create_string_buffer(64)
-        self.lib.music_rec_line(buf, 64, b"album", "3 min ago".encode())
+        self.lib.music_rec_line(buf, 64, b"album", b"Bedroom", "2 h ago".encode())
+        self.assertEqual(buf.value.decode(), "Album · Bedroom · 2 h ago")   # owner, 11 Dec 10:18
+        self.lib.music_rec_line(buf, 64, b"album", b"", "3 min ago".encode())
         self.assertEqual(buf.value.decode(), "Album · 3 min ago")
-        self.lib.music_rec_line(buf, 64, b"playlist", b"")
+        self.lib.music_rec_line(buf, 64, b"playlist", b"", b"")
         self.assertEqual(buf.value.decode(), "Playlist")
+
+    def test_no_plays_in_line_on_recent(self):
+        self.assertNotIn('"Plays in %s"', MUSIC)
+        self.assertIn("hide(s_rec_sub, true);", MUSIC)
 
     def test_inter_everywhere_but_symbols(self):
         fonts = set(re.findall(r"&(\w+_\d+)", MUSIC))

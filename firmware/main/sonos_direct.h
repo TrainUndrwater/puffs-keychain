@@ -17,7 +17,10 @@ bool sd_any_playing(void);      // the wake check: is any room playing?
 bool sd_act(const char *a, const char *v);          // toggle, play, pause, next, prev, vol, shuffle, repeat
 bool sd_svol(const char *room, int v);              // one speaker's own volume
 bool sd_toggle_room(const char *name);              // Speakers: in or out of the music (the last pauses)
-bool sd_play(const char *uri, const char *meta);    // a Recent entry, straight on the speakers
+// A Recent entry, straight on the speakers, in room (where it last played; "" or gone = the
+// chosen room). The keychain then controls that room.
+bool sd_play(const char *uri, const char *meta, const char *room);
+const char *sd_room(void);      // the room the keychain controls (what errors name)
 bool sd_nothing_loaded(void);     // the last Play found nothing to play (empty queue): replay a Recent entry
 bool sd_refused(void);            // the last request was answered with a refusal (not just unreachable)
 void sd_learn(const char *const *ips, int n);       // addresses the bridge knows (when it's up)

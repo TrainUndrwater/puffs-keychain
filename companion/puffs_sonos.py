@@ -122,7 +122,7 @@ def kind_of(uri: str, cls: str = "") -> str:
     return "playlist"
 
 
-def queue_alts(uri: str, meta: str) -> list[tuple[str, str]]:
+def queue_alts(uri: str, meta: str, sn_now: str | None = None) -> list[tuple[str, str]]:
     """The link Sonos reports while an Apple Music album or playlist plays (x-rincon-cpcontainer:
     00040000album%3a123?sid=204&flags=0&sn=1) is one it refuses to queue again (11 Dec 9:36 and
     10:07: AddURIToQueue said 500). The forms Sonos stores in its own favorites, to try in turn:
@@ -140,8 +140,8 @@ def queue_alts(uri: str, meta: str) -> list[tuple[str, str]]:
     item = key + rest
     meta2 = (meta or "").replace(old, item, 1)
     sn = re.search(r"[?&]sn=(\d+)", uri)
-    out = [(f"{p}{item}?sid=204&flags=8300&sn={sn.group(1)}", meta2)] if sn else []
-    return out + [(p + item, meta2)]
+    sns = [x for x in dict.fromkeys([sn_now, sn.group(1) if sn else None]) if x]   # the account in use now first
+    return [(f"{p}{item}?sid=204&flags=8300&sn={n}", meta2) for n in sns] + [(p + item, meta2)]
 
 
 def queue_alt(uri: str, meta: str) -> tuple[str, str] | None:
@@ -303,6 +303,7 @@ class Sonos:
         self.zones_at = 0.0
         self.live: dict[str, dict] = {}      # coordinator uuid -> latest transport facts
         self.enqueued: dict[str, str] = {}   # coordinator uuid -> last container uri seen
+        self.accounts: dict[str, str] = {}   # service id -> the account number (sn) its tracks use now
         self.art_urls: dict[str, tuple] = {}   # art id -> full URLs, tried in order
         self.art_failed: dict[str, float] = {}   # art id -> when it last failed (no hammering)
         self.art_cache: dict[tuple, bytes] = {}
@@ -496,6 +497,7 @@ class Sonos:
                          "art": self.full_art(track.get("art", ""), ip),
                          "uri": mi.get("CurrentURI", ""), "track_uri": pi.get("TrackURI", ""),
                          "mode": ts.get("PlayMode", "NORMAL"), "at": self.clock()})
+            self.learn_account(pi.get("TrackURI", ""))
             if media.get("title") and not mi.get("CurrentURI", "").startswith("x-rincon-queue:"):
                 live["container"] = media["title"]   # a station or a stream: its own name
             return live
@@ -634,7 +636,8 @@ class Sonos:
         live["service"] = service_of(uri, meta)
         self.add_recent({"title": title, "kind": live["kind"], "service": live["service"],
                          "art": self.full_art(d.get("art", ""), c["ip"]) or live.get("art", ""),
-                         "uri": uri, "meta": meta, "t": self.clock()})
+                         "uri": uri, "meta": meta, "t": self.clock(),
+                         "room": c["name"], "room_uuid": c["uuid"]})   # where it played (owner, 11 Dec 10:18)
 
     def add_recent(self, entry: dict):
         with self.lock:
@@ -734,13 +737,21 @@ class Sonos:
                 first = add(uri, meta)
             except SonosError as e:
                 first, last = 0, e
-                for k, alt in enumerate(queue_alts(uri, meta)):
+                for k, alt in enumerate(queue_alts(uri, meta, self.accounts.get("204"))):
                     self.log(f"music: replay: {e}; trying the queueable form {k + 1} of that link")
                     try:
                         first = add(*alt)
                         break
                     except SonosError as e2:
                         last = e2
+                if not first:   # the same album or playlist saved in Sonos Favorites plays as Sonos stored it
+                    fav = self.favorite_like(entry)
+                    if fav:
+                        self.log(f"music: replay: {last}; playing the Sonos Favorite \"{fav['title']}\" instead")
+                        try:
+                            first = add(fav["uri"], fav.get("meta", ""))
+                        except SonosError as e3:
+                            last = e3
                 if not first:
                     raise last
             if first > 1:   # the songs that were there before
@@ -749,9 +760,29 @@ class Sonos:
                                                ("CurrentURIMetaData", "")])
             self._avt(z, "Seek", [("Unit", "TRACK_NR"), ("Target", 1)])
         self._avt(z, "Play", [("Speed", 1)])
-        entry = dict(entry, t=self.clock())
+        entry = dict(entry, t=self.clock(), room=c["name"], room_uuid=c["uuid"])
         self.add_recent(entry)
         self.enqueued[c["coord"]] = uri
+
+    def learn_account(self, track_uri: str):
+        """The account number (sn) Sonos uses for a service now, from a track it reports playing."""
+        sid = re.search(r"[?&]sid=(\d+)", track_uri or "")
+        sn = re.search(r"[?&]sn=(\d+)", track_uri or "")
+        if sid and sn:
+            self.accounts[sid.group(1)] = sn.group(1)
+
+    def favorite_like(self, entry: dict) -> dict | None:
+        """A Sonos Favorite for the same album or playlist (same catalogue id, else the same title)."""
+        try:
+            favs = self.favorites()
+        except SonosError:
+            return None
+        ident = re.search(r"(?:album|playlist)%3a([^?&]+)", entry.get("uri", ""))
+        for f in favs:
+            if ident and ident.group(0) in f["uri"]:
+                return f
+        t = (entry.get("title") or "").strip().lower()
+        return next((f for f in favs if t and f["title"].strip().lower() == t), None)
 
     def queue_length(self, z: dict) -> int:
         r = self.soap(self.coordinator(z)["ip"], "ContentDirectory", "Browse",
@@ -878,10 +909,14 @@ class Sonos:
         entry = next((r for r in self.recents() if r.get("id") == rid), None) if rid else self.find(query)
         if not entry:
             raise SonosError("couldn't find that in your recent music")
-        z = self.zone(room) if room else self.room()
+        if room:
+            z = self.zone(room)
+        else:   # where it last played (owner, 11 Dec 10:18); that room gone: the selected one
+            z = next((x for x in self.topology() if entry.get("room_uuid") and x["uuid"] == entry["room_uuid"]), None) \
+                or (self.zone(entry["room"]) if entry.get("room") else None) or self.room()
         if not z:
             raise SonosError(f"no room called {room}" if room else "No Sonos speakers found")
-        self.select(z["name"])
+        self.select(z["name"])   # the keychain follows it: the chip, the controls and any error name this room
         self.play_entry(entry, z)
         now = self.now_playing(z)
         now["container"] = now.get("container") or entry["title"]
@@ -959,6 +994,8 @@ class Sonos:
                 if t:
                     live.update(title=t.get("title") or t.get("stream") or "", artist=t.get("creator", ""),
                                 album=t.get("album", ""), art=self.full_art(t.get("art", ""), c["ip"] if c else ""))
+            if "CurrentTrackURI" in facts:
+                self.learn_account(facts["CurrentTrackURI"])
             if "EnqueuedTransportURI" in facts:
                 live["enq_uri"] = facts["EnqueuedTransportURI"]
                 live["enq_meta"] = facts.get("EnqueuedTransportURIMetaData", "")
@@ -1085,7 +1122,7 @@ class Sonos:
             item = {"id": r["id"], "title": r["title"], "kind": r.get("kind", "playlist"),
                     "service": r.get("service", "other"), "art": self.art_id(r.get("art", "")),
                     "ago": ago(self.clock() - r["t"]) if r.get("t") else "Favorite",
-                    "playing": bool(playing and r["uri"] == cur)}
+                    "playing": bool(playing and r["uri"] == cur), "room": r.get("room", "")}
             if play_info:   # so the keychain can play it on the speakers itself, Mac or no Mac
                 item.update(uri=r["uri"], meta=r.get("meta", ""))
             items.append(item)

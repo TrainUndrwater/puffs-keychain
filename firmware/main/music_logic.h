@@ -20,4 +20,4 @@ int music_slider_value(int x, int w);
 bool music_untick_allowed(bool ticked, int ticked_count);
 
 // The grey line under a Recent title: "Album · 3 min ago", "Playlist · Favorite".
-void music_rec_line(char *out, size_t n, const char *kind, const char *ago);
+void music_rec_line(char *out, size_t n, const char *kind, const char *room, const char *ago);

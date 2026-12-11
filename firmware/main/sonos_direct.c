@@ -45,6 +45,7 @@ static int s_ng;
 static esp_http_client_handle_t s_http;            // one socket, kept open per speaker
 static char s_err[8];                               // the last refusal's UPnP code ("701"...)
 static bool s_empty;                                // the last Play found nothing loaded
+static int s_apple_sn = -1;                         // Apple Music's account number in use now (from a track)
 static char s_http_ip[16];
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
@@ -381,6 +382,7 @@ int sd_summary(char *out, size_t n, bool members)
     sp_text(s_rx, "CurrentTransportState", st, sizeof(st));
     if (ok && avt(c->ip, "GetPositionInfo", NULL)) {
         sp_text(s_rx, "TrackURI", uri, sizeof(uri));
+        if (!strcmp(sp_service(uri), "apple") && strstr(uri, "sn=")) s_apple_sn = atoi(strstr(uri, "sn=") + 3);
         sp_text(s_rx, "TrackMetaData", didl, sizeof(didl));
         char rel[256];
         sp_didl(didl, title, sizeof(title), artist, sizeof(artist), album, sizeof(album), rel, sizeof(rel));
@@ -502,6 +504,7 @@ static bool play_group(const sp_zone_t *c)
 }
 
 bool sd_nothing_loaded(void) { return s_empty; }
+const char *sd_room(void) { const sp_zone_t *z = room(); return z ? z->name : s_room; }
 bool sd_refused(void) { return s_err[0] != 0; }
 
 static bool set_volume(const sp_zone_t *z, int v)
@@ -603,10 +606,16 @@ static int enqueue(const sp_zone_t *c, const char *uri, const char *meta, char *
     return atoi(first) > 0 ? atoi(first) : 1;
 }
 
-bool sd_play(const char *uri, const char *meta)
+bool sd_play(const char *uri, const char *meta, const char *where)
 {
     if (!uri || !*uri || !s_meta || !sd_refresh(false)) return false;
-    const sp_zone_t *z = room(), *c = coord_of(z);
+    const sp_zone_t *z = where && *where ? zone(where) : NULL;
+    if (!z) z = room();
+    const sp_zone_t *c = coord_of(z);
+    if (strcasecmp(s_room, z->name)) {   // the keychain follows it: the chip, controls and errors name it
+        snprintf(s_room, sizeof(s_room), "%s", z->name);
+        cache_save();
+    }
     bool queue = !strncmp(uri, "x-rincon-cpcontainer:", 21) || !strncmp(uri, "file:", 5) || !strncmp(uri, "x-file-cifs:", 12);
     static char a[TX_CAP - 512];   // PSRAM (extram.lf)
     bool ok;
@@ -621,7 +630,7 @@ bool sd_play(const char *uri, const char *meta)
         int first = enqueue(c, uri, meta, a, sizeof(a));
         if (!first) {   // the form Sonos reports isn't always one it takes back: the queueable one
             static char uri2[300], meta2[META_CAP / 2];
-            for (int k = 0; !first && sp_queue_alt(uri, meta, k, uri2, sizeof(uri2), meta2, sizeof(meta2)); k++) {
+            for (int k = 0; !first && sp_queue_alt(uri, meta, s_apple_sn, k, uri2, sizeof(uri2), meta2, sizeof(meta2)); k++) {
                 ESP_LOGI(TAG, "replay: trying the queueable form %d of that link", k + 1);
                 first = enqueue(c, uri2, meta2, a, sizeof(a));
             }

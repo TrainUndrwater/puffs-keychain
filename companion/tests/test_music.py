@@ -320,23 +320,38 @@ class Recents(Base):
         self.s.on_notify("uuid:someone-else", b"<x/>")
         self.assertEqual(self.s.state["recents"], [])
 
-    def test_replay_queues_the_container_in_the_selected_room(self):
+    def test_replay_plays_where_it_last_played(self):
+        # owner, 11 Dec 10:18: "recents should just play wherever it was previously playing"
         self.event("10.9.9.12", SPOT_URI, "Road Trip")
         rid = self.s.state["recents"][0]["id"]
+        self.assertEqual(self.s.state["recents"][0]["room"], "Living Room")
         self.s.select("Kitchen")
         self.fake.calls.clear()
         entry, now = self.s.play_recent(rid=rid)
-        acts = self.fake.actions("10.9.9.11")
+        acts = self.fake.actions("10.9.9.12")
         for a in ("AddURIToQueue", "RemoveTrackRangeFromQueue", "SetAVTransportURI", "Play"):
             self.assertIn(a, acts)
+        self.assertNotIn("AddURIToQueue", self.fake.actions("10.9.9.11"))
         self.assertNotIn("RemoveAllTracksFromQueue", acts)   # never cleared before the new songs are in
-        self.assertEqual(self.fake.queue["10.9.9.11"], [SPOT_URI] * 3)   # the old songs went after
-        self.assertLess(acts.index("AddURIToQueue"), acts.index("Play"))
+        self.assertEqual(self.fake.queue["10.9.9.12"], [SPOT_URI] * 3)   # the old songs went after
         add = [c[2] for c in self.fake.calls if c[1] == "AddURIToQueue"][0]
         self.assertEqual(html.unescape(add["EnqueuedURI"]), SPOT_URI)
         setu = [c[2] for c in self.fake.calls if c[1] == "SetAVTransportURI"][0]
-        self.assertEqual(setu["CurrentURI"], "x-rincon-queue:RINCON_K#0")
+        self.assertEqual(setu["CurrentURI"], "x-rincon-queue:RINCON_L#0")
+        self.assertEqual(now["room"], "Living Room")
+        self.assertEqual(self.s.room_name(), "Living Room")   # the keychain follows: chip and errors name it
+
+    def test_replay_room_gone_uses_the_selected_room(self):
+        self.event("10.9.9.12", SPOT_URI, "Road Trip")
+        r = self.s.state["recents"][0]
+        r["room"], r["room_uuid"] = "Garage", "RINCON_GONE"
+        self.s.select("Kitchen")
+        entry, now = self.s.play_recent(rid=r["id"])
         self.assertEqual(now["room"], "Kitchen")
+
+    def test_recents_out_names_the_room(self):
+        self.event("10.9.9.12", SPOT_URI, "Road Trip")
+        self.assertEqual(self.s.recents_out()["items"][0]["room"], "Living Room")
 
     def test_station_plays_directly(self):
         self.s.select("Kitchen")
@@ -704,6 +719,26 @@ class PlayFix(Base):
         adds = [html.unescape(c[2]["EnqueuedURI"]) for c in self.fake.calls if c[1] == "AddURIToQueue"]
         self.assertEqual(adds[-1], "x-rincon-cpcontainer:1004206calbum%3a1650183273")
         self.assertEqual(self.fake.state["10.9.9.11"], "PLAYING")
+
+    def test_refused_everywhere_plays_the_matching_sonos_favorite(self):
+        self.s.topology()
+        self.fake.favs = [("Piano", "x-rincon-cpcontainer:1004206calbum%3a1650183273?sid=204&flags=108&sn=1")]
+        self.fake.refuse = {self.ALBUM, "x-rincon-cpcontainer:1004206calbum%3a1650183273?sid=204&flags=8300&sn=1",
+                            "x-rincon-cpcontainer:1004206calbum%3a1650183273"}
+        self.s.play_entry(self.entry(), self.s.zone("Kitchen"))
+        adds = [html.unescape(c[2]["EnqueuedURI"]) for c in self.fake.calls if c[1] == "AddURIToQueue"]
+        self.assertEqual(adds[-1], "x-rincon-cpcontainer:1004206calbum%3a1650183273?sid=204&flags=108&sn=1")
+        self.assertEqual(self.fake.state["10.9.9.11"], "PLAYING")
+        self.assertTrue(any("Sonos Favorite" in l for l in self.logs))
+
+    def test_the_account_in_use_now_is_tried_first(self):
+        self.s.learn_account("x-sonos-http:song%3a1.mp4?sid=204&flags=8224&sn=5")
+        self.assertEqual(self.s.accounts, {"204": "5"})
+        alts = ps.queue_alts(self.ALBUM, self.META, self.s.accounts.get("204"))
+        self.assertEqual([a for a, _ in alts], [
+            "x-rincon-cpcontainer:1004206calbum%3a1650183273?sid=204&flags=8300&sn=5",
+            "x-rincon-cpcontainer:1004206calbum%3a1650183273?sid=204&flags=8300&sn=1",
+            "x-rincon-cpcontainer:1004206calbum%3a1650183273"])
 
     def test_friendly_lines(self):
         e = ps.SonosError("AddURIToQueue: speaker said 500 (UPnP 800)")

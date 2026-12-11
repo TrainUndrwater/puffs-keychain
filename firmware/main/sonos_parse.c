@@ -258,9 +258,9 @@ void sp_fault(const char *xml, char *code, size_t n)
     if (!sp_text(xml, "errorCode", code, n)) { if (n) code[0] = 0; }
 }
 
-bool sp_queue_alt(const char *uri, const char *meta, int k, char *uri2, size_t un, char *meta2, size_t mn)
+bool sp_queue_alt(const char *uri, const char *meta, int sn_now, int k, char *uri2, size_t un, char *meta2, size_t mn)
 {
-    if (k < 0 || k > 1) return false;
+    if (k < 0 || k > 2) return false;
     static const char *const P = "x-rincon-cpcontainer:";
     size_t pl = strlen(P);
     if (strncmp(uri, P, pl) || !sid_is(uri, "sid=", "204")) return false;   // Apple Music only (seen 11 Dec)
@@ -275,9 +275,13 @@ bool sp_queue_alt(const char *uri, const char *meta, int k, char *uri2, size_t u
     if (rl + 9 > sizeof(item)) return false;
     snprintf(item, sizeof(item), "%s%.*s", key, (int)rl, rest);
     const char *sn = strstr(id, "sn=");
-    int snv = sn ? atoi(sn + 3) : -1;
-    if (k == 0 && snv < 0) return false;   // no account number to give it
-    if (k == 0) { if ((size_t)snprintf(uri2, un, "%s%s?sid=204&flags=8300&sn=%d", P, item, snv) >= un) return false; }
+    int own = sn ? atoi(sn + 3) : -1;
+    // the forms in turn: the account in use now, the link's own account, then no account at all
+    int sns[2], nsn = 0;
+    if (sn_now >= 0) sns[nsn++] = sn_now;
+    if (own >= 0 && own != sn_now) sns[nsn++] = own;
+    if (k > nsn) return false;
+    if (k < nsn) { if ((size_t)snprintf(uri2, un, "%s%s?sid=204&flags=8300&sn=%d", P, item, sns[k]) >= un) return false; }
     else if ((size_t)snprintf(uri2, un, "%s%s", P, item) >= un) return false;
     // the metadata's <item id="..."> -> the new id (its old id is the part of the link before "?")
     char old[200];
@@ -336,34 +340,50 @@ static const char *json_str(const char *q, char *out, size_t n)
     return q;
 }
 
+// the value of the next "key": "..." from p (any spaces round the colon): its first char, or NULL
+static const char *json_find(const char *p, const char *key, const char *stop)
+{
+    char k[32];
+    snprintf(k, sizeof(k), "\"%s\"", key);
+    size_t kl = strlen(k);
+    for (; (p = strstr(p, k)) && (!stop || p < stop); p += kl) {
+        const char *q = p + kl;
+        while (*q == ' ') q++;
+        if (*q != ':') continue;
+        q++;
+        while (*q == ' ') q++;
+        if (*q == '"') return q + 1;
+    }
+    return NULL;
+}
+
 bool sp_json_item_str(const char *json, const char *id, const char *key, char *out, size_t n)
 {
     if (n) out[0] = 0;
-    char want[80], k[24];
-    snprintf(want, sizeof(want), "\"id\":\"%s\"", id);
-    snprintf(k, sizeof(k), "\"%s\":\"", key);
-    const char *p = json;
-    for (; (p = strstr(p, "\"id\":\"")); p++) {
-        if (strncmp(p, want, strlen(want))) continue;
-        if (p[strlen(want)] != ',' && p[strlen(want)] != '}') continue;
-        const char *next = strstr(p + 1, "\"id\":\"");      // the next item starts there
-        const char *v = strstr(p, k);
-        if (!v || (next && v > next)) return false;
-        json_str(v + strlen(k), out, n);
-        return true;
+    char got[80];
+    for (const char *p = json; (p = json_find(p, "id", NULL)); ) {
+        const char *end = json_str(p, got, sizeof(got));
+        const char *next = json_find(end, "id", NULL);   // the next item starts there
+        if (!strcmp(got, id)) {
+            const char *v = json_find(end, key, next);
+            if (!v) {   // the key may come before "id" in this item: from the item's "{"
+                const char *open = p;
+                while (open > json && *open != '{') open--;
+                v = json_find(open, key, p);
+            }
+            if (!v) return false;
+            json_str(v, out, n);
+            return true;
+        }
+        p = end;
     }
     return false;
 }
 
 void sp_json_drop(char *json, const char *key)
 {
-    char k[24];
-    snprintf(k, sizeof(k), "\"%s\":\"", key);
-    size_t kl = strlen(k);
-    for (char *p = json; (p = strstr(p, k)); ) {
-        char *v = p + kl;
-        const char *e = json_str(v, NULL, 0);   // the closing quote
-        memmove(v, e, strlen(e) + 1);
-        p = v;
+    for (char *p = json; (p = (char *)json_find(p, key, NULL)); ) {
+        const char *e = json_str(p, NULL, 0);   // the closing quote
+        memmove(p, e, strlen(e) + 1);
     }
 }

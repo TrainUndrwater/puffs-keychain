@@ -60,7 +60,7 @@ static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
 // ------------------------------------------------------------------ data (worker <-> UI, under s_mu)
 typedef struct { char name[40], line[64], with[40]; bool playing, selected; } mroom_t;
-typedef struct { char id[12], title[64], kind[10], service[10], art[16], ago[16]; bool playing; } mrec_t;
+typedef struct { char id[12], title[64], kind[10], service[10], art[16], ago[16], room[32]; bool playing; } mrec_t;
 typedef struct {
     bool ok, shuffle;
     char room[40], title[80], artist[64], container[64], art[320], state[10], repeat[4], error[64];   // art: an id, or the speaker's link
@@ -209,6 +209,7 @@ static void parse_recents(const char *buf)
         copy_str(r->service, sizeof(r->service), JS(it, "service"));
         copy_str(r->art, sizeof(r->art), JS(it, "art"));
         copy_str(r->ago, sizeof(r->ago), JS(it, "ago"));
+        copy_str(r->room, sizeof(r->room), JS(it, "room"));   // where it last played
         r->playing = cJSON_IsTrue(JS(it, "playing"));
     }
     s_d->fresh_rec = true;
@@ -316,11 +317,13 @@ static void recents_show(char *buf)
     parse_recents(buf);
 }
 // a Recent entry's play info (uri + metadata), by id, read straight from the saved list (PSRAM)
-static char s_play_uri[600], s_play_meta[3072];   // PSRAM (extram.lf)
+static char s_play_uri[600], s_play_meta[3072], s_play_room[40];   // PSRAM (extram.lf)
 static bool recent_uri(const char *id)
 {
-    return s_rec_json && sp_json_item_str(s_rec_json, id, "uri", s_play_uri, sizeof(s_play_uri)) && *s_play_uri
-        && (sp_json_item_str(s_rec_json, id, "meta", s_play_meta, sizeof(s_play_meta)) || true);
+    if (!s_rec_json || !sp_json_item_str(s_rec_json, id, "uri", s_play_uri, sizeof(s_play_uri)) || !*s_play_uri) return false;
+    sp_json_item_str(s_rec_json, id, "meta", s_play_meta, sizeof(s_play_meta));   // "" when there's none
+    sp_json_item_str(s_rec_json, id, "room", s_play_room, sizeof(s_play_room));
+    return true;
 }
 // the newest Recent entry's id (to start something when the speakers have nothing loaded)
 static bool newest_recent(char *id, size_t n)
@@ -336,7 +339,8 @@ static bool newest_recent(char *id, size_t n)
 static void refused_line(const char *what)
 {
     xSemaphoreTake(s_mu, portMAX_DELAY);
-    snprintf(s_d->now.error, sizeof(s_d->now.error), "%s%s%s", what, *s_d->now.room ? " on " : "", s_d->now.room);
+    const char *r = sd_room();   // the room it was sent to, as the chip shows it
+    snprintf(s_d->now.error, sizeof(s_d->now.error), "%s%s%s", what, *r ? " on " : "", r);
     s_d->now.ok = false;
     s_d->fresh_now = true;
     xSemaphoreGive(s_mu);
@@ -404,7 +408,7 @@ static void worker(void *arg)
                     // nothing loaded on the speakers (empty queue): start the newest Recent entry
                     if (!ok && sd_nothing_loaded() && newest_recent(rid, sizeof(rid)) && recent_uri(rid)) {
                         ESP_LOGI(TAG, "%s: nothing loaded, playing the newest Recent entry", j.a);
-                        ok = sd_play(s_play_uri, s_play_meta);
+                        ok = sd_play(s_play_uri, s_play_meta, s_play_room);
                     }
                     if (ok && !strcmp(j.a, "vol")) ESP_LOGD(TAG, "vol: speakers directly, done");   // a drag sends many
                     else ESP_LOGI(TAG, "%s: speakers directly, %s", j.a, ok ? "done" : sd_refused() ? "refused" : "no answer");
@@ -421,21 +425,24 @@ static void worker(void *arg)
                 if (n > 0) parse_summary(buf);
                 break;
             case J_PLAY: {
+                bool refused = false;
                 if (sd_ready() && recent_uri(j.v)) {
-                    bool ok = sd_play(s_play_uri, s_play_meta);
-                    ESP_LOGI(TAG, "Recent entry: speakers directly, %s", ok ? "done" : sd_refused() ? "refused" : "no answer");
-                    if (ok || sd_refused()) {   // refused: the Mac would only be refused too
+                    bool ok = sd_play(s_play_uri, s_play_meta, s_play_room);
+                    refused = !ok && sd_refused();
+                    ESP_LOGI(TAG, "Recent entry: speakers directly, %s", ok ? "done" : refused ? "refused" : "no answer");
+                    if (ok) {
                         direct = true;
                         n = direct_state(buf) ? 1 : 0;
-                        if (!ok) refused_line("Couldn't play that");
                         post_job(J_RECENTS, NULL, NULL);   // the Mac notes it, if it's up
                         break;
                     }
                 }
+                // not reachable, or refused: the Mac also tries your matching Sonos Favorite
                 ESP_LOGI(TAG, "Recent entry: through the Mac");
                 snprintf(path, sizeof(path), "/music/play?id=%s", j.v);
                 n = request(path, HTTP_METHOD_POST, buf, MBUF, 8000);
                 if (n > 0) parse_summary(buf);
+                else if (refused) { direct = true; n = direct_state(buf) ? 1 : 0; refused_line("Couldn't play that"); }
                 post_job(J_RECENTS, NULL, NULL);
                 break;
             }
@@ -1000,12 +1007,10 @@ static void thumb_set(lv_obj_t *img, const char *id)
 #define REC_H 100
 static void rec_fill(void)
 {
-    // rows after the title and the "Plays in" line
+    // rows after the title (and its empty subtitle: each entry plays where it last played and
+    // its grey line names that room, so no "Plays in <room>" here; owner, 11 Dec 10:18)
     while (lv_obj_get_child_count(s_rec_list) > 2) lv_obj_delete(lv_obj_get_child(s_rec_list, 2));
-    char g[64], sub[80];
-    group_label(g, sizeof(g));
-    snprintf(sub, sizeof(sub), "Plays in %s", g);
-    set_text(s_rec_sub, sub);
+    hide(s_rec_sub, true);
     for (int i = 0; i < MAX_REC; i++) { s_rec_img[i] = NULL; s_rec_img_id[i][0] = 0; }
     if (!s_d->nrec) {
         lv_obj_t *l = one_line(label(s_rec_list, &inter_regular_17, COL_GREY, s_d->rec_never
@@ -1034,7 +1039,7 @@ static void rec_fill(void)
         lv_obj_t *t = one_line(label(r, &inter_semibold_20, 0xFFFFFF, m->title), tw);
         lv_obj_align(t, LV_ALIGN_TOP_LEFT, tx, 12);
         char line[64];
-        music_rec_line(line, sizeof(line), m->kind, m->ago);
+        music_rec_line(line, sizeof(line), m->kind, m->room, m->ago);
         lv_obj_t *s = one_line(label(r, &inter_regular_15, COL_GREY, line), tw);
         lv_obj_align(s, LV_ALIGN_TOP_LEFT, tx, 41);
         bool apple = !strcmp(m->service, "apple"), spot = !strcmp(m->service, "spotify");
