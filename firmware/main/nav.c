@@ -568,7 +568,7 @@ static lv_obj_t *icon_tile(int i, int cx, int cy, const lv_image_dsc_t *img, con
     lv_obj_add_event_cb(t, tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     add_squish(t);
     lv_obj_t *l = label(par, APP_LABEL_FONT, 0xF2F2F2, name);   // was SemiBold 16 (owner, 11 Dec 7:39: "still the old size")
-    at(l, cx, cy + 50 + 2 + 18);   // just under the icon: >= 10 px clear above the next row's icons (owner, 11 Dec 9:31)
+    at(l, cx, cy + 50 + 14 + 18);   // 14 px under the icon (owner, 11 Dec 10:28: "too cluttered")
     return t;
 }
 
@@ -705,7 +705,7 @@ static void build_apps(void)
     // at its top) still closes the drawer (notes_drag_cb).
     #define APPS_GRID_Y  186                 // just under the pill
     #define APPS_COL(c)  (233 + ((c) - 1) * 124)   // 100 px icons, 24 px gaps: 109, 233, 357
-    #define APPS_ROW(r)  (271 - APPS_GRID_Y + (r) * 151)   // first row's icon centre at y 271: 45 px under the pill (owner, 10 Dec)
+    #define APPS_ROW(r)  (271 - APPS_GRID_Y + (r) * 166)   // 166: the next row clears a name by 16 px (10:28)   // first row's icon centre at y 271: 45 px under the pill (owner, 10 Dec)
     s_apps_grid = lv_obj_create(s_apps);
     lv_obj_remove_style_all(s_apps_grid);
     lv_obj_set_size(s_apps_grid, 466, 466);
@@ -2371,6 +2371,14 @@ bool nav_show(const char *what)
         return true;
     }
     if (!strcmp(what, "chatdown")) { bsp_display_lock(-1); if (s_chat_list) lv_obj_scroll_by(s_chat_list, 0, -420, LV_ANIM_OFF); bsp_display_unlock(); return true; }
+    // overnight work with the household asleep (owner, 11 Dec 10:31): Incognito on or off
+    // from the Mac (saved; no chime, voice or beep while on)
+    if (!strcmp(what, "quiet") || !strcmp(what, "loud")) {
+        ESP_LOGI("nav", "incognito was %s", audio_incognito() ? "on" : "off");
+        audio_set_incognito(!strcmp(what, "quiet"));
+        return true;
+    }
+    if (!strcmp(what, "alerts")) { nav_home(); watch_show_stack(); return true; }
     if (!strcmp(what, "alertdrag")) { nav_home(); watch_drag_test(); return true; }
     if (!strncmp(what, "chatscroll", 10)) { bsp_display_lock(-1); chat_scroll_test(atoi(what + 10)); bsp_display_unlock(); return true; }
     bool ok = true;

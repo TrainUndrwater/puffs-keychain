@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <time.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -34,6 +35,9 @@ LV_FONT_DECLARE(inter_semibold_20);
 LV_FONT_DECLARE(inter_semibold_26);
 LV_FONT_DECLARE(inter_semibold_22);
 LV_FONT_DECLARE(inter_regular_22);
+LV_FONT_DECLARE(inter_regular_20);
+LV_FONT_DECLARE(inter_regular_15);
+LV_FONT_DECLARE(inter_semibold_15);
 LV_FONT_DECLARE(inter_regular_28);
 LV_FONT_DECLARE(inter_bold_28);
 
@@ -700,24 +704,39 @@ static void every_cycle_cb(lv_event_t *e)
 // Tap one: it squeezes and springs back, then only that alert opens in Messages. Drag
 // one sideways: it follows the finger over red with a bin; let go past half its width
 // and it flies off, is cleared, and the cards below slide up; under half it springs back.
-#define CARD_W   392
-#define CARD_GAP 14
+#define CARD_W   386   // x 40..426, the mockup's column
+#define CARD_GAP 10   // the mockup's gap (owner, 11 Dec 10:26)
 #define COL_DEL  0xFF3B30
 static struct { lv_obj_t *c; lv_point_t p0; int dx; bool h, v; } s_cd;
 static char s_clear_id[24];
 static bool s_card_busy;   // a card is under the finger or flying: no refill under it
 static lv_obj_t *slot_of(lv_obj_t *c) { return lv_obj_get_parent(c); }
-static void slot_red(lv_obj_t *slot, bool on)   // the red and the bins only while it's dragged
+// The red with its bin (owner, 11 Dec 10:27): its own rounded pill in the gap the card
+// leaves, 8 px short of the card, so no red corner ever shows past the card's curve;
+// the bin sits at the side being uncovered (drag right: the left)
+#define RV_GAP 8
+static int reveal_w(int dx) { int w = LV_ABS(dx) - RV_GAP; return w < 0 ? 0 : w; }
+static bool reveal_bin_left(int dx) { return dx > 0; }
+static void slot_red(lv_obj_t *slot, bool on)   // shown only while it's dragged
 {
-    lv_obj_set_style_bg_opa(slot, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-    for (uint32_t k = 0; k + 1 < lv_obj_get_child_count(slot); k++) {   // the bins (the card is last)
-        lv_obj_t *b = lv_obj_get_child(slot, k);
-        if (on) lv_obj_remove_flag(b, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);
-    }
+    lv_obj_t *rv = lv_obj_get_child(slot, 0);
+    if (!on) lv_obj_add_flag(rv, LV_OBJ_FLAG_HIDDEN);
+}
+static void reveal_set(lv_obj_t *slot, int dx)
+{
+    lv_obj_t *rv = lv_obj_get_child(slot, 0), *bin = lv_obj_get_child(rv, 0);
+    int w = reveal_w(dx);
+    if (w <= 0) { lv_obj_add_flag(rv, LV_OBJ_FLAG_HIDDEN); return; }
+    lv_obj_remove_flag(rv, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_width(rv, w);
+    lv_obj_align(rv, reveal_bin_left(dx) ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_align(bin, reveal_bin_left(dx) ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, reveal_bin_left(dx) ? 24 : -24, 0);
+    if (w < 64) lv_obj_add_flag(bin, LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(bin, LV_OBJ_FLAG_HIDDEN);
 }
 static void card_x(void *o, int32_t v)
 {
-    lv_obj_set_style_translate_x(o, v, 0);   // follows the finger 1:1; the red shows where it was
+    lv_obj_set_style_translate_x(o, v, 0);   // follows the finger 1:1
+    reveal_set(slot_of(o), v);               // the red fills the gap it leaves
 }
 static void slot_h(void *o, int32_t v)
 {
@@ -751,7 +770,6 @@ static void card_gone(lv_anim_t *a)
     // the cards below slide up into its place
     int h = lv_obj_get_height(slot);
     lv_obj_set_user_data(slot, (void *)(intptr_t)h);
-    lv_obj_set_style_bg_opa(slot, LV_OPA_TRANSP, 0);
     lv_obj_add_flag(a->var, LV_OBJ_FLAG_HIDDEN);
     for (uint32_t k = 0; k < lv_obj_get_child_count(slot); k++) lv_obj_add_flag(lv_obj_get_child(slot, k), LV_OBJ_FLAG_HIDDEN);
     lv_anim_t b;
@@ -820,7 +838,6 @@ static void card_cb(lv_event_t *e)
                 lv_obj_remove_flag(s_list, LV_OBJ_FLAG_SCROLLABLE);
                 lv_anim_delete(c, card_scale);
                 card_scale(c, 256);
-                slot_red(slot_of(c), true);
             } else if (LV_ABS(dy) > 12) {
                 s_cd.v = true;   // a scroll of the list
                 card_squeeze(c, false);
@@ -848,80 +865,133 @@ static void card_cb(lv_event_t *e)
     }
 }
 static void card_free_cb(lv_event_t *e) { free(lv_event_get_user_data(e)); }
-// the icon for each kind (owner, 11 Dec 9:33): a red calendar for an invite, blue mail
-// for a reply, purple ? for a question, orange list for a to-do, binoculars (the
-// Watching app's icon) for a watch
-extern const lv_image_dsc_t icon_watch;
+// The card as the approved mockup draws it (owner, 11 Dec 10:26, values 1:1 on the 466 px
+// screen): a header row with a 22 px line icon in the kind's colour, the source and the
+// time; under it the alert's words, Inter Regular 20, two lines at most.
+#define AC_FILL   0x2C2C2E
+#define AC_GREY   0xA8A8AD
+#define AC_TEXT   0xF2F2F2
+static uint32_t alert_colour(const char *type)
+{
+    if (!strcmp(type, "invite")) return 0xFF6B5E;
+    if (!strcmp(type, "reply"))  return 0x4DA3FF;
+    if (!strcmp(type, "todo"))   return 0x4CD97B;
+    if (!strcmp(type, "watch"))  return 0xC08CFF;
+    return 0xFFB340;   // a question
+}
+static const char *alert_source(const witem_t *w)
+{
+    if (!strcmp(w->type, "invite")) return "Calendar";
+    if (!strcmp(w->type, "watch"))  return "Watching";
+    if (!strcmp(w->type, "todo"))   return "To-do";
+    return *w->source ? w->source : "Mail";
+}
+static lv_obj_t *ring(lv_obj_t *par, int w, int h, int r, uint32_t col)   // a 2 px outline
+{
+    lv_obj_t *o = box(par, w, h, r, col);
+    lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(o, 2, 0);
+    lv_obj_set_style_border_color(o, lv_color_hex(col), 0);
+    return o;
+}
+static lv_obj_t *stroke(lv_obj_t *par, const lv_point_precise_t *pts, int n, uint32_t col)
+{
+    lv_obj_t *l = lv_line_create(par);
+    lv_line_set_points(l, pts, n);
+    lv_obj_set_style_line_width(l, 2, 0);
+    lv_obj_set_style_line_color(l, lv_color_hex(col), 0);
+    lv_obj_set_style_line_rounded(l, true, 0);
+    lv_obj_set_pos(l, 0, 0);
+    return l;
+}
+static const lv_point_precise_t P_MAIL[] = { {3, 6}, {11, 12}, {19, 6} };
+static const lv_point_precise_t P_TICK[] = { {6, 11}, {10, 15}, {16, 7} };
 static lv_obj_t *alert_icon(lv_obj_t *parent, const char *type)
 {
-    if (!strcmp(type, "watch")) {
-        lv_obj_t *im = lv_image_create(parent);
-        lv_image_set_src(im, &icon_watch);
-        lv_image_set_inner_align(im, LV_IMAGE_ALIGN_STRETCH);   // drawn small, not cropped
-        lv_obj_set_size(im, 40, 40);
-        return im;
+    uint32_t col = alert_colour(type);
+    lv_obj_t *ic = box(parent, 22, 22, 0, 0);
+    lv_obj_set_style_bg_opa(ic, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(ic, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    if (!strcmp(type, "invite")) {   // calendar: a page, its top rule and two rings
+        lv_obj_t *pg = ring(ic, 20, 18, 4, col);
+        lv_obj_set_pos(pg, 1, 3);
+        lv_obj_t *rule = box(ic, 18, 2, 0, col);
+        lv_obj_set_pos(rule, 2, 9);
+        for (int k = 0; k < 2; k++) { lv_obj_t *t = box(ic, 2, 5, 1, col); lv_obj_set_pos(t, k ? 15 : 5, 0); }
+    } else if (!strcmp(type, "reply")) {   // mail: an envelope and its flap
+        lv_obj_t *env = ring(ic, 22, 16, 3, col);
+        lv_obj_set_pos(env, 0, 3);
+        stroke(ic, P_MAIL, 3, col);
+    } else if (!strcmp(type, "todo")) {   // to-do: a circle with a tick
+        ring(ic, 22, 22, LV_RADIUS_CIRCLE, col);
+        stroke(ic, P_TICK, 3, col);
+    } else if (!strcmp(type, "watch")) {   // watching: binoculars, two lenses and a bridge
+        for (int k = 0; k < 2; k++) { lv_obj_t *o = ring(ic, 10, 10, LV_RADIUS_CIRCLE, col); lv_obj_set_pos(o, k ? 12 : 0, 9); }
+        lv_obj_t *br = box(ic, 4, 2, 0, col);
+        lv_obj_set_pos(br, 9, 12);
+        for (int k = 0; k < 2; k++) { lv_obj_t *o = box(ic, 2, 7, 1, col); lv_obj_set_pos(o, k ? 16 : 4, 3); }
+    } else {   // a question: a circle with ?
+        ring(ic, 22, 22, LV_RADIUS_CIRCLE, col);
+        lv_obj_t *q = label(ic, &inter_semibold_15, col, "?");
+        lv_obj_center(q);
     }
-    uint32_t col = !strcmp(type, "invite") ? 0xFF3B30 : !strcmp(type, "reply") ? COL_BLUE
-                 : !strcmp(type, "todo") ? COL_ORANGE : COL_PURPLE;
-    lv_obj_t *sq = box(parent, 40, 40, 10, col);
-    if (!strcmp(type, "invite")) {   // a little calendar page: white, a red top, two rings
-        lv_obj_t *pg = box(sq, 24, 22, 4, 0xFFFFFF);
-        lv_obj_align(pg, LV_ALIGN_CENTER, 0, 2);
-        lv_obj_t *top = box(pg, 24, 7, 0, 0xB0201A);
-        lv_obj_align(top, LV_ALIGN_TOP_MID, 0, 0);
-        for (int k = -1; k <= 1; k += 2) {
-            lv_obj_t *ring = box(sq, 3, 7, 1, 0xFFFFFF);
-            lv_obj_align(ring, LV_ALIGN_CENTER, k * 6, -10);
-        }
-        return sq;
-    }
-    const char *g = !strcmp(type, "reply") ? LV_SYMBOL_ENVELOPE : !strcmp(type, "todo") ? LV_SYMBOL_LIST : "?";
-    lv_obj_t *l = label(sq, *g == '?' ? &inter_bold_28 : &lv_font_montserrat_22, 0xFFFFFF, g);
-    lv_obj_center(l);
-    return sq;
+    return ic;
+}
+// "7:52 PM" when the clock is set, else "5 min ago"
+static const char *alert_time(int age_min, char *buf, size_t n)
+{
+    time_t now = time(NULL);
+    if (now < 1700000000) return age_text(age_min, buf, n);
+    time_t t = now - (time_t)age_min * 60;
+    struct tm tm;
+    localtime_r(&t, &tm);
+    int h = tm.tm_hour % 12;
+    snprintf(buf, n, "%d:%02d %s", h ? h : 12, tm.tm_min, tm.tm_hour < 12 ? "AM" : "PM");
+    return buf;
 }
 static void alert_card(lv_obj_t *parent, const witem_t *w)
 {
-    char t[64], a[24];
+    char a[24];
     // the slot: red with a bin at each end, seen only where the card has been dragged off
-    lv_obj_t *slot = box(parent, CARD_W, LV_SIZE_CONTENT, 22, COL_DEL);
+    lv_obj_t *slot = box(parent, CARD_W, LV_SIZE_CONTENT, 0, 0);
     lv_obj_set_style_bg_opa(slot, LV_OPA_TRANSP, 0);
     lv_obj_set_style_margin_bottom(slot, CARD_GAP, 0);
     lv_obj_add_flag(slot, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
-    for (int k = 0; k < 2; k++) {
-        lv_obj_t *bin = label(slot, &lv_font_montserrat_28, 0xFFFFFF, LV_SYMBOL_TRASH);
-        lv_obj_align(bin, k ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, k ? -28 : 28, 0);
-        lv_obj_add_flag(bin, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
-    }
-    lv_obj_t *c = box(slot, CARD_W, LV_SIZE_CONTENT, 22, COL_ROW);
+    lv_obj_t *rv = box(slot, 0, LV_PCT(100), 22, COL_DEL);   // the red pill (reveal_set), first: under the card
+    lv_obj_add_flag(rv, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
+    lv_obj_t *bin = label(rv, &lv_font_montserrat_28, 0xFFFFFF, LV_SYMBOL_TRASH);
+    lv_obj_align(bin, LV_ALIGN_LEFT_MID, 24, 0);
+    lv_obj_t *c = box(slot, CARD_W, LV_SIZE_CONTENT, 22, AC_FILL);   // opaque: nothing shows through it
     lv_obj_remove_flag(c, LV_OBJ_FLAG_GESTURE_BUBBLE);   // a sideways drag is the card's, not "close"
     lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_transform_pivot_x(c, LV_PCT(50), 0);
     lv_obj_set_style_transform_pivot_y(c, LV_PCT(50), 0);
-    lv_obj_set_style_pad_ver(c, 14, 0);
-    lv_obj_set_style_pad_left(c, 74, 0);
-    lv_obj_set_style_pad_right(c, 18, 0);
+    lv_obj_set_style_pad_top(c, 12, 0);
+    lv_obj_set_style_pad_bottom(c, 13, 0);
+    lv_obj_set_style_pad_hor(c, 16, 0);
     lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(c, 2, 0);
-    lv_obj_t *ic = alert_icon(c, w->type);
-    lv_obj_add_flag(ic, LV_OBJ_FLAG_FLOATING);
-    lv_obj_align(ic, LV_ALIGN_LEFT_MID, -74 + 18, 0);   // in the card's vertical middle (owner, 11 Dec 8:00)
-    int tw = CARD_W - 74 - 18;
-    lv_obj_t *tl = label(c, &inter_semibold_22, 0xF2F2F2, w->title);
-    lv_obj_set_width(tl, tw);
-    lv_label_set_long_mode(tl, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_height(tl, lv_font_get_line_height(&inter_semibold_22));
-    lv_obj_t *q = label(c, &inter_regular_22, 0x8E8E93, w->question);
+    lv_obj_set_style_pad_row(c, 4, 0);   // 4 px under the header
+    int tw = CARD_W - 2 * 16;
+    // header: icon, 8 px, the source; the time at the right
+    lv_obj_t *hd = box(c, tw, 22, 0, 0);
+    lv_obj_set_style_bg_opa(hd, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(hd, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_obj_t *ic = alert_icon(hd, w->type);
+    lv_obj_align(ic, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_t *src = label(hd, &inter_semibold_15, AC_GREY, alert_source(w));
+    lv_obj_align(src, LV_ALIGN_LEFT_MID, 22 + 8, 0);
+    lv_obj_t *tm = label(hd, &inter_regular_15, AC_GREY, alert_time(w->age, a, sizeof(a)));
+    lv_obj_align(tm, LV_ALIGN_RIGHT_MID, 0, 0);
+    // the words: two lines at most
+    lv_obj_t *q = label(c, &inter_regular_20, AC_TEXT, w->question);
     lv_obj_set_width(q, tw);
     lv_label_set_long_mode(q, LV_LABEL_LONG_MODE_DOTS);
-    {   // up to two lines, then "..."
+    {
         lv_point_t sz;
-        int lh = lv_font_get_line_height(&inter_regular_22);
-        lv_text_get_size(&sz, w->question, &inter_regular_22, 0, 0, tw, LV_TEXT_FLAG_NONE);
+        int lh = lv_font_get_line_height(&inter_regular_20);
+        lv_text_get_size(&sz, w->question, &inter_regular_20, 0, 0, tw, LV_TEXT_FLAG_NONE);
         if (sz.y > 2 * lh) lv_obj_set_height(q, 2 * lh);
     }
-    snprintf(t, sizeof(t), "%s - %s", w->source, age_text(w->age, a, sizeof(a)));
-    label(c, &inter_semibold_16, 0x6E6E73, t);
     char *id = strdup(w->id);
     lv_obj_set_user_data(c, id);
     lv_obj_add_event_cb(c, card_free_cb, LV_EVENT_DELETE, id);
@@ -959,20 +1029,23 @@ static void dt_tick(lv_timer_t *t)
         s_card_busy = false;
         return;
     }
-    int x = (s_dt_step % 40) < 20 ? (s_dt_step % 20) * 12 : (20 - s_dt_step % 20) * 12;   // 0..228 and back
+    // right to 228 and back, then left (both sides of the red)
+    int x = (s_dt_step % 40) < 20 ? (s_dt_step % 20) * 12 : (20 - s_dt_step % 20) * 12;
+    if ((s_dt_step / 40) % 2) x = -x;
     card_x(s_dt_card, x);
     s_dt_step++;
 }
 
 // Behind the stack: the pal, blurred and darkened (the chat's backdrop, owner 11 Dec 9:33),
 // one still taken as it opens; freed when it closes.
+#define STACK_BG_KEEP 166   // 35% darker, not the chat's 50%: the pal reads clearly (owner, 11 Dec 10:30)
 static lv_obj_t *s_stack_bg;
 static lv_image_dsc_t s_stack_bg_dsc;
 static uint16_t *s_stack_bg_px;
 static void stack_backdrop(bool on)
 {
     if (on && !s_stack_bg_px) s_stack_bg_px = heap_caps_malloc(466 * 466 * 2, MALLOC_CAP_SPIRAM);
-    if (on && s_stack_bg_px && avatar_pal_blur(s_stack_bg_px, 466)) {
+    if (on && s_stack_bg_px && avatar_pal_blur_keep(s_stack_bg_px, 466, STACK_BG_KEEP)) {
         if (!s_stack_bg) {
             s_stack_bg = lv_image_create(lv_layer_top());
             lv_obj_remove_flag(s_stack_bg, LV_OBJ_FLAG_CLICKABLE);
@@ -1011,6 +1084,7 @@ static void list_fill(void)
     xSemaphoreTake(s_mu, portMAX_DELAY);
     if (s_list_page == 3) {
         page_title(s_list, "Alerts", false);
+        lv_obj_set_style_bg_opa(lv_obj_get_child(s_list, -1), LV_OPA_TRANSP, 0);   // the blurred pal shows behind it
         if (s_d.n == 0) {
             lv_obj_t *r = row(s_list, 120);
             lv_obj_t *l = label(r, &inter_regular_28, 0x8A8A8A, "You're all caught up");
@@ -1136,6 +1210,13 @@ static void list_fill(void)
 
 static void list_open(int page);
 void watch_open_list(void) { list_open(0); }
+void watch_show_stack(void)   // /api/show "alerts" (screenshots): the stack, as the badge opens it
+{
+    bsp_display_lock(-1);
+    close_all();
+    bsp_display_unlock();
+    list_open(3);
+}
 void watch_drag_test(void)
 {
     if (s_dt_timer) return;
@@ -1145,10 +1226,9 @@ void watch_drag_test(void)
     list_open(3);   // takes the lock itself
     bsp_display_lock(-1);
     lv_obj_t *slot = s_list && lv_obj_get_child_count(s_list) > 1 ? lv_obj_get_child(s_list, 1) : NULL;   // after the title
-    s_dt_card = slot && lv_obj_get_child_count(slot) == 3 ? lv_obj_get_child(slot, 2) : NULL;
+    s_dt_card = slot && lv_obj_get_child_count(slot) == 2 ? lv_obj_get_child(slot, 1) : NULL;
     if (s_dt_card) {
         s_card_busy = true;
-        slot_red(slot, true);
         s_dt_t0 = esp_timer_get_time();
         s_dt_frames = s_dt_max = s_dt_step = 0;
         s_dt_render = s_dt_start = 0;

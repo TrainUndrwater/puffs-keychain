@@ -1049,7 +1049,10 @@ static void blur_line(const uint8_t *in, uint8_t *out, int n, int step)   // one
         }
 }
 
-bool avatar_pal_blur(uint16_t *dst, int S)
+bool avatar_pal_blur(uint16_t *dst, int S) { return avatar_pal_blur_keep(dst, S, 128); }   // the chat: 50%
+
+// keep: how much light is left, of 256 (128 = half, the chat; the Alerts pane keeps more)
+bool avatar_pal_blur_keep(uint16_t *dst, int S, int keep)
 {
     if (!dst || !s_sprite || !sprites_active() || lv_obj_has_flag(s_sprite, LV_OBJ_FLAG_HIDDEN)) return false;
     const void *src = lv_image_get_src(s_sprite);
@@ -1112,9 +1115,9 @@ bool avatar_pal_blur(uint16_t *dst, int S)
         for (int x = 0; x < S; x++) {
             const int32_t *p0 = vrow + xs0[x], *p1 = vrow + xs1[x];
             int wx = wxs[x], ix = 256 - wx;
-            int r = (p0[0] * ix + p1[0] * wx) >> 17;   // >> 16 back to 8 bits, >> 1 for 50% darker
-            int g = (p0[1] * ix + p1[1] * wx) >> 17;
-            int bb = (p0[2] * ix + p1[2] * wx) >> 17;
+            int r = (int)(((int64_t)(p0[0] * ix + p1[0] * wx) * keep) >> 24);   // >> 16 back to 8 bits, x keep/256
+            int g = (int)(((int64_t)(p0[1] * ix + p1[1] * wx) * keep) >> 24);
+            int bb = (int)(((int64_t)(p0[2] * ix + p1[2] * wx) * keep) >> 24);
             line[x] = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (bb >> 3));
         }
         memcpy(dst + y * S, line, S * 2);

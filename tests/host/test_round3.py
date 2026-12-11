@@ -11,6 +11,7 @@ NAV = (ROOT / "firmware/main/nav.c").read_text()
 WATCH = (ROOT / "firmware/main/watch.c").read_text()
 TALK = (ROOT / "firmware/main/talk.c").read_text()
 MAIN = (ROOT / "firmware/main/main.c").read_text()
+AVATAR = (ROOT / "firmware/main/avatar.c").read_text()
 FONT28 = (ROOT / "firmware/main/inter_regular_28.c").read_text()
 
 
@@ -20,38 +21,62 @@ def body(src, start, end="\n}\n"):
 
 
 class DrawerGap(unittest.TestCase):
-    def test_text_clears_the_next_row_by_10(self):
-        off = int(re.search(r"at\(l, cx, cy \+ 50 \+ (\d+) \+ 18\);", NAV).group(1)) + 50 + 18
+    """10:28: 14 px between an icon and its name, and the next row 16 px clear of the name."""
+    def test_gaps(self):
+        off = int(re.search(r"at\(l, cx, cy \+ 50 \+ (\d+) \+ 18\);", NAV).group(1))
         pitch = int(re.search(r"#define APPS_ROW\(r\)\s+\(271 - APPS_GRID_Y \+ \(r\) \* (\d+)\)", NAV).group(1))
         lh = int(re.search(r"\.line_height = (\d+)", FONT28).group(1))
-        label_bottom = off + lh // 2            # at() centres the label
-        next_icon_top = pitch - 50              # 100 px icons
-        self.assertGreaterEqual(next_icon_top - label_bottom, 10)
-        self.assertGreaterEqual(off - lh // 2 - 50, 0)   # still below its own icon
+        label_top = 50 + off                  # centre at 50 + off + lh/2, box lh tall
+        label_bottom = label_top + lh
+        self.assertEqual(label_top - 50, 14)                   # icon bottom to name
+        self.assertGreaterEqual((pitch - 50) - label_bottom, 16)   # name to next row's icon
+        self.assertIn("LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_EVENT_BUBBLE", NAV)   # the drawer scrolls
 
 
 class Cards(unittest.TestCase):
-    def test_icon_per_kind(self):
-        ic = body(WATCH, "static lv_obj_t *alert_icon(")
-        self.assertIn('"invite") ? 0xFF3B30', ic)          # red calendar
-        self.assertIn('"reply") ? COL_BLUE', ic)           # blue mail
-        self.assertIn("LV_SYMBOL_ENVELOPE", ic)
-        self.assertIn("lv_image_set_src(im, &icon_watch);", ic)   # binoculars for a watch
-        self.assertIn("alert_icon(c, w->type)", WATCH)
-        self.assertIn("#define CARD_GAP 14", WATCH)        # a little more between cards
-
-    def test_red_bin_only_while_dragged(self):
+    def test_mockup_values(self):   # 10:26: the approved mockup, 1:1
+        self.assertRegex(WATCH, r"#define CARD_W\s+386")
+        self.assertRegex(WATCH, r"#define CARD_GAP 10")
+        cols = body(WATCH, "static uint32_t alert_colour(")
+        for t, c in (("invite", "0xFF6B5E"), ("reply", "0x4DA3FF"), ("todo", "0x4CD97B"), ("watch", "0xC08CFF")):
+            self.assertIn(c, cols)
+        self.assertIn("return 0xFFB340;", cols)   # a question
         card = body(WATCH, "static void alert_card(")
-        self.assertIn("box(parent, CARD_W, LV_SIZE_CONTENT, 22, COL_DEL)", card)
-        self.assertIn("LV_SYMBOL_TRASH", card)
-        self.assertIn("lv_obj_set_style_bg_opa(slot, LV_OPA_TRANSP, 0);", card)   # hidden at rest
-        cb = body(WATCH, "static void card_cb(")
-        self.assertIn("slot_red(slot_of(c), true);", cb)
+        self.assertIn("box(slot, CARD_W, LV_SIZE_CONTENT, 22, AC_FILL)", card)
+        for v in ("pad_top(c, 12, 0)", "pad_bottom(c, 13, 0)", "pad_hor(c, 16, 0)", "pad_row(c, 4, 0)",
+                  "&inter_semibold_15, AC_GREY, alert_source(w)", "&inter_regular_15, AC_GREY, alert_time(",
+                  "&inter_regular_20, AC_TEXT, w->question", "LV_ALIGN_LEFT_MID, 22 + 8, 0"):
+            self.assertIn(v, card)
+        self.assertIn("#define AC_FILL   0x2C2C2E", WATCH)
+        self.assertIn("#define AC_GREY   0xA8A8AD", WATCH)
+        src = body(WATCH, "static const char *alert_source(")
+        for w in ('"Calendar"', '"Watching"', '"To-do"'):
+            self.assertIn(w, src)
+
+    def test_red_pill_never_past_the_card(self):
+        # its own rounded pill in the gap, 8 px short of the card: no red corner past the card's curve
+        self.assertIn("box(slot, 0, LV_PCT(100), 22, COL_DEL)", body(WATCH, "static void alert_card("))
+        self.assertIn("#define RV_GAP 8", WATCH)
+        rw = lambda dx: max(0, abs(dx) - 8)   # reveal_w, as written
+        self.assertIn("int w = LV_ABS(dx) - RV_GAP; return w < 0 ? 0 : w;", WATCH)
+        for dx in (0, 5, 8, -8):
+            self.assertEqual(rw(dx), 0)
+        self.assertEqual(rw(100), 92)
+        self.assertEqual(rw(-100), 92)
+        self.assertIn("reveal_set(slot_of(o), v);", body(WATCH, "static void card_x("))
         self.assertIn("slot_red(slot_of(a->var), false);", body(WATCH, "static void card_back("))
+
+    def test_bin_on_the_uncovered_side(self):
+        self.assertIn("static bool reveal_bin_left(int dx) { return dx > 0; }", WATCH)
+        rs = body(WATCH, "static void reveal_set(")
+        self.assertIn("lv_obj_align(rv, reveal_bin_left(dx) ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, 0, 0);", rs)
+        self.assertIn("lv_obj_align(bin, reveal_bin_left(dx) ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID", rs)
+        self.assertEqual(body(WATCH, "static void alert_card(").count("LV_SYMBOL_TRASH"), 1)   # one bin, not two
 
     def test_cards_below_slide_up(self):
         gone = body(WATCH, "static void card_gone(")
         self.assertIn('post_job(J_ACT, s_clear_id, "no");', gone)
+        self.assertNotIn("bg_opa(slot", gone)
         self.assertIn("lv_anim_set_exec_cb(&b, slot_h);", gone)
         self.assertIn("lv_anim_set_values(&b, h, 0);", gone)
         self.assertIn("lv_obj_delete_async(slot);", body(WATCH, "static void slot_gone("))
@@ -65,11 +90,23 @@ class Cards(unittest.TestCase):
 
     def test_blurred_pal_behind_the_stack(self):
         bd = body(WATCH, "static void stack_backdrop(bool on)")
-        self.assertIn("avatar_pal_blur(s_stack_bg_px, 466)", bd)
+        self.assertIn("avatar_pal_blur_keep(s_stack_bg_px, 466, STACK_BG_KEEP)", bd)
         self.assertIn("heap_caps_free(s_stack_bg_px);", bd)   # freed on close
         lo = body(WATCH, "static void list_open(int page)\n{")
         self.assertLess(lo.index("stack_backdrop(page == 3);"), lo.index("avatar_cover(true);"))
         self.assertIn("stack_backdrop(false);", body(WATCH, "static void close_all(void)\n{"))
+
+    def test_alerts_dim_lighter_than_chat(self):   # 10:30: see the pal through it
+        self.assertIn("#define STACK_BG_KEEP 166", WATCH)   # 65% of the light: 35% darker
+        self.assertIn("avatar_pal_blur_keep(s_stack_bg_px, 466, STACK_BG_KEEP)", WATCH)
+        self.assertIn("return avatar_pal_blur_keep(dst, S, 128); }   // the chat: 50%", AVATAR)
+        keep = lambda v, k: (v * 256 * 256 * k) >> 24   # the scale step, as written, for a flat colour v
+        self.assertEqual(keep(255, 128), 127)
+        self.assertEqual(keep(200, 166), 129)
+
+    def test_quiet_switch(self):   # 10:31: nothing aloud overnight
+        q = body(NAV, '    if (!strcmp(what, "quiet") || !strcmp(what, "loud")) {', "\n    }\n")
+        self.assertIn('audio_set_incognito(!strcmp(what, "quiet"));', q)
 
     def test_fps_hook(self):
         self.assertIn('if (!strcmp(what, "alertdrag")) { nav_home(); watch_drag_test(); return true; }', NAV)
