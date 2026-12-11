@@ -36,3 +36,6 @@ companion/calendar/bin/
 tests/device/results/
 tests/device/audio-cache/
 docs/guide-images/originals/
+
+# snapshots of the keychain's SD card (owner, 11 Dec): never synced to GitHub
+sd-backup/

@@ -514,3 +514,74 @@ class Volumes(Base):
         self.assertEqual(self.fake.vol, {"10.9.9.11": 64, "10.9.9.12": 30})
         with self.assertRaises(ps.SonosError):
             self.s.speaker_volume("Garage", 10)
+
+
+class Discovery(Base):
+    """11 Dec: the bridge under launchd couldn't use SSDP (multicast blocked), so it never
+    found the speakers. It now remembers them and falls back to asking known devices."""
+    def test_found_speakers_are_remembered_for_next_time(self):
+        self.s.topology()
+        saved = json.loads((Path(self.tmp.name) / "music.json").read_text())
+        self.assertEqual(sorted(saved["hosts"]), ["10.9.9.11", "10.9.9.12"])
+
+    def test_a_restart_uses_the_remembered_ones_without_searching(self):
+        (Path(self.tmp.name) / "music.json").write_text(json.dumps({"hosts": ["10.9.9.12"], "recents": []}))
+        searched = []
+        s = ps.Sonos({}, self.logs.append, http=self.fake, discover=lambda: searched.append(1) or [],
+                     state_path=Path(self.tmp.name) / "music.json", clock=lambda: self.t[0])
+        self.assertEqual(len(s.topology()), 2)
+        self.assertEqual(searched, [])
+
+    def test_searches_when_the_remembered_ones_are_gone(self):
+        (Path(self.tmp.name) / "music.json").write_text(json.dumps({"hosts": ["10.9.9.99"], "recents": []}))
+        orig = self.fake
+        def http(method, url, *a, **k):
+            if "10.9.9.99" in url:
+                raise OSError("gone")
+            return orig(method, url, *a, **k)
+        s = ps.Sonos({}, self.logs.append, http=http, discover=lambda: ["10.9.9.11"],
+                     state_path=Path(self.tmp.name) / "music.json", clock=lambda: self.t[0])
+        self.assertEqual(len(s.topology()), 2)
+        self.assertNotIn("10.9.9.99", s.state["hosts"])
+
+    def test_nobody_answering_is_logged_once(self):
+        s = ps.Sonos({}, self.logs.append, http=self.fake, discover=lambda: [],
+                     state_path=Path(self.tmp.name) / "music.json", clock=lambda: self.t[0])
+        s.topology(); self.t[0] += 60; s.topology(fresh=True)
+        self.assertEqual(sum("no Sonos speakers answered" in l for l in self.logs), 1)
+
+    def test_default_discovery_falls_back_from_ssdp(self):
+        from unittest import mock
+        with mock.patch.object(ps, "ssdp_discover", return_value=[]), \
+             mock.patch.object(ps, "arp_discover", return_value=["10.9.9.11"]) as arp:
+            self.assertEqual(ps.discover_default(), ["10.9.9.11"])
+            arp.assert_called_once()
+
+    def test_arp_reader_skips_broadcast_and_multicast(self):
+        from unittest import mock
+        table = ("? (10.9.9.11) at 0:e:58:aa:bb:cc on en0 ifscope [ethernet]\n"
+                 "? (10.9.9.255) at ff:ff:ff:ff:ff:ff on en0 ifscope [ethernet]\n"
+                 "? (224.0.0.251) at 1:0:5e:0:0:fb on en0 ifscope permanent [ethernet]\n"
+                 "? (10.9.9.40) at (incomplete) on en0 ifscope [ethernet]\n")
+        asked = []
+        class R:
+            def __init__(self, url): asked.append(url)
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self, n): return b"<modelName>Sonos One</modelName>"
+        with mock.patch.object(ps.subprocess, "run", return_value=mock.Mock(stdout=table)), \
+             mock.patch.object(ps.urllib.request, "urlopen", lambda url, timeout: R(url)):
+            self.assertEqual(ps.arp_discover(), ["10.9.9.11"])
+        self.assertEqual(asked, ["http://10.9.9.11:1400/xml/device_description.xml"])
+
+    def test_blocked_network_says_what_to_allow(self):
+        (Path(self.tmp.name) / "music.json").write_text(json.dumps({"hosts": ["10.9.9.11"], "recents": []}))
+        def http(*a, **k):
+            raise ps.urllib.error.URLError(OSError(65, "No route to host"))
+        s = ps.Sonos({}, self.logs.append, http=http, discover=lambda: [],
+                     state_path=Path(self.tmp.name) / "music.json", clock=lambda: self.t[0])
+        s.topology()
+        text = "\n".join(self.logs)
+        self.assertIn("No route to host", text)
+        self.assertIn("Local Network", text)
+        self.assertNotIn("10.9.9.11", text)

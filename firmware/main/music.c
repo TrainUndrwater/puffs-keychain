@@ -1011,9 +1011,13 @@ static void drag_tick(lv_timer_t *t)
                 gp_spring_stop(&s_off);
                 off0 = s_off;
             } else {
-                // a list scrolled away from that end scrolls first
+                // a list scrolled away from that end scrolls first, unless the swipe started
+                // at the screen's edge toward its sheet (owner, 11 Dec 8:37: top edge down =
+                // chat, bottom edge up = drawer, even mid-list; ui_drag_edge, shared)
                 lv_obj_t *list = s_cur == PG_RECENT ? s_rec_list : s_cur == PG_SPEAKERS ? s_spk_list : NULL;
-                if (list && ((dy > 0 && lv_obj_get_scroll_y(list) > 0) || (dy < 0 && lv_obj_get_scroll_bottom(list) > 0))) {
+                int edge = ui_drag_edge(p0.y, 466, UI_DRAG_EDGE_PX);
+                bool from_edge = (edge < 0 && dy > 0) || (edge > 0 && dy < 0);
+                if (list && !from_edge && ((dy > 0 && lv_obj_get_scroll_y(list) > 0) || (dy < 0 && lv_obj_get_scroll_bottom(list) > 0))) {
                     mode = D_IGNORE;
                     return;
                 }

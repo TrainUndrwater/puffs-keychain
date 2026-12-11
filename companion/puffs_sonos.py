@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import concurrent.futures
 import json
 import re
 import socket
@@ -166,6 +167,31 @@ def ssdp_discover(timeout: float = 1.5) -> list[str]:
     return found
 
 
+def arp_discover(timeout: float = 0.8) -> list[str]:
+    """When SSDP finds nothing (multicast blocked: 11 Dec, the bridge under launchd and
+    in a sandbox both saw 'No route to host'), ask each device the Mac has already
+    seen on the home network whether it's a Sonos speaker. Plain HTTP to port 1400."""
+    try:
+        out = subprocess.run(["/usr/sbin/arp", "-an"], capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    ips = [ip for ip in re.findall(r"\((\d+\.\d+\.\d+\.\d+)\) at [0-9a-f:]+", out)
+           if not ip.endswith(".255") and not ip.startswith(("224.", "239.", "169.254."))]
+
+    def probe(ip):
+        try:
+            with urllib.request.urlopen(f"http://{ip}:1400/xml/device_description.xml", timeout=timeout) as r:
+                return ip if b"Sonos" in r.read(4096) else None
+        except (OSError, ValueError):
+            return None
+    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+        return [ip for ip in ex.map(probe, ips[:64]) if ip]
+
+
+def discover_default() -> list[str]:
+    return ssdp_discover() or arp_discover()
+
+
 # ------------------------------------------------------------------ pictures
 
 def read_bmp(data: bytes) -> tuple[int, int, list[tuple[int, int, int]]]:
@@ -223,7 +249,7 @@ ART_SIZES = {"220": (220, 0, 1.0), "140": (140, 0, 1.0), "80": (80, 0, 1.0), "64
 # ------------------------------------------------------------------ the speakers
 
 class Sonos:
-    def __init__(self, cfg: dict, log=print, http=http_default, discover=ssdp_discover,
+    def __init__(self, cfg: dict, log=print, http=http_default, discover=discover_default,
                  state_path: Path = STATE_PATH, clock=time.time, images=sips_bmp):
         self.cfg, self.log, self.http, self.discover, self.clock = cfg, log, http, discover, clock
         self.images = images
@@ -239,6 +265,7 @@ class Sonos:
         self.subs: dict[str, tuple[str, float]] = {}   # coordinator uuid -> (SID, renew at)
         self.event_url = ""
         self.state = {"room": "", "recents": []}
+        self.last_error = ""
         self._load()
 
     # ---- saved state
@@ -248,6 +275,7 @@ class Sonos:
             if isinstance(s, dict):
                 self.state["room"] = str(s.get("room") or "")
                 self.state["recents"] = [r for r in s.get("recents") or [] if isinstance(r, dict) and r.get("uri")]
+                self.state["hosts"] = [h for h in s.get("hosts") or [] if isinstance(h, str)][:16]
         except (OSError, ValueError):
             pass
 
@@ -273,7 +301,8 @@ class Sonos:
                                       {"Content-Type": 'text/xml; charset="utf-8"', "SOAPACTION": f'"{urn}#{action}"'},
                                       timeout)
         except OSError as e:
-            raise SonosError(f"{action}: speaker didn't answer ({e.__class__.__name__})") from None
+            why = re.sub(r"\d+\.\d+\.\d+\.\d+", "<speaker>", str(getattr(e, "reason", "") or e))[:80]   # no addresses in logs
+            raise SonosError(f"{action}: speaker didn't answer ({why})") from None
         if code != 200:
             raise SonosError(f"{action}: speaker said {code}")
         try:
@@ -290,27 +319,50 @@ class Sonos:
     # ---- rooms
     def _hosts(self) -> list[str]:
         hosts = [h for h in self.cfg.get("sonos_hosts") or [] if isinstance(h, str)]
-        hosts += [z["ip"] for z in self.zones if z["ip"] not in hosts]
+        for h in [z["ip"] for z in self.zones] + self.state.get("hosts", []):   # last seen, kept in music.json
+            if h not in hosts:
+                hosts.append(h)
         return hosts
 
     def topology(self, fresh: bool = False) -> list[dict]:
         with self.lock:
             if self.zones and not fresh and self.clock() - self.zones_at < TOPOLOGY_TTL:
                 return self.zones
-            hosts = self._hosts() or self.discover()
-            for ip in hosts:
-                try:
-                    out = self.soap(ip, "ZoneGroupTopology", "GetZoneGroupState", timeout=1.5)
-                except SonosError:
-                    continue
-                zones = self.parse_topology(out.get("ZoneGroupState", ""))
-                if zones:
-                    if [z["name"] for z in zones] != [z["name"] for z in self.zones]:
-                        self.log(f"music: {len(zones)} Sonos rooms")
-                    self.zones, self.zones_at = zones, self.clock()
-                    return zones
+            tried = self._hosts()   # set in config, the rooms known now, the ones seen last time
+            zones = self._ask(tried)
+            if not zones:           # none of those answered: search the home network
+                found = [ip for ip in self.discover() if ip not in tried]
+                tried += found
+                zones = self._ask(found)
+            if zones:
+                if [z["name"] for z in zones] != [z["name"] for z in self.zones]:
+                    self.log(f"music: {len(zones)} Sonos rooms")
+                self.zones, self.zones_at = zones, self.clock()
+                ips = [z["ip"] for z in zones]
+                if ips != self.state.get("hosts"):   # kept in music.json: the next start needs no search
+                    self.state["hosts"] = ips
+                    self._save()
+                return zones
+            if not self.zones and not self.zones_at:
+                why = f"; last: {self.last_error}" if self.last_error else ""
+                self.log(f"music: no Sonos speakers answered ({len(tried)} tried{why})")
+                if "No route to host" in self.last_error:
+                    self.log("music: macOS is blocking the home network for the bridge: allow Python in "
+                             "System Settings > Privacy & Security > Local Network")
             self.zones_at = self.clock()   # nobody answered: don't search again for a while
             return self.zones
+
+    def _ask(self, hosts: list[str]) -> list[dict]:
+        for ip in hosts:
+            try:
+                out = self.soap(ip, "ZoneGroupTopology", "GetZoneGroupState", timeout=1.5)
+            except SonosError as e:
+                self.last_error = str(e)
+                continue
+            zones = self.parse_topology(out.get("ZoneGroupState", ""))
+            if zones:
+                return zones
+        return []
 
     @staticmethod
     def parse_topology(xml: str) -> list[dict]:
