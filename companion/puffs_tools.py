@@ -284,6 +284,13 @@ class NoteIndex:
         self.roots = roots            # [(label, Path, exclude list)]
         self.files = {}               # key -> (mtime, text, low)
         self.scanned = 0.0
+        self._lock = threading.Lock()   # the start-up warm-up and an ask may scan at once
+
+    def warm(self):
+        """Read the notes once at bridge start, so the first ask doesn't wait for it
+        (the first ask after the 9:01 restart spent 3.6 s here)."""
+        with self._lock:
+            self._scan()
 
     def _scan(self):
         seen, away = set(), []
@@ -326,6 +333,10 @@ class NoteIndex:
         return list(dict.fromkeys(out))
 
     def snippets(self, question: str, limit: int = 4000, top: int = 5) -> list:
+        with self._lock:
+            return self._snippets(question, limit, top)
+
+    def _snippets(self, question: str, limit: int, top: int) -> list:
         if time.time() - self.scanned > self.RESCAN_S:
             self._scan()
         terms = self.terms(question)

@@ -2289,6 +2289,8 @@ def main(argv=None) -> int:
     if not TEST_ONLY:
         puffs_away.start(cfg, srv.RequestHandlerClass, log)   # off unless away_key is set
     log(f"bridge listening on port {cfg['bridge_port']}, brain = {cfg['brain']}, vault = {cfg['vault']}")
+    if tools is not None and getattr(tools, "notes", None) is not None:
+        threading.Thread(target=tools.notes.warm, daemon=True, name="notes-warm").start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

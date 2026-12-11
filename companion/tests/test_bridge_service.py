@@ -88,3 +88,20 @@ class ICloudOnlyNotes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WarmNotesAtStart(unittest.TestCase):
+    """The first ask after a restart spent 3.6 s reading the notes (11 Dec 9:02)."""
+    def test_warm_reads_notes_and_an_ask_after_is_fast(self):
+        import tempfile, puffs_tools
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "pets.md").write_text("Our dog is called Example.")
+            idx = puffs_tools.NoteIndex([("", Path(d), [])])
+            idx.warm()
+            self.assertIn("pets.md", idx.files)
+            self.assertGreater(idx.scanned, 0)
+            self.assertTrue(idx.snippets("what is the dog called"))
+
+    def test_bridge_starts_the_warm_up(self):
+        src = (ROOT / "companion/puffs_bridge.py").read_text()
+        self.assertIn('threading.Thread(target=tools.notes.warm, daemon=True, name="notes-warm").start()', src)
