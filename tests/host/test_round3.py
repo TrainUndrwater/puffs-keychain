@@ -259,3 +259,21 @@ class PalsSwipeOverWifi(unittest.TestCase):
         i = nav.index('if (!strncmp(what, "pal", 3) && strcmp(what, "pals"))')
         self.assertLess(i, nav.index("panel_close_now();\n    stop_settle(SHEET_CHAT);"))   # 7:40: it closed the picker first
         self.assertIn('else if (ok && !strcmp(what, "palpick")) pals_choose_cb(NULL);', nav)
+
+
+class SharedPress(unittest.TestCase):
+    """One press feel, in ui_press.c, for every screen (owner, 11 Dec 7:43)."""
+    def test_no_copies_left(self):
+        nav = (ROOT / "firmware/main/nav.c").read_text()
+        watch = (ROOT / "firmware/main/watch.c").read_text()
+        for src in (nav, watch):
+            self.assertNotIn("static void press_cb(", src)
+            self.assertNotIn("static void squish_cb(", src)
+            self.assertNotIn("static void bounce_click(", src)
+        self.assertGreaterEqual(nav.count("ui_press_add("), 3)
+        self.assertIn("ui_press_add_then(b, cb, ud);", watch)
+        press = (ROOT / "firmware/main/ui_press.c").read_text()
+        self.assertIn("#define PRESS_IN   220", press)   # 86%, as the buttons had
+        self.assertIn("lv_anim_path_overshoot", press)
+        self.assertIn("#define THEN_MS    220", press)   # the alert actions wait for the pop, as before
+        self.assertIn('"ui_press.c"', (ROOT / "firmware/main/CMakeLists.txt").read_text())

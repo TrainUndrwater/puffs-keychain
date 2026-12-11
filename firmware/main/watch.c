@@ -4,6 +4,7 @@
 // This file keeps the badge, the posting of alerts into the chat, and the Watching app (manage only).
 // (the header, watch.h, describes how it is used)
 #include "watch.h"
+#include "ui_press.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -284,62 +285,7 @@ static void hide(lv_obj_t *o, bool h) { if (o) { if (h) lv_obj_add_flag(o, LV_OB
 // by a scale transform: a scaled widget is drawn through an extra layer in
 // strips, which tore and clipped its left side mid-bounce (owner, 9 Dec).
 // v: size in 1/256 (256 = as built).
-static void grow(lv_obj_t *b, int32_t v)
-{
-    int32_t w = lv_obj_get_width(b), h = lv_obj_get_height(b);
-    lv_obj_set_style_transform_width(b, w * (v - 256) / 512, 0);
-    lv_obj_set_style_transform_height(b, h * (v - 256) / 512, 0);
-}
-static void squish_cb(lv_event_t *e)
-{
-    lv_obj_t *b = lv_event_get_target(e);
-    lv_event_code_t c = lv_event_get_code(e);
-    if (c == LV_EVENT_PRESSED) { lv_anim_delete(b, NULL); grow(b, 225); }   // ~0.88 while held
-    else if (c == LV_EVENT_PRESS_LOST) grow(b, 256);
-}
-static void squish(lv_obj_t *b)
-{
-    lv_obj_add_event_cb(b, squish_cb, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(b, squish_cb, LV_EVENT_PRESS_LOST, NULL);
-}
-
-// A tap: the button springs back past full size (~1.06) and settles, and
-// what it does happens once you've seen that (~220 ms), so the bounce reads
-// even when the button goes away (owner 9 Dec)
-typedef struct { lv_event_cb_t cb; void *ud; lv_obj_t *b; } bounce_t;
-static void bounce_scale(void *o, int32_t v) { grow(o, v); }
-static void bounce_fire(lv_timer_t *t)
-{
-    bounce_t *k = lv_timer_get_user_data(t);
-    lv_obj_send_event(k->b, LV_EVENT_READY, NULL);   // the button's own action (below)
-}
-static void bounce_step(lv_obj_t *b, int32_t from, int32_t to, uint32_t ms, uint32_t delay, lv_anim_path_cb_t path)
-{
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, b);
-    lv_anim_set_exec_cb(&a, bounce_scale);
-    lv_anim_set_values(&a, from, to);
-    lv_anim_set_duration(&a, ms);
-    lv_anim_set_delay(&a, delay);
-    lv_anim_set_path_cb(&a, path);
-    lv_anim_start(&a);
-}
-static void bounce_free(lv_event_t *e)
-{
-    bounce_t *k = lv_event_get_user_data(e);
-    lv_anim_delete(k->b, bounce_scale);
-    heap_caps_free(k);
-}
-static void bounce_click(lv_event_t *e)
-{
-    bounce_t *k = lv_event_get_user_data(e);
-    lv_anim_delete(k->b, bounce_scale);
-    bounce_step(k->b, 225, 271, 120, 0, lv_anim_path_ease_out);       // 0.88 -> 1.06
-    bounce_step(k->b, 271, 256, 130, 120, lv_anim_path_ease_in_out);  // settles at 1.0
-    lv_timer_t *t = lv_timer_create(bounce_fire, 220, k);
-    lv_timer_set_repeat_count(t, 1);
-}
+// the press feel and the act-after-the-pop tap are ui_press.c (shared with every screen)
 
 static lv_obj_t *button(lv_obj_t *parent, int w, int h, uint32_t color, const char *text, lv_event_cb_t cb, void *ud)
 {
@@ -347,14 +293,7 @@ static lv_obj_t *button(lv_obj_t *parent, int w, int h, uint32_t color, const ch
     lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(b, 8);
     lv_obj_add_flag(parent, LV_OBJ_FLAG_OVERFLOW_VISIBLE);   // the bounce may grow past its row: don't clip it
-    bounce_t *k = heap_caps_calloc(1, sizeof(*k), MALLOC_CAP_SPIRAM);
-    if (k) {
-        *k = (bounce_t){ cb, ud, b };
-        lv_obj_add_event_cb(b, bounce_click, LV_EVENT_CLICKED, k);
-        lv_obj_add_event_cb(b, cb, LV_EVENT_READY, ud);
-        lv_obj_add_event_cb(b, bounce_free, LV_EVENT_DELETE, k);   // list rows come and go
-    } else lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, ud);
-    squish(b);
+    ui_press_add_then(b, cb, ud);
     lv_obj_t *l = label(b, &inter_semibold_22, 0xFFFFFF, text);
     lv_obj_center(l);
     return b;

@@ -1,6 +1,7 @@
 // nav.c: Screens beyond the home critter, and swipe gestures between them.
 // (the header, nav.h, describes how it is used)
 #include "nav.h"
+#include "ui_press.h"
 #include "cJSON.h"
 #include "wake.h"
 #include "voices.h"
@@ -488,39 +489,7 @@ static void apps_became_panel(void)
     log_ram("apps open");
 }
 
-// every button squishes when pressed and springs back with a little overshoot
-static void press_exec(void *o, int32_t v)
-{
-    lv_obj_set_style_transform_scale(o, v, 0);
-}
-static void press_anim(lv_obj_t *o, int32_t from, int32_t to, uint32_t ms, lv_anim_path_cb_t path)
-{
-    lv_anim_delete(o, press_exec);
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, o);
-    lv_anim_set_exec_cb(&a, press_exec);
-    lv_anim_set_values(&a, from, to);
-    lv_anim_set_duration(&a, ms);
-    lv_anim_set_path_cb(&a, path);
-    lv_anim_start(&a);
-}
-static void press_cb(lv_event_t *e)
-{
-    lv_obj_t *o = lv_event_get_current_target(e);
-    int32_t now = lv_obj_get_style_transform_scale_x(o, 0);
-    // cartoon squish: in to 86% fast, then a big springy pop back past 100%
-    if (lv_event_get_code(e) == LV_EVENT_PRESSED) press_anim(o, now ? now : 256, 220, 70, lv_anim_path_ease_out);
-    else press_anim(o, now ? now : 220, 256, 300, lv_anim_path_overshoot);
-}
-static void add_squish(lv_obj_t *o)
-{
-    lv_obj_set_style_transform_pivot_x(o, LV_PCT(50), 0);
-    lv_obj_set_style_transform_pivot_y(o, LV_PCT(50), 0);
-    lv_obj_add_event_cb(o, press_cb, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(o, press_cb, LV_EVENT_RELEASED, NULL);
-    lv_obj_add_event_cb(o, press_cb, LV_EVENT_PRESS_LOST, NULL);
-}
+// every button squishes when pressed and springs back with a little overshoot: ui_press.c
 
 static void tile_open(int which);
 static void tile_open_timer(lv_timer_t *t)
@@ -565,7 +534,7 @@ static lv_obj_t *icon_tile(int i, int cx, int cy, const lv_image_dsc_t *img, con
     lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(t, 10);
     lv_obj_add_event_cb(t, tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-    add_squish(t);
+    ui_press_add(t);
     lv_obj_t *l = label(par, APP_LABEL_FONT, 0xF2F2F2, name);   // was SemiBold 16 (owner, 11 Dec 7:39: "still the old size")
     // the label's box starts right at the icon's bottom; Inter 28's letters sit 8 px
     // into it, so 8 px of black between icon and name, 28 px to the next row's icon
@@ -739,7 +708,7 @@ static void build_apps(void)
     lv_image_set_src(s_incog_icon, &icon_incognito_40);
     lv_obj_set_style_image_recolor_opa(s_incog_icon, LV_OPA_COVER, 0);
     s_incog_label = label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Silent");
-    add_squish(s_incog_pill);
+    ui_press_add(s_incog_pill);
     incog_show();
     watch_attach_tile_badge(watch);
     // Dark mode, Recording and Brightness live in Settings (owner, layout A)
@@ -1286,7 +1255,7 @@ static void build_pals(void)
     s_pal_btn = box(s_pals, 170, 50, LV_RADIUS_CIRCLE, A_GREEN);
     lv_obj_add_flag(s_pal_btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_pal_btn, pals_choose_cb, LV_EVENT_CLICKED, NULL);
-    add_squish(s_pal_btn);
+    ui_press_add(s_pal_btn);
     s_pal_btn_label = label(s_pal_btn, &inter_semibold_26, 0x0E2A17, "Choose");
     lv_obj_center(s_pal_btn_label);
     lv_obj_move_foreground(s_pal_title);   // the name always draws above the pictures
