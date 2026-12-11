@@ -24,6 +24,26 @@ Rules for every change to the keychain and the Mac bridge.
 - Record every flash in the changelog below:
   - Give the commit, the time, what changed and which tests ran.
 
+## Test branches
+
+How a change reaches the keychain (owner, 11 Dec). All of it is local git; nothing goes to GitHub until the owner says so.
+
+- The main line is `claude/project-thread-uhlarv`:
+  - It holds only what the owner has tested on the keychain and passed.
+  - The board goes back to a main-line build whenever a test fails.
+- Each change set gets its own test branch:
+  - Name it `test/<topic>-<date>`, for example `test/font-everywhere-2026-12-11`.
+  - Branch it from the main line and put only the fixes for that report on it.
+  - It passes `tools/preflash.sh` and gets its regression tests before any flash.
+- One test branch on the board at a time:
+  - Flash it only when the owner says so, never while they're testing something else.
+  - Send a short check list with it: 3 to 5 things to look at on the keychain.
+- The owner decides the result:
+  - Pass: merge the test branch into the main line and delete it.
+  - Fail: fix it on the same test branch and flash it again, or drop it and flash the main line back.
+- Record it in the flash changelog:
+  - Give the branch, its commit, the check list result, and "merged" or "dropped".
+
 ## Flash changelog
 
 | When | Commit | What changed | Tests |
