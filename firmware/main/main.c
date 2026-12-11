@@ -241,8 +241,9 @@ static void screen_maybe_sleep(bool busy)
     int64_t idle = now_ms() - s_last_activity;
     if (s_screen == SCREEN_AWAKE && idle > CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000) {
         // doze on the home screen; an open chat stays (owner, 10 Dec); with Sonos playing, home is
-        // Music's Now playing, so it dozes there, dimmed (owner, 11 Dec 11:43)
-        if (!nav_chat_open() && !music_is_home()) nav_home();
+        // Music's Now playing, so everything goes back there and it dozes on it (owner, 11 Dec
+        // 11:43, 12:38)
+        if (!music_doze() && !nav_chat_open()) nav_home();
         if (!screen_lock("doze")) return;
         int doze_pct = LV_MAX(3, CONFIG_PUFFS_SLEEP_BRIGHTNESS * nav_brightness() / 100);   // doze dims relative to the slider
         bsp_display_brightness_set(doze_pct);

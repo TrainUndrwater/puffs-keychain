@@ -418,6 +418,18 @@ class Recents(Base):
         out = self.s.recents_out()
         self.assertEqual(out["items"][0]["ago"], "Favorite")
 
+    def test_recents_out_puts_the_playing_one_first(self):
+        # owner, 11 Dec 12:37: the playing entry (equalizer) sat second, under an older playlist
+        self.event("10.9.9.12", SPOT_URI, "Road Trip")
+        self.s.select("Living Room")
+        rec = self.s.recents()
+        newer = dict(rec[0], id="zz", uri="x-rincon-cpcontainer:other", title="Theater mix", t=rec[0]["t"] + 60)
+        self.s.recents = lambda: [newer] + rec
+        out = self.s.recents_out()["items"]
+        self.assertEqual(out[0]["title"], "Road Trip")
+        self.assertTrue(out[0]["playing"])
+        self.assertEqual(out[1]["title"], "Theater mix")
+
     def test_find_by_loose_name(self):
         self.s.recents()
         self.assertEqual(self.s.find("the dance party playlist")["title"], "Kids Dance Party")

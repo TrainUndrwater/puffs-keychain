@@ -27,6 +27,7 @@ bool nav_on_home(void);
 bool nav_panel_open(void);                 // an app, the chat or the Apps page is up                    // home with the tray closed
 // Back to home but leave the chat open if it is (asking from the chat view).
 void nav_close_extras(void);
+void nav_close_sheets(void);   // the drawer and the chat down, whatever panel is up stays
 // A short note at the bottom of any screen (white on a grey pill), gone after ~2.5 s.
 void nav_toast(const char *text);
 // Adds one exchange to the chat history (newest at the bottom).

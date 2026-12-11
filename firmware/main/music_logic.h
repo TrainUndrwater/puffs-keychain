@@ -22,6 +22,8 @@ bool music_untick_allowed(bool ticked, int ticked_count);
 
 // The grey line under a Recent title: "Album · 3 min ago", "Playlist · Favorite".
 void music_upscale_backdrop(const uint16_t *src, int sn, uint16_t *dst, int dn);
+void music_order_selected(const bool *selected, int n, int *order);
+int music_playing_index(const bool *playing, int n);
 int music_pick_playing(const bool *playing, const bool *leads, const bool *selected, int n);
 bool music_home_is_music(const char *state, int64_t paused_ms);
 bool music_keep_on_close(size_t largest_free, size_t pair);

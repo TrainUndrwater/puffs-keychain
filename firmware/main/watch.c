@@ -1320,7 +1320,8 @@ static void swipe_tick(void)
             active = s_sheet_drag = true;
             gp_spring_stop(&s_sw_y);
             avatar_cover(false);   // the pal shows underneath as the page lifts
-            lv_indev_reset(in, NULL);   // the button under the finger gets PRESS_LOST, not a click
+            ui_press_cancel();          // LVGL's reset sends no PRESS_LOST: unsquish it here
+            lv_indev_reset(in, NULL);   // the button under the finger gets no click
         }
         if (active) sw_apply(NULL, dy < 0 ? dy : 0);
         return;

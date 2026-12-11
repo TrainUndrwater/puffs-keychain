@@ -128,3 +128,18 @@ void music_upscale_backdrop(const uint16_t *src, int sn, uint16_t *dst, int dn)
         }
     }
 }
+
+// Speakers: the rooms in the music first, then the rest, each in its own order (owner, 11 Dec 12:37)
+void music_order_selected(const bool *selected, int n, int *order)
+{
+    int k = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < n; i++) if (selected[i] == (pass == 0)) order[k++] = i;
+}
+
+// Recent: the one playing now goes first (owner, 11 Dec 12:37). Returns where it was, or -1.
+int music_playing_index(const bool *playing, int n)
+{
+    for (int i = 0; i < n; i++) if (playing[i]) return i;
+    return -1;
+}

@@ -1325,6 +1325,7 @@ class Sonos:
                 item.update(uri=r["uri"], meta=r.get("meta", ""),
                             group="|".join(g["name"] for g in r.get("group") or []))
             items.append(item)
+        items.sort(key=lambda i: not i["playing"])   # the one playing now first, the rest as they were (owner, 11 Dec 12:37)
         return {"room": z["name"] if z else "", "items": items}
 
 

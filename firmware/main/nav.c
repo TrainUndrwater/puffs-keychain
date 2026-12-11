@@ -3650,6 +3650,17 @@ void nav_close_extras(void)
     bsp_display_unlock();
 }
 
+void nav_close_sheets(void)
+{
+    bsp_display_lock(-1);
+    stop_settle(SHEET_TRAY);
+    stop_settle(SHEET_CHAT);
+    apply_sheet(SHEET_TRAY, 0);
+    apply_sheet(SHEET_CHAT, 0);
+    sprites_hold(HOLD_SHEET | HOLD_DRAG | HOLD_CHAT, false);
+    bsp_display_unlock();
+}
+
 void nav_show_notetaker(void)
 {
     bsp_display_lock(-1);

@@ -7,6 +7,10 @@
 // The squish, for a button whose own CLICKED handler acts at once.
 void ui_press_add(lv_obj_t *o);
 
+// Call before lv_indev_reset(): LVGL 9's reset sends no PRESS_LOST, so the button under the finger
+// stayed squished at 86% for good (owner, 11 Dec 12:37: a Speakers card inset, narrower and shorter).
+void ui_press_cancel(void);
+
 // The squish, and cb(ud) runs ~220 ms after the tap, once the pop has been seen
 // (for buttons whose action removes them: the alert actions, owner 9 Dec).
 void ui_press_add_then(lv_obj_t *o, lv_event_cb_t cb, void *ud);

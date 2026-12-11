@@ -26,5 +26,6 @@ bool music_card_json(const char *json);   // is this card JSON a music card?
 // Home is Now playing while Sonos plays (owner, 11 Dec 11:26): Music was opened as home, and
 // the screens' idle return leaves it alone.
 bool music_is_home(void);
+bool music_doze(void);   // the screen dims: with Sonos playing, back to Now playing (true)
 // Another app is opening: the art Music kept goes back to PSRAM (Pals needs the room).
 void music_drop_pictures(void);

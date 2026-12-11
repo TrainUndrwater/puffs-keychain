@@ -154,7 +154,7 @@ class Screens(unittest.TestCase):
 
     def test_speakers_toggle_never_navigates(self):
         r = body(MUSIC, "static void room_cb(lv_event_t *e)")
-        self.assertIn('post_job(J_ROOM, "toggle", s_room_names[i]);', r)
+        self.assertIn('post_job(J_ROOM, "toggle", s_d->rooms[i].name);', r)
         self.assertIn("music_untick_allowed(", r)
         self.assertNotIn("go_page", r)
 
@@ -180,7 +180,7 @@ class Text(unittest.TestCase):
         self.assertIn("one_line(label(r, &inter_semibold_20, 0xFFFFFF, m->title), tw)", rec)
         self.assertIn("one_line(label(r, &inter_regular_15, COL_GREY, line), tw)", rec)
         spk = body(MUSIC, "static void spk_fill(void)")
-        self.assertEqual(spk.count("one_line(label(r,"), 2)
+        self.assertEqual(spk.count("one_line(label(row,"), 2)
         self.assertIn("LV_LABEL_LONG_SCROLL_CIRCULAR", body(MUSIC, "static void build_now(lv_obj_t *pg)"))   # the chip
         self.assertIn("LV_LABEL_LONG_SCROLL_CIRCULAR", body(MUSIC, "static lv_obj_t *one_line(lv_obj_t *l, int w)"))
 
@@ -315,7 +315,7 @@ class Logic(unittest.TestCase):
 
     def test_dozing_with_sonos_playing_shows_now_playing(self):
         # owner, 11 Dec 11:43: the sleeping pal showed while Sonos played
-        self.assertIn("if (!nav_chat_open() && !music_is_home()) nav_home();", MAIN)   # dozes on Now playing
+        self.assertIn("if (!music_doze() && !nav_chat_open()) nav_home();", MAIN)   # dozes on Now playing
         t = body(MUSIC, "void music_tick(void)")
         self.assertNotIn("awake", t)                       # opens while dozing too
         self.assertIn("s_home_idle = home && !s_open;", t) # the 15 s check runs while dozing
@@ -343,6 +343,16 @@ class Logic(unittest.TestCase):
         f(src2, sn, dst, dn)
         self.assertTrue(all(abs((dst[i] >> 11) - 8) <= 1 for i in range(0, dn * dn, 997)))
 
+    def test_speakers_selected_first(self):
+        f = self.lib.music_order_selected
+        B, I = ctypes.c_bool * 5, ctypes.c_int * 5
+        o = I()
+        f(B(False, True, False, True, True), 5, o)
+        self.assertEqual(list(o), [1, 3, 4, 0, 2])
+        g = self.lib.music_playing_index
+        self.assertEqual(g(B(False, False, True, False, False), 5), 2)
+        self.assertEqual(g(B(False, False, False, False, False), 5), -1)
+
     def test_sonos_playing_anywhere_counts(self):
         f = self.lib.music_pick_playing
         f.restype = ctypes.c_int
@@ -351,7 +361,7 @@ class Logic(unittest.TestCase):
         self.assertEqual(f(B(False, True, True, False), B(True, True, False, True), B(True, False, False, False), 4), 1)
         self.assertEqual(f(B(True, True, False, False), B(True, True, True, True), B(True, False, False, False), 4), -1)  # chosen plays
         self.assertEqual(f(B(False, False, False, False), B(True, True, True, True), B(True, False, False, False), 4), -1)
-        self.assertIn("|| s_d->any_playing", body(MUSIC, "static bool home_wanted(void)"))
+        self.assertIn("|| s_d->any_playing", body(MUSIC, "static bool home_wanted(void)   //"))
         fp = body(MUSIC, "static void follow_playing(void)")
         self.assertIn("app_idle_ms() < 30000", fp)          # not while you're using it
         self.assertIn('post_job(J_ROOM, "select"', fp)
@@ -386,11 +396,11 @@ class Logic(unittest.TestCase):
         # the finger (that's what lost the taps).
         i = MUSIC.index("static void spk_fill(void)")
         body = MUSIC[i:MUSIC.index("\n}\n", i)]
-        self.assertIn("list_row(s_spk_list, 76, room_cb", body)
-        fast = body[:body.index("if (s_finger_down) return;")]
+        self.assertIn("list_row(s_spk_list, REC_H, room_cb", body)   # as tall as Recent (12:37)
+        fast = body[:body.index("if (s_finger_down || (!same && scrolled)) return;")]
         self.assertIn("spk_same_rooms()", fast)
         self.assertNotIn("lv_obj_delete", fast)          # same rooms: updated in place
-        self.assertIn("if (s_finger_down) return;", body)   # new rooms: never under a finger
+        self.assertIn("if (s_finger_down || (!same && scrolled)) return;", body)   # new rooms: never under a finger
         for helper in ("static lv_obj_t *label(", "static lv_obj_t *box("):
             j = MUSIC.index(helper)
             self.assertIn("LV_OBJ_FLAG_CLICKABLE", MUSIC[j:MUSIC.index("\n}\n", j)])   # removed: taps go to the card
@@ -483,3 +493,54 @@ class PlayingScreenWhite(unittest.TestCase):
 
     def test_room_label_white_26(self):
         self.assertIn("s_ctl_room = one_line(label(pg, &inter_regular_26, 0xFFFFFF", self.src)   # the chat's size
+
+
+class Dec11Afternoon(unittest.TestCase):
+    """owner, 11 Dec 12:37-12:38: the Speakers page, Recent's order, dimming back to Now playing"""
+    SRC = (FW / "music.c").read_text()
+    PRESS = (FW / "ui_press.c").read_text()
+    NAV = (FW / "nav.c").read_text()
+
+    def body(self, head):
+        b = self.SRC[self.SRC.index(head):]
+        return b[:b.index("\n}\n")]
+
+    def test_reset_unsquishes_the_card(self):
+        # LVGL 9's lv_indev_reset sends no PRESS_LOST: a card stayed at 86% (the inset Theater card)
+        self.assertIn("void ui_press_cancel(void)", self.PRESS)
+        self.assertIn("LV_EVENT_DELETE", self.PRESS)
+        for src in (self.SRC, (FW / "watch.c").read_text()):
+            i = 0
+            while True:
+                i = src.find("lv_indev_reset(in, NULL);", i + 1)
+                if i < 0: break
+                self.assertIn("ui_press_cancel();", src[i - 120:i])
+
+    def test_speaker_cards_as_tall_as_recent(self):
+        self.assertIn("list_row(s_spk_list, REC_H, room_cb", self.SRC)
+
+    def test_speakers_sorted_safely(self):
+        f = self.body("static void spk_fill(void)")
+        self.assertIn("music_order_selected(sel, s_d->nr, ord);", f)
+        self.assertIn("!s_finger_down && now_ms() - s_toggled_at > 2000", f)   # never under a finger
+        self.assertIn("set_text(s_spk_line[r], spk_line(m));", f)            # in place otherwise
+        self.assertIn("int i = room_index(s_room_names[row]);", self.body("static void room_cb("))
+
+    def test_group_named_one_way(self):
+        f = self.body("static const char *spk_line(const mroom_t *m)")
+        self.assertIn("m->selected && m->playing && *m->with", f)
+
+    def test_recent_playing_first(self):
+        self.assertIn("int k = music_playing_index(pl, s_d->nrec);", self.SRC)
+        self.assertIn("memmove(&s_d->rec[1], &s_d->rec[0], sizeof(mrec_t) * k);", self.SRC)
+
+    def test_dims_back_to_now_playing(self):
+        f = self.body("bool music_doze(void)")
+        self.assertIn("!home_wanted()", f)
+        self.assertIn("nav_close_sheets();", f)                       # the drawer, an idle chat
+        self.assertIn("if (vp_open()) vp_show(false, 0);", f)         # the Volume panel
+        self.assertIn("if (s_cur != PG_NOW) go_page(PG_NOW, 0);", f)  # Controls, Speakers, Recent
+        self.assertIn("nav_open_music();", f)                         # another app, or home
+        self.assertIn("talk_busy()", f)                               # not mid-conversation
+        self.assertIn("void nav_close_sheets(void)", self.NAV)
+        self.assertIn("s_cur = PG_NOW;   // it always opens on Now playing", self.SRC)   # waking lands there

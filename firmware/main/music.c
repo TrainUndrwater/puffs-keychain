@@ -294,6 +294,14 @@ static void parse_recents(const char *buf)
         copy_str(r->room, sizeof(r->room), JS(it, cJSON_IsString(JS(it, "rooms")) && *JS(it, "rooms")->valuestring ? "rooms" : "room"));
         r->playing = cJSON_IsTrue(JS(it, "playing"));
     }
+    bool pl[MAX_REC];
+    for (int i = 0; i < s_d->nrec; i++) pl[i] = s_d->rec[i].playing;
+    int k = music_playing_index(pl, s_d->nrec);   // the one playing now first (owner, 11 Dec 12:37)
+    if (k > 0) {
+        mrec_t top = s_d->rec[k];
+        memmove(&s_d->rec[1], &s_d->rec[0], sizeof(mrec_t) * k);
+        s_d->rec[0] = top;
+    }
     s_d->fresh_rec = true;
     xSemaphoreGive(s_mu);
     cJSON_Delete(j);
@@ -1203,12 +1211,21 @@ static lv_obj_t *radio(lv_obj_t *r, bool on)
     return c;
 }
 
+static int room_index(const char *name)
+{
+    for (int i = 0; i < s_d->nr; i++) if (!strcmp(s_d->rooms[i].name, name)) return i;
+    return -1;
+}
+static int64_t s_toggled_at;   // the list re-sorts once a toggle has settled
 static void room_cb(lv_event_t *e)
 {
     if (s_swiped) return;
-    int i = (int)(intptr_t)lv_event_get_user_data(e);
-    if (i < 0 || i >= s_d->nr) return;
-    ESP_LOGI(TAG, "speaker %s: %s", s_room_names[i], s_d->rooms[i].selected ? "out" : "in");
+    int row = (int)(intptr_t)lv_event_get_user_data(e);
+    if (row < 0 || row >= MAX_ROOMS) return;
+    int i = room_index(s_room_names[row]);   // rows are sorted: a row knows its room by name
+    if (i < 0) return;
+    s_toggled_at = now_ms();
+    ESP_LOGI(TAG, "speaker %s: %s", s_d->rooms[i].name, s_d->rooms[i].selected ? "out" : "in");
     int on = 0;
     for (int k = 0; k < s_d->nr; k++) on += s_d->rooms[k].selected;
     // the tick moves at once (the bridge confirms); the last one stays ticked: it pauses instead
@@ -1218,7 +1235,7 @@ static void room_cb(lv_event_t *e)
         s_d->rooms[i].selected = !s_d->rooms[i].selected;
     }
     s_d->fresh_now = true;
-    post_job(J_ROOM, "toggle", s_room_names[i]);
+    post_job(J_ROOM, "toggle", s_d->rooms[i].name);
 }
 
 // The rows stay put while their rooms do: a refresh only changes the tick, the icon and the grey
@@ -1226,39 +1243,66 @@ static void room_cb(lv_event_t *e)
 // lost (owner, 11 Dec 10:52: "only selecting whenever I tap the icon directly").
 static lv_obj_t *s_spk_ic[MAX_ROOMS], *s_spk_line[MAX_ROOMS], *s_spk_radio[MAX_ROOMS];
 static int s_spk_n = -1;
-static bool spk_same_rooms(void)
+// rows in order: the rooms in the music first (owner, 11 Dec 12:37); s_room_names[row] is the room
+static bool spk_same_rooms(void)   // the same rooms, in any order
 {
     if (s_spk_n != s_d->nr) return false;
-    for (int i = 0; i < s_d->nr; i++) if (strcmp(s_room_names[i], s_d->rooms[i].name)) return false;
+    for (int r = 0; r < s_d->nr; r++) if (room_index(s_room_names[r]) < 0) return false;
     return true;
+}
+static bool spk_in_order(const int *ord)
+{
+    for (int r = 0; r < s_d->nr; r++) if (strcmp(s_room_names[r], s_d->rooms[ord[r]].name)) return false;
+    return true;
+}
+// A room in the music says what plays, not "Playing with <its leader>": the chip calls the group
+// "Office + 5" while the rows said "Playing with Credenza" (owner, 11 Dec 12:37). Rooms in other
+// groups still name their leader.
+static const char *spk_line(const mroom_t *m)
+{
+    if (m->selected && m->playing && *m->with)
+        for (int k = 0; k < s_d->nr; k++)
+            if (s_d->rooms[k].selected && !*s_d->rooms[k].with && s_d->rooms[k].playing) return s_d->rooms[k].line;
+    return m->line;
 }
 
 static void spk_fill(void)
 {
-    if (spk_same_rooms()) {
-        for (int i = 0; i < s_d->nr; i++) {
-            const mroom_t *m = &s_d->rooms[i];
-            lv_obj_set_style_text_color(s_spk_ic[i], lv_color_hex(m->playing ? 0xFFFFFF : COL_GREY), 0);
-            if (strcmp(lv_label_get_text(s_spk_line[i]), m->line)) lv_label_set_text(s_spk_line[i], m->line);
-            radio_set(s_spk_radio[i], m->selected);
+    bool sel[MAX_ROOMS];
+    int ord[MAX_ROOMS];
+    for (int i = 0; i < s_d->nr; i++) sel[i] = s_d->rooms[i].selected;
+    music_order_selected(sel, s_d->nr, ord);
+    bool same = spk_same_rooms();
+    // re-sorted only when nothing's under the finger and the last toggle has settled (2 s);
+    // till then the rows stay put and only change in place
+    bool scrolled = s_cur == PG_SPEAKERS && lv_obj_get_scroll_y(s_spk_list);   // you're reading down the list
+    bool resort = same && !spk_in_order(ord) && !s_finger_down && now_ms() - s_toggled_at > 2000
+                  && !lv_obj_is_scrolling(s_spk_list) && !scrolled;
+    if (same && !resort) {
+        for (int r = 0; r < s_d->nr; r++) {
+            const mroom_t *m = &s_d->rooms[room_index(s_room_names[r])];
+            lv_obj_set_style_text_color(s_spk_ic[r], lv_color_hex(m->playing ? 0xFFFFFF : COL_GREY), 0);
+            set_text(s_spk_line[r], spk_line(m));
+            radio_set(s_spk_radio[r], m->selected);
         }
         return;
     }
-    if (s_finger_down) return;   // new rooms: rebuilt once the finger is up (the next update)
+    if (s_finger_down || (!same && scrolled)) return;   // new rooms: rebuilt once the finger is up and the list's at the top
     while (lv_obj_get_child_count(s_spk_list) > 2) lv_obj_delete(lv_obj_get_child(s_spk_list, 2));
     s_spk_n = s_d->nr;
-    for (int i = 0; i < s_d->nr; i++) {
-        const mroom_t *m = &s_d->rooms[i];
-        snprintf(s_room_names[i], sizeof(s_room_names[i]), "%s", m->name);
-        // the whole card is the button: icon, names and tick don't take touches (label(), box())
-        lv_obj_t *r = list_row(s_spk_list, 76, room_cb, (void *)(intptr_t)i);
-        lv_obj_t *ic = s_spk_ic[i] = label(r, &lv_font_montserrat_22, m->playing ? 0xFFFFFF : COL_GREY, LV_SYMBOL_VOLUME_MAX);
+    for (int r = 0; r < s_d->nr; r++) {
+        const mroom_t *m = &s_d->rooms[ord[r]];
+        snprintf(s_room_names[r], sizeof(s_room_names[r]), "%s", m->name);
+        // the whole card is the button: icon, names and tick don't take touches (label(), box());
+        // as tall as a Recent card (owner, 11 Dec 12:37)
+        lv_obj_t *row = list_row(s_spk_list, REC_H, room_cb, (void *)(intptr_t)r);
+        lv_obj_t *ic = s_spk_ic[r] = label(row, &lv_font_montserrat_22, m->playing ? 0xFFFFFF : COL_GREY, LV_SYMBOL_VOLUME_MAX);
         lv_obj_align(ic, LV_ALIGN_LEFT_MID, 22, 0);
-        lv_obj_t *t = one_line(label(r, &inter_semibold_20, 0xFFFFFF, m->name), 250);
-        lv_obj_align(t, LV_ALIGN_TOP_LEFT, 62, 12);
-        lv_obj_t *s = s_spk_line[i] = one_line(label(r, &inter_regular_15, COL_GREY, m->line), 250);
-        lv_obj_align(s, LV_ALIGN_TOP_LEFT, 62, 42);
-        s_spk_radio[i] = radio(r, m->selected);
+        lv_obj_t *t = one_line(label(row, &inter_semibold_20, 0xFFFFFF, m->name), 250);
+        lv_obj_align(t, LV_ALIGN_TOP_LEFT, 62, 24);
+        lv_obj_t *s = s_spk_line[r] = one_line(label(row, &inter_regular_15, COL_GREY, spk_line(m)), 250);
+        lv_obj_align(s, LV_ALIGN_TOP_LEFT, 62, 54);
+        s_spk_radio[r] = radio(row, m->selected);
     }
     if (!s_d->nr) {
         lv_obj_t *l = one_line(label(s_spk_list, &inter_regular_17, COL_GREY, "No Sonos speakers found yet."), 300);
@@ -1318,6 +1362,7 @@ static void drag_tick(lv_timer_t *t)
         if (sl >= -1) {   // a slider: it's the slider's from the first touch
             mode = D_VOL;
             s_vol_held = true;
+            ui_press_cancel();
             lv_indev_reset(in, NULL);      // no page, no list scroll under it
             lv_indev_wait_release(in);
         }
@@ -1374,7 +1419,8 @@ static void drag_tick(lv_timer_t *t)
                 nav_music_sheet(0, dy, 0);
             }
             s_swiped = true;
-            lv_indev_reset(in, NULL);       // the button under the finger gets PRESS_LOST, not a click
+            ui_press_cancel();              // LVGL's reset sends no PRESS_LOST: the card stayed squished
+            lv_indev_reset(in, NULL);       // the button under the finger gets no click
             lv_indev_wait_release(in);
             p0 = p;                         // from here, 1:1 with the finger
             dx = dy = 0;
@@ -1626,6 +1672,27 @@ void music_hidden(void)
 
 bool music_is_home(void) { return s_open && s_as_home; }
 
+static bool home_wanted(void);
+// The screen dims while Sonos plays: whatever's up (another Music page, the Volume panel, another
+// app, the drawer, an idle chat) goes back to Now playing, and it dozes there (owner, 11 Dec 12:38).
+// Called by main.c's screen timeout, display lock not held.
+bool music_doze(void)
+{
+    if (!s_d || talk_busy() || !home_wanted()) return false;
+    nav_close_sheets();
+    if (s_open) {
+        bsp_display_lock(-1);
+        if (vp_open()) vp_show(false, 0);
+        if (s_cur != PG_NOW) go_page(PG_NOW, 0);
+        bsp_display_unlock();
+    } else {
+        nav_open_music();   // opens on Now playing, over any other app
+    }
+    s_as_home = true;
+    ESP_LOGI(TAG, "dimmed with Sonos playing: Now playing");
+    return true;
+}
+
 void music_drop_pictures(void) { if (!s_open) pc_only(0); }   // keys are never 0: all of them
 
 static bool home_wanted(void)   // the chosen group playing (or paused < 5 min), or any room playing
@@ -1691,7 +1758,7 @@ void music_tick(void)
             now_fill();
             ctrl_fill();
             if (vp_open() && !s_vol_held) vp_refresh();
-            if (s_cur != PG_SPEAKERS || !lv_obj_get_scroll_y(s_spk_list)) spk_fill();
+            spk_fill();   // in place always; it re-sorts or rebuilds only when that's safe
             if (!*s_d->now.art) {
                 hide(s_art, true); hide(s_bg, true); hide(s_vp_bg, true);
                 if (s_bg_have) { s_bg_have = false; backdrop_tint(NULL, 0); }
