@@ -2399,18 +2399,25 @@ bool nav_show(const char *what)
         nav_home();
         return true;
     }
+    // the picker over Wi-Fi, for the swipe test (owner, 11 Dec 7:15: swiping, not only
+    // open/close); before the panel_close_now below, which would close the picker
+    if (!strncmp(what, "pal", 3) && strcmp(what, "pals")) {
+        ok = s_panel == s_pals;
+        if (ok && (!strcmp(what, "palnext") || !strcmp(what, "palprev"))) {
+            s_pal_go = what[3] == 'n' ? 1 : -1;
+            pal_glide_done(NULL);
+        } else if (ok && !strcmp(what, "palpick")) pals_choose_cb(NULL);
+        else ok = false;
+        bsp_display_unlock();
+        return ok;
+    }
     panel_close_now();
     stop_settle(SHEET_CHAT);
     apply_sheet(SHEET_CHAT, 0);
     if (!strcmp(what, "apps")) settle(SHEET_TRAY, true);
     else if (!strcmp(what, "chat")) tile_open(TILE_CHAT);
     else if (!strcmp(what, "pals")) tile_open(TILE_PALS);
-    // the picker over Wi-Fi, for the swipe test (owner, 11 Dec 7:15: swiping, not only open/close)
-    else if ((!strcmp(what, "palnext") || !strcmp(what, "palprev")) && s_panel == s_pals) {
-        s_pal_go = what[3] == 'n' ? 1 : -1;
-        pal_glide_done(NULL);
-    }
-    else if (!strcmp(what, "palpick") && s_panel == s_pals) pals_choose_cb(NULL);
+
     else if (!strcmp(what, "settings")) tile_open(TILE_SETTINGS);
     else if (!strcmp(what, "sound")) { tile_open(TILE_SETTINGS); m_show(3 /* MP_SOUND */); lv_obj_scroll_to_y(s_set_scroll, 260, LV_ANIM_OFF); }
     else if (!strcmp(what, "watching")) { bsp_display_unlock(); nav_home(); bsp_display_lock(-1); tile_open(TILE_WATCH); }

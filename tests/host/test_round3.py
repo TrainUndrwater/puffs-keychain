@@ -256,5 +256,6 @@ class PalsSwipeOverWifi(unittest.TestCase):
     """palnext/palprev/palpick drive the picker for the swipe test (owner, 11 Dec 7:15)."""
     def test_commands(self):
         nav = (ROOT / "firmware/main/nav.c").read_text()
-        self.assertIn('!strcmp(what, "palnext") || !strcmp(what, "palprev")) && s_panel == s_pals', nav)
-        self.assertIn('!strcmp(what, "palpick") && s_panel == s_pals) pals_choose_cb(NULL);', nav)
+        i = nav.index('if (!strncmp(what, "pal", 3) && strcmp(what, "pals"))')
+        self.assertLess(i, nav.index("panel_close_now();\n    stop_settle(SHEET_CHAT);"))   # 7:40: it closed the picker first
+        self.assertIn('else if (ok && !strcmp(what, "palpick")) pals_choose_cb(NULL);', nav)
