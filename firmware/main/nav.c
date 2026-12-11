@@ -1404,7 +1404,7 @@ static void notes_tick(bool rec)
 #define CHAT_TAIL_UP    24                               // where the tail leaves the bubble's side
 #define CHAT_CONV_GAP_MS (30 * 60 * 1000)                // a pause this long starts a new conversation
 
-enum { KIND_NONE, KIND_HINT, KIND_TIME, KIND_YOU, KIND_PAL, KIND_CARD };
+enum { KIND_NONE, KIND_HINT, KIND_TIME, KIND_YOU, KIND_PAL, KIND_CARD, KIND_ACT };
 
 static lv_font_t s_chat_font;      // CHAT_FONT_BASE + fallback for curly quotes, ellipsis, degree
 static int s_bubble_r;             // corner radius: half a one-line bubble
@@ -1489,6 +1489,7 @@ static void regroup(void)
                 : k == KIND_TIME    ? CHAT_GAP_TIME
                 : prev == KIND_TIME ? CHAT_GAP_AFTER_TIME
                 : k == KIND_CARD || prev == KIND_CARD ? 22   // clear space around the weather card (owner, 10 Dec)
+                : k == KIND_ACT     ? 10   // the No / Yes pills, just under their message
                 : prev == k         ? CHAT_GAP_SAME : CHAT_GAP_GROUP;
         if (lv_obj_get_style_margin_top(row, 0) != gap) lv_obj_set_style_margin_top(row, gap, 0);
         if (k == KIND_YOU || k == KIND_PAL) {
@@ -1968,7 +1969,7 @@ static void make_room(void)
         uint32_t at = kind_of(lv_obj_get_child(s_chat_list, 0)) == KIND_TIME ? 1 : 0;
         lv_obj_t *c;
         if ((c = lv_obj_get_child(s_chat_list, at)) && kind_of(c) == KIND_YOU) lv_obj_delete(c);
-        while ((c = lv_obj_get_child(s_chat_list, at)) && (kind_of(c) == KIND_PAL || kind_of(c) == KIND_CARD)) lv_obj_delete(c);
+        while ((c = lv_obj_get_child(s_chat_list, at)) && (kind_of(c) == KIND_PAL || kind_of(c) == KIND_CARD || kind_of(c) == KIND_ACT)) lv_obj_delete(c);
         if (at && kind_of(lv_obj_get_child(s_chat_list, 1)) != KIND_YOU) lv_obj_delete(lv_obj_get_child(s_chat_list, 0));
         s_chat_count--;
     }
@@ -2097,6 +2098,81 @@ void nav_chat_released(void)
     chat_touched();
     if (s_turn == TURN_LISTENING) start_reply();   // the typing dots under your words
     bsp_display_unlock();
+}
+
+// ---- Watching alerts in the chat (owner, 11 Dec 6:18: one chat for everything)
+typedef struct { char id[24], word[24]; lv_obj_t *row; } chat_pill_t;
+static char s_tap_id[24], s_tap_word[24];
+static volatile bool s_tap_new;
+static void chat_pill_free_cb(lv_event_t *e) { free(lv_event_get_user_data(e)); }
+static void chat_pill_cb(lv_event_t *e)
+{
+    chat_pill_t *p = lv_event_get_user_data(e);
+    if (!p || s_tap_new) return;
+    // both pills go grey and stop taking taps: the answer is in
+    uint32_t n = lv_obj_get_child_count(p->row);
+    for (uint32_t i = 0; i < n; i++) {
+        lv_obj_t *b = lv_obj_get_child(p->row, i);
+        lv_obj_remove_flag(b, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_opa(b, b == lv_event_get_target(e) ? LV_OPA_70 : LV_OPA_20, 0);
+    }
+    strlcpy(s_tap_id, p->id, sizeof(s_tap_id));
+    strlcpy(s_tap_word, p->word, sizeof(s_tap_word));
+    s_tap_new = true;
+    ESP_LOGI("nav", "chat pill tapped: %s on %s", p->word, p->id);
+    app_post(EV_CHAT_TAP, 0);
+}
+static void chat_pill(lv_obj_t *row, const char *id, const char *word, uint32_t color)
+{
+    lv_obj_t *b = box(row, LV_SIZE_CONTENT, 56, 28, color);
+    lv_obj_set_style_min_width(b, 120, 0);
+    lv_obj_set_style_pad_hor(b, 26, 0);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(b, 8);
+    lv_obj_t *l = label(b, &inter_semibold_22, 0xFFFFFF, word);
+    lv_obj_center(l);
+    chat_pill_t *p = calloc(1, sizeof(*p));
+    if (!p) return;
+    strlcpy(p->id, id, sizeof(p->id));
+    strlcpy(p->word, word, sizeof(p->word));
+    p->row = row;
+    lv_obj_add_event_cb(b, chat_pill_cb, LV_EVENT_CLICKED, p);
+    lv_obj_add_event_cb(b, chat_pill_free_cb, LV_EVENT_DELETE, p);
+}
+bool nav_chat_alert(const char *id, const char *text, const char *no, const char *yes)
+{
+    if (!id || !text || (!*text && !(no && *no) && !(yes && *yes))) return false;
+    bsp_display_lock(-1);
+    if (s_turn != TURN_NONE || (s_live && s_live_shown < s_live_len)) { bsp_display_unlock(); return false; }
+    chat_touched();
+    live_flush();
+    if (*text) {   // empty: only the pills, under the reply already there (a watch's plan)
+        make_room();
+        maybe_timestamp();
+        s_chat_count++;   // an exchange of its own: the oldest go first (make_room)
+        bubble(text, false);
+    }
+    if ((no && *no) || (yes && *yes)) {
+        lv_obj_t *row = chat_row(KIND_ACT);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(row, 12, 0);
+        if (no && *no) chat_pill(row, id, no, 0xFF453A);    // every no is red,
+        if (yes && *yes) chat_pill(row, id, yes, 0x30D158); // every yes green (owner, 9 Dec)
+    }
+    regroup();
+    scroll_newest();
+    bsp_display_unlock();
+    ESP_LOGI("nav", "alert %s in the chat (%d chars)", id, (int)strlen(text));
+    return true;
+}
+bool nav_chat_take_tap(char *id, size_t idn, char *word, size_t wn)
+{
+    if (!s_tap_new) return false;
+    strlcpy(id, s_tap_id, idn);
+    strlcpy(word, s_tap_word, wn);
+    s_tap_new = false;
+    return true;
 }
 
 void nav_chat_show(void)

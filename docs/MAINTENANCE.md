@@ -53,7 +53,7 @@ How a change reaches the keychain (owner, 11 Dec 6:37; replaces the per-topic te
 | 7 | Invites ask "Should I accept on your behalf?" | Needs a bridge restart | Waiting |
 | 8 | A draft turn with no words adds nothing and stops listening | 6:26 PM | Waiting |
 | 9 | Picking a chime shows only the dots until it plays | 6:26 PM | Waiting |
-| 10-15 | Chat-only Watching (feature/chat-only-watching, 100065d): built, gate passed, not yet merged into dev; needs a bridge restart with its flash | - | Not flashed |
+| 10-15 | Chat-only Watching (merged into dev from feature/chat-only-watching): needs a bridge restart with its flash | - | Not flashed |
 
 ## Flash changelog
 

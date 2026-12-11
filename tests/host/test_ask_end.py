@@ -207,8 +207,9 @@ class SourceGuards(unittest.TestCase):
         self.assertIn('label(s_incog_pill, &inter_regular_26, 0x8E8E93, "Incognito")', nav)
         self.assertIn('s_sb_pct = label(s_sb, &inter_regular_26', nav)
         self.assertIn('lv_obj_t *l = label(r, &inter_regular_26, M_LABEL, name);', nav)
-        self.assertIn('s_card_q = label(s_card_body, &inter_regular_26', watch)
-        self.assertIn('s_dr_body = label(s_dr_scroll, &inter_regular_26', watch)
+        # alerts and drafts are chat bubbles now (owner, 11 Dec 6:18): the chat's own font
+        self.assertIn("bubble(text, false);", nav[nav.index("bool nav_chat_alert("):])
+        self.assertIn('lv_obj_t *ln = label(s_list, &inter_regular_26', watch)   # a watch's page
         self.assertIn('lv_obj_set_style_text_font(s_heard, &inter_regular_26, 0);', avatar)
 
     def test_chat_text_regular_24_not_bold(self):
@@ -233,10 +234,15 @@ class SourceGuards(unittest.TestCase):
         # wrapping at 340 px but its words wrap at 308 (16 px padding each side), so a
         # long question had one line more than its bubble. Model LVGL's sizing and check
         # the fix (fixed width past 340) gives the bubble every line.
-        import re
-        watch = (ROOT / "firmware/main/watch.c").read_text()
-        self.assertIn("fit_bubble(s_card_q, 340);", watch)
-        self.assertIn("lv_obj_set_width(l, sz.x + pad > max_w ? max_w : LV_SIZE_CONTENT);", watch)
+        # Since 11 Dec 6:18 an alert is a chat bubble: the padding is on the bubble, and
+        # the label's own width limit already leaves it out, so it is sized and drawn
+        # at the same width.
+        nav = (ROOT / "firmware/main/nav.c").read_text()
+        b = nav[nav.index("static lv_obj_t *bubble(const char *text, bool you)"):]
+        b = b[:b.index("\n}\n")]
+        self.assertIn("lv_obj_set_style_pad_hor(b, CHAT_PAD_H, 0);", b)          # on the box
+        self.assertIn("lv_obj_set_style_max_width(l, CHAT_BUBBLE_MAX - 2 * CHAT_PAD_H, 0);", b)
+        self.assertNotIn("pad_hor(l", b)                                        # never on the label
         def lines(text, width, cw=13):   # greedy word wrap, ~13 px a character at 26 px
             n, line = 1, ""
             for w in text.split():
@@ -262,25 +268,20 @@ class SourceGuards(unittest.TestCase):
                    "and they're still looking for two more helpers for the lemonade stand and the "
                    "cleanup afterwards. Want me to add it to your calendar and reply that you can help?")
         self.assertGreater(size, len(fixture.encode()) * 2, "room for a long question")
-        self.assertIn("s_card_q = label(s_card_body,", watch)       # inside the scroll area
-        self.assertIn("lv_obj_set_scroll_dir(s_card_body, LV_DIR_VER);", watch)
-        self.assertIn("at(s_card_no, 233 - w / 2 - 10, 400);", watch)   # buttons stay put, on the card
+        # the whole question goes into the chat, which scrolls (owner, 11 Dec 6:18)
+        self.assertIn('char id[24] = "", q[640];', watch)
+        self.assertIn('nav_chat_alert(id, q, "No", "Yes")', watch)
         self.assertIn("#define WBUF 16384", watch)                  # twelve whole items still parse
 
     def test_empty_draft_turn_adds_nothing(self):
         # 11 Dec 6:16: after a draft change, two turns with no words each replayed Puffs' last
-        # reply (three white bubbles of the same message). An empty turn now adds no bubble,
-        # says nothing and stops listening, like hearing nothing at all.
+        # reply (three white bubbles of the same message). Since 6:18 the draft conversation
+        # is the chat's own turn, so Watching has no listening path left to replay anything.
         watch = (ROOT / "firmware/main/watch.c").read_text()
-        i = watch.index("bool empty = !card && got > 0")
-        j = watch.index("if (!card) {\n                const cJSON *hd = ", i)
-        empty_path = watch[i:j]
-        self.assertNotIn("say(", empty_path)            # nothing replayed
-        self.assertNotIn("s_cv_new = true", empty_path) # no bubble
-        self.assertNotIn("J_VOICE", empty_path)         # no listening again
-        self.assertIn("s_dr.nchanged = -1", empty_path) # back to the draft's buttons
-        # and a real turn still answers and listens again
-        self.assertIn('if (k != \'c\') say(j.id, "said");', watch)
+        self.assertNotIn("/watch/voice", watch)
+        self.assertNotIn('"said"', watch)
+        self.assertIn("bool watch_wants_boot(void) { return false; }", watch)
+        self.assertIn("bool watch_listening(void) { return false; }", watch)
 
     def test_chime_pick_waits_with_dots(self):
         # 11 Dec 6:24: between tapping a chime and hearing it, only the bouncing dots;

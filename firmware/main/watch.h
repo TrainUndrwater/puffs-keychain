@@ -1,11 +1,11 @@
-// Watching: the "waiting on you" queue from the Mac (mail and to-do).
+// Watching: the "waiting on you" queue from the Mac (mail and to-do), and your watches.
 //
 // The bridge checks mail and the to-do list every few minutes and keeps a
 // short queue of items that need you. Here: an orange count badge on home,
-// the item card (the pal asks, No / Yes, swipe left to skip, BOOT to answer
-// by voice), the draft view (Change by voice, Looks good) and the Watching
-// app (the queue, drafts and settings). Puffs never sends mail: a yes makes
-// one draft in your mail account, and you send it yourself.
+// and the Watching app (the queue, your watches with Pause / Delete, settings).
+// Every conversation is in Messages (owner, 11 Dec 6:18): an alert arrives there
+// as Puffs' message with No / Yes, a yes writes the draft there and you change it
+// there by voice, and watches are set up there. Puffs never sends mail.
 #pragma once
 #include <stdbool.h>
 #include "lvgl.h"

@@ -382,8 +382,9 @@ class Watcher:
                       "to": i["to_name"], "age_min": int((now - i["ts"]) / 60),
                       "kind": "hit" if i.get("watch") and not i.get("to_addr") else ""}
                      for i in self.state["items"] if i.get("snooze_until", 0) <= now and not i.get("chat_draft")]
-            watches = [{"id": w["id"], "title": w["title"], "line": self._w_short(w), "status": self.watch_line(w["id"])}
-                       for w in self.state["watches"] if w["status"] == "active"]
+            watches = [{"id": w["id"], "title": w["title"], "line": self._w_short(w), "status": self.watch_line(w["id"]),
+                        "paused": w["status"] == "paused"}
+                       for w in self.state["watches"] if w["status"] in ("active", "paused")]
             drafts = [{"title": d["title"], "to": d["to_name"], "done": d.get("done", False),
                        "age_min": int((now - d["ts"]) / 60)} for d in self.state["drafts"][-10:]][::-1]
             return {"count": len(items), "items": items[:12], "drafts": drafts, "watches": watches[:WATCH_MAX],
@@ -643,6 +644,47 @@ class Watcher:
             self._save()
         log(f"watch stopped: {wid}")
         return len(self.state["watches"]) < n
+
+    def alerts_for_brain(self) -> tuple[str, set]:
+        """Alerts waiting on the person, for the chat (owner, 11 Dec: all conversation in one
+        chat). Returns (text for the brain, addresses a reply may go to)."""
+        now = time.time()
+        with self.lock:
+            items = [dict(i) for i in self.state["items"]
+                     if not i.get("chat_draft") and i.get("snooze_until", 0) <= now]
+            shown = self.state.get("chat_shown") or {}
+        if not items:
+            return "", set()
+        addrs, parts = set(), []
+        for i in items[:8]:
+            if i.get("to_addr"):
+                addrs.add(i["to_addr"].lower())
+            just = shown.get("id") == i["id"] and now - shown.get("at", 0) < 600
+            parts.append(f"- {i['id']}{' (JUST SHOWN in the chat: a bare yes/no/change answers THIS one)' if just else ''}: "
+                         f"asked \"{i['question']}\"; about: {_short(i.get('context') or i['title'], 600)}"
+                         + (f"; reply to {i.get('to_name') or ''} <{i['to_addr']}>, subject \"{i.get('subject') or ''}\""
+                            if i.get("to_addr") else ""))
+        return ("Alerts waiting on the user (they arrive in this chat as your messages with No and Yes):\n"
+                + "\n".join(parts) + "\nA yes to a mail alert: write the reply with draft_email in their voice "
+                "(the draft then shows here for changes; nothing is ever sent), then alert_done(id). For an "
+                "invitation a yes means a reply accepting it. A no, or 'handled': alert_done(id) and a short "
+                "'Okay.' Never answer an alert they didn't mean.", addrs)
+
+    def mark_chat_shown(self, iid: str) -> None:
+        with self.lock:
+            self.state["chat_shown"] = {"id": iid, "at": time.time()}
+
+    def pause(self, wid: str, on: bool) -> bool:
+        """Pause or resume a watch from the Watching app (owner, 11 Dec 6:18): a paused
+        watch keeps its place in the list but isn't checked."""
+        with self.lock:
+            w = self._w(wid)
+            if not w or w["status"] not in ("active", "paused"):
+                return False
+            w["status"] = "paused" if on else "active"
+            self._save()
+        log(f"watch {'paused' if on else 'resumed'}: {wid}")
+        return True
 
     def list_for_brain(self) -> str:
         with self.lock:

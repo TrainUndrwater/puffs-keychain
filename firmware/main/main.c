@@ -833,6 +833,32 @@ void app_main(void)
                 break;
             case EV_SYNC_ACTIVE: syncing = true; break;
             case EV_SYNC_IDLE: syncing = false; break;
+            case EV_CHAT_TAP: {   // No / Yes under an alert in Messages: the word is your turn (owner, 11 Dec 6:18)
+                char tid[24], word[24];
+                if (!nav_chat_take_tap(tid, sizeof(tid), word, sizeof(word))) break;
+                if (talk != TALK_IDLE || audio_note_active()) { ESP_LOGW(TAG, "tap on %s while busy: ignored", tid); break; }
+                ask_tap = false;
+                ask_tap_started = true;   // a failure says so (it's never a false wake)
+                ask_chat_was_open = true;
+                ask_dismissed = false;
+                ask_by_voice = false;
+                ask_heard_voice = false;
+                ask_handsfree = false;
+                ask_home = false;
+                home_conv_until = 0;
+                reply_until = 0;
+                ask_started = now_ms();
+                ambient_before_talk = audio_ambient_enabled();
+                audio_set_ambient(false);
+                if (talk_start_text(word, tid)) {
+                    s_draft_until = 0;
+                    talk = TALK_WAITING;
+                    nav_chat_listen();     // your bubble...
+                    nav_chat_released();  // ...and Puffs' typing dots under it
+                    ESP_LOGI(TAG, "ask: tapped %s on %s", word, tid);
+                } else audio_set_ambient(ambient_before_talk);
+                break;
+            }
             }
         }
 
@@ -1002,9 +1028,10 @@ void app_main(void)
                 static char prop_shown[16];
                 const char *wid = talk_result_watch();
                 if (*wid && strcmp(wid, prop_shown) && talk == TALK_IDLE && nav_chat_open()) {
-                    // in the chat: never taken out of it (owner, 10 Dec); the plan is in Puffs' reply
+                    // in the chat: never taken out of it (owner, 10 Dec); the plan is in Puffs' reply,
+                    // Cancel / Watch it go under it (owner, 11 Dec 6:18: all of it in the chat)
                     strlcpy(prop_shown, wid, sizeof(prop_shown));
-                    ESP_LOGI(TAG, "watch %s proposed while in the chat: left for Watching, the chat stays", wid);
+                    watch_propose(wid, talk_heard(), talk_result_plan());
                 } else if (*wid && strcmp(wid, prop_shown) && talk == TALK_IDLE && !avatar_reply_busy() && !ask_dismissed) {
                     strlcpy(prop_shown, wid, sizeof(prop_shown));
                     avatar_talk_clear();

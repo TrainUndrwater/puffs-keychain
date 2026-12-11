@@ -1559,6 +1559,13 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 return
             # Incognito on the keychain: no voice at all, so none is made (owner, 10 Dec)
             self._silent = self.headers.get("X-Puffs-Silent", "") == "1"
+            # a tap in Messages (No / Yes under an alert, owner 11 Dec): words, not audio
+            typed = urllib.parse.unquote(self.headers.get("X-Puffs-Text", ""))[:200].strip()
+            if typed:
+                self._read_body()
+                with lock:
+                    self._answer(b"", typed=typed, about=self.headers.get("X-Puffs-Alert", "")[:24])
+                return
             live.start(sid)
             try:
                 body = self._read_body(lambda data: live.feed(sid, data))
@@ -1624,6 +1631,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                             "q": wq or (it or {}).get("question", "")}.get(what, "")
                     if not text:
                         return self._reply(404, b"nothing to say")
+                    if what == "q" and it and (q.get("chat") or [""])[0] == "1":
+                        watcher.mark_chat_shown(iid)   # shown in Messages: a bare "yes" answers this one
                     pcm = _watch_lines.get(text) or synthesize_pcm(cfg, text)
                     if what not in ("q", "said"):
                         _watch_lines[text] = pcm
@@ -1646,6 +1655,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                         return js({"ok": saved, "saved": saved, "count": watcher.summary()["count"]})
                     elif a in ("cancel", "stop"):
                         watcher.stop(iid)
+                    elif a in ("pause", "resume"):   # the Watching app's Pause (owner, 11 Dec 6:18)
+                        watcher.pause(iid, a == "pause")
                     elif a == "keep":
                         pass
                     elif a == "yes":   # a watch hit: do the step it offered (never buys or sends)
@@ -1788,21 +1799,25 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 self._frame(b"W", f"{ms}\t{device_text(shown)}".encode()[:400])
             self._frame(b"A", pcm)
 
-        def _answer(self, body: bytes):
+        def _answer(self, body: bytes, typed: str = "", about: str = ""):
             """Transcribe, then stream the spoken answer a sentence at a time.
             The headers go out as soon as the question is transcribed, carrying
             what was heard, so the keychain can show it while Claude thinks."""
             t0 = time.time()
             threading.Thread(target=warm_voice, args=(cfg,), daemon=True).start()   # reload if idle-unloaded
-            try:
-                with tempfile.NamedTemporaryFile(suffix=".wav") as f:
-                    f.write(body)
-                    f.flush()
-                    question = puffs_sync.transcribe(cfg, Path(f.name))
-            except Exception as e:  # keep serving; tell the keychain it failed
-                log(f"error: {e}")
-                return self._reply(500, str(e).encode()[:200])
-            log(f"you: {question}  ({time.time() - t0:.1f}s to transcribe)")
+            if typed:   # a tap: the button's word is what you said
+                question = typed
+                log(f"you (tapped{' on ' + about if about else ''}): {question}")
+            else:
+                try:
+                    with tempfile.NamedTemporaryFile(suffix=".wav") as f:
+                        f.write(body)
+                        f.flush()
+                        question = puffs_sync.transcribe(cfg, Path(f.name))
+                except Exception as e:  # keep serving; tell the keychain it failed
+                    log(f"error: {e}")
+                    return self._reply(500, str(e).encode()[:200])
+                log(f"you: {question}  ({time.time() - t0:.1f}s to transcribe)")
 
             self.send_response(200)
             self.send_header("Content-Type", "application/x-puffs-frames")
@@ -1843,7 +1858,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     del TEST_HEARD[:-200]
                     parts = test_mock_stream(question) if question else iter([("say", "Sorry, I didn't catch that.")])
                 else:
-                    parts = brain.ask_stream(question) if question else iter([("say", "Sorry, I didn't catch that.")])
+                    said = f"{question} (tapped under the alert {about})" if typed and about else question
+                    parts = brain.ask_stream(said) if question else iter([("say", "Sorry, I didn't catch that.")])
                 for kind, value in parts:
                     if kind == "pose":   # Claude is doing work, not talking: laptop pose
                         self._frame(b"P", str(value).encode())

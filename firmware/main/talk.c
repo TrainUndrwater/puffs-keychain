@@ -37,6 +37,7 @@ static char s_show[96];
 static char s_caption[2][400];          // double buffer: readers get a stable copy
 static volatile int s_cap_idx;
 static char s_session[17];
+static char s_typed[24], s_typed_alert[24];   // a tapped turn: the word and the alert it answers
 static char s_res_show[48], s_res_state[12];
 static char s_res_watch[16], s_res_plan[168];   // a watch to confirm: its id and the whole plan line
 static char s_res_draft[24];   // an email draft written this turn: shown to review (owner, 11 Dec)
@@ -350,6 +351,35 @@ static void talk_task(void *arg)
     // acting on it, so later failures are never sent twice.
     esp_http_client_handle_t c = NULL;
     bool caption_up = false;
+    if (*s_typed) {   // a tap: no audio, the word is the turn (owner, 11 Dec 6:18)
+        esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = REPLY_WAIT_MS, .buffer_size = 4096 };
+        sync_http_tls(&cfg);
+        c = esp_http_client_init(&cfg);
+        esp_http_client_set_header(c, "Content-Type", "audio/wav");
+        sync_http_auth(c, HTTP_METHOD_POST, url, true, &s_ask_seal);
+        esp_http_client_set_header(c, "X-Puffs-Session", s_session);
+        esp_http_client_set_header(c, "X-Puffs-Text", s_typed);
+        if (*s_typed_alert) esp_http_client_set_header(c, "X-Puffs-Alert", s_typed_alert);
+        if (audio_incognito()) esp_http_client_set_header(c, "X-Puffs-Silent", "1");
+        ESP_LOGI(TAG, "ask: tapped \"%s\" on %s", s_typed, *s_typed_alert ? s_typed_alert : "-");
+        s_typed[0] = 0;
+        if (!sync_connected() || esp_http_client_open(c, -1) != ESP_OK) {
+            fail_why(sync_connected() ? "unreachable" : "wifi", sync_connected() ? "Couldn't reach your Mac. Try again." : "Not on Wi-Fi. Try again in a moment.");
+        } else if (!send_chunk(c, NULL, 0)) {
+            fail_why("upload", "Couldn't send that to your Mac. Try again.");
+        } else {
+            s_t_sent = esp_timer_get_time() / 1000;
+            int len = esp_http_client_fetch_headers(c);
+            int status = esp_http_client_get_status_code(c);
+            s_t_headers = esp_timer_get_time() / 1000;
+            if (len < 0) fail_why("no-answer", "Your Mac took too long. Try again.");
+            else if (status != 200) fail_why(status == 401 ? "auth" : "bridge-error",
+                                             status == 401 ? "Your Mac didn't accept the keychain. Check the token." : "Your Mac had a problem. Try again.");
+            else if (play_reply(c)) result = 1;
+            else fail_why("empty", "Puffs didn't answer. Try again.");
+        }
+        goto done;
+    }
     for (int attempt = 0; attempt < 2; attempt++) {
         if (attempt) {
             esp_http_client_close(c);
@@ -434,6 +464,7 @@ static void talk_task(void *arg)
         }
         break;
     }
+done:
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
     sync_http_done(&s_ask_seal);
@@ -485,6 +516,17 @@ bool talk_start(void)
         s_busy = false;
         return false;
     }
+    return true;
+}
+
+bool talk_start_text(const char *word, const char *alert)
+{
+    if (!word || !*word || s_busy) return false;
+    strlcpy(s_typed, word, sizeof(s_typed));
+    strlcpy(s_typed_alert, alert ? alert : "", sizeof(s_typed_alert));
+    s_released = true;   // nothing to stream
+    if (!talk_start()) { s_typed[0] = 0; return false; }
+    s_released = true;
     return true;
 }
 
