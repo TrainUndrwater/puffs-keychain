@@ -646,8 +646,10 @@ static void pill_build(lv_obj_t *parent, pill_t *pl)
     pill_show(pl);
 }
 
+static lv_obj_t *s_bright_val;   // "60%" at the right of the Brightness row, like Volume (owner, 11 Dec 6:30)
 static void bright_apply(int pct, bool done)
 {
+    if (s_bright_val) lv_label_set_text_fmt(s_bright_val, "%d%%", pct);
     if (!done) { bsp_display_brightness_set(pct); return; }
     nvs_handle_t n;
     if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) {
@@ -2937,6 +2939,7 @@ static void m_slider(lv_obj_t *pg, pill_t *pl)
     lv_obj_align(pl->track, LV_ALIGN_LEFT_MID, M_PAD + 46, 0);
     lv_obj_set_style_bg_color(pl->track, lv_color_hex(0x333333), 0);
     lv_obj_set_style_bg_color(pl->fill, lv_color_hex(0xBDBDBD), 0);
+    lv_obj_set_ext_click_area(pl->track, 20);   // a finger 20 px off the bar still drives it (owner, 11 Dec 6:30)
 }
 
 static void m_show(int page)
@@ -3008,12 +3011,15 @@ static void build_settings(void)
     // APPEARANCE
     pg = s_mpage[MP_LOOK] = m_page();
     m_title(pg, "Appearance", true);
-    m_row(pg, LV_SYMBOL_IMAGE, "Brightness", NULL);
+    r = m_row(pg, LV_SYMBOL_IMAGE, "Brightness", NULL);
     {
         nvs_handle_t n;
         uint8_t v = 100;
         if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "bright", &v); nvs_close(n); }
         s_bright_pill.pct = v < BRIGHT_MIN ? BRIGHT_MIN : v > 100 ? 100 : v;
+        char bt[8];
+        snprintf(bt, sizeof(bt), "%d%%", s_bright_pill.pct);
+        s_bright_val = m_value(r, bt, false);
         s_bright_pill.apply = bright_apply;
         m_slider(pg, &s_bright_pill);
     }

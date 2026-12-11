@@ -412,6 +412,9 @@ static void alert_words(const char *type, const char **no, const char **yes)
 }
 static char s_open_alert[24];   // the alert tapped in the stack: posted once Messages can take it
 // the chat may be mid-turn (then it waits)
+// tools/seed_test_watches.py's alerts: ids "test-…"; real ones never start so
+static bool is_test_alert(const char *id) { return !strncmp(id, "test-", 5); }
+
 static void post_alerts(void)
 {
     if (!*s_open_alert || !nav_chat_open() || talk_busy()) return;
@@ -420,7 +423,8 @@ static void post_alerts(void)
     for (int i = 0; i < s_d.n; i++)
         if (!strcmp(s_d.items[i].id, s_open_alert)) {
             strlcpy(id, s_d.items[i].id, sizeof(id));
-            strlcpy(q, s_d.items[i].question, sizeof(q));
+            // a test alert says so in Messages too (owner, 11 Dec 6:32: "flag which are tests")
+            snprintf(q, sizeof(q), "%s%s", is_test_alert(s_d.items[i].id) ? "TEST: " : "", s_d.items[i].question);
             strlcpy(type, s_d.items[i].type, sizeof(type));
             break;
         }
@@ -992,6 +996,16 @@ static void alert_card(lv_obj_t *parent, const witem_t *w)
     lv_obj_align(ic, LV_ALIGN_LEFT_MID, 0, 0);
     lv_obj_t *src = label(hd, CARD_HEAD_FONT, AC_GREY, alert_source(w));
     lv_obj_align(src, LV_ALIGN_LEFT_MID, 22 + 8, 0);
+    if (is_test_alert(w->id)) {   // a grey TEST tag after the source (owner, 11 Dec 6:32)
+        lv_obj_update_layout(src);
+        lv_obj_t *tag = box(hd, LV_SIZE_CONTENT, 20, 10, 0x48484A);
+        lv_obj_set_style_pad_hor(tag, 7, 0);
+        lv_obj_add_flag(tag, LV_OBJ_FLAG_EVENT_BUBBLE);
+        lv_obj_remove_flag(tag, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_t *tt = label(tag, &inter_semibold_15, 0xD1D1D6, "TEST");
+        lv_obj_center(tt);
+        lv_obj_align(tag, LV_ALIGN_LEFT_MID, 22 + 8 + lv_obj_get_width(src) + 8, 0);
+    }
     lv_obj_t *tm = label(hd, CARD_TIME_FONT, AC_GREY, alert_time(w->age, a, sizeof(a)));
     lv_obj_align(tm, LV_ALIGN_RIGHT_MID, 0, 0);
     // the words: two lines at most

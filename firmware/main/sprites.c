@@ -559,10 +559,13 @@ void sprites_set_voice(bool on)
 // and the pal (owner, 10 Dec, mockup arc-shadow-v2): black at 70%, 3 px left
 // and 6 px down, blurred ~5 px. Worked out once per size as an alpha mask;
 // each frame only copies it in under the band (no blur while drawing).
+// Stronger since 11 Dec 6:33 ("drop shadow underneath equalizer": it was there but
+// hard to see): 10 px down, 85%, a little softer. On pure black it can't show; over
+// the pal it does.
 #define V_SH_DX  (-3)
-#define V_SH_DY  6
-#define V_SH_R   4      // box blur radius; three passes, about a 4.5 px Gaussian
-#define V_SH_OPA 0.70f
+#define V_SH_DY  10
+#define V_SH_R   5      // box blur radius; three passes, about a 5.5 px Gaussian
+#define V_SH_OPA 0.85f
 static uint8_t *s_sh;   // w * h alpha
 static int s_sh_w, s_sh_h, s_sh_ox, s_sh_oy;
 

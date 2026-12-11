@@ -121,6 +121,28 @@ class Cards(unittest.TestCase):
         cm = (ROOT / "firmware/main/CMakeLists.txt").read_text()
         self.assertIn('"inter_regular_17.c" "inter_semibold_17.c"', cm)
 
+    def test_test_alerts_are_tagged(self):   # 6:32: tell tests from real alerts
+        self.assertIn('static bool is_test_alert(const char *id) { return !strncmp(id, "test-", 5); }', WATCH)
+        card = body(WATCH, "static void alert_card(")
+        self.assertIn('if (is_test_alert(w->id)) {', card)
+        self.assertIn('"TEST"', card)
+        self.assertIn('is_test_alert(s_d.items[i].id) ? "TEST: " : ""', body(WATCH, "static void post_alerts("))
+        seed = (ROOT / "tools/seed_test_watches.py").read_text()
+        self.assertIn('"id": f"test-a{n}"', seed)   # the seed's ids are what the tag keys on
+
+    def test_brightness_like_volume(self):   # 6:30: bigger touch area, a live percentage
+        self.assertIn("lv_obj_set_ext_click_area(pl->track, 20);", body(NAV, "static void m_slider("))
+        self.assertIn('if (s_bright_val) lv_label_set_text_fmt(s_bright_val, "%d%%", pct);', body(NAV, "static void bright_apply("))
+        self.assertIn("s_bright_val = m_value(r, bt, false);", NAV)
+
+    def test_arc_shadow_under_the_equalizer(self):   # 6:33: the shadow stays, and stronger
+        spr = (ROOT / "firmware/main/sprites.c").read_text()
+        for d in ("#define V_SH_DY  10", "#define V_SH_R   5", "#define V_SH_OPA 0.85f"):
+            self.assertIn(d, spr)
+        render = body(spr, "void sprites_voice_render(", "\n}\n")
+        self.assertIn("shadow_make(w, h, ox, oy)", render)
+        self.assertIn("memcpy(alpha, s_sh, (size_t)w * h);", render)   # drawn under the band
+
     def test_red_shrinks_with_its_slot(self):   # 10:27: red spilled over the cards sliding up
         sh = body(WATCH, "static void slot_h(", "\n}\n")
         self.assertIn("lv_obj_set_height(rv, v);", sh)
