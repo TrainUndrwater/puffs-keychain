@@ -195,8 +195,10 @@ static void panel_opened(lv_anim_t *a)
     s_prev_panel = NULL;
     anim_clock_log("panel slide");
 }
+static void pals_closed(void);
 static void panel_closed(lv_anim_t *a)
 {
+    if (a->var == s_pals) pals_closed();   // a panel, not a screen: no SCREEN_UNLOADED ever came
     lv_obj_add_flag(a->var, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_style_translate_y(a->var, 0, 0);
     sprites_hold(HOLD_PANEL, false);
@@ -1254,7 +1256,6 @@ static void pals_choose_cb(lv_event_t *e)
     }
 }
 
-static void pals_unloaded_cb(lv_event_t *e);
 static void build_pals(void)
 {
     s_pals = new_screen();
@@ -1291,7 +1292,6 @@ static void build_pals(void)
     lv_obj_move_foreground(s_pal_title);   // the name always draws above the pictures
     lv_obj_t *bar = box(s_pals, 90, 4, 2, 0x6A6662);
     at(bar, 233, 458);
-    lv_obj_add_event_cb(s_pals, pals_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
     lv_obj_add_event_cb(s_pals, pals_swipe_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(s_pals, pals_swipe_cb, LV_EVENT_RELEASED, NULL);
     lv_obj_add_event_cb(s_pals, pals_swipe_cb, LV_EVENT_PRESSING, NULL);
@@ -1323,9 +1323,9 @@ static void open_pals(void)
 // leaving the picker gives all its pictures back (~825 KB of PSRAM): they were kept
 // for good before, and the next big allocation (a backdrop, a screenshot, LVGL's
 // own) could then fail
-static void pals_unloaded_cb(lv_event_t *e)
+static void pals_closed(void)
 {
-    (void)e;
+    if (!s_pals_open) return;
     s_pals_open = false;
     for (int k = 0; k < 3; k++) lv_image_set_src(s_pal_img[k], NULL);
     for (int i = 0; i < PALS_MAX; i++) pal_free(i);

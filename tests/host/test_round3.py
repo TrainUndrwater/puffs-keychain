@@ -221,3 +221,18 @@ class IdleHome(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PalsFreedOnClose(unittest.TestCase):
+    """The Pals picker is a panel, not a screen: its pictures are freed in panel_closed
+    (11 Dec: the SCREEN_UNLOADED hook never fired, so the 6:27-6:44 freezes' memory stayed)."""
+    def test_freed_when_the_panel_closes(self):
+        src = (ROOT / "firmware/main/nav.c").read_text()
+        self.assertIn("if (a->var == s_pals) pals_closed();", src)
+        self.assertNotIn("LV_EVENT_SCREEN_UNLOADED", src)
+        self.assertRegex(src, r"static bool pal_wanted\(int i\)[\s\S]{0,300}s_pals_open && d <= 1")
+
+    def test_lvgl_traps_instead_of_spinning(self):
+        self.assertIn('CONFIG_LV_ASSERT_HANDLER_INCLUDE="../../../../main/lv_assert_trap.h"',
+                      (ROOT / "firmware/sdkconfig.defaults").read_text())
+        self.assertIn("__builtin_trap()", (ROOT / "firmware/main/lv_assert_trap.h").read_text())
