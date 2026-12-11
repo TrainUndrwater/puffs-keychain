@@ -198,6 +198,27 @@ const char *sp_service(const char *uri)
     return "other";
 }
 
+// A refused replay of a music-service link: most often the service's sign-in in Sonos has
+// expired (owner, 11 Dec 10:41: Apple Music's had, and every album said 800). False for radio
+// (TuneIn) and links with no service, which keep "Couldn't play that on <room>".
+bool sp_service_line(const char *uri, char *out, size_t n)
+{
+    if (n) out[0] = 0;
+    if (!uri) return false;
+    const char *s = sp_service(uri), *name;
+    if (!strcmp(s, "apple")) name = "Apple Music";
+    else if (!strcmp(s, "spotify")) name = "Spotify";
+    else {
+        const char *sid = strstr(uri, "sid=");
+        if (!sid) return false;
+        int v = atoi(sid + 4);
+        if (v == 254 || v == 303 || v == 333 || v <= 0) return false;   // TuneIn and friends: radio
+        name = "The music service";
+    }
+    snprintf(out, n, "%s didn't respond. Sign in again in the Sonos app", name);
+    return true;
+}
+
 bool sp_ssdp_ip(const char *reply, char *ip, size_t n)
 {
     if (n) ip[0] = 0;

@@ -41,6 +41,8 @@ const char *sp_play_mode(bool shuffle, const char *repeat);
 
 // "apple", "spotify" or "other" from a URI's sid.
 const char *sp_service(const char *uri);
+// "Apple Music didn't respond. Sign in again in the Sonos app" for a refused service link; false for radio.
+bool sp_service_line(const char *uri, char *out, size_t n);
 
 // The address in an SSDP answer's LOCATION header, if it's a Sonos ZonePlayer.
 bool sp_ssdp_ip(const char *reply, char *ip, size_t n);

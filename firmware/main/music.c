@@ -338,6 +338,15 @@ static bool newest_recent(char *id, size_t n)
 // a speaker's refusal, as a plain line on Now playing until the next update (details in the log)
 static void refused_line(const char *what)
 {
+    char svc[64];
+    if (!strcmp(what, "Couldn't play that") && sp_service_line(s_play_uri, svc, sizeof(svc))) {
+        xSemaphoreTake(s_mu, portMAX_DELAY);   // the service's sign-in, most likely (11 Dec 10:41)
+        snprintf(s_d->now.error, sizeof(s_d->now.error), "%s", svc);
+        s_d->now.ok = false;
+        s_d->fresh_now = true;
+        xSemaphoreGive(s_mu);
+        return;
+    }
     xSemaphoreTake(s_mu, portMAX_DELAY);
     const char *r = sd_room();   // the room it was sent to, as the chip shows it
     snprintf(s_d->now.error, sizeof(s_d->now.error), "%s%s%s", what, *r ? " on " : "", r);

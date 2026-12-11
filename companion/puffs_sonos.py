@@ -138,6 +138,8 @@ def tracks_from_queue(result: str) -> list[list[str]]:
         uri = html.unescape(res.group(1))
         if not re.search(r"[?&]sid=\d+", uri):   # only streamed songs (no local files, no line-in)
             continue
+        # as Sonos itself queues a song (11 Dec 10:42 capture): item id and parent "-1", the rest verbatim
+        item = re.sub(r'^<item\b[^>]*>', '<item id="-1" parentID="-1" restricted="true">', item)
         out.append([uri, DIDL_OPEN + item + "</DIDL-Lite>"])
         if len(out) >= TRACKS_MAX:
             break
@@ -179,6 +181,9 @@ def friendly(e: Exception, path: str, action: str = "", room: str = "") -> str:
     if "didn't answer" in msg or "No Sonos" in msg:
         return "The speakers didn't answer"
     if path == "/music/play":
+        svc = getattr(e, "service", "")
+        if svc:   # a music service's link refused: its sign-in in Sonos, most likely (owner, 11 Dec 10:41)
+            return f"{svc} didn't respond. Sign in again in the Sonos app"
         return f"Couldn't play that{on}"
     if path == "/music/room":
         return f"Couldn't change speakers{on}"
@@ -186,6 +191,20 @@ def friendly(e: Exception, path: str, action: str = "", room: str = "") -> str:
             "vol": "change the volume", "svol": "change the volume", "shuffle": "change shuffle",
             "repeat": "change repeat"}.get(action, "do that")
     return f"Couldn't {what}{on}"
+
+
+RADIO_SIDS = {"254", "303", "333"}   # TuneIn and friends
+
+
+def service_name(uri: str, meta: str = "") -> str:
+    """"Apple Music", "Spotify", "The music service" for a music-service link; "" for radio or none."""
+    s = service_of(uri, meta)
+    if s == "apple":
+        return "Apple Music"
+    if s == "spotify":
+        return "Spotify"
+    sid = re.search(r"[?&]sid=(\d+)", urllib.parse.unquote(uri or ""))
+    return "The music service" if sid and sid.group(1) not in RADIO_SIDS else ""
 
 
 def didl_for(title: str, item_id: str, cls: str, desc: str) -> str:
@@ -777,6 +796,14 @@ class Sonos:
 
     def play_entry(self, entry: dict, z: dict):
         """Play a recent or favorite the way the Sonos app replays a favorite."""
+        try:
+            self._play_entry(entry, z)
+        except SonosError as e:
+            if "didn't answer" not in str(e):   # the speaker said no: name the service, if it's one
+                e.service = service_name(entry.get("uri", ""), entry.get("meta", ""))
+            raise
+
+    def _play_entry(self, entry: dict, z: dict):
         z = self.current(z)
         c = self.coordinator(z)
         self.log(f"music: replay \"{entry.get('title', '')}\" in {z['name']}"

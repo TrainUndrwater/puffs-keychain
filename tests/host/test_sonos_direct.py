@@ -205,6 +205,24 @@ class Parse(unittest.TestCase):
         self.assertEqual([i["title"] for i in items], ["Album A", "List B", "Station C", "Album D"])
         self.assertTrue(all(i.get("meta", "") == "" and i["uri"] == "" for i in items))
 
+    def test_service_line_for_a_refused_replay(self):
+        # owner, 11 Dec 10:41: Apple Music's sign-in in Sonos had expired; the glass says so
+        L = self.lib
+        L.sp_service_line.restype = ctypes.c_bool
+        out = self.buf(n=64)
+        cases = [(b"x-rincon-cpcontainer:1004206calbum%3a1?sid=204&flags=8300&sn=1",
+                  b"Apple Music didn't respond. Sign in again in the Sonos app"),
+                 (b"x-rincon-cpcontainer:1006206cplaylist%3a1?sid=12&flags=8300&sn=1",
+                  b"Spotify didn't respond. Sign in again in the Sonos app"),
+                 (b"x-rincon-cpcontainer:x?sid=160&sn=1", b"The music service didn't respond. Sign in again in the Sonos app")]
+        for uri, line in cases:
+            self.assertTrue(L.sp_service_line(uri, out, 64), uri)
+            self.assertEqual(out.value, line[:63])
+        self.assertFalse(L.sp_service_line(b"x-sonosapi-stream:s1?sid=254&flags=8224", out, 64))   # radio
+        self.assertFalse(L.sp_service_line(b"x-file-cifs://nas/a.mp3", out, 64))
+        M = (FW / "music.c").read_text()
+        self.assertIn("sp_service_line(s_play_uri, svc, sizeof(svc))", M)
+
     def test_recents_json_as_python_writes_it(self):
         # 11 Dec 10:18: the bridge's json.dumps writes "id": "x" (spaces), the reader wanted "id":"x",
         # so every Recent tap went the Mac's way

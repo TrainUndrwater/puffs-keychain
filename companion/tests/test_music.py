@@ -778,7 +778,7 @@ class PlayFix(Base):
     def test_songs_kept_and_replayed_one_by_one_when_the_album_is_refused(self):
         self.s.later = lambda secs, fn: fn()
         self.s.topology()
-        song = "x-sonos-http:song%3a{}.mp4?sid=204&flags=8224&sn=1"
+        song = "x-sonos-http:song%3a{}.mp4?sid=204&flags=8232&sn=1"   # as Sonos queued them, 10:42
         self.fake.queue["10.9.9.11"] = [song.format(i) for i in range(1, 4)] + ["x-file-cifs://nas/a.mp3"]
         meta = self.META.replace("<DIDL-Lite>", ps.DIDL_OPEN)
         live = {"enq_uri": self.ALBUM, "enq_meta": meta}
@@ -786,6 +786,8 @@ class PlayFix(Base):
         r = self.s.state["recents"][0]
         self.assertEqual([u for u, _ in r["tracks"]], [song.format(i) for i in range(1, 4)])   # streamed songs only
         self.assertIn("<dc:title>Song 1</dc:title>", r["tracks"][0][1])
+        self.assertIn('<item id="-1" parentID="-1" restricted="true">', r["tracks"][0][1])
+        self.assertNotIn("<desc", r["tracks"][0][1])   # Sonos's own song form has none
         self.assertTrue(r["tracks"][0][1].startswith("<DIDL-Lite"))
         self.assertNotIn("tracks", self.s.recents_out(play_info=True)["items"][0])   # never sent to the keychain
         self.fake.refuse_containers = True
@@ -798,6 +800,27 @@ class PlayFix(Base):
     def test_tracks_from_queue_caps(self):
         res = "".join(f'<item id="Q:0/{i}"><res>x-sonos-http:s{i}.mp4?sid=204&amp;sn=1</res></item>' for i in range(80))
         self.assertEqual(len(ps.tracks_from_queue(res)), ps.TRACKS_MAX)
+
+    def test_refused_service_link_says_sign_in_again(self):
+        # owner, 11 Dec 10:41: the Apple Music sign-in in Sonos had expired; say so
+        self.s.topology()
+        self.fake.refuse_containers = True
+        with self.assertRaises(ps.SonosError) as cm:
+            self.s.play_entry(self.entry(), self.s.zone("Kitchen"))
+        self.assertEqual(ps.friendly(cm.exception, "/music/play", "", "Kitchen"),
+                         "Apple Music didn't respond. Sign in again in the Sonos app")
+        self.assertLessEqual(len("Apple Music didn't respond. Sign in again in the Sonos app"), 63)   # the glass's line
+        self.assertEqual(ps.service_name("x-sonos-spotify:spotify%3atrack%3a1?sid=12&sn=1"), "Spotify")
+        self.assertEqual(ps.service_name("x-rincon-cpcontainer:x?sid=160&sn=1"), "The music service")
+        self.assertEqual(ps.service_name("x-sonosapi-stream:s1?sid=254&flags=8224"), "")   # radio
+        self.assertEqual(ps.service_name("x-file-cifs://nas/a.mp3"), "")
+        e = ps.SonosError("AddURIToQueue: speaker said 500 (UPnP 800)")
+        self.assertEqual(ps.friendly(e, "/music/play", "", "Kitchen"), "Couldn't play that on Kitchen")   # no service known
+
+    def test_unanswered_service_link_is_not_blamed_on_sign_in(self):
+        self.s.topology()
+        e = ps.SonosError("Play: speaker didn't answer (timed out)")
+        self.assertEqual(ps.friendly(e, "/music/play"), "The speakers didn't answer")
 
     def test_friendly_lines(self):
         e = ps.SonosError("AddURIToQueue: speaker said 500 (UPnP 800)")
