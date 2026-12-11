@@ -45,10 +45,25 @@ How a change reaches the keychain (owner, 11 Dec). All of it is local git; nothi
 - Record it in the flash changelog:
   - Give the branch, its commit, the check list result, and "merged" or "dropped".
 
+## Open test batches
+
+Every test branch on the keychain, until it passes and is merged or is dropped. Kept current at every flash and merge.
+
+| Test branch | Flashed | Check list items | Status | Merged |
+|---|---|---|---|---|
+| test/font-everywhere-2026-12-11 | 11 Dec 6:13 PM | 1, 2, 3, 4 | Awaiting test | No |
+| test/alert-bubble-scroll-2026-12-11 | 11 Dec 6:13 PM, fixed 6:20 PM | 5 | Failed at 6:15, fixed, awaiting test | No |
+| test/chat-turn-chime-2026-12-11 | 11 Dec 6:13 PM | 6 | Awaiting test | No |
+| test/invite-accept-question-2026-12-11 | Bridge only, needs a bridge restart | 7 | Awaiting restart | No |
+| test/repeat-loop-2026-12-11 | 11 Dec 6:26 PM | 8 | Awaiting test | No |
+| test/chime-waiting-dots-2026-12-11 | 11 Dec 6:26 PM | 9 | Awaiting test | No |
+| feature/chat-only-watching | Not yet (being built) | 10 and on | Building | No |
+
 ## Flash changelog
 
 | When | Commit | What changed | Tests |
 |---|---|---|---|
+| 11 Dec 6:26 PM | test/batch-1210-evening 9332cc7 | Batch again: a draft turn with no words adds nothing (it replayed the last reply); a chime pick shows only the dots until it plays | tools/preflash.sh: all passed |
 | 11 Dec 6:20 PM | test/batch-1210-evening d804cf8 | Batch again: alert bubble fixed width past 340 px so its last line shows (6:13 build still clipped it); invite alerts ask "Should I accept on your behalf?" (bridge, needs a bridge restart) | tools/preflash.sh: all passed |
 | 11 Dec 6:13 PM | test/batch-1210-evening c28badd | Test batch: body text Inter Regular 26 everywhere; whole alert text in a scrolling area; chime on every listening start in Messages | tools/preflash.sh: all passed; device check list sent, results pending |
 | 11 Dec 6:00 PM | (this commit) | Chat text Inter Regular 24 (was Medium 22); swiping away an idle chat is silent; 30 s to answer a draft holds; a long dictation isn't cut when the Mac's words lag | tools/preflash.sh: all passed |
