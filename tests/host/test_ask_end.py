@@ -205,7 +205,7 @@ class SourceGuards(unittest.TestCase):
         nav, watch, avatar = ((fw / f).read_text() for f in ("nav.c", "watch.c", "avatar.c"))
         # 11 Dec 8:00 (on the card): one size up, Regular 28, for these; the chat stays 26
         self.assertIn("#define APP_LABEL_FONT (&inter_regular_28)", nav)
-        self.assertIn('label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Incognito")', nav)
+        self.assertIn('label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Silent")', nav)
         self.assertIn('s_sb_pct = label(s_sb, &inter_regular_26', nav)   # battery %: left as is (item 4)
         self.assertIn('lv_obj_t *l = label(r, &inter_regular_28, M_LABEL, name);', nav)
         # alerts and drafts are chat bubbles now (owner, 11 Dec 6:18): the chat's own font
