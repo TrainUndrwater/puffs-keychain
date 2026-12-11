@@ -427,10 +427,28 @@ class PlayingScreenWhite(unittest.TestCase):
     src = (Path(__file__).resolve().parents[2] / "firmware/main/music.c").read_text()
 
     def test_shuffle_repeat_always_white(self):
-        self.assertIn("LV_SYMBOL_SHUFFLE, &lv_font_montserrat_28, 0xFFFFFF, shuf_cb", self.src)
-        self.assertIn("LV_SYMBOL_LOOP, &lv_font_montserrat_28, 0xFFFFFF, rep_cb", self.src)
+        # 12:29: drawn as previous and next are (66 px buttons, Montserrat 36, white)
+        self.assertIn("66, 0, LV_SYMBOL_SHUFFLE, &lv_font_montserrat_36, 0xFFFFFF, shuf_cb", self.src)
+        self.assertIn("66, 0, LV_SYMBOL_LOOP, &lv_font_montserrat_36, 0xFFFFFF, rep_cb", self.src)
+        self.assertIn("66, 0, LV_SYMBOL_PREV, &lv_font_montserrat_36, 0xFFFFFF, prev_cb", self.src)
         self.assertNotIn("n->shuffle ? 0xFFFFFF : COL_GREY", self.src)
         self.assertNotIn("rep ? 0xFFFFFF : COL_GREY", self.src)
+
+    def test_now_playing_text_larger_lighter_soft_shadow(self):
+        # owner, 11 Dec 12:28 / 12:29 ("too heavy, less intense"): no band, a faint 1 px shadow copy
+        self.assertIn('s_sub = one_line(label(pg, &inter_regular_22, COL_SUBTEXT', self.src)
+        self.assertIn("#define COL_SUBTEXT 0xECECEC", self.src)
+        self.assertIn("lv_obj_set_style_text_opa(s_title_sh, SHADOW_OPA, 0);", self.src)
+        self.assertIn("#define SHADOW_OPA  90", self.src)
+        f = self.src[self.src.index("static void now_fill(void)"):]
+        f = f[:f.index("\n}\n")]
+        self.assertLess(f.index("set_text(s_title_sh, title);"), f.index("set_text(s_title, title);"))   # same tick: marquees in step
+        self.assertIn("set_text(s_sub_sh, sub);", f)
+        self.assertIn("hide(s_title_sh, none);", f)
+
+    def test_volume_track_lighter(self):
+        self.assertIn("lv_obj_set_style_bg_opa(*track, TRACK_OPA, 0);", self.src)
+        self.assertIn("label(s_vrow, &lv_font_montserrat_22, 0xFFFFFF, LV_SYMBOL_VOLUME_MAX)", self.src)
 
     def test_room_label_white_26(self):
         self.assertIn("s_ctl_room = one_line(label(pg, &inter_regular_26, 0xFFFFFF", self.src)   # the chat's size

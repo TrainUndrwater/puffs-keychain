@@ -36,6 +36,7 @@ LV_FONT_DECLARE(inter_semibold_22);
 LV_FONT_DECLARE(inter_semibold_20);
 LV_FONT_DECLARE(inter_semibold_17);
 LV_FONT_DECLARE(inter_regular_26);
+LV_FONT_DECLARE(inter_regular_22);
 LV_FONT_DECLARE(inter_semibold_15);
 LV_FONT_DECLARE(inter_regular_17);
 LV_FONT_DECLARE(inter_regular_15);
@@ -44,6 +45,9 @@ LV_FONT_DECLARE(inter_regular_15);
 #define COL_ROW     0x1C1C1E
 #define COL_CHIP    0x2C2C2E
 #define COL_TRACK   0x48484A
+#define COL_SUBTEXT 0xECECEC   // artist · album on Now playing (owner, 11 Dec 12:28)
+#define SHADOW_OPA  90         // ~35%: the text's faint shadow
+#define TRACK_OPA   95         // ~37% white: a slider's empty part
 #define COL_GREEN   0x30D158   // the selected room's check (every yes is green)
 #define COL_APPLE   0xFA2D48   // Apple Music's pink
 #define COL_SPOTIFY 0x1DB954   // Spotify's green
@@ -656,7 +660,7 @@ static int s_cur = PG_NOW;
 static float s_off = -PAGE_W * PG_NOW;   // the strip's x, px
 
 // Now playing
-static lv_obj_t *s_chip, *s_chip_l, *s_art, *s_art_ph, *s_title, *s_sub, *s_note;
+static lv_obj_t *s_chip, *s_chip_l, *s_art, *s_art_ph, *s_title, *s_sub, *s_note, *s_title_sh, *s_sub_sh;
 // Controls
 static lv_obj_t *s_bg, *s_ctl_room, *s_shuf, *s_play, *s_play_l, *s_prev, *s_next, *s_rep, *s_rep_dot, *s_rep_one, *s_shuf_dot;
 static lv_obj_t *s_vrow, *s_vtrack, *s_vfill, *s_vknob, *s_vpct;
@@ -797,12 +801,20 @@ static void build_now(lv_obj_t *pg)
     at(s_art, 233, 190);
     hide(s_art, true);
 
+    // title and artist · album over the blurred cover: larger, lighter, with a faint soft shadow
+    // (owner, 11 Dec 12:28; "less intense" 12:29): a black copy at ~35%, 1 px down, behind each.
+    // Both copies get their text in the same tick, so their marquees scroll together.
+    s_title_sh = one_line(label(pg, &inter_bold_28, 0x000000, ""), 340);
     s_title = one_line(label(pg, &inter_bold_28, 0xFFFFFF, ""), 340);
-    lv_obj_set_style_text_align(s_title, LV_TEXT_ALIGN_CENTER, 0);
-    at(s_title, 233, 334);
-    s_sub = one_line(label(pg, &inter_regular_17, COL_GREY, ""), 320);
-    lv_obj_set_style_text_align(s_sub, LV_TEXT_ALIGN_CENTER, 0);
-    at(s_sub, 233, 368);
+    s_sub_sh = one_line(label(pg, &inter_regular_22, 0x000000, ""), 330);
+    s_sub = one_line(label(pg, &inter_regular_22, COL_SUBTEXT, ""), 330);
+    lv_obj_t *t4[] = { s_title_sh, s_title, s_sub_sh, s_sub };
+    for (int i = 0; i < 4; i++) {
+        lv_obj_set_style_text_align(t4[i], LV_TEXT_ALIGN_CENTER, 0);
+        at(t4[i], 233, (i < 2 ? 334 : 370) + (i % 2 ? 0 : 1));   // the shadow: 1 px lower
+    }
+    lv_obj_set_style_text_opa(s_title_sh, SHADOW_OPA, 0);
+    lv_obj_set_style_text_opa(s_sub_sh, SHADOW_OPA, 0);
 
     s_note = one_line(label(pg, &inter_regular_17, COL_GREY, ""), 320);   // "No Sonos speakers found"
     lv_obj_set_style_text_align(s_note, LV_TEXT_ALIGN_CENTER, 0);
@@ -817,14 +829,19 @@ static void now_fill(void)
     hide(s_note, !none);
     hide(s_title, none);
     hide(s_sub, none);
+    hide(s_title_sh, none);
+    hide(s_sub_sh, none);
     if (none) set_text(s_note, *n->error ? n->error : "Looking for your speakers...");
     char g[64];
     group_label(g, sizeof(g));
     set_text(s_chip_l, g);
-    set_text(s_title, *n->title ? n->title : (*n->container ? n->container : "Not playing"));
+    const char *title = *n->title ? n->title : (*n->container ? n->container : "Not playing");
+    set_text(s_title_sh, title);
+    set_text(s_title, title);
     char sub[140];
     if (*n->artist && *n->container) snprintf(sub, sizeof(sub), "%s · %s", n->artist, n->container);
     else snprintf(sub, sizeof(sub), "%s", *n->artist ? n->artist : n->container);
+    set_text(s_sub_sh, sub);
     set_text(s_sub, sub);
 }
 
@@ -863,7 +880,8 @@ static void rep_cb(lv_event_t *e)   // off -> all -> one -> off
 #define KNOB 28
 static void slider_make(lv_obj_t *par, int w, lv_obj_t **track, lv_obj_t **fill, lv_obj_t **knob)
 {
-    *track = box(par, w, SL_H, LV_RADIUS_CIRCLE, COL_TRACK);
+    *track = box(par, w, SL_H, LV_RADIUS_CIRCLE, 0xFFFFFF);   // white at ~37%: shows on dark covers (owner, 12:29)
+    lv_obj_set_style_bg_opa(*track, TRACK_OPA, 0);
     lv_obj_remove_flag(*track, LV_OBJ_FLAG_SCROLLABLE);
     *fill = box(*track, SL_H, SL_H, LV_RADIUS_CIRCLE, 0xFFFFFF);
     lv_obj_align(*fill, LV_ALIGN_LEFT_MID, 0, 0);
@@ -894,10 +912,11 @@ static void build_ctrl(lv_obj_t *pg)
     lv_obj_set_style_text_align(s_ctl_room, LV_TEXT_ALIGN_CENTER, 0);
     at(s_ctl_room, 233, 52);
 
-    s_shuf = round_btn(pg, 183, 120, 56, 0, LV_SYMBOL_SHUFFLE, &lv_font_montserrat_28, 0xFFFFFF, shuf_cb, NULL);
+    // shuffle and repeat drawn as previous and next are: the same white, size and weight (owner, 12:29)
+    s_shuf = round_btn(pg, 178, 120, 66, 0, LV_SYMBOL_SHUFFLE, &lv_font_montserrat_36, 0xFFFFFF, shuf_cb, NULL);
     s_shuf_dot = box(s_shuf, 6, 6, LV_RADIUS_CIRCLE, 0xFFFFFF);   // on: white with a dot under it
     lv_obj_align(s_shuf_dot, LV_ALIGN_BOTTOM_MID, 0, 0);
-    s_rep = round_btn(pg, 283, 120, 56, 0, LV_SYMBOL_LOOP, &lv_font_montserrat_28, 0xFFFFFF, rep_cb, NULL);
+    s_rep = round_btn(pg, 288, 120, 66, 0, LV_SYMBOL_LOOP, &lv_font_montserrat_36, 0xFFFFFF, rep_cb, NULL);
     s_rep_dot = box(s_rep, 6, 6, LV_RADIUS_CIRCLE, 0xFFFFFF);
     lv_obj_align(s_rep_dot, LV_ALIGN_BOTTOM_MID, 0, 0);
     s_rep_one = box(s_rep, 18, 18, LV_RADIUS_CIRCLE, 0xFFFFFF);   // repeat one: a small "1"
