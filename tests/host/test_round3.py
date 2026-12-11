@@ -236,3 +236,17 @@ class PalsFreedOnClose(unittest.TestCase):
         self.assertIn('CONFIG_LV_ASSERT_HANDLER_INCLUDE="../../../../main/lv_assert_trap.h"',
                       (ROOT / "firmware/sdkconfig.defaults").read_text())
         self.assertIn("__builtin_trap()", (ROOT / "firmware/main/lv_assert_trap.h").read_text())
+
+
+class PalsBorrowStills(unittest.TestCase):
+    """The picker borrows the quick-ask stills' PSRAM while open, so all three of its
+    pictures fit (11 Dec 7:05: grey circles after 50 rounds)."""
+    def test_lent_on_open_returned_after_freeing(self):
+        nav = (ROOT / "firmware/main/nav.c").read_text()
+        self.assertRegex(nav, r"s_pals_open = true;\s*sprites_lend_stills\(true\);")
+        self.assertRegex(nav, r"pal_free\(i\);\s*sprites_lend_stills\(false\);")
+
+    def test_sprites_free_and_reload(self):
+        sp = (ROOT / "firmware/main/sprites.c").read_text()
+        self.assertIn("if (s_lend || !strcmp(s_talk_still_dir, s_dir)) return;", sp)
+        self.assertRegex(sp, r"if \(s_lend && \(s_talk_still\[0\] \|\| s_talk_still\[1\]\)\)[\s\S]{0,200}s_talk_still_dir\[0\] = 0;")

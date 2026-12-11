@@ -82,3 +82,4 @@ void sprites_voice_render(uint16_t *rgb, uint8_t *alpha, int w, int h, int ox, i
 // the pal's files after its folder was replaced.
 bool sprites_release_files(int timeout_ms);
 void sprites_reload(void);
+void sprites_lend_stills(bool on);   // the Pals picker borrows the quick-ask stills' PSRAM

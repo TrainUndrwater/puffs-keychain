@@ -690,6 +690,7 @@ static void stamp_overlay(uint8_t *buf, int w, int h)
 // frames, loaded into PSRAM beforehand, and the voice bars move by stamping
 // the shown frame again.
 static uint8_t *load_still_file(const char *path, int *w, int *h, bool player);
+static volatile bool s_lend;   // the Pals picker has the stills' PSRAM (sprites_lend_stills)
 static uint8_t *s_talk_still[2];          // SPR_LISTENING, SPR_THINKING (the laptop "One sec", owner 9 Dec)
 static char s_talk_still_dir[64];
 static sprite_state_t s_still_shown = SPR_COUNT;
@@ -735,7 +736,7 @@ bool sprites_head_corner(int *x, int *y)   // on the screen
 
 static void load_talk_stills(void)
 {
-    if (!strcmp(s_talk_still_dir, s_dir)) return;   // this pal's are loaded
+    if (s_lend || !strcmp(s_talk_still_dir, s_dir)) return;   // this pal's are loaded
     strlcpy(s_talk_still_dir, s_dir, sizeof(s_talk_still_dir));
     measure_head();
     static const sprite_state_t st[2] = { SPR_LISTENING, SPR_THINKING };
@@ -831,6 +832,10 @@ static void player_task(void *arg)
     int frame = 0, slot = 0;
     size_t frame_bytes = (size_t)s_w * s_h * 2;
     for (;;) {
+        if (s_lend && (s_talk_still[0] || s_talk_still[1])) {   // ~870 KB lent to the Pals picker
+            for (int i = 0; i < 2; i++) { heap_caps_free(s_talk_still[i]); s_talk_still[i] = NULL; }
+            s_talk_still_dir[0] = 0;   // loaded again after the picker closes
+        }
         // While a note records, the card belongs to the recorder: hold the
         // current frame instead of streaming 200 KB frames alongside it.
         if (s_close_req) {   // let go of every file so the folder can be renamed
@@ -1202,4 +1207,13 @@ void sprites_reload(void)
 {
     s_talk_still_dir[0] = 0;   // re-read the talk stills from the new files
     s_reopen = true;
+}
+
+// The Pals picker's three pictures need ~825 KB of PSRAM that the quick-ask stills
+// (listening, laptop) hold; with both, the picker's pictures failed to load (11 Dec,
+// 7:05: grey circles after 50 rounds). Lent while it's open, read again after.
+void sprites_lend_stills(bool on)
+{
+    s_lend = on;
+    for (int t = 0; on && t < 20 && (s_talk_still[0] || s_talk_still[1]); t++) vTaskDelay(pdMS_TO_TICKS(10));
 }

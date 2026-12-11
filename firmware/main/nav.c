@@ -1316,6 +1316,7 @@ static void open_pals(void)
     for (int i = 0; i < PALS_N; i++)
         if (strcmp(sprites_pal(), PAL_DIR[i]) == 0) s_pal_i = i;
     s_pals_open = true;
+    sprites_lend_stills(true);
     pals_show();
     go(s_pals, LV_SCR_LOAD_ANIM_NONE);
 }
@@ -1329,6 +1330,7 @@ static void pals_closed(void)
     s_pals_open = false;
     for (int k = 0; k < 3; k++) lv_image_set_src(s_pal_img[k], NULL);
     for (int i = 0; i < PALS_MAX; i++) pal_free(i);
+    sprites_lend_stills(false);   // after the pictures are back
     ESP_LOGI("nav", "pals: closed, pictures freed (PSRAM free %u KB, largest %u KB)",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
