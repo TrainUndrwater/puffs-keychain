@@ -43,6 +43,21 @@ class FakeSonos:
         self.mode = {"10.9.9.11": "NORMAL", "10.9.9.12": "NORMAL"}
         self.vol = {"10.9.9.11": 20, "10.9.9.12": 30}
         self.favs = [("Kids Dance Party", APPLE_URI), ("Road Trip", SPOT_URI)]
+        self.lead = None   # set to {uuid: coordinator uuid} once a room joins or leaves
+
+    UUID = {"10.9.9.11": "RINCON_K", "10.9.9.12": "RINCON_L"}
+    NAME = {"RINCON_K": ("Kitchen", "10.9.9.11"), "RINCON_L": ("Living Room", "10.9.9.12")}
+
+    def topology(self):
+        if self.lead is None:
+            return TOPOLOGY
+        groups = {}
+        for u, c in self.lead.items():
+            groups.setdefault(c, []).append(u)
+        xml = "".join(f'<ZoneGroup Coordinator="{c}" ID="{c}">' + "".join(
+            f'<ZoneGroupMember UUID="{u}" Location="http://{self.NAME[u][1]}:1400/x.xml" ZoneName="{self.NAME[u][0]}"/>'
+            for u in us) + "</ZoneGroup>" for c, us in groups.items())
+        return f"<ZoneGroupState><ZoneGroups>{xml}</ZoneGroups></ZoneGroupState>"
 
     def __call__(self, method, url, body=None, headers=None, timeout=2.0):
         ip = re.match(r"http://([\d.]+)", url).group(1)
@@ -56,7 +71,7 @@ class FakeSonos:
         self.calls.append((ip, action, args))
         out = {}
         if action == "GetZoneGroupState":
-            out = {"ZoneGroupState": TOPOLOGY}
+            out = {"ZoneGroupState": self.topology()}
         elif action == "GetTransportInfo":
             out = {"CurrentTransportState": self.state[ip]}
         elif action == "GetPositionInfo":
@@ -68,6 +83,17 @@ class FakeSonos:
             out = {"PlayMode": self.mode[ip]}
         elif action == "SetPlayMode":
             self.mode[ip] = args["NewPlayMode"]
+        elif action == "SetAVTransportURI" and args["CurrentURI"].startswith("x-rincon:"):
+            self.lead = self.lead or {u: u for u in self.NAME}
+            self.lead[self.UUID[ip]] = args["CurrentURI"][9:]
+        elif action == "BecomeCoordinatorOfStandaloneGroup":
+            self.lead = self.lead or {u: u for u in self.NAME}
+            me = self.UUID[ip]
+            if self.lead[me] == me:   # the leader leaves: the others keep the music
+                rest = [u for u, c in self.lead.items() if c == me and u != me]
+                for u in rest:
+                    self.lead[u] = rest[0]
+            self.lead[me] = me
         elif action == "Play":
             self.state[ip] = "PLAYING"
         elif action == "Pause":
@@ -188,7 +214,7 @@ class Controls(Base):
                          ("Kitchen", "Happy Song", "The Bands", "Sunny"))
         self.assertTrue(now["art"])   # an id the keychain asks /music/art for
         self.assertIn(now["art"], self.s.art_urls)
-        self.assertTrue(self.s.art_urls[now["art"]].startswith("http://10.9.9.11:1400/getaa"))
+        self.assertTrue(self.s.art_urls[now["art"]][0].startswith("http://10.9.9.11:1400/getaa"))
 
     def test_unknown_room_or_action(self):
         with self.assertRaises(ps.SonosError):
@@ -326,6 +352,35 @@ class Art(Base):
         aid = self.s.art_id("http://10.9.9.11:1400/getaa?s=1")
         self.assertIsNone(self.s.art(aid, "999"))
 
+    def test_track_art_failing_falls_back_to_the_album_or_playlist(self):
+        # on the keychain (11 Dec): a track's own picture 404'd, so nothing ever showed
+        aid = self.s.art_id("http://10.9.9.11:1400/nothing-here", "http://10.9.9.11:1400/getaa?s=1&u=album")
+        self.assertEqual(len(self.s.art(aid, "220")), 220 * 220 * 2)
+
+    def test_now_playing_offers_the_recent_entry_art_as_fallback(self):
+        self.s.state["recents"] = [{"id": "r1", "uri": "x", "title": "Sunny", "art": "http://10.9.9.11:1400/getaa?a=1"}]
+        self.s.select("Kitchen")
+        now = self.s.now_playing()
+        self.assertIn("http://10.9.9.11:1400/getaa?a=1", self.s.art_urls[now["art"]])
+
+    def test_failure_is_logged_without_addresses_and_not_retried_at_once(self):
+        aid = self.s.art_id("http://10.9.9.11:1400/nothing-here")
+        self.assertIsNone(self.s.art(aid, "140"))
+        self.assertTrue(any("no picture (HTTP 404" in l for l in self.logs))
+        self.assertFalse(any("10.9.9" in l for l in self.logs if "picture" in l))
+        n = len(self.fake.calls) + len(self.logs)
+        self.assertIsNone(self.s.art(aid, "140"))                  # within a minute: not fetched again
+        self.assertEqual(len(self.fake.calls) + len(self.logs), n)
+        self.t[0] += ps.ART_RETRY + 1
+        self.assertIsNone(self.s.art(aid, "140"))
+        self.assertEqual(sum("no picture" in l for l in self.logs), 2)
+
+    def test_sized_url_templates_are_filled_in(self):
+        seen = []
+        self.s.http = lambda m, url, *a: (seen.append(url), (200, b"JPEG", {}))[1]
+        self.assertTrue(self.s.art(self.s.art_id("https://img.example/a/{w}x{h}bb.{f}"), "64"))
+        self.assertEqual(seen, ["https://img.example/a/600x600bb.jpg"])
+
     def test_bmp_reader_top_down_and_bottom_up(self):
         w, h, px = ps.read_bmp(bmp(3, 2, (1, 2, 3)))
         self.assertEqual((w, h, px[0]), (3, 2, (1, 2, 3)))
@@ -399,3 +454,63 @@ class BridgeRoutes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Speakers(Base):
+    """Multi-select (owner, 11 Dec 8:07): tick several rooms and they all play what's on."""
+    def test_tick_adds_a_room_to_the_music_and_untick_removes_it(self):
+        self.s.select("Living Room")
+        self.s.toggle_room("Kitchen")
+        self.assertEqual(self.fake.lead["RINCON_K"], "RINCON_L")
+        sel = [r["name"] for r in self.s.rooms() if r["selected"]]
+        self.assertEqual(sorted(sel), ["Kitchen", "Living Room"])
+        kitchen = next(r for r in self.s.rooms() if r["name"] == "Kitchen")
+        self.assertEqual(kitchen["line"], "Playing with Living Room")
+        self.s.toggle_room("Kitchen")
+        self.assertEqual(self.fake.lead["RINCON_K"], "RINCON_K")
+        self.assertEqual([r["name"] for r in self.s.rooms() if r["selected"]], ["Living Room"])
+
+    def test_removing_the_leader_keeps_the_music_on_the_others(self):
+        self.s.select("Living Room")
+        self.s.toggle_room("Kitchen")
+        now = self.s.toggle_room("Living Room")
+        self.assertEqual(self.fake.lead["RINCON_K"], "RINCON_K")
+        self.assertEqual(now["room"], "Kitchen")          # the keychain follows the music
+
+    def test_the_last_room_pauses_instead_of_leaving(self):
+        self.s.select("Living Room")
+        self.s.toggle_room("Living Room")
+        self.assertNotIn("BecomeCoordinatorOfStandaloneGroup", self.fake.actions())
+        self.assertEqual(self.fake.state["10.9.9.12"], "PAUSED_PLAYBACK")
+
+    def test_playing_line(self):
+        live = next(r for r in self.s.rooms() if r["name"] == "Living Room")
+        self.assertEqual(live["line"], "Idle")             # nothing polled yet
+        self.s.select("Living Room")
+        self.s.now_playing()
+        live = next(r for r in self.s.rooms() if r["name"] == "Living Room")
+        self.assertTrue(live["line"].startswith("Playing · "))
+
+
+class Volumes(Base):
+    def test_members_carry_their_own_volume(self):
+        self.s.select("Living Room")
+        self.s.toggle_room("Kitchen")
+        now = self.s.now_playing()
+        self.assertEqual({m["name"]: m["volume"] for m in now["members"]}, {"Living Room": 30, "Kitchen": 20})
+
+    def test_master_uses_group_volume_so_the_balance_holds(self):
+        self.s.select("Living Room")
+        self.s.toggle_room("Kitchen")
+        self.fake.calls.clear()
+        self.s.act("vol", 50)
+        self.assertIn("SetGroupVolume", self.fake.actions("10.9.9.12"))
+        self.assertNotIn("SetVolume", self.fake.actions())
+
+    def test_one_speaker_alone(self):
+        self.s.select("Living Room")
+        self.s.toggle_room("Kitchen")
+        self.s.speaker_volume("Kitchen", 64)
+        self.assertEqual(self.fake.vol, {"10.9.9.11": 64, "10.9.9.12": 30})
+        with self.assertRaises(ps.SonosError):
+            self.s.speaker_volume("Garage", 10)

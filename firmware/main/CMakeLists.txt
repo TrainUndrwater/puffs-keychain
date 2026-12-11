@@ -20,7 +20,7 @@ idf_component_register(
         "seal.c"
         "talk.c"
         "voices.c"
-        "watch.c" "music.c" "icon_music.c" "app_icons.c" "weather_card.c" "inter_regular_80_num.c"
+        "watch.c" "music.c" "music_logic.c" "icon_music.c" "app_icons.c" "weather_card.c" "inter_regular_80_num.c"
         "mww.cc"
         "mac_status.c"
         "sprites.c"

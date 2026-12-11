@@ -1,0 +1,23 @@
+// music_logic: the Music app's rules with no LVGL in them, so the host tests can
+// compile and check them (tests/host/test_music.py).
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+
+// The page a released swipe lands on: rest = where the flick would come to rest
+// (ui_drag_project of the strip's x: 0, -466, ...); the nearest page, at most one
+// page from where the swipe started.
+int music_page_after(float rest, int start_page);
+
+// Repeat cycles off -> all -> one -> off.
+const char *music_repeat_next(const char *cur);
+
+// A finger x px into a track w px wide -> volume 0..100.
+int music_slider_value(int x, int w);
+
+// Speakers (multi-select): may this room's tick come off? Never the last one ticked
+// (the bridge pauses it instead).
+bool music_untick_allowed(bool ticked, int ticked_count);
+
+// The grey line under a Recent title: "Album · 3 min ago", "Playlist · Favorite".
+void music_rec_line(char *out, size_t n, const char *kind, const char *ago);

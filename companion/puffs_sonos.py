@@ -215,7 +215,9 @@ def sips_bmp(src: bytes, size: int, via: int = 0) -> bytes:
         return cur.read_bytes()
 
 
-ART_SIZES = {"140": (140, 0, 1.0), "64": (64, 0, 1.0), "bg": (156, 10, 0.42)}   # bg: blurred, dimmed, shown 3x
+ART_TIMEOUT = 10.0   # the speaker may fetch a streaming service's picture first
+ART_RETRY = 60.0     # a picture that failed isn't asked for again for a minute
+ART_SIZES = {"220": (220, 0, 1.0), "140": (140, 0, 1.0), "80": (80, 0, 1.0), "64": (64, 0, 1.0), "bg": (156, 10, 0.42)}   # bg: blurred, dimmed, shown 3x
 
 
 # ------------------------------------------------------------------ the speakers
@@ -231,7 +233,8 @@ class Sonos:
         self.zones_at = 0.0
         self.live: dict[str, dict] = {}      # coordinator uuid -> latest transport facts
         self.enqueued: dict[str, str] = {}   # coordinator uuid -> last container uri seen
-        self.art_urls: dict[str, str] = {}   # art id -> full URL
+        self.art_urls: dict[str, tuple] = {}   # art id -> full URLs, tried in order
+        self.art_failed: dict[str, float] = {}   # art id -> when it last failed (no hammering)
         self.art_cache: dict[tuple, bytes] = {}
         self.subs: dict[str, tuple[str, float]] = {}   # coordinator uuid -> (SID, renew at)
         self.event_url = ""
@@ -397,12 +400,15 @@ class Sonos:
             art = f"http://{ip}:1400{art}"
         return art
 
-    def art_id(self, url: str) -> str:
-        if not url:
+    def art_id(self, url: str, *alts: str) -> str:
+        """A short id for a picture; alts are tried when the first URL gives nothing
+        (a track's own art often fails where its album's or playlist's works)."""
+        urls = tuple(dict.fromkeys(u for u in (url, *alts) if u))
+        if not urls:
             return ""
-        k = hashlib.sha1(url.encode()).hexdigest()[:12]
+        k = hashlib.sha1("\n".join(urls).encode()).hexdigest()[:12]
         with self.lock:
-            self.art_urls[k] = url
+            self.art_urls[k] = urls
         return k
 
     def volume(self, z: dict) -> int:
@@ -431,8 +437,56 @@ class Sonos:
         return {"ok": True, "room": z["name"], "group": self.group_names(z), "state": live.get("state", "stopped"),
                 "title": live.get("title", ""), "artist": live.get("artist", ""), "album": live.get("album", ""),
                 "container": container, "kind": live.get("kind", ""), "service": live.get("service", ""),
-                "art": self.art_id(live.get("art", "")), "shuffle": shuffle, "repeat": repeat,
-                "volume": self.volume(z)}
+                "art": self.art_id(live.get("art", ""), self.recent_art(container, live.get("album", ""))),
+                "shuffle": shuffle, "repeat": repeat,
+                "volume": self.volume(z), "members": self.members(z)}
+
+    def members(self, z: dict) -> list[dict]:
+        """Every speaker in z's group with its own volume, for the Volume panel."""
+        out = []
+        for m in self.zones:
+            if m["coord"] != z["coord"]:
+                continue
+            try:
+                v = int(self.soap(m["ip"], "RenderingControl", "GetVolume",
+                                  [("InstanceID", 0), ("Channel", "Master")]).get("CurrentVolume") or 0)
+            except SonosError:
+                v = 0
+            out.append({"name": m["name"], "volume": v})
+        return out
+
+    def speaker_volume(self, name: str, v: int) -> int:
+        """One speaker's own volume, inside a group or not."""
+        m = self.zone(name)
+        if not m:
+            raise SonosError(f"no room called {name}")
+        v = max(0, min(100, int(v)))
+        self.soap(m["ip"], "RenderingControl", "SetVolume", [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", v)])
+        return v
+
+    def toggle_room(self, name: str) -> dict:
+        """Speakers page (multi-select): a room joins the music, or leaves it. The last room
+        never leaves; it pauses instead. Returns now_playing after."""
+        z = self.zone(name)
+        if not z:
+            raise SonosError(f"no room called {name}")
+        cur = self.room() or z
+        group = [m for m in self.zones if m["coord"] == cur["coord"]]
+        if z["coord"] != cur["coord"]:
+            self.join(z, cur)
+        elif len(group) == 1:
+            self._avt(z, "Pause")
+            return self.now_playing(z)
+        else:
+            # it leaves; if it led the group, Sonos hands the music to one of the others
+            self.soap(z["ip"], "AVTransport", "BecomeCoordinatorOfStandaloneGroup", [("InstanceID", 0)])
+            if cur["name"] == z["name"]:
+                stay = next(m for m in group if m["name"] != z["name"])
+                self.state["room"] = stay["name"]
+                self._save()
+        self.zones_at = 0
+        self.topology(fresh=True)
+        return self.now_playing(self.room())
 
     def rooms(self) -> list[dict]:
         zones = self.topology()
@@ -442,9 +496,13 @@ class Sonos:
             live = self.live.get(z["coord"], {})
             playing = live.get("state") == "playing"
             line = (live.get("container") or live.get("title") or "Playing") if playing else "Idle"
-            out.append({"name": z["name"], "playing": playing, "line": line,
-                        "with": self.coordinator(z)["name"] if z["coord"] != z["uuid"] else "",
-                        "selected": bool(sel and z["name"] == sel["name"])})
+            lead = self.coordinator(z)["name"] if z["coord"] != z["uuid"] else ""
+            if lead and playing:
+                line = f"Playing with {lead}"
+            elif playing:
+                line = f"Playing · {line}"
+            out.append({"name": z["name"], "playing": playing, "line": line, "with": lead,
+                        "selected": bool(sel and z["coord"] == sel["coord"])})   # in the group the keychain controls
         return out
 
     def any_playing(self) -> bool:
@@ -504,6 +562,14 @@ class Sonos:
                          "kind": kind_of(uri, inner.get("class", "")), "service": service_of(uri, md),
                          "art": self.full_art(child_text(el, "albumArtURI"), z["ip"]), "t": 0})
         return favs
+
+    def recent_art(self, *titles: str) -> str:
+        """The art of a recent playlist or album with one of these names: a fallback picture."""
+        want = {t.strip().lower() for t in titles if t and t.strip()}
+        for r in self.state["recents"]:
+            if r.get("art") and r.get("title", "").strip().lower() in want:
+                return r["art"]
+        return ""
 
     def recents(self) -> list[dict]:
         if not self.state["recents"]:
@@ -674,31 +740,46 @@ class Sonos:
         if size not in ART_SIZES:
             return None
         with self.lock:
-            url = self.art_urls.get(aid)
+            urls = self.art_urls.get(aid, ())
             hit = self.art_cache.get((aid, size))
+            failed = self.art_failed.get(aid, 0)
         if hit is not None:
             return hit
-        if not url:
-            return None
-        try:
-            code, data, _ = self.http("GET", url, None, {}, 3.0)
-        except OSError:
-            return None
-        if code != 200 or not data:
+        if not urls or (failed and self.clock() - failed < ART_RETRY):
             return None
         px_size, via, dim = ART_SIZES[size]
+        why = ""
+        for url in urls:
+            got, why = self.fetch_art(url, px_size, via)
+            if got:
+                out = rgb565(got, dim)
+                with self.lock:
+                    if len(self.art_cache) > 60:
+                        self.art_cache.clear()
+                    self.art_cache[(aid, size)] = out
+                    self.art_failed.pop(aid, None)
+                return out
+        with self.lock:
+            self.art_failed[aid] = self.clock()
+        self.log(f"music: no picture ({why})")
+        return None
+
+    def fetch_art(self, url: str, px_size: int, via: int) -> tuple[list | None, str]:
+        """One picture URL -> rows of pixels at px_size, or None and why (no addresses in the why)."""
+        url = url.replace("{w}", "600").replace("{h}", "600").replace("{f}", "jpg")   # Apple's sized templates
+        try:
+            code, data, _ = self.http("GET", url, None, {}, ART_TIMEOUT)
+        except (OSError, ValueError) as e:
+            return None, f"fetch failed: {type(e).__name__}"
+        if code != 200 or not data:
+            return None, f"HTTP {code}, {len(data or b'')} bytes"
         try:
             w, h, px = read_bmp(self.images(data, px_size, via))
-        except (SonosError, OSError, subprocess.SubprocessError, struct.error, ValueError):
-            return None
+        except (SonosError, OSError, subprocess.SubprocessError, struct.error, ValueError) as e:
+            return None, f"couldn't convert {data[:4]!r}: {type(e).__name__}"
         if (w, h) != (px_size, px_size):
-            return None
-        out = rgb565(px, dim)
-        with self.lock:
-            if len(self.art_cache) > 60:
-                self.art_cache.clear()
-            self.art_cache[(aid, size)] = out
-        return out
+            return None, f"converted to {w}x{h}"
+        return px, ""
 
     # ---- events: who started a new playlist (EnqueuedTransportURI)
     def on_notify(self, sid: str, body: bytes):

@@ -1,7 +1,10 @@
 """Music app (Sonos, owner 11 Dec 7:36): source guards for how it's reached, how the
 finger works on it (pages sideways; up is always the drawer, down always the chat),
 the one-minute close, waking to Now playing, and its pictures going back to PSRAM."""
+import ctypes
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -57,31 +60,34 @@ class Finger(unittest.TestCase):
         d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
         self.assertIn("strip_apply(NULL, (int32_t)x);", d)      # 1:1 with the finger
         self.assertIn("gp_rubber(", d)                          # past the ends
-        self.assertIn("ui_drag_project(s_off, v)", d)                # the flick is projected
-        self.assertIn("if (page > start_page + 1) page = start_page + 1;", d)
+        self.assertIn("music_page_after(ui_drag_project(s_off, v), start_page)", d)   # the flick is projected
         self.assertIn("gp_spring(&s_off, strip_apply", MUSIC)
-
-    def test_page_choice_model(self):
-        # the same arithmetic as drag_tick: nearest page to where the flick would rest
-        def choose(off, v, start):
-            rest = off + v * 0.998 / (1 - 0.998)
-            page = int((-rest + 233) / 466)
-            if rest > 0:
-                page = 0
-            return max(start - 1, min(start + 1, max(0, min(2, page))))
-        self.assertEqual(choose(-466 - 100, 0, 1), 1)      # a short drag springs back
-        self.assertEqual(choose(-466 - 240, 0, 1), 2)      # past halfway: the next page
-        self.assertEqual(choose(-466 - 60, -1.2, 1), 2)    # a quick flick turns it too
-        self.assertEqual(choose(-466 + 60, 1.2, 1), 0)
-        self.assertEqual(choose(-2 * 466 - 300, -3.0, 2), 2)   # never past the last page
-        self.assertEqual(choose(-300, -9.0, 0), 1)             # at most one page per swipe
 
     def test_swipe_is_never_a_tap(self):
         for cb in ("static void play_cb", "static void rec_cb", "static void room_cb", "static void rep_cb"):
             self.assertIn("if (s_swiped) return;", body(MUSIC, cb), cb)
 
-    def test_volume_slider_keeps_its_touch(self):
-        self.assertIn("if (s_vol_held) { mode = D_IGNORE; return; }", MUSIC)
+    def test_a_drag_on_a_slider_is_never_a_page(self):
+        # owner, 11 Dec 8:07: drag the volume bars without dragging the screen itself
+        d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
+        start = d[d.index("if (pressed && mode == D_NONE)"):d.index("if (pressed) {")]
+        self.assertIn("s_cur == PG_CTRL && hit(s_vrow, p, 0)", start)    # the Controls volume row
+        self.assertIn("hit(s_sl[i].track, p, 22)", start)                # the Volume panel's sliders
+        self.assertIn("mode = D_VOL;", start)
+        self.assertIn("lv_indev_reset(in, NULL);", start)                # from the first touch
+        vol = d[d.index("if (mode == D_VOL) {"):d.index("if (mode == D_WAIT) {")]
+        self.assertNotIn("strip_apply", vol)
+        self.assertNotIn("nav_music_sheet", vol)
+        self.assertIn("return;", vol)
+
+    def test_a_tap_on_the_volume_row_opens_the_panel(self):
+        d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
+        self.assertIn("if (!s_swiped && sl == -1) {\n            vp_show(true, 0);", d)
+
+    def test_volume_panel_closes_with_a_swipe_right(self):
+        d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
+        self.assertIn("if (dx > 0 && LV_ABS(dx) > LV_ABS(dy)) {   // swipe right closes the Volume panel", d)
+        self.assertIn("vp_show(!ui_drag_past_half(s_vp_x, v, PAGE_W), v);", d)
 
 
 class Screens(unittest.TestCase):
@@ -117,9 +123,129 @@ class Screens(unittest.TestCase):
         self.assertIn("music_card_json(card) ? music_card_create(crow, card)", NAV)
         self.assertIn("static void card_cb(lv_event_t *e) { (void)e; nav_open_music(); }", MUSIC)
 
-    def test_repeat_cycles_off_all_one(self):
-        r = body(MUSIC, "static void rep_cb(lv_event_t *e)")
-        self.assertIn('!strcmp(r, "all") ? "one" : !strcmp(r, "one") ? "off" : "all"', r)
+    def test_repeat_uses_the_shared_rule(self):
+        self.assertIn("music_repeat_next(s_d->now.repeat)", body(MUSIC, "static void rep_cb(lv_event_t *e)"))
+
+    def test_four_pages_in_order(self):
+        self.assertIn("enum { PG_NOW = 0, PG_CTRL = 1, PG_SPEAKERS = 2, PG_RECENT = 3 };", MUSIC)
+        self.assertIn("#define PAGES       4", MUSIC)
+        b = body(MUSIC, "void music_build(lv_obj_t *panel)")
+        self.assertIn("build_now(s_page[PG_NOW]);", b)
+        self.assertIn("build_ctrl(s_page[PG_CTRL]);", b)
+        self.assertIn('list_page(s_page[PG_SPEAKERS], "Speakers", "Tap to add or remove", NULL);', b)
+        self.assertIn('list_page(s_page[PG_RECENT], "Recent", "", &s_rec_sub);', b)
+
+    def test_now_playing_has_no_controls(self):
+        n = body(MUSIC, "static void build_now(lv_obj_t *pg)")
+        for c in ("play_cb", "next_cb", "shuf_cb", "rep_cb", "slider_make"):
+            self.assertNotIn(c, n)
+
+    def test_speakers_toggle_never_navigates(self):
+        r = body(MUSIC, "static void room_cb(lv_event_t *e)")
+        self.assertIn('post_job(J_ROOM, "toggle", s_room_names[i]);', r)
+        self.assertIn("music_untick_allowed(", r)
+        self.assertNotIn("go_page", r)
+
+    def test_recent_tap_slides_to_now_playing(self):
+        self.assertIn("go_page(PG_NOW, 0);", body(MUSIC, "static void rec_cb(lv_event_t *e)"))
+
+
+class Text(unittest.TestCase):
+    """11 Dec 8:06: long titles wrapped onto three lines over the artist, and on Recent under
+    the Apple Music tag. Every label in Music is one line that scrolls round, or fixed text."""
+    def test_no_label_wraps(self):
+        self.assertNotIn("LV_LABEL_LONG_WRAP", MUSIC)
+        self.assertNotIn("LV_LABEL_LONG_DOT", MUSIC)   # DOT still wraps when the height is free
+
+    def test_changing_text_is_one_line(self):
+        # every label whose text comes from the bridge goes through one_line (or scrolls itself)
+        self.assertIn("lv_obj_t *s = one_line(label(l, &inter_regular_17, COL_GREY, subtitle), 300);",
+                      body(MUSIC, "static lv_obj_t *list_page("))   # "Plays in ..."
+        for name in ("s_title", "s_sub", "s_note", "s_ctl_room"):
+            m = re.search(rf"{name} = (one_line\()?", MUSIC)
+            self.assertTrue(m and m.group(1), name)
+        rec = body(MUSIC, "static void rec_fill(void)")
+        self.assertIn("one_line(label(r, &inter_semibold_20, 0xFFFFFF, m->title), tw)", rec)
+        self.assertIn("one_line(label(r, &inter_regular_15, COL_GREY, line), tw)", rec)
+        spk = body(MUSIC, "static void spk_fill(void)")
+        self.assertEqual(spk.count("one_line(label(r,"), 2)
+        self.assertIn("LV_LABEL_LONG_SCROLL_CIRCULAR", body(MUSIC, "static void build_now(lv_obj_t *pg)"))   # the chip
+        self.assertIn("LV_LABEL_LONG_SCROLL_CIRCULAR", body(MUSIC, "static lv_obj_t *one_line(lv_obj_t *l, int w)"))
+
+    def test_service_tag_has_its_own_line(self):
+        rec = body(MUSIC, "static void rec_fill(void)")
+        self.assertIn("lv_obj_align(t, LV_ALIGN_TOP_LEFT, tx, 12);", rec)
+        self.assertIn("lv_obj_align(s, LV_ALIGN_TOP_LEFT, tx, 41);", rec)
+        self.assertIn("lv_obj_align(tag, LV_ALIGN_TOP_LEFT, tx, 66);", rec)   # under the grey line, not beside it
+
+
+class Pictures(unittest.TestCase):
+    def test_a_failed_picture_never_holds_up_the_others(self):
+        # 11 Dec: the playing track's picture failed, was asked for every pass, and the
+        # Recent pictures were never asked for
+        w = body(MUSIC, "static void worker(void *arg)")
+        self.assertIn('if (!fetch_pic(want, "220", ART_N, false)) { s_have_art[0] = 0; s_art_retry = t + PIC_RETRY_MS; }', w)
+        self.assertIn("t >= s_art_retry", w)
+        self.assertIn("if (have || t < s_thumb_retry[i]) continue;", w)
+
+    def test_sizes_match_the_bridge(self):
+        sonos = (ROOT / "companion/puffs_sonos.py").read_text()
+        sizes = dict(re.findall(r'"(\w+)": \((\d+), \d+, [\d.]+\)', sonos))
+        self.assertEqual(sizes["220"], "220")
+        self.assertEqual(sizes["80"], "80")
+        self.assertIn("#define ART_N   220", MUSIC)
+        self.assertIn("#define THUMB_N 80", MUSIC)
+        self.assertIn("#define CARD_N  64", MUSIC)
+
+
+class Logic(unittest.TestCase):
+    """music_logic.c, compiled here and called through ctypes."""
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "music_logic.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "music_logic.c")], check=True)
+        cls.lib = ctypes.CDLL(str(so))
+        cls.lib.music_page_after.argtypes = [ctypes.c_float, ctypes.c_int]
+        cls.lib.music_repeat_next.restype = ctypes.c_char_p
+        cls.lib.music_untick_allowed.restype = ctypes.c_bool
+        cls.lib.music_untick_allowed.argtypes = [ctypes.c_bool, ctypes.c_int]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def page(self, off, v, start):
+        return self.lib.music_page_after(off + v * 0.998 / (1 - 0.998), start)   # gp_project
+
+    def test_page_choice(self):
+        self.assertEqual(self.page(-466 - 100, 0, 1), 1)      # a short drag springs back
+        self.assertEqual(self.page(-466 - 240, 0, 1), 2)      # past halfway: the next page
+        self.assertEqual(self.page(-466 - 60, -1.2, 1), 2)    # a quick flick turns it too
+        self.assertEqual(self.page(-466 + 60, 1.2, 1), 0)
+        self.assertEqual(self.page(-3 * 466 - 300, -3.0, 3), 3)   # never past the last page (Recent)
+        self.assertEqual(self.page(-300, -9.0, 0), 1)             # at most one page per swipe
+        self.assertEqual(self.page(200, 3.0, 0), 0)               # never before Now playing
+
+    def test_repeat_cycle(self):
+        self.assertEqual([self.lib.music_repeat_next(r) for r in (b"off", b"all", b"one")], [b"all", b"one", b"off"])
+
+    def test_slider_value(self):
+        f = self.lib.music_slider_value
+        self.assertEqual([f(-20, 200), f(0, 200), f(100, 200), f(200, 200), f(260, 200), f(5, 0)], [0, 0, 50, 100, 100, 0])
+
+    def test_last_speaker_stays(self):
+        f = self.lib.music_untick_allowed
+        self.assertTrue(f(False, 1))     # adding is always fine
+        self.assertTrue(f(True, 2))      # taking one of two out
+        self.assertFalse(f(True, 1))     # the last one: it pauses instead
+
+    def test_recent_grey_line(self):
+        buf = ctypes.create_string_buffer(64)
+        self.lib.music_rec_line(buf, 64, b"album", "3 min ago".encode())
+        self.assertEqual(buf.value.decode(), "Album · 3 min ago")
+        self.lib.music_rec_line(buf, 64, b"playlist", b"")
+        self.assertEqual(buf.value.decode(), "Playlist")
 
     def test_inter_everywhere_but_symbols(self):
         fonts = set(re.findall(r"&(\w+_\d+)", MUSIC))

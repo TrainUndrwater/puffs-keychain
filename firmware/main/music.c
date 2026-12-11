@@ -1,8 +1,10 @@
 // music.c: the Music app (Sonos, through the Mac bridge). See music.h.
-// Approved mockup: firmware/mockups/sonos-music-v2.png (owner, 11 Dec 7:36).
+// Approved mockups: firmware/mockups/sonos-music-v2.png (owner, 11 Dec 7:36), the four-page
+// layout in sonos-music-v4.png (owner, 11 Dec 8:08).
 #include "music.h"
 #include "ui_press.h"
 #include "ui_drag.h"
+#include "music_logic.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -41,13 +43,15 @@ LV_FONT_DECLARE(inter_regular_15);
 #define COL_APPLE   0xFA2D48   // Apple Music's pink
 #define COL_SPOTIFY 0x1DB954   // Spotify's green
 #define PAGE_W      466
-#define PAGES       3
-enum { PG_SPEAKERS = 0, PG_NOW = 1, PG_RECENT = 2 };
-#define ART_N   140
-#define THUMB_N 64
+#define PAGES       4
+enum { PG_NOW = 0, PG_CTRL = 1, PG_SPEAKERS = 2, PG_RECENT = 3 };   // swipe left: on to the next
+#define ART_N   220            // Now playing
+#define THUMB_N 80             // a Recent card
+#define CARD_N  64             // the chat's music card
 #define BG_N    156            // the backdrop: blurred and dimmed on the Mac, drawn 3x
 #define MAX_ROOMS 10
 #define MAX_REC   16
+#define MAX_MEMBERS 8
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
@@ -58,6 +62,8 @@ typedef struct {
     bool ok, shuffle;
     char room[40], title[80], artist[64], container[64], art[16], state[10], repeat[4], error[64];
     int volume;
+    struct { char name[40]; int volume; } mem[MAX_MEMBERS];   // the speakers playing together
+    int nmem;
 } mnow_t;
 typedef struct {
     mnow_t now;
@@ -132,6 +138,15 @@ static void parse_now(const cJSON *n)
     w->shuffle = cJSON_IsTrue(JS(n, "shuffle"));
     const cJSON *v = JS(n, "volume");
     if (!s_vol_held) w->volume = cJSON_IsNumber(v) ? v->valueint : 0;
+    if (s_vol_held) return;   // the Volume panel's numbers stay under the finger
+    w->nmem = 0;
+    const cJSON *m;
+    cJSON_ArrayForEach(m, JS(n, "members")) {
+        if (w->nmem >= MAX_MEMBERS) break;
+        copy_str(w->mem[w->nmem].name, sizeof(w->mem[0].name), JS(m, "name"));
+        const cJSON *mv = JS(m, "volume");
+        w->mem[w->nmem++].volume = cJSON_IsNumber(mv) ? mv->valueint : 0;
+    }
 }
 
 // the answer to GET /music and every POST: {now, rooms, everywhere, any_playing}
@@ -188,7 +203,7 @@ static void parse_recents(const char *buf)
 }
 
 // ------------------------------------------------------------------ worker
-typedef enum { J_STATE, J_RECENTS, J_ACT, J_PLAY, J_ROOM, J_WAKE, J_CARD } jkind_t;
+typedef enum { J_STATE, J_RECENTS, J_ACT, J_PLAY, J_ROOM, J_WAKE, J_CARD, J_SVOL } jkind_t;
 typedef struct { jkind_t k; char a[16]; char v[44]; } job_t;
 static QueueHandle_t s_q;
 
@@ -233,10 +248,15 @@ static bool fetch_pic(const char *id, const char *size, int n, bool card)
     return slot >= 0;
 }
 
-// what the UI has (or is getting): the worker asks for each picture once
+// what the UI has (or is getting): the worker asks for each picture once. One that
+// fails waits PIC_RETRY_MS before it's asked for again and never holds up the rest
+// (11 Dec: the playing track's picture failed, was asked for again every pass, and
+// so the Recent pictures were never asked for at all).
 static char s_have_art[16], s_have_bg[16];
 #define WANT_THUMBS MAX_REC
 static char s_have_thumb[WANT_THUMBS][16];
+#define PIC_RETRY_MS 30000
+static int64_t s_art_retry, s_bg_retry, s_thumb_retry[WANT_THUMBS];
 
 static void worker(void *arg)
 {
@@ -276,13 +296,20 @@ static void worker(void *arg)
                 break;
             case J_ROOM:
                 url_encode(enc, sizeof(enc), j.v);
-                snprintf(path, sizeof(path), !strcmp(j.a, "everywhere") ? "/music/room?everywhere=1" : "/music/room?name=%s", enc);
+                snprintf(path, sizeof(path), !strcmp(j.a, "everywhere") ? "/music/room?everywhere=1"
+                         : !strcmp(j.a, "toggle") ? "/music/room?toggle=1&name=%s" : "/music/room?name=%s", enc);
                 n = request(path, HTTP_METHOD_POST, buf, MBUF, 8000);
                 if (n > 0) parse_summary(buf);
-                post_job(J_RECENTS, NULL, NULL);   // "Tap to play in <room>"
+                post_job(J_RECENTS, NULL, NULL);   // "Plays in <rooms>"
+                break;
+            case J_SVOL:   // one speaker's own volume: a = the volume, v = the room
+                url_encode(enc, sizeof(enc), j.v);
+                snprintf(path, sizeof(path), "/music/act?a=svol&v=%s&room=%s", j.a, enc);
+                n = request(path, HTTP_METHOD_POST, buf, MBUF, 6000);
+                if (n > 0) parse_summary(buf);
                 break;
             case J_CARD:
-                fetch_pic(j.v, "64", THUMB_N, true);
+                fetch_pic(j.v, "64", CARD_N, true);
                 break;
             }
             if (n <= 0 && j.k != J_CARD && j.k != J_WAKE) ESP_LOGW(TAG, "bridge didn't answer (job %d)", j.k);
@@ -299,16 +326,15 @@ static void worker(void *arg)
         xSemaphoreTake(s_mu, portMAX_DELAY);
         snprintf(want, sizeof(want), "%s", s_d->now.art);
         xSemaphoreGive(s_mu);
-        if (*want && strcmp(want, s_have_art)) {
+        int64_t t = now_ms();
+        if (*want && strcmp(want, s_have_art) && t >= s_art_retry) {
             snprintf(s_have_art, sizeof(s_have_art), "%s", want);
-            if (!fetch_pic(want, "140", ART_N, false)) s_have_art[0] = 0;
+            if (!fetch_pic(want, "220", ART_N, false)) { s_have_art[0] = 0; s_art_retry = t + PIC_RETRY_MS; }
             continue;
         }
-        if (*want && strcmp(want, s_have_bg)) {
+        if (*want && strcmp(want, s_have_bg) && t >= s_bg_retry) {
             snprintf(s_have_bg, sizeof(s_have_bg), "%s", want);
-            char id[20];
-            snprintf(id, sizeof(id), "%s", want);
-            if (!fetch_pic(id, "bg", BG_N, false)) s_have_bg[0] = 0;
+            if (!fetch_pic(want, "bg", BG_N, false)) { s_have_bg[0] = 0; s_bg_retry = t + PIC_RETRY_MS; }
             continue;
         }
         for (int i = 0; i < WANT_THUMBS; i++) {
@@ -319,10 +345,9 @@ static void worker(void *arg)
             if (!*want) continue;
             bool have = false;
             for (int k = 0; k < WANT_THUMBS; k++) if (!strcmp(s_have_thumb[k], want)) { have = true; break; }
-            if (have) continue;
-            int slot = i;
-            snprintf(s_have_thumb[slot], sizeof(s_have_thumb[slot]), "%s", want);
-            if (!fetch_pic(want, "64", THUMB_N, false)) s_have_thumb[slot][0] = 0;
+            if (have || t < s_thumb_retry[i]) continue;
+            snprintf(s_have_thumb[i], sizeof(s_have_thumb[i]), "%s", want);
+            if (!fetch_pic(want, "80", THUMB_N, false)) { s_have_thumb[i][0] = 0; s_thumb_retry[i] = t + PIC_RETRY_MS; }
             break;
         }
     }
@@ -371,21 +396,38 @@ static lv_image_dsc_t dsc_for(uint16_t *px, int n)
 }
 
 // ------------------------------------------------------------------ the panel
+// Four pages (owner, 11 Dec 8:08, mockup v4): Now playing, Controls, Speakers, Recent.
+// Every label is one line that scrolls round when it's long: nothing wraps or overlaps.
 static lv_obj_t *s_panel, *s_strip, *s_page[PAGES], *s_dots[PAGES];
 static int s_cur = PG_NOW;
 static float s_off = -PAGE_W * PG_NOW;   // the strip's x, px
 
 // Now playing
-static lv_obj_t *s_bg, *s_chip, *s_chip_l, *s_art, *s_art_ph, *s_title, *s_sub;
-static lv_obj_t *s_shuf, *s_play, *s_play_l, *s_next, *s_rep, *s_rep_dot, *s_rep_one;
-static lv_obj_t *s_vol_track, *s_vol_fill, *s_note;
+static lv_obj_t *s_chip, *s_chip_l, *s_art, *s_art_ph, *s_title, *s_sub, *s_note;
+// Controls
+static lv_obj_t *s_bg, *s_ctl_room, *s_shuf, *s_play, *s_play_l, *s_prev, *s_next, *s_rep, *s_rep_dot, *s_rep_one, *s_shuf_dot;
+static lv_obj_t *s_vrow, *s_vtrack, *s_vfill, *s_vknob, *s_vpct;
+// the Volume panel (over Controls)
+static lv_obj_t *s_vp, *s_vp_bg, *s_vp_list;
+static float s_vp_x = PAGE_W;            // its x: PAGE_W = away to the right
+typedef struct { lv_obj_t *track, *fill, *knob, *pct; char room[40]; } slider_t;   // room "" = all speakers
+static slider_t s_sl[MAX_MEMBERS + 1];
+static int s_nsl;
 static struct { char id[16]; uint16_t *px; lv_image_dsc_t dsc; } s_artpic, s_bgpic, s_thumb[MAX_REC];
 // Recent and Speakers
 static lv_obj_t *s_rec_list, *s_rec_sub, *s_spk_list;
 static lv_obj_t *s_rec_img[MAX_REC];
 static char s_rec_img_id[MAX_REC][16];
 static char s_rec_ids[MAX_REC][12];
-static char s_room_names[MAX_ROOMS + 1][40];
+static char s_room_names[MAX_ROOMS][40];
+
+// one line, at most w wide, scrolling round when longer (never wraps)
+static lv_obj_t *one_line(lv_obj_t *l, int w)
+{
+    lv_label_set_long_mode(l, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    lv_obj_set_width(l, w);
+    return l;
+}
 
 static void dots_show(void)
 {
@@ -400,74 +442,24 @@ static void strip_apply(void *o, int32_t v)
     lv_obj_set_style_translate_x(s_strip, v, 0);
 }
 static void strip_done(void *o) { (void)o; }
+static const char *PAGE_NAME[PAGES] = { "Now playing", "Controls", "Speakers", "Recent" };
 static void go_page(int page, float v)
 {
     if (page < 0) page = 0;
     if (page >= PAGES) page = PAGES - 1;
-    if (page != s_cur) ESP_LOGI(TAG, "page %s", page == PG_NOW ? "Now playing" : page == PG_RECENT ? "Recent" : "Speakers");
+    if (page != s_cur) ESP_LOGI(TAG, "page %s", PAGE_NAME[page]);
     s_cur = page;
     dots_show();
     gp_spring(&s_off, strip_apply, strip_done, s_off, -PAGE_W * page, v, 0.40f, 0.90f);
     if (page == PG_RECENT) post_job(J_RECENTS, NULL, NULL);
 }
 
-// ---- Now playing
-static void chip_cb(lv_event_t *e) { (void)e; if (!s_swiped) go_page(PG_SPEAKERS, 0); }
-static void play_cb(lv_event_t *e)
+// "Bedroom", or "Bedroom + 2" when grouped
+static void group_label(char *out, size_t n)
 {
-    if (s_swiped) return;
-    (void)e;
-    bool playing = !strcmp(s_d->now.state, "playing");
-    snprintf(s_d->now.state, sizeof(s_d->now.state), "%s", playing ? "paused" : "playing");   // at once; the bridge confirms
-    s_d->fresh_now = true;
-    post_job(J_ACT, "toggle", NULL);
-}
-static void next_cb(lv_event_t *e) { (void)e; if (!s_swiped) post_job(J_ACT, "next", NULL); }
-static void shuf_cb(lv_event_t *e)
-{
-    if (s_swiped) return;
-    (void)e;
-    s_d->now.shuffle = !s_d->now.shuffle;
-    s_d->fresh_now = true;
-    post_job(J_ACT, "shuffle", s_d->now.shuffle ? "1" : "0");
-}
-static void rep_cb(lv_event_t *e)   // off -> all -> one -> off
-{
-    if (s_swiped) return;
-    (void)e;
-    const char *r = s_d->now.repeat;
-    const char *nx = !strcmp(r, "all") ? "one" : !strcmp(r, "one") ? "off" : "all";
-    snprintf(s_d->now.repeat, sizeof(s_d->now.repeat), "%s", nx);
-    s_d->fresh_now = true;
-    post_job(J_ACT, "repeat", nx);
-}
-
-#define VOL_W 240
-static void vol_show(int v)
-{
-    if (v < 0) v = 0;
-    if (v > 100) v = 100;
-    lv_obj_set_width(s_vol_fill, 12 + (VOL_W - 12) * v / 100);
-}
-static void vol_cb(lv_event_t *e)
-{
-    lv_event_code_t c = lv_event_get_code(e);
-    lv_point_t p;
-    lv_indev_get_point(lv_indev_active(), &p);
-    lv_area_t a;
-    lv_obj_get_coords(s_vol_track, &a);
-    int v = (p.x - a.x1) * 100 / VOL_W;
-    v = v < 0 ? 0 : v > 100 ? 100 : v;
-    if (c == LV_EVENT_PRESSED || c == LV_EVENT_PRESSING) {
-        s_vol_held = true;
-        s_d->now.volume = v;
-        vol_show(v);
-    } else if (c == LV_EVENT_RELEASED || c == LV_EVENT_PRESS_LOST) {
-        s_vol_held = false;
-        char b[8];
-        snprintf(b, sizeof(b), "%d", s_d->now.volume);
-        post_job(J_ACT, "vol", b);
-    }
+    const mnow_t *w = &s_d->now;
+    if (w->nmem > 1) snprintf(out, n, "%s + %d", w->room, w->nmem - 1);
+    else snprintf(out, n, "%s", *w->room ? w->room : "Speakers");
 }
 
 static lv_obj_t *round_btn(lv_obj_t *par, int cx, int cy, int d, uint32_t bg, const char *sym, const lv_font_t *f,
@@ -484,84 +476,54 @@ static lv_obj_t *round_btn(lv_obj_t *par, int cx, int cy, int d, uint32_t bg, co
     return b;
 }
 
+static void backdrop(lv_obj_t *img)   // the art, blurred and dimmed on the Mac, 3x: fills the round screen
+{
+    lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
+    lv_image_set_antialias(img, false);   // already soft: the plain 3x is cheaper to draw
+    lv_obj_center(img);
+    hide(img, true);
+}
+
+// ---- 1. Now playing: the speaker chip, the art, the title, artist · album. Nothing else.
+static void chip_cb(lv_event_t *e) { (void)e; if (!s_swiped) go_page(PG_SPEAKERS, 0); }
+
 static void build_now(lv_obj_t *pg)
 {
-    s_bg = lv_image_create(pg);   // the art, blurred and dimmed on the Mac, 3x: fills the round screen
-    lv_obj_remove_flag(s_bg, LV_OBJ_FLAG_CLICKABLE);
-    lv_image_set_antialias(s_bg, false);   // already soft: the plain 3x is cheaper to draw
-    lv_obj_center(s_bg);
-    hide(s_bg, true);
-
-    // room chip: tap = Speakers
     s_chip = box(pg, LV_SIZE_CONTENT, 40, LV_RADIUS_CIRCLE, COL_CHIP);
-    lv_obj_set_style_bg_opa(s_chip, 200, 0);
     lv_obj_set_style_pad_hor(s_chip, 16, 0);
     lv_obj_set_flex_flow(s_chip, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(s_chip, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(s_chip, 8, 0);
     label(s_chip, &lv_font_montserrat_16, 0xFFFFFF, LV_SYMBOL_VOLUME_MAX);
     s_chip_l = label(s_chip, &inter_semibold_17, 0xFFFFFF, "Speakers");
-    lv_obj_align(s_chip, LV_ALIGN_TOP_MID, 0, 26);
+    lv_label_set_long_mode(s_chip_l, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    lv_obj_set_style_max_width(s_chip_l, 220, 0);
+    lv_obj_align(s_chip, LV_ALIGN_TOP_MID, 0, 28);
     lv_obj_set_ext_click_area(s_chip, 8);
     pressable(s_chip, chip_cb, NULL);
 
-    // album art, ~140 px, rounded
-    s_art_ph = box(pg, ART_N, ART_N, 14, COL_ROW);   // until the picture comes
-    at(s_art_ph, 233, 150);
+    s_art_ph = box(pg, ART_N, ART_N, 22, COL_ROW);   // until the picture comes
+    at(s_art_ph, 233, 190);
     lv_obj_t *note = label(s_art_ph, &lv_font_montserrat_48, 0x5A5A5E, LV_SYMBOL_AUDIO);
     lv_obj_center(note);
     s_art = lv_image_create(pg);
     lv_obj_set_size(s_art, ART_N, ART_N);
-    lv_obj_set_style_radius(s_art, 14, 0);
+    lv_obj_set_style_radius(s_art, 22, 0);
     lv_obj_set_style_clip_corner(s_art, true, 0);
-    at(s_art, 233, 150);
+    lv_obj_remove_flag(s_art, LV_OBJ_FLAG_CLICKABLE);
+    at(s_art, 233, 190);
     hide(s_art, true);
 
-    s_title = label(pg, &inter_semibold_22, 0xFFFFFF, "");
-    lv_obj_set_width(s_title, 330);
-    lv_label_set_long_mode(s_title, LV_LABEL_LONG_DOT);
+    s_title = one_line(label(pg, &inter_bold_28, 0xFFFFFF, ""), 340);
     lv_obj_set_style_text_align(s_title, LV_TEXT_ALIGN_CENTER, 0);
-    at(s_title, 233, 247);
-    s_sub = label(pg, &inter_regular_17, 0xC7C7CC, "");
-    lv_obj_set_width(s_sub, 330);
-    lv_label_set_long_mode(s_sub, LV_LABEL_LONG_DOT);
+    at(s_title, 233, 334);
+    s_sub = one_line(label(pg, &inter_regular_17, COL_GREY, ""), 320);
     lv_obj_set_style_text_align(s_sub, LV_TEXT_ALIGN_CENTER, 0);
-    at(s_sub, 233, 276);
+    at(s_sub, 233, 368);
 
-    // shuffle, play/pause (big white circle), next, repeat
-    s_shuf = round_btn(pg, 113, 335, 52, 0, LV_SYMBOL_SHUFFLE, &lv_font_montserrat_22, COL_GREY, shuf_cb, NULL);
-    s_play = round_btn(pg, 203, 335, 72, 0xFFFFFF, LV_SYMBOL_PLAY, &lv_font_montserrat_28, 0x000000, play_cb, &s_play_l);
-    s_next = round_btn(pg, 293, 335, 52, 0, LV_SYMBOL_NEXT, &lv_font_montserrat_28, 0xFFFFFF, next_cb, NULL);
-    s_rep = round_btn(pg, 363, 335, 52, 0, LV_SYMBOL_LOOP, &lv_font_montserrat_22, COL_GREY, rep_cb, NULL);
-    s_rep_dot = box(s_rep, 5, 5, LV_RADIUS_CIRCLE, 0xFFFFFF);   // on: white with a dot under it
-    lv_obj_align(s_rep_dot, LV_ALIGN_BOTTOM_MID, 0, -2);
-    s_rep_one = box(s_rep, 16, 16, LV_RADIUS_CIRCLE, 0xFFFFFF);   // repeat one: a small "1"
-    lv_obj_align(s_rep_one, LV_ALIGN_TOP_RIGHT, -2, 4);
-    lv_obj_t *one = label(s_rep_one, &inter_semibold_15, 0x000000, "1");
-    lv_obj_center(one);
-    lv_obj_set_style_pad_top(one, 0, 0);
-
-    // volume
-    lv_obj_t *lo = label(pg, &lv_font_montserrat_16, COL_GREY, LV_SYMBOL_VOLUME_MID);
-    at(lo, 233 - VOL_W / 2 - 22, 400);
-    lv_obj_t *hi = label(pg, &lv_font_montserrat_16, COL_GREY, LV_SYMBOL_VOLUME_MAX);
-    at(hi, 233 + VOL_W / 2 + 24, 400);
-    s_vol_track = box(pg, VOL_W, 10, LV_RADIUS_CIRCLE, COL_TRACK);
-    at(s_vol_track, 233, 400);
-    lv_obj_set_style_clip_corner(s_vol_track, true, 0);
-    lv_obj_set_ext_click_area(s_vol_track, 18);
-    lv_obj_add_flag(s_vol_track, LV_OBJ_FLAG_CLICKABLE);
-    s_vol_fill = box(s_vol_track, 12, 10, LV_RADIUS_CIRCLE, 0xFFFFFF);
-    lv_obj_align(s_vol_fill, LV_ALIGN_LEFT_MID, 0, 0);
-    lv_obj_add_event_cb(s_vol_track, vol_cb, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(s_vol_track, vol_cb, LV_EVENT_PRESSING, NULL);
-    lv_obj_add_event_cb(s_vol_track, vol_cb, LV_EVENT_RELEASED, NULL);
-    lv_obj_add_event_cb(s_vol_track, vol_cb, LV_EVENT_PRESS_LOST, NULL);
-
-    s_note = label(pg, &inter_regular_17, COL_GREY, "");   // "No Sonos speakers found", "Mac not reachable"
-    lv_obj_set_width(s_note, 300);
+    s_note = one_line(label(pg, &inter_regular_17, COL_GREY, ""), 320);   // "No Sonos speakers found"
     lv_obj_set_style_text_align(s_note, LV_TEXT_ALIGN_CENTER, 0);
-    at(s_note, 233, 247);
+    at(s_note, 233, 334);
     hide(s_note, true);
 }
 
@@ -573,24 +535,231 @@ static void now_fill(void)
     hide(s_title, none);
     hide(s_sub, none);
     if (none) set_text(s_note, *n->error ? n->error : "Looking for your speakers...");
-    set_text(s_chip_l, *n->room ? n->room : "Speakers");
+    char g[64];
+    group_label(g, sizeof(g));
+    set_text(s_chip_l, g);
     set_text(s_title, *n->title ? n->title : (*n->container ? n->container : "Not playing"));
     char sub[140];
-    if (*n->artist && *n->container) snprintf(sub, sizeof(sub), "%s - %s", n->artist, n->container);
+    if (*n->artist && *n->container) snprintf(sub, sizeof(sub), "%s · %s", n->artist, n->container);
     else snprintf(sub, sizeof(sub), "%s", *n->artist ? n->artist : n->container);
     set_text(s_sub, sub);
+}
+
+// ---- 2. Controls: shuffle + repeat, previous / play / next, the volume row
+static void play_cb(lv_event_t *e)
+{
+    if (s_swiped) return;
+    (void)e;
+    bool playing = !strcmp(s_d->now.state, "playing");
+    snprintf(s_d->now.state, sizeof(s_d->now.state), "%s", playing ? "paused" : "playing");   // at once; the bridge confirms
+    s_d->fresh_now = true;
+    post_job(J_ACT, "toggle", NULL);
+}
+static void next_cb(lv_event_t *e) { (void)e; if (!s_swiped) post_job(J_ACT, "next", NULL); }
+static void prev_cb(lv_event_t *e) { (void)e; if (!s_swiped) post_job(J_ACT, "prev", NULL); }
+static void shuf_cb(lv_event_t *e)
+{
+    if (s_swiped) return;
+    (void)e;
+    s_d->now.shuffle = !s_d->now.shuffle;
+    s_d->fresh_now = true;
+    post_job(J_ACT, "shuffle", s_d->now.shuffle ? "1" : "0");
+}
+static void rep_cb(lv_event_t *e)   // off -> all -> one -> off
+{
+    if (s_swiped) return;
+    (void)e;
+    const char *nx = music_repeat_next(s_d->now.repeat);
+    snprintf(s_d->now.repeat, sizeof(s_d->now.repeat), "%s", nx);
+    s_d->fresh_now = true;
+    post_job(J_ACT, "repeat", nx);
+}
+
+// a thick slider with a knob: track w wide; the fill and knob follow v (0..100)
+#define SL_H 14
+#define KNOB 28
+static void slider_make(lv_obj_t *par, int w, lv_obj_t **track, lv_obj_t **fill, lv_obj_t **knob)
+{
+    *track = box(par, w, SL_H, LV_RADIUS_CIRCLE, COL_TRACK);
+    lv_obj_remove_flag(*track, LV_OBJ_FLAG_SCROLLABLE);
+    *fill = box(*track, SL_H, SL_H, LV_RADIUS_CIRCLE, 0xFFFFFF);
+    lv_obj_align(*fill, LV_ALIGN_LEFT_MID, 0, 0);
+    *knob = box(par, KNOB, KNOB, LV_RADIUS_CIRCLE, 0xFFFFFF);
+    lv_obj_set_style_shadow_width(*knob, 10, 0);
+    lv_obj_set_style_shadow_opa(*knob, 120, 0);
+}
+static void slider_show(lv_obj_t *track, lv_obj_t *fill, lv_obj_t *knob, lv_obj_t *pct, int v)
+{
+    v = v < 0 ? 0 : v > 100 ? 100 : v;
+    int w = lv_obj_get_width(track);
+    int fw = SL_H + (w - SL_H) * v / 100;
+    lv_obj_set_width(fill, fw);
+    lv_obj_align_to(knob, track, LV_ALIGN_LEFT_MID, fw - SL_H / 2 - KNOB / 2, 0);
+    if (pct) { char b[8]; snprintf(b, sizeof(b), "%d%%", v); set_text(pct, b); }
+}
+static int slider_value(lv_obj_t *track, int x)   // the finger's x on a track -> 0..100
+{
+    lv_area_t a;
+    lv_obj_get_coords(track, &a);
+    return music_slider_value(x - a.x1, lv_area_get_width(&a));
+}
+
+#define VROW_W 330
+static void build_ctrl(lv_obj_t *pg)
+{
+    s_bg = lv_image_create(pg);
+    backdrop(s_bg);
+    s_ctl_room = one_line(label(pg, &inter_semibold_17, COL_GREY, ""), 260);
+    lv_obj_set_style_text_align(s_ctl_room, LV_TEXT_ALIGN_CENTER, 0);
+    at(s_ctl_room, 233, 52);
+
+    s_shuf = round_btn(pg, 183, 120, 56, 0, LV_SYMBOL_SHUFFLE, &lv_font_montserrat_28, COL_GREY, shuf_cb, NULL);
+    s_shuf_dot = box(s_shuf, 6, 6, LV_RADIUS_CIRCLE, 0xFFFFFF);   // on: white with a dot under it
+    lv_obj_align(s_shuf_dot, LV_ALIGN_BOTTOM_MID, 0, 0);
+    s_rep = round_btn(pg, 283, 120, 56, 0, LV_SYMBOL_LOOP, &lv_font_montserrat_28, COL_GREY, rep_cb, NULL);
+    s_rep_dot = box(s_rep, 6, 6, LV_RADIUS_CIRCLE, 0xFFFFFF);
+    lv_obj_align(s_rep_dot, LV_ALIGN_BOTTOM_MID, 0, 0);
+    s_rep_one = box(s_rep, 18, 18, LV_RADIUS_CIRCLE, 0xFFFFFF);   // repeat one: a small "1"
+    lv_obj_align(s_rep_one, LV_ALIGN_TOP_RIGHT, 0, 2);
+    lv_obj_t *one = label(s_rep_one, &inter_semibold_15, 0x000000, "1");
+    lv_obj_center(one);
+
+    s_prev = round_btn(pg, 103, 236, 66, 0, LV_SYMBOL_PREV, &lv_font_montserrat_36, 0xFFFFFF, prev_cb, NULL);
+    s_play = round_btn(pg, 233, 236, 120, 0xFFFFFF, LV_SYMBOL_PLAY, &lv_font_montserrat_48, 0x000000, play_cb, &s_play_l);
+    s_next = round_btn(pg, 363, 236, 66, 0, LV_SYMBOL_NEXT, &lv_font_montserrat_36, 0xFFFFFF, next_cb, NULL);
+
+    // the volume row: drag on it = volume (never the page); a tap = the Volume panel
+    s_vrow = box(pg, VROW_W, 76, 22, COL_ROW);
+    lv_obj_set_style_bg_opa(s_vrow, 235, 0);
+    at(s_vrow, 233, 362);
+    lv_obj_t *ic = label(s_vrow, &lv_font_montserrat_22, 0xFFFFFF, LV_SYMBOL_VOLUME_MAX);
+    lv_obj_align(ic, LV_ALIGN_LEFT_MID, 18, 0);
+    slider_make(s_vrow, 190, &s_vtrack, &s_vfill, &s_vknob);
+    lv_obj_align(s_vtrack, LV_ALIGN_LEFT_MID, 56, 0);
+    s_vpct = label(s_vrow, &inter_semibold_17, 0xFFFFFF, "0%");
+    lv_obj_align(s_vpct, LV_ALIGN_RIGHT_MID, -16, 0);
+}
+
+static void ctrl_fill(void)
+{
+    const mnow_t *n = &s_d->now;
+    char g[64];
+    group_label(g, sizeof(g));
+    set_text(s_ctl_room, g);
     set_text(s_play_l, !strcmp(n->state, "playing") ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
     lv_obj_set_style_text_color(lv_obj_get_child(s_shuf, 0), lv_color_hex(n->shuffle ? 0xFFFFFF : COL_GREY), 0);
+    hide(s_shuf_dot, !n->shuffle);
     bool rep = !strcmp(n->repeat, "all") || !strcmp(n->repeat, "one");
     lv_obj_set_style_text_color(lv_obj_get_child(s_rep, 0), lv_color_hex(rep ? 0xFFFFFF : COL_GREY), 0);
     hide(s_rep_dot, !rep);
     hide(s_rep_one, strcmp(n->repeat, "one") != 0);
-    if (!s_vol_held) vol_show(n->volume);
+    if (!s_vol_held) {
+        lv_obj_update_layout(s_vrow);
+        slider_show(s_vtrack, s_vfill, s_vknob, s_vpct, n->volume);
+    }
+}
+
+// ---- 3. the Volume panel: all speakers together, then each one
+static void vp_apply(void *o, int32_t v)
+{
+    (void)o;
+    s_vp_x = v;
+    lv_obj_set_style_translate_x(s_vp, v, 0);
+    if (v >= PAGE_W) hide(s_vp, true);
+}
+static void vp_done(void *o) { (void)o; }
+static bool vp_open(void) { return s_vp && !lv_obj_has_flag(s_vp, LV_OBJ_FLAG_HIDDEN); }
+static void vp_fill(void);
+static void vp_show(bool open, float v)
+{
+    if (open) {
+        ESP_LOGI(TAG, "volume panel");
+        hide(s_vp, false);
+        vp_fill();
+        lv_obj_scroll_to_y(s_vp_list, 0, LV_ANIM_OFF);
+    }
+    gp_spring(&s_vp_x, vp_apply, vp_done, s_vp_x, open ? 0 : PAGE_W, v, 0.40f, 0.90f);
+}
+
+static void build_vp(lv_obj_t *panel)
+{
+    s_vp = box(panel, PAGE_W, 466, 0, 0x000000);
+    lv_obj_set_pos(s_vp, 0, 0);
+    lv_obj_add_flag(s_vp, LV_OBJ_FLAG_CLICKABLE);   // touches stop here, not on Controls under it
+    s_vp_bg = lv_image_create(s_vp);
+    backdrop(s_vp_bg);
+    s_vp_list = lv_obj_create(s_vp);
+    lv_obj_remove_style_all(s_vp_list);
+    lv_obj_set_size(s_vp_list, PAGE_W, 466);
+    lv_obj_add_flag(s_vp_list, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM);
+    lv_obj_remove_flag(s_vp_list, LV_OBJ_FLAG_SCROLL_ELASTIC);
+    lv_obj_set_scroll_dir(s_vp_list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(s_vp_list, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_flex_flow(s_vp_list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(s_vp_list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_top(s_vp_list, 40, 0);
+    lv_obj_set_style_pad_bottom(s_vp_list, 80, 0);
+    lv_obj_set_style_pad_row(s_vp_list, 10, 0);
+    label(s_vp_list, &inter_bold_28, 0xFFFFFF, "Volume");
+    s_vp_x = PAGE_W;
+    lv_obj_set_style_translate_x(s_vp, PAGE_W, 0);
+    hide(s_vp, true);
+}
+
+static void vp_row(const char *name, const char *room, int v, bool master)
+{
+    if (s_nsl > MAX_MEMBERS) return;
+    slider_t *s = &s_sl[s_nsl++];
+    snprintf(s->room, sizeof(s->room), "%s", room);
+    lv_obj_t *r = box(s_vp_list, 370, 84, 22, COL_ROW);
+    lv_obj_set_style_bg_opa(r, 235, 0);
+    lv_obj_t *t = one_line(label(r, master ? &inter_semibold_20 : &inter_semibold_17, 0xFFFFFF, name), 240);
+    lv_obj_align(t, LV_ALIGN_TOP_LEFT, 20, 12);
+    s->pct = label(r, &inter_semibold_17, COL_GREY, "");
+    lv_obj_align(s->pct, LV_ALIGN_TOP_RIGHT, -20, 13);
+    slider_make(r, 320, &s->track, &s->fill, &s->knob);
+    lv_obj_align(s->track, LV_ALIGN_BOTTOM_MID, 0, -18);
+    lv_obj_update_layout(r);
+    slider_show(s->track, s->fill, s->knob, s->pct, v);
+}
+
+static void vp_fill(void)
+{
+    while (lv_obj_get_child_count(s_vp_list) > 1) lv_obj_delete(lv_obj_get_child(s_vp_list, 1));
+    s_nsl = 0;
+    const mnow_t *n = &s_d->now;
+    vp_row(n->nmem > 1 ? "All speakers" : (*n->room ? n->room : "Volume"), "", n->volume, true);
+    if (n->nmem > 1) {
+        lv_obj_t *div = box(s_vp_list, 300, 1, 0, 0x3A3A3C);
+        lv_obj_set_style_margin_ver(div, 4, 0);
+        for (int i = 0; i < n->nmem; i++) vp_row(n->mem[i].name, n->mem[i].name, n->mem[i].volume, false);
+    }
+}
+
+static void vp_refresh(void)   // new numbers from the bridge, without rebuilding under a finger
+{
+    const mnow_t *n = &s_d->now;
+    if (s_nsl != (n->nmem > 1 ? n->nmem + 1 : 1)) { vp_fill(); return; }
+    for (int i = 0; i < s_nsl; i++) {
+        int v = n->volume;
+        if (*s_sl[i].room)
+            for (int k = 0; k < n->nmem; k++) if (!strcmp(n->mem[k].name, s_sl[i].room)) v = n->mem[k].volume;
+        slider_show(s_sl[i].track, s_sl[i].fill, s_sl[i].knob, s_sl[i].pct, v);
+    }
+}
+
+// a volume to the bridge: "" = the group (keeps each speaker's share), else one speaker
+static void send_volume(const char *room, int v)
+{
+    char b[8];
+    snprintf(b, sizeof(b), "%d", v);
+    if (*room) post_job(J_SVOL, b, room);
+    else post_job(J_ACT, "vol", b);
 }
 
 // ---- lists (Recent, Speakers): a page-high column that scrolls when it's long;
 // rows run wide and the round glass may clip them (owner likes that)
-static lv_obj_t *list_page(lv_obj_t *pg, const char *title, lv_obj_t **sub)
+static lv_obj_t *list_page(lv_obj_t *pg, const char *title, const char *subtitle, lv_obj_t **sub)
 {
     lv_obj_t *l = lv_obj_create(pg);
     lv_obj_remove_style_all(l);
@@ -602,32 +771,33 @@ static lv_obj_t *list_page(lv_obj_t *pg, const char *title, lv_obj_t **sub)
     lv_obj_set_flex_flow(l, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(l, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_top(l, 34, 0);
-    lv_obj_set_style_pad_bottom(l, 70, 0);
-    lv_obj_set_style_pad_row(l, 8, 0);
+    lv_obj_set_style_pad_bottom(l, 80, 0);
+    lv_obj_set_style_pad_row(l, 10, 0);
     label(l, &inter_bold_28, 0xFFFFFF, title);
-    lv_obj_t *s = label(l, &inter_regular_17, COL_GREY, "");
+    lv_obj_t *s = one_line(label(l, &inter_regular_17, COL_GREY, subtitle), 300);
+    lv_obj_set_style_text_align(s, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_pad_bottom(s, 6, 0);
     if (sub) *sub = s;
     return l;
 }
 
-static lv_obj_t *list_row(lv_obj_t *list, lv_event_cb_t cb, void *ud)
+static lv_obj_t *list_row(lv_obj_t *list, int h, lv_event_cb_t cb, void *ud)   // alert-card style
 {
-    lv_obj_t *r = box(list, 420, 80, 18, COL_ROW);
-    lv_obj_set_style_pad_hor(r, 12, 0);
+    lv_obj_t *r = box(list, 420, h, 22, COL_ROW);
     pressable(r, cb, ud);
     return r;
 }
 
 static void equalizer(lv_obj_t *r)   // the one playing now
 {
-    static const int h[] = { 10, 18, 13 };
+    static const int h[] = { 12, 22, 16 };
     for (int i = 0; i < 3; i++) {
-        lv_obj_t *b = box(r, 4, h[i], 1, 0xFFFFFF);
-        lv_obj_align(b, LV_ALIGN_RIGHT_MID, -8 - (2 - i) * 7, 9 - h[i] / 2);
+        lv_obj_t *b = box(r, 5, h[i], 1, 0xFFFFFF);
+        lv_obj_align(b, LV_ALIGN_RIGHT_MID, -22 - (2 - i) * 8, 11 - h[i] / 2);
     }
 }
 
+// ---- 5. Recent: chunky cards, the art, the title, the grey line, the service
 static void rec_cb(lv_event_t *e)
 {
     if (s_swiped) return;
@@ -646,76 +816,88 @@ static void thumb_set(lv_obj_t *img, const char *id)
         }
 }
 
+#define REC_H 100
 static void rec_fill(void)
 {
-    // rows after the title and the "Tap to play in" line
+    // rows after the title and the "Plays in" line
     while (lv_obj_get_child_count(s_rec_list) > 2) lv_obj_delete(lv_obj_get_child(s_rec_list, 2));
-    char sub[80];
-    snprintf(sub, sizeof(sub), *s_d->rec_room ? "Tap to play in %s" : "Tap to play", s_d->rec_room);
+    char g[64], sub[80];
+    group_label(g, sizeof(g));
+    snprintf(sub, sizeof(sub), "Plays in %s", g);
     set_text(s_rec_sub, sub);
     for (int i = 0; i < MAX_REC; i++) { s_rec_img[i] = NULL; s_rec_img_id[i][0] = 0; }
     if (!s_d->nrec) {
-        lv_obj_t *l = label(s_rec_list, &inter_regular_17, COL_GREY, "Play something on Sonos and it shows up here.");
-        lv_obj_set_width(l, 300);
+        lv_obj_t *l = one_line(label(s_rec_list, &inter_regular_17, COL_GREY, "Play something on Sonos and it shows up here."), 320);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     }
+    const int tx = 20 + THUMB_N + 16;   // text starts right of the art
     for (int i = 0; i < s_d->nrec; i++) {
         const mrec_t *m = &s_d->rec[i];
         snprintf(s_rec_ids[i], sizeof(s_rec_ids[i]), "%s", m->id);
-        lv_obj_t *r = list_row(s_rec_list, rec_cb, (void *)(intptr_t)i);
-        lv_obj_t *ph = box(r, THUMB_N, THUMB_N, 10, 0x3A3A3C);
-        lv_obj_align(ph, LV_ALIGN_LEFT_MID, 0, 0);
-        lv_obj_t *n = label(ph, &lv_font_montserrat_20, 0x6A6A6E, LV_SYMBOL_AUDIO);
+        lv_obj_t *r = list_row(s_rec_list, REC_H, rec_cb, (void *)(intptr_t)i);
+        lv_obj_t *ph = box(r, THUMB_N, THUMB_N, 14, 0x3A3A3C);
+        lv_obj_align(ph, LV_ALIGN_LEFT_MID, 20, 0);
+        lv_obj_t *n = label(ph, &lv_font_montserrat_22, 0x6A6A6E, LV_SYMBOL_AUDIO);
         lv_obj_center(n);
         lv_obj_t *img = lv_image_create(r);
         lv_obj_set_size(img, THUMB_N, THUMB_N);
-        lv_obj_set_style_radius(img, 10, 0);
+        lv_obj_set_style_radius(img, 14, 0);
         lv_obj_set_style_clip_corner(img, true, 0);
-        lv_obj_align(img, LV_ALIGN_LEFT_MID, 0, 0);
+        lv_obj_align(img, LV_ALIGN_LEFT_MID, 20, 0);
         lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
         s_rec_img[i] = img;
         snprintf(s_rec_img_id[i], sizeof(s_rec_img_id[i]), "%s", m->art);
         thumb_set(img, m->art);
-        lv_obj_t *t = label(r, &inter_semibold_20, 0xFFFFFF, m->title);
-        lv_obj_set_width(t, 230);
-        lv_label_set_long_mode(t, LV_LABEL_LONG_DOT);
-        lv_obj_align(t, LV_ALIGN_TOP_LEFT, THUMB_N + 14, 10);
-        char line[48];
-        snprintf(line, sizeof(line), "%s - %s", !strcmp(m->kind, "album") ? "Album" : !strcmp(m->kind, "station") ? "Station" : "Playlist", m->ago);
-        lv_obj_t *s = label(r, &inter_regular_15, COL_GREY, line);
-        lv_obj_align(s, LV_ALIGN_TOP_LEFT, THUMB_N + 14, 38);
+        int tw = m->playing ? 200 : 236;   // the equalizer takes the right edge
+        lv_obj_t *t = one_line(label(r, &inter_semibold_20, 0xFFFFFF, m->title), tw);
+        lv_obj_align(t, LV_ALIGN_TOP_LEFT, tx, 12);
+        char line[64];
+        music_rec_line(line, sizeof(line), m->kind, m->ago);
+        lv_obj_t *s = one_line(label(r, &inter_regular_15, COL_GREY, line), tw);
+        lv_obj_align(s, LV_ALIGN_TOP_LEFT, tx, 41);
         bool apple = !strcmp(m->service, "apple"), spot = !strcmp(m->service, "spotify");
-        if (apple || spot) {   // the service as a small coloured tag
-            lv_obj_t *tag = box(r, LV_SIZE_CONTENT, 20, LV_RADIUS_CIRCLE, apple ? COL_APPLE : COL_SPOTIFY);
-            lv_obj_set_style_pad_hor(tag, 8, 0);
+        if (apple || spot) {   // the service on its own line, a small coloured pill
+            lv_obj_t *tag = box(r, LV_SIZE_CONTENT, 22, LV_RADIUS_CIRCLE, apple ? COL_APPLE : COL_SPOTIFY);
+            lv_obj_set_style_pad_hor(tag, 9, 0);
             lv_obj_t *tl = label(tag, &inter_semibold_15, 0xFFFFFF, apple ? "Apple Music" : "Spotify");
             lv_obj_center(tl);
-            lv_obj_align(tag, LV_ALIGN_TOP_LEFT, THUMB_N + 14 + lv_obj_get_width(s) + 8, 37);
-            lv_obj_update_layout(s);
-            lv_obj_align(tag, LV_ALIGN_TOP_LEFT, THUMB_N + 14 + lv_obj_get_width(s) + 8, 37);
+            lv_obj_align(tag, LV_ALIGN_TOP_LEFT, tx, 66);
         }
         if (m->playing) equalizer(r);
     }
+}
+
+// ---- 4. Speakers: multi-select; a tap adds the room to the music or takes it out
+static void radio(lv_obj_t *r, bool on)
+{
+    lv_obj_t *c = box(r, 30, 30, LV_RADIUS_CIRCLE, on ? COL_GREEN : 0x000000);
+    if (!on) {
+        lv_obj_set_style_bg_opa(c, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(c, 3, 0);
+        lv_obj_set_style_border_color(c, lv_color_hex(0x5A5A5E), 0);
+    } else {
+        lv_obj_t *k = label(c, &lv_font_montserrat_16, 0x000000, LV_SYMBOL_OK);
+        lv_obj_center(k);
+    }
+    lv_obj_align(c, LV_ALIGN_RIGHT_MID, -22, 0);
 }
 
 static void room_cb(lv_event_t *e)
 {
     if (s_swiped) return;
     int i = (int)(intptr_t)lv_event_get_user_data(e);
-    bool every = i == MAX_ROOMS;
-    ESP_LOGI(TAG, "room %s", every ? "Everywhere" : s_room_names[i]);
-    // the check moves at once; the bridge confirms
-    for (int k = 0; k < s_d->nr; k++) s_d->rooms[k].selected = !every && k == i;
-    if (!every) snprintf(s_d->now.room, sizeof(s_d->now.room), "%s", s_room_names[i]);
+    if (i < 0 || i >= s_d->nr) return;
+    ESP_LOGI(TAG, "speaker %s: %s", s_room_names[i], s_d->rooms[i].selected ? "out" : "in");
+    int on = 0;
+    for (int k = 0; k < s_d->nr; k++) on += s_d->rooms[k].selected;
+    // the tick moves at once (the bridge confirms); the last one stays ticked: it pauses instead
+    if (!music_untick_allowed(s_d->rooms[i].selected, on)) {
+        snprintf(s_d->now.state, sizeof(s_d->now.state), "paused");
+    } else {
+        s_d->rooms[i].selected = !s_d->rooms[i].selected;
+    }
     s_d->fresh_now = true;
-    post_job(J_ROOM, every ? "everywhere" : "", every ? "" : s_room_names[i]);
-    go_page(PG_NOW, 0);
-}
-
-static void check(lv_obj_t *r)
-{
-    lv_obj_t *c = label(r, &lv_font_montserrat_22, COL_GREEN, LV_SYMBOL_OK);
-    lv_obj_align(c, LV_ALIGN_RIGHT_MID, -10, 0);
+    post_job(J_ROOM, "toggle", s_room_names[i]);
 }
 
 static void spk_fill(void)
@@ -724,28 +906,17 @@ static void spk_fill(void)
     for (int i = 0; i < s_d->nr; i++) {
         const mroom_t *m = &s_d->rooms[i];
         snprintf(s_room_names[i], sizeof(s_room_names[i]), "%s", m->name);
-        lv_obj_t *r = list_row(s_spk_list, room_cb, (void *)(intptr_t)i);
-        lv_obj_t *dot = box(r, 10, 10, LV_RADIUS_CIRCLE, m->playing ? COL_GREEN : 0x48484A);
-        lv_obj_align(dot, LV_ALIGN_LEFT_MID, 8, 0);
-        lv_obj_t *t = label(r, &inter_semibold_22, 0xFFFFFF, m->name);
-        lv_obj_align(t, LV_ALIGN_TOP_LEFT, 30, 12);
-        char line[96];
-        if (*m->with) snprintf(line, sizeof(line), "With %s", m->with);
-        else snprintf(line, sizeof(line), "%s", m->line);
-        lv_obj_t *s = label(r, &inter_regular_15, COL_GREY, line);
-        lv_obj_set_width(s, 300);
-        lv_label_set_long_mode(s, LV_LABEL_LONG_DOT);
-        lv_obj_align(s, LV_ALIGN_TOP_LEFT, 30, 44);
-        if (m->selected && !s_d->everywhere) check(r);
-    }
-    if (s_d->nr > 1) {   // every speaker in one group
-        lv_obj_t *r = list_row(s_spk_list, room_cb, (void *)(intptr_t)MAX_ROOMS);
-        lv_obj_t *t = label(r, &inter_semibold_22, 0xFFFFFF, "Everywhere");
-        lv_obj_align(t, LV_ALIGN_LEFT_MID, 30, 0);
-        if (s_d->everywhere) check(r);
+        lv_obj_t *r = list_row(s_spk_list, 76, room_cb, (void *)(intptr_t)i);
+        lv_obj_t *ic = label(r, &lv_font_montserrat_22, m->playing ? 0xFFFFFF : COL_GREY, LV_SYMBOL_VOLUME_MAX);
+        lv_obj_align(ic, LV_ALIGN_LEFT_MID, 22, 0);
+        lv_obj_t *t = one_line(label(r, &inter_semibold_20, 0xFFFFFF, m->name), 250);
+        lv_obj_align(t, LV_ALIGN_TOP_LEFT, 62, 12);
+        lv_obj_t *s = one_line(label(r, &inter_regular_15, COL_GREY, m->line), 250);
+        lv_obj_align(s, LV_ALIGN_TOP_LEFT, 62, 42);
+        radio(r, m->selected);
     }
     if (!s_d->nr) {
-        lv_obj_t *l = label(s_spk_list, &inter_regular_17, COL_GREY, "No Sonos speakers found yet.");
+        lv_obj_t *l = one_line(label(s_spk_list, &inter_regular_17, COL_GREY, "No Sonos speakers found yet."), 300);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     }
 }
@@ -753,18 +924,29 @@ static void spk_fill(void)
 // ------------------------------------------------- the finger: pages sideways, sheets up/down
 // Like the chat sheet and the drawer (nav.c): the strip follows the finger 1:1,
 // a little rubber band past the ends, and on release the flick is projected
-// (gp_project) and a spring with the finger's speed settles on the nearest page
+// (ui_drag) and a spring with the finger's speed settles on the nearest page
 // (at most one page per swipe): past halfway, or a quick flick, turns the page.
 // Up and down go to nav: the drawer comes up over Music, the chat comes down.
+// A drag that starts on a volume slider is the slider's, never the page's (owner, 11 Dec 8:07).
 // Polled (like watch.c), so buttons and lists underneath keep their own touches.
-enum { D_NONE, D_WAIT, D_PAGE, D_SHEET, D_IGNORE };
+enum { D_NONE, D_WAIT, D_PAGE, D_SHEET, D_IGNORE, D_VOL, D_VPCLOSE };
 static lv_timer_t *s_drag_timer;
+
+static bool hit(lv_obj_t *o, lv_point_t p, int pad)
+{
+    if (!o || lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) return false;
+    lv_area_t a;
+    lv_obj_get_coords(o, &a);
+    return p.x >= a.x1 - pad && p.x <= a.x2 + pad && p.y >= a.y1 - pad && p.y <= a.y2 + pad;
+}
+
 static void drag_tick(lv_timer_t *t)
 {
     (void)t;
-    static int mode = D_NONE, start_page;
+    static int mode = D_NONE, start_page, sl;   // sl: the slider under the finger (-1 = the Controls row)
     static lv_point_t p0;
     static float off0;
+    static int64_t sent_at;
     static ui_drag_t gx, gy;   // ui_drag: shared with every screen
     lv_indev_t *in = lv_indev_get_next(NULL);
     while (in && lv_indev_get_type(in) != LV_INDEV_TYPE_POINTER) in = lv_indev_get_next(in);
@@ -778,18 +960,53 @@ static void drag_tick(lv_timer_t *t)
         p0 = p;
         off0 = s_off;
         start_page = s_cur;
+        sl = -2;
         ui_drag_begin(&gx, p.x);
         ui_drag_begin(&gy, p.y);
+        if (vp_open()) {
+            for (int i = 0; i < s_nsl; i++)
+                if (hit(s_sl[i].track, p, 22) || hit(s_sl[i].knob, p, 8)) { sl = i; break; }
+        } else if (s_cur == PG_CTRL && hit(s_vrow, p, 0)) {
+            sl = -1;
+        }
+        if (sl >= -1) {   // a slider: it's the slider's from the first touch
+            mode = D_VOL;
+            s_vol_held = true;
+            lv_indev_reset(in, NULL);      // no page, no list scroll under it
+            lv_indev_wait_release(in);
+        }
         return;
     }
     if (pressed) {
         ui_drag_move(&gx, p.x);
         ui_drag_move(&gy, p.y);
         int dx = p.x - p0.x, dy = p.y - p0.y;
+        if (mode == D_VOL) {
+            if (sl == -1 && LV_ABS(dx) < 8 && LV_ABS(dy) < 8 && !s_swiped) return;   // still maybe a tap
+            s_swiped = true;
+            lv_obj_t *tr = sl == -1 ? s_vtrack : s_sl[sl].track;
+            int v = slider_value(tr, p.x);
+            if (sl == -1) {
+                s_d->now.volume = v;
+                slider_show(s_vtrack, s_vfill, s_vknob, s_vpct, v);
+            } else {
+                slider_show(s_sl[sl].track, s_sl[sl].fill, s_sl[sl].knob, s_sl[sl].pct, v);
+                if (!*s_sl[sl].room) s_d->now.volume = v;
+            }
+            if (now_ms() - sent_at > 300) {   // live, a few times a second
+                sent_at = now_ms();
+                send_volume(sl == -1 ? "" : s_sl[sl].room, v);
+            }
+            return;
+        }
         if (mode == D_WAIT) {
             if (LV_ABS(dx) < 10 && LV_ABS(dy) < 10) return;   // still a tap
-            if (s_vol_held) { mode = D_IGNORE; return; }       // the volume slider has it
-            if (LV_ABS(dx) > LV_ABS(dy)) {
+            if (vp_open()) {
+                if (dx > 0 && LV_ABS(dx) > LV_ABS(dy)) {   // swipe right closes the Volume panel
+                    mode = D_VPCLOSE;
+                    gp_spring_stop(&s_vp_x);
+                } else { mode = D_IGNORE; return; }       // its list scrolls
+            } else if (LV_ABS(dx) > LV_ABS(dy)) {
                 mode = D_PAGE;
                 gp_spring_stop(&s_off);
                 off0 = s_off;
@@ -807,28 +1024,35 @@ static void drag_tick(lv_timer_t *t)
             lv_indev_reset(in, NULL);       // the button under the finger gets PRESS_LOST, not a click
             lv_indev_wait_release(in);
             p0 = p;                         // from here, 1:1 with the finger
-            if (mode == D_PAGE) dx = 0;
-            dy = 0;
+            dx = dy = 0;
         }
         if (mode == D_PAGE) {
             float x = off0 + dx, lo = -PAGE_W * (PAGES - 1);
             if (x > 0) x = gp_rubber(x, PAGE_W);
             else if (x < lo) x = lo - gp_rubber(lo - x, PAGE_W);
             strip_apply(NULL, (int32_t)x);
+        } else if (mode == D_VPCLOSE) {
+            vp_apply(NULL, dx > 0 ? dx : 0);
         } else if (mode == D_SHEET) {
-            nav_music_sheet(1, p.y - p0.y, 0);
+            nav_music_sheet(1, dy, 0);
         }
         return;
     }
     // released
-    if (mode == D_PAGE) {
+    if (mode == D_VOL) {
+        if (!s_swiped && sl == -1) {
+            vp_show(true, 0);               // a tap on the volume row: the Volume panel
+        } else if (sl >= -1) {
+            lv_obj_t *tr = sl == -1 ? s_vtrack : s_sl[sl].track;
+            send_volume(sl == -1 ? "" : s_sl[sl].room, slider_value(tr, p.x));
+        }
+        s_vol_held = false;
+    } else if (mode == D_PAGE) {
         float v = ui_drag_velocity(&gx);
-        float rest = ui_drag_project(s_off, v);
-        int page = (int)((-rest + PAGE_W / 2) / PAGE_W);
-        if (rest > 0) page = 0;
-        if (page > start_page + 1) page = start_page + 1;
-        if (page < start_page - 1) page = start_page - 1;
-        go_page(page, v);
+        go_page(music_page_after(ui_drag_project(s_off, v), start_page), v);
+    } else if (mode == D_VPCLOSE) {
+        float v = ui_drag_velocity(&gx);
+        vp_show(!ui_drag_past_half(s_vp_x, v, PAGE_W), v);
     } else if (mode == D_SHEET) {
         nav_music_sheet(2, p.y - p0.y, ui_drag_velocity(&gy));
     }
@@ -871,10 +1095,10 @@ static void take_pics(void)   // display lock held
                 if (!img) continue;
                 cardpic_t *cp = lv_obj_get_user_data(img);
                 if (!cp || cp->px || strcmp(cp->id, p.id)) continue;
-                cp->px = heap_caps_malloc(THUMB_N * THUMB_N * 2, MALLOC_CAP_SPIRAM);
+                cp->px = heap_caps_malloc(CARD_N * CARD_N * 2, MALLOC_CAP_SPIRAM);
                 if (!cp->px) continue;
-                memcpy(cp->px, p.px, THUMB_N * THUMB_N * 2);
-                cp->dsc = dsc_for(cp->px, THUMB_N);
+                memcpy(cp->px, p.px, CARD_N * CARD_N * 2);
+                cp->dsc = dsc_for(cp->px, CARD_N);
                 lv_image_set_src(img, &cp->dsc);
                 used = true;
             }
@@ -893,13 +1117,17 @@ static void take_pics(void)   // display lock held
             hide(s_art, false);
         } else if (p.n == BG_N) {
             lv_image_set_src(s_bg, NULL);
+            lv_image_set_src(s_vp_bg, NULL);
             pic_free(&s_bgpic.px, &s_bgpic.dsc);
             s_bgpic.px = p.px;
             s_bgpic.dsc = dsc_for(p.px, BG_N);
-            lv_image_set_src(s_bg, &s_bgpic.dsc);
-            lv_image_set_scale(s_bg, 256 * 3);
-            lv_obj_center(s_bg);
-            hide(s_bg, false);
+            lv_obj_t *bgs[] = { s_bg, s_vp_bg };   // behind Controls and the Volume panel
+            for (int b = 0; b < 2; b++) {
+                lv_image_set_src(bgs[b], &s_bgpic.dsc);
+                lv_image_set_scale(bgs[b], 256 * 3);
+                lv_obj_center(bgs[b]);
+                hide(bgs[b], false);
+            }
         } else {   // a Recent thumbnail: into a free (or the oldest) slot
             int k = 0;
             for (int m = 0; m < MAX_REC; m++) if (!s_thumb[m].px) { k = m; break; }
@@ -933,9 +1161,10 @@ void music_build(lv_obj_t *panel)
         lv_obj_set_pos(s_page[i], PAGE_W * i, 0);
         lv_obj_remove_flag(s_page[i], LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     }
-    s_spk_list = list_page(s_page[PG_SPEAKERS], "Speakers", NULL);
     build_now(s_page[PG_NOW]);
-    s_rec_list = list_page(s_page[PG_RECENT], "Recent", &s_rec_sub);
+    build_ctrl(s_page[PG_CTRL]);
+    s_spk_list = list_page(s_page[PG_SPEAKERS], "Speakers", "Tap to add or remove", NULL);
+    s_rec_list = list_page(s_page[PG_RECENT], "Recent", "", &s_rec_sub);
     // page dots at the bottom
     lv_obj_t *dots = lv_obj_create(panel);
     lv_obj_remove_style_all(dots);
@@ -945,10 +1174,12 @@ void music_build(lv_obj_t *panel)
     lv_obj_remove_flag(dots, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     for (int i = 0; i < PAGES; i++) s_dots[i] = box(dots, 8, 8, LV_RADIUS_CIRCLE, 0x5A5A5E);
     lv_obj_align(dots, LV_ALIGN_BOTTOM_MID, 0, -26);
+    build_vp(panel);   // over the pages and the dots
     s_cur = PG_NOW;
     strip_apply(NULL, -PAGE_W * PG_NOW);
     dots_show();
     now_fill();
+    ctrl_fill();
     spk_fill();
 }
 
@@ -960,9 +1191,12 @@ void music_shown(void)
     dots_show();
     lv_obj_scroll_to_y(s_rec_list, 0, LV_ANIM_OFF);
     lv_obj_scroll_to_y(s_spk_list, 0, LV_ANIM_OFF);
+    gp_spring_stop(&s_vp_x);
+    vp_apply(NULL, PAGE_W);   // the Volume panel starts closed
     s_open = true;
     s_have_art[0] = s_have_bg[0] = 0;   // pictures were freed when it closed
-    for (int i = 0; i < WANT_THUMBS; i++) s_have_thumb[i][0] = 0;
+    s_art_retry = s_bg_retry = 0;
+    for (int i = 0; i < WANT_THUMBS; i++) { s_have_thumb[i][0] = 0; s_thumb_retry[i] = 0; }
     if (!s_drag_timer) s_drag_timer = lv_timer_create(drag_tick, 15, NULL);
     post_job(J_STATE, NULL, NULL);
     post_job(J_RECENTS, NULL, NULL);
@@ -980,7 +1214,9 @@ void music_hidden(void)
     hide(s_art, true);
     pic_free(&s_artpic.px, &s_artpic.dsc);
     lv_image_set_src(s_bg, NULL);
+    lv_image_set_src(s_vp_bg, NULL);
     hide(s_bg, true);
+    hide(s_vp_bg, true);
     pic_free(&s_bgpic.px, &s_bgpic.dsc);
     for (int r = 0; r < MAX_REC; r++) if (s_rec_img[r]) lv_image_set_src(s_rec_img[r], NULL);
     for (int k = 0; k < MAX_REC; k++) pic_free(&s_thumb[k].px, &s_thumb[k].dsc);
@@ -1003,8 +1239,10 @@ void music_tick(void)
         xSemaphoreGive(s_mu);
         if (fn) {
             now_fill();
+            ctrl_fill();
+            if (vp_open() && !s_vol_held) vp_refresh();
             if (s_cur != PG_SPEAKERS || !lv_obj_get_scroll_y(s_spk_list)) spk_fill();
-            if (!*s_d->now.art) { hide(s_art, true); hide(s_bg, true); }
+            if (!*s_d->now.art) { hide(s_art, true); hide(s_bg, true); hide(s_vp_bg, true); }
         }
         if (fr && !(s_cur == PG_RECENT && lv_obj_get_scroll_y(s_rec_list) > 0)) rec_fill();
         else if (fr) s_d->fresh_rec = true;   // not while you're scrolled into it
@@ -1030,14 +1268,14 @@ lv_obj_t *music_card_create(lv_obj_t *parent, const char *json)
     lv_obj_set_style_pad_hor(c, 12, 0);
     lv_obj_align(c, LV_ALIGN_LEFT_MID, 0, 0);
     pressable(c, card_cb, NULL);
-    lv_obj_t *ph = box(c, THUMB_N, THUMB_N, 10, 0x3A3A3C);
+    lv_obj_t *ph = box(c, CARD_N, CARD_N, 10, 0x3A3A3C);
     lv_obj_align(ph, LV_ALIGN_LEFT_MID, 0, 0);
     lv_obj_t *n = label(ph, &lv_font_montserrat_20, 0x8E8E93, LV_SYMBOL_AUDIO);
     lv_obj_center(n);
     const char *art = cJSON_IsString(JS(j, "art")) ? JS(j, "art")->valuestring : "";
     if (*art) {
         lv_obj_t *img = lv_image_create(c);
-        lv_obj_set_size(img, THUMB_N, THUMB_N);
+        lv_obj_set_size(img, CARD_N, CARD_N);
         lv_obj_set_style_radius(img, 10, 0);
         lv_obj_set_style_clip_corner(img, true, 0);
         lv_obj_align(img, LV_ALIGN_LEFT_MID, 0, 0);
@@ -1055,12 +1293,10 @@ lv_obj_t *music_card_create(lv_obj_t *parent, const char *json)
     }
     const char *title = cJSON_IsString(JS(j, "title")) ? JS(j, "title")->valuestring : "Music";
     const char *room = cJSON_IsString(JS(j, "room")) ? JS(j, "room")->valuestring : "";
-    lv_obj_t *t = label(c, &inter_semibold_20, 0xFFFFFF, title);
-    lv_obj_set_width(t, 270);
-    lv_label_set_long_mode(t, LV_LABEL_LONG_DOT);
-    lv_obj_align(t, LV_ALIGN_TOP_LEFT, THUMB_N + 14, 14);
-    lv_obj_t *s = label(c, &inter_regular_17, COL_GREY, *room ? room : "Sonos");
-    lv_obj_align(s, LV_ALIGN_TOP_LEFT, THUMB_N + 14, 46);
+    lv_obj_t *t = one_line(label(c, &inter_semibold_20, 0xFFFFFF, title), 270);
+    lv_obj_align(t, LV_ALIGN_TOP_LEFT, CARD_N + 14, 14);
+    lv_obj_t *s = one_line(label(c, &inter_regular_17, COL_GREY, *room ? room : "Sonos"), 270);
+    lv_obj_align(s, LV_ALIGN_TOP_LEFT, CARD_N + 14, 46);
     cJSON_Delete(j);
     return c;
 }

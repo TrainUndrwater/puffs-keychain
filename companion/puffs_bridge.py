@@ -1695,13 +1695,18 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 if method == "POST" and path == "/music/act":
                     a = arg("a")
                     log(f"music: {a}{' ' + arg('v') if arg('v') else ''} (keychain)")
-                    sonos.act(a, arg("v") or None)
+                    if a == "svol":   # one speaker's own volume (the Volume panel)
+                        sonos.speaker_volume(urllib.parse.unquote(arg("room")), int(arg("v") or 0))
+                    else:
+                        sonos.act(a, arg("v") or None)
                 elif method == "POST" and path == "/music/play":
                     entry, _ = sonos.play_recent(rid=arg("id"))
                     log(f"music: play \"{entry['title']}\" (keychain)")
                 elif method == "POST" and path == "/music/room":
                     if arg("everywhere") == "1":
                         sonos.act("everywhere")
+                    elif arg("toggle") == "1":   # Speakers page: add or remove a room
+                        sonos.toggle_room(urllib.parse.unquote(arg("name")))
                     else:
                         sonos.select(urllib.parse.unquote(arg("name")))
                 if path == "/music/recents":
