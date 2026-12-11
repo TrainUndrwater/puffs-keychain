@@ -76,6 +76,13 @@ class TestDraftsStayLocal(unittest.TestCase):
                                                   "to": ["pat@realmail.test"]})   # puffs-allow-secret
         self.assertEqual(self.saved, [["pat@realmail.test"]])   # puffs-allow-secret          # a real address still does
 
+    def test_placeholder_draft_is_refused(self):
+        # 11 Dec 7:44: a weather question "updated" a draft named noop whose text was "x"
+        out, err = self.tools.run("draft_email", {"name": "noop", "subject": "x", "body": "x"})
+        self.assertTrue(err)
+        self.assertEqual(self.saved, [])
+        self.assertFalse((self.root / "Drafts/noop.md").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

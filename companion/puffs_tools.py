@@ -909,6 +909,8 @@ class Tools:
 
     def t_draft_email(self, name, subject, body, to=None, account=None):
         body = plain_email(self._str(body, "body"))
+        if len(re.findall(r"\w", body)) < 2:   # a placeholder ("x"): never a mailbox draft (11 Dec 7:44, a
+            raise ToolError("Not saved: the draft has no text. Only write a draft when the user asks for one.")   # weather ask touched "noop")
         to = [a.strip() for a in (to or []) if isinstance(a, str) and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a.strip())]
         # a voice can't spell an address: keep only ones found in the user's mail or notes (owner, 11 Dec)
         seen = set(getattr(self, "seen_addrs", set()))

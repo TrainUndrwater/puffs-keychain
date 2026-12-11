@@ -167,10 +167,10 @@ class ToolsTest(unittest.TestCase):
 
     def test_unknown_or_ambiguous_account_is_an_error(self):
         self._fake_accounts()
-        out, err = self.tools.run("draft_email", {"name": "x", "subject": "s", "body": "b", "account": "school"})
+        out, err = self.tools.run("draft_email", {"name": "x", "subject": "s", "body": "hello there", "account": "school"})
         self.assertTrue(err)
         self.assertIn("home, work", out)
-        out, err = self.tools.run("draft_email", {"name": "x", "subject": "s", "body": "b", "account": "example"})
+        out, err = self.tools.run("draft_email", {"name": "x", "subject": "s", "body": "hello there", "account": "example"})
         self.assertTrue(err)
 
     def test_mail_failure_keeps_the_vault_copy(self):
