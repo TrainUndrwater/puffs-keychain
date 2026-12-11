@@ -353,16 +353,15 @@ static volatile bool s_swipe_hush;
 bool nav_take_swipe_hush(void) { bool h = s_swipe_hush; s_swipe_hush = false; return h; }
 static int s_drag = DRAG_NONE;
 static bool s_last_was_drag;
-static lv_point_t s_p0, s_plast;
-static uint32_t s_tlast;
-static float s_base, s_vel;             // velocity in px/ms, positive = finger moving down
+static lv_point_t s_p0;
+static float s_base;
 
 static float rubber(float raw)
 {
     if (raw > 1) return 1 + gp_rubber((raw - 1) * SHEET_D, SHEET_D) / SHEET_D;
     return raw < 0 ? 0 : raw;
 }
-static gp_tracker_t s_track;
+static ui_drag_t s_g;   // the finger, vertical (ui_drag: shared with every screen)
 
 static int64_t s_chat_touch_at;   // last touch, ask or typed word in the chat (ms)
 static void chat_touched(void) { s_chat_touch_at = esp_timer_get_time() / 1000; }
@@ -376,27 +375,17 @@ static void drag_cb(lv_event_t *e)
     if (!indev) return;
     lv_point_t p;
     lv_indev_get_point(indev, &p);
-    uint32_t now = lv_tick_get();
 
     if (code == LV_EVENT_PRESSED) {
         s_drag = DRAG_NONE;
         s_last_was_drag = false;
-        s_p0 = s_plast = p;
-        s_tlast = now;
-        s_vel = 0;
-        gp_track_reset(&s_track);
-        gp_track(&s_track, now, p.y);
+        s_p0 = p;
+        ui_drag_begin(&s_g, p.y);
         return;
     }
     int dx = p.x - s_p0.x, dy = p.y - s_p0.y;
     if (code == LV_EVENT_PRESSING) {
-        uint32_t dt = now - s_tlast;
-        if (dt > 0) {   // smoothed finger speed
-            s_vel = 0.6f * s_vel + 0.4f * (float)(p.y - s_plast.y) / (float)dt;
-            gp_track(&s_track, now, p.y);
-            s_plast = p;
-            s_tlast = now;
-        }
+        ui_drag_move(&s_g, p.y);
         if (s_drag == DRAG_NONE) {
             if (LV_ABS(dx) < 8 && LV_ABS(dy) < 8) return;          // still a tap
             if (LV_ABS(dx) > LV_ABS(dy)) { s_drag = DRAG_IGNORE; return; }
@@ -423,10 +412,10 @@ static void drag_cb(lv_event_t *e)
     if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
         if (s_drag == DRAG_CHAT || s_drag == DRAG_TRAY) {
             int which = s_drag == DRAG_CHAT ? SHEET_CHAT : SHEET_TRAY;
-            float v = gp_velocity(&s_track);              // px/ms, + = finger down
+            float v = ui_drag_velocity(&s_g);              // px/ms, + = finger down
             float toward_open = which == SHEET_CHAT ? v : -v;
             // project where the flick would come to rest; snap to the nearer end
-            bool open = gp_project(s_v[which] * SHEET_D, toward_open) > SHEET_D / 2;
+            bool open = ui_drag_past_half(s_v[which] * SHEET_D, toward_open, SHEET_D);
             if (which == SHEET_CHAT && !open && s_base == 1) s_chat_swiped = true;   // you closed it: it stays closed
             settle_v(which, open, toward_open);
             s_last_was_drag = true;
@@ -3212,8 +3201,7 @@ static void notes_slide_back(void) { if (s_panel) panel_slide(s_panel, 0, false)
 static void notes_drag_cb(lv_event_t *e)
 {
     static bool active;
-    static int32_t y0;
-    static gp_tracker_t tr;
+    static ui_drag_t g;
     lv_point_t p;
     lv_indev_get_point(lv_indev_active(), &p);
     switch (lv_event_get_code(e)) {
@@ -3221,16 +3209,13 @@ static void notes_drag_cb(lv_event_t *e)
         // Apps closes by pulling down from anywhere; other panels by swiping up from the bottom
         // (with the app grid scrolled down, the drag is the grid's own scroll)
         active = s_panel == s_apps ? !(s_apps_grid && lv_obj_get_scroll_y(s_apps_grid) > 0) : p.y > 380;
-        y0 = p.y;
-        gp_track_reset(&tr);
-        gp_track(&tr, lv_tick_get(), p.y);
+        ui_drag_begin(&g, p.y);
         if (active && s_panel) gp_spring_stop(s_panel);   // the pal is uncovered only once it moves
         else active = false;
         break;
     case LV_EVENT_PRESSING:
         if (active) {
-            int32_t dy = p.y - y0;
-            gp_track(&tr, lv_tick_get(), p.y);
+            int32_t dy = ui_drag_move(&g, p.y);
             // a real drag (not a tap on a button down here): show the pal underneath
             if ((s_panel == s_apps ? dy : -dy) > 6) avatar_cover(false);
             if (s_panel == s_apps) lv_obj_set_style_translate_y(s_panel, dy > 0 ? dy : 0, 0);
@@ -3241,10 +3226,9 @@ static void notes_drag_cb(lv_event_t *e)
     case LV_EVENT_PRESS_LOST:
         if (active) {
             // project the flick: a quick one closes even from a short drag
-            float v = gp_velocity(&tr);
-            float rest = gp_project((float)(p.y - y0), v);
-            s_release_v = v;
-            if (s_panel == s_apps ? rest > 233 : rest < -233) go(s_home, LV_SCR_LOAD_ANIM_NONE);
+            int go_dir = ui_drag_release(&g, p.y, 466, 0);   // past half the screen, flick included
+            s_release_v = ui_drag_velocity(&g);
+            if (go_dir == (s_panel == s_apps ? 1 : -1)) go(s_home, LV_SCR_LOAD_ANIM_NONE);
             else notes_slide_back();
         }
         active = false;
@@ -3529,7 +3513,7 @@ void nav_music_sheet(int phase, int dy, float v)
     float raw = (s_music_sheet == SHEET_CHAT ? dy : -dy) / 466.0f;
     if (phase < 2) { apply_sheet(s_music_sheet, rubber(raw)); return; }
     float toward = s_music_sheet == SHEET_CHAT ? v : -v;
-    bool open = gp_project(s_v[s_music_sheet] * SHEET_D, toward) > SHEET_D / 2;
+    bool open = ui_drag_past_half(s_v[s_music_sheet] * SHEET_D, toward, SHEET_D);
     settle_v(s_music_sheet, open, toward);
     s_drag = DRAG_NONE;
     s_music_sheet = -1;

@@ -1,6 +1,8 @@
 // music.c: the Music app (Sonos, through the Mac bridge). See music.h.
 // Approved mockup: firmware/mockups/sonos-music-v2.png (owner, 11 Dec 7:36).
 #include "music.h"
+#include "ui_press.h"
+#include "ui_drag.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -351,43 +353,13 @@ static void at(lv_obj_t *o, int cx, int cy) { lv_obj_align(o, LV_ALIGN_CENTER, c
 static void hide(lv_obj_t *o, bool h) { if (o) { if (h) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); } }
 static void set_text(lv_obj_t *l, const char *t) { if (l && strcmp(lv_label_get_text(l), t)) lv_label_set_text(l, t); }
 
-// Every button here presses the same way (local, as the brief asks: General Firmware
-// moves all screens onto one shared helper later): in to ~88% while held, then a
-// springy pop back. Drawn size, not a scale transform (watch.c: a scaled widget
-// tore at its left side mid-bounce).
-static void press_exec(void *o, int32_t v)
-{
-    int32_t w = lv_obj_get_width(o), h = lv_obj_get_height(o);
-    lv_obj_set_style_transform_width(o, w * (v - 256) / 512, 0);
-    lv_obj_set_style_transform_height(o, h * (v - 256) / 512, 0);
-}
-static void press_cb(lv_event_t *e)
-{
-    lv_obj_t *o = lv_event_get_current_target(e);
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, o);
-    lv_anim_set_exec_cb(&a, press_exec);
-    if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
-        lv_anim_set_values(&a, 256, 225);
-        lv_anim_set_duration(&a, 70);
-        lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-    } else {
-        lv_anim_set_values(&a, 225, 256);
-        lv_anim_set_duration(&a, 300);
-        lv_anim_set_path_cb(&a, lv_anim_path_overshoot);
-    }
-    lv_anim_delete(o, press_exec);
-    lv_anim_start(&a);
-}
+// the press feel is ui_press.c, shared with every screen
 // a touch that became a page swipe or a sheet is never also a tap on what it started on
 static bool s_swiped;
 static void pressable(lv_obj_t *o, lv_event_cb_t cb, void *ud)
 {
     lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(o, press_cb, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(o, press_cb, LV_EVENT_RELEASED, NULL);
-    lv_obj_add_event_cb(o, press_cb, LV_EVENT_PRESS_LOST, NULL);
+    ui_press_add(o);
     if (cb) lv_obj_add_event_cb(o, cb, LV_EVENT_CLICKED, ud);
 }
 
@@ -793,29 +765,26 @@ static void drag_tick(lv_timer_t *t)
     static int mode = D_NONE, start_page;
     static lv_point_t p0;
     static float off0;
-    static gp_tracker_t tx, ty;
+    static ui_drag_t gx, gy;   // ui_drag: shared with every screen
     lv_indev_t *in = lv_indev_get_next(NULL);
     while (in && lv_indev_get_type(in) != LV_INDEV_TYPE_POINTER) in = lv_indev_get_next(in);
     if (!in || !s_panel || lv_obj_has_flag(s_panel, LV_OBJ_FLAG_HIDDEN)) { mode = D_NONE; return; }
     lv_point_t p;
     lv_indev_get_point(in, &p);
     bool pressed = lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED;
-    uint32_t now = lv_tick_get();
     if (pressed && mode == D_NONE) {
         mode = D_WAIT;
         s_swiped = false;
         p0 = p;
         off0 = s_off;
         start_page = s_cur;
-        gp_track_reset(&tx);
-        gp_track_reset(&ty);
-        gp_track(&tx, now, p.x);
-        gp_track(&ty, now, p.y);
+        ui_drag_begin(&gx, p.x);
+        ui_drag_begin(&gy, p.y);
         return;
     }
     if (pressed) {
-        gp_track(&tx, now, p.x);
-        gp_track(&ty, now, p.y);
+        ui_drag_move(&gx, p.x);
+        ui_drag_move(&gy, p.y);
         int dx = p.x - p0.x, dy = p.y - p0.y;
         if (mode == D_WAIT) {
             if (LV_ABS(dx) < 10 && LV_ABS(dy) < 10) return;   // still a tap
@@ -853,15 +822,15 @@ static void drag_tick(lv_timer_t *t)
     }
     // released
     if (mode == D_PAGE) {
-        float v = gp_velocity(&tx);
-        float rest = gp_project(s_off, v);
+        float v = ui_drag_velocity(&gx);
+        float rest = ui_drag_project(s_off, v);
         int page = (int)((-rest + PAGE_W / 2) / PAGE_W);
         if (rest > 0) page = 0;
         if (page > start_page + 1) page = start_page + 1;
         if (page < start_page - 1) page = start_page - 1;
         go_page(page, v);
     } else if (mode == D_SHEET) {
-        nav_music_sheet(2, p.y - p0.y, gp_velocity(&ty));
+        nav_music_sheet(2, p.y - p0.y, ui_drag_velocity(&gy));
     }
     mode = D_NONE;
 }

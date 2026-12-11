@@ -8,7 +8,24 @@
 
 __attribute__((weak)) void ui_haptic_tap(void) {}
 
-static void press_exec(void *o, int32_t v) { lv_obj_set_style_transform_scale(o, v, 0); }
+// Pictures (app icons) scale; everything else changes its drawn size instead: a
+// scaled button tore at its left side mid-bounce (watch.c and music.c, 9-11 Dec).
+static void press_exec(void *o, int32_t v)
+{
+    if (lv_obj_check_type(o, &lv_image_class)) {
+        lv_obj_set_style_transform_scale(o, v, 0);
+        return;
+    }
+    int32_t w = lv_obj_get_width(o), h = lv_obj_get_height(o);
+    lv_obj_set_style_transform_width(o, w * (v - 256) / 512, 0);
+    lv_obj_set_style_transform_height(o, h * (v - 256) / 512, 0);
+}
+static int32_t press_now(lv_obj_t *o)   // where the squish is now, 256 = full size
+{
+    if (lv_obj_check_type(o, &lv_image_class)) return lv_obj_get_style_transform_scale_x(o, 0);
+    int32_t w = lv_obj_get_width(o);
+    return w ? 256 + lv_obj_get_style_transform_width(o, 0) * 512 / w : 256;
+}
 
 static void press_anim(lv_obj_t *o, int32_t from, int32_t to, uint32_t ms, lv_anim_path_cb_t path)
 {
@@ -26,12 +43,13 @@ static void press_anim(lv_obj_t *o, int32_t from, int32_t to, uint32_t ms, lv_an
 static void press_cb(lv_event_t *e)
 {
     lv_obj_t *o = lv_event_get_current_target(e);
-    int32_t now = lv_obj_get_style_transform_scale_x(o, 0);
+    int32_t now = press_now(o);
+    if (now <= 0) now = 256;
     if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
         ui_haptic_tap();
-        press_anim(o, now ? now : 256, PRESS_IN, PRESS_IN_MS, lv_anim_path_ease_out);
+        press_anim(o, now, PRESS_IN, PRESS_IN_MS, lv_anim_path_ease_out);
     } else {
-        press_anim(o, now ? now : PRESS_IN, 256, PRESS_OUT_MS, lv_anim_path_overshoot);
+        press_anim(o, now, 256, PRESS_OUT_MS, lv_anim_path_overshoot);
     }
 }
 

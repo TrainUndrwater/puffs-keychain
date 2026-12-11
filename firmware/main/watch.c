@@ -1293,21 +1293,19 @@ static void swipe_tick(void)
 {
     static bool down, active;
     static lv_point_t p0;
-    static gp_tracker_t tr;
+    static ui_drag_t g;   // shared with every screen
     lv_indev_t *in = lv_indev_get_next(NULL);
     while (in && lv_indev_get_type(in) != LV_INDEV_TYPE_POINTER) in = lv_indev_get_next(in);
     if (!in || s_view == W_NONE) { down = active = false; return; }
     lv_point_t p;
     lv_indev_get_point(in, &p);
     bool pressed = lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED;
-    uint32_t t = lv_tick_get();
     if (pressed && !down) {   // a new touch: like Messages, from anywhere (owner, 9 Dec)
         down = true;
         active = false;
         p0 = p;
         s_sheet_drag = false;
-        gp_track_reset(&tr);
-        gp_track(&tr, t, p.y);
+        ui_drag_begin(&g, p.y);
         // the list scrolls first: the swipe takes over once it's at its end
         // (the draft keeps its bottom edge: its text scrolls and has buttons)
         bool ours = (s_view == W_LIST && lv_obj_get_scroll_bottom(s_list) <= 2) || p.y >= 360;
@@ -1317,8 +1315,7 @@ static void swipe_tick(void)
     }
     if (pressed && down) {
         if (p0.y < 0) return;   // a touch that started higher up
-        gp_track(&tr, t, p.y);
-        int dy = p.y - p0.y, dx = p.x - p0.x;
+        int dy = ui_drag_move(&g, p.y), dx = p.x - p0.x;
         if (!active && dy < -12 && LV_ABS(dy) > LV_ABS(dx)) {
             active = s_sheet_drag = true;
             gp_spring_stop(&s_sw_y);
@@ -1332,8 +1329,8 @@ static void swipe_tick(void)
         down = false;
         if (!active) return;
         active = false;
-        float v = gp_velocity(&tr);
-        bool gone = gp_project(s_sw_y, v) < -233;
+        float v = ui_drag_velocity(&g);
+        bool gone = ui_drag_past_half(-s_sw_y, -v, 466);   // up past half the screen, flick included
         gp_spring(&s_sw_y, sw_apply, gone ? sw_done_close : sw_done_back, s_sw_y, gone ? -466 : 0, v, 0.40f, 0.90f);
     }
 }

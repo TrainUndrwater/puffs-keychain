@@ -19,3 +19,9 @@ int32_t ui_drag_move(ui_drag_t *g, int32_t pos);   // the distance from the star
 // half of page, else 0 (spring back). A move under min_px is a tap, never a page turn.
 int ui_drag_release(ui_drag_t *g, int32_t pos, int32_t page, int32_t min_px);
 float ui_drag_rest(const ui_drag_t *g);   // where the flick would come to rest (for logs)
+float ui_drag_velocity(const ui_drag_t *g);   // px/ms, + = toward larger positions
+
+// For things with a position of their own (a sheet that's half open): does a flick
+// at v px/ms from pos come to rest past half of d? The same rule as ui_drag_release.
+bool ui_drag_past_half(float pos, float v_px_ms, float d);
+float ui_drag_project(float pos, float v_px_ms);   // where a flick from pos comes to rest (paged strips)

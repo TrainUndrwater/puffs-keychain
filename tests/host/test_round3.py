@@ -291,3 +291,18 @@ class SharedDrag(unittest.TestCase):
         drag = (ROOT / "firmware/main/ui_drag.c").read_text()
         self.assertIn("return rest > page / 2 ? 1 : rest < -page / 2 ? -1 : 0;", drag)
         self.assertIn("if (g->d < min_px && g->d > -min_px) return 0;", drag)
+
+
+class EverySurfaceShared(unittest.TestCase):
+    """Every surface uses ui_press / ui_drag (owner, Sonos thread 7:59): no screen keeps
+    its own finger tracker, projection or squish."""
+    def test_no_screen_tracks_the_finger_itself(self):
+        for f in ("nav.c", "watch.c", "music.c"):
+            src = (ROOT / "firmware/main" / f).read_text()
+            for own in ("gp_track(", "gp_track_reset(", "gp_velocity(", "gp_project(", "static void press_cb("):
+                self.assertNotIn(own, src, f"{f}: {own}")
+
+    def test_press_keeps_drawn_size_for_buttons(self):
+        press = (ROOT / "firmware/main/ui_press.c").read_text()
+        self.assertIn("lv_obj_check_type(o, &lv_image_class)", press)   # icons scale
+        self.assertIn("lv_obj_set_style_transform_width(o, w * (v - 256) / 512, 0);", press)   # buttons: no tearing

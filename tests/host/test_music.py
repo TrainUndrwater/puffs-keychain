@@ -42,11 +42,11 @@ class Finger(unittest.TestCase):
     def test_vertical_goes_to_the_sheets(self):
         d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
         self.assertIn("nav_music_sheet(0, dy, 0);", d)
-        self.assertIn("nav_music_sheet(2, p.y - p0.y, gp_velocity(&ty));", d)
+        self.assertIn("nav_music_sheet(2, p.y - p0.y, ui_drag_velocity(&gy));", d)
         s = body(NAV, "void nav_music_sheet(int phase, int dy, float v)")
         self.assertIn("s_music_sheet = dy > 0 ? SHEET_CHAT : SHEET_TRAY;", s)   # down: chat, up: drawer
         self.assertIn("settle_v(s_music_sheet, open, toward);", s)
-        self.assertIn("gp_project(s_v[s_music_sheet] * SHEET_D, toward) > SHEET_D / 2", s)
+        self.assertIn("ui_drag_past_half(s_v[s_music_sheet] * SHEET_D, toward, SHEET_D)", s)
 
     def test_lists_scroll_before_the_sheets(self):
         d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
@@ -57,7 +57,7 @@ class Finger(unittest.TestCase):
         d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
         self.assertIn("strip_apply(NULL, (int32_t)x);", d)      # 1:1 with the finger
         self.assertIn("gp_rubber(", d)                          # past the ends
-        self.assertIn("gp_project(s_off, v)", d)                # the flick is projected
+        self.assertIn("ui_drag_project(s_off, v)", d)                # the flick is projected
         self.assertIn("if (page > start_page + 1) page = start_page + 1;", d)
         self.assertIn("gp_spring(&s_off, strip_apply", MUSIC)
 

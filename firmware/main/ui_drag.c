@@ -16,7 +16,10 @@ int32_t ui_drag_move(ui_drag_t *g, int32_t pos)
     return g->d;
 }
 
+float ui_drag_velocity(const ui_drag_t *g) { return gp_velocity(&g->tr); }
 float ui_drag_rest(const ui_drag_t *g) { return gp_project((float)g->d, gp_velocity(&g->tr)); }
+float ui_drag_project(float pos, float v_px_ms) { return gp_project(pos, v_px_ms); }
+bool ui_drag_past_half(float pos, float v_px_ms, float d) { return gp_project(pos, v_px_ms) > d / 2; }
 
 int ui_drag_release(ui_drag_t *g, int32_t pos, int32_t page, int32_t min_px)
 {
