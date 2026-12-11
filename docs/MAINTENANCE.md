@@ -49,6 +49,7 @@ How a change reaches the keychain (owner, 11 Dec). All of it is local git; nothi
 
 | When | Commit | What changed | Tests |
 |---|---|---|---|
+| 11 Dec 6:20 PM | test/batch-1210-evening d804cf8 | Batch again: alert bubble fixed width past 340 px so its last line shows (6:13 build still clipped it); invite alerts ask "Should I accept on your behalf?" (bridge, needs a bridge restart) | tools/preflash.sh: all passed |
 | 11 Dec 6:13 PM | test/batch-1210-evening c28badd | Test batch: body text Inter Regular 26 everywhere; whole alert text in a scrolling area; chime on every listening start in Messages | tools/preflash.sh: all passed; device check list sent, results pending |
 | 11 Dec 6:00 PM | (this commit) | Chat text Inter Regular 24 (was Medium 22); swiping away an idle chat is silent; 30 s to answer a draft holds; a long dictation isn't cut when the Mac's words lag | tools/preflash.sh: all passed |
 | 11 Dec 5:50 PM | fffeae4 | Asks back to the original pause detection, a press can run 58 s, new words noticed past 200 characters | tools/preflash.sh: all passed |
