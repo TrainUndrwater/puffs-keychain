@@ -449,7 +449,7 @@ void watch_propose(const char *id, const char *heard, const char *plan)
 void watch_open_draft(const char *id) { (void)id; }
 
 // ------------------------------------------------------------------ badge
-#define BADGE_X 206   // back where it was, level with the start of the listening arc (owner, 10 Dec: layout A)
+#define BADGE_X 233   // on the screen's centre line (owner, 11 Dec 8:12; was 206, left of it), the battery % beside it
 #define BADGE_Y 39    // the battery % sits on this line, left of it (avatar_badge_beside)
 static void badge_cb(lv_event_t *e) { (void)e; open_chat_alerts(); }
 
