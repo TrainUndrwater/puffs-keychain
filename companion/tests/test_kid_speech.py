@@ -33,5 +33,27 @@ class KindGuessing(unittest.TestCase):
         self.assertIn("never ask them to say it more clearly", p)
 
 
+class FinalModel(unittest.TestCase):
+    def test_question_uses_the_bigger_model_live_caption_does_not(self):
+        src = Path(puffs_bridge.__file__).read_text()
+        self.assertEqual(src.count("puffs_sync.transcribe_final(cfg"), 1)
+
+    def test_falls_back_when_missing_or_slow(self):
+        import subprocess
+        calls = []
+        def fake(cfg, wav, model=None, timeout=None):
+            calls.append(model)
+            if model:
+                raise subprocess.TimeoutExpired("whisper-cli", timeout)
+            return "small"
+        with mock.patch.object(puffs_sync, "transcribe", fake), \
+             mock.patch.object(puffs_sync, "final_model", lambda cfg: "/x/big.bin"):
+            self.assertEqual(puffs_sync.transcribe_final({}, Path("a.wav")), "small")
+        self.assertEqual(calls, ["/x/big.bin", None])
+        with mock.patch.object(puffs_sync, "final_model", lambda cfg: None), \
+             mock.patch.object(puffs_sync, "transcribe", lambda cfg, wav, **k: "small"):
+            self.assertEqual(puffs_sync.transcribe_final({}, Path("a.wav")), "small")
+
+
 if __name__ == "__main__":
     unittest.main()

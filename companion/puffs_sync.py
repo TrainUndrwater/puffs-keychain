@@ -187,15 +187,38 @@ def word_hints() -> str:
     return WORD_HINTS + (", " + extra if extra else "")
 
 
-def transcribe(cfg: dict, wav: Path) -> str:
+# The asked question gets the bigger model (owner, 11 Dec 6:50: it mishears a kid);
+# the live caption keeps the small, fast one. ~1.4 s for a 10 s ask on this Mac,
+# and the small one takes over if it's missing, fails or runs past FINAL_TIMEOUT_S.
+FINAL_MODEL = Path("~/Puffs/models/ggml-large-v3-turbo-q5_0.bin").expanduser()
+FINAL_TIMEOUT_S = 4.0
+
+
+def final_model(cfg: dict) -> str | None:
+    m = Path(cfg.get("final_model") or FINAL_MODEL).expanduser()
+    return str(m) if m.is_file() else None
+
+
+def transcribe_final(cfg: dict, wav: Path) -> str:
+    """The question itself: the bigger model, or the usual one if that can't answer in time."""
+    m = final_model(cfg)
+    if m:
+        try:
+            return transcribe(cfg, wav, model=m, timeout=FINAL_TIMEOUT_S)
+        except (subprocess.SubprocessError, OSError):
+            pass
+    return transcribe(cfg, wav)
+
+
+def transcribe(cfg: dict, wav: Path, model: str | None = None, timeout: float | None = None) -> str:
     with tempfile.TemporaryDirectory() as td:
         out = Path(td) / "t"
-        cmd = [cfg["whisper_bin"], "-m", cfg["model"], "-f", str(wav),
+        cmd = [cfg["whisper_bin"], "-m", model or cfg["model"], "-f", str(wav),
                "-l", cfg["language"], "-otxt", "-of", str(out), "-nt", "-np"]
         hints = word_hints()
         if hints:
             cmd += ["--prompt", hints]
-        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout)
         text = (out.with_suffix(".txt")).read_text(encoding="utf-8", errors="replace")
     lines = [ln.strip() for ln in text.splitlines()]
     lines = [ln for ln in lines if ln and not NOISE_RE.match(ln)]

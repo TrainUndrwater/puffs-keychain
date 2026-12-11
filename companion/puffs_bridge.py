@@ -1858,7 +1858,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     with tempfile.NamedTemporaryFile(suffix=".wav") as f:
                         f.write(body)
                         f.flush()
-                        question = puffs_sync.transcribe(cfg, Path(f.name))
+                        question = puffs_sync.transcribe_final(cfg, Path(f.name))
                 except Exception as e:  # keep serving; tell the keychain it failed
                     log(f"error: {e}")
                     return self._reply(500, str(e).encode()[:200])
