@@ -470,6 +470,23 @@ class Art(Base):
         self.assertGreater(len(set(flat[i:i + 2] for i in range(0, 64, 2))), 1)   # dithered, not one flat value
         self.assertEqual(ps.ART_SIZES["bg"], (156, 8, 0.42))
 
+    def test_cover_edge_cropped(self):
+        # owner, 11 Dec 1:11: a white frame baked into a cover showed under the rounded corners
+        self.assertEqual(ps.art_with_margin(220), 230)   # 5 px off each side (2%, at least 4)
+        self.assertEqual(ps.art_with_margin(80), 88)
+        self.assertEqual(ps.art_with_margin(600), 624)   # 2%
+        n = 228
+        px = [((255, 255, 255) if x < 4 or y < 4 or x >= n - 4 or y >= n - 4 else (200, 100, 0))
+              for y in range(n) for x in range(n)]
+        out = ps.crop_center(px, n, 220)
+        self.assertEqual(len(out), 220 * 220)
+        self.assertNotIn((255, 255, 255), out)            # no frame left
+        asked = []
+        self.s.images = lambda data, size, via: asked.append(size) or bmp(size, size)
+        aid = self.s.art_id("http://10.9.9.11:1400/getaa?s=1&u=frame")
+        self.assertEqual(len(self.s.art(aid, "220")), 220 * 220 * 2)
+        self.assertEqual(asked, [230])                    # made larger, then cropped
+
     def test_unknown_id_or_size(self):
         self.assertIsNone(self.s.art("nope", "140"))
         aid = self.s.art_id("http://10.9.9.11:1400/getaa?s=1")

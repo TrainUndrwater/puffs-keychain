@@ -57,10 +57,6 @@ enum { PG_NOW = 0, PG_CTRL = 1, PG_SPEAKERS = 2, PG_RECENT = 3 };   // swipe lef
 #define ART_N   220            // Now playing
 #define THUMB_N 80             // a Recent card
 #define CARD_N  64             // the chat's music card
-#define BG_BIG  466            // the backdrop made screen-sized once per track (434 KB, only while Music is open)
-#define BG_BIG_SPARE (200 * 1024)   // PSRAM left over after it, for the rest of Music
-#define BG_STRIPS 8                 // at most: rows of the screen-sized backdrop, each its own allocation
-#define BG_N    156            // the backdrop: blurred and dimmed on the Mac, drawn 3x
 #define MAX_ROOMS 10
 #define MAX_REC   16
 #define MAX_MEMBERS 8
@@ -106,8 +102,8 @@ static mpic_t s_inbox[INBOX];
 // The last few tracks' art and backdrops, kept when they're replaced or Music closes, so going
 // back to them is instant and asks the Mac for nothing (owner, 11 Dec 11:16: the art was gone and
 // fetched again every time). Only while PSRAM has room: below PC_FLOOR they're freed as before.
-#define PC_KEEP  1                 // of each kind (art, backdrop): 3 each held ~430 KB and cut the largest block 376 -> 232 KB (11 Dec 12:51)
-#define PC_CAP   (2 * PC_KEEP)
+#define PC_KEEP  1                 // covers kept: 3 each held ~430 KB and cut the largest block 376 -> 232 KB (11 Dec 12:51)
+#define PC_CAP   PC_KEEP
 #define PC_FLOOR (320 * 1024)      // the largest free PSRAM block kept for Pals and the chat
 static struct { int n; uint32_t key; uint16_t *px; int64_t used; } s_pc[PC_CAP];   // under s_mu
 static int s_pc_kind[PC_CAP];
@@ -357,11 +353,11 @@ static bool fetch_pic(const char *id, const char *size, int n, bool card)
 // fails waits PIC_RETRY_MS before it's asked for again and never holds up the rest
 // (11 Dec: the playing track's picture failed, was asked for again every pass, and
 // so the Recent pictures were never asked for at all).
-static char s_have_art[320], s_have_bg[320];
+static char s_have_art[320];
 #define WANT_THUMBS MAX_REC
 static char s_have_thumb[WANT_THUMBS][16];
 #define PIC_RETRY_MS 30000
-static int64_t s_art_retry, s_bg_retry, s_thumb_retry[WANT_THUMBS];
+static int64_t s_art_retry, s_thumb_retry[WANT_THUMBS];
 
 // ---- the Recent list: from the Mac (it logs what plays all day), kept on the card so it
 // still shows, and still plays (straight on the speakers), with the Mac off
@@ -579,7 +575,7 @@ static void worker(void *arg)
             next_state = now_ms() + 3000;
             if (!direct_state(buf) && request("/music", HTTP_METHOD_GET, buf, MBUF, 5000) > 0) parse_summary(buf);
         }
-        // pictures: the art, the backdrop, then the Recent thumbnails, one per pass
+        // pictures: the art (its colours are the backdrop too), then the Recent thumbnails, one per pass
         static char want[320];
         xSemaphoreTake(s_mu, portMAX_DELAY);
         snprintf(want, sizeof(want), "%s", s_d->now.art);
@@ -590,19 +586,9 @@ static void worker(void *arg)
             if (px && inbox_put(want, music_pic_key(want), ART_N, px, false)) { snprintf(s_have_art, sizeof(s_have_art), "%s", want); continue; }
             if (px) pc_put(music_pic_key(want), ART_N, px);
         }
-        if (*want && strcmp(want, s_have_bg)) {
-            uint16_t *px = pc_take(music_pic_key(want), BG_N);
-            if (px && inbox_put(want, music_pic_key(want), BG_N, px, false)) { snprintf(s_have_bg, sizeof(s_have_bg), "%s", want); continue; }
-            if (px) pc_put(music_pic_key(want), BG_N, px);
-        }
         if (*want && strcmp(want, s_have_art) && t >= s_art_retry) {
             snprintf(s_have_art, sizeof(s_have_art), "%s", want);
             if (!fetch_pic(want, "220", ART_N, false)) { s_have_art[0] = 0; s_art_retry = t + PIC_RETRY_MS; }
-            continue;
-        }
-        if (*want && strcmp(want, s_have_bg) && t >= s_bg_retry) {
-            snprintf(s_have_bg, sizeof(s_have_bg), "%s", want);
-            if (!fetch_pic(want, "bg", BG_N, false)) { s_have_bg[0] = 0; s_bg_retry = t + PIC_RETRY_MS; }
             continue;
         }
         for (int i = 0; i < WANT_THUMBS; i++) {
@@ -673,15 +659,15 @@ static float s_off = -PAGE_W * PG_NOW;   // the strip's x, px
 // Now playing
 static lv_obj_t *s_chip, *s_chip_l, *s_art, *s_art_ph, *s_title, *s_sub, *s_note, *s_title_sh, *s_sub_sh;
 // Controls
-static lv_obj_t *s_bg, *s_ctl_room, *s_shuf, *s_play, *s_play_l, *s_prev, *s_next, *s_rep, *s_rep_dot, *s_rep_one, *s_shuf_dot;
+static lv_obj_t *s_ctl_room, *s_shuf, *s_play, *s_play_l, *s_prev, *s_next, *s_rep, *s_rep_dot, *s_rep_one, *s_shuf_dot;
 static lv_obj_t *s_vrow, *s_vtrack, *s_vfill, *s_vknob, *s_vpct;
 // the Volume panel (over Controls)
-static lv_obj_t *s_vp, *s_vp_bg, *s_vp_list;
+static lv_obj_t *s_vp, *s_vp_list, *s_vp_title;
 static float s_vp_x = PAGE_W;            // its x: PAGE_W = away to the right
 typedef struct { lv_obj_t *track, *fill, *knob, *pct; char room[40]; } slider_t;   // room "" = all speakers
 static slider_t s_sl[MAX_MEMBERS + 1];
 static int s_nsl;
-static struct { char id[16]; uint32_t key; uint16_t *px; lv_image_dsc_t dsc; } s_artpic, s_bgpic, s_thumb[MAX_REC];
+static struct { char id[16]; uint32_t key; uint16_t *px; lv_image_dsc_t dsc; } s_artpic, s_thumb[MAX_REC];
 // Recent and Speakers
 static lv_obj_t *s_rec_list, *s_rec_sub, *s_spk_list;
 static lv_obj_t *s_rec_img[MAX_REC];
@@ -703,94 +689,67 @@ static void dots_show(void)
         lv_obj_set_style_bg_color(s_dots[i], lv_color_hex(i == s_cur ? 0xFFFFFF : 0x5A5A5E), 0);
 }
 
-// The backdrop is the art scaled 3x: LVGL scales it in software on every frame it moves, so a
-// swipe redrew the whole screen at ~126 ms a frame (General Firmware's frame meter, 11 Dec 9:45:
-// 12-21 fps on Controls). While pages or the Volume panel move it's hidden, and the page shows
-// the picture's average colour instead (no flash to black); it comes back once they settle.
-static bool s_bg_have;     // a backdrop picture is set
 static bool s_finger_down; // a touch is on the Music panel (drag_tick)
-static bool s_moving;      // the backdrops are hidden for a swipe
-// The screen-sized backdrop (466 px, made once per track) is only copied when things move, so it
-// stays up through swipes (owner, 11 Dec 12:33). Only the 3x-scaled fallback (no room for the
-// big one) still steps aside while things move, for the frame rate.
-// PSRAM is in pieces (largest 376 KB with Music open, 11 Dec 12:51), so the 424 KB picture is cut
-// into rows, each its own allocation and its own image, edge to edge (music_backdrop_strips).
-static uint16_t *s_bg_big[BG_STRIPS];   // s_bg_big[0] set = the strips are up
-static lv_image_dsc_t s_bg_big_dsc[BG_STRIPS];
-static lv_obj_t *s_bg_strip[2][BG_STRIPS];   // [0] behind the pages, [1] behind the Volume panel
-static int s_bg_n;
-static void backdrop_vis(void)   // the gradient behind (backdrop_tint) is the backdrop now: no pictures
+static bool s_bg_have;     // the gradient has the cover's colours
+
+// The backdrop is three soft glows of the Now playing cover's own colours (220 px, not dimmed) on a
+// dark base: top-left to top-right across the panel, and the bottom rising over it, each at 65%
+// brightness so white text reads (owner, 11 Dec 12:59: the cheap gradient; mockup option B).
+// LVGL's own gradients banded in RGB565 ("too blocky", 1:07), so the two are small tiles drawn
+// here with an ordered dither (music_grad_tile, music_glow_tile) that LVGL repeats unscaled:
+// ~22 KB, made once per track, nothing scaled while pages move. No cover: a quiet default.
+#define GT_H   8      // the base tile: the screen's width x 8 rows, RGB565 (7 KB)
+#define GL_W   8      // the glow tile: 8 columns x the screen's height, ARGB8888 (15 KB)
+#define GLOW_START 40 // % of the height where the bottom glow begins
+#define BACK_PCT   65 // the colours' brightness
+#define BACK_DEF_TL  0x2C3448   // with no cover
+#define BACK_DEF_TR  0x3A2C44
+#define BACK_DEF_BOT 0x1E3A44
+static uint16_t *s_gt;
+static uint8_t *s_gl;
+static lv_image_dsc_t s_gt_dsc, s_gl_dsc;
+static lv_obj_t *s_gt_img[2], *s_gl_img[2];   // [0] behind the pages, [1] behind the Volume panel
+static lv_obj_t *tile_img(lv_obj_t *par)
 {
-    hide(s_bg, true);
-    hide(s_vp_bg, true);
-    for (int w = 0; w < 2; w++)
-        for (int i = 0; i < BG_STRIPS; i++) hide(s_bg_strip[w][i], true);
-}
-static void backdrops_moving(bool moving)
-{
-    if (moving == s_moving) return;
-    s_moving = moving;
-    backdrop_vis();
-}
-static void bg_big_free(void)
-{
-    for (int i = 0; i < BG_STRIPS; i++) {
-        for (int w = 0; w < 2; w++) if (s_bg_strip[w][i]) lv_image_set_src(s_bg_strip[w][i], NULL);
-        if (!s_bg_big[i]) continue;
-        lv_image_cache_drop(&s_bg_big_dsc[i]);
-        heap_caps_free(s_bg_big[i]);
-        s_bg_big[i] = NULL;
-    }
-    s_bg_n = 0;
-}
-// The backdrop is three soft glows of the cover's own colours on a dark base: top-left, top-right
-// (a gradient across the panel) and the bottom (a gradient rising from it), each darkened ~35% so
-// white text reads (owner, 11 Dec 12:59: "the cheaper gradient"; mockup option B). Plain LVGL
-// gradients: no picture, no PSRAM, nothing scaled while pages move. NULL: plain black.
-static lv_obj_t *s_glow[2];   // the bottom glow: [0] behind the pages, [1] behind the Volume panel
-static lv_color_t region_avg(const uint16_t *px, int n, int x0, int x1, int y0, int y1)
-{
-    uint32_t r = 0, g = 0, b = 0, k = 0;
-    for (int y = y0; y < y1; y += 2)
-        for (int x = x0; x < x1; x += 2, k++) {
-            uint16_t p = px[y * n + x];
-            r += p >> 11; g += (p >> 5) & 0x3F; b += p & 0x1F;
-        }
-    if (!k) return lv_color_black();
-    // to 8 bits, then darkened to 65%
-    return lv_color_make((uint8_t)(r / k * 255 / 31 * 65 / 100), (uint8_t)(g / k * 255 / 63 * 65 / 100),
-                         (uint8_t)(b / k * 255 / 31 * 65 / 100));
-}
-static void glow_init(lv_obj_t *par, int w)   // made once with the panel; only its colours change
-{
-    lv_obj_t *o = s_glow[w] = lv_obj_create(par);
-    lv_obj_remove_style_all(o);
+    lv_obj_t *o = lv_image_create(par);
     lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_size(o, lv_pct(100), lv_pct(100));
-    lv_obj_set_style_bg_grad_dir(o, LV_GRAD_DIR_VER, 0);
-    lv_obj_set_style_bg_main_stop(o, 100, 0);   // clear down to ~40% of the height, then the glow
-    lv_obj_set_style_bg_main_opa(o, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_grad_opa(o, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, 0);
+    lv_obj_set_size(o, PAGE_W, 466);
+    lv_obj_set_pos(o, 0, 0);
+    lv_image_set_inner_align(o, LV_IMAGE_ALIGN_TILE);
+    hide(o, true);
+    return o;
 }
-static void backdrop_tint(const uint16_t *px, int n)
+static void glow_init(lv_obj_t *par, int w)   // made once with the panel; only the tiles' colours change
 {
-    lv_obj_t *under[] = { lv_obj_get_parent(s_bg), s_vp };
-    lv_color_t tl = lv_color_black(), tr = lv_color_black(), bot = lv_color_black();
-    if (px && n >= 4) {
-        tl = region_avg(px, n, 0, n / 2, 0, n / 2);
-        tr = region_avg(px, n, n / 2, n, 0, n / 2);
-        bot = region_avg(px, n, 0, n, n / 2, n);
+    if (!s_gt) s_gt = heap_caps_malloc(PAGE_W * GT_H * 2, MALLOC_CAP_SPIRAM);
+    if (!s_gl) s_gl = heap_caps_malloc(GL_W * 466 * 4, MALLOC_CAP_SPIRAM);
+    s_gt_dsc = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = PAGE_W, .h = GT_H,
+                                             .stride = PAGE_W * 2 }, .data_size = PAGE_W * GT_H * 2, .data = (const uint8_t *)s_gt };
+    s_gl_dsc = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = GL_W, .h = 466,
+                                             .stride = GL_W * 4 }, .data_size = GL_W * 466 * 4, .data = s_gl };
+    s_gt_img[w] = tile_img(par);
+    s_gl_img[w] = tile_img(par);
+}
+static void backdrop_tint(const uint16_t *px, int n)   // the cover's colours, or NULL: a quiet default
+{
+    bool on = s_gt && s_gl;
+    if (on) {
+        bool art = px && n >= 4;   // no cover yet: slate and plum, never plain black (owner, 1:11)
+        uint32_t tl = art ? music_region_avg(px, n, 0, n / 2, 0, n / 2, BACK_PCT) : BACK_DEF_TL;
+        uint32_t tr = art ? music_region_avg(px, n, n / 2, n, 0, n / 2, BACK_PCT) : BACK_DEF_TR;
+        uint32_t bot = art ? music_region_avg(px, n, 0, n, n / 2, n, BACK_PCT) : BACK_DEF_BOT;
+        music_grad_tile(tl, tr, s_gt, PAGE_W, GT_H);
+        music_glow_tile(bot, s_gl, GL_W, 466, GLOW_START);
+        lv_image_cache_drop(&s_gt_dsc);
+        lv_image_cache_drop(&s_gl_dsc);
     }
-    for (int i = 0; i < 2; i++) {
-        lv_obj_set_style_bg_color(under[i], tl, 0);
-        lv_obj_set_style_bg_grad_color(under[i], tr, 0);
-        lv_obj_set_style_bg_grad_dir(under[i], px ? LV_GRAD_DIR_HOR : LV_GRAD_DIR_NONE, 0);
-        lv_obj_set_style_bg_opa(under[i], LV_OPA_COVER, 0);   // the panel itself: black with no picture
-        if (!s_glow[i]) continue;
-        lv_obj_set_style_bg_color(s_glow[i], bot, 0);
-        lv_obj_set_style_bg_grad_color(s_glow[i], bot, 0);
-        lv_obj_set_style_bg_opa(s_glow[i], px ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    for (int w = 0; w < 2; w++) {
+        if (!s_gt_img[w]) continue;
+        lv_image_set_src(s_gt_img[w], on ? &s_gt_dsc : NULL);
+        lv_image_set_src(s_gl_img[w], on ? &s_gl_dsc : NULL);
+        hide(s_gt_img[w], !on);
+        hide(s_gl_img[w], !on);
+        if (on) { lv_obj_invalidate(s_gt_img[w]); lv_obj_invalidate(s_gl_img[w]); }
     }
 }
 
@@ -800,7 +759,6 @@ static void strip_apply(void *o, int32_t v)
     s_off = v;
     lv_obj_set_style_translate_x(s_strip, v, 0);
 }
-static void strip_done(void *o) { (void)o; if (!gp_spring_running(&s_vp_x)) backdrops_moving(false); }
 static const char *PAGE_NAME[PAGES] = { "Now playing", "Controls", "Speakers", "Recent" };
 static void go_page(int page, float v)
 {
@@ -809,8 +767,7 @@ static void go_page(int page, float v)
     if (page != s_cur) ESP_LOGI(TAG, "page %s", PAGE_NAME[page]);
     s_cur = page;
     dots_show();
-    backdrops_moving(true);
-    gp_spring(&s_off, strip_apply, strip_done, s_off, -PAGE_W * page, v, 0.40f, 0.90f);
+    gp_spring(&s_off, strip_apply, NULL, s_off, -PAGE_W * page, v, 0.40f, 0.90f);
     if (page == PG_RECENT) post_job(J_RECENTS, NULL, NULL);
 }
 
@@ -834,24 +791,6 @@ static lv_obj_t *round_btn(lv_obj_t *par, int cx, int cy, int d, uint32_t bg, co
     pressable(b, cb, NULL);
     if (lbl) *lbl = l;
     return b;
-}
-
-static void backdrop(lv_obj_t *img)   // the art, blurred and dimmed on the Mac, 3x: fills the round screen
-{
-    lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
-    lv_image_set_antialias(img, false);   // already soft: the plain 3x is cheaper to draw
-    lv_obj_center(img);
-    hide(img, true);
-}
-
-static void backdrop_strips(lv_obj_t *par, int w)   // the screen-sized one's rows, right over the 3x one
-{
-    for (int i = 0; i < BG_STRIPS; i++) {
-        lv_obj_t *img = s_bg_strip[w][i] = lv_image_create(par);
-        lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
-        lv_image_set_antialias(img, false);
-        hide(img, true);
-    }
 }
 
 // ---- 1. Now playing: the speaker chip, the art, the title, artist · album. Nothing else.
@@ -959,6 +898,7 @@ static void rep_cb(lv_event_t *e)   // off -> all -> one -> off
 }
 
 // a thick slider with a knob: track w wide; the fill and knob follow v (0..100)
+#define VP_ROW_W 250   // a Volume panel row
 #define SL_H 14
 #define KNOB 28
 static void slider_make(lv_obj_t *par, int w, lv_obj_t **track, lv_obj_t **fill, lv_obj_t **knob)
@@ -1050,7 +990,6 @@ static void vp_apply(void *o, int32_t v)
     lv_obj_set_style_translate_x(s_vp, v, 0);
     if (v >= PAGE_W) hide(s_vp, true);
 }
-static void vp_done(void *o) { (void)o; if (!gp_spring_running(&s_off)) backdrops_moving(false); }
 static bool vp_open(void) { return s_vp && !lv_obj_has_flag(s_vp, LV_OBJ_FLAG_HIDDEN); }
 static void vp_fill(void);
 static void vp_show(bool open, float v)
@@ -1063,8 +1002,7 @@ static void vp_show(bool open, float v)
     }
     vp_open_flag = open;
     if (open) post_job(J_STATE, NULL, NULL);   // each speaker's own volume, now
-    backdrops_moving(true);
-    gp_spring(&s_vp_x, vp_apply, vp_done, s_vp_x, open ? 0 : PAGE_W, v, 0.40f, 0.90f);
+    gp_spring(&s_vp_x, vp_apply, NULL, s_vp_x, open ? 0 : PAGE_W, v, 0.40f, 0.90f);
 }
 
 static void build_vp(lv_obj_t *panel)
@@ -1072,9 +1010,6 @@ static void build_vp(lv_obj_t *panel)
     s_vp = box(panel, PAGE_W, 466, 0, 0x000000);
     lv_obj_set_pos(s_vp, 0, 0);
     lv_obj_add_flag(s_vp, LV_OBJ_FLAG_CLICKABLE);   // touches stop here, not on Controls under it
-    s_vp_bg = lv_image_create(s_vp);
-    backdrop(s_vp_bg);
-    backdrop_strips(s_vp, 1);
     glow_init(s_vp, 1);
     s_vp_list = lv_obj_create(s_vp);
     lv_obj_remove_style_all(s_vp_list);
@@ -1088,7 +1023,7 @@ static void build_vp(lv_obj_t *panel)
     lv_obj_set_style_pad_top(s_vp_list, 40, 0);
     lv_obj_set_style_pad_bottom(s_vp_list, 80, 0);
     lv_obj_set_style_pad_row(s_vp_list, 10, 0);
-    label(s_vp_list, &inter_bold_28, 0xFFFFFF, "Volume");
+    s_vp_title = label(s_vp_list, &inter_bold_28, 0xFFFFFF, "Volume");   // a tap on it closes the panel
     s_vp_x = PAGE_W;
     lv_obj_set_style_translate_x(s_vp, PAGE_W, 0);
     hide(s_vp, true);
@@ -1099,13 +1034,14 @@ static void vp_row(const char *name, const char *room, int v, bool master)
     if (s_nsl > MAX_MEMBERS) return;
     slider_t *s = &s_sl[s_nsl++];
     snprintf(s->room, sizeof(s->room), "%s", room);
-    lv_obj_t *r = box(s_vp_list, 370, 84, 22, COL_ROW);
+    // narrow (x ~108-358): the sides are free to swipe on, never a volume (owner, 11 Dec 1:08)
+    lv_obj_t *r = box(s_vp_list, VP_ROW_W, 84, 22, COL_ROW);
     lv_obj_set_style_bg_opa(r, 235, 0);
-    lv_obj_t *t = one_line(label(r, master ? &inter_semibold_20 : &inter_semibold_17, 0xFFFFFF, name), 240);
+    lv_obj_t *t = one_line(label(r, master ? &inter_semibold_20 : &inter_semibold_17, 0xFFFFFF, name), VP_ROW_W - 100);
     lv_obj_align(t, LV_ALIGN_TOP_LEFT, 20, 12);
     s->pct = label(r, &inter_semibold_17, COL_GREY, "");
     lv_obj_align(s->pct, LV_ALIGN_TOP_RIGHT, -20, 13);
-    slider_make(r, 320, &s->track, &s->fill, &s->knob);
+    slider_make(r, VP_ROW_W - 44, &s->track, &s->fill, &s->knob);
     lv_obj_align(s->track, LV_ALIGN_BOTTOM_MID, 0, -18);
     lv_obj_update_layout(r);
     slider_show(s->track, s->fill, s->knob, s->pct, v);
@@ -1391,10 +1327,22 @@ static bool hit(lv_obj_t *o, lv_point_t p, int pad)
     return p.x >= a.x1 - pad && p.x <= a.x2 + pad && p.y >= a.y1 - pad && p.y <= a.y2 + pad;
 }
 
+static int slider_now(lv_obj_t *track, lv_obj_t *fill)   // where a slider's knob is, 0..100
+{
+    int w = lv_obj_get_width(track) - SL_H;
+    return w > 0 ? (lv_obj_get_width(fill) - SL_H) * 100 / w : 0;
+}
+
+// The finger on the Volume panel and the Controls volume row (owner, 11 Dec 1:07: swipes changed
+// volumes by accident). Nothing is decided until it has moved 10 px (music_vol_gesture): a mostly
+// vertical start is a scroll or a swipe for the whole gesture and never a volume; a volume only
+// from a sideways drag that started on that slider's row, moved from where its knob was (no jump
+// to the finger), so a tap never changes it.
 static void drag_tick(lv_timer_t *t)
 {
     (void)t;
-    static int mode = D_NONE, start_page, sl;   // sl: the slider under the finger (-1 = the Controls row)
+    static int mode = D_NONE, start_page, sl;   // sl: the slider row under the finger (-1 = the Controls row)
+    static int v_start, v_now;
     static lv_point_t p0;
     static float off0;
     static int64_t sent_at;
@@ -1415,30 +1363,21 @@ static void drag_tick(lv_timer_t *t)
         sl = -2;
         ui_drag_begin(&gx, p.x);
         ui_drag_begin(&gy, p.y);
-        if (vp_open()) {
+        if (vp_open()) {   // only a slider's own row; the gutters beside the rows are free
             for (int i = 0; i < s_nsl; i++)
-                if (hit(s_sl[i].track, p, 22) || hit(s_sl[i].knob, p, 8)) { sl = i; break; }
+                if (hit(lv_obj_get_parent(s_sl[i].track), p, 0)) { sl = i; break; }
         } else if (s_cur == PG_CTRL && hit(s_vrow, p, 0)) {
             sl = -1;
         }
-        if (sl >= -1) {   // a slider: it's the slider's from the first touch
-            mode = D_VOL;
-            s_vol_held = true;
-            ui_press_cancel();
-            lv_indev_reset(in, NULL);      // no page, no list scroll under it
-            lv_indev_wait_release(in);
-        }
-        return;
+        return;   // the direction decides, once it has moved
     }
     if (pressed) {
         ui_drag_move(&gx, p.x);
         ui_drag_move(&gy, p.y);
         int dx = p.x - p0.x, dy = p.y - p0.y;
         if (mode == D_VOL) {
-            if (sl == -1 && LV_ABS(dx) < 8 && LV_ABS(dy) < 8 && !s_swiped) return;   // still maybe a tap
-            s_swiped = true;
             lv_obj_t *tr = sl == -1 ? s_vtrack : s_sl[sl].track;
-            int v = slider_value(tr, p.x);
+            int v = v_now = music_vol_drag(v_start, dx, lv_obj_get_width(tr));
             if (sl == -1) {
                 s_d->now.volume = v;
                 slider_show(s_vtrack, s_vfill, s_vknob, s_vpct, v);
@@ -1453,18 +1392,29 @@ static void drag_tick(lv_timer_t *t)
             return;
         }
         if (mode == D_WAIT) {
-            if (LV_ABS(dx) < 10 && LV_ABS(dy) < 10) return;   // still a tap
+            int g = music_vol_gesture(dx, dy, vp_open(), sl >= -1, p0.x);
+            if (g == MG_WAIT) return;   // still a tap
+            if (g == MG_VOLUME) {       // sideways on a slider's row: that slider, from its knob
+                lv_obj_t *tr = sl == -1 ? s_vtrack : s_sl[sl].track, *fi = sl == -1 ? s_vfill : s_sl[sl].fill;
+                mode = D_VOL;
+                s_vol_held = true;
+                v_start = v_now = slider_now(tr, fi);
+                s_swiped = true;
+                ui_press_cancel();
+                lv_indev_reset(in, NULL);   // no page, no list scroll under it
+                lv_indev_wait_release(in);
+                p0 = p;                     // from here
+                return;
+            }
             if (vp_open()) {
-                if (dx > 0 && LV_ABS(dx) > LV_ABS(dy)) {   // swipe right closes the Volume panel
+                if (g == MG_CLOSE) {        // swipe right from a gutter, the title or the left edge
                     mode = D_VPCLOSE;
                     gp_spring_stop(&s_vp_x);
-                    backdrops_moving(true);
-                } else { mode = D_IGNORE; return; }       // its list scrolls
-            } else if (LV_ABS(dx) > LV_ABS(dy)) {
+                } else { mode = D_IGNORE; return; }       // up/down: its list scrolls
+            } else if (g == MG_PAGE) {
                 mode = D_PAGE;
                 gp_spring_stop(&s_off);
                 off0 = s_off;
-                backdrops_moving(true);
             } else {
                 // a list scrolled away from that end scrolls first, unless the swipe started
                 // at the screen's edge toward its sheet (owner, 11 Dec 8:37: top edge down =
@@ -1477,7 +1427,6 @@ static void drag_tick(lv_timer_t *t)
                     return;
                 }
                 mode = D_SHEET;
-                backdrops_moving(true);   // the whole panel moves with the sheet
                 nav_music_sheet(0, dy, 0);
             }
             s_swiped = true;
@@ -1500,13 +1449,11 @@ static void drag_tick(lv_timer_t *t)
         return;
     }
     // released
-    if (mode == D_VOL) {
-        if (!s_swiped && sl == -1) {
-            vp_show(true, 0);               // a tap on the volume row: the Volume panel
-        } else if (sl >= -1) {
-            lv_obj_t *tr = sl == -1 ? s_vtrack : s_sl[sl].track;
-            send_volume(sl == -1 ? "" : s_sl[sl].room, slider_value(tr, p.x));
-        }
+    if (mode == D_WAIT) {   // a tap: never a volume
+        if (sl == -1 && !vp_open()) vp_show(true, 0);                   // the Controls volume row: the Volume panel
+        else if (vp_open() && hit(s_vp_title, p, 12)) vp_show(false, 0);  // the "Volume" title: closes it
+    } else if (mode == D_VOL) {
+        send_volume(sl == -1 ? "" : s_sl[sl].room, v_now);
         s_vol_held = false;
     } else if (mode == D_PAGE) {
         float v = ui_drag_velocity(&gx);
@@ -1576,7 +1523,7 @@ static void take_pics(void)   // display lock held
             continue;
         }
         if (!s_panel || !s_open) {   // closed meanwhile: kept for next time, if there's room
-            if (p.n == ART_N || p.n == BG_N) pc_put(p.key, p.n, p.px);
+            if (p.n == ART_N) pc_put(p.key, p.n, p.px);
             else heap_caps_free(p.px);
             continue;
         }
@@ -1589,18 +1536,8 @@ static void take_pics(void)   // display lock held
             s_artpic.dsc = dsc_for(p.px, ART_N);
             lv_image_set_src(s_art, &s_artpic.dsc);
             hide(s_art, false);
-        } else if (p.n == BG_N) {
-            lv_image_set_src(s_bg, NULL);
-            lv_image_set_src(s_vp_bg, NULL);
-            pic_keep(&s_bgpic.px, &s_bgpic.dsc, s_bgpic.key, BG_N);
-            s_bgpic.key = p.key;
-            s_bgpic.px = p.px;
-            s_bgpic.dsc = dsc_for(p.px, BG_N);
-            // only its colours are used: a gradient behind the pages and the Volume panel
-            bg_big_free();
             s_bg_have = true;
-            backdrop_vis();
-            backdrop_tint(s_bgpic.px, BG_N);
+            backdrop_tint(s_artpic.px, ART_N);   // its colours: the gradient behind every page
         } else {   // a Recent thumbnail: into a free (or the oldest) slot
             int k = 0;
             for (int m = 0; m < MAX_REC; m++) if (!s_thumb[m].px) { k = m; break; }
@@ -1622,11 +1559,8 @@ void music_build(lv_obj_t *panel)
 {
     s_panel = panel;
     lv_obj_set_style_bg_color(panel, lv_color_hex(0x000000), 0);
-    // the cover, blurred and darkened (the Mac's "bg"), behind every page: it stays put while the
-    // pages slide over it (mockup v5, owner 11 Dec 11:26); the Volume panel has its own
-    s_bg = lv_image_create(panel);
-    backdrop(s_bg);
-    backdrop_strips(panel, 0);
+    // the cover's colours as a gradient behind every page: it stays put while the pages slide over
+    // it (owner 11 Dec 11:26, 12:59); the Volume panel has its own
     glow_init(panel, 0);
     s_strip = lv_obj_create(panel);
     lv_obj_remove_style_all(s_strip);
@@ -1661,6 +1595,7 @@ void music_build(lv_obj_t *panel)
     now_fill();
     ctrl_fill();
     spk_fill();
+    backdrop_tint(NULL, 0);   // the default until a cover comes
 }
 
 void music_shown(void)
@@ -1674,8 +1609,8 @@ void music_shown(void)
     gp_spring_stop(&s_vp_x);
     vp_apply(NULL, PAGE_W);   // the Volume panel starts closed
     s_open = true;
-    s_have_art[0] = s_have_bg[0] = 0;   // pictures were freed when it closed
-    s_art_retry = s_bg_retry = 0;
+    s_have_art[0] = 0;   // pictures were freed when it closed
+    s_art_retry = 0;
     for (int i = 0; i < WANT_THUMBS; i++) { s_have_thumb[i][0] = 0; s_thumb_retry[i] = 0; }
     if (!s_drag_timer) s_drag_timer = lv_timer_create(drag_tick, 15, NULL);
     post_job(J_STATE, NULL, NULL);
@@ -1695,17 +1630,12 @@ void music_hidden(void)
     lv_image_set_src(s_art, NULL);
     hide(s_art, true);
     pic_keep(&s_artpic.px, &s_artpic.dsc, s_artpic.key, ART_N);   // kept while PSRAM has room (PC_FLOOR)
-    lv_image_set_src(s_bg, NULL);
-    lv_image_set_src(s_vp_bg, NULL);
-    s_bg_have = s_moving = false;
-    backdrop_vis();
+    s_bg_have = false;
     backdrop_tint(NULL, 0);
-    pic_keep(&s_bgpic.px, &s_bgpic.dsc, s_bgpic.key, BG_N);
-    bg_big_free();   // made again from the small one next time: Pals needs the room
     // closed: the playing track's pair stays only with plenty of room (Pals needs ~825 KB in one
     // piece: 11 Dec 11:24, kept art left Pals 136 KB); otherwise it's all freed and fetched again
-    if (music_keep_on_close(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM), (ART_N * ART_N + BG_N * BG_N) * 2))
-        pc_only(s_artpic.key ? s_artpic.key : s_bgpic.key);
+    if (music_keep_on_close(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM), ART_N * ART_N * 2))
+        pc_only(s_artpic.key);
     else pc_only(0);
     for (int r = 0; r < MAX_REC; r++) if (s_rec_img[r]) lv_image_set_src(s_rec_img[r], NULL);
     for (int k = 0; k < MAX_REC; k++) pic_free(&s_thumb[k].px, &s_thumb[k].dsc);
@@ -1785,11 +1715,6 @@ void music_tick(void)
     if (s_d->nr) follow_playing();
     bsp_display_lock(-1);
     take_pics();
-    // a list scrolling (finger or flick) redraws over the 3x backdrop every frame: hidden then too
-    bool lists = !s_bg_big[0] && ((s_rec_list && lv_obj_is_scrolling(s_rec_list)) || (s_spk_list && lv_obj_is_scrolling(s_spk_list))
-                 || (s_vp_list && lv_obj_is_scrolling(s_vp_list)));   // only the 3x fallback steps aside
-    if (lists && s_open) backdrops_moving(true);
-    else if (s_moving && !s_finger_down && !gp_spring_running(&s_off) && !gp_spring_running(&s_vp_x)) backdrops_moving(false);
     if (s_panel && s_open) {
         xSemaphoreTake(s_mu, portMAX_DELAY);
         bool fn = s_d->fresh_now, fr = s_d->fresh_rec;
@@ -1806,7 +1731,6 @@ void music_tick(void)
             if (!*s_d->now.art) {
                 hide(s_art, true);
                 if (s_bg_have) { s_bg_have = false; backdrop_tint(NULL, 0); }
-                backdrop_vis();
             }
         }
         if (fr && !(s_cur == PG_RECENT && lv_obj_get_scroll_y(s_rec_list) > 0)) rec_fill();

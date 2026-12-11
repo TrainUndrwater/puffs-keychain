@@ -94,63 +94,6 @@ int music_pick_playing(const bool *playing, const bool *leads, const bool *selec
     return -1;
 }
 
-// The backdrop once per track: the Mac's small blurred cover (sn px) smoothly enlarged to the
-// screen (dn px), bilinear, with a 4x4 ordered dither so the dark gradient doesn't band in
-// RGB565. Then a swipe only copies it (owner, 11 Dec 12:33: 3x blocks, and it vanished on swipes).
-void music_upscale_backdrop(const uint16_t *src, int sn, uint16_t *dst, int dn)
-{
-    music_upscale_backdrop_rows(src, sn, dst, dn, 0, dn);
-}
-
-// How many strips the screen-sized backdrop goes in: PSRAM is in pieces (the 466 px one, 424 KB,
-// never fit: largest piece 376 KB on the keychain, 11 Dec 12:51), so it's cut into rows, each its
-// own allocation. The fewest strips (2..max) that each take at most half the largest piece, and
-// only with margin left over in all; 0 = no room: the 3x-scaled fallback.
-int music_backdrop_strips(size_t free_total, size_t largest, int dn, int max_strips, size_t margin)
-{
-    size_t total = (size_t)dn * dn * 2;
-    if (free_total < total + margin) return 0;
-    for (int n = 2; n <= max_strips; n++) {
-        size_t rows = (size_t)(dn + n - 1) / n;
-        if (rows * dn * 2 <= largest / 2) return n;   // two fit in the largest piece: the next one likely fits too
-    }
-    return 0;
-}
-
-// rows y0..y1-1 of the screen-sized picture into dst (dst's first row is y0). The dither and the
-// sampling use the screen's own y, so strips made separately meet with no seam.
-void music_upscale_backdrop_rows(const uint16_t *src, int sn, uint16_t *dst, int dn, int row0, int row1)
-{
-    static const uint8_t bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
-    for (int y = row0; y < row1; y++) {
-        int fy = ((2 * y + 1) * sn * 256) / (2 * dn) - 128;   // source y, 8.8 fixed, pixel centres
-        if (fy < 0) fy = 0;
-        int y0 = fy >> 8, wy = fy & 255, y1 = y0 + 1 < sn ? y0 + 1 : y0;
-        const uint16_t *r0 = src + y0 * sn, *r1 = src + y1 * sn;
-        for (int x = 0; x < dn; x++) {
-            int fx = ((2 * x + 1) * sn * 256) / (2 * dn) - 128;
-            if (fx < 0) fx = 0;
-            int x0 = fx >> 8, wx = fx & 255, x1 = x0 + 1 < sn ? x0 + 1 : x0;
-            uint16_t p[4] = { r0[x0], r0[x1], r1[x0], r1[x1] };
-            int w[4] = { (256 - wx) * (256 - wy), wx * (256 - wy), (256 - wx) * wy, wx * wy };
-            int r = 0, g = 0, b = 0;
-            for (int k = 0; k < 4; k++) {   // in 8-bit per channel
-                r += (((p[k] >> 11) * 527 + 23) >> 6) * w[k];
-                g += ((((p[k] >> 5) & 63) * 259 + 33) >> 6) * w[k];
-                b += (((p[k] & 31) * 527 + 23) >> 6) * w[k];
-            }
-            int d = bayer[y & 3][x & 3];
-            r = (r >> 16) + (d * 8 >> 4) - 4;   // +-half a 5-bit step
-            g = (g >> 16) + (d * 4 >> 4) - 2;   // +-half a 6-bit step
-            b = (b >> 16) + (d * 8 >> 4) - 4;
-            r = r < 0 ? 0 : r > 255 ? 255 : r;
-            g = g < 0 ? 0 : g > 255 ? 255 : g;
-            b = b < 0 ? 0 : b > 255 ? 255 : b;
-            dst[(y - row0) * dn + x] = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
-        }
-    }
-}
-
 // Speakers: the rooms in the music first, then the rest, each in its own order (owner, 11 Dec 12:37)
 void music_order_selected(const bool *selected, int n, int *order)
 {
@@ -164,4 +107,88 @@ int music_playing_index(const bool *playing, int n)
 {
     for (int i = 0; i < n; i++) if (playing[i]) return i;
     return -1;
+}
+
+// ---- the backdrop: the cover's colours as gradients, dithered (owner, 11 Dec 12:59, 1:07)
+static const uint8_t BAYER4[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+
+// a part of an RGB565 picture (n x n): its average colour in 8 bits, at pct % brightness; 0xRRGGBB
+uint32_t music_region_avg(const uint16_t *px, int n, int x0, int x1, int y0, int y1, int pct)
+{
+    uint32_t r = 0, g = 0, b = 0, k = 0;
+    for (int y = y0; y < y1; y += 2)
+        for (int x = x0; x < x1; x += 2, k++) {
+            uint16_t p = px[y * n + x];
+            r += p >> 11; g += (p >> 5) & 0x3F; b += p & 0x1F;
+        }
+    if (!k) return 0;
+    r = r * 255 / (31 * k) * pct / 100;
+    g = g * 255 / (63 * k) * pct / 100;
+    b = b * 255 / (31 * k) * pct / 100;
+    return (r << 16) | (g << 8) | b;
+}
+
+static int ch(uint32_t c, int s) { return (int)((c >> s) & 255); }
+static int clamp8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+
+// LVGL draws gradients in 8 bits and the screen is RGB565: dark gradients came out in bands
+// ("too blocky"). These are drawn here with a 4x4 ordered dither and tiled by LVGL, unscaled.
+// The base: left colour to right colour, w x h (h a multiple of 4), RGB565.
+void music_grad_tile(uint32_t left, uint32_t right, uint16_t *dst, int w, int h)
+{
+    for (int x = 0; x < w; x++) {
+        int t = w > 1 ? x * 256 / (w - 1) : 0;
+        int r = ch(left, 16) + (ch(right, 16) - ch(left, 16)) * t / 256;
+        int g = ch(left, 8) + (ch(right, 8) - ch(left, 8)) * t / 256;
+        int b = ch(left, 0) + (ch(right, 0) - ch(left, 0)) * t / 256;
+        for (int y = 0; y < h; y++) {
+            int d = BAYER4[y & 3][x & 3];   // 0..15: 0 to just under one step of 5 bits (8) / 6 bits (4),
+            int rr = clamp8(r + d / 2), gg = clamp8(g + d / 4), bb = clamp8(b + d / 2);   // as >> truncates
+            dst[y * w + x] = (uint16_t)(((rr >> 3) << 11) | ((gg >> 2) << 5) | (bb >> 3));
+        }
+    }
+}
+
+// The bottom glow: one colour whose opacity rises smoothly (smoothstep) from start_pct of the
+// height to full at the bottom, with the same dither in the opacity. w x h, LVGL's ARGB8888
+// (bytes B, G, R, A). Clear above start_pct.
+void music_glow_tile(uint32_t color, uint8_t *dst, int w, int h, int start_pct)
+{
+    int y0 = h * start_pct / 100;
+    for (int y = 0; y < h; y++) {
+        int a = 0;
+        if (y > y0) {
+            int t = (y - y0) * 1024 / (h - 1 - y0 > 0 ? h - 1 - y0 : 1);   // 0..1024
+            a = (int)((int64_t)t * t * (3 * 1024 - 2 * t) * 255 / (1024LL * 1024 * 1024));
+        }
+        for (int x = 0; x < w; x++) {
+            int aa = a ? clamp8(a + BAYER4[y & 3][x & 3] - 8) : 0;
+            uint8_t *o = dst + (y * w + x) * 4;
+            o[0] = (uint8_t)ch(color, 0); o[1] = (uint8_t)ch(color, 8); o[2] = (uint8_t)ch(color, 16); o[3] = (uint8_t)aa;
+        }
+    }
+}
+
+// ---- the Volume panel's finger (owner, 11 Dec 1:07): what a gesture is, decided once it has
+// moved 10 px. Vertical = a scroll or a swipe for its whole length, never a volume. A volume
+// change only from a sideways drag that started on that slider's row. Closing: a swipe right from
+// outside a row, or from within 40 px of the left edge.
+int music_vol_gesture(int dx, int dy, bool vp_open, bool on_row, int x0)
+{
+    if (dx * dx + dy * dy < 100) return MG_WAIT;
+    if ((dy < 0 ? -dy : dy) >= (dx < 0 ? -dx : dx)) return MG_VERTICAL;
+    if (vp_open) {
+        if (dx > 0 && x0 < MG_EDGE_PX) return MG_CLOSE;
+        if (on_row) return MG_VOLUME;
+        return dx > 0 ? MG_CLOSE : MG_IGNORE;
+    }
+    return on_row ? MG_VOLUME : MG_PAGE;
+}
+
+// a slider dragged from where its knob was (no jump to the finger): a tap never changes it
+int music_vol_drag(int v_start, int dx, int track_w)
+{
+    if (track_w <= 0) return v_start;
+    int v = v_start + (dx * 100 + (dx >= 0 ? track_w / 2 : -track_w / 2)) / track_w;
+    return v < 0 ? 0 : v > 100 ? 100 : v;
 }

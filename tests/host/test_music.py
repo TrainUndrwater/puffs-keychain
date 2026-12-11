@@ -79,27 +79,33 @@ class Finger(unittest.TestCase):
             self.assertIn("if (s_swiped) return;", body(MUSIC, cb), cb)
 
     def test_a_drag_on_a_slider_is_never_a_page(self):
-        # owner, 11 Dec 8:07: drag the volume bars without dragging the screen itself
+        # owner, 11 Dec 8:07 / 1:07: a sideways drag on a slider's row is that slider, never the page;
+        # what it is gets decided once the finger has moved (music_vol_gesture)
         d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
         start = d[d.index("if (pressed && mode == D_NONE)"):d.index("if (pressed) {")]
-        self.assertIn("s_cur == PG_CTRL && hit(s_vrow, p, 0)", start)    # the Controls volume row
-        self.assertIn("hit(s_sl[i].track, p, 22)", start)                # the Volume panel's sliders
-        self.assertIn("mode = D_VOL;", start)
-        self.assertIn("lv_indev_reset(in, NULL);", start)                # from the first touch
+        self.assertIn("s_cur == PG_CTRL && hit(s_vrow, p, 0)", start)                   # the Controls volume row
+        self.assertIn("hit(lv_obj_get_parent(s_sl[i].track), p, 0)", start)            # a Volume panel row
+        self.assertNotIn("mode = D_VOL;", start)                                       # not from the first touch
+        self.assertIn("int g = music_vol_gesture(dx, dy, vp_open(), sl >= -1, p0.x);", d)
         vol = d[d.index("if (mode == D_VOL) {"):d.index("if (mode == D_WAIT) {")]
         self.assertNotIn("strip_apply", vol)
         self.assertNotIn("nav_music_sheet", vol)
-        self.assertIn("return;", vol)
+        self.assertIn("music_vol_drag(v_start, dx, lv_obj_get_width(tr))", vol)       # from the knob
+        self.assertIn("v_start = v_now = slider_now(tr, fi);", d)
 
     def test_a_tap_on_the_volume_row_opens_the_panel(self):
         d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
-        self.assertIn("if (!s_swiped && sl == -1) {\n            vp_show(true, 0);", d)
+        rel = d[d.index("    // released"):]
+        self.assertIn("if (sl == -1 && !vp_open()) vp_show(true, 0);", rel)
+        self.assertIn("vp_open() && hit(s_vp_title, p, 12)) vp_show(false, 0);", rel)   # a tap on "Volume" closes
+        tap = rel[rel.index("if (mode == D_WAIT) {"):rel.index("} else if (mode == D_VOL) {")]
+        self.assertNotIn("send_volume", tap)                                          # a tap: never a volume
 
     def test_volume_panel_closes_with_a_swipe_right(self):
         d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
-        self.assertIn("if (dx > 0 && LV_ABS(dx) > LV_ABS(dy)) {   // swipe right closes the Volume panel", d)
+        self.assertIn("if (g == MG_CLOSE) {", d)
         self.assertIn("vp_show(!ui_drag_past_half(s_vp_x, v, PAGE_W), v);", d)
-
+        self.assertIn("#define VP_ROW_W 250", MUSIC)   # narrow rows: wide gutters to swipe on (owner, 1:08)
 
 class Screens(unittest.TestCase):
     def test_opens_on_now_playing(self):
@@ -115,8 +121,7 @@ class Screens(unittest.TestCase):
         self.assertIn("if (s_music && a->var == s_music) music_hidden();", NAV)
         h = body(MUSIC, "void music_hidden(void)")
         self.assertIn("pic_free(&s_thumb[k].px", h)
-        for buf in ("s_artpic", "s_bgpic"):   # off the screen; kept only while PSRAM has room (11 Dec 11:16)
-            self.assertIn(f"pic_keep(&{buf}.px", h)
+        self.assertIn("pic_keep(&s_artpic.px", h)   # off the screen; kept only while PSRAM has room (11 Dec 11:16)
 
     def test_drawer_or_chat_take_over(self):
         t = body(NAV, "static void music_panel_tick(void)")
@@ -281,12 +286,10 @@ class Logic(unittest.TestCase):
         i = MUSIC.index("void music_hidden(void)")
         body = MUSIC[i:MUSIC.index("\n}\n", i)]
         self.assertIn("pic_keep(&s_artpic.px", body)
-        self.assertIn("pic_keep(&s_bgpic.px", body)
         self.assertNotIn("pic_free(&s_artpic.px", body)
         self.assertIn("pc_only(", body)            # closed: only the playing track's stay
         self.assertIn("PSRAM free", body)          # logged before and after
         self.assertIn("pc_take(music_pic_key(want), ART_N)", MUSIC)   # asked for again: from the cache first
-        self.assertIn("pc_take(music_pic_key(want), BG_N)", MUSIC)
         self.assertIn("heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < PC_FLOOR", MUSIC)
 
     def test_recent_card_names_every_room(self):
@@ -320,29 +323,6 @@ class Logic(unittest.TestCase):
         self.assertNotIn("awake", t)                       # opens while dozing too
         self.assertIn("s_home_idle = home && !s_open;", t) # the 15 s check runs while dozing
 
-    def test_backdrop_made_screen_sized_smoothly(self):
-        # owner, 11 Dec 12:33: blocky at 3x, and it vanished on every swipe
-        f = self.lib.music_upscale_backdrop
-        sn, dn = 156, 466
-        src = (ctypes.c_uint16 * (sn * sn))()
-        for y in range(sn):
-            for x in range(sn):
-                src[y * sn + x] = ((x * 31 // (sn - 1)) << 11) | ((y * 63 // (sn - 1)) << 5) | 8
-        dst = (ctypes.c_uint16 * (dn * dn))()
-        f(src, sn, dst, dn)
-        red = [dst[200 * dn + x] >> 11 for x in range(dn)]
-        self.assertLessEqual(red[0], 1)
-        self.assertGreaterEqual(red[-1], 30)
-        self.assertTrue(all(abs(red[i + 1] - red[i]) <= 2 for i in range(dn - 1)))   # no 3 px blocks: smooth steps
-        runs, run = [], 1
-        for i in range(1, dn):
-            if red[i] == red[i - 1]: run += 1
-            else: runs.append(run); run = 1
-        self.assertLess(max(runs), 30)                       # the dither breaks up flat bands
-        src2 = (ctypes.c_uint16 * (sn * sn))(*([0x4208] * (sn * sn)))   # a flat grey stays that grey (+- dither)
-        f(src2, sn, dst, dn)
-        self.assertTrue(all(abs((dst[i] >> 11) - 8) <= 1 for i in range(0, dn * dn, 997)))
-
     def test_speakers_selected_first(self):
         f = self.lib.music_order_selected
         B, I = ctypes.c_bool * 5, ctypes.c_int * 5
@@ -352,29 +332,6 @@ class Logic(unittest.TestCase):
         g = self.lib.music_playing_index
         self.assertEqual(g(B(False, False, True, False, False), 5), 2)
         self.assertEqual(g(B(False, False, False, False, False), 5), -1)
-
-    def test_backdrop_strips(self):
-        # owner's keychain, 11 Dec 12:51: largest PSRAM piece 376 KB, free 718 KB: the 424 KB one never fit
-        f = self.lib.music_backdrop_strips
-        f.argtypes = [ctypes.c_size_t, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_size_t]
-        KB = 1024
-        n = f(718 * KB, 376 * KB, 466, 8, 200 * KB)
-        self.assertEqual(n, 3)                                   # 156 rows, 142 KB each <= half of 376
-        self.assertLessEqual(-(-466 // n) * 466 * 2, 376 * KB // 2)
-        self.assertEqual(f(718 * KB, 150 * KB, 466, 8, 200 * KB), 6)   # small pieces: more strips
-        self.assertEqual(f(600 * KB, 376 * KB, 466, 8, 200 * KB), 0)   # not 200 KB left over: the 3x one
-        self.assertEqual(f(2000 * KB, 40 * KB, 466, 8, 200 * KB), 0)   # pieces too small even for 8
-        # strips made apart meet with no seam: the same pixels as made whole
-        g, rows = self.lib.music_upscale_backdrop_rows, self.lib.music_upscale_backdrop
-        sn, dn = 156, 466
-        src = (ctypes.c_uint16 * (sn * sn))(*[(i * 2654435761) & 0xFFFF for i in range(sn * sn)])
-        whole = (ctypes.c_uint16 * (dn * dn))()
-        rows(src, sn, whole, dn)
-        part = (ctypes.c_uint16 * (dn * dn))()
-        for y0 in range(0, dn, 117):
-            y1 = min(dn, y0 + 117)
-            g(src, sn, ctypes.byref(part, y0 * dn * 2), dn, y0, y1)
-        self.assertEqual(list(part), list(whole))
 
     def test_sonos_playing_anywhere_counts(self):
         f = self.lib.music_pick_playing
@@ -393,12 +350,9 @@ class Logic(unittest.TestCase):
     def test_backdrop_behind_every_page(self):
         b = MUSIC[MUSIC.index("s_panel = panel;"):]
         b = b[:b.index("build_vp(panel);")]
-        self.assertIn("s_bg = lv_image_create(panel);", b)        # the panel's, behind the strip
-        self.assertLess(b.index("s_bg = lv_image_create(panel);"), b.index("s_strip = lv_obj_create(panel);"))
-        self.assertIn("s_vp_bg = lv_image_create(s_vp);", MUSIC)   # and the Volume panel's own
-        self.assertNotIn("s_bg = lv_image_create(pg);", MUSIC)
-        t = body(MUSIC, "void music_tick(void)")
-        self.assertIn("lv_obj_is_scrolling(s_rec_list)", t)        # hidden while a list scrolls (fps)
+        self.assertIn("glow_init(panel, 0);", b)        # the panel's, behind the strip
+        self.assertLess(b.index("glow_init(panel, 0);"), b.index("s_strip = lv_obj_create(panel);"))
+        self.assertIn("glow_init(s_vp, 1);", MUSIC)      # and the Volume panel's own
 
     def test_kept_art_freed_when_another_app_opens(self):
         # 11 Dec 11:24 run: kept art left Pals 136 KB in one piece
@@ -444,39 +398,6 @@ class Logic(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class BackdropOffWhileMoving(unittest.TestCase):
-    """11 Dec 9:45 (frame meter): the 3x backdrop is scaled in software every frame it moves, so
-    Controls swipes ran 12-21 fps. It's hidden while pages, the Volume panel or a sheet move, with
-    the picture's average colour behind it, and shown again when they settle."""
-    SRC = (FW / "music.c").read_text()
-
-    def body(self, sig):
-        i = self.SRC.index(sig)
-        return self.SRC[i:self.SRC.index("\n}\n", i)]
-
-    def test_hidden_when_anything_moves(self):
-        dt = self.body("static void drag_tick(")
-        for start in ("mode = D_PAGE;", "mode = D_VPCLOSE;", "mode = D_SHEET;"):
-            i = dt.index(start)
-            self.assertIn("backdrops_moving(true)", dt[i:i + 200], start)
-        self.assertIn("backdrops_moving(true)", self.body("static void go_page("))
-        self.assertIn("backdrops_moving(true)", self.body("static void vp_show("))
-
-    def test_back_when_settled(self):
-        self.assertIn("backdrops_moving(false)", self.SRC[self.SRC.index("static void strip_done("):][:200])
-        self.assertIn("backdrops_moving(false)", self.SRC[self.SRC.index("static void vp_done("):][:200])
-        tick = self.body("void music_tick(")
-        self.assertIn("!s_finger_down && !gp_spring_running(&s_off) && !gp_spring_running(&s_vp_x)", tick)
-
-    def test_new_picture_never_shown(self):
-        v = self.SRC[self.SRC.index("static void backdrop_vis(void)"):][:400]
-        self.assertIn("hide(s_bg, true);", v)
-
-    def test_tint_behind_it(self):
-        self.assertIn("backdrop_tint(s_bgpic.px, BG_N);", self.SRC)
-        self.assertIn("backdrop_tint(NULL, 0);", self.SRC)
 
 
 class PlayingScreenWhite(unittest.TestCase):
@@ -564,36 +485,162 @@ class Dec11Afternoon(unittest.TestCase):
 
 
 class GradientBackdrop(unittest.TestCase):
-    """Owner, 11 Dec 12:59: "the cheaper gradient": three glows of the cover's colours on a dark
-    base instead of the 424 KB screen-sized picture (it never fit: "drawn 3x")."""
+    """Owner, 11 Dec 12:59 / 1:07 / 1:11: three glows of the cover's colours on a dark base, drawn
+    smooth (LVGL's gradients banded in RGB565), from the cover itself (not the Mac's dimmed blur)."""
     src = (Path(__file__).resolve().parents[2] / "firmware/main/music.c").read_text()
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "ml.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "music_logic.c")], check=True)
+        cls.lib = ctypes.CDLL(str(so))
+        cls.lib.music_region_avg.restype = ctypes.c_uint32
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
 
     def body(self, sig):
         b = self.src[self.src.index(sig):]
         return b[:b.index("\n}\n")]
 
-    def test_no_big_picture(self):
-        self.assertNotIn("bg_big_make", self.src)
-        self.assertNotIn("lv_image_set_scale(bgs[b], 256 * 3)", self.src)
+    def test_no_blur_left(self):
+        for gone in ("bg_big_make", "s_bgpic", "BG_N", "s_bg_strip", "s_vp_bg", '"bg"', "backdrops_moving", "lv_image_set_scale(bgs"):
+            self.assertNotIn(gone, self.src, gone)
+
+    def test_colours_from_the_cover_at_65(self):
         t = self.body("static void backdrop_tint(")
-        self.assertNotIn("malloc", t)
-        self.assertNotIn("lv_obj_create", t)   # objects made once (glow_init), only colours change
+        self.assertIn("music_region_avg(px, n, 0, n / 2, 0, n / 2, BACK_PCT)", t)
+        self.assertIn("#define BACK_PCT   65", self.src)
+        self.assertEqual(self.src.count("backdrop_tint(s_artpic.px, ART_N);"), 1)   # the undimmed 220 px cover
+        # an orange/brown cover (the candle photo, 1:11): clearly visible, ~65% of the source
+        n = 16
+        c565 = ((200 >> 3) << 11) | ((110 >> 2) << 5) | (40 >> 3)
+        px = (ctypes.c_uint16 * (n * n))(*([c565] * (n * n)))
+        v = self.lib.music_region_avg(px, n, 0, n, 0, n, 65)
+        r, g, b = v >> 16, (v >> 8) & 255, v & 255
+        self.assertTrue(120 <= r <= 135 and 65 <= g <= 75 and 20 <= b <= 28, (r, g, b))
+        lum = lambda r, g, b: 0.2126 * r + 0.7152 * g + 0.0722 * b
+        self.assertGreater(lum(r, g, b), 0.25 * lum(200, 110, 40))
 
-    def test_three_glows_darkened(self):
+    def test_no_cover_is_not_black(self):
         t = self.body("static void backdrop_tint(")
-        for r in ("region_avg(px, n, 0, n / 2, 0, n / 2)", "region_avg(px, n, n / 2, n, 0, n / 2)",
-                  "region_avg(px, n, 0, n, n / 2, n)"):
-            self.assertIn(r, t)
-        self.assertIn("LV_GRAD_DIR_HOR", t)
-        self.assertIn("* 65 / 100", self.body("static lv_color_t region_avg("))
-        self.assertIn("LV_GRAD_DIR_VER", self.body("static void glow_init("))
+        self.assertIn(": BACK_DEF_TL;", t)
+        for k in ("BACK_DEF_TL", "BACK_DEF_TR", "BACK_DEF_BOT"):
+            m = re.search(rf"#define {k} +0x([0-9A-Fa-f]{{6}})", self.src)
+            self.assertGreater(sum(int(m.group(1)[i:i + 2], 16) for i in (0, 2, 4)), 90, k)
+        self.assertIn("backdrop_tint(NULL, 0);   // the default until a cover comes", self.src)
 
-    def test_once_per_track(self):
-        self.assertEqual(self.src.count("backdrop_tint(s_bgpic.px, BG_N);"), 1)
-        self.assertEqual(self.src.count("glow_init("), 3)   # definition + pages + Volume panel
+    def test_dithered_no_bands(self):
+        f = self.lib.music_grad_tile
+        w, h = 466, 8
+        out = (ctypes.c_uint16 * (w * h))()
+        f(ctypes.c_uint32(0x101418), ctypes.c_uint32(0x302010), out, w, h)
+        # every column, averaged down the tile, lands within half a step of the true colour; LVGL's
+        # own (no dither) is off by up to a whole step, in ~116 px flat bands here
+        for x in range(0, w, 3):
+            true_r = 0x10 + (0x30 - 0x10) * (x * 256 // (w - 1)) / 256
+            got = sum((out[y * w + x] >> 11) * 8 for y in range(h)) / h
+            self.assertLess(abs(got - true_r), 4.5, x)
+        col = [out[y * w + 200] >> 11 for y in range(h)]
+        self.assertGreater(len(set(col)) + len(set(out[y * w + 201] >> 11 for y in range(h))), 2)
 
-    def test_two_stops_only(self):   # CONFIG_LV_GRADIENT_MAX_STOPS=2
-        self.assertNotIn("lv_grad_init_stops", self.src)
+    def test_glow_smooth_and_clear_on_top(self):
+        f = self.lib.music_glow_tile
+        w, h = 8, 466
+        out = (ctypes.c_uint8 * (w * h * 4))()
+        f(ctypes.c_uint32(0x804020), out, w, h, 40)
+        alpha = lambda x, y: out[(y * w + x) * 4 + 3]
+        self.assertEqual(max(alpha(x, y) for y in range(0, 180) for x in range(w)), 0)   # clear above 40%
+        self.assertGreater(alpha(0, h - 1), 240)
+        self.assertEqual((out[0], out[1], out[2]), (0x20, 0x40, 0x80))                 # B, G, R
+        means = [sum(alpha(x, y) for x in range(w) for y in range(y0, y0 + 4)) / (4 * w) for y0 in range(188, h - 3, 4)]
+        self.assertTrue(all(means[i + 1] >= means[i] - 1 for i in range(len(means) - 1)))   # rises gradually
+        self.assertTrue(all(means[i + 1] - means[i] < 8 for i in range(len(means) - 1)))    # no jumps
+
+    def test_tiles_unscaled_and_static(self):
+        self.assertIn("lv_image_set_inner_align(o, LV_IMAGE_ALIGN_TILE);", self.src)
+        self.assertNotIn("lv_image_set_scale", self.body("static lv_obj_t *tile_img("))
+        t = self.body("static void backdrop_tint(")
+        self.assertNotIn("malloc", t)        # tiles made once (glow_init), redrawn per track
+        self.assertNotIn("hide(s_gt_img[w], s_", t)
 
     def test_cache_keeps_one(self):
         self.assertIn("#define PC_KEEP  1 ", self.src)
+        self.assertIn("#define PC_CAP   PC_KEEP", self.src)
+
+    def test_twenty_track_changes_stay_bounded(self):
+        # 11 Dec 12:51: the largest PSRAM block fell 376 -> 328 -> 232 KB over track changes. Each
+        # change puts the old cover in the cache (pic_keep -> pc_put -> music_pc_slot); what's held
+        # must stop growing: the cover on screen plus PC_CAP kept, no more
+        cap = 1
+        kind = (ctypes.c_int * cap)()
+        used = (ctypes.c_int64 * cap)()
+        self.lib.music_pc_slot.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+        allocs = 0
+        for track in range(20):
+            allocs += 1      # this track's cover arrives and goes on screen
+            k = self.lib.music_pc_slot(kind, used, cap, 220, 1)   # the last one off it, into the cache
+            if track > 0:
+                if k < 0:
+                    allocs -= 1          # no slot: freed
+                else:
+                    if kind[k]:
+                        allocs -= 1      # the oldest kept one goes
+                    kind[k] = 220
+                    used[k] = track
+            self.assertLessEqual(allocs, 1 + cap, track)   # on screen + kept: never more
+        self.assertEqual(allocs, 1 + cap)
+
+
+class VolumeFinger(unittest.TestCase):
+    """Owner, 11 Dec 1:07: swipes on the Volume panel changed volumes by accident."""
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "ml.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "music_logic.c")], check=True)
+        cls.lib = ctypes.CDLL(str(so))
+        cls.lib.music_vol_gesture.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_bool, ctypes.c_bool, ctypes.c_int]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    WAIT, VERTICAL, VOLUME, CLOSE, PAGE, IGNORE = range(6)
+
+    def g(self, dx, dy, vp=True, row=True, x0=200):
+        return self.lib.music_vol_gesture(dx, dy, vp, row, x0)
+
+    def test_vertical_swipe_over_a_slider_is_no_volume(self):
+        self.assertEqual(self.g(3, -40), self.VERTICAL)
+        self.assertEqual(self.g(-12, 30), self.VERTICAL)
+        self.assertEqual(self.g(0, -40, vp=False), self.VERTICAL)   # the Controls row: the drawer, not volume
+
+    def test_tap_is_no_volume(self):
+        self.assertEqual(self.g(4, 5), self.WAIT)
+        self.assertEqual(self.lib.music_vol_drag(37, 0, 210), 37)    # no movement: unchanged (no jump)
+
+    def test_sideways_on_a_row_moves_from_the_knob(self):
+        self.assertEqual(self.g(-30, 4), self.VOLUME)
+        self.assertEqual(self.g(30, 4), self.VOLUME)
+        self.assertEqual(self.lib.music_vol_drag(40, 105, 210), 90)
+        self.assertEqual(self.lib.music_vol_drag(40, -21, 210), 30)
+        self.assertEqual(self.lib.music_vol_drag(95, 300, 210), 100)
+
+    def test_swipe_right_from_a_gutter_closes(self):
+        self.assertEqual(self.g(40, 5, row=False, x0=80), self.CLOSE)
+        self.assertEqual(self.g(-40, 5, row=False, x0=420), self.IGNORE)
+
+    def test_swipe_right_from_a_row_does_not_close(self):
+        self.assertEqual(self.g(40, 5, row=True, x0=200), self.VOLUME)
+
+    def test_left_edge_always_closes(self):
+        self.assertEqual(self.g(40, 5, row=True, x0=20), self.CLOSE)
+
+    def test_controls_page(self):
+        self.assertEqual(self.g(40, 5, vp=False, row=True), self.VOLUME)
+        self.assertEqual(self.g(-40, 5, vp=False, row=False), self.PAGE)
+
+

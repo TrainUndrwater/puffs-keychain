@@ -367,6 +367,18 @@ def sips_bmp(src: bytes, size: int, via: int = 0) -> bytes:
         return cur.read_bytes()
 
 
+def art_with_margin(size: int) -> int:
+    """Covers with a thin white frame baked in looked odd under the rounded corners (owner, 11 Dec
+    1:11): every picture is made this much larger and its outer ~2% (at least 4 px) cropped off."""
+    return size + 2 * max(4, -(-size * 2 // 100))
+
+
+def crop_center(px: list, n: int, size: int) -> list:
+    """The middle size x size of an n x n picture (rows of pixels, top first)."""
+    m = (n - size) // 2
+    return [px[(y + m) * n + x + m] for y in range(size) for x in range(size)]
+
+
 ART_TIMEOUT = 10.0   # the speaker may fetch a streaming service's picture first
 ART_RETRY = 60.0     # a picture that failed isn't asked for again for a minute
 ART_SIZES = {"220": (220, 0, 1.0), "140": (140, 0, 1.0), "80": (80, 0, 1.0), "64": (64, 0, 1.0), "bg": (156, 8, 0.42)}   # bg: blurred (shrunk to 8, then BG_BLUR), dimmed, made screen-sized on the keychain
@@ -1157,13 +1169,14 @@ class Sonos:
             return None, f"fetch failed: {type(e).__name__}"
         if code != 200 or not data:
             return None, f"HTTP {code}, {len(data or b'')} bytes"
+        big = art_with_margin(px_size)   # made a little larger, then the edge cropped off
         try:
-            w, h, px = read_bmp(self.images(data, px_size, via))
+            w, h, px = read_bmp(self.images(data, big, via))
         except (SonosError, OSError, subprocess.SubprocessError, struct.error, ValueError) as e:
             return None, f"couldn't convert {data[:4]!r}: {type(e).__name__}"
-        if (w, h) != (px_size, px_size):
+        if (w, h) != (big, big):
             return None, f"converted to {w}x{h}"
-        return px, ""
+        return crop_center(px, big, px_size), ""
 
     # ---- events: who started a new playlist (EnqueuedTransportURI)
     def on_notify(self, sid: str, body: bytes):

@@ -22,9 +22,6 @@ bool music_untick_allowed(bool ticked, int ticked_count);
 
 // The grey line under a Recent title: "Album · 3 min ago", "Playlist · Favorite".
 #include <stddef.h>
-void music_upscale_backdrop_rows(const uint16_t *src, int sn, uint16_t *dst, int dn, int y0, int y1);
-int music_backdrop_strips(size_t free_total, size_t largest, int dn, int max_strips, size_t margin);
-void music_upscale_backdrop(const uint16_t *src, int sn, uint16_t *dst, int dn);
 void music_order_selected(const bool *selected, int n, int *order);
 int music_playing_index(const bool *playing, int n);
 int music_pick_playing(const bool *playing, const bool *leads, const bool *selected, int n);
@@ -33,3 +30,11 @@ bool music_keep_on_close(size_t largest_free, size_t pair);
 int music_pc_slot(const int *kind, const int64_t *used, int cap, int n, int keep);
 uint32_t music_pic_key(const char *s);
 void music_rec_line(char *out, size_t n, const char *kind, const char *room, const char *ago);
+
+uint32_t music_region_avg(const uint16_t *px, int n, int x0, int x1, int y0, int y1, int pct);
+void music_grad_tile(uint32_t left, uint32_t right, uint16_t *dst, int w, int h);
+void music_glow_tile(uint32_t color, uint8_t *dst, int w, int h, int start_pct);
+enum { MG_WAIT, MG_VERTICAL, MG_VOLUME, MG_CLOSE, MG_PAGE, MG_IGNORE };
+#define MG_EDGE_PX 40
+int music_vol_gesture(int dx, int dy, bool vp_open, bool on_row, int x0);
+int music_vol_drag(int v_start, int dx, int track_w);
