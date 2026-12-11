@@ -308,6 +308,47 @@ def rgb565(px, dim: float = 1.0) -> bytes:
     return bytes(out)
 
 
+def box_blur(px: list, n: int, radius: int, passes: int = 3) -> list:
+    """Three box blurs in a row ~ a gaussian: the backdrop blurrier and smooth, not blocky
+    (owner, 11 Dec 12:33). px: n*n (r, g, b), edges clamped."""
+    ch = [[p[c] for p in px] for c in range(3)]
+    for _ in range(passes):
+        for c in range(3):
+            a = ch[c]
+            for horiz in (True, False):
+                out = [0] * (n * n)
+                for line in range(n):
+                    get = (lambda i, l=line: a[l * n + min(max(i, 0), n - 1)]) if horiz else \
+                          (lambda i, l=line: a[min(max(i, 0), n - 1) * n + l])
+                    acc = sum(get(i) for i in range(-radius, radius + 1))
+                    w = 2 * radius + 1
+                    for i in range(n):
+                        v = acc // w
+                        if horiz:
+                            out[line * n + i] = v
+                        else:
+                            out[i * n + line] = v
+                        acc += get(i + radius + 1) - get(i - radius)
+                a = out
+            ch[c] = a
+    return list(zip(*ch))
+
+
+BAYER4 = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
+
+
+def rgb565_dithered(px: list, n: int, dim: float) -> bytes:
+    """RGB565 with a 4x4 ordered dither: the dimmed dark gradient doesn't band into steps."""
+    out = bytearray()
+    for i, (r, g, b) in enumerate(px):
+        d = BAYER4[(i // n) & 3][(i % n) & 3]
+        r = min(255, max(0, int(r * dim) + d * 8 // 16 - 4))
+        g = min(255, max(0, int(g * dim) + d * 4 // 16 - 2))
+        b = min(255, max(0, int(b * dim) + d * 8 // 16 - 4))
+        out += struct.pack("<H", ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3))
+    return bytes(out)
+
+
 def sips_bmp(src: bytes, size: int, via: int = 0) -> bytes:
     """macOS's own image tool: any picture -> size x size BMP. via: shrink to this
     first, so the enlargement comes out soft (a cheap blur for the backdrop)."""
@@ -328,7 +369,8 @@ def sips_bmp(src: bytes, size: int, via: int = 0) -> bytes:
 
 ART_TIMEOUT = 10.0   # the speaker may fetch a streaming service's picture first
 ART_RETRY = 60.0     # a picture that failed isn't asked for again for a minute
-ART_SIZES = {"220": (220, 0, 1.0), "140": (140, 0, 1.0), "80": (80, 0, 1.0), "64": (64, 0, 1.0), "bg": (156, 10, 0.42)}   # bg: blurred, dimmed, shown 3x
+ART_SIZES = {"220": (220, 0, 1.0), "140": (140, 0, 1.0), "80": (80, 0, 1.0), "64": (64, 0, 1.0), "bg": (156, 8, 0.42)}   # bg: blurred (shrunk to 8, then BG_BLUR), dimmed, made screen-sized on the keychain
+BG_BLUR = 7   # box radius, 3 passes, at 156 px (owner, 11 Dec 12:33: "more blurry")
 
 
 # ------------------------------------------------------------------ the speakers
@@ -1094,7 +1136,7 @@ class Sonos:
         for url in urls:
             got, why = self.fetch_art(url, px_size, via)
             if got:
-                out = rgb565(got, dim)
+                out = rgb565_dithered(box_blur(got, px_size, BG_BLUR), px_size, dim) if size == "bg" else rgb565(got, dim)
                 with self.lock:
                     if len(self.art_cache) > 60:
                         self.art_cache.clear()

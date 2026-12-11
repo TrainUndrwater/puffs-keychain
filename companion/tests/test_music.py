@@ -444,6 +444,20 @@ class Art(Base):
         self.assertEqual(int.from_bytes(red, "little"), 0xF800)           # little-endian RGB565
         self.assertLess(int.from_bytes(bg[:2], "little") >> 11, 31)        # the backdrop is dimmed
 
+    def test_backdrop_blurred_smooth(self):
+        # owner, 11 Dec 12:33: "more blurry", no blocks: three box blurs, then dithered RGB565
+        n = 40
+        px = [((255, 255, 255) if x >= n // 2 else (0, 0, 0)) for y in range(n) for x in range(n)]
+        b = ps.box_blur(px, n, 4)
+        row = [b[20 * n + x][0] for x in range(n)]
+        self.assertTrue(all(row[i] <= row[i + 1] for i in range(n - 1)))   # a soft ramp, monotonic
+        self.assertGreater(row[n // 2 - 4], 10)
+        self.assertLess(row[n // 2 + 3], 245)                               # the edge spread wide
+        flat = ps.rgb565_dithered([(100, 100, 100)] * (n * n), n, 0.42)
+        self.assertEqual(len(flat), n * n * 2)
+        self.assertGreater(len(set(flat[i:i + 2] for i in range(0, 64, 2))), 1)   # dithered, not one flat value
+        self.assertEqual(ps.ART_SIZES["bg"], (156, 8, 0.42))
+
     def test_unknown_id_or_size(self):
         self.assertIsNone(self.s.art("nope", "140"))
         aid = self.s.art_id("http://10.9.9.11:1400/getaa?s=1")

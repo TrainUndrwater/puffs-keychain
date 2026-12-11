@@ -93,3 +93,38 @@ int music_pick_playing(const bool *playing, const bool *leads, const bool *selec
     for (int i = 0; i < n; i++) if (playing[i] && leads[i]) return i;
     return -1;
 }
+
+// The backdrop once per track: the Mac's small blurred cover (sn px) smoothly enlarged to the
+// screen (dn px), bilinear, with a 4x4 ordered dither so the dark gradient doesn't band in
+// RGB565. Then a swipe only copies it (owner, 11 Dec 12:33: 3x blocks, and it vanished on swipes).
+void music_upscale_backdrop(const uint16_t *src, int sn, uint16_t *dst, int dn)
+{
+    static const uint8_t bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+    for (int y = 0; y < dn; y++) {
+        int fy = ((2 * y + 1) * sn * 256) / (2 * dn) - 128;   // source y, 8.8 fixed, pixel centres
+        if (fy < 0) fy = 0;
+        int y0 = fy >> 8, wy = fy & 255, y1 = y0 + 1 < sn ? y0 + 1 : y0;
+        const uint16_t *r0 = src + y0 * sn, *r1 = src + y1 * sn;
+        for (int x = 0; x < dn; x++) {
+            int fx = ((2 * x + 1) * sn * 256) / (2 * dn) - 128;
+            if (fx < 0) fx = 0;
+            int x0 = fx >> 8, wx = fx & 255, x1 = x0 + 1 < sn ? x0 + 1 : x0;
+            uint16_t p[4] = { r0[x0], r0[x1], r1[x0], r1[x1] };
+            int w[4] = { (256 - wx) * (256 - wy), wx * (256 - wy), (256 - wx) * wy, wx * wy };
+            int r = 0, g = 0, b = 0;
+            for (int k = 0; k < 4; k++) {   // in 8-bit per channel
+                r += (((p[k] >> 11) * 527 + 23) >> 6) * w[k];
+                g += ((((p[k] >> 5) & 63) * 259 + 33) >> 6) * w[k];
+                b += (((p[k] & 31) * 527 + 23) >> 6) * w[k];
+            }
+            int d = bayer[y & 3][x & 3];
+            r = (r >> 16) + (d * 8 >> 4) - 4;   // +-half a 5-bit step
+            g = (g >> 16) + (d * 4 >> 4) - 2;   // +-half a 6-bit step
+            b = (b >> 16) + (d * 8 >> 4) - 4;
+            r = r < 0 ? 0 : r > 255 ? 255 : r;
+            g = g < 0 ? 0 : g > 255 ? 255 : g;
+            b = b < 0 ? 0 : b > 255 ? 255 : b;
+            dst[y * dn + x] = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+        }
+    }
+}

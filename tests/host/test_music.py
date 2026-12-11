@@ -320,6 +320,29 @@ class Logic(unittest.TestCase):
         self.assertNotIn("awake", t)                       # opens while dozing too
         self.assertIn("s_home_idle = home && !s_open;", t) # the 15 s check runs while dozing
 
+    def test_backdrop_made_screen_sized_smoothly(self):
+        # owner, 11 Dec 12:33: blocky at 3x, and it vanished on every swipe
+        f = self.lib.music_upscale_backdrop
+        sn, dn = 156, 466
+        src = (ctypes.c_uint16 * (sn * sn))()
+        for y in range(sn):
+            for x in range(sn):
+                src[y * sn + x] = ((x * 31 // (sn - 1)) << 11) | ((y * 63 // (sn - 1)) << 5) | 8
+        dst = (ctypes.c_uint16 * (dn * dn))()
+        f(src, sn, dst, dn)
+        red = [dst[200 * dn + x] >> 11 for x in range(dn)]
+        self.assertLessEqual(red[0], 1)
+        self.assertGreaterEqual(red[-1], 30)
+        self.assertTrue(all(abs(red[i + 1] - red[i]) <= 2 for i in range(dn - 1)))   # no 3 px blocks: smooth steps
+        runs, run = [], 1
+        for i in range(1, dn):
+            if red[i] == red[i - 1]: run += 1
+            else: runs.append(run); run = 1
+        self.assertLess(max(runs), 30)                       # the dither breaks up flat bands
+        src2 = (ctypes.c_uint16 * (sn * sn))(*([0x4208] * (sn * sn)))   # a flat grey stays that grey (+- dither)
+        f(src2, sn, dst, dn)
+        self.assertTrue(all(abs((dst[i] >> 11) - 8) <= 1 for i in range(0, dn * dn, 997)))
+
     def test_sonos_playing_anywhere_counts(self):
         f = self.lib.music_pick_playing
         f.restype = ctypes.c_int
@@ -415,7 +438,7 @@ class BackdropOffWhileMoving(unittest.TestCase):
         self.assertIn("!s_finger_down && !gp_spring_running(&s_off) && !gp_spring_running(&s_vp_x)", tick)
 
     def test_new_picture_mid_swipe_stays_hidden(self):
-        self.assertIn("hide(bgs[b], s_moving);", self.SRC)
+        self.assertIn("hide(bgs[b], s_moving && !s_bg_big);", self.SRC)   # the 3x fallback only
 
     def test_tint_behind_it(self):
         self.assertIn("backdrop_tint(s_bgpic.px, BG_N);", self.SRC)
@@ -433,6 +456,14 @@ class PlayingScreenWhite(unittest.TestCase):
         self.assertIn("66, 0, LV_SYMBOL_PREV, &lv_font_montserrat_36, 0xFFFFFF, prev_cb", self.src)
         self.assertNotIn("n->shuffle ? 0xFFFFFF : COL_GREY", self.src)
         self.assertNotIn("rep ? 0xFFFFFF : COL_GREY", self.src)
+
+    def test_backdrop_stays_through_swipes(self):
+        b = self.src[self.src.index("static void backdrops_moving(bool moving)"):][:400]
+        self.assertIn("bool off = (moving && !s_bg_big) || !s_bg_have;", b)   # only the 3x fallback steps aside
+        self.assertIn("music_upscale_backdrop(s_bgpic.px, BG_N, s_bg_big, BG_BIG);", self.src)
+        self.assertIn("if (largest > big + BG_BIG_SPARE) s_bg_big = heap_caps_malloc(big, MALLOC_CAP_SPIRAM);", self.src)
+        h = self.src[self.src.index("void music_hidden(void)"):]
+        self.assertIn("bg_big_free();", h[:h.index("\n}\n")])   # freed on close: Pals needs the room
 
     def test_now_playing_text_larger_lighter_soft_shadow(self):
         # owner, 11 Dec 12:28 / 12:29 ("too heavy, less intense"): no band, a faint 1 px shadow copy
