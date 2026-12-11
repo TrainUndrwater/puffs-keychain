@@ -69,3 +69,7 @@ void sp_json_drop(char *json, const char *key);
 
 // Is this a dotted IPv4 address (the only hosts the keychain sends port-1400 requests to)?
 bool sp_is_ip(const char *s);
+
+// After a room joins (joining) or leaves the music: has Sonos reported it yet?
+// Joined: the room's group is the music's group. Left: the room leads a group of its own.
+bool sd_group_settled(bool joining, const char *room_coord, const char *room_uuid, const char *music_coord);

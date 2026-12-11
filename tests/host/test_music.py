@@ -323,3 +323,17 @@ class BackdropOffWhileMoving(unittest.TestCase):
     def test_tint_behind_it(self):
         self.assertIn("backdrop_tint(s_bgpic.px, BG_N);", self.SRC)
         self.assertIn("backdrop_tint(NULL, 0);", self.SRC)
+
+
+class PlayingScreenWhite(unittest.TestCase):
+    """Owner, 11 Dec 10:58: shuffle and repeat icons white; "Office +4" white, about chat size."""
+    src = (Path(__file__).resolve().parents[2] / "firmware/main/music.c").read_text()
+
+    def test_shuffle_repeat_always_white(self):
+        self.assertIn("LV_SYMBOL_SHUFFLE, &lv_font_montserrat_28, 0xFFFFFF, shuf_cb", self.src)
+        self.assertIn("LV_SYMBOL_LOOP, &lv_font_montserrat_28, 0xFFFFFF, rep_cb", self.src)
+        self.assertNotIn("n->shuffle ? 0xFFFFFF : COL_GREY", self.src)
+        self.assertNotIn("rep ? 0xFFFFFF : COL_GREY", self.src)
+
+    def test_room_label_white_26(self):
+        self.assertIn("s_ctl_room = one_line(label(pg, &inter_semibold_26, 0xFFFFFF", self.src)

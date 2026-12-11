@@ -34,6 +34,7 @@ LV_FONT_DECLARE(inter_bold_28);
 LV_FONT_DECLARE(inter_semibold_22);
 LV_FONT_DECLARE(inter_semibold_20);
 LV_FONT_DECLARE(inter_semibold_17);
+LV_FONT_DECLARE(inter_semibold_26);
 LV_FONT_DECLARE(inter_semibold_15);
 LV_FONT_DECLARE(inter_regular_17);
 LV_FONT_DECLARE(inter_regular_15);
@@ -803,14 +804,14 @@ static void build_ctrl(lv_obj_t *pg)
 {
     s_bg = lv_image_create(pg);
     backdrop(s_bg);
-    s_ctl_room = one_line(label(pg, &inter_semibold_17, COL_GREY, ""), 260);
+    s_ctl_room = one_line(label(pg, &inter_semibold_26, 0xFFFFFF, ""), 300);   // "Office +4": white, chat size (owner, 11 Dec 10:58)
     lv_obj_set_style_text_align(s_ctl_room, LV_TEXT_ALIGN_CENTER, 0);
     at(s_ctl_room, 233, 52);
 
-    s_shuf = round_btn(pg, 183, 120, 56, 0, LV_SYMBOL_SHUFFLE, &lv_font_montserrat_28, COL_GREY, shuf_cb, NULL);
+    s_shuf = round_btn(pg, 183, 120, 56, 0, LV_SYMBOL_SHUFFLE, &lv_font_montserrat_28, 0xFFFFFF, shuf_cb, NULL);
     s_shuf_dot = box(s_shuf, 6, 6, LV_RADIUS_CIRCLE, 0xFFFFFF);   // on: white with a dot under it
     lv_obj_align(s_shuf_dot, LV_ALIGN_BOTTOM_MID, 0, 0);
-    s_rep = round_btn(pg, 283, 120, 56, 0, LV_SYMBOL_LOOP, &lv_font_montserrat_28, COL_GREY, rep_cb, NULL);
+    s_rep = round_btn(pg, 283, 120, 56, 0, LV_SYMBOL_LOOP, &lv_font_montserrat_28, 0xFFFFFF, rep_cb, NULL);
     s_rep_dot = box(s_rep, 6, 6, LV_RADIUS_CIRCLE, 0xFFFFFF);
     lv_obj_align(s_rep_dot, LV_ALIGN_BOTTOM_MID, 0, 0);
     s_rep_one = box(s_rep, 18, 18, LV_RADIUS_CIRCLE, 0xFFFFFF);   // repeat one: a small "1"
@@ -841,10 +842,10 @@ static void ctrl_fill(void)
     group_label(g, sizeof(g));
     set_text(s_ctl_room, g);
     set_text(s_play_l, !strcmp(n->state, "playing") ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
-    lv_obj_set_style_text_color(lv_obj_get_child(s_shuf, 0), lv_color_hex(n->shuffle ? 0xFFFFFF : COL_GREY), 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(s_shuf, 0), lv_color_hex(0xFFFFFF), 0);   // always white; the dot says on (owner, 10:58)
     hide(s_shuf_dot, !n->shuffle);
     bool rep = !strcmp(n->repeat, "all") || !strcmp(n->repeat, "one");
-    lv_obj_set_style_text_color(lv_obj_get_child(s_rep, 0), lv_color_hex(rep ? 0xFFFFFF : COL_GREY), 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(s_rep, 0), lv_color_hex(0xFFFFFF), 0);
     hide(s_rep_dot, !rep);
     hide(s_rep_one, strcmp(n->repeat, "one") != 0);
     if (!s_vol_held) {

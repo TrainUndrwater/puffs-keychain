@@ -357,3 +357,37 @@ class Rules(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TicksFollowRealGroups(unittest.TestCase):
+    """Owner, 11 Dec 10:58: ticking a room grouped it in Sonos, but the keychain's tick didn't
+    move. Sonos reports the new grouping a moment late; the toggle now reads it again until
+    the room shows where it went."""
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "sp.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-Wall", "-Werror", "-o", str(so),
+                        str(FW / "sonos_parse.c")], check=True)
+        cls.f = ctypes.CDLL(str(so)).sd_group_settled
+        cls.f.restype = ctypes.c_bool
+        cls.f.argtypes = [ctypes.c_bool, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_join_settles_once_in_the_music_group(self):
+        self.assertFalse(self.f(True, b"RINCON_MOVE", b"RINCON_MOVE", b"RINCON_OFFICE"))
+        self.assertTrue(self.f(True, b"RINCON_OFFICE", b"RINCON_MOVE", b"RINCON_OFFICE"))
+
+    def test_leave_settles_once_alone(self):
+        self.assertFalse(self.f(False, b"RINCON_OFFICE", b"RINCON_MOVE", b"RINCON_OFFICE"))
+        self.assertTrue(self.f(False, b"RINCON_MOVE", b"RINCON_MOVE", b"RINCON_OFFICE"))
+
+    def test_toggle_waits_for_the_new_grouping(self):
+        src = (FW / "sonos_direct.c").read_text()
+        body = src[src.index("bool sd_toggle_room"):src.index("// AddURIToQueue for one link")]
+        self.assertIn("sd_group_settled(joining", body)
+        self.assertIn("vTaskDelay(pdMS_TO_TICKS(250))", body)
+        self.assertIn("t < 8", body)   # ~2 s at most

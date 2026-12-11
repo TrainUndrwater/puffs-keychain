@@ -14,6 +14,8 @@
 #include "esp_log.h"
 #include "cJSON.h"
 #include "storage.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 static const char *TAG = "sonos";
 
@@ -588,7 +590,20 @@ bool sd_toggle_room(const char *name)
                 }
         }
     }
-    sd_refresh(true);
+    // Sonos takes a moment to report the new grouping: read it again until the room shows
+    // where it went (up to ~2 s), so the ticks follow the real groups, not the old ones
+    // (owner, 11 Dec 10:58: Sonos grouped it, the keychain's tick didn't move)
+    char zn[48], cn[48];
+    snprintf(zn, sizeof(zn), "%s", z->name);
+    snprintf(cn, sizeof(cn), "%s", c->name);
+    bool joining = strcmp(z->coord, cur->coord) != 0;
+    for (int t = 0; ok && t < 8; t++) {
+        vTaskDelay(pdMS_TO_TICKS(250));
+        sd_refresh(true);
+        const sp_zone_t *zz = zone(zn), *cc = zone(cn);
+        if (!zz || !cc) break;
+        if (sd_group_settled(joining, zz->coord, zz->uuid, cc->coord)) break;
+    }
     group_states(true);
     return ok;
 }

@@ -408,3 +408,9 @@ void sp_json_drop(char *json, const char *key)
         memmove(p, e, strlen(e) + 1);
     }
 }
+
+bool sd_group_settled(bool joining, const char *room_coord, const char *room_uuid, const char *music_coord)
+{
+    if (joining) return !strcmp(room_coord, music_coord);
+    return !strcmp(room_coord, room_uuid);
+}
