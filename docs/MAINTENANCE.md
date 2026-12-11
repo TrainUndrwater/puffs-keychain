@@ -96,6 +96,9 @@ draft, and [TEST] watches never run a check.
 
 | When | Commit | What changed | Tests |
 |---|---|---|---|
+| 11 Dec 9:58 AM | dev 31bbce3 | Music: Play fix, backdrop hidden while swiping, fresh connection when a speaker closed one | tools/preflash.sh: all passed; Music swipes max 34 ms, none over 50 ms (was 145 ms) |
+| 11 Dec 9:51 AM | dev 37945bd | Music Play fix; direct-control buffers smaller | tools/preflash.sh: all passed |
+| 11 Dec 9:47 AM | dev d893941 | Frame meter (show fpsswipe), PSRAM marks at start-up and on panels | tools/preflash.sh: all passed |
 | 11 Dec 9:00 AM | dev bc8aaff | Music talks to the Sonos speakers directly from the keychain (falls back to the Mac when internal RAM is low) | tools/preflash.sh: all passed |
 | 11 Dec 8:51 AM | dev fec5ca6 | Music edge swipe (top/bottom edge opens chat/drawer mid-list), ui_drag_edge, every surface on ui_press / ui_drag, device tests on Device.swipe | tools/preflash.sh: all passed |
 | 11 Dec 10:50 PM | dev 1791f7c | Cleanup only, no behaviour change: five unused fonts to firmware/attic, four functions nothing called removed, 20 merged branches deleted. Same size (2,847,104 bytes) | tools/preflash.sh: all passed; host 77, companion 138 |
