@@ -656,8 +656,6 @@ void avatar_tick(void)
 // head and the words the Mac heard at the bottom, on a black pill so they
 // read over the pal. Small opaque boxes (no masks): cheap to draw over the
 // frames.
-LV_FONT_DECLARE(inter_black_24_rec);   // Inter Black, only the letters of "Recording"
-LV_FONT_DECLARE(puffs_font_bold_22);
 LV_FONT_DECLARE(inter_regular_22);
 #define COL_YOU       0x0A84FF   // iMessage blue: your words
 #define COL_CREAM     0xF3EDE4

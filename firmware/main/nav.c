@@ -36,12 +36,9 @@
 #include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
 #include "test.h"
 
-LV_FONT_DECLARE(puffs_font_bold_22);
 // Inter (rsms/inter v4.1, SIL OFL): iOS-like bold titles and semibold labels
 LV_FONT_DECLARE(inter_bold_28);
 LV_FONT_DECLARE(inter_semibold_22);
-LV_FONT_DECLARE(inter_medium_22);
-LV_FONT_DECLARE(inter_semibold_36);
 LV_FONT_DECLARE(inter_regular_22);
 LV_FONT_DECLARE(inter_regular_26);
 LV_FONT_DECLARE(inter_regular_28);
