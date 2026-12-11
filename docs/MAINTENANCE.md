@@ -96,6 +96,7 @@ draft, and [TEST] watches never run a check.
 
 | When | Commit | What changed | Tests |
 |---|---|---|---|
+| 11 Dec 8:51 AM | dev fec5ca6 | Music edge swipe (top/bottom edge opens chat/drawer mid-list), ui_drag_edge, every surface on ui_press / ui_drag, device tests on Device.swipe | tools/preflash.sh: all passed |
 | 11 Dec 10:50 PM | dev 1791f7c | Cleanup only, no behaviour change: five unused fonts to firmware/attic, four functions nothing called removed, 20 merged branches deleted. Same size (2,847,104 bytes) | tools/preflash.sh: all passed; host 77, companion 138 |
 | 11 Dec 10:37 PM | dev 6b516e9 | The red behind a dragged alert card shows (it was 0 px tall) and the card slides past its slot instead of being cut | tools/preflash.sh: all passed; alertdrag 49.5 fps |
 | 11 Dec 10:33 PM | dev 10a905d, bridge reseeded | Alert cards as the mockup (line icon, source, time, Inter 20); red only in the gap with one bin; lighter dim behind Alerts (65%, chat keeps 50%); drawer names 14 px under icons; "quiet"/"loud" show hook for Incognito; keychain left in Incognito overnight | tools/preflash.sh: all passed |
