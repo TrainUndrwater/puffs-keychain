@@ -87,6 +87,11 @@ draft, and [TEST] watches never run a check.
 
 | When | Commit | What changed | Tests |
 |---|---|---|---|
+| 11 Dec 10:50 PM | dev 1791f7c | Cleanup only, no behaviour change: five unused fonts to firmware/attic, four functions nothing called removed, 20 merged branches deleted. Same size (2,847,104 bytes) | tools/preflash.sh: all passed; host 77, companion 138 |
+| 11 Dec 10:37 PM | dev 6b516e9 | The red behind a dragged alert card shows (it was 0 px tall) and the card slides past its slot instead of being cut | tools/preflash.sh: all passed; alertdrag 49.5 fps |
+| 11 Dec 10:33 PM | dev 10a905d, bridge reseeded | Alert cards as the mockup (line icon, source, time, Inter 20); red only in the gap with one bin; lighter dim behind Alerts (65%, chat keeps 50%); drawer names 14 px under icons; "quiet"/"loud" show hook for Incognito; keychain left in Incognito overnight | tools/preflash.sh: all passed |
+| 11 Dec 9:46 PM | dev 276e403 | Round 3 from the test sheet: drawer gaps, alert at the top of Messages, Ask carries the alert, every screen back to the pal after a minute idle | tools/preflash.sh: all passed; alertdrag 45.8 fps |
+| 11 Dec 8:29 PM | dev 682e4ce, bridge restarted | Alert stack: swipe-away cards, three buttons per alert type | tools/preflash.sh: all passed |
 | 11 Dec 6:44 PM | dev 361b222, bridge restarted | Chat-only Watching: alerts, answers, drafts and new watches in Messages; Watching app manage-only; invite wording live | tools/preflash.sh: all passed |
 | 11 Dec 6:41 PM | fix/boot-end-idle-close 5277f3b (dev before chat-only Watching) | A press that stops listening ends the conversation; Messages closes itself after a minute idle | tools/preflash.sh: all passed |
 | 11 Dec 6:26 PM | test/batch-1210-evening 9332cc7 | Batch again: a draft turn with no words adds nothing (it replayed the last reply); a chime pick shows only the dots until it plays | tools/preflash.sh: all passed |
