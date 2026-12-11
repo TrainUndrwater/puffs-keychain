@@ -782,14 +782,28 @@ void app_main(void)
                 avatar_set_status(NULL);
                 avatar_talk_clear();
                 sprites_hold(SPRITES_HOLD_TALK, false);
+                if (ev.arg == 2 && ask_handsfree) {
+                    // a hands-free turn that caught no words ends the conversation: it used
+                    // to chime and listen again, send silence, and loop (owner, 11 Dec 7:44)
+                    ESP_LOGI(TAG, "hands-free: nothing said, conversation ended");
+                    nav_chat_end(talk_heard(), NULL);
+                    ask_handsfree = false;
+                    s_boot_ended = true;
+                    home_conv_until = 0;
+                    end_chime();
+                    break;
+                }
                 if (ev.arg == 1 && ask_handsfree) {
                     // hands-free heard only noise (no real words): no bubbles, no answer, no log
                     int letters = 0;
                     for (const char *c = talk_heard(); *c; c++) if (isalnum((unsigned char)*c) || (*c & 0x80)) letters++;
                     if (letters < 2) {
-                        ESP_LOGI(TAG, "hands-free: only noise, dropped");
+                        ESP_LOGI(TAG, "hands-free: only noise, dropped; conversation ended");
                         nav_chat_end(talk_heard(), NULL);
                         ask_handsfree = false;
+                        s_boot_ended = true;   // no new turn by itself (owner, 11 Dec 7:44)
+                        home_conv_until = 0;
+                        end_chime();
                         break;
                     }
                 }
