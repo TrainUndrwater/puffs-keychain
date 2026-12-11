@@ -815,7 +815,7 @@ static void capture_task(void *arg)
         if (near) atomic_store(&s_near_heard, true);
         ask_quiet_ms = near ? 0 : ask_quiet_ms + FRAME_MS;
         atomic_store(&s_voice_run_ms, (int)voice_run_ms);
-        atomic_store(&s_quiet_ms, atomic_load(&s_ptt_on) ? ask_quiet_ms : quiet_ms);
+        atomic_store(&s_quiet_ms, quiet_ms);   // this morning's pause detection for asks too (owner's pick, 11 Dec)
 
         int sess = atomic_load(&s_session);
 

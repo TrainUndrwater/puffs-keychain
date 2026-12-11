@@ -1191,45 +1191,35 @@ void app_main(void)
             static bool cap_voice;
             static int64_t cap_ask;
             if (cap_ask != ask_started) { cap_ask = ask_started; cap_len = 0; cap_at = now_ms(); cap_voice = false; }   // a new ask
-            // "still changing" by the words, not their length: the Mac sends the
-            // newest 200 bytes, so past 200 the length stops moving while you're
-            // still talking (owner, 11 Dec: long dictation cut off at 17 and 22 s)
+            // "changed" by the words themselves, not their length: past 200 bytes the
+            // length stops moving while you talk (11 Dec: dictations cut at 17 and 22 s)
             const char *pt = talk_partial();
             size_t cl = strlen(pt);
             static uint32_t cap_hash;
             uint32_t hsh = 2166136261u;
             for (const char *q = pt; *q; q++) hsh = (hsh ^ (uint8_t)*q) * 16777619u;
             if (cl != cap_len || hsh != cap_hash) { cap_len = cl; cap_hash = hsh; cap_at = now_ms(); }
-            if (!ask_handsfree && t > 700 && cl >= 8 && !cap_voice) {   // wake word and press (owner, 11 Dec: a press ask with 161 chars of words was cancelled as "nothing said")
+            if (!ask_tap && !ask_handsfree && t > 700 && cl >= 8 && !cap_voice) {   // wake-word asks only
                 cap_voice = true;
                 if (!ask_heard_voice) ESP_LOGI(TAG, "ask: voice heard through the live caption (%u chars)", (unsigned)cl);
                 ask_heard_voice = true;
             }
             // the Mac's live words come in every 0.8 to 1.9 s while you talk (9 Dec
             // log), so "unchanged for 1.5 s" happened mid-sentence: 2.5 s now
-            // a long dictation (past 8 s) gets more room to breathe: people stop
-            // to think between sentences (owner, 11 Dec: an email cut off)
-            const bool long_talk = t > 8000;
-            // Only your voice ends it (owner, 11 Dec: "tied to when it stops
-            // hearing me speak", not the words): the Mac's live text no longer
-            // ends an ask; it only helps notice that you started talking
-            // Until the mics have heard you themselves (a loud room can hide you),
-            // the Mac's live words decide: done once they've stopped for 2.5 s
-            const bool mic_heard = audio_ask_voice_heard();
-            // and once they have, the words stopping for 4 s ends it too (a loud room
-            // that keeps the mics busy after you've finished, 11 Dec simulation)
-            const bool cap_quiet = cap_voice && now_ms() - cap_at >= (mic_heard ? 4000 : 2500), cap_stalled = false;
+            bool cap_quiet = cap_voice && now_ms() - cap_at >= 2500 && quiet >= 600;
+            // the Mac's words stopped for 3 s: you're done, even if the room is
+            // never quiet (owner, 10 Dec: a follow-up with a noisy room ran 15 s
+            // and was then thrown away)
+            bool cap_stalled = cl >= 8 && t > 3000 && now_ms() - cap_at >= 3000;
             // Once you've started, only a real pause ends it: 1.2 s under the
             // level detector, and the Mac's live words not still growing (soft
             // syllables and breaths between phrases dip under the detector;
             // 900 ms alone cut people off mid-sentence, owner 9 Dec)
             // follow-ups get 1.6 s: people pause to think mid-reply (owner, 10 Dec: cut off)
-            // 2 s after you stop, from the first word (owner, 11 Dec: "stop ~2 s after I'm done";
-            // 1.2 s in the first 8 s ended dictations at the first pause to think)
-            const uint32_t end_quiet = ask_handsfree && !long_talk ? 1600 : 2000;
-            const bool words_growing = false;
-            bool done = (ask_heard_voice && mic_heard && quiet >= end_quiet && !words_growing) ||
-                        cap_quiet || cap_stalled || t >= WAKE_MAX_MS;
+            const uint32_t end_quiet = ask_handsfree ? 1600 : WAKE_END_SILENCE > 1200 ? WAKE_END_SILENCE : 1200;
+            bool words_growing = cl > 0 && now_ms() - cap_at < 2000;
+            bool done = (ask_heard_voice && quiet >= end_quiet && !words_growing) ||
+                        cap_quiet || cap_stalled || t >= WAKE_MAX_MS;   // a press too: 58 s (was 15, owner 11 Dec)
             bool nothing = !ask_heard_voice && t >= (ask_tap ? 15000 : WAKE_NO_SPEECH);
             if (tap_end) {   // second press: send what you said, or cancel if nothing yet
                 if (ask_heard_voice) done = true; else nothing = true;

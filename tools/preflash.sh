@@ -1,0 +1,9 @@
+#!/bin/bash
+# The gate before every flash (owner, 11 Dec): the host regression tests and the
+# Mac bridge's tests. Any failure stops here, and nothing gets flashed.
+set -e
+cd "$(dirname "$0")/.."
+companion/.venv-voice/bin/python -I -m unittest discover -s tests/host
+(cd companion && for t in test_chat_draft test_bridge test_tools test_retry test_handoff test_mail test_jobs test_sync; do
+   python3 -m unittest tests.$t; done)
+echo "preflash: all passed"

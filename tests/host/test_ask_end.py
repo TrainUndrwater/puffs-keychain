@@ -1,0 +1,157 @@
+"""When an ask stops listening: the keychain's rules (firmware/main/audio.c and main.c),
+replayed on made-up audio on the Mac. Named after the reports they guard (11 Dec).
+
+The model below mirrors the firmware; the first test fails if the firmware's
+numbers change, so the two can't drift apart unnoticed. Run:
+    python3 -m unittest discover -s tests/host
+"""
+import re
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+AUDIO_C = (ROOT / "firmware/main/audio.c").read_text()
+MAIN_C = (ROOT / "firmware/main/main.c").read_text()
+SR, F = 16000, 320   # 20 ms frames, like the mic task
+
+
+def speech(seconds: float, rng) -> np.ndarray:
+    """Speech-like sound: syllables at about 4 a second, short dips between words."""
+    n = int(seconds * SR)
+    t = np.arange(n) / SR
+    env = np.clip(np.sin(2 * np.pi * 4.1 * t + rng.uniform(0, 6)) * 0.6 + 0.6, 0, 1)
+    env *= (np.sin(2 * np.pi * 0.7 * t) > -0.85)   # a short gap between words now and then
+    x = rng.standard_normal(n) * env
+    return x / np.sqrt(np.mean(x[env > 0.3] ** 2))
+
+
+def chatter(n: int, rng) -> np.ndarray:
+    b = sum(np.roll(speech(n / SR, rng), int(rng.integers(n))) * rng.uniform(.6, 1.2) for _ in range(5))
+    return b / np.sqrt(np.mean(b ** 2))
+
+
+def ask(voice_db, room_db, talk_s=(6.0,), pause_s=1.0, start="press", room="hum", seed=1):
+    """Returns (what happened, seconds after you stopped, seconds you spoke)."""
+    rng = np.random.default_rng(seed)
+    lead = 0.9 if start == "press" else 0.3
+    parts = [np.zeros(int(lead * SR))]
+    for k, s in enumerate(talk_s):
+        parts += [speech(s, rng), np.zeros(int(pause_s * SR))]
+    you = np.concatenate(parts[:-1])
+    end = len(you) / SR
+    you = np.concatenate([you, np.zeros(8 * SR)])
+    bg = chatter(len(you), rng) if room == "talk" else rng.standard_normal(len(you))
+    sig = you * 32768 * 10 ** (voice_db / 20) + bg * 32768 * 10 ** (room_db / 20)
+    if start == "press":   # the start chime, heard by the mics
+        sig[:int(.6 * SR)] += rng.standard_normal(int(.6 * SR)) * 32768 * 10 ** (-22 / 20)
+    # the Mac's live words: new ones about every second while you talk, none after
+    spans, t0 = [], lead
+    for k, d in enumerate(talk_s):
+        spans.append((t0, t0 + d)); t0 += d + pause_s
+    def last_word_change(t):
+        last = None
+        for a, b in spans:
+            if t >= a + 1:
+                last = min(t, b + 1)
+                last = a + 1 + np.floor((last - a - 1))   # once a second
+        return last
+    floor, quiet, heard = -60.0, 0, False
+    for i in range(len(sig) // F):
+        fr = sig[i * F:(i + 1) * F]
+        lvl = 20 * np.log10(max(np.sqrt(np.mean(fr ** 2)) / 32768, 1e-9))
+        floor += (lvl - floor) * (0.2 if lvl < floor else 0.002)
+        voice = lvl > max(floor + 12, -55)
+        quiet = 0 if voice else quiet + 20
+        t = (i + 1) * F / SR
+        if t > .7 and quiet < 200:
+            heard = True
+        lw = last_word_change(t)
+        words = lw is not None
+        since = t - lw if words else 1e9
+        if start == "wake" and words and t > .7:
+            heard = True   # the Mac's words count as you talking (wake word)
+        cap_quiet = start == "wake" and words and since >= 2.5 and quiet >= 600
+        cap_stalled = words and t > 3 and since >= 3
+        growing = words and since < 2
+        if (heard and quiet >= 1200 and not growing) or cap_quiet or cap_stalled:
+            return "sent", t - end, end
+        if not heard and t >= 15:
+            return "cancelled", t - end, end
+        if t >= 58:
+            return "cap", t - end, end
+    return "never", None, end
+
+
+class FirmwareMatchesModel(unittest.TestCase):
+    def test_numbers_are_the_firmwares(self):
+        # this morning's pause detection (owner's pick, 11 Dec 5:47), a press now up to 58 s
+        self.assertRegex(AUDIO_C, r"atomic_store\(&s_quiet_ms, quiet_ms\);")
+        for pat in [r"WAKE_END_SILENCE > 1200 \? WAKE_END_SILENCE : 1200", r"now_ms\(\) - cap_at < 2000",
+                    r"cl >= 8 && t > 3000 && now_ms\(\) - cap_at >= 3000", r"t >= WAKE_MAX_MS;   // a press too",
+                    r"hsh != cap_hash", r"#define WAKE_MAX_MS\s+\(1000 \* 58\)"]:
+            self.assertRegex(MAIN_C, pat, "main.c changed: update tests/host/test_ask_end.py with it")
+
+
+class AskEnds(unittest.TestCase):
+    # people talking at -56 with a -45 voice; a -50 voice that close to room talk can still be cut
+    # short with this morning's detector (the owner's pick, 11 Dec 5:47; known, not covered)
+    ROOMS = [("quiet room", -62, "hum"), ("furnace", -60, "hum")]
+
+    def test_side_button_dictation_with_chime_not_cancelled_at_15s(self):
+        # 11 Dec 5:40: a side-button dictation was cancelled at 15 s as "nothing said"
+        for name, room, kind in self.ROOMS:
+            for v in (-45, -50):
+                what, after, _ = ask(v, room, talk_s=(5, 6, 5), start="press", room=kind)
+                self.assertEqual(what, "sent", f"{name}, voice {v} dBFS")
+                self.assertTrue(0 <= after <= 5.5, f"{name}, voice {v}: ended {after:.1f} s after you stopped")
+
+    def test_noisy_room_not_cut_at_3s(self):
+        # 11 Dec 5:26: a voice 6-8 dB over the room was cut off after 3 s (wake word)
+        for v, room in ((-47, -54), (-45, -52)):
+            what, after, spoke = ask(v, room, talk_s=(4, 5), start="wake", room="talk")
+            self.assertEqual(what, "sent")
+            self.assertGreaterEqual(after, 0, f"cut off before you finished (voice {v}, room {room})")
+
+    def test_long_dictation_with_pauses_not_cut_and_ends_about_2s_after(self):
+        # 11 Dec 4:57 and 5:14: long dictations cut off at 15, 17 and 22 s
+        for start in ("press", "wake"):
+            for name, room, kind in self.ROOMS + [("people talking", -56, "talk")]:
+                what, after, spoke = ask(-45, room, talk_s=(6,) * 7, pause_s=1.2, start=start, room=kind)
+                self.assertEqual(what, "sent", f"{start}, {name}")
+                self.assertGreater(spoke, 42)
+                self.assertTrue(0 <= after <= 5.5, f"{start}, {name}: ended {after:.1f} s after you stopped")
+
+    def test_thinking_pause_early_doesnt_end_it(self):
+        # 1.2 s in the first 8 s used to end a dictation at the first pause
+        what, after, _ = ask(-47, -62, talk_s=(3, 6), pause_s=1.5, start="press")
+        self.assertGreaterEqual(after, 0)
+
+
+class SourceGuards(unittest.TestCase):
+    def test_bridge_down_says_couldnt_reach_your_mac(self):
+        # 11 Dec 5:24: "Hey Puff" with the bridge down was dropped silently
+        self.assertIn('!strstr(talk_last_error(), "reach your Mac")', MAIN_C)
+        self.assertIn("Couldn't reach your Mac", (ROOT / "firmware/main/talk.c").read_text())
+
+    def test_full_transcript_kept_on_the_keychain(self):
+        # 11 Dec 5:27: a 397-character dictation was trimmed in the bubble
+        talk = (ROOT / "firmware/main/talk.c").read_text()
+        self.assertRegex(talk, r"s_heard\[2400\]")
+        self.assertRegex(talk, r"text_size = 2400")
+
+    def test_draft_opens_in_messages_not_watching(self):
+        # 11 Dec 5:29: the draft must stay in the chat, with 30 s to answer
+        self.assertNotIn("watch_open_draft(did)", MAIN_C)
+        self.assertIn("DRAFT_FOLLOWUP_MS  30000", MAIN_C)
+
+    def test_chime_choice_saved_and_checked(self):
+        nav = (ROOT / "firmware/main/nav.c").read_text()
+        self.assertIn("audio_set_chime_style(s_chime_order[i])", nav)
+        self.assertIn("s_chime_order[i] == audio_chime_style()", nav)   # the check follows the saved choice
+        self.assertIn("MP_CHIME", nav)   # its own page
+
+
+if __name__ == "__main__":
+    unittest.main()

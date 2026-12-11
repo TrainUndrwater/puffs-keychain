@@ -86,3 +86,43 @@ class DraftBubbleTest(unittest.TestCase):
                                        "body": "Hi Sam,\n\nFriday works for me.\n\nThanks,\nAlex"})
         self.assertTrue(b.startswith("To: sam@example.com\nSubject: Friday\n\nHi Sam,"))
         self.assertIn("Friday works for me.", b)
+
+
+class DraftRegressionTest(unittest.TestCase):
+    """Named after the owner's reports, 11 Dec."""
+
+    def test_draft_read_and_write_get_the_30s_wait_not_took_too_long(self):
+        import puffs_bridge
+        B = puffs_bridge.Brain
+        for tool in ("draft_read", "draft_email", "mail_search", "mail_read"):
+            self.assertEqual(B.budget_for(B.SLOW_TOOLS[tool]), 30.0, tool)
+
+    def test_draft_in_chat_is_the_full_email_no_summary_no_markdown(self):
+        import puffs_bridge
+        import puffs_tools
+        body = puffs_tools.plain_email("Hi Sam,\n\n**Thanks** for this. See you Friday.\n\nBest,\nAlex")
+        b = puffs_bridge.draft_bubble({"to": ["sam@example.com"], "subject": "Friday", "body": body})
+        self.assertNotIn("**", b)
+        self.assertIn("See you Friday.", b)   # the email itself, not a summary of it
+        import inspect   # draft_email's description tells Claude: paragraphs, no bullets
+        self.assertIn("never bullet points or lists unless the user asks", inspect.getsource(puffs_tools))
+        self.assertIn("Thanks for this.", b)
+        self.assertIn("Any changes?", puffs_tools.DRAFT_SHOWN)
+        self.assertIn("Never read it out or summarize it", puffs_tools.DRAFT_SHOWN)
+
+    def test_looks_good_says_saved_and_nothing_can_send(self):
+        import puffs_tools
+        self.assertIn("Saved to your drafts.", puffs_tools.DRAFT_SHOWN)
+        names = [t["name"] for t in getattr(puffs_tools, "TOOLS", [])] or \
+                [n[2:] for n in dir(puffs_tools.Tools) if n.startswith("t_")]
+        self.assertFalse([n for n in names if "send" in n], names)
+
+    def test_no_bullets_and_their_own_words(self):
+        import puffs_watch
+        self.assertIn("never bullet points", puffs_watch.REVISE)
+        self.assertIn("their own words", puffs_watch.REVISE)
+
+    def test_long_dictation_shown_whole(self):
+        import puffs_bridge
+        said = ("word " * 80).strip()   # 400 characters
+        self.assertEqual(len(puffs_bridge.echo_line(said)), len(said.capitalize()))

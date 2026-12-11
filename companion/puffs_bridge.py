@@ -738,6 +738,11 @@ class Brain:
                   "draft_read": "Checking your drafts.",   # owner, 11 Dec: "look at my draft" timed out at 5 s   # a long email takes a while to write (owner, 11 Dec)
                   "calendar": "Checking your calendar.", "web_search": "Looking that up.",
                   "web_fetch": "Looking that up."}
+    @classmethod
+    def budget_for(cls, line: str) -> float:
+        """Seconds to wait once Puffs has said what it's checking (mail and drafts get the most)."""
+        return cls.MAIL_BUDGET if line.startswith(("Checking your mail", "Checking your drafts", "Writing")) else cls.SLOW_BUDGET
+
     MAX_TOOL_ROUNDS = 2    # rounds of the Mac's own tools (mail, calendar, notes...) before it must answer
     MAX_VAULT_ROUNDS = 1   # extra note lookups per question: the best snippets come with it
     MAX_STEPS = 10   # tool rounds per question, so a confused turn can't run forever;
@@ -896,8 +901,7 @@ class Brain:
                         line = self.SLOW_TOOLS.get(getattr(event.content_block, "name", ""))
                         if line and not st["said"] and not checking:
                             checking = True
-                            st["deadline"] = time.time() + (self.MAIL_BUDGET if line.startswith(("Checking your mail", "Checking your drafts", "Writing"))
-                                                            else self.SLOW_BUDGET)
+                            st["deadline"] = time.time() + self.budget_for(line)
                             log(f"claude: {line} ({time.time() - t0:.1f}s)")
                             yield "filler", line   # spoken while it waits, never shown in the bubble
                         continue
