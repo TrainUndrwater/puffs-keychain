@@ -252,3 +252,113 @@ void sp_device_text(char *s)
     }
     *w = 0;
 }
+
+void sp_fault(const char *xml, char *code, size_t n)
+{
+    if (!sp_text(xml, "errorCode", code, n)) { if (n) code[0] = 0; }
+}
+
+bool sp_queue_alt(const char *uri, const char *meta, char *uri2, size_t un, char *meta2, size_t mn)
+{
+    static const char *const P = "x-rincon-cpcontainer:";
+    size_t pl = strlen(P);
+    if (strncmp(uri, P, pl) || !sid_is(uri, "sid=", "204")) return false;   // Apple Music only (seen 11 Dec)
+    const char *id = uri + pl;
+    // the part after the 8-hex-digit prefix: "album%3a123" / "playlist%3apl.abc"
+    if (strlen(id) < 9) return false;
+    const char *rest = id + 8;
+    const char *key = !strncmp(rest, "album", 5) ? "1004206c" : !strncmp(rest, "playlist", 8) ? "1006206c" : NULL;
+    if (!key || !strncmp(id, key, 8)) return false;   // already the queueable form
+    size_t rl = strcspn(rest, "?");
+    char item[200];
+    if (rl + 9 > sizeof(item)) return false;
+    snprintf(item, sizeof(item), "%s%.*s", key, (int)rl, rest);
+    if ((size_t)snprintf(uri2, un, "%s%s", P, item) >= un) return false;
+    // the metadata's <item id="..."> -> the new id (its old id is the part of the link before "?")
+    char old[200];
+    size_t ol = strcspn(id, "?");
+    if (ol >= sizeof(old)) return false;
+    memcpy(old, id, ol);
+    old[ol] = 0;
+    const char *at = meta ? strstr(meta, old) : NULL;
+    size_t mlen = meta ? strlen(meta) : 0;
+    if (!at) {   // nothing to change
+        if (mlen >= mn) return false;
+        memcpy(meta2, meta ? meta : "", mlen + 1);
+        return true;
+    }
+    size_t il = strlen(item), pre = (size_t)(at - meta);
+    if (mlen - ol + il >= mn) return false;
+    memcpy(meta2, meta, pre);
+    memcpy(meta2 + pre, item, il);
+    memcpy(meta2 + pre + il, at + ol, mlen - pre - ol + 1);
+    return true;
+}
+
+// a JSON string starting at q (just past the opening quote) -> out, escapes undone; returns the end
+static const char *json_str(const char *q, char *out, size_t n)
+{
+    size_t o = 0;
+    while (*q && *q != '"') {
+        unsigned cp;
+        if (*q == '\\' && q[1]) {
+            q++;
+            switch (*q) {
+            case 'n': cp = '\n'; break; case 't': cp = '\t'; break; case 'r': cp = '\r'; break;
+            case 'b': cp = '\b'; break; case 'f': cp = '\f'; break;
+            case 'u': {
+                char h[5] = { 0 };
+                for (int i = 0; i < 4 && q[1 + i]; i++) h[i] = q[1 + i];
+                cp = (unsigned)strtoul(h, NULL, 16);
+                q += strlen(h);
+                break;
+            }
+            default: cp = (unsigned char)*q;
+            }
+            q++;
+            char u[4];
+            int ul;
+            if (cp < 0x80) { u[0] = (char)cp; ul = 1; }
+            else if (cp < 0x800) { u[0] = (char)(0xC0 | (cp >> 6)); u[1] = (char)(0x80 | (cp & 0x3F)); ul = 2; }
+            else { u[0] = (char)(0xE0 | (cp >> 12)); u[1] = (char)(0x80 | ((cp >> 6) & 0x3F)); u[2] = (char)(0x80 | (cp & 0x3F)); ul = 3; }
+            for (int i = 0; i < ul; i++) if (out && o + 1 < n) out[o++] = u[i];
+        } else {
+            if (out && o + 1 < n) out[o++] = *q;
+            q++;
+        }
+    }
+    if (out && n) out[o] = 0;
+    return q;
+}
+
+bool sp_json_item_str(const char *json, const char *id, const char *key, char *out, size_t n)
+{
+    if (n) out[0] = 0;
+    char want[80], k[24];
+    snprintf(want, sizeof(want), "\"id\":\"%s\"", id);
+    snprintf(k, sizeof(k), "\"%s\":\"", key);
+    const char *p = json;
+    for (; (p = strstr(p, "\"id\":\"")); p++) {
+        if (strncmp(p, want, strlen(want))) continue;
+        if (p[strlen(want)] != ',' && p[strlen(want)] != '}') continue;
+        const char *next = strstr(p + 1, "\"id\":\"");      // the next item starts there
+        const char *v = strstr(p, k);
+        if (!v || (next && v > next)) return false;
+        json_str(v + strlen(k), out, n);
+        return true;
+    }
+    return false;
+}
+
+void sp_json_drop(char *json, const char *key)
+{
+    char k[24];
+    snprintf(k, sizeof(k), "\"%s\":\"", key);
+    size_t kl = strlen(k);
+    for (char *p = json; (p = strstr(p, k)); ) {
+        char *v = p + kl;
+        const char *e = json_str(v, NULL, 0);   // the closing quote
+        memmove(v, e, strlen(e) + 1);
+        p = v;
+    }
+}

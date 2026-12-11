@@ -20,8 +20,11 @@ static const char *TAG = "sonos";
 // internal RAM is tight (Wi-Fi needs its headroom; 11 Dec crashes were memory running
 // out): under this much free, no new socket opens and the app waits for the Mac's answers
 #define HEAP_FLOOR (24 * 1024)
-#define RX_CAP     (48 * 1024)    // GetZoneGroupState with every satellite fits
-#define TX_CAP     (12 * 1024)    // a Recent entry's metadata, escaped twice, fits
+// PSRAM is short too (11 Dec 9:37: 2 KB free with Music open, so speaker requests couldn't
+// start and every tap went the Mac's way): ~44 KB here in all, sized to what Sonos sends
+#define RX_CAP     (32 * 1024)    // GetZoneGroupState for 9 speakers is ~15 KB
+#define TX_CAP     (6 * 1024)     // a Recent entry's metadata (~0.7 KB), escaped twice, fits
+#define META_CAP   (3 * 1024)
 #define CACHE_PATH STORAGE_ROOT "/puffs/music.json"
 #define TOPO_MS    30000          // rooms and groups: asked again after this
 #define STATE_MS   12000          // every room's playing / idle line
@@ -40,6 +43,8 @@ static char s_room[40];                             // the room the keychain con
 static struct { char coord[32]; bool playing; char line[64]; } s_g[SP_MAX_ZONES];
 static int s_ng;
 static esp_http_client_handle_t s_http;            // one socket, kept open per speaker
+static char s_err[8];                               // the last refusal's UPnP code ("701"...)
+static bool s_empty;                                // the last Play found nothing loaded
 static char s_http_ip[16];
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
@@ -82,7 +87,8 @@ void sd_setup(void)
         s_rx = heap_caps_malloc(RX_CAP, MALLOC_CAP_SPIRAM);
         s_tx = heap_caps_malloc(TX_CAP, MALLOC_CAP_SPIRAM);
         s_args = heap_caps_malloc(TX_CAP, MALLOC_CAP_SPIRAM);
-        s_meta = heap_caps_malloc(TX_CAP, MALLOC_CAP_SPIRAM);
+        s_meta = heap_caps_malloc(META_CAP, MALLOC_CAP_SPIRAM);
+        if (!s_rx || !s_tx || !s_args || !s_meta) ESP_LOGW(TAG, "no room for the speaker buffers: the Mac's way");
     }
     if (!storage_ready()) return;
     FILE *f = fopen(CACHE_PATH, "r");
@@ -134,6 +140,7 @@ static void http_drop(void)
 static bool soap(const char *ip, const svc_t *svc, const char *action, const char *args, int timeout_ms)
 {
     if (!s_rx || !known_ip(ip) || !sd_heap_ok()) return false;
+    s_rx[0] = 0;
     if (sp_soap_body(s_tx, TX_CAP, svc->urn, action, args) < 0) { ESP_LOGW(TAG, "%s: too long", action); return false; }
     char url[96], hdr[160];
     snprintf(url, sizeof(url), "http://%s:1400%s", ip, svc->path);
@@ -141,7 +148,7 @@ static bool soap(const char *ip, const svc_t *svc, const char *action, const cha
         esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = timeout_ms,
                                          .buffer_size = 2048, .buffer_size_tx = 2048, .keep_alive_enable = true };
         s_http = esp_http_client_init(&cfg);
-        if (!s_http) return false;
+        if (!s_http) { ESP_LOGW(TAG, "%s: no memory for a connection", action); return false; }
     } else {
         esp_http_client_set_url(s_http, url);   // another speaker: the old connection closes
         esp_http_client_set_timeout_ms(s_http, timeout_ms);
@@ -153,6 +160,7 @@ static bool soap(const char *ip, const svc_t *svc, const char *action, const cha
     esp_http_client_set_header(s_http, "SOAPACTION", hdr);
     int len = (int)strlen(s_tx);
     bool ok = false;
+    s_err[0] = 0;
     if (esp_http_client_open(s_http, len) == ESP_OK && esp_http_client_write(s_http, s_tx, len) == len
         && esp_http_client_fetch_headers(s_http) >= 0) {
         int got = 0, k;
@@ -163,7 +171,10 @@ static bool soap(const char *ip, const svc_t *svc, const char *action, const cha
     } else {
         http_drop();   // a fresh socket next time
     }
-    if (!ok) ESP_LOGD(TAG, "%s: no answer", action);
+    if (!ok && s_rx[0]) {   // the speaker said no: why (its UPnP code)
+        sp_fault(s_rx, s_err, sizeof(s_err));
+        ESP_LOGW(TAG, "%s: speaker said no (UPnP %s)", action, *s_err ? s_err : "?");
+    } else if (!ok) ESP_LOGW(TAG, "%s: no answer", action);
     return ok;
 }
 
@@ -446,6 +457,40 @@ int sd_summary(char *out, size_t n, bool members)
 }
 
 // ------------------------------------------------------------------ controls
+static int queue_length(const sp_zone_t *c)
+{
+    static const svc_t CD = { "/MediaServer/ContentDirectory/Control", "urn:schemas-upnp-org:service:ContentDirectory:1" };
+    char n[12] = "";
+    if (soap(c->ip, &CD, "Browse", "<ObjectID>Q:0</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag><Filter>dc:title</Filter>"
+             "<StartingIndex>0</StartingIndex><RequestedCount>1</RequestedCount><SortCriteria></SortCriteria>", 2500))
+        sp_text(s_rx, "TotalMatches", n, sizeof(n));
+    return atoi(n);
+}
+
+// Play on the group. If the speaker has nothing loaded (11 Dec 9:37: a failed replay had emptied
+// the queue, and every Play came back 500 / UPnP 701), point it back at its queue if that has
+// songs; with an empty queue too, s_empty tells the app to replay the latest Recent entry.
+static bool play_group(const sp_zone_t *c)
+{
+    s_empty = false;
+    if (avt(c->ip, "Play", "<Speed>1</Speed>")) return true;
+    if (queue_length(c) > 0) {
+        char a[128];
+        snprintf(a, sizeof(a), "<CurrentURI>x-rincon-queue:%s#0</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>", c->uuid);
+        if (avt(c->ip, "SetAVTransportURI", a) && avt(c->ip, "Play", "<Speed>1</Speed>")) {
+            ESP_LOGI(TAG, "play: nothing was loaded; back to the queue");
+            return true;
+        }
+        return false;
+    }
+    s_empty = true;
+    ESP_LOGI(TAG, "play: nothing loaded and the queue is empty");
+    return false;
+}
+
+bool sd_nothing_loaded(void) { return s_empty; }
+bool sd_refused(void) { return s_err[0] != 0; }
+
 static bool set_volume(const sp_zone_t *z, int v)
 {
     v = v < 0 ? 0 : v > 100 ? 100 : v;
@@ -479,9 +524,9 @@ bool sd_act(const char *a, const char *v)
     if (!strcmp(a, "toggle")) {
         char st[24] = "";
         if (avt(c->ip, "GetTransportInfo", NULL)) sp_text(s_rx, "CurrentTransportState", st, sizeof(st));
-        return !strcmp(st, "PLAYING") ? avt(c->ip, "Pause", NULL) : avt(c->ip, "Play", "<Speed>1</Speed>");
+        return !strcmp(st, "PLAYING") || !strcmp(st, "TRANSITIONING") ? avt(c->ip, "Pause", NULL) : play_group(c);
     }
-    if (!strcmp(a, "play")) return avt(c->ip, "Play", "<Speed>1</Speed>");
+    if (!strcmp(a, "play")) return play_group(c);
     if (!strcmp(a, "pause")) return avt(c->ip, "Pause", NULL);
     if (!strcmp(a, "next")) return avt(c->ip, "Next", NULL);
     if (!strcmp(a, "prev")) return avt(c->ip, "Previous", NULL);
@@ -531,32 +576,57 @@ bool sd_toggle_room(const char *name)
     return ok;
 }
 
+// AddURIToQueue for one link; the first track number it went in at, or 0
+static int enqueue(const sp_zone_t *c, const char *uri, const char *meta, char *a, size_t an)
+{
+    static char euri[600];
+    if (sp_escape(euri, sizeof(euri), uri) < 0 || sp_escape(s_meta, META_CAP, meta ? meta : "") < 0) return 0;
+    if ((size_t)snprintf(a, an, "<EnqueuedURI>%s</EnqueuedURI><EnqueuedURIMetaData>%s</EnqueuedURIMetaData>"
+                         "<DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued><EnqueueAsNext>0</EnqueueAsNext>",
+                         euri, s_meta) >= an) return 0;
+    char first[12] = "";
+    if (!avt(c->ip, "AddURIToQueue", a)) return 0;
+    sp_text(s_rx, "FirstTrackNumberEnqueued", first, sizeof(first));
+    return atoi(first) > 0 ? atoi(first) : 1;
+}
+
 bool sd_play(const char *uri, const char *meta)
 {
-    if (!uri || !*uri || !sd_refresh(false)) return false;
+    if (!uri || !*uri || !s_meta || !sd_refresh(false)) return false;
     const sp_zone_t *z = room(), *c = coord_of(z);
-    static char euri[600];
-    if (sp_escape(euri, sizeof(euri), uri) < 0) return false;
-    // the metadata goes inside an XML element: escaped once more (it's XML itself)
-    char *emeta = s_meta;
-    if (!emeta || sp_escape(emeta, TX_CAP / 2, meta ? meta : "") < 0) return false;
     bool queue = !strncmp(uri, "x-rincon-cpcontainer:", 21) || !strncmp(uri, "file:", 5) || !strncmp(uri, "x-file-cifs:", 12);
     static char a[TX_CAP - 512];   // PSRAM (extram.lf)
     bool ok;
     if (!queue) {   // a station or a stream: straight on
-        if (snprintf(a, sizeof(a), "<CurrentURI>%s</CurrentURI><CurrentURIMetaData>%s</CurrentURIMetaData>", euri, emeta) >= (int)sizeof(a)) return false;
+        static char euri[600];
+        if (sp_escape(euri, sizeof(euri), uri) < 0 || sp_escape(s_meta, META_CAP, meta ? meta : "") < 0) return false;
+        if (snprintf(a, sizeof(a), "<CurrentURI>%s</CurrentURI><CurrentURIMetaData>%s</CurrentURIMetaData>", euri, s_meta) >= (int)sizeof(a)) return false;
         ok = avt(c->ip, "SetAVTransportURI", a);
-    } else {        // a playlist or album: the queue, as the Sonos app replays a favorite
-        avt(c->ip, "RemoveAllTracksFromQueue", NULL);
-        if (snprintf(a, sizeof(a), "<EnqueuedURI>%s</EnqueuedURI><EnqueuedURIMetaData>%s</EnqueuedURIMetaData>"
-                     "<DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued><EnqueueAsNext>0</EnqueueAsNext>",
-                     euri, emeta) >= (int)sizeof(a)) return false;
-        ok = avt(c->ip, "AddURIToQueue", a);
-        snprintf(a, sizeof(a), "<CurrentURI>x-rincon-queue:%s#0</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>", c->uuid);
-        ok = ok && avt(c->ip, "SetAVTransportURI", a);
+    } else {
+        // a playlist or album. Added FIRST, and only then the old songs go: if the speaker
+        // refuses it, the queue is left as it was (11 Dec 9:36: clearing first left it empty)
+        int first = enqueue(c, uri, meta, a, sizeof(a));
+        if (!first) {   // the form Sonos reports isn't always one it takes back: the queueable one
+            static char uri2[300], meta2[META_CAP / 2];
+            if (sp_queue_alt(uri, meta, uri2, sizeof(uri2), meta2, sizeof(meta2))) {
+                ESP_LOGI(TAG, "replay: trying the queueable form of that link");
+                first = enqueue(c, uri2, meta2, a, sizeof(a));
+            }
+        }
+        ok = first > 0;
+        if (ok && first > 1) {
+            snprintf(a, sizeof(a), "<InstanceID>0</InstanceID><UpdateID>0</UpdateID><StartingIndex>1</StartingIndex>"
+                     "<NumberOfTracks>%d</NumberOfTracks>", first - 1);
+            soap(c->ip, &AVT, "RemoveTrackRangeFromQueue", a, 2500);   // the old songs, now the new ones are in
+        }
+        if (ok) {
+            snprintf(a, sizeof(a), "<CurrentURI>x-rincon-queue:%s#0</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>", c->uuid);
+            ok = avt(c->ip, "SetAVTransportURI", a);
+            avt(c->ip, "Seek", "<Unit>TRACK_NR</Unit><Target>1</Target>");
+        }
     }
     ok = ok && avt(c->ip, "Play", "<Speed>1</Speed>");
-    ESP_LOGI(TAG, "played a Recent entry in %s: %s", z->name, ok ? "ok" : "the speaker said no");
+    ESP_LOGI(TAG, "played a Recent entry in %s: %s", z->name, ok ? "ok" : *s_err ? "the speaker said no" : "no answer");
     group_states(true);
     return ok;
 }

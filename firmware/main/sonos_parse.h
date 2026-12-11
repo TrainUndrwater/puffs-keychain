@@ -49,5 +49,19 @@ bool sp_ssdp_ip(const char *reply, char *ip, size_t n);
 // quotes and ellipsis (U+2013..U+2026); anything else (emoji, other scripts) left out.
 void sp_device_text(char *s);
 
+// The UPnP error code in a SOAP fault ("701", "800"...), or "" if there's none.
+void sp_fault(const char *xml, char *code, size_t n);
+
+// A container link Sonos reports while it plays (Apple Music "00040000album%3a123?sid=204&flags=0&sn=8")
+// that it may refuse to queue again -> the form it takes (x-rincon-cpcontainer:1004206calbum%3a123),
+// with the metadata's item id changed to match. false = no other form to try.
+bool sp_queue_alt(const char *uri, const char *meta, char *uri2, size_t un, char *meta2, size_t mn);
+
+// The Recent list's JSON (from the Mac), read without building it in memory:
+// the string value of key in the item whose "id" is id. JSON escapes undone.
+bool sp_json_item_str(const char *json, const char *id, const char *key, char *out, size_t n);
+// Every "key":"..." value emptied in place (the list shown on the glass needs no play info).
+void sp_json_drop(char *json, const char *key);
+
 // Is this a dotted IPv4 address (the only hosts the keychain sends port-1400 requests to)?
 bool sp_is_ip(const char *s);

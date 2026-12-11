@@ -25,6 +25,7 @@
 #include "talk.h"
 #include "app.h"
 #include "sonos_direct.h"
+#include "sonos_parse.h"
 #include "storage.h"
 
 static const char *TAG = "music";
@@ -278,13 +279,19 @@ static int64_t s_art_retry, s_bg_retry, s_thumb_retry[WANT_THUMBS];
 // ---- the Recent list: from the Mac (it logs what plays all day), kept on the card so it
 // still shows, and still plays (straight on the speakers), with the Mac off
 #define REC_CACHE STORAGE_ROOT "/puffs/music_recents.json"
-#define MBUF (96 * 1024)    // the Recent list carries each entry's play info
+// PSRAM is short (11 Dec 9:37: 2 KB free with Music open): 32 KB for the bridge's answers, and
+// the Recent list's copy exactly as big as the list
+#define MBUF (32 * 1024)
 static char *s_rec_json;    // PSRAM: the last list, for its play info
 static void recents_keep(const char *buf, bool save)
 {
-    if (!s_rec_json) s_rec_json = heap_caps_malloc(MBUF, MALLOC_CAP_SPIRAM);
-    if (!s_rec_json) return;
-    snprintf(s_rec_json, MBUF, "%s", buf);
+    size_t n = strlen(buf) + 1;
+    char *copy = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+    if (copy) {
+        memcpy(copy, buf, n);
+        heap_caps_free(s_rec_json);
+        s_rec_json = copy;
+    }
     if (save && storage_ready()) {
         FILE *f = fopen(REC_CACHE, "w");
         if (f) { fputs(buf, f); fclose(f); }
@@ -300,20 +307,29 @@ static bool recents_from_card(char *buf)
     buf[n] = 0;
     return n > 0;
 }
-// a Recent entry's play info (uri + metadata), by id, from the last list
-static bool recent_uri(const char *id, char **uri, char **meta, cJSON **hold)
+// the list for the glass: its play info left out first, so building it takes no internal RAM
+// for ~16 metadata strings (cJSON keeps strings under 1 KB in internal RAM)
+static void recents_show(char *buf)
 {
-    *hold = s_rec_json ? cJSON_Parse(s_rec_json) : NULL;
-    const cJSON *it;
-    if (*hold) cJSON_ArrayForEach(it, JS(*hold, "items")) {
-        const cJSON *i = JS(it, "id"), *u = JS(it, "uri"), *m = JS(it, "meta");
-        if (cJSON_IsString(i) && !strcmp(i->valuestring, id) && cJSON_IsString(u)) {
-            *uri = u->valuestring;
-            *meta = cJSON_IsString(m) ? m->valuestring : "";
-            return true;
-        }
-    }
-    return false;
+    sp_json_drop(buf, "meta");
+    sp_json_drop(buf, "uri");
+    parse_recents(buf);
+}
+// a Recent entry's play info (uri + metadata), by id, read straight from the saved list (PSRAM)
+static char s_play_uri[600], s_play_meta[3072];   // PSRAM (extram.lf)
+static bool recent_uri(const char *id)
+{
+    return s_rec_json && sp_json_item_str(s_rec_json, id, "uri", s_play_uri, sizeof(s_play_uri)) && *s_play_uri
+        && (sp_json_item_str(s_rec_json, id, "meta", s_play_meta, sizeof(s_play_meta)) || true);
+}
+// the newest Recent entry's id (to start something when the speakers have nothing loaded)
+static bool newest_recent(char *id, size_t n)
+{
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    bool ok = s_d->nrec > 0;
+    if (ok) snprintf(id, n, "%s", s_d->rec[0].id);
+    xSemaphoreGive(s_mu);
+    return ok;
 }
 
 // now playing, straight from the speakers; false = they can't be reached (ask the Mac)
@@ -363,31 +379,44 @@ static void worker(void *arg)
                 break;
             case J_RECENTS:
                 n = request("/music/recents", HTTP_METHOD_GET, buf, MBUF, 6000);
-                if (n > 0) { parse_recents(buf); recents_keep(buf, true); s_d->rec_never = false; }
+                if (n > 0) { recents_keep(buf, true); recents_show(buf); s_d->rec_never = false; }
                 else if (!s_rec_json && recents_from_card(buf)) {   // the Mac is off: the list from the card
-                    parse_recents(buf);
                     recents_keep(buf, false);
+                    recents_show(buf);
                     s_d->rec_never = false;
                     n = 1;
                 } else if (!s_rec_json) { s_d->rec_never = true; s_d->fresh_rec = true; }
                 break;
             case J_ACT:
-                if (sd_ready() && sd_act(j.a, j.v)) { direct = true; n = direct_state(buf) ? 1 : 0; break; }
+                if (sd_ready()) {
+                    char rid[12];
+                    bool ok = sd_act(j.a, j.v);
+                    // nothing loaded on the speakers (empty queue): start the newest Recent entry
+                    if (!ok && sd_nothing_loaded() && newest_recent(rid, sizeof(rid)) && recent_uri(rid)) {
+                        ESP_LOGI(TAG, "%s: nothing loaded, playing the newest Recent entry", j.a);
+                        ok = sd_play(s_play_uri, s_play_meta);
+                    }
+                    if (ok && !strcmp(j.a, "vol")) ESP_LOGD(TAG, "vol: speakers directly, done");   // a drag sends many
+                    else ESP_LOGI(TAG, "%s: speakers directly, %s", j.a, ok ? "done" : sd_refused() ? "refused" : "no answer");
+                    if (ok || sd_refused()) { direct = true; n = direct_state(buf) ? 1 : 0; break; }
+                }
+                ESP_LOGI(TAG, "%s: through the Mac", j.a);
                 snprintf(path, sizeof(path), "/music/act?a=%s&v=%s", j.a, j.v);
                 n = request(path, HTTP_METHOD_POST, buf, MBUF, 6000);
                 if (n > 0) parse_summary(buf);
                 break;
             case J_PLAY: {
-                char *uri, *meta;
-                cJSON *hold = NULL;
-                if (sd_ready() && recent_uri(j.v, &uri, &meta, &hold) && sd_play(uri, meta)) {
-                    direct = true;
-                    cJSON_Delete(hold);
-                    n = direct_state(buf) ? 1 : 0;
-                    post_job(J_RECENTS, NULL, NULL);   // the Mac notes it, if it's up
-                    break;
+                if (sd_ready() && recent_uri(j.v)) {
+                    bool ok = sd_play(s_play_uri, s_play_meta);
+                    ESP_LOGI(TAG, "Recent entry: speakers directly, %s", ok ? "done" : sd_refused() ? "refused" : "no answer");
+                    if (ok || sd_refused()) {   // refused: the Mac would only be refused too
+                        direct = true;
+                        n = direct_state(buf) ? 1 : 0;
+                        post_job(J_RECENTS, NULL, NULL);   // the Mac notes it, if it's up
+                        break;
+                    }
                 }
-                cJSON_Delete(hold);
+                ESP_LOGI(TAG, "Recent entry: through the Mac");
                 snprintf(path, sizeof(path), "/music/play?id=%s", j.v);
                 n = request(path, HTTP_METHOD_POST, buf, MBUF, 8000);
                 if (n > 0) parse_summary(buf);

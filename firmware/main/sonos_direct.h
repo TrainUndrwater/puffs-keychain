@@ -18,5 +18,7 @@ bool sd_act(const char *a, const char *v);          // toggle, play, pause, next
 bool sd_svol(const char *room, int v);              // one speaker's own volume
 bool sd_toggle_room(const char *name);              // Speakers: in or out of the music (the last pauses)
 bool sd_play(const char *uri, const char *meta);    // a Recent entry, straight on the speakers
+bool sd_nothing_loaded(void);     // the last Play found nothing to play (empty queue): replay a Recent entry
+bool sd_refused(void);            // the last request was answered with a refusal (not just unreachable)
 void sd_learn(const char *const *ips, int n);       // addresses the bridge knows (when it's up)
 bool sd_heap_ok(void);          // internal RAM above the floor: safe to open a socket

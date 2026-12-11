@@ -44,6 +44,9 @@ class FakeSonos:
         self.vol = {"10.9.9.11": 20, "10.9.9.12": 30}
         self.favs = [("Kids Dance Party", APPLE_URI), ("Road Trip", SPOT_URI)]
         self.lead = None   # set to {uuid: coordinator uuid} once a room joins or leaves
+        self.queue = {"10.9.9.11": ["old1", "old2"], "10.9.9.12": ["q1"]}
+        self.loaded = {"10.9.9.11": True, "10.9.9.12": True}   # has a transport URI to play
+        self.refuse = set()   # links AddURIToQueue says 500 to (UPnP 800), as Sonos did 11 Dec 9:36
 
     UUID = {"10.9.9.11": "RINCON_K", "10.9.9.12": "RINCON_L"}
     NAME = {"RINCON_K": ("Kitchen", "10.9.9.11"), "RINCON_L": ("Living Room", "10.9.9.12")}
@@ -70,7 +73,32 @@ class FakeSonos:
         args = dict(re.findall(r"<(\w+)>(.*?)</\1>", body.decode().split(f"<u:{action}", 1)[1]))
         self.calls.append((ip, action, args))
         out = {}
-        if action == "GetZoneGroupState":
+        def fault(code):
+            return 500, (f'<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault>'
+                         f'<faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring><detail>'
+                         f'<UPnPError xmlns="urn:schemas-upnp-org:control-1-0"><errorCode>{code}</errorCode>'
+                         f'</UPnPError></detail></s:Fault></s:Body></s:Envelope>').encode(), {}
+        if action == "AddURIToQueue":
+            if html.unescape(args["EnqueuedURI"]) in self.refuse:
+                return fault(800)
+            q = self.queue.setdefault(ip, [])
+            out = {"FirstTrackNumberEnqueued": str(len(q) + 1), "NumTracksAdded": "3"}
+            q += [html.unescape(args["EnqueuedURI"])] * 3
+        elif action == "RemoveTrackRangeFromQueue":
+            st, n = int(args["StartingIndex"]), int(args["NumberOfTracks"])
+            del self.queue[ip][st - 1:st - 1 + n]
+        elif action == "RemoveAllTracksFromQueue":
+            self.queue[ip] = []
+        elif action == "Browse" and args.get("ObjectID") == "Q:0":
+            out = {"Result": "", "NumberReturned": str(min(1, len(self.queue.get(ip, [])))),
+                   "TotalMatches": str(len(self.queue.get(ip, [])))}
+        elif action == "Play" and not (self.loaded.get(ip) and (self.queue.get(ip) or self.loaded[ip] == "stream")):
+            return fault(701)
+        elif action == "SetAVTransportURI" and not args["CurrentURI"].startswith("x-rincon:"):
+            self.loaded[ip] = True if args["CurrentURI"].startswith("x-rincon-queue:") else "stream"
+        if out or action in ("AddURIToQueue", "RemoveTrackRangeFromQueue", "RemoveAllTracksFromQueue"):
+            pass
+        elif action == "GetZoneGroupState":
             out = {"ZoneGroupState": self.topology()}
         elif action == "GetTransportInfo":
             out = {"CurrentTransportState": self.state[ip]}
@@ -102,7 +130,7 @@ class FakeSonos:
             out = {"CurrentVolume": str(self.vol[ip])}
         elif action == "SetVolume":
             self.vol[ip] = int(args["DesiredVolume"])
-        elif action == "Browse":
+        elif action == "Browse" and args.get("ObjectID") != "Q:0":
             items = "".join(
                 f'<item id="FV:2/{i}"><dc:title>{t}</dc:title><res>{html.escape(u)}</res>'
                 f'<r:resMD>{html.escape(didl(t))}</r:resMD><upnp:albumArtURI>/getaa?f={i}</upnp:albumArtURI></item>'
@@ -299,8 +327,10 @@ class Recents(Base):
         self.fake.calls.clear()
         entry, now = self.s.play_recent(rid=rid)
         acts = self.fake.actions("10.9.9.11")
-        for a in ("RemoveAllTracksFromQueue", "AddURIToQueue", "SetAVTransportURI", "Play"):
+        for a in ("AddURIToQueue", "RemoveTrackRangeFromQueue", "SetAVTransportURI", "Play"):
             self.assertIn(a, acts)
+        self.assertNotIn("RemoveAllTracksFromQueue", acts)   # never cleared before the new songs are in
+        self.assertEqual(self.fake.queue["10.9.9.11"], [SPOT_URI] * 3)   # the old songs went after
         self.assertLess(acts.index("AddURIToQueue"), acts.index("Play"))
         add = [c[2] for c in self.fake.calls if c[1] == "AddURIToQueue"][0]
         self.assertEqual(html.unescape(add["EnqueuedURI"]), SPOT_URI)
@@ -626,3 +656,79 @@ class DirectKeychain(Base):
         self.assertIn("dict(sonos.summary(), hosts=sonos.hosts_known())", src)
         self.assertIn('aid = sonos.art_for_url(u) if u else arg("id")', src)
         self.assertIn("sonos.recents_out(limit=16, play_info=True)", src)
+
+
+class PlayFix(Base):
+    """11 Dec 9:36-9:37: a Recent replay cleared the queue, the add was refused (500), and every
+    Play after it said 500 (UPnP 701: nothing loaded). Replays add first; Play recovers."""
+    ALBUM = "x-rincon-cpcontainer:00040000album%3a1650183273?sid=204&flags=0&sn=8"
+    META = ('<DIDL-Lite><item id="00040000album%3a1650183273" parentID="-1" restricted="true"><dc:title>Piano</dc:title>'
+            '<upnp:class>object.container.album.musicAlbum</upnp:class><desc id="cdudn" nameSpace="urn:schemas-rincon-com:'
+            'metadata-1-0/">SA_RINCON52231_X_#Svc52231-0-Token</desc></item></DIDL-Lite>')
+
+    def entry(self):
+        return {"id": "r1", "uri": self.ALBUM, "meta": self.META, "title": "Piano", "kind": "album", "service": "apple", "t": 999}
+
+    def test_refused_replay_leaves_the_queue_alone(self):
+        self.s.topology()
+        self.fake.refuse = {self.ALBUM, "x-rincon-cpcontainer:1004206calbum%3a1650183273"}
+        with self.assertRaises(ps.SonosError) as e:
+            self.s.play_entry(self.entry(), self.s.zone("Kitchen"))
+        self.assertIn("UPnP 800", str(e.exception))
+        self.assertEqual(self.fake.queue["10.9.9.11"], ["old1", "old2"])
+        self.assertNotIn("Play", self.fake.actions("10.9.9.11"))
+
+    def test_refused_link_retried_in_the_queueable_form(self):
+        self.s.topology()
+        self.fake.refuse = {self.ALBUM}
+        self.s.play_entry(self.entry(), self.s.zone("Kitchen"))
+        adds = [c[2] for c in self.fake.calls if c[1] == "AddURIToQueue"]
+        self.assertEqual(html.unescape(adds[1]["EnqueuedURI"]), "x-rincon-cpcontainer:1004206calbum%3a1650183273")
+        self.assertIn('item id="1004206calbum%3a1650183273"', html.unescape(adds[1]["EnqueuedURIMetaData"]))
+        self.assertEqual(self.fake.state["10.9.9.11"], "PLAYING")
+        self.assertTrue(any("queueable form" in l for l in self.logs))
+
+    def test_queue_alt(self):
+        self.assertIsNone(ps.queue_alt("x-rincon-cpcontainer:1006206cplaylist%3apl.x?sid=204", ""))
+        self.assertEqual(ps.queue_alt("x-rincon-cpcontainer:00040000playlist%3apl.x?sid=204&flags=0", "")[0],
+                         "x-rincon-cpcontainer:1006206cplaylist%3apl.x")
+        self.assertIsNone(ps.queue_alt("x-rincon-cpcontainer:00040000album%3a1?sid=12", ""))   # Spotify: not this
+        self.assertIsNone(ps.queue_alt("x-sonosapi-stream:s1?sid=254", ""))
+
+    def test_play_with_nothing_loaded_goes_back_to_the_queue(self):
+        self.s.topology()
+        self.s.select("Kitchen")
+        self.fake.loaded["10.9.9.11"] = False
+        now = self.s.act("toggle")
+        self.assertEqual(self.fake.state["10.9.9.11"], "PLAYING")
+        setu = [c[2] for c in self.fake.calls if c[1] == "SetAVTransportURI"]
+        self.assertEqual(setu[-1]["CurrentURI"], "x-rincon-queue:RINCON_K#0")
+        self.assertTrue(now["ok"])
+
+    def test_play_with_empty_queue_plays_the_newest_recent(self):
+        self.s.topology()
+        self.s.select("Kitchen")
+        self.s.state["recents"] = [self.entry()]
+        self.fake.queue["10.9.9.11"] = []
+        self.fake.loaded["10.9.9.11"] = False
+        self.s.act("play")
+        self.assertEqual(self.fake.state["10.9.9.11"], "PLAYING")
+        self.assertEqual(self.fake.queue["10.9.9.11"], [self.ALBUM] * 3)
+
+    def test_play_with_nothing_anywhere_says_why(self):
+        self.s.topology()
+        self.s.select("Kitchen")
+        self.s.state["recents"] = []
+        self.fake.favs = []   # no favorites either
+        self.fake.queue["10.9.9.11"] = []
+        self.fake.loaded["10.9.9.11"] = False
+        with self.assertRaises(ps.SonosError) as e:
+            self.s.act("play")
+        self.assertIn("UPnP 701", str(e.exception))
+
+    def test_no_volume_touched_by_play(self):
+        self.s.topology()
+        self.fake.loaded["10.9.9.11"] = False
+        self.s.select("Kitchen")
+        self.s.act("toggle")
+        self.assertFalse({"SetVolume", "SetGroupVolume"} & set(self.fake.actions()))
