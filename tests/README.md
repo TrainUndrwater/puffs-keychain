@@ -1,5 +1,17 @@
 # Puffs tests
 
+How changes are made, and the gate before every flash: [docs/MAINTENANCE.md](../docs/MAINTENANCE.md).
+
+## Before every flash
+
+```bash
+tools/preflash.sh
+```
+
+It runs the host regression tests (`tests/host/`, the keychain's listening rules
+replayed on made-up audio with the start chime, real voice levels and noisy rooms)
+and the Mac bridge's tests. Any failure stops it, and nothing gets flashed.
+
 ## On-device tests (`tests/device/`)
 
 The keychain is tested the way a person uses it: BOOT presses, swipes, taps,
