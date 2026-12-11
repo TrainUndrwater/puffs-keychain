@@ -230,6 +230,12 @@ run on this Mac (puffs_tools.py). Only web search runs at Anthropic.
   that account's `"app_password"`. Puffs then saves drafts over IMAP. Simpler,
   but an app password opens the whole mailbox (the Google Cloud way below
   is drafts-only). Revoke it on the same page.
+* **Keep these secrets in the macOS Keychain (recommended):** write
+  `"keychain"` as the account's `"token"` or `"app_password"` and run
+  `python3 puffs_mail.py keychain-set <account name>`; it asks for the
+  secret without showing it and stores it under the Keychain service
+  `puffs-mail`. The bridge reads it at start. To rotate, run the same
+  command with the new secret, then `tools/restart_bridge.sh`.
 * **Gmail, the drafts-only way (Google Cloud app) (once per Mac, then once per account):** no packages to
   install. Puffs asks Google only for `gmail.compose` (make and change
   drafts), and it never sends.

@@ -156,3 +156,37 @@ class GmailImapTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KeychainTest(unittest.TestCase):
+    """Secrets marked "keychain" in the config come from `security`, never the file."""
+
+    def setUp(self):
+        puffs_mail._keychain_cache.clear()
+
+    def test_marked_secret_is_read_from_keychain(self):
+        done = mock.Mock(returncode=0, stdout="fm-token-from-keychain\n")
+        with mock.patch.object(puffs_mail.subprocess, "run", return_value=done) as run:
+            b = puffs_mail.Mailboxes({"mail_accounts": [
+                {"name": "work", "provider": "fastmail", "address": "w@example.org", "token": "keychain"}]})   # puffs-allow-secret
+        self.assertEqual(b.get("work").token, "fm-token-from-keychain")
+        args = run.call_args[0][0]
+        self.assertEqual(args[:2], ["/usr/bin/security", "find-generic-password"])
+        self.assertIn("puffs-mail", args)
+
+    def test_missing_item_skips_only_that_account(self):
+        missing = mock.Mock(returncode=44, stdout="")
+        with mock.patch.object(puffs_mail.subprocess, "run", return_value=missing), \
+                mock.patch("sys.stderr"):
+            b = puffs_mail.Mailboxes({"mail_accounts": [
+                {"name": "home", "provider": "gmail", "address": "h@example.com", "app_password": "keychain"},
+                {"name": "work", "provider": "fastmail", "address": "w@example.org", "token": "plain"}]})   # puffs-allow-secret
+        self.assertNotIn("home", b.backends)
+        self.assertEqual(b.get("work").token, "plain")
+
+    def test_set_sends_secret_on_stdin_not_argv(self):
+        done = mock.Mock(returncode=0, stderr="")
+        with mock.patch.object(puffs_mail.subprocess, "run", return_value=done) as run:
+            puffs_mail.keychain_set("work", "s3cret")
+        self.assertNotIn("s3cret", " ".join(run.call_args[0][0]))
+        self.assertIn("s3cret", run.call_args[1]["input"])
