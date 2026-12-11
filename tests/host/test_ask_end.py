@@ -139,6 +139,39 @@ class AskEnds(unittest.TestCase):
         self.assertGreaterEqual(after, 0)
 
 
+def chat_turn(voice_db, room_db, talk_at=None, seed=3, settle=0.45):
+    """A Messages follow-up turn that starts with the chime (11 Dec 6:09): the mic opens at
+    `settle`; returns the voice run (ms) the detector counts in the first 2.5 s after that."""
+    rng = np.random.default_rng(seed)
+    n = int((settle + 2.5) * SR)
+    sig = rng.standard_normal(n) * 32768 * 10 ** (room_db / 20)
+    t = np.arange(n) / SR
+    ring = np.sin(2 * np.pi * 880 * t) * np.exp(-t / 0.2 * 1.95)   # ~17 dB down by 0.5 s
+    sig += ring * 32768 * 10 ** (-22 / 20)
+    if talk_at is not None:
+        a = int((settle + talk_at) * SR)
+        sig[a:] += speech((n - a) / SR, rng)[: n - a] * 32768 * 10 ** (voice_db / 20)
+    floor, run = -60.0, 0
+    for i in range(int(settle * SR) // F, n // F):   # the mic is closed until the chime settles
+        fr = sig[i * F:(i + 1) * F]
+        lvl = 20 * np.log10(max(np.sqrt(np.mean(fr ** 2)) / 32768, 1e-9))
+        floor += (lvl - floor) * (0.2 if lvl < floor else 0.002)
+        if lvl > max(floor + 12, -55):
+            run += 20
+    return run
+
+
+class ChatTurnChime(unittest.TestCase):
+    def test_chime_not_heard_as_you_talking(self):
+        # the chime before every chat turn doesn't count as speech: nobody talks, the window closes
+        for room in (-70, -60, -54):
+            self.assertLess(chat_turn(-47, room), 300, f"room {room} dBFS")
+
+    def test_you_still_heard_after_the_chime(self):
+        for v, room in ((-45, -60), (-50, -70), (-47, -54)):
+            self.assertGreaterEqual(chat_turn(v, room, talk_at=0.3), 300, f"voice {v}, room {room}")
+
+
 class SourceGuards(unittest.TestCase):
     def test_bridge_down_says_couldnt_reach_your_mac(self):
         # 11 Dec 5:24: "Hey Puff" with the bridge down was dropped silently
@@ -165,10 +198,104 @@ class SourceGuards(unittest.TestCase):
         # 11 Dec 5:56: the end chime played on a swipe-away 3.5 s after listening had ended
         self.assertIn("if (!timed_out && talk != TALK_IDLE) end_chime();", MAIN_C)
 
+    def test_body_text_regular_24_everywhere(self):
+        # 11 Dec 6:03: "all the text" in the chat's Regular 26: app drawer, Incognito, alerts,
+        # Watching, Settings, drafts, home replies, battery percent
+        fw = ROOT / "firmware/main"
+        nav, watch, avatar = ((fw / f).read_text() for f in ("nav.c", "watch.c", "avatar.c"))
+        self.assertIn("#define APP_LABEL_FONT (&inter_regular_26)", nav)
+        self.assertIn('label(s_incog_pill, &inter_regular_26, 0x8E8E93, "Incognito")', nav)
+        self.assertIn('s_sb_pct = label(s_sb, &inter_regular_26', nav)
+        self.assertIn('lv_obj_t *l = label(r, &inter_regular_26, M_LABEL, name);', nav)
+        self.assertIn('s_card_q = label(s_card_body, &inter_regular_26', watch)
+        self.assertIn('s_dr_body = label(s_dr_scroll, &inter_regular_26', watch)
+        self.assertIn('lv_obj_set_style_text_font(s_heard, &inter_regular_26, 0);', avatar)
+
     def test_chat_text_regular_24_not_bold(self):
         # 11 Dec 5:56: "slightly larger and not bolded", like the laptop's 14 pt at 300-400
         nav = (ROOT / "firmware/main/nav.c").read_text()
-        self.assertIn("#define CHAT_FONT_BASE  inter_regular_24", nav)
+        self.assertIn("#define CHAT_FONT_BASE  inter_regular_26", nav)
+
+    def test_chat_turn_plays_listening_chime(self):
+        # 11 Dec 6:09: "within chat, any time it starts listening ... play the listening chime"
+        self.assertIn("bool quiet = home_hf;", MAIN_C)
+        # one chime per listening start: only when the window opens (hf_chimed guards it)
+        self.assertIn("if (hf && !hf_chimed) {", MAIN_C)
+        self.assertIn("if (!quiet) audio_chime_loud(true);", MAIN_C)
+        # the mic opens only after the chime has settled, so it isn't heard as you talking
+        self.assertIn("hf_after = now_ms() + (quiet ? 200 : audio_chime_settle_ms());", MAIN_C)
+        # the 30 s draft window and the 2.5 s window both count from the end of the chime
+        self.assertIn("if (s_draft_turn) s_draft_until = hf_after + DRAFT_FOLLOWUP_MS;", MAIN_C)
+        self.assertIn("chat_hf_until = hf_after + FOLLOWUP_MS;", MAIN_C)
+
+    def test_alert_bubble_not_cut_by_padding(self):
+        # 11 Dec 6:15: still cut ("... Want me"): the label's height was worked out for
+        # wrapping at 340 px but its words wrap at 308 (16 px padding each side), so a
+        # long question had one line more than its bubble. Model LVGL's sizing and check
+        # the fix (fixed width past 340) gives the bubble every line.
+        import re
+        watch = (ROOT / "firmware/main/watch.c").read_text()
+        self.assertIn("fit_bubble(s_card_q, 340);", watch)
+        self.assertIn("lv_obj_set_width(l, sz.x + pad > max_w ? max_w : LV_SIZE_CONTENT);", watch)
+        def lines(text, width, cw=13):   # greedy word wrap, ~13 px a character at 26 px
+            n, line = 1, ""
+            for w in text.split():
+                t = (line + " " + w).strip()
+                if len(t) * cw <= width: line = t
+                else: n, line = n + 1, w
+            return n
+        q = ("Your neighbour invited you to a birthday party on Tuesday at 7 at the park "
+             "by the library. Want me to add it to your calendar?")
+        old_height_lines = lines(q, 340)        # what LVGL sized the old bubble for
+        drawn_lines = lines(q, 340 - 32)        # what it drew
+        self.assertGreater(drawn_lines, old_height_lines, "the old bubble really was a line short")
+        fixed_height_lines = lines(q, 340 - 32) # fixed width: sized and drawn at 308
+        self.assertEqual(fixed_height_lines, drawn_lines)
+
+    def test_alert_question_kept_whole_and_scrolls(self):
+        # 11 Dec 6:02: a Watching alert's words stopped mid-sentence ("... Want me to"): the
+        # item's question was cut at 168 bytes. Whole now, in a scrolling area above No and Yes.
+        import re
+        watch = (ROOT / "firmware/main/watch.c").read_text()
+        size = int(re.search(r"question\[(\d+)\]", watch).group(1))
+        fixture = ("The school sent a note: the bake sale moved from Saturday at 10 to Sunday at 5, "
+                   "and they're still looking for two more helpers for the lemonade stand and the "
+                   "cleanup afterwards. Want me to add it to your calendar and reply that you can help?")
+        self.assertGreater(size, len(fixture.encode()) * 2, "room for a long question")
+        self.assertIn("s_card_q = label(s_card_body,", watch)       # inside the scroll area
+        self.assertIn("lv_obj_set_scroll_dir(s_card_body, LV_DIR_VER);", watch)
+        self.assertIn("at(s_card_no, 233 - w / 2 - 10, 400);", watch)   # buttons stay put, on the card
+        self.assertIn("#define WBUF 16384", watch)                  # twelve whole items still parse
+
+    def test_empty_draft_turn_adds_nothing(self):
+        # 11 Dec 6:16: after a draft change, two turns with no words each replayed Puffs' last
+        # reply (three white bubbles of the same message). An empty turn now adds no bubble,
+        # says nothing and stops listening, like hearing nothing at all.
+        watch = (ROOT / "firmware/main/watch.c").read_text()
+        i = watch.index("bool empty = !card && got > 0")
+        j = watch.index("if (!card) {\n                const cJSON *hd = ", i)
+        empty_path = watch[i:j]
+        self.assertNotIn("say(", empty_path)            # nothing replayed
+        self.assertNotIn("s_cv_new = true", empty_path) # no bubble
+        self.assertNotIn("J_VOICE", empty_path)         # no listening again
+        self.assertIn("s_dr.nchanged = -1", empty_path) # back to the draft's buttons
+        # and a real turn still answers and listens again
+        self.assertIn('if (k != \'c\') say(j.id, "said");', watch)
+
+    def test_chime_pick_waits_with_dots(self):
+        # 11 Dec 6:24: between tapping a chime and hearing it, only the bouncing dots;
+        # then the dots go, the check and the green wave come when it plays
+        nav = (ROOT / "firmware/main/nav.c").read_text()
+        audio = (ROOT / "firmware/main/audio.c").read_text()
+        tap = nav[nav.index("static void chime_row_cb"):nav.index("static void wake_row_cb")]
+        self.assertIn("k == i ? 1 : 0", tap)                         # dots (kind 1) on the tapped row
+        self.assertIn("lv_obj_add_flag(s_chime_check[k], LV_OBJ_FLAG_HIDDEN);", tap)   # no check yet
+        self.assertIn("audio_chime_played_at() >= s_chime_wait_from", nav)          # until it plays
+        self.assertIn("played && k == i ? 2 : 0", nav)               # then the wave
+        self.assertIn("s_chime_play_at = esp_timer_get_time() / 1000;", audio)
+        # a slow sound (made, then played) keeps the dots up the whole time: the
+        # play time is set right before the speaker write, after the sounds are made
+        self.assertLess(audio.index("chimes_make();\n            ESP_LOGI"), audio.index("s_chime_play_at = esp_timer"))
 
     def test_chime_choice_saved_and_checked(self):
         nav = (ROOT / "firmware/main/nav.c").read_text()

@@ -47,6 +47,9 @@ Skip newsletters, receipts, notifications, marketing, automated mail and FYIs.
 For each item that needs them, write:
   "question": one short spoken line (under 20 words) saying what it is and asking
               if they want a draft, e.g. "Dana asked if you can make Friday. Want me to draft a reply?"
+              For an invitation (a party, a meeting, a calendar invite), end with exactly
+              "Should I accept on your behalf?", e.g. "Sam invited you to a party Tuesday at 7.
+              Should I accept on your behalf?" (a yes drafts a reply accepting it; nothing is sent)
   "title": a 2-5 word label, e.g. "Dana · Friday dinner"
   "to_name": who the email would go to (first name is fine), "to_addr": their address if known
   "subject": the draft's subject ("Re: ..." for replies)

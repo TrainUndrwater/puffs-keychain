@@ -552,6 +552,8 @@ static void chimes_make(void)
     }
 }
 #define CHIME_MSG_RESTYLE 8
+static volatile int64_t s_chime_play_at;   // ms: when a chime last started playing
+int64_t audio_chime_played_at(void) { return s_chime_play_at; }
 static void chime_task(void *arg)
 {
     int64_t t0 = esp_timer_get_time();
@@ -575,6 +577,7 @@ static void chime_task(void *arg)
         esp_codec_dev_set_out_vol(s_spk, audio_volume());
         esp_codec_dev_set_out_mute(s_spk, false);
         test_note_chime(v == 4 ? 2 : (v & 1));
+        s_chime_play_at = esp_timer_get_time() / 1000;
         esp_codec_dev_write(s_spk, buf, n * 2 * sizeof(int16_t));
         if (!s_spk_held) esp_codec_dev_set_out_mute(s_spk, true);   // never cut the voice off
     }

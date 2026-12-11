@@ -27,6 +27,7 @@ void audio_chime(bool rising);
 void audio_chime_warm(void);   // make the chime sounds at boot
 int audio_chime_style(void);              // Settings > Chime: 0 kalimba, 1 bubble (louder), 2 beep, 3 bubble, 4 marimba, 5 glass bell, 6 breath
 const char *audio_chime_name(int style);
+int64_t audio_chime_played_at(void);    // ms (esp_timer) when a chime last started playing
 void audio_set_chime_style(int style);    // saved; plays the new start chime
 void audio_chime_loud(bool rising);   // the same, louder (the hands-free "your turn")
 void audio_error_cue(void);           // two soft falling notes: an ask failed (silent in Incognito)
