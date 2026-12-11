@@ -698,22 +698,25 @@ static bool s_bg_have;     // the gradient has the cover's colours
 // LVGL's own gradients banded in RGB565 ("too blocky", 1:07), and a see-through glow over the whole
 // screen cost every swiped frame a full blend (15 fps, 1:17). So it's opaque bands of small
 // dithered tiles (music_band_tile), unscaled: every frame a plain copy, nothing hidden while
-// moving. The top (no glow) is one tile LVGL repeats; below, each 8-row band has its own tile, so
-// the rise is exact (16-row bands repeating an 8-row tile left a faint 16 px sawtooth of about one
-// green step). ~275 KB in 7 KB pieces while Music is open, freed when it closes. No cover: a quiet
-// default.
-#define BT_ROWS    8     // a band's tile: the screen's width x 8 rows, RGB565 (7 KB)
-#define BAND_H     8     // the bands below the glow's start: one tile each
+// moving. The top (no glow) is one 8-row tile LVGL repeats; below, each 8-row band repeats its own
+// 4-row tile once (the dither's period), standing for the band's middle: off by 2 rows at most,
+// a quarter of a red step (16-row bands on 8-row tiles left a 16 px sawtooth of a green step; 4-row
+// tiles halve the memory of 8-row ones, 11 Dec 1:29). ~138 KB in 4-7 KB pieces while Music is
+// open, freed when it closes. No cover: a quiet default.
+#define BT_ROWS    8     // the top's tile: the screen's width x 8 rows, RGB565 (7 KB)
+#define BT_ROWS_B  4     // a band's tile: x 4 rows (3.6 KB)
+#define BAND_H     8     // the bands below the glow's start
 #define GLOW_Y     184   // where the bottom colour starts rising (~40%, a multiple of 8)
 #define NBANDS     (1 + (466 - GLOW_Y + BAND_H - 1) / BAND_H)   // the top (no glow) + the rest
 #define BACK_PCT   65    // the colours' brightness
 #define BACK_DEF_TL  0x2C3448   // with no cover
 #define BACK_DEF_TR  0x3A2C44
 #define BACK_DEF_BOT 0x1E3A44
-static uint16_t *s_bands[NBANDS];   // a tile each, separate 7 KB pieces (no big block needed)
+static uint16_t *s_bands[NBANDS];   // a tile each, separate small pieces (no big block needed)
 static lv_image_dsc_t s_band_dsc[NBANDS];
 static lv_obj_t *s_band_img[2][NBANDS];   // [0] behind the pages, [1] behind the Volume panel
 static int band_y(int b) { return b ? GLOW_Y + (b - 1) * BAND_H : 0; }
+static int band_rows(int b) { return b ? BT_ROWS_B : BT_ROWS; }
 static int band_h(int b) { int y = band_y(b), e = b ? y + BAND_H : GLOW_Y; return (e < 466 ? e : 466) - y; }
 static void glow_init(lv_obj_t *par, int w)   // the band images, made once with the panel
 {
@@ -738,15 +741,16 @@ static void bands_free(void)   // Music closing: Pals needs the room
 }
 static void backdrop_tint(const uint16_t *px, int n)   // the cover's colours, or NULL: a quiet default
 {
-    const size_t tile = PAGE_W * BT_ROWS;
     bool fresh = !s_bands[0];
+    size_t all = 0;
+    for (int b = 0; b < NBANDS; b++) all += (size_t)PAGE_W * band_rows(b) * 2;
     for (int b = 0; b < NBANDS; b++)
-        if (!s_bands[b] && !(s_bands[b] = heap_caps_malloc(tile * 2, MALLOC_CAP_SPIRAM))) {
+        if (!s_bands[b] && !(s_bands[b] = heap_caps_malloc((size_t)PAGE_W * band_rows(b) * 2, MALLOC_CAP_SPIRAM))) {
             ESP_LOGW(TAG, "backdrop: no room for the bands");
             bands_free();
             return;   // the panel's own black
         }
-    if (fresh) ESP_LOGI(TAG, "backdrop: %d bands, %u KB; PSRAM free %u KB, largest %u KB", NBANDS, (unsigned)(NBANDS * tile * 2 / 1024),
+    if (fresh) ESP_LOGI(TAG, "backdrop: %d bands, %u KB; PSRAM free %u KB, largest %u KB", NBANDS, (unsigned)(all / 1024),
                         (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                         (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
     bool art = px && n >= 4;   // no cover yet: slate and plum, never plain black (owner, 1:11)
@@ -756,10 +760,11 @@ static void backdrop_tint(const uint16_t *px, int n)   // the cover's colours, o
     for (int b = 0; b < NBANDS; b++) {
         uint16_t *t = s_bands[b];
         lv_image_cache_drop(&s_band_dsc[b]);
-        music_band_tile(tl, tr, bot, t, PAGE_W, BT_ROWS, band_y(b), b ? BAND_H : BT_ROWS, 466, GLOW_Y);
+        int rows = band_rows(b);
+        music_band_tile(tl, tr, bot, t, PAGE_W, rows, band_y(b), b ? BAND_H : rows, 466, GLOW_Y);
         s_band_dsc[b] = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = PAGE_W,
-                                                      .h = BT_ROWS, .stride = PAGE_W * 2 },
-                                          .data_size = (uint32_t)(tile * 2), .data = (const uint8_t *)t };
+                                                      .h = (uint32_t)rows, .stride = PAGE_W * 2 },
+                                          .data_size = (uint32_t)(PAGE_W * rows * 2), .data = (const uint8_t *)t };
         for (int w = 0; w < 2; w++) {
             lv_obj_t *o = s_band_img[w][b];
             if (!o) continue;
@@ -1633,7 +1638,8 @@ void music_shown(void)
     if (!s_drag_timer) s_drag_timer = lv_timer_create(drag_tick, 15, NULL);
     post_job(J_STATE, NULL, NULL);
     post_job(J_RECENTS, NULL, NULL);
-    ESP_LOGI(TAG, "opened: Now playing");
+    ESP_LOGI(TAG, "opened: Now playing; PSRAM free %u KB (largest %u KB)", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
 }
 
 void music_hidden(void)
@@ -1663,6 +1669,18 @@ void music_hidden(void)
 }
 
 bool music_is_home(void) { return s_open && s_as_home; }
+
+static bool home_wanted(void);
+bool music_wants_home(void) { return s_d && s_open && (s_as_home || home_wanted()); }
+bool music_off_now(void) { return s_open && (s_cur != PG_NOW || vp_open()); }
+void music_to_now(void)   // display lock held
+{
+    if (!s_open) return;
+    if (vp_open()) vp_show(false, 0);
+    if (s_cur != PG_NOW) go_page(PG_NOW, 0);
+    s_as_home = true;
+    ESP_LOGI(TAG, "idle with Sonos playing: back to Now playing (Music stays open)");
+}
 
 static bool home_wanted(void);
 // The screen dims while Sonos plays: whatever's up (another Music page, the Volume panel, another

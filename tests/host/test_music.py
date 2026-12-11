@@ -312,7 +312,7 @@ class Logic(unittest.TestCase):
         self.assertIn("home && !talk_busy() && home_wanted()", t)            # wake, idle return, leaving an app
         self.assertIn("nav_home();", t)                                        # stopped: back to the pal
         self.assertIn("app_idle_ms() > 30000", t)                              # never while you're using it
-        self.assertIn("(s_panel && !(s_panel == s_music && music_is_home()))", NAV)   # the idle return leaves it alone
+        self.assertIn("(s_panel && !(music_up_home() && !music_off_now()))", NAV)   # the idle return leaves it alone
         w = MUSIC[MUSIC.index("static int64_t next_home;"):]
         self.assertIn("next_home = now_ms() + 15000;", w[:400])                # on the pal: asked every 15 s
 
@@ -549,18 +549,17 @@ class GradientBackdrop(unittest.TestCase):
     def test_bands_meet_without_a_step(self):
         # owner, 1:17: opaque bands with the glow baked in; neighbours continue smoothly
         f = self.lib.music_band_tile
-        w, rows, h, gy, bh = 466, 8, 466, 184, 8
-        def band(y, bh_):
+        w, h, gy, bh = 466, 466, 184, 8
+        def band(y, rows, bh_):
             out = (ctypes.c_uint16 * (w * rows))()
             f(ctypes.c_uint32(0x283040), ctypes.c_uint32(0x402830), ctypes.c_uint32(0x804020), out, w, rows, y, bh_, h, gy)
             return out
         def red_mean(tile, r):   # one tile row, the whole width, 8-bit
             return sum((tile[r * w + x] >> 11) * 8 for x in range(w)) / w
-        prev = None
         means = []
-        bands = [(0, gy)] + [(gy + i * bh, bh) for i in range((h - gy + bh - 1) // bh)]
-        for y, b in bands:
-            tile = band(y, b if y else rows)        # the top: one tile repeated, no glow
+        bands = [(0, gy, 8)] + [(gy + i * bh, bh, 4) for i in range((h - gy + bh - 1) // bh)]   # as music.c: 8-row top, 4-row bands
+        for y, b, rows in bands:
+            tile = band(y, rows, b if y else rows)  # the top: one tile repeated, no glow
             for r in range(min(b, h - y)):          # as LVGL repeats the tile down the band
                 means.append(red_mean(tile, r % rows))
         self.assertEqual(len(means), h)
@@ -569,6 +568,30 @@ class GradientBackdrop(unittest.TestCase):
         self.assertLess(max(jumps), 4.0)            # under half a 5-bit step anywhere, band edges too
         self.assertLess(abs(means[0] - (0x28 + 0x40) / 2), 4.5)   # the top: the base only
         self.assertGreater(means[-1], 0x70)          # the bottom: the bottom colour
+
+    def test_band_memory(self):
+        # 11 Dec 1:29: 269 KB of bands left PSRAM's largest block at 112 KB; 4-row band tiles halve it
+        import re as _re
+        d = {k: int(v) for k, v in _re.findall(r"#define (BT_ROWS_B|BT_ROWS|BAND_H|GLOW_Y)\s+(\d+)", self.src)}
+        nb = (466 - d["GLOW_Y"] + d["BAND_H"] - 1) // d["BAND_H"]
+        total = 466 * 2 * (d["BT_ROWS"] + nb * d["BT_ROWS_B"])
+        self.assertLess(total, 145 * 1024, total)
+        self.assertEqual(d["BT_ROWS_B"] % 4, 0)    # whole dither periods, so a repeated tile keeps the pattern
+        self.assertEqual(d["BAND_H"] % d["BT_ROWS_B"], 0)
+
+    def test_open_close_reopen_returns_the_bands(self):
+        # every band allocated on open is freed on close, and made again (once) on the next open:
+        # a reopen costs what the first open did
+        tint = self.body("static void backdrop_tint(")
+        free = self.body("static void bands_free(void)")
+        self.assertIn("if (!s_bands[b] && !(s_bands[b] = heap_caps_malloc(", tint)   # only what's missing
+        self.assertIn("heap_caps_free(s_bands[b]);", free)
+        self.assertIn("s_bands[b] = NULL;", free)
+        self.assertIn("lv_image_cache_drop(&s_band_dsc[b]);", free)
+        self.assertIn("bands_free();", self.body("void music_hidden(void)"))
+        self.assertIn("if (!s_bands[0]) backdrop_tint(NULL, 0);", self.body("void music_shown(void)"))
+        self.assertIn("PSRAM free", self.body("void music_shown(void)"))      # logged at each open
+        self.assertIn("PSRAM free", self.body("void music_hidden(void)"))     # and close
 
     def test_opaque_and_static(self):
         # no see-through layer over the screen (a full blend every swiped frame: 15 fps, 1:17)
@@ -696,3 +719,30 @@ class BatteryDark(unittest.TestCase):
         self.assertIn('s_want_open = true;', self.SRC)
         self.assertIn("s_cur = PG_NOW;   // it always opens on Now playing", self.SRC)
         self.assertIn("if (s_cur != PG_NOW) go_page(PG_NOW, 0);", self.body(self.SRC, "bool music_doze(void)"))
+
+
+class IdleReturnKeepsMusic(unittest.TestCase):
+    """11 Dec 1:29: the idle return closed Music and it reopened 130 ms later as home, costing
+    ~560 KB for a moment (largest block 112 KB). With Sonos playing Music stays and goes to Now playing."""
+    NAV = (FW / "nav.c").read_text()
+    SRC = (FW / "music.c").read_text()
+
+    def body(self, src, sig):
+        b = src[src.index(sig):]
+        return b[:b.index("\n}\n")]
+
+    def test_idle_return_goes_to_now_playing_not_closed(self):
+        tick = self.body(self.NAV, "static void screens_idle_tick(void)")
+        self.assertIn("if (music_up_home()) music_to_now();", tick)
+        self.assertIn("else if (s_panel) go(s_home", tick)
+        so = self.body(self.NAV, "static bool screens_open(void)")
+        self.assertIn("(s_panel && !(music_up_home() && !music_off_now()))", so)   # on another page: back to Now playing
+
+    def test_music_wants_home_when_playing_even_before_its_tick(self):
+        # nav_tick runs before music_tick: home_wanted() is asked directly, not only s_as_home
+        self.assertIn("bool music_wants_home(void) { return s_d && s_open && (s_as_home || home_wanted()); }", self.SRC)
+        to_now = self.body(self.SRC, "void music_to_now(void)")
+        self.assertIn("vp_show(false, 0);", to_now)
+        self.assertIn("go_page(PG_NOW, 0);", to_now)
+        self.assertNotIn("nav_home", to_now)
+        self.assertNotIn("music_hidden", to_now)

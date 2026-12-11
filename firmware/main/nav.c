@@ -3597,8 +3597,10 @@ static bool screens_busy(void)
     return false;
 }
 // what's open besides home and the chat (the chat keeps its own clock, chat_idle_tick)
-// Music up as home (Sonos playing, mockup v5) is home: the idle return leaves it alone
-static bool screens_open(void) { return (s_panel && !(s_panel == s_music && music_is_home())) || s_v[SHEET_TRAY] > 0 || watch_active(); }
+// Music up as home (Sonos playing, mockup v5) is home: the idle return leaves it alone, unless it's
+// on another page or the Volume panel: then it goes back to Now playing, never closing (11 Dec 1:29)
+static bool music_up_home(void) { return s_music && s_panel == s_music && music_wants_home(); }
+static bool screens_open(void) { return (s_panel && !(music_up_home() && !music_off_now())) || s_v[SHEET_TRAY] > 0 || watch_active(); }
 static bool screens_should_close(int64_t idle_ms, bool open, bool busy, bool dragging)
 {
     return open && !busy && !dragging && idle_ms > CHAT_IDLE_MS;
@@ -3614,7 +3616,8 @@ static void screens_idle_tick(void)
     ESP_LOGI("nav", "screen idle %d s: back to the pal", CHAT_IDLE_MS / 1000);
     s_screens_busy_at = now;
     if (watch_active()) watch_idle_close();      // Watching or Alerts: swipes itself up
-    if (s_panel) go(s_home, LV_SCR_LOAD_ANIM_NONE);   // the app leaves upward, as a swipe would
+    if (music_up_home()) music_to_now();          // Sonos playing: Music stays, on Now playing
+    else if (s_panel) go(s_home, LV_SCR_LOAD_ANIM_NONE);   // the app leaves upward, as a swipe would
     if (s_v[SHEET_TRAY] > 0) settle(SHEET_TRAY, false);
 }
 
