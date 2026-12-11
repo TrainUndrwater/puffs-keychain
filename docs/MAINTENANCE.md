@@ -48,6 +48,7 @@ How a change reaches the keychain (owner, 11 Dec). All of it is local git; nothi
 
 | When | Commit | What changed | Tests |
 |---|---|---|---|
+| 11 Dec 6:13 PM | test/batch-1210-evening c28badd | Test batch: body text Inter Regular 26 everywhere; whole alert text in a scrolling area; chime on every listening start in Messages | tools/preflash.sh: all passed; device check list sent, results pending |
 | 11 Dec 6:00 PM | (this commit) | Chat text Inter Regular 24 (was Medium 22); swiping away an idle chat is silent; 30 s to answer a draft holds; a long dictation isn't cut when the Mac's words lag | tools/preflash.sh: all passed |
 | 11 Dec 5:50 PM | fffeae4 | Asks back to the original pause detection, a press can run 58 s, new words noticed past 200 characters | tools/preflash.sh: all passed |
 | 11 Dec 5:34 PM | 29aeb59 | Drafts in chat, whole dictations, 30 s draft wait, plain-paragraph drafts, "Couldn't reach your Mac", near-field voice check (rolled back 5:50) | Bridge tests only (no simulation of the chime: missed the 15 s cancel) |
