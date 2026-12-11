@@ -411,6 +411,18 @@ static void worker(void *arg)
             cJSON *js = got > 0 ? cJSON_Parse(buf) : NULL;
             const cJSON *in = cJSON_GetObjectItem(js, "intent");
             const char *intent = cJSON_IsString(in) ? in->valuestring : "unclear";
+            const cJSON *hd0 = cJSON_GetObjectItem(js, "heard");
+            bool empty = !card && got > 0 && !strcmp(intent, "unclear") && !(cJSON_IsString(hd0) && *hd0->valuestring);
+            if (empty) {   // nothing said in the draft: no bubble, nothing said back, stop listening.
+                // It used to ask for the line again, and the Mac replayed the last reply
+                // (three of the same, 11 Dec 6:16), then listened again for more silence.
+                cJSON_Delete(js);
+                ESP_LOGI(TAG, "voice: nothing said in the draft (%lld ms): stopped listening", now_ms() - t0);
+                // the same as hearing nothing at all: the draft stays, back to its buttons
+                s_intent = 'x';
+                s_dr.heard[0] = 0; s_dr.failed = false; s_dr.nchanged = -1; s_dr.fresh = true;
+                break;
+            }
             if (!card) {
                 const cJSON *hd = cJSON_GetObjectItem(js, "heard"), *sy = cJSON_GetObjectItem(js, "say");
                 strlcpy(s_cv_heard, cJSON_IsString(hd) ? hd->valuestring : "", sizeof(s_cv_heard));

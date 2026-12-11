@@ -267,6 +267,21 @@ class SourceGuards(unittest.TestCase):
         self.assertIn("at(s_card_no, 233 - w / 2 - 10, 400);", watch)   # buttons stay put, on the card
         self.assertIn("#define WBUF 16384", watch)                  # twelve whole items still parse
 
+    def test_empty_draft_turn_adds_nothing(self):
+        # 11 Dec 6:16: after a draft change, two turns with no words each replayed Puffs' last
+        # reply (three white bubbles of the same message). An empty turn now adds no bubble,
+        # says nothing and stops listening, like hearing nothing at all.
+        watch = (ROOT / "firmware/main/watch.c").read_text()
+        i = watch.index("bool empty = !card && got > 0")
+        j = watch.index("if (!card) {\n                const cJSON *hd = ", i)
+        empty_path = watch[i:j]
+        self.assertNotIn("say(", empty_path)            # nothing replayed
+        self.assertNotIn("s_cv_new = true", empty_path) # no bubble
+        self.assertNotIn("J_VOICE", empty_path)         # no listening again
+        self.assertIn("s_dr.nchanged = -1", empty_path) # back to the draft's buttons
+        # and a real turn still answers and listens again
+        self.assertIn('if (k != \'c\') say(j.id, "said");', watch)
+
     def test_chime_choice_saved_and_checked(self):
         nav = (ROOT / "firmware/main/nav.c").read_text()
         self.assertIn("audio_set_chime_style(s_chime_order[i])", nav)
