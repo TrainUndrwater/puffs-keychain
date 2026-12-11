@@ -250,3 +250,11 @@ class PalsBorrowStills(unittest.TestCase):
         sp = (ROOT / "firmware/main/sprites.c").read_text()
         self.assertIn("if (s_lend || !strcmp(s_talk_still_dir, s_dir)) return;", sp)
         self.assertRegex(sp, r"if \(s_lend && \(s_talk_still\[0\] \|\| s_talk_still\[1\]\)\)[\s\S]{0,200}s_talk_still_dir\[0\] = 0;")
+
+
+class PalsSwipeOverWifi(unittest.TestCase):
+    """palnext/palprev/palpick drive the picker for the swipe test (owner, 11 Dec 7:15)."""
+    def test_commands(self):
+        nav = (ROOT / "firmware/main/nav.c").read_text()
+        self.assertIn('!strcmp(what, "palnext") || !strcmp(what, "palprev")) && s_panel == s_pals', nav)
+        self.assertIn('!strcmp(what, "palpick") && s_panel == s_pals) pals_choose_cb(NULL);', nav)
