@@ -40,6 +40,15 @@ How a change reaches the keychain (owner, 11 Dec 6:37; replaces the per-topic te
   - Flash without asking first (owner, 11 Dec 6:11: "flash without my approval"), never while they're testing something.
 - Every flash gets a changelog entry with its numbered check list. Items stay in the table below until they pass.
 
+## Test watches
+
+Whenever a flash or bridge restart changes Watching, seed a fresh set of made-up
+watches and alerts so the change can be tried on the keychain (owner, 11 Dec 7:46):
+stop the bridge, run `tools/seed_test_watches.py --seed`, start the bridge. When
+testing is done, do the same with `--clear`. They're all marked [TEST]: their
+replies go to example.com, so a Yes only writes a vault note and never a mailbox
+draft, and [TEST] watches never run a check.
+
 ## On dev, not yet in main
 
 | # | What to check | Since | Result |
@@ -62,6 +71,8 @@ How a change reaches the keychain (owner, 11 Dec 6:37; replaces the per-topic te
 | 16 | A watch set up by voice gets Cancel and Watch it under the plan | 6:44 PM | Waiting |
 | 17 | Watching app: the list, a watch's page with Pause and Delete, New watch goes to Messages | 6:44 PM | Waiting |
 | 18 | Weather for a named town shows that town's card, and Claude answers in time | dev 89e97b7 (bridge) | Waits for a bridge restart |
+| 19 | Messages: a follow-up turn that hears no words ends the conversation (falling notes) instead of listening again | 7:48 PM | Waiting |
+| 20 | [TEST] watches and alerts: list, a watch's page, Pause/Delete; the alerts' No/Yes, voice answer, the invite, "already handled" | bridge | Waits for a bridge restart with the seed |
 
 ## Flash changelog
 

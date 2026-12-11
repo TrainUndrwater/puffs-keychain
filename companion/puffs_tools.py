@@ -588,6 +588,8 @@ TOOL_DEFS = [
 ]
 
 
+TEST_DOMAINS = {"example.com", "example.org", "example.net"}   # reserved: [TEST] alerts only
+
 class Tools:
     def __init__(self, cfg: dict, log_activity=lambda what, result: None):
         self.cfg = {**TOOL_DEFAULTS, **cfg}
@@ -923,7 +925,10 @@ class Tools:
         old = parse_draft(files.read(path)) if files.exists(path) else {}
         old_acct, old_id = old.get("account", ""), old.get("mail_id", "")
         acct, mail_id, note, in_mail = "", "", "", False
-        if self.mail:
+        # a reply to a [TEST] alert (tools/seed_test_watches.py) goes to example.com, a domain
+        # that can never be real: the vault note only, never a mailbox (owner, 11 Dec 7:46)
+        test_only = bool(to) and all(a.lower().rsplit("@", 1)[-1] in TEST_DOMAINS for a in to)
+        if self.mail and not test_only:
             try:
                 acct = self.mail.resolve(account if isinstance(account, str) and account.strip()
                                          else (old_acct if old_acct in self.mail.backends else ""))

@@ -723,7 +723,8 @@ class Watcher:
     def _match_watches(self, new: list[dict]) -> list[dict]:
         self._expire()
         with self.lock:
-            ws = [w for w in self.state["watches"] if w["status"] == "active" and w["source"] in ("mail", "todo")]
+            ws = [w for w in self.state["watches"] if w["status"] == "active" and w["source"] in ("mail", "todo")
+                  and not w["id"].startswith("test")]   # [TEST] watches (tools/seed_test_watches.py) never run
         if not ws:
             return []
         rows = []
@@ -750,6 +751,7 @@ class Watcher:
         now = time.time()
         with self.lock:
             due = [w for w in self.state["watches"] if w["status"] == "active" and w["source"] == "web"
+                   and not w["id"].startswith("test")
                    and now - w.get("last_run", 0) >= WATCH_EVERY.get(w["every"], 1440) * 60 - 120]
         for w in due:
             try:
