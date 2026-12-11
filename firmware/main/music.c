@@ -34,7 +34,7 @@ LV_FONT_DECLARE(inter_bold_28);
 LV_FONT_DECLARE(inter_semibold_22);
 LV_FONT_DECLARE(inter_semibold_20);
 LV_FONT_DECLARE(inter_semibold_17);
-LV_FONT_DECLARE(inter_semibold_26);
+LV_FONT_DECLARE(inter_regular_26);
 LV_FONT_DECLARE(inter_semibold_15);
 LV_FONT_DECLARE(inter_regular_17);
 LV_FONT_DECLARE(inter_regular_15);
@@ -804,7 +804,7 @@ static void build_ctrl(lv_obj_t *pg)
 {
     s_bg = lv_image_create(pg);
     backdrop(s_bg);
-    s_ctl_room = one_line(label(pg, &inter_semibold_26, 0xFFFFFF, ""), 300);   // "Office +4": white, chat size (owner, 11 Dec 10:58)
+    s_ctl_room = one_line(label(pg, &inter_regular_26, 0xFFFFFF, ""), 300);   // "Office +4": white, the chat's own size (owner, 11 Dec 10:58)
     lv_obj_set_style_text_align(s_ctl_room, LV_TEXT_ALIGN_CENTER, 0);
     at(s_ctl_room, 233, 52);
 

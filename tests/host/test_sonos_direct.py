@@ -385,6 +385,21 @@ class TicksFollowRealGroups(unittest.TestCase):
         self.assertFalse(self.f(False, b"RINCON_OFFICE", b"RINCON_MOVE", b"RINCON_OFFICE"))
         self.assertTrue(self.f(False, b"RINCON_MOVE", b"RINCON_MOVE", b"RINCON_OFFICE"))
 
+    def test_unticking_the_leader_of_office_plus_4(self):
+        # Office leads Office +4; unticking Office: Office leads itself even in stale reads, so it
+        # also waits until the room the keychain moved to (Bedroom) no longer follows Office
+        L = ctypes.CDLL(str(Path(self.tmp.name) / "sp.so"))
+        L.sd_follows.restype = ctypes.c_bool
+        L.sd_follows.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+        def settled(office_coord, bedroom_coord):
+            return self.f(False, office_coord, b"RINCON_OFFICE", b"RINCON_OFFICE") and \
+                not L.sd_follows(bedroom_coord, b"RINCON_OFFICE")
+        self.assertFalse(settled(b"RINCON_OFFICE", b"RINCON_OFFICE"))   # stale: Bedroom still follows Office
+        self.assertTrue(settled(b"RINCON_OFFICE", b"RINCON_BEDROOM"))   # reported: Bedroom leads the rest
+        src = (FW / "sonos_direct.c").read_text()
+        body = src[src.index("bool sd_toggle_room"):src.index("// AddURIToQueue for one link")]
+        self.assertIn("(joining || !mine || !sd_follows(mine->coord, zu))", body)
+
     def test_toggle_waits_for_the_new_grouping(self):
         src = (FW / "sonos_direct.c").read_text()
         body = src[src.index("bool sd_toggle_room"):src.index("// AddURIToQueue for one link")]

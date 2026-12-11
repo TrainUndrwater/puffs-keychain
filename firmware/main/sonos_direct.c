@@ -593,16 +593,21 @@ bool sd_toggle_room(const char *name)
     // Sonos takes a moment to report the new grouping: read it again until the room shows
     // where it went (up to ~2 s), so the ticks follow the real groups, not the old ones
     // (owner, 11 Dec 10:58: Sonos grouped it, the keychain's tick didn't move)
-    char zn[48], cn[48];
+    char zn[48], cn[48], zu[48];
     snprintf(zn, sizeof(zn), "%s", z->name);
     snprintf(cn, sizeof(cn), "%s", c->name);
+    snprintf(zu, sizeof(zu), "%s", z->uuid);
     bool joining = strcmp(z->coord, cur->coord) != 0;
     for (int t = 0; ok && t < 8; t++) {
         vTaskDelay(pdMS_TO_TICKS(250));
         sd_refresh(true);
         const sp_zone_t *zz = zone(zn), *cc = zone(cn);
         if (!zz || !cc) break;
-        if (sd_group_settled(joining, zz->coord, zz->uuid, cc->coord)) break;
+        // a leader that left already leads itself in stale reads: also wait until the room the
+        // keychain moved to follows someone else
+        const sp_zone_t *mine = room();
+        if (sd_group_settled(joining, zz->coord, zz->uuid, cc->coord)
+            && (joining || !mine || !sd_follows(mine->coord, zu))) break;
     }
     group_states(true);
     return ok;

@@ -45,7 +45,8 @@ class FakeSonos:
         self.favs = [("Kids Dance Party", APPLE_URI), ("Road Trip", SPOT_URI)]
         self.lead = None   # set to {uuid: coordinator uuid} once a room joins or leaves
         self.queue = {"10.9.9.11": ["old1", "old2"], "10.9.9.12": ["q1"]}
-        self.refuse_containers = False   # 11 Dec: this household's speakers won't queue Apple albums
+        self.refuse_containers = False
+        self.lag, self.lag_left, self.reported = 0, 0, None   # reads that still show the old groups   # 11 Dec: this household's speakers won't queue Apple albums
         self.loaded = {"10.9.9.11": True, "10.9.9.12": True}   # has a transport URI to play
         self.refuse = set()   # links AddURIToQueue says 500 to (UPnP 800), as Sonos did 11 Dec 9:36
 
@@ -53,10 +54,14 @@ class FakeSonos:
     NAME = {"RINCON_K": ("Kitchen", "10.9.9.11"), "RINCON_L": ("Living Room", "10.9.9.12")}
 
     def topology(self):
-        if self.lead is None:
+        lead = self.lead
+        if self.lag_left:   # Sonos reports a regroup a moment late
+            self.lag_left -= 1
+            lead = self.reported
+        if lead is None:
             return TOPOLOGY
         groups = {}
-        for u, c in self.lead.items():
+        for u, c in lead.items():
             groups.setdefault(c, []).append(u)
         xml = "".join(f'<ZoneGroup Coordinator="{c}" ID="{c}">' + "".join(
             f'<ZoneGroupMember UUID="{u}" Location="http://{self.NAME[u][1]}:1400/x.xml" ZoneName="{self.NAME[u][0]}"/>'
@@ -124,9 +129,11 @@ class FakeSonos:
             self.mode[ip] = args["NewPlayMode"]
         elif action == "SetAVTransportURI" and args["CurrentURI"].startswith("x-rincon:"):
             self.lead = self.lead or {u: u for u in self.NAME}
+            self.reported, self.lag_left = dict(self.lead), self.lag
             self.lead[self.UUID[ip]] = args["CurrentURI"][9:]
         elif action == "BecomeCoordinatorOfStandaloneGroup":
             self.lead = self.lead or {u: u for u in self.NAME}
+            self.reported, self.lag_left = dict(self.lead), self.lag
             me = self.UUID[ip]
             if self.lead[me] == me:   # the leader leaves: the others keep the music
                 rest = [u for u, c in self.lead.items() if c == me and u != me]
@@ -532,6 +539,31 @@ class Speakers(Base):
         now = self.s.toggle_room("Living Room")
         self.assertEqual(self.fake.lead["RINCON_K"], "RINCON_K")
         self.assertEqual(now["room"], "Kitchen")          # the keychain follows the music
+
+    def test_ticks_wait_for_sonos_to_report_the_new_group(self):
+        # owner, 11 Dec 10:58: Sonos grouped it, the tick didn't move (read before Sonos reported it)
+        waits = []
+        self.s.sleep = waits.append
+        self.s.select("Living Room")
+        self.fake.lag = 2
+        self.s.toggle_room("Kitchen")
+        self.assertEqual(sorted(r["name"] for r in self.s.rooms() if r["selected"]), ["Kitchen", "Living Room"])
+        self.assertEqual(waits, [0.25, 0.25])
+        waits.clear()
+        self.fake.lag = 99   # never reported: gives up after 8 reads
+        self.s.toggle_room("Kitchen")
+        self.assertEqual(len(waits), 8)
+
+    def test_unticking_the_leader_waits_until_the_others_follow_someone_else(self):
+        waits = []
+        self.s.sleep = waits.append
+        self.s.select("Living Room")
+        self.s.toggle_room("Kitchen")
+        self.fake.lag = 3   # the leader shows as alone at once; the others still follow it in stale reads
+        now = self.s.toggle_room("Living Room")
+        self.assertEqual(len(waits), 3)
+        self.assertEqual(now["room"], "Kitchen")
+        self.assertEqual([r["name"] for r in self.s.rooms() if r["selected"]], ["Kitchen"])
 
     def test_the_last_room_pauses_instead_of_leaving(self):
         self.s.select("Living Room")

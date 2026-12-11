@@ -336,4 +336,4 @@ class PlayingScreenWhite(unittest.TestCase):
         self.assertNotIn("rep ? 0xFFFFFF : COL_GREY", self.src)
 
     def test_room_label_white_26(self):
-        self.assertIn("s_ctl_room = one_line(label(pg, &inter_semibold_26, 0xFFFFFF", self.src)
+        self.assertIn("s_ctl_room = one_line(label(pg, &inter_regular_26, 0xFFFFFF", self.src)   # the chat's size

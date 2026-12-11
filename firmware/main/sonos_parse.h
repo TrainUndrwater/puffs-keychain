@@ -73,3 +73,5 @@ bool sp_is_ip(const char *s);
 // After a room joins (joining) or leaves the music: has Sonos reported it yet?
 // Joined: the room's group is the music's group. Left: the room leads a group of its own.
 bool sd_group_settled(bool joining, const char *room_coord, const char *room_uuid, const char *music_coord);
+// Does a room whose group leader is coord still follow leader_uuid?
+bool sd_follows(const char *coord, const char *leader_uuid);

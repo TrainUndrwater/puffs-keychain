@@ -340,6 +340,7 @@ class Sonos:
         self.images = images
         self.state_path = Path(state_path)
         self.lock = threading.RLock()
+        self.sleep = time.sleep   # tests: no wait
         self.later = lambda secs, fn: threading.Timer(secs, fn).start()   # tests run it at once
         self.zones: list[dict] = []          # one per visible speaker: name, uuid, ip, coord (uuid)
         self.zones_at = 0.0
@@ -623,7 +624,8 @@ class Sonos:
             raise SonosError(f"no room called {name}")
         cur = self.room() or z
         group = [m for m in self.zones if m["coord"] == cur["coord"]]
-        if z["coord"] != cur["coord"]:
+        joining, music = z["coord"] != cur["coord"], cur["coord"]
+        if joining:
             self.join(z, cur)
         elif len(group) == 1:
             self._avt(z, "Pause")
@@ -635,8 +637,23 @@ class Sonos:
                 stay = next(m for m in group if m["name"] != z["name"])
                 self.state["room"] = stay["name"]
                 self._save()
-        self.zones_at = 0
-        self.topology(fresh=True)
+        # Sonos reports the new grouping a moment later: read it again until it shows (250 ms,
+        # up to 8 times; this request's own thread waits, the bridge's others don't), so the
+        # ticks follow the real groups (owner, 11 Dec 10:58)
+        others = [m["uuid"] for m in group if m["uuid"] != z["uuid"]]
+        for _ in range(8):
+            self.zones_at = 0
+            zones = {m["uuid"]: m for m in self.topology(fresh=True)}
+            me = zones.get(z["uuid"])
+            if not me:
+                break
+            if joining and me["coord"] == music:
+                break
+            # left: it leads itself, and no one who stayed still follows it (it may have led them)
+            if not joining and me["coord"] == me["uuid"] and all(
+                    zones.get(u, {}).get("coord") != z["uuid"] for u in others):
+                break
+            self.sleep(0.25)
         return self.now_playing(self.room())
 
     def rooms(self) -> list[dict]:

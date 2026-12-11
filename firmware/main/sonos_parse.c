@@ -409,6 +409,8 @@ void sp_json_drop(char *json, const char *key)
     }
 }
 
+bool sd_follows(const char *coord, const char *leader_uuid) { return !strcmp(coord, leader_uuid); }
+
 bool sd_group_settled(bool joining, const char *room_coord, const char *room_uuid, const char *music_coord)
 {
     if (joining) return !strcmp(room_coord, music_coord);
