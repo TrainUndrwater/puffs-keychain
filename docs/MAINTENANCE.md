@@ -40,6 +40,15 @@ How a change reaches the keychain (owner, 11 Dec 6:37; replaces the per-topic te
   - Flash without asking first (owner, 11 Dec 6:11: "flash without my approval"), never while they're testing something.
 - Every flash gets a changelog entry with its numbered check list. Items stay in the table below until they pass.
 
+## Touch: shared drag and press
+
+Every screen uses the same touch code; new screens must too.
+
+- Buttons: `ui_press_add(o)`, or `ui_press_add_then(o, cb, ud)` when the action should wait for the squish (`firmware/main/ui_press.c`). No local press animations.
+- Drags, swipes and flicks: `ui_drag_t` with `ui_drag_begin / move / release`, `ui_drag_velocity`, `ui_drag_past_half`, `ui_drag_project` (`firmware/main/ui_drag.c`), on top of `gesture_physics`. No screen keeps its own finger tracker or projection.
+- Edge swipes over lists (`ui_drag_edge`) are opt-in per screen, with the owner's yes.
+- Host tests check these files directly; device tests drive gestures only through `Device.swipe()` in `tests/device/puffs_device.py`.
+
 ## Test sheet triage
 
 The owner marks each check on the test sheet (owner, 11 Dec 9:38). After each round:

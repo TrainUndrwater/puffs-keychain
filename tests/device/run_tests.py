@@ -208,7 +208,7 @@ def swipe_away_stops_mic_and_arc(k: Kit):
     st = k.d.wait(lambda s: s["arc"], 6)
     check(st, "no follow-up arc")
     c0 = st["chimes"]
-    k.d.cmd("swipe up")
+    k.d.swipe("up")
     t0 = time.time()
     st = k.d.wait(lambda s: not s["arc"] and not s["chat_open"], 2.0, every=0.1)
     check(st, "arc or chat still up 2 s after the swipe")
@@ -231,7 +231,7 @@ def swipe_away_while_waiting_stays_closed(k: Kit):
     check(st, "never sent")
     if not st["chat_open"]:
         k.d.wait(lambda s: s["chat_open"], 5)
-    k.d.cmd("swipe up")
+    k.d.swipe("up")
     time.sleep(1.0)
     check(not k.st()["chat_open"], "chat didn't close")
     end = time.time() + 12
@@ -246,14 +246,14 @@ def swipe_away_while_waiting_stays_closed(k: Kit):
 def swipe_away_while_listening_in_chat_cancels(k: Kit):
     """A BOOT ask from inside the chat, then swipe it away before talking: mic and arc off, nothing sent."""
     k.d.mock("echo")
-    k.d.cmd("swipe down")
+    k.d.swipe("down")
     check(k.d.wait(lambda s: s["chat_open"], 3), "chat didn't open")
     time.sleep(0.8)
     t0 = time.time()
     k.d.cmd("boot")
     check(k.d.wait(lambda s: s["talk"] == "asking", 3), "didn't listen")
     time.sleep(0.8)
-    k.d.cmd("swipe up")
+    k.d.swipe("up")
     st = k.d.wait(lambda s: not s["arc"] and s["talk"] != "asking", 1.5, every=0.1)
     check(st, "still listening 1.5 s after swiping the chat away")
     time.sleep(1.0)
@@ -264,7 +264,7 @@ def swipe_away_while_listening_in_chat_cancels(k: Kit):
 def swipe_up_on_idle_home_is_silent(k: Kit):
     """Swipe up on home with nothing going on: no chime."""
     c0 = k.chimes()
-    k.d.cmd("swipe up")
+    k.d.swipe("up")
     time.sleep(1.5)
     c1 = k.chimes()
     check(c1["end"] == c0["end"] and c1["start"] == c0["start"], f"chime played: {c0} -> {c1}")
@@ -280,7 +280,7 @@ def swipe_up_cancels_listening(k: Kit):
     check(st, "didn't listen")
     c0 = st["chimes"]
     time.sleep(0.6)
-    k.d.cmd("swipe up")
+    k.d.swipe("up")
     st = k.d.wait(lambda s: s["talk"] == "idle" and not s["arc"], 3)
     check(st, "still listening after swipe up")
     time.sleep(1.0)
@@ -294,7 +294,7 @@ def swipe_up_cancels_listening(k: Kit):
 def swipe_down_opens_chat_without_listening(k: Kit):
     """Swiping down shows the history only: no mic, arc or chime; it stays."""
     c0 = k.chimes()
-    k.d.cmd("swipe down")
+    k.d.swipe("down")
     st = k.d.wait(lambda s: s["chat_open"], 3)
     check(st, "swipe down didn't open the chat")
     time.sleep(5)
@@ -450,7 +450,7 @@ def chat_history_continues_below(k: Kit):
     k.d.mock("echo")
     check(k.ask_boot("What time is it"), "first ask never finished")
     n1 = len(k.rows("you"))
-    k.d.cmd("swipe up")
+    k.d.swipe("up")
     time.sleep(1.5)
     check(k.ask_boot("Say something nice"), "second ask never finished")
     you = k.rows("you")

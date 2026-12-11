@@ -316,3 +316,11 @@ class EdgeSwipeOption(unittest.TestCase):
         self.assertIn("if (start_y >= screen_h - edge_px) return 1;", drag)
         for f in ("nav.c", "watch.c"):
             self.assertNotIn("ui_drag_edge(", (ROOT / "firmware/main" / f).read_text(), f)
+
+
+class DeviceTestsShareOneGestureHelper(unittest.TestCase):
+    """Device tests drive gestures through Device.swipe only (owner, 7:59)."""
+    def test_no_raw_swipe_commands(self):
+        runs = (ROOT / "tests/device/run_tests.py").read_text()
+        self.assertNotIn('cmd("swipe', runs)
+        self.assertIn("def swipe(self, direction: str)", (ROOT / "tests/device/puffs_device.py").read_text())

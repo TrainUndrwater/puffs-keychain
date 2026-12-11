@@ -59,6 +59,14 @@ class Device:
         except ValueError:
             return {"ok": False, "raw": out[:200].decode(errors="replace")}
 
+    # Gestures: every device test drives touches through these, never its own
+    # command strings, so one change here covers every screen.
+    def swipe(self, direction: str) -> dict:
+        """A finger swipe fed in where real touches arrive: up, down, left or right."""
+        if direction not in ("up", "down", "left", "right"):
+            raise ValueError(direction)
+        return self.cmd(f"swipe {direction}")
+
     def state(self) -> dict:
         return json.loads(self._req("GET", "/api/test/state"))
 
