@@ -963,16 +963,32 @@ class Sonos:
         now = self.now_playing()
         return {"now": now, "rooms": self.rooms(), "everywhere": self.everywhere(), "any_playing": self.any_playing()}
 
-    def recents_out(self) -> dict:
+    def art_for_url(self, url: str) -> str:
+        """The keychain talking to the speakers itself sends their picture link. Only a link
+        on a speaker this bridge knows, port 1400, is fetched (never any other host)."""
+        m = re.match(r"http://(\d+\.\d+\.\d+\.\d+):1400/", url or "")
+        if not m or m.group(1) not in self.hosts_known():
+            return ""
+        return self.art_id(url)
+
+    def hosts_known(self) -> list[str]:
+        """Every speaker address known now or last time (the keychain asks them itself)."""
+        out = [z["ip"] for z in self.zones]
+        return out + [h for h in self.state.get("hosts", []) if h not in out]
+
+    def recents_out(self, limit: int = RECENTS_MAX, play_info: bool = False) -> dict:
         z = self.room()
         cur = self.enqueued.get(z["coord"], "") if z else ""
         playing = z and self.live.get(z["coord"], {}).get("state") == "playing"
         items = []
-        for r in self.recents():
-            items.append({"id": r["id"], "title": r["title"], "kind": r.get("kind", "playlist"),
-                          "service": r.get("service", "other"), "art": self.art_id(r.get("art", "")),
-                          "ago": ago(self.clock() - r["t"]) if r.get("t") else "Favorite",
-                          "playing": bool(playing and r["uri"] == cur)})
+        for r in self.recents()[:limit]:
+            item = {"id": r["id"], "title": r["title"], "kind": r.get("kind", "playlist"),
+                    "service": r.get("service", "other"), "art": self.art_id(r.get("art", "")),
+                    "ago": ago(self.clock() - r["t"]) if r.get("t") else "Favorite",
+                    "playing": bool(playing and r["uri"] == cur)}
+            if play_info:   # so the keychain can play it on the speakers itself, Mac or no Mac
+                item.update(uri=r["uri"], meta=r.get("meta", ""))
+            items.append(item)
         return {"room": z["name"] if z else "", "items": items}
 
 

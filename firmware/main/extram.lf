@@ -9,6 +9,7 @@ entries:
     nav (extram_bss)
     watch (extram_bss)
     music (extram_bss)
+    sonos_direct (extram_bss)
     talk (extram_bss)
     mac_status (extram_bss)
     sprites (extram_bss)

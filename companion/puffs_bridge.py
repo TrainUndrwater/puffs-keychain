@@ -492,11 +492,13 @@ MUSIC_POST = ("/music/act", "/music/play", "/music/room")
 
 
 def music_device(obj):
-    """The Music app's JSON with the keychain's plain-ASCII text."""
+    """The Music app's JSON with the keychain's plain-ASCII text. A Recent entry's play
+    info (uri, meta) and the speakers' addresses go through as they are: the keychain
+    hands them to the speakers itself."""
     if isinstance(obj, str):
         return device_text(obj)
     if isinstance(obj, dict):
-        return {k: music_device(v) for k, v in obj.items()}
+        return {k: v if k in ("uri", "meta", "hosts") else music_device(v) for k, v in obj.items()}
     if isinstance(obj, list):
         return [music_device(v) for v in obj]
     return obj
@@ -1687,7 +1689,9 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             try:
                 if path == "/music/art":
                     s = arg("s") or "140"
-                    data = sonos.art(arg("id"), s)
+                    u = (q.get("u") or [""])[0][:1024]   # the keychain's direct mode: the speaker's own link
+                    aid = sonos.art_for_url(u) if u else arg("id")
+                    data = sonos.art(aid, s) if aid else None
                     if not data:
                         return self._reply(404, b"no picture")
                     n = puffs_sonos.ART_SIZES[s][0]
@@ -1710,10 +1714,10 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     else:
                         sonos.select(urllib.parse.unquote(arg("name")))
                 if path == "/music/recents":
-                    return js(music_device(sonos.recents_out()))
+                    return js(music_device(sonos.recents_out(limit=16, play_info=True)))
                 if path == "/music/rooms":
                     return js(music_device({"rooms": sonos.rooms(), "everywhere": sonos.everywhere()}))
-                return js(music_device(sonos.summary()))
+                return js(music_device(dict(sonos.summary(), hosts=sonos.hosts_known())))
             except puffs_sonos.SonosError as e:
                 log(f"music: {e}")
                 return js({"ok": False, "error": device_text(str(e))})
