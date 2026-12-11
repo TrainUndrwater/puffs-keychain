@@ -57,6 +57,10 @@ TOOL_DEFAULTS = {
     "location": None,
     "web_searches": 2,             # most web searches per question; 0 turns web search off
     "calendar_days": 7,            # how far ahead the calendar tool may look
+    # "Here's a task for Claude Desktop: ..." (owner, 10 Dec). "prefill": opens a new
+    # Claude Desktop chat with the task typed in (the owner presses send); "tasklist":
+    # adds it to "Desktop tasks.md" in the Puffs vault instead; "off": no hand-off.
+    "desktop_handoff": "prefill",
 }
 
 MAX_READ = 6000      # characters of a note handed to Claude at once
@@ -544,6 +548,14 @@ TOOL_DEFS = [
     _tool("cancel_job", "Stop a Mac job that's still running ('cancel that job', 'stop the bike research').",
           {"which": {"type": "string", "description": "Words from its title, or empty for the latest"}},
           ["which"]),
+    _tool("handoff_to_desktop", "Pass a task to Claude Desktop on the user's Mac, which has more of their "
+          "personal context, ONLY when the user clearly hands it over: 'here's a task for Claude Desktop: ...', "
+          "'ask Claude Desktop to ...', 'have Desktop draft ...'. Never for a mere mention of Claude or Desktop, "
+          "and never instead of doing a task yourself when they didn't ask for Desktop. After calling it, say one "
+          "short line like 'Sent to Claude Desktop, ready for you to send.'",
+          {"task": {"type": "string", "description": "The whole task in the user's words, cleaned up from speech "
+                                                     "(fillers and false starts removed), with every detail they gave"}},
+          ["task"]),
     _tool("confirm_watch", "Start a proposed watch (the user said yes), optionally with a new schedule.",
           {"id": S, "every": {"type": "string", "enum": ["15min", "hourly", "daily"]}}, ["id"]),
     _tool("stop_watch", "Cancel a proposed watch or stop a running one.", {"id": S}, ["id"]),
@@ -572,6 +584,8 @@ class Tools:
     # ---- what goes to Claude
     def definitions(self) -> list[dict]:
         defs = [dict(d) for d in TOOL_DEFS]
+        if str(self.cfg.get("desktop_handoff") or "prefill") not in ("prefill", "tasklist"):
+            defs = [d for d in defs if d["name"] != "handoff_to_desktop"]
         n = int(self.cfg.get("web_searches") or 0)
         if n > 0:
             ws = {"type": "web_search_20260318", "name": "web_search", "max_uses": n}
@@ -888,6 +902,38 @@ class Tools:
         if not files.exists(path):
             raise ToolError("no draft by that name")
         return files.read(path)
+
+    HANDOFF_MAX = 12000   # the deep link carries the text; keep it well inside URL limits
+
+    def handoff_text(self, task: str) -> str:
+        head = "From Puffs (voice): "
+        tail = "\n\nDraft only. Do not send any email or message."
+        task = task.strip()[: self.HANDOFF_MAX - len(head) - len(tail)]
+        return head + task + tail
+
+    def _open(self, url: str) -> None:   # replaced in tests
+        subprocess.run(["open", url], check=True, timeout=10, capture_output=True)
+
+    def t_handoff_to_desktop(self, task):
+        from urllib.parse import quote
+        task = " ".join(self._str(task, "task").split()) if "\n" not in task else task.strip()
+        mode = str(self.cfg.get("desktop_handoff") or "prefill")
+        if mode == "tasklist":
+            now = dt.datetime.now().astimezone()
+            self.files.append("Desktop tasks.md", f"- [ ] {now:%Y-%m-%d %H:%M} · {task}\n")
+            self.log_activity(f"Desktop task saved: {task}"[:120], "Desktop tasks.md")
+            return "Saved to the Desktop tasks note for Claude Desktop."
+        if mode != "prefill":
+            raise ToolError("handing tasks to Claude Desktop is turned off on this Mac")
+        if not shutil.which("open"):
+            raise ToolError("Claude Desktop isn't on this computer")
+        url = "claude://claude.ai/new?q=" + quote(self.handoff_text(task), safe="")
+        try:
+            self._open(url)
+        except (subprocess.SubprocessError, OSError):
+            raise ToolError("Claude Desktop didn't open")
+        self.log_activity(f"Handed to Claude Desktop: {task}"[:120], "prefilled, waiting for you to send")
+        return "Opened Claude Desktop with the task typed in; the user presses send there."
 
     def t_mail_search(self, query="", days=7, unread_only=False, account=""):
         import puffs_mailread
