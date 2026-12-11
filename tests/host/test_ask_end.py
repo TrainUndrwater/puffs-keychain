@@ -170,6 +170,21 @@ class SourceGuards(unittest.TestCase):
         nav = (ROOT / "firmware/main/nav.c").read_text()
         self.assertIn("#define CHAT_FONT_BASE  inter_regular_24", nav)
 
+    def test_alert_question_kept_whole_and_scrolls(self):
+        # 11 Dec 6:02: a Watching alert's words stopped mid-sentence ("... Want me to"): the
+        # item's question was cut at 168 bytes. Whole now, in a scrolling area above No and Yes.
+        import re
+        watch = (ROOT / "firmware/main/watch.c").read_text()
+        size = int(re.search(r"question\[(\d+)\]", watch).group(1))
+        fixture = ("The school sent a note: the bake sale moved from Saturday at 10 to Sunday at 5, "
+                   "and they're still looking for two more helpers for the lemonade stand and the "
+                   "cleanup afterwards. Want me to add it to your calendar and reply that you can help?")
+        self.assertGreater(size, len(fixture.encode()) * 2, "room for a long question")
+        self.assertIn("s_card_q = label(s_card_body,", watch)       # inside the scroll area
+        self.assertIn("lv_obj_set_scroll_dir(s_card_body, LV_DIR_VER);", watch)
+        self.assertIn("at(s_card_no, 233 - w / 2 - 10, 400);", watch)   # buttons stay put, on the card
+        self.assertIn("#define WBUF 16384", watch)                  # twelve whole items still parse
+
     def test_chime_choice_saved_and_checked(self):
         nav = (ROOT / "firmware/main/nav.c").read_text()
         self.assertIn("audio_set_chime_style(s_chime_order[i])", nav)

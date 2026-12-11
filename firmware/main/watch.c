@@ -50,7 +50,7 @@ static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 // ------------------------------------------------------------------ data
 #define MAX_ITEMS  12
 #define MAX_DRAFTS 8
-typedef struct { char id[24], title[48], source[12], question[168], to[40], kind[8]; int age; } witem_t;
+typedef struct { char id[24], title[48], source[12], question[640], to[40], kind[8]; int age; } witem_t;   // question: the whole line (168 cut it mid-sentence, owner 11 Dec 6:02)
 #define MAX_WATCHES 10
 typedef struct { char id[16], title[48], line[96], status[168]; } wwatch_t;   // your own watches (owner, 9 Dec)
 typedef struct { char title[48], to[40]; bool done; int age; } wdraft_t;
@@ -340,7 +340,8 @@ static volatile char s_intent;
 
 static void worker(void *arg)
 {
-    char *buf = heap_caps_malloc(8192, MALLOC_CAP_SPIRAM);
+    #define WBUF 16384   // twelve items with whole questions
+    char *buf = heap_caps_malloc(WBUF, MALLOC_CAP_SPIRAM);
     job_t j;
     int64_t next_poll = 15000;
     for (;;) {
@@ -348,7 +349,7 @@ static void worker(void *arg)
             if ((s_poll_now || now_ms() > next_poll) && sync_connected() && !talk_busy()) {
                 s_poll_now = false;
                 next_poll = now_ms() + 60000;   // the bridge does the real checking; this is cheap
-                int got = request("/watch", HTTP_METHOD_GET, NULL, 0, NULL, 0, buf, 8192, 6000);
+                int got = request("/watch", HTTP_METHOD_GET, NULL, 0, NULL, 0, buf, WBUF, 6000);
                 if (got > 0) parse_summary(buf);
             }
             continue;
@@ -362,13 +363,13 @@ static void worker(void *arg)
         case J_DRAFT:
             s_working = true;
             snprintf(path, sizeof(path), "/watch/draft?id=%s", j.id);
-            parse_draft(request(path, HTTP_METHOD_POST, NULL, 0, NULL, 0, buf, 8192, 60000) > 0 ? buf : NULL);
+            parse_draft(request(path, HTTP_METHOD_POST, NULL, 0, NULL, 0, buf, WBUF, 60000) > 0 ? buf : NULL);
             s_working = false;
             if (!s_dr.failed && j.id[0] != 'c') say(j.id, "draft");   // a reply's draft: Puffs already said it
             break;
         case J_ACT:
             snprintf(path, sizeof(path), "/watch/act?id=%s&a=%s", j.id, j.arg);
-            int got = request(path, HTTP_METHOD_POST, NULL, 0, NULL, 0, buf, 8192, 8000);
+            int got = request(path, HTTP_METHOD_POST, NULL, 0, NULL, 0, buf, WBUF, 8000);
             if (!strcmp(j.arg, "done")) { s_hush = false; say(j.id, "done"); }
             if (!strcmp(j.arg, "confirm")) {   // saved? then "Sounds good, I'll take it from here." (owner, 9 Dec)
                 cJSON *js = got > 0 ? cJSON_Parse(buf) : NULL;
@@ -383,7 +384,7 @@ static void worker(void *arg)
             s_poll_now = true;
             break;
         case J_SETTINGS:
-            request("/watch/settings", HTTP_METHOD_POST, j.arg, strlen(j.arg), NULL, 0, buf, 8192, 8000);
+            request("/watch/settings", HTTP_METHOD_POST, j.arg, strlen(j.arg), NULL, 0, buf, WBUF, 8000);
             s_poll_now = true;
             break;
         case J_ASK:     // the card: the pal asks, then listens for the answer
@@ -403,7 +404,7 @@ static void worker(void *arg)
             snprintf(path, sizeof(path), "/watch/voice?id=%s&mode=%s", j.id, card ? "card" : "draft");
             s_working = true;
             int64_t t0 = now_ms();
-            int got = request(path, HTTP_METHOD_POST, hdr, 44, pcm, n * 2, buf, 8192, 60000);
+            int got = request(path, HTTP_METHOD_POST, hdr, 44, pcm, n * 2, buf, WBUF, 60000);
             s_working = false;
             if (s_hush) break;
             cJSON *js = got > 0 ? cJSON_Parse(buf) : NULL;
@@ -592,7 +593,7 @@ static char s_cur_id[24];          // the item the card / draft is about
 static bool s_changing;            // draft: the mic is open for a change
 static int64_t s_flash_until;      // changed words stay yellow until then
 static lv_obj_t *s_badge, *s_badge_n, *s_tile_badge, *s_tile_badge_n;
-static lv_obj_t *s_card, *s_card_pill, *s_card_q, *s_card_title;
+static lv_obj_t *s_card, *s_card_pill, *s_card_q, *s_card_title, *s_card_body;
 static lv_obj_t *s_card_you, *s_card_no, *s_card_yes;   // your words (blue), the two buttons
 // what the card is about: an item waiting on you, a watch's hit, a watch to
 // confirm (Cancel / Watch it), a running watch (Stop / Keep), a new watch
@@ -748,9 +749,21 @@ static void build_card(void)
     at(s_card_pill, 233, 52);
     lv_obj_t *l = label(s_card_pill, &inter_semibold_20, 0xFFFFFF, "");
     lv_obj_center(l);
-    s_card_title = label(s_card, &inter_semibold_16, COL_GREY, "");
-    lv_obj_align(s_card_title, LV_ALIGN_BOTTOM_MID, 0, -176);
-    s_card_q = label(s_card, &inter_semibold_22, 0x000000, "");   // Puffs speaks in white bubbles (owner, 9 Dec)
+    // the words scroll between the pill and the buttons; No and Yes stay put (owner, 11 Dec 6:02)
+    s_card_body = lv_obj_create(s_card);
+    lv_obj_remove_style_all(s_card_body);
+    lv_obj_set_size(s_card_body, 466, 374 - 80);   // y 80..374: the last line ends at 362, as before, above No and Yes
+    lv_obj_set_pos(s_card_body, 0, 80);
+    lv_obj_set_flex_flow(s_card_body, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(s_card_body, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(s_card_body, 12, 0);
+    lv_obj_set_style_pad_bottom(s_card_body, 12, 0);
+    lv_obj_set_scroll_dir(s_card_body, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(s_card_body, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(s_card_body, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    s_card_title = label(s_card_body, &inter_semibold_16, COL_GREY, "");
+    s_card_you = label(s_card_body, &inter_semibold_22, 0xFFFFFF, "");
+    s_card_q = label(s_card_body, &inter_semibold_22, 0x000000, "");   // Puffs speaks in white bubbles (owner, 9 Dec)
     lv_obj_set_style_bg_color(s_card_q, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(s_card_q, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(s_card_q, 22, 0);
@@ -759,9 +772,7 @@ static void build_card(void)
     lv_obj_set_width(s_card_q, LV_SIZE_CONTENT);
     lv_obj_set_style_max_width(s_card_q, 340, 0);
     lv_label_set_long_mode(s_card_q, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_align(s_card_q, LV_ALIGN_BOTTOM_MID, 0, -104);
     // your words, as your blue bubble above Puffs' (a watch you're setting up)
-    s_card_you = label(s_card, &inter_semibold_22, 0xFFFFFF, "");
     lv_obj_set_style_bg_color(s_card_you, lv_color_hex(0x0A84FF), 0);
     lv_obj_set_style_bg_opa(s_card_you, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(s_card_you, 22, 0);
@@ -798,11 +809,9 @@ static void card_mode(cmode_t m, const char *you, const char *text)
     hide(s_card_title, m != CM_ITEM && m != CM_HIT);
     lv_label_set_text(s_card_q, text ? text : "");
     hide(s_card_you, !you || !*you);
-    if (you && *you) {
-        lv_label_set_text(s_card_you, you);
-        lv_obj_update_layout(s_card);
-        lv_obj_align_to(s_card_you, s_card_q, LV_ALIGN_OUT_TOP_RIGHT, 0, -12);
-    }
+    if (you && *you) lv_label_set_text(s_card_you, you);
+    lv_obj_update_layout(s_card);
+    lv_obj_scroll_to_y(s_card_body, 0, LV_ANIM_OFF);   // the start of the words; swipe up within for the rest
 }
 
 static void show_card(int idx)
@@ -811,7 +820,8 @@ static void show_card(int idx)
     xSemaphoreTake(s_mu, portMAX_DELAY);
     if (idx >= s_d.n) idx = 0;
     s_idx = idx;
-    witem_t it = s_d.items[idx];
+    static witem_t it;   // too big for the stack now (the whole question)
+    it = s_d.items[idx];
     int n = s_d.n;
     xSemaphoreGive(s_mu);
     snprintf(s_cur_id, sizeof(s_cur_id), "%s", it.id);
