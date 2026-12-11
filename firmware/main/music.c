@@ -529,6 +529,7 @@ static void worker(void *arg)
             }
             case J_ROOM:
                 if (!strcmp(j.a, "toggle") && sd_ready() && sd_toggle_room(j.v)) { direct = true; n = direct_state(buf) ? 1 : 0; break; }
+                if (!strcmp(j.a, "select") && sd_ready() && sd_select(j.v)) { direct = true; n = direct_state(buf) ? 1 : 0; break; }
                 url_encode(enc, sizeof(enc), j.v);
                 snprintf(path, sizeof(path), !strcmp(j.a, "everywhere") ? "/music/room?everywhere=1"
                          : !strcmp(j.a, "toggle") ? "/music/room?toggle=1&name=%s" : "/music/room?name=%s", enc);
@@ -1577,10 +1578,25 @@ bool music_is_home(void) { return s_open && s_as_home; }
 
 void music_drop_pictures(void) { if (!s_open) pc_only(0); }   // keys are never 0: all of them
 
-static bool home_wanted(void)
+static bool home_wanted(void)   // the chosen group playing (or paused < 5 min), or any room playing
 {
     int64_t paused = s_paused_since < 0 ? -1 : now_ms() - s_paused_since;
-    return music_home_is_music(s_d->now.state, paused);
+    return music_home_is_music(s_d->now.state, paused) || s_d->any_playing;
+}
+
+// the chosen group is idle but another room plays: the keychain follows that one (owner, 11 Dec
+// 11:43), unless you're using it (you may have just picked the idle room to start something)
+static void follow_playing(void)
+{
+    static int64_t at;
+    if (!s_d->any_playing || app_idle_ms() < 30000 || now_ms() - at < 10000) return;
+    bool pl[MAX_ROOMS], ld[MAX_ROOMS], se[MAX_ROOMS];
+    for (int i = 0; i < s_d->nr; i++) { pl[i] = s_d->rooms[i].playing; ld[i] = !*s_d->rooms[i].with; se[i] = s_d->rooms[i].selected; }
+    int k = music_pick_playing(pl, ld, se, s_d->nr);
+    if (k < 0) return;
+    at = now_ms();
+    ESP_LOGI(TAG, "home: %s is playing, the keychain follows it", s_d->rooms[k].name);
+    post_job(J_ROOM, "select", s_d->rooms[k].name);
 }
 
 void music_tick(void)
@@ -1588,10 +1604,10 @@ void music_tick(void)
     if (!s_d) return;
     // home is Now playing while Sonos plays (mockup v5): waking, the idle return and leaving
     // any app all land on home, and home opens Music; stopped or paused 5 min: the pal again
-    bool awake = app_idle_ms() < (int64_t)CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000;
+    // dozing too: the dimmed screen is Now playing, not the sleeping pal (owner, 11 Dec 11:43)
     bool home = nav_on_home();
-    s_home_idle = home && awake && !s_open;
-    if (s_want_open || (home && awake && !talk_busy() && home_wanted())) {
+    s_home_idle = home && !s_open;
+    if (s_want_open || (home && !talk_busy() && home_wanted())) {
         bool asked = s_want_open;
         s_want_open = false;
         if (home && !talk_busy()) {
@@ -1605,6 +1621,7 @@ void music_tick(void)
         nav_home();
     }
     if (s_open && home_wanted()) s_as_home = true;   // opened by hand while it plays: home all the same
+    if (s_d->nr) follow_playing();
     bsp_display_lock(-1);
     take_pics();
     // a list scrolling (finger or flick) redraws over the 3x backdrop every frame: hidden then too

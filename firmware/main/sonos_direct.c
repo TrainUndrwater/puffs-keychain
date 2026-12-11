@@ -506,6 +506,13 @@ static bool play_group(const sp_zone_t *c)
 }
 
 bool sd_nothing_loaded(void) { return s_empty; }
+bool sd_select(const char *name)
+{
+    if (!name || !*name || !sd_refresh(false) || !zone(name)) return false;
+    snprintf(s_room, sizeof(s_room), "%s", zone(name)->name);
+    cache_save();
+    return true;
+}
 const char *sd_room(void) { const sp_zone_t *z = room(); return z ? z->name : s_room; }
 bool sd_refused(void) { return s_err[0] != 0; }
 

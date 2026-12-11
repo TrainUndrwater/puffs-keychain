@@ -84,3 +84,12 @@ bool music_keep_on_close(size_t largest_free, size_t pair)
 {
     return largest_free > pair && largest_free - pair > MUSIC_KEEP_ABOVE;
 }
+
+// Sonos playing anywhere counts (owner, 11 Dec 11:43): the chosen group is idle but another plays,
+// so the keychain follows it. The first playing room that leads its group; -1 = no need.
+int music_pick_playing(const bool *playing, const bool *leads, const bool *selected, int n)
+{
+    for (int i = 0; i < n; i++) if (selected[i] && playing[i]) return -1;   // the chosen group plays
+    for (int i = 0; i < n; i++) if (playing[i] && leads[i]) return i;
+    return -1;
+}

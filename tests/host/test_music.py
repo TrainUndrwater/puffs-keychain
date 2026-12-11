@@ -306,12 +306,33 @@ class Logic(unittest.TestCase):
         self.assertFalse(f(b"", -1))
         self.assertFalse(f(None, -1))
         t = body(MUSIC, "void music_tick(void)")
-        self.assertIn("home && awake && !talk_busy() && home_wanted()", t)   # wake, idle return, leaving an app
+        self.assertIn("home && !talk_busy() && home_wanted()", t)            # wake, idle return, leaving an app
         self.assertIn("nav_home();", t)                                        # stopped: back to the pal
         self.assertIn("app_idle_ms() > 30000", t)                              # never while you're using it
         self.assertIn("(s_panel && !(s_panel == s_music && music_is_home()))", NAV)   # the idle return leaves it alone
         w = MUSIC[MUSIC.index("static int64_t next_home;"):]
         self.assertIn("next_home = now_ms() + 15000;", w[:400])                # on the pal: asked every 15 s
+
+    def test_dozing_with_sonos_playing_shows_now_playing(self):
+        # owner, 11 Dec 11:43: the sleeping pal showed while Sonos played
+        self.assertIn("if (!nav_chat_open() && !music_is_home()) nav_home();", MAIN)   # dozes on Now playing
+        t = body(MUSIC, "void music_tick(void)")
+        self.assertNotIn("awake", t)                       # opens while dozing too
+        self.assertIn("s_home_idle = home && !s_open;", t) # the 15 s check runs while dozing
+
+    def test_sonos_playing_anywhere_counts(self):
+        f = self.lib.music_pick_playing
+        f.restype = ctypes.c_int
+        B = ctypes.c_bool * 4
+        # chosen: Bedroom (idle); Office leads a playing group, Move plays with it
+        self.assertEqual(f(B(False, True, True, False), B(True, True, False, True), B(True, False, False, False), 4), 1)
+        self.assertEqual(f(B(True, True, False, False), B(True, True, True, True), B(True, False, False, False), 4), -1)  # chosen plays
+        self.assertEqual(f(B(False, False, False, False), B(True, True, True, True), B(True, False, False, False), 4), -1)
+        self.assertIn("|| s_d->any_playing", body(MUSIC, "static bool home_wanted(void)"))
+        fp = body(MUSIC, "static void follow_playing(void)")
+        self.assertIn("app_idle_ms() < 30000", fp)          # not while you're using it
+        self.assertIn('post_job(J_ROOM, "select"', fp)
+        self.assertIn('!strcmp(j.a, "select") && sd_ready() && sd_select(j.v)', MUSIC)
 
     def test_backdrop_behind_every_page(self):
         b = MUSIC[MUSIC.index("s_panel = panel;"):]

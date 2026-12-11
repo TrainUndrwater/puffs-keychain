@@ -22,6 +22,7 @@ bool sd_toggle_room(const char *name);              // Speakers: in or out of th
 // group: "Office|Bedroom|...", the rooms it played on together; they're brought back together
 // with room's group first (rooms that are gone skipped; volume never touched). "" = just room.
 bool sd_play(const char *uri, const char *meta, const char *room, const char *group);
+bool sd_select(const char *name);   // the keychain controls this room's group now
 const char *sd_room(void);      // the room the keychain controls (what errors name)
 bool sd_nothing_loaded(void);     // the last Play found nothing to play (empty queue): replay a Recent entry
 bool sd_refused(void);            // the last request was answered with a refusal (not just unreachable)
