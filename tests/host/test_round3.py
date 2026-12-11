@@ -21,22 +21,23 @@ def body(src, start, end="\n}\n"):
 
 
 class DrawerGap(unittest.TestCase):
-    """10:28: 14 px between an icon and its name, and the next row 16 px clear of the name."""
+    """6:29: 8 px of black between an icon and its name, 28 px from the name to the next row.
+    Measured on the keychain's screenshot at 10:39 with the name's box 14 px under the
+    icon: icon ends 296, letters 319-339, next row's icon starts 354 (22 px above the
+    name, 14 below). Moving the box up 14 px gives 8 and 28."""
     def test_gaps(self):
         off = int(re.search(r"at\(l, cx, cy \+ 50 \+ (\d+) \+ 18\);", NAV).group(1))
         pitch = int(re.search(r"#define APPS_ROW\(r\)\s+\(271 - APPS_GRID_Y \+ \(r\) \* (\d+)\)", NAV).group(1))
-        lh = int(re.search(r"\.line_height = (\d+)", FONT28).group(1))
-        label_top = 50 + off                  # centre at 50 + off + lh/2, box lh tall
-        label_bottom = label_top + lh
-        self.assertEqual(label_top - 50, 14)                   # icon bottom to name
-        self.assertGreaterEqual((pitch - 50) - label_bottom, 16)   # name to next row's icon
+        icon_end, ink_top, ink_end, next_icon = 296, 319 - (14 - off), 339 - (14 - off), 354 + (pitch - 166)
+        self.assertEqual(ink_top - icon_end - 1, 8)
+        self.assertEqual(next_icon - ink_end - 1, 28)
         self.assertIn("LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_EVENT_BUBBLE", NAV)   # the drawer scrolls
 
 
 class Cards(unittest.TestCase):
     def test_mockup_values(self):   # 10:26: the approved mockup, 1:1
         self.assertRegex(WATCH, r"#define CARD_W\s+386")
-        self.assertRegex(WATCH, r"#define CARD_GAP 10")
+        self.assertRegex(WATCH, r"#define CARD_GAP 16")   # 6:31: more room between alerts
         cols = body(WATCH, "static uint32_t alert_colour(")
         for t, c in (("invite", "0xFF6B5E"), ("reply", "0x4DA3FF"), ("todo", "0x4CD97B"), ("watch", "0xC08CFF")):
             self.assertIn(c, cols)
@@ -44,8 +45,8 @@ class Cards(unittest.TestCase):
         card = body(WATCH, "static void alert_card(")
         self.assertIn("box(slot, CARD_W, LV_SIZE_CONTENT, 22, AC_FILL)", card)
         for v in ("pad_top(c, 12, 0)", "pad_bottom(c, 13, 0)", "pad_hor(c, 16, 0)", "pad_row(c, 4, 0)",
-                  "&inter_semibold_15, AC_GREY, alert_source(w)", "&inter_regular_15, AC_GREY, alert_time(",
-                  "&inter_regular_20, AC_TEXT, w->question", "LV_ALIGN_LEFT_MID, 22 + 8, 0"):
+                  "CARD_HEAD_FONT, AC_GREY, alert_source(w)", "CARD_TIME_FONT, AC_GREY, alert_time(",
+                  "CARD_FONT, AC_TEXT, w->question", "LV_ALIGN_LEFT_MID, 22 + 8, 0"):
             self.assertIn(v, card)
         self.assertIn("#define AC_FILL   0x2C2C2E", WATCH)
         self.assertIn("#define AC_GREY   0xA8A8AD", WATCH)
@@ -102,7 +103,7 @@ class Cards(unittest.TestCase):
         self.assertIn("stack_backdrop(false);", body(WATCH, "static void close_all(void)\n{"))
 
     def test_alerts_dim_lighter_than_chat(self):   # 10:30: see the pal through it
-        self.assertIn("#define STACK_BG_KEEP 166", WATCH)   # 65% of the light: 35% darker
+        self.assertIn("#define STACK_BG_KEEP 218", WATCH)   # 6:31: 15% darker, the pal visible
         self.assertIn("avatar_pal_blur_keep(s_stack_bg_px, 466, STACK_BG_KEEP)", WATCH)
         self.assertIn("return avatar_pal_blur_keep(dst, S, 128); }   // the chat: 50%", AVATAR)
         keep = lambda v, k: (v * 256 * 256 * k) >> 24   # the scale step, as written, for a flat colour v
@@ -112,6 +113,13 @@ class Cards(unittest.TestCase):
     def test_quiet_switch(self):   # 10:31: nothing aloud overnight
         q = body(NAV, '    if (!strcmp(what, "quiet") || !strcmp(what, "loud")) {', "\n    }\n")
         self.assertIn('audio_set_incognito(!strcmp(what, "quiet"));', q)
+
+    def test_alert_text_two_points_up(self):   # 6:31: all text +2, cards 88% so the pal shows
+        for d in ("#define CARD_FONT (&inter_regular_22)", "#define CARD_HEAD_FONT (&inter_semibold_17)",
+                  "#define CARD_TIME_FONT (&inter_regular_17)", "#define CARD_OPA 224", "lv_obj_set_style_bg_opa(c, CARD_OPA, 0);"):
+            self.assertIn(d, WATCH)
+        cm = (ROOT / "firmware/main/CMakeLists.txt").read_text()
+        self.assertIn('"inter_regular_17.c" "inter_semibold_17.c"', cm)
 
     def test_red_shrinks_with_its_slot(self):   # 10:27: red spilled over the cards sliding up
         sh = body(WATCH, "static void slot_h(", "\n}\n")

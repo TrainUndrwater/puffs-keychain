@@ -35,9 +35,10 @@ LV_FONT_DECLARE(inter_semibold_20);
 LV_FONT_DECLARE(inter_semibold_26);
 LV_FONT_DECLARE(inter_semibold_22);
 LV_FONT_DECLARE(inter_regular_22);
-LV_FONT_DECLARE(inter_regular_20);
 LV_FONT_DECLARE(inter_regular_15);
 LV_FONT_DECLARE(inter_semibold_15);
+LV_FONT_DECLARE(inter_regular_17);
+LV_FONT_DECLARE(inter_semibold_17);
 LV_FONT_DECLARE(inter_regular_28);
 LV_FONT_DECLARE(inter_bold_28);
 
@@ -702,7 +703,11 @@ static void every_cycle_cb(lv_event_t *e)
 // one sideways: it follows the finger over red with a bin; let go past half its width
 // and it flies off, is cleared, and the cards below slide up; under half it springs back.
 #define CARD_W   386   // x 40..426, the mockup's column
-#define CARD_GAP 10   // the mockup's gap (owner, 11 Dec 10:26)
+#define CARD_GAP 16   // more room between alerts (owner, 11 Dec 6:31; was the mockup's 10)
+#define CARD_FONT (&inter_regular_22)   // all alert text 2 pt up (owner, 11 Dec 6:31; was 20 and 15)
+#define CARD_HEAD_FONT (&inter_semibold_17)
+#define CARD_TIME_FONT (&inter_regular_17)
+#define CARD_OPA 224   // 88%: the blurred pal shows a little through the cards (6:31)
 #define COL_DEL  0xFF3B30
 static struct { lv_obj_t *c; lv_point_t p0; int dx; bool h, v; } s_cd;
 static char s_clear_id[24];
@@ -967,7 +972,8 @@ static void alert_card(lv_obj_t *parent, const witem_t *w)
     lv_obj_add_flag(rv, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
     lv_obj_t *bin = label(rv, &lv_font_montserrat_28, 0xFFFFFF, LV_SYMBOL_TRASH);
     lv_obj_align(bin, LV_ALIGN_LEFT_MID, 24, 0);
-    lv_obj_t *c = box(slot, CARD_W, LV_SIZE_CONTENT, 22, AC_FILL);   // opaque: nothing shows through it
+    lv_obj_t *c = box(slot, CARD_W, LV_SIZE_CONTENT, 22, AC_FILL);
+    lv_obj_set_style_bg_opa(c, CARD_OPA, 0);
     lv_obj_remove_flag(c, LV_OBJ_FLAG_GESTURE_BUBBLE);   // a sideways drag is the card's, not "close"
     lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_transform_pivot_x(c, LV_PCT(50), 0);
@@ -979,23 +985,23 @@ static void alert_card(lv_obj_t *parent, const witem_t *w)
     lv_obj_set_style_pad_row(c, 4, 0);   // 4 px under the header
     int tw = CARD_W - 2 * 16;
     // header: icon, 8 px, the source; the time at the right
-    lv_obj_t *hd = box(c, tw, 22, 0, 0);
+    lv_obj_t *hd = box(c, tw, 24, 0, 0);
     lv_obj_set_style_bg_opa(hd, LV_OPA_TRANSP, 0);
     lv_obj_add_flag(hd, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_OVERFLOW_VISIBLE);
     lv_obj_t *ic = alert_icon(hd, w->type);
     lv_obj_align(ic, LV_ALIGN_LEFT_MID, 0, 0);
-    lv_obj_t *src = label(hd, &inter_semibold_15, AC_GREY, alert_source(w));
+    lv_obj_t *src = label(hd, CARD_HEAD_FONT, AC_GREY, alert_source(w));
     lv_obj_align(src, LV_ALIGN_LEFT_MID, 22 + 8, 0);
-    lv_obj_t *tm = label(hd, &inter_regular_15, AC_GREY, alert_time(w->age, a, sizeof(a)));
+    lv_obj_t *tm = label(hd, CARD_TIME_FONT, AC_GREY, alert_time(w->age, a, sizeof(a)));
     lv_obj_align(tm, LV_ALIGN_RIGHT_MID, 0, 0);
     // the words: two lines at most
-    lv_obj_t *q = label(c, &inter_regular_20, AC_TEXT, w->question);
+    lv_obj_t *q = label(c, CARD_FONT, AC_TEXT, w->question);
     lv_obj_set_width(q, tw);
     lv_label_set_long_mode(q, LV_LABEL_LONG_MODE_DOTS);
     {
         lv_point_t sz;
-        int lh = lv_font_get_line_height(&inter_regular_20);
-        lv_text_get_size(&sz, w->question, &inter_regular_20, 0, 0, tw, LV_TEXT_FLAG_NONE);
+        int lh = lv_font_get_line_height(CARD_FONT);
+        lv_text_get_size(&sz, w->question, CARD_FONT, 0, 0, tw, LV_TEXT_FLAG_NONE);
         if (sz.y > 2 * lh) lv_obj_set_height(q, 2 * lh);
     }
     char *id = strdup(w->id);
@@ -1044,7 +1050,7 @@ static void dt_tick(lv_timer_t *t)
 
 // Behind the stack: the pal, blurred and darkened (the chat's backdrop, owner 11 Dec 9:33),
 // one still taken as it opens; freed when it closes.
-#define STACK_BG_KEEP 166   // 35% darker, not the chat's 50%: the pal reads clearly (owner, 11 Dec 10:30)
+#define STACK_BG_KEEP 218   // 15% darker (the chat: 50%): the pal reads clearly behind the cards (owner, 11 Dec 10:30, 6:31)
 static lv_obj_t *s_stack_bg;
 static lv_image_dsc_t s_stack_bg_dsc;
 static uint16_t *s_stack_bg_px;

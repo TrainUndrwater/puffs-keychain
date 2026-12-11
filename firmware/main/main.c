@@ -177,6 +177,33 @@ static void rest_show(bool on)   // display lock held
     }
 }
 
+// The screen code waits for the display lock. A freeze on battery (11 Dec 6:27,
+// 20 s stuck in 'screen'; and 9 Dec) left no clue which side held it. Wait the
+// same way, but after 2 s write down that the lock was busy and whether LVGL was
+// still drawing (busy = contention; not drawing = the LVGL side stuck), so the
+// card's events.log says over Wi-Fi what the USB log would have.
+static volatile uint32_t s_frames_total;   // every render that drew something, never reset
+// It gives up after 2 s and the step is tried again on the next pass, so the loop
+// (buttons, Wi-Fi, the mic) keeps going; only if the lock stays busy 20 s in a row
+// does it restart, as the freeze guard would, saying why.
+static int s_lock_misses;
+static bool screen_lock(const char *where)
+{
+    STAGE("screen:lock");
+    uint32_t drawn0 = s_frames_total;
+    bool ok = bsp_display_lock(2000) == ESP_OK;
+    STAGE("screen");
+    if (ok) { s_lock_misses = 0; return true; }
+    storage_event("screen: display lock busy 2 s at %s; LVGL drew %u frames meanwhile",
+                  where, (unsigned)(s_frames_total - drawn0));
+    if (++s_lock_misses >= 10) {
+        storage_event("screen: display lock busy 20 s: restarting");
+        esp_restart();
+    }
+    s_loop_at = esp_timer_get_time();   // waiting on purpose, not frozen
+    return false;
+}
+
 static void screen_wake(void)
 {
     s_last_activity = now_ms();
@@ -186,7 +213,7 @@ static void screen_wake(void)
     }
     // Panel commands share the QSPI bus with frame transfers: send them under
     // the display lock, or a command lands mid-frame and leaves a torn band.
-    if (s_screen != SCREEN_AWAKE) bsp_display_lock(-1);
+    if (s_screen != SCREEN_AWAKE && !screen_lock("wake")) return;   // next pass tries again
     if (s_screen == SCREEN_OFF) { rest_show(false); bsp_display_backlight_on(); }
     if (s_screen != SCREEN_AWAKE) {
         board_display_idle(false);   // back to full color
@@ -213,7 +240,7 @@ static void screen_maybe_sleep(bool busy)
     int64_t idle = now_ms() - s_last_activity;
     if (s_screen == SCREEN_AWAKE && idle > CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000) {
         if (!nav_chat_open()) nav_home();   // doze on the home screen; an open chat stays (owner, 10 Dec)
-        bsp_display_lock(-1);
+        if (!screen_lock("doze")) return;
         int doze_pct = LV_MAX(3, CONFIG_PUFFS_SLEEP_BRIGHTNESS * nav_brightness() / 100);   // doze dims relative to the slider
         bsp_display_brightness_set(doze_pct);
 #if CONFIG_PUFFS_DOZE_8_COLOR
@@ -230,7 +257,7 @@ static void screen_maybe_sleep(bool busy)
 #endif
     } else if (s_screen == SCREEN_DOZING && CONFIG_PUFFS_SCREEN_OFF_SEC > 0 &&
                idle > (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC + (s_on_battery ? BATTERY_DOZE_SEC : CONFIG_PUFFS_SCREEN_OFF_SEC)) * 1000) {
-        bsp_display_lock(-1);
+        if (!screen_lock("dark")) return;
         if (s_on_battery) {   // dark but for the green dot, as dim as the panel goes
             rest_show(true);
             bsp_display_brightness_set(6);   // 1% was too dim to see
@@ -267,7 +294,7 @@ static void show_status_line(void)
 
 
 static volatile int s_frames_drawn;   // renders that drew something (perf log)
-static void frame_drawn_cb(lv_event_t *e) { (void)e; s_frames_drawn++; }
+static void frame_drawn_cb(lv_event_t *e) { (void)e; s_frames_drawn++; s_frames_total++; }
 // which areas get redrawn (perf log): the 4 most frequent rectangles per 10 s
 #define INV_SLOTS 12
 static struct { int16_t x1, y1, x2, y2; int n; } s_inv[INV_SLOTS];

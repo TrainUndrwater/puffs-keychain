@@ -565,7 +565,10 @@ static lv_obj_t *icon_tile(int i, int cx, int cy, const lv_image_dsc_t *img, con
     lv_obj_add_event_cb(t, tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     add_squish(t);
     lv_obj_t *l = label(par, APP_LABEL_FONT, 0xF2F2F2, name);   // was SemiBold 16 (owner, 11 Dec 7:39: "still the old size")
-    at(l, cx, cy + 50 + 14 + 18);   // 14 px under the icon (owner, 11 Dec 10:28: "too cluttered")
+    // the label's box starts right at the icon's bottom; Inter 28's letters sit 8 px
+    // into it, so 8 px of black between icon and name, 28 px to the next row's icon
+    // (owner, 11 Dec 6:29: less space above the name, more under it)
+    at(l, cx, cy + 50 + 0 + 18);
     return t;
 }
 
