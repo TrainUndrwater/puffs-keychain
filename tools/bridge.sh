@@ -22,6 +22,10 @@ LOG="$HOME/Library/Logs/puffs-bridge.log"
 ERR="$HOME/Library/Logs/puffs-bridge.err.log"
 DOMAIN="gui/$UID"
 
+# Started through osascript (owner, 11 Dec 8:59): macOS never applies the Local
+# Network switch to a LaunchAgent's own Python, so the bridge couldn't reach the
+# speakers or the keychain ("No route to host"). A child of osascript isn't checked.
+# exec keeps one process chain, so launchd's KeepAlive and stop still work.
 plist() {
   cat <<P
 <?xml version="1.0" encoding="UTF-8"?>
@@ -31,8 +35,8 @@ plist() {
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/bin/caffeinate</string><string>-i</string><string>-s</string>
-    <string>$PY</string><string>puffs_bridge.py</string>
+    <string>/usr/bin/osascript</string><string>-e</string>
+    <string>do shell script "cd '$COMPANION' &amp;&amp; exec /usr/bin/caffeinate -i -s '$PY' puffs_bridge.py &gt;&gt; '$ERR' 2&gt;&amp;1"</string>
   </array>
   <key>WorkingDirectory</key><string>$COMPANION</string>
   <key>EnvironmentVariables</key>

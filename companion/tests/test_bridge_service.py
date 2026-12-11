@@ -43,7 +43,12 @@ class LaunchAgent(unittest.TestCase):
                              capture_output=True, text=True, check=True).stdout
         import plistlib
         p = plistlib.loads(out.encode())
-        self.assertEqual(p["ProgramArguments"][:3], ["/usr/bin/caffeinate", "-i", "-s"])
+        # through osascript: macOS's Local Network check blocked the LaunchAgent's own
+        # Python from the speakers and the keychain (owner chose this, 11 Dec 8:59)
+        self.assertEqual(p["ProgramArguments"][:2], ["/usr/bin/osascript", "-e"])
+        script = p["ProgramArguments"][2]
+        self.assertIn("exec /usr/bin/caffeinate -i -s '/p' puffs_bridge.py >> '/e' 2>&1", script)
+        self.assertTrue(script.startswith('do shell script "cd \'/c\' && '))
         self.assertEqual(p["ProcessType"], "Interactive")   # no App Nap, normal priority
         self.assertTrue(p["RunAtLoad"])
         # launchd's PATH has no Homebrew: whisper-cli wasn't found and the bridge exited (11 Dec 7:28)
