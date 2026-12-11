@@ -270,8 +270,8 @@ class SourceGuards(unittest.TestCase):
                    "cleanup afterwards. Want me to add it to your calendar and reply that you can help?")
         self.assertGreater(size, len(fixture.encode()) * 2, "room for a long question")
         # the whole question goes into the chat, which scrolls (owner, 11 Dec 6:18)
-        self.assertIn('char id[24] = "", q[640];', watch)
-        self.assertIn('nav_chat_alert(id, q, "No", "Yes")', watch)
+        self.assertIn('char id[24] = "", q[640], type[10] = "";', watch)
+        self.assertIn('nav_chat_alert3(id, q, no, yes, "Ask")', watch)
         self.assertIn("#define WBUF 16384", watch)                  # twelve whole items still parse
 
     def test_empty_draft_turn_adds_nothing(self):
