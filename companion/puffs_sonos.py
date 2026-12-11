@@ -122,22 +122,48 @@ def kind_of(uri: str, cls: str = "") -> str:
     return "playlist"
 
 
-def queue_alt(uri: str, meta: str) -> tuple[str, str] | None:
+def queue_alts(uri: str, meta: str) -> list[tuple[str, str]]:
     """The link Sonos reports while an Apple Music album or playlist plays (x-rincon-cpcontainer:
-    00040000album%3a123?sid=204&flags=0&sn=8) is one it may refuse to queue again (11 Dec 9:36:
-    AddURIToQueue said 500). The form it takes: x-rincon-cpcontainer:1004206calbum%3a123, the
-    metadata's item id to match. None when there's no other form to try. (Same as sp_queue_alt.)"""
+    00040000album%3a123?sid=204&flags=0&sn=1) is one it refuses to queue again (11 Dec 9:36 and
+    10:07: AddURIToQueue said 500). The forms Sonos stores in its own favorites, to try in turn:
+    1004206calbum%3a123?sid=204&flags=8300&sn=1, then without the ?.... The metadata's item id is
+    changed to match. Empty when there's no other form. (Same as sp_queue_alt.)"""
     p = "x-rincon-cpcontainer:"
     if not uri.startswith(p) or not re.search(r"[?&]sid=204(?!\d)", uri):
-        return None
+        return []
     ident = uri[len(p):]
     old = ident.split("?")[0]
     rest = old[8:]
     key = "1004206c" if rest.startswith("album") else "1006206c" if rest.startswith("playlist") else ""
     if not key or old.startswith(key):
-        return None
+        return []
     item = key + rest
-    return p + item, (meta or "").replace(old, item, 1)
+    meta2 = (meta or "").replace(old, item, 1)
+    sn = re.search(r"[?&]sn=(\d+)", uri)
+    out = [(f"{p}{item}?sid=204&flags=8300&sn={sn.group(1)}", meta2)] if sn else []
+    return out + [(p + item, meta2)]
+
+
+def queue_alt(uri: str, meta: str) -> tuple[str, str] | None:
+    alts = queue_alts(uri, meta)
+    return alts[0] if alts else None
+
+
+def friendly(e: Exception, path: str, action: str = "", room: str = "") -> str:
+    """A short line for the glass in place of "AddURIToQueue: speaker said 500" (11 Dec 10:07).
+    The details go to the log."""
+    on = f" on {room}" if room else ""
+    msg = str(e)
+    if "didn't answer" in msg or "No Sonos" in msg:
+        return "The speakers didn't answer"
+    if path == "/music/play":
+        return f"Couldn't play that{on}"
+    if path == "/music/room":
+        return f"Couldn't change speakers{on}"
+    what = {"toggle": "play", "play": "play", "pause": "pause", "next": "skip", "prev": "go back",
+            "vol": "change the volume", "svol": "change the volume", "shuffle": "change shuffle",
+            "repeat": "change repeat"}.get(action, "do that")
+    return f"Couldn't {what}{on}"
 
 
 def didl_for(title: str, item_id: str, cls: str, desc: str) -> str:
@@ -423,6 +449,14 @@ class Sonos:
     def coordinator(self, z: dict) -> dict:
         return next((c for c in self.zones if c["uuid"] == z["coord"]), z)
 
+    def room_name(self) -> str:
+        """The controlled room's name, or "" (never raises: it's for error lines)."""
+        try:
+            z = self.room()
+        except Exception:
+            return ""
+        return z["name"] if z else ""
+
     def room(self) -> dict | None:
         """The room the keychain controls: the one chosen, else one that's playing, else the default."""
         z = self.zone(self.state.get("room", ""))
@@ -698,12 +732,17 @@ class Sonos:
                 return int(r.get("FirstTrackNumberEnqueued") or 1)
             try:
                 first = add(uri, meta)
-            except SonosError:
-                alt = queue_alt(uri, meta)
-                if not alt:
-                    raise
-                self.log("music: replay: trying the queueable form of that link")
-                first = add(*alt)
+            except SonosError as e:
+                first, last = 0, e
+                for k, alt in enumerate(queue_alts(uri, meta)):
+                    self.log(f"music: replay: {e}; trying the queueable form {k + 1} of that link")
+                    try:
+                        first = add(*alt)
+                        break
+                    except SonosError as e2:
+                        last = e2
+                if not first:
+                    raise last
             if first > 1:   # the songs that were there before
                 self._avt(z, "RemoveTrackRangeFromQueue", [("UpdateID", 0), ("StartingIndex", 1), ("NumberOfTracks", first - 1)])
             self._avt(z, "SetAVTransportURI", [("CurrentURI", f"x-rincon-queue:{c['uuid']}#0"),

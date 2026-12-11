@@ -621,8 +621,8 @@ bool sd_play(const char *uri, const char *meta)
         int first = enqueue(c, uri, meta, a, sizeof(a));
         if (!first) {   // the form Sonos reports isn't always one it takes back: the queueable one
             static char uri2[300], meta2[META_CAP / 2];
-            if (sp_queue_alt(uri, meta, uri2, sizeof(uri2), meta2, sizeof(meta2))) {
-                ESP_LOGI(TAG, "replay: trying the queueable form of that link");
+            for (int k = 0; !first && sp_queue_alt(uri, meta, k, uri2, sizeof(uri2), meta2, sizeof(meta2)); k++) {
+                ESP_LOGI(TAG, "replay: trying the queueable form %d of that link", k + 1);
                 first = enqueue(c, uri2, meta2, a, sizeof(a));
             }
         }

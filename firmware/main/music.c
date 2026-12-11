@@ -332,6 +332,16 @@ static bool newest_recent(char *id, size_t n)
     return ok;
 }
 
+// a speaker's refusal, as a plain line on Now playing until the next update (details in the log)
+static void refused_line(const char *what)
+{
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    snprintf(s_d->now.error, sizeof(s_d->now.error), "%s%s%s", what, *s_d->now.room ? " on " : "", s_d->now.room);
+    s_d->now.ok = false;
+    s_d->fresh_now = true;
+    xSemaphoreGive(s_mu);
+}
+
 // now playing, straight from the speakers; false = they can't be reached (ask the Mac)
 static bool direct_state(char *buf)
 {
@@ -398,7 +408,12 @@ static void worker(void *arg)
                     }
                     if (ok && !strcmp(j.a, "vol")) ESP_LOGD(TAG, "vol: speakers directly, done");   // a drag sends many
                     else ESP_LOGI(TAG, "%s: speakers directly, %s", j.a, ok ? "done" : sd_refused() ? "refused" : "no answer");
-                    if (ok || sd_refused()) { direct = true; n = direct_state(buf) ? 1 : 0; break; }
+                    if (ok || sd_refused()) {
+                        direct = true;
+                        n = direct_state(buf) ? 1 : 0;
+                        if (!ok) refused_line(!strcmp(j.a, "toggle") || !strcmp(j.a, "play") ? "Couldn't play" : "Couldn't do that");
+                        break;
+                    }
                 }
                 ESP_LOGI(TAG, "%s: through the Mac", j.a);
                 snprintf(path, sizeof(path), "/music/act?a=%s&v=%s", j.a, j.v);
@@ -412,6 +427,7 @@ static void worker(void *arg)
                     if (ok || sd_refused()) {   // refused: the Mac would only be refused too
                         direct = true;
                         n = direct_state(buf) ? 1 : 0;
+                        if (!ok) refused_line("Couldn't play that");
                         post_job(J_RECENTS, NULL, NULL);   // the Mac notes it, if it's up
                         break;
                     }

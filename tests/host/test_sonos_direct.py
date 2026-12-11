@@ -148,25 +148,35 @@ class Parse(unittest.TestCase):
         self.assertEqual(out.value, b"")
 
     def test_queue_alt(self):
+        # the link the recents logger stored for the album that failed on Theater 11 Dec 10:07
+        # (Apple Music; the account number replaced by 1 for the public repo)
         L = self.lib
         L.sp_queue_alt.restype = ctypes.c_bool
-        album = b"x-rincon-cpcontainer:00040000album%3a1650183273?sid=204&flags=0&sn=8"
-        meta = '<DIDL-Lite><item id="00040000album%3a1650183273" parentID="-1"><dc:title>P</dc:title></item></DIDL-Lite>'
+        album = b"x-rincon-cpcontainer:00040000album%3a1650183273?sid=204&flags=0&sn=1"
+        meta = (FIX / "sonos_recent_album_didl.xml").read_bytes()
         u, m = self.buf(n=300), self.buf(n=2048)
-        self.assertTrue(L.sp_queue_alt(album, meta.encode(), u, 300, m, 2048))
-        self.assertEqual(u.value, b"x-rincon-cpcontainer:1004206calbum%3a1650183273")
+        self.assertTrue(L.sp_queue_alt(album, meta, 0, u, 300, m, 2048))
+        self.assertEqual(u.value, b"x-rincon-cpcontainer:1004206calbum%3a1650183273?sid=204&flags=8300&sn=1")
         self.assertIn(b'item id="1004206calbum%3a1650183273"', m.value)
-        self.assertTrue(L.sp_queue_alt(b"x-rincon-cpcontainer:00040000playlist%3apl.ab?sid=204", b"", u, 300, m, 2048))
-        self.assertEqual(u.value, b"x-rincon-cpcontainer:1006206cplaylist%3apl.ab")
+        self.assertIn(b"SA_RINCON52231_X_#Svc52231-0-Token", m.value)
+        self.assertIn(b"object.container.album.musicAlbum", m.value)
+        self.assertTrue(L.sp_queue_alt(album, meta, 1, u, 300, m, 2048))
+        self.assertEqual(u.value, b"x-rincon-cpcontainer:1004206calbum%3a1650183273")
+        self.assertFalse(L.sp_queue_alt(album, meta, 2, u, 300, m, 2048))
+        self.assertTrue(L.sp_queue_alt(b"x-rincon-cpcontainer:00040000playlist%3apl.ab?sid=204&flags=0&sn=1", b"", 0, u, 300, m, 2048))
+        self.assertEqual(u.value, b"x-rincon-cpcontainer:1006206cplaylist%3apl.ab?sid=204&flags=8300&sn=1")
         for no in (b"x-rincon-cpcontainer:1004206calbum%3a1?sid=204",     # already queueable
                    b"x-rincon-cpcontainer:00040000album%3a1?sid=12",      # not Apple Music
                    b"x-sonosapi-stream:s1?sid=254"):
-            self.assertFalse(L.sp_queue_alt(no, b"", u, 300, m, 2048), no)
-        # the Python bridge does the same
+            self.assertFalse(L.sp_queue_alt(no, b"", 0, u, 300, m, 2048), no)
+            self.assertFalse(L.sp_queue_alt(no, b"", 1, u, 300, m, 2048), no)
+        # the Mac's bridge tries the same forms in the same order
         import sys
         sys.path.insert(0, str(FW.parents[1] / "companion"))
         import puffs_sonos
-        self.assertEqual(puffs_sonos.queue_alt(album.decode(), meta)[0], "x-rincon-cpcontainer:1004206calbum%3a1650183273")
+        self.assertEqual([a for a, _ in puffs_sonos.queue_alts(album.decode(), meta.decode())],
+                         ["x-rincon-cpcontainer:1004206calbum%3a1650183273?sid=204&flags=8300&sn=1",
+                          "x-rincon-cpcontainer:1004206calbum%3a1650183273"])
 
     def test_recents_json_read_in_place(self):
         js = (FIX / "sonos_recents.json").read_text()
@@ -174,7 +184,7 @@ class Parse(unittest.TestCase):
         L.sp_json_item_str.restype = ctypes.c_bool
         out = self.buf(n=2048)
         self.assertTrue(L.sp_json_item_str(js.encode(), b"r2", b"uri", out, 2048))
-        self.assertEqual(out.value, b"x-rincon-cpcontainer:1006206cplaylist%3apl.b?sid=204&flags=8300&sn=8")
+        self.assertEqual(out.value, b"x-rincon-cpcontainer:1006206cplaylist%3apl.b?sid=204&flags=8300&sn=1")
         self.assertTrue(L.sp_json_item_str(js.encode(), b"r2", b"meta", out, 2048))
         self.assertEqual(out.value.decode(), '<DIDL-Lite><item id="1006206cplaylist%3apl.b"><dc:title>Caf\u00e9 "B"</dc:title></item></DIDL-Lite>')
         self.assertFalse(L.sp_json_item_str(js.encode(), b"r", b"uri", out, 2048))     # "r" is not "r1"
@@ -248,7 +258,7 @@ class Rules(unittest.TestCase):
         body = self.SD[i:self.SD.index("\n}\n", i)]
         self.assertNotIn("RemoveAllTracksFromQueue", self.SD)
         self.assertLess(body.index("enqueue(c, uri"), body.index("RemoveTrackRangeFromQueue"))
-        self.assertIn("sp_queue_alt(", body)
+        self.assertIn("sp_queue_alt(uri, meta, k,", body)
 
     def test_play_recovers_when_nothing_is_loaded(self):
         i = self.SD.index("static bool play_group(")

@@ -258,8 +258,9 @@ void sp_fault(const char *xml, char *code, size_t n)
     if (!sp_text(xml, "errorCode", code, n)) { if (n) code[0] = 0; }
 }
 
-bool sp_queue_alt(const char *uri, const char *meta, char *uri2, size_t un, char *meta2, size_t mn)
+bool sp_queue_alt(const char *uri, const char *meta, int k, char *uri2, size_t un, char *meta2, size_t mn)
 {
+    if (k < 0 || k > 1) return false;
     static const char *const P = "x-rincon-cpcontainer:";
     size_t pl = strlen(P);
     if (strncmp(uri, P, pl) || !sid_is(uri, "sid=", "204")) return false;   // Apple Music only (seen 11 Dec)
@@ -273,7 +274,11 @@ bool sp_queue_alt(const char *uri, const char *meta, char *uri2, size_t un, char
     char item[200];
     if (rl + 9 > sizeof(item)) return false;
     snprintf(item, sizeof(item), "%s%.*s", key, (int)rl, rest);
-    if ((size_t)snprintf(uri2, un, "%s%s", P, item) >= un) return false;
+    const char *sn = strstr(id, "sn=");
+    int snv = sn ? atoi(sn + 3) : -1;
+    if (k == 0 && snv < 0) return false;   // no account number to give it
+    if (k == 0) { if ((size_t)snprintf(uri2, un, "%s%s?sid=204&flags=8300&sn=%d", P, item, snv) >= un) return false; }
+    else if ((size_t)snprintf(uri2, un, "%s%s", P, item) >= un) return false;
     // the metadata's <item id="..."> -> the new id (its old id is the part of the link before "?")
     char old[200];
     size_t ol = strcspn(id, "?");

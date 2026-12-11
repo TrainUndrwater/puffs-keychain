@@ -1719,8 +1719,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     return js(music_device({"rooms": sonos.rooms(), "everywhere": sonos.everywhere()}))
                 return js(music_device(dict(sonos.summary(), hosts=sonos.hosts_known())))
             except puffs_sonos.SonosError as e:
-                log(f"music: {e}")
-                return js({"ok": False, "error": device_text(str(e))})
+                log(f"music: {e}")   # the details stay here; the glass gets a plain line
+                return js({"ok": False, "error": puffs_sonos.friendly(e, path, arg("a"), sonos.room_name())})
 
         # ------------------------------------------------ watching (puffs_watch)
         def _watch(self, method: str, path: str, q: dict):

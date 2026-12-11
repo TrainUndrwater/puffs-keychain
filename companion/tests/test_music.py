@@ -661,7 +661,7 @@ class DirectKeychain(Base):
 class PlayFix(Base):
     """11 Dec 9:36-9:37: a Recent replay cleared the queue, the add was refused (500), and every
     Play after it said 500 (UPnP 701: nothing loaded). Replays add first; Play recovers."""
-    ALBUM = "x-rincon-cpcontainer:00040000album%3a1650183273?sid=204&flags=0&sn=8"
+    ALBUM = "x-rincon-cpcontainer:00040000album%3a1650183273?sid=204&flags=0&sn=1"
     META = ('<DIDL-Lite><item id="00040000album%3a1650183273" parentID="-1" restricted="true"><dc:title>Piano</dc:title>'
             '<upnp:class>object.container.album.musicAlbum</upnp:class><desc id="cdudn" nameSpace="urn:schemas-rincon-com:'
             'metadata-1-0/">SA_RINCON52231_X_#Svc52231-0-Token</desc></item></DIDL-Lite>')
@@ -671,7 +671,8 @@ class PlayFix(Base):
 
     def test_refused_replay_leaves_the_queue_alone(self):
         self.s.topology()
-        self.fake.refuse = {self.ALBUM, "x-rincon-cpcontainer:1004206calbum%3a1650183273"}
+        self.fake.refuse = {self.ALBUM, "x-rincon-cpcontainer:1004206calbum%3a1650183273?sid=204&flags=0&sn=1".replace("flags=0", "flags=8300"),
+                            "x-rincon-cpcontainer:1004206calbum%3a1650183273"}
         with self.assertRaises(ps.SonosError) as e:
             self.s.play_entry(self.entry(), self.s.zone("Kitchen"))
         self.assertIn("UPnP 800", str(e.exception))
@@ -683,17 +684,37 @@ class PlayFix(Base):
         self.fake.refuse = {self.ALBUM}
         self.s.play_entry(self.entry(), self.s.zone("Kitchen"))
         adds = [c[2] for c in self.fake.calls if c[1] == "AddURIToQueue"]
-        self.assertEqual(html.unescape(adds[1]["EnqueuedURI"]), "x-rincon-cpcontainer:1004206calbum%3a1650183273")
+        self.assertEqual(html.unescape(adds[1]["EnqueuedURI"]), "x-rincon-cpcontainer:1004206calbum%3a1650183273?sid=204&flags=8300&sn=1")
         self.assertIn('item id="1004206calbum%3a1650183273"', html.unescape(adds[1]["EnqueuedURIMetaData"]))
         self.assertEqual(self.fake.state["10.9.9.11"], "PLAYING")
         self.assertTrue(any("queueable form" in l for l in self.logs))
 
     def test_queue_alt(self):
         self.assertIsNone(ps.queue_alt("x-rincon-cpcontainer:1006206cplaylist%3apl.x?sid=204", ""))
-        self.assertEqual(ps.queue_alt("x-rincon-cpcontainer:00040000playlist%3apl.x?sid=204&flags=0", "")[0],
-                         "x-rincon-cpcontainer:1006206cplaylist%3apl.x")
+        self.assertEqual(ps.queue_alt("x-rincon-cpcontainer:00040000playlist%3apl.x?sid=204&flags=0&sn=3", "")[0],
+                         "x-rincon-cpcontainer:1006206cplaylist%3apl.x?sid=204&flags=8300&sn=3")
+        self.assertEqual(len(ps.queue_alts("x-rincon-cpcontainer:00040000playlist%3apl.x?sid=204", "")), 1)   # no sn: bare only
         self.assertIsNone(ps.queue_alt("x-rincon-cpcontainer:00040000album%3a1?sid=12", ""))   # Spotify: not this
         self.assertIsNone(ps.queue_alt("x-sonosapi-stream:s1?sid=254", ""))
+
+    def test_second_form_tried_when_the_first_is_refused_too(self):
+        self.s.topology()
+        self.fake.refuse = {self.ALBUM, "x-rincon-cpcontainer:1004206calbum%3a1650183273?sid=204&flags=8300&sn=1"}
+        self.s.play_entry(self.entry(), self.s.zone("Kitchen"))
+        adds = [html.unescape(c[2]["EnqueuedURI"]) for c in self.fake.calls if c[1] == "AddURIToQueue"]
+        self.assertEqual(adds[-1], "x-rincon-cpcontainer:1004206calbum%3a1650183273")
+        self.assertEqual(self.fake.state["10.9.9.11"], "PLAYING")
+
+    def test_friendly_lines(self):
+        e = ps.SonosError("AddURIToQueue: speaker said 500 (UPnP 800)")
+        self.assertEqual(ps.friendly(e, "/music/play", "", "Theater"), "Couldn't play that on Theater")
+        self.assertEqual(ps.friendly(e, "/music/act", "toggle", "Theater"), "Couldn't play on Theater")
+        self.assertEqual(ps.friendly(e, "/music/act", "next", ""), "Couldn't skip")
+        self.assertEqual(ps.friendly(ps.SonosError("Play: speaker didn't answer (timed out)"), "/music/act", "play"),
+                         "The speakers didn't answer")
+        src = (Path(__file__).resolve().parents[1] / "puffs_bridge.py").read_text()
+        self.assertIn('puffs_sonos.friendly(e, path, arg("a"), sonos.room_name())', src)
+        self.assertNotIn('return js({"ok": False, "error": device_text(str(e))})', src)
 
     def test_play_with_nothing_loaded_goes_back_to_the_queue(self):
         self.s.topology()
