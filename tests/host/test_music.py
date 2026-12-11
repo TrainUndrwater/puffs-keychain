@@ -128,7 +128,7 @@ class Screens(unittest.TestCase):
         w = body(MUSIC, "static void worker(void *arg)")
         self.assertIn("if (n > 0 && parse_summary(buf) && j.k == J_WAKE && s_d->any_playing)", w)
         t = body(MUSIC, "void music_tick(void)")
-        self.assertIn("if (nav_on_home() && !talk_busy()) nav_open_music();", t)
+        self.assertIn("if (home && !talk_busy()) {", body(MUSIC, "void music_tick(void)"))
 
     def test_chat_card(self):
         self.assertIn("music_card_json(json) ? music_card_create(row, json) : weather_card_create(row, json)", NAV)
@@ -291,6 +291,50 @@ class Logic(unittest.TestCase):
 
     def test_recent_card_names_every_room(self):
         self.assertIn('"rooms" : "room"', MUSIC)
+
+    def test_home_is_now_playing_while_sonos_plays(self):
+        # owner, 11 Dec 11:26 (mockup v5)
+        f = self.lib.music_home_is_music
+        f.restype = ctypes.c_bool
+        f.argtypes = [ctypes.c_char_p, ctypes.c_int64]
+        self.assertTrue(f(b"playing", -1))
+        self.assertTrue(f(b"transitioning", -1))
+        self.assertTrue(f(b"paused", 0))
+        self.assertTrue(f(b"paused", 299_999))
+        self.assertFalse(f(b"paused", 300_000))      # paused 5 min: the pal again
+        self.assertFalse(f(b"stopped", -1))
+        self.assertFalse(f(b"", -1))
+        self.assertFalse(f(None, -1))
+        t = body(MUSIC, "void music_tick(void)")
+        self.assertIn("home && awake && !talk_busy() && home_wanted()", t)   # wake, idle return, leaving an app
+        self.assertIn("nav_home();", t)                                        # stopped: back to the pal
+        self.assertIn("app_idle_ms() > 30000", t)                              # never while you're using it
+        self.assertIn("(s_panel && !(s_panel == s_music && music_is_home()))", NAV)   # the idle return leaves it alone
+        w = MUSIC[MUSIC.index("static int64_t next_home;"):]
+        self.assertIn("next_home = now_ms() + 15000;", w[:400])                # on the pal: asked every 15 s
+
+    def test_backdrop_behind_every_page(self):
+        b = MUSIC[MUSIC.index("s_panel = panel;"):]
+        b = b[:b.index("build_vp(panel);")]
+        self.assertIn("s_bg = lv_image_create(panel);", b)        # the panel's, behind the strip
+        self.assertLess(b.index("s_bg = lv_image_create(panel);"), b.index("s_strip = lv_obj_create(panel);"))
+        self.assertIn("s_vp_bg = lv_image_create(s_vp);", MUSIC)   # and the Volume panel's own
+        self.assertNotIn("s_bg = lv_image_create(pg);", MUSIC)
+        t = body(MUSIC, "void music_tick(void)")
+        self.assertIn("lv_obj_is_scrolling(s_rec_list)", t)        # hidden while a list scrolls (fps)
+
+    def test_kept_art_freed_when_another_app_opens(self):
+        # 11 Dec 11:24 run: kept art left Pals 136 KB in one piece
+        self.assertIn("if (target != s_music) music_drop_pictures();", NAV)
+        self.assertIn("void music_drop_pictures(void) { if (!s_open) pc_only(0); }", MUSIC)
+        f = self.lib.music_keep_on_close
+        f.restype = ctypes.c_bool
+        f.argtypes = [ctypes.c_size_t, ctypes.c_size_t]
+        pair = (220 * 220 + 156 * 156) * 2
+        self.assertFalse(f(576 * 1024, pair))        # home's usual largest block: freed
+        self.assertFalse(f(900 * 1024, pair))
+        self.assertTrue(f(1200 * 1024, pair))
+        self.assertIn("music_keep_on_close(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)", body(MUSIC, "void music_hidden(void)"))
 
     def test_speaker_card_tap_anywhere(self):
         # owner, 11 Dec 10:52: a tap on the card (not just the tick) picks the speaker. The card is

@@ -27,6 +27,7 @@
 #include "sonos_direct.h"
 #include "sonos_parse.h"
 #include "storage.h"
+#include "sdkconfig.h"
 
 static const char *TAG = "music";
 
@@ -84,6 +85,9 @@ static mdata_t *s_d;             // PSRAM
 static SemaphoreHandle_t s_mu;
 static volatile bool s_open;      // the panel is up: poll now-playing, fetch pictures
 static volatile bool s_want_open; // a wake found music playing: open it (music_tick)
+static volatile bool s_home_idle; // on home (the pal), screen awake: the worker checks for music now and then
+static bool s_as_home;            // Music is up as home (music_is_home)
+static int64_t s_paused_since = -1;   // when the chosen group paused (-1: playing or stopped)
 static volatile bool s_vol_held;  // the volume slider is under a finger: no refresh under it
 static volatile bool vp_open_flag; // the Volume panel is up: ask each speaker's own volume too
 
@@ -548,6 +552,12 @@ static void worker(void *arg)
             if (j.k != J_CARD) next_state = now_ms() + 3000;
             continue;
         }
+        static int64_t next_home;   // on the pal: is Sonos playing? (then home is Now playing)
+        if (!s_open && s_home_idle && now_ms() >= next_home && !talk_busy()) {
+            next_home = now_ms() + 15000;
+            if (!direct_state(buf) && request("/music", HTTP_METHOD_GET, buf, MBUF, 4000) > 0) parse_summary(buf);
+            continue;
+        }
         if (!s_open) continue;
         if (now_ms() >= next_state && !talk_busy()) {   // now playing, every few seconds while it's up
             next_state = now_ms() + 3000;
@@ -702,7 +712,7 @@ static void backdrop_tint(const uint16_t *px, int n)   // the picture's average 
     lv_obj_t *under[] = { lv_obj_get_parent(s_bg), s_vp };
     for (int i = 0; i < 2; i++) {
         lv_obj_set_style_bg_color(under[i], c, 0);
-        lv_obj_set_style_bg_opa(under[i], px ? LV_OPA_COVER : (i ? LV_OPA_COVER : LV_OPA_TRANSP), 0);
+        lv_obj_set_style_bg_opa(under[i], LV_OPA_COVER, 0);   // the panel itself: black with no picture
     }
 }
 
@@ -879,8 +889,6 @@ static int slider_value(lv_obj_t *track, int x)   // the finger's x on a track -
 #define VROW_W 330
 static void build_ctrl(lv_obj_t *pg)
 {
-    s_bg = lv_image_create(pg);
-    backdrop(s_bg);
     s_ctl_room = one_line(label(pg, &inter_regular_26, 0xFFFFFF, ""), 300);   // "Office +4": white, the chat's own size (owner, 11 Dec 10:58)
     lv_obj_set_style_text_align(s_ctl_room, LV_TEXT_ALIGN_CENTER, 0);
     at(s_ctl_room, 233, 52);
@@ -1475,6 +1483,10 @@ void music_build(lv_obj_t *panel)
 {
     s_panel = panel;
     lv_obj_set_style_bg_color(panel, lv_color_hex(0x000000), 0);
+    // the cover, blurred and darkened (the Mac's "bg"), behind every page: it stays put while the
+    // pages slide over it (mockup v5, owner 11 Dec 11:26); the Volume panel has its own
+    s_bg = lv_image_create(panel);
+    backdrop(s_bg);
     s_strip = lv_obj_create(panel);
     lv_obj_remove_style_all(s_strip);
     lv_obj_set_size(s_strip, PAGE_W * PAGES, 466);
@@ -1549,7 +1561,11 @@ void music_hidden(void)
     s_bg_have = s_moving = false;
     backdrop_tint(NULL, 0);
     pic_keep(&s_bgpic.px, &s_bgpic.dsc, s_bgpic.key, BG_N);
-    pc_only(s_artpic.key ? s_artpic.key : s_bgpic.key);   // closed: ~150 KB at most stays, the rest goes back
+    // closed: the playing track's pair stays only with plenty of room (Pals needs ~825 KB in one
+    // piece: 11 Dec 11:24, kept art left Pals 136 KB); otherwise it's all freed and fetched again
+    if (music_keep_on_close(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM), (ART_N * ART_N + BG_N * BG_N) * 2))
+        pc_only(s_artpic.key ? s_artpic.key : s_bgpic.key);
+    else pc_only(0);
     for (int r = 0; r < MAX_REC; r++) if (s_rec_img[r]) lv_image_set_src(s_rec_img[r], NULL);
     for (int k = 0; k < MAX_REC; k++) pic_free(&s_thumb[k].px, &s_thumb[k].dsc);
     ESP_LOGI(TAG, "closed: thumbnails freed, art kept; PSRAM free %u KB -> %u KB (largest %u KB)",
@@ -1557,22 +1573,54 @@ void music_hidden(void)
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
 }
 
+bool music_is_home(void) { return s_open && s_as_home; }
+
+void music_drop_pictures(void) { if (!s_open) pc_only(0); }   // keys are never 0: all of them
+
+static bool home_wanted(void)
+{
+    int64_t paused = s_paused_since < 0 ? -1 : now_ms() - s_paused_since;
+    return music_home_is_music(s_d->now.state, paused);
+}
+
 void music_tick(void)
 {
     if (!s_d) return;
-    if (s_want_open) {
+    // home is Now playing while Sonos plays (mockup v5): waking, the idle return and leaving
+    // any app all land on home, and home opens Music; stopped or paused 5 min: the pal again
+    bool awake = app_idle_ms() < (int64_t)CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000;
+    bool home = nav_on_home();
+    s_home_idle = home && awake && !s_open;
+    if (s_want_open || (home && awake && !talk_busy() && home_wanted())) {
+        bool asked = s_want_open;
         s_want_open = false;
-        if (nav_on_home() && !talk_busy()) nav_open_music();
+        if (home && !talk_busy()) {
+            if (!asked) ESP_LOGI(TAG, "home: Sonos is playing, Now playing is home");
+            nav_open_music();
+            s_as_home = true;
+        }
+    } else if (s_open && s_as_home && !home_wanted() && *s_d->now.state && app_idle_ms() > 30000) {   // not under a finger
+        ESP_LOGI(TAG, "home: Sonos %s, back to the pal", s_d->now.state);
+        s_as_home = false;
+        nav_home();
     }
+    if (s_open && home_wanted()) s_as_home = true;   // opened by hand while it plays: home all the same
     bsp_display_lock(-1);
     take_pics();
-    if (s_moving && !s_finger_down && !gp_spring_running(&s_off) && !gp_spring_running(&s_vp_x)) backdrops_moving(false);
+    // a list scrolling (finger or flick) redraws over the 3x backdrop every frame: hidden then too
+    bool lists = (s_rec_list && lv_obj_is_scrolling(s_rec_list)) || (s_spk_list && lv_obj_is_scrolling(s_spk_list))
+                 || (s_vp_list && lv_obj_is_scrolling(s_vp_list));
+    if (lists && s_open) backdrops_moving(true);
+    else if (s_moving && !s_finger_down && !gp_spring_running(&s_off) && !gp_spring_running(&s_vp_x)) backdrops_moving(false);
     if (s_panel && s_open) {
         xSemaphoreTake(s_mu, portMAX_DELAY);
         bool fn = s_d->fresh_now, fr = s_d->fresh_rec;
         s_d->fresh_now = s_d->fresh_rec = false;
         xSemaphoreGive(s_mu);
         if (fn) {
+            bool paused = !strcmp(s_d->now.state, "paused");
+            if (!paused) s_paused_since = -1;
+            else if (s_paused_since < 0) s_paused_since = now_ms();
             now_fill();
             ctrl_fill();
             if (vp_open() && !s_vol_held) vp_refresh();
@@ -1584,6 +1632,11 @@ void music_tick(void)
         }
         if (fr && !(s_cur == PG_RECENT && lv_obj_get_scroll_y(s_rec_list) > 0)) rec_fill();
         else if (fr) s_d->fresh_rec = true;   // not while you're scrolled into it
+    }
+    else if (s_d->fresh_now) {   // closed: the paused clock still runs (home routing)
+        bool paused = !strcmp(s_d->now.state, "paused");
+        if (!paused) s_paused_since = -1;
+        else if (s_paused_since < 0) s_paused_since = now_ms();
     }
     bsp_display_unlock();
 }

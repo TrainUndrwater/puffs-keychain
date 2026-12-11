@@ -66,3 +66,21 @@ uint32_t music_pic_key(const char *s)
     for (; s && *s; s++) { h ^= (uint8_t)*s; h *= 16777619u; }
     return h ? h : 1;
 }
+
+// Home is Music's Now playing while Sonos plays in the chosen group, and for 5 minutes after it's
+// paused; stopped (or paused longer) home is the pal again (owner, 11 Dec 11:26, mockup v5).
+#define MUSIC_HOME_PAUSED_MS (5 * 60 * 1000)
+bool music_home_is_music(const char *state, int64_t paused_ms)
+{
+    if (!state) return false;
+    if (!strcmp(state, "playing") || !strcmp(state, "transitioning")) return true;
+    return !strcmp(state, "paused") && paused_ms >= 0 && paused_ms < MUSIC_HOME_PAUSED_MS;
+}
+
+// Music closing: keep the playing track's art and backdrop (pair bytes) only if the largest
+// free PSRAM block stays well above what Pals needs for its stills (~825 KB, 11 Dec 11:26 run).
+#define MUSIC_KEEP_ABOVE (900 * 1024)
+bool music_keep_on_close(size_t largest_free, size_t pair)
+{
+    return largest_free > pair && largest_free - pair > MUSIC_KEEP_ABOVE;
+}

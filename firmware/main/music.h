@@ -22,3 +22,9 @@ void music_on_wake(void);              // the screen woke: if a speaker is playi
 // the chat's card for a music answer (frame 'F' with "music"): NULL if json isn't one
 lv_obj_t *music_card_create(lv_obj_t *parent, const char *json);
 bool music_card_json(const char *json);   // is this card JSON a music card?
+
+// Home is Now playing while Sonos plays (owner, 11 Dec 11:26): Music was opened as home, and
+// the screens' idle return leaves it alone.
+bool music_is_home(void);
+// Another app is opening: the art Music kept goes back to PSRAM (Pals needs the room).
+void music_drop_pictures(void);

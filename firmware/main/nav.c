@@ -248,6 +248,7 @@ static void go(lv_obj_t *target, lv_screen_load_anim_t anim)
         return;
     }
     if (s_panel == target) return;
+    if (target != s_music) music_drop_pictures();   // Pals and the rest need Music's kept art's room
     s_prev_panel = s_panel;   // hidden once the new one has slid over it
     s_panel = target;
     lv_obj_move_foreground(target);
@@ -3596,7 +3597,8 @@ static bool screens_busy(void)
     return false;
 }
 // what's open besides home and the chat (the chat keeps its own clock, chat_idle_tick)
-static bool screens_open(void) { return s_panel || s_v[SHEET_TRAY] > 0 || watch_active(); }
+// Music up as home (Sonos playing, mockup v5) is home: the idle return leaves it alone
+static bool screens_open(void) { return (s_panel && !(s_panel == s_music && music_is_home())) || s_v[SHEET_TRAY] > 0 || watch_active(); }
 static bool screens_should_close(int64_t idle_ms, bool open, bool busy, bool dragging)
 {
     return open && !busy && !dragging && idle_ms > CHAT_IDLE_MS;
