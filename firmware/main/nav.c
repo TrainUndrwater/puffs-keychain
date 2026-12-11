@@ -571,7 +571,7 @@ static lv_obj_t *icon_tile(int i, int cx, int cy, const lv_image_dsc_t *img, con
 }
 
 #define APP_TILE 116
-#define APP_LABEL_FONT (&inter_semibold_26)   // tile names: semibold, like iOS
+#define APP_LABEL_FONT (&inter_regular_24)    // tile names: Regular 24 like the chat (owner, 11 Dec; was SemiBold 26)
 
 // ------------------------------------------------- brightness (Apps drawer)
 // Control Center style: a wide pill with a sun; drag anywhere on it and the
@@ -733,7 +733,7 @@ static void build_apps(void)
     s_incog_icon = lv_image_create(s_incog_pill);
     lv_image_set_src(s_incog_icon, &icon_incognito_40);
     lv_obj_set_style_image_recolor_opa(s_incog_icon, LV_OPA_COVER, 0);
-    s_incog_label = label(s_incog_pill, &inter_semibold_26, 0x8E8E93, "Incognito");
+    s_incog_label = label(s_incog_pill, &inter_regular_24, 0x8E8E93, "Incognito");
     add_squish(s_incog_pill);
     incog_show();
     watch_attach_tile_badge(watch);
@@ -1261,7 +1261,7 @@ static void build_pals(void)
     lv_obj_remove_flag(s_pal_row, LV_OBJ_FLAG_CLICKABLE);
     for (int k = 0; k < 3; k++) {
         s_pal_none[k] = box(s_pal_row, 100, 100, LV_RADIUS_CIRCLE, 0x2A2724);
-        s_pal_none_name[k] = label(s_pal_none[k], &inter_semibold_22, A_MUTED, "");
+        s_pal_none_name[k] = label(s_pal_none[k], &inter_regular_24, A_MUTED, "");
         lv_obj_center(s_pal_none_name[k]);
         s_pal_img[k] = lv_image_create(s_pal_row);
         lv_obj_remove_flag(s_pal_img[k], LV_OBJ_FLAG_CLICKABLE);
@@ -2773,7 +2773,7 @@ static lv_obj_t *m_row(lv_obj_t *pg, const char *sym, const char *name, const ch
         lv_obj_align(ic, LV_ALIGN_LEFT_MID, M_PAD, 0);
     }
     int x = M_PAD + (sym ? 46 : 0);
-    lv_obj_t *l = label(r, &inter_semibold_26, M_LABEL, name);
+    lv_obj_t *l = label(r, &inter_regular_24, M_LABEL, name);   // Settings rows: Regular 24 (owner, 11 Dec)
     lv_obj_align(l, sub ? LV_ALIGN_TOP_LEFT : LV_ALIGN_LEFT_MID, x, sub ? 8 : 0);
     if (sub) {
         lv_obj_t *sl = label(r, &inter_semibold_16, M_SUB, sub);
@@ -2789,7 +2789,7 @@ static lv_obj_t *m_value(lv_obj_t *r, const char *text, bool chevron)
         lv_obj_align(c, LV_ALIGN_RIGHT_MID, -M_PAD, 0);
     }
     if (!text) return NULL;
-    lv_obj_t *v = label(r, &inter_semibold_22, M_VALUE, text);
+    lv_obj_t *v = label(r, &inter_regular_24, M_VALUE, text);
     lv_obj_align(v, LV_ALIGN_RIGHT_MID, -M_PAD - (chevron ? 30 : 0), 0);
     return v;
 }
@@ -3130,7 +3130,7 @@ static void build_status_bar(void)
     s_sb_wifi = label(s_sb, &lv_font_montserrat_28, 0x4A4642, LV_SYMBOL_WIFI);
     s_sb_time = label(s_sb, &inter_bold_28, 0xFFFFFF, "--:--");
     s_sb_batt = label(s_sb, &lv_font_montserrat_28, 0x34D36B, LV_SYMBOL_CHARGE);   // the bolt, while it charges
-    s_sb_pct = label(s_sb, &inter_semibold_22, 0x9A9A9A, "");                       // the percent (owner, 9 Dec)
+    s_sb_pct = label(s_sb, &inter_regular_24, 0x9A9A9A, "");                       // the percent (owner, 9 Dec)
     lv_obj_set_style_pad_left(s_sb_pct, -6, 0);   // tight to the bolt
     s_sb_rec = box(s_sb, 14, 14, LV_RADIUS_CIRCLE, 0x34D36B);   // recording is on
     lv_obj_add_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN);
@@ -3461,7 +3461,7 @@ void nav_toast(const char *text)
         s_toast = box(lv_layer_top(), LV_SIZE_CONTENT, LV_SIZE_CONTENT, LV_RADIUS_CIRCLE, 0x6E6862);
         lv_obj_set_style_pad_hor(s_toast, 20, 0);
         lv_obj_set_style_pad_ver(s_toast, 10, 0);
-        s_toast_label = label(s_toast, &inter_semibold_22, 0xFFFFFF, "");
+        s_toast_label = label(s_toast, &inter_regular_24, 0xFFFFFF, "");
         lv_obj_align(s_toast, LV_ALIGN_BOTTOM_MID, 0, -46);
     }
     lv_label_set_text(s_toast_label, text);

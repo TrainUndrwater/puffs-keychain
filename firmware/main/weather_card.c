@@ -26,6 +26,7 @@
 LV_FONT_DECLARE(inter_regular_80_num);   // digits, minus and degree only
 LV_FONT_DECLARE(inter_semibold_26);
 LV_FONT_DECLARE(inter_semibold_22);
+LV_FONT_DECLARE(inter_regular_24);
 LV_FONT_DECLARE(inter_regular_22);
 LV_FONT_DECLARE(inter_semibold_16);
 
@@ -307,7 +308,7 @@ static void hourly(lv_obj_t *col, const cJSON *hours)
             icon(cell, str(h, "k"));
             char v[12];
             snprintf(v, sizeof(v), "%d\xC2\xB0", num(h, "v", 0));
-            text(cell, &inter_semibold_22, C_INK, v);
+            text(cell, &inter_regular_22, C_INK, v);
         }
     }
     if (pages > 1) {
@@ -354,13 +355,13 @@ static void daily(lv_obj_t *col, const cJSON *days)
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_style_pad_column(row, 10, 0);
         const char *name = str(d, "d");
-        lv_obj_t *l = text(row, &inter_semibold_22, C_INK, name ? name : "");
+        lv_obj_t *l = text(row, &inter_regular_22, C_INK, name ? name : "");
         lv_obj_set_width(l, day_w);
         icon(row, str(d, "k"));
         int lo = num(d, "lo", 0), hi = num(d, "hi", 0);
         char v[12];
         snprintf(v, sizeof(v), "%d\xC2\xB0", lo);
-        l = text(row, &inter_semibold_22, C_DIM, v);
+        l = text(row, &inter_regular_22, C_DIM, v);
         lv_obj_set_width(l, temp_w);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
         lv_obj_t *track = plain(row);
@@ -380,7 +381,7 @@ static void daily(lv_obj_t *col, const cJSON *days)
         lv_obj_set_style_bg_grad_dir(fill, LV_GRAD_DIR_HOR, 0);
         lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, 0);
         snprintf(v, sizeof(v), "%d\xC2\xB0", hi);
-        l = text(row, &inter_semibold_22, C_INK, v);
+        l = text(row, &inter_regular_22, C_INK, v);
         lv_obj_set_width(l, temp_w);
     }
 }
@@ -417,11 +418,11 @@ lv_obj_t *weather_card_create(lv_obj_t *parent, const char *json)
         lv_obj_set_style_margin_left(l, 24, 0);   // the degree sign hangs off the right, as in Weather
     }
     const char *cond = str(w, "cond");
-    if (cond && *cond) text(card, &inter_semibold_22, C_INK, cond);
+    if (cond && *cond) text(card, &inter_regular_24, C_INK, cond);
     if (cJSON_GetObjectItem(w, "hi") && cJSON_GetObjectItem(w, "lo")) {
         char hl[32];
         snprintf(hl, sizeof(hl), "H %d\xC2\xB0  L %d\xC2\xB0", num(w, "hi", 0), num(w, "lo", 0));
-        lv_obj_t *l = text(card, &inter_semibold_22, C_INK, hl);
+        lv_obj_t *l = text(card, &inter_regular_24, C_INK, hl);
         lv_obj_set_style_margin_top(l, 2, 0);
     }
     const cJSON *hours = cJSON_GetObjectItem(w, "hourly"), *days = cJSON_GetObjectItem(w, "daily");

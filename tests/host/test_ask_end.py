@@ -165,6 +165,19 @@ class SourceGuards(unittest.TestCase):
         # 11 Dec 5:56: the end chime played on a swipe-away 3.5 s after listening had ended
         self.assertIn("if (!timed_out && talk != TALK_IDLE) end_chime();", MAIN_C)
 
+    def test_body_text_regular_24_everywhere(self):
+        # 11 Dec 6:03: "all the text" in the chat's Regular 24: app drawer, Incognito, alerts,
+        # Watching, Settings, drafts, home replies, battery percent
+        fw = ROOT / "firmware/main"
+        nav, watch, avatar = ((fw / f).read_text() for f in ("nav.c", "watch.c", "avatar.c"))
+        self.assertIn("#define APP_LABEL_FONT (&inter_regular_24)", nav)
+        self.assertIn('label(s_incog_pill, &inter_regular_24, 0x8E8E93, "Incognito")', nav)
+        self.assertIn('s_sb_pct = label(s_sb, &inter_regular_24', nav)
+        self.assertIn('lv_obj_t *l = label(r, &inter_regular_24, M_LABEL, name);', nav)
+        self.assertIn('s_card_q = label(s_card, &inter_regular_24', watch)
+        self.assertIn('s_dr_body = label(s_dr_scroll, &inter_regular_24', watch)
+        self.assertIn('lv_obj_set_style_text_font(s_heard, &inter_regular_24, 0);', avatar)
+
     def test_chat_text_regular_24_not_bold(self):
         # 11 Dec 5:56: "slightly larger and not bolded", like the laptop's 14 pt at 300-400
         nav = (ROOT / "firmware/main/nav.c").read_text()
