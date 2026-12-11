@@ -146,6 +146,11 @@ class SourceGuards(unittest.TestCase):
         self.assertNotIn("watch_open_draft(did)", MAIN_C)
         self.assertIn("DRAFT_FOLLOWUP_MS  30000", MAIN_C)
 
+    def test_draft_window_holds_30s_when_listening_restarts(self):
+        # 11 Dec 5:54: the 30 s to answer a draft was replaced by 4.5 s after 4 s
+        self.assertIn("if (s_draft_until > chat_hf_until) chat_hf_until = s_draft_until;", MAIN_C)
+        self.assertIn("s_draft_until = hf_after + DRAFT_FOLLOWUP_MS;", MAIN_C)
+
     def test_chime_choice_saved_and_checked(self):
         nav = (ROOT / "firmware/main/nav.c").read_text()
         self.assertIn("audio_set_chime_style(s_chime_order[i])", nav)

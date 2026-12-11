@@ -69,6 +69,7 @@ static bool wake_on_battery(int pct) { return MILESTONE >= 5 && wake_enabled() &
 #define FOLLOWUP_MS        4500
 #define DRAFT_FOLLOWUP_MS  30000   // an email draft in Messages: time to read it and say changes (owner, 11 Dec)
 static bool s_draft_turn;   // the last reply showed an email draft
+static int64_t s_draft_until;   // ...and its 30 s to answer holds even if listening restarts (owner, 11 Dec)
 
 #if CONFIG_PUFFS_BATTERY_DEEP_SLEEP
 #define DEEP_SLEEP_AFTER_DOZE_MS  (CONFIG_PUFFS_DEEP_SLEEP_AFTER_DOZE_SEC * 1000)
@@ -689,6 +690,7 @@ void app_main(void)
                         g_test_main.asks++;
 #endif
                         ESP_LOGI(TAG, "ask: listening (%s)", ask_home ? "home follow-up" : handsfree ? "hands-free" : ask_tap ? "BOOT press" : "wake word");
+                        s_draft_until = 0;   // you answered: the draft's window is used
                         talk = TALK_ASKING;
                         nav_chat_listen();   // your bubble, filled in as you talk
                     } else {
@@ -1019,6 +1021,7 @@ void app_main(void)
                     home_conv_until = 0;
                     if (!nav_chat_open()) nav_chat_show();
                     s_draft_turn = true;
+                    s_draft_until = 0;
                     ESP_LOGI(TAG, "draft %s shown in Messages: %d s to say changes", did, DRAFT_FOLLOWUP_MS / 1000);
                 }
             }
@@ -1045,8 +1048,10 @@ void app_main(void)
                 hf_open_at = hf_after;
                 hf_base = -1;   // read when the mic opens
                 hf_peak = 0;
-                chat_hf_until = hf_after + (s_draft_turn ? DRAFT_FOLLOWUP_MS : FOLLOWUP_MS);
+                if (s_draft_turn) s_draft_until = hf_after + DRAFT_FOLLOWUP_MS;
                 s_draft_turn = false;
+                chat_hf_until = hf_after + FOLLOWUP_MS;
+                if (s_draft_until > chat_hf_until) chat_hf_until = s_draft_until;
                 // home: 2.5 s to start talking, counted from the end of the chime (owner, 9 Dec)
                 if (home_hf && home_conv_until < hf_after + FOLLOWUP_MS) home_conv_until = hf_after + FOLLOWUP_MS;
                 ESP_LOGI(TAG, "hands-free: %s, mic open at +%d ms, window until +%lld ms%s", quiet ? "follow-up turn, no chime" : "chime",
