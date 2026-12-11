@@ -111,6 +111,7 @@ draft, and [TEST] watches never run a check.
 | 11 Dec 1:04 PM | dev 786e1c6 | Music backdrop: three cover-colour glows, no blur picture; art cache keeps one | tools/preflash.sh: all passed; boots clean, 811 KB free; Music open 717 KB, largest 376, no 3x warning |
 | 11 Dec 1:22 PM | dev d43628f (with 41687a0) | Music: opaque dithered band gradient, safer Volume panel, cover edge crop; bridge restarted | tools/preflash.sh: all passed; boots clean, 810 KB free; backdrop 37 bands 269 KB, Music open 432 KB free (largest 376) |
 | 11 Dec 1:27 PM | dev a08b5c1 | On battery the screen goes dark with the green dot even while Sonos plays | tools/preflash.sh: all passed; boots clean, 810 KB free; Music open 433 KB (largest 376) |
+| 11 Dec 1:35 PM | dev c5c1abc (with 8fd7aeb) | Music idle return stays open; bands 138 KB; pal fade snapshot freed when covered | tools/preflash.sh: all passed; boots clean, 810 KB free; Music open 568 KB (largest 376) |
 | 11 Dec 9:51 AM | dev 37945bd | Music Play fix; direct-control buffers smaller | tools/preflash.sh: all passed |
 | 11 Dec 9:47 AM | dev d893941 | Frame meter (show fpsswipe), PSRAM marks at start-up and on panels | tools/preflash.sh: all passed |
 | 11 Dec 9:00 AM | dev bc8aaff | Music talks to the Sonos speakers directly from the keychain (falls back to the Mac when internal RAM is low) | tools/preflash.sh: all passed |
