@@ -573,3 +573,15 @@ class Discovery(Base):
              mock.patch.object(ps.urllib.request, "urlopen", lambda url, timeout: R(url)):
             self.assertEqual(ps.arp_discover(), ["10.9.9.11"])
         self.assertEqual(asked, ["http://10.9.9.11:1400/xml/device_description.xml"])
+
+    def test_blocked_network_says_what_to_allow(self):
+        (Path(self.tmp.name) / "music.json").write_text(json.dumps({"hosts": ["10.9.9.11"], "recents": []}))
+        def http(*a, **k):
+            raise ps.urllib.error.URLError(OSError(65, "No route to host"))
+        s = ps.Sonos({}, self.logs.append, http=http, discover=lambda: [],
+                     state_path=Path(self.tmp.name) / "music.json", clock=lambda: self.t[0])
+        s.topology()
+        text = "\n".join(self.logs)
+        self.assertIn("No route to host", text)
+        self.assertIn("Local Network", text)
+        self.assertNotIn("10.9.9.11", text)

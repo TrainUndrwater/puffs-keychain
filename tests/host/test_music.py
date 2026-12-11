@@ -56,6 +56,17 @@ class Finger(unittest.TestCase):
         self.assertIn("lv_obj_get_scroll_y(list) > 0", d)
         self.assertIn("lv_obj_get_scroll_bottom(list) > 0", d)
 
+    def test_edge_swipes_reach_the_sheets_even_mid_list(self):
+        # owner, 11 Dec 8:37: from the top edge down is always chat, from the bottom edge up
+        # always the drawer, on Speakers and Recent too; elsewhere the list scrolls first
+        d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
+        self.assertIn("int edge = ui_drag_edge(p0.y, 466, UI_DRAG_EDGE_PX);", d)
+        self.assertIn("bool from_edge = (edge < 0 && dy > 0) || (edge > 0 && dy < 0);", d)
+        self.assertIn("if (list && !from_edge && ((dy > 0 && lv_obj_get_scroll_y(list) > 0)", d)
+        i = d.index("int edge = ui_drag_edge(")
+        self.assertLess(i, d.index("nav_music_sheet(0, dy, 0);"))
+        self.assertLess(d.index("p0 = p;\n        off0 = s_off;"), i)   # p0 is where the finger went down
+
     def test_pages_follow_the_finger_and_spring(self):
         d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
         self.assertIn("strip_apply(NULL, (int32_t)x);", d)      # 1:1 with the finger

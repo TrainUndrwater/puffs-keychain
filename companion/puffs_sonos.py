@@ -265,6 +265,7 @@ class Sonos:
         self.subs: dict[str, tuple[str, float]] = {}   # coordinator uuid -> (SID, renew at)
         self.event_url = ""
         self.state = {"room": "", "recents": []}
+        self.last_error = ""
         self._load()
 
     # ---- saved state
@@ -300,7 +301,8 @@ class Sonos:
                                       {"Content-Type": 'text/xml; charset="utf-8"', "SOAPACTION": f'"{urn}#{action}"'},
                                       timeout)
         except OSError as e:
-            raise SonosError(f"{action}: speaker didn't answer ({e.__class__.__name__})") from None
+            why = re.sub(r"\d+\.\d+\.\d+\.\d+", "<speaker>", str(getattr(e, "reason", "") or e))[:80]   # no addresses in logs
+            raise SonosError(f"{action}: speaker didn't answer ({why})") from None
         if code != 200:
             raise SonosError(f"{action}: speaker said {code}")
         try:
@@ -342,7 +344,11 @@ class Sonos:
                     self._save()
                 return zones
             if not self.zones and not self.zones_at:
-                self.log(f"music: no Sonos speakers answered ({len(tried)} tried)")
+                why = f"; last: {self.last_error}" if self.last_error else ""
+                self.log(f"music: no Sonos speakers answered ({len(tried)} tried{why})")
+                if "No route to host" in self.last_error:
+                    self.log("music: macOS is blocking the home network for the bridge: allow Python in "
+                             "System Settings > Privacy & Security > Local Network")
             self.zones_at = self.clock()   # nobody answered: don't search again for a while
             return self.zones
 
@@ -350,7 +356,8 @@ class Sonos:
         for ip in hosts:
             try:
                 out = self.soap(ip, "ZoneGroupTopology", "GetZoneGroupState", timeout=1.5)
-            except SonosError:
+            except SonosError as e:
+                self.last_error = str(e)
                 continue
             zones = self.parse_topology(out.get("ZoneGroupState", ""))
             if zones:
