@@ -2592,8 +2592,9 @@ bool nav_chat_ready_for_voice(void)
            !(s_live && s_live_shown < s_live_len) && !gp_spring_running(&s_v[SHEET_CHAT]);
 }
 
-// The chat used to close itself after ~20 s idle; now it stays until swiped away.
-#define CHAT_IDLE_MS 20000
+// A minute with no listening, no talking and no touch: the chat slides up and away,
+// back to the pal, silently (owner, 11 Dec 6:38; it stayed open forever since 10 Dec)
+#define CHAT_IDLE_MS 60000
 static bool s_chat_timed_out;
 bool nav_chat_take_swiped_away(void) { bool t = s_chat_swiped; s_chat_swiped = false; return t; }
 bool nav_chat_take_timed_out(void) { bool t = s_chat_timed_out; s_chat_timed_out = false; return t; }
@@ -2603,12 +2604,15 @@ static void chat_idle_tick(void)
         if (s_v[SHEET_CHAT] <= 0) chat_touched();   // the clock starts when it opens
         return;
     }
-    if (talk_busy() || s_turn != TURN_NONE || (s_live && s_live_shown < s_live_len)) {
-        chat_touched();
+    if (talk_busy() || s_turn != TURN_NONE || s_handsfree || (s_live && s_live_shown < s_live_len)) {
+        chat_touched();   // listening, replying or typing out: the minute starts after
         return;
     }
-    // the chat is persistent (owner, 10 Dec): it only closes when you swipe it
-    // away, so no idle close any more (CHAT_IDLE_MS kept for the touch clock)
+    if (esp_timer_get_time() / 1000 - s_chat_touch_at > CHAT_IDLE_MS) {
+        ESP_LOGI("nav", "chat idle %d s: closing by itself", CHAT_IDLE_MS / 1000);
+        s_chat_timed_out = true;   // closed by itself: no end chime (main)
+        settle(SHEET_CHAT, false);
+    }
 }
 
 // --------------------------------------------------------------- settings

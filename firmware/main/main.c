@@ -69,6 +69,10 @@ static bool wake_on_battery(int pct) { return MILESTONE >= 5 && wake_enabled() &
 #define FOLLOWUP_MS        4500
 #define DRAFT_FOLLOWUP_MS  30000   // an email draft in Messages: time to read it and say changes (owner, 11 Dec)
 static bool s_draft_turn;   // the last reply showed an email draft
+// A BOOT press that ends listening ends the conversation: no follow-up listening
+// (Messages or home) until the next press or wake word (owner, 11 Dec 6:38: a press to
+// stop sent the silence, the empty turn came back, and the chat chimed and listened again)
+static bool s_boot_ended;
 static int64_t s_draft_until;   // ...and its 30 s to answer holds even if listening restarts (owner, 11 Dec)
 
 #if CONFIG_PUFFS_BATTERY_DEEP_SLEEP
@@ -640,6 +644,14 @@ void app_main(void)
                     tap_end = true;   // a second press while it listens: send now, or cancel if nothing was said
                 } else if (ev.type == EV_PTT_START && ev.arg == 3 && audio_note_active()) {
                     audio_note_toggle();   // a press while a note records stops the note
+                } else if (MILESTONE >= 5 && ev.type == EV_PTT_START && ev.arg == 3 && !barge_ask && talk == TALK_IDLE &&
+                           (chat_listening_now || (home_listening && now_ms() < home_conv_until))) {
+                    // the follow-up mic is open, waiting for you: the press ends the conversation
+                    // (owner, 11 Dec 6:38), it doesn't start a new one
+                    s_boot_ended = true;
+                    home_conv_until = 0;
+                    end_chime();
+                    ESP_LOGI(TAG, "BOOT press while the follow-up listened: conversation ended");
                 } else if (MILESTONE >= 5 && talk == TALK_IDLE) {
                     if (ev.type == EV_PTT_START && ev.arg == 3 && avatar_reply_busy()) {
                         avatar_reply_flush();   // the voice is done but the words still type: all of them, then listen
@@ -654,6 +666,7 @@ void app_main(void)
                     ask_by_voice = (ev.type == EV_WAKE_WORD) || ask_tap;
                     // hands-free in Messages (arg 2): you're already talking, silence ends it
                     bool handsfree = ev.type == EV_WAKE_WORD && (ev.arg == 2 || ev.arg == 4);
+                    if (!handsfree) s_boot_ended = false;   // a press or the wake word starts a new conversation
                     ask_heard_voice = handsfree;
                     ask_handsfree = handsfree;
                     ask_home = ev.type == EV_WAKE_WORD && ev.arg == 4;
@@ -1053,6 +1066,7 @@ void app_main(void)
                 }
             }
             if (watch_active()) home_conv_until = 0;   // Watching has the mic
+            if (s_boot_ended) home_conv_until = 0;   // BOOT ended it: no home follow-up either
             bool home_hf = MILESTONE >= 5 && !watch_active() && talk == TALK_IDLE && !audio_note_active() && now_ms() < home_conv_until;
             // a turn happened since Chat opened (or this is home's follow-up): the
             // mic opens quietly; the rising notes only start a conversation (owner, 9 Dec)
@@ -1061,7 +1075,7 @@ void app_main(void)
             else if (!nav_chat_open() && !home_conv_until) hf_turned = false;
             // Messages listens only as the follow-up to an ask: swiping it open just
             // shows the history, no mic, arc or chime (owner, 10 Dec)
-            bool ready = home_hf || (MILESTONE >= 5 && !watch_active() && talk == TALK_IDLE && !audio_note_active() && hf_turned && nav_chat_ready_for_voice());
+            bool ready = home_hf || (MILESTONE >= 5 && !s_boot_ended && !watch_active() && talk == TALK_IDLE && !audio_note_active() && hf_turned && nav_chat_ready_for_voice());
             static int64_t chat_hf_until;   // Messages: 2.5 s to start talking after the chime
             static bool chat_hf_over;
             if (!ready) { hf_chimed = false; chat_hf_over = false; }
@@ -1263,7 +1277,9 @@ void app_main(void)
             bool nothing = !ask_heard_voice && t >= (ask_tap ? 15000 : WAKE_NO_SPEECH);
             if (tap_end) {   // second press: send what you said, or cancel if nothing yet
                 if (ask_heard_voice) done = true; else nothing = true;
-                ESP_LOGI(TAG, "BOOT press: %s", ask_heard_voice ? "send now" : "cancelled");
+                s_boot_ended = true;   // and the conversation ends here: nothing listens again by itself
+                home_conv_until = 0;
+                ESP_LOGI(TAG, "BOOT press: %s; conversation ended (no follow-up listening)", ask_heard_voice ? "send now" : "cancelled");
             }
             // hands-free: Messages closed (swiped away): stop listening, send nothing.
             // 20 s that never pause: send what was said if the Mac heard words, else nothing
