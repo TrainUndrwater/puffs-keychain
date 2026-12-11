@@ -809,8 +809,9 @@ static void capture_task(void *arg)
         // (owner, 11 Dec: the chime set the level, your voice never counted, cut at 15 s)
         if (near_hold > 0) { near_hold--; loudish = false; }
         if (loudish && smooth > talker) talker += (smooth - talker) * 0.3f;
-        talker -= 0.02f;   // 1 dB a second: a wrong level wears off
-        bool near = loudish && smooth > talker - 10.0f;
+        talker -= 0.004f;   // faster let room talk pass for you (11 Dec simulation)
+        // within 6 dB of your own level: people talking nearby stay under it (10 dB kept asks open)
+        bool near = loudish && smooth > talker - 6.0f;
         if (near) atomic_store(&s_near_heard, true);
         ask_quiet_ms = near ? 0 : ask_quiet_ms + FRAME_MS;
         atomic_store(&s_voice_run_ms, (int)voice_run_ms);

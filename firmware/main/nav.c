@@ -2553,17 +2553,17 @@ static int s_voice_busy_kind[VOICE_ROWS];      // what each row shows now: 0 not
 // makes the hello; a small green wave moves while it says it
 static void bob_cb(void *o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
 static void bar_cb(void *o, int32_t v) { lv_obj_set_height(o, v); }
-static void voice_busy_set(int i, int kind)
+// a list row's busy sign (Voice and Chime share it, owner 11 Dec): 1 dots, 2 green wave
+static void row_busy_set(lv_obj_t *b, lv_obj_t *name, int *cur, int kind)
 {
-    if (s_voice_busy_kind[i] == kind) return;
-    s_voice_busy_kind[i] = kind;
-    lv_obj_t *b = s_voice_busy[i];
+    if (*cur == kind) return;
+    *cur = kind;
     for (uint32_t k = 0; k < lv_obj_get_child_count(b); k++) lv_anim_delete(lv_obj_get_child(b, k), NULL);
     lv_obj_clean(b);
     if (!kind) { lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN); return; }
     lv_obj_remove_flag(b, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_update_layout(s_voice_name[i]);
-    lv_obj_align_to(b, s_voice_name[i], LV_ALIGN_OUT_RIGHT_MID, 12, 0);
+    lv_obj_update_layout(name);
+    lv_obj_align_to(b, name, LV_ALIGN_OUT_RIGHT_MID, 12, 0);
     int n = kind == 1 ? 3 : 5;
     for (int k = 0; k < n; k++) {
         lv_obj_t *d = lv_obj_create(b);
@@ -2626,6 +2626,8 @@ static void set_switch_cb(lv_event_t *e)
 }
 
 
+static void voice_busy_set(int i, int kind) { row_busy_set(s_voice_busy[i], s_voice_name[i], &s_voice_busy_kind[i], kind); }
+
 static void voices_show(void)
 {
     int n = voices_count(), cur = voices_shown_current();
@@ -2659,7 +2661,10 @@ static const char *wake_word_name(void)
 // row to open it, tap a chime to hear its start sound and pick it (green check)
 #define CHIME_ROWS 7
 static const int s_chime_order[CHIME_ROWS] = { 4, 5, 0, 3, 1, 6, 2 };   // Marimba, Glass bell, Kalimba, Bubble, Bubble (louder), Breath, Beep
-static lv_obj_t *s_set_chime, *s_chime_row[CHIME_ROWS], *s_chime_check[CHIME_ROWS];
+static lv_obj_t *s_set_chime, *s_chime_row[CHIME_ROWS], *s_chime_check[CHIME_ROWS], *s_chime_name[CHIME_ROWS],
+                *s_chime_busy[CHIME_ROWS];
+static int s_chime_busy_kind[CHIME_ROWS];
+static int64_t s_chime_playing_until;   // the picked row shows the green wave while its chime plays
 static bool s_chimes_open;
 static void chimes_show(void)
 {
@@ -2675,7 +2680,12 @@ static void chime_row_cb(lv_event_t *e)
 {
     int i = (int)(intptr_t)lv_event_get_user_data(e);
     if (i < 0) s_chimes_open = !s_chimes_open;
-    else audio_set_chime_style(s_chime_order[i]);   // saved, and its start chime plays
+    else {
+        audio_set_chime_style(s_chime_order[i]);   // saved, and its start chime plays
+        for (int k = 0; k < CHIME_ROWS; k++)
+            row_busy_set(s_chime_busy[k], s_chime_name[k], &s_chime_busy_kind[k], k == i ? 2 : 0);
+        s_chime_playing_until = esp_timer_get_time() / 1000 + 1200;
+    }
     chimes_show();
 }
 
@@ -2924,11 +2934,16 @@ static void build_settings(void)
         s_chime_row[i] = r;
         lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(r, chime_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-        lv_obj_t *nm = lv_obj_get_child(r, 0);
+        lv_obj_t *nm = s_chime_name[i] = lv_obj_get_child(r, 0);
         lv_obj_align(nm, LV_ALIGN_LEFT_MID, M_PAD + 46, 0);
         lv_obj_set_style_text_color(nm, lv_color_hex(M_VALUE), 0);
         s_chime_check[i] = label(r, &lv_font_montserrat_22, 0x34C759, LV_SYMBOL_OK);
         lv_obj_align(s_chime_check[i], LV_ALIGN_LEFT_MID, M_PAD + 6, 0);
+        s_chime_busy[i] = lv_obj_create(r);   // the same busy sign as a voice row
+        lv_obj_remove_style_all(s_chime_busy[i]);
+        lv_obj_remove_flag(s_chime_busy[i], LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_size(s_chime_busy[i], 40, 24);
+        lv_obj_add_flag(s_chime_busy[i], LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
     }
     chimes_show();
@@ -2992,6 +3007,12 @@ static void settings_tick(void)
 {
     static int64_t last;
     int64_t now = esp_timer_get_time() / 1000;
+#if NAV_SPEAKER
+    if (s_chime_playing_until && now > s_chime_playing_until) {   // the chime has played: the wave goes
+        s_chime_playing_until = 0;
+        for (int k = 0; k < CHIME_ROWS; k++) row_busy_set(s_chime_busy[k], s_chime_name[k], &s_chime_busy_kind[k], 0);
+    }
+#endif
     if (s_voice_val && (voices_shown_current() != s_voice_shown ||
         voices_phase() * 16 + voices_pending() + (*voices_failed() ? 8 : 0) != s_voice_phase_shown ||
         (s_voices_open && voices_count() &&

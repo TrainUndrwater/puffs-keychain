@@ -1216,13 +1216,17 @@ void app_main(void)
             // Until the mics have heard you themselves (a loud room can hide you),
             // the Mac's live words decide: done once they've stopped for 2.5 s
             const bool mic_heard = audio_ask_voice_heard();
-            const bool cap_quiet = !mic_heard && cap_voice && now_ms() - cap_at >= 2500, cap_stalled = false;
+            // and once they have, the words stopping for 4 s ends it too (a loud room
+            // that keeps the mics busy after you've finished, 11 Dec simulation)
+            const bool cap_quiet = cap_voice && now_ms() - cap_at >= (mic_heard ? 4000 : 2500), cap_stalled = false;
             // Once you've started, only a real pause ends it: 1.2 s under the
             // level detector, and the Mac's live words not still growing (soft
             // syllables and breaths between phrases dip under the detector;
             // 900 ms alone cut people off mid-sentence, owner 9 Dec)
             // follow-ups get 1.6 s: people pause to think mid-reply (owner, 10 Dec: cut off)
-            const uint32_t end_quiet = long_talk ? 2000 : ask_handsfree ? 1600 : WAKE_END_SILENCE > 1200 ? WAKE_END_SILENCE : 1200;
+            // 2 s after you stop, from the first word (owner, 11 Dec: "stop ~2 s after I'm done";
+            // 1.2 s in the first 8 s ended dictations at the first pause to think)
+            const uint32_t end_quiet = ask_handsfree && !long_talk ? 1600 : 2000;
             const bool words_growing = false;
             bool done = (ask_heard_voice && mic_heard && quiet >= end_quiet && !words_growing) ||
                         cap_quiet || cap_stalled || t >= WAKE_MAX_MS;
