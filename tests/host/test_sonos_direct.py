@@ -300,6 +300,16 @@ class Rules(unittest.TestCase):
         self.assertIn("speakers directly", w)            # each control says which way it went
         self.assertIn("through the Mac", w)
 
+    def test_queue_and_play_use_the_groups_as_they_are_now(self):
+        # 11 Dec 10:33: rooms grouped in the Sonos app; only a group's leader takes queue calls
+        i = self.SD.index("bool sd_play(")
+        self.assertIn("sd_refresh(true)", self.SD[i:i + 400])
+        self.assertIn('sd_refresh(!strcmp(a, "toggle") || !strcmp(a, "play"))', self.SD)
+        for fn in ("static int enqueue(", "static bool play_group(", "bool sd_play("):
+            j = self.SD.index(fn)
+            body = self.SD[j:self.SD.index("\n}\n", j)]
+            self.assertNotIn("z->ip", body, fn)   # always the leader's address (c->ip), never the room's own
+
     def test_refusals_logged_with_their_code(self):
         self.assertIn("sp_fault(s_rx, s_err", self.SD)
         self.assertIn('"%s: speaker said no (UPnP %s)"', self.SD)

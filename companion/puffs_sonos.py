@@ -720,9 +720,18 @@ class Sonos:
     def _avt(self, z: dict, action: str, args=None):
         return self.soap(self.coordinator(z)["ip"], "AVTransport", action, [("InstanceID", 0)] + (args or []))
 
+    def current(self, z: dict) -> dict:
+        """z as the speakers have it right now: groups change from the Sonos app at any time, and
+        queue and transport calls only work on the group's coordinator (a member says no)."""
+        self.topology(fresh=True)
+        return next((x for x in self.zones if x["uuid"] == z["uuid"]), z)
+
     def play_entry(self, entry: dict, z: dict):
         """Play a recent or favorite the way the Sonos app replays a favorite."""
+        z = self.current(z)
         c = self.coordinator(z)
+        self.log(f"music: replay \"{entry.get('title', '')}\" in {z['name']}"
+                 + (f" (its group's leader: {c['name']})" if c is not z else ""))
         uri, meta = entry["uri"], entry.get("meta", "")
         if kind_of(uri) == "station" or not uri.startswith(("x-rincon-cpcontainer:", "file:", "x-file-cifs:")):
             self._avt(z, "SetAVTransportURI", [("CurrentURI", uri), ("CurrentURIMetaData", meta)])
@@ -791,8 +800,9 @@ class Sonos:
         return int(r.get("TotalMatches") or 0)
 
     def play_group(self, z: dict):
-        """Play. If the speaker has nothing loaded (UPnP 701; 11 Dec 9:37 every Play said 500 after
+        """Play (on the group's coordinator, as it is now). If the speaker has nothing loaded (UPnP 701; 11 Dec 9:37 every Play said 500 after
         a replay emptied the queue): back to its queue if that has songs, else the newest Recent."""
+        z = self.current(z)
         try:
             self._avt(z, "Play", [("Speed", 1)])
             return

@@ -78,6 +78,10 @@ class FakeSonos:
                          f'<faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring><detail>'
                          f'<UPnPError xmlns="urn:schemas-upnp-org:control-1-0"><errorCode>{code}</errorCode>'
                          f'</UPnPError></detail></s:Fault></s:Body></s:Envelope>').encode(), {}
+        member = self.lead and self.lead.get(self.UUID[ip]) != self.UUID[ip]
+        if member and action in ("AddURIToQueue", "RemoveTrackRangeFromQueue", "RemoveAllTracksFromQueue",
+                                 "Play", "Pause", "Next", "Previous", "Seek", "SetPlayMode"):
+            return fault(800)   # a group member: only the coordinator takes these (Sonos says 800)
         if action == "AddURIToQueue":
             if html.unescape(args["EnqueuedURI"]) in self.refuse:
                 return fault(800)
@@ -739,6 +743,30 @@ class PlayFix(Base):
             "x-rincon-cpcontainer:1004206calbum%3a1650183273?sid=204&flags=8300&sn=5",
             "x-rincon-cpcontainer:1004206calbum%3a1650183273?sid=204&flags=8300&sn=1",
             "x-rincon-cpcontainer:1004206calbum%3a1650183273"])
+
+    def test_replay_in_a_room_now_grouped_goes_to_the_group_leader(self):
+        # 11 Dec 10:33: Office in a 6-room group. A room that's a member now (grouped in the Sonos
+        # app since the list was read) plays on its group's leader; nothing is regrouped.
+        self.s.topology()   # read while Kitchen was on its own
+        self.fake.lead = {"RINCON_K": "RINCON_L", "RINCON_L": "RINCON_L"}   # then joined to Living Room
+        entry = dict(self.entry(), room="Kitchen", room_uuid="RINCON_K")
+        self.s.state["recents"] = [entry]
+        self.fake.calls.clear()
+        self.s.play_recent(rid="r1")
+        self.assertNotIn("AddURIToQueue", self.fake.actions("10.9.9.11"))
+        self.assertIn("AddURIToQueue", self.fake.actions("10.9.9.12"))
+        self.assertEqual(self.fake.state["10.9.9.12"], "PLAYING")
+        self.assertFalse({"SetAVTransportURI"} & {a for i, a, x in self.fake.calls
+                                                  if i == "10.9.9.11" and str(x.get("CurrentURI", "")).startswith("x-rincon:")})
+        self.assertTrue(any("group's leader: Living Room" in l for l in self.logs))
+
+    def test_play_on_a_member_goes_to_the_leader(self):
+        self.s.select("Kitchen")
+        self.s.topology()
+        self.fake.lead = {"RINCON_K": "RINCON_L", "RINCON_L": "RINCON_L"}
+        self.fake.state["10.9.9.12"] = "PAUSED_PLAYBACK"
+        self.s.act("play")
+        self.assertEqual(self.fake.state["10.9.9.12"], "PLAYING")
 
     def test_friendly_lines(self):
         e = ps.SonosError("AddURIToQueue: speaker said 500 (UPnP 800)")

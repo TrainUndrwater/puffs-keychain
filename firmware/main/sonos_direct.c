@@ -535,7 +535,8 @@ static bool set_mode(const sp_zone_t *c, int shuffle, const char *repeat)   // s
 
 bool sd_act(const char *a, const char *v)
 {
-    if (!sd_refresh(false)) return false;
+    // play and pause: groups as they are now (changed in the Sonos app? a member says 800)
+    if (!sd_refresh(!strcmp(a, "toggle") || !strcmp(a, "play"))) return false;
     const sp_zone_t *z = room(), *c = coord_of(z);
     if (!strcmp(a, "toggle")) {
         char st[24] = "";
@@ -608,10 +609,12 @@ static int enqueue(const sp_zone_t *c, const char *uri, const char *meta, char *
 
 bool sd_play(const char *uri, const char *meta, const char *where)
 {
-    if (!uri || !*uri || !s_meta || !sd_refresh(false)) return false;
+    // groups as they are now: queue calls work only on a group's leader (a member says 800)
+    if (!uri || !*uri || !s_meta || !sd_refresh(true)) return false;
     const sp_zone_t *z = where && *where ? zone(where) : NULL;
     if (!z) z = room();
     const sp_zone_t *c = coord_of(z);
+    if (c != z) ESP_LOGI(TAG, "replay in %s: its group's leader is %s", z->name, c->name);
     if (strcasecmp(s_room, z->name)) {   // the keychain follows it: the chip, controls and errors name it
         snprintf(s_room, sizeof(s_room), "%s", z->name);
         cache_save();
