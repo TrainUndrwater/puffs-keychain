@@ -12,11 +12,9 @@
 
 void watch_init(void);             // after Wi-Fi: starts polling the bridge
 void watch_tick(void);             // main loop, ~10x a second (takes the display lock)
-int watch_count(void);             // items waiting on you
 void watch_open_list(void);        // the Watching app
 void watch_open_card(int index);   // the item card over home
 void watch_propose(const char *id, const char *heard, const char *plan);   // Cancel / Watch it, after a reply
-void watch_open_draft(const char *id);   // an email draft from a reply: shown, then the Change conversation
 bool watch_active(void);
 void watch_idle_close(void);
 void watch_show_stack(void);         // /api/show "alerts"

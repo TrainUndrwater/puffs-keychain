@@ -30,7 +30,6 @@ void nav_close_extras(void);
 // A short note at the bottom of any screen (white on a grey pill), gone after ~2.5 s.
 void nav_toast(const char *text);
 // Adds one exchange to the chat history (newest at the bottom).
-void nav_add_chat(const char *you, const char *claude);
 // Live chat while a quick ask plays out (safe from any task):
 //   listen:  you started talking; your bubble appears
 //   partial: rough caption of what you've said so far
@@ -80,5 +79,4 @@ extern bool (*nav_talking_hook)(void);   // set by main: is the pal speaking?
 bool nav_take_swipe_hush(void);          // a swipe up asked to stop it
 #define NAV_TAIL_OUT 13   // how far a bubble's tail sticks out past its side
 const lv_image_dsc_t *nav_tail(uint32_t rgb, int radius, bool left);   // iMessage tail, shared
-lv_obj_t *nav_typing_bubble(lv_obj_t *parent, bool you);   // Chat's typing dots in a bubble (blue: you)
 void nav_theme(lv_obj_t *root);   // recolour a page for light or dark mode

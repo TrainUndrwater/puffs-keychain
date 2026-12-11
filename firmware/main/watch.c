@@ -375,7 +375,6 @@ static lv_obj_t *s_badge, *s_badge_n, *s_tile_badge, *s_tile_badge_n;
 static lv_obj_t *s_list;
 static lv_obj_t *s_list_strip;
 
-int watch_count(void) { return s_d.count; }
 static int64_t s_closed_ms;
 bool watch_active(void) { return s_view != W_NONE; }
 // closed in the last 400 ms: the finger that closed it isn't a tap on home (no hearts)
@@ -468,8 +467,6 @@ void watch_propose(const char *id, const char *heard, const char *plan)
 }
 
 // a reply's email draft is shown and changed in Messages (main.c); nothing to open here
-void watch_open_draft(const char *id) { (void)id; }
-
 // ------------------------------------------------------------------ badge
 #define BADGE_X 233   // on the screen's centre line (owner, 11 Dec 8:12; was 206, left of it), the battery % beside it
 #define BADGE_Y 39    // the battery % sits on this line, left of it (avatar_badge_beside)
