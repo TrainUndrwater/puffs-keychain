@@ -25,3 +25,10 @@ float ui_drag_velocity(const ui_drag_t *g);   // px/ms, + = toward larger positi
 // at v px/ms from pos come to rest past half of d? The same rule as ui_drag_release.
 bool ui_drag_past_half(float pos, float v_px_ms, float d);
 float ui_drag_project(float pos, float v_px_ms);   // where a flick from pos comes to rest (paged strips)
+
+// Edge swipes (an option a screen opts into; Music first, owner 11 Dec 8:37): a vertical
+// swipe that starts within edge_px of the top (-1) or bottom (+1) edge belongs to the
+// sheets (top: chat, bottom: drawer) even over a list scrolled mid-way; 0 elsewhere,
+// where the list scrolls first. UI_DRAG_EDGE_PX is the usual edge.
+#define UI_DRAG_EDGE_PX 40
+int ui_drag_edge(int32_t start_y, int32_t screen_h, int32_t edge_px);

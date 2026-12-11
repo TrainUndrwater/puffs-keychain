@@ -306,3 +306,13 @@ class EverySurfaceShared(unittest.TestCase):
         press = (ROOT / "firmware/main/ui_press.c").read_text()
         self.assertIn("lv_obj_check_type(o, &lv_image_class)", press)   # icons scale
         self.assertIn("lv_obj_set_style_transform_width(o, w * (v - 256) / 512, 0);", press)   # buttons: no tearing
+
+
+class EdgeSwipeOption(unittest.TestCase):
+    """ui_drag can say a swipe started at an edge (Music's rule, 8:37); no other screen uses it yet."""
+    def test_option_exists_and_is_opt_in(self):
+        drag = (ROOT / "firmware/main/ui_drag.c").read_text()
+        self.assertIn("if (start_y < edge_px) return -1;", drag)
+        self.assertIn("if (start_y >= screen_h - edge_px) return 1;", drag)
+        for f in ("nav.c", "watch.c"):
+            self.assertNotIn("ui_drag_edge(", (ROOT / "firmware/main" / f).read_text(), f)
