@@ -1,0 +1,21 @@
+// One drag feel for every screen (owner, 11 Dec 7:43): the thing follows the finger
+// 1:1, and on letting go a flick is projected (gesture_physics.c, iOS-style), so a
+// fast fling counts as much as a long drag: past half the page it goes on, under
+// half it springs back.
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include "gesture_physics.h"
+
+typedef struct {
+    gp_tracker_t tr;
+    int32_t p0, d;   // where the finger went down, and how far it has moved since
+} ui_drag_t;
+
+void ui_drag_begin(ui_drag_t *g, int32_t pos);
+int32_t ui_drag_move(ui_drag_t *g, int32_t pos);   // the distance from the start; follow it 1:1
+
+// On letting go: +1 or -1 (the direction it travels) when the projected rest is past
+// half of page, else 0 (spring back). A move under min_px is a tap, never a page turn.
+int ui_drag_release(ui_drag_t *g, int32_t pos, int32_t page, int32_t min_px);
+float ui_drag_rest(const ui_drag_t *g);   // where the flick would come to rest (for logs)

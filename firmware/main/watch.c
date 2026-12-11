@@ -4,6 +4,8 @@
 // This file keeps the badge, the posting of alerts into the chat, and the Watching app (manage only).
 // (the header, watch.h, describes how it is used)
 #include "watch.h"
+#include "ui_press.h"
+#include "ui_drag.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -284,62 +286,7 @@ static void hide(lv_obj_t *o, bool h) { if (o) { if (h) lv_obj_add_flag(o, LV_OB
 // by a scale transform: a scaled widget is drawn through an extra layer in
 // strips, which tore and clipped its left side mid-bounce (owner, 9 Dec).
 // v: size in 1/256 (256 = as built).
-static void grow(lv_obj_t *b, int32_t v)
-{
-    int32_t w = lv_obj_get_width(b), h = lv_obj_get_height(b);
-    lv_obj_set_style_transform_width(b, w * (v - 256) / 512, 0);
-    lv_obj_set_style_transform_height(b, h * (v - 256) / 512, 0);
-}
-static void squish_cb(lv_event_t *e)
-{
-    lv_obj_t *b = lv_event_get_target(e);
-    lv_event_code_t c = lv_event_get_code(e);
-    if (c == LV_EVENT_PRESSED) { lv_anim_delete(b, NULL); grow(b, 225); }   // ~0.88 while held
-    else if (c == LV_EVENT_PRESS_LOST) grow(b, 256);
-}
-static void squish(lv_obj_t *b)
-{
-    lv_obj_add_event_cb(b, squish_cb, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(b, squish_cb, LV_EVENT_PRESS_LOST, NULL);
-}
-
-// A tap: the button springs back past full size (~1.06) and settles, and
-// what it does happens once you've seen that (~220 ms), so the bounce reads
-// even when the button goes away (owner 9 Dec)
-typedef struct { lv_event_cb_t cb; void *ud; lv_obj_t *b; } bounce_t;
-static void bounce_scale(void *o, int32_t v) { grow(o, v); }
-static void bounce_fire(lv_timer_t *t)
-{
-    bounce_t *k = lv_timer_get_user_data(t);
-    lv_obj_send_event(k->b, LV_EVENT_READY, NULL);   // the button's own action (below)
-}
-static void bounce_step(lv_obj_t *b, int32_t from, int32_t to, uint32_t ms, uint32_t delay, lv_anim_path_cb_t path)
-{
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, b);
-    lv_anim_set_exec_cb(&a, bounce_scale);
-    lv_anim_set_values(&a, from, to);
-    lv_anim_set_duration(&a, ms);
-    lv_anim_set_delay(&a, delay);
-    lv_anim_set_path_cb(&a, path);
-    lv_anim_start(&a);
-}
-static void bounce_free(lv_event_t *e)
-{
-    bounce_t *k = lv_event_get_user_data(e);
-    lv_anim_delete(k->b, bounce_scale);
-    heap_caps_free(k);
-}
-static void bounce_click(lv_event_t *e)
-{
-    bounce_t *k = lv_event_get_user_data(e);
-    lv_anim_delete(k->b, bounce_scale);
-    bounce_step(k->b, 225, 271, 120, 0, lv_anim_path_ease_out);       // 0.88 -> 1.06
-    bounce_step(k->b, 271, 256, 130, 120, lv_anim_path_ease_in_out);  // settles at 1.0
-    lv_timer_t *t = lv_timer_create(bounce_fire, 220, k);
-    lv_timer_set_repeat_count(t, 1);
-}
+// the press feel and the act-after-the-pop tap are ui_press.c (shared with every screen)
 
 static lv_obj_t *button(lv_obj_t *parent, int w, int h, uint32_t color, const char *text, lv_event_cb_t cb, void *ud)
 {
@@ -347,14 +294,7 @@ static lv_obj_t *button(lv_obj_t *parent, int w, int h, uint32_t color, const ch
     lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(b, 8);
     lv_obj_add_flag(parent, LV_OBJ_FLAG_OVERFLOW_VISIBLE);   // the bounce may grow past its row: don't clip it
-    bounce_t *k = heap_caps_calloc(1, sizeof(*k), MALLOC_CAP_SPIRAM);
-    if (k) {
-        *k = (bounce_t){ cb, ud, b };
-        lv_obj_add_event_cb(b, bounce_click, LV_EVENT_CLICKED, k);
-        lv_obj_add_event_cb(b, cb, LV_EVENT_READY, ud);
-        lv_obj_add_event_cb(b, bounce_free, LV_EVENT_DELETE, k);   // list rows come and go
-    } else lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, ud);
-    squish(b);
+    ui_press_add_then(b, cb, ud);
     lv_obj_t *l = label(b, &inter_semibold_22, 0xFFFFFF, text);
     lv_obj_center(l);
     return b;
@@ -713,7 +653,7 @@ static void every_cycle_cb(lv_event_t *e)
 #define CARD_TIME_FONT (&inter_regular_17)
 #define CARD_OPA 224   // 88%: the blurred pal shows a little through the cards (6:31)
 #define COL_DEL  0xFF3B30
-static struct { lv_obj_t *c; lv_point_t p0; int dx; bool h, v; } s_cd;
+static struct { lv_obj_t *c; lv_point_t p0; int dx; bool h, v; ui_drag_t g; } s_cd;
 static char s_clear_id[24];
 static bool s_card_busy;   // a card is under the finger or flying: no refill under it
 static lv_obj_t *slot_of(lv_obj_t *c) { return lv_obj_get_parent(c); }
@@ -809,8 +749,6 @@ static void card_fly(lv_obj_t *c, int from, int to, bool gone)
     lv_anim_set_completed_cb(&a, gone ? card_gone : card_back);
     lv_anim_start(&a);
 }
-// the decision on letting go: past half the card's width it's gone
-static bool card_should_clear(int dx) { return LV_ABS(dx) > CARD_W / 2; }
 static void card_scale(void *o, int32_t v) { lv_obj_set_style_transform_scale(o, v, 0); }
 static void card_squeeze(lv_obj_t *c, bool in)   // a tap: in to 95%, then a springy pop back
 {
@@ -842,10 +780,11 @@ static void card_cb(lv_event_t *e)
         s_cd.p0 = p;
         s_cd.dx = 0;
         s_cd.h = s_cd.v = false;
+        ui_drag_begin(&s_cd.g, p.x);
         s_card_busy = true;
         card_squeeze(c, true);
     } else if (code == LV_EVENT_PRESSING && s_cd.c == c) {
-        int dx = p.x - s_cd.p0.x, dy = p.y - s_cd.p0.y;
+        int dx = ui_drag_move(&s_cd.g, p.x), dy = p.y - s_cd.p0.y;
         if (!s_cd.h && !s_cd.v) {
             if (LV_ABS(dx) > 12 && LV_ABS(dx) > LV_ABS(dy)) {
                 s_cd.h = true;   // sideways: the card is ours, the list doesn't scroll under it
@@ -864,9 +803,11 @@ static void card_cb(lv_event_t *e)
     } else if ((code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) && s_cd.c == c) {
         lv_obj_add_flag(s_list, LV_OBJ_FLAG_SCROLLABLE);
         if (!s_cd.h) { card_squeeze(c, false); s_card_busy = false; return; }
-        if (card_should_clear(s_cd.dx)) {
+        // past half the card, or a fling that would carry it there (ui_drag, as every screen)
+        int go = ui_drag_release(&s_cd.g, p.x, CARD_W, 12);
+        if (go) {
             strlcpy(s_clear_id, lv_obj_get_user_data(c) ? (const char *)lv_obj_get_user_data(c) : "", sizeof(s_clear_id));
-            card_fly(c, s_cd.dx, s_cd.dx > 0 ? 520 : -520, true);
+            card_fly(c, s_cd.dx, go > 0 ? 520 : -520, true);
         } else card_fly(c, s_cd.dx, 0, false);
     } else if (code == LV_EVENT_CLICKED && s_cd.c == c && !s_cd.h && !s_cd.v) {
         const char *id = lv_obj_get_user_data(c);

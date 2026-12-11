@@ -290,7 +290,11 @@ class GmailImap:
     def _conn(self):
         import imaplib
         try:
-            c = imaplib.IMAP4_SSL(self.HOST, timeout=15)
+            try:
+                c = imaplib.IMAP4_SSL(self.HOST, timeout=15)
+            except OSError:   # TimeoutError now and then (10-11 Dec): once more before giving up
+                time.sleep(2)
+                c = imaplib.IMAP4_SSL(self.HOST, timeout=15)
             c.login(self.address, self.password)
         except imaplib.IMAP4.error:
             raise MailError(f"Gmail {self.address} turned down the app password; make a new one")

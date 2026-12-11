@@ -1,6 +1,8 @@
 // nav.c: Screens beyond the home critter, and swipe gestures between them.
 // (the header, nav.h, describes how it is used)
 #include "nav.h"
+#include "ui_press.h"
+#include "ui_drag.h"
 #include "cJSON.h"
 #include "wake.h"
 #include "voices.h"
@@ -491,39 +493,7 @@ static void apps_became_panel(void)
     log_ram("apps open");
 }
 
-// every button squishes when pressed and springs back with a little overshoot
-static void press_exec(void *o, int32_t v)
-{
-    lv_obj_set_style_transform_scale(o, v, 0);
-}
-static void press_anim(lv_obj_t *o, int32_t from, int32_t to, uint32_t ms, lv_anim_path_cb_t path)
-{
-    lv_anim_delete(o, press_exec);
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, o);
-    lv_anim_set_exec_cb(&a, press_exec);
-    lv_anim_set_values(&a, from, to);
-    lv_anim_set_duration(&a, ms);
-    lv_anim_set_path_cb(&a, path);
-    lv_anim_start(&a);
-}
-static void press_cb(lv_event_t *e)
-{
-    lv_obj_t *o = lv_event_get_current_target(e);
-    int32_t now = lv_obj_get_style_transform_scale_x(o, 0);
-    // cartoon squish: in to 86% fast, then a big springy pop back past 100%
-    if (lv_event_get_code(e) == LV_EVENT_PRESSED) press_anim(o, now ? now : 256, 220, 70, lv_anim_path_ease_out);
-    else press_anim(o, now ? now : 220, 256, 300, lv_anim_path_overshoot);
-}
-static void add_squish(lv_obj_t *o)
-{
-    lv_obj_set_style_transform_pivot_x(o, LV_PCT(50), 0);
-    lv_obj_set_style_transform_pivot_y(o, LV_PCT(50), 0);
-    lv_obj_add_event_cb(o, press_cb, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(o, press_cb, LV_EVENT_RELEASED, NULL);
-    lv_obj_add_event_cb(o, press_cb, LV_EVENT_PRESS_LOST, NULL);
-}
+// every button squishes when pressed and springs back with a little overshoot: ui_press.c
 
 static void tile_open(int which);
 static void music_open_panel(void);
@@ -570,7 +540,7 @@ static lv_obj_t *icon_tile(int i, int cx, int cy, const lv_image_dsc_t *img, con
     lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(t, 10);
     lv_obj_add_event_cb(t, tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-    add_squish(t);
+    ui_press_add(t);
     lv_obj_t *l = label(par, APP_LABEL_FONT, 0xF2F2F2, name);   // was SemiBold 16 (owner, 11 Dec 7:39: "still the old size")
     // the label's box starts right at the icon's bottom; Inter 28's letters sit 8 px
     // into it, so 8 px of black between icon and name, 28 px to the next row's icon
@@ -745,7 +715,7 @@ static void build_apps(void)
     lv_image_set_src(s_incog_icon, &icon_incognito_40);
     lv_obj_set_style_image_recolor_opa(s_incog_icon, LV_OPA_COVER, 0);
     s_incog_label = label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Silent");
-    add_squish(s_incog_pill);
+    ui_press_add(s_incog_pill);
     incog_show();
     watch_attach_tile_badge(watch);
     // Dark mode, Recording and Brightness live in Settings (owner, layout A)
@@ -1198,26 +1168,22 @@ static void pal_glide_done(lv_anim_t *a)
 }
 static void pals_swipe_cb(lv_event_t *e)
 {
-    static lv_point_t p0;
     static bool active;
-    static gp_tracker_t tr;
+    static ui_drag_t g;
     lv_point_t p;
     lv_indev_get_point(lv_indev_active(), &p);
     switch (lv_event_get_code(e)) {
     case LV_EVENT_PRESSED:
-        p0 = p;
         active = p.y < 392;   // not on the Choose button (y 395..445)
         if (active) {
             lv_anim_delete(s_pal_row, pal_slide_exec);
             if (s_pal_go) pal_glide_done(NULL);   // a glide still running: land it now
-            gp_track_reset(&tr);
-            gp_track(&tr, lv_tick_get(), p.x);
+            ui_drag_begin(&g, p.x);
         }
         break;
     case LV_EVENT_PRESSING:
         if (active) {
-            gp_track(&tr, lv_tick_get(), p.x);
-            int dx = p.x - p0.x;
+            int dx = ui_drag_move(&g, p.x);
             pal_layout(dx);
             // the name follows whichever page is mostly in view
             int near = dx < -PAL_PAGE / 2 ? 1 : dx > PAL_PAGE / 2 ? -1 : 0;
@@ -1229,11 +1195,11 @@ static void pals_swipe_cb(lv_event_t *e)
     case LV_EVENT_PRESS_LOST: {
         if (!active) break;
         active = false;
-        int dx = p.x - p0.x;
-        float rest = gp_project((float)dx, gp_velocity(&tr));
-        s_pal_go = rest < -PAL_PAGE / 2 ? 1 : rest > PAL_PAGE / 2 ? -1 : 0;
-        if (LV_ABS(dx) < 24) s_pal_go = 0;   // a tap that jiggled is not a page turn
-        ESP_LOGI("nav", "pals swipe: dx %d, projected %d, go %d", dx, (int)rest, s_pal_go);
+        // a leftward flick or drag past half a page brings the next pal (ui_drag, as every screen);
+        // under 24 px it's a tap that jiggled
+        s_pal_go = -ui_drag_release(&g, p.x, PAL_PAGE, 24);
+        int dx = g.d;
+        ESP_LOGI("nav", "pals swipe: dx %d, projected %d, go %d", dx, (int)ui_drag_rest(&g), s_pal_go);
         lv_anim_t a;
         lv_anim_init(&a);
         lv_anim_set_var(&a, s_pal_row);
@@ -1292,7 +1258,7 @@ static void build_pals(void)
     s_pal_btn = box(s_pals, 170, 50, LV_RADIUS_CIRCLE, A_GREEN);
     lv_obj_add_flag(s_pal_btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_pal_btn, pals_choose_cb, LV_EVENT_CLICKED, NULL);
-    add_squish(s_pal_btn);
+    ui_press_add(s_pal_btn);
     s_pal_btn_label = label(s_pal_btn, &inter_semibold_26, 0x0E2A17, "Choose");
     lv_obj_center(s_pal_btn_label);
     lv_obj_move_foreground(s_pal_title);   // the name always draws above the pictures
@@ -2405,18 +2371,25 @@ bool nav_show(const char *what)
         nav_home();
         return true;
     }
+    // the picker over Wi-Fi, for the swipe test (owner, 11 Dec 7:15: swiping, not only
+    // open/close); before the panel_close_now below, which would close the picker
+    if (!strncmp(what, "pal", 3) && strcmp(what, "pals")) {
+        ok = s_panel == s_pals;
+        if (ok && (!strcmp(what, "palnext") || !strcmp(what, "palprev"))) {
+            s_pal_go = what[3] == 'n' ? 1 : -1;
+            pal_glide_done(NULL);
+        } else if (ok && !strcmp(what, "palpick")) pals_choose_cb(NULL);
+        else ok = false;
+        bsp_display_unlock();
+        return ok;
+    }
     panel_close_now();
     stop_settle(SHEET_CHAT);
     apply_sheet(SHEET_CHAT, 0);
     if (!strcmp(what, "apps")) settle(SHEET_TRAY, true);
     else if (!strcmp(what, "chat")) tile_open(TILE_CHAT);
     else if (!strcmp(what, "pals")) tile_open(TILE_PALS);
-    // the picker over Wi-Fi, for the swipe test (owner, 11 Dec 7:15: swiping, not only open/close)
-    else if ((!strcmp(what, "palnext") || !strcmp(what, "palprev")) && s_panel == s_pals) {
-        s_pal_go = what[3] == 'n' ? 1 : -1;
-        pal_glide_done(NULL);
-    }
-    else if (!strcmp(what, "palpick") && s_panel == s_pals) pals_choose_cb(NULL);
+
     else if (!strcmp(what, "settings")) tile_open(TILE_SETTINGS);
     else if (!strcmp(what, "sound")) { tile_open(TILE_SETTINGS); m_show(3 /* MP_SOUND */); lv_obj_scroll_to_y(s_set_scroll, 260, LV_ANIM_OFF); }
     else if (!strcmp(what, "music")) { bsp_display_unlock(); nav_home(); bsp_display_lock(-1); music_open_panel(); }

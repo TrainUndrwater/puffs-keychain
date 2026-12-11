@@ -554,7 +554,11 @@ class Weather:
     def refresh(self) -> dict | None:
         if self.open_meteo():
             try:
-                got = puffs_forecast.fetch_raw()
+                try:
+                    got = puffs_forecast.fetch_raw()
+                except OSError:   # a slow TLS handshake (Errno, URLError, timeout): once more (11 Dec)
+                    time.sleep(2)
+                    got = puffs_forecast.fetch_raw()
                 if not got:
                     return None
                 self.raw, self.loc = got

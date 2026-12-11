@@ -256,5 +256,38 @@ class PalsSwipeOverWifi(unittest.TestCase):
     """palnext/palprev/palpick drive the picker for the swipe test (owner, 11 Dec 7:15)."""
     def test_commands(self):
         nav = (ROOT / "firmware/main/nav.c").read_text()
-        self.assertIn('!strcmp(what, "palnext") || !strcmp(what, "palprev")) && s_panel == s_pals', nav)
-        self.assertIn('!strcmp(what, "palpick") && s_panel == s_pals) pals_choose_cb(NULL);', nav)
+        i = nav.index('if (!strncmp(what, "pal", 3) && strcmp(what, "pals"))')
+        self.assertLess(i, nav.index("panel_close_now();\n    stop_settle(SHEET_CHAT);"))   # 7:40: it closed the picker first
+        self.assertIn('else if (ok && !strcmp(what, "palpick")) pals_choose_cb(NULL);', nav)
+
+
+class SharedPress(unittest.TestCase):
+    """One press feel, in ui_press.c, for every screen (owner, 11 Dec 7:43)."""
+    def test_no_copies_left(self):
+        nav = (ROOT / "firmware/main/nav.c").read_text()
+        watch = (ROOT / "firmware/main/watch.c").read_text()
+        for src in (nav, watch):
+            self.assertNotIn("static void press_cb(", src)
+            self.assertNotIn("static void squish_cb(", src)
+            self.assertNotIn("static void bounce_click(", src)
+        self.assertGreaterEqual(nav.count("ui_press_add("), 3)
+        self.assertIn("ui_press_add_then(b, cb, ud);", watch)
+        press = (ROOT / "firmware/main/ui_press.c").read_text()
+        self.assertIn("#define PRESS_IN   220", press)   # 86%, as the buttons had
+        self.assertIn("lv_anim_path_overshoot", press)
+        self.assertIn("#define THEN_MS    220", press)   # the alert actions wait for the pop, as before
+        self.assertIn('"ui_press.c"', (ROOT / "firmware/main/CMakeLists.txt").read_text())
+
+
+class SharedDrag(unittest.TestCase):
+    """One drag feel, ui_drag.c: 1:1 follow, a flick projected, past half a page it goes
+    (owner, 11 Dec 7:43). Alert cards now clear on a fast fling too."""
+    def test_cards_and_pals_use_it(self):
+        watch = (ROOT / "firmware/main/watch.c").read_text()
+        nav = (ROOT / "firmware/main/nav.c").read_text()
+        self.assertIn("int go = ui_drag_release(&s_cd.g, p.x, CARD_W, 12);", watch)
+        self.assertNotIn("card_should_clear", watch)
+        self.assertIn("s_pal_go = -ui_drag_release(&g, p.x, PAL_PAGE, 24);", nav)
+        drag = (ROOT / "firmware/main/ui_drag.c").read_text()
+        self.assertIn("return rest > page / 2 ? 1 : rest < -page / 2 ? -1 : 0;", drag)
+        self.assertIn("if (g->d < min_px && g->d > -min_px) return 0;", drag)
