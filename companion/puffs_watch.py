@@ -715,6 +715,18 @@ class Watcher:
                 "it; Draft reply means yes. A no, or 'handled': alert_done(id) and a short "
                 "'Okay.' Never answer an alert they didn't mean.", addrs)
 
+    def about_alert(self, iid: str) -> str:
+        """What a question asked with Ask under an alert is about (owner, 11 Dec 9:36: "who is
+        Sam?" got "I'm not sure"): the alert's own words and details, for the brain."""
+        with self.lock:
+            it = self._item(iid)
+            it = dict(it) if it else None
+        if not it:
+            return ""
+        who = f"; from {it.get('to_name') or ''} <{it['to_addr']}>" if it.get("to_addr") else ""
+        return (f"(asked about the alert {iid}, which said \"{it['question']}\"; details: "
+                f"{_short(it.get('context') or it['title'], 600)}{who}. Answer from these details.)")
+
     def mark_chat_shown(self, iid: str) -> None:
         with self.lock:
             self.state["chat_shown"] = {"id": iid, "at": time.time()}

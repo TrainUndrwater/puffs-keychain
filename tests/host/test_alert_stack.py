@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WATCH = (ROOT / "firmware/main/watch.c").read_text()
 NAV = (ROOT / "firmware/main/nav.c").read_text()
 MAIN = (ROOT / "firmware/main/main.c").read_text()
-CARD_W = int(re.search(r"#define CARD_W (\d+)", WATCH).group(1))
+CARD_W = int(re.search(r"#define CARD_W\s+(\d+)", WATCH).group(1))
 
 
 def body(src, start, end):
@@ -33,8 +33,8 @@ class AlertStackTest(unittest.TestCase):
 
     def test_cards_look(self):
         card = body(WATCH, "static void alert_card(", "\n}\n")
-        self.assertIn("box(parent, CARD_W, LV_SIZE_CONTENT, 22, COL_ROW)", card)   # rounded, dark grey
-        self.assertIn("lv_obj_set_style_margin_bottom(c, 10, 0);", card)          # 10 px apart
+        self.assertIn("box(slot, CARD_W, LV_SIZE_CONTENT, 22, COL_ROW)", card)   # rounded, dark grey
+        self.assertIn("lv_obj_set_style_margin_bottom(slot, CARD_GAP, 0);", card)   # apart (14 px since 9:33)
         self.assertIn("LV_ALIGN_LEFT_MID", card)                                   # the dot in the middle
         self.assertIn("lv_obj_remove_flag(c, LV_OBJ_FLAG_GESTURE_BUBBLE);", card)  # a drag isn't "close"
         self.assertLessEqual(CARD_W, 466 - 2 * 30)
@@ -60,7 +60,8 @@ class AlertStackTest(unittest.TestCase):
     def test_tap_opens_only_that_alert(self):
         cb = body(WATCH, "static void card_cb(", "\nstatic void card_free_cb")
         self.assertIn("code == LV_EVENT_CLICKED && s_cd.c == c && !s_cd.h && !s_cd.v", cb)
-        self.assertIn("open_alert(copy);", cb)
+        self.assertIn("lv_timer_create(card_open_timer, 150, NULL)", cb)   # after the squeeze (9:36)
+        self.assertIn("open_alert(id);", body(WATCH, "static void card_open_timer(", "\n}\n"))
         post = body(WATCH, "static void post_alerts(void)", "\n}\n")
         self.assertIn("if (!*s_open_alert || !nav_chat_open() || talk_busy()) return;", post)
         self.assertIn('nav_chat_alert3(id, q, no, yes, "Ask")', post)

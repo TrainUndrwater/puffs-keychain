@@ -28,6 +28,7 @@ void talk_finish(size_t total_samples);
 // A tapped answer in Messages (a No / Yes pill under an alert): the word goes to the
 // Mac as your turn, with no audio; the reply comes back like any other. alert: its id.
 bool talk_start_text(const char *word, const char *alert);
+void talk_ask_about(const char *alert);   // the next spoken question is about this alert (Ask)
 // Stop speaking the current answer now (Messages swiped away); its text still arrives.
 void talk_hush(void);
 void talk_interrupt(void);   // BOOT mid-answer: stop the voice, show all the words

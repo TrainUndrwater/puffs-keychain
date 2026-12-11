@@ -40,6 +40,15 @@ How a change reaches the keychain (owner, 11 Dec 6:37; replaces the per-topic te
   - Flash without asking first (owner, 11 Dec 6:11: "flash without my approval"), never while they're testing something.
 - Every flash gets a changelog entry with its numbered check list. Items stay in the table below until they pass.
 
+## Test sheet triage
+
+The owner marks each check on the test sheet (owner, 11 Dec 9:38). After each round:
+
+- Pass with no note: accepted. It moves to the Accepted section and isn't tested again.
+- Fail, Not sure, or Pass with a note: read the note and decide. Either it needs a fix, or it doesn't (say why in one line on the item).
+- A fix that's flashed stays open for the next round: its result is cleared, the owner's note is kept, and one line says what changed.
+- Not sure with no note means untested: it comes back next round and never counts as passing for a merge.
+
 ## Test watches
 
 Whenever a flash or bridge restart changes Watching, seed a fresh set of made-up

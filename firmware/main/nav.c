@@ -568,7 +568,7 @@ static lv_obj_t *icon_tile(int i, int cx, int cy, const lv_image_dsc_t *img, con
     lv_obj_add_event_cb(t, tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     add_squish(t);
     lv_obj_t *l = label(par, APP_LABEL_FONT, 0xF2F2F2, name);   // was SemiBold 16 (owner, 11 Dec 7:39: "still the old size")
-    at(l, cx, cy + 50 + 9 + 18);   // 9 px under the icon
+    at(l, cx, cy + 50 + 2 + 18);   // just under the icon: >= 10 px clear above the next row's icons (owner, 11 Dec 9:31)
     return t;
 }
 
@@ -2147,8 +2147,11 @@ bool nav_chat_alert(const char *id, const char *text, const char *no, const char
 }
 // an alert opened from the stack: its two answers and a grey "Ask" that opens the mic
 // about it (owner, 11 Dec 8:13)
+static lv_obj_t *s_alert_top;   // an alert opened from the stack: its first line goes at the top
 bool nav_chat_alert3(const char *id, const char *text, const char *no, const char *yes, const char *ask)
 {
+    lv_obj_t *top = NULL;
+    s_alert_top = NULL;
     if (!id || !text || (!*text && !(no && *no) && !(yes && *yes))) return false;
     bsp_display_lock(-1);
     if (s_turn != TURN_NONE || (s_live && s_live_shown < s_live_len)) { bsp_display_unlock(); return false; }
@@ -2159,6 +2162,7 @@ bool nav_chat_alert3(const char *id, const char *text, const char *no, const cha
         maybe_timestamp();
         s_chat_count++;   // an exchange of its own: the oldest go first (make_room)
         bubble(text, false);
+        top = lv_obj_get_child(s_chat_list, -1);   // the bubble's row
     }
     if ((no && *no) || (yes && *yes)) {
         lv_obj_t *row = chat_row(KIND_ACT);
@@ -2169,6 +2173,7 @@ bool nav_chat_alert3(const char *id, const char *text, const char *no, const cha
         if (yes && *yes) chat_pill(row, id, yes, 0x30D158); // every yes green (owner, 9 Dec)
         if (ask && *ask) {
             chat_pill(row, id, ask, 0x3A3A3C);   // Ask: grey
+            s_alert_top = top;
             // three in a row: tighter pills, and a long word ("Stop watching") wraps to a second line
             lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW_WRAP);
             lv_obj_set_style_pad_row(row, 10, 0);
@@ -2181,6 +2186,14 @@ bool nav_chat_alert3(const char *id, const char *text, const char *no, const cha
     }
     regroup();
     scroll_newest();
+    if (s_alert_top) {   // a long alert starts at its first line, not its last (owner, 11 Dec 9:36)
+        lv_area_t a, L;
+        lv_obj_update_layout(s_chat_list);
+        lv_obj_get_coords(s_alert_top, &a);
+        lv_obj_get_coords(s_chat_list, &L);
+        if (a.y1 - L.y1 < CHAT_PAD_TOP_MIN) lv_obj_scroll_by(s_chat_list, 0, -((a.y1 - L.y1) - CHAT_PAD_TOP_MIN), LV_ANIM_OFF);
+        s_alert_top = NULL;
+    }
     bsp_display_unlock();
     ESP_LOGI("nav", "alert %s in the chat (%d chars)", id, (int)strlen(text));
     return true;
@@ -2358,6 +2371,7 @@ bool nav_show(const char *what)
         return true;
     }
     if (!strcmp(what, "chatdown")) { bsp_display_lock(-1); if (s_chat_list) lv_obj_scroll_by(s_chat_list, 0, -420, LV_ANIM_OFF); bsp_display_unlock(); return true; }
+    if (!strcmp(what, "alertdrag")) { nav_home(); watch_drag_test(); return true; }
     if (!strncmp(what, "chatscroll", 10)) { bsp_display_lock(-1); chat_scroll_test(atoi(what + 10)); bsp_display_unlock(); return true; }
     bool ok = true;
     bsp_display_lock(-1);
@@ -3509,6 +3523,40 @@ void nav_init(lv_obj_t *home)
     bsp_display_unlock();
 }
 
+// The chat's minute, for every other screen too (owner, 11 Dec 9:39): Settings and its
+// pages, the drawer, Pals, Watching and Alerts slide away to the pal after a minute
+// with no touch, silently. Never while listening, talking or a sound plays.
+static int64_t s_screens_busy_at;
+static bool screens_busy(void)
+{
+    if (talk_busy() || s_turn != TURN_NONE || s_handsfree || audio_note_active()) return true;
+    int64_t now = esp_timer_get_time() / 1000;
+    if (now - audio_chime_played_at() < 5000 || (s_chime_wait_from && now - s_chime_wait_from < 10000)) return true;
+    for (int k = 0; k < VOICE_ROWS; k++) if (s_voice_busy_kind[k]) return true;   // a voice's hello loading or playing
+    for (int k = 0; k < CHIME_ROWS; k++) if (s_chime_busy_kind[k]) return true;
+    return false;
+}
+// what's open besides home and the chat (the chat keeps its own clock, chat_idle_tick)
+static bool screens_open(void) { return s_panel || s_v[SHEET_TRAY] > 0 || watch_active(); }
+static bool screens_should_close(int64_t idle_ms, bool open, bool busy, bool dragging)
+{
+    return open && !busy && !dragging && idle_ms > CHAT_IDLE_MS;
+}
+static void screens_idle_tick(void)
+{
+    int64_t now = esp_timer_get_time() / 1000;
+    bool open = screens_open();
+    if (!open || screens_busy()) s_screens_busy_at = now;   // the minute starts once it's open and quiet
+    int64_t idle = LV_MIN((int64_t)lv_display_get_inactive_time(NULL), now - s_screens_busy_at);
+    bool dragging = s_drag != DRAG_NONE || gp_spring_running(&s_v[SHEET_TRAY]);
+    if (!screens_should_close(idle, open, false, dragging)) return;
+    ESP_LOGI("nav", "screen idle %d s: back to the pal", CHAT_IDLE_MS / 1000);
+    s_screens_busy_at = now;
+    if (watch_active()) watch_idle_close();      // Watching or Alerts: swipes itself up
+    if (s_panel) go(s_home, LV_SCR_LOAD_ANIM_NONE);   // the app leaves upward, as a swipe would
+    if (s_v[SHEET_TRAY] > 0) settle(SHEET_TRAY, false);
+}
+
 void nav_tick(void)
 {
     bsp_display_lock(-1);
@@ -3517,6 +3565,7 @@ void nav_tick(void)
     if (s_panel == s_settings) settings_tick();
     live_tick();
     chat_idle_tick();
+    screens_idle_tick();
     // a sheet never stays half open: no finger on it and no spring running
     // means a lost release (owner's drawer stuck half way, 9 Dec)
     if (s_drag == DRAG_NONE)
