@@ -470,8 +470,9 @@ class BackdropOffWhileMoving(unittest.TestCase):
         tick = self.body("void music_tick(")
         self.assertIn("!s_finger_down && !gp_spring_running(&s_off) && !gp_spring_running(&s_vp_x)", tick)
 
-    def test_new_picture_mid_swipe_stays_hidden(self):
-        self.assertIn("backdrop_vis();   // the 3x one: not mid-swipe", self.SRC)
+    def test_new_picture_never_shown(self):
+        v = self.SRC[self.SRC.index("static void backdrop_vis(void)"):][:400]
+        self.assertIn("hide(s_bg, true);", v)
 
     def test_tint_behind_it(self):
         self.assertIn("backdrop_tint(s_bgpic.px, BG_N);", self.SRC)
@@ -490,18 +491,6 @@ class PlayingScreenWhite(unittest.TestCase):
         self.assertNotIn("n->shuffle ? 0xFFFFFF : COL_GREY", self.src)
         self.assertNotIn("rep ? 0xFFFFFF : COL_GREY", self.src)
 
-    def test_backdrop_stays_through_swipes(self):
-        v = self.src[self.src.index("static void backdrop_vis(void)"):][:600]
-        self.assertIn("hide(s_bg, !s_bg_have || big || s_moving);", v)          # only the 3x fallback steps aside
-        self.assertIn("hide(s_bg_strip[w][i], !s_bg_have || !big || i >= s_bg_n);", v)   # the strips stay up
-        m = self.src[self.src.index("static bool bg_big_make(void)"):]
-        m = m[:m.index("\n}\n")]
-        self.assertIn("music_backdrop_strips(free_total, largest, BG_BIG, BG_STRIPS, BG_BIG_SPARE)", m)
-        self.assertIn("music_upscale_backdrop_rows(s_bgpic.px, BG_N, s_bg_big[i], BG_BIG, y0, y1);", m)
-        self.assertIn("bg_big_free();\n            return false;", m)   # one strip short: all freed, the 3x one
-        self.assertIn("#define BG_BIG_SPARE (200 * 1024)", self.src)
-        h = self.src[self.src.index("void music_hidden(void)"):]
-        self.assertIn("bg_big_free();", h[:h.index("\n}\n")])   # freed on close: Pals needs the room
 
     def test_now_playing_text_larger_lighter_soft_shadow(self):
         # owner, 11 Dec 12:28 / 12:29 ("too heavy, less intense"): no band, a faint 1 px shadow copy
@@ -572,3 +561,39 @@ class Dec11Afternoon(unittest.TestCase):
         self.assertIn("talk_busy()", f)                               # not mid-conversation
         self.assertIn("void nav_close_sheets(void)", self.NAV)
         self.assertIn("s_cur = PG_NOW;   // it always opens on Now playing", self.SRC)   # waking lands there
+
+
+class GradientBackdrop(unittest.TestCase):
+    """Owner, 11 Dec 12:59: "the cheaper gradient": three glows of the cover's colours on a dark
+    base instead of the 424 KB screen-sized picture (it never fit: "drawn 3x")."""
+    src = (Path(__file__).resolve().parents[2] / "firmware/main/music.c").read_text()
+
+    def body(self, sig):
+        b = self.src[self.src.index(sig):]
+        return b[:b.index("\n}\n")]
+
+    def test_no_big_picture(self):
+        self.assertNotIn("bg_big_make", self.src)
+        self.assertNotIn("lv_image_set_scale(bgs[b], 256 * 3)", self.src)
+        t = self.body("static void backdrop_tint(")
+        self.assertNotIn("malloc", t)
+        self.assertNotIn("lv_obj_create", t)   # objects made once (glow_init), only colours change
+
+    def test_three_glows_darkened(self):
+        t = self.body("static void backdrop_tint(")
+        for r in ("region_avg(px, n, 0, n / 2, 0, n / 2)", "region_avg(px, n, n / 2, n, 0, n / 2)",
+                  "region_avg(px, n, 0, n, n / 2, n)"):
+            self.assertIn(r, t)
+        self.assertIn("LV_GRAD_DIR_HOR", t)
+        self.assertIn("* 65 / 100", self.body("static lv_color_t region_avg("))
+        self.assertIn("LV_GRAD_DIR_VER", self.body("static void glow_init("))
+
+    def test_once_per_track(self):
+        self.assertEqual(self.src.count("backdrop_tint(s_bgpic.px, BG_N);"), 1)
+        self.assertEqual(self.src.count("glow_init("), 3)   # definition + pages + Volume panel
+
+    def test_two_stops_only(self):   # CONFIG_LV_GRADIENT_MAX_STOPS=2
+        self.assertNotIn("lv_grad_init_stops", self.src)
+
+    def test_cache_keeps_one(self):
+        self.assertIn("#define PC_KEEP  1 ", self.src)

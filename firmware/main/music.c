@@ -106,7 +106,7 @@ static mpic_t s_inbox[INBOX];
 // The last few tracks' art and backdrops, kept when they're replaced or Music closes, so going
 // back to them is instant and asks the Mac for nothing (owner, 11 Dec 11:16: the art was gone and
 // fetched again every time). Only while PSRAM has room: below PC_FLOOR they're freed as before.
-#define PC_KEEP  3                 // of each kind (art, backdrop)
+#define PC_KEEP  1                 // of each kind (art, backdrop): 3 each held ~430 KB and cut the largest block 376 -> 232 KB (11 Dec 12:51)
 #define PC_CAP   (2 * PC_KEEP)
 #define PC_FLOOR (320 * 1024)      // the largest free PSRAM block kept for Pals and the chat
 static struct { int n; uint32_t key; uint16_t *px; int64_t used; } s_pc[PC_CAP];   // under s_mu
@@ -719,13 +719,12 @@ static uint16_t *s_bg_big[BG_STRIPS];   // s_bg_big[0] set = the strips are up
 static lv_image_dsc_t s_bg_big_dsc[BG_STRIPS];
 static lv_obj_t *s_bg_strip[2][BG_STRIPS];   // [0] behind the pages, [1] behind the Volume panel
 static int s_bg_n;
-static void backdrop_vis(void)   // the strips, or the 3x one (not while things move), or neither
+static void backdrop_vis(void)   // the gradient behind (backdrop_tint) is the backdrop now: no pictures
 {
-    bool big = s_bg_big[0] != NULL;
-    hide(s_bg, !s_bg_have || big || s_moving);
-    hide(s_vp_bg, !s_bg_have || big || s_moving);
+    hide(s_bg, true);
+    hide(s_vp_bg, true);
     for (int w = 0; w < 2; w++)
-        for (int i = 0; i < BG_STRIPS; i++) hide(s_bg_strip[w][i], !s_bg_have || !big || i >= s_bg_n);
+        for (int i = 0; i < BG_STRIPS; i++) hide(s_bg_strip[w][i], true);
 }
 static void backdrops_moving(bool moving)
 {
@@ -744,52 +743,54 @@ static void bg_big_free(void)
     }
     s_bg_n = 0;
 }
-// made once per track from the small blurred one; false = no room (the 3x fallback)
-static bool bg_big_make(void)
-{
-    size_t free_total = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
-    int n = music_backdrop_strips(free_total, largest, BG_BIG, BG_STRIPS, BG_BIG_SPARE);
-    if (!n) {
-        ESP_LOGW(TAG, "backdrop: no room (free %u KB, largest %u KB): drawn 3x", (unsigned)(free_total / 1024), (unsigned)(largest / 1024));
-        return false;
-    }
-    int64_t t0 = esp_timer_get_time();
-    int rows = (BG_BIG + n - 1) / n;
-    for (int i = 0; i < n; i++) {
-        int y0 = i * rows, y1 = y0 + rows < BG_BIG ? y0 + rows : BG_BIG;
-        s_bg_big[i] = heap_caps_malloc((size_t)(y1 - y0) * BG_BIG * 2, MALLOC_CAP_SPIRAM);
-        if (!s_bg_big[i]) {
-            ESP_LOGW(TAG, "backdrop: strip %d of %d didn't fit: drawn 3x", i + 1, n);
-            bg_big_free();
-            return false;
-        }
-        music_upscale_backdrop_rows(s_bgpic.px, BG_N, s_bg_big[i], BG_BIG, y0, y1);
-        s_bg_big_dsc[i] = (lv_image_dsc_t){
-            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = BG_BIG, .h = y1 - y0, .stride = BG_BIG * 2 },
-            .data_size = (uint32_t)((y1 - y0) * BG_BIG * 2), .data = (const uint8_t *)s_bg_big[i] };
-        for (int w = 0; w < 2; w++) {
-            lv_image_set_src(s_bg_strip[w][i], &s_bg_big_dsc[i]);
-            lv_obj_align(s_bg_strip[w][i], LV_ALIGN_CENTER, 0, y0 + (y1 - y0) / 2 - BG_BIG / 2);   // edge to edge
-        }
-    }
-    s_bg_n = n;
-    ESP_LOGI(TAG, "backdrop: %d px in %d strips, made in %d ms; PSRAM free %u KB, largest %u KB -> %u KB", BG_BIG, n,
-             (int)((esp_timer_get_time() - t0) / 1000), (unsigned)(free_total / 1024), (unsigned)(largest / 1024),
-             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
-    return true;
-}
-static void backdrop_tint(const uint16_t *px, int n)   // the picture's average colour, behind it
+// The backdrop is three soft glows of the cover's own colours on a dark base: top-left, top-right
+// (a gradient across the panel) and the bottom (a gradient rising from it), each darkened ~35% so
+// white text reads (owner, 11 Dec 12:59: "the cheaper gradient"; mockup option B). Plain LVGL
+// gradients: no picture, no PSRAM, nothing scaled while pages move. NULL: plain black.
+static lv_obj_t *s_glow[2];   // the bottom glow: [0] behind the pages, [1] behind the Volume panel
+static lv_color_t region_avg(const uint16_t *px, int n, int x0, int x1, int y0, int y1)
 {
     uint32_t r = 0, g = 0, b = 0, k = 0;
-    for (int i = 0; px && i < n * n; i += 7, k++) {
-        r += px[i] >> 11; g += (px[i] >> 5) & 0x3F; b += px[i] & 0x1F;
-    }
-    lv_color_t c = k ? lv_color_make((uint8_t)(r / k * 255 / 31), (uint8_t)(g / k * 255 / 63), (uint8_t)(b / k * 255 / 31))
-                     : lv_color_black();
+    for (int y = y0; y < y1; y += 2)
+        for (int x = x0; x < x1; x += 2, k++) {
+            uint16_t p = px[y * n + x];
+            r += p >> 11; g += (p >> 5) & 0x3F; b += p & 0x1F;
+        }
+    if (!k) return lv_color_black();
+    // to 8 bits, then darkened to 65%
+    return lv_color_make((uint8_t)(r / k * 255 / 31 * 65 / 100), (uint8_t)(g / k * 255 / 63 * 65 / 100),
+                         (uint8_t)(b / k * 255 / 31 * 65 / 100));
+}
+static void glow_init(lv_obj_t *par, int w)   // made once with the panel; only its colours change
+{
+    lv_obj_t *o = s_glow[w] = lv_obj_create(par);
+    lv_obj_remove_style_all(o);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(o, lv_pct(100), lv_pct(100));
+    lv_obj_set_style_bg_grad_dir(o, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_main_stop(o, 100, 0);   // clear down to ~40% of the height, then the glow
+    lv_obj_set_style_bg_main_opa(o, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_grad_opa(o, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, 0);
+}
+static void backdrop_tint(const uint16_t *px, int n)
+{
     lv_obj_t *under[] = { lv_obj_get_parent(s_bg), s_vp };
+    lv_color_t tl = lv_color_black(), tr = lv_color_black(), bot = lv_color_black();
+    if (px && n >= 4) {
+        tl = region_avg(px, n, 0, n / 2, 0, n / 2);
+        tr = region_avg(px, n, n / 2, n, 0, n / 2);
+        bot = region_avg(px, n, 0, n, n / 2, n);
+    }
     for (int i = 0; i < 2; i++) {
-        lv_obj_set_style_bg_color(under[i], c, 0);
+        lv_obj_set_style_bg_color(under[i], tl, 0);
+        lv_obj_set_style_bg_grad_color(under[i], tr, 0);
+        lv_obj_set_style_bg_grad_dir(under[i], px ? LV_GRAD_DIR_HOR : LV_GRAD_DIR_NONE, 0);
         lv_obj_set_style_bg_opa(under[i], LV_OPA_COVER, 0);   // the panel itself: black with no picture
+        if (!s_glow[i]) continue;
+        lv_obj_set_style_bg_color(s_glow[i], bot, 0);
+        lv_obj_set_style_bg_grad_color(s_glow[i], bot, 0);
+        lv_obj_set_style_bg_opa(s_glow[i], px ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     }
 }
 
@@ -1074,6 +1075,7 @@ static void build_vp(lv_obj_t *panel)
     s_vp_bg = lv_image_create(s_vp);
     backdrop(s_vp_bg);
     backdrop_strips(s_vp, 1);
+    glow_init(s_vp, 1);
     s_vp_list = lv_obj_create(s_vp);
     lv_obj_remove_style_all(s_vp_list);
     lv_obj_set_size(s_vp_list, PAGE_W, 466);
@@ -1594,17 +1596,10 @@ static void take_pics(void)   // display lock held
             s_bgpic.key = p.key;
             s_bgpic.px = p.px;
             s_bgpic.dsc = dsc_for(p.px, BG_N);
-            // screen-sized once, in strips; the small one drawn 3x only as the last resort
+            // only its colours are used: a gradient behind the pages and the Volume panel
             bg_big_free();
-            bool big = bg_big_make();
-            lv_obj_t *bgs[] = { s_bg, s_vp_bg };   // behind the pages and the Volume panel
-            for (int b = 0; b < 2; b++) {
-                lv_image_set_src(bgs[b], big ? NULL : &s_bgpic.dsc);
-                lv_image_set_scale(bgs[b], 256 * 3);
-                lv_obj_center(bgs[b]);
-            }
             s_bg_have = true;
-            backdrop_vis();   // the 3x one: not mid-swipe
+            backdrop_vis();
             backdrop_tint(s_bgpic.px, BG_N);
         } else {   // a Recent thumbnail: into a free (or the oldest) slot
             int k = 0;
@@ -1632,6 +1627,7 @@ void music_build(lv_obj_t *panel)
     s_bg = lv_image_create(panel);
     backdrop(s_bg);
     backdrop_strips(panel, 0);
+    glow_init(panel, 0);
     s_strip = lv_obj_create(panel);
     lv_obj_remove_style_all(s_strip);
     lv_obj_set_size(s_strip, PAGE_W * PAGES, 466);
