@@ -26,7 +26,7 @@
 LV_FONT_DECLARE(inter_regular_80_num);   // digits, minus and degree only
 LV_FONT_DECLARE(inter_semibold_26);
 LV_FONT_DECLARE(inter_semibold_22);
-LV_FONT_DECLARE(inter_regular_24);
+LV_FONT_DECLARE(inter_regular_26);
 LV_FONT_DECLARE(inter_regular_22);
 LV_FONT_DECLARE(inter_semibold_16);
 
@@ -418,11 +418,11 @@ lv_obj_t *weather_card_create(lv_obj_t *parent, const char *json)
         lv_obj_set_style_margin_left(l, 24, 0);   // the degree sign hangs off the right, as in Weather
     }
     const char *cond = str(w, "cond");
-    if (cond && *cond) text(card, &inter_regular_24, C_INK, cond);
+    if (cond && *cond) text(card, &inter_regular_26, C_INK, cond);
     if (cJSON_GetObjectItem(w, "hi") && cJSON_GetObjectItem(w, "lo")) {
         char hl[32];
         snprintf(hl, sizeof(hl), "H %d\xC2\xB0  L %d\xC2\xB0", num(w, "hi", 0), num(w, "lo", 0));
-        lv_obj_t *l = text(card, &inter_regular_24, C_INK, hl);
+        lv_obj_t *l = text(card, &inter_regular_26, C_INK, hl);
         lv_obj_set_style_margin_top(l, 2, 0);
     }
     const cJSON *hours = cJSON_GetObjectItem(w, "hourly"), *days = cJSON_GetObjectItem(w, "daily");

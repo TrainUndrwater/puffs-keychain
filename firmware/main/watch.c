@@ -32,7 +32,7 @@ LV_FONT_DECLARE(inter_semibold_20);
 LV_FONT_DECLARE(inter_semibold_26);
 LV_FONT_DECLARE(inter_semibold_22);
 LV_FONT_DECLARE(inter_regular_22);
-LV_FONT_DECLARE(inter_regular_24);
+LV_FONT_DECLARE(inter_regular_26);
 LV_FONT_DECLARE(inter_bold_28);
 
 #define COL_ORANGE 0xFF9F0A
@@ -751,7 +751,7 @@ static void build_card(void)
     lv_obj_center(l);
     s_card_title = label(s_card, &inter_semibold_16, COL_GREY, "");
     lv_obj_align(s_card_title, LV_ALIGN_BOTTOM_MID, 0, -176);
-    s_card_q = label(s_card, &inter_regular_24, 0x000000, "");   // Inter Regular 24, the chat's text (owner, 11 Dec); Puffs speaks in white bubbles (owner, 9 Dec)
+    s_card_q = label(s_card, &inter_regular_26, 0x000000, "");   // Inter Regular 26, the chat's text (owner, 11 Dec); Puffs speaks in white bubbles (owner, 9 Dec)
     lv_obj_set_style_bg_color(s_card_q, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(s_card_q, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(s_card_q, 22, 0);
@@ -762,7 +762,7 @@ static void build_card(void)
     lv_label_set_long_mode(s_card_q, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_align(s_card_q, LV_ALIGN_BOTTOM_MID, 0, -104);
     // your words, as your blue bubble above Puffs' (a watch you're setting up)
-    s_card_you = label(s_card, &inter_regular_24, 0xFFFFFF, "");
+    s_card_you = label(s_card, &inter_regular_26, 0xFFFFFF, "");
     lv_obj_set_style_bg_color(s_card_you, lv_color_hex(0x0A84FF), 0);
     lv_obj_set_style_bg_opa(s_card_you, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(s_card_you, 22, 0);
@@ -974,11 +974,11 @@ static void build_draft(void)
     s_dr_subject = label(s_dr_scroll, &inter_semibold_20, COL_GREY, "");
     lv_obj_set_width(s_dr_subject, 370);
     lv_label_set_long_mode(s_dr_subject, LV_LABEL_LONG_MODE_WRAP);
-    s_dr_body = label(s_dr_scroll, &inter_regular_24, 0xFFFFFF, "");
+    s_dr_body = label(s_dr_scroll, &inter_regular_26, 0xFFFFFF, "");
     lv_obj_set_width(s_dr_body, 370);
     lv_label_set_long_mode(s_dr_body, LV_LABEL_LONG_MODE_WRAP);
     lv_label_set_recolor(s_dr_body, true);
-    s_dr_heard = label(s_draft, &inter_regular_24, COL_ORANGE, "");
+    s_dr_heard = label(s_draft, &inter_regular_26, COL_ORANGE, "");
     lv_obj_set_width(s_dr_heard, 340);
     lv_obj_set_style_text_align(s_dr_heard, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_dr_heard, LV_LABEL_LONG_MODE_WRAP);
@@ -1245,13 +1245,13 @@ static void caption(lv_obj_t *parent, const char *text)
 }
 static lv_obj_t *two_lines(lv_obj_t *r, int x, const char *name, const char *sub, int w)
 {
-    lv_obj_t *l = label(r, &inter_regular_24, 0xECECEC, name);
+    lv_obj_t *l = label(r, &inter_regular_26, 0xECECEC, name);
     lv_obj_set_width(l, w);
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(l, sub ? LV_ALIGN_TOP_LEFT : LV_ALIGN_LEFT_MID, x, sub ? 8 : 0);
     // one line each: DOTS needs a set height, or the label wraps and grows
     // up over the title (owner's photo, 9 Dec)
-    lv_obj_set_height(l, lv_font_get_line_height(&inter_regular_24));
+    lv_obj_set_height(l, lv_font_get_line_height(&inter_regular_26));
     if (sub) {
         lv_obj_t *s2 = label(r, &inter_semibold_16, 0x8A8A8A, sub);
         lv_obj_set_width(s2, w);
@@ -1264,8 +1264,8 @@ static lv_obj_t *two_lines(lv_obj_t *r, int x, const char *name, const char *sub
 // a watch: its title, then up to two grey lines under it; the row grows to fit
 static void watch_lines(lv_obj_t *r, int x, const char *name, const char *sub, int w)
 {
-    int th = lv_font_get_line_height(&inter_regular_24), sh = lv_font_get_line_height(&inter_semibold_16);
-    lv_obj_t *l = label(r, &inter_regular_24, 0xECECEC, name);
+    int th = lv_font_get_line_height(&inter_regular_26), sh = lv_font_get_line_height(&inter_semibold_16);
+    lv_obj_t *l = label(r, &inter_regular_26, 0xECECEC, name);
     lv_obj_set_size(l, w, th);
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(l, LV_ALIGN_TOP_LEFT, x, 10);
@@ -1346,7 +1346,7 @@ static void list_fill(void)
             lv_obj_add_event_cb(r, watch_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
             watch_lines(r, W_PAD + 46, w->title, w->line, 300);
             lv_obj_t *dot = box(r, 10, 10, LV_RADIUS_CIRCLE, 0x8E8E93);   // level with the title
-            lv_obj_align(dot, LV_ALIGN_TOP_LEFT, W_PAD + 10, 10 + (lv_font_get_line_height(&inter_regular_24) - 10) / 2);
+            lv_obj_align(dot, LV_ALIGN_TOP_LEFT, W_PAD + 10, 10 + (lv_font_get_line_height(&inter_regular_26) - 10) / 2);
             chevron(r);
         }
         {
@@ -1355,7 +1355,7 @@ static void list_fill(void)
             lv_obj_add_event_cb(r, new_watch_cb, LV_EVENT_CLICKED, NULL);
             lv_obj_t *ic = label(r, &lv_font_montserrat_28, 0x0A84FF, LV_SYMBOL_PLUS);
             lv_obj_align(ic, LV_ALIGN_LEFT_MID, W_PAD + 2, 0);
-            lv_obj_t *l = label(r, &inter_regular_24, 0x0A84FF, "New watch");
+            lv_obj_t *l = label(r, &inter_regular_26, 0x0A84FF, "New watch");
             lv_obj_align(l, LV_ALIGN_LEFT_MID, W_PAD + 46, 0);
         }
         if (s_d.nd) {
@@ -1392,7 +1392,7 @@ static void list_fill(void)
         else snprintf(t, sizeof(t), "Not checked yet");
         two_lines(r, W_PAD + 46, "How often", t, 220);
         snprintf(t, sizeof(t), "%d min", s_d.every);
-        lv_obj_t *v = label(r, &inter_regular_24, 0x9A9A9A, t);
+        lv_obj_t *v = label(r, &inter_regular_26, 0x9A9A9A, t);
         lv_obj_align(v, LV_ALIGN_RIGHT_MID, -W_PAD - 28, 0);
         chevron(r);
         if (*s_d.note) {

@@ -12,7 +12,7 @@
 #include "esp_random.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-LV_FONT_DECLARE(inter_regular_24);   // body text everywhere (owner, 11 Dec)
+LV_FONT_DECLARE(inter_regular_26);   // body text everywhere (owner, 11 Dec)
 LV_FONT_DECLARE(inter_semibold_22);
 LV_FONT_DECLARE(inter_semibold_16);
 LV_FONT_DECLARE(inter_bold_28);
@@ -348,7 +348,7 @@ static void build_notes(void)
     lv_obj_align_to(s_rec_dot, s_timer, LV_ALIGN_OUT_LEFT_MID, -8, 0);
     lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
 
-    s_note_hint = label(s_scr, &inter_regular_24, 0xE8E4F4);
+    s_note_hint = label(s_scr, &inter_regular_26, 0xE8E4F4);
     lv_obj_set_style_text_align(s_note_hint, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(s_note_hint, "Taking notes\n" "Press to stop");
     lv_obj_align(s_note_hint, LV_ALIGN_BOTTOM_MID, 0, -44);
@@ -674,7 +674,7 @@ static void build_talk(void)
     lv_obj_set_style_pad_hor(s_talk_bubble, 22, 0);
     lv_obj_set_style_pad_ver(s_talk_bubble, 12, 0);
     lv_obj_t *l = lv_label_create(s_talk_bubble);
-    lv_obj_set_style_text_font(l, &inter_regular_24, 0);   // one font for all talk text: the chat's Regular 24 (owner, 11 Dec)
+    lv_obj_set_style_text_font(l, &inter_regular_26, 0);   // one font for all talk text: the chat's Regular 26 (owner, 11 Dec)
     lv_obj_set_style_text_color(l, lv_color_hex(COL_CREAM_INK), 0);
     lv_label_set_text(l, "One sec\xE2\x80\xA6");
     lv_obj_align(s_talk_bubble, LV_ALIGN_CENTER, 78, -104);   // below the Watching badge (y 62), clear of it (owner, 10 Dec)
@@ -696,7 +696,7 @@ static void build_talk(void)
     s_heard = lv_label_create(s_scr);
     lv_obj_remove_flag(s_heard, LV_OBJ_FLAG_CLICKABLE);
     // what you said, as your blue iMessage bubble (the chat's look)
-    lv_obj_set_style_text_font(s_heard, &inter_regular_24, 0);
+    lv_obj_set_style_text_font(s_heard, &inter_regular_26, 0);
     lv_obj_set_style_text_color(s_heard, lv_color_white(), 0);
     lv_obj_set_style_text_align(s_heard, LV_TEXT_ALIGN_LEFT, 0);
     lv_obj_set_style_bg_color(s_heard, lv_color_hex(COL_YOU), 0);
