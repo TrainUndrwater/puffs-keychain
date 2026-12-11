@@ -277,3 +277,17 @@ class SharedPress(unittest.TestCase):
         self.assertIn("lv_anim_path_overshoot", press)
         self.assertIn("#define THEN_MS    220", press)   # the alert actions wait for the pop, as before
         self.assertIn('"ui_press.c"', (ROOT / "firmware/main/CMakeLists.txt").read_text())
+
+
+class SharedDrag(unittest.TestCase):
+    """One drag feel, ui_drag.c: 1:1 follow, a flick projected, past half a page it goes
+    (owner, 11 Dec 7:43). Alert cards now clear on a fast fling too."""
+    def test_cards_and_pals_use_it(self):
+        watch = (ROOT / "firmware/main/watch.c").read_text()
+        nav = (ROOT / "firmware/main/nav.c").read_text()
+        self.assertIn("int go = ui_drag_release(&s_cd.g, p.x, CARD_W, 12);", watch)
+        self.assertNotIn("card_should_clear", watch)
+        self.assertIn("s_pal_go = -ui_drag_release(&g, p.x, PAL_PAGE, 24);", nav)
+        drag = (ROOT / "firmware/main/ui_drag.c").read_text()
+        self.assertIn("return rest > page / 2 ? 1 : rest < -page / 2 ? -1 : 0;", drag)
+        self.assertIn("if (g->d < min_px && g->d > -min_px) return 0;", drag)

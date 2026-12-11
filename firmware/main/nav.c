@@ -2,6 +2,7 @@
 // (the header, nav.h, describes how it is used)
 #include "nav.h"
 #include "ui_press.h"
+#include "ui_drag.h"
 #include "cJSON.h"
 #include "wake.h"
 #include "voices.h"
@@ -1161,26 +1162,22 @@ static void pal_glide_done(lv_anim_t *a)
 }
 static void pals_swipe_cb(lv_event_t *e)
 {
-    static lv_point_t p0;
     static bool active;
-    static gp_tracker_t tr;
+    static ui_drag_t g;
     lv_point_t p;
     lv_indev_get_point(lv_indev_active(), &p);
     switch (lv_event_get_code(e)) {
     case LV_EVENT_PRESSED:
-        p0 = p;
         active = p.y < 392;   // not on the Choose button (y 395..445)
         if (active) {
             lv_anim_delete(s_pal_row, pal_slide_exec);
             if (s_pal_go) pal_glide_done(NULL);   // a glide still running: land it now
-            gp_track_reset(&tr);
-            gp_track(&tr, lv_tick_get(), p.x);
+            ui_drag_begin(&g, p.x);
         }
         break;
     case LV_EVENT_PRESSING:
         if (active) {
-            gp_track(&tr, lv_tick_get(), p.x);
-            int dx = p.x - p0.x;
+            int dx = ui_drag_move(&g, p.x);
             pal_layout(dx);
             // the name follows whichever page is mostly in view
             int near = dx < -PAL_PAGE / 2 ? 1 : dx > PAL_PAGE / 2 ? -1 : 0;
@@ -1192,11 +1189,11 @@ static void pals_swipe_cb(lv_event_t *e)
     case LV_EVENT_PRESS_LOST: {
         if (!active) break;
         active = false;
-        int dx = p.x - p0.x;
-        float rest = gp_project((float)dx, gp_velocity(&tr));
-        s_pal_go = rest < -PAL_PAGE / 2 ? 1 : rest > PAL_PAGE / 2 ? -1 : 0;
-        if (LV_ABS(dx) < 24) s_pal_go = 0;   // a tap that jiggled is not a page turn
-        ESP_LOGI("nav", "pals swipe: dx %d, projected %d, go %d", dx, (int)rest, s_pal_go);
+        // a leftward flick or drag past half a page brings the next pal (ui_drag, as every screen);
+        // under 24 px it's a tap that jiggled
+        s_pal_go = -ui_drag_release(&g, p.x, PAL_PAGE, 24);
+        int dx = g.d;
+        ESP_LOGI("nav", "pals swipe: dx %d, projected %d, go %d", dx, (int)ui_drag_rest(&g), s_pal_go);
         lv_anim_t a;
         lv_anim_init(&a);
         lv_anim_set_var(&a, s_pal_row);

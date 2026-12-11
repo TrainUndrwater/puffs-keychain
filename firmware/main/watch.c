@@ -5,6 +5,7 @@
 // (the header, watch.h, describes how it is used)
 #include "watch.h"
 #include "ui_press.h"
+#include "ui_drag.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -652,7 +653,7 @@ static void every_cycle_cb(lv_event_t *e)
 #define CARD_TIME_FONT (&inter_regular_17)
 #define CARD_OPA 224   // 88%: the blurred pal shows a little through the cards (6:31)
 #define COL_DEL  0xFF3B30
-static struct { lv_obj_t *c; lv_point_t p0; int dx; bool h, v; } s_cd;
+static struct { lv_obj_t *c; lv_point_t p0; int dx; bool h, v; ui_drag_t g; } s_cd;
 static char s_clear_id[24];
 static bool s_card_busy;   // a card is under the finger or flying: no refill under it
 static lv_obj_t *slot_of(lv_obj_t *c) { return lv_obj_get_parent(c); }
@@ -748,8 +749,6 @@ static void card_fly(lv_obj_t *c, int from, int to, bool gone)
     lv_anim_set_completed_cb(&a, gone ? card_gone : card_back);
     lv_anim_start(&a);
 }
-// the decision on letting go: past half the card's width it's gone
-static bool card_should_clear(int dx) { return LV_ABS(dx) > CARD_W / 2; }
 static void card_scale(void *o, int32_t v) { lv_obj_set_style_transform_scale(o, v, 0); }
 static void card_squeeze(lv_obj_t *c, bool in)   // a tap: in to 95%, then a springy pop back
 {
@@ -781,10 +780,11 @@ static void card_cb(lv_event_t *e)
         s_cd.p0 = p;
         s_cd.dx = 0;
         s_cd.h = s_cd.v = false;
+        ui_drag_begin(&s_cd.g, p.x);
         s_card_busy = true;
         card_squeeze(c, true);
     } else if (code == LV_EVENT_PRESSING && s_cd.c == c) {
-        int dx = p.x - s_cd.p0.x, dy = p.y - s_cd.p0.y;
+        int dx = ui_drag_move(&s_cd.g, p.x), dy = p.y - s_cd.p0.y;
         if (!s_cd.h && !s_cd.v) {
             if (LV_ABS(dx) > 12 && LV_ABS(dx) > LV_ABS(dy)) {
                 s_cd.h = true;   // sideways: the card is ours, the list doesn't scroll under it
@@ -803,9 +803,11 @@ static void card_cb(lv_event_t *e)
     } else if ((code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) && s_cd.c == c) {
         lv_obj_add_flag(s_list, LV_OBJ_FLAG_SCROLLABLE);
         if (!s_cd.h) { card_squeeze(c, false); s_card_busy = false; return; }
-        if (card_should_clear(s_cd.dx)) {
+        // past half the card, or a fling that would carry it there (ui_drag, as every screen)
+        int go = ui_drag_release(&s_cd.g, p.x, CARD_W, 12);
+        if (go) {
             strlcpy(s_clear_id, lv_obj_get_user_data(c) ? (const char *)lv_obj_get_user_data(c) : "", sizeof(s_clear_id));
-            card_fly(c, s_cd.dx, s_cd.dx > 0 ? 520 : -520, true);
+            card_fly(c, s_cd.dx, go > 0 ? 520 : -520, true);
         } else card_fly(c, s_cd.dx, 0, false);
     } else if (code == LV_EVENT_CLICKED && s_cd.c == c && !s_cd.h && !s_cd.v) {
         const char *id = lv_obj_get_user_data(c);

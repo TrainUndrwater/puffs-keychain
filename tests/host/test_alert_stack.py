@@ -46,14 +46,11 @@ class AlertStackTest(unittest.TestCase):
         self.assertIn("lv_obj_remove_flag(s_list, LV_OBJ_FLAG_SCROLLABLE);", pressing)
 
     def test_half_width_threshold_both_ways(self):
-        self.assertIn("static bool card_should_clear(int dx) { return LV_ABS(dx) > CARD_W / 2; }", WATCH)
-        for dx in (CARD_W // 2 + 1, -(CARD_W // 2 + 1), CARD_W):
-            self.assertTrue(should_clear(dx), dx)
-        for dx in (0, 40, -40, CARD_W // 2, -(CARD_W // 2)):
-            self.assertFalse(should_clear(dx), dx)
-        rel = body(WATCH, "if (card_should_clear(s_cd.dx)) {", "\n    } else if (code == LV_EVENT_CLICKED")
-        self.assertIn("card_fly(c, s_cd.dx, s_cd.dx > 0 ? 520 : -520, true);", rel)   # flies off
-        self.assertIn("card_fly(c, s_cd.dx, 0, false);", rel)                          # springs back
+        # since 11 Dec 7:43 the decision is ui_drag's (shared): projected rest past half the
+        # card either way, so a fast fling clears too (test_round3.SharedDrag)
+        rel = body(WATCH, "int go = ui_drag_release(&s_cd.g, p.x, CARD_W, 12);", "\n    } else if (code == LV_EVENT_CLICKED")
+        self.assertIn("card_fly(c, s_cd.dx, go > 0 ? 520 : -520, true);", rel)   # flies off the way it went
+        self.assertIn("card_fly(c, s_cd.dx, 0, false);", rel)                     # springs back
         gone = body(WATCH, "static void card_gone(", "\nstatic void card_back")
         self.assertIn('post_job(J_ACT, s_clear_id, "no");', gone)                     # cleared, not snoozed
 
