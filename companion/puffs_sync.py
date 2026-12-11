@@ -170,11 +170,31 @@ def wav_header(data_bytes: int, rate: int = 16000) -> bytes:
                        rate, rate * 2, 2, 16, b"data", data_bytes)
 
 
+# Words whisper should expect (owner, 11 Dec 6:41: it mishears a kid). The pals'
+# names and the things kids ask; family names go only in the local, uncommitted
+# ~/.config/puffs/word_hints.txt (one per line or comma-separated).
+WORD_HINTS = ("Puffs, Tansy, Moss, Pip, Fox, Flurry, Juniper, Zip, Santa, snow, rain, sunny, "
+              "rainbow, weather, dinosaur, unicorn, Minecraft, Lego, puppy, kitty, favorite")
+HINTS_FILE = Path("~/.config/puffs/word_hints.txt").expanduser()
+
+
+def word_hints() -> str:
+    extra = ""
+    try:
+        extra = ", ".join(w.strip() for w in re.split(r"[,\n]", HINTS_FILE.read_text()) if w.strip())
+    except OSError:
+        pass
+    return WORD_HINTS + (", " + extra if extra else "")
+
+
 def transcribe(cfg: dict, wav: Path) -> str:
     with tempfile.TemporaryDirectory() as td:
         out = Path(td) / "t"
         cmd = [cfg["whisper_bin"], "-m", cfg["model"], "-f", str(wav),
                "-l", cfg["language"], "-otxt", "-of", str(out), "-nt", "-np"]
+        hints = word_hints()
+        if hints:
+            cmd += ["--prompt", hints]
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         text = (out.with_suffix(".txt")).read_text(encoding="utf-8", errors="replace")
     lines = [ln.strip() for ln in text.splitlines()]
