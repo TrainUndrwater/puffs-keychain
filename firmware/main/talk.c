@@ -40,7 +40,7 @@ static char s_session[17];
 static char s_res_show[48], s_res_state[12];
 static char s_res_watch[16], s_res_plan[168];   // a watch to confirm: its id and the whole plan line
 static char s_res_draft[24];   // an email draft written this turn: shown to review (owner, 11 Dec)
-static char s_heard[400];   // all of what you said (was 96)
+static EXT_RAM_BSS_ATTR char s_heard[2400];   // all of what you said (was 400: a dictated email was cut, owner 11 Dec)
 static char s_answer[320];
 static char s_partial[208];             // newest rough caption while you talk
 static volatile bool s_replied;        // the answer has started (EV_TALK_SPEAKING sent)
@@ -256,7 +256,7 @@ static bool play_reply(esp_http_client_handle_t c)
             heap_caps_free(json);
         } else {
             char *text = s_text;
-            const uint32_t text_size = 480;
+            const uint32_t text_size = 2400;
             uint32_t keep = len < text_size - 1 ? len : text_size - 1;
             if (read_full(c, (uint8_t *)text, keep) != (int)keep) return started;
             for (uint32_t skip = len - keep; skip > 0;) {   // drop the rest of a long text
@@ -471,7 +471,7 @@ bool talk_start(void)
     s_cut = false;
     if (s_busy) return false;
     if (!s_pcm) s_pcm = heap_caps_malloc(1024 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    if (!s_text) s_text = heap_caps_malloc(480, MALLOC_CAP_SPIRAM);
+    if (!s_text) s_text = heap_caps_malloc(2400, MALLOC_CAP_SPIRAM);   // a whole dictated email
     if (!s_last) s_last = heap_caps_malloc(208, MALLOC_CAP_SPIRAM);
     if (!s_pcm || !s_text || !s_last) return false;
     s_busy = true;

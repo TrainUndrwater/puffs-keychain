@@ -76,6 +76,8 @@ static atomic_uint s_session_ms;
 static atomic_uint s_dropped;
 static atomic_uint s_quiet_ms;
 static atomic_bool s_near_reset;   // a new question: learn the talker's level afresh
+static atomic_bool s_near_heard;   // this question: the mics have heard you (not just the Mac's words)
+bool audio_ask_voice_heard(void) { return atomic_load(&s_near_heard); }
 static volatile float s_level = -90, s_level_ch[2] = { -90, -90 };
 
 #define PTT_MAX_SAMPLES (SAMPLE_RATE * CONFIG_PUFFS_TALK_MAX_SEC_OR_30)
@@ -793,15 +795,19 @@ static void capture_task(void *arg)
         bool voice = level > threshold;
         voice_run_ms = voice ? voice_run_ms + FRAME_MS : (voice_run_ms > FRAME_MS ? voice_run_ms - FRAME_MS : 0);
         quiet_ms = voice ? 0 : quiet_ms + FRAME_MS;
-        if (atomic_exchange(&s_near_reset, false)) { talker = -90.0f; ask_quiet_ms = 0; }
+        if (atomic_exchange(&s_near_reset, false)) { talker = -90.0f; ask_quiet_ms = 0; atomic_store(&s_near_heard, false); }
         lv5[lv5_i] = level;
         lv5_i = (lv5_i + 1) % 5;
         float e5 = 0;
         for (int k = 0; k < 5; k++) e5 += powf(10.0f, lv5[k] / 10.0f);
         float smooth = 10.0f * log10f(e5 / 5 + 1e-12f);   // the last 100 ms
-        if (voice && smooth > talker) talker += (smooth - talker) * 0.3f;
+        // 6 dB over the room is enough while you ask (owner, 11 Dec: a voice only
+        // 6-8 dB over the room never counted at the usual 12 dB, and the ask ended)
+        bool loudish = smooth > fmaxf(noise_floor + 6.0f, (float)CONFIG_PUFFS_VAD_MIN_DBFS);
+        if (loudish && smooth > talker) talker += (smooth - talker) * 0.3f;
         talker -= 0.004f;
-        bool near = voice && smooth > talker - 10.0f;
+        bool near = loudish && smooth > talker - 10.0f;
+        if (near) atomic_store(&s_near_heard, true);
         ask_quiet_ms = near ? 0 : ask_quiet_ms + FRAME_MS;
         atomic_store(&s_voice_run_ms, (int)voice_run_ms);
         atomic_store(&s_quiet_ms, atomic_load(&s_ptt_on) ? ask_quiet_ms : quiet_ms);

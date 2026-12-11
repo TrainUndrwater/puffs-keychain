@@ -776,7 +776,9 @@ void app_main(void)
                         break;
                     }
                 }
-                if (ev.arg == 0 && !ask_tap_started && !*talk_heard()) {
+                // the Mac unreachable is never a false wake's quiet end: say so (owner, 11 Dec:
+                // the bridge was down and "Hey Puff" just seemed not to work)
+                if (ev.arg == 0 && !ask_tap_started && !*talk_heard() && !strstr(talk_last_error(), "reach your Mac")) {
                     // woken by the word, but nothing the Mac heard: most likely a false
                     // wake (owner, 10 Dec: "hey Mark" to the dog from the kitchen gave
                     // "(not heard)" and "Upload failed"). Not an error: end it quietly.
@@ -1206,7 +1208,10 @@ void app_main(void)
             // Only your voice ends it (owner, 11 Dec: "tied to when it stops
             // hearing me speak", not the words): the Mac's live text no longer
             // ends an ask; it only helps notice that you started talking
-            const bool cap_quiet = false, cap_stalled = false;
+            // Until the mics have heard you themselves (a loud room can hide you),
+            // the Mac's live words decide: done once they've stopped for 2.5 s
+            const bool mic_heard = audio_ask_voice_heard();
+            const bool cap_quiet = !mic_heard && cap_voice && now_ms() - cap_at >= 2500, cap_stalled = false;
             // Once you've started, only a real pause ends it: 1.2 s under the
             // level detector, and the Mac's live words not still growing (soft
             // syllables and breaths between phrases dip under the detector;
@@ -1214,7 +1219,7 @@ void app_main(void)
             // follow-ups get 1.6 s: people pause to think mid-reply (owner, 10 Dec: cut off)
             const uint32_t end_quiet = long_talk ? 2000 : ask_handsfree ? 1600 : WAKE_END_SILENCE > 1200 ? WAKE_END_SILENCE : 1200;
             const bool words_growing = false;
-            bool done = (ask_heard_voice && quiet >= end_quiet && !words_growing) ||
+            bool done = (ask_heard_voice && mic_heard && quiet >= end_quiet && !words_growing) ||
                         cap_quiet || cap_stalled || t >= WAKE_MAX_MS;
             bool nothing = !ask_heard_voice && t >= (ask_tap ? 15000 : WAKE_NO_SPEECH);
             if (tap_end) {   // second press: send what you said, or cancel if nothing yet

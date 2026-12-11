@@ -75,8 +75,9 @@ is not changed. Never claim to have sent anything.
 unclear: anything else."""
 
 REVISE = """Here is an email draft and what the person said to change about it. Apply the change and
-keep everything else as it was. Follow the email style guide if there is one. Plain text only.
-Answer with the full new body only."""
+keep everything else as it was. Follow the email style guide if there is one. Plain text only:
+paragraphs, never bullet points or lists unless they ask for a list. When they dictate new words, use
+their own words and order, only tidied (filler and grammar). Answer with the full new body only."""
 
 
 # ---------------------------------------------------------------- your own watches
@@ -504,7 +505,14 @@ class Watcher:
                 out = {"intent": "unclear"}
         intent = out.get("intent", "unclear")
         log(f"heard {said!r} -> {intent}")
-        if it.get("chat_draft") and intent in ("handled", "no", "snooze", "rule"):
+        if it.get("chat_draft") and intent in ("no", "snooze", "rule"):
+            # a draft they asked for: "I don't want ..." is a change to it, not "skip this"
+            # (owner, 11 Dec: "I don't want you to ..." closed the draft)
+            intent = "edit"
+            out = {"intent": "edit", "say": "Updated."}
+        if it.get("chat_draft") and in_draft and intent == "yes":
+            intent = "handled"   # "looks good, save it": done (owner, 11 Dec: it kept listening)
+        if it.get("chat_draft") and intent == "handled":
             # a draft they asked for: nothing to mark or mute, and it's never deleted
             with self.lock:
                 self.state["items"] = [i for i in self.state["items"] if i["id"] != iid]

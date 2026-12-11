@@ -497,7 +497,10 @@ TOOL_DEFS = [
     _tool("list_read", "Read one of the user's lists.", {"list": S}, ["list"]),
     _tool("draft_email", "Write or revise an email draft. Never sends anything. Use the same name to revise a "
           "draft, so there is only ever one version of it. Write the body in the user's style and follow their email style guide when one is given. "
-          "Plain text only: no Markdown (no **bold**, # headings or _italics_); it goes into the mail app as it is.",
+          "Plain text only: no Markdown (no **bold**, # headings or _italics_); it goes into the mail app as it is. "
+          "Plain paragraphs, never bullet points or lists unless the user asks for a list. When the user dictates "
+          "what to say, use their own words and order, only tidied (filler and grammar), plus their usual greeting "
+          "and sign-off.",
           {"name": {"type": "string", "description": "Short name for this draft, e.g. 'reply to Dana about Friday'. "
                                                      "Reuse it for every revision."},
            "to": {"type": "array", "items": S, "description": "Email addresses, if known"},
@@ -938,7 +941,13 @@ class Tools:
         files = self.actions or self.files
         if not files.exists(path):
             raise ToolError("no draft by that name")
-        return files.read(path)
+        text = files.read(path)
+        d = parse_draft(text)   # shown on the keychain's draft screen, ready for changes (owner, 11 Dec)
+        self.last_draft = {"name": self._str(name, "name"), "to": self.ADDR_RE.findall(str(d.get("to", ""))),
+                           "subject": str(d.get("subject", "")), "body": d.get("body", ""),
+                           "account": str(d.get("account", ""))}
+        return text + ("\n\n(It's on the user's screen now, ready for changes: say one short sentence, "
+                       "never read it out.)")
 
     HANDOFF_MAX = 12000   # the deep link carries the text; keep it well inside URL limits
 

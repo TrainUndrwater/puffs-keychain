@@ -51,6 +51,20 @@ class ChatDraftTest(unittest.TestCase):
                                        "body": "Hi Sam,\n\n**Thursday** works, *see you* there."})
         self.assertEqual(self.tools.last_draft["body"], "Hi Sam,\n\nThursday works, see you there.")
 
+    def test_i_dont_want_is_a_change(self):
+        iid = self.draft()
+        self.watcher._claude = lambda system, user, n=0: '{"intent": "no", "say": "Okay."}'
+        out = self.watcher.understand(iid, "I don't want the bullet points", True)
+        self.assertEqual(out["intent"], "edit")   # the keychain then revises the same draft
+        self.assertIsNotNone(self.watcher._item(iid))
+
+    def test_looks_good_finishes(self):
+        iid = self.draft()
+        self.watcher._claude = lambda system, user, n=0: '{"intent": "yes", "say": "Great."}'
+        out = self.watcher.understand(iid, "This looks good. Save it to drafts.", True)
+        self.assertEqual(out["intent"], "handled")
+        self.assertEqual(out["say"], "Okay, it's in your drafts.")
+
     def test_done_never_deletes_it(self):
         iid = self.draft()
         self.watcher._claude = lambda system, user, n=0: '{"intent": "handled", "say": "Marked as handled."}'

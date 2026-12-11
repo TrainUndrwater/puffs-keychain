@@ -142,7 +142,7 @@ TOOLS_STYLE = (
     "calendar. Email drafts (new emails and replies, also when they say to have Claude Desktop do "
     "it): find the person with mail_search by name, and for a reply read the thread with "
     "mail_read; use only an address you found, never a guessed one, and if more than one person "
-    "matches, ask which one in a few words. Then save ONE draft with draft_email. Also read their "
+    "matches, ask which one in a few words. Then save ONE draft with draft_email. When they dictate it, write their own words in their order, only tidied, as plain paragraphs (no bullet points unless they ask). Also read their "
     "calendar. For any question about their mail or schedule, look it up with those tools and "
     "answer briefly. Check the vault before answering anything about "
     "the user's own life, people or past conversations. Drafts: never read a whole draft "
@@ -267,7 +267,7 @@ def parse_weather(raw: str) -> dict | None:
     return {"kind": kind, "text": text, "spoken": spoken}
 
 
-def echo_line(question: str, width: int = 400) -> str:
+def echo_line(question: str, width: int = 2400) -> str:   # a dictated email whole (owner, 11 Dec: cut at 400)
     """Whisper's transcript for the screen, minus filler. All of it: the bubbles
     have no cap (owner, 9 Dec: "Seattle or..." was cut at 60 characters)."""
     text = re.sub(r",?\s*\b(um+|uh+|erm|you know)\b[,.]?", "", question, flags=re.I)
@@ -727,7 +727,8 @@ class Brain:
     RETRY_WORDS = re.compile(r"^\W*(yes|yeah|yep|sure|ok(ay)?|please)?\W*(please\W*)?(try( it| that)? again|"
                              r"retry|again|go ahead|yes|yeah|yep|sure|ok(ay)?|do it|please do)\b[\w\s,.!']{0,24}$", re.I)
     SLOW_TOOLS = {"mail_search": "Checking your mail.", "mail_read": "Checking your mail.",
-                  "draft_email": "Writing your draft.",   # a long email takes a while to write (owner, 11 Dec)
+                  "draft_email": "Writing your draft.",
+                  "draft_read": "Checking your drafts.",   # owner, 11 Dec: "look at my draft" timed out at 5 s   # a long email takes a while to write (owner, 11 Dec)
                   "calendar": "Checking your calendar.", "web_search": "Looking that up.",
                   "web_fetch": "Looking that up."}
     MAX_TOOL_ROUNDS = 2    # rounds of the Mac's own tools (mail, calendar, notes...) before it must answer
@@ -888,7 +889,7 @@ class Brain:
                         line = self.SLOW_TOOLS.get(getattr(event.content_block, "name", ""))
                         if line and not st["said"] and not checking:
                             checking = True
-                            st["deadline"] = time.time() + (self.MAIL_BUDGET if line.startswith(("Checking your mail", "Writing"))
+                            st["deadline"] = time.time() + (self.MAIL_BUDGET if line.startswith(("Checking your mail", "Checking your drafts", "Writing"))
                                                             else self.SLOW_BUDGET)
                             log(f"claude: {line} ({time.time() - t0:.1f}s)")
                             yield "filler", line   # spoken while it waits, never shown in the bubble
