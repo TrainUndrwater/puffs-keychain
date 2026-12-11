@@ -155,6 +155,8 @@ static void stall_check(void *arg)
 #define BATTERY_DOZE_SEC 300
 static bool s_on_battery;
 static lv_obj_t *s_rest;
+bool app_screen_dark(void) { return s_screen == SCREEN_OFF; }
+
 static void rest_show(bool on)   // display lock held
 {
     if (on && !s_rest) {

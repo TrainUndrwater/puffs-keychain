@@ -658,3 +658,41 @@ class VolumeFinger(unittest.TestCase):
         self.assertEqual(self.g(-40, 5, vp=False, row=False), self.PAGE)
 
 
+
+
+class BatteryDark(unittest.TestCase):
+    """Owner, 11 Dec 1:22: on battery the screen goes fully dark with the green dot even while
+    Sonos plays; plugged in it dozes dimmed on Now playing; waking lands on Now playing."""
+    MAIN = (FW / "main.c").read_text()
+    SRC = (FW / "music.c").read_text()
+
+    def body(self, src, sig):
+        b = src[src.index(sig):]
+        return b[:b.index("\n}\n")]
+
+    def test_battery_and_playing_goes_dark_with_the_dot(self):
+        m = self.body(self.MAIN, "static void screen_maybe_sleep(bool busy)")
+        dark = m[m.index("} else if (s_screen == SCREEN_DOZING"):]
+        self.assertIn("s_on_battery ? BATTERY_DOZE_SEC", dark)
+        self.assertIn("rest_show(true);", dark)                 # the green dot
+        self.assertNotIn("music", dark)                         # nothing about Music holds it back
+        busy = self.MAIN[self.MAIN.index("screen_maybe_sleep(audio_note_active()"):][:200]
+        self.assertNotIn("music", busy)                         # playing music isn't "busy"
+        t = self.body(self.SRC, "void music_tick(void)")
+        self.assertLess(t.index("if (app_screen_dark()) return;"), t.index("nav_open_music();"))   # dark: no opening,
+        self.assertLess(t.index("if (app_screen_dark()) return;"), t.index("take_pics();"))        # no redrawing
+        self.assertIn("bool app_screen_dark(void) { return s_screen == SCREEN_OFF; }", self.MAIN)
+        self.assertNotIn("screen_wake", self.SRC)
+        self.assertNotIn("lv_display_trigger_activity", self.SRC)
+
+    def test_plugged_in_and_playing_dozes_on_now_playing(self):
+        m = self.body(self.MAIN, "static void screen_maybe_sleep(bool busy)")
+        doze = m[:m.index("} else if (s_screen == SCREEN_DOZING")]
+        self.assertIn("if (!music_doze() && !nav_chat_open()) nav_home();", doze)
+        self.assertIn("bsp_display_backlight_off();", m)       # plugged in: off after its own timeout
+
+    def test_waking_on_battery_while_playing_lands_on_now_playing(self):
+        self.assertIn("music_on_wake();", self.MAIN)
+        self.assertIn('s_want_open = true;', self.SRC)
+        self.assertIn("s_cur = PG_NOW;   // it always opens on Now playing", self.SRC)
+        self.assertIn("if (s_cur != PG_NOW) go_page(PG_NOW, 0);", self.body(self.SRC, "bool music_doze(void)"))

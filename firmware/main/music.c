@@ -1711,6 +1711,10 @@ static void follow_playing(void)
 void music_tick(void)
 {
     if (!s_d) return;
+    // dark (on battery: black but for the green dot, even with Sonos playing; owner, 11 Dec 1:22):
+    // Music neither opens, moves nor redraws, so nothing lights or wakes the screen. The worker
+    // keeps listening; waking catches up (music_on_wake, and the doze already left Now playing up).
+    if (app_screen_dark()) return;
     // home is Now playing while Sonos plays (mockup v5): waking, the idle return and leaving
     // any app all land on home, and home opens Music; stopped or paused 5 min: the pal again
     // dozing too: the dimmed screen is Now playing, not the sleeping pal (owner, 11 Dec 11:43)
