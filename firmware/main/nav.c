@@ -36,12 +36,9 @@
 #include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
 #include "test.h"
 
-LV_FONT_DECLARE(puffs_font_bold_22);
 // Inter (rsms/inter v4.1, SIL OFL): iOS-like bold titles and semibold labels
 LV_FONT_DECLARE(inter_bold_28);
 LV_FONT_DECLARE(inter_semibold_22);
-LV_FONT_DECLARE(inter_medium_22);
-LV_FONT_DECLARE(inter_semibold_36);
 LV_FONT_DECLARE(inter_regular_22);
 LV_FONT_DECLARE(inter_regular_26);
 LV_FONT_DECLARE(inter_regular_28);
@@ -1761,20 +1758,6 @@ static lv_obj_t *typing_dots_c(lv_obj_t *bub, uint32_t color, bool inset)
     return c;
 }
 
-// The same typing bubble for anywhere else (Watching, drafts): Chat's grey
-// bubble with its three bouncing dots, or yours in blue with white dots
-// while you talk. Returns the bubble; delete it to remove it.
-lv_obj_t *nav_typing_bubble(lv_obj_t *parent, bool you)
-{
-    if (!s_bubble_r) s_bubble_r = (lv_font_get_line_height(&s_chat_font) + 2 * CHAT_PAD_V + 1) / 2;
-    lv_obj_t *b = box(parent, LV_SIZE_CONTENT, LV_SIZE_CONTENT, s_bubble_r, you ? CHAT_C_YOU : CHAT_C_PAL);
-    lv_obj_set_style_pad_hor(b, CHAT_PAD_H, 0);
-    lv_obj_set_style_pad_ver(b, CHAT_PAD_V, 0);
-    lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-    typing_dots_c(b, you ? 0xFFFFFF : CHAT_C_DOTS, false);
-    return b;
-}
-
 // One ask in the chat: your bubble appears as soon as you start talking and
 // fills in with rough captions; when the Mac has the real transcript the
 // pal's bubble appears and types itself out a few words at a time, in step
@@ -2591,11 +2574,6 @@ static void notes_flush(void)   // display lock held
         free(s_note_text);
         s_note_text = NULL;
     }
-}
-
-void nav_add_chat(const char *you, const char *claude)
-{
-    nav_chat_end(you, claude);
 }
 
 static void live_tick(void)
