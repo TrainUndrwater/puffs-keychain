@@ -107,6 +107,7 @@ draft, and [TEST] watches never run a check.
 | 11 Dec 11:32 AM | dev 2725b4d | Music v5: Now playing is home while Sonos plays; blurred cover behind pages; kept art freed for other apps; bridge restarted | tools/preflash.sh: all passed; boots clean |
 | 11 Dec 12:16 PM | dev 166b568 | Music home: dozes on Now playing; Sonos playing in any room counts (owner's card yes) | tools/preflash.sh: all passed; boots clean, 811 KB PSRAM free |
 | 11 Dec 12:51 PM | dev 2c1f98a | Music: Speakers cards sorted, playing Recent first, dimming returns to Now playing; bridge restarted | tools/preflash.sh: all passed; boots clean, 811 KB free; warning: backdrop drawn 3x (no 424 KB block, largest 376) |
+| 11 Dec 12:57 PM | dev 77bb14e | Music backdrop in strips | tools/preflash.sh: all passed; boots clean, 810 KB free; backdrop still 3x: free 559 KB < 424 KB + 200 KB spare |
 | 11 Dec 9:51 AM | dev 37945bd | Music Play fix; direct-control buffers smaller | tools/preflash.sh: all passed |
 | 11 Dec 9:47 AM | dev d893941 | Frame meter (show fpsswipe), PSRAM marks at start-up and on panels | tools/preflash.sh: all passed |
 | 11 Dec 9:00 AM | dev bc8aaff | Music talks to the Sonos speakers directly from the keychain (falls back to the Mac when internal RAM is low) | tools/preflash.sh: all passed |
