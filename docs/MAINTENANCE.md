@@ -36,7 +36,8 @@ How a change reaches the keychain (owner, 11 Dec). All of it is local git; nothi
   - Branch it from the main line and put only the fixes for that report on it.
   - It passes `tools/preflash.sh` and gets its regression tests before any flash.
 - One test branch on the board at a time:
-  - Flash it only when the owner says so, never while they're testing something else.
+  - Flash it without asking first (owner, 11 Dec 6:11: "flash without my approval"), once `tools/preflash.sh` passes.
+  - Never flash while they're testing something; they say when they are.
   - Send a short check list with it: 3 to 5 things to look at on the keychain.
 - The owner decides the result:
   - Pass: merge the test branch into the main line and delete it.
