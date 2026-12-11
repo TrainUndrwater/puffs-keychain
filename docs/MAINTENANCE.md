@@ -97,6 +97,11 @@ draft, and [TEST] watches never run a check.
 | When | Commit | What changed | Tests |
 |---|---|---|---|
 | 11 Dec 9:58 AM | dev 31bbce3 | Music: Play fix, backdrop hidden while swiping, fresh connection when a speaker closed one | tools/preflash.sh: all passed; Music swipes max 34 ms, none over 50 ms (was 145 ms) |
+| 11 Dec 10:12 AM | dev 589ffe7 | Music fixes from the Sonos thread | tools/preflash.sh: all passed |
+| 11 Dec 10:24 AM | dev f3caee3 | Music Recent: plays where it last played, names the room | tools/preflash.sh: all passed |
+| 11 Dec 10:46 AM | dev 896b9d3 | Music: a refused Apple Music replay says to sign in again in the Sonos app; bridge restarted | tools/preflash.sh: all passed |
+| 11 Dec 10:56 AM | dev 878b8f1 | Music Speakers: a tap anywhere on a card picks it | tools/preflash.sh: all passed |
+| 11 Dec 11:03 AM | dev 66e642b | Music: speaker ticks follow Sonos's real groups; shuffle/repeat white; room label white, 26 | tools/preflash.sh: all passed; boots clean |
 | 11 Dec 9:51 AM | dev 37945bd | Music Play fix; direct-control buffers smaller | tools/preflash.sh: all passed |
 | 11 Dec 9:47 AM | dev d893941 | Frame meter (show fpsswipe), PSRAM marks at start-up and on panels | tools/preflash.sh: all passed |
 | 11 Dec 9:00 AM | dev bc8aaff | Music talks to the Sonos speakers directly from the keychain (falls back to the Mac when internal RAM is low) | tools/preflash.sh: all passed |
