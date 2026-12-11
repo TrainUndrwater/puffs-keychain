@@ -55,7 +55,12 @@ class Cards(unittest.TestCase):
 
     def test_red_pill_never_past_the_card(self):
         # its own rounded pill in the gap, 8 px short of the card: no red corner past the card's curve
-        self.assertIn("box(slot, 0, LV_PCT(100), 22, COL_DEL)", body(WATCH, "static void alert_card("))
+        card = body(WATCH, "static void alert_card(")
+        self.assertIn("box(slot, 0, 0, 22, COL_DEL)", card)
+        self.assertIn("lv_obj_add_flag(slot, LV_OBJ_FLAG_OVERFLOW_VISIBLE);", card)   # the card isn't cut at the slot's edge
+        # 10:35 screenshot: LV_PCT(100) of a content-sized slot is 0 px, so no red showed
+        self.assertNotIn("LV_PCT(100)", card)
+        self.assertIn("lv_obj_set_size(rv, w, lv_obj_get_height(slot));", body(WATCH, "static void reveal_set("))
         self.assertIn("#define RV_GAP 8", WATCH)
         rw = lambda dx: max(0, abs(dx) - 8)   # reveal_w, as written
         self.assertIn("int w = LV_ABS(dx) - RV_GAP; return w < 0 ? 0 : w;", WATCH)

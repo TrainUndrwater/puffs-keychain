@@ -728,7 +728,7 @@ static void reveal_set(lv_obj_t *slot, int dx)
     int w = reveal_w(dx);
     if (w <= 0) { lv_obj_add_flag(rv, LV_OBJ_FLAG_HIDDEN); return; }
     lv_obj_remove_flag(rv, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_width(rv, w);
+    lv_obj_set_size(rv, w, lv_obj_get_height(slot));   // the slot's height: a % of a content-sized parent is 0
     lv_obj_align(rv, reveal_bin_left(dx) ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, 0, 0);
     lv_obj_align(bin, reveal_bin_left(dx) ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, reveal_bin_left(dx) ? 24 : -24, 0);
     if (w < 64) lv_obj_add_flag(bin, LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(bin, LV_OBJ_FLAG_HIDDEN);
@@ -957,7 +957,8 @@ static void alert_card(lv_obj_t *parent, const witem_t *w)
     lv_obj_set_style_bg_opa(slot, LV_OPA_TRANSP, 0);
     lv_obj_set_style_margin_bottom(slot, CARD_GAP, 0);
     lv_obj_add_flag(slot, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_t *rv = box(slot, 0, LV_PCT(100), 22, COL_DEL);   // the red pill (reveal_set), first: under the card
+    lv_obj_add_flag(slot, LV_OBJ_FLAG_OVERFLOW_VISIBLE);   // the card slides out past it, not cut at its edge
+    lv_obj_t *rv = box(slot, 0, 0, 22, COL_DEL);   // the red pill (reveal_set), first: under the card
     lv_obj_add_flag(rv, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
     lv_obj_t *bin = label(rv, &lv_font_montserrat_28, 0xFFFFFF, LV_SYMBOL_TRASH);
     lv_obj_align(bin, LV_ALIGN_LEFT_MID, 24, 0);
