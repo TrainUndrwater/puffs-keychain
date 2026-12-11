@@ -2666,6 +2666,8 @@ static lv_obj_t *s_set_chime, *s_chime_row[CHIME_ROWS], *s_chime_check[CHIME_ROW
                 *s_chime_busy[CHIME_ROWS];
 static int s_chime_busy_kind[CHIME_ROWS];
 static int64_t s_chime_playing_until;   // the picked row shows the green wave while its chime plays
+static int64_t s_chime_wait_from;       // tapped, not playing yet: only the dots (owner, 11 Dec 6:24)
+static int s_chime_wait_row = -1;
 static void chimes_show(void)
 {
     lv_label_set_text(s_set_chime, audio_chime_name(audio_chime_style()));
@@ -2678,10 +2680,17 @@ static void chime_row_cb(lv_event_t *e)
 {
     int i = (int)(intptr_t)lv_event_get_user_data(e);
     if (i >= 0) {
-        audio_set_chime_style(s_chime_order[i]);   // saved, and its start chime plays
-        for (int k = 0; k < CHIME_ROWS; k++)
-            row_busy_set(s_chime_busy[k], s_chime_name[k], &s_chime_busy_kind[k], k == i ? 2 : 0);
-        s_chime_playing_until = esp_timer_get_time() / 1000 + 1200;
+        s_chime_wait_from = esp_timer_get_time() / 1000;
+        s_chime_wait_row = i;
+        s_chime_playing_until = 0;
+        audio_set_chime_style(s_chime_order[i]);   // saved; its sounds are made, then the start chime plays
+        // until it plays: the chat's three bouncing dots alone, no check yet
+        for (int k = 0; k < CHIME_ROWS; k++) {
+            row_busy_set(s_chime_busy[k], s_chime_name[k], &s_chime_busy_kind[k], k == i ? 1 : 0);
+            lv_obj_add_flag(s_chime_check[k], LV_OBJ_FLAG_HIDDEN);
+        }
+        lv_label_set_text(s_set_chime, audio_chime_name(audio_chime_style()));
+        return;
     }
     chimes_show();
 }
@@ -3009,6 +3018,17 @@ static void settings_tick(void)
     static int64_t last;
     int64_t now = esp_timer_get_time() / 1000;
 #if NAV_SPEAKER
+    if (s_chime_wait_from && (audio_chime_played_at() >= s_chime_wait_from || now - s_chime_wait_from > 4000)) {
+        // it's playing (or can't, muted): the dots go, the green wave and the check come
+        bool played = audio_chime_played_at() >= s_chime_wait_from;
+        int i = s_chime_wait_row;
+        s_chime_wait_from = 0;
+        s_chime_wait_row = -1;
+        for (int k = 0; k < CHIME_ROWS; k++)
+            row_busy_set(s_chime_busy[k], s_chime_name[k], &s_chime_busy_kind[k], played && k == i ? 2 : 0);
+        if (played) s_chime_playing_until = now + 1200;
+        chimes_show();
+    }
     if (s_chime_playing_until && now > s_chime_playing_until) {   // the chime has played: the wave goes
         s_chime_playing_until = 0;
         for (int k = 0; k < CHIME_ROWS; k++) row_busy_set(s_chime_busy[k], s_chime_name[k], &s_chime_busy_kind[k], 0);
