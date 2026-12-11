@@ -2665,13 +2665,10 @@ static lv_obj_t *s_set_chime, *s_chime_row[CHIME_ROWS], *s_chime_check[CHIME_ROW
                 *s_chime_busy[CHIME_ROWS];
 static int s_chime_busy_kind[CHIME_ROWS];
 static int64_t s_chime_playing_until;   // the picked row shows the green wave while its chime plays
-static bool s_chimes_open;
 static void chimes_show(void)
 {
     lv_label_set_text(s_set_chime, audio_chime_name(audio_chime_style()));
     for (int i = 0; i < CHIME_ROWS; i++) {
-        if (s_chimes_open) lv_obj_remove_flag(s_chime_row[i], LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(s_chime_row[i], LV_OBJ_FLAG_HIDDEN);
         if (s_chime_order[i] == audio_chime_style()) lv_obj_remove_flag(s_chime_check[i], LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(s_chime_check[i], LV_OBJ_FLAG_HIDDEN);
     }
@@ -2679,8 +2676,7 @@ static void chimes_show(void)
 static void chime_row_cb(lv_event_t *e)
 {
     int i = (int)(intptr_t)lv_event_get_user_data(e);
-    if (i < 0) s_chimes_open = !s_chimes_open;
-    else {
+    if (i >= 0) {
         audio_set_chime_style(s_chime_order[i]);   // saved, and its start chime plays
         for (int k = 0; k < CHIME_ROWS; k++)
             row_busy_set(s_chime_busy[k], s_chime_name[k], &s_chime_busy_kind[k], k == i ? 2 : 0);
@@ -2725,7 +2721,8 @@ static void voice_cb(lv_event_t *e)
 #define M_SUB    0x8A8A8A
 #define M_VALUE  0x9A9A9A
 #define M_CHEV   0x6A6A6A
-enum { MP_HOME, MP_CONN, MP_LOOK, MP_SOUND, MP_DEVICE, MP_COUNT };
+enum { MP_HOME, MP_CONN, MP_LOOK, MP_SOUND, MP_DEVICE, MP_CHIME, MP_COUNT };
+static int s_mp_cur;
 static lv_obj_t *s_mpage[MP_COUNT];
 
 static lv_obj_t *m_page(void)
@@ -2829,6 +2826,7 @@ static void m_slider(lv_obj_t *pg, pill_t *pl)
 
 static void m_show(int page)
 {
+    s_mp_cur = page;
     for (int k = 0; k < MP_COUNT; k++)
         if (s_mpage[k]) { if (k == page) lv_obj_remove_flag(s_mpage[k], LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(s_mpage[k], LV_OBJ_FLAG_HIDDEN); }
     lv_obj_scroll_to_y(s_set_scroll, 0, LV_ANIM_OFF);
@@ -2839,11 +2837,12 @@ static void m_open_cb(lv_event_t *e)
     if (page < 0) { go(s_home, LV_SCR_LOAD_ANIM_NONE); m_show(MP_HOME); watch_open_list(); return; }
     m_show(page);
 }
-static void m_back_cb(lv_event_t *e) { (void)e; m_show(MP_HOME); }
+static int m_parent(void) { return s_mp_cur == MP_CHIME ? MP_SOUND : MP_HOME; }   // Chime sits in Sound & voice
+static void m_back_cb(lv_event_t *e) { (void)e; m_show(m_parent()); }
 static void m_gesture_cb(lv_event_t *e)
 {
     (void)e;
-    if (lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_RIGHT) m_show(MP_HOME);   // back
+    if (lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_RIGHT) m_show(m_parent());   // back
 }
 static lv_obj_t *m_link(lv_obj_t *pg, const char *sym, const char *name, int page)
 {
@@ -2927,10 +2926,12 @@ static void build_settings(void)
     s_set_boost = m_switch(r, audio_boost());
     r = m_row(pg, LV_SYMBOL_BELL, "Chime", NULL);
     lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(r, chime_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
+    lv_obj_add_event_cb(r, m_open_cb, LV_EVENT_CLICKED, (void *)(intptr_t)MP_CHIME);   // its own page (owner, 11 Dec)
     s_set_chime = m_value(r, audio_chime_name(audio_chime_style()), true);
+    lv_obj_t *cp = s_mpage[MP_CHIME] = m_page();
+    m_title(cp, "Chime", true);
     for (int i = 0; i < CHIME_ROWS; i++) {   // the same rows as the voices: name, green check on the left
-        r = m_row(pg, NULL, audio_chime_name(s_chime_order[i]), NULL);
+        r = m_row(cp, NULL, audio_chime_name(s_chime_order[i]), NULL);
         s_chime_row[i] = r;
         lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(r, chime_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
@@ -2944,7 +2945,6 @@ static void build_settings(void)
         lv_obj_remove_flag(s_chime_busy[i], LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_size(s_chime_busy[i], 40, 24);
         lv_obj_add_flag(s_chime_busy[i], LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
     }
     chimes_show();
 #endif
