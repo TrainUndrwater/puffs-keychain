@@ -50,17 +50,23 @@ How a change reaches the keychain (owner, 11 Dec 6:37; replaces the per-topic te
 | 4 | Weather line and battery % in the new font | 6:13 PM | Waiting |
 | 5 | A long alert shows every line | 6:20 PM | Failed 6:15, fixed 6:20, waiting |
 | 6 | One listening chime each time Messages starts listening | 6:13 PM | Waiting |
-| 7 | Invites ask "Should I accept on your behalf?" | Needs a bridge restart | Waiting |
+| 7 | Invites ask "Should I accept on your behalf?" | 6:44 PM (bridge restarted) | Waiting |
 | 8 | A draft turn with no words adds nothing and stops listening | 6:26 PM | Waiting |
 | 9 | Picking a chime shows only the dots until it plays | 6:26 PM | Waiting |
 | 10 | A side-button press that stops listening ends the conversation: the falling notes, then nothing listens again until you press or say Hey Puff | 6:41 PM | Waiting |
 | 11 | Messages left alone a minute slides away to the pal by itself, with no sound | 6:41 PM | Waiting |
-| 12-17 | Chat-only Watching (merged into dev from feature/chat-only-watching): needs a bridge restart with its flash | - | Not flashed |
+| 12 | An alert arrives in Messages as Puffs' message with No and Yes; the badge opens Messages | 6:44 PM | Waiting |
+| 13 | Tapping No takes it off; tapping Yes on a mail alert writes the draft in Messages | 6:44 PM | Waiting |
+| 14 | Answering an alert by voice ("yes", "no, I handled it") right after it shows | 6:44 PM | Waiting |
+| 15 | Changing that draft by voice in Messages | 6:44 PM | Waiting |
+| 16 | A watch set up by voice gets Cancel and Watch it under the plan | 6:44 PM | Waiting |
+| 17 | Watching app: the list, a watch's page with Pause and Delete, New watch goes to Messages | 6:44 PM | Waiting |
 
 ## Flash changelog
 
 | When | Commit | What changed | Tests |
 |---|---|---|---|
+| 11 Dec 6:44 PM | dev 361b222, bridge restarted | Chat-only Watching: alerts, answers, drafts and new watches in Messages; Watching app manage-only; invite wording live | tools/preflash.sh: all passed |
 | 11 Dec 6:41 PM | fix/boot-end-idle-close 5277f3b (dev before chat-only Watching) | A press that stops listening ends the conversation; Messages closes itself after a minute idle | tools/preflash.sh: all passed |
 | 11 Dec 6:26 PM | test/batch-1210-evening 9332cc7 | Batch again: a draft turn with no words adds nothing (it replayed the last reply); a chime pick shows only the dots until it plays | tools/preflash.sh: all passed |
 | 11 Dec 6:20 PM | test/batch-1210-evening d804cf8 | Batch again: alert bubble fixed width past 340 px so its last line shows (6:13 build still clipped it); invite alerts ask "Should I accept on your behalf?" (bridge, needs a bridge restart) | tools/preflash.sh: all passed |
