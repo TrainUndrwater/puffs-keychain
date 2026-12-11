@@ -45,6 +45,7 @@ class FakeSonos:
         self.favs = [("Kids Dance Party", APPLE_URI), ("Road Trip", SPOT_URI)]
         self.lead = None   # set to {uuid: coordinator uuid} once a room joins or leaves
         self.queue = {"10.9.9.11": ["old1", "old2"], "10.9.9.12": ["q1"]}
+        self.refuse_containers = False   # 11 Dec: this household's speakers won't queue Apple albums
         self.loaded = {"10.9.9.11": True, "10.9.9.12": True}   # has a transport URI to play
         self.refuse = set()   # links AddURIToQueue says 500 to (UPnP 800), as Sonos did 11 Dec 9:36
 
@@ -83,18 +84,24 @@ class FakeSonos:
                                  "Play", "Pause", "Next", "Previous", "Seek", "SetPlayMode"):
             return fault(800)   # a group member: only the coordinator takes these (Sonos says 800)
         if action == "AddURIToQueue":
-            if html.unescape(args["EnqueuedURI"]) in self.refuse:
+            u = html.unescape(args["EnqueuedURI"])
+            if u in self.refuse or (self.refuse_containers and u.startswith("x-rincon-cpcontainer:")):
                 return fault(800)
             q = self.queue.setdefault(ip, [])
-            out = {"FirstTrackNumberEnqueued": str(len(q) + 1), "NumTracksAdded": "3"}
-            q += [html.unescape(args["EnqueuedURI"])] * 3
+            n = 3 if u.startswith("x-rincon-cpcontainer:") else 1   # an album: 3 songs; a song: itself
+            out = {"FirstTrackNumberEnqueued": str(len(q) + 1), "NumTracksAdded": str(n)}
+            q += [u] * n
         elif action == "RemoveTrackRangeFromQueue":
             st, n = int(args["StartingIndex"]), int(args["NumberOfTracks"])
             del self.queue[ip][st - 1:st - 1 + n]
         elif action == "RemoveAllTracksFromQueue":
             self.queue[ip] = []
         elif action == "Browse" and args.get("ObjectID") == "Q:0":
-            out = {"Result": "", "NumberReturned": str(min(1, len(self.queue.get(ip, [])))),
+            items = "".join(f'<item id="Q:0/{i + 1}" parentID="Q:0" restricted="true"><res protocolInfo="sonos.com-http:*:audio/mp4:*">'
+                            f'{html.escape(u)}</res><dc:title>Song {i + 1}</dc:title><upnp:class>object.item.audioItem.musicTrack'
+                            f'</upnp:class></item>' for i, u in enumerate(self.queue.get(ip, [])))
+            out = {"Result": ps.DIDL_OPEN + items + "</DIDL-Lite>",
+                   "NumberReturned": str(min(1, len(self.queue.get(ip, [])))),
                    "TotalMatches": str(len(self.queue.get(ip, [])))}
         elif action == "Play" and not (self.loaded.get(ip) and (self.queue.get(ip) or self.loaded[ip] == "stream")):
             return fault(701)
@@ -767,6 +774,30 @@ class PlayFix(Base):
         self.fake.state["10.9.9.12"] = "PAUSED_PLAYBACK"
         self.s.act("play")
         self.assertEqual(self.fake.state["10.9.9.12"], "PLAYING")
+
+    def test_songs_kept_and_replayed_one_by_one_when_the_album_is_refused(self):
+        self.s.later = lambda secs, fn: fn()
+        self.s.topology()
+        song = "x-sonos-http:song%3a{}.mp4?sid=204&flags=8224&sn=1"
+        self.fake.queue["10.9.9.11"] = [song.format(i) for i in range(1, 4)] + ["x-file-cifs://nas/a.mp3"]
+        meta = self.META.replace("<DIDL-Lite>", ps.DIDL_OPEN)
+        live = {"enq_uri": self.ALBUM, "enq_meta": meta}
+        self.s.note_enqueued(self.s.zone("Kitchen"), live)
+        r = self.s.state["recents"][0]
+        self.assertEqual([u for u, _ in r["tracks"]], [song.format(i) for i in range(1, 4)])   # streamed songs only
+        self.assertIn("<dc:title>Song 1</dc:title>", r["tracks"][0][1])
+        self.assertTrue(r["tracks"][0][1].startswith("<DIDL-Lite"))
+        self.assertNotIn("tracks", self.s.recents_out(play_info=True)["items"][0])   # never sent to the keychain
+        self.fake.refuse_containers = True
+        self.fake.queue["10.9.9.11"] = ["old1"]
+        self.s.play_entry(r, self.s.zone("Kitchen"))
+        self.assertEqual(self.fake.queue["10.9.9.11"], [song.format(i) for i in range(1, 4)])   # old song gone, all 3 in order
+        self.assertEqual(self.fake.state["10.9.9.11"], "PLAYING")
+        self.assertTrue(any("queueing its 3 songs" in l for l in self.logs))
+
+    def test_tracks_from_queue_caps(self):
+        res = "".join(f'<item id="Q:0/{i}"><res>x-sonos-http:s{i}.mp4?sid=204&amp;sn=1</res></item>' for i in range(80))
+        self.assertEqual(len(ps.tracks_from_queue(res)), ps.TRACKS_MAX)
 
     def test_friendly_lines(self):
         e = ps.SonosError("AddURIToQueue: speaker said 500 (UPnP 800)")

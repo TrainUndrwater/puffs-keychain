@@ -37,6 +37,7 @@ from pathlib import Path
 
 STATE_PATH = Path("~/.config/puffs/music.json").expanduser()
 RECENTS_MAX = 30
+TRACKS_MAX = 50   # songs kept per Recent entry, for speakers that refuse to queue the album itself
 SOAP_TIMEOUT = 2.0
 TOPOLOGY_TTL = 30.0
 POLL_S = 4.0
@@ -120,6 +121,27 @@ def kind_of(uri: str, cls: str = "") -> str:
     if re.search(r"cpcontainer:[01]00[04]206c|:album[:%]", u):
         return "album"
     return "playlist"
+
+
+DIDL_OPEN = ('<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+             'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">')
+
+
+def tracks_from_queue(result: str) -> list[list[str]]:
+    """[uri, DIDL] per streamed song in a Browse Q:0 Result, each DIDL item as Sonos gave it."""
+    out = []
+    for m in re.finditer(r"<item\b[^>]*>.*?</item>", result or "", re.S):
+        item = m.group(0)
+        res = re.search(r"<res\b[^>]*>([^<]*)</res>", item)
+        if not res:
+            continue
+        uri = html.unescape(res.group(1))
+        if not re.search(r"[?&]sid=\d+", uri):   # only streamed songs (no local files, no line-in)
+            continue
+        out.append([uri, DIDL_OPEN + item + "</DIDL-Lite>"])
+        if len(out) >= TRACKS_MAX:
+            break
+    return out
 
 
 def queue_alts(uri: str, meta: str, sn_now: str | None = None) -> list[tuple[str, str]]:
@@ -299,6 +321,7 @@ class Sonos:
         self.images = images
         self.state_path = Path(state_path)
         self.lock = threading.RLock()
+        self.later = lambda secs, fn: threading.Timer(secs, fn).start()   # tests run it at once
         self.zones: list[dict] = []          # one per visible speaker: name, uuid, ip, coord (uuid)
         self.zones_at = 0.0
         self.live: dict[str, dict] = {}      # coordinator uuid -> latest transport facts
@@ -638,6 +661,32 @@ class Sonos:
                          "art": self.full_art(d.get("art", ""), c["ip"]) or live.get("art", ""),
                          "uri": uri, "meta": meta, "t": self.clock(),
                          "room": c["name"], "room_uuid": c["uuid"]})   # where it played (owner, 11 Dec 10:18)
+        self.later(2.0, lambda: self.keep_tracks(c, uri))   # once Sonos has filled the queue
+
+    def keep_tracks(self, c: dict, uri: str):
+        """Save the songs Sonos queued for this album or playlist with its Recent entry: some
+        households' speakers refuse to queue an Apple Music album again (UPnP 800, 11 Dec), but
+        the songs themselves can be queued one by one."""
+        try:
+            tracks = self.queue_tracks(c)
+        except SonosError:
+            return
+        if not tracks:
+            return
+        with self.lock:
+            for r in self.state["recents"]:
+                if r.get("uri") == uri:
+                    r["tracks"] = tracks
+                    self._save()
+                    self.log(f"music: kept {len(tracks)} songs of \"{r['title']}\" for replay")
+                    break
+
+    def queue_tracks(self, c: dict) -> list[list[str]]:
+        """[uri, DIDL] for each streamed song in the coordinator's queue (at most TRACKS_MAX)."""
+        out = self.soap(self.coordinator(c)["ip"], "ContentDirectory", "Browse",
+                        [("ObjectID", "Q:0"), ("BrowseFlag", "BrowseDirectChildren"), ("Filter", "*"),
+                         ("StartingIndex", 0), ("RequestedCount", TRACKS_MAX), ("SortCriteria", "")], timeout=3.0)
+        return tracks_from_queue(out.get("Result", ""))
 
     def add_recent(self, entry: dict):
         with self.lock:
@@ -753,6 +802,15 @@ class Sonos:
                         break
                     except SonosError as e2:
                         last = e2
+                if not first and entry.get("tracks"):   # its songs, one by one
+                    self.log(f"music: replay: {last}; queueing its {len(entry['tracks'])} songs instead")
+                    try:
+                        first = add(*entry["tracks"][0])
+                        rest = entry["tracks"][1:]
+                        if rest:   # the first plays at once; the rest go in behind it
+                            self.later(0.5, lambda: self.add_rest(z, rest))
+                    except SonosError as e4:
+                        last = e4
                 if not first:   # the same album or playlist saved in Sonos Favorites plays as Sonos stored it
                     fav = self.favorite_like(entry)
                     if fav:
@@ -772,6 +830,18 @@ class Sonos:
         entry = dict(entry, t=self.clock(), room=c["name"], room_uuid=c["uuid"])
         self.add_recent(entry)
         self.enqueued[c["coord"]] = uri
+
+    def add_rest(self, z: dict, tracks: list):
+        n = 0
+        for u, m in tracks:
+            try:
+                self._avt(z, "AddURIToQueue", [("EnqueuedURI", u), ("EnqueuedURIMetaData", m),
+                                               ("DesiredFirstTrackNumberEnqueued", 0), ("EnqueueAsNext", 0)])
+                n += 1
+            except SonosError as e:
+                self.log(f"music: replay: song {n + 2} not queued: {e}")
+                break
+        self.log(f"music: replay: {n + 1} songs queued")
 
     def learn_account(self, track_uri: str):
         """The account number (sn) Sonos uses for a service now, from a track it reports playing."""
