@@ -2110,8 +2110,9 @@ static void chat_pill_cb(lv_event_t *e)
 {
     chat_pill_t *p = lv_event_get_user_data(e);
     if (!p || s_tap_new) return;
-    // both pills go grey and stop taking taps: the answer is in
-    uint32_t n = lv_obj_get_child_count(p->row);
+    // the pills go grey and stop taking taps: the answer is in (Ask only opens the
+    // mic, so the answer buttons stay)
+    uint32_t n = strcmp(p->word, "Ask") ? lv_obj_get_child_count(p->row) : 0;
     for (uint32_t i = 0; i < n; i++) {
         lv_obj_t *b = lv_obj_get_child(p->row, i);
         lv_obj_remove_flag(b, LV_OBJ_FLAG_CLICKABLE);
@@ -2142,6 +2143,12 @@ static void chat_pill(lv_obj_t *row, const char *id, const char *word, uint32_t 
 }
 bool nav_chat_alert(const char *id, const char *text, const char *no, const char *yes)
 {
+    return nav_chat_alert3(id, text, no, yes, NULL);
+}
+// an alert opened from the stack: its two answers and a grey "Ask" that opens the mic
+// about it (owner, 11 Dec 8:13)
+bool nav_chat_alert3(const char *id, const char *text, const char *no, const char *yes, const char *ask)
+{
     if (!id || !text || (!*text && !(no && *no) && !(yes && *yes))) return false;
     bsp_display_lock(-1);
     if (s_turn != TURN_NONE || (s_live && s_live_shown < s_live_len)) { bsp_display_unlock(); return false; }
@@ -2160,6 +2167,17 @@ bool nav_chat_alert(const char *id, const char *text, const char *no, const char
         lv_obj_set_style_pad_column(row, 12, 0);
         if (no && *no) chat_pill(row, id, no, 0xFF453A);    // every no is red,
         if (yes && *yes) chat_pill(row, id, yes, 0x30D158); // every yes green (owner, 9 Dec)
+        if (ask && *ask) {
+            chat_pill(row, id, ask, 0x3A3A3C);   // Ask: grey
+            // three in a row: tighter pills, and a long word ("Stop watching") wraps to a second line
+            lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW_WRAP);
+            lv_obj_set_style_pad_row(row, 10, 0);
+            lv_obj_set_style_pad_column(row, 8, 0);
+            for (uint32_t k = 0; k < lv_obj_get_child_count(row); k++) {
+                lv_obj_set_style_min_width(lv_obj_get_child(row, k), 90, 0);
+                lv_obj_set_style_pad_hor(lv_obj_get_child(row, k), 18, 0);
+            }
+        }
     }
     regroup();
     scroll_newest();

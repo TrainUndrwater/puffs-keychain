@@ -39,6 +39,14 @@ def items(now: float) -> list[dict]:
          "account": "", "ts": now - 1800},
         mail(4, "Invoice 1042 question", "Jordan asked whether invoice 1042 was paid. Want me to draft a reply?",
              "Jordan Lee", "billing@example.com", "Invoice 1042", "Hi, was invoice 1042 paid? Thanks, Jordan"),
+        {"id": "test-a5", "key": "test:a5", "source": "Mail", "title": "[TEST] Package shipped",
+         "question": "Your test package shipped. It should arrive Monday.", "watch": "test-w1",
+         "to_name": "", "to_addr": "", "subject": "", "context": json.dumps({"text": "Shipped, arriving Monday"}),
+         "account": "", "ts": now - 120},
+        {"id": "test-a6", "key": "test:a6", "source": "Mail", "title": "[TEST] Subscription renews",
+         "question": "Your test subscription renews tomorrow for $9. Should I put a reminder on your list?",
+         "to_name": "", "to_addr": "", "subject": "", "context": json.dumps({"text": "Renews tomorrow, $9"}),
+         "account": "", "ts": now - 300},
     ]
 
 

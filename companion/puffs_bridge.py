@@ -1882,9 +1882,14 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     parts = test_mock_stream(question) if question else iter([("say", "Sorry, I didn't catch that.")])
                 else:
                     said = f"{question} (tapped under the alert {about})" if typed and about else question
+                    quick = watcher.tap(about, question) if typed and about and watcher else None
                     if place_w:   # the named town's forecast, so Claude can answer at once (no lookup)
                         said += f" (Weather there from Open-Meteo: {place_w['claude']})"
-                    parts = brain.ask_stream(said) if question else iter([("say", "Sorry, I didn't catch that.")])
+                    if quick:   # Skip, Snooze, Done, Got it, Stop watching: done here, no brain (owner, 11 Dec 8:13)
+                        log(f"alert {about}: {question} -> {quick}")
+                        parts = iter([("say", quick)])
+                    else:
+                        parts = brain.ask_stream(said) if question else iter([("say", "Sorry, I didn't catch that.")])
                 for kind, value in parts:
                     if kind == "pose":   # Claude is doing work, not talking: laptop pose
                         self._frame(b"P", str(value).encode())
