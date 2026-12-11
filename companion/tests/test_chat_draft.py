@@ -77,3 +77,12 @@ class ChatDraftTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DraftBubbleTest(unittest.TestCase):
+    def test_bubble_is_the_email_itself(self):
+        import puffs_bridge
+        b = puffs_bridge.draft_bubble({"to": ["sam@example.com"], "subject": "Friday",
+                                       "body": "Hi Sam,\n\nFriday works for me.\n\nThanks,\nAlex"})
+        self.assertTrue(b.startswith("To: sam@example.com\nSubject: Friday\n\nHi Sam,"))
+        self.assertIn("Friday works for me.", b)

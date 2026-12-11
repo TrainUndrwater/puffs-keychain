@@ -67,6 +67,8 @@ static bool wake_on_battery(int pct) { return MILESTONE >= 5 && wake_enabled() &
 // how long a follow-up turn waits for you to start talking (was 2.5 s: every
 // window on 9 Dec closed with no voice in it, people start later than that)
 #define FOLLOWUP_MS        4500
+#define DRAFT_FOLLOWUP_MS  30000   // an email draft in Messages: time to read it and say changes (owner, 11 Dec)
+static bool s_draft_turn;   // the last reply showed an email draft
 
 #if CONFIG_PUFFS_BATTERY_DEEP_SLEEP
 #define DEEP_SLEEP_AFTER_DOZE_MS  (CONFIG_PUFFS_DEEP_SLEEP_AFTER_DOZE_SEC * 1000)
@@ -1013,9 +1015,11 @@ void app_main(void)
                 const char *did = talk_result_draft();
                 if (*did && strcmp(did, draft_shown) && talk == TALK_IDLE && !avatar_reply_busy()) {
                     strlcpy(draft_shown, did, sizeof(draft_shown));
-                    avatar_talk_clear();
+                    // the email stays in Messages, as Puffs' bubble (owner, 11 Dec: no Watching screen)
                     home_conv_until = 0;
-                    watch_open_draft(did);
+                    if (!nav_chat_open()) nav_chat_show();
+                    s_draft_turn = true;
+                    ESP_LOGI(TAG, "draft %s shown in Messages: %d s to say changes", did, DRAFT_FOLLOWUP_MS / 1000);
                 }
             }
             if (watch_active()) home_conv_until = 0;   // Watching has the mic
@@ -1041,7 +1045,8 @@ void app_main(void)
                 hf_open_at = hf_after;
                 hf_base = -1;   // read when the mic opens
                 hf_peak = 0;
-                chat_hf_until = hf_after + FOLLOWUP_MS;
+                chat_hf_until = hf_after + (s_draft_turn ? DRAFT_FOLLOWUP_MS : FOLLOWUP_MS);
+                s_draft_turn = false;
                 // home: 2.5 s to start talking, counted from the end of the chime (owner, 9 Dec)
                 if (home_hf && home_conv_until < hf_after + FOLLOWUP_MS) home_conv_until = hf_after + FOLLOWUP_MS;
                 ESP_LOGI(TAG, "hands-free: %s, mic open at +%d ms, window until +%lld ms%s", quiet ? "follow-up turn, no chime" : "chime",

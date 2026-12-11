@@ -267,6 +267,13 @@ def parse_weather(raw: str) -> dict | None:
     return {"kind": kind, "text": text, "spoken": spoken}
 
 
+def draft_bubble(d: dict) -> str:
+    """The email exactly as saved, for Puffs' bubble in Messages."""
+    to = ", ".join(d.get("to") or [])
+    head = (f"To: {to}\n" if to else "") + (f"Subject: {d.get('subject')}\n" if d.get("subject") else "")
+    return device_text((head + "\n" + str(d.get("body") or "").strip()).strip()) or ""
+
+
 def echo_line(question: str, width: int = 2400) -> str:   # a dictated email whole (owner, 11 Dec: cut at 400)
     """Whisper's transcript for the screen, minus filler. All of it: the bubbles
     have no cap (owner, 9 Dec: "Seattle or..." was cut at 60 characters)."""
@@ -1881,14 +1888,17 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                                               "done": True, "watch": prop["id"]}).encode())
                 log(f"watch proposed to the keychain: {prop['id']}")
             ld = getattr(getattr(brain, "tools", None), "last_draft", None)
-            if ld and watcher and not getattr(self, "_silent", False):
-                # an email draft written this turn: the keychain shows it to read and change
+            if ld and not getattr(self, "_silent", False):
+                # an email draft written or read this turn: the email itself, whole, as Puffs'
+                # bubble in Messages, and 30 s to answer with changes (owner, 11 Dec: stay in chat,
+                # no Watching screen, no summary)
                 try:
-                    did = watcher.adopt_chat_draft(ld)
+                    self._frame(b"L", draft_bubble(ld)[:4000].encode())
+                    did = "c%d" % int(time.time() * 1000)
                     self._frame(b"R", json.dumps({"draft": did}).encode())
-                    log(f"draft to review on the keychain: {did} ({len(ld.get('body') or '')} chars)")
+                    log(f"draft shown in Messages: {did} ({len(ld.get('body') or '')} chars)")
                 except Exception as e:
-                    log(f"draft review: {e.__class__.__name__}")
+                    log(f"draft bubble: {e.__class__.__name__}")
             if weather and question and WEATHER_WORDS.search(question) and not weather_card_sent \
                     and not test_mock_mode():   # the test bridge's made-up answers get no real weather card
                 w = weather.for_device()

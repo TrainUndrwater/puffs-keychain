@@ -67,6 +67,14 @@ MAX_READ = 6000      # characters of a note handed to Claude at once
 MAX_HITS = 8
 
 
+
+# what Puffs says once a draft is on the screen in Messages (owner, 11 Dec)
+DRAFT_SHOWN = ("It's on the user's screen now, whole, in Messages. Reply with exactly one short sentence: "
+               "\"Here's your draft. Any changes?\" Never read it out or summarize it. If they ask for changes, "
+               "call draft_email again with the same name and the full new text, then reply \"Here it is. "
+               "Any changes?\" If they say it looks good or to save it, call no tool and reply \"Saved to "
+               "your drafts.\" (it is already saved; nothing is ever sent).")
+
 class ToolError(Exception):
     """A problem Claude should hear about, in plain words."""
 
@@ -932,9 +940,7 @@ class Tools:
                            "account": acct if mail_id else ""}
         self.log_activity(f"{'Revised' if old else 'Drafted'} email: {subject}"[:120], "done")
         where = f"your vault and {acct} drafts" if in_mail else "your vault"
-        return (f"{'Updated' if old else 'Saved'} the draft '{Path(path).stem}' in {where}.{note} It's on the "
-                "user's screen now, ready for changes: reply in one short sentence (like \"Here's your draft. "
-                "What would you like to change?\"), never read the email out.")
+        return (f"{'Updated' if old else 'Saved'} the draft '{Path(path).stem}' in {where}.{note} " + DRAFT_SHOWN)
 
     def t_draft_read(self, name):
         path = f"Drafts/{slugify(self._str(name, 'name'))}.md"
@@ -946,8 +952,7 @@ class Tools:
         self.last_draft = {"name": self._str(name, "name"), "to": self.ADDR_RE.findall(str(d.get("to", ""))),
                            "subject": str(d.get("subject", "")), "body": d.get("body", ""),
                            "account": str(d.get("account", ""))}
-        return text + ("\n\n(It's on the user's screen now, ready for changes: say one short sentence, "
-                       "never read it out.)")
+        return text + "\n\n(" + DRAFT_SHOWN + ")"
 
     HANDOFF_MAX = 12000   # the deep link carries the text; keep it well inside URL limits
 
