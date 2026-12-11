@@ -207,7 +207,7 @@ class SourceGuards(unittest.TestCase):
         self.assertIn('label(s_incog_pill, &inter_regular_26, 0x8E8E93, "Incognito")', nav)
         self.assertIn('s_sb_pct = label(s_sb, &inter_regular_26', nav)
         self.assertIn('lv_obj_t *l = label(r, &inter_regular_26, M_LABEL, name);', nav)
-        self.assertIn('s_card_q = label(s_card, &inter_regular_26', watch)
+        self.assertIn('s_card_q = label(s_card_body, &inter_regular_26', watch)
         self.assertIn('s_dr_body = label(s_dr_scroll, &inter_regular_26', watch)
         self.assertIn('lv_obj_set_style_text_font(s_heard, &inter_regular_26, 0);', avatar)
 
@@ -227,6 +227,21 @@ class SourceGuards(unittest.TestCase):
         # the 30 s draft window and the 2.5 s window both count from the end of the chime
         self.assertIn("if (s_draft_turn) s_draft_until = hf_after + DRAFT_FOLLOWUP_MS;", MAIN_C)
         self.assertIn("chat_hf_until = hf_after + FOLLOWUP_MS;", MAIN_C)
+
+    def test_alert_question_kept_whole_and_scrolls(self):
+        # 11 Dec 6:02: a Watching alert's words stopped mid-sentence ("... Want me to"): the
+        # item's question was cut at 168 bytes. Whole now, in a scrolling area above No and Yes.
+        import re
+        watch = (ROOT / "firmware/main/watch.c").read_text()
+        size = int(re.search(r"question\[(\d+)\]", watch).group(1))
+        fixture = ("The school sent a note: the bake sale moved from Saturday at 10 to Sunday at 5, "
+                   "and they're still looking for two more helpers for the lemonade stand and the "
+                   "cleanup afterwards. Want me to add it to your calendar and reply that you can help?")
+        self.assertGreater(size, len(fixture.encode()) * 2, "room for a long question")
+        self.assertIn("s_card_q = label(s_card_body,", watch)       # inside the scroll area
+        self.assertIn("lv_obj_set_scroll_dir(s_card_body, LV_DIR_VER);", watch)
+        self.assertIn("at(s_card_no, 233 - w / 2 - 10, 400);", watch)   # buttons stay put, on the card
+        self.assertIn("#define WBUF 16384", watch)                  # twelve whole items still parse
 
     def test_chime_choice_saved_and_checked(self):
         nav = (ROOT / "firmware/main/nav.c").read_text()
