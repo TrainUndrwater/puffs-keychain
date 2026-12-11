@@ -203,14 +203,15 @@ class SourceGuards(unittest.TestCase):
         # Watching, Settings, drafts, home replies, battery percent
         fw = ROOT / "firmware/main"
         nav, watch, avatar = ((fw / f).read_text() for f in ("nav.c", "watch.c", "avatar.c"))
-        self.assertIn("#define APP_LABEL_FONT (&inter_regular_26)", nav)
-        self.assertIn('label(s_incog_pill, &inter_regular_26, 0x8E8E93, "Incognito")', nav)
-        self.assertIn('s_sb_pct = label(s_sb, &inter_regular_26', nav)
-        self.assertIn('lv_obj_t *l = label(r, &inter_regular_26, M_LABEL, name);', nav)
+        # 11 Dec 8:00 (on the card): one size up, Regular 28, for these; the chat stays 26
+        self.assertIn("#define APP_LABEL_FONT (&inter_regular_28)", nav)
+        self.assertIn('label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Incognito")', nav)
+        self.assertIn('s_sb_pct = label(s_sb, &inter_regular_26', nav)   # battery %: left as is (item 4)
+        self.assertIn('lv_obj_t *l = label(r, &inter_regular_28, M_LABEL, name);', nav)
         # alerts and drafts are chat bubbles now (owner, 11 Dec 6:18): the chat's own font
         self.assertIn("bubble(text, false);", nav[nav.index("bool nav_chat_alert("):])
-        self.assertIn('lv_obj_t *ln = label(s_list, &inter_regular_26', watch)   # a watch's page
-        self.assertIn('lv_obj_set_style_text_font(s_heard, &inter_regular_26, 0);', avatar)
+        self.assertIn('lv_obj_t *ln = label(s_list, &inter_regular_28', watch)   # a watch's page
+        self.assertIn('lv_obj_set_style_text_font(s_heard, &inter_regular_28, 0);', avatar)
 
     def test_chat_text_regular_24_not_bold(self):
         # 11 Dec 5:56: "slightly larger and not bolded", like the laptop's 14 pt at 300-400

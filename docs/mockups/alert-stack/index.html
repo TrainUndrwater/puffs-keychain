@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Puffs alerts mockup</title>
+<meta name="claude:search" content="An interactive mockup of a round keychain screen showing alerts as a stack of rounded cards. You drag a card sideways to dismiss it, or tap it to open just that alert in a chat with three context buttons. Dark, iOS-notification look, with a table of alert types and their buttons. Also called a notification stack prototype.">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: product mockup, calm and exact, to discuss before building
+   IDEA: the keychain's own round black glass, iOS notification stack inside it
+   PICTURE: two live round screens: the alert stack and one alert opened in Messages
+   COLOUR and TYPE: black glass, #1C1C1E cards, orange alert dot, iOS green/red/blue pills; Inter
+   LAYOUT: screens side by side above the type table, stacked under 760px */
+:root{color-scheme:light dark;--bg:light-dark(#f2f2f4,#0b0b0d);--ink:light-dark(#111,#eee);--sub:light-dark(#5b6270,#9aa2b1);--line:light-dark(#dcdde2,#26282e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1100px;margin:0 auto;padding:clamp(20px,4vw,48px) max(4vw,16px) 64px}
+h1{font-size:clamp(30px,5vw,44px);line-height:1.05;margin:0 0 8px;text-wrap:balance}
+.lede{color:var(--sub);max-width:70ch;margin:0 0 28px}
+.screens{display:flex;flex-wrap:wrap;gap:36px;justify-content:center}
+.dev{display:flex;flex-direction:column;align-items:center;gap:12px}
+.cap{font-weight:600}.hint{color:var(--sub);font-size:14px;max-width:340px;text-align:center}
+.glass{width:min(360px,86vw);aspect-ratio:1;border-radius:50%;background:#000;position:relative;overflow:hidden;box-shadow:0 0 0 10px #1b1b1d,0 20px 50px rgba(0,0,0,.35);font-family:Inter,sans-serif;color:#f2f2f2;--u:calc(min(360px,86vw)/466)}
+.title{position:absolute;top:calc(34*var(--u));left:0;right:0;text-align:center;font-weight:700;font-size:calc(26*var(--u))}
+.stack{position:absolute;inset:calc(84*var(--u)) calc(34*var(--u)) 0;overflow-y:auto;scrollbar-width:none;padding-bottom:calc(80*var(--u))}
+.stack::-webkit-scrollbar{display:none}
+.card{background:#1C1C1E;border-radius:calc(22*var(--u));padding:calc(14*var(--u)) calc(18*var(--u));margin-bottom:calc(10*var(--u));display:grid;grid-template-columns:calc(12*var(--u)) minmax(0,1fr);gap:0 calc(14*var(--u));align-items:center;touch-action:pan-y;cursor:grab;user-select:none;position:relative}
+.card .dot{width:calc(12*var(--u));height:calc(12*var(--u));border-radius:50%;background:#FF9F0A;align-self:center}
+.card b{display:block;font-weight:600;font-size:calc(22*var(--u));line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card span{display:block;color:#8E8E93;font-size:calc(18*var(--u));line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.card small{color:#8E8E93;font-size:calc(15*var(--u))}
+.empty{color:#8E8E93;text-align:center;margin-top:calc(110*var(--u));font-size:calc(22*var(--u))}
+.chat{position:absolute;inset:calc(70*var(--u)) calc(30*var(--u)) calc(30*var(--u));display:flex;flex-direction:column;gap:calc(10*var(--u));justify-content:center}
+.bub{background:#262628;border-radius:calc(24*var(--u));padding:calc(12*var(--u)) calc(16*var(--u));font-size:calc(22*var(--u));line-height:1.3;max-width:92%;align-self:flex-start}
+.bub.me{background:#0A84FF;align-self:flex-end}
+.pills{display:flex;gap:calc(8*var(--u));justify-content:center}
+.pill{border:0;border-radius:999px;padding:calc(10*var(--u)) calc(16*var(--u));font:600 calc(20*var(--u)) Inter,sans-serif;color:#fff;cursor:pointer;min-height:calc(48*var(--u))}
+.g{background:#30D158}.r{background:#FF453A}.b{background:#3A3A3C}
+.back{position:absolute;top:calc(30*var(--u));left:50%;transform:translateX(-50%);color:#8E8E93;font-size:calc(17*var(--u))}
+h2{font-size:22px;margin:44px 0 6px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--sub);font-weight:600}
+.k{display:inline-block;border-radius:999px;padding:1px 10px;font-weight:600;font-size:13px;color:#fff;white-space:nowrap;margin:1px 0}
+.notes li{margin:6px 0}.notes{padding-left:20px;max-width:75ch}
+.reset{font:600 15px Inter,sans-serif;min-height:40px;padding:0 16px;border-radius:20px;border:1px solid var(--line);background:none;color:var(--ink);cursor:pointer}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}}
+@media(prefers-reduced-motion:reduce){.card{transition:none!important}}
+</style></head><body>
+<main>
+<h1>Alerts as a stack, one at a time in Messages</h1>
+<p class="lede">The badge opens a list of alert cards instead of pouring every alert into Messages. Tap a card to open just that one in Messages with its three buttons. Drag a card sideways to dismiss it: it follows your finger, and past half the screen's width it flies off. This mockup is live, so try both. The examples are made up.</p>
+
+<div class="screens">
+ <div class="dev"><div class="glass" id="g1"><div class="title">Alerts</div><div class="stack" id="stack"></div></div>
+  <div class="cap">1 · Tap the badge: the stack</div><div class="hint">Drag a card left or right. Under half the width it springs back; past half it's dismissed (snoozed, and it comes back next check). Tap to open it.</div>
+  <button class="reset" id="reset">Put the cards back</button></div>
+ <div class="dev"><div class="glass" id="g2"><div class="back">‹ Alerts</div><div class="chat" id="chat"></div></div>
+  <div class="cap">2 · One alert in Messages</div><div class="hint">Only the alert you tapped: Puffs' message with three buttons that suit it. "Ask" opens the mic so you can ask about it first. A swipe right goes back to the stack.</div></div>
+</div>
+
+<h2>Alert types and their buttons</h2>
+<p class="lede" style="margin-bottom:10px">Each alert gets three buttons, chosen by what it is. The third is always Ask.</p>
+<table><thead><tr><th>Type</th><th>Example</th><th>Buttons</th><th>What each does</th></tr></thead><tbody id="types"></tbody></table>
+
+<h2>Details to agree on</h2>
+<ul class="notes">
+ <li>The orange dot sits in the vertical middle of each card, whether the card has one line or three.</li>
+ <li>Cards: #1C1C1E with rounded corners, the same gap between them as between chat bubbles (10 px), two lines of preview, and the age at the end.</li>
+ <li>Dragging follows your finger like the cards in Messages, Settings and the drawer. Letting go under 50% springs the card back. Past 50% it slides off and the cards below close the gap.</li>
+ <li>A dismissed alert is snoozed, not answered. It returns at the next check unless you answer it. (Or should it count as "No"? Your call.)</li>
+ <li>After you answer in Messages, a swipe right goes back to the stack, with that card gone.</li>
+ <li>When the stack is empty, it says "You're all caught up" and the badge goes away.</li>
+</ul>
+</main>
+<script>
+{
+const TYPES=[
+ {t:"Invite",c:"Dinner Friday at 7",d:"Alex invited you to dinner Friday at 7. Should I accept on your behalf?",b:[["Accept","g"],["Decline","r"],["Ask","b"]],w:"Accept or Decline drafts that reply (nothing is sent). Ask: talk about it first."},
+ {t:"Needs a reply",c:"Meetup venue changed",d:"Sam says the meetup moved to the community hall. They need a head count by Thursday. Want me to draft a reply?",b:[["Draft reply","g"],["No","r"],["Ask","b"]],w:"Draft reply writes it in Messages for changes. No marks it handled."},
+ {t:"Yes / no question",c:"Invoice 1042",d:"Jordan asked whether invoice 1042 was paid. Want me to draft a reply?",b:[["Yes","g"],["No","r"],["Ask","b"]],w:"For any other question Puffs asks."},
+ {t:"To-do",c:"Buy light bulbs",d:"Light bulbs are still on your to-do list. Want a reminder tonight?",b:[["Remind me","g"],["Done","r"],["Ask","b"]],w:"Done ticks it off the list. Remind me sets a reminder for tonight."},
+ {t:"Watch found it",c:"Package shipping",d:"Your test package shipped. It should arrive Monday.",b:[["Got it","g"],["Stop watching","r"],["Ask","b"]],w:"Got it clears the alert and keeps watching. Stop watching ends the watch."},
+];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pillc={g:"#30D158",r:"#FF453A",b:"#3A3A3C"};
+document.getElementById("types").innerHTML=TYPES.map(x=>`<tr><td><b>${esc(x.t)}</b></td><td>${esc(x.d)}</td><td>${x.b.map(([l,c])=>`<span class="k" style="background:${pillc[c]}">${esc(l)}</span>`).join(" ")}</td><td>${esc(x.w)}</td></tr>`).join("");
+const stack=document.getElementById("stack"),chat=document.getElementById("chat");
+const ages=["2m","12m","30m","1h","3h"];
+function fill(){stack.innerHTML=TYPES.map((x,i)=>`<div class="card" data-i="${i}"><i class="dot"></i><div><b>${esc(x.c)}</b><span>${esc(x.d)}</span><small>${esc(x.t)} · ${ages[i]}</small></div></div>`).join("");}
+function open(i){const x=TYPES[i];chat.innerHTML=`<div class="bub">${esc(x.d)}</div><div class="pills">${x.b.map(([l,c])=>`<button class="pill ${c}" data-l="${esc(l)}">${esc(l)}</button>`).join("")}</div>`;}
+chat.addEventListener("click",e=>{const p=e.target.closest(".pill");if(!p)return;chat.querySelectorAll(".pill").forEach(b=>b.disabled=true);const me=document.createElement("div");me.className="bub me";me.textContent=p.dataset.l==="Ask"?"(listening…)":p.dataset.l;chat.insertBefore(me,chat.querySelector(".pills"));chat.querySelectorAll(".pill").forEach(b=>b.style.opacity=b===p?1:.35)});
+let drag=null;
+stack.addEventListener("pointerdown",e=>{const c=e.target.closest(".card");if(!c)return;drag={c,x:e.clientX,y:e.clientY,dx:0,moved:false,id:e.pointerId};c.style.transition="none"});
+window.addEventListener("pointermove",e=>{if(!drag||e.pointerId!==drag.id)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(!drag.moved&&Math.abs(dx)<8)return;if(!drag.moved&&Math.abs(dy)>Math.abs(dx)){drag=null;return}drag.moved=true;drag.c.setPointerCapture?.(drag.id);drag.dx=dx;const w=stack.clientWidth;drag.c.style.transform=`translateX(${dx}px)`;drag.c.style.opacity=String(1-Math.min(1,Math.abs(dx)/w)*.6)});
+window.addEventListener("pointerup",e=>{if(!drag||e.pointerId!==drag.id)return;const {c,dx,moved}=drag;drag=null;const w=stack.clientWidth;c.style.transition="transform .25s ease, opacity .25s ease, height .25s ease, margin .25s ease, padding .25s ease";
+ if(!moved){open(+c.dataset.i);return}
+ if(Math.abs(dx)>w*.5){c.style.transform=`translateX(${dx>0?w*1.4:-w*1.4}px)`;c.style.opacity="0";setTimeout(()=>{c.style.height=c.offsetHeight+"px";requestAnimationFrame(()=>{c.style.height="0";c.style.paddingTop=c.style.paddingBottom="0";c.style.marginBottom="0"});setTimeout(()=>{c.remove();if(!stack.querySelector(".card"))stack.innerHTML='<div class="empty">You’re all caught up</div>'},260)},220)}
+ else{c.style.transform="";c.style.opacity=""}});
+document.getElementById("reset").addEventListener("click",()=>{fill();});
+fill();open(0);
+}
+</script>
+</body></html>

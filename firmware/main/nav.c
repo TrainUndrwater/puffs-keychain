@@ -44,6 +44,7 @@ LV_FONT_DECLARE(inter_medium_22);
 LV_FONT_DECLARE(inter_semibold_36);
 LV_FONT_DECLARE(inter_regular_22);
 LV_FONT_DECLARE(inter_regular_26);
+LV_FONT_DECLARE(inter_regular_28);
 LV_FONT_DECLARE(inter_semibold_16);
 LV_FONT_DECLARE(inter_semibold_20);
 LV_FONT_DECLARE(inter_semibold_26);   // big, readable chat text
@@ -555,6 +556,7 @@ static void tile_open(int which)
 
 extern const lv_image_dsc_t icon_chat, icon_pals, icon_settings, icon_watch;
 static lv_obj_t *s_apps_grid;   // the app icons: scrolls up when there are more rows than fit
+#define APP_LABEL_FONT (&inter_regular_28)    // tile names: Regular 28, one size above the chat (owner, 11 Dec 8:00)
 static lv_obj_t *icon_tile(int i, int cx, int cy, const lv_image_dsc_t *img, const char *name)
 {
     lv_obj_t *par = s_apps_grid ? s_apps_grid : s_apps;
@@ -565,13 +567,12 @@ static lv_obj_t *icon_tile(int i, int cx, int cy, const lv_image_dsc_t *img, con
     lv_obj_set_ext_click_area(t, 10);
     lv_obj_add_event_cb(t, tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     add_squish(t);
-    lv_obj_t *l = label(par, &inter_semibold_16, 0xF2F2F2, name);
-    at(l, cx, cy + 50 + 9 + 10);   // 9 px under the icon
+    lv_obj_t *l = label(par, APP_LABEL_FONT, 0xF2F2F2, name);   // was SemiBold 16 (owner, 11 Dec 7:39: "still the old size")
+    at(l, cx, cy + 50 + 9 + 18);   // 9 px under the icon
     return t;
 }
 
 #define APP_TILE 116
-#define APP_LABEL_FONT (&inter_regular_26)    // tile names: Regular 26 like the chat (owner, 11 Dec; was SemiBold 26)
 
 // ------------------------------------------------- brightness (Apps drawer)
 // Control Center style: a wide pill with a sun; drag anywhere on it and the
@@ -733,7 +734,7 @@ static void build_apps(void)
     s_incog_icon = lv_image_create(s_incog_pill);
     lv_image_set_src(s_incog_icon, &icon_incognito_40);
     lv_obj_set_style_image_recolor_opa(s_incog_icon, LV_OPA_COVER, 0);
-    s_incog_label = label(s_incog_pill, &inter_regular_26, 0x8E8E93, "Incognito");
+    s_incog_label = label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Incognito");
     add_squish(s_incog_pill);
     incog_show();
     watch_attach_tile_badge(watch);
@@ -2865,7 +2866,7 @@ static lv_obj_t *m_row(lv_obj_t *pg, const char *sym, const char *name, const ch
         lv_obj_align(ic, LV_ALIGN_LEFT_MID, M_PAD, 0);
     }
     int x = M_PAD + (sym ? 46 : 0);
-    lv_obj_t *l = label(r, &inter_regular_26, M_LABEL, name);   // Settings rows: Regular 26 (owner, 11 Dec)
+    lv_obj_t *l = label(r, &inter_regular_28, M_LABEL, name);   // Settings rows: Regular 28 (owner, 11 Dec 8:00)
     lv_obj_align(l, sub ? LV_ALIGN_TOP_LEFT : LV_ALIGN_LEFT_MID, x, sub ? 8 : 0);
     if (sub) {
         lv_obj_t *sl = label(r, &inter_semibold_16, M_SUB, sub);
@@ -2881,7 +2882,7 @@ static lv_obj_t *m_value(lv_obj_t *r, const char *text, bool chevron)
         lv_obj_align(c, LV_ALIGN_RIGHT_MID, -M_PAD, 0);
     }
     if (!text) return NULL;
-    lv_obj_t *v = label(r, &inter_regular_26, M_VALUE, text);
+    lv_obj_t *v = label(r, &inter_regular_28, M_VALUE, text);
     lv_obj_align(v, LV_ALIGN_RIGHT_MID, -M_PAD - (chevron ? 30 : 0), 0);
     return v;
 }

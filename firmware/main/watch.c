@@ -33,7 +33,7 @@ LV_FONT_DECLARE(inter_semibold_20);
 LV_FONT_DECLARE(inter_semibold_26);
 LV_FONT_DECLARE(inter_semibold_22);
 LV_FONT_DECLARE(inter_regular_22);
-LV_FONT_DECLARE(inter_regular_26);
+LV_FONT_DECLARE(inter_regular_28);
 LV_FONT_DECLARE(inter_bold_28);
 
 #define COL_ORANGE 0xFF9F0A
@@ -607,13 +607,13 @@ static void caption(lv_obj_t *parent, const char *text)
 }
 static lv_obj_t *two_lines(lv_obj_t *r, int x, const char *name, const char *sub, int w)
 {
-    lv_obj_t *l = label(r, &inter_regular_26, 0xECECEC, name);
+    lv_obj_t *l = label(r, &inter_regular_28, 0xECECEC, name);
     lv_obj_set_width(l, w);
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(l, sub ? LV_ALIGN_TOP_LEFT : LV_ALIGN_LEFT_MID, x, sub ? 8 : 0);
     // one line each: DOTS needs a set height, or the label wraps and grows
     // up over the title (owner's photo, 9 Dec)
-    lv_obj_set_height(l, lv_font_get_line_height(&inter_regular_26));
+    lv_obj_set_height(l, lv_font_get_line_height(&inter_regular_28));
     if (sub) {
         lv_obj_t *s2 = label(r, &inter_semibold_16, 0x8A8A8A, sub);
         lv_obj_set_width(s2, w);
@@ -626,8 +626,8 @@ static lv_obj_t *two_lines(lv_obj_t *r, int x, const char *name, const char *sub
 // a watch: its title, then up to two grey lines under it; the row grows to fit
 static void watch_lines(lv_obj_t *r, int x, const char *name, const char *sub, int w)
 {
-    int th = lv_font_get_line_height(&inter_regular_26), sh = lv_font_get_line_height(&inter_semibold_16);
-    lv_obj_t *l = label(r, &inter_regular_26, 0xECECEC, name);
+    int th = lv_font_get_line_height(&inter_regular_28), sh = lv_font_get_line_height(&inter_semibold_16);
+    lv_obj_t *l = label(r, &inter_regular_28, 0xECECEC, name);
     lv_obj_set_size(l, w, th);
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(l, LV_ALIGN_TOP_LEFT, x, 10);
@@ -710,7 +710,7 @@ static void list_fill(void)
             snprintf(ln, sizeof(ln), "%s%s", w->paused ? "Paused - " : "", w->line);
             watch_lines(r, W_PAD + 46, w->title, ln, 300);
             lv_obj_t *dot = box(r, 10, 10, LV_RADIUS_CIRCLE, w->paused ? 0x3A3A3C : 0x8E8E93);   // level with the title
-            lv_obj_align(dot, LV_ALIGN_TOP_LEFT, W_PAD + 10, 10 + (lv_font_get_line_height(&inter_regular_26) - 10) / 2);
+            lv_obj_align(dot, LV_ALIGN_TOP_LEFT, W_PAD + 10, 10 + (lv_font_get_line_height(&inter_regular_28) - 10) / 2);
             chevron(r);
         }
         {
@@ -719,7 +719,7 @@ static void list_fill(void)
             lv_obj_add_event_cb(r, new_watch_cb, LV_EVENT_CLICKED, NULL);
             lv_obj_t *ic = label(r, &lv_font_montserrat_28, 0x0A84FF, LV_SYMBOL_PLUS);
             lv_obj_align(ic, LV_ALIGN_LEFT_MID, W_PAD + 2, 0);
-            lv_obj_t *l = label(r, &inter_regular_26, 0x0A84FF, "New watch");
+            lv_obj_t *l = label(r, &inter_regular_28, 0x0A84FF, "New watch");
             lv_obj_align(l, LV_ALIGN_LEFT_MID, W_PAD + 46, 0);
         }
         if (s_d.nd) {
@@ -750,11 +750,11 @@ static void list_fill(void)
         lv_label_set_long_mode(tl, LV_LABEL_LONG_MODE_WRAP);
         lv_obj_set_style_text_align(tl, LV_TEXT_ALIGN_CENTER, 0);
         caption(s_list, "LOOKS FOR");
-        lv_obj_t *ln = label(s_list, &inter_regular_26, 0xECECEC, w->line);
+        lv_obj_t *ln = label(s_list, &inter_regular_28, 0xECECEC, w->line);
         lv_obj_set_width(ln, 380);
         lv_label_set_long_mode(ln, LV_LABEL_LONG_MODE_WRAP);
         caption(s_list, w->paused ? "PAUSED" : "LATEST");
-        lv_obj_t *st = label(s_list, &inter_regular_26, 0x9A9A9A, w->status);
+        lv_obj_t *st = label(s_list, &inter_regular_28, 0x9A9A9A, w->status);
         lv_obj_set_width(st, 380);
         lv_label_set_long_mode(st, LV_LABEL_LONG_MODE_WRAP);
         lv_obj_t *br = box(s_list, 466, 90, 0, 0x000000);
@@ -779,7 +779,7 @@ static void list_fill(void)
         else snprintf(t, sizeof(t), "Not checked yet");
         two_lines(r, W_PAD + 46, "How often", t, 220);
         snprintf(t, sizeof(t), "%d min", s_d.every);
-        lv_obj_t *v = label(r, &inter_regular_26, 0x9A9A9A, t);
+        lv_obj_t *v = label(r, &inter_regular_28, 0x9A9A9A, t);
         lv_obj_align(v, LV_ALIGN_RIGHT_MID, -W_PAD - 28, 0);
         chevron(r);
         if (*s_d.note) {
