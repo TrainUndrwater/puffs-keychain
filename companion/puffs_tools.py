@@ -618,6 +618,19 @@ TOOL_DEFS = [
           {"task": {"type": "string", "description": "The whole task in the user's words, cleaned up from speech "
                                                      "(fillers and false starts removed), with every detail they gave"}},
           ["task"]),
+    # the Music app's speakers (puffs_sonos): one call does it, and the bridge says the result
+    _tool("music", "Control the user's Sonos speakers: play, pause, next, volume, shuffle, repeat, which room, "
+          "and playing one of their recent or favorite playlists or albums by name ('play the dance party "
+          "playlist in the kitchen'). Also answers what's playing. One call is enough: the result is spoken "
+          "for you, so add nothing after it.",
+          {"action": {"type": "string", "enum": ["play", "pause", "next", "previous", "volume_up", "volume_down",
+                                                  "set_volume", "shuffle_on", "shuffle_off", "repeat_off",
+                                                  "repeat_all", "repeat_one", "play_recent", "move", "everywhere",
+                                                  "whats_playing"]},
+           "room": {"type": "string", "description": "A room name the user said, or empty for the current room"},
+           "query": {"type": "string", "description": "For play_recent: the playlist or album name as said, else empty"},
+           "volume": {"type": "integer", "description": "For set_volume: 0-100, else 0"}},
+          ["action", "room", "query", "volume"]),
     _tool("confirm_watch", "Start a proposed watch (the user said yes), optionally with a new schedule.",
           {"id": S, "every": {"type": "string", "enum": ["15min", "hourly", "daily"]}}, ["id"]),
     _tool("stop_watch", "Cancel a proposed watch or stop a running one.", {"id": S}, ["id"]),
@@ -935,6 +948,29 @@ class Tools:
             raise ToolError("no such watch")
         self.last_proposal = None
         return "Stopped."
+
+    def t_music(self, action, room="", query="", volume=0):
+        import puffs_sonos
+        sonos = getattr(self, "sonos", None)
+        if sonos is None:
+            raise ToolError("No Sonos speakers are set up.")
+        try:
+            entry = None
+            if action == "play_recent":
+                entry, now = sonos.play_recent(query=query, room=room)
+            elif action == "move":
+                now = sonos.move_to(room)
+            elif action == "whats_playing":
+                now = sonos.now_playing(sonos.zone(room) if room else None)
+            else:
+                now = sonos.act(action, volume if action == "set_volume" else None, room=room)
+        except puffs_sonos.SonosError as e:
+            self.music_said = None
+            raise ToolError(str(e))
+        self.music_said = puffs_sonos.spoken(action, now, entry)
+        self.music_card = puffs_sonos.card(now) if now.get("ok") else None
+        self.log_activity(f"Sonos: {action}", self.music_said)
+        return self.music_said
 
     def t_list_read(self, list):
         try:
