@@ -57,7 +57,7 @@ Every test branch on the keychain, until it passes and is merged or is dropped. 
 | test/invite-accept-question-2026-12-11 | Bridge only, needs a bridge restart | 7 | Awaiting restart | No |
 | test/repeat-loop-2026-12-11 | 11 Dec 6:26 PM | 8 | Awaiting test | No |
 | test/chime-waiting-dots-2026-12-11 | 11 Dec 6:26 PM | 9 | Awaiting test | No |
-| feature/chat-only-watching | Not yet (being built) | 10 and on | Building | No |
+| feature/chat-only-watching | Built 100065d, gate passed; flash with a bridge restart | 10-15 | Waiting for the bridge restart OK | No |
 
 ## Flash changelog
 
