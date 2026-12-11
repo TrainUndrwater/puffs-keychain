@@ -43,6 +43,7 @@ LV_FONT_DECLARE(inter_semibold_22);
 LV_FONT_DECLARE(inter_medium_22);
 LV_FONT_DECLARE(inter_semibold_36);
 LV_FONT_DECLARE(inter_regular_22);
+LV_FONT_DECLARE(inter_regular_24);
 LV_FONT_DECLARE(inter_semibold_16);
 LV_FONT_DECLARE(inter_semibold_20);
 LV_FONT_DECLARE(inter_semibold_26);   // big, readable chat text
@@ -1378,7 +1379,7 @@ static void notes_tick(bool rec)
 #define CHAT_C_GRABBER  0x9A9A9A
 #define CHAT_C_SCROLL   0xFFFFFF
 
-#define CHAT_FONT_BASE  inter_medium_22     // bubble text: Inter Medium 22 (was SemiBold; owner, 10 Dec: lighter, ~500 weight)
+#define CHAT_FONT_BASE  inter_regular_24    // bubble text: Inter Regular 24, a step larger and not bold, like the laptop (owner, 11 Dec; was Medium 22)
 #define CHAT_FONT_TIME  (&inter_semibold_20)
 #define CHAT_FONT_HINT  (&s_chat_font)
 

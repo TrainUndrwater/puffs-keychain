@@ -32,7 +32,7 @@ def chatter(n: int, rng) -> np.ndarray:
     return b / np.sqrt(np.mean(b ** 2))
 
 
-def ask(voice_db, room_db, talk_s=(6.0,), pause_s=1.0, start="press", room="hum", seed=1):
+def ask(voice_db, room_db, talk_s=(6.0,), pause_s=1.0, start="press", room="hum", seed=1, words_stop_early=0.0):
     """Returns (what happened, seconds after you stopped, seconds you spoke)."""
     rng = np.random.default_rng(seed)
     lead = 0.9 if start == "press" else 0.3
@@ -67,13 +67,13 @@ def ask(voice_db, room_db, talk_s=(6.0,), pause_s=1.0, start="press", room="hum"
         t = (i + 1) * F / SR
         if t > .7 and quiet < 200:
             heard = True
-        lw = last_word_change(t)
+        lw = last_word_change(min(t, end - words_stop_early) if words_stop_early else t)
         words = lw is not None
         since = t - lw if words else 1e9
         if start == "wake" and words and t > .7:
             heard = True   # the Mac's words count as you talking (wake word)
         cap_quiet = start == "wake" and words and since >= 2.5 and quiet >= 600
-        cap_stalled = words and t > 3 and since >= 3
+        cap_stalled = words and t > 3 and since >= 3 and (quiet >= 600 or since >= 5)
         growing = words and since < 2
         if (heard and quiet >= 1200 and not growing) or cap_quiet or cap_stalled:
             return "sent", t - end, end
@@ -89,7 +89,7 @@ class FirmwareMatchesModel(unittest.TestCase):
         # this morning's pause detection (owner's pick, 11 Dec 5:47), a press now up to 58 s
         self.assertRegex(AUDIO_C, r"atomic_store\(&s_quiet_ms, quiet_ms\);")
         for pat in [r"WAKE_END_SILENCE > 1200 \? WAKE_END_SILENCE : 1200", r"now_ms\(\) - cap_at < 2000",
-                    r"cl >= 8 && t > 3000 && now_ms\(\) - cap_at >= 3000", r"t >= WAKE_MAX_MS;   // a press too",
+                    r"cl >= 8 && t > 3000 && now_ms\(\) - cap_at >= 3000 &&\s+\(quiet >= 600 \|\| now_ms\(\) - cap_at >= 5000\)", r"t >= WAKE_MAX_MS;   // a press too",
                     r"hsh != cap_hash", r"#define WAKE_MAX_MS\s+\(1000 \* 58\)"]:
             self.assertRegex(MAIN_C, pat, "main.c changed: update tests/host/test_ask_end.py with it")
 
@@ -121,7 +121,17 @@ class AskEnds(unittest.TestCase):
                 what, after, spoke = ask(-45, room, talk_s=(6,) * 7, pause_s=1.2, start=start, room=kind)
                 self.assertEqual(what, "sent", f"{start}, {name}")
                 self.assertGreater(spoke, 42)
-                self.assertTrue(0 <= after <= 5.5, f"{start}, {name}: ended {after:.1f} s after you stopped")
+                limit = 7 if kind == "talk" else 5.5   # a room that's never quiet: the Mac's words decide
+                self.assertTrue(0 <= after <= limit, f"{start}, {name}: ended {after:.1f} s after you stopped")
+
+    def test_dictated_signoff_not_cut_when_the_macs_words_lag(self):
+        # 11 Dec 5:54: "enter enter, thanks so much, Christian" was cut off: on a 40 s
+        # dictation the Mac's live words fell 3 s behind while you were still talking
+        for name, room, kind in self.ROOMS:
+            what, after, _ = ask(-47, room, talk_s=(6,) * 6 + (4,), pause_s=1.0, start="press",
+                                 room=kind, words_stop_early=3.5)
+            self.assertEqual(what, "sent", name)
+            self.assertGreaterEqual(after, 0, f"{name}: cut {-after:.1f} s before you finished")
 
     def test_thinking_pause_early_doesnt_end_it(self):
         # 1.2 s in the first 8 s used to end a dictation at the first pause
@@ -150,6 +160,15 @@ class SourceGuards(unittest.TestCase):
         # 11 Dec 5:54: the 30 s to answer a draft was replaced by 4.5 s after 4 s
         self.assertIn("if (s_draft_until > chat_hf_until) chat_hf_until = s_draft_until;", MAIN_C)
         self.assertIn("s_draft_until = hf_after + DRAFT_FOLLOWUP_MS;", MAIN_C)
+
+    def test_swiping_away_idle_chat_is_silent(self):
+        # 11 Dec 5:56: the end chime played on a swipe-away 3.5 s after listening had ended
+        self.assertIn("if (!timed_out && talk != TALK_IDLE) end_chime();", MAIN_C)
+
+    def test_chat_text_regular_24_not_bold(self):
+        # 11 Dec 5:56: "slightly larger and not bolded", like the laptop's 14 pt at 300-400
+        nav = (ROOT / "firmware/main/nav.c").read_text()
+        self.assertIn("#define CHAT_FONT_BASE  inter_regular_24", nav)
 
     def test_chime_choice_saved_and_checked(self):
         nav = (ROOT / "firmware/main/nav.c").read_text()

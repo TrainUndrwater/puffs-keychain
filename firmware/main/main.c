@@ -1127,7 +1127,9 @@ void app_main(void)
             if (chat_was_open && !open) {
                 bool timed_out = nav_chat_take_timed_out();   // closed itself after 20 s idle: quietly
                 ESP_LOGI(TAG, "Messages closed%s (talk %d)", timed_out ? " by itself, no chime" : ": end chime", (int)talk);
-                if (!timed_out) end_chime();
+                // only when it was listening or talking: idle after the answer, a swipe is
+                // silent (owner, 11 Dec: "that should've been removed")
+                if (!timed_out && talk != TALK_IDLE) end_chime();
             }
             if (talk == TALK_ASKING && chat_was_open && !open && !ask_swiped) {
                 // swiped away while it listened (a press in the chat): the mic and
@@ -1215,7 +1217,11 @@ void app_main(void)
             // the Mac's words stopped for 3 s: you're done, even if the room is
             // never quiet (owner, 10 Dec: a follow-up with a noisy room ran 15 s
             // and was then thrown away)
-            bool cap_stalled = cl >= 8 && t > 3000 && now_ms() - cap_at >= 3000;
+            // ...but not while the mics still hear you: on a long dictation the Mac's
+            // live words slow down (one every 1.6 s at 40 s), and a sign-off was cut
+            // off mid-word (owner, 11 Dec 5:54); a room that's never quiet still ends at 5 s
+            bool cap_stalled = cl >= 8 && t > 3000 && now_ms() - cap_at >= 3000 &&
+                               (quiet >= 600 || now_ms() - cap_at >= 5000);
             // Once you've started, only a real pause ends it: 1.2 s under the
             // level detector, and the Mac's live words not still growing (soft
             // syllables and breaths between phrases dip under the detector;
