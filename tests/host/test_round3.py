@@ -113,6 +113,11 @@ class Cards(unittest.TestCase):
         q = body(NAV, '    if (!strcmp(what, "quiet") || !strcmp(what, "loud")) {', "\n    }\n")
         self.assertIn('audio_set_incognito(!strcmp(what, "quiet"));', q)
 
+    def test_red_shrinks_with_its_slot(self):   # 10:27: red spilled over the cards sliding up
+        sh = body(WATCH, "static void slot_h(", "\n}\n")
+        self.assertIn("lv_obj_set_height(rv, v);", sh)
+        self.assertIn("LV_MIN(22, v / 2)", sh)
+
     def test_fps_hook(self):
         self.assertIn('if (!strcmp(what, "alertdrag")) { nav_home(); watch_drag_test(); return true; }', NAV)
         self.assertIn("alertdrag: %d frames in 4 s", WATCH)
