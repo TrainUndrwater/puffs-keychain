@@ -170,6 +170,21 @@ class SourceGuards(unittest.TestCase):
         nav = (ROOT / "firmware/main/nav.c").read_text()
         self.assertIn("#define CHAT_FONT_BASE  inter_regular_24", nav)
 
+    def test_chime_pick_waits_with_dots(self):
+        # 11 Dec 6:24: between tapping a chime and hearing it, only the bouncing dots;
+        # then the dots go, the check and the green wave come when it plays
+        nav = (ROOT / "firmware/main/nav.c").read_text()
+        audio = (ROOT / "firmware/main/audio.c").read_text()
+        tap = nav[nav.index("static void chime_row_cb"):nav.index("static void wake_row_cb")]
+        self.assertIn("k == i ? 1 : 0", tap)                         # dots (kind 1) on the tapped row
+        self.assertIn("lv_obj_add_flag(s_chime_check[k], LV_OBJ_FLAG_HIDDEN);", tap)   # no check yet
+        self.assertIn("audio_chime_played_at() >= s_chime_wait_from", nav)          # until it plays
+        self.assertIn("played && k == i ? 2 : 0", nav)               # then the wave
+        self.assertIn("s_chime_play_at = esp_timer_get_time() / 1000;", audio)
+        # a slow sound (made, then played) keeps the dots up the whole time: the
+        # play time is set right before the speaker write, after the sounds are made
+        self.assertLess(audio.index("chimes_make();\n            ESP_LOGI"), audio.index("s_chime_play_at = esp_timer"))
+
     def test_chime_choice_saved_and_checked(self):
         nav = (ROOT / "firmware/main/nav.c").read_text()
         self.assertIn("audio_set_chime_style(s_chime_order[i])", nav)
