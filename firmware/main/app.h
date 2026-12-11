@@ -64,5 +64,6 @@ typedef struct {
 // Post an event to the main loop. Safe from any task (not from ISRs).
 void app_post(app_event_type_t type, int arg);
 int64_t app_idle_ms(void);   // since the last press, tap, raise or ask
+bool app_screen_dark(void);  // the screen's off (or dark with the battery's green dot): nothing to draw
 // Wait for the next event. Returns false on timeout.
 bool app_get_event(app_event_t *ev, TickType_t wait);
