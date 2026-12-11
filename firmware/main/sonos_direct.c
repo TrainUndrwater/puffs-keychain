@@ -627,7 +627,7 @@ static int enqueue(const sp_zone_t *c, const char *uri, const char *meta, char *
     return atoi(first) > 0 ? atoi(first) : 1;
 }
 
-bool sd_play(const char *uri, const char *meta, const char *where)
+bool sd_play(const char *uri, const char *meta, const char *where, const char *group)
 {
     // groups as they are now: queue calls work only on a group's leader (a member says 800)
     if (!uri || !*uri || !s_meta || !sd_refresh(true)) return false;
@@ -635,6 +635,19 @@ bool sd_play(const char *uri, const char *meta, const char *where)
     if (!z) z = room();
     const sp_zone_t *c = coord_of(z);
     if (c != z) ESP_LOGI(TAG, "replay in %s: its group's leader is %s", z->name, c->name);
+    if (group && strchr(group, '|')) {   // every room it played on, back together (owner, 11 Dec 11:16)
+        char g[256], lead[48], ja[128];
+        snprintf(g, sizeof(g), "%s", group);
+        snprintf(lead, sizeof(lead), "%s", c->uuid);
+        snprintf(ja, sizeof(ja), "<CurrentURI>x-rincon:%s</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>", lead);
+        for (char *sv = NULL, *nm = strtok_r(g, "|", &sv); nm; nm = strtok_r(NULL, "|", &sv)) {
+            const sp_zone_t *m = zone(nm);
+            if (!m || !strcmp(m->coord, lead) || !strcmp(m->uuid, lead)) continue;   // gone, or with it already
+            ESP_LOGI(TAG, "replay: %s joins %s", m->name, c->name);
+            if (!avt(m->ip, "SetAVTransportURI", ja)) ESP_LOGW(TAG, "replay: %s didn't join", m->name);
+        }
+        s_err[0] = 0;   // a room that didn't join doesn't make the replay a refusal
+    }
     if (strcasecmp(s_room, z->name)) {   // the keychain follows it: the chip, controls and errors name it
         snprintf(s_room, sizeof(s_room), "%s", z->name);
         cache_save();

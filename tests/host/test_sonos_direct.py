@@ -205,6 +205,15 @@ class Parse(unittest.TestCase):
         self.assertEqual([i["title"] for i in items], ["Album A", "List B", "Station C", "Album D"])
         self.assertTrue(all(i.get("meta", "") == "" and i["uri"] == "" for i in items))
 
+    def test_group_replay_brings_the_rooms_back_together(self):
+        src = (FW / "sonos_direct.c").read_text()
+        body = src[src.index("bool sd_play("):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn('strtok_r(g, "|", &sv)', body)
+        self.assertIn("x-rincon:%s", body)                 # joins the leader
+        self.assertNotIn("Volume", body)                   # never the volume
+        self.assertLess(body.index("x-rincon:%s"), body.index("enqueue("))   # together first, then played
+
     def test_service_line_for_a_refused_replay(self):
         # owner, 11 Dec 10:41: Apple Music's sign-in in Sonos had expired; the glass says so
         L = self.lib
@@ -346,7 +355,7 @@ class Rules(unittest.TestCase):
         self.assertIn("direct_state(buf)", w)
         self.assertIn("recents_from_card(buf)", w)        # the list from the card with the Mac off
         self.assertIn("s_d->rec_never = true", w)          # nothing anywhere: "Needs your Mac"
-        self.assertIn("sd_play(s_play_uri, s_play_meta, s_play_room)", w)   # a Recent entry plays without the Mac
+        self.assertIn("sd_play(s_play_uri, s_play_meta, s_play_room, s_play_group)", w)   # a Recent entry plays without the Mac
         self.assertIn("Needs your Mac", self.MU)
         self.assertIn("sd_any_playing()", w)               # the wake check, direct
 

@@ -88,9 +88,79 @@ static volatile bool s_vol_held;  // the volume slider is under a finger: no ref
 static volatile bool vp_open_flag; // the Volume panel is up: ask each speaker's own volume too
 
 // pictures fetched by the worker, handed to the UI (music_tick) through these slots
-typedef struct { char id[16]; int n; uint16_t *px; bool card; } mpic_t;
+typedef struct { char id[16]; uint32_t key; int n; uint16_t *px; bool card; } mpic_t;
 #define INBOX 6
 static mpic_t s_inbox[INBOX];
+
+// The last few tracks' art and backdrops, kept when they're replaced or Music closes, so going
+// back to them is instant and asks the Mac for nothing (owner, 11 Dec 11:16: the art was gone and
+// fetched again every time). Only while PSRAM has room: below PC_FLOOR they're freed as before.
+#define PC_KEEP  3                 // of each kind (art, backdrop)
+#define PC_CAP   (2 * PC_KEEP)
+#define PC_FLOOR (320 * 1024)      // the largest free PSRAM block kept for Pals and the chat
+static struct { int n; uint32_t key; uint16_t *px; int64_t used; } s_pc[PC_CAP];   // under s_mu
+static int s_pc_kind[PC_CAP];
+static int64_t s_pc_used[PC_CAP];
+
+static void pc_put(uint32_t key, int n, uint16_t *px)   // takes px (not under s_mu)
+{
+    if (!px) return;
+    uint16_t *drop = NULL;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    for (int i = 0; i < PC_CAP; i++) if (s_pc_kind[i] == n && s_pc[i].key == key) { drop = px; px = NULL; break; }
+    if (px && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < PC_FLOOR) { drop = px; px = NULL; }
+    if (px) {
+        int k = music_pc_slot(s_pc_kind, s_pc_used, PC_CAP, n, PC_KEEP);
+        if (k < 0) drop = px;
+        else {
+            drop = s_pc[k].px;   // the oldest of its kind goes
+            s_pc[k].n = s_pc_kind[k] = n;
+            s_pc[k].key = key;
+            s_pc[k].px = px;
+            s_pc[k].used = s_pc_used[k] = esp_timer_get_time();
+        }
+    }
+    xSemaphoreGive(s_mu);
+    if (drop) heap_caps_free(drop);
+}
+
+static void pc_only(uint32_t key)   // Music closing: just the playing track's pictures stay kept
+{
+    uint16_t *drop[PC_CAP] = { 0 };
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    for (int i = 0; i < PC_CAP; i++)
+        if (s_pc_kind[i] && s_pc[i].key != key) { drop[i] = s_pc[i].px; s_pc[i].px = NULL; s_pc[i].n = s_pc_kind[i] = 0; }
+    xSemaphoreGive(s_mu);
+    for (int i = 0; i < PC_CAP; i++) if (drop[i]) heap_caps_free(drop[i]);
+}
+
+static uint16_t *pc_take(uint32_t key, int n)   // the kept picture, now the caller's; or NULL
+{
+    uint16_t *px = NULL;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    for (int i = 0; i < PC_CAP; i++)
+        if (s_pc_kind[i] == n && s_pc[i].key == key) {
+            px = s_pc[i].px;
+            s_pc[i].px = NULL;
+            s_pc[i].n = s_pc_kind[i] = 0;
+            break;
+        }
+    xSemaphoreGive(s_mu);
+    return px;
+}
+
+static bool inbox_put(const char *id, uint32_t key, int n, uint16_t *px, bool card)   // to the UI
+{
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    int slot = -1;
+    for (int i = 0; i < INBOX; i++) if (!s_inbox[i].px) { slot = i; break; }
+    if (slot >= 0) {
+        s_inbox[slot] = (mpic_t){ .key = key, .n = n, .px = px, .card = card };
+        snprintf(s_inbox[slot].id, sizeof(s_inbox[slot].id), "%s", id);
+    }
+    xSemaphoreGive(s_mu);
+    return slot >= 0;
+}
 
 // ------------------------------------------------------------------ http (as watch.c)
 static esp_http_client_handle_t client(const char *path, esp_http_client_method_t m, int timeout,
@@ -210,7 +280,8 @@ static void parse_recents(const char *buf)
         copy_str(r->service, sizeof(r->service), JS(it, "service"));
         copy_str(r->art, sizeof(r->art), JS(it, "art"));
         copy_str(r->ago, sizeof(r->ago), JS(it, "ago"));
-        copy_str(r->room, sizeof(r->room), JS(it, "room"));   // where it last played
+        // where it last played: every room ("Office + 4", owner 11 Dec 11:16), else the one room
+        copy_str(r->room, sizeof(r->room), JS(it, cJSON_IsString(JS(it, "rooms")) && *JS(it, "rooms")->valuestring ? "rooms" : "room"));
         r->playing = cJSON_IsTrue(JS(it, "playing"));
     }
     s_d->fresh_rec = true;
@@ -258,14 +329,9 @@ static bool fetch_pic(const char *id, const char *size, int n, bool card)
     } else snprintf(path, sizeof(path), "/music/art?id=%s&s=%s", id, size);
     int got = request(path, HTTP_METHOD_GET, px, bytes + 1, 6000);
     if (got != bytes) { heap_caps_free(px); return false; }
-    xSemaphoreTake(s_mu, portMAX_DELAY);
-    int slot = -1;
-    for (int i = 0; i < INBOX; i++) if (!s_inbox[i].px) { slot = i; break; }
-    if (slot >= 0) s_inbox[slot] = (mpic_t){ .n = n, .px = (uint16_t *)px, .card = card };
-    if (slot >= 0) snprintf(s_inbox[slot].id, sizeof(s_inbox[slot].id), "%s", id);
-    xSemaphoreGive(s_mu);
-    if (slot < 0) heap_caps_free(px);
-    return slot >= 0;
+    if (inbox_put(id, music_pic_key(id), n, (uint16_t *)px, card)) return true;
+    heap_caps_free(px);
+    return false;
 }
 
 // what the UI has (or is getting): the worker asks for each picture once. One that
@@ -318,12 +384,13 @@ static void recents_show(char *buf)
     parse_recents(buf);
 }
 // a Recent entry's play info (uri + metadata), by id, read straight from the saved list (PSRAM)
-static char s_play_uri[600], s_play_meta[3072], s_play_room[40];   // PSRAM (extram.lf)
+static char s_play_uri[600], s_play_meta[3072], s_play_room[40], s_play_group[256];   // PSRAM (extram.lf)
 static bool recent_uri(const char *id)
 {
     if (!s_rec_json || !sp_json_item_str(s_rec_json, id, "uri", s_play_uri, sizeof(s_play_uri)) || !*s_play_uri) return false;
     sp_json_item_str(s_rec_json, id, "meta", s_play_meta, sizeof(s_play_meta));   // "" when there's none
     sp_json_item_str(s_rec_json, id, "room", s_play_room, sizeof(s_play_room));
+    sp_json_item_str(s_rec_json, id, "group", s_play_group, sizeof(s_play_group));   // "Office|Bedroom|..."
     return true;
 }
 // the newest Recent entry's id (to start something when the speakers have nothing loaded)
@@ -418,7 +485,7 @@ static void worker(void *arg)
                     // nothing loaded on the speakers (empty queue): start the newest Recent entry
                     if (!ok && sd_nothing_loaded() && newest_recent(rid, sizeof(rid)) && recent_uri(rid)) {
                         ESP_LOGI(TAG, "%s: nothing loaded, playing the newest Recent entry", j.a);
-                        ok = sd_play(s_play_uri, s_play_meta, s_play_room);
+                        ok = sd_play(s_play_uri, s_play_meta, s_play_room, s_play_group);
                     }
                     if (ok && !strcmp(j.a, "vol")) ESP_LOGD(TAG, "vol: speakers directly, done");   // a drag sends many
                     else ESP_LOGI(TAG, "%s: speakers directly, %s", j.a, ok ? "done" : sd_refused() ? "refused" : "no answer");
@@ -437,7 +504,7 @@ static void worker(void *arg)
             case J_PLAY: {
                 bool refused = false;
                 if (sd_ready() && recent_uri(j.v)) {
-                    bool ok = sd_play(s_play_uri, s_play_meta, s_play_room);
+                    bool ok = sd_play(s_play_uri, s_play_meta, s_play_room, s_play_group);
                     refused = !ok && sd_refused();
                     ESP_LOGI(TAG, "Recent entry: speakers directly, %s", ok ? "done" : refused ? "refused" : "no answer");
                     if (ok) {
@@ -492,6 +559,16 @@ static void worker(void *arg)
         snprintf(want, sizeof(want), "%s", s_d->now.art);
         xSemaphoreGive(s_mu);
         int64_t t = now_ms();
+        if (*want && strcmp(want, s_have_art)) {   // kept from before: no asking
+            uint16_t *px = pc_take(music_pic_key(want), ART_N);
+            if (px && inbox_put(want, music_pic_key(want), ART_N, px, false)) { snprintf(s_have_art, sizeof(s_have_art), "%s", want); continue; }
+            if (px) pc_put(music_pic_key(want), ART_N, px);
+        }
+        if (*want && strcmp(want, s_have_bg)) {
+            uint16_t *px = pc_take(music_pic_key(want), BG_N);
+            if (px && inbox_put(want, music_pic_key(want), BG_N, px, false)) { snprintf(s_have_bg, sizeof(s_have_bg), "%s", want); continue; }
+            if (px) pc_put(music_pic_key(want), BG_N, px);
+        }
         if (*want && strcmp(want, s_have_art) && t >= s_art_retry) {
             snprintf(s_have_art, sizeof(s_have_art), "%s", want);
             if (!fetch_pic(want, "220", ART_N, false)) { s_have_art[0] = 0; s_art_retry = t + PIC_RETRY_MS; }
@@ -578,7 +655,7 @@ static float s_vp_x = PAGE_W;            // its x: PAGE_W = away to the right
 typedef struct { lv_obj_t *track, *fill, *knob, *pct; char room[40]; } slider_t;   // room "" = all speakers
 static slider_t s_sl[MAX_MEMBERS + 1];
 static int s_nsl;
-static struct { char id[16]; uint16_t *px; lv_image_dsc_t dsc; } s_artpic, s_bgpic, s_thumb[MAX_REC];
+static struct { char id[16]; uint32_t key; uint16_t *px; lv_image_dsc_t dsc; } s_artpic, s_bgpic, s_thumb[MAX_REC];
 // Recent and Speakers
 static lv_obj_t *s_rec_list, *s_rec_sub, *s_spk_list;
 static lv_obj_t *s_rec_img[MAX_REC];
@@ -1301,6 +1378,14 @@ static void pic_free(uint16_t **px, lv_image_dsc_t *d)
     *px = NULL;
 }
 
+static void pic_keep(uint16_t **px, lv_image_dsc_t *d, uint32_t key, int n)   // off the screen, into the cache
+{
+    if (!*px) return;
+    lv_image_cache_drop(d);
+    pc_put(key, n, *px);
+    *px = NULL;
+}
+
 // a music card's thumbnail in the chat: each card owns a copy, freed with it
 typedef struct { char id[16]; uint16_t *px; lv_image_dsc_t dsc; } cardpic_t;
 static lv_obj_t *s_card_img[4];
@@ -1339,10 +1424,15 @@ static void take_pics(void)   // display lock held
             heap_caps_free(p.px);
             continue;
         }
-        if (!s_panel || !s_open) { heap_caps_free(p.px); continue; }   // closed meanwhile
+        if (!s_panel || !s_open) {   // closed meanwhile: kept for next time, if there's room
+            if (p.n == ART_N || p.n == BG_N) pc_put(p.key, p.n, p.px);
+            else heap_caps_free(p.px);
+            continue;
+        }
         if (p.n == ART_N) {
             lv_image_set_src(s_art, NULL);
-            pic_free(&s_artpic.px, &s_artpic.dsc);
+            pic_keep(&s_artpic.px, &s_artpic.dsc, s_artpic.key, ART_N);   // the last track's: kept
+            s_artpic.key = p.key;
             s_artpic.px = p.px;
             snprintf(s_artpic.id, sizeof(s_artpic.id), "%s", p.id);
             s_artpic.dsc = dsc_for(p.px, ART_N);
@@ -1351,7 +1441,8 @@ static void take_pics(void)   // display lock held
         } else if (p.n == BG_N) {
             lv_image_set_src(s_bg, NULL);
             lv_image_set_src(s_vp_bg, NULL);
-            pic_free(&s_bgpic.px, &s_bgpic.dsc);
+            pic_keep(&s_bgpic.px, &s_bgpic.dsc, s_bgpic.key, BG_N);
+            s_bgpic.key = p.key;
             s_bgpic.px = p.px;
             s_bgpic.dsc = dsc_for(p.px, BG_N);
             lv_obj_t *bgs[] = { s_bg, s_vp_bg };   // behind Controls and the Volume panel
@@ -1446,20 +1537,24 @@ void music_hidden(void)
     s_vol_held = false;
     vp_open_flag = false;
     if (s_drag_timer) { lv_timer_delete(s_drag_timer); s_drag_timer = NULL; }
-    // ~240 KB of pictures back to PSRAM (Pals and the chat's backdrop need it)
+    // the thumbnails back to PSRAM (Pals and the chat's backdrop need it); the art is kept
+    size_t before = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     lv_image_set_src(s_art, NULL);
     hide(s_art, true);
-    pic_free(&s_artpic.px, &s_artpic.dsc);
+    pic_keep(&s_artpic.px, &s_artpic.dsc, s_artpic.key, ART_N);   // kept while PSRAM has room (PC_FLOOR)
     lv_image_set_src(s_bg, NULL);
     lv_image_set_src(s_vp_bg, NULL);
     hide(s_bg, true);
     hide(s_vp_bg, true);
     s_bg_have = s_moving = false;
     backdrop_tint(NULL, 0);
-    pic_free(&s_bgpic.px, &s_bgpic.dsc);
+    pic_keep(&s_bgpic.px, &s_bgpic.dsc, s_bgpic.key, BG_N);
+    pc_only(s_artpic.key ? s_artpic.key : s_bgpic.key);   // closed: ~150 KB at most stays, the rest goes back
     for (int r = 0; r < MAX_REC; r++) if (s_rec_img[r]) lv_image_set_src(s_rec_img[r], NULL);
     for (int k = 0; k < MAX_REC; k++) pic_free(&s_thumb[k].px, &s_thumb[k].dsc);
-    ESP_LOGI(TAG, "closed: pictures freed");
+    ESP_LOGI(TAG, "closed: thumbnails freed, art kept; PSRAM free %u KB -> %u KB (largest %u KB)",
+             (unsigned)(before / 1024), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
 }
 
 void music_tick(void)

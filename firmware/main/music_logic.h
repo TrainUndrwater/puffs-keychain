@@ -1,6 +1,7 @@
 // music_logic: the Music app's rules with no LVGL in them, so the host tests can
 // compile and check them (tests/host/test_music.py).
 #pragma once
+#include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -20,4 +21,6 @@ int music_slider_value(int x, int w);
 bool music_untick_allowed(bool ticked, int ticked_count);
 
 // The grey line under a Recent title: "Album · 3 min ago", "Playlist · Favorite".
+int music_pc_slot(const int *kind, const int64_t *used, int cap, int n, int keep);
+uint32_t music_pic_key(const char *s);
 void music_rec_line(char *out, size_t n, const char *kind, const char *room, const char *ago);

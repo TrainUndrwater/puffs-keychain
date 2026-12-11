@@ -367,6 +367,40 @@ class Recents(Base):
         entry, now = self.s.play_recent(rid=r["id"])
         self.assertEqual(now["room"], "Kitchen")
 
+    def test_recent_keeps_the_whole_group_and_replays_on_it(self):
+        # owner, 11 Dec 11:16: it played on Office and several others; Recent said only "Office"
+        self.s.select("Living Room")
+        self.s.toggle_room("Kitchen")
+        self.event("10.9.9.12", SPOT_URI, "Road Trip")
+        r = self.s.state["recents"][0]
+        self.assertEqual([g["name"] for g in r["group"]], ["Living Room", "Kitchen"])
+        out = self.s.recents_out(play_info=True)["items"][0]
+        self.assertEqual(out["room"], "Living Room")
+        self.assertEqual(out["rooms"], "Living Room, Kitchen")
+        self.assertEqual(out["group"], "Living Room|Kitchen")
+        self.s.toggle_room("Kitchen")                     # apart again
+        self.assertEqual(self.fake.lead["RINCON_K"], "RINCON_K")
+        self.s.play_recent(rid=r["id"])
+        self.assertEqual(self.fake.lead["RINCON_K"], "RINCON_L")   # back together, then played
+        self.assertNotIn("SetVolume", self.fake.actions())
+        self.assertNotIn("SetGroupVolume", self.fake.actions())
+        self.assertEqual(self.fake.state["10.9.9.12"], "PLAYING")
+
+    def test_group_replay_skips_rooms_that_are_gone(self):
+        self.event("10.9.9.12", SPOT_URI, "Road Trip")
+        r = self.s.state["recents"][0]
+        r["group"] = [{"name": "Living Room", "uuid": "RINCON_L"}, {"name": "Garage", "uuid": "RINCON_GONE"}]
+        self.s.play_recent(rid=r["id"])
+        self.assertEqual(self.fake.state["10.9.9.12"], "PLAYING")
+
+    def test_rooms_label(self):
+        g = lambda *n: [{"name": x} for x in n]
+        self.assertEqual(ps.rooms_label(g("Office")), "Office")
+        self.assertEqual(ps.rooms_label(g("Office", "Bedroom")), "Office, Bedroom")
+        self.assertEqual(ps.rooms_label(g("Office", "Bedroom", "Move", "Credenza", "Den")), "Office + 4")
+        self.assertEqual(ps.rooms_label(g("Living Room Speakers", "Primary Bedroom")), "Living Room Speakers + 1")
+        self.assertEqual(ps.rooms_label([]), "")
+
     def test_recents_out_names_the_room(self):
         self.event("10.9.9.12", SPOT_URI, "Road Trip")
         self.assertEqual(self.s.recents_out()["items"][0]["room"], "Living Room")

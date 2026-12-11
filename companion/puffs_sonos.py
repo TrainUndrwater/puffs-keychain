@@ -519,6 +519,34 @@ class Sonos:
         self._save()
         return z
 
+    def group_of(self, z: dict) -> list[dict]:
+        """The rooms playing together with z: its leader first, then the others by name."""
+        lead = self.coordinator(z)
+        rest = sorted((m for m in self.zones if m["coord"] == lead["uuid"] and m["uuid"] != lead["uuid"]),
+                      key=lambda m: m["name"])
+        return [{"name": m["name"], "uuid": m["uuid"]} for m in [lead, *rest]]
+
+    def regroup(self, z: dict, group: list[dict]):
+        """Bring the rooms a Recent entry played on back together with z's group. Rooms that are
+        gone are skipped; rooms already with it are left alone; volume is never touched."""
+        zones = {m["uuid"]: m for m in self.topology(fresh=True)}
+        names = {m["name"].lower(): m for m in zones.values()}
+        lead = self.coordinator(zones.get(z["uuid"], z))
+        moved = []
+        for g in group:
+            m = zones.get(g.get("uuid", "")) or names.get(g.get("name", "").lower())
+            if not m or m["coord"] == lead["uuid"]:
+                continue
+            try:
+                self.join(m, lead)
+                moved.append(m["name"])
+            except SonosError as e:
+                self.log(f"music: replay: {m['name']} didn't join: {e}")
+        if moved:
+            self.log(f"music: replay: {', '.join(moved)} joined {lead['name']}")
+            self.zones_at = 0
+            self.topology(fresh=True)
+
     def group_names(self, z: dict) -> list[str]:
         return [m["name"] for m in self.zones if m["coord"] == z["coord"]]
 
@@ -696,7 +724,8 @@ class Sonos:
         self.add_recent({"title": title, "kind": live["kind"], "service": live["service"],
                          "art": self.full_art(d.get("art", ""), c["ip"]) or live.get("art", ""),
                          "uri": uri, "meta": meta, "t": self.clock(),
-                         "room": c["name"], "room_uuid": c["uuid"]})   # where it played (owner, 11 Dec 10:18)
+                         "room": c["name"], "room_uuid": c["uuid"],    # where it played (owner, 11 Dec 10:18)
+                         "group": self.group_of(c)})                   # and every room with it (11:16)
         self.later(2.0, lambda: self.keep_tracks(c, uri))   # once Sonos has filled the queue
 
     def keep_tracks(self, c: dict, uri: str):
@@ -871,7 +900,7 @@ class Sonos:
                                                ("CurrentURIMetaData", "")])
             self._avt(z, "Seek", [("Unit", "TRACK_NR"), ("Target", 1)])
         self._avt(z, "Play", [("Speed", 1)])
-        entry = dict(entry, t=self.clock(), room=c["name"], room_uuid=c["uuid"])
+        entry = dict(entry, t=self.clock(), room=c["name"], room_uuid=c["uuid"], group=self.group_of(c))
         self.add_recent(entry)
         self.enqueued[c["coord"]] = uri
 
@@ -1041,6 +1070,8 @@ class Sonos:
         if not z:
             raise SonosError(f"no room called {room}" if room else "No Sonos speakers found")
         self.select(z["name"])   # the keychain follows it: the chip, the controls and any error name this room
+        if not room and len(entry.get("group") or []) > 1:   # every room it played on (owner, 11 Dec 11:16)
+            self.regroup(z, entry["group"])
         self.play_entry(entry, z)
         now = self.now_playing(z)
         now["container"] = now.get("container") or entry["title"]
@@ -1246,11 +1277,21 @@ class Sonos:
             item = {"id": r["id"], "title": r["title"], "kind": r.get("kind", "playlist"),
                     "service": r.get("service", "other"), "art": self.art_id(r.get("art", "")),
                     "ago": ago(self.clock() - r["t"]) if r.get("t") else "Favorite",
-                    "playing": bool(playing and r["uri"] == cur), "room": r.get("room", "")}
+                    "playing": bool(playing and r["uri"] == cur), "room": r.get("room", ""),
+                    "rooms": rooms_label(r.get("group") or ([{"name": r["room"]}] if r.get("room") else []))}
             if play_info:   # so the keychain can play it on the speakers itself, Mac or no Mac
-                item.update(uri=r["uri"], meta=r.get("meta", ""))
+                item.update(uri=r["uri"], meta=r.get("meta", ""),
+                            group="|".join(g["name"] for g in r.get("group") or []))
             items.append(item)
         return {"room": z["name"] if z else "", "items": items}
+
+
+def rooms_label(group: list[dict]) -> str:
+    """"Office", "Office, Bedroom" (if it's short), else "Office + 4", as the Controls page says it."""
+    names = [g["name"] for g in group if g.get("name")]
+    if len(names) == 2 and len(names[0]) + len(names[1]) + 2 <= 22:
+        return ", ".join(names)
+    return names[0] + (f" + {len(names) - 1}" if len(names) > 1 else "") if names else ""
 
 
 def ago(sec: float) -> str:

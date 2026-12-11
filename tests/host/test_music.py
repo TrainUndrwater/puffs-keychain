@@ -114,8 +114,9 @@ class Screens(unittest.TestCase):
     def test_pictures_freed_when_closed(self):
         self.assertIn("if (s_music && a->var == s_music) music_hidden();", NAV)
         h = body(MUSIC, "void music_hidden(void)")
-        for buf in ("s_artpic", "s_bgpic", "s_thumb[k]"):
-            self.assertIn(f"pic_free(&{buf}.px", h)
+        self.assertIn("pic_free(&s_thumb[k].px", h)
+        for buf in ("s_artpic", "s_bgpic"):   # off the screen; kept only while PSRAM has room (11 Dec 11:16)
+            self.assertIn(f"pic_keep(&{buf}.px", h)
 
     def test_drawer_or_chat_take_over(self):
         t = body(NAV, "static void music_panel_tick(void)")
@@ -259,6 +260,37 @@ class Logic(unittest.TestCase):
         self.assertEqual(buf.value.decode(), "Album · 3 min ago")
         self.lib.music_rec_line(buf, 64, b"playlist", b"", b"")
         self.assertEqual(buf.value.decode(), "Playlist")
+
+    def test_picture_cache_slots(self):
+        # owner, 11 Dec 11:16: art kept, not fetched again; the last 3 of each kind, oldest out
+        f = self.lib.music_pc_slot
+        f.restype = ctypes.c_int
+        K = ctypes.c_int * 6
+        U = ctypes.c_int64 * 6
+        self.assertEqual(f(K(0, 0, 0, 0, 0, 0), U(*[0] * 6), 6, 220, 3), 0)
+        self.assertEqual(f(K(220, 156, 0, 0, 0, 0), U(5, 1, 0, 0, 0, 0), 6, 220, 3), 2)
+        self.assertEqual(f(K(220, 220, 220, 156, 0, 0), U(9, 3, 7, 1, 0, 0), 6, 220, 3), 1)   # full: the oldest art
+        self.assertEqual(f(K(220, 220, 220, 156, 0, 0), U(9, 3, 7, 1, 0, 0), 6, 156, 3), 4)   # backdrops have room
+        k = self.lib.music_pic_key
+        k.restype = ctypes.c_uint32
+        self.assertEqual(k(b"http://a/b?x=1"), k(b"http://a/b?x=1"))
+        self.assertNotEqual(k(b"http://a/b?x=1"), k(b"http://a/b?x=2"))
+        self.assertNotEqual(k(b""), 0)
+
+    def test_art_kept_when_music_closes_and_used_again(self):
+        i = MUSIC.index("void music_hidden(void)")
+        body = MUSIC[i:MUSIC.index("\n}\n", i)]
+        self.assertIn("pic_keep(&s_artpic.px", body)
+        self.assertIn("pic_keep(&s_bgpic.px", body)
+        self.assertNotIn("pic_free(&s_artpic.px", body)
+        self.assertIn("pc_only(", body)            # closed: only the playing track's stay
+        self.assertIn("PSRAM free", body)          # logged before and after
+        self.assertIn("pc_take(music_pic_key(want), ART_N)", MUSIC)   # asked for again: from the cache first
+        self.assertIn("pc_take(music_pic_key(want), BG_N)", MUSIC)
+        self.assertIn("heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < PC_FLOOR", MUSIC)
+
+    def test_recent_card_names_every_room(self):
+        self.assertIn('"rooms" : "room"', MUSIC)
 
     def test_speaker_card_tap_anywhere(self):
         # owner, 11 Dec 10:52: a tap on the card (not just the tick) picks the speaker. The card is
