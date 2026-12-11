@@ -16,6 +16,7 @@ void avatar_cover(bool covered);   // a panel covers home: hide the fox
 // picture of the whole screen (the chat's backdrop). False when there is no
 // pal frame on screen to take.
 bool avatar_pal_blur(uint16_t *dst, int side);
+bool avatar_pal_blur_keep(uint16_t *dst, int side, int keep);   // keep: light left, of 256
 void avatar_set_status(const char *text);  // small text near the bottom; NULL hides it
 void avatar_tick(void);                    // call ~10x per second (timer, level ring, voice bars)
 // Quick ask on home, after BOOT is let go: a "One sec..." bubble by the pal
