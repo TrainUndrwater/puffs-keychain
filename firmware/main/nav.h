@@ -80,3 +80,8 @@ bool nav_take_swipe_hush(void);          // a swipe up asked to stop it
 #define NAV_TAIL_OUT 13   // how far a bubble's tail sticks out past its side
 const lv_image_dsc_t *nav_tail(uint32_t rgb, int radius, bool left);   // iMessage tail, shared
 void nav_theme(lv_obj_t *root);   // recolour a page for light or dark mode
+// Music (music.c): open it on Now playing (the chat's card, a wake while music plays, /api/show "music")
+void nav_open_music(void);
+bool nav_music_open(void);
+// a vertical swipe on Music, handed to the drawer (up) or the chat (down): 0 start, 1 move, 2 let go
+void nav_music_sheet(int phase, int dy, float v);

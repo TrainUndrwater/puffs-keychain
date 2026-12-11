@@ -30,6 +30,7 @@
 #include "test.h"
 #include "voices.h"
 #include "watch.h"
+#include "music.h"
 #include "mac_status.h"
 #include "nav.h"
 #include "motion.h"
@@ -422,6 +423,7 @@ void app_main(void)
     nav_talking_hook = speaking_now;
     nav_init(lv_screen_active());   // swipe up: tray, swipe down: chat
     watch_init();   // the "waiting on you" queue from the Mac
+    music_init();   // Sonos, through the Mac (the Music app)
     bsp_display_lock(-1);
     lv_obj_invalidate(lv_screen_active());
     lv_refr_now(NULL);   // black (or the first fox frame) is now in the panel
@@ -935,6 +937,9 @@ void app_main(void)
                     overlay_until = now_ms() + WAKE_ANIM_MS;
                 }
             }
+            // a speaker is playing: wake to Music's Now playing instead of home (owner, 11 Dec 7:33)
+            if ((!s_first_wake || woke != WAKE_POWER_ON) && MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active())
+                music_on_wake();
             s_first_wake = false;
             s_just_woke = false;
             if (talk == TALK_IDLE) {
@@ -1412,6 +1417,7 @@ void app_main(void)
         STAGE("nav");
         nav_tick();
         watch_tick();
+        music_tick();
         STAGE("screen");
         // any touch (a tap, a swipe up to Apps or down to Settings) wakes the
         // screen to your brightness, and counts as use (owner, 9 Dec)

@@ -48,6 +48,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import puffs_sync  # noqa: E402  (shared config + whisper helpers)
 import puffs_tools  # noqa: E402  (vault, lists, drafts, calendar)
 import puffs_forecast  # noqa: E402  (Open-Meteo: current, 24 h, 5 days)
+import puffs_sonos  # noqa: E402  (the Music app: Sonos on the home network)
 from puffs_sync import log  # noqa: E402
 
 BRIDGE_DEFAULTS = {
@@ -80,6 +81,12 @@ BRIDGE_DEFAULTS = {
     "read_vaults": [],
     "actions_dir": "",             # other Obsidian vaults to read (never write): [{"name","path","exclude":[...]}]
     "tools": True,                 # api brain: vault, lists, drafts, calendar, web search
+    # Sonos (the Music app, puffs_sonos.py): found on the home network by itself;
+    # sonos_hosts skips the search, sonos_room is the room used until one is picked
+    "sonos": True,
+    "sonos_hosts": [],
+    "sonos_room": "",
+    "sonos_event_port": 0,         # 0: any free port, for the speakers' "now playing" events
     **puffs_tools.TOOL_DEFAULTS,
 }
 SAMPLE_RATE = 16000
@@ -478,6 +485,30 @@ def device_text(text: str | None) -> str | None:
     # plain ASCII, plus the bullet (in the keychain's Inter fonts) for lists
     text = re.sub(r"(?<=\S)  +(?=\S)", " ", text)
     return "".join(c for c in text if c.isascii() or c == "\u2022")
+
+
+MUSIC_GET = ("/music", "/music/recents", "/music/rooms", "/music/art")
+MUSIC_POST = ("/music/act", "/music/play", "/music/room")
+
+
+def music_device(obj):
+    """The Music app's JSON with the keychain's plain-ASCII text."""
+    if isinstance(obj, str):
+        return device_text(obj)
+    if isinstance(obj, dict):
+        return {k: music_device(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [music_device(v) for v in obj]
+    return obj
+
+
+def music_now(sonos, action: str) -> tuple[str, dict | None]:
+    """A fast music command, done here: the spoken line and the chat card."""
+    try:
+        now = sonos.now_playing() if action == "whats_playing" else sonos.act(action)
+    except puffs_sonos.SonosError as e:
+        return device_text(str(e)) or "The speakers didn't answer.", None
+    return puffs_sonos.spoken(action, now), puffs_sonos.card(now) if now.get("ok") else None
 
 
 WEATHER_WORDS = re.compile(r"\b(weather|rain\w*|umbrella|forecast|temperature|snow\w*|sunny|cold|warm|hot|jacket|coat)\b", re.I)
@@ -985,6 +1016,16 @@ class Brain:
                     log(f"tool {c.name}: {'error: ' if err else ''}{out[:80]!r} ({time.time() - t0:.1f}s)")
                     results.append({"type": "tool_result", "tool_use_id": c.id, "content": out, "is_error": err})
                 self.history.append({"role": "user", "content": results})
+                music = getattr(self.tools, "music_said", None)
+                if music and all(c.name == "music" for c in calls):
+                    # music only: the line is made here from what the speakers did, so the
+                    # turn ends in one round trip (no second call to Claude)
+                    self.tools.music_said = None
+                    self.history.append({"role": "assistant", "content": [{"type": "text", "text": music}]})
+                    if not sent_result:
+                        yield "result", {"state": "saved", "show": short_line(music), "done": True, "tone": "neutral"}
+                    yield "say", music
+                    return
                 continue
             meta, rest = reader.finish()
             if not sent_result and meta:
@@ -1503,7 +1544,7 @@ class LiveCaption:
 # ------------------------------------------------------------------ server
 
 def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Weather | None = None,
-                 live: LiveCaption | None = None, watcher=None):
+                 live: LiveCaption | None = None, watcher=None, sonos=None):
     lock = threading.Lock()   # one question at a time
     jobs = jobs or Jobs()
     live = live or LiveCaption(cfg)
@@ -1541,10 +1582,12 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if path == "/health" and self.client_address[0] in ("127.0.0.1", "::1"):   # bridge.sh, the single-instance check
                 return self._reply(200, json.dumps({"ok": True, "pid": os.getpid(),
                                                     "up_s": round(time.time() - STARTED)}).encode(), "application/json")
-            if path not in ("/status", "/partial", "/voices", "/watch", "/watch/say"):
+            if path not in ("/status", "/partial", "/voices", "/watch", "/watch/say") + MUSIC_GET:
                 return self._reply(404, b"not found")
             if not self._authorized():
                 return self._reply(401, b"bad token")
+            if path.startswith("/music"):
+                return self._music("GET", path, urllib.parse.parse_qs(query))
             if path.startswith("/watch"):
                 return self._watch("GET", path, urllib.parse.parse_qs(query))
             if path == "/voices":
@@ -1578,6 +1621,11 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     return self._reply(401, b"bad token")
                 path, _, query = self.path.partition("?")
                 return self._watch("POST", path, urllib.parse.parse_qs(query))
+            if self.path.partition("?")[0] in MUSIC_POST:
+                if not self._authorized():
+                    return self._reply(401, b"bad token")
+                path, _, query = self.path.partition("?")
+                return self._music("POST", path, urllib.parse.parse_qs(query))
             if self.path.startswith("/voice?"):   # pick a voice; the answer is it saying hello (16 kHz PCM)
                 if not self._authorized():
                     return self._reply(401, b"bad token")
@@ -1628,6 +1676,42 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             with lock:
                 # Ask under an alert (owner, 11 Dec 9:36): the spoken question is about that alert
                 self._answer(body, about=self.headers.get("X-Puffs-Alert", "")[:24])
+
+        # ------------------------------------------------ music (puffs_sonos)
+        def _music(self, method: str, path: str, q: dict):
+            """The Music app: now playing, rooms, recents, album art, controls."""
+            if sonos is None:
+                return self._reply(404, b"music is off")
+            arg = lambda k: (q.get(k) or [""])[0][:80]
+            js = lambda obj: self._reply(200, json.dumps(obj, ensure_ascii=False).encode(), "application/json")
+            try:
+                if path == "/music/art":
+                    s = arg("s") or "140"
+                    data = sonos.art(arg("id"), s)
+                    if not data:
+                        return self._reply(404, b"no picture")
+                    n = puffs_sonos.ART_SIZES[s][0]
+                    return self._reply(200, data, "application/octet-stream", {"X-Width": str(n), "X-Height": str(n)})
+                if method == "POST" and path == "/music/act":
+                    a = arg("a")
+                    log(f"music: {a}{' ' + arg('v') if arg('v') else ''} (keychain)")
+                    sonos.act(a, arg("v") or None)
+                elif method == "POST" and path == "/music/play":
+                    entry, _ = sonos.play_recent(rid=arg("id"))
+                    log(f"music: play \"{entry['title']}\" (keychain)")
+                elif method == "POST" and path == "/music/room":
+                    if arg("everywhere") == "1":
+                        sonos.act("everywhere")
+                    else:
+                        sonos.select(urllib.parse.unquote(arg("name")))
+                if path == "/music/recents":
+                    return js(music_device(sonos.recents_out()))
+                if path == "/music/rooms":
+                    return js(music_device({"rooms": sonos.rooms(), "everywhere": sonos.everywhere()}))
+                return js(music_device(sonos.summary()))
+            except puffs_sonos.SonosError as e:
+                log(f"music: {e}")
+                return js({"ok": False, "error": device_text(str(e))})
 
         # ------------------------------------------------ watching (puffs_watch)
         def _watch(self, method: str, path: str, q: dict):
@@ -1902,11 +1986,14 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 return
             spoken, first, result, tone = [], True, None, None
             shown_all = []
+            music_card = None
             if getattr(brain, "tools", None):
                 brain.tools.last_proposal = None
                 brain.tools.saved_now = []
                 brain.tools.job_started = None
                 brain.tools.last_draft = None
+                brain.tools.music_card = None
+                brain.tools.music_said = None
                 brain.tools.incognito = getattr(self, "_silent", False)   # nothing new is remembered
             try:
                 if test_mock_mode():
@@ -1920,8 +2007,13 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     quick = watcher.tap(about, question) if typed and about and watcher else None
                     if place_w:   # the named town's forecast, so Claude can answer at once (no lookup)
                         said += f" (Weather there from Open-Meteo: {place_w['claude']})"
+                    fast = puffs_sonos.fast_command(question) if sonos is not None and sonos.zones and not about else None
+                    if fast and not quick:   # "pause", "next", "louder": the speakers, no Claude
+                        quick, music_card = music_now(sonos, fast)
+                        log(f"music (no Claude): {question} -> {quick}")
                     if quick:   # Skip, Snooze, Done, Got it, Stop watching: done here, no brain (owner, 11 Dec 8:13)
-                        log(f"alert {about}: {question} -> {quick}")
+                        if not fast:
+                            log(f"alert {about}: {question} -> {quick}")
                         parts = iter([("say", quick)])
                     else:
                         parts = brain.ask_stream(said) if question else iter([("say", "Sorry, I didn't catch that.")])
@@ -1984,6 +2076,10 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     log(f"draft shown in Messages: {did} ({len(ld.get('body') or '')} chars)")
                 except Exception as e:
                     log(f"draft bubble: {e.__class__.__name__}")
+            music_card = music_card or getattr(getattr(brain, "tools", None), "music_card", None)
+            if music_card:   # a small now-playing card in the chat: a tap opens the Music app
+                self._frame(b"F", json.dumps({k: device_text(v) if isinstance(v, str) else v
+                                              for k, v in music_card.items()}, ensure_ascii=False).encode())
             if weather and question and weather_ask(question) and not weather_card_sent \
                     and not test_mock_mode():   # the test bridge's made-up answers get no real weather card
                 w = weather.for_device()
@@ -2148,6 +2244,13 @@ def main(argv=None) -> int:
         tools.jobs = puffs_jobs.LongJobs(cfg, tools, log, lambda what, result: log_activity(cfg, what, result))
         log(f"Mac jobs: read-only notes, calendar and web search, {tools.jobs.limit_s / 60:.0f} min limit, "
             f"results in {'actions_dir' if tools.actions else 'the Puffs vault'}")
+    sonos = None
+    if cfg.get("sonos") and not TEST_ONLY:
+        sonos = puffs_sonos.Sonos(cfg, log)
+        sonos.start()
+        if tools:
+            tools.sonos = sonos   # the music tool
+        log("music: looking for Sonos speakers on the home network")
     jobs = Jobs()
     jobs.on_done = lambda name: log_activity(cfg, f"Mac job: {name}", "done")
     # bind_host: "0.0.0.0" listens on every network; set it to the Mac's LAN IP
@@ -2164,7 +2267,8 @@ def main(argv=None) -> int:
                           all_threads=True)
     try:
         srv = HomeOnlyServer((cfg.get("bind_host") or "0.0.0.0", cfg["bridge_port"]),
-                             make_handler(cfg, Brain(cfg, weather.for_claude, tools), jobs, weather, watcher=watcher))
+                             make_handler(cfg, Brain(cfg, weather.for_claude, tools), jobs, weather, watcher=watcher,
+                                          sonos=sonos))
     except OSError as e:
         if e.errno != 48:   # EADDRINUSE
             raise

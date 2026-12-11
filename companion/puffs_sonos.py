@@ -1,0 +1,918 @@
+"""Sonos for Puffs: the Music app's speakers, now playing, recents and album art.
+
+Talks to the speakers on the home network directly (UPnP/SOAP on port 1400, the
+same calls the Sonos apps make), with nothing to install: the standard library only.
+Short timeouts everywhere, and the room list is cached, so a quick ask stays quick.
+
+What it keeps (~/.config/puffs/music.json, never in git):
+  room     the room the keychain controls (the Music app's green check)
+  recents  the playlists and albums played lately, newest first, at most 30.
+           Sonos keeps its own recents in the cloud only, so the bridge writes its
+           own: whenever a speaker starts a new playlist or album (its AVTransport
+           event says EnqueuedTransportURI changed), the title, kind, service,
+           art and the URI + metadata needed to play it again are noted here.
+           Empty at first: seeded from Sonos favorites.
+
+Config (~/.config/puffs/config.json): "sonos": true (default) or false;
+"sonos_hosts": ["<speaker ip>", ...] to skip discovery; "sonos_room": the room
+picked when nothing has been chosen yet.
+"""
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import re
+import socket
+import struct
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+STATE_PATH = Path("~/.config/puffs/music.json").expanduser()
+RECENTS_MAX = 30
+SOAP_TIMEOUT = 2.0
+TOPOLOGY_TTL = 30.0
+POLL_S = 4.0
+
+SERVICES = {
+    "AVTransport": ("/MediaRenderer/AVTransport/Control", "urn:schemas-upnp-org:service:AVTransport:1"),
+    "RenderingControl": ("/MediaRenderer/RenderingControl/Control", "urn:schemas-upnp-org:service:RenderingControl:1"),
+    "GroupRenderingControl": ("/MediaRenderer/GroupRenderingControl/Control",
+                              "urn:schemas-upnp-org:service:GroupRenderingControl:1"),
+    "ZoneGroupTopology": ("/ZoneGroupTopology/Control", "urn:schemas-upnp-org:service:ZoneGroupTopology:1"),
+    "ContentDirectory": ("/MediaServer/ContentDirectory/Control", "urn:schemas-upnp-org:service:ContentDirectory:1"),
+}
+AVT_EVENTS = "/MediaRenderer/AVTransport/Event"
+
+# play modes: (shuffle, repeat) <-> Sonos's PlayMode
+PLAY_MODES = {
+    (False, "off"): "NORMAL", (False, "all"): "REPEAT_ALL", (False, "one"): "REPEAT_ONE",
+    (True, "off"): "SHUFFLE_NOREPEAT", (True, "all"): "SHUFFLE", (True, "one"): "SHUFFLE_REPEAT_ONE",
+}
+MODE_FLAGS = {v: k for k, v in PLAY_MODES.items()}
+
+PLAY_STATES = {"PLAYING": "playing", "TRANSITIONING": "playing", "PAUSED_PLAYBACK": "paused", "STOPPED": "stopped"}
+
+
+class SonosError(Exception):
+    pass
+
+
+def local(tag: str) -> str:
+    """The element name without its namespace."""
+    return tag.rsplit("}", 1)[-1].rsplit(":", 1)[-1]
+
+
+def child_text(el, name: str) -> str:
+    for c in el.iter():
+        if local(c.tag) == name and c.text:
+            return c.text.strip()
+    return ""
+
+
+def parse_didl(meta: str) -> dict:
+    """The first item or container of a DIDL-Lite blob: title, creator, album, art, class, res."""
+    if not meta or "<" not in meta:
+        return {}
+    try:
+        root = ET.fromstring(meta)
+    except ET.ParseError:
+        return {}
+    for el in root:
+        if local(el.tag) in ("item", "container"):
+            return {"title": child_text(el, "title"), "creator": child_text(el, "creator") or child_text(el, "artist"),
+                    "album": child_text(el, "album"), "art": child_text(el, "albumArtURI"),
+                    "class": child_text(el, "class"), "res": child_text(el, "res"),
+                    "resMD": child_text(el, "resMD"), "desc": child_text(el, "desc"),
+                    "stream": child_text(el, "streamContent")}
+    return {}
+
+
+def service_of(uri: str, meta: str = "") -> str:
+    """apple, spotify or other, from the URI's sid / the metadata's account token."""
+    u = urllib.parse.unquote(uri or "").lower()
+    m = (meta or "").lower()
+    sid = re.search(r"[?&]sid=(\d+)", u)
+    sid = sid.group(1) if sid else ""
+    if sid == "12" or "spotify" in u or "svc3079" in m or "spotify" in m:
+        return "spotify"
+    if sid == "204" or "svc52231" in m or "apple" in u:
+        return "apple"
+    return "other"
+
+
+def kind_of(uri: str, cls: str = "") -> str:
+    c = (cls or "").lower()
+    if "album" in c:
+        return "album"
+    if "playlist" in c:
+        return "playlist"
+    u = urllib.parse.unquote(uri or "").lower()
+    if "radio" in c or u.startswith(("x-sonosapi-stream:", "x-sonosapi-radio:", "x-rincon-mp3radio:", "aac:", "hls-radio:")):
+        return "station"
+    if re.search(r"cpcontainer:[01]00[04]206c|:album[:%]", u):
+        return "album"
+    return "playlist"
+
+
+def didl_for(title: str, item_id: str, cls: str, desc: str) -> str:
+    """Minimal DIDL-Lite for replaying a container whose metadata we lost."""
+    e = html.escape
+    return ('<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+            'xmlns:r="urn:schemas-rincon-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
+            f'<item id="{e(item_id)}" parentID="-1" restricted="true"><dc:title>{e(title)}</dc:title>'
+            f'<upnp:class>{e(cls)}</upnp:class><desc id="cdudn" nameSpace="urn:schemas-rincon-com:metadata-1-0/">'
+            f'{e(desc)}</desc></item></DIDL-Lite>')
+
+
+def http_default(method: str, url: str, body: bytes | None = None, headers: dict | None = None,
+                 timeout: float = SOAP_TIMEOUT) -> tuple[int, bytes, dict]:
+    req = urllib.request.Request(url, data=body, method=method, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read(2_000_000), dict(r.headers)
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(4096), dict(e.headers or {})
+
+
+def ssdp_discover(timeout: float = 1.5) -> list[str]:
+    """Speaker addresses that answer an SSDP search for Sonos ZonePlayers."""
+    msg = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\n"
+           "ST: urn:schemas-upnp-org:device:ZonePlayer:1\r\n\r\n").encode()
+    found: list[str] = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+        s.settimeout(0.25)
+        for _ in range(2):
+            s.sendto(msg, ("239.255.255.250", 1900))
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                data, addr = s.recvfrom(4096)
+            except socket.timeout:
+                continue
+            if b"sonos" in data.lower() and addr[0] not in found:
+                found.append(addr[0])
+        s.close()
+    except OSError:
+        pass
+    return found
+
+
+# ------------------------------------------------------------------ pictures
+
+def read_bmp(data: bytes) -> tuple[int, int, list[tuple[int, int, int]]]:
+    """24- or 32-bit BMP (what sips writes) -> width, height, rows top-down of (r, g, b)."""
+    if data[:2] != b"BM":
+        raise SonosError("not a BMP")
+    off = struct.unpack_from("<I", data, 10)[0]
+    w, h = struct.unpack_from("<ii", data, 18)
+    bpp = struct.unpack_from("<H", data, 28)[0]
+    if bpp not in (24, 32):
+        raise SonosError(f"BMP with {bpp} bits")
+    step = bpp // 8
+    row = (w * step + 3) & ~3
+    px = []
+    rows = range(abs(h) - 1, -1, -1) if h > 0 else range(abs(h))
+    for y in rows:
+        base = off + y * row
+        for x in range(w):
+            b, g, r = data[base + x * step: base + x * step + 3]
+            px.append((r, g, b))
+    return w, abs(h), px
+
+
+def rgb565(px, dim: float = 1.0) -> bytes:
+    out = bytearray()
+    for r, g, b in px:
+        r, g, b = int(r * dim), int(g * dim), int(b * dim)
+        out += struct.pack("<H", ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3))
+    return bytes(out)
+
+
+def sips_bmp(src: bytes, size: int, via: int = 0) -> bytes:
+    """macOS's own image tool: any picture -> size x size BMP. via: shrink to this
+    first, so the enlargement comes out soft (a cheap blur for the backdrop)."""
+    with tempfile.TemporaryDirectory() as d:
+        a, b = Path(d) / "in", Path(d) / "out.bmp"
+        a.write_bytes(src)
+        steps = ([via] if via else []) + [size]
+        cur = a
+        for s in steps:
+            r = subprocess.run(["/usr/bin/sips", "-s", "format", "bmp", "-z", str(s), str(s), str(cur), "--out", str(b)],
+                               capture_output=True, timeout=10)
+            if r.returncode != 0 or not b.exists():
+                raise SonosError("sips couldn't read the picture")
+            cur = Path(d) / f"step{s}.bmp"
+            b.replace(cur)
+        return cur.read_bytes()
+
+
+ART_SIZES = {"140": (140, 0, 1.0), "64": (64, 0, 1.0), "bg": (156, 10, 0.42)}   # bg: blurred, dimmed, shown 3x
+
+
+# ------------------------------------------------------------------ the speakers
+
+class Sonos:
+    def __init__(self, cfg: dict, log=print, http=http_default, discover=ssdp_discover,
+                 state_path: Path = STATE_PATH, clock=time.time, images=sips_bmp):
+        self.cfg, self.log, self.http, self.discover, self.clock = cfg, log, http, discover, clock
+        self.images = images
+        self.state_path = Path(state_path)
+        self.lock = threading.RLock()
+        self.zones: list[dict] = []          # one per visible speaker: name, uuid, ip, coord (uuid)
+        self.zones_at = 0.0
+        self.live: dict[str, dict] = {}      # coordinator uuid -> latest transport facts
+        self.enqueued: dict[str, str] = {}   # coordinator uuid -> last container uri seen
+        self.art_urls: dict[str, str] = {}   # art id -> full URL
+        self.art_cache: dict[tuple, bytes] = {}
+        self.subs: dict[str, tuple[str, float]] = {}   # coordinator uuid -> (SID, renew at)
+        self.event_url = ""
+        self.state = {"room": "", "recents": []}
+        self._load()
+
+    # ---- saved state
+    def _load(self):
+        try:
+            s = json.loads(self.state_path.read_text())
+            if isinstance(s, dict):
+                self.state["room"] = str(s.get("room") or "")
+                self.state["recents"] = [r for r in s.get("recents") or [] if isinstance(r, dict) and r.get("uri")]
+        except (OSError, ValueError):
+            pass
+
+    def _save(self):
+        try:
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.state_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.state, ensure_ascii=False, indent=1))
+            tmp.replace(self.state_path)
+        except OSError as e:
+            self.log(f"music: couldn't save ({e.__class__.__name__})")
+
+    # ---- SOAP
+    def soap(self, ip: str, service: str, action: str, args: list[tuple[str, object]] | None = None,
+             timeout: float = SOAP_TIMEOUT) -> dict:
+        path, urn = SERVICES[service]
+        inner = "".join(f"<{k}>{html.escape(str(v), quote=False)}</{k}>" for k, v in (args or []))
+        body = ('<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
+                's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>'
+                f'<u:{action} xmlns:u="{urn}">{inner}</u:{action}></s:Body></s:Envelope>').encode()
+        try:
+            code, data, _ = self.http("POST", f"http://{ip}:1400{path}", body,
+                                      {"Content-Type": 'text/xml; charset="utf-8"', "SOAPACTION": f'"{urn}#{action}"'},
+                                      timeout)
+        except OSError as e:
+            raise SonosError(f"{action}: speaker didn't answer ({e.__class__.__name__})") from None
+        if code != 200:
+            raise SonosError(f"{action}: speaker said {code}")
+        try:
+            root = ET.fromstring(data)
+        except ET.ParseError:
+            raise SonosError(f"{action}: unreadable answer") from None
+        out = {}
+        for el in root.iter():
+            if local(el.tag) == f"{action}Response":
+                for c in el:
+                    out[local(c.tag)] = c.text or ""
+        return out
+
+    # ---- rooms
+    def _hosts(self) -> list[str]:
+        hosts = [h for h in self.cfg.get("sonos_hosts") or [] if isinstance(h, str)]
+        hosts += [z["ip"] for z in self.zones if z["ip"] not in hosts]
+        return hosts
+
+    def topology(self, fresh: bool = False) -> list[dict]:
+        with self.lock:
+            if self.zones and not fresh and self.clock() - self.zones_at < TOPOLOGY_TTL:
+                return self.zones
+            hosts = self._hosts() or self.discover()
+            for ip in hosts:
+                try:
+                    out = self.soap(ip, "ZoneGroupTopology", "GetZoneGroupState", timeout=1.5)
+                except SonosError:
+                    continue
+                zones = self.parse_topology(out.get("ZoneGroupState", ""))
+                if zones:
+                    if [z["name"] for z in zones] != [z["name"] for z in self.zones]:
+                        self.log(f"music: {len(zones)} Sonos rooms")
+                    self.zones, self.zones_at = zones, self.clock()
+                    return zones
+            self.zones_at = self.clock()   # nobody answered: don't search again for a while
+            return self.zones
+
+    @staticmethod
+    def parse_topology(xml: str) -> list[dict]:
+        try:
+            root = ET.fromstring(xml)
+        except ET.ParseError:
+            return []
+        zones = []
+        for g in root.iter():
+            if local(g.tag) != "ZoneGroup":
+                continue
+            coord = g.get("Coordinator", "")
+            for m in g:
+                if local(m.tag) != "ZoneGroupMember" or m.get("Invisible") == "1":
+                    continue
+                ip = urllib.parse.urlparse(m.get("Location", "")).hostname or ""
+                if ip and m.get("ZoneName"):
+                    zones.append({"name": m.get("ZoneName"), "uuid": m.get("UUID", ""), "ip": ip, "coord": coord})
+        zones.sort(key=lambda z: z["name"].lower())
+        return zones
+
+    def zone(self, name: str = "") -> dict | None:
+        zones = self.topology()
+        if not zones:
+            return None
+        want = (name or "").strip().lower()
+        if want:
+            for z in zones:
+                if z["name"].lower() == want:
+                    return z
+            for z in zones:   # "kitchen" for "Kitchen Speaker", "living" for "Living Room"
+                if want in z["name"].lower() or z["name"].lower() in want:
+                    return z
+            return None
+        return None
+
+    def coordinator(self, z: dict) -> dict:
+        return next((c for c in self.zones if c["uuid"] == z["coord"]), z)
+
+    def room(self) -> dict | None:
+        """The room the keychain controls: the one chosen, else one that's playing, else the default."""
+        z = self.zone(self.state.get("room", ""))
+        if z:
+            return z
+        for c in self.topology():
+            if self.live.get(c["coord"], {}).get("state") == "playing":
+                return c
+        return self.zone(self.cfg.get("sonos_room", "")) or (self.zones[0] if self.zones else None)
+
+    def select(self, name: str) -> dict:
+        z = self.zone(name)
+        if not z:
+            raise SonosError(f"no room called {name}")
+        self.state["room"] = z["name"]
+        self._save()
+        return z
+
+    def group_names(self, z: dict) -> list[str]:
+        return [m["name"] for m in self.zones if m["coord"] == z["coord"]]
+
+    # ---- what's playing
+    def poll(self, c: dict) -> dict:
+        """Transport facts for one coordinator, now."""
+        ip = c["ip"]
+        ti = self.soap(ip, "AVTransport", "GetTransportInfo", [("InstanceID", 0)])
+        pi = self.soap(ip, "AVTransport", "GetPositionInfo", [("InstanceID", 0)])
+        mi = self.soap(ip, "AVTransport", "GetMediaInfo", [("InstanceID", 0)])
+        ts = self.soap(ip, "AVTransport", "GetTransportSettings", [("InstanceID", 0)])
+        track = parse_didl(pi.get("TrackMetaData", ""))
+        media = parse_didl(mi.get("CurrentURIMetaData", ""))
+        with self.lock:
+            live = self.live.setdefault(c["coord"], {})
+            live.update({"state": PLAY_STATES.get(ti.get("CurrentTransportState", ""), "stopped"),
+                         "title": track.get("title") or track.get("stream") or "",
+                         "artist": track.get("creator", ""), "album": track.get("album", ""),
+                         "art": self.full_art(track.get("art", ""), ip),
+                         "uri": mi.get("CurrentURI", ""), "track_uri": pi.get("TrackURI", ""),
+                         "mode": ts.get("PlayMode", "NORMAL"), "at": self.clock()})
+            if media.get("title") and not mi.get("CurrentURI", "").startswith("x-rincon-queue:"):
+                live["container"] = media["title"]   # a station or a stream: its own name
+            return live
+
+    def full_art(self, art: str, ip: str) -> str:
+        if not art:
+            return ""
+        if art.startswith("/"):
+            art = f"http://{ip}:1400{art}"
+        return art
+
+    def art_id(self, url: str) -> str:
+        if not url:
+            return ""
+        k = hashlib.sha1(url.encode()).hexdigest()[:12]
+        with self.lock:
+            self.art_urls[k] = url
+        return k
+
+    def volume(self, z: dict) -> int:
+        try:
+            c = self.coordinator(z)
+            if len(self.group_names(z)) > 1:
+                return int(self.soap(c["ip"], "GroupRenderingControl", "GetGroupVolume", [("InstanceID", 0)])
+                           .get("CurrentVolume") or 0)
+            return int(self.soap(z["ip"], "RenderingControl", "GetVolume",
+                                 [("InstanceID", 0), ("Channel", "Master")]).get("CurrentVolume") or 0)
+        except (SonosError, ValueError):
+            return 0
+
+    def now_playing(self, z: dict | None = None) -> dict:
+        z = z or self.room()
+        if not z:
+            return {"ok": False, "room": "", "state": "stopped", "title": "", "error": "No Sonos speakers found"}
+        c = self.coordinator(z)
+        try:
+            live = self.poll(c)
+            self.note_enqueued(c, live)
+        except SonosError:
+            live = self.live.get(c["coord"], {})
+        shuffle, repeat = MODE_FLAGS.get(live.get("mode", "NORMAL"), (False, "off"))
+        container = live.get("container", "")
+        return {"ok": True, "room": z["name"], "group": self.group_names(z), "state": live.get("state", "stopped"),
+                "title": live.get("title", ""), "artist": live.get("artist", ""), "album": live.get("album", ""),
+                "container": container, "kind": live.get("kind", ""), "service": live.get("service", ""),
+                "art": self.art_id(live.get("art", "")), "shuffle": shuffle, "repeat": repeat,
+                "volume": self.volume(z)}
+
+    def rooms(self) -> list[dict]:
+        zones = self.topology()
+        sel = self.room()
+        out = []
+        for z in zones:
+            live = self.live.get(z["coord"], {})
+            playing = live.get("state") == "playing"
+            line = (live.get("container") or live.get("title") or "Playing") if playing else "Idle"
+            out.append({"name": z["name"], "playing": playing, "line": line,
+                        "with": self.coordinator(z)["name"] if z["coord"] != z["uuid"] else "",
+                        "selected": bool(sel and z["name"] == sel["name"])})
+        return out
+
+    def any_playing(self) -> bool:
+        return any(v.get("state") == "playing" and self.clock() - v.get("at", 0) < 60 for v in self.live.values())
+
+    def everywhere(self) -> bool:
+        return bool(self.zones) and len({z["coord"] for z in self.zones}) == 1 and len(self.zones) > 1
+
+    # ---- recents
+    def note_enqueued(self, c: dict, live: dict):
+        """A new playlist or album on a speaker: put it first in recents."""
+        uri, meta = live.get("enq_uri", ""), live.get("enq_meta", "")
+        if not uri or self.enqueued.get(c["coord"]) == uri:
+            return
+        self.enqueued[c["coord"]] = uri
+        d = parse_didl(meta)
+        title = d.get("title") or ""
+        if not title:
+            return
+        live["container"] = title
+        live["kind"] = kind_of(uri, d.get("class", ""))
+        live["service"] = service_of(uri, meta)
+        self.add_recent({"title": title, "kind": live["kind"], "service": live["service"],
+                         "art": self.full_art(d.get("art", ""), c["ip"]) or live.get("art", ""),
+                         "uri": uri, "meta": meta, "t": self.clock()})
+
+    def add_recent(self, entry: dict):
+        with self.lock:
+            rec = [r for r in self.state["recents"] if r.get("uri") != entry["uri"]
+                   and r.get("title", "").lower() != entry["title"].lower()]
+            entry["id"] = hashlib.sha1(entry["uri"].encode()).hexdigest()[:10]
+            self.state["recents"] = ([entry] + rec)[:RECENTS_MAX]
+            self._save()
+        self.log(f"music: recent {entry['kind']} \"{entry['title']}\" ({entry['service']})")
+
+    def favorites(self) -> list[dict]:
+        z = self.room() or (self.zones[0] if self.zones else None)
+        if not z:
+            return []
+        out = self.soap(z["ip"], "ContentDirectory", "Browse",
+                        [("ObjectID", "FV:2"), ("BrowseFlag", "BrowseDirectChildren"),
+                         ("Filter", "dc:title,res,dc:creator,upnp:albumArtURI,r:resMD"), ("StartingIndex", 0),
+                         ("RequestedCount", 60), ("SortCriteria", "")], timeout=3.0)
+        try:
+            root = ET.fromstring(out.get("Result", ""))
+        except ET.ParseError:
+            return []
+        favs = []
+        for el in root:
+            if local(el.tag) != "item":
+                continue
+            uri, md = child_text(el, "res"), child_text(el, "resMD")
+            if not uri:
+                continue
+            inner = parse_didl(md)
+            favs.append({"title": child_text(el, "title"), "uri": uri, "meta": md,
+                         "kind": kind_of(uri, inner.get("class", "")), "service": service_of(uri, md),
+                         "art": self.full_art(child_text(el, "albumArtURI"), z["ip"]), "t": 0})
+        return favs
+
+    def recents(self) -> list[dict]:
+        if not self.state["recents"]:
+            try:
+                favs = self.favorites()
+            except SonosError:
+                favs = []
+            if favs:
+                for f in reversed(favs):
+                    f["id"] = hashlib.sha1(f["uri"].encode()).hexdigest()[:10]
+                self.state["recents"] = favs[:RECENTS_MAX]
+                self._save()
+                self.log(f"music: recents seeded with {len(favs)} Sonos favorites")
+        return self.state["recents"]
+
+    def find(self, query: str) -> dict | None:
+        """A recent (or favorite) by its name, loosely: "dance party" finds "Kids Dance Party"."""
+        q = re.sub(r"\b(the|my|playlist|album|please|on|apple music|spotify)\b", " ", (query or "").lower())
+        words = [w for w in re.findall(r"[a-z0-9']+", q) if w]
+        if not words:
+            return None
+        pool = list(self.recents())
+        try:
+            pool += [f for f in self.favorites() if f["uri"] not in {p["uri"] for p in pool}]
+        except SonosError:
+            pass
+        best, score = None, 0
+        for r in pool:
+            name = r.get("title", "").lower()
+            s = sum(1 for w in words if w in name)
+            if name == " ".join(words):
+                s += 10
+            if s > score:
+                best, score = r, s
+        return best if score >= max(1, (len(words) + 1) // 2) else None
+
+    # ---- doing things
+    def _avt(self, z: dict, action: str, args=None):
+        return self.soap(self.coordinator(z)["ip"], "AVTransport", action, [("InstanceID", 0)] + (args or []))
+
+    def play_entry(self, entry: dict, z: dict):
+        """Play a recent or favorite the way the Sonos app replays a favorite."""
+        c = self.coordinator(z)
+        uri, meta = entry["uri"], entry.get("meta", "")
+        if kind_of(uri) == "station" or not uri.startswith(("x-rincon-cpcontainer:", "file:", "x-file-cifs:")):
+            self._avt(z, "SetAVTransportURI", [("CurrentURI", uri), ("CurrentURIMetaData", meta)])
+        else:
+            self._avt(z, "RemoveAllTracksFromQueue")
+            self._avt(z, "AddURIToQueue", [("EnqueuedURI", uri), ("EnqueuedURIMetaData", meta),
+                                           ("DesiredFirstTrackNumberEnqueued", 0), ("EnqueueAsNext", 0)])
+            self._avt(z, "SetAVTransportURI", [("CurrentURI", f"x-rincon-queue:{c['uuid']}#0"),
+                                               ("CurrentURIMetaData", "")])
+        self._avt(z, "Play", [("Speed", 1)])
+        entry = dict(entry, t=self.clock())
+        self.add_recent(entry)
+        self.enqueued[c["coord"]] = uri
+
+    def set_volume(self, z: dict, v: int):
+        v = max(0, min(100, int(v)))
+        c = self.coordinator(z)
+        if len(self.group_names(z)) > 1:
+            self.soap(c["ip"], "GroupRenderingControl", "SnapshotGroupVolume", [("InstanceID", 0)])
+            self.soap(c["ip"], "GroupRenderingControl", "SetGroupVolume", [("InstanceID", 0), ("DesiredVolume", v)])
+        else:
+            self.soap(z["ip"], "RenderingControl", "SetVolume",
+                      [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", v)])
+        return v
+
+    def set_mode(self, z: dict, shuffle: bool | None = None, repeat: str | None = None):
+        cur = self._avt(z, "GetTransportSettings").get("PlayMode", "NORMAL")
+        sh, rp = MODE_FLAGS.get(cur, (False, "off"))
+        mode = PLAY_MODES[(sh if shuffle is None else bool(shuffle), rp if repeat is None else repeat)]
+        self._avt(z, "SetPlayMode", [("NewPlayMode", mode)])
+        with self.lock:
+            self.live.setdefault(z["coord"], {})["mode"] = mode
+
+    def join(self, z: dict, to: dict):
+        """Room z plays along with room to's group."""
+        c = self.coordinator(to)
+        if z["coord"] == c["uuid"]:
+            return
+        self.soap(z["ip"], "AVTransport", "SetAVTransportURI",
+                  [("InstanceID", 0), ("CurrentURI", f"x-rincon:{c['uuid']}"), ("CurrentURIMetaData", "")])
+
+    def act(self, action: str, value=None, room: str = "") -> dict:
+        """One control from the keychain or Claude. Returns now_playing after it."""
+        z = self.zone(room) if room else self.room()
+        if room and not z:
+            raise SonosError(f"no room called {room}")
+        if not z:
+            raise SonosError("No Sonos speakers found")
+        if room:
+            self.select(z["name"])
+        a = action.lower()
+        if a in ("play", "resume"):
+            self._avt(z, "Play", [("Speed", 1)])
+        elif a == "pause":
+            self._avt(z, "Pause")
+        elif a == "toggle":
+            st = PLAY_STATES.get(self._avt(z, "GetTransportInfo").get("CurrentTransportState", ""), "stopped")
+            if st == "playing":
+                self._avt(z, "Pause")
+            else:
+                self._avt(z, "Play", [("Speed", 1)])
+        elif a in ("next", "skip"):
+            self._avt(z, "Next")
+        elif a in ("prev", "previous"):
+            self._avt(z, "Previous")
+        elif a in ("vol", "volume", "set_volume"):
+            self.set_volume(z, int(value))
+        elif a in ("volup", "volume_up", "louder"):
+            self.set_volume(z, self.volume(z) + int(value or 6))
+        elif a in ("voldown", "volume_down", "quieter"):
+            self.set_volume(z, self.volume(z) - int(value or 6))
+        elif a in ("shuffle", "shuffle_on", "shuffle_off"):
+            self.set_mode(z, shuffle=(a == "shuffle_on") if a != "shuffle" else str(value) in ("1", "true", "on"))
+        elif a in ("repeat", "repeat_off", "repeat_all", "repeat_one"):
+            r = a[7:] if a != "repeat" else str(value or "off")
+            if r not in ("off", "all", "one"):
+                raise SonosError("repeat is off, all or one")
+            self.set_mode(z, repeat=r)
+        elif a == "everywhere":
+            for other in self.topology():
+                if other["coord"] != z["coord"]:
+                    self.join(other, z)
+            self.zones_at = 0
+        elif a == "leave":
+            self.soap(z["ip"], "AVTransport", "BecomeCoordinatorOfStandaloneGroup", [("InstanceID", 0)])
+            self.zones_at = 0
+        else:
+            raise SonosError(f"unknown action {action}")
+        if a in ("everywhere", "leave"):
+            self.topology(fresh=True)
+            z = self.zone(z["name"]) or z
+        return self.now_playing(z)
+
+    def move_to(self, room: str) -> dict:
+        """Music playing elsewhere goes to this room (it joins, the old room leaves)."""
+        z = self.zone(room)
+        if not z:
+            raise SonosError(f"no room called {room}")
+        playing = next((c for c in self.topology() if c["uuid"] == c["coord"]
+                        and self.live.get(c["coord"], {}).get("state") == "playing" and c["coord"] != z["coord"]), None)
+        if playing:
+            self.join(z, playing)
+            self.soap(playing["ip"], "AVTransport", "BecomeCoordinatorOfStandaloneGroup", [("InstanceID", 0)])
+            self.zones_at = 0
+            self.topology(fresh=True)
+            z = self.zone(room) or z
+        self.select(z["name"])
+        return self.now_playing(z)
+
+    def play_recent(self, rid: str = "", query: str = "", room: str = "") -> tuple[dict, dict]:
+        entry = next((r for r in self.recents() if r.get("id") == rid), None) if rid else self.find(query)
+        if not entry:
+            raise SonosError("couldn't find that in your recent music")
+        z = self.zone(room) if room else self.room()
+        if not z:
+            raise SonosError(f"no room called {room}" if room else "No Sonos speakers found")
+        self.select(z["name"])
+        self.play_entry(entry, z)
+        now = self.now_playing(z)
+        now["container"] = now.get("container") or entry["title"]
+        return entry, now
+
+    # ---- album art for the keychain (RGB565, little-endian, square)
+    def art(self, aid: str, size: str) -> bytes | None:
+        if size not in ART_SIZES:
+            return None
+        with self.lock:
+            url = self.art_urls.get(aid)
+            hit = self.art_cache.get((aid, size))
+        if hit is not None:
+            return hit
+        if not url:
+            return None
+        try:
+            code, data, _ = self.http("GET", url, None, {}, 3.0)
+        except OSError:
+            return None
+        if code != 200 or not data:
+            return None
+        px_size, via, dim = ART_SIZES[size]
+        try:
+            w, h, px = read_bmp(self.images(data, px_size, via))
+        except (SonosError, OSError, subprocess.SubprocessError, struct.error, ValueError):
+            return None
+        if (w, h) != (px_size, px_size):
+            return None
+        out = rgb565(px, dim)
+        with self.lock:
+            if len(self.art_cache) > 60:
+                self.art_cache.clear()
+            self.art_cache[(aid, size)] = out
+        return out
+
+    # ---- events: who started a new playlist (EnqueuedTransportURI)
+    def on_notify(self, sid: str, body: bytes):
+        coord = next((u for u, (s, _) in self.subs.items() if s == sid), None)
+        if not coord:
+            return
+        try:
+            root = ET.fromstring(body)
+        except ET.ParseError:
+            return
+        lc = child_text(root, "LastChange")
+        facts = self.parse_last_change(lc)
+        if not facts:
+            return
+        c = next((z for z in self.zones if z["uuid"] == coord), None)
+        with self.lock:
+            live = self.live.setdefault(coord, {})
+            if "TransportState" in facts:
+                live["state"] = PLAY_STATES.get(facts["TransportState"], "stopped")
+                live["at"] = self.clock()
+            if "CurrentPlayMode" in facts:
+                live["mode"] = facts["CurrentPlayMode"]
+            if "CurrentTrackMetaData" in facts:
+                t = parse_didl(facts["CurrentTrackMetaData"])
+                if t:
+                    live.update(title=t.get("title") or t.get("stream") or "", artist=t.get("creator", ""),
+                                album=t.get("album", ""), art=self.full_art(t.get("art", ""), c["ip"] if c else ""))
+            if "EnqueuedTransportURI" in facts:
+                live["enq_uri"] = facts["EnqueuedTransportURI"]
+                live["enq_meta"] = facts.get("EnqueuedTransportURIMetaData", "")
+        if c:
+            self.note_enqueued(c, live)
+
+    @staticmethod
+    def parse_last_change(xml: str) -> dict:
+        try:
+            root = ET.fromstring(xml)
+        except ET.ParseError:
+            return {}
+        out = {}
+        for el in root.iter():
+            name = local(el.tag)
+            if name not in ("Event", "InstanceID") and el.get("val") is not None:
+                out[name] = el.get("val")
+        return out
+
+    def subscribe(self, c: dict):
+        if not self.event_url:
+            return
+        cur = self.subs.get(c["coord"])
+        hdr = {"TIMEOUT": "Second-1800"}
+        if cur and cur[1] > self.clock():
+            return
+        if cur:
+            hdr["SID"] = cur[0]
+        else:
+            hdr.update(CALLBACK=f"<{self.event_url}>", NT="upnp:event")
+        try:
+            code, _, h = self.http("SUBSCRIBE", f"http://{c['ip']}:1400{AVT_EVENTS}", None, hdr, 2.0)
+        except OSError:
+            code, h = 0, {}
+        sid = {k.upper(): v for k, v in (h or {}).items()}.get("SID", "")
+        if code == 200 and sid:
+            self.subs[c["coord"]] = (sid, self.clock() + 1500)
+        else:
+            self.subs.pop(c["coord"], None)
+
+    def start(self):
+        """Event listener + a light poll: rooms every 30 s, transport every few seconds."""
+        import http.server
+
+        sonos = self
+
+        class Notify(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_NOTIFY(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(min(n, 1_000_000)) if n > 0 else b""
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                if sonos.zone_ip_known(self.client_address[0]):
+                    sonos.on_notify(self.headers.get("SID", ""), body)
+
+        def loop():
+            srv = None
+            while True:
+                try:
+                    zones = self.topology()
+                    if zones and srv is None:
+                        try:
+                            me = self.my_ip(zones[0]["ip"])
+                            srv = http.server.ThreadingHTTPServer((me, int(self.cfg.get("sonos_event_port") or 0)), Notify)
+                            srv.daemon_threads = True
+                            threading.Thread(target=srv.serve_forever, daemon=True).start()
+                            self.event_url = f"http://{me}:{srv.server_address[1]}/sonos"
+                        except OSError as e:
+                            self.log(f"music: no event listener ({e.__class__.__name__}); recents from polling only")
+                            srv = False
+                    for c in {z["coord"]: z for z in zones}.values():
+                        coord = next((z for z in zones if z["uuid"] == c["coord"]), c)
+                        try:
+                            self.subscribe(coord)
+                            live = self.poll(coord)
+                            self.note_enqueued(coord, live)
+                        except SonosError:
+                            pass
+                except Exception as e:   # never stop for good
+                    self.log(f"music: poll failed ({e.__class__.__name__})")
+                time.sleep(POLL_S if self.zones else 60)
+        threading.Thread(target=loop, daemon=True, name="sonos").start()
+
+    def zone_ip_known(self, ip: str) -> bool:
+        return any(z["ip"] == ip for z in self.zones)
+
+    @staticmethod
+    def my_ip(towards: str) -> str:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect((towards, 1400))
+            return s.getsockname()[0]
+        finally:
+            s.close()
+
+    # ---- for the keychain
+    def summary(self) -> dict:
+        now = self.now_playing()
+        return {"now": now, "rooms": self.rooms(), "everywhere": self.everywhere(), "any_playing": self.any_playing()}
+
+    def recents_out(self) -> dict:
+        z = self.room()
+        cur = self.enqueued.get(z["coord"], "") if z else ""
+        playing = z and self.live.get(z["coord"], {}).get("state") == "playing"
+        items = []
+        for r in self.recents():
+            items.append({"id": r["id"], "title": r["title"], "kind": r.get("kind", "playlist"),
+                          "service": r.get("service", "other"), "art": self.art_id(r.get("art", "")),
+                          "ago": ago(self.clock() - r["t"]) if r.get("t") else "Favorite",
+                          "playing": bool(playing and r["uri"] == cur)})
+        return {"room": z["name"] if z else "", "items": items}
+
+
+def ago(sec: float) -> str:
+    m = int(sec // 60)
+    if m < 1:
+        return "now"
+    if m < 60:
+        return f"{m} min ago"
+    if m < 48 * 60:
+        return f"{m // 60} h ago"
+    return f"{m // 1440} d ago"
+
+
+# ------------------------------------------------------------------ voice
+
+FAST = re.compile(r"^\W*(?:(?:hey )?puffs,? )?(?P<cmd>pause(?: the music| it)?|resume(?: the music)?|play music|"
+                  r"next(?: song| track)?|skip(?: this| this song| it)?|louder|quieter|softer|"
+                  r"turn it (?:up|down)|volume (?:up|down)|what(?:'s| is) playing|what song is this)"
+                  r"(?: please)?\W*$", re.I)
+
+
+def fast_command(text: str) -> str | None:
+    """A bare one-liner the bridge can do without Claude: its action, else None."""
+    m = FAST.match(text or "")
+    if not m:
+        return None
+    c = m.group("cmd").lower()
+    if c.startswith("pause"):
+        return "pause"
+    if c.startswith(("resume", "play")):
+        return "play"
+    if c.startswith(("next", "skip")):
+        return "next"
+    if c in ("louder", "turn it up", "volume up"):
+        return "volume_up"
+    if c in ("quieter", "softer", "turn it down", "volume down"):
+        return "volume_down"
+    return "whats_playing"
+
+
+def spoken(action: str, now: dict, entry: dict | None = None) -> str:
+    """A short line for the voice: "Kids Dance Party, playing in the Kitchen." """
+    room = now.get("room") or "the speaker"
+    the = "" if room.lower().startswith("the ") else "the "
+    name = (entry or {}).get("title") or now.get("container") or now.get("title") or ""
+    if action in ("play_recent", "play", "resume", "move") and name:
+        return f"{name}, playing in {the}{room}."
+    if action == "pause":
+        return f"Paused in {the}{room}."
+    if action in ("play", "resume"):
+        return f"Playing in {the}{room}."
+    if action in ("next", "skip"):
+        t = now.get("title")
+        return f"Next up: {t}." if t else "Skipped."
+    if action.startswith("volume") or action in ("louder", "quieter"):
+        return f"Volume {now.get('volume', 0)}."
+    if action.startswith("shuffle"):
+        return "Shuffle on." if now.get("shuffle") else "Shuffle off."
+    if action.startswith("repeat"):
+        return {"one": "Repeating this song.", "all": "Repeat on."}.get(now.get("repeat"), "Repeat off.")
+    if action == "everywhere":
+        return "Playing everywhere."
+    if action == "whats_playing":
+        if now.get("state") != "playing" or not now.get("title"):
+            return f"Nothing's playing in {the}{room}."
+        who = f" by {now['artist']}" if now.get("artist") else ""
+        return f"{now['title']}{who}, in {the}{room}."
+    return "Done."
+
+
+def card(now: dict) -> dict:
+    """The small now-playing card in the chat (tapping it opens the Music app)."""
+    return {"music": 1, "title": now.get("container") or now.get("title") or "Sonos",
+            "line": now.get("title") if now.get("container") else now.get("artist", ""),
+            "room": now.get("room", ""), "art": now.get("art", ""), "state": now.get("state", "")}

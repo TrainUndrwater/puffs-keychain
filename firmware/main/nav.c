@@ -7,6 +7,7 @@
 #include "wake.h"
 #include "voices.h"
 #include "watch.h"
+#include "music.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -198,9 +199,11 @@ static void panel_opened(lv_anim_t *a)
     anim_clock_log("panel slide");
 }
 static void pals_closed(void);
+static lv_obj_t *s_music;   // the Music app's panel (music.c fills it), made on first open
 static void panel_closed(lv_anim_t *a)
 {
     if (a->var == s_pals) pals_closed();   // a panel, not a screen: no SCREEN_UNLOADED ever came
+    if (s_music && a->var == s_music) music_hidden();   // its pictures go back to PSRAM
     lv_obj_add_flag(a->var, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_style_translate_y(a->var, 0, 0);
     sprites_hold(HOLD_PANEL, false);
@@ -469,7 +472,7 @@ static void theme_toggle(void);
 #define A_INK     0xF3EDE4
 #define A_MUTED   0x8A847C
 #define A_GREEN   0x34D36B
-enum { TILE_CHAT, TILE_PALS, TILE_SETTINGS, TILE_CAMERA, TILE_THEME, TILE_REC, TILE_WATCH, TILES_N };
+enum { TILE_CHAT, TILE_PALS, TILE_SETTINGS, TILE_CAMERA, TILE_THEME, TILE_REC, TILE_WATCH, TILE_MUSIC, TILES_N };
 
 static lv_obj_t *s_pal_tile_img;
 static lv_obj_t *s_pal_tile_face;
@@ -493,6 +496,7 @@ static void apps_became_panel(void)
 // every button squishes when pressed and springs back with a little overshoot: ui_press.c
 
 static void tile_open(int which);
+static void music_open_panel(void);
 static void tile_open_timer(lv_timer_t *t)
 {
     int which = (int)(intptr_t)lv_timer_get_user_data(t);
@@ -517,13 +521,14 @@ static void tile_open(int which)
     case TILE_PALS: open_pals(); break;
     case TILE_SETTINGS: m_show(0); go(s_settings, LV_SCR_LOAD_ANIM_NONE); break;   // always the top list
     case TILE_WATCH: go(s_home, LV_SCR_LOAD_ANIM_NONE); watch_open_list(); break;
+    case TILE_MUSIC: music_open_panel(); break;
     case TILE_THEME: theme_toggle(); break;
     case TILE_REC: audio_set_ambient_saved(!audio_ambient_enabled()); rec_tile_refresh(); break;
     default: break;
     }
 }
 
-extern const lv_image_dsc_t icon_chat, icon_pals, icon_settings, icon_watch;
+extern const lv_image_dsc_t icon_chat, icon_pals, icon_settings, icon_watch, icon_music;
 static lv_obj_t *s_apps_grid;   // the app icons: scrolls up when there are more rows than fit
 #define APP_LABEL_FONT (&inter_regular_28)    // tile names: Regular 28, one size above the chat (owner, 11 Dec 8:00)
 static lv_obj_t *icon_tile(int i, int cx, int cy, const lv_image_dsc_t *img, const char *name)
@@ -694,6 +699,7 @@ static void build_apps(void)
     icon_tile(TILE_PALS, APPS_COL(1), APPS_ROW(0) + APPS_GRID_Y, &icon_pals, "Pals");
     icon_tile(TILE_SETTINGS, APPS_COL(2), APPS_ROW(0) + APPS_GRID_Y, &icon_settings, "Settings");
     lv_obj_t *watch = icon_tile(TILE_WATCH, APPS_COL(0), APPS_ROW(1) + APPS_GRID_Y, &icon_watch, "Watching");
+    icon_tile(TILE_MUSIC, APPS_COL(1), APPS_ROW(1) + APPS_GRID_Y, &icon_music, "Music");   // Sonos (owner, 11 Dec 7:36)
     // Incognito: a big pill, as tall as Watching's Change / Looks good buttons
     // (56 px), 40 px glyph, 26 px label; 30 px under the status row and 30 px
     // above the icons (owner, 10 Dec)
@@ -1919,7 +1925,7 @@ static void chat_restore_once(void)
         if (card) {   // a weather answer: the card again, as it was shown
             chat_unescape(card);
             crow = chat_row(KIND_CARD);
-            if (!weather_card_create(crow, card)) { lv_obj_delete(crow); crow = NULL; }
+            if (!(music_card_json(card) ? music_card_create(crow, card) : weather_card_create(crow, card))) { lv_obj_delete(crow); crow = NULL; }
         }
         if (!crow) bubble(claude, false);
         restored++;
@@ -2386,6 +2392,7 @@ bool nav_show(const char *what)
 
     else if (!strcmp(what, "settings")) tile_open(TILE_SETTINGS);
     else if (!strcmp(what, "sound")) { tile_open(TILE_SETTINGS); m_show(3 /* MP_SOUND */); lv_obj_scroll_to_y(s_set_scroll, 260, LV_ANIM_OFF); }
+    else if (!strcmp(what, "music")) { bsp_display_unlock(); nav_home(); bsp_display_lock(-1); music_open_panel(); }
     else if (!strcmp(what, "watching")) { bsp_display_unlock(); nav_home(); bsp_display_lock(-1); tile_open(TILE_WATCH); }
     else ok = false;
     bsp_display_unlock();
@@ -2537,7 +2544,7 @@ void nav_chat_weather(const char *json)
         s_live_dots = NULL;
     }
     lv_obj_t *row = chat_row(KIND_CARD);
-    lv_obj_t *card = weather_card_create(row, json);
+    lv_obj_t *card = music_card_json(json) ? music_card_create(row, json) : weather_card_create(row, json);
     if (!card) lv_obj_delete(row);
     else {
         if (!s_card_preview) {   // an answer's card: kept with the answer in the history
@@ -3476,6 +3483,70 @@ static void theme_toggle(void)
     theme_apply_all();
 }
 
+// ---------------------------------------------------------------- Music
+// A panel like Settings (music.c draws it). Its own finger code pages left and
+// right; up and down come here: the drawer rises over Music and the chat comes
+// down over it, following the finger like on home (owner, 11 Dec 7:35).
+static void music_open_panel(void)   // display lock held
+{
+    if (!s_music) {
+        s_music = new_screen();
+        music_build(s_music);
+    }
+    stop_settle(SHEET_CHAT);
+    apply_sheet(SHEET_CHAT, 0);   // from the chat's card: the chat makes way
+    music_shown();
+    go(s_music, LV_SCR_LOAD_ANIM_NONE);
+}
+void nav_open_music(void)
+{
+    bsp_display_lock(-1);
+    music_open_panel();
+    bsp_display_unlock();
+}
+bool nav_music_open(void) { return s_music && s_panel == s_music; }
+
+// phase 0: the finger started up or down (dy's sign), 1: it moved, 2: let go (v px/ms, + = down).
+// Called from music.c's timer, in the LVGL task.
+static int s_music_sheet = -1;
+void nav_music_sheet(int phase, int dy, float v)
+{
+    if (phase == 0) {
+        s_music_sheet = dy > 0 ? SHEET_CHAT : SHEET_TRAY;
+        stop_settle(s_music_sheet);
+        if (s_music_sheet == SHEET_CHAT) {
+            scroll_newest();   // open at the newest, as from home
+            lv_obj_add_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_move_foreground(s_chat_sheet);
+            chat_touched();
+        } else {
+            lv_obj_move_foreground(s_apps);
+        }
+        s_drag = s_music_sheet == SHEET_CHAT ? DRAG_CHAT : DRAG_TRAY;   // no "half open" fix-up meanwhile
+        s_base = 0;
+    }
+    if (s_music_sheet < 0) return;
+    float raw = (s_music_sheet == SHEET_CHAT ? dy : -dy) / 466.0f;
+    if (phase < 2) { apply_sheet(s_music_sheet, rubber(raw)); return; }
+    float toward = s_music_sheet == SHEET_CHAT ? v : -v;
+    bool open = gp_project(s_v[s_music_sheet] * SHEET_D, toward) > SHEET_D / 2;
+    settle_v(s_music_sheet, open, toward);
+    s_drag = DRAG_NONE;
+    s_music_sheet = -1;
+}
+
+// once the chat or the drawer has fully come over Music, Music steps aside
+static void music_panel_tick(void)
+{
+    if (!s_music || lv_obj_has_flag(s_music, LV_OBJ_FLAG_HIDDEN) || s_drag != DRAG_NONE) return;
+    if (s_panel == s_music && s_v[SHEET_CHAT] >= 0.999f && !gp_spring_running(&s_v[SHEET_CHAT])) {
+        panel_close_now();               // the chat is on top now, as if opened from home
+        apply_sheet(SHEET_CHAT, 1.0f);   // (keeps the pal covered under it)
+    } else if (s_panel != s_music && !gp_spring_running(s_music) && !gp_spring_running(&s_v[SHEET_TRAY])) {
+        panel_closed(&(lv_anim_t){ .var = s_music });   // the drawer took over (apps_became_panel)
+    }
+}
+
 void nav_init(lv_obj_t *home)
 {
     TaskHandle_t lv = xTaskGetHandle("lvgl");
@@ -3563,6 +3634,7 @@ void nav_tick(void)
     live_tick();
     chat_idle_tick();
     screens_idle_tick();
+    music_panel_tick();
     // a sheet never stays half open: no finger on it and no spring running
     // means a lost release (owner's drawer stuck half way, 9 Dec)
     if (s_drag == DRAG_NONE)

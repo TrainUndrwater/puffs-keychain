@@ -1,0 +1,401 @@
+"""The Music app's bridge side (puffs_sonos): controls, recents logging/dedupe/replay,
+service detection, room selection, album art and the voice paths. A pretend set of
+Sonos speakers answers the SOAP calls; no network, made-up rooms and playlists."""
+import html
+import json
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import puffs_sonos as ps  # noqa: E402
+
+SPOT_URI = "x-rincon-cpcontainer:1006206cspotify%3aplaylist%3a37i9dQZF1?sid=12&flags=8300&sn=1"
+APPLE_URI = "x-rincon-cpcontainer:1006206cplaylist%3apl.u-abc?sid=204&flags=8300&sn=2"
+ALBUM_URI = "x-rincon-cpcontainer:1004206calbum%3a1440?sid=204&flags=8300&sn=2"
+
+
+def didl(title, cls="object.container.playlistContainer", art="/getaa?s=1&u=x", creator="", album="", desc=""):
+    return ('<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+            'xmlns:r="urn:schemas-rincon-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
+            f'<item id="1" parentID="-1"><dc:title>{html.escape(title)}</dc:title><upnp:class>{cls}</upnp:class>'
+            f'<dc:creator>{html.escape(creator)}</dc:creator><upnp:album>{html.escape(album)}</upnp:album>'
+            f'<upnp:albumArtURI>{html.escape(art)}</upnp:albumArtURI><desc>{desc}</desc></item></DIDL-Lite>')
+
+
+TOPOLOGY = ('<ZoneGroupState><ZoneGroups>'
+            '<ZoneGroup Coordinator="RINCON_K" ID="g1"><ZoneGroupMember UUID="RINCON_K" '
+            'Location="http://10.9.9.11:1400/xml/device_description.xml" ZoneName="Kitchen"/></ZoneGroup>'
+            '<ZoneGroup Coordinator="RINCON_L" ID="g2"><ZoneGroupMember UUID="RINCON_L" '
+            'Location="http://10.9.9.12:1400/xml/device_description.xml" ZoneName="Living Room"/>'
+            '<ZoneGroupMember UUID="RINCON_S" Location="http://10.9.9.13:1400/xml/device_description.xml" '
+            'ZoneName="Living Room" Invisible="1"/></ZoneGroup>'
+            '</ZoneGroups></ZoneGroupState>')
+
+
+class FakeSonos:
+    """Answers like the speakers would; records every call."""
+    def __init__(self):
+        self.calls = []
+        self.state = {"10.9.9.11": "STOPPED", "10.9.9.12": "PLAYING"}
+        self.mode = {"10.9.9.11": "NORMAL", "10.9.9.12": "NORMAL"}
+        self.vol = {"10.9.9.11": 20, "10.9.9.12": 30}
+        self.favs = [("Kids Dance Party", APPLE_URI), ("Road Trip", SPOT_URI)]
+
+    def __call__(self, method, url, body=None, headers=None, timeout=2.0):
+        ip = re.match(r"http://([\d.]+)", url).group(1)
+        if method == "GET":
+            return (200, b"JPEGDATA", {}) if "getaa" in url else (404, b"", {})
+        if method == "SUBSCRIBE":
+            self.calls.append((ip, "SUBSCRIBE", headers))
+            return 200, b"", {"SID": f"uuid:sub-{ip}"}
+        action = headers["SOAPACTION"].strip('"').split("#")[1]
+        args = dict(re.findall(r"<(\w+)>(.*?)</\1>", body.decode().split(f"<u:{action}", 1)[1]))
+        self.calls.append((ip, action, args))
+        out = {}
+        if action == "GetZoneGroupState":
+            out = {"ZoneGroupState": TOPOLOGY}
+        elif action == "GetTransportInfo":
+            out = {"CurrentTransportState": self.state[ip]}
+        elif action == "GetPositionInfo":
+            out = {"TrackMetaData": didl("Happy Song", "object.item.audioItem.musicTrack", creator="The Bands",
+                                         album="Sunny"), "TrackURI": "x-sonos-http:t1"}
+        elif action == "GetMediaInfo":
+            out = {"CurrentURI": "x-rincon-queue:RINCON_L#0", "CurrentURIMetaData": ""}
+        elif action == "GetTransportSettings":
+            out = {"PlayMode": self.mode[ip]}
+        elif action == "SetPlayMode":
+            self.mode[ip] = args["NewPlayMode"]
+        elif action == "Play":
+            self.state[ip] = "PLAYING"
+        elif action == "Pause":
+            self.state[ip] = "PAUSED_PLAYBACK"
+        elif action == "GetVolume":
+            out = {"CurrentVolume": str(self.vol[ip])}
+        elif action == "SetVolume":
+            self.vol[ip] = int(args["DesiredVolume"])
+        elif action == "Browse":
+            items = "".join(
+                f'<item id="FV:2/{i}"><dc:title>{t}</dc:title><res>{html.escape(u)}</res>'
+                f'<r:resMD>{html.escape(didl(t))}</r:resMD><upnp:albumArtURI>/getaa?f={i}</upnp:albumArtURI></item>'
+                for i, (t, u) in enumerate(self.favs))
+            out = {"Result": '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:'
+                             'metadata-1-0/upnp/" xmlns:r="urn:schemas-rincon-com:metadata-1-0/" xmlns="urn:schemas-'
+                             f'upnp-org:metadata-1-0/DIDL-Lite/">{items}</DIDL-Lite>'}
+        inner = "".join(f"<{k}>{html.escape(v)}</{k}>" for k, v in out.items())
+        return 200, (f'<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>'
+                     f'<u:{action}Response xmlns:u="x">{inner}</u:{action}Response></s:Body></s:Envelope>').encode(), {}
+
+    def actions(self, ip=None):
+        return [a for i, a, _ in self.calls if ip in (None, i)]
+
+
+def bmp(w, h, rgb=(255, 0, 0)):
+    import struct
+    row = (w * 3 + 3) & ~3
+    data = b"".join(bytes([rgb[2], rgb[1], rgb[0]]) * w + b"\0" * (row - w * 3) for _ in range(h))
+    return b"BM" + struct.pack("<IHHI", 54 + len(data), 0, 0, 54) + \
+        struct.pack("<IiiHHIIiiII", 40, w, h, 1, 24, 0, len(data), 0, 0, 0, 0) + data
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.fake = FakeSonos()
+        self.t = [1000.0]
+        self.logs = []
+        self.s = ps.Sonos({"sonos_hosts": ["10.9.9.11"]}, self.logs.append, http=self.fake, discover=lambda: [],
+                          state_path=Path(self.tmp.name) / "music.json", clock=lambda: self.t[0],
+                          images=lambda data, size, via: bmp(size, size))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+
+class Rooms(Base):
+    def test_topology_skips_invisible_satellites(self):
+        names = [z["name"] for z in self.s.topology()]
+        self.assertEqual(names, ["Kitchen", "Living Room"])
+        self.assertEqual(self.s.zone("living")["ip"], "10.9.9.12")   # loosely, by part of the name
+
+    def test_topology_is_cached(self):
+        self.s.topology()
+        n = self.fake.actions().count("GetZoneGroupState")
+        self.s.topology()
+        self.assertEqual(self.fake.actions().count("GetZoneGroupState"), n)
+        self.t[0] += 31
+        self.s.topology()
+        self.assertEqual(self.fake.actions().count("GetZoneGroupState"), n + 1)
+
+    def test_select_room_is_saved(self):
+        self.s.select("kitchen")
+        self.assertEqual(self.s.room()["name"], "Kitchen")
+        saved = json.loads((Path(self.tmp.name) / "music.json").read_text())
+        self.assertEqual(saved["room"], "Kitchen")
+        with self.assertRaises(ps.SonosError):
+            self.s.select("Garage")
+
+    def test_room_defaults_to_one_playing(self):
+        self.s.poll(self.s.zone("Living Room"))
+        self.assertEqual(self.s.room()["name"], "Living Room")
+
+    def test_everywhere_joins_the_others(self):
+        self.s.select("Kitchen")
+        self.s.act("everywhere")
+        join = [(i, a) for i, a, a2 in self.fake.calls if a == "SetAVTransportURI"]
+        self.assertIn(("10.9.9.12", "SetAVTransportURI"), join)
+        args = [c[2] for c in self.fake.calls if c[1] == "SetAVTransportURI"][0]
+        self.assertEqual(args["CurrentURI"], "x-rincon:RINCON_K")
+
+
+class Controls(Base):
+    def setUp(self):
+        super().setUp()
+        self.s.select("Kitchen")
+
+    def test_play_pause_toggle_next(self):
+        self.assertEqual(self.s.act("play")["state"], "playing")
+        self.assertEqual(self.s.act("pause")["state"], "paused")
+        self.assertEqual(self.s.act("toggle")["state"], "playing")
+        self.s.act("next")
+        self.assertIn("Next", self.fake.actions("10.9.9.11"))
+
+    def test_volume_set_up_down_clamped(self):
+        self.assertEqual(self.s.act("vol", "55")["volume"], 55)
+        self.assertEqual(self.s.act("volume_up")["volume"], 61)
+        self.assertEqual(self.s.act("volume_down", 100)["volume"], 0)
+        self.assertEqual(self.s.act("vol", "300")["volume"], 100)
+
+    def test_shuffle_and_repeat_modes(self):
+        now = self.s.act("shuffle", "1")
+        self.assertTrue(now["shuffle"])
+        self.assertEqual(now["repeat"], "off")
+        now = self.s.act("repeat", "all")
+        self.assertEqual(self.fake.mode["10.9.9.11"], "SHUFFLE")
+        now = self.s.act("repeat", "one")
+        self.assertEqual((now["shuffle"], now["repeat"]), (True, "one"))
+        self.assertEqual(self.fake.mode["10.9.9.11"], "SHUFFLE_REPEAT_ONE")
+        now = self.s.act("shuffle_off")
+        self.assertEqual(self.fake.mode["10.9.9.11"], "REPEAT_ONE")
+        with self.assertRaises(ps.SonosError):
+            self.s.act("repeat", "twice")
+
+    def test_now_playing_fields(self):
+        now = self.s.now_playing()
+        self.assertEqual((now["room"], now["title"], now["artist"], now["album"]),
+                         ("Kitchen", "Happy Song", "The Bands", "Sunny"))
+        self.assertTrue(now["art"])   # an id the keychain asks /music/art for
+        self.assertIn(now["art"], self.s.art_urls)
+        self.assertTrue(self.s.art_urls[now["art"]].startswith("http://10.9.9.11:1400/getaa"))
+
+    def test_unknown_room_or_action(self):
+        with self.assertRaises(ps.SonosError):
+            self.s.act("play", room="Attic")
+        with self.assertRaises(ps.SonosError):
+            self.s.act("dance")
+
+
+class Services(unittest.TestCase):
+    def test_service_detection(self):
+        self.assertEqual(ps.service_of(SPOT_URI), "spotify")
+        self.assertEqual(ps.service_of(APPLE_URI), "apple")
+        self.assertEqual(ps.service_of("x-rincon-cpcontainer:abc", "<desc>SA_RINCON52231_X_#Svc52231-0-Token</desc>"),
+                         "apple")
+        self.assertEqual(ps.service_of("x-rincon-cpcontainer:abc", "<desc>SA_RINCON3079_X_#Svc3079-0-Token</desc>"),
+                         "spotify")
+        self.assertEqual(ps.service_of("x-file-cifs://nas/x.mp3"), "other")
+
+    def test_kind_detection(self):
+        self.assertEqual(ps.kind_of(APPLE_URI, "object.container.playlistContainer"), "playlist")
+        self.assertEqual(ps.kind_of(ALBUM_URI), "album")
+        self.assertEqual(ps.kind_of("x-x", "object.container.album.musicAlbum"), "album")
+        self.assertEqual(ps.kind_of("x-sonosapi-stream:s123?sid=254"), "station")
+
+    def test_play_modes_round_trip(self):
+        for flags, mode in ps.PLAY_MODES.items():
+            self.assertEqual(ps.MODE_FLAGS[mode], flags)
+
+
+class Recents(Base):
+    def event(self, ip, uri, title, state="PLAYING"):
+        lc = ('<Event xmlns="urn:schemas-upnp-org:metadata-1-0/AVT/" xmlns:r="urn:schemas-rincon-com:metadata-1-0/">'
+              f'<InstanceID val="0"><TransportState val="{state}"/>'
+              f'<r:EnqueuedTransportURI val="{html.escape(uri)}"/>'
+              f'<r:EnqueuedTransportURIMetaData val="{html.escape(didl(title))}"/></InstanceID></Event>')
+        body = ('<e:propertyset xmlns:e="urn:schemas-upnp-org:event-1-0"><e:property><LastChange>'
+                f'{html.escape(lc)}</LastChange></e:property></e:propertyset>').encode()
+        self.s.on_notify(f"uuid:sub-{ip}", body)
+
+    def setUp(self):
+        super().setUp()
+        self.s.event_url = "http://10.9.9.2:5000/sonos"
+        for z in self.s.topology():
+            self.s.subscribe(z)
+
+    def test_subscription_has_callback(self):
+        sub = [h for i, a, h in self.fake.calls if a == "SUBSCRIBE"][0]
+        self.assertEqual(sub["CALLBACK"], "<http://10.9.9.2:5000/sonos>")
+
+    def test_new_playlist_is_logged_newest_first_and_deduped(self):
+        self.event("10.9.9.11", APPLE_URI, "Kids Dance Party")
+        self.t[0] += 60
+        self.event("10.9.9.12", SPOT_URI, "Road Trip")
+        self.event("10.9.9.12", SPOT_URI, "Road Trip")     # the same event again: no new entry
+        titles = [r["title"] for r in self.s.state["recents"]]
+        self.assertEqual(titles, ["Road Trip", "Kids Dance Party"])
+        self.t[0] += 60
+        self.event("10.9.9.11", SPOT_URI, "Road Trip")     # played again elsewhere: moves to the top once
+        self.event("10.9.9.12", APPLE_URI, "Kids Dance Party")
+        titles = [r["title"] for r in self.s.state["recents"]]
+        self.assertEqual(titles, ["Kids Dance Party", "Road Trip"])
+        rec = self.s.state["recents"][0]
+        self.assertEqual((rec["kind"], rec["service"]), ("playlist", "apple"))
+        self.assertIn("Kids Dance Party", rec["meta"])     # enough to play it again
+        saved = json.loads((Path(self.tmp.name) / "music.json").read_text())
+        self.assertEqual(len(saved["recents"]), 2)
+
+    def test_capped(self):
+        for i in range(40):
+            self.event("10.9.9.11", f"x-rincon-cpcontainer:1006206cplaylist{i}?sid=204", f"List {i}")
+        self.assertEqual(len(self.s.state["recents"]), ps.RECENTS_MAX)
+        self.assertEqual(self.s.state["recents"][0]["title"], "List 39")
+
+    def test_unknown_sid_ignored(self):
+        self.s.on_notify("uuid:someone-else", b"<x/>")
+        self.assertEqual(self.s.state["recents"], [])
+
+    def test_replay_queues_the_container_in_the_selected_room(self):
+        self.event("10.9.9.12", SPOT_URI, "Road Trip")
+        rid = self.s.state["recents"][0]["id"]
+        self.s.select("Kitchen")
+        self.fake.calls.clear()
+        entry, now = self.s.play_recent(rid=rid)
+        acts = self.fake.actions("10.9.9.11")
+        for a in ("RemoveAllTracksFromQueue", "AddURIToQueue", "SetAVTransportURI", "Play"):
+            self.assertIn(a, acts)
+        self.assertLess(acts.index("AddURIToQueue"), acts.index("Play"))
+        add = [c[2] for c in self.fake.calls if c[1] == "AddURIToQueue"][0]
+        self.assertEqual(html.unescape(add["EnqueuedURI"]), SPOT_URI)
+        setu = [c[2] for c in self.fake.calls if c[1] == "SetAVTransportURI"][0]
+        self.assertEqual(setu["CurrentURI"], "x-rincon-queue:RINCON_K#0")
+        self.assertEqual(now["room"], "Kitchen")
+
+    def test_station_plays_directly(self):
+        self.s.select("Kitchen")
+        self.s.play_entry({"uri": "x-sonosapi-stream:s1?sid=254", "meta": "", "title": "Radio",
+                           "kind": "station", "service": "other"}, self.s.room())
+        self.assertNotIn("AddURIToQueue", self.fake.actions())
+
+    def test_seeded_from_favorites_when_empty(self):
+        rec = self.s.recents()
+        self.assertEqual([r["title"] for r in rec], ["Kids Dance Party", "Road Trip"])
+        self.assertEqual(rec[1]["service"], "spotify")
+        out = self.s.recents_out()
+        self.assertEqual(out["items"][0]["ago"], "Favorite")
+
+    def test_find_by_loose_name(self):
+        self.s.recents()
+        self.assertEqual(self.s.find("the dance party playlist")["title"], "Kids Dance Party")
+        self.assertIsNone(self.s.find("jazz"))
+
+    def test_recents_out_marks_the_one_playing(self):
+        self.event("10.9.9.12", SPOT_URI, "Road Trip")
+        self.t[0] += 7200
+        self.s.select("Living Room")
+        out = self.s.recents_out()
+        self.assertEqual(out["room"], "Living Room")
+        self.assertTrue(out["items"][0]["playing"])
+        self.assertEqual(out["items"][0]["ago"], "2 h ago")
+
+
+class Art(Base):
+    def test_rgb565_sizes(self):
+        aid = self.s.art_id("http://10.9.9.11:1400/getaa?s=1&u=x")
+        self.assertEqual(len(self.s.art(aid, "140")), 140 * 140 * 2)
+        self.assertEqual(len(self.s.art(aid, "64")), 64 * 64 * 2)
+        bg = self.s.art(aid, "bg")
+        self.assertEqual(len(bg), 156 * 156 * 2)
+        red = self.s.art(aid, "64")[:2]
+        self.assertEqual(int.from_bytes(red, "little"), 0xF800)           # little-endian RGB565
+        self.assertLess(int.from_bytes(bg[:2], "little") >> 11, 31)        # the backdrop is dimmed
+
+    def test_unknown_id_or_size(self):
+        self.assertIsNone(self.s.art("nope", "140"))
+        aid = self.s.art_id("http://10.9.9.11:1400/getaa?s=1")
+        self.assertIsNone(self.s.art(aid, "999"))
+
+    def test_bmp_reader_top_down_and_bottom_up(self):
+        w, h, px = ps.read_bmp(bmp(3, 2, (1, 2, 3)))
+        self.assertEqual((w, h, px[0]), (3, 2, (1, 2, 3)))
+
+
+class Voice(Base):
+    def test_fast_commands(self):
+        for said, act in (("Pause", "pause"), ("pause the music.", "pause"), ("Next!", "next"),
+                          ("skip this song", "next"), ("Louder", "volume_up"), ("turn it down please", "volume_down"),
+                          ("What's playing?", "whats_playing"), ("resume", "play")):
+            self.assertEqual(ps.fast_command(said), act, said)
+        for said in ("pause my mail watch", "what's the next step", "play the dance party playlist", "louder than that?"
+                     " no", "stop"):
+            self.assertIsNone(ps.fast_command(said), said)
+
+    def test_spoken_lines(self):
+        now = {"room": "Kitchen", "container": "Kids Dance Party", "title": "Happy Song", "artist": "The Bands",
+               "state": "playing", "volume": 40, "shuffle": True, "repeat": "one"}
+        self.assertEqual(ps.spoken("play_recent", now), "Kids Dance Party, playing in the Kitchen.")
+        self.assertEqual(ps.spoken("pause", now), "Paused in the Kitchen.")
+        self.assertEqual(ps.spoken("volume_up", now), "Volume 40.")
+        self.assertEqual(ps.spoken("whats_playing", now), "Happy Song by The Bands, in the Kitchen.")
+        self.assertEqual(ps.spoken("repeat_one", now), "Repeating this song.")
+        self.assertEqual(ps.spoken("whats_playing", dict(now, state="paused")), "Nothing's playing in the Kitchen.")
+
+    def test_card(self):
+        c = ps.card({"room": "Kitchen", "container": "Kids Dance Party", "title": "Happy Song", "art": "abc"})
+        self.assertEqual((c["music"], c["title"], c["line"], c["room"], c["art"]),
+                         (1, "Kids Dance Party", "Happy Song", "Kitchen", "abc"))
+
+    def test_tool_one_round_trip(self):
+        import puffs_tools
+        tools = puffs_tools.Tools.__new__(puffs_tools.Tools)
+        tools.sonos = self.s
+        tools.log_activity = lambda *a: None
+        self.s.recents()
+        out, err = tools.run("music", {"action": "play_recent", "room": "kitchen", "query": "dance party",
+                                       "volume": 0})
+        self.assertFalse(err, out)
+        self.assertEqual(out, "Kids Dance Party, playing in the Kitchen.")
+        self.assertEqual(tools.music_said, out)
+        self.assertEqual(tools.music_card["room"], "Kitchen")
+        out, err = tools.run("music", {"action": "play_recent", "room": "", "query": "polka", "volume": 0})
+        self.assertTrue(err)
+        self.assertIsNone(tools.music_said)
+
+    def test_tool_definition(self):
+        import puffs_tools
+        d = next(t for t in puffs_tools.TOOL_DEFS if t["name"] == "music")
+        self.assertIn("play_recent", d["input_schema"]["properties"]["action"]["enum"])
+
+
+class BridgeRoutes(unittest.TestCase):
+    """The keychain's routes go through the same token check as Watching."""
+    SRC = (Path(__file__).resolve().parents[1] / "puffs_bridge.py").read_text()
+
+    def test_routes_need_the_token(self):
+        i = self.SRC.index("def do_GET")
+        get = self.SRC[i:self.SRC.index("def do_POST", i)]
+        self.assertLess(get.index("if not self._authorized()"), get.index('path.startswith("/music")'))
+        j = self.SRC.index("if self.path.partition(\"?\")[0] in MUSIC_POST")
+        self.assertIn("if not self._authorized()", self.SRC[j:j + 200])
+
+    def test_brain_ends_the_turn_after_music(self):
+        self.assertIn('all(c.name == "music" for c in calls)', self.SRC)
+        self.assertIn("yield \"say\", music", self.SRC)
+
+    def test_test_bridge_has_no_sonos(self):
+        self.assertIn('if cfg.get("sonos") and not TEST_ONLY:', self.SRC)
+
+
+if __name__ == "__main__":
+    unittest.main()

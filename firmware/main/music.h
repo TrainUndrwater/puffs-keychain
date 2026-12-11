@@ -1,0 +1,24 @@
+// Music: the Sonos speakers at home, through the Mac bridge (companion/puffs_sonos.py).
+//
+// An app in the drawer (after Watching), a panel on home like Settings. Three pages
+// side by side, dots at the bottom, the page follows the finger left and right:
+//   Speakers (left)  -  Now playing (middle, where it opens)  -  Recent (right)
+// Up and down are never Music's: a swipe up brings the app drawer over it and a
+// swipe down brings the chat, as on every screen (owner, 11 Dec 7:35). A list that
+// is scrolled away from its end scrolls first.
+// Waking the keychain while a speaker is playing opens it on Now playing.
+// Asking by voice ("pause", "play the dance party playlist in the kitchen") answers
+// with a small now-playing card in the chat; a tap on it opens Music.
+#pragma once
+#include <stdbool.h>
+#include "lvgl.h"
+
+void music_init(void);                 // after Wi-Fi: starts the worker (no polling until needed)
+void music_build(lv_obj_t *panel);     // nav: fills the panel once (display lock held)
+void music_shown(void);                // nav: the panel is opening (display lock held): Now playing, fresh data
+void music_hidden(void);               // nav: the panel went away (display lock held): pictures freed
+void music_tick(void);                 // main loop: applies what the worker fetched (takes the display lock)
+void music_on_wake(void);              // the screen woke: if a speaker is playing, open Now playing
+// the chat's card for a music answer (frame 'F' with "music"): NULL if json isn't one
+lv_obj_t *music_card_create(lv_obj_t *parent, const char *json);
+bool music_card_json(const char *json);   // is this card JSON a music card?

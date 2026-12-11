@@ -8,6 +8,7 @@ entries:
     avatar (extram_bss)
     nav (extram_bss)
     watch (extram_bss)
+    music (extram_bss)
     talk (extram_bss)
     mac_status (extram_bss)
     sprites (extram_bss)
