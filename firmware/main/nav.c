@@ -972,6 +972,7 @@ static void pal_free(int i)
     for (int k = 0; k < PAL_STEPS; k++)
         if (s_pal_px[i][k]) { lv_image_cache_drop(s_pal_px[i][k]); heap_caps_free(s_pal_px[i][k]); s_pal_px[i][k] = NULL; }
 }
+static bool s_pals_open;   // the picker is on screen: its pictures are wanted
 static int pal_dist(int i)
 {
     int d = (i - s_pal_i + PALS_N) % PALS_N;
@@ -980,7 +981,10 @@ static int pal_dist(int i)
 static bool pal_wanted(int i)
 {
     int d = pal_dist(i);
-    return d <= 1 || (d == 2 && heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > 1100 * 1024);
+    // the middle one and its neighbours only, and only while the picker is open: two
+    // more (~550 KB) plus everything kept after leaving ran PSRAM out, and LVGL halts
+    // on a failed allocation, holding the screen (the 6:27 and 6:37 freezes, 11 Dec)
+    return s_pals_open && d <= 1;
 }
 static void pal_prep_task(void *arg)
 {
@@ -1250,6 +1254,7 @@ static void pals_choose_cb(lv_event_t *e)
     }
 }
 
+static void pals_unloaded_cb(lv_event_t *e);
 static void build_pals(void)
 {
     s_pals = new_screen();
@@ -1286,6 +1291,7 @@ static void build_pals(void)
     lv_obj_move_foreground(s_pal_title);   // the name always draws above the pictures
     lv_obj_t *bar = box(s_pals, 90, 4, 2, 0x6A6662);
     at(bar, 233, 458);
+    lv_obj_add_event_cb(s_pals, pals_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
     lv_obj_add_event_cb(s_pals, pals_swipe_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(s_pals, pals_swipe_cb, LV_EVENT_RELEASED, NULL);
     lv_obj_add_event_cb(s_pals, pals_swipe_cb, LV_EVENT_PRESSING, NULL);
@@ -1309,8 +1315,23 @@ static void open_pals(void)
     s_pal_i = 0;
     for (int i = 0; i < PALS_N; i++)
         if (strcmp(sprites_pal(), PAL_DIR[i]) == 0) s_pal_i = i;
+    s_pals_open = true;
     pals_show();
     go(s_pals, LV_SCR_LOAD_ANIM_NONE);
+}
+
+// leaving the picker gives all its pictures back (~825 KB of PSRAM): they were kept
+// for good before, and the next big allocation (a backdrop, a screenshot, LVGL's
+// own) could then fail
+static void pals_unloaded_cb(lv_event_t *e)
+{
+    (void)e;
+    s_pals_open = false;
+    for (int k = 0; k < 3; k++) lv_image_set_src(s_pal_img[k], NULL);
+    for (int i = 0; i < PALS_MAX; i++) pal_free(i);
+    ESP_LOGI("nav", "pals: closed, pictures freed (PSRAM free %u KB, largest %u KB)",
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
 }
 
 // -------------------------------------------------------------- notetaker

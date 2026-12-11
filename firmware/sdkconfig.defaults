@@ -104,3 +104,4 @@ CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 # the system event task (Wi-Fi and IP events, sync.c's handler) had 232 bytes of its
 # 2304-byte stack left in the 10 Dec soak test: more headroom
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=3584
+CONFIG_LV_ASSERT_HANDLER_INCLUDE="../../../../main/lv_assert_trap.h"
