@@ -863,6 +863,13 @@ static void player_task(void *arg)
                 heap_caps_free(bounce);
                 bounce = NULL;
             }
+            // a fade cut short by a cover or hold: its ~180 KB snapshot goes back now, not
+            // whenever the pal next runs (Music re-open was 184 KB short, 11 Dec 1:24)
+            if (fade_from) {
+                heap_caps_free(fade_from);
+                fade_from = NULL;
+                fade_left = 0;
+            }
             if (!s_paused && s_hold == SPRITES_HOLD_TALK) {
                 talk_step(&slot);
                 vTaskDelay(pdMS_TO_TICKS(30));   // ~30 fps bars (was 80 ms: ~10 fps, owner 9 Dec)
