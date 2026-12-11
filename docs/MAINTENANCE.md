@@ -53,12 +53,15 @@ How a change reaches the keychain (owner, 11 Dec 6:37; replaces the per-topic te
 | 7 | Invites ask "Should I accept on your behalf?" | Needs a bridge restart | Waiting |
 | 8 | A draft turn with no words adds nothing and stops listening | 6:26 PM | Waiting |
 | 9 | Picking a chime shows only the dots until it plays | 6:26 PM | Waiting |
-| 10-15 | Chat-only Watching (merged into dev from feature/chat-only-watching): needs a bridge restart with its flash | - | Not flashed |
+| 10 | A side-button press that stops listening ends the conversation: the falling notes, then nothing listens again until you press or say Hey Puff | 6:41 PM | Waiting |
+| 11 | Messages left alone a minute slides away to the pal by itself, with no sound | 6:41 PM | Waiting |
+| 12-17 | Chat-only Watching (merged into dev from feature/chat-only-watching): needs a bridge restart with its flash | - | Not flashed |
 
 ## Flash changelog
 
 | When | Commit | What changed | Tests |
 |---|---|---|---|
+| 11 Dec 6:41 PM | fix/boot-end-idle-close 5277f3b (dev before chat-only Watching) | A press that stops listening ends the conversation; Messages closes itself after a minute idle | tools/preflash.sh: all passed |
 | 11 Dec 6:26 PM | test/batch-1210-evening 9332cc7 | Batch again: a draft turn with no words adds nothing (it replayed the last reply); a chime pick shows only the dots until it plays | tools/preflash.sh: all passed |
 | 11 Dec 6:20 PM | test/batch-1210-evening d804cf8 | Batch again: alert bubble fixed width past 340 px so its last line shows (6:13 build still clipped it); invite alerts ask "Should I accept on your behalf?" (bridge, needs a bridge restart) | tools/preflash.sh: all passed |
 | 11 Dec 6:13 PM | test/batch-1210-evening c28badd | Test batch: body text Inter Regular 26 everywhere; whole alert text in a scrolling area; chime on every listening start in Messages | tools/preflash.sh: all passed; device check list sent, results pending |
