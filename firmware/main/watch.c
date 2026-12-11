@@ -738,6 +738,14 @@ static void card_x(void *o, int32_t v)
 static void slot_h(void *o, int32_t v)
 {
     lv_obj_set_height(o, v);
+    // the red shrinks with its slot: the slot lets the card overflow, so a red still at
+    // full height spilled over the cards sliding up (owner, 10:27: tearing, a red corner)
+    lv_obj_t *rv = lv_obj_get_child(o, 0);
+    if (rv && v < lv_obj_get_height(rv)) {
+        lv_obj_set_height(rv, v);
+        lv_obj_set_style_radius(rv, LV_MIN(22, v / 2), 0);
+        if (v < 40) lv_obj_add_flag(lv_obj_get_child(rv, 0), LV_OBJ_FLAG_HIDDEN);
+    }
     lv_obj_set_style_margin_bottom(o, v * CARD_GAP / LV_MAX(1, (int32_t)(intptr_t)lv_obj_get_user_data(o)), 0);
 }
 static void slot_gone(lv_anim_t *a)
