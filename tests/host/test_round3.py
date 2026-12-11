@@ -143,6 +143,15 @@ class Cards(unittest.TestCase):
         self.assertIn("shadow_make(w, h, ox, oy)", render)
         self.assertIn("memcpy(alpha, s_sh, (size_t)w * h);", render)   # drawn under the band
 
+    def test_alerts_reach_chat_only_when_tapped(self):   # 6:34: staged until you pick one
+        post = body(WATCH, "static void post_alerts(", "\n}\n")
+        self.assertIn("if (!*s_open_alert || !nav_chat_open() || talk_busy()) return;", post)
+        self.assertEqual(WATCH.count("nav_chat_alert3("), 1)          # only post_alerts puts an alert in chat
+        self.assertEqual(WATCH.count('post_job(J_SAY, id, "q&chat=1")'), 1)   # and only it reads one out
+        self.assertEqual(WATCH.count("strlcpy(s_open_alert, id"), 1)   # set by open_alert alone
+        # open_alert runs after a tap on a card (s_open_after), never on arrival
+        self.assertIn("open_alert(id); }", body(WATCH, "static void card_open_timer("))
+
     def test_red_shrinks_with_its_slot(self):   # 10:27: red spilled over the cards sliding up
         sh = body(WATCH, "static void slot_h(", "\n}\n")
         self.assertIn("lv_obj_set_height(rv, v);", sh)
