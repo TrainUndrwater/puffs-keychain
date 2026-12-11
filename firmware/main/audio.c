@@ -563,8 +563,14 @@ static void chime_task(void *arg)
     for (;;) {
         int msg;
         xQueueReceive(s_chime_q, &msg, portMAX_DELAY);
-        if (msg == CHIME_MSG_RESTYLE) {   // a new set picked: make it, then play its start chime
+        if (msg == CHIME_MSG_RESTYLE) {   // a new set picked: save it, make it, then play its start chime
+            // below the screen while it works (owner, 11 Dec 7:55: at 9, above LVGL's 6 on this
+            // core, making the sounds froze the picker's dots); back up to 9 to play
+            vTaskPrioritySet(NULL, 4);
+            nvs_handle_t h;
+            if (nvs_open("puffs", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "chime", s_chime_style); nvs_commit(h); nvs_close(h); }
             chimes_make();
+            vTaskPrioritySet(NULL, 9);
             ESP_LOGI(TAG, "chimes: %s", audio_chime_name(audio_chime_style()));
             msg = 1;
         }
@@ -605,9 +611,7 @@ void audio_chime(bool rising) { chime(rising, false); }
 void audio_set_chime_style(int style)
 {
     s_chime_style = style >= 0 && style <= 6 ? style : 0;
-    nvs_handle_t h;
-    if (nvs_open("puffs", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "chime", s_chime_style); nvs_commit(h); nvs_close(h); }
-    audio_chime_warm();
+    audio_chime_warm();   // saved and made in the chime task, off the screen's task (owner, 11 Dec 7:55)
     int msg = CHIME_MSG_RESTYLE;
     xQueueSend(s_chime_q, &msg, 0);
 }

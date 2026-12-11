@@ -301,10 +301,23 @@ class SourceGuards(unittest.TestCase):
         # the dots are drawn and pushed to the glass before the slow flash save
         self.assertLess(tap.index("k == i ? 1 : 0"), tap.index("lv_refr_now(NULL);"))
         self.assertLess(tap.index("lv_refr_now(NULL);"), tap.index("audio_set_chime_style("))
+        # 11 Dec 7:55: the dots came at once but stood still while the sounds were made:
+        # the chime task (9, above LVGL's 6 on core 0) made them. Now it saves and makes
+        # them below the screen's priority, and only goes back up to play
+        restyle = audio[audio.index("if (msg == CHIME_MSG_RESTYLE)"):]
+        restyle = restyle[:restyle.index("msg = 1;")]
+        low = restyle.index("vTaskPrioritySet(NULL, 4);")
+        self.assertLess(low, restyle.index("chimes_make();"))
+        self.assertLess(low, restyle.index("nvs_commit(h);"))
+        self.assertLess(restyle.index("chimes_make();"), restyle.index("vTaskPrioritySet(NULL, 9);"))
+        self.assertLess(4, 6)   # below ESP_LV_ADAPTER_DEFAULT_TASK_PRIORITY
+        setter = audio[audio.index("void audio_set_chime_style"):audio.index("void audio_chime_loud")]
+        self.assertNotIn("nvs_commit", setter)        # nothing slow on the screen's task
+        self.assertIn("now - s_chime_wait_from > 10000", nav)   # a slower make still ends in the check
         self.assertIn("s_chime_play_at = esp_timer_get_time() / 1000;", audio)
         # a slow sound (made, then played) keeps the dots up the whole time: the
         # play time is set right before the speaker write, after the sounds are made
-        self.assertLess(audio.index("chimes_make();\n            ESP_LOGI"), audio.index("s_chime_play_at = esp_timer"))
+        self.assertLess(audio.index("vTaskPrioritySet(NULL, 9);\n            ESP_LOGI"), audio.index("s_chime_play_at = esp_timer"))
 
     def test_chime_choice_saved_and_checked(self):
         nav = (ROOT / "firmware/main/nav.c").read_text()

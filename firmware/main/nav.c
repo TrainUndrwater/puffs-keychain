@@ -3101,7 +3101,7 @@ static void settings_tick(void)
     static int64_t last;
     int64_t now = esp_timer_get_time() / 1000;
 #if NAV_SPEAKER
-    if (s_chime_wait_from && (audio_chime_played_at() >= s_chime_wait_from || now - s_chime_wait_from > 4000)) {
+    if (s_chime_wait_from && (audio_chime_played_at() >= s_chime_wait_from || now - s_chime_wait_from > 10000)) {
         // it's playing (or can't, muted): the dots go and the check comes. No green
         // wave beside the name (owner, 11 Dec 7:38)
         bool played = audio_chime_played_at() >= s_chime_wait_from;
