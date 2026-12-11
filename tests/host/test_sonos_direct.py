@@ -139,6 +139,54 @@ class Parse(unittest.TestCase):
                         ("1.2.3.4.5", False), ("a.b.c.d", False), ("1.2.3.4:1400", False), ("", False)):
             self.assertEqual(self.lib.sp_is_ip(s.encode()), want, s)
 
+    def test_fault_code(self):
+        out = self.buf(n=8)
+        self.lib.sp_fault(b'<s:Envelope><s:Body><s:Fault><detail><UPnPError><errorCode>701</errorCode></UPnPError>'
+                          b'</detail></s:Fault></s:Body></s:Envelope>', out, 8)
+        self.assertEqual(out.value, b"701")
+        self.lib.sp_fault(b"<html>500</html>", out, 8)
+        self.assertEqual(out.value, b"")
+
+    def test_queue_alt(self):
+        L = self.lib
+        L.sp_queue_alt.restype = ctypes.c_bool
+        album = b"x-rincon-cpcontainer:00040000album%3a1650183273?sid=204&flags=0&sn=8"
+        meta = '<DIDL-Lite><item id="00040000album%3a1650183273" parentID="-1"><dc:title>P</dc:title></item></DIDL-Lite>'
+        u, m = self.buf(n=300), self.buf(n=2048)
+        self.assertTrue(L.sp_queue_alt(album, meta.encode(), u, 300, m, 2048))
+        self.assertEqual(u.value, b"x-rincon-cpcontainer:1004206calbum%3a1650183273")
+        self.assertIn(b'item id="1004206calbum%3a1650183273"', m.value)
+        self.assertTrue(L.sp_queue_alt(b"x-rincon-cpcontainer:00040000playlist%3apl.ab?sid=204", b"", u, 300, m, 2048))
+        self.assertEqual(u.value, b"x-rincon-cpcontainer:1006206cplaylist%3apl.ab")
+        for no in (b"x-rincon-cpcontainer:1004206calbum%3a1?sid=204",     # already queueable
+                   b"x-rincon-cpcontainer:00040000album%3a1?sid=12",      # not Apple Music
+                   b"x-sonosapi-stream:s1?sid=254"):
+            self.assertFalse(L.sp_queue_alt(no, b"", u, 300, m, 2048), no)
+        # the Python bridge does the same
+        import sys
+        sys.path.insert(0, str(FW.parents[1] / "companion"))
+        import puffs_sonos
+        self.assertEqual(puffs_sonos.queue_alt(album.decode(), meta)[0], "x-rincon-cpcontainer:1004206calbum%3a1650183273")
+
+    def test_recents_json_read_in_place(self):
+        js = (FIX / "sonos_recents.json").read_text()
+        L = self.lib
+        L.sp_json_item_str.restype = ctypes.c_bool
+        out = self.buf(n=2048)
+        self.assertTrue(L.sp_json_item_str(js.encode(), b"r2", b"uri", out, 2048))
+        self.assertEqual(out.value, b"x-rincon-cpcontainer:1006206cplaylist%3apl.b?sid=204&flags=8300&sn=8")
+        self.assertTrue(L.sp_json_item_str(js.encode(), b"r2", b"meta", out, 2048))
+        self.assertEqual(out.value.decode(), '<DIDL-Lite><item id="1006206cplaylist%3apl.b"><dc:title>Caf\u00e9 "B"</dc:title></item></DIDL-Lite>')
+        self.assertFalse(L.sp_json_item_str(js.encode(), b"r", b"uri", out, 2048))     # "r" is not "r1"
+        self.assertFalse(L.sp_json_item_str(js.encode(), b"r3", b"meta", out, 2048))   # r3 has none: not r4's
+        b = self.buf(js, 8192)
+        L.sp_json_drop(b, b"meta")
+        L.sp_json_drop(b, b"uri")
+        import json
+        items = json.loads(b.value.decode())["items"]
+        self.assertEqual([i["title"] for i in items], ["Album A", "List B", "Station C", "Album D"])
+        self.assertTrue(all(i.get("meta", "") == "" and i["uri"] == "" for i in items))
+
     def test_device_text(self):
         b = self.buf("Café — “Hi” \U0001F3B5 日本 ok")
         self.lib.sp_device_text(b)
@@ -187,13 +235,44 @@ class Rules(unittest.TestCase):
         for line in re.findall(r"ESP_LOG[IWE]\(TAG,.*", self.SD):
             self.assertNotRegex(line, r"\bip\b|s_hosts\[|->ip", line)
 
+    def test_replay_adds_before_clearing(self):
+        i = self.SD.index("bool sd_play(")
+        body = self.SD[i:self.SD.index("\n}\n", i)]
+        self.assertNotIn("RemoveAllTracksFromQueue", self.SD)
+        self.assertLess(body.index("enqueue(c, uri"), body.index("RemoveTrackRangeFromQueue"))
+        self.assertIn("sp_queue_alt(", body)
+
+    def test_play_recovers_when_nothing_is_loaded(self):
+        i = self.SD.index("static bool play_group(")
+        body = self.SD[i:self.SD.index("\n}\n", i)]
+        self.assertIn("queue_length(c) > 0", body)
+        self.assertIn("x-rincon-queue:%s#0", body)
+        self.assertIn("s_empty = true", body)
+        self.assertIn("play_group(c)", self.SD[self.SD.index("bool sd_act("):])
+        w = self.MU[self.MU.index("case J_ACT:"):self.MU.index("case J_PLAY:")]
+        self.assertIn("sd_nothing_loaded()", w)
+        self.assertIn("speakers directly", w)            # each control says which way it went
+        self.assertIn("through the Mac", w)
+
+    def test_refusals_logged_with_their_code(self):
+        self.assertIn("sp_fault(s_rx, s_err", self.SD)
+        self.assertIn('"%s: speaker said no (UPnP %s)"', self.SD)
+
+    def test_psram_budget(self):
+        # 11 Dec 9:37: 2 KB of PSRAM left with Music open; keep these small
+        caps = {k: eval(v) for k, v in re.findall(r"#define (RX_CAP|TX_CAP|META_CAP)\s+\(([^)]*)\)", self.SD)}
+        self.assertLessEqual(caps["RX_CAP"] + 2 * caps["TX_CAP"] + caps["META_CAP"], 48 * 1024)
+        self.assertIn("#define MBUF (32 * 1024)", self.MU)
+        self.assertIn("heap_caps_malloc(n, MALLOC_CAP_SPIRAM)", self.MU)   # the Recent copy: its own size
+        self.assertNotIn("cJSON_Parse(s_rec_json)", self.MU)              # read in place, not built
+
     def test_mac_off_falls_back(self):
         i = self.MU.index("static void worker(")
         w = self.MU[i:self.MU.index("if (!s_open) continue;", i)]
         self.assertIn("direct_state(buf)", w)
         self.assertIn("recents_from_card(buf)", w)        # the list from the card with the Mac off
         self.assertIn("s_d->rec_never = true", w)          # nothing anywhere: "Needs your Mac"
-        self.assertIn("sd_play(uri, meta)", w)             # a Recent entry plays without the Mac
+        self.assertIn("sd_play(s_play_uri, s_play_meta)", w)   # a Recent entry plays without the Mac
         self.assertIn("Needs your Mac", self.MU)
         self.assertIn("sd_any_playing()", w)               # the wake check, direct
 

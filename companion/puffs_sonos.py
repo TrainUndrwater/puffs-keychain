@@ -122,6 +122,24 @@ def kind_of(uri: str, cls: str = "") -> str:
     return "playlist"
 
 
+def queue_alt(uri: str, meta: str) -> tuple[str, str] | None:
+    """The link Sonos reports while an Apple Music album or playlist plays (x-rincon-cpcontainer:
+    00040000album%3a123?sid=204&flags=0&sn=8) is one it may refuse to queue again (11 Dec 9:36:
+    AddURIToQueue said 500). The form it takes: x-rincon-cpcontainer:1004206calbum%3a123, the
+    metadata's item id to match. None when there's no other form to try. (Same as sp_queue_alt.)"""
+    p = "x-rincon-cpcontainer:"
+    if not uri.startswith(p) or not re.search(r"[?&]sid=204(?!\d)", uri):
+        return None
+    ident = uri[len(p):]
+    old = ident.split("?")[0]
+    rest = old[8:]
+    key = "1004206c" if rest.startswith("album") else "1006206c" if rest.startswith("playlist") else ""
+    if not key or old.startswith(key):
+        return None
+    item = key + rest
+    return p + item, (meta or "").replace(old, item, 1)
+
+
 def didl_for(title: str, item_id: str, cls: str, desc: str) -> str:
     """Minimal DIDL-Lite for replaying a container whose metadata we lost."""
     e = html.escape
@@ -303,8 +321,11 @@ class Sonos:
         except OSError as e:
             why = re.sub(r"\d+\.\d+\.\d+\.\d+", "<speaker>", str(getattr(e, "reason", "") or e))[:80]   # no addresses in logs
             raise SonosError(f"{action}: speaker didn't answer ({why})") from None
-        if code != 200:
-            raise SonosError(f"{action}: speaker said {code}")
+        if code != 200:   # the speaker said no: its UPnP code says why (701 = nothing loaded to play)
+            m = re.search(rb"<errorCode>(\d+)</errorCode>", data or b"")
+            err = SonosError(f"{action}: speaker said {code}" + (f" (UPnP {m.group(1).decode()})" if m else ""))
+            err.upnp = m.group(1).decode() if m else ""
+            raise err
         try:
             root = ET.fromstring(data)
         except ET.ParseError:
@@ -669,15 +690,55 @@ class Sonos:
         if kind_of(uri) == "station" or not uri.startswith(("x-rincon-cpcontainer:", "file:", "x-file-cifs:")):
             self._avt(z, "SetAVTransportURI", [("CurrentURI", uri), ("CurrentURIMetaData", meta)])
         else:
-            self._avt(z, "RemoveAllTracksFromQueue")
-            self._avt(z, "AddURIToQueue", [("EnqueuedURI", uri), ("EnqueuedURIMetaData", meta),
-                                           ("DesiredFirstTrackNumberEnqueued", 0), ("EnqueueAsNext", 0)])
+            # added FIRST, and only then the old songs go: if the speaker refuses it the queue is
+            # left as it was (11 Dec 9:36: clearing first left it empty, and Play had nothing to play)
+            def add(u, m):
+                r = self._avt(z, "AddURIToQueue", [("EnqueuedURI", u), ("EnqueuedURIMetaData", m),
+                                                   ("DesiredFirstTrackNumberEnqueued", 0), ("EnqueueAsNext", 0)])
+                return int(r.get("FirstTrackNumberEnqueued") or 1)
+            try:
+                first = add(uri, meta)
+            except SonosError:
+                alt = queue_alt(uri, meta)
+                if not alt:
+                    raise
+                self.log("music: replay: trying the queueable form of that link")
+                first = add(*alt)
+            if first > 1:   # the songs that were there before
+                self._avt(z, "RemoveTrackRangeFromQueue", [("UpdateID", 0), ("StartingIndex", 1), ("NumberOfTracks", first - 1)])
             self._avt(z, "SetAVTransportURI", [("CurrentURI", f"x-rincon-queue:{c['uuid']}#0"),
                                                ("CurrentURIMetaData", "")])
+            self._avt(z, "Seek", [("Unit", "TRACK_NR"), ("Target", 1)])
         self._avt(z, "Play", [("Speed", 1)])
         entry = dict(entry, t=self.clock())
         self.add_recent(entry)
         self.enqueued[c["coord"]] = uri
+
+    def queue_length(self, z: dict) -> int:
+        r = self.soap(self.coordinator(z)["ip"], "ContentDirectory", "Browse",
+                      [("ObjectID", "Q:0"), ("BrowseFlag", "BrowseDirectChildren"), ("Filter", "dc:title"),
+                       ("StartingIndex", 0), ("RequestedCount", 1), ("SortCriteria", "")])
+        return int(r.get("TotalMatches") or 0)
+
+    def play_group(self, z: dict):
+        """Play. If the speaker has nothing loaded (UPnP 701; 11 Dec 9:37 every Play said 500 after
+        a replay emptied the queue): back to its queue if that has songs, else the newest Recent."""
+        try:
+            self._avt(z, "Play", [("Speed", 1)])
+            return
+        except SonosError as e:
+            first = e
+        if self.queue_length(z) > 0:
+            self.log("music: play: nothing was loaded; back to the queue")
+            c = self.coordinator(z)
+            self._avt(z, "SetAVTransportURI", [("CurrentURI", f"x-rincon-queue:{c['uuid']}#0"), ("CurrentURIMetaData", "")])
+            self._avt(z, "Play", [("Speed", 1)])
+            return
+        recent = self.recents()
+        if not recent:
+            raise first
+        self.log(f"music: play: nothing loaded and the queue is empty; playing \"{recent[0]['title']}\"")
+        self.play_entry(recent[0], z)
 
     def set_volume(self, z: dict, v: int):
         v = max(0, min(100, int(v)))
@@ -717,7 +778,7 @@ class Sonos:
             self.select(z["name"])
         a = action.lower()
         if a in ("play", "resume"):
-            self._avt(z, "Play", [("Speed", 1)])
+            self.play_group(z)
         elif a == "pause":
             self._avt(z, "Pause")
         elif a == "toggle":
@@ -725,7 +786,7 @@ class Sonos:
             if st == "playing":
                 self._avt(z, "Pause")
             else:
-                self._avt(z, "Play", [("Speed", 1)])
+                self.play_group(z)
         elif a in ("next", "skip"):
             self._avt(z, "Next")
         elif a in ("prev", "previous"):
