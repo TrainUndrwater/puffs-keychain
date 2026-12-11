@@ -225,6 +225,14 @@ class Rules(unittest.TestCase):
         i = self.SD.index("int sd_summary(")
         self.assertIn("return -1;", self.SD[i:i + 1500])   # the worker then asks the Mac
 
+    def test_closed_connection_gets_a_fresh_one(self):
+        # 11 Dec 9:51: every second request "no answer": the speaker had closed the kept-open socket
+        i = self.SD.index("static bool soap(")
+        body = self.SD[i:self.SD.index("\n}\n", i)]
+        self.assertIn("attempt < 2", body)
+        self.assertIn("esp_http_client_close(s_http);   // drop the dead socket", body)
+        self.assertIn("if (now_ms() - t0 > 400) break;", body)   # a timeout isn't sent twice (no double Next)
+
     def test_only_known_speakers(self):
         i = self.SD.index("static bool soap(")
         self.assertIn("known_ip(ip)", self.SD[i:i + 300])

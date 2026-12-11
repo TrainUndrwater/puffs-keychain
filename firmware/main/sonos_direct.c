@@ -159,18 +159,30 @@ static bool soap(const char *ip, const svc_t *svc, const char *action, const cha
     esp_http_client_set_header(s_http, "Content-Type", "text/xml; charset=\"utf-8\"");
     esp_http_client_set_header(s_http, "SOAPACTION", hdr);
     int len = (int)strlen(s_tx);
-    bool ok = false;
+    bool ok = false, answered = false;
     s_err[0] = 0;
-    if (esp_http_client_open(s_http, len) == ESP_OK && esp_http_client_write(s_http, s_tx, len) == len
-        && esp_http_client_fetch_headers(s_http) >= 0) {
+    // Twice at most: the speakers close a kept-open connection after an answer, and the next
+    // request on it then fails at once (11 Dec 9:51: every second request "no answer", GetTransportInfo
+    // fine, GetPositionInfo right after it not). A failed send gets a fresh connection, once.
+    for (int attempt = 0; attempt < 2 && !answered; attempt++) {
+        if (attempt) esp_http_client_close(s_http);   // drop the dead socket; the next open reconnects
+        int64_t t0 = now_ms();
+        if (esp_http_client_open(s_http, len) != ESP_OK || esp_http_client_write(s_http, s_tx, len) != len) continue;
+        if (esp_http_client_fetch_headers(s_http) < 0) {
+            // closed under us = fails at once: send again. A slow failure (a timeout) may have
+            // reached the speaker, so a Next isn't sent twice: no retry.
+            if (now_ms() - t0 > 400) break;
+            continue;
+        }
+        answered = true;
         int got = 0, k;
         while (got < RX_CAP - 1 && (k = esp_http_client_read(s_http, s_rx + got, RX_CAP - 1 - got)) > 0) got += k;
         s_rx[got] = 0;
         ok = esp_http_client_get_status_code(s_http) == 200;
-        if (!esp_http_client_is_complete_data_received(s_http)) { esp_http_client_close(s_http); }
-    } else {
-        http_drop();   // a fresh socket next time
+        if (got >= RX_CAP - 1) ESP_LOGW(TAG, "%s: answer bigger than %d bytes, cut", action, RX_CAP);
+        if (!esp_http_client_is_complete_data_received(s_http)) esp_http_client_close(s_http);
     }
+    if (!answered) http_drop();   // a fresh connection next time
     if (!ok && s_rx[0]) {   // the speaker said no: why (its UPnP code)
         sp_fault(s_rx, s_err, sizeof(s_err));
         ESP_LOGW(TAG, "%s: speaker said no (UPnP %s)", action, *s_err ? s_err : "?");
