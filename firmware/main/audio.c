@@ -369,10 +369,10 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
     float *m;
     int n;
     if (style == 1) {   // Settings > Chimes: Bubble
-    // louder since 10 Dec (owner: "almost imperceptible"): higher, where the
-    // little speaker is loud (700-1250 Hz, was 450-900), a touch longer,
-    // with some 2nd and 3rd harmonic for presence
-    const float dur = 0.22f, f0 = rising ? 700.0f : 1150.0f, f1 = rising ? 1250.0f : 650.0f;
+    // the original Bubble (owner, 11 Dec: the reworked higher one sounded wrong):
+    // the same 0.16 s 500-900 Hz glide, made as loud as it can go cleanly, a
+    // gentle round-off (about -20 dB of overtones) plus the peak at 0.92
+    const float dur = 0.16f, f0 = rising ? 500.0f : 800.0f, f1 = rising ? 900.0f : 450.0f;
     const int body = (int)(SAMPLE_RATE * dur);
     n = lead + body + SAMPLE_RATE * 80 / 1000;
     m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
@@ -382,7 +382,7 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
         float u = (float)i / body;
         float f = f0 * powf(f1 / f0, u);   // a geometric glide
         ph += 2 * (float)M_PI * f / SAMPLE_RATE;
-        m[lead + i] = (sinf(ph) + 0.25f * sinf(2 * ph) + 0.1f * sinf(3 * ph)) * sinf((float)M_PI * u);
+        m[lead + i] = tanhf(1.5f * sinf(ph) * powf(sinf((float)M_PI * u), 1.5f));
     }
     } else {   // Kalimba (the default)
     static const float hz[3] = { 523.25f, 659.26f, 783.99f };   // MIDI 72, 76, 79
@@ -407,10 +407,10 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
     int16_t *buf = heap_caps_malloc(n * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
     if (!buf) { free(m); return 0; }
     // the peak at 0.6 of full scale (more for the "your turn" one). Bubble at
-    // 0.40: measured with the keychain's own mics (10 Dec), the old bubble was
-    // 16 dB quieter than Kalimba (-37.7 vs -21.9 dBFS); the new one at 0.85
-    // was 8 dB louder (-13.8), so 0.40 lands about 1.5 dB over Kalimba
-    float k = fminf(0.92f, (style == 1 ? 0.40f : 0.6f) * gain) * 32767 / peak;
+    // 0.92: measured with the keychain's own mics (10 Dec) it was 16 dB under
+    // Kalimba at 0.6; 0.92 and the round-off give it about +5.6 dB. It can't
+    // match Kalimba: this speaker is 30-40 dB quieter at 500-900 Hz than at 2 kHz
+    float k = fminf(0.92f, (style == 1 ? 0.92f : 0.6f) * gain) * 32767 / peak;
     for (int i = 0; i < n; i++) {
         float x = m[i] * k;
         if (x > 30000) x = 30000; else if (x < -30000) x = -30000;
