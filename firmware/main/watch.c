@@ -789,6 +789,18 @@ static void build_card(void)
     hide(s_card, true);
 }
 
+// A bubble as wide as its words, up to max_w. LVGL sizes a content-width label's
+// height for wrapping at max_width but draws it inside the padding (32 px
+// narrower), so a long one lost its last line ("... Want me", owner 11 Dec 6:15):
+// past max_w the width is fixed, and the height then matches what's drawn.
+static void fit_bubble(lv_obj_t *l, int max_w)
+{
+    lv_point_t sz;
+    lv_text_get_size(&sz, lv_label_get_text(l), lv_obj_get_style_text_font(l, 0), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    int pad = lv_obj_get_style_pad_left(l, 0) + lv_obj_get_style_pad_right(l, 0);
+    lv_obj_set_width(l, sz.x + pad > max_w ? max_w : LV_SIZE_CONTENT);
+}
+
 // The card's look for each kind (display lock held): which buttons, which
 // bubbles. Items keep "1 of N - Mail" at the top; nothing else has the pill.
 static void card_mode(cmode_t m, const char *you, const char *text)
@@ -808,8 +820,9 @@ static void card_mode(cmode_t m, const char *you, const char *text)
     hide(s_card_pill, m != CM_ITEM);
     hide(s_card_title, m != CM_ITEM && m != CM_HIT);
     lv_label_set_text(s_card_q, text ? text : "");
+    fit_bubble(s_card_q, 340);
     hide(s_card_you, !you || !*you);
-    if (you && *you) lv_label_set_text(s_card_you, you);
+    if (you && *you) { lv_label_set_text(s_card_you, you); fit_bubble(s_card_you, 300); }
     lv_obj_update_layout(s_card);
     lv_obj_scroll_to_y(s_card_body, 0, LV_ANIM_OFF);   // the start of the words; swipe up within for the rest
 }

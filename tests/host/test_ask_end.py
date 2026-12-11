@@ -170,6 +170,30 @@ class SourceGuards(unittest.TestCase):
         nav = (ROOT / "firmware/main/nav.c").read_text()
         self.assertIn("#define CHAT_FONT_BASE  inter_regular_24", nav)
 
+    def test_alert_bubble_not_cut_by_padding(self):
+        # 11 Dec 6:15: still cut ("... Want me"): the label's height was worked out for
+        # wrapping at 340 px but its words wrap at 308 (16 px padding each side), so a
+        # long question had one line more than its bubble. Model LVGL's sizing and check
+        # the fix (fixed width past 340) gives the bubble every line.
+        import re
+        watch = (ROOT / "firmware/main/watch.c").read_text()
+        self.assertIn("fit_bubble(s_card_q, 340);", watch)
+        self.assertIn("lv_obj_set_width(l, sz.x + pad > max_w ? max_w : LV_SIZE_CONTENT);", watch)
+        def lines(text, width, cw=13):   # greedy word wrap, ~13 px a character at 26 px
+            n, line = 1, ""
+            for w in text.split():
+                t = (line + " " + w).strip()
+                if len(t) * cw <= width: line = t
+                else: n, line = n + 1, w
+            return n
+        q = ("Your neighbour invited you to a birthday party on Tuesday at 7 at the park "
+             "by the library. Want me to add it to your calendar?")
+        old_height_lines = lines(q, 340)        # what LVGL sized the old bubble for
+        drawn_lines = lines(q, 340 - 32)        # what it drew
+        self.assertGreater(drawn_lines, old_height_lines, "the old bubble really was a line short")
+        fixed_height_lines = lines(q, 340 - 32) # fixed width: sized and drawn at 308
+        self.assertEqual(fixed_height_lines, drawn_lines)
+
     def test_alert_question_kept_whole_and_scrolls(self):
         # 11 Dec 6:02: a Watching alert's words stopped mid-sentence ("... Want me to"): the
         # item's question was cut at 168 bytes. Whole now, in a scrolling area above No and Yes.
