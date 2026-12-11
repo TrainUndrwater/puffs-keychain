@@ -375,12 +375,56 @@ class Watcher:
             return []
 
     # -------------------------------------------------------------- the keychain
+    @staticmethod
+    def alert_type(i: dict) -> str:
+        """Which three buttons an alert gets on the keychain (owner, 11 Dec 8:13):
+        invite (Decline / Accept), reply (Skip / Draft reply), question (No / Yes),
+        todo (Snooze / Done), watch (Stop watching / Got it); each with Ask."""
+        q = (i.get("question") or "").lower()
+        if "accept on your behalf" in q or "invit" in q and "accept" in q:
+            return "invite"
+        if i.get("watch") and not i.get("to_addr"):
+            return "watch"
+        if i.get("source") == "To-do":
+            return "todo"
+        if "reply" in q and i.get("to_addr"):
+            return "reply"
+        return "question"
+
+    def tap(self, iid: str, word: str) -> str | None:
+        """A button under an alert that needs no writing: done here, with the line
+        Puffs says. None: the brain answers it (Accept, Decline, Draft reply, Yes, No)."""
+        w = (word or "").strip().lower()
+        with self.lock:
+            it = self._item(iid)
+            if not it:
+                return None
+            if w in ("skip", "got it"):
+                self.state["items"] = [i for i in self.state["items"] if i["id"] != iid]
+                self._save()
+                return "Okay, cleared."
+            if w == "snooze":
+                it["snooze_until"] = time.time() + 3600
+                self._save()
+                return "Okay, I'll bring it back in an hour."
+            if w == "done" and self.alert_type(it) == "todo":
+                self.state["items"] = [i for i in self.state["items"] if i["id"] != iid]
+                self._save()
+                return "Okay, marked done."
+            if w == "stop watching":
+                wid = it.get("watch", "")
+                self.state["items"] = [i for i in self.state["items"] if i["id"] != iid]
+                self.state["watches"] = [x for x in self.state["watches"] if x["id"] != wid]
+                self._save()
+                return "Okay, I've stopped watching it."
+        return None
+
     def summary(self) -> dict:
         with self.lock:
             now = time.time()
             items = [{"id": i["id"], "title": i["title"], "source": i["source"], "question": i["question"],
                       "to": i["to_name"], "age_min": int((now - i["ts"]) / 60),
-                      "kind": "hit" if i.get("watch") and not i.get("to_addr") else ""}
+                      "kind": "hit" if i.get("watch") and not i.get("to_addr") else "", "type": self.alert_type(i)}
                      for i in self.state["items"] if i.get("snooze_until", 0) <= now and not i.get("chat_draft")]
             watches = [{"id": w["id"], "title": w["title"], "line": self._w_short(w), "status": self.watch_line(w["id"]),
                         "paused": w["status"] == "paused"}
@@ -667,7 +711,8 @@ class Watcher:
         return ("Alerts waiting on the user (they arrive in this chat as your messages with No and Yes):\n"
                 + "\n".join(parts) + "\nA yes to a mail alert: write the reply with draft_email in their voice "
                 "(the draft then shows here for changes; nothing is ever sent), then alert_done(id). For an "
-                "invitation a yes means a reply accepting it. A no, or 'handled': alert_done(id) and a short "
+                "invitation, Accept (or yes) means a reply accepting it and Decline a short polite reply declining "
+                "it; Draft reply means yes. A no, or 'handled': alert_done(id) and a short "
                 "'Okay.' Never answer an alert they didn't mean.", addrs)
 
     def mark_chat_shown(self, iid: str) -> None:

@@ -27,14 +27,17 @@ class SeedTest(unittest.TestCase):
                     "settings": {"every": 15}}
             state.write_text(json.dumps(real))
             st = self.run_it(state, "--seed")
-            self.assertEqual(sum(i["id"].startswith("test") for i in st["items"]), 4)
+            self.assertEqual(sum(i["id"].startswith("test") for i in st["items"]), 6)
             self.assertEqual(sum(w["id"].startswith("test") for w in st["watches"]), 3)
             self.assertTrue(all(i["title"].startswith("[TEST]") for i in st["items"] if i["id"].startswith("test")))
             self.assertTrue(all(i["to_addr"].endswith("@example.com") for i in st["items"] if i.get("to_addr")))
             self.assertTrue(any("Should I accept on your behalf?" in i["question"] for i in st["items"]))
             self.assertGreater(len(st["items"][0]["question"]), 250)   # the long one
+            import puffs_watch
+            types = {puffs_watch.Watcher.alert_type(i) for i in st["items"] if i["id"].startswith("test")}
+            self.assertEqual(types, {"invite", "reply", "question", "todo", "watch"})   # one of each (8:13)
             st = self.run_it(state, "--seed")   # twice: still one set
-            self.assertEqual(sum(i["id"].startswith("test") for i in st["items"]), 4)
+            self.assertEqual(sum(i["id"].startswith("test") for i in st["items"]), 6)
             st = self.run_it(state, "--clear")
             self.assertEqual(st["items"], real["items"])
             self.assertEqual(st["watches"], real["watches"])

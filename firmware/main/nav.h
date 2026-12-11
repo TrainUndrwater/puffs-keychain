@@ -66,6 +66,7 @@ bool nav_chat_open(void);
 // pills under it. Returns false while a turn is on (try again later). A tap greys
 // both pills and posts EV_CHAT_TAP; nav_chat_take_tap gives the alert id and word.
 bool nav_chat_alert(const char *id, const char *text, const char *no, const char *yes);
+bool nav_chat_alert3(const char *id, const char *text, const char *no, const char *yes, const char *ask);
 bool nav_chat_take_tap(char *id, size_t idn, char *word, size_t wn);
 bool nav_show(const char *what);
 #if CONFIG_PUFFS_TEST_HOOKS

@@ -31,11 +31,12 @@ class OldScreensGone(unittest.TestCase):
 
 class AlertsInChat(unittest.TestCase):
     def test_badge_opens_messages(self):
-        self.assertIn("static void badge_cb(lv_event_t *e) { (void)e; open_chat_alerts(); }", WATCH)
-        self.assertIn("nav_chat_show();", body(WATCH, "static void open_chat_alerts(void)"))
+        # since 11 Dec 8:13 the badge opens the alert stack; a card opens Messages (test_alert_stack)
+        self.assertIn("static void badge_cb(lv_event_t *e) { (void)e; open_alert_stack(); }", WATCH)
+        self.assertIn("nav_chat_show();", body(WATCH, "static void open_alert(const char *id)"))
 
     def test_alert_is_a_puffs_message_with_no_and_yes(self):
-        a = body(NAV, "bool nav_chat_alert(")
+        a = body(NAV, "bool nav_chat_alert3(")
         self.assertIn("bubble(text, false);", a)                 # Puffs' side, the chat's font
         self.assertIn('chat_pill(row, id, no, 0xFF453A)', a)      # every no is red
         self.assertIn('chat_pill(row, id, yes, 0x30D158)', a)     # every yes green
@@ -45,7 +46,7 @@ class AlertsInChat(unittest.TestCase):
     def test_spoken_and_marked_shown(self):
         p = body(WATCH, "static void post_alerts(void)")
         self.assertIn('post_job(J_SAY, id, "q&chat=1");', p)    # the bridge notes it was shown
-        self.assertIn("if (!nav_chat_open() || talk_busy()) return;", p)
+        self.assertIn("if (!*s_open_alert || !nav_chat_open() || talk_busy()) return;", p)
 
     def test_tap_greys_both_pills_and_posts_once(self):
         t = body(NAV, "static void chat_pill_cb(lv_event_t *e)")
@@ -75,7 +76,7 @@ class AlertsInChat(unittest.TestCase):
 
 class WatchingApp(unittest.TestCase):
     def test_rows(self):
-        self.assertIn("static void list_row_cb(lv_event_t *e) { (void)e; open_chat_alerts(); }", WATCH)
+        self.assertIn("watch_open_card(i);", body(WATCH, "static void list_row_cb(lv_event_t *e)"))
         self.assertIn("s_list_page = 2;", body(WATCH, "static void watch_row_cb(lv_event_t *e)"))
 
     def test_pause_and_delete(self):
@@ -96,39 +97,37 @@ class WatchingApp(unittest.TestCase):
 
 
 class PostingModel(unittest.TestCase):
-    """post_alerts, one call per watch_tick: the first not-yet-posted alert, only while
-    Messages is open and no turn is on; nav_chat_alert refuses mid-turn."""
+    """post_alerts, one call per watch_tick: only the alert opened from the stack,
+    once Messages is open and no turn is on; nav_chat_alert3 refuses mid-turn
+    (then it waits, still pending)."""
 
-    def run_ticks(self, queue, ticks):
-        posted, chat = [], []
+    def run_ticks(self, opened, queue, ticks):
+        pending, chat = opened, []
         for open_, busy, turn in ticks:
-            if not open_ or busy:
+            if not pending or not open_ or busy:
                 continue
-            nxt = next((a for a in queue if a not in posted), None)
-            if nxt is None:
+            if pending not in queue:   # answered or gone meanwhile
+                pending = None
                 continue
-            if turn:          # nav_chat_alert returned false: try next tick
+            if turn:
                 continue
-            posted.append(nxt)
-            chat.append(nxt)
+            chat.append(pending)
+            pending = None
         return chat
 
-    def test_each_once_in_order_waiting_for_turns(self):
-        queue = ["w1", "w2", "w3"]
-        ticks = [(False, False, False), (True, False, False), (True, True, False),
-                 (True, False, True), (True, False, False), (True, False, False), (True, False, False)]
-        self.assertEqual(self.run_ticks(queue, ticks), ["w1", "w2", "w3"])
+    def test_only_the_opened_one_once(self):
+        ticks = [(False, False, False), (True, True, False), (True, False, True), (True, False, False), (True, False, False)]
+        self.assertEqual(self.run_ticks("w2", ["w1", "w2", "w3"], ticks), ["w2"])
 
-    def test_closed_chat_posts_nothing(self):
-        self.assertEqual(self.run_ticks(["w1"], [(False, False, False)] * 5), [])
+    def test_gone_meanwhile_posts_nothing(self):
+        self.assertEqual(self.run_ticks("w9", ["w1"], [(True, False, False)] * 3), [])
 
     def test_model_matches_source(self):
         p = body(WATCH, "static void post_alerts(void)")
-        self.assertIn("if (!posted(s_d.items[i].id))", p)
-        self.assertIn("break;", p)                                   # one a tick
-        self.assertIn("if (!nav_chat_alert(id, q, \"No\", \"Yes\")) return;", p)   # refused: not marked
-        self.assertLess(p.index("nav_chat_alert("), p.index("mark_posted(id);"))
-
+        self.assertIn("if (!strcmp(s_d.items[i].id, s_open_alert))", p)
+        self.assertIn("if (!*id) { s_open_alert[0] = 0; return; }", p)
+        self.assertIn('if (!nav_chat_alert3(id, q, no, yes, "Ask")) return;', p)   # refused: still pending
+        self.assertLess(p.index("nav_chat_alert3("), p.index("s_open_alert[0] = 0;\n    mark_posted(id);"))
 
 if __name__ == "__main__":
     unittest.main()

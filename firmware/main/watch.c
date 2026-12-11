@@ -51,7 +51,7 @@ static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 // ------------------------------------------------------------------ data
 #define MAX_ITEMS  12
 #define MAX_DRAFTS 8
-typedef struct { char id[24], title[48], source[12], question[640], to[40], kind[8]; int age; } witem_t;   // question: the whole line (168 cut it mid-sentence, owner 11 Dec 6:02)
+typedef struct { char id[24], title[48], source[12], question[640], to[40], kind[8], type[10]; int age; } witem_t;   // question: the whole line (168 cut it mid-sentence, owner 11 Dec 6:02)
 #define MAX_WATCHES 10
 typedef struct { char id[16], title[48], line[96], status[168]; bool paused; } wwatch_t;   // your own watches (owner, 9 Dec)
 typedef struct { char title[48], to[40]; bool done; int age; } wdraft_t;
@@ -131,6 +131,7 @@ static void parse_summary(const char *buf)
         copy_str(w->question, sizeof(w->question), cJSON_GetObjectItem(it, "question"));
         copy_str(w->to, sizeof(w->to), cJSON_GetObjectItem(it, "to"));
         copy_str(w->kind, sizeof(w->kind), cJSON_GetObjectItem(it, "kind"));
+        copy_str(w->type, sizeof(w->type), cJSON_GetObjectItem(it, "type"));
         const cJSON *a = cJSON_GetObjectItem(it, "age_min");
         w->age = cJSON_IsNumber(a) ? a->valueint : 0;
     }
@@ -384,53 +385,69 @@ bool watch_working(void) { return false; }
 static void close_all(void);
 
 // ------------------------------------------------------------------ alerts in the chat
-// Each alert goes into Messages once, as Puffs' message with No / Yes under it.
-// They're posted whenever Messages is open and quiet (the badge opens it), in queue order.
+// The badge opens the stack of alert cards (owner, 11 Dec 8:13); tapping one opens
+// Messages with only that alert, as Puffs' message with three buttons that suit it.
 #define POSTED_MAX 32
 static char s_posted[POSTED_MAX][24];
 static int s_posted_n;
-static bool posted(const char *id)
-{
-    for (int i = 0; i < POSTED_MAX; i++) if (!strcmp(s_posted[i], id)) return true;
-    return false;
-}
 static void mark_posted(const char *id)
 {
     strlcpy(s_posted[s_posted_n % POSTED_MAX], id, sizeof(s_posted[0]));
     s_posted_n++;
 }
-// one alert a tick: the chat may be mid-turn (then it waits)
+// The two answers for each kind of alert (the third button is always Ask):
+// red side first, green second (owner, 11 Dec 8:13)
+static void alert_words(const char *type, const char **no, const char **yes)
+{
+    if (!strcmp(type, "invite"))     { *no = "Decline";       *yes = "Accept"; }
+    else if (!strcmp(type, "reply")) { *no = "Skip";          *yes = "Draft reply"; }
+    else if (!strcmp(type, "todo"))  { *no = "Snooze";        *yes = "Done"; }
+    else if (!strcmp(type, "watch")) { *no = "Stop watching"; *yes = "Got it"; }
+    else                             { *no = "No";            *yes = "Yes"; }
+}
+static char s_open_alert[24];   // the alert tapped in the stack: posted once Messages can take it
+// the chat may be mid-turn (then it waits)
 static void post_alerts(void)
 {
-    if (!nav_chat_open() || talk_busy()) return;
-    char id[24] = "", q[640];
+    if (!*s_open_alert || !nav_chat_open() || talk_busy()) return;
+    char id[24] = "", q[640], type[10] = "";
     xSemaphoreTake(s_mu, portMAX_DELAY);
     for (int i = 0; i < s_d.n; i++)
-        if (!posted(s_d.items[i].id)) {
+        if (!strcmp(s_d.items[i].id, s_open_alert)) {
             strlcpy(id, s_d.items[i].id, sizeof(id));
             strlcpy(q, s_d.items[i].question, sizeof(q));
+            strlcpy(type, s_d.items[i].type, sizeof(type));
             break;
         }
     xSemaphoreGive(s_mu);
-    if (!*id) return;
-    if (!nav_chat_alert(id, q, "No", "Yes")) return;
+    if (!*id) { s_open_alert[0] = 0; return; }   // answered or gone meanwhile
+    const char *no, *yes;
+    alert_words(type, &no, &yes);
+    if (!nav_chat_alert3(id, q, no, yes, "Ask")) return;
+    s_open_alert[0] = 0;
     mark_posted(id);
     ESP_LOGI(TAG, "alert %s posted in Messages", id);
     post_job(J_SAY, id, "q&chat=1");
 }
 
-// Open Messages with the waiting alerts in it (the badge, a row in the list)
-static void open_chat_alerts(void)
+// Open Messages with one alert in it (a card in the stack, a row in the list)
+static void open_alert(const char *id)
 {
     close_all();
-    nav_chat_show();   // watch_tick posts what's waiting once it's open
-    ESP_LOGI(TAG, "Messages opened for %d waiting", s_d.count);
+    strlcpy(s_open_alert, id, sizeof(s_open_alert));
+    nav_chat_show();   // watch_tick posts it once Messages is open and quiet
+    ESP_LOGI(TAG, "alert %s opened in Messages", id);
 }
+static void open_alert_stack(void);
 
-void watch_open_card(int index)   // (kept for callers: the alerts are in Messages now)
+void watch_open_card(int index)   // (kept for callers): the alert at that place in the stack
 {
-    (void)index;
-    open_chat_alerts();
+    char id[24] = "";
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    if (index >= 0 && index < s_d.n) strlcpy(id, s_d.items[index].id, sizeof(id));
+    xSemaphoreGive(s_mu);
+    if (*id) open_alert(id);
+    else open_alert_stack();
 }
 
 // a watch set up in a reply: Cancel / Watch it under it, in Messages (owner, 11 Dec 6:18).
@@ -451,7 +468,7 @@ void watch_open_draft(const char *id) { (void)id; }
 // ------------------------------------------------------------------ badge
 #define BADGE_X 233   // on the screen's centre line (owner, 11 Dec 8:12; was 206, left of it), the battery % beside it
 #define BADGE_Y 39    // the battery % sits on this line, left of it (avatar_badge_beside)
-static void badge_cb(lv_event_t *e) { (void)e; open_chat_alerts(); }
+static void badge_cb(lv_event_t *e) { (void)e; open_alert_stack(); }
 
 static void build_badge(void)
 {
@@ -490,7 +507,11 @@ static int s_list_page;   // 0: the list, 1: Watching settings, 2: one watch
 static int s_sel;         // the watch on page 2
 static bool s_sheet_drag;   // a finger-tracked swipe already handled this touch
 static void list_fill(void);
-static void list_row_cb(lv_event_t *e) { (void)e; open_chat_alerts(); }   // an alert: answered in Messages
+static void list_row_cb(lv_event_t *e)   // an alert: just that one, answered in Messages
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    watch_open_card(i);
+}
 static void watch_row_cb(lv_event_t *e)   // a watch: its page, with Pause and Delete
 {
     s_sel = (int)(intptr_t)lv_event_get_user_data(e);
@@ -550,7 +571,7 @@ static void list_gesture_cb(lv_event_t *e)
     if (s_sheet_drag) return;   // the finger-tracked swipe handles it
     lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
     if (d == LV_DIR_TOP) close_all();
-    else if (d == LV_DIR_RIGHT && s_list_page) { s_list_page = 0; list_fill(); }   // back one level
+    else if (d == LV_DIR_RIGHT && s_list_page && s_list_page != 3) { s_list_page = 0; list_fill(); }   // back one level
     else if (d == LV_DIR_RIGHT || d == LV_DIR_LEFT) close_all();
 }
 
@@ -673,12 +694,149 @@ static void every_cycle_cb(lv_event_t *e)
     list_fill();
 }
 
+// ---- the alert stack (owner, 11 Dec 8:13, from the approved mockup): rounded cards
+// 10 px apart, newest first. Tap one: only that alert opens in Messages. Drag one
+// sideways: it follows the finger; let go past half its width and it flies off and
+// is cleared, under half it springs back. Nothing is answered in the stack itself.
+#define CARD_W 392
+static struct { lv_obj_t *c; lv_point_t p0; int dx; bool h, v; } s_cd;
+static char s_clear_id[24];
+static bool s_card_busy;   // a card is under the finger or flying: no refill under it
+static void card_x(void *o, int32_t v)
+{
+    lv_obj_set_style_translate_x(o, v, 0);
+    int a = 255 - LV_MIN(255, LV_ABS(v) * 153 / CARD_W);   // fades to 40% at a full width
+    lv_obj_set_style_opa(o, a, 0);
+}
+static void card_gone(lv_anim_t *a)
+{
+    (void)a;
+    s_card_busy = false;
+    if (!*s_clear_id) return;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    for (int i = 0; i < s_d.n; i++)
+        if (!strcmp(s_d.items[i].id, s_clear_id)) {
+            memmove(&s_d.items[i], &s_d.items[i + 1], (s_d.n - i - 1) * sizeof(witem_t));
+            s_d.n--;
+            if (s_d.count > 0) s_d.count--;
+            break;
+        }
+    xSemaphoreGive(s_mu);
+    ESP_LOGI(TAG, "alert %s swiped away: cleared", s_clear_id);
+    post_job(J_ACT, s_clear_id, "no");
+    s_clear_id[0] = 0;
+    list_fill();
+}
+static void card_back(lv_anim_t *a) { (void)a; s_card_busy = false; }
+static void card_fly(lv_obj_t *c, int from, int to, bool gone)
+{
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, c);
+    lv_anim_set_exec_cb(&a, card_x);
+    lv_anim_set_values(&a, from, to);
+    lv_anim_set_duration(&a, gone ? 180 : 220);
+    lv_anim_set_path_cb(&a, gone ? lv_anim_path_ease_in : lv_anim_path_ease_out);
+    lv_anim_set_completed_cb(&a, gone ? card_gone : card_back);
+    lv_anim_start(&a);
+}
+// the decision on letting go: past half the card's width it's gone
+static bool card_should_clear(int dx) { return LV_ABS(dx) > CARD_W / 2; }
+static void card_cb(lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_obj_t *c = lv_event_get_current_target(e);
+    lv_indev_t *in = lv_indev_active();
+    lv_point_t p = {0, 0};
+    if (in) lv_indev_get_point(in, &p);
+    if (code == LV_EVENT_PRESSED) {
+        s_cd.c = c;
+        s_cd.p0 = p;
+        s_cd.dx = 0;
+        s_cd.h = s_cd.v = false;
+        s_card_busy = true;
+    } else if (code == LV_EVENT_PRESSING && s_cd.c == c) {
+        int dx = p.x - s_cd.p0.x, dy = p.y - s_cd.p0.y;
+        if (!s_cd.h && !s_cd.v) {
+            if (LV_ABS(dx) > 12 && LV_ABS(dx) > LV_ABS(dy)) {
+                s_cd.h = true;   // sideways: the card is ours, the list doesn't scroll under it
+                lv_obj_remove_flag(s_list, LV_OBJ_FLAG_SCROLLABLE);
+            } else if (LV_ABS(dy) > 12) s_cd.v = true;   // a scroll of the list
+        }
+        if (s_cd.h) {
+            s_cd.dx = dx;
+            card_x(c, dx);   // follows the finger 1:1
+        }
+    } else if ((code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) && s_cd.c == c) {
+        lv_obj_add_flag(s_list, LV_OBJ_FLAG_SCROLLABLE);
+        if (!s_cd.h) { s_card_busy = false; return; }
+        if (card_should_clear(s_cd.dx)) {
+            strlcpy(s_clear_id, lv_obj_get_user_data(c) ? (const char *)lv_obj_get_user_data(c) : "", sizeof(s_clear_id));
+            card_fly(c, s_cd.dx, s_cd.dx > 0 ? 520 : -520, true);
+        } else card_fly(c, s_cd.dx, 0, false);
+    } else if (code == LV_EVENT_CLICKED && s_cd.c == c && !s_cd.h && !s_cd.v) {
+        const char *id = lv_obj_get_user_data(c);
+        s_card_busy = false;
+        if (id && *id) {
+            char copy[24];
+            strlcpy(copy, id, sizeof(copy));
+            open_alert(copy);
+        }
+    }
+}
+static void card_free_cb(lv_event_t *e) { free(lv_event_get_user_data(e)); }
+static void alert_card(lv_obj_t *parent, const witem_t *w)
+{
+    char t[64], a[24];
+    lv_obj_t *c = box(parent, CARD_W, LV_SIZE_CONTENT, 22, COL_ROW);
+    lv_obj_remove_flag(c, LV_OBJ_FLAG_GESTURE_BUBBLE);   // a sideways drag is the card's, not "close"
+    lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_margin_bottom(c, 10, 0);   // the chat's gap between bubbles
+    lv_obj_set_style_pad_ver(c, 14, 0);
+    lv_obj_set_style_pad_left(c, 46, 0);
+    lv_obj_set_style_pad_right(c, 18, 0);
+    lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(c, 2, 0);
+    lv_obj_t *dot = box(c, 12, 12, LV_RADIUS_CIRCLE, COL_ORANGE);
+    lv_obj_add_flag(dot, LV_OBJ_FLAG_FLOATING);
+    lv_obj_align(dot, LV_ALIGN_LEFT_MID, -46 + 18, 0);   // in the card's vertical middle (owner, 11 Dec 8:00)
+    lv_obj_t *tl = label(c, &inter_semibold_22, 0xF2F2F2, w->title);
+    lv_obj_set_width(tl, CARD_W - 46 - 18);
+    lv_label_set_long_mode(tl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(tl, lv_font_get_line_height(&inter_semibold_22));
+    lv_obj_t *q = label(c, &inter_regular_22, 0x8E8E93, w->question);
+    lv_obj_set_width(q, CARD_W - 46 - 18);
+    lv_label_set_long_mode(q, LV_LABEL_LONG_MODE_DOTS);
+    {   // up to two lines, then "..."
+        lv_point_t sz;
+        int lh = lv_font_get_line_height(&inter_regular_22);
+        lv_text_get_size(&sz, w->question, &inter_regular_22, 0, 0, CARD_W - 46 - 18, LV_TEXT_FLAG_NONE);
+        if (sz.y > 2 * lh) lv_obj_set_height(q, 2 * lh);
+    }
+    snprintf(t, sizeof(t), "%s - %s", w->source, age_text(w->age, a, sizeof(a)));
+    label(c, &inter_semibold_16, 0x6E6E73, t);
+    char *id = strdup(w->id);
+    lv_obj_set_user_data(c, id);
+    lv_obj_add_event_cb(c, card_free_cb, LV_EVENT_DELETE, id);
+    lv_obj_add_event_cb(c, card_cb, LV_EVENT_ALL, NULL);
+}
+
 static void list_fill(void)
 {
     lv_obj_clean(s_list);
+    s_cd.c = NULL;
+    s_card_busy = false;
     char t[96], a[24];
     xSemaphoreTake(s_mu, portMAX_DELAY);
-    if (s_list_page == 0) {
+    if (s_list_page == 3) {
+        page_title(s_list, "Alerts", false);
+        if (s_d.n == 0) {
+            lv_obj_t *r = row(s_list, 120);
+            lv_obj_t *l = label(r, &inter_regular_28, 0x8A8A8A, "You're all caught up");
+            lv_obj_center(l);
+        }
+        for (int i = 0; i < s_d.n; i++) alert_card(s_list, &s_d.items[i]);
+    } else if (s_list_page == 0) {
         page_title(s_list, "Watching", false);
         snprintf(t, sizeof(t), "WAITING ON YOU - %d", s_d.count);
         caption(s_list, t);
@@ -795,7 +953,10 @@ static void list_fill(void)
     nav_theme(s_list);   // black text on white in light mode
 }
 
-void watch_open_list(void)
+static void list_open(int page);
+void watch_open_list(void) { list_open(0); }
+static void open_alert_stack(void) { close_all(); list_open(3); }   // the badge (owner, 11 Dec 8:13)
+static void list_open(int page)
 {
     bsp_display_lock(-1);
     if (!s_list) {
@@ -822,7 +983,7 @@ void watch_open_list(void)
     }
     hide(s_list_strip, false);
     lv_obj_move_foreground(s_list_strip);
-    s_list_page = 0;
+    s_list_page = page;
     list_fill();
     lv_obj_scroll_to_y(s_list, 0, LV_ANIM_OFF);
     hide(s_list, false);
@@ -942,7 +1103,8 @@ void watch_tick(void)
     hide(s_badge, n == 0 || !nav_on_home() || s_view != W_NONE);
     avatar_badge_beside(!lv_obj_has_flag(s_badge, LV_OBJ_FLAG_HIDDEN), BADGE_X - 27, BADGE_Y);
     hide(s_tile_badge, n == 0);
-    if (fresh && s_view == W_LIST) list_fill();
+    if (fresh && s_view == W_LIST && !s_card_busy) list_fill();
+    else if (fresh && s_view == W_LIST) s_d.fresh = true;   // after the card under the finger settles
     swipe_tick();
     bsp_display_unlock();
     // new alerts go into Messages while it's open (after the badge opened it, or

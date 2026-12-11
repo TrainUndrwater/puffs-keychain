@@ -863,6 +863,11 @@ void app_main(void)
             case EV_CHAT_TAP: {   // No / Yes under an alert in Messages: the word is your turn (owner, 11 Dec 6:18)
                 char tid[24], word[24];
                 if (!nav_chat_take_tap(tid, sizeof(tid), word, sizeof(word))) break;
+                if (!strcmp(word, "Ask")) {   // Ask under an alert: the mic opens, as a press would (owner, 11 Dec 8:13)
+                    ESP_LOGI(TAG, "Ask on %s: listening", tid);
+                    if (talk == TALK_IDLE && !audio_note_active()) app_post(EV_PTT_START, 3);
+                    break;
+                }
                 if (talk != TALK_IDLE || audio_note_active()) { ESP_LOGW(TAG, "tap on %s while busy: ignored", tid); break; }
                 ask_tap = false;
                 ask_tap_started = true;   // a failure says so (it's never a false wake)
