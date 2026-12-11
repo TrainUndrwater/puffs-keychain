@@ -16,6 +16,7 @@ int watch_count(void);             // items waiting on you
 void watch_open_list(void);        // the Watching app
 void watch_open_card(int index);   // the item card over home
 void watch_propose(const char *id, const char *heard, const char *plan);   // Cancel / Watch it, after a reply
+void watch_open_draft(const char *id);   // an email draft from a reply: shown, then the Change conversation
 bool watch_active(void);
 bool watch_just_closed(void);           // a card, draft or list is up: no asks, no hands-free
 bool watch_wants_boot(void);       // BOOT goes to Watching (voice yes/no or a change)

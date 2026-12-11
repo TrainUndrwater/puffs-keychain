@@ -61,7 +61,7 @@ bool app_get_event(app_event_t *ev, TickType_t wait)
 #define WAKE_END_SILENCE   900
 #define WAKE_NO_SPEECH     5000
 #endif
-#define WAKE_MAX_MS        (1000 * 20)
+#define WAKE_MAX_MS        (1000 * 58)   // long dictation (owner, 11 Dec: an email cut off at 15 s); the question buffer holds 60 s
 // how long a follow-up turn waits for you to start talking (was 2.5 s: every
 // window on 9 Dec closed with no voice in it, people start later than that)
 #define FOLLOWUP_MS        4500
@@ -999,6 +999,16 @@ void app_main(void)
                     home_conv_until = 0;
                     watch_propose(wid, talk_heard(), talk_result_plan());
                 }
+                // an email draft written in the reply: shown to read and change, in
+                // the chat too (owner, 11 Dec: show it, don't read it out)
+                static char draft_shown[24];
+                const char *did = talk_result_draft();
+                if (*did && strcmp(did, draft_shown) && talk == TALK_IDLE && !avatar_reply_busy()) {
+                    strlcpy(draft_shown, did, sizeof(draft_shown));
+                    avatar_talk_clear();
+                    home_conv_until = 0;
+                    watch_open_draft(did);
+                }
             }
             if (watch_active()) home_conv_until = 0;   // Watching has the mic
             bool home_hf = MILESTONE >= 5 && !watch_active() && talk == TALK_IDLE && !audio_note_active() && now_ms() < home_conv_until;
@@ -1009,7 +1019,7 @@ void app_main(void)
             else if (!nav_chat_open() && !home_conv_until) hf_turned = false;
             // Messages listens only as the follow-up to an ask: swiping it open just
             // shows the history, no mic, arc or chime (owner, 10 Dec)
-            bool ready = home_hf || (MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active() && hf_turned && nav_chat_ready_for_voice());
+            bool ready = home_hf || (MILESTONE >= 5 && !watch_active() && talk == TALK_IDLE && !audio_note_active() && hf_turned && nav_chat_ready_for_voice());
             static int64_t chat_hf_until;   // Messages: 2.5 s to start talking after the chime
             static bool chat_hf_over;
             if (!ready) { hf_chimed = false; chat_hf_over = false; }
@@ -1177,20 +1187,23 @@ void app_main(void)
             }
             // the Mac's live words come in every 0.8 to 1.9 s while you talk (9 Dec
             // log), so "unchanged for 1.5 s" happened mid-sentence: 2.5 s now
-            bool cap_quiet = cap_voice && now_ms() - cap_at >= 2500 && quiet >= 600;
+            // a long dictation (past 8 s) gets more room to breathe: people stop
+            // to think between sentences (owner, 11 Dec: an email cut off)
+            const bool long_talk = t > 8000;
+            bool cap_quiet = cap_voice && now_ms() - cap_at >= (long_talk ? 3000 : 2500) && quiet >= 600;
             // the Mac's words stopped for 3 s: you're done, even if the room is
             // never quiet (owner, 10 Dec: a follow-up with a noisy room ran 15 s
             // and was then thrown away)
-            bool cap_stalled = cl >= 8 && t > 3000 && now_ms() - cap_at >= 3000;
+            bool cap_stalled = cl >= 8 && t > 3000 && now_ms() - cap_at >= (long_talk ? 4000 : 3000);
             // Once you've started, only a real pause ends it: 1.2 s under the
             // level detector, and the Mac's live words not still growing (soft
             // syllables and breaths between phrases dip under the detector;
             // 900 ms alone cut people off mid-sentence, owner 9 Dec)
             // follow-ups get 1.6 s: people pause to think mid-reply (owner, 10 Dec: cut off)
-            const uint32_t end_quiet = ask_handsfree ? 1600 : WAKE_END_SILENCE > 1200 ? WAKE_END_SILENCE : 1200;
+            const uint32_t end_quiet = long_talk ? 2000 : ask_handsfree ? 1600 : WAKE_END_SILENCE > 1200 ? WAKE_END_SILENCE : 1200;
             bool words_growing = cl > 0 && now_ms() - cap_at < 2000;
             bool done = (ask_heard_voice && quiet >= end_quiet && !words_growing) ||
-                        cap_quiet || cap_stalled || t >= (ask_tap ? 15000 : WAKE_MAX_MS);
+                        cap_quiet || cap_stalled || t >= WAKE_MAX_MS;
             bool nothing = !ask_heard_voice && t >= (ask_tap ? 15000 : WAKE_NO_SPEECH);
             if (tap_end) {   // second press: send what you said, or cancel if nothing yet
                 if (ask_heard_voice) done = true; else nothing = true;

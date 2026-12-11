@@ -377,7 +377,7 @@ class Watcher:
             items = [{"id": i["id"], "title": i["title"], "source": i["source"], "question": i["question"],
                       "to": i["to_name"], "age_min": int((now - i["ts"]) / 60),
                       "kind": "hit" if i.get("watch") and not i.get("to_addr") else ""}
-                     for i in self.state["items"] if i.get("snooze_until", 0) <= now]
+                     for i in self.state["items"] if i.get("snooze_until", 0) <= now and not i.get("chat_draft")]
             watches = [{"id": w["id"], "title": w["title"], "line": self._w_short(w), "status": self.watch_line(w["id"])}
                        for w in self.state["watches"] if w["status"] == "active"]
             drafts = [{"title": d["title"], "to": d["to_name"], "done": d.get("done", False),
@@ -404,7 +404,33 @@ class Watcher:
                 self.state["items"].append(it)
                 self._save()
 
+    def adopt_chat_draft(self, d: dict) -> str:
+        """An email draft Puffs wrote in a reply (draft_email): reviewed and
+        changed on the keychain's draft screen like Watching's (owner, 11 Dec),
+        without becoming a Watching card. Changes go through draft_email, so
+        the vault note and the mail draft stay one and the same."""
+        with self.lock:
+            it = next((i for i in self.state["items"] if i.get("chat_draft") == d["name"]), None)
+            if not it:
+                iid = f"c{int(time.time() * 1000) % 10**9}"
+                it = {"id": iid, "key": f"chat:{iid}", "source": "Chat", "question": "", "ts": time.time(),
+                      "chat_draft": d["name"]}
+                self.state["items"].append(it)
+            to = list(d.get("to") or [])
+            it.update(title=_short(d.get("subject") or d["name"], 40), to_list=to,
+                      to_name=_short(", ".join(to) or "...", 40), subject=_short(d.get("subject") or "", 120),
+                      context=_short(json.dumps({"email draft the person asked for": d.get("subject") or d["name"],
+                                                 "to": to}), 1800),
+                      account=d.get("account") or "", body=d.get("body") or "")
+            self._save()
+            return it["id"]
+
     def _save_draft(self, it: dict, body: str) -> None:
+        if it.get("chat_draft"):   # a reply's draft: the same vault note and mail draft, revised in place
+            self._tools().t_draft_email(it["chat_draft"], it["subject"], body, to=it.get("to_list") or [],
+                                        account=it.get("account") or None)
+            it["body"] = body
+            return
         mail = self._tools().mail
         if not mail:
             raise puffs_mail.MailError("no mail account set up for drafts")
@@ -476,6 +502,13 @@ class Watcher:
                 out = {"intent": "unclear"}
         intent = out.get("intent", "unclear")
         log(f"heard {said!r} -> {intent}")
+        if it.get("chat_draft") and intent in ("handled", "no", "snooze", "rule"):
+            # a draft they asked for: nothing to mark or mute, and it's never deleted
+            with self.lock:
+                self.state["items"] = [i for i in self.state["items"] if i["id"] != iid]
+                self._save()
+            it["say"] = "Okay, it's in your drafts."
+            return {"intent": "handled", "say": it["say"]}
         if intent == "handled":
             self._drop(iid, delete_draft=True)
             out.setdefault("say", "Got it, marked as handled.")

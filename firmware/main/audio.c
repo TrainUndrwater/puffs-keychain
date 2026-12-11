@@ -370,8 +370,10 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
     int n;
     if (style == 1) {   // Settings > Chimes: Bubble
     // the original Bubble (owner, 11 Dec: the reworked higher one sounded wrong):
-    // the same 0.16 s 500-900 Hz glide, made as loud as it can go cleanly, a
-    // gentle round-off (about -20 dB of overtones) plus the peak at 0.92
+    // the same pure 0.16 s 500-900 Hz glide, only louder (peak 0.92, was 0.6).
+    // No round-off: its overtones land at 1.5-2.7 kHz, where this speaker is
+    // 30-40 dB louder than at 500-900 Hz, so they drowned the bubble and it
+    // sounded like a different, higher chime (owner, 11 Dec: "still the weird chime")
     const float dur = 0.16f, f0 = rising ? 500.0f : 800.0f, f1 = rising ? 900.0f : 450.0f;
     const int body = (int)(SAMPLE_RATE * dur);
     n = lead + body + SAMPLE_RATE * 80 / 1000;
@@ -382,7 +384,7 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
         float u = (float)i / body;
         float f = f0 * powf(f1 / f0, u);   // a geometric glide
         ph += 2 * (float)M_PI * f / SAMPLE_RATE;
-        m[lead + i] = tanhf(1.5f * sinf(ph) * powf(sinf((float)M_PI * u), 1.5f));
+        m[lead + i] = sinf(ph) * powf(sinf((float)M_PI * u), 1.5f);
     }
     } else {   // Kalimba (the default)
     static const float hz[3] = { 523.25f, 659.26f, 783.99f };   // MIDI 72, 76, 79
@@ -408,7 +410,7 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
     if (!buf) { free(m); return 0; }
     // the peak at 0.6 of full scale (more for the "your turn" one). Bubble at
     // 0.92: measured with the keychain's own mics (10 Dec) it was 16 dB under
-    // Kalimba at 0.6; 0.92 and the round-off give it about +5.6 dB. It can't
+    // Kalimba at 0.6; 0.92 gives it +3.7 dB, the same pure sound. It can't
     // match Kalimba: this speaker is 30-40 dB quieter at 500-900 Hz than at 2 kHz
     float k = fminf(0.92f, (style == 1 ? 0.92f : 0.6f) * gain) * 32767 / peak;
     for (int i = 0; i < n; i++) {

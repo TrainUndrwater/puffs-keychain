@@ -139,6 +139,10 @@ VOICE_STYLE = (
 TOOLS_STYLE = (
     " You can search, read and update the user's notes vault, keep their lists, write "
     "email drafts, read (never send) their email with mail_search and mail_read, and read their "
+    "calendar. Email drafts (new emails and replies, also when they say to have Claude Desktop do "
+    "it): find the person with mail_search by name, and for a reply read the thread with "
+    "mail_read; use only an address you found, never a guessed one, and if more than one person "
+    "matches, ask which one in a few words. Then save ONE draft with draft_email. Also read their "
     "calendar. For any question about their mail or schedule, look it up with those tools and "
     "answer briefly. Check the vault before answering anything about "
     "the user's own life, people or past conversations. Drafts: never read a whole draft "
@@ -723,6 +727,7 @@ class Brain:
     RETRY_WORDS = re.compile(r"^\W*(yes|yeah|yep|sure|ok(ay)?|please)?\W*(please\W*)?(try( it| that)? again|"
                              r"retry|again|go ahead|yes|yeah|yep|sure|ok(ay)?|do it|please do)\b[\w\s,.!']{0,24}$", re.I)
     SLOW_TOOLS = {"mail_search": "Checking your mail.", "mail_read": "Checking your mail.",
+                  "draft_email": "Writing your draft.",   # a long email takes a while to write (owner, 11 Dec)
                   "calendar": "Checking your calendar.", "web_search": "Looking that up.",
                   "web_fetch": "Looking that up."}
     MAX_TOOL_ROUNDS = 2    # rounds of the Mac's own tools (mail, calendar, notes...) before it must answer
@@ -767,6 +772,8 @@ class Brain:
         what "try again" means."""
         del self.history[start:]
         line = "Sorry, that took too long. Try again?"
+        if getattr(getattr(self, "tools", None), "last_draft", None):   # the draft is written: never "try again" (owner, 11 Dec)
+            line = "Your draft is saved. Have a look."
         self.history.append({"role": "user", "content": text})
         self.history.append({"role": "assistant", "content": [{"type": "text", "text":
                              f"(That took too long to look up, so I said: {line})"}]})
@@ -881,7 +888,7 @@ class Brain:
                         line = self.SLOW_TOOLS.get(getattr(event.content_block, "name", ""))
                         if line and not st["said"] and not checking:
                             checking = True
-                            st["deadline"] = time.time() + (self.MAIL_BUDGET if line.startswith("Checking your mail")
+                            st["deadline"] = time.time() + (self.MAIL_BUDGET if line.startswith(("Checking your mail", "Writing"))
                                                             else self.SLOW_BUDGET)
                             log(f"claude: {line} ({time.time() - t0:.1f}s)")
                             yield "filler", line   # spoken while it waits, never shown in the bubble
@@ -1816,6 +1823,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 brain.tools.last_proposal = None
                 brain.tools.saved_now = []
                 brain.tools.job_started = None
+                brain.tools.last_draft = None
                 brain.tools.incognito = getattr(self, "_silent", False)   # nothing new is remembered
             try:
                 if test_mock_mode():
@@ -1871,6 +1879,15 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 self._frame(b"R", json.dumps({"state": "watch", "show": device_text(prop["plan"]) or "",
                                               "done": True, "watch": prop["id"]}).encode())
                 log(f"watch proposed to the keychain: {prop['id']}")
+            ld = getattr(getattr(brain, "tools", None), "last_draft", None)
+            if ld and watcher and not getattr(self, "_silent", False):
+                # an email draft written this turn: the keychain shows it to read and change
+                try:
+                    did = watcher.adopt_chat_draft(ld)
+                    self._frame(b"R", json.dumps({"draft": did}).encode())
+                    log(f"draft to review on the keychain: {did} ({len(ld.get('body') or '')} chars)")
+                except Exception as e:
+                    log(f"draft review: {e.__class__.__name__}")
             if weather and question and WEATHER_WORDS.search(question) and not weather_card_sent \
                     and not test_mock_mode():   # the test bridge's made-up answers get no real weather card
                 w = weather.for_device()

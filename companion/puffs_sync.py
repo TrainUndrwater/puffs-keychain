@@ -60,6 +60,8 @@ NAME_RE = re.compile(r"^(?:(\d{8}T\d{6}Z)|boot\d+-\d+)_(note|amb)\.wav$")
 
 
 LOG_FILE = Path.home() / "Library" / "Logs" / "puffs-bridge.log"   # a copy of what the Terminal shows
+if "unittest" in sys.modules:   # the tests never write into the real log (11 Dec)
+    LOG_FILE = Path(tempfile.gettempdir()) / "puffs-bridge-tests.log"
 
 
 def log(msg: str) -> None:

@@ -550,7 +550,8 @@ TOOL_DEFS = [
           ["which"]),
     _tool("handoff_to_desktop", "Pass a task to Claude Desktop on the user's Mac, which has more of their "
           "personal context, ONLY when the user clearly hands it over: 'here's a task for Claude Desktop: ...', "
-          "'ask Claude Desktop to ...', 'have Desktop draft ...'. Never for a mere mention of Claude or Desktop, "
+          "'ask Claude Desktop to ...'. Never for email: write email drafts yourself with draft_email, even "
+          "when the user says to have Claude Desktop do it. Never for a mere mention of Claude or Desktop, "
           "and never instead of doing a task yourself when they didn't ask for Desktop. After calling it, say one "
           "short line like 'Sent to Claude Desktop, ready for you to send.'",
           {"task": {"type": "string", "description": "The whole task in the user's words, cleaned up from speech "
@@ -678,7 +679,10 @@ class Tools:
             fn = getattr(self, "t_" + name, None)
             if fn is None:
                 raise ToolError(f"unknown tool {name}")
-            return fn(**args), False
+            out = fn(**args)
+            if name in self.ADDRESS_SOURCES:   # who drafts may go to: only addresses really seen
+                self.seen_addrs = getattr(self, "seen_addrs", set()) | {a.lower() for a in self.ADDR_RE.findall(out)}
+            return out, False
         except TypeError:
             return "The tool input was incomplete or malformed; try again.", True
         except ToolError as e:
@@ -863,8 +867,21 @@ class Tools:
         except ToolError:
             return "That list doesn't exist yet."
 
+    ADDRESS_SOURCES = ("mail_search", "mail_read", "vault_search", "vault_read")
+    ADDR_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
     def t_draft_email(self, name, subject, body, to=None, account=None):
         to = [a.strip() for a in (to or []) if isinstance(a, str) and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a.strip())]
+        # a voice can't spell an address: keep only ones found in the user's mail or notes (owner, 11 Dec)
+        seen = set(getattr(self, "seen_addrs", set()))
+        prev = f"Drafts/{slugify(self._str(name, 'name'))}.md"   # a revision keeps its recipients
+        if (self.actions or self.files).exists(prev):
+            seen |= {x.lower() for x in self.ADDR_RE.findall(str(parse_draft((self.actions or self.files).read(prev)).get("to", "")))}
+        unknown = [a for a in to if a.lower() not in seen]
+        to = [a for a in to if a.lower() in seen]
+        if unknown and not to:
+            raise ToolError("Not saved: that address isn't in the user's mail or notes. Find the person with "
+                            "mail_search (their name) first; if more than one person matches, ask which one.")
         path = f"Drafts/{slugify(self._str(name, 'name'))}.md"
         files = self.actions or self.files
         old = parse_draft(files.read(path)) if files.exists(path) else {}
@@ -892,6 +909,11 @@ class Tools:
                 msg = str(e) if isinstance(e, MailError) else e.__class__.__name__
                 note = f" {acct or 'The mail account'} didn't take it ({msg}), so it's only in the vault."
         files.write(path, draft_note(name, ", ".join(to), subject, body, mail_id, acct if mail_id else ""))
+        if not to and old.get("to"):   # a revision without recipients keeps the ones it had
+            to = self.ADDR_RE.findall(str(old["to"]))
+        # shown on the keychain's draft screen after the reply, to read and change (owner, 11 Dec)
+        self.last_draft = {"name": self._str(name, "name"), "to": to, "subject": subject, "body": body,
+                           "account": acct if mail_id else ""}
         self.log_activity(f"{'Revised' if old else 'Drafted'} email: {subject}"[:120], "done")
         where = f"your vault and {acct} drafts" if in_mail else "your vault"
         return f"{'Updated' if old else 'Saved'} the draft '{Path(path).stem}' in {where}.{note}"
@@ -914,9 +936,14 @@ class Tools:
     def _open(self, url: str) -> None:   # replaced in tests
         subprocess.run(["open", url], check=True, timeout=10, capture_output=True)
 
+    EMAIL_TASK = re.compile(r"(?i)\b(e-?mails?|reply|replies|respond|write back|draft (a |an )?(note|message|response) to)\b")
+
     def t_handoff_to_desktop(self, task):
         from urllib.parse import quote
         task = " ".join(self._str(task, "task").split()) if "\n" not in task else task.strip()
+        if self.EMAIL_TASK.search(task):   # the owner's pick (11 Dec): Puffs writes email drafts itself
+            raise ToolError("Email isn't handed to Claude Desktop: write it yourself with draft_email "
+                            "(find the person and thread with mail_search first).")
         mode = str(self.cfg.get("desktop_handoff") or "prefill")
         if mode == "tasklist":
             now = dt.datetime.now().astimezone()

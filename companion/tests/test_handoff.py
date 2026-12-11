@@ -25,7 +25,7 @@ class HandoffTest(unittest.TestCase):
         return t
 
     def test_prefill_link(self):
-        task = "Draft a reply to Sam: yes to Thursday & bring #snacks\nthanks"
+        task = "Plan a weekend trip: lake & bring #snacks\nthanks"
         out, err = self.tools().run("handoff_to_desktop", {"task": task})
         self.assertFalse(err, out)
         self.assertEqual(len(self.opened), 1)
@@ -33,9 +33,16 @@ class HandoffTest(unittest.TestCase):
         self.assertTrue(url.startswith("claude://claude.ai/new?q="))
         self.assertNotIn(" ", url); self.assertNotIn("#", url); self.assertNotIn("\n", url)
         q = parse_qs(urlsplit(url).query)["q"][0]
-        self.assertTrue(q.startswith("From Puffs (voice): Draft a reply to Sam: yes to Thursday & bring #snacks"))
+        self.assertTrue(q.startswith("From Puffs (voice): Plan a weekend trip: lake & bring #snacks"))
         self.assertIn("Draft only. Do not send any email or message.", q)
         self.assertEqual(len(self.logged), 1)
+
+    def test_email_never_goes_to_desktop(self):
+        for task in ("Draft an email to Sam about Friday", "Reply to Sam saying yes", "write an e-mail to the team"):
+            out, err = self.tools().run("handoff_to_desktop", {"task": task})
+            self.assertTrue(err, task)
+            self.assertIn("draft_email", out)
+        self.assertEqual(self.opened, [])
 
     def test_long_task_truncated(self):
         self.tools().run("handoff_to_desktop", {"task": "word " * 5000})

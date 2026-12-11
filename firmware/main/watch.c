@@ -364,7 +364,7 @@ static void worker(void *arg)
             snprintf(path, sizeof(path), "/watch/draft?id=%s", j.id);
             parse_draft(request(path, HTTP_METHOD_POST, NULL, 0, NULL, 0, buf, 8192, 60000) > 0 ? buf : NULL);
             s_working = false;
-            if (!s_dr.failed) say(j.id, "draft");
+            if (!s_dr.failed && j.id[0] != 'c') say(j.id, "draft");   // a reply's draft: Puffs already said it
             break;
         case J_ACT:
             snprintf(path, sizeof(path), "/watch/act?id=%s&a=%s", j.id, j.arg);
@@ -587,6 +587,7 @@ static const char *age_text(int min, char *buf, size_t n)
 typedef enum { W_NONE, W_CARD, W_DRAFT, W_LIST } wview_t;
 static wview_t s_view;
 static int s_idx;                  // the card's item
+static bool s_chat_draft;          // the draft came from a reply: no "Here's a draft", straight into Change
 static char s_cur_id[24];          // the item the card / draft is about
 static bool s_changing;            // draft: the mic is open for a change
 static int64_t s_flash_until;      // changed words stay yellow until then
@@ -857,6 +858,22 @@ void watch_propose(const char *id, const char *heard, const char *plan)
     ESP_LOGI(TAG, "watch to confirm: %s", id);
 }
 
+// An email draft Puffs wrote in a reply (owner, 11 Dec): the Watching draft
+// screen over whatever is open, the text to read (never spoken), then the mic
+// for changes: each one revises the same draft, until "looks good" or a swipe
+void watch_open_draft(const char *id)
+{
+    bsp_display_lock(-1);
+    if (s_view == W_LIST) { hide(s_list, true); avatar_cover(false); }
+    if (s_view == W_CARD) hide(s_card, true);
+    snprintf(s_cur_id, sizeof(s_cur_id), "%s", id);
+    s_idx = -1;
+    s_chat_draft = true;
+    open_draft();
+    bsp_display_unlock();
+    ESP_LOGI(TAG, "draft from a reply: %s", id);
+}
+
 void watch_open_card(int index)
 {
     if (s_d.n == 0) return;
@@ -1027,7 +1044,7 @@ static void show_draft_shell(void)
     s_cv_on = false;
     char head[80];
     xSemaphoreTake(s_mu, portMAX_DELAY);
-    snprintf(head, sizeof(head), "Draft - to %s", s_idx < s_d.n && *s_d.items[s_idx].to ? s_d.items[s_idx].to : "...");
+    snprintf(head, sizeof(head), "Draft - to %s", s_idx >= 0 && s_idx < s_d.n && *s_d.items[s_idx].to ? s_d.items[s_idx].to : "...");
     xSemaphoreGive(s_mu);
     lv_label_set_text(s_dr_head, head);
     lv_label_set_text(s_dr_saved, "Writing your draft...");
@@ -1129,6 +1146,10 @@ static void draft_result(void)
     render_body(false);
     hide(s_dr_btns, false);
     ESP_LOGI(TAG, "draft shown (%u chars)", (unsigned)strlen(s_dr.body));
+    if (s_chat_draft) {   // asked for by voice: straight into the back-and-forth (say a change, or swipe away)
+        s_chat_draft = false;
+        dr_change_cb(NULL);
+    }
 }
 
 // ------------------------------------------------------------------ list (the Watching app)
