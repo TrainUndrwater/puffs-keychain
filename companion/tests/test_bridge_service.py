@@ -46,7 +46,39 @@ class LaunchAgent(unittest.TestCase):
         self.assertEqual(p["ProgramArguments"][:3], ["/usr/bin/caffeinate", "-i", "-s"])
         self.assertEqual(p["ProcessType"], "Interactive")   # no App Nap, normal priority
         self.assertTrue(p["RunAtLoad"])
+        # launchd's PATH has no Homebrew: whisper-cli wasn't found and the bridge exited (11 Dec 7:28)
+        self.assertTrue(p["EnvironmentVariables"]["PATH"].startswith("/opt/homebrew/bin:"))
         self.assertEqual(p["KeepAlive"], {"SuccessfulExit": False})   # "already running" exits 0: no restart loop
+
+
+class ICloudVault(unittest.TestCase):
+    """Under launchd, an evicted vault file failed with Errno 11 (11 Dec 7:28)."""
+    def test_policy_is_set_before_serving(self):
+        if sys.platform == "darwin":
+            self.assertTrue(puffs_bridge.allow_icloud_downloads())
+        src = Path(puffs_bridge.__file__).read_text()
+        self.assertLess(src.index("if not allow_icloud_downloads()"), src.index("srv = HomeOnlyServer("))
+
+
+class ICloudOnlyNotes(unittest.TestCase):
+    """An ask never waits on a note that's only in iCloud (11 Dec 7:18: 9 minutes)."""
+    def test_dataless_files_are_skipped_and_fetched_later(self):
+        import os, tempfile
+        from unittest import mock
+        import puffs_tools
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "here.md").write_text("snow day")
+            (Path(d) / "away.md").write_text("rainbow")
+            real = puffs_tools.is_dataless
+            fetched = []
+            with mock.patch.object(puffs_tools, "is_dataless", lambda st: st.st_size == len("rainbow")), \
+                 mock.patch.object(puffs_tools, "fetch_in_background", lambda ps: fetched.extend(ps)):
+                n = puffs_tools.NoteIndex.__new__(puffs_tools.NoteIndex)
+                n.roots, n.files, n.MAX_FILE = [("", Path(d), [])], {}, 10000
+                n._scan()
+            self.assertEqual(sorted(n.files), ["here.md"])
+            self.assertEqual([p.name for p in fetched], ["away.md"])
+            self.assertFalse(real(os.stat(Path(d) / "here.md")))
 
 
 if __name__ == "__main__":

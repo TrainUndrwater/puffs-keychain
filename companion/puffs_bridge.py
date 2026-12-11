@@ -856,7 +856,9 @@ class Brain:
         profile = ""
         if self.cfg.get("profile_note"):   # who the user is, so "what do you know about me" needs no search
             pf = Path(self.cfg["vault"]) / self.cfg.get("folder", "") / self.cfg["profile_note"]
-            if pf.exists():
+            if pf.exists() and puffs_tools.is_dataless(pf.stat()):
+                puffs_tools.fetch_in_background([pf])   # in iCloud only: no waiting on it now
+            elif pf.exists():
                 profile = "\n\nAbout the user (from their notes; use it, don't recite it all):\n" + \
                           pf.read_text(errors="replace")[:4000]
         system = [
@@ -2034,6 +2036,22 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
 STARTED = time.time()
 
 
+def allow_icloud_downloads() -> bool:
+    """The vault is in iCloud Drive (~/Documents) and macOS evicts files it hasn't used
+    ("dataless"). Started by launchd, reading one fails with EDEADLK (Errno 11, "Resource
+    deadlock avoided") instead of downloading it (11 Dec 7:28): this lets the bridge
+    download them, as it could from Terminal."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        import ctypes
+        libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+        # setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS, IOPOL_MATERIALIZE_DATALESS_FILES_ON)
+        return libc.setiopolicy_np(3, 0, 2) == 0
+    except OSError:
+        return False
+
+
 def already_running(port: int) -> int | None:
     """The pid of a bridge already answering on this port, else None (owner, 11 Dec 7:22:
     a second start printed an "Address already in use" traceback)."""
@@ -2130,6 +2148,8 @@ def main(argv=None) -> int:
     jobs.on_done = lambda name: log_activity(cfg, f"Mac job: {name}", "done")
     # bind_host: "0.0.0.0" listens on every network; set it to the Mac's LAN IP
     # in config.json to keep the bridge off other networks (VPN, hotspot)
+    if not allow_icloud_downloads() and sys.platform == "darwin":
+        log("setup: couldn't allow iCloud downloads; notes macOS has moved off the Mac may not open")
     pid = already_running(cfg["bridge_port"])
     if pid:
         print(f"the Puffs bridge is already running (pid {pid}); tools/bridge.sh restart restarts it")

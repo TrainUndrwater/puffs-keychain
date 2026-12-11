@@ -35,6 +35,8 @@ plist() {
     <string>$PY</string><string>puffs_bridge.py</string>
   </array>
   <key>WorkingDirectory</key><string>$COMPANION</string>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>10</integer>

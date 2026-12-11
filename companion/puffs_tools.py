@@ -20,6 +20,7 @@ Web search is a server tool run by Anthropic; puffs_bridge.py adds it.
 """
 from __future__ import annotations
 
+import threading
 import datetime as dt
 import json
 import os
@@ -74,6 +75,37 @@ DRAFT_SHOWN = ("It's on the user's screen now, whole, in Messages. Reply with ex
                "call draft_email again with the same name and the full new text, then reply \"Here it is. "
                "Any changes?\" If they say it looks good or to save it, call no tool and reply \"Saved to "
                "your drafts.\" (it is already saved; nothing is ever sent).")
+
+# iCloud Drive moves notes it thinks you don't need off the Mac ("dataless"); reading
+# one waits for the download, and with the network slow an ask waited 9 minutes
+# (owner, 11 Dec 7:18 "Mac took too long"). Asks skip them; a background thread
+# brings them back for next time.
+SF_DATALESS = 0x40000000
+
+
+def is_dataless(st) -> bool:
+    return bool(getattr(st, "st_flags", 0) & SF_DATALESS)
+
+
+_fetching = set()
+
+
+def fetch_in_background(paths):
+    todo = [p for p in paths if p not in _fetching]
+    if not todo:
+        return
+    _fetching.update(todo)
+
+    def run():
+        for p in todo:
+            try:
+                p.read_bytes()
+            except OSError:
+                pass
+            finally:
+                _fetching.discard(p)
+    threading.Thread(target=run, daemon=True, name="icloud-fetch").start()
+
 
 class ToolError(Exception):
     """A problem Claude should hear about, in plain words."""
@@ -254,7 +286,7 @@ class NoteIndex:
         self.scanned = 0.0
 
     def _scan(self):
-        seen = set()
+        seen, away = set(), []
         for label, root, exclude in self.roots:
             if not root.exists():
                 continue
@@ -265,9 +297,13 @@ class NoteIndex:
                 key = (label + rel) if label else rel
                 seen.add(key)
                 try:
-                    m = f.stat().st_mtime
+                    st = f.stat()
+                    m = st.st_mtime
                     old = self.files.get(key)
                     if old and old[0] == m:
+                        continue
+                    if is_dataless(st):   # in iCloud only: reading it waits for a download
+                        away.append(f)
                         continue
                     text = f.read_text(errors="replace")[:self.MAX_FILE]
                 except OSError:
@@ -277,6 +313,8 @@ class NoteIndex:
             if k not in seen:
                 del self.files[k]
         self.scanned = time.time()
+        if away:
+            fetch_in_background(away)
 
     @staticmethod
     def terms(question: str) -> list:
