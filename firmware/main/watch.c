@@ -895,8 +895,8 @@ static void dr_change_cb(lv_event_t *e)
     s_changing = true;
     s_cv_on = true;
     s_cv_chimed = false;   // a new conversation: the rising notes once
-    // a conversation like Chat over the dimmed draft (still readable under it)
-    lv_obj_set_style_opa(s_dr_scroll, 51, 0);   // ~20%: readable, but no fighting the bubbles
+    // a conversation like Chat over the draft: it dims to ~20% once the first
+    // bubble shows (owner, 11 Dec: the draft itself is what you want to read first)
     lv_obj_clean(s_dr_conv);
     s_cv_you = s_cv_pal = NULL;
     live_lbl = NULL;
@@ -908,6 +908,7 @@ static void dr_change_cb(lv_event_t *e)
     hide(s_dr_mic, false);
     hide(s_dr_heard, true);
     lv_label_set_text(s_dr_status, "");
+    lv_label_set_text(s_dr_saved, "Say a change - swipe right when done");   // the way out, on screen (owner, 11 Dec)
     post_job(J_VOICE, s_cur_id, NULL);
 }
 
@@ -941,8 +942,13 @@ static void dr_gesture_cb(lv_event_t *e)
 {
     (void)e;
     lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
-    if (d == LV_DIR_TOP) swipe_home();   // the draft stays in your drafts
-    else if ((d == LV_DIR_RIGHT || d == LV_DIR_BOTTOM) && !s_changing) close_all();
+    // while you talk about the draft, an upward flick is you reading it, not
+    // leaving (owner, 11 Dec: it closed 1 s after opening); right or down closes
+    if (d == LV_DIR_TOP && !s_changing) swipe_home();   // the draft stays in your drafts
+    else if (d == LV_DIR_RIGHT || d == LV_DIR_BOTTOM) {
+        if (s_changing) { ESP_LOGI(TAG, "draft: swiped away mid-conversation"); hush_now(); }
+        close_all();
+    }
 }
 
 static void build_draft(void)
@@ -1556,6 +1562,7 @@ void watch_boot(void)
 // a Chat-style bubble in the draft conversation; returns its label
 static lv_obj_t *cv_bubble(const char *text, bool you)
 {
+    lv_obj_set_style_opa(s_dr_scroll, 51, 0);   // the draft steps back under the conversation
     lv_obj_t *row = lv_obj_create(s_dr_conv);
     lv_obj_remove_style_all(row);
     lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);

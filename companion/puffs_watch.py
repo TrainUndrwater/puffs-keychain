@@ -426,6 +426,8 @@ class Watcher:
             return it["id"]
 
     def _save_draft(self, it: dict, body: str) -> None:
+        import puffs_tools
+        body = puffs_tools.plain_email(body)   # clean email, no Markdown marks
         if it.get("chat_draft"):   # a reply's draft: the same vault note and mail draft, revised in place
             self._tools().t_draft_email(it["chat_draft"], it["subject"], body, to=it.get("to_list") or [],
                                         account=it.get("account") or None)

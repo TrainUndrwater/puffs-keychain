@@ -46,6 +46,11 @@ class ChatDraftTest(unittest.TestCase):
         self.assertEqual(saved["to"], "sam@example.com")   # the recipient stays
         self.assertEqual(self.draft(), iid)   # the same draft again: the same screen item
 
+    def test_no_markdown_in_the_email(self):
+        self.tools.run("draft_email", {"name": "Reply to Sam", "to": ["sam@example.com"], "subject": "Re: Book club",
+                                       "body": "Hi Sam,\n\n**Thursday** works, *see you* there."})
+        self.assertEqual(self.tools.last_draft["body"], "Hi Sam,\n\nThursday works, see you there.")
+
     def test_done_never_deletes_it(self):
         iid = self.draft()
         self.watcher._claude = lambda system, user, n=0: '{"intent": "handled", "say": "Marked as handled."}'

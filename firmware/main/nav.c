@@ -2655,13 +2655,28 @@ static const char *wake_word_name(void)
     int c = wake_choice();
     return c == 0 ? "Off" : c == 1 ? "Hey Muse" : "Hey Puff";
 }
-static lv_obj_t *s_set_chime;
+// Settings > Sound & voice > Chime: a list like Voice (owner, 11 Dec): tap the
+// row to open it, tap a chime to hear its start sound and pick it (green check)
+#define CHIME_ROWS 4
+static const int s_chime_order[CHIME_ROWS] = { 2, 0, 3, 1 };   // Beep, Kalimba, Bubble, Bubble (louder): the samples' order
+static lv_obj_t *s_set_chime, *s_chime_row[CHIME_ROWS], *s_chime_check[CHIME_ROWS];
+static bool s_chimes_open;
+static void chimes_show(void)
+{
+    lv_label_set_text(s_set_chime, audio_chime_name(audio_chime_style()));
+    for (int i = 0; i < CHIME_ROWS; i++) {
+        if (s_chimes_open) lv_obj_remove_flag(s_chime_row[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_chime_row[i], LV_OBJ_FLAG_HIDDEN);
+        if (s_chime_order[i] == audio_chime_style()) lv_obj_remove_flag(s_chime_check[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_chime_check[i], LV_OBJ_FLAG_HIDDEN);
+    }
+}
 static void chime_row_cb(lv_event_t *e)
 {
-    (void)e;
-    int next = audio_chime_style() ? 0 : 1;
-    audio_set_chime_style(next);
-    lv_label_set_text(s_set_chime, next ? "Bubble" : "Kalimba");
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    if (i < 0) s_chimes_open = !s_chimes_open;
+    else audio_set_chime_style(s_chime_order[i]);   // saved, and its start chime plays
+    chimes_show();
 }
 
 static void wake_row_cb(lv_event_t *e)
@@ -2900,11 +2915,23 @@ static void build_settings(void)
     s_set_aloud = m_switch(r, audio_read_aloud());
     r = m_row(pg, LV_SYMBOL_PLUS, "Boost", "Louder than max");
     s_set_boost = m_switch(r, audio_boost());
-    // tap to switch between the two chime sets; each tap plays the new start chime (owner, 10 Dec)
-    r = m_row(pg, LV_SYMBOL_BELL, "Chimes", "Tap to change");
+    r = m_row(pg, LV_SYMBOL_BELL, "Chime", NULL);
     lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(r, chime_row_cb, LV_EVENT_CLICKED, NULL);
-    s_set_chime = m_value(r, audio_chime_style() ? "Bubble" : "Kalimba", true);
+    lv_obj_add_event_cb(r, chime_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
+    s_set_chime = m_value(r, audio_chime_name(audio_chime_style()), true);
+    for (int i = 0; i < CHIME_ROWS; i++) {   // the same rows as the voices: name, green check on the left
+        r = m_row(pg, NULL, audio_chime_name(s_chime_order[i]), NULL);
+        s_chime_row[i] = r;
+        lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(r, chime_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_t *nm = lv_obj_get_child(r, 0);
+        lv_obj_align(nm, LV_ALIGN_LEFT_MID, M_PAD + 46, 0);
+        lv_obj_set_style_text_color(nm, lv_color_hex(M_VALUE), 0);
+        s_chime_check[i] = label(r, &lv_font_montserrat_22, 0x34C759, LV_SYMBOL_OK);
+        lv_obj_align(s_chime_check[i], LV_ALIGN_LEFT_MID, M_PAD + 6, 0);
+        lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
+    }
+    chimes_show();
 #endif
     r = m_row(pg, LV_SYMBOL_AUDIO, "Voice", NULL);
     lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);

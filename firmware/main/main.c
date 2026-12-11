@@ -1178,8 +1178,15 @@ void app_main(void)
             static bool cap_voice;
             static int64_t cap_ask;
             if (cap_ask != ask_started) { cap_ask = ask_started; cap_len = 0; cap_at = now_ms(); cap_voice = false; }   // a new ask
-            size_t cl = strlen(talk_partial());
-            if (cl != cap_len) { cap_len = cl; cap_at = now_ms(); }
+            // "still changing" by the words, not their length: the Mac sends the
+            // newest 200 bytes, so past 200 the length stops moving while you're
+            // still talking (owner, 11 Dec: long dictation cut off at 17 and 22 s)
+            const char *pt = talk_partial();
+            size_t cl = strlen(pt);
+            static uint32_t cap_hash;
+            uint32_t hsh = 2166136261u;
+            for (const char *q = pt; *q; q++) hsh = (hsh ^ (uint8_t)*q) * 16777619u;
+            if (cl != cap_len || hsh != cap_hash) { cap_len = cl; cap_hash = hsh; cap_at = now_ms(); }
             if (!ask_tap && !ask_handsfree && t > 700 && cl >= 8 && !cap_voice) {   // wake-word asks only
                 cap_voice = true;
                 if (!ask_heard_voice) ESP_LOGI(TAG, "ask: voice heard through the live caption (%u chars)", (unsigned)cl);
@@ -1190,18 +1197,17 @@ void app_main(void)
             // a long dictation (past 8 s) gets more room to breathe: people stop
             // to think between sentences (owner, 11 Dec: an email cut off)
             const bool long_talk = t > 8000;
-            bool cap_quiet = cap_voice && now_ms() - cap_at >= (long_talk ? 3000 : 2500) && quiet >= 600;
-            // the Mac's words stopped for 3 s: you're done, even if the room is
-            // never quiet (owner, 10 Dec: a follow-up with a noisy room ran 15 s
-            // and was then thrown away)
-            bool cap_stalled = cl >= 8 && t > 3000 && now_ms() - cap_at >= (long_talk ? 4000 : 3000);
+            // Only your voice ends it (owner, 11 Dec: "tied to when it stops
+            // hearing me speak", not the words): the Mac's live text no longer
+            // ends an ask; it only helps notice that you started talking
+            const bool cap_quiet = false, cap_stalled = false;
             // Once you've started, only a real pause ends it: 1.2 s under the
             // level detector, and the Mac's live words not still growing (soft
             // syllables and breaths between phrases dip under the detector;
             // 900 ms alone cut people off mid-sentence, owner 9 Dec)
             // follow-ups get 1.6 s: people pause to think mid-reply (owner, 10 Dec: cut off)
             const uint32_t end_quiet = long_talk ? 2000 : ask_handsfree ? 1600 : WAKE_END_SILENCE > 1200 ? WAKE_END_SILENCE : 1200;
-            bool words_growing = cl > 0 && now_ms() - cap_at < 2000;
+            const bool words_growing = false;
             bool done = (ask_heard_voice && quiet >= end_quiet && !words_growing) ||
                         cap_quiet || cap_stalled || t >= WAKE_MAX_MS;
             bool nothing = !ask_heard_voice && t >= (ask_tap ? 15000 : WAKE_NO_SPEECH);

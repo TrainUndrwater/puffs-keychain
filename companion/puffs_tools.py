@@ -338,6 +338,17 @@ def slugify(text: str) -> str:
     return s[:50] or "draft"
 
 
+def plain_email(text: str) -> str:
+    """An email body as plain text: Markdown marks taken out (owner, 11 Dec: a
+    draft had literal **Laptop** in Fastmail). Lists with "- " stay as they are."""
+    t = re.sub(r"\*\*(.+?)\*\*", r"\1", text, flags=re.S)
+    t = re.sub(r"(?<![\w*])__(.+?)__(?![\w*])", r"\1", t, flags=re.S)
+    t = re.sub(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])", r"\1", t)
+    t = re.sub(r"(?<![\w_])_(?=\S)([^_\n]+?)(?<=\S)_(?![\w_])", r"\1", t)
+    t = re.sub(r"(?m)^#{1,6}\s+", "", t)
+    return t
+
+
 def draft_note(name: str, to: str, subject: str, body: str, mail_id: str = "", account: str = "") -> str:
     head = {"to": to, "subject": subject, "updated": dt.datetime.now().strftime("%Y-%m-%d %H:%M")}
     if account:
@@ -485,7 +496,8 @@ TOOL_DEFS = [
           "created if it doesn't exist.", {"list": S, "items": {"type": "array", "items": S}}, ["list", "items"]),
     _tool("list_read", "Read one of the user's lists.", {"list": S}, ["list"]),
     _tool("draft_email", "Write or revise an email draft. Never sends anything. Use the same name to revise a "
-          "draft, so there is only ever one version of it. Write the body in the user's style and follow their email style guide when one is given.",
+          "draft, so there is only ever one version of it. Write the body in the user's style and follow their email style guide when one is given. "
+          "Plain text only: no Markdown (no **bold**, # headings or _italics_); it goes into the mail app as it is.",
           {"name": {"type": "string", "description": "Short name for this draft, e.g. 'reply to Dana about Friday'. "
                                                      "Reuse it for every revision."},
            "to": {"type": "array", "items": S, "description": "Email addresses, if known"},
@@ -871,6 +883,7 @@ class Tools:
     ADDR_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
     def t_draft_email(self, name, subject, body, to=None, account=None):
+        body = plain_email(self._str(body, "body"))
         to = [a.strip() for a in (to or []) if isinstance(a, str) and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a.strip())]
         # a voice can't spell an address: keep only ones found in the user's mail or notes (owner, 11 Dec)
         seen = set(getattr(self, "seen_addrs", set()))
@@ -916,7 +929,9 @@ class Tools:
                            "account": acct if mail_id else ""}
         self.log_activity(f"{'Revised' if old else 'Drafted'} email: {subject}"[:120], "done")
         where = f"your vault and {acct} drafts" if in_mail else "your vault"
-        return f"{'Updated' if old else 'Saved'} the draft '{Path(path).stem}' in {where}.{note}"
+        return (f"{'Updated' if old else 'Saved'} the draft '{Path(path).stem}' in {where}.{note} It's on the "
+                "user's screen now, ready for changes: reply in one short sentence (like \"Here's your draft. "
+                "What would you like to change?\"), never read the email out.")
 
     def t_draft_read(self, name):
         path = f"Drafts/{slugify(self._str(name, 'name'))}.md"
