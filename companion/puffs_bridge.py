@@ -476,6 +476,24 @@ def device_text(text: str | None) -> str | None:
 
 
 WEATHER_WORDS = re.compile(r"\b(weather|rain\w*|umbrella|forecast|temperature|snow\w*|sunny|cold|warm|hot|jacket|coat)\b", re.I)
+# "What's your favorite weather?" is a chat about weather, not a forecast (owner,
+# 11 Dec 6:42: a kid's question got the weather card). Opinions and play get the
+# pal's own answer; a question about real conditions (now, today, a place, what
+# to wear) still gets the card.
+WEATHER_OPINION = re.compile(
+    r"\b(favou?rite|do you (like|love|hate|enjoy)|you (like|love|hate|enjoy)|would you rather|"
+    r"best (kind|type)|prefer|what kind of weather do you|is .* fun|play(ing)? in|i (like|love))\b", re.I)
+WEATHER_REAL = re.compile(
+    r"\b(today|tonight|tomorrow|now|right now|outside|this (morning|afternoon|evening|week|weekend)|"
+    r"will it|is it (going to|gonna)?\s*(rain|snow|cold|hot|warm|sunny)|should i|do i need|"
+    r"forecast|temperature|how (hot|cold|warm)|what('s| is) the weather|weather (in|for|at))\b", re.I)
+
+
+def weather_ask(question: str) -> bool:
+    """A question about real weather (the card and the forecast), not chit-chat about it."""
+    if not WEATHER_WORDS.search(question or ""):
+        return False
+    return not WEATHER_OPINION.search(question) or bool(WEATHER_REAL.search(question))
 
 
 class Weather:
@@ -1852,7 +1870,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 # the echo: what the Mac heard, on screen before Claude answers
                 self._frame(b"T", echo_line(question).encode())
                 place_w = None
-                if weather and WEATHER_WORDS.search(question) and not TEST_ONLY:   # never the real weather in tests
+                if weather and weather_ask(question) and not TEST_ONLY:   # never the real weather in tests
                     place_w = weather.for_place(question)
                     card = place_w["card"] if place_w else weather.for_question()
                     if card:   # Puffs' answer in the chat is the card; the voice says one line
@@ -1952,7 +1970,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     log(f"draft shown in Messages: {did} ({len(ld.get('body') or '')} chars)")
                 except Exception as e:
                     log(f"draft bubble: {e.__class__.__name__}")
-            if weather and question and WEATHER_WORDS.search(question) and not weather_card_sent \
+            if weather and question and weather_ask(question) and not weather_card_sent \
                     and not test_mock_mode():   # the test bridge's made-up answers get no real weather card
                 w = weather.for_device()
                 if w:
