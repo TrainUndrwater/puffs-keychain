@@ -235,7 +235,6 @@ static bool fetch_pic(const char *id, const char *size, int n, bool card)
 static char s_have_art[16], s_have_bg[16];
 #define WANT_THUMBS MAX_REC
 static char s_have_thumb[WANT_THUMBS][16];
-static char s_card_want[4][16];
 
 static void worker(void *arg)
 {
@@ -381,6 +380,8 @@ static void press_cb(lv_event_t *e)
     lv_anim_delete(o, press_exec);
     lv_anim_start(&a);
 }
+// a touch that became a page swipe or a sheet is never also a tap on what it started on
+static bool s_swiped;
 static void pressable(lv_obj_t *o, lv_event_cb_t cb, void *ud)
 {
     lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
@@ -439,18 +440,20 @@ static void go_page(int page, float v)
 }
 
 // ---- Now playing
-static void chip_cb(lv_event_t *e) { (void)e; go_page(PG_SPEAKERS, 0); }
+static void chip_cb(lv_event_t *e) { (void)e; if (!s_swiped) go_page(PG_SPEAKERS, 0); }
 static void play_cb(lv_event_t *e)
 {
+    if (s_swiped) return;
     (void)e;
     bool playing = !strcmp(s_d->now.state, "playing");
     snprintf(s_d->now.state, sizeof(s_d->now.state), "%s", playing ? "paused" : "playing");   // at once; the bridge confirms
     s_d->fresh_now = true;
     post_job(J_ACT, "toggle", NULL);
 }
-static void next_cb(lv_event_t *e) { (void)e; post_job(J_ACT, "next", NULL); }
+static void next_cb(lv_event_t *e) { (void)e; if (!s_swiped) post_job(J_ACT, "next", NULL); }
 static void shuf_cb(lv_event_t *e)
 {
+    if (s_swiped) return;
     (void)e;
     s_d->now.shuffle = !s_d->now.shuffle;
     s_d->fresh_now = true;
@@ -458,6 +461,7 @@ static void shuf_cb(lv_event_t *e)
 }
 static void rep_cb(lv_event_t *e)   // off -> all -> one -> off
 {
+    if (s_swiped) return;
     (void)e;
     const char *r = s_d->now.repeat;
     const char *nx = !strcmp(r, "all") ? "one" : !strcmp(r, "one") ? "off" : "all";
@@ -654,6 +658,7 @@ static void equalizer(lv_obj_t *r)   // the one playing now
 
 static void rec_cb(lv_event_t *e)
 {
+    if (s_swiped) return;
     int i = (int)(intptr_t)lv_event_get_user_data(e);
     ESP_LOGI(TAG, "play recent %s", s_rec_ids[i]);
     post_job(J_PLAY, NULL, s_rec_ids[i]);
@@ -723,6 +728,7 @@ static void rec_fill(void)
 
 static void room_cb(lv_event_t *e)
 {
+    if (s_swiped) return;
     int i = (int)(intptr_t)lv_event_get_user_data(e);
     bool every = i == MAX_ROOMS;
     ESP_LOGI(TAG, "room %s", every ? "Everywhere" : s_room_names[i]);
@@ -797,6 +803,7 @@ static void drag_tick(lv_timer_t *t)
     uint32_t now = lv_tick_get();
     if (pressed && mode == D_NONE) {
         mode = D_WAIT;
+        s_swiped = false;
         p0 = p;
         off0 = s_off;
         start_page = s_cur;
@@ -827,6 +834,7 @@ static void drag_tick(lv_timer_t *t)
                 mode = D_SHEET;
                 nav_music_sheet(0, dy, 0);
             }
+            s_swiped = true;
             lv_indev_reset(in, NULL);       // the button under the finger gets PRESS_LOST, not a click
             lv_indev_wait_release(in);
             p0 = p;                         // from here, 1:1 with the finger
