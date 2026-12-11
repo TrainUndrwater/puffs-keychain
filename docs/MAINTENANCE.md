@@ -52,7 +52,7 @@ How a change reaches the keychain (owner, 11 Dec 6:37; replaces the per-topic te
 | 6 | One listening chime each time Messages starts listening | 6:13 PM | Waiting |
 | 7 | Invites ask "Should I accept on your behalf?" | 6:44 PM (bridge restarted) | Waiting |
 | 8 | A draft turn with no words adds nothing and stops listening | 6:26 PM | Waiting |
-| 9 | Picking a chime shows only the dots until it plays | 6:26 PM | Waiting |
+| 9 | Picking a chime shows only the dots until it plays | 6:26 PM | Failed 7:38 (dots came late; a green wave beside the name). Fixed on dev 89e97b7: dots on the glass before the save, no wave. Waits for a flash |
 | 10 | A side-button press that stops listening ends the conversation: the falling notes, then nothing listens again until you press or say Hey Puff | 6:41 PM | Waiting |
 | 11 | Messages left alone a minute slides away to the pal by itself, with no sound | 6:41 PM | Waiting |
 | 12 | An alert arrives in Messages as Puffs' message with No and Yes; the badge opens Messages | 6:44 PM | Waiting |
@@ -61,6 +61,7 @@ How a change reaches the keychain (owner, 11 Dec 6:37; replaces the per-topic te
 | 15 | Changing that draft by voice in Messages | 6:44 PM | Waiting |
 | 16 | A watch set up by voice gets Cancel and Watch it under the plan | 6:44 PM | Waiting |
 | 17 | Watching app: the list, a watch's page with Pause and Delete, New watch goes to Messages | 6:44 PM | Waiting |
+| 18 | Weather for a named town shows that town's card, and Claude answers in time | dev 89e97b7 (bridge) | Waits for a bridge restart |
 
 ## Flash changelog
 
