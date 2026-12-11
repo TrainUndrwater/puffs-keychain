@@ -267,3 +267,35 @@ class Logic(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BackdropOffWhileMoving(unittest.TestCase):
+    """11 Dec 9:45 (frame meter): the 3x backdrop is scaled in software every frame it moves, so
+    Controls swipes ran 12-21 fps. It's hidden while pages, the Volume panel or a sheet move, with
+    the picture's average colour behind it, and shown again when they settle."""
+    SRC = (FW / "music.c").read_text()
+
+    def body(self, sig):
+        i = self.SRC.index(sig)
+        return self.SRC[i:self.SRC.index("\n}\n", i)]
+
+    def test_hidden_when_anything_moves(self):
+        dt = self.body("static void drag_tick(")
+        for start in ("mode = D_PAGE;", "mode = D_VPCLOSE;", "mode = D_SHEET;"):
+            i = dt.index(start)
+            self.assertIn("backdrops_moving(true)", dt[i:i + 200], start)
+        self.assertIn("backdrops_moving(true)", self.body("static void go_page("))
+        self.assertIn("backdrops_moving(true)", self.body("static void vp_show("))
+
+    def test_back_when_settled(self):
+        self.assertIn("backdrops_moving(false)", self.SRC[self.SRC.index("static void strip_done("):][:200])
+        self.assertIn("backdrops_moving(false)", self.SRC[self.SRC.index("static void vp_done("):][:200])
+        tick = self.body("void music_tick(")
+        self.assertIn("!s_finger_down && !gp_spring_running(&s_off) && !gp_spring_running(&s_vp_x)", tick)
+
+    def test_new_picture_mid_swipe_stays_hidden(self):
+        self.assertIn("hide(bgs[b], s_moving);", self.SRC)
+
+    def test_tint_behind_it(self):
+        self.assertIn("backdrop_tint(s_bgpic.px, BG_N);", self.SRC)
+        self.assertIn("backdrop_tint(NULL, 0);", self.SRC)

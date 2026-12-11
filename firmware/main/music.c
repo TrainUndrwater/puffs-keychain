@@ -567,13 +567,42 @@ static void dots_show(void)
         lv_obj_set_style_bg_color(s_dots[i], lv_color_hex(i == s_cur ? 0xFFFFFF : 0x5A5A5E), 0);
 }
 
+// The backdrop is the art scaled 3x: LVGL scales it in software on every frame it moves, so a
+// swipe redrew the whole screen at ~126 ms a frame (General Firmware's frame meter, 11 Dec 9:45:
+// 12-21 fps on Controls). While pages or the Volume panel move it's hidden, and the page shows
+// the picture's average colour instead (no flash to black); it comes back once they settle.
+static bool s_bg_have;     // a backdrop picture is set
+static bool s_finger_down; // a touch is on the Music panel (drag_tick)
+static bool s_moving;      // the backdrops are hidden for a swipe
+static void backdrops_moving(bool moving)
+{
+    if (moving == s_moving) return;
+    s_moving = moving;
+    hide(s_bg, moving || !s_bg_have);
+    hide(s_vp_bg, moving || !s_bg_have);
+}
+static void backdrop_tint(const uint16_t *px, int n)   // the picture's average colour, behind it
+{
+    uint32_t r = 0, g = 0, b = 0, k = 0;
+    for (int i = 0; px && i < n * n; i += 7, k++) {
+        r += px[i] >> 11; g += (px[i] >> 5) & 0x3F; b += px[i] & 0x1F;
+    }
+    lv_color_t c = k ? lv_color_make((uint8_t)(r / k * 255 / 31), (uint8_t)(g / k * 255 / 63), (uint8_t)(b / k * 255 / 31))
+                     : lv_color_black();
+    lv_obj_t *under[] = { lv_obj_get_parent(s_bg), s_vp };
+    for (int i = 0; i < 2; i++) {
+        lv_obj_set_style_bg_color(under[i], c, 0);
+        lv_obj_set_style_bg_opa(under[i], px ? LV_OPA_COVER : (i ? LV_OPA_COVER : LV_OPA_TRANSP), 0);
+    }
+}
+
 static void strip_apply(void *o, int32_t v)
 {
     (void)o;
     s_off = v;
     lv_obj_set_style_translate_x(s_strip, v, 0);
 }
-static void strip_done(void *o) { (void)o; }
+static void strip_done(void *o) { (void)o; if (!gp_spring_running(&s_vp_x)) backdrops_moving(false); }
 static const char *PAGE_NAME[PAGES] = { "Now playing", "Controls", "Speakers", "Recent" };
 static void go_page(int page, float v)
 {
@@ -582,6 +611,7 @@ static void go_page(int page, float v)
     if (page != s_cur) ESP_LOGI(TAG, "page %s", PAGE_NAME[page]);
     s_cur = page;
     dots_show();
+    backdrops_moving(true);
     gp_spring(&s_off, strip_apply, strip_done, s_off, -PAGE_W * page, v, 0.40f, 0.90f);
     if (page == PG_RECENT) post_job(J_RECENTS, NULL, NULL);
 }
@@ -799,7 +829,7 @@ static void vp_apply(void *o, int32_t v)
     lv_obj_set_style_translate_x(s_vp, v, 0);
     if (v >= PAGE_W) hide(s_vp, true);
 }
-static void vp_done(void *o) { (void)o; }
+static void vp_done(void *o) { (void)o; if (!gp_spring_running(&s_off)) backdrops_moving(false); }
 static bool vp_open(void) { return s_vp && !lv_obj_has_flag(s_vp, LV_OBJ_FLAG_HIDDEN); }
 static void vp_fill(void);
 static void vp_show(bool open, float v)
@@ -812,6 +842,7 @@ static void vp_show(bool open, float v)
     }
     vp_open_flag = open;
     if (open) post_job(J_STATE, NULL, NULL);   // each speaker's own volume, now
+    backdrops_moving(true);
     gp_spring(&s_vp_x, vp_apply, vp_done, s_vp_x, open ? 0 : PAGE_W, v, 0.40f, 0.90f);
 }
 
@@ -1089,6 +1120,7 @@ static void drag_tick(lv_timer_t *t)
     lv_point_t p;
     lv_indev_get_point(in, &p);
     bool pressed = lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED;
+    s_finger_down = pressed;
     if (pressed && mode == D_NONE) {
         mode = D_WAIT;
         s_swiped = false;
@@ -1140,11 +1172,13 @@ static void drag_tick(lv_timer_t *t)
                 if (dx > 0 && LV_ABS(dx) > LV_ABS(dy)) {   // swipe right closes the Volume panel
                     mode = D_VPCLOSE;
                     gp_spring_stop(&s_vp_x);
+                    backdrops_moving(true);
                 } else { mode = D_IGNORE; return; }       // its list scrolls
             } else if (LV_ABS(dx) > LV_ABS(dy)) {
                 mode = D_PAGE;
                 gp_spring_stop(&s_off);
                 off0 = s_off;
+                backdrops_moving(true);
             } else {
                 // a list scrolled away from that end scrolls first, unless the swipe started
                 // at the screen's edge toward its sheet (owner, 11 Dec 8:37: top edge down =
@@ -1157,6 +1191,7 @@ static void drag_tick(lv_timer_t *t)
                     return;
                 }
                 mode = D_SHEET;
+                backdrops_moving(true);   // the whole panel moves with the sheet
                 nav_music_sheet(0, dy, 0);
             }
             s_swiped = true;
@@ -1265,8 +1300,10 @@ static void take_pics(void)   // display lock held
                 lv_image_set_src(bgs[b], &s_bgpic.dsc);
                 lv_image_set_scale(bgs[b], 256 * 3);
                 lv_obj_center(bgs[b]);
-                hide(bgs[b], false);
+                hide(bgs[b], s_moving);   // not mid-swipe: it shows when things settle
             }
+            s_bg_have = true;
+            backdrop_tint(s_bgpic.px, BG_N);
         } else {   // a Recent thumbnail: into a free (or the oldest) slot
             int k = 0;
             for (int m = 0; m < MAX_REC; m++) if (!s_thumb[m].px) { k = m; break; }
@@ -1357,6 +1394,8 @@ void music_hidden(void)
     lv_image_set_src(s_vp_bg, NULL);
     hide(s_bg, true);
     hide(s_vp_bg, true);
+    s_bg_have = s_moving = false;
+    backdrop_tint(NULL, 0);
     pic_free(&s_bgpic.px, &s_bgpic.dsc);
     for (int r = 0; r < MAX_REC; r++) if (s_rec_img[r]) lv_image_set_src(s_rec_img[r], NULL);
     for (int k = 0; k < MAX_REC; k++) pic_free(&s_thumb[k].px, &s_thumb[k].dsc);
@@ -1372,6 +1411,7 @@ void music_tick(void)
     }
     bsp_display_lock(-1);
     take_pics();
+    if (s_moving && !s_finger_down && !gp_spring_running(&s_off) && !gp_spring_running(&s_vp_x)) backdrops_moving(false);
     if (s_panel && s_open) {
         xSemaphoreTake(s_mu, portMAX_DELAY);
         bool fn = s_d->fresh_now, fr = s_d->fresh_rec;
@@ -1382,7 +1422,10 @@ void music_tick(void)
             ctrl_fill();
             if (vp_open() && !s_vol_held) vp_refresh();
             if (s_cur != PG_SPEAKERS || !lv_obj_get_scroll_y(s_spk_list)) spk_fill();
-            if (!*s_d->now.art) { hide(s_art, true); hide(s_bg, true); hide(s_vp_bg, true); }
+            if (!*s_d->now.art) {
+                hide(s_art, true); hide(s_bg, true); hide(s_vp_bg, true);
+                if (s_bg_have) { s_bg_have = false; backdrop_tint(NULL, 0); }
+            }
         }
         if (fr && !(s_cur == PG_RECENT && lv_obj_get_scroll_y(s_rec_list) > 0)) rec_fill();
         else if (fr) s_d->fresh_rec = true;   // not while you're scrolled into it
