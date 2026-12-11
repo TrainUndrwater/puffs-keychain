@@ -213,6 +213,47 @@ static bool unpack_rows(const uint8_t *p, size_t len, int slot, uint16_t w, uint
     return true;
 }
 
+// The pal's bottom edge (owner, 11 Dec 6:28: thin bright lines under the fox, one
+// under the monster's feet). The frames end in a flat cut that moves 350-355 px
+// from frame to frame, so its last rows flick on and off; a stray row or two
+// can also sit apart under the feet. After each frame: drop a small island of
+// rows (4 or fewer) sitting under a gap, then fade the last BOTTOM_FADE rows of
+// the body to black, so there is no hard edge left to flicker.
+#define BOTTOM_FADE 16
+static void bottom_clean(int slot, uint16_t w, uint16_t h)
+{
+    uint16_t *span = s_span[slot];
+    uint16_t *px = (uint16_t *)s_buf[slot];
+    if (!span || !px) return;
+    #define LIT(y) (span[2 * (y) + 1] > span[2 * (y)])
+    int b = h - 1;
+    while (b >= 0 && !LIT(b)) b--;
+    if (b < 0) return;
+    int a = b;
+    while (a > 0 && LIT(a - 1)) a--;
+    if (b - a + 1 <= 4 && a >= 3 && !LIT(a - 1) && !LIT(a - 2)) {   // an island under a gap
+        int above = a - 1;
+        while (above >= 0 && !LIT(above)) above--;
+        if (above >= 0) {
+            for (int y = a; y <= b; y++) {
+                memset(px + (size_t)y * w + span[2 * y], 0, (span[2 * y + 1] - span[2 * y]) * 2);
+                span[2 * y] = span[2 * y + 1] = 0;
+            }
+            b = above;
+        }
+    }
+    for (int i = 0; i < BOTTOM_FADE && b - i >= 0; i++) {   // i = 0 is the last row: darkest
+        int y = b - i, k = (i + 1) * 256 / (BOTTOM_FADE + 1);
+        if (!LIT(y)) continue;
+        uint16_t *row = px + (size_t)y * w;
+        for (int x = span[2 * y]; x < span[2 * y + 1]; x++) {
+            uint16_t c = row[x];
+            row[x] = (uint16_t)(((((c >> 11) * k) >> 8) << 11) | (((((c >> 5) & 63) * k) >> 8) << 5) | (((c & 31) * k) >> 8));
+        }
+    }
+    #undef LIT
+}
+
 static volatile int64_t s_hold_since;
 void sprites_hold(uint8_t bit, bool on)
 {
@@ -911,6 +952,7 @@ static void player_task(void *arg)
             }
             ok = s_stage && s_span[0] && s_span[1] && src_read(fd, &len, 4) == 4 && len <= (size_t)s_w * s_h * 2 + s_h * 4 &&
                  src_read(fd, s_stage, len) == len && unpack_rows(s_stage, len, slot, s_w, s_h);
+            if (ok) bottom_clean(slot, s_w, s_h);
         } else {
             got = src_read(fd, s_buf[slot], frame_bytes);
             ok = got == frame_bytes;

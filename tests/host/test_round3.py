@@ -152,6 +152,14 @@ class Cards(unittest.TestCase):
         # open_alert runs after a tap on a card (s_open_after), never on arrival
         self.assertIn("open_alert(id); }", body(WATCH, "static void card_open_timer("))
 
+    def test_pal_bottom_edge_clean(self):   # 6:28: bright lines under the fox and the monster
+        spr = (ROOT / "firmware/main/sprites.c").read_text()
+        bc = body(spr, "static void bottom_clean(", "\n}\n")
+        self.assertIn("#define BOTTOM_FADE 16", spr)
+        self.assertIn("if (b - a + 1 <= 4 && a >= 3 && !LIT(a - 1) && !LIT(a - 2))", bc)   # an island under a gap goes
+        self.assertIn("span[2 * y] = span[2 * y + 1] = 0;", bc)                         # and its rows are free again
+        self.assertIn("if (ok) bottom_clean(slot, s_w, s_h);", spr)                    # every packed frame
+
     def test_red_shrinks_with_its_slot(self):   # 10:27: red spilled over the cards sliding up
         sh = body(WATCH, "static void slot_h(", "\n}\n")
         self.assertIn("lv_obj_set_height(rv, v);", sh)
