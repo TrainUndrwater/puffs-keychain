@@ -1200,7 +1200,7 @@ void app_main(void)
             uint32_t hsh = 2166136261u;
             for (const char *q = pt; *q; q++) hsh = (hsh ^ (uint8_t)*q) * 16777619u;
             if (cl != cap_len || hsh != cap_hash) { cap_len = cl; cap_hash = hsh; cap_at = now_ms(); }
-            if (!ask_tap && !ask_handsfree && t > 700 && cl >= 8 && !cap_voice) {   // wake-word asks only
+            if (!ask_handsfree && t > 700 && cl >= 8 && !cap_voice) {   // wake word and press (owner, 11 Dec: a press ask with 161 chars of words was cancelled as "nothing said")
                 cap_voice = true;
                 if (!ask_heard_voice) ESP_LOGI(TAG, "ask: voice heard through the live caption (%u chars)", (unsigned)cl);
                 ask_heard_voice = true;

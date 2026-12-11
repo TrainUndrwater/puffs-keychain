@@ -736,6 +736,7 @@ static void capture_task(void *arg)
     assert(in && mono);
 
     float noise_floor = -60.0f;
+    int near_hold = 0;
     int voice_run_ms = 0;     // recent voice, for starting
     int quiet_ms = 0;         // time since last voice, for stopping
     // Your voice, not the room's (owner, 11 Dec: a noisy room with people
@@ -795,7 +796,7 @@ static void capture_task(void *arg)
         bool voice = level > threshold;
         voice_run_ms = voice ? voice_run_ms + FRAME_MS : (voice_run_ms > FRAME_MS ? voice_run_ms - FRAME_MS : 0);
         quiet_ms = voice ? 0 : quiet_ms + FRAME_MS;
-        if (atomic_exchange(&s_near_reset, false)) { talker = -90.0f; ask_quiet_ms = 0; atomic_store(&s_near_heard, false); }
+        if (atomic_exchange(&s_near_reset, false)) { talker = -90.0f; ask_quiet_ms = 0; near_hold = 40; atomic_store(&s_near_heard, false); }
         lv5[lv5_i] = level;
         lv5_i = (lv5_i + 1) % 5;
         float e5 = 0;
@@ -804,8 +805,11 @@ static void capture_task(void *arg)
         // 6 dB over the room is enough while you ask (owner, 11 Dec: a voice only
         // 6-8 dB over the room never counted at the usual 12 dB, and the ask ended)
         bool loudish = smooth > fmaxf(noise_floor + 6.0f, (float)CONFIG_PUFFS_VAD_MIN_DBFS);
+        // the first 800 ms are the chime and the press, never you: not learned from
+        // (owner, 11 Dec: the chime set the level, your voice never counted, cut at 15 s)
+        if (near_hold > 0) { near_hold--; loudish = false; }
         if (loudish && smooth > talker) talker += (smooth - talker) * 0.3f;
-        talker -= 0.004f;
+        talker -= 0.02f;   // 1 dB a second: a wrong level wears off
         bool near = loudish && smooth > talker - 10.0f;
         if (near) atomic_store(&s_near_heard, true);
         ask_quiet_ms = near ? 0 : ask_quiet_ms + FRAME_MS;
