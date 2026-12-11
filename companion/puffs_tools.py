@@ -583,6 +583,8 @@ TOOL_DEFS = [
     _tool("confirm_watch", "Start a proposed watch (the user said yes), optionally with a new schedule.",
           {"id": S, "every": {"type": "string", "enum": ["15min", "hourly", "daily"]}}, ["id"]),
     _tool("stop_watch", "Cancel a proposed watch or stop a running one.", {"id": S}, ["id"]),
+    _tool("alert_done", "Take an alert off the user's waiting list: after its reply draft is written, or "
+          "when they say no or that it's handled.", {"id": S}, ["id"]),
 ]
 
 
@@ -685,7 +687,12 @@ class Tools:
         if watcher:
             wl = watcher.list_for_brain()
             if wl:
-                parts.append(wl)
+                parts.append(wl + ". A tap of 'Watch it' under a proposed watch means confirm_watch(id); "
+                              "'Cancel' means stop_watch(id).")
+            al, addrs = watcher.alerts_for_brain()
+            if al:
+                parts.append(al)
+                self.seen_addrs = getattr(self, "seen_addrs", set()) | addrs   # a reply may go to the sender
         drafts = [parse_draft(t) | {"path": p} for p, t in (self.actions or self.files).recent("Drafts", days=3)]
         if drafts:
             parts.append("Recent email drafts (revise these by name rather than starting new ones): " +
@@ -877,6 +884,11 @@ class Tools:
             raise ToolError("no such watch")
         self.last_proposal = None
         return "Watching it now."
+
+    def t_alert_done(self, id):
+        if not self._watcher().answer_no(self._str(id, "id")):
+            raise ToolError("no such alert")
+        return "Done."
 
     def t_stop_watch(self, id):
         if not self._watcher().stop(self._str(id, "id")):
