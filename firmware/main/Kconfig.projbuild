@@ -219,6 +219,16 @@ menu "Puffs keychain recorder"
             default 90 if PUFFS_ROTATION_90
             default 270 if PUFFS_ROTATION_270
 
+        config PUFFS_MARGIN_PROBE
+            bool "Rotated: paint the rows LVGL never writes in colours (bottom line test)"
+            depends on !PUFFS_ROTATION_0
+            default n
+            help
+                A one-off test build: the controller rows outside LVGL's 466 are painted a
+                colour per 2-row pair instead of black, so a line on the glass can be named:
+                address 0-1 red, 2-3 green, 4-5 blue, 6-7 yellow, 474-475 magenta,
+                476-477 cyan, 478-479 orange. Still black: LVGL's own rows.
+
         config PUFFS_ROTATION_ROW_GAP
             int "Rotated: first panel column in the controller's memory"
             depends on !PUFFS_ROTATION_0

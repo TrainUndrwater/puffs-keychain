@@ -82,3 +82,18 @@ class BottomProbe(FlushCopy):
         m = (FW / "main.c").read_text()
         self.assertIn("fbtrace_probe_start();", m)
         self.assertIn("fbtrace_probe_log();", m)
+
+
+class MarginProbe(unittest.TestCase):
+    """Bottom line, 13 Dec: LVGL's rows 440..465 are clean (fbtrace), so the line is on the panel
+    side. A one-off build paints the rows LVGL never writes a colour per 2-row pair, to name it."""
+    def test_off_by_default_and_colours_named(self):
+        k = (FW / "Kconfig.projbuild").read_text()
+        b = (FW / "board.c").read_text()
+        i = k.index("config PUFFS_MARGIN_PROBE")
+        self.assertIn("default n", k[i:i + 400])
+        self.assertIn("static const uint16_t pc[7] = { 0xF800, 0x07E0, 0x001F, 0xFFE0, 0xF81F, 0x07FF, 0xFC00 };", b)
+        self.assertIn("int k = y < 8 ? y / 2 : y >= 474 ? 4 + (y - 474) / 2 : -1;", b)
+        # the pair index for every margin address, as the Kconfig help names them
+        k_of = lambda y: y // 2 if y < 8 else 4 + (y - 474) // 2 if y >= 474 else -1
+        self.assertEqual([k_of(y) for y in (0, 2, 4, 6, 474, 476, 478)], [0, 1, 2, 3, 4, 5, 6])

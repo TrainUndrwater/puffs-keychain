@@ -96,8 +96,23 @@ void board_clear_margins(void)
     }
     const int g = CONFIG_PUFFS_ROTATION_ROW_GAP;
     esp_lcd_panel_set_gap(s_rot_panel, 0, 0);
+#if CONFIG_PUFFS_MARGIN_PROBE
+    // one colour per 2-row pair (Kconfig help), byte-swapped for the panel like LVGL's
+    static uint16_t *probe;
+    if (!probe) probe = heap_caps_malloc(466 * 2 * 2 * 7, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    static const uint16_t pc[7] = { 0xF800, 0x07E0, 0x001F, 0xFFE0, 0xF81F, 0x07FF, 0xFC00 };
+    if (probe) for (int k = 0; k < 7; k++) for (int i = 0; i < 466 * 2; i++)
+        probe[k * 466 * 2 + i] = (uint16_t)((pc[k] >> 8) | (pc[k] << 8));
+#endif
     for (int y = 0; y < 480; y += 2)
-        if (y < g || y >= 466 + g) esp_lcd_panel_draw_bitmap(s_rot_panel, 0, y, 466, y + 2, black);
+        if (y < g || y >= 466 + g) {
+            const uint16_t *px = black;
+#if CONFIG_PUFFS_MARGIN_PROBE
+            int k = y < 8 ? y / 2 : y >= 474 ? 4 + (y - 474) / 2 : -1;
+            if (probe && k >= 0 && k < 7) px = probe + k * 466 * 2;
+#endif
+            esp_lcd_panel_draw_bitmap(s_rot_panel, 0, y, 466, y + 2, px);
+        }
     esp_lcd_panel_disp_on_off(s_rot_panel, true);   // waits for the writes above
     esp_lcd_panel_set_gap(s_rot_panel, 0, g);
 }
