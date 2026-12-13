@@ -199,6 +199,9 @@ class Text(unittest.TestCase):
         self.assertIn('"Playing \\xc2\\xb7 %s"', rec)
         self.assertIn("if (m->playing) equalizer(c);", rec)
         self.assertEqual(rec.count("LV_LABEL_LONG_SCROLL_CIRCULAR"), 1)
+        self.assertIn("lv_label_set_long_mode(ui_card_main_label(c), LV_LABEL_LONG_SCROLL_CIRCULAR);", rec)
+        self.assertIn("if (trail) ui_card_set_trail(c, CARD_TRAIL);", body(MUSIC, "static lv_obj_t *list_card("))
+        self.assertNotIn("lv_obj_get_child(c, 1)", MUSIC)   # no reaching into the card's insides
         self.assertNotIn("COL_APPLE", rec)          # the service pill is gone with the old card
         lc = body(MUSIC, "static lv_obj_t *list_card(")
         self.assertIn("ui_card_create(list, LIST_CARD_W)", lc)
@@ -215,16 +218,16 @@ class Pictures(unittest.TestCase):
         w = body(MUSIC, "static void worker(void *arg)")
         self.assertIn('if (!fetch_pic(want, "220", ART_N, false)) { s_have_art[0] = 0; s_art_retry = t + PIC_RETRY_MS; }', w)
         self.assertIn("t >= s_art_retry", w)
-        self.assertIn("if (have || t < s_thumb_retry[i]) continue;", w)
+        self.assertIn("if (!*want || have || t < s_thumb_retry[i]) continue;", w)
 
     def test_sizes_match_the_bridge(self):
         sonos = (ROOT / "companion/puffs_sonos.py").read_text()
         sizes = dict(re.findall(r'"(\w+)": \((\d+), \d+, [\d.]+\)', sonos))
         self.assertEqual(sizes["220"], "220")
-        self.assertEqual(sizes["64"], "64")
+        self.assertEqual(sizes["80"], "80")
         self.assertIn("#define ART_N   220", MUSIC)
-        self.assertIn("#define THUMB_N 64", MUSIC)
-        self.assertIn('fetch_pic(want, "64", THUMB_N, false)', MUSIC)
+        self.assertIn("#define THUMB_N 80", MUSIC)
+        self.assertIn('fetch_pic(want, "80", THUMB_N, false)', MUSIC)
         self.assertIn("#define CARD_N  64", MUSIC)
 
 
@@ -884,3 +887,33 @@ class SwipeStaysSmooth(unittest.TestCase):
         self.assertIn("lv_display_add_event_cb(lv_display_get_default(), swipe_frames, LV_EVENT_REFR_READY, NULL);",
                       self.body("void music_build(lv_obj_t *panel)"))
         self.assertIn('"swipe: %d frames, every %d ms, slowest %d ms, %d over 25 ms"', self.body("static void swipe_frames("))
+
+
+class RecentCoversInView(unittest.TestCase):
+    """13 Dec: 80 px covers fill the card's lead slot; only the cards on screen and around them
+    hold one (8 x 12.8 KB), not all 16 (~205 KB)."""
+    SRC = (FW / "music.c").read_text()
+
+    def body(self, sig):
+        b = self.SRC[self.SRC.index(sig):]
+        return b[:b.index("\n}\n")]
+
+    def test_at_most_eight_held(self):
+        self.assertIn("#define THUMB_SLOTS 8", self.SRC)
+        self.assertIn("s_artpic, s_thumb[THUMB_SLOTS];", self.SRC)
+        tp = self.body("static void take_pics(void)")
+        self.assertIn("int k = thumb_slot();", tp)
+        self.assertIn("if (s_thumb[k].px) thumb_forget(s_thumb[k].id);", tp)   # an evicted one is asked for again later
+        ts = self.body("static int thumb_slot(void)")
+        self.assertLess(ts.index("!s_thumb[k].px"), ts.index("!thumb_in_view("))   # free first, then off screen
+
+    def test_worker_asks_only_for_the_window(self):
+        w = self.body("static void worker(void *arg)")
+        self.assertIn("for (int i = from; i < from + THUMB_SLOTS && i < WANT_THUMBS; i++)", w)
+
+    def test_window_follows_the_scroll(self):
+        f = self.body("static void rec_follow_scroll(void)")
+        self.assertIn("lv_obj_get_scroll_y(s_rec_list)", f)
+        self.assertIn("(UI_CARD_H + UI_CARD_GAP)", f)
+        self.assertIn("rec_follow_scroll();", self.body("void music_tick(void)"))
+        self.assertIn("s_rec_from = 0;", self.body("void music_shown(void)"))

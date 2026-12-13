@@ -56,7 +56,8 @@ LV_FONT_DECLARE(inter_regular_15);
 #define PAGES       4
 enum { PG_NOW = 0, PG_CTRL = 1, PG_SPEAKERS = 2, PG_RECENT = 3 };   // swipe left: on to the next
 #define ART_N   220            // Now playing
-#define THUMB_N 64             // a Recent card's cover, in the card's 80 px lead slot
+#define THUMB_N 80             // a Recent card's cover: fills the card's 80 px lead slot (mockup, 13 Dec)
+#define THUMB_SLOTS 8          // covers held at once: the cards on screen and around them (8 x 12.8 KB)
 #define CARD_N  64             // the chat's music card
 #define MAX_ROOMS 10
 #define MAX_REC   16
@@ -360,6 +361,7 @@ static bool fetch_pic(const char *id, const char *size, int n, bool card)
 // so the Recent pictures were never asked for at all).
 static char s_have_art[320];
 #define WANT_THUMBS MAX_REC
+static volatile int s_rec_from;   // the first Recent card whose cover is wanted (music_tick follows the scroll)
 static char s_have_thumb[WANT_THUMBS][16];
 #define PIC_RETRY_MS 30000
 static int64_t s_art_retry, s_thumb_retry[WANT_THUMBS];
@@ -596,17 +598,19 @@ static void worker(void *arg)
             if (!fetch_pic(want, "220", ART_N, false)) { s_have_art[0] = 0; s_art_retry = t + PIC_RETRY_MS; }
             continue;
         }
-        for (int i = 0; i < WANT_THUMBS; i++) {
+        // covers for the cards on screen and around them only (THUMB_SLOTS from s_rec_from), not
+        // all 16: 80 px covers for every card would hold ~205 KB (13 Dec)
+        int from = s_rec_from;
+        for (int i = from; i < from + THUMB_SLOTS && i < WANT_THUMBS; i++) {
+            bool have = false;
             xSemaphoreTake(s_mu, portMAX_DELAY);
             if (i < s_d->nrec) snprintf(want, sizeof(want), "%s", s_d->rec[i].art);
             else want[0] = 0;
+            for (int k = 0; *want && k < WANT_THUMBS; k++) if (!strcmp(s_have_thumb[k], want)) { have = true; break; }
+            if (*want && !have && t >= s_thumb_retry[i]) snprintf(s_have_thumb[i], sizeof(s_have_thumb[i]), "%s", want);
             xSemaphoreGive(s_mu);
-            if (!*want) continue;
-            bool have = false;
-            for (int k = 0; k < WANT_THUMBS; k++) if (!strcmp(s_have_thumb[k], want)) { have = true; break; }
-            if (have || t < s_thumb_retry[i]) continue;
-            snprintf(s_have_thumb[i], sizeof(s_have_thumb[i]), "%s", want);
-            if (!fetch_pic(want, "64", THUMB_N, false)) { s_have_thumb[i][0] = 0; s_thumb_retry[i] = t + PIC_RETRY_MS; }
+            if (!*want || have || t < s_thumb_retry[i]) continue;
+            if (!fetch_pic(want, "80", THUMB_N, false)) { s_have_thumb[i][0] = 0; s_thumb_retry[i] = t + PIC_RETRY_MS; }
             break;
         }
     }
@@ -672,7 +676,7 @@ static float s_vp_x = PAGE_W;            // its x: PAGE_W = away to the right
 typedef struct { lv_obj_t *track, *fill, *knob, *pct; char room[40]; } slider_t;   // room "" = all speakers
 static slider_t s_sl[MAX_MEMBERS + 1];
 static int s_nsl;
-static struct { char id[16]; uint32_t key; uint16_t *px; lv_image_dsc_t dsc; } s_artpic, s_thumb[MAX_REC];
+static struct { char id[16]; uint32_t key; uint16_t *px; lv_image_dsc_t dsc; } s_artpic, s_thumb[THUMB_SLOTS];
 // Recent and Speakers
 static lv_obj_t *s_rec_list, *s_rec_sub, *s_spk_list;
 static lv_obj_t *s_rec_img[MAX_REC];
@@ -1160,8 +1164,7 @@ static lv_obj_t *list_card(lv_obj_t *list, bool trail, lv_event_cb_t cb, void *u
 {
     lv_obj_t *c = ui_card_create(list, LIST_CARD_W);
     lv_obj_set_style_margin_bottom(c, 0, 0);   // the list's pad_row is the gap
-    if (trail)   // the text column (ui_card's second child) stops short of the right-hand item
-        lv_obj_set_width(lv_obj_get_child(c, 1), LIST_CARD_W - UI_CARD_LEAD - UI_CARD_PAD - CARD_TRAIL);
+    if (trail) ui_card_set_trail(c, CARD_TRAIL);   // the text stops short of the tick or equalizer
     pressable(c, cb, ud);
     return c;
 }
@@ -1187,7 +1190,7 @@ static void rec_cb(lv_event_t *e)
 
 static void thumb_set(lv_obj_t *img, const char *id)
 {
-    for (int k = 0; k < MAX_REC; k++)
+    for (int k = 0; k < THUMB_SLOTS; k++)
         if (s_thumb[k].px && *id && !strcmp(s_thumb[k].id, id)) {
             lv_image_set_src(img, &s_thumb[k].dsc);
             return;
@@ -1229,7 +1232,7 @@ static void rec_fill(void)
         ui_card_set_main(c, m->title);
         // only the playing title scrolls when it's long (one marquee, not a page of them moving
         // under every swipe); the rest end in "..."
-        if (m->playing) lv_label_set_long_mode(lv_obj_get_child(lv_obj_get_child(c, 1), 1), LV_LABEL_LONG_SCROLL_CIRCULAR);
+        if (m->playing) lv_label_set_long_mode(ui_card_main_label(c), LV_LABEL_LONG_SCROLL_CIRCULAR);
         char line[96];
         if (m->playing) snprintf(line, sizeof(line), *m->room ? "Playing \xc2\xb7 %s" : "Playing", m->room);
         else music_rec_line(line, sizeof(line), m->kind, m->room, m->ago);
@@ -1541,6 +1544,38 @@ static void card_img_deleted(lv_event_t *e)
     if (cp) { if (cp->px) { lv_image_cache_drop(&cp->dsc); heap_caps_free(cp->px); } heap_caps_free(cp); }
 }
 
+// Recent covers held: THUMB_SLOTS at most, for the cards from s_rec_from (13 Dec)
+static bool thumb_in_view(const char *id)
+{
+    for (int i = s_rec_from; i < s_rec_from + THUMB_SLOTS && i < s_d->nrec; i++)
+        if (*id && !strcmp(s_d->rec[i].art, id)) return true;
+    return false;
+}
+static int thumb_slot(void)   // a free slot, else one holding an off-screen card's cover; -1: none
+{
+    for (int k = 0; k < THUMB_SLOTS; k++) if (!s_thumb[k].px) return k;
+    for (int k = 0; k < THUMB_SLOTS; k++) if (!thumb_in_view(s_thumb[k].id)) return k;
+    return -1;
+}
+static void thumb_forget(const char *id)   // the worker asks for it again when it's wanted
+{
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    for (int k = 0; k < WANT_THUMBS; k++) if (!strcmp(s_have_thumb[k], id)) s_have_thumb[k][0] = 0;
+    xSemaphoreGive(s_mu);
+}
+// which Recent cards are on screen: the covers wanted start a card above the top one
+static void rec_follow_scroll(void)
+{
+    int from = 0;
+    if (s_open && lv_obj_get_child_count(s_rec_list) > 2) {
+        int y0 = lv_obj_get_y(lv_obj_get_child(s_rec_list, 2));   // the first card, under the title
+        int top = (lv_obj_get_scroll_y(s_rec_list) - y0) / (UI_CARD_H + UI_CARD_GAP);
+        from = top > 1 ? top - 1 : 0;
+        if (from > MAX_REC - THUMB_SLOTS) from = MAX_REC - THUMB_SLOTS;
+    }
+    s_rec_from = from;
+}
+
 static void take_pics(void)   // display lock held
 {
     for (int i = 0; i < INBOX; i++) {
@@ -1584,9 +1619,14 @@ static void take_pics(void)   // display lock held
             hide(s_art, false);
             s_bg_have = true;
             backdrop_tint(s_artpic.px, ART_N);   // its colours: the gradient behind every page
-        } else {   // a Recent thumbnail: into a free (or the oldest) slot
-            int k = 0;
-            for (int m = 0; m < MAX_REC; m++) if (!s_thumb[m].px) { k = m; break; }
+        } else {   // a Recent cover: into a free slot, else one whose card is off screen
+            int k = thumb_slot();
+            if (k < 0) {   // every held cover is on screen: this one waits (asked again when it scrolls in)
+                thumb_forget(p.id);
+                heap_caps_free(p.px);
+                continue;
+            }
+            if (s_thumb[k].px) thumb_forget(s_thumb[k].id);   // off screen: asked for again if it comes back
             for (int r = 0; r < MAX_REC; r++)   // a row still showing the slot's old picture lets it go
                 if (s_rec_img[r] && s_thumb[k].px && lv_image_get_src(s_rec_img[r]) == &s_thumb[k].dsc)
                     lv_image_set_src(s_rec_img[r], NULL);
@@ -1685,6 +1725,7 @@ void music_shown(void)
     s_have_art[0] = 0;   // pictures were freed when it closed
     s_art_retry = 0;
     for (int i = 0; i < WANT_THUMBS; i++) { s_have_thumb[i][0] = 0; s_thumb_retry[i] = 0; }
+    s_rec_from = 0;   // the list opens at the top
     if (!s_drag_timer) s_drag_timer = lv_timer_create(drag_tick, 15, NULL);
     post_job(J_STATE, NULL, NULL);
     post_job(J_RECENTS, NULL, NULL);
@@ -1720,7 +1761,7 @@ void music_hidden(void)
         pc_only(s_artpic.key);
     else pc_only(0);
     for (int r = 0; r < MAX_REC; r++) if (s_rec_img[r]) lv_image_set_src(s_rec_img[r], NULL);
-    for (int k = 0; k < MAX_REC; k++) pic_free(&s_thumb[k].px, &s_thumb[k].dsc);
+    for (int k = 0; k < THUMB_SLOTS; k++) pic_free(&s_thumb[k].px, &s_thumb[k].dsc);
     ESP_LOGI(TAG, "closed: thumbnails freed, art kept; PSRAM free %u KB -> %u KB (largest %u KB)",
              (unsigned)(before / 1024), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
@@ -1829,6 +1870,7 @@ void music_tick(void)
     // (owner's test sheet #74, 12 Dec: "still a bit jerky")
     if (s_panel && s_open && music_moving()) return;
     bsp_display_lock(-1);
+    if (s_panel) rec_follow_scroll();
     take_pics();
     if (s_panel && s_open) {
         xSemaphoreTake(s_mu, portMAX_DELAY);
