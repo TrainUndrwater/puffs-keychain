@@ -37,6 +37,10 @@ CONFIG_LV_USE_CUSTOM_MALLOC=y
 CONFIG_LV_USE_CLIB_STRING=y
 CONFIG_LV_USE_CLIB_SPRINTF=y
 CONFIG_LV_DEF_REFR_PERIOD=20
+# Our own colour-fill loops through LVGL's custom-blend hook (main/lvfast/puffs_blend.h):
+# the same pixels without a function call per pixel
+CONFIG_LV_DRAW_SW_ASM_CUSTOM=y
+CONFIG_LV_DRAW_SW_ASM_CUSTOM_INCLUDE="puffs_blend.h"
 CONFIG_LV_OBJ_STYLE_CACHE=y
 CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1
 # Cache the critter's soft glow (36 px shadow around a ~117 px radius body)

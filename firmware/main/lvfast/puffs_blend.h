@@ -1,0 +1,115 @@
+// Faster colour fills for LVGL's software renderer (RGB565), through LVGL's own hook for
+// custom blend routines (LV_DRAW_SW_ASM_CUSTOM). Same arithmetic as LVGL's C code, pixel for
+// pixel (tests/host/test_blend_fast.py compares every colour and opacity), without a function
+// call per pixel: on Music 22% of the drawing time was inside lv_color_16_16_mix, called once
+// per pixel for every see-through card and slider (profile, perf/30fps, 13 Dec).
+#ifndef PUFFS_BLEND_H
+#define PUFFS_BLEND_H
+#ifndef __ASSEMBLY__
+#include <stdint.h>
+#include <stddef.h>
+#ifndef PUFFS_BLEND_HOST_TEST
+#include "src/draw/sw/blend/lv_draw_sw_blend_private.h"
+#include "src/misc/lv_color.h"
+#endif
+
+// lv_color_16_16_mix(c1, c2, mix) with c1 already spread (fg); mix is the 0..255 opacity
+static inline uint16_t puffs_mix(uint32_t fg, uint16_t c1, uint16_t c2, uint8_t mix)
+{
+    if (mix == 255) return c1;
+    if (mix == 0) return c2;
+    uint32_t m = ((uint32_t)mix + 4) >> 3;
+    uint32_t bg = (uint32_t)(c2 | ((uint32_t)c2 << 16)) & 0x7E0F81F;
+    uint32_t r = ((((fg - bg) * m) >> 5) + bg) & 0x7E0F81F;
+    return (uint16_t)((r >> 16) | r);
+}
+#define PUFFS_SPREAD(c) ((uint32_t)((c) | ((uint32_t)(c) << 16)) & 0x7E0F81F)
+
+// one opacity for the whole area, no mask
+static inline void puffs_fill_opa(uint16_t *d, int32_t w, int32_t h, int32_t stride, uint16_t c, uint8_t opa)
+{
+    const uint32_t fg = PUFFS_SPREAD(c), m = ((uint32_t)opa + 4) >> 3;
+    if (opa == 255) {   // (LVGL never comes here with 255; kept equal to the mix all the same)
+        for (int32_t y = 0; y < h; y++, d = (uint16_t *)((uint8_t *)d + stride)) for (int32_t x = 0; x < w; x++) d[x] = c;
+        return;
+    }
+    if (opa == 0) return;
+    for (int32_t y = 0; y < h; y++) {
+        for (int32_t x = 0; x < w; x++) {
+            uint32_t p = d[x];
+            uint32_t bg = (p | (p << 16)) & 0x7E0F81F;
+            uint32_t r = ((((fg - bg) * m) >> 5) + bg) & 0x7E0F81F;
+            d[x] = (uint16_t)((r >> 16) | r);
+        }
+        d = (uint16_t *)((uint8_t *)d + stride);
+    }
+}
+
+// a mask (letters, rounded corners), full opacity
+static inline void puffs_fill_mask(uint16_t *d, int32_t w, int32_t h, int32_t stride, uint16_t c,
+                                   const uint8_t *mask, int32_t mask_stride)
+{
+    const uint32_t fg = PUFFS_SPREAD(c);
+    for (int32_t y = 0; y < h; y++) {
+        int32_t x = 0;
+        for (; x < w && ((uintptr_t)(mask + x) & 3); x++) {
+            uint8_t a = mask[x];
+            if (a) d[x] = puffs_mix(fg, c, d[x], a);
+        }
+        for (; x <= w - 4; x += 4) {   // most of a mask is all-clear or all-solid
+            uint32_t a4 = *(const uint32_t *)(const void *)(mask + x);
+            if (a4 == 0) continue;
+            if (a4 == 0xFFFFFFFFu) { d[x] = c; d[x + 1] = c; d[x + 2] = c; d[x + 3] = c; continue; }
+            for (int32_t k = 0; k < 4; k++) {
+                uint8_t a = mask[x + k];
+                if (a) d[x + k] = puffs_mix(fg, c, d[x + k], a);
+            }
+        }
+        for (; x < w; x++) {
+            uint8_t a = mask[x];
+            if (a) d[x] = puffs_mix(fg, c, d[x], a);
+        }
+        d = (uint16_t *)((uint8_t *)d + stride);
+        mask += mask_stride;
+    }
+}
+
+// a mask and an overall opacity: LV_OPA_MIX2(mask, opa) per pixel
+static inline void puffs_fill_mask_opa(uint16_t *d, int32_t w, int32_t h, int32_t stride, uint16_t c,
+                                       const uint8_t *mask, int32_t mask_stride, uint8_t opa)
+{
+    const uint32_t fg = PUFFS_SPREAD(c);
+    for (int32_t y = 0; y < h; y++) {
+        for (int32_t x = 0; x < w; x++) {
+            uint8_t a = (uint8_t)(((int32_t)mask[x] * opa) >> 8);
+            if (a) d[x] = puffs_mix(fg, c, d[x], a);
+        }
+        d = (uint16_t *)((uint8_t *)d + stride);
+        mask += mask_stride;
+    }
+}
+
+#ifndef PUFFS_BLEND_HOST_TEST
+static inline uint16_t puffs_c16(lv_color_t c) { return (uint16_t)(((c.red & 0xF8) << 8) + ((c.green & 0xFC) << 3) + ((c.blue & 0xF8) >> 3)); }
+static inline lv_result_t puffs_blend_opa(lv_draw_sw_blend_fill_dsc_t *dsc)
+{
+    puffs_fill_opa(dsc->dest_buf, dsc->dest_w, dsc->dest_h, dsc->dest_stride, puffs_c16(dsc->color), dsc->opa);
+    return LV_RESULT_OK;
+}
+static inline lv_result_t puffs_blend_mask(lv_draw_sw_blend_fill_dsc_t *dsc)
+{
+    puffs_fill_mask(dsc->dest_buf, dsc->dest_w, dsc->dest_h, dsc->dest_stride, puffs_c16(dsc->color), dsc->mask_buf, dsc->mask_stride);
+    return LV_RESULT_OK;
+}
+static inline lv_result_t puffs_blend_mask_opa(lv_draw_sw_blend_fill_dsc_t *dsc)
+{
+    puffs_fill_mask_opa(dsc->dest_buf, dsc->dest_w, dsc->dest_h, dsc->dest_stride, puffs_c16(dsc->color), dsc->mask_buf,
+                        dsc->mask_stride, dsc->opa);
+    return LV_RESULT_OK;
+}
+#define LV_DRAW_SW_COLOR_BLEND_TO_RGB565_WITH_OPA(dsc)      puffs_blend_opa(dsc)
+#define LV_DRAW_SW_COLOR_BLEND_TO_RGB565_WITH_MASK(dsc)     puffs_blend_mask(dsc)
+#define LV_DRAW_SW_COLOR_BLEND_TO_RGB565_MIX_MASK_OPA(dsc)  puffs_blend_mask_opa(dsc)
+#endif
+#endif
+#endif
