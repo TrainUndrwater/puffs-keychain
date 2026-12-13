@@ -91,6 +91,12 @@ static const bool WIFI_ONLY_WHEN_CHARGING = true;
 static const bool WIFI_ONLY_WHEN_CHARGING = false;
 #endif
 
+// the LVGL task's least free stack so far, in bytes (0 before the task exists)
+static unsigned lvgl_stack_left(void)
+{
+    TaskHandle_t h = xTaskGetHandle("lvgl");
+    return h ? (unsigned)uxTaskGetStackHighWaterMark(h) : 0;
+}
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 // The falling two notes ("beep boop"): the conversation is over. Once per
 // ending, however many paths notice it (audio_chime is silent in Incognito).
@@ -300,6 +306,7 @@ static void show_status_line(void)
 // ------------------------------------------------------------------- main
 
 
+#define LVGL_STACK (12 * 1024)
 #define SWDRAW_PRIO 6   // = ESP_LV_ADAPTER_DEFAULT_TASK_PRIORITY
 static volatile int s_frames_drawn;   // renders that drew something (perf log)
 // frame-to-frame gaps while something moves (perf log): how many frames came within 20, 33
@@ -391,6 +398,10 @@ void app_main(void)
         // frame queued from core 1 raced that interrupt on core 0 and crashed
         // in spi_bus_lock (resume_dev_in_isr with no device, 8 Dec 21:31)
         .lv_adapter_cfg.task_core_id = 0,
+        // 12 KB, not the adapter's 8: an alert opening into chat left the LVGL task 252 bytes
+        // (13 Dec). Internal RAM, not PSRAM: nav.c writes NVS from it, and a flash write from a
+        // task whose stack is in PSRAM asserts (spi_flash cache_utils). Costs 4 KB of internal RAM.
+        .lv_adapter_cfg.task_stack_size = LVGL_STACK,
         .rotation = ESP_LV_ADAPTER_ROTATE_0,   // the adapter doesn't rotate QSPI panels
         .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE,
         .touch_flags = {
@@ -568,12 +579,12 @@ void app_main(void)
                 int span_ms = idle_at ? (int)((now_us - idle_at) / 1000) : 0;
                 idle_at = now_us;
                 ESP_LOGI(TAG, "perf: %s; drawn %.1f/s; idle core0 %d%% core1 %d%%; internal RAM free %u KB (lowest %u KB); "
-                         "PSRAM free %u KB; main stack left %u B", t, span_ms ? drawn * 1000.0f / span_ms : 0.0f,
+                         "PSRAM free %u KB; main stack left %u B; LVGL stack left %u B of %u", t, span_ms ? drawn * 1000.0f / span_ms : 0.0f,
                          idle_pct[0], idle_pct[1],
                          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                          (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
                          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
-                         (unsigned)uxTaskGetStackHighWaterMark(NULL));
+                         (unsigned)uxTaskGetStackHighWaterMark(NULL), lvgl_stack_left(), (unsigned)LVGL_STACK);
                 invalidate_report(span_ms);
                 if (s_gap[0] + s_gap[1] + s_gap[2] + s_gap[3])
                     ESP_LOGI(TAG, "perf: frame gaps <=20 ms %d, <=33 %d, <=50 %d, over 50 %d", s_gap[0], s_gap[1], s_gap[2], s_gap[3]);

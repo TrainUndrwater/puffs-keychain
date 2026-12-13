@@ -208,3 +208,16 @@ class AlertIconInline(unittest.TestCase):
         self.assertIn("ui_card_top_icon(c, 22)", w)
         self.assertNotIn("ui_card_lead(c)", w[w.index("static void alert_card("):])
         self.assertNotIn("ui_card_top_icon", m)
+
+
+class LvglStack(unittest.TestCase):
+    """13 Dec: an alert opening into chat left the 8 KB LVGL task 252 bytes. 12 KB, in internal RAM
+    (nav.c writes NVS from the LVGL task; a flash write from a PSRAM stack asserts), and the perf
+    line reports what is left."""
+    def test_stack_size_and_log(self):
+        m = (FW / "main.c").read_text()
+        self.assertIn("#define LVGL_STACK (12 * 1024)", m)
+        self.assertIn(".lv_adapter_cfg.task_stack_size = LVGL_STACK,", m)
+        self.assertNotIn("stack_in_psram = true", m)
+        self.assertIn('xTaskGetHandle("lvgl")', m)
+        self.assertIn("LVGL stack left %u B of %u", m)
