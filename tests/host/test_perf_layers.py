@@ -17,10 +17,9 @@ class ClipCorner(unittest.TestCase):
         for f in FW.glob("*.c"):
             for m in re.finditer(r"lv_obj_set_style_clip_corner\((.+?), true, 0\);", f.read_text()):
                 uses.setdefault(f.name, []).append(m.group(1))
-        # the slider pill clips its fill; the Pals progress track clips its bar; the Volume panel
-        # clips its children only while it folds (Sonos thread, dev 461b91a), and is switched off after
-        self.assertEqual(uses, {"music.c": ["s->pill", "s_vp"], "nav.c": ["pl->track"]})
-        self.assertIn("lv_obj_set_style_clip_corner(s_vp, false, 0);", (FW / "music.c").read_text())
+        # the slider pill clips its fill; the Pals progress track clips its bar
+        # (the Volume fold clipped s_vp for one dev commit, 461b91a; 2905978 dropped it again)
+        self.assertEqual(uses, {"music.c": ["s->pill"], "nav.c": ["pl->track"]})
 
     def test_music_pictures_keep_their_radius(self):
         m = (FW / "music.c").read_text()
