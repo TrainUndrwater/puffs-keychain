@@ -1,5 +1,8 @@
 // board.c: Board bring-up helpers on top of Waveshare's BSP.
 // (the header, board.h, describes how it is used)
+#include "esp_rom_sys.h"
+#include "esp_timer.h"
+#include "driver/gpio.h"
 #include "board.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -183,6 +186,37 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
     fast.profile.buffer_height = CONFIG_PUFFS_LCD_BUF_LINES;
 #if CONFIG_PUFFS_LCD_BUF_SINGLE
     fast.profile.require_double_buffer = false;   // an experiment (perf/30fps): one strip twice as tall in the same RAM
+#endif
+#if defined(CONFIG_PUFFS_LCD_TE_GPIO) && CONFIG_PUFFS_LCD_TE_GPIO >= 0
+    // Experiment (perf/30fps, owner 13 Dec: "do the sync signal if possible"): the CO5300's
+    // tearing-effect line (LCD_TE, GPIO13 on this board's schematic; the BSP's init already
+    // sends TEON). First proof that it pulses: count rising edges for one second. Only if it
+    // looks like a panel refresh (30 to 130 a second) are strips sent in step with it.
+    {
+        const gpio_config_t in = { .mode = GPIO_MODE_INPUT, .pin_bit_mask = 1ULL << CONFIG_PUFFS_LCD_TE_GPIO };
+        gpio_config(&in);
+        int edges = 0, last = gpio_get_level(CONFIG_PUFFS_LCD_TE_GPIO);
+        for (int64_t t0 = esp_timer_get_time(); esp_timer_get_time() - t0 < 1000000;) {
+            int v = gpio_get_level(CONFIG_PUFFS_LCD_TE_GPIO);
+            if (v && !last) edges++;
+            last = v;
+            esp_rom_delay_us(50);
+        }
+        ESP_LOGI(TAG, "TE line on GPIO%d: %d rising edges in one second", CONFIG_PUFFS_LCD_TE_GPIO, edges);
+        if (edges >= 30 && edges <= 130) {
+            fast.tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_TE_SYNC;
+            fast.te_sync = (esp_lv_adapter_te_sync_config_t){
+                .gpio_num = CONFIG_PUFFS_LCD_TE_GPIO, .time_tvdl_ms = ESP_LV_ADAPTER_TE_TVDL_DEFAULT_MS,
+                .time_tvdh_ms = ESP_LV_ADAPTER_TE_TVDH_DEFAULT_MS, .bus_freq_hz = CONFIG_PUFFS_LCD_PCLK_MHZ * 1000000,
+                .data_lines = 4, .bits_per_pixel = 16, .intr_type = GPIO_INTR_DISABLE,
+                .refresh_window_percent = ESP_LV_ADAPTER_TE_WINDOW_PERCENT_DEFAULT,
+            };
+            // the adapter's TE mode draws a whole frame (434 KB) before sending it: only PSRAM has that
+            fast.profile = cfg->profile;
+            fast.profile.use_psram = true;
+            ESP_LOGI(TAG, "TE sync on: whole frames, sent in step with the panel's refresh");
+        } else ESP_LOGW(TAG, "TE sync off: that is not a panel refresh rate");
+    }
 #endif
     lv_display_t *d = __real_esp_lv_adapter_register_display(&fast);
     if (d) {
