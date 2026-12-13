@@ -2573,6 +2573,9 @@ bool nav_show(const char *what)
         perf_meter_cmd_ms((int)((esp_timer_get_time() - t0) / 1000));
         return ok;
     }
+    if (!strcmp(what, "awake")) {   // counts as a touch: the screen wakes and stays (no finger sent)
+        bsp_display_lock(-1); lv_display_trigger_activity(NULL); bsp_display_unlock(); return true;
+    }
     if (!strcmp(what, "wait")) return true;   // "m2000:wait": meter what is on screen, change nothing
     if (!strncmp(what, "heap", 4) && (!what[4] || what[4] == ' ')) { perf_heap_report(what[4] ? what + 5 : ""); return true; }
     if (!strcmp(what, "swapbench")) { perf_swap_bench(); return true; }

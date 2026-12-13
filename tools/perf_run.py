@@ -52,13 +52,17 @@ class Keychain:
             sys.exit("no keychain on USB (/dev/cu.usbmodem*)")
         s = serial.Serial()
         s.port, s.baudrate, s.timeout = ports[0], 115200, 0.2
-        s.dtr = False
-        s.rts = False   # set before open: opening must not reset the keychain
+        # Opening must not reset the keychain. macOS raises DTR and RTS as the port opens; RTS up
+        # with DTR down is the reset. So RTS comes down first (DTR still up), and only then DTR.
+        s.rts = False
         s.open()
+        s.dtr = False
         self.s = s
         self.notes: "queue.Queue[dict]" = queue.Queue()
         self.rows: dict[int, bytes] = {}
         self.bad: list[str] = []
+        self.passed: list[dict] = []   # notes that went by while waiting for another
+        self.touched = 0.0             # when this script last sent a touch
         self.boots = 0
         self.log = open(log, "ab", buffering=0)
         self.log.write(f"\n[perf_run: opened {ports[0]} {time.strftime('%Y-%m-%d %H:%M:%S')}]\n".encode())
@@ -120,11 +124,17 @@ class Keychain:
                 continue
             if pred(n):
                 return n
+            self.passed.append(n)
         return None
+
+    def _send(self, c: str):
+        if any(w in c for w in ("fpsswipe", "stroke", "awake", "alertdrag")):
+            self.touched = time.time()   # our own "touch": not the owner using it
+        self.s.write(f"P> {c}\n".encode())
 
     def cmd(self, c: str, timeout: float = 12) -> bool:
         """One command; True when the keychain says it ran."""
-        self.s.write(f"P> {c}\n".encode())
+        self._send(c)
         self.s.flush()
         a = self.wait(lambda n: n.get("k") == "ack" and n.get("cmd") == c, timeout)
         return bool(a and a.get("ok"))
@@ -132,14 +142,14 @@ class Keychain:
     def ask(self, c: str, kind: str, timeout: float = 12) -> dict | None:
         """A command that answers with a note of that kind (heap, state, swap, shot, alertpos)."""
         self.drain()
-        self.s.write(f"P> {c}\n".encode())
+        self._send(c)
         self.s.flush()
         return self.wait(lambda n: n.get("k") == kind, timeout)
 
     def metered(self, c: str, span: int = 1500) -> dict | None:
         """The command with every frame timed for span ms; the meter's result."""
         self.drain()
-        self.s.write(f"P> m{span}:{c}\n".encode())
+        self._send(f"m{span}:{c}")
         self.s.flush()
         return self.wait(lambda n: n.get("k") == "meter" and n.get("name") == c, span / 1000 + 8)
 
@@ -154,7 +164,10 @@ def wait_idle(k: Keychain, minutes: float = 5, give_up_min: float = 30) -> dict:
         st = k.ask("state", "state", 8)
         if st is None:
             sys.exit("the keychain doesn't answer on USB: is a perf-serial build flashed?")
-        busy = st["touch_idle_ms"] < minutes * 60000 or st["talk_busy"] or st["note_active"]
+        # untouched since it started counts as idle too (the count begins at start-up)
+        never = st["touch_idle_ms"] >= (st["uptime_s"] - 12) * 1000
+        mine = k.touched and abs(st["touch_idle_ms"] / 1000 - (time.time() - k.touched)) < 4   # the last touch was this script's
+        busy = (st["touch_idle_ms"] < minutes * 60000 and not never and not mine) or st["talk_busy"] or st["note_active"]
         if not busy:
             return st
         if time.time() > end:
@@ -186,22 +199,29 @@ def suite(k: Keychain, quick: bool = False) -> dict:
         if h:
             res["heap"][label] = h
 
+    def awake():
+        k.cmd("awake")   # keeps the screen awake and the open screen open (a minute idle sends it home)
+
+    awake()
     show("home", 2.0)
     res["state_before"] = k.ask("state", "state")
     heap("idle")
     res["swap"] = k.ask("swapbench", "swap", 15)
 
+    awake()
     # ---- home
     for d in ("up", "down", "left", "right"):
         show("home")
         m(f"home/swipe-{d}", f"fpsswipe {d}")
 
+    awake()
     # ---- Messages
     show("home")
     m("chat/open", "chat", 2500)
     show("chatseed 10", 1.5)
     heap("chat")
     for v in (0, 1, 2, 3, 4):
+        awake()
         k.drain()
         k.s.write(f"P> m4600:chatscroll {v}\n".encode())
         cs = k.wait(lambda n: n.get("k") == "chatscroll" and n.get("variant") == v, 10)
@@ -211,6 +231,7 @@ def suite(k: Keychain, quick: bool = False) -> dict:
         if mt:
             sc[f"chat/scroll-v{v}"] = mt
         time.sleep(0.5)
+    awake()
     # the fades and bubbles on plain black, twice the same picture: the before/after check
     show("chatplain 1", 1.0)
     for name in ("chat-plain-newest", "chat-plain-back"):
@@ -224,11 +245,13 @@ def suite(k: Keychain, quick: bool = False) -> dict:
     show("chat")
     show("chatseed 0", 0.5)
 
+    awake()
     # ---- app drawer
     for d in ("up", "down", "left", "right"):
         show("apps")
         m(f"apps/swipe-{d}", f"fpsswipe {d}")
 
+    awake()
     # ---- Settings and Watching: up/down only (sideways moves a slider / deletes a watch)
     show("home")
     m("settings/open", "settings", 2000)
@@ -239,6 +262,7 @@ def suite(k: Keychain, quick: bool = False) -> dict:
     for d in ("up", "down"):
         m(f"watching/swipe-{d}", f"fpsswipe {d}")
 
+    awake()
     # ---- Pals
     show("home")
     m("pals/open", "pals", 3000, settle=2.0)
@@ -248,6 +272,7 @@ def suite(k: Keychain, quick: bool = False) -> dict:
             show("pals", 2.0)
         m(f"pals/swipe-{d}", f"fpsswipe {d}")
 
+    awake()
     # ---- Music: pages and the Volume panel by command, swipes only where they page or scroll
     show("home")
     m("music/open", "music", 3000, settle=3.0)
@@ -259,6 +284,7 @@ def suite(k: Keychain, quick: bool = False) -> dict:
             m(f"music/page-to-{nm}", f"musicpage {p}", 1500, settle=1.0)
         m("music/swipe-left", "fpsswipe left")      # Now playing -> Controls, finger-dragged
         m("music/swipe-right", "fpsswipe right")    # and back
+        awake()
         show("musicpage 3", 2.5)
         m("music/recent-up", "fpsswipe up")
         m("music/recent-down", "fpsswipe down")
@@ -282,6 +308,7 @@ def suite(k: Keychain, quick: bool = False) -> dict:
         p = k.ask("alertpos", "alertpos", 8)
         return p if p and p.get("card") and p.get("perf") else None
 
+    awake()
     show("home")
     show("alertseed 4", 1.2)
     m("alerts/open", "alerts", 2500)
@@ -453,9 +480,11 @@ def main():
         elif a.what == "cmd":
             k.drain()
             print("ok" if k.cmd(a.arg or "state") else "refused or no answer")
-            time.sleep(2.5)
+            time.sleep(a.seconds if a.seconds != 60 else 2.5)
             while not k.notes.empty():
-                print(json.dumps(k.notes.get()))
+                k.passed.append(k.notes.get())
+            for n in k.passed:
+                print(json.dumps(n))
         elif a.what == "shot":
             k.rows.clear()
             s = k.ask("shotdump", "shot", 180)
