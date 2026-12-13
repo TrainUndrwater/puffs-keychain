@@ -7,6 +7,7 @@
 #include "perf.h"
 #include "ui_press.h"
 #include "ui_card.h"
+#include "ui_backdrop.h"
 #include "ui_cache.h"
 #include "ui_drag.h"
 #include <stdio.h>
@@ -1083,43 +1084,30 @@ static void dt_tick(lv_timer_t *t)
     s_dt_step++;
 }
 
-// Behind the stack: the pal, blurred and darkened (the chat's backdrop, owner 11 Dec 9:33),
-// one still taken as it opens; freed when it closes.
-#define STACK_BG_KEEP 218   // 15% darker (the chat: 50%): the pal reads clearly behind the cards (owner, 11 Dec 10:30, 6:31)
+// Behind the stack: a gradient of the pal's own colours (ui_backdrop, the library Music and
+// the chat use; owner, 13 Dec: "deploy that library across multiple surfaces"), computed once
+// as it opens; freed when it closes. (11 Dec to 13 Dec it was the pal blurred, a 434 KB picture
+// read from PSRAM under every frame and 90 ms of blur at every open.)
+#define STACK_BACK_PCT   65              // Music's brightness
+#define STACK_BACK_FLOOR (300 * 1024)    // PSRAM left free after the bands, or plain black
 static lv_obj_t *s_stack_bg;
-static lv_image_dsc_t s_stack_bg_dsc;
-static uint16_t *s_stack_bg_px;
+static ui_backdrop_t s_stack_bd;
 static void stack_backdrop(bool on)
 {
-    if (on && !s_stack_bg_px) s_stack_bg_px = heap_caps_malloc(466 * 466 * 2, MALLOC_CAP_SPIRAM);
-    if (on && s_stack_bg_px && avatar_pal_blur_keep(s_stack_bg_px, 466, STACK_BG_KEEP)) {
-        if (!s_stack_bg) {
-            s_stack_bg = lv_image_create(lv_layer_top());
-            lv_obj_remove_flag(s_stack_bg, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_set_pos(s_stack_bg, 0, 0);
-        }
-        s_stack_bg_dsc = (lv_image_dsc_t){
-            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = 466, .h = 466, .stride = 466 * 2 },
-            .data_size = 466 * 466 * 2, .data = (const uint8_t *)s_stack_bg_px,
-        };
-        lv_image_cache_drop(&s_stack_bg_dsc);
-        lv_image_set_src(s_stack_bg, &s_stack_bg_dsc);
+    uint32_t tl, tr, bot;
+    if (on && !s_stack_bg) s_stack_bg = ui_backdrop_create(&s_stack_bd, lv_layer_top(), 466);
+    if (on && avatar_pal_colours(&tl, &tr, &bot, STACK_BACK_PCT) && ui_backdrop_set(&s_stack_bd, tl, tr, bot, STACK_BACK_FLOOR)) {
         lv_obj_remove_flag(s_stack_bg, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_background(s_stack_bg);
-        lv_obj_set_style_bg_opa(s_list, LV_OPA_TRANSP, 0);   // the picture shows through the page
+        lv_obj_set_style_bg_opa(s_list, LV_OPA_TRANSP, 0);   // the gradient shows through the page
         return;
     }
     if (s_list) lv_obj_set_style_bg_opa(s_list, LV_OPA_COVER, 0);
     if (s_stack_bg) {
         lv_obj_add_flag(s_stack_bg, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_translate_y(s_stack_bg, 0, 0);
-        lv_image_set_src(s_stack_bg, NULL);
     }
-    if (s_stack_bg_px) {   // 434 KB back to PSRAM (the chat's backdrop and Pals need it)
-        lv_image_cache_drop(&s_stack_bg_dsc);
-        heap_caps_free(s_stack_bg_px);
-        s_stack_bg_px = NULL;
-    }
+    ui_backdrop_free(&s_stack_bd);   // the tiles back to PSRAM (Pals needs it)
 }
 
 static void list_fill(void)
@@ -1313,7 +1301,7 @@ static void list_open(int page)
     list_fill();
     lv_obj_scroll_to_y(s_list, 0, LV_ANIM_OFF);
     hide(s_list, false);
-    stack_backdrop(page == 3);   // the blurred pal, taken before it's covered
+    stack_backdrop(page == 3);   // the pal's colours, taken before it's covered
     avatar_cover(true);
     s_view = W_LIST;
     s_poll_now = true;

@@ -94,18 +94,17 @@ class Cards(unittest.TestCase):
         cb = body(WATCH, "static void card_cb(")
         self.assertIn("card_squeeze(c, true);", cb)
 
-    def test_blurred_pal_behind_the_stack(self):
+    def test_pal_gradient_behind_the_stack(self):
+        # 13 Dec (owner: the gradient library on several surfaces): the pal's colours as opaque
+        # bands, not the 434 KB blurred picture read under every frame
         bd = body(WATCH, "static void stack_backdrop(bool on)")
-        self.assertIn("avatar_pal_blur_keep(s_stack_bg_px, 466, STACK_BG_KEEP)", bd)
-        self.assertIn("heap_caps_free(s_stack_bg_px);", bd)   # freed on close
+        self.assertIn("avatar_pal_colours(&tl, &tr, &bot, STACK_BACK_PCT) && ui_backdrop_set(&s_stack_bd, tl, tr, bot, STACK_BACK_FLOOR)", bd)
+        self.assertIn("ui_backdrop_free(&s_stack_bd);", bd)   # freed on close
+        self.assertNotIn("avatar_pal_blur", WATCH)
         lo = body(WATCH, "static void list_open(int page)\n{")
         self.assertLess(lo.index("stack_backdrop(page == 3);"), lo.index("avatar_cover(true);"))
         self.assertIn("stack_backdrop(false);", body(WATCH, "static void close_all(void)\n{"))
-
-    def test_alerts_dim_lighter_than_chat(self):   # 10:30: see the pal through it
-        self.assertIn("#define STACK_BG_KEEP 218", WATCH)   # 6:31: 15% darker, the pal visible
-        self.assertIn("avatar_pal_blur_keep(s_stack_bg_px, 466, STACK_BG_KEEP)", WATCH)
-        self.assertIn("return avatar_pal_blur_keep(dst, S, 128); }   // the chat: 50%", AVATAR)
+        self.assertIn("#define STACK_BACK_PCT   65", WATCH)
         keep = lambda v, k: (v * 256 * 256 * k) >> 24   # the scale step, as written, for a flat colour v
         self.assertEqual(keep(255, 128), 127)
         self.assertEqual(keep(200, 166), 129)
