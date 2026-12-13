@@ -338,6 +338,8 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 #define V_INSET   4         // outer edge, px in from the glass (the band's middle on r 214)
 #define V_BARS    13        // level history (the newest drives the bars)
 #define V_FAT     25        // short equaliser bars across the band
+#define V_BAR_EDGE 1.0f     // px the bars keep inside the band (was 2)
+#define V_BAR_GAIN 1.3f     // the voice lifts the bars 30% more (owner, 13 Dec 2:20 PM)
 #define V_BAR_SPAN (108.0f * (float)M_PI / 180.0f)   // the bars run 54 degrees either side of 12
 #define V_MIC_K   1.08f     // (the mic glyph, still used by buttons)
 static volatile bool s_voice_on;
@@ -449,11 +451,13 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     float lvl = env;
     float bar_r = 2.5f;                                   // 5 px wide, round ends
     float bar_hl[V_FAT];
-    float maxhl = V_BAND / 2.0f - bar_r - 2.0f;           // stays inside the band
+    // taller (owner, 13 Dec 2:20 PM: "equalizer bars need to be taller"): 1 px from the band's
+    // edge (was 2) and the voice lifts them 30% more of the way
+    float maxhl = V_BAND / 2.0f - bar_r - V_BAR_EDGE;     // stays inside the band
     for (int i = 0; i < V_FAT; i++) {
         float weight = 0.35f + 0.65f * shape[i] / 17.0f;
         float wig = 0.07f * sinf(now / 1e6f * (3.5f + 0.37f * i) + i);   // a gentle sway
-        float target = lvl * weight + (lvl > 0.05f ? wig : 0);
+        float target = lvl * weight * V_BAR_GAIN + (lvl > 0.05f ? wig : 0);
         if (target < 0) target = 0;
         for (float left = dt; left > 0; left -= 0.004f) {
             float h = left < 0.004f ? left : 0.004f;
@@ -467,8 +471,8 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     for (int i = 0; i < V_FAT; i++) {
         float a = (float)M_PI / 2 + V_BAR_SPAN / 2 - V_BAR_SPAN * i / (V_FAT - 1.0f);   // left to right
         float ca = cosf(a), sa = sinf(a), hl = bar_hl[i];
-        // keep every dot of the bar at least 2 px inside the purple band
-        float rlo = ri + bar_r + 2.0f, rhi = R - bar_r - 2.0f;
+        // keep every dot of the bar at least V_BAR_EDGE px inside the purple band
+        float rlo = ri + bar_r + V_BAR_EDGE, rhi = R - bar_r - V_BAR_EDGE;
         for (float r = rm - hl; r <= rm + hl; r += 1.0f) {
             float rr = r < rlo ? rlo : r > rhi ? rhi : r;
             vdisc(t, cx + rr * ca, cy - rr * sa, bar_r, white);
@@ -617,7 +621,7 @@ void sprites_set_voice(bool on)
 #define V_SH_DY   8
 #define V_SH_R    8      // box blur radius; three passes
 #define V_SH_GAIN 1.6f   // the blurred edge, lifted
-#define V_SH_OPA  0.9f   // the most it gets (the middle, under the band)
+#define V_SH_OPA  0.45f  // the most it gets (the middle, under the band); half since 13 Dec 2:20 PM ("too harsh")
 static uint8_t *s_sh;   // w * h alpha
 static int s_sh_w, s_sh_h, s_sh_ox, s_sh_oy;
 

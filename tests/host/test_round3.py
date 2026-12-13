@@ -135,7 +135,7 @@ class Cards(unittest.TestCase):
 
     def test_arc_shadow_under_the_equalizer(self):   # 6:33: the shadow stays, and stronger
         spr = (ROOT / "firmware/main/sprites.c").read_text()
-        for d in ("#define V_SH_DY   8", "#define V_SH_R    8", "#define V_SH_OPA  0.9f", "#define V_SH_GAIN 1.6f"):   # wider, 13 Dec
+        for d in ("#define V_SH_DY   8", "#define V_SH_R    8", "#define V_SH_OPA  0.45f", "#define V_SH_GAIN 1.6f"):   # wider, 13 Dec
             self.assertIn(d, spr)
         render = body(spr, "void sprites_voice_render(", "\n}\n")
         self.assertIn("shadow_make(w, h, ox, oy)", render)
