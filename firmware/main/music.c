@@ -28,6 +28,7 @@
 #include "sonos_direct.h"
 #include "sonos_parse.h"
 #include "storage.h"
+#include "ui_cache.h"
 #include "sdkconfig.h"
 
 static const char *TAG = "music";
@@ -1374,6 +1375,7 @@ static lv_obj_t *list_page(lv_obj_t *pg, const char *title, const char *subtitle
     lv_obj_t *s = glow_line(glow_label(l, &inter_regular_17, COL_GREY, subtitle), 300, LV_TEXT_ALIGN_CENTER);
     lv_obj_set_style_pad_bottom(s, 6, 0);
     if (sub) *sub = s;
+    ui_cache_list(l);   // a settled card's text and thumbnail are drawn once, then replayed (ui_cache.c)
     return l;
 }
 
