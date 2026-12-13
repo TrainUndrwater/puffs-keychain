@@ -90,8 +90,7 @@ bool board_margin_dirty(void) { return s_margin_dirty; }
 
 static uint16_t *s_edge;        // LVGL's rows 0 and 465 as last flushed (PSRAM), 2 x 466
 static uint16_t *s_mbuf[2];     // panel-ready 2-row windows: [0] from row 0, [1] from row 465
-static bool s_edge_pending;
-static int64_t s_edge_at;
+static margin_sched_t s_sched;   // a changed edge row is written within 100 ms, never dropped
 
 #if CONFIG_PUFFS_MARGIN_PROBE
 static bool s_probe = true;
@@ -102,8 +101,7 @@ static void margins_write(void)   // display lock held, or from the LVGL task's 
 {
     if (!s_rot_panel) return;
     s_margin_dirty = false;
-    s_edge_pending = false;
-    s_edge_at = esp_timer_get_time();
+    margin_written(&s_sched, esp_timer_get_time());
     for (int k = 0; k < 2; k++) {
         if (!s_mbuf[k]) s_mbuf[k] = heap_caps_calloc(466 * 2, 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
         if (!s_mbuf[k]) return;
@@ -154,15 +152,41 @@ static void edge_flush_cb(lv_event_t *e)
     if (!s_edge) s_edge = heap_caps_calloc(2 * 466, 2, MALLOC_CAP_SPIRAM);
     if (!s_edge) return;
     static const int rows[2] = { 0, 465 };
+    bool changed = false;
     int x1 = a->x1 < 0 ? 0 : a->x1, x2 = a->x2 > 465 ? 465 : a->x2;
     for (int k = 0; k < 2 && x1 <= x2; k++) {
         if (rows[k] < a->y1 || rows[k] > a->y2) continue;
         const uint16_t *src = (const uint16_t *)(b->data + (size_t)(rows[k] - a->y1) * b->header.stride) + (x1 - a->x1);
         uint16_t *dst = s_edge + k * 466 + x1;
         size_t n = (size_t)(x2 - x1 + 1) * 2;
-        if (memcmp(dst, src, n)) { memcpy(dst, src, n); s_edge_pending = true; }
+        if (memcmp(dst, src, n)) { memcpy(dst, src, n); changed = true; }
     }
-    if (s_edge_pending && esp_timer_get_time() - s_edge_at >= 100000) margins_write();
+    if (changed && margin_on_change(&s_sched, esp_timer_get_time())) margins_write();
+}
+
+// the trailing write: a change that came inside the 100 ms gap goes out once it has passed
+// (it was dropped, and a still screen kept the old margin: Music's pink on the drawer, 13 Dec)
+static void margin_tick_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (margin_on_tick(&s_sched, esp_timer_get_time())) margins_write();
+}
+// the first 20 s after boot the margins show the probe colours (coordinator, 13 Dec 2:23 PM:
+// one photo names the rows the glass shows), then the edge copies again
+static void probe_off_cb(lv_timer_t *t)
+{
+    lv_timer_delete(t);
+    s_probe = false;
+    margins_write();
+    ESP_LOGI(TAG, "margin probe colours off (20 s after boot): edge copies from now");
+}
+static void margin_timers_start(lv_display_t *d)
+{
+    lv_timer_create(margin_tick_cb, 50, NULL);
+    s_probe = true;
+    margins_write();
+    lv_timer_create(probe_off_cb, 20000, NULL);
+    ESP_LOGI(TAG, "margin probe colours on for 20 s: rows 0-7 red, green, blue, yellow; 474-479 magenta, cyan, orange");
 }
 
 static void rotate_panel(esp_lcd_panel_handle_t panel)
@@ -346,6 +370,7 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
     if (d) ESP_LOGI(TAG, "even-aligned redraws: %s", esp_err_to_name(esp_lv_adapter_set_area_rounder_cb(d, round_even, NULL)));
 #if CONFIG_PUFFS_ROTATION != 0
     if (d) lv_display_add_event_cb(d, edge_flush_cb, LV_EVENT_FLUSH_START, NULL);   // the margins follow the edge rows
+    if (d) margin_timers_start(d);   // the trailing write and the 20 s probe
 #endif
     return d;
 }

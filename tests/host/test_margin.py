@@ -48,7 +48,7 @@ class MarginWiring(unittest.TestCase):
         b = (FW / "board.c").read_text()
         self.assertIn("lv_display_add_event_cb(d, edge_flush_cb, LV_EVENT_FLUSH_START, NULL);", b)
         self.assertIn("const uint16_t *px = s_mbuf[src ? 1 : 0];", b)
-        self.assertIn("esp_timer_get_time() - s_edge_at >= 100000", b)
+        self.assertIn("#define MARGIN_GAP_US 100000", (FW / "margin.h").read_text())   # at most every 100 ms, never dropped (TrailingWrite)
         self.assertIn("void board_clear_margins(void) { margins_write(); }", b)
         self.assertNotIn("painted_light", b)   # no more black (or white) strip
         self.assertIn('"margin.c"', (FW / "CMakeLists.txt").read_text())
@@ -121,3 +121,67 @@ class RuntimeProbe(unittest.TestCase):
         self.assertIn('"probe"', body)
         self.assertIn("board_margin_probe(", body)
         self.assertLess(body.index("authorized(req)"), body.index('"probe"'))   # behind the key
+
+
+class TrailingWrite(unittest.TestCase):
+    """13 Dec 2:22 PM photo: Music's pink bottom row stayed under the black drawer. A changed
+    edge row inside the 100 ms gap was dropped, and a still screen never flushed it again."""
+
+    @classmethod
+    def setUpClass(cls):
+        import ctypes, subprocess, tempfile
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "margin.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "margin.c")], check=True)
+        cls.lib = ctypes.CDLL(str(so))
+
+        class Sched(ctypes.Structure):
+            _fields_ = [("pending", ctypes.c_int), ("last_us", ctypes.c_int64)]
+        cls.Sched = Sched
+        for f in ("margin_on_change", "margin_on_tick", "margin_written"):
+            getattr(cls.lib, f).argtypes = [ctypes.POINTER(Sched), ctypes.c_int64]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def run_frames(self, changes_ms, ticks_until_ms):
+        """edge row changes at these times (each flush copies the row); the 50 ms tick runs too.
+        Returns the time of the last margin write and whether a change is still unwritten."""
+        import ctypes
+        s = self.Sched(0, -10**9)
+        p = ctypes.byref(s)
+        last_write = None
+        events = sorted([(t, "change") for t in changes_ms] + [(t, "tick") for t in range(0, ticks_until_ms + 1, 50)])
+        for t, kind in events:
+            us = t * 1000
+            due = self.lib.margin_on_change(p, us) if kind == "change" else self.lib.margin_on_tick(p, us)
+            if due:
+                self.lib.margin_written(p, us)
+                last_write = t
+        return last_write, bool(s.pending)
+
+    def test_change_inside_the_gap_is_written_after_it(self):
+        # Music's pink at 0 ms, the drawer's black 40 ms later, then the screen stays still
+        last, pending = self.run_frames([0, 40], 1000)
+        self.assertFalse(pending)
+        self.assertGreaterEqual(last, 40)
+        self.assertLessEqual(last, 150)   # within the gap plus one tick
+
+    def test_a_burst_ends_with_the_final_row(self):
+        changes = list(range(0, 600, 16))   # an animation, a frame every 16 ms
+        last, pending = self.run_frames(changes, 2000)
+        self.assertFalse(pending)
+        self.assertGreaterEqual(last, changes[-1])
+
+    def test_wired_in_board(self):
+        b = (FW / "board.c").read_text()
+        self.assertIn("if (changed && margin_on_change(&s_sched, esp_timer_get_time())) margins_write();", b)
+        self.assertIn("if (margin_on_tick(&s_sched, esp_timer_get_time())) margins_write();", b)
+        self.assertIn("lv_timer_create(margin_tick_cb, 50, NULL);", b)
+        self.assertIn("margin_written(&s_sched, esp_timer_get_time());", b)
+
+    def test_probe_for_20_s_after_boot(self):
+        b = (FW / "board.c").read_text()
+        self.assertIn("lv_timer_create(probe_off_cb, 20000, NULL);", b)
+        self.assertIn("s_probe = false;", b[b.index("static void probe_off_cb"):])

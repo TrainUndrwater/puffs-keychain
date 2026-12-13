@@ -19,3 +19,20 @@ int margin_probe_slot(int y)
     if (y >= 474 && y < 480) return 4 + (y - 474) / 2;
     return -1;
 }
+
+int margin_on_change(margin_sched_t *s, int64_t now_us)
+{
+    s->pending = 1;
+    return now_us - s->last_us >= MARGIN_GAP_US;
+}
+
+int margin_on_tick(margin_sched_t *s, int64_t now_us)
+{
+    return s->pending && now_us - s->last_us >= MARGIN_GAP_US;
+}
+
+void margin_written(margin_sched_t *s, int64_t now_us)
+{
+    s->pending = 0;
+    s->last_us = now_us;
+}
