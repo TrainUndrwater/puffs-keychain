@@ -764,6 +764,7 @@ void app_main(void)
                     } else {
                         size_t n;
                         audio_ptt_end(&n);
+                    if (!talk_busy()) audio_ptt_release();   // nothing left to send it
                         audio_set_ambient(ambient_before_talk);
                         sprites_hold(SPRITES_HOLD_TALK, false);
                     }
@@ -773,6 +774,7 @@ void app_main(void)
                 if (talk == TALK_ASKING && !ask_by_voice) {
                     size_t n;
                     audio_ptt_end(&n);
+                    if (!talk_busy()) audio_ptt_release();   // nothing left to send it
                     if (shown == MOOD_ASKING) {
                         ESP_LOGI(TAG, "mic badge and bars hidden (BOOT let go)");
                         avatar_set_mood(MOOD_WORKING);
@@ -1279,6 +1281,7 @@ void app_main(void)
                 if (talk == TALK_ASKING) {
                     size_t n;
                     audio_ptt_end(&n);
+                    if (!talk_busy()) audio_ptt_release();   // nothing left to send it
                     if (shown == MOOD_ASKING) { avatar_set_mood(MOOD_IDLE); shown = MOOD_IDLE; }
                     end_chime();
                     avatar_talk_fly_away();
@@ -1375,6 +1378,7 @@ void app_main(void)
             if (done || nothing) {
                 size_t n;
                 audio_ptt_end(&n);
+                    if (!talk_busy()) audio_ptt_release();   // nothing left to send it
                 ESP_LOGI(TAG, "ask: %s after %lld ms, %u samples (voice heard %d, quiet %u ms, words last changed %lld ms ago)",
                          nothing ? "cancelled, nothing sent" : "sent", t, (unsigned)n, ask_heard_voice, (unsigned)quiet,
                          now_ms() - cap_at);

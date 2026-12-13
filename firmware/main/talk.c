@@ -474,6 +474,7 @@ done:
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
     ESP_LOGI(TAG, "ask %s: %u samples captured, %u sent%s", result == 1 ? "answered" : result == 2 ? "dropped (too short)" : "failed",
              (unsigned)s_total, (unsigned)(s_total), *s_err ? "" : "");
+    audio_ptt_release();   // done reading the question: its ~1.9 MB goes back (no-op while still listening)
     s_busy = false;
     app_post(EV_TALK_DONE, result);
     vTaskDeleteWithCaps(NULL);

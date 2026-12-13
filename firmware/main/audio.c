@@ -81,7 +81,11 @@ bool audio_ask_voice_heard(void) { return atomic_load(&s_near_heard); }
 static volatile float s_level = -90, s_level_ch[2] = { -90, -90 };
 
 #define PTT_MAX_SAMPLES (SAMPLE_RATE * CONFIG_PUFFS_TALK_MAX_SEC_OR_30)
+#define PTT_MIN_SEC 5                 // the shortest question buffer worth taking
+#define PTT_SPARE   (64 * 1024)       // PSRAM left in the largest piece after it
 static int16_t *s_ptt;
+static volatile size_t s_ptt_cap;   // samples s_ptt holds: PTT_MAX_SAMPLES, or less when PSRAM is short
+static portMUX_TYPE s_ptt_mux = portMUX_INITIALIZER_UNLOCKED;
 static atomic_bool s_ptt_on;
 static atomic_bool s_ptt_preroll;   // start the next PTT buffer with the pre-roll (hands-free asks)
 static atomic_int s_voice_run_ms;
@@ -175,11 +179,10 @@ uint32_t audio_dropped_bytes(void) { return atomic_load(&s_dropped); }
 
 esp_err_t audio_init(void)
 {
-    // the question buffer (~1 MB for 30 s) is taken at boot, while PSRAM is
-    // still in one piece: taken on the first ask, after the pal's frames had
-    // split PSRAM up, it failed and every ask sent 0 samples (9 Dec)
-    if (!s_ptt) s_ptt = heap_caps_malloc(PTT_MAX_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    ESP_LOGI(TAG, "question buffer %u KB: %s", (unsigned)(PTT_MAX_SAMPLES * sizeof(int16_t) / 1024), s_ptt ? "ok" : "FAILED");
+    // The question buffer is taken per question and given back after it's sent (owner's card,
+    // 13 Dec: held from boot it kept ~1.9 MB of PSRAM, and Music opening by itself left 15 KB).
+    // PSRAM in pieces (9 Dec: every ask sent 0 samples) is handled in audio_ptt_begin: a shorter
+    // buffer, down to PTT_MIN_SEC, rather than none.
 #if CONFIG_PUFFS_SPEAKER
     s_spk = bsp_audio_codec_speaker_init();
 #else
@@ -225,11 +228,36 @@ int audio_voice_run_ms(void) { return atomic_load(&s_voice_run_ms); }
 
 void audio_ptt_begin(void)
 {
-    if (!s_ptt) s_ptt = heap_caps_malloc(PTT_MAX_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    if (!s_ptt) ESP_LOGE(TAG, "no question buffer: PSRAM largest block %u KB", (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    if (!s_ptt) {
+        size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+        size_t cap = audio_ptt_size(PTT_MAX_SAMPLES, largest / sizeof(int16_t), PTT_SPARE / sizeof(int16_t),
+                                    (size_t)SAMPLE_RATE * PTT_MIN_SEC);
+        int16_t *b = cap ? heap_caps_malloc(cap * sizeof(int16_t), MALLOC_CAP_SPIRAM) : NULL;
+        if (b) {
+            portENTER_CRITICAL(&s_ptt_mux);
+            s_ptt = b;
+            s_ptt_cap = cap;
+            portEXIT_CRITICAL(&s_ptt_mux);
+            ESP_LOGI(TAG, "question buffer %u KB (%u s)%s", (unsigned)(cap * sizeof(int16_t) / 1024), (unsigned)(cap / SAMPLE_RATE),
+                     cap < PTT_MAX_SAMPLES ? ": PSRAM short, a shorter question" : "");
+        } else {
+            ESP_LOGE(TAG, "no question buffer: PSRAM largest block %u KB", (unsigned)(largest / 1024));
+        }
+    }
     s_ptt_n = 0;
     atomic_store(&s_near_reset, true);
     atomic_store(&s_ptt_on, s_ptt != NULL);
+}
+
+bool audio_ptt_ok(void) { return s_ptt != NULL; }
+
+void audio_ptt_release(void)   // the question is sent (or dropped): its buffer goes back
+{
+    int16_t *drop = NULL;
+    portENTER_CRITICAL(&s_ptt_mux);
+    if (!atomic_load(&s_ptt_on)) { drop = s_ptt; s_ptt = NULL; s_ptt_cap = 0; s_ptt_n = 0; }
+    portEXIT_CRITICAL(&s_ptt_mux);
+    if (drop) heap_caps_free(drop);
 }
 
 const int16_t *audio_ptt_peek(size_t *samples)
@@ -877,12 +905,12 @@ static void capture_task(void *arg)
         // --- push-to-talk question for Claude
         if (atomic_load(&s_ptt_on) && atomic_exchange(&s_ptt_preroll, false) && s_ptt_n == 0 && PREROLL_SAMPLES) {
             // the words that started it are already behind us: the ring's last ~PREROLL ms go first
-            size_t n = s_preroll_fill < PTT_MAX_SAMPLES ? s_preroll_fill : PTT_MAX_SAMPLES;
+            size_t n = s_preroll_fill < s_ptt_cap ? s_preroll_fill : s_ptt_cap;
             size_t start = (s_preroll_pos + PREROLL_SAMPLES - n) % PREROLL_SAMPLES;
             for (size_t i = 0; i < n; i++) s_ptt[i] = s_preroll[(start + i) % PREROLL_SAMPLES];
             s_ptt_n = n;
         }
-        if (atomic_load(&s_ptt_on) && s_ptt_n + FRAME_SAMPLES <= PTT_MAX_SAMPLES) {
+        if (atomic_load(&s_ptt_on) && s_ptt_n + FRAME_SAMPLES <= s_ptt_cap) {
             memcpy(s_ptt + s_ptt_n, mono, FRAME_SAMPLES * sizeof(int16_t));
             s_ptt_n += FRAME_SAMPLES;
         }

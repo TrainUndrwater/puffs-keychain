@@ -7,6 +7,7 @@
 //   writer:  drains audio to the SD card so a slow card never stalls the mics.
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 
@@ -57,6 +58,10 @@ void audio_power_down(void);   // short chirp on the speaker, if fitted
 
 // Push-to-talk capture into memory (not the SD card), for asking Claude.
 void audio_ptt_begin(void);
+bool audio_ptt_ok(void);         // the last audio_ptt_begin got a buffer
+void audio_ptt_release(void);    // after the question is sent or dropped: the buffer goes back
+// samples to take: want, or what fits in largest less spare, or 0 under min (audio_logic.c)
+size_t audio_ptt_size(size_t want, size_t largest, size_t spare, size_t min);
 void audio_ptt_begin_preroll(void);   // same, starting with the last moment before (hands-free asks)
 int audio_voice_run_ms(void);          // how long voice has been going (0 when quiet)
 // Stops capture; returns the mono 16-bit samples (caller must not free;

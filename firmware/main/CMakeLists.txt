@@ -10,7 +10,7 @@ idf_component_register(
         "buttons.c"
         "storage.c"
         "wav.c"
-        "audio.c"
+        "audio.c" "audio_logic.c"
         "icon_incognito.c"
         "avatar.c"
         "zzz.c"
