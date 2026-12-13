@@ -711,7 +711,8 @@ static lv_obj_t *s_np_prev, *s_np_play, *s_np_play_l, *s_np_next;   // the trans
 static lv_obj_t *s_ctl_room, *s_shuf, *s_play, *s_play_l, *s_prev, *s_next, *s_rep, *s_rep_one;
 // the Volume panel (over Controls)
 static lv_obj_t *s_vp, *s_vp_list, *s_vp_title, *s_vp_fade;
-static float s_vp_x = PAGE_W;            // its x: PAGE_W = away to the right
+static float s_vp_x = PAGE_W;            // its x: PAGE_W = away to the right (a finger dragging it off)
+static bool s_vp_folding;                // folding into, or out of, Controls' volume pill
 // a fill-style pill slider (iOS redesign): the track, a white fill from the left that is also the
 // clip for the dark copy of the label, and the percent (white over the track, dark over the fill)
 typedef struct { lv_obj_t *pill, *fill, *pct, *pct_d; bool pct_always; char room[40]; } slider_t;   // room "" = all speakers
@@ -770,7 +771,7 @@ static void dots_show(void)
 static bool s_finger_down; // a touch is on the Music panel (drag_tick)
 static bool music_moving(void)   // a finger on it, or a page or the Volume panel still sliding
 {
-    return s_finger_down || gp_spring_running(&s_off) || gp_spring_running(&s_vp_x);
+    return s_finger_down || gp_spring_running(&s_off) || gp_spring_running(&s_vp_x) || s_vp_folding;
 }
 static bool s_bg_have;     // the gradient has the cover's colours
 
@@ -1142,17 +1143,100 @@ static void vp_apply(void *o, int32_t v)
 }
 static bool vp_open(void) { return s_vp && !lv_obj_has_flag(s_vp, LV_OBJ_FLAG_HIDDEN); }
 static void vp_fill(void);
+
+// Opening and closing fold the panel out of, and back into, Controls' volume pill (owner, 13 Dec:
+// "it should show a collapsing motion and bring me back to the playback controls screen"):
+// ~250 ms ease-out on the one opaque container's own x, y, size and corner (no transform scale,
+// no layer), its list and title fading first, then the panel. It's hidden, not deleted, and is
+// over Controls the whole time, so closing always lands on Controls.
+#define VP_FOLD_MS 250
+static lv_area_t s_fold_from, s_fold_pill;   // the panel's rect at the start, the pill's (panel coords)
+static bool s_fold_close;
+static void vp_restore(bool open)   // full size again; open: at x 0, closed: hidden off to the right
+{
+    lv_obj_set_pos(s_vp, 0, 0);
+    lv_obj_set_size(s_vp, PAGE_W, 466);
+    lv_obj_set_style_radius(s_vp, 0, 0);
+    lv_obj_set_style_clip_corner(s_vp, false, 0);
+    lv_obj_set_style_opa(s_vp, LV_OPA_COVER, 0);
+    lv_obj_t *kids[] = { s_vp_list, s_vp_title, s_vp_fade };
+    for (int i = 0; i < 3; i++) lv_obj_set_style_opa(kids[i], LV_OPA_COVER, 0);
+    s_vp_x = open ? 0 : PAGE_W;
+    lv_obj_set_style_translate_x(s_vp, (int32_t)s_vp_x, 0);
+    hide(s_vp, !open);
+}
+static void vp_fold_frame(void *o, int32_t v)   // v: 0 = the full panel .. 1000 = the pill
+{
+    (void)o;
+    const lv_area_t *a = &s_fold_from, *b = &s_fold_pill;
+    int x = music_lerp(a->x1, b->x1, v), y = music_lerp(a->y1, b->y1, v);
+    int w = music_lerp(lv_area_get_width(a), lv_area_get_width(b), v);
+    int h = music_lerp(lv_area_get_height(a), lv_area_get_height(b), v);
+    lv_obj_set_pos(s_vp, x, y);
+    lv_obj_set_size(s_vp, w, h);
+    lv_obj_set_style_radius(s_vp, music_lerp(0, lv_area_get_height(b) / 2, v), 0);
+    int lo, po;
+    music_vp_fold(v, &lo, &po);
+    lv_obj_set_style_opa(s_vp, po, 0);
+    lv_obj_t *kids[] = { s_vp_list, s_vp_title, s_vp_fade };
+    for (int i = 0; i < 3; i++) lv_obj_set_style_opa(kids[i], lo, 0);
+}
+static void vp_fold_done(lv_anim_t *a)
+{
+    (void)a;
+    s_vp_folding = false;
+    vp_restore(!s_fold_close);
+}
+static void vp_fold(bool close)
+{
+    lv_anim_delete(&s_vp_folding, vp_fold_frame);
+    gp_spring_stop(&s_vp_x);
+    lv_area_t pan, pill;
+    lv_obj_get_coords(lv_obj_get_parent(s_vp), &pan);
+    lv_obj_update_layout(s_vsl.pill);
+    lv_obj_get_coords(s_vsl.pill, &pill);
+    lv_area_move(&pill, -pan.x1, -pan.y1);
+    s_fold_pill = pill;
+    int x0 = close ? (int)s_vp_x : 0;   // closing from a drag: from where the finger left it
+    s_fold_from = (lv_area_t){ x0, 0, x0 + PAGE_W - 1, 465 };
+    s_fold_close = close;
+    s_vp_folding = true;
+    lv_obj_set_style_translate_x(s_vp, 0, 0);
+    lv_obj_set_style_clip_corner(s_vp, true, 0);   // the corners round as it shrinks (only while folding)
+    hide(s_vp, false);
+    vp_fold_frame(NULL, close ? 0 : 1000);
+    lv_anim_t an;
+    lv_anim_init(&an);
+    lv_anim_set_var(&an, &s_vp_folding);
+    lv_anim_set_exec_cb(&an, vp_fold_frame);
+    lv_anim_set_values(&an, close ? 0 : 1000, close ? 1000 : 0);
+    lv_anim_set_duration(&an, VP_FOLD_MS);
+    lv_anim_set_path_cb(&an, lv_anim_path_ease_out);
+    lv_anim_set_completed_cb(&an, vp_fold_done);
+    lv_anim_start(&an);
+}
+static void vp_hide_now(void)   // no motion (the screen dims, Music closes): just gone
+{
+    lv_anim_delete(&s_vp_folding, vp_fold_frame);
+    s_vp_folding = false;
+    gp_spring_stop(&s_vp_x);
+    vp_open_flag = false;
+    vp_restore(false);
+}
 static void vp_show(bool open, float v)
 {
+    if (open && vp_open() && !s_vp_folding) {   // a drag that didn't go far enough: springs back
+        gp_spring(&s_vp_x, vp_apply, NULL, s_vp_x, 0, v, 0.40f, 0.90f);
+        return;
+    }
     if (open) {
         ESP_LOGI(TAG, "volume panel");
-        hide(s_vp, false);
         vp_fill();
         lv_obj_scroll_to_y(s_vp_list, 0, LV_ANIM_OFF);
+        post_job(J_STATE, NULL, NULL);   // each speaker's own volume, now
     }
     vp_open_flag = open;
-    if (open) post_job(J_STATE, NULL, NULL);   // each speaker's own volume, now
-    gp_spring(&s_vp_x, vp_apply, NULL, s_vp_x, open ? 0 : PAGE_W, v, 0.40f, 0.90f);
+    vp_fold(!open);   // out of the pill, or back into it
 }
 
 // The Volume panel (iOS redesign, owner 13 Dec): "Volume" and a down chevron at the top (a tap
@@ -1526,6 +1610,7 @@ static void drag_tick(lv_timer_t *t)
     lv_indev_get_point(in, &p);
     bool pressed = lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED;
     s_finger_down = pressed;
+    if (pressed && mode == D_NONE && s_vp_folding) { s_finger_down = true; return; }   // let the fold finish
     if (pressed && mode == D_NONE) {
         mode = D_WAIT;
         s_swiped = false;
@@ -1846,8 +1931,7 @@ void music_shown(void)
     dots_show();
     lv_obj_scroll_to_y(s_rec_list, 0, LV_ANIM_OFF);
     lv_obj_scroll_to_y(s_spk_list, 0, LV_ANIM_OFF);
-    gp_spring_stop(&s_vp_x);
-    vp_apply(NULL, PAGE_W);   // the Volume panel starts closed
+    vp_hide_now();   // the Volume panel starts closed
     s_open = true;
     s_have_art[0] = 0;   // pictures were freed when it closed
     s_art_retry = 0;
@@ -1902,7 +1986,7 @@ bool music_off_now(void) { return s_open && (s_cur != PG_NOW || vp_open()); }
 void music_to_now(void)   // display lock held
 {
     if (!s_open) return;
-    if (vp_open()) vp_show(false, 0);
+    if (vp_open()) vp_hide_now();   // idle: straight back to Now playing, no fold
     if (s_cur != PG_NOW) go_page(PG_NOW, 0);
     s_as_home = true;
     ESP_LOGI(TAG, "idle with Sonos playing: back to Now playing (Music stays open)");
@@ -1918,7 +2002,7 @@ bool music_doze(void)
     nav_close_sheets();
     if (s_open) {
         bsp_display_lock(-1);
-        if (vp_open()) vp_show(false, 0);
+        if (vp_open()) vp_hide_now();
         if (s_cur != PG_NOW) go_page(PG_NOW, 0);
         bsp_display_unlock();
     } else {

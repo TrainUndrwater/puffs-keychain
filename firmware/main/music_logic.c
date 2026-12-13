@@ -281,3 +281,12 @@ void music_scale565(const uint16_t *src, int sn, uint16_t *dst, int dn)
         }
     }
 }
+
+int music_lerp(int a, int b, int t) { return a + (b - a) * t / 1000; }
+
+void music_vp_fold(int t, int *list_opa, int *panel_opa)
+{
+    t = t < 0 ? 0 : t > 1000 ? 1000 : t;
+    *list_opa = t >= 400 ? 0 : 255 - 255 * t / 400;
+    *panel_opa = t <= 500 ? 255 : 255 - 255 * (t - 500) / 500;
+}

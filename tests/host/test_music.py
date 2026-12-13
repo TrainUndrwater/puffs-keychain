@@ -498,7 +498,7 @@ class Dec11Afternoon(unittest.TestCase):
         f = self.body("bool music_doze(void)")
         self.assertIn("!(s_open ? home_wanted() : home_open_wanted())", f)
         self.assertIn("nav_close_sheets();", f)                       # the drawer, an idle chat
-        self.assertIn("if (vp_open()) vp_show(false, 0);", f)         # the Volume panel
+        self.assertIn("if (vp_open()) vp_hide_now();", f)         # the Volume panel
         self.assertIn("if (s_cur != PG_NOW) go_page(PG_NOW, 0);", f)  # Controls, Speakers, Recent
         self.assertIn("nav_open_music();", f)                         # another app, or home
         self.assertIn("talk_busy()", f)                               # not mid-conversation
@@ -764,7 +764,7 @@ class IdleReturnKeepsMusic(unittest.TestCase):
         # nav_tick runs before music_tick: home_wanted() is asked directly, not only s_as_home
         self.assertIn("bool music_wants_home(void) { return s_d && s_open && (s_as_home || home_wanted()); }", self.SRC)
         to_now = self.body(self.SRC, "void music_to_now(void)")
-        self.assertIn("vp_show(false, 0);", to_now)
+        self.assertIn("vp_hide_now();", to_now)
         self.assertIn("go_page(PG_NOW, 0);", to_now)
         self.assertNotIn("nav_home", to_now)
         self.assertNotIn("music_hidden", to_now)
@@ -1182,3 +1182,70 @@ class GlowOnGradientText(unittest.TestCase):
         g = g[:g.index("\n}\n")]
         self.assertIn("lv_obj_set_style_text_opa(back, SHADOW_OPA, 0);", g)
         self.assertIn("lv_obj_set_pos(front, 0, -1);", g)   # the real text 1 px above its shadow
+
+
+class VolumeFold(unittest.TestCase):
+    """Owner, 13 Dec: closing the Volume panel folds it back into Controls' volume pill and lands on
+    Controls; opening is the mirror. The panel is one object, hidden (not deleted) when it's done."""
+    SRC = (FW / "music.c").read_text()
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "ml.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "music_logic.c")], check=True)
+        cls.L = ctypes.CDLL(str(so))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def body(self, sig):
+        b = self.SRC[self.SRC.index(sig):]
+        return b[:b.index("\n}\n")]
+
+    def fold(self, t):
+        lo, po = ctypes.c_int(), ctypes.c_int()
+        self.L.music_vp_fold(t, ctypes.byref(lo), ctypes.byref(po))
+        return lo.value, po.value
+
+    def test_fade_order(self):
+        self.assertEqual(self.fold(0), (255, 255))       # the full panel
+        self.assertEqual(self.fold(400), (0, 255))       # the list gone first
+        self.assertEqual(self.fold(750)[1], 128)         # then the panel
+        self.assertEqual(self.fold(1000), (0, 0))        # in the pill
+        self.assertEqual(self.L.music_lerp(466, 56, 1000), 56)
+        self.assertEqual(self.L.music_lerp(0, 296, 0), 0)
+
+    def test_every_close_folds(self):
+        d = self.body("static void drag_tick(lv_timer_t *t)")
+        self.assertIn("else if (vp_open() && hit(s_vp_title, p, 12)) vp_show(false, 0);", d)   # title / chevron
+        self.assertIn("vp_show(!ui_drag_past_half(s_vp_x, v, PAGE_W), v);", d)                 # gutter, left edge
+        s = self.body("static void vp_show(bool open, float v)")
+        self.assertIn("vp_fold(!open);", s)
+        self.assertNotIn("go_page", s)               # stays over Controls: lands on Controls
+        self.assertNotIn("go_page", self.body("static void vp_fold_done(lv_anim_t *a)"))
+
+    def test_runs_and_finishes(self):
+        f = self.body("static void vp_fold(bool close)")
+        self.assertIn("lv_anim_set_duration(&an, VP_FOLD_MS);", f)
+        self.assertIn("lv_anim_set_path_cb(&an, lv_anim_path_ease_out);", f)
+        self.assertIn("lv_anim_set_completed_cb(&an, vp_fold_done);", f)
+        self.assertIn("lv_obj_get_coords(s_vsl.pill, &pill);", f)   # toward the pill it came from
+        self.assertIn("#define VP_FOLD_MS 250", self.SRC)
+        done = self.body("static void vp_fold_done(lv_anim_t *a)")
+        self.assertIn("s_vp_folding = false;", done)
+        self.assertIn("vp_restore(!s_fold_close);", done)
+        r = self.body("static void vp_restore(bool open)")
+        self.assertIn("hide(s_vp, !open);", r)
+        for fn in ("static void vp_fold(bool close)", "static void vp_fold_frame(void *o, int32_t v)",
+                   "static void vp_fold_done(lv_anim_t *a)", "static void vp_restore(bool open)"):
+            b = self.body(fn)
+            self.assertNotIn("_create(", b, fn)          # nothing made while folding: nothing to leak
+            self.assertNotIn("transform_scale", b, fn)   # geometry, not a scaled layer
+            self.assertNotIn("opa_layered", b, fn)
+        self.assertIn("|| s_vp_folding;", self.body("static bool music_moving(void)"))   # no rebuilds mid-fold
+
+    def test_idle_closes_without_motion(self):
+        self.assertIn("if (vp_open()) vp_hide_now();", self.body("void music_to_now(void)"))
+        self.assertIn("if (vp_open()) vp_hide_now();", self.body("bool music_doze(void)"))
