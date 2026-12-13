@@ -279,7 +279,6 @@ static lv_obj_t *box(lv_obj_t *parent, int w, int h, int radius, uint32_t color)
     return o;
 }
 
-static void at(lv_obj_t *o, int cx, int cy) { lv_obj_align(o, LV_ALIGN_CENTER, cx - 233, cy - 233); }
 static void hide(lv_obj_t *o, bool h) { if (o) { if (h) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); } }
 
 // pressed: shrinks to ~92%, springs back on release (owner 9 Dec)
@@ -414,19 +413,19 @@ void watch_propose(const char *id, const char *heard, const char *plan)
 
 // a reply's email draft is shown and changed in Messages (main.c); nothing to open here
 // ------------------------------------------------------------------ badge
-#define BADGE_X 233   // on the screen's centre line (owner, 11 Dec 8:12; was 206, left of it), the battery % beside it
-#define BADGE_Y 39    // the battery % sits on this line, left of it (avatar_badge_beside)
+// The badge and the battery % are one centred row at the top of home (iOS redesign 01, owner
+// approved 12 Dec; avatar_badge_beside places both): 48 px, its number in SemiBold 26
+#define BADGE_D 48
 static void badge_cb(lv_event_t *e) { (void)e; open_alert_stack(); }
 
 static void build_badge(void)
 {
     // at the top, the arc's width, as far past the arc's top end as the old mic sat past its lower end (owner, 9 Dec)
-    s_badge = box(lv_layer_top(), 54, 54, LV_RADIUS_CIRCLE, COL_ORANGE);
-    at(s_badge, BADGE_X, BADGE_Y);
+    s_badge = box(lv_layer_top(), BADGE_D, BADGE_D, LV_RADIUS_CIRCLE, COL_ORANGE);
     lv_obj_add_flag(s_badge, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_ext_click_area(s_badge, 15);   // ~84 px to touch
+    lv_obj_set_ext_click_area(s_badge, 18);   // ~84 px to touch
     lv_obj_add_event_cb(s_badge, badge_cb, LV_EVENT_CLICKED, NULL);
-    s_badge_n = label(s_badge, &inter_bold_28, 0xFFFFFF, "0");
+    s_badge_n = label(s_badge, &inter_semibold_26, 0xFFFFFF, "0");
     lv_obj_center(s_badge_n);
     hide(s_badge, true);
 }
@@ -434,7 +433,9 @@ static void build_badge(void)
 bool watch_badge_hit(int x, int y)
 {
     if (!s_badge || lv_obj_has_flag(s_badge, LV_OBJ_FLAG_HIDDEN)) return false;
-    int dx = x - BADGE_X, dy = y - BADGE_Y;
+    lv_area_t a;
+    lv_obj_get_coords(s_badge, &a);   // wherever the centred row put it
+    int dx = x - (a.x1 + a.x2) / 2, dy = y - (a.y1 + a.y2) / 2;
     return dx * dx + dy * dy < 42 * 42;
 }
 
@@ -1331,7 +1332,7 @@ void watch_tick(void)
         shown_count = n;
     }
     hide(s_badge, n == 0 || !nav_on_home() || s_view != W_NONE);
-    avatar_badge_beside(!lv_obj_has_flag(s_badge, LV_OBJ_FLAG_HIDDEN), BADGE_X - 27, BADGE_Y);
+    avatar_badge_beside(s_badge, !lv_obj_has_flag(s_badge, LV_OBJ_FLAG_HIDDEN));
     hide(s_tile_badge, n == 0);
     if (fresh && s_view == W_LIST && !s_card_busy) list_fill();
     else if (fresh && s_view == W_LIST) s_d.fresh = true;   // after the card under the finger settles

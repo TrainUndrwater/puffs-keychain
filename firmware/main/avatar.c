@@ -16,6 +16,7 @@ LV_FONT_DECLARE(inter_regular_26);   // body text everywhere (owner, 11 Dec)
 LV_FONT_DECLARE(inter_regular_28);   // home replies (owner, 11 Dec 8:00)
 LV_FONT_DECLARE(inter_semibold_22);
 LV_FONT_DECLARE(inter_semibold_16);
+LV_FONT_DECLARE(inter_semibold_20);
 LV_FONT_DECLARE(inter_bold_28);
 
 // ------------------------------------------------------------------ palette
@@ -233,6 +234,15 @@ static void build_critter(lv_obj_t *parent)
 // --------------------------------------------------------------- overlays
 
 static lv_obj_t *s_batt, *s_batt_bolt, *s_batt_n, *s_batt_incog;
+// the status group (iOS redesign 01): one centred row at the top of home, mid line y 64
+#define STATUS_MID_Y     64
+#define STATUS_GAP       6          // between the hat, the bolt and the %
+#define STATUS_BADGE_GAP 12         // between the % and the badge
+#define STATUS_GREY      0x8E8E93
+#define STATUS_GREEN     0x30D158
+static lv_obj_t *s_status_badge;    // the Watching badge (watch.c), placed with the battery
+static bool s_status_badge_on;
+static void status_place(void);
 extern const lv_image_dsc_t icon_incognito_16;
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
 {
@@ -416,28 +426,31 @@ void avatar_init(void)
     lv_obj_align(s_status, LV_ALIGN_BOTTOM_MID, 0, -40);
     lv_obj_add_flag(s_status, LV_OBJ_FLAG_HIDDEN);
 
-    // the battery: a small grey number at 12 o'clock, a green bolt beside it
-    // while it charges (owner, 9 Dec)
+    // the status group at the top of home (iOS redesign 01, owner approved 12 Dec): the Silent
+    // hat, the battery % in SemiBold 20 and the orange badge as one centred row, y 40..88, so the
+    // listening arc can show above it without anything moving. A green bolt while it charges.
     s_batt = lv_obj_create(s_scr);
     lv_obj_remove_style_all(s_batt);
     lv_obj_set_size(s_batt, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(s_batt, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(s_batt, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(s_batt, 3, 0);
+    lv_obj_set_style_pad_column(s_batt, STATUS_GAP, 0);
     lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_SCROLLABLE);
-    s_batt_incog = lv_image_create(s_batt);   // Incognito is on: a small grey hat and glasses
+    s_batt_incog = lv_image_create(s_batt);   // Incognito is on: the grey hat and glasses, at 20 px
     lv_image_set_src(s_batt_incog, &icon_incognito_16);
-    lv_obj_set_style_image_recolor(s_batt_incog, lv_color_hex(0x9A9A9A), 0);
+    lv_obj_set_size(s_batt_incog, 20, 20);
+    lv_image_set_inner_align(s_batt_incog, LV_IMAGE_ALIGN_CENTER);
+    lv_image_set_scale(s_batt_incog, 320);   // 16 -> 20 px (no 20 px icon ships)
+    lv_obj_set_style_image_recolor(s_batt_incog, lv_color_hex(STATUS_GREY), 0);
     lv_obj_set_style_image_recolor_opa(s_batt_incog, LV_OPA_COVER, 0);
-    lv_obj_set_style_margin_right(s_batt_incog, 3, 0);
     if (!audio_incognito()) lv_obj_add_flag(s_batt_incog, LV_OBJ_FLAG_HIDDEN);
-    s_batt_bolt = label(s_batt, &lv_font_montserrat_16, 0x34C759);
+    s_batt_bolt = label(s_batt, &lv_font_montserrat_20, STATUS_GREEN);
     lv_label_set_text(s_batt_bolt, LV_SYMBOL_CHARGE);
-    s_batt_n = label(s_batt, &inter_semibold_16, 0x9A9A9A);
+    s_batt_n = label(s_batt, &inter_semibold_20, STATUS_GREY);
     lv_label_set_text(s_batt_n, "");
-    lv_obj_align(s_batt, LV_ALIGN_TOP_MID, 0, 4);
     lv_obj_add_flag(s_batt, LV_OBJ_FLAG_HIDDEN);
+    status_place();
 
     s_blink_timer = lv_timer_create(blink_cb, 3000, NULL);
     bsp_display_unlock();
@@ -1158,6 +1171,26 @@ void avatar_tap(int x, int y, bool on_pal)
     bsp_display_unlock();
 }
 
+// Lay out the status group: [hat][bolt|low][%] then the badge, the whole row centred on the
+// screen's middle line at y 64 (display lock held). Again whenever either changes width.
+static void status_place(void)
+{
+    if (!s_batt) return;
+    bool batt = !lv_obj_has_flag(s_batt, LV_OBJ_FLAG_HIDDEN);
+    bool badge = s_status_badge && s_status_badge_on;
+    lv_obj_update_layout(s_batt);
+    int bw = batt ? lv_obj_get_width(s_batt) : 0, bh = lv_obj_get_height(s_batt);
+    int gw = badge ? lv_obj_get_width(s_status_badge) : 0, gh = badge ? lv_obj_get_height(s_status_badge) : 0;
+    int gap = bw && gw ? STATUS_BADGE_GAP : 0;
+    int left = 233 - (bw + gap + gw) / 2;
+    lv_obj_set_align(s_batt, LV_ALIGN_TOP_LEFT);
+    lv_obj_set_pos(s_batt, left, STATUS_MID_Y - bh / 2);
+    if (badge) {
+        lv_obj_set_align(s_status_badge, LV_ALIGN_TOP_LEFT);
+        lv_obj_set_pos(s_status_badge, left + bw + gap, STATUS_MID_Y - gh / 2);
+    }
+}
+
 // the battery number at the top of home (percent < 0: no battery, hidden)
 void avatar_set_battery(int percent, bool charging)
 {
@@ -1173,19 +1206,17 @@ void avatar_set_battery(int percent, bool charging)
         else lv_obj_add_flag(s_batt_bolt, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_HIDDEN);
     }
+    status_place();
     bsp_display_unlock();
 }
 
-void avatar_badge_beside(bool badge, int left_x, int mid_y)
+void avatar_badge_beside(lv_obj_t *badge, bool shown)
 {
-    static int8_t was = -1;
-    if (!s_batt || was == badge) return;
-    was = badge;
+    if (!s_batt || (badge == s_status_badge && shown == s_status_badge_on)) return;
     bsp_display_lock(-1);
-    if (badge) {
-        lv_obj_update_layout(s_batt);
-        lv_obj_align(s_batt, LV_ALIGN_TOP_RIGHT, -(466 - (left_x - 10)), mid_y - lv_obj_get_height(s_batt) / 2);   // right edge fixed: the number can change width
-    } else lv_obj_align(s_batt, LV_ALIGN_TOP_MID, 0, 4);
+    s_status_badge = badge;
+    s_status_badge_on = shown;
+    status_place();
     bsp_display_unlock();
 }
 
@@ -1195,5 +1226,6 @@ void avatar_set_incognito(bool on)
     bsp_display_lock(-1);
     if (on) lv_obj_remove_flag(s_batt_incog, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(s_batt_incog, LV_OBJ_FLAG_HIDDEN);
+    status_place();
     bsp_display_unlock();
 }
