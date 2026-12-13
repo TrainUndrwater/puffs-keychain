@@ -89,7 +89,7 @@ CONFIG_MDNS_TASK_CREATE_FROM_SPIRAM=y
 
 # The main task builds the UI, loads stills from the card and runs the app;
 # 3.5 KB overflowed at boot (Dec 9). The perf line logs what is left.
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
 
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
