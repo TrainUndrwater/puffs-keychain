@@ -269,7 +269,7 @@ class SharedPress(unittest.TestCase):
             self.assertNotIn("static void press_cb(", src)
             self.assertNotIn("static void squish_cb(", src)
             self.assertNotIn("static void bounce_click(", src)
-        self.assertGreaterEqual(nav.count("ui_press_add("), 3)
+        self.assertGreaterEqual(nav.count("ui_press_add("), 2)   # the Pals Choose button went (tap-to-pick, 13 Dec)
         self.assertIn("ui_press_add_then(b, cb, ud);", watch)
         press = (ROOT / "firmware/main/ui_press.c").read_text()
         self.assertIn("#define PRESS_IN   220", press)   # 86%, as the buttons had
@@ -286,7 +286,7 @@ class SharedDrag(unittest.TestCase):
         nav = (ROOT / "firmware/main/nav.c").read_text()
         self.assertIn("int go = ui_drag_release(&s_cd.g, p.x, CARD_W, 12);", watch)
         self.assertNotIn("card_should_clear", watch)
-        self.assertIn("s_pal_go = -ui_drag_release(&g, p.x, PAL_PAGE, 24);", nav)
+        self.assertIn("s_pal_go = -ui_drag_release(&g, p.x, PAL_PAGE, PAL_TAP);", nav)   # PAL_TAP 24 (pals_logic.h)
         drag = (ROOT / "firmware/main/ui_drag.c").read_text()
         self.assertIn("return rest > page / 2 ? 1 : rest < -page / 2 ? -1 : 0;", drag)
         self.assertIn("if (g->d < min_px && g->d > -min_px) return 0;", drag)

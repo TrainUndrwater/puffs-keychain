@@ -8,6 +8,7 @@
 #include "esp_random.h"
 #include <sys/stat.h>
 #include "vplay.h"
+#include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop (pal re-size)
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -53,6 +54,7 @@ static volatile bool s_low_color;
 void sprites_set_low_color(bool on) { s_low_color = on; }
 static volatile bool s_light_vid;
 static volatile bool s_reopen;
+static volatile int s_resize_w, s_resize_h;   // a pal of another size: the player re-sizes (sprites_set_pal)
 void sprites_set_light(bool on)
 {
     if (on != s_light_vid) { s_light_vid = on; s_reopen = true; }
@@ -832,6 +834,7 @@ static void blend565(uint16_t *dst, const uint16_t *old, size_t n, int k)
     }
 }
 
+static bool resize_buffers(int nw, int nh);
 static void player_task(void *arg)
 {
     sprite_state_t cur = SPR_COUNT;
@@ -844,6 +847,25 @@ static void player_task(void *arg)
     int frame = 0, slot = 0;
     size_t frame_bytes = (size_t)s_w * s_h * 2;
     for (;;) {
+        if (s_resize_w) {   // a pal of another size (sheet #35, 12 Dec): re-size here, no restart
+            int nw = s_resize_w, nh = s_resize_h;
+            s_resize_w = 0;
+            if (f) fclose(f);
+            f = NULL;
+            vplay_close(vid);
+            vid = NULL;
+            heap_caps_free(fade_from);
+            fade_from = NULL;
+            fade_left = 0;
+            if (!resize_buffers(nw, nh)) {   // no room for the new size even with the old freed
+                ESP_LOGW(TAG, "pal %s: no room for %dx%d frames: restarting to switch", s_pal, nw, nh);
+                vTaskDelay(pdMS_TO_TICKS(150));
+                esp_restart();
+            }
+            frame_bytes = (size_t)s_w * s_h * 2;
+            cur = SPR_COUNT;
+            frame = slot = 0;
+        }
         if (s_lend && (s_talk_still[0] || s_talk_still[1])) {   // ~870 KB lent to the Pals picker
             for (int i = 0; i < 2; i++) { heap_caps_free(s_talk_still[i]); s_talk_still[i] = NULL; }
             s_talk_still_dir[0] = 0;   // loaded again after the picker closes
@@ -1034,6 +1056,50 @@ bool sprites_pal_present(const char *pal)
 
 const char *sprites_pal(void) { return s_pal; }
 
+// Runs in the player task with no file open: frees everything sized to the old pal (both frame
+// buffers, the spans, the packed-frame stage, the talk stills, the idle cache), then takes the
+// new size. The picture shows nothing for the moment in between, under the display lock.
+static bool resize_buffers(int nw, int nh)
+{
+    int64_t t0 = esp_timer_get_time();
+    size_t before = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    bsp_display_lock(-1);
+    lv_image_set_src(s_img, NULL);
+    for (int m = 0; m < 2; m++) if (s_mirror[m]) lv_image_set_src(s_mirror[m], NULL);
+    for (int i = 0; i < 2; i++) lv_image_cache_drop(&s_dsc[i]);
+    bsp_display_unlock();
+    idle_cache_drop();
+    for (int i = 0; i < 2; i++) {
+        heap_caps_free(s_buf[i]); s_buf[i] = NULL;
+        heap_caps_free(s_span[i]); s_span[i] = NULL;
+        heap_caps_free(s_talk_still[i]); s_talk_still[i] = NULL;
+    }
+    s_talk_still_dir[0] = 0;
+    heap_caps_free(s_stage);
+    s_stage = NULL;
+    for (int i = 0; i < 2; i++) {
+        s_buf[i] = heap_caps_calloc(1, (size_t)nw * nh * 2, MALLOC_CAP_SPIRAM);
+        if (!s_buf[i]) return false;
+    }
+    s_w = nw;
+    s_h = nh;
+    for (int i = 0; i < 2; i++)
+        s_dsc[i] = (lv_image_dsc_t){
+            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = s_w, .h = s_h, .stride = s_w * 2 },
+            .data_size = (uint32_t)s_w * s_h * 2,
+            .data = s_buf[i],
+        };
+    bsp_display_lock(-1);
+    lv_obj_set_size(s_img, s_w, s_h);
+    if (s_h == 380) lv_obj_align(s_img, LV_ALIGN_BOTTOM_MID, pal_dx(), pal_dy());   // busts on the bottom edge
+    else lv_obj_align(s_img, LV_ALIGN_CENTER, 0, 0);
+    bsp_display_unlock();
+    ESP_LOGI(TAG, "pal %s: frames now %dx%d, switched in %d ms; PSRAM free %u KB (was %u)", s_pal, s_w, s_h,
+             (int)((esp_timer_get_time() - t0) / 1000), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+             (unsigned)(before / 1024));
+    return true;
+}
+
 bool sprites_set_pal(const char *pal)
 {
     if (!sprites_pal_present(pal)) return false;
@@ -1041,6 +1107,11 @@ bool sprites_set_pal(const char *pal)
     bool resize = read_hdr(pal, &h) && s_w && (h.w != s_w || h.h != s_h);
     strlcpy(s_pal, pal, sizeof(s_pal));
     snprintf(s_dir, sizeof(s_dir), "/sdcard/puffs/sprites/%s", s_pal);
+    if (resize) {   // a pal drawn at another size: the player re-sizes its buffers first (sheet #35: no restart)
+        ESP_LOGI(TAG, "pal %s is %dx%d (was %dx%d): switching size", s_pal, h.w, h.h, s_w, s_h);
+        s_resize_h = h.h;
+        s_resize_w = h.w;   // last: the player acts on w
+    }
     s_reopen = true;
     nvs_handle_t n;
     if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) {
@@ -1049,11 +1120,6 @@ bool sprites_set_pal(const char *pal)
         nvs_close(n);
     }
     ESP_LOGI(TAG, "pal: %s", s_pal);
-    if (resize) {   // a pal drawn at another size: the player sizes itself at boot, so start fresh (a second)
-        ESP_LOGI(TAG, "pal %s is %dx%d (was %dx%d): restarting to switch", s_pal, h.w, h.h, s_w, s_h);
-        vTaskDelay(pdMS_TO_TICKS(150));
-        esp_restart();
-    }
     single_check();
     return true;
 }

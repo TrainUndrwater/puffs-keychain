@@ -3,6 +3,7 @@
 #include "nav.h"
 #include "ui_press.h"
 #include "ui_drag.h"
+#include "pals_logic.h"
 #include "ui_fps.h"
 void mem_mark(const char *what);   // main.c: PSRAM audit line
 #include "cJSON.h"
@@ -790,13 +791,21 @@ static void apps_tile_refresh(void)
 #define PALS_MAX 16
 static const char *const KNOWN_DIR[] = { "tansy", "moss", "pip", "fox", "flurry", "juniper", "zip", "tansy-hifi" };
 static const char *const KNOWN_NAME[] = { "Tansy", "Moss", "Pip", "Fox", "Flurry", "Juniper", "Zip", "Tansy HD" };   // HD: the Blender idle test
+// retired pals stay on the card but out of the picker (13 Dec: active pals only)
+static const char *const RETIRED_DIR[] = { "tansy", "tansy-hifi", "pip", "flurry", "juniper" };
+static bool pal_retired(const char *d)
+{
+    for (int k = 0; k < (int)(sizeof(RETIRED_DIR) / sizeof(RETIRED_DIR[0])); k++)
+        if (!strcmp(d, RETIRED_DIR[k]) || (!strncmp(d, "tansy", 5))) return true;
+    return false;
+}
 static char PAL_DIR[PALS_MAX][24], PAL_NAME[PALS_MAX][24];
 static int PALS_N;
 static void pals_scan(void)
 {
     int n = 0;
     for (int k = 0; k < (int)(sizeof(KNOWN_DIR) / sizeof(KNOWN_DIR[0])) && n < PALS_MAX; k++)
-        if (sprites_pal_present(KNOWN_DIR[k])) {
+        if (!pal_retired(KNOWN_DIR[k]) && sprites_pal_present(KNOWN_DIR[k])) {
             strlcpy(PAL_DIR[n], KNOWN_DIR[k], sizeof(PAL_DIR[n]));
             strlcpy(PAL_NAME[n], KNOWN_NAME[k], sizeof(PAL_NAME[n]));
             n++;
@@ -809,7 +818,7 @@ static void pals_scan(void)
         if (e->d_name[0] == '.' || strchr(e->d_name, '.') || strlen(e->d_name) >= sizeof(PAL_DIR[0])) continue;
         bool known = false;
         for (int k = 0; k < (int)(sizeof(KNOWN_DIR) / sizeof(KNOWN_DIR[0])); k++) known |= !strcmp(e->d_name, KNOWN_DIR[k]);
-        if (known || !sprites_pal_present(e->d_name)) continue;
+        if (known || pal_retired(e->d_name) || !sprites_pal_present(e->d_name)) continue;
         strlcpy(PAL_DIR[n], e->d_name, sizeof(PAL_DIR[n]));
         strlcpy(PAL_NAME[n], e->d_name, sizeof(PAL_NAME[n]));
         PAL_NAME[n][0] = (char)toupper((unsigned char)PAL_NAME[n][0]);
@@ -828,21 +837,25 @@ static int s_pal_i;
 // Pal pictures, pre-scaled once into PSRAM at the exact sizes they're shown
 // (big in the middle, small and dimmed at the sides): sliding them is then a
 // plain copy per frame, no live resampling or recolouring.
-#define PAL_BIG   240   // low-res is fine (owner, 10 Dec): 115 KB, not 180 KB, per picture
-#define PAL_SMALL 120
+// Tap-to-pick (owner, 13 Dec 10:18 PM: the kids press the pal, not Choose): the middle pal is the
+// button, 300 px; neighbours peek in from the edges, dimmed to ~45%
+#define PAL_SMALL 150
 #define PAL_PAGE  230   // drag distance for one page turn (Cover Flow)
-#define PAL_SIDE  170
-#define PAL_Y     222   // picture centre: name above (y 44), dots (378) and Choose (420) below   // a neighbour's centre, px from the middle
+#define PAL_SIDE  235   // a neighbour's centre, px from the middle: half of it past the glass
+#define PAL_DOTS_Y 384
+#define PAL_HINT_Y 404
+#define PAL_PICK_MS 520 // the bounce and tick are seen, then home
 // Cover Flow: each pal pre-made at PAL_STEPS sizes, small and dim (0) to
 // full size (PAL_STEPS - 1); a drag picks the nearest size each frame, so the
 // incoming pal grows with no live resizing (~0.5 MB of PSRAM per pal)
-#define PAL_STEPS 4   // 120, 160, 200, 240 px: ~275 KB per pal (was 5 steps to 300 px, ~530 KB: Moss went missing, 10 Dec)
+#define PAL_STEPS 4   // 150, 200, 250, 300 px: ~430 KB per pal, three pals kept (the question buffer is no longer held, 13 Dec)
 static uint16_t *s_pal_px[PALS_MAX][PAL_STEPS];
 static lv_image_dsc_t s_pal_dsc[PALS_MAX][PAL_STEPS];
 static int s_slot_step[3] = { -1, -1, -1 };   // size step shown in each slot
 static bool s_pal_tried[PALS_MAX];
 static lv_obj_t *s_pal_none_name[3];
-static lv_obj_t *s_pal_title, *s_pal_img[3], *s_pal_none[3], *s_pal_dot[PALS_MAX], *s_pal_btn, *s_pal_btn_label, *s_pal_check, *s_pal_row;
+static lv_obj_t *s_pal_title, *s_pal_img[3], *s_pal_none[3], *s_pal_dot[PALS_MAX], *s_pal_hint, *s_pal_check, *s_pal_row;
+static bool s_pal_picking;   // the pick's bounce is playing: touches wait
 
 // The square of the source picture to show: the pal's own body (its non-black
 // pixels), centred, with a little room, so every pal fills the preview the same
@@ -903,6 +916,10 @@ static uint16_t *pal_preview(const char *dir, int *side)
 {
     int64_t t0 = esp_timer_get_time();
     uint16_t *pv = sprites_load_preview(dir, side);
+    if (pv && *side < PAL_BIG) {   // an older, smaller one (240): made again from the pal's frames, not blown up
+        heap_caps_free(pv);
+        pv = NULL;
+    }
     if (pv && *side != PAL_BIG) {
         uint16_t *small = scale_still_ex(pv, *side, *side, PAL_BIG, 256, false, false);
         heap_caps_free(pv);
@@ -971,7 +988,7 @@ static void pal_prep_task(void *arg)
         bool light = s_light;
         for (int k = 0; full && k < PAL_STEPS; k++) {
             int n = PAL_SMALL + (PAL_BIG - PAL_SMALL) * k / (PAL_STEPS - 1);
-            px[k] = scale_still_ex(full, side, side, n, 120 + 136 * k / (PAL_STEPS - 1), false, light);   // sides at ~47%
+            px[k] = scale_still_ex(full, side, side, n, 115 + 141 * k / (PAL_STEPS - 1), false, light);   // sides at ~45%
         }
         if (full) heap_caps_free(full);
         bsp_display_lock(-1);
@@ -988,7 +1005,11 @@ static void pal_prep_task(void *arg)
                         .data_size = (uint32_t)n * n * 2, .data = (const uint8_t *)px[k],
                     };
             }
-            s_pal_tried[job.i] = true;
+            // tried only when a picture came of it: a failed one (PSRAM short) is asked for again the
+            // next time the picker moves, instead of a name in a circle for good (sheet #35, 12 Dec)
+            bool any = false;
+            for (int k = 0; k < PAL_STEPS; k++) any |= px[k] != NULL;
+            s_pal_tried[job.i] = any;
             if (!full || !px[PAL_STEPS - 1])
                 ESP_LOGW("nav", "pals: no picture for %s (PSRAM free %u KB, largest %u KB)", job.dir,
                          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
@@ -1045,6 +1066,26 @@ static const lv_image_dsc_t *pal_step_dsc(int i, int step)
 }
 static const lv_image_dsc_t *pal_still(int i) { return pal_still_sized(i, PAL_STEPS - 1); }
 
+// page dots: the current one a long pill, centred for any count
+#define PAL_DOT 9
+#define PAL_DOT_LONG 24
+#define PAL_DOT_GAP 7
+#define PAL_TICK_GREY 0x636366
+#define PAL_HINT_GREY 0x8E8E93
+#define PAL_PICK_GREEN 0x30D158
+static void pal_dots(void)
+{
+    int total = (PALS_N - 1) * (PAL_DOT + PAL_DOT_GAP) + PAL_DOT_LONG, x = 233 - total / 2;
+    for (int i = 0; i < PALS_MAX; i++) {
+        if (i >= PALS_N) { lv_obj_add_flag(s_pal_dot[i], LV_OBJ_FLAG_HIDDEN); continue; }
+        int w = i == s_pal_i ? PAL_DOT_LONG : PAL_DOT;
+        lv_obj_set_size(s_pal_dot[i], w, PAL_DOT);
+        lv_obj_set_pos(s_pal_dot[i], x, PAL_DOTS_Y - PAL_DOT / 2);
+        lv_obj_set_style_bg_color(s_pal_dot[i], lv_color_hex(i == s_pal_i ? theme_text(A_INK) : (s_light ? 0xC7C7CC : 0x4A4642)), 0);
+        lv_obj_remove_flag(s_pal_dot[i], LV_OBJ_FLAG_HIDDEN);
+        x += w + PAL_DOT_GAP;
+    }
+}
 static void pal_layout(int32_t dx);
 static void pals_show(void)
 {
@@ -1070,22 +1111,18 @@ static void pals_show(void)
         at(s_pal_none[k], cx[k], PAL_Y);
     }
     lv_label_set_text(s_pal_title, PAL_NAME[s_pal_i]);
-    for (int i = 0; i < PALS_N; i++)
-        lv_obj_set_style_bg_color(s_pal_dot[i], lv_color_hex(i == s_pal_i ? theme_text(A_INK) : (s_light ? 0xC7C7CC : 0x4A4642)), 0);
+    pal_dots();
     bool here = sprites_pal_present(PAL_DIR[s_pal_i]);   // not the picture: it may still be on its way
     bool current = strcmp(sprites_pal(), PAL_DIR[s_pal_i]) == 0;
-    if (current) lv_obj_remove_flag(s_pal_check, LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(s_pal_check, LV_OBJ_FLAG_HIDDEN);
-    // the green check says "this one"; Choose only for another pal on the card
-    if (current) lv_obj_add_flag(s_pal_btn, LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_remove_flag(s_pal_btn, LV_OBJ_FLAG_HIDDEN);
     ESP_LOGI("nav", "pals: %s here %d (still %d, on card %d), current %d", PAL_DIR[s_pal_i], here, pal_still(s_pal_i) != 0,
              sprites_pal_present(PAL_DIR[s_pal_i]), current);
-    lv_label_set_text(s_pal_btn_label, here ? "Choose" : "Not on card");
-    lv_obj_set_style_bg_opa(s_pal_btn, here ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-    lv_obj_set_style_text_color(s_pal_btn_label, lv_color_hex(here ? 0x0E2A17 : theme_text(A_MUTED)), 0);
-    lv_obj_set_width(s_pal_btn, here ? 170 : 230);
-    at(s_pal_btn, 233, 420);
+    // the current pal: a grey tick and "Current pal"; another: "Tap to pick"
+    lv_obj_set_style_bg_color(s_pal_check, lv_color_hex(PAL_TICK_GREY), 0);
+    if (current) lv_obj_remove_flag(s_pal_check, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(s_pal_check, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_transform_scale(s_pal_check, 256, 0);
+    lv_label_set_text(s_pal_hint, current ? "Current pal" : here ? "Tap to pick" : "Not on card");
+    lv_obj_set_style_text_color(s_pal_hint, lv_color_hex(PAL_HINT_GREY), 0);
     pal_layout(0);
     pal_window();
 }
@@ -1161,24 +1198,43 @@ static void pal_glide_done(lv_anim_t *a)
     s_pal_go = 0;
     pals_show();   // also lays the three out again, brings back the check and keeps only the pictures near the middle
 }
+static void pals_choose_cb(lv_event_t *e);
+static void pal_squeeze(bool in);
+static void pal_glide(int32_t from)
+{
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_pal_row);
+    lv_anim_set_exec_cb(&a, pal_slide_exec);
+    lv_anim_set_values(&a, from, -s_pal_go * PAL_PAGE);
+    lv_anim_set_duration(&a, s_pal_go ? 200 : 260);
+    lv_anim_set_path_cb(&a, s_pal_go ? lv_anim_path_ease_out : lv_anim_path_overshoot);
+    lv_anim_set_completed_cb(&a, pal_glide_done);
+    lv_anim_start(&a);
+}
 static void pals_swipe_cb(lv_event_t *e)
 {
-    static bool active;
+    static bool active, squeezed;
+    static lv_point_t p0;
     static ui_drag_t g;
     lv_point_t p;
     lv_indev_get_point(lv_indev_active(), &p);
     switch (lv_event_get_code(e)) {
     case LV_EVENT_PRESSED:
-        active = p.y < 392;   // not on the Choose button (y 395..445)
+        active = !s_pal_picking && p.y < 440;   // not the home bar at the bottom
+        squeezed = false;
         if (active) {
             lv_anim_delete(s_pal_row, pal_slide_exec);
             if (s_pal_go) pal_glide_done(NULL);   // a glide still running: land it now
             ui_drag_begin(&g, p.x);
+            p0 = p;
+            if (pals_tap_action(0, p.x, p.y) == 0) { pal_squeeze(true); squeezed = true; }   // the middle pal: squish
         }
         break;
     case LV_EVENT_PRESSING:
         if (active) {
             int dx = ui_drag_move(&g, p.x);
+            if (squeezed && (dx >= PAL_TAP || dx <= -PAL_TAP)) { pal_squeeze(false); squeezed = false; }   // a swipe now
             pal_layout(dx);
             // the name follows whichever page is mostly in view
             int near = dx < -PAL_PAGE / 2 ? 1 : dx > PAL_PAGE / 2 ? -1 : 0;
@@ -1191,19 +1247,19 @@ static void pals_swipe_cb(lv_event_t *e)
         if (!active) break;
         active = false;
         // a leftward flick or drag past half a page brings the next pal (ui_drag, as every screen);
-        // under 24 px it's a tap that jiggled
-        s_pal_go = -ui_drag_release(&g, p.x, PAL_PAGE, 24);
+        // under PAL_TAP px it's a tap: the middle pal picks, a neighbour comes to the middle first
+        s_pal_go = -ui_drag_release(&g, p.x, PAL_PAGE, PAL_TAP);
         int dx = g.d;
-        ESP_LOGI("nav", "pals swipe: dx %d, projected %d, go %d", dx, (int)ui_drag_rest(&g), s_pal_go);
-        lv_anim_t a;
-        lv_anim_init(&a);
-        lv_anim_set_var(&a, s_pal_row);
-        lv_anim_set_exec_cb(&a, pal_slide_exec);
-        lv_anim_set_values(&a, dx, -s_pal_go * PAL_PAGE);
-        lv_anim_set_duration(&a, s_pal_go ? 200 : 260);
-        lv_anim_set_path_cb(&a, s_pal_go ? lv_anim_path_ease_out : lv_anim_path_overshoot);
-        lv_anim_set_completed_cb(&a, pal_glide_done);
-        lv_anim_start(&a);
+        int tap = lv_event_get_code(e) == LV_EVENT_RELEASED ? pals_tap_action(dx, p0.x, p0.y) : 2;
+        ESP_LOGI("nav", "pals swipe: dx %d, projected %d, go %d, tap %d", dx, (int)ui_drag_rest(&g), s_pal_go, tap);
+        if (tap == 0) {   // the middle pal: picked (it stays squished until the bounce)
+            pal_layout(0);
+            pals_choose_cb(NULL);
+            break;
+        }
+        if (squeezed) pal_squeeze(false);
+        if (tap == 1 || tap == -1) s_pal_go = tap;   // a side pal slides to the middle; never picks
+        pal_glide(dx);
         break;
     }
     default:
@@ -1211,17 +1267,70 @@ static void pals_swipe_cb(lv_event_t *e)
     }
 }
 
-static void pals_choose_cb(lv_event_t *e)
+// The pick: the middle pal bounces to ~106%, a green tick pops in at its top right, the hint
+// says "Picked" in green, then home with the new pal (PAL_PICK_MS). The current pal just goes home.
+static void pal_scale_exec(void *o, int32_t v) { lv_image_set_scale(o, (uint32_t)v); }
+static void pal_tick_exec(void *o, int32_t v) { lv_obj_set_style_transform_scale(o, v, 0); }
+static void pal_anim(void *o, lv_anim_exec_xcb_t cb, int32_t from, int32_t to, int ms, lv_anim_path_cb_t path)
 {
-    if (strcmp(sprites_pal(), PAL_DIR[s_pal_i]) == 0) return;
-    if (sprites_set_pal(PAL_DIR[s_pal_i])) {
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, o);
+    lv_anim_set_exec_cb(&a, cb);
+    lv_anim_set_values(&a, from, to);
+    lv_anim_set_duration(&a, ms);
+    lv_anim_set_path_cb(&a, path);
+    lv_anim_start(&a);
+}
+// finger down on the middle pal: squished to ~93% and a little dimmer; cheap, it's one image
+// drawn scaled for a moment, not a layer
+static void pal_squeeze(bool in)
+{
+    lv_obj_t *im = s_pal_img[1];
+    lv_anim_delete(im, pal_scale_exec);
+    pal_anim(im, pal_scale_exec, lv_image_get_scale(im), in ? 238 : 256, in ? 90 : 160, lv_anim_path_ease_out);
+    lv_obj_set_style_image_opa(im, in ? 215 : LV_OPA_COVER, 0);
+}
+static void pal_pick_home(lv_timer_t *t)
+{
+    lv_timer_delete(t);
+    int i = (int)(intptr_t)lv_timer_get_user_data(t);
+    s_pal_picking = false;
+    lv_image_set_scale(s_pal_img[1], 256);
+    if (i < PALS_N && sprites_set_pal(PAL_DIR[i])) {   // a pal of another size re-sizes the player: no restart (#35)
         apps_tile_refresh();
         pals_show();
         go(s_home, LV_SCR_LOAD_ANIM_NONE);   // straight home to meet the new pal (owner, 9 Dec)
     } else {
-        pals_show();   // it vanished from the card: show "Not on card yet"
+        pals_show();   // it vanished from the card: "Not on card"
     }
 }
+static void pals_choose_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_pal_picking) return;
+    if (strcmp(sprites_pal(), PAL_DIR[s_pal_i]) == 0) {   // the current pal: just home
+        lv_image_set_scale(s_pal_img[1], 256);
+        lv_obj_set_style_image_opa(s_pal_img[1], LV_OPA_COVER, 0);
+        go(s_home, LV_SCR_LOAD_ANIM_NONE);
+        return;
+    }
+    if (!sprites_pal_present(PAL_DIR[s_pal_i])) { pal_squeeze(false); pals_show(); return; }
+    s_pal_picking = true;
+    lv_obj_set_style_image_opa(s_pal_img[1], LV_OPA_COVER, 0);
+    lv_anim_delete(s_pal_img[1], pal_scale_exec);
+    pal_anim(s_pal_img[1], pal_scale_exec, lv_image_get_scale(s_pal_img[1]), 271, 260, lv_anim_path_overshoot);
+    lv_obj_set_style_bg_color(s_pal_check, lv_color_hex(PAL_PICK_GREEN), 0);
+    lv_obj_set_style_translate_x(s_pal_check, 0, 0);
+    lv_obj_remove_flag(s_pal_check, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_pal_check);
+    pal_anim(s_pal_check, pal_tick_exec, 0, 256, 240, lv_anim_path_overshoot);
+    lv_label_set_text(s_pal_hint, "Picked");
+    lv_obj_set_style_text_color(s_pal_hint, lv_color_hex(PAL_PICK_GREEN), 0);
+    ESP_LOGI("nav", "pals: picked %s", PAL_DIR[s_pal_i]);
+    lv_timer_create(pal_pick_home, PAL_PICK_MS, (void *)(intptr_t)s_pal_i);
+}
+
 
 static void build_pals(void)
 {
@@ -1242,20 +1351,20 @@ static void build_pals(void)
         s_pal_img[k] = lv_image_create(s_pal_row);
         lv_obj_remove_flag(s_pal_img[k], LV_OBJ_FLAG_CLICKABLE);
     }
-    s_pal_check = box(s_pal_row, 40, 40, LV_RADIUS_CIRCLE, A_GREEN);
-    lv_obj_t *ok = label(s_pal_check, &lv_font_montserrat_20, 0x0E2A17, LV_SYMBOL_OK);
+    // the tick at the middle pal's top right: grey on the current pal, green when picked
+    s_pal_check = box(s_pal_row, 64, 64, LV_RADIUS_CIRCLE, PAL_TICK_GREY);
+    lv_obj_t *ok = label(s_pal_check, &lv_font_montserrat_28, 0xFFFFFF, LV_SYMBOL_OK);
     lv_obj_center(ok);
-    at(s_pal_check, 233 + PAL_BIG / 2 - 22, PAL_Y - PAL_BIG / 2 + 22);
+    lv_obj_set_style_transform_pivot_x(s_pal_check, 32, 0);
+    lv_obj_set_style_transform_pivot_y(s_pal_check, 32, 0);
+    at(s_pal_check, 233 + PAL_BIG / 2 - 40, PAL_Y - PAL_BIG / 2 + 40);
     for (int i = 0; i < PALS_MAX; i++) {
         s_pal_dot[i] = box(s_pals, 9, 9, LV_RADIUS_CIRCLE, 0x4A4642);
         lv_obj_add_flag(s_pal_dot[i], LV_OBJ_FLAG_HIDDEN);   // placed by open_pals for the card's count
     }
-    s_pal_btn = box(s_pals, 170, 50, LV_RADIUS_CIRCLE, A_GREEN);
-    lv_obj_add_flag(s_pal_btn, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(s_pal_btn, pals_choose_cb, LV_EVENT_CLICKED, NULL);
-    ui_press_add(s_pal_btn);
-    s_pal_btn_label = label(s_pal_btn, &inter_semibold_26, 0x0E2A17, "Choose");
-    lv_obj_center(s_pal_btn_label);
+    // no Choose button: the middle pal is the button; the hint says so
+    s_pal_hint = label(s_pals, &inter_semibold_20, A_MUTED, "Tap to pick");
+    at(s_pal_hint, 233, PAL_HINT_Y);
     lv_obj_move_foreground(s_pal_title);   // the name always draws above the pictures
     lv_obj_t *bar = box(s_pals, 90, 4, 2, 0x6A6662);
     at(bar, 233, 458);
@@ -1274,11 +1383,6 @@ static void open_pals(void)
     pals_scan();
     if (n_before != PALS_N || memcmp(before, PAL_DIR, sizeof(before)))
         for (int i = 0; i < PALS_MAX; i++) pal_free(i);
-    for (int i = 0; i < PALS_MAX; i++) {
-        if (i < PALS_N) at(s_pal_dot[i], 233 + (2 * i - (PALS_N - 1)) * 10, 378);   // centred for any count
-        if (i < PALS_N) lv_obj_remove_flag(s_pal_dot[i], LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(s_pal_dot[i], LV_OBJ_FLAG_HIDDEN);
-    }
     s_pal_i = 0;
     for (int i = 0; i < PALS_N; i++)
         if (strcmp(sprites_pal(), PAL_DIR[i]) == 0) s_pal_i = i;
