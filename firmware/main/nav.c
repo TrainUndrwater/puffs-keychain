@@ -1678,6 +1678,7 @@ static void chat_scroll_cb(lv_event_t *e)
 static void chat_hint(void)
 {
     lv_obj_t *empty = label(s_chat_list, CHAT_FONT_HINT, CHAT_C_TIME, "Hold the button\nto ask Claude.");
+    if (!s_light) ui_backdrop_text_shadow(empty);   // text straight on the gradient (owner, 13 Dec)
     lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_user_data(empty, (void *)(intptr_t)KIND_HINT);
 }
@@ -1826,6 +1827,7 @@ static void maybe_timestamp(void)
     }
     lv_obj_t *row = chat_row(KIND_TIME);
     lv_obj_t *l = label(row, CHAT_FONT_STAMP, CHAT_C_TIME, t);
+    if (!s_light) ui_backdrop_text_shadow(l);   // text straight on the gradient (owner, 13 Dec)
     lv_obj_set_width(l, LV_PCT(100));
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
 }
@@ -2059,6 +2061,7 @@ static void chat_restore_once(void)
             stamp_text(t, st, sizeof(st));
             lv_obj_t *row = chat_row(KIND_TIME);
             lv_obj_t *l = label(row, CHAT_FONT_STAMP, s_light ? 0x8E8E93 : CHAT_C_TIME, st);
+            if (!s_light) ui_backdrop_text_shadow(l);   // text straight on the gradient (owner, 13 Dec)
             lv_obj_set_width(l, LV_PCT(100));
             lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
         }
@@ -2835,6 +2838,7 @@ static void notes_flush(void)   // display lock held
     if (s_note_text) {
         lv_obj_t *row = chat_row(KIND_TIME);
         lv_obj_t *l = label(row, CHAT_FONT_TIME, s_light ? 0x8E8E93 : CHAT_C_TIME, s_note_text);
+        if (!s_light) ui_backdrop_text_shadow(l);   // text straight on the gradient (owner, 13 Dec)
         lv_obj_set_width(l, LV_PCT(100));
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
         free(s_note_text);

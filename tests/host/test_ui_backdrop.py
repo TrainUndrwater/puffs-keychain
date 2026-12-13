@@ -96,3 +96,7 @@ class OverTheGradient(unittest.TestCase):
         self.assertIn("shadowed(label(h, &inter_semibold_16, 0x8A8A8A, text))", w)    # captions
         self.assertIn('shadowed(label(s_list, &inter_semibold_16, 0x98989F, "Ask Puffs to watch something"))', w)
         self.assertIn("if (over_gradient()) ui_backdrop_text_shadow(l);", w)          # only over a gradient
+
+    def test_chat_stamps_and_hints(self):
+        # the chat's loose text (time stamps, status lines, the empty hint), not the bubbles' own
+        self.assertEqual(NAV.count("if (!s_light) ui_backdrop_text_shadow("), 4)
