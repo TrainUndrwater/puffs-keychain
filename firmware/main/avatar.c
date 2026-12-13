@@ -47,7 +47,9 @@ static lv_obj_t *s_scr, *s_critter, *s_body, *s_eye[2], *s_shine[2], *s_mouth, *
 static lv_obj_t *s_talk_bubble, *s_talk_tail[2], *s_heard, *s_heard_tail;
 static bool s_heard_you = true;   // whose words s_heard holds: yours (blue, tail right) or the pal's (white, tail left)   // quick ask on home
 static void build_talk(void);
-static lv_obj_t *s_cheek[2], *s_ring, *s_zz, *s_timer, *s_status;
+static lv_obj_t *s_cheek[2], *s_ring, *s_zz, *s_timer, *s_status, *s_status_icon, *s_status_title, *s_status_sub;
+#define CAPSULE_H 60
+#define CAPSULE_Y 362   // the capsule's top (mockup 18)
 static lv_obj_t *s_bubble[3], *s_body_img, *s_sprite;
 static lv_obj_t *s_sleep_z[3];
 static lv_obj_t *s_veil, *s_rec_dot, *s_note_hint;
@@ -233,12 +235,14 @@ static void build_critter(lv_obj_t *parent)
 
 // --------------------------------------------------------------- overlays
 
-static lv_obj_t *s_batt, *s_batt_bolt, *s_batt_n, *s_batt_incog;
+static lv_obj_t *s_batt, *s_batt_bolt, *s_batt_n, *s_batt_incog, *s_batt_low;
 // the status group (iOS redesign 01): one centred row at the top of home, mid line y 64
 #define STATUS_MID_Y     64
 #define STATUS_GAP       6          // between the hat, the bolt and the %
 #define STATUS_BADGE_GAP 12         // between the % and the badge
 #define STATUS_GREY      0x8E8E93
+#define STATUS_LOW_PCT   12         // under this, on battery: red (the drawer's rule, iOS redesign 18)
+#define STATUS_RED       0xFF453A
 #define STATUS_GREEN     0x30D158
 static lv_obj_t *s_status_badge;    // the Watching badge (watch.c), placed with the battery
 static bool s_status_badge_on;
@@ -420,15 +424,42 @@ void avatar_init(void)
     build_fx();
     build_talk();
 
-    s_status = label(s_scr, &inter_semibold_16, 0xB8B2CC);
-    lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_width(s_status, 260);
-    lv_obj_align(s_status, LV_ALIGN_BOTTOM_MID, 0, -40);
+    // problems (no Wi-Fi, the Mac, the card, low battery) as one dark capsule near the bottom
+    // (iOS redesign 18, owner approved 12 Dec): an orange icon, a short title and one grey line,
+    // sentence case, nothing blinking; was small grey text over the pal
+    s_status = lv_obj_create(s_scr);
+    lv_obj_remove_style_all(s_status);
+    lv_obj_remove_flag(s_status, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(s_status, LV_SIZE_CONTENT, CAPSULE_H);
+    lv_obj_set_style_max_width(s_status, 420, 0);
+    lv_obj_set_style_radius(s_status, CAPSULE_H / 2, 0);
+    lv_obj_set_style_bg_color(s_status, lv_color_hex(0x1C1C1E), 0);
+    lv_obj_set_style_bg_opa(s_status, 240, 0);   // .94
+    lv_obj_set_style_pad_left(s_status, 18, 0);
+    lv_obj_set_style_pad_right(s_status, 24, 0);
+    lv_obj_set_style_pad_column(s_status, 12, 0);
+    lv_obj_set_flex_flow(s_status, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(s_status, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, CAPSULE_Y);
+    s_status_icon = label(s_status, &lv_font_montserrat_28, 0xFF9F0A);
+    lv_obj_t *col = lv_obj_create(s_status);
+    lv_obj_remove_style_all(col);
+    lv_obj_remove_flag(col, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    s_status_title = label(col, &inter_semibold_22, 0xFFFFFF);
+    s_status_sub = label(col, &inter_semibold_16, 0x98989F);
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t *l = i ? s_status_sub : s_status_title;
+        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_style_max_width(l, 320, 0);
+    }
     lv_obj_add_flag(s_status, LV_OBJ_FLAG_HIDDEN);
 
     // the status group at the top of home (iOS redesign 01, owner approved 12 Dec): the Silent
     // hat, the battery % in SemiBold 20 and the orange badge as one centred row, y 40..88, so the
-    // listening arc can show above it without anything moving. A green bolt while it charges.
+    // listening arc can show above it without anything moving. A green bolt while it charges; under
+    // 12% (the drawer's rule) the % turns red with a low-battery glyph (redesign 18).
     s_batt = lv_obj_create(s_scr);
     lv_obj_remove_style_all(s_batt);
     lv_obj_set_size(s_batt, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -447,6 +478,9 @@ void avatar_init(void)
     if (!audio_incognito()) lv_obj_add_flag(s_batt_incog, LV_OBJ_FLAG_HIDDEN);
     s_batt_bolt = label(s_batt, &lv_font_montserrat_20, STATUS_GREEN);
     lv_label_set_text(s_batt_bolt, LV_SYMBOL_CHARGE);
+    s_batt_low = label(s_batt, &lv_font_montserrat_20, STATUS_RED);
+    lv_label_set_text(s_batt_low, LV_SYMBOL_BATTERY_1);
+    lv_obj_add_flag(s_batt_low, LV_OBJ_FLAG_HIDDEN);
     s_batt_n = label(s_batt, &inter_semibold_20, STATUS_GREY);
     lv_label_set_text(s_batt_n, "");
     lv_obj_add_flag(s_batt, LV_OBJ_FLAG_HIDDEN);
@@ -627,11 +661,25 @@ void avatar_set_mood(mood_t mood)
     bsp_display_unlock();
 }
 
+// (the capsule's two lines: avatar_status_split, status_text.c)
+static const char *status_icon(const char *t)
+{
+    if (strstr(t, "Wi-Fi")) return LV_SYMBOL_WIFI;
+    if (strstr(t, "attery")) return LV_SYMBOL_BATTERY_1;
+    if (strstr(t, "microSD") || strstr(t, "recording")) return LV_SYMBOL_SD_CARD;
+    return LV_SYMBOL_WARNING;
+}
+
 void avatar_set_status(const char *text)
 {
     bsp_display_lock(-1);
-    if (text) {
-        lv_label_set_text(s_status, text);
+    if (text && *text) {
+        char title[96], sub[128];
+        avatar_status_split(text, title, sizeof(title), sub, sizeof(sub));
+        lv_label_set_text(s_status_icon, status_icon(text));
+        lv_label_set_text(s_status_title, title);
+        lv_label_set_text(s_status_sub, sub);
+        hide(s_status_sub, !*sub);
         hide(s_status, false);
     } else {
         hide(s_status, true);
@@ -1201,7 +1249,11 @@ void avatar_set_battery(int percent, bool charging)
     bsp_display_lock(-1);
     if (percent < 0) lv_obj_add_flag(s_batt, LV_OBJ_FLAG_HIDDEN);
     else {
+        bool low = percent < STATUS_LOW_PCT && !charging;
         lv_label_set_text_fmt(s_batt_n, "%d%%", percent);
+        lv_obj_set_style_text_color(s_batt_n, lv_color_hex(low ? STATUS_RED : STATUS_GREY), 0);
+        if (low) lv_obj_remove_flag(s_batt_low, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_batt_low, LV_OBJ_FLAG_HIDDEN);
         if (charging) lv_obj_remove_flag(s_batt_bolt, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(s_batt_bolt, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_HIDDEN);

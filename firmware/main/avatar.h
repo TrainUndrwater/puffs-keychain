@@ -6,6 +6,7 @@
 // avatar_set_body_image() without touching the state logic.
 #pragma once
 #include <stdint.h>
+#include <stddef.h>
 #include "lvgl.h"
 #include "app.h"
 
@@ -17,7 +18,8 @@ void avatar_cover(bool covered);   // a panel covers home: hide the fox
 // pal frame on screen to take.
 bool avatar_pal_blur(uint16_t *dst, int side);
 bool avatar_pal_blur_keep(uint16_t *dst, int side, int keep);   // keep: light left, of 256
-void avatar_set_status(const char *text);  // small text near the bottom; NULL hides it
+void avatar_set_status(const char *text);  // a dark capsule near the bottom (title, grey line); NULL hides it
+void avatar_status_split(const char *text, char *title, size_t tn, char *sub, size_t sn);   // the capsule's two lines
 void avatar_tick(void);                    // call ~10x per second (timer, level ring, voice bars)
 // Quick ask on home, after BOOT is let go: a "One sec..." bubble by the pal
 // and the words heard so far at the bottom. heard may be NULL or empty.
