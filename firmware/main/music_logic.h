@@ -42,9 +42,9 @@ uint32_t music_pic_key(const char *s);
 // an RGB565 square sn x sn shrunk (or grown) to dn x dn, bilinear, once (the cover's fallback size)
 void music_scale565(const uint16_t *src, int sn, uint16_t *dst, int dn);
 // The Volume panel folding into (or out of) Controls' volume pill: t 0 = the full panel, 1000 = the
-// pill. The list and title fade over the first 40% of the way to the pill; the panel itself over
-// the last half. Opacities 0..255.
-void music_vp_fold(int t, int *list_opa, int *panel_opa);
+// pill. Its list is hidden the whole way (no per-child blending); the backdrop shows for the first
+// half (*bands), then it's a plain rounded rect of the backdrop's colour, fading over the last 30%.
+void music_vp_fold(int t, bool *bands, int *panel_opa);
 int music_lerp(int a, int b, int t);   // a..b by t/1000
 void music_rec_line(char *out, size_t n, const char *kind, const char *room, const char *ago);
 

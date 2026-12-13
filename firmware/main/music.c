@@ -713,6 +713,7 @@ static lv_obj_t *s_ctl_room, *s_shuf, *s_play, *s_play_l, *s_prev, *s_next, *s_r
 static lv_obj_t *s_vp, *s_vp_list, *s_vp_title, *s_vp_fade;
 static float s_vp_x = PAGE_W;            // its x: PAGE_W = away to the right (a finger dragging it off)
 static bool s_vp_folding;                // folding into, or out of, Controls' volume pill
+static uint32_t s_fold_col;
 // a fill-style pill slider (iOS redesign): the track, a white fill from the left that is also the
 // clip for the dark copy of the label, and the percent (white over the track, dark over the fill)
 typedef struct { lv_obj_t *pill, *fill, *pct, *pct_d; bool pct_always; char room[40]; } slider_t;   // room "" = all speakers
@@ -832,6 +833,7 @@ static void backdrop_tint(const uint16_t *px, int n)   // the cover's colours, o
     uint32_t tl = art ? music_region_avg(px, n, 0, n / 2, 0, n / 2, BACK_PCT) : BACK_DEF_TL;
     uint32_t tr = art ? music_region_avg(px, n, n / 2, n, 0, n / 2, BACK_PCT) : BACK_DEF_TR;
     uint32_t bot = art ? music_region_avg(px, n, 0, n, n / 2, n, BACK_PCT) : BACK_DEF_BOT;
+    s_fold_col = bot;   // the Volume panel's colour while it folds
     // short of PSRAM: one flat colour from the cover instead of the bands (owner's card, 13 Dec)
     size_t free_now = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     if (fresh && !music_bands_fit(free_now, all, BANDS_FLOOR)) {
@@ -1152,17 +1154,30 @@ static void vp_fill(void);
 // no layer), its list and title fading first, then the panel. It's hidden, not deleted, and is
 // over Controls the whole time, so closing always lands on Controls.
 #define VP_FOLD_MS 250
-static lv_area_t s_fold_from, s_fold_pill;   // the panel's rect at the start, the pill's (panel coords)
-static bool s_fold_close;
-static void vp_restore(bool open)   // full size again; open: at x 0, closed: hidden off to the right
+// Controls' volume pill (build_ctrl: 346 x 56 centred at 233, 324), in panel coordinates: a constant,
+// so folding needs no layout pass
+#define VOL_PILL_X1 (233 - 346 / 2)
+#define VOL_PILL_Y1 (324 - 56 / 2)
+static const lv_area_t s_fold_pill = { VOL_PILL_X1, VOL_PILL_Y1, VOL_PILL_X1 + 345, VOL_PILL_Y1 + 55 };
+static lv_area_t s_fold_from;   // the panel's rect at the start
+static bool s_fold_close, s_fold_bands = true;
+static bool s_band_was[NBANDS];  // which backdrop bands were showing (a flat fallback hides them)
+static void vp_bands(bool on)
 {
+    if (on == s_fold_bands) return;
+    s_fold_bands = on;
+    for (int b = 0; b < NBANDS; b++) hide(s_band_img[1][b], !(on && s_band_was[b]));
+}
+static void vp_restore(bool open)   // full size again; open: at x 0 with its list, closed: hidden off to the right
+{
+    vp_bands(true);
     lv_obj_set_pos(s_vp, 0, 0);
     lv_obj_set_size(s_vp, PAGE_W, 466);
     lv_obj_set_style_radius(s_vp, 0, 0);
-    lv_obj_set_style_clip_corner(s_vp, false, 0);
+    lv_obj_set_style_bg_color(s_vp, lv_color_hex(0x000000), 0);
     lv_obj_set_style_opa(s_vp, LV_OPA_COVER, 0);
     lv_obj_t *kids[] = { s_vp_list, s_vp_title, s_vp_fade };
-    for (int i = 0; i < 3; i++) lv_obj_set_style_opa(kids[i], LV_OPA_COVER, 0);
+    for (int i = 0; i < 3; i++) hide(kids[i], false);
     s_vp_x = open ? 0 : PAGE_W;
     lv_obj_set_style_translate_x(s_vp, (int32_t)s_vp_x, 0);
     hide(s_vp, !open);
@@ -1171,17 +1186,15 @@ static void vp_fold_frame(void *o, int32_t v)   // v: 0 = the full panel .. 1000
 {
     (void)o;
     const lv_area_t *a = &s_fold_from, *b = &s_fold_pill;
-    int x = music_lerp(a->x1, b->x1, v), y = music_lerp(a->y1, b->y1, v);
-    int w = music_lerp(lv_area_get_width(a), lv_area_get_width(b), v);
-    int h = music_lerp(lv_area_get_height(a), lv_area_get_height(b), v);
-    lv_obj_set_pos(s_vp, x, y);
-    lv_obj_set_size(s_vp, w, h);
+    lv_obj_set_pos(s_vp, music_lerp(a->x1, b->x1, v), music_lerp(a->y1, b->y1, v));
+    lv_obj_set_size(s_vp, music_lerp(lv_area_get_width(a), lv_area_get_width(b), v),
+                    music_lerp(lv_area_get_height(a), lv_area_get_height(b), v));
     lv_obj_set_style_radius(s_vp, music_lerp(0, lv_area_get_height(b) / 2, v), 0);
-    int lo, po;
-    music_vp_fold(v, &lo, &po);
-    lv_obj_set_style_opa(s_vp, po, 0);
-    lv_obj_t *kids[] = { s_vp_list, s_vp_title, s_vp_fade };
-    for (int i = 0; i < 3; i++) lv_obj_set_style_opa(kids[i], lo, 0);
+    bool bands;
+    int po;
+    music_vp_fold(v, &bands, &po);
+    vp_bands(bands);   // the backdrop while it's big, then a plain rounded rect (its corners show)
+    lv_obj_set_style_opa(s_vp, po, 0);   // only on the small plain rect: cheap
 }
 static void vp_fold_done(lv_anim_t *a)
 {
@@ -1193,18 +1206,18 @@ static void vp_fold(bool close)
 {
     lv_anim_delete(&s_vp_folding, vp_fold_frame);
     gp_spring_stop(&s_vp_x);
-    lv_area_t pan, pill;
-    lv_obj_get_coords(lv_obj_get_parent(s_vp), &pan);
-    lv_obj_update_layout(s_vsl.pill);
-    lv_obj_get_coords(s_vsl.pill, &pill);
-    lv_area_move(&pill, -pan.x1, -pan.y1);
-    s_fold_pill = pill;
+    if (s_fold_bands)
+        for (int b = 0; b < NBANDS; b++) s_band_was[b] = s_band_img[1][b] && !lv_obj_has_flag(s_band_img[1][b], LV_OBJ_FLAG_HIDDEN);
     int x0 = close ? (int)s_vp_x : 0;   // closing from a drag: from where the finger left it
     s_fold_from = (lv_area_t){ x0, 0, x0 + PAGE_W - 1, 465 };
     s_fold_close = close;
     s_vp_folding = true;
+    // the list, title and fade go at once (13 Dec: fading them blended the whole list every frame,
+    // 38 ms frames); no corner clipping of its children (a masked full-screen redraw)
+    lv_obj_t *kids[] = { s_vp_list, s_vp_title, s_vp_fade };
+    for (int i = 0; i < 3; i++) hide(kids[i], true);
+    lv_obj_set_style_bg_color(s_vp, lv_color_hex(s_fold_col), 0);
     lv_obj_set_style_translate_x(s_vp, 0, 0);
-    lv_obj_set_style_clip_corner(s_vp, true, 0);   // the corners round as it shrinks (only while folding)
     hide(s_vp, false);
     vp_fold_frame(NULL, close ? 0 : 1000);
     lv_anim_t an;
@@ -1851,12 +1864,27 @@ static void take_pics(void)   // display lock held
 // ------------------------------------------------------------------ public
 // Frame times during real swipes, in the log (ui_fps times a fed-in swipe; this times yours):
 // "swipe: 41 frames, every 22 ms, slowest 38 ms, 3 over 25 ms"
+static struct { int n; int64_t sum, max, *last; } s_fold_log;
 static void swipe_frames(lv_event_t *e)
 {
     (void)e;
     static int64_t last, sum, worst;
     static int n, slow;
     int64_t t = esp_timer_get_time();
+    if (s_vp_folding) {   // timed apart: "vol fold: 14 frames, avg 18 ms, max 24 ms"
+        static int64_t fl, fsum, fmax;
+        static int fn;
+        if (fl && t - fl < 200000) { int64_t d = t - fl; fsum += d; fn++; if (d > fmax) fmax = d; }
+        else if (!fl) fsum = fmax = fn = 0;
+        fl = t;
+        s_fold_log.n = fn; s_fold_log.sum = fsum; s_fold_log.max = fmax; s_fold_log.last = &fl;
+        return;
+    }
+    if (s_fold_log.last && *s_fold_log.last) {
+        if (s_fold_log.n) ESP_LOGI(TAG, "vol fold: %d frames, avg %d ms, max %d ms", s_fold_log.n,
+                                   (int)(s_fold_log.sum / s_fold_log.n / 1000), (int)(s_fold_log.max / 1000));
+        *s_fold_log.last = 0;
+    }
     if (s_open && music_moving()) {
         if (last && t - last < 200000) {
             int64_t d = t - last;

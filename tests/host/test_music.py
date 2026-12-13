@@ -1205,17 +1205,31 @@ class VolumeFold(unittest.TestCase):
         return b[:b.index("\n}\n")]
 
     def fold(self, t):
-        lo, po = ctypes.c_int(), ctypes.c_int()
-        self.L.music_vp_fold(t, ctypes.byref(lo), ctypes.byref(po))
-        return lo.value, po.value
+        bands, po = ctypes.c_bool(), ctypes.c_int()
+        self.L.music_vp_fold(t, ctypes.byref(bands), ctypes.byref(po))
+        return bands.value, po.value
 
-    def test_fade_order(self):
-        self.assertEqual(self.fold(0), (255, 255))       # the full panel
-        self.assertEqual(self.fold(400), (0, 255))       # the list gone first
-        self.assertEqual(self.fold(750)[1], 128)         # then the panel
-        self.assertEqual(self.fold(1000), (0, 0))        # in the pill
+    def test_fold_steps(self):
+        self.assertEqual(self.fold(0), (True, 255))       # the full panel, its backdrop
+        self.assertEqual(self.fold(499), (True, 255))
+        self.assertEqual(self.fold(500), (False, 255))    # then a plain rounded rect
+        self.assertEqual(self.fold(850), (False, 128))    # fading only over the last 30%
+        self.assertEqual(self.fold(1000), (False, 0))     # in the pill
         self.assertEqual(self.L.music_lerp(466, 56, 1000), 56)
         self.assertEqual(self.L.music_lerp(0, 296, 0), 0)
+
+    def test_cheap_frames(self):
+        # 13 Dec on hardware: the close ran 6 frames at 38 ms. No per-child fades, no clip_corner,
+        # no layout pass; the pill's rect is a constant
+        f = self.body("static void vp_fold(bool close)")
+        self.assertIn("for (int i = 0; i < 3; i++) hide(kids[i], true);", f)    # list, title, fade: gone at once
+        self.assertNotIn("update_layout", f)
+        self.assertNotIn("clip_corner", self.body("static void vp_fold_frame(void *o, int32_t v)") + f)
+        self.assertNotIn("lv_obj_set_style_opa(kids", self.body("static void vp_fold_frame(void *o, int32_t v)"))
+        self.assertIn("#define VOL_PILL_Y1 (324 - 56 / 2)", self.SRC)
+        self.assertIn("pill_make(&s_vsl, pg, 346, 56,", self.SRC)                # the constant matches the pill
+        self.assertIn("at(s_vsl.pill, 233, 324);", self.SRC)
+        self.assertIn('"vol fold: %d frames, avg %d ms, max %d ms"', self.SRC)   # timed on the device
 
     def test_every_close_folds(self):
         d = self.body("static void drag_tick(lv_timer_t *t)")
@@ -1231,7 +1245,7 @@ class VolumeFold(unittest.TestCase):
         self.assertIn("lv_anim_set_duration(&an, VP_FOLD_MS);", f)
         self.assertIn("lv_anim_set_path_cb(&an, lv_anim_path_ease_out);", f)
         self.assertIn("lv_anim_set_completed_cb(&an, vp_fold_done);", f)
-        self.assertIn("lv_obj_get_coords(s_vsl.pill, &pill);", f)   # toward the pill it came from
+        self.assertIn("s_fold_pill", self.body("static void vp_fold_frame(void *o, int32_t v)"))   # toward the pill
         self.assertIn("#define VP_FOLD_MS 250", self.SRC)
         done = self.body("static void vp_fold_done(lv_anim_t *a)")
         self.assertIn("s_vp_folding = false;", done)
