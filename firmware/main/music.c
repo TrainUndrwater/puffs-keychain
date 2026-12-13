@@ -33,6 +33,8 @@
 static const char *TAG = "music";
 
 LV_FONT_DECLARE(inter_bold_28);
+LV_FONT_DECLARE(inter_semibold_26);
+LV_FONT_DECLARE(inter_semibold_24);
 LV_FONT_DECLARE(inter_semibold_22);
 LV_FONT_DECLARE(inter_semibold_20);
 LV_FONT_DECLARE(inter_semibold_17);
@@ -55,7 +57,7 @@ LV_FONT_DECLARE(inter_regular_15);
 #define PAGE_W      466
 #define PAGES       4
 enum { PG_NOW = 0, PG_CTRL = 1, PG_SPEAKERS = 2, PG_RECENT = 3 };   // swipe left: on to the next
-#define ART_N   220            // Now playing
+#define ART_N   176            // Now playing (iOS redesign, proposed-17: 220 -> 176, room for the transport)
 #define THUMB_N 92             // a Recent card's cover: 8 px in from the card's edge, top and bottom (owner, 13 Dec)
 #define THUMB_INSET 14         // from the card's left edge (owner: not against the edge)
 #define THUMB_GAP 16           // between the cover and the text
@@ -601,7 +603,7 @@ static void worker(void *arg)
         }
         if (*want && strcmp(want, s_have_art) && t >= s_art_retry) {
             snprintf(s_have_art, sizeof(s_have_art), "%s", want);
-            if (!fetch_pic(want, "220", ART_N, false)) { s_have_art[0] = 0; s_art_retry = t + PIC_RETRY_MS; }
+            if (!fetch_pic(want, "176", ART_N, false)) { s_have_art[0] = 0; s_art_retry = t + PIC_RETRY_MS; }
             continue;
         }
         // covers for the cards on screen and around them only (THUMB_SLOTS from s_rec_from), not
@@ -673,14 +675,17 @@ static float s_off = -PAGE_W * PG_NOW;   // the strip's x, px
 
 // Now playing
 static lv_obj_t *s_chip, *s_chip_l, *s_art, *s_art_ph, *s_title, *s_sub, *s_note, *s_title_sh, *s_sub_sh;
+static lv_obj_t *s_np_prev, *s_np_play, *s_np_play_l, *s_np_next;   // the transport under the title (proposed-17)
 // Controls
-static lv_obj_t *s_ctl_room, *s_shuf, *s_play, *s_play_l, *s_prev, *s_next, *s_rep, *s_rep_dot, *s_rep_one, *s_shuf_dot;
-static lv_obj_t *s_vrow, *s_vtrack, *s_vfill, *s_vknob, *s_vpct;
+static lv_obj_t *s_ctl_room, *s_shuf, *s_play, *s_play_l, *s_prev, *s_next, *s_rep, *s_rep_one;
 // the Volume panel (over Controls)
-static lv_obj_t *s_vp, *s_vp_list, *s_vp_title;
+static lv_obj_t *s_vp, *s_vp_list, *s_vp_title, *s_vp_fade;
 static float s_vp_x = PAGE_W;            // its x: PAGE_W = away to the right
-typedef struct { lv_obj_t *track, *fill, *knob, *pct; char room[40]; } slider_t;   // room "" = all speakers
+// a fill-style pill slider (iOS redesign): the track, a white fill from the left that is also the
+// clip for the dark copy of the label, and the percent (white over the track, dark over the fill)
+typedef struct { lv_obj_t *pill, *fill, *pct, *pct_d; bool pct_always; char room[40]; } slider_t;   // room "" = all speakers
 static slider_t s_sl[MAX_MEMBERS + 1];
+static slider_t s_vsl;   // Controls' volume (the group)
 static int s_nsl;
 static struct { char id[16]; uint32_t key; uint16_t *px; lv_image_dsc_t dsc; } s_artpic, s_thumb[THUMB_SLOTS];
 // Recent and Speakers
@@ -701,7 +706,10 @@ static lv_obj_t *one_line(lv_obj_t *l, int w)
 static void dots_show(void)
 {
     for (int i = 0; i < PAGES; i++)
-        lv_obj_set_style_bg_color(s_dots[i], lv_color_hex(i == s_cur ? 0xFFFFFF : 0x5A5A5E), 0);
+    {   // the page you're on: a long white dot; the rest white at 40% (proposed-17)
+        lv_obj_set_width(s_dots[i], i == s_cur ? 18 : 7);
+        lv_obj_set_style_bg_opa(s_dots[i], i == s_cur ? LV_OPA_COVER : 102, 0);
+    }
 }
 
 static bool s_finger_down; // a touch is on the Music panel (drag_tick)
@@ -849,81 +857,7 @@ static lv_obj_t *round_btn(lv_obj_t *par, int cx, int cy, int d, uint32_t bg, co
     return b;
 }
 
-// ---- 1. Now playing: the speaker chip, the art, the title, artist · album. Nothing else.
-static void chip_cb(lv_event_t *e) { (void)e; if (!s_swiped) go_page(PG_SPEAKERS, 0); }
-
-static void build_now(lv_obj_t *pg)
-{
-    s_chip = box(pg, LV_SIZE_CONTENT, 40, LV_RADIUS_CIRCLE, COL_CHIP);
-    lv_obj_set_style_pad_hor(s_chip, 16, 0);
-    lv_obj_set_flex_flow(s_chip, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(s_chip, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(s_chip, 8, 0);
-    label(s_chip, &lv_font_montserrat_16, 0xFFFFFF, LV_SYMBOL_VOLUME_MAX);
-    s_chip_l = label(s_chip, &inter_semibold_17, 0xFFFFFF, "Speakers");
-    lv_label_set_long_mode(s_chip_l, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    lv_obj_set_style_max_width(s_chip_l, 220, 0);
-    lv_obj_align(s_chip, LV_ALIGN_TOP_MID, 0, 28);
-    lv_obj_set_ext_click_area(s_chip, 8);
-    pressable(s_chip, chip_cb, NULL);
-
-    s_art_ph = box(pg, ART_N, ART_N, 22, COL_ROW);   // until the picture comes
-    at(s_art_ph, 233, 190);
-    lv_obj_t *note = label(s_art_ph, &lv_font_montserrat_48, 0x5A5A5E, LV_SYMBOL_AUDIO);
-    lv_obj_center(note);
-    s_art = lv_image_create(pg);
-    lv_obj_set_size(s_art, ART_N, ART_N);
-    lv_obj_set_style_radius(s_art, 22, 0);
-    lv_obj_set_style_clip_corner(s_art, true, 0);
-    lv_obj_remove_flag(s_art, LV_OBJ_FLAG_CLICKABLE);
-    at(s_art, 233, 190);
-    hide(s_art, true);
-
-    // title and artist · album over the blurred cover: larger, lighter, with a faint soft shadow
-    // (owner, 11 Dec 12:28; "less intense" 12:29): a black copy at ~35%, 1 px down, behind each.
-    // Both copies get their text in the same tick, so their marquees scroll together.
-    s_title_sh = one_line(label(pg, &inter_bold_28, 0x000000, ""), 340);
-    s_title = one_line(label(pg, &inter_bold_28, 0xFFFFFF, ""), 340);
-    s_sub_sh = one_line(label(pg, &inter_regular_22, 0x000000, ""), 330);
-    s_sub = one_line(label(pg, &inter_regular_22, COL_SUBTEXT, ""), 330);
-    lv_obj_t *t4[] = { s_title_sh, s_title, s_sub_sh, s_sub };
-    for (int i = 0; i < 4; i++) {
-        lv_obj_set_style_text_align(t4[i], LV_TEXT_ALIGN_CENTER, 0);
-        at(t4[i], 233, (i < 2 ? 334 : 370) + (i % 2 ? 0 : 1));   // the shadow: 1 px lower
-    }
-    lv_obj_set_style_text_opa(s_title_sh, SHADOW_OPA, 0);
-    lv_obj_set_style_text_opa(s_sub_sh, SHADOW_OPA, 0);
-
-    s_note = one_line(label(pg, &inter_regular_17, COL_GREY, ""), 320);   // "No Sonos speakers found"
-    lv_obj_set_style_text_align(s_note, LV_TEXT_ALIGN_CENTER, 0);
-    at(s_note, 233, 334);
-    hide(s_note, true);
-}
-
-static void now_fill(void)
-{
-    const mnow_t *n = &s_d->now;
-    bool none = !n->ok;
-    hide(s_note, !none);
-    hide(s_title, none);
-    hide(s_sub, none);
-    hide(s_title_sh, none);
-    hide(s_sub_sh, none);
-    if (none) set_text(s_note, *n->error ? n->error : "Looking for your speakers...");
-    char g[64];
-    group_label(g, sizeof(g));
-    set_text(s_chip_l, g);
-    const char *title = *n->title ? n->title : (*n->container ? n->container : "Not playing");
-    set_text(s_title_sh, title);
-    set_text(s_title, title);
-    char sub[140];
-    if (*n->artist && *n->container) snprintf(sub, sizeof(sub), "%s · %s", n->artist, n->container);
-    else snprintf(sub, sizeof(sub), "%s", *n->artist ? n->artist : n->container);
-    set_text(s_sub_sh, sub);
-    set_text(s_sub, sub);
-}
-
-// ---- 2. Controls: shuffle + repeat, previous / play / next, the volume row
+// the transport: on Now playing and on Controls
 static void play_cb(lv_event_t *e)
 {
     if (s_swiped) return;
@@ -953,70 +887,182 @@ static void rep_cb(lv_event_t *e)   // off -> all -> one -> off
     post_job(J_ACT, "repeat", nx);
 }
 
-// a thick slider with a knob: track w wide; the fill and knob follow v (0..100)
-#define VP_ROW_W 250   // a Volume panel row
-#define SL_H 14
-#define KNOB 28
-static void slider_make(lv_obj_t *par, int w, lv_obj_t **track, lv_obj_t **fill, lv_obj_t **knob)
+// ---- 1. Now playing (iOS redesign, proposed-17, owner 12 Dec 10:12 PM): the speaker chip, a
+// 176 px cover, the title, artist · album, and previous / play / next under them
+static void chip_cb(lv_event_t *e) { (void)e; if (!s_swiped) go_page(PG_SPEAKERS, 0); }
+#define MAT_OPA 41   // "material": white at 16% over the backdrop (no blur, ever)
+
+static void build_now(lv_obj_t *pg)
 {
-    *track = box(par, w, SL_H, LV_RADIUS_CIRCLE, 0xFFFFFF);   // white at ~37%: shows on dark covers (owner, 12:29)
-    lv_obj_set_style_bg_opa(*track, TRACK_OPA, 0);
-    lv_obj_remove_flag(*track, LV_OBJ_FLAG_SCROLLABLE);
-    *fill = box(*track, SL_H, SL_H, LV_RADIUS_CIRCLE, 0xFFFFFF);
-    lv_obj_align(*fill, LV_ALIGN_LEFT_MID, 0, 0);
-    *knob = box(par, KNOB, KNOB, LV_RADIUS_CIRCLE, 0xFFFFFF);
-    lv_obj_set_style_shadow_width(*knob, 10, 0);
-    lv_obj_set_style_shadow_opa(*knob, 120, 0);
+    s_chip = box(pg, LV_SIZE_CONTENT, 36, LV_RADIUS_CIRCLE, 0xFFFFFF);   // a light translucent capsule
+    lv_obj_set_style_bg_opa(s_chip, MAT_OPA, 0);
+    lv_obj_set_style_pad_left(s_chip, 12, 0);
+    lv_obj_set_style_pad_right(s_chip, 14, 0);
+    lv_obj_set_flex_flow(s_chip, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(s_chip, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(s_chip, 7, 0);
+    label(s_chip, &lv_font_montserrat_20, 0xFFFFFF, LV_SYMBOL_VOLUME_MAX);
+    s_chip_l = label(s_chip, &inter_semibold_17, 0xFFFFFF, "Speakers");
+    lv_label_set_long_mode(s_chip_l, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    lv_obj_set_style_max_width(s_chip_l, 220, 0);
+    lv_obj_align(s_chip, LV_ALIGN_TOP_MID, 0, 24);
+    lv_obj_set_ext_click_area(s_chip, 8);
+    pressable(s_chip, chip_cb, NULL);
+
+    s_art_ph = box(pg, ART_N, ART_N, 24, COL_ROW);   // until the picture comes
+    at(s_art_ph, 233, 158);
+    lv_obj_t *note = label(s_art_ph, &lv_font_montserrat_48, 0x5A5A5E, LV_SYMBOL_AUDIO);
+    lv_obj_center(note);
+    s_art = lv_image_create(pg);
+    lv_obj_set_size(s_art, ART_N, ART_N);
+    lv_obj_set_style_radius(s_art, 24, 0);
+    lv_obj_set_style_clip_corner(s_art, true, 0);
+    lv_obj_remove_flag(s_art, LV_OBJ_FLAG_CLICKABLE);
+    at(s_art, 233, 158);
+    hide(s_art, true);
+
+    // title and artist · album with a faint soft shadow (owner, 11 Dec 12:28; kept, 13 Dec): a
+    // black copy at ~35%, 1 px down, behind each. Both copies get their text in the same tick,
+    // so their marquees scroll together.
+    s_title_sh = one_line(label(pg, &inter_semibold_26, 0x000000, ""), 334);
+    s_title = one_line(label(pg, &inter_semibold_26, 0xFFFFFF, ""), 334);
+    s_sub_sh = one_line(label(pg, &inter_regular_22, 0x000000, ""), 306);
+    s_sub = one_line(label(pg, &inter_regular_22, 0xFFFFFF, ""), 306);
+    lv_obj_t *t4[] = { s_title_sh, s_title, s_sub_sh, s_sub };
+    for (int i = 0; i < 4; i++) {
+        lv_obj_set_style_text_align(t4[i], LV_TEXT_ALIGN_CENTER, 0);
+        at(t4[i], 233, (i < 2 ? 272 : 304) + (i % 2 ? 0 : 1));   // the shadow: 1 px lower
+    }
+    lv_obj_set_style_text_opa(s_title_sh, SHADOW_OPA, 0);
+    lv_obj_set_style_text_opa(s_sub_sh, SHADOW_OPA, 0);
+    lv_obj_set_style_text_opa(s_sub, 184, 0);   // 72% white
+
+    s_note = one_line(label(pg, &inter_regular_17, COL_GREY, ""), 320);   // "No Sonos speakers found"
+    lv_obj_set_style_text_align(s_note, LV_TEXT_ALIGN_CENTER, 0);
+    at(s_note, 233, 272);
+    hide(s_note, true);
+
+    // the transport, so the most common action needs no swipe: 44 px glyphs, a 76 px white play
+    s_np_prev = round_btn(pg, 147, 368, 60, 0, LV_SYMBOL_PREV, &lv_font_montserrat_36, 0xFFFFFF, prev_cb, NULL);
+    s_np_play = round_btn(pg, 233, 368, 76, 0xFFFFFF, LV_SYMBOL_PLAY, &lv_font_montserrat_36, 0x000000, play_cb, &s_np_play_l);
+    s_np_next = round_btn(pg, 319, 368, 60, 0, LV_SYMBOL_NEXT, &lv_font_montserrat_36, 0xFFFFFF, next_cb, NULL);
 }
-static void slider_show(lv_obj_t *track, lv_obj_t *fill, lv_obj_t *knob, lv_obj_t *pct, int v)
+
+static void now_fill(void)
+{
+    const mnow_t *n = &s_d->now;
+    bool none = !n->ok;
+    hide(s_note, !none);
+    hide(s_title, none);
+    hide(s_sub, none);
+    hide(s_title_sh, none);
+    hide(s_sub_sh, none);
+    if (none) set_text(s_note, *n->error ? n->error : "Looking for your speakers...");
+    char g[64];
+    group_label(g, sizeof(g));
+    set_text(s_chip_l, g);
+    const char *title = *n->title ? n->title : (*n->container ? n->container : "Not playing");
+    set_text(s_title_sh, title);
+    set_text(s_title, title);
+    char sub[140];
+    if (*n->artist && *n->container) snprintf(sub, sizeof(sub), "%s · %s", n->artist, n->container);
+    else snprintf(sub, sizeof(sub), "%s", *n->artist ? n->artist : n->container);
+    set_text(s_sub_sh, sub);
+    set_text(s_sub, sub);
+    set_text(s_np_play_l, !strcmp(n->state, "playing") ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
+}
+
+// ---- 2. Controls: shuffle + repeat, previous / play / next, the volume row
+// A fill-style pill slider (iOS redesign, owner 13 Dec): a translucent white track, a solid white
+// fill from the left (flat right edge, the pill's corners clip it), the label drawn white over the
+// track and dark (#111) where the fill passes under it. The dark copy lives inside the fill, which
+// clips it to the fill's width: no blending per frame, nothing scaled.
+#define PILL_DARK 0x111111
+#define PCT_W 70
+static void pill_text(lv_obj_t *par, const slider_t *s, int w, bool icon, const lv_font_t *f, const char *name,
+                      uint32_t col, lv_obj_t **pct)
+{
+    int x = 20;
+    if (icon) {   // the speaker glyph
+        lv_obj_t *i = label(par, &lv_font_montserrat_22, col, LV_SYMBOL_VOLUME_MAX);
+        lv_obj_align(i, LV_ALIGN_LEFT_MID, x, 0);
+        x += 34;
+    }
+    if (name) {
+        // one line; both copies get their text in the same tick, so a long name's marquees match
+        lv_obj_t *t = one_line(label(par, f, col, name), w - x - PCT_W - 20);
+        lv_obj_align(t, LV_ALIGN_LEFT_MID, x, 0);
+    }
+    *pct = label(par, &inter_semibold_20, col, "");
+    lv_obj_set_width(*pct, PCT_W);
+    lv_obj_set_style_text_align(*pct, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_align(*pct, LV_ALIGN_LEFT_MID, w - 20 - PCT_W, 0);   // from the left: the same place in the fill
+    hide(*pct, !s->pct_always);
+}
+static void pill_make(slider_t *s, lv_obj_t *par, int w, int h, lv_opa_t track, bool icon, const lv_font_t *f,
+                      const char *name, bool pct_always)
+{
+    s->pct_always = pct_always;
+    s->pill = box(par, w, h, LV_RADIUS_CIRCLE, 0xFFFFFF);
+    lv_obj_set_style_bg_opa(s->pill, track, 0);
+    lv_obj_set_style_clip_corner(s->pill, true, 0);
+    lv_obj_set_style_outline_color(s->pill, lv_color_hex(0xFFFFFF), 0);   // held: a soft ring
+    lv_obj_set_style_outline_opa(s->pill, 140, 0);
+    lv_obj_set_style_outline_width(s->pill, 0, 0);
+    pill_text(s->pill, s, w, icon, f, name, 0xFFFFFF, &s->pct);   // over the track
+    s->fill = box(s->pill, 0, h, 0, 0xFFFFFF);                    // the fill, and the dark copy's clip
+    lv_obj_set_pos(s->fill, 0, 0);
+    pill_text(s->fill, s, w, icon, f, name, PILL_DARK, &s->pct_d);
+}
+static void pill_show(slider_t *s, int v)   // v 0..100: the fill (and so the dark label) that wide
 {
     v = v < 0 ? 0 : v > 100 ? 100 : v;
-    int w = lv_obj_get_width(track);
-    int fw = SL_H + (w - SL_H) * v / 100;
-    lv_obj_set_width(fill, fw);
-    lv_obj_align_to(knob, track, LV_ALIGN_LEFT_MID, fw - SL_H / 2 - KNOB / 2, 0);
-    if (pct) { char b[8]; snprintf(b, sizeof(b), "%d%%", v); set_text(pct, b); }
+    lv_obj_set_width(s->fill, lv_obj_get_style_width(s->pill, 0) * v / 100);
+    char b[8];
+    snprintf(b, sizeof(b), "%d%%", v);
+    set_text(s->pct, b);
+    set_text(s->pct_d, b);
 }
-static int slider_value(lv_obj_t *track, int x)   // the finger's x on a track -> 0..100
+static int pill_now(const slider_t *s)   // where a slider is, 0..100
 {
-    lv_area_t a;
-    lv_obj_get_coords(track, &a);
-    return music_slider_value(x - a.x1, lv_area_get_width(&a));
+    int w = lv_obj_get_style_width(s->pill, 0);
+    return w > 0 ? lv_obj_get_style_width(s->fill, 0) * 100 / w : 0;
+}
+static void pill_held(slider_t *s, bool on)   // a finger on it: the ring, and the percent
+{
+    lv_obj_set_style_outline_width(s->pill, on ? 3 : 0, 0);
+    hide(s->pct, !on && !s->pct_always);
+    hide(s->pct_d, !on && !s->pct_always);
 }
 
-#define VROW_W 330
+// ---- 2. Controls (iOS redesign, proposed-20): the group, shuffle and repeat as 60 px round
+// buttons (white when on, translucent when off), previous / play / next, a 56 px fill-style volume
+static void shuf_rep_show(lv_obj_t *b, bool on)
+{
+    lv_obj_set_style_bg_opa(b, on ? LV_OPA_COVER : MAT_OPA, 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(b, 0), lv_color_hex(on ? 0x000000 : 0xFFFFFF), 0);
+}
 static void build_ctrl(lv_obj_t *pg)
 {
-    s_ctl_room = one_line(label(pg, &inter_regular_26, 0xFFFFFF, ""), 300);   // "Office +4": white, the chat's own size (owner, 11 Dec 10:58)
+    s_ctl_room = one_line(label(pg, &inter_semibold_22, 0xFFFFFF, ""), 300);   // "Office +4"
     lv_obj_set_style_text_align(s_ctl_room, LV_TEXT_ALIGN_CENTER, 0);
-    at(s_ctl_room, 233, 52);
+    at(s_ctl_room, 233, 48);
 
-    // shuffle and repeat drawn as previous and next are: the same white, size and weight (owner, 12:29)
-    s_shuf = round_btn(pg, 178, 120, 66, 0, LV_SYMBOL_SHUFFLE, &lv_font_montserrat_36, 0xFFFFFF, shuf_cb, NULL);
-    s_shuf_dot = box(s_shuf, 6, 6, LV_RADIUS_CIRCLE, 0xFFFFFF);   // on: white with a dot under it
-    lv_obj_align(s_shuf_dot, LV_ALIGN_BOTTOM_MID, 0, 0);
-    s_rep = round_btn(pg, 288, 120, 66, 0, LV_SYMBOL_LOOP, &lv_font_montserrat_36, 0xFFFFFF, rep_cb, NULL);
-    s_rep_dot = box(s_rep, 6, 6, LV_RADIUS_CIRCLE, 0xFFFFFF);
-    lv_obj_align(s_rep_dot, LV_ALIGN_BOTTOM_MID, 0, 0);
-    s_rep_one = box(s_rep, 18, 18, LV_RADIUS_CIRCLE, 0xFFFFFF);   // repeat one: a small "1"
-    lv_obj_align(s_rep_one, LV_ALIGN_TOP_RIGHT, 0, 2);
-    lv_obj_t *one = label(s_rep_one, &inter_semibold_15, 0x000000, "1");
+    s_shuf = round_btn(pg, 189, 108, 60, 0xFFFFFF, LV_SYMBOL_SHUFFLE, &lv_font_montserrat_28, 0x000000, shuf_cb, NULL);
+    s_rep = round_btn(pg, 277, 108, 60, 0xFFFFFF, LV_SYMBOL_LOOP, &lv_font_montserrat_28, 0x000000, rep_cb, NULL);
+    s_rep_one = box(s_rep, 20, 20, LV_RADIUS_CIRCLE, 0x1C1C1E);   // repeat one: a small "1"
+    lv_obj_add_flag(s_rep_one, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_align(s_rep_one, LV_ALIGN_TOP_RIGHT, 2, -2);
+    lv_obj_t *one = label(s_rep_one, &inter_semibold_15, 0xFFFFFF, "1");
     lv_obj_center(one);
 
-    s_prev = round_btn(pg, 103, 236, 66, 0, LV_SYMBOL_PREV, &lv_font_montserrat_36, 0xFFFFFF, prev_cb, NULL);
-    s_play = round_btn(pg, 233, 236, 120, 0xFFFFFF, LV_SYMBOL_PLAY, &lv_font_montserrat_48, 0x000000, play_cb, &s_play_l);
-    s_next = round_btn(pg, 363, 236, 66, 0, LV_SYMBOL_NEXT, &lv_font_montserrat_36, 0xFFFFFF, next_cb, NULL);
+    s_prev = round_btn(pg, 111, 214, 72, 0, LV_SYMBOL_PREV, &lv_font_montserrat_48, 0xFFFFFF, prev_cb, NULL);
+    s_play = round_btn(pg, 233, 214, 112, 0xFFFFFF, LV_SYMBOL_PLAY, &lv_font_montserrat_48, 0x000000, play_cb, &s_play_l);
+    s_next = round_btn(pg, 355, 214, 72, 0, LV_SYMBOL_NEXT, &lv_font_montserrat_48, 0xFFFFFF, next_cb, NULL);
 
-    // the volume row: drag on it = volume (never the page); a tap = the Volume panel
-    s_vrow = box(pg, VROW_W, 76, 22, COL_ROW);
-    lv_obj_set_style_bg_opa(s_vrow, 235, 0);
-    at(s_vrow, 233, 362);
-    lv_obj_t *ic = label(s_vrow, &lv_font_montserrat_22, 0xFFFFFF, LV_SYMBOL_VOLUME_MAX);
-    lv_obj_align(ic, LV_ALIGN_LEFT_MID, 18, 0);
-    slider_make(s_vrow, 190, &s_vtrack, &s_vfill, &s_vknob);
-    lv_obj_align(s_vtrack, LV_ALIGN_LEFT_MID, 56, 0);
-    s_vpct = label(s_vrow, &inter_semibold_17, 0xFFFFFF, "0%");
-    lv_obj_align(s_vpct, LV_ALIGN_RIGHT_MID, -16, 0);
+    // the volume: drag on it = volume (never the page); a tap = the Volume panel
+    pill_make(&s_vsl, pg, 346, 56, MAT_OPA, true, NULL, NULL, true);
+    at(s_vsl.pill, 233, 324);
 }
 
 static void ctrl_fill(void)
@@ -1026,16 +1072,10 @@ static void ctrl_fill(void)
     group_label(g, sizeof(g));
     set_text(s_ctl_room, g);
     set_text(s_play_l, !strcmp(n->state, "playing") ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
-    lv_obj_set_style_text_color(lv_obj_get_child(s_shuf, 0), lv_color_hex(0xFFFFFF), 0);   // always white; the dot says on (owner, 10:58)
-    hide(s_shuf_dot, !n->shuffle);
-    bool rep = !strcmp(n->repeat, "all") || !strcmp(n->repeat, "one");
-    lv_obj_set_style_text_color(lv_obj_get_child(s_rep, 0), lv_color_hex(0xFFFFFF), 0);
-    hide(s_rep_dot, !rep);
+    shuf_rep_show(s_shuf, n->shuffle);   // no dot under it any more: the fill says on
+    shuf_rep_show(s_rep, !strcmp(n->repeat, "all") || !strcmp(n->repeat, "one"));
     hide(s_rep_one, strcmp(n->repeat, "one") != 0);
-    if (!s_vol_held) {
-        lv_obj_update_layout(s_vrow);
-        slider_show(s_vtrack, s_vfill, s_vknob, s_vpct, n->volume);
-    }
+    if (!s_vol_held) pill_show(&s_vsl, n->volume);
 }
 
 // ---- 3. the Volume panel: all speakers together, then each one
@@ -1061,25 +1101,50 @@ static void vp_show(bool open, float v)
     gp_spring(&s_vp_x, vp_apply, NULL, s_vp_x, open ? 0 : PAGE_W, v, 0.40f, 0.90f);
 }
 
+// The Volume panel (iOS redesign, owner 13 Dec): "Volume" and a down chevron at the top (a tap
+// closes it), then a 280 px column: "All speakers" (66 px pill), "ROOMS", and a 56 px pill per
+// room, 12 px apart, scrolling up and down. The gutters beside the column never move a slider.
+#define VP_COL_W 280
+#define VP_LIST_Y 70
 static void build_vp(lv_obj_t *panel)
 {
     s_vp = box(panel, PAGE_W, 466, 0, 0x000000);
     lv_obj_set_pos(s_vp, 0, 0);
     lv_obj_add_flag(s_vp, LV_OBJ_FLAG_CLICKABLE);   // touches stop here, not on Controls under it
     glow_init(s_vp, 1);
-    s_vp_list = lv_obj_create(s_vp);
+    s_vp_list = lv_obj_create(s_vp);   // full width, so up/down in the gutters scrolls it too
     lv_obj_remove_style_all(s_vp_list);
-    lv_obj_set_size(s_vp_list, PAGE_W, 466);
+    lv_obj_set_size(s_vp_list, PAGE_W, 466 - VP_LIST_Y);
+    lv_obj_set_pos(s_vp_list, 0, VP_LIST_Y);
     lv_obj_add_flag(s_vp_list, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM);
     lv_obj_remove_flag(s_vp_list, LV_OBJ_FLAG_SCROLL_ELASTIC);
     lv_obj_set_scroll_dir(s_vp_list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_vp_list, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_flex_flow(s_vp_list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_vp_list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_top(s_vp_list, 40, 0);
-    lv_obj_set_style_pad_bottom(s_vp_list, 80, 0);
-    lv_obj_set_style_pad_row(s_vp_list, 10, 0);
-    s_vp_title = label(s_vp_list, &inter_bold_28, 0xFFFFFF, "Volume");   // a tap on it closes the panel
+    lv_obj_set_style_pad_top(s_vp_list, 82 - VP_LIST_Y, 0);
+    lv_obj_set_style_pad_bottom(s_vp_list, 90, 0);
+    lv_obj_set_style_pad_row(s_vp_list, 12, 0);
+
+    s_vp_title = lv_obj_create(s_vp);   // "Volume" ⌄: a tap on it closes the panel
+    lv_obj_remove_style_all(s_vp_title);
+    lv_obj_remove_flag(s_vp_title, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(s_vp_title, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(s_vp_title, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(s_vp_title, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(s_vp_title, 8, 0);
+    label(s_vp_title, &inter_semibold_24, 0xFFFFFF, "Volume");
+    lv_obj_t *chev = label(s_vp_title, &lv_font_montserrat_16, 0xFFFFFF, LV_SYMBOL_DOWN);
+    lv_obj_set_style_text_opa(chev, 178, 0);
+    lv_obj_align(s_vp_title, LV_ALIGN_TOP_MID, 0, 28);
+
+    s_vp_fade = box(s_vp, PAGE_W, 64, 0, 0x000000);   // a soft dark fade: the list goes on below
+    lv_obj_set_pos(s_vp_fade, 0, 466 - 64);
+    lv_obj_set_style_bg_grad_color(s_vp_fade, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_grad_dir(s_vp_fade, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_main_opa(s_vp_fade, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_grad_opa(s_vp_fade, 200, 0);
+
     s_vp_x = PAGE_W;
     lv_obj_set_style_translate_x(s_vp, PAGE_W, 0);
     hide(s_vp, true);
@@ -1090,28 +1155,23 @@ static void vp_row(const char *name, const char *room, int v, bool master)
     if (s_nsl > MAX_MEMBERS) return;
     slider_t *s = &s_sl[s_nsl++];
     snprintf(s->room, sizeof(s->room), "%s", room);
-    // narrow (x ~108-358): the sides are free to swipe on, never a volume (owner, 11 Dec 1:08)
-    lv_obj_t *r = box(s_vp_list, VP_ROW_W, 84, 22, COL_ROW);
-    lv_obj_set_style_bg_opa(r, 235, 0);
-    lv_obj_t *t = one_line(label(r, master ? &inter_semibold_20 : &inter_semibold_17, 0xFFFFFF, name), VP_ROW_W - 100);
-    lv_obj_align(t, LV_ALIGN_TOP_LEFT, 20, 12);
-    s->pct = label(r, &inter_semibold_17, COL_GREY, "");
-    lv_obj_align(s->pct, LV_ALIGN_TOP_RIGHT, -20, 13);
-    slider_make(r, VP_ROW_W - 44, &s->track, &s->fill, &s->knob);
-    lv_obj_align(s->track, LV_ALIGN_BOTTOM_MID, 0, -18);
-    lv_obj_update_layout(r);
-    slider_show(s->track, s->fill, s->knob, s->pct, v);
+    if (master) pill_make(s, s_vp_list, VP_COL_W, 66, 56, true, &inter_semibold_24, name, false);
+    else pill_make(s, s_vp_list, VP_COL_W, 56, 56, false, &inter_semibold_22, name, false);
+    pill_show(s, v);
 }
 
 static void vp_fill(void)
 {
-    while (lv_obj_get_child_count(s_vp_list) > 1) lv_obj_delete(lv_obj_get_child(s_vp_list, 1));
+    lv_obj_clean(s_vp_list);
     s_nsl = 0;
     const mnow_t *n = &s_d->now;
     vp_row(n->nmem > 1 ? "All speakers" : (*n->room ? n->room : "Volume"), "", n->volume, true);
     if (n->nmem > 1) {
-        lv_obj_t *div = box(s_vp_list, 300, 1, 0, 0x3A3A3C);
-        lv_obj_set_style_margin_ver(div, 4, 0);
+        lv_obj_t *rooms = label(s_vp_list, &inter_semibold_15, 0xFFFFFF, "ROOMS");
+        lv_obj_set_style_text_opa(rooms, 153, 0);   // 60% white
+        lv_obj_set_style_text_letter_space(rooms, 2, 0);
+        lv_obj_set_width(rooms, VP_COL_W - 16);
+        lv_obj_set_style_margin_top(rooms, 6, 0);
         for (int i = 0; i < n->nmem; i++) vp_row(n->mem[i].name, n->mem[i].name, n->mem[i].volume, false);
     }
 }
@@ -1124,7 +1184,7 @@ static void vp_refresh(void)   // new numbers from the bridge, without rebuildin
         int v = n->volume;
         if (*s_sl[i].room)
             for (int k = 0; k < n->nmem; k++) if (!strcmp(n->mem[k].name, s_sl[i].room)) v = n->mem[k].volume;
-        slider_show(s_sl[i].track, s_sl[i].fill, s_sl[i].knob, s_sl[i].pct, v);
+        pill_show(&s_sl[i], v);
     }
 }
 
@@ -1375,18 +1435,20 @@ static void spk_fill(void)
 enum { D_NONE, D_WAIT, D_PAGE, D_SHEET, D_IGNORE, D_VOL, D_VPCLOSE };
 static lv_timer_t *s_drag_timer;
 
+// "All speakers" while a room's slider moves: the group's volume is the rooms' average (Sonos)
+static void vp_master_follow(void)
+{
+    int sum = 0, n = 0;
+    for (int i = 0; i < s_nsl; i++) if (*s_sl[i].room) { sum += pill_now(&s_sl[i]); n++; }
+    if (n) pill_show(&s_sl[0], (sum + n / 2) / n);
+}
+
 static bool hit(lv_obj_t *o, lv_point_t p, int pad)
 {
     if (!o || lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) return false;
     lv_area_t a;
     lv_obj_get_coords(o, &a);
     return p.x >= a.x1 - pad && p.x <= a.x2 + pad && p.y >= a.y1 - pad && p.y <= a.y2 + pad;
-}
-
-static int slider_now(lv_obj_t *track, lv_obj_t *fill)   // where a slider's knob is, 0..100
-{
-    int w = lv_obj_get_width(track) - SL_H;
-    return w > 0 ? (lv_obj_get_width(fill) - SL_H) * 100 / w : 0;
 }
 
 // The finger on the Volume panel and the Controls volume row (owner, 11 Dec 1:07: swipes changed
@@ -1421,8 +1483,8 @@ static void drag_tick(lv_timer_t *t)
         ui_drag_begin(&gy, p.y);
         if (vp_open()) {   // only a slider's own row; the gutters beside the rows are free
             for (int i = 0; i < s_nsl; i++)
-                if (hit(lv_obj_get_parent(s_sl[i].track), p, 0)) { sl = i; break; }
-        } else if (s_cur == PG_CTRL && hit(s_vrow, p, 0)) {
+                if (hit(s_sl[i].pill, p, 0)) { sl = i; break; }
+        } else if (s_cur == PG_CTRL && hit(s_vsl.pill, p, 0)) {
             sl = -1;
         }
         return;   // the direction decides, once it has moved
@@ -1432,15 +1494,11 @@ static void drag_tick(lv_timer_t *t)
         ui_drag_move(&gy, p.y);
         int dx = p.x - p0.x, dy = p.y - p0.y;
         if (mode == D_VOL) {
-            lv_obj_t *tr = sl == -1 ? s_vtrack : s_sl[sl].track;
-            int v = v_now = music_vol_drag(v_start, dx, lv_obj_get_width(tr));
-            if (sl == -1) {
-                s_d->now.volume = v;
-                slider_show(s_vtrack, s_vfill, s_vknob, s_vpct, v);
-            } else {
-                slider_show(s_sl[sl].track, s_sl[sl].fill, s_sl[sl].knob, s_sl[sl].pct, v);
-                if (!*s_sl[sl].room) s_d->now.volume = v;
-            }
+            slider_t *s = sl == -1 ? &s_vsl : &s_sl[sl];
+            int v = v_now = music_vol_drag(v_start, dx, lv_obj_get_width(s->pill));
+            pill_show(s, v);
+            if (sl == -1 || !*s->room) s_d->now.volume = v;
+            if (sl >= 0 && *s->room && s_nsl > 1) vp_master_follow();   // "All speakers" moves along live
             if (now_ms() - sent_at > 300) {   // live, a few times a second
                 sent_at = now_ms();
                 send_volume(sl == -1 ? "" : s_sl[sl].room, v);
@@ -1451,10 +1509,11 @@ static void drag_tick(lv_timer_t *t)
             int g = music_vol_gesture(dx, dy, vp_open(), sl >= -1, p0.x);
             if (g == MG_WAIT) return;   // still a tap
             if (g == MG_VOLUME) {       // sideways on a slider's row: that slider, from its knob
-                lv_obj_t *tr = sl == -1 ? s_vtrack : s_sl[sl].track, *fi = sl == -1 ? s_vfill : s_sl[sl].fill;
+                slider_t *s = sl == -1 ? &s_vsl : &s_sl[sl];
                 mode = D_VOL;
                 s_vol_held = true;
-                v_start = v_now = slider_now(tr, fi);
+                v_start = v_now = pill_now(s);
+                pill_held(s, true);   // the ring and its percent while the finger is on it
                 s_swiped = true;
                 ui_press_cancel();
                 lv_indev_reset(in, NULL);   // no page, no list scroll under it
@@ -1510,6 +1569,7 @@ static void drag_tick(lv_timer_t *t)
         else if (vp_open() && hit(s_vp_title, p, 12)) vp_show(false, 0);  // the "Volume" title: closes it
     } else if (mode == D_VOL) {
         send_volume(sl == -1 ? "" : s_sl[sl].room, v_now);
+        pill_held(sl == -1 ? &s_vsl : &s_sl[sl], false);
         s_vol_held = false;
     } else if (mode == D_PAGE) {
         float v = ui_drag_velocity(&gx);
@@ -1704,8 +1764,9 @@ void music_build(lv_obj_t *panel)
     lv_obj_set_flex_flow(dots, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(dots, 10, 0);
     lv_obj_remove_flag(dots, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    for (int i = 0; i < PAGES; i++) s_dots[i] = box(dots, 8, 8, LV_RADIUS_CIRCLE, 0x5A5A5E);
-    lv_obj_align(dots, LV_ALIGN_BOTTOM_MID, 0, -26);
+    lv_obj_set_style_pad_column(dots, 7, 0);
+    for (int i = 0; i < PAGES; i++) s_dots[i] = box(dots, 7, 7, LV_RADIUS_CIRCLE, 0xFFFFFF);
+    lv_obj_align(dots, LV_ALIGN_TOP_MID, 0, 428);
     build_vp(panel);   // over the pages and the dots
     s_cur = PG_NOW;
     strip_apply(NULL, -PAGE_W * PG_NOW);
