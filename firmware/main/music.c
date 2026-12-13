@@ -3,6 +3,7 @@
 // layout in sonos-music-v4.png (owner, 11 Dec 8:08).
 #include "music.h"
 #include "ui_press.h"
+#include "ui_card.h"
 #include "ui_drag.h"
 #include "music_logic.h"
 #include <stdio.h>
@@ -55,7 +56,7 @@ LV_FONT_DECLARE(inter_regular_15);
 #define PAGES       4
 enum { PG_NOW = 0, PG_CTRL = 1, PG_SPEAKERS = 2, PG_RECENT = 3 };   // swipe left: on to the next
 #define ART_N   220            // Now playing
-#define THUMB_N 80             // a Recent card
+#define THUMB_N 64             // a Recent card's cover, in the card's 80 px lead slot
 #define CARD_N  64             // the chat's music card
 #define MAX_ROOMS 10
 #define MAX_REC   16
@@ -605,7 +606,7 @@ static void worker(void *arg)
             for (int k = 0; k < WANT_THUMBS; k++) if (!strcmp(s_have_thumb[k], want)) { have = true; break; }
             if (have || t < s_thumb_retry[i]) continue;
             snprintf(s_have_thumb[i], sizeof(s_have_thumb[i]), "%s", want);
-            if (!fetch_pic(want, "80", THUMB_N, false)) { s_have_thumb[i][0] = 0; s_thumb_retry[i] = t + PIC_RETRY_MS; }
+            if (!fetch_pic(want, "64", THUMB_N, false)) { s_have_thumb[i][0] = 0; s_thumb_retry[i] = t + PIC_RETRY_MS; }
             break;
         }
     }
@@ -1141,7 +1142,7 @@ static lv_obj_t *list_page(lv_obj_t *pg, const char *title, const char *subtitle
     lv_obj_set_flex_align(l, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_top(l, 34, 0);
     lv_obj_set_style_pad_bottom(l, 80, 0);
-    lv_obj_set_style_pad_row(l, 10, 0);
+    lv_obj_set_style_pad_row(l, UI_CARD_GAP, 0);   // the card library's gap between cards
     label(l, &inter_bold_28, 0xFFFFFF, title);
     lv_obj_t *s = one_line(label(l, &inter_regular_17, COL_GREY, subtitle), 300);
     lv_obj_set_style_text_align(s, LV_TEXT_ALIGN_CENTER, 0);
@@ -1150,11 +1151,19 @@ static lv_obj_t *list_page(lv_obj_t *pg, const char *title, const char *subtitle
     return l;
 }
 
-static lv_obj_t *list_row(lv_obj_t *list, int h, lv_event_cb_t cb, void *ud)   // alert-card style
+// A list card: the shared ui_card (owner approved the card library, 13 Dec), wide (the round glass
+// may clip it), the whole card the button. `trail` px on the right are kept clear of the text for
+// a tick or the equalizer.
+#define LIST_CARD_W 420
+#define CARD_TRAIL  56
+static lv_obj_t *list_card(lv_obj_t *list, bool trail, lv_event_cb_t cb, void *ud)
 {
-    lv_obj_t *r = box(list, 420, h, 22, COL_ROW);
-    pressable(r, cb, ud);
-    return r;
+    lv_obj_t *c = ui_card_create(list, LIST_CARD_W);
+    lv_obj_set_style_margin_bottom(c, 0, 0);   // the list's pad_row is the gap
+    if (trail)   // the text column (ui_card's second child) stops short of the right-hand item
+        lv_obj_set_width(lv_obj_get_child(c, 1), LIST_CARD_W - UI_CARD_LEAD - UI_CARD_PAD - CARD_TRAIL);
+    pressable(c, cb, ud);
+    return c;
 }
 
 static void equalizer(lv_obj_t *r)   // the one playing now
@@ -1185,10 +1194,9 @@ static void thumb_set(lv_obj_t *img, const char *id)
         }
 }
 
-#define REC_H 100
 static void rec_fill(void)
 {
-    // rows after the title (and its empty subtitle: each entry plays where it last played and
+    // cards after the title (and its empty subtitle: each entry plays where it last played and
     // its grey line names that room, so no "Plays in <room>" here; owner, 11 Dec 10:18)
     while (lv_obj_get_child_count(s_rec_list) > 2) lv_obj_delete(lv_obj_get_child(s_rec_list, 2));
     hide(s_rec_sub, true);
@@ -1198,40 +1206,35 @@ static void rec_fill(void)
                                ? "Needs your Mac to list what you played." : "Play something on Sonos and it shows up here."), 320);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     }
-    const int tx = 20 + THUMB_N + 16;   // text starts right of the art
+    // the card library (13 Dec): the cover in the lead slot, the title, a grey line like
+    // "Playlist · Office + 5 · 57 min" ("Playing · Office + 5" for the one playing, first, with
+    // the white equalizer on the right)
     for (int i = 0; i < s_d->nrec; i++) {
         const mrec_t *m = &s_d->rec[i];
         snprintf(s_rec_ids[i], sizeof(s_rec_ids[i]), "%s", m->id);
-        lv_obj_t *r = list_row(s_rec_list, REC_H, rec_cb, (void *)(intptr_t)i);
-        lv_obj_t *ph = box(r, THUMB_N, THUMB_N, 14, 0x3A3A3C);
-        lv_obj_align(ph, LV_ALIGN_LEFT_MID, 20, 0);
-        lv_obj_t *n = label(ph, &lv_font_montserrat_22, 0x6A6A6E, LV_SYMBOL_AUDIO);
-        lv_obj_center(n);
-        lv_obj_t *img = lv_image_create(r);
+        lv_obj_t *c = list_card(s_rec_list, m->playing, rec_cb, (void *)(intptr_t)i);
+        lv_obj_t *lead = ui_card_lead(c);
+        lv_obj_t *ph = box(lead, THUMB_N, THUMB_N, 14, 0x3A3A3C);   // till the cover comes
+        lv_obj_center(ph);
+        lv_obj_center(label(ph, &lv_font_montserrat_22, 0x6A6A6E, LV_SYMBOL_AUDIO));
+        lv_obj_t *img = lv_image_create(lead);
         lv_obj_set_size(img, THUMB_N, THUMB_N);
         lv_obj_set_style_radius(img, 14, 0);
         lv_obj_set_style_clip_corner(img, true, 0);
-        lv_obj_align(img, LV_ALIGN_LEFT_MID, 20, 0);
+        lv_obj_center(img);
         lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
         s_rec_img[i] = img;
         snprintf(s_rec_img_id[i], sizeof(s_rec_img_id[i]), "%s", m->art);
         thumb_set(img, m->art);
-        int tw = m->playing ? 200 : 236;   // the equalizer takes the right edge
-        lv_obj_t *t = one_line(label(r, &inter_semibold_20, 0xFFFFFF, m->title), tw);
-        lv_obj_align(t, LV_ALIGN_TOP_LEFT, tx, 12);
-        char line[64];
-        music_rec_line(line, sizeof(line), m->kind, m->room, m->ago);
-        lv_obj_t *s = one_line(label(r, &inter_regular_15, COL_GREY, line), tw);
-        lv_obj_align(s, LV_ALIGN_TOP_LEFT, tx, 41);
-        bool apple = !strcmp(m->service, "apple"), spot = !strcmp(m->service, "spotify");
-        if (apple || spot) {   // the service on its own line, a small coloured pill
-            lv_obj_t *tag = box(r, LV_SIZE_CONTENT, 22, LV_RADIUS_CIRCLE, apple ? COL_APPLE : COL_SPOTIFY);
-            lv_obj_set_style_pad_hor(tag, 9, 0);
-            lv_obj_t *tl = label(tag, &inter_semibold_15, 0xFFFFFF, apple ? "Apple Music" : "Spotify");
-            lv_obj_center(tl);
-            lv_obj_align(tag, LV_ALIGN_TOP_LEFT, tx, 66);
-        }
-        if (m->playing) equalizer(r);
+        ui_card_set_main(c, m->title);
+        // only the playing title scrolls when it's long (one marquee, not a page of them moving
+        // under every swipe); the rest end in "..."
+        if (m->playing) lv_label_set_long_mode(lv_obj_get_child(lv_obj_get_child(c, 1), 1), LV_LABEL_LONG_SCROLL_CIRCULAR);
+        char line[96];
+        if (m->playing) snprintf(line, sizeof(line), *m->room ? "Playing \xc2\xb7 %s" : "Playing", m->room);
+        else music_rec_line(line, sizeof(line), m->kind, m->room, m->ago);
+        ui_card_set_sub(c, line);
+        if (m->playing) equalizer(c);
     }
 }
 
@@ -1247,8 +1250,8 @@ static void radio_set(lv_obj_t *c, bool on)
 
 static lv_obj_t *radio(lv_obj_t *r, bool on)
 {
-    lv_obj_t *c = box(r, 30, 30, LV_RADIUS_CIRCLE, COL_GREEN);
-    lv_obj_center(label(c, &lv_font_montserrat_16, 0x000000, LV_SYMBOL_OK));
+    lv_obj_t *c = box(r, 38, 38, LV_RADIUS_CIRCLE, COL_GREEN);   // the card library's tick (13 Dec)
+    lv_obj_center(label(c, &lv_font_montserrat_22, 0x000000, LV_SYMBOL_OK));
     radio_set(c, on);
     lv_obj_align(c, LV_ALIGN_RIGHT_MID, -22, 0);
     return c;
@@ -1284,7 +1287,7 @@ static void room_cb(lv_event_t *e)
 // The rows stay put while their rooms do: a refresh only changes the tick, the icon and the grey
 // line. Rebuilding them every update deleted the card under the finger, so a tap on the card was
 // lost (owner, 11 Dec 10:52: "only selecting whenever I tap the icon directly").
-static lv_obj_t *s_spk_ic[MAX_ROOMS], *s_spk_line[MAX_ROOMS], *s_spk_radio[MAX_ROOMS];
+static lv_obj_t *s_spk_ic[MAX_ROOMS], *s_spk_card[MAX_ROOMS], *s_spk_radio[MAX_ROOMS];
 static int s_spk_n = -1;
 // rows in order: the rooms in the music first (owner, 11 Dec 12:37); s_room_names[row] is the room
 static bool spk_same_rooms(void)   // the same rooms, in any order
@@ -1325,7 +1328,7 @@ static void spk_fill(void)
         for (int r = 0; r < s_d->nr; r++) {
             const mroom_t *m = &s_d->rooms[room_index(s_room_names[r])];
             lv_obj_set_style_text_color(s_spk_ic[r], lv_color_hex(m->playing ? 0xFFFFFF : COL_GREY), 0);
-            set_text(s_spk_line[r], spk_line(m));
+            ui_card_set_sub(s_spk_card[r], spk_line(m));
             radio_set(s_spk_radio[r], m->selected);
         }
         return;
@@ -1336,15 +1339,13 @@ static void spk_fill(void)
     for (int r = 0; r < s_d->nr; r++) {
         const mroom_t *m = &s_d->rooms[ord[r]];
         snprintf(s_room_names[r], sizeof(s_room_names[r]), "%s", m->name);
-        // the whole card is the button: icon, names and tick don't take touches (label(), box());
-        // as tall as a Recent card (owner, 11 Dec 12:37)
-        lv_obj_t *row = list_row(s_spk_list, REC_H, room_cb, (void *)(intptr_t)r);
-        lv_obj_t *ic = s_spk_ic[r] = label(row, &lv_font_montserrat_22, m->playing ? 0xFFFFFF : COL_GREY, LV_SYMBOL_VOLUME_MAX);
-        lv_obj_align(ic, LV_ALIGN_LEFT_MID, 22, 0);
-        lv_obj_t *t = one_line(label(row, &inter_semibold_20, 0xFFFFFF, m->name), 250);
-        lv_obj_align(t, LV_ALIGN_TOP_LEFT, 62, 24);
-        lv_obj_t *s = s_spk_line[r] = one_line(label(row, &inter_regular_15, COL_GREY, spk_line(m)), 250);
-        lv_obj_align(s, LV_ALIGN_TOP_LEFT, 62, 54);
+        // the card library (13 Dec): a speaker in the lead slot, the room, its status, the tick;
+        // the whole card is the button (icon and tick take no touches: label(), box())
+        lv_obj_t *row = s_spk_card[r] = list_card(s_spk_list, true, room_cb, (void *)(intptr_t)r);
+        lv_obj_t *ic = s_spk_ic[r] = label(ui_card_lead(row), &lv_font_montserrat_28, m->playing ? 0xFFFFFF : COL_GREY, LV_SYMBOL_VOLUME_MAX);
+        lv_obj_align(ic, LV_ALIGN_CENTER, 4, 0);
+        ui_card_set_main(row, m->name);
+        ui_card_set_sub(row, spk_line(m));
         s_spk_radio[r] = radio(row, m->selected);
     }
     if (!s_d->nr) {

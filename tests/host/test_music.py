@@ -181,19 +181,31 @@ class Text(unittest.TestCase):
         for name in ("s_title", "s_sub", "s_note", "s_ctl_room"):
             m = re.search(rf"{name} = (one_line\()?", MUSIC)
             self.assertTrue(m and m.group(1), name)
-        rec = body(MUSIC, "static void rec_fill(void)")
-        self.assertIn("one_line(label(r, &inter_semibold_20, 0xFFFFFF, m->title), tw)", rec)
-        self.assertIn("one_line(label(r, &inter_regular_15, COL_GREY, line), tw)", rec)
+        rec = body(MUSIC, "static void rec_fill(void)")   # the card library's lines are one line each (dots)
+        self.assertIn("ui_card_set_main(c, m->title);", rec)
+        self.assertIn("ui_card_set_sub(c, line);", rec)
         spk = body(MUSIC, "static void spk_fill(void)")
-        self.assertEqual(spk.count("one_line(label(row,"), 2)
+        self.assertIn("ui_card_set_main(row, m->name);", spk)
         self.assertIn("LV_LABEL_LONG_SCROLL_CIRCULAR", body(MUSIC, "static void build_now(lv_obj_t *pg)"))   # the chip
         self.assertIn("LV_LABEL_LONG_SCROLL_CIRCULAR", body(MUSIC, "static lv_obj_t *one_line(lv_obj_t *l, int w)"))
 
-    def test_service_tag_has_its_own_line(self):
+    def test_recent_on_the_card_library(self):
+        # owner approved the card library, 13 Dec: cover in the lead slot, title, grey line; the
+        # playing one says "Playing \u00b7 <room>", has the equalizer and the only marquee
         rec = body(MUSIC, "static void rec_fill(void)")
-        self.assertIn("lv_obj_align(t, LV_ALIGN_TOP_LEFT, tx, 12);", rec)
-        self.assertIn("lv_obj_align(s, LV_ALIGN_TOP_LEFT, tx, 41);", rec)
-        self.assertIn("lv_obj_align(tag, LV_ALIGN_TOP_LEFT, tx, 66);", rec)   # under the grey line, not beside it
+        self.assertIn("list_card(s_rec_list, m->playing, rec_cb", rec)
+        self.assertIn("box(lead, THUMB_N, THUMB_N, 14, 0x3A3A3C)", rec)
+        self.assertIn("lv_image_create(lead)", rec)
+        self.assertIn('"Playing \\xc2\\xb7 %s"', rec)
+        self.assertIn("if (m->playing) equalizer(c);", rec)
+        self.assertEqual(rec.count("LV_LABEL_LONG_SCROLL_CIRCULAR"), 1)
+        self.assertNotIn("COL_APPLE", rec)          # the service pill is gone with the old card
+        lc = body(MUSIC, "static lv_obj_t *list_card(")
+        self.assertIn("ui_card_create(list, LIST_CARD_W)", lc)
+        self.assertIn("pressable(c, cb, ud);", lc)   # ui_press: the shared squish, no scaled layer
+        self.assertNotIn("transform_scale", lc)
+        self.assertNotIn("list_row(", MUSIC)
+        self.assertIn("lv_obj_set_style_pad_row(l, UI_CARD_GAP, 0);", body(MUSIC, "static lv_obj_t *list_page("))
 
 
 class Pictures(unittest.TestCase):
@@ -209,9 +221,10 @@ class Pictures(unittest.TestCase):
         sonos = (ROOT / "companion/puffs_sonos.py").read_text()
         sizes = dict(re.findall(r'"(\w+)": \((\d+), \d+, [\d.]+\)', sonos))
         self.assertEqual(sizes["220"], "220")
-        self.assertEqual(sizes["80"], "80")
+        self.assertEqual(sizes["64"], "64")
         self.assertIn("#define ART_N   220", MUSIC)
-        self.assertIn("#define THUMB_N 80", MUSIC)
+        self.assertIn("#define THUMB_N 64", MUSIC)
+        self.assertIn('fetch_pic(want, "64", THUMB_N, false)', MUSIC)
         self.assertIn("#define CARD_N  64", MUSIC)
 
 
@@ -373,7 +386,7 @@ class Logic(unittest.TestCase):
         # the finger (that's what lost the taps).
         i = MUSIC.index("static void spk_fill(void)")
         body = MUSIC[i:MUSIC.index("\n}\n", i)]
-        self.assertIn("list_row(s_spk_list, REC_H, room_cb", body)   # as tall as Recent (12:37)
+        self.assertIn("list_card(s_spk_list, true, room_cb", body)   # the card library: as tall as Recent
         fast = body[:body.index("if (s_finger_down || (!same && scrolled)) return;")]
         self.assertIn("spk_same_rooms()", fast)
         self.assertNotIn("lv_obj_delete", fast)          # same rooms: updated in place
@@ -455,13 +468,14 @@ class Dec11Afternoon(unittest.TestCase):
                 self.assertIn("ui_press_cancel();", src[i - 120:i])
 
     def test_speaker_cards_as_tall_as_recent(self):
-        self.assertIn("list_row(s_spk_list, REC_H, room_cb", self.SRC)
+        self.assertIn("list_card(s_spk_list, true, room_cb", self.SRC)   # both ui_card: UI_CARD_H
+        self.assertIn("lv_obj_t *c = box(r, 38, 38, LV_RADIUS_CIRCLE, COL_GREEN);", self.SRC)   # the 38 px tick
 
     def test_speakers_sorted_safely(self):
         f = self.body("static void spk_fill(void)")
         self.assertIn("music_order_selected(sel, s_d->nr, ord);", f)
         self.assertIn("!s_finger_down && now_ms() - s_toggled_at > 2000", f)   # never under a finger
-        self.assertIn("set_text(s_spk_line[r], spk_line(m));", f)            # in place otherwise
+        self.assertIn("ui_card_set_sub(s_spk_card[r], spk_line(m));", f)     # in place otherwise
         self.assertIn("int i = room_index(s_room_names[row]);", self.body("static void room_cb("))
 
     def test_group_named_one_way(self):
