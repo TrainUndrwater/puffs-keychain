@@ -56,7 +56,7 @@ enum { HOLD_SYNC = 32 };
 // A purple arc along the top-right edge with radial white level bars inside
 // its band, and a small mic badge. Stamped into each frame like the rings
 // (an LVGL arc over the full-screen pal costs 80-120 ms a frame).
-#define SPRITES_VOICE_RGB 0xC98BE6
+#define SPRITES_VOICE_RGB 0xBF5AF2   // system purple (iOS redesign 02; was 0xC98BE6)
 void sprites_set_voice(bool on);
 void sprites_voice_level(float level01);   // push one level sample (~10 per second)
 // Draws the same overlay into an RGB565A8 region of the 466x466 screen (for
