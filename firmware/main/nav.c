@@ -1473,11 +1473,13 @@ static void notes_tick(bool rec)
 #define CHAT_C_PAL_LIGHT 0xE8E8EA  // the same bubble in light mode
 #define CHAT_C_TIME     0x8E8E93   // timestamp and the empty-chat hint
 #define CHAT_C_DOTS     0x8E8E93   // typing indicator dots
-#define CHAT_C_GRABBER  0x9A9A9A
+#define CHAT_C_GRABBER  0xFFFFFF   // the slim home bar, white at 34% (iOS redesign 05; was a #9A9A9A grabber)
+#define CHAT_HOMEBAR_OPA 87
 #define CHAT_C_SCROLL   0xFFFFFF
 
 #define CHAT_FONT_BASE  inter_regular_26    // bubble text: Inter Regular 26, a step larger and not bold, like the laptop (owner, 11 Dec; was Medium 22)
-#define CHAT_FONT_TIME  (&inter_semibold_20)
+#define CHAT_FONT_TIME  (&inter_semibold_20)   // grey notes in the chat
+#define CHAT_FONT_STAMP (&inter_semibold_16)   // the conversation's timestamp: 16 px grey, so it stops competing (iOS redesign 05)
 #define CHAT_FONT_HINT  (&s_chat_font)
 
 // Layout (466 x 466 round glass). The column is 426 wide, x 20..446 (bubbles may clip on the round edge); the newest
@@ -1488,11 +1490,12 @@ static void notes_tick(bool rec)
 #define CHAT_LIST_W     466                              // full width: only the round glass clips your bubbles
 #define CHAT_PAD_BOTTOM CHAT_PAD_BOTTOM_MIN              // above the grabber
 #define CHAT_PAD_TOP    56                               // oldest message clears the top fade
-#define CHAT_FADE_H     44                               // black-to-clear strip at the top
+#define CHAT_FADE_H     60                               // black-to-clear strip at the top (iOS redesign 05)
+#define CHAT_BFADE_H    52                               // clear-to-black strip at the bottom, under the home bar
 #define CHAT_BUBBLE_MAX ((CHAT_COL_W - CHAT_MIC_ROOM) * 95 / 100)   // 351: long messages fit more per line, clear of the mic
-#define CHAT_PAD_H      16
+#define CHAT_PAD_H      18                               // 2 px more each side, so long replies breathe (iOS redesign 03)
 #define CHAT_PAD_V      11
-#define CHAT_LINE_GAP   0                                // extra px between wrapped lines
+#define CHAT_LINE_GAP   1                                // extra px between wrapped lines (iOS redesign 03; was 0)
 #define CHAT_GAP_SAME   5                                // same sender, stacked
 #define CHAT_GAP_GROUP  14                               // between senders
 #define CHAT_GAP_TIME   18                               // above a timestamp
@@ -1661,6 +1664,15 @@ static void chat_backdrop(bool opening)
     }
 }
 
+// the edge fades are black: dark mode only (in light mode the glass edge stays plain)
+static lv_obj_t *s_chat_fade[2], *s_chat_homebar;
+static void chat_fades_theme(void)
+{
+    if (s_chat_homebar) lv_obj_set_style_bg_color(s_chat_homebar, lv_color_hex(s_light ? 0x000000 : CHAT_C_GRABBER), 0);
+    for (int i = 0; i < 2; i++)
+        if (s_chat_fade[i]) { if (s_light) lv_obj_add_flag(s_chat_fade[i], LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(s_chat_fade[i], LV_OBJ_FLAG_HIDDEN); }
+}
+
 static void build_chat(void)
 {
     // bubble text: the built-in font, falling back to Puffs' bold 22 for the
@@ -1716,14 +1728,22 @@ static void build_chat(void)
     lv_obj_add_event_cb(s_chat_list, chat_scroll_cb, LV_EVENT_SCROLL_END, NULL);
     lv_obj_add_event_cb(s_chat_list, chat_press_cb, LV_EVENT_PRESSED, NULL);
 
-    // a short fade at the top so scrolled messages don't clip hard on the glass
-    lv_obj_t *fade = box(chat, 466, CHAT_FADE_H, 0, CHAT_C_BG);
+    // soft black fades at the top and bottom edge (iOS redesign 03/05, owner approved 12 Dec):
+    // the bubbles dissolve into the round glass instead of being cut hard. Static gradient
+    // strips that don't scroll; no blur. (The top one was hidden 9 Dec; the mockups bring it back.)
+    lv_obj_t *fade = s_chat_fade[0] = box(chat, 466, CHAT_FADE_H, 0, CHAT_C_BG);
     lv_obj_set_style_bg_grad_dir(fade, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_grad_color(fade, lv_color_hex(CHAT_C_BG), 0);
     lv_obj_set_style_bg_main_opa(fade, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_grad_opa(fade, LV_OPA_TRANSP, 0);
     lv_obj_set_pos(fade, 0, 0);
-    lv_obj_add_flag(fade, LV_OBJ_FLAG_HIDDEN);   // gone (owner, 9 Dec): the round glass is the edge
+    lv_obj_t *bfade = s_chat_fade[1] = box(chat, 466, CHAT_BFADE_H, 0, CHAT_C_BG);
+    lv_obj_set_style_bg_grad_dir(bfade, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_grad_color(bfade, lv_color_hex(CHAT_C_BG), 0);
+    lv_obj_set_style_bg_main_opa(bfade, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_grad_opa(bfade, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_grad_stop(bfade, 204, 0);   // black from 80% down
+    lv_obj_set_pos(bfade, 0, 466 - CHAT_BFADE_H);
 
     // when scrolled back from the newest, fade the bottom edge too
     s_chat_bfade = box(chat, 466, 28, 0, CHAT_C_BG);
@@ -1734,9 +1754,12 @@ static void build_chat(void)
     lv_obj_set_pos(s_chat_bfade, 0, CHAT_GRAB_Y - 28);
     lv_obj_add_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
 
-    // a grabber pill at the bottom: a drag starting down here closes the chat
-    lv_obj_t *grab = box(chat, 120, 5, 3, CHAT_C_GRABBER);
-    lv_obj_set_pos(grab, 173, 430);
+    // the home bar at the bottom (the slim bar used on every screen): a drag starting down
+    // here closes the chat
+    lv_obj_t *grab = s_chat_homebar = box(chat, 96, 5, 3, CHAT_C_GRABBER);
+    lv_obj_set_style_bg_opa(grab, CHAT_HOMEBAR_OPA, 0);
+    lv_obj_set_pos(grab, 185, 447);
+    chat_fades_theme();
     lv_obj_t *zone = box(chat, 466, 466 - CHAT_GRAB_Y, 0, 0);
     lv_obj_set_style_bg_opa(zone, LV_OPA_TRANSP, 0);
     lv_obj_set_pos(zone, 0, CHAT_GRAB_Y);
@@ -1781,7 +1804,7 @@ static void maybe_timestamp(void)
         snprintf(t, sizeof(t), "Today %d:%02d %s", h ? h : 12, tm.tm_min, tm.tm_hour < 12 ? "AM" : "PM");
     }
     lv_obj_t *row = chat_row(KIND_TIME);
-    lv_obj_t *l = label(row, CHAT_FONT_TIME, CHAT_C_TIME, t);
+    lv_obj_t *l = label(row, CHAT_FONT_STAMP, CHAT_C_TIME, t);
     lv_obj_set_width(l, LV_PCT(100));
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
 }
@@ -1832,7 +1855,7 @@ static lv_obj_t *typing_dots_c(lv_obj_t *bub, uint32_t color, bool inset);
 static lv_obj_t *typing_dots(lv_obj_t *bub) { return typing_dots_c(bub, CHAT_C_DOTS, true); }
 static lv_obj_t *typing_dots_c(lv_obj_t *bub, uint32_t color, bool inset)
 {
-    const int d = 10, gap = 6;
+    const int d = 11, gap = 7;   // the mockup's typing bubble (iOS redesign 05)
     lv_obj_t *c = lv_obj_create(bub);
     lv_obj_remove_style_all(c);
     lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
@@ -2014,7 +2037,7 @@ static void chat_restore_once(void)
             char st[48];
             stamp_text(t, st, sizeof(st));
             lv_obj_t *row = chat_row(KIND_TIME);
-            lv_obj_t *l = label(row, CHAT_FONT_TIME, s_light ? 0x8E8E93 : CHAT_C_TIME, st);
+            lv_obj_t *l = label(row, CHAT_FONT_STAMP, s_light ? 0x8E8E93 : CHAT_C_TIME, st);
             lv_obj_set_width(l, LV_PCT(100));
             lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
         }
@@ -2206,11 +2229,16 @@ static void chat_pill_cb(lv_event_t *e)
     ESP_LOGI("nav", "chat pill tapped: %s on %s", p->word, p->id);
     app_post(EV_CHAT_TAP, 0);
 }
+// The shared button (iOS redesign 09, owner approved 12 Dec): one pill, 60 px tall, 150 px wide
+// (170 alone), fully rounded, white Inter SemiBold 22; red every no, green every yes
+#define PILL_H     60
+#define PILL_W     150
+#define PILL_W_ONE 170
 static void chat_pill(lv_obj_t *row, const char *id, const char *word, uint32_t color)
 {
-    lv_obj_t *b = box(row, LV_SIZE_CONTENT, 56, 28, color);
-    lv_obj_set_style_min_width(b, 120, 0);
-    lv_obj_set_style_pad_hor(b, 26, 0);
+    lv_obj_t *b = box(row, LV_SIZE_CONTENT, PILL_H, PILL_H / 2, color);
+    lv_obj_set_style_min_width(b, PILL_W, 0);
+    lv_obj_set_style_pad_hor(b, 22, 0);
     lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(b, 8);
     lv_obj_t *l = label(b, &inter_semibold_22, 0xFFFFFF, word);
@@ -2253,6 +2281,11 @@ bool nav_chat_alert3(const char *id, const char *text, const char *no, const cha
         lv_obj_set_style_pad_column(row, 12, 0);
         if (no && *no) chat_pill(row, id, no, 0xFF453A);    // every no is red,
         if (yes && *yes) chat_pill(row, id, yes, 0x30D158); // every yes green (owner, 9 Dec)
+        if (!(ask && *ask)) {   // one or two answers (a watch's Cancel / Watch it): centred under the chat
+            lv_obj_set_width(row, CHAT_COL_W);
+            lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+            if (lv_obj_get_child_count(row) == 1) lv_obj_set_style_min_width(lv_obj_get_child(row, 0), PILL_W_ONE, 0);
+        }
         if (ask && *ask) {
             chat_pill(row, id, ask, 0x3A3A3C);   // Ask: grey
             s_alert_top = top;
@@ -2263,6 +2296,8 @@ bool nav_chat_alert3(const char *id, const char *text, const char *no, const cha
             for (uint32_t k = 0; k < lv_obj_get_child_count(row); k++) {
                 lv_obj_set_style_min_width(lv_obj_get_child(row, k), 90, 0);
                 lv_obj_set_style_pad_hor(lv_obj_get_child(row, k), 18, 0);
+                lv_obj_set_height(lv_obj_get_child(row, k), 56);          // the alert's answers keep their look
+                lv_obj_set_style_radius(lv_obj_get_child(row, k), 28, 0);
             }
         }
     }
@@ -3554,6 +3589,7 @@ static void theme_apply_all(void)
         }
     }
     if (s_chat_list) lv_obj_set_style_bg_color(s_chat_list, lv_color_hex(s_light ? 0x000000 : CHAT_C_SCROLL), LV_PART_SCROLLBAR);
+    chat_fades_theme();
     if (s_theme_label) lv_label_set_text(s_theme_label, s_light ? "Light" : "Dark");
     if (s_settings) lv_obj_set_style_bg_color(s_settings, lv_color_hex(s_light ? 0xF2F2F7 : 0x000000), 0);   // iOS grouped grey
     sprites_set_light(s_light);   // pal video on white, when the pal has it

@@ -6,6 +6,7 @@
 // avatar_set_body_image() without touching the state logic.
 #pragma once
 #include <stdint.h>
+#include <stddef.h>
 #include "lvgl.h"
 #include "app.h"
 
@@ -17,10 +18,11 @@ void avatar_cover(bool covered);   // a panel covers home: hide the fox
 // pal frame on screen to take.
 bool avatar_pal_blur(uint16_t *dst, int side);
 bool avatar_pal_blur_keep(uint16_t *dst, int side, int keep);   // keep: light left, of 256
-void avatar_set_status(const char *text);  // small text near the bottom; NULL hides it
+void avatar_set_status(const char *text);  // a dark capsule near the bottom (title, grey line); NULL hides it
+void avatar_status_split(const char *text, char *title, size_t tn, char *sub, size_t sn);   // the capsule's two lines
 void avatar_tick(void);                    // call ~10x per second (timer, level ring, voice bars)
-// Quick ask on home, after BOOT is let go: a "One sec..." bubble by the pal
-// and the words heard so far at the bottom. heard may be NULL or empty.
+// Quick ask on home, after BOOT is let go: the chat's typing bubble in Puffs' place
+// and your words in blue above it, in the chat's column. heard may be NULL or empty.
 void avatar_talk_wait(const char *heard);
 void avatar_talk_heard(const char *heard); // the Mac's transcript replaces the rough caption
 void avatar_talk_reply(const char *text); // the answer, on home (replies not in chat), all at once if no word timings
@@ -29,9 +31,9 @@ void avatar_reply_reset(void);             // a new ask: forget the last answer
 bool avatar_reply_busy(void);              // words still to appear
 void avatar_reply_flush(void);
 void avatar_talk_fly_away(void);
-// The Watching badge is up at (left_x, mid_y): the battery % sits left of it on
-// that line; with no badge it goes back to the middle at the top.
-void avatar_badge_beside(bool badge, int left_x, int mid_y);
+// The Watching badge (shown or not): the battery % and the badge make one row,
+// centred at the top of home (iOS redesign 01); avatar.c places both.
+void avatar_badge_beside(lv_obj_t *badge, bool shown);
 void avatar_set_incognito(bool on);         // the small hat-and-glasses beside the battery           // swipe up: the bubbles fly off the top, then clear
 void avatar_set_battery(int percent, bool charging);   // the small number at the top of home             // show every word now (voice interrupted)
 void avatar_talk_clear(void);              // the reply arrived (the chat slides down), or it failed

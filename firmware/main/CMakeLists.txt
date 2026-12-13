@@ -22,7 +22,7 @@ idf_component_register(
         "voices.c"
         "watch.c" "music.c" "music_logic.c" "sonos_parse.c" "sonos_direct.c" "icon_music.c" "app_icons.c" "weather_card.c" "inter_regular_80_num.c"
         "mww.cc"
-        "mac_status.c"
+        "mac_status.c" "status_text.c"
         "sprites.c"
         "nav.c"
         "gesture_physics.c"

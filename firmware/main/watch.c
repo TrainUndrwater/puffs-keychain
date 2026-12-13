@@ -279,7 +279,6 @@ static lv_obj_t *box(lv_obj_t *parent, int w, int h, int radius, uint32_t color)
     return o;
 }
 
-static void at(lv_obj_t *o, int cx, int cy) { lv_obj_align(o, LV_ALIGN_CENTER, cx - 233, cy - 233); }
 static void hide(lv_obj_t *o, bool h) { if (o) { if (h) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); } }
 
 // pressed: shrinks to ~92%, springs back on release (owner 9 Dec)
@@ -414,19 +413,19 @@ void watch_propose(const char *id, const char *heard, const char *plan)
 
 // a reply's email draft is shown and changed in Messages (main.c); nothing to open here
 // ------------------------------------------------------------------ badge
-#define BADGE_X 233   // on the screen's centre line (owner, 11 Dec 8:12; was 206, left of it), the battery % beside it
-#define BADGE_Y 39    // the battery % sits on this line, left of it (avatar_badge_beside)
+// The badge and the battery % are one centred row at the top of home (iOS redesign 01, owner
+// approved 12 Dec; avatar_badge_beside places both): 48 px, its number in SemiBold 26
+#define BADGE_D 48
 static void badge_cb(lv_event_t *e) { (void)e; open_alert_stack(); }
 
 static void build_badge(void)
 {
     // at the top, the arc's width, as far past the arc's top end as the old mic sat past its lower end (owner, 9 Dec)
-    s_badge = box(lv_layer_top(), 54, 54, LV_RADIUS_CIRCLE, COL_ORANGE);
-    at(s_badge, BADGE_X, BADGE_Y);
+    s_badge = box(lv_layer_top(), BADGE_D, BADGE_D, LV_RADIUS_CIRCLE, COL_ORANGE);
     lv_obj_add_flag(s_badge, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_ext_click_area(s_badge, 15);   // ~84 px to touch
+    lv_obj_set_ext_click_area(s_badge, 18);   // ~84 px to touch
     lv_obj_add_event_cb(s_badge, badge_cb, LV_EVENT_CLICKED, NULL);
-    s_badge_n = label(s_badge, &inter_bold_28, 0xFFFFFF, "0");
+    s_badge_n = label(s_badge, &inter_semibold_26, 0xFFFFFF, "0");
     lv_obj_center(s_badge_n);
     hide(s_badge, true);
 }
@@ -434,7 +433,9 @@ static void build_badge(void)
 bool watch_badge_hit(int x, int y)
 {
     if (!s_badge || lv_obj_has_flag(s_badge, LV_OBJ_FLAG_HIDDEN)) return false;
-    int dx = x - BADGE_X, dy = y - BADGE_Y;
+    lv_area_t a;
+    lv_obj_get_coords(s_badge, &a);   // wherever the centred row put it
+    int dx = x - (a.x1 + a.x2) / 2, dy = y - (a.y1 + a.y2) / 2;
     return dx * dx + dy * dy < 42 * 42;
 }
 
@@ -455,19 +456,7 @@ static int s_list_page;   // 0: the list, 1: Watching settings, 2: one watch
 static int s_sel;         // the watch on page 2
 static bool s_sheet_drag;   // a finger-tracked swipe already handled this touch
 static void list_fill(void);
-static void list_row_cb(lv_event_t *e)   // an alert: just that one, answered in Messages
-{
-    int i = (int)(intptr_t)lv_event_get_user_data(e);
-    watch_open_card(i);
-}
-static void watch_row_cb(lv_event_t *e)   // a watch: its page, with Pause and Delete
-{
-    s_sel = (int)(intptr_t)lv_event_get_user_data(e);
-    s_list_page = 2;
-    ESP_LOGI(TAG, "watch page: %d", s_sel);
-    list_fill();
-    lv_obj_scroll_to_y(s_list, 0, LV_ANIM_OFF);
-}
+__attribute__((unused))   // no row any more (iOS redesign 10): new watches are set up by asking Puffs
 static void new_watch_cb(lv_event_t *e)   // set up in Messages: say what to watch
 {
     (void)e;
@@ -592,23 +581,6 @@ static lv_obj_t *two_lines(lv_obj_t *r, int x, const char *name, const char *sub
     }
     return l;
 }
-// a watch: its title, then up to two grey lines under it; the row grows to fit
-static void watch_lines(lv_obj_t *r, int x, const char *name, const char *sub, int w)
-{
-    int th = lv_font_get_line_height(&inter_regular_28), sh = lv_font_get_line_height(&inter_semibold_16);
-    lv_obj_t *l = label(r, &inter_regular_28, 0xECECEC, name);
-    lv_obj_set_size(l, w, th);
-    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_align(l, LV_ALIGN_TOP_LEFT, x, 10);
-    lv_obj_t *s2 = label(r, &inter_semibold_16, 0x8A8A8A, sub ? sub : "");
-    lv_obj_set_width(s2, w);
-    lv_obj_update_layout(s2);
-    int lines = lv_obj_get_height(s2) > sh + 2 ? 2 : 1;
-    lv_obj_set_height(s2, sh * lines);
-    lv_label_set_long_mode(s2, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_align(s2, LV_ALIGN_TOP_LEFT, x, 10 + th + 2);
-    lv_obj_set_height(r, 10 + th + 2 + sh * lines + 12);
-}
 static void chevron(lv_obj_t *r)
 {
     lv_obj_t *c = label(r, &lv_font_montserrat_22, 0x6A6A6A, LV_SYMBOL_RIGHT);
@@ -648,6 +620,7 @@ static void every_cycle_cb(lv_event_t *e)
 // one sideways: it follows the finger over red with a bin; let go past half its width
 // and it flies off, is cleared, and the cards below slide up; under half it springs back.
 #define CARD_W   386   // x 40..426, the mockup's column
+#define WC_W     434   // the Watching app's rows: x 16..450, clipped by the round glass
 #define CARD_GAP UI_CARD_GAP   // the card library's gap (owner approved, 13 Dec; was 16)
 #define COL_DEL  0xFF3B30
 static struct { lv_obj_t *c; lv_point_t p0; int dx; bool h, v; ui_drag_t g; } s_cd;
@@ -806,6 +779,134 @@ static void card_cb(lv_event_t *e)
     }
 }
 static void card_free_cb(lv_event_t *e) { free(lv_event_get_user_data(e)); }
+
+// ---- the Watching app's rows (iOS redesign 10): each watch is a card from the shared library,
+// with its source chip, title, latest result and a 46 px pause / play button; paused ones go
+// grey and say "Paused". Swipe one left over red to delete it, with the alert cards' own
+// drag code (card_x, card_fly: the card follows the finger, then flies off or springs back).
+#define WC_BTN 46
+static void list_fill_async(void *u) { (void)u; list_fill(); }
+static int watch_index(const char *id)   // s_mu held
+{
+    for (int i = 0; i < s_d.nw; i++) if (!strcmp(s_d.watches[i].id, id)) return i;
+    return -1;
+}
+static void wpause_cb(lv_event_t *e)   // the row's pause / play button, after its squish
+{
+    const char *id = lv_event_get_user_data(e);
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    int i = id ? watch_index(id) : -1;
+    xSemaphoreGive(s_mu);
+    if (i < 0) return;
+    s_sel = i;
+    pause_cb(NULL);   // the same as the watch's own page: shown at once, the Mac told
+}
+static void wcard_delete(const char *id)
+{
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    int i = watch_index(id);
+    if (i >= 0) {
+        memmove(&s_d.watches[i], &s_d.watches[i + 1], (s_d.nw - i - 1) * sizeof(wwatch_t));
+        s_d.nw--;
+    }
+    xSemaphoreGive(s_mu);
+    if (i < 0) return;
+    s_d.fresh = true;   // laid out again once the rest have slid up
+    ESP_LOGI(TAG, "watch %s: swiped away, deleted", id);
+    post_job(J_ACT, id, "stop");
+}
+static void wcard_cb(lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_obj_t *c = lv_event_get_current_target(e);
+    lv_indev_t *in = lv_indev_active();
+    lv_point_t p = {0, 0};
+    if (in) lv_indev_get_point(in, &p);
+    if (code == LV_EVENT_PRESSED) {
+        s_cd.c = c;
+        s_cd.p0 = p;
+        s_cd.dx = 0;
+        s_cd.h = s_cd.v = false;
+        ui_drag_begin(&s_cd.g, p.x);
+        s_card_busy = true;
+        ui_press_squeeze(c, true);
+    } else if (code == LV_EVENT_PRESSING && s_cd.c == c) {
+        int dx = ui_drag_move(&s_cd.g, p.x), dy = p.y - s_cd.p0.y;
+        if (!s_cd.h && !s_cd.v) {
+            if (dx < -12 && -dx > LV_ABS(dy)) {
+                s_cd.h = true;   // to the left: the card is ours, the list doesn't scroll under it
+                lv_obj_remove_flag(s_list, LV_OBJ_FLAG_SCROLLABLE);
+                ui_press_reset(c);
+            } else if (LV_ABS(dy) > 12 || LV_ABS(dx) > 12) {
+                s_cd.v = true;   // a scroll of the list (or a swipe right: back)
+                ui_press_squeeze(c, false);
+            }
+        }
+        if (s_cd.h) {
+            s_cd.dx = dx < 0 ? dx : 0;   // left only
+            card_x(c, s_cd.dx);
+        }
+    } else if ((code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) && s_cd.c == c) {
+        lv_obj_add_flag(s_list, LV_OBJ_FLAG_SCROLLABLE);
+        if (!s_cd.h) { ui_press_squeeze(c, false); s_card_busy = false; return; }
+        int go = ui_drag_release(&s_cd.g, p.x, WC_W, 12);
+        if (go < 0) {
+            wcard_delete(lv_obj_get_user_data(c));
+            s_clear_id[0] = 0;   // nothing for the alert code to clear: it only slides the rest up
+            card_fly(c, s_cd.dx, -520, true);
+        } else card_fly(c, s_cd.dx, 0, false);
+    } else if (code == LV_EVENT_CLICKED && s_cd.c == c && !s_cd.h && !s_cd.v) {
+        s_card_busy = false;
+        xSemaphoreTake(s_mu, portMAX_DELAY);
+        int i = watch_index(lv_obj_get_user_data(c));
+        xSemaphoreGive(s_mu);
+        if (i < 0) return;
+        s_sel = i;   // its page, with what it looks for, Pause and Delete (as before)
+        s_list_page = 2;
+        ESP_LOGI(TAG, "watch page: %d", s_sel);
+        lv_async_call(list_fill_async, NULL);   // not inside the card's own event
+    }
+}
+static void wcard(lv_obj_t *parent, const wwatch_t *w, int i)   // s_mu held
+{
+    (void)i;
+    lv_obj_t *slot = box(parent, WC_W, LV_SIZE_CONTENT, 0, 0);   // the red with its bin, under the card
+    lv_obj_set_style_bg_opa(slot, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_margin_bottom(slot, CARD_GAP, 0);
+    lv_obj_add_flag(slot, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_obj_t *rv = box(slot, 0, 0, UI_CARD_RADIUS, COL_DEL);
+    lv_obj_add_flag(rv, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
+    lv_obj_t *bin = label(rv, &lv_font_montserrat_28, 0xFFFFFF, LV_SYMBOL_TRASH);
+    lv_obj_align(bin, LV_ALIGN_RIGHT_MID, -24, 0);
+    lv_obj_t *c = ui_card_create(slot, WC_W);
+    lv_obj_set_style_margin_bottom(c, 0, 0);   // the slot keeps the gap
+    lv_obj_remove_flag(c, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);   // a sideways drag is the card's
+    // the source chip: Watching's indigo with its eye (the Mac doesn't say a watch's source yet)
+    lv_obj_t *chip = box(ui_card_lead(c), 34, 34, 9, 0x5E5CE6);
+    lv_obj_set_style_bg_opa(chip, w->paused ? 115 : LV_OPA_COVER, 0);   // 45% when paused
+    lv_obj_add_flag(chip, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_align(chip, LV_ALIGN_CENTER, 6, 0);
+    lv_obj_t *eye = label(chip, &lv_font_montserrat_20, 0xFFFFFF, LV_SYMBOL_EYE_OPEN);
+    lv_obj_center(eye);
+    ui_card_set_main(c, w->title);
+    ui_card_set_sub(c, w->paused ? "Paused" : (*w->status ? w->status : w->line));
+    if (w->paused) lv_obj_set_style_text_color(ui_card_main_label(c), lv_color_hex(UI_CARD_SUB_COL), 0);
+    ui_card_set_trail(c, WC_BTN + 18);
+    lv_obj_t *b = box(c, WC_BTN, WC_BTN, LV_RADIUS_CIRCLE, 0x2C2C2E);   // pause / play
+    lv_obj_align(b, LV_ALIGN_RIGHT_MID, -18, 0);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(b, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_ext_click_area(b, 12);
+    lv_obj_t *g = label(b, &lv_font_montserrat_20, 0xFFFFFF, w->paused ? LV_SYMBOL_PLAY : LV_SYMBOL_PAUSE);
+    lv_obj_center(g);
+    char *id = strdup(w->id), *id2 = strdup(w->id);
+    lv_obj_set_user_data(c, id);
+    lv_obj_add_event_cb(c, card_free_cb, LV_EVENT_DELETE, id);
+    lv_obj_add_event_cb(c, wcard_cb, LV_EVENT_ALL, NULL);
+    ui_press_add_then(b, wpause_cb, id2);
+    lv_obj_add_event_cb(b, card_free_cb, LV_EVENT_DELETE, id2);
+}
+
 // The card as the approved mockup draws it (owner, 11 Dec 10:26, values 1:1 on the 466 px
 // screen): a header row with a 22 px line icon in the kind's colour, the source and the
 // time; under it the alert's words, Inter Regular 20, two lines at most.
@@ -1028,68 +1129,23 @@ static void list_fill(void)
         }
         for (int i = 0; i < s_d.n; i++) alert_card(s_list, &s_d.items[i]);
     } else if (s_list_page == 0) {
+        // the Watching app manages your watches only (iOS redesign 10, owner approved 12 Dec):
+        // alerts live in the Alerts list and new watches are set up in Messages
         page_title(s_list, "Watching", false);
-        snprintf(t, sizeof(t), "WAITING ON YOU - %d", s_d.count);
-        caption(s_list, t);
-        if (s_d.n == 0) {
+        if (s_d.nw == 0) {
             lv_obj_t *r = row(s_list, 64);
-            two_lines(r, W_PAD + 4, "Nothing right now", NULL, 400);
+            two_lines(r, W_PAD + 4, "Nothing yet", NULL, 400);
             lv_obj_set_style_text_color(lv_obj_get_child(r, 0), lv_color_hex(0x8A8A8A), 0);
         }
-        for (int i = 0; i < s_d.n; i++) {
-            witem_t *w = &s_d.items[i];
-            lv_obj_t *r = row(s_list, 72);
-            lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_add_event_cb(r, list_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-            lv_obj_t *dot = box(r, 10, 10, LV_RADIUS_CIRCLE, 0xFF9F0A);
-            lv_obj_align(dot, LV_ALIGN_LEFT_MID, W_PAD + 10, 0);
-            snprintf(t, sizeof(t), "%s - %s", w->source, age_text(w->age, a, sizeof(a)));
-            two_lines(r, W_PAD + 46, w->title, t, 340);
-            chevron(r);
-        }
-        // your own watches (owner, 9 Dec): grey dots, the latest in grey, then + New watch
-        snprintf(t, sizeof(t), "KEEPING AN EYE ON - %d", s_d.nw);
-        caption(s_list, t);
-        for (int i = 0; i < s_d.nw; i++) {
-            wwatch_t *w = &s_d.watches[i];
-            lv_obj_t *r = row(s_list, 72);
-            lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_add_event_cb(r, watch_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-            char ln[112];
-            snprintf(ln, sizeof(ln), "%s%s", w->paused ? "Paused - " : "", w->line);
-            watch_lines(r, W_PAD + 46, w->title, ln, 300);
-            lv_obj_t *dot = box(r, 10, 10, LV_RADIUS_CIRCLE, w->paused ? 0x3A3A3C : 0x8E8E93);   // level with the title
-            lv_obj_align(dot, LV_ALIGN_TOP_LEFT, W_PAD + 10, 10 + (lv_font_get_line_height(&inter_regular_28) - 10) / 2);
-            chevron(r);
-        }
-        {
-            lv_obj_t *r = row(s_list, 64);
-            lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_add_event_cb(r, new_watch_cb, LV_EVENT_CLICKED, NULL);
-            lv_obj_t *ic = label(r, &lv_font_montserrat_28, 0x0A84FF, LV_SYMBOL_PLUS);
-            lv_obj_align(ic, LV_ALIGN_LEFT_MID, W_PAD + 2, 0);
-            lv_obj_t *l = label(r, &inter_regular_28, 0x0A84FF, "New watch");
-            lv_obj_align(l, LV_ALIGN_LEFT_MID, W_PAD + 46, 0);
-        }
-        if (s_d.nd) {
-            caption(s_list, "DRAFTS");
-            for (int i = 0; i < s_d.nd; i++) {
-                wdraft_t *d = &s_d.drafts[i];
-                lv_obj_t *r = row(s_list, 72);
-                lv_obj_t *ic = label(r, &lv_font_montserrat_28, W_ICON, LV_SYMBOL_ENVELOPE);
-                lv_obj_align(ic, LV_ALIGN_LEFT_MID, W_PAD, 0);
-                snprintf(t, sizeof(t), "to %s - %s - %s", d->to, d->done ? "ready to send" : "in drafts", age_text(d->age, a, sizeof(a)));
-                two_lines(r, W_PAD + 46, d->title, t, 360);
-            }
-        }
-        lv_obj_t *r = row(s_list, 72);
-        lv_obj_set_style_margin_top(r, 10, 0);
+        for (int i = 0; i < s_d.nw; i++) wcard(s_list, &s_d.watches[i], i);
+        lv_obj_t *f = label(s_list, &inter_semibold_16, 0x98989F, "Ask Puffs to watch something");
+        lv_obj_set_style_margin_top(f, 4, 0);
+        // the sources page (a Settings page, kept as it is): reached from here, as before
+        lv_obj_t *r = row(s_list, 64);
         lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(r, list_page_cb, LV_EVENT_CLICKED, (void *)(intptr_t)1);
-        lv_obj_t *ic = label(r, &lv_font_montserrat_28, W_ICON, LV_SYMBOL_SETTINGS);
-        lv_obj_align(ic, LV_ALIGN_LEFT_MID, W_PAD, 0);
-        two_lines(r, W_PAD + 46, "Watching settings", NULL, 300);
-        chevron(r);
+        lv_obj_t *l = label(r, &inter_semibold_16, 0x0A84FF, "Sources");
+        lv_obj_center(l);
     } else if (s_list_page == 2) {   // one watch: what it looks for, how it's going, Pause and Delete
         if (s_sel >= s_d.nw) { s_list_page = 0; xSemaphoreGive(s_mu); list_fill(); return; }
         wwatch_t *w = &s_d.watches[s_sel];
@@ -1331,7 +1387,7 @@ void watch_tick(void)
         shown_count = n;
     }
     hide(s_badge, n == 0 || !nav_on_home() || s_view != W_NONE);
-    avatar_badge_beside(!lv_obj_has_flag(s_badge, LV_OBJ_FLAG_HIDDEN), BADGE_X - 27, BADGE_Y);
+    avatar_badge_beside(s_badge, !lv_obj_has_flag(s_badge, LV_OBJ_FLAG_HIDDEN));
     hide(s_tile_badge, n == 0);
     if (fresh && s_view == W_LIST && !s_card_busy) list_fill();
     else if (fresh && s_view == W_LIST) s_d.fresh = true;   // after the card under the finger settles

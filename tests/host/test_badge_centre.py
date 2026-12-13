@@ -1,25 +1,41 @@
-"""The orange alert badge on home sits on the screen's vertical centre line
-(owner, 11 Dec 8:12, with a photo: it was at x 206, left of centre)."""
-import re
+"""The status group at the top of home (iOS redesign 01, owner approved 12 Dec, 10:12 PM;
+replaces the 11 Dec 8:12 rule that put the badge alone on the centre line): the Silent hat,
+the battery % in SemiBold 20 and the 48 px orange badge are one row, centred on the screen's
+middle line, mid line y 64 (y 40..88), so the listening arc shows above it."""
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+AVATAR = (ROOT / "firmware/main/avatar.c").read_text()
+WATCH = (ROOT / "firmware/main/watch.c").read_text()
 
 
-class BadgeCentreTest(unittest.TestCase):
-    def test_badge_on_centre_line(self):
-        watch = (ROOT / "firmware/main/watch.c").read_text()
-        x = int(re.search(r"#define BADGE_X (\d+)", watch).group(1))
-        self.assertLessEqual(abs(x - 466 // 2), 1)
-        build = watch[watch.index("static void build_badge"):]
-        self.assertIn("at(s_badge, BADGE_X, BADGE_Y);", build[:600])   # at() places by the centre
-        self.assertIn("int dx = x - BADGE_X", watch)                     # and the touch target follows it
+def body(src, start, n=1400):
+    return src[src.index(start):][:n]
 
-    def test_battery_left_of_it(self):
-        avatar = (ROOT / "firmware/main/avatar.c").read_text()
-        beside = avatar[avatar.index("void avatar_badge_beside"):]
-        self.assertIn("LV_ALIGN_TOP_RIGHT, -(466 - (left_x - 10))", beside[:700])   # right edge 10 px left of the badge
+
+class StatusGroupTest(unittest.TestCase):
+    def test_row_is_centred(self):
+        place = body(AVATAR, "static void status_place(void)\n{")
+        self.assertIn("int left = 233 - (bw + gap + gw) / 2;", place)            # the whole row on the centre line
+        self.assertIn("lv_obj_set_pos(s_batt, left, STATUS_MID_Y - bh / 2);", place)
+        self.assertIn("lv_obj_set_pos(s_status_badge, left + bw + gap, STATUS_MID_Y - gh / 2);", place)
+        self.assertIn("#define STATUS_MID_Y     64", AVATAR)
+        self.assertIn("#define STATUS_BADGE_GAP 12", AVATAR)
+
+    def test_sizes(self):
+        self.assertIn("s_batt_n = label(s_batt, &inter_semibold_20, STATUS_GREY);", AVATAR)   # 20 px, was 16
+        self.assertIn("#define BADGE_D 48", WATCH)                                            # was 54
+        self.assertIn("s_badge_n = label(s_badge, &inter_semibold_26, 0xFFFFFF, \"0\");", WATCH)
+        self.assertIn("lv_obj_set_ext_click_area(s_badge, 18);", WATCH)                       # still ~84 px to touch
+
+    def test_badge_placed_with_the_battery(self):
+        self.assertIn("avatar_badge_beside(s_badge, !lv_obj_has_flag(s_badge, LV_OBJ_FLAG_HIDDEN));", WATCH)
+        hit = body(WATCH, "bool watch_badge_hit(int x, int y)", 500)
+        self.assertIn("lv_obj_get_coords(s_badge, &a);", hit)                                 # the touch follows it
+        # the battery's width changes (9% / 82%): the row is laid out again each time
+        self.assertIn("status_place();", body(AVATAR, "void avatar_set_battery(int percent, bool charging)"))
+        self.assertIn("status_place();", body(AVATAR, "void avatar_set_incognito(bool on)", 500))
 
 
 if __name__ == "__main__":

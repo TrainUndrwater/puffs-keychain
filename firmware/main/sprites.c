@@ -322,25 +322,20 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 
 // ------------------------------------------------------------ voice arc
 //
-// Listening: a purple band along the top-right edge (12..78 degrees, round
-// ends), radial white level bars inside it (newest at the top, scrolling
-// down the arc), and a small purple mic badge inside the arc. Everything is
-// plain pixel writes; the bars stay inside the band, so repainting the band
-// each frame wipes the old bars.
-// Tightened to Muse's proportions (owner 9 Dec): slim, on the rim, a shorter
-// sweep that stays off the face, smaller dots, a small mic circle at 3 o'clock.
-#define V_A0      (22.0f * (float)M_PI / 180.0f)
-#define V_A1      (72.0f * (float)M_PI / 180.0f)   // 50 deg, turned 8 deg down the rim to keep the gap below the top-centre badge
-#define V_BAND    54        // band width, px: the orange badge's size (owner, 9 Dec)
-#define V_INSET   5         // outer edge, px in from the glass (was 12)
+// Listening (iOS redesign 02, owner approved 12 Dec 10:12 PM): a slim purple band on the rim
+// running the full 10 to 2 o'clock across the top, round ends, 25 short white equaliser bars
+// inside it with their own shadows, and the soft drop shadow under the band. Still the only
+// listening signal. Everything is plain pixel writes; the bars stay inside the band, so
+// repainting the band each frame wipes the old bars.
+// (was, 9 Dec: a 54 px band at the top right, 22..72 degrees, seven fat dots)
+#define V_A0      (30.0f * (float)M_PI / 180.0f)    // 2 o'clock
+#define V_A1      (150.0f * (float)M_PI / 180.0f)   // 10 o'clock
+#define V_BAND    30        // band width, px (mockup 02: 30 px)
+#define V_INSET   4         // outer edge, px in from the glass (the band's middle on r 214)
 #define V_BARS    13        // level history (the newest drives the bars)
-#define V_FAT     7         // a row of seven dots, like Muse
-#define V_BADGE_R 27        // mic circle, 54 px: the same as the orange badge (owner, 9 Dec)
-#define V_MIC_K   1.08f     // mic glyph scale, in step with the bigger circle
-// badge centre: on the band's middle line, 9 degrees below 3 o'clock (just under the arc's end)
-// mic: its own circle, inside the rim just under the band's lower end (Muse)
-#define V_BADGE_A  (12.0f * (float)M_PI / 180.0f)
-#define V_BADGE_RR 190.0f   // distance from the centre
+#define V_FAT     25        // short equaliser bars across the band
+#define V_BAR_SPAN (108.0f * (float)M_PI / 180.0f)   // the bars run 54 degrees either side of 12
+#define V_MIC_K   1.08f     // (the mic glyph, still used by buttons)
 static volatile bool s_voice_on;
 static uint8_t s_vhist[V_BARS];          // newest first, 0..255
 static volatile int s_vhead;
@@ -404,21 +399,22 @@ void sprites_mic_glyph_render(uint16_t *rgb, uint8_t *alpha, int size, float sca
     vmic_s(&t, size / 2.0f, size / 2.0f + scale, 0xFFFF, scale);
 }
 
-// the purple band with its round ends
+// the purple band with its round ends: the annulus between ri and R, cut to the angles
+// V_A0..V_A1 (up is positive), row by row; across the top it is one span, lower down two
 static void voice_band(const vtarget_t *t, float cx, float cy, float R, uint16_t purple)
 {
     float ri = R - V_BAND, rm = R - V_BAND / 2.0f;
-    float t0 = tanf(V_A0), t1 = tanf(V_A1);
-    // band, row by row: annulus span on the right, cut to the angle range
+    float t0 = tanf(V_A0), t1 = tanf(V_A1);   // t1 < 0: the left end
     for (int y = (int)(cy - R); y < (int)(cy - ri * sinf(V_A0)) + 1; y++) {
         float dy = cy - (y + 0.5f);   // up is positive
         if (dy <= 0 || dy > R) continue;
         float xo = sqrtf(R * R - dy * dy);
         float xi = dy < ri ? sqrtf(ri * ri - dy * dy) : 0;
-        float lo = dy / t1, hi = dy / t0;   // angle <= 78, angle >= 12
-        if (xi > lo) lo = xi;
-        if (xo < hi) hi = xo;
-        if (lo < hi) vput_span(t, y, (int)lroundf(cx + lo), (int)lroundf(cx + hi), purple);
+        float lo = dy / t1, hi = dy / t0;   // inside the angle range: lo <= x <= hi
+        float a0 = fmaxf(-xo, lo), a1 = fminf(-xi, hi), b0 = fmaxf(xi, lo), b1 = fminf(xo, hi);
+        if (xi == 0 && a1 >= b0) { a1 = b1; b0 = b1; }   // one span across the top
+        if (a0 < a1) vput_span(t, y, (int)lroundf(cx + a0), (int)lroundf(cx + a1), purple);
+        if (b0 < b1) vput_span(t, y, (int)lroundf(cx + b0), (int)lroundf(cx + b1), purple);
     }
     // round ends
     vdisc(t, cx + rm * cosf(V_A0), cy - rm * sinf(V_A0), V_BAND / 2.0f, purple);
@@ -432,14 +428,14 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     uint16_t white = 0xFFFF;
     float ri = R - V_BAND, rm = R - V_BAND / 2.0f;
     voice_band(t, cx, cy, R, purple);
-    // fat radial bars inside the band, each a spring chasing the voice level
-    // with its own weight. Calmer since 10 Dec (owner: "a bit extreme and
-    // super reactive"): the level goes through an envelope (60 ms attack,
-    // 200 ms release), the springs are nearly critically damped (no
-    // overshoot), the wiggle is small and slow, and bars travel ~65% as far.
+    // short radial bars inside the band, each a spring chasing the voice level with its
+    // own weight (the mockup's resting shape: low at the ends, tallest near the middle).
+    // Calm, as since 10 Dec (owner: "a bit extreme and super reactive"): the level goes
+    // through an envelope (60 ms attack, 200 ms release), the springs are nearly critically
+    // damped, the wiggle is small and slow.
     static float pos[V_FAT], vel[V_FAT], env;
     static int64_t last_us;
-    static const float weight[V_FAT] = { 0.7f, 0.85f, 0.95f, 1.0f, 0.9f, 0.8f, 0.7f };
+    static const uint8_t shape[V_FAT] = { 3, 5, 8, 6, 10, 14, 9, 12, 16, 11, 7, 13, 17, 12, 8, 15, 10, 6, 11, 14, 9, 5, 7, 4, 3 };
     int64_t now = esp_timer_get_time();
     float dt = last_us ? (now - last_us) / 1e6f : 0.03f;
     last_us = now;
@@ -447,28 +443,27 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     float raw = s_vhist[s_vhead] / 255.0f;
     env += (raw - env) * (1.0f - expf(-dt / (raw > env ? 0.06f : 0.20f)));
     float lvl = env;
-    float bar_r = 5.0f;                                   // 10 px dots for the thicker band, round ends
+    float bar_r = 2.5f;                                   // 5 px wide, round ends
     float bar_hl[V_FAT];
     float maxhl = V_BAND / 2.0f - bar_r - 2.0f;           // stays inside the band
     for (int i = 0; i < V_FAT; i++) {
-        // a little per-bar wiggle so equal levels don't look like one block
-        float wig = 0.07f * sinf(now / 1e6f * (3.5f + 1.1f * i) + i);   // a gentle sway
-        float target = lvl * weight[i] + (lvl > 0.05f ? wig : 0);
+        float weight = 0.35f + 0.65f * shape[i] / 17.0f;
+        float wig = 0.07f * sinf(now / 1e6f * (3.5f + 0.37f * i) + i);   // a gentle sway
+        float target = lvl * weight + (lvl > 0.05f ? wig : 0);
         if (target < 0) target = 0;
-        for (float left = dt; left > 0; left -= 0.004f) {  // stiff, under-damped: bouncy
+        for (float left = dt; left > 0; left -= 0.004f) {
             float h = left < 0.004f ? left : 0.004f;
             vel[i] += (-420.0f * (pos[i] - target) - 34.0f * vel[i]) * h;   // ~0.83 of critical damping
             pos[i] += vel[i] * h;
         }
         float p = pos[i] < 0 ? 0 : pos[i] > 1.15f ? 1.15f : pos[i];
-        float hl = 1.0f + p * maxhl * 0.65f / 1.15f;   // ~65% of the old travel
-        bar_hl[i] = hl;
+        bar_hl[i] = 0.5f + p * (maxhl - 0.5f) / 1.15f;   // a dot at rest, up to the band's edge
     }
     // the bars; no shadow of their own (owner, 13 Dec: one soft shadow under the whole arc, below)
     for (int i = 0; i < V_FAT; i++) {
-        float a = V_A1 - (V_A1 - V_A0) * (i + 1.0f) / (V_FAT + 1.0f);
+        float a = (float)M_PI / 2 + V_BAR_SPAN / 2 - V_BAR_SPAN * i / (V_FAT - 1.0f);   // left to right
         float ca = cosf(a), sa = sinf(a), hl = bar_hl[i];
-        // keep every dot of the bar at least 3 px inside the purple band
+        // keep every dot of the bar at least 2 px inside the purple band
         float rlo = ri + bar_r + 2.0f, rhi = R - bar_r - 2.0f;
         for (float r = rm - hl; r <= rm + hl; r += 1.0f) {
             float rr = r < rlo ? rlo : r > rhi ? rhi : r;
@@ -479,12 +474,13 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     (void)vmic;
 }
 
-// The arc as one small image on the top layer, over the pal at the top-right
-// rim, redrawn ~30 times a second while listening.
-#define VO_X 248
+// The arc as one image on the top layer, across the top of the rim, redrawn ~30 times a
+// second while listening. 446 x 172 RGB565A8 (~225 KB in PSRAM, was 218 x 222, ~142 KB):
+// the band reaches y 141 at its round ends; the wide soft shadow (13 Dec) ~2 sigma past it.
+#define VO_X 10
 #define VO_Y 0
-#define VO_W (466 - VO_X)
-#define VO_H 222
+#define VO_W (466 - 2 * VO_X)
+#define VO_H 172
 static lv_obj_t *s_vo;
 static uint8_t *s_vo_buf;
 static lv_image_dsc_t s_vo_dsc;
