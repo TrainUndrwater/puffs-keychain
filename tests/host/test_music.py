@@ -844,3 +844,29 @@ class HomeOnlyForMusic(unittest.TestCase):
         self.assertEqual(tick.count("music_paused_since(s_paused_since, s_d->now.state, now_ms());"), 2)
         self.assertNotIn("else if (s_paused_since < 0) s_paused_since = now_ms();", src)
         self.assertIn('s_d->now.container : s_d->now.title', body("static void snooze_what(char *w, size_t n)   //"))   # playlist, not track
+
+
+class SwipeStaysSmooth(unittest.TestCase):
+    """Owner's test sheet #74 (12 Dec): Music swipes "still a bit jerky"."""
+    SRC = (FW / "music.c").read_text()
+
+    def body(self, sig):
+        b = self.SRC[self.SRC.index(sig):]
+        return b[:b.index("\n}\n")]
+
+    def test_nothing_rebuilt_while_moving(self):
+        t = self.body("void music_tick(void)")
+        gate = t.index("if (s_panel && s_open && music_moving()) return;")
+        self.assertLess(gate, t.index("take_pics();"))      # the bands and art
+        self.assertLess(gate, t.index("rec_fill();"))       # the Recent cards
+        self.assertLess(gate, t.index("now_fill();"))
+        self.assertLess(t.index("nav_open_music();"), gate) # opening as home isn't held up
+        m = self.body("static bool music_moving(void)")
+        for k in ("s_finger_down", "gp_spring_running(&s_off)", "gp_spring_running(&s_vp_x)"):
+            self.assertIn(k, m)
+        self.assertIn("s_finger_down = false;", self.body("void music_hidden(void)"))   # never stuck down
+
+    def test_real_swipes_are_timed(self):
+        self.assertIn("lv_display_add_event_cb(lv_display_get_default(), swipe_frames, LV_EVENT_REFR_READY, NULL);",
+                      self.body("void music_build(lv_obj_t *panel)"))
+        self.assertIn('"swipe: %d frames, every %d ms, slowest %d ms, %d over 25 ms"', self.body("static void swipe_frames("))
