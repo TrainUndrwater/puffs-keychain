@@ -1,10 +1,11 @@
 // board.c: Board bring-up helpers on top of Waveshare's BSP.
 // (the header, board.h, describes how it is used)
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
 #include "driver/gpio.h"
 #include "board.h"
-#include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "bsp/esp-bsp.h"
 #include "esp_log.h"
@@ -171,6 +172,49 @@ static void round_even(lv_area_t *a, void *ud)
 }
 
 lv_display_t *__real_esp_lv_adapter_register_display(const esp_lv_adapter_display_config_t *cfg);
+#if defined(CONFIG_PUFFS_LCD_TE_WAIT) && CONFIG_PUFFS_LCD_TE_WAIT
+// Experiment (perf/30fps, 13 Dec): our own small sync. Before a frame's first strip is sent,
+// wait for the panel's next TE pulse (GPIO13, 60 a second), so every frame starts at the same
+// point of the panel's scan. At most 20 ms: a missing pulse can never hang the display.
+#define TE_WAIT_GPIO 13
+static SemaphoreHandle_t s_te_sem;
+static bool s_te_first;
+static uint32_t s_te_waits, s_te_timeouts, s_te_wait_us;
+static void IRAM_ATTR te_isr(void *arg)
+{
+    BaseType_t hp = pdFALSE;
+    xSemaphoreGiveFromISR(s_te_sem, &hp);
+    if (hp) portYIELD_FROM_ISR();
+}
+static void te_frame_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_REFR_START) { s_te_first = true; return; }
+    if (!s_te_first) return;   // only the frame's first strip waits
+    s_te_first = false;
+    int64_t t0 = esp_timer_get_time();
+    xSemaphoreTake(s_te_sem, 0);   // forget a pulse that already passed
+    if (xSemaphoreTake(s_te_sem, pdMS_TO_TICKS(20)) != pdTRUE) s_te_timeouts++;
+    s_te_waits++;
+    s_te_wait_us += (uint32_t)(esp_timer_get_time() - t0);
+    if (s_te_waits % 512 == 0) {
+        ESP_LOGI(TAG, "TE wait: %u frames, %u us a frame on average, %u timeouts", (unsigned)s_te_waits,
+                 (unsigned)(s_te_wait_us / 512), (unsigned)s_te_timeouts);
+        s_te_wait_us = 0;
+    }
+}
+static void te_wait_start(lv_display_t *d)
+{
+    s_te_sem = xSemaphoreCreateBinary();
+    const gpio_config_t in = { .mode = GPIO_MODE_INPUT, .pin_bit_mask = 1ULL << TE_WAIT_GPIO, .intr_type = GPIO_INTR_POSEDGE };
+    gpio_config(&in);
+    gpio_install_isr_service(0);   // already installed is fine
+    if (!s_te_sem || gpio_isr_handler_add(TE_WAIT_GPIO, te_isr, NULL) != ESP_OK) { ESP_LOGW(TAG, "TE wait: not started"); return; }
+    lv_display_add_event_cb(d, te_frame_cb, LV_EVENT_REFR_START, NULL);
+    lv_display_add_event_cb(d, te_frame_cb, LV_EVENT_FLUSH_START, NULL);
+    ESP_LOGI(TAG, "TE wait on: each frame's first strip waits for the panel's pulse on GPIO%d", TE_WAIT_GPIO);
+}
+#endif
+
 lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_display_config_t *cfg)
 {
 #if CONFIG_PUFFS_ROTATION != 0
@@ -220,6 +264,9 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
 #endif
     lv_display_t *d = __real_esp_lv_adapter_register_display(&fast);
     if (d) {
+#if defined(CONFIG_PUFFS_LCD_TE_WAIT) && CONFIG_PUFFS_LCD_TE_WAIT
+        te_wait_start(d);
+#endif
         ESP_LOGI(TAG, "LVGL draw buffers: %d x %d lines in %s", fast.profile.require_double_buffer ? 2 : 1, fast.profile.buffer_height, fast.profile.use_psram ? "PSRAM" : "internal RAM");
     } else {
         ESP_LOGW(TAG, "not enough internal RAM for draw buffers, using PSRAM");

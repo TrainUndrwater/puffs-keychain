@@ -190,6 +190,9 @@ menu "Puffs keychain recorder"
             int "Experiment: the panel's TE (sync) line, -1 = not used"
             default -1
             range -1 48
+        config PUFFS_LCD_TE_WAIT
+            bool "Experiment: each frame's first strip waits for the panel's TE pulse (GPIO13)"
+            default n
         config PUFFS_LCD_BUF_SINGLE
             bool "Experiment: one draw buffer instead of two"
             default n
