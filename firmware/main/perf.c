@@ -251,6 +251,34 @@ static void prof_tick(void *arg)
     prof_add(s_prof[0], sp[1] & ~7u);
     prof_add(s_prof[1], ((sp[3] & 0x3fffffffu) | 0x40000000u) & ~7u);
 }
+// How often a layout pass is asked for and by whom (the linker wraps lv_obj_update_layout in
+// measurement builds), how often the screen really was dirty, and how many objects it walks.
+#include "src/core/lv_obj_private.h"
+void __real_lv_obj_update_layout(const lv_obj_t *obj);
+static prof_t s_lay[64];
+static uint32_t s_lay_calls, s_lay_dirty;
+static int64_t s_lay_us;
+void __wrap_lv_obj_update_layout(const lv_obj_t *obj)
+{
+    uint32_t a = ((uint32_t)__builtin_return_address(0) & 0x3fffffffu) | 0x40000000u;
+    lv_obj_t *scr = lv_obj_get_screen(obj);
+    bool dirty = scr && scr->scr_layout_inv;
+    s_lay_calls++;
+    if (dirty) {
+        s_lay_dirty++;
+        for (int i = 0; i < 64; i++) if (s_lay[i].a == a || !s_lay[i].n) { s_lay[i].a = a; s_lay[i].n++; break; }
+    }
+    int64_t t = esp_timer_get_time();
+    __real_lv_obj_update_layout(obj);
+    if (dirty) s_lay_us += esp_timer_get_time() - t;
+}
+static uint32_t obj_count(lv_obj_t *o)
+{
+    uint32_t n = 1, k = lv_obj_get_child_count(o);
+    for (uint32_t i = 0; i < k; i++) n += obj_count(lv_obj_get_child(o, i));
+    return n;
+}
+
 static void prof_cmd(bool on)
 {
     if (!s_prof[0]) {
@@ -264,6 +292,9 @@ static void prof_cmd(bool on)
     if (on) {
         memset(s_prof[0], 0, 2 * PROF_N * sizeof(prof_t));
         s_prof_run = s_prof_all = 0;
+        memset(s_lay, 0, sizeof(s_lay));
+        s_lay_calls = s_lay_dirty = 0;
+        s_lay_us = 0;
         esp_timer_start_periodic(s_prof_t, 500);
         return;
     }
@@ -275,6 +306,9 @@ static void prof_cmd(bool on)
             if ((i & 63) == 0) vTaskDelay(1);
         }
     }
+    printf("PROF>layout calls %u dirty %u ms %d objects %u\n", (unsigned)s_lay_calls, (unsigned)s_lay_dirty, (int)(s_lay_us / 1000),
+           (unsigned)obj_count(lv_screen_active()));   // (read without the display lock: a count for a report)
+    for (int i = 0; i < 64 && s_lay[i].n; i++) printf("PROF>l %08x %u\n", (unsigned)s_lay[i].a, (unsigned)s_lay[i].n);
     printf("PROF>end\n");
 }
 
