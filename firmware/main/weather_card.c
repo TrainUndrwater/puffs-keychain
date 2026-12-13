@@ -33,15 +33,16 @@ LV_FONT_DECLARE(inter_semibold_16);
 static const char *TAG = "weather";
 
 #define CARD_W      466
-#define CONTENT_W   424          // wide: near the top and bottom the round glass clips the ends (owner likes that)
 #define ICON        34
 #define HOURS_PAGE  5
-#define C_TOP       0x4B6D93
-#define C_BOTTOM    0x2D4664
+#define C_TOP       0x3F7BC8     // a brighter sky (iOS redesign 06; was 0x4B6D93 .. 0x2D4664)
+#define C_BOTTOM    0x274C86
+#define PANEL_W     430          // the hourly and daily panels: black at 18%, like the Weather app
+#define PANEL_PAD_H 18
+#define INNER_W     (PANEL_W - 2 * PANEL_PAD_H)
+#define C_LOW       0xB0C3DE     // lows dimmed (white at ~65% on the panel), highs stay white
 #define C_INK       0xFFFFFF
-#define C_DIM       0xC4D2E4     // labels, lows
-#define C_LINE      0xFFFFFF     // dividers at 25%
-#define C_BAR_TRACK 0x22364F
+#define C_DIM       0xC4D2E4     // labels
 #define C_BAR_COLD  0x5AC8FA
 #define C_BAR_WARM  0xFFD60A
 
@@ -235,21 +236,54 @@ static lv_obj_t *icon(lv_obj_t *parent, const char *kind)
     lv_obj_set_size(im, ICON, ICON);
     return im;
 }
-static void divider(lv_obj_t *col)
+// a darker inset panel (black at 18%) instead of thin divider lines (iOS redesign 06)
+static lv_obj_t *panel(lv_obj_t *card)
 {
-    lv_obj_t *d = plain(col);
-    lv_obj_set_size(d, CONTENT_W, 1);
-    lv_obj_set_style_bg_color(d, lv_color_hex(C_LINE), 0);
-    lv_obj_set_style_bg_opa(d, LV_OPA_20, 0);
-    lv_obj_set_style_margin_top(d, 12, 0);
-    lv_obj_set_style_margin_bottom(d, 12, 0);
+    lv_obj_t *p = plain(card);
+    lv_obj_set_size(p, PANEL_W, LV_SIZE_CONTENT);
+    lv_obj_set_style_radius(p, 24, 0);
+    lv_obj_set_style_bg_color(p, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(p, 46, 0);   // 18%
+    lv_obj_set_style_pad_hor(p, PANEL_PAD_H, 0);
+    lv_obj_set_style_pad_ver(p, 14, 0);
+    lv_obj_set_style_margin_top(p, 12, 0);
+    lv_obj_set_flex_flow(p, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(p, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_add_flag(p, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    return p;
 }
-static void heading(lv_obj_t *col, const char *s)
+// the section's small icon, drawn from plain shapes (no icon font): a clock or a calendar
+static void caption_icon(lv_obj_t *row, bool clock)
 {
-    lv_obj_t *l = text(col, &inter_semibold_16, C_DIM, s);
-    lv_obj_set_width(l, CONTENT_W);
-    lv_obj_set_style_text_letter_space(l, 1, 0);
-    lv_obj_set_style_margin_bottom(l, 8, 0);
+    lv_color_t c = lv_color_hex(C_DIM);
+    lv_obj_t *o = plain(row);
+    lv_obj_set_size(o, 15, 15);
+    lv_obj_set_style_radius(o, clock ? LV_RADIUS_CIRCLE : 3, 0);
+    lv_obj_set_style_border_color(o, c, 0);
+    lv_obj_set_style_border_width(o, 2, 0);
+    lv_obj_t *a = plain(o), *b = plain(o);   // the hands, or the top bar
+    lv_obj_set_style_bg_color(a, c, 0);
+    lv_obj_set_style_bg_opa(a, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(b, c, 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    if (clock) {
+        lv_obj_set_size(a, 2, 5); lv_obj_set_pos(a, 4, 1);
+        lv_obj_set_size(b, 4, 2); lv_obj_set_pos(b, 4, 5);
+    } else {
+        lv_obj_set_size(a, 11, 2); lv_obj_set_pos(a, 0, 2);
+        lv_obj_set_size(b, 0, 0);
+    }
+}
+static void heading(lv_obj_t *col, const char *s, bool clock)   // sentence case, with its icon
+{
+    lv_obj_t *row = plain(col);
+    lv_obj_set_size(row, INNER_W, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(row, 6, 0);
+    lv_obj_set_style_margin_bottom(row, 10, 0);
+    caption_icon(row, clock);
+    text(row, &inter_semibold_16, C_DIM, s);
 }
 static int num(const cJSON *o, const char *k, int dflt)
 {
@@ -268,9 +302,11 @@ static void dots_update(lv_obj_t *pager)
 {
     lv_obj_t *dots = lv_obj_get_user_data(pager);
     if (!dots) return;
-    int page = (lv_obj_get_scroll_x(pager) + CONTENT_W / 2) / CONTENT_W;
-    for (uint32_t i = 0; i < lv_obj_get_child_count(dots); i++)
+    int page = (lv_obj_get_scroll_x(pager) + INNER_W / 2) / INNER_W;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(dots); i++) {   // the page's dot is a long one, as on Music's pages
         lv_obj_set_style_bg_opa(lv_obj_get_child(dots, i), (int)i == page ? LV_OPA_COVER : LV_OPA_40, 0);
+        lv_obj_set_width(lv_obj_get_child(dots, i), (int)i == page ? 16 : 7);
+    }
 }
 static void pager_cb(lv_event_t *e) { dots_update(lv_event_get_target(e)); }
 
@@ -280,11 +316,11 @@ static void hourly(lv_obj_t *col, const cJSON *hours)
     if (n > 24) n = 24;
     if (n <= 0) return;
     int pages = (n + HOURS_PAGE - 1) / HOURS_PAGE;
-    heading(col, "HOURLY");
+    heading(col, "Hourly", true);
     // pages side by side; a sideways swipe snaps to the next five hours, an
     // up/down drag goes on to the chat behind
     lv_obj_t *pager = plain(col);
-    lv_obj_set_size(pager, CONTENT_W, LV_SIZE_CONTENT);
+    lv_obj_set_size(pager, INNER_W, LV_SIZE_CONTENT);
     lv_obj_add_flag(pager, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLL_ONE | LV_OBJ_FLAG_SCROLL_CHAIN_VER);
     lv_obj_remove_flag(pager, LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_CHAIN_HOR);
     lv_obj_set_scroll_dir(pager, LV_DIR_HOR);
@@ -294,12 +330,12 @@ static void hourly(lv_obj_t *col, const cJSON *hours)
     for (int p = 0; p < pages; p++) {
         lv_obj_t *page = plain(pager);
         lv_obj_add_flag(page, LV_OBJ_FLAG_SNAPPABLE);
-        lv_obj_set_size(page, CONTENT_W, LV_SIZE_CONTENT);
+        lv_obj_set_size(page, INNER_W, LV_SIZE_CONTENT);
         lv_obj_set_flex_flow(page, LV_FLEX_FLOW_ROW);
         for (int i = p * HOURS_PAGE; i < (p + 1) * HOURS_PAGE && i < n; i++) {
             const cJSON *h = cJSON_GetArrayItem(hours, i);
             lv_obj_t *cell = plain(page);
-            lv_obj_set_size(cell, CONTENT_W / HOURS_PAGE, LV_SIZE_CONTENT);
+            lv_obj_set_size(cell, INNER_W / HOURS_PAGE, LV_SIZE_CONTENT);
             lv_obj_set_flex_flow(cell, LV_FLEX_FLOW_COLUMN);
             lv_obj_set_flex_align(cell, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
             lv_obj_set_style_pad_row(cell, 6, 0);
@@ -308,19 +344,19 @@ static void hourly(lv_obj_t *col, const cJSON *hours)
             icon(cell, str(h, "k"));
             char v[12];
             snprintf(v, sizeof(v), "%d\xC2\xB0", num(h, "v", 0));
-            text(cell, &inter_regular_22, C_INK, v);
+            text(cell, &inter_semibold_22, C_INK, v);
         }
     }
     if (pages > 1) {
         lv_obj_t *dots = plain(col);
-        lv_obj_set_size(dots, CONTENT_W, 14);
-        lv_obj_set_style_margin_top(dots, 8, 0);
+        lv_obj_set_size(dots, INNER_W, 14);
+        lv_obj_set_style_margin_top(dots, 10, 0);
         lv_obj_set_flex_flow(dots, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(dots, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_column(dots, 8, 0);
+        lv_obj_set_style_pad_column(dots, 7, 0);
         for (int p = 0; p < pages; p++) {
             lv_obj_t *d = plain(dots);
-            lv_obj_set_size(d, 7, 7);
+            lv_obj_set_size(d, p ? 7 : 16, 7);
             lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
             lv_obj_set_style_bg_color(d, lv_color_hex(C_INK), 0);
             lv_obj_set_style_bg_opa(d, p ? LV_OPA_40 : LV_OPA_COVER, 0);
@@ -345,30 +381,36 @@ static void daily(lv_obj_t *col, const cJSON *days)
         if (hi > hi_all) hi_all = hi;
     }
     int span = hi_all - lo_all > 0 ? hi_all - lo_all : 1;
-    heading(col, n == 5 ? "NEXT 5 DAYS" : "NEXT DAYS");
-    const int day_w = 92, temp_w = 56, bar_w = CONTENT_W - day_w - ICON - 2 * temp_w - 4 * 10;
+    heading(col, n == 5 ? "Next 5 days" : "Next days", false);
+    const int day_w = 86, temp_w = 52, bar_w = INNER_W - day_w - ICON - 2 * temp_w - 4 * 10;
     for (int i = 0; i < n; i++) {
         const cJSON *d = cJSON_GetArrayItem(days, i);
+        if (i) {   // a hairline between days
+            lv_obj_t *hl = plain(col);
+            lv_obj_set_size(hl, INNER_W, 1);
+            lv_obj_set_style_bg_color(hl, lv_color_white(), 0);
+            lv_obj_set_style_bg_opa(hl, 36, 0);   // 14%
+        }
         lv_obj_t *row = plain(col);
-        lv_obj_set_size(row, CONTENT_W, 48);
+        lv_obj_set_size(row, INNER_W, 48);
         lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_style_pad_column(row, 10, 0);
         const char *name = str(d, "d");
-        lv_obj_t *l = text(row, &inter_regular_22, C_INK, name ? name : "");
+        lv_obj_t *l = text(row, &inter_semibold_22, C_INK, name ? name : "");
         lv_obj_set_width(l, day_w);
         icon(row, str(d, "k"));
         int lo = num(d, "lo", 0), hi = num(d, "hi", 0);
         char v[12];
         snprintf(v, sizeof(v), "%d\xC2\xB0", lo);
-        l = text(row, &inter_regular_22, C_DIM, v);
+        l = text(row, &inter_regular_22, C_LOW, v);
         lv_obj_set_width(l, temp_w);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
         lv_obj_t *track = plain(row);
         lv_obj_set_size(track, bar_w, 6);
         lv_obj_set_style_radius(track, 3, 0);
-        lv_obj_set_style_bg_color(track, lv_color_hex(C_BAR_TRACK), 0);
-        lv_obj_set_style_bg_opa(track, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(track, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(track, 71, 0);   // black at 28%, on the panel
         lv_obj_t *fill = plain(track);
         int x0 = (lo - lo_all) * bar_w / span, x1 = (hi - lo_all) * bar_w / span;
         if (x1 - x0 < 6) x1 = x0 + 6;
@@ -381,7 +423,8 @@ static void daily(lv_obj_t *col, const cJSON *days)
         lv_obj_set_style_bg_grad_dir(fill, LV_GRAD_DIR_HOR, 0);
         lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, 0);
         snprintf(v, sizeof(v), "%d\xC2\xB0", hi);
-        l = text(row, &inter_regular_22, C_INK, v);
+        l = text(row, &inter_semibold_22, C_INK, v);
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
         lv_obj_set_width(l, temp_w);
     }
 }
@@ -404,7 +447,7 @@ lv_obj_t *weather_card_create(lv_obj_t *parent, const char *json)
     lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_top(card, 40, 0);
-    lv_obj_set_style_pad_bottom(card, 52, 0);
+    lv_obj_set_style_pad_bottom(card, 60, 0);
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
@@ -426,14 +469,8 @@ lv_obj_t *weather_card_create(lv_obj_t *parent, const char *json)
         lv_obj_set_style_margin_top(l, 2, 0);
     }
     const cJSON *hours = cJSON_GetObjectItem(w, "hourly"), *days = cJSON_GetObjectItem(w, "daily");
-    if (cJSON_GetArraySize(hours) > 0) {
-        divider(card);
-        hourly(card, hours);
-    }
-    if (cJSON_GetArraySize(days) > 0) {
-        divider(card);
-        daily(card, days);
-    }
+    if (cJSON_GetArraySize(hours) > 0) hourly(panel(card), hours);
+    if (cJSON_GetArraySize(days) > 0) daily(panel(card), days);
     ESP_LOGI(TAG, "card: %s %s, %d hours, %d days", city ? city : "?", cond ? cond : "?",
              cJSON_GetArraySize(hours), cJSON_GetArraySize(days));
     cJSON_Delete(w);
