@@ -1709,6 +1709,11 @@ static void chat_backdrop(bool opening)
         lv_obj_remove_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_bg_opa(s_chat_sheet, LV_OPA_TRANSP, 0);   // the bands cover it all: no black fill under them
     } else {
+        if (opening && !s_light)   // plain black instead of the gradient (owner, 13 Dec: black chat before a crash)
+            ESP_LOGW("nav", "chat: plain black, no gradient (PSRAM free %u KB, largest %u KB; needs about %u KB)",
+                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                     (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024),
+                     (unsigned)((ui_backdrop_bytes(466) + CHAT_BACK_FLOOR) / 1024));
         lv_obj_add_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_bg_opa(s_chat_sheet, LV_OPA_COVER, 0);
         if (!opening) ui_backdrop_free(&s_chat_bd);   // the tiles go back to PSRAM (Pals' stills need it)
