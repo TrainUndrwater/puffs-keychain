@@ -314,6 +314,12 @@ static void prof_cmd(bool on)
         glyph_cache_stats(&n, &kb, &hit, &miss);
         printf("PROF>layout letters kept %u in %u KB, hits %u misses %u\n", (unsigned)n, (unsigned)kb, (unsigned)hit, (unsigned)miss);
     }
+    {
+        extern void translate_fast_stats(uint32_t *fast, uint32_t *slow);
+        uint32_t f, sl;
+        translate_fast_stats(&f, &sl);
+        printf("PROF>layout translates: %u moved at once, %u left to the layout pass (since boot)\n", (unsigned)f, (unsigned)sl);
+    }
     for (int i = 0; i < 64 && s_lay[i].n; i++) printf("PROF>l %08x %u\n", (unsigned)s_lay[i].a, (unsigned)s_lay[i].n);
     printf("PROF>end\n");
 }
