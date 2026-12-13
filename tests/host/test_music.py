@@ -194,7 +194,7 @@ class Text(unittest.TestCase):
         # playing one says "Playing \u00b7 <room>", has the equalizer and the only marquee
         rec = body(MUSIC, "static void rec_fill(void)")
         self.assertIn("list_card(s_rec_list, m->playing, rec_cb", rec)
-        self.assertIn("box(lead, THUMB_N, THUMB_N, 14, 0x3A3A3C)", rec)
+        self.assertIn("box(lead, THUMB_N, THUMB_N, THUMB_R, 0x3A3A3C)", rec)
         self.assertIn("lv_image_create(lead)", rec)
         self.assertIn('"Playing \\xc2\\xb7 %s"', rec)
         self.assertIn("if (m->playing) equalizer(c);", rec)
@@ -224,10 +224,10 @@ class Pictures(unittest.TestCase):
         sonos = (ROOT / "companion/puffs_sonos.py").read_text()
         sizes = dict(re.findall(r'"(\w+)": \((\d+), \d+, [\d.]+\)', sonos))
         self.assertEqual(sizes["220"], "220")
-        self.assertEqual(sizes["80"], "80")
+        self.assertEqual(sizes["92"], "92")
         self.assertIn("#define ART_N   220", MUSIC)
-        self.assertIn("#define THUMB_N 80", MUSIC)
-        self.assertIn('fetch_pic(want, "80", THUMB_N, false)', MUSIC)
+        self.assertIn("#define THUMB_N 92", MUSIC)
+        self.assertIn('fetch_pic(want, "92", THUMB_N, false)', MUSIC)
         self.assertIn("#define CARD_N  64", MUSIC)
 
 
@@ -1000,3 +1000,27 @@ class HomeOpenScenarios(unittest.TestCase):
         self.assertIn("(!asked || home_open_wanted())", src)                  # a wake checked the same way
         d = (FW / "sonos_direct.c").read_text()
         self.assertIn('jkv(&b, "transport", st);', d)
+
+
+class RecentBiggerCovers(unittest.TestCase):
+    """Owner, 13 Dec: larger Recent covers with space before the text."""
+    SRC = (FW / "music.c").read_text()
+
+    def test_layout(self):
+        self.assertIn("ui_card_set_lead(c, THUMB_INSET + THUMB_N + THUMB_GAP);", self.SRC)
+        self.assertIn("#define THUMB_INSET 14", self.SRC)
+        self.assertEqual(14 + 92 + 16, 122)
+        self.assertIn("#define THUMB_GAP 16", self.SRC)
+        self.assertEqual(8 + 92 + 8, 108)                       # 8 px above and below in the card
+        self.assertEqual(self.SRC.count("LV_ALIGN_LEFT_MID, THUMB_INSET, 0);"), 2)
+
+    def test_card_library_keeps_others(self):
+        c = (FW / "ui_card.c").read_text()
+        b = c[c.index("void ui_card_set_lead("):]
+        b = b[:b.index("\n}\n")]
+        self.assertIn("int trail = cw - lv_obj_get_style_width(lead, 0) - UI_CARD_PAD - lv_obj_get_style_width(col, 0);", b)
+        self.assertIn("#define UI_CARD_LEAD   80", (FW / "ui_card.h").read_text())   # alerts, Speakers unchanged
+
+    def test_bridge_serves_92(self):
+        src = (FW.parent.parent / "companion" / "puffs_sonos.py").read_text()
+        self.assertIn('"92": (92, 0, 1.0)', src)

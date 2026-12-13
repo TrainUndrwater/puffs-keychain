@@ -85,7 +85,19 @@ void ui_card_set_trail(lv_obj_t *card, int px)
 {
     if (px < 0) px = 0;
     lv_obj_t *col = lv_obj_get_child(card, K_COL);
-    int w = lv_obj_get_style_width(card, 0) - UI_CARD_LEAD - UI_CARD_PAD - px;
+    int lead = lv_obj_get_style_width(lv_obj_get_child(card, K_LEAD), 0);
+    int w = lv_obj_get_style_width(card, 0) - lead - UI_CARD_PAD - px;
+    lv_obj_set_width(col, w > 0 ? w : 0);
+}
+void ui_card_set_lead(lv_obj_t *card, int px)
+{
+    lv_obj_t *lead = lv_obj_get_child(card, K_LEAD), *col = lv_obj_get_child(card, K_COL);
+    int cw = lv_obj_get_style_width(card, 0);
+    int trail = cw - lv_obj_get_style_width(lead, 0) - UI_CARD_PAD - lv_obj_get_style_width(col, 0);
+    if (trail < 0) trail = 0;
+    lv_obj_set_width(lead, px);
+    lv_obj_set_x(col, px);
+    int w = cw - px - UI_CARD_PAD - trail;
     lv_obj_set_width(col, w > 0 ? w : 0);
 }
 lv_obj_t *ui_card_main_label(lv_obj_t *card) { return part(card, T_MAIN); }
