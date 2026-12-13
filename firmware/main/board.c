@@ -12,6 +12,7 @@
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include <stdlib.h>
+#include <string.h>
 
 static const char *TAG = "board";
 static esp_io_expander_handle_t s_expander;
@@ -73,52 +74,81 @@ esp_err_t __wrap_esp_lcd_new_panel_io_spi(esp_lcd_spi_bus_handle_t bus, const es
 #include "esp_lcd_panel_ops.h"
 static esp_lcd_panel_handle_t s_rot_panel;
 
-// The controller holds 480 x 480 but LVGL only ever writes 466 x 466 of it
-// (after the row gap). Paint everything outside that black again, in 2-row
-// windows (the controller ignores odd-sized ones) from a buffer that stays
-// allocated. Call with the display lock held. (Green line, 9 Dec.)
+// The controller holds 480 x 480 but LVGL only ever writes 466 x 466 of it (after the row gap).
+// The rows outside it are filled with a copy of LVGL's edge row next to them (margin.h), not
+// black: the glass may show a couple of them, and a black one there was the line at the bottom
+// (owner photo, 13 Dec 11:21 AM; fbtrace showed LVGL's own rows clean). They are rewritten when
+// LVGL flushes a changed edge row (at most every 100 ms) and in main's 10 s repaint, in 2-row
+// windows (the controller ignores odd-sized ones) from two small buffers that stay allocated.
+#include "margin.h"
+#include "lvgl.h"
 static volatile bool s_margin_light, s_margin_dirty;
 void board_margin_light(bool light) { if (light != s_margin_light) { s_margin_light = light; s_margin_dirty = true; } }
 bool board_margin_dirty(void) { return s_margin_dirty; }
 
-void board_clear_margins(void)
+static uint16_t *s_edge;        // LVGL's rows 0 and 465 as last flushed (PSRAM), 2 x 466
+static uint16_t *s_mbuf[2];     // panel-ready 2-row windows: [0] from row 0, [1] from row 465
+static bool s_edge_pending;
+static int64_t s_edge_at;
+
+static void margins_write(void)   // display lock held, or from the LVGL task's flush
 {
     if (!s_rot_panel) return;
     s_margin_dirty = false;
-    // Paint black the rows LVGL never writes (before the gap, and after its
-    // 466). Only 466 columns wide: a window wider than the controller takes
-    // is dropped whole, which is why the earlier 480-wide clear (and the test
-    // colours) never reached the glass (green pill, 9 Dec).
-    // the page colour: black, or white in light mode (owner: no black bar, 9 Dec)
-    static uint16_t *black;
-    static bool painted_light;
-    if (!black) black = heap_caps_calloc(466 * 2, 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    if (!black) return;
-    if (painted_light != s_margin_light) {
-        painted_light = s_margin_light;
-        for (int i = 0; i < 466 * 2; i++) black[i] = painted_light ? 0xFFFF : 0;
+    s_edge_pending = false;
+    s_edge_at = esp_timer_get_time();
+    for (int k = 0; k < 2; k++) {
+        if (!s_mbuf[k]) s_mbuf[k] = heap_caps_calloc(466 * 2, 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        if (!s_mbuf[k]) return;
+        if (s_edge) {
+            margin_row(s_mbuf[k], s_edge + k * 466, 466);
+            memcpy(s_mbuf[k] + 466, s_mbuf[k], 466 * 2);
+        }
     }
     const int g = CONFIG_PUFFS_ROTATION_ROW_GAP;
-    esp_lcd_panel_set_gap(s_rot_panel, 0, 0);
 #if CONFIG_PUFFS_MARGIN_PROBE
-    // one colour per 2-row pair (Kconfig help), byte-swapped for the panel like LVGL's
+    // one colour per 2-row pair instead (Kconfig help), byte-swapped for the panel like LVGL's
     static uint16_t *probe;
     if (!probe) probe = heap_caps_malloc(466 * 2 * 2 * 7, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     static const uint16_t pc[7] = { 0xF800, 0x07E0, 0x001F, 0xFFE0, 0xF81F, 0x07FF, 0xFC00 };
     if (probe) for (int k = 0; k < 7; k++) for (int i = 0; i < 466 * 2; i++)
         probe[k * 466 * 2 + i] = (uint16_t)((pc[k] >> 8) | (pc[k] << 8));
 #endif
-    for (int y = 0; y < 480; y += 2)
-        if (y < g || y >= 466 + g) {
-            const uint16_t *px = black;
+    esp_lcd_panel_set_gap(s_rot_panel, 0, 0);
+    for (int y = 0; y < MARGIN_ADDRS; y += 2) {
+        int src = margin_src(y, g);
+        if (src < 0) continue;
+        const uint16_t *px = s_mbuf[src ? 1 : 0];
 #if CONFIG_PUFFS_MARGIN_PROBE
-            int k = y < 8 ? y / 2 : y >= 474 ? 4 + (y - 474) / 2 : -1;
-            if (probe && k >= 0 && k < 7) px = probe + k * 466 * 2;
+        int k = y < 8 ? y / 2 : y >= 474 ? 4 + (y - 474) / 2 : -1;
+        if (probe && k >= 0 && k < 7) px = probe + k * 466 * 2;
 #endif
-            esp_lcd_panel_draw_bitmap(s_rot_panel, 0, y, 466, y + 2, px);
-        }
-    esp_lcd_panel_disp_on_off(s_rot_panel, true);   // waits for the writes above
+        esp_lcd_panel_draw_bitmap(s_rot_panel, 0, y, 466, y + 2, px);
+    }
+    esp_lcd_panel_disp_on_off(s_rot_panel, true);   // waits for the writes above: the buffers are reused
     esp_lcd_panel_set_gap(s_rot_panel, 0, g);
+}
+
+void board_clear_margins(void) { margins_write(); }
+
+// LVGL is about to send an area: keep its edge rows; rewrite the margins if one changed
+static void edge_flush_cb(lv_event_t *e)
+{
+    const lv_area_t *a = lv_event_get_param(e);
+    lv_draw_buf_t *b = lv_display_get_buf_active(lv_event_get_target(e));
+    if (!a || !b || !b->data) return;
+    if (!s_edge) s_edge = heap_caps_calloc(2 * 466, 2, MALLOC_CAP_SPIRAM);
+    if (!s_edge) return;
+    static const int rows[2] = { 0, 465 };
+    int x1 = a->x1 < 0 ? 0 : a->x1, x2 = a->x2 > 465 ? 465 : a->x2;
+    for (int k = 0; k < 2 && x1 <= x2; k++) {
+        if (rows[k] < a->y1 || rows[k] > a->y2) continue;
+        const uint16_t *src = (const uint16_t *)(b->data + (size_t)(rows[k] - a->y1) * b->header.stride) + (x1 - a->x1);
+        uint16_t *dst = s_edge + k * 466 + x1;
+        size_t n = (size_t)(x2 - x1 + 1) * 2;
+        if (memcmp(dst, src, n)) { memcpy(dst, src, n); s_edge_pending = true; }
+    }
+    if (s_edge_pending && esp_timer_get_time() - s_edge_at >= 100000) margins_write();
 }
 
 static void rotate_panel(esp_lcd_panel_handle_t panel)
@@ -273,6 +303,9 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
         d = __real_esp_lv_adapter_register_display(cfg);
     }
     if (d) ESP_LOGI(TAG, "even-aligned redraws: %s", esp_err_to_name(esp_lv_adapter_set_area_rounder_cb(d, round_even, NULL)));
+#if CONFIG_PUFFS_ROTATION != 0
+    if (d) lv_display_add_event_cb(d, edge_flush_cb, LV_EVENT_FLUSH_START, NULL);   // the margins follow the edge rows
+#endif
     return d;
 }
 
