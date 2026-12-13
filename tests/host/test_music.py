@@ -783,3 +783,64 @@ class FlatWhenMemoryShort(unittest.TestCase):
         self.assertLess(t.index("music_bands_fit("), t.index("heap_caps_malloc("))
         self.assertIn('"backdrop: flat colour', t)
         self.assertIn("#define BANDS_FLOOR (300 * 1024)", src)
+
+
+class HomeOnlyForMusic(unittest.TestCase):
+    """Owner, 12 Dec 9:47 PM: "I need some way to quit Sonos ... not playing music and it's
+    appearing. And can't be swiped away." """
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "music_logic.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "music_logic.c")], check=True)
+        L = cls.lib = ctypes.CDLL(str(so))
+        L.music_paused_since.restype = ctypes.c_int64
+        L.music_paused_since.argtypes = [ctypes.c_int64, ctypes.c_char_p, ctypes.c_int64]
+        L.music_snooze_update.restype = ctypes.c_bool
+        L.music_snooze_update.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_char_p]
+        L.music_snooze_start.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_char_p]
+        L.music_home_is_music.restype = ctypes.c_bool
+        L.music_home_is_music.argtypes = [ctypes.c_char_p, ctypes.c_int64]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_paused_counts_from_the_real_pause_once(self):
+        f, since = self.lib.music_paused_since, -1
+        since = f(since, b"paused", 1000)
+        self.assertEqual(since, 1000)
+        for t, st in ((4000, b"paused"), (7000, b""), (10000, b"stopped"), (13000, b"paused")):
+            since = f(since, st, t)                  # failed polls and glitches don't restart it
+        self.assertEqual(since, 1000)
+        self.assertFalse(self.lib.music_home_is_music(b"paused", 1000 + 5 * 60 * 1000 + 1 - since))
+        self.assertEqual(f(since, b"playing", 20000), -1)
+
+    def test_leaving_music_snoozes_until_new_music(self):
+        z = ctypes.create_string_buffer(128)
+        up = lambda playing, what: self.lib.music_snooze_update(z, playing, what)
+        self.lib.music_snooze_start(z, True, b"Kitchen|Piano Christmas")
+        self.assertFalse(up(True, b"Kitchen|Piano Christmas"))    # the same music: Music stays away
+        self.assertTrue(up(True, b"Kitchen|Lofi Christmas"))      # other music: home again
+        self.lib.music_snooze_start(z, True, b"Kitchen|Piano Christmas")
+        self.assertFalse(up(False, b"Kitchen|Piano Christmas"))   # stopped...
+        self.assertTrue(up(True, b"Kitchen|Piano Christmas"))     # ... and played again: home again
+        self.lib.music_snooze_start(z, False, b"")                # left while nothing played
+        self.assertTrue(up(True, b"Bedroom|Sleep Sounds"))
+
+    def test_music_c_uses_the_snooze(self):
+        src = (FW / "music.c").read_text()
+        def body(sig):
+            b = src[src.index(sig):]
+            return b[:b.index("\n}\n")]
+        self.assertIn("if (s_snz.on) return false;", body("static bool home_wanted(void)   //"))
+        hid = body("void music_hidden(void)")
+        self.assertLess(hid.index("music_snooze_start(&s_snz"), hid.index("s_open = false;"))   # left while home
+        self.assertIn("if (s_d && home_wanted())", hid)
+        self.assertIn("s_snz.on = false;", body("void music_shown(void)"))                    # opened by hand
+        tick = body("void music_tick(void)")
+        self.assertLess(tick.index("if (s_snz.on) s_want_open = false;"), tick.index("if (s_want_open ||"))
+        self.assertEqual(tick.count("snooze_check();"), 2)                                    # open and closed
+        self.assertEqual(tick.count("music_paused_since(s_paused_since, s_d->now.state, now_ms());"), 2)
+        self.assertNotIn("else if (s_paused_since < 0) s_paused_since = now_ms();", src)
+        self.assertIn('s_d->now.container : s_d->now.title', body("static void snooze_what(char *w, size_t n)   //"))   # playlist, not track

@@ -26,6 +26,15 @@ void music_order_selected(const bool *selected, int n, int *order);
 int music_playing_index(const bool *playing, int n);
 int music_pick_playing(const bool *playing, const bool *leads, const bool *selected, int n);
 bool music_home_is_music(const char *state, int64_t paused_ms);
+// when the chosen group paused: set once at the first "paused", cleared only by "playing". A failed
+// poll or a "stopped" in between doesn't start the 5 minutes over (12 Dec 9:47 PM)
+int64_t music_paused_since(int64_t since, const char *state, int64_t now);
+// "Music as home" snoozed by leaving Music yourself (12 Dec 9:47 PM: "can't be swiped away"),
+// until something new plays: other music (another playlist, album, station or room), or music
+// again after it stopped or paused
+typedef struct { bool on, quiet; char what[112]; } music_snooze_t;
+void music_snooze_start(music_snooze_t *z, bool playing, const char *what);
+bool music_snooze_update(music_snooze_t *z, bool playing, const char *what);   // true: lifted now
 bool music_keep_on_close(size_t largest_free, size_t pair);
 int music_pc_slot(const int *kind, const int64_t *used, int cap, int n, int keep);
 uint32_t music_pic_key(const char *s);

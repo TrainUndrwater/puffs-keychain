@@ -59,6 +59,13 @@ PLAY_MODES = {
 }
 MODE_FLAGS = {v: k for k, v in PLAY_MODES.items()}
 
+def is_music(*uris: str) -> bool:
+    """Music for the keychain's "Now playing is home": not a TV (HDMI/optical), not line-in, not
+    nothing (owner, 12 Dec 9:47 PM: in bed, nothing playing, and Now playing kept coming up)."""
+    us = [u for u in uris if u]
+    return bool(us) and not any(u.startswith(("x-sonos-htastream:", "x-rincon-stream:")) for u in us)
+
+
 PLAY_STATES = {"PLAYING": "playing", "TRANSITIONING": "playing", "PAUSED_PLAYBACK": "paused", "STOPPED": "stopped"}
 
 
@@ -668,7 +675,7 @@ class Sonos:
             live = self.live.get(c["coord"], {})
         shuffle, repeat = MODE_FLAGS.get(live.get("mode", "NORMAL"), (False, "off"))
         container = live.get("container", "")
-        return {"ok": True, "room": z["name"], "group": self.group_names(z), "state": live.get("state", "stopped"),
+        return {"ok": True, "room": z["name"], "group": self.group_names(z), "state": (live.get("state", "stopped") if live.get("state") != "playing" or self.plays_music(live) else "stopped"),
                 "title": live.get("title", ""), "artist": live.get("artist", ""), "album": live.get("album", ""),
                 "container": container, "kind": live.get("kind", ""), "service": live.get("service", ""),
                 "art": self.art_id(live.get("art", ""), self.recent_art(container, live.get("album", ""))),
@@ -744,7 +751,7 @@ class Sonos:
         out = []
         for z in zones:
             live = self.live.get(z["coord"], {})
-            playing = live.get("state") == "playing"
+            playing = self.plays_music(live)
             line = (live.get("container") or live.get("title") or "Playing") if playing else "Idle"
             lead = self.coordinator(z)["name"] if z["coord"] != z["uuid"] else ""
             if lead and playing:
@@ -755,8 +762,12 @@ class Sonos:
                         "selected": bool(sel and z["coord"] == sel["coord"])})   # in the group the keychain controls
         return out
 
+    @staticmethod
+    def plays_music(live: dict) -> bool:
+        return live.get("state") == "playing" and is_music(live.get("uri", ""), live.get("track_uri", ""))
+
     def any_playing(self) -> bool:
-        return any(v.get("state") == "playing" and self.clock() - v.get("at", 0) < 60 for v in self.live.values())
+        return any(self.plays_music(v) and self.clock() - v.get("at", 0) < 60 for v in self.live.values())
 
     def everywhere(self) -> bool:
         return bool(self.zones) and len({z["coord"] for z in self.zones}) == 1 and len(self.zones) > 1
@@ -1205,7 +1216,10 @@ class Sonos:
                     live.update(title=t.get("title") or t.get("stream") or "", artist=t.get("creator", ""),
                                 album=t.get("album", ""), art=self.full_art(t.get("art", ""), c["ip"] if c else ""))
             if "CurrentTrackURI" in facts:
+                live["track_uri"] = facts["CurrentTrackURI"]
                 self.learn_account(facts["CurrentTrackURI"])
+            if "AVTransportURI" in facts:
+                live["uri"] = facts["AVTransportURI"]
             if "EnqueuedTransportURI" in facts:
                 live["enq_uri"] = facts["EnqueuedTransportURI"]
                 live["enq_meta"] = facts.get("EnqueuedTransportURIMetaData", "")

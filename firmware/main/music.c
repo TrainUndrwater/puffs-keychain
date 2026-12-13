@@ -90,6 +90,10 @@ static volatile bool s_open;      // the panel is up: poll now-playing, fetch pi
 static volatile bool s_want_open; // a wake found music playing: open it (music_tick)
 static volatile bool s_home_idle; // on home (the pal), screen awake: the worker checks for music now and then
 static bool s_as_home;            // Music is up as home (music_is_home)
+static music_snooze_t s_snz;        // you left Music yourself: not home till new music (12 Dec 9:47 PM)
+static bool home_wanted(void);
+static void snooze_what(char *w, size_t n);
+static bool playing_now(void);
 static int64_t s_paused_since = -1;   // when the chosen group paused (-1: playing or stopped)
 static volatile bool s_vol_held;  // the volume slider is under a finger: no refresh under it
 static volatile bool vp_open_flag; // the Volume panel is up: ask each speaker's own volume too
@@ -1637,6 +1641,7 @@ void music_build(lv_obj_t *panel)
 
 void music_shown(void)
 {
+    s_snz.on = false;   // opened by hand: home again while it plays
     if (!s_bands[0]) backdrop_tint(NULL, 0);   // the bands again (freed on close), till the cover comes
     gp_spring_stop(&s_off);
     s_cur = PG_NOW;   // it always opens on Now playing
@@ -1660,6 +1665,13 @@ void music_shown(void)
 void music_hidden(void)
 {
     if (!s_open) return;
+    if (s_d && home_wanted()) {   // you left it while it was home (drawer, chat, an app): snoozed
+        char w[sizeof(s_snz.what)];
+        snooze_what(w, sizeof(w));
+        music_snooze_start(&s_snz, playing_now(), w);
+        s_as_home = false;
+        ESP_LOGI(TAG, "you left Music: the pal is home till new music plays (%s)", w);
+    }
     s_open = false;
     s_vol_held = false;
     vp_open_flag = false;
@@ -1720,8 +1732,20 @@ bool music_doze(void)
 
 void music_drop_pictures(void) { if (!s_open) pc_only(0); }   // keys are never 0: all of them
 
+static void snooze_what(char *w, size_t n)   // the music by its room and playlist/album/station
+{
+    snprintf(w, n, "%.39s|%.70s", s_d->now.room, *s_d->now.container ? s_d->now.container : s_d->now.title);
+}
+static bool playing_now(void) { return s_d->any_playing || !strcmp(s_d->now.state, "playing"); }
+static void snooze_check(void)   // after each fresh answer
+{
+    char w[sizeof(s_snz.what)];
+    snooze_what(w, sizeof(w));
+    if (music_snooze_update(&s_snz, playing_now(), w)) ESP_LOGI(TAG, "new music (%s): Now playing is home again", w);
+}
 static bool home_wanted(void)   // the chosen group playing (or paused < 5 min), or any room playing
 {
+    if (s_snz.on) return false;   // you left it: the pal is home till something new plays
     int64_t paused = s_paused_since < 0 ? -1 : now_ms() - s_paused_since;
     return music_home_is_music(s_d->now.state, paused) || s_d->any_playing;
 }
@@ -1753,6 +1777,7 @@ void music_tick(void)
     // dozing too: the dimmed screen is Now playing, not the sleeping pal (owner, 11 Dec 11:43)
     bool home = nav_on_home();
     s_home_idle = home && !s_open;
+    if (s_snz.on) s_want_open = false;   // waking doesn't bring it back either
     if (s_want_open || (home && !talk_busy() && home_wanted())) {
         bool asked = s_want_open;
         s_want_open = false;
@@ -1776,9 +1801,8 @@ void music_tick(void)
         s_d->fresh_now = s_d->fresh_rec = false;
         xSemaphoreGive(s_mu);
         if (fn) {
-            bool paused = !strcmp(s_d->now.state, "paused");
-            if (!paused) s_paused_since = -1;
-            else if (s_paused_since < 0) s_paused_since = now_ms();
+            s_paused_since = music_paused_since(s_paused_since, s_d->now.state, now_ms());
+            snooze_check();
             now_fill();
             ctrl_fill();
             if (vp_open() && !s_vol_held) vp_refresh();
@@ -1792,9 +1816,9 @@ void music_tick(void)
         else if (fr) s_d->fresh_rec = true;   // not while you're scrolled into it
     }
     else if (s_d->fresh_now) {   // closed: the paused clock still runs (home routing)
-        bool paused = !strcmp(s_d->now.state, "paused");
-        if (!paused) s_paused_since = -1;
-        else if (s_paused_since < 0) s_paused_since = now_ms();
+        s_d->fresh_now = false;
+        s_paused_since = music_paused_since(s_paused_since, s_d->now.state, now_ms());
+        snooze_check();
     }
     bsp_display_unlock();
 }

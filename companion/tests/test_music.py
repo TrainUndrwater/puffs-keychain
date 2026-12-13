@@ -48,6 +48,7 @@ class FakeSonos:
         self.refuse_containers = False
         self.lag, self.lag_left, self.reported = 0, 0, None   # reads that still show the old groups   # 11 Dec: this household's speakers won't queue Apple albums
         self.loaded = {"10.9.9.11": True, "10.9.9.12": True}   # has a transport URI to play
+        self.tv = set()       # rooms whose "playing" is a TV over HDMI (x-sonos-htastream)
         self.refuse = set()   # links AddURIToQueue says 500 to (UPnP 800), as Sonos did 11 Dec 9:36
 
     UUID = {"10.9.9.11": "RINCON_K", "10.9.9.12": "RINCON_L"}
@@ -121,8 +122,12 @@ class FakeSonos:
         elif action == "GetPositionInfo":
             out = {"TrackMetaData": didl("Happy Song", "object.item.audioItem.musicTrack", creator="The Bands",
                                          album="Sunny"), "TrackURI": "x-sonos-http:t1"}
+            if ip in self.tv:
+                out = {"TrackMetaData": "", "TrackURI": f"x-sonos-htastream:{self.UUID[ip]}:spdif"}
         elif action == "GetMediaInfo":
             out = {"CurrentURI": "x-rincon-queue:RINCON_L#0", "CurrentURIMetaData": ""}
+            if ip in self.tv:
+                out = {"CurrentURI": f"x-sonos-htastream:{self.UUID[ip]}:spdif", "CurrentURIMetaData": ""}
         elif action == "GetTransportSettings":
             out = {"PlayMode": self.mode[ip]}
         elif action == "SetPlayMode":
@@ -979,3 +984,25 @@ class PlayFix(Base):
         self.s.select("Kitchen")
         self.s.act("toggle")
         self.assertFalse({"SetVolume", "SetGroupVolume"} & set(self.fake.actions()))
+
+
+class NotMusic(Base):
+    """Owner, 12 Dec 9:47 PM: in bed, no music, and Now playing kept coming up: a TV or line-in
+    'plays' too, and that isn't music."""
+    def test_tv_playing_is_not_music(self):
+        self.fake.tv.add("10.9.9.12")    # Living Room's TV, PLAYING over HDMI
+        self.s.poll(self.s.zone("Living Room"))
+        self.assertFalse(self.s.any_playing())
+        self.assertFalse(next(r for r in self.s.rooms() if r["name"] == "Living Room")["playing"])
+        self.assertEqual(self.s.now_playing(self.s.zone("Living Room"))["state"], "stopped")
+
+    def test_real_music_still_counts(self):
+        self.s.poll(self.s.zone("Living Room"))
+        self.assertTrue(self.s.any_playing())
+
+    def test_is_music(self):
+        self.assertTrue(ps.is_music("x-rincon-queue:RINCON_L#0", "x-sonos-http:t1"))
+        self.assertTrue(ps.is_music("x-sonos-vli:RINCON_L:1"))         # AirPlay is music
+        self.assertFalse(ps.is_music("x-rincon-stream:RINCON_L"))       # line-in
+        self.assertFalse(ps.is_music("x-sonos-htastream:RINCON_L:spdif"))
+        self.assertFalse(ps.is_music("", ""))

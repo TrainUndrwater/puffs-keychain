@@ -190,6 +190,12 @@ static bool sid_is(const char *uri, const char *key, const char *num)   // sid=1
     return false;
 }
 
+bool sp_is_music(const char *uri)
+{
+    if (!uri || !*uri) return false;
+    return strncmp(uri, "x-sonos-htastream:", 18) && strncmp(uri, "x-rincon-stream:", 16);
+}
+
 const char *sp_service(const char *uri)
 {
     if (!uri) return "other";

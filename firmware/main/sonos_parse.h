@@ -41,6 +41,9 @@ const char *sp_play_mode(bool shuffle, const char *repeat);
 
 // "apple", "spotify" or "other" from a URI's sid.
 const char *sp_service(const char *uri);
+// music, for "Now playing is home": not a TV (HDMI/optical), not line-in, not nothing (owner, 12 Dec
+// 9:47 PM: in bed, nothing playing, and Now playing kept coming up)
+bool sp_is_music(const char *uri);
 // "Apple Music didn't respond. Sign in again in the Sonos app" for a refused service link; false for radio.
 bool sp_service_line(const char *uri, char *out, size_t n);
 

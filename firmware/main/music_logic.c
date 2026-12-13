@@ -70,6 +70,28 @@ uint32_t music_pic_key(const char *s)
 // Home is Music's Now playing while Sonos plays in the chosen group, and for 5 minutes after it's
 // paused; stopped (or paused longer) home is the pal again (owner, 11 Dec 11:26, mockup v5).
 #define MUSIC_HOME_PAUSED_MS (5 * 60 * 1000)
+int64_t music_paused_since(int64_t since, const char *state, int64_t now)
+{
+    if (state && !strcmp(state, "playing")) return -1;
+    if (state && !strcmp(state, "paused") && since < 0) return now;
+    return since;
+}
+
+void music_snooze_start(music_snooze_t *z, bool playing, const char *what)
+{
+    z->on = true;
+    z->quiet = !playing;
+    snprintf(z->what, sizeof(z->what), "%s", what ? what : "");
+}
+
+bool music_snooze_update(music_snooze_t *z, bool playing, const char *what)
+{
+    if (!z->on) return false;
+    if (!playing) { z->quiet = true; return false; }
+    if (z->quiet || strcmp(z->what, what ? what : "")) { z->on = false; return true; }
+    return false;
+}
+
 bool music_home_is_music(const char *state, int64_t paused_ms)
 {
     if (!state) return false;

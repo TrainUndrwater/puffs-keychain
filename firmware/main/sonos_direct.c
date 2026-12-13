@@ -319,7 +319,9 @@ static void group_states(bool fresh)
         s_g[s_ng].playing = !strcmp(st, "PLAYING") || !strcmp(st, "TRANSITIONING");
         if (s_g[s_ng].playing && avt(s_z[i].ip, "GetPositionInfo", NULL)) {
             static char didl[2048];
-            char t[64], c[8], a[8], art[8];
+            char t[64], c[8], a[8], art[8], turi[160] = "";
+            sp_text(s_rx, "TrackURI", turi, sizeof(turi));
+            if (!sp_is_music(turi)) { s_g[s_ng].playing = false; s_ng++; continue; }   // a TV or line-in: not music
             sp_text(s_rx, "TrackMetaData", didl, sizeof(didl));
             sp_didl(didl, t, sizeof(t), c, sizeof(c), a, sizeof(a), art, sizeof(art));
             sp_device_text(t);
@@ -411,7 +413,9 @@ int sd_summary(char *out, size_t n, bool members)
         if (soap(c->ip, &GRC, "GetGroupVolume", "<InstanceID>0</InstanceID>", 2000)) sp_text(s_rx, "CurrentVolume", v, sizeof(v));
         vol = atoi(v);
     } else vol = volume_of(z->ip);
-    const char *state = !strcmp(st, "PLAYING") || !strcmp(st, "TRANSITIONING") ? "playing"
+    // a TV (HDMI/optical) or line-in "plays" too: for the keychain that's not music (12 Dec 9:47 PM)
+    const char *state = !sp_is_music(uri) ? "stopped"
+                      : !strcmp(st, "PLAYING") || !strcmp(st, "TRANSITIONING") ? "playing"
                       : !strcmp(st, "PAUSED_PLAYBACK") ? "paused" : "stopped";
     // update this group's line at once (the Speakers page shows it)
     for (int i = 0; i < s_ng; i++) if (!strcmp(s_g[i].coord, z->coord)) {

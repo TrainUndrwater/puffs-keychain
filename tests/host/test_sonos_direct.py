@@ -35,6 +35,22 @@ class Parse(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
+    def test_tv_and_line_in_are_not_music(self):
+        # owner, 12 Dec 9:47 PM: Now playing came up in bed with no music on
+        f = self.lib.sp_is_music
+        f.restype = ctypes.c_bool
+        self.assertFalse(f(b"x-sonos-htastream:RINCON_X01400:spdif"))
+        self.assertFalse(f(b"x-rincon-stream:RINCON_X01400"))
+        self.assertFalse(f(b""))
+        self.assertTrue(f(b"x-sonos-http:song%3a1.mp4?sid=204&sn=1"))
+        self.assertTrue(f(b"x-rincon-queue:RINCON_X01400#0"))
+        self.assertTrue(f(b"x-sonos-vli:RINCON_X01400:1"))   # AirPlay
+
+    def test_direct_summary_counts_only_music(self):
+        src = (FW / "sonos_direct.c").read_text()
+        self.assertIn('const char *state = !sp_is_music(uri) ? "stopped"', src)
+        self.assertIn("if (!sp_is_music(turi)) { s_g[s_ng].playing = false;", src)
+
     def buf(self, s="", n=4096):
         return ctypes.create_string_buffer(s.encode(), n)
 
