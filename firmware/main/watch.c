@@ -1301,7 +1301,7 @@ static void list_open(int page)
     list_fill();
     lv_obj_scroll_to_y(s_list, 0, LV_ANIM_OFF);
     hide(s_list, false);
-    stack_backdrop(page == 3);   // the pal's colours, taken before it's covered
+    stack_backdrop(page == 3 || page == 0);   // alerts and Watching: the pal's colours, taken before it's covered
     avatar_cover(true);
     s_view = W_LIST;
     s_poll_now = true;

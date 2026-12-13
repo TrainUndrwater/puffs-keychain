@@ -102,7 +102,7 @@ class Cards(unittest.TestCase):
         self.assertIn("ui_backdrop_free(&s_stack_bd);", bd)   # freed on close
         self.assertNotIn("avatar_pal_blur", WATCH)
         lo = body(WATCH, "static void list_open(int page)\n{")
-        self.assertLess(lo.index("stack_backdrop(page == 3);"), lo.index("avatar_cover(true);"))
+        self.assertLess(lo.index("stack_backdrop(page == 3 || page == 0);"), lo.index("avatar_cover(true);"))
         self.assertIn("stack_backdrop(false);", body(WATCH, "static void close_all(void)\n{"))
         self.assertIn("#define STACK_BACK_PCT   65", WATCH)
         keep = lambda v, k: (v * 256 * 256 * k) >> 24   # the scale step, as written, for a flat colour v
