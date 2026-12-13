@@ -714,6 +714,7 @@ static lv_obj_t *s_vp, *s_vp_list, *s_vp_title, *s_vp_fade;
 static float s_vp_x = PAGE_W;            // its x: PAGE_W = away to the right (a finger dragging it off)
 static bool s_vp_folding;                // folding into, or out of, Controls' volume pill
 static uint32_t s_fold_col;
+static lv_color_t s_fold_bg;   // the Volume panel's own fill (black, or the flat colour when PSRAM is short): put back after a fold
 // a fill-style pill slider (iOS redesign): the track, a white fill from the left that is also the
 // clip for the dark copy of the label, and the percent (white over the track, dark over the fill)
 typedef struct { lv_obj_t *pill, *fill, *pct, *pct_d; bool pct_always; char room[40]; } slider_t;   // room "" = all speakers
@@ -1161,7 +1162,6 @@ static void vp_fill(void);
 static const lv_area_t s_fold_pill = { VOL_PILL_X1, VOL_PILL_Y1, VOL_PILL_X1 + 345, VOL_PILL_Y1 + 55 };
 static lv_area_t s_fold_from;   // the panel's rect at the start
 static bool s_fold_close, s_fold_bands = true;
-static lv_color_t s_fold_bg;   // the panel's own fill (black, or the flat colour when PSRAM is short): put back after
 static bool s_band_was[NBANDS];  // which backdrop bands were showing (a flat fallback hides them)
 static void vp_bands(bool on)
 {
