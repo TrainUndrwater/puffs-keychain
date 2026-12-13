@@ -1,0 +1,99 @@
+"""perf/30fps (13 Dec): row pictures (firmware/main/ui_cache.c). A settled chat bubble or
+card is drawn once, kept as runs, and replayed. Here: the runs hold exactly the pixels they
+were made from, replaying them mixes exactly as LVGL 9.4 does (lv_color_16_16_mix), nothing
+outside the asked window is touched, and a line never outgrows its buffer. Plus the wiring:
+the three lists are registered, and no draw thread exists (replaying writes straight onto the
+strip, which needs earlier draws to be finished)."""
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+MAIN = ROOT / "firmware/main"
+
+C = r"""
+#include <stdio.h>
+#include <stdlib.h>
+#define PUFFS_BLEND_HOST_TEST
+#include "ui_cache_logic.h"
+static uint16_t ref_mix(uint16_t c1, uint16_t c2, uint8_t mix)
+{
+    if(mix == 255) return c1;
+    if(mix == 0) return c2;
+    if(c1 == c2) return c1;
+    mix = (uint32_t)((uint32_t)mix + 4) >> 3;
+    uint32_t bg = (uint32_t)(c2 | ((uint32_t)c2 << 16)) & 0x7E0F81F;
+    uint32_t fg = (uint32_t)(c1 | ((uint32_t)c1 << 16)) & 0x7E0F81F;
+    uint32_t result = ((((fg - bg) * mix) >> 5) + bg) & 0x7E0F81F;
+    return (uint16_t)(result >> 16) | result;
+}
+static uint32_t rnd_s = 777;
+static uint32_t rnd(void) { rnd_s = rnd_s * 1664525u + 1013904223u; return rnd_s >> 8; }
+int main(void)
+{
+    enum { W = 300 };
+    static uint16_t col[W], out[UC_LINE_WORDS(W) + 4], dc[W], dst[W + 2], ref[W + 2];
+    static uint8_t al[W], da[W];
+    size_t most = 0;
+    for (int round = 0; round < 60000; round++) {
+        int w = 1 + rnd() % W, x = 0, mode = round % 5;
+        while (x < w) {   // stretches: nothing, flat solid, flat see-through, letters (solid mixed colours), edges
+            int n = 1 + rnd() % (mode == 4 ? 3 : 40), kind = rnd() % 5;
+            uint16_t c = (uint16_t)rnd();
+            uint8_t a = (uint8_t)(1 + rnd() % 254);
+            for (int i = 0; i < n && x < w; i++, x++) {
+                if (kind == 0) { col[x] = (uint16_t)rnd(); al[x] = 0; }
+                else if (kind == 1) { col[x] = c; al[x] = 255; }
+                else if (kind == 2) { col[x] = c; al[x] = a; }
+                else if (kind == 3) { col[x] = (uint16_t)rnd(); al[x] = 255; }
+                else { col[x] = (uint16_t)rnd(); al[x] = (uint8_t)rnd(); }
+            }
+        }
+        out[UC_LINE_WORDS(w)] = 0xBEEF;
+        size_t used = uc_encode_line(col, al, w, out);
+        if (used > UC_LINE_WORDS(w) || out[UC_LINE_WORDS(w)] != 0xBEEF) { printf("line too long: %zu for %d\n", used, w); return 1; }
+        if (used * 1000 / (size_t)w > most) most = used * 1000 / (size_t)w;
+        uc_decode_line(out, dc, da, w);
+        for (int i = 0; i < w; i++) if (da[i] != al[i] || (al[i] && dc[i] != col[i])) { printf("decode differs: round %d x %d\n", round, i); return 1; }
+        // replay any window a..b: LVGL's mix inside, untouched outside
+        int a = rnd() % w, b = a + rnd() % (w - a);
+        dst[0] = ref[0] = 0x1234;
+        for (int i = 0; i <= b - a + 1; i++) dst[1 + i] = ref[1 + i] = (uint16_t)rnd();
+        for (int i = a; i <= b; i++) ref[1 + i - a] = ref_mix(col[i], ref[1 + i - a], al[i]);
+        uc_draw_line(out, dst + 1, a, b);
+        if (memcmp(dst, ref, (size_t)(b - a + 3) * 2)) { printf("draw differs: round %d (w %d, %d..%d)\n", round, w, a, b); return 1; }
+    }
+    // a bubble-like line is small: 300 flat pixels in 4 words
+    for (int i = 0; i < W; i++) { col[i] = 0x39C7; al[i] = 255; }
+    if (uc_encode_line(col, al, W, out) != 4) { printf("flat line not 4 words\n"); return 1; }
+    printf("ok\n");
+    return 0;
+}
+"""
+
+
+class UiCache(unittest.TestCase):
+    def test_runs_replay_as_lvgl_mixes(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "t.c").write_text(C)
+            exe = str(Path(d) / "t")
+            subprocess.run(["cc", "-O2", "-Wall", "-Werror", "-fsanitize=address,undefined", "-I", str(MAIN), "-I", str(MAIN / "lvfast"),
+                            str(Path(d) / "t.c"), "-o", exe], check=True)
+            r = subprocess.run([exe], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_lists_registered(self):
+        self.assertIn("ui_cache_list(s_chat_list)", (MAIN / "nav.c").read_text())
+        self.assertIn('"ui_cache.c"', (MAIN / "CMakeLists.txt").read_text())
+
+    def test_no_draw_thread_and_psram_only(self):
+        self.assertIn("CONFIG_LV_OS_NONE=y", (ROOT / "firmware/sdkconfig.defaults").read_text())
+        src = (MAIN / "ui_cache.c").read_text()
+        self.assertNotIn("MALLOC_CAP_INTERNAL", src)
+        self.assertIn("EXT_RAM_BSS_ATTR uc_row_t s_row", src)   # the table itself is in PSRAM too
+        self.assertIn("UC_FLOOR", src)
+
+
+if __name__ == "__main__":
+    unittest.main()

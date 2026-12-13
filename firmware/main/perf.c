@@ -223,6 +223,7 @@ static void shot_row(const uint8_t *px, int y, int bytes)
     static EXT_RAM_BSS_ATTR unsigned char b64[1400];
     size_t out = 0;
     if (mbedtls_base64_encode(b64, sizeof(b64), &out, px, bytes) == 0) printf("SHOT>%d:%.*s\n", y, (int)out, b64);
+    if ((y & 15) == 15) vTaskDelay(1);   // a whole picture is seconds of printing: let core 1's idle task run
 }
 
 // A sampling profile of the LVGL task (measurement builds): every 500 us, if the task was
@@ -320,12 +321,25 @@ static void prof_cmd(bool on)
         translate_fast_stats(&f, &sl);
         printf("PROF>layout translates: %u moved at once, %u left to the layout pass (since boot)\n", (unsigned)f, (unsigned)sl);
     }
+    {
+        extern void ui_cache_stats(uint32_t *rows, uint32_t *kb, uint32_t *made, uint32_t *dropped, uint32_t *refused, uint32_t *make_ms);
+        uint32_t n, kb, made, dr, ref, ms;
+        ui_cache_stats(&n, &kb, &made, &dr, &ref, &ms);
+        printf("PROF>layout row pictures: %u now in %u KB; made %u (%u ms in all), dropped %u, refused %u\n", (unsigned)n, (unsigned)kb,
+               (unsigned)made, (unsigned)ms, (unsigned)dr, (unsigned)ref);
+    }
     for (int i = 0; i < 64 && s_lay[i].n; i++) printf("PROF>l %08x %u\n", (unsigned)s_lay[i].a, (unsigned)s_lay[i].n);
     printf("PROF>end\n");
 }
 
 static void serial_cmd(const char *cmd)
 {
+    if (!strcmp(cmd, "rowcache 1") || !strcmp(cmd, "rowcache 0")) {
+        extern void ui_cache_enable(bool on);
+        ui_cache_enable(cmd[9] == '1');   // one flag, read by the LVGL task before its next frame
+        printf("PERF>{\"k\":\"ack\",\"cmd\":\"%s\",\"ok\":true}\n", cmd);
+        return;
+    }
     if (!strcmp(cmd, "prof 1") || !strcmp(cmd, "prof 0")) {
         prof_cmd(cmd[5] == '1');
         printf("PERF>{\"k\":\"ack\",\"cmd\":\"%s\",\"ok\":true}\n", cmd);

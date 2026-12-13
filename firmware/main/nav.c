@@ -7,6 +7,7 @@
 #include "fbtrace.h"
 #include "ui_fps.h"
 #include "perf.h"
+#include "ui_cache.h"
 void mem_mark(const char *what);   // main.c: PSRAM audit line
 #include "cJSON.h"
 #include "wake.h"
@@ -1783,6 +1784,7 @@ static void build_chat(void)
     lv_obj_add_event_cb(s_chat_list, chat_scroll_cb, LV_EVENT_SCROLL_BEGIN, NULL);
     lv_obj_add_event_cb(s_chat_list, chat_scroll_cb, LV_EVENT_SCROLL_END, NULL);
     lv_obj_add_event_cb(s_chat_list, chat_press_cb, LV_EVENT_PRESSED, NULL);
+    ui_cache_list(s_chat_list);   // a settled bubble is drawn once and its picture moved (ui_cache.c)
 
     // soft black fades at the top and bottom edge (iOS redesign 03/05, owner approved 12 Dec):
     // the bubbles dissolve into the round glass instead of being cut hard. Static gradient

@@ -500,12 +500,25 @@ def main():
                 else:
                     print(c, "ok" if k.cmd(c) else "refused or no answer")
         elif a.what == "shot":
-            k.rows.clear()
-            s = k.ask("shotdump", "shot", 180)
-            if not s or len(k.rows) < s["h"]:
-                sys.exit(f"screenshot incomplete ({len(k.rows)} rows)")
-            save_png(k.rows, Path(a.arg or "shot.png"), s["w"], s["h"])
-            print(f"saved {a.arg or 'shot.png'} crc {s['crc']}")
+            # a log line printed in the middle of a row spoils it: ask again (same checksum = same
+            # picture) and keep the whole rows of every try
+            good, crc, s = {}, None, None
+            for _ in range(6):
+                k.rows.clear()
+                s = k.ask("shotdump", "shot", 180)
+                if not s:
+                    continue
+                if crc != s["crc"]:
+                    good, crc = {}, s["crc"]
+                good.update({y: r for y, r in k.rows.items() if len(r) == 2 * s["w"]})
+                if len(good) >= s["h"]:
+                    break
+            if not s or len(good) < s["h"]:
+                sys.exit(f"screenshot incomplete ({len(good)} rows)")
+            out = Path(a.arg or "shot.png")
+            save_png(good, out, s["w"], s["h"])
+            out.with_suffix(".rgb565").write_bytes(b"".join(good[y] for y in range(s["h"])))   # the exact pixels, to compare
+            print(f"saved {out} crc {s['crc']}")
         elif a.what == "soak":
             if not a.no_idle_wait:
                 wait_idle(k)

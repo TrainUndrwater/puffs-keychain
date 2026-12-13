@@ -102,6 +102,36 @@ static inline void puffs_fill_mask_opa(uint16_t *d, int32_t w, int32_t h, int32_
     }
 }
 
+// a picture with an alpha plane (RGB565A8: the row pictures of ui_cache.c), full opacity:
+// solid runs are copied, clear runs skipped, the rest mixed as lv_color_16_16_mix(src, dest, a)
+static inline void puffs_image_mask(uint16_t *d, int32_t w, int32_t h, int32_t stride, const uint16_t *src, int32_t src_stride,
+                                    const uint8_t *mask, int32_t mask_stride)
+{
+    for (int32_t y = 0; y < h; y++) {
+        int32_t x = 0;
+        for (; x < w && ((uintptr_t)(mask + x) & 3); x++) {
+            uint8_t a = mask[x];
+            if (a) d[x] = puffs_mix(PUFFS_SPREAD(src[x]), src[x], d[x], a);
+        }
+        for (; x <= w - 4; x += 4) {
+            uint32_t a4 = *(const uint32_t *)(const void *)(mask + x);
+            if (a4 == 0) continue;
+            if (a4 == 0xFFFFFFFFu) { d[x] = src[x]; d[x + 1] = src[x + 1]; d[x + 2] = src[x + 2]; d[x + 3] = src[x + 3]; continue; }
+            for (int32_t k = 0; k < 4; k++) {
+                uint8_t a = mask[x + k];
+                if (a) d[x + k] = puffs_mix(PUFFS_SPREAD(src[x + k]), src[x + k], d[x + k], a);
+            }
+        }
+        for (; x < w; x++) {
+            uint8_t a = mask[x];
+            if (a) d[x] = puffs_mix(PUFFS_SPREAD(src[x]), src[x], d[x], a);
+        }
+        d = (uint16_t *)((uint8_t *)d + stride);
+        src = (const uint16_t *)((const uint8_t *)src + src_stride);
+        mask += mask_stride;
+    }
+}
+
 #ifndef PUFFS_BLEND_HOST_TEST
 static inline uint16_t puffs_c16(lv_color_t c) { return (uint16_t)(((c.red & 0xF8) << 8) + ((c.green & 0xFC) << 3) + ((c.blue & 0xF8) >> 3)); }
 static inline lv_result_t puffs_blend_opa(lv_draw_sw_blend_fill_dsc_t *dsc)
@@ -120,6 +150,13 @@ static inline lv_result_t puffs_blend_mask_opa(lv_draw_sw_blend_fill_dsc_t *dsc)
                         dsc->mask_stride, dsc->opa);
     return LV_RESULT_OK;
 }
+static inline lv_result_t puffs_blend_image_mask(lv_draw_sw_blend_image_dsc_t *dsc)
+{
+    puffs_image_mask(dsc->dest_buf, dsc->dest_w, dsc->dest_h, dsc->dest_stride, dsc->src_buf, dsc->src_stride, dsc->mask_buf,
+                     dsc->mask_stride);
+    return LV_RESULT_OK;
+}
+#define LV_DRAW_SW_RGB565_BLEND_NORMAL_TO_RGB565_WITH_MASK(dsc)  puffs_blend_image_mask(dsc)
 #define LV_DRAW_SW_COLOR_BLEND_TO_RGB565_WITH_OPA(dsc)      puffs_blend_opa(dsc)
 #define LV_DRAW_SW_COLOR_BLEND_TO_RGB565_WITH_MASK(dsc)     puffs_blend_mask(dsc)
 #define LV_DRAW_SW_COLOR_BLEND_TO_RGB565_MIX_MASK_OPA(dsc)  puffs_blend_mask_opa(dsc)
