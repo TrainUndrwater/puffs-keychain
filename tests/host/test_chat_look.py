@@ -19,13 +19,11 @@ class ChatLook(unittest.TestCase):
         self.assertIn("label(row, CHAT_FONT_STAMP, s_light ? 0x8E8E93 : CHAT_C_TIME, st);", NAV)   # restored ones too
         self.assertIn("#define CHAT_FONT_TIME  (&inter_semibold_20)", NAV)                          # notes keep theirs
 
-    def test_fades_static(self):
-        b = body("static void build_chat(void)\n{", 6000)
-        self.assertIn("s_chat_fade[0] = box(chat, 466, CHAT_FADE_H, 0, CHAT_C_BG);", b)
-        self.assertIn("s_chat_fade[1] = box(chat, 466, CHAT_BFADE_H, 0, CHAT_C_BG);", b)
-        self.assertNotIn("lv_obj_add_flag(fade, LV_OBJ_FLAG_HIDDEN);", b)
-        # children of the sheet, not of the scrolling list: they don't scroll
-        self.assertNotIn("box(s_chat_list, 466, CHAT_FADE_H", NAV)
+    def test_no_soft_fades(self):
+        # owner, 13 Dec: "get rid of soft fades" (see-through strips mixed over every scrolling frame)
+        self.assertNotIn("s_chat_fade[", NAV)
+        self.assertNotIn("s_chat_bfade", NAV)
+        self.assertNotIn("CHAT_FADE_H", NAV)
 
     def test_home_bar(self):
         b = body("static void build_chat(void)\n{", 6000)

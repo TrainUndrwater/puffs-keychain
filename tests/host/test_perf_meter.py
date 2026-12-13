@@ -130,7 +130,6 @@ class HooksAreSafe(unittest.TestCase):
 
     def test_chatscroll_variants_put_everything_back(self):
         n = (FW / "nav.c").read_text()
-        self.assertIn("if (variant == 3) { st_hide(s_chat_fade[0]); st_hide(s_chat_fade[1]); st_hide(s_chat_bfade); }", n)
         self.assertIn("for (int i = 0; i < s_st_nhidden; i++) lv_obj_remove_flag(s_st_hidden[i], LV_OBJ_FLAG_HIDDEN);", n)
         self.assertIn("if (s_st_opaque && !lv_obj_has_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN)) lv_obj_set_style_bg_opa(s_chat_sheet, LV_OPA_TRANSP, 0);", n)
 

@@ -78,7 +78,7 @@ LV_FONT_DECLARE(inter_semibold_26);   // big, readable chat text
 #define CHAT_LIST_H  466      // the chat runs to the very bottom edge (owner, 10 Dec): content scrolls under the round glass
 #define CHAT_GRAB_Y  400      // the grabber's swipe zone floats over the bottom of it
 
-static lv_obj_t *s_home, *s_apps, *s_pals, *s_notes, *s_chat_list, *s_chat_bfade, *s_settings;
+static lv_obj_t *s_home, *s_apps, *s_pals, *s_notes, *s_chat_list, *s_settings;
 
 #define CHAT_PAD_TOP_MIN 56
 #define CHAT_PAD_BOTTOM_MIN (12 + CHAT_LIST_H - CHAT_GRAB_Y)   // the newest bubble rests above the grabber
@@ -405,7 +405,6 @@ static void drag_cb(lv_event_t *e)
                 s_drag = DRAG_CHAT;
                 s_base = 0;
                 scroll_newest();   // open at the newest
-                lv_obj_add_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
             }
             else if (nav_talking_hook && nav_talking_hook()) {   // the pal is speaking: the swipe stops it, no drawer (owner, 9 Dec)
                 s_drag = DRAG_IGNORE;
@@ -1547,8 +1546,6 @@ static void notes_tick(bool rec)
 #define CHAT_LIST_W     466                              // full width: only the round glass clips your bubbles
 #define CHAT_PAD_BOTTOM CHAT_PAD_BOTTOM_MIN              // above the grabber
 #define CHAT_PAD_TOP    56                               // oldest message clears the top fade
-#define CHAT_FADE_H     60                               // black-to-clear strip at the top (iOS redesign 05)
-#define CHAT_BFADE_H    52                               // clear-to-black strip at the bottom, under the home bar
 #define CHAT_BUBBLE_MAX ((CHAT_COL_W - CHAT_MIC_ROOM) * 95 / 100)   // 351: long messages fit more per line, clear of the mic
 #define CHAT_PAD_H      18                               // 2 px more each side, so long replies breathe (iOS redesign 03)
 #define CHAT_PAD_V      11
@@ -1721,13 +1718,12 @@ static void chat_backdrop(bool opening)
     }
 }
 
-// the edge fades are black: dark mode only (in light mode the glass edge stays plain)
-static lv_obj_t *s_chat_fade[2], *s_chat_homebar;
+// (No soft fades at the top and bottom edge any more: owner, 13 Dec, "get rid of soft fades".
+// They were see-through strips mixed over the scrolling bubbles in every frame, about 3 ms.)
+static lv_obj_t *s_chat_homebar;
 static void chat_fades_theme(void)
 {
     if (s_chat_homebar) lv_obj_set_style_bg_color(s_chat_homebar, lv_color_hex(s_light ? 0x000000 : CHAT_C_GRABBER), 0);
-    for (int i = 0; i < 2; i++)
-        if (s_chat_fade[i]) { if (s_light) lv_obj_add_flag(s_chat_fade[i], LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(s_chat_fade[i], LV_OBJ_FLAG_HIDDEN); }
 }
 
 static void build_chat(void)
@@ -1785,32 +1781,6 @@ static void build_chat(void)
     lv_obj_add_event_cb(s_chat_list, chat_scroll_cb, LV_EVENT_SCROLL_END, NULL);
     lv_obj_add_event_cb(s_chat_list, chat_press_cb, LV_EVENT_PRESSED, NULL);
     ui_cache_list(s_chat_list);   // a settled bubble is drawn once and its picture moved (ui_cache.c)
-
-    // soft black fades at the top and bottom edge (iOS redesign 03/05, owner approved 12 Dec):
-    // the bubbles dissolve into the round glass instead of being cut hard. Static gradient
-    // strips that don't scroll; no blur. (The top one was hidden 9 Dec; the mockups bring it back.)
-    lv_obj_t *fade = s_chat_fade[0] = box(chat, 466, CHAT_FADE_H, 0, CHAT_C_BG);
-    lv_obj_set_style_bg_grad_dir(fade, LV_GRAD_DIR_VER, 0);
-    lv_obj_set_style_bg_grad_color(fade, lv_color_hex(CHAT_C_BG), 0);
-    lv_obj_set_style_bg_main_opa(fade, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_grad_opa(fade, LV_OPA_TRANSP, 0);
-    lv_obj_set_pos(fade, 0, 0);
-    lv_obj_t *bfade = s_chat_fade[1] = box(chat, 466, CHAT_BFADE_H, 0, CHAT_C_BG);
-    lv_obj_set_style_bg_grad_dir(bfade, LV_GRAD_DIR_VER, 0);
-    lv_obj_set_style_bg_grad_color(bfade, lv_color_hex(CHAT_C_BG), 0);
-    lv_obj_set_style_bg_main_opa(bfade, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_grad_opa(bfade, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_grad_stop(bfade, 204, 0);   // black from 80% down
-    lv_obj_set_pos(bfade, 0, 466 - CHAT_BFADE_H);
-
-    // when scrolled back from the newest, fade the bottom edge too
-    s_chat_bfade = box(chat, 466, 28, 0, CHAT_C_BG);
-    lv_obj_set_style_bg_grad_dir(s_chat_bfade, LV_GRAD_DIR_VER, 0);
-    lv_obj_set_style_bg_grad_color(s_chat_bfade, lv_color_hex(CHAT_C_BG), 0);
-    lv_obj_set_style_bg_main_opa(s_chat_bfade, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_grad_opa(s_chat_bfade, LV_OPA_COVER, 0);
-    lv_obj_set_pos(s_chat_bfade, 0, CHAT_GRAB_Y - 28);
-    lv_obj_add_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
 
     // the home bar at the bottom (the slim bar used on every screen): a drag starting down
     // here closes the chat
@@ -2199,7 +2169,6 @@ static void reply_arrived(void)
     chat_touched();
     if (s_v[SHEET_CHAT] >= 1.0f || s_drag == DRAG_CHAT || s_panel) return;
     scroll_newest();
-    lv_obj_add_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
     stop_settle(SHEET_CHAT);
     apply_sheet(SHEET_CHAT, 1.0f);   // in place at once, then dropped and bounced
     lv_obj_set_style_translate_y(s_chat_sheet, -90, 0);
@@ -2468,14 +2437,13 @@ static void chat_scroll_test(int variant)
     if (s_st_timer || !s_chat_list) return;
     s_st_variant = variant;
     s_st_nhidden = 0;
-    // 2, 3, 4 hide one thing each (13 Dec): the backdrop picture, the edge fades, the bubbles.
+    // 2 and 4 hide one thing each (13 Dec): the backdrop, the bubbles. (3 hid the edge fades, now gone.)
     // What a variant gains over 0 is what that one thing costs a frame.
     if (variant == 1 || variant == 2) {
         st_hide(s_chat_bg);
         s_st_opaque = lv_obj_get_style_bg_opa(s_chat_sheet, 0) != LV_OPA_COVER;
         lv_obj_set_style_bg_opa(s_chat_sheet, LV_OPA_COVER, 0);
     }
-    if (variant == 3) { st_hide(s_chat_fade[0]); st_hide(s_chat_fade[1]); st_hide(s_chat_bfade); }
     if (variant == 1 || variant == 4)
         for (uint32_t i = 0; i < lv_obj_get_child_count(s_chat_list); i++) st_hide(lv_obj_get_child(s_chat_list, i));
     s_st_t0 = esp_timer_get_time();
@@ -3803,7 +3771,6 @@ void nav_music_sheet(int phase, int dy, float v)
         stop_settle(s_music_sheet);
         if (s_music_sheet == SHEET_CHAT) {
             scroll_newest();   // open at the newest, as from home
-            lv_obj_add_flag(s_chat_bfade, LV_OBJ_FLAG_HIDDEN);
             lv_obj_move_foreground(s_chat_sheet);
             chat_touched();
         } else {
