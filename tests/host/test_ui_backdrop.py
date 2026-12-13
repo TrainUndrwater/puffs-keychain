@@ -47,7 +47,7 @@ class UiBackdrop(unittest.TestCase):
         b = NAV[NAV.index("static void chat_backdrop(bool opening)\n{"):][:2600]
         self.assertIn("bool fresh = avatar_pal_colours(&tl, &tr, &bot, CHAT_BACK_PCT);", b)
         self.assertIn("ui_backdrop_set(&s_chat_bd, s_chat_col[0], s_chat_col[1], s_chat_col[2], CHAT_BACK_FLOOR)", b)
-        self.assertIn("if (!opening) ui_backdrop_free(&s_chat_bd);", b)       # the room goes back when the chat closes
+        self.assertNotIn("ui_backdrop_free(&s_chat_bd)", NAV)   # kept for good: see ChatNeverBlack
         self.assertIn("opening && !s_light", b)                               # light mode: plain, as before
         self.assertNotIn("avatar_pal_blur(", NAV)                             # no blur at chat open any more
         self.assertNotIn("466 * 466 * 2", b)
@@ -109,11 +109,12 @@ class ChatNeverBlack(unittest.TestCase):
     the bands then did not fit above the 300 KB floor, and a miss meant plain black."""
     BODY = NAV[NAV.index("static void chat_backdrop(bool opening)\n{"):NAV.index("// (No soft fades at the top and bottom edge any more")]
 
-    def test_the_bands_fit_during_a_voice_ask(self):
-        import re
-        floor = int(re.search(r"#define CHAT_BACK_FLOOR \((\d+) \* 1024\)", NAV).group(1))
-        free_during_ask_kb, bands_kb = 380, 141   # measured free PSRAM minus the question buffer; ui_backdrop_bytes(466)
-        self.assertLessEqual(bands_kb + floor, free_during_ask_kb - 60)
+    def test_the_bands_are_taken_at_boot_and_kept(self):
+        i = NAV.index("s_chat_bg = ui_backdrop_create(&s_chat_bd, chat, 466);")
+        self.assertIn("ui_backdrop_set(&s_chat_bd, s_chat_col[0], s_chat_col[1], s_chat_col[2], 0)", NAV[i:i + 400])
+        self.assertNotIn("ui_backdrop_free(&s_chat_bd)", NAV)
+        # once held, a new set of colours needs no memory at all
+        self.assertIn("if (!ui_backdrop_ready(b) && !music_bands_fit(", LIB)
 
     def test_no_pal_picture_uses_last_or_default_colours(self):
         import re

@@ -1731,8 +1731,8 @@ static void chat_backdrop(bool opening)
         lv_obj_remove_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_bg_opa(s_chat_sheet, LV_OPA_TRANSP, 0);   // the bands cover it all: no black fill under them
     } else {
-        if (opening && !s_light)   // plain black instead of the gradient (owner, 13 Dec: black chat before a crash)
-            ESP_LOGW("nav", "chat: plain black, no gradient (PSRAM free %u KB, largest %u KB; needs about %u KB)",
+        if (flat)   // should not happen: the bands are taken at boot and kept (below)
+            ESP_LOGW("nav", "chat: flat colour, no gradient (PSRAM free %u KB, largest %u KB; needs about %u KB)",
                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                      (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024),
                      (unsigned)((ui_backdrop_bytes(466) + CHAT_BACK_FLOOR) / 1024));
@@ -1741,7 +1741,9 @@ static void chat_backdrop(bool opening)
         else if (s_chat_flat) lv_obj_set_style_bg_color(s_chat_sheet, lv_color_hex(s_light ? 0xFFFFFF : CHAT_C_BG), 0);   // as it was
         s_chat_flat = flat;
         lv_obj_set_style_bg_opa(s_chat_sheet, LV_OPA_COVER, 0);
-        if (!opening) ui_backdrop_free(&s_chat_bd);   // the tiles go back to PSRAM (Pals' stills need it)
+        // The bands (138 KB of PSRAM) are kept while the chat is closed: given back, they could not
+        // be had again once a voice ask held the largest piece of PSRAM (60 s of sound, 1.9 MB
+        // asked, all but 64 KB of the largest piece taken), and the chat came up black (13 Dec).
     }
 }
 
@@ -1770,6 +1772,8 @@ static void build_chat(void)
     lv_obj_add_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN);
     lv_obj_t *chat = s_chat_sheet;
     s_chat_bg = ui_backdrop_create(&s_chat_bd, chat, 466);   // first child: under everything (hidden till it has colours)
+    // taken now, at boot, while PSRAM is plentiful, and never given back (chat_backdrop)
+    if (!ui_backdrop_set(&s_chat_bd, s_chat_col[0], s_chat_col[1], s_chat_col[2], 0)) ESP_LOGW("nav", "chat: no room for the gradient bands at boot");
     lv_obj_add_flag(s_chat_bg, LV_OBJ_FLAG_GESTURE_BUBBLE);
 
     // a scrolling column from the very top down to y = CHAT_LIST_H, above the
