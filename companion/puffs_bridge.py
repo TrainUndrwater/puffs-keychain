@@ -1939,12 +1939,21 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 ms = max(600, len(shown) * 45)
                 self._frame(b"W", f"{ms}\t{device_text(shown)}".encode()[:400])
                 return
+            t = time.time()
             pcm = synthesize_pcm(cfg, sentence, tone)
             pcm += bytes(2 * 16 * random.randint(*GAP_MS))   # a short, slightly varied pause after it
             ms = len(pcm) // 32   # 16 kHz, 16-bit mono
+            t_made = time.time()
             if not audio_only:
                 self._frame(b"W", f"{ms}\t{device_text(shown)}".encode()[:400])
             self._frame(b"A", pcm)
+            # the keychain plays audio as it reads it, so sending a piece takes about as
+            # long as it plays (minus what the network buffers): "make" is the wait before
+            # sound, "send" mostly the playing itself; a send far shorter than the audio
+            # is fine, one much longer means the Wi-Fi is slow (13 Dec)
+            self.say_times = (t_made - t, time.time() - t_made, len(pcm), ms)
+            log(f"voice piece: made in {t_made - t:.1f}s ({last_voice_source}), sent in "
+                f"{time.time() - t_made:.1f}s, {len(pcm) // 1024} KB = {ms / 1000:.1f}s of audio")
 
         def _answer(self, body: bytes, typed: str = "", about: str = ""):
             """Transcribe, then stream the spoken answer a sentence at a time.
@@ -2054,8 +2063,9 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     t_text = time.time()
                     self._say(sentence, tone, shown=shown)
                     if first:
-                        log(f"first audio after {time.time() - t0:.1f}s (Claude's first sentence at "
-                            f"{t_text - t0:.1f}s, voice {time.time() - t_text:.1f}s, {last_voice_source}"
+                        made = getattr(self, "say_times", (time.time() - t_text,))[0]
+                        log(f"first audio after {t_text - t0 + made:.1f}s (Claude's first sentence at "
+                            f"{t_text - t0:.1f}s, voice made in {made:.1f}s, {last_voice_source}"
                             f"{', ' + tone if tone else ''})")
                         first = False
                 if not spoken:
