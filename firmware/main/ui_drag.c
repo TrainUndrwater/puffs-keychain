@@ -1,5 +1,6 @@
 #include "ui_drag.h"
 #include "lvgl.h"
+#include "drag_logic.h"
 
 void ui_drag_begin(ui_drag_t *g, int32_t pos)
 {
@@ -20,6 +21,7 @@ float ui_drag_velocity(const ui_drag_t *g) { return gp_velocity(&g->tr); }
 float ui_drag_rest(const ui_drag_t *g) { return gp_project((float)g->d, gp_velocity(&g->tr)); }
 float ui_drag_project(float pos, float v_px_ms) { return gp_project(pos, v_px_ms); }
 bool ui_drag_past_half(float pos, float v_px_ms, float d) { return gp_project(pos, v_px_ms) > d / 2; }
+bool ui_drag_settle_open(float start, float pos, float v_px_ms, float d) { return drag_settle_open(start, pos, v_px_ms, d); }
 
 int ui_drag_release(ui_drag_t *g, int32_t pos, int32_t page, int32_t min_px)
 {

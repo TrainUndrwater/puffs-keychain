@@ -49,7 +49,7 @@ class Finger(unittest.TestCase):
         s = body(NAV, "void nav_music_sheet(int phase, int dy, float v)")
         self.assertIn("s_music_sheet = dy > 0 ? SHEET_CHAT : SHEET_TRAY;", s)   # down: chat, up: drawer
         self.assertIn("settle_v(s_music_sheet, open, toward);", s)
-        self.assertIn("ui_drag_past_half(s_v[s_music_sheet] * SHEET_D, toward, SHEET_D)", s)
+        self.assertIn("ui_drag_settle_open(0, s_v[s_music_sheet] * SHEET_D, toward, SHEET_D)", s)
 
     def test_lists_scroll_before_the_sheets(self):
         d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")

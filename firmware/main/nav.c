@@ -425,7 +425,7 @@ static void drag_cb(lv_event_t *e)
             float v = ui_drag_velocity(&s_g);              // px/ms, + = finger down
             float toward_open = which == SHEET_CHAT ? v : -v;
             // project where the flick would come to rest; snap to the nearer end
-            bool open = ui_drag_past_half(s_v[which] * SHEET_D, toward_open, SHEET_D);
+            bool open = ui_drag_settle_open(s_base * SHEET_D, s_v[which] * SHEET_D, toward_open, SHEET_D);
             if (which == SHEET_CHAT && !open && s_base == 1) s_chat_swiped = true;   // you closed it: it stays closed
             settle_v(which, open, toward_open);
             s_last_was_drag = true;
@@ -3785,7 +3785,7 @@ void nav_music_sheet(int phase, int dy, float v)
     float raw = (s_music_sheet == SHEET_CHAT ? dy : -dy) / 466.0f;
     if (phase < 2) { apply_sheet(s_music_sheet, rubber(raw)); return; }
     float toward = s_music_sheet == SHEET_CHAT ? v : -v;
-    bool open = ui_drag_past_half(s_v[s_music_sheet] * SHEET_D, toward, SHEET_D);
+    bool open = ui_drag_settle_open(0, s_v[s_music_sheet] * SHEET_D, toward, SHEET_D);   // from Music it starts closed
     settle_v(s_music_sheet, open, toward);
     s_drag = DRAG_NONE;
     s_music_sheet = -1;

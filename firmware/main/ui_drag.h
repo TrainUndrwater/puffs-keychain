@@ -24,6 +24,8 @@ float ui_drag_velocity(const ui_drag_t *g);   // px/ms, + = toward larger positi
 // For things with a position of their own (a sheet that's half open): does a flick
 // at v px/ms from pos come to rest past half of d? The same rule as ui_drag_release.
 bool ui_drag_past_half(float pos, float v_px_ms, float d);
+// A sheet the finger moved from start to pos: a quarter of d completes it (drag_logic.h).
+bool ui_drag_settle_open(float start, float pos, float v_px_ms, float d);
 float ui_drag_project(float pos, float v_px_ms);   // where a flick from pos comes to rest (paged strips)
 
 // Edge swipes (an option a screen opts into; Music first, owner 11 Dec 8:37): a vertical
