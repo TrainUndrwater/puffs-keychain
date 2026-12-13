@@ -35,3 +35,11 @@ bool ui_backdrop_set(ui_backdrop_t *b, uint32_t top_left, uint32_t top_right, ui
 void ui_backdrop_free(ui_backdrop_t *b);
 bool ui_backdrop_ready(const ui_backdrop_t *b);
 size_t ui_backdrop_bytes(int w);
+
+// Text drawn straight over a gradient gets Music's faint soft shadow (owner, 11 Dec 12:28 for
+// Music; 13 Dec: "add that glow to all text and titles over a gradient"): the same text in
+// black at ~35%, 1 px lower, drawn under the label by the label itself. No second object,
+// nothing to keep in step; inside a ui_cache row it is part of the row's one-time picture.
+#define UI_BD_SHADOW_OPA 90
+#define UI_BD_SHADOW_DY  1
+void ui_backdrop_text_shadow(lv_obj_t *label);

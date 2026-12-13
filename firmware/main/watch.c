@@ -544,17 +544,31 @@ static void list_page_cb(lv_event_t *e)
     list_fill();
     lv_obj_scroll_to_y(s_list, 0, LV_ANIM_OFF);
 }
+// The list pages over the gradient backdrop (alerts, Watching and its pages): the black boxes
+// that hold a title or a line of text are see-through there (owner, 13 Dec 10:43: "a black bar
+// behind Watching"), and text straight on the gradient gets Music's faint shadow.
+static bool over_gradient(void);
+static lv_obj_t *on_gradient(lv_obj_t *holder)
+{
+    if (over_gradient()) lv_obj_set_style_bg_opa(holder, LV_OPA_TRANSP, 0);
+    return holder;
+}
+static lv_obj_t *shadowed(lv_obj_t *l)
+{
+    if (over_gradient()) ui_backdrop_text_shadow(l);
+    return l;
+}
 static lv_obj_t *row(lv_obj_t *parent, int h)
 {
-    lv_obj_t *r = box(parent, 466, h, 0, 0x000000);
+    lv_obj_t *r = on_gradient(box(parent, 466, h, 0, 0x000000));
     lv_obj_add_flag(r, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
     return r;
 }
 static void page_title(lv_obj_t *parent, const char *text, bool back)
 {
-    lv_obj_t *h = box(parent, 466, 64, 0, 0x000000);
+    lv_obj_t *h = on_gradient(box(parent, 466, 64, 0, 0x000000));
     lv_obj_add_flag(h, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_t *l = label(h, &inter_bold_28, 0xF2F2F2, text);
+    lv_obj_t *l = shadowed(label(h, &inter_bold_28, 0xF2F2F2, text));
     lv_obj_center(l);
     if (back) {   // back one level: a big grey chevron (60 px to tap)
         lv_obj_t *b = box(h, 60, 60, 0, 0x000000);
@@ -568,15 +582,15 @@ static void page_title(lv_obj_t *parent, const char *text, bool back)
 }
 static void caption(lv_obj_t *parent, const char *text)
 {
-    lv_obj_t *h = box(parent, 466, 36, 0, 0x000000);
+    lv_obj_t *h = on_gradient(box(parent, 466, 36, 0, 0x000000));
     lv_obj_add_flag(h, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_t *l = label(h, &inter_semibold_16, 0x8A8A8A, text);
+    lv_obj_t *l = shadowed(label(h, &inter_semibold_16, 0x8A8A8A, text));
     lv_obj_set_style_text_letter_space(l, 2, 0);
     lv_obj_align(l, LV_ALIGN_BOTTOM_LEFT, W_PAD + 4, -6);
 }
 static lv_obj_t *two_lines(lv_obj_t *r, int x, const char *name, const char *sub, int w)
 {
-    lv_obj_t *l = label(r, &inter_regular_28, 0xECECEC, name);
+    lv_obj_t *l = shadowed(label(r, &inter_regular_28, 0xECECEC, name));
     lv_obj_set_width(l, w);
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(l, sub ? LV_ALIGN_TOP_LEFT : LV_ALIGN_LEFT_MID, x, sub ? 8 : 0);
@@ -1092,6 +1106,7 @@ static void dt_tick(lv_timer_t *t)
 #define STACK_BACK_FLOOR (300 * 1024)    // PSRAM left free after the bands, or plain black
 static lv_obj_t *s_stack_bg;
 static ui_backdrop_t s_stack_bd;
+static bool over_gradient(void) { return s_stack_bg && !lv_obj_has_flag(s_stack_bg, LV_OBJ_FLAG_HIDDEN); }
 static void stack_backdrop(bool on)
 {
     uint32_t tl, tr, bot;
@@ -1122,7 +1137,7 @@ static void list_fill(void)
         lv_obj_set_style_bg_opa(lv_obj_get_child(s_list, -1), LV_OPA_TRANSP, 0);   // the blurred pal shows behind it
         if (s_d.n == 0) {
             lv_obj_t *r = row(s_list, 120);
-            lv_obj_t *l = label(r, &inter_regular_28, 0x8A8A8A, "You're all caught up");
+            lv_obj_t *l = shadowed(label(r, &inter_regular_28, 0x8A8A8A, "You're all caught up"));
             lv_obj_center(l);
         }
         for (int i = 0; i < s_d.n; i++) alert_card(s_list, &s_d.items[i]);
@@ -1136,13 +1151,13 @@ static void list_fill(void)
             lv_obj_set_style_text_color(lv_obj_get_child(r, 0), lv_color_hex(0x8A8A8A), 0);
         }
         for (int i = 0; i < s_d.nw; i++) wcard(s_list, &s_d.watches[i], i);
-        lv_obj_t *f = label(s_list, &inter_semibold_16, 0x98989F, "Ask Puffs to watch something");
+        lv_obj_t *f = shadowed(label(s_list, &inter_semibold_16, 0x98989F, "Ask Puffs to watch something"));
         lv_obj_set_style_margin_top(f, 4, 0);
         // the sources page (a Settings page, kept as it is): reached from here, as before
         lv_obj_t *r = row(s_list, 64);
         lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(r, list_page_cb, LV_EVENT_CLICKED, (void *)(intptr_t)1);
-        lv_obj_t *l = label(r, &inter_semibold_16, 0x0A84FF, "Sources");
+        lv_obj_t *l = shadowed(label(r, &inter_semibold_16, 0x0A84FF, "Sources"));
         lv_obj_center(l);
     } else if (s_list_page == 2) {   // one watch: what it looks for, how it's going, Pause and Delete
         if (s_sel >= s_d.nw) { s_list_page = 0; xSemaphoreGive(s_mu); list_fill(); return; }
@@ -1298,10 +1313,10 @@ static void list_open(int page)
     hide(s_list_strip, false);
     lv_obj_move_foreground(s_list_strip);
     s_list_page = page;
-    list_fill();
+    stack_backdrop(page == 3 || page == 0);   // alerts and Watching: the pal's colours, taken before it's covered
+    list_fill();                              // (after the backdrop: its rows are see-through over a gradient)
     lv_obj_scroll_to_y(s_list, 0, LV_ANIM_OFF);
     hide(s_list, false);
-    stack_backdrop(page == 3 || page == 0);   // alerts and Watching: the pal's colours, taken before it's covered
     avatar_cover(true);
     s_view = W_LIST;
     s_poll_now = true;

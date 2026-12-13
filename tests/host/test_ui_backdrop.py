@@ -66,3 +66,33 @@ class RefreshPeriod(unittest.TestCase):
     def test_twenty_ms(self):
         # perf/30fps, 13 Dec: 10 ms froze the Pals screen for 20 s and the keychain restarted itself
         self.assertIn("\nCONFIG_LV_DEF_REFR_PERIOD=20\n", (ROOT / "firmware/sdkconfig.defaults").read_text())
+
+
+class OverTheGradient(unittest.TestCase):
+    """Owner, 13 Dec 10:43: no black bar behind "Watching", and Music's soft text shadow on text
+    and titles drawn straight over a gradient."""
+    WATCH = (MAIN / "watch.c").read_text()
+
+    def test_no_black_boxes_over_the_gradient(self):
+        w = self.WATCH
+        self.assertIn("if (over_gradient()) lv_obj_set_style_bg_opa(holder, LV_OPA_TRANSP, 0);", w)
+        for holder in ("on_gradient(box(parent, 466, h, 0, 0x000000))", "on_gradient(box(parent, 466, 64, 0, 0x000000))",
+                       "on_gradient(box(parent, 466, 36, 0, 0x000000))"):
+            self.assertIn(holder, w, holder)
+        lo = w[w.index("static void list_open(int page)\n{"):]
+        self.assertLess(lo.index("stack_backdrop(page == 3 || page == 0);"), lo.index("list_fill();"))   # known before the rows are made
+
+    def test_shadow_is_musics(self):
+        music = (MAIN / "music.c").read_text()
+        self.assertIn("#define SHADOW_OPA  90", music)             # Music's own, unchanged
+        self.assertIn("#define UI_BD_SHADOW_OPA 90", HDR)
+        self.assertIn("#define UI_BD_SHADOW_DY  1", HDR)
+        self.assertIn("d.color = lv_color_black();", LIB)
+        self.assertIn("lv_obj_add_event_cb(label, shadow_cb, LV_EVENT_DRAW_MAIN_BEGIN, NULL);", LIB)   # under the text, drawn by the label
+
+    def test_titles_and_loose_text_have_it(self):
+        w = self.WATCH
+        self.assertIn("shadowed(label(h, &inter_bold_28, 0xF2F2F2, text))", w)        # Alerts, Watching, Watch
+        self.assertIn("shadowed(label(h, &inter_semibold_16, 0x8A8A8A, text))", w)    # captions
+        self.assertIn('shadowed(label(s_list, &inter_semibold_16, 0x98989F, "Ask Puffs to watch something"))', w)
+        self.assertIn("if (over_gradient()) ui_backdrop_text_shadow(l);", w)          # only over a gradient

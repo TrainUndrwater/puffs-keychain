@@ -111,3 +111,33 @@ bool ui_backdrop_set(ui_backdrop_t *b, uint32_t tl, uint32_t tr, uint32_t bot, s
     if (b->more) lv_obj_invalidate(b->more);
     return true;
 }
+
+static void shadow_cb(lv_event_t *e)
+{
+    lv_obj_t *l = lv_event_get_current_target(e);
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_REFR_EXT_DRAW_SIZE) {
+        lv_event_set_ext_draw_size(e, UI_BD_SHADOW_DY);
+        return;
+    }
+    const char *text = lv_label_get_text(l);
+    if (!text || !text[0]) return;
+    lv_draw_label_dsc_t d;
+    lv_draw_label_dsc_init(&d);
+    lv_obj_init_draw_label_dsc(l, LV_PART_MAIN, &d);   // the label's own font, spacing and alignment
+    d.text = text;
+    d.color = lv_color_black();
+    d.opa = (lv_opa_t)((uint32_t)d.opa * UI_BD_SHADOW_OPA / 255);
+    lv_area_t a;
+    lv_obj_get_content_coords(l, &a);
+    a.y1 += UI_BD_SHADOW_DY;
+    a.y2 += UI_BD_SHADOW_DY;
+    lv_draw_label(lv_event_get_layer(e), &d, &a);
+}
+
+void ui_backdrop_text_shadow(lv_obj_t *label)
+{
+    lv_obj_add_event_cb(label, shadow_cb, LV_EVENT_DRAW_MAIN_BEGIN, NULL);
+    lv_obj_add_event_cb(label, shadow_cb, LV_EVENT_REFR_EXT_DRAW_SIZE, NULL);
+    lv_obj_refresh_ext_draw_size(label);
+}
