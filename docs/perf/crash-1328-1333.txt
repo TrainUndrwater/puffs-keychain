@@ -1,0 +1,88 @@
+Crashes at about 1:28 PM and 1:33 PM, 13 Dec, beta 480c373, on battery (purple monster pal)
+
+What could be read (USB logger, safe DTR/RTS order, attached ~13:35:30, keychain up 147 s):
+- The 1:33 boot lines were already past; no reset reason, no panic text on serial.
+- events.log (main.c:440 writes "boot: reset reason N", "restarted after a freeze ... stuck in")
+  is only served over Wi-Fi (GET /api/files/events.log); this beta has no serial console.
+- Coredump partition exists (64 KB, CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y) but reading it needs
+  esptool read_flash, i.e. a reset into the bootloader; not done (standing rule). An app or full
+  flash does not touch that partition, so it can still be read after the next flash.
+Live state after the 1:33 restart (from the perf lines, 147-175 s up):
+- internal RAM free 58-66 KB, lowest 21 KB; PSRAM free ~1955 KB; 45-50 FPS, 23-35% CPU
+- frame gaps over 50 ms: ~100 per 10 s window (of ~200 frames)
+- ambient recording running; two "Connection reset by peer" from the HTTP transport
+- redraws of 0,0-1,29 and 0,0-1,27 still ~11/s each (the left-edge strip)
+  I (101412) sprites: idle: loop 4980 ms (target 5000), 60 frames, card read 56 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1956 KB
+  I (101843) puffs: perf: 50 FPS, 18% CPU 15 ms (9 | 6); drawn 11.7/s; idle core0 61% core1 80%; internal RAM free 59 KB (lowest 21 KB); PSRAM free 1956 KB; main stack left 2524 B; LVGL stack left 7908 
+  I (101883) puffs: perf: frame gaps <=20 ms 1, <=33 1, <=50 2, over 50 113
+  I (102333) audio: recording started: internal RAM free 65 KB (largest 31 KB)
+  I (110792) audio: closing note: internal RAM free 66 KB (lowest 21 KB), writer stack left 1668 B
+  I (111875) puffs: perf: 46 FPS, 9% CPU 24 ms (18 | 6); drawn 15.9/s; idle core0 52% core1 79%; internal RAM free 66 KB (lowest 21 KB); PSRAM free 1955 KB; main stack left 2524 B; LVGL stack left 7908 
+  I (111915) puffs: perf: frame gaps <=20 ms 22, <=33 13, <=50 19, over 50 104
+  I (112255) sprites: sleep: loop 5679 ms (target 5000), 60 frames, card read 69 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1955 KB
+  I (117235) sprites: sleep: loop 4977 ms (target 5000), 60 frames, card read 56 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1955 KB
+  I (121955) puffs: perf: 50 FPS, 36% CPU 12 ms (10 | 2); drawn 20.2/s; idle core0 51% core1 79%; internal RAM free 66 KB (lowest 21 KB); PSRAM free 1956 KB; main stack left 2524 B; LVGL stack left 7908
+  I (121995) puffs: perf: frame gaps <=20 ms 39, <=33 16, <=50 49, over 50 100
+  I (122215) sprites: sleep: loop 4978 ms (target 5000), 60 frames, card read 56 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1955 KB
+  I (124594) audio: recording started: internal RAM free 65 KB (largest 31 KB)
+  I (127726) sprites: sleep: loop 5509 ms (target 5000), 60 frames, card read 66 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1955 KB
+  I (132016) puffs: perf: 50 FPS, 24% CPU 8 ms (7 | 1); drawn 19.3/s; idle core0 52% core1 80%; internal RAM free 66 KB (lowest 21 KB); PSRAM free 1955 KB; main stack left 2524 B; LVGL stack left 7908 B
+  I (132056) puffs: perf: frame gaps <=20 ms 37, <=33 11, <=50 46, over 50 100
+  I (132706) sprites: sleep: loop 4978 ms (target 5000), 60 frames, card read 57 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1955 KB
+  I (137686) sprites: sleep: loop 4977 ms (target 5000), 60 frames, card read 58 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1956 KB
+  I (139126) audio: closing note: internal RAM free 66 KB (lowest 21 KB), writer stack left 1668 B
+  I (142081) puffs: perf: 50 FPS, 27% CPU 9 ms (7 | 2); drawn 18.6/s; idle core0 51% core1 80%; internal RAM free 58 KB (lowest 21 KB); PSRAM free 1955 KB; main stack left 2524 B; LVGL stack left 7908 B
+  I (142128) puffs: perf: frame gaps <=20 ms 29, <=33 9, <=50 52, over 50 97
+  I (143383) sprites: sleep: loop 5694 ms (target 5000), 60 frames, card read 69 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1955 KB
+  I (147830) audio: recording started: internal RAM free 65 KB (largest 31 KB)
+  I (148823) sprites: sleep: loop 5437 ms (target 5000), 60 frames, card read 65 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1955 KB
+  I (152179) puffs: perf: 50 FPS, 23% CPU 9 ms (8 | 1); drawn 19.2/s; idle core0 51% core1 80%; internal RAM free 58 KB (lowest 21 KB); PSRAM free 1954 KB; main stack left 2524 B; LVGL stack left 7908 B
+  I (152219) puffs: perf: frame gaps <=20 ms 39, <=33 15, <=50 40, over 50 100
+  I (153804) sprites: sleep: loop 4979 ms (target 5000), 60 frames, card read 57 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1955 KB
+  I (158784) sprites: sleep: loop 4977 ms (target 5000), 60 frames, card read 57 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1955 KB
+  I (162248) puffs: perf: 45 FPS, 26% CPU 19 ms (17 | 2); drawn 19.7/s; idle core0 51% core1 79%; internal RAM free 66 KB (lowest 21 KB); PSRAM free 1955 KB; main stack left 2524 B; LVGL stack left 7908
+  I (162289) puffs: perf: frame gaps <=20 ms 36, <=33 14, <=50 49, over 50 99
+  I (163764) sprites: sleep: loop 4978 ms (target 5000), 60 frames, card read 57 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1955 KB
+  I (168744) sprites: sleep: loop 4977 ms (target 5000), 60 frames, card read 57 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1955 KB
+  I (169786) audio: closing note: internal RAM free 58 KB (lowest 21 KB), writer stack left 1668 B
+  I (171783) audio: recording started: internal RAM free 65 KB (largest 31 KB)
+  I (172355) puffs: perf: 50 FPS, 35% CPU 10 ms (9 | 1); drawn 18.6/s; idle core0 51% core1 81%; internal RAM free 65 KB (lowest 21 KB); PSRAM free 1956 KB; main stack left 2524 B; LVGL stack left 7908 
+  I (172395) puffs: perf: frame gaps <=20 ms 30, <=33 19, <=50 35, over 50 104
+  I (174902) sprites: sleep: loop 6155 ms (target 5000), 60 frames, card read 78 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1955 KB
+  I (179882) sprites: sleep: loop 4977 ms (target 5000), 60 frames, card read 57 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1956 KB
+  I (181292) audio: closing note: internal RAM free 66 KB (lowest 21 KB), writer stack left 1668 B
+  I (182360) puffs: perf: 48 FPS, 8% CPU 5 ms (4 | 1); drawn 19.4/s; idle core0 51% core1 80%; internal RAM free 66 KB (lowest 21 KB); PSRAM free 1955 KB; main stack left 2524 B; LVGL stack left 7908 B 
+  I (182400) puffs: perf: frame gaps <=20 ms 41, <=33 12, <=50 42, over 50 99
+  I (185562) sprites: sleep: loop 5678 ms (target 5000), 60 frames, card read 68 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1956 KB
+  I (190542) sprites: sleep: loop 4978 ms (target 5000), 60 frames, card read 56 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1956 KB
+  I (192460) puffs: perf: 49 FPS, 26% CPU 10 ms (6 | 4); drawn 20.1/s; idle core0 52% core1 79%; internal RAM free 58 KB (lowest 21 KB); PSRAM free 1956 KB; main stack left 2524 B; LVGL stack left 7908 
+  I (192501) puffs: perf: frame gaps <=20 ms 41, <=33 15, <=50 48, over 50 99
+  I (195522) sprites: sleep: loop 4978 ms (target 5000), 60 frames, card read 56 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1956 KB
+  I (200502) sprites: sleep: loop 4977 ms (target 5000), 60 frames, card read 56 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1955 KB
+  I (202535) puffs: perf: 49 FPS, 32% CPU 11 ms (7 | 4); drawn 19.6/s; idle core0 52% core1 79%; internal RAM free 65 KB (lowest 21 KB); PSRAM free 1955 KB; main stack left 2524 B; LVGL stack left 7908 
+  I (202576) puffs: perf: frame gaps <=20 ms 41, <=33 10, <=50 44, over 50 102
+  I (204829) audio: recording started: internal RAM free 65 KB (largest 31 KB)
+  I (206021) sprites: sleep: loop 5517 ms (target 5000), 60 frames, card read 66 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1955 KB
+  I (208966) audio: closing note: internal RAM free 65 KB (lowest 21 KB), writer stack left 1668 B
+  I (209674) audio: recording started: internal RAM free 65 KB (largest 31 KB)
+  I (212186) sprites: sleep: loop 6162 ms (target 5000), 60 frames, card read 78 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1952 KB
+  I (212614) puffs: perf: 50 FPS, 26% CPU 16 ms (13 | 3); drawn 18.1/s; idle core0 50% core1 81%; internal RAM free 58 KB (lowest 21 KB); PSRAM free 1956 KB; main stack left 2524 B; LVGL stack left 7908
+  I (212654) puffs: perf: frame gaps <=20 ms 32, <=33 14, <=50 33, over 50 103
+  I (216481) audio: closing note: internal RAM free 66 KB (lowest 21 KB), writer stack left 1668 B
+  I (217833) sprites: sleep: loop 5644 ms (target 5000), 60 frames, card read 69 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1956 KB
+  I (222669) puffs: perf: 50 FPS, 32% CPU 15 ms (10 | 5); drawn 18.6/s; idle core0 53% core1 80%; internal RAM free 65 KB (lowest 21 KB); PSRAM free 1955 KB; main stack left 2524 B; LVGL stack left 7908
+  I (222709) puffs: perf: frame gaps <=20 ms 28, <=33 17, <=50 45, over 50 97
+  I (222813) sprites: sleep: loop 4977 ms (target 5000), 60 frames, card read 56 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1955 KB
+  I (227793) sprites: sleep: loop 4977 ms (target 5000), 60 frames, card read 56 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1954 KB
+  I (232719) puffs: perf: 50 FPS, 23% CPU 12 ms (9 | 3); drawn 19.8/s; idle core0 52% core1 79%; internal RAM free 66 KB (lowest 21 KB); PSRAM free 1956 KB; main stack left 2524 B; LVGL stack left 7908 
+  I (232759) puffs: perf: frame gaps <=20 ms 35, <=33 12, <=50 54, over 50 98
+  I (232773) sprites: sleep: loop 4978 ms (target 5000), 60 frames, card read 56 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1956 KB
+  I (237753) sprites: sleep: loop 4973 ms (target 5000), 60 frames, card read 56 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1956 KB
+  I (242733) sprites: sleep: loop 4978 ms (target 5000), 60 frames, card read 56 ms/frame; internal RAM free 63 KB (lowest 21 KB), PSRAM free 1956 KB
+  I (242814) puffs: perf: 49 FPS, 28% CPU 11 ms (10 | 1); drawn 19.5/s; idle core0 51% core1 79%; internal RAM free 63 KB (lowest 21 KB); PSRAM free 1956 KB; main stack left 2524 B; LVGL stack left 7908
+  I (242855) puffs: perf: frame gaps <=20 ms 33, <=33 13, <=50 55, over 50 96
+  I (247713) sprites: sleep: loop 4977 ms (target 5000), 60 frames, card read 56 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1956 KB
+  I (252693) sprites: sleep: loop 4977 ms (target 5000), 60 frames, card read 56 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1956 KB
+  I (252840) puffs: perf: 47 FPS, 35% CPU 10 ms (8 | 2); drawn 20.0/s; idle core0 52% core1 79%; internal RAM free 66 KB (lowest 21 KB); PSRAM free 1956 KB; main stack left 2524 B; LVGL stack left 7908 
+  I (252880) puffs: perf: frame gaps <=20 ms 37, <=33 21, <=50 44, over 50 99
+  I (257673) sprites: sleep: loop 4977 ms (target 5000), 60 frames, card read 56 ms/frame; internal RAM free 66 KB (lowest 21 KB), PSRAM free 1956 KB
