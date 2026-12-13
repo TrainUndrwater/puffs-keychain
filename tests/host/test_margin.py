@@ -52,3 +52,42 @@ class MarginWiring(unittest.TestCase):
         self.assertIn("void board_clear_margins(void) { margins_write(); }", b)
         self.assertNotIn("painted_light", b)   # no more black (or white) strip
         self.assertIn('"margin.c"', (FW / "CMakeLists.txt").read_text())
+
+
+class EveryControllerRowWritten(unittest.TestCase):
+    """Coordinator ask, 13 Dec 1:30 PM: sweep every window the flush and the margin painter send,
+    in controller addresses (the CO5300 driver adds the gap and sends RASET y_start..y_end-1),
+    and check no row 0..479 is left unwritten and none is written past the end."""
+    GAP, LINES = 8, 24
+
+    def raset(self, y1, y2_incl):   # LVGL area rows -> the driver's RASET pair
+        return y1 + self.GAP, (y2_incl + 1 + self.GAP) - 1
+
+    def test_full_frame_and_margins(self):
+        written = [0] * 480
+        # a full redraw in 24-line strips; board.c rounds every area to even start, odd end
+        y = 0
+        while y <= 465:
+            y2 = min(y + self.LINES - 1, 465)
+            a, b = self.raset(y & ~1, y2 | 1)
+            self.assertLessEqual(b, 479)
+            for r in range(a, b + 1): written[r] += 1
+            y = y2 + 1
+        # the margin painter: gap 0, 2-row windows where margin_src >= 0
+        src = lambda addr: 0 if addr < self.GAP else 465 if addr >= self.GAP + 466 else -1
+        for addr in range(0, 480, 2):
+            if src(addr) >= 0:
+                for r in (addr, addr + 1): written[r] += 1
+        self.assertEqual([r for r in range(480) if not written[r]], [])
+        self.assertEqual([r for r in range(480) if written[r] > 1], [])   # no overlap either
+
+    def test_last_strip_is_ten_rows(self):
+        self.assertEqual(self.raset(456, 465), (464, 473))   # 10 rows, not 11
+
+    def test_partial_areas_stay_inside(self):
+        for y1 in range(0, 466):
+            for h in (1, 2, 5, 24):
+                y2 = min(y1 + h - 1, 465)
+                a, b = self.raset(y1 & ~1, y2 | 1)
+                self.assertGreaterEqual(a, self.GAP)
+                self.assertLessEqual(b, self.GAP + 465)
