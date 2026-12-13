@@ -309,7 +309,6 @@ static void show_status_line(void)
 
 
 #define LVGL_STACK (12 * 1024)
-#define SWDRAW_PRIO 6   // = ESP_LV_ADAPTER_DEFAULT_TASK_PRIORITY
 static volatile int s_frames_drawn;   // renders that drew something (perf log)
 // frame-to-frame gaps while something moves (perf log): how many frames came within 20, 33
 // and 50 ms of the one before, and how many later; gaps over 250 ms are a pause, not a frame
@@ -418,13 +417,6 @@ void app_main(void)
     bsp_display_lock(-1);
     fbtrace_probe_start();   // the bottom rows as LVGL sends them (bottom line hunt, 13 Dec)
     bsp_display_unlock();
-    {   // LVGL's software draw thread runs at FreeRTOS priority 3 (its Kconfig stops at 4) while the
-        // LVGL task, at 6, waits on it every frame; sprites, workers and Wi-Fi then preempt the
-        // drawing (perf review, 13 Dec). Same priority as the LVGL task; capture (10) stays above.
-        TaskHandle_t sw = xTaskGetHandle("swdraw");
-        if (sw) vTaskPrioritySet(sw, SWDRAW_PRIO);
-        ESP_LOGI(TAG, "swdraw priority %s", sw ? "6" : "unchanged: no task");
-    }
     // The panel's memory holds noise (often white) until LVGL's first draw:
     // keep it dark until the first frame is on the glass (end of startup).
     bsp_display_lock(-1);   // LVGL may be flushing; the SPI bus is shared

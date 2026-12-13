@@ -118,12 +118,18 @@ class PerfLog(unittest.TestCase):
             self.assertEqual(g(ms), b, ms)
         tmp.cleanup()
 
-    def test_swdraw_priority(self):
+    def test_no_draw_thread(self):
+        """perf/30fps (13 Dec): LVGL draws in its own task (LV_OS_NONE), so the swdraw thread and
+        its priority fix are gone, and the LVGL task has the stack for drawing."""
         m = (FW / "main.c").read_text()
-        self.assertIn('TaskHandle_t sw = xTaskGetHandle("swdraw");', m)
-        self.assertIn("vTaskPrioritySet(sw, SWDRAW_PRIO);", m)
-        self.assertIn("#define SWDRAW_PRIO 6", m)
-        self.assertLess(m.index('xTaskGetHandle("swdraw")'), m.index("nav_init("))
+        cfg = (FW.parent / "sdkconfig.defaults").read_text()
+        self.assertIn("CONFIG_LV_OS_NONE=y", cfg)
+        self.assertNotIn("CONFIG_LV_OS_FREERTOS", cfg)
+        self.assertNotIn("LV_DRAW_THREAD_STACK_SIZE", cfg)
+        self.assertNotIn("swdraw\")", m)
+        self.assertNotIn("SWDRAW_PRIO", m)
+        self.assertIn("#define LVGL_STACK (12 * 1024)", m)
+        self.assertIn(".lv_adapter_cfg.task_stack_size = LVGL_STACK,", m)
         self.assertIn("if (ms <= 250) s_gap[perf_gap_bucket(ms)]++;", m)
 
 
