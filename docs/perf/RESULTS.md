@@ -86,6 +86,52 @@ home left/right unchanged (14 ms, paced by the pal animation, not by drawing).
 - LV_OS_NONE (no draw thread), 12 KB LVGL stack, fast fills and letter blends, glyph cache,
   translate fast path, layout pass counter (earlier commits; see git log).
 
+## Later the same day (after the first sign-off table)
+
+- Watching and alerts over the gradient: no black bars behind rows and titles; every text
+  over a gradient has Music's soft shadow (`ui_backdrop_text_shadow`; chat's loose labels too).
+  Rows with a shadowed title are two see-through layers, so the row-picture proof refuses
+  them and they are drawn normally.
+- A question that came from mail shows the envelope instead of "?" (`alert_icon_kind`).
+- Second full run (027867a, 80 MHz): chat scroll 29.3 ms, chat open 27.4, alerts swipe-away
+  14.5, alert tap to chat 22.2, Watching 33.1, Music open 13.3, page to Controls 40.8,
+  Music swipe 36.6, Recent up 52.8, Speakers up 37.7, settings 20.2, home swipe 19.6.
+
+## 120 MHz flash and PSRAM (config/perf-120mhz.cfg; owner's go, 13 Dec 11:47 AM)
+
+Flashed 12:01 PM with its own bootloader. Boot: "esp_psram: Speed: 120MHz", "SPI SRAM memory
+test OK". One full run: 0 restarts, 0 panic/watchdog lines, 0 PSRAM/flash/cache error lines.
+
+| draw time per frame | 80 MHz | 120 MHz |
+|---|---|---|
+| chat scroll | 29.3 ms | 27.9 ms |
+| chat open | 27.4 | 25.0 |
+| home swipe | 19.6 | 18.4 |
+| Music open | 13.3 | 11.0 |
+| Music page to Controls | 40.8 | 35.0 |
+| Music swipe | 36.6 | 33.2 |
+| Music Recent up | 52.8 | 47.1 |
+| apps | 31.3 | 27.5 |
+| alerts scroll / swipe-away | 37.0 / 14.5 | 39.7 / 15.8 |
+| Music Speakers up | 37.7 | 39.1 |
+
+Cost: lowest free internal RAM in the run 10-11.5 KB (80 MHz: 21-25 KB). Not measured: a warm
+or cold keychain (IDF: octal PSRAM at 120 MHz "works when the temperature is stable"; the
+build follows the chip's temperature sensor). A 120 MHz app needs the 120 MHz bootloader and
+the other way round: always flash bootloader and app of the same build.
+
+Roll back to the saved 80 MHz build (bootloader, partition table, app of perf/30fps abee6ed),
+from the perf worktree, no other flash or serial program running:
+
+    ~/.espressif/python_env/idf5.5_py3.15_env/bin/python -m esptool --chip esp32s3 \
+      -p /dev/cu.usbmodem2101 -b 460800 write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB \
+      0x0 firmware/build/rollback-80mhz/bootloader.bin \
+      0x8000 firmware/build/rollback-80mhz/partition-table.bin \
+      0x10000 firmware/build/rollback-80mhz/puffs.bin
+
+(The speech models at 0x610000 are untouched by all of this.) If the board will not take a
+flash: hold BOOT, tap RESET, release BOOT, run the command again, then tap RESET.
+
 ## Tried and not adopted
 
 - Refresh period 10 ms: home swipe 36 -> 50 fps, but the Pals screen froze the UI for 20 s and
@@ -100,8 +146,12 @@ home left/right unchanged (14 ms, paced by the pal animation, not by drawing).
   measurable. Not built.
 - Byte swap: 4.6 ms a full screen, LVGL's routine is already word-at-a-time. Avoiding it means
   rendering in swapped RGB565, which every direct-draw path here would have to follow. Not done.
-- 120 MHz flash/PSRAM: not tried. It needs a new bootloader and an experimental IDF option; a
-  build that does not boot might need a hand on the BOOT button.
+- The panel's sync signal (TE, GPIO13, 60 pulses a second), two ways, both left as switches
+  that are off: (1) the display library's TE mode (config/perf-te-sync.cfg) draws whole 434 KB
+  frames, which only fit in PSRAM: 64-77 ms a frame and hundreds of failed display writes.
+  (2) Our own wait before each frame's first strip (config/perf-te-wait.cfg): 0 timeouts, no
+  failed writes, but the wait averages 8 ms a frame (home swipe 18.4 -> 26.7 ms, chat scroll
+  27.9 -> 38.9 ms).
 - LV_OS_NONE and Music's clip-corner removal gave no speed by themselves.
 
 ## Findings, code unchanged

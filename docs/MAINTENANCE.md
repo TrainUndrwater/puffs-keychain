@@ -72,6 +72,8 @@ draft, and [TEST] watches never run a check.
 
 | # | What to check | Since | Result |
 |---|---|---|---|
+| 13 Dec 12:01 PM | perf/30fps abee6ed + config/perf-120mhz.cfg, with its bootloader | Flash and PSRAM at 120 MHz (owner's go 11:47 AM). 12:11 PM: the same with the TE wait (8 ms a frame slower, taken back out) | tools/preflash.sh: all passed; boots, memory test OK, one full run without error lines. Roll back: docs/perf/RESULTS.md |
+| 13 Dec 10:50 to 11:43 AM | perf/30fps e109afd to abee6ed (9 flashes) | Bars gone and text shadow over gradients, mail envelope icon, rebases on dev; 11:35 to 11:43 the library's TE mode (screen too slow, failed writes), normal build back at 11:43 | tools/preflash.sh: all passed before each flash |
 | 13 Dec 10:38 AM | perf/30fps 4690b1b (measurement build, config/perf-serial.cfg) | Final perf build left on for sign-off: row pictures (ui_cache), gradient backdrop library on chat, Music, alerts, Watching, chat fades gone, refresh period 20 ms | tools/preflash.sh: all passed; one full perf run: 0 restarts, 0 panic or watchdog lines |
 | 13 Dec 10:30 AM | perf/30fps de5193f | Refresh period 10 ms: the Pals screen froze 20 s and the keychain restarted itself once; taken back out | tools/preflash.sh: all passed before the flash |
 | 13 Dec 7:21 to 10:19 AM | perf/30fps, about 25 intermediate flashes (191b92a baseline to 6575a30) | Perf experiments, each measured once: see docs/perf/RESULTS.md. 9:40 AM: strips in PSRAM, display did not work, flashed back at 9:43 | tools/preflash.sh: all passed before every flash |
