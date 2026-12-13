@@ -77,11 +77,15 @@ void *__wrap_lv_draw_layer_alloc_buf(lv_layer_t *layer)
 {
     void *b = __real_lv_draw_layer_alloc_buf(layer);
     if (!b) {
+        static int64_t said;   // at most once a second: LVGL retries this at once, in a loop
+        int64_t now = esp_timer_get_time();
         s_layer_fail++;
-        if (s_layer_fail == 1 || s_layer_fail % 50 == 0)
+        if (s_layer_fail == 1 || now - said > 1000000) {
+            said = now;
             ESP_LOGE(TAG, "no memory for a %dx%d layer (%u times; PSRAM free %u KB)", (int)lv_area_get_width(&layer->buf_area),
                      (int)lv_area_get_height(&layer->buf_area), (unsigned)s_layer_fail,
                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+        }
     }
     return b;
 }

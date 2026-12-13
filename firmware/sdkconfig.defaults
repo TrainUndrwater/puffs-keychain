@@ -36,6 +36,9 @@ CONFIG_LV_OS_FREERTOS=y
 # its stack: 8 KB (it was 4 KB before 13 Dec; the custom blend now runs there; the perf lines show
 # what is left). Internal RAM: it comes out of the same pool as Wi-Fi.
 CONFIG_LV_DRAW_THREAD_STACK_SIZE=8192
+# LVGL's draw wait on a semaphore, not the LVGL task's notification: the adapter uses that same
+# notification for "strip sent", and one could end the other's wait early (audit, 13 Dec)
+CONFIG_LV_USE_FREERTOS_TASK_NOTIFY=n
 # LVGL's memory in PSRAM (main/lv_mem_psram.c)
 CONFIG_LV_USE_CUSTOM_MALLOC=y
 CONFIG_LV_USE_CLIB_STRING=y

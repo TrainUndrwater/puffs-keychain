@@ -87,5 +87,9 @@ class FlushWatch(unittest.TestCase):
     def test_counts_in_the_perf_line_and_psram_fallback_logged(self):
         m = (M / "main.c").read_text()
         self.assertIn("panel fails %u, late %u, layer fails %u", m)
+        lay = body((M / "flushwatch.c").read_text(), "void *__wrap_lv_draw_layer_alloc_buf(")
+        self.assertIn("now - said > 1000000", lay)   # LVGL retries in a loop: the log is by time, not count
+        d = (FW / "sdkconfig.defaults").read_text()
+        self.assertIn("\nCONFIG_LV_USE_FREERTOS_TASK_NOTIFY=n\n", d)   # the adapter owns the task notification
         self.assertIn('if (board_draw_in_psram()) storage_event(', m)
         self.assertIn("s_draw_in_psram = true;", (M / "board.c").read_text())
