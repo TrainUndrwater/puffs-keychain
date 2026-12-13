@@ -211,3 +211,30 @@ void storage_events_tail(int n)
     int first = count > n ? count - n : 0;
     for (int i = first; i < count; i++) ESP_LOGI("event", "earlier: %s", ring[i % n]);
 }
+
+// Every line of events.old and events.log holding `what` onto the serial log (at boot: every
+// freeze restart on record, to see when they began; 13 Dec). At most `max`, the latest kept.
+void storage_events_grep(const char *what, int max)
+{
+    if (!s_ready || !what || max <= 0) return;
+    enum { W = 160, MAXN = 48 };
+    if (max > MAXN) max = MAXN;
+    static char ring[MAXN][W];
+    static char line[W];
+    int count = 0;
+    const char *paths[] = { STORAGE_ROOT "/puffs/events.old", STORAGE_ROOT "/puffs/events.log" };
+    for (int p = 0; p < 2; p++) {
+        FILE *f = fopen(paths[p], "r");
+        if (!f) continue;
+        while (fgets(line, W, f)) {
+            size_t l = strlen(line);
+            if (l && line[l - 1] == '\n') line[l - 1] = 0;
+            else { int c; while ((c = fgetc(f)) != EOF && c != '\n') {} }
+            if (strstr(line, what)) strlcpy(ring[count++ % max], line, W);
+        }
+        fclose(f);
+    }
+    ESP_LOGI("event", "on record: %d lines with \"%s\"%s", count, what, count > max ? " (the latest shown)" : "");
+    int first = count > max ? count - max : 0;
+    for (int i = first; i < count; i++) ESP_LOGI("event", "on record: %s", ring[i % max]);
+}

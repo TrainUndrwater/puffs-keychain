@@ -19,7 +19,7 @@ class UiBackdrop(unittest.TestCase):
         self.assertIn("lv_obj_add_event_cb(box, draw_cb, LV_EVENT_DRAW_MAIN, b);", LIB)
         self.assertIn("lv_memcpy(d, src, (size_t)(c.x2 - c.x1 + 1) * 2);", LIB)
         self.assertIn("(by - band_y(i)) % band_rows(i)", LIB)                      # the tile repeats down its band
-        self.assertIn("CONFIG_LV_OS_NONE=y", (ROOT / "firmware/sdkconfig.defaults").read_text())   # nothing still drawing behind it
+        self.assertIn("lv_draw_dispatch_wait_for_request();", LIB)                 # nothing still drawing behind it
         self.assertIn("d.tile = 1;", LIB)                                          # other layers: LVGL tiles it
         self.assertIn(".cf = LV_COLOR_FORMAT_RGB565", LIB)                         # opaque: no blend
         self.assertNotIn("lv_image_create", LIB)

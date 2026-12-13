@@ -40,3 +40,6 @@ bool board_margin_dirty(void);
 #ifdef __cplusplus
 }
 #endif
+
+// the LVGL draw buffers fell back to PSRAM (no internal RAM for them at start)
+bool board_draw_in_psram(void);

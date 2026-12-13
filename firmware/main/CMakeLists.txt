@@ -1,7 +1,7 @@
 idf_component_register(
     SRCS
         "main.c"
-        "ui_press.c" "ui_card.c" "ui_card_fmt.c" "pals_logic.c" "fbtrace.c" "margin.c" "drag_logic.c"
+        "ui_press.c" "ui_card.c" "ui_card_fmt.c" "pals_logic.c" "fbtrace.c" "margin.c" "drag_logic.c" "lockwatch.c" "flushwatch.c"
         "ui_drag.c" "ui_fps.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c"
         "lv_mem_psram.c"
         "board.c"
@@ -50,6 +50,10 @@ idf_component_register(
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_new_panel_io_spi")
 # board.c also moves LVGL's draw buffers from PSRAM to internal RAM (faster drawing).
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lv_adapter_register_display")
+# lockwatch.c notes who holds the display lock (freeze restarts on battery, 13 Dec).
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=bsp_display_lock" "-Wl,--wrap=bsp_display_unlock")
+# flushwatch.c watches the display's sending: failed writes, a lost "sent", layers without memory.
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_panel_draw_bitmap" "-Wl,--wrap=esp_lcd_panel_io_register_event_callbacks" "-Wl,--wrap=lv_draw_layer_alloc_buf")
 # board.c also mounts the microSD card at 40 MHz instead of 20.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_vfs_fat_sdmmc_mount")
 

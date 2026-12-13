@@ -14,6 +14,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+static bool s_draw_in_psram;   // the draw buffers fell back to PSRAM
+bool board_draw_in_psram(void) { return s_draw_in_psram; }
 static const char *TAG = "board";
 static esp_io_expander_handle_t s_expander;
 
@@ -338,6 +340,7 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
         ESP_LOGI(TAG, "LVGL draw buffers: %d x %d lines in %s", fast.profile.require_double_buffer ? 2 : 1, fast.profile.buffer_height, fast.profile.use_psram ? "PSRAM" : "internal RAM");
     } else {
         ESP_LOGW(TAG, "not enough internal RAM for draw buffers, using PSRAM");
+        s_draw_in_psram = true;   // main.c puts it into events.log once the card is up
         d = __real_esp_lv_adapter_register_display(cfg);
     }
     if (d) ESP_LOGI(TAG, "even-aligned redraws: %s", esp_err_to_name(esp_lv_adapter_set_area_rounder_cb(d, round_even, NULL)));

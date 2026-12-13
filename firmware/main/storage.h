@@ -24,4 +24,6 @@ int storage_count_inbox(void);
 // One line in /sdcard/puffs/events.log (boots, failed recordings, power):
 // evidence for what happened while no logger was attached.
 void storage_event(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-void storage_events_tail(int n);   // the last n lines of events.log onto the serial log (boot)
+void storage_events_tail(int n);
+// every events.old/events.log line holding `what` onto serial (at most max, the latest)
+void storage_events_grep(const char *what, int max);

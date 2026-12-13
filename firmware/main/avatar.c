@@ -1323,9 +1323,11 @@ void avatar_set_battery(int percent, bool charging)
 {
     static int last_p = -2, last_c = -1;
     if (!s_batt || (percent == last_p && (int)charging == last_c)) return;
+    // never an endless wait from the main loop: busy 2 s, the next pass (2 s later) tries again
+    // (three freeze restarts on battery waited here, 13 Dec 1:20-1:33 PM)
+    if (bsp_display_lock(2000) != ESP_OK) return;
     last_p = percent;
     last_c = charging;
-    bsp_display_lock(-1);
     if (percent < 0) lv_obj_add_flag(s_batt, LV_OBJ_FLAG_HIDDEN);
     else {
         bool low = percent < STATUS_LOW_PCT && !charging;

@@ -90,7 +90,11 @@ class UiCache(unittest.TestCase):
         self.assertIn('"ui_cache.c"', (MAIN / "CMakeLists.txt").read_text())
 
     def test_no_draw_thread_and_psram_only(self):
-        self.assertIn("CONFIG_LV_OS_NONE=y", (ROOT / "firmware/sdkconfig.defaults").read_text())
+        # ui_cache.c writes onto the strip itself: only safe with no draw thread, so the option
+        # can't be turned on with LV_OS_FREERTOS (perf thread, 13 Dec)
+        k = (MAIN / "Kconfig.projbuild").read_text()
+        opt = k[k.index("config PUFFS_ROW_PICTURES"):]
+        self.assertIn("depends on LV_OS_NONE", opt[:opt.index("help")])
         src = (MAIN / "ui_cache.c").read_text()
         self.assertNotIn("malloc(", src.replace("heap_caps_malloc(", "").replace("heap_caps_realloc(", ""))
         self.assertEqual(src.count("MALLOC_CAP_INTERNAL"), 2)   # only read: how much is free, for the yield rule

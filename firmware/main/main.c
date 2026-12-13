@@ -38,6 +38,9 @@
 #include "wake.h"
 #include "pwrsleep.h"
 #include "fbtrace.h"
+#include "lockwatch.h"
+#include "flushwatch.h"
+#include "esp_debug_helpers.h"
 #include "ui_card.h"   // perf_gap_bucket
 
 static const char *TAG = "puffs";
@@ -99,6 +102,13 @@ static unsigned lvgl_stack_left(void)
     TaskHandle_t h = xTaskGetHandle("lvgl");
     return h ? (unsigned)uxTaskGetStackHighWaterMark(h) : 0;
 }
+// LVGL's draw thread (LV_OS_FREERTOS): the drawing itself runs on its stack
+static unsigned swdraw_stack_left(void)
+{
+    static TaskHandle_t h;
+    if (!h) h = xTaskGetHandle("swdraw");
+    return h ? (unsigned)uxTaskGetStackHighWaterMark(h) : 0;
+}
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 // The falling two notes ("beep boop"): the conversation is over. Once per
 // ending, however many paths notice it (audio_chime is silent in Incognito).
@@ -142,6 +152,8 @@ static volatile int64_t s_loop_at;
 #define FREEZE_RESTART_US 20000000
 static RTC_NOINIT_ATTR char s_froze_in[24];
 static RTC_NOINIT_ATTR uint32_t s_froze_magic, s_froze_ms;
+static RTC_NOINIT_ATTR char s_froze_holder[16];         // the display lock's holder then ("" none of ours)
+static RTC_NOINIT_ATTR uint32_t s_froze_held_ms, s_froze_pc;
 static void stall_check(void *arg)
 {
     static int64_t reported;
@@ -153,8 +165,17 @@ static void stall_check(void *arg)
     if (at && now - at > FREEZE_RESTART_US) {
         strlcpy(s_froze_in, (const char *)s_stage, sizeof(s_froze_in));
         s_froze_ms = (uint32_t)((now - at) / 1000);
+        {   // who had the display lock (the main loop waits on it: lockwatch.h)
+            uint32_t ms = 0;
+            uintptr_t pc = 0;
+            lockwatch_get(s_froze_holder, sizeof(s_froze_holder), &ms, &pc);
+            s_froze_held_ms = ms;
+            s_froze_pc = (uint32_t)pc;
+        }
         s_froze_magic = 0xF20CE;
-        ESP_EARLY_LOGE(TAG, "frozen %d s in '%s': restarting", (int)((now - at) / 1000000), s_froze_in);
+        ESP_EARLY_LOGE(TAG, "frozen %d s in '%s': restarting; display lock: '%s' for %u ms from 0x%08x",
+                       (int)((now - at) / 1000000), s_froze_in, s_froze_holder, (unsigned)s_froze_held_ms, (unsigned)s_froze_pc);
+        esp_backtrace_print_all_tasks(16);   // every task's stack on serial (decode with addr2line)
         esp_restart();
     }
 }
@@ -206,8 +227,10 @@ static bool screen_lock(const char *where)
     bool ok = bsp_display_lock(2000) == ESP_OK;
     STAGE("screen");
     if (ok) { s_lock_misses = 0; return true; }
-    storage_event("screen: display lock busy 2 s at %s; LVGL drew %u frames meanwhile",
-                  where, (unsigned)(s_frames_total - drawn0));
+    char who[64];
+    lockwatch_describe(who, sizeof(who));
+    storage_event("screen: display lock busy 2 s at %s; LVGL drew %u frames meanwhile; held by %s",
+                  where, (unsigned)(s_frames_total - drawn0), who);
     if (++s_lock_misses >= 10) {
         storage_event("screen: display lock busy 20 s: restarting");
         esp_restart();
@@ -308,6 +331,7 @@ static void show_status_line(void)
 // ------------------------------------------------------------------- main
 
 
+#define SWDRAW_PRIO 6   // = ESP_LV_ADAPTER_DEFAULT_TASK_PRIORITY
 #define LVGL_STACK (12 * 1024)
 static volatile int s_frames_drawn;   // renders that drew something (perf log)
 // frame-to-frame gaps while something moves (perf log): how many frames came within 20, 33
@@ -417,6 +441,14 @@ void app_main(void)
     bsp_display_lock(-1);
     fbtrace_probe_start();   // the bottom rows as LVGL sends them (bottom line hunt, 13 Dec)
     bsp_display_unlock();
+    {   // LVGL's software draw thread runs at FreeRTOS priority 3 (its Kconfig stops at 4) while the
+        // LVGL task, at 6, waits on it every frame; sprites, workers and Wi-Fi then preempt the
+        // drawing (perf review, 13 Dec). Same priority as the LVGL task; capture (10) stays above.
+        // (Back with LV_OS_FREERTOS after the freeze restarts on LV_OS_NONE, 13 Dec.)
+        TaskHandle_t sw = xTaskGetHandle("swdraw");
+        if (sw) vTaskPrioritySet(sw, SWDRAW_PRIO);
+        ESP_LOGI(TAG, "swdraw priority %s", sw ? "6" : "unchanged: no task");
+    }
     // The panel's memory holds noise (often white) until LVGL's first draw:
     // keep it dark until the first frame is on the glass (end of startup).
     bsp_display_lock(-1);   // LVGL may be flushing; the SPI bus is shared
@@ -433,6 +465,8 @@ void app_main(void)
     }
     buttons_start();
     storage_events_tail(20);   // how the last run ended, on serial too (no Wi-Fi needed)
+    storage_events_grep("restarted after", 40);   // every freeze restart on record (13 Dec)
+    if (board_draw_in_psram()) storage_event("display: draw buffers in PSRAM (no internal RAM for them at start)");
     {
         power_status_t bp = power_read();
         static const char *why[] = {"unknown", "power on", "external pin", "software", "panic", "interrupt watchdog",
@@ -444,6 +478,10 @@ void app_main(void)
         if (s_froze_magic == 0xF20CE) {
             s_froze_in[sizeof(s_froze_in) - 1] = 0;
             storage_event("boot: restarted after a freeze, %lu ms stuck in '%s'", (unsigned long)s_froze_ms, s_froze_in);
+            s_froze_holder[sizeof(s_froze_holder) - 1] = 0;
+            storage_event("boot: the display lock was held by %s%s%s for %lu ms, taken at 0x%08lx", s_froze_holder[0] ? "'" : "",
+                          s_froze_holder[0] ? s_froze_holder : "no app task (LVGL's own task)", s_froze_holder[0] ? "'" : "",
+                          (unsigned long)s_froze_held_ms, (unsigned long)s_froze_pc);
         }
         s_froze_magic = 0;
     }
@@ -578,12 +616,15 @@ void app_main(void)
                 int span_ms = idle_at ? (int)((now_us - idle_at) / 1000) : 0;
                 idle_at = now_us;
                 ESP_LOGI(TAG, "perf: %s; drawn %.1f/s; idle core0 %d%% core1 %d%%; internal RAM free %u KB (lowest %u KB); "
-                         "PSRAM free %u KB; main stack left %u B; LVGL stack left %u B of %u", t, span_ms ? drawn * 1000.0f / span_ms : 0.0f,
+                         "PSRAM free %u KB; main stack left %u B; LVGL stack left %u B of %u; swdraw stack left %u B of %u; panel fails %u, late %u, layer fails %u", t, span_ms ? drawn * 1000.0f / span_ms : 0.0f,
                          idle_pct[0], idle_pct[1],
                          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                          (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
                          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
-                         (unsigned)uxTaskGetStackHighWaterMark(NULL), lvgl_stack_left(), (unsigned)LVGL_STACK);
+                         (unsigned)uxTaskGetStackHighWaterMark(NULL), lvgl_stack_left(), (unsigned)LVGL_STACK,
+                         swdraw_stack_left(), (unsigned)CONFIG_LV_DRAW_THREAD_STACK_SIZE,
+                         (unsigned)flushwatch_counts().write_fail, (unsigned)flushwatch_counts().sent_late,
+                         (unsigned)flushwatch_counts().layer_fail);
                 invalidate_report(span_ms);
                 fbtrace_probe_log();
                 if (s_gap[0] + s_gap[1] + s_gap[2] + s_gap[3])

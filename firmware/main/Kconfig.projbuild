@@ -192,6 +192,7 @@ menu "Puffs keychain recorder"
             range -1 48
         config PUFFS_ROW_PICTURES
             bool "Draw each settled chat bubble, alert card and Music row once and replay its picture"
+            depends on LV_OS_NONE
             default n
             help
                 ui_cache.c. Chat scrolls about 15 ms a frame faster with it. Off since 13 Dec:

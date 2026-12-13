@@ -29,9 +29,13 @@ CONFIG_FATFS_MAX_LFN=64
 CONFIG_BSP_SD_FORMAT_ON_MOUNT_FAIL=n
 
 # LVGL 9
-# No LVGL draw thread: the LVGL task draws its own pieces. Handing every small piece to a
-# second thread and waiting for it cost more than the drawing (perf/30fps, 13 Dec).
-CONFIG_LV_OS_NONE=y
+# LVGL with FreeRTOS (its draw thread, "swdraw"), as dev ran for days before 13 Dec. LV_OS_NONE
+# (perf/30fps) measured no gain, and the build that had it froze three times on battery (the
+# main loop waited 20 s for the display lock, 13 Dec 1:20-1:33 PM).
+CONFIG_LV_OS_FREERTOS=y
+# its stack: 8 KB (it was 4 KB before 13 Dec; the custom blend now runs there; the perf lines show
+# what is left). Internal RAM: it comes out of the same pool as Wi-Fi.
+CONFIG_LV_DRAW_THREAD_STACK_SIZE=8192
 # LVGL's memory in PSRAM (main/lv_mem_psram.c)
 CONFIG_LV_USE_CUSTOM_MALLOC=y
 CONFIG_LV_USE_CLIB_STRING=y
