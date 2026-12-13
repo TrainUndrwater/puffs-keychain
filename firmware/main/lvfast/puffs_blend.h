@@ -14,7 +14,7 @@
 #endif
 
 // lv_color_16_16_mix(c1, c2, mix) with c1 already spread (fg); mix is the 0..255 opacity
-static inline uint16_t puffs_mix(uint32_t fg, uint16_t c1, uint16_t c2, uint8_t mix)
+static inline __attribute__((always_inline)) uint16_t puffs_mix(uint32_t fg, uint16_t c1, uint16_t c2, uint8_t mix)
 {
     if (mix == 255) return c1;
     if (mix == 0) return c2;
@@ -79,8 +79,21 @@ static inline void puffs_fill_mask_opa(uint16_t *d, int32_t w, int32_t h, int32_
                                        const uint8_t *mask, int32_t mask_stride, uint8_t opa)
 {
     const uint32_t fg = PUFFS_SPREAD(c);
+    if (opa == 0) return;   // every pixel's mix would be 0: nothing changes
     for (int32_t y = 0; y < h; y++) {
-        for (int32_t x = 0; x < w; x++) {
+        int32_t x = 0;
+        for (; x < w && ((uintptr_t)(mask + x) & 3); x++) {
+            uint8_t a = (uint8_t)(((int32_t)mask[x] * opa) >> 8);
+            if (a) d[x] = puffs_mix(fg, c, d[x], a);
+        }
+        for (; x <= w - 4; x += 4) {
+            if (*(const uint32_t *)(const void *)(mask + x) == 0) continue;   // clear mask: untouched
+            for (int32_t k = 0; k < 4; k++) {
+                uint8_t a = (uint8_t)(((int32_t)mask[x + k] * opa) >> 8);
+                if (a) d[x + k] = puffs_mix(fg, c, d[x + k], a);
+            }
+        }
+        for (; x < w; x++) {
             uint8_t a = (uint8_t)(((int32_t)mask[x] * opa) >> 8);
             if (a) d[x] = puffs_mix(fg, c, d[x], a);
         }
