@@ -694,6 +694,10 @@ static void dots_show(void)
 }
 
 static bool s_finger_down; // a touch is on the Music panel (drag_tick)
+static bool music_moving(void)   // a finger on it, or a page or the Volume panel still sliding
+{
+    return s_finger_down || gp_spring_running(&s_off) || gp_spring_running(&s_vp_x);
+}
 static bool s_bg_have;     // the gradient has the cover's colours
 
 // The backdrop is three soft glows of the Now playing cover's own colours (220 px, not dimmed) on a
@@ -1596,8 +1600,33 @@ static void take_pics(void)   // display lock held
 }
 
 // ------------------------------------------------------------------ public
+// Frame times during real swipes, in the log (ui_fps times a fed-in swipe; this times yours):
+// "swipe: 41 frames, every 22 ms, slowest 38 ms, 3 over 25 ms"
+static void swipe_frames(lv_event_t *e)
+{
+    (void)e;
+    static int64_t last, sum, worst;
+    static int n, slow;
+    int64_t t = esp_timer_get_time();
+    if (s_open && music_moving()) {
+        if (last && t - last < 200000) {
+            int64_t d = t - last;
+            sum += d; n++;
+            if (d > worst) worst = d;
+            if (d > 25000) slow++;
+        }
+        last = t;
+        return;
+    }
+    if (n >= 5) ESP_LOGI(TAG, "swipe: %d frames, every %d ms, slowest %d ms, %d over 25 ms", n, (int)(sum / n / 1000),
+                         (int)(worst / 1000), slow);
+    last = sum = worst = 0;
+    n = slow = 0;
+}
+
 void music_build(lv_obj_t *panel)
 {
+    lv_display_add_event_cb(lv_display_get_default(), swipe_frames, LV_EVENT_REFR_READY, NULL);
     s_panel = panel;
     lv_obj_set_style_bg_color(panel, lv_color_hex(0x000000), 0);
     // the cover's colours as a gradient behind every page: it stays put while the pages slide over
@@ -1674,6 +1703,7 @@ void music_hidden(void)
     }
     s_open = false;
     s_vol_held = false;
+    s_finger_down = false;   // its timer stops here: no finger is left "down" for next time
     vp_open_flag = false;
     if (s_drag_timer) { lv_timer_delete(s_drag_timer); s_drag_timer = NULL; }
     // the thumbnails back to PSRAM (Pals and the chat's backdrop need it); the art is kept
@@ -1793,6 +1823,10 @@ void music_tick(void)
     }
     if (s_open && home_wanted()) s_as_home = true;   // opened by hand while it plays: home all the same
     if (s_d->nr) follow_playing();
+    // mid-swipe or mid-drag nothing is rebuilt (the Recent cards, the bands, the pages' text): it
+    // waits for the finger to lift and the spring to settle, so no frame of the swipe pays for it
+    // (owner's test sheet #74, 12 Dec: "still a bit jerky")
+    if (s_panel && s_open && music_moving()) return;
     bsp_display_lock(-1);
     take_pics();
     if (s_panel && s_open) {
