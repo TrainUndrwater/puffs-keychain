@@ -2125,11 +2125,16 @@ static void chat_pill_cb(lv_event_t *e)
     ESP_LOGI("nav", "chat pill tapped: %s on %s", p->word, p->id);
     app_post(EV_CHAT_TAP, 0);
 }
+// The shared button (iOS redesign 09, owner approved 12 Dec): one pill, 60 px tall, 150 px wide
+// (170 alone), fully rounded, white Inter SemiBold 22; red every no, green every yes
+#define PILL_H     60
+#define PILL_W     150
+#define PILL_W_ONE 170
 static void chat_pill(lv_obj_t *row, const char *id, const char *word, uint32_t color)
 {
-    lv_obj_t *b = box(row, LV_SIZE_CONTENT, 56, 28, color);
-    lv_obj_set_style_min_width(b, 120, 0);
-    lv_obj_set_style_pad_hor(b, 26, 0);
+    lv_obj_t *b = box(row, LV_SIZE_CONTENT, PILL_H, PILL_H / 2, color);
+    lv_obj_set_style_min_width(b, PILL_W, 0);
+    lv_obj_set_style_pad_hor(b, 22, 0);
     lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(b, 8);
     lv_obj_t *l = label(b, &inter_semibold_22, 0xFFFFFF, word);
@@ -2172,6 +2177,11 @@ bool nav_chat_alert3(const char *id, const char *text, const char *no, const cha
         lv_obj_set_style_pad_column(row, 12, 0);
         if (no && *no) chat_pill(row, id, no, 0xFF453A);    // every no is red,
         if (yes && *yes) chat_pill(row, id, yes, 0x30D158); // every yes green (owner, 9 Dec)
+        if (!(ask && *ask)) {   // one or two answers (a watch's Cancel / Watch it): centred under the chat
+            lv_obj_set_width(row, CHAT_COL_W);
+            lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+            if (lv_obj_get_child_count(row) == 1) lv_obj_set_style_min_width(lv_obj_get_child(row, 0), PILL_W_ONE, 0);
+        }
         if (ask && *ask) {
             chat_pill(row, id, ask, 0x3A3A3C);   // Ask: grey
             s_alert_top = top;
@@ -2182,6 +2192,8 @@ bool nav_chat_alert3(const char *id, const char *text, const char *no, const cha
             for (uint32_t k = 0; k < lv_obj_get_child_count(row); k++) {
                 lv_obj_set_style_min_width(lv_obj_get_child(row, k), 90, 0);
                 lv_obj_set_style_pad_hor(lv_obj_get_child(row, k), 18, 0);
+                lv_obj_set_height(lv_obj_get_child(row, k), 56);          // the alert's answers keep their look
+                lv_obj_set_style_radius(lv_obj_get_child(row, k), 28, 0);
             }
         }
     }
