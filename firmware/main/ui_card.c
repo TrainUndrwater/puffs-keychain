@@ -1,6 +1,6 @@
 #include "ui_card.h"
 
-LV_FONT_DECLARE(inter_semibold_26);
+LV_FONT_DECLARE(inter_semibold_24);
 LV_FONT_DECLARE(inter_regular_23);
 LV_FONT_DECLARE(inter_regular_21);
 
@@ -56,7 +56,8 @@ lv_obj_t *ui_card_create(lv_obj_t *parent, int w)
         lv_label_set_text(l, "");
         lv_obj_align(l, i ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, 0, 0);
     }
-    line(col, &inter_semibold_26, UI_CARD_MAIN_COL);   // T_MAIN
+    lv_obj_t *m = line(col, &inter_semibold_24, UI_CARD_MAIN_COL);   // T_MAIN (24: owner, 13 Dec, 26 read large)
+    lv_obj_set_style_margin_bottom(m, UI_CARD_MAIN_GAP, 0);   // a little air before the sub line
     line(col, &inter_regular_23, UI_CARD_SUB_COL);     // T_SUB
     return c;
 }
@@ -101,3 +102,16 @@ void ui_card_set_lead(lv_obj_t *card, int px)
     lv_obj_set_width(col, w > 0 ? w : 0);
 }
 lv_obj_t *ui_card_main_label(lv_obj_t *card) { return part(card, T_MAIN); }
+
+// An icon at the start of the top line (Alerts, 13 Dec: icon, source, age): a w px box,
+// vertically centred on the line; the source words move right to clear it.
+lv_obj_t *ui_card_top_icon(lv_obj_t *card, int w)
+{
+    lv_obj_t *top = part(card, T_TOP);
+    lv_obj_t *ic = plain(top);
+    lv_obj_set_size(ic, w, w);
+    lv_obj_add_flag(ic, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_obj_align(ic, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_align(lv_obj_get_child(top, 0), LV_ALIGN_LEFT_MID, w + UI_CARD_ICON_GAP, 0);
+    return ic;
+}

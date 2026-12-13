@@ -27,7 +27,11 @@ class Layout(unittest.TestCase):
         self.assertEqual(round(0.94 * 255), 240)
 
     def test_fonts(self):
-        self.assertIn("line(col, &inter_semibold_26, UI_CARD_MAIN_COL);", C)
+        # 24 (owner, 13 Dec: 26 read large) with 2 px before the sub line
+        self.assertIn("lv_obj_t *m = line(col, &inter_semibold_24, UI_CARD_MAIN_COL);", C)
+        self.assertIn("lv_obj_set_style_margin_bottom(m, UI_CARD_MAIN_GAP, 0);", C)
+        self.assertRegex(H, r"#define UI_CARD_MAIN_GAP 2 ")
+        self.assertNotIn("inter_semibold_26", C)
         self.assertIn("line(col, &inter_regular_23, UI_CARD_SUB_COL);", C)
         self.assertIn("lv_obj_set_style_text_font(l, &inter_regular_21, 0);", C)   # the top line
         self.assertIn("i ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID", C)              # age on the right
@@ -185,3 +189,22 @@ int col_w(void) { return col.w; }
         self.assertEqual(L.col_w(), 420 - 122 - 14)
         L.ui_card_set_lead(L.the_card(), 80)                     # and back to the default
         self.assertEqual((L.lead_w(), L.col_x(), L.col_w()), (80, 80, 420 - 80 - 14))
+
+
+class AlertIconInline(unittest.TestCase):
+    """Owner, 13 Dec: the alert's icon on the first line (icon, source, age), no lead slot."""
+    def test_top_icon(self):
+        self.assertIn("lv_obj_t *ui_card_top_icon(lv_obj_t *card, int w);", H)
+        b = C[C.index("lv_obj_t *ui_card_top_icon("):]
+        b = b[:b.index("\n}\n")]
+        self.assertIn("lv_obj_t *top = part(card, T_TOP);", b)
+        self.assertIn("lv_obj_align(ic, LV_ALIGN_LEFT_MID, 0, 0);", b)
+        self.assertIn("lv_obj_align(lv_obj_get_child(top, 0), LV_ALIGN_LEFT_MID, w + UI_CARD_ICON_GAP, 0);", b)
+
+    def test_alerts_use_it_and_music_does_not(self):
+        w = (FW / "watch.c").read_text()
+        m = (FW / "music.c").read_text()
+        self.assertIn("ui_card_set_lead(c, ALERT_INSET);", w)
+        self.assertIn("ui_card_top_icon(c, 22)", w)
+        self.assertNotIn("ui_card_lead(c)", w[w.index("static void alert_card("):])
+        self.assertNotIn("ui_card_top_icon", m)

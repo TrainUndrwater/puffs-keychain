@@ -46,7 +46,7 @@ class Cards(unittest.TestCase):
             self.assertIn(c, cols)
         self.assertIn("return 0xFFB340;", cols)   # a question
         card = body(WATCH, "static void alert_card(")
-        for v in ("ui_card_create(slot, CARD_W)", "ui_card_lead(c)", "alert_icon(disc, w->type)",
+        for v in ("ui_card_create(slot, CARD_W)", "ui_card_set_lead(c, ALERT_INSET);", "alert_icon(ui_card_top_icon(c, 22), w->type)",
                   "ui_card_set_top(c, src, alert_age(w->age, a, sizeof(a)))", "ui_card_set_main(c, title)",
                   "ui_card_set_sub(c, w->question)", "ui_card_set_main(c, w->question)"):
             self.assertIn(v, card)
@@ -115,7 +115,7 @@ class Cards(unittest.TestCase):
         self.assertIn('audio_set_incognito(!strcmp(what, "quiet"));', q)
 
     def test_alert_text_on_the_card_library(self):   # sheet #38 (+2 px) superseded by ui_card, 13 Dec
-        for f in ("inter_semibold_26", "inter_regular_23", "inter_regular_21"):
+        for f in ("inter_semibold_24", "inter_regular_23", "inter_regular_21"):
             self.assertIn(f"LV_FONT_DECLARE({f});", UICARD)
         cm = (ROOT / "firmware/main/CMakeLists.txt").read_text()
         self.assertIn('"inter_regular_23.c" "inter_regular_21.c"', cm)
@@ -136,7 +136,7 @@ class Cards(unittest.TestCase):
 
     def test_arc_shadow_under_the_equalizer(self):   # 6:33: the shadow stays, and stronger
         spr = (ROOT / "firmware/main/sprites.c").read_text()
-        for d in ("#define V_SH_DY  10", "#define V_SH_R   5", "#define V_SH_OPA 0.85f"):
+        for d in ("#define V_SH_DY   8", "#define V_SH_R    8", "#define V_SH_OPA  0.9f", "#define V_SH_GAIN 1.6f"):   # wider, 13 Dec
             self.assertIn(d, spr)
         render = body(spr, "void sprites_voice_render(", "\n}\n")
         self.assertIn("shadow_make(w, h, ox, oy)", render)
@@ -355,14 +355,26 @@ class FadeFreedWhenCovered(unittest.TestCase):
 
 
 class BarShadows(unittest.TestCase):
-    """Test sheet #42 (12 Dec): 'no drop shadow present' under the equalizer. The band's shadow
-    falls on the pal's pure black, where it can't show; each white bar now has its own darker
-    purple shadow on the band, drawn before the bars."""
-    def test_each_bar_has_a_shadow(self):
+    """Test sheet #42: one soft shadow behind the whole equalizer arc (owner, 13 Dec: not one per
+    bar). Made once as a blurred mask; voice_draw draws only the band and white bars."""
+    def test_no_per_bar_shadow(self):
         src = (ROOT / "firmware/main/sprites.c").read_text()
         d = src[src.index("static void voice_draw("):]
         d = d[:d.index("\n}\n")]
-        self.assertIn("for (int pass = 0; pass < 2; pass++)", d)
-        self.assertIn("pass ? white : bar_sh", d)
-        self.assertIn("lv_color_darken(lv_color_hex(SPRITES_VOICE_RGB), V_BAR_SH_DARK)", d)
-        self.assertIn("#define V_BAR_SH_DY   3.0f", src)
+        self.assertNotIn("pass", d)
+        self.assertNotIn("V_BAR_SH", src)
+        self.assertIn("vdisc(t, cx + rr * ca, cy - rr * sa, bar_r, white);", d)
+
+    def test_one_soft_arc_shadow(self):
+        src = (ROOT / "firmware/main/sprites.c").read_text()
+        m = src[src.index("static void shadow_make("):]
+        m = m[:m.index("\n}\n")]
+        self.assertIn("voice_band(&t, 233.0f - ox + V_SH_DX, 233.0f - oy + V_SH_DY, 233.0f - V_INSET, 0);", m)
+        self.assertIn("box_pass(s_sh, tmp, w, h, V_SH_R)", m)
+        self.assertIn("float a = s_sh[i] * V_SH_GAIN;", m)
+        self.assertIn("#define V_SH_R    8", src)
+        r = src[src.index("void sprites_voice_render("):]
+        r = r[:r.index("\n}\n")]
+        # drawn once per size, then copied under the band each frame
+        self.assertIn("if (!s_sh || s_sh_w != w", r)
+        self.assertLess(r.index("memcpy(alpha, s_sh"), r.index("voice_draw(&t"))

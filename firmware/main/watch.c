@@ -890,6 +890,7 @@ static const char *alert_age(int age_min, char *buf, size_t n)
     localtime_r(&now, &tn);
     return ui_card_age(&tw, &tn, buf, n);
 }
+#define ALERT_INSET 20   // the words' left edge, px in from the card's (no lead slot)
 static void alert_card(lv_obj_t *parent, const witem_t *w)
 {
     char a[24];
@@ -910,13 +911,11 @@ static void alert_card(lv_obj_t *parent, const witem_t *w)
     lv_obj_remove_flag(c, LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_set_style_transform_pivot_x(c, LV_PCT(50), 0);
     lv_obj_set_style_transform_pivot_y(c, LV_PCT(50), 0);
-    // the lead: the kind's line icon on a soft disc of its colour
-    lv_obj_t *disc = box(ui_card_lead(c), 52, 52, LV_RADIUS_CIRCLE, alert_colour(w->type));
-    lv_obj_set_style_bg_opa(disc, 46, 0);
-    lv_obj_add_flag(disc, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_align(disc, LV_ALIGN_CENTER, 4, 0);
-    lv_obj_t *ic = alert_icon(disc, w->type);
-    lv_obj_center(ic);
+    // no lead slot: the kind's line icon sits at the start of the top line, in its colour, and
+    // the words run the card's width (owner, 13 Dec: "as before")
+    ui_card_set_lead(c, ALERT_INSET);
+    lv_obj_t *ic = alert_icon(ui_card_top_icon(c, 22), w->type);
+    lv_obj_add_flag(ic, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
     char src[32];
     snprintf(src, sizeof(src), "%s%s", alert_source(w), is_test_alert(w->id) ? " \xc2\xb7 TEST" : "");   // the TEST tag (11 Dec 6:32), now in the grey line
     ui_card_set_top(c, src, alert_age(w->age, a, sizeof(a)));
