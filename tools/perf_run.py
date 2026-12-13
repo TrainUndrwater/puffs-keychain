@@ -459,7 +459,7 @@ def save_png(rows: dict[int, bytes], out: Path, w: int = 466, h: int = 466):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=["run", "soak", "cmd", "shot", "log"])
+    ap.add_argument("what", choices=["run", "soak", "cmd", "seq", "shot", "log"])
     ap.add_argument("arg", nargs="?")
     ap.add_argument("--port")
     ap.add_argument("--log", default=str(OUT / "serial.log"), help="the whole serial log is appended here")
@@ -491,6 +491,14 @@ def main():
                 k.passed.append(k.notes.get())
             for n in k.passed:
                 print(json.dumps(n))
+        elif a.what == "seq":   # "cmd; m1500:cmd; sleep 2; ..." in one go (for a profile of one scenario)
+            for c in [x.strip() for x in (a.arg or "").split(";") if x.strip()]:
+                if c.startswith("sleep "):
+                    time.sleep(float(c[6:]))
+                elif c[0] == "m" and ":" in c and c[1:c.index(":")].isdigit():
+                    print(json.dumps(k.metered(c[c.index(":") + 1:], int(c[1:c.index(":")]))))
+                else:
+                    print(c, "ok" if k.cmd(c) else "refused or no answer")
         elif a.what == "shot":
             k.rows.clear()
             s = k.ask("shotdump", "shot", 180)

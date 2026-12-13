@@ -225,8 +225,66 @@ static void shot_row(const uint8_t *px, int y, int bytes)
     if (mbedtls_base64_encode(b64, sizeof(b64), &out, px, bytes) == 0) printf("SHOT>%d:%.*s\n", y, (int)out, b64);
 }
 
+// A sampling profile of the LVGL task (measurement builds): every 500 us, if the task was
+// running (preempted by this timer, both on core 0), count the address it was stopped at
+// and the address it would return to. "prof 1" starts, "prof 0" stops and prints the counts
+// as PROF> lines; tools resolve the addresses against the build's ELF.
+#define PROF_N 2048
+typedef struct { uint32_t a, n; } prof_t;
+static prof_t *s_prof[2];
+static esp_timer_handle_t s_prof_t;
+static TaskHandle_t s_prof_task;
+static uint32_t s_prof_run, s_prof_all;
+static void prof_add(prof_t *t, uint32_t a)
+{
+    for (uint32_t i = (a * 2654435761u) >> 21, k = 0; k < 64; k++, i = (i + 1) & (PROF_N - 1)) {
+        if (t[i].a == a || !t[i].n) { t[i].a = a; t[i].n++; return; }
+    }
+}
+static void prof_tick(void *arg)
+{
+    (void)arg;
+    s_prof_all++;
+    if (eTaskGetState(s_prof_task) != eReady) return;
+    const uint32_t *sp = *(const uint32_t **)s_prof_task;   // pxTopOfStack: the saved frame (exit, pc, ps, a0, ...)
+    s_prof_run++;
+    prof_add(s_prof[0], sp[1] & ~7u);
+    prof_add(s_prof[1], ((sp[3] & 0x3fffffffu) | 0x40000000u) & ~7u);
+}
+static void prof_cmd(bool on)
+{
+    if (!s_prof[0]) {
+        s_prof[0] = heap_caps_calloc(2 * PROF_N, sizeof(prof_t), MALLOC_CAP_SPIRAM);
+        s_prof_task = xTaskGetHandle("lvgl");
+        const esp_timer_create_args_t a = { .callback = prof_tick, .name = "prof" };
+        if (!s_prof[0] || !s_prof_task || esp_timer_create(&a, &s_prof_t) != ESP_OK) { printf("PROF>failed\n"); return; }
+        s_prof[1] = s_prof[0] + PROF_N;
+    }
+    esp_timer_stop(s_prof_t);
+    if (on) {
+        memset(s_prof[0], 0, 2 * PROF_N * sizeof(prof_t));
+        s_prof_run = s_prof_all = 0;
+        esp_timer_start_periodic(s_prof_t, 500);
+        return;
+    }
+    printf("PROF>total %u %u\n", (unsigned)s_prof_all, (unsigned)s_prof_run);
+    for (int w = 0; w < 2; w++) {
+        for (int i = 0; i < PROF_N; i++) {
+            if (s_prof[w][i].n < 3) continue;
+            printf("PROF>%c %08x %u\n", w ? 'r' : 'p', (unsigned)s_prof[w][i].a, (unsigned)s_prof[w][i].n);
+            if ((i & 63) == 0) vTaskDelay(1);
+        }
+    }
+    printf("PROF>end\n");
+}
+
 static void serial_cmd(const char *cmd)
 {
+    if (!strcmp(cmd, "prof 1") || !strcmp(cmd, "prof 0")) {
+        prof_cmd(cmd[5] == '1');
+        printf("PERF>{\"k\":\"ack\",\"cmd\":\"%s\",\"ok\":true}\n", cmd);
+        return;
+    }
     if (!strcmp(cmd, "shot") || !strcmp(cmd, "shotdump")) {
         int w = 0, h = 0;
         uint32_t crc = sync_screen_crc(cmd[4] ? shot_row : NULL, &w, &h);
