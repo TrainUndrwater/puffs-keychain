@@ -215,45 +215,71 @@ static void round_even(lv_area_t *a, void *ud)
 
 lv_display_t *__real_esp_lv_adapter_register_display(const esp_lv_adapter_display_config_t *cfg);
 #if defined(CONFIG_PUFFS_LCD_TE_WAIT) && CONFIG_PUFFS_LCD_TE_WAIT
-// Experiment (perf/30fps, 13 Dec): our own small sync. Before a frame's first strip is sent,
-// wait for the panel's next TE pulse (GPIO13, 60 a second), so every frame starts at the same
-// point of the panel's scan. At most 20 ms: a missing pulse can never hang the display.
+// Against tearing (owner, 13 Dec): the panel reads its memory top to bottom 60 times a second
+// and says so on its TE line (GPIO13). A frame's first strip is held only when sending it now
+// would let the panel's scan cross our write (te_pace_logic.h); fast frames mostly go at once,
+// frames too slow to ever be safe are not held at all, and no hold is longer than one period.
+// No pulse seen for 60 ms: no hold, so a missing signal can never slow the display.
+#include "display/lv_display_private.h"
+#include "te_pace_logic.h"
 #define TE_WAIT_GPIO 13
-static SemaphoreHandle_t s_te_sem;
-static bool s_te_first;
-static uint32_t s_te_waits, s_te_timeouts, s_te_wait_us;
-static void IRAM_ATTR te_isr(void *arg)
-{
-    BaseType_t hp = pdFALSE;
-    xSemaphoreGiveFromISR(s_te_sem, &hp);
-    if (hp) portYIELD_FROM_ISR();
-}
+#define TE_MIN_ROWS  100   // smaller redraws (a marquee line) are not held
+#define TE_MARGIN    12    // rows kept between the scan and our write
+static volatile uint32_t s_te_last_us;
+static bool s_te_first, s_te_timed;
+static int s_te_y0, s_te_y1;
+static uint32_t s_te_t0, s_te_us_row = 60;   // microseconds a row, learned from the frames before
+static uint32_t s_te_frames, s_te_held, s_te_hold_us, s_te_never;
+static void IRAM_ATTR te_isr(void *arg) { s_te_last_us = (uint32_t)esp_timer_get_time(); }
 static void te_frame_cb(lv_event_t *e)
 {
-    if (lv_event_get_code(e) == LV_EVENT_REFR_START) { s_te_first = true; return; }
-    if (!s_te_first) return;   // only the frame's first strip waits
-    s_te_first = false;
-    int64_t t0 = esp_timer_get_time();
-    xSemaphoreTake(s_te_sem, 0);   // forget a pulse that already passed
-    if (xSemaphoreTake(s_te_sem, pdMS_TO_TICKS(20)) != pdTRUE) s_te_timeouts++;
-    s_te_waits++;
-    s_te_wait_us += (uint32_t)(esp_timer_get_time() - t0);
-    if (s_te_waits % 512 == 0) {
-        ESP_LOGI(TAG, "TE wait: %u frames, %u us a frame on average, %u timeouts", (unsigned)s_te_waits,
-                 (unsigned)(s_te_wait_us / 512), (unsigned)s_te_timeouts);
-        s_te_wait_us = 0;
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_REFR_START) {
+        lv_display_t *d = lv_event_get_target(e);
+        s_te_y0 = INT32_MAX; s_te_y1 = -1;
+        for (uint32_t i = 0; i < d->inv_p; i++) {
+            if (d->inv_area_joined[i]) continue;
+            if (d->inv_areas[i].y1 < s_te_y0) s_te_y0 = d->inv_areas[i].y1;
+            if (d->inv_areas[i].y2 > s_te_y1) s_te_y1 = d->inv_areas[i].y2;
+        }
+        s_te_first = true;
+        s_te_timed = false;
+        return;
     }
+    if (code == LV_EVENT_REFR_READY) {
+        if (s_te_timed) {   // how long this frame's write took, per row
+            uint32_t us = (uint32_t)esp_timer_get_time() - s_te_t0, rows = (uint32_t)(s_te_y1 - s_te_y0 + 1);
+            s_te_us_row = (s_te_us_row * 3 + us / rows) / 4;
+        }
+        return;
+    }
+    if (!s_te_first) return;   // only a frame's first strip is held
+    s_te_first = false;
+    int rows = s_te_y1 - s_te_y0 + 1;
+    uint32_t now = (uint32_t)esp_timer_get_time(), phase = now - s_te_last_us;
+    if (rows >= TE_MIN_ROWS && phase < 60000) {
+        int d = (int)(s_te_us_row * (uint32_t)rows);
+        int hold = te_pace_wait_us((int)(phase % TE_PERIOD_US), d, s_te_y0, s_te_y1, 466, TE_MARGIN);
+        if (hold >= 1000) { vTaskDelay(pdMS_TO_TICKS(hold / 1000)); s_te_held++; s_te_hold_us += (uint32_t)hold; }
+        else if (!te_pace_safe((int)(phase % TE_PERIOD_US), d, s_te_y0, s_te_y1, 466, TE_MARGIN)) s_te_never++;
+        if (++s_te_frames % 256 == 0) {
+            ESP_LOGI(TAG, "TE pace: 256 frames, %u held (%u us each on average), %u too slow to hold; %u us a row",
+                     (unsigned)s_te_held, (unsigned)(s_te_held ? s_te_hold_us / s_te_held : 0), (unsigned)s_te_never, (unsigned)s_te_us_row);
+            s_te_held = s_te_hold_us = s_te_never = 0;
+        }
+    }
+    if (rows >= TE_MIN_ROWS) { s_te_t0 = (uint32_t)esp_timer_get_time(); s_te_timed = true; }
 }
 static void te_wait_start(lv_display_t *d)
 {
-    s_te_sem = xSemaphoreCreateBinary();
     const gpio_config_t in = { .mode = GPIO_MODE_INPUT, .pin_bit_mask = 1ULL << TE_WAIT_GPIO, .intr_type = GPIO_INTR_POSEDGE };
     gpio_config(&in);
     gpio_install_isr_service(0);   // already installed is fine
-    if (!s_te_sem || gpio_isr_handler_add(TE_WAIT_GPIO, te_isr, NULL) != ESP_OK) { ESP_LOGW(TAG, "TE wait: not started"); return; }
+    if (gpio_isr_handler_add(TE_WAIT_GPIO, te_isr, NULL) != ESP_OK) { ESP_LOGW(TAG, "TE pace: not started"); return; }
     lv_display_add_event_cb(d, te_frame_cb, LV_EVENT_REFR_START, NULL);
     lv_display_add_event_cb(d, te_frame_cb, LV_EVENT_FLUSH_START, NULL);
-    ESP_LOGI(TAG, "TE wait on: each frame's first strip waits for the panel's pulse on GPIO%d", TE_WAIT_GPIO);
+    lv_display_add_event_cb(d, te_frame_cb, LV_EVENT_REFR_READY, NULL);
+    ESP_LOGI(TAG, "TE pace on: a frame's first strip is held only when the panel's scan would cross it (GPIO%d)", TE_WAIT_GPIO);
 }
 #endif
 

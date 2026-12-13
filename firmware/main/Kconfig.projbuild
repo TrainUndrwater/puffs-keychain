@@ -191,7 +191,7 @@ menu "Puffs keychain recorder"
             default -1
             range -1 48
         config PUFFS_LCD_TE_WAIT
-            bool "Experiment: each frame's first strip waits for the panel's TE pulse (GPIO13)"
+            bool "Against tearing: hold a frame's first strip while the panel's scan would cross it (TE, GPIO13)"
             default n
         config PUFFS_LCD_BUF_SINGLE
             bool "Experiment: one draw buffer instead of two"
