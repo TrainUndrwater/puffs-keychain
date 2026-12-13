@@ -21,8 +21,8 @@ bool avatar_pal_blur_keep(uint16_t *dst, int side, int keep);   // keep: light l
 void avatar_set_status(const char *text);  // a dark capsule near the bottom (title, grey line); NULL hides it
 void avatar_status_split(const char *text, char *title, size_t tn, char *sub, size_t sn);   // the capsule's two lines
 void avatar_tick(void);                    // call ~10x per second (timer, level ring, voice bars)
-// Quick ask on home, after BOOT is let go: a "One sec..." bubble by the pal
-// and the words heard so far at the bottom. heard may be NULL or empty.
+// Quick ask on home, after BOOT is let go: the chat's typing bubble in Puffs' place
+// and your words in blue above it, in the chat's column. heard may be NULL or empty.
 void avatar_talk_wait(const char *heard);
 void avatar_talk_heard(const char *heard); // the Mac's transcript replaces the rough caption
 void avatar_talk_reply(const char *text); // the answer, on home (replies not in chat), all at once if no word timings

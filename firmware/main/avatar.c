@@ -580,7 +580,7 @@ void avatar_set_mood(mood_t mood)
         hide(s_ring, false);
         lv_obj_set_style_arc_color(s_ring, lv_color_hex(COL_SYNC), LV_PART_INDICATOR);
         lv_obj_set_style_arc_opa(s_ring, LV_OPA_60, LV_PART_INDICATOR);
-        // a quick ask shows its "One sec..." bubble instead of the dots
+        // a quick ask shows its typing bubble instead of the dots
         for (int i = 0; i < 3 && lv_obj_has_flag(s_talk_bubble, LV_OBJ_FLAG_HIDDEN); i++) {
             hide(s_bubble[i], false);
             start_anim(s_bubble[i], anim_translate_y, 0, -14, 450, 450, LV_ANIM_REPEAT_INFINITE, i * 180);
@@ -713,40 +713,68 @@ void avatar_tick(void)
 
 // ---------------------------------------------------------- quick ask
 //
-// After you let go of BOOT on home: a cream "One sec..." bubble by the pal's
-// head and the words the Mac heard at the bottom, on a black pill so they
-// read over the pal. Small opaque boxes (no masks): cheap to draw over the
-// frames.
+// After you let go of BOOT on home (iOS redesign 22, owner approved 12 Dec): the chat's own
+// look on the pal, in the chat's column (x 40..426): your words in the blue bubble on the
+// right, and under them, in Puffs' place on the left, the white typing bubble with its three
+// grey dots, so thinking turns into the answer in place. (Was a cream "One sec..." bubble by
+// the pal's head and your words centred at the bottom.) Small opaque boxes (no masks): cheap
+// to draw over the frames.
 LV_FONT_DECLARE(inter_regular_22);
 #define COL_YOU       0x0A84FF   // iMessage blue: your words
-#define COL_CREAM     0xF3EDE4
-#define COL_CREAM_INK 0x2A2724
+#define COL_PUFFS     0xFDFDFD   // Puffs' white bubble (the chat's)
+#define COL_DOTS      0x8E8E93   // the typing dots (the chat's)
+#define TALK_COL_L    40         // the chat's column
+#define TALK_COL_R    426
+#define TALK_BOTTOM   374        // the lowest bubble's bottom edge (mockup 22: 92 px up)
+#define TALK_GAP      14         // between your bubble and Puffs'
+#define TALK_DOT      11
+#define TALK_DOT_GAP  7
+
+static void dot_bob(void *o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
+// Apple's typing indicator, as in the chat: the dots bounce one after another, only while shown
+static void talk_dots(bool on)
+{
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *d = lv_obj_get_child(s_talk_bubble, i);
+        lv_anim_delete(d, dot_bob);
+        lv_obj_set_style_translate_y(d, 0, 0);
+        if (!on) continue;
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, d);
+        lv_anim_set_exec_cb(&a, dot_bob);
+        lv_anim_set_values(&a, 0, -5);
+        lv_anim_set_duration(&a, 300);
+        lv_anim_set_reverse_duration(&a, 300);
+        lv_anim_set_repeat_delay(&a, 600);
+        lv_anim_set_delay(&a, i * 150);
+        lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+        lv_anim_start(&a);
+    }
+}
 
 static void build_talk(void)
 {
-    s_talk_bubble = lv_obj_create(s_scr);
+    s_talk_bubble = lv_obj_create(s_scr);   // the typing bubble
     lv_obj_remove_style_all(s_talk_bubble);
     lv_obj_remove_flag(s_talk_bubble, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_size(s_talk_bubble, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_color(s_talk_bubble, lv_color_hex(COL_CREAM), 0);
+    lv_obj_set_size(s_talk_bubble, 3 * TALK_DOT + 2 * TALK_DOT_GAP + 40, TALK_DOT + 38);   // 19 x 20 px around the dots
+    lv_obj_set_style_bg_color(s_talk_bubble, lv_color_hex(COL_PUFFS), 0);
     lv_obj_set_style_bg_opa(s_talk_bubble, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(s_talk_bubble, 25, 0);
-    lv_obj_set_style_pad_hor(s_talk_bubble, 22, 0);
-    lv_obj_set_style_pad_ver(s_talk_bubble, 12, 0);
-    lv_obj_t *l = lv_label_create(s_talk_bubble);
-    lv_obj_set_style_text_font(l, &inter_regular_28, 0);   // home replies: Regular 28, one size above the chat (owner, 11 Dec 8:00)
-    lv_obj_set_style_text_color(l, lv_color_hex(COL_CREAM_INK), 0);
-    lv_label_set_text(l, "One sec\xE2\x80\xA6");
-    lv_obj_align(s_talk_bubble, LV_ALIGN_CENTER, 78, -104);   // below the Watching badge (y 62), clear of it (owner, 10 Dec)
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *d = shape(s_talk_bubble, TALK_DOT, TALK_DOT, COL_DOTS);
+        lv_obj_align(d, LV_ALIGN_LEFT_MID, 20 + i * (TALK_DOT + TALK_DOT_GAP), 0);
+    }
+    lv_obj_align(s_talk_bubble, LV_ALIGN_TOP_LEFT, TALK_COL_L, TALK_BOTTOM - (TALK_DOT + 38));
     lv_obj_add_flag(s_talk_bubble, LV_OBJ_FLAG_HIDDEN);
-    // the iMessage tail, bottom left, toward the pal (the shared one)
+    // its tail, bottom left, toward the pal (the shared one)
     s_talk_tail[0] = lv_image_create(s_scr);
     lv_obj_remove_flag(s_talk_tail[0], LV_OBJ_FLAG_CLICKABLE);
-    const lv_image_dsc_t *td = nav_tail(COL_CREAM, 25, true);
+    const lv_image_dsc_t *td = nav_tail(COL_PUFFS, 25, true);
     if (td) lv_image_set_src(s_talk_tail[0], td);
-    // behind the bubble, never over it: drawn on top, the tail's solid part
-    // covered the first letter at the bottom left ("O" of "One sec", the "h"
-    // of "help", 9 Dec)
+    // behind the bubble, never over it (9 Dec: drawn on top, the tail covered the first letter)
     lv_obj_move_to_index(s_talk_tail[0], lv_obj_get_index(s_talk_bubble));
     s_talk_tail[1] = lv_obj_create(s_scr);   // unused (was a second dot)
     lv_obj_remove_style_all(s_talk_tail[1]);
@@ -756,20 +784,19 @@ static void build_talk(void)
     s_heard = lv_label_create(s_scr);
     lv_obj_remove_flag(s_heard, LV_OBJ_FLAG_CLICKABLE);
     // what you said, as your blue iMessage bubble (the chat's look)
-    lv_obj_set_style_text_font(s_heard, &inter_regular_28, 0);
+    lv_obj_set_style_text_font(s_heard, &inter_regular_28, 0);   // home: Regular 28 (owner, 11 Dec 8:00)
     lv_obj_set_style_text_color(s_heard, lv_color_white(), 0);
     lv_obj_set_style_text_align(s_heard, LV_TEXT_ALIGN_LEFT, 0);
     lv_obj_set_style_bg_color(s_heard, lv_color_hex(COL_YOU), 0);
     lv_obj_set_style_bg_opa(s_heard, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(s_heard, 22, 0);
-    lv_obj_set_style_pad_hor(s_heard, 16, 0);
-    lv_obj_set_style_pad_ver(s_heard, 10, 0);
+    lv_obj_set_style_pad_hor(s_heard, 18, 0);
+    lv_obj_set_style_pad_ver(s_heard, 12, 0);
     lv_obj_set_width(s_heard, LV_SIZE_CONTENT);
-    lv_obj_set_style_max_width(s_heard, 320, 0);
-    lv_obj_set_style_max_height(s_heard, 340, 0);   // no line cap: past ~12 lines it scrolls, following the words
+    lv_obj_set_style_max_width(s_heard, 340, 0);
+    lv_obj_set_style_max_height(s_heard, 300, 0);   // no line cap: past ~8 lines it scrolls, following the words
     lv_obj_set_scrollbar_mode(s_heard, LV_SCROLLBAR_MODE_OFF);
     lv_label_set_long_mode(s_heard, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_align(s_heard, LV_ALIGN_BOTTOM_MID, 0, -58);
     lv_obj_add_flag(s_heard, LV_OBJ_FLAG_HIDDEN);
     s_heard_tail = lv_image_create(s_scr);
     lv_obj_remove_flag(s_heard_tail, LV_OBJ_FLAG_CLICKABLE);
@@ -784,6 +811,12 @@ static void heard_vis(bool show)
     if (show) {
         const lv_image_dsc_t *td = nav_tail(s_heard_you ? COL_YOU : 0xFFFFFF, 22, !s_heard_you);
         if (td) lv_image_set_src(s_heard_tail, td);
+        // in the chat's column: yours on the right, above the typing bubble while it shows;
+        // Puffs' answer on the left, where the typing bubble was
+        bool typing = !lv_obj_has_flag(s_talk_bubble, LV_OBJ_FLAG_HIDDEN);
+        int bottom = s_heard_you && typing ? TALK_BOTTOM - (TALK_DOT + 38) - TALK_GAP : TALK_BOTTOM;
+        if (s_heard_you) lv_obj_align(s_heard, LV_ALIGN_BOTTOM_RIGHT, -(466 - TALK_COL_R), -(466 - bottom));
+        else lv_obj_align(s_heard, LV_ALIGN_BOTTOM_LEFT, TALK_COL_L, -(466 - bottom));
         lv_obj_update_layout(s_heard);
         lv_obj_scroll_to_y(s_heard, LV_COORD_MAX, LV_ANIM_OFF);   // the newest words in view
         lv_obj_align_to(s_heard_tail, s_heard, s_heard_you ? LV_ALIGN_BOTTOM_RIGHT : LV_ALIGN_BOTTOM_LEFT,
@@ -796,21 +829,17 @@ void avatar_talk_wait(const char *heard)
 {
     bsp_display_lock(-1);
     hide(s_talk_bubble, false);
+    talk_dots(true);
     lv_obj_update_layout(s_talk_bubble);
-    lv_obj_invalidate(s_talk_bubble);   // its final size, after layout (the "O" came out half drawn)
-    {
-        lv_area_t b, l;
-        lv_obj_get_coords(s_talk_bubble, &b);
-        lv_obj_get_coords(lv_obj_get_child(s_talk_bubble, 0), &l);
-        ESP_LOGI("avatar", "one-sec bubble %ld,%ld-%ld,%ld text %ld,%ld-%ld,%ld", (long)b.x1, (long)b.y1, (long)b.x2, (long)b.y2,
-                 (long)l.x1, (long)l.y1, (long)l.x2, (long)l.y2);
-    }
+    lv_obj_invalidate(s_talk_bubble);
+    ESP_LOGI("avatar", "thinking: the typing bubble in Puffs' place, your words above it");
     lv_obj_align_to(s_talk_tail[0], s_talk_bubble, LV_ALIGN_BOTTOM_LEFT, -NAV_TAIL_OUT, 0);
     for (int i = 0; i < 2; i++) hide(s_talk_tail[i], false);
     for (int i = 0; i < 3; i++) {
         lv_anim_delete(s_bubble[i], anim_translate_y);
         hide(s_bubble[i], true);
     }
+    if (!lv_obj_has_flag(s_heard, LV_OBJ_FLAG_HIDDEN)) heard_vis(true);   // up above it
     bsp_display_unlock();
     avatar_talk_heard(heard);
 }
@@ -997,6 +1026,7 @@ void avatar_talk_clear(void)
     bsp_display_lock(-1);
     heard_stop();
     hide(s_talk_bubble, true);
+    talk_dots(false);
     for (int i = 0; i < 2; i++) hide(s_talk_tail[i], true);
     heard_vis(false);
     bsp_display_unlock();
@@ -1011,6 +1041,7 @@ static void fly_done(lv_anim_t *a)
     hide(o, true);
     lv_obj_set_style_translate_y(o, 0, 0);
     if (o == s_talk_bubble) {   // once: the words are forgotten and nothing types back in
+        talk_dots(false);
         s_say_len = s_say_shown = 0;
         s_say[0] = 0;
         s_say_n = s_say_i = 0;
