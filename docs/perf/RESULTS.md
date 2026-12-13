@@ -180,3 +180,14 @@ Switches that exist and are off unless their cfg file is listed in the build:
 config/perf-single-strip.cfg (one 48-line strip), config/perf-te-sync.cfg (library's TE mode),
 config/perf-te-wait.cfg (our TE wait), config/perf-120mhz.cfg (120 MHz flash and PSRAM),
 config/perf-serial.cfg (serial test channel; on in the sign-off build, off in normal builds).
+
+## Open item: alerts, Music Recent and Speakers scroll at 40-50 ms (13 Dec 1:05 PM)
+
+At 10:42 AM these measured 15.6, 4.5 and 12.5 ms; since about 11 AM they measure 41, 50 and
+39-46 ms. Ruled out by measurement: the title shadow (a test build without it: 42.5, 74.7,
+45.6 ms), free PSRAM (1.1-1.3 MB free), and the far-row stop fixed in 326c772 (no change).
+With the draw-once cache switched off alerts scroll at 48.8 ms against 44 ms with it on, so
+the cache is not replaying these rows. Not yet known why. Two leads, unmeasured: the 10:42
+alerts figure used a made-up card type from my test seed (real types may be taller than the
+200-line picture limit or hold something the cache refuses), and Music's rows changed on dev
+after 10:42. The cache counters in that run: made 141, dropped 134, refused 177, not exact 28.
