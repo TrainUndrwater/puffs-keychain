@@ -256,3 +256,28 @@ uint32_t music_mix3(uint32_t a, uint32_t b, uint32_t c)
     uint32_t bl = ((a & 0xFF) + (b & 0xFF) + (c & 0xFF)) / 3;
     return (r << 16) | (g << 8) | bl;
 }
+
+// The Now playing cover's fallback (13 Dec): a bridge that doesn't serve 176 yet sends 220, made
+// 176 here once, into the cover's own buffer. Bilinear in 8.8 fixed point, per channel.
+void music_scale565(const uint16_t *src, int sn, uint16_t *dst, int dn)
+{
+    if (sn <= 0 || dn <= 0) return;
+    for (int y = 0; y < dn; y++) {
+        int fy = dn > 1 ? (y * (sn - 1) * 256) / (dn - 1) : 0;
+        int y0 = fy >> 8, y1 = y0 + 1 < sn ? y0 + 1 : y0, wy = fy & 255;
+        for (int x = 0; x < dn; x++) {
+            int fx = dn > 1 ? (x * (sn - 1) * 256) / (dn - 1) : 0;
+            int x0 = fx >> 8, x1 = x0 + 1 < sn ? x0 + 1 : x0, wx = fx & 255;
+            uint16_t p[4] = { src[y0 * sn + x0], src[y0 * sn + x1], src[y1 * sn + x0], src[y1 * sn + x1] };
+            int w[4] = { (256 - wx) * (256 - wy), wx * (256 - wy), (256 - wx) * wy, wx * wy };
+            int r = 0, g = 0, b = 0;
+            for (int i = 0; i < 4; i++) {
+                r += ((p[i] >> 11) & 31) * w[i];
+                g += ((p[i] >> 5) & 63) * w[i];
+                b += (p[i] & 31) * w[i];
+            }
+            r = (r + 32768) >> 16; g = (g + 32768) >> 16; b = (b + 32768) >> 16;
+            dst[y * dn + x] = (uint16_t)((r << 11) | (g << 5) | b);
+        }
+    }
+}

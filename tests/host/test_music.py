@@ -179,10 +179,10 @@ class Text(unittest.TestCase):
 
     def test_changing_text_is_one_line(self):
         # every label whose text comes from the bridge goes through one_line (or scrolls itself)
-        self.assertIn("lv_obj_t *s = one_line(label(l, &inter_regular_17, COL_GREY, subtitle), 300);",
+        self.assertIn("lv_obj_t *s = glow_line(glow_label(l, &inter_regular_17, COL_GREY, subtitle), 300, LV_TEXT_ALIGN_CENTER);",
                       body(MUSIC, "static lv_obj_t *list_page("))   # "Plays in ..."
         for name in ("s_title", "s_sub", "s_note", "s_ctl_room"):
-            m = re.search(rf"{name} = (one_line\()?", MUSIC)
+            m = re.search(rf"{name} = (one_line\(|glow_line\()?", MUSIC)
             self.assertTrue(m and m.group(1), name)
         rec = body(MUSIC, "static void rec_fill(void)")   # the card library's lines are one line each (dots)
         self.assertIn("ui_card_set_main(c, m->title);", rec)
@@ -219,7 +219,7 @@ class Pictures(unittest.TestCase):
         # 11 Dec: the playing track's picture failed, was asked for every pass, and the
         # Recent pictures were never asked for
         w = body(MUSIC, "static void worker(void *arg)")
-        self.assertIn('if (!fetch_pic(want, "176", ART_N, false)) { s_have_art[0] = 0; s_art_retry = t + PIC_RETRY_MS; }', w)
+        self.assertIn('if (!fetch_pic(want, "176", ART_N, false) && !fetch_pic_scaled(want, "220", 220, ART_N)) {', w)
         self.assertIn("t >= s_art_retry", w)
         self.assertIn("if (!*want || have || t < s_thumb_retry[i]) continue;", w)
 
@@ -451,7 +451,7 @@ class PlayingScreenWhite(unittest.TestCase):
         self.assertIn("pill_make(&s_vsl, pg, 346, 56, MAT_OPA, true, NULL, NULL, true);", self.src)
 
     def test_room_label_white_26(self):
-        self.assertIn("s_ctl_room = one_line(label(pg, &inter_semibold_22, 0xFFFFFF", self.src)   # proposed-20
+        self.assertIn("s_ctl_room = glow_line(glow_label(pg, &inter_semibold_22, 0xFFFFFF", self.src)   # proposed-20
 
 
 class Dec11Afternoon(unittest.TestCase):
@@ -1123,3 +1123,62 @@ const char *pct_d_text(void) { return pct_d.text; }
         self.assertIn("lv_obj_set_style_pad_row(s_vp_list, 12, 0);", self.SRC)
         self.assertIn("vp_master_follow();", self.SRC)                         # "All speakers" moves along
         self.assertNotIn("transform_scale", self.SRC)
+
+
+class CoverFallback(unittest.TestCase):
+    """13 Dec: Now playing blank because the bridge (not restarted) didn't serve 176. A missing size
+    falls back to 220, shrunk once into the cover's own buffer."""
+    SRC = (FW / "music.c").read_text()
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "ml.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "music_logic.c")], check=True)
+        L = cls.L = ctypes.CDLL(str(so))
+        L.music_scale565.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def scale(self, src, sn, dn):
+        a = (ctypes.c_uint16 * (sn * sn))(*src)
+        b = (ctypes.c_uint16 * (dn * dn))()
+        self.L.music_scale565(a, sn, b, dn)
+        return list(b)
+
+    def test_flat_colour_stays(self):
+        for c in (0x0000, 0xFFFF, 0xF800, 0x07E0, 0x001F, 0x8410):
+            self.assertEqual(set(self.scale([c] * 220 * 220, 220, 176)), {c})
+
+    def test_corners_and_a_gradient(self):
+        src = [((x * 31 // 219) << 11) for y in range(220) for x in range(220)]   # red ramp left to right
+        out = self.scale(src, 220, 176)
+        self.assertEqual(out[0] >> 11, 0)
+        self.assertEqual(out[175] >> 11, 31)
+        reds = [out[x] >> 11 for x in range(176)]
+        self.assertEqual(reds, sorted(reds))          # still a smooth ramp, no wrap or jump
+
+    def test_wired_in_once(self):
+        w = self.SRC[self.SRC.index("static void worker(void *arg)"):]
+        self.assertIn('if (!fetch_pic(want, "176", ART_N, false) && !fetch_pic_scaled(want, "220", 220, ART_N)) {', w)
+        f = self.SRC[self.SRC.index("static bool fetch_pic_scaled("):]
+        f = f[:f.index("\n}\n")]
+        self.assertIn("music_scale565((const uint16_t *)src, sn, dst, n);", f)   # once, in the worker
+        self.assertIn("heap_caps_free(src);", f)                                  # the 220 buffer goes at once
+
+
+class GlowOnGradientText(unittest.TestCase):
+    """Owner, 13 Dec: the soft shadow on all of Music's text over the gradient."""
+    SRC = (FW / "music.c").read_text()
+
+    def test_glow_everywhere(self):
+        for t in ('s_ctl_room = glow_line(glow_label(pg, &inter_semibold_22', 'glow_label(s_vp_title, &inter_semibold_24, 0xFFFFFF, "Volume");',
+                  'glow_label(s_vp_list, &inter_semibold_15, 0xFFFFFF, "ROOMS");', "glow_label(l, &inter_bold_28, 0xFFFFFF, title);",
+                  "glow_set(s_ctl_room, g);", "lv_obj_set_style_shadow_opa(s_dots[i], SHADOW_OPA, 0);"):
+            self.assertIn(t, self.SRC)
+        g = self.SRC[self.SRC.index("static lv_obj_t *glow_label("):]
+        g = g[:g.index("\n}\n")]
+        self.assertIn("lv_obj_set_style_text_opa(back, SHADOW_OPA, 0);", g)
+        self.assertIn("lv_obj_set_pos(front, 0, -1);", g)   # the real text 1 px above its shadow

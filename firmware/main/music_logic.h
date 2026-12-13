@@ -39,6 +39,8 @@ bool music_snooze_update(music_snooze_t *z, bool playing, const char *what);   /
 bool music_keep_on_close(size_t largest_free, size_t pair);
 int music_pc_slot(const int *kind, const int64_t *used, int cap, int n, int keep);
 uint32_t music_pic_key(const char *s);
+// an RGB565 square sn x sn shrunk (or grown) to dn x dn, bilinear, once (the cover's fallback size)
+void music_scale565(const uint16_t *src, int sn, uint16_t *dst, int dn);
 void music_rec_line(char *out, size_t n, const char *kind, const char *room, const char *ago);
 
 // The gradient bands (need bytes) only when PSRAM keeps floor bytes free after them; otherwise a

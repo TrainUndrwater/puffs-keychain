@@ -363,6 +363,33 @@ static bool fetch_pic(const char *id, const char *size, int n, bool card)
     return false;
 }
 
+// The cover at another size the bridge serves, made n x n here once (13 Dec: a bridge not yet
+// restarted after 176 was added left Now playing blank). The bigger buffer is freed at once.
+static bool fetch_pic_scaled(const char *id, const char *size, int sn, int n)
+{
+    if (!*id) return false;
+    char *src = heap_caps_malloc(sn * sn * 2 + 1, MALLOC_CAP_SPIRAM);
+    uint16_t *dst = heap_caps_malloc(n * n * 2, MALLOC_CAP_SPIRAM);
+    static char path[1100];   // worker task only
+    bool ok = false;
+    if (src && dst) {
+        if (!strncmp(id, "http", 4)) {
+            static char enc[1000];
+            url_encode(enc, sizeof(enc), id);
+            snprintf(path, sizeof(path), "/music/art?u=%s&s=%s", enc, size);
+        } else snprintf(path, sizeof(path), "/music/art?id=%s&s=%s", id, size);
+        int got = request(path, HTTP_METHOD_GET, src, sn * sn * 2 + 1, 6000);
+        if (got == sn * sn * 2) {
+            music_scale565((const uint16_t *)src, sn, dst, n);
+            ok = inbox_put(id, music_pic_key(id), n, dst, false);
+            ESP_LOGI(TAG, "cover: %s px from the bridge, shown at %d", size, n);
+        } else ESP_LOGW(TAG, "cover: no %s px either (%d bytes)", size, got);
+    }
+    heap_caps_free(src);
+    if (!ok) heap_caps_free(dst);
+    return ok;
+}
+
 // what the UI has (or is getting): the worker asks for each picture once. One that
 // fails waits PIC_RETRY_MS before it's asked for again and never holds up the rest
 // (11 Dec: the playing track's picture failed, was asked for again every pass, and
@@ -603,7 +630,11 @@ static void worker(void *arg)
         }
         if (*want && strcmp(want, s_have_art) && t >= s_art_retry) {
             snprintf(s_have_art, sizeof(s_have_art), "%s", want);
-            if (!fetch_pic(want, "176", ART_N, false)) { s_have_art[0] = 0; s_art_retry = t + PIC_RETRY_MS; }
+            // a bridge without 176 (not restarted since 13 Dec) still sends 220: shrunk here once
+            if (!fetch_pic(want, "176", ART_N, false) && !fetch_pic_scaled(want, "220", 220, ART_N)) {
+                s_have_art[0] = 0;
+                s_art_retry = t + PIC_RETRY_MS;
+            }
             continue;
         }
         // covers for the cards on screen and around them only (THUMB_SLOTS from s_rec_from), not
@@ -701,6 +732,30 @@ static lv_obj_t *one_line(lv_obj_t *l, int w)
     lv_label_set_long_mode(l, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_set_width(l, w);
     return l;
+}
+
+// Text over the gradient gets the soft shadow Now playing's title has (owner, 13 Dec: "add that
+// glow to all text and titles over a gradient"): a black copy at SHADOW_OPA, with the real label
+// as its child 1 px up, so the pair lays out (flex, align) as one object. glow_label returns the
+// pair (position it); glow_set / glow_line set both, in the same tick, so marquees stay in step.
+static lv_obj_t *glow_label(lv_obj_t *par, const lv_font_t *f, uint32_t col, const char *t)
+{
+    lv_obj_t *back = label(par, f, 0x000000, t);
+    lv_obj_set_style_text_opa(back, SHADOW_OPA, 0);
+    lv_obj_add_flag(back, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_obj_t *front = label(back, f, col, t);
+    lv_obj_set_pos(front, 0, -1);
+    return back;
+}
+static lv_obj_t *glow_front(lv_obj_t *back) { return lv_obj_get_child(back, 0); }
+static void glow_set(lv_obj_t *back, const char *t) { set_text(back, t); set_text(glow_front(back), t); }
+static lv_obj_t *glow_line(lv_obj_t *back, int w, lv_text_align_t a)
+{
+    one_line(back, w);
+    one_line(glow_front(back), w);
+    lv_obj_set_style_text_align(back, a, 0);
+    lv_obj_set_style_text_align(glow_front(back), a, 0);
+    return back;
 }
 
 static void dots_show(void)
@@ -1044,8 +1099,7 @@ static void shuf_rep_show(lv_obj_t *b, bool on)
 }
 static void build_ctrl(lv_obj_t *pg)
 {
-    s_ctl_room = one_line(label(pg, &inter_semibold_22, 0xFFFFFF, ""), 300);   // "Office +4"
-    lv_obj_set_style_text_align(s_ctl_room, LV_TEXT_ALIGN_CENTER, 0);
+    s_ctl_room = glow_line(glow_label(pg, &inter_semibold_22, 0xFFFFFF, ""), 300, LV_TEXT_ALIGN_CENTER);   // "Office +4"
     at(s_ctl_room, 233, 48);
 
     s_shuf = round_btn(pg, 189, 108, 60, 0xFFFFFF, LV_SYMBOL_SHUFFLE, &lv_font_montserrat_28, 0x000000, shuf_cb, NULL);
@@ -1070,7 +1124,7 @@ static void ctrl_fill(void)
     const mnow_t *n = &s_d->now;
     char g[64];
     group_label(g, sizeof(g));
-    set_text(s_ctl_room, g);
+    glow_set(s_ctl_room, g);
     set_text(s_play_l, !strcmp(n->state, "playing") ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
     shuf_rep_show(s_shuf, n->shuffle);   // no dot under it any more: the fill says on
     shuf_rep_show(s_rep, !strcmp(n->repeat, "all") || !strcmp(n->repeat, "one"));
@@ -1133,9 +1187,9 @@ static void build_vp(lv_obj_t *panel)
     lv_obj_set_flex_flow(s_vp_title, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(s_vp_title, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(s_vp_title, 8, 0);
-    label(s_vp_title, &inter_semibold_24, 0xFFFFFF, "Volume");
-    lv_obj_t *chev = label(s_vp_title, &lv_font_montserrat_16, 0xFFFFFF, LV_SYMBOL_DOWN);
-    lv_obj_set_style_text_opa(chev, 178, 0);
+    glow_label(s_vp_title, &inter_semibold_24, 0xFFFFFF, "Volume");
+    lv_obj_t *chev = glow_label(s_vp_title, &lv_font_montserrat_16, 0xFFFFFF, LV_SYMBOL_DOWN);
+    lv_obj_set_style_text_opa(glow_front(chev), 178, 0);
     lv_obj_align(s_vp_title, LV_ALIGN_TOP_MID, 0, 28);
 
     s_vp_fade = box(s_vp, PAGE_W, 64, 0, 0x000000);   // a soft dark fade: the list goes on below
@@ -1167,9 +1221,10 @@ static void vp_fill(void)
     const mnow_t *n = &s_d->now;
     vp_row(n->nmem > 1 ? "All speakers" : (*n->room ? n->room : "Volume"), "", n->volume, true);
     if (n->nmem > 1) {
-        lv_obj_t *rooms = label(s_vp_list, &inter_semibold_15, 0xFFFFFF, "ROOMS");
-        lv_obj_set_style_text_opa(rooms, 153, 0);   // 60% white
+        lv_obj_t *rooms = glow_label(s_vp_list, &inter_semibold_15, 0xFFFFFF, "ROOMS");
+        lv_obj_set_style_text_opa(glow_front(rooms), 153, 0);   // 60% white
         lv_obj_set_style_text_letter_space(rooms, 2, 0);
+        lv_obj_set_style_text_letter_space(glow_front(rooms), 2, 0);
         lv_obj_set_width(rooms, VP_COL_W - 16);
         lv_obj_set_style_margin_top(rooms, 6, 0);
         for (int i = 0; i < n->nmem; i++) vp_row(n->mem[i].name, n->mem[i].name, n->mem[i].volume, false);
@@ -1213,9 +1268,8 @@ static lv_obj_t *list_page(lv_obj_t *pg, const char *title, const char *subtitle
     lv_obj_set_style_pad_top(l, 34, 0);
     lv_obj_set_style_pad_bottom(l, 80, 0);
     lv_obj_set_style_pad_row(l, UI_CARD_GAP, 0);   // the card library's gap between cards
-    label(l, &inter_bold_28, 0xFFFFFF, title);
-    lv_obj_t *s = one_line(label(l, &inter_regular_17, COL_GREY, subtitle), 300);
-    lv_obj_set_style_text_align(s, LV_TEXT_ALIGN_CENTER, 0);
+    glow_label(l, &inter_bold_28, 0xFFFFFF, title);
+    lv_obj_t *s = glow_line(glow_label(l, &inter_regular_17, COL_GREY, subtitle), 300, LV_TEXT_ALIGN_CENTER);
     lv_obj_set_style_pad_bottom(s, 6, 0);
     if (sub) *sub = s;
     return l;
@@ -1765,7 +1819,12 @@ void music_build(lv_obj_t *panel)
     lv_obj_set_style_pad_column(dots, 10, 0);
     lv_obj_remove_flag(dots, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_pad_column(dots, 7, 0);
-    for (int i = 0; i < PAGES; i++) s_dots[i] = box(dots, 7, 7, LV_RADIUS_CIRCLE, 0xFFFFFF);
+    for (int i = 0; i < PAGES; i++) {
+        s_dots[i] = box(dots, 7, 7, LV_RADIUS_CIRCLE, 0xFFFFFF);
+        lv_obj_set_style_shadow_width(s_dots[i], 4, 0);   // the same soft shadow as the text
+        lv_obj_set_style_shadow_offset_y(s_dots[i], 1, 0);
+        lv_obj_set_style_shadow_opa(s_dots[i], SHADOW_OPA, 0);
+    }
     lv_obj_align(dots, LV_ALIGN_TOP_MID, 0, 428);
     build_vp(panel);   // over the pages and the dots
     s_cur = PG_NOW;
