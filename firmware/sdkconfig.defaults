@@ -36,6 +36,8 @@ CONFIG_LV_OS_NONE=y
 CONFIG_LV_USE_CUSTOM_MALLOC=y
 CONFIG_LV_USE_CLIB_STRING=y
 CONFIG_LV_USE_CLIB_SPRINTF=y
+# 20 ms. 10 was tried (perf/30fps, 13 Dec): home swipe 36 -> 50 fps, but the Pals screen then froze
+# the UI for 20 s and the keychain restarted itself (the LVGL task never paused). Keep 20.
 CONFIG_LV_DEF_REFR_PERIOD=20
 # Our own colour-fill loops through LVGL's custom-blend hook (main/lvfast/puffs_blend.h):
 # the same pixels without a function call per pixel

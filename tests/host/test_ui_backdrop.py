@@ -58,5 +58,11 @@ class UiBackdrop(unittest.TestCase):
         self.assertIn('"ui_backdrop.c"', (MAIN / "CMakeLists.txt").read_text())
 
 
-if __name__ == "__main__":
-    unittest.main()
+
+
+
+
+class RefreshPeriod(unittest.TestCase):
+    def test_twenty_ms(self):
+        # perf/30fps, 13 Dec: 10 ms froze the Pals screen for 20 s and the keychain restarted itself
+        self.assertIn("\nCONFIG_LV_DEF_REFR_PERIOD=20\n", (ROOT / "firmware/sdkconfig.defaults").read_text())
