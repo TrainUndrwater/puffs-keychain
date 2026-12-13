@@ -121,3 +121,67 @@ class PerfLog(unittest.TestCase):
         self.assertIn("#define SWDRAW_PRIO 6", m)
         self.assertLess(m.index('xTaskGetHandle("swdraw")'), m.index("nav_init("))
         self.assertIn("if (ms <= 250) s_gap[perf_gap_bucket(ms)]++;", m)
+
+
+class SetLead(unittest.TestCase):
+    """ui_card_set_lead (13 Dec, Music Recent's 122 px slot): the real set_lead and set_trail,
+    compiled against a three-object stand-in for LVGL (card, lead, text column)."""
+    STUB = r"""
+#include <stdint.h>
+typedef struct lv_obj_t { int w, x; struct lv_obj_t *kids[2]; } lv_obj_t;
+#define UI_CARD_LEAD 80
+#define UI_CARD_PAD 14
+enum { K_LEAD, K_COL };
+static lv_obj_t *lv_obj_get_child(lv_obj_t *o, int i) { return o->kids[i]; }
+static int lv_obj_get_style_width(lv_obj_t *o, int part) { (void)part; return o->w; }
+static void lv_obj_set_width(lv_obj_t *o, int w) { o->w = w; }
+static void lv_obj_set_x(lv_obj_t *o, int x) { o->x = x; }
+static lv_obj_t card, lead, col;
+void make(int w) {   /* as ui_card_create lays them out */
+    card.w = w; card.kids[0] = &lead; card.kids[1] = &col;
+    lead.w = UI_CARD_LEAD; lead.x = 0; col.w = w - UI_CARD_LEAD - UI_CARD_PAD; col.x = UI_CARD_LEAD;
+}
+lv_obj_t *the_card(void) { return &card; }
+int lead_w(void) { return lead.w; }
+int col_x(void) { return col.x; }
+int col_w(void) { return col.w; }
+"""
+
+    @classmethod
+    def setUpClass(cls):
+        def fn(sig):
+            b = C[C.index(sig):]
+            return b[:b.index("\n}\n") + 3]
+        src = cls.STUB + fn("void ui_card_set_trail(") + fn("void ui_card_set_lead(")
+        cls.tmp = tempfile.TemporaryDirectory()
+        c, so = Path(cls.tmp.name) / "lead.c", Path(cls.tmp.name) / "lead.so"
+        c.write_text(src)
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(c)], check=True)
+        L = cls.L = ctypes.CDLL(str(so))
+        L.the_card.restype = ctypes.c_void_p
+        L.ui_card_set_lead.argtypes = L.ui_card_set_trail.argtypes = [ctypes.c_void_p, ctypes.c_int]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_default_is_80(self):
+        self.assertIn("#define UI_CARD_LEAD   80", H)
+        self.L.make(420)
+        self.assertEqual((self.L.lead_w(), self.L.col_x(), self.L.col_w()), (80, 80, 420 - 80 - 14))
+
+    def test_122_moves_and_narrows_the_text(self):
+        self.L.make(420)
+        self.L.ui_card_set_lead(self.L.the_card(), 122)
+        self.assertEqual((self.L.lead_w(), self.L.col_x(), self.L.col_w()), (122, 122, 420 - 122 - 14))
+
+    def test_trail_kept_either_order(self):
+        L = self.L
+        L.make(420); L.ui_card_set_trail(L.the_card(), 56); L.ui_card_set_lead(L.the_card(), 122)
+        self.assertEqual((L.col_x(), L.col_w()), (122, 420 - 122 - 14 - 56))
+        L.make(420); L.ui_card_set_lead(L.the_card(), 122); L.ui_card_set_trail(L.the_card(), 56)
+        self.assertEqual((L.col_x(), L.col_w()), (122, 420 - 122 - 14 - 56))
+        L.ui_card_set_trail(L.the_card(), 0)                     # given back
+        self.assertEqual(L.col_w(), 420 - 122 - 14)
+        L.ui_card_set_lead(L.the_card(), 80)                     # and back to the default
+        self.assertEqual((L.lead_w(), L.col_x(), L.col_w()), (80, 80, 420 - 80 - 14))
