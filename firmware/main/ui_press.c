@@ -51,6 +51,70 @@ static int32_t press_in_for(lv_obj_t *o) { return lv_obj_get_width(o) > BIG_W ? 
 
 static lv_obj_t *s_held;   // the button squished under the finger now
 
+#define HALO_OPA   51    // white at 20%
+#define HALO_NUM   5     // diameter = button * 5/4
+#define HALO_FROM  180   // of 256: grows from 70% with the squish in
+static lv_obj_t *s_halo;      // the one halo; NULL until first used or after its parent went
+static lv_obj_t *s_halo_for;  // the button it is behind now
+static void halo_exec(void *h, int32_t v)   // v: 0 gone .. 256 full
+{
+    int32_t d = lv_obj_get_width(h);
+    int32_t sc = HALO_FROM + (256 - HALO_FROM) * v / 256;
+    lv_obj_set_style_transform_width(h, d * (sc - 256) / 512, 0);
+    lv_obj_set_style_transform_height(h, d * (sc - 256) / 512, 0);
+    lv_obj_set_style_bg_opa(h, (lv_opa_t)(HALO_OPA * (v < 0 ? 0 : v > 256 ? 256 : v) / 256), 0);
+}
+static void halo_gone(lv_event_t *e) { (void)e; s_halo = NULL; s_halo_for = NULL; }
+static void halo_anim(int32_t to, uint32_t ms, lv_anim_path_cb_t path)
+{
+    if (!s_halo) return;
+    int32_t now = HALO_OPA ? lv_obj_get_style_bg_opa(s_halo, 0) * 256 / HALO_OPA : 0;
+    lv_anim_delete(s_halo, halo_exec);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_halo);
+    lv_anim_set_exec_cb(&a, halo_exec);
+    lv_anim_set_values(&a, now, to);
+    lv_anim_set_duration(&a, ms);
+    lv_anim_set_path_cb(&a, path);
+    lv_anim_start(&a);
+}
+static void halo_show(lv_obj_t *o)
+{
+    lv_obj_t *par = lv_obj_get_parent(o);
+    if (!par) return;
+    if (s_halo && lv_obj_get_parent(s_halo) != par) { lv_obj_delete(s_halo); s_halo = NULL; }
+    if (!s_halo) {
+        s_halo = lv_obj_create(par);
+        lv_obj_remove_style_all(s_halo);
+        lv_obj_set_style_radius(s_halo, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(s_halo, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(s_halo, 0, 0);
+        lv_obj_remove_flag(s_halo, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(s_halo, LV_OBJ_FLAG_IGNORE_LAYOUT);
+        lv_obj_add_event_cb(s_halo, halo_gone, LV_EVENT_DELETE, NULL);
+    }
+    lv_obj_update_layout(o);
+    int32_t d = (lv_obj_get_width(o) > lv_obj_get_height(o) ? lv_obj_get_width(o) : lv_obj_get_height(o)) * HALO_NUM / 4;
+    lv_obj_set_size(s_halo, d, d);
+    lv_obj_set_pos(s_halo, lv_obj_get_x(o) + lv_obj_get_width(o) / 2 - d / 2, lv_obj_get_y(o) + lv_obj_get_height(o) / 2 - d / 2);
+    lv_obj_move_to_index(s_halo, lv_obj_get_index(o));   // right behind the button
+    s_halo_for = o;
+    halo_anim(256, PRESS_IN_MS, lv_anim_path_ease_out);
+}
+static void halo_hide(lv_obj_t *o)
+{
+    if (s_halo && s_halo_for == o) halo_anim(0, PRESS_OUT_MS, lv_anim_path_ease_out);
+}
+static void halo_cb(lv_event_t *e)
+{
+    lv_obj_t *o = lv_event_get_current_target(e);
+    lv_event_code_t c = lv_event_get_code(e);
+    if (c == LV_EVENT_PRESSED) halo_show(o);
+    else if (c == LV_EVENT_DELETE) { if (s_halo_for == o) s_halo_for = NULL; }
+    else halo_hide(o);
+}
+
 static void press_cb(lv_event_t *e)
 {
     lv_obj_t *o = lv_event_get_current_target(e);
@@ -71,6 +135,7 @@ void ui_press_cancel(void)
 {
     lv_obj_t *o = s_held;
     s_held = NULL;
+    if (o) halo_hide(o);
     if (o) press_anim(o, press_now(o) > 0 ? press_now(o) : 256, 256, PRESS_OUT_MS, lv_anim_path_overshoot);
 }
 
@@ -91,6 +156,15 @@ void ui_press_add(lv_obj_t *o)
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_RELEASED, NULL);
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_DELETE, NULL);
+}
+
+void ui_press_add_halo(lv_obj_t *o)
+{
+    ui_press_add(o);
+    lv_obj_add_event_cb(o, halo_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(o, halo_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(o, halo_cb, LV_EVENT_PRESS_LOST, NULL);
+    lv_obj_add_event_cb(o, halo_cb, LV_EVENT_DELETE, NULL);
 }
 
 typedef struct { lv_event_cb_t cb; void *ud; lv_obj_t *o; } then_t;

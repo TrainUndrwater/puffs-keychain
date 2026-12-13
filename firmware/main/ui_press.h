@@ -20,5 +20,11 @@ void ui_press_cancel(void);
 // (for buttons whose action removes them: the alert actions, owner 9 Dec).
 void ui_press_add_then(lv_obj_t *o, lv_event_cb_t cb, void *ud);
 
+// The squish plus a halo, for an icon-only button (owner, 13 Dec: "not clear when I actually touch
+// something"): a light circle behind it, ~1.3x the button, grows in with the squish and fades and
+// shrinks back on release, same timing. One halo object is shared (one finger), made on first use
+// in the button's parent, right behind the button; it has no children, so no layer.
+void ui_press_add_halo(lv_obj_t *o);
+
 // Called on every press; empty until the board has a buzzer (weak: a board file may define it).
 void ui_haptic_tap(void);

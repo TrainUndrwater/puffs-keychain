@@ -221,3 +221,28 @@ class LvglStack(unittest.TestCase):
         self.assertNotIn("stack_in_psram = true", m)
         self.assertIn('xTaskGetHandle("lvgl")', m)
         self.assertIn("LVGL stack left %u B of %u", m)
+
+
+class PressHalo(unittest.TestCase):
+    """Owner, 13 Dec: touching a Music control should show a light circle that grows and shrinks
+    with the squish. One shared halo object in ui_press, behind the button, no children (no layer)."""
+    def test_library(self):
+        h = (FW / "ui_press.h").read_text()
+        c = (FW / "ui_press.c").read_text()
+        self.assertIn("void ui_press_add_halo(lv_obj_t *o);", h)
+        self.assertIn("#define HALO_OPA   51", c)
+        self.assertIn("#define HALO_NUM   5", c)
+        self.assertIn("#define HALO_FROM  180", c)
+        self.assertIn("lv_obj_move_to_index(s_halo, lv_obj_get_index(o));", c)
+        self.assertIn("halo_anim(256, PRESS_IN_MS, lv_anim_path_ease_out);", c)
+        self.assertIn("halo_anim(0, PRESS_OUT_MS, lv_anim_path_ease_out);", c)
+        self.assertNotIn("transform_scale(s_halo", c)
+        # a cancelled press (page swipe, lv_indev_reset) takes the halo away too
+        cancel = c[c.index("void ui_press_cancel(void)"):c.index("void ui_press_squeeze")]
+        self.assertIn("halo_hide(o);", cancel)
+
+    def test_music_round_buttons(self):
+        m = (FW / "music.c").read_text()
+        rb = m[m.index("static lv_obj_t *round_btn("):m.index("// the transport: on Now playing and on Controls")]
+        self.assertIn("ui_press_add_halo(b);", rb)
+        self.assertNotIn("pressable(b,", rb)
