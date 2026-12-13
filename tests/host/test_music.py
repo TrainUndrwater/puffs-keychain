@@ -133,7 +133,7 @@ class Screens(unittest.TestCase):
         w = body(MUSIC, "static void worker(void *arg)")
         self.assertIn("if (n > 0 && parse_summary(buf) && j.k == J_WAKE && s_d->any_playing)", w)
         t = body(MUSIC, "void music_tick(void)")
-        self.assertIn("if (home && !talk_busy()) {", body(MUSIC, "void music_tick(void)"))
+        self.assertIn("if (home && !talk_busy() && (!asked || home_open_wanted())) {", body(MUSIC, "void music_tick(void)"))
 
     def test_chat_card(self):
         self.assertIn("music_card_json(json) ? music_card_create(row, json) : weather_card_create(row, json)", NAV)
@@ -325,7 +325,7 @@ class Logic(unittest.TestCase):
         self.assertFalse(f(b"", -1))
         self.assertFalse(f(None, -1))
         t = body(MUSIC, "void music_tick(void)")
-        self.assertIn("home && !talk_busy() && home_wanted()", t)            # wake, idle return, leaving an app
+        self.assertIn("home && !talk_busy() && home_open_wanted()", t)       # wake, idle return, leaving an app: only for music playing now
         self.assertIn("nav_home();", t)                                        # stopped: back to the pal
         self.assertIn("app_idle_ms() > 30000", t)                              # never while you're using it
         self.assertIn("(s_panel && !(music_up_home() && !music_off_now()))", NAV)   # the idle return leaves it alone
@@ -491,7 +491,7 @@ class Dec11Afternoon(unittest.TestCase):
 
     def test_dims_back_to_now_playing(self):
         f = self.body("bool music_doze(void)")
-        self.assertIn("!home_wanted()", f)
+        self.assertIn("!(s_open ? home_wanted() : home_open_wanted())", f)
         self.assertIn("nav_close_sheets();", f)                       # the drawer, an idle chat
         self.assertIn("if (vp_open()) vp_show(false, 0);", f)         # the Volume panel
         self.assertIn("if (s_cur != PG_NOW) go_page(PG_NOW, 0);", f)  # Controls, Speakers, Recent
@@ -812,7 +812,7 @@ class HomeOnlyForMusic(unittest.TestCase):
         subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "music_logic.c")], check=True)
         L = cls.lib = ctypes.CDLL(str(so))
         L.music_paused_since.restype = ctypes.c_int64
-        L.music_paused_since.argtypes = [ctypes.c_int64, ctypes.c_char_p, ctypes.c_int64]
+        L.music_paused_since.argtypes = [ctypes.c_int64, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int64]
         L.music_snooze_update.restype = ctypes.c_bool
         L.music_snooze_update.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_char_p]
         L.music_snooze_start.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_char_p]
@@ -824,14 +824,16 @@ class HomeOnlyForMusic(unittest.TestCase):
         cls.tmp.cleanup()
 
     def test_paused_counts_from_the_real_pause_once(self):
-        f, since = self.lib.music_paused_since, -1
-        since = f(since, b"paused", 1000)
+        f = self.lib.music_paused_since
+        self.assertEqual(f(-1, b"", b"paused", 1000), -1)            # found paused at boot: no 5 minutes
+        self.assertEqual(f(-1, b"stopped", b"paused", 1000), -1)
+        since = f(-1, b"playing", b"paused", 1000)                   # paused here, after playing
         self.assertEqual(since, 1000)
         for t, st in ((4000, b"paused"), (7000, b""), (10000, b"stopped"), (13000, b"paused")):
-            since = f(since, st, t)                  # failed polls and glitches don't restart it
+            since = f(since, b"paused", st, t)       # failed polls and glitches don't restart it
         self.assertEqual(since, 1000)
         self.assertFalse(self.lib.music_home_is_music(b"paused", 1000 + 5 * 60 * 1000 + 1 - since))
-        self.assertEqual(f(since, b"playing", 20000), -1)
+        self.assertEqual(f(since, b"paused", b"playing", 20000), -1)
 
     def test_leaving_music_snoozes_until_new_music(self):
         z = ctypes.create_string_buffer(128)
@@ -858,7 +860,7 @@ class HomeOnlyForMusic(unittest.TestCase):
         tick = body("void music_tick(void)")
         self.assertLess(tick.index("if (s_snz.on) s_want_open = false;"), tick.index("if (s_want_open ||"))
         self.assertEqual(tick.count("snooze_check();"), 2)                                    # open and closed
-        self.assertEqual(tick.count("music_paused_since(s_paused_since, s_d->now.state, now_ms());"), 2)
+        self.assertEqual(tick.count("music_paused_since(s_paused_since, s_prev_state, s_d->now.state, now_ms());"), 2)
         self.assertNotIn("else if (s_paused_since < 0) s_paused_since = now_ms();", src)
         self.assertIn('s_d->now.container : s_d->now.title', body("static void snooze_what(char *w, size_t n)   //"))   # playlist, not track
 
@@ -917,3 +919,84 @@ class RecentCoversInView(unittest.TestCase):
         self.assertIn("(UI_CARD_H + UI_CARD_GAP)", f)
         self.assertIn("rec_follow_scroll();", self.body("void music_tick(void)"))
         self.assertIn("s_rec_from = 0;", self.body("void music_shown(void)"))
+
+
+class OpensOnlyForPlaying(unittest.TestCase):
+    """Owner, 13 Dec 10:14 PM: "music is still loading by default, though nothing is playing".
+    A group paused hours ago gave 5 'paused' minutes from every boot; opening now takes music
+    playing right now, paused only keeps Music up once open."""
+    SRC = (FW / "music.c").read_text()
+
+    def body(self, sig):
+        b = self.SRC[self.SRC.index(sig):]
+        return b[:b.index("\n}\n")]
+
+    def test_open_needs_playing(self):
+        f = self.body("static bool home_open_wanted(void)\n{")
+        self.assertIn("music_home_open(n->state, n->transport, others, s_snz.on, &why)", f)
+        t = self.body("void music_tick(void)")
+        self.assertIn("if (s_want_open || (home && !talk_busy() && home_open_wanted())) {", t)
+        self.assertIn("!(s_open ? home_wanted() : home_open_wanted())", self.body("bool music_doze(void)"))
+
+    def test_paused_still_keeps_it_open(self):
+        t = self.body("void music_tick(void)")
+        self.assertIn("} else if (s_open && s_as_home && !home_wanted()", t)   # staying uses the paused minutes
+
+
+class HomeOpenScenarios(unittest.TestCase):
+    """13 Dec 10:14 PM: music paused, yet Music opened as home at every boot."""
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "ml.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "music_logic.c")], check=True)
+        L = cls.lib = ctypes.CDLL(str(so))
+        L.music_home_open.restype = ctypes.c_bool
+        L.music_home_open.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_bool, ctypes.c_bool, ctypes.c_void_p]
+        L.music_home_is_music.restype = ctypes.c_bool
+        L.music_home_is_music.argtypes = [ctypes.c_char_p, ctypes.c_int64]
+        L.music_paused_since.restype = ctypes.c_int64
+        L.music_paused_since.argtypes = [ctypes.c_int64, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int64]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def opens(self, state, transport=b"", others=False, snoozed=False):
+        why = ctypes.c_char_p()
+        r = self.lib.music_home_open(state, transport, others, snoozed, ctypes.byref(why))
+        return r, why.value.decode()
+
+    def test_paused_at_boot_no_open(self):
+        self.assertEqual(self.opens(b"paused", b"PAUSED_PLAYBACK"), (False, "paused"))
+        since = self.lib.music_paused_since(-1, b"", b"paused", 1000)     # first answer after boot
+        self.assertFalse(self.lib.music_home_is_music(b"paused", -1 if since < 0 else 0))
+
+    def test_stopped_no_open(self):
+        self.assertEqual(self.opens(b"stopped", b"STOPPED")[0], False)
+
+    def test_tv_no_open(self):
+        # the direct path reads a TV or line-in as "stopped" (sp_is_music); its transport says PLAYING
+        self.assertEqual(self.opens(b"stopped", b"PLAYING")[0], False)
+
+    def test_transitioning_no_open(self):
+        self.assertEqual(self.opens(b"playing", b"TRANSITIONING"), (False, "transitioning"))
+
+    def test_playing_music_opens(self):
+        self.assertEqual(self.opens(b"playing", b"PLAYING"), (True, "playing"))
+        self.assertEqual(self.opens(b"playing", b""), (True, "playing"))       # the bridge sends no transport
+        self.assertEqual(self.opens(b"playing", b"PLAYING", snoozed=True)[0], False)
+
+    def test_paused_while_home_stays_five_minutes(self):
+        since = self.lib.music_paused_since(-1, b"playing", b"paused", 0)
+        self.assertTrue(self.lib.music_home_is_music(b"paused", 4 * 60 * 1000 - since))
+        self.assertFalse(self.lib.music_home_is_music(b"paused", 5 * 60 * 1000 + 1 - since))
+        self.assertFalse(self.opens(b"paused")[0])                            # and never opens it
+
+    def test_firmware_uses_it(self):
+        src = (FW / "music.c").read_text()
+        self.assertIn("music_home_open(n->state, n->transport, others, s_snz.on, &why)", src)
+        self.assertIn('"home check: %s state=%s uri=%s -> %s (%s)"', src)
+        self.assertIn("(!asked || home_open_wanted())", src)                  # a wake checked the same way
+        d = (FW / "sonos_direct.c").read_text()
+        self.assertIn('jkv(&b, "transport", st);', d)

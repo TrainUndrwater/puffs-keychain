@@ -70,11 +70,28 @@ uint32_t music_pic_key(const char *s)
 // Home is Music's Now playing while Sonos plays in the chosen group, and for 5 minutes after it's
 // paused; stopped (or paused longer) home is the pal again (owner, 11 Dec 11:26, mockup v5).
 #define MUSIC_HOME_PAUSED_MS (5 * 60 * 1000)
-int64_t music_paused_since(int64_t since, const char *state, int64_t now)
+int64_t music_paused_since(int64_t since, const char *prev, const char *state, int64_t now)
 {
     if (state && !strcmp(state, "playing")) return -1;
-    if (state && !strcmp(state, "paused") && since < 0) return now;
+    // the 5 minutes start only when it goes from playing to paused here: a group found paused
+    // (at boot, after a flash) was paused who knows when (owner, 13 Dec 10:14 PM)
+    if (state && !strcmp(state, "paused") && since < 0 && prev && !strcmp(prev, "playing")) return now;
     return since;
+}
+
+// Opening Music as home: music PLAYING right now. Not paused, stopped or transitioning (a TV or
+// line-in already reads "stopped"); not while you've left it (snoozed). Returns why in *why.
+bool music_home_open(const char *state, const char *transport, bool other_playing, bool snoozed, const char **why)
+{
+    const char *w;
+    bool open = false;
+    if (snoozed) w = "you left Music";
+    else if (state && !strcmp(state, "playing") && !(transport && !strcmp(transport, "TRANSITIONING"))) { w = "playing"; open = true; }
+    else if (other_playing) { w = "another room playing"; open = true; }
+    else if (transport && !strcmp(transport, "TRANSITIONING")) w = "transitioning";
+    else w = state && *state ? state : "no state";
+    if (why) *why = w;
+    return open;
 }
 
 void music_snooze_start(music_snooze_t *z, bool playing, const char *what)

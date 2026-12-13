@@ -28,7 +28,8 @@ int music_pick_playing(const bool *playing, const bool *leads, const bool *selec
 bool music_home_is_music(const char *state, int64_t paused_ms);
 // when the chosen group paused: set once at the first "paused", cleared only by "playing". A failed
 // poll or a "stopped" in between doesn't start the 5 minutes over (12 Dec 9:47 PM)
-int64_t music_paused_since(int64_t since, const char *state, int64_t now);
+int64_t music_paused_since(int64_t since, const char *prev, const char *state, int64_t now);
+bool music_home_open(const char *state, const char *transport, bool other_playing, bool snoozed, const char **why);
 // "Music as home" snoozed by leaving Music yourself (12 Dec 9:47 PM: "can't be swiped away"),
 // until something new plays: other music (another playlist, album, station or room), or music
 // again after it stopped or paused
