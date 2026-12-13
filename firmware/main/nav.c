@@ -1690,8 +1690,9 @@ static void chat_hint(void)
 // bands, the shared library Music's look came from), computed once when the chat opens.
 // (Until 13 Dec it was a blurred picture of the pal, 434 KB in PSRAM copied under every
 // frame, about 10 ms of each, and 90-140 ms to blur at every open. Owner, 13 Dec: a
-// gradient like Music's instead.) CHAT_BACK_PCT: the old picture was the pal at half light.
-#define CHAT_BACK_PCT   50
+// gradient like Music's instead.) CHAT_BACK_PCT: Music's brightness (at 50% of the whole
+// frame's average it was near black on the glass: owner, 13 Dec 10:11).
+#define CHAT_BACK_PCT   65
 #define CHAT_BACK_FLOOR (300 * 1024)   // PSRAM left free after the bands, or plain black
 static lv_obj_t *s_chat_bg;
 static ui_backdrop_t s_chat_bd;

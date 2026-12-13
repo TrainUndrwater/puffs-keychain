@@ -51,6 +51,10 @@ class UiBackdrop(unittest.TestCase):
         self.assertNotIn("avatar_pal_blur(", NAV)                             # no blur at chat open any more
         self.assertNotIn("466 * 466 * 2", b)
         self.assertIn("s_chat_bg = ui_backdrop_create(&s_chat_bd, chat, 466);", NAV)
+        # visible colour, as Music's: the pal's own pixels only (not the black around it), at 65%
+        av = (MAIN / "avatar.c").read_text()
+        self.assertIn("#define CHAT_BACK_PCT   65", NAV)
+        self.assertIn("if (pr + pg + pb < PAL_DARK) continue;", av)
         self.assertIn('"ui_backdrop.c"', (MAIN / "CMakeLists.txt").read_text())
 
 
