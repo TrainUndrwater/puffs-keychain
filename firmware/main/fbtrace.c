@@ -86,6 +86,7 @@ static void probe_cb(lv_event_t *e)
 }
 #if CONFIG_PUFFS_EDGE_REDRAW_LOG
 #include "esp_timer.h"
+#include "esp_debug_helpers.h"
 #include "core/lv_obj_class_private.h"
 static const char *cls(const lv_obj_t *o) { const lv_obj_class_t *c = lv_obj_get_class(o); return c && c->name ? c->name : "?"; }
 static int s_edge_n;
@@ -126,6 +127,7 @@ static void edge_cb(lv_event_t *e)
     ESP_LOGI("fbtrace", "edge redraw %d,%d-%d,%d (%d in the last second); screen %p", (int)a->x1, (int)a->y1, (int)a->x2,
              (int)a->y2, s_edge_n, (void *)lv_screen_active());
     s_edge_n = 0;
+    esp_backtrace_print(12);   // who asked for it: decode the addresses with addr2line on the Mac
     int shown = 0;
     edge_walk(lv_screen_active(), a, 1, &shown);
     edge_walk(lv_layer_top(), a, 1, &shown);
