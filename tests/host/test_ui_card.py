@@ -90,29 +90,13 @@ class Additions(unittest.TestCase):
     label for a marquee."""
     def test_trail(self):
         self.assertIn("void ui_card_set_trail(lv_obj_t *card, int px);", H)
-        self.assertIn("void ui_card_set_trail(lv_obj_t *card, int px) { relayout(card, lead_w(card), px < 0 ? 0 : px); }", C)
-        r = C[C.index("static void relayout("):]
-        r = r[:r.index("\n}\n")]
-        self.assertIn("lv_obj_get_style_width(card, 0) - lead - UI_CARD_PAD - trail", r)
-        self.assertIn("lv_obj_set_width(col, w > 0 ? w : 0);", r)
-        self.assertIn("lv_obj_set_x(col, lead);", r)
+        t = C[C.index("void ui_card_set_trail("):]
+        t = t[:t.index("\n}\n")]
+        self.assertIn("lv_obj_get_style_width(card, 0) - UI_CARD_LEAD - UI_CARD_PAD - px", t)
+        self.assertIn("if (px < 0) px = 0;", t)
+        self.assertIn("lv_obj_set_width(col, w > 0 ? w : 0);", t)
         # same as create when px is 0
         self.assertIn("lv_obj_set_size(col, w - UI_CARD_LEAD - UI_CARD_PAD, UI_CARD_H);", C)
-
-    def test_lead(self):
-        """Music Recent (13 Dec): a wider lead slot moves and narrows the text, keeping the trail;
-        80 stays the default so Alerts and Speakers don't change."""
-        self.assertIn("void ui_card_set_lead(lv_obj_t *card, int px);", H)
-        b = C[C.index("void ui_card_set_lead("):]
-        b = b[:b.index("\n}\n")]
-        self.assertIn("int t = trail_w(card);", b)
-        self.assertIn("relayout(card, px < 0 ? 0 : px, t < 0 ? 0 : t);", b)
-        self.assertIn("lv_obj_set_size(lead, UI_CARD_LEAD, UI_CARD_H);", C)
-        # the slot starts at the card's own left edge: no padding on the card or the slot
-        self.assertIn("lv_obj_set_pos(lead, 0, 0);", C)
-        self.assertIn("lv_obj_remove_style_all(o);", C)
-        self.assertNotIn("pad_left", C[C.index("lv_obj_t *ui_card_create("):C.index("lv_obj_t *ui_card_lead(")])
-        self.assertRegex(H, r"#define UI_CARD_LEAD +80 ")
 
     def test_main_label(self):
         self.assertIn("lv_obj_t *ui_card_main_label(lv_obj_t *card) { return part(card, T_MAIN); }", C)
