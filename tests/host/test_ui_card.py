@@ -92,7 +92,7 @@ class Additions(unittest.TestCase):
         self.assertIn("void ui_card_set_trail(lv_obj_t *card, int px);", H)
         t = C[C.index("void ui_card_set_trail("):]
         t = t[:t.index("\n}\n")]
-        self.assertIn("lv_obj_get_style_width(card, 0) - UI_CARD_LEAD - UI_CARD_PAD - px", t)
+        self.assertIn("lv_obj_get_style_width(card, 0) - lead - UI_CARD_PAD - px", t)
         self.assertIn("if (px < 0) px = 0;", t)
         self.assertIn("lv_obj_set_width(col, w > 0 ? w : 0);", t)
         # same as create when px is 0

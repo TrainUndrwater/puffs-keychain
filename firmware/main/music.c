@@ -56,7 +56,10 @@ LV_FONT_DECLARE(inter_regular_15);
 #define PAGES       4
 enum { PG_NOW = 0, PG_CTRL = 1, PG_SPEAKERS = 2, PG_RECENT = 3 };   // swipe left: on to the next
 #define ART_N   220            // Now playing
-#define THUMB_N 80             // a Recent card's cover: fills the card's 80 px lead slot (mockup, 13 Dec)
+#define THUMB_N 92             // a Recent card's cover: 8 px in from the card's edge, top and bottom (owner, 13 Dec)
+#define THUMB_INSET 14         // from the card's left edge (owner: not against the edge)
+#define THUMB_GAP 16           // between the cover and the text
+#define THUMB_R 18             // its own corners, nesting inside the card's 26
 #define THUMB_SLOTS 8          // covers held at once: the cards on screen and around them (8 x 12.8 KB)
 #define CARD_N  64             // the chat's music card
 #define MAX_ROOMS 10
@@ -613,7 +616,7 @@ static void worker(void *arg)
             if (*want && !have && t >= s_thumb_retry[i]) snprintf(s_have_thumb[i], sizeof(s_have_thumb[i]), "%s", want);
             xSemaphoreGive(s_mu);
             if (!*want || have || t < s_thumb_retry[i]) continue;
-            if (!fetch_pic(want, "80", THUMB_N, false)) { s_have_thumb[i][0] = 0; s_thumb_retry[i] = t + PIC_RETRY_MS; }
+            if (!fetch_pic(want, "92", THUMB_N, false)) { s_have_thumb[i][0] = 0; s_thumb_retry[i] = t + PIC_RETRY_MS; }
             break;
         }
     }
@@ -1219,15 +1222,16 @@ static void rec_fill(void)
         const mrec_t *m = &s_d->rec[i];
         snprintf(s_rec_ids[i], sizeof(s_rec_ids[i]), "%s", m->id);
         lv_obj_t *c = list_card(s_rec_list, m->playing, rec_cb, (void *)(intptr_t)i);
+        ui_card_set_lead(c, THUMB_INSET + THUMB_N + THUMB_GAP);   // bigger covers, a gap before the text
         lv_obj_t *lead = ui_card_lead(c);
-        lv_obj_t *ph = box(lead, THUMB_N, THUMB_N, 14, 0x3A3A3C);   // till the cover comes
-        lv_obj_center(ph);
+        lv_obj_t *ph = box(lead, THUMB_N, THUMB_N, THUMB_R, 0x3A3A3C);   // till the cover comes
+        lv_obj_align(ph, LV_ALIGN_LEFT_MID, THUMB_INSET, 0);
         lv_obj_center(label(ph, &lv_font_montserrat_22, 0x6A6A6E, LV_SYMBOL_AUDIO));
         lv_obj_t *img = lv_image_create(lead);
         lv_obj_set_size(img, THUMB_N, THUMB_N);
-        lv_obj_set_style_radius(img, 14, 0);
+        lv_obj_set_style_radius(img, THUMB_R, 0);
         lv_obj_set_style_clip_corner(img, true, 0);
-        lv_obj_center(img);
+        lv_obj_align(img, LV_ALIGN_LEFT_MID, THUMB_INSET, 0);
         lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
         s_rec_img[i] = img;
         snprintf(s_rec_img_id[i], sizeof(s_rec_img_id[i]), "%s", m->art);
