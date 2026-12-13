@@ -10,6 +10,7 @@
 #include "ui_backdrop.h"
 #include "ui_cache.h"
 #include "ui_drag.h"
+#include "drag_logic.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -1378,13 +1379,23 @@ void watch_idle_close(void)
     avatar_cover(false);
     gp_spring(&s_sw_y, sw_apply, sw_done_close, 0, -466, 0, 0.40f, 0.90f);
 }
+// Where the finger first touched, caught by LVGL as it reads the touch (the main loop polls
+// swipe_tick only every 100 ms or more, so its first look can come after the finger moved)
+static lv_point_t s_touch_p0;
+static void touch_down_cb(lv_event_t *e)
+{
+    lv_indev_t *in = lv_event_get_target(e);
+    if (in) lv_indev_get_point(in, &s_touch_p0);
+}
+
 static void swipe_tick(void)
 {
-    static bool down, active;
+    static bool down, active, hooked;
     static lv_point_t p0;
     static ui_drag_t g;   // shared with every screen
     lv_indev_t *in = lv_indev_get_next(NULL);
     while (in && lv_indev_get_type(in) != LV_INDEV_TYPE_POINTER) in = lv_indev_get_next(in);
+    if (in && !hooked) { lv_indev_add_event_cb(in, touch_down_cb, LV_EVENT_PRESSED, NULL); hooked = true; }
     if (!in || s_view == W_NONE) { down = active = false; return; }
     lv_point_t p;
     lv_indev_get_point(in, &p);
@@ -1392,12 +1403,14 @@ static void swipe_tick(void)
     if (pressed && !down) {   // a new touch: like Messages, from anywhere (owner, 9 Dec)
         down = true;
         active = false;
-        p0 = p;
+        p0 = hooked ? s_touch_p0 : p;   // where it touched down, not where the first poll found it
         s_sheet_drag = false;
-        ui_drag_begin(&g, p.y);
-        // the list scrolls first: the swipe takes over once it's at its end
-        // (the draft keeps its bottom edge: its text scrolls and has buttons)
-        bool ours = (s_view == W_LIST && lv_obj_get_scroll_bottom(s_list) <= 2) || p.y >= 360;
+        ui_drag_begin(&g, p0.y);
+        // the list scrolls first: the swipe takes over once it's at its end, or from the home
+        // bar's strip at the bottom (y 400+, which the list never gets). Not from anywhere in the
+        // bottom 106 px: a thumb starts a scroll there, and it went home instead (owner, 13 Dec
+        // 1:32 PM). (The draft keeps its bottom edge: its text scrolls and has buttons.)
+        bool ours = watch_swipe_ours(s_view == W_LIST, lv_obj_get_scroll_bottom(s_list), p0.y);
         if (!ours) down = false, s_sheet_drag = false;   // not ours; wait for the release
         if (!down) { active = false; down = true; p0.y = -1000; }
         return;
