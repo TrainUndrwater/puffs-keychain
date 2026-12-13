@@ -854,6 +854,16 @@ static uint16_t *s_pal_px[PALS_MAX][PAL_STEPS];
 static lv_image_dsc_t s_pal_dsc[PALS_MAX][PAL_STEPS];
 static int s_slot_step[3] = { -1, -1, -1 };   // size step shown in each slot
 static bool s_pal_tried[PALS_MAX];
+// Every pal's small picture, made once in the background after boot and kept (owner, 13 Dec: the
+// pal itself always, never a grey circle with its name): until a slot's real size is ready it
+// shows this one scaled up. PAL_THUMB^2 * 2 bytes each: 12.5 KB, ~100 KB for 8 pals.
+#define PAL_THUMB 80
+static uint16_t *s_thumb[PALS_MAX];
+static lv_image_dsc_t s_thumb_dsc[PALS_MAX];
+static char s_thumb_dir[PALS_MAX][24];
+static bool s_thumb_queued[PALS_MAX];
+static bool s_slot_real[3];        // the slot shows its pal's own picture at the size asked
+static int s_slot_scale[3] = { 256, 256, 256 };   // the slot image's resting scale (a stand-in is scaled up)
 static lv_obj_t *s_pal_none_name[3];
 static lv_obj_t *s_pal_title, *s_pal_img[3], *s_pal_none[3], *s_pal_dot[PALS_MAX], *s_pal_hint, *s_pal_check, *s_pal_row;
 static bool s_pal_picking;   // the pick's bounce is playing: touches wait
@@ -953,7 +963,7 @@ static uint16_t *pal_preview(const char *dir, int *side)
 // them over. A swipe never waits on the card; a pal not ready yet shows its
 // name in a soft circle. Kept: the pal in the middle and its neighbours, and
 // the next ones out when PSRAM allows.
-typedef struct { int i; char dir[24]; } pal_job_t;
+typedef struct { int i; bool thumb; char dir[24]; } pal_job_t;
 static QueueHandle_t s_pal_q;
 static bool s_pal_queued[PALS_MAX];
 static void pal_slots_refresh(void);
@@ -984,6 +994,29 @@ static void pal_prep_task(void *arg)
         if (xQueueReceive(s_pal_q, &job, portMAX_DELAY) != pdTRUE) continue;
         int64_t t0 = esp_timer_get_time();
         int side = 0;
+        if (job.thumb) {
+            uint16_t *pv = pal_preview(job.dir, &side);
+            bool light = s_light;
+            uint16_t *t = pv ? scale_still_ex(pv, side, side, PAL_THUMB, 256, false, light) : NULL;
+            heap_caps_free(pv);
+            bsp_display_lock(-1);
+            s_thumb_queued[job.i] = false;
+            bool keep = t && job.i < PALS_N && !strcmp(PAL_DIR[job.i], job.dir);
+            if (keep) {
+                if (s_thumb[job.i]) { lv_image_cache_drop(&s_thumb_dsc[job.i]); heap_caps_free(s_thumb[job.i]); }
+                s_thumb[job.i] = t;
+                strlcpy(s_thumb_dir[job.i], job.dir, sizeof(s_thumb_dir[0]));
+                s_thumb_dsc[job.i] = (lv_image_dsc_t){
+                    .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = PAL_THUMB, .h = PAL_THUMB, .stride = PAL_THUMB * 2 },
+                    .data_size = PAL_THUMB * PAL_THUMB * 2, .data = (const uint8_t *)t,
+                };
+                if (s_pals && lv_obj_is_visible(s_pals)) pal_slots_refresh();
+            } else heap_caps_free(t);
+            bsp_display_unlock();
+            ESP_LOGI("nav", "pals: %s small picture %s in %d ms (PSRAM free %u KB)", job.dir, keep ? "ready" : "failed",
+                     (int)((esp_timer_get_time() - t0) / 1000), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+            continue;
+        }
         uint16_t *full = pal_preview(job.dir, &side);
         uint16_t *px[PAL_STEPS] = { 0 };
         bool light = s_light;
@@ -1023,14 +1056,35 @@ static void pal_prep_task(void *arg)
         ESP_LOGI("nav", "pals: %s ready in %d ms%s", job.dir, (int)((esp_timer_get_time() - t0) / 1000), keep ? "" : " (not needed now)");
     }
 }
+static void pal_q_make(void)
+{
+    if (s_pal_q) return;
+    s_pal_q = xQueueCreate(2 * PALS_MAX, sizeof(pal_job_t));   // room for every small picture and the big ones
+    // its stack in PSRAM: internal RAM is tight; it only touches the card and PSRAM
+    xTaskCreatePinnedToCoreWithCaps(pal_prep_task, "palprep", 6144, NULL, 2, NULL, 1, MALLOC_CAP_SPIRAM);
+}
+static bool thumb_ok(int i) { return i >= 0 && i < PALS_N && s_thumb[i] && !strcmp(s_thumb_dir[i], PAL_DIR[i]); }
+// every pal's small picture, those still missing (after boot, and on each open: a new pal on the card)
+static void pal_thumbs_request(void)
+{
+    pal_q_make();
+    for (int i = 0; i < PALS_N; i++) {
+        if (thumb_ok(i) || s_thumb_queued[i]) continue;
+        pal_job_t job = { .i = i, .thumb = true };
+        strlcpy(job.dir, PAL_DIR[i], sizeof(job.dir));
+        if (xQueueSend(s_pal_q, &job, 0) == pdTRUE) s_thumb_queued[i] = true;
+    }
+}
+static void pal_thumbs_boot(lv_timer_t *t)
+{
+    (void)t;
+    pals_scan();
+    pal_thumbs_request();
+}
 static void pal_request(int i)
 {
     if (i < 0 || i >= PALS_N || s_pal_tried[i] || s_pal_queued[i]) return;
-    if (!s_pal_q) {
-        s_pal_q = xQueueCreate(PALS_MAX, sizeof(pal_job_t));
-        // its stack in PSRAM: internal RAM is tight; it only touches the card and PSRAM
-        xTaskCreatePinnedToCoreWithCaps(pal_prep_task, "palprep", 6144, NULL, 2, NULL, 1, MALLOC_CAP_SPIRAM);
-    }
+    pal_q_make();
     pal_job_t job = { .i = i };
     strlcpy(job.dir, PAL_DIR[i], sizeof(job.dir));
     if (xQueueSend(s_pal_q, &job, 0) == pdTRUE) s_pal_queued[i] = true;
@@ -1087,29 +1141,43 @@ static void pal_dots(void)
         x += w + PAL_DOT_GAP;
     }
 }
+// Put pal i in slot k at size step: its own picture at that size; else another of its sizes or its
+// small picture, scaled to the size (a moment, until the right one is made); the name in a circle
+// only if the card has no picture of it at all.
+static void slot_set(int k, int i, int step)
+{
+    int n = PAL_SMALL + (PAL_BIG - PAL_SMALL) * step / (PAL_STEPS - 1);
+    const lv_image_dsc_t *d = s_pal_px[i][step] ? &s_pal_dsc[i][step] : NULL;
+    s_slot_real[k] = d != NULL;
+    if (!d)
+        for (int j = PAL_STEPS - 1; j >= 0 && !d; j--) if (s_pal_px[i][j]) d = &s_pal_dsc[i][j];
+    if (!d && thumb_ok(i)) d = &s_thumb_dsc[i];
+    s_slot_step[k] = step;
+    if (!d) {
+        lv_obj_add_flag(s_pal_img[k], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_size(s_pal_none[k], n * 8 / 10, n * 8 / 10);
+        lv_label_set_text(s_pal_none_name[k], PAL_NAME[i]);
+        at(s_pal_none[k], 233, PAL_Y);
+        return;
+    }
+    s_slot_scale[k] = (int)(n * 256 / (int)d->header.w);
+    lv_image_set_src(s_pal_img[k], d);   // its own size: drawn 1:1; a stand-in scaled
+    lv_obj_set_size(s_pal_img[k], d->header.w, d->header.h);
+    lv_image_set_scale(s_pal_img[k], (uint32_t)s_slot_scale[k]);
+    at(s_pal_img[k], 233, PAL_Y);
+    lv_obj_set_style_translate_x(s_pal_img[k], lv_obj_get_style_translate_x(s_pal_none[k], 0), 0);
+    lv_obj_remove_flag(s_pal_img[k], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);
+}
 static void pal_layout(int32_t dx);
 static void pals_show(void)
 {
-    // slot 0: left neighbour, 1: centre, 2: right neighbour
-    static const int cx[3] = { 233, 233, 233 };   // pal_layout() spreads them out
-    static const int size[3] = { PAL_SMALL, PAL_BIG, PAL_SMALL };
+    // slot 0: left neighbour, 1: centre, 2: right neighbour; pal_layout() spreads them out
     for (int k = 0; k < 3; k++) {
         int i = (s_pal_i + k - 1 + PALS_N) % PALS_N;
-        const lv_image_dsc_t *d = pal_still_sized(i, k == 1 ? PAL_STEPS - 1 : 0);   // middle big, sides small
-        s_slot_step[k] = k == 1 ? PAL_STEPS - 1 : 0;
-        if (d) {
-            lv_image_set_src(s_pal_img[k], d);   // already the right size: drawn 1:1
-            lv_obj_set_size(s_pal_img[k], size[k], size[k]);
-            lv_obj_remove_flag(s_pal_img[k], LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);
-        } else {   // not made yet (or not on the card): its name in a soft circle
-            lv_obj_add_flag(s_pal_img[k], LV_OBJ_FLAG_HIDDEN);
-            lv_obj_remove_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_size(s_pal_none[k], size[k] * 8 / 10, size[k] * 8 / 10);
-            lv_label_set_text(s_pal_none_name[k], PAL_NAME[i]);
-        }
-        at(s_pal_img[k], cx[k], PAL_Y);   // under the name, clear of it
-        at(s_pal_none[k], cx[k], PAL_Y);
+        pal_still_sized(i, 0);   // asks for the real sizes if they aren't made yet
+        slot_set(k, i, k == 1 ? PAL_STEPS - 1 : 0);
     }
     lv_label_set_text(s_pal_title, PAL_NAME[s_pal_i]);
     pal_dots();
@@ -1131,17 +1199,8 @@ static void pals_show(void)
 // a picture arrived from the background task: show it where its pal is
 static void pal_slots_refresh(void)
 {
-    for (int k = 0; k < 3; k++) {
-        int i = (s_pal_i + k - 1 + PALS_N) % PALS_N;
-        const lv_image_dsc_t *d = s_pal_px[i][s_slot_step[k] < 0 ? 0 : s_slot_step[k]] ? &s_pal_dsc[i][s_slot_step[k] < 0 ? 0 : s_slot_step[k]] : NULL;
-        if (!d || !lv_obj_has_flag(s_pal_img[k], LV_OBJ_FLAG_HIDDEN)) continue;
-        lv_image_set_src(s_pal_img[k], d);
-        lv_obj_set_size(s_pal_img[k], d->header.w, d->header.h);
-        at(s_pal_img[k], 233, PAL_Y);
-        lv_obj_set_style_translate_x(s_pal_img[k], lv_obj_get_style_translate_x(s_pal_none[k], 0), 0);
-        lv_obj_remove_flag(s_pal_img[k], LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);
-    }
+    for (int k = 0; k < 3; k++)   // a slot still on a stand-in (or the circle) takes the better picture now
+        if (!s_slot_real[k]) slot_set(k, (s_pal_i + k - 1 + PALS_N) % PALS_N, s_slot_step[k] < 0 ? 0 : s_slot_step[k]);
 }
 
 // Cover Flow: the middle pal full size; neighbours smaller, dimmer and to
@@ -1161,15 +1220,9 @@ static void pal_layout(int32_t dx)
         lv_obj_set_style_translate_x(s_pal_none[k], x, 0);
         int step = (int)((1.0f - (t < 1 ? t : 1)) * (PAL_STEPS - 1) + 0.5f);
         if (step != s_slot_step[k]) {
-            const lv_image_dsc_t *d = pal_step_dsc((s_pal_i + k - 1 + PALS_N) % PALS_N, step);
-            if (d) {
-                lv_image_set_src(s_pal_img[k], d);   // pre-made at this size: drawn 1:1
-                lv_obj_set_size(s_pal_img[k], d->header.w, d->header.h);
-                at(s_pal_img[k], 233, PAL_Y);
-                lv_obj_remove_flag(s_pal_img[k], LV_OBJ_FLAG_HIDDEN);
-                lv_obj_add_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);
-            }
-            s_slot_step[k] = step;
+            int i = (s_pal_i + k - 1 + PALS_N) % PALS_N;
+            pal_step_dsc(i, step);   // asks for the real sizes if they aren't made yet
+            slot_set(k, i, step);    // pre-made at this size (drawn 1:1), or a stand-in until it is
         }
         if (k == 1) {
             lv_obj_set_style_translate_x(s_pal_check, x, 0);
@@ -1289,7 +1342,7 @@ static void pal_squeeze(bool in)
 {
     lv_obj_t *im = s_pal_img[1];
     lv_anim_delete(im, pal_scale_exec);
-    pal_anim(im, pal_scale_exec, lv_image_get_scale(im), in ? 238 : 256, in ? 90 : 160, lv_anim_path_ease_out);
+    pal_anim(im, pal_scale_exec, lv_image_get_scale(im), in ? s_slot_scale[1] * 238 / 256 : s_slot_scale[1], in ? 90 : 160, lv_anim_path_ease_out);
     lv_obj_set_style_image_opa(im, in ? 215 : LV_OPA_COVER, 0);
 }
 static void pal_pick_home(lv_timer_t *t)
@@ -1297,7 +1350,7 @@ static void pal_pick_home(lv_timer_t *t)
     lv_timer_delete(t);
     int i = (int)(intptr_t)lv_timer_get_user_data(t);
     s_pal_picking = false;
-    lv_image_set_scale(s_pal_img[1], 256);
+    lv_image_set_scale(s_pal_img[1], (uint32_t)s_slot_scale[1]);
     if (i < PALS_N && sprites_set_pal(PAL_DIR[i])) {   // a pal of another size re-sizes the player: no restart (#35)
         apps_tile_refresh();
         pals_show();
@@ -1311,7 +1364,7 @@ static void pals_choose_cb(lv_event_t *e)
     (void)e;
     if (s_pal_picking) return;
     if (strcmp(sprites_pal(), PAL_DIR[s_pal_i]) == 0) {   // the current pal: just home
-        lv_image_set_scale(s_pal_img[1], 256);
+        lv_image_set_scale(s_pal_img[1], (uint32_t)s_slot_scale[1]);
         lv_obj_set_style_image_opa(s_pal_img[1], LV_OPA_COVER, 0);
         go(s_home, LV_SCR_LOAD_ANIM_NONE);
         return;
@@ -1320,7 +1373,7 @@ static void pals_choose_cb(lv_event_t *e)
     s_pal_picking = true;
     lv_obj_set_style_image_opa(s_pal_img[1], LV_OPA_COVER, 0);
     lv_anim_delete(s_pal_img[1], pal_scale_exec);
-    pal_anim(s_pal_img[1], pal_scale_exec, lv_image_get_scale(s_pal_img[1]), 271, 260, lv_anim_path_overshoot);
+    pal_anim(s_pal_img[1], pal_scale_exec, lv_image_get_scale(s_pal_img[1]), s_slot_scale[1] * 271 / 256, 260, lv_anim_path_overshoot);
     lv_obj_set_style_bg_color(s_pal_check, lv_color_hex(PAL_PICK_GREEN), 0);
     lv_obj_set_style_translate_x(s_pal_check, 0, 0);
     lv_obj_remove_flag(s_pal_check, LV_OBJ_FLAG_HIDDEN);
@@ -1390,6 +1443,7 @@ static void open_pals(void)
     s_pals_open = true;
     sprites_lend_stills(true);
     pals_show();
+    pal_thumbs_request();   // after the big ones: a pal new on the card gets its small picture too
     go(s_pals, LV_SCR_LOAD_ANIM_NONE);
 }
 
@@ -3692,6 +3746,7 @@ void nav_init(lv_obj_t *home)
     build_apps();
     build_status_bar();
     build_pals();
+    lv_timer_set_repeat_count(lv_timer_create(pal_thumbs_boot, 20000, NULL), 1);   // every pal's small picture, once settled
 #if CONFIG_PUFFS_NOTETAKER
     build_notes();
 #endif

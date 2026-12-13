@@ -104,3 +104,44 @@ class TapToPick(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AlwaysThePal(unittest.TestCase):
+    """Owner, 13 Dec: the pal's own picture always shows in the picker, never a grey circle with
+    its name. Every pal's small picture is made after boot and kept; a slot shows it scaled until
+    its real size is ready."""
+    def test_thumbs_kept_and_made_after_boot(self):
+        self.assertIn("#define PAL_THUMB 80", N)
+        self.assertIn("lv_timer_set_repeat_count(lv_timer_create(pal_thumbs_boot, 20000, NULL), 1);", N)
+        o = body(N, "static void open_pals(void)\n{")
+        self.assertIn("pal_thumbs_request();", o)
+        c = body(N, "static void pals_closed(void)\n{")
+        self.assertNotIn("s_thumb", c)   # kept when the picker closes
+
+    def test_circle_only_without_any_picture(self):
+        b = body(N, "static void slot_set(int k, int i, int step)")
+        # own size first, then another size, then the small picture; the circle last
+        own = b.index("s_pal_px[i][step] ? &s_pal_dsc[i][step] : NULL")
+        other = b.index("if (s_pal_px[i][j]) d = &s_pal_dsc[i][j];")
+        thumb = b.index("if (!d && thumb_ok(i)) d = &s_thumb_dsc[i];")
+        circle = b.index("lv_obj_remove_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);")
+        self.assertLess(own, other)
+        self.assertLess(other, thumb)
+        self.assertLess(thumb, circle)
+        self.assertIn("s_slot_scale[k] = (int)(n * 256 / (int)d->header.w);", b)
+
+    def test_better_picture_replaces_a_stand_in(self):
+        r = body(N, "static void pal_slots_refresh(void)\n{")
+        self.assertIn("if (!s_slot_real[k]) slot_set(", r)
+        t = body(N, "static void pal_prep_task(void *arg)")
+        self.assertIn("if (job.thumb) {", t)
+        self.assertEqual(t.count("pal_slots_refresh();"), 2)
+
+    def test_queue_has_room_for_every_small_picture(self):
+        self.assertIn("xQueueCreate(2 * PALS_MAX, sizeof(pal_job_t))", N)
+
+    def test_new_pals_stay_visible(self):
+        # creature, dog and monster are new pals (owner, 13 Dec): not on the retired list
+        r = N[N.index("RETIRED_DIR[]"):N.index("static bool pal_retired")]
+        for d in ("creature", "dog", "monster"):
+            self.assertNotIn(d, r)
