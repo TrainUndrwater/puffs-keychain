@@ -7,6 +7,7 @@
 #include "perf.h"
 #include "ui_press.h"
 #include "ui_card.h"
+#include "ui_cache.h"
 #include "ui_drag.h"
 #include <stdio.h>
 #include <string.h>
@@ -1294,6 +1295,7 @@ static void list_open(int page)
         lv_obj_set_style_pad_top(s_list, 40, 0);
         lv_obj_set_style_pad_bottom(s_list, 90, 0);
         lv_obj_set_style_pad_row(s_list, 0, 0);
+        ui_cache_list(s_list);   // a settled card's text and icon are drawn once, then replayed (ui_cache.c)
         lv_obj_add_event_cb(s_list, list_gesture_cb, LV_EVENT_GESTURE, NULL);
         s_list_strip = lv_obj_create(lv_layer_top());
         lv_obj_remove_style_all(s_list_strip);

@@ -85,6 +85,7 @@ class UiCache(unittest.TestCase):
 
     def test_lists_registered(self):
         self.assertIn("ui_cache_list(s_chat_list)", (MAIN / "nav.c").read_text())
+        self.assertIn("ui_cache_list(s_list)", (MAIN / "watch.c").read_text())
         self.assertIn('"ui_cache.c"', (MAIN / "CMakeLists.txt").read_text())
 
     def test_no_draw_thread_and_psram_only(self):
