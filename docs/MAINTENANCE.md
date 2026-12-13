@@ -72,6 +72,7 @@ draft, and [TEST] watches never run a check.
 
 | # | What to check | Since | Result |
 |---|---|---|---|
+| 13 Dec 12:33 PM | perf/30fps c8b9c57 on dev fb776bf, 80 MHz, with its bootloader and partition table (measurement build) | Sign-off build: 120 MHz rolled back on the owner's word (12:30 PM); everything else of perf/30fps | tools/preflash.sh: all passed; boot log "Speed: 80MHz"; one full run, 0 restarts, 0 panic lines, internal RAM low 19.2 KB |
 | 13 Dec 12:01 PM | perf/30fps abee6ed + config/perf-120mhz.cfg, with its bootloader | Flash and PSRAM at 120 MHz (owner's go 11:47 AM). 12:11 PM: the same with the TE wait (8 ms a frame slower, taken back out) | tools/preflash.sh: all passed; boots, memory test OK, one full run without error lines. Roll back: docs/perf/RESULTS.md |
 | 13 Dec 10:50 to 11:43 AM | perf/30fps e109afd to abee6ed (9 flashes) | Bars gone and text shadow over gradients, mail envelope icon, rebases on dev; 11:35 to 11:43 the library's TE mode (screen too slow, failed writes), normal build back at 11:43 | tools/preflash.sh: all passed before each flash |
 | 13 Dec 10:38 AM | perf/30fps 4690b1b (measurement build, config/perf-serial.cfg) | Final perf build left on for sign-off: row pictures (ui_cache), gradient backdrop library on chat, Music, alerts, Watching, chat fades gone, refresh period 20 ms | tools/preflash.sh: all passed; one full perf run: 0 restarts, 0 panic or watchdog lines |

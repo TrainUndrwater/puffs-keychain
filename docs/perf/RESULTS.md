@@ -99,6 +99,9 @@ home left/right unchanged (14 ms, paced by the pal animation, not by drawing).
 
 ## 120 MHz flash and PSRAM (config/perf-120mhz.cfg; owner's go, 13 Dec 11:47 AM)
 
+**Not kept.** Owner, 12:30 PM: no 120 MHz. Rolled back at 12:33 PM to the 80 MHz set of the final
+commit (boot log: "esp_psram: Speed: 80MHz", app c8b9c57). The cfg file stays on the branch, unused.
+
 Flashed 12:01 PM with its own bootloader. Boot: "esp_psram: Speed: 120MHz", "SPI SRAM memory
 test OK". One full run: 0 restarts, 0 panic/watchdog lines, 0 PSRAM/flash/cache error lines.
 
@@ -120,7 +123,8 @@ or cold keychain (IDF: octal PSRAM at 120 MHz "works when the temperature is sta
 build follows the chip's temperature sensor). A 120 MHz app needs the 120 MHz bootloader and
 the other way round: always flash bootloader and app of the same build.
 
-Roll back to the saved 80 MHz build (bootloader, partition table, app of perf/30fps abee6ed),
+The saved 80 MHz set (bootloader, partition table, app of perf/30fps c8b9c57, the build now on
+the keychain) and the command that restored it,
 from the perf worktree, no other flash or serial program running:
 
     ~/.espressif/python_env/idf5.5_py3.15_env/bin/python -m esptool --chip esp32s3 \
@@ -165,3 +169,14 @@ flash: hold BOOT, tap RESET, release BOOT, run the command again, then tap RESET
   cover over its placeholder): those rows are refused by the proof and drawn normally.
 - secrets.cfg was only referenced in place by the build, never read or copied.
 - The serial command channel and test hooks exist only in builds with config/perf-serial.cfg.
+
+## Sign-off build (13 Dec 12:33 PM)
+
+perf/30fps c8b9c57 on dev fb776bf, 80 MHz, measurement build (config/perf-serial.cfg).
+tools/preflash.sh: all passed (12:13 PM). One full run 12:34-12:37 PM: 0 restarts, 0 panic or
+watchdog lines; lowest free internal RAM 19.2 KB, PSRAM 529 KB. Numbers: docs/perf/c8b9c57-final80.md.
+
+Switches that exist and are off unless their cfg file is listed in the build:
+config/perf-single-strip.cfg (one 48-line strip), config/perf-te-sync.cfg (library's TE mode),
+config/perf-te-wait.cfg (our TE wait), config/perf-120mhz.cfg (120 MHz flash and PSRAM),
+config/perf-serial.cfg (serial test channel; on in the sign-off build, off in normal builds).
