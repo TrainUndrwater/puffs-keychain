@@ -20,6 +20,9 @@ def body(src, start, end="\n}\n"):
     return src[i:src.index(end, i + len(start))]
 
 
+UICARD = (ROOT / "firmware/main/ui_card.c").read_text()
+
+
 class DrawerGap(unittest.TestCase):
     """6:29: 8 px of black between an icon and its name, 28 px from the name to the next row.
     Measured on the keychain's screenshot at 10:39 with the name's box 14 px under the
@@ -35,21 +38,18 @@ class DrawerGap(unittest.TestCase):
 
 
 class Cards(unittest.TestCase):
-    def test_mockup_values(self):   # 10:26: the approved mockup, 1:1
+    def test_mockup_values(self):   # 10:26 mockup, then the card library (owner approved, 13 Dec)
         self.assertRegex(WATCH, r"#define CARD_W\s+386")
-        self.assertRegex(WATCH, r"#define CARD_GAP 16")   # 6:31: more room between alerts
+        self.assertIn("#define CARD_GAP UI_CARD_GAP", WATCH)
         cols = body(WATCH, "static uint32_t alert_colour(")
         for t, c in (("invite", "0xFF6B5E"), ("reply", "0x4DA3FF"), ("todo", "0x4CD97B"), ("watch", "0xC08CFF")):
             self.assertIn(c, cols)
         self.assertIn("return 0xFFB340;", cols)   # a question
         card = body(WATCH, "static void alert_card(")
-        self.assertIn("box(slot, CARD_W, LV_SIZE_CONTENT, 22, AC_FILL)", card)
-        for v in ("pad_top(c, 12, 0)", "pad_bottom(c, 13, 0)", "pad_hor(c, 16, 0)", "pad_row(c, 4, 0)",
-                  "CARD_HEAD_FONT, AC_GREY, alert_source(w)", "CARD_TIME_FONT, AC_GREY, alert_time(",
-                  "CARD_FONT, AC_TEXT, w->question", "LV_ALIGN_LEFT_MID, 22 + 8, 0"):
+        for v in ("ui_card_create(slot, CARD_W)", "ui_card_lead(c)", "alert_icon(disc, w->type)",
+                  "ui_card_set_top(c, src, alert_age(w->age, a, sizeof(a)))", "ui_card_set_main(c, title)",
+                  "ui_card_set_sub(c, w->question)", "ui_card_set_main(c, w->question)"):
             self.assertIn(v, card)
-        self.assertIn("#define AC_FILL   0x2C2C2E", WATCH)
-        self.assertIn("#define AC_GREY   0xA8A8AD", WATCH)
         src = body(WATCH, "static const char *alert_source(")
         for w in ('"Calendar"', '"Watching"', '"To-do"'):
             self.assertIn(w, src)
@@ -57,7 +57,7 @@ class Cards(unittest.TestCase):
     def test_red_pill_never_past_the_card(self):
         # its own rounded pill in the gap, 8 px short of the card: no red corner past the card's curve
         card = body(WATCH, "static void alert_card(")
-        self.assertIn("box(slot, 0, 0, 22, COL_DEL)", card)
+        self.assertIn("box(slot, 0, 0, UI_CARD_RADIUS, COL_DEL)", card)
         self.assertIn("lv_obj_add_flag(slot, LV_OBJ_FLAG_OVERFLOW_VISIBLE);", card)   # the card isn't cut at the slot's edge
         # 10:35 screenshot: LV_PCT(100) of a content-sized slot is 0 px, so no red showed
         self.assertNotIn("LV_PCT(100)", card)
@@ -87,10 +87,10 @@ class Cards(unittest.TestCase):
         self.assertIn("lv_anim_set_values(&b, h, 0);", gone)
         self.assertIn("lv_obj_delete_async(slot);", body(WATCH, "static void slot_gone("))
 
-    def test_squeeze_then_open(self):
-        sq = body(WATCH, "static void card_squeeze(")
-        self.assertIn("in ? 243 : 256", sq)
-        self.assertIn("lv_anim_path_overshoot", sq)
+    def test_squeeze_then_open(self):   # 13 Dec: through ui_press, never a scaled layer
+        sq = body(WATCH, "static void card_squeeze(", "\n")
+        self.assertIn("ui_press_squeeze(c, in);", sq)
+        self.assertNotIn("transform_scale", body(WATCH, "static void card_cb(", "\nstatic void card_free_cb"))
         cb = body(WATCH, "static void card_cb(")
         self.assertIn("card_squeeze(c, true);", cb)
 
@@ -114,18 +114,17 @@ class Cards(unittest.TestCase):
         q = body(NAV, '    if (!strcmp(what, "quiet") || !strcmp(what, "loud")) {', "\n    }\n")
         self.assertIn('audio_set_incognito(!strcmp(what, "quiet"));', q)
 
-    def test_alert_text_two_points_up(self):   # 6:31: all text +2, cards 88% so the pal shows
-        for d in ("#define CARD_FONT (&inter_regular_22)", "#define CARD_HEAD_FONT (&inter_semibold_17)",
-                  "#define CARD_TIME_FONT (&inter_regular_17)", "#define CARD_OPA 224", "lv_obj_set_style_bg_opa(c, CARD_OPA, 0);"):
-            self.assertIn(d, WATCH)
+    def test_alert_text_on_the_card_library(self):   # sheet #38 (+2 px) superseded by ui_card, 13 Dec
+        for f in ("inter_semibold_26", "inter_regular_23", "inter_regular_21"):
+            self.assertIn(f"LV_FONT_DECLARE({f});", UICARD)
         cm = (ROOT / "firmware/main/CMakeLists.txt").read_text()
-        self.assertIn('"inter_regular_17.c" "inter_semibold_17.c"', cm)
+        self.assertIn('"inter_regular_23.c" "inter_regular_21.c"', cm)
+        self.assertIn('"ui_card.c" "ui_card_fmt.c"', cm)
 
     def test_test_alerts_are_tagged(self):   # 6:32: tell tests from real alerts
         self.assertIn('static bool is_test_alert(const char *id) { return !strncmp(id, "test-", 5); }', WATCH)
         card = body(WATCH, "static void alert_card(")
-        self.assertIn('if (is_test_alert(w->id)) {', card)
-        self.assertIn('"TEST"', card)
+        self.assertIn('is_test_alert(w->id) ? " \\xc2\\xb7 TEST" : ""', card)   # in the grey line now
         self.assertIn('is_test_alert(s_d.items[i].id) ? "TEST: " : ""', body(WATCH, "static void post_alerts("))
         seed = (ROOT / "tools/seed_test_watches.py").read_text()
         self.assertIn('"id": f"test-a{n}"', seed)   # the seed's ids are what the tag keys on
@@ -163,7 +162,7 @@ class Cards(unittest.TestCase):
     def test_red_shrinks_with_its_slot(self):   # 10:27: red spilled over the cards sliding up
         sh = body(WATCH, "static void slot_h(", "\n}\n")
         self.assertIn("lv_obj_set_height(rv, v);", sh)
-        self.assertIn("LV_MIN(22, v / 2)", sh)
+        self.assertIn("LV_MIN(UI_CARD_RADIUS, v / 2)", sh)
 
     def test_fps_hook(self):
         self.assertIn('if (!strcmp(what, "alertdrag")) { nav_home(); watch_drag_test(); return true; }', NAV)
@@ -353,3 +352,17 @@ class FadeFreedWhenCovered(unittest.TestCase):
         self.assertIn("fade_from = NULL;", b)
         self.assertIn("fade_left = 0;", b)
         self.assertLess(b.index("heap_caps_free(fade_from);"), b.index("continue;"))
+
+
+class BarShadows(unittest.TestCase):
+    """Test sheet #42 (12 Dec): 'no drop shadow present' under the equalizer. The band's shadow
+    falls on the pal's pure black, where it can't show; each white bar now has its own darker
+    purple shadow on the band, drawn before the bars."""
+    def test_each_bar_has_a_shadow(self):
+        src = (ROOT / "firmware/main/sprites.c").read_text()
+        d = src[src.index("static void voice_draw("):]
+        d = d[:d.index("\n}\n")]
+        self.assertIn("for (int pass = 0; pass < 2; pass++)", d)
+        self.assertIn("pass ? white : bar_sh", d)
+        self.assertIn("lv_color_darken(lv_color_hex(SPRITES_VOICE_RGB), V_BAR_SH_DARK)", d)
+        self.assertIn("#define V_BAR_SH_DY   3.0f", src)

@@ -424,6 +424,9 @@ static void voice_band(const vtarget_t *t, float cx, float cy, float R, uint16_t
 }
 
 // cx, cy, R: the circle in the target's own pixels (R = outer edge of the band)
+#define V_BAR_SH_DX   (-1.0f)   // each bar's shadow: 1 px left, 3 px down, the purple ~55% darker
+#define V_BAR_SH_DY   3.0f
+#define V_BAR_SH_DARK 140
 static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
 {
     uint16_t purple = lv_color_to_u16(lv_color_hex(SPRITES_VOICE_RGB));
@@ -446,6 +449,8 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     env += (raw - env) * (1.0f - expf(-dt / (raw > env ? 0.06f : 0.20f)));
     float lvl = env;
     float bar_r = 5.0f;                                   // 10 px dots for the thicker band, round ends
+    float bar_hl[V_FAT];
+    uint16_t bar_sh = lv_color_to_u16(lv_color_darken(lv_color_hex(SPRITES_VOICE_RGB), V_BAR_SH_DARK));
     float maxhl = V_BAND / 2.0f - bar_r - 2.0f;           // stays inside the band
     for (int i = 0; i < V_FAT; i++) {
         // a little per-bar wiggle so equal levels don't look like one block
@@ -459,13 +464,21 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
         }
         float p = pos[i] < 0 ? 0 : pos[i] > 1.15f ? 1.15f : pos[i];
         float hl = 1.0f + p * maxhl * 0.65f / 1.15f;   // ~65% of the old travel
-        float a = V_A1 - (V_A1 - V_A0) * (i + 1.0f) / (V_FAT + 1.0f);
-        float ca = cosf(a), sa = sinf(a);
-        // keep every dot of the bar at least 3 px inside the purple band
-        float rlo = ri + bar_r + 2.0f, rhi = R - bar_r - 2.0f;
-        for (float r = rm - hl; r <= rm + hl; r += 1.0f) {
-            float rr = r < rlo ? rlo : r > rhi ? rhi : r;
-            vdisc(t, cx + rr * ca, cy - rr * sa, bar_r, white);
+        bar_hl[i] = hl;
+    }
+    // each bar's own drop shadow on the purple, then the bars (test sheet #42, 12 Dec: the shadow
+    // under the whole band can't show on the pal's pure black; under each white bar it can)
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < V_FAT; i++) {
+            float a = V_A1 - (V_A1 - V_A0) * (i + 1.0f) / (V_FAT + 1.0f);
+            float ca = cosf(a), sa = sinf(a), hl = bar_hl[i];
+            // keep every dot of the bar at least 3 px inside the purple band
+            float rlo = ri + bar_r + 2.0f, rhi = R - bar_r - 2.0f;
+            float dx = pass ? 0 : V_BAR_SH_DX, dy = pass ? 0 : V_BAR_SH_DY;
+            for (float r = rm - hl; r <= rm + hl; r += 1.0f) {
+                float rr = r < rlo ? rlo : r > rhi ? rhi : r;
+                vdisc(t, cx + rr * ca + dx, cy - rr * sa + dy, pass ? bar_r : bar_r + 1.0f, pass ? white : bar_sh);
+            }
         }
     }
     // no mic badge any more: the arc alone says it's listening (owner, 9 Dec, layout B)

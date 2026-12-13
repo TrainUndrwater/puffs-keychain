@@ -47,6 +47,7 @@ Every screen uses the same touch code; new screens must too.
 - Buttons: `ui_press_add(o)`, or `ui_press_add_then(o, cb, ud)` when the action should wait for the squish (`firmware/main/ui_press.c`). No local press animations.
 - Drags, swipes and flicks: `ui_drag_t` with `ui_drag_begin / move / release`, `ui_drag_velocity`, `ui_drag_past_half`, `ui_drag_project` (`firmware/main/ui_drag.c`), on top of `gesture_physics`. No screen keeps its own finger tracker or projection.
 - Edge swipes over lists (`ui_drag_edge`) are opt-in per screen, with the owner's yes.
+- Cards in any list (alerts, Music Recent and Speakers): `ui_card_create(parent, w)`, then `ui_card_lead` (80 px slot for art or an icon), `ui_card_set_top` (grey 21 px line, left words and right-aligned age), `ui_card_set_main` (Inter Semibold 26, white) and `ui_card_set_sub` (Inter Regular 23, #B4B4B9) (`firmware/main/ui_card.c`). 108 tall, 14 apart, radius 26, rgba(36,36,40,.94). Ages come from `ui_card_age`: the time today, "Yesterday", the weekday within a week, then "Dec 2". Press it with `ui_press_add` or, for cards with their own finger code, `ui_press_squeeze` / `ui_press_reset`. Never `transform_scale` an object with children: LVGL scales a whole layer every frame (janky, and a freeze when PSRAM is short).
 - Host tests check these files directly; device tests drive gestures only through `Device.swipe()` in `tests/device/puffs_device.py`.
 
 ## Test sheet triage

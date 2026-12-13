@@ -33,9 +33,8 @@ class AlertStackTest(unittest.TestCase):
 
     def test_cards_look(self):
         card = body(WATCH, "static void alert_card(", "\n}\n")
-        self.assertIn("box(slot, CARD_W, LV_SIZE_CONTENT, 22, AC_FILL)", card)   # rounded, the mockup grey (10:26)
+        self.assertIn("ui_card_create(slot, CARD_W)", card)   # the shared card (owner approved, 13 Dec)
         self.assertIn("lv_obj_set_style_margin_bottom(slot, CARD_GAP, 0);", card)   # apart (10 px, the mockup)
-        self.assertIn("LV_ALIGN_LEFT_MID", card)                                   # the dot in the middle
         self.assertIn("lv_obj_remove_flag(c, LV_OBJ_FLAG_GESTURE_BUBBLE);", card)  # a drag isn't "close"
         self.assertLessEqual(CARD_W, 466 - 2 * 30)
 

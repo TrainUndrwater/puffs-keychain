@@ -2,6 +2,8 @@
 #include "esp_heap_caps.h"
 
 #define PRESS_IN   220   // of 256: 86%
+#define PRESS_IN_BIG 246  // of 256: 96%, for anything wider than BIG_W (a card): the same feel, less travel
+#define BIG_W      200
 #define PRESS_IN_MS  70
 #define PRESS_OUT_MS 300
 #define THEN_MS    220   // the action waits for the pop
@@ -40,6 +42,13 @@ static void press_anim(lv_obj_t *o, int32_t from, int32_t to, uint32_t ms, lv_an
     lv_anim_start(&a);
 }
 
+// Never transform_scale on an object with children: LVGL then draws it into a layer as big as
+// the card and scales that every frame. On an alert card over the blurred pal that was the
+// janky press (13 Dec), and when PSRAM was short the layer couldn't be had and LVGL retried
+// it forever: the 20 s freeze and restart after an alert swipe (12 Dec 9:56 PM). Only the
+// drawn size changes (press_exec), no layer and no re-layout of the children.
+static int32_t press_in_for(lv_obj_t *o) { return lv_obj_get_width(o) > BIG_W ? PRESS_IN_BIG : PRESS_IN; }
+
 static lv_obj_t *s_held;   // the button squished under the finger now
 
 static void press_cb(lv_event_t *e)
@@ -51,7 +60,7 @@ static void press_cb(lv_event_t *e)
     if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
         ui_haptic_tap();
         s_held = o;
-        press_anim(o, now, PRESS_IN, PRESS_IN_MS, lv_anim_path_ease_out);
+        press_anim(o, now, press_in_for(o), PRESS_IN_MS, lv_anim_path_ease_out);
     } else {
         if (s_held == o) s_held = NULL;
         press_anim(o, now, 256, PRESS_OUT_MS, lv_anim_path_overshoot);
@@ -64,6 +73,15 @@ void ui_press_cancel(void)
     s_held = NULL;
     if (o) press_anim(o, press_now(o) > 0 ? press_now(o) : 256, 256, PRESS_OUT_MS, lv_anim_path_overshoot);
 }
+
+void ui_press_squeeze(lv_obj_t *o, bool in)
+{
+    int32_t now = press_now(o);
+    if (now <= 0) now = 256;
+    if (in) press_anim(o, now, press_in_for(o), PRESS_IN_MS, lv_anim_path_ease_out);
+    else press_anim(o, now, 256, PRESS_OUT_MS, lv_anim_path_overshoot);
+}
+void ui_press_reset(lv_obj_t *o) { lv_anim_delete(o, press_exec); press_exec(o, 256); }
 
 void ui_press_add(lv_obj_t *o)
 {

@@ -4,6 +4,11 @@
 #pragma once
 #include "lvgl.h"
 
+// The squish by hand, for objects with their own finger code (an alert card that can also be
+// dragged): in while pressed, out with the pop; reset puts it at full size at once.
+void ui_press_squeeze(lv_obj_t *o, bool in);
+void ui_press_reset(lv_obj_t *o);
+
 // The squish, for a button whose own CLICKED handler acts at once.
 void ui_press_add(lv_obj_t *o);
 

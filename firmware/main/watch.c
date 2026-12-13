@@ -5,6 +5,7 @@
 // (the header, watch.h, describes how it is used)
 #include "watch.h"
 #include "ui_press.h"
+#include "ui_card.h"
 #include "ui_drag.h"
 #include <stdio.h>
 #include <string.h>
@@ -647,11 +648,7 @@ static void every_cycle_cb(lv_event_t *e)
 // one sideways: it follows the finger over red with a bin; let go past half its width
 // and it flies off, is cleared, and the cards below slide up; under half it springs back.
 #define CARD_W   386   // x 40..426, the mockup's column
-#define CARD_GAP 16   // more room between alerts (owner, 11 Dec 6:31; was the mockup's 10)
-#define CARD_FONT (&inter_regular_22)   // all alert text 2 pt up (owner, 11 Dec 6:31; was 20 and 15)
-#define CARD_HEAD_FONT (&inter_semibold_17)
-#define CARD_TIME_FONT (&inter_regular_17)
-#define CARD_OPA 224   // 88%: the blurred pal shows a little through the cards (6:31)
+#define CARD_GAP UI_CARD_GAP   // the card library's gap (owner approved, 13 Dec; was 16)
 #define COL_DEL  0xFF3B30
 static struct { lv_obj_t *c; lv_point_t p0; int dx; bool h, v; ui_drag_t g; } s_cd;
 static char s_clear_id[24];
@@ -692,7 +689,7 @@ static void slot_h(void *o, int32_t v)
     lv_obj_t *rv = lv_obj_get_child(o, 0);
     if (rv && v < lv_obj_get_height(rv)) {
         lv_obj_set_height(rv, v);
-        lv_obj_set_style_radius(rv, LV_MIN(22, v / 2), 0);
+        lv_obj_set_style_radius(rv, LV_MIN(UI_CARD_RADIUS, v / 2), 0);
         if (v < 40) lv_obj_add_flag(lv_obj_get_child(rv, 0), LV_OBJ_FLAG_HIDDEN);
     }
     lv_obj_set_style_margin_bottom(o, v * CARD_GAP / LV_MAX(1, (int32_t)(intptr_t)lv_obj_get_user_data(o)), 0);
@@ -749,19 +746,9 @@ static void card_fly(lv_obj_t *c, int from, int to, bool gone)
     lv_anim_set_completed_cb(&a, gone ? card_gone : card_back);
     lv_anim_start(&a);
 }
-static void card_scale(void *o, int32_t v) { lv_obj_set_style_transform_scale(o, v, 0); }
-static void card_squeeze(lv_obj_t *c, bool in)   // a tap: in to 95%, then a springy pop back
-{
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, c);
-    lv_anim_set_exec_cb(&a, card_scale);
-    int32_t now = lv_obj_get_style_transform_scale_x(c, 0);
-    lv_anim_set_values(&a, now ? now : 256, in ? 243 : 256);
-    lv_anim_set_duration(&a, in ? 70 : 260);
-    lv_anim_set_path_cb(&a, in ? lv_anim_path_ease_out : lv_anim_path_overshoot);
-    lv_anim_start(&a);
-}
+// a tap squishes the card through ui_press: its drawn size, no scaled layer (13 Dec: the janky
+// press, and the freeze when that layer couldn't be had)
+static void card_squeeze(lv_obj_t *c, bool in) { ui_press_squeeze(c, in); }
 static char s_open_after[24];
 static void card_open_timer(lv_timer_t *t)
 {
@@ -789,8 +776,7 @@ static void card_cb(lv_event_t *e)
             if (LV_ABS(dx) > 12 && LV_ABS(dx) > LV_ABS(dy)) {
                 s_cd.h = true;   // sideways: the card is ours, the list doesn't scroll under it
                 lv_obj_remove_flag(s_list, LV_OBJ_FLAG_SCROLLABLE);
-                lv_anim_delete(c, card_scale);
-                card_scale(c, 256);
+                ui_press_reset(c);
             } else if (LV_ABS(dy) > 12) {
                 s_cd.v = true;   // a scroll of the list
                 card_squeeze(c, false);
@@ -892,17 +878,17 @@ static lv_obj_t *alert_icon(lv_obj_t *parent, const char *type)
     }
     return ic;
 }
-// "7:52 PM" when the clock is set, else "5 min ago"
-static const char *alert_time(int age_min, char *buf, size_t n)
+// the card's age: "7:52 PM" today, "Yesterday", the weekday within a week, then "Dec 2"
+// (ui_card_age); before the clock is set, "5 min ago"
+static const char *alert_age(int age_min, char *buf, size_t n)
 {
     time_t now = time(NULL);
     if (now < 1700000000) return age_text(age_min, buf, n);
     time_t t = now - (time_t)age_min * 60;
-    struct tm tm;
-    localtime_r(&t, &tm);
-    int h = tm.tm_hour % 12;
-    snprintf(buf, n, "%d:%02d %s", h ? h : 12, tm.tm_min, tm.tm_hour < 12 ? "AM" : "PM");
-    return buf;
+    struct tm tw, tn;
+    localtime_r(&t, &tw);
+    localtime_r(&now, &tn);
+    return ui_card_age(&tw, &tn, buf, n);
 }
 static void alert_card(lv_obj_t *parent, const witem_t *w)
 {
@@ -913,51 +899,35 @@ static void alert_card(lv_obj_t *parent, const witem_t *w)
     lv_obj_set_style_margin_bottom(slot, CARD_GAP, 0);
     lv_obj_add_flag(slot, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_flag(slot, LV_OBJ_FLAG_OVERFLOW_VISIBLE);   // the card slides out past it, not cut at its edge
-    lv_obj_t *rv = box(slot, 0, 0, 22, COL_DEL);   // the red pill (reveal_set), first: under the card
+    lv_obj_t *rv = box(slot, 0, 0, UI_CARD_RADIUS, COL_DEL);   // the red pill (reveal_set), first: under the card
     lv_obj_add_flag(rv, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
     lv_obj_t *bin = label(rv, &lv_font_montserrat_28, 0xFFFFFF, LV_SYMBOL_TRASH);
     lv_obj_align(bin, LV_ALIGN_LEFT_MID, 24, 0);
-    lv_obj_t *c = box(slot, CARD_W, LV_SIZE_CONTENT, 22, AC_FILL);
-    lv_obj_set_style_bg_opa(c, CARD_OPA, 0);
+    // the card itself: the shared ui_card (owner approved the card library, 13 Dec)
+    lv_obj_t *c = ui_card_create(slot, CARD_W);
+    lv_obj_set_style_margin_bottom(c, 0, 0);   // the slot keeps the gap: it shrinks it as cards slide up
     lv_obj_remove_flag(c, LV_OBJ_FLAG_GESTURE_BUBBLE);   // a sideways drag is the card's, not "close"
-    lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(c, LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_set_style_transform_pivot_x(c, LV_PCT(50), 0);
     lv_obj_set_style_transform_pivot_y(c, LV_PCT(50), 0);
-    lv_obj_set_style_pad_top(c, 12, 0);
-    lv_obj_set_style_pad_bottom(c, 13, 0);
-    lv_obj_set_style_pad_hor(c, 16, 0);
-    lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(c, 4, 0);   // 4 px under the header
-    int tw = CARD_W - 2 * 16;
-    // header: icon, 8 px, the source; the time at the right
-    lv_obj_t *hd = box(c, tw, 24, 0, 0);
-    lv_obj_set_style_bg_opa(hd, LV_OPA_TRANSP, 0);
-    lv_obj_add_flag(hd, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_OVERFLOW_VISIBLE);
-    lv_obj_t *ic = alert_icon(hd, w->type);
-    lv_obj_align(ic, LV_ALIGN_LEFT_MID, 0, 0);
-    lv_obj_t *src = label(hd, CARD_HEAD_FONT, AC_GREY, alert_source(w));
-    lv_obj_align(src, LV_ALIGN_LEFT_MID, 22 + 8, 0);
-    if (is_test_alert(w->id)) {   // a grey TEST tag after the source (owner, 11 Dec 6:32)
-        lv_obj_update_layout(src);
-        lv_obj_t *tag = box(hd, LV_SIZE_CONTENT, 20, 10, 0x48484A);
-        lv_obj_set_style_pad_hor(tag, 7, 0);
-        lv_obj_add_flag(tag, LV_OBJ_FLAG_EVENT_BUBBLE);
-        lv_obj_remove_flag(tag, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_t *tt = label(tag, &inter_semibold_15, 0xD1D1D6, "TEST");
-        lv_obj_center(tt);
-        lv_obj_align(tag, LV_ALIGN_LEFT_MID, 22 + 8 + lv_obj_get_width(src) + 8, 0);
-    }
-    lv_obj_t *tm = label(hd, CARD_TIME_FONT, AC_GREY, alert_time(w->age, a, sizeof(a)));
-    lv_obj_align(tm, LV_ALIGN_RIGHT_MID, 0, 0);
-    // the words: two lines at most
-    lv_obj_t *q = label(c, CARD_FONT, AC_TEXT, w->question);
-    lv_obj_set_width(q, tw);
-    lv_label_set_long_mode(q, LV_LABEL_LONG_MODE_DOTS);
-    {
-        lv_point_t sz;
-        int lh = lv_font_get_line_height(CARD_FONT);
-        lv_text_get_size(&sz, w->question, CARD_FONT, 0, 0, tw, LV_TEXT_FLAG_NONE);
-        if (sz.y > 2 * lh) lv_obj_set_height(q, 2 * lh);
+    // the lead: the kind's line icon on a soft disc of its colour
+    lv_obj_t *disc = box(ui_card_lead(c), 52, 52, LV_RADIUS_CIRCLE, alert_colour(w->type));
+    lv_obj_set_style_bg_opa(disc, 46, 0);
+    lv_obj_add_flag(disc, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_align(disc, LV_ALIGN_CENTER, 4, 0);
+    lv_obj_t *ic = alert_icon(disc, w->type);
+    lv_obj_center(ic);
+    char src[32];
+    snprintf(src, sizeof(src), "%s%s", alert_source(w), is_test_alert(w->id) ? " \xc2\xb7 TEST" : "");   // the TEST tag (11 Dec 6:32), now in the grey line
+    ui_card_set_top(c, src, alert_age(w->age, a, sizeof(a)));
+    // the words: the title, then the question under it; no title: the question alone
+    const char *title = w->title;
+    if (!strncmp(title, "[TEST] ", 7)) title += 7;
+    if (*title && strcmp(title, w->question)) {
+        ui_card_set_main(c, title);
+        ui_card_set_sub(c, w->question);
+    } else {
+        ui_card_set_main(c, w->question);
     }
     char *id = strdup(w->id);
     lv_obj_set_user_data(c, id);
