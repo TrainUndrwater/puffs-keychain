@@ -97,3 +97,17 @@ class MarginProbe(unittest.TestCase):
         # the pair index for every margin address, as the Kconfig help names them
         k_of = lambda y: y // 2 if y < 8 else 4 + (y - 474) // 2 if y >= 474 else -1
         self.assertEqual([k_of(y) for y in (0, 2, 4, 6, 474, 476, 478)], [0, 1, 2, 3, 4, 5, 6])
+
+
+class EdgeRedrawLog(unittest.TestCase):
+    """13 Dec trace: 0,0-1,33 redrawn ~40 times a second on Music. A one-off build names the objects
+    under it, once a second; off by default."""
+    def test_off_by_default_and_filtered(self):
+        k = (FW / "Kconfig.projbuild").read_text()
+        i = k.index("config PUFFS_EDGE_REDRAW_LOG")
+        self.assertIn("default n", k[i:i + 300])
+        c = (FW / "fbtrace.c").read_text()
+        self.assertIn("if (!a || a->x2 > 1) return;", c)
+        self.assertIn("if (now - last < 1000000) return;", c)
+        self.assertIn("r.x2 - r.x1 < 466 && (r.x1 < 0 || r.x2 < 40)", c)
+        self.assertIn("lv_display_add_event_cb(lv_display_get_default(), edge_cb, LV_EVENT_INVALIDATE_AREA, NULL);", c)

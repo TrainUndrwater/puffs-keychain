@@ -219,6 +219,14 @@ menu "Puffs keychain recorder"
             default 90 if PUFFS_ROTATION_90
             default 270 if PUFFS_ROTATION_270
 
+        config PUFFS_EDGE_REDRAW_LOG
+            bool "Log what keeps redrawing the 2-px strip at the left edge (perf hunt)"
+            default n
+            help
+                A one-off test build: when an area at x 0-1 is marked for redraw, once a
+                second, log the objects under it (class, position, parents) and the screen.
+                The 13 Dec trace saw 0,0-1,33 redrawn ~40 times a second on Music.
+
         config PUFFS_MARGIN_PROBE
             bool "Rotated: paint the rows LVGL never writes in colours (bottom line test)"
             depends on !PUFFS_ROTATION_0

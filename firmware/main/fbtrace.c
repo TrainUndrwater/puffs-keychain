@@ -34,6 +34,7 @@ void fbtrace_probe_rows(uint8_t *luma, const uint8_t *src, int src_stride, int x
 }
 
 #ifndef FBTRACE_HOST
+#include "sdkconfig.h"
 #include "lvgl.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -83,9 +84,59 @@ static void probe_cb(lv_event_t *e)
     if (s_areas_n++ < 8 && n < (int)sizeof(s_areas) - 24)
         snprintf(s_areas + n, sizeof(s_areas) - n, " %d,%d-%d,%d", (int)a->x1, (int)a->y1, (int)a->x2, (int)a->y2);
 }
+#if CONFIG_PUFFS_EDGE_REDRAW_LOG
+#include "esp_timer.h"
+#include "core/lv_obj_class_private.h"
+static const char *cls(const lv_obj_t *o) { const lv_obj_class_t *c = lv_obj_get_class(o); return c && c->name ? c->name : "?"; }
+static int s_edge_n;
+static void edge_walk(lv_obj_t *o, const lv_area_t *a, int depth, int *shown)
+{
+    uint32_t n = lv_obj_get_child_count(o);
+    for (uint32_t i = 0; i < n && *shown < 6; i++) {
+        lv_obj_t *c = lv_obj_get_child(o, i);
+        if (lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN)) continue;
+        lv_area_t r;
+        lv_obj_get_coords(c, &r);
+        // mostly off the left edge or a sliver at it; not the full-width pages and screens
+        if (r.x1 <= 1 && r.x2 - r.x1 < 466 && (r.x1 < 0 || r.x2 < 40) && r.y1 <= a->y2 && r.y2 >= a->y1) {
+            char chain[96] = "";
+            int k = 0;
+            for (lv_obj_t *p = lv_obj_get_parent(c); p && k < 4; p = lv_obj_get_parent(p), k++) {
+                size_t m = strlen(chain);
+                snprintf(chain + m, sizeof(chain) - m, "%s%s", k ? "<" : "", cls(p));
+            }
+            bool anim = lv_anim_get(c, NULL) != NULL;
+            ESP_LOGI("fbtrace", "  edge: %s at %d,%d-%d,%d depth %d%s%s, in %s", cls(c), (int)r.x1, (int)r.y1, (int)r.x2, (int)r.y2,
+                     depth, anim ? ", animating" : "",
+                     lv_obj_check_type(c, &lv_label_class) ? (const char *)" (label)" : "", chain);
+            (*shown)++;
+        }
+        edge_walk(c, a, depth + 1, shown);
+    }
+}
+static void edge_cb(lv_event_t *e)
+{
+    const lv_area_t *a = lv_event_get_param(e);
+    if (!a || a->x2 > 1) return;
+    s_edge_n++;
+    static int64_t last;
+    int64_t now = esp_timer_get_time();
+    if (now - last < 1000000) return;
+    last = now;
+    ESP_LOGI("fbtrace", "edge redraw %d,%d-%d,%d (%d in the last second); screen %p", (int)a->x1, (int)a->y1, (int)a->x2,
+             (int)a->y2, s_edge_n, (void *)lv_screen_active());
+    s_edge_n = 0;
+    int shown = 0;
+    edge_walk(lv_screen_active(), a, 1, &shown);
+    edge_walk(lv_layer_top(), a, 1, &shown);
+}
+#endif
 void fbtrace_probe_start(void)
 {
     lv_display_add_event_cb(lv_display_get_default(), probe_cb, LV_EVENT_FLUSH_START, NULL);
+#if CONFIG_PUFFS_EDGE_REDRAW_LOG
+    lv_display_add_event_cb(lv_display_get_default(), edge_cb, LV_EVENT_INVALIDATE_AREA, NULL);
+#endif
 }
 void fbtrace_probe_log(void)   // display lock held
 {
