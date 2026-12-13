@@ -1161,6 +1161,7 @@ static void vp_fill(void);
 static const lv_area_t s_fold_pill = { VOL_PILL_X1, VOL_PILL_Y1, VOL_PILL_X1 + 345, VOL_PILL_Y1 + 55 };
 static lv_area_t s_fold_from;   // the panel's rect at the start
 static bool s_fold_close, s_fold_bands = true;
+static lv_color_t s_fold_bg;   // the panel's own fill (black, or the flat colour when PSRAM is short): put back after
 static bool s_band_was[NBANDS];  // which backdrop bands were showing (a flat fallback hides them)
 static void vp_bands(bool on)
 {
@@ -1174,7 +1175,7 @@ static void vp_restore(bool open)   // full size again; open: at x 0 with its li
     lv_obj_set_pos(s_vp, 0, 0);
     lv_obj_set_size(s_vp, PAGE_W, 466);
     lv_obj_set_style_radius(s_vp, 0, 0);
-    lv_obj_set_style_bg_color(s_vp, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_color(s_vp, s_fold_bg, 0);
     lv_obj_set_style_opa(s_vp, LV_OPA_COVER, 0);
     lv_obj_t *kids[] = { s_vp_list, s_vp_title, s_vp_fade };
     for (int i = 0; i < 3; i++) hide(kids[i], false);
@@ -1206,6 +1207,7 @@ static void vp_fold(bool close)
 {
     lv_anim_delete(&s_vp_folding, vp_fold_frame);
     gp_spring_stop(&s_vp_x);
+    if (!s_vp_folding) s_fold_bg = lv_obj_get_style_bg_color(s_vp, 0);
     if (s_fold_bands)
         for (int b = 0; b < NBANDS; b++) s_band_was[b] = s_band_img[1][b] && !lv_obj_has_flag(s_band_img[1][b], LV_OBJ_FLAG_HIDDEN);
     int x0 = close ? (int)s_vp_x : 0;   // closing from a drag: from where the finger left it

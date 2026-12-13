@@ -1230,6 +1230,9 @@ class VolumeFold(unittest.TestCase):
         self.assertIn("pill_make(&s_vsl, pg, 346, 56,", self.SRC)                # the constant matches the pill
         self.assertIn("at(s_vsl.pill, 233, 324);", self.SRC)
         self.assertIn('"vol fold: %d frames, avg %d ms, max %d ms"', self.SRC)   # timed on the device
+        # the flat-colour fallback's fill survives a fold (it was put back as black)
+        self.assertIn("if (!s_vp_folding) s_fold_bg = lv_obj_get_style_bg_color(s_vp, 0);", f)
+        self.assertIn("lv_obj_set_style_bg_color(s_vp, s_fold_bg, 0);", self.body("static void vp_restore(bool open)"))
 
     def test_every_close_folds(self):
         d = self.body("static void drag_tick(lv_timer_t *t)")
