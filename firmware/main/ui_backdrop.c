@@ -67,15 +67,15 @@ static void draw_cb(lv_event_t *e)
 
 lv_obj_t *ui_backdrop_create(ui_backdrop_t *b, lv_obj_t *parent, int w)
 {
-    b->w = w;
-    b->box = lv_obj_create(parent);
-    lv_obj_remove_style_all(b->box);
-    lv_obj_set_size(b->box, w, UI_BD_H);
-    lv_obj_set_pos(b->box, 0, 0);
-    lv_obj_remove_flag(b->box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(b->box, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_event_cb(b->box, draw_cb, LV_EVENT_DRAW_MAIN, b);
-    return b->box;
+    lv_obj_t *box = lv_obj_create(parent);
+    lv_obj_remove_style_all(box);
+    lv_obj_set_size(box, w, UI_BD_H);
+    lv_obj_set_pos(box, 0, 0);
+    lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(box, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(box, draw_cb, LV_EVENT_DRAW_MAIN, b);
+    if (!b->box) { b->box = box; b->w = w; } else b->more = box;
+    return box;
 }
 
 bool ui_backdrop_ready(const ui_backdrop_t *b) { return b->tile[0] != NULL; }
@@ -108,5 +108,6 @@ bool ui_backdrop_set(ui_backdrop_t *b, uint32_t tl, uint32_t tr, uint32_t bot, s
                                       .data_size = (uint32_t)(b->w * rows * 2), .data = (const uint8_t *)b->tile[i] };
     }
     lv_obj_invalidate(b->box);
+    if (b->more) lv_obj_invalidate(b->more);
     return true;
 }

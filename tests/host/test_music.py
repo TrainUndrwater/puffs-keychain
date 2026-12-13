@@ -594,7 +594,11 @@ class GradientBackdrop(unittest.TestCase):
     def test_band_memory(self):
         # 11 Dec 1:29: 269 KB of bands left PSRAM's largest block at 112 KB; 4-row band tiles halve it
         import re as _re
-        d = {k: int(v) for k, v in _re.findall(r"#define (BT_ROWS_B|BT_ROWS|BAND_H|GLOW_Y)\s+(\d+)", self.src)}
+        # (13 Dec: the bands moved to the shared library ui_backdrop, same numbers)
+        hdr = (FW / "ui_backdrop.h").read_text()
+        d = {k: int(v) for k, v in _re.findall(r"#define UI_BD_(ROWS_B|ROWS|BAND_H|GLOW_Y)\s+(\d+)", hdr)}
+        d = {"BT_ROWS_B": d["ROWS_B"], "BT_ROWS": d["ROWS"], "BAND_H": d["BAND_H"], "GLOW_Y": d["GLOW_Y"]}
+        self.assertEqual(d, {"BT_ROWS_B": 4, "BT_ROWS": 8, "BAND_H": 8, "GLOW_Y": 184})
         nb = (466 - d["GLOW_Y"] + d["BAND_H"] - 1) // d["BAND_H"]
         total = 466 * 2 * (d["BT_ROWS"] + nb * d["BT_ROWS_B"])
         self.assertLess(total, 145 * 1024, total)
@@ -606,12 +610,15 @@ class GradientBackdrop(unittest.TestCase):
         # a reopen costs what the first open did
         tint = self.body("static void backdrop_tint(")
         free = self.body("static void bands_free(void)")
-        self.assertIn("if (!s_bands[b] && !(s_bands[b] = heap_caps_malloc(", tint)   # only what's missing
-        self.assertIn("heap_caps_free(s_bands[b]);", free)
-        self.assertIn("s_bands[b] = NULL;", free)
-        self.assertIn("lv_image_cache_drop(&s_band_dsc[b]);", free)
+        lib = (FW / "ui_backdrop.c").read_text()   # 13 Dec: the bands are the shared library's
+        self.assertIn("ui_backdrop_set(&s_bd, tl, tr, bot, 0)", tint)
+        self.assertIn("if (!b->tile[i] && !(b->tile[i] = heap_caps_malloc(", lib)   # only what's missing
+        self.assertIn("ui_backdrop_free(&s_bd);", free)
+        self.assertIn("heap_caps_free(b->tile[i]);", lib)
+        self.assertIn("b->tile[i] = NULL;", lib)
+        self.assertIn("lv_image_cache_drop(&b->dsc[i]);", lib)
         self.assertIn("bands_free();", self.body("void music_hidden(void)"))
-        self.assertIn("if (!s_bands[0]) backdrop_tint(NULL, 0);", self.body("void music_shown(void)"))
+        self.assertIn("if (!ui_backdrop_ready(&s_bd)) backdrop_tint(NULL, 0);", self.body("void music_shown(void)"))
         self.assertIn("PSRAM free", self.body("void music_shown(void)"))      # logged at each open
         self.assertIn("PSRAM free", self.body("void music_hidden(void)"))     # and close
 
@@ -619,11 +626,12 @@ class GradientBackdrop(unittest.TestCase):
         # no see-through layer over the screen (a full blend every swiped frame: 15 fps, 1:17)
         for gone in ("ARGB8888", "music_glow_tile", "s_gl_img", "bg_opa(s_glow"):
             self.assertNotIn(gone, self.src, gone)
-        self.assertIn(".cf = LV_COLOR_FORMAT_RGB565", self.body("static void backdrop_tint("))
-        self.assertIn("lv_image_set_inner_align(o, LV_IMAGE_ALIGN_TILE);", self.body("static void glow_init("))
-        self.assertNotIn("lv_image_set_scale", self.body("static void glow_init("))
+        lib = (FW / "ui_backdrop.c").read_text()   # 13 Dec: drawn by the shared library, still opaque and unscaled
+        self.assertIn("ui_backdrop_create(&s_bd, par, PAGE_W)", self.body("static void glow_init("))
+        self.assertIn(".cf = LV_COLOR_FORMAT_RGB565", lib)
+        self.assertNotIn("lv_image_set_scale", lib)
         self.assertIn("bands_free();", self.body("void music_hidden(void)"))       # Pals gets the room back
-        self.assertIn("if (!s_bands[0]) backdrop_tint(NULL, 0);", self.body("void music_shown(void)"))
+        self.assertIn("if (!ui_backdrop_ready(&s_bd)) backdrop_tint(NULL, 0);", self.body("void music_shown(void)"))
 
     def test_cache_keeps_one(self):
         self.assertIn("#define PC_KEEP  1 ", self.src)
@@ -802,7 +810,7 @@ class FlatWhenMemoryShort(unittest.TestCase):
         t = src[src.index("static void backdrop_tint("):]
         t = t[:t.index("\n}\n")]
         self.assertIn("music_bands_fit(free_now, all, BANDS_FLOOR)", t)
-        self.assertLess(t.index("music_bands_fit("), t.index("heap_caps_malloc("))
+        self.assertLess(t.index("music_bands_fit("), t.index("ui_backdrop_set("))
         self.assertIn('"backdrop: flat colour', t)
         self.assertIn("#define BANDS_FLOOR (300 * 1024)", src)
 

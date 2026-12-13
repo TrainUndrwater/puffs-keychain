@@ -16,7 +16,7 @@ NAV = (MAIN / "nav.c").read_text()
 class UiBackdrop(unittest.TestCase):
     def test_bands_are_plain_copies(self):
         # one object copies each row from its band's small tile straight onto the strip
-        self.assertIn("lv_obj_add_event_cb(b->box, draw_cb, LV_EVENT_DRAW_MAIN, b);", LIB)
+        self.assertIn("lv_obj_add_event_cb(box, draw_cb, LV_EVENT_DRAW_MAIN, b);", LIB)
         self.assertIn("lv_memcpy(d, src, (size_t)(c.x2 - c.x1 + 1) * 2);", LIB)
         self.assertIn("(by - band_y(i)) % band_rows(i)", LIB)                      # the tile repeats down its band
         self.assertIn("CONFIG_LV_OS_NONE=y", (ROOT / "firmware/sdkconfig.defaults").read_text())   # nothing still drawing behind it
@@ -25,12 +25,14 @@ class UiBackdrop(unittest.TestCase):
         self.assertNotIn("lv_image_create", LIB)
         self.assertIn("music_band_tile(tl, tr, bot, b->tile[i], b->w, rows, band_y(i), i ? UI_BD_BAND_H : rows, UI_BD_H, UI_BD_GLOW_Y);", LIB)
 
-    def test_same_geometry_as_music(self):
+    def test_music_uses_it(self):
         music = (MAIN / "music.c").read_text()
-        for mine, theirs in (("UI_BD_ROWS", "BT_ROWS"), ("UI_BD_ROWS_B", "BT_ROWS_B"), ("UI_BD_BAND_H", "BAND_H"), ("UI_BD_GLOW_Y", "GLOW_Y")):
-            a = re.search(rf"#define {mine}\s+(\d+)", HDR).group(1)
-            b = re.search(rf"#define {theirs}\s+(\d+)", music).group(1)
-            self.assertEqual(a, b, mine)
+        self.assertIn("ui_backdrop_create(&s_bd, par, PAGE_W)", music)
+        self.assertIn("ui_backdrop_set(&s_bd, tl, tr, bot, 0)", music)
+        self.assertNotIn("music_band_tile(", music)          # one copy of the band drawing, in the library
+        self.assertIn("else b->more = box;", LIB)           # Music's second view (the Volume panel)
+        for k, v in (("UI_BD_ROWS", 8), ("UI_BD_ROWS_B", 4), ("UI_BD_BAND_H", 8), ("UI_BD_GLOW_Y", 184)):   # Music's numbers of 11 Dec
+            self.assertEqual(int(re.search(rf"#define {k}\s+(\d+)", HDR).group(1)), v, k)
 
     def test_memory(self):
         d = {k: int(v) for k, v in re.findall(r"#define (UI_BD_ROWS_B|UI_BD_ROWS|UI_BD_BAND_H|UI_BD_GLOW_Y)\s+(\d+)", HDR)}

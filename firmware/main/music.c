@@ -28,6 +28,7 @@
 #include "sonos_direct.h"
 #include "sonos_parse.h"
 #include "storage.h"
+#include "ui_backdrop.h"
 #include "ui_cache.h"
 #include "sdkconfig.h"
 
@@ -784,53 +785,29 @@ static bool s_bg_have;     // the gradient has the cover's colours
 // LVGL's own gradients banded in RGB565 ("too blocky", 1:07), and a see-through glow over the whole
 // screen cost every swiped frame a full blend (15 fps, 1:17). So it's opaque bands of small
 // dithered tiles (music_band_tile), unscaled: every frame a plain copy, nothing hidden while
-// moving. The top (no glow) is one 8-row tile LVGL repeats; below, each 8-row band repeats its own
-// 4-row tile once (the dither's period), standing for the band's middle: off by 2 rows at most,
-// a quarter of a red step (16-row bands on 8-row tiles left a 16 px sawtooth of a green step; 4-row
-// tiles halve the memory of 8-row ones, 11 Dec 1:29). ~138 KB in 4-7 KB pieces while Music is
-// open, freed when it closes. No cover: a quiet default.
-#define BT_ROWS    8     // the top's tile: the screen's width x 8 rows, RGB565 (7 KB)
-#define BT_ROWS_B  4     // a band's tile: x 4 rows (3.6 KB)
-#define BAND_H     8     // the bands below the glow's start
-#define GLOW_Y     184   // where the bottom colour starts rising (~40%, a multiple of 8)
-#define NBANDS     (1 + (466 - GLOW_Y + BAND_H - 1) / BAND_H)   // the top (no glow) + the rest
+// moving. Since 13 Dec the bands live in the shared library ui_backdrop (the chat uses it too,
+// owner 13 Dec): the same tiles and geometry, see ui_backdrop.h. ~138 KB in 4-7 KB pieces while
+// Music is open, freed when it closes. No cover: a quiet default.
 #define BACK_PCT   65    // the colours' brightness
 #define BACK_DEF_TL  0x2C3448   // with no cover
 #define BACK_DEF_TR  0x3A2C44
 #define BACK_DEF_BOT 0x1E3A44
-static uint16_t *s_bands[NBANDS];   // a tile each, separate small pieces (no big block needed)
-static lv_image_dsc_t s_band_dsc[NBANDS];
-static lv_obj_t *s_band_img[2][NBANDS];   // [0] behind the pages, [1] behind the Volume panel
-static int band_y(int b) { return b ? GLOW_Y + (b - 1) * BAND_H : 0; }
-static int band_rows(int b) { return b ? BT_ROWS_B : BT_ROWS; }
-static int band_h(int b) { int y = band_y(b), e = b ? y + BAND_H : GLOW_Y; return (e < 466 ? e : 466) - y; }
-static void glow_init(lv_obj_t *par, int w)   // the band images, made once with the panel
+static ui_backdrop_t s_bd;        // one set of bands,
+static lv_obj_t *s_bd_box[2];     // seen [0] behind the pages and [1] behind the Volume panel
+static void glow_init(lv_obj_t *par, int w)   // the backdrop's view, made once with the panel
 {
-    for (int b = 0; b < NBANDS; b++) {
-        lv_obj_t *o = s_band_img[w][b] = lv_image_create(par);
-        lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_size(o, PAGE_W, band_h(b));
-        lv_obj_set_pos(o, 0, band_y(b));
-        lv_image_set_inner_align(o, LV_IMAGE_ALIGN_TILE);
-        hide(o, true);
-    }
+    s_bd_box[w] = ui_backdrop_create(&s_bd, par, PAGE_W);
 }
 #define BANDS_FLOOR (300 * 1024)   // PSRAM left free after the bands, or a flat colour instead
 static void bands_free(void)   // Music closing: Pals needs the room
 {
-    for (int b = 0; b < NBANDS; b++) {
-        for (int w = 0; w < 2; w++) if (s_band_img[w][b]) { lv_image_set_src(s_band_img[w][b], NULL); hide(s_band_img[w][b], true); }
-        if (!s_bands[b]) continue;
-        lv_image_cache_drop(&s_band_dsc[b]);
-        heap_caps_free(s_bands[b]);
-        s_bands[b] = NULL;
-    }
+    for (int w = 0; w < 2; w++) if (s_bd_box[w]) hide(s_bd_box[w], true);
+    ui_backdrop_free(&s_bd);
 }
 static void backdrop_tint(const uint16_t *px, int n)   // the cover's colours, or NULL: a quiet default
 {
-    bool fresh = !s_bands[0];
-    size_t all = 0;
-    for (int b = 0; b < NBANDS; b++) all += (size_t)PAGE_W * band_rows(b) * 2;
+    bool fresh = !ui_backdrop_ready(&s_bd);
+    size_t all = ui_backdrop_bytes(PAGE_W);
     bool art = px && n >= 4;   // no cover yet: slate and plum, never plain black (owner, 1:11)
     uint32_t tl = art ? music_region_avg(px, n, 0, n / 2, 0, n / 2, BACK_PCT) : BACK_DEF_TL;
     uint32_t tr = art ? music_region_avg(px, n, n / 2, n, 0, n / 2, BACK_PCT) : BACK_DEF_TR;
@@ -850,31 +827,15 @@ static void backdrop_tint(const uint16_t *px, int n)   // the cover's colours, o
         }
         return;
     }
-    for (int b = 0; b < NBANDS; b++)
-        if (!s_bands[b] && !(s_bands[b] = heap_caps_malloc((size_t)PAGE_W * band_rows(b) * 2, MALLOC_CAP_SPIRAM))) {
-            ESP_LOGW(TAG, "backdrop: no room for the bands");
-            bands_free();
-            return;   // the panel's own black
-        }
-    if (fresh) ESP_LOGI(TAG, "backdrop: %d bands, %u KB; PSRAM free %u KB, largest %u KB", NBANDS, (unsigned)(all / 1024),
+    if (!ui_backdrop_set(&s_bd, tl, tr, bot, 0)) {   // only what's missing is allocated
+        ESP_LOGW(TAG, "backdrop: no room for the bands");
+        bands_free();
+        return;   // the panel's own black
+    }
+    if (fresh) ESP_LOGI(TAG, "backdrop: %d bands, %u KB; PSRAM free %u KB, largest %u KB", UI_BD_NBANDS, (unsigned)(all / 1024),
                         (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                         (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
-    for (int b = 0; b < NBANDS; b++) {
-        uint16_t *t = s_bands[b];
-        lv_image_cache_drop(&s_band_dsc[b]);
-        int rows = band_rows(b);
-        music_band_tile(tl, tr, bot, t, PAGE_W, rows, band_y(b), b ? BAND_H : rows, 466, GLOW_Y);
-        s_band_dsc[b] = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = PAGE_W,
-                                                      .h = (uint32_t)rows, .stride = PAGE_W * 2 },
-                                          .data_size = (uint32_t)(PAGE_W * rows * 2), .data = (const uint8_t *)t };
-        for (int w = 0; w < 2; w++) {
-            lv_obj_t *o = s_band_img[w][b];
-            if (!o) continue;
-            lv_image_set_src(o, &s_band_dsc[b]);
-            hide(o, false);
-            lv_obj_invalidate(o);
-        }
-    }
+    for (int w = 0; w < 2; w++) if (s_bd_box[w]) hide(s_bd_box[w], false);
 }
 
 static void strip_apply(void *o, int32_t v)
@@ -1958,7 +1919,7 @@ void music_build(lv_obj_t *panel)
 void music_shown(void)
 {
     s_snz.on = false;   // opened by hand: home again while it plays
-    if (!s_bands[0]) backdrop_tint(NULL, 0);   // the bands again (freed on close), till the cover comes
+    if (!ui_backdrop_ready(&s_bd)) backdrop_tint(NULL, 0);   // the bands again (freed on close), till the cover comes
     gp_spring_stop(&s_off);
     s_cur = PG_NOW;   // it always opens on Now playing
     strip_apply(NULL, -PAGE_W * PG_NOW);
