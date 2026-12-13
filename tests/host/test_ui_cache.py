@@ -92,7 +92,8 @@ class UiCache(unittest.TestCase):
     def test_no_draw_thread_and_psram_only(self):
         self.assertIn("CONFIG_LV_OS_NONE=y", (ROOT / "firmware/sdkconfig.defaults").read_text())
         src = (MAIN / "ui_cache.c").read_text()
-        self.assertNotIn("MALLOC_CAP_INTERNAL", src)
+        self.assertNotIn("malloc(", src.replace("heap_caps_malloc(", "").replace("heap_caps_realloc(", ""))
+        self.assertEqual(src.count("MALLOC_CAP_INTERNAL"), 2)   # only read: how much is free, for the yield rule
         self.assertIn("EXT_RAM_BSS_ATTR uc_row_t s_row", src)   # the table itself is in PSRAM too
         self.assertIn("UC_FLOOR", src)
 
@@ -124,6 +125,41 @@ class WhyNot(unittest.TestCase):
     def test_only_in_the_measurement_build(self):
         i = self.SRC.index("void ui_cache_why(void)")
         self.assertIn("#if CONFIG_PUFFS_PERF_SERIAL", self.SRC[i - 200:i])
+
+
+class YieldsToAsks(unittest.TestCase):
+    """13 Dec, beta build in real use (voice asks on battery): black chat backdrop, slow replies,
+    a restart. The pictures are given back while an ask is in flight or memory is short."""
+    SRC = (Path(__file__).resolve().parents[2] / "firmware/main/ui_cache.c").read_text()
+
+    def test_rule(self):
+        import subprocess, tempfile
+        d = tempfile.mkdtemp()
+        (Path(d) / "t.c").write_text("#include <stdio.h>\n#define PUFFS_BLEND_HOST_TEST\n#include \"ui_cache_logic.h\"\n"
+            "int main(void){printf(\"%d%d%d%d\", uc_must_yield(true, 2000000, 60000), uc_must_yield(false, 2000000, 60000),"
+            "uc_must_yield(false, 200000, 60000), uc_must_yield(false, 2000000, 20000));return 0;}")
+        subprocess.check_call(["cc", "-I", str(MAIN), "-I", str(MAIN / "lvfast"), "-o", str(Path(d) / "t"), str(Path(d) / "t.c")])
+        self.assertEqual(subprocess.check_output([str(Path(d) / "t")]).decode(), "1011")
+
+    def test_the_check_obeys_it(self):
+        self.assertIn("bool yield = uc_must_yield(talk_busy(), ps_free, int_free), off = s_off || yield;", self.SRC)
+        self.assertIn("if (off) { drop(r, true); continue; }", self.SRC)   # every picture goes back
+        self.assertIn("    if (off) return;\n    // 2. rows that have settled", self.SRC)   # and none is made
+        self.assertIn('"giving the pictures back (a voice ask)"', self.SRC)   # with the memory figures, in the log
+
+
+class OffUnlessAsked(unittest.TestCase):
+    """13 Dec: in real use (streamed replies, voice asks) the beta build showed overlapping
+    bubbles, a black backdrop and a restart; none of that was in our runs. Until a run with real
+    streamed replies has passed, the pictures are off: plain LVGL drawing, unless a build asks."""
+    def test_switch(self):
+        k = (Path(__file__).resolve().parents[2] / "firmware/main/Kconfig.projbuild").read_text()
+        i = k.index("config PUFFS_ROW_PICTURES")
+        self.assertIn("default n", k[i:i + 400])
+        src = (Path(__file__).resolve().parents[2] / "firmware/main/ui_cache.c").read_text()
+        self.assertIn("#if CONFIG_PUFFS_ROW_PICTURES\nstatic bool s_off;\n#else\nstatic bool s_off = true;", src)
+        self.assertNotIn("PUFFS_ROW_PICTURES", (Path(__file__).resolve().parents[2] / "firmware/sdkconfig.defaults").read_text())
+        self.assertIn("CONFIG_PUFFS_ROW_PICTURES=y", (Path(__file__).resolve().parents[2] / "firmware/config/perf-row-pictures.cfg").read_text())
 
 if __name__ == "__main__":
     unittest.main()

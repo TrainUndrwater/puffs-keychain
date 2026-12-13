@@ -32,6 +32,7 @@
 // the screen go first; pictures of deleted rows and of lists off screen for a few seconds are
 // freed, and when PSRAM is low nothing is pictured (rows just draw the old way).
 #include "ui_cache.h"
+#include "esp_log.h"
 #include "core/lv_obj_class_private.h"
 #include <stdio.h>
 #include "sdkconfig.h"
@@ -77,7 +78,14 @@ static int32_t s_list_x[UC_LISTS];
 static EXT_RAM_BSS_ATTR uc_row_t s_row[UC_ROWS];
 static uc_pend_t s_pend[UC_PEND];
 static size_t s_bytes;
-static bool s_hooked, s_busy, s_full, s_off;
+static bool s_hooked, s_busy, s_full, s_yield;
+// Off unless the build asks (config/perf-row-pictures.cfg): see the Kconfig help. A measurement
+// build can still switch it at run time (serial "rowcache 1").
+#if CONFIG_PUFFS_ROW_PICTURES
+static bool s_off;
+#else
+static bool s_off = true;
+#endif
 static int64_t s_last_make;
 static uint32_t s_made, s_dropped, s_refused, s_make_ms, s_slow_draws, s_inexact;
 #define UC_BAD 24
@@ -493,13 +501,24 @@ static void check(bool in_frame)
 {
     if (s_busy) return;
     int64_t now = esp_timer_get_time() / 1000 + 1;
+    // a voice ask in flight, or a short heap: everything is given back (ui_cache_logic.h)
+    extern bool talk_busy(void);
+    size_t ps_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), int_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    bool yield = uc_must_yield(talk_busy(), ps_free, int_free), off = s_off || yield;
+    if (yield != s_yield) {
+        s_yield = yield;
+        ESP_LOGI("ui_cache", "%s: PSRAM free %u KB (largest %u KB), internal free %u KB (lowest %u KB); %u KB of pictures",
+                 yield ? (talk_busy() ? "giving the pictures back (a voice ask)" : "giving the pictures back (memory short)") : "pictures allowed again",
+                 (unsigned)(ps_free / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024), (unsigned)(int_free / 1024),
+                 (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(s_bytes / 1024));
+    }
     // 1. pictures whose row changed (those on or near the screen: the others are not drawn,
     //    and are looked at again before they are), and pictures of lists long off screen
     for (int i = 0; i < UC_ROWS; i++) {
         uc_row_t *r = &s_row[i];
         if (!r->row) continue;
         uint32_t sig;
-        if (s_off) { drop(r, true); continue; }
+        if (off) { drop(r, true); continue; }
         if (!lv_obj_is_visible(r->list)) {
             if (!r->hidden_since) r->hidden_since = now;
             else if (now - r->hidden_since > UC_HIDDEN_MS) drop(r, true);
@@ -509,7 +528,7 @@ static void check(bool in_frame)
         if (!near_list(r->list, r->row)) continue;
         if (find_host(r->row) != r->host || !row_sig(r->host, true, &sig) || sig != r->sig) drop(r, true);
     }
-    if (s_off) return;
+    if (off) return;
     // 2. rows that have settled: one picture at a time
     bool made = false, may = !in_frame || now - s_last_make >= UC_GAP_MS;
     for (int li = 0; li < UC_LISTS && !made; li++) {

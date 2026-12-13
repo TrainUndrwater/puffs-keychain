@@ -10,6 +10,8 @@
 //   MIX   pixels with their own alpha        (count words, then count bytes padded to a word)
 // Drawing mixes exactly as LVGL does: lv_color_16_16_mix(colour, what is there, alpha).
 #pragma once
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include "puffs_blend.h"
@@ -150,4 +152,14 @@ static inline void uc_decode_line(const uint16_t *op, uint16_t *col, uint8_t *al
         }
         x += n;
     }
+}
+
+// The pictures are a convenience and must never compete with a voice ask or a short heap
+// (owner, 13 Dec, beta build in real use: black chat backdrop, slow replies, a restart). While
+// this says true every picture is given back and none is made; rows draw themselves.
+#define UC_YIELD_PS  (300 * 1024)   // free PSRAM under this
+#define UC_YIELD_INT (24 * 1024)    // free internal RAM under this
+static inline bool uc_must_yield(bool ask_in_flight, size_t ps_free, size_t int_free)
+{
+    return ask_in_flight || ps_free < UC_YIELD_PS || int_free < UC_YIELD_INT;
 }

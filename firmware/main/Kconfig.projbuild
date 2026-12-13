@@ -190,6 +190,14 @@ menu "Puffs keychain recorder"
             int "Experiment: the panel's TE (sync) line, -1 = not used"
             default -1
             range -1 48
+        config PUFFS_ROW_PICTURES
+            bool "Draw each settled chat bubble, alert card and Music row once and replay its picture"
+            default n
+            help
+                ui_cache.c. Chat scrolls about 15 ms a frame faster with it. Off since 13 Dec:
+                in real use (replies streaming word by word, voice asks, a full afternoon) the
+                beta build showed overlapping bubbles and restarted once, and none of that was
+                in the test runs. Turn on only in a build that is then run with real replies.
         config PUFFS_LCD_TE_WAIT
             bool "Against tearing: hold a frame's first strip while the panel's scan would cross it (TE, GPIO13)"
             default n
