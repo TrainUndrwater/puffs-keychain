@@ -154,10 +154,14 @@ static RTC_NOINIT_ATTR char s_froze_in[24];
 static RTC_NOINIT_ATTR uint32_t s_froze_magic, s_froze_ms;
 static RTC_NOINIT_ATTR char s_froze_holder[16];         // the display lock's holder then ("" none of ours)
 static RTC_NOINIT_ATTR uint32_t s_froze_held_ms, s_froze_pc;
+static volatile uint32_t s_frames_total;   // every render that drew something, never reset
 static void stall_check(void *arg)
 {
     static int64_t reported;
+    static uint32_t frames_at;   // frames drawn when the loop last came round
+    static int64_t frames_for;
     int64_t at = s_loop_at, now = esp_timer_get_time();
+    if (frames_for != at) { frames_for = at; frames_at = s_frames_total; }
     if (at && now - at > 2000000 && reported != at) {
         reported = at;
         ESP_EARLY_LOGW(TAG, "main loop stalled %d ms in '%s'", (int)((now - at) / 1000), (const char *)s_stage);
@@ -175,6 +179,8 @@ static void stall_check(void *arg)
         s_froze_magic = 0xF20CE;
         ESP_EARLY_LOGE(TAG, "frozen %d s in '%s': restarting; display lock: '%s' for %u ms from 0x%08x",
                        (int)((now - at) / 1000000), s_froze_in, s_froze_holder, (unsigned)s_froze_held_ms, (unsigned)s_froze_pc);
+        // many frames = the screen was alive and the loop was kept from the lock; 0 = LVGL itself stuck
+        ESP_EARLY_LOGE(TAG, "LVGL drew %u frames while the loop was stuck", (unsigned)(s_frames_total - frames_at));
         esp_backtrace_print_all_tasks(16);   // every task's stack on serial (decode with addr2line)
         esp_restart();
     }
@@ -215,7 +221,6 @@ static void rest_show(bool on)   // display lock held
 // same way, but after 2 s write down that the lock was busy and whether LVGL was
 // still drawing (busy = contention; not drawing = the LVGL side stuck), so the
 // card's events.log says over Wi-Fi what the USB log would have.
-static volatile uint32_t s_frames_total;   // every render that drew something, never reset
 // It gives up after 2 s and the step is tried again on the next pass, so the loop
 // (buttons, Wi-Fi, the mic) keeps going; only if the lock stays busy 20 s in a row
 // does it restart, as the freeze guard would, saying why.

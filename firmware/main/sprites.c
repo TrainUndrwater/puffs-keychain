@@ -5,6 +5,7 @@
 #include "nvs.h"
 #include <math.h>
 #include "sprites.h"
+#include "lock_fair_logic.h"
 #include "esp_random.h"
 #include <sys/stat.h>
 #include "vplay.h"
@@ -1038,7 +1039,12 @@ static void player_task(void *arg)
         slot ^= 1;
         frame++;
         TickType_t period = pdMS_TO_TICKS(h.loop_ms / h.frames);
-        vTaskDelayUntil(&t0, period ? period : 1);   // if the card is slow, it just plays slower
+        // if the card or the drawing is slow, it just plays slower: behind, it lets a tick pass
+        // before it wants the display lock again and counts from now (lock_fair_logic.h)
+        if (pal_frame_behind(xTaskDelayUntil(&t0, period ? period : 1) == pdTRUE)) {
+            vTaskDelay(1);
+            t0 = xTaskGetTickCount();
+        }
     }
 }
 
