@@ -18,6 +18,7 @@
 #include "esp_netif.h"
 #include "esp_event.h"
 #include "esp_http_server.h"
+#include "fbtrace.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "mdns.h"
@@ -859,6 +860,22 @@ static void shot_strip(lv_obj_t *scr, lv_draw_buf_t *buf, int32_t w, int32_t y0,
 static esp_err_t h_screen(httpd_req_t *req)
 {
     if (!authorized(req)) return ESP_OK;
+    char fbq[4];
+    if (query_value(req, "fb", fbq, sizeof(fbq)) && fbq[0] == '1') {   // what was flushed (fbtrace.h)
+        const uint16_t *fb = fbtrace_buf();
+        if (!fb) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "fbtrace is off");
+        httpd_resp_set_type(req, "application/octet-stream");
+        httpd_resp_set_hdr(req, "X-Width", "466");
+        httpd_resp_set_hdr(req, "X-Height", "466");
+        httpd_resp_set_hdr(req, "X-Stride", "932");
+        httpd_resp_set_hdr(req, "X-Source", "flushed");
+        esp_err_t r = ESP_OK;
+        for (int y = 0; y < 466 && r == ESP_OK; y += 64) {   // sent as it is: it's only ever written by the flush
+            int rows = 466 - y < 64 ? 466 - y : 64;
+            r = httpd_resp_send_chunk(req, (const char *)(fb + (size_t)y * 466), (ssize_t)rows * 932);
+        }
+        return r == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : r;
+    }
     bsp_display_lock(-1);
     lv_obj_t *scr = lv_screen_active();
     int32_t w = lv_obj_get_width(scr), h = lv_obj_get_height(scr);

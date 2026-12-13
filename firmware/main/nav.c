@@ -4,6 +4,7 @@
 #include "ui_press.h"
 #include "ui_drag.h"
 #include "pals_logic.h"
+#include "fbtrace.h"
 #include "ui_fps.h"
 void mem_mark(const char *what);   // main.c: PSRAM audit line
 #include "cJSON.h"
@@ -2498,6 +2499,9 @@ bool nav_show(const char *what)
     if (!strcmp(what, "alerts")) { nav_home(); watch_show_stack(); return true; }
     if (!strcmp(what, "alertdrag")) { nav_home(); watch_drag_test(); return true; }
     if (!strcmp(what, "mem")) { mem_mark("asked"); return true; }
+    if (!strcmp(what, "fbtrace on") || !strcmp(what, "fbtrace off")) {   // read-only: copies what's flushed
+        bsp_display_lock(-1); bool r = fbtrace_set(what[9] == 'n'); bsp_display_unlock(); return r;
+    }
     if (!strncmp(what, "fpsswipe ", 9)) { bsp_display_lock(-1); bool r = ui_fps_swipe(what + 9); bsp_display_unlock(); return r; }
     if (!strncmp(what, "chatscroll", 10)) { bsp_display_lock(-1); chat_scroll_test(atoi(what + 10)); bsp_display_unlock(); return true; }
     bool ok = true;

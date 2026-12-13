@@ -9,10 +9,11 @@ ap = argparse.ArgumentParser()
 ap.add_argument("out")
 ap.add_argument("--host", default="10.0.4.191")
 ap.add_argument("--round", action="store_true", help="black outside the round glass")
+ap.add_argument("--fb", action="store_true", help="what was flushed to the panel (needs show \"fbtrace on\" first)")
 a = ap.parse_args()
 cfg = json.loads(Path("~/.config/puffs/config.json").expanduser().read_text())
 token = os.environ.get("PUFFS_TOKEN") or cfg.get("token", "")
-req = urllib.request.Request(f"http://{a.host}/api/screen", headers={"X-Puffs-Token": token})
+req = urllib.request.Request(f"http://{a.host}/api/screen" + ("?fb=1" if a.fb else ""), headers={"X-Puffs-Token": token})
 try:
     with urllib.request.urlopen(req, timeout=20) as r:
         w, h, st = int(r.headers["X-Width"]), int(r.headers["X-Height"]), int(r.headers["X-Stride"])
