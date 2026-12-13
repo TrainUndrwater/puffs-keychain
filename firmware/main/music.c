@@ -70,7 +70,7 @@ typedef struct { char name[40], line[64], with[40]; bool playing, selected; } mr
 typedef struct { char id[12], title[64], kind[10], service[10], art[16], ago[16], room[32]; bool playing; } mrec_t;
 typedef struct {
     bool ok, shuffle;
-    char room[40], title[80], artist[64], container[64], art[320], state[10], repeat[4], error[64];   // art: an id, or the speaker's link
+    char room[40], title[80], artist[64], container[64], art[320], state[10], repeat[4], error[64], transport[16], scheme[24];   // art: an id, or the speaker's link
     int volume;
     struct { char name[40]; int volume; } mem[MAX_MEMBERS];   // the speakers playing together
     int nmem;
@@ -94,6 +94,7 @@ static volatile bool s_home_idle; // on home (the pal), screen awake: the worker
 static bool s_as_home;            // Music is up as home (music_is_home)
 static music_snooze_t s_snz;        // you left Music yourself: not home till new music (12 Dec 9:47 PM)
 static bool home_wanted(void);
+static bool home_open_wanted(void);
 static void snooze_what(char *w, size_t n);
 static bool playing_now(void);
 static int64_t s_paused_since = -1;   // when the chosen group paused (-1: playing or stopped)
@@ -222,6 +223,8 @@ static void parse_now(const cJSON *n)
     copy_str(w->container, sizeof(w->container), JS(n, "container"));
     copy_str(w->art, sizeof(w->art), JS(n, "art"));
     copy_str(w->state, sizeof(w->state), JS(n, "state"));
+    copy_str(w->transport, sizeof(w->transport), JS(n, "transport"));   // the speakers' own word (direct only)
+    copy_str(w->scheme, sizeof(w->scheme), JS(n, "scheme"));
     copy_str(w->repeat, sizeof(w->repeat), JS(n, "repeat"));
     copy_str(w->error, sizeof(w->error), JS(n, "error"));
     w->shuffle = cJSON_IsTrue(JS(n, "shuffle"));
@@ -1787,7 +1790,7 @@ static bool home_wanted(void);
 // Called by main.c's screen timeout, display lock not held.
 bool music_doze(void)
 {
-    if (!s_d || talk_busy() || !home_wanted()) return false;
+    if (!s_d || talk_busy() || !(s_open ? home_wanted() : home_open_wanted())) return false;   // closed: opens only for music playing
     nav_close_sheets();
     if (s_open) {
         bsp_display_lock(-1);
@@ -1815,7 +1818,29 @@ static void snooze_check(void)   // after each fresh answer
     snooze_what(w, sizeof(w));
     if (music_snooze_update(&s_snz, playing_now(), w)) ESP_LOGI(TAG, "new music (%s): Now playing is home again", w);
 }
-static bool home_wanted(void)   // the chosen group playing (or paused < 5 min), or any room playing
+// Opening Music as home takes music PLAYING right now (owner, 13 Dec 10:14 PM: "music is still
+// loading by default, though nothing is playing"): a group paused hours ago read as "paused" at
+// boot started the 5 paused minutes then, so every boot, flash or failed poll opened Music for
+// 5 minutes. Paused only keeps it up once it's open (home_wanted).
+static bool home_open_wanted(void)
+{
+    const mnow_t *n = &s_d->now;
+    bool others = false;   // a room outside the chosen group playing music
+    for (int i = 0; i < s_d->nr; i++) if (s_d->rooms[i].playing && !s_d->rooms[i].selected) others = true;
+    const char *why;
+    bool open = music_home_open(n->state, n->transport, others, s_snz.on, &why);
+    static char last[96];
+    char now[96];
+    snprintf(now, sizeof(now), "%.30s %.9s %.15s %d", n->room, n->state, n->transport, open);
+    if (strcmp(now, last)) {   // once per change, not every pass
+        snprintf(last, sizeof(last), "%s", now);
+        ESP_LOGI(TAG, "home check: %s state=%s uri=%s -> %s (%s)", *n->room ? n->room : "?", *n->state ? n->state : "?",
+                 *n->scheme ? n->scheme : "?", open ? "open" : "skip", why);
+    }
+    return open;
+}
+static char s_prev_state[10];   // the last state seen (not empty): did it go playing -> paused here?
+static bool home_wanted(void)   // staying: the chosen group playing (or paused < 5 min), or any room playing
 {
     if (s_snz.on) return false;   // you left it: the pal is home till something new plays
     int64_t paused = s_paused_since < 0 ? -1 : now_ms() - s_paused_since;
@@ -1850,10 +1875,10 @@ void music_tick(void)
     bool home = nav_on_home();
     s_home_idle = home && !s_open;
     if (s_snz.on) s_want_open = false;   // waking doesn't bring it back either
-    if (s_want_open || (home && !talk_busy() && home_wanted())) {
+    if (s_want_open || (home && !talk_busy() && home_open_wanted())) {
         bool asked = s_want_open;
         s_want_open = false;
-        if (home && !talk_busy()) {
+        if (home && !talk_busy() && (!asked || home_open_wanted())) {   // a wake's "playing" checked the same way
             if (!asked) ESP_LOGI(TAG, "home: Sonos is playing, Now playing is home");
             nav_open_music();
             s_as_home = true;
@@ -1878,7 +1903,8 @@ void music_tick(void)
         s_d->fresh_now = s_d->fresh_rec = false;
         xSemaphoreGive(s_mu);
         if (fn) {
-            s_paused_since = music_paused_since(s_paused_since, s_d->now.state, now_ms());
+            s_paused_since = music_paused_since(s_paused_since, s_prev_state, s_d->now.state, now_ms());
+            if (*s_d->now.state) snprintf(s_prev_state, sizeof(s_prev_state), "%s", s_d->now.state);
             snooze_check();
             now_fill();
             ctrl_fill();
@@ -1894,7 +1920,8 @@ void music_tick(void)
     }
     else if (s_d->fresh_now) {   // closed: the paused clock still runs (home routing)
         s_d->fresh_now = false;
-        s_paused_since = music_paused_since(s_paused_since, s_d->now.state, now_ms());
+        s_paused_since = music_paused_since(s_paused_since, s_prev_state, s_d->now.state, now_ms());
+            if (*s_d->now.state) snprintf(s_prev_state, sizeof(s_prev_state), "%s", s_d->now.state);
         snooze_check();
     }
     bsp_display_unlock();

@@ -428,6 +428,14 @@ int sd_summary(char *out, size_t n, bool members)
     jkb(&b, "ok", true);
     jkv(&b, "room", z->name);
     jkv(&b, "state", state);
+    jkv(&b, "transport", st);   // PLAYING, TRANSITIONING, PAUSED_PLAYBACK, STOPPED: the home check logs it
+    {
+        char sch[24];
+        snprintf(sch, sizeof(sch), "%s", uri);
+        char *c = strchr(sch, ':');
+        if (c) *c = 0;
+        jkv(&b, "scheme", sch);
+    }
     jkv(&b, "title", title);
     jkv(&b, "artist", artist);
     jkv(&b, "album", album);
