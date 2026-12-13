@@ -5,3 +5,4 @@
 #pragma once
 #include <stdbool.h>
 bool ui_fps_swipe(const char *dir);   // false: unknown direction or one already running
+bool ui_fps_stroke(int x0, int y0, int x1, int y1, int ms);   // one stroke between two points (perf runs)

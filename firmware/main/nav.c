@@ -6,6 +6,7 @@
 #include "pals_logic.h"
 #include "fbtrace.h"
 #include "ui_fps.h"
+#include "perf.h"
 void mem_mark(const char *what);   // main.c: PSRAM audit line
 #include "cJSON.h"
 #include "wake.h"
@@ -2398,6 +2399,7 @@ static int s_st_frames, s_st_steps, s_st_max;
 static lv_timer_t *s_st_timer;
 static lv_obj_t *s_st_hidden[160];
 static int s_st_nhidden, s_st_variant;
+static bool s_st_opaque;   // the sheet was made opaque for this run: put back after
 static void st_hide(lv_obj_t *o)
 {
     if (o && !lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN) && s_st_nhidden < 160) {
@@ -2432,13 +2434,20 @@ static void st_tick(lv_timer_t *t)
         lv_display_t *d = lv_display_get_default();
         lv_display_remove_event_cb_with_user_data(d, st_render_cb, NULL);
         for (int i = 0; i < s_st_nhidden; i++) lv_obj_remove_flag(s_st_hidden[i], LV_OBJ_FLAG_HIDDEN);
-        if (s_st_variant == 1 && !lv_obj_has_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN)) lv_obj_set_style_bg_opa(s_chat_sheet, LV_OPA_TRANSP, 0);
+        if (s_st_opaque && !lv_obj_has_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN)) lv_obj_set_style_bg_opa(s_chat_sheet, LV_OPA_TRANSP, 0);
+        s_st_opaque = false;
         s_st_nhidden = 0;
         ESP_LOGI("nav", "chatscroll %d: %d frames in 4 s (%.1f fps), render avg %d ms, max %d ms, %d steps; "
                  "per frame %.1f flushes, %.1f ms waiting for the panel, %.1f ms in flush calls",
                  s_st_variant, s_st_frames, s_st_frames / 4.0f, s_st_frames ? (int)(s_st_render / 1000 / s_st_frames) : 0, s_st_max, s_st_steps,
                  s_st_frames ? (float)s_st_flushes / s_st_frames : 0, s_st_frames ? s_st_wait / 1000.0f / s_st_frames : 0,
                  s_st_frames ? s_st_flush_t / 1000.0f / s_st_frames : 0);
+        perf_note("{\"k\":\"chatscroll\",\"variant\":%d,\"frames\":%d,\"fps\":%.1f,\"ravg\":%.1f,\"rmax\":%d,\"steps\":%d,"
+                  "\"flushes\":%.1f,\"wait\":%.1f,\"flush\":%.1f,\"rows\":%d,\"scroll_px\":%d}",
+                  s_st_variant, s_st_frames, s_st_frames / 4.0f, s_st_frames ? s_st_render / 1000.0f / s_st_frames : 0, s_st_max, s_st_steps,
+                  s_st_frames ? (float)s_st_flushes / s_st_frames : 0, s_st_frames ? s_st_wait / 1000.0f / s_st_frames : 0,
+                  s_st_frames ? s_st_flush_t / 1000.0f / s_st_frames : 0, (int)lv_obj_get_child_count(s_chat_list),
+                  (int)(lv_obj_get_scroll_top(s_chat_list) + lv_obj_get_scroll_bottom(s_chat_list)));
         lv_timer_delete(t);
         s_st_timer = NULL;
         return;
@@ -2447,7 +2456,8 @@ static void st_tick(lv_timer_t *t)
     lv_obj_scroll_by(s_chat_list, 0, (s_st_steps / 20) % 2 ? -24 : 24, LV_ANIM_OFF);
     s_st_steps++;
 }
-// variant 0: the chat as it is; 1: the floor, nothing but plain black
+// variant 0: the chat as it is; 1: the floor, nothing but plain black;
+// 2: no backdrop picture (plain black sheet); 3: no edge fades; 4: no bubbles
 // (10 Dec: 16.5 fps -> 22 fps with one drawing thread and 48-line strips;
 // the floor is ~48 fps. Hiding the weather card, the text or the tails each
 // changed little: the cost is every object drawn again in every strip.)
@@ -2456,11 +2466,16 @@ static void chat_scroll_test(int variant)
     if (s_st_timer || !s_chat_list) return;
     s_st_variant = variant;
     s_st_nhidden = 0;
-    if (variant == 1) {
+    // 2, 3, 4 hide one thing each (13 Dec): the backdrop picture, the edge fades, the bubbles.
+    // What a variant gains over 0 is what that one thing costs a frame.
+    if (variant == 1 || variant == 2) {
         st_hide(s_chat_bg);
+        s_st_opaque = lv_obj_get_style_bg_opa(s_chat_sheet, 0) != LV_OPA_COVER;
         lv_obj_set_style_bg_opa(s_chat_sheet, LV_OPA_COVER, 0);
-        for (uint32_t i = 0; i < lv_obj_get_child_count(s_chat_list); i++) st_hide(lv_obj_get_child(s_chat_list, i));
     }
+    if (variant == 3) { st_hide(s_chat_fade[0]); st_hide(s_chat_fade[1]); st_hide(s_chat_bfade); }
+    if (variant == 1 || variant == 4)
+        for (uint32_t i = 0; i < lv_obj_get_child_count(s_chat_list); i++) st_hide(lv_obj_get_child(s_chat_list, i));
     s_st_t0 = esp_timer_get_time();
     s_st_render = 0; s_st_frames = 0; s_st_steps = 0; s_st_max = 0; s_st_start = 0;
     s_st_wait = s_st_flush_t = 0; s_st_flushes = 0; s_st_wait0 = s_st_flush0 = 0;
@@ -2515,9 +2530,86 @@ void nav_test_dump(cJSON *o)
 }
 #endif
 
+// Perf runs (13 Dec): made-up exchanges in the open chat so there is something to scroll.
+// In memory only: nothing is saved to the card, "chatseed 0" (or a restart) takes them out.
+static lv_obj_t *s_seed_rows[40];
+static int s_seed_n;
+static void chat_seed(int pairs)
+{
+    if (!s_chat_list) return;
+    uint32_t n = lv_obj_get_child_count(s_chat_list);
+    for (int k = 0; k < s_seed_n; k++)   // only rows still in the list (a new question may have cleared it)
+        for (uint32_t i = 0; i < n; i++)
+            if (lv_obj_get_child(s_chat_list, i) == s_seed_rows[k]) { lv_obj_delete(s_seed_rows[k]); n--; break; }
+    s_seed_n = 0;
+    static const char *you[] = { "What's the weather like on Saturday?", "Remind me what I said about the boat trip", "How long do I boil an egg?" };
+    static const char *pal[] = {
+        "Saturday looks dry and bright, around 14 degrees by the afternoon, with a light wind from the west.",
+        "You said the boat trip needs booking before Friday, and that Sam is bringing the life jackets and the lunch.",
+        "Six minutes for a soft yolk, nine for a firm one. Start timing once the water is back at a rolling boil." };
+    if (pairs > 20) pairs = 20;
+    for (int i = 0; i < pairs; i++) {
+        s_seed_rows[s_seed_n++] = lv_obj_get_parent(lv_obj_get_parent(bubble(you[i % 3], true)));
+        s_seed_rows[s_seed_n++] = lv_obj_get_parent(lv_obj_get_parent(bubble(pal[i % 3], false)));
+    }
+    regroup();
+    scroll_newest();
+}
+
 static void m_show(int page);
 bool nav_show(const char *what)
 {
+    if (what[0] == 'm' && (what[1] == ':' || isdigit((unsigned char)what[1]))) {   // "m:<cmd>", "m3000:<cmd>": that command, every frame timed
+        int ms = what[1] == ':' ? 1500 : atoi(what + 1);
+        const char *cmd = strchr(what, ':');
+        if (!cmd || ms < 100 || ms > 20000) return false;
+        cmd++;
+        bsp_display_lock(-1);
+        bool ok = perf_meter_begin(cmd, ms);
+        bsp_display_unlock();
+        if (!ok) return false;
+        int64_t t0 = esp_timer_get_time();
+        ok = nav_show(cmd);
+        perf_meter_cmd_ms((int)((esp_timer_get_time() - t0) / 1000));
+        return ok;
+    }
+    if (!strcmp(what, "wait")) return true;   // "m2000:wait": meter what is on screen, change nothing
+    if (!strncmp(what, "heap", 4) && (!what[4] || what[4] == ' ')) { perf_heap_report(what[4] ? what + 5 : ""); return true; }
+    if (!strcmp(what, "swapbench")) { perf_swap_bench(); return true; }
+    if (!strncmp(what, "stroke ", 7)) {
+        int x0, y0, x1, y1, ms;
+        if (sscanf(what + 7, "%d %d %d %d %d", &x0, &y0, &x1, &y1, &ms) != 5) return false;
+        bsp_display_lock(-1); bool r = ui_fps_stroke(x0, y0, x1, y1, ms); bsp_display_unlock(); return r;
+    }
+    if (!strncmp(what, "alertseed", 9)) { watch_perf_seed(atoi(what + 9)); return true; }
+    if (!strcmp(what, "alertpos")) { watch_perf_pos(); return true; }
+    if (!strncmp(what, "musicpage ", 10) || !strncmp(what, "musicvol ", 9)) {
+        bsp_display_lock(-1); bool r = music_perf_show(what); bsp_display_unlock(); return r;
+    }
+    if (!strcmp(what, "state")) {   // is someone using it? (ms since the last touch), and what is up
+        bsp_display_lock(-1);
+        uint32_t idle = lv_display_get_inactive_time(NULL);
+        uint32_t rows = s_chat_list ? lv_obj_get_child_count(s_chat_list) : 0;
+        bsp_display_unlock();
+        perf_note("{\"k\":\"state\",\"touch_idle_ms\":%u,\"incognito\":%s,\"chat_open\":%s,\"on_home\":%s,\"panel_open\":%s,"
+                  "\"talk_busy\":%s,\"note_active\":%s,\"light\":%s,\"chat_rows\":%u,\"uptime_s\":%u}",
+                  (unsigned)idle, audio_incognito() ? "true" : "false", nav_chat_open() ? "true" : "false",
+                  nav_on_home() ? "true" : "false", nav_panel_open() ? "true" : "false", talk_busy() ? "true" : "false",
+                  audio_note_active() ? "true" : "false", s_light ? "true" : "false", (unsigned)rows,
+                  (unsigned)(esp_timer_get_time() / 1000000));
+        return true;
+    }
+    if (!strcmp(what, "chatplain 1") || !strcmp(what, "chatplain 0")) {   // the chat on plain black: the same picture every time (checksums)
+        bsp_display_lock(-1);
+        if (s_chat_bg && s_chat_sheet) {
+            bool plain = what[10] == '1';
+            if (plain || !s_chat_bg_px) lv_obj_add_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_style_bg_opa(s_chat_sheet, plain || !s_chat_bg_px ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        }
+        bsp_display_unlock();
+        return true;
+    }
+    if (!strncmp(what, "chatseed", 8)) { bsp_display_lock(-1); chat_seed(atoi(what + 8)); bsp_display_unlock(); return true; }
     if (!strcmp(what, "chatcard")) {   // the newest weather card's last rows in view
         bsp_display_lock(-1);
         for (int i = (int)lv_obj_get_child_count(s_chat_list) - 1; i >= 0; i--) {

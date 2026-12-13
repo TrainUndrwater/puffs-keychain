@@ -4,6 +4,7 @@
 // Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (-B). See docs/MILESTONES.md.
 #include <stdio.h>
 #include "esp_heap_caps.h"
+#include "perf.h"
 #include "esp_system.h"
 #include "display/lv_display_private.h"   // FPS label position
 #include "freertos/FreeRTOS.h"
@@ -552,6 +553,7 @@ void app_main(void)
     const esp_timer_create_args_t wd = { .callback = stall_check, .name = "stall" };
     esp_timer_handle_t wdh;
     if (esp_timer_create(&wd, &wdh) == ESP_OK) esp_timer_start_periodic(wdh, 1000000);
+    perf_serial_start();   // measurement builds only (config/perf-serial.cfg)
     for (;;) {
         s_loop_at = esp_timer_get_time();
 #if LV_USE_PERF_MONITOR

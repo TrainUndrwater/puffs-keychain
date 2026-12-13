@@ -4,6 +4,7 @@
 // This file keeps the badge, the posting of alerts into the chat, and the Watching app (manage only).
 // (the header, watch.h, describes how it is used)
 #include "watch.h"
+#include "perf.h"
 #include "ui_press.h"
 #include "ui_card.h"
 #include "ui_drag.h"
@@ -123,8 +124,16 @@ static void copy_str(char *dst, size_t n, const cJSON *j)
     snprintf(dst, n, "%s", cJSON_IsString(j) ? j->valuestring : "");
 }
 
+// Perf runs (13 Dec): made-up alerts ("perf-1", ...) so a tap and a swipe-away can be timed
+// without touching a real one. In memory only; while they are up the bridge's list is not
+// taken in (so a real alert can never slide under the test's finger), and nothing about a
+// "perf-" alert is ever sent to the bridge or spoken. They end by themselves after a minute.
+static int64_t s_perf_until;
+static bool perf_alert(const char *id) { return !strncmp(id, "perf-", 5); }
+
 static void parse_summary(const char *buf)
 {
+    if (now_ms() < s_perf_until) return;
     cJSON *j = cJSON_Parse(buf);
     if (!j) return;
     xSemaphoreTake(s_mu, portMAX_DELAY);
@@ -376,7 +385,7 @@ static void post_alerts(void)
     s_open_alert[0] = 0;
     mark_posted(id);
     ESP_LOGI(TAG, "alert %s posted in Messages", id);
-    post_job(J_SAY, id, "q&chat=1");
+    if (!perf_alert(id)) post_job(J_SAY, id, "q&chat=1");
 }
 
 // Open Messages with one alert in it (a card in the stack, a row in the list)
@@ -688,7 +697,7 @@ static void card_gone(lv_anim_t *a)
             }
         xSemaphoreGive(s_mu);
         ESP_LOGI(TAG, "alert %s swiped away: cleared", s_clear_id);
-        post_job(J_ACT, s_clear_id, "no");
+        if (!perf_alert(s_clear_id)) post_job(J_ACT, s_clear_id, "no");
         s_clear_id[0] = 0;
     }
     // the cards below slide up into its place
@@ -1229,6 +1238,45 @@ void watch_drag_test(void)
         lv_display_add_event_cb(d, dt_render_cb, LV_EVENT_RENDER_READY, NULL);
         s_dt_timer = lv_timer_create(dt_tick, 16, NULL);
     } else ESP_LOGI(TAG, "alertdrag: no card to drag");
+    bsp_display_unlock();
+}
+void watch_perf_seed(int n)   // /api/show "alertseed N": N made-up alerts; 0: the real ones back
+{
+    static const char *type[] = { "mail", "todo", "invite" };
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    if (n > 6) n = 6;
+    if (n > 0) {
+        memset(s_d.items, 0, sizeof(s_d.items));
+        for (int i = 0; i < n; i++) {
+            witem_t *w = &s_d.items[i];
+            snprintf(w->id, sizeof(w->id), "perf-%d", i + 1);
+            snprintf(w->title, sizeof(w->title), "Perf test alert %d", i + 1);
+            snprintf(w->source, sizeof(w->source), "mail");
+            snprintf(w->question, sizeof(w->question), "A made-up alert for the frame-rate run. It asks nothing and is sent nowhere. Reply by Friday?");
+            snprintf(w->type, sizeof(w->type), "%s", type[i % 3]);
+            w->age = 5 + i * 17;
+        }
+        s_d.n = s_d.count = n;
+        s_perf_until = now_ms() + 60000;
+    } else if (s_perf_until) {
+        s_d.n = s_d.count = 0;
+        s_perf_until = 0;
+        s_poll_now = true;   // the bridge's list again
+    }
+    s_d.fresh = true;
+    xSemaphoreGive(s_mu);
+}
+void watch_perf_pos(void)   // /api/show "alertpos": where the first card is (and whether it is a made-up one)
+{
+    bsp_display_lock(-1);
+    lv_obj_t *slot = s_list && s_view == W_LIST && lv_obj_get_child_count(s_list) > 1 ? lv_obj_get_child(s_list, 1) : NULL;
+    lv_obj_t *c = slot && lv_obj_get_child_count(slot) == 2 ? lv_obj_get_child(slot, 1) : NULL;
+    const char *id = c ? lv_obj_get_user_data(c) : NULL;
+    lv_area_t a = { 0 };
+    if (c) { lv_obj_update_layout(s_list); lv_obj_get_coords(c, &a); }
+    perf_note("{\"k\":\"alertpos\",\"card\":%s,\"perf\":%s,\"cards\":%d,\"x1\":%d,\"y1\":%d,\"x2\":%d,\"y2\":%d}",
+              c ? "true" : "false", id && perf_alert(id) && now_ms() < s_perf_until ? "true" : "false",
+              s_list ? (int)lv_obj_get_child_count(s_list) - 1 : 0, (int)a.x1, (int)a.y1, (int)a.x2, (int)a.y2);
     bsp_display_unlock();
 }
 static void open_alert_stack(void) { close_all(); list_open(3); }   // the badge (owner, 11 Dec 8:13)

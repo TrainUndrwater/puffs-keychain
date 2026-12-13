@@ -52,16 +52,9 @@ static void done_cb(lv_timer_t *t)
     s_done = NULL;
 }
 
-bool ui_fps_swipe(const char *dir)
+static bool stroke_start(const char *name, fps_stroke_t st)
 {
-    static const struct { const char *n; fps_stroke_t s; } k[] = {
-        { "left",  { 400, 233, 70, 233, 220 } }, { "right", { 70, 233, 400, 233, 220 } },
-        { "up",    { 233, 400, 233, 70, 220 } }, { "down",  { 233, 70, 233, 400, 220 } },
-    };
     if (s_done) return false;
-    int i = 0;
-    while (i < 4 && strcmp(k[i].n, dir)) i++;
-    if (i == 4) return false;
     if (!s_in) {
         for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))
             if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER) { s_in = in; break; }
@@ -69,14 +62,34 @@ bool ui_fps_swipe(const char *dir)
         s_real = lv_indev_get_read_cb(s_in);
         lv_indev_set_read_cb(s_in, read_cb);
     }
-    s_dir = k[i].n;
+    s_dir = name;
     s_frames = s_max = s_slow = 0;
     s_render = s_r0 = 0;
-    s_st = k[i].s;
+    s_st = st;
     s_t0 = esp_timer_get_time();
     s_at = s_t0 + 20000;
     lv_display_add_event_cb(lv_display_get_default(), render_cb, LV_EVENT_RENDER_START, (void *)TAG);
     lv_display_add_event_cb(lv_display_get_default(), render_cb, LV_EVENT_RENDER_READY, (void *)TAG);
-    s_done = lv_timer_create(done_cb, 1200, NULL);   // the swipe, then the page settling
+    s_done = lv_timer_create(done_cb, st.ms + 980, NULL);   // the swipe (220 ms), then the page settling: 1200
     return true;
+}
+
+bool ui_fps_swipe(const char *dir)
+{
+    static const struct { const char *n; fps_stroke_t s; } k[] = {
+        { "left",  { 400, 233, 70, 233, 220 } }, { "right", { 70, 233, 400, 233, 220 } },
+        { "up",    { 233, 400, 233, 70, 220 } }, { "down",  { 233, 70, 233, 400, 220 } },
+    };
+    int i = 0;
+    while (i < 4 && strcmp(k[i].n, dir)) i++;
+    if (i == 4) return false;
+    return stroke_start(k[i].n, k[i].s);
+}
+
+// Any one-finger stroke (perf runs: a tap on an alert, a card dragged away, a list flick
+// from a chosen row): from (x0, y0) to (x1, y1) in ms. The same path as the four swipes.
+bool ui_fps_stroke(int x0, int y0, int x1, int y1, int ms)
+{
+    if (x0 < 0 || x0 > 465 || y0 < 0 || y0 > 465 || x1 < 0 || x1 > 465 || y1 < 0 || y1 > 465 || ms < 20 || ms > 3000) return false;
+    return stroke_start("stroke", (fps_stroke_t){ x0, y0, x1, y1, ms });
 }

@@ -2010,6 +2010,20 @@ void music_hidden(void)
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
 }
 
+// Perf runs (13 Dec): a page or the Volume panel shown as a swipe or a tap would, with no
+// touch sent (a mis-aimed tap in Music could play something). Display lock held.
+bool music_perf_show(const char *what)
+{
+    if (!s_open || !s_panel) return false;
+    if (!strncmp(what, "musicpage ", 10)) { go_page(atoi(what + 10), 0); return true; }
+    if (!strcmp(what, "musicvol 1") || !strcmp(what, "musicvol 0")) {
+        bool on = what[9] == '1';
+        if (on != vp_open()) vp_show(on, 0);
+        return true;
+    }
+    return false;
+}
+
 bool music_is_home(void) { return s_open && s_as_home; }
 
 static bool home_wanted(void);

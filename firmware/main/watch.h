@@ -27,3 +27,5 @@ bool watch_listening(void);        // the mic is open for an answer or a change
 bool watch_working(void);          // waiting on the Mac (a draft is being written)
 bool watch_badge_hit(int x, int y);
 void watch_attach_tile_badge(lv_obj_t *tile);   // the Apps tile shows the count too
+void watch_perf_seed(int n);         // /api/show "alertseed N": made-up alerts for perf runs (memory only, nothing sent)
+void watch_perf_pos(void);           // /api/show "alertpos": the first card's place, into the perf list

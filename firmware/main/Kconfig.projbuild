@@ -285,6 +285,16 @@ menu "Puffs keychain recorder"
                 the mics, drop Wi-Fi, and read the state as JSON. Used by
                 tests/device on the Mac. Needs the sync token like every
                 other route.
+        config PUFFS_PERF_SERIAL
+            bool "Perf runs over the USB cable (measurement builds)"
+            default n
+            help
+                Measurement builds only (config/perf-serial.cfg). Lines "P> <command>"
+                typed into the USB serial port run the same commands as POST /api/show,
+                and the perf results come back as "PERF>{...}" lines, so a Mac with no
+                route to the keychain's Wi-Fi address can still run tools/perf_run.py.
+                "P> shot" answers with a checksum of the screen, "P> shotdump" with the
+                picture itself.
         config PUFFS_HOSTNAME
             string "Network name (puffs -> puffs.local)"
             default "puffs"
