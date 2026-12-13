@@ -308,6 +308,12 @@ static void prof_cmd(bool on)
     }
     printf("PROF>layout calls %u dirty %u ms %d objects %u\n", (unsigned)s_lay_calls, (unsigned)s_lay_dirty, (int)(s_lay_us / 1000),
            (unsigned)obj_count(lv_screen_active()));   // (read without the display lock: a count for a report)
+    {
+        extern void glyph_cache_stats(uint32_t *letters, uint32_t *kb, uint32_t *hits, uint32_t *misses);
+        uint32_t n, kb, hit, miss;
+        glyph_cache_stats(&n, &kb, &hit, &miss);
+        printf("PROF>layout letters kept %u in %u KB, hits %u misses %u\n", (unsigned)n, (unsigned)kb, (unsigned)hit, (unsigned)miss);
+    }
     for (int i = 0; i < 64 && s_lay[i].n; i++) printf("PROF>l %08x %u\n", (unsigned)s_lay[i].a, (unsigned)s_lay[i].n);
     printf("PROF>end\n");
 }

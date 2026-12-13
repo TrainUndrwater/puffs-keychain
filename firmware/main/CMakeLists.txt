@@ -2,7 +2,7 @@ idf_component_register(
     SRCS
         "main.c"
         "ui_press.c" "ui_card.c" "ui_card_fmt.c" "pals_logic.c" "fbtrace.c"
-        "ui_drag.c" "ui_fps.c" "perf.c" "perf_logic.c"
+        "ui_drag.c" "ui_fps.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c"
         "lv_mem_psram.c"
         "board.c"
         "power.cpp"
@@ -61,6 +61,8 @@ if(CONFIG_PUFFS_WAKE_WORD)
         target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${f}")
     endforeach()
 endif()
+# every built-in-format font's letters come through glyph_cache.c (kept unpacked)
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=lv_font_get_bitmap_fmt_txt")
 # measurement builds count layout passes (perf.c wraps lv_obj_update_layout)
 if(CONFIG_PUFFS_PERF_SERIAL)
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=lv_obj_update_layout")
