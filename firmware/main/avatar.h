@@ -17,6 +17,9 @@ void avatar_cover(bool covered);   // a panel covers home: hide the fox
 // picture of the whole screen (the chat's backdrop). False when there is no
 // pal frame on screen to take.
 bool avatar_pal_blur(uint16_t *dst, int side);
+// The pal's own colours as it stands now, at pct% brightness: the top-left and top-right
+// quarters of its frame and the bottom half (0xRRGGBB each). false: no pal picture to read
+bool avatar_pal_colours(uint32_t *top_left, uint32_t *top_right, uint32_t *bottom, int pct);
 bool avatar_pal_blur_keep(uint16_t *dst, int side, int keep);   // keep: light left, of 256
 void avatar_set_status(const char *text);  // a dark capsule near the bottom (title, grey line); NULL hides it
 void avatar_status_split(const char *text, char *title, size_t tn, char *sub, size_t sn);   // the capsule's two lines

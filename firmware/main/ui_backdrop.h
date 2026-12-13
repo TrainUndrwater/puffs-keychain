@@ -1,0 +1,35 @@
+#pragma once
+// A gradient backdrop made of opaque dithered bands: two colours across the top, a third
+// rising from below (the look of Music's backdrop, owner 11 Dec). Every frame is a plain copy
+// of small tiles that stay in the data cache, not a full-screen picture read from PSRAM and
+// not a see-through layer: the cheapest full-screen backdrop this panel can have. One object
+// copies the tile rows straight onto the strip (36 tiled images cost a draw call per 4 rows).
+// (perf/30fps, 13 Dec: the chat's blurred-pal picture cost about 10 ms of every frame.)
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "lvgl.h"
+
+#define UI_BD_ROWS    8      // the top's tile: the width x 8 rows, RGB565
+#define UI_BD_ROWS_B  4      // a band's tile: x 4 rows (the dither's period)
+#define UI_BD_BAND_H  8      // the bands below the glow's start
+#define UI_BD_GLOW_Y  184    // where the bottom colour starts rising (a multiple of 8)
+#define UI_BD_H       466
+#define UI_BD_NBANDS  (1 + (UI_BD_H - UI_BD_GLOW_Y + UI_BD_BAND_H - 1) / UI_BD_BAND_H)
+
+typedef struct {
+    int w;
+    lv_obj_t *box;                          // draws the bands (hide it to hide the backdrop)
+    uint16_t *tile[UI_BD_NBANDS];           // PSRAM, small separate pieces
+    lv_image_dsc_t dsc[UI_BD_NBANDS];
+} ui_backdrop_t;
+
+// The backdrop's objects, made once as a child of parent (w wide, the screen's height), hidden
+lv_obj_t *ui_backdrop_create(ui_backdrop_t *b, lv_obj_t *parent, int w);
+// The three colours (0xRRGGBB). Tiles are allocated when missing, only if PSRAM keeps `floor`
+// bytes free after them. false: no room (nothing shown; the caller keeps its plain colour)
+bool ui_backdrop_set(ui_backdrop_t *b, uint32_t top_left, uint32_t top_right, uint32_t bottom, size_t floor);
+// The tiles back to PSRAM (the objects stay, hidden)
+void ui_backdrop_free(ui_backdrop_t *b);
+bool ui_backdrop_ready(const ui_backdrop_t *b);
+size_t ui_backdrop_bytes(int w);

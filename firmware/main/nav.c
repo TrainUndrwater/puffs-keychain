@@ -7,6 +7,7 @@
 #include "fbtrace.h"
 #include "ui_fps.h"
 #include "perf.h"
+#include "ui_backdrop.h"
 #include "ui_cache.h"
 void mem_mark(const char *what);   // main.c: PSRAM audit line
 #include "cJSON.h"
@@ -1685,36 +1686,30 @@ static void chat_hint(void)
 // (avatar_pal_blur), taken each time the chat opens. The pal is paused under
 // it (HOLD_CHAT, then hidden), so nothing animates behind the bubbles. Dark
 // mode only; with no pal on screen (or light mode) the sheet stays plain.
+// The chat's backdrop: a gradient of the pal's own colours (ui_backdrop: opaque dithered
+// bands, the shared library Music's look came from), computed once when the chat opens.
+// (Until 13 Dec it was a blurred picture of the pal, 434 KB in PSRAM copied under every
+// frame, about 10 ms of each, and 90-140 ms to blur at every open. Owner, 13 Dec: a
+// gradient like Music's instead.) CHAT_BACK_PCT: the old picture was the pal at half light.
+#define CHAT_BACK_PCT   50
+#define CHAT_BACK_FLOOR (300 * 1024)   // PSRAM left free after the bands, or plain black
 static lv_obj_t *s_chat_bg;
-static lv_image_dsc_t s_chat_bg_dsc;
-static uint16_t *s_chat_bg_px;
+static ui_backdrop_t s_chat_bd;
 static void chat_backdrop(bool opening)
 {
     if (!s_chat_bg) return;
     bool ok = false;
     if (opening && !s_light) {
-        if (!s_chat_bg_px) s_chat_bg_px = heap_caps_malloc(466 * 466 * 2, MALLOC_CAP_SPIRAM);
-        ok = avatar_pal_blur(s_chat_bg_px, 466);
+        uint32_t tl, tr, bot;
+        ok = avatar_pal_colours(&tl, &tr, &bot, CHAT_BACK_PCT) && ui_backdrop_set(&s_chat_bd, tl, tr, bot, CHAT_BACK_FLOOR);
     }
     if (ok) {
-        s_chat_bg_dsc = (lv_image_dsc_t){
-            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = 466, .h = 466, .stride = 466 * 2 },
-            .data_size = 466 * 466 * 2,
-            .data = (const uint8_t *)s_chat_bg_px,
-        };
-        lv_image_cache_drop(&s_chat_bg_dsc);   // same buffer, new picture
-        lv_image_set_src(s_chat_bg, &s_chat_bg_dsc);
         lv_obj_remove_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_style_bg_opa(s_chat_sheet, LV_OPA_TRANSP, 0);   // the picture covers it all: no black fill under it
+        lv_obj_set_style_bg_opa(s_chat_sheet, LV_OPA_TRANSP, 0);   // the bands cover it all: no black fill under them
     } else {
         lv_obj_add_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_bg_opa(s_chat_sheet, LV_OPA_COVER, 0);
-        if (!opening && s_chat_bg_px) {   // the 434 KB picture goes back to PSRAM (Pals' stills need it)
-            lv_image_set_src(s_chat_bg, NULL);
-            lv_image_cache_drop(&s_chat_bg_dsc);
-            heap_caps_free(s_chat_bg_px);
-            s_chat_bg_px = NULL;
-        }
+        if (!opening) ui_backdrop_free(&s_chat_bd);   // the tiles go back to PSRAM (Pals' stills need it)
     }
 }
 
@@ -1742,11 +1737,8 @@ static void build_chat(void)
     lv_obj_center(s_chat_sheet);
     lv_obj_add_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN);
     lv_obj_t *chat = s_chat_sheet;
-    s_chat_bg = lv_image_create(chat);   // first child: under everything
-    lv_obj_remove_flag(s_chat_bg, LV_OBJ_FLAG_CLICKABLE);
+    s_chat_bg = ui_backdrop_create(&s_chat_bd, chat, 466);   // first child: under everything (hidden till it has colours)
     lv_obj_add_flag(s_chat_bg, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_pos(s_chat_bg, 0, 0);
-    lv_obj_add_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN);
 
     // a scrolling column from the very top down to y = CHAT_LIST_H, above the
     // grabber. Rows are the 426 px column (x 20..446); the newest bubble's
@@ -2576,8 +2568,8 @@ bool nav_show(const char *what)
         bsp_display_lock(-1);
         if (s_chat_bg && s_chat_sheet) {
             bool plain = what[10] == '1';
-            if (plain || !s_chat_bg_px) lv_obj_add_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_style_bg_opa(s_chat_sheet, plain || !s_chat_bg_px ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+            if (plain || !ui_backdrop_ready(&s_chat_bd)) lv_obj_add_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_style_bg_opa(s_chat_sheet, plain || !ui_backdrop_ready(&s_chat_bd) ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
         }
         bsp_display_unlock();
         return true;

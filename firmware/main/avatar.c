@@ -1147,6 +1147,36 @@ static void blur_line(const uint8_t *in, uint8_t *out, int n, int step)   // one
 
 bool avatar_pal_blur(uint16_t *dst, int S) { return avatar_pal_blur_keep(dst, S, 128); }   // the chat: 50%
 
+// For the chat's gradient backdrop (ui_backdrop): three averages of the frame, every other pixel
+static uint32_t frame_avg(const uint16_t *px, int stride, int x0, int x1, int y0, int y1, int pct)
+{
+    uint32_t r = 0, g = 0, b = 0, k = 0;
+    for (int y = y0; y < y1; y += 2)
+        for (int x = x0; x < x1; x += 2, k++) {
+            uint16_t p = px[y * stride + x];
+            r += p >> 11; g += (p >> 5) & 0x3F; b += p & 0x1F;
+        }
+    if (!k) return 0;
+    r = r * 255 / (31 * k) * (uint32_t)pct / 100;
+    g = g * 255 / (63 * k) * (uint32_t)pct / 100;
+    b = b * 255 / (31 * k) * (uint32_t)pct / 100;
+    return (r << 16) | (g << 8) | b;
+}
+bool avatar_pal_colours(uint32_t *tl, uint32_t *tr, uint32_t *bot, int pct)
+{
+    if (!s_sprite || !sprites_active() || lv_obj_has_flag(s_sprite, LV_OBJ_FLAG_HIDDEN)) return false;
+    const void *src = lv_image_get_src(s_sprite);
+    if (!src || lv_image_src_get_type(src) != LV_IMAGE_SRC_VARIABLE) return false;
+    const lv_image_dsc_t *d = (const lv_image_dsc_t *)src;
+    if (d->header.cf != LV_COLOR_FORMAT_RGB565 || !d->data) return false;
+    const int w = d->header.w, h = d->header.h, stride = d->header.stride ? d->header.stride / 2 : w;
+    const uint16_t *px = (const uint16_t *)d->data;
+    *tl = frame_avg(px, stride, 0, w / 2, 0, h / 2, pct);
+    *tr = frame_avg(px, stride, w / 2, w, 0, h / 2, pct);
+    *bot = frame_avg(px, stride, 0, w, h / 2, h, pct);
+    return true;
+}
+
 // keep: how much light is left, of 256 (128 = half, the chat; the Alerts pane keeps more)
 bool avatar_pal_blur_keep(uint16_t *dst, int S, int keep)
 {
