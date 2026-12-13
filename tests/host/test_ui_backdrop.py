@@ -44,8 +44,9 @@ class UiBackdrop(unittest.TestCase):
         self.assertIn("music_bands_fit(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), ui_backdrop_bytes(b->w), floor)", LIB)   # or nothing: plain black
 
     def test_chat_uses_it(self):
-        b = NAV[NAV.index("static void chat_backdrop(bool opening)\n{"):][:1200]
-        self.assertIn("avatar_pal_colours(&tl, &tr, &bot, CHAT_BACK_PCT) && ui_backdrop_set(&s_chat_bd, tl, tr, bot, CHAT_BACK_FLOOR)", b)
+        b = NAV[NAV.index("static void chat_backdrop(bool opening)\n{"):][:2600]
+        self.assertIn("bool fresh = avatar_pal_colours(&tl, &tr, &bot, CHAT_BACK_PCT);", b)
+        self.assertIn("ui_backdrop_set(&s_chat_bd, s_chat_col[0], s_chat_col[1], s_chat_col[2], CHAT_BACK_FLOOR)", b)
         self.assertIn("if (!opening) ui_backdrop_free(&s_chat_bd);", b)       # the room goes back when the chat closes
         self.assertIn("opening && !s_light", b)                               # light mode: plain, as before
         self.assertNotIn("avatar_pal_blur(", NAV)                             # no blur at chat open any more
@@ -100,3 +101,33 @@ class OverTheGradient(unittest.TestCase):
     def test_chat_stamps_and_hints(self):
         # the chat's loose text (time stamps, status lines, the empty hint), not the bubbles' own
         self.assertEqual(NAV.count("if (!s_light) ui_backdrop_text_shadow("), 4)
+
+
+class ChatNeverBlack(unittest.TestCase):
+    """Owner, 13 Dec 1:26 PM, beta build in real use (fox, spoken asks): the chat background was
+    black. A voice ask takes the largest piece of PSRAM for the question before the chat opens;
+    the bands then did not fit above the 300 KB floor, and a miss meant plain black."""
+    BODY = NAV[NAV.index("static void chat_backdrop(bool opening)\n{"):NAV.index("// (No soft fades at the top and bottom edge any more")]
+
+    def test_the_bands_fit_during_a_voice_ask(self):
+        import re
+        floor = int(re.search(r"#define CHAT_BACK_FLOOR \((\d+) \* 1024\)", NAV).group(1))
+        free_during_ask_kb, bands_kb = 380, 141   # measured free PSRAM minus the question buffer; ui_backdrop_bytes(466)
+        self.assertLessEqual(bands_kb + floor, free_during_ask_kb - 60)
+
+    def test_no_pal_picture_uses_last_or_default_colours(self):
+        import re
+        self.assertIn("if (fresh) { s_chat_col[0] = tl;", self.BODY)
+        for name in ("CHAT_BACK_DEF_TL", "CHAT_BACK_DEF_TR", "CHAT_BACK_DEF_B"):
+            v = int(re.search(r"#define %s\s+0x([0-9A-Fa-f]{6})" % name, NAV).group(1), 16)
+            self.assertGreater((v >> 16) + ((v >> 8) & 255) + (v & 255), 90, name)   # a colour, not black
+
+    def test_short_memory_gives_a_flat_colour_not_black(self):
+        self.assertIn("if (flat) lv_obj_set_style_bg_color(s_chat_sheet, lv_color_hex(music_mix3(", self.BODY)
+
+    def test_every_open_says_which_path_it_took(self):
+        self.assertIn('"chat backdrop: colours %s, %s"', self.BODY)
+
+    def test_light_theme_untouched(self):
+        self.assertIn("if (opening && !s_light) {", self.BODY)
+

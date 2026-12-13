@@ -15,6 +15,7 @@ void mem_mark(const char *what);   // main.c: PSRAM audit line
 #include "voices.h"
 #include "watch.h"
 #include "music.h"
+#include "music_logic.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -1694,16 +1695,37 @@ static void chat_hint(void)
 // gradient like Music's instead.) CHAT_BACK_PCT: Music's brightness (at 50% of the whole
 // frame's average it was near black on the glass: owner, 13 Dec 10:11).
 #define CHAT_BACK_PCT   65
-#define CHAT_BACK_FLOOR (300 * 1024)   // PSRAM left free after the bands, or plain black
+// 150 KB, not Music's 300: a voice ask takes the largest piece of PSRAM for the question first
+// (audio_ptt_begin: all but 64 KB of it) and only then opens the chat; about 380 KB is free
+// then, the bands need 141 KB, and at 300 the chat came up black on every spoken ask
+// (owner, 13 Dec 1:26 PM). Still too short: a flat colour (chat_backdrop), never black.
+#define CHAT_BACK_FLOOR (150 * 1024)   // PSRAM left free after the bands
 static lv_obj_t *s_chat_bg;
 static ui_backdrop_t s_chat_bd;
+// Never plain black in the dark theme (owner, 13 Dec 1:26 PM, beta build: "the chat background
+// is black"). The colours come from the pal's picture at the moment the chat opens, and that
+// can fail: the pal's picture is hidden or not there (chat opened from a panel, by voice, by an
+// alert), or its frame is all dark. Then the colours of the last good open are used, and before
+// any, a default. And when PSRAM is too short for the bands (the gradient needs about 141 KB
+// with 300 KB left free), the sheet is filled with the gradient's middle colour instead.
+#define CHAT_BACK_DEF_TL 0x3A2F55
+#define CHAT_BACK_DEF_TR 0x55324C
+#define CHAT_BACK_DEF_B  0x242E4C
+static uint32_t s_chat_col[3] = { CHAT_BACK_DEF_TL, CHAT_BACK_DEF_TR, CHAT_BACK_DEF_B };
+static bool s_chat_col_pal;   // s_chat_col came from a pal's picture
+static bool s_chat_flat;      // the sheet is filled with a flat colour of ours
 static void chat_backdrop(bool opening)
 {
     if (!s_chat_bg) return;
-    bool ok = false;
+    bool ok = false, flat = false;
     if (opening && !s_light) {
         uint32_t tl, tr, bot;
-        ok = avatar_pal_colours(&tl, &tr, &bot, CHAT_BACK_PCT) && ui_backdrop_set(&s_chat_bd, tl, tr, bot, CHAT_BACK_FLOOR);
+        bool fresh = avatar_pal_colours(&tl, &tr, &bot, CHAT_BACK_PCT);
+        if (fresh) { s_chat_col[0] = tl; s_chat_col[1] = tr; s_chat_col[2] = bot; s_chat_col_pal = true; }
+        ok = ui_backdrop_set(&s_chat_bd, s_chat_col[0], s_chat_col[1], s_chat_col[2], CHAT_BACK_FLOOR);
+        flat = !ok;
+        ESP_LOGI("nav", "chat backdrop: colours %s, %s", fresh ? "from the pal now" : s_chat_col_pal ? "from the last open (no pal picture now)" : "default (no pal picture yet)",
+                 ok ? "gradient" : "flat colour (PSRAM too short for the bands)");
     }
     if (ok) {
         lv_obj_remove_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN);
@@ -1715,6 +1737,9 @@ static void chat_backdrop(bool opening)
                      (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024),
                      (unsigned)((ui_backdrop_bytes(466) + CHAT_BACK_FLOOR) / 1024));
         lv_obj_add_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN);
+        if (flat) lv_obj_set_style_bg_color(s_chat_sheet, lv_color_hex(music_mix3(s_chat_col[0], s_chat_col[1], s_chat_col[2])), 0);
+        else if (s_chat_flat) lv_obj_set_style_bg_color(s_chat_sheet, lv_color_hex(s_light ? 0xFFFFFF : CHAT_C_BG), 0);   // as it was
+        s_chat_flat = flat;
         lv_obj_set_style_bg_opa(s_chat_sheet, LV_OPA_COVER, 0);
         if (!opening) ui_backdrop_free(&s_chat_bd);   // the tiles go back to PSRAM (Pals' stills need it)
     }
