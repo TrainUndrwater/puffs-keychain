@@ -81,11 +81,24 @@ void ui_card_set_top(lv_obj_t *card, const char *left, const char *right)
 void ui_card_set_main(lv_obj_t *card, const char *text) { set_line(part(card, T_MAIN), text); }
 void ui_card_set_sub(lv_obj_t *card, const char *text) { set_line(part(card, T_SUB), text); }
 
-void ui_card_set_trail(lv_obj_t *card, int px)
+// the lead slot's width and the right gutter set the text column: x = lead, width = card - lead - PAD - trail
+static int lead_w(lv_obj_t *card) { return lv_obj_get_style_width(lv_obj_get_child(card, K_LEAD), 0); }
+static int trail_w(lv_obj_t *card)
 {
-    if (px < 0) px = 0;
+    return lv_obj_get_style_width(card, 0) - lead_w(card) - UI_CARD_PAD - lv_obj_get_style_width(lv_obj_get_child(card, K_COL), 0);
+}
+static void relayout(lv_obj_t *card, int lead, int trail)
+{
     lv_obj_t *col = lv_obj_get_child(card, K_COL);
-    int w = lv_obj_get_style_width(card, 0) - UI_CARD_LEAD - UI_CARD_PAD - px;
+    lv_obj_set_width(lv_obj_get_child(card, K_LEAD), lead);
+    lv_obj_set_x(col, lead);
+    int w = lv_obj_get_style_width(card, 0) - lead - UI_CARD_PAD - trail;
     lv_obj_set_width(col, w > 0 ? w : 0);
+}
+void ui_card_set_trail(lv_obj_t *card, int px) { relayout(card, lead_w(card), px < 0 ? 0 : px); }
+void ui_card_set_lead(lv_obj_t *card, int px)
+{
+    int t = trail_w(card);
+    relayout(card, px < 0 ? 0 : px, t < 0 ? 0 : t);
 }
 lv_obj_t *ui_card_main_label(lv_obj_t *card) { return part(card, T_MAIN); }

@@ -32,6 +32,10 @@ void ui_card_set_sub(lv_obj_t *card, const char *text);
 // A gutter of px on the right that the text column keeps clear of (a tick, an equalizer);
 // 0 gives it back. The text still ends UI_CARD_PAD before the gutter.
 void ui_card_set_trail(lv_obj_t *card, int px);
+// The lead slot's width (default UI_CARD_LEAD, 80): the text column moves and narrows to match,
+// keeping any trail. The slot starts at the card's own top-left (0,0; the card has no padding),
+// full height. Music Recent: 122 (a 92 px cover 14 px in, then a 16 px gap)
+void ui_card_set_lead(lv_obj_t *card, int px);
 // The main line's label, for a caller that marquees it (the playing title)
 lv_obj_t *ui_card_main_label(lv_obj_t *card);
 
