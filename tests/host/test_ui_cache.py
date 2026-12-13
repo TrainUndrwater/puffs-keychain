@@ -110,5 +110,20 @@ class FarRowsNotBlocked(unittest.TestCase):
     def test_it_no_longer_stops_the_rest(self):
         self.assertNotIn("else s_full = true;", self.SRC)
 
+
+class WhyNot(unittest.TestCase):
+    """The measurement build can say, per row on screen, pictured or why not (serial 'rowwhy')."""
+    SRC = (Path(__file__).resolve().parents[2] / "firmware/main/ui_cache.c").read_text()
+
+    def test_every_refusal_in_the_signature_names_its_reason(self):
+        i = self.SRC.index("static bool sig_obj("); j = self.SRC.index("// ---------------------------------------------------------------- pictures")
+        body = self.SRC[i:j]
+        self.assertEqual(body.count("return false;"), 2)   # the two that only pass a child's refusal up
+        self.assertGreaterEqual(body.count("return NO("), 9)
+
+    def test_only_in_the_measurement_build(self):
+        i = self.SRC.index("void ui_cache_why(void)")
+        self.assertIn("#if CONFIG_PUFFS_PERF_SERIAL", self.SRC[i - 200:i])
+
 if __name__ == "__main__":
     unittest.main()

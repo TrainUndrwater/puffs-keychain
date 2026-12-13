@@ -12,6 +12,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "lvgl.h"
+#include "bsp/esp-bsp.h"
 #if CONFIG_HEAP_TASK_TRACKING
 #include "esp_heap_task_info.h"
 #endif
@@ -334,6 +335,12 @@ static void prof_cmd(bool on)
 
 static void serial_cmd(const char *cmd)
 {
+    if (!strcmp(cmd, "rowwhy")) {   // one line per row on screen: pictured, or why not (ui_cache.c)
+        extern void ui_cache_why(void);
+        bsp_display_lock(-1); ui_cache_why(); bsp_display_unlock();
+        printf("PERF>{\"k\":\"ack\",\"cmd\":\"%s\",\"ok\":true}\n", cmd);
+        return;
+    }
     if (!strcmp(cmd, "rowcache 1") || !strcmp(cmd, "rowcache 0")) {
         extern void ui_cache_enable(bool on);
         ui_cache_enable(cmd[9] == '1');   // one flag, read by the LVGL task before its next frame

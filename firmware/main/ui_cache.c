@@ -32,6 +32,9 @@
 // the screen go first; pictures of deleted rows and of lists off screen for a few seconds are
 // freed, and when PSRAM is low nothing is pictured (rows just draw the old way).
 #include "ui_cache.h"
+#include "core/lv_obj_class_private.h"
+#include <stdio.h>
+#include "sdkconfig.h"
 #include <string.h>
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
@@ -91,10 +94,14 @@ static bool is_bad(lv_obj_t *row, uint32_t sig)
 static inline void mix(uint32_t *h, uint32_t v) { *h = (*h ^ v) * 16777619u; }
 static void mix_str(uint32_t *h, const char *s) { for (; s && *s; s++) *h = (*h ^ (uint8_t)*s) * 16777619u; }
 
+// why the last row was turned down (the measurement build prints it: ui_cache_why)
+static const char *s_why = "";
+#define NO(reason) (s_why = (reason), false)
+
 // false: something the signature can't vouch for; the row draws itself
 static bool sig_obj(lv_obj_t *o, const lv_area_t *base, uint32_t *h, int *left, bool top, bool mine)
 {
-    if (--*left < 0) return false;
+    if (--*left < 0) return NO("more than 40 objects in the row");
     const lv_obj_class_t *cls = lv_obj_get_class(o);
     bool hidden = lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN);
     mix(h, (uint32_t)(uintptr_t)cls);
@@ -107,10 +114,10 @@ static bool sig_obj(lv_obj_t *o, const lv_area_t *base, uint32_t *h, int *left, 
     mix(h, lv_obj_get_state(o));
     if (lv_obj_get_style_transform_scale_x(o, 0) != 256 || lv_obj_get_style_transform_scale_y(o, 0) != 256 ||
         lv_obj_get_style_transform_rotation(o, 0) != 0 || lv_obj_get_style_transform_width(o, 0) != 0 ||
-        lv_obj_get_style_transform_height(o, 0) != 0) return false;                      // a press squeeze, a bounce
-    if (!(top && mine) && lv_obj_get_style_opa_layered(o, 0) != LV_OPA_COVER) return false;   // (top + mine: our own 0)
+        lv_obj_get_style_transform_height(o, 0) != 0) return NO("a transform (press squeeze, bounce)");                      // a press squeeze, a bounce
+    if (!(top && mine) && lv_obj_get_style_opa_layered(o, 0) != LV_OPA_COVER) return NO("a see-through group (opa_layered)");   // (top + mine: our own 0)
     if (lv_obj_get_style_blend_mode(o, 0) != LV_BLEND_MODE_NORMAL || lv_obj_get_style_clip_corner(o, 0) ||
-        lv_obj_get_style_recolor_opa(o, 0) != LV_OPA_TRANSP || lv_obj_get_style_bitmap_mask_src(o, 0)) return false;
+        lv_obj_get_style_recolor_opa(o, 0) != LV_OPA_TRANSP || lv_obj_get_style_bitmap_mask_src(o, 0)) return NO("blend mode, clipped corners, recolour or a mask");
     mix(h, lv_obj_get_style_opa(o, 0));
     mix(h, lv_color_to_u32(lv_obj_get_style_bg_color(o, 0)));
     mix(h, lv_obj_get_style_bg_opa(o, 0));
@@ -124,7 +131,7 @@ static bool sig_obj(lv_obj_t *o, const lv_area_t *base, uint32_t *h, int *left, 
     mix(h, (uint32_t)lv_obj_get_style_shadow_width(o, 0));
     if (cls == &lv_label_class) {
         lv_label_long_mode_t m = lv_label_get_long_mode(o);
-        if (m == LV_LABEL_LONG_MODE_SCROLL || m == LV_LABEL_LONG_MODE_SCROLL_CIRCULAR) return false;   // moves by itself
+        if (m == LV_LABEL_LONG_MODE_SCROLL || m == LV_LABEL_LONG_MODE_SCROLL_CIRCULAR) return NO("a label that scrolls by itself (marquee)");   // moves by itself
         mix(h, m);
         mix_str(h, lv_label_get_text(o));
         mix(h, (uint32_t)(uintptr_t)lv_obj_get_style_text_font(o, 0));
@@ -151,9 +158,9 @@ static bool sig_obj(lv_obj_t *o, const lv_area_t *base, uint32_t *h, int *left, 
                 uint32_t step = d->data_size / 48;
                 for (uint32_t i = 0; i + 4 <= d->data_size; i += step) { uint32_t v; memcpy(&v, d->data + i, 4); mix(h, v); }
             }
-        } else if (src && lv_image_src_get_type(src) != LV_IMAGE_SRC_SYMBOL) return false;   // a file: not vouched for
+        } else if (src && lv_image_src_get_type(src) != LV_IMAGE_SRC_SYMBOL) return NO("a picture from a file");   // a file: not vouched for
         else if (src) mix_str(h, src);
-    } else if (cls != &lv_obj_class) return false;   // any other widget: not vouched for
+    } else if (cls != &lv_obj_class) return NO(cls->name ? cls->name : "a widget that is not a box, label or picture");   // any other widget: not vouched for
     uint32_t n = lv_obj_get_child_count(o);
     mix(h, n);
     for (uint32_t i = 0; i < n; i++) if (!sig_obj(lv_obj_get_child(o, i), base, h, left, false, false)) return false;
@@ -182,11 +189,11 @@ static bool row_sig(lv_obj_t *host, bool mine, uint32_t *out)
 {
     uint32_t h = 2166136261u, n = lv_obj_get_child_count(host);
     int left = UC_OBJS;
-    if (n == 0) return false;
+    if (n == 0) return NO("a row with nothing inside it (a bare label)");
     // from the host up: nothing see-through, recoloured, transformed or drawn through a layer of its own
     for (lv_obj_t *o = host; o; o = lv_obj_get_parent(o)) {
         if ((o->spec_attr && o->spec_attr->layer_type != LV_LAYER_TYPE_NONE) || lv_obj_get_style_opa(o, 0) < LV_OPA_MAX ||
-            lv_obj_get_style_recolor_opa(o, 0) != LV_OPA_TRANSP) return false;
+            lv_obj_get_style_recolor_opa(o, 0) != LV_OPA_TRANSP) return NO("it or a parent is see-through, recoloured or on a layer of its own");
     }
     mix(&h, (uint32_t)(uintptr_t)host);
     mix(&h, (uint32_t)lv_obj_get_width(host));
@@ -598,6 +605,44 @@ void ui_cache_list(lv_obj_t *list)
         return;
     }
 }
+
+#if CONFIG_PUFFS_PERF_SERIAL
+// Measurement build: one line per row on screen in every cached list, pictured or why not.
+void ui_cache_why(void)
+{
+    int pic = 0, plain = 0;
+    for (int li = 0; li < UC_LISTS; li++) {
+        lv_obj_t *list = s_list[li];
+        if (!list || !lv_obj_is_visible(list)) continue;
+        uint32_t n = lv_obj_get_child_count(list);
+        for (uint32_t i = 0; i < n; i++) {
+            lv_obj_t *row = lv_obj_get_child(list, i);
+            if (lv_obj_has_flag(row, LV_OBJ_FLAG_HIDDEN)) continue;
+            if (row->coords.y2 < list->coords.y1 || row->coords.y1 > list->coords.y2) continue;
+            lv_obj_t *host = find_host(row);
+            uint32_t sig = 0;
+            const char *why;
+            char buf[72];
+            if (find(row)) { pic++; continue; }
+            plain++;
+            if (!row_sig(host, false, &sig)) why = s_why;
+            else if (is_bad(row, sig)) why = "its picture was not pixel-exact (proof failed)";
+            else {
+                lv_area_t a = { INT32_MAX / 2, INT32_MAX / 2, INT32_MIN / 2, INT32_MIN / 2 };
+                int left = UC_OBJS;
+                uint32_t hn = lv_obj_get_child_count(host);
+                for (uint32_t k = 0; k < hn; k++) grow(lv_obj_get_child(host, k), &a, &left);
+                int32_t w = lv_area_get_width(&a), h = lv_area_get_height(&a);
+                if (w * h > UC_MAX_PX) { snprintf(buf, sizeof(buf), "too big for a picture: %d x %d (limit %d pixels)", (int)w, (int)h, UC_MAX_PX); why = buf; }
+                else why = s_off ? "the cache is switched off" : "picturable, no picture yet (settling, dropped, or no room)";
+            }
+            printf("PROF>rowwhy list %d row %u y %d h %d: %s\n", li, (unsigned)i, (int)row->coords.y1, (int)lv_obj_get_height(row), why);
+        }
+    }
+    printf("PROF>rowwhy on screen: %d pictured, %d drawn normally; made %u, dropped %u, refused %u, not exact %u, slow draws %u\n",
+           pic, plain, (unsigned)s_made, (unsigned)s_dropped, (unsigned)s_refused, (unsigned)s_inexact, (unsigned)s_slow_draws);
+}
+#endif
 
 void ui_cache_enable(bool on) { s_off = !on; }
 
