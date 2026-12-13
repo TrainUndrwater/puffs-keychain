@@ -974,6 +974,7 @@ static lv_obj_t *stroke(lv_obj_t *par, const lv_point_precise_t *pts, int n, uin
 }
 static const lv_point_precise_t P_MAIL[] = { {3, 6}, {11, 12}, {19, 6} };
 static const lv_point_precise_t P_TICK[] = { {6, 11}, {10, 15}, {16, 7} };
+static const lv_point_precise_t P_HANDLE[] = { {14, 14}, {20, 20} };   // the magnifier's handle, off the lens
 // Which picture an alert gets. A yes/no question that came from mail (the bridge's type
 // "question", source Mail or a mailbox's name) is still mail: an envelope, in the question's
 // colour (owner, 13 Dec 11:11: "the mail icon shows as a circle with a question mark").
@@ -1004,11 +1005,12 @@ static lv_obj_t *alert_icon(lv_obj_t *parent, const char *type, const char *sour
     } else if (!strcmp(type, "todo")) {   // to-do: a circle with a tick
         ring(ic, 22, 22, LV_RADIUS_CIRCLE, col);
         stroke(ic, P_TICK, 3, col);
-    } else if (!strcmp(type, "watch")) {   // watching: binoculars, two lenses and a bridge
-        for (int k = 0; k < 2; k++) { lv_obj_t *o = ring(ic, 10, 10, LV_RADIUS_CIRCLE, col); lv_obj_set_pos(o, k ? 12 : 0, 9); }
-        lv_obj_t *br = box(ic, 4, 2, 0, col);
-        lv_obj_set_pos(br, 9, 12);
-        for (int k = 0; k < 2; k++) { lv_obj_t *o = box(ic, 2, 7, 1, col); lv_obj_set_pos(o, k ? 16 : 4, 3); }
+    } else if (!strcmp(type, "watch")) {   // watching: a magnifier, a lens and its handle
+        // (owner, 13 Dec 2:10 PM: the binoculars "looked like a bra"; "I like the magnifier best")
+        lv_obj_t *lens = ring(ic, 15, 15, LV_RADIUS_CIRCLE, col);
+        lv_obj_set_pos(lens, 1, 1);
+        lv_obj_t *h = stroke(ic, P_HANDLE, 2, col);
+        lv_obj_set_style_line_width(h, 3, 0);
     } else {   // a question: a circle with ?
         ring(ic, 22, 22, LV_RADIUS_CIRCLE, col);
         lv_obj_t *q = label(ic, &inter_semibold_15, col, "?");

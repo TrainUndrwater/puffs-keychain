@@ -53,7 +53,7 @@ class FreezeDiag(unittest.TestCase):
         d = (FW / "sdkconfig.defaults").read_text()
         self.assertIn("\nCONFIG_LV_OS_FREERTOS=y\n", d)
         self.assertNotIn("\nCONFIG_LV_OS_NONE=y", d)
-        self.assertGreaterEqual(int(re.search(r"\nCONFIG_LV_DRAW_THREAD_STACK_SIZE=(\d+)", d).group(1)), 8192)
+        self.assertGreaterEqual(int(re.search(r"\nCONFIG_LV_DRAW_THREAD_STACK_SIZE=(\d+)", d).group(1)), 6144)
         m = (M / "main.c").read_text()
         self.assertIn('xTaskGetHandle("swdraw");', m)
         self.assertIn("vTaskPrioritySet(sw, SWDRAW_PRIO);", m)
@@ -93,3 +93,11 @@ class FlushWatch(unittest.TestCase):
         self.assertIn("\nCONFIG_LV_USE_FREERTOS_TASK_NOTIFY=n\n", d)   # the adapter owns the task notification
         self.assertIn('if (board_draw_in_psram()) storage_event(', m)
         self.assertIn("s_draw_in_psram = true;", (M / "board.c").read_text())
+
+
+class BootLogInPsram(unittest.TestCase):
+    def test_rings_not_in_internal_ram(self):
+        # the boot tail and freeze history rings (13 KB) went to internal .bss: Wi-Fi's pool (13 Dec)
+        s = (M / "storage.c").read_text()
+        self.assertEqual(s.count("EXT_RAM_BSS_ATTR static char ring[MAXN][W];"), 2)
+        self.assertIn("EXT_RAM_BSS_ATTR static char line[W];", s)

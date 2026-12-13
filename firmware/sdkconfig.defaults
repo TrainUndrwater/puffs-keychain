@@ -33,9 +33,9 @@ CONFIG_BSP_SD_FORMAT_ON_MOUNT_FAIL=n
 # (perf/30fps) measured no gain, and the build that had it froze three times on battery (the
 # main loop waited 20 s for the display lock, 13 Dec 1:20-1:33 PM).
 CONFIG_LV_OS_FREERTOS=y
-# its stack: 8 KB (it was 4 KB before 13 Dec; the custom blend now runs there; the perf lines show
+# its stack: 6 KB (4 KB before 13 Dec; the custom blend now runs there; 8 KB left 6.5 KB unused idle; the perf lines show
 # what is left). Internal RAM: it comes out of the same pool as Wi-Fi.
-CONFIG_LV_DRAW_THREAD_STACK_SIZE=8192
+CONFIG_LV_DRAW_THREAD_STACK_SIZE=6144
 # LVGL's draw wait on a semaphore, not the LVGL task's notification: the adapter uses that same
 # notification for "strip sent", and one could end the other's wait early (audit, 13 Dec)
 CONFIG_LV_USE_FREERTOS_TASK_NOTIFY=n

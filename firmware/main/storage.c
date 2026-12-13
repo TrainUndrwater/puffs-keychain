@@ -1,6 +1,7 @@
 // storage.c: microSD card: mounting, folders, file names.
 // (the header, storage.h, describes how it is used)
 #include "storage.h"
+#include "esp_attr.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <errno.h>
@@ -195,7 +196,7 @@ void storage_events_tail(int n)
     if (!f) return;
     enum { W = 160, MAXN = 32 };
     if (n > MAXN) n = MAXN;
-    static char ring[MAXN][W];
+    EXT_RAM_BSS_ATTR static char ring[MAXN][W];   // PSRAM: internal RAM is for Wi-Fi
     int count = 0;
     fseek(f, 0, SEEK_END);
     long size = ftell(f);
@@ -219,8 +220,8 @@ void storage_events_grep(const char *what, int max)
     if (!s_ready || !what || max <= 0) return;
     enum { W = 160, MAXN = 48 };
     if (max > MAXN) max = MAXN;
-    static char ring[MAXN][W];
-    static char line[W];
+    EXT_RAM_BSS_ATTR static char ring[MAXN][W];   // PSRAM: internal RAM is for Wi-Fi
+    EXT_RAM_BSS_ATTR static char line[W];
     int count = 0;
     const char *paths[] = { STORAGE_ROOT "/puffs/events.old", STORAGE_ROOT "/puffs/events.log" };
     for (int p = 0; p < 2; p++) {
