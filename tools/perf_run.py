@@ -479,6 +479,12 @@ def main():
                 print("  ", b)
         elif a.what == "cmd":
             k.drain()
+            if a.arg == "recording?":   # for the flash script: exit 1 while a note or an always-on segment is being written
+                st = k.ask("state", "state", 8)
+                if st is None:
+                    sys.exit(2)
+                print(json.dumps(st))
+                sys.exit(1 if st.get("note_active") or st.get("amb_active") or st.get("talk_busy") else 0)
             print("ok" if k.cmd(a.arg or "state") else "refused or no answer")
             time.sleep(a.seconds if a.seconds != 60 else 2.5)
             while not k.notes.empty():

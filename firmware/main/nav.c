@@ -2595,10 +2595,10 @@ bool nav_show(const char *what)
         uint32_t rows = s_chat_list ? lv_obj_get_child_count(s_chat_list) : 0;
         bsp_display_unlock();
         perf_note("{\"k\":\"state\",\"touch_idle_ms\":%u,\"incognito\":%s,\"chat_open\":%s,\"on_home\":%s,\"panel_open\":%s,"
-                  "\"talk_busy\":%s,\"note_active\":%s,\"light\":%s,\"chat_rows\":%u,\"uptime_s\":%u}",
+                  "\"talk_busy\":%s,\"note_active\":%s,\"amb_active\":%s,\"light\":%s,\"chat_rows\":%u,\"uptime_s\":%u}",
                   (unsigned)idle, audio_incognito() ? "true" : "false", nav_chat_open() ? "true" : "false",
                   nav_on_home() ? "true" : "false", nav_panel_open() ? "true" : "false", talk_busy() ? "true" : "false",
-                  audio_note_active() ? "true" : "false", s_light ? "true" : "false", (unsigned)rows,
+                  audio_note_active() ? "true" : "false", audio_ambient_active() ? "true" : "false", s_light ? "true" : "false", (unsigned)rows,
                   (unsigned)(esp_timer_get_time() / 1000000));
         return true;
     }
