@@ -100,3 +100,24 @@ class Additions(unittest.TestCase):
 
     def test_main_label(self):
         self.assertIn("lv_obj_t *ui_card_main_label(lv_obj_t *card) { return part(card, T_MAIN); }", C)
+
+
+class PerfLog(unittest.TestCase):
+    """Perf review (13 Dec): the draw thread at the LVGL task's priority, and frame gaps in the log."""
+    def test_gap_buckets(self):
+        lib = Age.lib if hasattr(Age, "lib") else None
+        tmp = tempfile.TemporaryDirectory()
+        so = Path(tmp.name) / "g.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "ui_card_fmt.c")], check=True)
+        g = ctypes.CDLL(str(so)).perf_gap_bucket
+        for ms, b in ((0, 0), (20, 0), (21, 1), (33, 1), (34, 2), (50, 2), (51, 3), (250, 3)):
+            self.assertEqual(g(ms), b, ms)
+        tmp.cleanup()
+
+    def test_swdraw_priority(self):
+        m = (FW / "main.c").read_text()
+        self.assertIn('TaskHandle_t sw = xTaskGetHandle("swdraw");', m)
+        self.assertIn("vTaskPrioritySet(sw, SWDRAW_PRIO);", m)
+        self.assertIn("#define SWDRAW_PRIO 6", m)
+        self.assertLess(m.index('xTaskGetHandle("swdraw")'), m.index("nav_init("))
+        self.assertIn("if (ms <= 250) s_gap[perf_gap_bucket(ms)]++;", m)

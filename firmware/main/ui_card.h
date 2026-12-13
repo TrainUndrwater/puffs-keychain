@@ -38,3 +38,5 @@ lv_obj_t *ui_card_main_label(lv_obj_t *card);
 // The age on the right of the top line: "7:52 PM" today, "Yesterday", the weekday within a
 // week ("Tuesday"), then "Dec 2" (ui_card_fmt.c; no LVGL, so the host tests compile it).
 const char *ui_card_age(const struct tm *when, const struct tm *now, char *buf, size_t n);
+// the perf log's frame-gap bucket (main.c), in ui_card_fmt.c for the host tests
+int perf_gap_bucket(int ms);

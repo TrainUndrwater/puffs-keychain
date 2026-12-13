@@ -36,6 +36,7 @@
 #include "motion.h"
 #include "wake.h"
 #include "pwrsleep.h"
+#include "ui_card.h"   // perf_gap_bucket
 
 static const char *TAG = "puffs";
 static volatile bool s_speaking_now;   // the pal is answering out loud (for the swipe up)
@@ -299,8 +300,22 @@ static void show_status_line(void)
 // ------------------------------------------------------------------- main
 
 
+#define SWDRAW_PRIO 6   // = ESP_LV_ADAPTER_DEFAULT_TASK_PRIORITY
 static volatile int s_frames_drawn;   // renders that drew something (perf log)
-static void frame_drawn_cb(lv_event_t *e) { (void)e; s_frames_drawn++; s_frames_total++; }
+// frame-to-frame gaps while something moves (perf log): how many frames came within 20, 33
+// and 50 ms of the one before, and how many later; gaps over 250 ms are a pause, not a frame
+static int s_gap[4];
+static int64_t s_gap_last;
+static void frame_drawn_cb(lv_event_t *e)
+{
+    (void)e;
+    s_frames_drawn++;
+    s_frames_total++;
+    int64_t now = esp_timer_get_time();
+    int ms = s_gap_last ? (int)((now - s_gap_last) / 1000) : 1000;
+    s_gap_last = now;
+    if (ms <= 250) s_gap[perf_gap_bucket(ms)]++;
+}
 // which areas get redrawn (perf log): the 4 most frequent rectangles per 10 s
 #define INV_SLOTS 12
 static struct { int16_t x1, y1, x2, y2; int n; } s_inv[INV_SLOTS];
@@ -387,6 +402,13 @@ void app_main(void)
     bsp_display_start_with_config(&disp_cfg);
 #endif
     mem_mark("screen and draw buffers");
+    {   // LVGL's software draw thread runs at FreeRTOS priority 3 (its Kconfig stops at 4) while the
+        // LVGL task, at 6, waits on it every frame; sprites, workers and Wi-Fi then preempt the
+        // drawing (perf review, 13 Dec). Same priority as the LVGL task; capture (10) stays above.
+        TaskHandle_t sw = xTaskGetHandle("swdraw");
+        if (sw) vTaskPrioritySet(sw, SWDRAW_PRIO);
+        ESP_LOGI(TAG, "swdraw priority %s", sw ? "6" : "unchanged: no task");
+    }
     // The panel's memory holds noise (often white) until LVGL's first draw:
     // keep it dark until the first frame is on the glass (end of startup).
     bsp_display_lock(-1);   // LVGL may be flushing; the SPI bus is shared
@@ -553,6 +575,9 @@ void app_main(void)
                          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                          (unsigned)uxTaskGetStackHighWaterMark(NULL));
                 invalidate_report(span_ms);
+                if (s_gap[0] + s_gap[1] + s_gap[2] + s_gap[3])
+                    ESP_LOGI(TAG, "perf: frame gaps <=20 ms %d, <=33 %d, <=50 %d, over 50 %d", s_gap[0], s_gap[1], s_gap[2], s_gap[3]);
+                memset(s_gap, 0, sizeof(s_gap));
             }
             bsp_display_unlock();
         }

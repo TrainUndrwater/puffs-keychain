@@ -32,3 +32,6 @@ const char *ui_card_age(const struct tm *when, const struct tm *now, char *buf, 
     }
     return buf;
 }
+
+// The perf log's frame-gap buckets (main.c): 0 up to 20 ms, 1 up to 33, 2 up to 50, 3 over
+int perf_gap_bucket(int ms) { return ms <= 20 ? 0 : ms <= 33 ? 1 : ms <= 50 ? 2 : 3; }
