@@ -501,7 +501,7 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
     }
     float peak = 1e-6f;
     for (int i = 0; i < n; i++) peak = fmaxf(peak, fabsf(m[i]));
-    int16_t *buf = heap_caps_malloc(n * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    int16_t *buf = heap_caps_malloc(n * sizeof(int16_t), MALLOC_CAP_SPIRAM);   // one channel: doubled as it plays (chime_play)
     if (!buf) { free(m); return 0; }
     // the peak at 0.6 of full scale (more for the "your turn" one). Bubble at
     // 0.92: measured with the keychain's own mics (10 Dec) it was 16 dB under
@@ -513,7 +513,7 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
     for (int i = 0; i < n; i++) {
         float x = m[i] * k;
         if (x > 30000) x = 30000; else if (x < -30000) x = -30000;
-        buf[2 * i] = buf[2 * i + 1] = (int16_t)x;
+        buf[i] = (int16_t)x;
     }
     free(m);
     *out = buf;
@@ -529,7 +529,7 @@ static int error_render(int16_t **out)
     const int len = SAMPLE_RATE * 500 / 1000, fade = SAMPLE_RATE * 40 / 1000, n = lead + step + len;
     static const float hz[2] = { 392.00f, 329.63f };
     float *m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
-    int16_t *buf = heap_caps_malloc(n * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    int16_t *buf = heap_caps_malloc(n * sizeof(int16_t), MALLOC_CAP_SPIRAM);   // one channel (chime_play)
     if (!m || !buf) { heap_caps_free(m); heap_caps_free(buf); return 0; }
     for (int k = 0; k < 2; k++) {
         for (int i = 0; i < len; i++) {
@@ -542,7 +542,7 @@ static int error_render(int16_t **out)
     float peak = 1e-6f;
     for (int i = 0; i < n; i++) peak = fmaxf(peak, fabsf(m[i]));
     float g = 0.45f * 32767 / peak;
-    for (int i = 0; i < n; i++) buf[2 * i] = buf[2 * i + 1] = (int16_t)(m[i] * g);
+    for (int i = 0; i < n; i++) buf[i] = (int16_t)(m[i] * g);
     heap_caps_free(m);
     *out = buf;
     return n;
@@ -550,8 +550,22 @@ static int error_render(int16_t **out)
 
 // all four chimes (start/end, normal/loud) and the error cue made once, at
 // boot: a press plays at once instead of after the sound is worked out (10 Dec)
-static int16_t *s_chime_buf[5];
+static int16_t *s_chime_buf[5];   // one channel each (13 Dec: left and right were the same samples, kept twice)
 static int s_chime_n[5];
+// A chime to the speaker: the same samples on both channels, as they were stored before,
+// a piece at a time (each write waits for room in the I2S queue, as the one long write did).
+#define CHIME_PIECE 512
+static EXT_RAM_BSS_ATTR int16_t s_chime_st[CHIME_PIECE * 2];   // PSRAM: only copied from
+static void chime_play(const int16_t *m, int n)
+{
+    while (n > 0) {
+        int k = n > CHIME_PIECE ? CHIME_PIECE : n;
+        audio_mono_to_stereo(m, s_chime_st, k);
+        esp_codec_dev_write(s_spk, s_chime_st, k * 2 * sizeof(int16_t));
+        m += k;
+        n -= k;
+    }
+}
 // Settings > Chimes: 0 Kalimba (default), 1 Bubble (owner, 10 Dec)
 static int8_t s_chime_style = -1;
 // Settings > Sound > Chime (owner, 11 Dec: pick like a voice); saved as 0-3, kept as they were
@@ -612,7 +626,7 @@ static void chime_task(void *arg)
         esp_codec_dev_set_out_mute(s_spk, false);
         test_note_chime(v == 4 ? 2 : (v & 1));
         s_chime_play_at = esp_timer_get_time() / 1000;
-        esp_codec_dev_write(s_spk, buf, n * 2 * sizeof(int16_t));
+        chime_play(buf, n);
         if (!s_spk_held) esp_codec_dev_set_out_mute(s_spk, true);   // never cut the voice off
     }
 }

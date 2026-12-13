@@ -62,6 +62,7 @@ bool audio_ptt_ok(void);         // the last audio_ptt_begin got a buffer
 void audio_ptt_release(void);    // after the question is sent or dropped: the buffer goes back
 // samples to take: want, or what fits in largest less spare, or 0 under min (audio_logic.c)
 size_t audio_ptt_size(size_t want, size_t largest, size_t spare, size_t min);
+void audio_mono_to_stereo(const int16_t *m, int16_t *st, size_t n);   // n frames, left = right (audio_logic.c)
 void audio_ptt_begin_preroll(void);   // same, starting with the last moment before (hands-free asks)
 int audio_voice_run_ms(void);          // how long voice has been going (0 when quiet)
 // Stops capture; returns the mono 16-bit samples (caller must not free;
