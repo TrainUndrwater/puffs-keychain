@@ -186,6 +186,9 @@ menu "Puffs keychain recorder"
             help
                 Taller strips draw a little faster but take internal RAM that
                 audio, Wi-Fi and the file system also need.
+        config PUFFS_LCD_BUF_SINGLE
+            bool "Experiment: one draw buffer instead of two"
+            default n
         config PUFFS_LCD_PCLK_MHZ
             int "Screen QSPI clock (MHz)"
             default 80

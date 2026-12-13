@@ -181,6 +181,9 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
     // 22 fps, but left a doubled strip of the pal's coat at the bottom of the
     // glass, 10 Dec: back to two.)
     fast.profile.buffer_height = CONFIG_PUFFS_LCD_BUF_LINES;
+#if CONFIG_PUFFS_LCD_BUF_SINGLE
+    fast.profile.require_double_buffer = false;   // an experiment (perf/30fps): one strip twice as tall in the same RAM
+#endif
     lv_display_t *d = __real_esp_lv_adapter_register_display(&fast);
     if (d) {
         ESP_LOGI(TAG, "LVGL draw buffers: %d x %d lines in %s", fast.profile.require_double_buffer ? 2 : 1, fast.profile.buffer_height, fast.profile.use_psram ? "PSRAM" : "internal RAM");
