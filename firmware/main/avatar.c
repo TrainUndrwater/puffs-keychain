@@ -1127,16 +1127,22 @@ void avatar_cover(bool covered)
 #define BLUR_R 2
 static void blur_line(const uint8_t *in, uint8_t *out, int n, int step)   // one row or column, 3 channels
 {
-    for (int i = 0; i < n; i++)
-        for (int k = 0; k < 3; k++) {
-            int sum = 0;
-            for (int d = -BLUR_R; d <= BLUR_R; d++) {
-                int j = i + d;
-                j = j < 0 ? 0 : j >= n ? n - 1 : j;
-                sum += in[j * step + k];
-            }
-            out[i * step + k] = (uint8_t)(sum / (2 * BLUR_R + 1));
+    // a running sum of the 2R+1 window (edges repeat the end pixel): the same sums as adding
+    // the window afresh for every pixel, in one pass (perf/30fps, 13 Dec)
+    for (int k = 0; k < 3; k++) {
+        int sum = 0;
+        for (int d = -BLUR_R; d <= BLUR_R; d++) {
+            int j = d < 0 ? 0 : d >= n ? n - 1 : d;
+            sum += in[j * step + k];
         }
+        for (int i = 0; i < n; i++) {
+            out[i * step + k] = (uint8_t)(sum / (2 * BLUR_R + 1));
+            int add = i + 1 + BLUR_R, drop = i - BLUR_R;
+            add = add >= n ? n - 1 : add;
+            drop = drop < 0 ? 0 : drop;
+            sum += in[add * step + k] - in[drop * step + k];
+        }
+    }
 }
 
 bool avatar_pal_blur(uint16_t *dst, int S) { return avatar_pal_blur_keep(dst, S, 128); }   // the chat: 50%
@@ -1205,9 +1211,11 @@ bool avatar_pal_blur_keep(uint16_t *dst, int S, int keep)
         for (int x = 0; x < S; x++) {
             const int32_t *p0 = vrow + xs0[x], *p1 = vrow + xs1[x];
             int wx = wxs[x], ix = 256 - wx;
-            int r = (int)(((int64_t)(p0[0] * ix + p1[0] * wx) * keep) >> 24);   // >> 16 back to 8 bits, x keep/256
-            int g = (int)(((int64_t)(p0[1] * ix + p1[1] * wx) * keep) >> 24);
-            int bb = (int)(((int64_t)(p0[2] * ix + p1[2] * wx) * keep) >> 24);
+            // >> 16 back to 8 bits, x keep/256. 32 bits hold it: the mix is at most 255 * 256 * 256
+            // and keep at most 256, 4,278,190,080 < 2^32 (was 64-bit maths, the same values)
+            int r = (int)(((uint32_t)(p0[0] * ix + p1[0] * wx) * (uint32_t)keep) >> 24);
+            int g = (int)(((uint32_t)(p0[1] * ix + p1[1] * wx) * (uint32_t)keep) >> 24);
+            int bb = (int)(((uint32_t)(p0[2] * ix + p1[2] * wx) * (uint32_t)keep) >> 24);
             line[x] = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (bb >> 3));
         }
         memcpy(dst + y * S, line, S * 2);
