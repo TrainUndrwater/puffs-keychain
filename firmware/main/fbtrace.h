@@ -9,3 +9,13 @@
 bool fbtrace_set(bool on);           // false: no room for the copy
 const uint16_t *fbtrace_buf(void);   // NULL while off
 void fbtrace_copy(uint16_t *dst, const uint8_t *src, int src_stride, int x1, int y1, int x2, int y2);   // pure
+
+// Always on, cheap (bottom line hunt, owner 13 Dec 11:21 AM): for every flush that reaches the
+// bottom rows, the mean brightness (0-255) of rows FB_PROBE_Y0..465 over the middle 200 columns,
+// as LVGL sent them. fbtrace_probe_log() prints them with the flushed areas that touched them:
+// a dark row in the log is LVGL's drawing; a line on the glass the log doesn't show is the panel.
+#define FB_PROBE_Y0 440
+#define FB_PROBE_N  (466 - FB_PROBE_Y0)
+void fbtrace_probe_rows(uint8_t *luma, const uint8_t *src, int src_stride, int x1, int y1, int x2, int y2);   // pure
+void fbtrace_probe_start(void);
+void fbtrace_probe_log(void);

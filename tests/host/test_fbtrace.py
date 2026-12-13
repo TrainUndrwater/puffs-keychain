@@ -50,3 +50,35 @@ class FlushCopy(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BottomProbe(FlushCopy):
+    """Bottom line hunt (owner photo, 13 Dec 11:21 AM): the brightness of rows 440..465 as LVGL
+    flushed them, logged over serial, so a dark row in LVGL's frame is told from one on the glass."""
+    def probe(self, x1, y1, x2, y2, rows):   # rows: one RGB565 value per row of the area
+        w = x2 - x1 + 1
+        px = []
+        for v in rows:
+            px += [v] * w
+        src = (ctypes.c_uint16 * len(px))(*px)
+        luma = (ctypes.c_uint8 * 26)(*([7] * 26))
+        self.lib.fbtrace_probe_rows(luma, ctypes.cast(src, ctypes.c_void_p), w * 2, x1, y1, x2, y2)
+        return list(luma)
+
+    def test_last_strip(self):
+        rows = [0xFFFF] * 10
+        rows[2] = 0x0000          # a black row 458
+        l = self.probe(0, 456, 465, 465, rows)
+        self.assertEqual(l[:16], [7] * 16)        # rows 440..455 not in this area: untouched
+        self.assertGreaterEqual(l[16], 248)
+        self.assertEqual(l[18], 0)
+        self.assertGreaterEqual(l[25], 248)
+
+    def test_area_above_and_beside(self):
+        self.assertEqual(self.probe(0, 400, 465, 439, [0xFFFF] * 40), [7] * 26)   # above the probe
+        self.assertEqual(self.probe(0, 450, 100, 451, [0xFFFF] * 2), [7] * 26)    # left of the middle columns
+
+    def test_logged_from_perf(self):
+        m = (FW / "main.c").read_text()
+        self.assertIn("fbtrace_probe_start();", m)
+        self.assertIn("fbtrace_probe_log();", m)

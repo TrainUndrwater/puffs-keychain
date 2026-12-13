@@ -36,6 +36,7 @@
 #include "motion.h"
 #include "wake.h"
 #include "pwrsleep.h"
+#include "fbtrace.h"
 #include "ui_card.h"   // perf_gap_bucket
 
 static const char *TAG = "puffs";
@@ -413,6 +414,9 @@ void app_main(void)
     bsp_display_start_with_config(&disp_cfg);
 #endif
     mem_mark("screen and draw buffers");
+    bsp_display_lock(-1);
+    fbtrace_probe_start();   // the bottom rows as LVGL sends them (bottom line hunt, 13 Dec)
+    bsp_display_unlock();
     {   // LVGL's software draw thread runs at FreeRTOS priority 3 (its Kconfig stops at 4) while the
         // LVGL task, at 6, waits on it every frame; sprites, workers and Wi-Fi then preempt the
         // drawing (perf review, 13 Dec). Same priority as the LVGL task; capture (10) stays above.
@@ -586,6 +590,7 @@ void app_main(void)
                          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                          (unsigned)uxTaskGetStackHighWaterMark(NULL), lvgl_stack_left(), (unsigned)LVGL_STACK);
                 invalidate_report(span_ms);
+                fbtrace_probe_log();
                 if (s_gap[0] + s_gap[1] + s_gap[2] + s_gap[3])
                     ESP_LOGI(TAG, "perf: frame gaps <=20 ms %d, <=33 %d, <=50 %d, over 50 %d", s_gap[0], s_gap[1], s_gap[2], s_gap[3]);
                 memset(s_gap, 0, sizeof(s_gap));
