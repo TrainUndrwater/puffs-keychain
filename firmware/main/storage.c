@@ -185,3 +185,29 @@ void storage_event(const char *fmt, ...)
     fprintf(f, "+%llds %s\n", (long long)(esp_timer_get_time() / 1000000), line);
     fclose(f);
 }
+
+// The last n lines of events.log onto the serial log (at boot: why the last run ended, with no
+// Wi-Fi needed to read it; crashes on battery, 13 Dec)
+void storage_events_tail(int n)
+{
+    if (!s_ready || n <= 0) return;
+    FILE *f = fopen(STORAGE_ROOT "/puffs/events.log", "r");
+    if (!f) return;
+    enum { W = 160, MAXN = 32 };
+    if (n > MAXN) n = MAXN;
+    static char ring[MAXN][W];
+    int count = 0;
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, size > 16384 ? size - 16384 : 0, SEEK_SET);   // the tail only: the file runs to 256 KB
+    if (size > 16384) { int c; while ((c = fgetc(f)) != EOF && c != '\n') {} }   // skip a cut line
+    while (fgets(ring[count % n], W, f)) {
+        size_t l = strlen(ring[count % n]);
+        if (l && ring[count % n][l - 1] == '\n') ring[count % n][l - 1] = 0;
+        else { int c; while ((c = fgetc(f)) != EOF && c != '\n') {} }   // a long line: the rest is dropped
+        count++;
+    }
+    fclose(f);
+    int first = count > n ? count - n : 0;
+    for (int i = first; i < count; i++) ESP_LOGI("event", "earlier: %s", ring[i % n]);
+}

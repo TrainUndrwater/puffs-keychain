@@ -432,6 +432,7 @@ void app_main(void)
         storage_init();   // milestone 1: only for the hi-fi sprites on the card
     }
     buttons_start();
+    storage_events_tail(20);   // how the last run ended, on serial too (no Wi-Fi needed)
     {
         power_status_t bp = power_read();
         static const char *why[] = {"unknown", "power on", "external pin", "software", "panic", "interrupt watchdog",
@@ -1308,6 +1309,16 @@ void app_main(void)
             // drawer instead of being taken as another cancel (owner, 9 Dec)
             s_speaking_now = (!ask_dismissed && (talk == TALK_SPEAKING || talk == TALK_WAITING || avatar_reply_busy())) ||
                              (talk == TALK_ASKING && !nav_chat_open()) || home_listening;
+            {   // the battery every 10 s while the pal speaks (the speaker's peaks are the
+                // biggest draw; two crashes on battery mid-reply, 13 Dec), kept in events.log
+                static int64_t batt_at;
+                int64_t now_ms = esp_timer_get_time() / 1000;
+                if (talk == TALK_SPEAKING && now_ms - batt_at >= 10000) {
+                    batt_at = now_ms;
+                    power_status_t bp = power_read();
+                    if (!bp.usb) storage_event("speaking on battery: %d mV", bp.battery_mv);
+                }
+            }
             // a swipe up on home while the pal speaks: stop the voice, the falling
             // notes, and stay home; the drawer doesn't open (owner, 9 Dec).
             // While it listens (an ask, or the follow-up window) the same swipe
