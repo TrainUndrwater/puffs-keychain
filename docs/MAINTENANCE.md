@@ -72,6 +72,9 @@ draft, and [TEST] watches never run a check.
 
 | # | What to check | Since | Result |
 |---|---|---|---|
+| 13 Dec 10:38 AM | perf/30fps 4690b1b (measurement build, config/perf-serial.cfg) | Final perf build left on for sign-off: row pictures (ui_cache), gradient backdrop library on chat, Music, alerts, Watching, chat fades gone, refresh period 20 ms | tools/preflash.sh: all passed; one full perf run: 0 restarts, 0 panic or watchdog lines |
+| 13 Dec 10:30 AM | perf/30fps de5193f | Refresh period 10 ms: the Pals screen froze 20 s and the keychain restarted itself once; taken back out | tools/preflash.sh: all passed before the flash |
+| 13 Dec 7:21 to 10:19 AM | perf/30fps, about 25 intermediate flashes (191b92a baseline to 6575a30) | Perf experiments, each measured once: see docs/perf/RESULTS.md. 9:40 AM: strips in PSRAM, display did not work, flashed back at 9:43 | tools/preflash.sh: all passed before every flash |
 | 1 | Drawer names, Incognito, Settings rows, Watching list, home reply, weather line and battery % all in the chat's Regular 26 | 6:13 PM | Waiting |
 | 2 | Settings, Voice and Chime rows not cut off | 6:13 PM | Waiting |
 | 3 | Watching list and home reply in the new font | 6:13 PM | Waiting |
