@@ -19,6 +19,7 @@
 #include "esp_timer.h"
 #include "bsp/esp-bsp.h"
 #include "storage.h"
+#include "pals_logic.h"
 #include "watch.h"
 #include "nav.h"
 
@@ -137,6 +138,8 @@ static size_t read_all_b(int fd, uint8_t *dst, size_t n, bool use_bounce)
 // over for Wi-Fi, chat and the rest; otherwise idle streams as before.
 #define PSRAM_KEEP_FREE (1536 * 1024)
 static char s_pal[16];          // the chosen pal (see "pals" below)
+static char s_prev_pal[16];     // the pal before a size switch (its frames are rebuilt if the new ones don't fit)
+static uint16_t s_prev_w, s_prev_h;
 static uint8_t *s_idle_mem;     // the whole idle .bin, header included
 static size_t s_idle_size, s_idle_pos;
 static char s_idle_pal[16];
@@ -854,9 +857,19 @@ static void player_task(void *arg)
             fade_from = NULL;
             fade_left = 0;
             if (!resize_buffers(nw, nh)) {   // no room for the new size even with the old freed
-                ESP_LOGW(TAG, "pal %s: no room for %dx%d frames: restarting to switch", s_pal, nw, nh);
-                vTaskDelay(pdMS_TO_TICKS(150));
-                esp_restart();
+                // never a restart (two crashes on battery while pals were switched, owner 13 Dec):
+                // back to the pal it was, at its own size. (Its name stays in NVS for the next
+                // boot, which has the room: this task's stack is in PSRAM, so no flash write here.)
+                storage_event("pal %s: no room for %dx%d frames (PSRAM free %u KB, largest %u KB): staying on %s",
+                              s_pal, nw, nh, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024), s_prev_pal);
+                strlcpy(s_pal, s_prev_pal, sizeof(s_pal));
+                snprintf(s_dir, sizeof(s_dir), "/sdcard/puffs/sprites/%s", s_pal);
+                s_reopen = true;
+                while (!resize_buffers(s_prev_w, s_prev_h)) {   // its own size was there a moment ago
+                    storage_event("pal %s: no room for its own %dx%d frames yet: waiting", s_pal, s_prev_w, s_prev_h);
+                    vTaskDelay(pdMS_TO_TICKS(2000));
+                }
             }
             frame_bytes = (size_t)s_w * s_h * 2;
             cur = SPR_COUNT;
@@ -1096,11 +1109,33 @@ static bool resize_buffers(int nw, int nh)
     return true;
 }
 
+// Is there room to switch to this pal now? Same size: always. Another size: what's free plus the
+// frames the switch frees must cover the new frames and leave PAL_SWITCH_FLOOR (pals_logic.h).
+bool sprites_pal_fits(const char *pal)
+{
+    sprite_hdr_t h;
+    if (!read_hdr(pal, &h) || !s_w || (h.w == s_w && h.h == s_h)) return true;
+    size_t own = (size_t)s_w * s_h * 2 * 2;
+    for (int i = 0; i < 2; i++) if (s_talk_still[i]) own += (size_t)s_w * s_h * 2;
+    if (s_stage) own += (size_t)s_w * s_h * 2;
+    return pals_switch_fits(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), own, h.w, h.h);
+}
+
 bool sprites_set_pal(const char *pal)
 {
     if (!sprites_pal_present(pal)) return false;
     sprite_hdr_t h;
     bool resize = read_hdr(pal, &h) && s_w && (h.w != s_w || h.h != s_h);
+    if (resize && !sprites_pal_fits(pal)) {   // refused, never a restart: the current pal stays
+        storage_event("pal %s (%dx%d): no room to switch (PSRAM free %u KB): staying on %s", pal, h.w, h.h,
+                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), s_pal);
+        return false;
+    }
+    if (resize) {   // the pal to go back to if the frames still don't fit (fragmentation)
+        strlcpy(s_prev_pal, s_pal, sizeof(s_prev_pal));
+        s_prev_w = s_w;
+        s_prev_h = s_h;
+    }
     strlcpy(s_pal, pal, sizeof(s_pal));
     snprintf(s_dir, sizeof(s_dir), "/sdcard/puffs/sprites/%s", s_pal);
     if (resize) {   // a pal drawn at another size: the player re-sizes its buffers first (sheet #35: no restart)

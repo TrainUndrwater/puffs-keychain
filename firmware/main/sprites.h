@@ -42,6 +42,7 @@ void sprites_set_light(bool on);
 bool sprites_head_corner(int *x, int *y);   // top right of the pal's head on the screen (the Z's)
 bool sprites_pal_present(const char *pal);   // its idle row is on the card, same size
 const char *sprites_pal(void);
+bool sprites_pal_fits(const char *pal);      // room to switch to it now (another size needs new frames)
 bool sprites_set_pal(const char *pal);       // switch now and remember
 uint8_t *sprites_load_still(const char *pal, int *w, int *h);   // first idle frame, PSRAM; heap_caps_free it
 uint16_t *sprites_load_preview(const char *pal, int *side);   // <pal>/preview.bin, a square RGB565 still

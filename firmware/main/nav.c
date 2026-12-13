@@ -1354,12 +1354,16 @@ static void pal_pick_home(lv_timer_t *t)
     int i = (int)(intptr_t)lv_timer_get_user_data(t);
     s_pal_picking = false;
     lv_image_set_scale(s_pal_img[1], (uint32_t)s_slot_scale[1]);
+    if (i < PALS_N && !sprites_pal_fits(PAL_DIR[i])) {   // short of room for its frames: what can be rebuilt goes first
+        music_drop_pictures();   // Music's kept art (loaded again when Music opens)
+        ESP_LOGI("nav", "pal %s: made room (Music's pictures), fits now: %s", PAL_DIR[i], sprites_pal_fits(PAL_DIR[i]) ? "yes" : "no");
+    }
     if (i < PALS_N && sprites_set_pal(PAL_DIR[i])) {   // a pal of another size re-sizes the player: no restart (#35)
         apps_tile_refresh();
         pals_show();
         go(s_home, LV_SCR_LOAD_ANIM_NONE);   // straight home to meet the new pal (owner, 9 Dec)
     } else {
-        pals_show();   // it vanished from the card: "Not on card"
+        pals_show();   // it vanished from the card ("Not on card"), or no room to switch: the current pal stays, ticked
     }
 }
 static void pals_choose_cb(lv_event_t *e)
