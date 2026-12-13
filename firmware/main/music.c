@@ -976,8 +976,9 @@ static void build_now(lv_obj_t *pg)
     lv_obj_center(note);
     s_art = lv_image_create(pg);
     lv_obj_set_size(s_art, ART_N, ART_N);
+    // An image rounds its own corners from the radius alone. clip_corner is for children: on a
+    // childless image it only added two empty see-through layers per strip (perf/30fps, 13 Dec).
     lv_obj_set_style_radius(s_art, 24, 0);
-    lv_obj_set_style_clip_corner(s_art, true, 0);
     lv_obj_remove_flag(s_art, LV_OBJ_FLAG_CLICKABLE);
     at(s_art, 233, 158);
     hide(s_art, true);
@@ -1444,8 +1445,7 @@ static void rec_fill(void)
         lv_obj_center(label(ph, &lv_font_montserrat_22, 0x6A6A6E, LV_SYMBOL_AUDIO));
         lv_obj_t *img = lv_image_create(lead);
         lv_obj_set_size(img, THUMB_N, THUMB_N);
-        lv_obj_set_style_radius(img, THUMB_R, 0);
-        lv_obj_set_style_clip_corner(img, true, 0);
+        lv_obj_set_style_radius(img, THUMB_R, 0);   // rounds itself (no clip_corner: see s_art)
         lv_obj_align(img, LV_ALIGN_LEFT_MID, THUMB_INSET, 0);
         lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
         s_rec_img[i] = img;
@@ -2207,8 +2207,7 @@ lv_obj_t *music_card_create(lv_obj_t *parent, const char *json)
     if (*art) {
         lv_obj_t *img = lv_image_create(c);
         lv_obj_set_size(img, CARD_N, CARD_N);
-        lv_obj_set_style_radius(img, 10, 0);
-        lv_obj_set_style_clip_corner(img, true, 0);
+        lv_obj_set_style_radius(img, 10, 0);   // rounds itself (no clip_corner: see s_art)
         lv_obj_align(img, LV_ALIGN_LEFT_MID, 0, 0);
         lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
         cardpic_t *cp = heap_caps_calloc(1, sizeof(*cp), MALLOC_CAP_SPIRAM);
