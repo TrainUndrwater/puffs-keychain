@@ -93,6 +93,30 @@ draft, and [TEST] watches never run a check.
 | 19 | Messages: a follow-up turn that hears no words ends the conversation (falling notes) instead of listening again | 7:48 PM | Waiting |
 | 20 | [TEST] watches and alerts: list, a watch's page, Pause/Delete; the alerts' No/Yes, voice answer, the invite, "already handled" | bridge | Waits for a bridge restart with the seed |
 
+## Morning summary, 13 Dec (overnight, everything silent)
+
+Flashed in order, each through tools/preflash.sh, each booting clean (no panics), nothing aloud:
+- 10:24 PM ff092c9: Music opens as home only when something is playing now (Sonos thread). The draw thread now runs at priority 6, and the perf log records frame gaps.
+- 10:31 PM a12f7af: Music Recent covers at 92 px (ui_card_set_lead).
+- 10:46 PM 61b6bea: alert cards with the icon on the top line and no lead slot. Every card's main text is Inter Semibold 24 with 2 px under it. The equalizer has one soft shadow behind the whole arc; the per-bar shadows are gone.
+- 10:58 PM 0b40ab7: Pals by tapping the pal (no Choose button). A side tap brings that pal to the middle, a swipe never picks, and retired pals are hidden. Switching to a pal of another size no longer restarts (#35). A picture that failed for memory is retried.
+- 11:05 PM 64f607a: iOS redesign merged (nine screens, no conflicts).
+- 11:12 PM fe811e5: fbtrace, a copy of exactly what LVGL sent to the panel, for the red line and sliver.
+
+Left as is:
+- Shadow cache: internal RAM bottoms out near 20 KB and only Music's knob casts a shadow.
+- RGB565_SWAPPED: not clearly safe.
+
+Still open:
+- Red line in the drawer, weather sliver, fox line (#36, #43). Next time one shows, run `show fbtrace on`, then `tools/puffs_screen.py out.png --fb`. If the mark is not in that picture, LVGL never drew it.
+
+Untested on the glass (the owner was asleep):
+- Pals tap-to-pick and switching between sizes.
+- The 300 px pictures' memory.
+- The redesign's arc while listening.
+
+Waiting on the owner: `tools/bridge.sh restart` (92 px art, Music fixes).
+
 ## Flash changelog
 
 | When | Commit | What changed | Tests |
@@ -112,6 +136,7 @@ draft, and [TEST] watches never run a check.
 | 11 Dec 1:04 PM | dev 786e1c6 | Music backdrop: three cover-colour glows, no blur picture; art cache keeps one | tools/preflash.sh: all passed; boots clean, 811 KB free; Music open 717 KB, largest 376, no 3x warning |
 | 11 Dec 1:22 PM | dev d43628f (with 41687a0) | Music: opaque dithered band gradient, safer Volume panel, cover edge crop; bridge restarted | tools/preflash.sh: all passed; boots clean, 810 KB free; backdrop 37 bands 269 KB, Music open 432 KB free (largest 376) |
 | 11 Dec 1:27 PM | dev a08b5c1 | On battery the screen goes dark with the green dot even while Sonos plays | tools/preflash.sh: all passed; boots clean, 810 KB free; Music open 433 KB (largest 376) |
+| 12 Dec 11:12 PM | dev fe811e5 | fbtrace (off by default): a copy of what LVGL flushed, GET /api/screen?fb=1 after show "fbtrace on" | tools/preflash.sh: all passed; boots clean; wake word 2039 KB free |
 | 12 Dec 11:05 PM | dev 64f607a (merge feature/ios-redesign, 9 commits) | iOS redesign: home status row, low battery / no Wi-Fi capsule, listening arc 10 to 2, thinking bubble, chat, speaking padding, weather panels, watch-confirm pills, Watching on ui_card | tools/preflash.sh: all passed (real secrets); boots clean; wake word 2039 KB free, idle 1971 KB; internal RAM lowest 20 KB (25 before the pal flash). Listening, Pals and Music not opened: no screen drives |
 | 12 Dec 10:58 PM | dev 0b40ab7 | Pals: tap the pal to pick (300 px middle, no Choose), side tap centres, swipe never picks, retired pals hidden; #35: a new pal size re-sizes the player (no restart), failed pictures retried | tools/preflash.sh: all passed; boots clean; wake word 2125 KB free. Untested on the glass: the owner is asleep |
 | 12 Dec 10:46 PM | dev 61b6bea (with 887c145) | Alert cards: icon on the top line, no lead slot; ui_card main text 24 + 2 px gap (all cards); equalizer: one soft shadow behind the arc, per-bar shadows gone | tools/preflash.sh: all passed; pal work stashed; boots clean; wake word 2125 KB free |
