@@ -204,3 +204,16 @@ int music_vol_drag(int v_start, int dx, int track_w)
     int v = v_start + (dx * 100 + (dx >= 0 ? track_w / 2 : -track_w / 2)) / track_w;
     return v < 0 ? 0 : v > 100 ? 100 : v;
 }
+
+bool music_bands_fit(size_t free_total, size_t need, size_t floor)
+{
+    return free_total >= need + floor;
+}
+
+uint32_t music_mix3(uint32_t a, uint32_t b, uint32_t c)
+{
+    uint32_t r = (((a >> 16) & 0xFF) + ((b >> 16) & 0xFF) + ((c >> 16) & 0xFF)) / 3;
+    uint32_t g = (((a >> 8) & 0xFF) + ((b >> 8) & 0xFF) + ((c >> 8) & 0xFF)) / 3;
+    uint32_t bl = ((a & 0xFF) + (b & 0xFF) + (c & 0xFF)) / 3;
+    return (r << 16) | (g << 8) | bl;
+}

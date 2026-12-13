@@ -31,6 +31,11 @@ int music_pc_slot(const int *kind, const int64_t *used, int cap, int n, int keep
 uint32_t music_pic_key(const char *s);
 void music_rec_line(char *out, size_t n, const char *kind, const char *room, const char *ago);
 
+// The gradient bands (need bytes) only when PSRAM keeps floor bytes free after them; otherwise a
+// flat colour (owner's card, 13 Dec: Music opening by itself left 15 KB free)
+bool music_bands_fit(size_t free_total, size_t need, size_t floor);
+// three 0xRRGGBB colours averaged into one
+uint32_t music_mix3(uint32_t a, uint32_t b, uint32_t c);
 uint32_t music_region_avg(const uint16_t *px, int n, int x0, int x1, int y0, int y1, int pct);
 void music_grad_tile(uint32_t left, uint32_t right, uint16_t *dst, int w, int h);
 void music_band_tile(uint32_t left, uint32_t right, uint32_t bot, uint16_t *dst, int w, int rows,

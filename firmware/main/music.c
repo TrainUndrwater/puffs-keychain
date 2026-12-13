@@ -729,6 +729,7 @@ static void glow_init(lv_obj_t *par, int w)   // the band images, made once with
         hide(o, true);
     }
 }
+#define BANDS_FLOOR (300 * 1024)   // PSRAM left free after the bands, or a flat colour instead
 static void bands_free(void)   // Music closing: Pals needs the room
 {
     for (int b = 0; b < NBANDS; b++) {
@@ -744,6 +745,24 @@ static void backdrop_tint(const uint16_t *px, int n)   // the cover's colours, o
     bool fresh = !s_bands[0];
     size_t all = 0;
     for (int b = 0; b < NBANDS; b++) all += (size_t)PAGE_W * band_rows(b) * 2;
+    bool art = px && n >= 4;   // no cover yet: slate and plum, never plain black (owner, 1:11)
+    uint32_t tl = art ? music_region_avg(px, n, 0, n / 2, 0, n / 2, BACK_PCT) : BACK_DEF_TL;
+    uint32_t tr = art ? music_region_avg(px, n, n / 2, n, 0, n / 2, BACK_PCT) : BACK_DEF_TR;
+    uint32_t bot = art ? music_region_avg(px, n, 0, n, n / 2, n, BACK_PCT) : BACK_DEF_BOT;
+    // short of PSRAM: one flat colour from the cover instead of the bands (owner's card, 13 Dec)
+    size_t free_now = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    if (fresh && !music_bands_fit(free_now, all, BANDS_FLOOR)) {
+        uint32_t c = music_mix3(tl, tr, bot);
+        ESP_LOGW(TAG, "backdrop: flat colour, PSRAM free %u KB (the bands need %u KB + %u KB spare)",
+                 (unsigned)(free_now / 1024), (unsigned)(all / 1024), (unsigned)(BANDS_FLOOR / 1024));
+        lv_obj_t *under[] = { s_panel, s_vp };
+        for (int i = 0; i < 2; i++) {
+            if (!under[i]) continue;
+            lv_obj_set_style_bg_color(under[i], lv_color_hex(c), 0);
+            lv_obj_set_style_bg_opa(under[i], LV_OPA_COVER, 0);
+        }
+        return;
+    }
     for (int b = 0; b < NBANDS; b++)
         if (!s_bands[b] && !(s_bands[b] = heap_caps_malloc((size_t)PAGE_W * band_rows(b) * 2, MALLOC_CAP_SPIRAM))) {
             ESP_LOGW(TAG, "backdrop: no room for the bands");
@@ -753,10 +772,6 @@ static void backdrop_tint(const uint16_t *px, int n)   // the cover's colours, o
     if (fresh) ESP_LOGI(TAG, "backdrop: %d bands, %u KB; PSRAM free %u KB, largest %u KB", NBANDS, (unsigned)(all / 1024),
                         (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                         (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
-    bool art = px && n >= 4;   // no cover yet: slate and plum, never plain black (owner, 1:11)
-    uint32_t tl = art ? music_region_avg(px, n, 0, n / 2, 0, n / 2, BACK_PCT) : BACK_DEF_TL;
-    uint32_t tr = art ? music_region_avg(px, n, n / 2, n, 0, n / 2, BACK_PCT) : BACK_DEF_TR;
-    uint32_t bot = art ? music_region_avg(px, n, 0, n, n / 2, n, BACK_PCT) : BACK_DEF_BOT;
     for (int b = 0; b < NBANDS; b++) {
         uint16_t *t = s_bands[b];
         lv_image_cache_drop(&s_band_dsc[b]);

@@ -746,3 +746,40 @@ class IdleReturnKeepsMusic(unittest.TestCase):
         self.assertIn("go_page(PG_NOW, 0);", to_now)
         self.assertNotIn("nav_home", to_now)
         self.assertNotIn("music_hidden", to_now)
+
+
+class FlatWhenMemoryShort(unittest.TestCase):
+    """Owner's card, 13 Dec: Music opened by itself with the gradient bands left 15 KB of PSRAM.
+    Short of room, the backdrop is one flat colour from the cover instead."""
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "ml.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "music_logic.c")], check=True)
+        cls.lib = ctypes.CDLL(str(so))
+        cls.lib.music_bands_fit.restype = ctypes.c_bool
+        cls.lib.music_bands_fit.argtypes = [ctypes.c_size_t] * 3
+        cls.lib.music_mix3.restype = ctypes.c_uint32
+        cls.lib.music_mix3.argtypes = [ctypes.c_uint32] * 3
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_fit(self):
+        K = 1024
+        self.assertTrue(self.lib.music_bands_fit(706 * K, 138 * K, 300 * K))    # an ordinary boot
+        self.assertFalse(self.lib.music_bands_fit(289 * K, 138 * K, 300 * K))   # 13 Dec: talk stills in
+        self.assertTrue(self.lib.music_bands_fit(438 * K, 138 * K, 300 * K))    # exactly enough
+
+    def test_mix(self):
+        self.assertEqual(self.lib.music_mix3(0x300000, 0x003000, 0x000030), 0x101010)
+
+    def test_used_before_the_bands(self):
+        src = (FW / "music.c").read_text()
+        t = src[src.index("static void backdrop_tint("):]
+        t = t[:t.index("\n}\n")]
+        self.assertIn("music_bands_fit(free_now, all, BANDS_FLOOR)", t)
+        self.assertLess(t.index("music_bands_fit("), t.index("heap_caps_malloc("))
+        self.assertIn('"backdrop: flat colour', t)
+        self.assertIn("#define BANDS_FLOOR (300 * 1024)", src)
