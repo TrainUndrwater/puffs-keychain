@@ -21,10 +21,12 @@
 // has settled again. A row with anything the signature can't vouch for (a widget other than
 // a plain object, label or image; a scrolling label; a transform) is never pictured.
 //
-// Same pixels: the picture is rendered by LVGL itself, twice per band: onto transparent
-// ARGB8888 for the alpha (and the pure colour of see-through pixels), and onto RGB565 for
-// the solid pixels, which are therefore bit-for-bit what the screen's own RGB565 drawing
-// gives. Replaying mixes with LVGL's own arithmetic (ui_cache_logic.h, lvfast/puffs_blend.h).
+// Same pixels: the picture is rendered by LVGL itself: onto transparent ARGB8888 for the alpha
+// (and the pure colour of see-through pixels), and onto RGB565 for the solid pixels, which are
+// therefore bit-for-bit what the screen's own RGB565 drawing gives. Replaying mixes with
+// LVGL's own arithmetic (ui_cache_logic.h, lvfast/puffs_blend.h). And each picture is proved
+// before it is used: LVGL draws the row a third time onto a noisy background, and the picture
+// replayed onto the same noise must match it pixel for pixel, or the row keeps drawing itself.
 //
 // Memory: PSRAM only, UC_BUDGET at most; when short, the pictures furthest from the middle of
 // the screen go first; pictures of deleted rows and of lists off screen for a few seconds are
@@ -74,7 +76,16 @@ static uc_pend_t s_pend[UC_PEND];
 static size_t s_bytes;
 static bool s_hooked, s_busy, s_full, s_off;
 static int64_t s_last_make;
-static uint32_t s_made, s_dropped, s_refused, s_make_ms, s_slow_draws;
+static uint32_t s_made, s_dropped, s_refused, s_make_ms, s_slow_draws, s_inexact;
+#define UC_BAD 24
+typedef struct { lv_obj_t *row; uint32_t sig; } uc_bad_t;   // looked this way, its picture was not exact: not tried again
+static uc_bad_t s_bad[UC_BAD];
+static uint32_t s_bad_n;
+static bool is_bad(lv_obj_t *row, uint32_t sig)
+{
+    for (int i = 0; i < UC_BAD; i++) if (s_bad[i].row == row && s_bad[i].sig == sig) return true;
+    return false;
+}
 
 // ---------------------------------------------------------------- signature
 static inline void mix(uint32_t *h, uint32_t v) { *h = (*h ^ v) * 16777619u; }
@@ -149,15 +160,20 @@ static bool sig_obj(lv_obj_t *o, const lv_area_t *base, uint32_t *h, int *left, 
     return true;
 }
 
-// the row, or the one plain box that is all it holds (and so on down)
+// the row, or the one plain box that is all it shows (hidden things beside it don't count:
+// an alert's slot holds its card and a hidden red pill), and so on down
 static lv_obj_t *find_host(lv_obj_t *row)
 {
     lv_obj_t *host = row;
     for (int depth = 0; depth < 3; depth++) {
-        if (lv_obj_get_child_count(host) != 1) break;
-        lv_obj_t *c = lv_obj_get_child(host, 0);
-        if (lv_obj_get_class(c) != &lv_obj_class || lv_obj_get_child_count(c) == 0 || lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN)) break;
-        host = c;
+        lv_obj_t *only = NULL;
+        uint32_t n = lv_obj_get_child_count(host), shown = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            lv_obj_t *c = lv_obj_get_child(host, i);
+            if (!lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN)) { only = c; shown++; }
+        }
+        if (shown != 1 || lv_obj_get_class(only) != &lv_obj_class || lv_obj_get_child_count(only) == 0) break;
+        host = only;
     }
     return host;
 }
@@ -272,9 +288,17 @@ static void drop(uc_row_t *r, bool host_alive)
 }
 
 // the host's children, drawn by LVGL into buf (which covers area a of the screen)
-static void shoot(lv_obj_t *host, lv_draw_buf_t *buf, const lv_area_t *a, lv_color_format_t cf)
+static uint16_t noise(int32_t x, int32_t y) { return (uint16_t)((((uint32_t)x * 2654435761u) ^ ((uint32_t)y * 2246822519u)) >> 11); }
+
+static void shoot(lv_obj_t *host, lv_draw_buf_t *buf, const lv_area_t *a, lv_color_format_t cf, bool on_noise)
 {
     lv_draw_buf_clear(buf, NULL);
+    if (on_noise) {
+        for (int32_t y = 0; y < (int32_t)buf->header.h; y++) {
+            uint16_t *d = (uint16_t *)(buf->data + (size_t)y * buf->header.stride);
+            for (int32_t x = 0; x < (int32_t)buf->header.w; x++) d[x] = noise(x, a->y1 + y);
+        }
+    }
     lv_layer_t layer;
     lv_layer_init(&layer);
     layer.draw_buf = buf;
@@ -354,29 +378,34 @@ static bool make(lv_obj_t *list, lv_obj_t *row, lv_obj_t *host, uint32_t sig)
     int32_t w = lv_area_get_width(&a), h = lv_area_get_height(&a);
     if (w <= 0 || h <= 0 || w > 0x3FFF || w * h > UC_MAX_PX) { s_refused++; return false; }
     size_t head = (size_t)h * sizeof(uint32_t), most = head + (size_t)h * UC_LINE_WORDS(w) * 2;
-    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < most + UC_FLOOR + (size_t)w * UC_BAND * 6 ||
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < most + UC_FLOOR + (size_t)w * UC_BAND * 8 ||
         !make_room(list, row, (size_t)w * h / 2)) return refuse();
     int64_t t0 = esp_timer_get_time();
     uint32_t *mem = heap_caps_malloc(most, MALLOC_CAP_SPIRAM);
     lv_draw_buf_t *b32 = lv_draw_buf_create(w, UC_BAND, LV_COLOR_FORMAT_ARGB8888, LV_STRIDE_AUTO);
     lv_draw_buf_t *b16 = lv_draw_buf_create(w, UC_BAND, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
-    uint8_t *al = heap_caps_malloc((size_t)w, MALLOC_CAP_SPIRAM);
-    if (!mem || !b32 || !b16 || !al) {
+    lv_draw_buf_t *bn = lv_draw_buf_create(w, UC_BAND, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
+    uint8_t *al = heap_caps_malloc((size_t)w * 3 + 4, MALLOC_CAP_SPIRAM);   // a line of alphas, then a line of pixels
+    if (!mem || !b32 || !b16 || !bn || !al) {
         heap_caps_free(mem);
         heap_caps_free(al);
         if (b32) lv_draw_buf_destroy(b32);
         if (b16) lv_draw_buf_destroy(b16);
+        if (bn) lv_draw_buf_destroy(bn);
         return refuse();
     }
+    uint16_t *replay = (uint16_t *)(void *)(al + ((size_t)w + 3) / 4 * 4);
+    bool same = true;
     uint16_t *ops = (uint16_t *)(mem + h);
     size_t used = 0;   // words
     s_busy = true;
     for (int32_t y0 = 0; y0 < h; y0 += UC_BAND) {
         int32_t rows = h - y0 < UC_BAND ? h - y0 : UC_BAND;
         lv_area_t band = { a.x1, a.y1 + y0, a.x2, a.y1 + y0 + rows - 1 };
-        shoot(host, b32, &band, LV_COLOR_FORMAT_ARGB8888);
-        shoot(host, b16, &band, LV_COLOR_FORMAT_RGB565);
-        for (int32_t y = 0; y < rows; y++) {
+        shoot(host, b32, &band, LV_COLOR_FORMAT_ARGB8888, false);
+        shoot(host, b16, &band, LV_COLOR_FORMAT_RGB565, false);
+        shoot(host, bn, &band, LV_COLOR_FORMAT_RGB565, true);
+        for (int32_t y = 0; y < rows && same; y++) {
             const uint8_t *s32 = b32->data + (size_t)y * b32->header.stride;
             uint16_t *s16 = (uint16_t *)(b16->data + (size_t)y * b16->header.stride);
             // solid: exactly what the screen's own RGB565 drawing gives. See-through: the pure
@@ -386,13 +415,27 @@ static bool make(lv_obj_t *list, lv_obj_t *row, lv_obj_t *host, uint32_t sig)
                 if (s32[3] != 255) s16[x] = (uint16_t)(((s32[2] & 0xF8) << 8) | ((s32[1] & 0xFC) << 3) | (s32[0] >> 3));
             }
             mem[y0 + y] = (uint32_t)used;
-            used += uc_encode_line(s16, al, w, ops + used);
+            size_t words = uc_encode_line(s16, al, w, ops + used);
+            // the proof: replayed onto a noisy background, the line must be exactly what LVGL
+            // itself drew onto that background. (Two see-through things on top of each other,
+            // say, don't flatten exactly: such a row keeps drawing itself.)
+            for (int32_t x = 0; x < w; x++) replay[x] = noise(x, band.y1 + y);
+            uc_draw_line(ops + used, replay, 0, w - 1);
+            same = memcmp(replay, bn->data + (size_t)y * bn->header.stride, (size_t)w * 2) == 0;
+            used += words;
         }
     }
     s_busy = false;
     lv_draw_buf_destroy(b32);
     lv_draw_buf_destroy(b16);
+    lv_draw_buf_destroy(bn);
     heap_caps_free(al);
+    if (!same) {
+        heap_caps_free(mem);
+        s_inexact++;
+        s_bad[s_bad_n++ % UC_BAD] = (uc_bad_t){ row, sig };
+        return false;
+    }
     size_t bytes = head + used * 2;
     uint32_t *fit = heap_caps_realloc(mem, bytes, MALLOC_CAP_SPIRAM);
     if (fit) mem = fit;
@@ -483,6 +526,7 @@ static void check(bool in_frame)
                 if (find(row)) continue;
                 if (pass == 2) {
                     int32_t d = dist(list, row);
+                    for (int b = 0; b < UC_BAD; b++) if (s_bad[b].row == row) d = INT32_MAX;   // (not exact before: left to pass 1)
                     if (d < best_d) { best_d = d; best = row; }
                     continue;
                 }
@@ -490,7 +534,7 @@ static void check(bool in_frame)
                 uc_pend_t *p = pend(row);
                 if (!p) continue;
                 lv_obj_t *host = find_host(row);
-                if (!row_sig(host, false, &sig)) { p->row = NULL; continue; }
+                if (!row_sig(host, false, &sig) || is_bad(row, sig)) { p->row = NULL; continue; }
                 if (!p->since || p->sig != sig) { p->sig = sig; p->since = now; }
                 if (may && !paged && now >= p->since + UC_SETTLE_MS) {
                     made = make(list, row, host, sig);
@@ -562,6 +606,6 @@ void ui_cache_stats(uint32_t *rows, uint32_t *kb, uint32_t *made, uint32_t *drop
     *kb = (uint32_t)(s_bytes / 1024);
     *made = s_made;
     *dropped = s_dropped;
-    *refused = s_refused + s_slow_draws * 1000;
+    *refused = s_refused + s_slow_draws * 1000 + s_inexact * 1000000;
     *make_ms = s_make_ms;
 }
