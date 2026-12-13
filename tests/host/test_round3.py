@@ -46,7 +46,7 @@ class Cards(unittest.TestCase):
             self.assertIn(c, cols)
         self.assertIn("return 0xFFB340;", cols)   # a question
         card = body(WATCH, "static void alert_card(")
-        for v in ("ui_card_create(slot, CARD_W)", "ui_card_set_lead(c, ALERT_INSET);", "alert_icon(ui_card_top_icon(c, 22), w->type)",
+        for v in ("ui_card_create(slot, CARD_W)", "ui_card_set_lead(c, ALERT_INSET);", "alert_icon(ui_card_top_icon(c, 22), w->type, w->source)",
                   "ui_card_set_top(c, src, alert_age(w->age, a, sizeof(a)))", "ui_card_set_main(c, title)",
                   "ui_card_set_sub(c, w->question)", "ui_card_set_main(c, w->question)"):
             self.assertIn(v, card)

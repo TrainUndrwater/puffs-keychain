@@ -973,9 +973,20 @@ static lv_obj_t *stroke(lv_obj_t *par, const lv_point_precise_t *pts, int n, uin
 }
 static const lv_point_precise_t P_MAIL[] = { {3, 6}, {11, 12}, {19, 6} };
 static const lv_point_precise_t P_TICK[] = { {6, 11}, {10, 15}, {16, 7} };
-static lv_obj_t *alert_icon(lv_obj_t *parent, const char *type)
+// Which picture an alert gets. A yes/no question that came from mail (the bridge's type
+// "question", source Mail or a mailbox's name) is still mail: an envelope, in the question's
+// colour (owner, 13 Dec 11:11: "the mail icon shows as a circle with a question mark").
+// Only a question from somewhere else keeps the "?".
+static const char *alert_icon_kind(const char *type, const char *source)
 {
-    uint32_t col = alert_colour(type);
+    if (!strcmp(type, "invite") || !strcmp(type, "reply") || !strcmp(type, "todo") || !strcmp(type, "watch")) return type;
+    if (!*source || !strcasecmp(source, "mail") || !strcasecmp(source, "fastmail") || !strcasecmp(source, "gmail")) return "reply";
+    return "question";
+}
+static lv_obj_t *alert_icon(lv_obj_t *parent, const char *type, const char *source)
+{
+    uint32_t col = alert_colour(type);   // the colour stays the type's (a question: amber)
+    type = alert_icon_kind(type, source);
     lv_obj_t *ic = box(parent, 22, 22, 0, 0);
     lv_obj_set_style_bg_opa(ic, LV_OPA_TRANSP, 0);
     lv_obj_add_flag(ic, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
@@ -1040,7 +1051,7 @@ static void alert_card(lv_obj_t *parent, const witem_t *w)
     // no lead slot: the kind's line icon sits at the start of the top line, in its colour, and
     // the words run the card's width (owner, 13 Dec: "as before")
     ui_card_set_lead(c, ALERT_INSET);
-    lv_obj_t *ic = alert_icon(ui_card_top_icon(c, 22), w->type);
+    lv_obj_t *ic = alert_icon(ui_card_top_icon(c, 22), w->type, w->source);
     lv_obj_add_flag(ic, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
     char src[32];
     snprintf(src, sizeof(src), "%s%s", alert_source(w), is_test_alert(w->id) ? " \xc2\xb7 TEST" : "");   // the TEST tag (11 Dec 6:32), now in the grey line
@@ -1246,7 +1257,7 @@ void watch_drag_test(void)
 }
 void watch_perf_seed(int n)   // /api/show "alertseed N": N made-up alerts; 0: the real ones back
 {
-    static const char *type[] = { "mail", "todo", "invite" };
+    static const char *type[] = { "reply", "todo", "invite" };   // the bridge's real types ("mail" was none of them)
     xSemaphoreTake(s_mu, portMAX_DELAY);
     if (n > 6) n = 6;
     if (n > 0) {
