@@ -33,6 +33,7 @@ esp_err_t board_display_idle(bool on);
 void board_display_sleep(void);
 // Paint the controller memory LVGL never draws black (display lock held).
 void board_clear_margins(void);
+void board_margin_probe(bool on);   // the margin rows in probe colours (display lock held)
 void board_margin_light(bool light);   // the edge strip in the page colour
 bool board_margin_dirty(void);
 

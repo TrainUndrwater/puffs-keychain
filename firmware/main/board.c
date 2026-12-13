@@ -91,6 +91,11 @@ static uint16_t *s_mbuf[2];     // panel-ready 2-row windows: [0] from row 0, [1
 static bool s_edge_pending;
 static int64_t s_edge_at;
 
+#if CONFIG_PUFFS_MARGIN_PROBE
+static bool s_probe = true;
+#else
+static bool s_probe;
+#endif
 static void margins_write(void)   // display lock held, or from the LVGL task's flush
 {
     if (!s_rot_panel) return;
@@ -106,23 +111,23 @@ static void margins_write(void)   // display lock held, or from the LVGL task's 
         }
     }
     const int g = CONFIG_PUFFS_ROTATION_ROW_GAP;
-#if CONFIG_PUFFS_MARGIN_PROBE
-    // one colour per 2-row pair instead (Kconfig help), byte-swapped for the panel like LVGL's
+    // the margin probe: one colour per 2-row pair instead (Kconfig help), byte-swapped for the
+    // panel like LVGL's. On from the build (CONFIG_PUFFS_MARGIN_PROBE) or at run time
+    // (GET /api/perf?probe=1, board_margin_probe): one photo names the rows, no extra flash.
     static uint16_t *probe;
-    if (!probe) probe = heap_caps_malloc(466 * 2 * 2 * 7, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    static const uint16_t pc[7] = { 0xF800, 0x07E0, 0x001F, 0xFFE0, 0xF81F, 0x07FF, 0xFC00 };
-    if (probe) for (int k = 0; k < 7; k++) for (int i = 0; i < 466 * 2; i++)
-        probe[k * 466 * 2 + i] = (uint16_t)((pc[k] >> 8) | (pc[k] << 8));
-#endif
+    if (s_probe && !probe) {
+        probe = heap_caps_malloc(466 * 2 * 2 * 7, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        static const uint16_t pc[7] = { 0xF800, 0x07E0, 0x001F, 0xFFE0, 0xF81F, 0x07FF, 0xFC00 };
+        if (probe) for (int k = 0; k < 7; k++) for (int i = 0; i < 466 * 2; i++)
+            probe[k * 466 * 2 + i] = (uint16_t)((pc[k] >> 8) | (pc[k] << 8));
+    }
     esp_lcd_panel_set_gap(s_rot_panel, 0, 0);
     for (int y = 0; y < MARGIN_ADDRS; y += 2) {
         int src = margin_src(y, g);
         if (src < 0) continue;
         const uint16_t *px = s_mbuf[src ? 1 : 0];
-#if CONFIG_PUFFS_MARGIN_PROBE
-        int k = y < 8 ? y / 2 : y >= 474 ? 4 + (y - 474) / 2 : -1;
-        if (probe && k >= 0 && k < 7) px = probe + k * 466 * 2;
-#endif
+        int k = margin_probe_slot(y);
+        if (s_probe && probe && k >= 0) px = probe + k * 466 * 2;
         esp_lcd_panel_draw_bitmap(s_rot_panel, 0, y, 466, y + 2, px);
     }
     esp_lcd_panel_disp_on_off(s_rot_panel, true);   // waits for the writes above: the buffers are reused
@@ -130,6 +135,13 @@ static void margins_write(void)   // display lock held, or from the LVGL task's 
 }
 
 void board_clear_margins(void) { margins_write(); }
+
+// called with the display lock held (it draws on the panel like a flush)
+void board_margin_probe(bool on)
+{
+    s_probe = on;
+    margins_write();
+}
 
 // LVGL is about to send an area: keep its edge rows; rewrite the margins if one changed
 static void edge_flush_cb(lv_event_t *e)

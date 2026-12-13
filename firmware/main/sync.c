@@ -37,6 +37,7 @@
 #include "seal.h"
 #include <time.h>
 #include "bsp/esp-bsp.h"
+#include "board.h"
 #include "lvgl.h"
 #include <fcntl.h>
 #include <unistd.h>
@@ -759,6 +760,14 @@ static esp_err_t h_perf(httpd_req_t *req)
 {
     if (!authorized(req)) return ESP_OK;
     char v[4] = "";
+    // ?probe=1 / ?probe=0: the margin rows in probe colours, to photograph (bottom line, 13 Dec)
+    if (query_value(req, "probe", v, sizeof(v)) && (v[0] == '0' || v[0] == '1')) {
+        bsp_display_lock(-1);
+        board_margin_probe(v[0] == '1');
+        bsp_display_unlock();
+        ESP_LOGI(TAG, "margin probe %s", v[0] == '1' ? "on" : "off");
+        v[0] = 0;
+    }
     char *t = perf_take(query_value(req, "clear", v, sizeof(v)) && v[0] == '1');
     httpd_resp_set_type(req, "text/plain");
     esp_err_t r = httpd_resp_sendstr(req, t ? t : "");

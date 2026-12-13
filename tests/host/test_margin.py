@@ -91,3 +91,33 @@ class EveryControllerRowWritten(unittest.TestCase):
                 a, b = self.raset(y1 & ~1, y2 | 1)
                 self.assertGreaterEqual(a, self.GAP)
                 self.assertLessEqual(b, self.GAP + 465)
+
+
+class RuntimeProbe(unittest.TestCase):
+    """Coordinator ask, 13 Dec 1:34 PM: the margin probe switches on at run time
+    (GET /api/perf?probe=1) so one photo names the rows without another flash."""
+
+    def test_probe_slots(self):
+        lib = MarginMath.lib
+        want = {0: 0, 2: 1, 4: 2, 6: 3, 474: 4, 476: 5, 478: 6}
+        for y in range(0, 480, 2):
+            self.assertEqual(lib.margin_probe_slot(y), want.get(y, -1), y)
+        self.assertEqual(lib.margin_probe_slot(-2), -1)
+        self.assertEqual(lib.margin_probe_slot(480), -1)
+
+    def test_every_margin_row_has_a_colour(self):
+        lib = MarginMath.lib
+        for y in range(0, 480, 2):
+            self.assertEqual(lib.margin_probe_slot(y) >= 0, lib.margin_src(y, 8) >= 0, y)
+
+    def test_wiring(self):
+        board = (FW / "board.c").read_text()
+        self.assertIn("void board_margin_probe(bool on)", board)
+        self.assertIn("margin_probe_slot(y)", board)
+        self.assertNotIn("#if CONFIG_PUFFS_MARGIN_PROBE\n        int k", board)   # runtime now
+        sync = (FW / "sync.c").read_text()
+        body = sync[sync.index("static esp_err_t h_perf"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn('"probe"', body)
+        self.assertIn("board_margin_probe(", body)
+        self.assertLess(body.index("authorized(req)"), body.index('"probe"'))   # behind the key

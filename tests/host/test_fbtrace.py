@@ -93,7 +93,8 @@ class MarginProbe(unittest.TestCase):
         i = k.index("config PUFFS_MARGIN_PROBE")
         self.assertIn("default n", k[i:i + 400])
         self.assertIn("static const uint16_t pc[7] = { 0xF800, 0x07E0, 0x001F, 0xFFE0, 0xF81F, 0x07FF, 0xFC00 };", b)
-        self.assertIn("int k = y < 8 ? y / 2 : y >= 474 ? 4 + (y - 474) / 2 : -1;", b)
+        self.assertIn("int k = margin_probe_slot(y);", b)   # the pairs: margin.c (test_margin.RuntimeProbe)
+        self.assertIn("static bool s_probe = true;", b)      # the build option turns it on from boot
         # the pair index for every margin address, as the Kconfig help names them
         k_of = lambda y: y // 2 if y < 8 else 4 + (y - 474) // 2 if y >= 474 else -1
         self.assertEqual([k_of(y) for y in (0, 2, 4, 6, 474, 476, 478)], [0, 1, 2, 3, 4, 5, 6])

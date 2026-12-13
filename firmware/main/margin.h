@@ -10,3 +10,8 @@
 int margin_src(int addr, int gap);
 // one panel row from an LVGL row: byte-swapped the way the flush sends RGB565 to the panel
 void margin_row(uint16_t *dst, const uint16_t *lvgl_row, int n);
+
+// the probe colour for controller address y (an even row): 0..3 for the top margin
+// pairs (0-1 red, 2-3 green, 4-5 blue, 6-7 yellow), 4..6 for 474-479 (magenta, cyan,
+// orange), -1 for a content row
+int margin_probe_slot(int y);
