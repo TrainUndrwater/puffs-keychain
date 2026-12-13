@@ -527,7 +527,11 @@ static void check(bool in_frame)
                 if (pass == 2) {
                     int32_t d = dist(list, row);
                     for (int b = 0; b < UC_BAD; b++) if (s_bad[b].row == row) d = INT32_MAX;   // (not exact before: left to pass 1)
-                    if (d < best_d) { best_d = d; best = row; }
+                    // a row that can never be pictured (a title with a marquee, a bare label) is
+                    // passed over: it used to be picked as the nearest, fail, and stop every row
+                    // behind it from being pictured ahead of the scroll
+                    uint32_t fsig;
+                    if (d < best_d && row_sig(find_host(row), false, &fsig)) { best_d = d; best = row; }
                     continue;
                 }
                 uint32_t sig;
@@ -547,7 +551,6 @@ static void check(bool in_frame)
                 uint32_t sig;
                 lv_obj_t *host = find_host(best);
                 if (row_sig(host, false, &sig)) made = make(list, best, host, sig);
-                else s_full = true;   // (one that can't be pictured: no far rows until something changes)
             }
         }
     }

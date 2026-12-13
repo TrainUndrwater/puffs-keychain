@@ -97,5 +97,18 @@ class UiCache(unittest.TestCase):
         self.assertIn("UC_FLOOR", src)
 
 
+
+class FarRowsNotBlocked(unittest.TestCase):
+    """13 Dec: one row that can't be pictured (a title with a marquee, a bare label) was picked
+    as the nearest off-screen row, failed, and stopped every other off-screen row from being
+    pictured ahead of the scroll (alerts, Music Recent and Speakers scrolled at 40-50 ms)."""
+    SRC = (Path(__file__).resolve().parents[2] / "firmware/main/ui_cache.c").read_text()
+
+    def test_unpicturable_row_is_passed_over(self):
+        self.assertIn("if (d < best_d && row_sig(find_host(row), false, &fsig)) { best_d = d; best = row; }", self.SRC)
+
+    def test_it_no_longer_stops_the_rest(self):
+        self.assertNotIn("else s_full = true;", self.SRC)
+
 if __name__ == "__main__":
     unittest.main()
