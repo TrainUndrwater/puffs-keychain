@@ -80,3 +80,12 @@ void ui_card_set_top(lv_obj_t *card, const char *left, const char *right)
 }
 void ui_card_set_main(lv_obj_t *card, const char *text) { set_line(part(card, T_MAIN), text); }
 void ui_card_set_sub(lv_obj_t *card, const char *text) { set_line(part(card, T_SUB), text); }
+
+void ui_card_set_trail(lv_obj_t *card, int px)
+{
+    if (px < 0) px = 0;
+    lv_obj_t *col = lv_obj_get_child(card, K_COL);
+    int w = lv_obj_get_style_width(card, 0) - UI_CARD_LEAD - UI_CARD_PAD - px;
+    lv_obj_set_width(col, w > 0 ? w : 0);
+}
+lv_obj_t *ui_card_main_label(lv_obj_t *card) { return part(card, T_MAIN); }

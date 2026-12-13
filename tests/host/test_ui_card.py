@@ -83,3 +83,20 @@ class Press(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Additions(unittest.TestCase):
+    """For Music (Sonos thread, 13 Dec): a right gutter for a tick or equalizer, and the main
+    label for a marquee."""
+    def test_trail(self):
+        self.assertIn("void ui_card_set_trail(lv_obj_t *card, int px);", H)
+        t = C[C.index("void ui_card_set_trail("):]
+        t = t[:t.index("\n}\n")]
+        self.assertIn("lv_obj_get_style_width(card, 0) - UI_CARD_LEAD - UI_CARD_PAD - px", t)
+        self.assertIn("if (px < 0) px = 0;", t)
+        self.assertIn("lv_obj_set_width(col, w > 0 ? w : 0);", t)
+        # same as create when px is 0
+        self.assertIn("lv_obj_set_size(col, w - UI_CARD_LEAD - UI_CARD_PAD, UI_CARD_H);", C)
+
+    def test_main_label(self):
+        self.assertIn("lv_obj_t *ui_card_main_label(lv_obj_t *card) { return part(card, T_MAIN); }", C)

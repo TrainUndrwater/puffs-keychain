@@ -29,6 +29,11 @@ lv_obj_t *ui_card_lead(lv_obj_t *card);
 void ui_card_set_top(lv_obj_t *card, const char *left, const char *right);
 void ui_card_set_main(lv_obj_t *card, const char *text);
 void ui_card_set_sub(lv_obj_t *card, const char *text);
+// A gutter of px on the right that the text column keeps clear of (a tick, an equalizer);
+// 0 gives it back. The text still ends UI_CARD_PAD before the gutter.
+void ui_card_set_trail(lv_obj_t *card, int px);
+// The main line's label, for a caller that marquees it (the playing title)
+lv_obj_t *ui_card_main_label(lv_obj_t *card);
 
 // The age on the right of the top line: "7:52 PM" today, "Yesterday", the weekday within a
 // week ("Tuesday"), then "Dec 2" (ui_card_fmt.c; no LVGL, so the host tests compile it).
