@@ -76,8 +76,9 @@ class AlertsInChat(unittest.TestCase):
 
 class WatchingApp(unittest.TestCase):
     def test_rows(self):
-        self.assertIn("watch_open_card(i);", body(WATCH, "static void list_row_cb(lv_event_t *e)"))
-        self.assertIn("s_list_page = 2;", body(WATCH, "static void watch_row_cb(lv_event_t *e)"))
+        # iOS redesign 10 (owner approved 12 Dec): the app lists your watches only; a tap on
+        # one still opens its page (alerts live in the Alerts list, opened from the badge)
+        self.assertIn("s_list_page = 2;", body(WATCH, "static void wcard_cb(lv_event_t *e)"))
 
     def test_pause_and_delete(self):
         self.assertIn('button(br, 170, 64, COL_BTN, w->paused ? "Resume" : "Pause", pause_cb, NULL)', WATCH)
