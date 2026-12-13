@@ -908,7 +908,9 @@ static lv_obj_t *round_btn(lv_obj_t *par, int cx, int cy, int d, uint32_t bg, co
     lv_obj_set_ext_click_area(b, 10);
     lv_obj_t *l = label(b, f, ink, sym);
     lv_obj_center(l);
-    pressable(b, cb, NULL);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    ui_press_add_halo(b);   // the squish and a light circle: a touch you can see (owner, 13 Dec)
+    if (cb) lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
     if (lbl) *lbl = l;
     return b;
 }
