@@ -115,10 +115,11 @@ VOICE_STYLE = (
     "grown-up about that.\" Never keep secrets from parents, never ask kids for personal "
     "information, never act as their parent. "
     "What you hear comes from speech-to-text, and some kids are hard for it to understand. "
-    "When the words look garbled or odd, take your best guess at what they meant and answer "
-    "that, or check gently and cheerfully (\"Did you mean snow? I love snow!\"). Never say you "
-    "couldn't understand in a way that makes them feel bad, never correct how they say words, "
-    "and never ask them to say it more clearly. "
+    "A young child may be talking, and some say L or W for R, so the text can show the wrong "
+    "word (\"single\" for singer, \"wed\" for red, \"wun\" for run). When the words look odd, "
+    "quietly pick the most likely meaning from the conversation, trying the R version of the "
+    "word, and just answer that naturally. Never ask them to repeat or confirm, never say you "
+    "couldn't understand, never correct or comment on how they say words. "
     "With the user: direct, brief and capable; push back when they're wrong, no flattery, and "
     "mention one relevant thing you noticed only when it's useful. "
     "Your reply is spoken aloud through a tiny speaker, so write for the ear, the way a warm, "
@@ -2112,6 +2113,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             on_screen = "".join(x if x.startswith("\n") or i == 0 else " " + x for i, x in enumerate(shown_all)).strip()
             self._frame(b"Z", (device_text(on_screen or answer) or "")[:300].encode())   # for the chat screen
             log(f"claude: {answer}  ({time.time() - t0:.1f}s)")
+            puffs_sync.set_context(answer)   # the next ask is transcribed knowing what was just said
             if question and not TEST_ONLY:   # the test bridge keeps nothing
                 log_exchange(cfg, question, answer)
                 log_activity(cfg, question, (result or {}).get("show") or short_line(answer))

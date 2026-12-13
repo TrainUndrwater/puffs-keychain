@@ -210,12 +210,31 @@ def transcribe_final(cfg: dict, wav: Path) -> str:
     return transcribe(cfg, wav)
 
 
+# What Puffs just said, so the next ask is heard in context (owner, 13 Dec: a
+# child said "singer" right after Puffs talked about singing, and it came out
+# "single" three times). Only for a few minutes; a new topic later starts fresh.
+_context = ("", 0.0)
+CONTEXT_S = 300
+
+
+def set_context(reply: str) -> None:
+    global _context
+    _context = (reply.strip(), time.time())
+
+
+def context_hint() -> str:
+    text, at = _context
+    if not text or time.time() - at > CONTEXT_S:
+        return ""
+    return text[-240:]   # whisper's prompt holds ~220 tokens; hints follow
+
+
 def transcribe(cfg: dict, wav: Path, model: str | None = None, timeout: float | None = None) -> str:
     with tempfile.TemporaryDirectory() as td:
         out = Path(td) / "t"
         cmd = [cfg["whisper_bin"], "-m", model or cfg["model"], "-f", str(wav),
                "-l", cfg["language"], "-otxt", "-of", str(out), "-nt", "-np"]
-        hints = word_hints()
+        hints = ". ".join(x for x in (context_hint(), word_hints()) if x)
         if hints:
             cmd += ["--prompt", hints]
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout)

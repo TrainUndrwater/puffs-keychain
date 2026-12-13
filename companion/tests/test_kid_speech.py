@@ -28,9 +28,11 @@ class WordHints(unittest.TestCase):
 class KindGuessing(unittest.TestCase):
     def test_persona_guesses_kindly(self):
         p = puffs_bridge.PERSONA if hasattr(puffs_bridge, "PERSONA") else Path(puffs_bridge.__file__).read_text()
-        self.assertIn("take your best guess at what they meant", p)
-        self.assertIn("never correct how they say words", p)
-        self.assertIn("never ask them to say it more clearly", p)
+        self.assertIn("quietly pick the most likely meaning", p)
+        self.assertIn("trying the R version", p)
+        self.assertIn("Never ask them to repeat or confirm", p)
+        self.assertIn("never correct or comment on how they say words", p)
+        self.assertNotIn("Did you mean snow", p)   # owner, 13 Dec: no asking back
 
 
 class FinalModel(unittest.TestCase):
