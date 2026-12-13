@@ -1389,9 +1389,9 @@ static void notes_tick(bool rec)
 #define CHAT_FADE_H     60                               // black-to-clear strip at the top (iOS redesign 05)
 #define CHAT_BFADE_H    52                               // clear-to-black strip at the bottom, under the home bar
 #define CHAT_BUBBLE_MAX ((CHAT_COL_W - CHAT_MIC_ROOM) * 95 / 100)   // 351: long messages fit more per line, clear of the mic
-#define CHAT_PAD_H      16
+#define CHAT_PAD_H      18                               // 2 px more each side, so long replies breathe (iOS redesign 03)
 #define CHAT_PAD_V      11
-#define CHAT_LINE_GAP   0                                // extra px between wrapped lines
+#define CHAT_LINE_GAP   1                                // extra px between wrapped lines (iOS redesign 03; was 0)
 #define CHAT_GAP_SAME   5                                // same sender, stacked
 #define CHAT_GAP_GROUP  14                               // between senders
 #define CHAT_GAP_TIME   18                               // above a timestamp

@@ -36,6 +36,11 @@ class ChatLook(unittest.TestCase):
     def test_typing_dots(self):
         self.assertIn("const int d = 11, gap = 7;", body("static lv_obj_t *typing_dots_c(lv_obj_t *bub, uint32_t color, bool inset)\n{", 600))
 
+    def test_bubbles_breathe(self):
+        """03: 1 px more line height and 2 px more side padding."""
+        self.assertIn("#define CHAT_PAD_H      18", NAV)
+        self.assertIn("#define CHAT_LINE_GAP   1", NAV)
+
     def test_structure_kept(self):
         self.assertIn("#define CHAT_COL_X      40", NAV)
         self.assertIn("#define CHAT_COL_W      386", NAV)
