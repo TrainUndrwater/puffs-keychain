@@ -112,3 +112,32 @@ class EdgeRedrawLog(unittest.TestCase):
         self.assertIn("if (now - last < 1000000) return;", c)
         self.assertIn("r.x2 - r.x1 < 466 && (r.x1 < 0 || r.x2 < 40)", c)
         self.assertIn("lv_display_add_event_cb(lv_display_get_default(), edge_cb, LV_EVENT_INVALIDATE_AREA, NULL);", c)
+
+
+class DrawerPill(unittest.TestCase):
+    """Drawer pill (owner photo 13 Dec 2:22 PM: a piece of the Music icon at rows ~428-440 under black).
+    The drawer already scrolls the whole screen (0..465); at scroll end it logs what LVGL last sent for
+    rows 420..465 and redraws the drawer once, as chat does."""
+    def test_rgb_probe(self):
+        import ctypes, subprocess, tempfile
+        so = Path(tempfile.mkdtemp()) / "fb.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-DFBTRACE_HOST", "-o", str(so), str(FW / "fbtrace.c")], check=True)
+        lib = ctypes.CDLL(str(so))
+        w, h = 466, 46
+        src = (ctypes.c_uint16 * (w * h))(*([0xF8A9] * (w * h)))   # Music's pink, rows 420..465
+        rgb = (ctypes.c_uint16 * 46)()
+        lib.fbtrace_probe_rgb(rgb, ctypes.cast(src, ctypes.c_void_p), w * 2, 0, 420, 465, 465)
+        self.assertEqual(list(rgb), [0xF8A9] * 46)
+
+    def test_scroll_end(self):
+        n = (FW / "nav.c").read_text()
+        self.assertIn("lv_obj_add_event_cb(s_apps_grid, apps_scroll_end_cb, LV_EVENT_SCROLL_END, NULL);", n)
+        cb = n[n.index("static void apps_scroll_end_cb"):]
+        cb = cb[:cb.index("\n}\n")]
+        self.assertIn('fbtrace_rgb_log("drawer scroll end");', cb)
+        self.assertIn("lv_obj_invalidate(s_apps);", cb)
+
+    def test_full_screen_scrollers(self):
+        n = (FW / "nav.c").read_text()
+        self.assertIn("lv_obj_set_size(s_apps_grid, 466, 466);", n)
+        self.assertIn("#define CHAT_LIST_H  466", n)

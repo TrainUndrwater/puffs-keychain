@@ -33,6 +33,18 @@ void fbtrace_probe_rows(uint8_t *luma, const uint8_t *src, int src_stride, int x
     }
 }
 
+void fbtrace_probe_rgb(uint16_t *rgb, const uint8_t *src, int src_stride, int x1, int y1, int x2, int y2)
+{
+    int cx1 = x1 > 133 ? x1 : 133, cx2 = x2 < 332 ? x2 : 332;
+    if (cx1 > cx2) return;
+    for (int y = y1 > FB_RGB_Y0 ? y1 : FB_RGB_Y0; y <= y2 && y < FB_H; y++) {
+        const uint16_t *row = (const uint16_t *)(src + (size_t)(y - y1) * src_stride) + (cx1 - x1);
+        uint32_t r = 0, g = 0, b = 0, n = (uint32_t)(cx2 - cx1 + 1);
+        for (int x = 0; x <= cx2 - cx1; x++) { uint16_t c = row[x]; r += c >> 11; g += (c >> 5) & 63; b += c & 31; }
+        rgb[y - FB_RGB_Y0] = (uint16_t)(((r / n) << 11) | ((g / n) << 5) | (b / n));
+    }
+}
+
 #ifndef FBTRACE_HOST
 #include "sdkconfig.h"
 #include "lvgl.h"
@@ -70,6 +82,21 @@ const uint16_t *fbtrace_buf(void) { return s_fb; }
 
 #ifndef FBTRACE_HOST
 static uint8_t s_luma[FB_PROBE_N];
+static uint16_t s_rgb[FB_RGB_N];
+void fbtrace_rgb_log(const char *why)
+{
+    char out[FB_RGB_N * 12 + 1];
+    int n = 0, shown = 0;
+    out[0] = 0;
+    for (int i = 0; i < FB_RGB_N && n < (int)sizeof(out) - 12; i++) {
+        uint16_t c = s_rgb[i];
+        if (((c >> 11) << 3) + (((c >> 5) & 63) << 2) + ((c & 31) << 3) < 24) continue;   // black
+        n += snprintf(out + n, sizeof(out) - n, " %d:%06X", FB_RGB_Y0 + i,
+                      (unsigned)((((c >> 11) << 3) << 16) | ((((c >> 5) & 63) << 2) << 8) | ((c & 31) << 3)));
+        shown++;
+    }
+    ESP_LOGI("fbtrace", "%s: rows %d-465 as LVGL last sent them, not black:%s", why, FB_RGB_Y0, shown ? out : " none");
+}
 static char s_areas[160];
 static int s_areas_n, s_past;
 static void probe_cb(lv_event_t *e)
@@ -78,6 +105,7 @@ static void probe_cb(lv_event_t *e)
     lv_draw_buf_t *b = lv_display_get_buf_active(lv_event_get_target(e));
     if (!a || !b || !b->data) return;
     if (a->y2 > 465 || a->x2 > 465 || a->y1 < 0 || a->x1 < 0) s_past++;
+    if (a->y2 >= FB_RGB_Y0) fbtrace_probe_rgb(s_rgb, b->data, (int)b->header.stride, a->x1, a->y1, a->x2, a->y2);
     if (a->y2 < FB_PROBE_Y0) return;
     fbtrace_probe_rows(s_luma, b->data, (int)b->header.stride, a->x1, a->y1, a->x2, a->y2);
     int n = (int)strlen(s_areas);

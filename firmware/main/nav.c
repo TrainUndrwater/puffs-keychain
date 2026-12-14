@@ -671,6 +671,16 @@ static void incog_cb(lv_event_t *e)
     avatar_set_incognito(audio_incognito());
 }
 
+// The drawer stopped scrolling: what LVGL last sent for the bottom rows goes to the log, then the
+// whole drawer is redrawn once (owner photo, 13 Dec 2:22 PM: a pink piece of the Music icon from an
+// earlier scroll stayed at rows ~428-440 under black; chat has done the same since 11 Dec)
+static void apps_scroll_end_cb(lv_event_t *e)
+{
+    (void)e;
+    fbtrace_rgb_log("drawer scroll end");
+    lv_obj_invalidate(s_apps);
+}
+
 static void build_apps(void)
 {
     s_apps = new_screen();   // opaque, full screen, hidden
@@ -694,6 +704,7 @@ static void build_apps(void)
     lv_obj_remove_flag(s_apps_grid, LV_OBJ_FLAG_SCROLL_ELASTIC);   // at the top a pull down is the drawer's, not a rubber band
     lv_obj_set_scroll_dir(s_apps_grid, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_apps_grid, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_event_cb(s_apps_grid, apps_scroll_end_cb, LV_EVENT_SCROLL_END, NULL);
     // the page covers the screen, so at() takes screen positions as they are
     icon_tile(TILE_CHAT, APPS_COL(0), APPS_ROW(0) + APPS_GRID_Y, &icon_chat, "Chat");
     icon_tile(TILE_PALS, APPS_COL(1), APPS_ROW(0) + APPS_GRID_Y, &icon_pals, "Pals");

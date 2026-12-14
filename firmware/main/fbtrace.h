@@ -19,3 +19,12 @@ void fbtrace_copy(uint16_t *dst, const uint8_t *src, int src_stride, int x1, int
 void fbtrace_probe_rows(uint8_t *luma, const uint8_t *src, int src_stride, int x1, int y1, int x2, int y2);   // pure
 void fbtrace_probe_start(void);
 void fbtrace_probe_log(void);
+
+// The colour LVGL last sent for rows FB_RGB_Y0..465 (middle 200 columns, mean RGB565), kept from
+// every flush. fbtrace_rgb_log(why) prints the rows that aren't black: a pink row in it while the
+// glass is black below the drawer's icons means LVGL sent it; black there while the glass shows
+// pink means the panel kept old pixels (drawer pill, owner photo 13 Dec 2:22 PM: rows ~428-440).
+#define FB_RGB_Y0 420
+#define FB_RGB_N  (466 - FB_RGB_Y0)
+void fbtrace_probe_rgb(uint16_t *rgb, const uint8_t *src, int src_stride, int x1, int y1, int x2, int y2);   // pure
+void fbtrace_rgb_log(const char *why);   // display lock held
