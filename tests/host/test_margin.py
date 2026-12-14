@@ -181,7 +181,13 @@ class TrailingWrite(unittest.TestCase):
         self.assertIn("lv_timer_create(margin_tick_cb, 50, NULL);", b)
         self.assertIn("margin_written(&s_sched, esp_timer_get_time());", b)
 
-    def test_probe_for_20_s_after_boot(self):
+    def test_probe_for_a_minute_from_the_first_lit_frame(self):
         b = (FW / "board.c").read_text()
-        self.assertIn("lv_timer_create(probe_off_cb, 20000, NULL);", b)
+        self.assertIn("#define PROBE_SHOW_MS 60000", b)
+        show = b[b.index("void board_margin_probe_show(void)"):]
+        self.assertIn("lv_timer_create(probe_off_cb, PROBE_SHOW_MS, NULL);", show[:show.index("\n}\n")])
         self.assertIn("s_probe = false;", b[b.index("static void probe_off_cb"):])
+        m = (FW / "main.c").read_text()
+        i = m.index("board_margin_probe_show();")
+        self.assertLess(m.rindex("bsp_display_brightness_set(nav_brightness());", 0, i), i)   # after the screen lights
+        self.assertGreater(i, m.index("lv_refr_now(NULL);"))

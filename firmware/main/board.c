@@ -171,22 +171,29 @@ static void margin_tick_cb(lv_timer_t *t)
     (void)t;
     if (margin_on_tick(&s_sched, esp_timer_get_time())) margins_write();
 }
-// the first 20 s after boot the margins show the probe colours (coordinator, 13 Dec 2:23 PM:
-// one photo names the rows the glass shows), then the edge copies again
+// For a minute from when the screen first lights, the margins show the probe colours (coordinator,
+// 13 Dec 7:05 PM: one photo names the rows the glass shows; 20 s from boot was mostly dark), then the
+// edge copies again
+#define PROBE_SHOW_MS 60000
 static void probe_off_cb(lv_timer_t *t)
 {
     lv_timer_delete(t);
     s_probe = false;
     margins_write();
-    ESP_LOGI(TAG, "margin probe colours off (20 s after boot): edge copies from now");
+    ESP_LOGI(TAG, "margin probe colours off at %lld ms uptime (%d s on the glass): edge copies from now",
+             esp_timer_get_time() / 1000, PROBE_SHOW_MS / 1000);
+}
+void board_margin_probe_show(void)   // display lock held: the screen has just lit
+{
+    s_probe = true;
+    margins_write();
+    lv_timer_create(probe_off_cb, PROBE_SHOW_MS, NULL);
+    ESP_LOGI(TAG, "margin probe colours on at %lld ms uptime for %d s: rows 0-7 red, green, blue, yellow; 474-479 magenta, cyan, orange",
+             esp_timer_get_time() / 1000, PROBE_SHOW_MS / 1000);
 }
 static void margin_timers_start(lv_display_t *d)
 {
     lv_timer_create(margin_tick_cb, 50, NULL);
-    s_probe = true;
-    margins_write();
-    lv_timer_create(probe_off_cb, 20000, NULL);
-    ESP_LOGI(TAG, "margin probe colours on for 20 s: rows 0-7 red, green, blue, yellow; 474-479 magenta, cyan, orange");
 }
 
 static void rotate_panel(esp_lcd_panel_handle_t panel)
@@ -370,7 +377,7 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
     if (d) ESP_LOGI(TAG, "even-aligned redraws: %s", esp_err_to_name(esp_lv_adapter_set_area_rounder_cb(d, round_even, NULL)));
 #if CONFIG_PUFFS_ROTATION != 0
     if (d) lv_display_add_event_cb(d, edge_flush_cb, LV_EVENT_FLUSH_START, NULL);   // the margins follow the edge rows
-    if (d) margin_timers_start(d);   // the trailing write and the 20 s probe
+    if (d) margin_timers_start(d);   // the trailing write
 #endif
     return d;
 }

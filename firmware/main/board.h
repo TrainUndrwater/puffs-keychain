@@ -43,3 +43,5 @@ bool board_margin_dirty(void);
 
 // the LVGL draw buffers fell back to PSRAM (no internal RAM for them at start)
 bool board_draw_in_psram(void);
+// the margin probe colours for a minute, from now (call as the screen first lights, display lock held)
+void board_margin_probe_show(void);
