@@ -316,10 +316,12 @@ static bool play_reply(esp_http_client_handle_t c)
     }
     if (spk) audio_speaker_on(false);
     // why a reply could be silent (owner, 10 Dec: a mail answer showed but wasn't heard)
-    ESP_LOGI(TAG, "answer voice: %.1f s from the Mac, %.1f s played (peak %d%s%s%s%s)",
-             voice_n / (float)CONFIG_PUFFS_SAMPLE_RATE, played_n / (float)CONFIG_PUFFS_SAMPLE_RATE, peak,
-             audio_read_aloud() ? "" : ", read aloud off", s_hush ? ", hushed" : "",
-             audio_incognito() ? ", incognito" : "", SPEAKER_ON ? "" : ", no speaker");
+    // into events.log too, so a silent answer on battery (no USB log) can still be read back
+    // (owner, 13 Dec 6:48 PM: "Chat stopped speaking out text", unplugged, nothing on serial)
+    storage_event("answer voice: %.1f s from the Mac, %.1f s played (peak %d, volume %d%s%s%s%s)",
+                  voice_n / (float)CONFIG_PUFFS_SAMPLE_RATE, played_n / (float)CONFIG_PUFFS_SAMPLE_RATE, peak, audio_volume(),
+                  audio_read_aloud() ? "" : ", read aloud off", s_hush ? ", hushed" : "",
+                  audio_incognito() ? ", incognito" : "", SPEAKER_ON ? "" : ", no speaker");
     return started;
 }
 

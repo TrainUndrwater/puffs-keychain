@@ -392,6 +392,12 @@ void audio_play(const int16_t *samples, size_t n)
 // sine plus a soft third harmonic with a 3 ms attack and a 0.28 s decay. The
 // backup (CONFIG_PUFFS_CHIME_BUBBLE) is a 0.16 s bubble glide. Made and played
 // by a small task, so the screen never waits on the ~1.4 s of sound.
+// Every chime and the error cue 4 dB down (owner, 13 Dec 6:48 PM: "the chime ... lower that a little
+// bit so it's in line with the speaking voice"). Measured through the keychain's own gain (voice x2
+// with its soft knee): Chatterbox replies -19 to -22.5 dBFS RMS, the Kalimba chime -17 (-14.7 for
+// the louder "your turn" one); a held tone reads louder than speech at the same RMS, so -4 dB puts
+// the Kalimba at -21, in the voice's range. The volume setting and its 10% floor are unchanged.
+#define CHIME_TRIM 0.631f   // -4 dB
 static QueueHandle_t s_chime_q;
 static volatile int64_t s_chime_quiet_at;
 
@@ -509,7 +515,7 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
     // match Kalimba: this speaker is 30-40 dB quieter at 500-900 Hz than at 2 kHz
     // Beep at 0.6 too: it sits at 880-1320 Hz, where this speaker is already loud
     // Breath at 0.85: noise has a low peak-to-loudness, and it sits low on this speaker
-    float k = fminf(0.92f, (style == 1 ? 0.92f : style == 6 ? 0.85f : 0.6f) * gain) * 32767 / peak;
+    float k = fminf(0.92f, (style == 1 ? 0.92f : style == 6 ? 0.85f : 0.6f) * gain) * CHIME_TRIM * 32767 / peak;
     for (int i = 0; i < n; i++) {
         float x = m[i] * k;
         if (x > 30000) x = 30000; else if (x < -30000) x = -30000;
@@ -541,7 +547,7 @@ static int error_render(int16_t **out)
     }
     float peak = 1e-6f;
     for (int i = 0; i < n; i++) peak = fmaxf(peak, fabsf(m[i]));
-    float g = 0.45f * 32767 / peak;
+    float g = 0.45f * CHIME_TRIM * 32767 / peak;
     for (int i = 0; i < n; i++) buf[i] = (int16_t)(m[i] * g);
     heap_caps_free(m);
     *out = buf;
