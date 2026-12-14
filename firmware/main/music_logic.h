@@ -61,3 +61,6 @@ enum { MG_WAIT, MG_VERTICAL, MG_VOLUME, MG_CLOSE, MG_PAGE, MG_IGNORE };
 #define MG_EDGE_PX 40
 int music_vol_gesture(int dx, int dy, bool vp_open, bool on_row, int x0);
 int music_vol_drag(int v_start, int dx, int track_w);
+// the slider's curve: half its travel for 0-20%, half for 20-100% (pos, vol 0..100)
+int music_pos_to_vol(int pos);
+int music_vol_to_pos(int vol);

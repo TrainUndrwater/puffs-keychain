@@ -91,7 +91,8 @@ class Finger(unittest.TestCase):
         self.assertNotIn("strip_apply", vol)
         self.assertNotIn("nav_music_sheet", vol)
         self.assertIn("music_vol_drag(v_start, dx, lv_obj_get_width(s->pill))", vol)  # from where it was
-        self.assertIn("v_start = v_now = pill_now(s);", d)
+        self.assertIn("v_now = pill_now(s);", d)                                       # from where it was, on the curve
+        self.assertIn("v_start = music_vol_to_pos(v_now);", d)
 
     def test_a_tap_on_the_volume_row_opens_the_panel(self):
         d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
@@ -179,7 +180,7 @@ class Text(unittest.TestCase):
 
     def test_changing_text_is_one_line(self):
         # every label whose text comes from the bridge goes through one_line (or scrolls itself)
-        self.assertIn("lv_obj_t *s = glow_line(glow_label(l, &inter_regular_17, COL_GREY, subtitle), 300, LV_TEXT_ALIGN_CENTER);",
+        self.assertIn("lv_obj_t *s = glow_line(glow_label(l, &inter_regular_17, 0xFFFFFF, subtitle), 300, LV_TEXT_ALIGN_CENTER);",
                       body(MUSIC, "static lv_obj_t *list_page("))   # "Plays in ..."
         for name in ("s_title", "s_sub", "s_note", "s_ctl_room"):
             m = re.search(rf"{name} = (one_line\(|glow_line\()?", MUSIC)
@@ -1054,9 +1055,10 @@ static void lv_obj_set_width(lv_obj_t *o, int w) { o->w = w; }
 static void lv_obj_set_style_outline_width(lv_obj_t *o, int w, int p) { (void)p; o->outline = w; }
 static void set_text(lv_obj_t *l, const char *t) { snprintf(l->text, sizeof(l->text), "%s", t); }
 static void hide(lv_obj_t *o, bool h) { o->hidden = h; }
-typedef struct { lv_obj_t *pill, *fill, *pct, *pct_d; bool pct_always; char room[40]; } slider_t;
+typedef struct { lv_obj_t *pill, *fill, *pct, *pct_d; bool pct_always; char room[40]; int vol; } slider_t;
 static lv_obj_t pill, fill, pct, pct_d;
-static slider_t s = { &pill, &fill, &pct, &pct_d, false, "" };
+static slider_t s = { &pill, &fill, &pct, &pct_d, false, "", 0 };
+int music_vol_to_pos(int vol);
 void make(int w, bool always) { pill.w = w; fill.w = 0; pill.outline = 0; s.pct_always = always; pct.hidden = pct_d.hidden = !always; }
 int fill_w(void) { return fill.w; }
 int ring(void) { return pill.outline; }
@@ -1075,7 +1077,7 @@ const char *pct_d_text(void) { return pct_d.text; }
         cls.tmp = tempfile.TemporaryDirectory()
         c, so = Path(cls.tmp.name) / "pill.c", Path(cls.tmp.name) / "pill.so"
         c.write_text(src)
-        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(c)], check=True)
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(c), str(FW / "music_logic.c")], check=True)
         L = cls.L = ctypes.CDLL(str(so))
         L.pct_text.restype = L.pct_d_text.restype = ctypes.c_char_p
 
@@ -1093,11 +1095,13 @@ const char *pct_d_text(void) { return pct_d.text; }
         self.assertIn("lv_obj_set_style_clip_corner(s->pill, true, 0);", m)        # the pill's corners clip the fill
         self.assertIn("#define PILL_DARK 0x111111", self.SRC)
         L = self.L
-        for v, w in ((0, 0), (42, 117), (100, 280), (130, 280), (-5, 0)):
+        # the fill sits at the volume's place on the curve (owner, 13 Dec 7:18 PM: half the travel for
+        # 0-20%): 20% is half the pill, 42% is 64% of it (179 px of 280; was 117 px on the straight line)
+        for v, w in ((0, 0), (20, 140), (42, 179), (100, 280), (130, 280), (-5, 0)):
             L.make(280, False); L.show(v)
             self.assertEqual(L.fill_w(), w)
         L.make(280, False); L.show(42)
-        self.assertEqual(L.now(), 41)                                            # 117 px of 280, back to 41
+        self.assertEqual(L.now(), 42)                                            # the real volume, as shown
         self.assertEqual(L.pct_text(), L.pct_d_text())                           # both tones say the same
 
     def test_percent_only_while_dragging(self):
@@ -1274,3 +1278,47 @@ class VolumeFold(unittest.TestCase):
     def test_idle_closes_without_motion(self):
         self.assertIn("if (vp_open()) vp_hide_now();", self.body("void music_to_now(void)"))
         self.assertIn("if (vp_open()) vp_hide_now();", self.body("bool music_doze(void)"))
+
+
+class VolumeCurve(unittest.TestCase):
+    """Owner, 13 Dec 7:18 PM: finer steps under 20% (most listening), coarser 20-100%. Half of a
+    slider's travel is 0-20%; the drag moves in travel and sends the real volume."""
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "ml.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "music_logic.c")], check=True)
+        cls.L = ctypes.CDLL(str(so))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_curve(self):
+        L = self.L
+        self.assertEqual((L.music_pos_to_vol(0), L.music_pos_to_vol(50), L.music_pos_to_vol(100)), (0, 20, 100))
+        self.assertEqual((L.music_vol_to_pos(0), L.music_vol_to_pos(20), L.music_vol_to_pos(100)), (0, 50, 100))
+        vols = [L.music_pos_to_vol(p) for p in range(101)]
+        self.assertEqual(vols, sorted(vols))                       # never goes back
+        self.assertEqual(len(set(vols[:51])), 21)                  # every step 0..20 reachable
+        for v in range(21):
+            self.assertEqual(L.music_pos_to_vol(L.music_vol_to_pos(v)), v)   # round trip: every step under 20
+        pos = [L.music_vol_to_pos(v) for v in range(101)]
+        self.assertEqual(pos, sorted(pos))
+        for v in range(21, 101):   # above 20: 80 steps in half the travel, so within one step
+            self.assertLessEqual(abs(L.music_pos_to_vol(L.music_vol_to_pos(v)) - v), 1)
+        self.assertEqual((L.music_pos_to_vol(-3), L.music_pos_to_vol(140)), (0, 100))
+
+    def test_wired_in(self):
+        m = (FW / "music.c").read_text()
+        self.assertIn("int v = v_now = music_pos_to_vol(music_vol_drag(v_start, dx, lv_obj_get_width(s->pill)));", m)
+        self.assertIn("v_start = music_vol_to_pos(v_now);", m)
+        self.assertIn("lv_obj_set_width(s->fill, lv_obj_get_style_width(s->pill, 0) * music_vol_to_pos(v) / 100);", m)
+        self.assertNotIn("audio_volume_floor", m)  # the keychain's 10% floor is not applied to Sonos
+
+
+class SpeakersWhite(unittest.TestCase):
+    def test_white(self):
+        m = (FW / "music.c").read_text()
+        self.assertIn("glow_label(l, &inter_regular_17, 0xFFFFFF, subtitle)", m)
+        self.assertIn("lv_obj_set_style_text_color(lv_obj_get_sibling(ui_card_main_label(row), 1), lv_color_hex(0xFFFFFF), 0);", m)

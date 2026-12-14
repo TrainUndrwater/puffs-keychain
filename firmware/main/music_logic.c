@@ -244,6 +244,19 @@ int music_vol_drag(int v_start, int dx, int track_w)
     return v < 0 ? 0 : v > 100 ? 100 : v;
 }
 
+// Volume on a curve (owner, 13 Dec 7:18 PM: most listening is under 20%, rarely past 25-30): the
+// first half of a slider's travel is 0-20%, the second half 20-100%. pos and vol both 0..100.
+int music_pos_to_vol(int pos)
+{
+    pos = pos < 0 ? 0 : pos > 100 ? 100 : pos;
+    return pos <= 50 ? (pos * 20 + 25) / 50 : 20 + ((pos - 50) * 80 + 25) / 50;
+}
+int music_vol_to_pos(int vol)
+{
+    vol = vol < 0 ? 0 : vol > 100 ? 100 : vol;
+    return vol <= 20 ? (vol * 50 + 10) / 20 : 50 + ((vol - 20) * 50 + 40) / 80;
+}
+
 bool music_bands_fit(size_t free_total, size_t need, size_t floor)
 {
     return free_total >= need + floor;

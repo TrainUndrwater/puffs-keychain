@@ -527,9 +527,6 @@ void app_main(void)
     lv_refr_now(NULL);   // black (or the first fox frame) is now in the panel
     bsp_display_backlight_on();
     bsp_display_brightness_set(nav_brightness());
-#if CONFIG_PUFFS_ROTATION != 0
-    board_margin_probe_show();   // a minute of the probe colours, from the first lit frame
-#endif
     bsp_display_unlock();
     ESP_LOGI(TAG, "screen up: internal RAM free %u KB (largest block %u KB)",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),

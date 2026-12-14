@@ -719,7 +719,7 @@ static uint32_t s_fold_col;
 static lv_color_t s_fold_bg;   // the Volume panel's own fill (black, or the flat colour when PSRAM is short): put back after a fold
 // a fill-style pill slider (iOS redesign): the track, a white fill from the left that is also the
 // clip for the dark copy of the label, and the percent (white over the track, dark over the fill)
-typedef struct { lv_obj_t *pill, *fill, *pct, *pct_d; bool pct_always; char room[40]; } slider_t;   // room "" = all speakers
+typedef struct { lv_obj_t *pill, *fill, *pct, *pct_d; bool pct_always; char room[40]; int vol; } slider_t;   // room "" = all speakers; vol: the real %
 static slider_t s_sl[MAX_MEMBERS + 1];
 static slider_t s_vsl;   // Controls' volume (the group)
 static int s_nsl;
@@ -1038,19 +1038,19 @@ static void pill_make(slider_t *s, lv_obj_t *par, int w, int h, lv_opa_t track, 
     lv_obj_set_pos(s->fill, 0, 0);
     pill_text(s->fill, s, w, icon, f, name, PILL_DARK, &s->pct_d);
 }
-static void pill_show(slider_t *s, int v)   // v 0..100: the fill (and so the dark label) that wide
+static void pill_show(slider_t *s, int v)   // v: the real volume 0..100; the fill is at its place on the curve
 {
     v = v < 0 ? 0 : v > 100 ? 100 : v;
-    lv_obj_set_width(s->fill, lv_obj_get_style_width(s->pill, 0) * v / 100);
+    s->vol = v;
+    lv_obj_set_width(s->fill, lv_obj_get_style_width(s->pill, 0) * music_vol_to_pos(v) / 100);
     char b[8];
     snprintf(b, sizeof(b), "%d%%", v);
     set_text(s->pct, b);
     set_text(s->pct_d, b);
 }
-static int pill_now(const slider_t *s)   // where a slider is, 0..100
+static int pill_now(const slider_t *s)   // the volume a slider shows, 0..100 (the real %, not its place)
 {
-    int w = lv_obj_get_style_width(s->pill, 0);
-    return w > 0 ? lv_obj_get_style_width(s->fill, 0) * 100 / w : 0;
+    return s->vol;
 }
 static void pill_held(slider_t *s, bool on)   // a finger on it: the ring, and the percent
 {
@@ -1333,7 +1333,7 @@ static lv_obj_t *list_page(lv_obj_t *pg, const char *title, const char *subtitle
     lv_obj_set_style_pad_bottom(l, 80, 0);
     lv_obj_set_style_pad_row(l, UI_CARD_GAP, 0);   // the card library's gap between cards
     glow_label(l, &inter_bold_28, 0xFFFFFF, title);
-    lv_obj_t *s = glow_line(glow_label(l, &inter_regular_17, COL_GREY, subtitle), 300, LV_TEXT_ALIGN_CENTER);
+    lv_obj_t *s = glow_line(glow_label(l, &inter_regular_17, 0xFFFFFF, subtitle), 300, LV_TEXT_ALIGN_CENTER);   // white (owner, 13 Dec 7:18 PM)
     lv_obj_set_style_pad_bottom(s, 6, 0);
     if (sub) *sub = s;
     ui_cache_list(l);   // a settled card's text and thumbnail are drawn once, then replayed (ui_cache.c)
@@ -1534,6 +1534,7 @@ static void spk_fill(void)
         lv_obj_align(ic, LV_ALIGN_CENTER, 4, 0);
         ui_card_set_main(row, m->name);
         ui_card_set_sub(row, spk_line(m));
+        lv_obj_set_style_text_color(lv_obj_get_sibling(ui_card_main_label(row), 1), lv_color_hex(0xFFFFFF), 0);   // white (owner, 13 Dec 7:18 PM)
         s_spk_radio[r] = radio(row, m->selected);
     }
     if (!s_d->nr) {
@@ -1614,7 +1615,7 @@ static void drag_tick(lv_timer_t *t)
         int dx = p.x - p0.x, dy = p.y - p0.y;
         if (mode == D_VOL) {
             slider_t *s = sl == -1 ? &s_vsl : &s_sl[sl];
-            int v = v_now = music_vol_drag(v_start, dx, lv_obj_get_width(s->pill));
+            int v = v_now = music_pos_to_vol(music_vol_drag(v_start, dx, lv_obj_get_width(s->pill)));   // moved along the curve
             pill_show(s, v);
             if (sl == -1 || !*s->room) s_d->now.volume = v;
             if (sl >= 0 && *s->room && s_nsl > 1) vp_master_follow();   // "All speakers" moves along live
@@ -1631,7 +1632,8 @@ static void drag_tick(lv_timer_t *t)
                 slider_t *s = sl == -1 ? &s_vsl : &s_sl[sl];
                 mode = D_VOL;
                 s_vol_held = true;
-                v_start = v_now = pill_now(s);
+                v_now = pill_now(s);
+                v_start = music_vol_to_pos(v_now);   // the drag runs in slider travel (the curve)
                 pill_held(s, true);   // the ring and its percent while the finger is on it
                 s_swiped = true;
                 ui_press_cancel();
