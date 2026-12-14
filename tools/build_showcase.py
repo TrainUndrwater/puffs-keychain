@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build guide.html: the Puffs Keychain showcase page, laid out like an Apple
-product page (owner, 10 Dec): a short title, then Software, Device and How it
-works as dense grids of tiles (one big picture and a few words each), then
+product page (owner, 10 Dec): a short title, then Software, Music (13 Dec),
+Device and How it works as dense grids of tiles (one big picture and a few words each), then
 Getting started (install steps and the specs table). docs/GUIDE.md stays the
 full text manual.
 
@@ -30,7 +30,13 @@ IMG = DOCS / "guide-images"
 SHOTS = {
     "listening": "listening.jpg", "chat": "chat.jpg", "weather": None, "watching": "watch-card.jpg",
     "apps": "apps.jpg", "settings": "settings.jpg", "home": "home.jpg", "draft": "draft-talk.jpg",
+    "alerts": None, "memory": None, "jobs": None,
+    "music-now": None, "music-speakers": None, "music-recent": None, "music-controls": None,
 }
+# The Music screens' covers are public-domain paintings from The Metropolitan
+# Museum of Art's Open Access collection (CC0): Hokusai, "Under the Wave off
+# Kanagawa"; Van Gogh, "Wheat Field with Cypresses"; Monet, "Bridge over a Pond
+# of Water Lilies".
 # Fill these in from real runs only (never guess). None = "being measured".
 # Until it's measured: 1.2 Wh / roughly 0.25-0.3 W mostly dozing with the wake word on.
 BATTERY_ESTIMATE = "~4 hrs"
@@ -67,7 +73,7 @@ def data_uri(path) -> str:
 
 def shot(name, shots_dir):
     if shots_dir:
-        for ext in (".png", ".webp", ".jpg"):
+        for ext in (".webp", ".png", ".jpg"):
             p = Path(shots_dir) / f"{name}{ext}"
             if p.exists():
                 return data_uri(p)
@@ -114,7 +120,8 @@ def big(word, sub=""):
 
 def page(pals, shots_dir) -> str:
     s = lambda n: shot(n, shots_dir)
-    sharp = lambda n: next((data_uri(p) for p in [Path(shots_dir or "/nonexistent") / f"{n}.png"] if p.exists()), "")
+    sharp = lambda n: next((data_uri(p) for ext in (".webp", ".png")
+                            for p in [Path(shots_dir or "/nonexistent") / f"{n}{ext}"] if p.exists()), "")
     pals = pals[:3]
     kid = pals[1] if len(pals) > 1 else pals[0]
     m = MEASURED
@@ -126,20 +133,32 @@ def page(pals, shots_dir) -> str:
         tile(screen(s("memory"), "Saved to memory") or
              bubbles([("me", "Remember I like my coffee black."), ("p", "Got it. Black, no fuss."), ("n", "Saved to memory")]),
              "<b>Learns as you use it.</b> Tell it once and it remembers."),
-        tile('<div class="badge">2</div>',
-             "<b>Tells you what needs your attention.</b> Important emails &amp; to-dos show up as a small orange badge."),
+        tile(screen(s("alerts"), "The Alerts list") or '<div class="badge">2</div>',
+             "<b>Tells you what needs your attention.</b> Important emails, invites &amp; to-dos wait behind a small orange badge. "
+             "Accept or decline an invite with a tap."),
         tile(screen(s("draft"), "An email draft"),
              "<b>Writes your emails.</b> In your style, saved as a draft. Edit it by voice right on the keychain, then send it yourself."),
         tile(screen(s("jobs"), "A Mac job, working on it") or ICON_MAC + '<div class="pill">Working on it…</div>',
              "<b>Sends big jobs to your Mac.</b> Research and plans run in the background."),
         tile(screen(s("weather"), "Weather card"),
              "<b>The forecast, at a glance.</b> Hourly &amp; five-day preview."),
-        tile(f'<div class="pill dark">{incog}Incognito</div>',
-             "<b>Incognito.</b> One tap to enter silent mode."),
+        tile(f'<div class="pill dark">{incog}Silent</div>',
+             "<b>Silent.</b> One tap turns off chimes &amp; spoken replies."),
         tile('<div class="screen dot"><i></i></div>',
              "<b>Naps, but still listens.</b> It dozes when you put it down and wakes when you need it."),
         tile(screen(data_uri(kid["file"]), kid["name"]),
              "<b>Great with kids.</b> Playful, patient, and honest that it’s an AI."),
+    ])
+
+    music = "".join([
+        tile(screen(s("music-now"), "Now playing"),
+             "<b>Now playing.</b> When music is on, raise the keychain to see the song and its cover."),
+        tile(screen(s("music-speakers"), "The Speakers list"),
+             "<b>Every room, any group.</b> Play in one room or group several, each with its own volume."),
+        tile(screen(s("music-recent"), "Recently played"),
+             "<b>Recently played.</b> Tap to start it again on the same speakers. Apple Music &amp; Spotify, side by side."),
+        tile(screen(s("music-controls"), "Music controls"),
+             "<b>Controls.</b> Play, skip, shuffle, repeat, and volume. Or just ask: “Hey Puff, play Debussy in the kitchen.”"),
     ])
 
     battery = m["battery_hours"] or "Battery life being measured"
@@ -190,6 +209,7 @@ def page(pals, shots_dir) -> str:
         ("Chip", "ESP32-S3: two cores, Wi-Fi, 8 MB PSRAM"),
         ("Listening", "Two microphones; the wake word is heard on the keychain itself"),
         ("Sound", "Built-in speaker; voices are made on your Mac"),
+        ("Music", "Sonos speakers, over your home Wi-Fi. No Sonos account"),
         ("Sensors", "Motion sensor: raise to wake"),
         ("Storage", "microSD (32 GB, FAT32) for pals and chat history"),
         ("Battery", f"320 mAh LiPo, USB-C charging, stops at 4.1 V. {battery}."),
@@ -204,13 +224,14 @@ def page(pals, shots_dir) -> str:
         ("Say “Hey Puff”", "The same, hands-free (Settings › Sound › Wake word)."),
         ("Swipe down", "Open Chat: every conversation, newest at the bottom."),
         ("Swipe up", "Open Apps. In Chat, swipe up from the bottom to close it."),
-        ("Raise it", "Wakes it, like a watch."),
+        ("Swipe sideways", "In Music: Now playing, Controls, Speakers and Recent."),
+        ("Raise it", "Wakes it, like a watch. If music is playing, it opens Now playing."),
     ]
     control_rows = "".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in controls)
     hero_pal = data_uri(pals[0]["file"])
     # only sharp, full-size (466 px) keychain screenshots go in the hero
     hero_screens = "".join(f'<img src="{src}" alt="">' for src in
-                           [hero_pal, sharp("listening"), s("weather"), sharp("chat"), data_uri(kid["file"])] if src)
+                           [hero_pal, sharp("listening"), s("weather"), sharp("chat"), sharp("music-now")] if src)
 
     return f'''<!DOCTYPE html>
 <html lang="en">
@@ -273,6 +294,9 @@ h2 {{ font-size:clamp(36px, 5.5vw, 56px); letter-spacing:-.03em; margin:0; line-
 .lede {{ font-size:21px; color:var(--muted); max-width:680px; line-height:1.42; margin:16px 0 40px; }}
 .grid {{ display:grid; grid-template-columns:repeat(3, 1fr); gap:20px; }}
 .grid.four {{ grid-template-columns:repeat(2, 1fr); }}
+.grid.four .tile {{ min-height:440px; padding-top:40px; }}
+.grid.four .tile .screen {{ width:min(270px, 78%); }}
+.grid.four .tile p {{ max-width:400px; margin:0 auto; }}
 .tile {{ background:var(--soft); border-radius:28px; padding:34px 30px 30px; display:flex; flex-direction:column; text-align:center; min-height:380px; }}
 .tile .vis {{ flex:1; display:flex; align-items:center; justify-content:center; margin-bottom:24px; }}
 .tile p {{ margin:0; font-size:17px; line-height:1.42; color:var(--muted); }}
@@ -344,13 +368,13 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 @media (max-width:820px) {{
   .grid, .grid.four, .pals-row, .steps, .parts {{ grid-template-columns:1fr; }}
   .device-hero {{ grid-template-columns:1fr; padding:40px 28px; }}
-  .tile {{ min-height:0; }}
+  .tile, .grid.four .tile {{ min-height:0; }}
   nav a {{ display:none; }}
 }}
 </style>
 </head>
 <body>
-<nav><div class="w"><b>Puffs Keychain</b><a href="#software">Software</a><a href="#device">Device</a>
+<nav><div class="w"><b>Puffs Keychain</b><a href="#software">Software</a><a href="#music">Music</a><a href="#device">Device</a>
 <a href="#how">How it works</a><a href="#start">Getting started</a></div></nav>
 
 <header class="hero">
@@ -359,7 +383,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <div class="dev{"" if photo("front") else " nophoto"}"><img class="photo" src="{photo("front")}" alt="The keychain: a round black screen in its case">
     <div class="glass">{hero_screens}</div></div>
   <p class="sub">Press once and ask for anything. Build it yourself from three parts, and it runs through your own Mac.</p>
-  <div class="pills"><a href="#software">Software</a><a href="#device">Device</a><a href="#how">How it works</a><a href="#start">Getting started</a></div>
+  <div class="pills"><a href="#software">Software</a><a href="#music">Music</a><a href="#device">Device</a><a href="#how">How it works</a><a href="#start">Getting started</a></div>
 </header>
 
 <section id="software"><div class="w">
@@ -367,6 +391,13 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <h2>Your AI pal.<br>More personal. More helpful.</h2>
   <p class="lede">Puffs runs on Claude through your Mac. It helps you get things done, remembers what matters to you, and hands off bigger stuff to your Mac.</p>
   <div class="grid">{software}</div>
+</div></section>
+
+<section id="music"><div class="w">
+  <p class="eyebrow">Music</p>
+  <h2>Control your music.<br>On every Sonos speaker.</h2>
+  <p class="lede">Puffs finds the Sonos speakers on your home Wi-Fi and controls them directly. No Sonos account, no sign-in, no cloud.</p>
+  <div class="grid four">{music}</div>
 </div></section>
 
 <section id="device"><div class="w">
@@ -403,7 +434,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   </table>
 </div></section>
 
-<footer><div class="w">Puffs Keychain is a personal project, not a product. Claude is made by Anthropic. The ESP32-S3 board is made by Waveshare.</div></footer>
+<footer><div class="w">Puffs Keychain is a personal project, not a product, and isn’t affiliated with or endorsed by Sonos, Apple or Spotify. Claude is made by Anthropic. The ESP32-S3 board is made by Waveshare. Cover art in the Music pictures: public-domain paintings from The Met’s Open Access collection.</div></footer>
 </body>
 </html>
 '''

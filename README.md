@@ -6,7 +6,7 @@ Press once and ask for anything. Build it yourself from three parts, and it runs
 
 <p align="center"><a href="https://trainundrwater.github.io/puffs-keychain/guide.html"><b>See the showcase page ›</b></a> &nbsp;·&nbsp; <a href="docs/GUIDE.md">Full manual</a> &nbsp;·&nbsp; <a href="docs/BUILDING.md">Building it</a></p>
 
-<p align="center"><img src="docs/guide-images/readme-screens.png" width="760" alt="Four keychain screens: saved to memory, a Watching card, the Watching list with a Mac job, and the weather card"></p>
+<p align="center"><img src="docs/guide-images/readme-screens.png" width="760" alt="Five keychain screens: listening, a chat that saves to memory, the Alerts list, an email draft, and the weather card"></p>
 
 ## Software: your AI pal, more personal and more helpful
 
@@ -14,13 +14,24 @@ Puffs runs on Claude through your Mac. It helps you get things done, remembers w
 
 * **Just ask:** Press the side button or say "Hey Puff", and it answers out loud.
 * **Learns as you use it:** Tell it once and it remembers.
-* **Tells you what needs your attention:** Important emails & to-dos show up as a small orange badge.
+* **Tells you what needs your attention:** Important emails, invites & to-dos wait behind a small orange badge. Accept or decline an invite with a tap.
 * **Writes your emails:** In your style, saved as a draft. Edit it by voice right on the keychain, then send it yourself. Puffs never sends anything.
 * **Sends big jobs to your Mac:** Research and plans run in the background.
 * **The forecast, at a glance:** Hourly & five-day preview.
-* **Incognito:** One tap to enter silent mode.
+* **Silent:** One tap turns off chimes & spoken replies.
 * **Naps, but still listens:** It dozes when you put it down and wakes when you need it.
 * **Great with kids:** Playful, patient, and honest that it's an AI.
+
+## Music: control your music, on every Sonos speaker
+
+Puffs finds the Sonos speakers on your home Wi-Fi and controls them directly. No Sonos account, no sign-in, no cloud.
+
+<p align="center"><img src="docs/guide-images/readme-music.png" width="760" alt="Four Music screens: Now playing, the Speakers list, Recently played, and Controls"></p>
+
+* **Now playing:** When music is on, raise the keychain to see the song and its cover.
+* **Every room, any group:** Play in one room or group several, each with its own volume.
+* **Recently played:** Tap to start it again on the same speakers. Apple Music & Spotify, side by side.
+* **Controls:** Play, skip, shuffle, repeat, and volume. Or just ask: "Hey Puff, play Debussy in the kitchen."
 
 ## Device: small, round, full of life
 
@@ -69,6 +80,7 @@ The [full manual](docs/GUIDE.md) walks through each step, every screen, setting 
 | Chip | ESP32-S3: two 240 MHz cores, Wi-Fi, 8 MB PSRAM |
 | Listening | Two microphones; the wake word is heard on the keychain itself |
 | Sound | Built-in speaker; voices are made on your Mac |
+| Music | Sonos speakers, over your home Wi-Fi. No Sonos account |
 | Sensors | Motion sensor: raise to wake |
 | Storage | microSD (32 GB, FAT32) for pals and chat history |
 | Battery | 320 mAh LiPo, USB-C charging, stops at 4.1 V; about 4 hours (estimated) |
@@ -95,9 +107,10 @@ The [full manual](docs/GUIDE.md) walks through each step, every screen, setting 
   icons under CC BY 4.0.
 * **Board support:** pin map and board package from Waveshare (Apache-2.0);
   XPowersLib by Lewis He (MIT).
+* **Cover art in the Music pictures:** public-domain paintings from The Metropolitan Museum of Art's Open Access collection (CC0): Hokusai, Van Gogh and Monet.
 * **Product photos:** the board photos are Waveshare's and the battery photo is from its Amazon listing; they'll be taken down on request.
 
 Puffs itself is MIT licensed (see [LICENSE](LICENSE)). The fonts keep their
 own licence.
 
-Puffs Keychain is a personal project, not a product. Claude is made by Anthropic. The ESP32-S3 board is made by Waveshare.
+Puffs Keychain is a personal project, not a product, and isn't affiliated with or endorsed by Sonos, Apple or Spotify. Claude is made by Anthropic. The ESP32-S3 board is made by Waveshare.
