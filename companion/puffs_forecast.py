@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
 LOCATION_FILE = Path.home() / ".config" / "puffs" / "weather.json"
 ENDPOINT = "https://api.open-meteo.com/v1/forecast"
+GEOCODE = "https://geocoding-api.open-meteo.com/v1/search"   # the same provider, no key
 
 # WMO weather codes -> (the card's icon by day, words). Night swaps sun ->
 # moon and partly -> partly_night; a sustained wind of WINDY_MPH or more with
@@ -136,9 +138,58 @@ def code_words(hourly: dict, i: int) -> str:
         return ""
 
 
-def fetch_raw(timeout: float = 10) -> tuple[dict, dict] | None:
-    """(Open-Meteo's JSON, the location), or None without a location file."""
-    loc = location()
+# "weather in <town>, <state>" / "forecast for Paris": the place named in a
+# weather question (owner, 11 Dec 7:38: it showed home's card for another town)
+PLACE = re.compile(r"\b(?:in|for|at|near)\s+((?:[A-Z][\w'.-]*)(?:[ ,]+(?:[A-Z][\w'.-]*))*)")
+NOT_PLACES = {"the", "today", "tomorrow", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday",
+              "saturday", "sunday", "december", "january", "the morning", "the afternoon", "the evening"}
+
+
+def place_in(question: str) -> tuple[str, str] | None:
+    """(town, region or "") named in a question, or None."""
+    m = PLACE.search(question or "")
+    if not m:
+        return None
+    parts = [p.strip(" .?!") for p in re.split(r",", m.group(1)) if p.strip(" .?!")]
+    if not parts or parts[0].lower() in NOT_PLACES:
+        return None
+    words = parts[0].split()
+    town, region = parts[0], parts[1] if len(parts) > 1 else ""
+    if not region and len(words) > 1 and words[-1].lower() not in ("city", "falls", "springs", "beach"):
+        # "<town> <state>" said without a comma: try the last word as the region
+        town, region = " ".join(words[:-1]), words[-1]
+    return town, region
+
+
+def geocode(town: str, region: str = "", timeout: float = 6) -> dict | None:
+    """A location like location()'s, from Open-Meteo's geocoding: the best match,
+    preferring one whose state or country matches the region."""
+    def search(name):
+        q = urllib.parse.urlencode({"name": name, "count": 10, "language": "en", "format": "json"})
+        req = urllib.request.Request(f"{GEOCODE}?{q}", headers={"User-Agent": "puffs-bridge"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r).get("results") or []
+    def pick(found, region):
+        r = region.lower()
+        if not r:
+            return found[0] if found else None
+        return next((x for x in found if r in (str(x.get("admin1", "")).lower(), str(x.get("country", "")).lower(),
+                                               str(x.get("country_code", "")).lower())), None)
+    best = pick(search(town), region)
+    if not best and region:   # "New York" said without a comma: the whole phrase is the town
+        best = pick(search(f"{town} {region}"), "")
+    return _loc(best) if best else None
+
+
+def _loc(x: dict) -> dict:
+    return {"city": str(x.get("name", "")), "lat": round(float(x["latitude"]), 2),
+            "lon": round(float(x["longitude"]), 2), "timezone": str(x.get("timezone") or "auto")}
+
+
+def fetch_raw(timeout: float = 10, loc: dict | None = None) -> tuple[dict, dict] | None:
+    """(Open-Meteo's JSON, the location), or None without a location file.
+    loc: another place (geocode()); default the home location."""
+    loc = loc or location()
     if not loc:
         return None
     q = urllib.parse.urlencode({

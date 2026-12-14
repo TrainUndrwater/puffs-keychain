@@ -20,6 +20,7 @@ Web search is a server tool run by Anthropic; puffs_bridge.py adds it.
 """
 from __future__ import annotations
 
+import threading
 import datetime as dt
 import json
 import os
@@ -57,10 +58,53 @@ TOOL_DEFAULTS = {
     "location": None,
     "web_searches": 2,             # most web searches per question; 0 turns web search off
     "calendar_days": 7,            # how far ahead the calendar tool may look
+    # "Here's a task for Claude Desktop: ..." (owner, 10 Dec). "prefill": opens a new
+    # Claude Desktop chat with the task typed in (the owner presses send); "tasklist":
+    # adds it to "Desktop tasks.md" in the Puffs vault instead; "off": no hand-off.
+    "desktop_handoff": "prefill",
 }
 
 MAX_READ = 6000      # characters of a note handed to Claude at once
 MAX_HITS = 8
+
+
+
+# what Puffs says once a draft is on the screen in Messages (owner, 11 Dec)
+DRAFT_SHOWN = ("It's on the user's screen now, whole, in Messages. Reply with exactly one short sentence: "
+               "\"Here's your draft. Any changes?\" Never read it out or summarize it. If they ask for changes, "
+               "call draft_email again with the same name and the full new text, then reply \"Here it is. "
+               "Any changes?\" If they say it looks good or to save it, call no tool and reply \"Saved to "
+               "your drafts.\" (it is already saved; nothing is ever sent).")
+
+# iCloud Drive moves notes it thinks you don't need off the Mac ("dataless"); reading
+# one waits for the download, and with the network slow an ask waited 9 minutes
+# (owner, 11 Dec 7:18 "Mac took too long"). Asks skip them; a background thread
+# brings them back for next time.
+SF_DATALESS = 0x40000000
+
+
+def is_dataless(st) -> bool:
+    return bool(getattr(st, "st_flags", 0) & SF_DATALESS)
+
+
+_fetching = set()
+
+
+def fetch_in_background(paths):
+    todo = [p for p in paths if p not in _fetching]
+    if not todo:
+        return
+    _fetching.update(todo)
+
+    def run():
+        for p in todo:
+            try:
+                p.read_bytes()
+            except OSError:
+                pass
+            finally:
+                _fetching.discard(p)
+    threading.Thread(target=run, daemon=True, name="icloud-fetch").start()
 
 
 class ToolError(Exception):
@@ -240,9 +284,16 @@ class NoteIndex:
         self.roots = roots            # [(label, Path, exclude list)]
         self.files = {}               # key -> (mtime, text, low)
         self.scanned = 0.0
+        self._lock = threading.Lock()   # the start-up warm-up and an ask may scan at once
+
+    def warm(self):
+        """Read the notes once at bridge start, so the first ask doesn't wait for it
+        (the first ask after the 9:01 restart spent 3.6 s here)."""
+        with self._lock:
+            self._scan()
 
     def _scan(self):
-        seen = set()
+        seen, away = set(), []
         for label, root, exclude in self.roots:
             if not root.exists():
                 continue
@@ -253,9 +304,13 @@ class NoteIndex:
                 key = (label + rel) if label else rel
                 seen.add(key)
                 try:
-                    m = f.stat().st_mtime
+                    st = f.stat()
+                    m = st.st_mtime
                     old = self.files.get(key)
                     if old and old[0] == m:
+                        continue
+                    if is_dataless(st):   # in iCloud only: reading it waits for a download
+                        away.append(f)
                         continue
                     text = f.read_text(errors="replace")[:self.MAX_FILE]
                 except OSError:
@@ -265,6 +320,8 @@ class NoteIndex:
             if k not in seen:
                 del self.files[k]
         self.scanned = time.time()
+        if away:
+            fetch_in_background(away)
 
     @staticmethod
     def terms(question: str) -> list:
@@ -276,6 +333,10 @@ class NoteIndex:
         return list(dict.fromkeys(out))
 
     def snippets(self, question: str, limit: int = 4000, top: int = 5) -> list:
+        with self._lock:
+            return self._snippets(question, limit, top)
+
+    def _snippets(self, question: str, limit: int, top: int) -> list:
         if time.time() - self.scanned > self.RESCAN_S:
             self._scan()
         terms = self.terms(question)
@@ -332,6 +393,17 @@ def make_vault(cfg: dict):
 def slugify(text: str) -> str:
     s = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
     return s[:50] or "draft"
+
+
+def plain_email(text: str) -> str:
+    """An email body as plain text: Markdown marks taken out (owner, 11 Dec: a
+    draft had literal **Laptop** in Fastmail). Lists with "- " stay as they are."""
+    t = re.sub(r"\*\*(.+?)\*\*", r"\1", text, flags=re.S)
+    t = re.sub(r"(?<![\w*])__(.+?)__(?![\w*])", r"\1", t, flags=re.S)
+    t = re.sub(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])", r"\1", t)
+    t = re.sub(r"(?<![\w_])_(?=\S)([^_\n]+?)(?<=\S)_(?![\w_])", r"\1", t)
+    t = re.sub(r"(?m)^#{1,6}\s+", "", t)
+    return t
 
 
 def draft_note(name: str, to: str, subject: str, body: str, mail_id: str = "", account: str = "") -> str:
@@ -481,7 +553,11 @@ TOOL_DEFS = [
           "created if it doesn't exist.", {"list": S, "items": {"type": "array", "items": S}}, ["list", "items"]),
     _tool("list_read", "Read one of the user's lists.", {"list": S}, ["list"]),
     _tool("draft_email", "Write or revise an email draft. Never sends anything. Use the same name to revise a "
-          "draft, so there is only ever one version of it. Write the body in the user's style and follow their email style guide when one is given.",
+          "draft, so there is only ever one version of it. Write the body in the user's style and follow their email style guide when one is given. "
+          "Plain text only: no Markdown (no **bold**, # headings or _italics_); it goes into the mail app as it is. "
+          "Plain paragraphs, never bullet points or lists unless the user asks for a list. When the user dictates "
+          "what to say, use their own words and order, only tidied (filler and grammar), plus their usual greeting "
+          "and sign-off.",
           {"name": {"type": "string", "description": "Short name for this draft, e.g. 'reply to Dana about Friday'. "
                                                      "Reuse it for every revision."},
            "to": {"type": "array", "items": S, "description": "Email addresses, if known"},
@@ -544,11 +620,37 @@ TOOL_DEFS = [
     _tool("cancel_job", "Stop a Mac job that's still running ('cancel that job', 'stop the bike research').",
           {"which": {"type": "string", "description": "Words from its title, or empty for the latest"}},
           ["which"]),
+    _tool("handoff_to_desktop", "Pass a task to Claude Desktop on the user's Mac, which has more of their "
+          "personal context, ONLY when the user clearly hands it over: 'here's a task for Claude Desktop: ...', "
+          "'ask Claude Desktop to ...'. Never for email: write email drafts yourself with draft_email, even "
+          "when the user says to have Claude Desktop do it. Never for a mere mention of Claude or Desktop, "
+          "and never instead of doing a task yourself when they didn't ask for Desktop. After calling it, say one "
+          "short line like 'Sent to Claude Desktop, ready for you to send.'",
+          {"task": {"type": "string", "description": "The whole task in the user's words, cleaned up from speech "
+                                                     "(fillers and false starts removed), with every detail they gave"}},
+          ["task"]),
+    # the Music app's speakers (puffs_sonos): one call does it, and the bridge says the result
+    _tool("music", "Control the user's Sonos speakers: play, pause, next, volume, shuffle, repeat, which room, "
+          "and playing one of their recent or favorite playlists or albums by name ('play the dance party "
+          "playlist in the kitchen'). Also answers what's playing. One call is enough: the result is spoken "
+          "for you, so add nothing after it.",
+          {"action": {"type": "string", "enum": ["play", "pause", "next", "previous", "volume_up", "volume_down",
+                                                  "set_volume", "shuffle_on", "shuffle_off", "repeat_off",
+                                                  "repeat_all", "repeat_one", "play_recent", "move", "everywhere",
+                                                  "whats_playing"]},
+           "room": {"type": "string", "description": "A room name the user said, or empty for the current room"},
+           "query": {"type": "string", "description": "For play_recent: the playlist or album name as said, else empty"},
+           "volume": {"type": "integer", "description": "For set_volume: 0-100, else 0"}},
+          ["action", "room", "query", "volume"]),
     _tool("confirm_watch", "Start a proposed watch (the user said yes), optionally with a new schedule.",
           {"id": S, "every": {"type": "string", "enum": ["15min", "hourly", "daily"]}}, ["id"]),
     _tool("stop_watch", "Cancel a proposed watch or stop a running one.", {"id": S}, ["id"]),
+    _tool("alert_done", "Take an alert off the user's waiting list: after its reply draft is written, or "
+          "when they say no or that it's handled.", {"id": S}, ["id"]),
 ]
 
+
+TEST_DOMAINS = {"example.com", "example.org", "example.net"}   # reserved: [TEST] alerts only
 
 class Tools:
     def __init__(self, cfg: dict, log_activity=lambda what, result: None):
@@ -572,6 +674,8 @@ class Tools:
     # ---- what goes to Claude
     def definitions(self) -> list[dict]:
         defs = [dict(d) for d in TOOL_DEFS]
+        if str(self.cfg.get("desktop_handoff") or "prefill") not in ("prefill", "tasklist"):
+            defs = [d for d in defs if d["name"] != "handoff_to_desktop"]
         n = int(self.cfg.get("web_searches") or 0)
         if n > 0:
             ws = {"type": "web_search_20260318", "name": "web_search", "max_uses": n}
@@ -647,7 +751,12 @@ class Tools:
         if watcher:
             wl = watcher.list_for_brain()
             if wl:
-                parts.append(wl)
+                parts.append(wl + ". A tap of 'Watch it' under a proposed watch means confirm_watch(id); "
+                              "'Cancel' means stop_watch(id).")
+            al, addrs = watcher.alerts_for_brain()
+            if al:
+                parts.append(al)
+                self.seen_addrs = getattr(self, "seen_addrs", set()) | addrs   # a reply may go to the sender
         drafts = [parse_draft(t) | {"path": p} for p, t in (self.actions or self.files).recent("Drafts", days=3)]
         if drafts:
             parts.append("Recent email drafts (revise these by name rather than starting new ones): " +
@@ -664,7 +773,10 @@ class Tools:
             fn = getattr(self, "t_" + name, None)
             if fn is None:
                 raise ToolError(f"unknown tool {name}")
-            return fn(**args), False
+            out = fn(**args)
+            if name in self.ADDRESS_SOURCES:   # who drafts may go to: only addresses really seen
+                self.seen_addrs = getattr(self, "seen_addrs", set()) | {a.lower() for a in self.ADDR_RE.findall(out)}
+            return out, False
         except TypeError:
             return "The tool input was incomplete or malformed; try again.", True
         except ToolError as e:
@@ -766,7 +878,7 @@ class Tools:
         if not fact:
             raise ToolError("nothing to remember")
         if getattr(self, "incognito", False):
-            return "Not saved: Incognito is on."
+            return "Not saved: Silent is on."
         if self.SECRET_RE.search(fact):
             return "Not saved: Puffs doesn't keep passwords, codes or numbers like that."
         lines = self._memory_lines()
@@ -837,11 +949,39 @@ class Tools:
         self.last_proposal = None
         return "Watching it now."
 
+    def t_alert_done(self, id):
+        if not self._watcher().answer_no(self._str(id, "id")):
+            raise ToolError("no such alert")
+        return "Done."
+
     def t_stop_watch(self, id):
         if not self._watcher().stop(self._str(id, "id")):
             raise ToolError("no such watch")
         self.last_proposal = None
         return "Stopped."
+
+    def t_music(self, action, room="", query="", volume=0):
+        import puffs_sonos
+        sonos = getattr(self, "sonos", None)
+        if sonos is None:
+            raise ToolError("No Sonos speakers are set up.")
+        try:
+            entry = None
+            if action == "play_recent":
+                entry, now = sonos.play_recent(query=query, room=room)
+            elif action == "move":
+                now = sonos.move_to(room)
+            elif action == "whats_playing":
+                now = sonos.now_playing(sonos.zone(room) if room else None)
+            else:
+                now = sonos.act(action, volume if action == "set_volume" else None, room=room)
+        except puffs_sonos.SonosError as e:
+            self.music_said = None
+            raise ToolError(str(e))
+        self.music_said = puffs_sonos.spoken(action, now, entry)
+        self.music_card = puffs_sonos.card(now) if now.get("ok") else None
+        self.log_activity(f"Sonos: {action}", self.music_said)
+        return self.music_said
 
     def t_list_read(self, list):
         try:
@@ -849,14 +989,33 @@ class Tools:
         except ToolError:
             return "That list doesn't exist yet."
 
+    ADDRESS_SOURCES = ("mail_search", "mail_read", "vault_search", "vault_read")
+    ADDR_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
     def t_draft_email(self, name, subject, body, to=None, account=None):
+        body = plain_email(self._str(body, "body"))
+        if len(re.findall(r"\w", body)) < 2:   # a placeholder ("x"): never a mailbox draft (11 Dec 7:44, a
+            raise ToolError("Not saved: the draft has no text. Only write a draft when the user asks for one.")   # weather ask touched "noop")
         to = [a.strip() for a in (to or []) if isinstance(a, str) and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a.strip())]
+        # a voice can't spell an address: keep only ones found in the user's mail or notes (owner, 11 Dec)
+        seen = set(getattr(self, "seen_addrs", set()))
+        prev = f"Drafts/{slugify(self._str(name, 'name'))}.md"   # a revision keeps its recipients
+        if (self.actions or self.files).exists(prev):
+            seen |= {x.lower() for x in self.ADDR_RE.findall(str(parse_draft((self.actions or self.files).read(prev)).get("to", "")))}
+        unknown = [a for a in to if a.lower() not in seen]
+        to = [a for a in to if a.lower() in seen]
+        if unknown and not to:
+            raise ToolError("Not saved: that address isn't in the user's mail or notes. Find the person with "
+                            "mail_search (their name) first; if more than one person matches, ask which one.")
         path = f"Drafts/{slugify(self._str(name, 'name'))}.md"
         files = self.actions or self.files
         old = parse_draft(files.read(path)) if files.exists(path) else {}
         old_acct, old_id = old.get("account", ""), old.get("mail_id", "")
         acct, mail_id, note, in_mail = "", "", "", False
-        if self.mail:
+        # a reply to a [TEST] alert (tools/seed_test_watches.py) goes to example.com, a domain
+        # that can never be real: the vault note only, never a mailbox (owner, 11 Dec 7:46)
+        test_only = bool(to) and all(a.lower().rsplit("@", 1)[-1] in TEST_DOMAINS for a in to)
+        if self.mail and not test_only:
             try:
                 acct = self.mail.resolve(account if isinstance(account, str) and account.strip()
                                          else (old_acct if old_acct in self.mail.backends else ""))
@@ -878,16 +1037,63 @@ class Tools:
                 msg = str(e) if isinstance(e, MailError) else e.__class__.__name__
                 note = f" {acct or 'The mail account'} didn't take it ({msg}), so it's only in the vault."
         files.write(path, draft_note(name, ", ".join(to), subject, body, mail_id, acct if mail_id else ""))
+        if not to and old.get("to"):   # a revision without recipients keeps the ones it had
+            to = self.ADDR_RE.findall(str(old["to"]))
+        # shown on the keychain's draft screen after the reply, to read and change (owner, 11 Dec)
+        self.last_draft = {"name": self._str(name, "name"), "to": to, "subject": subject, "body": body,
+                           "account": acct if mail_id else ""}
         self.log_activity(f"{'Revised' if old else 'Drafted'} email: {subject}"[:120], "done")
         where = f"your vault and {acct} drafts" if in_mail else "your vault"
-        return f"{'Updated' if old else 'Saved'} the draft '{Path(path).stem}' in {where}.{note}"
+        return (f"{'Updated' if old else 'Saved'} the draft '{Path(path).stem}' in {where}.{note} " + DRAFT_SHOWN)
 
     def t_draft_read(self, name):
         path = f"Drafts/{slugify(self._str(name, 'name'))}.md"
         files = self.actions or self.files
         if not files.exists(path):
             raise ToolError("no draft by that name")
-        return files.read(path)
+        text = files.read(path)
+        d = parse_draft(text)   # shown on the keychain's draft screen, ready for changes (owner, 11 Dec)
+        self.last_draft = {"name": self._str(name, "name"), "to": self.ADDR_RE.findall(str(d.get("to", ""))),
+                           "subject": str(d.get("subject", "")), "body": d.get("body", ""),
+                           "account": str(d.get("account", ""))}
+        return text + "\n\n(" + DRAFT_SHOWN + ")"
+
+    HANDOFF_MAX = 12000   # the deep link carries the text; keep it well inside URL limits
+
+    def handoff_text(self, task: str) -> str:
+        head = "From Puffs (voice): "
+        tail = "\n\nDraft only. Do not send any email or message."
+        task = task.strip()[: self.HANDOFF_MAX - len(head) - len(tail)]
+        return head + task + tail
+
+    def _open(self, url: str) -> None:   # replaced in tests
+        subprocess.run(["open", url], check=True, timeout=10, capture_output=True)
+
+    EMAIL_TASK = re.compile(r"(?i)\b(e-?mails?|reply|replies|respond|write back|draft (a |an )?(note|message|response) to)\b")
+
+    def t_handoff_to_desktop(self, task):
+        from urllib.parse import quote
+        task = " ".join(self._str(task, "task").split()) if "\n" not in task else task.strip()
+        if self.EMAIL_TASK.search(task):   # the owner's pick (11 Dec): Puffs writes email drafts itself
+            raise ToolError("Email isn't handed to Claude Desktop: write it yourself with draft_email "
+                            "(find the person and thread with mail_search first).")
+        mode = str(self.cfg.get("desktop_handoff") or "prefill")
+        if mode == "tasklist":
+            now = dt.datetime.now().astimezone()
+            self.files.append("Desktop tasks.md", f"- [ ] {now:%Y-%m-%d %H:%M} · {task}\n")
+            self.log_activity(f"Desktop task saved: {task}"[:120], "Desktop tasks.md")
+            return "Saved to the Desktop tasks note for Claude Desktop."
+        if mode != "prefill":
+            raise ToolError("handing tasks to Claude Desktop is turned off on this Mac")
+        if not shutil.which("open"):
+            raise ToolError("Claude Desktop isn't on this computer")
+        url = "claude://claude.ai/new?q=" + quote(self.handoff_text(task), safe="")
+        try:
+            self._open(url)
+        except (subprocess.SubprocessError, OSError):
+            raise ToolError("Claude Desktop didn't open")
+        self.log_activity(f"Handed to Claude Desktop: {task}"[:120], "prefilled, waiting for you to send")
+        return "Opened Claude Desktop with the task typed in; the user presses send there."
 
     def t_mail_search(self, query="", days=7, unread_only=False, account=""):
         import puffs_mailread

@@ -27,10 +27,10 @@ bool nav_on_home(void);
 bool nav_panel_open(void);                 // an app, the chat or the Apps page is up                    // home with the tray closed
 // Back to home but leave the chat open if it is (asking from the chat view).
 void nav_close_extras(void);
+void nav_close_sheets(void);   // the drawer and the chat down, whatever panel is up stays
 // A short note at the bottom of any screen (white on a grey pill), gone after ~2.5 s.
 void nav_toast(const char *text);
 // Adds one exchange to the chat history (newest at the bottom).
-void nav_add_chat(const char *you, const char *claude);
 // Live chat while a quick ask plays out (safe from any task):
 //   listen:  you started talking; your bubble appears
 //   partial: rough caption of what you've said so far
@@ -62,6 +62,12 @@ void nav_chat_show(void);
 bool nav_chat_ready_for_voice(void);      // Messages is open and quiet: hands-free may listen
 void nav_chat_handsfree(bool armed);      // shows the mic badge while it waits for you
 bool nav_chat_open(void);
+// Watching in the one chat (owner, 11 Dec 6:18): an alert as Puffs' message with two
+// pills under it. Returns false while a turn is on (try again later). A tap greys
+// both pills and posts EV_CHAT_TAP; nav_chat_take_tap gives the alert id and word.
+bool nav_chat_alert(const char *id, const char *text, const char *no, const char *yes);
+bool nav_chat_alert3(const char *id, const char *text, const char *no, const char *yes, const char *ask);
+bool nav_chat_take_tap(char *id, size_t idn, char *word, size_t wn);
 bool nav_show(const char *what);
 #if CONFIG_PUFFS_TEST_HOOKS
 #include "cJSON.h"
@@ -74,5 +80,9 @@ extern bool (*nav_talking_hook)(void);   // set by main: is the pal speaking?
 bool nav_take_swipe_hush(void);          // a swipe up asked to stop it
 #define NAV_TAIL_OUT 13   // how far a bubble's tail sticks out past its side
 const lv_image_dsc_t *nav_tail(uint32_t rgb, int radius, bool left);   // iMessage tail, shared
-lv_obj_t *nav_typing_bubble(lv_obj_t *parent, bool you);   // Chat's typing dots in a bubble (blue: you)
 void nav_theme(lv_obj_t *root);   // recolour a page for light or dark mode
+// Music (music.c): open it on Now playing (the chat's card, a wake while music plays, /api/show "music")
+void nav_open_music(void);
+bool nav_music_open(void);
+// a vertical swipe on Music, handed to the drawer (up) or the chat (down): 0 start, 1 move, 2 let go
+void nav_music_sheet(int phase, int dy, float v);

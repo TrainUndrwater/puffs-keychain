@@ -7,6 +7,7 @@
 //   writer:  drains audio to the SD card so a slow card never stalls the mics.
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 
@@ -25,7 +26,9 @@ void audio_set_incognito(bool on);
 // The start / end chime (kalimba up or down; bubble with CONFIG_PUFFS_CHIME_BUBBLE). Plays in the background.
 void audio_chime(bool rising);
 void audio_chime_warm(void);   // make the chime sounds at boot
-int audio_chime_style(void);              // Settings > Chimes: 0 kalimba, 1 bubble
+int audio_chime_style(void);              // Settings > Chime: 0 kalimba, 1 bubble (louder), 2 beep, 3 bubble, 4 marimba, 5 glass bell, 6 breath
+const char *audio_chime_name(int style);
+int64_t audio_chime_played_at(void);    // ms (esp_timer) when a chime last started playing
 void audio_set_chime_style(int style);    // saved; plays the new start chime
 void audio_chime_loud(bool rising);   // the same, louder (the hands-free "your turn")
 void audio_error_cue(void);           // two soft falling notes: an ask failed (silent in Incognito)
@@ -44,6 +47,7 @@ uint32_t audio_session_ms(void);     // length of the current recording
 
 // How long since the voice detector last heard someone (for ending wake-word asks).
 uint32_t audio_quiet_ms(void);
+bool audio_ask_voice_heard(void);   // this question: the mics heard you (near-field), not only the Mac
 float audio_level_dbfs(void);        // latest mono level, about -90..0
 float audio_level_ch_dbfs(int ch);   // 0 = mic 1, 1 = mic 2 (self-test)
 uint32_t audio_dropped_bytes(void);  // audio lost because the card was slow
@@ -54,6 +58,11 @@ void audio_power_down(void);   // short chirp on the speaker, if fitted
 
 // Push-to-talk capture into memory (not the SD card), for asking Claude.
 void audio_ptt_begin(void);
+bool audio_ptt_ok(void);         // the last audio_ptt_begin got a buffer
+void audio_ptt_release(void);    // after the question is sent or dropped: the buffer goes back
+// samples to take: want, or what fits in largest less spare, or 0 under min (audio_logic.c)
+size_t audio_ptt_size(size_t want, size_t largest, size_t spare, size_t min);
+void audio_mono_to_stereo(const int16_t *m, int16_t *st, size_t n);   // n frames, left = right (audio_logic.c)
 void audio_ptt_begin_preroll(void);   // same, starting with the last moment before (hands-free asks)
 int audio_voice_run_ms(void);          // how long voice has been going (0 when quiet)
 // Stops capture; returns the mono 16-bit samples (caller must not free;

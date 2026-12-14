@@ -5,9 +5,11 @@
 #include "nvs.h"
 #include <math.h>
 #include "sprites.h"
+#include "lock_fair_logic.h"
 #include "esp_random.h"
 #include <sys/stat.h>
 #include "vplay.h"
+#include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop (pal re-size)
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -18,6 +20,7 @@
 #include "esp_timer.h"
 #include "bsp/esp-bsp.h"
 #include "storage.h"
+#include "pals_logic.h"
 #include "watch.h"
 #include "nav.h"
 
@@ -53,6 +56,7 @@ static volatile bool s_low_color;
 void sprites_set_low_color(bool on) { s_low_color = on; }
 static volatile bool s_light_vid;
 static volatile bool s_reopen;
+static volatile int s_resize_w, s_resize_h;   // a pal of another size: the player re-sizes (sprites_set_pal)
 void sprites_set_light(bool on)
 {
     if (on != s_light_vid) { s_light_vid = on; s_reopen = true; }
@@ -135,6 +139,8 @@ static size_t read_all_b(int fd, uint8_t *dst, size_t n, bool use_bounce)
 // over for Wi-Fi, chat and the rest; otherwise idle streams as before.
 #define PSRAM_KEEP_FREE (1536 * 1024)
 static char s_pal[16];          // the chosen pal (see "pals" below)
+static char s_prev_pal[16];     // the pal before a size switch (its frames are rebuilt if the new ones don't fit)
+static uint16_t s_prev_w, s_prev_h;
 static uint8_t *s_idle_mem;     // the whole idle .bin, header included
 static size_t s_idle_size, s_idle_pos;
 static char s_idle_pal[16];
@@ -213,6 +219,47 @@ static bool unpack_rows(const uint8_t *p, size_t len, int slot, uint16_t w, uint
     return true;
 }
 
+// The pal's bottom edge (owner, 11 Dec 6:28: thin bright lines under the fox, one
+// under the monster's feet). The frames end in a flat cut that moves 350-355 px
+// from frame to frame, so its last rows flick on and off; a stray row or two
+// can also sit apart under the feet. After each frame: drop a small island of
+// rows (4 or fewer) sitting under a gap, then fade the last BOTTOM_FADE rows of
+// the body to black, so there is no hard edge left to flicker.
+#define BOTTOM_FADE 16
+static void bottom_clean(int slot, uint16_t w, uint16_t h)
+{
+    uint16_t *span = s_span[slot];
+    uint16_t *px = (uint16_t *)s_buf[slot];
+    if (!span || !px) return;
+    #define LIT(y) (span[2 * (y) + 1] > span[2 * (y)])
+    int b = h - 1;
+    while (b >= 0 && !LIT(b)) b--;
+    if (b < 0) return;
+    int a = b;
+    while (a > 0 && LIT(a - 1)) a--;
+    if (b - a + 1 <= 4 && a >= 3 && !LIT(a - 1) && !LIT(a - 2)) {   // an island under a gap
+        int above = a - 1;
+        while (above >= 0 && !LIT(above)) above--;
+        if (above >= 0) {
+            for (int y = a; y <= b; y++) {
+                memset(px + (size_t)y * w + span[2 * y], 0, (span[2 * y + 1] - span[2 * y]) * 2);
+                span[2 * y] = span[2 * y + 1] = 0;
+            }
+            b = above;
+        }
+    }
+    for (int i = 0; i < BOTTOM_FADE && b - i >= 0; i++) {   // i = 0 is the last row: darkest
+        int y = b - i, k = (i + 1) * 256 / (BOTTOM_FADE + 1);
+        if (!LIT(y)) continue;
+        uint16_t *row = px + (size_t)y * w;
+        for (int x = span[2 * y]; x < span[2 * y + 1]; x++) {
+            uint16_t c = row[x];
+            row[x] = (uint16_t)(((((c >> 11) * k) >> 8) << 11) | (((((c >> 5) & 63) * k) >> 8) << 5) | (((c & 31) * k) >> 8));
+        }
+    }
+    #undef LIT
+}
+
 static volatile int64_t s_hold_since;
 void sprites_hold(uint8_t bit, bool on)
 {
@@ -279,25 +326,22 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 
 // ------------------------------------------------------------ voice arc
 //
-// Listening: a purple band along the top-right edge (12..78 degrees, round
-// ends), radial white level bars inside it (newest at the top, scrolling
-// down the arc), and a small purple mic badge inside the arc. Everything is
-// plain pixel writes; the bars stay inside the band, so repainting the band
-// each frame wipes the old bars.
-// Tightened to Muse's proportions (owner 9 Dec): slim, on the rim, a shorter
-// sweep that stays off the face, smaller dots, a small mic circle at 3 o'clock.
-#define V_A0      (22.0f * (float)M_PI / 180.0f)
-#define V_A1      (72.0f * (float)M_PI / 180.0f)   // 50 deg, turned 8 deg down the rim to keep the gap below the top-centre badge
-#define V_BAND    54        // band width, px: the orange badge's size (owner, 9 Dec)
-#define V_INSET   5         // outer edge, px in from the glass (was 12)
+// Listening (iOS redesign 02, owner approved 12 Dec 10:12 PM): a slim purple band on the rim
+// running the full 10 to 2 o'clock across the top, round ends, 25 short white equaliser bars
+// inside it with their own shadows, and the soft drop shadow under the band. Still the only
+// listening signal. Everything is plain pixel writes; the bars stay inside the band, so
+// repainting the band each frame wipes the old bars.
+// (was, 9 Dec: a 54 px band at the top right, 22..72 degrees, seven fat dots)
+#define V_A0      (30.0f * (float)M_PI / 180.0f)    // 2 o'clock
+#define V_A1      (150.0f * (float)M_PI / 180.0f)   // 10 o'clock
+#define V_BAND    30        // band width, px (mockup 02: 30 px)
+#define V_INSET   4         // outer edge, px in from the glass (the band's middle on r 214)
 #define V_BARS    13        // level history (the newest drives the bars)
-#define V_FAT     7         // a row of seven dots, like Muse
-#define V_BADGE_R 27        // mic circle, 54 px: the same as the orange badge (owner, 9 Dec)
-#define V_MIC_K   1.08f     // mic glyph scale, in step with the bigger circle
-// badge centre: on the band's middle line, 9 degrees below 3 o'clock (just under the arc's end)
-// mic: its own circle, inside the rim just under the band's lower end (Muse)
-#define V_BADGE_A  (12.0f * (float)M_PI / 180.0f)
-#define V_BADGE_RR 190.0f   // distance from the centre
+#define V_FAT     25        // short equaliser bars across the band
+#define V_BAR_EDGE 1.0f     // px the bars keep inside the band (was 2)
+#define V_BAR_GAIN 1.3f     // the voice lifts the bars 30% more (owner, 13 Dec 2:20 PM)
+#define V_BAR_SPAN (108.0f * (float)M_PI / 180.0f)   // the bars run 54 degrees either side of 12
+#define V_MIC_K   1.08f     // (the mic glyph, still used by buttons)
 static volatile bool s_voice_on;
 static uint8_t s_vhist[V_BARS];          // newest first, 0..255
 static volatile int s_vhead;
@@ -361,21 +405,22 @@ void sprites_mic_glyph_render(uint16_t *rgb, uint8_t *alpha, int size, float sca
     vmic_s(&t, size / 2.0f, size / 2.0f + scale, 0xFFFF, scale);
 }
 
-// the purple band with its round ends
+// the purple band with its round ends: the annulus between ri and R, cut to the angles
+// V_A0..V_A1 (up is positive), row by row; across the top it is one span, lower down two
 static void voice_band(const vtarget_t *t, float cx, float cy, float R, uint16_t purple)
 {
     float ri = R - V_BAND, rm = R - V_BAND / 2.0f;
-    float t0 = tanf(V_A0), t1 = tanf(V_A1);
-    // band, row by row: annulus span on the right, cut to the angle range
+    float t0 = tanf(V_A0), t1 = tanf(V_A1);   // t1 < 0: the left end
     for (int y = (int)(cy - R); y < (int)(cy - ri * sinf(V_A0)) + 1; y++) {
         float dy = cy - (y + 0.5f);   // up is positive
         if (dy <= 0 || dy > R) continue;
         float xo = sqrtf(R * R - dy * dy);
         float xi = dy < ri ? sqrtf(ri * ri - dy * dy) : 0;
-        float lo = dy / t1, hi = dy / t0;   // angle <= 78, angle >= 12
-        if (xi > lo) lo = xi;
-        if (xo < hi) hi = xo;
-        if (lo < hi) vput_span(t, y, (int)lroundf(cx + lo), (int)lroundf(cx + hi), purple);
+        float lo = dy / t1, hi = dy / t0;   // inside the angle range: lo <= x <= hi
+        float a0 = fmaxf(-xo, lo), a1 = fminf(-xi, hi), b0 = fmaxf(xi, lo), b1 = fminf(xo, hi);
+        if (xi == 0 && a1 >= b0) { a1 = b1; b0 = b1; }   // one span across the top
+        if (a0 < a1) vput_span(t, y, (int)lroundf(cx + a0), (int)lroundf(cx + a1), purple);
+        if (b0 < b1) vput_span(t, y, (int)lroundf(cx + b0), (int)lroundf(cx + b1), purple);
     }
     // round ends
     vdisc(t, cx + rm * cosf(V_A0), cy - rm * sinf(V_A0), V_BAND / 2.0f, purple);
@@ -389,14 +434,14 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     uint16_t white = 0xFFFF;
     float ri = R - V_BAND, rm = R - V_BAND / 2.0f;
     voice_band(t, cx, cy, R, purple);
-    // fat radial bars inside the band, each a spring chasing the voice level
-    // with its own weight. Calmer since 10 Dec (owner: "a bit extreme and
-    // super reactive"): the level goes through an envelope (60 ms attack,
-    // 200 ms release), the springs are nearly critically damped (no
-    // overshoot), the wiggle is small and slow, and bars travel ~65% as far.
+    // short radial bars inside the band, each a spring chasing the voice level with its
+    // own weight (the mockup's resting shape: low at the ends, tallest near the middle).
+    // Calm, as since 10 Dec (owner: "a bit extreme and super reactive"): the level goes
+    // through an envelope (60 ms attack, 200 ms release), the springs are nearly critically
+    // damped, the wiggle is small and slow.
     static float pos[V_FAT], vel[V_FAT], env;
     static int64_t last_us;
-    static const float weight[V_FAT] = { 0.7f, 0.85f, 0.95f, 1.0f, 0.9f, 0.8f, 0.7f };
+    static const uint8_t shape[V_FAT] = { 3, 5, 8, 6, 10, 14, 9, 12, 16, 11, 7, 13, 17, 12, 8, 15, 10, 6, 11, 14, 9, 5, 7, 4, 3 };
     int64_t now = esp_timer_get_time();
     float dt = last_us ? (now - last_us) / 1e6f : 0.03f;
     last_us = now;
@@ -404,24 +449,30 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     float raw = s_vhist[s_vhead] / 255.0f;
     env += (raw - env) * (1.0f - expf(-dt / (raw > env ? 0.06f : 0.20f)));
     float lvl = env;
-    float bar_r = 5.0f;                                   // 10 px dots for the thicker band, round ends
-    float maxhl = V_BAND / 2.0f - bar_r - 2.0f;           // stays inside the band
+    float bar_r = 2.5f;                                   // 5 px wide, round ends
+    float bar_hl[V_FAT];
+    // taller (owner, 13 Dec 2:20 PM: "equalizer bars need to be taller"): 1 px from the band's
+    // edge (was 2) and the voice lifts them 30% more of the way
+    float maxhl = V_BAND / 2.0f - bar_r - V_BAR_EDGE;     // stays inside the band
     for (int i = 0; i < V_FAT; i++) {
-        // a little per-bar wiggle so equal levels don't look like one block
-        float wig = 0.07f * sinf(now / 1e6f * (3.5f + 1.1f * i) + i);   // a gentle sway
-        float target = lvl * weight[i] + (lvl > 0.05f ? wig : 0);
+        float weight = 0.35f + 0.65f * shape[i] / 17.0f;
+        float wig = 0.07f * sinf(now / 1e6f * (3.5f + 0.37f * i) + i);   // a gentle sway
+        float target = lvl * weight * V_BAR_GAIN + (lvl > 0.05f ? wig : 0);
         if (target < 0) target = 0;
-        for (float left = dt; left > 0; left -= 0.004f) {  // stiff, under-damped: bouncy
+        for (float left = dt; left > 0; left -= 0.004f) {
             float h = left < 0.004f ? left : 0.004f;
             vel[i] += (-420.0f * (pos[i] - target) - 34.0f * vel[i]) * h;   // ~0.83 of critical damping
             pos[i] += vel[i] * h;
         }
         float p = pos[i] < 0 ? 0 : pos[i] > 1.15f ? 1.15f : pos[i];
-        float hl = 1.0f + p * maxhl * 0.65f / 1.15f;   // ~65% of the old travel
-        float a = V_A1 - (V_A1 - V_A0) * (i + 1.0f) / (V_FAT + 1.0f);
-        float ca = cosf(a), sa = sinf(a);
-        // keep every dot of the bar at least 3 px inside the purple band
-        float rlo = ri + bar_r + 2.0f, rhi = R - bar_r - 2.0f;
+        bar_hl[i] = 0.5f + p * (maxhl - 0.5f) / 1.15f;   // a dot at rest, up to the band's edge
+    }
+    // the bars; no shadow of their own (owner, 13 Dec: one soft shadow under the whole arc, below)
+    for (int i = 0; i < V_FAT; i++) {
+        float a = (float)M_PI / 2 + V_BAR_SPAN / 2 - V_BAR_SPAN * i / (V_FAT - 1.0f);   // left to right
+        float ca = cosf(a), sa = sinf(a), hl = bar_hl[i];
+        // keep every dot of the bar at least V_BAR_EDGE px inside the purple band
+        float rlo = ri + bar_r + V_BAR_EDGE, rhi = R - bar_r - V_BAR_EDGE;
         for (float r = rm - hl; r <= rm + hl; r += 1.0f) {
             float rr = r < rlo ? rlo : r > rhi ? rhi : r;
             vdisc(t, cx + rr * ca, cy - rr * sa, bar_r, white);
@@ -431,12 +482,13 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     (void)vmic;
 }
 
-// The arc as one small image on the top layer, over the pal at the top-right
-// rim, redrawn ~30 times a second while listening.
-#define VO_X 248
+// The arc as one image on the top layer, across the top of the rim, redrawn ~30 times a
+// second while listening. 446 x 172 RGB565A8 (~225 KB in PSRAM, was 218 x 222, ~142 KB):
+// the band reaches y 141 at its round ends; the wide soft shadow (13 Dec) ~2 sigma past it.
+#define VO_X 10
 #define VO_Y 0
-#define VO_W (466 - VO_X)
-#define VO_H 222
+#define VO_W (466 - 2 * VO_X)
+#define VO_H 172
 static lv_obj_t *s_vo;
 static uint8_t *s_vo_buf;
 static lv_image_dsc_t s_vo_dsc;
@@ -559,10 +611,17 @@ void sprites_set_voice(bool on)
 // and the pal (owner, 10 Dec, mockup arc-shadow-v2): black at 70%, 3 px left
 // and 6 px down, blurred ~5 px. Worked out once per size as an alpha mask;
 // each frame only copies it in under the band (no blur while drawing).
-#define V_SH_DX  (-3)
-#define V_SH_DY  6
-#define V_SH_R   4      // box blur radius; three passes, about a 4.5 px Gaussian
-#define V_SH_OPA 0.70f
+// Stronger since 11 Dec 6:33 ("drop shadow underneath equalizer": it was there but
+// hard to see): 10 px down, 85%, a little softer. On pure black it can't show; over
+// the pal it does.
+// Owner, 13 Dec (sheet #42): one soft shadow behind the whole arc, wide enough to see past
+// its edges over the pal: blurred wider (8 px boxes, ~9 px Gaussian) and lifted 1.6x so the halo
+// reaches ~14 px out instead of fading inside 5. Still made once; each frame only copies it.
+#define V_SH_DX   (-3)
+#define V_SH_DY   8
+#define V_SH_R    8      // box blur radius; three passes
+#define V_SH_GAIN 1.6f   // the blurred edge, lifted
+#define V_SH_OPA  0.45f  // the most it gets (the middle, under the band); half since 13 Dec 2:20 PM ("too harsh")
 static uint8_t *s_sh;   // w * h alpha
 static int s_sh_w, s_sh_h, s_sh_ox, s_sh_oy;
 
@@ -599,7 +658,10 @@ static void shadow_make(int w, int h, int ox, int oy)
     vtarget_t t = { px, s_sh, w, h };
     voice_band(&t, 233.0f - ox + V_SH_DX, 233.0f - oy + V_SH_DY, 233.0f - V_INSET, 0);
     for (int i = 0; i < 3; i++) box_pass(s_sh, tmp, w, h, V_SH_R);
-    for (size_t i = 0; i < (size_t)w * h; i++) s_sh[i] = (uint8_t)(s_sh[i] * V_SH_OPA);
+    for (size_t i = 0; i < (size_t)w * h; i++) {
+        float a = s_sh[i] * V_SH_GAIN;
+        s_sh[i] = (uint8_t)(a > 255.0f * V_SH_OPA ? 255.0f * V_SH_OPA : a);
+    }
     heap_caps_free(tmp);
     heap_caps_free(px);
     s_sh_w = w; s_sh_h = h; s_sh_ox = ox; s_sh_oy = oy;
@@ -646,6 +708,7 @@ static void stamp_overlay(uint8_t *buf, int w, int h)
 // frames, loaded into PSRAM beforehand, and the voice bars move by stamping
 // the shown frame again.
 static uint8_t *load_still_file(const char *path, int *w, int *h, bool player);
+static volatile bool s_lend;   // the Pals picker has the stills' PSRAM (sprites_lend_stills)
 static uint8_t *s_talk_still[2];          // SPR_LISTENING, SPR_THINKING (the laptop "One sec", owner 9 Dec)
 static char s_talk_still_dir[64];
 static sprite_state_t s_still_shown = SPR_COUNT;
@@ -691,7 +754,7 @@ bool sprites_head_corner(int *x, int *y)   // on the screen
 
 static void load_talk_stills(void)
 {
-    if (!strcmp(s_talk_still_dir, s_dir)) return;   // this pal's are loaded
+    if (s_lend || !strcmp(s_talk_still_dir, s_dir)) return;   // this pal's are loaded
     strlcpy(s_talk_still_dir, s_dir, sizeof(s_talk_still_dir));
     measure_head();
     static const sprite_state_t st[2] = { SPR_LISTENING, SPR_THINKING };
@@ -775,6 +838,7 @@ static void blend565(uint16_t *dst, const uint16_t *old, size_t n, int k)
     }
 }
 
+static bool resize_buffers(int nw, int nh);
 static void player_task(void *arg)
 {
     sprite_state_t cur = SPR_COUNT;
@@ -787,6 +851,39 @@ static void player_task(void *arg)
     int frame = 0, slot = 0;
     size_t frame_bytes = (size_t)s_w * s_h * 2;
     for (;;) {
+        if (s_resize_w) {   // a pal of another size (sheet #35, 12 Dec): re-size here, no restart
+            int nw = s_resize_w, nh = s_resize_h;
+            s_resize_w = 0;
+            if (f) fclose(f);
+            f = NULL;
+            vplay_close(vid);
+            vid = NULL;
+            heap_caps_free(fade_from);
+            fade_from = NULL;
+            fade_left = 0;
+            if (!resize_buffers(nw, nh)) {   // no room for the new size even with the old freed
+                // never a restart (two crashes on battery while pals were switched, owner 13 Dec):
+                // back to the pal it was, at its own size. (Its name stays in NVS for the next
+                // boot, which has the room: this task's stack is in PSRAM, so no flash write here.)
+                storage_event("pal %s: no room for %dx%d frames (PSRAM free %u KB, largest %u KB): staying on %s",
+                              s_pal, nw, nh, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024), s_prev_pal);
+                strlcpy(s_pal, s_prev_pal, sizeof(s_pal));
+                snprintf(s_dir, sizeof(s_dir), "/sdcard/puffs/sprites/%s", s_pal);
+                s_reopen = true;
+                while (!resize_buffers(s_prev_w, s_prev_h)) {   // its own size was there a moment ago
+                    storage_event("pal %s: no room for its own %dx%d frames yet: waiting", s_pal, s_prev_w, s_prev_h);
+                    vTaskDelay(pdMS_TO_TICKS(2000));
+                }
+            }
+            frame_bytes = (size_t)s_w * s_h * 2;
+            cur = SPR_COUNT;
+            frame = slot = 0;
+        }
+        if (s_lend && (s_talk_still[0] || s_talk_still[1])) {   // ~870 KB lent to the Pals picker
+            for (int i = 0; i < 2; i++) { heap_caps_free(s_talk_still[i]); s_talk_still[i] = NULL; }
+            s_talk_still_dir[0] = 0;   // loaded again after the picker closes
+        }
         // While a note records, the card belongs to the recorder: hold the
         // current frame instead of streaming 200 KB frames alongside it.
         if (s_close_req) {   // let go of every file so the folder can be renamed
@@ -813,6 +910,13 @@ static void player_task(void *arg)
             if ((s_hold & ~7u) && bounce) {
                 heap_caps_free(bounce);
                 bounce = NULL;
+            }
+            // a fade cut short by a cover or hold: its ~180 KB snapshot goes back now, not
+            // whenever the pal next runs (Music re-open was 184 KB short, 11 Dec 1:24)
+            if (fade_from) {
+                heap_caps_free(fade_from);
+                fade_from = NULL;
+                fade_left = 0;
             }
             if (!s_paused && s_hold == SPRITES_HOLD_TALK) {
                 talk_step(&slot);
@@ -908,6 +1012,7 @@ static void player_task(void *arg)
             }
             ok = s_stage && s_span[0] && s_span[1] && src_read(fd, &len, 4) == 4 && len <= (size_t)s_w * s_h * 2 + s_h * 4 &&
                  src_read(fd, s_stage, len) == len && unpack_rows(s_stage, len, slot, s_w, s_h);
+            if (ok) bottom_clean(slot, s_w, s_h);
         } else {
             got = src_read(fd, s_buf[slot], frame_bytes);
             ok = got == frame_bytes;
@@ -938,7 +1043,12 @@ static void player_task(void *arg)
         slot ^= 1;
         frame++;
         TickType_t period = pdMS_TO_TICKS(h.loop_ms / h.frames);
-        vTaskDelayUntil(&t0, period ? period : 1);   // if the card is slow, it just plays slower
+        // if the card or the drawing is slow, it just plays slower: behind, it lets a tick pass
+        // before it wants the display lock again and counts from now (lock_fair_logic.h)
+        if (pal_frame_behind(xTaskDelayUntil(&t0, period ? period : 1) == pdTRUE)) {
+            vTaskDelay(1);
+            t0 = xTaskGetTickCount();
+        }
     }
 }
 
@@ -965,13 +1075,84 @@ bool sprites_pal_present(const char *pal)
 
 const char *sprites_pal(void) { return s_pal; }
 
+// Runs in the player task with no file open: frees everything sized to the old pal (both frame
+// buffers, the spans, the packed-frame stage, the talk stills, the idle cache), then takes the
+// new size. The picture shows nothing for the moment in between, under the display lock.
+static bool resize_buffers(int nw, int nh)
+{
+    int64_t t0 = esp_timer_get_time();
+    size_t before = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    bsp_display_lock(-1);
+    lv_image_set_src(s_img, NULL);
+    for (int m = 0; m < 2; m++) if (s_mirror[m]) lv_image_set_src(s_mirror[m], NULL);
+    for (int i = 0; i < 2; i++) lv_image_cache_drop(&s_dsc[i]);
+    bsp_display_unlock();
+    idle_cache_drop();
+    for (int i = 0; i < 2; i++) {
+        heap_caps_free(s_buf[i]); s_buf[i] = NULL;
+        heap_caps_free(s_span[i]); s_span[i] = NULL;
+        heap_caps_free(s_talk_still[i]); s_talk_still[i] = NULL;
+    }
+    s_talk_still_dir[0] = 0;
+    heap_caps_free(s_stage);
+    s_stage = NULL;
+    for (int i = 0; i < 2; i++) {
+        s_buf[i] = heap_caps_calloc(1, (size_t)nw * nh * 2, MALLOC_CAP_SPIRAM);
+        if (!s_buf[i]) return false;
+    }
+    s_w = nw;
+    s_h = nh;
+    for (int i = 0; i < 2; i++)
+        s_dsc[i] = (lv_image_dsc_t){
+            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = s_w, .h = s_h, .stride = s_w * 2 },
+            .data_size = (uint32_t)s_w * s_h * 2,
+            .data = s_buf[i],
+        };
+    bsp_display_lock(-1);
+    lv_obj_set_size(s_img, s_w, s_h);
+    if (s_h == 380) lv_obj_align(s_img, LV_ALIGN_BOTTOM_MID, pal_dx(), pal_dy());   // busts on the bottom edge
+    else lv_obj_align(s_img, LV_ALIGN_CENTER, 0, 0);
+    bsp_display_unlock();
+    ESP_LOGI(TAG, "pal %s: frames now %dx%d, switched in %d ms; PSRAM free %u KB (was %u)", s_pal, s_w, s_h,
+             (int)((esp_timer_get_time() - t0) / 1000), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+             (unsigned)(before / 1024));
+    return true;
+}
+
+// Is there room to switch to this pal now? Same size: always. Another size: what's free plus the
+// frames the switch frees must cover the new frames and leave PAL_SWITCH_FLOOR (pals_logic.h).
+bool sprites_pal_fits(const char *pal)
+{
+    sprite_hdr_t h;
+    if (!read_hdr(pal, &h) || !s_w || (h.w == s_w && h.h == s_h)) return true;
+    size_t own = (size_t)s_w * s_h * 2 * 2;
+    for (int i = 0; i < 2; i++) if (s_talk_still[i]) own += (size_t)s_w * s_h * 2;
+    if (s_stage) own += (size_t)s_w * s_h * 2;
+    return pals_switch_fits(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), own, h.w, h.h);
+}
+
 bool sprites_set_pal(const char *pal)
 {
     if (!sprites_pal_present(pal)) return false;
     sprite_hdr_t h;
     bool resize = read_hdr(pal, &h) && s_w && (h.w != s_w || h.h != s_h);
+    if (resize && !sprites_pal_fits(pal)) {   // refused, never a restart: the current pal stays
+        storage_event("pal %s (%dx%d): no room to switch (PSRAM free %u KB): staying on %s", pal, h.w, h.h,
+                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), s_pal);
+        return false;
+    }
+    if (resize) {   // the pal to go back to if the frames still don't fit (fragmentation)
+        strlcpy(s_prev_pal, s_pal, sizeof(s_prev_pal));
+        s_prev_w = s_w;
+        s_prev_h = s_h;
+    }
     strlcpy(s_pal, pal, sizeof(s_pal));
     snprintf(s_dir, sizeof(s_dir), "/sdcard/puffs/sprites/%s", s_pal);
+    if (resize) {   // a pal drawn at another size: the player re-sizes its buffers first (sheet #35: no restart)
+        ESP_LOGI(TAG, "pal %s is %dx%d (was %dx%d): switching size", s_pal, h.w, h.h, s_w, s_h);
+        s_resize_h = h.h;
+        s_resize_w = h.w;   // last: the player acts on w
+    }
     s_reopen = true;
     nvs_handle_t n;
     if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) {
@@ -980,11 +1161,6 @@ bool sprites_set_pal(const char *pal)
         nvs_close(n);
     }
     ESP_LOGI(TAG, "pal: %s", s_pal);
-    if (resize) {   // a pal drawn at another size: the player sizes itself at boot, so start fresh (a second)
-        ESP_LOGI(TAG, "pal %s is %dx%d (was %dx%d): restarting to switch", s_pal, h.w, h.h, s_w, s_h);
-        vTaskDelay(pdMS_TO_TICKS(150));
-        esp_restart();
-    }
     single_check();
     return true;
 }
@@ -1157,4 +1333,13 @@ void sprites_reload(void)
 {
     s_talk_still_dir[0] = 0;   // re-read the talk stills from the new files
     s_reopen = true;
+}
+
+// The Pals picker's three pictures need ~825 KB of PSRAM that the quick-ask stills
+// (listening, laptop) hold; with both, the picker's pictures failed to load (11 Dec,
+// 7:05: grey circles after 50 rounds). Lent while it's open, read again after.
+void sprites_lend_stills(bool on)
+{
+    s_lend = on;
+    for (int t = 0; on && t < 20 && (s_talk_still[0] || s_talk_still[1]); t++) vTaskDelay(pdMS_TO_TICKS(10));
 }

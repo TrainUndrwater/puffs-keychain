@@ -48,6 +48,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import puffs_sync  # noqa: E402  (shared config + whisper helpers)
 import puffs_tools  # noqa: E402  (vault, lists, drafts, calendar)
 import puffs_forecast  # noqa: E402  (Open-Meteo: current, 24 h, 5 days)
+import puffs_sonos  # noqa: E402  (the Music app: Sonos on the home network)
 from puffs_sync import log  # noqa: E402
 
 BRIDGE_DEFAULTS = {
@@ -80,6 +81,12 @@ BRIDGE_DEFAULTS = {
     "read_vaults": [],
     "actions_dir": "",             # other Obsidian vaults to read (never write): [{"name","path","exclude":[...]}]
     "tools": True,                 # api brain: vault, lists, drafts, calendar, web search
+    # Sonos (the Music app, puffs_sonos.py): found on the home network by itself;
+    # sonos_hosts skips the search, sonos_room is the room used until one is picked
+    "sonos": True,
+    "sonos_hosts": [],
+    "sonos_room": "",
+    "sonos_event_port": 0,         # 0: any free port, for the speakers' "now playing" events
     **puffs_tools.TOOL_DEFAULTS,
 }
 SAMPLE_RATE = 16000
@@ -107,6 +114,12 @@ VOICE_STYLE = (
     "anything.\" Scary, medical or grown-up topics get a gentle short answer and \"Let's ask a "
     "grown-up about that.\" Never keep secrets from parents, never ask kids for personal "
     "information, never act as their parent. "
+    "What you hear comes from speech-to-text, and some kids are hard for it to understand. "
+    "A young child may be talking, and some say L or W for R, so the text can show the wrong "
+    "word (\"single\" for singer, \"wed\" for red, \"wun\" for run). When the words look odd, "
+    "quietly pick the most likely meaning from the conversation, trying the R version of the "
+    "word, and just answer that naturally. Never ask them to repeat or confirm, never say you "
+    "couldn't understand, never correct or comment on how they say words. "
     "With the user: direct, brief and capable; push back when they're wrong, no flattery, and "
     "mention one relevant thing you noticed only when it's useful. "
     "Your reply is spoken aloud through a tiny speaker, so write for the ear, the way a warm, "
@@ -139,6 +152,10 @@ VOICE_STYLE = (
 TOOLS_STYLE = (
     " You can search, read and update the user's notes vault, keep their lists, write "
     "email drafts, read (never send) their email with mail_search and mail_read, and read their "
+    "calendar. Email drafts (new emails and replies, also when they say to have Claude Desktop do "
+    "it): find the person with mail_search by name, and for a reply read the thread with "
+    "mail_read; use only an address you found, never a guessed one, and if more than one person "
+    "matches, ask which one in a few words. Then save ONE draft with draft_email. When they dictate it, write their own words in their order, only tidied, as plain paragraphs (no bullet points unless they ask). Also read their "
     "calendar. For any question about their mail or schedule, look it up with those tools and "
     "answer briefly. Check the vault before answering anything about "
     "the user's own life, people or past conversations. Drafts: never read a whole draft "
@@ -263,7 +280,14 @@ def parse_weather(raw: str) -> dict | None:
     return {"kind": kind, "text": text, "spoken": spoken}
 
 
-def echo_line(question: str, width: int = 400) -> str:
+def draft_bubble(d: dict) -> str:
+    """The email exactly as saved, for Puffs' bubble in Messages."""
+    to = ", ".join(d.get("to") or [])
+    head = (f"To: {to}\n" if to else "") + (f"Subject: {d.get('subject')}\n" if d.get("subject") else "")
+    return device_text((head + "\n" + str(d.get("body") or "").strip()).strip()) or ""
+
+
+def echo_line(question: str, width: int = 2400) -> str:   # a dictated email whole (owner, 11 Dec: cut at 400)
     """Whisper's transcript for the screen, minus filler. All of it: the bubbles
     have no cap (owner, 9 Dec: "Seattle or..." was cut at 60 characters)."""
     text = re.sub(r",?\s*\b(um+|uh+|erm|you know)\b[,.]?", "", question, flags=re.I)
@@ -464,7 +488,51 @@ def device_text(text: str | None) -> str | None:
     return "".join(c for c in text if c.isascii() or c == "\u2022")
 
 
+MUSIC_GET = ("/music", "/music/recents", "/music/rooms", "/music/art")
+MUSIC_POST = ("/music/act", "/music/play", "/music/room")
+
+
+def music_device(obj):
+    """The Music app's JSON with the keychain's plain-ASCII text. A Recent entry's play
+    info (uri, meta) and the speakers' addresses go through as they are: the keychain
+    hands them to the speakers itself."""
+    if isinstance(obj, str):
+        return device_text(obj)
+    if isinstance(obj, dict):
+        return {k: v if k in ("uri", "meta", "hosts") else music_device(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [music_device(v) for v in obj]
+    return obj
+
+
+def music_now(sonos, action: str) -> tuple[str, dict | None]:
+    """A fast music command, done here: the spoken line and the chat card."""
+    try:
+        now = sonos.now_playing() if action == "whats_playing" else sonos.act(action)
+    except puffs_sonos.SonosError as e:
+        return device_text(str(e)) or "The speakers didn't answer.", None
+    return puffs_sonos.spoken(action, now), puffs_sonos.card(now) if now.get("ok") else None
+
+
 WEATHER_WORDS = re.compile(r"\b(weather|rain\w*|umbrella|forecast|temperature|snow\w*|sunny|cold|warm|hot|jacket|coat)\b", re.I)
+# "What's your favorite weather?" is a chat about weather, not a forecast (owner,
+# 11 Dec 6:42: a kid's question got the weather card). Opinions and play get the
+# pal's own answer; a question about real conditions (now, today, a place, what
+# to wear) still gets the card.
+WEATHER_OPINION = re.compile(
+    r"\b(favou?rite|do you (like|love|hate|enjoy)|you (like|love|hate|enjoy)|would you rather|"
+    r"best (kind|type)|prefer|what kind of weather do you|is .* fun|play(ing)? in|i (like|love))\b", re.I)
+WEATHER_REAL = re.compile(
+    r"\b(today|tonight|tomorrow|now|right now|outside|this (morning|afternoon|evening|week|weekend)|"
+    r"will it|is it (going to|gonna)?\s*(rain|snow|cold|hot|warm|sunny)|should i|do i need|"
+    r"forecast|temperature|how (hot|cold|warm)|what('s| is) the weather|weather (in|for|at))\b", re.I)
+
+
+def weather_ask(question: str) -> bool:
+    """A question about real weather (the card and the forecast), not chit-chat about it."""
+    if not WEATHER_WORDS.search(question or ""):
+        return False
+    return not WEATHER_OPINION.search(question) or bool(WEATHER_REAL.search(question))
 
 
 class Weather:
@@ -489,7 +557,11 @@ class Weather:
     def refresh(self) -> dict | None:
         if self.open_meteo():
             try:
-                got = puffs_forecast.fetch_raw()
+                try:
+                    got = puffs_forecast.fetch_raw()
+                except OSError:   # a slow TLS handshake (Errno, URLError, timeout): once more (11 Dec)
+                    time.sleep(2)
+                    got = puffs_forecast.fetch_raw()
                 if not got:
                     return None
                 self.raw, self.loc = got
@@ -554,6 +626,26 @@ class Weather:
             return puffs_forecast.build(self.raw, self.loc["city"], puffs_forecast.local_now(self.loc["timezone"]))["card"]
         except Exception:
             return self.card
+
+    def for_place(self, question: str) -> dict | None:
+        """Another town named in a weather question ("weather in <town>,
+        <state>"): that town's forecast from Open-Meteo, as the full build()
+        result (card and the line for Claude). None when no place is named, it's
+        home, or it can't be found (owner, 11 Dec 7:38: home's card came instead)."""
+        where = puffs_forecast.place_in(question)
+        home = puffs_forecast.location()
+        if not where or (home and where[0].lower() == home["city"].split(",")[0].strip().lower()):
+            return None
+        try:
+            loc = puffs_forecast.geocode(*where)
+            if not loc:
+                log(f"weather: couldn't find {where[0]!r}")
+                return None
+            raw, loc = puffs_forecast.fetch_raw(loc=loc)
+            return puffs_forecast.build(raw, loc["city"], puffs_forecast.local_now(loc["timezone"]))
+        except Exception as e:
+            log(f"weather for {where[0]!r}: {type(e).__name__}")
+            return None
 
     def for_claude(self) -> str:
         if self.open_meteo():
@@ -723,8 +815,15 @@ class Brain:
     RETRY_WORDS = re.compile(r"^\W*(yes|yeah|yep|sure|ok(ay)?|please)?\W*(please\W*)?(try( it| that)? again|"
                              r"retry|again|go ahead|yes|yeah|yep|sure|ok(ay)?|do it|please do)\b[\w\s,.!']{0,24}$", re.I)
     SLOW_TOOLS = {"mail_search": "Checking your mail.", "mail_read": "Checking your mail.",
+                  "draft_email": "Writing your draft.",
+                  "draft_read": "Checking your drafts.",   # owner, 11 Dec: "look at my draft" timed out at 5 s   # a long email takes a while to write (owner, 11 Dec)
                   "calendar": "Checking your calendar.", "web_search": "Looking that up.",
                   "web_fetch": "Looking that up."}
+    @classmethod
+    def budget_for(cls, line: str) -> float:
+        """Seconds to wait once Puffs has said what it's checking (mail and drafts get the most)."""
+        return cls.MAIL_BUDGET if line.startswith(("Checking your mail", "Checking your drafts", "Writing")) else cls.SLOW_BUDGET
+
     MAX_TOOL_ROUNDS = 2    # rounds of the Mac's own tools (mail, calendar, notes...) before it must answer
     MAX_VAULT_ROUNDS = 1   # extra note lookups per question: the best snippets come with it
     MAX_STEPS = 10   # tool rounds per question, so a confused turn can't run forever;
@@ -767,6 +866,8 @@ class Brain:
         what "try again" means."""
         del self.history[start:]
         line = "Sorry, that took too long. Try again?"
+        if getattr(getattr(self, "tools", None), "last_draft", None):   # the draft is written: never "try again" (owner, 11 Dec)
+            line = "Your draft is saved. Have a look."
         self.history.append({"role": "user", "content": text})
         self.history.append({"role": "assistant", "content": [{"type": "text", "text":
                              f"(That took too long to look up, so I said: {line})"}]})
@@ -793,7 +894,9 @@ class Brain:
         profile = ""
         if self.cfg.get("profile_note"):   # who the user is, so "what do you know about me" needs no search
             pf = Path(self.cfg["vault"]) / self.cfg.get("folder", "") / self.cfg["profile_note"]
-            if pf.exists():
+            if pf.exists() and puffs_tools.is_dataless(pf.stat()):
+                puffs_tools.fetch_in_background([pf])   # in iCloud only: no waiting on it now
+            elif pf.exists():
                 profile = "\n\nAbout the user (from their notes; use it, don't recite it all):\n" + \
                           pf.read_text(errors="replace")[:4000]
         system = [
@@ -881,8 +984,7 @@ class Brain:
                         line = self.SLOW_TOOLS.get(getattr(event.content_block, "name", ""))
                         if line and not st["said"] and not checking:
                             checking = True
-                            st["deadline"] = time.time() + (self.MAIL_BUDGET if line.startswith("Checking your mail")
-                                                            else self.SLOW_BUDGET)
+                            st["deadline"] = time.time() + self.budget_for(line)
                             log(f"claude: {line} ({time.time() - t0:.1f}s)")
                             yield "filler", line   # spoken while it waits, never shown in the bubble
                         continue
@@ -917,6 +1019,16 @@ class Brain:
                     log(f"tool {c.name}: {'error: ' if err else ''}{out[:80]!r} ({time.time() - t0:.1f}s)")
                     results.append({"type": "tool_result", "tool_use_id": c.id, "content": out, "is_error": err})
                 self.history.append({"role": "user", "content": results})
+                music = getattr(self.tools, "music_said", None)
+                if music and all(c.name == "music" for c in calls):
+                    # music only: the line is made here from what the speakers did, so the
+                    # turn ends in one round trip (no second call to Claude)
+                    self.tools.music_said = None
+                    self.history.append({"role": "assistant", "content": [{"type": "text", "text": music}]})
+                    if not sent_result:
+                        yield "result", {"state": "saved", "show": short_line(music), "done": True, "tone": "neutral"}
+                    yield "say", music
+                    return
                 continue
             meta, rest = reader.finish()
             if not sent_result and meta:
@@ -1435,7 +1547,7 @@ class LiveCaption:
 # ------------------------------------------------------------------ server
 
 def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Weather | None = None,
-                 live: LiveCaption | None = None, watcher=None):
+                 live: LiveCaption | None = None, watcher=None, sonos=None):
     lock = threading.Lock()   # one question at a time
     jobs = jobs or Jobs()
     live = live or LiveCaption(cfg)
@@ -1470,10 +1582,15 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if path == "/test/heard" and self.client_address[0] in ("127.0.0.1", "::1"):
                 return self._reply(200, json.dumps({"mode": test_mock_mode(), "heard": TEST_HEARD[-50:]}).encode(),
                                    "application/json")
-            if path not in ("/status", "/partial", "/voices", "/watch", "/watch/say"):
+            if path == "/health" and self.client_address[0] in ("127.0.0.1", "::1"):   # bridge.sh, the single-instance check
+                return self._reply(200, json.dumps({"ok": True, "pid": os.getpid(),
+                                                    "up_s": round(time.time() - STARTED)}).encode(), "application/json")
+            if path not in ("/status", "/partial", "/voices", "/watch", "/watch/say") + MUSIC_GET:
                 return self._reply(404, b"not found")
             if not self._authorized():
                 return self._reply(401, b"bad token")
+            if path.startswith("/music"):
+                return self._music("GET", path, urllib.parse.parse_qs(query))
             if path.startswith("/watch"):
                 return self._watch("GET", path, urllib.parse.parse_qs(query))
             if path == "/voices":
@@ -1507,6 +1624,11 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     return self._reply(401, b"bad token")
                 path, _, query = self.path.partition("?")
                 return self._watch("POST", path, urllib.parse.parse_qs(query))
+            if self.path.partition("?")[0] in MUSIC_POST:
+                if not self._authorized():
+                    return self._reply(401, b"bad token")
+                path, _, query = self.path.partition("?")
+                return self._music("POST", path, urllib.parse.parse_qs(query))
             if self.path.startswith("/voice?"):   # pick a voice; the answer is it saying hello (16 kHz PCM)
                 if not self._authorized():
                     return self._reply(401, b"bad token")
@@ -1540,6 +1662,13 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 return
             # Incognito on the keychain: no voice at all, so none is made (owner, 10 Dec)
             self._silent = self.headers.get("X-Puffs-Silent", "") == "1"
+            # a tap in Messages (No / Yes under an alert, owner 11 Dec): words, not audio
+            typed = urllib.parse.unquote(self.headers.get("X-Puffs-Text", ""))[:200].strip()
+            if typed:
+                self._read_body()
+                with lock:
+                    self._answer(b"", typed=typed, about=self.headers.get("X-Puffs-Alert", "")[:24])
+                return
             live.start(sid)
             try:
                 body = self._read_body(lambda data: live.feed(sid, data))
@@ -1548,7 +1677,51 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if body is None:
                 return self._reply(400, b"bad upload")
             with lock:
-                self._answer(body)
+                # Ask under an alert (owner, 11 Dec 9:36): the spoken question is about that alert
+                self._answer(body, about=self.headers.get("X-Puffs-Alert", "")[:24])
+
+        # ------------------------------------------------ music (puffs_sonos)
+        def _music(self, method: str, path: str, q: dict):
+            """The Music app: now playing, rooms, recents, album art, controls."""
+            if sonos is None:
+                return self._reply(404, b"music is off")
+            arg = lambda k: (q.get(k) or [""])[0][:80]
+            js = lambda obj: self._reply(200, json.dumps(obj, ensure_ascii=False).encode(), "application/json")
+            try:
+                if path == "/music/art":
+                    s = arg("s") or "140"
+                    u = (q.get("u") or [""])[0][:1024]   # the keychain's direct mode: the speaker's own link
+                    aid = sonos.art_for_url(u) if u else arg("id")
+                    data = sonos.art(aid, s) if aid else None
+                    if not data:
+                        return self._reply(404, b"no picture")
+                    n = puffs_sonos.ART_SIZES[s][0]
+                    return self._reply(200, data, "application/octet-stream", {"X-Width": str(n), "X-Height": str(n)})
+                if method == "POST" and path == "/music/act":
+                    a = arg("a")
+                    log(f"music: {a}{' ' + arg('v') if arg('v') else ''} (keychain)")
+                    if a == "svol":   # one speaker's own volume (the Volume panel)
+                        sonos.speaker_volume(urllib.parse.unquote(arg("room")), int(arg("v") or 0))
+                    else:
+                        sonos.act(a, arg("v") or None)
+                elif method == "POST" and path == "/music/play":
+                    entry, _ = sonos.play_recent(rid=arg("id"))
+                    log(f"music: play \"{entry['title']}\" (keychain)")
+                elif method == "POST" and path == "/music/room":
+                    if arg("everywhere") == "1":
+                        sonos.act("everywhere")
+                    elif arg("toggle") == "1":   # Speakers page: add or remove a room
+                        sonos.toggle_room(urllib.parse.unquote(arg("name")))
+                    else:
+                        sonos.select(urllib.parse.unquote(arg("name")))
+                if path == "/music/recents":
+                    return js(music_device(sonos.recents_out(limit=16, play_info=True)))
+                if path == "/music/rooms":
+                    return js(music_device({"rooms": sonos.rooms(), "everywhere": sonos.everywhere()}))
+                return js(music_device(dict(sonos.summary(), hosts=sonos.hosts_known())))
+            except puffs_sonos.SonosError as e:
+                log(f"music: {e}")   # the details stay here; the glass gets a plain line
+                return js({"ok": False, "error": puffs_sonos.friendly(e, path, arg("a"), sonos.room_name())})
 
         # ------------------------------------------------ watching (puffs_watch)
         def _watch(self, method: str, path: str, q: dict):
@@ -1605,6 +1778,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                             "q": wq or (it or {}).get("question", "")}.get(what, "")
                     if not text:
                         return self._reply(404, b"nothing to say")
+                    if what == "q" and it and (q.get("chat") or [""])[0] == "1":
+                        watcher.mark_chat_shown(iid)   # shown in Messages: a bare "yes" answers this one
                     pcm = _watch_lines.get(text) or synthesize_pcm(cfg, text)
                     if what not in ("q", "said"):
                         _watch_lines[text] = pcm
@@ -1627,6 +1802,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                         return js({"ok": saved, "saved": saved, "count": watcher.summary()["count"]})
                     elif a in ("cancel", "stop"):
                         watcher.stop(iid)
+                    elif a in ("pause", "resume"):   # the Watching app's Pause (owner, 11 Dec 6:18)
+                        watcher.pause(iid, a == "pause")
                     elif a == "keep":
                         pass
                     elif a == "yes":   # a watch hit: do the step it offered (never buys or sends)
@@ -1762,28 +1939,42 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 ms = max(600, len(shown) * 45)
                 self._frame(b"W", f"{ms}\t{device_text(shown)}".encode()[:400])
                 return
+            t = time.time()
             pcm = synthesize_pcm(cfg, sentence, tone)
             pcm += bytes(2 * 16 * random.randint(*GAP_MS))   # a short, slightly varied pause after it
             ms = len(pcm) // 32   # 16 kHz, 16-bit mono
+            t_made = time.time()
             if not audio_only:
                 self._frame(b"W", f"{ms}\t{device_text(shown)}".encode()[:400])
             self._frame(b"A", pcm)
+            # the keychain plays audio as it reads it, so sending a piece takes about as
+            # long as it plays (minus what the network buffers): "make" is the wait before
+            # sound, "send" mostly the playing itself; a send far shorter than the audio
+            # is fine, one much longer means the Wi-Fi is slow (13 Dec)
+            self.say_times = (t_made - t, time.time() - t_made, len(pcm), ms)
+            log(f"voice piece: made in {t_made - t:.1f}s ({last_voice_source}), sent in "
+                f"{time.time() - t_made:.1f}s, {len(pcm) // 1024} KB = {ms / 1000:.1f}s of audio")
 
-        def _answer(self, body: bytes):
+        def _answer(self, body: bytes, typed: str = "", about: str = ""):
             """Transcribe, then stream the spoken answer a sentence at a time.
             The headers go out as soon as the question is transcribed, carrying
             what was heard, so the keychain can show it while Claude thinks."""
             t0 = time.time()
             threading.Thread(target=warm_voice, args=(cfg,), daemon=True).start()   # reload if idle-unloaded
-            try:
-                with tempfile.NamedTemporaryFile(suffix=".wav") as f:
-                    f.write(body)
-                    f.flush()
-                    question = puffs_sync.transcribe(cfg, Path(f.name))
-            except Exception as e:  # keep serving; tell the keychain it failed
-                log(f"error: {e}")
-                return self._reply(500, str(e).encode()[:200])
-            log(f"you: {question}  ({time.time() - t0:.1f}s to transcribe)")
+            place_w = None   # another town's weather, when one is named
+            if typed:   # a tap: the button's word is what you said
+                question = typed
+                log(f"you (tapped{' on ' + about if about else ''}): {question}")
+            else:
+                try:
+                    with tempfile.NamedTemporaryFile(suffix=".wav") as f:
+                        f.write(body)
+                        f.flush()
+                        question = puffs_sync.transcribe_final(cfg, Path(f.name))
+                except Exception as e:  # keep serving; tell the keychain it failed
+                    log(f"error: {e}")
+                    return self._reply(500, str(e).encode()[:200])
+                log(f"you: {question}  ({time.time() - t0:.1f}s to transcribe)")
 
             self.send_response(200)
             self.send_header("Content-Type", "application/x-puffs-frames")
@@ -1795,8 +1986,10 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if question:
                 # the echo: what the Mac heard, on screen before Claude answers
                 self._frame(b"T", echo_line(question).encode())
-                if weather and WEATHER_WORDS.search(question) and not TEST_ONLY:   # never the real weather in tests
-                    card = weather.for_question()
+                place_w = None
+                if weather and weather_ask(question) and not TEST_ONLY:   # never the real weather in tests
+                    place_w = weather.for_place(question)
+                    card = place_w["card"] if place_w else weather.for_question()
                     if card:   # Puffs' answer in the chat is the card; the voice says one line
                         self._frame(b"F", json.dumps(card, ensure_ascii=False).encode())
                         log(f"weather card: {card['temp']}°, {card['cond']}")
@@ -1812,10 +2005,14 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 return
             spoken, first, result, tone = [], True, None, None
             shown_all = []
+            music_card = None
             if getattr(brain, "tools", None):
                 brain.tools.last_proposal = None
                 brain.tools.saved_now = []
                 brain.tools.job_started = None
+                brain.tools.last_draft = None
+                brain.tools.music_card = None
+                brain.tools.music_said = None
                 brain.tools.incognito = getattr(self, "_silent", False)   # nothing new is remembered
             try:
                 if test_mock_mode():
@@ -1823,7 +2020,22 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     del TEST_HEARD[:-200]
                     parts = test_mock_stream(question) if question else iter([("say", "Sorry, I didn't catch that.")])
                 else:
-                    parts = brain.ask_stream(question) if question else iter([("say", "Sorry, I didn't catch that.")])
+                    said = f"{question} (tapped under the alert {about})" if typed and about else question
+                    if about and not typed and watcher:   # asked by voice about one alert: that alert is the context
+                        said = f"{question} {watcher.about_alert(about)}"
+                    quick = watcher.tap(about, question) if typed and about and watcher else None
+                    if place_w:   # the named town's forecast, so Claude can answer at once (no lookup)
+                        said += f" (Weather there from Open-Meteo: {place_w['claude']})"
+                    fast = puffs_sonos.fast_command(question) if sonos is not None and sonos.zones and not about else None
+                    if fast and not quick:   # "pause", "next", "louder": the speakers, no Claude
+                        quick, music_card = music_now(sonos, fast)
+                        log(f"music (no Claude): {question} -> {quick}")
+                    if quick:   # Skip, Snooze, Done, Got it, Stop watching: done here, no brain (owner, 11 Dec 8:13)
+                        if not fast:
+                            log(f"alert {about}: {question} -> {quick}")
+                        parts = iter([("say", quick)])
+                    else:
+                        parts = brain.ask_stream(said) if question else iter([("say", "Sorry, I didn't catch that.")])
                 for kind, value in parts:
                     if kind == "pose":   # Claude is doing work, not talking: laptop pose
                         self._frame(b"P", str(value).encode())
@@ -1851,8 +2063,9 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     t_text = time.time()
                     self._say(sentence, tone, shown=shown)
                     if first:
-                        log(f"first audio after {time.time() - t0:.1f}s (Claude's first sentence at "
-                            f"{t_text - t0:.1f}s, voice {time.time() - t_text:.1f}s, {last_voice_source}"
+                        made = getattr(self, "say_times", (time.time() - t_text,))[0]
+                        log(f"first audio after {t_text - t0 + made:.1f}s (Claude's first sentence at "
+                            f"{t_text - t0:.1f}s, voice made in {made:.1f}s, {last_voice_source}"
                             f"{', ' + tone if tone else ''})")
                         first = False
                 if not spoken:
@@ -1871,7 +2084,23 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 self._frame(b"R", json.dumps({"state": "watch", "show": device_text(prop["plan"]) or "",
                                               "done": True, "watch": prop["id"]}).encode())
                 log(f"watch proposed to the keychain: {prop['id']}")
-            if weather and question and WEATHER_WORDS.search(question) and not weather_card_sent \
+            ld = getattr(getattr(brain, "tools", None), "last_draft", None)
+            if ld and not getattr(self, "_silent", False):
+                # an email draft written or read this turn: the email itself, whole, as Puffs'
+                # bubble in Messages, and 30 s to answer with changes (owner, 11 Dec: stay in chat,
+                # no Watching screen, no summary)
+                try:
+                    self._frame(b"L", draft_bubble(ld)[:4000].encode())
+                    did = "c%d" % int(time.time() * 1000)
+                    self._frame(b"R", json.dumps({"draft": did}).encode())
+                    log(f"draft shown in Messages: {did} ({len(ld.get('body') or '')} chars)")
+                except Exception as e:
+                    log(f"draft bubble: {e.__class__.__name__}")
+            music_card = music_card or getattr(getattr(brain, "tools", None), "music_card", None)
+            if music_card:   # a small now-playing card in the chat: a tap opens the Music app
+                self._frame(b"F", json.dumps({k: device_text(v) if isinstance(v, str) else v
+                                              for k, v in music_card.items()}, ensure_ascii=False).encode())
+            if weather and question and weather_ask(question) and not weather_card_sent \
                     and not test_mock_mode():   # the test bridge's made-up answers get no real weather card
                 w = weather.for_device()
                 if w:
@@ -1894,6 +2123,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             on_screen = "".join(x if x.startswith("\n") or i == 0 else " " + x for i, x in enumerate(shown_all)).strip()
             self._frame(b"Z", (device_text(on_screen or answer) or "")[:300].encode())   # for the chat screen
             log(f"claude: {answer}  ({time.time() - t0:.1f}s)")
+            puffs_sync.set_context(answer)   # the next ask is transcribed knowing what was just said
             if question and not TEST_ONLY:   # the test bridge keeps nothing
                 log_exchange(cfg, question, answer)
                 log_activity(cfg, question, (result or {}).get("show") or short_line(answer))
@@ -1922,6 +2152,35 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             self._reply(200, b"ok")
 
     return Handler
+
+
+STARTED = time.time()
+
+
+def allow_icloud_downloads() -> bool:
+    """The vault is in iCloud Drive (~/Documents) and macOS evicts files it hasn't used
+    ("dataless"). Started by launchd, reading one fails with EDEADLK (Errno 11, "Resource
+    deadlock avoided") instead of downloading it (11 Dec 7:28): this lets the bridge
+    download them, as it could from Terminal."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        import ctypes
+        libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+        # setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS, IOPOL_MATERIALIZE_DATALESS_FILES_ON)
+        return libc.setiopolicy_np(3, 0, 2) == 0
+    except OSError:
+        return False
+
+
+def already_running(port: int) -> int | None:
+    """The pid of a bridge already answering on this port, else None (owner, 11 Dec 7:22:
+    a second start printed an "Address already in use" traceback)."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as r:
+            return int(json.loads(r.read()).get("pid") or 0) or -1
+    except Exception:
+        return None
 
 
 def main(argv=None) -> int:
@@ -2006,17 +2265,44 @@ def main(argv=None) -> int:
         tools.jobs = puffs_jobs.LongJobs(cfg, tools, log, lambda what, result: log_activity(cfg, what, result))
         log(f"Mac jobs: read-only notes, calendar and web search, {tools.jobs.limit_s / 60:.0f} min limit, "
             f"results in {'actions_dir' if tools.actions else 'the Puffs vault'}")
+    sonos = None
+    if cfg.get("sonos") and not TEST_ONLY:
+        sonos = puffs_sonos.Sonos(cfg, log)
+        sonos.start()
+        if tools:
+            tools.sonos = sonos   # the music tool
+        log("music: looking for Sonos speakers on the home network")
     jobs = Jobs()
     jobs.on_done = lambda name: log_activity(cfg, f"Mac job: {name}", "done")
     # bind_host: "0.0.0.0" listens on every network; set it to the Mac's LAN IP
     # in config.json to keep the bridge off other networks (VPN, hotspot)
-    srv = HomeOnlyServer((cfg.get("bind_host") or "0.0.0.0", cfg["bridge_port"]),
-                         make_handler(cfg, Brain(cfg, weather.for_claude, tools), jobs, weather, watcher=watcher))
+    if not allow_icloud_downloads() and sys.platform == "darwin":
+        log("setup: couldn't allow iCloud downloads; notes macOS has moved off the Mac may not open")
+    pid = already_running(cfg["bridge_port"])
+    if pid:
+        print(f"the Puffs bridge is already running (pid {pid}); tools/bridge.sh restart restarts it")
+        return 0
+    # a stuck ask can be seen: kill -USR1 <pid> writes every thread's stack to the log
+    import faulthandler, signal
+    faulthandler.register(signal.SIGUSR1, file=open(Path("~/Library/Logs/puffs-bridge.log").expanduser(), "a"),
+                          all_threads=True)
+    try:
+        srv = HomeOnlyServer((cfg.get("bind_host") or "0.0.0.0", cfg["bridge_port"]),
+                             make_handler(cfg, Brain(cfg, weather.for_claude, tools), jobs, weather, watcher=watcher,
+                                          sonos=sonos))
+    except OSError as e:
+        if e.errno != 48:   # EADDRINUSE
+            raise
+        print(f"port {cfg['bridge_port']} is taken: a Puffs bridge (an older one) is probably running already; "
+              "tools/bridge.sh status shows it")
+        return 1
     srv.home_subnet = cfg.get("home_subnet", "")
     import puffs_away
     if not TEST_ONLY:
         puffs_away.start(cfg, srv.RequestHandlerClass, log)   # off unless away_key is set
     log(f"bridge listening on port {cfg['bridge_port']}, brain = {cfg['brain']}, vault = {cfg['vault']}")
+    if tools is not None and getattr(tools, "notes", None) is not None:
+        threading.Thread(target=tools.notes.warm, daemon=True, name="notes-warm").start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

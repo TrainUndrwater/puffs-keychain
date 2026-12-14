@@ -1,0 +1,11 @@
+// The display's sending, watched (13 Dec freezes: the main loop waited 20 s for the display lock).
+// Linker wraps (CMakeLists.txt) around three calls the LVGL adapter and LVGL make:
+//  - esp_lcd_panel_draw_bitmap: a failed write is logged (the first, then every 50th) and backed
+//    off (1 ms, 20 ms after 10 in a row), so LVGL can't redraw in a tight loop holding the lock
+//  - esp_lcd_panel_io_register_event_callbacks: the "sent" interrupt is noted on its way to the
+//    adapter; a strip still unsent after 500 ms wakes the LVGL task anyway (it waits forever)
+//  - lv_draw_layer_alloc_buf: a layer that gets no memory is counted and logged
+#pragma once
+#include <stdint.h>
+typedef struct { uint32_t write_fail, sent_late, layer_fail; } flushwatch_counts_t;
+flushwatch_counts_t flushwatch_counts(void);

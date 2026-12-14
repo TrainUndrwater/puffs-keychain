@@ -1,14 +1,21 @@
 // board.c: Board bring-up helpers on top of Waveshare's BSP.
 // (the header, board.h, describes how it is used)
-#include "board.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "esp_rom_sys.h"
+#include "esp_timer.h"
+#include "driver/gpio.h"
+#include "board.h"
 #include "freertos/task.h"
 #include "bsp/esp-bsp.h"
 #include "esp_log.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include <stdlib.h>
+#include <string.h>
 
+static bool s_draw_in_psram;   // the draw buffers fell back to PSRAM
+bool board_draw_in_psram(void) { return s_draw_in_psram; }
 static const char *TAG = "board";
 static esp_io_expander_handle_t s_expander;
 
@@ -69,37 +76,124 @@ esp_err_t __wrap_esp_lcd_new_panel_io_spi(esp_lcd_spi_bus_handle_t bus, const es
 #include "esp_lcd_panel_ops.h"
 static esp_lcd_panel_handle_t s_rot_panel;
 
-// The controller holds 480 x 480 but LVGL only ever writes 466 x 466 of it
-// (after the row gap). Paint everything outside that black again, in 2-row
-// windows (the controller ignores odd-sized ones) from a buffer that stays
-// allocated. Call with the display lock held. (Green line, 9 Dec.)
+// The controller holds 480 x 480 but LVGL only ever writes 466 x 466 of it (after the row gap).
+// The rows outside it are filled with a copy of LVGL's edge row next to them (margin.h), not
+// black: the glass may show a couple of them, and a black one there was the line at the bottom
+// (owner photo, 13 Dec 11:21 AM; fbtrace showed LVGL's own rows clean). They are rewritten when
+// LVGL flushes a changed edge row (at most every 100 ms) and in main's 10 s repaint, in 2-row
+// windows (the controller ignores odd-sized ones) from two small buffers that stay allocated.
+#include "margin.h"
+#include "lvgl.h"
 static volatile bool s_margin_light, s_margin_dirty;
 void board_margin_light(bool light) { if (light != s_margin_light) { s_margin_light = light; s_margin_dirty = true; } }
 bool board_margin_dirty(void) { return s_margin_dirty; }
 
-void board_clear_margins(void)
+static uint16_t *s_edge;        // LVGL's rows 0 and 465 as last flushed (PSRAM), 2 x 466
+static uint16_t *s_mbuf[2];     // panel-ready 2-row windows: [0] from row 0, [1] from row 465
+static margin_sched_t s_sched;   // a changed edge row is written within 100 ms, never dropped
+
+#if CONFIG_PUFFS_MARGIN_PROBE
+static bool s_probe = true;
+#else
+static bool s_probe;
+#endif
+static void margins_write(void)   // display lock held, or from the LVGL task's flush
 {
     if (!s_rot_panel) return;
     s_margin_dirty = false;
-    // Paint black the rows LVGL never writes (before the gap, and after its
-    // 466). Only 466 columns wide: a window wider than the controller takes
-    // is dropped whole, which is why the earlier 480-wide clear (and the test
-    // colours) never reached the glass (green pill, 9 Dec).
-    // the page colour: black, or white in light mode (owner: no black bar, 9 Dec)
-    static uint16_t *black;
-    static bool painted_light;
-    if (!black) black = heap_caps_calloc(466 * 2, 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    if (!black) return;
-    if (painted_light != s_margin_light) {
-        painted_light = s_margin_light;
-        for (int i = 0; i < 466 * 2; i++) black[i] = painted_light ? 0xFFFF : 0;
+    margin_written(&s_sched, esp_timer_get_time());
+    for (int k = 0; k < 2; k++) {
+        if (!s_mbuf[k]) s_mbuf[k] = heap_caps_calloc(466 * 2, 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        if (!s_mbuf[k]) return;
+        if (s_edge) {
+            margin_row(s_mbuf[k], s_edge + k * 466, 466);
+            memcpy(s_mbuf[k] + 466, s_mbuf[k], 466 * 2);
+        }
     }
     const int g = CONFIG_PUFFS_ROTATION_ROW_GAP;
+    // the margin probe: one colour per 2-row pair instead (Kconfig help), byte-swapped for the
+    // panel like LVGL's. On from the build (CONFIG_PUFFS_MARGIN_PROBE) or at run time
+    // (GET /api/perf?probe=1, board_margin_probe): one photo names the rows, no extra flash.
+    static uint16_t *probe;
+    if (s_probe && !probe) {
+        probe = heap_caps_malloc(466 * 2 * 2 * 7, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        static const uint16_t pc[7] = { 0xF800, 0x07E0, 0x001F, 0xFFE0, 0xF81F, 0x07FF, 0xFC00 };
+        if (probe) for (int k = 0; k < 7; k++) for (int i = 0; i < 466 * 2; i++)
+            probe[k * 466 * 2 + i] = (uint16_t)((pc[k] >> 8) | (pc[k] << 8));
+    }
     esp_lcd_panel_set_gap(s_rot_panel, 0, 0);
-    for (int y = 0; y < 480; y += 2)
-        if (y < g || y >= 466 + g) esp_lcd_panel_draw_bitmap(s_rot_panel, 0, y, 466, y + 2, black);
-    esp_lcd_panel_disp_on_off(s_rot_panel, true);   // waits for the writes above
+    for (int y = 0; y < MARGIN_ADDRS; y += 2) {
+        int src = margin_src(y, g);
+        if (src < 0) continue;
+        const uint16_t *px = s_mbuf[src ? 1 : 0];
+        int k = margin_probe_slot(y);
+        if (s_probe && probe && k >= 0) px = probe + k * 466 * 2;
+        esp_lcd_panel_draw_bitmap(s_rot_panel, 0, y, 466, y + 2, px);
+    }
+    esp_lcd_panel_disp_on_off(s_rot_panel, true);   // waits for the writes above: the buffers are reused
     esp_lcd_panel_set_gap(s_rot_panel, 0, g);
+}
+
+void board_clear_margins(void) { margins_write(); }
+
+// called with the display lock held (it draws on the panel like a flush)
+void board_margin_probe(bool on)
+{
+    s_probe = on;
+    margins_write();
+}
+
+// LVGL is about to send an area: keep its edge rows; rewrite the margins if one changed
+static void edge_flush_cb(lv_event_t *e)
+{
+    const lv_area_t *a = lv_event_get_param(e);
+    lv_draw_buf_t *b = lv_display_get_buf_active(lv_event_get_target(e));
+    if (!a || !b || !b->data) return;
+    if (!s_edge) s_edge = heap_caps_calloc(2 * 466, 2, MALLOC_CAP_SPIRAM);
+    if (!s_edge) return;
+    static const int rows[2] = { 0, 465 };
+    bool changed = false;
+    int x1 = a->x1 < 0 ? 0 : a->x1, x2 = a->x2 > 465 ? 465 : a->x2;
+    for (int k = 0; k < 2 && x1 <= x2; k++) {
+        if (rows[k] < a->y1 || rows[k] > a->y2) continue;
+        const uint16_t *src = (const uint16_t *)(b->data + (size_t)(rows[k] - a->y1) * b->header.stride) + (x1 - a->x1);
+        uint16_t *dst = s_edge + k * 466 + x1;
+        size_t n = (size_t)(x2 - x1 + 1) * 2;
+        if (memcmp(dst, src, n)) { memcpy(dst, src, n); changed = true; }
+    }
+    if (changed && margin_on_change(&s_sched, esp_timer_get_time())) margins_write();
+}
+
+// the trailing write: a change that came inside the 100 ms gap goes out once it has passed
+// (it was dropped, and a still screen kept the old margin: Music's pink on the drawer, 13 Dec)
+static void margin_tick_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (margin_on_tick(&s_sched, esp_timer_get_time())) margins_write();
+}
+// For a minute from when the screen first lights, the margins show the probe colours (coordinator,
+// 13 Dec 7:05 PM: one photo names the rows the glass shows; 20 s from boot was mostly dark), then the
+// edge copies again
+#define PROBE_SHOW_MS 60000
+static void probe_off_cb(lv_timer_t *t)
+{
+    lv_timer_delete(t);
+    s_probe = false;
+    margins_write();
+    ESP_LOGI(TAG, "margin probe colours off at %lld ms uptime (%d s on the glass): edge copies from now",
+             esp_timer_get_time() / 1000, PROBE_SHOW_MS / 1000);
+}
+void board_margin_probe_show(void)   // display lock held: the screen has just lit
+{
+    s_probe = true;
+    margins_write();
+    lv_timer_create(probe_off_cb, PROBE_SHOW_MS, NULL);
+    ESP_LOGI(TAG, "margin probe colours on at %lld ms uptime for %d s: rows 0-7 red, green, blue, yellow; 474-479 magenta, cyan, orange",
+             esp_timer_get_time() / 1000, PROBE_SHOW_MS / 1000);
+}
+static void margin_timers_start(lv_display_t *d)
+{
+    lv_timer_create(margin_tick_cb, 50, NULL);
 }
 
 static void rotate_panel(esp_lcd_panel_handle_t panel)
@@ -153,6 +247,75 @@ static void round_even(lv_area_t *a, void *ud)
 }
 
 lv_display_t *__real_esp_lv_adapter_register_display(const esp_lv_adapter_display_config_t *cfg);
+#if defined(CONFIG_PUFFS_LCD_TE_WAIT) && CONFIG_PUFFS_LCD_TE_WAIT
+// Against tearing (owner, 13 Dec): the panel reads its memory top to bottom 60 times a second
+// and says so on its TE line (GPIO13). A frame's first strip is held only when sending it now
+// would let the panel's scan cross our write (te_pace_logic.h); fast frames mostly go at once,
+// frames too slow to ever be safe are not held at all, and no hold is longer than one period.
+// No pulse seen for 60 ms: no hold, so a missing signal can never slow the display.
+#include "display/lv_display_private.h"
+#include "te_pace_logic.h"
+#define TE_WAIT_GPIO 13
+#define TE_MIN_ROWS  100   // smaller redraws (a marquee line) are not held
+#define TE_MARGIN    12    // rows kept between the scan and our write
+static volatile uint32_t s_te_last_us;
+static bool s_te_first, s_te_timed;
+static int s_te_y0, s_te_y1;
+static uint32_t s_te_t0, s_te_us_row = 60;   // microseconds a row, learned from the frames before
+static uint32_t s_te_frames, s_te_held, s_te_hold_us, s_te_never;
+static void IRAM_ATTR te_isr(void *arg) { s_te_last_us = (uint32_t)esp_timer_get_time(); }
+static void te_frame_cb(lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_REFR_START) {
+        lv_display_t *d = lv_event_get_target(e);
+        s_te_y0 = INT32_MAX; s_te_y1 = -1;
+        for (uint32_t i = 0; i < d->inv_p; i++) {
+            if (d->inv_area_joined[i]) continue;
+            if (d->inv_areas[i].y1 < s_te_y0) s_te_y0 = d->inv_areas[i].y1;
+            if (d->inv_areas[i].y2 > s_te_y1) s_te_y1 = d->inv_areas[i].y2;
+        }
+        s_te_first = true;
+        s_te_timed = false;
+        return;
+    }
+    if (code == LV_EVENT_REFR_READY) {
+        if (s_te_timed) {   // how long this frame's write took, per row
+            uint32_t us = (uint32_t)esp_timer_get_time() - s_te_t0, rows = (uint32_t)(s_te_y1 - s_te_y0 + 1);
+            s_te_us_row = (s_te_us_row * 3 + us / rows) / 4;
+        }
+        return;
+    }
+    if (!s_te_first) return;   // only a frame's first strip is held
+    s_te_first = false;
+    int rows = s_te_y1 - s_te_y0 + 1;
+    uint32_t now = (uint32_t)esp_timer_get_time(), phase = now - s_te_last_us;
+    if (rows >= TE_MIN_ROWS && phase < 60000) {
+        int d = (int)(s_te_us_row * (uint32_t)rows);
+        int hold = te_pace_wait_us((int)(phase % TE_PERIOD_US), d, s_te_y0, s_te_y1, 466, TE_MARGIN);
+        if (hold >= 1000) { vTaskDelay(pdMS_TO_TICKS(hold / 1000)); s_te_held++; s_te_hold_us += (uint32_t)hold; }
+        else if (!te_pace_safe((int)(phase % TE_PERIOD_US), d, s_te_y0, s_te_y1, 466, TE_MARGIN)) s_te_never++;
+        if (++s_te_frames % 256 == 0) {
+            ESP_LOGI(TAG, "TE pace: 256 frames, %u held (%u us each on average), %u too slow to hold; %u us a row",
+                     (unsigned)s_te_held, (unsigned)(s_te_held ? s_te_hold_us / s_te_held : 0), (unsigned)s_te_never, (unsigned)s_te_us_row);
+            s_te_held = s_te_hold_us = s_te_never = 0;
+        }
+    }
+    if (rows >= TE_MIN_ROWS) { s_te_t0 = (uint32_t)esp_timer_get_time(); s_te_timed = true; }
+}
+static void te_wait_start(lv_display_t *d)
+{
+    const gpio_config_t in = { .mode = GPIO_MODE_INPUT, .pin_bit_mask = 1ULL << TE_WAIT_GPIO, .intr_type = GPIO_INTR_POSEDGE };
+    gpio_config(&in);
+    gpio_install_isr_service(0);   // already installed is fine
+    if (gpio_isr_handler_add(TE_WAIT_GPIO, te_isr, NULL) != ESP_OK) { ESP_LOGW(TAG, "TE pace: not started"); return; }
+    lv_display_add_event_cb(d, te_frame_cb, LV_EVENT_REFR_START, NULL);
+    lv_display_add_event_cb(d, te_frame_cb, LV_EVENT_FLUSH_START, NULL);
+    lv_display_add_event_cb(d, te_frame_cb, LV_EVENT_REFR_READY, NULL);
+    ESP_LOGI(TAG, "TE pace on: a frame's first strip is held only when the panel's scan would cross it (GPIO%d)", TE_WAIT_GPIO);
+}
+#endif
+
 lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_display_config_t *cfg)
 {
 #if CONFIG_PUFFS_ROTATION != 0
@@ -166,14 +329,56 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
     // 22 fps, but left a doubled strip of the pal's coat at the bottom of the
     // glass, 10 Dec: back to two.)
     fast.profile.buffer_height = CONFIG_PUFFS_LCD_BUF_LINES;
+#if CONFIG_PUFFS_LCD_BUF_SINGLE
+    fast.profile.require_double_buffer = false;   // an experiment (perf/30fps): one strip twice as tall in the same RAM
+#endif
+#if defined(CONFIG_PUFFS_LCD_TE_GPIO) && CONFIG_PUFFS_LCD_TE_GPIO >= 0
+    // Experiment (perf/30fps, owner 13 Dec: "do the sync signal if possible"): the CO5300's
+    // tearing-effect line (LCD_TE, GPIO13 on this board's schematic; the BSP's init already
+    // sends TEON). First proof that it pulses: count rising edges for one second. Only if it
+    // looks like a panel refresh (30 to 130 a second) are strips sent in step with it.
+    {
+        const gpio_config_t in = { .mode = GPIO_MODE_INPUT, .pin_bit_mask = 1ULL << CONFIG_PUFFS_LCD_TE_GPIO };
+        gpio_config(&in);
+        int edges = 0, last = gpio_get_level(CONFIG_PUFFS_LCD_TE_GPIO);
+        for (int64_t t0 = esp_timer_get_time(); esp_timer_get_time() - t0 < 1000000;) {
+            int v = gpio_get_level(CONFIG_PUFFS_LCD_TE_GPIO);
+            if (v && !last) edges++;
+            last = v;
+            esp_rom_delay_us(50);
+        }
+        ESP_LOGI(TAG, "TE line on GPIO%d: %d rising edges in one second", CONFIG_PUFFS_LCD_TE_GPIO, edges);
+        if (edges >= 30 && edges <= 130) {
+            fast.tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_TE_SYNC;
+            fast.te_sync = (esp_lv_adapter_te_sync_config_t){
+                .gpio_num = CONFIG_PUFFS_LCD_TE_GPIO, .time_tvdl_ms = ESP_LV_ADAPTER_TE_TVDL_DEFAULT_MS,
+                .time_tvdh_ms = ESP_LV_ADAPTER_TE_TVDH_DEFAULT_MS, .bus_freq_hz = CONFIG_PUFFS_LCD_PCLK_MHZ * 1000000,
+                .data_lines = 4, .bits_per_pixel = 16, .intr_type = GPIO_INTR_DISABLE,
+                .refresh_window_percent = ESP_LV_ADAPTER_TE_WINDOW_PERCENT_DEFAULT,
+            };
+            // the adapter's TE mode draws a whole frame (434 KB) before sending it: only PSRAM has that
+            fast.profile = cfg->profile;
+            fast.profile.use_psram = true;
+            ESP_LOGI(TAG, "TE sync on: whole frames, sent in step with the panel's refresh");
+        } else ESP_LOGW(TAG, "TE sync off: that is not a panel refresh rate");
+    }
+#endif
     lv_display_t *d = __real_esp_lv_adapter_register_display(&fast);
     if (d) {
+#if defined(CONFIG_PUFFS_LCD_TE_WAIT) && CONFIG_PUFFS_LCD_TE_WAIT
+        te_wait_start(d);
+#endif
         ESP_LOGI(TAG, "LVGL draw buffers: %d x %d lines in %s", fast.profile.require_double_buffer ? 2 : 1, fast.profile.buffer_height, fast.profile.use_psram ? "PSRAM" : "internal RAM");
     } else {
         ESP_LOGW(TAG, "not enough internal RAM for draw buffers, using PSRAM");
+        s_draw_in_psram = true;   // main.c puts it into events.log once the card is up
         d = __real_esp_lv_adapter_register_display(cfg);
     }
     if (d) ESP_LOGI(TAG, "even-aligned redraws: %s", esp_err_to_name(esp_lv_adapter_set_area_rounder_cb(d, round_even, NULL)));
+#if CONFIG_PUFFS_ROTATION != 0
+    if (d) lv_display_add_event_cb(d, edge_flush_cb, LV_EVENT_FLUSH_START, NULL);   // the margins follow the edge rows
+    if (d) margin_timers_start(d);   // the trailing write
+#endif
     return d;
 }
 

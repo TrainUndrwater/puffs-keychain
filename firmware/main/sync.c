@@ -18,6 +18,9 @@
 #include "esp_netif.h"
 #include "esp_event.h"
 #include "esp_http_server.h"
+#include "fbtrace.h"
+#include "perf.h"
+#include "esp_crc.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "mdns.h"
@@ -34,6 +37,7 @@
 #include "seal.h"
 #include <time.h>
 #include "bsp/esp-bsp.h"
+#include "board.h"
 #include "lvgl.h"
 #include <fcntl.h>
 #include <unistd.h>
@@ -744,10 +748,31 @@ static esp_err_t h_card(httpd_req_t *req)
 static esp_err_t h_show(httpd_req_t *req)
 {
     if (!authorized(req)) return ESP_OK;
-    char what[16] = "";
+    char what[48] = "";   // room for "m3000:stroke 400 233 70 233 220" (perf runs)
     int n = req->content_len > 0 && req->content_len < (int)sizeof(what) ? httpd_req_recv(req, what, req->content_len) : 0;
     what[n > 0 ? n : 0] = 0;
     return nav_show(what) ? httpd_resp_sendstr(req, "{\"ok\":true}") : httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "unknown screen");
+}
+
+// GET /api/perf: the perf meter's result lines so far, one JSON object a line (perf.h);
+// ?clear=1 empties the list after reading
+static esp_err_t h_perf(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    char v[4] = "";
+    // ?probe=1 / ?probe=0: the margin rows in probe colours, to photograph (bottom line, 13 Dec)
+    if (query_value(req, "probe", v, sizeof(v)) && (v[0] == '0' || v[0] == '1')) {
+        bsp_display_lock(-1);
+        board_margin_probe(v[0] == '1');
+        bsp_display_unlock();
+        ESP_LOGI(TAG, "margin probe %s", v[0] == '1' ? "on" : "off");
+        v[0] = 0;
+    }
+    char *t = perf_take(query_value(req, "clear", v, sizeof(v)) && v[0] == '1');
+    httpd_resp_set_type(req, "text/plain");
+    esp_err_t r = httpd_resp_sendstr(req, t ? t : "");
+    free(t);
+    return r;
 }
 
 #if CONFIG_PUFFS_TEST_HOOKS
@@ -859,6 +884,22 @@ static void shot_strip(lv_obj_t *scr, lv_draw_buf_t *buf, int32_t w, int32_t y0,
 static esp_err_t h_screen(httpd_req_t *req)
 {
     if (!authorized(req)) return ESP_OK;
+    char fbq[4];
+    if (query_value(req, "fb", fbq, sizeof(fbq)) && fbq[0] == '1') {   // what was flushed (fbtrace.h)
+        const uint16_t *fb = fbtrace_buf();
+        if (!fb) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "fbtrace is off");
+        httpd_resp_set_type(req, "application/octet-stream");
+        httpd_resp_set_hdr(req, "X-Width", "466");
+        httpd_resp_set_hdr(req, "X-Height", "466");
+        httpd_resp_set_hdr(req, "X-Stride", "932");
+        httpd_resp_set_hdr(req, "X-Source", "flushed");
+        esp_err_t r = ESP_OK;
+        for (int y = 0; y < 466 && r == ESP_OK; y += 64) {   // sent as it is: it's only ever written by the flush
+            int rows = 466 - y < 64 ? 466 - y : 64;
+            r = httpd_resp_send_chunk(req, (const char *)(fb + (size_t)y * 466), (ssize_t)rows * 932);
+        }
+        return r == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : r;
+    }
     bsp_display_lock(-1);
     lv_obj_t *scr = lv_screen_active();
     int32_t w = lv_obj_get_width(scr), h = lv_obj_get_height(scr);
@@ -893,6 +934,35 @@ static esp_err_t h_screen(httpd_req_t *req)
     return r;
 }
 
+// Perf runs over USB: the screen as GET /api/screen draws it, 120 rows at a time, as a
+// CRC-32 of its pixels (two builds that draw the same picture give the same number); row,
+// when given, also gets each row's bytes (y, 2 bytes a pixel).
+uint32_t sync_screen_crc(void (*row)(const uint8_t *px, int y, int bytes), int *wo, int *ho)
+{
+    bsp_display_lock(-1);
+    lv_obj_t *scr = lv_screen_active();
+    int32_t w = lv_obj_get_width(scr), h = lv_obj_get_height(scr);
+    bsp_display_unlock();
+    if (wo) *wo = w;
+    if (ho) *ho = h;
+    lv_draw_buf_t *buf = lv_draw_buf_create(w, SHOT_ROWS, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
+    if (!buf) return 0;
+    uint32_t crc = 0;
+    for (int32_t y = 0; y < h; y += SHOT_ROWS) {
+        int32_t rows = h - y < SHOT_ROWS ? h - y : SHOT_ROWS;
+        bsp_display_lock(-1);
+        shot_strip(scr, buf, w, y, rows);
+        bsp_display_unlock();
+        for (int32_t r = 0; r < rows; r++) {
+            const uint8_t *px = buf->data + (size_t)r * buf->header.stride;
+            crc = esp_crc32_le(crc, px, (uint32_t)w * 2);
+            if (row) row(px, y + r, w * 2);
+        }
+    }
+    lv_draw_buf_destroy(buf);
+    return crc;
+}
+
 static void start_server(void)
 {
     if (s_server) return;
@@ -924,6 +994,7 @@ static void start_server(void)
         { .uri = "/api/screen",    .method = HTTP_GET,  .handler = h_screen },
         { .uri = "/api/card",      .method = HTTP_POST, .handler = h_card },
         { .uri = "/api/show",      .method = HTTP_POST, .handler = h_show },
+        { .uri = "/api/perf",      .method = HTTP_GET,  .handler = h_perf },
 #if CONFIG_PUFFS_TEST_HOOKS
         { .uri = "/api/test",       .method = HTTP_POST, .handler = h_test },
         { .uri = "/api/test/audio", .method = HTTP_PUT,  .handler = h_test_audio },

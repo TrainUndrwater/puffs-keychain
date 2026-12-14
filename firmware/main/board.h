@@ -33,9 +33,15 @@ esp_err_t board_display_idle(bool on);
 void board_display_sleep(void);
 // Paint the controller memory LVGL never draws black (display lock held).
 void board_clear_margins(void);
+void board_margin_probe(bool on);   // the margin rows in probe colours (display lock held)
 void board_margin_light(bool light);   // the edge strip in the page colour
 bool board_margin_dirty(void);
 
 #ifdef __cplusplus
 }
 #endif
+
+// the LVGL draw buffers fell back to PSRAM (no internal RAM for them at start)
+bool board_draw_in_psram(void);
+// the margin probe colours for a minute, from now (call as the screen first lights, display lock held)
+void board_margin_probe_show(void);

@@ -52,3 +52,5 @@ void sync_http_done(sync_seal_t **seal);
 // Lets a bridge request use https (the away address): attaches the CA bundle.
 void sync_http_tls(esp_http_client_config_t *cfg);
 int sync_rssi(void);   // dBm of the access point, 0 when not connected
+#include <stdint.h>
+uint32_t sync_screen_crc(void (*row)(const uint8_t *px, int y, int bytes), int *w, int *h);   // perf runs: a checksum of the screen

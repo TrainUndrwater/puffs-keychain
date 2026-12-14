@@ -76,11 +76,11 @@ sheets in `avatar/sheets/`; every pal has the same moods.
 
 ![The app drawer](guide-images/apps.jpg)
 
-* **Swipe up on home:** Four apps: Chat, Pals, Watching and Settings.
+* **Swipe up on home:** Five apps: Chat, Pals, Music, Watching and Settings.
   * Each icon squishes when you tap it.
   * The red number on Watching is how many items wait on you.
 * **Close it:** Pull down from anywhere. The grabber at the top shows where.
-* **Incognito:** The pill above the apps turns all sound off: no chimes, no
+* **Silent:** The pill above the apps turns all sound off: no chimes, no
   spoken replies. You still talk to it as usual, and the answers come as
   text only. The Mac doesn't make the voice at all, so answers arrive
   sooner.
@@ -124,6 +124,35 @@ sheets in `avatar/sheets/`; every pal has the same moods.
   * Moss, Pip and Fox are tall head-and-shoulders pals that sit on the
     bottom edge of the screen.
 * **Close it:** Swipe up from the bottom.
+
+### Music
+
+Puffs controls the Sonos speakers on your home Wi-Fi. Your Mac finds them by
+itself and talks to them directly: no Sonos account, no sign-in, no cloud.
+
+* **Four pages, side by side:** Swipe sideways to move between them. Swipe up
+  is still the app drawer and swipe down is still Chat.
+  * **Now playing:** The cover, the song and the artist, with previous,
+    play/pause and next. Long titles scroll on one line.
+  * **Controls:** Shuffle, repeat, the transport buttons and volume.
+    * Tap the volume pill for a slider per speaker.
+    * Half of each slider's travel covers 0 to 20%, where most listening
+      happens.
+  * **Speakers:** Every room. Tap a room to add it to the group or take it
+    out. A green check means it's playing.
+  * **Recent:** The playlists and albums played lately, from Apple Music,
+    Spotify or anything else your Sonos plays.
+    * Tap one to start it again on the same speakers. The volume isn't touched.
+    * The list starts with your Sonos favorites and fills in as you listen.
+* **Music is home while it plays:** Raise the keychain while a speaker is
+  playing and it opens on Now playing, not the pal. When the music stops, home
+  is the pal again.
+* **Or just ask:** "Play Kids Dance Party in the kitchen", "skip this song",
+  "turn it down", "what's playing?"
+* **Settings on the Mac** (optional, in `~/.config/puffs/config.json`):
+  * `"sonos": false` turns Music off.
+  * `"sonos_hosts": ["<speaker ip>"]` skips the search for speakers.
+  * `"sonos_room": "<room>"` is the room used until you pick one.
 
 ### Watching
 

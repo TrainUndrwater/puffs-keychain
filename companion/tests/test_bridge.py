@@ -88,7 +88,9 @@ class BridgeTest(unittest.TestCase):
             self.assertGreater(len(frames[3][1]), 1000)
             self.assertEqual(int(ms), len(frames[3][1]) // 32)
         self.assertIn("What is two plus two? → Four.", (Path(self.cfg["vault"]) / "Log.md").read_text())
-        log = next((Path(self.cfg["vault"]) / "Conversations").glob("*.md")).read_text()
+        # the day's file, not the folder's README.md: glob order is the file system's, and APFS put
+        # README first on some dates (13 Dec, after UTC midnight), so the test read the README
+        log = next(p for p in (Path(self.cfg["vault"]) / "Conversations").glob("*.md") if p.name != "README.md").read_text()
         self.assertIn("What is two plus two?", log)
         self.assertIn("Four.", log)
 
@@ -159,7 +161,8 @@ class BridgeTest(unittest.TestCase):
     def test_echo_line(self):
         self.assertEqual(puffs_bridge.echo_line("Um, add milk to, uh, my shopping list"),
                          "Add milk to my shopping list")
-        self.assertTrue(puffs_bridge.echo_line("word " * 100).endswith("..."))   # bubbles show up to 400 characters
+        self.assertFalse(puffs_bridge.echo_line("word " * 100).endswith("..."))   # a dictated email shows whole (2400)
+        self.assertTrue(puffs_bridge.echo_line("word " * 600).endswith("..."))
 
     def test_sentences(self):
         done, rest = puffs_bridge.take_sentences("It's 58 degrees and raining. Take an umbrella. Also a")

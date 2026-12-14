@@ -1,6 +1,7 @@
 // storage.c: microSD card: mounting, folders, file names.
 // (the header, storage.h, describes how it is used)
 #include "storage.h"
+#include "esp_attr.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <errno.h>
@@ -184,4 +185,57 @@ void storage_event(const char *fmt, ...)
     if (tm.tm_year > 120) fprintf(f, "%04d-%02d-%02d %02d:%02d:%02d ", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
     fprintf(f, "+%llds %s\n", (long long)(esp_timer_get_time() / 1000000), line);
     fclose(f);
+}
+
+// The last n lines of events.log onto the serial log (at boot: why the last run ended, with no
+// Wi-Fi needed to read it; crashes on battery, 13 Dec)
+void storage_events_tail(int n)
+{
+    if (!s_ready || n <= 0) return;
+    FILE *f = fopen(STORAGE_ROOT "/puffs/events.log", "r");
+    if (!f) return;
+    enum { W = 160, MAXN = 32 };
+    if (n > MAXN) n = MAXN;
+    EXT_RAM_BSS_ATTR static char ring[MAXN][W];   // PSRAM: internal RAM is for Wi-Fi
+    int count = 0;
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, size > 16384 ? size - 16384 : 0, SEEK_SET);   // the tail only: the file runs to 256 KB
+    if (size > 16384) { int c; while ((c = fgetc(f)) != EOF && c != '\n') {} }   // skip a cut line
+    while (fgets(ring[count % n], W, f)) {
+        size_t l = strlen(ring[count % n]);
+        if (l && ring[count % n][l - 1] == '\n') ring[count % n][l - 1] = 0;
+        else { int c; while ((c = fgetc(f)) != EOF && c != '\n') {} }   // a long line: the rest is dropped
+        count++;
+    }
+    fclose(f);
+    int first = count > n ? count - n : 0;
+    for (int i = first; i < count; i++) ESP_LOGI("event", "earlier: %s", ring[i % n]);
+}
+
+// Every line of events.old and events.log holding `what` onto the serial log (at boot: every
+// freeze restart on record, to see when they began; 13 Dec). At most `max`, the latest kept.
+void storage_events_grep(const char *what, int max)
+{
+    if (!s_ready || !what || max <= 0) return;
+    enum { W = 160, MAXN = 48 };
+    if (max > MAXN) max = MAXN;
+    EXT_RAM_BSS_ATTR static char ring[MAXN][W];   // PSRAM: internal RAM is for Wi-Fi
+    EXT_RAM_BSS_ATTR static char line[W];
+    int count = 0;
+    const char *paths[] = { STORAGE_ROOT "/puffs/events.old", STORAGE_ROOT "/puffs/events.log" };
+    for (int p = 0; p < 2; p++) {
+        FILE *f = fopen(paths[p], "r");
+        if (!f) continue;
+        while (fgets(line, W, f)) {
+            size_t l = strlen(line);
+            if (l && line[l - 1] == '\n') line[l - 1] = 0;
+            else { int c; while ((c = fgetc(f)) != EOF && c != '\n') {} }
+            if (strstr(line, what)) strlcpy(ring[count++ % max], line, W);
+        }
+        fclose(f);
+    }
+    ESP_LOGI("event", "on record: %d lines with \"%s\"%s", count, what, count > max ? " (the latest shown)" : "");
+    int first = count > max ? count - max : 0;
+    for (int i = first; i < count; i++) ESP_LOGI("event", "on record: %s", ring[i % max]);
 }

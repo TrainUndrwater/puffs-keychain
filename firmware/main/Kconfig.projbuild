@@ -186,6 +186,25 @@ menu "Puffs keychain recorder"
             help
                 Taller strips draw a little faster but take internal RAM that
                 audio, Wi-Fi and the file system also need.
+        config PUFFS_LCD_TE_GPIO
+            int "Experiment: the panel's TE (sync) line, -1 = not used"
+            default -1
+            range -1 48
+        config PUFFS_ROW_PICTURES
+            bool "Draw each settled chat bubble, alert card and Music row once and replay its picture"
+            depends on LV_OS_NONE
+            default n
+            help
+                ui_cache.c. Chat scrolls about 15 ms a frame faster with it. Off since 13 Dec:
+                in real use (replies streaming word by word, voice asks, a full afternoon) the
+                beta build showed overlapping bubbles and restarted once, and none of that was
+                in the test runs. Turn on only in a build that is then run with real replies.
+        config PUFFS_LCD_TE_WAIT
+            bool "Against tearing: hold a frame's first strip while the panel's scan would cross it (TE, GPIO13)"
+            default n
+        config PUFFS_LCD_BUF_SINGLE
+            bool "Experiment: one draw buffer instead of two"
+            default n
         config PUFFS_LCD_PCLK_MHZ
             int "Screen QSPI clock (MHz)"
             default 80
@@ -218,6 +237,24 @@ menu "Puffs keychain recorder"
             default 0 if PUFFS_ROTATION_0
             default 90 if PUFFS_ROTATION_90
             default 270 if PUFFS_ROTATION_270
+
+        config PUFFS_EDGE_REDRAW_LOG
+            bool "Log what keeps redrawing the 2-px strip at the left edge (perf hunt)"
+            default n
+            help
+                A one-off test build: when an area at x 0-1 is marked for redraw, once a
+                second, log the objects under it (class, position, parents) and the screen.
+                The 13 Dec trace saw 0,0-1,33 redrawn ~40 times a second on Music.
+
+        config PUFFS_MARGIN_PROBE
+            bool "Rotated: paint the rows LVGL never writes in colours (bottom line test)"
+            depends on !PUFFS_ROTATION_0
+            default n
+            help
+                A one-off test build: the controller rows outside LVGL's 466 are painted a
+                colour per 2-row pair instead of black, so a line on the glass can be named:
+                address 0-1 red, 2-3 green, 4-5 blue, 6-7 yellow, 474-475 magenta,
+                476-477 cyan, 478-479 orange. Still black: LVGL's own rows.
 
         config PUFFS_ROTATION_ROW_GAP
             int "Rotated: first panel column in the controller's memory"
@@ -267,6 +304,16 @@ menu "Puffs keychain recorder"
                 the mics, drop Wi-Fi, and read the state as JSON. Used by
                 tests/device on the Mac. Needs the sync token like every
                 other route.
+        config PUFFS_PERF_SERIAL
+            bool "Perf runs over the USB cable (measurement builds)"
+            default n
+            help
+                Measurement builds only (config/perf-serial.cfg). Lines "P> <command>"
+                typed into the USB serial port run the same commands as POST /api/show,
+                and the perf results come back as "PERF>{...}" lines, so a Mac with no
+                route to the keychain's Wi-Fi address can still run tools/perf_run.py.
+                "P> shot" answers with a checksum of the screen, "P> shotdump" with the
+                picture itself.
         config PUFFS_HOSTNAME
             string "Network name (puffs -> puffs.local)"
             default "puffs"
@@ -305,7 +352,7 @@ menu "Puffs keychain recorder"
                 changed on its own. See docs/AWAY.md.
         config PUFFS_TALK_MAX_SEC
             int "Longest question (seconds)"
-            default 30
+            default 60
         config PUFFS_TALK_HOLD_MS
             int "Hold BOOT this long to start talking (ms)"
             default 250

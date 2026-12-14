@@ -25,6 +25,10 @@
 bool talk_start(void);
 // Call after audio_ptt_end(). Short presses (< 0.25 s) are dropped quietly.
 void talk_finish(size_t total_samples);
+// A tapped answer in Messages (a No / Yes pill under an alert): the word goes to the
+// Mac as your turn, with no audio; the reply comes back like any other. alert: its id.
+bool talk_start_text(const char *word, const char *alert);
+void talk_ask_about(const char *alert);   // the next spoken question is about this alert (Ask)
 // Stop speaking the current answer now (Messages swiped away); its text still arrives.
 void talk_hush(void);
 void talk_interrupt(void);   // BOOT mid-answer: stop the voice, show all the words
@@ -45,6 +49,7 @@ const char *talk_result_show(void);
 const char *talk_result_state(void);
 const char *talk_result_watch(void);   // a watch to confirm (its id), or ""
 const char *talk_result_plan(void);    // its plan line ("... Watch it?")
+const char *talk_result_draft(void);   // an email draft to show and revise (its id), or ""
 // What the Mac heard (T frame) and the full spoken answer (Z frame), for the chat screen.
 const char *talk_heard(void);
 const char *talk_answer(void);

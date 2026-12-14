@@ -1,0 +1,433 @@
+"""The keychain talks to the Sonos speakers itself (owner, 11 Dec 8:47: "ideally this
+bypasses my mac"). sonos_parse.c is compiled here and checked against sample answers;
+sonos_direct.c and music.c are checked for the rules they must keep (memory, hosts,
+the Mac being off)."""
+import ctypes
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+FW = Path(__file__).resolve().parents[2] / "firmware" / "main"
+FIX = Path(__file__).resolve().parent / "fixtures"
+
+
+class Zone(ctypes.Structure):
+    _fields_ = [("uuid", ctypes.c_char * 32), ("coord", ctypes.c_char * 32),
+                ("ip", ctypes.c_char * 16), ("name", ctypes.c_char * 40)]
+
+
+class Parse(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "sonos_parse.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-Wall", "-Werror", "-o", str(so),
+                        str(FW / "sonos_parse.c")], check=True)
+        L = cls.lib = ctypes.CDLL(str(so))
+        for f in ("sp_text", "sp_attr", "sp_ssdp_ip", "sp_is_ip"):
+            getattr(L, f).restype = ctypes.c_bool
+        L.sp_service.restype = L.sp_play_mode.restype = ctypes.c_char_p
+        L.sp_play_mode.argtypes = [ctypes.c_bool, ctypes.c_char_p]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_tv_and_line_in_are_not_music(self):
+        # owner, 12 Dec 9:47 PM: Now playing came up in bed with no music on
+        f = self.lib.sp_is_music
+        f.restype = ctypes.c_bool
+        self.assertFalse(f(b"x-sonos-htastream:RINCON_X01400:spdif"))
+        self.assertFalse(f(b"x-rincon-stream:RINCON_X01400"))
+        self.assertFalse(f(b""))
+        self.assertTrue(f(b"x-sonos-http:song%3a1.mp4?sid=204&sn=1"))
+        self.assertTrue(f(b"x-rincon-queue:RINCON_X01400#0"))
+        self.assertTrue(f(b"x-sonos-vli:RINCON_X01400:1"))   # AirPlay
+
+    def test_direct_summary_counts_only_music(self):
+        src = (FW / "sonos_direct.c").read_text()
+        self.assertIn('const char *state = !sp_is_music(uri) ? "stopped"', src)
+        self.assertIn("if (!sp_is_music(turi)) { s_g[s_ng].playing = false;", src)
+
+    def buf(self, s="", n=4096):
+        return ctypes.create_string_buffer(s.encode(), n)
+
+    def text(self, xml, tag, n=256):
+        out = self.buf(n=n)
+        ok = self.lib.sp_text(xml.encode(), tag.encode(), out, n)
+        return out.value.decode() if ok else None
+
+    def test_soap_envelope(self):
+        out = self.buf()
+        n = self.lib.sp_soap_body(out, 4096, b"urn:schemas-upnp-org:service:AVTransport:1", b"Play",
+                                  b"<InstanceID>0</InstanceID><Speed>1</Speed>")
+        s = out.value.decode()
+        self.assertEqual(n, len(s))
+        self.assertIn('<u:Play xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID>'
+                      '<Speed>1</Speed></u:Play>', s)
+        self.assertTrue(s.startswith('<?xml') and s.endswith("</s:Envelope>"))
+        self.assertEqual(self.lib.sp_soap_body(self.buf(n=64), 64, b"urn:x", b"Play", b""), -1)   # too small: refused
+
+    def test_escape_round_trip(self):
+        out = self.buf()
+        meta = '<DIDL-Lite><dc:title>A & "B"</dc:title></DIDL-Lite>'
+        self.lib.sp_escape(out, 4096, meta.encode())
+        e = out.value.decode()
+        self.assertNotIn("<", e)
+        b = self.buf(e)
+        self.lib.sp_unescape(b)
+        self.assertEqual(b.value.decode(), meta)
+        self.assertEqual(self.lib.sp_escape(self.buf(n=8), 8, b"&&&&"), -1)
+
+    def test_unescape_numeric(self):
+        b = self.buf("Caf&#233; &#x2014; &amp;amp; &bogus;")
+        self.lib.sp_unescape(b)
+        self.assertEqual(b.value.decode(), "Café — &amp; &bogus;")
+
+    def test_topology(self):
+        xml = (FIX / "sonos_zgs.xml").read_bytes()
+        zs = (Zone * 16)()
+        n = self.lib.sp_topology(xml, zs, 16)
+        got = [(z.name.decode(), z.ip.decode(), z.coord.decode()) for z in zs[:n]]
+        self.assertEqual(got, [("Kitchen", "10.9.9.11", "RINCON_AAA01400"),
+                               ("Dining & Bar", "10.9.9.12", "RINCON_AAA01400"),
+                               ("Office", "10.9.9.13", "RINCON_CCC01400")])   # sub and the Boost left out
+        self.assertEqual(self.lib.sp_topology(xml, zs, 2), 2)   # never past the room for them
+
+    def test_position_didl(self):
+        resp = (FIX / "sonos_position.xml").read_text()
+        didl = self.text(resp, "TrackMetaData", 4096)
+        self.assertTrue(didl.startswith("<DIDL-Lite"))
+        t, c, a, art = (self.buf(n=128) for _ in range(4))
+        self.lib.sp_didl(didl.encode(), t, 128, c, 128, a, 128, art, 128)
+        self.assertEqual(t.value.decode(), "Café Song & More")
+        self.assertEqual(c.value.decode(), "The Band")
+        self.assertEqual(a.value.decode(), "Night Album")
+        self.assertTrue(art.value.decode().startswith("/getaa?s=1&u="))
+        url = self.buf(n=256)
+        self.lib.sp_art_url(url, 256, art.value, b"10.9.9.11")
+        self.assertTrue(url.value.decode().startswith("http://10.9.9.11:1400/getaa?s=1"))
+        uri = self.text(resp, "TrackURI")
+        self.assertEqual(self.lib.sp_service(uri.encode()), b"apple")
+
+    def test_text_edge_cases(self):
+        self.assertEqual(self.text("<a><TrackURI/><b>x</b></a>", "TrackURI"), "")
+        self.assertIsNone(self.text("<a>x</a>", "TrackURI"))
+        self.assertEqual(self.text("<TrackURIx>no</TrackURIx><TrackURI>yes</TrackURI>", "TrackURI"), "yes")
+        self.assertEqual(self.text("<t>" + "x" * 500 + "</t>", "t", 16), "x" * 15)   # cut to fit
+
+    def test_radio_title(self):
+        t, c, a, art = (self.buf(n=128) for _ in range(4))
+        self.lib.sp_didl(b"<DIDL-Lite><item><r:streamContent>Live Now</r:streamContent></item></DIDL-Lite>",
+                         t, 128, c, 128, a, 128, art, 128)
+        self.assertEqual(t.value, b"Live Now")
+
+    def test_play_modes(self):
+        for mode, sh, rp in (("NORMAL", False, "off"), ("REPEAT_ALL", False, "all"), ("REPEAT_ONE", False, "one"),
+                             ("SHUFFLE_NOREPEAT", True, "off"), ("SHUFFLE", True, "all"), ("SHUFFLE_REPEAT_ONE", True, "one")):
+            s = ctypes.c_bool()
+            r = ctypes.c_char_p()
+            self.lib.sp_mode_flags(mode.encode(), ctypes.byref(s), ctypes.byref(r))
+            self.assertEqual((s.value, r.value.decode()), (sh, rp), mode)
+            self.assertEqual(self.lib.sp_play_mode(sh, rp.encode()).decode(), mode)
+
+    def test_service(self):
+        for uri, want in (("x-sonos-http:a?sid=204&flags=1", b"apple"), ("x-sonos-spotify:a?sid=12&flags=1", b"spotify"),
+                          ("x-sonos-http:a?sid=123", b"other"), ("x-rincon-cpcontainer:1006206c?sid=12", b"spotify"),
+                          ("x-rincon-mp3radio://x", b"other")):
+            self.assertEqual(self.lib.sp_service(uri.encode()), want, uri)
+
+    def test_ssdp(self):
+        ip = self.buf(n=16)
+        ok = ("HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age = 1800\r\nLocation: http://10.9.9.11:1400/xml/device_description.xml\r\n"
+              "SERVER: Linux UPnP/1.0 Sonos/80.1 (ZPS9)\r\nST: urn:schemas-upnp-org:device:ZonePlayer:1\r\n\r\n")
+        self.assertTrue(self.lib.sp_ssdp_ip(ok.encode(), ip, 16))
+        self.assertEqual(ip.value, b"10.9.9.11")
+        for bad in (ok.replace("Sonos", "Other").replace("ZonePlayer", "Router"),   # not a speaker
+                    ok.replace(":1400/", ":80/"),
+                    ok.replace("10.9.9.11", "evil.example")):
+            self.assertFalse(self.lib.sp_ssdp_ip(bad.encode(), ip, 16), bad)
+
+    def test_is_ip(self):
+        for s, want in (("10.9.9.11", True), ("255.255.255.255", True), ("256.1.1.1", False), ("1.2.3", False),
+                        ("1.2.3.4.5", False), ("a.b.c.d", False), ("1.2.3.4:1400", False), ("", False)):
+            self.assertEqual(self.lib.sp_is_ip(s.encode()), want, s)
+
+    def test_fault_code(self):
+        out = self.buf(n=8)
+        self.lib.sp_fault(b'<s:Envelope><s:Body><s:Fault><detail><UPnPError><errorCode>701</errorCode></UPnPError>'
+                          b'</detail></s:Fault></s:Body></s:Envelope>', out, 8)
+        self.assertEqual(out.value, b"701")
+        self.lib.sp_fault(b"<html>500</html>", out, 8)
+        self.assertEqual(out.value, b"")
+
+    def test_queue_alt(self):
+        # the link the recents logger stored for the album that failed on Theater 11 Dec 10:07
+        # (Apple Music; the account number replaced by 1 for the public repo)
+        L = self.lib
+        L.sp_queue_alt.restype = ctypes.c_bool
+        album = b"x-rincon-cpcontainer:00040000album%3a1650183273?sid=204&flags=0&sn=1"
+        meta = (FIX / "sonos_recent_album_didl.xml").read_bytes()
+        u, m = self.buf(n=300), self.buf(n=2048)
+        self.assertTrue(L.sp_queue_alt(album, meta, -1, 0, u, 300, m, 2048))
+        self.assertEqual(u.value, b"x-rincon-cpcontainer:1004206calbum%3a1650183273?sid=204&flags=8300&sn=1")
+        self.assertIn(b'item id="1004206calbum%3a1650183273"', m.value)
+        self.assertIn(b"SA_RINCON52231_X_#Svc52231-0-Token", m.value)
+        self.assertIn(b"object.container.album.musicAlbum", m.value)
+        self.assertTrue(L.sp_queue_alt(album, meta, -1, 1, u, 300, m, 2048))
+        self.assertEqual(u.value, b"x-rincon-cpcontainer:1004206calbum%3a1650183273")
+        self.assertFalse(L.sp_queue_alt(album, meta, -1, 2, u, 300, m, 2048))
+        self.assertTrue(L.sp_queue_alt(b"x-rincon-cpcontainer:00040000playlist%3apl.ab?sid=204&flags=0&sn=1", b"", -1, 0, u, 300, m, 2048))
+        self.assertEqual(u.value, b"x-rincon-cpcontainer:1006206cplaylist%3apl.ab?sid=204&flags=8300&sn=1")
+        for no in (b"x-rincon-cpcontainer:1004206calbum%3a1?sid=204",     # already queueable
+                   b"x-rincon-cpcontainer:00040000album%3a1?sid=12",      # not Apple Music
+                   b"x-sonosapi-stream:s1?sid=254"):
+            self.assertFalse(L.sp_queue_alt(no, b"", -1, 0, u, 300, m, 2048), no)
+            self.assertFalse(L.sp_queue_alt(no, b"", -1, 1, u, 300, m, 2048), no)
+        # the account in use now first, then the link's own, then none
+        self.assertTrue(L.sp_queue_alt(album, meta, 5, 0, u, 300, m, 2048))
+        self.assertTrue(u.value.endswith(b"sn=5"))
+        self.assertTrue(L.sp_queue_alt(album, meta, 5, 1, u, 300, m, 2048))
+        self.assertTrue(u.value.endswith(b"sn=1"))
+        self.assertTrue(L.sp_queue_alt(album, meta, 5, 2, u, 300, m, 2048))
+        self.assertEqual(u.value, b"x-rincon-cpcontainer:1004206calbum%3a1650183273")
+        self.assertFalse(L.sp_queue_alt(album, meta, 5, 3, u, 300, m, 2048))
+        # the Mac's bridge tries the same forms in the same order
+        import sys
+        sys.path.insert(0, str(FW.parents[1] / "companion"))
+        import puffs_sonos
+        self.assertEqual([a for a, _ in puffs_sonos.queue_alts(album.decode(), meta.decode())],
+                         ["x-rincon-cpcontainer:1004206calbum%3a1650183273?sid=204&flags=8300&sn=1",
+                          "x-rincon-cpcontainer:1004206calbum%3a1650183273"])
+
+    def test_recents_json_read_in_place(self):
+        js = (FIX / "sonos_recents.json").read_text()
+        L = self.lib
+        L.sp_json_item_str.restype = ctypes.c_bool
+        out = self.buf(n=2048)
+        self.assertTrue(L.sp_json_item_str(js.encode(), b"r2", b"uri", out, 2048))
+        self.assertEqual(out.value, b"x-rincon-cpcontainer:1006206cplaylist%3apl.b?sid=204&flags=8300&sn=1")
+        self.assertTrue(L.sp_json_item_str(js.encode(), b"r2", b"meta", out, 2048))
+        self.assertEqual(out.value.decode(), '<DIDL-Lite><item id="1006206cplaylist%3apl.b"><dc:title>Caf\u00e9 "B"</dc:title></item></DIDL-Lite>')
+        self.assertFalse(L.sp_json_item_str(js.encode(), b"r", b"uri", out, 2048))     # "r" is not "r1"
+        self.assertFalse(L.sp_json_item_str(js.encode(), b"r3", b"meta", out, 2048))   # r3 has none: not r4's
+        b = self.buf(js, 8192)
+        L.sp_json_drop(b, b"meta")
+        L.sp_json_drop(b, b"uri")
+        import json
+        items = json.loads(b.value.decode())["items"]
+        self.assertEqual([i["title"] for i in items], ["Album A", "List B", "Station C", "Album D"])
+        self.assertTrue(all(i.get("meta", "") == "" and i["uri"] == "" for i in items))
+
+    def test_group_replay_brings_the_rooms_back_together(self):
+        src = (FW / "sonos_direct.c").read_text()
+        body = src[src.index("bool sd_play("):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn('strtok_r(g, "|", &sv)', body)
+        self.assertIn("x-rincon:%s", body)                 # joins the leader
+        self.assertNotIn("Volume", body)                   # never the volume
+        self.assertLess(body.index("x-rincon:%s"), body.index("enqueue("))   # together first, then played
+
+    def test_service_line_for_a_refused_replay(self):
+        # owner, 11 Dec 10:41: Apple Music's sign-in in Sonos had expired; the glass says so
+        L = self.lib
+        L.sp_service_line.restype = ctypes.c_bool
+        out = self.buf(n=64)
+        cases = [(b"x-rincon-cpcontainer:1004206calbum%3a1?sid=204&flags=8300&sn=1",
+                  b"Apple Music didn't respond. Sign in again in the Sonos app"),
+                 (b"x-rincon-cpcontainer:1006206cplaylist%3a1?sid=12&flags=8300&sn=1",
+                  b"Spotify didn't respond. Sign in again in the Sonos app"),
+                 (b"x-rincon-cpcontainer:x?sid=160&sn=1", b"The music service didn't respond. Sign in again in the Sonos app")]
+        for uri, line in cases:
+            self.assertTrue(L.sp_service_line(uri, out, 64), uri)
+            self.assertEqual(out.value, line[:63])
+        self.assertFalse(L.sp_service_line(b"x-sonosapi-stream:s1?sid=254&flags=8224", out, 64))   # radio
+        self.assertFalse(L.sp_service_line(b"x-file-cifs://nas/a.mp3", out, 64))
+        M = (FW / "music.c").read_text()
+        self.assertIn("sp_service_line(s_play_uri, svc, sizeof(svc))", M)
+
+    def test_recents_json_as_python_writes_it(self):
+        # 11 Dec 10:18: the bridge's json.dumps writes "id": "x" (spaces), the reader wanted "id":"x",
+        # so every Recent tap went the Mac's way
+        import json
+        js = json.dumps(json.loads((FIX / "sonos_recents.json").read_text()))
+        self.assertIn('"id": "r2"', js)
+        L = self.lib
+        L.sp_json_item_str.restype = ctypes.c_bool
+        out = self.buf(n=2048)
+        self.assertTrue(L.sp_json_item_str(js.encode(), b"r2", b"uri", out, 2048))
+        self.assertEqual(out.value, b"x-rincon-cpcontainer:1006206cplaylist%3apl.b?sid=204&flags=8300&sn=1")
+        self.assertTrue(L.sp_json_item_str(js.encode(), b"r1", b"room", out, 2048))
+        self.assertEqual(out.value, b"Bedroom")
+        b = self.buf(js, 8192)
+        L.sp_json_drop(b, b"meta")
+        items = json.loads(b.value.decode())["items"]
+        self.assertTrue(all(i.get("meta", "") == "" for i in items))
+        self.assertEqual(items[1]["uri"], "x-rincon-cpcontainer:1006206cplaylist%3apl.b?sid=204&flags=8300&sn=1")
+
+    def test_device_text(self):
+        b = self.buf("Café — “Hi” \U0001F3B5 日本 ok")
+        self.lib.sp_device_text(b)
+        self.assertEqual(b.value.decode(), "Café — “Hi”   ok")
+
+
+class Rules(unittest.TestCase):
+    """What sonos_direct.c and the Music worker must keep to (General Firmware, 11 Dec)."""
+    SD = (FW / "sonos_direct.c").read_text()
+    MU = (FW / "music.c").read_text()
+
+    def test_buffers_in_psram(self):
+        for b in ("s_rx", "s_tx", "s_args", "s_meta"):
+            self.assertRegex(self.SD, rf"{b} = heap_caps_malloc\([A-Z_]+, MALLOC_CAP_SPIRAM\)")
+        self.assertIn("sonos_direct (extram_bss)", (FW / "extram.lf").read_text())
+        self.assertIn("heap_caps_malloc(MBUF, MALLOC_CAP_SPIRAM)", self.MU)
+        self.assertNotRegex(self.SD, r"\bmalloc\(|calloc\(")
+
+    def test_heap_floor(self):
+        self.assertIn("heap_caps_get_free_size(MALLOC_CAP_INTERNAL)", self.SD)
+        i = self.SD.index("static bool soap(")
+        self.assertIn("sd_heap_ok()", self.SD[i:i + 400])
+        self.assertRegex(self.SD, r"#define HEAP_FLOOR \(\d+ \* 1024\)")
+
+    def test_one_socket_short_timeouts(self):
+        self.assertEqual(self.SD.count("esp_http_client_init("), 1)
+        self.assertIn(".keep_alive_enable = true", self.SD)
+        for t in re.findall(r"soap\([^;]*?, (\d+)\)", self.SD):
+            self.assertLessEqual(int(t), 3000)
+
+    def test_quiet_speakers_never_hold_the_app_up(self):
+        # speakers that don't answer: the Mac's way for a while, a few tries per refresh, no error shown
+        self.assertIn("if (now_ms() < s_quiet_until) return false;", self.SD)
+        self.assertIn("tries < MAX_TRIES", self.SD)
+        self.assertIn("return s_nz > 0 && now_ms() >= s_quiet_until;", self.SD)
+        i = self.SD.index("int sd_summary(")
+        self.assertIn("return -1;", self.SD[i:i + 1500])   # the worker then asks the Mac
+
+    def test_closed_connection_gets_a_fresh_one(self):
+        # 11 Dec 9:51: every second request "no answer": the speaker had closed the kept-open socket
+        i = self.SD.index("static bool soap(")
+        body = self.SD[i:self.SD.index("\n}\n", i)]
+        self.assertIn("attempt < 2", body)
+        self.assertIn("esp_http_client_close(s_http);   // drop the dead socket", body)
+        self.assertIn("if (now_ms() - t0 > 400) break;", body)   # a timeout isn't sent twice (no double Next)
+
+    def test_only_known_speakers(self):
+        i = self.SD.index("static bool soap(")
+        self.assertIn("known_ip(ip)", self.SD[i:i + 300])
+        self.assertIn('"http://%s:1400%s", ip, svc->path', self.SD)   # never a URL from metadata
+        self.assertIn("sp_is_ip(ip)", self.SD[self.SD.index("static void add_host"):])
+
+    def test_no_addresses_in_logs(self):
+        for line in re.findall(r"ESP_LOG[IWE]\(TAG,.*", self.SD):
+            self.assertNotRegex(line, r"\bip\b|s_hosts\[|->ip", line)
+
+    def test_replay_adds_before_clearing(self):
+        i = self.SD.index("bool sd_play(")
+        body = self.SD[i:self.SD.index("\n}\n", i)]
+        self.assertNotIn("RemoveAllTracksFromQueue", self.SD)
+        self.assertLess(body.index("enqueue(c, uri"), body.index("RemoveTrackRangeFromQueue"))
+        self.assertIn("sp_queue_alt(uri, meta, s_apple_sn, k,", body)
+
+    def test_play_recovers_when_nothing_is_loaded(self):
+        i = self.SD.index("static bool play_group(")
+        body = self.SD[i:self.SD.index("\n}\n", i)]
+        self.assertIn("queue_length(c) > 0", body)
+        self.assertIn("x-rincon-queue:%s#0", body)
+        self.assertIn("s_empty = true", body)
+        self.assertIn('snprintf(s_err, sizeof(s_err), "701")', body)   # 10:06: counted as "no answer" and sent to the Mac
+        self.assertIn("play_group(c)", self.SD[self.SD.index("bool sd_act("):])
+        w = self.MU[self.MU.index("case J_ACT:"):self.MU.index("case J_PLAY:")]
+        self.assertIn("sd_nothing_loaded()", w)
+        self.assertIn("speakers directly", w)            # each control says which way it went
+        self.assertIn("through the Mac", w)
+
+    def test_queue_and_play_use_the_groups_as_they_are_now(self):
+        # 11 Dec 10:33: rooms grouped in the Sonos app; only a group's leader takes queue calls
+        i = self.SD.index("bool sd_play(")
+        self.assertIn("sd_refresh(true)", self.SD[i:i + 400])
+        self.assertIn('sd_refresh(!strcmp(a, "toggle") || !strcmp(a, "play"))', self.SD)
+        for fn in ("static int enqueue(", "static bool play_group(", "bool sd_play("):
+            j = self.SD.index(fn)
+            body = self.SD[j:self.SD.index("\n}\n", j)]
+            self.assertNotIn("z->ip", body, fn)   # always the leader's address (c->ip), never the room's own
+
+    def test_refusals_logged_with_their_code(self):
+        self.assertIn("sp_fault(s_rx, s_err", self.SD)
+        self.assertIn('"%s: speaker said no (UPnP %s)"', self.SD)
+
+    def test_psram_budget(self):
+        # 11 Dec 9:37: 2 KB of PSRAM left with Music open; keep these small
+        caps = {k: eval(v) for k, v in re.findall(r"#define (RX_CAP|TX_CAP|META_CAP)\s+\(([^)]*)\)", self.SD)}
+        self.assertLessEqual(caps["RX_CAP"] + 2 * caps["TX_CAP"] + caps["META_CAP"], 48 * 1024)
+        self.assertIn("#define MBUF (32 * 1024)", self.MU)
+        self.assertIn("heap_caps_malloc(n, MALLOC_CAP_SPIRAM)", self.MU)   # the Recent copy: its own size
+        self.assertNotIn("cJSON_Parse(s_rec_json)", self.MU)              # read in place, not built
+
+    def test_mac_off_falls_back(self):
+        i = self.MU.index("static void worker(")
+        w = self.MU[i:self.MU.index("if (!s_open) continue;", i)]
+        self.assertIn("direct_state(buf)", w)
+        self.assertIn("recents_from_card(buf)", w)        # the list from the card with the Mac off
+        self.assertIn("s_d->rec_never = true", w)          # nothing anywhere: "Needs your Mac"
+        self.assertIn("sd_play(s_play_uri, s_play_meta, s_play_room, s_play_group)", w)   # a Recent entry plays without the Mac
+        self.assertIn("Needs your Mac", self.MU)
+        self.assertIn("sd_any_playing()", w)               # the wake check, direct
+
+    def test_card_writes_are_puffs_files(self):
+        self.assertIn('STORAGE_ROOT "/puffs/music.json"', self.SD)
+        self.assertIn('STORAGE_ROOT "/puffs/music_recents.json"', self.MU)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class TicksFollowRealGroups(unittest.TestCase):
+    """Owner, 11 Dec 10:58: ticking a room grouped it in Sonos, but the keychain's tick didn't
+    move. Sonos reports the new grouping a moment late; the toggle now reads it again until
+    the room shows where it went."""
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "sp.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-Wall", "-Werror", "-o", str(so),
+                        str(FW / "sonos_parse.c")], check=True)
+        cls.f = ctypes.CDLL(str(so)).sd_group_settled
+        cls.f.restype = ctypes.c_bool
+        cls.f.argtypes = [ctypes.c_bool, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_join_settles_once_in_the_music_group(self):
+        self.assertFalse(self.f(True, b"RINCON_MOVE", b"RINCON_MOVE", b"RINCON_OFFICE"))
+        self.assertTrue(self.f(True, b"RINCON_OFFICE", b"RINCON_MOVE", b"RINCON_OFFICE"))
+
+    def test_leave_settles_once_alone(self):
+        self.assertFalse(self.f(False, b"RINCON_OFFICE", b"RINCON_MOVE", b"RINCON_OFFICE"))
+        self.assertTrue(self.f(False, b"RINCON_MOVE", b"RINCON_MOVE", b"RINCON_OFFICE"))
+
+    def test_unticking_the_leader_of_office_plus_4(self):
+        # Office leads Office +4; unticking Office: Office leads itself even in stale reads, so it
+        # also waits until the room the keychain moved to (Bedroom) no longer follows Office
+        L = ctypes.CDLL(str(Path(self.tmp.name) / "sp.so"))
+        L.sd_follows.restype = ctypes.c_bool
+        L.sd_follows.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+        def settled(office_coord, bedroom_coord):
+            return self.f(False, office_coord, b"RINCON_OFFICE", b"RINCON_OFFICE") and \
+                not L.sd_follows(bedroom_coord, b"RINCON_OFFICE")
+        self.assertFalse(settled(b"RINCON_OFFICE", b"RINCON_OFFICE"))   # stale: Bedroom still follows Office
+        self.assertTrue(settled(b"RINCON_OFFICE", b"RINCON_BEDROOM"))   # reported: Bedroom leads the rest
+        src = (FW / "sonos_direct.c").read_text()
+        body = src[src.index("bool sd_toggle_room"):src.index("// AddURIToQueue for one link")]
+        self.assertIn("(joining || !mine || !sd_follows(mine->coord, zu))", body)
+
+    def test_toggle_waits_for_the_new_grouping(self):
+        src = (FW / "sonos_direct.c").read_text()
+        body = src[src.index("bool sd_toggle_room"):src.index("// AddURIToQueue for one link")]
+        self.assertIn("sd_group_settled(joining", body)
+        self.assertIn("vTaskDelay(pdMS_TO_TICKS(250))", body)
+        self.assertIn("t < 8", body)   # ~2 s at most

@@ -78,6 +78,7 @@ class ToolsTest(unittest.TestCase):
         self.assertIn("Socks", self.tools.run("list_read", {"list": "christmas"})[0])
 
     def test_one_draft_revised_in_place(self):
+        self.tools.seen_addrs = {"dana@example.com"}   # found earlier in the user's mail
         out, _ = self.tools.run("draft_email", {"name": "Reply to Dana", "to": ["dana@example.com", "not an address"],
                                                 "subject": "Friday", "body": "Friday works."})
         self.assertIn("Saved", out)
@@ -89,6 +90,32 @@ class ToolsTest(unittest.TestCase):
         d = puffs_tools.parse_draft(drafts[0].read_text())
         self.assertEqual(d["body"], "Friday works, see you at 6.")
         self.assertIn("reply-to-dana", self.tools.context())
+
+    def test_draft_recipient_must_be_found(self):
+        # a made-up address is refused; one found by mail_search is kept
+        out, err = self.tools.run("draft_email", {"name": "Hello Alex", "to": ["alex@example.org"],
+                                                  "subject": "Hi", "body": "Hi Alex."})
+        self.assertTrue(err)
+        self.assertIn("mail_search", out)
+        self.tools.mail = True
+        import puffs_mailread
+        real = puffs_mailread.search
+        puffs_mailread.search = lambda *a, **k: ([{"id": "1", "from": "Alex Example <alex@example.org>",
+                                                   "subject": "Lunch"}], [])
+        try:
+            self.tools.run("mail_search", {"query": "Alex"})
+        finally:
+            puffs_mailread.search = real
+        self.tools.mail = None
+        out, err = self.tools.run("draft_email", {"name": "Hello Alex", "to": ["alex@example.org"],
+                                                  "subject": "Hi", "body": "Hi Alex."})
+        self.assertFalse(err, out)
+        d = puffs_tools.parse_draft((self.root / "Drafts" / "hello-alex.md").read_text())
+        self.assertIn("alex@example.org", str(d.get("to")))
+        # a brand-new email with no address yet is still saved, to fill in later
+        out, err = self.tools.run("draft_email", {"name": "Note to the team", "subject": "Update",
+                                                  "body": "Quick update."})
+        self.assertFalse(err, out)
 
     def _fake_accounts(self):
         calls = []
@@ -140,10 +167,10 @@ class ToolsTest(unittest.TestCase):
 
     def test_unknown_or_ambiguous_account_is_an_error(self):
         self._fake_accounts()
-        out, err = self.tools.run("draft_email", {"name": "x", "subject": "s", "body": "b", "account": "school"})
+        out, err = self.tools.run("draft_email", {"name": "x", "subject": "s", "body": "hello there", "account": "school"})
         self.assertTrue(err)
         self.assertIn("home, work", out)
-        out, err = self.tools.run("draft_email", {"name": "x", "subject": "s", "body": "b", "account": "example"})
+        out, err = self.tools.run("draft_email", {"name": "x", "subject": "s", "body": "hello there", "account": "example"})
         self.assertTrue(err)
 
     def test_mail_failure_keeps_the_vault_copy(self):

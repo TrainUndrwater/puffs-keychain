@@ -37,9 +37,12 @@ static char s_show[96];
 static char s_caption[2][400];          // double buffer: readers get a stable copy
 static volatile int s_cap_idx;
 static char s_session[17];
+static char s_typed[24], s_typed_alert[24];   // a tapped turn: the word and the alert it answers
+static char s_ask_alert[24];   // Ask under an alert: the next spoken question is about it (owner, 11 Dec 9:36)
 static char s_res_show[48], s_res_state[12];
 static char s_res_watch[16], s_res_plan[168];   // a watch to confirm: its id and the whole plan line
-static char s_heard[400];   // all of what you said (was 96)
+static char s_res_draft[24];   // an email draft written this turn: shown to review (owner, 11 Dec)
+static EXT_RAM_BSS_ATTR char s_heard[2400];   // all of what you said (was 400: a dictated email was cut, owner 11 Dec)
 static char s_answer[320];
 static char s_partial[208];             // newest rough caption while you talk
 static volatile bool s_replied;        // the answer has started (EV_TALK_SPEAKING sent)
@@ -63,6 +66,7 @@ const char *talk_result_show(void) { return s_res_show; }
 const char *talk_result_state(void) { return s_res_state; }
 const char *talk_result_watch(void) { return s_res_watch; }
 const char *talk_result_plan(void) { return s_res_plan; }
+const char *talk_result_draft(void) { return s_res_draft; }
 const char *talk_heard(void) { return s_heard; }
 const char *talk_answer(void) { return s_answer; }
 const char *talk_caption(void) { return s_caption[s_cap_idx]; }
@@ -254,7 +258,7 @@ static bool play_reply(esp_http_client_handle_t c)
             heap_caps_free(json);
         } else {
             char *text = s_text;
-            const uint32_t text_size = 480;
+            const uint32_t text_size = 2400;
             uint32_t keep = len < text_size - 1 ? len : text_size - 1;
             if (read_full(c, (uint8_t *)text, keep) != (int)keep) return started;
             for (uint32_t skip = len - keep; skip > 0;) {   // drop the rest of a long text
@@ -298,6 +302,11 @@ static bool play_reply(esp_http_client_handle_t c)
                     snprintf(s_res_plan, sizeof(s_res_plan), "%s", cJSON_IsString(show) ? show->valuestring : "");
                     ESP_LOGI(TAG, "a watch to confirm: %s", s_res_watch);
                 }
+                const cJSON *did = cJSON_GetObjectItem(r, "draft");
+                if (cJSON_IsString(did)) {
+                    snprintf(s_res_draft, sizeof(s_res_draft), "%s", did->valuestring);
+                    ESP_LOGI(TAG, "a draft to review: %s", s_res_draft);
+                }
                 cJSON_Delete(r);
             }
             else if (type == 'S') snprintf(s_show, sizeof(s_show), "%.95s", text);
@@ -307,10 +316,12 @@ static bool play_reply(esp_http_client_handle_t c)
     }
     if (spk) audio_speaker_on(false);
     // why a reply could be silent (owner, 10 Dec: a mail answer showed but wasn't heard)
-    ESP_LOGI(TAG, "answer voice: %.1f s from the Mac, %.1f s played (peak %d%s%s%s%s)",
-             voice_n / (float)CONFIG_PUFFS_SAMPLE_RATE, played_n / (float)CONFIG_PUFFS_SAMPLE_RATE, peak,
-             audio_read_aloud() ? "" : ", read aloud off", s_hush ? ", hushed" : "",
-             audio_incognito() ? ", incognito" : "", SPEAKER_ON ? "" : ", no speaker");
+    // into events.log too, so a silent answer on battery (no USB log) can still be read back
+    // (owner, 13 Dec 6:48 PM: "Chat stopped speaking out text", unplugged, nothing on serial)
+    storage_event("answer voice: %.1f s from the Mac, %.1f s played (peak %d, volume %d%s%s%s%s)",
+                  voice_n / (float)CONFIG_PUFFS_SAMPLE_RATE, played_n / (float)CONFIG_PUFFS_SAMPLE_RATE, peak, audio_volume(),
+                  audio_read_aloud() ? "" : ", read aloud off", s_hush ? ", hushed" : "",
+                  audio_incognito() ? ", incognito" : "", SPEAKER_ON ? "" : ", no speaker");
     return started;
 }
 
@@ -322,6 +333,7 @@ static void talk_task(void *arg)
     s_res_show[0] = 0;
     s_res_state[0] = 0;
     s_res_watch[0] = 0;
+    s_res_draft[0] = 0;
     s_res_plan[0] = 0;
     s_heard[0] = 0;
     s_answer[0] = 0;
@@ -342,6 +354,35 @@ static void talk_task(void *arg)
     // acting on it, so later failures are never sent twice.
     esp_http_client_handle_t c = NULL;
     bool caption_up = false;
+    if (*s_typed) {   // a tap: no audio, the word is the turn (owner, 11 Dec 6:18)
+        esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = REPLY_WAIT_MS, .buffer_size = 4096 };
+        sync_http_tls(&cfg);
+        c = esp_http_client_init(&cfg);
+        esp_http_client_set_header(c, "Content-Type", "audio/wav");
+        sync_http_auth(c, HTTP_METHOD_POST, url, true, &s_ask_seal);
+        esp_http_client_set_header(c, "X-Puffs-Session", s_session);
+        esp_http_client_set_header(c, "X-Puffs-Text", s_typed);
+        if (*s_typed_alert) esp_http_client_set_header(c, "X-Puffs-Alert", s_typed_alert);
+        if (audio_incognito()) esp_http_client_set_header(c, "X-Puffs-Silent", "1");
+        ESP_LOGI(TAG, "ask: tapped \"%s\" on %s", s_typed, *s_typed_alert ? s_typed_alert : "-");
+        s_typed[0] = 0;
+        if (!sync_connected() || esp_http_client_open(c, -1) != ESP_OK) {
+            fail_why(sync_connected() ? "unreachable" : "wifi", sync_connected() ? "Couldn't reach your Mac. Try again." : "Not on Wi-Fi. Try again in a moment.");
+        } else if (!send_chunk(c, NULL, 0)) {
+            fail_why("upload", "Couldn't send that to your Mac. Try again.");
+        } else {
+            s_t_sent = esp_timer_get_time() / 1000;
+            int len = esp_http_client_fetch_headers(c);
+            int status = esp_http_client_get_status_code(c);
+            s_t_headers = esp_timer_get_time() / 1000;
+            if (len < 0) fail_why("no-answer", "Your Mac took too long. Try again.");
+            else if (status != 200) fail_why(status == 401 ? "auth" : "bridge-error",
+                                             status == 401 ? "Your Mac didn't accept the keychain. Check the token." : "Your Mac had a problem. Try again.");
+            else if (play_reply(c)) result = 1;
+            else fail_why("empty", "Puffs didn't answer. Try again.");
+        }
+        goto done;
+    }
     for (int attempt = 0; attempt < 2; attempt++) {
         if (attempt) {
             esp_http_client_close(c);
@@ -357,6 +398,7 @@ static void talk_task(void *arg)
         esp_http_client_set_header(c, "Content-Type", "audio/wav");
         sync_http_auth(c, HTTP_METHOD_POST, url, true, &s_ask_seal);   // a fresh signature for every try (single use when away)
         esp_http_client_set_header(c, "X-Puffs-Session", s_session);
+        if (*s_ask_alert) esp_http_client_set_header(c, "X-Puffs-Alert", s_ask_alert);   // about that alert
         if (audio_incognito()) esp_http_client_set_header(c, "X-Puffs-Silent", "1");   // no voice made on the Mac
 
         bool reachable = sync_connected() && esp_http_client_open(c, -1) == ESP_OK;   // -1: chunked upload
@@ -426,12 +468,15 @@ static void talk_task(void *arg)
         }
         break;
     }
+done:
+    s_ask_alert[0] = 0;   // only the one question
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
     sync_http_done(&s_ask_seal);
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
     ESP_LOGI(TAG, "ask %s: %u samples captured, %u sent%s", result == 1 ? "answered" : result == 2 ? "dropped (too short)" : "failed",
              (unsigned)s_total, (unsigned)(s_total), *s_err ? "" : "");
+    audio_ptt_release();   // done reading the question: its ~1.9 MB goes back (no-op while still listening)
     s_busy = false;
     app_post(EV_TALK_DONE, result);
     vTaskDeleteWithCaps(NULL);
@@ -463,7 +508,7 @@ bool talk_start(void)
     s_cut = false;
     if (s_busy) return false;
     if (!s_pcm) s_pcm = heap_caps_malloc(1024 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    if (!s_text) s_text = heap_caps_malloc(480, MALLOC_CAP_SPIRAM);
+    if (!s_text) s_text = heap_caps_malloc(2400, MALLOC_CAP_SPIRAM);   // a whole dictated email
     if (!s_last) s_last = heap_caps_malloc(208, MALLOC_CAP_SPIRAM);
     if (!s_pcm || !s_text || !s_last) return false;
     s_busy = true;
@@ -477,6 +522,19 @@ bool talk_start(void)
         s_busy = false;
         return false;
     }
+    return true;
+}
+
+void talk_ask_about(const char *alert) { strlcpy(s_ask_alert, alert ? alert : "", sizeof(s_ask_alert)); }
+
+bool talk_start_text(const char *word, const char *alert)
+{
+    if (!word || !*word || s_busy) return false;
+    strlcpy(s_typed, word, sizeof(s_typed));
+    strlcpy(s_typed_alert, alert ? alert : "", sizeof(s_typed_alert));
+    s_released = true;   // nothing to stream
+    if (!talk_start()) { s_typed[0] = 0; return false; }
+    s_released = true;
     return true;
 }
 

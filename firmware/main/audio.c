@@ -75,10 +75,17 @@ static atomic_int  s_session = SESS_NONE;   // rec_kind_t or SESS_NONE
 static atomic_uint s_session_ms;
 static atomic_uint s_dropped;
 static atomic_uint s_quiet_ms;
+static atomic_bool s_near_reset;   // a new question: learn the talker's level afresh
+static atomic_bool s_near_heard;   // this question: the mics have heard you (not just the Mac's words)
+bool audio_ask_voice_heard(void) { return atomic_load(&s_near_heard); }
 static volatile float s_level = -90, s_level_ch[2] = { -90, -90 };
 
 #define PTT_MAX_SAMPLES (SAMPLE_RATE * CONFIG_PUFFS_TALK_MAX_SEC_OR_30)
+#define PTT_MIN_SEC 5                 // the shortest question buffer worth taking
+#define PTT_SPARE   (64 * 1024)       // PSRAM left in the largest piece after it
 static int16_t *s_ptt;
+static volatile size_t s_ptt_cap;   // samples s_ptt holds: PTT_MAX_SAMPLES, or less when PSRAM is short
+static portMUX_TYPE s_ptt_mux = portMUX_INITIALIZER_UNLOCKED;
 static atomic_bool s_ptt_on;
 static atomic_bool s_ptt_preroll;   // start the next PTT buffer with the pre-roll (hands-free asks)
 static atomic_int s_voice_run_ms;
@@ -172,11 +179,10 @@ uint32_t audio_dropped_bytes(void) { return atomic_load(&s_dropped); }
 
 esp_err_t audio_init(void)
 {
-    // the question buffer (~1 MB for 30 s) is taken at boot, while PSRAM is
-    // still in one piece: taken on the first ask, after the pal's frames had
-    // split PSRAM up, it failed and every ask sent 0 samples (9 Dec)
-    if (!s_ptt) s_ptt = heap_caps_malloc(PTT_MAX_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    ESP_LOGI(TAG, "question buffer %u KB: %s", (unsigned)(PTT_MAX_SAMPLES * sizeof(int16_t) / 1024), s_ptt ? "ok" : "FAILED");
+    // The question buffer is taken per question and given back after it's sent (owner's card,
+    // 13 Dec: held from boot it kept ~1.9 MB of PSRAM, and Music opening by itself left 15 KB).
+    // PSRAM in pieces (9 Dec: every ask sent 0 samples) is handled in audio_ptt_begin: a shorter
+    // buffer, down to PTT_MIN_SEC, rather than none.
 #if CONFIG_PUFFS_SPEAKER
     s_spk = bsp_audio_codec_speaker_init();
 #else
@@ -222,10 +228,36 @@ int audio_voice_run_ms(void) { return atomic_load(&s_voice_run_ms); }
 
 void audio_ptt_begin(void)
 {
-    if (!s_ptt) s_ptt = heap_caps_malloc(PTT_MAX_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    if (!s_ptt) ESP_LOGE(TAG, "no question buffer: PSRAM largest block %u KB", (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    if (!s_ptt) {
+        size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+        size_t cap = audio_ptt_size(PTT_MAX_SAMPLES, largest / sizeof(int16_t), PTT_SPARE / sizeof(int16_t),
+                                    (size_t)SAMPLE_RATE * PTT_MIN_SEC);
+        int16_t *b = cap ? heap_caps_malloc(cap * sizeof(int16_t), MALLOC_CAP_SPIRAM) : NULL;
+        if (b) {
+            portENTER_CRITICAL(&s_ptt_mux);
+            s_ptt = b;
+            s_ptt_cap = cap;
+            portEXIT_CRITICAL(&s_ptt_mux);
+            ESP_LOGI(TAG, "question buffer %u KB (%u s)%s", (unsigned)(cap * sizeof(int16_t) / 1024), (unsigned)(cap / SAMPLE_RATE),
+                     cap < PTT_MAX_SAMPLES ? ": PSRAM short, a shorter question" : "");
+        } else {
+            ESP_LOGE(TAG, "no question buffer: PSRAM largest block %u KB", (unsigned)(largest / 1024));
+        }
+    }
     s_ptt_n = 0;
+    atomic_store(&s_near_reset, true);
     atomic_store(&s_ptt_on, s_ptt != NULL);
+}
+
+bool audio_ptt_ok(void) { return s_ptt != NULL; }
+
+void audio_ptt_release(void)   // the question is sent (or dropped): its buffer goes back
+{
+    int16_t *drop = NULL;
+    portENTER_CRITICAL(&s_ptt_mux);
+    if (!atomic_load(&s_ptt_on)) { drop = s_ptt; s_ptt = NULL; s_ptt_cap = 0; s_ptt_n = 0; }
+    portEXIT_CRITICAL(&s_ptt_mux);
+    if (drop) heap_caps_free(drop);
 }
 
 const int16_t *audio_ptt_peek(size_t *samples)
@@ -360,6 +392,12 @@ void audio_play(const int16_t *samples, size_t n)
 // sine plus a soft third harmonic with a 3 ms attack and a 0.28 s decay. The
 // backup (CONFIG_PUFFS_CHIME_BUBBLE) is a 0.16 s bubble glide. Made and played
 // by a small task, so the screen never waits on the ~1.4 s of sound.
+// Every chime and the error cue 4 dB down (owner, 13 Dec 6:48 PM: "the chime ... lower that a little
+// bit so it's in line with the speaking voice"). Measured through the keychain's own gain (voice x2
+// with its soft knee): Chatterbox replies -19 to -22.5 dBFS RMS, the Kalimba chime -17 (-14.7 for
+// the louder "your turn" one); a held tone reads louder than speech at the same RMS, so -4 dB puts
+// the Kalimba at -21, in the voice's range. The volume setting and its 10% floor are unchanged.
+#define CHIME_TRIM 0.631f   // -4 dB
 static QueueHandle_t s_chime_q;
 static volatile int64_t s_chime_quiet_at;
 
@@ -368,11 +406,76 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
     const int lead = SAMPLE_RATE * 60 / 1000;   // quiet while the amplifier wakes
     float *m;
     int n;
-    if (style == 1) {   // Settings > Chimes: Bubble
-    // louder since 10 Dec (owner: "almost imperceptible"): higher, where the
-    // little speaker is loud (700-1250 Hz, was 450-900), a touch longer,
-    // with some 2nd and 3rd harmonic for presence
-    const float dur = 0.22f, f0 = rising ? 700.0f : 1150.0f, f1 = rising ? 1250.0f : 650.0f;
+    if (style == 4 || style == 5) {   // Marimba (two notes) or Glass bell (one long strike): struck partials
+    // {Hz, level, decay s} per partial; the marimba's second note 150 ms on
+    static const float mar[3][2] = { { 1.0f, 0.0f }, { 4.0f, 0.251f }, { 10.0f, 0.056f } };   // x f0: 0, -12, -25 dB
+    const float glass_up[3][2] = { { 1320.0f, 1.0f }, { 3640.0f, 0.316f }, { 7120.0f, 0.112f } };
+    const float glass_dn[3][2] = { { 880.0f, 1.0f }, { 2430.0f, 0.282f }, { 4750.0f, 0.089f } };
+    const bool bell = style == 5;
+    const int step = SAMPLE_RATE * 150 / 1000, len = SAMPLE_RATE * (bell ? 1300 : 700) / 1000;
+    n = lead + (bell ? 0 : step) + len;
+    m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
+    if (!m) return 0;
+    const int notes = bell ? 1 : 2;
+    for (int k = 0; k < notes; k++) {
+        float f0 = rising ? (k ? 1046.5f : 784.0f) : (k ? 784.0f : 1046.5f);
+        int o = lead + k * step;
+        for (int i = 0; i < len; i++) {
+            float t = (float)i / SAMPLE_RATE, v = 0;
+            float att = fminf(1.0f, t / 0.002f);
+            for (int q = 0; q < 3; q++) {
+                float hz = bell ? (rising ? glass_up : glass_dn)[q][0] : f0 * mar[q][0];
+                float a = bell ? (rising ? glass_up : glass_dn)[q][1] : mar[q][1];
+                float dec = (bell ? 0.35f : 0.17f) / (1.0f + q);   // higher partials die sooner (about 1 s and 0.5 s to quiet)
+                if (hz < SAMPLE_RATE / 2) v += a * sinf(2 * (float)M_PI * hz * t) * expf(-t / dec);
+            }
+            if (i > len - SAMPLE_RATE / 50) v *= (float)(len - i) / (SAMPLE_RATE / 50);
+            m[o + i] += v * att;
+        }
+    }
+    } else if (style == 6) {   // Breath: a soft swell of noise (700-1500 Hz on this speaker) over a faint sine
+    const int body = SAMPLE_RATE * 400 / 1000;
+    n = lead + body + SAMPLE_RATE * 60 / 1000;
+    m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
+    if (!m) return 0;
+    uint32_t seed = 12345;
+    float lp1 = 0, lp2 = 0, hp_prev_in = 0, hp = 0;
+    const float a_lp = 1.0f - expf(-2 * (float)M_PI * 1500.0f / SAMPLE_RATE);
+    const float a_hp = expf(-2 * (float)M_PI * 700.0f / SAMPLE_RATE);
+    const float fs = rising ? 660.0f : 440.0f;
+    for (int i = 0; i < body; i++) {
+        float t = (float)i / SAMPLE_RATE;
+        seed = seed * 1664525u + 1013904223u;
+        float w = ((seed >> 8) / 8388608.0f) - 1.0f;
+        lp1 += a_lp * (w - lp1);
+        lp2 += a_lp * (lp1 - lp2);            // two poles: low-passed at 1.5 kHz
+        hp = a_hp * (hp + lp2 - hp_prev_in);  // then high-passed at 700 Hz
+        hp_prev_in = lp2;
+        float env = t < 0.2f ? t / 0.2f : t > 0.25f ? fmaxf(0.0f, 1.0f - (t - 0.25f) / 0.15f) : 1.0f;
+        env = env * env * (3 - 2 * env);      // smooth
+        m[lead + i] = (hp * 4.0f + 0.25f * sinf(2 * (float)M_PI * fs * t)) * env;
+    }
+    } else if (style == 2) {   // Beep (classic): two soft notes a fifth apart, A5 and E6, 85 ms each (the first chime, 8 Dec)
+    const int note = SAMPLE_RATE * 85 / 1000, gap = SAMPLE_RATE * 30 / 1000;
+    n = lead + 2 * note + gap + SAMPLE_RATE * 150 / 1000;
+    m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
+    if (!m) return 0;
+    const float f[2] = { rising ? 880.0f : 1318.5f, rising ? 1318.5f : 880.0f };
+    for (int k = 0; k < 2; k++) {
+        int o = lead + k * (note + gap);
+        for (int i = 0; i < note; i++) {
+            float t = (float)i / SAMPLE_RATE;
+            float env = fminf(1.0f, i / (SAMPLE_RATE * 0.006f)) * expf(-t * 18.0f);
+            m[o + i] = (sinf(2 * (float)M_PI * f[k] * t) + 0.25f * sinf(4 * (float)M_PI * f[k] * t)) * env;
+        }
+    }
+    } else if (style == 1 || style == 3) {   // Bubble: 3 as it was, 1 the same only louder
+    // the original Bubble (owner, 11 Dec: the reworked higher one sounded wrong):
+    // the same pure 0.16 s 500-900 Hz glide, only louder (peak 0.92, was 0.6).
+    // No round-off: its overtones land at 1.5-2.7 kHz, where this speaker is
+    // 30-40 dB louder than at 500-900 Hz, so they drowned the bubble and it
+    // sounded like a different, higher chime (owner, 11 Dec: "still the weird chime")
+    const float dur = 0.16f, f0 = rising ? 500.0f : 800.0f, f1 = rising ? 900.0f : 450.0f;
     const int body = (int)(SAMPLE_RATE * dur);
     n = lead + body + SAMPLE_RATE * 80 / 1000;
     m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
@@ -382,7 +485,7 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
         float u = (float)i / body;
         float f = f0 * powf(f1 / f0, u);   // a geometric glide
         ph += 2 * (float)M_PI * f / SAMPLE_RATE;
-        m[lead + i] = (sinf(ph) + 0.25f * sinf(2 * ph) + 0.1f * sinf(3 * ph)) * sinf((float)M_PI * u);
+        m[lead + i] = sinf(ph) * powf(sinf((float)M_PI * u), 1.5f);
     }
     } else {   // Kalimba (the default)
     static const float hz[3] = { 523.25f, 659.26f, 783.99f };   // MIDI 72, 76, 79
@@ -404,17 +507,19 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
     }
     float peak = 1e-6f;
     for (int i = 0; i < n; i++) peak = fmaxf(peak, fabsf(m[i]));
-    int16_t *buf = heap_caps_malloc(n * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    int16_t *buf = heap_caps_malloc(n * sizeof(int16_t), MALLOC_CAP_SPIRAM);   // one channel: doubled as it plays (chime_play)
     if (!buf) { free(m); return 0; }
     // the peak at 0.6 of full scale (more for the "your turn" one). Bubble at
-    // 0.40: measured with the keychain's own mics (10 Dec), the old bubble was
-    // 16 dB quieter than Kalimba (-37.7 vs -21.9 dBFS); the new one at 0.85
-    // was 8 dB louder (-13.8), so 0.40 lands about 1.5 dB over Kalimba
-    float k = fminf(0.92f, (style == 1 ? 0.40f : 0.6f) * gain) * 32767 / peak;
+    // 0.92: measured with the keychain's own mics (10 Dec) it was 16 dB under
+    // Kalimba at 0.6; 0.92 gives it +3.7 dB, the same pure sound. It can't
+    // match Kalimba: this speaker is 30-40 dB quieter at 500-900 Hz than at 2 kHz
+    // Beep at 0.6 too: it sits at 880-1320 Hz, where this speaker is already loud
+    // Breath at 0.85: noise has a low peak-to-loudness, and it sits low on this speaker
+    float k = fminf(0.92f, (style == 1 ? 0.92f : style == 6 ? 0.85f : 0.6f) * gain) * CHIME_TRIM * 32767 / peak;
     for (int i = 0; i < n; i++) {
         float x = m[i] * k;
         if (x > 30000) x = 30000; else if (x < -30000) x = -30000;
-        buf[2 * i] = buf[2 * i + 1] = (int16_t)x;
+        buf[i] = (int16_t)x;
     }
     free(m);
     *out = buf;
@@ -430,7 +535,7 @@ static int error_render(int16_t **out)
     const int len = SAMPLE_RATE * 500 / 1000, fade = SAMPLE_RATE * 40 / 1000, n = lead + step + len;
     static const float hz[2] = { 392.00f, 329.63f };
     float *m = heap_caps_calloc(n, sizeof(float), MALLOC_CAP_SPIRAM);
-    int16_t *buf = heap_caps_malloc(n * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    int16_t *buf = heap_caps_malloc(n * sizeof(int16_t), MALLOC_CAP_SPIRAM);   // one channel (chime_play)
     if (!m || !buf) { heap_caps_free(m); heap_caps_free(buf); return 0; }
     for (int k = 0; k < 2; k++) {
         for (int i = 0; i < len; i++) {
@@ -442,8 +547,8 @@ static int error_render(int16_t **out)
     }
     float peak = 1e-6f;
     for (int i = 0; i < n; i++) peak = fmaxf(peak, fabsf(m[i]));
-    float g = 0.45f * 32767 / peak;
-    for (int i = 0; i < n; i++) buf[2 * i] = buf[2 * i + 1] = (int16_t)(m[i] * g);
+    float g = 0.45f * CHIME_TRIM * 32767 / peak;
+    for (int i = 0; i < n; i++) buf[i] = (int16_t)(m[i] * g);
     heap_caps_free(m);
     *out = buf;
     return n;
@@ -451,17 +556,37 @@ static int error_render(int16_t **out)
 
 // all four chimes (start/end, normal/loud) and the error cue made once, at
 // boot: a press plays at once instead of after the sound is worked out (10 Dec)
-static int16_t *s_chime_buf[5];
+static int16_t *s_chime_buf[5];   // one channel each (13 Dec: left and right were the same samples, kept twice)
 static int s_chime_n[5];
+// A chime to the speaker: the same samples on both channels, as they were stored before,
+// a piece at a time (each write waits for room in the I2S queue, as the one long write did).
+#define CHIME_PIECE 512
+static EXT_RAM_BSS_ATTR int16_t s_chime_st[CHIME_PIECE * 2];   // PSRAM: only copied from
+static void chime_play(const int16_t *m, int n)
+{
+    while (n > 0) {
+        int k = n > CHIME_PIECE ? CHIME_PIECE : n;
+        audio_mono_to_stereo(m, s_chime_st, k);
+        esp_codec_dev_write(s_spk, s_chime_st, k * 2 * sizeof(int16_t));
+        m += k;
+        n -= k;
+    }
+}
 // Settings > Chimes: 0 Kalimba (default), 1 Bubble (owner, 10 Dec)
 static int8_t s_chime_style = -1;
+// Settings > Sound > Chime (owner, 11 Dec: pick like a voice); saved as 0-3, kept as they were
+const char *audio_chime_name(int style)
+{
+    return style == 1 ? "Bubble (louder)" : style == 2 ? "Beep" : style == 3 ? "Bubble" : style == 4 ? "Marimba" :
+           style == 5 ? "Glass bell" : style == 6 ? "Breath" : "Kalimba";
+}
 int audio_chime_style(void)
 {
     if (s_chime_style < 0) {
         uint8_t v = 0;
         nvs_handle_t h;
         if (nvs_open("puffs", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "chime", &v); nvs_close(h); }
-        s_chime_style = v == 1 ? 1 : 0;
+        s_chime_style = v <= 6 ? v : 0;
     }
     return s_chime_style;
 }
@@ -475,18 +600,26 @@ static void chimes_make(void)
     }
 }
 #define CHIME_MSG_RESTYLE 8
+static volatile int64_t s_chime_play_at;   // ms: when a chime last started playing
+int64_t audio_chime_played_at(void) { return s_chime_play_at; }
 static void chime_task(void *arg)
 {
     int64_t t0 = esp_timer_get_time();
     chimes_make();
     s_chime_n[4] = error_render(&s_chime_buf[4]);
-    ESP_LOGI(TAG, "chimes ready in %lld ms", (esp_timer_get_time() - t0) / 1000);
+    ESP_LOGI(TAG, "chimes ready in %lld ms: %s", (esp_timer_get_time() - t0) / 1000, audio_chime_name(audio_chime_style()));
     for (;;) {
         int msg;
         xQueueReceive(s_chime_q, &msg, portMAX_DELAY);
-        if (msg == CHIME_MSG_RESTYLE) {   // a new set picked: make it, then play its start chime
+        if (msg == CHIME_MSG_RESTYLE) {   // a new set picked: save it, make it, then play its start chime
+            // below the screen while it works (owner, 11 Dec 7:55: at 9, above LVGL's 6 on this
+            // core, making the sounds froze the picker's dots); back up to 9 to play
+            vTaskPrioritySet(NULL, 4);
+            nvs_handle_t h;
+            if (nvs_open("puffs", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "chime", s_chime_style); nvs_commit(h); nvs_close(h); }
             chimes_make();
-            ESP_LOGI(TAG, "chimes: %s", audio_chime_style() ? "bubble" : "kalimba");
+            vTaskPrioritySet(NULL, 9);
+            ESP_LOGI(TAG, "chimes: %s", audio_chime_name(audio_chime_style()));
             msg = 1;
         }
         if (!s_spk || audio_incognito()) continue;
@@ -498,7 +631,8 @@ static void chime_task(void *arg)
         esp_codec_dev_set_out_vol(s_spk, audio_volume());
         esp_codec_dev_set_out_mute(s_spk, false);
         test_note_chime(v == 4 ? 2 : (v & 1));
-        esp_codec_dev_write(s_spk, buf, n * 2 * sizeof(int16_t));
+        s_chime_play_at = esp_timer_get_time() / 1000;
+        chime_play(buf, n);
         if (!s_spk_held) esp_codec_dev_set_out_mute(s_spk, true);   // never cut the voice off
     }
 }
@@ -524,10 +658,8 @@ static void chime(bool rising, bool loud)
 void audio_chime(bool rising) { chime(rising, false); }
 void audio_set_chime_style(int style)
 {
-    s_chime_style = style == 1 ? 1 : 0;
-    nvs_handle_t h;
-    if (nvs_open("puffs", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "chime", s_chime_style); nvs_commit(h); nvs_close(h); }
-    audio_chime_warm();
+    s_chime_style = style >= 0 && style <= 6 ? style : 0;
+    audio_chime_warm();   // saved and made in the chime task, off the screen's task (owner, 11 Dec 7:55)
     int msg = CHIME_MSG_RESTYLE;
     xQueueSend(s_chime_q, &msg, 0);
 }
@@ -659,8 +791,18 @@ static void capture_task(void *arg)
     assert(in && mono);
 
     float noise_floor = -60.0f;
+    int near_hold = 0;
     int voice_run_ms = 0;     // recent voice, for starting
     int quiet_ms = 0;         // time since last voice, for stopping
+    // Your voice, not the room's (owner, 11 Dec: a noisy room with people
+    // talking never let a question end). While you ask, the detector learns
+    // how loud YOU are (close to the mics, much louder than voices across the
+    // room) and counts only sound within 10 dB of that as you talking; the
+    // level it learned fades 0.2 dB a second. Tried offline on speech with
+    // five-voice chatter 10-20 dB under it: ends 1.6 s after you stop, and
+    // never inside a 1.5 s pause (the room-level rule alone never ended).
+    float talker = -90.0f, lv5[5] = { -90, -90, -90, -90, -90 };
+    int lv5_i = 0, ask_quiet_ms = 0;
     uint32_t session_ms = 0;
 
     int diag_ok = 0, diag_fail = 0, diag_zero = 0;   // mic health, logged every 5 s
@@ -709,8 +851,26 @@ static void capture_task(void *arg)
         bool voice = level > threshold;
         voice_run_ms = voice ? voice_run_ms + FRAME_MS : (voice_run_ms > FRAME_MS ? voice_run_ms - FRAME_MS : 0);
         quiet_ms = voice ? 0 : quiet_ms + FRAME_MS;
+        if (atomic_exchange(&s_near_reset, false)) { talker = -90.0f; ask_quiet_ms = 0; near_hold = 40; atomic_store(&s_near_heard, false); }
+        lv5[lv5_i] = level;
+        lv5_i = (lv5_i + 1) % 5;
+        float e5 = 0;
+        for (int k = 0; k < 5; k++) e5 += powf(10.0f, lv5[k] / 10.0f);
+        float smooth = 10.0f * log10f(e5 / 5 + 1e-12f);   // the last 100 ms
+        // 6 dB over the room is enough while you ask (owner, 11 Dec: a voice only
+        // 6-8 dB over the room never counted at the usual 12 dB, and the ask ended)
+        bool loudish = smooth > fmaxf(noise_floor + 6.0f, (float)CONFIG_PUFFS_VAD_MIN_DBFS);
+        // the first 800 ms are the chime and the press, never you: not learned from
+        // (owner, 11 Dec: the chime set the level, your voice never counted, cut at 15 s)
+        if (near_hold > 0) { near_hold--; loudish = false; }
+        if (loudish && smooth > talker) talker += (smooth - talker) * 0.3f;
+        talker -= 0.004f;   // faster let room talk pass for you (11 Dec simulation)
+        // within 6 dB of your own level: people talking nearby stay under it (10 dB kept asks open)
+        bool near = loudish && smooth > talker - 6.0f;
+        if (near) atomic_store(&s_near_heard, true);
+        ask_quiet_ms = near ? 0 : ask_quiet_ms + FRAME_MS;
         atomic_store(&s_voice_run_ms, (int)voice_run_ms);
-        atomic_store(&s_quiet_ms, quiet_ms);
+        atomic_store(&s_quiet_ms, quiet_ms);   // this morning's pause detection for asks too (owner's pick, 11 Dec)
 
         int sess = atomic_load(&s_session);
 
@@ -765,12 +925,12 @@ static void capture_task(void *arg)
         // --- push-to-talk question for Claude
         if (atomic_load(&s_ptt_on) && atomic_exchange(&s_ptt_preroll, false) && s_ptt_n == 0 && PREROLL_SAMPLES) {
             // the words that started it are already behind us: the ring's last ~PREROLL ms go first
-            size_t n = s_preroll_fill < PTT_MAX_SAMPLES ? s_preroll_fill : PTT_MAX_SAMPLES;
+            size_t n = s_preroll_fill < s_ptt_cap ? s_preroll_fill : s_ptt_cap;
             size_t start = (s_preroll_pos + PREROLL_SAMPLES - n) % PREROLL_SAMPLES;
             for (size_t i = 0; i < n; i++) s_ptt[i] = s_preroll[(start + i) % PREROLL_SAMPLES];
             s_ptt_n = n;
         }
-        if (atomic_load(&s_ptt_on) && s_ptt_n + FRAME_SAMPLES <= PTT_MAX_SAMPLES) {
+        if (atomic_load(&s_ptt_on) && s_ptt_n + FRAME_SAMPLES <= s_ptt_cap) {
             memcpy(s_ptt + s_ptt_n, mono, FRAME_SAMPLES * sizeof(int16_t));
             s_ptt_n += FRAME_SAMPLES;
         }

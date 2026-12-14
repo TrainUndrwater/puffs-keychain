@@ -1,0 +1,205 @@
+"""Sheet #35 (12 Dec): choosing a pal of another size must not restart the keychain, and a pal
+whose picture failed (PSRAM short) must not stay a name in a circle."""
+import unittest
+from pathlib import Path
+
+FW = Path(__file__).resolve().parents[2] / "firmware" / "main"
+S = (FW / "sprites.c").read_text()
+N = (FW / "nav.c").read_text()
+
+
+def body(src, head):
+    t = src[src.index(head):]
+    return t[:t.index("\n}\n")]
+
+
+class NoRestart(unittest.TestCase):
+    def test_set_pal_asks_the_player(self):
+        b = body(S, "bool sprites_set_pal(const char *pal)")
+        self.assertNotIn("esp_restart", b)
+        self.assertIn("s_resize_w = h.w;", b)
+        # the size is asked for before the reopen, so no frame of the new pal is read at the old size
+        self.assertLess(b.index("s_resize_w = h.w;"), b.index("s_reopen = true;"))
+
+    def test_player_resizes_first(self):
+        b = body(S, "static void player_task(void *arg)")
+        loop = b[b.index("for (;;) {"):]
+        self.assertLess(loop.index("if (s_resize_w)"), loop.index("if (s_close_req)"))
+        self.assertIn("resize_buffers(nw, nh)", loop)
+        self.assertIn("frame_bytes = (size_t)s_w * s_h * 2;", loop)
+        # a restart only when the new size has no room even with the old freed
+        r = loop[loop.index("if (s_resize_w)"):loop.index("if (s_close_req)")]
+        self.assertIn("if (!resize_buffers(nw, nh))", r)
+
+    def test_resize_frees_everything_sized_to_the_old_pal(self):
+        b = body(S, "static bool resize_buffers(int nw, int nh)\n{")
+        for s in ("lv_image_set_src(s_img, NULL);", "idle_cache_drop();", "heap_caps_free(s_buf[i]);",
+                  "heap_caps_free(s_span[i]);", "heap_caps_free(s_talk_still[i]);", "heap_caps_free(s_stage);",
+                  "s_talk_still_dir[0] = 0;", "lv_obj_set_size(s_img, s_w, s_h);",
+                  "lv_obj_align(s_img, LV_ALIGN_BOTTOM_MID, pal_dx(), pal_dy());"):
+            self.assertIn(s, b)
+        # frees come before the new frames are taken
+        self.assertLess(b.index("heap_caps_free(s_buf[i]);"), b.index("heap_caps_calloc(1, (size_t)nw * nh * 2"))
+        # the picture lets go of the old buffers under the display lock before they're freed
+        self.assertLess(b.index("lv_image_set_src(s_img, NULL);"), b.index("heap_caps_free(s_buf[i]);"))
+
+
+class PickerRetries(unittest.TestCase):
+    def test_failed_picture_is_asked_again(self):
+        b = body(N, "static void pal_prep_task(void *arg)")
+        self.assertNotIn("s_pal_tried[job.i] = true;", b)
+        self.assertIn("s_pal_tried[job.i] = any;", b)
+
+
+import ctypes, subprocess, tempfile
+
+
+class TapToPick(unittest.TestCase):
+    """Owner, 13 Dec 10:18 PM: the middle pal is the button. A swipe browses and never picks; a tap
+    on a side pal brings it to the middle first."""
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "p.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "pals_logic.c")], check=True)
+        cls.tap = ctypes.CDLL(str(so)).pals_tap_action
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_swipe_never_picks(self):
+        for moved in (24, 40, 120, -24, -90):
+            for x in (233, 120, 400):
+                self.assertEqual(self.tap(moved, x, 224), 2, (moved, x))
+
+    def test_middle_tap_picks(self):
+        for moved in (0, 5, -12, 23):
+            self.assertEqual(self.tap(moved, 233, 224), 0)
+            self.assertEqual(self.tap(moved, 233 + 150, 100), 0)
+
+    def test_side_tap_centres_first(self):
+        self.assertEqual(self.tap(0, 440, 224), 1)
+        self.assertEqual(self.tap(3, 30, 224), -1)
+
+    def test_wired_in(self):
+        sw = body(N, "static void pals_swipe_cb(lv_event_t *e)")
+        self.assertIn("pals_tap_action(dx, p0.x, p0.y)", sw)
+        self.assertIn("if (tap == 1 || tap == -1) s_pal_go = tap;", sw)
+        # only a tap on the middle pal picks
+        self.assertEqual(sw.count("pals_choose_cb(NULL)"), 1)
+        self.assertLess(sw.index("if (tap == 0)"), sw.index("pals_choose_cb(NULL)"))
+        self.assertNotIn("s_pal_btn", N)
+        pick = body(N, "static void pals_choose_cb(lv_event_t *e)\n{")
+        self.assertIn("go(s_home, LV_SCR_LOAD_ANIM_NONE);", pick)   # the current pal: home
+        self.assertIn('"Picked"', pick)
+        self.assertIn("PAL_PICK_GREEN", pick)
+
+    def test_retired_hidden(self):
+        r = body(N, "static bool pal_retired(const char *d)")
+        self.assertIn('!strncmp(d, "tansy", 5)', r)
+        for d in ('"pip"', '"flurry"', '"juniper"'):
+            self.assertIn(d, N[N.index("RETIRED_DIR[]"):N.index("static bool pal_retired")])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class AlwaysThePal(unittest.TestCase):
+    """Owner, 13 Dec: the pal's own picture always shows in the picker, never a grey circle with
+    its name. Every pal's small picture is made after boot and kept; a slot shows it scaled until
+    its real size is ready."""
+    def test_thumbs_kept_and_made_after_boot(self):
+        self.assertIn("#define PAL_THUMB 80", N)
+        self.assertIn("lv_timer_set_repeat_count(lv_timer_create(pal_thumbs_boot, 20000, NULL), 1);", N)
+        o = body(N, "static void open_pals(void)\n{")
+        self.assertIn("pal_thumbs_request();", o)
+        c = body(N, "static void pals_closed(void)\n{")
+        self.assertNotIn("s_thumb", c)   # kept when the picker closes
+
+    def test_circle_only_without_any_picture(self):
+        b = body(N, "static void slot_set(int k, int i, int step)")
+        # own size first, then another size, then the small picture; the circle last
+        own = b.index("s_pal_px[i][step] ? &s_pal_dsc[i][step] : NULL")
+        other = b.index("if (s_pal_px[i][j]) d = &s_pal_dsc[i][j];")
+        thumb = b.index("if (!d && thumb_ok(i)) d = &s_thumb_dsc[i];")
+        circle = b.index("lv_obj_remove_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);")
+        self.assertLess(own, other)
+        self.assertLess(other, thumb)
+        self.assertLess(thumb, circle)
+        self.assertIn("s_slot_scale[k] = (int)(n * 256 / (int)d->header.w);", b)
+
+    def test_better_picture_replaces_a_stand_in(self):
+        r = body(N, "static void pal_slots_refresh(void)\n{")
+        self.assertIn("if (!s_slot_real[k]) slot_set(", r)
+        t = body(N, "static void pal_prep_task(void *arg)")
+        self.assertIn("if (job.thumb) {", t)
+        self.assertEqual(t.count("pal_slots_refresh();"), 2)
+
+    def test_queue_has_room_for_every_small_picture(self):
+        self.assertIn("xQueueCreate(2 * PALS_MAX, sizeof(pal_job_t))", N)
+
+    def test_new_pals_stay_visible(self):
+        # creature, dog and monster are new pals (owner, 13 Dec): not on the retired list
+        r = N[N.index("RETIRED_DIR[]"):N.index("static bool pal_retired")]
+        for d in ("creature", "dog", "monster"):
+            self.assertNotIn(d, r)
+
+
+class NeverRestarts(unittest.TestCase):
+    """Two crashes on battery, 13 Dec 1:28 and 1:33 PM (no crash dump: a deliberate restart): a pal
+    switch with too little PSRAM restarted the keychain. Now it is refused up front, or falls back
+    to the pal it was; it never restarts."""
+
+    @classmethod
+    def setUpClass(cls):
+        import ctypes, subprocess, tempfile
+        d = Path(tempfile.mkdtemp())
+        so = d / "pals.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "pals_logic.c")], check=True)
+        cls.lib = ctypes.CDLL(str(so))
+        cls.lib.pals_switch_fits.argtypes = [ctypes.c_size_t, ctypes.c_size_t, ctypes.c_int, ctypes.c_int]
+        cls.lib.pals_switch_fits.restype = ctypes.c_bool
+
+    def test_fit_rule(self):
+        KB = 1024
+        fits = self.lib.pals_switch_fits
+        need = 466 * 380 * 4   # a bust pal's two frames, ~692 KB
+        own = 300 * 300 * 4    # the current pal's two frames
+        self.assertTrue(fits(need + 300 * KB - own, own, 466, 380))
+        self.assertFalse(fits(need + 300 * KB - own - 1, own, 466, 380))
+        self.assertFalse(fits(200 * KB, own, 466, 380))   # the beta's low point mid-reply
+
+    def test_no_restart_anywhere_in_the_switch(self):
+        b = body(S, "static void player_task(void *arg)")
+        r = b[b.index("if (s_resize_w)"):b.index("if (s_close_req)")]
+        self.assertNotIn("esp_restart", r)
+        self.assertIn("strlcpy(s_pal, s_prev_pal, sizeof(s_pal));", r)   # back to the pal it was
+        self.assertIn("resize_buffers(s_prev_w, s_prev_h)", r)
+        self.assertIn("storage_event(", r)                                # and it's in events.log
+        self.assertNotIn("nvs_", r)                                      # no flash write from a PSRAM stack
+        self.assertNotIn("esp_restart", body(S, "bool sprites_set_pal(const char *pal)"))
+
+    def test_refused_up_front(self):
+        b = body(S, "bool sprites_set_pal(const char *pal)")
+        self.assertIn("if (resize && !sprites_pal_fits(pal))", b)
+        refuse = b[b.index("if (resize && !sprites_pal_fits(pal))"):]
+        refuse = refuse[:refuse.index("return false;")]
+        self.assertNotIn("strlcpy(s_pal", refuse)   # nothing switched before the refusal
+        self.assertLess(b.index("return false;\n    }\n    if (resize)"), b.index("strlcpy(s_pal, pal"))
+        f = body(S, "bool sprites_pal_fits(const char *pal)")
+        self.assertIn("pals_switch_fits(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), own, h.w, h.h)", f)
+
+    def test_picker_makes_room_then_stays_on_refusal(self):
+        b = body(N, "static void pal_pick_home(lv_timer_t *t)")
+        self.assertLess(b.index("!sprites_pal_fits(PAL_DIR[i])"), b.index("music_drop_pictures();"))
+        self.assertLess(b.index("music_drop_pictures();"), b.index("sprites_set_pal(PAL_DIR[i])"))
+        # refused: the picker is drawn again for the current pal (its tick), not home
+        other = b[b.index("} else {"):]
+        self.assertIn("pals_show();", other)
+        self.assertNotIn("go(s_home", other)
+        self.assertIn("s_pal_picking = false;", b)
+        tick = body(N, "static void pals_show(void)") if "static void pals_show(void)" in N else ""
+        if tick:
+            self.assertIn("if (current) lv_obj_remove_flag(s_pal_check, LV_OBJ_FLAG_HIDDEN);", N)

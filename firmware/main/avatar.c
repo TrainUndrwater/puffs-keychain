@@ -12,8 +12,11 @@
 #include "esp_random.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+LV_FONT_DECLARE(inter_regular_26);   // body text everywhere (owner, 11 Dec)
+LV_FONT_DECLARE(inter_regular_28);   // home replies (owner, 11 Dec 8:00)
 LV_FONT_DECLARE(inter_semibold_22);
 LV_FONT_DECLARE(inter_semibold_16);
+LV_FONT_DECLARE(inter_semibold_20);
 LV_FONT_DECLARE(inter_bold_28);
 
 // ------------------------------------------------------------------ palette
@@ -44,7 +47,9 @@ static lv_obj_t *s_scr, *s_critter, *s_body, *s_eye[2], *s_shine[2], *s_mouth, *
 static lv_obj_t *s_talk_bubble, *s_talk_tail[2], *s_heard, *s_heard_tail;
 static bool s_heard_you = true;   // whose words s_heard holds: yours (blue, tail right) or the pal's (white, tail left)   // quick ask on home
 static void build_talk(void);
-static lv_obj_t *s_cheek[2], *s_ring, *s_zz, *s_timer, *s_status;
+static lv_obj_t *s_cheek[2], *s_ring, *s_zz, *s_timer, *s_status, *s_status_icon, *s_status_title, *s_status_sub;
+#define CAPSULE_H 60
+#define CAPSULE_Y 362   // the capsule's top (mockup 18)
 static lv_obj_t *s_bubble[3], *s_body_img, *s_sprite;
 static lv_obj_t *s_sleep_z[3];
 static lv_obj_t *s_veil, *s_rec_dot, *s_note_hint;
@@ -230,7 +235,18 @@ static void build_critter(lv_obj_t *parent)
 
 // --------------------------------------------------------------- overlays
 
-static lv_obj_t *s_batt, *s_batt_bolt, *s_batt_n, *s_batt_incog;
+static lv_obj_t *s_batt, *s_batt_bolt, *s_batt_n, *s_batt_incog, *s_batt_low;
+// the status group (iOS redesign 01): one centred row at the top of home, mid line y 64
+#define STATUS_MID_Y     64
+#define STATUS_GAP       6          // between the hat, the bolt and the %
+#define STATUS_BADGE_GAP 12         // between the % and the badge
+#define STATUS_GREY      0x8E8E93
+#define STATUS_LOW_PCT   12         // under this, on battery: red (the drawer's rule, iOS redesign 18)
+#define STATUS_RED       0xFF453A
+#define STATUS_GREEN     0x30D158
+static lv_obj_t *s_status_badge;    // the Watching badge (watch.c), placed with the battery
+static bool s_status_badge_on;
+static void status_place(void);
 extern const lv_image_dsc_t icon_incognito_16;
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
 {
@@ -347,7 +363,7 @@ static void build_notes(void)
     lv_obj_align_to(s_rec_dot, s_timer, LV_ALIGN_OUT_LEFT_MID, -8, 0);
     lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
 
-    s_note_hint = label(s_scr, &inter_semibold_22, 0xE8E4F4);
+    s_note_hint = label(s_scr, &inter_regular_26, 0xE8E4F4);
     lv_obj_set_style_text_align(s_note_hint, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(s_note_hint, "Taking notes\n" "Press to stop");
     lv_obj_align(s_note_hint, LV_ALIGN_BOTTOM_MID, 0, -44);
@@ -408,34 +424,67 @@ void avatar_init(void)
     build_fx();
     build_talk();
 
-    s_status = label(s_scr, &inter_semibold_16, 0xB8B2CC);
-    lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_width(s_status, 260);
-    lv_obj_align(s_status, LV_ALIGN_BOTTOM_MID, 0, -40);
+    // problems (no Wi-Fi, the Mac, the card, low battery) as one dark capsule near the bottom
+    // (iOS redesign 18, owner approved 12 Dec): an orange icon, a short title and one grey line,
+    // sentence case, nothing blinking; was small grey text over the pal
+    s_status = lv_obj_create(s_scr);
+    lv_obj_remove_style_all(s_status);
+    lv_obj_remove_flag(s_status, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(s_status, LV_SIZE_CONTENT, CAPSULE_H);
+    lv_obj_set_style_max_width(s_status, 420, 0);
+    lv_obj_set_style_radius(s_status, CAPSULE_H / 2, 0);
+    lv_obj_set_style_bg_color(s_status, lv_color_hex(0x1C1C1E), 0);
+    lv_obj_set_style_bg_opa(s_status, 240, 0);   // .94
+    lv_obj_set_style_pad_left(s_status, 18, 0);
+    lv_obj_set_style_pad_right(s_status, 24, 0);
+    lv_obj_set_style_pad_column(s_status, 12, 0);
+    lv_obj_set_flex_flow(s_status, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(s_status, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, CAPSULE_Y);
+    s_status_icon = label(s_status, &lv_font_montserrat_28, 0xFF9F0A);
+    lv_obj_t *col = lv_obj_create(s_status);
+    lv_obj_remove_style_all(col);
+    lv_obj_remove_flag(col, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    s_status_title = label(col, &inter_semibold_22, 0xFFFFFF);
+    s_status_sub = label(col, &inter_semibold_16, 0x98989F);
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t *l = i ? s_status_sub : s_status_title;
+        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_style_max_width(l, 320, 0);
+    }
     lv_obj_add_flag(s_status, LV_OBJ_FLAG_HIDDEN);
 
-    // the battery: a small grey number at 12 o'clock, a green bolt beside it
-    // while it charges (owner, 9 Dec)
+    // the status group at the top of home (iOS redesign 01, owner approved 12 Dec): the Silent
+    // hat, the battery % in SemiBold 20 and the orange badge as one centred row, y 40..88, so the
+    // listening arc can show above it without anything moving. A green bolt while it charges; under
+    // 12% (the drawer's rule) the % turns red with a low-battery glyph (redesign 18).
     s_batt = lv_obj_create(s_scr);
     lv_obj_remove_style_all(s_batt);
     lv_obj_set_size(s_batt, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(s_batt, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(s_batt, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(s_batt, 3, 0);
+    lv_obj_set_style_pad_column(s_batt, STATUS_GAP, 0);
     lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_SCROLLABLE);
-    s_batt_incog = lv_image_create(s_batt);   // Incognito is on: a small grey hat and glasses
+    s_batt_incog = lv_image_create(s_batt);   // Incognito is on: the grey hat and glasses, at 20 px
     lv_image_set_src(s_batt_incog, &icon_incognito_16);
-    lv_obj_set_style_image_recolor(s_batt_incog, lv_color_hex(0x9A9A9A), 0);
+    lv_obj_set_size(s_batt_incog, 20, 20);
+    lv_image_set_inner_align(s_batt_incog, LV_IMAGE_ALIGN_CENTER);
+    lv_image_set_scale(s_batt_incog, 320);   // 16 -> 20 px (no 20 px icon ships)
+    lv_obj_set_style_image_recolor(s_batt_incog, lv_color_hex(STATUS_GREY), 0);
     lv_obj_set_style_image_recolor_opa(s_batt_incog, LV_OPA_COVER, 0);
-    lv_obj_set_style_margin_right(s_batt_incog, 3, 0);
     if (!audio_incognito()) lv_obj_add_flag(s_batt_incog, LV_OBJ_FLAG_HIDDEN);
-    s_batt_bolt = label(s_batt, &lv_font_montserrat_16, 0x34C759);
+    s_batt_bolt = label(s_batt, &lv_font_montserrat_20, STATUS_GREEN);
     lv_label_set_text(s_batt_bolt, LV_SYMBOL_CHARGE);
-    s_batt_n = label(s_batt, &inter_semibold_16, 0x9A9A9A);
+    s_batt_low = label(s_batt, &lv_font_montserrat_20, STATUS_RED);
+    lv_label_set_text(s_batt_low, LV_SYMBOL_BATTERY_1);
+    lv_obj_add_flag(s_batt_low, LV_OBJ_FLAG_HIDDEN);
+    s_batt_n = label(s_batt, &inter_semibold_20, STATUS_GREY);
     lv_label_set_text(s_batt_n, "");
-    lv_obj_align(s_batt, LV_ALIGN_TOP_MID, 0, 4);
     lv_obj_add_flag(s_batt, LV_OBJ_FLAG_HIDDEN);
+    status_place();
 
     s_blink_timer = lv_timer_create(blink_cb, 3000, NULL);
     bsp_display_unlock();
@@ -531,7 +580,7 @@ void avatar_set_mood(mood_t mood)
         hide(s_ring, false);
         lv_obj_set_style_arc_color(s_ring, lv_color_hex(COL_SYNC), LV_PART_INDICATOR);
         lv_obj_set_style_arc_opa(s_ring, LV_OPA_60, LV_PART_INDICATOR);
-        // a quick ask shows its "One sec..." bubble instead of the dots
+        // a quick ask shows its typing bubble instead of the dots
         for (int i = 0; i < 3 && lv_obj_has_flag(s_talk_bubble, LV_OBJ_FLAG_HIDDEN); i++) {
             hide(s_bubble[i], false);
             start_anim(s_bubble[i], anim_translate_y, 0, -14, 450, 450, LV_ANIM_REPEAT_INFINITE, i * 180);
@@ -612,11 +661,25 @@ void avatar_set_mood(mood_t mood)
     bsp_display_unlock();
 }
 
+// (the capsule's two lines: avatar_status_split, status_text.c)
+static const char *status_icon(const char *t)
+{
+    if (strstr(t, "Wi-Fi")) return LV_SYMBOL_WIFI;
+    if (strstr(t, "attery")) return LV_SYMBOL_BATTERY_1;
+    if (strstr(t, "microSD") || strstr(t, "recording")) return LV_SYMBOL_SD_CARD;
+    return LV_SYMBOL_WARNING;
+}
+
 void avatar_set_status(const char *text)
 {
     bsp_display_lock(-1);
-    if (text) {
-        lv_label_set_text(s_status, text);
+    if (text && *text) {
+        char title[96], sub[128];
+        avatar_status_split(text, title, sizeof(title), sub, sizeof(sub));
+        lv_label_set_text(s_status_icon, status_icon(text));
+        lv_label_set_text(s_status_title, title);
+        lv_label_set_text(s_status_sub, sub);
+        hide(s_status_sub, !*sub);
         hide(s_status, false);
     } else {
         hide(s_status, true);
@@ -650,42 +713,68 @@ void avatar_tick(void)
 
 // ---------------------------------------------------------- quick ask
 //
-// After you let go of BOOT on home: a cream "One sec..." bubble by the pal's
-// head and the words the Mac heard at the bottom, on a black pill so they
-// read over the pal. Small opaque boxes (no masks): cheap to draw over the
-// frames.
-LV_FONT_DECLARE(inter_black_24_rec);   // Inter Black, only the letters of "Recording"
-LV_FONT_DECLARE(puffs_font_bold_22);
+// After you let go of BOOT on home (iOS redesign 22, owner approved 12 Dec): the chat's own
+// look on the pal, in the chat's column (x 40..426): your words in the blue bubble on the
+// right, and under them, in Puffs' place on the left, the white typing bubble with its three
+// grey dots, so thinking turns into the answer in place. (Was a cream "One sec..." bubble by
+// the pal's head and your words centred at the bottom.) Small opaque boxes (no masks): cheap
+// to draw over the frames.
 LV_FONT_DECLARE(inter_regular_22);
 #define COL_YOU       0x0A84FF   // iMessage blue: your words
-#define COL_CREAM     0xF3EDE4
-#define COL_CREAM_INK 0x2A2724
+#define COL_PUFFS     0xFDFDFD   // Puffs' white bubble (the chat's)
+#define COL_DOTS      0x8E8E93   // the typing dots (the chat's)
+#define TALK_COL_L    40         // the chat's column
+#define TALK_COL_R    426
+#define TALK_BOTTOM   374        // the lowest bubble's bottom edge (mockup 22: 92 px up)
+#define TALK_GAP      14         // between your bubble and Puffs'
+#define TALK_DOT      11
+#define TALK_DOT_GAP  7
+
+static void dot_bob(void *o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
+// Apple's typing indicator, as in the chat: the dots bounce one after another, only while shown
+static void talk_dots(bool on)
+{
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *d = lv_obj_get_child(s_talk_bubble, i);
+        lv_anim_delete(d, dot_bob);
+        lv_obj_set_style_translate_y(d, 0, 0);
+        if (!on) continue;
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, d);
+        lv_anim_set_exec_cb(&a, dot_bob);
+        lv_anim_set_values(&a, 0, -5);
+        lv_anim_set_duration(&a, 300);
+        lv_anim_set_reverse_duration(&a, 300);
+        lv_anim_set_repeat_delay(&a, 600);
+        lv_anim_set_delay(&a, i * 150);
+        lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+        lv_anim_start(&a);
+    }
+}
 
 static void build_talk(void)
 {
-    s_talk_bubble = lv_obj_create(s_scr);
+    s_talk_bubble = lv_obj_create(s_scr);   // the typing bubble
     lv_obj_remove_style_all(s_talk_bubble);
     lv_obj_remove_flag(s_talk_bubble, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_size(s_talk_bubble, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_color(s_talk_bubble, lv_color_hex(COL_CREAM), 0);
+    lv_obj_set_size(s_talk_bubble, 3 * TALK_DOT + 2 * TALK_DOT_GAP + 40, TALK_DOT + 38);   // 19 x 20 px around the dots
+    lv_obj_set_style_bg_color(s_talk_bubble, lv_color_hex(COL_PUFFS), 0);
     lv_obj_set_style_bg_opa(s_talk_bubble, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(s_talk_bubble, 25, 0);
-    lv_obj_set_style_pad_hor(s_talk_bubble, 22, 0);
-    lv_obj_set_style_pad_ver(s_talk_bubble, 12, 0);
-    lv_obj_t *l = lv_label_create(s_talk_bubble);
-    lv_obj_set_style_text_font(l, &inter_semibold_22, 0);   // one font for all talk text (owner, 9 Dec)
-    lv_obj_set_style_text_color(l, lv_color_hex(COL_CREAM_INK), 0);
-    lv_label_set_text(l, "One sec\xE2\x80\xA6");
-    lv_obj_align(s_talk_bubble, LV_ALIGN_CENTER, 78, -104);   // below the Watching badge (y 62), clear of it (owner, 10 Dec)
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *d = shape(s_talk_bubble, TALK_DOT, TALK_DOT, COL_DOTS);
+        lv_obj_align(d, LV_ALIGN_LEFT_MID, 20 + i * (TALK_DOT + TALK_DOT_GAP), 0);
+    }
+    lv_obj_align(s_talk_bubble, LV_ALIGN_TOP_LEFT, TALK_COL_L, TALK_BOTTOM - (TALK_DOT + 38));
     lv_obj_add_flag(s_talk_bubble, LV_OBJ_FLAG_HIDDEN);
-    // the iMessage tail, bottom left, toward the pal (the shared one)
+    // its tail, bottom left, toward the pal (the shared one)
     s_talk_tail[0] = lv_image_create(s_scr);
     lv_obj_remove_flag(s_talk_tail[0], LV_OBJ_FLAG_CLICKABLE);
-    const lv_image_dsc_t *td = nav_tail(COL_CREAM, 25, true);
+    const lv_image_dsc_t *td = nav_tail(COL_PUFFS, 25, true);
     if (td) lv_image_set_src(s_talk_tail[0], td);
-    // behind the bubble, never over it: drawn on top, the tail's solid part
-    // covered the first letter at the bottom left ("O" of "One sec", the "h"
-    // of "help", 9 Dec)
+    // behind the bubble, never over it (9 Dec: drawn on top, the tail covered the first letter)
     lv_obj_move_to_index(s_talk_tail[0], lv_obj_get_index(s_talk_bubble));
     s_talk_tail[1] = lv_obj_create(s_scr);   // unused (was a second dot)
     lv_obj_remove_style_all(s_talk_tail[1]);
@@ -695,20 +784,19 @@ static void build_talk(void)
     s_heard = lv_label_create(s_scr);
     lv_obj_remove_flag(s_heard, LV_OBJ_FLAG_CLICKABLE);
     // what you said, as your blue iMessage bubble (the chat's look)
-    lv_obj_set_style_text_font(s_heard, &inter_semibold_22, 0);
+    lv_obj_set_style_text_font(s_heard, &inter_regular_28, 0);   // home: Regular 28 (owner, 11 Dec 8:00)
     lv_obj_set_style_text_color(s_heard, lv_color_white(), 0);
     lv_obj_set_style_text_align(s_heard, LV_TEXT_ALIGN_LEFT, 0);
     lv_obj_set_style_bg_color(s_heard, lv_color_hex(COL_YOU), 0);
     lv_obj_set_style_bg_opa(s_heard, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(s_heard, 22, 0);
-    lv_obj_set_style_pad_hor(s_heard, 16, 0);
-    lv_obj_set_style_pad_ver(s_heard, 10, 0);
+    lv_obj_set_style_pad_hor(s_heard, 18, 0);
+    lv_obj_set_style_pad_ver(s_heard, 12, 0);
     lv_obj_set_width(s_heard, LV_SIZE_CONTENT);
-    lv_obj_set_style_max_width(s_heard, 320, 0);
-    lv_obj_set_style_max_height(s_heard, 340, 0);   // no line cap: past ~12 lines it scrolls, following the words
+    lv_obj_set_style_max_width(s_heard, 340, 0);
+    lv_obj_set_style_max_height(s_heard, 300, 0);   // no line cap: past ~8 lines it scrolls, following the words
     lv_obj_set_scrollbar_mode(s_heard, LV_SCROLLBAR_MODE_OFF);
     lv_label_set_long_mode(s_heard, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_align(s_heard, LV_ALIGN_BOTTOM_MID, 0, -58);
     lv_obj_add_flag(s_heard, LV_OBJ_FLAG_HIDDEN);
     s_heard_tail = lv_image_create(s_scr);
     lv_obj_remove_flag(s_heard_tail, LV_OBJ_FLAG_CLICKABLE);
@@ -723,6 +811,12 @@ static void heard_vis(bool show)
     if (show) {
         const lv_image_dsc_t *td = nav_tail(s_heard_you ? COL_YOU : 0xFFFFFF, 22, !s_heard_you);
         if (td) lv_image_set_src(s_heard_tail, td);
+        // in the chat's column: yours on the right, above the typing bubble while it shows;
+        // Puffs' answer on the left, where the typing bubble was
+        bool typing = !lv_obj_has_flag(s_talk_bubble, LV_OBJ_FLAG_HIDDEN);
+        int bottom = s_heard_you && typing ? TALK_BOTTOM - (TALK_DOT + 38) - TALK_GAP : TALK_BOTTOM;
+        if (s_heard_you) lv_obj_align(s_heard, LV_ALIGN_BOTTOM_RIGHT, -(466 - TALK_COL_R), -(466 - bottom));
+        else lv_obj_align(s_heard, LV_ALIGN_BOTTOM_LEFT, TALK_COL_L, -(466 - bottom));
         lv_obj_update_layout(s_heard);
         lv_obj_scroll_to_y(s_heard, LV_COORD_MAX, LV_ANIM_OFF);   // the newest words in view
         lv_obj_align_to(s_heard_tail, s_heard, s_heard_you ? LV_ALIGN_BOTTOM_RIGHT : LV_ALIGN_BOTTOM_LEFT,
@@ -735,21 +829,17 @@ void avatar_talk_wait(const char *heard)
 {
     bsp_display_lock(-1);
     hide(s_talk_bubble, false);
+    talk_dots(true);
     lv_obj_update_layout(s_talk_bubble);
-    lv_obj_invalidate(s_talk_bubble);   // its final size, after layout (the "O" came out half drawn)
-    {
-        lv_area_t b, l;
-        lv_obj_get_coords(s_talk_bubble, &b);
-        lv_obj_get_coords(lv_obj_get_child(s_talk_bubble, 0), &l);
-        ESP_LOGI("avatar", "one-sec bubble %ld,%ld-%ld,%ld text %ld,%ld-%ld,%ld", (long)b.x1, (long)b.y1, (long)b.x2, (long)b.y2,
-                 (long)l.x1, (long)l.y1, (long)l.x2, (long)l.y2);
-    }
+    lv_obj_invalidate(s_talk_bubble);
+    ESP_LOGI("avatar", "thinking: the typing bubble in Puffs' place, your words above it");
     lv_obj_align_to(s_talk_tail[0], s_talk_bubble, LV_ALIGN_BOTTOM_LEFT, -NAV_TAIL_OUT, 0);
     for (int i = 0; i < 2; i++) hide(s_talk_tail[i], false);
     for (int i = 0; i < 3; i++) {
         lv_anim_delete(s_bubble[i], anim_translate_y);
         hide(s_bubble[i], true);
     }
+    if (!lv_obj_has_flag(s_heard, LV_OBJ_FLAG_HIDDEN)) heard_vis(true);   // up above it
     bsp_display_unlock();
     avatar_talk_heard(heard);
 }
@@ -936,6 +1026,7 @@ void avatar_talk_clear(void)
     bsp_display_lock(-1);
     heard_stop();
     hide(s_talk_bubble, true);
+    talk_dots(false);
     for (int i = 0; i < 2; i++) hide(s_talk_tail[i], true);
     heard_vis(false);
     bsp_display_unlock();
@@ -950,6 +1041,7 @@ static void fly_done(lv_anim_t *a)
     hide(o, true);
     lv_obj_set_style_translate_y(o, 0, 0);
     if (o == s_talk_bubble) {   // once: the words are forgotten and nothing types back in
+        talk_dots(false);
         s_say_len = s_say_shown = 0;
         s_say[0] = 0;
         s_say_n = s_say_i = 0;
@@ -1035,19 +1127,68 @@ void avatar_cover(bool covered)
 #define BLUR_R 2
 static void blur_line(const uint8_t *in, uint8_t *out, int n, int step)   // one row or column, 3 channels
 {
-    for (int i = 0; i < n; i++)
-        for (int k = 0; k < 3; k++) {
-            int sum = 0;
-            for (int d = -BLUR_R; d <= BLUR_R; d++) {
-                int j = i + d;
-                j = j < 0 ? 0 : j >= n ? n - 1 : j;
-                sum += in[j * step + k];
-            }
-            out[i * step + k] = (uint8_t)(sum / (2 * BLUR_R + 1));
+    // a running sum of the 2R+1 window (edges repeat the end pixel): the same sums as adding
+    // the window afresh for every pixel, in one pass (perf/30fps, 13 Dec)
+    for (int k = 0; k < 3; k++) {
+        int sum = 0;
+        for (int d = -BLUR_R; d <= BLUR_R; d++) {
+            int j = d < 0 ? 0 : d >= n ? n - 1 : d;
+            sum += in[j * step + k];
         }
+        for (int i = 0; i < n; i++) {
+            out[i * step + k] = (uint8_t)(sum / (2 * BLUR_R + 1));
+            int add = i + 1 + BLUR_R, drop = i - BLUR_R;
+            add = add >= n ? n - 1 : add;
+            drop = drop < 0 ? 0 : drop;
+            sum += in[add * step + k] - in[drop * step + k];
+        }
+    }
 }
 
-bool avatar_pal_blur(uint16_t *dst, int S)
+bool avatar_pal_blur(uint16_t *dst, int S) { return avatar_pal_blur_keep(dst, S, 128); }   // the chat: 50%
+
+// For the gradient backdrops (ui_backdrop; chat, alerts): three averages of the pal's own
+// colours, every other pixel. The frame is mostly black around the pal, so near-black pixels
+// are left out: an average over them all came out almost black (owner, 13 Dec 10:11: "no
+// gradient visible"). A region with no colour in it takes the whole frame's colour.
+#define PAL_DARK 24   // r + g + b (5/6/5 bits) under this is background, not pal
+static bool frame_avg(const uint16_t *px, int stride, int x0, int x1, int y0, int y1, int pct, uint32_t *out)
+{
+    uint32_t r = 0, g = 0, b = 0, k = 0;
+    for (int y = y0; y < y1; y += 2)
+        for (int x = x0; x < x1; x += 2) {
+            uint16_t p = px[y * stride + x];
+            uint32_t pr = p >> 11, pg = (p >> 5) & 0x3F, pb = p & 0x1F;
+            if (pr + pg + pb < PAL_DARK) continue;
+            r += pr; g += pg; b += pb; k++;
+        }
+    if (k < 16) return false;
+    r = r * 255 / (31 * k) * (uint32_t)pct / 100;
+    g = g * 255 / (63 * k) * (uint32_t)pct / 100;
+    b = b * 255 / (31 * k) * (uint32_t)pct / 100;
+    *out = (r << 16) | (g << 8) | b;
+    return true;
+}
+bool avatar_pal_colours(uint32_t *tl, uint32_t *tr, uint32_t *bot, int pct)
+{
+    if (!s_sprite || !sprites_active() || lv_obj_has_flag(s_sprite, LV_OBJ_FLAG_HIDDEN)) return false;
+    const void *src = lv_image_get_src(s_sprite);
+    if (!src || lv_image_src_get_type(src) != LV_IMAGE_SRC_VARIABLE) return false;
+    const lv_image_dsc_t *d = (const lv_image_dsc_t *)src;
+    if (d->header.cf != LV_COLOR_FORMAT_RGB565 || !d->data) return false;
+    const int w = d->header.w, h = d->header.h, stride = d->header.stride ? d->header.stride / 2 : w;
+    const uint16_t *px = (const uint16_t *)d->data;
+    uint32_t all;
+    if (!frame_avg(px, stride, 0, w, 0, h, pct, &all)) return false;   // a black frame: no backdrop
+    if (!frame_avg(px, stride, 0, w / 2, 0, h / 2, pct, tl)) *tl = all;
+    if (!frame_avg(px, stride, w / 2, w, 0, h / 2, pct, tr)) *tr = all;
+    if (!frame_avg(px, stride, 0, w, h / 2, h, pct, bot)) *bot = all;
+    ESP_LOGI("avatar", "pal colours at %d%%: %06x %06x %06x", pct, (unsigned)*tl, (unsigned)*tr, (unsigned)*bot);
+    return true;
+}
+
+// keep: how much light is left, of 256 (128 = half, the chat; the Alerts pane keeps more)
+bool avatar_pal_blur_keep(uint16_t *dst, int S, int keep)
 {
     if (!dst || !s_sprite || !sprites_active() || lv_obj_has_flag(s_sprite, LV_OBJ_FLAG_HIDDEN)) return false;
     const void *src = lv_image_get_src(s_sprite);
@@ -1110,9 +1251,11 @@ bool avatar_pal_blur(uint16_t *dst, int S)
         for (int x = 0; x < S; x++) {
             const int32_t *p0 = vrow + xs0[x], *p1 = vrow + xs1[x];
             int wx = wxs[x], ix = 256 - wx;
-            int r = (p0[0] * ix + p1[0] * wx) >> 17;   // >> 16 back to 8 bits, >> 1 for 50% darker
-            int g = (p0[1] * ix + p1[1] * wx) >> 17;
-            int bb = (p0[2] * ix + p1[2] * wx) >> 17;
+            // >> 16 back to 8 bits, x keep/256. 32 bits hold it: the mix is at most 255 * 256 * 256
+            // and keep at most 256, 4,278,190,080 < 2^32 (was 64-bit maths, the same values)
+            int r = (int)(((uint32_t)(p0[0] * ix + p1[0] * wx) * (uint32_t)keep) >> 24);
+            int g = (int)(((uint32_t)(p0[1] * ix + p1[1] * wx) * (uint32_t)keep) >> 24);
+            int bb = (int)(((uint32_t)(p0[2] * ix + p1[2] * wx) * (uint32_t)keep) >> 24);
             line[x] = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (bb >> 3));
         }
         memcpy(dst + y * S, line, S * 2);
@@ -1155,34 +1298,58 @@ void avatar_tap(int x, int y, bool on_pal)
     bsp_display_unlock();
 }
 
+// Lay out the status group: [hat][bolt|low][%] then the badge, the whole row centred on the
+// screen's middle line at y 64 (display lock held). Again whenever either changes width.
+static void status_place(void)
+{
+    if (!s_batt) return;
+    bool batt = !lv_obj_has_flag(s_batt, LV_OBJ_FLAG_HIDDEN);
+    bool badge = s_status_badge && s_status_badge_on;
+    lv_obj_update_layout(s_batt);
+    int bw = batt ? lv_obj_get_width(s_batt) : 0, bh = lv_obj_get_height(s_batt);
+    int gw = badge ? lv_obj_get_width(s_status_badge) : 0, gh = badge ? lv_obj_get_height(s_status_badge) : 0;
+    int gap = bw && gw ? STATUS_BADGE_GAP : 0;
+    int left = 233 - (bw + gap + gw) / 2;
+    lv_obj_set_align(s_batt, LV_ALIGN_TOP_LEFT);
+    lv_obj_set_pos(s_batt, left, STATUS_MID_Y - bh / 2);
+    if (badge) {
+        lv_obj_set_align(s_status_badge, LV_ALIGN_TOP_LEFT);
+        lv_obj_set_pos(s_status_badge, left + bw + gap, STATUS_MID_Y - gh / 2);
+    }
+}
+
 // the battery number at the top of home (percent < 0: no battery, hidden)
 void avatar_set_battery(int percent, bool charging)
 {
     static int last_p = -2, last_c = -1;
     if (!s_batt || (percent == last_p && (int)charging == last_c)) return;
+    // never an endless wait from the main loop: busy 2 s, the next pass (2 s later) tries again
+    // (three freeze restarts on battery waited here, 13 Dec 1:20-1:33 PM)
+    if (bsp_display_lock(2000) != ESP_OK) return;
     last_p = percent;
     last_c = charging;
-    bsp_display_lock(-1);
     if (percent < 0) lv_obj_add_flag(s_batt, LV_OBJ_FLAG_HIDDEN);
     else {
+        bool low = percent < STATUS_LOW_PCT && !charging;
         lv_label_set_text_fmt(s_batt_n, "%d%%", percent);
+        lv_obj_set_style_text_color(s_batt_n, lv_color_hex(low ? STATUS_RED : STATUS_GREY), 0);
+        if (low) lv_obj_remove_flag(s_batt_low, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_batt_low, LV_OBJ_FLAG_HIDDEN);
         if (charging) lv_obj_remove_flag(s_batt_bolt, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(s_batt_bolt, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_HIDDEN);
     }
+    status_place();
     bsp_display_unlock();
 }
 
-void avatar_badge_beside(bool badge, int left_x, int mid_y)
+void avatar_badge_beside(lv_obj_t *badge, bool shown)
 {
-    static int8_t was = -1;
-    if (!s_batt || was == badge) return;
-    was = badge;
+    if (!s_batt || (badge == s_status_badge && shown == s_status_badge_on)) return;
     bsp_display_lock(-1);
-    if (badge) {
-        lv_obj_update_layout(s_batt);
-        lv_obj_align(s_batt, LV_ALIGN_TOP_RIGHT, -(466 - (left_x - 10)), mid_y - lv_obj_get_height(s_batt) / 2);   // right edge fixed: the number can change width
-    } else lv_obj_align(s_batt, LV_ALIGN_TOP_MID, 0, 4);
+    s_status_badge = badge;
+    s_status_badge_on = shown;
+    status_place();
     bsp_display_unlock();
 }
 
@@ -1192,5 +1359,6 @@ void avatar_set_incognito(bool on)
     bsp_display_lock(-1);
     if (on) lv_obj_remove_flag(s_batt_incog, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(s_batt_incog, LV_OBJ_FLAG_HIDDEN);
+    status_place();
     bsp_display_unlock();
 }

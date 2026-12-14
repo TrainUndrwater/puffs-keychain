@@ -29,15 +29,28 @@ CONFIG_FATFS_MAX_LFN=64
 CONFIG_BSP_SD_FORMAT_ON_MOUNT_FAIL=n
 
 # LVGL 9
+# LVGL with FreeRTOS (its draw thread, "swdraw"), as dev ran for days before 13 Dec. LV_OS_NONE
+# (perf/30fps) measured no gain, and the build that had it froze three times on battery (the
+# main loop waited 20 s for the display lock, 13 Dec 1:20-1:33 PM).
 CONFIG_LV_OS_FREERTOS=y
+# its stack: 6 KB (4 KB before 13 Dec; the custom blend now runs there; 8 KB left 6.5 KB unused idle; the perf lines show
+# what is left). Internal RAM: it comes out of the same pool as Wi-Fi.
+CONFIG_LV_DRAW_THREAD_STACK_SIZE=6144
+# LVGL's draw wait on a semaphore, not the LVGL task's notification: the adapter uses that same
+# notification for "strip sent", and one could end the other's wait early (audit, 13 Dec)
+CONFIG_LV_USE_FREERTOS_TASK_NOTIFY=n
 # LVGL's memory in PSRAM (main/lv_mem_psram.c)
 CONFIG_LV_USE_CUSTOM_MALLOC=y
 CONFIG_LV_USE_CLIB_STRING=y
 CONFIG_LV_USE_CLIB_SPRINTF=y
+# 20 ms. 10 was tried (perf/30fps, 13 Dec): home swipe 36 -> 50 fps, but the Pals screen then froze
+# the UI for 20 s and the keychain restarted itself (the LVGL task never paused). Keep 20.
 CONFIG_LV_DEF_REFR_PERIOD=20
+# Our own colour-fill loops through LVGL's custom-blend hook (main/lvfast/puffs_blend.h):
+# the same pixels without a function call per pixel
+CONFIG_LV_DRAW_SW_ASM_CUSTOM=y
+CONFIG_LV_DRAW_SW_ASM_CUSTOM_INCLUDE="puffs_blend.h"
 CONFIG_LV_OBJ_STYLE_CACHE=y
-# One drawing thread: with two, handing every small piece between them cost
-# more than it saved (chat scrolling 58 -> 45 ms a frame, 10 Dec)
 CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1
 # Cache the critter's soft glow (36 px shadow around a ~117 px radius body)
 # instead of recomputing it for every 50-line strip, every frame.
@@ -87,8 +100,6 @@ CONFIG_MDNS_TASK_CREATE_FROM_SPIRAM=y
 # 3.5 KB overflowed at boot (Dec 9). The perf line logs what is left.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
 
-# LVGL draw threads (plain xTaskCreate: internal stacks); 4 KB measured enough below
-CONFIG_LV_DRAW_THREAD_STACK_SIZE=4096
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
 # Heap poisoning (the 9 Dec crash trap) is off again: it never caught the
@@ -104,3 +115,9 @@ CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 # the system event task (Wi-Fi and IP events, sync.c's handler) had 232 bytes of its
 # 2304-byte stack left in the 10 Dec soak test: more headroom
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=3584
+CONFIG_LV_ASSERT_HANDLER_INCLUDE="../../../../main/lv_assert_trap.h"
+
+# TLS memory (about 20 KB a connection while an https request runs: the away address, never
+# the home one) comes from PSRAM, not from the tight internal RAM (perf work, 13 Dec;
+# config/away.cfg already asked for it on away builds)
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y

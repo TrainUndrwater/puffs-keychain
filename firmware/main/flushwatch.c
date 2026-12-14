@@ -1,0 +1,96 @@
+#include "flushwatch.h"
+#include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_attr.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_lcd_panel_io.h"
+#include "esp_lcd_panel_ops.h"
+#include "lvgl.h"
+
+static const char *TAG = "flush";
+#define LATE_US 500000
+
+static volatile uint32_t s_fail_row, s_fail_total, s_late, s_layer_fail;
+static volatile int64_t s_sent_at;          // when the LVGL task's strip went out (0: none waiting)
+static volatile uint32_t s_seq, s_done_seq; // strips sent / "sent" interrupts seen
+static TaskHandle_t s_lvgl;
+static esp_timer_handle_t s_check;
+static esp_lcd_panel_io_color_trans_done_cb_t s_their_cb;
+
+esp_err_t __real_esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int x1, int y1, int x2, int y2, const void *d);
+esp_err_t __real_esp_lcd_panel_io_register_event_callbacks(esp_lcd_panel_io_handle_t io,
+                                                           const esp_lcd_panel_io_callbacks_t *cbs, void *ctx);
+void *__real_lv_draw_layer_alloc_buf(lv_layer_t *layer);
+
+static bool IRAM_ATTR sent_cb(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *ev, void *ctx)
+{
+    s_done_seq = s_seq;
+    s_sent_at = 0;
+    return s_their_cb ? s_their_cb(io, ev, ctx) : false;
+}
+
+static void check_cb(void *arg)
+{
+    int64_t at = s_sent_at;
+    if (!at || esp_timer_get_time() - at < LATE_US || s_done_seq == s_seq) return;
+    s_sent_at = 0;
+    s_late++;
+    if (s_late == 1 || s_late % 20 == 0)
+        ESP_LOGE(TAG, "a strip unsent after %d ms (%u times): waking the LVGL task", LATE_US / 1000, (unsigned)s_late);
+    if (s_lvgl) xTaskNotifyGive(s_lvgl);   // the adapter waits on this with no timeout
+}
+
+esp_err_t __wrap_esp_lcd_panel_io_register_event_callbacks(esp_lcd_panel_io_handle_t io,
+                                                           const esp_lcd_panel_io_callbacks_t *cbs, void *ctx)
+{
+    if (!cbs || !cbs->on_color_trans_done) return __real_esp_lcd_panel_io_register_event_callbacks(io, cbs, ctx);
+    esp_lcd_panel_io_callbacks_t mine = *cbs;
+    s_their_cb = cbs->on_color_trans_done;
+    mine.on_color_trans_done = sent_cb;
+    if (!s_check) {
+        const esp_timer_create_args_t a = { .callback = check_cb, .name = "flushwatch" };
+        if (esp_timer_create(&a, &s_check) == ESP_OK) esp_timer_start_periodic(s_check, 250000);
+    }
+    return __real_esp_lcd_panel_io_register_event_callbacks(io, &mine, ctx);
+}
+
+esp_err_t __wrap_esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int x1, int y1, int x2, int y2, const void *d)
+{
+    bool lvgl = false;
+    if (!s_lvgl && !strcmp(pcTaskGetName(NULL), "lvgl")) s_lvgl = xTaskGetCurrentTaskHandle();
+    lvgl = s_lvgl && xTaskGetCurrentTaskHandle() == s_lvgl;
+    if (lvgl) { s_seq++; s_sent_at = esp_timer_get_time(); }
+    esp_err_t e = __real_esp_lcd_panel_draw_bitmap(p, x1, y1, x2, y2, d);
+    if (e == ESP_OK) { s_fail_row = 0; return e; }
+    if (lvgl) { s_sent_at = 0; s_done_seq = s_seq; }
+    s_fail_total++;
+    s_fail_row++;
+    if (s_fail_total == 1 || s_fail_total % 50 == 0)
+        ESP_LOGE(TAG, "panel write failed: %s (%u times, %u in a row)", esp_err_to_name(e), (unsigned)s_fail_total, (unsigned)s_fail_row);
+    vTaskDelay(pdMS_TO_TICKS(s_fail_row >= 10 ? 20 : 1));   // not a tight redraw loop holding the lock
+    return e;
+}
+
+void *__wrap_lv_draw_layer_alloc_buf(lv_layer_t *layer)
+{
+    void *b = __real_lv_draw_layer_alloc_buf(layer);
+    if (!b) {
+        static int64_t said;   // at most once a second: LVGL retries this at once, in a loop
+        int64_t now = esp_timer_get_time();
+        s_layer_fail++;
+        if (s_layer_fail == 1 || now - said > 1000000) {
+            said = now;
+            ESP_LOGE(TAG, "no memory for a %dx%d layer (%u times; PSRAM free %u KB)", (int)lv_area_get_width(&layer->buf_area),
+                     (int)lv_area_get_height(&layer->buf_area), (unsigned)s_layer_fail,
+                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+        }
+    }
+    return b;
+}
+
+flushwatch_counts_t flushwatch_counts(void)
+{
+    return (flushwatch_counts_t){ s_fail_total, s_late, s_layer_fail };
+}

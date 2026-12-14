@@ -23,6 +23,14 @@ Google Cloud steps):
     python3 puffs_mail.py login personal
     python3 puffs_mail.py check            # every account, no draft made
 
+Secrets can live in the macOS Keychain instead of the file: write
+"keychain" as the token or app_password, and store the real value with
+
+    python3 puffs_mail.py keychain-set <account name>
+
+(one Keychain item per account, service "puffs-mail"). The bridge reads it
+with /usr/bin/security when it starts; nothing is printed.
+
 Gmail uses only the gmail.compose permission (make and change drafts).
 Its sign-in token is stored in ~/.config/puffs/gmail-<name>.json, readable
 only by you. No packages needed: Python's standard library does it all.
@@ -39,7 +47,9 @@ import http.server
 import json
 import os
 import re
+import getpass
 import secrets
+import subprocess
 import sys
 import time
 import urllib.error
@@ -59,6 +69,43 @@ GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
 
 class MailError(Exception):
     """A problem to tell Claude (and so the user) in a few plain words."""
+
+
+# ------------------------------------------------------------------ Keychain
+
+KEYCHAIN_SERVICE = "puffs-mail"
+KEYCHAIN_MARK = "keychain"      # the config value that means "look in the Keychain"
+SECURITY = "/usr/bin/security"
+_keychain_cache: dict[str, str] = {}
+
+
+def keychain_get(account: str) -> str:
+    """The secret stored for one mail account, from the login Keychain."""
+    if account not in _keychain_cache:
+        r = subprocess.run([SECURITY, "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"],
+                           capture_output=True, text=True, timeout=15)
+        if r.returncode != 0 or not r.stdout.strip():
+            raise MailError(f"no Keychain item for mail account {account}: run "
+                            f"python3 puffs_mail.py keychain-set {account}")
+        _keychain_cache[account] = r.stdout.rstrip("\n")
+    return _keychain_cache[account]
+
+
+def keychain_set(account: str, secret: str) -> None:
+    """Stores (or replaces) one account's secret. The value goes to `security`
+    on its standard input, never on a command line other programs can see."""
+    if not secret or any(c in secret for c in "\"\\\n\r"):
+        raise MailError("that secret is empty or has characters the Keychain helper can't take")
+    cmd = f'add-generic-password -U -s {KEYCHAIN_SERVICE} -a "{account}" -l "Puffs mail: {account}" -w "{secret}"\n'
+    r = subprocess.run([SECURITY, "-i"], input=cmd, capture_output=True, text=True, timeout=15)
+    if r.returncode != 0 or "error" in (r.stderr or "").lower():
+        raise MailError(f"the Keychain didn't take the secret for {account}")
+    _keychain_cache.pop(account, None)
+
+
+def _secret(a: dict, field: str) -> str:
+    v = a.get(field) or ""
+    return keychain_get(a["name"]) if v == KEYCHAIN_MARK else v
 
 
 def _http(url: str, data=None, headers=None, method=None, form=False, timeout=15):
@@ -243,7 +290,11 @@ class GmailImap:
     def _conn(self):
         import imaplib
         try:
-            c = imaplib.IMAP4_SSL(self.HOST, timeout=15)
+            try:
+                c = imaplib.IMAP4_SSL(self.HOST, timeout=15)
+            except OSError:   # TimeoutError now and then (10-11 Dec): once more before giving up
+                time.sleep(2)
+                c = imaplib.IMAP4_SSL(self.HOST, timeout=15)
             c.login(self.address, self.password)
         except imaplib.IMAP4.error:
             raise MailError(f"Gmail {self.address} turned down the app password; make a new one")
@@ -385,13 +436,17 @@ class Mailboxes:
         client = Path(cfg.get("gmail_client") or GMAIL_CLIENT).expanduser()
         self.backends = {}
         for a in self.accounts:
-            if a["provider"] == "gmail" and a.get("app_password"):
-                self.backends[a["name"]] = GmailImap(a["address"], a["app_password"])
-            elif a["provider"] == "gmail":
-                tf = a.get("token_file") or CONFIG_DIR / f"gmail-{re.sub(r'[^a-z0-9]+', '-', a['name'].lower())}.json"
-                self.backends[a["name"]] = Gmail(a["address"], tf, client)
-            elif a.get("token"):
-                self.backends[a["name"]] = Fastmail(a["token"], a["address"])
+            try:
+                if a["provider"] == "gmail" and a.get("app_password"):
+                    self.backends[a["name"]] = GmailImap(a["address"], _secret(a, "app_password"))
+                elif a["provider"] == "gmail":
+                    tf = a.get("token_file") or CONFIG_DIR / f"gmail-{re.sub(r'[^a-z0-9]+', '-', a['name'].lower())}.json"
+                    self.backends[a["name"]] = Gmail(a["address"], tf, client)
+                elif a.get("token"):
+                    self.backends[a["name"]] = Fastmail(_secret(a, "token"), a["address"])
+            except (MailError, OSError, subprocess.SubprocessError) as e:
+                # one account's missing secret must not take the others (or the bridge) down
+                print(f"mail: skipping {a['name']}: {e}", file=sys.stderr)
         names = [a["name"] for a in self.accounts if a["name"] in self.backends]
         d = cfg.get("mail_default") or ""
         self.default = next((n for n in names if n.lower() == d.lower() or
@@ -437,7 +492,17 @@ def main(argv=None) -> int:
     lg = sub.add_parser("login", help="sign in to a Gmail account")
     lg.add_argument("account", help="the account's name (or address) from mail_accounts")
     sub.add_parser("check", help="show each account and whether it's signed in")
+    ks = sub.add_parser("keychain-set", help="store an account's token or app password in the macOS Keychain")
+    ks.add_argument("account", help="the account's name from mail_accounts")
     args = p.parse_args(argv)
+    if args.cmd == "keychain-set":
+        try:
+            keychain_set(args.account, getpass.getpass(f"Paste the secret for {args.account} (it won't show), then Return: ").strip())
+        except MailError as e:
+            print(e, file=sys.stderr)
+            return 1
+        print(f"Saved in the Keychain. In config.json, set that account's token or app_password to \"{KEYCHAIN_MARK}\".")
+        return 0
     try:
         cfg = json.loads(Path(args.config).expanduser().read_text())
     except (OSError, ValueError) as e:

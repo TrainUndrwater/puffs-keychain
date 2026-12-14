@@ -153,3 +153,35 @@ class SpeakableKeepsTags(unittest.TestCase):
         self.assertEqual(b.speakable("That's a hot dog! [laugh]"), "That's a hot dog! [laugh]")
         self.assertEqual(b.speakable('All done."}'), "All done.")
 
+
+
+class TranscribeContext(unittest.TestCase):
+    def test_last_reply_leads_the_prompt_then_fades(self):
+        import puffs_sync as s
+        s.set_context("If she's more of a listener, skip singing in front of people.")
+        self.assertIn("singing", s.context_hint())
+        s._context = (s._context[0], s._context[1] - s.CONTEXT_S - 1)
+        self.assertEqual(s.context_hint(), "")
+
+    def test_prompt_passed_to_whisper(self):
+        import subprocess
+        import puffs_sync as s
+        seen = {}
+
+        def fake_run(cmd, **kw):
+            seen["cmd"] = cmd
+            out = Path(cmd[cmd.index("-of") + 1]).with_suffix(".txt")
+            out.write_text("she's a singer")
+            return subprocess.CompletedProcess(cmd, 0)
+        s.set_context("Do you like singing?")
+        real = s.subprocess.run
+        s.subprocess.run = fake_run
+        try:
+            text = s.transcribe({"whisper_bin": "w", "model": "m", "language": "en"}, Path("/x.wav"))
+        finally:
+            s.subprocess.run = real
+            s.set_context("")
+        prompt = seen["cmd"][seen["cmd"].index("--prompt") + 1]
+        self.assertTrue(prompt.startswith("Do you like singing?"))
+        self.assertIn("Puffs", prompt)
+        self.assertEqual(text, "she's a singer")

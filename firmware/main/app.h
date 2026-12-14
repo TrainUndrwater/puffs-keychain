@@ -51,6 +51,7 @@ typedef enum {
     EV_MAC_DONE,         // a Mac job finished: mac_done_text() says which
     EV_TAP,              // arg 2: double-tap on the case (motion chip)
     EV_WAKE_WORD,        // the wake word was heard (shelf mode)
+    EV_CHAT_TAP,         // a No / Yes pill under a Puffs message was tapped (nav_chat_take_tap)
 } app_event_type_t;
 
 typedef enum { REC_NOTE = 0, REC_AMBIENT = 1 } rec_kind_t;
@@ -63,5 +64,6 @@ typedef struct {
 // Post an event to the main loop. Safe from any task (not from ISRs).
 void app_post(app_event_type_t type, int arg);
 int64_t app_idle_ms(void);   // since the last press, tap, raise or ask
+bool app_screen_dark(void);  // the screen's off (or dark with the battery's green dot): nothing to draw
 // Wait for the next event. Returns false on timeout.
 bool app_get_event(app_event_t *ev, TickType_t wait);

@@ -1,6 +1,8 @@
 idf_component_register(
     SRCS
         "main.c"
+        "ui_press.c" "ui_card.c" "ui_card_fmt.c" "pals_logic.c" "fbtrace.c" "margin.c" "drag_logic.c" "lockwatch.c" "flushwatch.c"
+        "ui_drag.c" "ui_fps.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c"
         "lv_mem_psram.c"
         "board.c"
         "power.cpp"
@@ -8,7 +10,7 @@ idf_component_register(
         "buttons.c"
         "storage.c"
         "wav.c"
-        "audio.c"
+        "audio.c" "audio_logic.c"
         "icon_incognito.c"
         "avatar.c"
         "zzz.c"
@@ -18,26 +20,24 @@ idf_component_register(
         "seal.c"
         "talk.c"
         "voices.c"
-        "watch.c" "app_icons.c" "weather_card.c" "inter_regular_80_num.c"
+        "watch.c" "music.c" "music_logic.c" "sonos_parse.c" "sonos_direct.c" "icon_music.c" "app_icons.c" "weather_card.c" "inter_regular_80_num.c"
         "mww.cc"
-        "mac_status.c"
+        "mac_status.c" "status_text.c"
         "sprites.c"
         "nav.c"
         "gesture_physics.c"
         "motion.c"
         "wake.c"
         "pwrsleep.c"
-        "puffs_font_bold_22.c"
         "inter_bold_28.c"
         "inter_semibold_22.c"
-        "inter_medium_22.c"
         "test.c"
-        "inter_semibold_36.c"
-        "inter_black_24_rec.c"
         "inter_regular_22.c"
+        "inter_regular_26.c"
+        "inter_regular_28.c" "inter_regular_23.c" "inter_regular_21.c" "inter_regular_15.c" "inter_semibold_15.c" "inter_regular_17.c" "inter_semibold_17.c"
         "inter_semibold_16.c"
         "inter_semibold_20.c"
-        "inter_semibold_26.c"
+        "inter_semibold_26.c" "inter_semibold_24.c"
     INCLUDE_DIRS "."
     LDFRAGMENTS "extram.lf"
     REQUIRES
@@ -50,6 +50,10 @@ idf_component_register(
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_new_panel_io_spi")
 # board.c also moves LVGL's draw buffers from PSRAM to internal RAM (faster drawing).
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lv_adapter_register_display")
+# lockwatch.c notes who holds the display lock (freeze restarts on battery, 13 Dec).
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=bsp_display_lock" "-Wl,--wrap=bsp_display_unlock")
+# flushwatch.c watches the display's sending: failed writes, a lost "sent", layers without memory.
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_panel_draw_bitmap" "-Wl,--wrap=esp_lcd_panel_io_register_event_callbacks" "-Wl,--wrap=lv_draw_layer_alloc_buf")
 # board.c also mounts the microSD card at 40 MHz instead of 20.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_vfs_fat_sdmmc_mount")
 
@@ -60,4 +64,12 @@ if(CONFIG_PUFFS_WAKE_WORD)
     foreach(f heap_caps_malloc heap_caps_calloc heap_caps_aligned_alloc heap_caps_aligned_calloc malloc calloc)
         target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${f}")
     endforeach()
+endif()
+# every built-in-format font's letters come through glyph_cache.c (kept unpacked)
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=lv_font_get_bitmap_fmt_txt")
+# a translate change moves its object at once instead of costing a layout pass (translate_fast.c)
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=lv_obj_set_style_translate_x" "-Wl,--wrap=lv_obj_set_style_translate_y")
+# measurement builds count layout passes (perf.c wraps lv_obj_update_layout)
+if(CONFIG_PUFFS_PERF_SERIAL)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=lv_obj_update_layout")
 endif()

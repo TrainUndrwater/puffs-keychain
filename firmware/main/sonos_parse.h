@@ -1,0 +1,80 @@
+// sonos_parse: the text side of talking to Sonos speakers straight from the keychain
+// (owner, 11 Dec 8:47: "ideally this bypasses my mac"). No LVGL, no ESP-IDF, no heap:
+// the host tests compile it (tests/host/test_sonos_direct.py).
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+
+#define SP_MAX_ZONES 16
+typedef struct { char uuid[32], coord[32], ip[16], name[40]; } sp_zone_t;
+
+// The SOAP envelope for one action. args = "<InstanceID>0</InstanceID>..." already escaped.
+// Returns the length written, or -1 if it didn't fit.
+int sp_soap_body(char *out, size_t n, const char *urn, const char *action, const char *args);
+
+// Text for inside an XML element: & < > " escaped. Returns -1 if it didn't fit.
+int sp_escape(char *out, size_t n, const char *in);
+
+// Undo the five XML entities and &#NN; in place (Sonos escapes its metadata once or twice).
+void sp_unescape(char *s);
+
+// The text of the first <tag>...</tag> (tag as written, e.g. "dc:title"), unescaped once.
+bool sp_text(const char *xml, const char *tag, char *out, size_t n);
+
+// One attribute's value in the element that starts at el ("<ZoneGroupMember ...>").
+bool sp_attr(const char *el, const char *name, char *out, size_t n);
+
+// GetZoneGroupState's ZoneGroupState (unescaped) -> rooms, hidden members (subs, surrounds)
+// left out. Returns the count.
+int sp_topology(const char *xml, sp_zone_t *z, int max);
+
+// A DIDL-Lite item -> title, creator, album, art (any may come back "").
+void sp_didl(const char *didl, char *title, size_t tn, char *creator, size_t cn,
+             char *album, size_t an, char *art, size_t artn);
+
+// A relative art path ("/getaa?...") made absolute on the speaker that gave it.
+void sp_art_url(char *out, size_t n, const char *art, const char *ip);
+
+// PlayMode <-> shuffle + repeat ("off", "all", "one").
+void sp_mode_flags(const char *mode, bool *shuffle, const char **repeat);
+const char *sp_play_mode(bool shuffle, const char *repeat);
+
+// "apple", "spotify" or "other" from a URI's sid.
+const char *sp_service(const char *uri);
+// music, for "Now playing is home": not a TV (HDMI/optical), not line-in, not nothing (owner, 12 Dec
+// 9:47 PM: in bed, nothing playing, and Now playing kept coming up)
+bool sp_is_music(const char *uri);
+// "Apple Music didn't respond. Sign in again in the Sonos app" for a refused service link; false for radio.
+bool sp_service_line(const char *uri, char *out, size_t n);
+
+// The address in an SSDP answer's LOCATION header, if it's a Sonos ZonePlayer.
+bool sp_ssdp_ip(const char *reply, char *ip, size_t n);
+
+// Text the keychain's Inter fonts can draw, in place: ASCII, Latin-1 and the dashes,
+// quotes and ellipsis (U+2013..U+2026); anything else (emoji, other scripts) left out.
+void sp_device_text(char *s);
+
+// The UPnP error code in a SOAP fault ("701", "800"...), or "" if there's none.
+void sp_fault(const char *xml, char *code, size_t n);
+
+// A container link Sonos reports while it plays (Apple Music "00040000album%3a123?sid=204&flags=0&sn=1")
+// that it refuses to queue again (11 Dec 10:07, UPnP 500 on Theater) -> the forms Sonos stores in
+// its own favorites. k = 0: x-rincon-cpcontainer:1004206calbum%3a123?sid=204&flags=8300&sn=1;
+// k = 1: the same without the ?.... The metadata's item id changed to match. false = no form k.
+// sn_now: the account number Sonos uses for Apple Music now (from a playing track), tried first; -1 = unknown.
+bool sp_queue_alt(const char *uri, const char *meta, int sn_now, int k, char *uri2, size_t un, char *meta2, size_t mn);
+
+// The Recent list's JSON (from the Mac), read without building it in memory:
+// the string value of key in the item whose "id" is id. JSON escapes undone.
+bool sp_json_item_str(const char *json, const char *id, const char *key, char *out, size_t n);
+// Every "key":"..." value emptied in place (the list shown on the glass needs no play info).
+void sp_json_drop(char *json, const char *key);
+
+// Is this a dotted IPv4 address (the only hosts the keychain sends port-1400 requests to)?
+bool sp_is_ip(const char *s);
+
+// After a room joins (joining) or leaves the music: has Sonos reported it yet?
+// Joined: the room's group is the music's group. Left: the room leads a group of its own.
+bool sd_group_settled(bool joining, const char *room_coord, const char *room_uuid, const char *music_coord);
+// Does a room whose group leader is coord still follow leader_uuid?
+bool sd_follows(const char *coord, const char *leader_uuid);

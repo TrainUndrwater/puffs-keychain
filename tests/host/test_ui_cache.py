@@ -1,0 +1,169 @@
+"""perf/30fps (13 Dec): row pictures (firmware/main/ui_cache.c). A settled chat bubble or
+card is drawn once, kept as runs, and replayed. Here: the runs hold exactly the pixels they
+were made from, replaying them mixes exactly as LVGL 9.4 does (lv_color_16_16_mix), nothing
+outside the asked window is touched, and a line never outgrows its buffer. Plus the wiring:
+the three lists are registered, and no draw thread exists (replaying writes straight onto the
+strip, which needs earlier draws to be finished)."""
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+MAIN = ROOT / "firmware/main"
+
+C = r"""
+#include <stdio.h>
+#include <stdlib.h>
+#define PUFFS_BLEND_HOST_TEST
+#include "ui_cache_logic.h"
+static uint16_t ref_mix(uint16_t c1, uint16_t c2, uint8_t mix)
+{
+    if(mix == 255) return c1;
+    if(mix == 0) return c2;
+    if(c1 == c2) return c1;
+    mix = (uint32_t)((uint32_t)mix + 4) >> 3;
+    uint32_t bg = (uint32_t)(c2 | ((uint32_t)c2 << 16)) & 0x7E0F81F;
+    uint32_t fg = (uint32_t)(c1 | ((uint32_t)c1 << 16)) & 0x7E0F81F;
+    uint32_t result = ((((fg - bg) * mix) >> 5) + bg) & 0x7E0F81F;
+    return (uint16_t)(result >> 16) | result;
+}
+static uint32_t rnd_s = 777;
+static uint32_t rnd(void) { rnd_s = rnd_s * 1664525u + 1013904223u; return rnd_s >> 8; }
+int main(void)
+{
+    enum { W = 300 };
+    static uint16_t col[W], out[UC_LINE_WORDS(W) + 4], dc[W], dst[W + 2], ref[W + 2];
+    static uint8_t al[W], da[W];
+    size_t most = 0;
+    for (int round = 0; round < 60000; round++) {
+        int w = 1 + rnd() % W, x = 0, mode = round % 5;
+        while (x < w) {   // stretches: nothing, flat solid, flat see-through, letters (solid mixed colours), edges
+            int n = 1 + rnd() % (mode == 4 ? 3 : 40), kind = rnd() % 5;
+            uint16_t c = (uint16_t)rnd();
+            uint8_t a = (uint8_t)(1 + rnd() % 254);
+            for (int i = 0; i < n && x < w; i++, x++) {
+                if (kind == 0) { col[x] = (uint16_t)rnd(); al[x] = 0; }
+                else if (kind == 1) { col[x] = c; al[x] = 255; }
+                else if (kind == 2) { col[x] = c; al[x] = a; }
+                else if (kind == 3) { col[x] = (uint16_t)rnd(); al[x] = 255; }
+                else { col[x] = (uint16_t)rnd(); al[x] = (uint8_t)rnd(); }
+            }
+        }
+        out[UC_LINE_WORDS(w)] = 0xBEEF;
+        size_t used = uc_encode_line(col, al, w, out);
+        if (used > UC_LINE_WORDS(w) || out[UC_LINE_WORDS(w)] != 0xBEEF) { printf("line too long: %zu for %d\n", used, w); return 1; }
+        if (used * 1000 / (size_t)w > most) most = used * 1000 / (size_t)w;
+        uc_decode_line(out, dc, da, w);
+        for (int i = 0; i < w; i++) if (da[i] != al[i] || (al[i] && dc[i] != col[i])) { printf("decode differs: round %d x %d\n", round, i); return 1; }
+        // replay any window a..b: LVGL's mix inside, untouched outside
+        int a = rnd() % w, b = a + rnd() % (w - a);
+        dst[0] = ref[0] = 0x1234;
+        for (int i = 0; i <= b - a + 1; i++) dst[1 + i] = ref[1 + i] = (uint16_t)rnd();
+        for (int i = a; i <= b; i++) ref[1 + i - a] = ref_mix(col[i], ref[1 + i - a], al[i]);
+        uc_draw_line(out, dst + 1, a, b);
+        if (memcmp(dst, ref, (size_t)(b - a + 3) * 2)) { printf("draw differs: round %d (w %d, %d..%d)\n", round, w, a, b); return 1; }
+    }
+    // a bubble-like line is small: 300 flat pixels in 4 words
+    for (int i = 0; i < W; i++) { col[i] = 0x39C7; al[i] = 255; }
+    if (uc_encode_line(col, al, W, out) != 4) { printf("flat line not 4 words\n"); return 1; }
+    printf("ok\n");
+    return 0;
+}
+"""
+
+
+class UiCache(unittest.TestCase):
+    def test_runs_replay_as_lvgl_mixes(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "t.c").write_text(C)
+            exe = str(Path(d) / "t")
+            subprocess.run(["cc", "-O2", "-Wall", "-Werror", "-fsanitize=address,undefined", "-I", str(MAIN), "-I", str(MAIN / "lvfast"),
+                            str(Path(d) / "t.c"), "-o", exe], check=True)
+            r = subprocess.run([exe], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_lists_registered(self):
+        self.assertIn("ui_cache_list(s_chat_list)", (MAIN / "nav.c").read_text())
+        self.assertIn("ui_cache_list(s_list)", (MAIN / "watch.c").read_text())
+        self.assertIn("ui_cache_list(l)", (MAIN / "music.c").read_text())
+        self.assertIn('"ui_cache.c"', (MAIN / "CMakeLists.txt").read_text())
+
+    def test_no_draw_thread_and_psram_only(self):
+        # ui_cache.c writes onto the strip itself: only safe with no draw thread, so the option
+        # can't be turned on with LV_OS_FREERTOS (perf thread, 13 Dec)
+        k = (MAIN / "Kconfig.projbuild").read_text()
+        opt = k[k.index("config PUFFS_ROW_PICTURES"):]
+        self.assertIn("depends on LV_OS_NONE", opt[:opt.index("help")])
+        src = (MAIN / "ui_cache.c").read_text()
+        self.assertNotIn("malloc(", src.replace("heap_caps_malloc(", "").replace("heap_caps_realloc(", ""))
+        self.assertEqual(src.count("MALLOC_CAP_INTERNAL"), 2)   # only read: how much is free, for the yield rule
+        self.assertIn("EXT_RAM_BSS_ATTR uc_row_t s_row", src)   # the table itself is in PSRAM too
+        self.assertIn("UC_FLOOR", src)
+
+
+
+class FarRowsNotBlocked(unittest.TestCase):
+    """13 Dec: one row that can't be pictured (a title with a marquee, a bare label) was picked
+    as the nearest off-screen row, failed, and stopped every other off-screen row from being
+    pictured ahead of the scroll (alerts, Music Recent and Speakers scrolled at 40-50 ms)."""
+    SRC = (Path(__file__).resolve().parents[2] / "firmware/main/ui_cache.c").read_text()
+
+    def test_unpicturable_row_is_passed_over(self):
+        self.assertIn("if (d < best_d && row_sig(find_host(row), false, &fsig)) { best_d = d; best = row; }", self.SRC)
+
+    def test_it_no_longer_stops_the_rest(self):
+        self.assertNotIn("else s_full = true;", self.SRC)
+
+
+class WhyNot(unittest.TestCase):
+    """The measurement build can say, per row on screen, pictured or why not (serial 'rowwhy')."""
+    SRC = (Path(__file__).resolve().parents[2] / "firmware/main/ui_cache.c").read_text()
+
+    def test_every_refusal_in_the_signature_names_its_reason(self):
+        i = self.SRC.index("static bool sig_obj("); j = self.SRC.index("// ---------------------------------------------------------------- pictures")
+        body = self.SRC[i:j]
+        self.assertEqual(body.count("return false;"), 2)   # the two that only pass a child's refusal up
+        self.assertGreaterEqual(body.count("return NO("), 9)
+
+    def test_only_in_the_measurement_build(self):
+        i = self.SRC.index("void ui_cache_why(void)")
+        self.assertIn("#if CONFIG_PUFFS_PERF_SERIAL", self.SRC[i - 200:i])
+
+
+class YieldsToAsks(unittest.TestCase):
+    """13 Dec, beta build in real use (voice asks on battery): black chat backdrop, slow replies,
+    a restart. The pictures are given back while an ask is in flight or memory is short."""
+    SRC = (Path(__file__).resolve().parents[2] / "firmware/main/ui_cache.c").read_text()
+
+    def test_rule(self):
+        import subprocess, tempfile
+        d = tempfile.mkdtemp()
+        (Path(d) / "t.c").write_text("#include <stdio.h>\n#define PUFFS_BLEND_HOST_TEST\n#include \"ui_cache_logic.h\"\n"
+            "int main(void){printf(\"%d%d%d%d\", uc_must_yield(true, 2000000, 60000), uc_must_yield(false, 2000000, 60000),"
+            "uc_must_yield(false, 200000, 60000), uc_must_yield(false, 2000000, 20000));return 0;}")
+        subprocess.check_call(["cc", "-I", str(MAIN), "-I", str(MAIN / "lvfast"), "-o", str(Path(d) / "t"), str(Path(d) / "t.c")])
+        self.assertEqual(subprocess.check_output([str(Path(d) / "t")]).decode(), "1011")
+
+    def test_the_check_obeys_it(self):
+        self.assertIn("bool yield = uc_must_yield(talk_busy(), ps_free, int_free), off = s_off || yield;", self.SRC)
+        self.assertIn("if (off) { drop(r, true); continue; }", self.SRC)   # every picture goes back
+        self.assertIn("    if (off) return;\n    // 2. rows that have settled", self.SRC)   # and none is made
+        self.assertIn('"giving the pictures back (a voice ask)"', self.SRC)   # with the memory figures, in the log
+
+
+class OffUnlessAsked(unittest.TestCase):
+    """13 Dec: in real use (streamed replies, voice asks) the beta build showed overlapping
+    bubbles, a black backdrop and a restart; none of that was in our runs. Until a run with real
+    streamed replies has passed, the pictures are off: plain LVGL drawing, unless a build asks."""
+    def test_switch(self):
+        k = (Path(__file__).resolve().parents[2] / "firmware/main/Kconfig.projbuild").read_text()
+        i = k.index("config PUFFS_ROW_PICTURES")
+        self.assertIn("default n", k[i:i + 400])
+        src = (Path(__file__).resolve().parents[2] / "firmware/main/ui_cache.c").read_text()
+        self.assertIn("#if CONFIG_PUFFS_ROW_PICTURES\nstatic bool s_off;\n#else\nstatic bool s_off = true;", src)
+        self.assertNotIn("PUFFS_ROW_PICTURES", (Path(__file__).resolve().parents[2] / "firmware/sdkconfig.defaults").read_text())
+        self.assertIn("CONFIG_PUFFS_ROW_PICTURES=y", (Path(__file__).resolve().parents[2] / "firmware/config/perf-row-pictures.cfg").read_text())
+
+if __name__ == "__main__":
+    unittest.main()

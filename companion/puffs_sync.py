@@ -60,6 +60,8 @@ NAME_RE = re.compile(r"^(?:(\d{8}T\d{6}Z)|boot\d+-\d+)_(note|amb)\.wav$")
 
 
 LOG_FILE = Path.home() / "Library" / "Logs" / "puffs-bridge.log"   # a copy of what the Terminal shows
+if "unittest" in sys.modules:   # the tests never write into the real log (11 Dec)
+    LOG_FILE = Path(tempfile.gettempdir()) / "puffs-bridge-tests.log"
 
 
 def log(msg: str) -> None:
@@ -168,12 +170,74 @@ def wav_header(data_bytes: int, rate: int = 16000) -> bytes:
                        rate, rate * 2, 2, 16, b"data", data_bytes)
 
 
-def transcribe(cfg: dict, wav: Path) -> str:
+# Words whisper should expect (owner, 11 Dec 6:41: it mishears a kid). The pals'
+# names and the things kids ask; family names go only in the local, uncommitted
+# ~/.config/puffs/word_hints.txt (one per line or comma-separated).
+WORD_HINTS = ("Puffs, Tansy, Moss, Pip, Fox, Flurry, Juniper, Zip, Santa, snow, rain, sunny, "
+              "rainbow, weather, dinosaur, unicorn, Minecraft, Lego, puppy, kitty, favorite")
+HINTS_FILE = Path("~/.config/puffs/word_hints.txt").expanduser()
+
+
+def word_hints() -> str:
+    extra = ""
+    try:
+        extra = ", ".join(w.strip() for w in re.split(r"[,\n]", HINTS_FILE.read_text()) if w.strip())
+    except OSError:
+        pass
+    return WORD_HINTS + (", " + extra if extra else "")
+
+
+# The asked question gets the bigger model (owner, 11 Dec 6:50: it mishears a kid);
+# the live caption keeps the small, fast one. ~1.4 s for a 10 s ask on this Mac,
+# and the small one takes over if it's missing, fails or runs past FINAL_TIMEOUT_S.
+FINAL_MODEL = Path("~/Puffs/models/ggml-large-v3-turbo-q5_0.bin").expanduser()
+FINAL_TIMEOUT_S = 4.0
+
+
+def final_model(cfg: dict) -> str | None:
+    m = Path(cfg.get("final_model") or FINAL_MODEL).expanduser()
+    return str(m) if m.is_file() else None
+
+
+def transcribe_final(cfg: dict, wav: Path) -> str:
+    """The question itself: the bigger model, or the usual one if that can't answer in time."""
+    m = final_model(cfg)
+    if m:
+        try:
+            return transcribe(cfg, wav, model=m, timeout=FINAL_TIMEOUT_S)
+        except (subprocess.SubprocessError, OSError):
+            pass
+    return transcribe(cfg, wav)
+
+
+# What Puffs just said, so the next ask is heard in context (owner, 13 Dec: a
+# child said "singer" right after Puffs talked about singing, and it came out
+# "single" three times). Only for a few minutes; a new topic later starts fresh.
+_context = ("", 0.0)
+CONTEXT_S = 300
+
+
+def set_context(reply: str) -> None:
+    global _context
+    _context = (reply.strip(), time.time())
+
+
+def context_hint() -> str:
+    text, at = _context
+    if not text or time.time() - at > CONTEXT_S:
+        return ""
+    return text[-240:]   # whisper's prompt holds ~220 tokens; hints follow
+
+
+def transcribe(cfg: dict, wav: Path, model: str | None = None, timeout: float | None = None) -> str:
     with tempfile.TemporaryDirectory() as td:
         out = Path(td) / "t"
-        cmd = [cfg["whisper_bin"], "-m", cfg["model"], "-f", str(wav),
+        cmd = [cfg["whisper_bin"], "-m", model or cfg["model"], "-f", str(wav),
                "-l", cfg["language"], "-otxt", "-of", str(out), "-nt", "-np"]
-        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        hints = ". ".join(x for x in (context_hint(), word_hints()) if x)
+        if hints:
+            cmd += ["--prompt", hints]
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout)
         text = (out.with_suffix(".txt")).read_text(encoding="utf-8", errors="replace")
     lines = [ln.strip() for ln in text.splitlines()]
     lines = [ln for ln in lines if ln and not NOISE_RE.match(ln)]

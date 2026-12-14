@@ -47,6 +47,9 @@ Skip newsletters, receipts, notifications, marketing, automated mail and FYIs.
 For each item that needs them, write:
   "question": one short spoken line (under 20 words) saying what it is and asking
               if they want a draft, e.g. "Dana asked if you can make Friday. Want me to draft a reply?"
+              For an invitation (a party, a meeting, a calendar invite), end with exactly
+              "Should I accept on your behalf?", e.g. "Sam invited you to a party Tuesday at 7.
+              Should I accept on your behalf?" (a yes drafts a reply accepting it; nothing is sent)
   "title": a 2-5 word label, e.g. "Dana · Friday dinner"
   "to_name": who the email would go to (first name is fine), "to_addr": their address if known
   "subject": the draft's subject ("Re: ..." for replies)
@@ -75,8 +78,9 @@ is not changed. Never claim to have sent anything.
 unclear: anything else."""
 
 REVISE = """Here is an email draft and what the person said to change about it. Apply the change and
-keep everything else as it was. Follow the email style guide if there is one. Plain text only.
-Answer with the full new body only."""
+keep everything else as it was. Follow the email style guide if there is one. Plain text only:
+paragraphs, never bullet points or lists unless they ask for a list. When they dictate new words, use
+their own words and order, only tidied (filler and grammar). Answer with the full new body only."""
 
 
 # ---------------------------------------------------------------- your own watches
@@ -371,15 +375,60 @@ class Watcher:
             return []
 
     # -------------------------------------------------------------- the keychain
+    @staticmethod
+    def alert_type(i: dict) -> str:
+        """Which three buttons an alert gets on the keychain (owner, 11 Dec 8:13):
+        invite (Decline / Accept), reply (Skip / Draft reply), question (No / Yes),
+        todo (Snooze / Done), watch (Stop watching / Got it); each with Ask."""
+        q = (i.get("question") or "").lower()
+        if "accept on your behalf" in q or "invit" in q and "accept" in q:
+            return "invite"
+        if i.get("watch") and not i.get("to_addr"):
+            return "watch"
+        if i.get("source") == "To-do":
+            return "todo"
+        if "reply" in q and i.get("to_addr"):
+            return "reply"
+        return "question"
+
+    def tap(self, iid: str, word: str) -> str | None:
+        """A button under an alert that needs no writing: done here, with the line
+        Puffs says. None: the brain answers it (Accept, Decline, Draft reply, Yes, No)."""
+        w = (word or "").strip().lower()
+        with self.lock:
+            it = self._item(iid)
+            if not it:
+                return None
+            if w in ("skip", "got it"):
+                self.state["items"] = [i for i in self.state["items"] if i["id"] != iid]
+                self._save()
+                return "Okay, cleared."
+            if w == "snooze":
+                it["snooze_until"] = time.time() + 3600
+                self._save()
+                return "Okay, I'll bring it back in an hour."
+            if w == "done" and self.alert_type(it) == "todo":
+                self.state["items"] = [i for i in self.state["items"] if i["id"] != iid]
+                self._save()
+                return "Okay, marked done."
+            if w == "stop watching":
+                wid = it.get("watch", "")
+                self.state["items"] = [i for i in self.state["items"] if i["id"] != iid]
+                self.state["watches"] = [x for x in self.state["watches"] if x["id"] != wid]
+                self._save()
+                return "Okay, I've stopped watching it."
+        return None
+
     def summary(self) -> dict:
         with self.lock:
             now = time.time()
             items = [{"id": i["id"], "title": i["title"], "source": i["source"], "question": i["question"],
                       "to": i["to_name"], "age_min": int((now - i["ts"]) / 60),
-                      "kind": "hit" if i.get("watch") and not i.get("to_addr") else ""}
-                     for i in self.state["items"] if i.get("snooze_until", 0) <= now]
-            watches = [{"id": w["id"], "title": w["title"], "line": self._w_short(w), "status": self.watch_line(w["id"])}
-                       for w in self.state["watches"] if w["status"] == "active"]
+                      "kind": "hit" if i.get("watch") and not i.get("to_addr") else "", "type": self.alert_type(i)}
+                     for i in self.state["items"] if i.get("snooze_until", 0) <= now and not i.get("chat_draft")]
+            watches = [{"id": w["id"], "title": w["title"], "line": self._w_short(w), "status": self.watch_line(w["id"]),
+                        "paused": w["status"] == "paused"}
+                       for w in self.state["watches"] if w["status"] in ("active", "paused")]
             drafts = [{"title": d["title"], "to": d["to_name"], "done": d.get("done", False),
                        "age_min": int((now - d["ts"]) / 60)} for d in self.state["drafts"][-10:]][::-1]
             return {"count": len(items), "items": items[:12], "drafts": drafts, "watches": watches[:WATCH_MAX],
@@ -404,7 +453,35 @@ class Watcher:
                 self.state["items"].append(it)
                 self._save()
 
+    def adopt_chat_draft(self, d: dict) -> str:
+        """An email draft Puffs wrote in a reply (draft_email): reviewed and
+        changed on the keychain's draft screen like Watching's (owner, 11 Dec),
+        without becoming a Watching card. Changes go through draft_email, so
+        the vault note and the mail draft stay one and the same."""
+        with self.lock:
+            it = next((i for i in self.state["items"] if i.get("chat_draft") == d["name"]), None)
+            if not it:
+                iid = f"c{int(time.time() * 1000) % 10**9}"
+                it = {"id": iid, "key": f"chat:{iid}", "source": "Chat", "question": "", "ts": time.time(),
+                      "chat_draft": d["name"]}
+                self.state["items"].append(it)
+            to = list(d.get("to") or [])
+            it.update(title=_short(d.get("subject") or d["name"], 40), to_list=to,
+                      to_name=_short(", ".join(to) or "...", 40), subject=_short(d.get("subject") or "", 120),
+                      context=_short(json.dumps({"email draft the person asked for": d.get("subject") or d["name"],
+                                                 "to": to}), 1800),
+                      account=d.get("account") or "", body=d.get("body") or "")
+            self._save()
+            return it["id"]
+
     def _save_draft(self, it: dict, body: str) -> None:
+        import puffs_tools
+        body = puffs_tools.plain_email(body)   # clean email, no Markdown marks
+        if it.get("chat_draft"):   # a reply's draft: the same vault note and mail draft, revised in place
+            self._tools().t_draft_email(it["chat_draft"], it["subject"], body, to=it.get("to_list") or [],
+                                        account=it.get("account") or None)
+            it["body"] = body
+            return
         mail = self._tools().mail
         if not mail:
             raise puffs_mail.MailError("no mail account set up for drafts")
@@ -476,6 +553,20 @@ class Watcher:
                 out = {"intent": "unclear"}
         intent = out.get("intent", "unclear")
         log(f"heard {said!r} -> {intent}")
+        if it.get("chat_draft") and intent in ("no", "snooze", "rule"):
+            # a draft they asked for: "I don't want ..." is a change to it, not "skip this"
+            # (owner, 11 Dec: "I don't want you to ..." closed the draft)
+            intent = "edit"
+            out = {"intent": "edit", "say": "Updated."}
+        if it.get("chat_draft") and in_draft and intent == "yes":
+            intent = "handled"   # "looks good, save it": done (owner, 11 Dec: it kept listening)
+        if it.get("chat_draft") and intent == "handled":
+            # a draft they asked for: nothing to mark or mute, and it's never deleted
+            with self.lock:
+                self.state["items"] = [i for i in self.state["items"] if i["id"] != iid]
+                self._save()
+            it["say"] = "Okay, it's in your drafts."
+            return {"intent": "handled", "say": it["say"]}
         if intent == "handled":
             self._drop(iid, delete_draft=True)
             out.setdefault("say", "Got it, marked as handled.")
@@ -598,6 +689,60 @@ class Watcher:
         log(f"watch stopped: {wid}")
         return len(self.state["watches"]) < n
 
+    def alerts_for_brain(self) -> tuple[str, set]:
+        """Alerts waiting on the person, for the chat (owner, 11 Dec: all conversation in one
+        chat). Returns (text for the brain, addresses a reply may go to)."""
+        now = time.time()
+        with self.lock:
+            items = [dict(i) for i in self.state["items"]
+                     if not i.get("chat_draft") and i.get("snooze_until", 0) <= now]
+            shown = self.state.get("chat_shown") or {}
+        if not items:
+            return "", set()
+        addrs, parts = set(), []
+        for i in items[:8]:
+            if i.get("to_addr"):
+                addrs.add(i["to_addr"].lower())
+            just = shown.get("id") == i["id"] and now - shown.get("at", 0) < 600
+            parts.append(f"- {i['id']}{' (JUST SHOWN in the chat: a bare yes/no/change answers THIS one)' if just else ''}: "
+                         f"asked \"{i['question']}\"; about: {_short(i.get('context') or i['title'], 600)}"
+                         + (f"; reply to {i.get('to_name') or ''} <{i['to_addr']}>, subject \"{i.get('subject') or ''}\""
+                            if i.get("to_addr") else ""))
+        return ("Alerts waiting on the user (they arrive in this chat as your messages with No and Yes):\n"
+                + "\n".join(parts) + "\nA yes to a mail alert: write the reply with draft_email in their voice "
+                "(the draft then shows here for changes; nothing is ever sent), then alert_done(id). For an "
+                "invitation, Accept (or yes) means a reply accepting it and Decline a short polite reply declining "
+                "it; Draft reply means yes. A no, or 'handled': alert_done(id) and a short "
+                "'Okay.' Never answer an alert they didn't mean.", addrs)
+
+    def about_alert(self, iid: str) -> str:
+        """What a question asked with Ask under an alert is about (owner, 11 Dec 9:36: "who is
+        Sam?" got "I'm not sure"): the alert's own words and details, for the brain."""
+        with self.lock:
+            it = self._item(iid)
+            it = dict(it) if it else None
+        if not it:
+            return ""
+        who = f"; from {it.get('to_name') or ''} <{it['to_addr']}>" if it.get("to_addr") else ""
+        return (f"(asked about the alert {iid}, which said \"{it['question']}\"; details: "
+                f"{_short(it.get('context') or it['title'], 600)}{who}. Answer from these details.)")
+
+    def mark_chat_shown(self, iid: str) -> None:
+        with self.lock:
+            self.state["chat_shown"] = {"id": iid, "at": time.time()}
+
+    def pause(self, wid: str, on: bool) -> bool:
+        """Pause or resume a watch from the Watching app (owner, 11 Dec 6:18): a paused
+        watch keeps its place in the list but isn't checked."""
+        with self.lock:
+            w = self._w(wid)
+            if not w or w["status"] not in ("active", "paused"):
+                return False
+            w["status"] = "paused" if on else "active"
+            self._save()
+        log(f"watch {'paused' if on else 'resumed'}: {wid}")
+        return True
+
     def list_for_brain(self) -> str:
         with self.lock:
             ws = list(self.state["watches"])
@@ -635,7 +780,8 @@ class Watcher:
     def _match_watches(self, new: list[dict]) -> list[dict]:
         self._expire()
         with self.lock:
-            ws = [w for w in self.state["watches"] if w["status"] == "active" and w["source"] in ("mail", "todo")]
+            ws = [w for w in self.state["watches"] if w["status"] == "active" and w["source"] in ("mail", "todo")
+                  and not w["id"].startswith("test")]   # [TEST] watches (tools/seed_test_watches.py) never run
         if not ws:
             return []
         rows = []
@@ -662,6 +808,7 @@ class Watcher:
         now = time.time()
         with self.lock:
             due = [w for w in self.state["watches"] if w["status"] == "active" and w["source"] == "web"
+                   and not w["id"].startswith("test")
                    and now - w.get("last_run", 0) >= WATCH_EVERY.get(w["every"], 1440) * 60 - 120]
         for w in due:
             try:
