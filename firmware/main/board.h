@@ -36,6 +36,9 @@ void board_clear_margins(void);
 void board_margin_probe(bool on);   // the margin rows in probe colours (display lock held)
 void board_margin_light(bool light);   // the edge strip in the page colour
 bool board_margin_dirty(void);
+// Turn the picture a number of quarter turns (LVGL's display rotation, 0-3); the panel stays
+// upright. Takes the display lock; does nothing if already so turned.
+void board_set_rotation(int quarters);
 
 #ifdef __cplusplus
 }

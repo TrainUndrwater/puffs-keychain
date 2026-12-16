@@ -105,6 +105,28 @@ static void IRAM_ATTR on_int2(void *arg)
 // which a turn in the screen's plane leaves alone. Anything added later that
 // cares about left/right/up/down in screen terms must turn X/Y to match.
 
+#if CONFIG_PUFFS_AUTO_ROTATE
+// Auto-rotate (owner, 16 Dec): once held still and clearly tilted (gravity at least half a g in
+// the screen's plane, within 30 degrees of one of its axes), the picture turns so that side is
+// down. Lying flat, or held near a diagonal, keeps what it has.
+static int s_quarter = -1;
+static void orient(const float g[3])
+{
+    float gx = g[0], gy = g[1], gxy = sqrtf(gx * gx + gy * gy);
+    if (gxy < 0.5f) return;
+    float a = atan2f(gy, gx) * 57.2958f;           // -180..180
+    int q = (int)lroundf(a / 90.0f);               // nearest axis
+    if (fabsf(a - q * 90.0f) > 30.0f) return;      // near a diagonal: keep it
+    q = ((q % 4) + 4 + CONFIG_PUFFS_ROTATE_OFFSET) % 4;
+    if (q == s_quarter) return;
+    ESP_LOGI(TAG, "held with gravity at %.0f deg (x %.2f y %.2f z %.2f g): picture to quarter %d", a, gx, gy, g[2], q);
+    s_quarter = q;
+    board_set_rotation(q);
+}
+#else
+static void orient(const float g[3]) { (void)g; }
+#endif
+
 // gravity direction when last at rest; kept through deep sleep so a motion
 // wake can tell whether it was picked up
 RTC_DATA_ATTR static float s_rest[3] = { 0, 0, 1 };
@@ -142,6 +164,7 @@ static void burst(int64_t *clock)
             { ESP_LOGI(TAG, "raised"); app_post(EV_RAISE, 0); }
             raised = true;
         }
+        if (still_ms == 400) orient(slow);   // held still a moment: which side is down
         if (still_ms >= BURST_QUIET_MS) break;
     }
     if (still_ms >= RAISE_STILL_MS) {
@@ -160,6 +183,7 @@ static void motion_task(void *arg)
         for (int i = 0; i < 3; i++) s_rest[i] = g[i];
         s_rest_valid = true;
     }
+    if (read_accel(g)) orient(g);
     int64_t clock = 0;
     for (;;) {
         // Sleep until the chip pulls INT2. The 1 s timeout is only a safety
@@ -221,7 +245,7 @@ esp_err_t motion_start(void)
     if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) return e;   // already installed is fine
     ESP_RETURN_ON_ERROR(gpio_isr_handler_add(PIN_INT2, on_int2, NULL), TAG, "isr");
 
-    xTaskCreatePinnedToCoreWithCaps(motion_task, "motion", 3072, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(motion_task, "motion", 4096, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
     ESP_LOGI(TAG, "motion engines on: any-motion + double-tap on INT2 (GPIO%d)", PIN_INT2);
     return ESP_OK;
 }

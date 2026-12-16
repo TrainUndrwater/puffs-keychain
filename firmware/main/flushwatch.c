@@ -8,6 +8,7 @@
 #include "esp_timer.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
+#include "esp_heap_caps.h"
 #include "lvgl.h"
 
 static const char *TAG = "flush";
@@ -62,6 +63,49 @@ esp_err_t __wrap_esp_lcd_panel_io_register_event_callbacks(esp_lcd_panel_io_hand
     return __real_esp_lcd_panel_io_register_event_callbacks(io, &mine, ctx);
 }
 
+// Turned pictures without turning the panel (16 Dec): MADCTL MV left the frame's last strip stale
+// on the glass for a week and a half, and the upright panel (Meta's gadget SDK runs it so) cleared
+// it at once. So the panel stays upright and LVGL's display rotation is applied here: 180 by
+// reversing the strip in place, 90 and 270 by copying it, turned, into small upright windows
+// (two internal DMA chunks, used in turn: esp_lcd sends a window's commands only after the last
+// piece's pixels are out, so a chunk is free again once the next draw_bitmap returns).
+// Touch follows by itself: LVGL turns pointer input by the same display rotation.
+#define ROT_CHUNK_BYTES 8192
+static uint16_t *s_rot_chunk[2];
+
+static void reverse16(uint16_t *a, size_t n)
+{
+    for (size_t i = 0, j = n - 1; i < j; i++, j--) { uint16_t t = a[i]; a[i] = a[j]; a[j] = t; }
+}
+
+static esp_err_t send_turned(esp_lcd_panel_handle_t p, int x1, int y1, int x2, int y2, const uint16_t *src, bool r90)
+{
+    const int w = x2 - x1, h = y2 - y1;   // LVGL's strip: w x h; on the panel it becomes h wide, w tall
+    if (!s_rot_chunk[0]) {
+        for (int k = 0; k < 2; k++) s_rot_chunk[k] = heap_caps_malloc(ROT_CHUNK_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        if (!s_rot_chunk[0] || !s_rot_chunk[1]) { ESP_LOGE(TAG, "no internal RAM to turn the picture"); return ESP_ERR_NO_MEM; }
+    }
+    int rows = (ROT_CHUNK_BYTES / 2 / h) & ~1;   // panel rows per piece, even (the CO5300 wants even windows)
+    if (rows < 2) return ESP_ERR_INVALID_SIZE;
+    // LVGL ROTATION_90: panel x = y, panel y = 465 - x. ROTATION_270: panel x = 465 - y, panel y = x.
+    const int px1 = r90 ? y1 : 466 - y2, py1 = r90 ? 466 - x2 : x1;
+    const int n = (w + rows - 1) / rows;
+    s_pieces_left = n - 1;   // only the last piece's "sent" reaches LVGL
+    esp_err_t e = ESP_OK;
+    for (int k = 0, r0 = 0; k < n && e == ESP_OK; k++, r0 += rows) {
+        int rn = w - r0 < rows ? w - r0 : rows;
+        uint16_t *dst = s_rot_chunk[k & 1];
+        for (int r = 0; r < rn; r++) {   // panel row py1 + r0 + r, columns px1 .. px1 + h
+            int rr = r0 + r;
+            if (r90) { const uint16_t *s = src + (w - 1 - rr); for (int c = 0; c < h; c++) dst[r * h + c] = s[c * w]; }
+            else { const uint16_t *s = src + (size_t)(h - 1) * w + rr; for (int c = 0; c < h; c++) dst[r * h + c] = s[-(c * w)]; }
+        }
+        e = __real_esp_lcd_panel_draw_bitmap(p, px1, py1 + r0, px1 + h, py1 + r0 + rn, dst);
+    }
+    if (e != ESP_OK) s_pieces_left = 0;
+    return e;
+}
+
 esp_err_t __wrap_esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int x1, int y1, int x2, int y2, const void *d)
 {
     bool lvgl = false;
@@ -79,6 +123,17 @@ esp_err_t __wrap_esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int x1, int
     }
 #endif
     esp_err_t e;
+#if CONFIG_PUFFS_ROTATION == 0
+    lv_display_rotation_t rot = lvgl ? lv_display_get_rotation(NULL) : LV_DISPLAY_ROTATION_0;
+    if (rot == LV_DISPLAY_ROTATION_180) {
+        reverse16((uint16_t *)d, (size_t)(x2 - x1) * (y2 - y1));
+        int t = x1; x1 = 466 - x2; x2 = 466 - t;
+        t = y1; y1 = 466 - y2; y2 = 466 - t;
+    } else if (rot == LV_DISPLAY_ROTATION_90 || rot == LV_DISPLAY_ROTATION_270) {
+        e = send_turned(p, x1, y1, x2, y2, d, rot == LV_DISPLAY_ROTATION_90);
+        goto sent;
+    }
+#endif
 #if CONFIG_PUFFS_SPLIT_LAST_STRIP
     // bottom-band test (16 Dec): the frame's last strip goes as two windows of even height; the
     // pieces finish in order on the panel's one SPI queue, so only the second tells LVGL
@@ -91,6 +146,9 @@ esp_err_t __wrap_esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int x1, int
     } else
 #endif
     e = __real_esp_lcd_panel_draw_bitmap(p, x1, y1, x2, y2, d);
+#if CONFIG_PUFFS_ROTATION == 0
+sent:
+#endif
     if (lvgl && y2 > 440) s_bot[s_bot_n++ & 7] = (bottom_win_t){ x1, y1, x2, y2, s_seq, e != ESP_OK };
     if (e == ESP_OK) { s_fail_row = 0; return e; }
     if (lvgl) { s_sent_at = 0; s_done_seq = s_seq; }

@@ -205,6 +205,7 @@ menu "Puffs keychain recorder"
 
         config PUFFS_LAST_WINDOW_PAST_EDGE
             bool "Bottom-band test 2: the frame's last strip goes 2 rows past LVGL's edge"
+            depends on !PUFFS_ROTATION_0
             default y
             help
                 16 Dec: only the strip whose window ends at controller row 473 (LVGL's last row)
@@ -227,7 +228,7 @@ menu "Puffs keychain recorder"
 
         choice PUFFS_ROTATION_CHOICE
             prompt "Screen rotation"
-            default PUFFS_ROTATION_90
+            default PUFFS_ROTATION_0
             help
                 Turns the whole picture (critter, menus, touch) on the glass.
                 The screen controller does it (MADCTL row/column exchange),
@@ -243,6 +244,35 @@ menu "Puffs keychain recorder"
             config PUFFS_ROTATION_270
                 bool "270 degrees clockwise (90 counter-clockwise)"
         endchoice
+
+        config PUFFS_AUTO_ROTATE
+            bool "Turn the picture to match how the keychain is held (accelerometer)"
+            depends on PUFFS_ROTATION_0
+            default y
+            help
+                The panel stays upright (16 Dec: turning it with MADCTL MV left the
+                frame's last strip stale on the glass). LVGL's display rotation turns
+                the picture and the touch; flushwatch.c turns each strip on its way
+                out. The accelerometer picks the rotation once the keychain is held
+                still and clearly tilted; lying flat keeps the last one.
+
+        config PUFFS_ROTATE_OFFSET
+            int "Auto-rotate: quarter turns between the accelerometer and the screen"
+            depends on PUFFS_AUTO_ROTATE
+            default 0
+            range 0 3
+            help
+                Added to the quarter the accelerometer reads; set once so the picture
+                is upright when the keychain is held upright.
+
+        config PUFFS_ROTATE_START
+            int "Rotation at boot, before the accelerometer has said (LVGL quarters)"
+            depends on PUFFS_ROTATION_0
+            default 3
+            range 0 3
+            help
+                3 is LVGL's ROTATION_270: the same view the old 90-degree panel turn gave
+                (USB plug at the bottom).
 
         config PUFFS_ROTATION
             int

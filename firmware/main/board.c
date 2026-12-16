@@ -251,6 +251,23 @@ void board_margin_probe(bool on) { (void)on; }
 void board_margin_probe_show(void) {}
 #endif
 
+void board_set_rotation(int quarters)
+{
+#if CONFIG_PUFFS_ROTATION == 0
+    quarters &= 3;
+    if (!bsp_display_lock(200)) return;
+    lv_display_t *d = lv_display_get_default();
+    if (d && (int)lv_display_get_rotation(d) != quarters) {
+        lv_display_set_rotation(d, (lv_display_rotation_t)quarters);
+        lv_obj_invalidate(lv_layer_top());
+        ESP_LOGI(TAG, "picture turned to %d degrees (panel upright)", quarters * 90);
+    }
+    bsp_display_unlock();
+#else
+    (void)quarters;
+#endif
+}
+
 // The BSP puts LVGL's two 50-line draw buffers in PSRAM. Those aren't
 // aligned for DMA, so every strip is first copied into internal RAM before
 // it goes to the screen (and full-screen PSRAM buffers fail outright: the
@@ -421,6 +438,9 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
         d = __real_esp_lv_adapter_register_display(cfg);
     }
     if (d) ESP_LOGI(TAG, "even-aligned redraws: %s", esp_err_to_name(esp_lv_adapter_set_area_rounder_cb(d, round_even, NULL)));
+#if CONFIG_PUFFS_ROTATION == 0
+    if (d) lv_display_set_rotation(d, (lv_display_rotation_t)CONFIG_PUFFS_ROTATE_START);   // before the first frame
+#endif
 #if CONFIG_PUFFS_ROTATION != 0
     if (d) lv_display_add_event_cb(d, edge_flush_cb, LV_EVENT_FLUSH_START, NULL);   // the margins follow the edge rows
     if (d) lv_display_add_event_cb(d, edge_frame_end_cb, LV_EVENT_REFR_READY, NULL);
