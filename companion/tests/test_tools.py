@@ -77,6 +77,27 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(text, "# Christmas\n\n- [ ] Lego set\n- [ ] Scarf\n- [ ] Socks\n")
         self.assertIn("Socks", self.tools.run("list_read", {"list": "christmas"})[0])
 
+    def test_lists_in_context(self):
+        # owner, 16 Dec 8:43 AM: "presents for my kids" spent a round on list_read before answering
+        self.assertIn("no lists yet", self.tools.context())
+        self.tools.run("list_add", {"list": "christmas", "items": ["Lego set", "Scarf"]})
+        self.tools.run("list_add", {"list": "groceries", "items": ["Milk"]})
+        c = self.tools.context()
+        self.assertIn("The user's lists, already read", c)
+        self.assertIn("[Christmas]", c); self.assertIn("Lego set", c); self.assertIn("Milk", c)
+        self.tools.LISTS_MAX = 60   # past the cap: named, not shown
+        self.assertIn("(not shown: use list_read)", self.tools.context())
+        d = next(t for t in puffs_tools.TOOL_DEFS if t["name"] == "list_read")
+        self.assertIn("already in the context", d["description"])
+
+    def test_notes_say_answer_in_this_round(self):
+        (self.root / "Kids.md").write_text("Odin likes dinosaurs and trains.")
+        n = self.tools.notes_for("what presents for the kids dinosaurs")
+        if n.startswith("Notes that match"):
+            self.assertIn("in this round", n)
+            self.assertIn("don't search again", n)
+        self.assertIn("don't search again", self.tools.notes_for("zzqx nothing matches this"))
+
     def test_one_draft_revised_in_place(self):
         self.tools.seen_addrs = {"dana@example.com"}   # found earlier in the user's mail
         out, _ = self.tools.run("draft_email", {"name": "Reply to Dana", "to": ["dana@example.com", "not an address"],

@@ -551,7 +551,8 @@ TOOL_DEFS = [
           "to change.", {"path": S, "text": S}, ["path", "text"]),
     _tool("list_add", "Add items to one of the user's lists (Christmas, groceries, to-do...). The list is "
           "created if it doesn't exist.", {"list": S, "items": {"type": "array", "items": S}}, ["list", "items"]),
-    _tool("list_read", "Read one of the user's lists.", {"list": S}, ["list"]),
+    _tool("list_read", "Read one of the user's lists. Their lists are already in the context: use this only "
+          "for one marked not shown.", {"list": S}, ["list"]),
     _tool("draft_email", "Write or revise an email draft. Never sends anything. Use the same name to revise a "
           "draft, so there is only ever one version of it. Write the body in the user's style and follow their email style guide when one is given. "
           "Plain text only: no Markdown (no **bold**, # headings or _italics_); it goes into the mail app as it is. "
@@ -717,12 +718,14 @@ class Tools:
         self.last_notes_ms = (time.time() - t0) * 1000
         self.last_notes_count = len(hits)
         if not hits:
-            return ("Notes search on this Mac for this question found nothing. If memory above doesn't answer "
-                    "it either, say briefly that you couldn't find it in their notes.")
+            return ("Notes search on this Mac for this question found nothing, so don't search again. If memory "
+                    "above doesn't answer it either, say briefly that you couldn't find it in their notes; asked "
+                    "for ideas or advice, just answer from what you know about them.")
         return ("Notes that match this question, already searched on this Mac (the best "
-                f"{len(hits)} of {len(self.notes.files)} notes). Answer from these and from memory. Use vault_search "
-                "or vault_read at most once more, only if these clearly point to a note you need; if the answer "
-                "isn't here, say briefly that you couldn't find it in their notes.\n\n" +
+                f"{len(hits)} of {len(self.notes.files)} notes). Answer from these and from memory, in this "
+                "round: a search costs the user seconds of silence. Use vault_read only if these clearly point to "
+                "one note you need; don't search again for the same question. Asked for ideas or advice (gifts, "
+                "plans), answer from what you know about them, without looking further.\n\n" +
                 "\n\n".join(f"[{path}]\n{body}" for path, body in hits))
 
     def context(self) -> str:
@@ -757,6 +760,9 @@ class Tools:
             if al:
                 parts.append(al)
                 self.seen_addrs = getattr(self, "seen_addrs", set()) | addrs   # a reply may go to the sender
+        lists = self.lists_for_brain()
+        if lists:
+            parts.append(lists)
         drafts = [parse_draft(t) | {"path": p} for p, t in (self.actions or self.files).recent("Drafts", days=3)]
         if drafts:
             parts.append("Recent email drafts (revise these by name rather than starting new ones): " +
@@ -982,6 +988,33 @@ class Tools:
         self.music_card = puffs_sonos.card(now) if now.get("ok") else None
         self.log_activity(f"Sonos: {action}", self.music_said)
         return self.music_said
+
+    LISTS_MAX = 3000   # characters of lists in every ask: names and items, a few lists
+
+    def lists_for_brain(self) -> str:
+        """Every list, whole, in the context (owner, 16 Dec 8:43 AM: "presents for my kids" spent a round
+        on list_read and vault_search before answering, and timed out). Small, read fresh per ask."""
+        src = self.actions or self.vault
+        d = getattr(src, "root", None)
+        if d is None:
+            return ""
+        files = sorted((d / "Lists").glob("*.md"), key=lambda f: -f.stat().st_mtime) if (d / "Lists").is_dir() else []
+        if not files:
+            return "The user has no lists yet (list_read would find nothing)."
+        out, used = [], 0
+        for f in files:
+            try:
+                body = f.read_text(errors="replace").strip()
+            except OSError:
+                continue
+            chunk = f"[{f.stem}]\n{body[:800]}"
+            if used + len(chunk) > self.LISTS_MAX:
+                out.append(f"[{f.stem}] (not shown: use list_read)")
+                continue
+            out.append(chunk)
+            used += len(chunk)
+        return ("The user's lists, already read (answer from these; list_read only for one marked not shown):\n"
+                + "\n\n".join(out))
 
     def t_list_read(self, list):
         try:
