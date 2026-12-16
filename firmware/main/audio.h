@@ -19,8 +19,6 @@ void audio_set_ambient(bool on);     // always-on capture on/off
 bool audio_ambient_enabled(void);
 void audio_set_ambient_saved(bool on);   // and remember it (NVS)
 bool audio_ambient_saved(void);          // the remembered choice (off by default)
-// Read replies aloud on the speaker (Settings; remembered, on by default)
-bool audio_read_aloud(void);
 bool audio_incognito(void);          // Incognito: no chimes, no voice, speaker muted (saved)
 void audio_set_incognito(bool on);
 // The start / end chime (kalimba up or down; bubble with CONFIG_PUFFS_CHIME_BUBBLE). Plays in the background.
@@ -39,7 +37,6 @@ void audio_set_volume(int pct, bool save);
 // Volume boost past max (software gain with a soft limiter), off by default.
 bool audio_boost(void);
 void audio_set_boost(bool on);
-void audio_set_read_aloud(bool on);
 
 bool audio_note_active(void);
 bool audio_ambient_active(void);     // an always-on segment is being written

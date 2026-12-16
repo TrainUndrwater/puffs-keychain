@@ -231,7 +231,7 @@ static bool play_reply(esp_http_client_handle_t c)
                 }
                 voice_n += got / 2;
                 for (int i = 0; i < got / 2; i += 8) { int v = abs(samples[i]); if (v > peak) peak = v; }
-                if (SPEAKER_ON && audio_read_aloud() && !s_hush) { audio_play(samples, got / 2); played_n += got / 2; }
+                if (SPEAKER_ON && !s_hush) { audio_play(samples, got / 2); played_n += got / 2; }
                 len -= got;
             }
             if (len) read_full(c, hdr, len);   // odd byte: skip
@@ -318,9 +318,9 @@ static bool play_reply(esp_http_client_handle_t c)
     // why a reply could be silent (owner, 10 Dec: a mail answer showed but wasn't heard)
     // into events.log too, so a silent answer on battery (no USB log) can still be read back
     // (owner, 13 Dec 6:48 PM: "Chat stopped speaking out text", unplugged, nothing on serial)
-    storage_event("answer voice: %.1f s from the Mac, %.1f s played (peak %d, volume %d%s%s%s%s)",
+    storage_event("answer voice: %.1f s from the Mac, %.1f s played (peak %d, volume %d%s%s%s)",
                   voice_n / (float)CONFIG_PUFFS_SAMPLE_RATE, played_n / (float)CONFIG_PUFFS_SAMPLE_RATE, peak, audio_volume(),
-                  audio_read_aloud() ? "" : ", read aloud off", s_hush ? ", hushed" : "",
+                  s_hush ? ", hushed" : "",
                   audio_incognito() ? ", incognito" : "", SPEAKER_ON ? "" : ", no speaker");
     return started;
 }

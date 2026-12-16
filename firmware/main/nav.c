@@ -2960,7 +2960,7 @@ static void chat_idle_tick(void)
 // DISPLAY: brightness, Dark mode. RECORDING: Always on. STATUS: Wi-Fi,
 // Battery, Mac, Card (live). Built dark; theme_apply swaps the colours.
 enum { SET_WIFI, SET_BATT, SET_MAC, SET_CARD, SET_ROWS };
-static lv_obj_t *s_set_val[SET_ROWS], *s_set_dark, *s_set_rec, *s_set_aloud, *s_set_boost;
+static lv_obj_t *s_set_val[SET_ROWS], *s_set_dark, *s_set_rec, *s_set_boost;
 // Settings > Voices: a "Voice" row that opens the list of the Mac's voices
 #define VOICE_ROWS 6
 static lv_obj_t *s_voice_val, *s_voice_row[VOICE_ROWS], *s_voice_sep[VOICE_ROWS], *s_voice_name[VOICE_ROWS],
@@ -3038,7 +3038,6 @@ static void set_switch_cb(lv_event_t *e)
     bool on = lv_obj_has_state(sw, LV_STATE_CHECKED);
     if (sw == s_set_dark) { if (on == s_light) theme_toggle(); }   // on = dark
     else if (sw == s_set_rec) audio_set_ambient_saved(on);
-    else if (sw == s_set_aloud) audio_set_read_aloud(on);
     else if (sw == s_set_boost) { audio_set_boost(on); if (on) audio_chime(true); }
     else if (sw == s_set_chatrep) voices_set_chat_replies(on);
     else if (sw == s_set_recdot) s_recdot = on;
@@ -3355,8 +3354,8 @@ static void build_settings(void)
     s_vol_pill.pct = audio_volume();
     s_vol_pill.apply = vol_apply;
     m_slider(pg, &s_vol_pill);
-    r = m_row(pg, LV_SYMBOL_VOLUME_MID, "Read aloud", NULL);
-    s_set_aloud = m_switch(r, audio_read_aloud());
+    // no read-aloud switch: answers are always spoken, and Silent is the one mute
+    // (owner, 15 Dec 5:59 PM: it was off, so no voice was heard while testing)
     r = m_row(pg, LV_SYMBOL_PLUS, "Boost", "Louder than max");
     s_set_boost = m_switch(r, audio_boost());
     r = m_row(pg, LV_SYMBOL_BELL, "Chime", NULL);

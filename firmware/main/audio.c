@@ -110,24 +110,8 @@ void audio_set_ambient_saved(bool on)
     ESP_LOGI("audio", "recording %s (saved)", on ? "on" : "off");
 }
 
-static int8_t s_aloud = -1;   // -1: not read from NVS yet
-bool audio_read_aloud(void)
-{
-    if (s_aloud < 0) {
-        uint8_t on = 1;   // on by default: easier than reading long answers (owner, 9 Dec)
-        nvs_handle_t n;
-        if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "aloud", &on); nvs_close(n); }
-        s_aloud = on ? 1 : 0;
-    }
-    return s_spk && s_aloud == 1;
-}
-void audio_set_read_aloud(bool on)
-{
-    s_aloud = on;
-    nvs_handle_t n;
-    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "aloud", on); nvs_commit(n); nvs_close(n); }
-    ESP_LOGI("audio", "read replies aloud %s (saved)", on ? "on" : "off");
-}
+// No "Read aloud" setting (owner, 15 Dec 5:59 PM): answers are always spoken, Silent is the one
+// mute. An old saved aloud=0 in NVS is no longer read, so it can't keep answers quiet.
 
 static int s_vol = -1;   // speaker volume 10-100, -1: not read from NVS yet
 // Never fully silent (owner, 10 Dec: the slider at 0 muted every answer);

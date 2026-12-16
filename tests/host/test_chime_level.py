@@ -21,4 +21,4 @@ class ChimeLevel(unittest.TestCase):
 class SilentAnswerOnRecord(unittest.TestCase):
     def test_answer_voice_in_events_log(self):
         t = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "talk.c").read_text()
-        self.assertIn('storage_event("answer voice: %.1f s from the Mac, %.1f s played (peak %d, volume %d%s%s%s%s)"', t)
+        self.assertIn('storage_event("answer voice: %.1f s from the Mac, %.1f s played (peak %d, volume %d%s%s%s)"', t)
