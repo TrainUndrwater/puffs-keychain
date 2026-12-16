@@ -243,6 +243,12 @@ static void rotate_panel(esp_lcd_panel_handle_t panel)
     if (e == ESP_OK) ESP_LOGI(TAG, "screen turned %d degrees (row gap %d)", CONFIG_PUFFS_ROTATION, CONFIG_PUFFS_ROTATION_ROW_GAP);
     else ESP_LOGE(TAG, "screen rotation failed: %s", esp_err_to_name(e));
 }
+#else
+// upright (as Waveshare and Meta's gadget SDK run it): no unwritten margin rows to manage
+void board_margin_light(bool light) { (void)light; }
+bool board_margin_dirty(void) { return false; }
+void board_margin_probe(bool on) { (void)on; }
+void board_margin_probe_show(void) {}
 #endif
 
 // The BSP puts LVGL's two 50-line draw buffers in PSRAM. Those aren't
