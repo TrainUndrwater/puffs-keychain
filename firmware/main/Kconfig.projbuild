@@ -63,6 +63,15 @@ menu "Puffs keychain recorder"
             int "Stop a note after this many seconds of silence (0 = never)"
             default 0
 
+        config PUFFS_CONVERSATION_SEC
+            int "Live conversation: how long the mic waits for your next turn (s)"
+            default 20
+            range 3 60
+            help
+                After every answer the mic stays open this long; talk and it's your
+                next question, stay quiet and the conversation ends with the falling
+                notes. A BOOT press while it listens hangs up. Was 4.5 s.
+
         config PUFFS_VOICE_AEC
             bool "Talk over the answer (echo canceller while the voice plays)"
             default y

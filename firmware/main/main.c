@@ -73,7 +73,10 @@ static bool wake_on_battery(int pct) { return MILESTONE >= 5 && wake_enabled() &
 #define WAKE_MAX_MS        (1000 * 58)   // long dictation (owner, 11 Dec: an email cut off at 15 s); the question buffer holds 60 s
 // how long a follow-up turn waits for you to start talking (was 2.5 s: every
 // window on 9 Dec closed with no voice in it, people start later than that)
-#define FOLLOWUP_MS        4500
+// Live conversation (owner, 16 Dec, from Meta's gadget SDK's live calls): after each answer the mic
+// stays open this long for your next turn, so it carries on like a call until you go quiet (4.5 s before).
+// A BOOT press while it listens hangs up.
+#define FOLLOWUP_MS        (CONFIG_PUFFS_CONVERSATION_SEC * 1000)
 #define DRAFT_FOLLOWUP_MS  30000   // an email draft in Messages: time to read it and say changes (owner, 11 Dec)
 static bool s_draft_turn;   // the last reply showed an email draft
 // A BOOT press that ends listening ends the conversation: no follow-up listening
