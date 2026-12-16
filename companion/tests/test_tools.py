@@ -117,7 +117,9 @@ class ToolsTest(unittest.TestCase):
         out, err = self.tools.run("draft_email", {"name": "Hello Alex", "to": ["alex@example.org"],
                                                   "subject": "Hi", "body": "Hi Alex."})
         self.assertTrue(err)
-        self.assertIn("mail_search", out)
+        # 16 Dec: no search to fill the address: save it without 'to' (the user adds it when sending)
+        self.assertIn("without 'to'", out)
+        self.assertNotIn("mail_search", out)
         self.tools.mail = True
         import puffs_mailread
         real = puffs_mailread.search
@@ -289,6 +291,24 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertIn("web_search", {t["name"] for t in calls[0]["tools"]})
 
+
+
+class NewEmailNoSearch(unittest.TestCase):
+    """Owner, 16 Dec 9:33: "draft an email to my dad..." searched mail for 25 s first, said the draft
+    was ready before draft_email ran, and the keychain gave up. A new email goes straight to a draft."""
+
+    def test_prompt(self):
+        import puffs_bridge
+        p = puffs_bridge.TOOLS_STYLE
+        self.assertIn("goes straight to draft_email in this round, with no mail_search first", p)
+        self.assertIn("otherwise leave 'to' out and say who it's for", p)
+        self.assertIn("Search mail only for a reply or when they refer to an email", p)
+        self.assertIn("never say a draft is ready or saved before draft_email has returned", p)
+        self.assertNotIn("find the person with mail_search by name", p)
+
+    def test_to_description(self):
+        d = next(t for t in puffs_tools.TOOL_DEFS if t["name"] == "draft_email")
+        self.assertIn("Never search just to fill this", d["input_schema"]["properties"]["to"]["description"])
 
 
 if __name__ == "__main__":
