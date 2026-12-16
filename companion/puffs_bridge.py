@@ -1708,6 +1708,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     u = (q.get("u") or [""])[0][:1024]   # the keychain's direct mode: the speaker's own link
                     aid = sonos.art_for_url(u) if u else arg("id")
                     data = sonos.art(aid, s) if aid else None
+                    log(f"art: {aid or '(a link)'} size {s} -> " + (f"{len(data)} bytes" if data else
+                        f"none ({puffs_sonos.art_why(sonos, aid, s, bool(u))})"))   # 16 Dec: is the keychain asking?
                     if not data:
                         return self._reply(404, b"no picture")
                     n = puffs_sonos.ART_SIZES[s][0]

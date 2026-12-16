@@ -1441,6 +1441,17 @@ class Sonos:
         return {"room": z["name"] if z else "", "items": items}
 
 
+def art_why(sonos, aid: str, size: str, link: bool) -> str:
+    """Why /music/art had no picture, for the log line (no addresses)."""
+    if link and not aid:
+        return "a link not on a speaker this bridge knows"
+    if size not in ART_SIZES:
+        return "a size not served"
+    if aid not in sonos.art_urls:
+        return "an id this bridge never gave out (restarted since?)"
+    return "the picture failed: see the music: no picture line"
+
+
 def hms(t: str) -> int:
     """"0:03:21" -> 201 (seconds); "" or "NOT_IMPLEMENTED" -> 0."""
     try:

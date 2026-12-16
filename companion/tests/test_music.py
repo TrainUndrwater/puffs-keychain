@@ -1213,3 +1213,17 @@ class CardEveryPath(Base):
         self.assertIn("puffs_sonos.card(now) if now.get(\"ok\") and puffs_sonos.wants_card(action) else None", b)
         t = (Path(ps.__file__).parent / "puffs_tools.py").read_text()
         self.assertIn("puffs_sonos.card(now) if now.get(\"ok\") and puffs_sonos.wants_card(action) else None", t)
+
+
+class ArtLog(Base):
+    """16 Dec: "album art is still not loading". Every /music/art answer says what it sent, or why not."""
+    def test_why(self):
+        self.assertEqual(ps.art_why(self.s, "", "92", True), "a link not on a speaker this bridge knows")
+        self.assertEqual(ps.art_why(self.s, "abc", "77", False), "a size not served")
+        self.assertIn("never gave out", ps.art_why(self.s, "abc", "92", False))
+        aid = self.s.art_id("http://10.9.9.11:1400/getaa?x=1")
+        self.assertIn("the picture failed", ps.art_why(self.s, aid, "92", False))
+
+    def test_logged(self):
+        b = (Path(ps.__file__).parent / "puffs_bridge.py").read_text()
+        self.assertIn('log(f"art: {aid or \'(a link)\'} size {s} -> "', b)

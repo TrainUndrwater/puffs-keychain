@@ -361,7 +361,7 @@ static bool fetch_pic(const char *id, const char *size, int n, bool card)
     if (!*id) return false;
     int bytes = n * n * 2;
     char *px = heap_caps_malloc(bytes + 1, MALLOC_CAP_SPIRAM);
-    if (!px) return false;
+    if (!px) { ESP_LOGW(TAG, "picture %s at %s: no PSRAM for %d bytes", id, size, bytes + 1); return false; }
     static char path[1100];   // worker task only; PSRAM (extram.lf)
     if (!strncmp(id, "http", 4)) {   // direct: the speaker's own link; the Mac fetches and shrinks it
         static char enc[1000];
@@ -369,8 +369,13 @@ static bool fetch_pic(const char *id, const char *size, int n, bool card)
         snprintf(path, sizeof(path), "/music/art?u=%s&s=%s", enc, size);
     } else snprintf(path, sizeof(path), "/music/art?id=%s&s=%s", id, size);
     int got = request(path, HTTP_METHOD_GET, px, bytes + 1, 6000);
-    if (got != bytes) { heap_caps_free(px); return false; }
+    if (got != bytes) {   // -1: no answer or not 200 (the bridge's "art:" line says which)
+        ESP_LOGW(TAG, "picture %.16s at %s: %d bytes from the Mac, wanted %d", id, size, got, bytes);
+        heap_caps_free(px);
+        return false;
+    }
     if (inbox_put(id, music_pic_key(id), n, (uint16_t *)px, card)) return true;
+    ESP_LOGW(TAG, "picture %.16s at %s: the inbox is full", id, size);
     heap_caps_free(px);
     return false;
 }
