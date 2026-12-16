@@ -351,6 +351,15 @@ static void settle_v(int which, bool open, float v_open)
               0.40f, which == SHEET_CHAT ? 0.80f : 0.90f);
 }
 static void settle(int which, bool open) { settle_v(which, open, 0); }
+// Opening a closed sheet is easy (owner, 16 Dec 3:39 PM: "it takes a few times", "make it more
+// sensitive"): 40 px toward open is enough unless the finger was heading back. A slow frame can
+// leave the drag one or two samples, so its flick speed reads low and a quarter of the screen
+// was rarely reached by a quick swipe from the edge.
+#define SHEET_OPEN_PX 40
+static bool sheet_opens(float pulled_px, float toward_open)
+{
+    return pulled_px >= SHEET_OPEN_PX && toward_open > -0.05f;
+}
 
 static void stop_settle(int which) { gp_spring_stop(&s_v[which]); }
 
@@ -427,8 +436,15 @@ static void drag_cb(lv_event_t *e)
             float toward_open = which == SHEET_CHAT ? v : -v;
             // project where the flick would come to rest; snap to the nearer end
             bool open = ui_drag_settle_open(s_base * SHEET_D, s_v[which] * SHEET_D, toward_open, SHEET_D);
+            if (s_base == 0 && which == SHEET_CHAT && sheet_opens(dy, toward_open)) open = true;   // the chat only
             if (which == SHEET_CHAT && !open && s_base == 1) s_chat_swiped = true;   // you closed it: it stays closed
             settle_v(which, open, toward_open);
+            s_last_was_drag = true;
+        } else if (s_drag == DRAG_NONE && dy >= SHEET_OPEN_PX && dy > LV_ABS(dx) &&
+                   !sheet_open(SHEET_CHAT) && !sheet_open(SHEET_TRAY)) {
+            // a swipe down so quick the touch only saw where it started and ended: the chat
+            scroll_newest();
+            settle(SHEET_CHAT, true);
             s_last_was_drag = true;
         } else if (s_drag == DRAG_NONE) {
             // a tap: outside the tray card closes the tray; on plain home it's EV_TOUCH
@@ -3861,6 +3877,7 @@ void nav_music_sheet(int phase, int dy, float v)
     if (phase < 2) { apply_sheet(s_music_sheet, rubber(raw)); return; }
     float toward = s_music_sheet == SHEET_CHAT ? v : -v;
     bool open = ui_drag_settle_open(0, s_v[s_music_sheet] * SHEET_D, toward, SHEET_D);   // from Music it starts closed
+    if (s_music_sheet == SHEET_CHAT && sheet_opens(dy, toward)) open = true;
     settle_v(s_music_sheet, open, toward);
     s_drag = DRAG_NONE;
     s_music_sheet = -1;

@@ -16,3 +16,4 @@ flushwatch_counts_t flushwatch_counts(void);
 void flushwatch_bottom_log(const char *why);
 // A strip went unsent (the 500 ms check): true once, so the caller redraws the whole screen.
 bool flushwatch_take_lost(void);
+bool flushwatch_rot_init(void);   // the turn buffer (upright panel, picture turned 90/270): before LVGL's draw buffers

@@ -6,6 +6,7 @@
 #include "esp_timer.h"
 #include "driver/gpio.h"
 #include "board.h"
+#include "flushwatch.h"
 #include "freertos/task.h"
 #include "bsp/esp-bsp.h"
 #include "esp_log.h"
@@ -392,6 +393,11 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
     // 22 fps, but left a doubled strip of the pal's coat at the bottom of the
     // glass, 10 Dec: back to two.)
     fast.profile.buffer_height = CONFIG_PUFFS_LCD_BUF_LINES;
+#if CONFIG_PUFFS_ROTATION == 0
+    // the picture is turned in flushwatch.c into a strip-sized internal buffer, which works as LVGL's
+    // second buffer: LVGL keeps one (16 Dec, chat scroll 59 ms a frame with two and small pieces)
+    if ((CONFIG_PUFFS_ROTATE_START & 1) && flushwatch_rot_init()) fast.profile.require_double_buffer = false;
+#endif
 #if CONFIG_PUFFS_LCD_BUF_SINGLE
     fast.profile.require_double_buffer = false;   // an experiment (perf/30fps): one strip twice as tall in the same RAM
 #endif

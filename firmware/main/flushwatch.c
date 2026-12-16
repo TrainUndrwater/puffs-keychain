@@ -9,6 +9,7 @@
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_heap_caps.h"
+#include "freertos/semphr.h"
 #include "lvgl.h"
 
 static const char *TAG = "flush";
@@ -30,12 +31,20 @@ esp_err_t __real_esp_lcd_panel_io_register_event_callbacks(esp_lcd_panel_io_hand
                                                            const esp_lcd_panel_io_callbacks_t *cbs, void *ctx);
 void *__real_lv_draw_layer_alloc_buf(lv_layer_t *layer);
 
+static SemaphoreHandle_t s_rot_free;   // given when the turned strip has gone out
+static volatile bool s_rot_inflight;
 static volatile int s_pieces_left;   // the last strip sent as two windows: the first one's done stays here
 static bool IRAM_ATTR sent_cb(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *ev, void *ctx)
 {
     if (s_pieces_left > 0) { s_pieces_left--; return false; }
     s_done_seq = s_seq;
     s_sent_at = 0;
+    if (s_rot_inflight) {   // a turned strip: LVGL was told when it was copied; free the turn buffer
+        s_rot_inflight = false;
+        BaseType_t woke = pdFALSE;
+        xSemaphoreGiveFromISR(s_rot_free, &woke);
+        return woke == pdTRUE;
+    }
     return s_their_cb ? s_their_cb(io, ev, ctx) : false;
 }
 
@@ -68,12 +77,25 @@ esp_err_t __wrap_esp_lcd_panel_io_register_event_callbacks(esp_lcd_panel_io_hand
 // Turned pictures without turning the panel (16 Dec): MADCTL MV left the frame's last strip stale
 // on the glass for a week and a half, and the upright panel (Meta's gadget SDK runs it so) cleared
 // it at once. So the panel stays upright and LVGL's display rotation is applied here: 180 by
-// reversing the strip in place, 90 and 270 by copying it, turned, into small upright windows
-// (two internal DMA chunks, used in turn: esp_lcd sends a window's commands only after the last
-// piece's pixels are out, so a chunk is free again once the next draw_bitmap returns).
+// reversing the strip in place, 90 and 270 by copying the strip, turned, into one internal DMA
+// buffer the size of a strip, sent as one window. LVGL's strip is free once copied, so LVGL is told
+// "flushed" at once and draws the next strip while this one goes out (LVGL keeps one draw buffer
+// in this build: the turn buffer is the second, the same RAM as before).
+// Measured 16 Dec, chat scroll: six small windows a strip, each waiting for the one before, 59 ms
+// a frame (14 fps; 28.5 before the turn); one PSRAM window, 364 ms (PSRAM is no source for this bus).
 // Touch follows by itself: LVGL turns pointer input by the same display rotation.
-#define ROT_CHUNK_BYTES 6144   // 2 x 6 KB internal (16 Dec: 8 KB each left internal RAM at 15 KB)
-static uint16_t *s_rot_chunk[2];
+#define ROT_BUF_BYTES ((size_t)466 * CONFIG_PUFFS_LCD_BUF_LINES * 2)
+static uint16_t *s_rot_buf;
+
+bool flushwatch_rot_init(void)   // board.c, before LVGL takes its draw buffer
+{
+    if (s_rot_buf) return true;
+    s_rot_buf = heap_caps_malloc(ROT_BUF_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    s_rot_free = xSemaphoreCreateBinary();
+    if (!s_rot_buf || !s_rot_free) { ESP_LOGE(TAG, "no internal RAM to turn the picture"); return false; }
+    xSemaphoreGive(s_rot_free);
+    return true;
+}
 
 static void reverse16(uint16_t *a, size_t n)
 {
@@ -83,29 +105,22 @@ static void reverse16(uint16_t *a, size_t n)
 static esp_err_t send_turned(esp_lcd_panel_handle_t p, int x1, int y1, int x2, int y2, const uint16_t *src, bool r90)
 {
     const int w = x2 - x1, h = y2 - y1;   // LVGL's strip: w x h; on the panel it becomes h wide, w tall
-    if (!s_rot_chunk[0]) {
-        for (int k = 0; k < 2; k++) s_rot_chunk[k] = heap_caps_malloc(ROT_CHUNK_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-        if (!s_rot_chunk[0] || !s_rot_chunk[1]) { ESP_LOGE(TAG, "no internal RAM to turn the picture"); return ESP_ERR_NO_MEM; }
-    }
-    int rows = (ROT_CHUNK_BYTES / 2 / h) & ~1;   // panel rows per piece, even (the CO5300 wants even windows)
-    if (rows < 2) return ESP_ERR_INVALID_SIZE;
+    if (!s_rot_buf || (size_t)w * h * 2 > ROT_BUF_BYTES) return ESP_ERR_NO_MEM;
+    if (xSemaphoreTake(s_rot_free, pdMS_TO_TICKS(300)) != pdTRUE) s_late++;   // the last one never finished: go on
     // LVGL ROTATION_90: panel x = y, panel y = 465 - x. ROTATION_270: panel x = 465 - y, panel y = x.
     const int px1 = r90 ? y1 : 466 - y2, py1 = r90 ? 466 - x2 : x1;
-    const int n = (w + rows - 1) / rows;
-    s_pieces_left = n - 1;   // only the last piece's "sent" reaches LVGL
-    esp_err_t e = ESP_OK;
-    for (int k = 0, r0 = 0; k < n && e == ESP_OK; k++, r0 += rows) {
-        int rn = w - r0 < rows ? w - r0 : rows;
-        uint16_t *dst = s_rot_chunk[k & 1];
-        for (int r = 0; r < rn; r++) {   // panel row py1 + r0 + r, columns px1 .. px1 + h
-            int rr = r0 + r;
-            if (r90) { const uint16_t *s = src + (w - 1 - rr); for (int c = 0; c < h; c++) dst[r * h + c] = s[c * w]; }
-            else { const uint16_t *s = src + (size_t)(h - 1) * w + rr; for (int c = 0; c < h; c++) dst[r * h + c] = s[-(c * w)]; }
-        }
-        e = __real_esp_lcd_panel_draw_bitmap(p, px1, py1 + r0, px1 + h, py1 + r0 + rn, dst);
+    uint16_t *dst = s_rot_buf;
+    for (int r = 0; r < w; r++, dst += h) {   // panel row py1 + r, columns px1 .. px1 + h
+        if (r90) { const uint16_t *s = src + (w - 1 - r); for (int c = 0; c < h; c++) dst[c] = s[c * w]; }
+        else { const uint16_t *s = src + (size_t)(h - 1) * w + r; for (int c = 0; c < h; c++) dst[c] = s[-(c * w)]; }
     }
-    if (e != ESP_OK) s_pieces_left = 0;
-    return e;
+    s_pieces_left = 0;
+    s_rot_inflight = true;
+    esp_err_t e = __real_esp_lcd_panel_draw_bitmap(p, px1, py1, px1 + h, py1 + w, s_rot_buf);
+    if (e != ESP_OK) { s_rot_inflight = false; xSemaphoreGive(s_rot_free); return e; }
+    lv_display_t *d = lv_display_get_default();
+    if (d) lv_display_flush_ready(d);   // LVGL's strip is copied: draw the next one now
+    return ESP_OK;
 }
 
 esp_err_t __wrap_esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int x1, int y1, int x2, int y2, const void *d)
