@@ -28,8 +28,10 @@ esp_err_t __real_esp_lcd_panel_io_register_event_callbacks(esp_lcd_panel_io_hand
                                                            const esp_lcd_panel_io_callbacks_t *cbs, void *ctx);
 void *__real_lv_draw_layer_alloc_buf(lv_layer_t *layer);
 
+static volatile int s_pieces_left;   // the last strip sent as two windows: the first one's done stays here
 static bool IRAM_ATTR sent_cb(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *ev, void *ctx)
 {
+    if (s_pieces_left > 0) { s_pieces_left--; return false; }
     s_done_seq = s_seq;
     s_sent_at = 0;
     return s_their_cb ? s_their_cb(io, ev, ctx) : false;
@@ -76,7 +78,19 @@ esp_err_t __wrap_esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int x1, int
         y2 += 2;
     }
 #endif
-    esp_err_t e = __real_esp_lcd_panel_draw_bitmap(p, x1, y1, x2, y2, d);
+    esp_err_t e;
+#if CONFIG_PUFFS_SPLIT_LAST_STRIP
+    // bottom-band test (16 Dec): the frame's last strip goes as two windows of even height; the
+    // pieces finish in order on the panel's one SPI queue, so only the second tells LVGL
+    if (lvgl && y2 >= 466 && y2 - y1 >= 8) {
+        int mid = y1 + (((y2 - y1) / 2) & ~1);
+        s_pieces_left = 1;
+        e = __real_esp_lcd_panel_draw_bitmap(p, x1, y1, x2, mid, d);
+        if (e == ESP_OK) e = __real_esp_lcd_panel_draw_bitmap(p, x1, mid, x2, y2, (const uint8_t *)d + (size_t)(mid - y1) * (x2 - x1) * 2);
+        else s_pieces_left = 0;
+    } else
+#endif
+    e = __real_esp_lcd_panel_draw_bitmap(p, x1, y1, x2, y2, d);
     if (lvgl && y2 > 440) s_bot[s_bot_n++ & 7] = (bottom_win_t){ x1, y1, x2, y2, s_seq, e != ESP_OK };
     if (e == ESP_OK) { s_fail_row = 0; return e; }
     if (lvgl) { s_sent_at = 0; s_done_seq = s_seq; }

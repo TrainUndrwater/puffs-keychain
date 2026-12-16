@@ -123,6 +123,22 @@ Untested on the glass (the owner was asleep):
 
 Waiting on the owner: `tools/bridge.sh restart` (92 px art, Music fixes).
 
+## Stale bottom band: what is ruled out (16 Dec, f965d35)
+
+Symptom: on the glass, the band of the frame's last LVGL strip (rows 432-465 at 36-line strips, 456-465 at 24) shows old pixels or other screens' pixels, cut by a hard line; it follows the last strip's height. The log (flushwatch_bottom_log, fbtrace) shows that strip sent with the right colours, accepted, and its done-callback seen, every time.
+
+Ruled out, each by the owner's eyes on the glass:
+- the margin rows' writes inside the last strip's flush, and DISPON as a wait (df4b4e2)
+- any runtime margin write at all (f0d16a4: black from boot only)
+- a tear: a redraw of the bottom strip 60 ms after the screen goes still did not clear it (e2e3c50); a tear lasts one refresh anyway
+- the 80 MHz panel link (40 MHz in f965d35)
+- panel commands (brightness, idle) landing mid-transfer (f965d35: they wait for the last strip; 0 waits seen)
+- the window ending at controller row 473 (f965d35: it ends at 475)
+- window parity: every window is even-aligned (round_even), the gap 8 keeps it, CASET/RASET checked from the driver
+- SPI bus set up on another core than the LVGL task (both core 0)
+
+Ready, not flashed: CONFIG_PUFFS_SPLIT_LAST_STRIP (config/test-split-last.cfg), and the screen upright as Meta runs it (config/test-rotation0.cfg). Every Meta measurement is for an upright screen; ours is turned 90 degrees with MADCTL MV, the one display difference left. The display rewrite from Meta's findings (docs/research/muse-sdk-compare.md) is owned by its own thread.
+
 ## Speed work: one quick measure per change (owner, 16 Dec 11:17)
 
 One quick measurement per change (chat scroll and home, one run). If it is meaningfully faster
@@ -151,6 +167,9 @@ to promise (two draw units measured slower, 16 Dec).
 | 11 Dec 1:04 PM | dev 786e1c6 | Music backdrop: three cover-colour glows, no blur picture; art cache keeps one | tools/preflash.sh: all passed; boots clean, 811 KB free; Music open 717 KB, largest 376, no 3x warning |
 | 11 Dec 1:22 PM | dev d43628f (with 41687a0) | Music: opaque dithered band gradient, safer Volume panel, cover edge crop; bridge restarted | tools/preflash.sh: all passed; boots clean, 810 KB free; backdrop 37 bands 269 KB, Music open 432 KB free (largest 376) |
 | 11 Dec 1:27 PM | dev a08b5c1 | On battery the screen goes dark with the green dot even while Sonos plays | tools/preflash.sh: all passed; boots clean, 810 KB free; Music open 433 KB (largest 376) |
+| 16 Dec 12:56 PM | dev f965d35 (app only) | Bottom band, everything stacked: panel link 40 MHz (was 80 since 8 Dec), panel commands from other tasks wait for LVGL's last strip, last strip's window 2 rows past the edge (test 2), bottom strip redrawn 60 ms after the screen goes still (test c), margins black from boot only (test 1), margins after the frame with a NOP wait (df4b4e2). Owner 12:59: "Screen line is still there" | preflash passed; idle gate; boot clean; 50 FPS idle; command waits 0 |
+| 16 Dec 12:33 PM | dev e2e3c50 (app only) | Bottom band test c (redraw the bottom strip when still); owner 12:50 "still there" | preflash passed; idle gate |
+| 16 Dec 11:46 AM | dev f0d16a4 (app only) | Bottom band test 1 (margins black from boot only); owner 12:30 lines still there | preflash passed; idle gate |
 | 16 Dec 11:41 AM | dev c2e2cd9 (app only) | Bottom band stale (owner photos 11:33-11:36; the log showed the last strip sent, finished, right colours): margins written after the frame, not inside the last strip's flush, and waited for with a NOP instead of display-on (df4b4e2); Sonos thread's chat music card cover retry (5cfeda5) | tools/preflash.sh: all passed; idle gate passed; boot clean; 50 FPS idle; internal RAM lowest 20 KB; owner to check chat's bottom band |
 | 16 Dec 11:34 AM | dev 93df2ae (app only) | Rollback: an 11:29 measurement build (row pictures + perf serial) had been left on; the owner saw doubled bubble text (row pictures' overlap bug, reproduced under LV_OS_FREERTOS: the cache writes into the strip from the lvgl task while the draw thread draws it) and the pal froze during this flash. Row pictures stay off; measurement builds now go straight back to the normal build | flash only; boot clean |
 | 16 Dec 11:20-11:33 AM | measurement builds (perf serial) | PSRAM 96-line strips (chat 69 ms, dropped), one 72-line strip (41 ms, no gain, dropped), row pictures (25 ms, broken on the glass, dropped) | each put back to the normal build except row pictures (see 11:34) |

@@ -243,3 +243,13 @@ class CommandsWaitForTheLastStrip(unittest.TestCase):
         self.assertIn('"-Wl,--wrap=esp_lcd_panel_io_tx_param"', (FW / "CMakeLists.txt").read_text())
         f = (FW / "flushwatch.c").read_text()
         self.assertIn("if (s_lvgl && xTaskGetCurrentTaskHandle() != s_lvgl && s_done_seq != s_seq)", f)
+
+
+class SplitLastStripSwitch(unittest.TestCase):
+    """16 Dec bottom-band test, off unless a build asks: the last strip goes as two windows."""
+    def test_off_and_wired(self):
+        k = (FW / "Kconfig.projbuild").read_text()
+        i = k.index("config PUFFS_SPLIT_LAST_STRIP")
+        self.assertIn("default n", k[i:i + 200])
+        f = (FW / "flushwatch.c").read_text()
+        self.assertIn("if (s_pieces_left > 0) { s_pieces_left--; return false; }", f)

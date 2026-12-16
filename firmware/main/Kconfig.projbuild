@@ -199,6 +199,10 @@ menu "Puffs keychain recorder"
                 in real use (replies streaming word by word, voice asks, a full afternoon) the
                 beta build showed overlapping bubbles and restarted once, and none of that was
                 in the test runs. Turn on only in a build that is then run with real replies.
+        config PUFFS_SPLIT_LAST_STRIP
+            bool "Bottom-band test: the frame's last strip goes as two windows"
+            default n
+
         config PUFFS_LAST_WINDOW_PAST_EDGE
             bool "Bottom-band test 2: the frame's last strip goes 2 rows past LVGL's edge"
             default y
