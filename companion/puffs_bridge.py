@@ -544,7 +544,8 @@ def weather_ask(question: str) -> bool:
 class Weather:
     """Open-Meteo when ~/.config/puffs/weather.json gives a rough location
     (owner, 10 Dec: the forecast for the weather card); otherwise Apple Weather
-    through the Shortcut. Refreshed every weather_minutes, and on a weather
+    through the Shortcut. Fetched on first need, never at startup; then
+    refreshed when stale (older than weather_minutes), and on a weather
     question when it's over 10 minutes old."""
 
     FRESH_FOR_QUESTION = 10 * 60
@@ -2252,14 +2253,7 @@ def main(argv=None) -> int:
     if cfg["weather_cmd"].startswith("shortcuts ") and not shutil.which("shortcuts"):
         log("weather: the 'shortcuts' command needs macOS 12 or later; weather is off")
         cfg["weather_cmd"] = ""
-    if TEST_ONLY:
-        pass   # no weather lookups for the test bridge
-    elif weather.open_meteo():
-        w = weather.refresh()
-        log("weather: Open-Meteo, " + (w["spoken"] if w else "unreachable for now"))
-    elif cfg["weather_cmd"]:
-        w = weather.refresh()
-        log("weather: " + (w["spoken"] if w else "no answer from the \"Puffs Weather\" Shortcut yet (see README)"))
+    # Weather is fetched on first need (the keychain's status poll or an ask, in the background via Weather.get(), or synchronously for a weather question via for_question()), never at startup.
     tools = None
     if cfg["brain"] == "api" and cfg["tools"]:
         tools = puffs_tools.Tools(cfg, lambda what, result: log_activity(cfg, what, result))
