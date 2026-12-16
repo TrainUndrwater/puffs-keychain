@@ -640,7 +640,7 @@ TOOL_DEFS = [
                                                   "whats_playing"]},
            "room": {"type": "string", "description": "A room name the user said, or empty for the current room"},
            "query": {"type": "string", "description": "For play_recent: the playlist or album name as said, else empty"},
-           "volume": {"type": "integer", "description": "For set_volume: 0-100, else 0"}},
+           "volume": {"type": "integer", "description": "For set_volume: 0-25 (Sonos is capped at 25%), else 0"}},
           ["action", "room", "query", "volume"]),
     _tool("confirm_watch", "Start a proposed watch (the user said yes), optionally with a new schedule.",
           {"id": S, "every": {"type": "string", "enum": ["15min", "hourly", "daily"]}}, ["id"]),

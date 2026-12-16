@@ -92,7 +92,7 @@ class Finger(unittest.TestCase):
         self.assertNotIn("nav_music_sheet", vol)
         self.assertIn("music_vol_drag(v_start, dx, lv_obj_get_width(s->pill))", vol)  # from where it was
         self.assertIn("v_now = pill_now(s);", d)                                       # from where it was, on the curve
-        self.assertIn("v_start = music_vol_to_pos(v_now);", d)
+        self.assertIn("v_start = music_vol_to_pos_cap(v_now, VOL_CAP);", d)
 
     def test_a_tap_on_the_volume_row_opens_the_panel(self):
         d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
@@ -1058,7 +1058,8 @@ static void hide(lv_obj_t *o, bool h) { o->hidden = h; }
 typedef struct { lv_obj_t *pill, *fill, *pct, *pct_d; bool pct_always; char room[40]; int vol; } slider_t;
 static lv_obj_t pill, fill, pct, pct_d;
 static slider_t s = { &pill, &fill, &pct, &pct_d, false, "", 0 };
-int music_vol_to_pos(int vol);
+int music_vol_to_pos_cap(int vol, int cap);
+#define VOL_CAP 25
 void make(int w, bool always) { pill.w = w; fill.w = 0; pill.outline = 0; s.pct_always = always; pct.hidden = pct_d.hidden = !always; }
 int fill_w(void) { return fill.w; }
 int ring(void) { return pill.outline; }
@@ -1095,13 +1096,15 @@ const char *pct_d_text(void) { return pct_d.text; }
         self.assertIn("lv_obj_set_style_clip_corner(s->pill, true, 0);", m)        # the pill's corners clip the fill
         self.assertIn("#define PILL_DARK 0x111111", self.SRC)
         L = self.L
-        # the fill sits at the volume's place on the curve (owner, 13 Dec 7:18 PM: half the travel for
-        # 0-20%): 20% is half the pill, 42% is 64% of it (179 px of 280; was 117 px on the straight line)
-        for v, w in ((0, 0), (20, 140), (42, 179), (100, 280), (130, 280), (-5, 0)):
+        # the fill sits at the volume's place on the curve, scaled to the 25% cap (owner, 13 Dec 7:18 PM:
+        # half the travel for the low part; 15 Dec: capped at 25): 5% is half the pill, 25% all of it,
+        # and a volume above the cap (set in the Sonos app) shows the pill full
+        for v, w in ((0, 0), (5, 140), (15, 210), (25, 280), (42, 280), (130, 280), (-5, 0)):
             L.make(280, False); L.show(v)
             self.assertEqual(L.fill_w(), w)
         L.make(280, False); L.show(42)
         self.assertEqual(L.now(), 42)                                            # the real volume, as shown
+        self.assertEqual(L.pct_text(), b"42%")
         self.assertEqual(L.pct_text(), L.pct_d_text())                           # both tones say the same
 
     def test_percent_only_while_dragging(self):
@@ -1311,9 +1314,9 @@ class VolumeCurve(unittest.TestCase):
 
     def test_wired_in(self):
         m = (FW / "music.c").read_text()
-        self.assertIn("int v = v_now = music_pos_to_vol(music_vol_drag(v_start, dx, lv_obj_get_width(s->pill)));", m)
-        self.assertIn("v_start = music_vol_to_pos(v_now);", m)
-        self.assertIn("lv_obj_set_width(s->fill, lv_obj_get_style_width(s->pill, 0) * music_vol_to_pos(v) / 100);", m)
+        self.assertIn("int v = v_now = music_pos_to_vol_cap(pos, VOL_CAP);", m)   # the curve, scaled to the cap (15 Dec)
+        self.assertIn("v_start = music_vol_to_pos_cap(v_now, VOL_CAP);", m)
+        self.assertIn("lv_obj_set_width(s->fill, lv_obj_get_style_width(s->pill, 0) * music_vol_to_pos_cap(v, VOL_CAP) / 100);", m)
         self.assertNotIn("audio_volume_floor", m)  # the keychain's 10% floor is not applied to Sonos
 
 

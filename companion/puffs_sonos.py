@@ -389,6 +389,10 @@ def crop_center(px: list, n: int, size: int) -> list:
 ART_TIMEOUT = 10.0   # the speaker may fetch a streaming service's picture first
 ART_RETRY = 60.0     # a picture that failed isn't asked for again for a minute
 ART_SIZES = {"220": (220, 0, 1.0), "176": (176, 0, 1.0), "140": (140, 0, 1.0), "92": (92, 0, 1.0), "80": (80, 0, 1.0), "64": (64, 0, 1.0), "bg": (156, 8, 0.42)}   # bg: blurred (shrunk to 8, then BG_BLUR), dimmed, made screen-sized on the keychain
+# Sonos volume is capped from the keychain and the bridge (owner, 15 Dec: "cap the volume at 25%",
+# after a guest turned it all the way up). Every volume sent goes through vol_clamp right before
+# the speaker call. The local config's sonos_volume_max can lower it, never raise it.
+SONOS_VOL_MAX = 25
 BG_BLUR = 7   # box radius, 3 passes, at 156 px (owner, 11 Dec 12:33: "more blurry")
 
 
@@ -652,6 +656,17 @@ class Sonos:
             self.art_urls[k] = urls
         return k
 
+    def vol_max(self) -> int:
+        """The cap: SONOS_VOL_MAX, or the config's sonos_volume_max when that's lower (never higher)."""
+        try:
+            want = int(self.cfg.get("sonos_volume_max", SONOS_VOL_MAX))
+        except (TypeError, ValueError):
+            want = SONOS_VOL_MAX
+        return max(1, min(SONOS_VOL_MAX, want))
+
+    def vol_clamp(self, v) -> int:
+        return max(0, min(self.vol_max(), int(v)))
+
     def volume(self, z: dict) -> int:
         try:
             c = self.coordinator(z)
@@ -701,7 +716,7 @@ class Sonos:
         m = self.zone(name)
         if not m:
             raise SonosError(f"no room called {name}")
-        v = max(0, min(100, int(v)))
+        v = self.vol_clamp(v)   # the cap, right before the speaker call
         self.soap(m["ip"], "RenderingControl", "SetVolume", [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", v)])
         return v
 
@@ -1029,7 +1044,7 @@ class Sonos:
         self.play_entry(recent[0], z)
 
     def set_volume(self, z: dict, v: int):
-        v = max(0, min(100, int(v)))
+        v = self.vol_clamp(v)   # the cap, right before the speaker call (the group's too)
         c = self.coordinator(z)
         if len(self.group_names(z)) > 1:
             self.soap(c["ip"], "GroupRenderingControl", "SnapshotGroupVolume", [("InstanceID", 0)])
@@ -1082,7 +1097,9 @@ class Sonos:
         elif a in ("vol", "volume", "set_volume"):
             self.set_volume(z, int(value))
         elif a in ("volup", "volume_up", "louder"):
-            self.set_volume(z, self.volume(z) + int(value or 6))
+            cur = self.volume(z)
+            if cur < self.vol_max():   # louder stops at the cap; above it (the Sonos app) it's left alone
+                self.set_volume(z, cur + int(value or 6))
         elif a in ("voldown", "volume_down", "quieter"):
             self.set_volume(z, self.volume(z) - int(value or 6))
         elif a in ("shuffle", "shuffle_on", "shuffle_off"):
@@ -1322,7 +1339,8 @@ class Sonos:
     # ---- for the keychain
     def summary(self) -> dict:
         now = self.now_playing()
-        return {"now": now, "rooms": self.rooms(), "everywhere": self.everywhere(), "any_playing": self.any_playing()}
+        return {"now": now, "rooms": self.rooms(), "everywhere": self.everywhere(), "any_playing": self.any_playing(),
+                "volume_max": self.vol_max()}
 
     def art_for_url(self, url: str) -> str:
         """The keychain talking to the speakers itself sends their picture link. Only a link

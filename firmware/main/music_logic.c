@@ -246,16 +246,24 @@ int music_vol_drag(int v_start, int dx, int track_w)
 
 // Volume on a curve (owner, 13 Dec 7:18 PM: most listening is under 20%, rarely past 25-30): the
 // first half of a slider's travel is 0-20%, the second half 20-100%. pos and vol both 0..100.
-int music_pos_to_vol(int pos)
+int music_pos_to_vol_cap(int pos, int cap)
 {
+    cap = cap < 1 ? 1 : cap > 100 ? 100 : cap;
     pos = pos < 0 ? 0 : pos > 100 ? 100 : pos;
-    return pos <= 50 ? (pos * 20 + 25) / 50 : 20 + ((pos - 50) * 80 + 25) / 50;
+    int knee = cap / 5;
+    if (knee < 1 || cap - knee < 1) return (pos * cap + 50) / 100;   // a tiny cap: straight
+    return pos <= 50 ? (pos * knee + 25) / 50 : knee + ((pos - 50) * (cap - knee) + 25) / 50;
 }
-int music_vol_to_pos(int vol)
+int music_vol_to_pos_cap(int vol, int cap)
 {
-    vol = vol < 0 ? 0 : vol > 100 ? 100 : vol;
-    return vol <= 20 ? (vol * 50 + 10) / 20 : 50 + ((vol - 20) * 50 + 40) / 80;
+    cap = cap < 1 ? 1 : cap > 100 ? 100 : cap;
+    vol = vol < 0 ? 0 : vol > cap ? cap : vol;
+    int knee = cap / 5;
+    if (knee < 1 || cap - knee < 1) return (vol * 100 + cap / 2) / cap;
+    return vol <= knee ? (vol * 50 + knee / 2) / knee : 50 + ((vol - knee) * 50 + (cap - knee) / 2) / (cap - knee);
 }
+int music_pos_to_vol(int pos) { return music_pos_to_vol_cap(pos, 100); }
+int music_vol_to_pos(int vol) { return music_vol_to_pos_cap(vol, 100); }
 
 bool music_bands_fit(size_t free_total, size_t need, size_t floor)
 {

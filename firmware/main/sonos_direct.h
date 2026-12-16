@@ -28,3 +28,4 @@ bool sd_nothing_loaded(void);     // the last Play found nothing to play (empty 
 bool sd_refused(void);            // the last request was answered with a refusal (not just unreachable)
 void sd_learn(const char *const *ips, int n);       // addresses the bridge knows (when it's up)
 bool sd_heap_ok(void);          // internal RAM above the floor: safe to open a socket
+void sd_set_vol_cap(int cap);   // the bridge's volume cap, when it's lower than SONOS_VOL_MAX

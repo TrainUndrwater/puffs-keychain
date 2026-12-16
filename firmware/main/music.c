@@ -105,6 +105,8 @@ static bool home_open_wanted(void);
 static void snooze_what(char *w, size_t n);
 static bool playing_now(void);
 static int64_t s_paused_since = -1;   // when the chosen group paused (-1: playing or stopped)
+static int s_vol_cap;   // the bridge's Sonos volume cap if lower ("volume_max"); 0: SONOS_VOL_MAX
+#define VOL_CAP sp_vol_cap(s_vol_cap)
 static volatile bool s_vol_held;  // the volume slider is under a finger: no refresh under it
 static volatile bool vp_open_flag; // the Volume panel is up: ask each speaker's own volume too
 
@@ -271,6 +273,10 @@ static bool parse_summary(const char *buf)
         s_d->everywhere = cJSON_IsTrue(JS(j, "everywhere"));
     }
     s_d->any_playing = cJSON_IsTrue(JS(j, "any_playing")) || (now && !strcmp(s_d->now.state, "playing"));
+    if (cJSON_IsNumber(JS(j, "volume_max"))) {   // the Mac's cap (config sonos_volume_max): only ever lower
+        s_vol_cap = JS(j, "volume_max")->valueint;
+        sd_set_vol_cap(s_vol_cap);
+    }
     const cJSON *hosts = JS(j, "hosts");   // the speakers the Mac knows: the keychain asks them itself from now on
     if (cJSON_IsArray(hosts)) {
         const char *ips[16];
@@ -1042,7 +1048,7 @@ static void pill_show(slider_t *s, int v)   // v: the real volume 0..100; the fi
 {
     v = v < 0 ? 0 : v > 100 ? 100 : v;
     s->vol = v;
-    lv_obj_set_width(s->fill, lv_obj_get_style_width(s->pill, 0) * music_vol_to_pos(v) / 100);
+    lv_obj_set_width(s->fill, lv_obj_get_style_width(s->pill, 0) * music_vol_to_pos_cap(v, VOL_CAP) / 100);   // full past the cap
     char b[8];
     snprintf(b, sizeof(b), "%d%%", v);
     set_text(s->pct, b);
@@ -1310,6 +1316,7 @@ static void vp_refresh(void)   // new numbers from the bridge, without rebuildin
 // a volume to the bridge: "" = the group (keeps each speaker's share), else one speaker
 static void send_volume(const char *room, int v)
 {
+    v = sp_vol_clamp(v, s_vol_cap);   // the cap (owner, 15 Dec); sonos_direct and the bridge clamp again
     char b[8];
     snprintf(b, sizeof(b), "%d", v);
     if (*room) post_job(J_SVOL, b, room);
@@ -1579,7 +1586,7 @@ static void drag_tick(lv_timer_t *t)
 {
     (void)t;
     static int mode = D_NONE, start_page, sl;   // sl: the slider row under the finger (-1 = the Controls row)
-    static int v_start, v_now;
+    static int v_start, v_now, v_begin;   // v_begin: the volume when the finger took it
     static lv_point_t p0;
     static float off0;
     static int64_t sent_at;
@@ -1615,11 +1622,13 @@ static void drag_tick(lv_timer_t *t)
         int dx = p.x - p0.x, dy = p.y - p0.y;
         if (mode == D_VOL) {
             slider_t *s = sl == -1 ? &s_vsl : &s_sl[sl];
-            int v = v_now = music_pos_to_vol(music_vol_drag(v_start, dx, lv_obj_get_width(s->pill)));   // moved along the curve
+            int pos = music_vol_drag(v_start, dx, lv_obj_get_width(s->pill));
+            int v = v_now = music_pos_to_vol_cap(pos, VOL_CAP);   // moved along the curve, 0..the cap
+            if (v_begin > VOL_CAP && pos >= 100) v = v_now = v_begin;   // above the cap (the Sonos app): left alone till dragged down
             pill_show(s, v);
             if (sl == -1 || !*s->room) s_d->now.volume = v;
             if (sl >= 0 && *s->room && s_nsl > 1) vp_master_follow();   // "All speakers" moves along live
-            if (now_ms() - sent_at > 300) {   // live, a few times a second
+            if (v != v_begin && now_ms() - sent_at > 300) {   // live, a few times a second
                 sent_at = now_ms();
                 send_volume(sl == -1 ? "" : s_sl[sl].room, v);
             }
@@ -1633,7 +1642,8 @@ static void drag_tick(lv_timer_t *t)
                 mode = D_VOL;
                 s_vol_held = true;
                 v_now = pill_now(s);
-                v_start = music_vol_to_pos(v_now);   // the drag runs in slider travel (the curve)
+                v_begin = v_now;
+                v_start = music_vol_to_pos_cap(v_now, VOL_CAP);   // the drag runs in slider travel (the curve)
                 pill_held(s, true);   // the ring and its percent while the finger is on it
                 s_swiped = true;
                 ui_press_cancel();
@@ -1689,7 +1699,7 @@ static void drag_tick(lv_timer_t *t)
         if (sl == -1 && !vp_open()) vp_show(true, 0);                   // the Controls volume row: the Volume panel
         else if (vp_open() && hit(s_vp_title, p, 12)) vp_show(false, 0);  // the "Volume" title: closes it
     } else if (mode == D_VOL) {
-        send_volume(sl == -1 ? "" : s_sl[sl].room, v_now);
+        if (v_now != v_begin) send_volume(sl == -1 ? "" : s_sl[sl].room, v_now);   // never just for a touch
         pill_held(sl == -1 ? &s_vsl : &s_sl[sl], false);
         s_vol_held = false;
     } else if (mode == D_PAGE) {

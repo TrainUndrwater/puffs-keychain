@@ -528,9 +528,11 @@ bool sd_select(const char *name)
 const char *sd_room(void) { const sp_zone_t *z = room(); return z ? z->name : s_room; }
 bool sd_refused(void) { return s_err[0] != 0; }
 
+static int s_vol_cap;   // the bridge's cap, if lower (sd_set_vol_cap); 0: SONOS_VOL_MAX
+void sd_set_vol_cap(int cap) { s_vol_cap = cap; }
 static bool set_volume(const sp_zone_t *z, int v)
 {
-    v = v < 0 ? 0 : v > 100 ? 100 : v;
+    v = sp_vol_clamp(v, s_vol_cap);   // the cap, right before the speaker call (owner, 15 Dec)
     char a[96];
     if (group_size(z) > 1) {   // the group's volume: every speaker keeps its share
         const sp_zone_t *c = coord_of(z);
@@ -581,7 +583,7 @@ bool sd_svol(const char *name, int v)
     if (!m) return false;
     char a[96];
     snprintf(a, sizeof(a), "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>%d</DesiredVolume>",
-             v < 0 ? 0 : v > 100 ? 100 : v);
+             sp_vol_clamp(v, s_vol_cap));   // the cap (owner, 15 Dec)
     return soap(m->ip, &RC, "SetVolume", a, 2000);
 }
 

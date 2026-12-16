@@ -78,3 +78,10 @@ bool sp_is_ip(const char *s);
 bool sd_group_settled(bool joining, const char *room_coord, const char *room_uuid, const char *music_coord);
 // Does a room whose group leader is coord still follow leader_uuid?
 bool sd_follows(const char *coord, const char *leader_uuid);
+
+// Sonos volume is capped from the keychain (owner, 15 Dec: "cap the volume at 25%", after a guest
+// turned it all the way up). Every volume the keychain sends goes through sp_vol_clamp right before
+// the speaker call. cap: the bridge's own (it may be lower, never higher); <= 0 means SONOS_VOL_MAX.
+#define SONOS_VOL_MAX 25
+int sp_vol_cap(int cap);                 // min(SONOS_VOL_MAX, cap), at least 1
+int sp_vol_clamp(int v, int cap);        // 0 .. sp_vol_cap(cap)

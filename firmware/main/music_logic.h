@@ -64,3 +64,7 @@ int music_vol_drag(int v_start, int dx, int track_w);
 // the slider's curve: half its travel for 0-20%, half for 20-100% (pos, vol 0..100)
 int music_pos_to_vol(int pos);
 int music_vol_to_pos(int vol);
+// the same curve's shape scaled to a cap (owner, 15 Dec: Sonos capped at 25%): the full travel is
+// 0..cap, the knee at cap/5; a volume above the cap (set in the Sonos app) sits at the end
+int music_pos_to_vol_cap(int pos, int cap);
+int music_vol_to_pos_cap(int vol, int cap);

@@ -240,10 +240,10 @@ class Controls(Base):
         self.assertIn("Next", self.fake.actions("10.9.9.11"))
 
     def test_volume_set_up_down_clamped(self):
-        self.assertEqual(self.s.act("vol", "55")["volume"], 55)
-        self.assertEqual(self.s.act("volume_up")["volume"], 61)
+        self.assertEqual(self.s.act("vol", "15")["volume"], 15)
+        self.assertEqual(self.s.act("volume_up")["volume"], 21)
         self.assertEqual(self.s.act("volume_down", 100)["volume"], 0)
-        self.assertEqual(self.s.act("vol", "300")["volume"], 100)
+        self.assertEqual(self.s.act("vol", "300")["volume"], 25)   # the cap (owner, 15 Dec)
 
     def test_shuffle_and_repeat_modes(self):
         now = self.s.act("shuffle", "1")
@@ -680,8 +680,8 @@ class Volumes(Base):
     def test_one_speaker_alone(self):
         self.s.select("Living Room")
         self.s.toggle_room("Kitchen")
-        self.s.speaker_volume("Kitchen", 64)
-        self.assertEqual(self.fake.vol, {"10.9.9.11": 64, "10.9.9.12": 30})
+        self.s.speaker_volume("Kitchen", 14)
+        self.assertEqual(self.fake.vol, {"10.9.9.11": 14, "10.9.9.12": 30})
         with self.assertRaises(ps.SonosError):
             self.s.speaker_volume("Garage", 10)
 
@@ -1006,3 +1006,73 @@ class NotMusic(Base):
         self.assertFalse(ps.is_music("x-rincon-stream:RINCON_L"))       # line-in
         self.assertFalse(ps.is_music("x-sonos-htastream:RINCON_L:spdif"))
         self.assertFalse(ps.is_music("", ""))
+
+
+class VolumeCap(Base):
+    """Owner, 15 Dec: "cap the volume at 25% for Sonos" (a guest turned it all the way up). Every
+    volume the bridge sends is clamped right before the speaker call. Fake speakers only."""
+    def sent(self):
+        return [int(a["DesiredVolume"]) for _, act, a in self.fake.calls if act in ("SetVolume", "SetGroupVolume")]
+
+    def test_set_volume_clamps(self):
+        self.s.select("Living Room")
+        self.fake.calls.clear()
+        self.s.act("vol", 30)
+        self.s.act("set_volume", 100)
+        self.s.act("vol", 12)
+        self.assertEqual(self.sent(), [25, 25, 12])
+
+    def test_group_volume_clamps(self):
+        self.s.select("Living Room")
+        self.s.toggle_room("Kitchen")
+        self.fake.calls.clear()
+        self.s.act("vol", 80)
+        self.assertIn("SetGroupVolume", self.fake.actions())
+        self.assertEqual(self.sent(), [25])
+
+    def test_one_speaker_clamps(self):
+        self.fake.calls.clear()
+        self.assertEqual(self.s.speaker_volume("Kitchen", 90), 25)
+        self.assertEqual(self.sent(), [25])
+
+    def test_relative_steps_stop_at_the_cap(self):
+        self.s.select("Living Room")
+        self.s.act("vol", 22)
+        self.fake.calls.clear()
+        self.s.act("volup", 6)
+        self.assertEqual(self.sent(), [25])
+        self.fake.calls.clear()
+        self.s.act("volup", 6)          # already at the cap: nothing sent
+        self.assertEqual(self.sent(), [])
+
+    def test_above_the_cap_is_left_alone_by_louder(self):
+        self.s.select("Living Room")
+        for ip in self.fake.vol:
+            self.fake.vol[ip] = 60      # set in the Sonos app
+        self.fake.calls.clear()
+        self.s.act("louder")
+        self.assertEqual(self.sent(), [])
+        self.s.act("quieter")           # quieter brings it to the cap at most
+        self.assertEqual(self.sent(), [25])
+
+    def test_config_can_lower_never_raise(self):
+        self.s.cfg["sonos_volume_max"] = 15
+        self.assertEqual(self.s.vol_max(), 15)
+        self.s.cfg["sonos_volume_max"] = 80
+        self.assertEqual(self.s.vol_max(), 25)
+        self.s.cfg["sonos_volume_max"] = "x"
+        self.assertEqual(self.s.vol_max(), 25)
+        self.s.cfg["sonos_volume_max"] = 15
+        self.fake.calls.clear()
+        self.s.speaker_volume("Kitchen", 20)
+        self.assertEqual(self.sent(), [15])
+
+    def test_the_keychain_is_told_the_cap(self):
+        self.s.cfg["sonos_volume_max"] = 18
+        self.assertEqual(self.s.summary()["volume_max"], 18)
+
+    def test_every_speaker_call_is_clamped(self):
+        src = (Path(ps.__file__)).read_text()
+        n_calls = src.count('"SetVolume"') + src.count('"SetGroupVolume"')
+        self.assertEqual(n_calls, 3)    # speaker_volume, set_volume (group and one): each after vol_clamp
+        self.assertEqual(src.count("v = self.vol_clamp(v)"), 2)
