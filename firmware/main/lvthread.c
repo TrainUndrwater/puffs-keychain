@@ -8,7 +8,6 @@
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
 #include "lvgl.h"
-#include "src/osal/lv_os_private.h"
 
 lv_result_t __real_lv_thread_init(lv_thread_t *t, const char *const name, lv_thread_prio_t prio,
                                   void (*fn)(void *), size_t stack, void *arg);
