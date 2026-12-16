@@ -123,3 +123,20 @@ void flushwatch_bottom_log(const char *why)
     }
     ESP_LOGI(TAG, "%s: last windows reaching rows 440-465 (x1,y1-x2,y2 excl.):%s", why, k ? out : " none");
 }
+
+// Bottom band (16 Dec, from Meta's gadget SDK, which never sends a panel command while a band
+// is on the wire): a command from any task but LVGL's (brightness, idle mode, sleep) first waits
+// until LVGL's last strip has gone out. LVGL lets go of the display lock with the frame's last
+// strip still being sent, which is the strip that goes stale on the glass.
+esp_err_t __real_esp_lcd_panel_io_tx_param(esp_lcd_panel_io_handle_t io, int cmd, const void *param, size_t size);
+static volatile uint32_t s_cmd_waited;
+esp_err_t __wrap_esp_lcd_panel_io_tx_param(esp_lcd_panel_io_handle_t io, int cmd, const void *param, size_t size)
+{
+    if (s_lvgl && xTaskGetCurrentTaskHandle() != s_lvgl && s_done_seq != s_seq) {
+        s_cmd_waited++;
+        for (int i = 0; i < 50 && s_done_seq != s_seq; i++) vTaskDelay(1);
+        static int said;
+        if (said < 3 || s_cmd_waited % 100 == 0) { said++; ESP_LOGI(TAG, "panel command 0x%x waited for the last strip (%u times)", (cmd >> 8) & 0xFF, (unsigned)s_cmd_waited); }
+    }
+    return __real_esp_lcd_panel_io_tx_param(io, cmd, param, size);
+}

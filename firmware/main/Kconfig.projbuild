@@ -215,7 +215,7 @@ menu "Puffs keychain recorder"
             default n
         config PUFFS_LCD_PCLK_MHZ
             int "Screen QSPI clock (MHz)"
-            default 80
+            default 40
             range 20 80
             help
                 Waveshare uses 40. 80 halves the time to send a frame.

@@ -53,7 +53,7 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lv_adapter_regi
 # lockwatch.c notes who holds the display lock (freeze restarts on battery, 13 Dec).
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=bsp_display_lock" "-Wl,--wrap=bsp_display_unlock")
 # flushwatch.c watches the display's sending: failed writes, a lost "sent", layers without memory.
-target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_panel_draw_bitmap" "-Wl,--wrap=esp_lcd_panel_io_register_event_callbacks" "-Wl,--wrap=lv_draw_layer_alloc_buf")
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_panel_draw_bitmap" "-Wl,--wrap=esp_lcd_panel_io_tx_param" "-Wl,--wrap=esp_lcd_panel_io_register_event_callbacks" "-Wl,--wrap=lv_draw_layer_alloc_buf")
 # board.c also mounts the microSD card at 40 MHz instead of 20.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_vfs_fat_sdmmc_mount")
 

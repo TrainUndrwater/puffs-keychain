@@ -227,3 +227,19 @@ class LastWindowPastEdgeSwitch(unittest.TestCase):
         i = k.index("config PUFFS_LAST_WINDOW_PAST_EDGE")
         self.assertIn("default y", k[i:i + 200])
         self.assertIn("if (lvgl && y2 == 466 && x1 == 0 && x2 == 466", (FW / "flushwatch.c").read_text())
+
+
+class PanelClock40(unittest.TestCase):
+    """16 Dec: stale bottom band since the 8 Dec move to an 80 MHz panel link; Waveshare and Meta run it at 40."""
+    def test_default_40(self):
+        k = (FW / "Kconfig.projbuild").read_text()
+        i = k.index("config PUFFS_LCD_PCLK_MHZ")
+        self.assertIn("default 40", k[i:i + 200])
+
+
+class CommandsWaitForTheLastStrip(unittest.TestCase):
+    """16 Dec: panel commands from other tasks wait until LVGL's last strip has gone out."""
+    def test_wrapped(self):
+        self.assertIn('"-Wl,--wrap=esp_lcd_panel_io_tx_param"', (FW / "CMakeLists.txt").read_text())
+        f = (FW / "flushwatch.c").read_text()
+        self.assertIn("if (s_lvgl && xTaskGetCurrentTaskHandle() != s_lvgl && s_done_seq != s_seq)", f)
