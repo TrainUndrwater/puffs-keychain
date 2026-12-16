@@ -1246,12 +1246,18 @@ static void pal_layout(int32_t dx)
     // the picture nearest the middle (the biggest) over the others
     int front = 1, best = -1;
     for (int k = 0; k < 3; k++) if (s_slot_step[k] > best) { best = s_slot_step[k]; front = k; }
-    lv_obj_move_foreground(s_pal_none[front]);
-    lv_obj_move_foreground(s_pal_img[front]);
-    lv_obj_move_foreground(s_pal_check);
+    // only when the order changes: every reorder invalidates the whole row (466 x 466), and
+    // doing it each frame (the check went last, so the picture always "moved") redrew the
+    // full screen on every frame of a swipe (owner, 16 Dec: improve the switcher's fps)
+    int ci = lv_obj_get_index(s_pal_check);
+    if (lv_obj_get_index(s_pal_img[front]) != ci - 1 || lv_obj_get_index(s_pal_none[front]) != ci - 2) {
+        lv_obj_move_foreground(s_pal_none[front]);
+        lv_obj_move_foreground(s_pal_img[front]);
+        lv_obj_move_foreground(s_pal_check);
+    }
 }
 
-static void pal_slide_exec(void *o, int32_t v) { (void)o; pal_layout(v); }
+static void pal_slide_exec(void *o, int32_t v) { (void)o; s_anim_steps++; pal_layout(v); }
 
 // The row follows the finger 1:1; on release the flick is projected
 // (like the sheets) and the row glides on to the next pal or springs back.
@@ -1259,6 +1265,7 @@ static int s_pal_go;   // -1/0/+1: where the glide is heading
 static void pal_glide_done(lv_anim_t *a)
 {
     (void)a;
+    anim_clock_log("pals glide");   // frames per glide (owner, 16 Dec: the switcher's fps)
     if (s_pal_go) {
         s_pal_i = (s_pal_i + s_pal_go + PALS_N) % PALS_N;
         ESP_LOGI("nav", "pals: now %s", PAL_NAME[s_pal_i]);
@@ -1278,6 +1285,7 @@ static void pal_glide(int32_t from)
     lv_anim_set_duration(&a, s_pal_go ? 200 : 260);
     lv_anim_set_path_cb(&a, s_pal_go ? lv_anim_path_ease_out : lv_anim_path_overshoot);
     lv_anim_set_completed_cb(&a, pal_glide_done);
+    anim_clock_start();
     lv_anim_start(&a);
 }
 static void pals_swipe_cb(lv_event_t *e)
