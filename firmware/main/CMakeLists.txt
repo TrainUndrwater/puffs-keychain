@@ -68,7 +68,7 @@ endif()
 # every built-in-format font's letters come through glyph_cache.c (kept unpacked)
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=lv_font_get_bitmap_fmt_txt")
 # LVGL's draw threads get PSRAM stacks (lvthread.c): two of them since 16 Dec
-target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=lv_thread_init")
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=lv_thread_init" "-u __wrap_lv_thread_init")
 # a translate change moves its object at once instead of costing a layout pass (translate_fast.c)
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=lv_obj_set_style_translate_x" "-Wl,--wrap=lv_obj_set_style_translate_y")
 # measurement builds count layout passes (perf.c wraps lv_obj_update_layout)

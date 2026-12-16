@@ -13,7 +13,7 @@ class TwoDrawThreads(unittest.TestCase):
 
     def test_stacks_in_psram(self):
         cm = (FW / "main" / "CMakeLists.txt").read_text()
-        self.assertIn('"-Wl,--wrap=lv_thread_init"', cm)
+        self.assertIn('"-Wl,--wrap=lv_thread_init" "-u __wrap_lv_thread_init"', cm)
         self.assertIn('"lvthread.c"', cm)
         t = (FW / "main" / "lvthread.c").read_text()
         self.assertIn("tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS", t)
