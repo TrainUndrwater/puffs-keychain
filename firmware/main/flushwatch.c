@@ -12,6 +12,9 @@
 static const char *TAG = "flush";
 #define LATE_US 500000
 
+typedef struct { int16_t x1, y1, x2, y2; uint32_t seq; uint8_t err; } bottom_win_t;
+static bottom_win_t s_bot[8];
+static volatile uint32_t s_bot_n;
 static volatile uint32_t s_fail_row, s_fail_total, s_late, s_layer_fail;
 static volatile int64_t s_sent_at;          // when the LVGL task's strip went out (0: none waiting)
 static volatile uint32_t s_seq, s_done_seq; // strips sent / "sent" interrupts seen
@@ -63,6 +66,7 @@ esp_err_t __wrap_esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int x1, int
     lvgl = s_lvgl && xTaskGetCurrentTaskHandle() == s_lvgl;
     if (lvgl) { s_seq++; s_sent_at = esp_timer_get_time(); }
     esp_err_t e = __real_esp_lcd_panel_draw_bitmap(p, x1, y1, x2, y2, d);
+    if (lvgl && y2 > 440) s_bot[s_bot_n++ & 7] = (bottom_win_t){ x1, y1, x2, y2, s_seq, e != ESP_OK };
     if (e == ESP_OK) { s_fail_row = 0; return e; }
     if (lvgl) { s_sent_at = 0; s_done_seq = s_seq; }
     s_fail_total++;
@@ -93,4 +97,18 @@ void *__wrap_lv_draw_layer_alloc_buf(lv_layer_t *layer)
 flushwatch_counts_t flushwatch_counts(void)
 {
     return (flushwatch_counts_t){ s_fail_total, s_late, s_layer_fail };
+}
+
+void flushwatch_bottom_log(const char *why)
+{
+    char out[8 * 32 + 1];
+    int n = 0;
+    uint32_t k = s_bot_n, from = k > 8 ? k - 8 : 0;
+    out[0] = 0;
+    for (uint32_t i = from; i < k && n < (int)sizeof(out) - 32; i++) {
+        bottom_win_t w = s_bot[i & 7];
+        n += snprintf(out + n, sizeof(out) - n, " %d,%d-%d,%d%s%s", w.x1, w.y1, w.x2, w.y2, w.err ? " FAILED" : "",
+                      s_done_seq >= w.seq ? "" : " unfinished");
+    }
+    ESP_LOGI(TAG, "%s: last windows reaching rows 440-465 (x1,y1-x2,y2 excl.):%s", why, k ? out : " none");
 }

@@ -1700,6 +1700,8 @@ static void chat_after_repaint(lv_timer_t *t)
 {
     (void)t;
     fbtrace_rgb_log("chat scroll end, after the repaint");
+    extern void flushwatch_bottom_log(const char *why);
+    flushwatch_bottom_log("chat scroll end");
 }
 static void chat_scroll_cb(lv_event_t *e)
 {
