@@ -1194,3 +1194,22 @@ class ChatCard(Resume):
 
     def test_hms(self):
         self.assertEqual([ps.hms(t) for t in ("0:03:21", "1:00:00", "", "NOT_IMPLEMENTED")], [201, 3600, 0, 0])
+
+
+class CardEveryPath(Base):
+    """16 Dec photo: a card with only the old fields (a bridge not yet restarted). Every path that
+    makes a chat card makes it from ps.card, with cover, service, group and progress."""
+    def test_whats_playing_card_has_every_field(self):
+        self.s.select("Living Room")
+        self.s.toggle_room("Kitchen")
+        c = ps.card(self.s.now_playing())
+        for k in ("title", "artist", "svc", "rooms", "room", "art", "state", "pos", "dur"):
+            self.assertIn(k, c)
+        self.assertNotIn("line", c)
+        self.assertEqual(c["rooms"], "Living Room, Kitchen")
+
+    def test_both_paths_use_card(self):
+        b = (Path(ps.__file__).parent / "puffs_bridge.py").read_text()
+        self.assertIn("puffs_sonos.card(now) if now.get(\"ok\") and puffs_sonos.wants_card(action) else None", b)
+        t = (Path(ps.__file__).parent / "puffs_tools.py").read_text()
+        self.assertIn("puffs_sonos.card(now) if now.get(\"ok\") and puffs_sonos.wants_card(action) else None", t)

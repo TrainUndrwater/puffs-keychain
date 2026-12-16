@@ -377,7 +377,7 @@ static bool fetch_pic(const char *id, const char *size, int n, bool card)
 
 // The cover at another size the bridge serves, made n x n here once (13 Dec: a bridge not yet
 // restarted after 176 was added left Now playing blank). The bigger buffer is freed at once.
-static bool fetch_pic_scaled(const char *id, const char *size, int sn, int n)
+static bool fetch_pic_scaled(const char *id, const char *size, int sn, int n, bool card)
 {
     if (!*id) return false;
     char *src = heap_caps_malloc(sn * sn * 2 + 1, MALLOC_CAP_SPIRAM);
@@ -393,13 +393,46 @@ static bool fetch_pic_scaled(const char *id, const char *size, int sn, int n)
         int got = request(path, HTTP_METHOD_GET, src, sn * sn * 2 + 1, 6000);
         if (got == sn * sn * 2) {
             music_scale565((const uint16_t *)src, sn, dst, n);
-            ok = inbox_put(id, music_pic_key(id), n, dst, false);
+            ok = inbox_put(id, music_pic_key(id), n, dst, card);
             ESP_LOGI(TAG, "cover: %s px from the bridge, shown at %d", size, n);
         } else ESP_LOGW(TAG, "cover: no %s px either (%d bytes)", size, got);
     }
     heap_caps_free(src);
     if (!ok) heap_caps_free(dst);
     return ok;
+}
+
+// The chat card's covers (16 Dec: the card showed its note glyph). Each card asks once; one that
+// fails (the answer's stream still holds the Mac and the TLS memory, or the bridge has no 92 yet)
+// is asked again a few times, retries only once the answer is done, with the 220 shrunk as the
+// fallback, like Now playing. Worker task only.
+#define CC_WANT  4
+#define CC_TRIES 4
+static struct { char id[16]; int tries; int64_t at; } s_ccw[CC_WANT];
+static void cc_want(const char *id)
+{
+    if (!id || !*id || strlen(id) >= sizeof(s_ccw[0].id)) return;
+    int slot = 0;
+    for (int i = 0; i < CC_WANT; i++) {
+        if (!strcmp(s_ccw[i].id, id)) return;                  // already wanted
+        if (!*s_ccw[i].id) slot = i;
+    }
+    snprintf(s_ccw[slot].id, sizeof(s_ccw[slot].id), "%s", id);
+    s_ccw[slot].tries = 0;
+    s_ccw[slot].at = 0;
+}
+static void cc_fetch_due(void)   // one cover a pass
+{
+    int64_t t = now_ms();
+    for (int i = 0; i < CC_WANT; i++) {
+        if (!*s_ccw[i].id || t < s_ccw[i].at) continue;
+        if (s_ccw[i].tries && talk_busy()) continue;           // a retry waits for the answer to end
+        bool ok = fetch_pic(s_ccw[i].id, "92", CARD_N, true) || fetch_pic_scaled(s_ccw[i].id, "220", 220, CARD_N, true);
+        ESP_LOGI(TAG, "chat card: cover %s fetch %s (try %d)", s_ccw[i].id, ok ? "ok" : "fail", s_ccw[i].tries + 1);
+        if (ok || ++s_ccw[i].tries >= CC_TRIES) s_ccw[i].id[0] = 0;
+        else s_ccw[i].at = t + 4000LL * s_ccw[i].tries;
+        return;
+    }
 }
 
 // what the UI has (or is getting): the worker asks for each picture once. One that
@@ -517,6 +550,7 @@ static void worker(void *arg)
         bool got_job = xQueueReceive(s_q, &j, pdMS_TO_TICKS(250)) == pdTRUE;
         if (!sync_connected()) continue;   // the home Wi-Fi
         if (!set_up && storage_ready()) { sd_setup(); set_up = true; }
+        if (!got_job) cc_fetch_due();   // a chat card's cover still to come (Music open or not)
         char path[160], enc[100];
         if (got_job) {
             int n = -1;
@@ -609,8 +643,9 @@ static void worker(void *arg)
                 n = request(path, HTTP_METHOD_POST, buf, MBUF, 6000);
                 if (n > 0) parse_summary(buf);
                 break;
-            case J_CARD:
-                fetch_pic(j.v, "92", CARD_N, true);
+            case J_CARD:   // the chat card's cover: now, and again if that fails
+                cc_want(j.v);
+                cc_fetch_due();
                 break;
             }
             if (n <= 0 && j.k != J_CARD && j.k != J_WAKE && j.k != J_RECENTS)
@@ -643,7 +678,7 @@ static void worker(void *arg)
         if (*want && strcmp(want, s_have_art) && t >= s_art_retry) {
             snprintf(s_have_art, sizeof(s_have_art), "%s", want);
             // a bridge without 176 (not restarted since 13 Dec) still sends 220: shrunk here once
-            if (!fetch_pic(want, "176", ART_N, false) && !fetch_pic_scaled(want, "220", 220, ART_N)) {
+            if (!fetch_pic(want, "176", ART_N, false) && !fetch_pic_scaled(want, "220", 220, ART_N, false)) {
                 s_have_art[0] = 0;
                 s_art_retry = t + PIC_RETRY_MS;
             }

@@ -220,7 +220,7 @@ class Pictures(unittest.TestCase):
         # 11 Dec: the playing track's picture failed, was asked for every pass, and the
         # Recent pictures were never asked for
         w = body(MUSIC, "static void worker(void *arg)")
-        self.assertIn('if (!fetch_pic(want, "176", ART_N, false) && !fetch_pic_scaled(want, "220", 220, ART_N)) {', w)
+        self.assertIn('if (!fetch_pic(want, "176", ART_N, false) && !fetch_pic_scaled(want, "220", 220, ART_N, false)) {', w)
         self.assertIn("t >= s_art_retry", w)
         self.assertIn("if (!*want || have || t < s_thumb_retry[i]) continue;", w)
 
@@ -1177,7 +1177,7 @@ class CoverFallback(unittest.TestCase):
 
     def test_wired_in_once(self):
         w = self.SRC[self.SRC.index("static void worker(void *arg)"):]
-        self.assertIn('if (!fetch_pic(want, "176", ART_N, false) && !fetch_pic_scaled(want, "220", 220, ART_N)) {', w)
+        self.assertIn('if (!fetch_pic(want, "176", ART_N, false) && !fetch_pic_scaled(want, "220", 220, ART_N, false)) {', w)
         f = self.SRC[self.SRC.index("static bool fetch_pic_scaled("):]
         f = f[:f.index("\n}\n")]
         self.assertIn("music_scale565((const uint16_t *)src, sn, dst, n);", f)   # once, in the worker
@@ -1341,7 +1341,7 @@ class ChatMusicCard(unittest.TestCase):
         for d in ("#define MC_H      120", "#define MC_INSET  14", "#define MC_COVER  CARD_N", "#define MC_GAP    16",
                   "#define MC_BTN    52", "#define MC_BAR    4", "#define MC_DOT    9", "#define CARD_N  92"):
             self.assertIn(d, s)
-        self.assertIn('fetch_pic(j.v, "92", CARD_N, true);', s)               # the 92 px art the Recent covers use
+        self.assertIn('fetch_pic(s_ccw[i].id, "92", CARD_N, true)', s)               # the 92 px art the Recent covers use
         self.assertIn("ui_card_create(parent, MC_W);", c)                     # the shared card
         self.assertIn("ui_card_set_height(c, MC_H);", c)
         self.assertIn("ui_card_set_lead(c, MC_INSET + MC_COVER + MC_GAP);", c)
@@ -1411,3 +1411,95 @@ class ChatCardCentred(unittest.TestCase):
         self.assertIn("kind == KIND_CARD ? CHAT_LIST_W", nav)   # the card's row spans the list
         self.assertIn("lv_obj_set_style_pad_left(s_chat_list, 0, 0);", nav)
         self.assertEqual((row - w) // 2 + w // 2, 233)
+
+
+class ChatCardCover(unittest.TestCase):
+    """16 Dec: the chat card showed its note glyph. Its cover is asked for whether Music is open or
+    not, asked again (after the answer) when that fails, falls back to the 220 shrunk to 92, and the
+    card's own copy is freed with the card."""
+    SRC = (FW / "music.c").read_text()
+    STUB = r"""
+#include <stdio.h>
+#include <string.h>
+#include <stdbool.h>
+#include <stdint.h>
+#define CARD_N 92
+#define TAG "t"
+#define ESP_LOGI(tag, fmt, ...) do { snprintf(last_log, sizeof(last_log), fmt, __VA_ARGS__); } while (0)
+char last_log[160];
+static int64_t clock_ms;
+static int64_t now_ms(void) { return clock_ms; }
+static bool busy;
+static bool talk_busy(void) { return busy; }
+static int ok92, ok220;
+char calls[400];
+static bool fetch_pic(const char *id, const char *size, int n, bool card)
+{ char b[64]; snprintf(b, sizeof(b), "%s:%s:%d:%d;", id, size, n, card); strcat(calls, b); return ok92; }
+static bool fetch_pic_scaled(const char *id, const char *size, int sn, int n, bool card)
+{ char b[64]; snprintf(b, sizeof(b), "%s:%s>%d:%d;", id, size, n, card); strcat(calls, b); return ok220; }
+void set(int a, int b, int bz, long long t) { ok92 = a; ok220 = b; busy = bz; clock_ms = t; calls[0] = 0; }
+const char *got(void) { return calls; }
+const char *log_line(void) { return last_log; }
+"""
+
+    @classmethod
+    def setUpClass(cls):
+        def fn(sig):
+            b = cls.SRC[cls.SRC.index(sig):]
+            return b[:b.index("\n}\n") + 3]
+        s = cls.SRC
+        defs = s[s.index("#define CC_WANT  4"):s.index("static void cc_want(")]
+        src = cls.STUB + defs + fn("static void cc_want(") + fn("static void cc_fetch_due(void)")
+        src += "void want(const char *id) { cc_want(id); }\nvoid due(void) { cc_fetch_due(); }\n"
+        cls.tmp = tempfile.TemporaryDirectory()
+        c, so = Path(cls.tmp.name) / "cc.c", Path(cls.tmp.name) / "cc.so"
+        c.write_text(src)
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(c)], check=True)
+        L = cls.L = ctypes.CDLL(str(so))
+        L.got.restype = L.log_line.restype = ctypes.c_char_p
+        L.set.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_longlong]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_fetched_with_music_closed(self):
+        L = self.L
+        L.set(1, 0, 0, 1000); L.want(b"abc"); L.due()
+        self.assertEqual(L.got(), b"abc:92:92:1;")                          # the 92, into the card's inbox
+        self.assertEqual(L.log_line(), b"chat card: cover abc fetch ok (try 1)")
+        L.set(1, 0, 0, 2000); L.due()
+        self.assertEqual(L.got(), b"")                                      # done: not asked again
+        w = self.SRC[self.SRC.index("static void worker(void *arg)"):]
+        w = w[:w.index("if (!s_open) continue;")]                         # before the "Music open" gate
+        self.assertIn("if (!got_job) cc_fetch_due();", w)
+        self.assertIn("cc_want(j.v);", w)
+
+    def test_fallback_and_retries(self):
+        L = self.L
+        L.set(0, 1, 0, 1000); L.want(b"f1"); L.due()
+        self.assertEqual(L.got(), b"f1:92:92:1;f1:220>92:1;")                # the 220 shrunk to 92
+        L.set(0, 0, 0, 1000); L.want(b"r1"); L.due()
+        self.assertIn(b"fetch fail (try 1)", L.log_line())
+        L.set(1, 0, 1, 9000); L.due()
+        self.assertEqual(L.got(), b"")                                      # a retry waits for the answer
+        L.set(1, 0, 0, 3000); L.due()
+        self.assertEqual(L.got(), b"")                                      # and for its time
+        L.set(1, 0, 0, 5000); L.due()
+        self.assertEqual(L.got(), b"r1:92:92:1;")
+        L.set(0, 0, 0, 0); L.want(b"g1")
+        for t in (0, 10000, 30000, 60000, 100000):
+            L.set(0, 0, 0, t); L.due()
+        L.set(1, 0, 0, 200000); L.due()
+        self.assertEqual(L.got(), b"")                                      # given up after 4 tries
+
+    def test_card_owns_and_frees_its_cover(self):
+        c = self.SRC[self.SRC.index("lv_obj_t *music_card_create("):]
+        c = c[:c.index("\n}\n")]
+        self.assertIn("lv_obj_add_event_cb(img, card_img_deleted, LV_EVENT_DELETE, cp);", c)   # gone with the row
+        d = self.SRC[self.SRC.index("static void card_img_deleted("):]
+        d = d[:d.index("\n}\n")]
+        self.assertIn("heap_caps_free(cp->px);", d)
+        self.assertIn("lv_image_cache_drop(&cp->dsc);", d)
+        t = self.SRC[self.SRC.index("static void take_pics(void)"):]
+        self.assertIn("memcpy(cp->px, p.px, CARD_N * CARD_N * 2);", t[:t.index("\n}\n")])   # its own copy
