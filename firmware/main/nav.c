@@ -1706,10 +1706,16 @@ static void chat_scroll_cb(lv_event_t *e)
     chat_touched();
     if (lv_event_get_code(e) == LV_EVENT_SCROLL_BEGIN) ESP_LOGI("nav", "chat scrolling");
     if (lv_event_get_code(e) == LV_EVENT_SCROLL_END) {
-        fbtrace_rgb_log("chat scroll end, before the repaint");
+        // at most one pair a second: a scripted scroll ends every step, and two 600-character
+        // lines a step held the LVGL task in the console (16 Dec profile: 69% in uart_tx_char)
+        static uint32_t said;
+        bool log = lv_tick_elaps(said) >= 1000;
+        if (log) { said = lv_tick_get(); fbtrace_rgb_log("chat scroll end, before the repaint"); }
         lv_obj_invalidate(lv_screen_active());   // the bottom strip too
-        lv_timer_t *t = lv_timer_create(chat_after_repaint, 150, NULL);
-        lv_timer_set_repeat_count(t, 1);
+        if (log) {
+            lv_timer_t *t = lv_timer_create(chat_after_repaint, 150, NULL);
+            lv_timer_set_repeat_count(t, 1);
+        }
     }
 }
 
