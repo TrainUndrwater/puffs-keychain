@@ -152,6 +152,8 @@ to promise (two draw units measured slower, 16 Dec).
 
 | When | Commit | What changed | Tests |
 |---|---|---|---|
+| 16 Dec 2:36 PM | dev (live conversation commit) (app only) | Live conversation: follow-up mic open 20 s after each answer (was 4.5 s); talk-over from d1ee366 included | preflash passed (gated script); boot clean; 43 FPS; internal RAM lowest 18 KB |
+| 16 Dec 2:41 PM | dev d1ee366 (app only) | Talk over the answer: ESP-SR echo canceller while the voice plays, barge-in by voice; capture stack 6 KB in PSRAM | preflash passed; boot clean; internal RAM lowest 17 KB. (An earlier flash of this build went out with one source-text test failing: the chain didn't stop. Fixed the test; flashes now go through a gated script.) |
 | 16 Dec 2:23 PM | dev 1f131d0 (app only) | Boot loop fixed: auto-rotate off (its display-lock hold in the motion task froze the screen and restarted it four times 2:17-2:19). Panel upright for good (the bottom-band cause was MADCTL MV; owner 1:59 "no lines"), picture turned in software to the old view; Meta's RAM/boot settings (Wi-Fi TX 8, MXIC OPI off, HW AES off, no PSRAM test); no 10 s full repaints; full redraw after a lost strip | preflash passed; boot clean; 45 s at 46-50 FPS, no freeze; internal RAM lowest 21 KB |
 | 16 Dec 2:10 PM | dev a021bd3 (app only) | Upright panel + software rotation + accelerometer auto-rotate | preflash passed; boot clean; later boot-looped on turns (fixed 2:23) |
 | 16 Dec 1:04 PM | dev 6aaeee2 + config/test-rotation0.cfg (app only) | Bottom-band test: panel upright as Meta runs it. Owner 1:59: band gone | preflash passed; boot clean |
