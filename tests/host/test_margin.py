@@ -58,7 +58,7 @@ class EveryControllerRowWritten(unittest.TestCase):
     """Coordinator ask, 13 Dec 1:30 PM: sweep every window the flush and the margin painter send,
     in controller addresses (the CO5300 driver adds the gap and sends RASET y_start..y_end-1),
     and check no row 0..479 is left unwritten and none is written past the end."""
-    GAP, LINES = 8, 24
+    GAP, LINES = 8, 36   # the shipped strip height (config/m5-talk.cfg, 16 Dec)
 
     def raset(self, y1, y2_incl):   # LVGL area rows -> the driver's RASET pair
         return y1 + self.GAP, (y2_incl + 1 + self.GAP) - 1

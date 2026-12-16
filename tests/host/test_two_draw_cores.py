@@ -40,3 +40,11 @@ class WakeWordOff(unittest.TestCase):
         i = nav.index('"Wake word"')
         self.assertIn("#if CONFIG_PUFFS_WAKE_WORD", nav[i - 300:i])   # no Settings row that does nothing
         self.assertIn("wake_feed(mono, FRAME_SAMPLES);   // no-op unless", (FW / "main" / "audio.c").read_text())
+
+
+class TallerStrips(unittest.TestCase):
+    """16 Dec: 36-line strips (chat scroll 52 -> 41 ms a frame) once the wake word's RAM was free."""
+    def test_36(self):
+        self.assertIn("\nCONFIG_PUFFS_LCD_BUF_LINES=36", (FW / "config" / "m5-talk.cfg").read_text())
+        m = (Path(__file__).resolve().parents[2] / "tests" / "host" / "test_margin.py").read_text()
+        self.assertIn("GAP, LINES = 8, 36", m)
