@@ -365,6 +365,15 @@ menu "Puffs keychain recorder"
                 Runs Espressif's WakeNet on the chip. Nothing is sent anywhere
                 until the word is heard. Pick the word under ESP Speech
                 Recognition > Load Multiple Wake Words (WakeNet9 or WakeNet10).
+        config PUFFS_CHAT_MAX
+            int "Chat exchanges kept on screen"
+            range 4 40
+            default 20
+            help
+                The newest this many exchanges are shown in chat (the saved file is cut by size
+                only). Lower for a measurement of chat's cost per row (16 Dec: 8 instead of 20
+                opened chat in 13 ms instead of 34, scrolling 1-3 ms a frame faster).
+
         config PUFFS_WAKE_CORE
             int "Core the wake-word listener runs on"
             depends on PUFFS_WAKE_WORD

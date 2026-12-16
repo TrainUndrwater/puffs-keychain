@@ -76,7 +76,7 @@ LV_FONT_DECLARE(inter_semibold_26);   // big, readable chat text
 #define T_TILE_SEL   0x4E4945
 #define T_INK        0x2A2724
 #define T_SOON       0x6E6963
-#define CHAT_MAX     20
+#define CHAT_MAX     CONFIG_PUFFS_CHAT_MAX
 #define CHAT_LIST_H  466      // the chat runs to the very bottom edge (owner, 10 Dec): content scrolls under the round glass
 #define CHAT_GRAB_Y  400      // the grabber's swipe zone floats over the bottom of it
 
@@ -1692,11 +1692,25 @@ static void chat_press_cb(lv_event_t *e)
     ESP_LOGI("nav", "chat press: can scroll %ld px up, %ld px down, %d exchanges",
              (long)lv_obj_get_scroll_top(s_chat_list), (long)lv_obj_get_scroll_bottom(s_chat_list), s_chat_count);
 }
+// the bottom-strip hunt (owner, 16 Dec 9:52: in chat "the bottom area ... isn't redrawing"): the
+// colour LVGL sent for rows 420-465 just before the scroll-end repaint and just after it. Blue after
+// the repaint: LVGL itself drew the bubble there; black or the bar while the glass shows blue: the
+// panel never took the strip.
+static void chat_after_repaint(lv_timer_t *t)
+{
+    (void)t;
+    fbtrace_rgb_log("chat scroll end, after the repaint");
+}
 static void chat_scroll_cb(lv_event_t *e)
 {
     chat_touched();
     if (lv_event_get_code(e) == LV_EVENT_SCROLL_BEGIN) ESP_LOGI("nav", "chat scrolling");
-    if (lv_event_get_code(e) == LV_EVENT_SCROLL_END) lv_obj_invalidate(lv_screen_active());   // the bottom strip too
+    if (lv_event_get_code(e) == LV_EVENT_SCROLL_END) {
+        fbtrace_rgb_log("chat scroll end, before the repaint");
+        lv_obj_invalidate(lv_screen_active());   // the bottom strip too
+        lv_timer_t *t = lv_timer_create(chat_after_repaint, 150, NULL);
+        lv_timer_set_repeat_count(t, 1);
+    }
 }
 
 static void chat_hint(void)

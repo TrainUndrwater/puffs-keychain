@@ -243,15 +243,41 @@ static void prof_add(prof_t *t, uint32_t a)
         if (t[i].a == a || !t[i].n) { t[i].a = a; t[i].n++; return; }
     }
 }
+// Since LV_OS_FREERTOS (54b15d6) the pixels are painted by LVGL's draw thread ("swdraw"), not
+// the lvgl task, and it may run on either core: it is sampled too, from the timer on core 0
+// and from a sampler task on core 1 (16 Dec), so a profile covers painting as well as bookkeeping.
+static TaskHandle_t s_prof_draw, s_prof_sampler;
+static volatile bool s_prof_on;
+static uint32_t s_prof_draw_n;
+static void prof_sample(TaskHandle_t t, bool draw)
+{
+    if (!t || eTaskGetState(t) != eReady) return;
+    const uint32_t *sp = *(const uint32_t **)t;   // pxTopOfStack: the saved frame (exit, pc, ps, a0, ...)
+    s_prof_run++;
+    if (draw) s_prof_draw_n++;
+    prof_add(s_prof[0], sp[1] & ~7u);
+    prof_add(s_prof[1], ((sp[3] & 0x3fffffffu) | 0x40000000u) & ~7u);
+}
+static portMUX_TYPE s_prof_mux = portMUX_INITIALIZER_UNLOCKED;
 static void prof_tick(void *arg)
 {
     (void)arg;
+    taskENTER_CRITICAL(&s_prof_mux);
     s_prof_all++;
-    if (eTaskGetState(s_prof_task) != eReady) return;
-    const uint32_t *sp = *(const uint32_t **)s_prof_task;   // pxTopOfStack: the saved frame (exit, pc, ps, a0, ...)
-    s_prof_run++;
-    prof_add(s_prof[0], sp[1] & ~7u);
-    prof_add(s_prof[1], ((sp[3] & 0x3fffffffu) | 0x40000000u) & ~7u);
+    prof_sample(s_prof_task, false);
+    prof_sample(s_prof_draw, true);
+    taskEXIT_CRITICAL(&s_prof_mux);
+}
+static void prof_sampler(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        vTaskDelay(1);
+        if (!s_prof_on) continue;
+        taskENTER_CRITICAL(&s_prof_mux);
+        prof_sample(s_prof_draw, true);
+        taskEXIT_CRITICAL(&s_prof_mux);
+    }
 }
 // How often a layout pass is asked for and by whom (the linker wraps lv_obj_update_layout in
 // measurement builds), how often the screen really was dirty, and how many objects it walks.
@@ -286,12 +312,16 @@ static void prof_cmd(bool on)
     if (!s_prof[0]) {
         s_prof[0] = heap_caps_calloc(2 * PROF_N, sizeof(prof_t), MALLOC_CAP_SPIRAM);
         s_prof_task = xTaskGetHandle("lvgl");
+        s_prof_draw = xTaskGetHandle("swdraw");
+        xTaskCreatePinnedToCore(prof_sampler, "prof1", 2048, NULL, configMAX_PRIORITIES - 2, &s_prof_sampler, 1);
         const esp_timer_create_args_t a = { .callback = prof_tick, .name = "prof" };
         if (!s_prof[0] || !s_prof_task || esp_timer_create(&a, &s_prof_t) != ESP_OK) { printf("PROF>failed\n"); return; }
         s_prof[1] = s_prof[0] + PROF_N;
     }
     esp_timer_stop(s_prof_t);
+    s_prof_on = on;
     if (on) {
+        s_prof_draw_n = 0;
         memset(s_prof[0], 0, 2 * PROF_N * sizeof(prof_t));
         s_prof_run = s_prof_all = 0;
         memset(s_lay, 0, sizeof(s_lay));
@@ -301,6 +331,7 @@ static void prof_cmd(bool on)
         return;
     }
     printf("PROF>total %u %u\n", (unsigned)s_prof_all, (unsigned)s_prof_run);
+    printf("PROF>layout samples in the draw thread: %u of %u\n", (unsigned)s_prof_draw_n, (unsigned)s_prof_run);
     for (int w = 0; w < 2; w++) {
         for (int i = 0; i < PROF_N; i++) {
             if (s_prof[w][i].n < 3) continue;
