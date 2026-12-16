@@ -51,10 +51,7 @@ CONFIG_LV_DEF_REFR_PERIOD=20
 CONFIG_LV_DRAW_SW_ASM_CUSTOM=y
 CONFIG_LV_DRAW_SW_ASM_CUSTOM_INCLUDE="puffs_blend.h"
 CONFIG_LV_OBJ_STYLE_CACHE=y
-# Two draw threads, one per core (owner, 16 Dec: "begin work on using both cores"): LVGL hands
-# them separate draw tasks of the same strip; the letter cache is locked for it (glyph_cache.c).
-# Back to 1 to undo. Each thread has its own 6 KB stack, in PSRAM (main/lvthread.c).
-CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2
+CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1
 # Cache the critter's soft glow (36 px shadow around a ~117 px radius body)
 # instead of recomputing it for every 50-line strip, every frame.
 # 0: the 25 KB shadow cache sat in internal RAM; only the drawn fallback critter casts a shadow

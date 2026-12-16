@@ -55,8 +55,8 @@ class FreezeDiag(unittest.TestCase):
         self.assertNotIn("\nCONFIG_LV_OS_NONE=y", d)
         self.assertGreaterEqual(int(re.search(r"\nCONFIG_LV_DRAW_THREAD_STACK_SIZE=(\d+)", d).group(1)), 6144)
         m = (M / "main.c").read_text()
-        # every draw thread (two since 16 Dec), found through LVGL's SW unit
-        self.assertIn("vTaskPrioritySet(sw[i], SWDRAW_PRIO);", m)
+        self.assertIn('xTaskGetHandle("swdraw");', m)
+        self.assertIn("vTaskPrioritySet(sw, SWDRAW_PRIO);", m)
         self.assertIn("swdraw stack left %u B of %u", m)
 
 

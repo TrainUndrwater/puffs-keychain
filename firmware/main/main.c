@@ -40,8 +40,6 @@
 #include "fbtrace.h"
 #include "lockwatch.h"
 #include "flushwatch.h"
-#include "src/core/lv_global.h"
-#include "src/draw/sw/lv_draw_sw_private.h"
 #include "esp_debug_helpers.h"
 #include "ui_card.h"   // perf_gap_bucket
 
@@ -104,32 +102,12 @@ static unsigned lvgl_stack_left(void)
     TaskHandle_t h = xTaskGetHandle("lvgl");
     return h ? (unsigned)uxTaskGetStackHighWaterMark(h) : 0;
 }
-// LVGL's draw threads (LV_OS_FREERTOS): the drawing itself runs on their stacks. One per
-// LV_DRAW_SW_DRAW_UNIT_CNT, all named "swdraw" (two since 16 Dec: one per core), so they
-// are found through LVGL's SW draw unit, not by name.
-static int swdraw_tasks(TaskHandle_t *out, int max)
-{
-    int n = 0;
-    for (lv_draw_unit_t *u = LV_GLOBAL_DEFAULT()->draw_info.unit_head; u; u = u->next) {
-        if (!u->name || strcmp(u->name, "SW")) continue;
-        lv_draw_sw_unit_t *sw = (lv_draw_sw_unit_t *)u;
-        for (int i = 0; i < LV_DRAW_SW_DRAW_UNIT_CNT && n < max; i++)
-            if (sw->thread_dscs[i].thread.xTaskHandle) out[n++] = sw->thread_dscs[i].thread.xTaskHandle;
-    }
-    return n;
-}
-// the least stack any of them has had left
+// LVGL's draw thread (LV_OS_FREERTOS): the drawing itself runs on its stack
 static unsigned swdraw_stack_left(void)
 {
-    static TaskHandle_t h[4];
-    static int n;
-    if (!n) n = swdraw_tasks(h, 4);
-    unsigned least = 0;
-    for (int i = 0; i < n; i++) {
-        unsigned w = (unsigned)uxTaskGetStackHighWaterMark(h[i]);
-        if (!i || w < least) least = w;
-    }
-    return least;
+    static TaskHandle_t h;
+    if (!h) h = xTaskGetHandle("swdraw");
+    return h ? (unsigned)uxTaskGetStackHighWaterMark(h) : 0;
 }
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 // The falling two notes ("beep boop"): the conversation is over. Once per
@@ -472,11 +450,9 @@ void app_main(void)
         // LVGL task, at 6, waits on it every frame; sprites, workers and Wi-Fi then preempt the
         // drawing (perf review, 13 Dec). Same priority as the LVGL task; capture (10) stays above.
         // (Back with LV_OS_FREERTOS after the freeze restarts on LV_OS_NONE, 13 Dec.)
-        TaskHandle_t sw[4];
-        int n = swdraw_tasks(sw, 4);
-        for (int i = 0; i < n; i++) vTaskPrioritySet(sw[i], SWDRAW_PRIO);
-        ESP_LOGI(TAG, "swdraw priority 6 on %d draw thread%s (LV_DRAW_SW_DRAW_UNIT_CNT %d)", n, n == 1 ? "" : "s",
-                 LV_DRAW_SW_DRAW_UNIT_CNT);
+        TaskHandle_t sw = xTaskGetHandle("swdraw");
+        if (sw) vTaskPrioritySet(sw, SWDRAW_PRIO);
+        ESP_LOGI(TAG, "swdraw priority %s", sw ? "6" : "unchanged: no task");
     }
     // The panel's memory holds noise (often white) until LVGL's first draw:
     // keep it dark until the first frame is on the glass (end of startup).
