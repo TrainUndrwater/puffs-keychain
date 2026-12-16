@@ -176,7 +176,7 @@ class TrailingWrite(unittest.TestCase):
 
     def test_wired_in_board(self):
         b = (FW / "board.c").read_text()
-        self.assertIn("if (changed && margin_on_change(&s_sched, esp_timer_get_time())) margins_write();", b)
+        self.assertIn("if (margin_on_change(&s_sched, esp_timer_get_time())) margins_write();", b)
         self.assertIn("if (margin_on_tick(&s_sched, esp_timer_get_time())) margins_write();", b)
         self.assertIn("lv_timer_create(margin_tick_cb, 50, NULL);", b)
         self.assertIn("margin_written(&s_sched, esp_timer_get_time());", b)
@@ -187,3 +187,15 @@ class TrailingWrite(unittest.TestCase):
         b = (FW / "board.c").read_text()
         self.assertIn("#define PROBE_SHOW_MS 60000", b)
         self.assertNotIn("board_margin_probe_show();", (FW / "main.c").read_text())
+
+
+class MarginsNeverMidFrame(unittest.TestCase):
+    """16 Dec: the bottom band went stale when the margins were written inside the last strip's
+    flush and ended with a display-on; now they follow the frame and wait with a NOP."""
+    def test_after_the_frame(self):
+        b = (FW / "board.c").read_text()
+        edge = b[b.index("static void edge_flush_cb"):b.index("static void edge_frame_end_cb")]
+        self.assertNotIn("margins_write()", edge)
+        self.assertIn("lv_display_add_event_cb(d, edge_frame_end_cb, LV_EVENT_REFR_READY, NULL);", b)
+        mw = b[b.index("static void margins_write"):b.index("void board_clear_margins")]
+        self.assertIn("(0x02u << 24) | (0x00u << 8)", mw)

@@ -90,7 +90,8 @@ bool board_margin_dirty(void) { return s_margin_dirty; }
 
 static uint16_t *s_edge;        // LVGL's rows 0 and 465 as last flushed (PSRAM), 2 x 466
 static uint16_t *s_mbuf[2];     // panel-ready 2-row windows: [0] from row 0, [1] from row 465
-static margin_sched_t s_sched;   // a changed edge row is written within 100 ms, never dropped
+static margin_sched_t s_sched;
+static bool s_edge_changed;      // an edge row changed in this frame   // a changed edge row is written within 100 ms, never dropped
 
 #if CONFIG_PUFFS_MARGIN_PROBE
 static bool s_probe = true;
@@ -130,7 +131,11 @@ static void margins_write(void)   // display lock held, or from the LVGL task's 
         if (s_probe && probe && k >= 0) px = probe + k * 466 * 2;
         esp_lcd_panel_draw_bitmap(s_rot_panel, 0, y, 466, y + 2, px);
     }
-    esp_lcd_panel_disp_on_off(s_rot_panel, true);   // waits for the writes above: the buffers are reused
+    // wait for the writes above (the buffers are reused) with a NOP, not DISPON: a display-on
+    // here was followed at once by the next strip's window, and the bottom band went stale
+    // whenever that was the frame's last strip (16 Dec: owner photos, log showed it sent)
+    if (s_lcd_io) esp_lcd_panel_io_tx_param(s_lcd_io, (0x02u << 24) | (0x00u << 8), NULL, 0);
+    else esp_lcd_panel_disp_on_off(s_rot_panel, true);
     esp_lcd_panel_set_gap(s_rot_panel, 0, g);
 }
 
@@ -161,7 +166,17 @@ static void edge_flush_cb(lv_event_t *e)
         size_t n = (size_t)(x2 - x1 + 1) * 2;
         if (memcmp(dst, src, n)) { memcpy(dst, src, n); changed = true; }
     }
-    if (changed && margin_on_change(&s_sched, esp_timer_get_time())) margins_write();
+    if (changed) s_edge_changed = true;   // written once the frame is sent (edge_frame_end_cb), never mid-frame
+}
+
+// the frame's last strip is queued: now the margins may follow it (16 Dec: writing them from
+// inside the last strip's flush, between LVGL's windows, left the bottom band stale)
+static void edge_frame_end_cb(lv_event_t *e)
+{
+    (void)e;
+    if (!s_edge_changed) return;
+    s_edge_changed = false;
+    if (margin_on_change(&s_sched, esp_timer_get_time())) margins_write();
 }
 
 // the trailing write: a change that came inside the 100 ms gap goes out once it has passed
@@ -377,6 +392,7 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
     if (d) ESP_LOGI(TAG, "even-aligned redraws: %s", esp_err_to_name(esp_lv_adapter_set_area_rounder_cb(d, round_even, NULL)));
 #if CONFIG_PUFFS_ROTATION != 0
     if (d) lv_display_add_event_cb(d, edge_flush_cb, LV_EVENT_FLUSH_START, NULL);   // the margins follow the edge rows
+    if (d) lv_display_add_event_cb(d, edge_frame_end_cb, LV_EVENT_REFR_READY, NULL);
     if (d) margin_timers_start(d);   // the trailing write
 #endif
     return d;
