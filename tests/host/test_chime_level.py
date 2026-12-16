@@ -33,3 +33,18 @@ class AskEndOnRecord(unittest.TestCase):
                     "live words stopped", "live words stalled"):
             self.assertIn(f'"{why}"', m)
         self.assertIn('storage_event("ask ended (BOOT let go): %u samples", (unsigned)n);', m)
+
+
+class FollowUpShowsAtTheChime(unittest.TestCase):
+    """Owner, 16 Dec 9:07 AM: a delay between the chime and the equalizer; every turn offers to listen."""
+    def test_arc_with_the_chime(self):
+        m = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "main.c").read_text()
+        self.assertIn("bool listen_ui = ready && hf_chimed && !(chat_hf_over && !home_hf);", m)
+        self.assertIn("nav_chat_handsfree(listen_ui && !home_hf);", m)
+        self.assertIn("(listen_ui_chat && nav_chat_open())) mood = MOOD_ASKING;", m)
+        self.assertIn("((home_listening || listen_ui_home) && now_ms() < home_conv_until)", m)
+
+    def test_every_turn_chimes(self):
+        m = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "main.c").read_text()
+        self.assertIn("bool quiet = false;", m)
+        self.assertNotIn("bool quiet = home_hf;", m)

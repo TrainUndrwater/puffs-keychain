@@ -560,6 +560,7 @@ void app_main(void)
     bool syncing = false;
     enum { TALK_IDLE, TALK_ASKING, TALK_WAITING, TALK_SPEAKING } talk = TALK_IDLE;
     bool home_listening = false;   // home follow-up window, mics open
+    bool listen_ui_home = false, listen_ui_chat = false;   // a follow-up's bars and arc: from its chime (the mic counts from +500 ms)
     bool chat_listening_now = false;   // Messages' mic is open for your turn (the arc shows, owner 9 Dec)
     bool ambient_before_talk = false;
     bool plugged = true;             // on USB power (shelf mode); assume so until read
@@ -1090,7 +1091,8 @@ void app_main(void)
         else if (watch_working())                mood = MOOD_WORKING;
         // the mic badge and bars only while a capture is really listening: an ask, or
         // the home follow-up window while it's still open (never the background mic)
-        else if (talk == TALK_ASKING || (home_listening && now_ms() < home_conv_until) || chat_listening_now) mood = MOOD_ASKING;
+        else if (talk == TALK_ASKING || ((home_listening || listen_ui_home) && now_ms() < home_conv_until) || chat_listening_now ||
+                 (listen_ui_chat && nav_chat_open())) mood = MOOD_ASKING;
         else if (talk == TALK_WAITING)           mood = MOOD_WORKING;   // on its laptop (owner, 9 Dec)
         else if (talk == TALK_SPEAKING)          mood = MOOD_TALKING;
         else if (audio_note_active())            mood = MOOD_NOTE;
@@ -1247,9 +1249,9 @@ void app_main(void)
             bool hf = ready && now_ms() > hf_after && !(chat_hf_over && !home_hf);
             if (hf && !hf_chimed) {
                 hf_chimed = true;
-                // Messages: every turn starts with the listening chime, just before the arc
-                // (owner, 11 Dec 6:09; was quiet after the first turn). Home's follow-ups stay quiet.
-                bool quiet = home_hf;
+                // every turn starts with the listening chime and the arc with it, at home too (owner,
+                // 16 Dec 9:07 AM: "every turn it should offer to listen"; Messages since 11 Dec 6:09)
+                bool quiet = false;
                 listening_began();
                 if (!quiet) audio_chime_loud(true);   // a new conversation: "I'm listening"
                 hf_after = now_ms() + (quiet ? 200 : audio_chime_settle_ms());   // the mics don't take the chime or the last word for you speaking
@@ -1279,7 +1281,13 @@ void app_main(void)
                 ESP_LOGI(TAG, "hands-free (Messages): no follow-up in the window, stopped listening (the chat stays open; voice count %d ms)",
                          audio_voice_run_ms());
             }
-            nav_chat_handsfree(hf && !home_hf);
+            // the arc and bars show with the chime, not when the mic opens 500 ms later (owner, 16 Dec
+            // 9:07 AM: "a delay in showing that equalizer": they waited for it and the turn ended
+            // on "What's"); the voice count still starts once the chime has rung out
+            bool listen_ui = ready && hf_chimed && !(chat_hf_over && !home_hf);
+            listen_ui_home = listen_ui && home_hf;
+            listen_ui_chat = listen_ui && !home_hf;
+            nav_chat_handsfree(listen_ui && !home_hf);
             {   // Messages was listening and you swiped it away: the falling "stopped" beep (owner, 9 Dec)
                 static bool chat_listening;
                 bool now_listening = hf && !home_hf;
