@@ -561,7 +561,9 @@ TOOL_DEFS = [
           "and sign-off.",
           {"name": {"type": "string", "description": "Short name for this draft, e.g. 'reply to Dana about Friday'. "
                                                      "Reuse it for every revision."},
-           "to": {"type": "array", "items": S, "description": "Email addresses, if known"},
+           "to": {"type": "array", "items": S, "description": "Email addresses already in the context or in "
+                                                                "an email you read. Never search just to fill "
+                                                                "this: leave it out instead."},
            "account": {"type": "string", "description": "Which of the user's mail accounts it's from (name or "
                                                         "address). Leave out for the default, or to keep a "
                                                         "revised draft where it is."},
@@ -1044,8 +1046,8 @@ class Tools:
         unknown = [a for a in to if a.lower() not in seen]
         to = [a for a in to if a.lower() in seen]
         if unknown and not to:
-            raise ToolError("Not saved: that address isn't in the user's mail or notes. Find the person with "
-                            "mail_search (their name) first; if more than one person matches, ask which one.")
+            raise ToolError("Not saved: that address isn't in the user's mail or notes. Save it again now "
+                            "without 'to' and say who it's for; the user adds the address when they send it.")
         path = f"Drafts/{slugify(self._str(name, 'name'))}.md"
         files = self.actions or self.files
         old = parse_draft(files.read(path)) if files.exists(path) else {}
