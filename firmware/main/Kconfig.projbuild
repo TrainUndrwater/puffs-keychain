@@ -248,13 +248,15 @@ menu "Puffs keychain recorder"
         config PUFFS_AUTO_ROTATE
             bool "Turn the picture to match how the keychain is held (accelerometer)"
             depends on PUFFS_ROTATION_0
-            default y
+            default n
             help
                 The panel stays upright (16 Dec: turning it with MADCTL MV left the
                 frame's last strip stale on the glass). LVGL's display rotation turns
                 the picture and the touch; flushwatch.c turns each strip on its way
                 out. The accelerometer picks the rotation once the keychain is held
                 still and clearly tilted; lying flat keeps the last one.
+                Off (owner, 16 Dec: not useful); its first build froze the display lock
+                in the motion task on a turn (14:17-14:19 restarts), not yet fixed.
 
         config PUFFS_ROTATE_OFFSET
             int "Auto-rotate: quarter turns between the accelerometer and the screen"
