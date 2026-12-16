@@ -136,6 +136,24 @@ from the perf worktree, no other flash or serial program running:
 (The speech models at 0x610000 are untouched by all of this.) If the board will not take a
 flash: hold BOOT, tap RESET, release BOOT, run the command again, then tap RESET.
 
+## Next, from Meta's gadget SDK (16 Dec)
+
+Full ranking with gain, cost and risk: docs/research/muse-sdk-compare.md, section 0.
+Already in: 40 MHz panel link and panel commands held until the last strip is out (f965d35);
+neither cleared the bottom band. Queued, one quick measure each:
+
+1. Upright panel (Meta's rotation 0, no MADCTL MV): the decisive bottom-band test.
+2. Render in panel byte order (RGB565_SWAPPED): the 4.6 ms swap above goes away.
+3. Free internal RAM (Wi-Fi TX 10 -> 8, MXIC flash driver off, HW AES off, I2S DMA 3 x 160),
+   then taller internal strips (48 lines measured 37 vs 41 ms).
+4. LVGL and the SPI bus set up on core 1, off the Wi-Fi core.
+5. Semaphore flush wait and a whole-screen redraw when a strip is lost.
+6. Tall PSRAM bands with a copy task (our own code): spike first. The 96-line PSRAM result
+   above went through the SPI driver's per-flush copy, not this design.
+7. Two draw units again only after 4 and 6.
+
+The cache is not a lever: Meta uses the same 32 KB / 64 KB as we do.
+
 ## Tried and not adopted
 
 - Refresh period 10 ms: home swipe 36 -> 50 fps, but the Pals screen froze the UI for 20 s and
