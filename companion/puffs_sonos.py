@@ -1537,7 +1537,18 @@ def spoken(action: str, now: dict, entry: dict | None = None) -> str:
 
 
 def card(now: dict) -> dict:
-    """The small now-playing card in the chat (tapping it opens the Music app)."""
-    return {"music": 1, "title": now.get("container") or now.get("title") or "Sonos",
-            "line": now.get("title") if now.get("container") else now.get("artist", ""),
-            "room": now.get("room", ""), "art": now.get("art", ""), "state": now.get("state", "")}
+    """The chat's music card (16 Dec, mockup spotify-card.png): the song, the artist, the service and
+    the group ("Spotify · Bedroom + 5"), its place in the song, and play/pause for that group.
+    Tapping it opens Now playing."""
+    title = now.get("title") or now.get("container") or "Sonos"
+    return {"music": 1, "title": title,
+            "artist": now.get("artist", "") if now.get("title") else "",
+            "svc": now.get("svc", ""), "rooms": now.get("rooms_label") or now.get("room", ""),
+            "room": now.get("room", ""), "art": now.get("art", ""), "state": now.get("state", ""),
+            "pos": int(now.get("pos") or 0), "dur": int(now.get("dur") or 0)}
+
+
+def wants_card(action: str) -> bool:
+    """Every music answer gets the card but a volume one (owner, 16 Dec: those stay a line)."""
+    a = (action or "").lower()
+    return not (a.startswith(("vol", "volume", "set_volume")) or a in ("louder", "quieter"))

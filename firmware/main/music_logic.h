@@ -68,3 +68,5 @@ int music_vol_to_pos(int vol);
 // 0..cap, the knee at cap/5; a volume above the cap (set in the Sonos app) sits at the end
 int music_pos_to_vol_cap(int pos, int cap);
 int music_vol_to_pos_cap(int vol, int cap);
+// the chat card's progress line: pos of dur (ms) on a w px track, 0..w
+int music_progress_px(long long pos_ms, long long dur_ms, int w);

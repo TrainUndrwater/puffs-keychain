@@ -985,7 +985,7 @@ class Tools:
             self.music_said = None
             raise ToolError(str(e))
         self.music_said = puffs_sonos.spoken(action, now, entry)
-        self.music_card = puffs_sonos.card(now) if now.get("ok") else None
+        self.music_card = puffs_sonos.card(now) if now.get("ok") and puffs_sonos.wants_card(action) else None
         self.log_activity(f"Sonos: {action}", self.music_said)
         return self.music_said
 
