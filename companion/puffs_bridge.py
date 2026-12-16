@@ -508,7 +508,8 @@ def music_device(obj):
 def music_now(sonos, action: str) -> tuple[str, dict | None]:
     """A fast music command, done here: the spoken line and the chat card."""
     try:
-        now = sonos.now_playing() if action == "whats_playing" else sonos.act(action)
+        now = sonos.now_playing() if action == "whats_playing" else \
+            sonos.resume() if action == "resume" else sonos.act(action)
     except puffs_sonos.SonosError as e:
         return device_text(str(e)) or "The speakers didn't answer.", None
     return puffs_sonos.spoken(action, now), puffs_sonos.card(now) if now.get("ok") else None
