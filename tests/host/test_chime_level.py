@@ -22,3 +22,14 @@ class SilentAnswerOnRecord(unittest.TestCase):
     def test_answer_voice_in_events_log(self):
         t = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "talk.c").read_text()
         self.assertIn('storage_event("answer voice: %.1f s from the Mac, %.1f s played (peak %d, volume %d%s%s%s)"', t)
+
+
+class AskEndOnRecord(unittest.TestCase):
+    """Owner, 16 Dec 9:03 AM: a follow-up sent only "What's..." off USB; every ask's end now says why in events.log."""
+    def test_reasons(self):
+        m = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "main.c").read_text()
+        self.assertIn('storage_event("ask ended (%s, %s): %lld ms, %u samples, voice heard %d, quiet %u ms, %u chars of live words"', m)
+        for why in ("BOOT press", "Messages closed", "max length", "no speech", "pause after voice",
+                    "live words stopped", "live words stalled"):
+            self.assertIn(f'"{why}"', m)
+        self.assertIn('storage_event("ask ended (BOOT let go): %u samples", (unsigned)n);', m)

@@ -857,6 +857,7 @@ void app_main(void)
                     size_t n;
                     audio_ptt_end(&n);
                     if (!talk_busy()) audio_ptt_release();   // nothing left to send it
+                    storage_event("ask ended (BOOT let go): %u samples", (unsigned)n);
                     if (shown == MOOD_ASKING) {
                         ESP_LOGI(TAG, "mic badge and bars hidden (BOOT let go)");
                         avatar_set_mood(MOOD_WORKING);
@@ -1474,6 +1475,18 @@ void app_main(void)
                 ESP_LOGI(TAG, "ask: %s after %lld ms, %u samples (voice heard %d, quiet %u ms, words last changed %lld ms ago)",
                          nothing ? "cancelled, nothing sent" : "sent", t, (unsigned)n, ask_heard_voice, (unsigned)quiet,
                          now_ms() - cap_at);
+                // how it ended, on record even on battery (owner, 16 Dec 9:03 AM: a follow-up sent only
+                // "What's..." while the keychain was off USB, and nothing said why)
+                const char *why = tap_end ? "BOOT press"
+                                : ask_swiped || (ask_handsfree && nothing && t < WAKE_MAX_MS) ? "Messages closed"
+                                : t >= WAKE_MAX_MS ? "max length"
+                                : nothing ? "no speech"
+                                : ask_heard_voice && quiet >= end_quiet && !words_growing ? "pause after voice"
+                                : cap_quiet ? "live words stopped"
+                                : cap_stalled ? "live words stalled" : "other";
+                storage_event("ask ended (%s, %s): %lld ms, %u samples, voice heard %d, quiet %u ms, %u chars of live words",
+                              why, ask_home ? "home follow-up" : ask_handsfree ? "hands-free" : ask_tap ? "BOOT" : "wake word",
+                              t, (unsigned)n, ask_heard_voice, (unsigned)quiet, (unsigned)cl);
                 if (shown == MOOD_ASKING) {   // bars and badge go with the beep
                     ESP_LOGI(TAG, "mic badge and bars hidden (%s)", nothing ? "nothing to send" : "ask sent");
                     avatar_set_mood(nothing ? MOOD_IDLE : MOOD_WORKING);
