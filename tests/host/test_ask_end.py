@@ -220,8 +220,7 @@ class SourceGuards(unittest.TestCase):
 
     def test_chat_turn_plays_listening_chime(self):
         # 11 Dec 6:09: "within chat, any time it starts listening ... play the listening chime"
-        # 16 Dec 9:07 AM: every turn, at home too ("every turn it should offer to listen")
-        self.assertIn("bool quiet = false;", MAIN_C)
+        self.assertIn("bool quiet = home_hf;", MAIN_C)
         # one chime per listening start: only when the window opens (hf_chimed guards it)
         self.assertIn("if (hf && !hf_chimed) {", MAIN_C)
         self.assertIn("if (!quiet) audio_chime_loud(true);", MAIN_C)

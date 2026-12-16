@@ -1249,9 +1249,10 @@ void app_main(void)
             bool hf = ready && now_ms() > hf_after && !(chat_hf_over && !home_hf);
             if (hf && !hf_chimed) {
                 hf_chimed = true;
-                // every turn starts with the listening chime and the arc with it, at home too (owner,
-                // 16 Dec 9:07 AM: "every turn it should offer to listen"; Messages since 11 Dec 6:09)
-                bool quiet = false;
+                // Messages: every turn starts with the listening chime, just before the arc
+                // (owner, 11 Dec 6:09; was quiet after the first turn). Home's follow-ups stay quiet
+                // (owner, 9 Dec: chimes only start and end a conversation); the arc shows at once either way.
+                bool quiet = home_hf;
                 listening_began();
                 if (!quiet) audio_chime_loud(true);   // a new conversation: "I'm listening"
                 hf_after = now_ms() + (quiet ? 200 : audio_chime_settle_ms());   // the mics don't take the chime or the last word for you speaking

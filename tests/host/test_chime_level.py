@@ -44,7 +44,7 @@ class FollowUpShowsAtTheChime(unittest.TestCase):
         self.assertIn("(listen_ui_chat && nav_chat_open())) mood = MOOD_ASKING;", m)
         self.assertIn("((home_listening || listen_ui_home) && now_ms() < home_conv_until)", m)
 
-    def test_every_turn_chimes(self):
+    def test_home_follow_up_stays_quiet(self):
+        # owner, 9 Dec: chimes only start and end a conversation; the arc still shows at once
         m = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "main.c").read_text()
-        self.assertIn("bool quiet = false;", m)
-        self.assertNotIn("bool quiet = home_hf;", m)
+        self.assertIn("bool quiet = home_hf;", m)
