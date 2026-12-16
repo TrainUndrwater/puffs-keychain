@@ -1,4 +1,5 @@
 #include "flushwatch.h"
+#include "sdkconfig.h"
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -65,6 +66,16 @@ esp_err_t __wrap_esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int x1, int
     if (!s_lvgl && !strcmp(pcTaskGetName(NULL), "lvgl")) s_lvgl = xTaskGetCurrentTaskHandle();
     lvgl = s_lvgl && xTaskGetCurrentTaskHandle() == s_lvgl;
     if (lvgl) { s_seq++; s_sent_at = esp_timer_get_time(); }
+#if CONFIG_PUFFS_LAST_WINDOW_PAST_EDGE
+    // bottom-band test 2: the last strip's window ends 2 rows past LVGL's edge (rows 466-467
+    // repeat row 465; the buffer holds CONFIG_PUFFS_LCD_BUF_LINES rows, the last strip fewer)
+    if (lvgl && y2 == 466 && x1 == 0 && x2 == 466 && y2 - y1 + 2 <= CONFIG_PUFFS_LCD_BUF_LINES) {
+        uint16_t *px = (uint16_t *)d, *last = px + (size_t)(y2 - y1 - 1) * 466;
+        memcpy(last + 466, last, 466 * 2);
+        memcpy(last + 2 * 466, last, 466 * 2);
+        y2 += 2;
+    }
+#endif
     esp_err_t e = __real_esp_lcd_panel_draw_bitmap(p, x1, y1, x2, y2, d);
     if (lvgl && y2 > 440) s_bot[s_bot_n++ & 7] = (bottom_win_t){ x1, y1, x2, y2, s_seq, e != ESP_OK };
     if (e == ESP_OK) { s_fail_row = 0; return e; }

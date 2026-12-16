@@ -218,3 +218,12 @@ class BottomStripRedoneWhenStill(unittest.TestCase):
         self.assertIn("lv_area_t a = { 0, 432, 465, 465 };", b)
         self.assertIn("lv_display_add_event_cb(d, settle_frame_cb, LV_EVENT_REFR_READY, NULL);", b)
         self.assertIn("if (s_settle_self) { s_settle_self = false; s_settle_at = 0; return; }", b)
+
+
+class LastWindowPastEdgeSwitch(unittest.TestCase):
+    """16 Dec bottom-band test 2, off unless a build asks: the last strip's window ends 2 rows lower."""
+    def test_off_and_wired(self):
+        k = (FW / "Kconfig.projbuild").read_text()
+        i = k.index("config PUFFS_LAST_WINDOW_PAST_EDGE")
+        self.assertIn("default n", k[i:i + 200])
+        self.assertIn("if (lvgl && y2 == 466 && x1 == 0 && x2 == 466", (FW / "flushwatch.c").read_text())

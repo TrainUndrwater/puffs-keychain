@@ -199,6 +199,14 @@ menu "Puffs keychain recorder"
                 in real use (replies streaming word by word, voice asks, a full afternoon) the
                 beta build showed overlapping bubbles and restarted once, and none of that was
                 in the test runs. Turn on only in a build that is then run with real replies.
+        config PUFFS_LAST_WINDOW_PAST_EDGE
+            bool "Bottom-band test 2: the frame's last strip goes 2 rows past LVGL's edge"
+            default n
+            help
+                16 Dec: only the strip whose window ends at controller row 473 (LVGL's last row)
+                goes stale on the glass. On: that strip is sent with LVGL's last row repeated
+                twice below it, so its window ends at 475 (the draw buffer has the 2 spare rows).
+
         config PUFFS_LCD_TE_WAIT
             bool "Against tearing: hold a frame's first strip while the panel's scan would cross it (TE, GPIO13)"
             default n
