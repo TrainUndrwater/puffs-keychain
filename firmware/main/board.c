@@ -102,6 +102,9 @@ static void margins_write(void)   // display lock held, or from the LVGL task's 
 {
     if (!s_rot_panel) return;
     s_margin_dirty = false;
+#if !CONFIG_PUFFS_MARGIN_COPY
+    if (!s_probe) return;   // bottom-band test (16 Dec): black from boot only, never rewritten
+#endif
     margin_written(&s_sched, esp_timer_get_time());
     for (int k = 0; k < 2; k++) {
         if (!s_mbuf[k]) s_mbuf[k] = heap_caps_calloc(466 * 2, 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);

@@ -246,6 +246,13 @@ menu "Puffs keychain recorder"
                 second, log the objects under it (class, position, parents) and the screen.
                 The 13 Dec trace saw 0,0-1,33 redrawn ~40 times a second on Music.
 
+        config PUFFS_MARGIN_COPY
+            bool "Copy LVGL's edge rows into the controller rows it never writes"
+            default n
+            help
+                Off (16 Dec, bottom-band test): those rows are painted black once at boot
+                and never written again. On: they follow LVGL's edge rows (13 Dec).
+
         config PUFFS_MARGIN_PROBE
             bool "Rotated: paint the rows LVGL never writes in colours (bottom line test)"
             depends on !PUFFS_ROTATION_0

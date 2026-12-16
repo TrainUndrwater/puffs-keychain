@@ -199,3 +199,13 @@ class MarginsNeverMidFrame(unittest.TestCase):
         self.assertIn("lv_display_add_event_cb(d, edge_frame_end_cb, LV_EVENT_REFR_READY, NULL);", b)
         mw = b[b.index("static void margins_write"):b.index("void board_clear_margins")]
         self.assertIn("(0x02u << 24) | (0x00u << 8)", mw)
+
+
+class MarginCopyOff(unittest.TestCase):
+    """16 Dec bottom-band test: the margin rows stay black from boot; no runtime writes."""
+    def test_off_by_default(self):
+        b = (FW / "board.c").read_text()
+        self.assertIn("#if !CONFIG_PUFFS_MARGIN_COPY\n    if (!s_probe) return;", b)
+        k = (FW / "Kconfig.projbuild").read_text()
+        i = k.index("config PUFFS_MARGIN_COPY")
+        self.assertIn("default n", k[i:i + 200])
