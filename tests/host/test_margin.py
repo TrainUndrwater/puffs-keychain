@@ -229,12 +229,13 @@ class LastWindowPastEdgeSwitch(unittest.TestCase):
         self.assertIn("if (lvgl && y2 == 466 && x1 == 0 && x2 == 466", (FW / "flushwatch.c").read_text())
 
 
-class PanelClock40(unittest.TestCase):
-    """16 Dec: stale bottom band since the 8 Dec move to an 80 MHz panel link; Waveshare and Meta run it at 40."""
-    def test_default_40(self):
+class PanelClock80(unittest.TestCase):
+    """16 Dec: 40 MHz did not clear the bottom band (MADCTL MV did it); back to 80, which halves the wire
+    time the software-turned picture waits on (owner 3:28 PM: "super laggy")."""
+    def test_default_80(self):
         k = (FW / "Kconfig.projbuild").read_text()
         i = k.index("config PUFFS_LCD_PCLK_MHZ")
-        self.assertIn("default 40", k[i:i + 200])
+        self.assertIn("default 80", k[i:i + 200])
 
 
 class CommandsWaitForTheLastStrip(unittest.TestCase):

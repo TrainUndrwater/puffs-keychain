@@ -72,7 +72,7 @@ esp_err_t __wrap_esp_lcd_panel_io_register_event_callbacks(esp_lcd_panel_io_hand
 // (two internal DMA chunks, used in turn: esp_lcd sends a window's commands only after the last
 // piece's pixels are out, so a chunk is free again once the next draw_bitmap returns).
 // Touch follows by itself: LVGL turns pointer input by the same display rotation.
-#define ROT_CHUNK_BYTES 8192
+#define ROT_CHUNK_BYTES 6144   // 2 x 6 KB internal (16 Dec: 8 KB each left internal RAM at 15 KB)
 static uint16_t *s_rot_chunk[2];
 
 static void reverse16(uint16_t *a, size_t n)

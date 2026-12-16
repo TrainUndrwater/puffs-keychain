@@ -417,9 +417,6 @@ void app_main(void)
     wallclock_init();
     mem_mark("start");
 
-#if CONFIG_PUFFS_ROTATION == 0
-    bsp_display_start();
-#else
     // Same as bsp_display_start(), with the touch turned to match the screen
     // (board.c turns the panel). The touch reads 180 degrees from the panel,
     // hence the BSP's mirror x + y; esp_lcd_touch mirrors first, then swaps.
@@ -437,14 +434,16 @@ void app_main(void)
         .lv_adapter_cfg.task_stack_size = LVGL_STACK,
         .rotation = ESP_LV_ADAPTER_ROTATE_0,   // the adapter doesn't rotate QSPI panels
         .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE,
+        // upright (16 Dec, the bottom-band fix): the BSP's own touch flags; LVGL's display rotation
+        // turns the touch with the picture. Until 16 Dec 3:30 PM the upright build used plain
+        // bsp_display_start(), which left LVGL unpinned with 8 KB of stack (860 B left; the owner: "super laggy")
         .touch_flags = {
-            .swap_xy = 1,
-            .mirror_x = CONFIG_PUFFS_ROTATION == 270,
-            .mirror_y = CONFIG_PUFFS_ROTATION == 90,
+            .swap_xy = CONFIG_PUFFS_ROTATION != 0,
+            .mirror_x = CONFIG_PUFFS_ROTATION == 270 || CONFIG_PUFFS_ROTATION == 0,
+            .mirror_y = CONFIG_PUFFS_ROTATION == 90 || CONFIG_PUFFS_ROTATION == 0,
         },
     };
     bsp_display_start_with_config(&disp_cfg);
-#endif
     mem_mark("screen and draw buffers");
     bsp_display_lock(-1);
     fbtrace_probe_start();   // the bottom rows as LVGL sends them (bottom line hunt, 13 Dec)
