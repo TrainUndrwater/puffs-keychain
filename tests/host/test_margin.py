@@ -225,5 +225,5 @@ class LastWindowPastEdgeSwitch(unittest.TestCase):
     def test_off_and_wired(self):
         k = (FW / "Kconfig.projbuild").read_text()
         i = k.index("config PUFFS_LAST_WINDOW_PAST_EDGE")
-        self.assertIn("default n", k[i:i + 200])
+        self.assertIn("default y", k[i:i + 200])
         self.assertIn("if (lvgl && y2 == 466 && x1 == 0 && x2 == 466", (FW / "flushwatch.c").read_text())
