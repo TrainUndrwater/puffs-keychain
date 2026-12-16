@@ -311,3 +311,10 @@ void music_vp_fold(int t, bool *bands, int *panel_opa)
     *bands = t < 500;
     *panel_opa = t <= 700 ? 255 : 255 - 255 * (t - 700) / 300;
 }
+
+int music_progress_px(long long pos_ms, long long dur_ms, int w)
+{
+    if (dur_ms <= 0 || w <= 0 || pos_ms <= 0) return 0;
+    if (pos_ms >= dur_ms) return w;
+    return (int)(pos_ms * w / dur_ms);
+}

@@ -139,7 +139,7 @@ class Screens(unittest.TestCase):
     def test_chat_card(self):
         self.assertIn("music_card_json(json) ? music_card_create(row, json) : weather_card_create(row, json)", NAV)
         self.assertIn("music_card_json(card) ? music_card_create(crow, card)", NAV)
-        self.assertIn("static void card_cb(lv_event_t *e) { (void)e; nav_open_music(); }", MUSIC)
+        self.assertIn("nav_open_music();", body(MUSIC, "static void card_cb(lv_event_t *e)"))
 
     def test_repeat_uses_the_shared_rule(self):
         self.assertIn("music_repeat_next(s_d->now.repeat)", body(MUSIC, "static void rep_cb(lv_event_t *e)"))
@@ -232,7 +232,7 @@ class Pictures(unittest.TestCase):
         self.assertIn("#define ART_N   176", MUSIC)
         self.assertIn("#define THUMB_N 92", MUSIC)
         self.assertIn('fetch_pic(want, "92", THUMB_N, false)', MUSIC)
-        self.assertIn("#define CARD_N  64", MUSIC)
+        self.assertIn("#define CARD_N  92", MUSIC)   # the chat card's cover (16 Dec)
 
 
 class Logic(unittest.TestCase):
@@ -1325,3 +1325,71 @@ class SpeakersWhite(unittest.TestCase):
         m = (FW / "music.c").read_text()
         self.assertIn("glow_label(l, &inter_regular_17, 0xFFFFFF, subtitle)", m)
         self.assertIn("lv_obj_set_style_text_color(lv_obj_get_sibling(ui_card_main_label(row), 1), lv_color_hex(0xFFFFFF), 0);", m)
+
+
+class ChatMusicCard(unittest.TestCase):
+    """The chat's music card (16 Dec, mockup spotify-card.png): a 120 px ui_card with a 92 px cover,
+    the song, the artist, "Spotify · Bedroom + 5", a progress line and a 52 px play/pause."""
+    SRC = (FW / "music.c").read_text()
+
+    def card(self):
+        b = self.SRC[self.SRC.index("lv_obj_t *music_card_create("):]
+        return b[:b.index("\n}\n")]
+
+    def test_layout(self):
+        s, c = self.SRC, self.card()
+        for d in ("#define MC_H      120", "#define MC_INSET  14", "#define MC_COVER  CARD_N", "#define MC_GAP    16",
+                  "#define MC_BTN    52", "#define MC_BAR    4", "#define MC_DOT    9", "#define CARD_N  92"):
+            self.assertIn(d, s)
+        self.assertIn('fetch_pic(j.v, "92", CARD_N, true);', s)               # the 92 px art the Recent covers use
+        self.assertIn("ui_card_create(parent, MC_W);", c)                     # the shared card
+        self.assertIn("ui_card_set_height(c, MC_H);", c)
+        self.assertIn("ui_card_set_lead(c, MC_INSET + MC_COVER + MC_GAP);", c)
+        self.assertIn("ui_card_set_trail(c, MC_BTN + MC_INSET);", c)
+        self.assertIn("lv_obj_set_style_radius(img, 18, 0);", c)
+        self.assertIn("lv_label_set_long_mode(ui_card_main_label(c), LV_LABEL_LONG_SCROLL_CIRCULAR);", c)
+        self.assertIn("lv_obj_set_style_text_font(sub, &inter_regular_21, 0);", c)
+        self.assertIn('snprintf(where, sizeof(where), "%s%s%s", svc, *svc ? " \\xC2\\xB7 " : "", rooms);', c)
+        self.assertIn("lv_obj_set_style_bg_opa(bar, 46, 0);", c)               # white on 18% white
+        self.assertIn("#define COL_SPOTIFY_DOT 0x1ED760", s)
+        self.assertIn("ui_press_add_halo(b);", c)
+        self.assertIn('const char *artist = JSTR("artist", JSTR("line", ""));', c)   # cards saved before still show
+
+    def test_play_pause_toggles_its_group(self):
+        b = self.SRC[self.SRC.index("static void mc_btn_cb("):]
+        b = b[:b.index("\n}\n")]
+        self.assertIn('if (room && *room && strcmp(room, s_d->now.room)) post_job(J_ROOM, "select", room);', b)
+        self.assertIn('post_job(J_ACT, "toggle", NULL);', b)
+        self.assertLess(b.index("J_ROOM"), b.index("J_ACT"))                  # its group first, then Play/Pause
+
+    def test_tap_opens_now_playing(self):
+        b = self.SRC[self.SRC.index("static void card_cb("):]
+        b = b[:b.index("\n}\n")]
+        self.assertIn("nav_open_music();", b)
+        self.assertIn("if (s_open && s_cur != PG_NOW) go_page(PG_NOW, 0);", b)
+
+    def test_newest_card_follows_the_speakers(self):
+        t = self.SRC[self.SRC.index("void music_tick(void)"):]
+        t = t[:t.index("\n}\n")]
+        self.assertEqual(t.count("mc_follow();"), 2)                          # panel open or closed
+        self.assertIn("if (s_mc.card && s_mc.playing && now_ms() - s_mc.drawn > 1000) mc_bar();", t)
+        f = self.SRC[self.SRC.index("static void mc_follow(void)   //"):]
+        f = f[:f.index("\n}\n")]
+        self.assertIn("LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY", f)
+        self.assertIn("post_job(J_CARD, NULL, n->art);", f)                   # a new song: its cover
+
+    def test_progress(self):
+        tmp = tempfile.TemporaryDirectory()
+        so = Path(tmp.name) / "p.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "music_logic.c")], check=True)
+        L = ctypes.CDLL(str(so))
+        f = L.music_progress_px
+        f.argtypes = [ctypes.c_longlong, ctypes.c_longlong, ctypes.c_int]
+        self.assertEqual([f(0, 200000, 160), f(100000, 200000, 160), f(250000, 200000, 160), f(5000, 0, 160)],
+                         [0, 80, 160, 0])
+        tmp.cleanup()
+
+    def test_ui_card_height_and_sub(self):
+        h = (FW / "ui_card.h").read_text()
+        self.assertIn("void ui_card_set_height(lv_obj_t *card, int h);", h)
+        self.assertIn("lv_obj_t *ui_card_sub_label(lv_obj_t *card);", h)

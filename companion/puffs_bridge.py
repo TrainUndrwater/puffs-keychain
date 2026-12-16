@@ -512,7 +512,8 @@ def music_now(sonos, action: str) -> tuple[str, dict | None]:
             sonos.resume() if action == "resume" else sonos.act(action)
     except puffs_sonos.SonosError as e:
         return device_text(str(e)) or "The speakers didn't answer.", None
-    return puffs_sonos.spoken(action, now), puffs_sonos.card(now) if now.get("ok") else None
+    return puffs_sonos.spoken(action, now), \
+        puffs_sonos.card(now) if now.get("ok") and puffs_sonos.wants_card(action) else None
 
 
 WEATHER_WORDS = re.compile(r"\b(weather|rain\w*|umbrella|forecast|temperature|snow\w*|sunny|cold|warm|hot|jacket|coat)\b", re.I)

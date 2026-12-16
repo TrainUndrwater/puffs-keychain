@@ -555,9 +555,21 @@ class Voice(Base):
         self.assertEqual(ps.spoken("whats_playing", dict(now, state="paused")), "Nothing's playing in the Kitchen.")
 
     def test_card(self):
-        c = ps.card({"room": "Kitchen", "container": "Kids Dance Party", "title": "Happy Song", "art": "abc"})
-        self.assertEqual((c["music"], c["title"], c["line"], c["room"], c["art"]),
-                         (1, "Kids Dance Party", "Happy Song", "Kitchen", "abc"))
+        # the chat's compact card (16 Dec): the song, the artist, the service and the group
+        c = ps.card({"room": "Bedroom", "container": "Kids Dance Party", "title": "Happy Song", "artist": "The Bands",
+                     "art": "abc", "svc": "Spotify", "rooms_label": "Bedroom + 5", "state": "playing",
+                     "pos": 61, "dur": 200})
+        self.assertEqual(c, {"music": 1, "title": "Happy Song", "artist": "The Bands", "svc": "Spotify",
+                             "rooms": "Bedroom + 5", "room": "Bedroom", "art": "abc", "state": "playing",
+                             "pos": 61, "dur": 200})
+        c = ps.card({"room": "Kitchen", "container": "Radio 1"})      # a station with no song: its name
+        self.assertEqual((c["title"], c["artist"], c["rooms"]), ("Radio 1", "", "Kitchen"))
+
+    def test_volume_answers_have_no_card(self):
+        for a in ("set_volume", "volume_up", "volume_down", "vol", "louder", "quieter"):
+            self.assertFalse(ps.wants_card(a), a)
+        for a in ("resume", "play", "pause", "next", "whats_playing", "play_recent"):
+            self.assertTrue(ps.wants_card(a), a)
 
     def test_tool_one_round_trip(self):
         import puffs_tools
@@ -1168,3 +1180,17 @@ class Resume(Base):
         entry, now = self.s.play_recent(query="Road Trip")
         self.assertEqual(entry["title"], "Road Trip")
         self.assertIn("AddURIToQueue", [a for _, a, _ in self.fake.calls])
+
+
+class ChatCard(Resume):
+    """The chat's music card from a resume, on fake speakers: the group's label, the service, the song."""
+    def test_card_from_a_resume(self):
+        self.fake.media = {"10.9.9.11": SPOTIFY_CONNECT}
+        self.s.state["last_group"] = "RINCON_K"
+        now = self.s.resume()
+        c = ps.card(now)
+        self.assertEqual((c["title"], c["artist"], c["room"], c["rooms"], c["state"]),
+                         ("Happy Song", "The Bands", "Kitchen", "Kitchen", "playing"))
+
+    def test_hms(self):
+        self.assertEqual([ps.hms(t) for t in ("0:03:21", "1:00:00", "", "NOT_IMPLEMENTED")], [201, 3600, 0, 0])

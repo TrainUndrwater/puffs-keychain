@@ -44,6 +44,7 @@ LV_FONT_DECLARE(inter_regular_26);
 LV_FONT_DECLARE(inter_regular_22);
 LV_FONT_DECLARE(inter_semibold_15);
 LV_FONT_DECLARE(inter_regular_17);
+LV_FONT_DECLARE(inter_regular_21);
 LV_FONT_DECLARE(inter_regular_15);
 
 #define COL_GREY    0x8E8E93
@@ -56,6 +57,7 @@ LV_FONT_DECLARE(inter_regular_15);
 #define COL_GREEN   0x30D158   // the selected room's check (every yes is green)
 #define COL_APPLE   0xFA2D48   // Apple Music's pink
 #define COL_SPOTIFY 0x1DB954   // Spotify's green
+#define COL_SPOTIFY_DOT 0x1ED760   // the chat card's service dot (16 Dec)
 #define PAGE_W      466
 #define PAGES       4
 enum { PG_NOW = 0, PG_CTRL = 1, PG_SPEAKERS = 2, PG_RECENT = 3 };   // swipe left: on to the next
@@ -65,7 +67,7 @@ enum { PG_NOW = 0, PG_CTRL = 1, PG_SPEAKERS = 2, PG_RECENT = 3 };   // swipe lef
 #define THUMB_GAP 16           // between the cover and the text
 #define THUMB_R 18             // its own corners, nesting inside the card's 26
 #define THUMB_SLOTS 8          // covers held at once: the cards on screen and around them (8 x 12.8 KB)
-#define CARD_N  64             // the chat's music card
+#define CARD_N  92             // the chat's music card's cover (the 92 px art, 16 Dec)
 #define MAX_ROOMS 10
 #define MAX_REC   16
 #define MAX_MEMBERS 8
@@ -78,7 +80,7 @@ typedef struct { char id[12], title[64], kind[10], service[10], art[16], ago[16]
 typedef struct {
     bool ok, shuffle;
     char room[40], title[80], artist[64], container[64], art[320], state[10], repeat[4], error[64], transport[16], scheme[24];   // art: an id, or the speaker's link
-    int volume;
+    int volume, pos, dur;   // pos, dur: the song's place and length, s (the Mac's; 0 when unknown)
     struct { char name[40]; int volume; } mem[MAX_MEMBERS];   // the speakers playing together
     int nmem;
 } mnow_t;
@@ -237,6 +239,8 @@ static void parse_now(const cJSON *n)
     copy_str(w->repeat, sizeof(w->repeat), JS(n, "repeat"));
     copy_str(w->error, sizeof(w->error), JS(n, "error"));
     w->shuffle = cJSON_IsTrue(JS(n, "shuffle"));
+    w->pos = cJSON_IsNumber(JS(n, "pos")) ? JS(n, "pos")->valueint : 0;
+    w->dur = cJSON_IsNumber(JS(n, "dur")) ? JS(n, "dur")->valueint : 0;
     const cJSON *v = JS(n, "volume");
     if (!s_vol_held) w->volume = cJSON_IsNumber(v) ? v->valueint : 0;
     if (s_vol_held) return;   // the Volume panel's numbers stay under the finger
@@ -606,7 +610,7 @@ static void worker(void *arg)
                 if (n > 0) parse_summary(buf);
                 break;
             case J_CARD:
-                fetch_pic(j.v, "64", CARD_N, true);
+                fetch_pic(j.v, "92", CARD_N, true);
                 break;
             }
             if (n <= 0 && j.k != J_CARD && j.k != J_WAKE && j.k != J_RECENTS)
@@ -1734,6 +1738,24 @@ static void pic_keep(uint16_t **px, lv_image_dsc_t *d, uint32_t key, int n)   //
 // a music card's thumbnail in the chat: each card owns a copy, freed with it
 typedef struct { char id[16]; uint16_t *px; lv_image_dsc_t dsc; } cardpic_t;
 static lv_obj_t *s_card_img[4];
+// the chat's newest music card (below, by music_card_create), followed by music_tick
+#define MC_H      120
+#define MC_INSET  14
+#define MC_COVER  CARD_N
+#define MC_GAP    16
+#define MC_BTN    52
+#define MC_BAR    4
+#define MC_DOT    9
+#define MC_W      386
+static struct {
+    lv_obj_t *card, *img, *btn_l, *bar, *fill;
+    char room[40];
+    bool playing;
+    int pos, dur;
+    int64_t at, drawn;
+} s_mc;
+static void mc_follow(void);
+static void mc_bar(void);
 static void card_img_deleted(lv_event_t *e)
 {
     lv_obj_t *img = lv_event_get_target(e);
@@ -2139,6 +2161,7 @@ void music_tick(void)
             ctrl_fill();
             if (vp_open() && !s_vol_held) vp_refresh();
             spk_fill();   // in place always; it re-sorts or rebuilds only when that's safe
+            mc_follow();   // the chat's newest music card
             if (!*s_d->now.art) {
                 hide(s_art, true);
                 if (s_bg_have) { s_bg_have = false; backdrop_tint(NULL, 0); }
@@ -2152,7 +2175,9 @@ void music_tick(void)
         s_paused_since = music_paused_since(s_paused_since, s_prev_state, s_d->now.state, now_ms());
             if (*s_d->now.state) snprintf(s_prev_state, sizeof(s_prev_state), "%s", s_d->now.state);
         snooze_check();
+        mc_follow();   // the chat's newest music card (pause, skip)
     }
+    if (s_mc.card && s_mc.playing && now_ms() - s_mc.drawn > 1000) mc_bar();   // its progress, once a second
     bsp_display_unlock();
 }
 
@@ -2164,44 +2189,158 @@ void music_on_wake(void)
 // ------------------------------------------------------------------ the chat's card
 bool music_card_json(const char *json) { return json && strstr(json, "\"music\"") != NULL; }
 
-static void card_cb(lv_event_t *e) { (void)e; nav_open_music(); }
+// The chat's music card (16 Dec, mockup spotify-card.png): a 120 px ui_card. A 92 px cover, the
+// song (Semibold 24, scrolling when long), the artist, a service dot and "Spotify · Bedroom + 5", a
+// thin progress line, and a 52 px play/pause that toggles the group. A tap elsewhere opens Now
+// playing. The newest card follows the speakers in place (pause, skip); older ones stay as they were.
+static uint32_t mc_dot_col(const char *svc)
+{
+    return !strcmp(svc, "Spotify") ? COL_SPOTIFY_DOT : !strcmp(svc, "Apple Music") ? COL_APPLE : COL_GREY;
+}
+static void card_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_swiped) return;
+    nav_open_music();
+    if (s_open && s_cur != PG_NOW) go_page(PG_NOW, 0);   // the card is the song: Now playing
+}
+static void mc_deleted(lv_event_t *e)
+{
+    if (lv_event_get_target(e) == s_mc.card) memset(&s_mc, 0, sizeof(s_mc));
+}
+static void mc_btn_deleted(lv_event_t *e) { heap_caps_free(lv_event_get_user_data(e)); }
+static void mc_bar(void)   // the progress line, from the last word and the clock while it plays
+{
+    if (!s_mc.bar || s_mc.dur <= 0) { hide(s_mc.bar, true); return; }
+    hide(s_mc.bar, false);
+    int64_t p = (int64_t)s_mc.pos * 1000 + (s_mc.playing ? now_ms() - s_mc.at : 0);
+    int w = lv_obj_get_width(s_mc.bar);
+    if (w <= 0) w = lv_obj_get_style_width(s_mc.bar, 0);
+    int fw = music_progress_px(p, (int64_t)s_mc.dur * 1000, w);
+    if (lv_obj_get_style_width(s_mc.fill, 0) != fw) lv_obj_set_width(s_mc.fill, fw);
+    s_mc.drawn = now_ms();
+}
+static void mc_btn_cb(lv_event_t *e)   // play/pause: the card's group, right here
+{
+    const char *room = lv_event_get_user_data(e);
+    lv_obj_t *b = lv_event_get_target(e);
+    if (s_mc.card && lv_obj_get_parent(b) == s_mc.card) {   // the live card: flips at once, the speakers confirm
+        s_mc.playing = !s_mc.playing;
+        set_text(s_mc.btn_l, s_mc.playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
+        s_mc.at = now_ms();
+    }
+    if (room && *room && strcmp(room, s_d->now.room)) post_job(J_ROOM, "select", room);   // its group, not another
+    post_job(J_ACT, "toggle", NULL);
+}
+static void mc_follow(void)   // display lock held: the newest card follows the speakers (pause, skip)
+{
+    const mnow_t *n = &s_d->now;
+    if (!s_mc.card || !n->ok || (*s_mc.room && strcmp(s_mc.room, n->room))) return;
+    s_mc.playing = !strcmp(n->state, "playing");
+    set_text(s_mc.btn_l, s_mc.playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
+    if (*n->title && strcmp(lv_label_get_text(ui_card_main_label(s_mc.card)), n->title)) {
+        set_text(ui_card_main_label(s_mc.card), n->title);
+        if (n->dur <= 0) s_mc.dur = 0;   // a new song and no length for it: no stale line
+    }
+    set_text(ui_card_sub_label(s_mc.card), n->artist);
+    hide(ui_card_sub_label(s_mc.card), !*n->artist);
+    if (n->dur > 0) { s_mc.pos = n->pos; s_mc.dur = n->dur; s_mc.at = now_ms(); }
+    mc_bar();
+    cardpic_t *cp = s_mc.img ? lv_obj_get_user_data(s_mc.img) : NULL;
+    if (cp && *n->art && strlen(n->art) < sizeof(cp->id) && strcmp(cp->id, n->art)) {   // a new song: its cover
+        if (cp->px) { lv_image_set_src(s_mc.img, NULL); lv_image_cache_drop(&cp->dsc); heap_caps_free(cp->px); cp->px = NULL; }
+        snprintf(cp->id, sizeof(cp->id), "%s", n->art);
+        post_job(J_CARD, NULL, n->art);
+    }
+}
 
 lv_obj_t *music_card_create(lv_obj_t *parent, const char *json)
 {
     cJSON *j = cJSON_Parse(json);
     if (!j || !JS(j, "music")) { cJSON_Delete(j); return NULL; }
-    lv_obj_t *c = box(parent, 380, 88, 22, COL_ROW);
-    lv_obj_set_style_pad_hor(c, 12, 0);
+#define JSTR(k, d) (cJSON_IsString(JS(j, k)) ? JS(j, k)->valuestring : (d))
+    const char *title = JSTR("title", "Music"), *art = JSTR("art", ""), *room = JSTR("room", "");
+    const char *artist = JSTR("artist", JSTR("line", ""));   // "line": a card saved before 16 Dec
+    const char *svc = JSTR("svc", ""), *rooms = JSTR("rooms", *room ? room : "Sonos");
+    bool playing = !strcmp(JSTR("state", ""), "playing");
+    lv_obj_t *c = ui_card_create(parent, MC_W);
+    ui_card_set_height(c, MC_H);
+    ui_card_set_lead(c, MC_INSET + MC_COVER + MC_GAP);
+    ui_card_set_trail(c, MC_BTN + MC_INSET);
+    lv_obj_set_style_margin_bottom(c, 0, 0);   // one card in a chat row: no list gap under it
     lv_obj_align(c, LV_ALIGN_LEFT_MID, 0, 0);
-    pressable(c, card_cb, NULL);
-    lv_obj_t *ph = box(c, CARD_N, CARD_N, 10, 0x3A3A3C);
-    lv_obj_align(ph, LV_ALIGN_LEFT_MID, 0, 0);
-    lv_obj_t *n = label(ph, &lv_font_montserrat_20, 0x8E8E93, LV_SYMBOL_AUDIO);
-    lv_obj_center(n);
-    const char *art = cJSON_IsString(JS(j, "art")) ? JS(j, "art")->valuestring : "";
-    if (*art) {
-        lv_obj_t *img = lv_image_create(c);
-        lv_obj_set_size(img, CARD_N, CARD_N);
-        lv_obj_set_style_radius(img, 10, 0);   // rounds itself (no clip_corner: see s_art)
-        lv_obj_align(img, LV_ALIGN_LEFT_MID, 0, 0);
-        lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
-        cardpic_t *cp = heap_caps_calloc(1, sizeof(*cp), MALLOC_CAP_SPIRAM);
-        if (cp) {
-            snprintf(cp->id, sizeof(cp->id), "%s", art);
-            lv_obj_set_user_data(img, cp);
-            lv_obj_add_event_cb(img, card_img_deleted, LV_EVENT_DELETE, cp);
-            int slot = 0;
-            for (int i = 0; i < 4; i++) if (!s_card_img[i]) { slot = i; break; }
-            s_card_img[slot] = img;   // the oldest card just keeps its note glyph
-            post_job(J_CARD, NULL, art);
-        }
+    ui_press_add(c);
+    lv_obj_add_event_cb(c, card_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *lead = ui_card_lead(c);
+    lv_obj_t *ph = box(lead, MC_COVER, MC_COVER, 18, 0x3A3A3C);
+    lv_obj_align(ph, LV_ALIGN_LEFT_MID, MC_INSET, 0);
+    lv_obj_center(label(ph, &lv_font_montserrat_20, 0x8E8E93, LV_SYMBOL_AUDIO));
+    lv_obj_t *img = lv_image_create(lead);
+    lv_obj_set_size(img, MC_COVER, MC_COVER);
+    lv_obj_set_style_radius(img, 18, 0);   // rounds itself (no clip_corner: see s_art)
+    lv_obj_align(img, LV_ALIGN_LEFT_MID, MC_INSET, 0);
+    lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(img, LV_OBJ_FLAG_EVENT_BUBBLE);
+    cardpic_t *cp = heap_caps_calloc(1, sizeof(*cp), MALLOC_CAP_SPIRAM);
+    if (cp) {
+        snprintf(cp->id, sizeof(cp->id), "%s", art);
+        lv_obj_set_user_data(img, cp);
+        lv_obj_add_event_cb(img, card_img_deleted, LV_EVENT_DELETE, cp);
+        int slot = 0;
+        for (int i = 0; i < 4; i++) if (!s_card_img[i]) { slot = i; break; }
+        s_card_img[slot] = img;   // the oldest card just keeps its note glyph
+        if (*art) post_job(J_CARD, NULL, art);
     }
-    const char *title = cJSON_IsString(JS(j, "title")) ? JS(j, "title")->valuestring : "Music";
-    const char *room = cJSON_IsString(JS(j, "room")) ? JS(j, "room")->valuestring : "";
-    lv_obj_t *t = one_line(label(c, &inter_semibold_20, 0xFFFFFF, title), 270);
-    lv_obj_align(t, LV_ALIGN_TOP_LEFT, CARD_N + 14, 14);
-    lv_obj_t *s = one_line(label(c, &inter_regular_17, COL_GREY, *room ? room : "Sonos"), 270);
-    lv_obj_align(s, LV_ALIGN_TOP_LEFT, CARD_N + 14, 46);
+    ui_card_set_main(c, title);
+    lv_label_set_long_mode(ui_card_main_label(c), LV_LABEL_LONG_SCROLL_CIRCULAR);   // a long song scrolls
+    lv_obj_t *sub = ui_card_sub_label(c);
+    lv_obj_set_style_text_font(sub, &inter_regular_21, 0);   // the artist, a step under the song
+    lv_obj_set_height(sub, lv_font_get_line_height(&inter_regular_21));
+    ui_card_set_sub(c, artist);
+    lv_obj_t *col = lv_obj_get_parent(ui_card_main_label(c));
+    lv_obj_t *line = lv_obj_create(col);   // the service dot and "Spotify · Bedroom + 5"
+    lv_obj_remove_style_all(line);
+    lv_obj_remove_flag(line, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(line, LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_set_size(line, LV_PCT(100), lv_font_get_line_height(&inter_regular_17));
+    lv_obj_set_style_margin_top(line, 2, 0);
+    lv_obj_t *dot = box(line, MC_DOT, MC_DOT, LV_RADIUS_CIRCLE, mc_dot_col(svc));
+    lv_obj_align(dot, LV_ALIGN_LEFT_MID, 0, 0);
+    char where[96];
+    snprintf(where, sizeof(where), "%s%s%s", svc, *svc ? " \xC2\xB7 " : "", rooms);
+    lv_obj_t *wl = one_line(label(line, &inter_regular_17, UI_CARD_SUB_COL, where), 1);
+    lv_obj_set_width(wl, LV_PCT(100));
+    lv_obj_set_style_pad_left(wl, MC_DOT + 6, 0);
+    lv_obj_align(wl, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_t *bar = box(col, LV_PCT(100), MC_BAR, MC_BAR / 2, 0xFFFFFF);   // white on 18% white
+    lv_obj_set_style_bg_opa(bar, 46, 0);
+    lv_obj_set_style_margin_top(bar, 10, 0);
+    lv_obj_add_flag(bar, LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_t *fill = box(bar, 0, MC_BAR, MC_BAR / 2, 0xFFFFFF);
+    lv_obj_t *b = box(c, MC_BTN, MC_BTN, LV_RADIUS_CIRCLE, 0xFFFFFF);
+    lv_obj_align(b, LV_ALIGN_RIGHT_MID, -MC_INSET, 0);
+    lv_obj_set_ext_click_area(b, 8);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *bl = label(b, &lv_font_montserrat_20, 0x000000, LV_SYMBOL_PLAY);
+    if (playing) lv_label_set_text(bl, LV_SYMBOL_PAUSE);
+    lv_obj_center(bl);
+    ui_press_add_halo(b);   // the squish and the halo, like every round button
+    char *r = heap_caps_malloc(strlen(room) + 1, MALLOC_CAP_SPIRAM);
+    if (r) strcpy(r, room);
+    lv_obj_add_event_cb(b, mc_btn_cb, LV_EVENT_CLICKED, r);
+    lv_obj_add_event_cb(b, mc_btn_deleted, LV_EVENT_DELETE, r);
+    // the newest card is the live one
+    memset(&s_mc, 0, sizeof(s_mc));
+    s_mc.card = c; s_mc.img = img; s_mc.btn_l = bl; s_mc.bar = bar; s_mc.fill = fill;
+    snprintf(s_mc.room, sizeof(s_mc.room), "%s", room);
+    s_mc.playing = playing;
+    s_mc.pos = cJSON_IsNumber(JS(j, "pos")) ? JS(j, "pos")->valueint : 0;
+    s_mc.dur = cJSON_IsNumber(JS(j, "dur")) ? JS(j, "dur")->valueint : 0;
+    s_mc.at = now_ms();
+    lv_obj_add_event_cb(c, mc_deleted, LV_EVENT_DELETE, NULL);
+    lv_obj_update_layout(c);
+    mc_bar();
+#undef JSTR
     cJSON_Delete(j);
     return c;
 }

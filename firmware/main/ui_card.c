@@ -102,6 +102,13 @@ void ui_card_set_lead(lv_obj_t *card, int px)
     lv_obj_set_width(col, w > 0 ? w : 0);
 }
 lv_obj_t *ui_card_main_label(lv_obj_t *card) { return part(card, T_MAIN); }
+lv_obj_t *ui_card_sub_label(lv_obj_t *card) { return part(card, T_SUB); }
+void ui_card_set_height(lv_obj_t *card, int h)
+{
+    lv_obj_set_height(card, h);
+    lv_obj_set_height(lv_obj_get_child(card, K_LEAD), h);
+    lv_obj_set_height(lv_obj_get_child(card, K_COL), h);
+}
 
 // An icon at the start of the top line (Alerts, 13 Dec: icon, source, age): a w px box,
 // vertically centred on the line; the source words move right to clear it.

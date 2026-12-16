@@ -25,7 +25,7 @@ class ClipCorner(unittest.TestCase):
         m = (FW / "music.c").read_text()
         self.assertIn("lv_obj_set_style_radius(s_art, 24, 0);", m)
         self.assertIn("lv_obj_set_style_radius(img, THUMB_R, 0);", m)
-        self.assertIn("lv_obj_set_style_radius(img, 10, 0);", m)
+        self.assertIn("lv_obj_set_style_radius(img, 18, 0);", m)   # the chat card's cover (16 Dec)
 
 
 if __name__ == "__main__":
