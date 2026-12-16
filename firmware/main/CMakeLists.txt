@@ -2,7 +2,7 @@ idf_component_register(
     SRCS
         "main.c"
         "ui_press.c" "ui_card.c" "ui_card_fmt.c" "pals_logic.c" "fbtrace.c" "margin.c" "drag_logic.c" "lockwatch.c" "flushwatch.c"
-        "ui_drag.c" "ui_fps.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c"
+        "ui_drag.c" "ui_fps.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "lvthread.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c"
         "lv_mem_psram.c"
         "board.c"
         "power.cpp"
@@ -67,6 +67,8 @@ if(CONFIG_PUFFS_WAKE_WORD)
 endif()
 # every built-in-format font's letters come through glyph_cache.c (kept unpacked)
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=lv_font_get_bitmap_fmt_txt")
+# LVGL's draw threads get PSRAM stacks (lvthread.c): two of them since 16 Dec
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=lv_thread_init")
 # a translate change moves its object at once instead of costing a layout pass (translate_fast.c)
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=lv_obj_set_style_translate_x" "-Wl,--wrap=lv_obj_set_style_translate_y")
 # measurement builds count layout passes (perf.c wraps lv_obj_update_layout)
