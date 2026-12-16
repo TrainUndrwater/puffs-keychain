@@ -1019,6 +1019,14 @@ class Brain:
                     log(f"tool {c.name}: {'error: ' if err else ''}{out[:80]!r} ({time.time() - t0:.1f}s)")
                     results.append({"type": "tool_result", "tool_use_id": c.id, "content": out, "is_error": err})
                 self.history.append({"role": "user", "content": results})
+                if not st["said"] and not checking:
+                    # the Mac's own quick tools (notes, lists) answered: Claude gets its 5 s to start
+                    # answering from here, not from the question. The budget was one 5 s for the whole
+                    # question, so a first round that only looked things up left the answer 2 s
+                    # (owner, 16 Dec 8:43 AM: "presents for my kids": list_read and vault_search back
+                    # at 3.0 s, round 2 cut off at 5.0 s, "Sorry, that took too long"). Bounded: at
+                    # most MAX_TOOL_ROUNDS rounds, each gets 5 s.
+                    st["deadline"] = max(st["deadline"], time.time() + self.ANSWER_BUDGET)
                 music = getattr(self.tools, "music_said", None)
                 if music and all(c.name == "music" for c in calls):
                     # music only: the line is made here from what the speakers did, so the
