@@ -7,9 +7,12 @@
 //  - lv_draw_layer_alloc_buf: a layer that gets no memory is counted and logged
 #pragma once
 #include <stdint.h>
+#include <stdbool.h>
 typedef struct { uint32_t write_fail, sent_late, layer_fail; } flushwatch_counts_t;
 flushwatch_counts_t flushwatch_counts(void);
 // The panel windows that reached rows 440-465 lately (bottom-strip hunt, 16 Dec): the last 8,
 // controller-side as LVGL asked (x1, y1, x2, y2 exclusive), with whether each write was taken
 // and finished. Printed by flushwatch_bottom_log() (chat scroll end).
 void flushwatch_bottom_log(const char *why);
+// A strip went unsent (the 500 ms check): true once, so the caller redraws the whole screen.
+bool flushwatch_take_lost(void);

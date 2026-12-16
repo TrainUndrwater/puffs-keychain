@@ -18,6 +18,7 @@ typedef struct { int16_t x1, y1, x2, y2; uint32_t seq; uint8_t err; } bottom_win
 static bottom_win_t s_bot[8];
 static volatile uint32_t s_bot_n;
 static volatile uint32_t s_fail_row, s_fail_total, s_late, s_layer_fail;
+static volatile bool s_lost;               // a strip went unsent: the whole screen is drawn again
 static volatile int64_t s_sent_at;          // when the LVGL task's strip went out (0: none waiting)
 static volatile uint32_t s_seq, s_done_seq; // strips sent / "sent" interrupts seen
 static TaskHandle_t s_lvgl;
@@ -44,6 +45,7 @@ static void check_cb(void *arg)
     if (!at || esp_timer_get_time() - at < LATE_US || s_done_seq == s_seq) return;
     s_sent_at = 0;
     s_late++;
+    s_lost = true;   // Meta's gadget SDK redraws everything after a lost band: nothing stays stale
     if (s_late == 1 || s_late % 20 == 0)
         ESP_LOGE(TAG, "a strip unsent after %d ms (%u times): waking the LVGL task", LATE_US / 1000, (unsigned)s_late);
     if (s_lvgl) xTaskNotifyGive(s_lvgl);   // the adapter waits on this with no timeout
@@ -211,4 +213,11 @@ esp_err_t __wrap_esp_lcd_panel_io_tx_param(esp_lcd_panel_io_handle_t io, int cmd
         if (said < 3 || s_cmd_waited % 100 == 0) { said++; ESP_LOGI(TAG, "panel command 0x%x waited for the last strip (%u times)", (cmd >> 8) & 0xFF, (unsigned)s_cmd_waited); }
     }
     return __real_esp_lcd_panel_io_tx_param(io, cmd, param, size);
+}
+
+bool flushwatch_take_lost(void)
+{
+    bool l = s_lost;
+    s_lost = false;
+    return l;
 }
