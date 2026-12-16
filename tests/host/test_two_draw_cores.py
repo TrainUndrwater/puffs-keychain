@@ -38,3 +38,15 @@ class TwoDrawThreads(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WakeOnSecondCore(unittest.TestCase):
+    """Owner, 16 Dec 9:38: wake-word listening moves to the second core; capture (10) stays above it."""
+    def test_switch(self):
+        k = (FW / "main" / "Kconfig.projbuild").read_text()
+        i = k.index("config PUFFS_WAKE_CORE")
+        self.assertIn("default 1", k[i:i + 300])
+        w = (FW / "main" / "wake.c").read_text()
+        self.assertIn('xTaskCreatePinnedToCoreWithCaps(wake_task, "wake", 8192, NULL, 5, NULL, CONFIG_PUFFS_WAKE_CORE, MALLOC_CAP_SPIRAM)', w)
+        a = (FW / "main" / "audio.c").read_text()
+        self.assertIn('xTaskCreatePinnedToCore(capture_task, "capture", 4096, NULL, 10, NULL, 1);', a)

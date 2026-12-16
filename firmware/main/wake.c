@@ -266,8 +266,9 @@ static esp_err_t wake_setup(void)
     s_sb = xStreamBufferCreateWithCaps(CONFIG_PUFFS_SAMPLE_RATE, s_chunk * sizeof(int16_t),
                                        MALLOC_CAP_SPIRAM);
     if (!s_sb) return ESP_ERR_NO_MEM;
-    // the 8 KB stack lives in PSRAM: internal RAM is what Wi-Fi and audio need
-    if (xTaskCreatePinnedToCoreWithCaps(wake_task, "wake", 8192, NULL, 5, NULL, 0, MALLOC_CAP_SPIRAM) != pdPASS)
+    // the 8 KB stack lives in PSRAM: internal RAM is what Wi-Fi and audio need. On core 1
+    // (CONFIG_PUFFS_WAKE_CORE, 16 Dec) under capture (10), over the pal's player (4)
+    if (xTaskCreatePinnedToCoreWithCaps(wake_task, "wake", 8192, NULL, 5, NULL, CONFIG_PUFFS_WAKE_CORE, MALLOC_CAP_SPIRAM) != pdPASS)
         return ESP_ERR_NO_MEM;
     ESP_LOGI(TAG, "wake word \"%s\" (%s), %d-sample chunks", s_word, name, s_chunk);
     mww_load("/sdcard/puffs/wake");   // "Hey Puffs", if its model is on the card

@@ -365,6 +365,15 @@ menu "Puffs keychain recorder"
                 Runs Espressif's WakeNet on the chip. Nothing is sent anywhere
                 until the word is heard. Pick the word under ESP Speech
                 Recognition > Load Multiple Wake Words (WakeNet9 or WakeNet10).
+        config PUFFS_WAKE_CORE
+            int "Core the wake-word listener runs on"
+            depends on PUFFS_WAKE_WORD
+            range 0 1
+            default 1
+            help
+                1 (16 Dec, owner: "move it to the second core"): off core 0, where the
+                screen's LVGL task, Wi-Fi and the main loop are. 0 puts it back.
+
         config PUFFS_WAKE_PLUGGED_IN_ONLY
             bool "Only listen for the wake word while plugged in"
             depends on PUFFS_WAKE_WORD
