@@ -123,6 +123,15 @@ Untested on the glass (the owner was asleep):
 
 Waiting on the owner: `tools/bridge.sh restart` (92 px art, Music fixes).
 
+## Speed work: one quick measure per change (owner, 16 Dec 11:17)
+
+One quick measurement per change (chat scroll and home, one run). If it is meaningfully faster
+(about 9% is the heuristic, judgement not a hard bar) and stable (boots, no crash, internal RAM
+low point at 15 KB or more), keep it, flash it and move to the next lever; if not, drop it and
+move on. No variant sweeps, reruns or full suites unless the owner asks. A gain that further
+tries can't beat is shipped as the best for now. An idle core is a lead to measure, not a gain
+to promise (two draw units measured slower, 16 Dec).
+
 ## Flash changelog
 
 | When | Commit | What changed | Tests |
@@ -142,6 +151,10 @@ Waiting on the owner: `tools/bridge.sh restart` (92 px art, Music fixes).
 | 11 Dec 1:04 PM | dev 786e1c6 | Music backdrop: three cover-colour glows, no blur picture; art cache keeps one | tools/preflash.sh: all passed; boots clean, 811 KB free; Music open 717 KB, largest 376, no 3x warning |
 | 11 Dec 1:22 PM | dev d43628f (with 41687a0) | Music: opaque dithered band gradient, safer Volume panel, cover edge crop; bridge restarted | tools/preflash.sh: all passed; boots clean, 810 KB free; backdrop 37 bands 269 KB, Music open 432 KB free (largest 376) |
 | 11 Dec 1:27 PM | dev a08b5c1 | On battery the screen goes dark with the green dot even while Sonos plays | tools/preflash.sh: all passed; boots clean, 810 KB free; Music open 433 KB (largest 376) |
+| 16 Dec 11:17 AM | dev dbcc2f9 (app only) | Speed: one draw unit again (two measured slower: chat 64 against 52 ms a frame); Espressif's vector blend dropped (slower in chat by about 15 ms; owner "just kill it", parked on perf/simd); wake word off (owner's card; frees 812 KB PSRAM, 27 KB internal); draw strips 36 lines (chat scroll 52 -> 41 ms); chat scroll-end colour log at most once a second | tools/preflash.sh: all passed; idle gate passed; boot clean, "2 x 36 lines in internal RAM"; 50 FPS idle; internal RAM lowest 23 KB |
+| 16 Dec 10:01-11:10 AM | measurement builds (PERF_SERIAL) | Automated A/B runs: two units with and without vector code, one unit, wake core, chat 8, no wake word, strips 24/36/40/48 (owner: "do automated tests yourself") | no crash or freeze guard in any run; results in ~/puffs-keychain-perf/docs/perf/8ffa3e8-*.md |
+| 16 Dec 9:56 AM | perf/simd 1285583 (app only) | Espressif S3 vector blend on its switch, boot check against plain C (640 fills and copies matched) | preflash passed; boot clean; later measured slower and dropped |
+| 16 Dec 9:48 AM | dev b78d3ee (app only) | Two draw units (PSRAM stacks), glyph lock, wake word on core 1, chat Sonos card centred | preflash passed; boot clean, 50 FPS, internal low 24 KB; later measured slower in chat and reverted |
 | 16 Dec 9:30 AM | dev 22d0c21 (app only; with a4274b1) | Follow-ups: arc and bars show with the chime, not 500 ms later (home follow-ups stay quiet); Pals switcher reorders its pictures only when the front one changes (was a full-screen redraw every swipe frame); glide frames logged | tools/preflash.sh: all passed; owner at the device asked to flash: idle gate skipped, no recording running; boot clean, USB, 4063 mV; 50 FPS; internal RAM low 11 KB |
 | 16 Dec 9:08 AM | dev 6c75c84 (app only; with 7bb5b60) | Chat music card, Sonos resume on the group, bridge-side lists in context; every ask's end goes into events.log with why | tools/preflash.sh: all passed; gates: idle 158 s, last recording saved; boot clean |
 | 13 Dec 7:24 PM | dev b2a7aaa (app only) | Music volume on a curve (half the travel 0-20%); Speakers page grey text white; no margin probe at boot | tools/preflash.sh: all passed; gates: idle 573 s, last recording saved; boot clean |
