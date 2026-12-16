@@ -51,6 +51,7 @@ typedef enum {
     EV_MAC_DONE,         // a Mac job finished: mac_done_text() says which
     EV_TAP,              // arg 2: double-tap on the case (motion chip)
     EV_WAKE_WORD,        // the wake word was heard (shelf mode)
+    EV_VOICE_BARGE,      // you talked over the answer (echo canceller, CONFIG_PUFFS_VOICE_AEC)
     EV_CHAT_TAP,         // a No / Yes pill under a Puffs message was tapped (nav_chat_take_tap)
 } app_event_type_t;
 

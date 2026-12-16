@@ -575,6 +575,7 @@ void app_main(void)
     bool ask_tap = false;            // this ask began with a BOOT press: a pause (or a second press) ends it
     bool barge = false;              // BOOT pressed mid-answer: listen again as soon as it's closed
     bool barge_ask = false;          // this ask is that interruption: no chime, the answer stays on screen
+    bool barge_voice = false;        // ... started by talking over it (echo canceller): hands-free, with what you said
     bool tap_end = false;            // the second press came
     bool ask_dismissed = false;      // Messages was swiped away during this answer
     bool ask_swiped = false;         // Messages was swiped away while this ask listened: cancel it
@@ -762,6 +763,16 @@ void app_main(void)
                                   : "Couldn't save\nthe recording");
                 status_until = overlay_until;
                 break;
+            case EV_VOICE_BARGE:   // you talked over the answer: as a BOOT press, and your words are the question
+                if (MILESTONE >= 5 && talk == TALK_SPEAKING && !barge) {
+                    barge = true;
+                    barge_voice = true;
+                    talk_interrupt();
+                    avatar_reply_flush();
+                    nav_chat_flush();
+                    ESP_LOGI(TAG, "talked over mid-answer: interrupting");
+                }
+                break;
             case EV_WAKE_WORD:
             case EV_PTT_START:
                 // a BOOT press (buttons.c posts EV_PTT_START 3 the moment it goes down)
@@ -827,6 +838,7 @@ void app_main(void)
                     }
                     barge_ask = false;
                     barge = false;
+                    barge_voice = false;
                     // Wi-Fi carries the question from here on: the pal stops
                     // reading the card (listening/thinking come from stills)
                     sprites_hold(SPRITES_HOLD_TALK, true);
@@ -994,8 +1006,10 @@ void app_main(void)
                     reply_until = 0;
                     if (!ask_dismissed) {
                         barge_ask = true;
-                        app_post(EV_PTT_START, 3);
-                        ESP_LOGI(TAG, "interrupted: listening for you");
+                        if (barge_voice) app_post(EV_WAKE_WORD, nav_chat_open() ? 2 : 4);   // already talking: pre-roll, silence ends it
+                        else app_post(EV_PTT_START, 3);
+                        ESP_LOGI(TAG, "interrupted: listening for you%s", barge_voice ? " (you're already talking)" : "");
+                        barge_voice = false;
                     }
                 }
                 break;

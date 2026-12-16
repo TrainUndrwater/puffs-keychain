@@ -21,6 +21,9 @@
 #include "app.h"
 #include "storage.h"
 #include "wav.h"
+#if CONFIG_PUFFS_VOICE_AEC
+#include "esp_aec.h"
+#endif
 
 static const char *TAG = "audio";
 
@@ -280,12 +283,105 @@ void audio_set_incognito(bool on)
     ESP_LOGI("audio", "incognito %s (saved)", on ? "on: no sound" : "off");
 }
 
+
+#if CONFIG_PUFFS_VOICE_AEC
+// Talk over the answer (owner, 16 Dec; Meta's gadget SDK has it as software AEC): while the voice
+// plays, the mics go through ESP-SR's full-duplex echo canceller with what we sent to the speaker
+// as its reference, so the voice detector hears you and not the answer. Speaking over the answer
+// for a moment interrupts it, like a BOOT press, and what you said becomes the next question.
+// The reference is a FIFO filled by audio_play() and read 20 ms at a time by the capture task,
+// CONFIG_PUFFS_AEC_DELAY_MS behind (the speaker's DMA queue plus the mic's). The canceller lives
+// in PSRAM (no internal RAM) and only while the voice plays.
+#define REF_CAP     (SAMPLE_RATE)            // 1 s of reference
+#define AEC_DELAY   (SAMPLE_RATE * CONFIG_PUFFS_AEC_DELAY_MS / 1000)
+static int16_t *s_ref;                       // PSRAM ring
+static atomic_uint s_ref_w;                  // samples ever written (the ring index is mod REF_CAP)
+static atomic_bool s_ref_new;                // a new answer started: realign
+static aec_handle_t *s_aec;
+static int s_aec_chunk;
+static int16_t *s_aec_in, *s_aec_rf, *s_aec_out, *s_clean;   // chunk accumulators and the cleaned FIFO
+static int s_acc_n, s_clean_n;
+static uint32_t s_ref_r;
+
+static void ref_push(const int16_t *x, size_t n)   // audio_play: what the speaker is about to say
+{
+    if (!s_ref) return;
+    uint32_t w = atomic_load(&s_ref_w);
+    for (size_t i = 0; i < n; i++) s_ref[(w + i) % REF_CAP] = x[i];
+    atomic_store(&s_ref_w, w + n);
+}
+
+static bool aec_open(void)
+{
+    if (s_aec) return true;
+    if (!s_ref) s_ref = heap_caps_calloc(REF_CAP, sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    aec_config_t c = { .mic_num = 1, .ref_num = 1, .out_num = 1, .filter_length = 4, .sample_rate = SAMPLE_RATE,
+                       .caps = MALLOC_CAP_SPIRAM, .mode = AEC_MODE_FD_LOW_COST, .nlp_level = AEC_NLP_LEVEL_AGGR };
+    if (s_ref) s_aec = aec_create_from_config(&c);
+    if (!s_aec) { ESP_LOGW(TAG, "echo canceller didn't start: the mics stay deaf while it talks"); return false; }
+    s_aec_chunk = aec_get_chunksize(s_aec);
+    size_t b = (size_t)s_aec_chunk * sizeof(int16_t);
+    s_aec_in = heap_caps_aligned_alloc(16, b, MALLOC_CAP_SPIRAM);
+    s_aec_rf = heap_caps_aligned_alloc(16, b, MALLOC_CAP_SPIRAM);
+    s_aec_out = heap_caps_aligned_alloc(16, b, MALLOC_CAP_SPIRAM);
+    s_clean = heap_caps_malloc(b + FRAME_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (!s_aec_in || !s_aec_rf || !s_aec_out || !s_clean) {
+        aec_destroy(s_aec); s_aec = NULL;
+        heap_caps_free(s_aec_in); heap_caps_free(s_aec_rf); heap_caps_free(s_aec_out); heap_caps_free(s_clean);
+        s_aec_in = s_aec_rf = s_aec_out = s_clean = NULL;
+        return false;
+    }
+    s_acc_n = s_clean_n = 0;
+    return true;
+}
+
+static void aec_close(void)
+{
+    if (!s_aec) return;
+    aec_destroy(s_aec);
+    s_aec = NULL;
+    heap_caps_free(s_aec_in); heap_caps_free(s_aec_rf); heap_caps_free(s_aec_out); heap_caps_free(s_clean);
+    s_aec_in = s_aec_rf = s_aec_out = s_clean = NULL;
+}
+
+// One 20 ms mic frame in, the same frame with the answer's echo taken out (a chunk late at most;
+// silence until the first chunk is through).
+static void aec_frame(int16_t *mono)
+{
+    uint32_t w = atomic_load(&s_ref_w);
+    if (atomic_exchange(&s_ref_new, false) || (int32_t)(w - s_ref_r) > REF_CAP - FRAME_SAMPLES ||
+        (int32_t)(w - s_ref_r) < 0)
+        s_ref_r = w - AEC_DELAY;   // realign: AEC_DELAY behind what's been written
+    for (int i = 0; i < FRAME_SAMPLES; i++) {
+        uint32_t k = s_ref_r + i;
+        s_aec_in[s_acc_n] = mono[i];
+        s_aec_rf[s_acc_n] = (int32_t)(w - k) > 0 && (int32_t)(w - k) <= REF_CAP ? s_ref[k % REF_CAP] : 0;
+        if (++s_acc_n == s_aec_chunk) {
+            aec_process(s_aec, s_aec_in, s_aec_rf, s_aec_out);
+            memcpy(s_clean + s_clean_n, s_aec_out, s_aec_chunk * sizeof(int16_t));
+            s_clean_n += s_aec_chunk;
+            s_acc_n = 0;
+        }
+    }
+    s_ref_r += FRAME_SAMPLES;
+    if (s_clean_n >= FRAME_SAMPLES) {
+        memcpy(mono, s_clean, FRAME_SAMPLES * sizeof(int16_t));
+        s_clean_n -= FRAME_SAMPLES;
+        memmove(s_clean, s_clean + FRAME_SAMPLES, s_clean_n * sizeof(int16_t));
+    } else {
+        memset(mono, 0, FRAME_SAMPLES * sizeof(int16_t));
+    }
+}
+#endif
 static volatile bool s_spk_held;   // audio_speaker_on(true): the voice owns the speaker
 void audio_speaker_on(bool on)
 {
     if (!s_spk) return;
     if (on && audio_incognito()) return;   // stays muted
     if (on) esp_codec_dev_set_out_vol(s_spk, audio_volume());
+#if CONFIG_PUFFS_VOICE_AEC
+    if (on && !s_spk_held) atomic_store(&s_ref_new, true);
+#endif
     s_spk_held = on;
     esp_codec_dev_set_out_mute(s_spk, !on);
 }
@@ -365,6 +461,13 @@ void audio_play(const int16_t *samples, size_t n)
     while (n) {
         size_t k = n > 512 ? 512 : n;
         for (size_t i = 0; i < k; i++) st[2 * i] = st[2 * i + 1] = voice_gain(loudness(samples[i]));
+#if CONFIG_PUFFS_VOICE_AEC
+        {
+            static int16_t m[512];   // one caller (the reply's voice), off its stack
+            for (size_t i = 0; i < k; i++) m[i] = st[2 * i];
+            ref_push(m, k);
+        }
+#endif
         esp_codec_dev_write(s_spk, st, k * 2 * sizeof(int16_t));
         samples += k;
         n -= k;
@@ -822,6 +925,33 @@ static void capture_task(void *arg)
             sq0 += (double)l * l;
             sq1 += (double)r * r;
         }
+#if CONFIG_PUFFS_VOICE_AEC
+        // the voice is playing: hear past it (the canceller opens with the answer, closes after)
+        static int barge_ms, raw_n, clean_n;
+        static double raw_e, clean_e;
+        bool fresh = s_spk_held && !s_aec;
+        if (s_spk_held && (s_aec || aec_open())) {
+            if (fresh) barge_ms = -800;   // the canceller's first ~0.8 s is it learning the room: never a barge
+            double rq = sq, cq = 0;
+            aec_frame(mono);
+            for (int i = 0; i < FRAME_SAMPLES; i++) cq += (double)mono[i] * mono[i];
+            sq = cq;
+            raw_e += rq; clean_e += cq; raw_n++; clean_n++;
+            float lc = dbfs(cq, FRAME_SAMPLES);
+            barge_ms = lc > (float)CONFIG_PUFFS_AEC_BARGE_DBFS ? barge_ms + FRAME_MS : (barge_ms > FRAME_MS ? barge_ms - FRAME_MS : 0);
+            if (barge_ms >= CONFIG_PUFFS_AEC_BARGE_MS) {
+                barge_ms = -100000;   // once per answer
+                ESP_LOGI(TAG, "you talked over the answer (%.0f dBFS after echo removal): interrupting", lc);
+                app_post(EV_VOICE_BARGE, 0);
+            }
+        } else if (s_aec) {
+            // one line per answer: how much of the speaker the canceller took out (raw vs cleaned)
+            if (raw_n) ESP_LOGI(TAG, "echo canceller: mics %.0f dBFS while it talked, %.0f after removal (%d frames)",
+                                dbfs(raw_e, raw_n * FRAME_SAMPLES), dbfs(clean_e, clean_n * FRAME_SAMPLES), raw_n);
+            raw_e = clean_e = 0; raw_n = clean_n = 0; barge_ms = 0;
+            aec_close();
+        }
+#endif
         float level = dbfs(sq, FRAME_SAMPLES);
         s_level = level;
         s_level_ch[0] = dbfs(sq0, FRAME_SAMPLES);
@@ -1001,7 +1131,8 @@ esp_err_t audio_start(void)
     }
     s_mb = xMessageBufferCreateWithCaps(STREAM_BYTES, MALLOC_CAP_SPIRAM);
     if (!s_mb) return ESP_ERR_NO_MEM;
-    xTaskCreatePinnedToCore(capture_task, "capture", 4096, NULL, 10, NULL, 1);
+    // 6 KB for the echo canceller, in PSRAM: the capture task never writes flash (16 Dec: 4 KB of internal RAM back)
+    xTaskCreatePinnedToCoreWithCaps(capture_task, "capture", 6144, NULL, 10, NULL, 1, MALLOC_CAP_SPIRAM);
     xTaskCreatePinnedToCoreWithCaps(writer_task, "writer", 4096, NULL, 6, NULL, 0, MALLOC_CAP_SPIRAM);
     return ESP_OK;
 }

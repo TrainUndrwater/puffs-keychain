@@ -23,7 +23,7 @@ class WakeOnSecondCore(unittest.TestCase):
         w = (FW / "main" / "wake.c").read_text()
         self.assertIn('xTaskCreatePinnedToCoreWithCaps(wake_task, "wake", 8192, NULL, 5, NULL, CONFIG_PUFFS_WAKE_CORE, MALLOC_CAP_SPIRAM)', w)
         a = (FW / "main" / "audio.c").read_text()
-        self.assertIn('xTaskCreatePinnedToCore(capture_task, "capture", 4096, NULL, 10, NULL, 1);', a)
+        self.assertIn('xTaskCreatePinnedToCoreWithCaps(capture_task, "capture", 6144, NULL, 10, NULL, 1, MALLOC_CAP_SPIRAM);', a)
 
 
 class WakeWordOff(unittest.TestCase):

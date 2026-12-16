@@ -63,6 +63,38 @@ menu "Puffs keychain recorder"
             int "Stop a note after this many seconds of silence (0 = never)"
             default 0
 
+        config PUFFS_VOICE_AEC
+            bool "Talk over the answer (echo canceller while the voice plays)"
+            default y
+            help
+                ESP-SR's full-duplex echo canceller (as Meta's gadget SDK's software AEC)
+                takes the answer's own sound out of the mics while it plays, so talking over
+                it interrupts like a BOOT press, and what you said is the next question.
+                The canceller runs in PSRAM, only while the voice plays.
+
+        config PUFFS_AEC_DELAY_MS
+            int "Echo canceller: speaker-to-mic delay (ms)"
+            depends on PUFFS_VOICE_AEC
+            default 110
+            range 0 400
+            help
+                How far behind what was handed to the speaker the mics hear it: the
+                speaker's DMA queue (about 90 ms) plus the mic's frame. The log line
+                "echo canceller: mics X dBFS ..., Y after removal" shows how well it works;
+                a gap under ~15 dB means this is off.
+
+        config PUFFS_AEC_BARGE_DBFS
+            int "Talk over: level after echo removal that counts as you (dBFS)"
+            depends on PUFFS_VOICE_AEC
+            default -45
+            range -70 -10
+
+        config PUFFS_AEC_BARGE_MS
+            int "Talk over: how long you must talk to interrupt (ms)"
+            depends on PUFFS_VOICE_AEC
+            default 400
+            range 100 2000
+
         config PUFFS_PREROLL_MS
             int "Audio kept from before the trigger (ms)"
             default 1500
