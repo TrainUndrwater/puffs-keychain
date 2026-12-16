@@ -24,3 +24,19 @@ class WakeOnSecondCore(unittest.TestCase):
         self.assertIn('xTaskCreatePinnedToCoreWithCaps(wake_task, "wake", 8192, NULL, 5, NULL, CONFIG_PUFFS_WAKE_CORE, MALLOC_CAP_SPIRAM)', w)
         a = (FW / "main" / "audio.c").read_text()
         self.assertIn('xTaskCreatePinnedToCore(capture_task, "capture", 4096, NULL, 10, NULL, 1);', a)
+
+
+class WakeWordOff(unittest.TestCase):
+    """Owner, 16 Dec 10:57 (card "Turn it off"): the wake word is off in the shipped build; BOOT still asks."""
+    def test_off_in_build(self):
+        cfg = (FW / "config" / "m6-wake.cfg").read_text()
+        self.assertIn("# CONFIG_PUFFS_WAKE_WORD is not set", cfg)
+        self.assertNotIn("\nCONFIG_PUFFS_WAKE_WORD=y", cfg)
+
+    def test_nothing_else_needs_it(self):
+        main = (FW / "main" / "main.c").read_text()
+        self.assertIn("CONFIG_PUFFS_WAKE_WORD_OR_0 && wake_start()", main)   # only started when on
+        nav = (FW / "main" / "nav.c").read_text()
+        i = nav.index('"Wake word"')
+        self.assertIn("#if CONFIG_PUFFS_WAKE_WORD", nav[i - 300:i])   # no Settings row that does nothing
+        self.assertIn("wake_feed(mono, FRAME_SAMPLES);   // no-op unless", (FW / "main" / "audio.c").read_text())

@@ -1719,6 +1719,8 @@ static void chat_scroll_cb(lv_event_t *e)
     }
 }
 
+lv_obj_t *nav_chat_list(void) { return s_chat_list; }   // perf.c
+
 static void chat_hint(void)
 {
     lv_obj_t *empty = label(s_chat_list, CHAT_FONT_HINT, CHAT_C_TIME, "Hold the button\nto ask Claude.");
