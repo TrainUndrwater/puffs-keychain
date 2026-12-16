@@ -2268,7 +2268,9 @@ lv_obj_t *music_card_create(lv_obj_t *parent, const char *json)
     ui_card_set_lead(c, MC_INSET + MC_COVER + MC_GAP);
     ui_card_set_trail(c, MC_BTN + MC_INSET);
     lv_obj_set_style_margin_bottom(c, 0, 0);   // one card in a chat row: no list gap under it
-    lv_obj_align(c, LV_ALIGN_LEFT_MID, 0, 0);
+    // centred on the glass (x 40..426 in the 466 px row): at the row's left edge the round
+    // glass cut the cover off and the right side ended short (owner, 16 Dec 9:36 photo)
+    lv_obj_align(c, LV_ALIGN_CENTER, 0, 0);
     ui_press_add(c);
     lv_obj_add_event_cb(c, card_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *lead = ui_card_lead(c);

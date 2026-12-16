@@ -1393,3 +1393,21 @@ class ChatMusicCard(unittest.TestCase):
         h = (FW / "ui_card.h").read_text()
         self.assertIn("void ui_card_set_height(lv_obj_t *card, int h);", h)
         self.assertIn("lv_obj_t *ui_card_sub_label(lv_obj_t *card);", h)
+
+
+class ChatCardCentred(unittest.TestCase):
+    """Owner, 16 Dec 9:36 photo: the chat's Sonos card sat at the row's left edge, its cover cut by the
+    round glass and its right side short. Centred in the 466 px card row: its middle at x 233."""
+    def test_centre(self):
+        root = Path(__file__).resolve().parents[2] / "firmware" / "main"
+        m = (root / "music.c").read_text()
+        body = m[m.index("lv_obj_t *music_card_create(lv_obj_t *parent, const char *json)"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn("lv_obj_align(c, LV_ALIGN_CENTER, 0, 0);", body)
+        self.assertNotIn("lv_obj_align(c, LV_ALIGN_LEFT_MID", body)
+        w = int(re.search(r"#define MC_W\s+(\d+)", m).group(1))
+        nav = (root / "nav.c").read_text()
+        row = int(re.search(r"#define CHAT_LIST_W\s+(\d+)", nav).group(1))
+        self.assertIn("kind == KIND_CARD ? CHAT_LIST_W", nav)   # the card's row spans the list
+        self.assertIn("lv_obj_set_style_pad_left(s_chat_list, 0, 0);", nav)
+        self.assertEqual((row - w) // 2 + w // 2, 233)
