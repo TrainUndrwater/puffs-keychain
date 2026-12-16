@@ -209,3 +209,12 @@ class MarginCopyOff(unittest.TestCase):
         k = (FW / "Kconfig.projbuild").read_text()
         i = k.index("config PUFFS_MARGIN_COPY")
         self.assertIn("default n", k[i:i + 200])
+
+
+class BottomStripRedoneWhenStill(unittest.TestCase):
+    """16 Dec bottom-band test c: the bottom strip is drawn once more 60 ms after the last frame."""
+    def test_wired(self):
+        b = (FW / "board.c").read_text()
+        self.assertIn("lv_area_t a = { 0, 432, 465, 465 };", b)
+        self.assertIn("lv_display_add_event_cb(d, settle_frame_cb, LV_EVENT_REFR_READY, NULL);", b)
+        self.assertIn("if (s_settle_self) { s_settle_self = false; s_settle_at = 0; return; }", b)

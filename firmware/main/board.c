@@ -264,6 +264,28 @@ static void round_even(lv_area_t *a, void *ud)
     a->y2 |= 1;
 }
 
+// Bottom-band test c (16 Dec): once the screen has been still for 60 ms after a frame, the
+// bottom strip is drawn once more. If the stale band goes away, it was a tear left on the glass
+// by the frame's last strip meeting the panel's scan, not a write the panel lost.
+static int64_t s_settle_at;     // when the last frame finished (0: nothing to redo)
+static bool s_settle_self;      // the frame now being drawn is our own redo
+static void settle_frame_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_settle_self) { s_settle_self = false; s_settle_at = 0; return; }
+    s_settle_at = esp_timer_get_time();
+}
+static void settle_tick_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (!s_settle_at || esp_timer_get_time() - s_settle_at < 60000) return;
+    s_settle_at = 0;
+    s_settle_self = true;
+    lv_area_t a = { 0, 432, 465, 465 };
+    lv_obj_invalidate_area(lv_screen_active(), &a);
+    lv_obj_invalidate_area(lv_layer_top(), &a);
+}
+
 lv_display_t *__real_esp_lv_adapter_register_display(const esp_lv_adapter_display_config_t *cfg);
 #if defined(CONFIG_PUFFS_LCD_TE_WAIT) && CONFIG_PUFFS_LCD_TE_WAIT
 // Against tearing (owner, 13 Dec): the panel reads its memory top to bottom 60 times a second
@@ -396,6 +418,7 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
 #if CONFIG_PUFFS_ROTATION != 0
     if (d) lv_display_add_event_cb(d, edge_flush_cb, LV_EVENT_FLUSH_START, NULL);   // the margins follow the edge rows
     if (d) lv_display_add_event_cb(d, edge_frame_end_cb, LV_EVENT_REFR_READY, NULL);
+    if (d) { lv_display_add_event_cb(d, settle_frame_cb, LV_EVENT_REFR_READY, NULL); lv_timer_create(settle_tick_cb, 20, NULL); }
     if (d) margin_timers_start(d);   // the trailing write
 #endif
     return d;
