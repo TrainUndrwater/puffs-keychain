@@ -633,9 +633,12 @@ TOOL_DEFS = [
     # the Music app's speakers (puffs_sonos): one call does it, and the bridge says the result
     _tool("music", "Control the user's Sonos speakers: play, pause, next, volume, shuffle, repeat, which room, "
           "and playing one of their recent or favorite playlists or albums by name ('play the dance party "
-          "playlist in the kitchen'). Also answers what's playing. One call is enough: the result is spoken "
-          "for you, so add nothing after it.",
-          {"action": {"type": "string", "enum": ["play", "pause", "next", "previous", "volume_up", "volume_down",
+          "playlist in the kitchen'). A request that names no playlist, album or artist ('play some music', "
+          "'play music on Sonos', 'resume', 'hit play') is action resume: it presses Play on whatever is "
+          "already loaded (Spotify from the app, the queue) on the whole group, and never picks music. Use "
+          "play_recent only when the user names something to play. Also answers what's playing. One call is "
+          "enough: the result is spoken for you, so add nothing after it.",
+          {"action": {"type": "string", "enum": ["resume", "play", "pause", "next", "previous", "volume_up", "volume_down",
                                                   "set_volume", "shuffle_on", "shuffle_off", "repeat_off",
                                                   "repeat_all", "repeat_one", "play_recent", "move", "everywhere",
                                                   "whats_playing"]},
@@ -979,6 +982,9 @@ class Tools:
                 now = sonos.move_to(room)
             elif action == "whats_playing":
                 now = sonos.now_playing(sonos.zone(room) if room else None)
+            elif action in ("play", "resume"):   # Play on what's loaded, the whole group (owner, 16 Dec)
+                action = "resume"
+                now = sonos.resume(room=room)
             else:
                 now = sonos.act(action, volume if action == "set_volume" else None, room=room)
         except puffs_sonos.SonosError as e:

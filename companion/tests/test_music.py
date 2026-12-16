@@ -50,6 +50,7 @@ class FakeSonos:
         self.loaded = {"10.9.9.11": True, "10.9.9.12": True}   # has a transport URI to play
         self.tv = set()       # rooms whose "playing" is a TV over HDMI (x-sonos-htastream)
         self.refuse = set()   # links AddURIToQueue says 500 to (UPnP 800), as Sonos did 11 Dec 9:36
+        self.media = {}       # ip -> CurrentURI override for GetMediaInfo
 
     UUID = {"10.9.9.11": "RINCON_K", "10.9.9.12": "RINCON_L"}
     NAME = {"RINCON_K": ("Kitchen", "10.9.9.11"), "RINCON_L": ("Living Room", "10.9.9.12")}
@@ -126,6 +127,8 @@ class FakeSonos:
                 out = {"TrackMetaData": "", "TrackURI": f"x-sonos-htastream:{self.UUID[ip]}:spdif"}
         elif action == "GetMediaInfo":
             out = {"CurrentURI": "x-rincon-queue:RINCON_L#0", "CurrentURIMetaData": ""}
+            if ip in self.media:   # e.g. Spotify Connect from the phone app, or nothing at all
+                out = {"CurrentURI": self.media[ip], "CurrentURIMetaData": ""}
             if ip in self.tv:
                 out = {"CurrentURI": f"x-sonos-htastream:{self.UUID[ip]}:spdif", "CurrentURIMetaData": ""}
         elif action == "GetTransportSettings":
@@ -535,7 +538,7 @@ class Voice(Base):
     def test_fast_commands(self):
         for said, act in (("Pause", "pause"), ("pause the music.", "pause"), ("Next!", "next"),
                           ("skip this song", "next"), ("Louder", "volume_up"), ("turn it down please", "volume_down"),
-                          ("What's playing?", "whats_playing"), ("resume", "play")):
+                          ("What's playing?", "whats_playing"), ("resume", "resume")):
             self.assertEqual(ps.fast_command(said), act, said)
         for said in ("pause my mail watch", "what's the next step", "play the dance party playlist", "louder than that?"
                      " no", "stop"):
@@ -1076,3 +1079,92 @@ class VolumeCap(Base):
         n_calls = src.count('"SetVolume"') + src.count('"SetGroupVolume"')
         self.assertEqual(n_calls, 3)    # speaker_volume, set_volume (group and one): each after vol_clamp
         self.assertEqual(src.count("v = self.vol_clamp(v)"), 2)
+
+
+SPOTIFY_CONNECT = "x-sonos-vli:RINCON_K:2,spotify:e934941535d7b182815bf684e8e1b1e5"
+
+
+class Resume(Base):
+    """Owner, 16 Dec: "play some music on my Sonos" started Spotify in the Bedroom; they wanted Play
+    on what the Spotify app had going, on the whole group. Fake speakers only."""
+    def setUp(self):
+        super().setUp()
+        self.fake.state = {"10.9.9.11": "PAUSED_PLAYBACK", "10.9.9.12": "PAUSED_PLAYBACK"}
+        self.s.topology()
+
+    def changed(self):
+        return [a for _, a, _ in self.fake.calls if a in ("AddURIToQueue", "RemoveAllTracksFromQueue",
+                "RemoveTrackRangeFromQueue", "SetAVTransportURI", "BecomeCoordinatorOfStandaloneGroup",
+                "SetVolume", "SetGroupVolume")]
+
+    def test_spotify_connect_is_resumed_not_replaced(self):
+        self.fake.media = {"10.9.9.11": SPOTIFY_CONNECT, "10.9.9.12": ""}
+        self.fake.calls.clear()
+        now = self.s.resume()
+        self.assertEqual([i for i, a, _ in self.fake.calls if a == "Play"], ["10.9.9.11"])
+        self.assertEqual(self.changed(), [])                       # no new queue, source or group
+        self.assertTrue(now["resumed"])
+        self.assertEqual(now["room"], "Kitchen")
+        self.assertEqual(ps.spoken("resume", now), "Resuming Happy Song on Kitchen.")
+
+    def test_the_whole_group_resumes_on_its_coordinator(self):
+        self.s.select("Living Room")
+        self.s.toggle_room("Kitchen")                              # Kitchen plays along with Living Room
+        self.fake.state = {"10.9.9.11": "PAUSED_PLAYBACK", "10.9.9.12": "PAUSED_PLAYBACK"}
+        self.fake.calls.clear()
+        now = self.s.resume()
+        self.assertEqual([i for i, a, _ in self.fake.calls if a == "Play"], ["10.9.9.12"])
+        self.assertEqual(self.changed(), [])
+        self.assertEqual(now["rooms_label"], "Living Room, Kitchen")
+        self.assertIn("on Living Room, Kitchen.", ps.spoken("resume", now))
+
+    def test_the_group_that_played_last_wins(self):
+        self.fake.media = {"10.9.9.11": SPOTIFY_CONNECT}           # both loaded
+        self.s.state["last_group"] = "RINCON_K"
+        self.s.select("Living Room")
+        self.fake.calls.clear()
+        self.s.resume()
+        self.assertEqual([i for i, a, _ in self.fake.calls if a == "Play"], ["10.9.9.11"])
+        self.assertEqual(self.s.state["room"], "Kitchen")         # the keychain follows it
+
+    def test_one_playing_now_is_kept(self):
+        self.fake.state["10.9.9.12"] = "PLAYING"
+        self.s.state["last_group"] = "RINCON_K"
+        self.fake.calls.clear()
+        self.s.resume()
+        self.assertEqual([i for i, a, _ in self.fake.calls if a == "Play"], ["10.9.9.12"])
+
+    def test_a_named_room_resumes_its_group(self):
+        self.fake.media = {"10.9.9.11": SPOTIFY_CONNECT}
+        self.fake.calls.clear()
+        self.s.resume(room="Living Room")
+        self.assertEqual([i for i, a, _ in self.fake.calls if a == "Play"], ["10.9.9.12"])
+        self.assertEqual(self.changed(), [])
+
+    def test_an_empty_queue_or_a_tv_is_not_loaded(self):
+        self.fake.queue["10.9.9.12"] = []
+        self.fake.tv = {"10.9.9.11"}
+        self.fake.media = {"10.9.9.11": "x-sonos-htastream:RINCON_K:spdif"}
+        self.fake.calls.clear()
+        now = self.s.resume()
+        self.assertFalse(now["resumed"])                           # nothing loaded anywhere: as before
+        self.assertTrue(ps.spoken("resume", now).startswith("Nothing was loaded"))
+
+    def test_voice_and_quick_commands_resume(self):
+        self.assertEqual(ps.fast_command("resume"), "resume")
+        for said in ("play music", "Can you go ahead and play some music on my Sonos?", "play some music",
+                     "hit play", "resume the music"):
+            self.assertEqual(ps.fast_command(said), "resume", said)
+        self.assertIsNone(ps.fast_command("play the dance party playlist"))   # a name: Claude searches
+        src = (Path(ps.__file__).parent / "puffs_tools.py").read_text()
+        self.assertIn('elif action in ("play", "resume"):', src)
+        self.assertIn("now = sonos.resume(room=room)", src)
+        self.assertIn("never picks music", src)
+        b = (Path(ps.__file__).parent / "puffs_bridge.py").read_text()
+        self.assertIn('sonos.resume() if action == "resume" else sonos.act(action)', b)
+
+    def test_named_music_still_searches(self):
+        self.fake.calls.clear()
+        entry, now = self.s.play_recent(query="Road Trip")
+        self.assertEqual(entry["title"], "Road Trip")
+        self.assertIn("AddURIToQueue", [a for _, a, _ in self.fake.calls])

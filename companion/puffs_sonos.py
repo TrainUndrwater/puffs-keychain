@@ -632,7 +632,15 @@ class Sonos:
                          "artist": track.get("creator", ""), "album": track.get("album", ""),
                          "art": self.full_art(track.get("art", ""), ip),
                          "uri": mi.get("CurrentURI", ""), "track_uri": pi.get("TrackURI", ""),
+                         "svc": service_name(pi.get("TrackURI", ""), pi.get("TrackMetaData", ""))
+                                or service_name(mi.get("CurrentURI", ""), mi.get("CurrentURIMetaData", "")),
+                         "pos": hms(pi.get("RelTime", "")), "dur": hms(pi.get("TrackDuration", "")),
                          "mode": ts.get("PlayMode", "NORMAL"), "at": self.clock()})
+            if live["state"] == "playing":   # which group played last: a bare "play music" resumes it
+                live["played_at"] = self.clock()
+                if self.state.get("last_group") != c["coord"]:
+                    self.state["last_group"] = c["coord"]
+                    self._save()
             self.learn_account(pi.get("TrackURI", ""))
             if media.get("title") and not mi.get("CurrentURI", "").startswith("x-rincon-queue:"):
                 live["container"] = media["title"]   # a station or a stream: its own name
@@ -695,7 +703,9 @@ class Sonos:
                 "container": container, "kind": live.get("kind", ""), "service": live.get("service", ""),
                 "art": self.art_id(live.get("art", ""), self.recent_art(container, live.get("album", ""))),
                 "shuffle": shuffle, "repeat": repeat,
-                "volume": self.volume(z), "members": self.members(z)}
+                "volume": self.volume(z), "members": self.members(z),
+                "rooms_label": rooms_label(self.group_of(z)), "svc": live.get("svc", ""),
+                "pos": live.get("pos", 0), "dur": live.get("dur", 0)}
 
     def members(self, z: dict) -> list[dict]:
         """Every speaker in z's group with its own volume, for the Volume panel."""
@@ -1043,6 +1053,63 @@ class Sonos:
         self.log(f"music: play: nothing loaded and the queue is empty; playing \"{recent[0]['title']}\"")
         self.play_entry(recent[0], z)
 
+    def loaded(self, c: dict, live: dict) -> bool:
+        """Something a Play would continue: music (not a TV, not line-in), and a queue that has songs."""
+        uri = live.get("uri", "")
+        if not is_music(uri):
+            return False
+        if uri.startswith("x-rincon-queue:"):
+            try:
+                return self.queue_length(c) > 0
+            except SonosError:
+                return False
+        return True
+
+    def resume(self, room: str = "") -> dict:
+        """A bare "play some music" or "resume" (owner, 16 Dec: it started Spotify in the Bedroom when
+        they only wanted Play on what the Spotify app had going). Play goes to the coordinator of the
+        group that has something loaded, as that group is: the named room's group, else the one
+        playing or that played last, else the selected room's. Nothing is queued, replaced or
+        regrouped. Only when nothing is loaded anywhere does it fall back to play_group (the queue,
+        then the newest Recent). now["resumed"] says which happened."""
+        self.topology(fresh=True)
+        if room:
+            z = self.zone(room)
+            if not z:
+                raise SonosError(f"no room called {room}")
+            heads = [self.coordinator(z)]
+        else:
+            heads = [z for z in self.zones if z["uuid"] == z["coord"]]
+        lives = {}
+        for c in heads:
+            try:
+                lives[c["coord"]] = self.poll(c)
+            except SonosError:
+                lives[c["coord"]] = self.live.get(c["coord"], {})
+        sel = self.room()
+        last = self.state.get("last_group", "")
+        heads.sort(key=lambda c: (lives[c["coord"]].get("state") != "playing",
+                                  -lives[c["coord"]].get("played_at", 0), c["coord"] != last,
+                                  not (sel and sel["coord"] == c["coord"])))
+        c = next((h for h in heads if self.loaded(h, lives[h["coord"]])), None)
+        if not c:   # nothing loaded anywhere: as before
+            z = self.zone(room) if room else sel
+            if not z:
+                raise SonosError("No Sonos speakers found")
+            self.log("music: resume: nothing loaded anywhere; playing as before")
+            self.play_group(z)
+            now = self.now_playing(z)
+            now["resumed"] = False
+            return now
+        z = sel if sel and sel["coord"] == c["coord"] else c
+        if z is not sel:
+            self.select(z["name"])   # the keychain follows it (its chip and controls); no regroup
+        self._avt(c, "Play", [("Speed", 1)])
+        self.log(f"music: resume: Play on {rooms_label(self.group_of(c))}")
+        now = self.now_playing(z)
+        now["resumed"] = True
+        return now
+
     def set_volume(self, z: dict, v: int):
         v = self.vol_clamp(v)   # the cap, right before the speaker call (the group's too)
         c = self.coordinator(z)
@@ -1374,6 +1441,18 @@ class Sonos:
         return {"room": z["name"] if z else "", "items": items}
 
 
+def hms(t: str) -> int:
+    """"0:03:21" -> 201 (seconds); "" or "NOT_IMPLEMENTED" -> 0."""
+    try:
+        parts = [int(x) for x in (t or "").split(":")]
+    except ValueError:
+        return 0
+    n = 0
+    for x in parts:
+        n = n * 60 + x
+    return n
+
+
 def rooms_label(group: list[dict]) -> str:
     """"Office", "Office, Bedroom" (if it's short), else "Office + 4", as the Controls page says it."""
     names = [g["name"] for g in group if g.get("name")]
@@ -1395,7 +1474,9 @@ def ago(sec: float) -> str:
 
 # ------------------------------------------------------------------ voice
 
-FAST = re.compile(r"^\W*(?:(?:hey )?puffs,? )?(?P<cmd>pause(?: the music| it)?|resume(?: the music)?|play music|"
+FAST = re.compile(r"^\W*(?:(?:hey )?puffs,? )?(?P<cmd>pause(?: the music| it)?|resume(?: the music)?|"
+                  r"(?:(?:can you |could you )?(?:go ahead and )?(?:play|start) (?:some |the )?music|hit play)"
+                  r"(?: on (?:my |the )?sonos)?|"
                   r"next(?: song| track)?|skip(?: this| this song| it)?|louder|quieter|softer|"
                   r"turn it (?:up|down)|volume (?:up|down)|what(?:'s| is) playing|what song is this)"
                   r"(?: please)?\W*$", re.I)
@@ -1409,8 +1490,8 @@ def fast_command(text: str) -> str | None:
     c = m.group("cmd").lower()
     if c.startswith("pause"):
         return "pause"
-    if c.startswith(("resume", "play")):
-        return "play"
+    if c.startswith("resume") or "hit play" in c or re.search(r"\b(?:play|start) (?:some |the )?music", c):
+        return "resume"   # Play on what's loaded, never something new (owner, 16 Dec)
     if c.startswith(("next", "skip")):
         return "next"
     if c in ("louder", "turn it up", "volume up"):
@@ -1425,6 +1506,11 @@ def spoken(action: str, now: dict, entry: dict | None = None) -> str:
     room = now.get("room") or "the speaker"
     the = "" if room.lower().startswith("the ") else "the "
     name = (entry or {}).get("title") or now.get("container") or now.get("title") or ""
+    if action == "resume" and now.get("resumed") is not False:   # "Resuming Spotify on Bedroom + 5."
+        what = now.get("title") or now.get("container") or now.get("svc") or "the music"
+        return f"Resuming {what} on {now.get('rooms_label') or room}."
+    if action == "resume":   # nothing was loaded: it started something; say so
+        return f"Nothing was loaded, so {name + ', ' if name else ''}playing in {the}{room}."
     if action in ("play_recent", "play", "resume", "move") and name:
         return f"{name}, playing in {the}{room}."
     if action == "pause":
