@@ -221,7 +221,7 @@ class Make(ctypes.Structure):
 
 
 LAB = ["Silent on", "UI (every tap)", "Success", "Start", "Stop", "Music up", "Music down", "Error", "Heartbeat", "Purr on", "Long",
-       "Silent, three", "Music up, fast", "Purr off"]
+       "Silent, three", "Music up, fast", "Purr off", "Purr, quick"]
 BRAKE = (-100, 6)
 
 
@@ -321,6 +321,9 @@ class HapticLab(unittest.TestCase):
         lv = [l for l, _ in purr]
         self.assertTrue(min(lv) == 43 and max(lv) == 127 and lv == lv[::-1])   # the swell to full, faint ends as before (10:05 PM)
         self.assertEqual([l for l, _ in raw("Purr off")], [170 - l for l in lv])   # its inverse (10:09 PM)
+        q = raw("Purr, quick")   # 10:10 PM: half as long, low for 60 %, then the swell to full
+        self.assertEqual(sum(ms for _, ms in q), 300)
+        self.assertTrue(max(l for l, _ in q[:9]) < 60 and q[-1][0] == 127 and [l for l, _ in q] == sorted(l for l, _ in q))
         self.assertTrue(self.preset("UI (every tap)")[1].contents.brake)  # Click comes with its brake
 
     def test_silent_switch_is_the_real_buzz(self):
