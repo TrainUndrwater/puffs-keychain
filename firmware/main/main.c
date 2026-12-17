@@ -34,6 +34,7 @@
 #include "music.h"
 #include "mac_status.h"
 #include "nav.h"
+#include "ui_micro.h"
 #include "motion.h"
 #include "haptic.h"
 #include "wake.h"
@@ -984,11 +985,13 @@ void app_main(void)
                     // the two soft falling notes (none in Incognito, none once swiped away)
                     nav_chat_fail(talk_heard(), talk_last_error());
                     if (!ask_dismissed) audio_error_cue();
+                    if (!ask_dismissed) ui_micro_buzz("Failure", true);   // nope (17 Dec, #3): in Silent, in place of the notes
                 } else if (ev.arg != 1) nav_chat_end(talk_heard(), NULL);
                 if (ev.arg == 0) {
                     overlay = MOOD_ERROR;
                     overlay_until = now_ms() + 4000;
                     avatar_set_status(talk_last_error());
+                    avatar_shake_status();   // the line on home shakes too (17 Dec, #3)
                     status_until = overlay_until;
                 } else if (ev.arg == 1) {
                     // the answer goes in Messages (opened if it isn't), never on home;
@@ -996,6 +999,9 @@ void app_main(void)
                     bool home_reply = !voices_chat_replies() && !nav_chat_open();
                     if (!home_reply && !ask_dismissed && !(ask_handsfree && !nav_chat_open())) nav_chat_show();
                     nav_chat_end(talk_heard(), *talk_answer() ? talk_answer() : talk_result_show());   // history either way
+                    // the Mac did it (a list item, a draft, a note): the green tick pops over the
+                    // screen, the reply's line stays below it (person, 17 Dec, #2)
+                    if (talk_result_added() && !ask_dismissed) ui_micro_added(233, 196);
                     if (home_reply && !ask_dismissed) {
                         avatar_talk_reply(*talk_result_show() ? talk_result_show() : talk_answer());
                         reply_until = now_ms() + 5000;
@@ -1166,6 +1172,7 @@ void app_main(void)
             // doze / dark timers start over (owner, 9 Dec: unplugging went
             // straight to a dark screen, the USB timer had already run out)
             static int8_t was_batt = -1;
+            bool plugged_edge = p.ok && was_batt == 1 && !on_battery;
             if (p.ok && was_batt >= 0 && was_batt != (int8_t)on_battery) {
                 ESP_LOGI(TAG, "power: %s, timers start over", on_battery ? "unplugged" : "plugged in");
                 s_on_battery = on_battery;
@@ -1184,6 +1191,11 @@ void app_main(void)
                 }
             }
             avatar_set_battery(p.ok && p.battery ? p.percent : -1, p.charging);
+            if (p.ok && plugged_edge) {   // USB just went in, not at boot (person, 17 Dec, #4)
+                avatar_bolt_pop();
+                nav_bolt_pop(p.battery ? p.charging : p.usb);
+                ui_micro_buzz("Tap", false);
+            }
             if (MILESTONE >= 4) {
                 sync_enable(p.usb || !WIFI_ONLY_WHEN_CHARGING);
             }

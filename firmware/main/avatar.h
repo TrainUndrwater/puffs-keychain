@@ -48,3 +48,7 @@ void avatar_tap(int x, int y, bool on_pal);   // a tap on the pal bounces it
 // Always-on recording indicator: a thin green ring on the very edge of the
 // screen and "Always-on recording" at the top, on every screen.
 void avatar_set_always_on(bool on);
+
+// one-shot micro-animations (person, 17 Dec): the charge bolt's pop on USB in, the status line's shake
+void avatar_bolt_pop(void);
+void avatar_shake_status(void);

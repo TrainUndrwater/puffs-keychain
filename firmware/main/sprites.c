@@ -23,6 +23,7 @@
 #include "pals_logic.h"
 #include "watch.h"
 #include "nav.h"
+#include "micro_anim.h"
 
 static const char *TAG = "sprites";
 // Card reads go through a small internal DMA buffer (multi-sector reads).
@@ -329,9 +330,12 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 // Listening (iOS redesign 02, owner approved 12 Dec 10:12 PM): a slim purple band on the rim
 // running the full 10 to 2 o'clock across the top, round ends, 25 short white equaliser bars
 // inside it with their own shadows, and the soft drop shadow under the band. Still the only
-// listening signal. Everything is plain pixel writes; the bars stay inside the band, so
-// repainting the band each frame wipes the old bars.
+// listening signal. Everything is plain pixel writes.
 // (was, 9 Dec: a 54 px band at the top right, 22..72 degrees, seven fat dots)
+// Without the background (person, 17 Dec, micro-animation #10): no band and no shadow any more,
+// the 25 bars alone, in the system purple, straight on black. They unfurl from 12 o'clock to
+// their full span with a slight overshoot when listening starts (~260 ms) and pull back in to
+// 12 o'clock when it stops (~200 ms). V_BAND stays as the strip the bars live in.
 #define V_A0      (30.0f * (float)M_PI / 180.0f)    // 2 o'clock
 #define V_A1      (150.0f * (float)M_PI / 180.0f)   // 10 o'clock
 #define V_BAND    30        // band width, px (mockup 02: 30 px)
@@ -343,6 +347,9 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 #define V_BAR_SPAN (108.0f * (float)M_PI / 180.0f)   // the bars run 54 degrees either side of 12
 #define V_MIC_K   1.08f     // (the mic glyph, still used by buttons)
 static volatile bool s_voice_on;
+static float s_vo_span = 1;              // how far the bars have unfurled (micro_anim.h, #10)
+static int64_t s_vo_on_us, s_vo_off_us;  // when listening started / stopped (0: not retracting)
+static float s_vo_span_off;              // the span when it stopped: the retract starts there
 static uint8_t s_vhist[V_BARS];          // newest first, 0..255
 static volatile int s_vhead;
 
@@ -405,35 +412,11 @@ void sprites_mic_glyph_render(uint16_t *rgb, uint8_t *alpha, int size, float sca
     vmic_s(&t, size / 2.0f, size / 2.0f + scale, 0xFFFF, scale);
 }
 
-// the purple band with its round ends: the annulus between ri and R, cut to the angles
-// V_A0..V_A1 (up is positive), row by row; across the top it is one span, lower down two
-static void voice_band(const vtarget_t *t, float cx, float cy, float R, uint16_t purple)
-{
-    float ri = R - V_BAND, rm = R - V_BAND / 2.0f;
-    float t0 = tanf(V_A0), t1 = tanf(V_A1);   // t1 < 0: the left end
-    for (int y = (int)(cy - R); y < (int)(cy - ri * sinf(V_A0)) + 1; y++) {
-        float dy = cy - (y + 0.5f);   // up is positive
-        if (dy <= 0 || dy > R) continue;
-        float xo = sqrtf(R * R - dy * dy);
-        float xi = dy < ri ? sqrtf(ri * ri - dy * dy) : 0;
-        float lo = dy / t1, hi = dy / t0;   // inside the angle range: lo <= x <= hi
-        float a0 = fmaxf(-xo, lo), a1 = fminf(-xi, hi), b0 = fmaxf(xi, lo), b1 = fminf(xo, hi);
-        if (xi == 0 && a1 >= b0) { a1 = b1; b0 = b1; }   // one span across the top
-        if (a0 < a1) vput_span(t, y, (int)lroundf(cx + a0), (int)lroundf(cx + a1), purple);
-        if (b0 < b1) vput_span(t, y, (int)lroundf(cx + b0), (int)lroundf(cx + b1), purple);
-    }
-    // round ends
-    vdisc(t, cx + rm * cosf(V_A0), cy - rm * sinf(V_A0), V_BAND / 2.0f, purple);
-    vdisc(t, cx + rm * cosf(V_A1), cy - rm * sinf(V_A1), V_BAND / 2.0f, purple);
-}
-
 // cx, cy, R: the circle in the target's own pixels (R = outer edge of the band)
 static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
 {
     uint16_t purple = lv_color_to_u16(lv_color_hex(SPRITES_VOICE_RGB));
-    uint16_t white = 0xFFFF;
     float ri = R - V_BAND, rm = R - V_BAND / 2.0f;
-    voice_band(t, cx, cy, R, purple);
     // short radial bars inside the band, each a spring chasing the voice level with its
     // own weight (the mockup's resting shape: low at the ends, tallest near the middle).
     // Calm, as since 10 Dec (owner: "a bit extreme and super reactive"): the level goes
@@ -467,15 +450,16 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
         float p = pos[i] < 0 ? 0 : pos[i] > 1.15f ? 1.15f : pos[i];
         bar_hl[i] = 0.5f + p * (maxhl - 0.5f) / 1.15f;   // a dot at rest, up to the band's edge
     }
-    // the bars; no shadow of their own (owner, 13 Dec: one soft shadow under the whole arc, below)
+    // the bars, purple on black (17 Dec: no band, no shadow), spread over s_vo_span of their
+    // span either side of 12 o'clock (0: all at 12, 1: 10 to 2, a little more while it overshoots)
     for (int i = 0; i < V_FAT; i++) {
-        float a = (float)M_PI / 2 + V_BAR_SPAN / 2 - V_BAR_SPAN * i / (V_FAT - 1.0f);   // left to right
+        float a = (float)M_PI / 2 + (V_BAR_SPAN / 2 - V_BAR_SPAN * i / (V_FAT - 1.0f)) * s_vo_span;   // left to right
         float ca = cosf(a), sa = sinf(a), hl = bar_hl[i];
         // keep every dot of the bar at least V_BAR_EDGE px inside the purple band
         float rlo = ri + bar_r + V_BAR_EDGE, rhi = R - bar_r - V_BAR_EDGE;
         for (float r = rm - hl; r <= rm + hl; r += 1.0f) {
             float rr = r < rlo ? rlo : r > rhi ? rhi : r;
-            vdisc(t, cx + rr * ca, cy - rr * sa, bar_r, white);
+            vdisc(t, cx + rr * ca, cy - rr * sa, bar_r, purple);
         }
     }
     // no mic badge any more: the arc alone says it's listening (owner, 9 Dec, layout B)
@@ -483,12 +467,13 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
 }
 
 // The arc as one image on the top layer, across the top of the rim, redrawn ~30 times a
-// second while listening. 446 x 172 RGB565A8 (~225 KB in PSRAM, was 218 x 222, ~142 KB):
-// the band reaches y 141 at its round ends; the wide soft shadow (13 Dec) ~2 sigma past it.
-#define VO_X 10
+// second while listening. 394 x 132 RGB565A8 (~152 KB in PSRAM; was 446 x 172 with the band
+// and its shadow): the bars' lowest dots reach y ~126 and their outer ends x ~41 even at the
+// unfurl's ~6% overshoot.
+#define VO_X 36
 #define VO_Y 0
 #define VO_W (466 - 2 * VO_X)
-#define VO_H 172
+#define VO_H 132
 static lv_obj_t *s_vo;
 static uint8_t *s_vo_buf;
 static lv_image_dsc_t s_vo_dsc;
@@ -501,10 +486,15 @@ static void voice_tick(lv_timer_t *tm)
     // home and Chat; drafts and cards have their own pulsing mic at the bottom
     // and never Watching's own listening: swiping home from a draft mid-answer
     // flashed the arc for a moment (owner, 9 Dec)
-    if (!s_voice_on || watch_active() || watch_listening() || !(nav_on_home() || nav_chat_open())) {
+    int64_t now = esp_timer_get_time();
+    int off_ms = s_vo_off_us ? (int)((now - s_vo_off_us) / 1000) : MA_RETRACT_MS;
+    bool retracting = !s_voice_on && off_ms < MA_RETRACT_MS;   // pulling back in after it stopped
+    if ((!s_voice_on && !retracting) || watch_active() || watch_listening() || !(nav_on_home() || nav_chat_open())) {
         if (!lv_obj_has_flag(s_vo, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(s_vo, LV_OBJ_FLAG_HIDDEN);
+        if (!retracting) s_vo_off_us = 0;
         return;
     }
+    s_vo_span = s_voice_on ? ma_unfurl((int)((now - s_vo_on_us) / 1000)) : s_vo_span_off * ma_retract(off_ms);
     sprites_voice_render((uint16_t *)s_vo_buf, s_vo_buf + VO_W * VO_H * 2, VO_W, VO_H, VO_X, VO_Y);
     lv_obj_remove_flag(s_vo, LV_OBJ_FLAG_HIDDEN);
     lv_obj_invalidate(s_vo);
@@ -604,76 +594,17 @@ void sprites_set_voice(bool on)
     if (s_voice_on == on) return;
     if (!on) s_ov_reset = true;   // next frames clear whole rows (both buffers)
     else memset(s_vhist, 0, sizeof(s_vhist));
+    // #10: unfurl from 12 o'clock on, pull back in from wherever it got to on off
+    if (on) { s_vo_on_us = esp_timer_get_time(); s_vo_off_us = 0; s_vo_span = 0; }
+    else { s_vo_off_us = esp_timer_get_time(); s_vo_span_off = s_vo_span; }
     s_voice_on = on;
 }
 
-// A soft drop shadow under the arc, so it reads as floating over the bubbles
-// and the pal (owner, 10 Dec, mockup arc-shadow-v2): black at 70%, 3 px left
-// and 6 px down, blurred ~5 px. Worked out once per size as an alpha mask;
-// each frame only copies it in under the band (no blur while drawing).
-// Stronger since 11 Dec 6:33 ("drop shadow underneath equalizer": it was there but
-// hard to see): 10 px down, 85%, a little softer. On pure black it can't show; over
-// the pal it does.
-// Owner, 13 Dec (sheet #42): one soft shadow behind the whole arc, wide enough to see past
-// its edges over the pal: blurred wider (8 px boxes, ~9 px Gaussian) and lifted 1.6x so the halo
-// reaches ~14 px out instead of fading inside 5. Still made once; each frame only copies it.
-#define V_SH_DX   (-3)
-#define V_SH_DY   8
-#define V_SH_R    8      // box blur radius; three passes
-#define V_SH_GAIN 1.6f   // the blurred edge, lifted
-#define V_SH_OPA  0.45f  // the most it gets (the middle, under the band); half since 13 Dec 2:20 PM ("too harsh")
-static uint8_t *s_sh;   // w * h alpha
-static int s_sh_w, s_sh_h, s_sh_ox, s_sh_oy;
-
-static void box_pass(uint8_t *a, uint8_t *tmp, int w, int h, int r)
-{
-    for (int y = 0; y < h; y++) {   // across
-        uint8_t *row = a + (size_t)y * w;
-        int sum = 0;
-        for (int x = -r; x <= r; x++) sum += row[x < 0 ? 0 : x >= w ? w - 1 : x];
-        for (int x = 0; x < w; x++) {
-            tmp[(size_t)y * w + x] = (uint8_t)(sum / (2 * r + 1));
-            int xa = x + r + 1, xr = x - r;
-            sum += row[xa >= w ? w - 1 : xa] - row[xr < 0 ? 0 : xr];
-        }
-    }
-    for (int x = 0; x < w; x++) {   // down
-        int sum = 0;
-        for (int y = -r; y <= r; y++) sum += tmp[(size_t)(y < 0 ? 0 : y >= h ? h - 1 : y) * w + x];
-        for (int y = 0; y < h; y++) {
-            a[(size_t)y * w + x] = (uint8_t)(sum / (2 * r + 1));
-            int ya = y + r + 1, yr = y - r;
-            sum += tmp[(size_t)(ya >= h ? h - 1 : ya) * w + x] - tmp[(size_t)(yr < 0 ? 0 : yr) * w + x];
-        }
-    }
-}
-
-static void shadow_make(int w, int h, int ox, int oy)
-{
-    heap_caps_free(s_sh);
-    s_sh = heap_caps_calloc(1, (size_t)w * h, MALLOC_CAP_SPIRAM);
-    uint8_t *tmp = heap_caps_malloc((size_t)w * h, MALLOC_CAP_SPIRAM);
-    uint16_t *px = heap_caps_malloc((size_t)w * h * 2, MALLOC_CAP_SPIRAM);
-    if (!s_sh || !tmp || !px) { heap_caps_free(s_sh); s_sh = NULL; heap_caps_free(tmp); heap_caps_free(px); return; }
-    vtarget_t t = { px, s_sh, w, h };
-    voice_band(&t, 233.0f - ox + V_SH_DX, 233.0f - oy + V_SH_DY, 233.0f - V_INSET, 0);
-    for (int i = 0; i < 3; i++) box_pass(s_sh, tmp, w, h, V_SH_R);
-    for (size_t i = 0; i < (size_t)w * h; i++) {
-        float a = s_sh[i] * V_SH_GAIN;
-        s_sh[i] = (uint8_t)(a > 255.0f * V_SH_OPA ? 255.0f * V_SH_OPA : a);
-    }
-    heap_caps_free(tmp);
-    heap_caps_free(px);
-    s_sh_w = w; s_sh_h = h; s_sh_ox = ox; s_sh_oy = oy;
-}
-
+// (no shadow any more, 17 Dec: the bars sit straight on black; it was a blurred band under the
+// arc, made once per size, 10..13 Dec)
 void sprites_voice_render(uint16_t *rgb, uint8_t *alpha, int w, int h, int ox, int oy)
 {
-    if (!s_sh || s_sh_w != w || s_sh_h != h || s_sh_ox != ox || s_sh_oy != oy) shadow_make(w, h, ox, oy);
-    if (s_sh) {   // the shadow first (black, its own alpha); the band covers its middle
-        memset(rgb, 0, (size_t)w * h * 2);
-        memcpy(alpha, s_sh, (size_t)w * h);
-    } else memset(alpha, 0, (size_t)w * h);
+    memset(alpha, 0, (size_t)w * h);   // clear: only the bars show
     vtarget_t t = { rgb, alpha, w, h };
     voice_draw(&t, 233.0f - ox, 233.0f - oy, 233.0f - V_INSET);
 }

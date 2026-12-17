@@ -2026,6 +2026,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if getattr(brain, "tools", None):
                 brain.tools.last_proposal = None
                 brain.tools.saved_now = []
+                brain.tools.acted_now = []
                 brain.tools.job_started = None
                 brain.tools.last_draft = None
                 brain.tools.music_card = None
@@ -2063,6 +2064,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     if kind == "result":
                         tone = value.get("tone") if value.get("tone") in TONES else None
                         result = clean_result(value)
+                        if getattr(getattr(brain, "tools", None), "acted_now", None):
+                            result["added"] = True   # the keychain's "Added!" tick (17 Dec)
                         self._frame(b"R", json.dumps(result).encode())
                         continue
                     sentence = speakable(value)

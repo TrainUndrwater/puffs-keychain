@@ -31,6 +31,7 @@ void mem_mark(const char *what);   // main.c: PSRAM audit line
 #include "haptic.h"
 #include "haptic_lab.h"
 #include "bell_anim.h"
+#include "ui_micro.h"
 #include "sprites.h"
 #include "gesture_physics.h"
 #include "esp_timer.h"
@@ -2930,6 +2931,7 @@ void nav_chat_fail(const char *you, const char *msg)
     lv_obj_remove_flag(s_live, LV_OBJ_FLAG_HIDDEN);
     lv_label_set_text(s_live, s_live_text);
     lv_obj_set_style_text_color(s_live, lv_color_hex(0x8E8E93), 0);
+    ui_micro_shake(lv_obj_get_parent(lv_obj_get_parent(s_live)), false);   // the row shakes: nope (17 Dec, #3; main buzzes)
     s_live = NULL;   // done: the next answer starts a new bubble
     s_turn = TURN_NONE;
     follow();
@@ -3341,6 +3343,7 @@ static lv_obj_t *m_switch(lv_obj_t *r, bool on)
     lv_obj_set_style_anim_duration(sw, 120, 0);
     if (on) lv_obj_add_state(sw, LV_STATE_CHECKED);
     lv_obj_add_event_cb(sw, set_switch_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    ui_micro_squish_switch(sw);   // the squishy knob and a Click (person, 17 Dec, #5)
     return sw;
 }
 
@@ -3677,6 +3680,19 @@ static void build_status_bar(void)
     lv_obj_set_style_pad_left(s_sb_pct, -6, 0);   // tight to the bolt
     s_sb_rec = box(s_sb, 14, 14, LV_RADIUS_CIRCLE, 0x34D36B);   // recording is on
     lv_obj_add_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN);
+}
+
+// USB just went in (person, 17 Dec, #4): the drawer's bolt shows at once and pops (the ring only
+// if the drawer is what's showing). shown: what status_bar_tick would decide for the bolt.
+void nav_bolt_pop(bool shown)
+{
+    if (!shown) return;
+    if (bsp_display_lock(2000) != ESP_OK) return;   // never an endless wait from the main loop
+    if (s_sb_batt) {
+        lv_obj_remove_flag(s_sb_batt, LV_OBJ_FLAG_HIDDEN);
+        ui_micro_bolt_pop(s_sb_batt, 0x34D36B);
+    }
+    bsp_display_unlock();
 }
 
 static void set_if_changed(lv_obj_t *l, const char *text)

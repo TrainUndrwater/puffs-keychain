@@ -133,13 +133,11 @@ class Cards(unittest.TestCase):
         self.assertIn('if (s_bright_val) lv_label_set_text_fmt(s_bright_val, "%d%%", pct);', body(NAV, "static void bright_apply("))
         self.assertIn("s_bright_val = m_value(r, bt, false);", NAV)
 
-    def test_arc_shadow_under_the_equalizer(self):   # 6:33: the shadow stays, and stronger
+    def test_arc_shadow_under_the_equalizer(self):   # 6:33: the shadow stayed; gone 17 Dec (#10, no background)
         spr = (ROOT / "firmware/main/sprites.c").read_text()
-        for d in ("#define V_SH_DY   8", "#define V_SH_R    8", "#define V_SH_OPA  0.45f", "#define V_SH_GAIN 1.6f"):   # wider, 13 Dec
-            self.assertIn(d, spr)
         render = body(spr, "void sprites_voice_render(", "\n}\n")
-        self.assertIn("shadow_make(w, h, ox, oy)", render)
-        self.assertIn("memcpy(alpha, s_sh, (size_t)w * h);", render)   # drawn under the band
+        self.assertNotIn("shadow", render.split("{", 1)[1])
+        self.assertIn("memset(alpha, 0, (size_t)w * h);", render)
 
     def test_alerts_reach_chat_only_when_tapped(self):   # 6:34: staged until you pick one
         post = body(WATCH, "static void post_alerts(", "\n}\n")
@@ -356,24 +354,17 @@ class FadeFreedWhenCovered(unittest.TestCase):
 class BarShadows(unittest.TestCase):
     """Test sheet #42: one soft shadow behind the whole equalizer arc (owner, 13 Dec: not one per
     bar). Made once as a blurred mask; voice_draw draws only the band and white bars."""
+    # 17 Dec (#10, "without the background"): the arc's shadow and band are gone; the bars stand
+    # alone in purple on black (tests/host/test_listening_arc.py, test_micro_anim.py)
     def test_no_per_bar_shadow(self):
         src = (ROOT / "firmware/main/sprites.c").read_text()
         d = src[src.index("static void voice_draw("):]
         d = d[:d.index("\n}\n")]
         self.assertNotIn("pass", d)
         self.assertNotIn("V_BAR_SH", src)
-        self.assertIn("vdisc(t, cx + rr * ca, cy - rr * sa, bar_r, white);", d)
+        self.assertIn("vdisc(t, cx + rr * ca, cy - rr * sa, bar_r, purple);", d)
 
-    def test_one_soft_arc_shadow(self):
+    def test_no_arc_shadow_any_more(self):
         src = (ROOT / "firmware/main/sprites.c").read_text()
-        m = src[src.index("static void shadow_make("):]
-        m = m[:m.index("\n}\n")]
-        self.assertIn("voice_band(&t, 233.0f - ox + V_SH_DX, 233.0f - oy + V_SH_DY, 233.0f - V_INSET, 0);", m)
-        self.assertIn("box_pass(s_sh, tmp, w, h, V_SH_R)", m)
-        self.assertIn("float a = s_sh[i] * V_SH_GAIN;", m)
-        self.assertIn("#define V_SH_R    8", src)
-        r = src[src.index("void sprites_voice_render("):]
-        r = r[:r.index("\n}\n")]
-        # drawn once per size, then copied under the band each frame
-        self.assertIn("if (!s_sh || s_sh_w != w", r)
-        self.assertLess(r.index("memcpy(alpha, s_sh"), r.index("voice_draw(&t"))
+        for gone in ("shadow_make(", "box_pass(", "V_SH_", "s_sh"):
+            self.assertNotIn(gone, src)

@@ -19,5 +19,6 @@ class EqBars(unittest.TestCase):
         self.assertIn("float rr = r < rlo ? rlo : r > rhi ? rhi : r;", S)
         self.assertIn("float p = pos[i] < 0 ? 0 : pos[i] > 1.15f ? 1.15f : pos[i];", S)
 
-    def test_shadow_half(self):
-        self.assertIn("#define V_SH_OPA  0.45f", S)
+    def test_no_shadow(self):
+        """the shadow was halved on 13 Dec, and gone on 17 Dec (#10: bars straight on black)"""
+        self.assertNotIn("V_SH_OPA", S)
