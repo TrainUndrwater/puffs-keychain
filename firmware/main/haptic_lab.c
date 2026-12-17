@@ -392,6 +392,7 @@ typedef struct {
     const char *unit;
     void (*changed)(void);
     int (*disp)(int);   // what the value reads as (Sharpness: its Hz), NULL: the value itself
+    void (*done)(void); // when the finger lifts (Click volume: one click at the new level)
 } slider_t;
 #define SLIDERS 6
 static slider_t s_sl[SLIDERS];
@@ -410,7 +411,11 @@ static void slider_cb(lv_event_t *e)
     slider_t *s = lv_event_get_user_data(e);
     lv_event_code_t code = lv_event_get_code(e);
     if (code == LV_EVENT_PRESSED) lv_obj_remove_flag(s_scroll, LV_OBJ_FLAG_SCROLLABLE);   // the finger drives the slider
-    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) { lv_obj_add_flag(s_scroll, LV_OBJ_FLAG_SCROLLABLE); return; }
+    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        lv_obj_add_flag(s_scroll, LV_OBJ_FLAG_SCROLLABLE);
+        if (s->done) s->done();
+        return;
+    }
     lv_point_t p;
     lv_indev_get_point(lv_indev_active(), &p);
     lv_area_t a;
@@ -568,9 +573,9 @@ static void build_feel(lv_obj_t *pg)
 static int sharp_hz(int v) { return hl_sharp_hz(v - HL_SHARP_MID, haptic_resonance_hz()); }
 // Click volume (owner, 16 Dec 10:15 PM): the clack's loudness, previewed with a Click as it changes
 static int s_click_vol_ui;
-static void click_vol_changed(void)
+static void click_vol_changed(void) { audio_set_click_volume(s_click_vol_ui); }
+static void click_vol_done(void)   // one click where the finger lifts, at that level (owner, 16 Dec 10:20 PM)
 {
-    audio_set_click_volume(s_click_vol_ui);
     int i = hl_preset_find(HL_CLICK);
     if (i < 0 || haptic_busy()) return;
     hl_seq_t q;
@@ -580,7 +585,7 @@ static void click_vol_changed(void)
 static void click_vol_slider(lv_obj_t *pg)
 {
     s_click_vol_ui = audio_click_volume();
-    slider(pg, "Click volume", &s_click_vol_ui, 0, 100, " %", click_vol_changed);
+    slider(pg, "Click volume", &s_click_vol_ui, 0, 100, " %", click_vol_changed)->done = click_vol_done;
 }
 static void sharp_slider(lv_obj_t *pg, int *v, void (*changed)(void))
 {

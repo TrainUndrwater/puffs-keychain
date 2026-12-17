@@ -138,7 +138,7 @@ class HapticFeatures(unittest.TestCase):
         has(self, LAB, "item = i == on + 1 ? off : i - 1;")
 
     def test_click_volume_setting(self):   # 10:15 PM: a Click volume slider; gain, not smaller samples
-        has(self, LAB, 'slider(pg, "Click volume", &s_click_vol_ui, 0, 100, " %", click_vol_changed);', "click_vol_slider(pg);")
+        has(self, LAB, 'slider(pg, "Click volume", &s_click_vol_ui, 0, 100, " %", click_vol_changed)->done = click_vol_done;', "if (s->done) s->done();", "click_vol_slider(pg);")
         has(self, (FW / "audio.c").read_text(), "audio_volume() * audio_click_volume() / 100", '"click_vol"')
 
 
