@@ -1,0 +1,63 @@
+"""Fixes that a merge or an old build folder could quietly drop (person, 17 Dec 7:03 PM:
+"add a test for it ... small point releases"): each has a test here or beside its feature."""
+import subprocess, sys, tempfile, unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+FW = ROOT / "firmware" / "main"
+sys.path.insert(0, str(ROOT / "tools"))
+import check_build_config as cbc  # noqa: E402
+
+
+class BuildConfigGuard(unittest.TestCase):
+    GOOD = {"CONFIG_PUFFS_ROTATION": "0", "CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT": "1", "CONFIG_PUFFS_LCD_BUF_LINES": "36",
+            "CONFIG_PUFFS_LCD_PCLK_MHZ": "80", "CONFIG_LV_DEF_REFR_PERIOD": "20", "CONFIG_LV_OS_FREERTOS": "y"}
+
+    def test_good_passes(self):
+        self.assertEqual(cbc.problems(dict(self.GOOD)), [])
+
+    def test_each_drift_fails(self):
+        for k, v in [("CONFIG_PUFFS_ROTATION", "90"), ("CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT", "2"),
+                     ("CONFIG_PUFFS_LCD_BUF_LINES", "24"), ("CONFIG_PUFFS_WAKE_WORD", "y"),
+                     ("CONFIG_PUFFS_LCD_PCLK_MHZ", "40"), ("CONFIG_PUFFS_ROW_PICTURES", "y"),
+                     ("CONFIG_PUFFS_S3_SIMD", "y"), ("CONFIG_PUFFS_PERF_SERIAL", "y")]:
+            vals = dict(self.GOOD); vals[k] = v
+            self.assertTrue(cbc.problems(vals), k)
+
+    def test_cli_fails_on_a_stale_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "sdkconfig").write_text("CONFIG_PUFFS_ROTATION=90\n")
+            r = subprocess.run([sys.executable, str(ROOT / "tools" / "check_build_config.py"), d], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("FAILED", r.stdout)
+
+    def test_preflash_runs_it(self):
+        self.assertIn('tools/check_build_config.py "${1:-firmware/build/mem}"', (ROOT / "tools" / "preflash.sh").read_text())
+
+
+class LvglTask(unittest.TestCase):
+    def test_core0_12k(self):
+        m = (FW / "main.c").read_text()
+        self.assertIn("#define LVGL_STACK (12 * 1024)", m)
+        self.assertIn(".lv_adapter_cfg.task_core_id = 0,", m)
+
+
+class SwipeIntoChat(unittest.TestCase):
+    """16 Dec 3:54 PM (9aa70bf): 40 px toward open opens the chat; a flick too quick to track opens it too."""
+    def test_short_pull(self):
+        n = (FW / "nav.c").read_text()
+        self.assertIn("#define SHEET_OPEN_PX 40", n)
+        self.assertIn("return pulled_px >= SHEET_OPEN_PX && toward_open > -0.05f;", n)
+
+    def test_quick_flick(self):
+        n = (FW / "nav.c").read_text()
+        self.assertIn("} else if (s_drag == DRAG_NONE && dy >= SHEET_OPEN_PX && dy > LV_ABS(dx) &&", n)
+
+
+class ChatOpensMidScreen(unittest.TestCase):
+    """17 Dec 7:02 PM (mockup approved): the newest message ends at the middle, space below."""
+    def test_open_paths(self):
+        n = (FW / "nav.c").read_text()
+        self.assertIn("#define CHAT_MID_Y 233", n)
+        self.assertIn("lv_obj_set_style_pad_bottom(s_chat_list, H - CHAT_MID_Y, 0);", n)
+        self.assertEqual(n.count("scroll_open_mid();"), 4)   # swipe, quick flick, the Chat tile, Music's edge swipe

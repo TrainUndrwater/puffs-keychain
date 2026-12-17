@@ -131,6 +131,20 @@ static void scroll_newest(void)
     }
     lv_obj_scroll_by(s_chat_list, 0, -lv_obj_get_scroll_bottom(s_chat_list), LV_ANIM_OFF);
 }
+// Opening the chat (person, 17 Dec 7:02 PM, mockup approved): the newest message ends at the
+// middle of the screen with open space below it, room for the next ones. A chat too short to
+// reach the middle stays at the top. Asks and follow-ups go on with scroll_newest.
+#define CHAT_MID_Y 233
+static void scroll_open_mid(void)
+{
+    int H = lv_obj_get_height(s_chat_list);
+    lv_obj_set_style_pad_top(s_chat_list, CHAT_PAD_TOP_MIN, 0);
+    lv_obj_set_style_pad_bottom(s_chat_list, H - CHAT_MID_Y, 0);
+    lv_obj_update_layout(s_chat_list);
+    int below = lv_obj_get_scroll_bottom(s_chat_list);
+    if (below >= 0) lv_obj_scroll_by(s_chat_list, 0, -below, LV_ANIM_OFF);
+    else lv_obj_scroll_to_y(s_chat_list, 0, LV_ANIM_OFF);   // short: from the top
+}
 static lv_obj_t *s_n_status_label, *s_n_timer, *s_n_btn, *s_n_btn_label;
 static int s_chat_count;
 
@@ -425,7 +439,7 @@ static void drag_cb(lv_event_t *e)
             else if (dy > 0) {
                 s_drag = DRAG_CHAT;
                 s_base = 0;
-                scroll_newest();   // open at the newest
+                scroll_open_mid();   // open at the newest
             }
             else if (nav_talking_hook && nav_talking_hook()) {   // the pal is speaking: the swipe stops it, no drawer (owner, 9 Dec)
                 s_drag = DRAG_IGNORE;
@@ -453,7 +467,7 @@ static void drag_cb(lv_event_t *e)
         } else if (s_drag == DRAG_NONE && dy >= SHEET_OPEN_PX && dy > LV_ABS(dx) &&
                    !sheet_open(SHEET_CHAT) && !sheet_open(SHEET_TRAY)) {
             // a swipe down so quick the touch only saw where it started and ended: the chat
-            scroll_newest();
+            scroll_open_mid();
             settle(SHEET_CHAT, true);
             s_last_was_drag = true;
         } else if (s_drag == DRAG_NONE) {
@@ -542,7 +556,7 @@ static void tile_open(int which)
     case TILE_CHAT:
         // chat is a sheet on home: close Apps under it, then pull the chat down
         panel_close_now();
-        scroll_newest();
+        scroll_open_mid();
         settle(SHEET_CHAT, true);
         break;
     case TILE_PALS: open_pals(); break;
@@ -3999,7 +4013,7 @@ void nav_music_sheet(int phase, int dy, float v)
         s_music_sheet = dy > 0 ? SHEET_CHAT : SHEET_TRAY;
         stop_settle(s_music_sheet);
         if (s_music_sheet == SHEET_CHAT) {
-            scroll_newest();   // open at the newest, as from home
+            scroll_open_mid();   // open at the newest, as from home
             lv_obj_move_foreground(s_chat_sheet);
             chat_touched();
         } else {
