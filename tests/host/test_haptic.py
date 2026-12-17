@@ -220,8 +220,8 @@ class Make(ctypes.Structure):
                 ("sharp", ctypes.c_uint8)]
 
 
-LAB = ["Silent on", "UI (every tap)", "Success", "Start", "Stop", "Music up", "Music down", "Error", "Heartbeat", "Purr", "Long",
-       "Silent, three", "Music up, fast"]
+LAB = ["Silent on", "UI (every tap)", "Success", "Start", "Stop", "Music up", "Music down", "Error", "Heartbeat", "Purr on", "Long",
+       "Silent, three", "Music up, fast", "Purr off"]
 BRAKE = (-100, 6)
 
 
@@ -315,11 +315,12 @@ class HapticLab(unittest.TestCase):
             self.assertEqual(self.lib.hl_preset_find(gone.encode()), -1, gone)
         self.assertEqual(raw("Heartbeat"), [(127, 25), (0, 90), (80, 25), (0, 400), (127, 25), (0, 90), (80, 25)])
         self.assertEqual(raw("Music down"), list(reversed(raw("Music up"))))
-        purr = raw("Purr")
+        purr = raw("Purr on")
         self.assertEqual(len(purr), 30)                          # more steps than the firmware's patterns allow
         self.assertEqual(sum(ms for _, ms in purr), 600)
         lv = [l for l, _ in purr]
         self.assertTrue(min(lv) == 43 and max(lv) == 127 and lv == lv[::-1])   # the swell to full, faint ends as before (10:05 PM)
+        self.assertEqual([l for l, _ in raw("Purr off")], [170 - l for l in lv])   # its inverse (10:09 PM)
         self.assertTrue(self.preset("UI (every tap)")[1].contents.brake)  # Click comes with its brake
 
     def test_silent_switch_is_the_real_buzz(self):
@@ -476,7 +477,7 @@ class HapticDots(unittest.TestCase):
         return [(d.x, d.w, d.opa) for d in out[:n]], w.value
 
     def test_merge_runs(self):
-        purr = self.lib.hl_preset(self.lib.hl_preset_find(b"Purr")).contents
+        purr = self.lib.hl_preset(self.lib.hl_preset_find(b"Purr on")).contents
         pairs = [(purr.s[i].level, purr.s[i].ms) for i in range(purr.n)]
         d, _ = self.dots(pairs)
         self.assertEqual(len(d), 1)                         # Purr is one pill

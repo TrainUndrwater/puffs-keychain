@@ -133,6 +133,9 @@ class HapticFeatures(unittest.TestCase):
     def test_silent_text_right(self):   # 10:06 PM: bell left, Silent right
         has(self, (FW / "nav.c").read_text(), "lv_obj_align(s_incog_label, LV_ALIGN_RIGHT_MID, -22, 0);")
 
+    def test_purr_on_off(self):   # 10:09 PM
+        has(self, LOGIC, '{ "Purr on", "Swells and fades", false, 30,', '{ "Purr off", "Fades and swells", false, 30,')
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -274,7 +274,7 @@ static hl_tune_t s_tune[32];
 // (and Click's and Start's, which are new patterns now) are dropped.
 static const char *const OLD_ORDER[] = { "Silent on", NULL /* Click */, NULL /* Tap */, NULL /* Double tap */,
     "Success", NULL /* Failure */, NULL /* Retry */, NULL /* Start */, "Stop", NULL /* Up */, NULL /* Down */,
-    "Error" /* was Notification */, "Heartbeat", "Purr", "Long" };
+    "Error" /* was Notification */, "Heartbeat", "Purr on", "Long" };
 static void tune_from_old(int old, hl_tune_t t)
 {
     int i = old < (int)(sizeof(OLD_ORDER) / sizeof(OLD_ORDER[0])) ? hl_preset_find(OLD_ORDER[old]) : -1;
