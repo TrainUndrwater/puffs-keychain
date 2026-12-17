@@ -304,8 +304,8 @@ class HapticLab(unittest.TestCase):
         def raw(name):
             _, p = self.preset(name)
             return [(s.level, s.ms) for s in p.contents.s[:p.contents.n]]
-        self.assertEqual(raw("Click"), [(80, 4)])   # lighter (7:46 PM);                 # one cycle, then 30 % shorter (owner 7:37 PM)
-        self.assertEqual(raw("Start"), [(127, 4), (0, 70), (127, 4)])   # click click
+        self.assertEqual(raw("Click"), [(80, 3)])   # lighter (7:46 PM), 3 ms (8:09 PM)
+        self.assertEqual(raw("Start"), [(127, 3), (0, 70), (127, 3)])   # click click
         self.assertEqual(raw("Success"), [(70, 25), (0, 60), (127, 35)])   # kept exactly
         up = [l for l, _ in raw("Up") if l]
         self.assertEqual(up, sorted(up))
@@ -327,7 +327,7 @@ class HapticLab(unittest.TestCase):
         _, p = self.preset("Silent on")
         self.assertEqual(self.lib.hl_preset_find(b"Silent on"), 0)
         on = [(s.level, s.ms) for s in p.contents.s[:p.contents.n]]
-        self.assertEqual(on, [(110, 4), (0, 110), (60, 4)])
+        self.assertEqual(on, [(110, 3), (0, 110), (60, 3)])
         _, off = self.preset("Silent off")
         self.assertEqual([(s.level, s.ms) for s in off.contents.s[:off.contents.n]], on[::-1])
         self.assertTrue(p.contents.brake)
@@ -341,8 +341,8 @@ class HapticLab(unittest.TestCase):
         self.assertEqual(self.check(self.seq([(127, 20), (0, 30), (-100, 6), (127, 20)])), "brake not after a pulse")
         self.assertEqual(self.check(self.seq([(127, 20), (-100, 20)])), "brake length")
         self.assertEqual(self.check(self.seq([(127, 20), (-128, 6)])), "brake over 127")
-        self.assertEqual(self.check(self.seq([(127, 3)])), "step too short to feel")
-        self.assertIsNone(self.check(self.seq([(127, 4)])))                       # Click
+        self.assertEqual(self.check(self.seq([(127, 2)])), "step too short to feel")
+        self.assertIsNone(self.check(self.seq([(127, 3)])))                       # Click
         self.assertEqual(self.check(self.seq([(127, 20), (0, 8), (127, 20)])), "step too short to feel")
         self.assertEqual(self.check(self.seq([(127, 1000), (0, 100), (127, 1000)])), "too long")
 
@@ -390,7 +390,7 @@ class HapticLab(unittest.TestCase):
         _, long = self.preset("Long")
         self.assertEqual(steps(self.tuned(long, 150, 200)), [(127, 1000)])   # 150 % clamps at 127
         _, click = self.preset("Click")
-        self.assertEqual(steps(self.tuned(click, 100, 50, 0)), [(80, 4)])   # never under its own 4 ms
+        self.assertEqual(steps(self.tuned(click, 100, 50, 0)), [(80, 3)])   # never under its own 3 ms
 
     def test_silent_toggle_plays_the_tuned_switch(self):
         src = (FW / "haptic.c").read_text()

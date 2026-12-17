@@ -33,6 +33,14 @@ static void tick_one(void *arg)
         s_tick_gap += TICK_SLOW_MS;
     }
 }
+void ui_micro_tap(void)
+{
+    int i = hl_preset_find("Click");
+    if (i < 0) return;
+    hl_seq_t q;
+    haptic_lab_seq(i, &q);
+    haptic_play_seq(&q, "Tap");
+}
 void ui_micro_ticks(int n)
 {
     if (!s_tick_t) {

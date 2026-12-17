@@ -53,7 +53,7 @@ class HapticFeatures(unittest.TestCase):
 
     def test_click_and_tap(self):
         has(self, LOGIC, '{ "Click", "A light tap", true, 1, { { HL_CLICK_LV, HL_CLICK_MS } } }')   # 7:46 PM: lighter
-        has(self, (FW / "haptic_lab_logic.h").read_text(), "#define HL_CLICK_MS      4")   # 7:37 PM: 30 % shorter
+        has(self, (FW / "haptic_lab_logic.h").read_text(), "#define HL_CLICK_MS      3")   # 8:09 PM: shorter still
 
     def test_preset_cleanup(self):   # 7:25 PM: Tap, Double tap, Failure, Retry gone; Start click click; Error
         for gone in ('"Tap"', '"Double tap"', '"Failure"', '"Retry"', '"Notification"'):
@@ -94,9 +94,9 @@ class HapticFeatures(unittest.TestCase):
         audio = (FW / "audio.c").read_text()
         has(self, audio, "static int click_render(", "bool audio_click(void)",
             "if (!s_spk || audio_incognito() || s_spk_held || !s_chime_q) return false;")
-        has(self, HAP, '!strcmp(name, "Click") && (s_chip & HAPTIC_CHIP_CLICK) && audio_click()')
+        has(self, HAP, '!strcmp(name, "Click")) && (s_chip & HAPTIC_CHIP_CLICK) && audio_click_at(tap)')
         has(self, LAB, '"Click sound"')
-        has(self, audio, "#define CLICK_LEAD_MS 250", "* env * 0.28f * 32767);   // thump", "void audio_click_warm(void)")   # 7:22/7:37 PM: audible
+        has(self, audio, "#define CLICK_LEAD_MS 250", "* env * 0.28f * gain * 32767);   // thump", "void audio_click_warm(void)")   # 7:22/7:37 PM: audible
         has(self, LAB, "void hlab_shown(void) { audio_click_warm();")
 
     def test_sonos_volume_up_down(self):   # 7:39 PM: Up as the volume goes up, Down as it goes down
@@ -113,11 +113,18 @@ class HapticFeatures(unittest.TestCase):
         has(self, (FW / "ui_micro.c").read_text(), "void ui_micro_ticks(int n)", 'haptic_play_seq(&q, "Click");')
 
     def test_haptics_by_app(self):   # 8:07 PM: library sections by app; chat ticks and thinking beat
-        has(self, LOGIC, '{ "EVERYDAY TAPS",', '{ "SILENT",', '{ "PALS",', '{ "SONOS",', '{ "CHAT",',
+        has(self, LOGIC, '{ "UI (EVERY TAP)",', '{ "SILENT",', '{ "PALS",', '{ "MUSIC",', '{ "CHAT",', '{ "THINKING",',
             '{ "Text tick", "Each new line of the reply"', '{ "Thinking", "A faint, broken heartbeat"', '{ "Pal wheel",')
         has(self, LAB, "hl_app_preset(a, k)")
         av = (FW / "avatar.c").read_text()
         has(self, av, 'ui_micro_buzz("Text tick", false);', 'ui_micro_buzz("Thinking", false);')
+
+    def test_ui_taps_click(self):   # 8:09 PM: taps click too, the thump at 30 %; Sonos transport first
+        has(self, (FW / "audio.c").read_text(), "click_render(&s_chime_buf[CHIME_TAP], 0.3f);")
+        has(self, HAP, 'bool tap = name && !strcmp(name, "Tap");')
+        m = (FW / "music.c").read_text()
+        self.assertGreaterEqual(m.count("ui_micro_tap();"), 4)
+        has(self, m, "audio_click_warm();   // its taps")
 
 
 if __name__ == "__main__":

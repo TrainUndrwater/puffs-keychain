@@ -643,9 +643,11 @@ static int error_render(int16_t **out)
 
 // all four chimes (start/end, normal/loud) and the error cue made once, at
 // boot: a press plays at once instead of after the sound is worked out (10 Dec)
-static int16_t *s_chime_buf[6];   // one channel each (13 Dec: left and right were the same samples, kept twice)
-static int s_chime_n[6];
+static int16_t *s_chime_buf[7];   // one channel each (13 Dec: left and right were the same samples, kept twice)
+static int s_chime_n[7];
 #define CHIME_CLICK 5   // the Click buzz's tick (owner, 16 Dec 7:09 PM)
+#define CHIME_TAP   6   // the same at 30 %: every UI tap (owner, 16 Dec 8:09 PM)
+#define IS_TICK(v)  ((v) == CHIME_CLICK || (v) == CHIME_TAP)
 
 // The Click tick (owner, 16 Dec 7:09 PM; 7:22 PM "I can't hear any clicks": the first one, 8 ms of
 // high-passed noise at about -26 dBFS with a 1.2 ms decay, was too faint for this speaker). Now a struck
@@ -660,7 +662,7 @@ static int s_chime_n[6];
 #define CLICK_WARM_MS 30000
 static volatile int64_t s_click_warm_until;   // ms; 0 = not warm
 static bool click_warm(void) { return s_click_warm_until && esp_timer_get_time() / 1000 < s_click_warm_until; }
-static int click_render(int16_t **out)
+static int click_render(int16_t **out, float gain)
 {
     // owner 7:46 PM: a thump, like a real button going down, not a tick: a low body falling
     // 220 -> 120 Hz (the phase is the integral of the sweep) with a short, soft 900 Hz knock on top
@@ -672,7 +674,7 @@ static int click_render(int16_t **out)
         float body = sinf(2 * (float)M_PI * (120 * t + 100 * 0.004f * (1 - expf(-t / 0.004f))));
         float knock = sinf(2 * (float)M_PI * 900 * t) * expf(-t / 0.0012f);
         float env = fminf(1.0f, t / 0.0004f) * expf(-t / 0.0050f);
-        buf[lead + i] = (int16_t)((0.8f * body + 0.2f * knock) * env * 0.28f * 32767);   // thump, half as loud (7:46, 8:04 PM)
+        buf[lead + i] = (int16_t)((0.8f * body + 0.2f * knock) * env * 0.28f * gain * 32767);   // thump, half as loud (7:46, 8:04 PM)
     }
     *out = buf;
     return n;
@@ -735,7 +737,8 @@ static void chime_task(void *arg)
     int64_t t0 = esp_timer_get_time();
     chimes_make();
     s_chime_n[4] = error_render(&s_chime_buf[4]);
-    s_chime_n[CHIME_CLICK] = click_render(&s_chime_buf[CHIME_CLICK]);
+    s_chime_n[CHIME_CLICK] = click_render(&s_chime_buf[CHIME_CLICK], 1.0f);
+    s_chime_n[CHIME_TAP] = click_render(&s_chime_buf[CHIME_TAP], 0.3f);
     ESP_LOGI(TAG, "chimes ready in %lld ms: %s", (esp_timer_get_time() - t0) / 1000, audio_chime_name(audio_chime_style()));
     for (;;) {
         int msg;
@@ -766,20 +769,20 @@ static void chime_task(void *arg)
             msg = 1;
         }
         if (!s_spk || audio_incognito()) continue;
-        int v = msg == 4 || msg == CHIME_CLICK ? msg : msg & 3;
+        int v = msg == 4 || IS_TICK(msg) ? msg : msg & 3;
         int16_t *buf = s_chime_buf[v];
         int n = s_chime_n[v];
         if (!n) continue;
         if (xQueuePeek(s_chime_q, &msg, 0) == pdTRUE) continue;   // another chime right behind it: play only that one
         esp_codec_dev_set_out_vol(s_spk, audio_volume());
         esp_codec_dev_set_out_mute(s_spk, false);
-        if (v == CHIME_CLICK) chime_silence(click_warm() ? CLICK_WARM_LEAD_MS : CLICK_LEAD_MS);
-        if (v != CHIME_CLICK) {   // the tick is no chime: it neither counts as one nor keeps the mic waiting
+        if (IS_TICK(v)) chime_silence(click_warm() ? CLICK_WARM_LEAD_MS : CLICK_LEAD_MS);
+        if (!IS_TICK(v)) {   // the tick is no chime: it neither counts as one nor keeps the mic waiting
             test_note_chime(v == 4 ? 2 : (v & 1));
             s_chime_play_at = esp_timer_get_time() / 1000;
         }
         chime_play(buf, n);
-        if (v == CHIME_CLICK) chime_silence(20);   // end on zeros: an awake amplifier holds the last samples
+        if (IS_TICK(v)) chime_silence(20);   // end on zeros: an awake amplifier holds the last samples
         if (!s_spk_held && !click_warm()) esp_codec_dev_set_out_mute(s_spk, true);   // never cut the voice off
     }
 }
@@ -804,11 +807,12 @@ static void chime(bool rising, bool loud)
 }
 void audio_chime(bool rising) { chime(rising, false); }
 // Never in Silent, never over the voice or a chime still ringing: then the buzz goes alone
-bool audio_click(void)
+bool audio_click(void) { return audio_click_at(false); }
+bool audio_click_at(bool tap)
 {
     if (!s_spk || audio_incognito() || s_spk_held || !s_chime_q) return false;
     if (esp_timer_get_time() / 1000 < s_chime_play_at + 800 || uxQueueMessagesWaiting(s_chime_q)) return false;
-    int msg = CHIME_CLICK;
+    int msg = tap ? CHIME_TAP : CHIME_CLICK;
     if (s_click_warm_until) s_click_warm_until = esp_timer_get_time() / 1000 + CLICK_WARM_MS;
     return xQueueSend(s_chime_q, &msg, 0) == pdTRUE;
 }

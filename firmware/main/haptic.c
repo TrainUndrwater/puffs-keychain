@@ -197,7 +197,8 @@ static void play_seq(const hl_seq_t *q, const char *name)
     wr(DA_TOP_CFG1, cfg);   // set while inactive (and picks up a Chip features change)
     if (sm) smooth(true);
     // Click's tick from the speaker (7:09 PM): the buzz waits the amplifier's wake-up so they land together
-    if (name && !strcmp(name, "Click") && (s_chip & HAPTIC_CHIP_CLICK) && audio_click())
+    bool tap = name && !strcmp(name, "Tap");   // a UI tap: Click's buzz, its thump at 30 % (8:09 PM)
+    if (name && (tap || !strcmp(name, "Click")) && (s_chip & HAPTIC_CHIP_CLICK) && audio_click_at(tap))
         vTaskDelay(pdMS_TO_TICKS(audio_click_lead_ms()));
     if (wide) set_per(hz_per(hl_sharp_hz(q->sharp, per_hz(s_res_per))));
     wr(DA_IRQ_EVENT1, 0xFF);   // start clean, so a fault seen after belongs to this pattern

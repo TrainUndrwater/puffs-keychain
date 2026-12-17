@@ -41,12 +41,13 @@ static const hl_preset_t PRESETS[] = {
 
 // The library's sections, by app (owner, 16 Dec 8:07 PM), in the order shown
 static const struct { const char *app, *names[6]; } APPS[] = {
-    { "EVERYDAY TAPS", { "Click", "Start", "Stop", "Success", "Error" } },
+    // 8:09 PM: by these names; the rest show under OTHERS
+    { "UI (EVERY TAP)", { "Click" } },
     { "SILENT", { "Silent on", "Silent off", "Silent, three" } },
     { "PALS", { "Pal wheel" } },
-    { "SONOS", { "Up", "Down" } },
-    { "CHAT", { "Text tick", "Thinking" } },
-    { "MORE", { "Heartbeat", "Purr", "Long" } },
+    { "MUSIC", { "Up", "Down" } },
+    { "CHAT", { "Text tick" } },
+    { "THINKING", { "Thinking" } },
 };
 int hl_app_count(void) { return (int)(sizeof(APPS) / sizeof(APPS[0])); }
 const char *hl_app_name(int a) { return a >= 0 && a < hl_app_count() ? APPS[a].app : NULL; }
