@@ -79,6 +79,7 @@ class HapticFeatures(unittest.TestCase):
         has(self, HAP, "o->vdd_mv =", "o->imp_mohm =")
         has(self, (FW / "test.c").read_text(), '\\"vdd_mv\\":%d')
         has(self, LAB, "h.vdd_mv / 1000")
+        has(self, (FW / "sync.c").read_text(), 'reply[512];')   # the longer "haptic info" fits (7:20 PM)
 
     def test_click_sound(self):   # 7:09 PM: a tiny tick with Click, never in Silent or over a sound
         audio = (FW / "audio.c").read_text()
