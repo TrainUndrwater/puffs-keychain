@@ -12,6 +12,7 @@
 #define HL_PRESET_STEPS  32
 #define HL_MAX_MS        2000   // same cap as the firmware's patterns
 #define HL_MIN_STEP_MS   10     // every step but a brake (and a Click-length pulse)
+#define HL_CLICK_LV      80     // Click: a light tap, not a hit (owner, 16 Dec 7:46 PM)
 #define HL_CLICK_MS      4      // Click: 6 ms (one cycle, 7:25 PM), then 30 % shorter (owner, 16 Dec 7:37 PM)
 
 // Crisp stop: TOP_CFG1 has acceleration off, so OVERRIDE_VAL is signed and a short reverse drive

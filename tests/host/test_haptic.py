@@ -304,7 +304,7 @@ class HapticLab(unittest.TestCase):
         def raw(name):
             _, p = self.preset(name)
             return [(s.level, s.ms) for s in p.contents.s[:p.contents.n]]
-        self.assertEqual(raw("Click"), [(127, 4)])                 # one cycle, then 30 % shorter (owner 7:37 PM)
+        self.assertEqual(raw("Click"), [(80, 4)])   # lighter (7:46 PM);                 # one cycle, then 30 % shorter (owner 7:37 PM)
         self.assertEqual(raw("Start"), [(127, 4), (0, 70), (127, 4)])   # click click
         self.assertEqual(raw("Success"), [(70, 25), (0, 60), (127, 35)])   # kept exactly
         up = [l for l, _ in raw("Up") if l]
@@ -389,7 +389,7 @@ class HapticLab(unittest.TestCase):
         _, long = self.preset("Long")
         self.assertEqual(steps(self.tuned(long, 150, 200)), [(127, 1000)])   # 150 % clamps at 127
         _, click = self.preset("Click")
-        self.assertEqual(steps(self.tuned(click, 100, 50, 0)), [(127, 4)])   # never under its own 4 ms
+        self.assertEqual(steps(self.tuned(click, 100, 50, 0)), [(80, 4)])   # never under its own 4 ms
 
     def test_silent_toggle_plays_the_tuned_switch(self):
         src = (FW / "haptic.c").read_text()

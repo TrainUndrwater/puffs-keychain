@@ -662,14 +662,17 @@ static volatile int64_t s_click_warm_until;   // ms; 0 = not warm
 static bool click_warm(void) { return s_click_warm_until && esp_timer_get_time() / 1000 < s_click_warm_until; }
 static int click_render(int16_t **out)
 {
-    const int lead = 0, len = SAMPLE_RATE * 15 / 1000, n = lead + len;
+    // owner 7:46 PM: a thump, like a real button going down, not a tick: a low body falling
+    // 220 -> 120 Hz (the phase is the integral of the sweep) with a short, soft 900 Hz knock on top
+    const int lead = 0, len = SAMPLE_RATE * 22 / 1000, n = lead + len;
     int16_t *buf = heap_caps_calloc(n, sizeof(int16_t), MALLOC_CAP_SPIRAM);
     if (!buf) return 0;
     for (int i = 0; i < len; i++) {
         float t = (float)i / SAMPLE_RATE;
-        float env = fminf(1.0f, t / 0.0002f) * expf(-t / 0.0025f);
-        float x = 0.7f * sinf(2 * (float)M_PI * 3200 * t) + 0.3f * sinf(2 * (float)M_PI * 1600 * t);
-        buf[lead + i] = (int16_t)(x * env * 0.30f * 32767);
+        float body = sinf(2 * (float)M_PI * (120 * t + 100 * 0.004f * (1 - expf(-t / 0.004f))));
+        float knock = sinf(2 * (float)M_PI * 900 * t) * expf(-t / 0.0012f);
+        float env = fminf(1.0f, t / 0.0004f) * expf(-t / 0.0050f);
+        buf[lead + i] = (int16_t)((0.8f * body + 0.2f * knock) * env * 0.55f * 32767);   // thump
     }
     *out = buf;
     return n;

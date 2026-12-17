@@ -9,7 +9,7 @@ static const hl_preset_t PRESETS[] = {
     // owner 7:25 PM: Click shorter still, about one cycle at resonance (HL_CLICK_MS, the one step
     // allowed under HL_MIN_STEP_MS); Tap, Double tap, Failure and Retry gone; Start is click click;
     // Up and Down ramp from soft to a clearly stronger end; Notification is now Error
-    { "Click", "One sharp hit", true, 1, { { 127, HL_CLICK_MS } } },
+    { "Click", "A light tap", true, 1, { { HL_CLICK_LV, HL_CLICK_MS } } },
     { "Success", "Rising da-DUM", false, 3, { { 70, 25 }, { 0, 60 }, { 127, 35 } } },
     { "Start", "Click, click", true, 3, { { 127, HL_CLICK_MS }, { 0, 70 }, { 127, HL_CLICK_MS } } },
     { "Stop", "One firm push", false, 1, { { 127, 90 } } },
@@ -27,7 +27,7 @@ static const hl_preset_t PRESETS[] = {
     // owner, 16 Dec 7:40 PM: an experimental Silent response, three short deliberate buzzes. Last in the
     // list, so the saved tunes (one per preset, in order) stay with their presets.
     { "Silent, three", "Three short, clean buzzes", true, 5,
-      { { 127, 20 }, { 0, 60 }, { 127, 20 }, { 0, 60 }, { 127, 20 } } },
+      { { 127, 12 }, { 0, 45 }, { 127, 12 }, { 0, 45 }, { 127, 12 } } },   // 7:46 PM: more staccato
 };
 #define NP ((int)(sizeof(PRESETS) / sizeof(PRESETS[0])))
 
