@@ -1227,3 +1227,29 @@ class ArtLog(Base):
     def test_logged(self):
         b = (Path(ps.__file__).parent / "puffs_bridge.py").read_text()
         self.assertIn('log(f"art: {aid or \'(a link)\'} size {s} -> "', b)
+
+
+class ArtIdsKept(Base):
+    """16 Dec 5:35 PM: a chat card from before the bridge's restart kept asking for a picture id the
+    new bridge never gave out. Ids (and the last group) now survive a restart."""
+    def restarted(self):
+        return ps.Sonos({"sonos_hosts": ["10.9.9.11"]}, self.logs.append, http=self.fake, discover=lambda: [],
+                        state_path=Path(self.tmp.name) / "music.json", clock=lambda: self.t[0],
+                        images=lambda data, size, via: bmp(size, size))
+
+    def test_an_old_card_id_still_has_its_picture(self):
+        aid = self.s.art_id("http://10.9.9.11:1400/getaa?f=1")
+        s2 = self.restarted()
+        self.assertEqual(s2.art_urls.get(aid), ("http://10.9.9.11:1400/getaa?f=1",))
+        self.assertIsNotNone(s2.art(aid, "92"))
+        self.assertNotIn("never gave out", ps.art_why(s2, aid, "92", False))
+
+    def test_kept_ids_are_bounded(self):
+        for i in range(ps.ART_IDS_KEPT + 20):
+            self.s.art_id(f"http://10.9.9.11:1400/getaa?f={i}")
+        self.assertEqual(len(self.restarted().state["art"]), ps.ART_IDS_KEPT)
+
+    def test_last_group_survives(self):
+        self.s.state["last_group"] = "RINCON_K"
+        self.s._save()
+        self.assertEqual(self.restarted().state.get("last_group"), "RINCON_K")

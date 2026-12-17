@@ -393,6 +393,7 @@ ART_SIZES = {"220": (220, 0, 1.0), "176": (176, 0, 1.0), "140": (140, 0, 1.0), "
 # after a guest turned it all the way up). Every volume sent goes through vol_clamp right before
 # the speaker call. The local config's sonos_volume_max can lower it, never raise it.
 SONOS_VOL_MAX = 25
+ART_IDS_KEPT = 300   # picture ids remembered across bridge restarts (the chat's saved cards)
 BG_BLUR = 7   # box radius, 3 passes, at 156 px (owner, 11 Dec 12:33: "more blurry")
 
 
@@ -429,6 +430,12 @@ class Sonos:
                 self.state["room"] = str(s.get("room") or "")
                 self.state["recents"] = [r for r in s.get("recents") or [] if isinstance(r, dict) and r.get("uri")]
                 self.state["hosts"] = [h for h in s.get("hosts") or [] if isinstance(h, str)][:16]
+                if isinstance(s.get("last_group"), str):
+                    self.state["last_group"] = s["last_group"]
+                art = s.get("art") if isinstance(s.get("art"), dict) else {}
+                self.state["art"] = {k: list(v) for k, v in art.items()
+                                     if isinstance(k, str) and isinstance(v, list) and all(isinstance(u, str) for u in v)}
+                self.art_urls.update({k: tuple(v) for k, v in self.state["art"].items()})
         except (OSError, ValueError):
             pass
 
@@ -661,7 +668,14 @@ class Sonos:
             return ""
         k = hashlib.sha1("\n".join(urls).encode()).hexdigest()[:12]
         with self.lock:
+            new = k not in self.art_urls
             self.art_urls[k] = urls
+            if new:   # kept across restarts: a chat card saved this morning still gets its cover (16 Dec 5:35 PM)
+                kept = self.state.setdefault("art", {})
+                kept[k] = list(urls)
+                while len(kept) > ART_IDS_KEPT:
+                    kept.pop(next(iter(kept)))
+                self._save()
         return k
 
     def vol_max(self) -> int:
