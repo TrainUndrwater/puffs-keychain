@@ -809,6 +809,7 @@ static void build_apps(void)
     lv_obj_set_style_image_recolor_opa(s_incog_icon, LV_OPA_COVER, 0);
     s_incog_label = label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Silent");
     ui_press_add(s_incog_pill);
+    ui_press_own_haptic(s_incog_pill);   // it plays Silent on/off itself
     incog_show();
     watch_attach_tile_badge(watch);
     // Dark mode, Recording and Brightness live in Settings (owner, layout A)

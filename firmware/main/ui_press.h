@@ -28,3 +28,6 @@ void ui_press_add_halo(lv_obj_t *o);
 
 // Called on every press; empty until the board has a buzzer (weak: a board file may define it).
 void ui_haptic_tap(void);
+// A control that plays its own haptic (the drawer's Silent pill: Silent on/off) gets no tap Click.
+#define UI_PRESS_OWN_HAPTIC LV_OBJ_FLAG_USER_1
+void ui_press_own_haptic(lv_obj_t *o);

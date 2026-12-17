@@ -121,7 +121,10 @@ static void press_cb(lv_event_t *e)
     if (lv_event_get_code(e) == LV_EVENT_DELETE) { if (s_held == o) s_held = NULL; return; }
     int32_t now = press_now(o);
     if (now <= 0) now = 256;
-    if (lv_event_get_code(e) == LV_EVENT_CLICKED) { ui_haptic_tap(); return; }   // a real tap, not a scroll or drag
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED) {   // a real tap, not a scroll or drag
+        if (!lv_obj_has_flag(o, UI_PRESS_OWN_HAPTIC)) ui_haptic_tap();   // controls with their own buzz skip it
+        return;
+    }
     if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
         s_held = o;
         press_anim(o, now, press_in_for(o), PRESS_IN_MS, lv_anim_path_ease_out);
@@ -130,6 +133,8 @@ static void press_cb(lv_event_t *e)
         press_anim(o, now, 256, PRESS_OUT_MS, lv_anim_path_overshoot);
     }
 }
+
+void ui_press_own_haptic(lv_obj_t *o) { lv_obj_add_flag(o, UI_PRESS_OWN_HAPTIC); }
 
 void ui_press_cancel(void)
 {

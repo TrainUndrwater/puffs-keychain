@@ -108,7 +108,15 @@ class ClickOnEveryTap(unittest.TestCase):
     def test_hook(self):
         p = (FW / "ui_press.c").read_text()
         self.assertIn("lv_obj_add_event_cb(o, press_cb, LV_EVENT_CLICKED, NULL);", p)
-        self.assertIn("if (lv_event_get_code(e) == LV_EVENT_CLICKED) { ui_haptic_tap(); return; }", p)
+        self.assertIn("if (lv_event_get_code(e) == LV_EVENT_CLICKED) {   // a real tap, not a scroll or drag", p)
         m = (FW / "ui_micro.c").read_text()
         self.assertIn("void ui_haptic_tap(void) { ui_micro_tap(); }", m)
         self.assertIn("if (now - s_tap_at < 80000) return;", m)
+
+
+class OwnHapticSkipsTapClick(unittest.TestCase):
+    """16 Dec 8:28 PM: the drawer's Silent pill plays Silent on/off itself, so no tap Click on top."""
+    def test_opt_out(self):
+        p = (FW / "ui_press.c").read_text()
+        self.assertIn("if (!lv_obj_has_flag(o, UI_PRESS_OWN_HAPTIC)) ui_haptic_tap();", p)
+        self.assertIn("ui_press_own_haptic(s_incog_pill);", (FW / "nav.c").read_text())
