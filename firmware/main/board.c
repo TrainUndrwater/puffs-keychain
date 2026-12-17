@@ -7,6 +7,12 @@
 #include "driver/gpio.h"
 #include "board.h"
 #include "flushwatch.h"
+// 16 Dec: turning the panel (MADCTL MV) is what left the stale band at the bottom of the glass.
+// A build folder made before that day keeps the old choice in its sdkconfig and silently brings the
+// band back (6 PM flash, build/m11n). Stop such a build here: use a fresh folder or set ROTATION_0.
+#if CONFIG_PUFFS_ROTATION != 0 && !defined(CONFIG_PUFFS_ALLOW_PANEL_TURN)
+#error "CONFIG_PUFFS_ROTATION is not 0: this build folder's sdkconfig predates the upright panel (16 Dec). Build in a fresh folder (e.g. idf.py -B build/mem) or set CONFIG_PUFFS_ROTATION_0=y."
+#endif
 #include "freertos/task.h"
 #include "bsp/esp-bsp.h"
 #include "esp_log.h"

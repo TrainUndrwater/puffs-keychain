@@ -29,6 +29,13 @@ class UprightPanel(unittest.TestCase):
             self.assertNotIn("\nCONFIG_PUFFS_ROTATION_270=y", "\n" + text, cfg.name)
 
 
+class StaleBuildFolderStops(unittest.TestCase):
+    """16 Dec 6 PM: a build folder with an old sdkconfig (ROTATION_90) brought the band back."""
+    def test_error_guard(self):
+        b = (FW / "main" / "board.c").read_text()
+        self.assertIn("#if CONFIG_PUFFS_ROTATION != 0 && !defined(CONFIG_PUFFS_ALLOW_PANEL_TURN)\n#error", b)
+
+
 class AutoRotateOff(unittest.TestCase):
     def test_default_off(self):
         self.assertEqual(default_of("PUFFS_AUTO_ROTATE"), "n")
