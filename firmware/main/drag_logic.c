@@ -33,3 +33,15 @@ float drag_rubber_back(float t)
     if (t >= 1) return 1;
     return (1.0f - expf(-5.0f * t)) / (1.0f - expf(-5.0f));
 }
+
+float drag_sheet_follow(float x, float d)
+{
+    if (x <= 0 || d <= 0) return x > 0 ? x : 0;
+    float a = DRAG_SHEET_KNEE * d, w = DRAG_SHEET_BLEND * d, k = 1.0f - DRAG_SHEET_SLOW;
+    if (x <= a) return x;
+    if (x < a + w) {   // the slope eases from 1 to 0.6 on a smoothstep: f' = 1 - k * (3u^2 - 2u^3)
+        float u = (x - a) / w;
+        return a + w * (u - k * (u * u * u - u * u * u * u / 2.0f));
+    }
+    return a + w * (1.0f - k / 2.0f) + DRAG_SHEET_SLOW * (x - a - w);
+}

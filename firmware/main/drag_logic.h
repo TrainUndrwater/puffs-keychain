@@ -22,3 +22,16 @@ bool watch_swipe_ours(bool list, int scroll_bottom, int y);
 float drag_rubber(float x);        // px shown for x px of finger past the end (x >= 0)
 float drag_rubber_raw(float shown);   // the inverse: finger px for px shown
 float drag_rubber_back(float t);   // t 0..1 -> 0..1, fast out, slow in
+
+// Pulling a sheet open (owner, 16 Dec 10:04 PM: "fast to respond, then a little stickier"): it follows
+// the finger 1:1 for the first quarter of its travel, then eases over a tenth of it to 0.6x the finger
+// (light resistance), with no kink. On letting go it settles on a critically damped spring
+// (DRAG_SHEET_RESPONSE s, damping 1): about 30 % of the way in 55 ms, then slowing, done in ~250 ms,
+// and a flick's speed is capped at DRAG_SHEET_VMAX px/ms so it never glides fast for long.
+#define DRAG_SHEET_KNEE     0.25f
+#define DRAG_SHEET_BLEND    0.10f
+#define DRAG_SHEET_SLOW     0.60f
+#define DRAG_SHEET_RESPONSE 0.32f
+#define DRAG_SHEET_DAMPING  1.00f
+#define DRAG_SHEET_VMAX     3.0f
+float drag_sheet_follow(float x, float d);   // sheet px for x px of finger from closed (x >= 0)

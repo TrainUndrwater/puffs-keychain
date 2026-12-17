@@ -141,3 +141,48 @@ class RubberBand(unittest.TestCase):
         self.assertIn("lv_anim_set_path_cb(a, rb_back_path);", u)
         for f, name in (("nav.c", "s_chat_list"), ("nav.c", "s_set_scroll"), ("watch.c", "s_list"), ("haptic_lab.c", "s_scroll")):
             self.assertIn(f"ui_scroll_rubber({name});", (FW / f).read_text(), f)
+
+
+class SheetPull(unittest.TestCase):
+    """Owner, 16 Dec 10:04 PM: pulling the chat down is fast to respond, then a little stickier;
+    the settle is quick then slow, with no long glide."""
+    @classmethod
+    def setUpClass(cls):
+        so = pathlib.Path(tempfile.mkdtemp()) / "dl2.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "drag_logic.c")], check=True)
+        cls.lib = ctypes.CDLL(str(so))
+        cls.lib.drag_sheet_follow.restype = ctypes.c_float
+        cls.lib.drag_sheet_follow.argtypes = [ctypes.c_float, ctypes.c_float]
+
+    def f(self, x):
+        return self.lib.drag_sheet_follow(x, 466.0)
+
+    def slope(self, x, h=0.5):
+        return (self.f(x + h) - self.f(x - h)) / (2 * h)
+
+    def test_curve(self):
+        self.assertAlmostEqual(self.slope(30), 1.0, places=2)      # 1:1 at first
+        self.assertAlmostEqual(self.slope(100), 1.0, places=2)
+        self.assertAlmostEqual(self.slope(250), 0.6, places=2)     # stickier past ~30 %
+        xs = [i * 0.5 for i in range(1, 1200)]
+        for a, b in zip(xs, xs[1:]):                               # continuous, no kink
+            self.assertLess(abs(self.slope(b) - self.slope(a)), 0.01)
+        self.assertGreaterEqual(self.f(0.25 * 466), 0.25 * 466 - 0.01)   # a quarter still opens it
+
+    def test_settle(self):
+        import math
+        h = (FW / "drag_logic.h").read_text()
+        r = float(re.search(r"#define DRAG_SHEET_RESPONSE\s+([0-9.]+)f", h).group(1))
+        z = float(re.search(r"#define DRAG_SHEET_DAMPING\s+([0-9.]+)f", h).group(1))
+        self.assertEqual(z, 1.0)                                   # no overshoot, no ringing
+        w = 2 * math.pi / r
+        x = lambda t: 1 - (1 + w * t) * math.exp(-w * t)         # critically damped, from rest
+        t30 = next(t / 1000 for t in range(1, 1000) if x(t / 1000) >= 0.3)
+        t95 = next(t / 1000 for t in range(1, 1000) if x(t / 1000) >= 0.95)
+        self.assertLess(t30, 0.07)                                 # fast first
+        self.assertLess(t95, 0.30)                                 # done well inside the old ~0.4 s
+        self.assertGreater(t95, 4 * t30)                           # then slower
+        n = (FW / "nav.c").read_text()
+        self.assertIn("DRAG_SHEET_RESPONSE, DRAG_SHEET_DAMPING);", n)
+        self.assertIn("if (v_open > DRAG_SHEET_VMAX) v_open = DRAG_SHEET_VMAX;", n)
+        self.assertIn("drag_sheet_follow(dy, SHEET_D)", n)

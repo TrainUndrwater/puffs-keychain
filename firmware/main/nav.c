@@ -3,6 +3,7 @@
 #include "nav.h"
 #include "ui_press.h"
 #include "ui_drag.h"
+#include "drag_logic.h"
 #include "pals_logic.h"
 #include "fbtrace.h"
 #include "ui_fps.h"
@@ -371,8 +372,11 @@ static void settle_v(int which, bool open, float v_open)
 {
     sprites_hold(HOLD_SHEET, true);
     anim_clock_start();
+    // fast first, then slowing, no long glide (owner, 16 Dec 10:04 PM; drag_logic.h)
+    if (v_open > DRAG_SHEET_VMAX) v_open = DRAG_SHEET_VMAX;
+    if (v_open < -DRAG_SHEET_VMAX) v_open = -DRAG_SHEET_VMAX;
     gp_spring(&s_v[which], sheet_apply, settle_done, s_v[which] * SHEET_D, open ? SHEET_D : 0, v_open,
-              0.40f, which == SHEET_CHAT ? 0.80f : 0.90f);
+              DRAG_SHEET_RESPONSE, DRAG_SHEET_DAMPING);
 }
 static void settle(int which, bool open) { settle_v(which, open, 0); }
 // Opening a closed sheet is easy (owner, 16 Dec 3:39 PM: "it takes a few times", "make it more
@@ -449,8 +453,9 @@ static void drag_cb(lv_event_t *e)
             else                             { s_drag = DRAG_TRAY; s_base = 0; }
             stop_settle(s_drag == DRAG_CHAT ? SHEET_CHAT : SHEET_TRAY);
         }
-        if (s_drag == DRAG_CHAT) apply_sheet(SHEET_CHAT, rubber(s_base + dy / 466.0f));
-        else if (s_drag == DRAG_TRAY) apply_sheet(SHEET_TRAY, rubber(s_base - dy / 466.0f));
+        // from closed: 1:1 at first, then stickier (drag_sheet_follow); an open sheet tracks 1:1
+        if (s_drag == DRAG_CHAT) apply_sheet(SHEET_CHAT, rubber(s_base ? s_base + dy / SHEET_D : drag_sheet_follow(dy, SHEET_D) / SHEET_D));
+        else if (s_drag == DRAG_TRAY) apply_sheet(SHEET_TRAY, rubber(s_base ? s_base - dy / SHEET_D : drag_sheet_follow(-dy, SHEET_D) / SHEET_D));
         return;
     }
     if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
