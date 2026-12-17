@@ -19,15 +19,18 @@ static const hl_preset_t PRESETS[] = {
       { { 127, 45 }, { 0, 25 }, { 105, 35 }, { 0, 25 }, { 80, 30 }, { 0, 25 }, { 55, 25 }, { 0, 25 }, { 30, 20 } } },
     { "Error", "Something went wrong", false, 3, { { 127, 120 }, { 0, 100 }, { 127, 120 } } },
     { "Heartbeat", "Lub-dub, twice", false, 7, { { 127, 25 }, { 0, 90 }, { 80, 25 }, { 0, 400 }, { 127, 25 }, { 0, 90 }, { 80, 25 } } },
-    { "Purr", "Swells and fades", false, 30, {   // 40 -> 90 -> 40 over 600 ms (a sine), 20 ms steps
-        { 43, 20 }, { 48, 20 }, { 53, 20 }, { 58, 20 }, { 63, 20 }, { 67, 20 }, { 71, 20 }, { 75, 20 }, { 79, 20 }, { 82, 20 },
-        { 85, 20 }, { 87, 20 }, { 88, 20 }, { 89, 20 }, { 90, 20 }, { 90, 20 }, { 89, 20 }, { 88, 20 }, { 87, 20 }, { 85, 20 },
-        { 82, 20 }, { 79, 20 }, { 75, 20 }, { 71, 20 }, { 67, 20 }, { 63, 20 }, { 58, 20 }, { 53, 20 }, { 48, 20 }, { 43, 20 } } },
+    { "Purr", "Swells and fades", false, 30, {   // 12 -> 127 -> 12 over 600 ms, 20 ms steps: deeper at both ends (owner, 16 Dec 10:03 PM)
+        { 12, 20 }, { 15, 20 }, { 20, 20 }, { 27, 20 }, { 36, 20 }, { 46, 20 }, { 58, 20 }, { 69, 20 }, { 81, 20 }, { 93, 20 },
+        { 103, 20 }, { 112, 20 }, { 119, 20 }, { 124, 20 }, { 127, 20 }, { 127, 20 }, { 124, 20 }, { 119, 20 }, { 112, 20 }, { 103, 20 },
+        { 93, 20 }, { 81, 20 }, { 69, 20 }, { 58, 20 }, { 46, 20 }, { 36, 20 }, { 27, 20 }, { 20, 20 }, { 15, 20 }, { 12, 20 } } },
     { "Long", "Half a second", false, 1, { { 127, 500 } } },
     // owner, 16 Dec 7:40 PM: an experimental Silent response, three short deliberate buzzes. Last in the
     // list, so the saved tunes (one per preset, in order) stay with their presets.
     { "Silent, three", "Three short, clean buzzes", true, 5,
       { { 127, 12 }, { 0, 45 }, { 127, 12 }, { 0, 45 }, { 127, 12 } } },   // 7:46 PM: more staccato
+    // experimental (owner, 16 Dec 10:03 PM): Music up with faster steps and a harder top
+    { "Music up, fast", "Quicker, harder climb", false, 9,
+      { { 45, 15 }, { 0, 15 }, { 70, 15 }, { 0, 15 }, { 95, 18 }, { 0, 15 }, { 115, 22 }, { 0, 15 }, { 127, 35 } } },
 };
 #define NP ((int)(sizeof(PRESETS) / sizeof(PRESETS[0])))
 

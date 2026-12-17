@@ -126,6 +126,10 @@ class HapticFeatures(unittest.TestCase):
         self.assertNotIn("lv_screen_active() == s_panel", LAB)
         has(self, (FW / "ui_micro.c").read_text(), "if (haptic_busy()) return;    // never cuts another pattern short")
 
+    def test_purr_deeper_click_stronger_fast_up(self):   # 10:03 PM
+        has(self, (FW / "haptic_lab_logic.h").read_text(), "#define HL_CLICK_LV      104")
+        has(self, LOGIC, '{ "Music up, fast", "Quicker, harder climb", false, 9,', "deeper at both ends")
+
 
 if __name__ == "__main__":
     unittest.main()

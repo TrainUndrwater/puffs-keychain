@@ -221,7 +221,7 @@ class Make(ctypes.Structure):
 
 
 LAB = ["Silent on", "UI (every tap)", "Success", "Start", "Stop", "Music up", "Music down", "Error", "Heartbeat", "Purr", "Long",
-       "Silent, three"]
+       "Silent, three", "Music up, fast"]
 BRAKE = (-100, 6)
 
 
@@ -304,7 +304,7 @@ class HapticLab(unittest.TestCase):
         def raw(name):
             _, p = self.preset(name)
             return [(s.level, s.ms) for s in p.contents.s[:p.contents.n]]
-        self.assertEqual(raw("UI (every tap)"), [(80, 4)])   # lighter (7:46 PM);                 # one cycle, then 30 % shorter (owner 7:37 PM)
+        self.assertEqual(raw("UI (every tap)"), [(104, 4)])   # 30 % stronger (10:03 PM);                 # one cycle, then 30 % shorter (owner 7:37 PM)
         self.assertEqual(raw("Start"), [(127, 4), (0, 70), (127, 4)])   # click click
         self.assertEqual(raw("Success"), [(70, 25), (0, 60), (127, 35)])   # kept exactly
         up = [l for l, _ in raw("Music up") if l]
@@ -319,7 +319,7 @@ class HapticLab(unittest.TestCase):
         self.assertEqual(len(purr), 30)                          # more steps than the firmware's patterns allow
         self.assertEqual(sum(ms for _, ms in purr), 600)
         lv = [l for l, _ in purr]
-        self.assertTrue(40 <= min(lv) and max(lv) == 90 and lv == lv[::-1])
+        self.assertTrue(min(lv) == 12 and max(lv) == 127 and lv == lv[::-1])   # deeper both ends (10:03 PM)
         self.assertTrue(self.preset("UI (every tap)")[1].contents.brake)  # Click comes with its brake
 
     def test_silent_switch_is_the_real_buzz(self):
@@ -389,7 +389,7 @@ class HapticLab(unittest.TestCase):
         _, long = self.preset("Long")
         self.assertEqual(steps(self.tuned(long, 150, 200)), [(127, 1000)])   # 150 % clamps at 127
         _, click = self.preset("UI (every tap)")
-        self.assertEqual(steps(self.tuned(click, 100, 50, 0)), [(80, 4)])   # never under its own 4 ms
+        self.assertEqual(steps(self.tuned(click, 100, 50, 0)), [(104, 4)])   # never under its own 4 ms
 
     def test_silent_toggle_plays_the_tuned_switch(self):
         src = (FW / "haptic.c").read_text()
