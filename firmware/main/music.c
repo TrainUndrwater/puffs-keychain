@@ -192,8 +192,11 @@ static bool inbox_put(const char *id, uint32_t key, int n, uint16_t *px, bool ca
 static esp_http_client_handle_t client(const char *path, esp_http_client_method_t m, int timeout,
                                        bool body, sync_seal_t **seal)
 {
-    char url[220];
-    snprintf(url, sizeof(url), "%s%s", sync_bridge_url(), path);
+    // a picture link can be ~1000 characters encoded: 220 cut off its "&s=176", so the bridge sent
+    // 140 px and the link half (16 Dec 6:37 PM, Now playing blank). Worker task only: PSRAM, static.
+    static char url[1300];
+    int w = snprintf(url, sizeof(url), "%s%s", sync_bridge_url(), path);
+    if (w >= (int)sizeof(url)) { ESP_LOGW(TAG, "a request too long for its buffer (%d): not sent", w); return NULL; }
     esp_http_client_config_t cfg = { .url = url, .method = m, .timeout_ms = timeout, .buffer_size = 2048 };
     sync_http_tls(&cfg);
     esp_http_client_handle_t c = esp_http_client_init(&cfg);

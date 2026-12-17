@@ -1427,9 +1427,27 @@ class Sonos:
         """The keychain talking to the speakers itself sends their picture link. Only a link
         on a speaker this bridge knows, port 1400, is fetched (never any other host)."""
         m = re.match(r"http://(\d+\.\d+\.\d+\.\d+):1400/", url or "")
-        if not m or m.group(1) not in self.hosts_known():
+        if m and m.group(1) in self.hosts_known():
+            return self.art_id(url)
+        # Sonos Radio and some services give an outside link (https://sonosradio.imgix.net/...): fetched
+        # only if the speakers themselves gave this bridge that exact link (16 Dec 6:37 PM: Now playing
+        # was blank on a Sonos Radio station; the bridge refused the keychain's link)
+        return self.art_known_link(url)
+
+    def art_known_link(self, url: str) -> str:
+        """The id of a picture link the bridge already has from the speakers, else "" (never a new host)."""
+        if not url:
             return ""
-        return self.art_id(url)
+        def plain(u: str) -> str:   # the speakers' metadata may leave "&amp;" in a link, once or twice
+            for _ in range(3):
+                u = html.unescape(u)
+            return u
+        want = plain(url)
+        with self.lock:
+            for k, urls in self.art_urls.items():
+                if any(plain(u) == want for u in urls):
+                    return k
+        return ""
 
     def hosts_known(self) -> list[str]:
         """Every speaker address known now or last time (the keychain asks them itself)."""
@@ -1458,7 +1476,7 @@ class Sonos:
 def art_why(sonos, aid: str, size: str, link: bool) -> str:
     """Why /music/art had no picture, for the log line (no addresses)."""
     if link and not aid:
-        return "a link not on a speaker this bridge knows"
+        return "a link this bridge didn't get from the speakers"
     if size not in ART_SIZES:
         return "a size not served"
     if aid not in sonos.art_urls:

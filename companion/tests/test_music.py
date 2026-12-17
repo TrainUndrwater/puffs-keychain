@@ -784,6 +784,17 @@ class DirectKeychain(Base):
                     "http://10.9.9.11.evil.example:1400/x", "file:///etc/passwd", ""):
             self.assertEqual(self.s.art_for_url(bad), "", bad)
 
+    def test_outside_link_only_if_the_speakers_gave_it(self):
+        """16 Dec 6:37 PM: a Sonos Radio station's art is an https link; the keychain sends that
+        link and the bridge refused it. Now it's served when the bridge has that exact link."""
+        u = "https://sonosradio.imgix.net/station-images/x.png?w=200&mark=https%3A%2F%2Fcdn.example%2Fc.jpg"
+        self.assertEqual(self.s.art_for_url(u), "")                       # not seen: refused, no fetch
+        aid = self.s.art_id(u)                                            # the speakers' metadata gave it
+        self.assertEqual(self.s.art_for_url(u), aid)
+        self.assertEqual(self.s.art_for_url(u + "x"), "")                 # exact link only
+        self.assertEqual(self.s.art_for_url(u.replace("&", "&amp;")), aid)    # as a speaker's metadata may spell it
+        self.assertEqual(self.s.art_for_url("https://evil.example/a.jpg"), "")
+
     def test_remembered_hosts_count_as_known(self):
         self.s.state["hosts"] = ["10.9.9.11"]
         self.assertTrue(self.s.art_for_url("http://10.9.9.11:1400/getaa?s=1"))
@@ -1218,7 +1229,7 @@ class CardEveryPath(Base):
 class ArtLog(Base):
     """16 Dec: "album art is still not loading". Every /music/art answer says what it sent, or why not."""
     def test_why(self):
-        self.assertEqual(ps.art_why(self.s, "", "92", True), "a link not on a speaker this bridge knows")
+        self.assertEqual(ps.art_why(self.s, "", "92", True), "a link this bridge didn't get from the speakers")
         self.assertEqual(ps.art_why(self.s, "abc", "77", False), "a size not served")
         self.assertIn("never gave out", ps.art_why(self.s, "abc", "92", False))
         aid = self.s.art_id("http://10.9.9.11:1400/getaa?x=1")

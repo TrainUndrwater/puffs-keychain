@@ -1563,3 +1563,16 @@ class HomePage(unittest.TestCase):
         g = self.b(self.NAV, "static void go(lv_obj_t *target, lv_screen_load_anim_t anim)")
         self.assertIn("panel_leave(s_panel == s_apps ? 466 : -466);", g)              # every close: the same path
         self.assertIn("panel_slide(p, to, true);", self.b(self.NAV, "static void panel_leave(int32_t to)"))
+
+
+class ArtLinkFits(unittest.TestCase):
+    """16 Dec 6:37 PM: Now playing blank on a Sonos Radio station. The request URL buffer (220)
+    cut the encoded picture link and its "&s=176"; the bridge saw size 140 and half a link."""
+    SRC = (FW / "music.c").read_text()
+
+    def test_url_buffer_fits_the_longest_path(self):
+        import re
+        n = int(re.search(r"static char url\[(\d+)\];", self.SRC).group(1))
+        path = int(re.search(r"static char path\[(\d+)\];   // worker task only; PSRAM", self.SRC).group(1))
+        self.assertGreaterEqual(n, path + 100)                        # the bridge's address and the path
+        self.assertIn("if (w >= (int)sizeof(url))", self.SRC)          # never sent cut off
