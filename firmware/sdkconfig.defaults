@@ -103,10 +103,11 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
 
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
-# Heap poisoning (the 9 Dec crash trap) is off again: it never caught the
-# display-SPI crash and cost ~18 KB of internal RAM. Turn
-# CONFIG_HEAP_POISONING_LIGHT back on to hunt a heap overrun.
-CONFIG_HEAP_POISONING_DISABLED=y
+# Heap poisoning (light) is ON to hunt a PSRAM overrun (17 Dec: two crashes in
+# tlsf remove_free_block, at 18:36 in lvgl and 19:05 in wifi; the broken links held
+# 0xffxx, like light RGB565 pixels). The next overrun stops at the guilty free with
+# its caller. Cost ~18 KB internal RAM (9 Dec). Take it out once the bug is found.
+CONFIG_HEAP_POISONING_LIGHT=y
 CONFIG_LV_USE_SNAPSHOT=y
 
 # per-core idle time in the perf log (efficiency work, 10 Dec)

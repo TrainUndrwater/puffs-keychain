@@ -11,7 +11,8 @@ import check_build_config as cbc  # noqa: E402
 
 class BuildConfigGuard(unittest.TestCase):
     GOOD = {"CONFIG_PUFFS_ROTATION": "0", "CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT": "1", "CONFIG_PUFFS_LCD_BUF_LINES": "36",
-            "CONFIG_PUFFS_LCD_PCLK_MHZ": "80", "CONFIG_LV_DEF_REFR_PERIOD": "20", "CONFIG_LV_OS_FREERTOS": "y"}
+            "CONFIG_PUFFS_LCD_PCLK_MHZ": "80", "CONFIG_LV_DEF_REFR_PERIOD": "20", "CONFIG_LV_OS_FREERTOS": "y",
+            "CONFIG_HEAP_POISONING_LIGHT": "y"}
 
     def test_good_passes(self):
         self.assertEqual(cbc.problems(dict(self.GOOD)), [])
@@ -20,7 +21,8 @@ class BuildConfigGuard(unittest.TestCase):
         for k, v in [("CONFIG_PUFFS_ROTATION", "90"), ("CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT", "2"),
                      ("CONFIG_PUFFS_LCD_BUF_LINES", "24"), ("CONFIG_PUFFS_WAKE_WORD", "y"),
                      ("CONFIG_PUFFS_LCD_PCLK_MHZ", "40"), ("CONFIG_PUFFS_ROW_PICTURES", "y"),
-                     ("CONFIG_PUFFS_S3_SIMD", "y"), ("CONFIG_PUFFS_PERF_SERIAL", "y")]:
+                     ("CONFIG_PUFFS_S3_SIMD", "y"), ("CONFIG_PUFFS_PERF_SERIAL", "y"),
+                     ("CONFIG_HEAP_POISONING_LIGHT", "n")]:
             vals = dict(self.GOOD); vals[k] = v
             self.assertTrue(cbc.problems(vals), k)
 
@@ -73,3 +75,11 @@ class PalStillUnderSheets(unittest.TestCase):
         self.assertIn("sprites_hold(HOLD_SHEET, false);", n)     # released when a sheet settles
         s = (FW / "sprites.c").read_text()
         self.assertIn("if ((s_paused || held()) && !listen_anim) {", s)
+
+
+class HeapPoisoningOn(unittest.TestCase):
+    """17 Dec 7:20 PM: light heap poisoning on in the normal build until the PSRAM overrun is found."""
+    def test_defaults(self):
+        d = (ROOT / "firmware" / "sdkconfig.defaults").read_text()
+        self.assertIn("\nCONFIG_HEAP_POISONING_LIGHT=y", d)
+        self.assertNotIn("\nCONFIG_HEAP_POISONING_DISABLED=y", d)

@@ -19,6 +19,7 @@ KEPT = {
     "CONFIG_LV_DEF_REFR_PERIOD": ("20", "refresh every 20 ms"),
     "CONFIG_LV_OS_FREERTOS": ("y", "LVGL on FreeRTOS with its draw thread"),
     "CONFIG_PUFFS_PERF_SERIAL": (None, "a measurement build, not for keeps"),
+    "CONFIG_HEAP_POISONING_LIGHT": ("y", "hunting the PSRAM overrun (17 Dec crashes); remove when found"),
 }
 
 
