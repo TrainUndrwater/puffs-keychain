@@ -1,0 +1,67 @@
+"""Haptics: one cheap check per feature or fix the owner asked for (owner, 16 Dec 7:03 PM: "every new
+light feature gets a small test to ensure that it made it into some larger branch"). Each fails if a
+merge or another thread's work drops that change. Deeper tests live in test_haptic.py and
+test_silent_bell.py. Add a line with every new Haptics feature, in the same commit."""
+import unittest
+from pathlib import Path
+
+FW = Path(__file__).resolve().parents[2] / "firmware" / "main"
+ROOT = FW.parents[1]
+NAV = (FW / "nav.c").read_text()
+LAB = (FW / "haptic_lab.c").read_text()
+LOGIC = (FW / "haptic_lab_logic.c").read_text()
+HAP = (FW / "haptic.c").read_text()
+HAP_H = (FW / "haptic_logic.h").read_text()
+AVATAR = (FW / "avatar.c").read_text()
+
+
+def has(test, src, *needles):
+    for n in needles:
+        test.assertIn(n, src, n)
+
+
+class HapticFeatures(unittest.TestCase):
+    def test_app_in_drawer_top_right_with_lab_tag(self):   # 16 Dec, swapped with Settings 6:23 PM
+        has(self, NAV, "icon_tile(TILE_HAPTICS, APPS_COL(2), APPS_ROW(0) + APPS_GRID_Y",
+            "icon_tile(TILE_SETTINGS, APPS_COL(2), APPS_ROW(1) + APPS_GRID_Y", '"LAB"')
+
+    def test_back_chevron_and_slides(self):   # chevron back; 6:27 PM slide 250 ms both ways
+        has(self, LAB, "#define SLIDE_MS   250", "LV_DIR_RIGHT) hlab_back();", "show_dir(PG_FEEL, 1);")
+        has(self, NAV, "void nav_hlab_to_drawer(void)", "lv_anim_set_duration(&a, 250);")
+
+    def test_dots_and_pills(self):   # 6:26 PM: Morse-style glyphs
+        has(self, LOGIC, "int hl_dots(")
+        has(self, LAB, "&HL_DOTS_CARD", "&HL_DOTS_BIG")
+
+    def test_edit_update_and_reset(self):
+        has(self, LAB, '"Reset", edit_save_cb', '"Update", edit_save_cb', "haptic_lab_set_tune(s_item, reset ? NULL : &s_edit);")
+
+    def test_silent_switch_preset_drives_the_toggle(self):   # crisp by default
+        has(self, LOGIC, '{ "Silent switch", "Like an iPhone\'s ring switch", true,')
+        has(self, HAP, "haptic_lab_seq(HL_SILENT, &q);")
+
+    def test_bell_with_slash(self):   # 6:17 PM; bolder + 4 px left 6:23 PM; rings once; home static
+        has(self, (ROOT / "tools" / "make_bell_icon.py").read_text(), "2.66 * u")
+        has(self, NAV, '#include "bell_anim.h"', "lv_obj_set_style_translate_x(s_incog_icon, -4, 0);")
+        has(self, AVATAR, "lv_image_set_src(s_batt_incog, &icon_bell_slash_20);")
+        self.assertFalse((FW / "icon_incognito.c").exists())
+
+    def test_rapid_stop_and_tracking(self):   # 6:35 PM
+        has(self, HAP_H, "#define DA_TOP_CFG1_VAL  0x18", "#define DA_CFG1_RAPID_STOP 0x02")
+        has(self, HAP, "crisp && track ? (base | DA_CFG1_RAPID_STOP)")
+
+    def test_click_and_tap(self):
+        has(self, LOGIC, '{ "Click", "One sharp hit", true, 1, { { 127, 10 } } }',
+            '{ "Tap", "A soft, round tap", true, 1, { { 76, 35 } } }')
+
+    def test_page_rebuilds_after_the_tap(self):   # 6:36 PM crash fix
+        has(self, LAB, "lv_async_call(show_async, NULL);")
+
+    def test_chip_features(self):   # 6:39 and 7:01 PM
+        has(self, LAB, "chip_section(pg);", '"Resonance"', '"Steady strength"', '"Play from chip memory"',
+            '"Frequency tracking"', "sharp_slider(pg, &s_tmp[2], edit_changed);", "sharp_slider(pg, &s_tmp[4], make_changed);")
+        has(self, HAP, 'nvs_set_u16(n, "lra_per"', "wm_load();", 'nvs_set_u8(n, "hl_chip"')
+
+
+if __name__ == "__main__":
+    unittest.main()
