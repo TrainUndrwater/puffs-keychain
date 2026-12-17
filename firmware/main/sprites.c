@@ -717,10 +717,56 @@ static void spans_full(int slot)   // the next unpack into this buffer clears wh
     for (int y = 0; s_span[slot] && y < s_h; y++) { s_span[slot][2 * y] = 0; s_span[slot][2 * y + 1] = s_w; }
 }
 
+// Redraw only what moved (16 Dec, speed): the pal's frames are full-screen pictures, and handing
+// LVGL a new one redrew the whole screen every frame (home 14 fps while the pal moves, 32 still).
+// The frame on screen is in the other buffer, so the rows that differ between the two give the box
+// to redraw; outside a row's span both buffers are black, so comparing the spans' union is exact.
+// The image keeps one descriptor (s_live) whose pixels are swapped in place: lv_image_set_src
+// always redraws all of it. Anything unusual (scaled, another picture shown, first frame) redraws all.
+static lv_image_dsc_t s_live;
+static int s_live_slot = -1;
+
+static bool changed_box(int slot, lv_area_t *box)   // false: nothing changed
+{
+    const uint16_t *nw = (const uint16_t *)s_buf[slot], *od = (const uint16_t *)s_buf[slot ^ 1];
+    const uint16_t *sn = s_span[slot], *so = s_span[slot ^ 1];
+    int x0 = s_w, x1 = 0, y0 = s_h, y1 = -1;
+    for (int y = 0; y < s_h; y++) {
+        int a0 = sn[2 * y], a1 = sn[2 * y + 1], b0 = so[2 * y], b1 = so[2 * y + 1];
+        if (a1 <= a0 && b1 <= b0) continue;   // black in both
+        int u0 = a1 <= a0 ? b0 : b1 <= b0 ? a0 : (a0 < b0 ? a0 : b0);
+        int u1 = a1 <= a0 ? b1 : b1 <= b0 ? a1 : (a1 > b1 ? a1 : b1);
+        size_t r = (size_t)y * s_w;
+        if (a0 == b0 && a1 == b1 && !memcmp(nw + r + u0, od + r + u0, (size_t)(u1 - u0) * 2)) continue;
+        if (u0 < x0) x0 = u0;
+        if (u1 > x1) x1 = u1;
+        if (y0 > y) y0 = y;
+        y1 = y;
+    }
+    if (y1 < 0) return false;
+    *box = (lv_area_t){ x0, y0, x1 - 1, y1 };
+    return true;
+}
+
 static void show_slot(int slot)
 {
-    lv_image_set_src(s_img, &s_dsc[slot]);
-    lv_obj_invalidate(s_img);
+    lv_area_t a, box;
+    lv_obj_get_coords(s_img, &a);
+    bool part = s_live_slot == (slot ^ 1) && lv_image_get_src(s_img) == &s_live && s_span[0] && s_span[1] &&
+                s_live.header.w == s_w && s_live.header.h == s_h && lv_area_get_width(&a) == s_w &&
+                lv_area_get_height(&a) == s_h && lv_image_get_scale_x(s_img) == LV_SCALE_NONE &&
+                lv_image_get_scale_y(s_img) == LV_SCALE_NONE && lv_image_get_rotation(s_img) == 0;
+    s_live = s_dsc[slot];   // the same descriptor, this buffer's pixels
+    s_live_slot = slot;
+    if (part) {
+        if (changed_box(slot, &box)) {
+            lv_area_move(&box, a.x1, a.y1);
+            lv_obj_invalidate_area(s_img, &box);
+        }
+    } else {
+        lv_image_set_src(s_img, &s_live);
+        lv_obj_invalidate(s_img);
+    }
     // mirrors: ask the parent (an image with no picture yet has no size, so it never looks visible)
     for (int m = 0; m < 2; m++)
         if (s_mirror[m] && lv_obj_is_visible(lv_obj_get_parent(s_mirror[m]))) lv_image_set_src(s_mirror[m], &s_dsc[slot]);
