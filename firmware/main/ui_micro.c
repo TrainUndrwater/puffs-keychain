@@ -38,6 +38,7 @@ static int64_t s_tap_at;
 void ui_micro_tap(void)
 {
     if (hlab_showing()) return;   // in the Haptics app a tap plays the row's own pattern
+    if (haptic_busy()) return;    // never cuts another pattern short (a volume drag's Music up ends in a tap too)
     int64_t now = esp_timer_get_time();
     if (now - s_tap_at < 80000) return;   // one Click per tap
     s_tap_at = now;

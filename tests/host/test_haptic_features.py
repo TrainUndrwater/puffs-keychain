@@ -124,6 +124,7 @@ class HapticFeatures(unittest.TestCase):
     def test_haptics_rows_not_cut_by_tap_click(self):   # 9:56 PM: the panel is never the active screen
         has(self, LAB, "bool hlab_showing(void) { return s_panel && lv_obj_is_visible(s_panel); }")
         self.assertNotIn("lv_screen_active() == s_panel", LAB)
+        has(self, (FW / "ui_micro.c").read_text(), "if (haptic_busy()) return;    // never cuts another pattern short")
 
 
 if __name__ == "__main__":
