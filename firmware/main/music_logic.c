@@ -4,7 +4,7 @@
 #include <string.h>
 
 #define PAGE_W 466
-#define PAGES  4
+#define PAGES  5   // Home, Now playing, Controls, Speakers, Recent (16 Dec: Home on the left)
 
 int music_page_after(float rest, int start_page)
 {

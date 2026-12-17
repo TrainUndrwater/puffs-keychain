@@ -145,8 +145,8 @@ class Screens(unittest.TestCase):
         self.assertIn("music_repeat_next(s_d->now.repeat)", body(MUSIC, "static void rep_cb(lv_event_t *e)"))
 
     def test_four_pages_in_order(self):
-        self.assertIn("enum { PG_NOW = 0, PG_CTRL = 1, PG_SPEAKERS = 2, PG_RECENT = 3 };", MUSIC)
-        self.assertIn("#define PAGES       4", MUSIC)
+        self.assertIn("enum { PG_HOME = 0, PG_NOW = 1, PG_CTRL = 2, PG_SPEAKERS = 3, PG_RECENT = 4 };", MUSIC)
+        self.assertIn("#define PAGES       5", MUSIC)
         b = body(MUSIC, "void music_build(lv_obj_t *panel)")
         self.assertIn("build_now(s_page[PG_NOW]);", b)
         self.assertIn("build_ctrl(s_page[PG_CTRL]);", b)
@@ -260,9 +260,9 @@ class Logic(unittest.TestCase):
         self.assertEqual(self.page(-466 - 240, 0, 1), 2)      # past halfway: the next page
         self.assertEqual(self.page(-466 - 60, -1.2, 1), 2)    # a quick flick turns it too
         self.assertEqual(self.page(-466 + 60, 1.2, 1), 0)
-        self.assertEqual(self.page(-3 * 466 - 300, -3.0, 3), 3)   # never past the last page (Recent)
+        self.assertEqual(self.page(-4 * 466 - 300, -3.0, 4), 4)   # never past the last page (Recent)
         self.assertEqual(self.page(-300, -9.0, 0), 1)             # at most one page per swipe
-        self.assertEqual(self.page(200, 3.0, 0), 0)               # never before Now playing
+        self.assertEqual(self.page(200, 3.0, 0), 0)               # never before Home (16 Dec: left of Now playing)
 
     def test_repeat_cycle(self):
         self.assertEqual([self.lib.music_repeat_next(r) for r in (b"off", b"all", b"one")], [b"all", b"one", b"off"])
@@ -1528,3 +1528,38 @@ class MusicSmallTextSemibold(unittest.TestCase):
         self.assertIn("glow_label(l, &inter_semibold_17, 0xFFFFFF, subtitle)", self.SRC)
         self.assertIn("lv_obj_set_style_text_opa(glow_front(rooms), 217, 0);", self.SRC)
         self.assertIn("U+00B7", (FW / "inter_semibold_17.c").read_text())   # "Spotify · Bedroom" has its dot
+
+
+class HomePage(unittest.TestCase):
+    """Owner, 16 Dec: a Home page left of Now playing, a big white house; a tap goes home the way a
+    panel dragged down goes; Music still opens on Now playing; a swipe on it turns the page."""
+    SRC = (FW / "music.c").read_text()
+    NAV = (FW / "nav.c").read_text()
+
+    def b(self, src, sig):
+        x = src[src.index(sig):]
+        return x[:x.index("\n}\n")]
+
+    def test_order_and_default(self):
+        self.assertIn("build_home(s_page[PG_HOME]);", self.SRC)
+        self.assertIn('{ "Home", "Now playing", "Controls", "Speakers", "Recent" }', self.SRC)
+        self.assertIn("#define PAGES  5", (FW / "music_logic.c").read_text())         # the same count both sides
+        self.assertIn("s_cur = PG_NOW;   // it always opens on Now playing", self.SRC)
+
+    def test_icon_and_halo(self):
+        h = self.b(self.SRC, "static void build_home(lv_obj_t *pg)")
+        self.assertIn("lv_obj_set_style_bg_opa(b, LV_OPA_TRANSP, 0);", h)               # no disc: white on the gradient
+        self.assertIn("ui_press_add_halo(b);", h)
+        self.assertIn('glow_label(pg, &inter_semibold_24, 0xFFFFFF, "Home");', h)
+        self.assertIn("#define HOME_ICON 110", self.SRC)
+
+    def test_tap_goes_home_by_the_shared_close(self):
+        cb = self.b(self.SRC, "static void home_cb(lv_event_t *e)")
+        self.assertIn("if (s_swiped) return;", cb)                                    # a drag is never a tap
+        self.assertLess(cb.index("if (s_swiped) return;"), cb.index("nav_music_home();"))
+        self.assertIn("music_snooze_start(&s_snz, playing_now(), w);", cb)            # it stays away till new music
+        n = self.b(self.NAV, "void nav_music_home(void)")
+        self.assertIn("panel_leave(466);", n)                                         # down, on the panel spring
+        g = self.b(self.NAV, "static void go(lv_obj_t *target, lv_screen_load_anim_t anim)")
+        self.assertIn("panel_leave(s_panel == s_apps ? 466 : -466);", g)              # every close: the same path
+        self.assertIn("panel_slide(p, to, true);", self.b(self.NAV, "static void panel_leave(int32_t to)"))

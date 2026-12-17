@@ -58,8 +58,10 @@ LV_FONT_DECLARE(inter_regular_15);
 #define COL_SPOTIFY 0x1DB954   // Spotify's green
 #define COL_SPOTIFY_DOT 0x1ED760   // the chat card's service dot (16 Dec)
 #define PAGE_W      466
-#define PAGES       4
-enum { PG_NOW = 0, PG_CTRL = 1, PG_SPEAKERS = 2, PG_RECENT = 3 };   // swipe left: on to the next
+#define PAGES       5
+// swipe left: on to the next. Home is to the left of Now playing (owner, 16 Dec: a quicker way
+// home than swiping up); Music still opens on Now playing.
+enum { PG_HOME = 0, PG_NOW = 1, PG_CTRL = 2, PG_SPEAKERS = 3, PG_RECENT = 4 };
 #define ART_N   176            // Now playing (iOS redesign, proposed-17: 220 -> 176, room for the transport)
 #define THUMB_N 92             // a Recent card's cover: 8 px in from the card's edge, top and bottom (owner, 13 Dec)
 #define THUMB_INSET 14         // from the card's left edge (owner: not against the edge)
@@ -893,7 +895,7 @@ static void strip_apply(void *o, int32_t v)
     s_off = v;
     lv_obj_set_style_translate_x(s_strip, v, 0);
 }
-static const char *PAGE_NAME[PAGES] = { "Now playing", "Controls", "Speakers", "Recent" };
+static const char *PAGE_NAME[PAGES] = { "Home", "Now playing", "Controls", "Speakers", "Recent" };
 static void go_page(int page, float v)
 {
     if (page < 0) page = 0;
@@ -963,6 +965,70 @@ static void rep_cb(lv_event_t *e)   // off -> all -> one -> off
 // 176 px cover, the title, artist · album, and previous / play / next under them
 static void chip_cb(lv_event_t *e) { (void)e; if (!s_swiped) go_page(PG_SPEAKERS, 0); }
 #define MAT_OPA 41   // "material": white at 16% over the backdrop (no blur, ever)
+
+// ---- 0. Home (owner, 16 Dec, mockup music-home-page.png): a big white house on the gradient, drawn
+// like the transport's icons (white, no disc, the soft shadow), "Home" under it. A touch shows the
+// halo; a tap takes you home the way a panel dragged down goes, and Music stays away till new
+// music plays (the snooze). A sideways drag from it turns the page, never a tap (s_swiped).
+#define HOME_ICON 110
+static lv_obj_t *home_line(lv_obj_t *par, const lv_point_precise_t *pts, int n, uint32_t col, int dy)
+{
+    lv_obj_t *l = lv_line_create(par);
+    lv_line_set_points(l, pts, n);
+    lv_obj_set_style_line_width(l, 10, 0);
+    lv_obj_set_style_line_rounded(l, true, 0);
+    lv_obj_set_style_line_color(l, lv_color_hex(col), 0);
+    if (!col) lv_obj_set_style_line_opa(l, SHADOW_OPA, 0);
+    lv_obj_set_pos(l, 0, dy);
+    lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(l, LV_OBJ_FLAG_EVENT_BUBBLE);
+    return l;
+}
+static void home_icon(lv_obj_t *par)   // a 110 px house of round 10 px strokes: roof, walls, door
+{
+    static const lv_point_precise_t roof[] = { {8, 52}, {55, 8}, {102, 52} };
+    static const lv_point_precise_t walls[] = { {22, 44}, {22, 100}, {88, 100}, {88, 44} };
+    static const lv_point_precise_t door[] = { {45, 100}, {45, 72}, {65, 72}, {65, 100} };
+    for (int k = 0; k < 2; k++) {   // the soft shadow 1 px down, then the white
+        uint32_t c = k ? 0xFFFFFF : 0x000000;
+        int dy = k ? 0 : 1;
+        home_line(par, roof, 3, c, dy);
+        home_line(par, walls, 4, c, dy);
+        home_line(par, door, 4, c, dy);
+    }
+}
+static void home_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_swiped) return;   // a page swipe that began on it
+    if (s_d) {   // left by hand: the pal is home till new music plays (as leaving it any other way)
+        char w[sizeof(s_snz.what)];
+        snooze_what(w, sizeof(w));
+        music_snooze_start(&s_snz, playing_now(), w);
+        s_as_home = false;
+    }
+    ESP_LOGI(TAG, "Home: back to the pal (Music keeps playing)");
+    nav_music_home();
+}
+static void build_home(lv_obj_t *pg)
+{
+    lv_obj_t *b = box(pg, HOME_ICON + 50, HOME_ICON + 50, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_TRANSP, 0);   // the house alone on the gradient; the halo shows on touch
+    at(b, 233, 205);
+    lv_obj_set_ext_click_area(b, 10);
+    lv_obj_t *ic = lv_obj_create(b);
+    lv_obj_remove_style_all(ic);
+    lv_obj_set_size(ic, HOME_ICON, HOME_ICON);
+    lv_obj_remove_flag(ic, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(ic, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_obj_center(ic);
+    home_icon(ic);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    ui_press_add_halo(b);   // the squish and the white circle, like the transport's buttons
+    lv_obj_add_event_cb(b, home_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *t = glow_label(pg, &inter_semibold_24, 0xFFFFFF, "Home");
+    at(t, 233, 318);
+}
 
 static void build_now(lv_obj_t *pg)
 {
@@ -1960,6 +2026,7 @@ void music_build(lv_obj_t *panel)
         lv_obj_set_pos(s_page[i], PAGE_W * i, 0);
         lv_obj_remove_flag(s_page[i], LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     }
+    build_home(s_page[PG_HOME]);
     build_now(s_page[PG_NOW]);
     build_ctrl(s_page[PG_CTRL]);
     s_spk_list = list_page(s_page[PG_SPEAKERS], "Speakers", "Tap to add or remove", NULL);

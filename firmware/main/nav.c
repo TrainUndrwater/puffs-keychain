@@ -239,6 +239,17 @@ static void log_ram(const char *what)
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
 }
 
+// the open panel slides away to `to` (466 down, -466 up) on the panel spring, and the pal shows
+static void panel_leave(int32_t to)
+{
+    lv_obj_t *p = s_panel;
+    s_panel = NULL;
+    avatar_cover(false);
+    sprites_hold(HOLD_COVER, false);
+    panel_slide(p, to, true);
+    log_ram("panel closing");
+}
+
 // slide a panel in from the bottom, or (target = home) slide the open one away:
 // both leave upward, like closing an app on a phone
 static void go(lv_obj_t *target, lv_screen_load_anim_t anim)
@@ -246,12 +257,7 @@ static void go(lv_obj_t *target, lv_screen_load_anim_t anim)
     (void)anim;
     if (target == s_home) {
         if (!s_panel) return;
-        lv_obj_t *p = s_panel;
-        s_panel = NULL;
-        avatar_cover(false);
-        sprites_hold(HOLD_COVER, false);
-        panel_slide(p, p == s_apps ? 466 : -466, true);   // Apps drops back down; apps leave upward
-        log_ram("panel closing");
+        panel_leave(s_panel == s_apps ? 466 : -466);   // Apps drops back down; apps leave upward
         return;
     }
     if (s_panel == target) return;
@@ -3857,6 +3863,14 @@ void nav_open_music(void)
     bsp_display_unlock();
 }
 bool nav_music_open(void) { return s_music && s_panel == s_music; }
+// Music's Home button (owner, 16 Dec): Music goes down and away the way a panel dragged down does
+// (the drawer's drop, the same spring as every close), and the pal is home. Music keeps playing.
+void nav_music_home(void)
+{
+    bsp_display_lock(-1);
+    if (s_music && s_panel == s_music) panel_leave(466);
+    bsp_display_unlock();
+}
 
 // phase 0: the finger started up or down (dy's sign), 1: it moved, 2: let go (v px/ms, + = down).
 // Called from music.c's timer, in the LVGL task.
