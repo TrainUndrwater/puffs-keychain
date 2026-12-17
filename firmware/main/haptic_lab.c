@@ -854,7 +854,10 @@ static void gesture_cb(lv_event_t *e)
     if (lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_RIGHT) hlab_back();   // a swipe right: back, like Settings
 }
 
-bool hlab_showing(void) { return s_panel && lv_screen_active() == s_panel; }
+// The panel is a child of home, never a screen of its own: lv_screen_active() was always home, so this
+// said "not showing", every row tap also queued a tap Click, and the Click cut the row's pattern short
+// (owner, 16 Dec 9:56 PM: Music up / down no longer right). Shown = not hidden and on the glass.
+bool hlab_showing(void) { return s_panel && lv_obj_is_visible(s_panel); }
 void hlab_build(lv_obj_t *panel)
 {
     s_panel = panel;

@@ -121,6 +121,10 @@ class HapticFeatures(unittest.TestCase):
         has(self, (FW / "ui_micro.c").read_text(), "if (hlab_showing()) return;", 'haptic_play_seq(&q, "tap");')
         has(self, (FW / "audio.c").read_text(), "click_render(&s_chime_buf[CHIME_TAP], 0.5f);")
 
+    def test_haptics_rows_not_cut_by_tap_click(self):   # 9:56 PM: the panel is never the active screen
+        has(self, LAB, "bool hlab_showing(void) { return s_panel && lv_obj_is_visible(s_panel); }")
+        self.assertNotIn("lv_screen_active() == s_panel", LAB)
+
 
 if __name__ == "__main__":
     unittest.main()
