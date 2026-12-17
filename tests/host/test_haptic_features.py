@@ -76,7 +76,7 @@ class HapticFeatures(unittest.TestCase):
         has(self, HAP, "wr(DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN);", "DA_MODE_DRO | DA_STANDBY_EN")
 
     def test_supply_and_impedance_readouts(self):
-        has(self, HAP, "o->vdd_mv =", "o->imp_mohm =")
+        has(self, HAP, "o->vdd_mv = s_vdd_mv;", "s_vdd_mv = (int)((rd(DA_ADC_VDD_H)", "o->imp_mohm =")
         has(self, (FW / "test.c").read_text(), '\\"vdd_mv\\":%d')
         has(self, LAB, "h.vdd_mv / 1000")
         has(self, (FW / "sync.c").read_text(), 'reply[512];')   # the longer "haptic info" fits (7:20 PM)

@@ -45,7 +45,7 @@ static uint8_t cfg_base(void)
 // fault; a pattern that raises it is remembered and plays without the kick from then on.
 #define NO_KICK_MAX 16
 static uint32_t s_no_kick[NO_KICK_MAX];
-static int s_no_kick_n, s_limited;
+static int s_no_kick_n, s_limited, s_vdd_mv;   // VDD: the chip only reports it while driving
 static bool no_kick(uint32_t h)
 {
     for (int i = 0; i < s_no_kick_n; i++) if (s_no_kick[i] == h) return true;
@@ -220,6 +220,7 @@ static void play_seq(const hl_seq_t *q, const char *name)
             if (uxQueueMessagesWaiting(s_q)) break;   // a newer pattern cuts this one short
         }
     }
+    s_vdd_mv = (int)((rd(DA_ADC_VDD_H) * 128 + (rd(DA_ADC_VDD_L) & 0x7F)) * 0.1831f + 0.5f);
     drive_off();
     if (sm) smooth(false);
     if (cfg != base) wr(DA_TOP_CFG1, base);   // at rest the config is always the plain one
@@ -475,7 +476,7 @@ void haptic_info(haptic_info_t *o)
     o->v2i_l = rd(DA_V2I_L);
     o->per_h = rd(DA_LRA_PER_H);
     o->per_l = rd(DA_LRA_PER_L) & 0x7F;
-    o->vdd_mv = (int)((rd(DA_ADC_VDD_H) * 128 + (rd(DA_ADC_VDD_L) & 0x7F)) * 0.1831f + 0.5f);
+    o->vdd_mv = s_vdd_mv;   // read at the end of the last buzz: at rest the ADC reads 0
     o->imp_mohm = (rd(DA_CALIB_IMP_H) * 4 + (rd(DA_CALIB_IMP_L) & 3)) * 625 / 10;
 }
 
