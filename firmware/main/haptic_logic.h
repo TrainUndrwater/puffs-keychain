@@ -113,6 +113,9 @@ typedef struct {
 
 const haptic_pattern_t *haptic_pattern(int id);   // NULL if out of range
 int haptic_find(const char *name);                // -1 if unknown
+// Whether a tap's Click may play (16 Dec 10:21 PM): never in the Haptics app (the row plays its own
+// pattern), never while a buzz is playing or queued (it would cut it short), once per 80 ms
+int haptic_tap_ok(int lab_showing, int busy, long long now_us, long long last_us);
 int haptic_pattern_ms(const haptic_pattern_t *p);
 // 0 if the pattern is safe to play, or a short reason
 const char *haptic_pattern_check(const haptic_pattern_t *p);

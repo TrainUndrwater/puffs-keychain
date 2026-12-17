@@ -110,16 +110,13 @@ class ClickOnEveryTap(unittest.TestCase):
         self.assertIn("lv_obj_add_event_cb(o, press_cb, LV_EVENT_CLICKED, NULL);", p)
         self.assertIn("if (lv_event_get_code(e) == LV_EVENT_CLICKED) {   // a real tap, not a scroll or drag", p)
 
-    def test_switch_off_tonight(self):
-        """16 Dec 9:57 PM: off behind CONFIG_PUFFS_TAP_CLICK (default n) until a behavioural test
-        proves every Haptics row still plays its own step list with it on."""
+    def test_on_again_through_the_gate(self):
+        """16 Dec 10:21 PM: on again; every tap goes through haptic_tap_ok (TapClickNeverCutsARow)."""
         p = (FW / "ui_press.c").read_text()
-        self.assertIn("#if CONFIG_PUFFS_TAP_CLICK", p)
-        k = (FW / "Kconfig.projbuild").read_text()
-        i = k.index("config PUFFS_TAP_CLICK")
-        self.assertIn("default n", k[i:i + 200])
-        d = (FW.parent / "sdkconfig.defaults").read_text()
-        self.assertNotIn("CONFIG_PUFFS_TAP_CLICK=y", d)
+        self.assertNotIn("CONFIG_PUFFS_TAP_CLICK", p)
+        self.assertIn("if (!lv_obj_has_flag(o, UI_PRESS_OWN_HAPTIC)) ui_haptic_tap();", p)
+        self.assertIn("if (!haptic_tap_ok(hlab_showing(), haptic_busy(), now, s_tap_at)) return;",
+                      (FW / "ui_micro.c").read_text())
 
 
 class OwnHapticSkipsTapClick(unittest.TestCase):

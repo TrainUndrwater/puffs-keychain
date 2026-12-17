@@ -118,13 +118,13 @@ class HapticFeatures(unittest.TestCase):
 
     def test_tap_click_back(self):   # 9:03 PM: every control tap clicks again, safely
         has(self, HAP, "#define LAB_SLOTS 6", "a tap never waits for the speaker")
-        has(self, (FW / "ui_micro.c").read_text(), "if (hlab_showing()) return;", 'haptic_play_seq(&q, "tap");')
+        has(self, (FW / "ui_micro.c").read_text(), "haptic_tap_ok(hlab_showing(), haptic_busy(), now, s_tap_at)", 'haptic_play_seq(&q, "tap");')
         has(self, (FW / "audio.c").read_text(), "click_render(&s_chime_buf[CHIME_TAP], 0.5f);")
 
     def test_haptics_rows_not_cut_by_tap_click(self):   # 9:56 PM: the panel is never the active screen
         has(self, LAB, "bool hlab_showing(void) { return s_panel && lv_obj_is_visible(s_panel); }")
         self.assertNotIn("lv_screen_active() == s_panel", LAB)
-        has(self, (FW / "ui_micro.c").read_text(), "if (haptic_busy()) return;    // never cuts another pattern short")
+        has(self, (FW / "ui_micro.c").read_text(), "never over another buzz")
 
     def test_purr_deeper_click_stronger_fast_up(self):   # 10:03 PM
         has(self, (FW / "haptic_lab_logic.h").read_text(), "#define HL_CLICK_LV      104")

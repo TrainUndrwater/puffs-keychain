@@ -115,3 +115,8 @@ size_t haptic_pin_candidates(haptic_pins_t *out, size_t max)
     memcpy(out, c, n * sizeof(c[0]));
     return n;
 }
+
+int haptic_tap_ok(int lab_showing, int busy, long long now_us, long long last_us)
+{
+    return !lab_showing && !busy && now_us - last_us >= 80000;
+}

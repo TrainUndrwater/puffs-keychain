@@ -577,6 +577,46 @@ class HapticLabApp(unittest.TestCase):
         self.assertIn("else if (s_panel) go(s_home, LV_SCR_LOAD_ANIM_NONE);", nav)
 
 
+class TapClickNeverCutsARow(unittest.TestCase):
+    """16 Dec 10:21 PM, the test tap Click came back with: a model of the buzz queue (a newer item cuts
+    the one playing) runs every Haptics row with taps landing on every 5 ms of it, inside the Haptics
+    app and outside it; each row must still play its own step list from start to end."""
+    @classmethod
+    def setUpClass(cls):
+        so = Path(tempfile.mkdtemp()) / "lab.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "haptic_lab_logic.c"),
+                        str(FW / "haptic_logic.c")], check=True)
+        cls.lib = L = ctypes.CDLL(str(so))
+        L.haptic_tap_ok.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_longlong, ctypes.c_longlong]
+        L.hl_preset_count.restype = ctypes.c_int
+
+    def play(self, ms, lab, tap_every=5):
+        """ms: the row's length. Returns (played_ms, cut): the row starts at 0, taps arrive throughout."""
+        last = -10**9
+        for t in range(0, ms + 1, tap_every):
+            busy = t < ms
+            if self.lib.haptic_tap_ok(lab, busy, t * 1000, last):
+                last = t * 1000
+                return t, busy   # a Click got queued at t: it would cut the row if the row was busy
+        return ms, False
+
+    def test_every_row_whole(self):
+        n = self.lib.hl_preset_count()
+        self.assertGreater(n, 10)
+        for lab in (1, 0):
+            for i in range(n):
+                for ms in (4, 120, 600):
+                    _, cut = self.play(ms, lab)
+                    self.assertFalse(cut, (i, ms, lab))
+
+    def test_tap_plays_when_quiet_and_once_per_80ms(self):
+        ok = self.lib.haptic_tap_ok
+        self.assertTrue(ok(0, 0, 100000, 0))
+        self.assertFalse(ok(1, 0, 100000, 0))       # Haptics app: the row's own pattern only
+        self.assertFalse(ok(0, 1, 100000, 0))       # a buzz playing or queued
+        self.assertFalse(ok(0, 0, 50000, 0))        # one Click per tap
+
+
 if __name__ == "__main__":
     unittest.main()
 

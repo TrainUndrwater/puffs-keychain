@@ -37,10 +37,9 @@ static void tick_one(void *arg)
 static int64_t s_tap_at;
 void ui_micro_tap(void)
 {
-    if (hlab_showing()) return;   // in the Haptics app a tap plays the row's own pattern
-    if (haptic_busy()) return;    // never cuts another pattern short (a volume drag's Music up ends in a tap too)
     int64_t now = esp_timer_get_time();
-    if (now - s_tap_at < 80000) return;   // one Click per tap
+    // not in the Haptics app, never over another buzz (a volume drag's Music up ends in a tap too), one per tap
+    if (!haptic_tap_ok(hlab_showing(), haptic_busy(), now, s_tap_at)) return;
     s_tap_at = now;
     int i = hl_preset_find(HL_CLICK);
     if (i < 0) return;
