@@ -193,6 +193,11 @@ static void play_seq(const hl_seq_t *q, const char *name)
     uint8_t cfg = wide ? (base & ~DA_CFG1_TRACKING) : crisp && track ? (base | DA_CFG1_RAPID_STOP) : base;
     if (sm) cfg = 0;   // custom wave: no tracking, BEMF, acceleration, rapid stop or PID (5.7.6)
     if ((cfg & DA_CFG1_ACCEL) && no_kick(hash)) cfg &= ~DA_CFG1_ACCEL;
+    // the kick overdrives every pulse's start: it sharpens a click but flattens a soft start, so Up's
+    // ramp no longer built (owner, 16 Dec 8:37 PM). Only patterns whose pulses are all click-short get it.
+    bool longp = false;
+    for (int i = 0; i < q->n; i++) longp |= q->s[i].level > 0 && q->s[i].ms > HL_MIN_STEP_MS;
+    if (longp && (cfg & DA_CFG1_ACCEL)) { cfg &= ~DA_CFG1_ACCEL; wm = -1; }   // memory was written for the kick
     bool kick = cfg & DA_CFG1_ACCEL;
     wr(DA_TOP_CFG1, cfg);   // set while inactive (and picks up a Chip features change)
     if (sm) smooth(true);
@@ -432,7 +437,7 @@ esp_err_t haptic_start(void)
     size_t nr = haptic_config_regs(&HAPTIC_G1040003D, regs, 16);
     for (size_t i = 0; i < nr; i++) ESP_RETURN_ON_ERROR(wr(regs[i].reg, regs[i].val), TAG, "config 0x%02x", regs[i].reg);
     uint8_t chip = HAPTIC_CHIP_DEFAULT;
-    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "hl_chip", &chip); nvs_close(n); }
+    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "hl_chip2", &chip); nvs_close(n); }   // "hl_chip2": the 8:37 PM defaults replace any older choice
     s_chip = chip & HAPTIC_CHIP_ALL;
     wr(DA_TOP_CFG1, cfg_base());
     s_seq_ctl1 = rd(DA_SEQ_CTL1) & ~0x02;
@@ -461,7 +466,7 @@ void haptic_set_chip(int f)
 {
     s_chip = f & HAPTIC_CHIP_ALL;   // the task reads it at the next buzz; at rest the register follows there too
     nvs_handle_t n;
-    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "hl_chip", (uint8_t)s_chip); nvs_commit(n); nvs_close(n); }
+    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "hl_chip2", (uint8_t)s_chip); nvs_commit(n); nvs_close(n); }
 }
 void haptic_remeasure(void)
 {

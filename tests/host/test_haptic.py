@@ -731,9 +731,9 @@ class ChipFeatures(unittest.TestCase):
         for name in ("Resonance", "Steady strength", "Play from chip memory", "Frequency tracking", "Sharpness"):
             self.assertIn(f'"{name}"', lab)
         self.assertIn("chip_section(pg);", lab)
-        self.assertIn("#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_MEMORY | HAPTIC_CHIP_TRACKING | HAPTIC_CHIP_KICK | HAPTIC_CHIP_CLICK)",
+        self.assertIn("#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_TRACKING | HAPTIC_CHIP_KICK | HAPTIC_CHIP_CLICK)",
                       (FW / "haptic.h").read_text())          # PID off; kick start on (7:09 PM): cfg1 at rest 0x1C
-        self.assertIn('nvs_set_u8(n, "hl_chip"', c)
+        self.assertIn('nvs_set_u8(n, "hl_chip2"', c)
         self.assertIn("wr(DA_TOP_CFG1, cfg);", c)              # a switch change lands on the next buzz
         self.assertIn("crisp && track ?", c)                   # no rapid stop without tracking
 

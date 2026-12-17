@@ -72,11 +72,11 @@ class HapticFeatures(unittest.TestCase):
     def test_chip_features(self):   # 6:39 and 7:01 PM
         has(self, LAB, "chip_section(pg);", '"Resonance"', '"Steady strength"', '"Play from chip memory"',
             '"Frequency tracking"', "sharp_slider(pg, &s_tmp[2], edit_changed);", "sharp_slider(pg, &s_tmp[4], make_changed);")
-        has(self, HAP, 'nvs_set_u16(n, "lra_per"', "wm_load();", 'nvs_set_u8(n, "hl_chip"')
+        has(self, HAP, 'nvs_set_u16(n, "lra_per"', "wm_load();", 'nvs_set_u8(n, "hl_chip2"')
 
     def test_kick_start_on_by_default(self):   # 7:09 PM: overdrive, inside the rating
         has(self, (FW / "haptic.h").read_text(),
-            "#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_MEMORY | HAPTIC_CHIP_TRACKING | HAPTIC_CHIP_KICK | HAPTIC_CHIP_CLICK)")
+            "#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_TRACKING | HAPTIC_CHIP_KICK | HAPTIC_CHIP_CLICK)")
         has(self, HAP, "c |= DA_CFG1_ACCEL;", "s_no_kick[s_no_kick_n++] = hash;")
         has(self, LAB, '"Kick start"')
 
@@ -99,7 +99,7 @@ class HapticFeatures(unittest.TestCase):
             "if (!s_spk || audio_incognito() || s_spk_held || !s_chime_q) return false;")
         has(self, HAP, '!strcmp(name, "Click")) && (s_chip & HAPTIC_CHIP_CLICK) && audio_click_at(tap)')
         has(self, LAB, '"Click sound"')
-        has(self, audio, "#define CLICK_LEAD_MS 250", "* env * 0.28f * gain * 32767);   // thump", "void audio_click_warm(void)")   # 7:22/7:37 PM: audible
+        has(self, audio, "#define CLICK_LEAD_MS 250", "wood * env * 0.22f * gain * 32767);   // clack", "void audio_click_warm(void)")   # 7:22/7:37 PM: audible
         has(self, LAB, "void hlab_shown(void) { audio_click_warm();")
 
     def test_sonos_volume_up_down(self):   # 7:39 PM: Up as the volume goes up, Down as it goes down
@@ -137,6 +137,10 @@ class HapticFeatures(unittest.TestCase):
     def test_silent_pill_and_chat_ticks(self):   # 8:28 PM: bell at the far left; chat ticks at the middle
         nav = (FW / "nav.c").read_text()
         has(self, nav, "lv_obj_align(s_incog_icon, LV_ALIGN_LEFT_MID, 18, 0);", "chat_center_tick();")
+
+    def test_kick_only_for_clicks(self):   # 8:37 PM: Up stopped building, Error felt wrong
+        has(self, HAP, "if (longp && (cfg & DA_CFG1_ACCEL)) { cfg &= ~DA_CFG1_ACCEL; wm = -1; }", '"hl_chip2"')
+        self.assertNotIn("HAPTIC_CHIP_MEMORY |", (FW / "haptic.h").read_text().split("#define HAPTIC_CHIP_DEFAULT")[1].split("\n")[0])
 
 
 if __name__ == "__main__":
