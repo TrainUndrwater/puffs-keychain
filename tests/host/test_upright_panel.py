@@ -45,6 +45,17 @@ class SwapInTheTurn(unittest.TestCase):
         self.assertIn('"-Wl,--wrap=lv_draw_sw_rgb565_swap"', (FW / "main" / "CMakeLists.txt").read_text())
 
 
+class NothingTurned(unittest.TestCase):
+    """Owner, 16 Dec 7:31 PM ("do it"): the picture in the panel's own direction, USB on the side;
+    turning every frame cost about half of it."""
+    def test_default_unturned(self):
+        self.assertEqual(default_of("PUFFS_ROTATE_START"), "0")
+
+    def test_build_check_wants_it(self):
+        c = (FW.parent / "tools" / "check_build_config.py").read_text()
+        self.assertIn('"CONFIG_PUFFS_ROTATE_START": ("0"', c)
+
+
 class AutoRotateOff(unittest.TestCase):
     def test_default_off(self):
         self.assertEqual(default_of("PUFFS_AUTO_ROTATE"), "n")

@@ -311,11 +311,12 @@ menu "Puffs keychain recorder"
         config PUFFS_ROTATE_START
             int "Rotation at boot, before the accelerometer has said (LVGL quarters)"
             depends on PUFFS_ROTATION_0
-            default 3
+            default 0
             range 0 3
             help
-                3 is LVGL's ROTATION_270: the same view the old 90-degree panel turn gave
-                (USB plug at the bottom).
+                0: the panel's own direction, nothing turned (owner, 16 Dec 7:31 PM: "do it";
+                USB on the side). Turning cost about half of every frame (General Firmware's
+                profile: turn 16%, swap 11%, copy 26%). 3 is the old view (USB at the bottom).
 
         config PUFFS_ROTATION
             int

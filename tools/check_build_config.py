@@ -10,6 +10,7 @@ from pathlib import Path
 # setting -> (wanted value, why); None means "must not be set"
 KEPT = {
     "CONFIG_PUFFS_ROTATION": ("0", "upright panel: a turned panel (MADCTL MV) leaves the stale bottom band"),
+    "CONFIG_PUFFS_ROTATE_START": ("0", "picture in the panel's own direction, nothing turned (owner 16 Dec 7:31 PM, USB on the side)"),
     "CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT": ("1", "two draw units measured slower (64 vs 52 ms chat)"),
     "CONFIG_PUFFS_LCD_BUF_LINES": ("36", "36-line strips: chat 52 -> 41 ms"),
     "CONFIG_PUFFS_WAKE_WORD": (None, "wake word off (owner's card, 16 Dec): its RAM pays for the strips"),
