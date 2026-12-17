@@ -128,7 +128,7 @@ class HapticFeatures(unittest.TestCase):
 
     def test_purr_deeper_click_stronger_fast_up(self):   # 10:03 PM
         has(self, (FW / "haptic_lab_logic.h").read_text(), "#define HL_CLICK_LV      104")
-        has(self, LOGIC, '{ "Music up, fast", "Quicker, harder climb", false, 9,', "deeper at both ends")
+        has(self, LOGIC, '{ "Music up, fast", "Quicker, harder climb", false, 9,', "the swell up to full, the faint ends as they were")
 
 
 if __name__ == "__main__":

@@ -319,7 +319,7 @@ class HapticLab(unittest.TestCase):
         self.assertEqual(len(purr), 30)                          # more steps than the firmware's patterns allow
         self.assertEqual(sum(ms for _, ms in purr), 600)
         lv = [l for l, _ in purr]
-        self.assertTrue(min(lv) == 12 and max(lv) == 127 and lv == lv[::-1])   # deeper both ends (10:03 PM)
+        self.assertTrue(min(lv) == 43 and max(lv) == 127 and lv == lv[::-1])   # the swell to full, faint ends as before (10:05 PM)
         self.assertTrue(self.preset("UI (every tap)")[1].contents.brake)  # Click comes with its brake
 
     def test_silent_switch_is_the_real_buzz(self):

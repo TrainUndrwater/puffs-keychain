@@ -19,10 +19,10 @@ static const hl_preset_t PRESETS[] = {
       { { 127, 45 }, { 0, 25 }, { 105, 35 }, { 0, 25 }, { 80, 30 }, { 0, 25 }, { 55, 25 }, { 0, 25 }, { 30, 20 } } },
     { "Error", "Something went wrong", false, 3, { { 127, 120 }, { 0, 100 }, { 127, 120 } } },
     { "Heartbeat", "Lub-dub, twice", false, 7, { { 127, 25 }, { 0, 90 }, { 80, 25 }, { 0, 400 }, { 127, 25 }, { 0, 90 }, { 80, 25 } } },
-    { "Purr", "Swells and fades", false, 30, {   // 12 -> 127 -> 12 over 600 ms, 20 ms steps: deeper at both ends (owner, 16 Dec 10:03 PM)
-        { 12, 20 }, { 15, 20 }, { 20, 20 }, { 27, 20 }, { 36, 20 }, { 46, 20 }, { 58, 20 }, { 69, 20 }, { 81, 20 }, { 93, 20 },
-        { 103, 20 }, { 112, 20 }, { 119, 20 }, { 124, 20 }, { 127, 20 }, { 127, 20 }, { 124, 20 }, { 119, 20 }, { 112, 20 }, { 103, 20 },
-        { 93, 20 }, { 81, 20 }, { 69, 20 }, { 58, 20 }, { 46, 20 }, { 36, 20 }, { 27, 20 }, { 20, 20 }, { 15, 20 }, { 12, 20 } } },
+    { "Purr", "Swells and fades", false, 30, {   // 43 -> 127 -> 43 over 600 ms, 20 ms steps: the swell up to full, the faint ends as they were (owner, 16 Dec 10:05 PM)
+        { 43, 20 }, { 45, 20 }, { 49, 20 }, { 54, 20 }, { 60, 20 }, { 68, 20 }, { 76, 20 }, { 85, 20 }, { 94, 20 }, { 102, 20 },
+        { 110, 20 }, { 116, 20 }, { 121, 20 }, { 125, 20 }, { 127, 20 }, { 127, 20 }, { 125, 20 }, { 121, 20 }, { 116, 20 }, { 110, 20 },
+        { 102, 20 }, { 94, 20 }, { 85, 20 }, { 76, 20 }, { 68, 20 }, { 60, 20 }, { 54, 20 }, { 49, 20 }, { 45, 20 }, { 43, 20 } } },
     { "Long", "Half a second", false, 1, { { 127, 500 } } },
     // owner, 16 Dec 7:40 PM: an experimental Silent response, three short deliberate buzzes. Last in the
     // list, so the saved tunes (one per preset, in order) stay with their presets.
