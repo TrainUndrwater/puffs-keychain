@@ -111,7 +111,7 @@ class ToolsTest(unittest.TestCase):
         self.assertIn("already in the context", d["description"])
 
     def test_notes_say_answer_in_this_round(self):
-        (self.root / "Kids.md").write_text("Odin likes dinosaurs and trains.")
+        (self.root / "Kids.md").write_text("John Doe likes dinosaurs and trains.")
         n = self.tools.notes_for("what presents for the kids dinosaurs")
         if n.startswith("Notes that match"):
             self.assertIn("in this round", n)
