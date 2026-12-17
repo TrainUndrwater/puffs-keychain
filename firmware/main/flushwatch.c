@@ -111,8 +111,9 @@ static esp_err_t send_turned(esp_lcd_panel_handle_t p, int x1, int y1, int x2, i
     const int px1 = r90 ? y1 : 466 - y2, py1 = r90 ? 466 - x2 : x1;
     uint16_t *dst = s_rot_buf;
     for (int r = 0; r < w; r++, dst += h) {   // panel row py1 + r, columns px1 .. px1 + h
-        if (r90) { const uint16_t *s = src + (w - 1 - r); for (int c = 0; c < h; c++) dst[c] = s[c * w]; }
-        else { const uint16_t *s = src + (size_t)(h - 1) * w + r; for (int c = 0; c < h; c++) dst[c] = s[-(c * w)]; }
+        // the panel's byte order is set here, in the same pass (the adapter's swap is skipped: below)
+        if (r90) { const uint16_t *s = src + (w - 1 - r); for (int c = 0; c < h; c++) dst[c] = __builtin_bswap16(s[c * w]); }
+        else { const uint16_t *s = src + (size_t)(h - 1) * w + r; for (int c = 0; c < h; c++) dst[c] = __builtin_bswap16(s[-(c * w)]); }
     }
     s_pieces_left = 0;
     s_rot_inflight = true;
@@ -121,6 +122,18 @@ static esp_err_t send_turned(esp_lcd_panel_handle_t p, int x1, int y1, int x2, i
     lv_display_t *d = lv_display_get_default();
     if (d) lv_display_flush_ready(d);   // LVGL's strip is copied: draw the next one now
     return ESP_OK;
+}
+
+// The adapter swaps each strip's bytes for the panel before sending it (11% of a frame, General
+// Firmware's profile, 16 Dec). A turned strip is copied anyway, so send_turned swaps as it copies,
+// and the adapter's pass is skipped for the LVGL task's flushes while the picture is turned 90/270.
+void __real_lv_draw_sw_rgb565_swap(void *buf, uint32_t buf_size_px);
+void __wrap_lv_draw_sw_rgb565_swap(void *buf, uint32_t buf_size_px)
+{
+#if CONFIG_PUFFS_ROTATION == 0
+    if (s_rot_buf && s_lvgl && xTaskGetCurrentTaskHandle() == s_lvgl && (lv_display_get_rotation(NULL) & 1)) return;
+#endif
+    __real_lv_draw_sw_rgb565_swap(buf, buf_size_px);
 }
 
 esp_err_t __wrap_esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int x1, int y1, int x2, int y2, const void *d)

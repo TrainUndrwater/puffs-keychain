@@ -36,6 +36,15 @@ class StaleBuildFolderStops(unittest.TestCase):
         self.assertIn("#if CONFIG_PUFFS_ROTATION != 0 && !defined(CONFIG_PUFFS_ALLOW_PANEL_TURN)\n#error", b)
 
 
+class SwapInTheTurn(unittest.TestCase):
+    """16 Dec: the turned copy sets the panel's byte order; the adapter's separate swap pass is skipped."""
+    def test_swap_folded_into_turn(self):
+        f = (FW / "main" / "flushwatch.c").read_text()
+        self.assertIn("dst[c] = __builtin_bswap16(s[c * w])", f)
+        self.assertIn("void __wrap_lv_draw_sw_rgb565_swap(", f)
+        self.assertIn('"-Wl,--wrap=lv_draw_sw_rgb565_swap"', (FW / "main" / "CMakeLists.txt").read_text())
+
+
 class AutoRotateOff(unittest.TestCase):
     def test_default_off(self):
         self.assertEqual(default_of("PUFFS_AUTO_ROTATE"), "n")
