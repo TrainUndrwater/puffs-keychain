@@ -1324,7 +1324,7 @@ class SpeakersWhite(unittest.TestCase):
     def test_white(self):
         m = (FW / "music.c").read_text()
         self.assertIn("glow_label(l, &inter_regular_17, 0xFFFFFF, subtitle)", m)
-        self.assertIn("lv_obj_set_style_text_color(lv_obj_get_sibling(ui_card_main_label(row), 1), lv_color_hex(0xFFFFFF), 0);", m)
+        self.assertIn("lv_obj_set_style_text_color(ui_card_sub_label(row), lv_color_hex(0xFFFFFF), 0);", m)
 
 
 class ChatMusicCard(unittest.TestCase):
@@ -1503,3 +1503,16 @@ const char *log_line(void) { return last_log; }
         self.assertIn("lv_image_cache_drop(&cp->dsc);", d)
         t = self.SRC[self.SRC.index("static void take_pics(void)"):]
         self.assertIn("memcpy(cp->px, p.px, CARD_N * CARD_N * 2);", t[:t.index("\n}\n")])   # its own copy
+
+
+class MusicTextWhite(unittest.TestCase):
+    """Owner, 16 Dec 5:47 PM: Music's grey text is hard to see; make it white. Only Music's own
+    labels: ui_card's shared sub colour (Alerts) stays."""
+    SRC = (FW / "music.c").read_text()
+
+    def test_no_grey_text(self):
+        for m in re.finditer(r"label\([^,]+, &inter_\w+, (\w+),", self.SRC):
+            self.assertNotIn(m.group(1), ("COL_GREY", "UI_CARD_SUB_COL"), m.group(0))   # every Inter label
+        self.assertEqual(self.SRC.count("lv_obj_set_style_text_color(ui_card_sub_label("), 2)   # Recent, Speakers
+        self.assertIn("lv_obj_set_style_text_color(sub, lv_color_hex(0xFFFFFF), 0);", self.SRC)   # chat card artist
+        self.assertIn("#define UI_CARD_SUB_COL  0xB4B4B9", (FW / "ui_card.h").read_text())       # the library's own grey stays

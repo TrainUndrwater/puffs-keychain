@@ -1011,7 +1011,7 @@ static void build_now(lv_obj_t *pg)
     lv_obj_set_style_text_opa(s_sub_sh, SHADOW_OPA, 0);
     lv_obj_set_style_text_opa(s_sub, 184, 0);   // 72% white
 
-    s_note = one_line(label(pg, &inter_regular_17, COL_GREY, ""), 320);   // "No Sonos speakers found"
+    s_note = one_line(label(pg, &inter_regular_17, 0xFFFFFF, ""), 320);   // "No Sonos speakers found"
     lv_obj_set_style_text_align(s_note, LV_TEXT_ALIGN_CENTER, 0);
     at(s_note, 233, 272);
     hide(s_note, true);
@@ -1441,7 +1441,7 @@ static void rec_fill(void)
     hide(s_rec_sub, true);
     for (int i = 0; i < MAX_REC; i++) { s_rec_img[i] = NULL; s_rec_img_id[i][0] = 0; }
     if (!s_d->nrec) {
-        lv_obj_t *l = one_line(label(s_rec_list, &inter_regular_17, COL_GREY, s_d->rec_never
+        lv_obj_t *l = one_line(label(s_rec_list, &inter_regular_17, 0xFFFFFF, s_d->rec_never
                                ? "Needs your Mac to list what you played." : "Play something on Sonos and it shows up here."), 320);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     }
@@ -1473,6 +1473,7 @@ static void rec_fill(void)
         if (m->playing) snprintf(line, sizeof(line), *m->room ? "Playing \xc2\xb7 %s" : "Playing", m->room);
         else music_rec_line(line, sizeof(line), m->kind, m->room, m->ago);
         ui_card_set_sub(c, line);
+        lv_obj_set_style_text_color(ui_card_sub_label(c), lv_color_hex(0xFFFFFF), 0);   // white, not the library's grey (owner, 16 Dec 5:47 PM: hard to see)
         if (m->playing) equalizer(c);
     }
 }
@@ -1585,11 +1586,11 @@ static void spk_fill(void)
         lv_obj_align(ic, LV_ALIGN_CENTER, 4, 0);
         ui_card_set_main(row, m->name);
         ui_card_set_sub(row, spk_line(m));
-        lv_obj_set_style_text_color(lv_obj_get_sibling(ui_card_main_label(row), 1), lv_color_hex(0xFFFFFF), 0);   // white (owner, 13 Dec 7:18 PM)
+        lv_obj_set_style_text_color(ui_card_sub_label(row), lv_color_hex(0xFFFFFF), 0);   // white (owner, 13 Dec 7:18 PM; 16 Dec 5:47 PM)
         s_spk_radio[r] = radio(row, m->selected);
     }
     if (!s_d->nr) {
-        lv_obj_t *l = one_line(label(s_spk_list, &inter_regular_17, COL_GREY, "No Sonos speakers found yet."), 300);
+        lv_obj_t *l = one_line(label(s_spk_list, &inter_regular_17, 0xFFFFFF, "No Sonos speakers found yet."), 300);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     }
 }
@@ -2337,6 +2338,7 @@ lv_obj_t *music_card_create(lv_obj_t *parent, const char *json)
     lv_label_set_long_mode(ui_card_main_label(c), LV_LABEL_LONG_SCROLL_CIRCULAR);   // a long song scrolls
     lv_obj_t *sub = ui_card_sub_label(c);
     lv_obj_set_style_text_font(sub, &inter_regular_21, 0);   // the artist, a step under the song
+    lv_obj_set_style_text_color(sub, lv_color_hex(0xFFFFFF), 0);   // white, not grey (owner, 16 Dec 5:47 PM)
     lv_obj_set_height(sub, lv_font_get_line_height(&inter_regular_21));
     ui_card_set_sub(c, artist);
     lv_obj_t *col = lv_obj_get_parent(ui_card_main_label(c));
@@ -2350,7 +2352,7 @@ lv_obj_t *music_card_create(lv_obj_t *parent, const char *json)
     lv_obj_align(dot, LV_ALIGN_LEFT_MID, 0, 0);
     char where[96];
     snprintf(where, sizeof(where), "%s%s%s", svc, *svc ? " \xC2\xB7 " : "", rooms);
-    lv_obj_t *wl = one_line(label(line, &inter_regular_17, UI_CARD_SUB_COL, where), 1);
+    lv_obj_t *wl = one_line(label(line, &inter_regular_17, 0xFFFFFF, where), 1);   // white (16 Dec 5:47 PM)
     lv_obj_set_width(wl, LV_PCT(100));
     lv_obj_set_style_pad_left(wl, MC_DOT + 6, 0);
     lv_obj_align(wl, LV_ALIGN_LEFT_MID, 0, 0);
