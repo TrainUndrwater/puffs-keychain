@@ -260,6 +260,17 @@ static char s_lab_name[24];
 static portMUX_TYPE s_lab_mux = portMUX_INITIALIZER_UNLOCKED;
 static hl_tune_t s_tune[32];
 
+// Saved tunes are one per preset, in preset order. "hl_tune3" since the 7:25 PM cleanup; the older
+// blobs used this order, so a tune is carried to its preset by name, and those of deleted presets
+// (and Click's and Start's, which are new patterns now) are dropped.
+static const char *const OLD_ORDER[] = { "Silent switch", NULL /* Click */, NULL /* Tap */, NULL /* Double tap */,
+    "Success", NULL /* Failure */, NULL /* Retry */, NULL /* Start */, "Stop", NULL /* Up */, NULL /* Down */,
+    "Error" /* was Notification */, "Heartbeat", "Purr", "Long" };
+static void tune_from_old(int old, hl_tune_t t)
+{
+    int i = old < (int)(sizeof(OLD_ORDER) / sizeof(OLD_ORDER[0])) ? hl_preset_find(OLD_ORDER[old]) : -1;
+    if (i >= 0 && i < 32) s_tune[i] = hl_tune_clamp(t);
+}
 static void tunes_load(void)
 {
     int n = hl_preset_count();
@@ -268,14 +279,16 @@ static void tunes_load(void)
     if (nvs_open("puffs", NVS_READONLY, &h) != ESP_OK) return;
     hl_tune_t t[32];
     size_t sz = sizeof(t);
-    if (nvs_get_blob(h, "hl_tune2", t, &sz) == ESP_OK) {
+    if (nvs_get_blob(h, "hl_tune3", t, &sz) == ESP_OK) {
         for (size_t i = 0; i < sz / sizeof(hl_tune_t) && i < (size_t)n; i++) s_tune[i] = hl_tune_clamp(t[i]);
+    } else if (sz = sizeof(t), nvs_get_blob(h, "hl_tune2", t, &sz) == ESP_OK) {
+        for (size_t i = 0; i < sz / sizeof(hl_tune_t); i++) tune_from_old((int)i, t[i]);
     } else {   // before Sharpness: 3 bytes a tune in "hl_tune"; those play at resonance
         uint8_t o[32 * 3];
         sz = sizeof(o);
         if (nvs_get_blob(h, "hl_tune", o, &sz) == ESP_OK)
-            for (size_t i = 0; i < sz / 3 && i < (size_t)n; i++)
-                s_tune[i] = hl_tune_clamp((hl_tune_t){ o[3 * i], o[3 * i + 1], o[3 * i + 2], HL_SHARP_MID });
+            for (size_t i = 0; i < sz / 3; i++)
+                tune_from_old((int)i, (hl_tune_t){ o[3 * i], o[3 * i + 1], o[3 * i + 2], HL_SHARP_MID });
     }
     nvs_close(h);
 }
@@ -293,7 +306,7 @@ void haptic_lab_set_tune(int preset, const hl_tune_t *t)
     s_tune[preset] = t ? hl_tune_clamp(*t) : hl_tune_default(p);   // NULL: Reset
     nvs_handle_t h;
     if (nvs_open("puffs", NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_blob(h, "hl_tune2", s_tune, hl_preset_count() * sizeof(hl_tune_t));
+    nvs_set_blob(h, "hl_tune3", s_tune, hl_preset_count() * sizeof(hl_tune_t));
     nvs_commit(h);
     nvs_close(h);
 }

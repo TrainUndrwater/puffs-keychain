@@ -20,7 +20,7 @@ void ui_micro_buzz(const char *preset, bool only_silent)
     if (i < 0) return;
     hl_seq_t q;
     haptic_lab_seq(i, &q);
-    haptic_play_seq(&q, preset);
+    haptic_play_seq(&q, "micro");   // not the preset's name: Click's speaker tick is for the Haptics app only
 }
 
 // ------------------------------------------------------------------ #2 Added!
@@ -151,7 +151,7 @@ static void shake_done(lv_anim_t *a) { lv_obj_remove_local_style_prop(a->var, LV
 
 void ui_micro_shake(lv_obj_t *o, bool haptic)
 {
-    if (haptic) ui_micro_buzz("Failure", true);
+    if (haptic) ui_micro_buzz("Error", true);
     if (!o) return;
     lv_anim_delete(o, shake_exec);
     lv_anim_t a;

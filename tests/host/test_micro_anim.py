@@ -167,7 +167,7 @@ class Wiring(unittest.TestCase):
         fail = body(src("nav.c"), "void nav_chat_fail(", "\n}\n")
         self.assertIn("ui_micro_shake(lv_obj_get_parent(lv_obj_get_parent(s_live)), false)", fail)
         m = src("main.c")
-        self.assertIn('ui_micro_buzz("Failure", true)', m)
+        self.assertIn('ui_micro_buzz("Error", true)', m)   # Failure folded into Error (owner, 16 Dec 7:25 PM)
         self.assertIn("avatar_shake_status();", m)
         self.assertIn("lv_obj_set_style_translate_x(o,", src("ui_micro.c"))   # translate_x only
 
@@ -175,7 +175,7 @@ class Wiring(unittest.TestCase):
         m = src("main.c")
         self.assertIn("bool plugged_edge = p.ok && was_batt == 1 && !on_battery;", m)   # never at boot (-1)
         pop = body(m, "if (p.ok && plugged_edge) {", "}")
-        for call in ("avatar_bolt_pop();", "nav_bolt_pop(", 'ui_micro_buzz("Tap", false);'):
+        for call in ("avatar_bolt_pop();", "nav_bolt_pop(", 'ui_micro_buzz("Click", false);'):
             self.assertIn(call, pop)
 
     def test_every_settings_switch_squishes(self):

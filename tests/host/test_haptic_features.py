@@ -51,8 +51,16 @@ class HapticFeatures(unittest.TestCase):
         has(self, HAP, "crisp && track ? (base | DA_CFG1_RAPID_STOP)")
 
     def test_click_and_tap(self):
-        has(self, LOGIC, '{ "Click", "One sharp hit", true, 1, { { 127, 10 } } }',
-            '{ "Tap", "A soft, round tap", true, 1, { { 76, 35 } } }')
+        has(self, LOGIC, '{ "Click", "One sharp hit", true, 1, { { 127, HL_CLICK_MS } } }')
+        has(self, (FW / "haptic_lab_logic.h").read_text(), "#define HL_CLICK_MS      6")
+
+    def test_preset_cleanup(self):   # 7:25 PM: Tap, Double tap, Failure, Retry gone; Start click click; Error
+        for gone in ('"Tap"', '"Double tap"', '"Failure"', '"Retry"', '"Notification"'):
+            self.assertNotIn(gone, LOGIC)
+        has(self, LOGIC, '{ "Start", "Click, click", true, 3,', '{ "Error", "Something went wrong",',
+            '{ "Success", "Rising da-DUM", false, 3, { { 70, 25 }, { 0, 60 }, { 127, 35 } } }')
+        has(self, HAP, '"hl_tune3"', "tune_from_old(")
+        has(self, (FW / "ui_micro.c").read_text(), 'haptic_play_seq(&q, "micro");')   # no speaker tick off-app
 
     def test_page_rebuilds_after_the_tap(self):   # 6:36 PM crash fix
         has(self, LAB, "lv_async_call(show_async, NULL);")

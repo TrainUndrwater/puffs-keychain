@@ -11,7 +11,8 @@
 #define HL_MAX_STEPS     64
 #define HL_PRESET_STEPS  32
 #define HL_MAX_MS        2000   // same cap as the firmware's patterns
-#define HL_MIN_STEP_MS   10     // every step but a brake
+#define HL_MIN_STEP_MS   10     // every step but a brake (and a Click-length pulse)
+#define HL_CLICK_MS      6      // Click: about one cycle at the motor's 151-159 Hz (owner, 16 Dec 7:25 PM)
 
 // Crisp stop: TOP_CFG1 has acceleration off, so OVERRIDE_VAL is signed and a short reverse drive
 // after a pulse stops the mass ringing. About one half-period at 170 Hz. Untested on the bench

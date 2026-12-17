@@ -985,7 +985,7 @@ void app_main(void)
                     // the two soft falling notes (none in Incognito, none once swiped away)
                     nav_chat_fail(talk_heard(), talk_last_error());
                     if (!ask_dismissed) audio_error_cue();
-                    if (!ask_dismissed) ui_micro_buzz("Failure", true);   // nope (17 Dec, #3): in Silent, in place of the notes
+                    if (!ask_dismissed) ui_micro_buzz("Error", true);   // nope (17 Dec, #3): in Silent, in place of the notes
                 } else if (ev.arg != 1) nav_chat_end(talk_heard(), NULL);
                 if (ev.arg == 0) {
                     overlay = MOOD_ERROR;
@@ -1194,7 +1194,7 @@ void app_main(void)
             if (p.ok && plugged_edge) {   // USB just went in, not at boot (person, 17 Dec, #4)
                 avatar_bolt_pop();
                 nav_bolt_pop(p.battery ? p.charging : p.usb);
-                ui_micro_buzz("Tap", false);
+                ui_micro_buzz("Click", false);
             }
             if (MILESTONE >= 4) {
                 sync_enable(p.usb || !WIFI_ONLY_WHEN_CHARGING);

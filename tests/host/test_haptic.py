@@ -220,8 +220,7 @@ class Make(ctypes.Structure):
                 ("sharp", ctypes.c_uint8)]
 
 
-LAB = ["Silent switch", "Click", "Tap", "Double tap", "Success", "Failure", "Retry", "Start", "Stop",
-       "Up", "Down", "Notification", "Heartbeat", "Purr", "Long"]
+LAB = ["Silent switch", "Click", "Success", "Start", "Stop", "Up", "Down", "Error", "Heartbeat", "Purr", "Long"]
 BRAKE = (-100, 6)
 
 
@@ -304,9 +303,15 @@ class HapticLab(unittest.TestCase):
         def raw(name):
             _, p = self.preset(name)
             return [(s.level, s.ms) for s in p.contents.s[:p.contents.n]]
-        self.assertEqual(raw("Click"), [(127, 10)])                # one sharp hit (owner 6:37 PM)
-        self.assertEqual(raw("Tap"), [(76, 35)])                   # softer and rounder: not Click again
-        self.assertEqual(raw("Double tap"), [(110, 20), (0, 60), (110, 20)])
+        self.assertEqual(raw("Click"), [(127, 6)])                 # about one cycle (owner 7:25 PM)
+        self.assertEqual(raw("Start"), [(127, 6), (0, 70), (127, 6)])   # click click
+        self.assertEqual(raw("Success"), [(70, 25), (0, 60), (127, 35)])   # kept exactly
+        up = [l for l, _ in raw("Up") if l]
+        self.assertEqual(up, sorted(up))
+        self.assertEqual((up[0], up[-1]), (30, 127))
+        self.assertTrue(250 <= sum(ms for _, ms in raw("Up")) <= 300)
+        for gone in ("Tap", "Double tap", "Failure", "Retry", "Notification"):
+            self.assertEqual(self.lib.hl_preset_find(gone.encode()), -1, gone)
         self.assertEqual(raw("Heartbeat"), [(127, 25), (0, 90), (80, 25), (0, 400), (127, 25), (0, 90), (80, 25)])
         self.assertEqual(raw("Down"), list(reversed(raw("Up"))))
         purr = raw("Purr")
@@ -334,7 +339,9 @@ class HapticLab(unittest.TestCase):
         self.assertEqual(self.check(self.seq([(127, 20), (0, 30), (-100, 6), (127, 20)])), "brake not after a pulse")
         self.assertEqual(self.check(self.seq([(127, 20), (-100, 20)])), "brake length")
         self.assertEqual(self.check(self.seq([(127, 20), (-128, 6)])), "brake over 127")
-        self.assertEqual(self.check(self.seq([(127, 8)])), "step too short to feel")
+        self.assertEqual(self.check(self.seq([(127, 5)])), "step too short to feel")
+        self.assertIsNone(self.check(self.seq([(127, 6)])))                       # Click's one cycle
+        self.assertEqual(self.check(self.seq([(127, 20), (0, 8), (127, 20)])), "step too short to feel")
         self.assertEqual(self.check(self.seq([(127, 1000), (0, 100), (127, 1000)])), "too long")
 
     # ---- brakes
@@ -358,15 +365,15 @@ class HapticLab(unittest.TestCase):
             self.assertEqual(steps(q), [(s.level, s.ms) for s in p.contents.s[:p.contents.n]], name)
 
     def test_override_applied_and_reset_restores(self):
-        _, p = self.preset("Double tap")
+        _, p = self.preset("Success")
         q = self.tuned(p, strength=50, tempo=200, brake=1)
-        self.assertEqual(steps(q), [(55, 40), BRAKE, (0, 120), (55, 40), BRAKE])
+        self.assertEqual(steps(q), [(35, 50), BRAKE, (0, 120), (64, 70), BRAKE])
         t = self.lib.hl_tune_default(p)
         t.strength = 50
         self.assertFalse(self.lib.hl_tune_is_default(p, ctypes.byref(t)))   # shows "Edited"
         reset = self.lib.hl_tune_default(p)
         self.assertEqual(steps(self.tuned(p, reset.strength, reset.tempo, reset.brake)),
-                         [(110, 20), (0, 60), (110, 20)])
+                         [(70, 25), (0, 60), (127, 35)])
 
     def test_scaled_presets_stay_safe(self):
         for i, name in enumerate(LAB):
@@ -381,7 +388,7 @@ class HapticLab(unittest.TestCase):
         _, long = self.preset("Long")
         self.assertEqual(steps(self.tuned(long, 150, 200)), [(127, 1000)])   # 150 % clamps at 127
         _, click = self.preset("Click")
-        self.assertEqual(steps(self.tuned(click, 100, 50, 0)), [(127, 10)])  # never under 10 ms
+        self.assertEqual(steps(self.tuned(click, 100, 50, 0)), [(127, 6)])   # never under its own 6 ms
 
     def test_silent_toggle_plays_the_tuned_switch(self):
         src = (FW / "haptic.c").read_text()

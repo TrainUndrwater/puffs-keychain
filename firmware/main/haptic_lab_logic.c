@@ -6,17 +6,18 @@
 // (strength 0-127, ms), 0 = pause. Silent switch matches HAPTIC_SILENT_ON in haptic_logic.c.
 static const hl_preset_t PRESETS[] = {
     { "Silent switch", "Like an iPhone's ring switch", true, 3, { { 127, 25 }, { 0, 70 }, { 127, 25 } } },
-    { "Click", "One sharp hit", true, 1, { { 127, 10 } } },   // owner 6:37 PM: Click and Tap felt the same
-    { "Tap", "A soft, round tap", true, 1, { { 76, 35 } } },
-    { "Double tap", "Two quick taps", false, 3, { { 110, 20 }, { 0, 60 }, { 110, 20 } } },
+    // owner 7:25 PM: Click shorter still, about one cycle at resonance (HL_CLICK_MS, the one step
+    // allowed under HL_MIN_STEP_MS); Tap, Double tap, Failure and Retry gone; Start is click click;
+    // Up and Down ramp from soft to a clearly stronger end; Notification is now Error
+    { "Click", "One sharp hit", true, 1, { { 127, HL_CLICK_MS } } },
     { "Success", "Rising da-DUM", false, 3, { { 70, 25 }, { 0, 60 }, { 127, 35 } } },
-    { "Failure", "Three even knocks", false, 5, { { 127, 30 }, { 0, 50 }, { 127, 30 }, { 0, 50 }, { 127, 30 } } },
-    { "Retry", "Try again", false, 5, { { 100, 25 }, { 0, 45 }, { 100, 25 }, { 0, 45 }, { 100, 25 } } },
-    { "Start", "Two firm taps", false, 3, { { 127, 30 }, { 0, 70 }, { 127, 30 } } },
+    { "Start", "Click, click", true, 3, { { 127, HL_CLICK_MS }, { 0, 70 }, { 127, HL_CLICK_MS } } },
     { "Stop", "One firm push", false, 1, { { 127, 90 } } },
-    { "Up", "Climbs up", false, 7, { { 40, 20 }, { 0, 30 }, { 70, 20 }, { 0, 30 }, { 100, 20 }, { 0, 30 }, { 127, 20 } } },
-    { "Down", "Steps down", false, 7, { { 127, 20 }, { 0, 30 }, { 100, 20 }, { 0, 30 }, { 70, 20 }, { 0, 30 }, { 40, 20 } } },
-    { "Notification", "Buzz, buzz", false, 3, { { 127, 120 }, { 0, 100 }, { 127, 120 } } },
+    { "Up", "Builds to a strong end", false, 9,
+      { { 30, 20 }, { 0, 25 }, { 55, 25 }, { 0, 25 }, { 80, 30 }, { 0, 25 }, { 105, 35 }, { 0, 25 }, { 127, 45 } } },
+    { "Down", "Strong, then fades", false, 9,
+      { { 127, 45 }, { 0, 25 }, { 105, 35 }, { 0, 25 }, { 80, 30 }, { 0, 25 }, { 55, 25 }, { 0, 25 }, { 30, 20 } } },
+    { "Error", "Something went wrong", false, 3, { { 127, 120 }, { 0, 100 }, { 127, 120 } } },
     { "Heartbeat", "Lub-dub, twice", false, 7, { { 127, 25 }, { 0, 90 }, { 80, 25 }, { 0, 400 }, { 127, 25 }, { 0, 90 }, { 80, 25 } } },
     { "Purr", "Swells and fades", false, 30, {   // 40 -> 90 -> 40 over 600 ms (a sine), 20 ms steps
         { 43, 20 }, { 48, 20 }, { 53, 20 }, { 58, 20 }, { 63, 20 }, { 67, 20 }, { 71, 20 }, { 75, 20 }, { 79, 20 }, { 82, 20 },
@@ -54,7 +55,7 @@ const char *hl_check(const hl_seq_t *q)
             if (s->level < -127) return "brake over 127";
             if (q->s[i - 1].level <= 0) return "brake not after a pulse";
             if (s->ms < 1 || s->ms > HL_BRAKE_MAX_MS) return "brake length";
-        } else if (s->ms < HL_MIN_STEP_MS) return "step too short to feel";
+        } else if (s->ms < (s->level > 0 ? HL_CLICK_MS : HL_MIN_STEP_MS)) return "step too short to feel";
     }
     if (hl_seq_ms(q) > HL_MAX_MS) return "too long";
     return 0;
@@ -101,7 +102,8 @@ void hl_tune_apply(const hl_preset_t *p, const hl_tune_t *tin, hl_seq_t *out)
         int tot = 0;
         for (int i = 0; i < p->n; i++) {
             int ms = (p->s[i].ms * tempo + 50) / 100;
-            tot += ms < HL_MIN_STEP_MS ? HL_MIN_STEP_MS : ms;
+            int lo = p->s[i].ms < HL_MIN_STEP_MS ? p->s[i].ms : HL_MIN_STEP_MS;   // Click keeps its 6 ms
+            tot += ms < lo ? lo : ms;
         }
         if (tot <= HL_MAX_MS) break;
         tempo--;
@@ -115,7 +117,8 @@ void hl_tune_apply(const hl_preset_t *p, const hl_tune_t *tin, hl_seq_t *out)
             if (lv < 1) lv = 1;   // a pulse stays a pulse (at 0 % it can't be felt)
         }
         int ms = (p->s[i].ms * tempo + 50) / 100;
-        q.s[i] = (hl_step_t){ (int16_t)lv, (uint16_t)(ms < HL_MIN_STEP_MS ? HL_MIN_STEP_MS : ms) };
+        int lo = p->s[i].ms < HL_MIN_STEP_MS ? p->s[i].ms : HL_MIN_STEP_MS;
+        q.s[i] = (hl_step_t){ (int16_t)lv, (uint16_t)(ms < lo ? lo : ms) };
     }
     if (!t.brake || !hl_add_brake(&q, out, HL_BRAKE_LEVEL, HL_BRAKE_MS)) *out = q;
 }
