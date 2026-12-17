@@ -805,7 +805,8 @@ static void build_apps(void)
     lv_obj_add_event_cb(s_incog_pill, incog_cb, LV_EVENT_CLICKED, NULL);
     s_incog_icon = lv_image_create(s_incog_pill);
     lv_image_set_src(s_incog_icon, &icon_bell_40);
-    lv_obj_set_style_translate_x(s_incog_icon, -4, 0);   // 4 px left of the flex spot (owner, 16 Dec 6:23 PM)
+    lv_obj_add_flag(s_incog_icon, LV_OBJ_FLAG_FLOATING);   // out of the row: at the far left (owner, 16 Dec 8:28 PM)
+    lv_obj_align(s_incog_icon, LV_ALIGN_LEFT_MID, 18, 0);
     lv_obj_set_style_image_recolor_opa(s_incog_icon, LV_OPA_COVER, 0);
     s_incog_label = label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Silent");
     ui_press_add(s_incog_pill);
@@ -1352,6 +1353,7 @@ static void pal_glide_done(lv_anim_t *a)
     if (s_pal_go) {
         s_pal_i = (s_pal_i + s_pal_go + PALS_N) % PALS_N;
         ESP_LOGI("nav", "pals: now %s", PAL_NAME[s_pal_i]);
+        ui_micro_ticks(1);   // one click as the new pal lands in the middle (owner, 16 Dec 8:28 PM)
     }
     s_pal_go = 0;
     pals_show();   // also lays the three out again, brings back the check and keeps only the pictures near the middle
@@ -1419,7 +1421,6 @@ static void pals_swipe_cb(lv_event_t *e)
         }
         if (squeezed) pal_squeeze(false);
         if (tap == 1 || tap == -1) s_pal_go = tap;   // a side pal slides to the middle; never picks
-        if (s_pal_go) ui_micro_ticks(3);   // tick tick tick, like a prize wheel (owner, 16 Dec 8:04 PM)
         pal_glide(dx);
         break;
     }
@@ -1788,9 +1789,38 @@ static void chat_after_repaint(lv_timer_t *t)
     extern void flushwatch_bottom_log(const char *why);
     flushwatch_bottom_log("chat scroll end");
 }
+// A tick each time a message crosses the middle of the screen (owner, 16 Dec 8:28 PM): tied to
+// where the list is, so it ticks as fast as it moves, finger or fling. Walks from the last one found.
+static void chat_center_tick(void)
+{
+    static lv_obj_t *s_mid;
+    static uint32_t s_k;
+    uint32_t n = lv_obj_get_child_count(s_chat_list);
+    if (!n) return;
+    lv_area_t L, a;
+    lv_obj_get_coords(s_chat_list, &L);
+    int32_t mid = (L.y1 + L.y2) / 2;
+    if (s_k >= n) s_k = n - 1;
+    for (int guard = 0; guard < (int)n; guard++) {
+        lv_obj_get_coords(lv_obj_get_child(s_chat_list, s_k), &a);
+        if (a.y2 < mid && s_k + 1 < n) s_k++;
+        else if (a.y1 > mid && s_k > 0) s_k--;
+        else break;
+    }
+    lv_obj_t *o = lv_obj_get_child(s_chat_list, s_k);
+    lv_obj_get_coords(o, &a);
+    if (a.y1 > mid || a.y2 < mid) return;   // the middle is in a gap
+    if (o != s_mid) {
+        bool first = !s_mid;
+        s_mid = o;
+        int k = kind_of(o);
+        if (!first && k != KIND_TIME && k != KIND_HINT && !haptic_busy()) ui_micro_buzz("Text tick", false);
+    }
+}
 static void chat_scroll_cb(lv_event_t *e)
 {
     chat_touched();
+    if (lv_event_get_code(e) == LV_EVENT_SCROLL) chat_center_tick();
     if (lv_event_get_code(e) == LV_EVENT_SCROLL_BEGIN) ESP_LOGI("nav", "chat scrolling");
     if (lv_event_get_code(e) == LV_EVENT_SCROLL_END) {
         // at most one pair a second: a scripted scroll ends every step, and two 600-character

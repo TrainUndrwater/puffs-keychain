@@ -43,7 +43,7 @@ class HapticFeatures(unittest.TestCase):
 
     def test_bell_with_slash(self):   # 6:17 PM; bolder + 4 px left 6:23 PM; rings once; home static
         has(self, (ROOT / "tools" / "make_bell_icon.py").read_text(), "2.66 * u")
-        has(self, NAV, '#include "bell_anim.h"', "lv_obj_set_style_translate_x(s_incog_icon, -4, 0);")
+        has(self, NAV, '#include "bell_anim.h"', "lv_obj_align(s_incog_icon, LV_ALIGN_LEFT_MID, 18, 0);")
         has(self, AVATAR, "lv_image_set_src(s_batt_incog, &icon_bell_slash_20);")
         self.assertFalse((FW / "icon_incognito.c").exists())
 
@@ -113,7 +113,7 @@ class HapticFeatures(unittest.TestCase):
 
     def test_pals_wheel_ticks(self):   # 8:04 PM: a pals swipe ticks three Clicks, slowing like a prize wheel
         nav = (FW / "nav.c").read_text()
-        has(self, nav, "if (s_pal_go) ui_micro_ticks(3);", "audio_click_warm();   // the ticks after a swipe")
+        has(self, nav, "ui_micro_ticks(1);   // one click as the new pal lands", "audio_click_warm();   // the ticks after a swipe")
         has(self, (FW / "ui_micro.c").read_text(), "void ui_micro_ticks(int n)", 'haptic_play_seq(&q, "Click");')
 
     def test_haptics_by_app(self):   # 8:07 PM: library sections by app; chat ticks and thinking beat
@@ -133,6 +133,10 @@ class HapticFeatures(unittest.TestCase):
     def test_taps_dont_take_over(self):   # 8:24 PM: every Haptics row played a Click
         has(self, HAP, "#define LAB_SLOTS 6", "s_lab[k] = *q;", "a tap never waits for the speaker")
         has(self, (FW / "ui_micro.c").read_text(), "if (hlab_showing()) return;")
+
+    def test_silent_pill_and_chat_ticks(self):   # 8:28 PM: bell at the far left; chat ticks at the middle
+        nav = (FW / "nav.c").read_text()
+        has(self, nav, "lv_obj_align(s_incog_icon, LV_ALIGN_LEFT_MID, 18, 0);", "chat_center_tick();")
 
 
 if __name__ == "__main__":
