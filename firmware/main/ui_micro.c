@@ -4,6 +4,7 @@
 #include "ui_micro.h"
 #include "micro_anim.h"
 #include "haptic.h"
+#include "haptic_lab.h"
 #include "audio.h"
 #include "esp_timer.h"
 #include "bsp/esp-bsp.h"
@@ -34,6 +35,7 @@ static void tick_one(void *arg)
 static int64_t s_tap_at;
 void ui_micro_tap(void)
 {
+    if (hlab_showing()) return;   // in the Haptics app a tap plays the row's pattern, not a Click (8:24 PM)
     int64_t now = esp_timer_get_time();
     if (now - s_tap_at < 80000) return;   // one Click per tap (Music's own call and the press hook)
     s_tap_at = now;

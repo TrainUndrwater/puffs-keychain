@@ -198,7 +198,9 @@ static void play_seq(const hl_seq_t *q, const char *name)
     if (sm) smooth(true);
     // Click's tick from the speaker (7:09 PM): the buzz waits the amplifier's wake-up so they land together
     bool tap = name && !strcmp(name, "Tap");   // a UI tap: Click's buzz, its thump at 30 % (8:09 PM)
-    if (name && (tap || !strcmp(name, "Click")) && (s_chip & HAPTIC_CHIP_CLICK) && audio_click_at(tap))
+    if (tap && (s_chip & HAPTIC_CHIP_CLICK) && !audio_click_ready()) {
+        audio_click_warm();   // a tap never waits for the speaker: this one buzzes alone, the next ones sound (8:24 PM)
+    } else if (name && (tap || !strcmp(name, "Click")) && (s_chip & HAPTIC_CHIP_CLICK) && audio_click_at(tap))
         vTaskDelay(pdMS_TO_TICKS(audio_click_lead_ms()));
     if (wide) set_per(hz_per(hl_sharp_hz(q->sharp, per_hz(s_res_per))));
     wr(DA_IRQ_EVENT1, 0xFF);   // start clean, so a fault seen after belongs to this pattern
@@ -255,9 +257,15 @@ static void play(const haptic_pattern_t *p)
 }
 
 // ---- the Haptics lab: one slot for a step list it hands over, and a saved tune per preset
-#define LAB_SLOT (-1)
-static hl_seq_t s_lab;
-static char s_lab_name[24];
+// A few slots, one per queued step list: with one, a tap's Click queued right behind a Haptics row
+// overwrote the row's pattern before the task read it, and every row played a Click (8:24 PM).
+// The queue holds 4 and the task copies one out before playing, so 6 slots never wrap onto a live one.
+#define LAB_SLOTS 6
+#define LAB_SLOT(k) (-10 - (k))
+#define IS_LAB(id)  ((id) <= -10 && (id) > -10 - LAB_SLOTS)
+static hl_seq_t s_lab[LAB_SLOTS];
+static char s_lab_name[LAB_SLOTS][24];
+static int s_lab_next;
 static portMUX_TYPE s_lab_mux = portMUX_INITIALIZER_UNLOCKED;
 static hl_tune_t s_tune[32];
 
@@ -338,10 +346,12 @@ void haptic_play_seq(const hl_seq_t *q, const char *name)
         return;
     }
     portENTER_CRITICAL(&s_lab_mux);
-    s_lab = *q;
-    strlcpy(s_lab_name, name ? name : "lab", sizeof(s_lab_name));
+    int k = s_lab_next;
+    s_lab_next = (k + 1) % LAB_SLOTS;
+    s_lab[k] = *q;
+    strlcpy(s_lab_name[k], name ? name : "lab", sizeof(s_lab_name[k]));
     portEXIT_CRITICAL(&s_lab_mux);
-    int v = LAB_SLOT;
+    int v = LAB_SLOT(k);
     if (xQueueSend(s_q, &v, 0) != pdTRUE) ESP_LOGW(TAG, "queue full, lab dropped");
 }
 
@@ -365,12 +375,13 @@ static void haptic_task(void *arg)
                 res_measure(true);
                 s_chip = was;
                 wr(DA_TOP_CFG1, cfg_base());
-            } else if (id == LAB_SLOT) {
+            } else if (IS_LAB(id)) {
                 hl_seq_t q;
                 char name[24];
+                int k = -10 - id;
                 portENTER_CRITICAL(&s_lab_mux);
-                q = s_lab;
-                memcpy(name, s_lab_name, sizeof(name));
+                q = s_lab[k];
+                memcpy(name, s_lab_name[k], sizeof(name));
                 portEXIT_CRITICAL(&s_lab_mux);
                 play_seq(&q, name);
             } else if (id == HAPTIC_SILENT_ON) {

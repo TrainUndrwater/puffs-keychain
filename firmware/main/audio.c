@@ -679,6 +679,7 @@ static int click_render(int16_t **out, float gain)
     *out = buf;
     return n;
 }
+bool audio_click_ready(void) { return click_warm(); }
 int audio_click_lead_ms(void) { return click_warm() ? CLICK_WARM_LEAD_MS : CLICK_LEAD_MS; }
 static void chime_silence(int ms);
 // A chime to the speaker: the same samples on both channels, as they were stored before,

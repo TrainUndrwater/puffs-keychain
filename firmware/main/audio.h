@@ -32,7 +32,8 @@ void audio_chime_loud(bool rising);   // the same, louder (the hands-free "your 
 bool audio_click(void);   // a tiny tick with the Click buzz; false (nothing played) in Silent or over another sound
 int audio_click_lead_ms(void);
 bool audio_click_at(bool tap);   // tap: the same thump at 30 % (every UI tap)
-void audio_click_warm(void);   // the Haptics app is open: keep the speaker awake 30 s, so a tick isn't lost   // the tick sounds this long after audio_click (the amplifier waking)
+void audio_click_warm(void);
+bool audio_click_ready(void);   // the speaker is awake: a tick plays at once   // the Haptics app is open: keep the speaker awake 30 s, so a tick isn't lost   // the tick sounds this long after audio_click (the amplifier waking)
 void audio_error_cue(void);           // two soft falling notes: an ask failed (silent in Incognito)
 int audio_chime_settle_ms(void);       // from a start chime to opening the mic
 // Speaker volume 0-100 % (Settings > Sound), saved in NVS.

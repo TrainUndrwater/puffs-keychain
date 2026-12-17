@@ -304,8 +304,8 @@ class HapticLab(unittest.TestCase):
         def raw(name):
             _, p = self.preset(name)
             return [(s.level, s.ms) for s in p.contents.s[:p.contents.n]]
-        self.assertEqual(raw("Click"), [(80, 3)])   # lighter (7:46 PM), 3 ms (8:09 PM)
-        self.assertEqual(raw("Start"), [(127, 3), (0, 70), (127, 3)])   # click click
+        self.assertEqual(raw("Click"), [(80, 6)])   # lighter (7:46 PM), back to 6 ms (8:24 PM)
+        self.assertEqual(raw("Start"), [(127, 6), (0, 70), (127, 6)])   # click click
         self.assertEqual(raw("Success"), [(70, 25), (0, 60), (127, 35)])   # kept exactly
         up = [l for l, _ in raw("Up") if l]
         self.assertEqual(up, sorted(up))
@@ -329,7 +329,7 @@ class HapticLab(unittest.TestCase):
         _, p = self.preset("Silent on")
         self.assertEqual(self.lib.hl_preset_find(b"Silent on"), 0)
         on = [(s.level, s.ms) for s in p.contents.s[:p.contents.n]]
-        self.assertEqual(on, [(40, 10), (70, 10), (100, 10), (127, 3), (0, 90), (70, 20), (40, 15)])
+        self.assertEqual(on, [(40, 10), (70, 10), (100, 10), (127, 6), (0, 90), (70, 20), (40, 15)])
         _, off = self.preset("Silent off")
         self.assertEqual([(s.level, s.ms) for s in off.contents.s[:off.contents.n]], on[::-1])
         self.assertTrue(p.contents.brake)
@@ -392,7 +392,7 @@ class HapticLab(unittest.TestCase):
         _, stop = self.preset("Stop")
         self.assertEqual(steps(self.tuned(stop, 150, 200, 0)), [(127, 180)])   # 150 % clamps at 127
         _, click = self.preset("Click")
-        self.assertEqual(steps(self.tuned(click, 100, 50, 0)), [(80, 3)])   # never under its own 3 ms
+        self.assertEqual(steps(self.tuned(click, 100, 50, 0)), [(80, 6)])   # never under its own 6 ms
 
     def test_silent_toggle_plays_the_tuned_switch(self):
         src = (FW / "haptic.c").read_text()

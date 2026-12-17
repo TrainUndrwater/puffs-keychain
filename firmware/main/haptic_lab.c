@@ -874,6 +874,7 @@ static void gesture_cb(lv_event_t *e)
     if (lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_RIGHT) hlab_back();   // a swipe right: back, like Settings
 }
 
+bool hlab_showing(void) { return s_panel && lv_screen_active() == s_panel; }
 void hlab_build(lv_obj_t *panel)
 {
     s_panel = panel;

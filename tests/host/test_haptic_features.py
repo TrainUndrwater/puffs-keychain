@@ -53,7 +53,7 @@ class HapticFeatures(unittest.TestCase):
 
     def test_click_and_tap(self):
         has(self, LOGIC, '{ "Click", "A light tap", true, 1, { { HL_CLICK_LV, HL_CLICK_MS } } }')   # 7:46 PM: lighter
-        has(self, (FW / "haptic_lab_logic.h").read_text(), "#define HL_CLICK_MS      3")   # 8:09 PM: shorter still
+        has(self, (FW / "haptic_lab_logic.h").read_text(), "#define HL_CLICK_MS      6")   # 8:24 PM: back to 6 ms
 
     def test_preset_cleanup(self):   # 7:25 PM: Tap, Double tap, Failure, Retry gone; Start click click; Error
         for gone in ('"Tap"', '"Double tap"', '"Failure"', '"Retry"', '"Notification"'):
@@ -129,6 +129,10 @@ class HapticFeatures(unittest.TestCase):
         m = (FW / "music.c").read_text()
         self.assertGreaterEqual(m.count("ui_micro_tap();"), 4)
         has(self, m, "audio_click_warm();   // its taps")
+
+    def test_taps_dont_take_over(self):   # 8:24 PM: every Haptics row played a Click
+        has(self, HAP, "#define LAB_SLOTS 6", "s_lab[k] = *q;", "a tap never waits for the speaker")
+        has(self, (FW / "ui_micro.c").read_text(), "if (hlab_showing()) return;")
 
 
 if __name__ == "__main__":
