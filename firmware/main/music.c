@@ -3,6 +3,7 @@
 // layout in sonos-music-v4.png (owner, 11 Dec 8:08).
 #include "music.h"
 #include "ui_micro.h"
+#include "audio.h"
 #include "haptic_lab_logic.h"
 #include "ui_press.h"
 #include "ui_card.h"
@@ -2065,6 +2066,7 @@ void music_build(lv_obj_t *panel)
 
 void music_shown(void)
 {
+    audio_click_warm();   // its taps' clacks play at once
     s_snz.on = false;   // opened by hand: home again while it plays
     if (!ui_backdrop_ready(&s_bd)) backdrop_tint(NULL, 0);   // the bands again (freed on close), till the cover comes
     gp_spring_stop(&s_off);

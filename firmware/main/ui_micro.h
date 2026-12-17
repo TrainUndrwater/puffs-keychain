@@ -24,4 +24,5 @@ void ui_micro_squish_switch(lv_obj_t *sw);
 // a lab preset by name ("Success", "Failure", "Tap", "Click") as the person tuned it; only_silent:
 // skip it unless Silent is on (the way the answer buzz works)
 void ui_micro_buzz(const char *preset, bool only_silent);
+void ui_micro_tap(void);      // a control tap: Click's buzz, its sound half as loud
 void ui_micro_ticks(int n);   // n Clicks (buzz and sound), slowing like a prize wheel: the pals switcher

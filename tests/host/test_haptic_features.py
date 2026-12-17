@@ -93,7 +93,7 @@ class HapticFeatures(unittest.TestCase):
         audio = (FW / "audio.c").read_text()
         has(self, audio, "static int click_render(", "bool audio_click(void)",
             "if (!s_spk || audio_incognito() || s_spk_held || !s_chime_q) return false;")
-        has(self, HAP, '!strcmp(name, HL_CLICK) && (s_chip & HAPTIC_CHIP_CLICK) && audio_click()')
+        has(self, HAP, '!strcmp(name, HL_CLICK)) && (s_chip & HAPTIC_CHIP_CLICK) && audio_click_at(tap)')
         has(self, LAB, '"Click sound"')
         has(self, audio, "#define CLICK_LEAD_MS 250", "wood * env * 0.35f * 32767);   // clack", "void audio_click_warm(void)")   # 7:22/7:37 PM: audible
         has(self, LAB, "void hlab_shown(void) { audio_click_warm();")
@@ -115,6 +115,11 @@ class HapticFeatures(unittest.TestCase):
         has(self, (FW / "haptic_lab_logic.h").read_text(), '#define HL_CLICK "UI (every tap)"', '#define HL_UP    "Music up"',
             '#define HL_DOWN  "Music down"')
         has(self, LOGIC, '{ "Silent on", ')
+
+    def test_tap_click_back(self):   # 9:03 PM: every control tap clicks again, safely
+        has(self, HAP, "#define LAB_SLOTS 6", "a tap never waits for the speaker")
+        has(self, (FW / "ui_micro.c").read_text(), "if (hlab_showing()) return;", 'haptic_play_seq(&q, "tap");')
+        has(self, (FW / "audio.c").read_text(), "click_render(&s_chime_buf[CHIME_TAP], 0.5f);")
 
 
 if __name__ == "__main__":

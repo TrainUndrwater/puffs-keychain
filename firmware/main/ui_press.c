@@ -121,8 +121,11 @@ static void press_cb(lv_event_t *e)
     if (lv_event_get_code(e) == LV_EVENT_DELETE) { if (s_held == o) s_held = NULL; return; }
     int32_t now = press_now(o);
     if (now <= 0) now = 256;
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED) {   // a real tap, not a scroll or drag
+        if (!lv_obj_has_flag(o, UI_PRESS_OWN_HAPTIC)) ui_haptic_tap();   // controls with their own buzz skip it
+        return;
+    }
     if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
-        ui_haptic_tap();
         s_held = o;
         press_anim(o, now, press_in_for(o), PRESS_IN_MS, lv_anim_path_ease_out);
     } else {
@@ -130,6 +133,8 @@ static void press_cb(lv_event_t *e)
         press_anim(o, now, 256, PRESS_OUT_MS, lv_anim_path_overshoot);
     }
 }
+
+void ui_press_own_haptic(lv_obj_t *o) { lv_obj_add_flag(o, UI_PRESS_OWN_HAPTIC); }
 
 void ui_press_cancel(void)
 {
@@ -153,6 +158,7 @@ void ui_press_add(lv_obj_t *o)
     lv_obj_set_style_transform_pivot_x(o, LV_PCT(50), 0);
     lv_obj_set_style_transform_pivot_y(o, LV_PCT(50), 0);
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(o, press_cb, LV_EVENT_CLICKED, NULL);   // the Click (owner, 16 Dec 8:07/8:09 PM)
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_RELEASED, NULL);
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_DELETE, NULL);

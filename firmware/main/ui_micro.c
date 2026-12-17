@@ -4,6 +4,7 @@
 #include "ui_micro.h"
 #include "micro_anim.h"
 #include "haptic.h"
+#include "haptic_lab.h"
 #include "audio.h"
 #include "esp_timer.h"
 #include "bsp/esp-bsp.h"
@@ -33,6 +34,22 @@ static void tick_one(void *arg)
         s_tick_gap += TICK_SLOW_MS;
     }
 }
+static int64_t s_tap_at;
+void ui_micro_tap(void)
+{
+    if (hlab_showing()) return;   // in the Haptics app a tap plays the row's own pattern
+    int64_t now = esp_timer_get_time();
+    if (now - s_tap_at < 80000) return;   // one Click per tap
+    s_tap_at = now;
+    int i = hl_preset_find(HL_CLICK);
+    if (i < 0) return;
+    hl_seq_t q;
+    haptic_lab_seq(i, &q);
+    haptic_play_seq(&q, "tap");
+}
+// Every control made with ui_press clicks when it's tapped (owner, 16 Dec 8:07/8:09 PM; back 9:03 PM)
+void ui_haptic_tap(void) { ui_micro_tap(); }
+
 void ui_micro_ticks(int n)
 {
     if (!s_tick_t) {
