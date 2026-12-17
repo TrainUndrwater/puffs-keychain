@@ -1138,7 +1138,25 @@ static void pal_prep_task(void *arg)
         uint16_t *full = pal_preview(job.dir, &side);
         uint16_t *px[PAL_STEPS] = { 0 };
         bool light = s_light;
-        for (int k = 0; full && k < PAL_STEPS; k++) {
+        // The biggest size first, shown at once (owner, 16 Dec 10:06 PM: pals "very pixelated" when the
+        // picker opens, then sharp): until a pal's set was made, every slot showed its 80 px small
+        // picture scaled up to 300. The 300 px one, scaled down, is sharp in every slot meanwhile.
+        if (full) px[PAL_STEPS - 1] = scale_still_ex(full, side, side, PAL_BIG, 256, false, light);
+        bsp_display_lock(-1);
+        bool early = px[PAL_STEPS - 1] && job.i < PALS_N && !strcmp(PAL_DIR[job.i], job.dir) && light == s_light && pal_wanted(job.i);
+        if (early) {
+            pal_free(job.i);
+            s_pal_px[job.i][PAL_STEPS - 1] = px[PAL_STEPS - 1];
+            s_pal_dsc[job.i][PAL_STEPS - 1] = (lv_image_dsc_t){
+                .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = PAL_BIG, .h = PAL_BIG, .stride = PAL_BIG * 2 },
+                .data_size = (uint32_t)PAL_BIG * PAL_BIG * 2, .data = (const uint8_t *)px[PAL_STEPS - 1],
+            };
+            s_pal_tried[job.i] = s_pal_px[job.i][PAL_STEPS - 1] != NULL;   // a picture came of it
+            px[PAL_STEPS - 1] = NULL;   // the slot owns it now (pal_free gives it back)
+            if (s_pals && lv_obj_is_visible(s_pals)) pal_slots_refresh();
+        }
+        bsp_display_unlock();
+        for (int k = 0; full && k < PAL_STEPS - 1; k++) {
             int n = PAL_SMALL + (PAL_BIG - PAL_SMALL) * k / (PAL_STEPS - 1);
             px[k] = scale_still_ex(full, side, side, n, 115 + 141 * k / (PAL_STEPS - 1), false, light);   // sides at ~45%
         }
@@ -1147,8 +1165,9 @@ static void pal_prep_task(void *arg)
         bool keep = job.i < PALS_N && !strcmp(PAL_DIR[job.i], job.dir) && light == s_light && pal_wanted(job.i);
         s_pal_queued[job.i] = false;
         if (keep) {
-            pal_free(job.i);
+            if (!early) pal_free(job.i);
             for (int k = 0; k < PAL_STEPS; k++) {
+                if (early && k == PAL_STEPS - 1) continue;   // already in (or freed meanwhile with the rest)
                 int n = PAL_SMALL + (PAL_BIG - PAL_SMALL) * k / (PAL_STEPS - 1);
                 s_pal_px[job.i][k] = px[k];
                 if (px[k])
@@ -1160,9 +1179,9 @@ static void pal_prep_task(void *arg)
             // tried only when a picture came of it: a failed one (PSRAM short) is asked for again the
             // next time the picker moves, instead of a name in a circle for good (sheet #35, 12 Dec)
             bool any = false;
-            for (int k = 0; k < PAL_STEPS; k++) any |= px[k] != NULL;
+            for (int k = 0; k < PAL_STEPS; k++) any |= s_pal_px[job.i][k] != NULL;
             s_pal_tried[job.i] = any;
-            if (!full || !px[PAL_STEPS - 1])
+            if (!full || !s_pal_px[job.i][PAL_STEPS - 1])
                 ESP_LOGW("nav", "pals: no picture for %s (PSRAM free %u KB, largest %u KB)", job.dir,
                          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                          (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
@@ -1292,6 +1311,7 @@ static void pal_layout(int32_t dx);
 static void pals_show(void)
 {
     // slot 0: left neighbour, 1: centre, 2: right neighbour; pal_layout() spreads them out
+    pal_still_sized(s_pal_i, 0);   // the middle pal's pictures are made first (16 Dec 10:06 PM)
     for (int k = 0; k < 3; k++) {
         int i = (s_pal_i + k - 1 + PALS_N) % PALS_N;
         pal_still_sized(i, 0);   // asks for the real sizes if they aren't made yet
