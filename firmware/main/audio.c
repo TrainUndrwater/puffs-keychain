@@ -675,7 +675,7 @@ static int click_render(int16_t **out, float gain)
                    + 0.3f * sinf(2 * (float)M_PI * 3100 * t) * expf(-t / 0.0007f)
                    + 0.1f * sinf(2 * (float)M_PI * 450 * t) * expf(-t / 0.0030f);
         float env = fminf(1.0f, t / 0.0001f);
-        buf[lead + i] = (int16_t)(wood * env * 0.35f * gain * 32767);   // clack
+        buf[lead + i] = (int16_t)(wood * env * 0.175f * gain * 32767);   // clack, half as loud (owner, 16 Dec 10:07 PM)
     }
     *out = buf;
     return n;
