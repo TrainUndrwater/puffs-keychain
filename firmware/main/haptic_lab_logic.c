@@ -5,9 +5,7 @@
 
 // (strength 0-127, ms), 0 = pause. Silent switch matches HAPTIC_SILENT_ON in haptic_logic.c.
 static const hl_preset_t PRESETS[] = {
-    // owner, 16 Dec 10:06 PM: da-da-da, with the bell: struck, it swings and its edge hits one side,
-    // then the other, every half period (BELL_PERIOD_MS 160 -> 80 ms apart), each a little softer
-    { "Silent on", "Da-da-da, with the bell", true, 5, { { 127, 12 }, { 0, 68 }, { 100, 12 }, { 0, 68 }, { 80, 12 } } },
+    { "Silent on", "Like an iPhone's ring switch", true, 3, { { 127, 25 }, { 0, 70 }, { 127, 25 } } },   // two again (owner, 16 Dec 10:17 PM)
     // owner 7:25 PM: Click shorter still, about one cycle at resonance (HL_CLICK_MS, the one step
     // allowed under HL_MIN_STEP_MS); Tap, Double tap, Failure and Retry gone; Start is click click;
     // Up and Down ramp from soft to a clearly stronger end; Notification is now Error
@@ -21,11 +19,10 @@ static const hl_preset_t PRESETS[] = {
       { { 127, 45 }, { 0, 25 }, { 105, 35 }, { 0, 25 }, { 80, 30 }, { 0, 25 }, { 55, 25 }, { 0, 25 }, { 30, 20 } } },
     { "Error", "Something went wrong", false, 3, { { 127, 120 }, { 0, 100 }, { 127, 120 } } },
     { "Heartbeat", "Lub-dub, twice", false, 7, { { 127, 25 }, { 0, 90 }, { 80, 25 }, { 0, 400 }, { 127, 25 }, { 0, 90 }, { 80, 25 } } },
-    { "Purr on", "Swells and fades", false, 30, {   // was "Purr" (owner, 16 Dec 10:09 PM)
-   // 43 -> 127 -> 43 over 600 ms, 20 ms steps: the swell up to full, the faint ends as they were (owner, 16 Dec 10:05 PM)
-        { 43, 20 }, { 45, 20 }, { 49, 20 }, { 54, 20 }, { 60, 20 }, { 68, 20 }, { 76, 20 }, { 85, 20 }, { 94, 20 }, { 102, 20 },
-        { 110, 20 }, { 116, 20 }, { 121, 20 }, { 125, 20 }, { 127, 20 }, { 127, 20 }, { 125, 20 }, { 121, 20 }, { 116, 20 }, { 110, 20 },
-        { 102, 20 }, { 94, 20 }, { 85, 20 }, { 76, 20 }, { 68, 20 }, { 60, 20 }, { 54, 20 }, { 49, 20 }, { 45, 20 }, { 43, 20 } } },
+    { "Purr on", "Faint, swelling to full", false, 30, {   // fade to swell, 43 -> 127 over 600 ms (owner, 16 Dec 10:17 PM)
+        { 43, 20 }, { 44, 20 }, { 45, 20 }, { 47, 20 }, { 49, 20 }, { 51, 20 }, { 54, 20 }, { 57, 20 }, { 60, 20 }, { 64, 20 },
+        { 68, 20 }, { 72, 20 }, { 76, 20 }, { 81, 20 }, { 85, 20 }, { 89, 20 }, { 94, 20 }, { 98, 20 }, { 102, 20 }, { 106, 20 },
+        { 110, 20 }, { 113, 20 }, { 116, 20 }, { 119, 20 }, { 121, 20 }, { 123, 20 }, { 125, 20 }, { 126, 20 }, { 127, 20 }, { 127, 20 } } },
     { "Long", "Half a second", false, 1, { { 127, 500 } } },
     // owner, 16 Dec 7:40 PM: an experimental Silent response, three short deliberate buzzes. Last in the
     // list, so the saved tunes (one per preset, in order) stay with their presets.
@@ -34,11 +31,11 @@ static const hl_preset_t PRESETS[] = {
     // experimental (owner, 16 Dec 10:03 PM): Music up with faster steps and a harder top
     { "Music up, fast", "Quicker, harder climb", false, 9,
       { { 45, 15 }, { 0, 15 }, { 70, 15 }, { 0, 15 }, { 95, 18 }, { 0, 15 }, { 115, 22 }, { 0, 15 }, { 127, 35 } } },
-    // Purr on's inverse (owner, 16 Dec 10:09 PM): full, fades to faint, swells back, 127-43-127
-    { "Purr off", "Fades and swells", false, 30, {
-        { 127, 20 }, { 125, 20 }, { 121, 20 }, { 116, 20 }, { 110, 20 }, { 102, 20 }, { 94, 20 }, { 85, 20 }, { 76, 20 }, { 68, 20 },
-        { 60, 20 }, { 54, 20 }, { 49, 20 }, { 45, 20 }, { 43, 20 }, { 43, 20 }, { 45, 20 }, { 49, 20 }, { 54, 20 }, { 60, 20 },
-        { 68, 20 }, { 76, 20 }, { 85, 20 }, { 94, 20 }, { 102, 20 }, { 110, 20 }, { 116, 20 }, { 121, 20 }, { 125, 20 }, { 127, 20 } } },
+    // Purr on's inverse (owner, 16 Dec 10:17 PM): swell to fade, 127 -> 43; listed right below Purr on
+    { "Purr off", "Full, fading to faint", false, 30, {
+        { 127, 20 }, { 127, 20 }, { 126, 20 }, { 125, 20 }, { 123, 20 }, { 121, 20 }, { 119, 20 }, { 116, 20 }, { 113, 20 }, { 110, 20 },
+        { 106, 20 }, { 102, 20 }, { 98, 20 }, { 94, 20 }, { 89, 20 }, { 85, 20 }, { 81, 20 }, { 76, 20 }, { 72, 20 }, { 68, 20 },
+        { 64, 20 }, { 60, 20 }, { 57, 20 }, { 54, 20 }, { 51, 20 }, { 49, 20 }, { 47, 20 }, { 45, 20 }, { 44, 20 }, { 43, 20 } } },
     // experimental (owner, 16 Dec 10:10 PM): Purr's range in half the time, lopsided: the first 60 %
     // stays low and faint, the last 40 % swells to full
     { "Purr, quick", "Low, then a late swell", false, 15, {

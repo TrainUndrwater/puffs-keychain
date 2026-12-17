@@ -353,8 +353,11 @@ static void build_library(lv_obj_t *pg)
     lv_obj_center(text(r, &inter_semibold_16, C_ORANGE, "EXPERIMENTAL \xE2\x80\xA2 TAP A ROW TO FEEL IT"));
     lv_obj_set_style_margin_bottom(r, 12, 0);
     int n = hl_preset_count();
+    int on = hl_preset_find("Purr on"), off = hl_preset_find("Purr off");
     for (int i = 0; i < n + s_mine_n; i++) {
         int item = i < n ? i : MINE_BASE + i - n;
+        // Purr off shows right below Purr on (owner, 16 Dec 10:17 PM); it stays last in the table
+        if (on >= 0 && off > on && i > on && i <= off) item = i == on + 1 ? off : i - 1;
         char name[24], sub[64];
         item_name(item, name, sizeof(name));
         if (is_mine(item)) {

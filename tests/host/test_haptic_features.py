@@ -37,7 +37,7 @@ class HapticFeatures(unittest.TestCase):
         has(self, LAB, '"Reset", edit_save_cb', '"Update", edit_save_cb', "haptic_lab_set_tune(s_item, reset ? NULL : &s_edit);")
 
     def test_silent_switch_preset_drives_the_toggle(self):   # crisp by default
-        has(self, LOGIC, '{ "Silent on", "Da-da-da, with the bell", true, 5, { { 127, 12 }, { 0, 68 }, { 100, 12 }, { 0, 68 }, { 80, 12 } } },')
+        has(self, LOGIC, '{ "Silent on", "Like an iPhone\'s ring switch", true, 3, { { 127, 25 }, { 0, 70 }, { 127, 25 } } },')
         has(self, HAP, "haptic_lab_seq(HL_SILENT, &q);")
 
     def test_bell_with_slash(self):   # 6:17 PM; bolder + 4 px left 6:23 PM; rings once; home static
@@ -128,13 +128,13 @@ class HapticFeatures(unittest.TestCase):
 
     def test_purr_deeper_click_stronger_fast_up(self):   # 10:03 PM
         has(self, (FW / "haptic_lab_logic.h").read_text(), "#define HL_CLICK_LV      104")
-        has(self, LOGIC, '{ "Music up, fast", "Quicker, harder climb", false, 9,', "the swell up to full, the faint ends as they were")
+        has(self, LOGIC, '{ "Music up, fast", "Quicker, harder climb", false, 9,', "fade to swell, 43 -> 127")
 
     def test_silent_text_right(self):   # 10:06 PM: bell left, Silent right
         has(self, (FW / "nav.c").read_text(), "lv_obj_align(s_incog_label, LV_ALIGN_RIGHT_MID, -22, 0);")
 
     def test_purr_on_off(self):   # 10:09 PM
-        has(self, LOGIC, '{ "Purr on", "Swells and fades", false, 30,', '{ "Purr off", "Fades and swells", false, 30,', '{ "Purr, quick", "Low, then a late swell", false, 15,')
+        has(self, LOGIC, '{ "Purr on", "Faint, swelling to full", false, 30,', '{ "Purr off", "Full, fading to faint", false, 30,', "item = i == on + 1 ? off : i - 1;", '{ "Purr, quick", "Low, then a late swell", false, 15,')
 
     def test_click_volume_setting(self):   # 10:15 PM: a Click volume slider; gain, not smaller samples
         has(self, LAB, 'slider(pg, "Click volume", &s_click_vol_ui, 0, 100, " %", click_vol_changed);', "click_vol_slider(pg);")
