@@ -98,6 +98,10 @@ class HapticFeatures(unittest.TestCase):
         has(self, audio, "#define CLICK_LEAD_MS 250", "x * env * 0.30f * 32767", "void audio_click_warm(void)")   # 7:22/7:37 PM: audible
         has(self, LAB, "void hlab_shown(void) { audio_click_warm();")
 
+    def test_sonos_volume_up_down(self):   # 7:39 PM: Up as the volume goes up, Down as it goes down
+        has(self, (FW / "music.c").read_text(),
+            'if (v_now != v_begin) ui_micro_buzz(v_now > v_begin ? "Up" : "Down", false);')
+
 
 if __name__ == "__main__":
     unittest.main()
