@@ -152,10 +152,14 @@ VOICE_STYLE = (
 TOOLS_STYLE = (
     " You can search, read and update the user's notes vault, keep their lists, write "
     "email drafts, read (never send) their email with mail_search and mail_read, and read their "
-    "calendar. Email drafts (new emails and replies, also when they say to have Claude Desktop do "
-    "it): find the person with mail_search by name, and for a reply read the thread with "
-    "mail_read; use only an address you found, never a guessed one, and if more than one person "
-    "matches, ask which one in a few words. Then save ONE draft with draft_email. When they dictate it, write their own words in their order, only tidied, as plain paragraphs (no bullet points unless they ask). Also read their "
+    "calendar. Email drafts (also when they say to have Claude Desktop do it): a new email "
+    "goes straight to draft_email in this round, with no mail_search first (owner, 16 Dec: a "
+    "birthday note to their dad waited 25 s on a search). Put an address in 'to' only if it's "
+    "already in the context; otherwise leave 'to' out and say who it's for, so they add the "
+    "address when they send it. Search mail only for a reply or when they refer to an email "
+    "('reply to Sam', 'the email from the school'): find it with mail_search and read the thread "
+    "with mail_read. Never a guessed address. Save ONE draft with draft_email, and never say a "
+    "draft is ready or saved before draft_email has returned. When they dictate it, write their own words in their order, only tidied, as plain paragraphs (no bullet points unless they ask). Also read their "
     "calendar. For any question about their mail or schedule, look it up with those tools and "
     "answer briefly. Check the vault before answering anything about "
     "the user's own life, people or past conversations. Drafts: never read a whole draft "
@@ -508,10 +512,12 @@ def music_device(obj):
 def music_now(sonos, action: str) -> tuple[str, dict | None]:
     """A fast music command, done here: the spoken line and the chat card."""
     try:
-        now = sonos.now_playing() if action == "whats_playing" else sonos.act(action)
+        now = sonos.now_playing() if action == "whats_playing" else \
+            sonos.resume() if action == "resume" else sonos.act(action)
     except puffs_sonos.SonosError as e:
         return device_text(str(e)) or "The speakers didn't answer.", None
-    return puffs_sonos.spoken(action, now), puffs_sonos.card(now) if now.get("ok") else None
+    return puffs_sonos.spoken(action, now), \
+        puffs_sonos.card(now) if now.get("ok") and puffs_sonos.wants_card(action) else None
 
 
 WEATHER_WORDS = re.compile(r"\b(weather|rain\w*|umbrella|forecast|temperature|snow\w*|sunny|cold|warm|hot|jacket|coat)\b", re.I)
@@ -538,7 +544,8 @@ def weather_ask(question: str) -> bool:
 class Weather:
     """Open-Meteo when ~/.config/puffs/weather.json gives a rough location
     (owner, 10 Dec: the forecast for the weather card); otherwise Apple Weather
-    through the Shortcut. Refreshed every weather_minutes, and on a weather
+    through the Shortcut. Fetched on first need, never at startup; then
+    refreshed when stale (older than weather_minutes), and on a weather
     question when it's over 10 minutes old."""
 
     FRESH_FOR_QUESTION = 10 * 60
@@ -1019,6 +1026,14 @@ class Brain:
                     log(f"tool {c.name}: {'error: ' if err else ''}{out[:80]!r} ({time.time() - t0:.1f}s)")
                     results.append({"type": "tool_result", "tool_use_id": c.id, "content": out, "is_error": err})
                 self.history.append({"role": "user", "content": results})
+                if not st["said"] and not checking:
+                    # the Mac's own quick tools (notes, lists) answered: Claude gets its 5 s to start
+                    # answering from here, not from the question. The budget was one 5 s for the whole
+                    # question, so a first round that only looked things up left the answer 2 s
+                    # (owner, 16 Dec 8:43 AM: "presents for my kids": list_read and vault_search back
+                    # at 3.0 s, round 2 cut off at 5.0 s, "Sorry, that took too long"). Bounded: at
+                    # most MAX_TOOL_ROUNDS rounds, each gets 5 s.
+                    st["deadline"] = max(st["deadline"], time.time() + self.ANSWER_BUDGET)
                 music = getattr(self.tools, "music_said", None)
                 if music and all(c.name == "music" for c in calls):
                     # music only: the line is made here from what the speakers did, so the
@@ -1693,6 +1708,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     u = (q.get("u") or [""])[0][:1024]   # the keychain's direct mode: the speaker's own link
                     aid = sonos.art_for_url(u) if u else arg("id")
                     data = sonos.art(aid, s) if aid else None
+                    log(f"art: {aid or '(a link)'} size {s} -> " + (f"{len(data)} bytes" if data else
+                        f"none ({puffs_sonos.art_why(sonos, aid, s, bool(u))})"))   # 16 Dec: is the keychain asking?
                     if not data:
                         return self._reply(404, b"no picture")
                     n = puffs_sonos.ART_SIZES[s][0]
@@ -2009,6 +2026,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if getattr(brain, "tools", None):
                 brain.tools.last_proposal = None
                 brain.tools.saved_now = []
+                brain.tools.acted_now = []
                 brain.tools.job_started = None
                 brain.tools.last_draft = None
                 brain.tools.music_card = None
@@ -2046,6 +2064,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     if kind == "result":
                         tone = value.get("tone") if value.get("tone") in TONES else None
                         result = clean_result(value)
+                        if getattr(getattr(brain, "tools", None), "acted_now", None):
+                            result["added"] = True   # the keychain's "Added!" tick (17 Dec)
                         self._frame(b"R", json.dumps(result).encode())
                         continue
                     sentence = speakable(value)
@@ -2238,14 +2258,7 @@ def main(argv=None) -> int:
     if cfg["weather_cmd"].startswith("shortcuts ") and not shutil.which("shortcuts"):
         log("weather: the 'shortcuts' command needs macOS 12 or later; weather is off")
         cfg["weather_cmd"] = ""
-    if TEST_ONLY:
-        pass   # no weather lookups for the test bridge
-    elif weather.open_meteo():
-        w = weather.refresh()
-        log("weather: Open-Meteo, " + (w["spoken"] if w else "unreachable for now"))
-    elif cfg["weather_cmd"]:
-        w = weather.refresh()
-        log("weather: " + (w["spoken"] if w else "no answer from the \"Puffs Weather\" Shortcut yet (see README)"))
+    # Weather is fetched on first need (the keychain's status poll or an ask, in the background via Weather.get(), or synchronously for a weather question via for_question()), never at startup.
     tools = None
     if cfg["brain"] == "api" and cfg["tools"]:
         tools = puffs_tools.Tools(cfg, lambda what, result: log_activity(cfg, what, result))

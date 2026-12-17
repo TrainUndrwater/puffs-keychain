@@ -135,7 +135,7 @@ class AlwaysThePal(unittest.TestCase):
         self.assertIn("if (!s_slot_real[k]) slot_set(", r)
         t = body(N, "static void pal_prep_task(void *arg)")
         self.assertIn("if (job.thumb) {", t)
-        self.assertEqual(t.count("pal_slots_refresh();"), 2)
+        self.assertEqual(t.count("pal_slots_refresh();"), 3)   # small picture, the big one early, the rest
 
     def test_queue_has_room_for_every_small_picture(self):
         self.assertIn("xQueueCreate(2 * PALS_MAX, sizeof(pal_job_t))", N)
@@ -203,3 +203,20 @@ class NeverRestarts(unittest.TestCase):
         tick = body(N, "static void pals_show(void)") if "static void pals_show(void)" in N else ""
         if tick:
             self.assertIn("if (current) lv_obj_remove_flag(s_pal_check, LV_OBJ_FLAG_HIDDEN);", N)
+
+
+class SharpAtOnce(unittest.TestCase):
+    """Owner, 16 Dec 10:06 PM: pals 'very pixelated' when the picker opens, then sharp. Each pal's
+    biggest picture is made first and shown at once (scaled down, it's sharp in every slot), instead of
+    the 80 px small picture scaled up to 300 until all four sizes are made."""
+    def test_biggest_first(self):
+        t = body(N, "static void pal_prep_task(void *arg)")
+        i_big = t.index("px[PAL_STEPS - 1] = scale_still_ex(full, side, side, PAL_BIG, 256, false, light);")
+        i_rest = t.index("for (int k = 0; full && k < PAL_STEPS - 1; k++) {")
+        self.assertLess(i_big, i_rest)
+        self.assertLess(t.index("if (early) {"), i_rest)       # shown before the others are made
+        self.assertIn("px[PAL_STEPS - 1] = NULL;   // the slot owns it now", t)   # never freed twice
+
+    def test_middle_first(self):
+        b = body(N, "static void pals_show(void)")
+        self.assertLess(b.index("pal_still_sized(s_pal_i, 0);"), b.index("for (int k = 0; k < 3; k++) {"))

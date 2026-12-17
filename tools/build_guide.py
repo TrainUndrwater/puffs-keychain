@@ -807,9 +807,8 @@ USING = """
     Chat and Watching to light. Home stays black.
 * **Sound & voice:**
   * Volume, with a chime so you hear the level.
-  * Read aloud: on by default. Off keeps answers silent.
   * Boost: louder than the top of the volume slider.
-  * Volume, Read aloud and Boost show when the speaker is turned on in the
+  * Volume and Boost show when the speaker is turned on in the
     firmware.
   * Voice: the voices your Mac offers. Tap one and it says hello in it.
   * Replies in chat: off by default, so Puffs answers on home. On sends
@@ -913,7 +912,7 @@ TROUBLE = """
   must be a 2.4 GHz network.
 * **No voice, only text:**
   * Was it built with the speaker off (`CONFIG_PUFFS_SPEAKER=n`)? It's on by default.
-  * Is Read aloud on, and the volume up, in Settings, Sound & voice?
+  * Is Silent off, and the volume up, in Settings, Sound & voice?
   * Is the speaker in the speaker socket, not the battery one?
 * **The voice list says "Mac offline":** The keychain can't reach the
   bridge. See the first item.

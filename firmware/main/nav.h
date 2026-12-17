@@ -62,6 +62,8 @@ void nav_chat_show(void);
 bool nav_chat_ready_for_voice(void);      // Messages is open and quiet: hands-free may listen
 void nav_chat_handsfree(bool armed);      // shows the mic badge while it waits for you
 bool nav_chat_open(void);
+void nav_home_drag_attach(lv_obj_t *o);   // a top-layer control over home also drives its pull down / up
+bool nav_last_was_drag(void);             // the press just released was a drag, not a tap
 // Watching in the one chat (owner, 11 Dec 6:18): an alert as Puffs' message with two
 // pills under it. Returns false while a turn is on (try again later). A tap greys
 // both pills and posts EV_CHAT_TAP; nav_chat_take_tap gives the alert id and word.
@@ -75,6 +77,7 @@ void nav_test_dump(cJSON *o);   // chat state and the newest rows, for tests (GE
 #endif   // "home", "apps", "chat", "pals", "settings", "watching" (POST /api/show)
 bool nav_chat_take_timed_out(void);
 bool nav_chat_take_swiped_away(void);  // the chat was swiped away by hand since the last call (read once)
+void nav_bolt_pop(bool shown);   // USB plugged in: the drawer's charge bolt pops (17 Dec, #4)
 void nav_chat_fail(const char *you, const char *msg);   // a failed ask: the dots become a grey line saying so   // the last close was the 20 s idle close (read once)
 extern bool (*nav_talking_hook)(void);   // set by main: is the pal speaking?
 bool nav_take_swipe_hush(void);          // a swipe up asked to stop it
@@ -84,5 +87,6 @@ void nav_theme(lv_obj_t *root);   // recolour a page for light or dark mode
 // Music (music.c): open it on Now playing (the chat's card, a wake while music plays, /api/show "music")
 void nav_open_music(void);
 bool nav_music_open(void);
+void nav_music_home(void);   // Music's Home button: it slides down and away, the pal is home
 // a vertical swipe on Music, handed to the drawer (up) or the chat (down): 0 start, 1 move, 2 let go
 void nav_music_sheet(int phase, int dy, float v);

@@ -9,15 +9,16 @@ S = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "sprites.c").re
 
 class EqBars(unittest.TestCase):
     def test_taller(self):
-        self.assertIn("#define V_BAR_EDGE 1.0f", S)
+        self.assertIn("#define V_BAR_EDGE 0.5f", S)   # 1.0 until 17 Dec 7:05 PM (taller and thicker)
         self.assertIn("#define V_BAR_GAIN 1.3f", S)
         self.assertIn("float target = lvl * weight * V_BAR_GAIN", S)
         self.assertIn("float maxhl = V_BAND / 2.0f - bar_r - V_BAR_EDGE;", S)
 
     def test_still_inside_the_band(self):
         self.assertIn("float rlo = ri + bar_r + V_BAR_EDGE, rhi = R - bar_r - V_BAR_EDGE;", S)
-        self.assertIn("float rr = r < rlo ? rlo : r > rhi ? rhi : r;", S)
+        self.assertIn("float r0 = fmaxf(rm - hl, rlo), r1 = fminf(rm + hl, rhi);", S)
         self.assertIn("float p = pos[i] < 0 ? 0 : pos[i] > 1.15f ? 1.15f : pos[i];", S)
 
-    def test_shadow_half(self):
-        self.assertIn("#define V_SH_OPA  0.45f", S)
+    def test_no_shadow(self):
+        """the shadow was halved on 13 Dec, and gone on 17 Dec (#10: bars straight on black)"""
+        self.assertNotIn("V_SH_OPA", S)

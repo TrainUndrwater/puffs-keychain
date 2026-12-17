@@ -32,6 +32,26 @@ class ToolsTest(unittest.TestCase):
         guide.unlink()                       # missing file: no error, no guide
         self.assertNotIn("email style guide", t.context())
 
+    def test_acted_now_marks_real_actions(self):
+        """The keychain's "Added!" tick (17 Dec): only tools that really wrote something count."""
+        self.tools.acted_now = []
+        self.tools.run("list_read", {"list": "groceries"})
+        self.tools.run("vault_search", {"query": "x"})
+        self.assertEqual(self.tools.acted_now, [])
+        self.tools.run("list_add", {"list": "groceries", "items": []})   # an error: nothing added
+        self.assertEqual(self.tools.acted_now, [])
+        self.tools.run("list_add", {"list": "groceries", "items": ["Milk"]})
+        self.assertEqual(self.tools.acted_now, ["list_add"])
+        self.tools.acted_now = []
+        self.tools.run("remember", {"fact": "Dog is named Biscuit."})
+        self.tools.run("remember", {"fact": "dog is named biscuit"})   # "Already remembered."
+        self.assertEqual(self.tools.acted_now, ["remember"])
+
+    def test_added_flag_in_the_r_frame(self):
+        src = (Path(__file__).resolve().parents[1] / "puffs_bridge.py").read_text()
+        self.assertIn("brain.tools.acted_now = []", src)   # every turn starts with nothing done
+        self.assertIn('result["added"] = True', src)
+
     def test_remember_and_forget(self):
         self.assertEqual(self.tools.run("remember", {"fact": "Dog is named Biscuit."})[0], "Remembered.")
         self.tools.run("remember", {"fact": "Prefers short answers"})
@@ -77,6 +97,27 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(text, "# Christmas\n\n- [ ] Lego set\n- [ ] Scarf\n- [ ] Socks\n")
         self.assertIn("Socks", self.tools.run("list_read", {"list": "christmas"})[0])
 
+    def test_lists_in_context(self):
+        # owner, 16 Dec 8:43 AM: "presents for my kids" spent a round on list_read before answering
+        self.assertIn("no lists yet", self.tools.context())
+        self.tools.run("list_add", {"list": "christmas", "items": ["Lego set", "Scarf"]})
+        self.tools.run("list_add", {"list": "groceries", "items": ["Milk"]})
+        c = self.tools.context()
+        self.assertIn("The user's lists, already read", c)
+        self.assertIn("[Christmas]", c); self.assertIn("Lego set", c); self.assertIn("Milk", c)
+        self.tools.LISTS_MAX = 60   # past the cap: named, not shown
+        self.assertIn("(not shown: use list_read)", self.tools.context())
+        d = next(t for t in puffs_tools.TOOL_DEFS if t["name"] == "list_read")
+        self.assertIn("already in the context", d["description"])
+
+    def test_notes_say_answer_in_this_round(self):
+        (self.root / "Kids.md").write_text("Odin likes dinosaurs and trains.")
+        n = self.tools.notes_for("what presents for the kids dinosaurs")
+        if n.startswith("Notes that match"):
+            self.assertIn("in this round", n)
+            self.assertIn("don't search again", n)
+        self.assertIn("don't search again", self.tools.notes_for("zzqx nothing matches this"))
+
     def test_one_draft_revised_in_place(self):
         self.tools.seen_addrs = {"dana@example.com"}   # found earlier in the user's mail
         out, _ = self.tools.run("draft_email", {"name": "Reply to Dana", "to": ["dana@example.com", "not an address"],
@@ -96,7 +137,9 @@ class ToolsTest(unittest.TestCase):
         out, err = self.tools.run("draft_email", {"name": "Hello Alex", "to": ["alex@example.org"],
                                                   "subject": "Hi", "body": "Hi Alex."})
         self.assertTrue(err)
-        self.assertIn("mail_search", out)
+        # 16 Dec: no search to fill the address: save it without 'to' (the user adds it when sending)
+        self.assertIn("without 'to'", out)
+        self.assertNotIn("mail_search", out)
         self.tools.mail = True
         import puffs_mailread
         real = puffs_mailread.search
@@ -268,6 +311,24 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertIn("web_search", {t["name"] for t in calls[0]["tools"]})
 
+
+
+class NewEmailNoSearch(unittest.TestCase):
+    """Owner, 16 Dec 9:33: "draft an email to my dad..." searched mail for 25 s first, said the draft
+    was ready before draft_email ran, and the keychain gave up. A new email goes straight to a draft."""
+
+    def test_prompt(self):
+        import puffs_bridge
+        p = puffs_bridge.TOOLS_STYLE
+        self.assertIn("goes straight to draft_email in this round, with no mail_search first", p)
+        self.assertIn("otherwise leave 'to' out and say who it's for", p)
+        self.assertIn("Search mail only for a reply or when they refer to an email", p)
+        self.assertIn("never say a draft is ready or saved before draft_email has returned", p)
+        self.assertNotIn("find the person with mail_search by name", p)
+
+    def test_to_description(self):
+        d = next(t for t in puffs_tools.TOOL_DEFS if t["name"] == "draft_email")
+        self.assertIn("Never search just to fill this", d["input_schema"]["properties"]["to"]["description"])
 
 
 if __name__ == "__main__":

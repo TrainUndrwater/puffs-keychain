@@ -25,6 +25,8 @@
 #include "app.h"
 #include "nav.h"
 #include "audio.h"
+#include "haptic.h"
+#include "motion.h"
 
 #if CONFIG_PUFFS_TEST_HOOKS
 
@@ -251,6 +253,96 @@ bool test_command(const char *cmd, char *reply, size_t reply_n)
     if (sscanf(cmd, "show %23s", w) == 1) return nav_show(w);
     if (sscanf(cmd, "history %23s", w) == 1) { s_no_history = !strcmp(w, "off"); return true; }
     if (!strcmp(cmd, "reboot")) { esp_restart(); return true; }
+    // haptics (tests/device/run_haptic.py): info, play <name>, vibe <name>, strength <0-100>
+    if (!strcmp(cmd, "haptic info")) {
+        haptic_info_t h;
+        haptic_info(&h);
+        snprintf(reply, reply_n,
+                 "{\"present\":%d,\"sda\":%d,\"scl\":%d,\"rev\":%d,\"irq\":%d,\"cfg1\":%d,\"a1\":%d,"
+                 "\"a2\":%d,\"a3\":%d,\"v2i\":%d,\"per\":%d,\"played\":%d,\"faults\":%d,\"strength\":%d,"
+                 "\"res_per\":%d,\"res_meas\":%d,\"wm_stored\":%d,\"wm_plays\":%d,\"chip\":%d,\"limited\":%d,"
+                 "\"no_kick\":%d,\"vdd_mv\":%d,\"imp_mohm\":%d}",
+                 h.present, h.sda, h.scl, h.chip_rev, h.irq_event1, h.top_cfg1, h.actuator1, h.actuator2,
+                 h.actuator3, h.v2i_h << 8 | h.v2i_l, h.per_h << 7 | h.per_l, h.played, h.faults, haptic_strength(),
+                 h.res_per, h.res_meas, h.wm_stored, h.wm_plays, h.chip, h.limited, h.no_kick, h.vdd_mv, h.imp_mohm);
+        return true;
+    }
+    if (sscanf(cmd, "haptic play %23s", w) == 1) {
+        int id = haptic_find(w);
+        if (id < 0 || !haptic_present()) { snprintf(reply, reply_n, "{\"ok\":false}"); return false; }
+        haptic_info_t h0, h1;
+        haptic_info(&h0);
+        haptic_play((haptic_id_t)id);
+        bool done = haptic_wait_idle(3000);
+        haptic_info(&h1);
+        snprintf(reply, reply_n, "{\"ok\":%s,\"played\":%d,\"faults\":%d}", done ? "true" : "false",
+                 h1.played - h0.played, h1.faults - h0.faults);
+        return true;
+    }
+    if (sscanf(cmd, "haptic vibe %23s", w) == 1) {   // the IMU feels the buzz: buzz vs still
+        int id = haptic_find(w);
+        const haptic_pattern_t *p = haptic_pattern(id);
+        if (!p || !haptic_present()) { snprintf(reply, reply_n, "{\"ok\":false}"); return false; }
+        int ms = haptic_pattern_ms(p), ev0 = motion_event_count();
+        int still = motion_vibe_mg(ms);
+        haptic_play((haptic_id_t)id);
+        int buzz = motion_vibe_mg(ms);
+        haptic_wait_idle(3000);
+        vTaskDelay(pdMS_TO_TICKS(300));   // a late tap/raise from the buzz still counts
+        snprintf(reply, reply_n, "{\"ok\":true,\"still_mg\":%d,\"buzz_mg\":%d,\"imu_events\":%d}",
+                 still, buzz, motion_event_count() - ev0);
+        return true;
+    }
+    if (sscanf(cmd, "haptic strength %d", &a) == 1) { haptic_set_strength(a); return true; }
+    // the Haptics lab: "haptic lab <preset> [brake 0|1]" plays a preset as tuned (or with the brake
+    // forced on / off), waits, and says whether it ended with a fault bit
+    {
+        int idx, br = -1;
+        int got = sscanf(cmd, "haptic lab %d brake %d", &idx, &br);
+        if (got >= 1 && hl_preset(idx)) {
+            hl_tune_t t = haptic_lab_tune(idx);
+            if (br >= 0) t.brake = br;
+            hl_seq_t q;
+            hl_tune_apply(hl_preset(idx), &t, &q);
+            if (!haptic_present() || hl_check(&q)) { snprintf(reply, reply_n, "{\"ok\":false}"); return false; }
+            haptic_info_t h0, h1;
+            haptic_info(&h0);
+            haptic_play_seq(&q, hl_preset(idx)->name);
+            bool done = haptic_wait_idle(3000);
+            haptic_info(&h1);
+            snprintf(reply, reply_n, "{\"ok\":%s,\"name\":\"%s\",\"steps\":%d,\"brake\":%d,\"played\":%d,\"faults\":%d,\"irq\":%d}",
+                     done ? "true" : "false", hl_preset(idx)->name, q.n, t.brake, h1.played - h0.played,
+                     h1.faults - h0.faults, h1.irq_event1);
+            return true;
+        }
+    }
+    // "haptic trace <preset>": the IMU while a preset plays, for how a hit feels: the peak swing of
+    // |a| from the still level before it, and how long until the case is still again
+    {
+        int idx;
+        if (sscanf(cmd, "haptic trace %d", &idx) == 1 && hl_preset(idx)) {
+            static int16_t pre[40], tr[200];
+            hl_seq_t q;
+            haptic_lab_seq(idx, &q);
+            if (!haptic_present() || !motion_trace(pre, 40)) { snprintf(reply, reply_n, "{\"ok\":false}"); return false; }
+            haptic_play_seq(&q, hl_preset(idx)->name);
+            motion_trace(tr, 200);   // 400 ms from the start
+            int mean = 0, sd = 0;
+            for (int i = 0; i < 40; i++) mean += pre[i];
+            mean /= 40;
+            for (int i = 0; i < 40; i++) sd += abs(pre[i] - mean);
+            sd /= 40;
+            int thr = sd * 3 > 8 ? sd * 3 : 8, peak = 0, settle = 0;
+            for (int i = 0; i < 200; i++) {
+                int d = abs(tr[i] - mean);
+                if (d > peak) peak = d;
+                if (d > thr) settle = (i + 1) * 2;
+            }
+            snprintf(reply, reply_n, "{\"ok\":true,\"name\":\"%s\",\"ms\":%d,\"peak_mg\":%d,\"still_mg\":%d,\"settle_ms\":%d}",
+                     hl_preset(idx)->name, hl_seq_ms(&q), peak, sd, settle);
+            return true;
+        }
+    }
     snprintf(reply, reply_n, "{\"ok\":false,\"error\":\"unknown command\"}");
     return false;
 }

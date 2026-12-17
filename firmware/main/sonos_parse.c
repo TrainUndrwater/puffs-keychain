@@ -422,3 +422,14 @@ bool sd_group_settled(bool joining, const char *room_coord, const char *room_uui
     if (joining) return !strcmp(room_coord, music_coord);
     return !strcmp(room_coord, room_uuid);
 }
+
+int sp_vol_cap(int cap)
+{
+    if (cap <= 0 || cap > SONOS_VOL_MAX) return SONOS_VOL_MAX;
+    return cap;
+}
+int sp_vol_clamp(int v, int cap)
+{
+    int m = sp_vol_cap(cap);
+    return v < 0 ? 0 : v > m ? m : v;
+}

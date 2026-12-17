@@ -12,3 +12,32 @@ bool drag_settle_open(float start, float pos, float v_px_ms, float d);
 // list is already at its end (scroll_bottom <= 2), so an upward drag can't scroll it further.
 #define DRAG_HOME_STRIP_Y 400
 bool watch_swipe_ours(bool list, int scroll_bottom, int y);
+
+// Lists past their end (owner, 16 Dec 8:25 PM, "quick and rubbery"; card 9:08 PM): past the end the
+// list follows the finger at about half speed, stiffening (drag_rubber: d * (1 - 1/(x*0.55/d + 1)),
+// d = DRAG_RUBBER_D), and on letting go it springs back most of the way in ~120 ms, then eases the
+// rest (drag_rubber_back: 0..1 over DRAG_RUBBER_BACK_MS, ~80 % by 120 ms).
+#define DRAG_RUBBER_D       120.0f
+#define DRAG_RUBBER_BACK_MS 370
+float drag_rubber(float x);        // px shown for x px of finger past the end (x >= 0)
+float drag_rubber_raw(float shown);   // the inverse: finger px for px shown
+float drag_rubber_back(float t);   // t 0..1 -> 0..1, fast out, slow in
+
+// Pulling a sheet open (owner, 16 Dec 10:04 PM: "fast to respond, then a little stickier"): it follows
+// the finger 1:1 for the first quarter of its travel, then eases over a tenth of it to 0.6x the finger
+// (light resistance), with no kink. On letting go it settles on a critically damped spring
+// (DRAG_SHEET_RESPONSE s, damping 1): about 30 % of the way in 55 ms, then slowing, done in ~250 ms,
+// and a flick's speed is capped at DRAG_SHEET_VMAX px/ms so it never glides fast for long.
+#define DRAG_SHEET_KNEE     0.25f
+#define DRAG_SHEET_BLEND    0.10f
+#define DRAG_SHEET_SLOW     0.60f
+#define DRAG_SHEET_RESPONSE 0.32f
+#define DRAG_SHEET_DAMPING  1.00f
+#define DRAG_SHEET_VMAX     3.0f
+float drag_sheet_follow(float x, float d);   // sheet px for x px of finger from closed (x >= 0)
+
+// A tap, not a drag: the finger ended within DRAG_TAP_SLOP px of where it went down. LVGL still sends
+// CLICKED after a hand-made drag (a chat pull from the alerts badge, a pal swipe, a card swipe, a volume
+// drag: only its own scrolls cancel it), so the tap Click asks this first (16 Dec 10:25 PM)
+#define DRAG_TAP_SLOP 14
+bool drag_is_tap(int dx, int dy);

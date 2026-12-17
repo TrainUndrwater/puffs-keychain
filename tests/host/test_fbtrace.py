@@ -141,3 +141,21 @@ class DrawerPill(unittest.TestCase):
         n = (FW / "nav.c").read_text()
         self.assertIn("lv_obj_set_size(s_apps_grid, 466, 466);", n)
         self.assertIn("#define CHAT_LIST_H  466", n)
+
+
+class ChatScrollEndColours(unittest.TestCase):
+    """Owner, 16 Dec 9:52: chat's bottom strip stale again; the colours before and after the repaint go to the log."""
+    def test_logged(self):
+        nav = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "nav.c").read_text()
+        self.assertIn('fbtrace_rgb_log("chat scroll end, before the repaint");', nav)
+        self.assertIn('fbtrace_rgb_log("chat scroll end, after the repaint");', nav)
+        self.assertIn("lv_timer_create(chat_after_repaint, 150, NULL);", nav)
+        self.assertIn("bool log = lv_tick_elaps(said) >= 1000;", nav)   # not every scripted step
+
+
+class BottomWindowsLogged(unittest.TestCase):
+    """Bottom-strip hunt, 16 Dec: the panel windows reaching rows 440-465 go to the log at chat scroll end."""
+    def test_logged(self):
+        fw = Path(__file__).resolve().parents[2] / "firmware" / "main"
+        self.assertIn('flushwatch_bottom_log("chat scroll end");', (fw / "nav.c").read_text())
+        self.assertIn("if (lvgl && y2 > 440) s_bot[s_bot_n++ & 7]", (fw / "flushwatch.c").read_text())

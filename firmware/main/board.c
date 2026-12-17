@@ -6,6 +6,13 @@
 #include "esp_timer.h"
 #include "driver/gpio.h"
 #include "board.h"
+#include "flushwatch.h"
+// 16 Dec: turning the panel (MADCTL MV) is what left the stale band at the bottom of the glass.
+// A build folder made before that day keeps the old choice in its sdkconfig and silently brings the
+// band back (6 PM flash, build/m11n). Stop such a build here: use a fresh folder or set ROTATION_0.
+#if CONFIG_PUFFS_ROTATION != 0 && !defined(CONFIG_PUFFS_ALLOW_PANEL_TURN)
+#error "CONFIG_PUFFS_ROTATION is not 0: this build folder's sdkconfig predates the upright panel (16 Dec). Build in a fresh folder (e.g. idf.py -B build/mem) or set CONFIG_PUFFS_ROTATION_0=y."
+#endif
 #include "freertos/task.h"
 #include "bsp/esp-bsp.h"
 #include "esp_log.h"
@@ -90,7 +97,8 @@ bool board_margin_dirty(void) { return s_margin_dirty; }
 
 static uint16_t *s_edge;        // LVGL's rows 0 and 465 as last flushed (PSRAM), 2 x 466
 static uint16_t *s_mbuf[2];     // panel-ready 2-row windows: [0] from row 0, [1] from row 465
-static margin_sched_t s_sched;   // a changed edge row is written within 100 ms, never dropped
+static margin_sched_t s_sched;
+static bool s_edge_changed;      // an edge row changed in this frame   // a changed edge row is written within 100 ms, never dropped
 
 #if CONFIG_PUFFS_MARGIN_PROBE
 static bool s_probe = true;
@@ -101,6 +109,9 @@ static void margins_write(void)   // display lock held, or from the LVGL task's 
 {
     if (!s_rot_panel) return;
     s_margin_dirty = false;
+#if !CONFIG_PUFFS_MARGIN_COPY
+    if (!s_probe) return;   // bottom-band test (16 Dec): black from boot only, never rewritten
+#endif
     margin_written(&s_sched, esp_timer_get_time());
     for (int k = 0; k < 2; k++) {
         if (!s_mbuf[k]) s_mbuf[k] = heap_caps_calloc(466 * 2, 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
@@ -130,7 +141,11 @@ static void margins_write(void)   // display lock held, or from the LVGL task's 
         if (s_probe && probe && k >= 0) px = probe + k * 466 * 2;
         esp_lcd_panel_draw_bitmap(s_rot_panel, 0, y, 466, y + 2, px);
     }
-    esp_lcd_panel_disp_on_off(s_rot_panel, true);   // waits for the writes above: the buffers are reused
+    // wait for the writes above (the buffers are reused) with a NOP, not DISPON: a display-on
+    // here was followed at once by the next strip's window, and the bottom band went stale
+    // whenever that was the frame's last strip (16 Dec: owner photos, log showed it sent)
+    if (s_lcd_io) esp_lcd_panel_io_tx_param(s_lcd_io, (0x02u << 24) | (0x00u << 8), NULL, 0);
+    else esp_lcd_panel_disp_on_off(s_rot_panel, true);
     esp_lcd_panel_set_gap(s_rot_panel, 0, g);
 }
 
@@ -161,7 +176,17 @@ static void edge_flush_cb(lv_event_t *e)
         size_t n = (size_t)(x2 - x1 + 1) * 2;
         if (memcmp(dst, src, n)) { memcpy(dst, src, n); changed = true; }
     }
-    if (changed && margin_on_change(&s_sched, esp_timer_get_time())) margins_write();
+    if (changed) s_edge_changed = true;   // written once the frame is sent (edge_frame_end_cb), never mid-frame
+}
+
+// the frame's last strip is queued: now the margins may follow it (16 Dec: writing them from
+// inside the last strip's flush, between LVGL's windows, left the bottom band stale)
+static void edge_frame_end_cb(lv_event_t *e)
+{
+    (void)e;
+    if (!s_edge_changed) return;
+    s_edge_changed = false;
+    if (margin_on_change(&s_sched, esp_timer_get_time())) margins_write();
 }
 
 // the trailing write: a change that came inside the 100 ms gap goes out once it has passed
@@ -225,7 +250,30 @@ static void rotate_panel(esp_lcd_panel_handle_t panel)
     if (e == ESP_OK) ESP_LOGI(TAG, "screen turned %d degrees (row gap %d)", CONFIG_PUFFS_ROTATION, CONFIG_PUFFS_ROTATION_ROW_GAP);
     else ESP_LOGE(TAG, "screen rotation failed: %s", esp_err_to_name(e));
 }
+#else
+// upright (as Waveshare and Meta's gadget SDK run it): no unwritten margin rows to manage
+void board_margin_light(bool light) { (void)light; }
+bool board_margin_dirty(void) { return false; }
+void board_margin_probe(bool on) { (void)on; }
+void board_margin_probe_show(void) {}
 #endif
+
+void board_set_rotation(int quarters)
+{
+#if CONFIG_PUFFS_ROTATION == 0
+    quarters &= 3;
+    if (!bsp_display_lock(200)) return;
+    lv_display_t *d = lv_display_get_default();
+    if (d && (int)lv_display_get_rotation(d) != quarters) {
+        lv_display_set_rotation(d, (lv_display_rotation_t)quarters);
+        lv_obj_invalidate(lv_layer_top());
+        ESP_LOGI(TAG, "picture turned to %d degrees (panel upright)", quarters * 90);
+    }
+    bsp_display_unlock();
+#else
+    (void)quarters;
+#endif
+}
 
 // The BSP puts LVGL's two 50-line draw buffers in PSRAM. Those aren't
 // aligned for DMA, so every strip is first copied into internal RAM before
@@ -244,6 +292,28 @@ static void round_even(lv_area_t *a, void *ud)
     a->y1 &= ~1;
     a->x2 |= 1;
     a->y2 |= 1;
+}
+
+// Bottom-band test c (16 Dec): once the screen has been still for 60 ms after a frame, the
+// bottom strip is drawn once more. If the stale band goes away, it was a tear left on the glass
+// by the frame's last strip meeting the panel's scan, not a write the panel lost.
+static int64_t s_settle_at;     // when the last frame finished (0: nothing to redo)
+static bool s_settle_self;      // the frame now being drawn is our own redo
+static void settle_frame_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_settle_self) { s_settle_self = false; s_settle_at = 0; return; }
+    s_settle_at = esp_timer_get_time();
+}
+static void settle_tick_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (!s_settle_at || esp_timer_get_time() - s_settle_at < 60000) return;
+    s_settle_at = 0;
+    s_settle_self = true;
+    lv_area_t a = { 0, 432, 465, 465 };
+    lv_obj_invalidate_area(lv_screen_active(), &a);
+    lv_obj_invalidate_area(lv_layer_top(), &a);
 }
 
 lv_display_t *__real_esp_lv_adapter_register_display(const esp_lv_adapter_display_config_t *cfg);
@@ -329,6 +399,11 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
     // 22 fps, but left a doubled strip of the pal's coat at the bottom of the
     // glass, 10 Dec: back to two.)
     fast.profile.buffer_height = CONFIG_PUFFS_LCD_BUF_LINES;
+#if CONFIG_PUFFS_ROTATION == 0
+    // the picture is turned in flushwatch.c into a strip-sized internal buffer, which works as LVGL's
+    // second buffer: LVGL keeps one (16 Dec, chat scroll 59 ms a frame with two and small pieces)
+    if ((CONFIG_PUFFS_ROTATE_START & 1) && flushwatch_rot_init()) fast.profile.require_double_buffer = false;
+#endif
 #if CONFIG_PUFFS_LCD_BUF_SINGLE
     fast.profile.require_double_buffer = false;   // an experiment (perf/30fps): one strip twice as tall in the same RAM
 #endif
@@ -375,8 +450,13 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
         d = __real_esp_lv_adapter_register_display(cfg);
     }
     if (d) ESP_LOGI(TAG, "even-aligned redraws: %s", esp_err_to_name(esp_lv_adapter_set_area_rounder_cb(d, round_even, NULL)));
+#if CONFIG_PUFFS_ROTATION == 0
+    if (d) lv_display_set_rotation(d, (lv_display_rotation_t)CONFIG_PUFFS_ROTATE_START);   // before the first frame
+#endif
 #if CONFIG_PUFFS_ROTATION != 0
     if (d) lv_display_add_event_cb(d, edge_flush_cb, LV_EVENT_FLUSH_START, NULL);   // the margins follow the edge rows
+    if (d) lv_display_add_event_cb(d, edge_frame_end_cb, LV_EVENT_REFR_READY, NULL);
+    if (d) { lv_display_add_event_cb(d, settle_frame_cb, LV_EVENT_REFR_READY, NULL); lv_timer_create(settle_tick_cb, 20, NULL); }
     if (d) margin_timers_start(d);   // the trailing write
 #endif
     return d;

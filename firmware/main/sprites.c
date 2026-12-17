@@ -23,6 +23,7 @@
 #include "pals_logic.h"
 #include "watch.h"
 #include "nav.h"
+#include "micro_anim.h"
 
 static const char *TAG = "sprites";
 // Card reads go through a small internal DMA buffer (multi-sector reads).
@@ -329,20 +330,31 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 // Listening (iOS redesign 02, owner approved 12 Dec 10:12 PM): a slim purple band on the rim
 // running the full 10 to 2 o'clock across the top, round ends, 25 short white equaliser bars
 // inside it with their own shadows, and the soft drop shadow under the band. Still the only
-// listening signal. Everything is plain pixel writes; the bars stay inside the band, so
-// repainting the band each frame wipes the old bars.
+// listening signal. Everything is plain pixel writes.
 // (was, 9 Dec: a 54 px band at the top right, 22..72 degrees, seven fat dots)
+// Without the background (person, 17 Dec, micro-animation #10): no band and no shadow any more,
+// the 25 bars alone, in the system purple, straight on black. They unfurl from 12 o'clock to
+// their full span with a slight overshoot when listening starts (~260 ms) and pull back in to
+// 12 o'clock when it stops (~200 ms). V_BAND stays as the strip the bars live in.
 #define V_A0      (30.0f * (float)M_PI / 180.0f)    // 2 o'clock
 #define V_A1      (150.0f * (float)M_PI / 180.0f)   // 10 o'clock
-#define V_BAND    30        // band width, px (mockup 02: 30 px)
-#define V_INSET   4         // outer edge, px in from the glass (the band's middle on r 214)
+#define V_BAND    40        // the strip the bars live in, px (was 30; 17 Dec 7:05 PM: "taller and thicker")
+#define V_INSET   0         // its outer edge on the glass's edge (was 4: the bars reach 0.5 px from it)
 #define V_BARS    13        // level history (the newest drives the bars)
 #define V_FAT     25        // short equaliser bars across the band
-#define V_BAR_EDGE 1.0f     // px the bars keep inside the band (was 2)
+#define V_BAR_EDGE 0.5f     // px the bars keep inside the strip (was 2, then 1)
+#define V_BAR_W    7.5f     // bar width, px, round ends (was 5; 1.5x, 17 Dec 7:05 PM)
+#define V_BAR_MIN  14.0f    // a quiet bar's length, px, round ends included (was a 5 x 6 dot)
+#define V_ROW_Y    40.0f    // the status row's top on home (avatar.c: the % and the 48 px badge, y 40..88)
+#define V_ROW_HALF 71.0f    // its half-width with the badge (130 px) and a bar's round end: bars above it
+                            // stop at y 40 so the longer bars never touch the % or the badge
 #define V_BAR_GAIN 1.3f     // the voice lifts the bars 30% more (owner, 13 Dec 2:20 PM)
 #define V_BAR_SPAN (108.0f * (float)M_PI / 180.0f)   // the bars run 54 degrees either side of 12
 #define V_MIC_K   1.08f     // (the mic glyph, still used by buttons)
 static volatile bool s_voice_on;
+static float s_vo_span = 1;              // how far the bars have unfurled (micro_anim.h, #10)
+static int64_t s_vo_on_us, s_vo_off_us;  // when listening started / stopped (0: not retracting)
+static float s_vo_span_off;              // the span when it stopped: the retract starts there
 static uint8_t s_vhist[V_BARS];          // newest first, 0..255
 static volatile int s_vhead;
 
@@ -405,35 +417,11 @@ void sprites_mic_glyph_render(uint16_t *rgb, uint8_t *alpha, int size, float sca
     vmic_s(&t, size / 2.0f, size / 2.0f + scale, 0xFFFF, scale);
 }
 
-// the purple band with its round ends: the annulus between ri and R, cut to the angles
-// V_A0..V_A1 (up is positive), row by row; across the top it is one span, lower down two
-static void voice_band(const vtarget_t *t, float cx, float cy, float R, uint16_t purple)
-{
-    float ri = R - V_BAND, rm = R - V_BAND / 2.0f;
-    float t0 = tanf(V_A0), t1 = tanf(V_A1);   // t1 < 0: the left end
-    for (int y = (int)(cy - R); y < (int)(cy - ri * sinf(V_A0)) + 1; y++) {
-        float dy = cy - (y + 0.5f);   // up is positive
-        if (dy <= 0 || dy > R) continue;
-        float xo = sqrtf(R * R - dy * dy);
-        float xi = dy < ri ? sqrtf(ri * ri - dy * dy) : 0;
-        float lo = dy / t1, hi = dy / t0;   // inside the angle range: lo <= x <= hi
-        float a0 = fmaxf(-xo, lo), a1 = fminf(-xi, hi), b0 = fmaxf(xi, lo), b1 = fminf(xo, hi);
-        if (xi == 0 && a1 >= b0) { a1 = b1; b0 = b1; }   // one span across the top
-        if (a0 < a1) vput_span(t, y, (int)lroundf(cx + a0), (int)lroundf(cx + a1), purple);
-        if (b0 < b1) vput_span(t, y, (int)lroundf(cx + b0), (int)lroundf(cx + b1), purple);
-    }
-    // round ends
-    vdisc(t, cx + rm * cosf(V_A0), cy - rm * sinf(V_A0), V_BAND / 2.0f, purple);
-    vdisc(t, cx + rm * cosf(V_A1), cy - rm * sinf(V_A1), V_BAND / 2.0f, purple);
-}
-
 // cx, cy, R: the circle in the target's own pixels (R = outer edge of the band)
 static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
 {
     uint16_t purple = lv_color_to_u16(lv_color_hex(SPRITES_VOICE_RGB));
-    uint16_t white = 0xFFFF;
     float ri = R - V_BAND, rm = R - V_BAND / 2.0f;
-    voice_band(t, cx, cy, R, purple);
     // short radial bars inside the band, each a spring chasing the voice level with its
     // own weight (the mockup's resting shape: low at the ends, tallest near the middle).
     // Calm, as since 10 Dec (owner: "a bit extreme and super reactive"): the level goes
@@ -449,7 +437,7 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     float raw = s_vhist[s_vhead] / 255.0f;
     env += (raw - env) * (1.0f - expf(-dt / (raw > env ? 0.06f : 0.20f)));
     float lvl = env;
-    float bar_r = 2.5f;                                   // 5 px wide, round ends
+    float bar_r = V_BAR_W / 2.0f;                         // round ends
     float bar_hl[V_FAT];
     // taller (owner, 13 Dec 2:20 PM: "equalizer bars need to be taller"): 1 px from the band's
     // edge (was 2) and the voice lifts them 30% more of the way
@@ -465,30 +453,35 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
             pos[i] += vel[i] * h;
         }
         float p = pos[i] < 0 ? 0 : pos[i] > 1.15f ? 1.15f : pos[i];
-        bar_hl[i] = 0.5f + p * (maxhl - 0.5f) / 1.15f;   // a dot at rest, up to the band's edge
+        float minhl = V_BAR_MIN / 2.0f - bar_r;            // a short bar at rest, up to the strip's edge
+        bar_hl[i] = minhl + p * (maxhl - minhl) / 1.15f;
     }
-    // the bars; no shadow of their own (owner, 13 Dec: one soft shadow under the whole arc, below)
+    // the bars, purple on black (17 Dec: no band, no shadow), spread over s_vo_span of their
+    // span either side of 12 o'clock (0: all at 12, 1: 10 to 2, a little more while it overshoots)
     for (int i = 0; i < V_FAT; i++) {
-        float a = (float)M_PI / 2 + V_BAR_SPAN / 2 - V_BAR_SPAN * i / (V_FAT - 1.0f);   // left to right
+        float a = (float)M_PI / 2 + (V_BAR_SPAN / 2 - V_BAR_SPAN * i / (V_FAT - 1.0f)) * s_vo_span;   // left to right
         float ca = cosf(a), sa = sinf(a), hl = bar_hl[i];
-        // keep every dot of the bar at least V_BAR_EDGE px inside the purple band
+        // keep every dot of the bar at least V_BAR_EDGE px inside the strip, and above the
+        // status row where it would reach it (the inner end's lowest point on y V_ROW_Y)
         float rlo = ri + bar_r + V_BAR_EDGE, rhi = R - bar_r - V_BAR_EDGE;
-        for (float r = rm - hl; r <= rm + hl; r += 1.0f) {
-            float rr = r < rlo ? rlo : r > rhi ? rhi : r;
-            vdisc(t, cx + rr * ca, cy - rr * sa, bar_r, white);
-        }
+        if (fabsf(rlo * ca) < V_ROW_HALF && sa > 0.1f) rlo = fmaxf(rlo, (233.0f - V_ROW_Y + bar_r) / sa);
+        float r0 = fmaxf(rm - hl, rlo), r1 = fminf(rm + hl, rhi);
+        if (r1 < r0) r0 = r1 = rhi;   // squeezed out: a dot at the rim
+        for (float r = r0; r <= r1 + 0.01f; r += 1.0f) vdisc(t, cx + r * ca, cy - r * sa, bar_r, purple);
+        vdisc(t, cx + r1 * ca, cy - r1 * sa, bar_r, purple);   // the outer end exactly
     }
     // no mic badge any more: the arc alone says it's listening (owner, 9 Dec, layout B)
     (void)vmic;
 }
 
 // The arc as one image on the top layer, across the top of the rim, redrawn ~30 times a
-// second while listening. 446 x 172 RGB565A8 (~225 KB in PSRAM, was 218 x 222, ~142 KB):
-// the band reaches y 141 at its round ends; the wide soft shadow (13 Dec) ~2 sigma past it.
-#define VO_X 10
+// second while listening. 398 x 134 RGB565A8 (~156 KB in PSRAM; was 394 x 132 with the thinner
+// bars, 446 x 172 with the band and its shadow): the bars' lowest dots reach y ~132 and their
+// outer ends x ~36 even at the unfurl's ~6% overshoot.
+#define VO_X 34
 #define VO_Y 0
 #define VO_W (466 - 2 * VO_X)
-#define VO_H 172
+#define VO_H 134
 static lv_obj_t *s_vo;
 static uint8_t *s_vo_buf;
 static lv_image_dsc_t s_vo_dsc;
@@ -501,10 +494,15 @@ static void voice_tick(lv_timer_t *tm)
     // home and Chat; drafts and cards have their own pulsing mic at the bottom
     // and never Watching's own listening: swiping home from a draft mid-answer
     // flashed the arc for a moment (owner, 9 Dec)
-    if (!s_voice_on || watch_active() || watch_listening() || !(nav_on_home() || nav_chat_open())) {
+    int64_t now = esp_timer_get_time();
+    int off_ms = s_vo_off_us ? (int)((now - s_vo_off_us) / 1000) : MA_RETRACT_MS;
+    bool retracting = !s_voice_on && off_ms < MA_RETRACT_MS;   // pulling back in after it stopped
+    if ((!s_voice_on && !retracting) || watch_active() || watch_listening() || !(nav_on_home() || nav_chat_open())) {
         if (!lv_obj_has_flag(s_vo, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(s_vo, LV_OBJ_FLAG_HIDDEN);
+        if (!retracting) s_vo_off_us = 0;
         return;
     }
+    s_vo_span = s_voice_on ? ma_unfurl((int)((now - s_vo_on_us) / 1000)) : s_vo_span_off * ma_retract(off_ms);
     sprites_voice_render((uint16_t *)s_vo_buf, s_vo_buf + VO_W * VO_H * 2, VO_W, VO_H, VO_X, VO_Y);
     lv_obj_remove_flag(s_vo, LV_OBJ_FLAG_HIDDEN);
     lv_obj_invalidate(s_vo);
@@ -604,76 +602,17 @@ void sprites_set_voice(bool on)
     if (s_voice_on == on) return;
     if (!on) s_ov_reset = true;   // next frames clear whole rows (both buffers)
     else memset(s_vhist, 0, sizeof(s_vhist));
+    // #10: unfurl from 12 o'clock on, pull back in from wherever it got to on off
+    if (on) { s_vo_on_us = esp_timer_get_time(); s_vo_off_us = 0; s_vo_span = 0; }
+    else { s_vo_off_us = esp_timer_get_time(); s_vo_span_off = s_vo_span; }
     s_voice_on = on;
 }
 
-// A soft drop shadow under the arc, so it reads as floating over the bubbles
-// and the pal (owner, 10 Dec, mockup arc-shadow-v2): black at 70%, 3 px left
-// and 6 px down, blurred ~5 px. Worked out once per size as an alpha mask;
-// each frame only copies it in under the band (no blur while drawing).
-// Stronger since 11 Dec 6:33 ("drop shadow underneath equalizer": it was there but
-// hard to see): 10 px down, 85%, a little softer. On pure black it can't show; over
-// the pal it does.
-// Owner, 13 Dec (sheet #42): one soft shadow behind the whole arc, wide enough to see past
-// its edges over the pal: blurred wider (8 px boxes, ~9 px Gaussian) and lifted 1.6x so the halo
-// reaches ~14 px out instead of fading inside 5. Still made once; each frame only copies it.
-#define V_SH_DX   (-3)
-#define V_SH_DY   8
-#define V_SH_R    8      // box blur radius; three passes
-#define V_SH_GAIN 1.6f   // the blurred edge, lifted
-#define V_SH_OPA  0.45f  // the most it gets (the middle, under the band); half since 13 Dec 2:20 PM ("too harsh")
-static uint8_t *s_sh;   // w * h alpha
-static int s_sh_w, s_sh_h, s_sh_ox, s_sh_oy;
-
-static void box_pass(uint8_t *a, uint8_t *tmp, int w, int h, int r)
-{
-    for (int y = 0; y < h; y++) {   // across
-        uint8_t *row = a + (size_t)y * w;
-        int sum = 0;
-        for (int x = -r; x <= r; x++) sum += row[x < 0 ? 0 : x >= w ? w - 1 : x];
-        for (int x = 0; x < w; x++) {
-            tmp[(size_t)y * w + x] = (uint8_t)(sum / (2 * r + 1));
-            int xa = x + r + 1, xr = x - r;
-            sum += row[xa >= w ? w - 1 : xa] - row[xr < 0 ? 0 : xr];
-        }
-    }
-    for (int x = 0; x < w; x++) {   // down
-        int sum = 0;
-        for (int y = -r; y <= r; y++) sum += tmp[(size_t)(y < 0 ? 0 : y >= h ? h - 1 : y) * w + x];
-        for (int y = 0; y < h; y++) {
-            a[(size_t)y * w + x] = (uint8_t)(sum / (2 * r + 1));
-            int ya = y + r + 1, yr = y - r;
-            sum += tmp[(size_t)(ya >= h ? h - 1 : ya) * w + x] - tmp[(size_t)(yr < 0 ? 0 : yr) * w + x];
-        }
-    }
-}
-
-static void shadow_make(int w, int h, int ox, int oy)
-{
-    heap_caps_free(s_sh);
-    s_sh = heap_caps_calloc(1, (size_t)w * h, MALLOC_CAP_SPIRAM);
-    uint8_t *tmp = heap_caps_malloc((size_t)w * h, MALLOC_CAP_SPIRAM);
-    uint16_t *px = heap_caps_malloc((size_t)w * h * 2, MALLOC_CAP_SPIRAM);
-    if (!s_sh || !tmp || !px) { heap_caps_free(s_sh); s_sh = NULL; heap_caps_free(tmp); heap_caps_free(px); return; }
-    vtarget_t t = { px, s_sh, w, h };
-    voice_band(&t, 233.0f - ox + V_SH_DX, 233.0f - oy + V_SH_DY, 233.0f - V_INSET, 0);
-    for (int i = 0; i < 3; i++) box_pass(s_sh, tmp, w, h, V_SH_R);
-    for (size_t i = 0; i < (size_t)w * h; i++) {
-        float a = s_sh[i] * V_SH_GAIN;
-        s_sh[i] = (uint8_t)(a > 255.0f * V_SH_OPA ? 255.0f * V_SH_OPA : a);
-    }
-    heap_caps_free(tmp);
-    heap_caps_free(px);
-    s_sh_w = w; s_sh_h = h; s_sh_ox = ox; s_sh_oy = oy;
-}
-
+// (no shadow any more, 17 Dec: the bars sit straight on black; it was a blurred band under the
+// arc, made once per size, 10..13 Dec)
 void sprites_voice_render(uint16_t *rgb, uint8_t *alpha, int w, int h, int ox, int oy)
 {
-    if (!s_sh || s_sh_w != w || s_sh_h != h || s_sh_ox != ox || s_sh_oy != oy) shadow_make(w, h, ox, oy);
-    if (s_sh) {   // the shadow first (black, its own alpha); the band covers its middle
-        memset(rgb, 0, (size_t)w * h * 2);
-        memcpy(alpha, s_sh, (size_t)w * h);
-    } else memset(alpha, 0, (size_t)w * h);
+    memset(alpha, 0, (size_t)w * h);   // clear: only the bars show
     vtarget_t t = { rgb, alpha, w, h };
     voice_draw(&t, 233.0f - ox, 233.0f - oy, 233.0f - V_INSET);
 }
@@ -778,10 +717,56 @@ static void spans_full(int slot)   // the next unpack into this buffer clears wh
     for (int y = 0; s_span[slot] && y < s_h; y++) { s_span[slot][2 * y] = 0; s_span[slot][2 * y + 1] = s_w; }
 }
 
+// Redraw only what moved (16 Dec, speed): the pal's frames are full-screen pictures, and handing
+// LVGL a new one redrew the whole screen every frame (home 14 fps while the pal moves, 32 still).
+// The frame on screen is in the other buffer, so the rows that differ between the two give the box
+// to redraw; outside a row's span both buffers are black, so comparing the spans' union is exact.
+// The image keeps one descriptor (s_live) whose pixels are swapped in place: lv_image_set_src
+// always redraws all of it. Anything unusual (scaled, another picture shown, first frame) redraws all.
+static lv_image_dsc_t s_live;
+static int s_live_slot = -1;
+
+static bool changed_box(int slot, lv_area_t *box)   // false: nothing changed
+{
+    const uint16_t *nw = (const uint16_t *)s_buf[slot], *od = (const uint16_t *)s_buf[slot ^ 1];
+    const uint16_t *sn = s_span[slot], *so = s_span[slot ^ 1];
+    int x0 = s_w, x1 = 0, y0 = s_h, y1 = -1;
+    for (int y = 0; y < s_h; y++) {
+        int a0 = sn[2 * y], a1 = sn[2 * y + 1], b0 = so[2 * y], b1 = so[2 * y + 1];
+        if (a1 <= a0 && b1 <= b0) continue;   // black in both
+        int u0 = a1 <= a0 ? b0 : b1 <= b0 ? a0 : (a0 < b0 ? a0 : b0);
+        int u1 = a1 <= a0 ? b1 : b1 <= b0 ? a1 : (a1 > b1 ? a1 : b1);
+        size_t r = (size_t)y * s_w;
+        if (a0 == b0 && a1 == b1 && !memcmp(nw + r + u0, od + r + u0, (size_t)(u1 - u0) * 2)) continue;
+        if (u0 < x0) x0 = u0;
+        if (u1 > x1) x1 = u1;
+        if (y0 > y) y0 = y;
+        y1 = y;
+    }
+    if (y1 < 0) return false;
+    *box = (lv_area_t){ x0, y0, x1 - 1, y1 };
+    return true;
+}
+
 static void show_slot(int slot)
 {
-    lv_image_set_src(s_img, &s_dsc[slot]);
-    lv_obj_invalidate(s_img);
+    lv_area_t a, box;
+    lv_obj_get_coords(s_img, &a);
+    bool part = s_live_slot == (slot ^ 1) && lv_image_get_src(s_img) == &s_live && s_span[0] && s_span[1] &&
+                s_live.header.w == s_w && s_live.header.h == s_h && lv_area_get_width(&a) == s_w &&
+                lv_area_get_height(&a) == s_h && lv_image_get_scale_x(s_img) == LV_SCALE_NONE &&
+                lv_image_get_scale_y(s_img) == LV_SCALE_NONE && lv_image_get_rotation(s_img) == 0;
+    s_live = s_dsc[slot];   // the same descriptor, this buffer's pixels
+    s_live_slot = slot;
+    if (part) {
+        if (changed_box(slot, &box)) {
+            lv_area_move(&box, a.x1, a.y1);
+            lv_obj_invalidate_area(s_img, &box);
+        }
+    } else {
+        lv_image_set_src(s_img, &s_live);
+        lv_obj_invalidate(s_img);
+    }
     // mirrors: ask the parent (an image with no picture yet has no size, so it never looks visible)
     for (int m = 0; m < 2; m++)
         if (s_mirror[m] && lv_obj_is_visible(lv_obj_get_parent(s_mirror[m]))) lv_image_set_src(s_mirror[m], &s_dsc[slot]);

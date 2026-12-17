@@ -16,3 +16,8 @@
 esp_err_t motion_start(void);
 // Before deep sleep: only a real pick-up (or a double-tap) should wake it.
 void motion_prepare_sleep(void);
+
+// for the haptic device test
+int motion_event_count(void);   // raises and double-taps posted since boot
+int motion_vibe_mg(int ms);     // case shake over ms: spread of |a| in mg (-1 without the IMU)
+int motion_trace(int16_t *mg, int n);   // |a| in mg every 2 ms, n samples (0 without the IMU)

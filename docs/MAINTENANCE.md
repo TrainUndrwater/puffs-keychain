@@ -123,10 +123,45 @@ Untested on the glass (the owner was asleep):
 
 Waiting on the owner: `tools/bridge.sh restart` (92 px art, Music fixes).
 
+## Stale bottom band: what is ruled out (16 Dec, f965d35)
+
+Symptom: on the glass, the band of the frame's last LVGL strip (rows 432-465 at 36-line strips, 456-465 at 24) shows old pixels or other screens' pixels, cut by a hard line; it follows the last strip's height. The log (flushwatch_bottom_log, fbtrace) shows that strip sent with the right colours, accepted, and its done-callback seen, every time.
+
+Ruled out, each by the owner's eyes on the glass:
+- the margin rows' writes inside the last strip's flush, and DISPON as a wait (df4b4e2)
+- any runtime margin write at all (f0d16a4: black from boot only)
+- a tear: a redraw of the bottom strip 60 ms after the screen goes still did not clear it (e2e3c50); a tear lasts one refresh anyway
+- the 80 MHz panel link (40 MHz in f965d35)
+- panel commands (brightness, idle) landing mid-transfer (f965d35: they wait for the last strip; 0 waits seen)
+- the window ending at controller row 473 (f965d35: it ends at 475)
+- window parity: every window is even-aligned (round_even), the gap 8 keeps it, CASET/RASET checked from the driver
+- SPI bus set up on another core than the LVGL task (both core 0)
+
+Ready, not flashed: CONFIG_PUFFS_SPLIT_LAST_STRIP (config/test-split-last.cfg), and the screen upright as Meta runs it (config/test-rotation0.cfg). Every Meta measurement is for an upright screen; ours is turned 90 degrees with MADCTL MV, the one display difference left. The display rewrite from Meta's findings (docs/research/muse-sdk-compare.md) is owned by its own thread.
+
+## Speed work: one quick measure per change (owner, 16 Dec 11:17)
+
+One quick measurement per change (chat scroll and home, one run). If it is meaningfully faster
+(about 9% is the heuristic, judgement not a hard bar) and stable (boots, no crash, internal RAM
+low point at 15 KB or more), keep it, flash it and move to the next lever; if not, drop it and
+move on. No variant sweeps, reruns or full suites unless the owner asks. A gain that further
+tries can't beat is shipped as the best for now. An idle core is a lead to measure, not a gain
+to promise (two draw units measured slower, 16 Dec).
+
 ## Flash changelog
 
 | When | Commit | What changed | Tests |
 |---|---|---|---|
+| 16 Dec 10:25 PM | anim/micro (this commit), not flashed here | Action animations (person, 17 Dec 06:13: 1, 2, 9; E and G added by the coordinator's brief): every green answer pill squishes, its word fades, a white tick draws, it bounces; every red one does the same with an X and a two-shake shake-off; Draft reply carries an envelope whose flap shuts with a tick seal, Snooze an alarm clock that rattles and lets one z drift up (their words stay); a to-do's Done ticks off its bubble (checkbox fills green, a line across, grey text). All inside the pill or the bubble; the tap's action fires at once; Click on every tap, Success on Done in Silent | preflash passed; compiled from build/mem's sdkconfig (2,793,648 bytes) |
+| 16 Dec 7:15 PM | anim/micro (this commit), not flashed here | Listening arc bars taller and thicker (person, 7:05 PM: "kind of hard to see"): 7.5 px wide (was 5), quiet 14 px (was a 6 px dot), loud up to ~39 px (was 28), out to the glass's edge; bars over the status row stop at y 40 so they never touch the % or the badge | preflash passed (586 host); compiled from build/mem's sdkconfig (2,777,024 bytes); arc buffer 398 x 134, 156 KB PSRAM (was 152) |
+| 16 Dec 6:40 PM | anim/micro (this commit), not flashed here | Micro-animations #2, #3, #4, #5, #10 (person, 17 Dec): Added! tick + confetti when the Mac did something (bridge sends `added` in the R frame: needs `tools/bridge.sh restart`), Nope shake on a failed ask, bolt pop + ring on USB in, squishy Settings switches, listening arc unfurls / retracts with no band or shadow (bars purple on black). One-shot each, Silent rule as the answer buzz (Success, Failure only in Silent; Tap, Click always) | preflash passed in the worktree (host 546, companion); compiled from build/mem's sdkconfig (2,771,328 bytes, on top of 6644363); arc overlay 225 + 75 KB PSRAM -> 152 KB. Flash and boot numbers: the haptics thread, after merging |
+| 16 Dec 4:20 PM | dev (chat speed + swipe commit) (app only) | Turned picture: one strip-sized internal buffer, sent as one window, LVGL freed at once (one LVGL draw buffer); swipe down opens the chat from 40 px; includes 8513019 album-art logging | preflash passed (gated); chat scroll v0 59 -> 44.7 ms (14 -> 18 fps), v1 31 -> 21.5 ms (27 -> 37 fps); boot clean, 50 FPS, internal RAM lowest 27 KB (was 17). Two perf-serial flashes before it (4:00-4:15 PM); one went out stale after a build error (the chain checked grep, not the build: a build script now gates it) |
+| 16 Dec 3:40 PM | d97167f (app only) | LVGL pinned to core 0 with 12 KB again; panel link 80 MHz | preflash passed; boot clean, 46 FPS |
+| 16 Dec 2:36 PM | dev (live conversation commit) (app only) | Live conversation: follow-up mic open 20 s after each answer (was 4.5 s); talk-over from d1ee366 included | preflash passed (gated script); boot clean; 43 FPS; internal RAM lowest 18 KB |
+| 16 Dec 2:41 PM | dev d1ee366 (app only) | Talk over the answer: ESP-SR echo canceller while the voice plays, barge-in by voice; capture stack 6 KB in PSRAM | preflash passed; boot clean; internal RAM lowest 17 KB. (An earlier flash of this build went out with one source-text test failing: the chain didn't stop. Fixed the test; flashes now go through a gated script.) |
+| 16 Dec 2:23 PM | dev 1f131d0 (app only) | Boot loop fixed: auto-rotate off (its display-lock hold in the motion task froze the screen and restarted it four times 2:17-2:19). Panel upright for good (the bottom-band cause was MADCTL MV; owner 1:59 "no lines"), picture turned in software to the old view; Meta's RAM/boot settings (Wi-Fi TX 8, MXIC OPI off, HW AES off, no PSRAM test); no 10 s full repaints; full redraw after a lost strip | preflash passed; boot clean; 45 s at 46-50 FPS, no freeze; internal RAM lowest 21 KB |
+| 16 Dec 2:10 PM | dev a021bd3 (app only) | Upright panel + software rotation + accelerometer auto-rotate | preflash passed; boot clean; later boot-looped on turns (fixed 2:23) |
+| 16 Dec 1:04 PM | dev 6aaeee2 + config/test-rotation0.cfg (app only) | Bottom-band test: panel upright as Meta runs it. Owner 1:59: band gone | preflash passed; boot clean |
 | 11 Dec 9:58 AM | dev 31bbce3 | Music: Play fix, backdrop hidden while swiping, fresh connection when a speaker closed one | tools/preflash.sh: all passed; Music swipes max 34 ms, none over 50 ms (was 145 ms) |
 | 11 Dec 10:12 AM | dev 589ffe7 | Music fixes from the Sonos thread | tools/preflash.sh: all passed |
 | 11 Dec 10:24 AM | dev f3caee3 | Music Recent: plays where it last played, names the room | tools/preflash.sh: all passed |
@@ -142,6 +177,18 @@ Waiting on the owner: `tools/bridge.sh restart` (92 px art, Music fixes).
 | 11 Dec 1:04 PM | dev 786e1c6 | Music backdrop: three cover-colour glows, no blur picture; art cache keeps one | tools/preflash.sh: all passed; boots clean, 811 KB free; Music open 717 KB, largest 376, no 3x warning |
 | 11 Dec 1:22 PM | dev d43628f (with 41687a0) | Music: opaque dithered band gradient, safer Volume panel, cover edge crop; bridge restarted | tools/preflash.sh: all passed; boots clean, 810 KB free; backdrop 37 bands 269 KB, Music open 432 KB free (largest 376) |
 | 11 Dec 1:27 PM | dev a08b5c1 | On battery the screen goes dark with the green dot even while Sonos plays | tools/preflash.sh: all passed; boots clean, 810 KB free; Music open 433 KB (largest 376) |
+| 16 Dec 12:56 PM | dev f965d35 (app only) | Bottom band, everything stacked: panel link 40 MHz (was 80 since 8 Dec), panel commands from other tasks wait for LVGL's last strip, last strip's window 2 rows past the edge (test 2), bottom strip redrawn 60 ms after the screen goes still (test c), margins black from boot only (test 1), margins after the frame with a NOP wait (df4b4e2). Owner 12:59: "Screen line is still there" | preflash passed; idle gate; boot clean; 50 FPS idle; command waits 0 |
+| 16 Dec 12:33 PM | dev e2e3c50 (app only) | Bottom band test c (redraw the bottom strip when still); owner 12:50 "still there" | preflash passed; idle gate |
+| 16 Dec 11:46 AM | dev f0d16a4 (app only) | Bottom band test 1 (margins black from boot only); owner 12:30 lines still there | preflash passed; idle gate |
+| 16 Dec 11:41 AM | dev c2e2cd9 (app only) | Bottom band stale (owner photos 11:33-11:36; the log showed the last strip sent, finished, right colours): margins written after the frame, not inside the last strip's flush, and waited for with a NOP instead of display-on (df4b4e2); Sonos thread's chat music card cover retry (5cfeda5) | tools/preflash.sh: all passed; idle gate passed; boot clean; 50 FPS idle; internal RAM lowest 20 KB; owner to check chat's bottom band |
+| 16 Dec 11:34 AM | dev 93df2ae (app only) | Rollback: an 11:29 measurement build (row pictures + perf serial) had been left on; the owner saw doubled bubble text (row pictures' overlap bug, reproduced under LV_OS_FREERTOS: the cache writes into the strip from the lvgl task while the draw thread draws it) and the pal froze during this flash. Row pictures stay off; measurement builds now go straight back to the normal build | flash only; boot clean |
+| 16 Dec 11:20-11:33 AM | measurement builds (perf serial) | PSRAM 96-line strips (chat 69 ms, dropped), one 72-line strip (41 ms, no gain, dropped), row pictures (25 ms, broken on the glass, dropped) | each put back to the normal build except row pictures (see 11:34) |
+| 16 Dec 11:17 AM | dev dbcc2f9 (app only) | Speed: one draw unit again (two measured slower: chat 64 against 52 ms a frame); Espressif's vector blend dropped (slower in chat by about 15 ms; owner "just kill it", parked on perf/simd); wake word off (owner's card; frees 812 KB PSRAM, 27 KB internal); draw strips 36 lines (chat scroll 52 -> 41 ms); chat scroll-end colour log at most once a second | tools/preflash.sh: all passed; idle gate passed; boot clean, "2 x 36 lines in internal RAM"; 50 FPS idle; internal RAM lowest 23 KB |
+| 16 Dec 10:01-11:10 AM | measurement builds (PERF_SERIAL) | Automated A/B runs: two units with and without vector code, one unit, wake core, chat 8, no wake word, strips 24/36/40/48 (owner: "do automated tests yourself") | no crash or freeze guard in any run; results in ~/puffs-keychain-perf/docs/perf/8ffa3e8-*.md |
+| 16 Dec 9:56 AM | perf/simd 1285583 (app only) | Espressif S3 vector blend on its switch, boot check against plain C (640 fills and copies matched) | preflash passed; boot clean; later measured slower and dropped |
+| 16 Dec 9:48 AM | dev b78d3ee (app only) | Two draw units (PSRAM stacks), glyph lock, wake word on core 1, chat Sonos card centred | preflash passed; boot clean, 50 FPS, internal low 24 KB; later measured slower in chat and reverted |
+| 16 Dec 9:30 AM | dev 22d0c21 (app only; with a4274b1) | Follow-ups: arc and bars show with the chime, not 500 ms later (home follow-ups stay quiet); Pals switcher reorders its pictures only when the front one changes (was a full-screen redraw every swipe frame); glide frames logged | tools/preflash.sh: all passed; owner at the device asked to flash: idle gate skipped, no recording running; boot clean, USB, 4063 mV; 50 FPS; internal RAM low 11 KB |
+| 16 Dec 9:08 AM | dev 6c75c84 (app only; with 7bb5b60) | Chat music card, Sonos resume on the group, bridge-side lists in context; every ask's end goes into events.log with why | tools/preflash.sh: all passed; gates: idle 158 s, last recording saved; boot clean |
 | 13 Dec 7:24 PM | dev b2a7aaa (app only) | Music volume on a curve (half the travel 0-20%); Speakers page grey text white; no margin probe at boot | tools/preflash.sh: all passed; gates: idle 573 s, last recording saved; boot clean |
 | 13 Dec 7:16 PM | dev 947a641 (app only) | Drawer: at scroll end, log the colour LVGL last sent for rows 420-465 and redraw the drawer once (pink Music piece under black, 2:22 PM photo) | tools/preflash.sh: all passed; gates: idle 120 s, last recording saved; boot clean |
 | 13 Dec 7:08 PM | dev 82e56ce (app only) | Chimes and error cue -4 dB (in line with the voice); answer-voice line into events.log; margin probe colours 60 s from the first lit frame | tools/preflash.sh: all passed; owner asked for this flash at once (idle gate skipped; a recording was in progress); boot clean; probe on at 9.9 s uptime, off at 69.9 s |

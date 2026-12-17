@@ -19,8 +19,6 @@ void audio_set_ambient(bool on);     // always-on capture on/off
 bool audio_ambient_enabled(void);
 void audio_set_ambient_saved(bool on);   // and remember it (NVS)
 bool audio_ambient_saved(void);          // the remembered choice (off by default)
-// Read replies aloud on the speaker (Settings; remembered, on by default)
-bool audio_read_aloud(void);
 bool audio_incognito(void);          // Incognito: no chimes, no voice, speaker muted (saved)
 void audio_set_incognito(bool on);
 // The start / end chime (kalimba up or down; bubble with CONFIG_PUFFS_CHIME_BUBBLE). Plays in the background.
@@ -31,6 +29,13 @@ const char *audio_chime_name(int style);
 int64_t audio_chime_played_at(void);    // ms (esp_timer) when a chime last started playing
 void audio_set_chime_style(int style);    // saved; plays the new start chime
 void audio_chime_loud(bool rising);   // the same, louder (the hands-free "your turn")
+bool audio_click(void);   // a tiny tick with the Click buzz; false (nothing played) in Silent or over another sound
+int audio_click_lead_ms(void);
+void audio_click_warm(void);
+bool audio_click_at(bool tap);   // tap: half as loud (every control tap)
+bool audio_click_ready(void);
+int audio_click_volume(void);          // 0-100 %, of the volume setting (Haptics app)
+void audio_set_click_volume(int pct);    // the speaker is awake: a tick plays at once   // the Haptics app is open: keep the speaker awake 30 s, so a tick isn't lost   // the tick sounds this long after audio_click (the amplifier waking)
 void audio_error_cue(void);           // two soft falling notes: an ask failed (silent in Incognito)
 int audio_chime_settle_ms(void);       // from a start chime to opening the mic
 // Speaker volume 0-100 % (Settings > Sound), saved in NVS.
@@ -39,7 +44,6 @@ void audio_set_volume(int pct, bool save);
 // Volume boost past max (software gain with a soft limiter), off by default.
 bool audio_boost(void);
 void audio_set_boost(bool on);
-void audio_set_read_aloud(bool on);
 
 bool audio_note_active(void);
 bool audio_ambient_active(void);     // an always-on segment is being written

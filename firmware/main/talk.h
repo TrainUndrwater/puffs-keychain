@@ -49,6 +49,7 @@ const char *talk_result_show(void);
 const char *talk_result_state(void);
 const char *talk_result_watch(void);   // a watch to confirm (its id), or ""
 const char *talk_result_plan(void);    // its plan line ("... Watch it?")
+bool talk_result_added(void);          // the Mac did something this ask (a list item, a draft, a note): Added!
 const char *talk_result_draft(void);   // an email draft to show and revise (its id), or ""
 // What the Mac heard (T frame) and the full spoken answer (Z frame), for the chat screen.
 const char *talk_heard(void);

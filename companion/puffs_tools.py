@@ -551,7 +551,8 @@ TOOL_DEFS = [
           "to change.", {"path": S, "text": S}, ["path", "text"]),
     _tool("list_add", "Add items to one of the user's lists (Christmas, groceries, to-do...). The list is "
           "created if it doesn't exist.", {"list": S, "items": {"type": "array", "items": S}}, ["list", "items"]),
-    _tool("list_read", "Read one of the user's lists.", {"list": S}, ["list"]),
+    _tool("list_read", "Read one of the user's lists. Their lists are already in the context: use this only "
+          "for one marked not shown.", {"list": S}, ["list"]),
     _tool("draft_email", "Write or revise an email draft. Never sends anything. Use the same name to revise a "
           "draft, so there is only ever one version of it. Write the body in the user's style and follow their email style guide when one is given. "
           "Plain text only: no Markdown (no **bold**, # headings or _italics_); it goes into the mail app as it is. "
@@ -560,7 +561,9 @@ TOOL_DEFS = [
           "and sign-off.",
           {"name": {"type": "string", "description": "Short name for this draft, e.g. 'reply to Dana about Friday'. "
                                                      "Reuse it for every revision."},
-           "to": {"type": "array", "items": S, "description": "Email addresses, if known"},
+           "to": {"type": "array", "items": S, "description": "Email addresses already in the context or in "
+                                                                "an email you read. Never search just to fill "
+                                                                "this: leave it out instead."},
            "account": {"type": "string", "description": "Which of the user's mail accounts it's from (name or "
                                                         "address). Leave out for the default, or to keep a "
                                                         "revised draft where it is."},
@@ -632,15 +635,18 @@ TOOL_DEFS = [
     # the Music app's speakers (puffs_sonos): one call does it, and the bridge says the result
     _tool("music", "Control the user's Sonos speakers: play, pause, next, volume, shuffle, repeat, which room, "
           "and playing one of their recent or favorite playlists or albums by name ('play the dance party "
-          "playlist in the kitchen'). Also answers what's playing. One call is enough: the result is spoken "
-          "for you, so add nothing after it.",
-          {"action": {"type": "string", "enum": ["play", "pause", "next", "previous", "volume_up", "volume_down",
+          "playlist in the kitchen'). A request that names no playlist, album or artist ('play some music', "
+          "'play music on Sonos', 'resume', 'hit play') is action resume: it presses Play on whatever is "
+          "already loaded (Spotify from the app, the queue) on the whole group, and never picks music. Use "
+          "play_recent only when the user names something to play. Also answers what's playing. One call is "
+          "enough: the result is spoken for you, so add nothing after it.",
+          {"action": {"type": "string", "enum": ["resume", "play", "pause", "next", "previous", "volume_up", "volume_down",
                                                   "set_volume", "shuffle_on", "shuffle_off", "repeat_off",
                                                   "repeat_all", "repeat_one", "play_recent", "move", "everywhere",
                                                   "whats_playing"]},
            "room": {"type": "string", "description": "A room name the user said, or empty for the current room"},
            "query": {"type": "string", "description": "For play_recent: the playlist or album name as said, else empty"},
-           "volume": {"type": "integer", "description": "For set_volume: 0-100, else 0"}},
+           "volume": {"type": "integer", "description": "For set_volume: 0-25 (Sonos is capped at 25%), else 0"}},
           ["action", "room", "query", "volume"]),
     _tool("confirm_watch", "Start a proposed watch (the user said yes), optionally with a new schedule.",
           {"id": S, "every": {"type": "string", "enum": ["15min", "hourly", "daily"]}}, ["id"]),
@@ -717,12 +723,14 @@ class Tools:
         self.last_notes_ms = (time.time() - t0) * 1000
         self.last_notes_count = len(hits)
         if not hits:
-            return ("Notes search on this Mac for this question found nothing. If memory above doesn't answer "
-                    "it either, say briefly that you couldn't find it in their notes.")
+            return ("Notes search on this Mac for this question found nothing, so don't search again. If memory "
+                    "above doesn't answer it either, say briefly that you couldn't find it in their notes; asked "
+                    "for ideas or advice, just answer from what you know about them.")
         return ("Notes that match this question, already searched on this Mac (the best "
-                f"{len(hits)} of {len(self.notes.files)} notes). Answer from these and from memory. Use vault_search "
-                "or vault_read at most once more, only if these clearly point to a note you need; if the answer "
-                "isn't here, say briefly that you couldn't find it in their notes.\n\n" +
+                f"{len(hits)} of {len(self.notes.files)} notes). Answer from these and from memory, in this "
+                "round: a search costs the user seconds of silence. Use vault_read only if these clearly point to "
+                "one note you need; don't search again for the same question. Asked for ideas or advice (gifts, "
+                "plans), answer from what you know about them, without looking further.\n\n" +
                 "\n\n".join(f"[{path}]\n{body}" for path, body in hits))
 
     def context(self) -> str:
@@ -757,6 +765,9 @@ class Tools:
             if al:
                 parts.append(al)
                 self.seen_addrs = getattr(self, "seen_addrs", set()) | addrs   # a reply may go to the sender
+        lists = self.lists_for_brain()
+        if lists:
+            parts.append(lists)
         drafts = [parse_draft(t) | {"path": p} for p, t in (self.actions or self.files).recent("Drafts", days=3)]
         if drafts:
             parts.append("Recent email drafts (revise these by name rather than starting new ones): " +
@@ -765,6 +776,10 @@ class Tools:
         return "\n".join(parts)
 
     # ---- running a tool call
+    # tools that complete an action the person asked for (a list item, a note, a draft, a memory,
+    # a watch confirmed): one that worked shows the keychain's "Added!" tick (person, 17 Dec)
+    ACTION_TOOLS = ("list_add", "vault_append", "vault_update", "draft_email", "remember", "confirm_watch")
+
     def run(self, name: str, args: dict) -> tuple[str, bool]:
         """Returns (text for Claude, is_error)."""
         try:
@@ -774,6 +789,9 @@ class Tools:
             if fn is None:
                 raise ToolError(f"unknown tool {name}")
             out = fn(**args)
+            if name in self.ACTION_TOOLS and not str(out).startswith(("Not saved", "Already")):
+                # the keychain's "Added!" tick (17 Dec): something was really written this turn
+                self.acted_now = getattr(self, "acted_now", []) + [name]
             if name in self.ADDRESS_SOURCES:   # who drafts may go to: only addresses really seen
                 self.seen_addrs = getattr(self, "seen_addrs", set()) | {a.lower() for a in self.ADDR_RE.findall(out)}
             return out, False
@@ -973,15 +991,45 @@ class Tools:
                 now = sonos.move_to(room)
             elif action == "whats_playing":
                 now = sonos.now_playing(sonos.zone(room) if room else None)
+            elif action in ("play", "resume"):   # Play on what's loaded, the whole group (owner, 16 Dec)
+                action = "resume"
+                now = sonos.resume(room=room)
             else:
                 now = sonos.act(action, volume if action == "set_volume" else None, room=room)
         except puffs_sonos.SonosError as e:
             self.music_said = None
             raise ToolError(str(e))
         self.music_said = puffs_sonos.spoken(action, now, entry)
-        self.music_card = puffs_sonos.card(now) if now.get("ok") else None
+        self.music_card = puffs_sonos.card(now) if now.get("ok") and puffs_sonos.wants_card(action) else None
         self.log_activity(f"Sonos: {action}", self.music_said)
         return self.music_said
+
+    LISTS_MAX = 3000   # characters of lists in every ask: names and items, a few lists
+
+    def lists_for_brain(self) -> str:
+        """Every list, whole, in the context (owner, 16 Dec 8:43 AM: "presents for my kids" spent a round
+        on list_read and vault_search before answering, and timed out). Small, read fresh per ask."""
+        src = self.actions or self.vault
+        d = getattr(src, "root", None)
+        if d is None:
+            return ""
+        files = sorted((d / "Lists").glob("*.md"), key=lambda f: -f.stat().st_mtime) if (d / "Lists").is_dir() else []
+        if not files:
+            return "The user has no lists yet (list_read would find nothing)."
+        out, used = [], 0
+        for f in files:
+            try:
+                body = f.read_text(errors="replace").strip()
+            except OSError:
+                continue
+            chunk = f"[{f.stem}]\n{body[:800]}"
+            if used + len(chunk) > self.LISTS_MAX:
+                out.append(f"[{f.stem}] (not shown: use list_read)")
+                continue
+            out.append(chunk)
+            used += len(chunk)
+        return ("The user's lists, already read (answer from these; list_read only for one marked not shown):\n"
+                + "\n\n".join(out))
 
     def t_list_read(self, list):
         try:
@@ -1005,8 +1053,8 @@ class Tools:
         unknown = [a for a in to if a.lower() not in seen]
         to = [a for a in to if a.lower() in seen]
         if unknown and not to:
-            raise ToolError("Not saved: that address isn't in the user's mail or notes. Find the person with "
-                            "mail_search (their name) first; if more than one person matches, ask which one.")
+            raise ToolError("Not saved: that address isn't in the user's mail or notes. Save it again now "
+                            "without 'to' and say who it's for; the user adds the address when they send it.")
         path = f"Drafts/{slugify(self._str(name, 'name'))}.md"
         files = self.actions or self.files
         old = parse_draft(files.read(path)) if files.exists(path) else {}

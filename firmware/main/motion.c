@@ -80,6 +80,40 @@ static bool read_accel(float g[3])
     return true;
 }
 
+static volatile int s_events;   // raises and double-taps posted (the haptic test checks a buzz posts none)
+int motion_event_count(void) { return s_events; }
+
+// How much the case shakes over ms: the spread (standard deviation) of |a| in mg, sampled every
+// 2 ms. The haptic device test compares a buzz with stillness. -1 if the IMU isn't running.
+int motion_vibe_mg(int ms)
+{
+    if (!s_dev) return -1;
+    double sum = 0, sq = 0;
+    int n = 0;
+    for (int t = 0; t < ms; t += 2) {
+        float g[3];
+        if (read_accel(g)) {
+            double m = sqrt(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]) * 1000.0;
+            sum += m; sq += m * m; n++;
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+    if (n < 2) return -1;
+    double mean = sum / n, var = sq / n - mean * mean;
+    return var > 0 ? (int)(sqrt(var) + 0.5) : 0;
+}
+
+int motion_trace(int16_t *mg, int n)
+{
+    if (!s_dev) return 0;
+    for (int i = 0; i < n; i++) {
+        float g[3];
+        mg[i] = read_accel(g) ? (int16_t)(sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]) * 1000.0f) : (i ? mg[i - 1] : 1000);
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+    return n;
+}
+
 static float angle_deg(const float a[3], const float b[3])
 {
     float dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -104,6 +138,28 @@ static void IRAM_ATTR on_int2(void *arg)
 // use only the size of the jolt, and taps come in on Z, the screen's normal,
 // which a turn in the screen's plane leaves alone. Anything added later that
 // cares about left/right/up/down in screen terms must turn X/Y to match.
+
+#if CONFIG_PUFFS_AUTO_ROTATE
+// Auto-rotate (owner, 16 Dec): once held still and clearly tilted (gravity at least half a g in
+// the screen's plane, within 30 degrees of one of its axes), the picture turns so that side is
+// down. Lying flat, or held near a diagonal, keeps what it has.
+static int s_quarter = -1;
+static void orient(const float g[3])
+{
+    float gx = g[0], gy = g[1], gxy = sqrtf(gx * gx + gy * gy);
+    if (gxy < 0.5f) return;
+    float a = atan2f(gy, gx) * 57.2958f;           // -180..180
+    int q = (int)lroundf(a / 90.0f);               // nearest axis
+    if (fabsf(a - q * 90.0f) > 30.0f) return;      // near a diagonal: keep it
+    q = ((q % 4) + 4 + CONFIG_PUFFS_ROTATE_OFFSET) % 4;
+    if (q == s_quarter) return;
+    ESP_LOGI(TAG, "held with gravity at %.0f deg (x %.2f y %.2f z %.2f g): picture to quarter %d", a, gx, gy, g[2], q);
+    s_quarter = q;
+    board_set_rotation(q);
+}
+#else
+static void orient(const float g[3]) { (void)g; }
+#endif
 
 // gravity direction when last at rest; kept through deep sleep so a motion
 // wake can tell whether it was picked up
@@ -139,9 +195,10 @@ static void burst(int64_t *clock)
         bool steady = fabsf(mag - 1.0f) < 0.08f;
         still_ms = steady ? still_ms + POLL_MS : 0;
         if (!raised && still_ms >= RAISE_STILL_MS && angle_deg(s_rest, slow) > RAISE_ANGLE_DEG) {
-            { ESP_LOGI(TAG, "raised"); app_post(EV_RAISE, 0); }
+            { ESP_LOGI(TAG, "raised"); s_events++; app_post(EV_RAISE, 0); }
             raised = true;
         }
+        if (still_ms == 400) orient(slow);   // held still a moment: which side is down
         if (still_ms >= BURST_QUIET_MS) break;
     }
     if (still_ms >= RAISE_STILL_MS) {
@@ -156,10 +213,11 @@ static void motion_task(void *arg)
     vTaskDelay(pdMS_TO_TICKS(200));
     if (read_accel(g)) {
         // Woke from deep sleep turned toward you? That counts as a raise.
-        if (s_rest_valid && angle_deg(s_rest, g) > RAISE_ANGLE_DEG) { ESP_LOGI(TAG, "raised (tilt)"); app_post(EV_RAISE, 0); }
+        if (s_rest_valid && angle_deg(s_rest, g) > RAISE_ANGLE_DEG) { ESP_LOGI(TAG, "raised (tilt)"); s_events++; app_post(EV_RAISE, 0); }
         for (int i = 0; i < 3; i++) s_rest[i] = g[i];
         s_rest_valid = true;
     }
+    if (read_accel(g)) orient(g);
     int64_t clock = 0;
     for (;;) {
         // Sleep until the chip pulls INT2. The 1 s timeout is only a safety
@@ -170,7 +228,7 @@ static void motion_task(void *arg)
         uint8_t st = rd(REG_STATUS1);
         if (st & 0x02) {
             uint8_t tap = rd(REG_TAP) & 0x03;
-            if (tap == 2) { ESP_LOGI(TAG, "double-tap"); app_post(EV_TAP, 2); }
+            if (tap == 2) { ESP_LOGI(TAG, "double-tap"); s_events++; app_post(EV_TAP, 2); }
         }
         if (st & 0x20) burst(&clock);
     }
@@ -221,7 +279,7 @@ esp_err_t motion_start(void)
     if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) return e;   // already installed is fine
     ESP_RETURN_ON_ERROR(gpio_isr_handler_add(PIN_INT2, on_int2, NULL), TAG, "isr");
 
-    xTaskCreatePinnedToCoreWithCaps(motion_task, "motion", 3072, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(motion_task, "motion", 4096, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
     ESP_LOGI(TAG, "motion engines on: any-motion + double-tap on INT2 (GPIO%d)", PIN_INT2);
     return ESP_OK;
 }

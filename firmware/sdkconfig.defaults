@@ -88,8 +88,9 @@ CONFIG_ESP_WIFI_IRAM_OPT=n
 CONFIG_ESP_WIFI_RX_IRAM_OPT=n
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
 CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16
-# Dynamic TX is ignored while Wi-Fi/lwIP may use PSRAM; static TX buffers (1.6 KB each, internal)
-CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=10
+# Dynamic TX is ignored while Wi-Fi/lwIP may use PSRAM; static TX buffers (1.6 KB each, internal).
+# 8 as Meta's gadget SDK on this board (voice uploads don't fill them), 3 KB back
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=8
 CONFIG_LWIP_IRAM_OPTIMIZATION=n
 CONFIG_ESP_WIFI_RX_BA_WIN=6
 # Task stacks that never touch flash live in PSRAM (xTaskCreate...WithCaps)
@@ -102,10 +103,11 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
 
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
-# Heap poisoning (the 9 Dec crash trap) is off again: it never caught the
-# display-SPI crash and cost ~18 KB of internal RAM. Turn
-# CONFIG_HEAP_POISONING_LIGHT back on to hunt a heap overrun.
-CONFIG_HEAP_POISONING_DISABLED=y
+# Heap poisoning (light) is ON to hunt a PSRAM overrun (17 Dec: two crashes in
+# tlsf remove_free_block, at 18:36 in lvgl and 19:05 in wifi; the broken links held
+# 0xffxx, like light RGB565 pixels). The next overrun stops at the guilty free with
+# its caller. Cost ~18 KB internal RAM (9 Dec). Take it out once the bug is found.
+CONFIG_HEAP_POISONING_LIGHT=y
 CONFIG_LV_USE_SNAPSHOT=y
 
 # per-core idle time in the perf log (efficiency work, 10 Dec)
@@ -121,3 +123,10 @@ CONFIG_LV_ASSERT_HANDLER_INCLUDE="../../../../main/lv_assert_trap.h"
 # the home one) comes from PSRAM, not from the tight internal RAM (perf work, 13 Dec;
 # config/away.cfg already asked for it on away builds)
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+
+# Internal RAM and boot time, from Meta's gadget SDK (16 Dec, docs/research/muse-sdk-compare.md):
+# the octal MXIC flash driver is unused on this quad flash (its code leaves internal RAM); hardware
+# AES bounces PSRAM records through internal DMA RAM; the PSRAM test adds about a second to boot.
+CONFIG_SPI_FLASH_SUPPORT_MXIC_OPI_CHIP=n
+CONFIG_MBEDTLS_HARDWARE_AES=n
+CONFIG_SPIRAM_MEMTEST=n

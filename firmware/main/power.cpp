@@ -28,15 +28,17 @@ extern "C" esp_err_t power_init(void)
     s_pmu.enableSystemVoltageMeasure();
     s_pmu.enableBattDetection();
 
-    // Charging profile for the EEMB LP402535 (3.7 V, 320 mAh), fixed and gentle
-    // for a long life (owner, 9 Dec: no "charge to 100%" option): 200 mA
-    // (~0.6C) to fill, 25 mA to start a flat cell and to call it full, and to
-    // 4.1 V (~85-90% of the cell's capacity). The keychain mostly sits plugged
+    // Charging profile, fixed and gentle for a long life (owner, 9 Dec: no "charge
+    // to 100%" option). The cell since 16 Dec 10:45 PM: YTKavq 102535, 800 mAh
+    // (label 850), 425 mA max charge: 400 mA (0.5C) to fill (was 200 mA for the old
+    // 320 mAh EEMB LP402535), 25 mA to start a flat cell and to call it full, and to
+    // 4.1 V (~85-90% of the cell's capacity). The AXP2101's gauge has no capacity
+    // setting: it learns the new cell over a few cycles (the voltage estimate covers it). The keychain mostly sits plugged
     // in, and a lower top voltage is what saves a cell.
     // Precharge is written directly: XPowersLib masks only two of the four
     // current bits of 0x61, which left the chip's default 125 mA in place.
     s_pmu.writeRegister(0x61, (s_pmu.readRegister(0x61) & 0xF0) | 0x01);   // 25 mA steps: 1 = 25 mA
-    s_pmu.setChargerConstantCurr(XPOWERS_AXP2101_CHG_CUR_200MA);
+    s_pmu.setChargerConstantCurr(XPOWERS_AXP2101_CHG_CUR_400MA);   // 0x62 = 0x0A
     s_pmu.setChargerTerminationCurr(XPOWERS_AXP2101_CHG_ITERM_25MA);
     s_pmu.setChargeTargetVoltage(XPOWERS_AXP2101_CHG_VOL_4V1);
     s_pmu.enableCellbatteryCharge();

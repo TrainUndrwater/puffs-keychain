@@ -431,3 +431,60 @@ class TicksFollowRealGroups(unittest.TestCase):
         self.assertIn("sd_group_settled(joining", body)
         self.assertIn("vTaskDelay(pdMS_TO_TICKS(250))", body)
         self.assertIn("t < 8", body)   # ~2 s at most
+
+
+class VolumeCap(unittest.TestCase):
+    """Owner, 15 Dec: "cap the volume at 25% for Sonos". Every volume the keychain sends is
+    clamped right before the speaker call; the sliders' full travel is 0-25%."""
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "vc.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "sonos_parse.c"), str(FW / "music_logic.c")], check=True)
+        cls.L = ctypes.CDLL(str(so))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_clamp(self):
+        c = self.L.sp_vol_clamp
+        self.assertEqual([c(v, 0) for v in (-5, 0, 12, 25, 30, 100)], [0, 0, 12, 25, 25, 25])
+        self.assertEqual(c(30, 18), 18)                # the bridge's cap: lower
+        self.assertEqual(c(30, 60), 25)                # never higher
+        self.assertEqual(self.L.sp_vol_cap(0), 25)
+        self.assertIn("#define SONOS_VOL_MAX 25", (FW / "sonos_parse.h").read_text())
+
+    def test_every_speaker_call_clamps(self):
+        d = (FW / "sonos_direct.c").read_text()
+        self.assertEqual(d.count('"SetVolume"') + d.count('"SetGroupVolume"'), 3)
+        sv = d[d.index("static bool set_volume("):]
+        sv = sv[:sv.index("\n}\n")]
+        self.assertIn("v = sp_vol_clamp(v, s_vol_cap);", sv)          # the group and one speaker
+        self.assertLess(sv.index("sp_vol_clamp"), sv.index("SetGroupVolume"))
+        s = d[d.index("bool sd_svol("):]
+        s = s[:s.index("\n}\n")]
+        self.assertIn("sp_vol_clamp(v, s_vol_cap)", s)
+        m = (FW / "music.c").read_text()
+        b = m[m.index("static void send_volume(const char *room, int v)"):]
+        self.assertIn("v = sp_vol_clamp(v, s_vol_cap);", b[:b.index("\n}\n")])
+        self.assertIn('if (cJSON_IsNumber(JS(j, "volume_max"))) {', m)
+
+    def test_curve_scaled_to_the_cap(self):
+        f, g = self.L.music_pos_to_vol_cap, self.L.music_vol_to_pos_cap
+        self.assertEqual([f(p, 25) for p in (0, 50, 100)], [0, 5, 25])     # the same shape: the knee at a fifth
+        vols = [f(p, 25) for p in range(101)]
+        self.assertEqual(vols, sorted(vols))
+        for v in range(26):
+            self.assertEqual(f(g(v, 25), 25), v)                           # every step reachable
+        self.assertEqual(g(60, 25), 100)                                    # above the cap: the fill full
+        self.assertEqual([f(p, 100) for p in (0, 50, 100)], [0, 20, 100])  # the old curve, unchanged
+        self.assertEqual(self.L.music_pos_to_vol(50), 20)
+
+    def test_above_the_cap_is_shown_not_changed(self):
+        m = (FW / "music.c").read_text()
+        self.assertIn("music_vol_to_pos_cap(v, VOL_CAP) / 100);   // full past the cap", m)
+        self.assertIn("snprintf(b, sizeof(b), \"%d%%\", v);", m)            # the real %
+        self.assertIn("if (v_begin > VOL_CAP && pos >= 100) v = v_now = v_begin;", m)
+        self.assertIn("if (v != v_begin && now_ms() - sent_at > 300) {", m)
+        self.assertIn("if (v_now != v_begin) send_volume(", m)              # a touch sends nothing

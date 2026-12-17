@@ -36,6 +36,10 @@ void ui_card_set_sub(lv_obj_t *card, const char *text);
 void ui_card_set_trail(lv_obj_t *card, int px);
 // The main line's label, for a caller that marquees it (the playing title)
 lv_obj_t *ui_card_main_label(lv_obj_t *card);
+// The sub line's label, for a caller that sets its own font (the chat's music card, 16 Dec)
+lv_obj_t *ui_card_sub_label(lv_obj_t *card);
+// A taller (or shorter) card than UI_CARD_H, for this card only (the chat's music card: 120)
+void ui_card_set_height(lv_obj_t *card, int h);
 // A wider (or narrower) leading slot than UI_CARD_LEAD for this card only (Music Recent's bigger
 // covers, 13 Dec); the text column moves and narrows with it, keeping any trail.
 void ui_card_set_lead(lv_obj_t *card, int px);

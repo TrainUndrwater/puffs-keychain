@@ -1,7 +1,7 @@
 idf_component_register(
     SRCS
         "main.c"
-        "ui_press.c" "ui_card.c" "ui_card_fmt.c" "pals_logic.c" "fbtrace.c" "margin.c" "drag_logic.c" "lockwatch.c" "flushwatch.c"
+        "ui_press.c" "ui_card.c" "ui_card_fmt.c" "pals_logic.c" "fbtrace.c" "margin.c" "haptic.c" "haptic_logic.c" "haptic_lab.c" "haptic_lab_logic.c" "icon_haptics.c" "drag_logic.c" "lockwatch.c" "flushwatch.c"
         "ui_drag.c" "ui_fps.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c"
         "lv_mem_psram.c"
         "board.c"
@@ -11,7 +11,7 @@ idf_component_register(
         "storage.c"
         "wav.c"
         "audio.c" "audio_logic.c"
-        "icon_incognito.c"
+        "icon_bell.c" "bell_anim.c" "micro_anim.c" "ui_micro.c"
         "avatar.c"
         "zzz.c"
         "vplay.c"
@@ -44,7 +44,7 @@ idf_component_register(
         esp_driver_gpio esp_driver_i2c esp_driver_sdmmc esp_timer nvs_flash fatfs vfs
         esp_wifi esp_netif esp_event esp_http_server esp_http_client json mbedtls
         XPowersLib
-    PRIV_REQUIRES esp-sr esp_h264 esp-tflite-micro microfrontend
+    PRIV_REQUIRES espcoredump esp-sr esp_h264 esp-tflite-micro microfrontend
 )
 # board.c catches the display's panel IO handle (for the CO5300 Idle mode).
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_new_panel_io_spi")
@@ -53,7 +53,7 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lv_adapter_regi
 # lockwatch.c notes who holds the display lock (freeze restarts on battery, 13 Dec).
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=bsp_display_lock" "-Wl,--wrap=bsp_display_unlock")
 # flushwatch.c watches the display's sending: failed writes, a lost "sent", layers without memory.
-target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_panel_draw_bitmap" "-Wl,--wrap=esp_lcd_panel_io_register_event_callbacks" "-Wl,--wrap=lv_draw_layer_alloc_buf")
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_panel_draw_bitmap" "-Wl,--wrap=esp_lcd_panel_io_tx_param" "-Wl,--wrap=esp_lcd_panel_io_register_event_callbacks" "-Wl,--wrap=lv_draw_layer_alloc_buf" "-Wl,--wrap=lv_draw_sw_rgb565_swap")
 # board.c also mounts the microSD card at 40 MHz instead of 20.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_vfs_fat_sdmmc_mount")
 
