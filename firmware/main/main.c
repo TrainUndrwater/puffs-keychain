@@ -35,6 +35,7 @@
 #include "mac_status.h"
 #include "nav.h"
 #include "motion.h"
+#include "haptic.h"
 #include "wake.h"
 #include "pwrsleep.h"
 #include "fbtrace.h"
@@ -536,6 +537,7 @@ void app_main(void)
 #if CONFIG_PUFFS_RAISE_TO_WAKE
     if (motion_start() != ESP_OK) ESP_LOGW(TAG, "motion sensor not found: no raise to wake");
 #endif
+    haptic_start();   // the DA7280 on the header, if fitted (docs/HAPTIC.md); quiet without it
     if (MILESTONE >= 2 && !storage_ready()) {
         avatar_set_mood(MOOD_ERROR);
         avatar_set_status("No microSD card.\nInsert a FAT32 card and restart.");
@@ -924,6 +926,8 @@ void app_main(void)
                 if (wait_since) ESP_LOGI(TAG, "reply wait: first words %lld ms after you stopped talking", now_ms() - wait_since);
                 talk = TALK_SPEAKING;
                 avatar_talk_clear();
+                // Silent: no voice says the answer is here, so a soft da-dum does (the person, 16 Dec)
+                if (audio_incognito()) haptic_play(HAPTIC_ANSWER);
                 // hands-free: Messages was swiped away meanwhile? it stays closed (the answer still goes in it)
                 if (!voices_chat_replies() && !nav_chat_open()) {
                     // Settings > Voices, "Show replies in chat" off: the pal answers out loud on home

@@ -80,6 +80,29 @@ static bool read_accel(float g[3])
     return true;
 }
 
+static volatile int s_events;   // raises and double-taps posted (the haptic test checks a buzz posts none)
+int motion_event_count(void) { return s_events; }
+
+// How much the case shakes over ms: the spread (standard deviation) of |a| in mg, sampled every
+// 2 ms. The haptic device test compares a buzz with stillness. -1 if the IMU isn't running.
+int motion_vibe_mg(int ms)
+{
+    if (!s_dev) return -1;
+    double sum = 0, sq = 0;
+    int n = 0;
+    for (int t = 0; t < ms; t += 2) {
+        float g[3];
+        if (read_accel(g)) {
+            double m = sqrt(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]) * 1000.0;
+            sum += m; sq += m * m; n++;
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+    if (n < 2) return -1;
+    double mean = sum / n, var = sq / n - mean * mean;
+    return var > 0 ? (int)(sqrt(var) + 0.5) : 0;
+}
+
 static float angle_deg(const float a[3], const float b[3])
 {
     float dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -161,7 +184,7 @@ static void burst(int64_t *clock)
         bool steady = fabsf(mag - 1.0f) < 0.08f;
         still_ms = steady ? still_ms + POLL_MS : 0;
         if (!raised && still_ms >= RAISE_STILL_MS && angle_deg(s_rest, slow) > RAISE_ANGLE_DEG) {
-            { ESP_LOGI(TAG, "raised"); app_post(EV_RAISE, 0); }
+            { ESP_LOGI(TAG, "raised"); s_events++; app_post(EV_RAISE, 0); }
             raised = true;
         }
         if (still_ms == 400) orient(slow);   // held still a moment: which side is down
@@ -179,7 +202,7 @@ static void motion_task(void *arg)
     vTaskDelay(pdMS_TO_TICKS(200));
     if (read_accel(g)) {
         // Woke from deep sleep turned toward you? That counts as a raise.
-        if (s_rest_valid && angle_deg(s_rest, g) > RAISE_ANGLE_DEG) { ESP_LOGI(TAG, "raised (tilt)"); app_post(EV_RAISE, 0); }
+        if (s_rest_valid && angle_deg(s_rest, g) > RAISE_ANGLE_DEG) { ESP_LOGI(TAG, "raised (tilt)"); s_events++; app_post(EV_RAISE, 0); }
         for (int i = 0; i < 3; i++) s_rest[i] = g[i];
         s_rest_valid = true;
     }
@@ -194,7 +217,7 @@ static void motion_task(void *arg)
         uint8_t st = rd(REG_STATUS1);
         if (st & 0x02) {
             uint8_t tap = rd(REG_TAP) & 0x03;
-            if (tap == 2) { ESP_LOGI(TAG, "double-tap"); app_post(EV_TAP, 2); }
+            if (tap == 2) { ESP_LOGI(TAG, "double-tap"); s_events++; app_post(EV_TAP, 2); }
         }
         if (st & 0x20) burst(&clock);
     }

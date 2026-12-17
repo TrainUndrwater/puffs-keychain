@@ -25,6 +25,8 @@
 #include "app.h"
 #include "nav.h"
 #include "audio.h"
+#include "haptic.h"
+#include "motion.h"
 
 #if CONFIG_PUFFS_TEST_HOOKS
 
@@ -251,6 +253,44 @@ bool test_command(const char *cmd, char *reply, size_t reply_n)
     if (sscanf(cmd, "show %23s", w) == 1) return nav_show(w);
     if (sscanf(cmd, "history %23s", w) == 1) { s_no_history = !strcmp(w, "off"); return true; }
     if (!strcmp(cmd, "reboot")) { esp_restart(); return true; }
+    // haptics (tests/device/run_haptic.py): info, play <name>, vibe <name>, strength <0-100>
+    if (!strcmp(cmd, "haptic info")) {
+        haptic_info_t h;
+        haptic_info(&h);
+        snprintf(reply, reply_n,
+                 "{\"present\":%d,\"sda\":%d,\"scl\":%d,\"rev\":%d,\"irq\":%d,\"cfg1\":%d,\"a1\":%d,"
+                 "\"a2\":%d,\"a3\":%d,\"v2i\":%d,\"per\":%d,\"played\":%d,\"faults\":%d,\"strength\":%d}",
+                 h.present, h.sda, h.scl, h.chip_rev, h.irq_event1, h.top_cfg1, h.actuator1, h.actuator2,
+                 h.actuator3, h.v2i_h << 8 | h.v2i_l, h.per_h << 7 | h.per_l, h.played, h.faults, haptic_strength());
+        return true;
+    }
+    if (sscanf(cmd, "haptic play %23s", w) == 1) {
+        int id = haptic_find(w);
+        if (id < 0 || !haptic_present()) { snprintf(reply, reply_n, "{\"ok\":false}"); return false; }
+        haptic_info_t h0, h1;
+        haptic_info(&h0);
+        haptic_play((haptic_id_t)id);
+        bool done = haptic_wait_idle(3000);
+        haptic_info(&h1);
+        snprintf(reply, reply_n, "{\"ok\":%s,\"played\":%d,\"faults\":%d}", done ? "true" : "false",
+                 h1.played - h0.played, h1.faults - h0.faults);
+        return true;
+    }
+    if (sscanf(cmd, "haptic vibe %23s", w) == 1) {   // the IMU feels the buzz: buzz vs still
+        int id = haptic_find(w);
+        const haptic_pattern_t *p = haptic_pattern(id);
+        if (!p || !haptic_present()) { snprintf(reply, reply_n, "{\"ok\":false}"); return false; }
+        int ms = haptic_pattern_ms(p), ev0 = motion_event_count();
+        int still = motion_vibe_mg(ms);
+        haptic_play((haptic_id_t)id);
+        int buzz = motion_vibe_mg(ms);
+        haptic_wait_idle(3000);
+        vTaskDelay(pdMS_TO_TICKS(300));   // a late tap/raise from the buzz still counts
+        snprintf(reply, reply_n, "{\"ok\":true,\"still_mg\":%d,\"buzz_mg\":%d,\"imu_events\":%d}",
+                 still, buzz, motion_event_count() - ev0);
+        return true;
+    }
+    if (sscanf(cmd, "haptic strength %d", &a) == 1) { haptic_set_strength(a); return true; }
     snprintf(reply, reply_n, "{\"ok\":false,\"error\":\"unknown command\"}");
     return false;
 }

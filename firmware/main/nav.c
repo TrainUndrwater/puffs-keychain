@@ -28,6 +28,7 @@ void mem_mark(const char *what);   // main.c: PSRAM audit line
 #include "bsp/esp-bsp.h"
 #include "app.h"
 #include "audio.h"
+#include "haptic.h"
 #include "sprites.h"
 #include "gesture_physics.h"
 #include "esp_timer.h"
@@ -685,6 +686,9 @@ static void incog_cb(lv_event_t *e)
     audio_set_incognito(!audio_incognito());
     incog_show();
     avatar_set_incognito(audio_incognito());
+    // the person, 16 Dec: Silent buzzes like a phone's silent switch (two taps on, one light tap off).
+    // Only this tap: the Mac's overnight "quiet"/"loud" stays still.
+    haptic_play(audio_incognito() ? HAPTIC_SILENT_ON : HAPTIC_SILENT_OFF);
 }
 
 // The drawer stopped scrolling: what LVGL last sent for the bottom rows goes to the log, then the

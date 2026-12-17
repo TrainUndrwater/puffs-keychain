@@ -781,7 +781,7 @@ static esp_err_t h_perf(httpd_req_t *req)
 static esp_err_t h_test(httpd_req_t *req)
 {
     if (!authorized(req)) return ESP_OK;
-    char cmd[64] = "", reply[96];
+    char cmd[64] = "", reply[256];   // 256: "haptic info" (12-16)
     int n = req->content_len > 0 && req->content_len < (int)sizeof(cmd) ? httpd_req_recv(req, cmd, req->content_len) : 0;
     cmd[n > 0 ? n : 0] = 0;
     bool ok = test_command(cmd, reply, sizeof(reply));
