@@ -320,7 +320,7 @@ class HapticLab(unittest.TestCase):
         purr = [l for l, _ in raw("Purr")]   # 8:17 PM: in, out, twice, much deeper
         self.assertEqual(len(purr), 30)
         self.assertTrue(min(purr) <= 16 and max(purr) == 127 and purr == purr[::-1])
-        self.assertEqual(raw("Pal wheel"), [(80, 6)])   # one click as a pal lands (8:28 PM)
+        self.assertEqual(raw("Pal wheel"), [(104, 6)])   # one click as a pal lands (8:28 PM)
         self.assertTrue(self.preset("Click")[1].contents.brake)  # Click comes with its brake
 
     def test_silent_switch_is_the_real_buzz(self):

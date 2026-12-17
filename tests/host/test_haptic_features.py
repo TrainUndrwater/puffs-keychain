@@ -107,7 +107,7 @@ class HapticFeatures(unittest.TestCase):
             'if (v_now != v_begin) ui_micro_buzz(v_now > v_begin ? "Up" : "Down", false);')
 
     def test_pal_wheel_half(self):   # 8:17 PM: the wheel half as long, its ticks from the Pal wheel preset
-        has(self, LOGIC, '{ "Pal wheel", "One click as a pal lands", true, 1, { { HL_CLICK_LV, HL_CLICK_MS } } },')
+        has(self, LOGIC, '{ "Pal wheel", "One click as a pal lands", true, 1, { { 104, HL_CLICK_MS } } },')
         has(self, (FW / "ui_micro.c").read_text(), 'hl_preset_find("Pal wheel")')
         has(self, LOGIC, '{ "UI (EVERY TAP)", { "Click", "Error" } },')
 
@@ -121,7 +121,8 @@ class HapticFeatures(unittest.TestCase):
             '{ "Text tick", "Each new line of the reply"', '{ "Thinking", "A faint, broken heartbeat"', '{ "Pal wheel",')
         has(self, LAB, "hl_app_preset(a, k)")
         av = (FW / "avatar.c").read_text()
-        has(self, av, 'ui_micro_buzz("Text tick", false);', 'ui_micro_buzz("Thinking", false);')
+        has(self, av, 'ui_micro_buzz("Thinking", false);')
+        self.assertNotIn('ui_micro_buzz("Text tick", false);', av)   # 8:38 PM: no buzzing in chat
 
     def test_ui_taps_click(self):   # 8:09 PM: taps click too, the thump at 30 %; Sonos transport first
         has(self, (FW / "audio.c").read_text(), "click_render(&s_chime_buf[CHIME_TAP], 0.3f);")
@@ -136,7 +137,7 @@ class HapticFeatures(unittest.TestCase):
 
     def test_silent_pill_and_chat_ticks(self):   # 8:28 PM: bell at the far left; chat ticks at the middle
         nav = (FW / "nav.c").read_text()
-        has(self, nav, "lv_obj_align(s_incog_icon, LV_ALIGN_LEFT_MID, 18, 0);", "chat_center_tick();")
+        has(self, nav, "lv_obj_align(s_incog_icon, LV_ALIGN_LEFT_MID, 18, 0);", "chat_center_tick() off: no buzzing in chat")
 
     def test_kick_only_for_clicks(self):   # 8:37 PM: Up stopped building, Error felt wrong
         has(self, HAP, "if (longp && (cfg & DA_CFG1_ACCEL)) { cfg &= ~DA_CFG1_ACCEL; wm = -1; }", '"hl_chip2"')

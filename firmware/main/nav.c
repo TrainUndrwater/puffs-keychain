@@ -1791,7 +1791,7 @@ static void chat_after_repaint(lv_timer_t *t)
 }
 // A tick each time a message crosses the middle of the screen (owner, 16 Dec 8:28 PM): tied to
 // where the list is, so it ticks as fast as it moves, finger or fling. Walks from the last one found.
-static void chat_center_tick(void)
+static __attribute__((unused)) void chat_center_tick(void)
 {
     static lv_obj_t *s_mid;
     static uint32_t s_k;
@@ -1820,7 +1820,7 @@ static void chat_center_tick(void)
 static void chat_scroll_cb(lv_event_t *e)
 {
     chat_touched();
-    if (lv_event_get_code(e) == LV_EVENT_SCROLL) chat_center_tick();
+    // chat_center_tick() off: no buzzing in chat (owner, 16 Dec 8:38 PM); kept for the Haptics app's Text tick
     if (lv_event_get_code(e) == LV_EVENT_SCROLL_BEGIN) ESP_LOGI("nav", "chat scrolling");
     if (lv_event_get_code(e) == LV_EVENT_SCROLL_END) {
         // at most one pair a second: a scripted scroll ends every step, and two 600-character

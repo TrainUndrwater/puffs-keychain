@@ -879,7 +879,7 @@ static void say_tick(lv_timer_t *tm)
     int64_t now = esp_timer_get_time() / 1000;
     bool changed = false;
     while (s_say_i < s_say_n && now >= s_say_due) {
-        if (s_say_first[s_say_i / 8] & (1 << (s_say_i % 8))) ui_micro_buzz("Text tick", false);   // a new line of the reply
+        // a Text tick per new sentence was here (8:07 PM); off: no buzzing in chat (owner, 16 Dec 8:38 PM)
         s_say_shown = s_say_end[s_say_i++];
         changed = true;
         if (s_say_i < s_say_n) s_say_due += s_say_gap[s_say_i];

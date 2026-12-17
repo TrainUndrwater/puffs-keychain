@@ -29,7 +29,7 @@ static const hl_preset_t PRESETS[] = {
     { "Silent off", "Pushed shut, latches", true, 7,   // Silent on, back to front
       { { 40, 15 }, { 70, 20 }, { 0, 90 }, { 127, HL_CLICK_MS }, { 100, 10 }, { 70, 10 }, { 40, 10 } } },
     // the pals switcher's ticks (ui_micro_ticks plays its first step, at its gaps): 8:17 PM, half as long
-    { "Pal wheel", "One click as a pal lands", true, 1, { { HL_CLICK_LV, HL_CLICK_MS } } },   // 8:28 PM: one, at Click's length
+    { "Pal wheel", "One click as a pal lands", true, 1, { { 104, HL_CLICK_MS } } },   // 8:28 PM: one, at Click's length; 8:38 PM 30 % firmer
     { "Text tick", "Each new line of the reply", true, 1, { { 60, HL_CLICK_MS } } },
     { "Thinking", "A faint, broken heartbeat", false, 7,
       { { 18, 25 }, { 26, 25 }, { 18, 25 }, { 0, 140 }, { 14, 25 }, { 20, 25 }, { 14, 25 } } },
