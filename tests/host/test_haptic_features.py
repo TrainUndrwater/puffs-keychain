@@ -107,7 +107,7 @@ class HapticFeatures(unittest.TestCase):
             'if (v_now != v_begin) ui_micro_buzz(v_now > v_begin ? "Up" : "Down", false);')
 
     def test_pal_wheel_half(self):   # 8:17 PM: the wheel half as long, its ticks from the Pal wheel preset
-        has(self, LOGIC, "{ { HL_CLICK_LV, HL_TICK_MS }, { 0, 35 }, { HL_CLICK_LV, HL_TICK_MS }, { 0, 55 },")
+        has(self, LOGIC, '{ "Pal wheel", "One click as a pal lands", true, 1, { { HL_CLICK_LV, HL_CLICK_MS } } },')
         has(self, (FW / "ui_micro.c").read_text(), 'hl_preset_find("Pal wheel")')
         has(self, LOGIC, '{ "UI (EVERY TAP)", { "Click", "Error" } },')
 
