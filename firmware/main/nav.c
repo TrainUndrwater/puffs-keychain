@@ -30,6 +30,7 @@ void mem_mark(const char *what);   // main.c: PSRAM audit line
 #include "audio.h"
 #include "haptic.h"
 #include "haptic_lab.h"
+#include "bell_anim.h"
 #include "sprites.h"
 #include "gesture_physics.h"
 #include "esp_timer.h"
@@ -679,11 +680,41 @@ static void vol_apply(int pct, bool done)
 // Incognito (owner, 10 Dec, approved mockup): a pill at the top of the drawer.
 // On: no chimes, no voice, replies as text only. Off: dark grey, grey text;
 // on: white, black text.
-extern const lv_image_dsc_t icon_incognito_40;
+// Its icon (16 Dec 6:17 PM): a bell, slashed while Silent is on, that rings once when tapped
+// (bell_anim.h; frames pre-drawn by tools/make_bell_icon.py). Only the icon redraws, 40 ms a frame
+// for under half a second; nothing runs at rest.
+extern const lv_image_dsc_t icon_bell_40, icon_bell_slash_40;
+extern const lv_image_dsc_t *const icon_bell_on[BELL_ON_FRAMES], *const icon_bell_off[BELL_OFF_FRAMES];
 static lv_obj_t *s_incog_pill, *s_incog_icon, *s_incog_label;
+static lv_timer_t *s_bell_timer;
+static int s_bell_frame;
+static bool s_bell_on;
+static void bell_stop(void)
+{
+    if (s_bell_timer) { lv_timer_delete(s_bell_timer); s_bell_timer = NULL; }
+}
+static void bell_tick(lv_timer_t *t)
+{
+    (void)t;
+    if (++s_bell_frame >= bell_frames(s_bell_on)) {   // the last frame was the resting icon
+        bell_stop();
+        return;
+    }
+    lv_image_set_src(s_incog_icon, (s_bell_on ? icon_bell_on : icon_bell_off)[s_bell_frame]);
+}
+static void bell_ring(bool on)
+{
+    bell_stop();
+    s_bell_on = on;
+    s_bell_frame = 0;
+    lv_image_set_src(s_incog_icon, (on ? icon_bell_on : icon_bell_off)[0]);
+    s_bell_timer = lv_timer_create(bell_tick, BELL_FRAME_MS, NULL);
+}
 static void incog_show(void)
 {
     bool on = audio_incognito();
+    bell_stop();   // a change from elsewhere (the Mac's quiet / loud) shows at once, no ring
+    lv_image_set_src(s_incog_icon, on ? &icon_bell_slash_40 : &icon_bell_40);
     lv_obj_set_style_bg_color(s_incog_pill, lv_color_hex(on ? 0xF2F2F2 : 0x2C2C2E), 0);
     uint32_t ink = on ? 0x000000 : 0x8E8E93;
     lv_obj_set_style_text_color(s_incog_label, lv_color_hex(ink), 0);
@@ -694,6 +725,7 @@ static void incog_cb(lv_event_t *e)
     (void)e;
     audio_set_incognito(!audio_incognito());
     incog_show();
+    bell_ring(audio_incognito());   // a tap rings the bell once (the buzz below starts with it)
     avatar_set_incognito(audio_incognito());
     // the person, 16 Dec: Silent buzzes like a phone's silent switch (two taps on, one light tap off).
     // Only this tap: the Mac's overnight "quiet"/"loud" stays still.
@@ -757,7 +789,7 @@ static void build_apps(void)
     lv_obj_set_ext_click_area(s_incog_pill, 8);
     lv_obj_add_event_cb(s_incog_pill, incog_cb, LV_EVENT_CLICKED, NULL);
     s_incog_icon = lv_image_create(s_incog_pill);
-    lv_image_set_src(s_incog_icon, &icon_incognito_40);
+    lv_image_set_src(s_incog_icon, &icon_bell_40);
     lv_obj_set_style_image_recolor_opa(s_incog_icon, LV_OPA_COVER, 0);
     s_incog_label = label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Silent");
     ui_press_add(s_incog_pill);

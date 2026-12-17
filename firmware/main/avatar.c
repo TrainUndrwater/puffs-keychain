@@ -238,7 +238,7 @@ static void build_critter(lv_obj_t *parent)
 static lv_obj_t *s_batt, *s_batt_bolt, *s_batt_n, *s_batt_incog, *s_batt_low;
 // the status group (iOS redesign 01): one centred row at the top of home, mid line y 64
 #define STATUS_MID_Y     64
-#define STATUS_GAP       6          // between the hat, the bolt and the %
+#define STATUS_GAP       6          // between the bell, the bolt and the %
 #define STATUS_BADGE_GAP 12         // between the % and the badge
 #define STATUS_GREY      0x8E8E93
 #define STATUS_LOW_PCT   12         // under this, on battery: red (the drawer's rule, iOS redesign 18)
@@ -247,7 +247,7 @@ static lv_obj_t *s_batt, *s_batt_bolt, *s_batt_n, *s_batt_incog, *s_batt_low;
 static lv_obj_t *s_status_badge;    // the Watching badge (watch.c), placed with the battery
 static bool s_status_badge_on;
 static void status_place(void);
-extern const lv_image_dsc_t icon_incognito_16;
+extern const lv_image_dsc_t icon_bell_slash_20;   // Silent: the bell with a slash (16 Dec 6:17 PM)
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
 {
     lv_obj_t *l = lv_label_create(parent);
@@ -457,7 +457,7 @@ void avatar_init(void)
     lv_obj_add_flag(s_status, LV_OBJ_FLAG_HIDDEN);
 
     // the status group at the top of home (iOS redesign 01, owner approved 12 Dec): the Silent
-    // hat, the battery % in SemiBold 20 and the orange badge as one centred row, y 40..88, so the
+    // bell, the battery % in SemiBold 20 and the orange badge as one centred row, y 40..88, so the
     // listening arc can show above it without anything moving. A green bolt while it charges; under
     // 12% (the drawer's rule) the % turns red with a low-battery glyph (redesign 18).
     s_batt = lv_obj_create(s_scr);
@@ -468,11 +468,9 @@ void avatar_init(void)
     lv_obj_set_style_pad_column(s_batt, STATUS_GAP, 0);
     lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_SCROLLABLE);
-    s_batt_incog = lv_image_create(s_batt);   // Incognito is on: the grey hat and glasses, at 20 px
-    lv_image_set_src(s_batt_incog, &icon_incognito_16);
+    s_batt_incog = lv_image_create(s_batt);   // Silent is on: the grey bell with a slash, 20 px (never animates)
+    lv_image_set_src(s_batt_incog, &icon_bell_slash_20);
     lv_obj_set_size(s_batt_incog, 20, 20);
-    lv_image_set_inner_align(s_batt_incog, LV_IMAGE_ALIGN_CENTER);
-    lv_image_set_scale(s_batt_incog, 320);   // 16 -> 20 px (no 20 px icon ships)
     lv_obj_set_style_image_recolor(s_batt_incog, lv_color_hex(STATUS_GREY), 0);
     lv_obj_set_style_image_recolor_opa(s_batt_incog, LV_OPA_COVER, 0);
     if (!audio_incognito()) lv_obj_add_flag(s_batt_incog, LV_OBJ_FLAG_HIDDEN);
