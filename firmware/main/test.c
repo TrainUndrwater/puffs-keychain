@@ -291,6 +291,28 @@ bool test_command(const char *cmd, char *reply, size_t reply_n)
         return true;
     }
     if (sscanf(cmd, "haptic strength %d", &a) == 1) { haptic_set_strength(a); return true; }
+    // the Haptics lab: "haptic lab <preset> [brake 0|1]" plays a preset as tuned (or with the brake
+    // forced on / off), waits, and says whether it ended with a fault bit
+    {
+        int idx, br = -1;
+        int got = sscanf(cmd, "haptic lab %d brake %d", &idx, &br);
+        if (got >= 1 && hl_preset(idx)) {
+            hl_tune_t t = haptic_lab_tune(idx);
+            if (br >= 0) t.brake = br;
+            hl_seq_t q;
+            hl_tune_apply(hl_preset(idx), &t, &q);
+            if (!haptic_present() || hl_check(&q)) { snprintf(reply, reply_n, "{\"ok\":false}"); return false; }
+            haptic_info_t h0, h1;
+            haptic_info(&h0);
+            haptic_play_seq(&q, hl_preset(idx)->name);
+            bool done = haptic_wait_idle(3000);
+            haptic_info(&h1);
+            snprintf(reply, reply_n, "{\"ok\":%s,\"name\":\"%s\",\"steps\":%d,\"brake\":%d,\"played\":%d,\"faults\":%d,\"irq\":%d}",
+                     done ? "true" : "false", hl_preset(idx)->name, q.n, t.brake, h1.played - h0.played,
+                     h1.faults - h0.faults, h1.irq_event1);
+            return true;
+        }
+    }
     snprintf(reply, reply_n, "{\"ok\":false,\"error\":\"unknown command\"}");
     return false;
 }

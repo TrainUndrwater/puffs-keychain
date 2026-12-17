@@ -129,6 +129,11 @@ class HapticLogic(unittest.TestCase):
                 if s.level == 0:
                     self.assertGreaterEqual(s.ms, 50, name)
 
+    def test_silent_on_is_the_crisp_switch(self):
+        # 16 Dec 6:00 PM: closer to an iPhone's ring switch: two short firm taps
+        on = self.lib.haptic_pattern(1).contents
+        self.assertEqual([(s.level, s.ms) for s in on.steps[:on.n]], [(127, 25), (0, 70), (127, 25)])
+
     def test_silent_on_and_off_differ(self):
         on = self.lib.haptic_pattern(1).contents
         off = self.lib.haptic_pattern(2).contents
@@ -188,6 +193,277 @@ class HapticWiring(unittest.TestCase):
         for c in ('"haptic info"', '"haptic play %23s"', '"haptic vibe %23s"', '"haptic strength %d"'):
             self.assertIn(c, t)
         self.assertIn("reply[256]", (FW / "sync.c").read_text())   # "haptic info" fits
+
+
+# ---------------------------------------------------------------- the Haptics lab (haptic_lab_logic.c)
+class LStep(ctypes.Structure):
+    _fields_ = [("level", ctypes.c_int16), ("ms", ctypes.c_uint16)]
+
+
+class Seq(ctypes.Structure):
+    _fields_ = [("n", ctypes.c_uint8), ("s", LStep * 64)]
+
+
+class Preset(ctypes.Structure):
+    _fields_ = [("name", ctypes.c_char_p), ("sub", ctypes.c_char_p), ("brake", ctypes.c_bool),
+                ("n", ctypes.c_uint8), ("s", LStep * 32)]
+
+
+class Tune(ctypes.Structure):
+    _fields_ = [("strength", ctypes.c_uint8), ("tempo", ctypes.c_uint8), ("brake", ctypes.c_uint8)]
+
+
+class Make(ctypes.Structure):
+    _fields_ = [("strength", ctypes.c_uint8), ("len", ctypes.c_uint16), ("gap", ctypes.c_uint16),
+                ("repeats", ctypes.c_uint8), ("brake", ctypes.c_uint8), ("shape", ctypes.c_uint8)]
+
+
+LAB = ["Silent switch", "Click", "Tap", "Double tap", "Success", "Failure", "Retry", "Start", "Stop",
+       "Up", "Down", "Notification", "Heartbeat", "Purr", "Long"]
+BRAKE = (-100, 6)
+
+
+def steps(q):
+    return [(s.level, s.ms) for s in q.s[:q.n]]
+
+
+class HapticLab(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "lab.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "haptic_lab_logic.c"),
+                        str(FW / "haptic_logic.c")], check=True)
+        L = cls.lib = ctypes.CDLL(str(so))
+        L.hl_preset.restype = ctypes.POINTER(Preset)
+        L.hl_preset_find.argtypes = [ctypes.c_char_p]
+        L.hl_check.argtypes = [ctypes.POINTER(Seq)]
+        L.hl_check.restype = ctypes.c_char_p
+        L.hl_seq_ms.argtypes = [ctypes.POINTER(Seq)]
+        L.hl_add_brake.argtypes = [ctypes.POINTER(Seq), ctypes.POINTER(Seq), ctypes.c_int, ctypes.c_int]
+        L.hl_add_brake.restype = ctypes.c_bool
+        L.hl_tune_default.argtypes = [ctypes.POINTER(Preset)]
+        L.hl_tune_default.restype = Tune
+        L.hl_tune_is_default.argtypes = [ctypes.POINTER(Preset), ctypes.POINTER(Tune)]
+        L.hl_tune_is_default.restype = ctypes.c_bool
+        L.hl_tune_apply.argtypes = [ctypes.POINTER(Preset), ctypes.POINTER(Tune), ctypes.POINTER(Seq)]
+        L.hl_make_build.argtypes = [ctypes.POINTER(Make), ctypes.POINTER(Seq)]
+        L.hl_make_caption.argtypes = [ctypes.POINTER(Make), ctypes.c_int, ctypes.c_char_p, ctypes.c_size_t]
+        L.hl_log_line.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_char_p,
+                                  ctypes.POINTER(Seq), ctypes.c_int, ctypes.c_char_p]
+        L.haptic_pattern.restype = ctypes.POINTER(Pattern)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def preset(self, name):
+        i = self.lib.hl_preset_find(name.encode())
+        self.assertGreaterEqual(i, 0, name)
+        return i, self.lib.hl_preset(i)
+
+    def tuned(self, p, strength=100, tempo=100, brake=None):
+        t = self.lib.hl_tune_default(p)
+        t.strength, t.tempo = strength, tempo
+        if brake is not None:
+            t.brake = brake
+        q = Seq()
+        self.lib.hl_tune_apply(p, ctypes.byref(t), ctypes.byref(q))
+        return q
+
+    def check(self, q):
+        r = self.lib.hl_check(ctypes.byref(q))
+        return r.decode() if r else None
+
+    def seq(self, pairs):
+        q = Seq(len(pairs))
+        for i, (lv, ms) in enumerate(pairs):
+            q.s[i] = LStep(lv, ms)
+        return q
+
+    # ---- the library
+    def test_presets_in_order_and_safe(self):
+        self.assertEqual(self.lib.hl_preset_count(), len(LAB))
+        for i, name in enumerate(LAB):
+            p = self.lib.hl_preset(i).contents
+            self.assertEqual(p.name.decode(), name)
+            self.assertTrue(p.sub)
+            for brake in (0, 1):
+                q = self.tuned(self.lib.hl_preset(i), brake=brake)
+                self.assertIsNone(self.check(q), (name, brake))
+
+    def test_preset_numbers(self):
+        def raw(name):
+            _, p = self.preset(name)
+            return [(s.level, s.ms) for s in p.contents.s[:p.contents.n]]
+        self.assertEqual(raw("Click"), [(127, 12)])
+        self.assertEqual(raw("Double tap"), [(110, 20), (0, 60), (110, 20)])
+        self.assertEqual(raw("Heartbeat"), [(127, 25), (0, 90), (80, 25), (0, 400), (127, 25), (0, 90), (80, 25)])
+        self.assertEqual(raw("Down"), list(reversed(raw("Up"))))
+        purr = raw("Purr")
+        self.assertEqual(len(purr), 30)                          # more steps than the firmware's patterns allow
+        self.assertEqual(sum(ms for _, ms in purr), 600)
+        lv = [l for l, _ in purr]
+        self.assertTrue(40 <= min(lv) and max(lv) == 90 and lv == lv[::-1])
+        self.assertTrue(self.preset("Click")[1].contents.brake)  # Click comes with its brake
+
+    def test_silent_switch_is_the_real_buzz(self):
+        _, p = self.preset("Silent switch")
+        self.assertEqual(self.lib.hl_preset_find(b"Silent switch"), 0)
+        fw = self.lib.haptic_pattern(1).contents                 # HAPTIC_SILENT_ON
+        self.assertEqual([(s.level, s.ms) for s in p.contents.s[:p.contents.n]],
+                         [(s.level, s.ms) for s in fw.steps[:fw.n]])
+        self.assertTrue(p.contents.brake)
+        self.assertEqual(steps(self.tuned(p)), [(127, 25), BRAKE, (0, 70), (127, 25), BRAKE])
+
+    # ---- the safety check
+    def test_check(self):
+        self.assertIsNone(self.check(self.seq([(127, 12), BRAKE])))
+        self.assertEqual(self.check(self.seq([BRAKE, (127, 20)])), "starts silent")
+        self.assertEqual(self.check(self.seq([(127, 20), (0, 20)])), "ends silent")
+        self.assertEqual(self.check(self.seq([(128, 20)])), "level over 127")
+        self.assertEqual(self.check(self.seq([(127, 20), (0, 30), (-100, 6), (127, 20)])), "brake not after a pulse")
+        self.assertEqual(self.check(self.seq([(127, 20), (-100, 20)])), "brake length")
+        self.assertEqual(self.check(self.seq([(127, 20), (-128, 6)])), "brake over 127")
+        self.assertEqual(self.check(self.seq([(127, 8)])), "step too short to feel")
+        self.assertEqual(self.check(self.seq([(127, 1000), (0, 100), (127, 1000)])), "too long")
+
+    # ---- brakes
+    def test_brake_after_each_pulse(self):
+        out = Seq()
+        q = self.seq([(40, 20), (70, 20), (0, 30), (127, 20)])   # a run of two steps is one pulse
+        self.assertTrue(self.lib.hl_add_brake(ctypes.byref(q), ctypes.byref(out), -100, 6))
+        self.assertEqual(steps(out), [(40, 20), (70, 20), BRAKE, (0, 30), (127, 20), BRAKE])
+        self.assertTrue(self.lib.hl_add_brake(ctypes.byref(q), ctypes.byref(out), -100, 0))
+        self.assertEqual(steps(out), steps(q))                   # brake length 0: no brake at all
+        full = self.seq([(127, 10), (0, 30)] * 31 + [(127, 10)])  # 63 steps, 32 pulses: no room
+        self.assertFalse(self.lib.hl_add_brake(ctypes.byref(full), ctypes.byref(out), -100, 6))
+
+    # ---- Edit: Update and Reset
+    def test_default_tune_plays_the_preset_exactly(self):
+        for i, name in enumerate(LAB):
+            p = self.lib.hl_preset(i)
+            t = self.lib.hl_tune_default(p)
+            self.assertTrue(self.lib.hl_tune_is_default(p, ctypes.byref(t)))
+            q = self.tuned(p, brake=0)
+            self.assertEqual(steps(q), [(s.level, s.ms) for s in p.contents.s[:p.contents.n]], name)
+
+    def test_override_applied_and_reset_restores(self):
+        _, p = self.preset("Double tap")
+        q = self.tuned(p, strength=50, tempo=200, brake=1)
+        self.assertEqual(steps(q), [(55, 40), BRAKE, (0, 120), (55, 40), BRAKE])
+        t = self.lib.hl_tune_default(p)
+        t.strength = 50
+        self.assertFalse(self.lib.hl_tune_is_default(p, ctypes.byref(t)))   # shows "Edited"
+        reset = self.lib.hl_tune_default(p)
+        self.assertEqual(steps(self.tuned(p, reset.strength, reset.tempo, reset.brake)),
+                         [(110, 20), (0, 60), (110, 20)])
+
+    def test_scaled_presets_stay_safe(self):
+        for i, name in enumerate(LAB):
+            p = self.lib.hl_preset(i)
+            for st in (0, 1, 100, 150):
+                for tempo in (50, 100, 200):
+                    for br in (0, 1):
+                        q = self.tuned(p, st, tempo, br)
+                        self.assertIsNone(self.check(q), (name, st, tempo, br))
+                        self.assertLessEqual(max(l for l, _ in steps(q)), 127)
+                        self.assertLessEqual(self.lib.hl_seq_ms(ctypes.byref(q)), 2000)
+        _, long = self.preset("Long")
+        self.assertEqual(steps(self.tuned(long, 150, 200)), [(127, 1000)])   # 150 % clamps at 127
+        _, click = self.preset("Click")
+        self.assertEqual(steps(self.tuned(click, 100, 50, 0)), [(127, 10)])  # never under 10 ms
+
+    def test_silent_toggle_plays_the_tuned_switch(self):
+        src = (FW / "haptic.c").read_text()
+        task = src[src.index("static void haptic_task"):]
+        self.assertIn("id == HAPTIC_SILENT_ON", task)
+        self.assertIn("haptic_lab_seq(HL_SILENT, &q);", task)
+        self.assertIn('nvs_get_blob(h, "hl_tune"', src)                  # the override survives a restart
+        self.assertIn("hl_tune_default(p);   // NULL: Reset", src)
+        lab = (FW / "haptic_lab.c").read_text()
+        self.assertIn("haptic_lab_set_tune(s_item, reset ? NULL : &s_edit);", lab)
+
+    # ---- Make your own
+    def build(self, **kw):
+        m = Make(**{"strength": 100, "len": 30, "gap": 80, "repeats": 3, "brake": 0, "shape": 0, **kw})
+        q = Seq()
+        r = self.lib.hl_make_build(ctypes.byref(m), ctypes.byref(q))
+        cap = ctypes.create_string_buffer(64)
+        self.lib.hl_make_caption(ctypes.byref(m), r, cap, 64)
+        return r, steps(q), cap.value.decode()
+
+    def test_make_repeats_and_gap(self):
+        r, q, cap = self.build(strength=80)
+        self.assertEqual((r, q), (3, [(102, 30), (0, 80), (102, 30), (0, 80), (102, 30)]))
+        self.assertEqual(cap, "3 \u00d7 30 ms, 80 ms apart")
+        r, q, cap = self.build(repeats=1, len=120)
+        self.assertEqual((q, cap), ([(127, 120)], "1 \u00d7 120 ms"))
+        r, q, _ = self.build(brake=1, repeats=2)
+        self.assertEqual(q, [(127, 30), BRAKE, (0, 80), (127, 30), BRAKE])
+
+    def test_make_shapes(self):
+        _, q, _ = self.build(repeats=1, len=100, shape=1)          # fade in: 5 steps of 20 ms, rising
+        self.assertEqual([ms for _, ms in q], [20] * 5)
+        self.assertEqual([l for l, _ in q], sorted(l for l, _ in q))
+        self.assertEqual(q[-1][0], 127)
+        _, q, _ = self.build(repeats=1, len=110, shape=2)          # fade out: the last step takes the rest
+        self.assertEqual([ms for _, ms in q], [20, 20, 20, 20, 30])
+        self.assertEqual(q[0][0], 127)
+        self.assertEqual([l for l, _ in q], sorted((l for l, _ in q), reverse=True))
+
+    def test_make_never_past_the_limits(self):
+        for ln in (10, 25, 100, 500):
+            for gap in (30, 400):
+                for rep in (1, 6):
+                    for shape in (0, 1, 2):
+                        for brake in (0, 1):
+                            m = Make(0, ln, gap, rep, brake, shape)
+                            q = Seq()
+                            r = self.lib.hl_make_build(ctypes.byref(m), ctypes.byref(q))
+                            self.assertIsNone(self.check(q), (ln, gap, rep, shape, brake))
+                            self.assertTrue(1 <= r <= rep)
+        r, _, cap = self.build(len=500, gap=400, repeats=6)        # 6 x 500 ms can't fit in 2 s
+        self.assertEqual(r, 2)
+        self.assertTrue(cap.startswith("2 \u00d7 500 ms"))
+
+    # ---- the log
+    def test_log_line(self):
+        buf = ctypes.create_string_buffer(256)
+        q = self.seq([(110, 20), (0, 60), (110, 20), BRAKE])
+        self.lib.hl_log_line(buf, 256, b"2026-12-16 18:30:02", b"Double tap", ctypes.byref(q), 80, b"up")
+        self.assertEqual(buf.value.decode(), "2026-12-16 18:30:02\tDouble tap\t110/20 0/60 110/20 -100/6\t80%\tup\n")
+        small = ctypes.create_string_buffer(16)                    # never runs past the buffer
+        self.lib.hl_log_line(small, 16, b"2026-12-16 18:30:02", b"x", ctypes.byref(q), 80, b"up")
+        self.assertLess(len(small.value), 16)
+
+
+class HapticLabApp(unittest.TestCase):
+    def test_in_the_drawer_and_built(self):
+        nav = (FW / "nav.c").read_text()
+        self.assertIn('icon_tile(TILE_HAPTICS, APPS_COL(2), APPS_ROW(1) + APPS_GRID_Y, &icon_haptics, "Haptics");', nav)
+        cm = (FW / "CMakeLists.txt").read_text()
+        for f in ("haptic_lab.c", "haptic_lab_logic.c", "icon_haptics.c"):
+            self.assertIn(f'"{f}"', cm)
+
+    def test_back_chevron_and_swipe(self):
+        lab = (FW / "haptic_lab.c").read_text()
+        self.assertIn("lv_obj_set_style_min_width(b, 60, 0);", lab)         # the chevron's target is >= 60 x 60
+        self.assertIn("lv_obj_set_size(b, LV_SIZE_CONTENT, 60);", lab)
+        self.assertIn("LV_DIR_RIGHT) hlab_back();", lab)
+        self.assertIn("default: nav_hlab_to_drawer();", lab)               # the library goes back to the drawer
+
+    def test_shared_libraries_untouched(self):
+        # ui_card / ui_press / ui_drag belong to General Firmware: the lab only calls them
+        lab = (FW / "haptic_lab.c").read_text()
+        self.assertIn("ui_card_create(", lab)
+        self.assertIn("ui_press_add(", lab)
+
+    def test_idle_minute_closes_it(self):
+        # it is a panel (s_panel) like every app, so the one-minute idle return closes it
+        nav = (FW / "nav.c").read_text()
+        self.assertIn("go(s_hlab, LV_SCR_LOAD_ANIM_NONE);", nav)
+        self.assertIn("else if (s_panel) go(s_home, LV_SCR_LOAD_ANIM_NONE);", nav)
 
 
 if __name__ == "__main__":

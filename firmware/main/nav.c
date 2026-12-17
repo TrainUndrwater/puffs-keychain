@@ -29,6 +29,7 @@ void mem_mark(const char *what);   // main.c: PSRAM audit line
 #include "app.h"
 #include "audio.h"
 #include "haptic.h"
+#include "haptic_lab.h"
 #include "sprites.h"
 #include "gesture_physics.h"
 #include "esp_timer.h"
@@ -495,7 +496,7 @@ static void theme_toggle(void);
 #define A_INK     0xF3EDE4
 #define A_MUTED   0x8A847C
 #define A_GREEN   0x34D36B
-enum { TILE_CHAT, TILE_PALS, TILE_SETTINGS, TILE_CAMERA, TILE_THEME, TILE_REC, TILE_WATCH, TILE_MUSIC, TILES_N };
+enum { TILE_CHAT, TILE_PALS, TILE_SETTINGS, TILE_CAMERA, TILE_THEME, TILE_REC, TILE_WATCH, TILE_MUSIC, TILE_HAPTICS, TILES_N };
 
 static lv_obj_t *s_pal_tile_img;
 static lv_obj_t *s_pal_tile_face;
@@ -520,6 +521,7 @@ static void apps_became_panel(void)
 
 static void tile_open(int which);
 static void music_open_panel(void);
+static void hlab_open_panel(void);
 static void tile_open_timer(lv_timer_t *t)
 {
     int which = (int)(intptr_t)lv_timer_get_user_data(t);
@@ -545,13 +547,14 @@ static void tile_open(int which)
     case TILE_SETTINGS: m_show(0); go(s_settings, LV_SCR_LOAD_ANIM_NONE); break;   // always the top list
     case TILE_WATCH: go(s_home, LV_SCR_LOAD_ANIM_NONE); watch_open_list(); break;
     case TILE_MUSIC: music_open_panel(); break;
+    case TILE_HAPTICS: hlab_open_panel(); break;
     case TILE_THEME: theme_toggle(); break;
     case TILE_REC: audio_set_ambient_saved(!audio_ambient_enabled()); rec_tile_refresh(); break;
     default: break;
     }
 }
 
-extern const lv_image_dsc_t icon_chat, icon_pals, icon_settings, icon_watch, icon_music;
+extern const lv_image_dsc_t icon_chat, icon_pals, icon_settings, icon_watch, icon_music, icon_haptics;
 static lv_obj_t *s_apps_grid;   // the app icons: scrolls up when there are more rows than fit
 #define APP_LABEL_FONT (&inter_regular_28)    // tile names: Regular 28, one size above the chat (owner, 11 Dec 8:00)
 static lv_obj_t *icon_tile(int i, int cx, int cy, const lv_image_dsc_t *img, const char *name)
@@ -737,6 +740,11 @@ static void build_apps(void)
     icon_tile(TILE_SETTINGS, APPS_COL(2), APPS_ROW(0) + APPS_GRID_Y, &icon_settings, "Settings");
     lv_obj_t *watch = icon_tile(TILE_WATCH, APPS_COL(0), APPS_ROW(1) + APPS_GRID_Y, &icon_watch, "Watching");
     icon_tile(TILE_MUSIC, APPS_COL(1), APPS_ROW(1) + APPS_GRID_Y, &icon_music, "Music");   // Sonos (owner, 11 Dec 7:36)
+    // Haptics lab (experimental, 16 Dec 5:58 PM): the free slot after Settings, with an orange LAB tag
+    icon_tile(TILE_HAPTICS, APPS_COL(2), APPS_ROW(1) + APPS_GRID_Y, &icon_haptics, "Haptics");
+    lv_obj_t *lab = box(s_apps_grid, 44, 22, 11, 0xFF9F0A);
+    at(lab, APPS_COL(2) + 40, APPS_ROW(1) + APPS_GRID_Y - 46);
+    lv_obj_center(label(lab, &inter_semibold_16, 0xFFFFFF, "LAB"));
     // Incognito: a big pill, as tall as Watching's Change / Looks good buttons
     // (56 px), 40 px glyph, 26 px label; 30 px under the status row and 30 px
     // above the icons (owner, 10 Dec)
@@ -2754,6 +2762,10 @@ bool nav_show(const char *what)
 
     else if (!strcmp(what, "settings")) tile_open(TILE_SETTINGS);
     else if (!strcmp(what, "sound")) { tile_open(TILE_SETTINGS); m_show(3 /* MP_SOUND */); lv_obj_scroll_to_y(s_set_scroll, 260, LV_ANIM_OFF); }
+    else if (!strncmp(what, "haptics", 7) && (!what[7] || what[7] == ':')) {   // "haptics", "haptics:make", "haptics:feel:3"
+        tile_open(TILE_HAPTICS);
+        ok = hlab_show(what[7] ? what + 8 : "");
+    }
     else if (!strcmp(what, "music")) { bsp_display_unlock(); nav_home(); bsp_display_lock(-1); music_open_panel(); }
     else if (!strcmp(what, "watching")) { bsp_display_unlock(); nav_home(); bsp_display_lock(-1); tile_open(TILE_WATCH); }
     else ok = false;
@@ -3863,6 +3875,29 @@ void nav_open_music(void)
     bsp_display_unlock();
 }
 bool nav_music_open(void) { return s_music && s_panel == s_music; }
+
+// ---------------------------------------------------------------- Haptics lab (haptic_lab.c)
+static lv_obj_t *s_hlab;
+static void notes_drag_cb(lv_event_t *e);
+static void hlab_open_panel(void)   // display lock held
+{
+    if (!s_hlab) {
+        s_hlab = new_screen();
+        hlab_build(s_hlab);
+        // swipe up from the bottom closes it, as every app
+        lv_obj_add_event_cb(s_hlab, notes_drag_cb, LV_EVENT_PRESSED, NULL);
+        lv_obj_add_event_cb(s_hlab, notes_drag_cb, LV_EVENT_PRESSING, NULL);
+        lv_obj_add_event_cb(s_hlab, notes_drag_cb, LV_EVENT_RELEASED, NULL);
+        lv_obj_add_event_cb(s_hlab, notes_drag_cb, LV_EVENT_PRESS_LOST, NULL);
+    }
+    hlab_shown();
+    go(s_hlab, LV_SCR_LOAD_ANIM_NONE);
+}
+// the library's back chevron: the drawer comes back up over it (display lock held: an LVGL event)
+void nav_hlab_to_drawer(void)
+{
+    if (s_hlab && s_panel == s_hlab) go(s_apps, LV_SCR_LOAD_ANIM_NONE);
+}
 // Music's Home button (owner, 16 Dec): Music goes down and away the way a panel dragged down does
 // (the drawer's drop, the same spring as every close), and the pal is home. Music keeps playing.
 void nav_music_home(void)

@@ -9,6 +9,7 @@
 #include "esp_check.h"
 #include "esp_log.h"
 #include "nvs.h"
+#include "haptic_lab_logic.h"
 
 static const char *TAG = "haptic";
 
@@ -54,15 +55,25 @@ static void drive_off(void)
     wr(DA_TOP_CTL1, DA_MODE_INACTIVE);
 }
 
-static void play(const haptic_pattern_t *p)
+// One step list (the firmware's patterns and the Haptics lab's alike). Levels are signed: TOP_CFG1
+// has acceleration off, so OVERRIDE_VAL is two's complement and a negative step drives the mass
+// back (the lab's crisp stop). Every level goes through the strength setting.
+static uint8_t drive_val(int level)
 {
+    int v = level < 0 ? -(int)haptic_scale((uint8_t)(-level > 127 ? 127 : -level), s_strength)
+                      : (int)haptic_scale((uint8_t)(level > 127 ? 127 : level), s_strength);
+    return (uint8_t)(int8_t)v;
+}
+static void play_seq(const hl_seq_t *q, const char *name)
+{
+    if (!q->n) return;
     wr(DA_IRQ_EVENT1, 0xFF);   // start clean, so a fault seen after belongs to this pattern
     // datasheet 5.6.5.2: OVERRIDE_VAL first, then DRO mode (output starts ~0.75 ms later)
-    wr(DA_TOP_CTL2, haptic_scale(p->steps[0].level, s_strength));
+    wr(DA_TOP_CTL2, drive_val(q->s[0].level));
     wr(DA_TOP_CTL1, DA_MODE_DRO);
-    for (int i = 0; i < p->n; i++) {
-        if (i) wr(DA_TOP_CTL2, haptic_scale(p->steps[i].level, s_strength));
-        vTaskDelay(pdMS_TO_TICKS(p->steps[i].ms));
+    for (int i = 0; i < q->n; i++) {
+        if (i) wr(DA_TOP_CTL2, drive_val(q->s[i].level));
+        vTaskDelay(pdMS_TO_TICKS(q->s[i].ms));
         if (uxQueueMessagesWaiting(s_q)) break;   // a newer pattern cuts this one short
     }
     drive_off();
@@ -70,10 +81,78 @@ static void play(const haptic_pattern_t *p)
     s_played++;
     if (ev & DA_FAULT_MASK) {
         s_faults++;
-        ESP_LOGW(TAG, "%s ended with fault bits 0x%02x", p->name, ev);
+        ESP_LOGW(TAG, "%s ended with fault bits 0x%02x", name, ev);
         wr(DA_IRQ_EVENT1, 0xFF);
     }
 }
+
+static void play(const haptic_pattern_t *p)
+{
+    hl_seq_t q = { .n = p->n };
+    for (int i = 0; i < p->n; i++) q.s[i] = (hl_step_t){ p->steps[i].level, p->steps[i].ms };
+    play_seq(&q, p->name);
+}
+
+// ---- the Haptics lab: one slot for a step list it hands over, and a saved tune per preset
+#define LAB_SLOT (-1)
+static hl_seq_t s_lab;
+static char s_lab_name[24];
+static portMUX_TYPE s_lab_mux = portMUX_INITIALIZER_UNLOCKED;
+static hl_tune_t s_tune[32];
+
+static void tunes_load(void)
+{
+    int n = hl_preset_count();
+    for (int i = 0; i < n && i < 32; i++) s_tune[i] = hl_tune_default(hl_preset(i));
+    nvs_handle_t h;
+    if (nvs_open("puffs", NVS_READONLY, &h) != ESP_OK) return;
+    hl_tune_t t[32];
+    size_t sz = sizeof(t);
+    if (nvs_get_blob(h, "hl_tune", t, &sz) == ESP_OK)
+        for (size_t i = 0; i < sz / sizeof(hl_tune_t) && i < (size_t)n; i++) s_tune[i] = hl_tune_clamp(t[i]);
+    nvs_close(h);
+}
+
+hl_tune_t haptic_lab_tune(int preset)
+{
+    const hl_preset_t *p = hl_preset(preset);
+    return p ? s_tune[preset] : (hl_tune_t){ 100, 100, 0 };
+}
+
+void haptic_lab_set_tune(int preset, const hl_tune_t *t)
+{
+    const hl_preset_t *p = hl_preset(preset);
+    if (!p) return;
+    s_tune[preset] = t ? hl_tune_clamp(*t) : hl_tune_default(p);   // NULL: Reset
+    nvs_handle_t h;
+    if (nvs_open("puffs", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_blob(h, "hl_tune", s_tune, hl_preset_count() * sizeof(hl_tune_t));
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+void haptic_lab_seq(int preset, hl_seq_t *out)
+{
+    const hl_preset_t *p = hl_preset(preset);
+    if (!p) { out->n = 0; return; }
+    hl_tune_apply(p, &s_tune[preset], out);
+}
+
+void haptic_play_seq(const hl_seq_t *q, const char *name)
+{
+    if (!haptic_present() || hl_check(q)) {
+        if (q && hl_check(q)) ESP_LOGW(TAG, "%s not played: %s", name ? name : "?", hl_check(q));
+        return;
+    }
+    portENTER_CRITICAL(&s_lab_mux);
+    s_lab = *q;
+    strlcpy(s_lab_name, name ? name : "lab", sizeof(s_lab_name));
+    portEXIT_CRITICAL(&s_lab_mux);
+    int v = LAB_SLOT;
+    if (xQueueSend(s_q, &v, 0) != pdTRUE) ESP_LOGW(TAG, "queue full, lab dropped");
+}
+
+bool haptic_busy(void) { return haptic_present() && (s_busy || uxQueueMessagesWaiting(s_q)); }
 
 static void haptic_task(void *arg)
 {
@@ -82,8 +161,25 @@ static void haptic_task(void *arg)
         int id;
         if (xQueueReceive(s_q, &id, portMAX_DELAY) != pdTRUE) continue;
         s_busy = true;
-        const haptic_pattern_t *p = haptic_pattern(id);
-        if (p && s_strength > 0) play(p);
+        if (s_strength > 0) {
+            if (id == LAB_SLOT) {
+                hl_seq_t q;
+                char name[24];
+                portENTER_CRITICAL(&s_lab_mux);
+                q = s_lab;
+                memcpy(name, s_lab_name, sizeof(name));
+                portEXIT_CRITICAL(&s_lab_mux);
+                play_seq(&q, name);
+            } else if (id == HAPTIC_SILENT_ON) {
+                hl_seq_t q;   // the Silent switch as tuned in the Haptics app (its default is the pattern, braked)
+                haptic_lab_seq(HL_SILENT, &q);
+                if (hl_check(&q)) play(haptic_pattern(id));
+                else play_seq(&q, "silent_on");
+            } else {
+                const haptic_pattern_t *p = haptic_pattern(id);
+                if (p) play(p);
+            }
+        }
         s_busy = false;
     }
 }
@@ -94,6 +190,7 @@ esp_err_t haptic_start(void)
     uint8_t st = 100;
     if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "haptic", &st); nvs_close(n); }
     s_strength = st > 100 ? 100 : st;
+    tunes_load();
 
     haptic_pins_t c[8];
     size_t nc = haptic_pin_candidates(c, 8);
@@ -117,7 +214,7 @@ esp_err_t haptic_start(void)
     for (size_t i = 0; i < nr; i++) ESP_RETURN_ON_ERROR(wr(regs[i].reg, regs[i].val), TAG, "config 0x%02x", regs[i].reg);
 
     s_q = xQueueCreate(4, sizeof(int));
-    xTaskCreatePinnedToCore(haptic_task, "haptic", 2560, NULL, 4, NULL, 0);
+    xTaskCreatePinnedToCore(haptic_task, "haptic", 3584, NULL, 4, NULL, 0);   // 3.5 KB: a lab step list (256 B) on the stack
     ESP_LOGI(TAG, "DA7280 found: SDA GPIO%d, SCL GPIO%d, rev 0x%02x, strength %d %%", s_sda, s_scl, rev, s_strength);
     return ESP_OK;
 }

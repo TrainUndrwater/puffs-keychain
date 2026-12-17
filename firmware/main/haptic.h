@@ -29,3 +29,11 @@ typedef struct {
 void haptic_info(haptic_info_t *out);
 // blocks until the queue is empty and the last pattern has finished (or timeout_ms passes)
 bool haptic_wait_idle(int timeout_ms);
+
+// ---- the Haptics lab (haptic_lab.c): its own step lists, and a saved tune per preset
+#include "haptic_lab_logic.h"
+void haptic_play_seq(const hl_seq_t *q, const char *name);   // checked (hl_check) first; unsafe ones never play
+bool haptic_busy(void);                                       // a pattern is playing or queued
+hl_tune_t haptic_lab_tune(int preset);
+void haptic_lab_set_tune(int preset, const hl_tune_t *t);    // NULL resets it to the built-in default
+void haptic_lab_seq(int preset, hl_seq_t *out);              // the preset as tuned (what a tap on it plays)
