@@ -2483,6 +2483,7 @@ static void chat_pill(lv_obj_t *row, const char *id, const char *word, uint32_t 
     lv_obj_set_style_pad_hor(b, 22, 0);
     lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(b, 8);
+    ui_press_own_haptic(b);   // its one Click comes from ui_micro_answer_play (through haptic_tap_ok), not the tap hook
     lv_obj_t *l = label(b, &inter_semibold_22, 0xFFFFFF, word);
     lv_obj_center(l);
     // every red and green answer animates on its tap (17 Dec, 1 2 E G); Ask (grey) only clicks
@@ -3458,6 +3459,7 @@ static lv_obj_t *m_link(lv_obj_t *pg, const char *sym, const char *name, int pag
     lv_obj_t *r = m_row(pg, sym, name, NULL);
     lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(r, m_open_cb, LV_EVENT_CLICKED, (void *)(intptr_t)page);
+    ui_press_click(r);   // Settings rows Click too (owner, 16 Dec 10:21 PM); they're too wide for the touch-wide hook
     m_value(r, NULL, true);
     return r;
 }
@@ -3540,6 +3542,7 @@ static void build_settings(void)
     r = m_row(pg, LV_SYMBOL_BELL, "Chime", NULL);
     lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(r, m_open_cb, LV_EVENT_CLICKED, (void *)(intptr_t)MP_CHIME);   // its own page (owner, 11 Dec)
+    ui_press_click(r);
     s_set_chime = m_value(r, audio_chime_name(audio_chime_style()), true);
     lv_obj_t *cp = s_mpage[MP_CHIME] = m_page();
     m_title(cp, "Chime", true);
@@ -3593,6 +3596,7 @@ static void build_settings(void)
     r = m_row(pg, LV_SYMBOL_BELL, "Wake word", "Always, down to 10% battery");
     lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(r, wake_row_cb, LV_EVENT_CLICKED, NULL);
+    ui_press_click(r);
     s_set_wake = m_value(r, wake_word_name(), true);
 #endif
     // (the list is fetched once Settings is open and Wi-Fi is up: at build time

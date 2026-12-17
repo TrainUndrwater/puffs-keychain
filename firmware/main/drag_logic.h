@@ -35,3 +35,9 @@ float drag_rubber_back(float t);   // t 0..1 -> 0..1, fast out, slow in
 #define DRAG_SHEET_DAMPING  1.00f
 #define DRAG_SHEET_VMAX     3.0f
 float drag_sheet_follow(float x, float d);   // sheet px for x px of finger from closed (x >= 0)
+
+// A tap, not a drag: the finger ended within DRAG_TAP_SLOP px of where it went down. LVGL still sends
+// CLICKED after a hand-made drag (a chat pull from the alerts badge, a pal swipe, a card swipe, a volume
+// drag: only its own scrolls cancel it), so the tap Click asks this first (16 Dec 10:25 PM)
+#define DRAG_TAP_SLOP 14
+bool drag_is_tap(int dx, int dy);

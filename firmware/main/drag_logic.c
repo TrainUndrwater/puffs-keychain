@@ -45,3 +45,5 @@ float drag_sheet_follow(float x, float d)
     }
     return a + w * (1.0f - k / 2.0f) + DRAG_SHEET_SLOW * (x - a - w);
 }
+
+bool drag_is_tap(int dx, int dy) { return dx * dx + dy * dy <= DRAG_TAP_SLOP * DRAG_TAP_SLOP; }

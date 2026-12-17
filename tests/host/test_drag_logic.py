@@ -186,3 +186,53 @@ class SheetPull(unittest.TestCase):
         self.assertIn("DRAG_SHEET_RESPONSE, DRAG_SHEET_DAMPING);", n)
         self.assertIn("if (v_open > DRAG_SHEET_VMAX) v_open = DRAG_SHEET_VMAX;", n)
         self.assertIn("drag_sheet_follow(dy, SHEET_D)", n)
+
+
+class TapNotDrag(unittest.TestCase):
+    """16 Dec 10:25 PM review of the tap Click everywhere: LVGL sends CLICKED after a hand-made drag
+    (a chat pull from the alerts badge, a pal swipe, a card swipe, a volume drag), so the Click checks
+    the finger's travel; one Click per answer pill (its own, through haptic_tap_ok)."""
+    @classmethod
+    def setUpClass(cls):
+        import ctypes, subprocess, tempfile
+        so = pathlib.Path(tempfile.mkdtemp()) / "dl.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "drag_logic.c")], check=True)
+        cls.lib = ctypes.CDLL(str(so))
+        cls.lib.drag_is_tap.restype = ctypes.c_bool
+        cls.lib.drag_is_tap.argtypes = [ctypes.c_int, ctypes.c_int]
+
+    def test_slop(self):
+        t = self.lib.drag_is_tap
+        self.assertTrue(t(0, 0))
+        self.assertTrue(t(9, -9))      # a tap's wobble
+        self.assertFalse(t(0, 40))     # a chat pull
+        self.assertFalse(t(-120, 5))   # a pal swipe
+        self.assertFalse(t(15, 0))
+
+    def test_click_checks_travel_first(self):
+        m = (FW / "ui_micro.c").read_text()
+        i = m.index("void ui_micro_tap(void)")
+        tap = m[i:m.index("\n}\n", i)]
+        self.assertLess(tap.index("if (tap_was_drag()) return;"), tap.index("haptic_tap_ok("))
+        self.assertIn("lv_indev_add_event_cb(in, tap_down_cb, LV_EVENT_PRESSED, NULL);", m)
+        self.assertIn("return !drag_is_tap(p.x - s_down.x, p.y - s_down.y);", m)
+
+    def test_answer_pill_clicks_once(self):
+        n = (FW / "nav.c").read_text()
+        i = n.index("static void chat_pill(lv_obj_t *row,")
+        self.assertIn("ui_press_own_haptic(b);", n[i:n.index("\n}\n", i)])   # the indev hook skips it
+        m = (FW / "ui_micro.c").read_text()
+        self.assertIn("if (lv_obj_has_flag(o, UI_PRESS_OWN_HAPTIC)) return;", m)
+        j = m.index("void ui_micro_answer_play(")
+        self.assertIn("ui_micro_tap();", m[j:m.index("\n}\n", j)])   # its one Click, through haptic_tap_ok
+
+    def test_settings_rows_click(self):
+        """The touch-wide hook skips anything 440 px or wider, so full-width Settings rows Click through
+        ui_press_click (no squish); the Chime and Voice rows stay quiet: they preview a sound."""
+        n = (FW / "nav.c").read_text()
+        i = n.index("static lv_obj_t *m_link(")
+        self.assertIn("ui_press_click(r);", n[i:n.index("\n}\n", i)])
+        self.assertIn("lv_obj_add_event_cb(r, wake_row_cb, LV_EVENT_CLICKED, NULL);\n    ui_press_click(r);", n)
+        self.assertNotIn("ui_press_click", n[n.index("chime_row_cb, LV_EVENT_CLICKED"):][:80])
+        self.assertIn("void ui_press_click(lv_obj_t *o) { lv_obj_add_event_cb(o, press_cb, LV_EVENT_CLICKED, NULL); }",
+                      (FW / "ui_press.c").read_text())

@@ -7,6 +7,7 @@
 #include "haptic_lab.h"
 #include "ui_press.h"
 #include "audio.h"
+#include "drag_logic.h"
 #include "esp_timer.h"
 #include "bsp/esp-bsp.h"
 #include <stdlib.h>
@@ -37,8 +38,18 @@ static void tick_one(void *arg)
     }
 }
 static int64_t s_tap_at;
+static lv_point_t s_down;   // where the finger went down (tap_down_cb)
+static bool tap_was_drag(void)
+{
+    lv_indev_t *in = lv_indev_active();
+    if (!in || lv_indev_get_type(in) != LV_INDEV_TYPE_POINTER) return false;
+    lv_point_t p;
+    lv_indev_get_point(in, &p);
+    return !drag_is_tap(p.x - s_down.x, p.y - s_down.y);
+}
 void ui_micro_tap(void)
 {
+    if (tap_was_drag()) return;   // a pull, swipe or volume drag ends in CLICKED too: no Click for it
     int64_t now = esp_timer_get_time();
     // not in the Haptics app, never over another buzz (a volume drag's Music up ends in a tap too), one per tap
     if (!haptic_tap_ok(hlab_showing(), haptic_busy(), now, s_tap_at)) return;
@@ -63,10 +74,14 @@ static void tap_any_cb(lv_event_t *e)
     if (lv_obj_has_flag(o, UI_PRESS_OWN_HAPTIC)) return;
     ui_micro_tap();
 }
+static void tap_down_cb(lv_event_t *e) { lv_indev_get_point(lv_event_get_current_target(e), &s_down); }   // the indev itself
 void ui_micro_tap_everywhere(void)
 {
     for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))
-        if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER) lv_indev_add_event_cb(in, tap_any_cb, LV_EVENT_CLICKED, NULL);
+        if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER) {
+            lv_indev_add_event_cb(in, tap_down_cb, LV_EVENT_PRESSED, NULL);   // first: ui_micro_tap measures from it
+            lv_indev_add_event_cb(in, tap_any_cb, LV_EVENT_CLICKED, NULL);
+        }
 }
 
 void ui_micro_ticks(int n)

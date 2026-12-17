@@ -137,6 +137,7 @@ static void press_cb(lv_event_t *e)
 }
 
 void ui_press_own_haptic(lv_obj_t *o) { lv_obj_add_flag(o, UI_PRESS_OWN_HAPTIC); }
+void ui_press_click(lv_obj_t *o) { lv_obj_add_event_cb(o, press_cb, LV_EVENT_CLICKED, NULL); }   // press_cb's CLICKED path only clicks
 
 void ui_press_cancel(void)
 {
