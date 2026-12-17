@@ -101,3 +101,14 @@ class PanelDragSurvivesClose(unittest.TestCase):
         i = n.index("static void notes_drag_cb(lv_event_t *e)")
         body = n[i:i + 3000]
         self.assertEqual(body.count("if (active && !s_panel) active = false;"), 2)
+
+
+class ClickOnEveryTap(unittest.TestCase):
+    """Owner, 16 Dec 8:07/8:09 PM: every control tap Clicks (buzz + thump); not on scrolls or drags."""
+    def test_hook(self):
+        p = (FW / "ui_press.c").read_text()
+        self.assertIn("lv_obj_add_event_cb(o, press_cb, LV_EVENT_CLICKED, NULL);", p)
+        self.assertIn("if (lv_event_get_code(e) == LV_EVENT_CLICKED) { ui_haptic_tap(); return; }", p)
+        m = (FW / "ui_micro.c").read_text()
+        self.assertIn("void ui_haptic_tap(void) { ui_micro_tap(); }", m)
+        self.assertIn("if (now - s_tap_at < 80000) return;", m)
