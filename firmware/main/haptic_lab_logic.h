@@ -21,7 +21,9 @@
 #define HL_BRAKE_MAX_MS  12
 
 typedef struct { int16_t level; uint16_t ms; } hl_step_t;   // 0..127 drive, 0 pause, <0 brake
-typedef struct { uint8_t n; hl_step_t s[HL_MAX_STEPS]; } hl_seq_t;
+// sharp: the drive frequency against resonance, -50 (softest) .. 50 (crispest), 0 = resonance;
+// it sits in what was padding, so the struct's size and layout are as before
+typedef struct { uint8_t n; int8_t sharp; hl_step_t s[HL_MAX_STEPS]; } hl_seq_t;
 
 typedef struct {
     const char *name, *sub;
@@ -43,7 +45,7 @@ const char *hl_check(const hl_seq_t *q);
 bool hl_add_brake(const hl_seq_t *in, hl_seq_t *out, int level, int ms);
 
 // ---- Edit: one tune per preset, saved; the default tune plays the preset exactly
-typedef struct { uint8_t strength, tempo, brake; } hl_tune_t;   // 0..150 %, 50..200 %, 0/1
+typedef struct { uint8_t strength, tempo, brake, sharp; } hl_tune_t;   // 0..150 %, 50..200 %, 0/1, 0..100 (50 = resonance)
 #define HL_STRENGTH_MAX 150
 #define HL_TEMPO_MIN    50
 #define HL_TEMPO_MAX    200
@@ -56,7 +58,7 @@ void hl_tune_apply(const hl_preset_t *p, const hl_tune_t *t, hl_seq_t *out);
 
 // ---- Make your own
 enum { HL_SHAPE_NONE, HL_SHAPE_FADE_IN, HL_SHAPE_FADE_OUT, HL_SHAPE_N };
-typedef struct { uint8_t strength; uint16_t len, gap; uint8_t repeats, brake, shape; } hl_make_t;
+typedef struct { uint8_t strength; uint16_t len, gap; uint8_t repeats, brake, shape, sharp; } hl_make_t;
 #define HL_LEN_MIN 10
 #define HL_LEN_MAX 500
 #define HL_GAP_MIN 30
@@ -84,3 +86,25 @@ typedef struct { int16_t x, w; uint8_t opa; } hl_dot_t;   // opa 0..255
 typedef struct { int16_t d, gap, cap; float px_ms; } hl_dot_style_t;
 extern const hl_dot_style_t HL_DOTS_CARD, HL_DOTS_BIG;
 int hl_dots(const hl_seq_t *q, const hl_dot_style_t *st, hl_dot_t *out, int max, int *width);
+
+// ---- Sharpness (owner, 16 Dec 6:39 PM): the drive frequency for one pattern. 50 is resonance;
+// 0 goes down to 120 Hz (softer, rounder), 100 up to 260 Hz (crisper). Off resonance the chip
+// can't track or rapid-stop (datasheet 5.7.5), so such a pattern brakes with a short reverse pulse.
+#define HL_SHARP_MID    50
+#define HL_SHARP_LO_HZ  120
+#define HL_SHARP_HI_HZ  260
+int hl_sharp_hz(int sharp_off, int res_hz);   // sharp_off -50..50 (hl_seq_t.sharp)
+
+// ---- the chip's waveform memory (datasheet 5.8): 100 bytes holding the built-in presets as
+// snippets (PWL bytes: RMP | TIME-1 << 4 | AMP, a step held TIME timebases of 5.44 ms; AMP is
+// signed, 7 = 100 %) and one-frame sequences, so a stored preset plays with one command. Levels
+// round to 7 steps and times to 5.44 ms; brakes are left out (the chip's rapid stop does them).
+#define HL_WM_SIZE   100
+#define HL_WM_TB_X100 544
+int hl_wm_snippet(const hl_seq_t *q, uint8_t *out, int max);   // bytes, or -1 if over max
+// presets in order while they fit: ids[i] = its sequence id, or -1. Returns the bytes used.
+// The header's end pointers are register addresses (base + index; base is MEM_CTL1, 0x84), as
+// SparkFun's driver writes them; the datasheet only says "location in the waveform memory".
+int hl_wm_build(const hl_seq_t *seqs, int n, int base, uint8_t mem[HL_WM_SIZE], int8_t *ids);
+int hl_wm_ms(const hl_seq_t *q);   // how long the stored version plays
+uint32_t hl_seq_hash(const hl_seq_t *q);

@@ -18,6 +18,87 @@ static i2c_master_dev_handle_t s_dev;
 static QueueHandle_t s_q;
 static volatile bool s_busy;
 static int s_sda = -1, s_scl = -1, s_strength = 100, s_played, s_faults;
+static esp_err_t wr(uint8_t reg, uint8_t val);
+static uint8_t rd(uint8_t reg);
+
+// ---- resonance (owner, 16 Dec 6:39 PM). Frequency tracking measures the motor's real period on
+// every buzz (LRA_PER_AVERAGE); it is saved, and from the next boot the chip starts from it
+// instead of the datasheet's 170 Hz. Anything outside 150-190 Hz is a bad reading and ignored.
+#define RES_LO_HZ 150
+#define RES_HI_HZ 190
+static int s_res_per, s_res_meas, s_chip = HAPTIC_CHIP_DEFAULT;
+static bool s_res_saved;
+#define REMEASURE_SLOT (-2)
+// TOP_CFG1 at rest: tracking on or off (Chip features), amplitude PID if asked for
+static uint8_t cfg_base(void)
+{
+    uint8_t c = DA_TOP_CFG1_VAL;
+    if (!(s_chip & HAPTIC_CHIP_TRACKING)) c &= ~DA_CFG1_TRACKING;
+    if (s_chip & HAPTIC_CHIP_PID) c |= DA_CFG1_AMP_PID;
+    return c;
+}
+static int per_hz(int per) { return per > 0 ? (int)(1e9f / (per * 1333.32f) + 0.5f) : 0; }
+static int hz_per(int hz) { return (int)(1e9f / (hz * 1333.32f) + 0.5f); }
+static void set_per(int per) { wr(DA_LRA_PER_H, (uint8_t)(per >> 7)); wr(DA_LRA_PER_L, (uint8_t)(per & 0x7F)); }
+static void res_measure(bool force)
+{
+    int per = rd(DA_LRA_AVR_H) << 7 | (rd(DA_LRA_AVR_L) & 0x7F), hz = per_hz(per);
+    if (hz < RES_LO_HZ || hz > RES_HI_HZ) return;
+    s_res_meas = per;
+    int d = per - s_res_per;
+    if (!force && (d < 0 ? -d : d) * 100 < s_res_per) return;   // within 1 % of what's in use: nothing to save
+    s_res_saved = true;
+    s_res_per = per;
+    set_per(per);
+    nvs_handle_t n;
+    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u16(n, "lra_per", (uint16_t)per); nvs_commit(n); nvs_close(n); }
+    ESP_LOGI(TAG, "resonance measured %d Hz (LRA_PER %d), saved", hz, per);
+}
+
+// ---- the chip's waveform memory: the built-in presets as they come, so a stored one plays with
+// one command (RTWM) and not 2-20 register writes. Only at full strength and resonance; anything
+// else, or any fault from the memory, plays the step list (DRO) as before.
+#define WM_MAX 16
+static int s_wm_n = -1, s_wm_plays;
+static uint32_t s_wm_hash[WM_MAX];
+static uint16_t s_wm_ms[WM_MAX];
+static void wm_load(void)
+{
+    static hl_seq_t seqs[WM_MAX];   // 4 KB: not on the stack
+    int8_t ids[WM_MAX];
+    int n = 0;
+    for (int i = 0; i < hl_preset_count() && n < WM_MAX; i++) {
+        hl_tune_t t = hl_tune_default(hl_preset(i));
+        hl_tune_apply(hl_preset(i), &t, &seqs[n++]);
+    }
+    int base = rd(DA_MEM_CTL1);
+    uint8_t mem[1 + HL_WM_SIZE];
+    int used = hl_wm_build(seqs, n, base, mem + 1, ids);
+    wr(DA_TOP_CFG2, DA_TOP_CFG2_VAL);
+    wr(DA_MEM_CTL2, 0x80);   // unlocked
+    mem[0] = (uint8_t)base;
+    uint8_t back[HL_WM_SIZE];
+    if (i2c_master_transmit(s_dev, mem, sizeof(mem), 50) != ESP_OK ||
+        i2c_master_transmit_receive(s_dev, mem, 1, back, HL_WM_SIZE, 50) != ESP_OK || memcmp(back, mem + 1, HL_WM_SIZE)) {
+        ESP_LOGW(TAG, "waveform memory: write didn't read back, presets play step by step");
+        return;
+    }
+    s_wm_n = 0;
+    for (int i = 0; i < n; i++) {
+        if (ids[i] < 0) continue;
+        s_wm_hash[(int)ids[i]] = hl_seq_hash(&seqs[i]);
+        s_wm_ms[(int)ids[i]] = (uint16_t)hl_wm_ms(&seqs[i]);
+        s_wm_n++;
+    }
+    ESP_LOGI(TAG, "waveform memory: %d of %d presets stored (%d of %d bytes, base 0x%02x)", s_wm_n, n, used, HL_WM_SIZE, base);
+}
+static int wm_find(const hl_seq_t *q)
+{
+    if (s_wm_n <= 0 || s_strength != 100 || q->sharp || !(s_chip & HAPTIC_CHIP_MEMORY)) return -1;
+    uint32_t h = hl_seq_hash(q);
+    for (int i = 0; i < s_wm_n; i++) if (s_wm_hash[i] == h) return i;
+    return -1;
+}
 
 static esp_err_t wr(uint8_t reg, uint8_t val)
 {
@@ -59,8 +140,9 @@ static void drive_off(void)
 // the strength setting. A negative step marks a crisp stop (hl_add_brake): the chip's own rapid
 // stop does the braking now (owner, 16 Dec 6:35 PM), so the step drives nothing and the pattern
 // plays with RAPID_STOP_EN on.
-static uint8_t drive_val(int level)
+static uint8_t drive_val(int level, bool reverse)
 {
+    if (level < 0 && reverse) return (uint8_t)(int8_t)-haptic_scale((uint8_t)(-level > 127 ? 127 : -level), s_strength);
     return level <= 0 ? 0 : haptic_scale((uint8_t)(level > 127 ? 127 : level), s_strength);
 }
 static void play_seq(const hl_seq_t *q, const char *name)
@@ -68,19 +150,44 @@ static void play_seq(const hl_seq_t *q, const char *name)
     if (!q->n) return;
     bool crisp = false;
     for (int i = 0; i < q->n; i++) crisp |= q->s[i].level < 0;
-    if (crisp) wr(DA_TOP_CFG1, DA_TOP_CFG1_VAL | DA_CFG1_RAPID_STOP);   // set while inactive
+    // Sharpness off resonance (datasheet 5.7.5): tracking, acceleration and rapid stop off, the
+    // drive period set, and a brake is our reverse pulse again. At resonance the chip brakes.
+    // With tracking switched off (Chip features) the chip can't rapid-stop either: same as wide.
+    bool wide = q->sharp != 0, track = s_chip & HAPTIC_CHIP_TRACKING, reverse = wide || !track;
+    int wm = wm_find(q);
+    uint8_t base = cfg_base();
+    uint8_t cfg = wide ? (base & ~DA_CFG1_TRACKING) : crisp && track ? (base | DA_CFG1_RAPID_STOP) : base;
+    wr(DA_TOP_CFG1, cfg);   // set while inactive (and picks up a Chip features change)
+    if (wide) set_per(hz_per(hl_sharp_hz(q->sharp, per_hz(s_res_per))));
     wr(DA_IRQ_EVENT1, 0xFF);   // start clean, so a fault seen after belongs to this pattern
-    // datasheet 5.6.5.2: OVERRIDE_VAL first, then DRO mode (output starts ~0.75 ms later)
-    wr(DA_TOP_CTL2, drive_val(q->s[0].level));
-    wr(DA_TOP_CTL1, DA_MODE_DRO);
-    for (int i = 0; i < q->n; i++) {
-        if (i) wr(DA_TOP_CTL2, drive_val(q->s[i].level));
-        vTaskDelay(pdMS_TO_TICKS(q->s[i].ms));
-        if (uxQueueMessagesWaiting(s_q)) break;   // a newer pattern cuts this one short
+    if (wm >= 0) {
+        wr(DA_SEQ_CTL2, (uint8_t)wm);   // one pass of stored sequence wm
+        wr(DA_TOP_CTL1, DA_MODE_RTWM);
+        wr(DA_TOP_CTL1, DA_MODE_RTWM | DA_SEQ_START);
+        for (int t = 0; t < s_wm_ms[wm] + 4; t += 10) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+            if (uxQueueMessagesWaiting(s_q)) break;
+        }
+        s_wm_plays++;
+    } else {
+        // datasheet 5.6.5.2: OVERRIDE_VAL first, then DRO mode (output starts ~0.75 ms later)
+        wr(DA_TOP_CTL2, drive_val(q->s[0].level, reverse));
+        wr(DA_TOP_CTL1, DA_MODE_DRO);
+        for (int i = 0; i < q->n; i++) {
+            if (i) wr(DA_TOP_CTL2, drive_val(q->s[i].level, reverse));
+            vTaskDelay(pdMS_TO_TICKS(q->s[i].ms));
+            if (uxQueueMessagesWaiting(s_q)) break;   // a newer pattern cuts this one short
+        }
     }
     drive_off();
-    if (crisp) wr(DA_TOP_CFG1, DA_TOP_CFG1_VAL);   // at rest the config is always the plain one
+    if (cfg != base) wr(DA_TOP_CFG1, base);   // at rest the config is always the plain one
+    if (wide) set_per(s_res_per);
+    else if (track) res_measure(false);
     uint8_t ev = rd(DA_IRQ_EVENT1);
+    if (wm >= 0 && (ev & DA_E_SEQ_FAULT)) {
+        s_wm_n = -1;   // the memory isn't right: everything plays step by step from now on
+        ESP_LOGW(TAG, "%s from waveform memory faulted (0x%02x): memory off", name, ev);
+    }
     s_played++;
     if (ev & DA_FAULT_MASK) {
         s_faults++;
@@ -111,15 +218,22 @@ static void tunes_load(void)
     if (nvs_open("puffs", NVS_READONLY, &h) != ESP_OK) return;
     hl_tune_t t[32];
     size_t sz = sizeof(t);
-    if (nvs_get_blob(h, "hl_tune", t, &sz) == ESP_OK)
+    if (nvs_get_blob(h, "hl_tune2", t, &sz) == ESP_OK) {
         for (size_t i = 0; i < sz / sizeof(hl_tune_t) && i < (size_t)n; i++) s_tune[i] = hl_tune_clamp(t[i]);
+    } else {   // before Sharpness: 3 bytes a tune in "hl_tune"; those play at resonance
+        uint8_t o[32 * 3];
+        sz = sizeof(o);
+        if (nvs_get_blob(h, "hl_tune", o, &sz) == ESP_OK)
+            for (size_t i = 0; i < sz / 3 && i < (size_t)n; i++)
+                s_tune[i] = hl_tune_clamp((hl_tune_t){ o[3 * i], o[3 * i + 1], o[3 * i + 2], HL_SHARP_MID });
+    }
     nvs_close(h);
 }
 
 hl_tune_t haptic_lab_tune(int preset)
 {
     const hl_preset_t *p = hl_preset(preset);
-    return p ? s_tune[preset] : (hl_tune_t){ 100, 100, 0 };
+    return p ? s_tune[preset] : (hl_tune_t){ 100, 100, 0, HL_SHARP_MID };
 }
 
 void haptic_lab_set_tune(int preset, const hl_tune_t *t)
@@ -129,7 +243,7 @@ void haptic_lab_set_tune(int preset, const hl_tune_t *t)
     s_tune[preset] = t ? hl_tune_clamp(*t) : hl_tune_default(p);   // NULL: Reset
     nvs_handle_t h;
     if (nvs_open("puffs", NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_blob(h, "hl_tune", s_tune, hl_preset_count() * sizeof(hl_tune_t));
+    nvs_set_blob(h, "hl_tune2", s_tune, hl_preset_count() * sizeof(hl_tune_t));
     nvs_commit(h);
     nvs_close(h);
 }
@@ -165,7 +279,17 @@ static void haptic_task(void *arg)
         if (xQueueReceive(s_q, &id, portMAX_DELAY) != pdTRUE) continue;
         s_busy = true;
         if (s_strength > 0) {
-            if (id == LAB_SLOT) {
+            if (id == REMEASURE_SLOT) {   // 150 ms at resonance with tracking on, whatever the switch says
+                hl_seq_t q = { .n = 1, .s = { { 90, 150 } } };
+                int was = s_chip;
+                s_chip |= HAPTIC_CHIP_TRACKING;
+                s_chip &= ~HAPTIC_CHIP_MEMORY;
+                wr(DA_TOP_CFG1, cfg_base());
+                play_seq(&q, "remeasure");
+                res_measure(true);
+                s_chip = was;
+                wr(DA_TOP_CFG1, cfg_base());
+            } else if (id == LAB_SLOT) {
                 hl_seq_t q;
                 char name[24];
                 portENTER_CRITICAL(&s_lab_mux);
@@ -215,6 +339,17 @@ esp_err_t haptic_start(void)
     haptic_reg_t regs[16];
     size_t nr = haptic_config_regs(&HAPTIC_G1040003D, regs, 16);
     for (size_t i = 0; i < nr; i++) ESP_RETURN_ON_ERROR(wr(regs[i].reg, regs[i].val), TAG, "config 0x%02x", regs[i].reg);
+    uint8_t chip = HAPTIC_CHIP_DEFAULT;
+    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "hl_chip", &chip); nvs_close(n); }
+    s_chip = chip;
+    wr(DA_TOP_CFG1, cfg_base());
+    s_res_per = hz_per((int)HAPTIC_G1040003D.freq_hz);
+    uint16_t saved = 0;
+    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u16(n, "lra_per", &saved); nvs_close(n); }
+    int shz = per_hz(saved);
+    if (shz >= RES_LO_HZ && shz <= RES_HI_HZ) { s_res_per = saved; set_per(saved); s_res_saved = true; }
+    ESP_LOGI(TAG, "resonance %d Hz (%s)", per_hz(s_res_per), s_res_per == saved ? "measured" : "datasheet; measured on the first buzz");
+    wm_load();
 
     s_q = xQueueCreate(4, sizeof(int));
     xTaskCreatePinnedToCore(haptic_task, "haptic", 3584, NULL, 4, NULL, 0);   // 3.5 KB: a lab step list (256 B) on the stack
@@ -223,6 +358,20 @@ esp_err_t haptic_start(void)
 }
 
 bool haptic_present(void) { return s_dev && s_q; }
+bool haptic_resonance_measured(void) { return s_res_saved; }
+int haptic_chip(void) { return s_chip; }
+void haptic_set_chip(int f)
+{
+    s_chip = f & 7;   // the task reads it at the next buzz; at rest the register follows there too
+    nvs_handle_t n;
+    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "hl_chip", (uint8_t)s_chip); nvs_commit(n); nvs_close(n); }
+}
+void haptic_remeasure(void)
+{
+    int v = REMEASURE_SLOT;
+    if (haptic_present()) xQueueSend(s_q, &v, 0);
+}
+int haptic_resonance_hz(void) { return s_res_per ? per_hz(s_res_per) : (int)HAPTIC_G1040003D.freq_hz; }
 
 void haptic_play(haptic_id_t id)
 {
@@ -254,6 +403,10 @@ void haptic_info(haptic_info_t *o)
     o->scl = s_scl;
     o->played = s_played;
     o->faults = s_faults;
+    o->res_per = s_res_per;
+    o->res_meas = s_res_meas;
+    o->wm_stored = s_wm_n;
+    o->wm_plays = s_wm_plays;
     if (!o->present) return;
     o->chip_rev = rd(DA_CHIP_REV);
     o->irq_event1 = rd(DA_IRQ_EVENT1);

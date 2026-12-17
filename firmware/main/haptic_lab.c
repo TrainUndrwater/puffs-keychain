@@ -1,8 +1,8 @@
 // The Haptics lab (experimental app, the person 16 Dec 5:58 PM, approved mockup of 4 screens):
 //   Library      every preset as a card with its waveform; tap plays it, long-press opens it
 //   Feel & rate  the waveform large, Feel it, thumbs down / up (logged), Edit (built-ins)
-//   Edit         Strength, Tempo, Crisp stop; Update saves over the preset, Reset restores it
-//   Make your own  Strength, Length, Gap, Repeats, Crisp stop, Shape; Save as preset
+//   Edit         Strength, Tempo, Sharpness, Crisp stop; Update saves over the preset, Reset restores it
+//   Make your own  Strength, Length, Gap, Repeats, Sharpness, Crisp stop, Shape; Save as preset
 // The "<" chevron and title go back one level (the library goes back to the drawer); a swipe
 // right does too. A panel like Music: nav.c opens it, and the idle minute closes it like any app.
 // The maths is haptic_lab_logic.c (host-tested); the buzzing is haptic.c.
@@ -54,7 +54,7 @@ enum { PG_LIB, PG_FEEL, PG_EDIT, PG_MAKE, PG_N };
 static lv_obj_t *s_panel, *s_scroll, *s_page[PG_N];
 static int s_cur = PG_LIB, s_item;
 static hl_tune_t s_edit;                 // Edit's sliders, unsaved until Update
-static hl_make_t s_make = { 80, 30, 80, 3, 0, HL_SHAPE_NONE };
+static hl_make_t s_make = { 80, 30, 80, 3, 0, HL_SHAPE_NONE, HL_SHARP_MID };
 static hl_make_t s_mine[MINE_MAX];
 static int s_mine_n;
 static lv_obj_t *s_preview, *s_caption;  // Edit / Make: the live waveform and its caption
@@ -143,7 +143,11 @@ static void mine_load(void)
     nvs_handle_t h;
     if (nvs_open("puffs", NVS_READONLY, &h) != ESP_OK) return;
     size_t sz = sizeof(s_mine);
-    if (nvs_get_blob(h, "hl_mine", s_mine, &sz) == ESP_OK) s_mine_n = (int)(sz / sizeof(hl_make_t));
+    // "hl_mine2" since Sharpness; the older "hl_mine" (same size, sharp was padding) plays at resonance
+    bool v2 = nvs_get_blob(h, "hl_mine2", s_mine, &sz) == ESP_OK;
+    if (!v2) { sz = sizeof(s_mine); if (nvs_get_blob(h, "hl_mine", s_mine, &sz) != ESP_OK) sz = 0; }
+    s_mine_n = (int)(sz / sizeof(hl_make_t));
+    if (!v2) for (int k = 0; k < s_mine_n; k++) s_mine[k].sharp = HL_SHARP_MID;
     nvs_close(h);
     for (int k = 0; k < s_mine_n; k++) s_mine[k] = hl_make_clamp(s_mine[k]);
 }
@@ -151,7 +155,7 @@ static void mine_save(void)
 {
     nvs_handle_t h;
     if (nvs_open("puffs", NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_blob(h, "hl_mine", s_mine, s_mine_n * sizeof(hl_make_t));
+    nvs_set_blob(h, "hl_mine2", s_mine, s_mine_n * sizeof(hl_make_t));
     nvs_commit(h);
     nvs_close(h);
 }
@@ -271,6 +275,66 @@ static lv_obj_t *card(lv_obj_t *pg, const char *name, const char *sub)
     return c;
 }
 
+// ---- Chip features (owner, 16 Dec 7:01 PM): the DA7280's extras, switchable to compare by feel
+static lv_obj_t *s_res_card;
+static void res_sub(void)
+{
+    char t[48];
+    snprintf(t, sizeof(t), "%d Hz, %s \xC2\xB7 tap to re-measure", haptic_resonance_hz(),
+             haptic_resonance_measured() ? "measured" : "datasheet");
+    if (s_res_card) ui_card_set_sub(s_res_card, t);
+}
+static void res_gone(lv_event_t *e) { (void)e; s_res_card = NULL; }
+static void res_done(lv_timer_t *t) { (void)t; res_sub(); }
+static void res_cb(lv_event_t *e)
+{
+    (void)e;
+    haptic_remeasure();
+    lv_timer_set_repeat_count(lv_timer_create(res_done, 600, NULL), 1);
+}
+static void chip_cb(lv_event_t *e)
+{
+    lv_obj_t *sw = lv_obj_get_user_data(lv_event_get_current_target(e));
+    int bit = (int)(intptr_t)lv_event_get_user_data(e);
+    bool on = !lv_obj_has_state(sw, LV_STATE_CHECKED);
+    if (on) lv_obj_add_state(sw, LV_STATE_CHECKED);
+    else lv_obj_remove_state(sw, LV_STATE_CHECKED);
+    haptic_set_chip(on ? haptic_chip() | bit : haptic_chip() & ~bit);
+}
+static void chip_card(lv_obj_t *pg, const char *name, const char *sub, int bit)
+{
+    lv_obj_t *c = card(pg, name, sub);
+    lv_obj_t *sw = lv_switch_create(c);
+    lv_obj_set_size(sw, 56, 32);
+    lv_obj_align(sw, LV_ALIGN_RIGHT_MID, -18, 0);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0x2E2E2E), 0);
+    lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0x2E2E2E), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(C_YES), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0xF2F2F2), LV_PART_KNOB);
+    lv_obj_set_style_pad_all(sw, -3, LV_PART_KNOB);
+    lv_obj_set_style_anim_duration(sw, 120, 0);
+    lv_obj_remove_flag(sw, LV_OBJ_FLAG_CLICKABLE);   // the whole card is the switch
+    if (haptic_chip() & bit) lv_obj_add_state(sw, LV_STATE_CHECKED);
+    ui_card_set_trail(c, 56 + 18 + 18);
+    lv_obj_set_user_data(c, sw);
+    lv_obj_add_event_cb(c, chip_cb, LV_EVENT_CLICKED, (void *)(intptr_t)bit);
+}
+static void chip_section(lv_obj_t *pg)
+{
+    lv_obj_t *r = row(pg, 44);
+    lv_obj_set_style_margin_top(r, 14, 0);
+    lv_obj_center(text(r, &inter_semibold_16, C_ORANGE, "CHIP FEATURES"));
+    s_res_card = card(pg, "Resonance", "");
+    lv_obj_add_event_cb(s_res_card, res_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(s_res_card, res_gone, LV_EVENT_DELETE, NULL);
+    res_sub();
+    chip_card(pg, "Steady strength", "Amplitude PID; LRAs rarely need it", HAPTIC_CHIP_PID);
+    chip_card(pg, "Play from chip memory", "Off: streamed step by step", HAPTIC_CHIP_MEMORY);
+    chip_card(pg, "Frequency tracking", "Follows the motor; needed for crisp stop", HAPTIC_CHIP_TRACKING);
+    card(pg, "Sharpness", "In Edit and Make your own");
+}
+
 static void build_library(lv_obj_t *pg)
 {
     title(pg, "Haptics");
@@ -304,6 +368,7 @@ static void build_library(lv_obj_t *pg)
     lv_obj_t *plus = text(c, &lv_font_montserrat_28, C_PURPLE, LV_SYMBOL_PLUS);
     lv_obj_align(plus, LV_ALIGN_RIGHT_MID, -26, 0);
     lv_obj_add_event_cb(c, make_open_cb, LV_EVENT_CLICKED, NULL);
+    chip_section(pg);
 }
 
 // ------------------------------------------------------------------ sliders and toggles
@@ -312,6 +377,7 @@ typedef struct {
     int min, max, *v;
     const char *unit;
     void (*changed)(void);
+    int (*disp)(int);   // what the value reads as (Sharpness: its Hz), NULL: the value itself
 } slider_t;
 #define SLIDERS 6
 static slider_t s_sl[SLIDERS];
@@ -322,7 +388,8 @@ static void slider_show(slider_t *s)
 {
     int w = (int)((long)SLIDER_W * (*s->v - s->min) / (s->max - s->min));
     lv_obj_set_width(s->fill, w < 0 ? 0 : w);
-    for (int k = 0; k < 2; k++) lv_label_set_text_fmt(s->val[k], "%d%s", *s->v, s->unit);
+    int v = s->disp ? s->disp(*s->v) : *s->v;
+    for (int k = 0; k < 2; k++) lv_label_set_text_fmt(s->val[k], "%d%s", v, s->unit);
 }
 static void slider_cb(lv_event_t *e)
 {
@@ -482,11 +549,20 @@ static void build_feel(lv_obj_t *pg)
     }
 }
 
+// Sharpness (owner, 16 Dec 6:39 PM): soft on the left, crisp on the right, read as the drive
+// frequency; the middle is the motor's own resonance, where the chip tracks and brakes
+static int sharp_hz(int v) { return hl_sharp_hz(v - HL_SHARP_MID, haptic_resonance_hz()); }
+static void sharp_slider(lv_obj_t *pg, int *v, void (*changed)(void))
+{
+    slider(pg, "Sharpness", v, 0, 100, " Hz", changed)->disp = sharp_hz;
+}
+
 // ------------------------------------------------------------------ Edit (built-in presets)
 static void edit_changed(void)
 {
     s_edit.strength = (uint8_t)s_tmp[0];
     s_edit.tempo = (uint8_t)s_tmp[1];
+    s_edit.sharp = (uint8_t)s_tmp[2];
     hl_seq_t q;
     hl_tune_apply(hl_preset(s_item), &s_edit, &q);
     preview_set(&q);
@@ -529,6 +605,8 @@ static void build_edit(lv_obj_t *pg)
     s_tmp[1] = s_edit.tempo;
     slider(pg, "Strength", &s_tmp[0], 0, HL_STRENGTH_MAX, "%", edit_changed);
     slider(pg, "Tempo", &s_tmp[1], HL_TEMPO_MIN, HL_TEMPO_MAX, "%", edit_changed);
+    s_tmp[2] = s_edit.sharp;
+    sharp_slider(pg, &s_tmp[2], edit_changed);
     toggle(pg, "Crisp stop", s_edit.brake, edit_brake_cb);
     lv_obj_t *r = row(pg, 76);
     lv_obj_center(pill(r, 180, 56, C_PILL, "Feel it", edit_feel_cb, NULL));
@@ -547,6 +625,7 @@ static void make_changed(void)
     s_make.len = (uint16_t)s_tmp[1];
     s_make.gap = (uint16_t)s_tmp[2];
     s_make.repeats = (uint8_t)s_tmp[3];
+    s_make.sharp = (uint8_t)s_tmp[4];
     hl_seq_t q;
     int reps = hl_make_build(&s_make, &q);
     preview_set(&q);
@@ -618,6 +697,8 @@ static void build_make(lv_obj_t *pg)
     slider(pg, "Length", &s_tmp[1], HL_LEN_MIN, HL_LEN_MAX, " ms", make_changed);
     slider(pg, "Gap", &s_tmp[2], HL_GAP_MIN, HL_GAP_MAX, " ms", make_changed);
     slider(pg, "Repeats", &s_tmp[3], 1, HL_REP_MAX, "", make_changed);
+    s_tmp[4] = s_make.sharp;
+    sharp_slider(pg, &s_tmp[4], make_changed);
     r = row(pg, 76);
     lv_obj_center(pill(r, 180, 56, C_PILL, "Feel it", make_feel_cb, NULL));
     toggle(pg, "Crisp stop", s_make.brake, make_brake_cb);

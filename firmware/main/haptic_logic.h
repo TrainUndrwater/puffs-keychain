@@ -28,6 +28,18 @@
 
 #define DA_MODE_INACTIVE 0
 #define DA_MODE_DRO      1      // direct register override: we stream OVERRIDE_VAL
+#define DA_MODE_RTWM     3      // a sequence from the chip's waveform memory
+#define DA_SEQ_START     0x10   // TOP_CTL1 bit 4
+#define DA_TOP_CFG2      0x14   // bit 4 MEM_DATA_SIGNED: 1 while acceleration is off (Table 37)
+#define DA_TOP_CFG2_VAL  0x11   // signed memory data, FULL_BRAKE_THR at its reset 1
+#define DA_SEQ_CTL2      0x28   // PS_SEQ_LOOP 7:4, PS_SEQ_ID 3:0
+#define DA_MEM_CTL1      0x2C   // WAV_MEM_BASE_ADDR (0x84)
+#define DA_MEM_CTL2      0x2D   // bit 7 WAV_MEM_LOCK: 1 = unlocked (writable)
+#define DA_LRA_AVR_H     0x44   // LRA_PER_AVERAGE: the period frequency tracking measured
+#define DA_LRA_AVR_L     0x45   // bits 6:0; period = 1333.32 ns x (128 H + L), as LRA_PER
+#define DA_E_SEQ_FAULT   0x10   // IRQ_EVENT1 bit 4: bad sequence id or waveform memory
+#define DA_CFG1_AMP_PID  0x01   // amplitude PID ("Steady strength"): off unless switched on
+#define DA_CFG1_TRACKING 0x0E   // FREQ_TRACK | ACCELERATION | RAPID_STOP: all off to drive off resonance
 
 // TOP_CFG1 (bits, Linux da7280.c: 0 AMP_PID, 1 RAPID_STOP, 2 ACCELERATION, 3 FREQ_TRACK, 4 BEMF_SENSE,
 // 5 ACTUATOR_TYPE 0 = LRA). The owner, 16 Dec 6:35 PM: the motor is held firm, so frequency tracking

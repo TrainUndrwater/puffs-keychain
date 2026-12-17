@@ -201,7 +201,7 @@ class LStep(ctypes.Structure):
 
 
 class Seq(ctypes.Structure):
-    _fields_ = [("n", ctypes.c_uint8), ("s", LStep * 64)]
+    _fields_ = [("n", ctypes.c_uint8), ("sharp", ctypes.c_int8), ("s", LStep * 64)]
 
 
 class Preset(ctypes.Structure):
@@ -210,12 +210,14 @@ class Preset(ctypes.Structure):
 
 
 class Tune(ctypes.Structure):
-    _fields_ = [("strength", ctypes.c_uint8), ("tempo", ctypes.c_uint8), ("brake", ctypes.c_uint8)]
+    _fields_ = [("strength", ctypes.c_uint8), ("tempo", ctypes.c_uint8), ("brake", ctypes.c_uint8),
+                ("sharp", ctypes.c_uint8)]
 
 
 class Make(ctypes.Structure):
     _fields_ = [("strength", ctypes.c_uint8), ("len", ctypes.c_uint16), ("gap", ctypes.c_uint16),
-                ("repeats", ctypes.c_uint8), ("brake", ctypes.c_uint8), ("shape", ctypes.c_uint8)]
+                ("repeats", ctypes.c_uint8), ("brake", ctypes.c_uint8), ("shape", ctypes.c_uint8),
+                ("sharp", ctypes.c_uint8)]
 
 
 LAB = ["Silent switch", "Click", "Tap", "Double tap", "Success", "Failure", "Retry", "Start", "Stop",
@@ -252,6 +254,12 @@ class HapticLab(unittest.TestCase):
         L.hl_log_line.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_char_p,
                                   ctypes.POINTER(Seq), ctypes.c_int, ctypes.c_char_p]
         L.haptic_pattern.restype = ctypes.POINTER(Pattern)
+        L.hl_wm_snippet.argtypes = [ctypes.POINTER(Seq), ctypes.POINTER(ctypes.c_uint8), ctypes.c_int]
+        L.hl_wm_build.argtypes = [ctypes.POINTER(Seq), ctypes.c_int, ctypes.c_int,
+                                  ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_int8)]
+        L.hl_wm_ms.argtypes = [ctypes.POINTER(Seq)]
+        L.hl_seq_hash.argtypes = [ctypes.POINTER(Seq)]
+        L.hl_seq_hash.restype = ctypes.c_uint32
 
     @classmethod
     def tearDownClass(cls):
@@ -387,7 +395,7 @@ class HapticLab(unittest.TestCase):
 
     # ---- Make your own
     def build(self, **kw):
-        m = Make(**{"strength": 100, "len": 30, "gap": 80, "repeats": 3, "brake": 0, "shape": 0, **kw})
+        m = Make(**{"strength": 100, "len": 30, "gap": 80, "repeats": 3, "brake": 0, "shape": 0, "sharp": 50, **kw})
         q = Seq()
         r = self.lib.hl_make_build(ctypes.byref(m), ctypes.byref(q))
         cap = ctypes.create_string_buffer(64)
@@ -525,9 +533,9 @@ class HapticLabApp(unittest.TestCase):
         src = (FW / "haptic.c").read_text()
         play = src[src.index("static void play_seq"):]
         play = play[:play.index("\n}\n")]
-        self.assertIn("wr(DA_TOP_CFG1, DA_TOP_CFG1_VAL | DA_CFG1_RAPID_STOP);", play)
-        self.assertIn("if (crisp) wr(DA_TOP_CFG1, DA_TOP_CFG1_VAL);", play)
-        self.assertIn("return level <= 0 ? 0 :", src)               # no reverse drive any more
+        self.assertIn("crisp && track ? (base | DA_CFG1_RAPID_STOP)", play)
+        self.assertIn("if (cfg != base) wr(DA_TOP_CFG1, base);", play)
+        self.assertIn("if (level < 0 && reverse)", src)              # reverse drive only off resonance
         self.assertIn("#define DA_CFG1_RAPID_STOP 0x02", (FW / "haptic_logic.h").read_text())
 
     def test_taps_rebuild_after_their_event(self):
@@ -559,3 +567,164 @@ class HapticLabApp(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChipFeatures(unittest.TestCase):
+    """The four DA7280 features the owner asked for on 16 Dec 6:39 PM: resonance kept, waveform
+    memory, Sharpness, and why amplitude PID stays off."""
+    setUpClass = classmethod(HapticLab.setUpClass.__func__)
+    tearDownClass = classmethod(HapticLab.tearDownClass.__func__)
+    preset = HapticLab.preset
+    tuned = HapticLab.tuned
+
+    def seq(self, st, sharp=0):
+        q = Seq(len(st), sharp)
+        for i, (lv, ms) in enumerate(st):
+            q.s[i] = LStep(lv, ms)
+        return q
+
+    def test_sharpness_maps_to_hz(self):
+        f = self.lib.hl_sharp_hz
+        self.assertEqual(f(0, 170), 170)      # the middle is resonance
+        self.assertEqual(f(-50, 170), 120)
+        self.assertEqual(f(50, 170), 260)
+        self.assertEqual(f(-25, 170), 145)
+        self.assertEqual(f(99, 170), 260)     # clamped
+        self.assertEqual(f(50, 190), 260)
+        for o in range(-50, 51):
+            self.assertTrue(25 <= f(o, 165) <= 300)   # datasheet 5.7.5: wideband 25-300 Hz with BEMF sense on
+
+    def test_sharpness_rides_with_tune_and_make(self):
+        i, p = self.preset("Click")
+        t = self.lib.hl_tune_default(p)
+        self.assertEqual(t.sharp, 50)
+        q = Seq()
+        self.lib.hl_tune_apply(p, ctypes.byref(t), ctypes.byref(q))
+        self.assertEqual(q.sharp, 0)
+        t.sharp = 90
+        self.assertFalse(self.lib.hl_tune_is_default(p, ctypes.byref(t)))
+        self.lib.hl_tune_apply(p, ctypes.byref(t), ctypes.byref(q))
+        self.assertEqual(q.sharp, 40)
+        t.brake = 1
+        self.lib.hl_tune_apply(p, ctypes.byref(t), ctypes.byref(q))
+        self.assertEqual(q.sharp, 40)          # the brake copy keeps it
+        m = Make(100, 30, 80, 2, 0, 0, 10)
+        self.lib.hl_make_build(ctypes.byref(m), ctypes.byref(q))
+        self.assertEqual(q.sharp, -40)
+        self.assertEqual(ctypes.sizeof(Seq), 2 + 64 * 4)   # sharp sits in what was padding
+        self.assertEqual(ctypes.sizeof(Make), 10)          # so old "hl_mine" blobs keep their size
+
+    def test_snippet_bytes(self):
+        b = (ctypes.c_uint8 * 100)()
+        n = self.lib.hl_wm_snippet(ctypes.byref(self.seq([(127, 10), (-100, 6)])), b, 100)
+        self.assertEqual(list(b[:n]), [0x17])               # step to 7, 2 timebases; brake left to the chip
+        n = self.lib.hl_wm_snippet(ctypes.byref(self.seq([(60, 50), (0, 100), (127, 20)])), b, 100)
+        # 60 -> 3 for 9 timebases (8 + 1), silence 18 (8 + 8 + 2), 7 for 4
+        self.assertEqual(list(b[:n]), [0x73, 0x03, 0x70, 0x70, 0x10, 0x37])
+        self.assertEqual(self.lib.hl_wm_ms(ctypes.byref(self.seq([(127, 10)]))), 11)
+        n = self.lib.hl_wm_snippet(ctypes.byref(self.seq([(1, 5)])), b, 100)
+        self.assertEqual(list(b[:n]), [0x01])                # a pulse never rounds to silence
+
+    def build(self, seqs, base=0x84):
+        arr = (Seq * len(seqs))(*seqs)
+        mem = (ctypes.c_uint8 * 100)()
+        ids = (ctypes.c_int8 * len(seqs))()
+        used = self.lib.hl_wm_build(arr, len(seqs), base, mem, ids)
+        return used, list(mem), list(ids)
+
+    def decode(self, mem, base=0x84):
+        """reads the memory back the way the datasheet (5.8) says the chip does"""
+        ns, nq = mem[0], mem[1]
+        ends = [e - base for e in mem[2:2 + ns + nq]]
+        start, snips = 2 + ns + nq, []
+        for e in ends[:ns]:
+            snips.append(mem[start:e + 1])
+            start = e + 1
+        seqs = []
+        for e in ends[ns:]:
+            fr, j = mem[start:e + 1], 0
+            out = []
+            while j < len(fr):
+                b1 = fr[j]
+                self.assertEqual(b1 & 0x80, 0)          # byte 1: COMMAND_TYPE 0
+                sid, j = b1 & 7, j + 1
+                if j < len(fr) and fr[j] & 0x80:
+                    sid |= (fr[j] & 1) << 3
+                    j += 1
+                self.assertEqual(b1 >> 3 & 3, 0)        # 5.44 ms timebase
+                self.assertEqual(b1 >> 5 & 3, 0)        # 0 dB
+                out.append(sid)
+            seqs.append(out)
+            start = e + 1
+        return snips, seqs
+
+    def test_memory_round_trip(self):
+        seqs = []
+        for n in LAB:
+            i, p = self.preset(n)
+            seqs.append(self.tuned(p))
+        used, mem, ids = self.build(seqs)
+        self.assertLessEqual(used, 100)
+        snips, sq = self.decode(mem)
+        self.assertEqual(mem[0], len(snips))
+        stored = [k for k in ids if k >= 0]
+        self.assertEqual(stored, list(range(len(stored))))
+        self.assertGreaterEqual(len(stored), 5)
+        self.assertEqual(ids[0], 0)                      # the Silent switch is always in
+        self.assertEqual(ids[1], 1)                      # and Click
+        for i, k in enumerate(ids):
+            if k < 0:
+                continue
+            self.assertEqual(sq[k], [k + 1])             # sequence k plays snippet k + 1 once
+            b = (ctypes.c_uint8 * 100)()
+            n = self.lib.hl_wm_snippet(ctypes.byref(seqs[i]), b, 100)
+            self.assertEqual(snips[k], list(b[:n]), LAB[i])
+            # the stored version lasts what the step list does, to a timebase per pulse or pause
+            want = sum(ms for lv, ms in steps(seqs[i]) if lv >= 0)
+            self.assertLessEqual(abs(self.lib.hl_wm_ms(ctypes.byref(seqs[i])) - want), 6 * len(b[:n]), LAB[i])
+        # pointers are register addresses: the first snippet ends at base + header
+        self.assertEqual(mem[2], 0x84 + 2 + 2 * mem[0] + len(snips[0]) - 1)
+
+    def test_memory_drops_what_does_not_fit(self):
+        long = self.seq([(127, 20), (0, 40)] * 30)           # 60 bytes
+        used, mem, ids = self.build([long, long, self.seq([(127, 10)])])
+        self.assertEqual(ids, [0, -1, 1])
+        self.assertLessEqual(used, 100)
+
+    def test_hash_sees_sharpness_and_steps(self):
+        h = lambda q: self.lib.hl_seq_hash(ctypes.byref(q))
+        a = self.seq([(127, 10)])
+        self.assertEqual(h(a), h(self.seq([(127, 10)])))
+        self.assertNotEqual(h(a), h(self.seq([(127, 10)], sharp=5)))
+        self.assertNotEqual(h(a), h(self.seq([(127, 11)])))
+
+    def test_firmware_wiring(self):
+        c = (FW / "haptic.c").read_text()
+        h = (FW / "haptic_logic.h").read_text()
+        self.assertIn("#define DA_CFG1_TRACKING 0x0E", h)
+        self.assertIn("#define DA_TOP_CFG2_VAL  0x11", h)       # MEM_DATA_SIGNED with acceleration off
+        self.assertIn("wide ? (base & ~DA_CFG1_TRACKING)", c)   # off resonance: no tracking or rapid stop
+        self.assertIn("if (wide) set_per(s_res_per);", c)        # and back to resonance after
+        self.assertIn("RES_LO_HZ 150", c)
+        self.assertIn("RES_HI_HZ 190", c)
+        self.assertIn('nvs_set_u16(n, "lra_per"', c)
+        self.assertIn("s_wm_n <= 0 || s_strength != 100 || q->sharp", c)   # memory only plays the exact preset
+        self.assertIn("s_wm_n = -1;", c)                         # a memory fault turns it off
+        self.assertIn('"hl_tune2"', c)
+        lab = (FW / "haptic_lab.c").read_text()
+        self.assertIn('"hl_mine2"', lab)
+        self.assertEqual(lab.count("sharp_slider(pg,"), 2)        # Edit and Make your own
+        self.assertIn("Amplitude PID stays off", h)
+
+    def test_chip_features_section(self):
+        lab = (FW / "haptic_lab.c").read_text()
+        c = (FW / "haptic.c").read_text()
+        for name in ("Resonance", "Steady strength", "Play from chip memory", "Frequency tracking", "Sharpness"):
+            self.assertIn(f'"{name}"', lab)
+        self.assertIn("chip_section(pg);", lab)
+        self.assertIn("#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_MEMORY | HAPTIC_CHIP_TRACKING)",
+                      (FW / "haptic.h").read_text())          # PID off, as before; cfg1 at rest stays 0x18
+        self.assertIn('nvs_set_u8(n, "hl_chip"', c)
+        self.assertIn("wr(DA_TOP_CFG1, cfg);", c)              # a switch change lands on the next buzz
+        self.assertIn("crisp && track ?", c)                   # no rapid stop without tracking
+

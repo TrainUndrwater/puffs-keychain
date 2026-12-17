@@ -12,6 +12,14 @@
 
 esp_err_t haptic_start(void);
 bool haptic_present(void);
+int haptic_resonance_hz(void);
+bool haptic_resonance_measured(void);   // false: still the datasheet's 170 Hz
+// Chip features (owner, 16 Dec 7:01 PM: switchable in the Haptics app, saved, next buzz on)
+enum { HAPTIC_CHIP_PID = 1, HAPTIC_CHIP_MEMORY = 2, HAPTIC_CHIP_TRACKING = 4 };
+#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_MEMORY | HAPTIC_CHIP_TRACKING)
+int haptic_chip(void);
+void haptic_set_chip(int flags);
+void haptic_remeasure(void);   // a short buzz at resonance; its measured period is saved   // the motor's, as measured (170 until the first buzz is measured)
 void haptic_play(haptic_id_t id);
 void haptic_stop(void);
 
@@ -25,6 +33,8 @@ typedef struct {
     int sda, scl;
     uint8_t chip_rev, irq_event1, top_cfg1, actuator1, actuator2, actuator3, v2i_h, v2i_l, per_h, per_l;
     int played, faults;   // patterns played since boot, patterns that ended with a fault bit
+    int res_per, res_meas;   // LRA_PER in use (measured resonance, else 170 Hz), last measured (0 = none yet)
+    int wm_stored, wm_plays; // presets in the chip's waveform memory, plays from it since boot (-1: memory off)
 } haptic_info_t;
 void haptic_info(haptic_info_t *out);
 // blocks until the queue is empty and the last pattern has finished (or timeout_ms passes)

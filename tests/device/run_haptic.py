@@ -56,7 +56,11 @@ def main() -> int:
         print(f"      note: found on SDA {info['sda']} / SCL {info['scl']}, not the guide's 17/18. "
               "It works (the firmware looks), but the wires are swapped or one hole over.")
     check("chip", info["rev"] == 0xBA, f"CHIP_REV 0x{info['rev']:02X}")
+    EXPECT["per"] = info.get("res_per", 4412)   # the measured resonance once there is one
     bad = {k: (info[k], v) for k, v in EXPECT.items() if info[k] != v}
+    hz = round(1e9 / (info.get("res_per", 4412) * 1333.32))
+    print(f"      resonance {hz} Hz ({'measured' if info.get('res_meas') or info.get('res_per') != 4412 else 'datasheet'}), "
+          f"waveform memory: {info.get('wm_stored')} presets stored, {info.get('wm_plays')} plays")
     check("config", not bad, "all setup registers read back" if not bad else f"read, wanted: {bad}")
     check("faults", (info["irq"] & 0xF0) == 0, f"IRQ_EVENT1 0x{info['irq']:02X}")
 
