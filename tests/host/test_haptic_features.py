@@ -95,7 +95,7 @@ class HapticFeatures(unittest.TestCase):
             "if (!s_spk || audio_incognito() || s_spk_held || !s_chime_q) return false;")
         has(self, HAP, '!strcmp(name, "Click") && (s_chip & HAPTIC_CHIP_CLICK) && audio_click()')
         has(self, LAB, '"Click sound"')
-        has(self, audio, "#define CLICK_LEAD_MS 250", "* env * 0.28f * 32767);   // thump", "void audio_click_warm(void)")   # 7:22/7:37 PM: audible
+        has(self, audio, "#define CLICK_LEAD_MS 250", "wood * env * 0.35f * 32767);   // clack", "void audio_click_warm(void)")   # 7:22/7:37 PM: audible
         has(self, LAB, "void hlab_shown(void) { audio_click_warm();")
 
     def test_sonos_volume_up_down(self):   # 7:39 PM: Up as the volume goes up, Down as it goes down

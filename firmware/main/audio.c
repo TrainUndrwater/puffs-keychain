@@ -662,17 +662,18 @@ static volatile int64_t s_click_warm_until;   // ms; 0 = not warm
 static bool click_warm(void) { return s_click_warm_until && esp_timer_get_time() / 1000 < s_click_warm_until; }
 static int click_render(int16_t **out)
 {
-    // owner 7:46 PM: a thump, like a real button going down, not a tick: a low body falling
-    // 220 -> 120 Hz (the phase is the integral of the sweep) with a short, soft 900 Hz knock on top
-    const int lead = 0, len = SAMPLE_RATE * 22 / 1000, n = lead + len;
+    // owner 9:02 PM, "click still has no sound": the low thump (120-220 Hz) is below what the little
+    // speaker can play. A light "clack" it can: a woody knock, 1.4 kHz with a 3.1 kHz edge, ~4 ms
+    const int lead = 0, len = SAMPLE_RATE * 12 / 1000, n = lead + len;
     int16_t *buf = heap_caps_calloc(n, sizeof(int16_t), MALLOC_CAP_SPIRAM);
     if (!buf) return 0;
     for (int i = 0; i < len; i++) {
         float t = (float)i / SAMPLE_RATE;
-        float body = sinf(2 * (float)M_PI * (120 * t + 100 * 0.004f * (1 - expf(-t / 0.004f))));
-        float knock = sinf(2 * (float)M_PI * 900 * t) * expf(-t / 0.0012f);
-        float env = fminf(1.0f, t / 0.0004f) * expf(-t / 0.0050f);
-        buf[lead + i] = (int16_t)((0.8f * body + 0.2f * knock) * env * 0.28f * 32767);   // thump, half as loud (7:46, 8:04 PM)
+        float wood = 0.6f * sinf(2 * (float)M_PI * 1400 * t) * expf(-t / 0.0016f)
+                   + 0.3f * sinf(2 * (float)M_PI * 3100 * t) * expf(-t / 0.0007f)
+                   + 0.1f * sinf(2 * (float)M_PI * 450 * t) * expf(-t / 0.0030f);
+        float env = fminf(1.0f, t / 0.0001f);
+        buf[lead + i] = (int16_t)(wood * env * 0.35f * 32767);   // clack
     }
     *out = buf;
     return n;
