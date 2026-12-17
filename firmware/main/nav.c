@@ -827,6 +827,8 @@ static void build_apps(void)
     lv_obj_align(s_incog_icon, LV_ALIGN_LEFT_MID, 18, 0);
     lv_obj_set_style_image_recolor_opa(s_incog_icon, LV_OPA_COVER, 0);
     s_incog_label = label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Silent");
+    lv_obj_add_flag(s_incog_label, LV_OBJ_FLAG_FLOATING);   // bell on one side, Silent on the other (owner, 16 Dec 10:06 PM)
+    lv_obj_align(s_incog_label, LV_ALIGN_RIGHT_MID, -22, 0);
     ui_press_add(s_incog_pill);
     ui_press_own_haptic(s_incog_pill);   // it plays Silent on/off itself
     incog_show();

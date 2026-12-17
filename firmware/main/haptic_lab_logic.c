@@ -5,7 +5,9 @@
 
 // (strength 0-127, ms), 0 = pause. Silent switch matches HAPTIC_SILENT_ON in haptic_logic.c.
 static const hl_preset_t PRESETS[] = {
-    { "Silent on", "Like an iPhone's ring switch", true, 3, { { 127, 25 }, { 0, 70 }, { 127, 25 } } },
+    // owner, 16 Dec 10:06 PM: da-da-da, with the bell: struck, it swings and its edge hits one side,
+    // then the other, every half period (BELL_PERIOD_MS 160 -> 80 ms apart), each a little softer
+    { "Silent on", "Da-da-da, with the bell", true, 5, { { 127, 12 }, { 0, 68 }, { 100, 12 }, { 0, 68 }, { 80, 12 } } },
     // owner 7:25 PM: Click shorter still, about one cycle at resonance (HL_CLICK_MS, the one step
     // allowed under HL_MIN_STEP_MS); Tap, Double tap, Failure and Retry gone; Start is click click;
     // Up and Down ramp from soft to a clearly stronger end; Notification is now Error

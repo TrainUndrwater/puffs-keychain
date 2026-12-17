@@ -132,12 +132,12 @@ class HapticLogic(unittest.TestCase):
     def test_silent_on_is_the_crisp_switch(self):
         # 16 Dec 6:00 PM: closer to an iPhone's ring switch: two short firm taps
         on = self.lib.haptic_pattern(1).contents
-        self.assertEqual([(s.level, s.ms) for s in on.steps[:on.n]], [(127, 25), (0, 70), (127, 25)])
+        self.assertEqual([(s.level, s.ms) for s in on.steps[:on.n]], [(127, 12), (0, 68), (100, 12), (0, 68), (80, 12)])   # 10:06 PM
 
     def test_silent_on_and_off_differ(self):
         on = self.lib.haptic_pattern(1).contents
         off = self.lib.haptic_pattern(2).contents
-        self.assertEqual(sum(1 for s in on.steps[:on.n] if s.level), 2)   # two taps
+        self.assertEqual(sum(1 for s in on.steps[:on.n] if s.level), 3)   # da-da-da (10:06 PM)
         self.assertEqual(sum(1 for s in off.steps[:off.n] if s.level), 1)  # one
         self.assertLess(max(s.level for s in off.steps[:off.n]), 127)    # and lighter
 
@@ -329,7 +329,7 @@ class HapticLab(unittest.TestCase):
         self.assertEqual([(s.level, s.ms) for s in p.contents.s[:p.contents.n]],
                          [(s.level, s.ms) for s in fw.steps[:fw.n]])
         self.assertTrue(p.contents.brake)
-        self.assertEqual(steps(self.tuned(p)), [(127, 25), BRAKE, (0, 70), (127, 25), BRAKE])
+        self.assertEqual(steps(self.tuned(p)), [(127, 12), BRAKE, (0, 68), (100, 12), BRAKE, (0, 68), (80, 12), BRAKE])
 
     # ---- the safety check
     def test_check(self):

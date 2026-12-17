@@ -53,7 +53,7 @@ size_t haptic_config_regs(const haptic_motor_t *m, haptic_reg_t *out, size_t max
 // is off), so gaps under ~50 ms blur two taps into one.
 static const haptic_pattern_t PATTERNS[HAPTIC_COUNT] = {
     [HAPTIC_TAP]        = { "tap",        1, { { 127, 20 } } },
-    [HAPTIC_SILENT_ON]  = { "silent_on",  3, { { 127, 25 }, { 0, 70 }, { 127, 25 } } },   // crisper (16 Dec 6:00 PM); haptic.c plays the Haptics app's tuned version, with its brake
+    [HAPTIC_SILENT_ON]  = { "silent_on",  5, { { 127, 12 }, { 0, 68 }, { 100, 12 }, { 0, 68 }, { 80, 12 } } },   // da-da-da with the bell (16 Dec 10:06 PM)   // crisper (16 Dec 6:00 PM); haptic.c plays the Haptics app's tuned version, with its brake
     [HAPTIC_SILENT_OFF] = { "silent_off", 1, { { 90, 30 } } },
     [HAPTIC_ANSWER]     = { "answer",     3, { { 70, 25 }, { 0, 70 }, { 127, 35 } } },
     [HAPTIC_LISTEN]     = { "listen",     1, { { 100, 18 } } },
