@@ -2457,6 +2457,17 @@ static void chat_pill_cb(lv_event_t *e)
     strlcpy(s_tap_id, p->id, sizeof(s_tap_id));
     strlcpy(s_tap_word, p->word, sizeof(s_tap_word));
     s_tap_new = true;
+    ui_micro_answer_play(lv_event_get_target(e));   // the tick / X / envelope / clock (17 Dec, 1 2 E G)
+    if (!strcmp(p->word, "Done")) {   // a to-do's Done: its bubble just above gets ticked off (9)
+        lv_obj_t *list = lv_obj_get_parent(p->row);
+        int32_t at = lv_obj_get_index(p->row);
+        lv_obj_t *above = at > 0 ? lv_obj_get_child(list, at - 1) : NULL;
+        for (uint32_t i = 0; above && i < lv_obj_get_child_count(above); i++) {
+            lv_obj_t *c = lv_obj_get_child(above, i);   // the bubble (beside its tail image)
+            lv_obj_t *l = lv_obj_get_child_count(c) ? lv_obj_get_child(c, 0) : NULL;
+            if (l && lv_obj_check_type(l, &lv_label_class)) { ui_micro_todo_done(l); break; }
+        }
+    }
     ESP_LOGI("nav", "chat pill tapped: %s on %s", p->word, p->id);
     app_post(EV_CHAT_TAP, 0);
 }
@@ -2474,6 +2485,8 @@ static void chat_pill(lv_obj_t *row, const char *id, const char *word, uint32_t 
     lv_obj_set_ext_click_area(b, 8);
     lv_obj_t *l = label(b, &inter_semibold_22, 0xFFFFFF, word);
     lv_obj_center(l);
+    // every red and green answer animates on its tap (17 Dec, 1 2 E G); Ask (grey) only clicks
+    if (color == 0x30D158 || color == 0xFF453A) ui_micro_answer_attach(b, color == 0x30D158, l, word);
     chat_pill_t *p = calloc(1, sizeof(*p));
     if (!p) return;
     strlcpy(p->id, id, sizeof(p->id));

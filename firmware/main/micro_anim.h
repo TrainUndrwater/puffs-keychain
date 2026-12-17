@@ -57,3 +57,58 @@ float ma_squish_w(int t_ms);                    // knob width factor, 1 .. 1.45 
 #define MA_UNFURL_BACK     1.3f                // ease-out-back constant: ~6% overshoot
 float ma_unfurl(int t_ms);                      // the arc's span 0 -> ~1.06 -> 1
 float ma_retract(int t_ms);                     // 1 -> 0, easing in
+
+// ---- Action animations (person, 17 Dec: picks 1, 2 and 9 from the action-animations mockup).
+// Everything stays inside the button (or the to-do's row); the action itself fires at once.
+//   1  Yes press   a green answer button squishes, its word fades, a white tick draws, it bounces back
+//   2  No press    a red one squishes, its word fades, a white X draws in two strokes, a small shake-off
+//   9  To-do done  the to-do's checkbox fills green with the tick, a line crosses out its text, it greys
+#define MA_PRESS_SQUISH    0.92f
+#define MA_PRESS_IN_MS     90      // squish in
+#define MA_PRESS_FADE_MS   120     // the word fades out
+#define MA_MARK_T0         120     // the tick / X starts drawing
+#define MA_MARK_MS         220
+#define MA_YES_MS          400     // bounce back past full size (~3%) and settle
+#define MA_YES_PEAK        1.03f
+#define MA_NO_BACK_MS      80      // back to full size, then the shake-off
+#define MA_NO_SHAKE_MS     360
+#define MA_NO_SHAKE_AMP    7.0f
+#define MA_NO_MS           (MA_PRESS_IN_MS + MA_NO_BACK_MS + MA_NO_SHAKE_MS)
+float ma_press_scale(int t_ms, bool yes);       // 1 -> 0.92 -> (yes: 1.03 ->) 1
+float ma_press_word(int t_ms);                  // the word's opacity, 1 -> 0
+float ma_mark(int t_ms);                        // how much of the tick / X shows, 0..1
+float ma_no_x(int t_ms);                        // the shake-off, px; 0 at rest
+
+#define MA_TODO_BOX_MS     200     // the checkbox fills (a small pop)
+#define MA_TODO_TICK_T0    100
+#define MA_TODO_TICK_MS    200
+#define MA_TODO_LINE_T0    150     // the line across the text
+#define MA_TODO_LINE_MS    300
+#define MA_TODO_MS         (MA_TODO_LINE_T0 + MA_TODO_LINE_MS)
+float ma_todo_box(int t_ms);                    // the green fill's size, 0 -> 1.1 -> 1
+float ma_todo_tick(int t_ms);                   // 0..1
+float ma_todo_line(int t_ms);                   // 0..1, and the text's grey with it
+
+// Two buttons carry their own small icon (person, 17 Dec: cells E and G of the button-icons
+// mockup); on a tap it plays in place of the generic tick / X, and the word stays.
+//   E  Draft reply  an envelope left of the word: its flap folds shut, a tiny tick seal pops on its corner
+//   G  Snooze       an alarm clock left of the word: it rattles (4 wobbles, ~18 deg, decaying) with a
+//                   little hop, and one small "z" drifts up and fades
+#define MA_FLAP_T0         60
+#define MA_FLAP_MS         260
+#define MA_SEAL_T0         300
+#define MA_SEAL_MS         220
+#define MA_ENVELOPE_MS     (MA_SEAL_T0 + MA_SEAL_MS)
+#define MA_RATTLE_T0       MA_PRESS_IN_MS
+#define MA_RATTLE_MS       460
+#define MA_RATTLE_DEG      18.0f
+#define MA_HOP_PX          4.0f
+#define MA_Z_T0            150
+#define MA_Z_MS            400
+#define MA_Z_RISE          14.0f
+#define MA_CLOCK_MS        (MA_RATTLE_T0 + MA_RATTLE_MS)
+float ma_flap(int t_ms);                        // 0 open .. 1 shut
+float ma_seal(int t_ms);                        // the seal's size, 0 -> 1.15 -> 1
+float ma_rattle_deg(int t_ms);                  // the clock's tilt, degrees; 0 at rest
+float ma_hop(int t_ms);                         // the clock's lift, px (up is negative); 0 at rest
+void ma_z(int t_ms, float *rise, float *opa);   // the "z": px above its start, opacity
