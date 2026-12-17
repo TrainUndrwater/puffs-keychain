@@ -87,6 +87,7 @@ class HapticFeatures(unittest.TestCase):
             "if (!s_spk || audio_incognito() || s_spk_held || !s_chime_q) return false;")
         has(self, HAP, '!strcmp(name, "Click") && (s_chip & HAPTIC_CHIP_CLICK) && audio_click()')
         has(self, LAB, '"Click sound"')
+        has(self, audio, "#define CLICK_LEAD_MS 80", "x * env * 0.30f * 32767")   # 7:22 PM: audible now
 
 
 if __name__ == "__main__":

@@ -647,27 +647,27 @@ static int16_t *s_chime_buf[6];   // one channel each (13 Dec: left and right we
 static int s_chime_n[6];
 #define CHIME_CLICK 5   // the Click buzz's tick (owner, 16 Dec 7:09 PM)
 
-// A tiny tick: 8 ms of noise through a one-pole high-pass, 1.2 ms decay, quiet (about -26 dBFS
-// peak before the volume). After the same 60 ms lead as the chimes, while the amplifier wakes.
+// The Click tick (owner, 16 Dec 7:09 PM; 7:22 PM "I can't hear any clicks": the first one, 8 ms of
+// high-passed noise at about -26 dBFS with a 1.2 ms decay, was too faint for this speaker). Now a struck
+// tick: 3.2 kHz with a 1.6 kHz body, 2.5 ms decay over 15 ms, peaking at 30 % of full scale (a chime
+// peaks at 28 % after its trim, but rings for half a second, so the tick still reads far quieter).
+// After an 80 ms lead while the amplifier wakes (the chimes use 60).
+#define CLICK_LEAD_MS 80
 static int click_render(int16_t **out)
 {
-    const int lead = SAMPLE_RATE * 60 / 1000, len = SAMPLE_RATE * 8 / 1000, n = lead + len;
+    const int lead = SAMPLE_RATE * CLICK_LEAD_MS / 1000, len = SAMPLE_RATE * 15 / 1000, n = lead + len;
     int16_t *buf = heap_caps_calloc(n, sizeof(int16_t), MALLOC_CAP_SPIRAM);
     if (!buf) return 0;
-    uint32_t r = 0x1234567;
-    float prev = 0, hp = 0;
     for (int i = 0; i < len; i++) {
-        r = r * 1664525u + 1013904223u;
-        float x = ((int32_t)(r >> 8) - (1 << 23)) / (float)(1 << 23);
-        hp = 0.6f * (hp + x - prev);   // high-pass: a tick, not a thump
-        prev = x;
         float t = (float)i / SAMPLE_RATE;
-        buf[lead + i] = (int16_t)(hp * expf(-t / 0.0012f) * 1600);
+        float env = fminf(1.0f, t / 0.0002f) * expf(-t / 0.0025f);
+        float x = 0.7f * sinf(2 * (float)M_PI * 3200 * t) + 0.3f * sinf(2 * (float)M_PI * 1600 * t);
+        buf[lead + i] = (int16_t)(x * env * 0.30f * 32767);
     }
     *out = buf;
     return n;
 }
-int audio_click_lead_ms(void) { return 60; }
+int audio_click_lead_ms(void) { return CLICK_LEAD_MS; }
 // A chime to the speaker: the same samples on both channels, as they were stored before,
 // a piece at a time (each write waits for room in the I2S queue, as the one long write did).
 #define CHIME_PIECE 512
