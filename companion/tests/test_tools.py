@@ -32,6 +32,26 @@ class ToolsTest(unittest.TestCase):
         guide.unlink()                       # missing file: no error, no guide
         self.assertNotIn("email style guide", t.context())
 
+    def test_acted_now_marks_real_actions(self):
+        """The keychain's "Added!" tick (17 Dec): only tools that really wrote something count."""
+        self.tools.acted_now = []
+        self.tools.run("list_read", {"list": "groceries"})
+        self.tools.run("vault_search", {"query": "x"})
+        self.assertEqual(self.tools.acted_now, [])
+        self.tools.run("list_add", {"list": "groceries", "items": []})   # an error: nothing added
+        self.assertEqual(self.tools.acted_now, [])
+        self.tools.run("list_add", {"list": "groceries", "items": ["Milk"]})
+        self.assertEqual(self.tools.acted_now, ["list_add"])
+        self.tools.acted_now = []
+        self.tools.run("remember", {"fact": "Dog is named Biscuit."})
+        self.tools.run("remember", {"fact": "dog is named biscuit"})   # "Already remembered."
+        self.assertEqual(self.tools.acted_now, ["remember"])
+
+    def test_added_flag_in_the_r_frame(self):
+        src = (Path(__file__).resolve().parents[1] / "puffs_bridge.py").read_text()
+        self.assertIn("brain.tools.acted_now = []", src)   # every turn starts with nothing done
+        self.assertIn('result["added"] = True', src)
+
     def test_remember_and_forget(self):
         self.assertEqual(self.tools.run("remember", {"fact": "Dog is named Biscuit."})[0], "Remembered.")
         self.tools.run("remember", {"fact": "Prefers short answers"})

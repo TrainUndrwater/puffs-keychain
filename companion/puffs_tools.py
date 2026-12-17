@@ -776,6 +776,10 @@ class Tools:
         return "\n".join(parts)
 
     # ---- running a tool call
+    # tools that complete an action the person asked for (a list item, a note, a draft, a memory,
+    # a watch confirmed): one that worked shows the keychain's "Added!" tick (person, 17 Dec)
+    ACTION_TOOLS = ("list_add", "vault_append", "vault_update", "draft_email", "remember", "confirm_watch")
+
     def run(self, name: str, args: dict) -> tuple[str, bool]:
         """Returns (text for Claude, is_error)."""
         try:
@@ -785,6 +789,9 @@ class Tools:
             if fn is None:
                 raise ToolError(f"unknown tool {name}")
             out = fn(**args)
+            if name in self.ACTION_TOOLS and not str(out).startswith(("Not saved", "Already")):
+                # the keychain's "Added!" tick (17 Dec): something was really written this turn
+                self.acted_now = getattr(self, "acted_now", []) + [name]
             if name in self.ADDRESS_SOURCES:   # who drafts may go to: only addresses really seen
                 self.seen_addrs = getattr(self, "seen_addrs", set()) | {a.lower() for a in self.ADDR_RE.findall(out)}
             return out, False

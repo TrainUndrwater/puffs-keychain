@@ -75,6 +75,7 @@ void nav_test_dump(cJSON *o);   // chat state and the newest rows, for tests (GE
 #endif   // "home", "apps", "chat", "pals", "settings", "watching" (POST /api/show)
 bool nav_chat_take_timed_out(void);
 bool nav_chat_take_swiped_away(void);  // the chat was swiped away by hand since the last call (read once)
+void nav_bolt_pop(bool shown);   // USB plugged in: the drawer's charge bolt pops (17 Dec, #4)
 void nav_chat_fail(const char *you, const char *msg);   // a failed ask: the dots become a grey line saying so   // the last close was the 20 s idle close (read once)
 extern bool (*nav_talking_hook)(void);   // set by main: is the pal speaking?
 bool nav_take_swipe_hush(void);          // a swipe up asked to stop it

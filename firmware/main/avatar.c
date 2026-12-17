@@ -1,5 +1,6 @@
 // avatar.c: The on-screen critter ("Puffs"), drawn with LVGL shapes.
 // (the header, avatar.h, describes how it is used)
+#include "ui_micro.h"
 #include "avatar.h"
 #include <math.h>
 #include "esp_timer.h"
@@ -1338,6 +1339,24 @@ void avatar_set_battery(int percent, bool charging)
         lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_HIDDEN);
     }
     status_place();
+    bsp_display_unlock();
+}
+
+// USB just went in (person, 17 Dec, #4): the green bolt by the % pops in with one ring
+void avatar_bolt_pop(void)
+{
+    if (!s_batt_bolt) return;
+    if (bsp_display_lock(2000) != ESP_OK) return;   // never an endless wait from the main loop
+    if (!lv_obj_has_flag(s_batt, LV_OBJ_FLAG_HIDDEN)) ui_micro_bolt_pop(s_batt_bolt, STATUS_GREEN);
+    bsp_display_unlock();
+}
+
+// a failed ask's line on home shakes: nope (person, 17 Dec, #3; main.c buzzes)
+void avatar_shake_status(void)
+{
+    if (!s_status) return;
+    if (bsp_display_lock(2000) != ESP_OK) return;   // never an endless wait from the main loop
+    if (!lv_obj_has_flag(s_status, LV_OBJ_FLAG_HIDDEN)) ui_micro_shake(s_status, false);
     bsp_display_unlock();
 }
 

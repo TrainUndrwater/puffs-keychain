@@ -65,6 +65,7 @@ Puffs can buzz. The motor is SparkFun's Qwiic Haptic Driver (ROB-17590): a DA728
 | `test` | half a second, full strength | the device test |
 
 - Only the Silent pill in the app drawer buzzes. The Mac's overnight `quiet`/`loud` commands stay still.
+- The micro-animations (17 Dec) play the Haptics lab's presets as tuned there: Click on a Settings switch and Tap on USB in always (a touch, like the Silent pill); Success on "Added!" and Failure on a failed ask only in Silent (with sound on, the voice and the error notes say it).
 - The answer buzz plays only in Silent: with sound on, the voice already tells you.
 
 ## Tests

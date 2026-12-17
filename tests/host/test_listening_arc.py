@@ -1,7 +1,9 @@
 """iOS redesign 02 (owner approved 12 Dec, 10:12 PM): the listening arc runs the full 10 to 2
 o'clock across the top, a slim 30 px band in system purple with 25 short equaliser bars and the
-same soft drop shadow, still the only listening signal. Its overlay box must hold the whole band
-and shadow, and stays a modest PSRAM buffer (the spec's budget: about 220 KB)."""
+same soft drop shadow, still the only listening signal.
+Without the background (person, 17 Dec, micro-animation #10): no band, no shadow, the 25 bars alone
+in purple straight on black; they unfurl from 12 o'clock with a ~6% overshoot. The overlay box must
+hold every bar even at that overshoot, and is smaller than before (no shadow to hold)."""
 import math
 import re
 import unittest
@@ -24,30 +26,35 @@ class ListeningArc(unittest.TestCase):
         self.assertEqual(int(define("V_FAT")), 25)
         self.assertIn("#define SPRITES_VOICE_RGB 0xBF5AF2", H)
 
-    def test_overlay_holds_band_and_shadow(self):
+    def test_overlay_holds_the_bars(self):
         inset, band = int(define("V_INSET")), int(define("V_BAND"))
         vo_x, vo_h = int(define("VO_X")), int(define("VO_H"))
         R = 233 - inset
-        rm = R - band / 2
-        a0 = math.radians(30)
-        end_y = 233 - rm * math.sin(a0) + band / 2           # the round ends' lowest point
-        end_x = 233 + rm * math.cos(a0) + band / 2
-        dy, sigma = int(define("V_SH_DY")), int(define("V_SH_R"))   # 3 box passes of r: sigma ~ r
-        self.assertGreaterEqual(vo_h, end_y + dy + 2 * sigma)          # the soft shadow, to ~2 sigma
-        self.assertLessEqual(vo_x, 233 - end_x + 233 - 3 - 2 * sigma)
+        ri = R - band
+        bar_r, edge = 2.5, 1.0
+        half = math.radians(54 * 1.07)                       # the bars' half-span at the overshoot's peak
+        low = math.pi / 2 - half                             # the end bars' angle above 3 / 9 o'clock
+        lowest_y = 233 - (ri + bar_r + edge) * math.sin(low) + bar_r
+        leftmost_x = 233 - (R - bar_r - edge) * math.cos(low) - bar_r
+        self.assertGreaterEqual(vo_h, lowest_y + 1)
+        self.assertLessEqual(vo_x, leftmost_x - 1)
         vo_w = 466 - 2 * vo_x
-        self.assertLessEqual(vo_w * vo_h * 3, 230 * 1024)    # RGB565A8, about the spec's ~220 KB
+        self.assertLessEqual(vo_w * vo_h * 3, 160 * 1024)    # RGB565A8, down from ~225 KB
 
     def test_status_row_stays_clear(self):
         """The battery and badge (y 40..88) sit just under the band's inner edge at the top."""
         inner_top = int(define("V_INSET")) + int(define("V_BAND"))
         self.assertLessEqual(inner_top, 40)
 
-    def test_bars_white_only(self):
-        """Owner, 13 Dec (sheet #42): one soft shadow under the whole arc, none per bar."""
+    def test_bars_alone_on_black(self):
+        """17 Dec (#10, "without the background"): purple bars, no band behind them, no shadow."""
         draw = S[S.index("static void voice_draw("):S.index("// The arc as one image on the top layer")]
         self.assertNotIn("bar_sh", draw)
-        self.assertIn("vdisc(t, cx + rr * ca, cy - rr * sa, bar_r, white);", draw)
+        self.assertNotIn("voice_band", S)
+        self.assertNotIn("shadow_make", S)
+        self.assertIn("vdisc(t, cx + rr * ca, cy - rr * sa, bar_r, purple);", draw)
+        render = S[S.index("void sprites_voice_render("):]
+        self.assertIn("memset(alpha, 0, (size_t)w * h);", render[:400])
 
     def test_still_no_mic(self):
         draw = S[S.index("static void voice_draw("):S.index("// The arc as one image on the top layer")]

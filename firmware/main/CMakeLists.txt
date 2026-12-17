@@ -11,7 +11,7 @@ idf_component_register(
         "storage.c"
         "wav.c"
         "audio.c" "audio_logic.c"
-        "icon_bell.c" "bell_anim.c"
+        "icon_bell.c" "bell_anim.c" "micro_anim.c" "ui_micro.c"
         "avatar.c"
         "zzz.c"
         "vplay.c"

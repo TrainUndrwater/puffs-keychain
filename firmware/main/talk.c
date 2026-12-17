@@ -41,6 +41,7 @@ static char s_typed[24], s_typed_alert[24];   // a tapped turn: the word and the
 static char s_ask_alert[24];   // Ask under an alert: the next spoken question is about it (owner, 11 Dec 9:36)
 static char s_res_show[48], s_res_state[12];
 static char s_res_watch[16], s_res_plan[168];   // a watch to confirm: its id and the whole plan line
+static bool s_res_added;      // the Mac did something this turn (added to a list, saved a draft...): Added! (17 Dec)
 static char s_res_draft[24];   // an email draft written this turn: shown to review (owner, 11 Dec)
 static EXT_RAM_BSS_ATTR char s_heard[2400];   // all of what you said (was 400: a dictated email was cut, owner 11 Dec)
 static char s_answer[320];
@@ -67,6 +68,7 @@ const char *talk_result_state(void) { return s_res_state; }
 const char *talk_result_watch(void) { return s_res_watch; }
 const char *talk_result_plan(void) { return s_res_plan; }
 const char *talk_result_draft(void) { return s_res_draft; }
+bool talk_result_added(void) { return s_res_added; }
 const char *talk_heard(void) { return s_heard; }
 const char *talk_answer(void) { return s_answer; }
 const char *talk_caption(void) { return s_caption[s_cap_idx]; }
@@ -302,6 +304,7 @@ static bool play_reply(esp_http_client_handle_t c)
                     snprintf(s_res_plan, sizeof(s_res_plan), "%s", cJSON_IsString(show) ? show->valuestring : "");
                     ESP_LOGI(TAG, "a watch to confirm: %s", s_res_watch);
                 }
+                if (cJSON_IsTrue(cJSON_GetObjectItem(r, "added"))) s_res_added = true;   // a bridge from 17 Dec on
                 const cJSON *did = cJSON_GetObjectItem(r, "draft");
                 if (cJSON_IsString(did)) {
                     snprintf(s_res_draft, sizeof(s_res_draft), "%s", did->valuestring);
@@ -334,6 +337,7 @@ static void talk_task(void *arg)
     s_res_state[0] = 0;
     s_res_watch[0] = 0;
     s_res_draft[0] = 0;
+    s_res_added = false;
     s_res_plan[0] = 0;
     s_heard[0] = 0;
     s_answer[0] = 0;
