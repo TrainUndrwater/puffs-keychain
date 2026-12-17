@@ -1940,6 +1940,7 @@ static void build_chat(void)
     // dragging anywhere but the grabber scrolls the history (with momentum)
     // iOS feel: momentum that coasts a long way, and a rubber band at the ends
     lv_obj_add_flag(s_chat_list, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
+    ui_scroll_rubber(s_chat_list);   // the shared rubber band past the ends (owner, 16 Dec 9:08 PM)
     lv_obj_remove_flag(s_chat_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(s_chat_list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_chat_list, LV_SCROLLBAR_MODE_ACTIVE);
@@ -3434,6 +3435,7 @@ static void build_settings(void)
     lv_obj_set_style_pad_top(s_set_scroll, 40, 0);
     lv_obj_set_style_pad_bottom(s_set_scroll, 70, 0);
     lv_obj_add_flag(s_set_scroll, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
+    ui_scroll_rubber(s_set_scroll);
     lv_obj_remove_flag(s_set_scroll, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(s_set_scroll, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_set_scroll, LV_SCROLLBAR_MODE_OFF);

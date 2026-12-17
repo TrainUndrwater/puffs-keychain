@@ -12,3 +12,13 @@ bool drag_settle_open(float start, float pos, float v_px_ms, float d);
 // list is already at its end (scroll_bottom <= 2), so an upward drag can't scroll it further.
 #define DRAG_HOME_STRIP_Y 400
 bool watch_swipe_ours(bool list, int scroll_bottom, int y);
+
+// Lists past their end (owner, 16 Dec 8:25 PM, "quick and rubbery"; card 9:08 PM): past the end the
+// list follows the finger at about half speed, stiffening (drag_rubber: d * (1 - 1/(x*0.55/d + 1)),
+// d = DRAG_RUBBER_D), and on letting go it springs back most of the way in ~120 ms, then eases the
+// rest (drag_rubber_back: 0..1 over DRAG_RUBBER_BACK_MS, ~80 % by 120 ms).
+#define DRAG_RUBBER_D       120.0f
+#define DRAG_RUBBER_BACK_MS 370
+float drag_rubber(float x);        // px shown for x px of finger past the end (x >= 0)
+float drag_rubber_raw(float shown);   // the inverse: finger px for px shown
+float drag_rubber_back(float t);   // t 0..1 -> 0..1, fast out, slow in

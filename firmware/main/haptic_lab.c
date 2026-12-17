@@ -7,6 +7,7 @@
 // right does too. A panel like Music: nav.c opens it, and the idle minute closes it like any app.
 // The maths is haptic_lab_logic.c (host-tested); the buzzing is haptic.c.
 #include "haptic_lab.h"
+#include "ui_drag.h"
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -868,6 +869,7 @@ void hlab_build(lv_obj_t *panel)
     lv_obj_set_style_pad_top(s_scroll, 40, 0);
     lv_obj_set_style_pad_bottom(s_scroll, 70, 0);
     lv_obj_add_flag(s_scroll, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
+    ui_scroll_rubber(s_scroll);   // the shared rubber band past the ends (owner, 16 Dec 9:08 PM)
     lv_obj_remove_flag(s_scroll, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(s_scroll, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_scroll, LV_SCROLLBAR_MODE_OFF);

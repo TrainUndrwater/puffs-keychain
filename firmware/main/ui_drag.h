@@ -34,3 +34,8 @@ float ui_drag_project(float pos, float v_px_ms);   // where a flick from pos com
 // where the list scrolls first. UI_DRAG_EDGE_PX is the usual edge.
 #define UI_DRAG_EDGE_PX 40
 int ui_drag_edge(int32_t start_y, int32_t screen_h, int32_t edge_px);
+
+// A scrolling list with the shared rubber band past its ends (drag_logic.h: drag_rubber,
+// drag_rubber_back). Inside the list it scrolls 1:1 with LVGL's momentum, as before.
+#include "lvgl.h"
+void ui_scroll_rubber(lv_obj_t *list);

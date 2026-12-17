@@ -104,3 +104,40 @@ class Wiring(unittest.TestCase):
     def test_built(self):
         self.assertIn('"drag_logic.c"', (FW / "CMakeLists.txt").read_text())
         self.assertIn('#include "drag_logic.h"', (FW / "ui_drag.c").read_text())
+
+
+class RubberBand(unittest.TestCase):
+    """Owner, 16 Dec 8:25 PM ('quick and rubbery'), card 9:08 PM: half speed past the end, stiffening;
+    back most of the way in ~120 ms, then eased."""
+    @classmethod
+    def setUpClass(cls):
+        import ctypes, subprocess, tempfile
+        so = pathlib.Path(tempfile.mkdtemp()) / "dl.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "drag_logic.c")], check=True)
+        cls.lib = ctypes.CDLL(str(so))
+        for f in ("drag_rubber", "drag_rubber_raw", "drag_rubber_back"):
+            getattr(cls.lib, f).restype = ctypes.c_float
+            getattr(cls.lib, f).argtypes = [ctypes.c_float]
+
+    def test_half_speed_then_stiffer(self):
+        r = self.lib.drag_rubber
+        self.assertAlmostEqual(r(10.0) / 10.0, 0.53, delta=0.03)   # about half the finger's way at first
+        self.assertLess(r(200.0) - r(150.0), r(50.0) - r(0.0))      # stiffer further out
+        self.assertLess(r(5000.0), 120.0)                           # never past d
+        for x in (5.0, 40.0, 150.0):
+            self.assertAlmostEqual(self.lib.drag_rubber_raw(r(x)), x, delta=0.5)
+
+    def test_back_fast_then_slow(self):
+        b = self.lib.drag_rubber_back
+        self.assertGreater(b(120 / 370), 0.78)   # most of the way by 120 ms
+        self.assertLess(b(120 / 370), 0.85)
+        self.assertAlmostEqual(b(1.0), 1.0, delta=1e-6)
+        self.assertEqual(b(0.0), 0.0)
+
+    def test_every_list_uses_it(self):
+        self.assertIn("#define DRAG_RUBBER_BACK_MS 370", (FW / "drag_logic.h").read_text())
+        u = (FW / "ui_drag.c").read_text()
+        self.assertIn("lv_anim_set_duration(a, DRAG_RUBBER_BACK_MS);", u)
+        self.assertIn("lv_anim_set_path_cb(a, rb_back_path);", u)
+        for f, name in (("nav.c", "s_chat_list"), ("nav.c", "s_set_scroll"), ("watch.c", "s_list"), ("haptic_lab.c", "s_scroll")):
+            self.assertIn(f"ui_scroll_rubber({name});", (FW / f).read_text(), f)

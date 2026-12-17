@@ -1305,6 +1305,7 @@ static void list_open(int page)
     if (!s_list) {
         s_list = box(lv_layer_top(), 466, 466, 0, 0x000000);
         lv_obj_add_flag(s_list, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
+        ui_scroll_rubber(s_list);   // the shared rubber band past the ends (owner, 16 Dec 9:08 PM)
         lv_obj_remove_flag(s_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_scroll_dir(s_list, LV_DIR_VER);
         lv_obj_set_scrollbar_mode(s_list, LV_SCROLLBAR_MODE_OFF);
