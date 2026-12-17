@@ -52,7 +52,7 @@ class HapticFeatures(unittest.TestCase):
 
     def test_click_and_tap(self):
         has(self, LOGIC, '{ "Click", "One sharp hit", true, 1, { { 127, HL_CLICK_MS } } }')
-        has(self, (FW / "haptic_lab_logic.h").read_text(), "#define HL_CLICK_MS      6")
+        has(self, (FW / "haptic_lab_logic.h").read_text(), "#define HL_CLICK_MS      4")   # 7:37 PM: 30 % shorter
 
     def test_preset_cleanup(self):   # 7:25 PM: Tap, Double tap, Failure, Retry gone; Start click click; Error
         for gone in ('"Tap"', '"Double tap"', '"Failure"', '"Retry"', '"Notification"'):
@@ -95,7 +95,8 @@ class HapticFeatures(unittest.TestCase):
             "if (!s_spk || audio_incognito() || s_spk_held || !s_chime_q) return false;")
         has(self, HAP, '!strcmp(name, "Click") && (s_chip & HAPTIC_CHIP_CLICK) && audio_click()')
         has(self, LAB, '"Click sound"')
-        has(self, audio, "#define CLICK_LEAD_MS 80", "x * env * 0.30f * 32767")   # 7:22 PM: audible now
+        has(self, audio, "#define CLICK_LEAD_MS 250", "x * env * 0.30f * 32767", "void audio_click_warm(void)")   # 7:22/7:37 PM: audible
+        has(self, LAB, "void hlab_shown(void) { audio_click_warm();")
 
 
 if __name__ == "__main__":

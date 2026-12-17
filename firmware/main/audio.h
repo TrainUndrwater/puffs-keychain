@@ -30,7 +30,8 @@ int64_t audio_chime_played_at(void);    // ms (esp_timer) when a chime last star
 void audio_set_chime_style(int style);    // saved; plays the new start chime
 void audio_chime_loud(bool rising);   // the same, louder (the hands-free "your turn")
 bool audio_click(void);   // a tiny tick with the Click buzz; false (nothing played) in Silent or over another sound
-int audio_click_lead_ms(void);   // the tick sounds this long after audio_click (the amplifier waking)
+int audio_click_lead_ms(void);
+void audio_click_warm(void);   // the Haptics app is open: keep the speaker awake 30 s, so a tick isn't lost   // the tick sounds this long after audio_click (the amplifier waking)
 void audio_error_cue(void);           // two soft falling notes: an ask failed (silent in Incognito)
 int audio_chime_settle_ms(void);       // from a start chime to opening the mic
 // Speaker volume 0-100 % (Settings > Sound), saved in NVS.

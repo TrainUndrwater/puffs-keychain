@@ -651,11 +651,18 @@ static int s_chime_n[6];
 // high-passed noise at about -26 dBFS with a 1.2 ms decay, was too faint for this speaker). Now a struck
 // tick: 3.2 kHz with a 1.6 kHz body, 2.5 ms decay over 15 ms, peaking at 30 % of full scale (a chime
 // peaks at 28 % after its trim, but rings for half a second, so the tick still reads far quieter).
-// After an 80 ms lead while the amplifier wakes (the chimes use 60).
-#define CLICK_LEAD_MS 80
+// 7:37 PM, still silent: a 15 ms tick right after unmuting is lost while the amplifier wakes (a
+// chime loses its first moment too, unnoticed). So the Haptics app keeps the speaker awake while it's
+// open (audio_click_warm, 30 s after the last use) and the tick plays at once; cold, it gets a
+// 250 ms lead and the buzz waits for it.
+#define CLICK_LEAD_MS 250
+#define CLICK_WARM_LEAD_MS 10
+#define CLICK_WARM_MS 30000
+static volatile int64_t s_click_warm_until;   // ms; 0 = not warm
+static bool click_warm(void) { return s_click_warm_until && esp_timer_get_time() / 1000 < s_click_warm_until; }
 static int click_render(int16_t **out)
 {
-    const int lead = SAMPLE_RATE * CLICK_LEAD_MS / 1000, len = SAMPLE_RATE * 15 / 1000, n = lead + len;
+    const int lead = 0, len = SAMPLE_RATE * 15 / 1000, n = lead + len;
     int16_t *buf = heap_caps_calloc(n, sizeof(int16_t), MALLOC_CAP_SPIRAM);
     if (!buf) return 0;
     for (int i = 0; i < len; i++) {
@@ -667,7 +674,8 @@ static int click_render(int16_t **out)
     *out = buf;
     return n;
 }
-int audio_click_lead_ms(void) { return CLICK_LEAD_MS; }
+int audio_click_lead_ms(void) { return click_warm() ? CLICK_WARM_LEAD_MS : CLICK_LEAD_MS; }
+static void chime_silence(int ms);
 // A chime to the speaker: the same samples on both channels, as they were stored before,
 // a piece at a time (each write waits for room in the I2S queue, as the one long write did).
 #define CHIME_PIECE 512
@@ -710,6 +718,13 @@ static void chimes_make(void)
     }
 }
 #define CHIME_MSG_RESTYLE 8
+#define CHIME_MSG_WARM 9
+#define CHIME_PIECE_Z 256
+static void chime_silence(int ms)   // zeros to the speaker: the amplifier wakes on these, not on the tick
+{
+    static const int16_t z[CHIME_PIECE_Z] = { 0 };
+    for (int n = SAMPLE_RATE * ms / 1000; n > 0; n -= CHIME_PIECE_Z) chime_play(z, n > CHIME_PIECE_Z ? CHIME_PIECE_Z : n);
+}
 static volatile int64_t s_chime_play_at;   // ms: when a chime last started playing
 int64_t audio_chime_played_at(void) { return s_chime_play_at; }
 static void chime_task(void *arg)
@@ -721,7 +736,21 @@ static void chime_task(void *arg)
     ESP_LOGI(TAG, "chimes ready in %lld ms: %s", (esp_timer_get_time() - t0) / 1000, audio_chime_name(audio_chime_style()));
     for (;;) {
         int msg;
-        xQueueReceive(s_chime_q, &msg, portMAX_DELAY);
+        if (xQueueReceive(s_chime_q, &msg, pdMS_TO_TICKS(s_click_warm_until ? 1000 : 60000)) != pdTRUE) {
+            if (s_click_warm_until && !click_warm()) {   // the Haptics app went quiet: the speaker sleeps again
+                s_click_warm_until = 0;
+                if (s_spk && !s_spk_held) esp_codec_dev_set_out_mute(s_spk, true);
+            }
+            continue;
+        }
+        if (msg == CHIME_MSG_WARM) {
+            if (s_spk && !audio_incognito()) {
+                esp_codec_dev_set_out_vol(s_spk, audio_volume());
+                esp_codec_dev_set_out_mute(s_spk, false);
+                chime_silence(CLICK_LEAD_MS);   // wake it now
+            }
+            continue;
+        }
         if (msg == CHIME_MSG_RESTYLE) {   // a new set picked: save it, make it, then play its start chime
             // below the screen while it works (owner, 11 Dec 7:55: at 9, above LVGL's 6 on this
             // core, making the sounds froze the picker's dots); back up to 9 to play
@@ -741,12 +770,14 @@ static void chime_task(void *arg)
         if (xQueuePeek(s_chime_q, &msg, 0) == pdTRUE) continue;   // another chime right behind it: play only that one
         esp_codec_dev_set_out_vol(s_spk, audio_volume());
         esp_codec_dev_set_out_mute(s_spk, false);
+        if (v == CHIME_CLICK) chime_silence(click_warm() ? CLICK_WARM_LEAD_MS : CLICK_LEAD_MS);
         if (v != CHIME_CLICK) {   // the tick is no chime: it neither counts as one nor keeps the mic waiting
             test_note_chime(v == 4 ? 2 : (v & 1));
             s_chime_play_at = esp_timer_get_time() / 1000;
         }
         chime_play(buf, n);
-        if (!s_spk_held) esp_codec_dev_set_out_mute(s_spk, true);   // never cut the voice off
+        if (v == CHIME_CLICK) chime_silence(20);   // end on zeros: an awake amplifier holds the last samples
+        if (!s_spk_held && !click_warm()) esp_codec_dev_set_out_mute(s_spk, true);   // never cut the voice off
     }
 }
 
@@ -775,7 +806,16 @@ bool audio_click(void)
     if (!s_spk || audio_incognito() || s_spk_held || !s_chime_q) return false;
     if (esp_timer_get_time() / 1000 < s_chime_play_at + 800 || uxQueueMessagesWaiting(s_chime_q)) return false;
     int msg = CHIME_CLICK;
+    if (s_click_warm_until) s_click_warm_until = esp_timer_get_time() / 1000 + CLICK_WARM_MS;
     return xQueueSend(s_chime_q, &msg, 0) == pdTRUE;
+}
+void audio_click_warm(void)
+{
+    if (!s_spk || audio_incognito() || !s_chime_q) return;
+    bool was = click_warm();
+    s_click_warm_until = esp_timer_get_time() / 1000 + CLICK_WARM_MS;
+    int msg = CHIME_MSG_WARM;
+    if (!was) xQueueSend(s_chime_q, &msg, 0);
 }
 void audio_set_chime_style(int style)
 {

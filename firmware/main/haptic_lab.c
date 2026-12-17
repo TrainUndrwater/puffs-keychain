@@ -14,6 +14,7 @@
 #include "esp_timer.h"
 #include "nvs.h"
 #include "haptic.h"
+#include "audio.h"
 #include "nav.h"
 #include "storage.h"
 #include "ui_card.h"
@@ -196,6 +197,7 @@ static void log_it(const char *name, const hl_seq_t *q, const char *what)
 static void play(const hl_seq_t *q, const char *name)
 {
     if (!haptic_present()) { nav_toast("No haptic motor found"); return; }
+    if (name && !strcmp(name, "Click")) audio_click_warm();   // keeps the speaker awake while in the app
     haptic_play_seq(q, name);
 }
 
@@ -884,7 +886,7 @@ void hlab_build(lv_obj_t *panel)
     lv_timer_pause(s_play_timer);
 }
 
-void hlab_shown(void) { show(PG_LIB); }
+void hlab_shown(void) { audio_click_warm(); show(PG_LIB); }
 
 bool hlab_show(const char *what)
 {
