@@ -485,6 +485,19 @@ static void drag_cb(lv_event_t *e)
     }
 }
 
+// The alerts badge sits on the top layer, right where a pull down starts. A press there went to the
+// badge alone, and with LVGL's press lock its CLICKED came on release wherever the finger went: the pull
+// opened alerts instead of the chat (owner, 16 Dec 8:25 PM, "two or three tries"). The badge now feeds
+// home's drag too, and only a press that stayed a tap opens alerts.
+void nav_home_drag_attach(lv_obj_t *o)
+{
+    lv_obj_add_event_cb(o, drag_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(o, drag_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(o, drag_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(o, drag_cb, LV_EVENT_PRESS_LOST, NULL);
+}
+bool nav_last_was_drag(void) { return s_last_was_drag; }
+
 // ------------------------------------------------------------------- apps
 //
 // Swipe up on home: a full-screen, opaque Apps page with a 3-column grid of

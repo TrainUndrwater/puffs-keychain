@@ -428,7 +428,7 @@ void watch_propose(const char *id, const char *heard, const char *plan)
 // The badge and the battery % are one centred row at the top of home (iOS redesign 01, owner
 // approved 12 Dec; avatar_badge_beside places both): 48 px, its number in SemiBold 26
 #define BADGE_D 48
-static void badge_cb(lv_event_t *e) { (void)e; open_alert_stack(); }
+static void badge_cb(lv_event_t *e) { (void)e; if (!nav_last_was_drag()) open_alert_stack(); }   // a pull from here opens the chat
 
 static void build_badge(void)
 {
@@ -436,6 +436,7 @@ static void build_badge(void)
     s_badge = box(lv_layer_top(), BADGE_D, BADGE_D, LV_RADIUS_CIRCLE, COL_ORANGE);
     lv_obj_add_flag(s_badge, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(s_badge, 18);   // ~84 px to touch
+    nav_home_drag_attach(s_badge);   // before CLICKED: RELEASED marks a drag first (owner, 16 Dec 8:25 PM)
     lv_obj_add_event_cb(s_badge, badge_cb, LV_EVENT_CLICKED, NULL);
     s_badge_n = label(s_badge, &inter_semibold_26, 0xFFFFFF, "0");
     lv_obj_center(s_badge_n);

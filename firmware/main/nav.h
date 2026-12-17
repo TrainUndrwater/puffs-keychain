@@ -62,6 +62,8 @@ void nav_chat_show(void);
 bool nav_chat_ready_for_voice(void);      // Messages is open and quiet: hands-free may listen
 void nav_chat_handsfree(bool armed);      // shows the mic badge while it waits for you
 bool nav_chat_open(void);
+void nav_home_drag_attach(lv_obj_t *o);   // a top-layer control over home also drives its pull down / up
+bool nav_last_was_drag(void);             // the press just released was a drag, not a tap
 // Watching in the one chat (owner, 11 Dec 6:18): an alert as Puffs' message with two
 // pills under it. Returns false while a turn is on (try again later). A tap greys
 // both pills and posts EV_CHAT_TAP; nav_chat_take_tap gives the alert id and word.

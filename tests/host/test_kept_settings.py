@@ -120,3 +120,21 @@ class OwnHapticSkipsTapClick(unittest.TestCase):
         p = (FW / "ui_press.c").read_text()
         self.assertIn("if (!lv_obj_has_flag(o, UI_PRESS_OWN_HAPTIC)) ui_haptic_tap();", p)
         self.assertIn("ui_press_own_haptic(s_incog_pill);", (FW / "nav.c").read_text())
+
+
+class PullDownOverAlertsBadge(unittest.TestCase):
+    """Owner, 16 Dec 8:25 PM: a pull down starting on the alerts badge opened alerts, not the chat."""
+    def test_badge_feeds_home_drag(self):
+        w = (FW / "watch.c").read_text()
+        i_drag = w.index("nav_home_drag_attach(s_badge);")
+        i_click = w.index("lv_obj_add_event_cb(s_badge, badge_cb, LV_EVENT_CLICKED, NULL);")
+        self.assertLess(i_drag, i_click, "RELEASED (drag) must run before CLICKED")
+        self.assertIn("if (!nav_last_was_drag()) open_alert_stack();", w)
+
+    def test_drag_marks_and_tap_doesnt(self):
+        n = (FW / "nav.c").read_text()
+        self.assertIn("bool nav_last_was_drag(void) { return s_last_was_drag; }", n)
+        body = n[n.index("static void drag_cb(lv_event_t *e)"):n.index("void nav_home_drag_attach")]
+        self.assertIn("s_last_was_drag = false;", body)   # every press starts as a tap
+        self.assertIn("if (LV_ABS(dx) < 8 && LV_ABS(dy) < 8) return;", body)   # small moves stay a tap
+        self.assertIn("scroll_open_mid();", body)   # a pull down opens the chat
