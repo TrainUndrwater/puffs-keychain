@@ -61,3 +61,15 @@ class ChatOpensMidScreen(unittest.TestCase):
         self.assertIn("#define CHAT_MID_Y 233", n)
         self.assertIn("lv_obj_set_style_pad_bottom(s_chat_list, H - CHAT_MID_Y, 0);", n)
         self.assertEqual(n.count("scroll_open_mid();"), 4)   # swipe, quick flick, the Chat tile, Music's edge swipe
+
+
+class PalStillUnderSheets(unittest.TestCase):
+    """The pal stops animating while a sheet is out or moving (no pal frames to redraw under it);
+    checked 17 Dec 7:20 PM when the swipe into chat felt janky."""
+    def test_holds(self):
+        n = (FW / "nav.c").read_text()
+        self.assertIn("sprites_hold(HOLD_DRAG, true);", n)      # Apps rising
+        self.assertIn("sprites_hold(HOLD_CHAT, shown > 0);", n)  # chat out or sliding
+        self.assertIn("sprites_hold(HOLD_SHEET, false);", n)     # released when a sheet settles
+        s = (FW / "sprites.c").read_text()
+        self.assertIn("if ((s_paused || held()) && !listen_anim) {", s)
