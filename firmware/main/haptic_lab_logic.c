@@ -21,10 +21,7 @@ static const hl_preset_t PRESETS[] = {
       { { 127, 45 }, { 0, 25 }, { 105, 35 }, { 0, 25 }, { 80, 30 }, { 0, 25 }, { 55, 25 }, { 0, 25 }, { 30, 20 } } },
     { "Error", "Something went wrong", false, 3, { { 127, 120 }, { 0, 100 }, { 127, 120 } } },
     { "Heartbeat", "Lub-dub, twice", false, 7, { { 127, 25 }, { 0, 90 }, { 80, 25 }, { 0, 400 }, { 127, 25 }, { 0, 90 }, { 80, 25 } } },
-    { "Purr", "Swells and fades", false, 30, {   // 40 -> 90 -> 40 over 600 ms (a sine), 20 ms steps
-        { 43, 20 }, { 48, 20 }, { 53, 20 }, { 58, 20 }, { 63, 20 }, { 67, 20 }, { 71, 20 }, { 75, 20 }, { 79, 20 }, { 82, 20 },
-        { 85, 20 }, { 87, 20 }, { 88, 20 }, { 89, 20 }, { 90, 20 }, { 90, 20 }, { 89, 20 }, { 88, 20 }, { 87, 20 }, { 85, 20 },
-        { 82, 20 }, { 79, 20 }, { 75, 20 }, { 71, 20 }, { 67, 20 }, { 63, 20 }, { 58, 20 }, { 53, 20 }, { 48, 20 }, { 43, 20 } } },
+    // Purr removed (owner, 16 Dec 8:10 PM: the pal wheel took its place)
     { "Long", "Half a second", false, 1, { { 127, 500 } } },
     // owner, 16 Dec 7:40 PM: an experimental Silent response, three short deliberate buzzes. Last in the
     // list, so the saved tunes (one per preset, in order) stay with their presets.

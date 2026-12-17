@@ -60,7 +60,8 @@ class HapticFeatures(unittest.TestCase):
             self.assertNotIn(gone, LOGIC)
         has(self, LOGIC, '{ "Start", "Click, click", true, 3,', '{ "Error", "Something went wrong",',
             '{ "Success", "Rising da-DUM", false, 3, { { 70, 25 }, { 0, 60 }, { 127, 35 } } }')
-        has(self, HAP, '"hl_tune3"', "tune_from_old(")
+        has(self, HAP, '"hl_tune4"', "tune_from_old(", "OLD3_ORDER")
+        self.assertNotIn('"Purr"', LOGIC)   # 8:10 PM: removed
         has(self, (FW / "ui_micro.c").read_text(), 'haptic_play_seq(&q, "micro");')   # no speaker tick off-app
 
     def test_page_rebuilds_after_the_tap(self):   # 6:36 PM crash fix

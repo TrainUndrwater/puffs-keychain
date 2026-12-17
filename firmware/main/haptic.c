@@ -267,11 +267,16 @@ static hl_tune_t s_tune[32];
 static const char *const OLD_ORDER[] = { "Silent on", NULL /* Click */, NULL /* Tap */, NULL /* Double tap */,
     "Success", NULL /* Failure */, NULL /* Retry */, NULL /* Start */, "Stop", NULL /* Up */, NULL /* Down */,
     "Error" /* was Notification */, "Heartbeat", "Purr", "Long" };
-static void tune_from_old(int old, hl_tune_t t)
+// "hl_tune3" (7:25-8:10 PM) in this order; Purr's tune dropped with it ("hl_tune4" since)
+static const char *const OLD3_ORDER[] = { "Silent on", "Click", "Success", "Start", "Stop", "Up", "Down", "Error",
+    "Heartbeat", NULL /* Purr */, "Long", "Silent, three", "Silent off", "Pal wheel", "Text tick", "Thinking" };
+static void tune_from(const char *const *order, int n, int old, hl_tune_t t)
 {
-    int i = old < (int)(sizeof(OLD_ORDER) / sizeof(OLD_ORDER[0])) ? hl_preset_find(OLD_ORDER[old]) : -1;
+    int i = old < n && order[old] ? hl_preset_find(order[old]) : -1;
     if (i >= 0 && i < 32) s_tune[i] = hl_tune_clamp(t);
 }
+#define NOF(a) ((int)(sizeof(a) / sizeof((a)[0])))
+static void tune_from_old(int old, hl_tune_t t) { tune_from(OLD_ORDER, NOF(OLD_ORDER), old, t); }
 static void tunes_load(void)
 {
     int n = hl_preset_count();
@@ -280,8 +285,10 @@ static void tunes_load(void)
     if (nvs_open("puffs", NVS_READONLY, &h) != ESP_OK) return;
     hl_tune_t t[32];
     size_t sz = sizeof(t);
-    if (nvs_get_blob(h, "hl_tune3", t, &sz) == ESP_OK) {
+    if (nvs_get_blob(h, "hl_tune4", t, &sz) == ESP_OK) {
         for (size_t i = 0; i < sz / sizeof(hl_tune_t) && i < (size_t)n; i++) s_tune[i] = hl_tune_clamp(t[i]);
+    } else if (sz = sizeof(t), nvs_get_blob(h, "hl_tune3", t, &sz) == ESP_OK) {
+        for (size_t i = 0; i < sz / sizeof(hl_tune_t); i++) tune_from(OLD3_ORDER, NOF(OLD3_ORDER), (int)i, t[i]);
     } else if (sz = sizeof(t), nvs_get_blob(h, "hl_tune2", t, &sz) == ESP_OK) {
         for (size_t i = 0; i < sz / sizeof(hl_tune_t); i++) tune_from_old((int)i, t[i]);
     } else {   // before Sharpness: 3 bytes a tune in "hl_tune"; those play at resonance
@@ -307,7 +314,7 @@ void haptic_lab_set_tune(int preset, const hl_tune_t *t)
     s_tune[preset] = t ? hl_tune_clamp(*t) : hl_tune_default(p);   // NULL: Reset
     nvs_handle_t h;
     if (nvs_open("puffs", NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_blob(h, "hl_tune3", s_tune, hl_preset_count() * sizeof(hl_tune_t));
+    nvs_set_blob(h, "hl_tune4", s_tune, hl_preset_count() * sizeof(hl_tune_t));
     nvs_commit(h);
     nvs_close(h);
 }

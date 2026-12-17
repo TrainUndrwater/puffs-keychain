@@ -220,7 +220,7 @@ class Make(ctypes.Structure):
                 ("sharp", ctypes.c_uint8)]
 
 
-LAB = ["Silent on", "Click", "Success", "Start", "Stop", "Up", "Down", "Error", "Heartbeat", "Purr", "Long",
+LAB = ["Silent on", "Click", "Success", "Start", "Stop", "Up", "Down", "Error", "Heartbeat", "Long",
        "Silent, three", "Silent off", "Pal wheel", "Text tick", "Thinking"]
 BRAKE = (-100, 6)
 
@@ -315,11 +315,7 @@ class HapticLab(unittest.TestCase):
             self.assertEqual(self.lib.hl_preset_find(gone.encode()), -1, gone)
         self.assertEqual(raw("Heartbeat"), [(127, 25), (0, 90), (80, 25), (0, 400), (127, 25), (0, 90), (80, 25)])
         self.assertEqual(raw("Down"), list(reversed(raw("Up"))))
-        purr = raw("Purr")
-        self.assertEqual(len(purr), 30)                          # more steps than the firmware's patterns allow
-        self.assertEqual(sum(ms for _, ms in purr), 600)
-        lv = [l for l, _ in purr]
-        self.assertTrue(40 <= min(lv) and max(lv) == 90 and lv == lv[::-1])
+        self.assertEqual(self.lib.hl_preset_find(b"Purr"), -1)   # removed (8:10 PM)
         self.assertTrue(self.preset("Click")[1].contents.brake)  # Click comes with its brake
 
     def test_silent_switch_is_the_real_buzz(self):
@@ -477,10 +473,9 @@ class HapticDots(unittest.TestCase):
         return [(d.x, d.w, d.opa) for d in out[:n]], w.value
 
     def test_merge_runs(self):
-        purr = self.lib.hl_preset(self.lib.hl_preset_find(b"Purr")).contents
-        pairs = [(purr.s[i].level, purr.s[i].ms) for i in range(purr.n)]
+        pairs = [(int(43 + 47 * (15 - abs(i - 14.5)) / 15), 20) for i in range(30)]   # a swell, back to back
         d, _ = self.dots(pairs)
-        self.assertEqual(len(d), 1)                         # Purr is one pill
+        self.assertEqual(len(d), 1)                         # one pill
         self.assertEqual(d[0][2], round(255 * (0.35 + 0.65 * max(l for l, _ in pairs) / 127)))
         d, _ = self.dots([(127, 25), (-100, 6), (0, 70), (127, 25), (-100, 6)])
         self.assertEqual(len(d), 2)                         # a brake is part of its pulse, no mark
