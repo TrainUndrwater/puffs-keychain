@@ -260,10 +260,11 @@ bool test_command(const char *cmd, char *reply, size_t reply_n)
         snprintf(reply, reply_n,
                  "{\"present\":%d,\"sda\":%d,\"scl\":%d,\"rev\":%d,\"irq\":%d,\"cfg1\":%d,\"a1\":%d,"
                  "\"a2\":%d,\"a3\":%d,\"v2i\":%d,\"per\":%d,\"played\":%d,\"faults\":%d,\"strength\":%d,"
-                 "\"res_per\":%d,\"res_meas\":%d,\"wm_stored\":%d,\"wm_plays\":%d}",
+                 "\"res_per\":%d,\"res_meas\":%d,\"wm_stored\":%d,\"wm_plays\":%d,\"chip\":%d,\"limited\":%d,"
+                 "\"no_kick\":%d,\"vdd_mv\":%d,\"imp_mohm\":%d}",
                  h.present, h.sda, h.scl, h.chip_rev, h.irq_event1, h.top_cfg1, h.actuator1, h.actuator2,
                  h.actuator3, h.v2i_h << 8 | h.v2i_l, h.per_h << 7 | h.per_l, h.played, h.faults, haptic_strength(),
-                 h.res_per, h.res_meas, h.wm_stored, h.wm_plays);
+                 h.res_per, h.res_meas, h.wm_stored, h.wm_plays, h.chip, h.limited, h.no_kick, h.vdd_mv, h.imp_mohm);
         return true;
     }
     if (sscanf(cmd, "haptic play %23s", w) == 1) {

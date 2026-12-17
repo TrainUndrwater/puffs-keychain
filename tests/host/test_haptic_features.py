@@ -62,6 +62,31 @@ class HapticFeatures(unittest.TestCase):
             '"Frequency tracking"', "sharp_slider(pg, &s_tmp[2], edit_changed);", "sharp_slider(pg, &s_tmp[4], make_changed);")
         has(self, HAP, 'nvs_set_u16(n, "lra_per"', "wm_load();", 'nvs_set_u8(n, "hl_chip"')
 
+    def test_kick_start_on_by_default(self):   # 7:09 PM: overdrive, inside the rating
+        has(self, (FW / "haptic.h").read_text(),
+            "#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_MEMORY | HAPTIC_CHIP_TRACKING | HAPTIC_CHIP_KICK | HAPTIC_CHIP_CLICK)")
+        has(self, HAP, "c |= DA_CFG1_ACCEL;", "s_no_kick[s_no_kick_n++] = hash;")
+        has(self, LAB, '"Kick start"')
+
+    def test_smooth_drive(self):
+        has(self, HAP, "wr(DA_SEQ_CTL1, on ? (s_seq_ctl1 | 0x02) : s_seq_ctl1);", "if (sm) smooth(true);")
+        has(self, LAB, '"Smooth drive"')
+
+    def test_standby_between_buzzes(self):
+        has(self, HAP, "wr(DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN);", "DA_MODE_DRO | DA_STANDBY_EN")
+
+    def test_supply_and_impedance_readouts(self):
+        has(self, HAP, "o->vdd_mv =", "o->imp_mohm =")
+        has(self, (FW / "test.c").read_text(), '\\"vdd_mv\\":%d')
+        has(self, LAB, "h.vdd_mv / 1000")
+
+    def test_click_sound(self):   # 7:09 PM: a tiny tick with Click, never in Silent or over a sound
+        audio = (FW / "audio.c").read_text()
+        has(self, audio, "static int click_render(", "bool audio_click(void)",
+            "if (!s_spk || audio_incognito() || s_spk_held || !s_chime_q) return false;")
+        has(self, HAP, '!strcmp(name, "Click") && (s_chip & HAPTIC_CHIP_CLICK) && audio_click()')
+        has(self, LAB, '"Click sound"')
+
 
 if __name__ == "__main__":
     unittest.main()

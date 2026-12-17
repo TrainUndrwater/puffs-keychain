@@ -102,6 +102,9 @@ int hl_sharp_hz(int sharp_off, int res_hz);   // sharp_off -50..50 (hl_seq_t.sha
 #define HL_WM_SIZE   100
 #define HL_WM_TB_X100 544
 int hl_wm_snippet(const hl_seq_t *q, uint8_t *out, int max);   // bytes, or -1 if over max
+// with kick start (acceleration) on, memory amplitudes are unsigned 0..15 (15 = 100 %, Table 17)
+// and MEM_DATA_SIGNED must be 0; off, signed with 7 = 100 %
+void hl_wm_set_unsigned(bool u);
 // presets in order while they fit: ids[i] = its sequence id, or -1. Returns the bytes used.
 // The header's end pointers are register addresses (base + index; base is MEM_CTL1, 0x84), as
 // SparkFun's driver writes them; the datasheet only says "location in the waveform memory".

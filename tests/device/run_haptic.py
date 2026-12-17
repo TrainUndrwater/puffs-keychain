@@ -28,7 +28,7 @@ from puffs_device import Device  # noqa: E402
 
 PATTERNS = ["tap", "silent_on", "silent_off", "answer", "listen", "error", "alert", "test"]
 # what firmware/main/haptic_logic.c writes for the G1040003D (tests/host/test_haptic.py checks the maths)
-EXPECT = {"cfg1": 0x18, "a1": 0x5A, "a2": 96, "a3": 19, "v2i": 197, "per": 4412}
+EXPECT = {"cfg1": 0x1C, "a1": 0x5A, "a2": 96, "a3": 19, "v2i": 197, "per": 4412}
 FEEL_RATIO = 3.0     # buzz spread must be at least 3x stillness (guess until the first real run)
 FEEL_MIN_MG = 15     # and at least 15 mg
 
@@ -61,6 +61,7 @@ def main() -> int:
     hz = round(1e9 / (info.get("res_per", 4412) * 1333.32))
     print(f"      resonance {hz} Hz ({'measured' if info.get('res_meas') or info.get('res_per') != 4412 else 'datasheet'}), "
           f"waveform memory: {info.get('wm_stored')} presets stored, {info.get('wm_plays')} plays")
+    print(f"      supply {info.get('vdd_mv')} mV, motor {info.get('imp_mohm', 0) / 1000:.1f} ohms, chip features 0x{info.get('chip', 0):02X}")
     check("config", not bad, "all setup registers read back" if not bad else f"read, wanted: {bad}")
     check("faults", (info["irq"] & 0xF0) == 0, f"IRQ_EVENT1 0x{info['irq']:02X}")
 
@@ -89,6 +90,10 @@ def main() -> int:
                   f"at 0 %: still {r0.get('still_mg')} mg, 'buzzing' {r0.get('buzz_mg')} mg")
     back = d.cmd("haptic info").get("strength")
     check("strength", back == 100, f"setting reads back {back}")
+    end = d.cmd("haptic info")
+    print(f"      after: {end.get('wm_plays')} plays from chip memory, kick start held at the ceiling "
+          f"{end.get('limited')} times ({end.get('no_kick')} patterns now kick-less), supply {end.get('vdd_mv')} mV, "
+          f"motor {end.get('imp_mohm', 0) / 1000:.1f} ohms")
     print("haptic:", "all passed" if not fails else f"{fails} failed")
     return 1 if fails else 0
 

@@ -708,7 +708,7 @@ class ChipFeatures(unittest.TestCase):
         self.assertIn("RES_LO_HZ 150", c)
         self.assertIn("RES_HI_HZ 190", c)
         self.assertIn('nvs_set_u16(n, "lra_per"', c)
-        self.assertIn("s_wm_n <= 0 || s_strength != 100 || q->sharp", c)   # memory only plays the exact preset
+        self.assertIn("if (s_strength != 100 || q->sharp || !(s_chip & HAPTIC_CHIP_MEMORY)", c)   # memory only plays the exact preset
         self.assertIn("s_wm_n = -1;", c)                         # a memory fault turns it off
         self.assertIn('"hl_tune2"', c)
         lab = (FW / "haptic_lab.c").read_text()
@@ -722,8 +722,8 @@ class ChipFeatures(unittest.TestCase):
         for name in ("Resonance", "Steady strength", "Play from chip memory", "Frequency tracking", "Sharpness"):
             self.assertIn(f'"{name}"', lab)
         self.assertIn("chip_section(pg);", lab)
-        self.assertIn("#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_MEMORY | HAPTIC_CHIP_TRACKING)",
-                      (FW / "haptic.h").read_text())          # PID off, as before; cfg1 at rest stays 0x18
+        self.assertIn("#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_MEMORY | HAPTIC_CHIP_TRACKING | HAPTIC_CHIP_KICK | HAPTIC_CHIP_CLICK)",
+                      (FW / "haptic.h").read_text())          # PID off; kick start on (7:09 PM): cfg1 at rest 0x1C
         self.assertIn('nvs_set_u8(n, "hl_chip"', c)
         self.assertIn("wr(DA_TOP_CFG1, cfg);", c)              # a switch change lands on the next buzz
         self.assertIn("crisp && track ?", c)                   # no rapid stop without tracking

@@ -15,11 +15,15 @@ bool haptic_present(void);
 int haptic_resonance_hz(void);
 bool haptic_resonance_measured(void);   // false: still the datasheet's 170 Hz
 // Chip features (owner, 16 Dec 7:01 PM: switchable in the Haptics app, saved, next buzz on)
-enum { HAPTIC_CHIP_PID = 1, HAPTIC_CHIP_MEMORY = 2, HAPTIC_CHIP_TRACKING = 4 };
-#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_MEMORY | HAPTIC_CHIP_TRACKING)
+// 7:09 PM: kick start (acceleration) on for every pattern, smooth sine drive to compare, a tick
+// from the speaker with Click
+enum { HAPTIC_CHIP_PID = 1, HAPTIC_CHIP_MEMORY = 2, HAPTIC_CHIP_TRACKING = 4, HAPTIC_CHIP_KICK = 8,
+       HAPTIC_CHIP_SMOOTH = 16, HAPTIC_CHIP_CLICK = 32 };
+#define HAPTIC_CHIP_ALL 63
+#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_MEMORY | HAPTIC_CHIP_TRACKING | HAPTIC_CHIP_KICK | HAPTIC_CHIP_CLICK)
 int haptic_chip(void);
 void haptic_set_chip(int flags);
-void haptic_remeasure(void);   // a short buzz at resonance; its measured period is saved   // the motor's, as measured (170 until the first buzz is measured)
+void haptic_remeasure(void);   // a short buzz at resonance; its measured period is saved
 void haptic_play(haptic_id_t id);
 void haptic_stop(void);
 
@@ -35,6 +39,8 @@ typedef struct {
     int played, faults;   // patterns played since boot, patterns that ended with a fault bit
     int res_per, res_meas;   // LRA_PER in use (measured resonance, else 170 Hz), last measured (0 = none yet)
     int wm_stored, wm_plays; // presets in the chip's waveform memory, plays from it since boot (-1: memory off)
+    int chip, limited, no_kick;   // Chip features flags; plays clamped at ABSMAX (E_WARNING); patterns kicked no more
+    int vdd_mv, imp_mohm;    // supply the chip last measured during a buzz; motor impedance it measured
 } haptic_info_t;
 void haptic_info(haptic_info_t *out);
 // blocks until the queue is empty and the last pattern has finished (or timeout_ms passes)

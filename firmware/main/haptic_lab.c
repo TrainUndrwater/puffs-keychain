@@ -279,9 +279,12 @@ static lv_obj_t *card(lv_obj_t *pg, const char *name, const char *sub)
 static lv_obj_t *s_res_card;
 static void res_sub(void)
 {
-    char t[48];
-    snprintf(t, sizeof(t), "%d Hz, %s \xC2\xB7 tap to re-measure", haptic_resonance_hz(),
-             haptic_resonance_measured() ? "measured" : "datasheet");
+    char t[64];
+    haptic_info_t h;   // the chip's own readings (7:09 PM): supply during the last buzz, motor impedance
+    haptic_info(&h);
+    snprintf(t, sizeof(t), "%d Hz %s \xC2\xB7 %d.%02d V \xC2\xB7 %d.%d ohms", haptic_resonance_hz(),
+             haptic_resonance_measured() ? "measured" : "datasheet", h.vdd_mv / 1000, h.vdd_mv % 1000 / 10,
+             h.imp_mohm / 1000, h.imp_mohm % 1000 / 100);
     if (s_res_card) ui_card_set_sub(s_res_card, t);
 }
 static void res_gone(lv_event_t *e) { (void)e; s_res_card = NULL; }
@@ -332,6 +335,9 @@ static void chip_section(lv_obj_t *pg)
     chip_card(pg, "Steady strength", "Amplitude PID; LRAs rarely need it", HAPTIC_CHIP_PID);
     chip_card(pg, "Play from chip memory", "Off: streamed step by step", HAPTIC_CHIP_MEMORY);
     chip_card(pg, "Frequency tracking", "Follows the motor; needed for crisp stop", HAPTIC_CHIP_TRACKING);
+    chip_card(pg, "Kick start", "Overdrive at each pulse's start", HAPTIC_CHIP_KICK);
+    chip_card(pg, "Smooth drive", "A sine wave; no tracking or crisp stop", HAPTIC_CHIP_SMOOTH);
+    chip_card(pg, "Click sound", "A tiny tick with Click (not in Silent)", HAPTIC_CHIP_CLICK);
     card(pg, "Sharpness", "In Edit and Make your own");
 }
 

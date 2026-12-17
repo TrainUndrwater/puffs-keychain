@@ -10,6 +10,7 @@
 #include "esp_log.h"
 #include "nvs.h"
 #include "haptic_lab_logic.h"
+#include "audio.h"
 
 static const char *TAG = "haptic";
 
@@ -34,8 +35,31 @@ static uint8_t cfg_base(void)
 {
     uint8_t c = DA_TOP_CFG1_VAL;
     if (!(s_chip & HAPTIC_CHIP_TRACKING)) c &= ~DA_CFG1_TRACKING;
+    else if (s_chip & HAPTIC_CHIP_KICK) c |= DA_CFG1_ACCEL;   // acceleration needs tracking
     if (s_chip & HAPTIC_CHIP_PID) c |= DA_CFG1_AMP_PID;
     return c;
+}
+// ---- kick start (owner, 16 Dec 7:09 PM: "As long as it's within the bounds"). The chip overdrives
+// a pulse's start up to ABSMAX, which is already the G1040003D's rated 2.26 V peak (haptic_logic.c):
+// there is no higher ceiling inside the rating. E_WARNING then means "held at the ceiling", not a
+// fault; a pattern that raises it is remembered and plays without the kick from then on.
+#define NO_KICK_MAX 16
+static uint32_t s_no_kick[NO_KICK_MAX];
+static int s_no_kick_n, s_limited;
+static bool no_kick(uint32_t h)
+{
+    for (int i = 0; i < s_no_kick_n; i++) if (s_no_kick[i] == h) return true;
+    return false;
+}
+// ---- smooth drive (custom wave mode, 5.7.6): a sine in place of the chip's default drive; tracking,
+// BEMF sensing, acceleration, rapid stop and PID all off while it plays, then put back
+static uint8_t s_seq_ctl1, s_cfg4, s_ph_h, s_ph_l;
+static void smooth(bool on)
+{
+    wr(DA_TOP_CFG4, on ? (s_cfg4 | 0x80) : s_cfg4);
+    wr(DA_FRQ_PHASE_H, on ? 0 : s_ph_h);
+    wr(DA_FRQ_PHASE_L, on ? 0x80 : s_ph_l);
+    wr(DA_SEQ_CTL1, on ? (s_seq_ctl1 | 0x02) : s_seq_ctl1);
 }
 static int per_hz(int per) { return per > 0 ? (int)(1e9f / (per * 1333.32f) + 0.5f) : 0; }
 static int hz_per(int hz) { return (int)(1e9f / (hz * 1333.32f) + 0.5f); }
@@ -60,6 +84,7 @@ static void res_measure(bool force)
 // else, or any fault from the memory, plays the step list (DRO) as before.
 #define WM_MAX 16
 static int s_wm_n = -1, s_wm_plays;
+static bool s_wm_unsigned;   // what the memory was written for: kick start on (unsigned) or off
 static uint32_t s_wm_hash[WM_MAX];
 static uint16_t s_wm_ms[WM_MAX];
 static void wm_load(void)
@@ -73,8 +98,11 @@ static void wm_load(void)
     }
     int base = rd(DA_MEM_CTL1);
     uint8_t mem[1 + HL_WM_SIZE];
+    s_wm_unsigned = (s_chip & HAPTIC_CHIP_KICK) && (s_chip & HAPTIC_CHIP_TRACKING);
+    hl_wm_set_unsigned(s_wm_unsigned);
+    s_wm_n = -1;
     int used = hl_wm_build(seqs, n, base, mem + 1, ids);
-    wr(DA_TOP_CFG2, DA_TOP_CFG2_VAL);
+    wr(DA_TOP_CFG2, s_wm_unsigned ? (DA_TOP_CFG2_VAL & ~0x10) : DA_TOP_CFG2_VAL);   // MEM_DATA_SIGNED follows acceleration
     wr(DA_MEM_CTL2, 0x80);   // unlocked
     mem[0] = (uint8_t)base;
     uint8_t back[HL_WM_SIZE];
@@ -94,7 +122,11 @@ static void wm_load(void)
 }
 static int wm_find(const hl_seq_t *q)
 {
-    if (s_wm_n <= 0 || s_strength != 100 || q->sharp || !(s_chip & HAPTIC_CHIP_MEMORY)) return -1;
+    if (s_strength != 100 || q->sharp || !(s_chip & HAPTIC_CHIP_MEMORY) || (s_chip & HAPTIC_CHIP_SMOOTH)) return -1;
+    bool kick = (s_chip & HAPTIC_CHIP_KICK) && (s_chip & HAPTIC_CHIP_TRACKING);
+    if (kick && no_kick(hl_seq_hash(q))) return -1;   // played kick-less, step by step
+    if (s_wm_n >= 0 && kick != s_wm_unsigned) wm_load();   // the kick switch changed: rewrite the memory
+    if (s_wm_n <= 0) return -1;
     uint32_t h = hl_seq_hash(q);
     for (int i = 0; i < s_wm_n; i++) if (s_wm_hash[i] == h) return i;
     return -1;
@@ -133,7 +165,7 @@ static bool try_pins(int sda, int scl)
 static void drive_off(void)
 {
     wr(DA_TOP_CTL2, 0);
-    wr(DA_TOP_CTL1, DA_MODE_INACTIVE);
+    wr(DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN);   // standby, not idle: the next buzz starts in 0.15 ms
 }
 
 // One step list (the firmware's patterns and the Haptics lab's alike). Every level goes through
@@ -153,17 +185,26 @@ static void play_seq(const hl_seq_t *q, const char *name)
     // Sharpness off resonance (datasheet 5.7.5): tracking, acceleration and rapid stop off, the
     // drive period set, and a brake is our reverse pulse again. At resonance the chip brakes.
     // With tracking switched off (Chip features) the chip can't rapid-stop either: same as wide.
-    bool wide = q->sharp != 0, track = s_chip & HAPTIC_CHIP_TRACKING, reverse = wide || !track;
+    bool sm = s_chip & HAPTIC_CHIP_SMOOTH;
+    bool wide = q->sharp != 0, track = (s_chip & HAPTIC_CHIP_TRACKING) && !sm, reverse = wide || !track;
+    uint32_t hash = hl_seq_hash(q);
     int wm = wm_find(q);
     uint8_t base = cfg_base();
     uint8_t cfg = wide ? (base & ~DA_CFG1_TRACKING) : crisp && track ? (base | DA_CFG1_RAPID_STOP) : base;
+    if (sm) cfg = 0;   // custom wave: no tracking, BEMF, acceleration, rapid stop or PID (5.7.6)
+    if ((cfg & DA_CFG1_ACCEL) && no_kick(hash)) cfg &= ~DA_CFG1_ACCEL;
+    bool kick = cfg & DA_CFG1_ACCEL;
     wr(DA_TOP_CFG1, cfg);   // set while inactive (and picks up a Chip features change)
+    if (sm) smooth(true);
+    // Click's tick from the speaker (7:09 PM): the buzz waits the amplifier's wake-up so they land together
+    if (name && !strcmp(name, "Click") && (s_chip & HAPTIC_CHIP_CLICK) && audio_click())
+        vTaskDelay(pdMS_TO_TICKS(audio_click_lead_ms()));
     if (wide) set_per(hz_per(hl_sharp_hz(q->sharp, per_hz(s_res_per))));
     wr(DA_IRQ_EVENT1, 0xFF);   // start clean, so a fault seen after belongs to this pattern
     if (wm >= 0) {
         wr(DA_SEQ_CTL2, (uint8_t)wm);   // one pass of stored sequence wm
-        wr(DA_TOP_CTL1, DA_MODE_RTWM);
-        wr(DA_TOP_CTL1, DA_MODE_RTWM | DA_SEQ_START);
+        wr(DA_TOP_CTL1, DA_MODE_RTWM | DA_STANDBY_EN);
+        wr(DA_TOP_CTL1, DA_MODE_RTWM | DA_STANDBY_EN | DA_SEQ_START);
         for (int t = 0; t < s_wm_ms[wm] + 4; t += 10) {
             vTaskDelay(pdMS_TO_TICKS(10));
             if (uxQueueMessagesWaiting(s_q)) break;
@@ -172,7 +213,7 @@ static void play_seq(const hl_seq_t *q, const char *name)
     } else {
         // datasheet 5.6.5.2: OVERRIDE_VAL first, then DRO mode (output starts ~0.75 ms later)
         wr(DA_TOP_CTL2, drive_val(q->s[0].level, reverse));
-        wr(DA_TOP_CTL1, DA_MODE_DRO);
+        wr(DA_TOP_CTL1, DA_MODE_DRO | DA_STANDBY_EN);
         for (int i = 0; i < q->n; i++) {
             if (i) wr(DA_TOP_CTL2, drive_val(q->s[i].level, reverse));
             vTaskDelay(pdMS_TO_TICKS(q->s[i].ms));
@@ -180,6 +221,7 @@ static void play_seq(const hl_seq_t *q, const char *name)
         }
     }
     drive_off();
+    if (sm) smooth(false);
     if (cfg != base) wr(DA_TOP_CFG1, base);   // at rest the config is always the plain one
     if (wide) set_per(s_res_per);
     else if (track) res_measure(false);
@@ -189,6 +231,13 @@ static void play_seq(const hl_seq_t *q, const char *name)
         ESP_LOGW(TAG, "%s from waveform memory faulted (0x%02x): memory off", name, ev);
     }
     s_played++;
+    if (kick && (ev & DA_E_WARNING)) {   // held at the rated ceiling: not a fault, but this one goes kick-less
+        s_limited++;
+        if (s_no_kick_n < NO_KICK_MAX) s_no_kick[s_no_kick_n++] = hash;
+        ESP_LOGI(TAG, "%s: kick start held at ABSMAX (0x%02x), plays without it from now on", name, ev);
+        ev &= ~DA_E_WARNING;
+        wr(DA_IRQ_EVENT1, DA_E_WARNING);
+    }
     if (ev & DA_FAULT_MASK) {
         s_faults++;
         ESP_LOGW(TAG, "%s ended with fault bits 0x%02x", name, ev);
@@ -341,8 +390,13 @@ esp_err_t haptic_start(void)
     for (size_t i = 0; i < nr; i++) ESP_RETURN_ON_ERROR(wr(regs[i].reg, regs[i].val), TAG, "config 0x%02x", regs[i].reg);
     uint8_t chip = HAPTIC_CHIP_DEFAULT;
     if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "hl_chip", &chip); nvs_close(n); }
-    s_chip = chip;
+    s_chip = chip & HAPTIC_CHIP_ALL;
     wr(DA_TOP_CFG1, cfg_base());
+    s_seq_ctl1 = rd(DA_SEQ_CTL1) & ~0x02;
+    s_cfg4 = rd(DA_TOP_CFG4) & ~0x80;
+    s_ph_h = rd(DA_FRQ_PHASE_H);
+    s_ph_l = rd(DA_FRQ_PHASE_L) & ~0x80;
+    wr(DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN);
     s_res_per = hz_per((int)HAPTIC_G1040003D.freq_hz);
     uint16_t saved = 0;
     if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u16(n, "lra_per", &saved); nvs_close(n); }
@@ -362,7 +416,7 @@ bool haptic_resonance_measured(void) { return s_res_saved; }
 int haptic_chip(void) { return s_chip; }
 void haptic_set_chip(int f)
 {
-    s_chip = f & 7;   // the task reads it at the next buzz; at rest the register follows there too
+    s_chip = f & HAPTIC_CHIP_ALL;   // the task reads it at the next buzz; at rest the register follows there too
     nvs_handle_t n;
     if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "hl_chip", (uint8_t)s_chip); nvs_commit(n); nvs_close(n); }
 }
@@ -407,6 +461,9 @@ void haptic_info(haptic_info_t *o)
     o->res_meas = s_res_meas;
     o->wm_stored = s_wm_n;
     o->wm_plays = s_wm_plays;
+    o->chip = s_chip;
+    o->limited = s_limited;
+    o->no_kick = s_no_kick_n;
     if (!o->present) return;
     o->chip_rev = rd(DA_CHIP_REV);
     o->irq_event1 = rd(DA_IRQ_EVENT1);
@@ -418,6 +475,8 @@ void haptic_info(haptic_info_t *o)
     o->v2i_l = rd(DA_V2I_L);
     o->per_h = rd(DA_LRA_PER_H);
     o->per_l = rd(DA_LRA_PER_L) & 0x7F;
+    o->vdd_mv = (int)((rd(DA_ADC_VDD_H) * 128 + (rd(DA_ADC_VDD_L) & 0x7F)) * 0.1831f + 0.5f);
+    o->imp_mohm = (rd(DA_CALIB_IMP_H) * 4 + (rd(DA_CALIB_IMP_L) & 3)) * 625 / 10;
 }
 
 bool haptic_wait_idle(int timeout_ms)

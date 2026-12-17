@@ -643,8 +643,31 @@ static int error_render(int16_t **out)
 
 // all four chimes (start/end, normal/loud) and the error cue made once, at
 // boot: a press plays at once instead of after the sound is worked out (10 Dec)
-static int16_t *s_chime_buf[5];   // one channel each (13 Dec: left and right were the same samples, kept twice)
-static int s_chime_n[5];
+static int16_t *s_chime_buf[6];   // one channel each (13 Dec: left and right were the same samples, kept twice)
+static int s_chime_n[6];
+#define CHIME_CLICK 5   // the Click buzz's tick (owner, 16 Dec 7:09 PM)
+
+// A tiny tick: 8 ms of noise through a one-pole high-pass, 1.2 ms decay, quiet (about -26 dBFS
+// peak before the volume). After the same 60 ms lead as the chimes, while the amplifier wakes.
+static int click_render(int16_t **out)
+{
+    const int lead = SAMPLE_RATE * 60 / 1000, len = SAMPLE_RATE * 8 / 1000, n = lead + len;
+    int16_t *buf = heap_caps_calloc(n, sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (!buf) return 0;
+    uint32_t r = 0x1234567;
+    float prev = 0, hp = 0;
+    for (int i = 0; i < len; i++) {
+        r = r * 1664525u + 1013904223u;
+        float x = ((int32_t)(r >> 8) - (1 << 23)) / (float)(1 << 23);
+        hp = 0.6f * (hp + x - prev);   // high-pass: a tick, not a thump
+        prev = x;
+        float t = (float)i / SAMPLE_RATE;
+        buf[lead + i] = (int16_t)(hp * expf(-t / 0.0012f) * 1600);
+    }
+    *out = buf;
+    return n;
+}
+int audio_click_lead_ms(void) { return 60; }
 // A chime to the speaker: the same samples on both channels, as they were stored before,
 // a piece at a time (each write waits for room in the I2S queue, as the one long write did).
 #define CHIME_PIECE 512
@@ -694,6 +717,7 @@ static void chime_task(void *arg)
     int64_t t0 = esp_timer_get_time();
     chimes_make();
     s_chime_n[4] = error_render(&s_chime_buf[4]);
+    s_chime_n[CHIME_CLICK] = click_render(&s_chime_buf[CHIME_CLICK]);
     ESP_LOGI(TAG, "chimes ready in %lld ms: %s", (esp_timer_get_time() - t0) / 1000, audio_chime_name(audio_chime_style()));
     for (;;) {
         int msg;
@@ -710,15 +734,17 @@ static void chime_task(void *arg)
             msg = 1;
         }
         if (!s_spk || audio_incognito()) continue;
-        int v = msg == 4 ? 4 : msg & 3;
+        int v = msg == 4 || msg == CHIME_CLICK ? msg : msg & 3;
         int16_t *buf = s_chime_buf[v];
         int n = s_chime_n[v];
         if (!n) continue;
         if (xQueuePeek(s_chime_q, &msg, 0) == pdTRUE) continue;   // another chime right behind it: play only that one
         esp_codec_dev_set_out_vol(s_spk, audio_volume());
         esp_codec_dev_set_out_mute(s_spk, false);
-        test_note_chime(v == 4 ? 2 : (v & 1));
-        s_chime_play_at = esp_timer_get_time() / 1000;
+        if (v != CHIME_CLICK) {   // the tick is no chime: it neither counts as one nor keeps the mic waiting
+            test_note_chime(v == 4 ? 2 : (v & 1));
+            s_chime_play_at = esp_timer_get_time() / 1000;
+        }
         chime_play(buf, n);
         if (!s_spk_held) esp_codec_dev_set_out_mute(s_spk, true);   // never cut the voice off
     }
@@ -743,6 +769,14 @@ static void chime(bool rising, bool loud)
     s_chime_quiet_at = esp_timer_get_time() / 1000 + audio_chime_settle_ms();
 }
 void audio_chime(bool rising) { chime(rising, false); }
+// Never in Silent, never over the voice or a chime still ringing: then the buzz goes alone
+bool audio_click(void)
+{
+    if (!s_spk || audio_incognito() || s_spk_held || !s_chime_q) return false;
+    if (esp_timer_get_time() / 1000 < s_chime_play_at + 800 || uxQueueMessagesWaiting(s_chime_q)) return false;
+    int msg = CHIME_CLICK;
+    return xQueueSend(s_chime_q, &msg, 0) == pdTRUE;
+}
 void audio_set_chime_style(int style)
 {
     s_chime_style = style >= 0 && style <= 6 ? style : 0;

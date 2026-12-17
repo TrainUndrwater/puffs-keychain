@@ -38,6 +38,18 @@
 #define DA_LRA_AVR_H     0x44   // LRA_PER_AVERAGE: the period frequency tracking measured
 #define DA_LRA_AVR_L     0x45   // bits 6:0; period = 1333.32 ns x (128 H + L), as LRA_PER
 #define DA_E_SEQ_FAULT   0x10   // IRQ_EVENT1 bit 4: bad sequence id or waveform memory
+#define DA_CFG1_ACCEL    0x04   // active acceleration ("Kick start"): overdrive to ABSMAX at a pulse's start
+#define DA_CFG1_BEMF     0x10
+#define DA_STANDBY_EN    0x08   // TOP_CTL1 bit 3: between buzzes STANDBY (0.15 ms to output), not IDLE
+#define DA_E_WARNING     0x20   // IRQ_EVENT1 bit 5: drive limited (with acceleration: clamped at ABSMAX)
+#define DA_CALIB_IMP_H   0x11   // impedance = (4 H + L) x 62.5 mOhm (5.7.3)
+#define DA_CALIB_IMP_L   0x12
+#define DA_TOP_CFG4      0x16   // bit 7 V2I_FACTOR_FREEZE
+#define DA_SEQ_CTL1      0x24   // bit 1 WAVEGEN_MODE (custom wave: a sine)
+#define DA_ADC_VDD_H     0x2E   // VDD = (128 H + L) x 0.1831 mV (5.7.13)
+#define DA_ADC_VDD_L     0x2F
+#define DA_FRQ_PHASE_H   0x48   // DELAY_H
+#define DA_FRQ_PHASE_L   0x49   // bit 7 DELAY_FREEZE, 2:0 DELAY_SHIFT_L
 #define DA_CFG1_AMP_PID  0x01   // amplitude PID ("Steady strength"): off unless switched on
 #define DA_CFG1_TRACKING 0x0E   // FREQ_TRACK | ACCELERATION | RAPID_STOP: all off to drive off resonance
 

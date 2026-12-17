@@ -224,11 +224,13 @@ int hl_sharp_hz(int off, int res)
     return hz < 25 ? 25 : hz > 300 ? 300 : hz;
 }
 
-static int wm_amp(int level)   // 0..127 -> 0..7, a pulse never rounds to silence
+static int s_wm_top = 7;
+void hl_wm_set_unsigned(bool u) { s_wm_top = u ? 15 : 7; }
+static int wm_amp(int level)   // 0..127 -> 0..7 (or 0..15), a pulse never rounds to silence
 {
     if (level <= 0) return 0;
-    int a = (level * 7 + 63) / 127;
-    return a < 1 ? 1 : a > 7 ? 7 : a;
+    int a = (level * s_wm_top + 63) / 127;
+    return a < 1 ? 1 : a > s_wm_top ? s_wm_top : a;
 }
 static int wm_ticks(int ms)
 {
