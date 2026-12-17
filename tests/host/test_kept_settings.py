@@ -83,3 +83,12 @@ class HeapPoisoningOn(unittest.TestCase):
         d = (ROOT / "firmware" / "sdkconfig.defaults").read_text()
         self.assertIn("\nCONFIG_HEAP_POISONING_LIGHT=y", d)
         self.assertNotIn("\nCONFIG_HEAP_POISONING_DISABLED=y", d)
+
+
+class CoredumpSummaryAtBoot(unittest.TestCase):
+    """17 Dec: the last panic's task, PC and backtrace are logged at boot from the coredump partition."""
+    def test_logged(self):
+        m = (FW / "main.c").read_text()
+        self.assertIn("esp_core_dump_get_summary(cd) == ESP_OK", m)
+        self.assertIn('ESP_LOGW(TAG, "coredump: task', m)
+        self.assertIn("espcoredump", (FW / "CMakeLists.txt").read_text())

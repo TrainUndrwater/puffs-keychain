@@ -43,6 +43,7 @@
 #include "lockwatch.h"
 #include "flushwatch.h"
 #include "esp_debug_helpers.h"
+#include "esp_core_dump.h"
 #include "ui_card.h"   // perf_gap_bucket
 
 static const char *TAG = "puffs";
@@ -493,6 +494,21 @@ void app_main(void)
                           (unsigned long)s_froze_held_ms, (unsigned long)s_froze_pc);
         }
         s_froze_magic = 0;
+        // The last panic's summary from the coredump partition, on the serial log at every boot
+        // (17 Dec: reading the partition from the Mac needs a reset into the bootloader). The
+        // PCs resolve against the ELF of the build that crashed.
+        esp_core_dump_summary_t *cd = heap_caps_calloc(1, sizeof(*cd), MALLOC_CAP_SPIRAM);
+        if (cd && esp_core_dump_image_check() == ESP_OK && esp_core_dump_get_summary(cd) == ESP_OK) {
+            char bt[16 * 11 + 1] = "";
+            int nb = cd->exc_bt_info.depth < 16 ? (int)cd->exc_bt_info.depth : 16;
+            for (int i = 0; i < nb; i++) snprintf(bt + strlen(bt), sizeof(bt) - strlen(bt), " %08lx", (unsigned long)cd->exc_bt_info.bt[i]);
+            ESP_LOGW(TAG, "coredump: task '%s' pc %08lx cause %lu vaddr %08lx%s; bt%s", cd->exc_task,
+                     (unsigned long)cd->exc_pc, (unsigned long)cd->ex_info.exc_cause, (unsigned long)cd->ex_info.exc_vaddr,
+                     cd->exc_bt_info.corrupted ? " (bt corrupted)" : "", bt);
+            storage_event("coredump: task '%s' pc %08lx cause %lu vaddr %08lx; bt%s", cd->exc_task, (unsigned long)cd->exc_pc,
+                          (unsigned long)cd->ex_info.exc_cause, (unsigned long)cd->ex_info.exc_vaddr, bt);
+        }
+        heap_caps_free(cd);
     }
     ESP_LOGI(TAG, "reset reason %d; internal RAM free %u KB (largest block %u KB), PSRAM free %u KB",
              (int)esp_reset_reason(),
