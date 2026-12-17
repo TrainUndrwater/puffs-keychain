@@ -175,3 +175,41 @@ int hl_log_line(char *buf, size_t n, const char *when, const char *name, const h
     if (k >= 0 && (size_t)k < n) k += snprintf(buf + k, n - k, "\t%d%%\t%s\n", strength_pct, what ? what : "");
     return k;
 }
+
+const hl_dot_style_t HL_DOTS_CARD = { 14, 8, 90, 0.3f };
+const hl_dot_style_t HL_DOTS_BIG = { 22, 12, 220, 0.5f };
+
+int hl_dots(const hl_seq_t *q, const hl_dot_style_t *st, hl_dot_t *out, int max, int *width)
+{
+    int n = 0, x = 0, i = 0, gap = 0;
+    while (i < q->n) {
+        if (q->s[i].level == 0) {   // a pause: one gap before the next pulse, wider for a long one
+            int ms = 0;
+            while (i < q->n && q->s[i].level == 0) ms += q->s[i++].ms;
+            gap = ms >= HL_DOT_LONG_GAP_MS ? 3 * st->gap : st->gap;
+            continue;
+        }
+        if (n) x += gap;
+        gap = 0;
+        int ms = 0, top = 0;
+        while (i < q->n && q->s[i].level != 0) {
+            ms += q->s[i].ms;
+            if (q->s[i].level > top) top = q->s[i].level;
+            i++;
+        }
+        int w = st->d;
+        if (ms > HL_DOT_SHORT_MS) {
+            w = st->d + (int)((ms - HL_DOT_SHORT_MS) * st->px_ms + 0.5f);
+            if (w > st->cap) w = st->cap;
+        }
+        if (n < max) {
+            out[n].x = (int16_t)x;
+            out[n].w = (int16_t)w;
+            out[n].opa = (uint8_t)(255.0f * (0.35f + 0.65f * (top > 127 ? 127 : top) / 127.0f) + 0.5f);
+            n++;
+        }
+        x += w;
+    }
+    if (width) *width = x;
+    return n;
+}

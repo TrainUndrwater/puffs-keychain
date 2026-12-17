@@ -72,3 +72,15 @@ void hl_make_caption(const hl_make_t *m, int repeats, char *buf, size_t n);
 // one log line: "<when>\t<name>\t<steps>\t<strength>%\t<what>\n", steps as "110/20 0/60 -100/6"
 int hl_log_line(char *buf, size_t n, const char *when, const char *name, const hl_seq_t *q,
                 int strength_pct, const char *what);
+
+// Morse-style glyph (owner, 16 Dec 6:26 PM): each run of non-zero steps is one pulse (its strength
+// the run's top level, its length the run's ms): 30 ms or less a dot, longer a pill of the same
+// height, wider the longer it is. Pauses are a fixed gap, 3x for 300 ms or more. A brighter shape is
+// a stronger pulse. Small: the library cards; big: Feel, Edit and Make.
+#define HL_DOT_MAX       32
+#define HL_DOT_SHORT_MS  30
+#define HL_DOT_LONG_GAP_MS 300
+typedef struct { int16_t x, w; uint8_t opa; } hl_dot_t;   // opa 0..255
+typedef struct { int16_t d, gap, cap; float px_ms; } hl_dot_style_t;
+extern const hl_dot_style_t HL_DOTS_CARD, HL_DOTS_BIG;
+int hl_dots(const hl_seq_t *q, const hl_dot_style_t *st, hl_dot_t *out, int max, int *width);

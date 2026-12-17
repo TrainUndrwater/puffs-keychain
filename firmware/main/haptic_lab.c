@@ -32,7 +32,6 @@ static const char *TAG = "hlab";
 #define C_CARD     0x1C1C1E
 #define C_CARD_ON  0x2A2140
 #define C_PURPLE   0x9B6BFF
-#define C_BAR      0x8E8E93
 #define C_SUB      0xB4B4B9
 #define C_ORANGE   0xFF9F0A
 #define C_TRACK    0x2C2C2E
@@ -42,9 +41,9 @@ static const char *TAG = "hlab";
 #define C_YES      0x30D158   //                   green every yes / confirm
 #define CARD_W     420
 #define CARD_H     76
-#define WAVE_W     96         // a card's waveform glyph
-#define WAVE_H     36
-#define WAVE_MS    700        // the cards' shared time scale: Heartbeat (680 ms) fills it
+#define WAVE_MAX_W 150        // a card's dots and pills (Heartbeat is 96 px), clipped past this
+#define C_DOT      0xE5E5EA
+#define C_DOT_ON   0xB48CFF
 #define SLIDER_W   380
 #define SLIDER_H   50
 
@@ -63,6 +62,7 @@ static lv_obj_t *s_playing;              // the card lit while it buzzes
 static lv_timer_t *s_play_timer;
 
 static void show(int page);
+static void show_dir(int page, int dir);   // dir 1: in from the right, -1: back (out to the right)
 
 // ------------------------------------------------------------------ small parts
 static lv_obj_t *plain(lv_obj_t *par)
@@ -109,39 +109,31 @@ static lv_obj_t *pill(lv_obj_t *par, int w, int h, uint32_t col, const char *wor
     return b;
 }
 
-// one waveform: a bar per pulse step (height = strength), on a time scale of px_ms; a brake is a
-// short orange tick. A card's glyph and the big ones on Feel, Edit and Make all use it.
-static void wave_fill(lv_obj_t *w, const hl_seq_t *q, float px_ms, uint32_t col)
+// one glyph: Morse-style dots and pills (hl_dots), each as bright as its pulse is strong, in a box
+// as wide as they are (at most max_w), centred or right-aligned by the caller. A card's glyph and
+// the big ones on Feel, Edit and Make all use it.
+static int wave_fill(lv_obj_t *w, const hl_seq_t *q, const hl_dot_style_t *st, int max_w, uint32_t col)
 {
     lv_obj_clean(w);
-    int H = lv_obj_get_style_height(w, 0);
-    float x = 0;
-    for (int i = 0; i < q->n; i++) {
-        const hl_step_t *s = &q->s[i];
-        float bw = s->ms * px_ms;
-        if (s->level != 0) {
-            int bh = s->level > 0 ? (s->level * H + 63) / 127 : H / 4;
-            int ww = bw < 5 ? 5 : (int)(bw + 0.5f);   // a 12 ms click still reads as a bar
-            lv_obj_t *b = box(w, ww, bh < 3 ? 3 : bh, 2, s->level > 0 ? col : C_ORANGE);
-            lv_obj_set_pos(b, (int)x, H - (bh < 3 ? 3 : bh));
-        }
-        x += bw;
+    hl_dot_t d[HL_DOT_MAX];
+    int width = 0, n = hl_dots(q, st, d, HL_DOT_MAX, &width);
+    if (width > max_w) width = max_w;
+    lv_obj_set_size(w, width < st->d ? st->d : width, st->d);
+    for (int i = 0; i < n && d[i].x < max_w; i++) {
+        lv_obj_t *b = box(w, d[i].w, st->d, st->d / 2, col);
+        lv_obj_set_style_bg_opa(b, d[i].opa, 0);
+        lv_obj_set_pos(b, d[i].x, 0);
     }
+    return width;
 }
-static lv_obj_t *wave(lv_obj_t *par, int w, int h)
+static lv_obj_t *wave(lv_obj_t *par)
 {
-    lv_obj_t *o = plain(par);
-    lv_obj_set_size(o, w, h);
-    return o;   // children are clipped to it: a long pattern runs off the right edge
+    return plain(par);   // children are clipped to it: a long pattern stops at the edge
 }
 static void wave_recolor(lv_obj_t *w, uint32_t col)
 {
     uint32_t n = lv_obj_get_child_count(w);
-    for (uint32_t i = 0; i < n; i++) {
-        lv_obj_t *b = lv_obj_get_child(w, i);
-        if (lv_color_to_u32(lv_obj_get_style_bg_color(b, 0)) != lv_color_to_u32(lv_color_hex(C_ORANGE)))
-            lv_obj_set_style_bg_color(b, lv_color_hex(col), 0);
-    }
+    for (uint32_t i = 0; i < n; i++) lv_obj_set_style_bg_color(lv_obj_get_child(w, i), lv_color_hex(col), 0);
 }
 
 // ------------------------------------------------------------------ items: presets and saved ones
@@ -232,7 +224,7 @@ static void play_timer_cb(lv_timer_t *t)
         lv_obj_set_style_bg_color(s_playing, lv_color_hex(C_CARD), 0);
         lv_obj_set_style_border_width(s_playing, 0, 0);
         lv_obj_t *w = lv_obj_get_user_data(s_playing);
-        if (w) wave_recolor(w, C_BAR);
+        if (w) wave_recolor(w, C_DOT);
     }
     s_playing = NULL;
     lv_timer_pause(s_play_timer);
@@ -243,7 +235,7 @@ static void card_cb(lv_event_t *e)
     lv_obj_t *c = lv_event_get_current_target(e);
     if (lv_event_get_code(e) == LV_EVENT_LONG_PRESSED) {
         s_item = item;
-        show(PG_FEEL);
+        show_dir(PG_FEEL, 1);
         return;
     }
     hl_seq_t q;
@@ -256,11 +248,11 @@ static void card_cb(lv_event_t *e)
     lv_obj_set_style_border_color(c, lv_color_hex(C_PURPLE), 0);
     lv_obj_set_style_border_width(c, 2, 0);
     lv_obj_t *w = lv_obj_get_user_data(c);
-    if (w) wave_recolor(w, C_PURPLE);
+    if (w) wave_recolor(w, C_DOT_ON);
     play(&q, name);
     lv_timer_resume(s_play_timer);
 }
-static void make_open_cb(lv_event_t *e) { (void)e; show(PG_MAKE); }
+static void make_open_cb(lv_event_t *e) { (void)e; show_dir(PG_MAKE, 1); }
 
 static lv_obj_t *card(lv_obj_t *pg, const char *name, const char *sub)
 {
@@ -299,12 +291,11 @@ static void build_library(lv_obj_t *pg)
             snprintf(sub, sizeof(sub), "%s%s", hl_preset(item)->sub, hl_tune_is_default(hl_preset(item), &t) ? "" : " \xC2\xB7 Edited");
         }
         lv_obj_t *c = card(pg, name, sub);
-        ui_card_set_trail(c, WAVE_W + 18);
-        lv_obj_t *w = wave(c, WAVE_W, WAVE_H);
-        lv_obj_align(w, LV_ALIGN_RIGHT_MID, -18, 0);
+        lv_obj_t *w = wave(c);
         hl_seq_t q;
         item_seq(item, &q);
-        wave_fill(w, &q, (float)WAVE_W / WAVE_MS, C_BAR);
+        ui_card_set_trail(c, wave_fill(w, &q, &HL_DOTS_CARD, WAVE_MAX_W, C_DOT) + 18);
+        lv_obj_align(w, LV_ALIGN_RIGHT_MID, -18, 0);
         lv_obj_set_user_data(c, w);
         lv_obj_add_event_cb(c, card_cb, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)item);
         lv_obj_add_event_cb(c, card_cb, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)item);
@@ -410,24 +401,20 @@ static lv_obj_t *toggle(lv_obj_t *pg, const char *name, bool on, lv_event_cb_t c
 static void big_wave(lv_obj_t *pg, const hl_seq_t *q, int h, bool scale)
 {
     lv_obj_t *r = row(pg, h + (scale ? 30 : 10));
-    s_preview = wave(r, 380, h);
-    lv_obj_align(s_preview, LV_ALIGN_TOP_MID, 0, 0);
-    int ms = hl_seq_ms(q);
-    int span = ms < 100 ? 100 : ms;
-    wave_fill(s_preview, q, 380.0f / span, C_PURPLE);
-    if (scale) {
-        lv_obj_t *a = text(r, &inter_regular_17, C_SUB, "0");
-        lv_obj_align(a, LV_ALIGN_BOTTOM_LEFT, 233 - 190, 0);
+    s_preview = wave(r);
+    wave_fill(s_preview, q, &HL_DOTS_BIG, 380, C_DOT_ON);
+    lv_obj_align(s_preview, LV_ALIGN_CENTER, 0, scale ? -15 : -5);
+    if (scale) {   // how long it all takes, under the dots
         lv_obj_t *b = text(r, &inter_regular_17, C_SUB, "");
-        lv_label_set_text_fmt(b, "%d ms", ms);
-        lv_obj_align(b, LV_ALIGN_BOTTOM_RIGHT, -(233 - 190), 0);
+        lv_label_set_text_fmt(b, "%d ms", hl_seq_ms(q));
+        lv_obj_align(b, LV_ALIGN_BOTTOM_MID, 0, 0);
     }
 }
 static void preview_set(const hl_seq_t *q)
 {
     if (!s_preview) return;
-    int ms = hl_seq_ms(q);
-    wave_fill(s_preview, q, 380.0f / (ms < 100 ? 100 : ms), C_PURPLE);
+    wave_fill(s_preview, q, &HL_DOTS_BIG, 380, C_DOT_ON);
+    lv_obj_align(s_preview, LV_ALIGN_CENTER, 0, -5);
 }
 
 // ------------------------------------------------------------------ Feel & rate
@@ -450,7 +437,7 @@ static void rate_cb(lv_event_t *e)
     log_it(name, &q, up ? "up" : "down");
     nav_toast(up ? "Noted: you like it" : "Noted: not this one");
 }
-static void edit_open_cb(lv_event_t *e) { (void)e; show(PG_EDIT); }
+static void edit_open_cb(lv_event_t *e) { (void)e; show_dir(PG_EDIT, 1); }
 
 static void thumb_pill(lv_obj_t *par, bool up)
 {
@@ -470,7 +457,7 @@ static void build_feel(lv_obj_t *pg)
     title(pg, name);
     hl_seq_t q;
     item_seq(s_item, &q);
-    big_wave(pg, &q, 110, true);
+    big_wave(pg, &q, 40, true);
     lv_obj_t *r = row(pg, 190);
     lv_obj_t *b = pill(r, 150, 150, 0xA77BFF, NULL, feel_cb, NULL);
     lv_obj_set_style_bg_grad_color(b, lv_color_hex(0x6A3FD6), 0);
@@ -525,7 +512,7 @@ static void edit_save_cb(lv_event_t *e)
     haptic_lab_seq(s_item, &q);
     log_it(p->name, &q, reset ? "reset" : "updated");
     nav_toast(reset ? "Back to the default" : s_item == HL_SILENT ? "Silent switch updated" : "Updated");
-    show(reset ? PG_EDIT : PG_FEEL);   // Reset: the sliders go back; Update: back to the preset
+    show_dir(reset ? PG_EDIT : PG_FEEL, reset ? 0 : -1);   // Reset: the sliders go back; Update: back to the preset
 }
 
 static void build_edit(lv_obj_t *pg)
@@ -537,7 +524,7 @@ static void build_edit(lv_obj_t *pg)
     s_edit = haptic_lab_tune(s_item);
     hl_seq_t q;
     hl_tune_apply(p, &s_edit, &q);
-    big_wave(pg, &q, 80, false);
+    big_wave(pg, &q, 30, false);
     s_tmp[0] = s_edit.strength;
     s_tmp[1] = s_edit.tempo;
     slider(pg, "Strength", &s_tmp[0], 0, HL_STRENGTH_MAX, "%", edit_changed);
@@ -610,7 +597,7 @@ static void make_save_cb(lv_event_t *e)
     char msg[48];
     snprintf(msg, sizeof(msg), "Saved as %s", name);
     nav_toast(msg);
-    show(PG_LIB);
+    show_dir(PG_LIB, -1);
 }
 
 static void build_make(lv_obj_t *pg)
@@ -619,7 +606,7 @@ static void build_make(lv_obj_t *pg)
     s_make = hl_make_clamp(s_make);
     hl_seq_t q;
     hl_make_build(&s_make, &q);
-    big_wave(pg, &q, 80, false);
+    big_wave(pg, &q, 30, false);
     lv_obj_t *r = row(pg, 30);
     s_caption = text(r, &inter_regular_17, C_SUB, "");
     lv_obj_center(s_caption);
@@ -650,13 +637,61 @@ static void build_make(lv_obj_t *pg)
 }
 
 // ------------------------------------------------------------------ pages
-static void show(int page)
+// iOS-style page change (owner, 16 Dec 6:27 PM): back slides the page out to the right over the
+// one it goes back to, which follows from -30 %; forward mirrors it. 250 ms, ease-out, and only
+// while it moves: the leaving page floats over (or under) the new one, then is emptied and hidden.
+#define SLIDE_MS   250
+#define SLIDE_PEEK 140   // 30 % of 466
+static lv_obj_t *s_leaving, *s_coming;
+static int s_slide_dir;
+static void slide_exec(void *o, int32_t v)
 {
+    (void)o;   // v: 0..466, how far the move has gone
+    if (s_slide_dir < 0) {   // back: the old page goes right, the new one follows from -30 %
+        lv_obj_set_style_translate_x(s_leaving, v, 0);
+        lv_obj_set_style_translate_x(s_coming, -SLIDE_PEEK + v * SLIDE_PEEK / 466, 0);
+    } else {                 // forward: the new page comes in from the right, the old one eases left
+        lv_obj_set_style_translate_x(s_coming, 466 - v, 0);
+        lv_obj_set_style_translate_x(s_leaving, -v * SLIDE_PEEK / 466, 0);
+    }
+}
+static void slide_done(lv_anim_t *a)
+{
+    (void)a;
+    if (!s_leaving) return;
+    lv_obj_clean(s_leaving);
+    lv_obj_add_flag(s_leaving, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(s_leaving, LV_OBJ_FLAG_FLOATING);
+    lv_obj_set_style_translate_x(s_leaving, 0, 0);
+    lv_obj_set_style_translate_x(s_coming, 0, 0);
+    s_leaving = s_coming = NULL;
+}
+static void slide_finish_now(void)
+{
+    if (!s_leaving) return;
+    lv_anim_delete(s_scroll, slide_exec);
+    slide_done(NULL);
+}
+
+static void show(int page) { show_dir(page, 0); }
+static void show_dir(int page, int dir)
+{
+    slide_finish_now();
+    int from = s_cur;
+    lv_obj_t *old = s_page[from];
+    bool slide = dir && from != page && !lv_obj_has_flag(old, LV_OBJ_FLAG_HIDDEN);
+    lv_area_t was;
+    lv_obj_get_coords(old, &was);   // where the old page is on screen now
+    if (slide) {   // out of the column; put back on its spot once the new page is laid out
+        lv_obj_add_flag(old, LV_OBJ_FLAG_FLOATING);
+        lv_obj_set_pos(old, 0, 0);
+    }
     s_cur = page;
     s_preview = s_caption = NULL;
     s_sl_n = 0;
     if (s_playing) { s_playing = NULL; lv_timer_pause(s_play_timer); }
     for (int k = 0; k < PG_N; k++) {
+        if (slide && k == from) continue;
         lv_obj_clean(s_page[k]);
         if (k == page) lv_obj_remove_flag(s_page[k], LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(s_page[k], LV_OBJ_FLAG_HIDDEN);
@@ -669,13 +704,37 @@ static void show(int page)
     default: break;
     }
     lv_obj_scroll_to_y(s_scroll, 0, LV_ANIM_OFF);
+    if (!slide) return;
+    lv_obj_update_layout(s_scroll);
+    lv_area_t now;
+    lv_obj_get_coords(old, &now);
+    lv_obj_set_y(old, was.y1 - now.y1);
+    if (s_cur == from) {   // a saved preset's Edit is its Feel page: nothing to slide
+        lv_obj_remove_flag(old, LV_OBJ_FLAG_FLOATING);
+        return;
+    }
+    s_leaving = old;
+    s_coming = s_page[s_cur];
+    s_slide_dir = dir;
+    if (dir < 0) lv_obj_move_foreground(old);   // back: the old page goes out on top
+    else lv_obj_move_background(old);           // forward: the new one comes in over it
+    slide_exec(NULL, 0);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_scroll);
+    lv_anim_set_exec_cb(&a, slide_exec);
+    lv_anim_set_values(&a, 0, 466);
+    lv_anim_set_duration(&a, SLIDE_MS);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_completed_cb(&a, slide_done);
+    lv_anim_start(&a);
 }
 
 void hlab_back(void)
 {
     switch (s_cur) {
-    case PG_FEEL: case PG_MAKE: show(PG_LIB); break;
-    case PG_EDIT: show(PG_FEEL); break;
+    case PG_FEEL: case PG_MAKE: show_dir(PG_LIB, -1); break;
+    case PG_EDIT: show_dir(PG_FEEL, -1); break;
     default: nav_hlab_to_drawer(); break;
     }
 }
@@ -709,6 +768,9 @@ void hlab_build(lv_obj_t *panel)
         lv_obj_set_size(pg, 466, LV_SIZE_CONTENT);
         lv_obj_set_flex_flow(pg, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(pg, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_min_height(pg, 392 - 40 - 70, 0);
+        lv_obj_set_style_bg_color(pg, lv_color_black(), 0);   // covers the page under it while they slide
+        lv_obj_set_style_bg_opa(pg, LV_OPA_COVER, 0);
         lv_obj_add_flag(pg, LV_OBJ_FLAG_HIDDEN);
         s_page[k] = pg;
     }

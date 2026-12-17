@@ -438,6 +438,68 @@ class HapticLab(unittest.TestCase):
         self.assertLess(len(small.value), 16)
 
 
+class Dot(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_int16), ("w", ctypes.c_int16), ("opa", ctypes.c_uint8)]
+
+
+class HapticDots(unittest.TestCase):
+    """Morse-style glyph (owner, 16 Dec 6:26 PM): merged pulses, dot or pill, fixed gaps, brightness."""
+    setUpClass = classmethod(HapticLab.setUpClass.__func__)
+    tearDownClass = classmethod(HapticLab.tearDownClass.__func__)
+    seq = HapticLab.seq
+
+    def dots(self, pairs, big=False):
+        L = self.lib
+        st = ctypes.c_void_p.in_dll(L, "HL_DOTS_BIG" if big else "HL_DOTS_CARD")
+        L.hl_dots.argtypes = [ctypes.POINTER(Seq), ctypes.c_void_p, ctypes.POINTER(Dot), ctypes.c_int,
+                              ctypes.POINTER(ctypes.c_int)]
+        out, w = (Dot * 32)(), ctypes.c_int()
+        addr = ctypes.addressof(st)
+        n = L.hl_dots(ctypes.byref(self.seq(pairs)), addr, out, 32, ctypes.byref(w))
+        return [(d.x, d.w, d.opa) for d in out[:n]], w.value
+
+    def test_merge_runs(self):
+        purr = self.lib.hl_preset(self.lib.hl_preset_find(b"Purr")).contents
+        pairs = [(purr.s[i].level, purr.s[i].ms) for i in range(purr.n)]
+        d, _ = self.dots(pairs)
+        self.assertEqual(len(d), 1)                         # Purr is one pill
+        self.assertEqual(d[0][2], round(255 * (0.35 + 0.65 * max(l for l, _ in pairs) / 127)))
+        d, _ = self.dots([(127, 25), (-100, 6), (0, 70), (127, 25), (-100, 6)])
+        self.assertEqual(len(d), 2)                         # a brake is part of its pulse, no mark
+
+    def test_sizes(self):
+        d, w = self.dots([(127, 30)])
+        self.assertEqual((d, w), ([(0, 14, 255)], 14))     # 30 ms or less: a 14 px dot
+        d, _ = self.dots([(127, 130)])
+        self.assertEqual(d[0][1], 14 + 30)                  # longer: D + (ms - 30) x 0.3
+        d, _ = self.dots([(127, 500)])
+        self.assertEqual(d[0][1], 90)                       # capped
+        d, _ = self.dots([(127, 130)], big=True)
+        self.assertEqual(d[0][1], 22 + 50)
+        d, _ = self.dots([(127, 2000)], big=True)
+        self.assertEqual(d[0][1], 220)
+        d, _ = self.dots([(127, 10)], big=True)
+        self.assertEqual(d[0][1], 22)
+
+    def test_gaps_and_brightness(self):
+        d, w = self.dots([(127, 20), (0, 60), (0, 40), (0, 250)])  # trailing pauses add nothing
+        self.assertEqual(w, 14)
+        d, w = self.dots([(127, 20), (0, 299), (40, 20), (0, 300), (127, 20)])
+        self.assertEqual([x for x, _, _ in d], [0, 14 + 8, 14 + 8 + 14 + 24])
+        self.assertEqual(d[1][2], round(255 * (0.35 + 0.65 * 40 / 127)))
+        d, w = self.dots([(127, 20), (0, 60), (127, 20)], big=True)
+        self.assertEqual([x for x, _, _ in d], [0, 22 + 12])
+
+    def test_heartbeat_fits_a_card(self):
+        hb = self.lib.hl_preset(self.lib.hl_preset_find(b"Heartbeat")).contents
+        _, w = self.dots([(hb.s[i].level, hb.s[i].ms) for i in range(hb.n)])
+        self.assertEqual(w, 14 + 8 + 14 + 24 + 14 + 8 + 14)
+        src = (FW / "haptic_lab.c").read_text()
+        self.assertIn("#define WAVE_MAX_W 150", src)
+        self.assertIn("#define C_DOT_ON   0xB48CFF", src)
+        self.assertNotIn("WAVE_MS", src)
+
+
 class HapticLabApp(unittest.TestCase):
     def test_in_the_drawer_and_built(self):
         nav = (FW / "nav.c").read_text()
@@ -445,6 +507,18 @@ class HapticLabApp(unittest.TestCase):
         cm = (FW / "CMakeLists.txt").read_text()
         for f in ("haptic_lab.c", "haptic_lab_logic.c", "icon_haptics.c"):
             self.assertIn(f'"{f}"', cm)
+
+    def test_back_slides_out_to_the_right(self):
+        lab = (FW / "haptic_lab.c").read_text()
+        nav = (FW / "nav.c").read_text()
+        self.assertIn("#define SLIDE_MS   250", lab)
+        self.assertIn("lv_anim_set_path_cb(&a, lv_anim_path_ease_out);", lab)
+        self.assertIn("case PG_EDIT: show_dir(PG_FEEL, -1); break;", lab)
+        self.assertIn("show_dir(PG_FEEL, 1);", lab)              # forward mirrors it
+        back = nav[nav.index("void nav_hlab_to_drawer(void)"):]
+        back = back[:back.index("\n}\n")]
+        self.assertIn("lv_anim_set_duration(&a, 250);", back)   # the library slides off over the drawer
+        self.assertNotIn("go(s_apps", back)
 
     def test_back_chevron_and_swipe(self):
         lab = (FW / "haptic_lab.c").read_text()

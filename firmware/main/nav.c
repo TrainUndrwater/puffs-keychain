@@ -3927,9 +3927,43 @@ static void hlab_open_panel(void)   // display lock held
     go(s_hlab, LV_SCR_LOAD_ANIM_NONE);
 }
 // the library's back chevron: the drawer comes back up over it (display lock held: an LVGL event)
+// Back from the Haptics library (owner, 16 Dec 6:27 PM): iOS-style, the app slides out to the
+// right over the drawer, which follows from -30 %, 250 ms ease-out. The drawer then is the open
+// panel, as after go(s_apps); only these two move, only while they do.
+static void hlab_slide_exec(void *o, int32_t v)
+{
+    s_anim_steps++;
+    lv_obj_set_style_translate_x(o, v, 0);
+    lv_obj_set_style_translate_x(s_apps, -140 + v * 140 / 466, 0);
+}
+static void hlab_slid(lv_anim_t *a)
+{
+    lv_obj_set_style_translate_x(s_apps, 0, 0);
+    lv_obj_set_style_translate_x(a->var, 0, 0);
+    panel_opened(a);   // hides the Haptics panel (s_prev_panel), the pal stays covered
+}
 void nav_hlab_to_drawer(void)
 {
-    if (s_hlab && s_panel == s_hlab) go(s_apps, LV_SCR_LOAD_ANIM_NONE);
+    if (!s_hlab || s_panel != s_hlab) return;
+    s_prev_panel = s_hlab;
+    s_panel = s_apps;
+    lv_obj_set_style_translate_y(s_apps, 0, 0);
+    lv_obj_remove_flag(s_apps, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_apps);
+    lv_obj_move_foreground(s_hlab);   // the app on top, the drawer under it
+    sprites_hold(HOLD_PANEL, true);
+    anim_clock_start();
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_hlab);
+    lv_anim_set_exec_cb(&a, hlab_slide_exec);
+    lv_anim_set_values(&a, 0, 466);
+    lv_anim_set_duration(&a, 250);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_completed_cb(&a, hlab_slid);
+    lv_anim_start(&a);
+    hlab_slide_exec(s_hlab, 0);
+    log_ram("panel opening");
 }
 // Music's Home button (owner, 16 Dec): Music goes down and away the way a panel dragged down does
 // (the drawer's drop, the same spring as every close), and the pal is home. Music keeps playing.
