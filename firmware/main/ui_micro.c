@@ -4,7 +4,6 @@
 #include "ui_micro.h"
 #include "micro_anim.h"
 #include "haptic.h"
-#include "haptic_lab.h"
 #include "audio.h"
 #include "esp_timer.h"
 #include "bsp/esp-bsp.h"
@@ -17,33 +16,22 @@
 
 // A prize wheel's ticks (owner, 16 Dec 8:04 PM): the Click buzz and its thump, each gap longer than the
 // last, as the wheel slows. The first right away; the speaker has been woken by the touch (audio_click_warm).
-// The ticks and gaps are the "Pal wheel" preset's, as tuned in the Haptics app (8:17 PM).
+#define TICK_GAP_MS   70
+#define TICK_SLOW_MS  40   // each gap this much longer
 static esp_timer_handle_t s_tick_t;
-static int s_ticks_left, s_tick_k;
-static hl_seq_t s_wheel;
+static int s_ticks_left, s_tick_gap;
 static void tick_one(void *arg)
 {
     (void)arg;
-    if (s_ticks_left <= 0) return;
-    hl_seq_t q = { .n = 0, .sharp = s_wheel.sharp };   // one pulse (and its brake) of the wheel
-    for (int i = s_tick_k; i < s_wheel.n && (q.n == 0 || s_wheel.s[i].level != 0); i++) q.s[q.n++] = s_wheel.s[i];
-    s_tick_k += q.n;
-    haptic_play_seq(&q, "Click");   // "Click": the buzz brings its thump
-    int gap = s_tick_k < s_wheel.n && s_wheel.s[s_tick_k].level == 0 ? s_wheel.s[s_tick_k++].ms : 0;
-    if (--s_ticks_left > 0 && gap) esp_timer_start_once(s_tick_t, gap * 1000);
-}
-static int64_t s_tap_at;
-void ui_micro_tap(void)
-{
-    if (hlab_showing()) return;   // in the Haptics app a tap plays the row's pattern, not a Click (8:24 PM)
-    int64_t now = esp_timer_get_time();
-    if (now - s_tap_at < 80000) return;   // one Click per tap (Music's own call and the press hook)
-    s_tap_at = now;
     int i = hl_preset_find("Click");
-    if (i < 0) return;
+    if (i < 0 || s_ticks_left <= 0) return;
     hl_seq_t q;
     haptic_lab_seq(i, &q);
-    haptic_play_seq(&q, "Tap");
+    haptic_play_seq(&q, "Click");   // "Click": the buzz brings its thump
+    if (--s_ticks_left > 0) {
+        esp_timer_start_once(s_tick_t, s_tick_gap * 1000);
+        s_tick_gap += TICK_SLOW_MS;
+    }
 }
 void ui_micro_ticks(int n)
 {
@@ -52,11 +40,8 @@ void ui_micro_ticks(int n)
         if (esp_timer_create(&a, &s_tick_t) != ESP_OK) return;
     }
     esp_timer_stop(s_tick_t);
-    int i = hl_preset_find("Pal wheel");
-    if (i < 0) return;
-    haptic_lab_seq(i, &s_wheel);
     s_ticks_left = n;
-    s_tick_k = 0;
+    s_tick_gap = TICK_GAP_MS;
     tick_one(NULL);
 }
 
@@ -379,7 +364,3 @@ void ui_micro_squish_switch(lv_obj_t *sw)
     lv_obj_add_event_cb(sw, squish_event, LV_EVENT_ALL, NULL);
     lv_obj_refresh_ext_draw_size(sw);
 }
-
-// Every control made with ui_press clicks when it's tapped (owner, 16 Dec 8:07 and 8:09 PM):
-// the Click preset with its thump at 30 %; Silent and the chip switch apply as in haptic.c.
-void ui_haptic_tap(void) { ui_micro_tap(); }

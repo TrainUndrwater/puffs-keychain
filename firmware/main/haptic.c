@@ -193,19 +193,11 @@ static void play_seq(const hl_seq_t *q, const char *name)
     uint8_t cfg = wide ? (base & ~DA_CFG1_TRACKING) : crisp && track ? (base | DA_CFG1_RAPID_STOP) : base;
     if (sm) cfg = 0;   // custom wave: no tracking, BEMF, acceleration, rapid stop or PID (5.7.6)
     if ((cfg & DA_CFG1_ACCEL) && no_kick(hash)) cfg &= ~DA_CFG1_ACCEL;
-    // the kick overdrives every pulse's start: it sharpens a click but flattens a soft start, so Up's
-    // ramp no longer built (owner, 16 Dec 8:37 PM). Only patterns whose pulses are all click-short get it.
-    bool longp = false;
-    for (int i = 0; i < q->n; i++) longp |= q->s[i].level > 0 && q->s[i].ms > HL_MIN_STEP_MS;
-    if (longp && (cfg & DA_CFG1_ACCEL)) { cfg &= ~DA_CFG1_ACCEL; wm = -1; }   // memory was written for the kick
     bool kick = cfg & DA_CFG1_ACCEL;
     wr(DA_TOP_CFG1, cfg);   // set while inactive (and picks up a Chip features change)
     if (sm) smooth(true);
     // Click's tick from the speaker (7:09 PM): the buzz waits the amplifier's wake-up so they land together
-    bool tap = name && !strcmp(name, "Tap");   // a UI tap: Click's buzz, its thump at 30 % (8:09 PM)
-    if (tap && (s_chip & HAPTIC_CHIP_CLICK) && !audio_click_ready()) {
-        audio_click_warm();   // a tap never waits for the speaker: this one buzzes alone, the next ones sound (8:24 PM)
-    } else if (name && (tap || !strcmp(name, "Click")) && (s_chip & HAPTIC_CHIP_CLICK) && audio_click_at(tap))
+    if (name && !strcmp(name, "Click") && (s_chip & HAPTIC_CHIP_CLICK) && audio_click())
         vTaskDelay(pdMS_TO_TICKS(audio_click_lead_ms()));
     if (wide) set_per(hz_per(hl_sharp_hz(q->sharp, per_hz(s_res_per))));
     wr(DA_IRQ_EVENT1, 0xFF);   // start clean, so a fault seen after belongs to this pattern
@@ -262,37 +254,23 @@ static void play(const haptic_pattern_t *p)
 }
 
 // ---- the Haptics lab: one slot for a step list it hands over, and a saved tune per preset
-// A few slots, one per queued step list: with one, a tap's Click queued right behind a Haptics row
-// overwrote the row's pattern before the task read it, and every row played a Click (8:24 PM).
-// The queue holds 4 and the task copies one out before playing, so 6 slots never wrap onto a live one.
-#define LAB_SLOTS 6
-#define LAB_SLOT(k) (-10 - (k))
-#define IS_LAB(id)  ((id) <= -10 && (id) > -10 - LAB_SLOTS)
-static hl_seq_t s_lab[LAB_SLOTS];
-static char s_lab_name[LAB_SLOTS][24];
-static int s_lab_next;
+#define LAB_SLOT (-1)
+static hl_seq_t s_lab;
+static char s_lab_name[24];
 static portMUX_TYPE s_lab_mux = portMUX_INITIALIZER_UNLOCKED;
 static hl_tune_t s_tune[32];
 
 // Saved tunes are one per preset, in preset order. "hl_tune3" since the 7:25 PM cleanup; the older
 // blobs used this order, so a tune is carried to its preset by name, and those of deleted presets
 // (and Click's and Start's, which are new patterns now) are dropped.
-static const char *const OLD_ORDER[] = { "Silent on", NULL /* Click */, NULL /* Tap */, NULL /* Double tap */,
+static const char *const OLD_ORDER[] = { "Silent switch", NULL /* Click */, NULL /* Tap */, NULL /* Double tap */,
     "Success", NULL /* Failure */, NULL /* Retry */, NULL /* Start */, "Stop", NULL /* Up */, NULL /* Down */,
     "Error" /* was Notification */, "Heartbeat", "Purr", "Long" };
-// "hl_tune3" (7:25-8:10 PM) in this order; Purr's tune dropped with it ("hl_tune4" since)
-static const char *const OLD3_ORDER[] = { "Silent on", "Click", "Success", "Start", "Stop", "Up", "Down", "Error",
-    "Heartbeat", NULL /* Purr */, "Long", "Silent, three", "Silent off", "Pal wheel", "Text tick", "Thinking" };
-// "hl_tune4" (8:10-8:17 PM); Silent on/off and Pal wheel are new patterns since, Long and Silent, three gone
-static const char *const OLD4_ORDER[] = { NULL, "Click", "Success", "Start", "Stop", "Up", "Down", "Error",
-    "Heartbeat", NULL, NULL, NULL, NULL, "Text tick", "Thinking" };
-static void tune_from(const char *const *order, int n, int old, hl_tune_t t)
+static void tune_from_old(int old, hl_tune_t t)
 {
-    int i = old < n && order[old] ? hl_preset_find(order[old]) : -1;
+    int i = old < (int)(sizeof(OLD_ORDER) / sizeof(OLD_ORDER[0])) ? hl_preset_find(OLD_ORDER[old]) : -1;
     if (i >= 0 && i < 32) s_tune[i] = hl_tune_clamp(t);
 }
-#define NOF(a) ((int)(sizeof(a) / sizeof((a)[0])))
-static void tune_from_old(int old, hl_tune_t t) { tune_from(OLD_ORDER, NOF(OLD_ORDER), old, t); }
 static void tunes_load(void)
 {
     int n = hl_preset_count();
@@ -301,12 +279,8 @@ static void tunes_load(void)
     if (nvs_open("puffs", NVS_READONLY, &h) != ESP_OK) return;
     hl_tune_t t[32];
     size_t sz = sizeof(t);
-    if (nvs_get_blob(h, "hl_tune5", t, &sz) == ESP_OK) {
+    if (nvs_get_blob(h, "hl_tune3", t, &sz) == ESP_OK) {
         for (size_t i = 0; i < sz / sizeof(hl_tune_t) && i < (size_t)n; i++) s_tune[i] = hl_tune_clamp(t[i]);
-    } else if (sz = sizeof(t), nvs_get_blob(h, "hl_tune4", t, &sz) == ESP_OK) {
-        for (size_t i = 0; i < sz / sizeof(hl_tune_t); i++) tune_from(OLD4_ORDER, NOF(OLD4_ORDER), (int)i, t[i]);
-    } else if (sz = sizeof(t), nvs_get_blob(h, "hl_tune3", t, &sz) == ESP_OK) {
-        for (size_t i = 0; i < sz / sizeof(hl_tune_t); i++) tune_from(OLD3_ORDER, NOF(OLD3_ORDER), (int)i, t[i]);
     } else if (sz = sizeof(t), nvs_get_blob(h, "hl_tune2", t, &sz) == ESP_OK) {
         for (size_t i = 0; i < sz / sizeof(hl_tune_t); i++) tune_from_old((int)i, t[i]);
     } else {   // before Sharpness: 3 bytes a tune in "hl_tune"; those play at resonance
@@ -332,7 +306,7 @@ void haptic_lab_set_tune(int preset, const hl_tune_t *t)
     s_tune[preset] = t ? hl_tune_clamp(*t) : hl_tune_default(p);   // NULL: Reset
     nvs_handle_t h;
     if (nvs_open("puffs", NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_blob(h, "hl_tune5", s_tune, hl_preset_count() * sizeof(hl_tune_t));
+    nvs_set_blob(h, "hl_tune3", s_tune, hl_preset_count() * sizeof(hl_tune_t));
     nvs_commit(h);
     nvs_close(h);
 }
@@ -351,12 +325,10 @@ void haptic_play_seq(const hl_seq_t *q, const char *name)
         return;
     }
     portENTER_CRITICAL(&s_lab_mux);
-    int k = s_lab_next;
-    s_lab_next = (k + 1) % LAB_SLOTS;
-    s_lab[k] = *q;
-    strlcpy(s_lab_name[k], name ? name : "lab", sizeof(s_lab_name[k]));
+    s_lab = *q;
+    strlcpy(s_lab_name, name ? name : "lab", sizeof(s_lab_name));
     portEXIT_CRITICAL(&s_lab_mux);
-    int v = LAB_SLOT(k);
+    int v = LAB_SLOT;
     if (xQueueSend(s_q, &v, 0) != pdTRUE) ESP_LOGW(TAG, "queue full, lab dropped");
 }
 
@@ -380,13 +352,12 @@ static void haptic_task(void *arg)
                 res_measure(true);
                 s_chip = was;
                 wr(DA_TOP_CFG1, cfg_base());
-            } else if (IS_LAB(id)) {
+            } else if (id == LAB_SLOT) {
                 hl_seq_t q;
                 char name[24];
-                int k = -10 - id;
                 portENTER_CRITICAL(&s_lab_mux);
-                q = s_lab[k];
-                memcpy(name, s_lab_name[k], sizeof(name));
+                q = s_lab;
+                memcpy(name, s_lab_name, sizeof(name));
                 portEXIT_CRITICAL(&s_lab_mux);
                 play_seq(&q, name);
             } else if (id == HAPTIC_SILENT_ON) {
@@ -394,11 +365,6 @@ static void haptic_task(void *arg)
                 haptic_lab_seq(HL_SILENT, &q);
                 if (hl_check(&q)) play(haptic_pattern(id));
                 else play_seq(&q, "silent_on");
-            } else if (id == HAPTIC_SILENT_OFF && hl_preset_find("Silent off") >= 0) {
-                hl_seq_t q;   // the latch's reverse, as tuned in the Haptics app (owner, 16 Dec 8:07 PM)
-                haptic_lab_seq(hl_preset_find("Silent off"), &q);
-                if (hl_check(&q)) play(haptic_pattern(id));
-                else play_seq(&q, "silent_off");
             } else {
                 const haptic_pattern_t *p = haptic_pattern(id);
                 if (p) play(p);
@@ -437,7 +403,7 @@ esp_err_t haptic_start(void)
     size_t nr = haptic_config_regs(&HAPTIC_G1040003D, regs, 16);
     for (size_t i = 0; i < nr; i++) ESP_RETURN_ON_ERROR(wr(regs[i].reg, regs[i].val), TAG, "config 0x%02x", regs[i].reg);
     uint8_t chip = HAPTIC_CHIP_DEFAULT;
-    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "hl_chip2", &chip); nvs_close(n); }   // "hl_chip2": the 8:37 PM defaults replace any older choice
+    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "hl_chip", &chip); nvs_close(n); }
     s_chip = chip & HAPTIC_CHIP_ALL;
     wr(DA_TOP_CFG1, cfg_base());
     s_seq_ctl1 = rd(DA_SEQ_CTL1) & ~0x02;
@@ -466,7 +432,7 @@ void haptic_set_chip(int f)
 {
     s_chip = f & HAPTIC_CHIP_ALL;   // the task reads it at the next buzz; at rest the register follows there too
     nvs_handle_t n;
-    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "hl_chip2", (uint8_t)s_chip); nvs_commit(n); nvs_close(n); }
+    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "hl_chip", (uint8_t)s_chip); nvs_commit(n); nvs_close(n); }
 }
 void haptic_remeasure(void)
 {

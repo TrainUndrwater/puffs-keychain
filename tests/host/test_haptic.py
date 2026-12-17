@@ -220,8 +220,8 @@ class Make(ctypes.Structure):
                 ("sharp", ctypes.c_uint8)]
 
 
-LAB = ["Silent on", "Click", "Success", "Start", "Stop", "Up", "Down", "Error", "Heartbeat",
-       "Silent off", "Pal wheel", "Text tick", "Thinking", "Purr"]
+LAB = ["Silent switch", "Click", "Success", "Start", "Stop", "Up", "Down", "Error", "Heartbeat", "Purr", "Long",
+       "Silent, three"]
 BRAKE = (-100, 6)
 
 
@@ -304,8 +304,8 @@ class HapticLab(unittest.TestCase):
         def raw(name):
             _, p = self.preset(name)
             return [(s.level, s.ms) for s in p.contents.s[:p.contents.n]]
-        self.assertEqual(raw("Click"), [(80, 6)])   # lighter (7:46 PM), back to 6 ms (8:24 PM)
-        self.assertEqual(raw("Start"), [(127, 6), (0, 70), (127, 6)])   # click click
+        self.assertEqual(raw("Click"), [(80, 4)])   # lighter (7:46 PM);                 # one cycle, then 30 % shorter (owner 7:37 PM)
+        self.assertEqual(raw("Start"), [(127, 4), (0, 70), (127, 4)])   # click click
         self.assertEqual(raw("Success"), [(70, 25), (0, 60), (127, 35)])   # kept exactly
         up = [l for l, _ in raw("Up") if l]
         self.assertEqual(up, sorted(up))
@@ -315,23 +315,21 @@ class HapticLab(unittest.TestCase):
             self.assertEqual(self.lib.hl_preset_find(gone.encode()), -1, gone)
         self.assertEqual(raw("Heartbeat"), [(127, 25), (0, 90), (80, 25), (0, 400), (127, 25), (0, 90), (80, 25)])
         self.assertEqual(raw("Down"), list(reversed(raw("Up"))))
-        for gone in ("Long", "Silent, three"):   # 8:17 PM
-            self.assertEqual(self.lib.hl_preset_find(gone.encode()), -1, gone)
-        purr = [l for l, _ in raw("Purr")]   # 8:17 PM: in, out, twice, much deeper
-        self.assertEqual(len(purr), 30)
-        self.assertTrue(min(purr) <= 16 and max(purr) == 127 and purr == purr[::-1])
-        self.assertEqual(raw("Pal wheel"), [(104, 6)])   # one click as a pal lands (8:28 PM)
+        purr = raw("Purr")
+        self.assertEqual(len(purr), 30)                          # more steps than the firmware's patterns allow
+        self.assertEqual(sum(ms for _, ms in purr), 600)
+        lv = [l for l, _ in purr]
+        self.assertTrue(40 <= min(lv) and max(lv) == 90 and lv == lv[::-1])
         self.assertTrue(self.preset("Click")[1].contents.brake)  # Click comes with its brake
 
     def test_silent_switch_is_the_real_buzz(self):
-        # 8:07 PM: a push-to-open latch; 8:17 PM: a building press, the snap, a softer spring back; off reversed
-        _, p = self.preset("Silent on")
-        self.assertEqual(self.lib.hl_preset_find(b"Silent on"), 0)
-        on = [(s.level, s.ms) for s in p.contents.s[:p.contents.n]]
-        self.assertEqual(on, [(40, 10), (70, 10), (100, 10), (127, 6), (0, 90), (70, 20), (40, 15)])
-        _, off = self.preset("Silent off")
-        self.assertEqual([(s.level, s.ms) for s in off.contents.s[:off.contents.n]], on[::-1])
+        _, p = self.preset("Silent switch")
+        self.assertEqual(self.lib.hl_preset_find(b"Silent switch"), 0)
+        fw = self.lib.haptic_pattern(1).contents                 # HAPTIC_SILENT_ON
+        self.assertEqual([(s.level, s.ms) for s in p.contents.s[:p.contents.n]],
+                         [(s.level, s.ms) for s in fw.steps[:fw.n]])
         self.assertTrue(p.contents.brake)
+        self.assertEqual(steps(self.tuned(p)), [(127, 25), BRAKE, (0, 70), (127, 25), BRAKE])
 
     # ---- the safety check
     def test_check(self):
@@ -342,8 +340,8 @@ class HapticLab(unittest.TestCase):
         self.assertEqual(self.check(self.seq([(127, 20), (0, 30), (-100, 6), (127, 20)])), "brake not after a pulse")
         self.assertEqual(self.check(self.seq([(127, 20), (-100, 20)])), "brake length")
         self.assertEqual(self.check(self.seq([(127, 20), (-128, 6)])), "brake over 127")
-        self.assertEqual(self.check(self.seq([(127, 1)])), "step too short to feel")
-        self.assertIsNone(self.check(self.seq([(127, 3)])))                       # Click
+        self.assertEqual(self.check(self.seq([(127, 3)])), "step too short to feel")
+        self.assertIsNone(self.check(self.seq([(127, 4)])))                       # Click
         self.assertEqual(self.check(self.seq([(127, 20), (0, 8), (127, 20)])), "step too short to feel")
         self.assertEqual(self.check(self.seq([(127, 1000), (0, 100), (127, 1000)])), "too long")
 
@@ -388,10 +386,10 @@ class HapticLab(unittest.TestCase):
                         self.assertIsNone(self.check(q), (name, st, tempo, br))
                         self.assertLessEqual(max(l for l, _ in steps(q)), 127)
                         self.assertLessEqual(self.lib.hl_seq_ms(ctypes.byref(q)), 2000)
-        _, stop = self.preset("Stop")
-        self.assertEqual(steps(self.tuned(stop, 150, 200, 0)), [(127, 180)])   # 150 % clamps at 127
+        _, long = self.preset("Long")
+        self.assertEqual(steps(self.tuned(long, 150, 200)), [(127, 1000)])   # 150 % clamps at 127
         _, click = self.preset("Click")
-        self.assertEqual(steps(self.tuned(click, 100, 50, 0)), [(80, 6)])   # never under its own 6 ms
+        self.assertEqual(steps(self.tuned(click, 100, 50, 0)), [(80, 4)])   # never under its own 4 ms
 
     def test_silent_toggle_plays_the_tuned_switch(self):
         src = (FW / "haptic.c").read_text()
@@ -478,9 +476,10 @@ class HapticDots(unittest.TestCase):
         return [(d.x, d.w, d.opa) for d in out[:n]], w.value
 
     def test_merge_runs(self):
-        pairs = [(int(43 + 47 * (15 - abs(i - 14.5)) / 15), 20) for i in range(30)]   # a swell, back to back
+        purr = self.lib.hl_preset(self.lib.hl_preset_find(b"Purr")).contents
+        pairs = [(purr.s[i].level, purr.s[i].ms) for i in range(purr.n)]
         d, _ = self.dots(pairs)
-        self.assertEqual(len(d), 1)                         # one pill
+        self.assertEqual(len(d), 1)                         # Purr is one pill
         self.assertEqual(d[0][2], round(255 * (0.35 + 0.65 * max(l for l, _ in pairs) / 127)))
         d, _ = self.dots([(127, 25), (-100, 6), (0, 70), (127, 25), (-100, 6)])
         self.assertEqual(len(d), 2)                         # a brake is part of its pulse, no mark
@@ -731,9 +730,9 @@ class ChipFeatures(unittest.TestCase):
         for name in ("Resonance", "Steady strength", "Play from chip memory", "Frequency tracking", "Sharpness"):
             self.assertIn(f'"{name}"', lab)
         self.assertIn("chip_section(pg);", lab)
-        self.assertIn("#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_TRACKING | HAPTIC_CHIP_KICK | HAPTIC_CHIP_CLICK)",
+        self.assertIn("#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_MEMORY | HAPTIC_CHIP_TRACKING | HAPTIC_CHIP_KICK | HAPTIC_CHIP_CLICK)",
                       (FW / "haptic.h").read_text())          # PID off; kick start on (7:09 PM): cfg1 at rest 0x1C
-        self.assertIn('nvs_set_u8(n, "hl_chip2"', c)
+        self.assertIn('nvs_set_u8(n, "hl_chip"', c)
         self.assertIn("wr(DA_TOP_CFG1, cfg);", c)              # a switch change lands on the next buzz
         self.assertIn("crisp && track ?", c)                   # no rapid stop without tracking
 

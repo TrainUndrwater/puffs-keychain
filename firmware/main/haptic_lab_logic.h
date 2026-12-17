@@ -12,9 +12,8 @@
 #define HL_PRESET_STEPS  32
 #define HL_MAX_MS        2000   // same cap as the firmware's patterns
 #define HL_MIN_STEP_MS   10     // every step but a brake (and a Click-length pulse)
-#define HL_TICK_MS       2      // the pal wheel's tick, the shortest pulse allowed (owner, 16 Dec 8:17 PM)
 #define HL_CLICK_LV      80     // Click: a light tap, not a hit (owner, 16 Dec 7:46 PM)
-#define HL_CLICK_MS      6      // Click: 6 ms (7:25 PM), 4, 3, then back to 6: "too short" (owner, 16 Dec 8:24 PM)
+#define HL_CLICK_MS      4      // Click: 6 ms (one cycle, 7:25 PM), then 30 % shorter (owner, 16 Dec 7:37 PM)
 
 // Crisp stop: TOP_CFG1 has acceleration off, so OVERRIDE_VAL is signed and a short reverse drive
 // after a pulse stops the mass ringing. About one half-period at 170 Hz. Untested on the bench
@@ -35,9 +34,6 @@ typedef struct {
     hl_step_t s[HL_PRESET_STEPS];
 } hl_preset_t;
 
-int hl_app_count(void);
-const char *hl_app_name(int a);
-int hl_app_preset(int a, int k);
 #define HL_SILENT 0                   // preset 0 is the real Silent switch buzz (HAPTIC_SILENT_ON)
 int hl_preset_count(void);
 const hl_preset_t *hl_preset(int i);  // NULL out of range

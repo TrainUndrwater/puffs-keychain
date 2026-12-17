@@ -3,7 +3,6 @@
 // layout in sonos-music-v4.png (owner, 11 Dec 8:08).
 #include "music.h"
 #include "ui_micro.h"
-#include "audio.h"
 #include "ui_press.h"
 #include "ui_card.h"
 #include "ui_drag.h"
@@ -944,11 +943,10 @@ static void play_cb(lv_event_t *e)
     bool playing = !strcmp(s_d->now.state, "playing");
     snprintf(s_d->now.state, sizeof(s_d->now.state), "%s", playing ? "paused" : "playing");   // at once; the bridge confirms
     s_d->fresh_now = true;
-    ui_micro_tap();   // every tap clicks (owner, 16 Dec 8:09 PM)
     post_job(J_ACT, "toggle", NULL);
 }
-static void next_cb(lv_event_t *e) { (void)e; if (!s_swiped) { ui_micro_tap(); post_job(J_ACT, "next", NULL); } }
-static void prev_cb(lv_event_t *e) { (void)e; if (!s_swiped) { ui_micro_tap(); post_job(J_ACT, "prev", NULL); } }
+static void next_cb(lv_event_t *e) { (void)e; if (!s_swiped) post_job(J_ACT, "next", NULL); }
+static void prev_cb(lv_event_t *e) { (void)e; if (!s_swiped) post_job(J_ACT, "prev", NULL); }
 static void shuf_cb(lv_event_t *e)
 {
     if (s_swiped) return;
@@ -2066,7 +2064,6 @@ void music_build(lv_obj_t *panel)
 
 void music_shown(void)
 {
-    audio_click_warm();   // its taps' thumps play at once (8:09 PM)
     s_snz.on = false;   // opened by hand: home again while it plays
     if (!ui_backdrop_ready(&s_bd)) backdrop_tint(NULL, 0);   // the bands again (freed on close), till the cover comes
     gp_spring_stop(&s_off);
@@ -2344,7 +2341,6 @@ static void mc_btn_cb(lv_event_t *e)   // play/pause: the card's group, right he
         set_text(s_mc.btn_l, s_mc.playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
         s_mc.at = now_ms();
     }
-    ui_micro_tap();
     if (room && *room && strcmp(room, s_d->now.room)) post_job(J_ROOM, "select", room);   // its group, not another
     post_job(J_ACT, "toggle", NULL);
 }

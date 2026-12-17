@@ -20,9 +20,7 @@ bool haptic_resonance_measured(void);   // false: still the datasheet's 170 Hz
 enum { HAPTIC_CHIP_PID = 1, HAPTIC_CHIP_MEMORY = 2, HAPTIC_CHIP_TRACKING = 4, HAPTIC_CHIP_KICK = 8,
        HAPTIC_CHIP_SMOOTH = 16, HAPTIC_CHIP_CLICK = 32 };
 #define HAPTIC_CHIP_ALL 63
-// 8:37 PM: Up no longer built and Error felt wrong. Chip memory (8 or 16 strength steps, 5.44 ms timing)
-// is off by default, and the kick only helps click-length pulses (haptic.c)
-#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_TRACKING | HAPTIC_CHIP_KICK | HAPTIC_CHIP_CLICK)
+#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_MEMORY | HAPTIC_CHIP_TRACKING | HAPTIC_CHIP_KICK | HAPTIC_CHIP_CLICK)
 int haptic_chip(void);
 void haptic_set_chip(int flags);
 void haptic_remeasure(void);   // a short buzz at resonance; its measured period is saved
