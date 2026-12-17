@@ -37,7 +37,7 @@ class HapticFeatures(unittest.TestCase):
         has(self, LAB, '"Reset", edit_save_cb', '"Update", edit_save_cb', "haptic_lab_set_tune(s_item, reset ? NULL : &s_edit);")
 
     def test_silent_switch_preset_drives_the_toggle(self):   # crisp by default
-        has(self, LOGIC, '{ "Silent on", "Push in, springs out", true,', '{ "Silent off", "Pushed shut, latches", true,')
+        has(self, LOGIC, '{ "Silent on", "Press, snap, springs out", true, 7,', '{ "Silent off", "Pushed shut, latches", true, 7,')
         has(self, HAP, 'haptic_lab_seq(hl_preset_find("Silent off"), &q);')
         has(self, HAP, "haptic_lab_seq(HL_SILENT, &q);")
 
@@ -60,8 +60,10 @@ class HapticFeatures(unittest.TestCase):
             self.assertNotIn(gone, LOGIC)
         has(self, LOGIC, '{ "Start", "Click, click", true, 3,', '{ "Error", "Something went wrong",',
             '{ "Success", "Rising da-DUM", false, 3, { { 70, 25 }, { 0, 60 }, { 127, 35 } } }')
-        has(self, HAP, '"hl_tune4"', "tune_from_old(", "OLD3_ORDER")
-        self.assertNotIn('"Purr"', LOGIC)   # 8:10 PM: removed
+        has(self, HAP, '"hl_tune5"', "tune_from_old(", "OLD3_ORDER", "OLD4_ORDER")
+        has(self, LOGIC, '{ "Purr", "Purr in, purr out, twice", false, 30,')   # 8:17 PM: back, deeper
+        for gone in ('"Long"', '"Silent, three"'):
+            self.assertNotIn(gone, LOGIC)
         has(self, (FW / "ui_micro.c").read_text(), 'haptic_play_seq(&q, "micro");')   # no speaker tick off-app
 
     def test_page_rebuilds_after_the_tap(self):   # 6:36 PM crash fix
@@ -104,9 +106,10 @@ class HapticFeatures(unittest.TestCase):
         has(self, (FW / "music.c").read_text(),
             'if (v_now != v_begin) ui_micro_buzz(v_now > v_begin ? "Up" : "Down", false);')
 
-    def test_silent_three(self):   # 7:40 PM: experimental Silent response, last so saved tunes keep their place
-        has(self, LOGIC, '{ "Silent, three", "Three short, clean buzzes", true, 5,',
-            '{ { 127, 12 }, { 0, 45 }, { 127, 12 }, { 0, 45 }, { 127, 12 } } },   // 7:46 PM: more staccato')
+    def test_pal_wheel_half(self):   # 8:17 PM: the wheel half as long, its ticks from the Pal wheel preset
+        has(self, LOGIC, "{ { HL_CLICK_LV, HL_TICK_MS }, { 0, 35 }, { HL_CLICK_LV, HL_TICK_MS }, { 0, 55 },")
+        has(self, (FW / "ui_micro.c").read_text(), 'hl_preset_find("Pal wheel")')
+        has(self, LOGIC, '{ "UI (EVERY TAP)", { "Click", "Error" } },')
 
     def test_pals_wheel_ticks(self):   # 8:04 PM: a pals swipe ticks three Clicks, slowing like a prize wheel
         nav = (FW / "nav.c").read_text()
