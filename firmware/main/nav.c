@@ -3649,6 +3649,8 @@ static void notes_drag_cb(lv_event_t *e)
         else active = false;
         break;
     case LV_EVENT_PRESSING:
+        // the panel can close under a held finger (17 Dec 7:34 PM crash: translate_y on NULL)
+        if (active && !s_panel) active = false;
         if (active) {
             int32_t dy = ui_drag_move(&g, p.y);
             // a real drag (not a tap on a button down here): show the pal underneath
@@ -3659,6 +3661,7 @@ static void notes_drag_cb(lv_event_t *e)
         break;
     case LV_EVENT_RELEASED:
     case LV_EVENT_PRESS_LOST:
+        if (active && !s_panel) active = false;
         if (active) {
             // project the flick: a quick one closes even from a short drag
             int go_dir = ui_drag_release(&g, p.y, 466, 0);   // past half the screen, flick included

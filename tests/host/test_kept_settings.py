@@ -92,3 +92,12 @@ class CoredumpSummaryAtBoot(unittest.TestCase):
         self.assertIn("esp_core_dump_get_summary(cd) == ESP_OK", m)
         self.assertIn('ESP_LOGW(TAG, "coredump: task', m)
         self.assertIn("espcoredump", (FW / "CMakeLists.txt").read_text())
+
+
+class PanelDragSurvivesClose(unittest.TestCase):
+    """17 Dec 7:34 PM crash: a held panel drag moved a panel that had closed (translate_y on NULL)."""
+    def test_guard(self):
+        n = (FW / "nav.c").read_text()
+        i = n.index("static void notes_drag_cb(lv_event_t *e)")
+        body = n[i:i + 3000]
+        self.assertEqual(body.count("if (active && !s_panel) active = false;"), 2)
