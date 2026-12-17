@@ -121,7 +121,7 @@ static void wave_fill(lv_obj_t *w, const hl_seq_t *q, float px_ms, uint32_t col)
         float bw = s->ms * px_ms;
         if (s->level != 0) {
             int bh = s->level > 0 ? (s->level * H + 63) / 127 : H / 4;
-            int ww = bw < 3 ? 3 : (int)(bw + 0.5f);
+            int ww = bw < 5 ? 5 : (int)(bw + 0.5f);   // a 12 ms click still reads as a bar
             lv_obj_t *b = box(w, ww, bh < 3 ? 3 : bh, 2, s->level > 0 ? col : C_ORANGE);
             lv_obj_set_pos(b, (int)x, H - (bh < 3 ? 3 : bh));
         }
