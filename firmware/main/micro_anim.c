@@ -107,3 +107,61 @@ float ma_retract(int t)
     float x = (float)t / MA_RETRACT_MS;
     return 1 - x * x;
 }
+
+// ---- Action animations
+float ma_press_scale(int t, bool yes)
+{
+    if (t <= 0) return 1;
+    if (t < MA_PRESS_IN_MS) return 1 - (1 - MA_PRESS_SQUISH) * ease_out_cubic((float)t / MA_PRESS_IN_MS);
+    if (yes) {
+        if (t >= MA_YES_MS) return 1;
+        // 0.92 -> 1.03 -> 1 (the pop's shape, from the squish)
+        float k = pop(t - MA_PRESS_IN_MS, MA_YES_MS - MA_PRESS_IN_MS, 1 + (MA_YES_PEAK - 1) / (1 - MA_PRESS_SQUISH));
+        return MA_PRESS_SQUISH + (1 - MA_PRESS_SQUISH) * k;
+    }
+    if (t >= MA_PRESS_IN_MS + MA_NO_BACK_MS) return 1;
+    return MA_PRESS_SQUISH + (1 - MA_PRESS_SQUISH) * ease_out_cubic((float)(t - MA_PRESS_IN_MS) / MA_NO_BACK_MS);
+}
+
+float ma_press_word(int t) { return 1 - clamp01((float)t / MA_PRESS_FADE_MS); }
+
+float ma_mark(int t) { return t <= MA_MARK_T0 ? 0 : ease_out_cubic((float)(t - MA_MARK_T0) / MA_MARK_MS); }
+
+float ma_no_x(int t)
+{
+    int s = t - MA_PRESS_IN_MS - MA_NO_BACK_MS;
+    if (s <= 0 || s >= MA_NO_SHAKE_MS) return 0;
+    float x = (float)s / MA_NO_SHAKE_MS;
+    return MA_NO_SHAKE_AMP * (1 - x) * sinf(2 * (float)M_PI * 2 * x);   // two shakes, decaying
+}
+
+float ma_todo_box(int t) { return pop(t, MA_TODO_BOX_MS, 1.1f); }
+float ma_todo_tick(int t) { return t <= MA_TODO_TICK_T0 ? 0 : ease_out_cubic((float)(t - MA_TODO_TICK_T0) / MA_TODO_TICK_MS); }
+float ma_todo_line(int t) { return t <= MA_TODO_LINE_T0 ? 0 : ease_in_out_cubic((float)(t - MA_TODO_LINE_T0) / MA_TODO_LINE_MS); }
+
+// ---- E / G
+float ma_flap(int t) { return ease_in_out_cubic((float)(t - MA_FLAP_T0) / MA_FLAP_MS); }
+float ma_seal(int t) { return t <= MA_SEAL_T0 ? 0 : pop(t - MA_SEAL_T0, MA_SEAL_MS, 1.15f); }
+
+float ma_rattle_deg(int t)
+{
+    int s = t - MA_RATTLE_T0;
+    if (s <= 0 || s >= MA_RATTLE_MS) return 0;
+    float x = (float)s / MA_RATTLE_MS;
+    return MA_RATTLE_DEG * (1 - x) * sinf(2 * (float)M_PI * 4 * x);
+}
+
+float ma_hop(int t)
+{
+    int s = t - MA_RATTLE_T0;
+    if (s <= 0 || s >= MA_RATTLE_MS) return 0;
+    return -MA_HOP_PX * sinf((float)M_PI * s / MA_RATTLE_MS);
+}
+
+void ma_z(int t, float *rise, float *opa)
+{
+    float x = (float)(t - MA_Z_T0) / MA_Z_MS;
+    if (x <= 0 || x >= 1) { *rise = 0; *opa = 0; return; }
+    *rise = MA_Z_RISE * ease_out_cubic(x);
+    *opa = x < 0.4f ? x / 0.4f : 1 - (x - 0.4f) / 0.6f;
+}

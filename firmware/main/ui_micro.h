@@ -26,3 +26,16 @@ void ui_micro_squish_switch(lv_obj_t *sw);
 void ui_micro_buzz(const char *preset, bool only_silent);
 void ui_micro_tap(void);      // a control tap: Click's buzz, its sound half as loud
 void ui_micro_ticks(int n);   // n Clicks (buzz and sound), slowing like a prize wheel: the pals switcher
+
+// ---- action animations (person, 17 Dec: 1, 2, 9, and the E / G icons)
+// A red / green answer pill: call once when it's made (word: its label; text: the word itself).
+// "Draft reply" gets a small envelope and "Snooze" a small alarm clock left of the word.
+void ui_micro_answer_attach(lv_obj_t *btn, bool yes, lv_obj_t *word, const char *text);
+// The tap went in: Click, and its animation once (a yes: squish, the word fades, a tick draws, a bounce;
+// a no: the same with an X and a small shake-off; the envelope / clock play instead on their pills).
+// The action fires at once: only the pill moves, all inside its bounds. Other buttons just click.
+void ui_micro_answer_play(lv_obj_t *btn);
+// A to-do's Done went in: the to-do (its bubble's label) gets a checkbox that fills green with a tick,
+// a line across its text and grey text, all inside its bubble; Success (Silent rule). False if it isn't
+// on screen (then nothing plays).
+bool ui_micro_todo_done(lv_obj_t *label);

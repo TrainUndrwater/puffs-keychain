@@ -205,3 +205,89 @@ class Wiring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ActionAnimations(unittest.TestCase):
+    """Person, 17 Dec 06:13: action animations 1 (Yes press), 2 (No press) and 9 (To-do done), plus the
+    E (Draft reply's envelope) and G (Snooze's clock) icons: "everything else needs to be within the
+    buttons too". Timing against the brief, every curve back at rest, and the wiring in the one shared
+    answer pill (nav.c chat_pill)."""
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "ma2.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "micro_anim.c"), "-lm"], check=True)
+        L = cls.L = ctypes.CDLL(str(so))
+        for f in ("ma_press_word", "ma_mark", "ma_no_x", "ma_todo_box", "ma_todo_tick", "ma_todo_line",
+                  "ma_flap", "ma_seal", "ma_rattle_deg", "ma_hop"):
+            getattr(L, f).argtypes = [ctypes.c_int]
+            getattr(L, f).restype = ctypes.c_float
+        L.ma_press_scale.argtypes = [ctypes.c_int, ctypes.c_bool]
+        L.ma_press_scale.restype = ctypes.c_float
+        f = ctypes.POINTER(ctypes.c_float)
+        L.ma_z.argtypes = [ctypes.c_int, f, f]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_yes_press(self):
+        L = self.L
+        self.assertAlmostEqual(min(L.ma_press_scale(t, True) for t in range(400)), 0.92, places=3)   # squish
+        peak = max(L.ma_press_scale(t, True) for t in range(90, 400))
+        self.assertTrue(1.0 < peak <= 1.035)                                 # bounces back, barely past its bounds
+        self.assertEqual((L.ma_press_scale(0, True), L.ma_press_scale(400, True)), (1, 1))
+        self.assertEqual((L.ma_press_word(0), L.ma_press_word(120)), (1, 0))  # the word fades in ~120 ms
+        self.assertEqual((L.ma_mark(120), L.ma_mark(340)), (0, 1))           # the tick: 220 ms
+
+    def test_no_press(self):
+        L = self.L
+        self.assertLessEqual(max(L.ma_press_scale(t, False) for t in range(600)), 1.0)   # never past full size
+        xs = [L.ma_no_x(t) for t in range(0, 600)]
+        self.assertLessEqual(max(abs(x) for x in xs), 7)                     # a 7 px shake-off
+        self.assertEqual(sum(1 for a, b in zip(xs, xs[1:]) if a > 0 >= b), 2)   # two shakes
+        self.assertEqual((xs[0], L.ma_no_x(530)), (0, 0))
+
+    def test_todo(self):
+        L = self.L
+        self.assertEqual((L.ma_todo_box(0), L.ma_todo_box(200)), (0, 1))
+        self.assertGreater(max(L.ma_todo_box(t) for t in range(200)), 1.05)
+        self.assertEqual((L.ma_todo_line(150), L.ma_todo_line(450)), (0, 1))  # the line across: ~300 ms
+        self.assertEqual(L.ma_todo_tick(300), 1)
+
+    def test_envelope_and_clock(self):
+        L = self.L
+        self.assertEqual((L.ma_flap(60), L.ma_flap(320)), (0, 1))            # the flap shuts in ~260 ms
+        self.assertEqual((L.ma_seal(300), L.ma_seal(520)), (0, 1))           # then the seal pops (~220 ms)
+        degs = [L.ma_rattle_deg(t) for t in range(0, 600)]
+        self.assertLessEqual(max(abs(d) for d in degs), 18)
+        self.assertEqual(sum(1 for a, b in zip(degs, degs[1:]) if a > 0 >= b), 4)   # 4 wobbles over ~460 ms
+        self.assertEqual((L.ma_rattle_deg(550), L.ma_hop(550)), (0, 0))
+        self.assertLess(min(L.ma_hop(t) for t in range(600)), -3)             # a little hop
+        rise, opa = ctypes.c_float(), ctypes.c_float()
+        L.ma_z(300, ctypes.byref(rise), ctypes.byref(opa)); self.assertGreater(opa.value, 0.5)
+        L.ma_z(550, ctypes.byref(rise), ctypes.byref(opa)); self.assertEqual(opa.value, 0)   # the z fades out
+
+    def test_wired_into_the_shared_pill(self):
+        nav = src("nav.c")
+        pill = body(nav, "static void chat_pill(", "\n}\n")
+        self.assertIn("if (color == 0x30D158 || color == 0xFF453A) ui_micro_answer_attach(b, color == 0x30D158, l, word);", pill)
+        cb = body(nav, "static void chat_pill_cb(", "\n}\n")
+        self.assertLess(cb.index("s_tap_new = true;"), cb.index("ui_micro_answer_play(lv_event_get_target(e));"))
+        self.assertIn('if (!strcmp(p->word, "Done"))', cb)
+        self.assertIn("ui_micro_todo_done(l);", cb)
+        self.assertIn("app_post(EV_CHAT_TAP, 0);", cb)                        # the action still goes at once
+
+    def test_inside_the_button(self):
+        u = src("ui_micro.c")
+        self.assertIn('!strcmp(text, "Draft reply") ? ICON_ENVELOPE : !strcmp(text, "Snooze") ? ICON_CLOCK', u)
+        self.assertIn("if (zy < a.y1 + 2) zy = a.y1 + 2;   // inside the button", u)
+        self.assertIn("ui_micro_tap();   // Click, as for any tap", u)
+        play = body(u, "void ui_micro_answer_play(", "\n}\n")
+        self.assertIn("if (!s || s->t >= 0) return;", play)                 # once per pill
+        done = body(u, "static void answer_done(", "\n}\n")
+        self.assertIn("LV_STYLE_TRANSFORM_SCALE_X", done)                    # no transform left at rest
+        todo = body(u, "bool ui_micro_todo_done(", "\n}\n")
+        self.assertIn("lv_screen_active()) return false;   // nothing seen: skip", todo)
+        self.assertIn('ui_micro_buzz("Success", true);', todo)
+        self.assertIn("lv_anim_delete(s, todo_exec);", u)                    # a cleared chat stops it first
