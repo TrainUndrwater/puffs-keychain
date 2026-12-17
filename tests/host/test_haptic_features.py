@@ -141,6 +141,11 @@ class HapticFeatures(unittest.TestCase):
         has(self, LAB, 'slider(pg, "Click volume", &s_click_vol_ui, 0, 100, " %", click_vol_changed)->done = click_vol_done;', "if (s->done) s->done();", "click_vol_slider(pg);")
         has(self, (FW / "audio.c").read_text(), "audio_volume() * audio_click_volume() / 100", '"click_vol"')
 
+    def test_tap_click_everywhere(self):   # 10:21 PM: switcher, settings, approvals, to-dos
+        has(self, (FW / "ui_micro.c").read_text(), "lv_indev_add_event_cb(in, tap_any_cb, LV_EVENT_CLICKED, NULL);",
+            "lv_obj_get_width(o) >= 440 || lv_obj_get_event_count(o) == 0")
+        has(self, (FW / "nav.c").read_text(), "ui_micro_tap_everywhere();")
+
 
 if __name__ == "__main__":
     unittest.main()

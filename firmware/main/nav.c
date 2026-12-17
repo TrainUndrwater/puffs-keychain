@@ -4136,6 +4136,7 @@ void nav_init(lv_obj_t *home)
     // a flick coasts like iOS (0.998 per ms ~ 2% per 10 ms step; LVGL's default is 10%)
     for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))
         if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER) lv_indev_set_scroll_throw(in, 3);
+    ui_micro_tap_everywhere();   // every tap that acts clicks (owner, 16 Dec 10:21 PM)
     bsp_display_unlock();
 }
 

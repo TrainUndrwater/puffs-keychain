@@ -5,6 +5,7 @@
 #include "micro_anim.h"
 #include "haptic.h"
 #include "haptic_lab.h"
+#include "ui_press.h"
 #include "audio.h"
 #include "esp_timer.h"
 #include "bsp/esp-bsp.h"
@@ -49,6 +50,23 @@ void ui_micro_tap(void)
 }
 // Every control made with ui_press clicks when it's tapped (owner, 16 Dec 8:07/8:09 PM; back 9:03 PM)
 void ui_haptic_tap(void) { ui_micro_tap(); }
+
+// Every tap on anything that acts clicks, not only ui_press controls (owner, 16 Dec 10:21 PM: the app
+// switcher, settings rows, approving, to-dos): the touch input reports each real tap (never a scroll or
+// drag) with the object it landed on. A whole-screen panel (home, a panel's background) only soaks up
+// touches, so it stays quiet, as does anything without an event handler or with its own buzz.
+static void tap_any_cb(lv_event_t *e)
+{
+    lv_obj_t *o = lv_event_get_param(e);
+    if (!o || lv_obj_get_width(o) >= 440 || lv_obj_get_event_count(o) == 0) return;
+    if (lv_obj_has_flag(o, UI_PRESS_OWN_HAPTIC)) return;
+    ui_micro_tap();
+}
+void ui_micro_tap_everywhere(void)
+{
+    for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))
+        if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER) lv_indev_add_event_cb(in, tap_any_cb, LV_EVENT_CLICKED, NULL);
+}
 
 void ui_micro_ticks(int n)
 {
