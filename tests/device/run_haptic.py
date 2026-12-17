@@ -28,7 +28,7 @@ from puffs_device import Device  # noqa: E402
 
 PATTERNS = ["tap", "silent_on", "silent_off", "answer", "listen", "error", "alert", "test"]
 # what firmware/main/haptic_logic.c writes for the G1040003D (tests/host/test_haptic.py checks the maths)
-EXPECT = {"cfg1": 0x10, "a1": 0x5A, "a2": 96, "a3": 19, "v2i": 197, "per": 4412}
+EXPECT = {"cfg1": 0x18, "a1": 0x5A, "a2": 96, "a3": 19, "v2i": 197, "per": 4412}
 FEEL_RATIO = 3.0     # buzz spread must be at least 3x stillness (guess until the first real run)
 FEEL_MIN_MG = 15     # and at least 15 mg
 

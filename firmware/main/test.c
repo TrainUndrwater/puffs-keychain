@@ -313,6 +313,33 @@ bool test_command(const char *cmd, char *reply, size_t reply_n)
             return true;
         }
     }
+    // "haptic trace <preset>": the IMU while a preset plays, for how a hit feels: the peak swing of
+    // |a| from the still level before it, and how long until the case is still again
+    {
+        int idx;
+        if (sscanf(cmd, "haptic trace %d", &idx) == 1 && hl_preset(idx)) {
+            static int16_t pre[40], tr[200];
+            hl_seq_t q;
+            haptic_lab_seq(idx, &q);
+            if (!haptic_present() || !motion_trace(pre, 40)) { snprintf(reply, reply_n, "{\"ok\":false}"); return false; }
+            haptic_play_seq(&q, hl_preset(idx)->name);
+            motion_trace(tr, 200);   // 400 ms from the start
+            int mean = 0, sd = 0;
+            for (int i = 0; i < 40; i++) mean += pre[i];
+            mean /= 40;
+            for (int i = 0; i < 40; i++) sd += abs(pre[i] - mean);
+            sd /= 40;
+            int thr = sd * 3 > 8 ? sd * 3 : 8, peak = 0, settle = 0;
+            for (int i = 0; i < 200; i++) {
+                int d = abs(tr[i] - mean);
+                if (d > peak) peak = d;
+                if (d > thr) settle = (i + 1) * 2;
+            }
+            snprintf(reply, reply_n, "{\"ok\":true,\"name\":\"%s\",\"ms\":%d,\"peak_mg\":%d,\"still_mg\":%d,\"settle_ms\":%d}",
+                     hl_preset(idx)->name, hl_seq_ms(&q), peak, sd, settle);
+            return true;
+        }
+    }
     snprintf(reply, reply_n, "{\"ok\":false,\"error\":\"unknown command\"}");
     return false;
 }

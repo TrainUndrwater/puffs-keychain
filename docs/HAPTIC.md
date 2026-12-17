@@ -43,7 +43,7 @@ Puffs can buzz. The motor is SparkFun's Qwiic Haptic Driver (ROB-17590): a DA728
 - `firmware/main/haptic_logic.c` holds the pure parts: the datasheet's register formulas, the pattern table and the pin list. The host tests check these.
 - `firmware/main/haptic.c` finds the chip once at boot, sets it up for this motor, and plays patterns from a small task.
 - Patterns are streamed in DRO mode: each step writes a level to `OVERRIDE_VAL` and waits.
-- Frequency tracking is off, as SparkFun advises: a squeezed motor can't find resonance and the chip stops with a fault.
+- Frequency tracking is on (TOP_CFG1 0x18) since 16 Dec: the motor is held firm. Active acceleration was tried and left off: every pattern ended with E_WARNING (0x20). SparkFun advises it off for a squeezed motor, which can't find resonance and faults. A pattern with a crisp stop plays with the chip's RAPID_STOP_EN on (0x1A), then the config goes back to 0x18.
 - Settings for the G1040003D are SparkFun's tested values:
   - 2.106 V nominal and 2.26 V peak
   - 165 mA max current (IMAX 19)

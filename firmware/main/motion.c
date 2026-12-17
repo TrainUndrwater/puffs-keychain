@@ -103,6 +103,17 @@ int motion_vibe_mg(int ms)
     return var > 0 ? (int)(sqrt(var) + 0.5) : 0;
 }
 
+int motion_trace(int16_t *mg, int n)
+{
+    if (!s_dev) return 0;
+    for (int i = 0; i < n; i++) {
+        float g[3];
+        mg[i] = read_accel(g) ? (int16_t)(sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]) * 1000.0f) : (i ? mg[i - 1] : 1000);
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+    return n;
+}
+
 static float angle_deg(const float a[3], const float b[3])
 {
     float dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];

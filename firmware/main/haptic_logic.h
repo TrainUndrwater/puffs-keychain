@@ -29,11 +29,15 @@
 #define DA_MODE_INACTIVE 0
 #define DA_MODE_DRO      1      // direct register override: we stream OVERRIDE_VAL
 
-// TOP_CFG1 = LRA, back-EMF sensing on, frequency tracking, active acceleration, rapid stop and
-// amplitude PID off. SparkFun's guide turns tracking off: a squeezed board can't find resonance
-// and the chip stops with a fault. Without tracking, acceleration and rapid stop aren't allowed
-// (datasheet 5.6.3), and OVERRIDE_VAL 0..0x7F is 0..100 % of ACTUATOR_ABSMAX.
-#define DA_TOP_CFG1_VAL  0x10
+// TOP_CFG1 (bits, Linux da7280.c: 0 AMP_PID, 1 RAPID_STOP, 2 ACCELERATION, 3 FREQ_TRACK, 4 BEMF_SENSE,
+// 5 ACTUATOR_TYPE 0 = LRA). The owner, 16 Dec 6:35 PM: the motor is held firm, so frequency tracking
+// is on (SparkFun's guide had it off for a squeezed board, which can't find resonance and faults),
+// and with it the chip's own rapid stop, which a pattern asking for a crisp stop turns on for its
+// length (haptic.c). Active acceleration (0x04) was tried the same evening: every pattern ended
+// with E_WARNING (0x20, the drive limit), so it stays off and OVERRIDE_VAL keeps its signed range
+// of ACTUATOR_ABSMAX. Amplitude PID stays off: the datasheet (5.7.4) says LRAs don't need it.
+#define DA_TOP_CFG1_VAL  0x18
+#define DA_CFG1_RAPID_STOP 0x02
 
 typedef struct {
     float nom_vrms;     // ACTUATOR_NOMMAX

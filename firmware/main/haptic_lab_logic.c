@@ -6,8 +6,8 @@
 // (strength 0-127, ms), 0 = pause. Silent switch matches HAPTIC_SILENT_ON in haptic_logic.c.
 static const hl_preset_t PRESETS[] = {
     { "Silent switch", "Like an iPhone's ring switch", true, 3, { { 127, 25 }, { 0, 70 }, { 127, 25 } } },
-    { "Click", "One sharp tick", true, 1, { { 127, 12 } } },
-    { "Tap", "One soft tick", false, 1, { { 110, 20 } } },
+    { "Click", "One sharp hit", true, 1, { { 127, 10 } } },   // owner 6:37 PM: Click and Tap felt the same
+    { "Tap", "A soft, round tap", true, 1, { { 76, 35 } } },
     { "Double tap", "Two quick taps", false, 3, { { 110, 20 }, { 0, 60 }, { 110, 20 } } },
     { "Success", "Rising da-DUM", false, 3, { { 70, 25 }, { 0, 60 }, { 127, 35 } } },
     { "Failure", "Three even knocks", false, 5, { { 127, 30 }, { 0, 50 }, { 127, 30 }, { 0, 50 }, { 127, 30 } } },

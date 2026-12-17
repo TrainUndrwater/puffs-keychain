@@ -85,7 +85,7 @@ class HapticLogic(unittest.TestCase):
         seq = [(r.reg, r.val) for r in regs[:n]]
         d = dict(seq)
         self.assertEqual(seq[0], (0x22, 0))                     # inactive first
-        self.assertEqual(d[0x13], 0x10)                         # LRA, no tracking/accel/rapid stop
+        self.assertEqual(d[0x13], 0x18)                         # LRA, BEMF, tracking; rapid stop per pattern; no accel (E_WARNING) or PID
         self.assertEqual((d[0x0C], d[0x0D], d[0x0E]), (0x5A, 96, 19))
         self.assertEqual((d[0x0F], d[0x10]), (0, 197))
         self.assertEqual((d[0x0A] << 7) | d[0x0B], 4412)
@@ -296,7 +296,8 @@ class HapticLab(unittest.TestCase):
         def raw(name):
             _, p = self.preset(name)
             return [(s.level, s.ms) for s in p.contents.s[:p.contents.n]]
-        self.assertEqual(raw("Click"), [(127, 12)])
+        self.assertEqual(raw("Click"), [(127, 10)])                # one sharp hit (owner 6:37 PM)
+        self.assertEqual(raw("Tap"), [(76, 35)])                   # softer and rounder: not Click again
         self.assertEqual(raw("Double tap"), [(110, 20), (0, 60), (110, 20)])
         self.assertEqual(raw("Heartbeat"), [(127, 25), (0, 90), (80, 25), (0, 400), (127, 25), (0, 90), (80, 25)])
         self.assertEqual(raw("Down"), list(reversed(raw("Up"))))
@@ -519,6 +520,15 @@ class HapticLabApp(unittest.TestCase):
         back = back[:back.index("\n}\n")]
         self.assertIn("lv_anim_set_duration(&a, 250);", back)   # the library slides off over the drawer
         self.assertNotIn("go(s_apps", back)
+
+    def test_crisp_stop_is_the_chips(self):
+        src = (FW / "haptic.c").read_text()
+        play = src[src.index("static void play_seq"):]
+        play = play[:play.index("\n}\n")]
+        self.assertIn("wr(DA_TOP_CFG1, DA_TOP_CFG1_VAL | DA_CFG1_RAPID_STOP);", play)
+        self.assertIn("if (crisp) wr(DA_TOP_CFG1, DA_TOP_CFG1_VAL);", play)
+        self.assertIn("return level <= 0 ? 0 :", src)               # no reverse drive any more
+        self.assertIn("#define DA_CFG1_RAPID_STOP 0x02", (FW / "haptic_logic.h").read_text())
 
     def test_back_chevron_and_swipe(self):
         lab = (FW / "haptic_lab.c").read_text()

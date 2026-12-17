@@ -55,18 +55,20 @@ static void drive_off(void)
     wr(DA_TOP_CTL1, DA_MODE_INACTIVE);
 }
 
-// One step list (the firmware's patterns and the Haptics lab's alike). Levels are signed: TOP_CFG1
-// has acceleration off, so OVERRIDE_VAL is two's complement and a negative step drives the mass
-// back (the lab's crisp stop). Every level goes through the strength setting.
+// One step list (the firmware's patterns and the Haptics lab's alike). Every level goes through
+// the strength setting. A negative step marks a crisp stop (hl_add_brake): the chip's own rapid
+// stop does the braking now (owner, 16 Dec 6:35 PM), so the step drives nothing and the pattern
+// plays with RAPID_STOP_EN on.
 static uint8_t drive_val(int level)
 {
-    int v = level < 0 ? -(int)haptic_scale((uint8_t)(-level > 127 ? 127 : -level), s_strength)
-                      : (int)haptic_scale((uint8_t)(level > 127 ? 127 : level), s_strength);
-    return (uint8_t)(int8_t)v;
+    return level <= 0 ? 0 : haptic_scale((uint8_t)(level > 127 ? 127 : level), s_strength);
 }
 static void play_seq(const hl_seq_t *q, const char *name)
 {
     if (!q->n) return;
+    bool crisp = false;
+    for (int i = 0; i < q->n; i++) crisp |= q->s[i].level < 0;
+    if (crisp) wr(DA_TOP_CFG1, DA_TOP_CFG1_VAL | DA_CFG1_RAPID_STOP);   // set while inactive
     wr(DA_IRQ_EVENT1, 0xFF);   // start clean, so a fault seen after belongs to this pattern
     // datasheet 5.6.5.2: OVERRIDE_VAL first, then DRO mode (output starts ~0.75 ms later)
     wr(DA_TOP_CTL2, drive_val(q->s[0].level));
@@ -77,6 +79,7 @@ static void play_seq(const hl_seq_t *q, const char *name)
         if (uxQueueMessagesWaiting(s_q)) break;   // a newer pattern cuts this one short
     }
     drive_off();
+    if (crisp) wr(DA_TOP_CFG1, DA_TOP_CFG1_VAL);   // at rest the config is always the plain one
     uint8_t ev = rd(DA_IRQ_EVENT1);
     s_played++;
     if (ev & DA_FAULT_MASK) {
