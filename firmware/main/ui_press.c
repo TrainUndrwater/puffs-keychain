@@ -1,4 +1,5 @@
 #include "ui_press.h"
+#include "sdkconfig.h"
 #include "esp_heap_caps.h"
 
 #define PRESS_IN   220   // of 256: 86%
@@ -122,7 +123,9 @@ static void press_cb(lv_event_t *e)
     int32_t now = press_now(o);
     if (now <= 0) now = 256;
     if (lv_event_get_code(e) == LV_EVENT_CLICKED) {   // a real tap, not a scroll or drag
+#if CONFIG_PUFFS_TAP_CLICK   // off (16 Dec 9:57 PM): Haptics presets broke both times it was on
         if (!lv_obj_has_flag(o, UI_PRESS_OWN_HAPTIC)) ui_haptic_tap();   // controls with their own buzz skip it
+#endif
         return;
     }
     if (lv_event_get_code(e) == LV_EVENT_PRESSED) {

@@ -165,6 +165,13 @@ menu "Puffs keychain recorder"
         config PUFFS_SCREEN_TIMEOUT_SEC
             int "Doze after this many idle seconds: sleeping critter, dimmed screen (0 = never)"
             default 60
+        config PUFFS_TAP_CLICK
+            bool "Every ui_press control Clicks when tapped (buzz and tick)"
+            default n
+            help
+                Off since 16 Dec 9:57 PM: both times it was on, Haptics presets played wrong.
+                It comes back only with a behavioural test proving each Haptics row plays its
+                own step list unchanged with it on.
         config PUFFS_SLEEP_BRIGHTNESS
             int "Brightness while dozing (percent of the slider)"
             default 75
