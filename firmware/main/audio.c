@@ -675,7 +675,7 @@ static int click_render(int16_t **out, float gain)
                    + 0.3f * sinf(2 * (float)M_PI * 3100 * t) * expf(-t / 0.0007f)
                    + 0.1f * sinf(2 * (float)M_PI * 450 * t) * expf(-t / 0.0030f);
         float env = fminf(1.0f, t / 0.0001f);
-        buf[lead + i] = (int16_t)(wood * env * 0.175f * gain * 32767);   // clack, half as loud (owner, 16 Dec 10:07 PM)
+        buf[lead + i] = (int16_t)(wood * env * 0.35f * gain * 32767);   // clack; quieter with Click volume (codec gain, not smaller samples: at half size it vanished, 10:15 PM)
     }
     *out = buf;
     return n;
@@ -704,6 +704,25 @@ const char *audio_chime_name(int style)
 {
     return style == 1 ? "Bubble (louder)" : style == 2 ? "Beep" : style == 3 ? "Bubble" : style == 4 ? "Marimba" :
            style == 5 ? "Glass bell" : style == 6 ? "Breath" : "Kalimba";
+}
+// Click volume, set in the Haptics app (owner, 16 Dec 10:15 PM): the speaker's gain for the ticks, as a
+// share of the volume setting. The samples stay full size: halving them made the clack vanish twice.
+static int s_click_vol = -1;
+int audio_click_volume(void)
+{
+    if (s_click_vol < 0) {
+        uint8_t v = 100;
+        nvs_handle_t h;
+        if (nvs_open("puffs", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "click_vol", &v); nvs_close(h); }
+        s_click_vol = v > 100 ? 100 : v;
+    }
+    return s_click_vol;
+}
+void audio_set_click_volume(int pct)
+{
+    s_click_vol = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+    nvs_handle_t h;
+    if (nvs_open("puffs", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "click_vol", (uint8_t)s_click_vol); nvs_commit(h); nvs_close(h); }
 }
 int audio_chime_style(void)
 {
@@ -776,7 +795,8 @@ static void chime_task(void *arg)
         int n = s_chime_n[v];
         if (!n) continue;
         if (xQueuePeek(s_chime_q, &msg, 0) == pdTRUE) continue;   // another chime right behind it: play only that one
-        esp_codec_dev_set_out_vol(s_spk, audio_volume());
+        if (IS_TICK(v) && audio_click_volume() == 0) continue;   // Click volume off
+        esp_codec_dev_set_out_vol(s_spk, IS_TICK(v) ? audio_volume() * audio_click_volume() / 100 : audio_volume());
         esp_codec_dev_set_out_mute(s_spk, false);
         if (IS_TICK(v)) chime_silence(click_warm() ? CLICK_WARM_LEAD_MS : CLICK_LEAD_MS);
         if (!IS_TICK(v)) {   // the tick is no chime: it neither counts as one nor keeps the mic waiting

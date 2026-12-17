@@ -95,7 +95,7 @@ class HapticFeatures(unittest.TestCase):
             "if (!s_spk || audio_incognito() || s_spk_held || !s_chime_q) return false;")
         has(self, HAP, '!strcmp(name, HL_CLICK)) && (s_chip & HAPTIC_CHIP_CLICK) && audio_click_at(tap)')
         has(self, LAB, '"Click sound"')
-        has(self, audio, "#define CLICK_LEAD_MS 250", "wood * env * 0.175f * gain * 32767);   // clack, half as loud", "void audio_click_warm(void)")   # 7:22/7:37 PM: audible
+        has(self, audio, "#define CLICK_LEAD_MS 250", "wood * env * 0.35f * gain * 32767);   // clack", "void audio_click_warm(void)")   # 7:22/7:37 PM: audible
         has(self, LAB, "void hlab_shown(void) { audio_click_warm();")
 
     def test_sonos_volume_up_down(self):   # 7:39 PM: Up as the volume goes up, Down as it goes down
@@ -135,6 +135,10 @@ class HapticFeatures(unittest.TestCase):
 
     def test_purr_on_off(self):   # 10:09 PM
         has(self, LOGIC, '{ "Purr on", "Swells and fades", false, 30,', '{ "Purr off", "Fades and swells", false, 30,', '{ "Purr, quick", "Low, then a late swell", false, 15,')
+
+    def test_click_volume_setting(self):   # 10:15 PM: a Click volume slider; gain, not smaller samples
+        has(self, LAB, 'slider(pg, "Click volume", &s_click_vol_ui, 0, 100, " %", click_vol_changed);', "click_vol_slider(pg);")
+        has(self, (FW / "audio.c").read_text(), "audio_volume() * audio_click_volume() / 100", '"click_vol"')
 
 
 if __name__ == "__main__":

@@ -326,6 +326,7 @@ static void chip_card(lv_obj_t *pg, const char *name, const char *sub, int bit)
     lv_obj_set_user_data(c, sw);
     lv_obj_add_event_cb(c, chip_cb, LV_EVENT_CLICKED, (void *)(intptr_t)bit);
 }
+static void click_vol_slider(lv_obj_t *pg);
 static void chip_section(lv_obj_t *pg)
 {
     lv_obj_t *r = row(pg, 44);
@@ -341,6 +342,7 @@ static void chip_section(lv_obj_t *pg)
     chip_card(pg, "Kick start", "Overdrive at each pulse's start", HAPTIC_CHIP_KICK);
     chip_card(pg, "Smooth drive", "A sine wave; no tracking or crisp stop", HAPTIC_CHIP_SMOOTH);
     chip_card(pg, "Click sound", "A tiny tick with Click (not in Silent)", HAPTIC_CHIP_CLICK);
+    click_vol_slider(pg);
     card(pg, "Sharpness", "In Edit and Make your own");
 }
 
@@ -561,6 +563,22 @@ static void build_feel(lv_obj_t *pg)
 // Sharpness (owner, 16 Dec 6:39 PM): soft on the left, crisp on the right, read as the drive
 // frequency; the middle is the motor's own resonance, where the chip tracks and brakes
 static int sharp_hz(int v) { return hl_sharp_hz(v - HL_SHARP_MID, haptic_resonance_hz()); }
+// Click volume (owner, 16 Dec 10:15 PM): the clack's loudness, previewed with a Click as it changes
+static int s_click_vol_ui;
+static void click_vol_changed(void)
+{
+    audio_set_click_volume(s_click_vol_ui);
+    int i = hl_preset_find(HL_CLICK);
+    if (i < 0 || haptic_busy()) return;
+    hl_seq_t q;
+    haptic_lab_seq(i, &q);
+    play(&q, HL_CLICK);
+}
+static void click_vol_slider(lv_obj_t *pg)
+{
+    s_click_vol_ui = audio_click_volume();
+    slider(pg, "Click volume", &s_click_vol_ui, 0, 100, " %", click_vol_changed);
+}
 static void sharp_slider(lv_obj_t *pg, int *v, void (*changed)(void))
 {
     slider(pg, "Sharpness", v, 0, 100, " Hz", changed)->disp = sharp_hz;
