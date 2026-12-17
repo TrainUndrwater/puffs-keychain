@@ -34,6 +34,9 @@ typedef struct {
     hl_step_t s[HL_PRESET_STEPS];
 } hl_preset_t;
 
+int hl_app_count(void);
+const char *hl_app_name(int a);
+int hl_app_preset(int a, int k);
 #define HL_SILENT 0                   // preset 0 is the real Silent switch buzz (HAPTIC_SILENT_ON)
 int hl_preset_count(void);
 const hl_preset_t *hl_preset(int i);  // NULL out of range

@@ -5,7 +5,9 @@
 
 // (strength 0-127, ms), 0 = pause. Silent switch matches HAPTIC_SILENT_ON in haptic_logic.c.
 static const hl_preset_t PRESETS[] = {
-    { "Silent switch", "Like an iPhone's ring switch", true, 3, { { 127, 25 }, { 0, 70 }, { 127, 25 } } },
+    // owner 8:07 PM: Silent on/off as a push-to-open cabinet latch: pushed in (a click), it springs
+    // back out (another). On = the door opening: firm in, light out. Off = the reverse.
+    { "Silent on", "Push in, springs out", true, 3, { { 110, HL_CLICK_MS }, { 0, 110 }, { 60, HL_CLICK_MS } } },
     // owner 7:25 PM: Click shorter still, about one cycle at resonance (HL_CLICK_MS, the one step
     // allowed under HL_MIN_STEP_MS); Tap, Double tap, Failure and Retry gone; Start is click click;
     // Up and Down ramp from soft to a clearly stronger end; Notification is now Error
@@ -28,7 +30,31 @@ static const hl_preset_t PRESETS[] = {
     // list, so the saved tunes (one per preset, in order) stay with their presets.
     { "Silent, three", "Three short, clean buzzes", true, 5,
       { { 127, 12 }, { 0, 45 }, { 127, 12 }, { 0, 45 }, { 127, 12 } } },   // 7:46 PM: more staccato
+    // 8:07 PM, the rest of the haptics by app. Appended, so saved tunes keep their place.
+    { "Silent off", "Pushed shut, latches", true, 3, { { 60, HL_CLICK_MS }, { 0, 110 }, { 110, HL_CLICK_MS } } },
+    { "Pal wheel", "Tick, tick, tick, slowing", true, 5,   // the pals switcher's ticks (ui_micro_ticks)
+      { { HL_CLICK_LV, HL_CLICK_MS }, { 0, 70 }, { HL_CLICK_LV, HL_CLICK_MS }, { 0, 110 }, { HL_CLICK_LV, HL_CLICK_MS } } },
+    { "Text tick", "Each new line of the reply", true, 1, { { 60, HL_CLICK_MS } } },
+    { "Thinking", "A faint, broken heartbeat", false, 7,
+      { { 18, 25 }, { 26, 25 }, { 18, 25 }, { 0, 140 }, { 14, 25 }, { 20, 25 }, { 14, 25 } } },
 };
+
+// The library's sections, by app (owner, 16 Dec 8:07 PM), in the order shown
+static const struct { const char *app, *names[6]; } APPS[] = {
+    { "EVERYDAY TAPS", { "Click", "Start", "Stop", "Success", "Error" } },
+    { "SILENT", { "Silent on", "Silent off", "Silent, three" } },
+    { "PALS", { "Pal wheel" } },
+    { "SONOS", { "Up", "Down" } },
+    { "CHAT", { "Text tick", "Thinking" } },
+    { "MORE", { "Heartbeat", "Purr", "Long" } },
+};
+int hl_app_count(void) { return (int)(sizeof(APPS) / sizeof(APPS[0])); }
+const char *hl_app_name(int a) { return a >= 0 && a < hl_app_count() ? APPS[a].app : NULL; }
+int hl_app_preset(int a, int k)   // the k-th preset of app a, -1 past the end
+{
+    if (a < 0 || a >= hl_app_count() || k < 0 || k >= 6 || !APPS[a].names[k]) return -1;
+    return hl_preset_find(APPS[a].names[k]);
+}
 #define NP ((int)(sizeof(PRESETS) / sizeof(PRESETS[0])))
 
 int hl_preset_count(void) { return NP; }

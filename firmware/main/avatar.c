@@ -8,6 +8,7 @@
 #include <string.h>
 #include "bsp/esp-bsp.h"
 #include "audio.h"
+#include "haptic.h"
 #include "sprites.h"
 #include "nav.h"
 #include "esp_random.h"
@@ -731,8 +732,13 @@ LV_FONT_DECLARE(inter_regular_22);
 
 static void dot_bob(void *o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
 // Apple's typing indicator, as in the chat: the dots bounce one after another, only while shown
+// While the pal thinks (the typing dots), a faint broken heartbeat every 1.8 s (owner, 16 Dec 8:07 PM)
+static lv_timer_t *s_think_t;
+static void think_beat(lv_timer_t *t) { (void)t; if (!haptic_busy()) ui_micro_buzz("Thinking", false); }
 static void talk_dots(bool on)
 {
+    if (on && !s_think_t) s_think_t = lv_timer_create(think_beat, 1800, NULL);
+    if (s_think_t) { if (on) { lv_timer_reset(s_think_t); lv_timer_resume(s_think_t); } else lv_timer_pause(s_think_t); }
     for (int i = 0; i < 3; i++) {
         lv_obj_t *d = lv_obj_get_child(s_talk_bubble, i);
         lv_anim_delete(d, dot_bob);
@@ -854,6 +860,7 @@ static char s_say[SAY_MAX];
 static size_t s_say_len, s_say_shown;
 static uint16_t s_say_end[SAY_WORDS];   // where each queued word ends in s_say
 static uint16_t s_say_gap[SAY_WORDS];   // ms before that word shows
+static uint8_t s_say_first[SAY_WORDS / 8];   // bit set: that word starts a sentence (a Text tick, 8:07 PM)
 static int s_say_n, s_say_i;
 static int64_t s_say_due;
 static lv_timer_t *s_say_timer;
@@ -872,6 +879,7 @@ static void say_tick(lv_timer_t *tm)
     int64_t now = esp_timer_get_time() / 1000;
     bool changed = false;
     while (s_say_i < s_say_n && now >= s_say_due) {
+        if (s_say_first[s_say_i / 8] & (1 << (s_say_i % 8))) ui_micro_buzz("Text tick", false);   // a new line of the reply
         s_say_shown = s_say_end[s_say_i++];
         changed = true;
         if (s_say_i < s_say_n) s_say_due += s_say_gap[s_say_i];
@@ -924,6 +932,8 @@ void avatar_talk_say(const char *sentence, int ms)
         if (s_say[i] != ' ' && (i + 1 == s_say_len || s_say[i + 1] == ' ')) {
             s_say_end[s_say_n] = (uint16_t)(i + 1);
             s_say_gap[s_say_n] = (uint16_t)(s_say_n == first ? 0 : per);
+            if (s_say_n == first) s_say_first[s_say_n / 8] |= 1 << (s_say_n % 8);
+            else s_say_first[s_say_n / 8] &= ~(1 << (s_say_n % 8));
             s_say_n++;
         }
     if (s_say_n == SAY_WORDS && s_say_end[SAY_WORDS - 1] < s_say_len) s_say_end[SAY_WORDS - 1] = (uint16_t)s_say_len;

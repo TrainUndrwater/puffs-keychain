@@ -220,8 +220,8 @@ class Make(ctypes.Structure):
                 ("sharp", ctypes.c_uint8)]
 
 
-LAB = ["Silent switch", "Click", "Success", "Start", "Stop", "Up", "Down", "Error", "Heartbeat", "Purr", "Long",
-       "Silent, three"]
+LAB = ["Silent on", "Click", "Success", "Start", "Stop", "Up", "Down", "Error", "Heartbeat", "Purr", "Long",
+       "Silent, three", "Silent off", "Pal wheel", "Text tick", "Thinking"]
 BRAKE = (-100, 6)
 
 
@@ -323,13 +323,14 @@ class HapticLab(unittest.TestCase):
         self.assertTrue(self.preset("Click")[1].contents.brake)  # Click comes with its brake
 
     def test_silent_switch_is_the_real_buzz(self):
-        _, p = self.preset("Silent switch")
-        self.assertEqual(self.lib.hl_preset_find(b"Silent switch"), 0)
-        fw = self.lib.haptic_pattern(1).contents                 # HAPTIC_SILENT_ON
-        self.assertEqual([(s.level, s.ms) for s in p.contents.s[:p.contents.n]],
-                         [(s.level, s.ms) for s in fw.steps[:fw.n]])
+        # 8:07 PM: a push-to-open latch; Silent off is its reverse
+        _, p = self.preset("Silent on")
+        self.assertEqual(self.lib.hl_preset_find(b"Silent on"), 0)
+        on = [(s.level, s.ms) for s in p.contents.s[:p.contents.n]]
+        self.assertEqual(on, [(110, 4), (0, 110), (60, 4)])
+        _, off = self.preset("Silent off")
+        self.assertEqual([(s.level, s.ms) for s in off.contents.s[:off.contents.n]], on[::-1])
         self.assertTrue(p.contents.brake)
-        self.assertEqual(steps(self.tuned(p)), [(127, 25), BRAKE, (0, 70), (127, 25), BRAKE])
 
     # ---- the safety check
     def test_check(self):

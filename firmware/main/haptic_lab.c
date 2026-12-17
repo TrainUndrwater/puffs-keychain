@@ -349,9 +349,30 @@ static void build_library(lv_obj_t *pg)
     lv_obj_t *r = row(pg, 30);
     lv_obj_center(text(r, &inter_semibold_16, C_ORANGE, "EXPERIMENTAL \xE2\x80\xA2 TAP A ROW TO FEEL IT"));
     lv_obj_set_style_margin_bottom(r, 12, 0);
-    int n = hl_preset_count();
-    for (int i = 0; i < n + s_mine_n; i++) {
-        int item = i < n ? i : MINE_BASE + i - n;
+    // by app (owner, 16 Dec 8:07 PM): each section's presets, then any not in one, then yours
+    int n = hl_preset_count(), order[64], m = 0;
+    bool listed[32] = { 0 };
+    int head_at[16], heads = 0;
+    for (int a = 0; a < hl_app_count() && heads < 16; a++) {
+        head_at[heads++] = m;
+        for (int k = 0, p; (p = hl_app_preset(a, k)) >= 0; k++)
+            if (p < 32 && !listed[p]) { listed[p] = true; order[m++] = p; }
+    }
+    int others = m;
+    for (int i = 0; i < n && i < 32; i++) if (!listed[i]) order[m++] = i;
+    int mine_at = m;
+    for (int i = 0; i < s_mine_n && m < 64; i++) order[m++] = MINE_BASE + i;
+    for (int j = 0, h = 0; j < m; j++) {
+        int item = order[j];
+        const char *head = NULL;
+        while (h < heads && head_at[h] == j) head = hl_app_name(h++);
+        if (j == mine_at && s_mine_n) head = "YOURS";
+        else if (j == others && others < mine_at) head = "OTHERS";
+        if (head) {
+            lv_obj_t *hr = row(pg, 34);
+            lv_obj_t *t = text(hr, &inter_semibold_16, C_DOT, head);
+            lv_obj_align(t, LV_ALIGN_BOTTOM_LEFT, 22, 0);
+        }
         char name[24], sub[64];
         item_name(item, name, sizeof(name));
         if (is_mine(item)) {
@@ -595,7 +616,7 @@ static void edit_save_cb(lv_event_t *e)
     hl_seq_t q;
     haptic_lab_seq(s_item, &q);
     log_it(p->name, &q, reset ? "reset" : "updated");
-    nav_toast(reset ? "Back to the default" : s_item == HL_SILENT ? "Silent switch updated" : "Updated");
+    nav_toast(reset ? "Back to the default" : s_item == HL_SILENT ? "Silent on updated" : "Updated");
     show_dir(reset ? PG_EDIT : PG_FEEL, reset ? 0 : -1);   // Reset: the sliders go back; Update: back to the preset
 }
 

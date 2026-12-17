@@ -263,7 +263,7 @@ static hl_tune_t s_tune[32];
 // Saved tunes are one per preset, in preset order. "hl_tune3" since the 7:25 PM cleanup; the older
 // blobs used this order, so a tune is carried to its preset by name, and those of deleted presets
 // (and Click's and Start's, which are new patterns now) are dropped.
-static const char *const OLD_ORDER[] = { "Silent switch", NULL /* Click */, NULL /* Tap */, NULL /* Double tap */,
+static const char *const OLD_ORDER[] = { "Silent on", NULL /* Click */, NULL /* Tap */, NULL /* Double tap */,
     "Success", NULL /* Failure */, NULL /* Retry */, NULL /* Start */, "Stop", NULL /* Up */, NULL /* Down */,
     "Error" /* was Notification */, "Heartbeat", "Purr", "Long" };
 static void tune_from_old(int old, hl_tune_t t)
@@ -365,6 +365,11 @@ static void haptic_task(void *arg)
                 haptic_lab_seq(HL_SILENT, &q);
                 if (hl_check(&q)) play(haptic_pattern(id));
                 else play_seq(&q, "silent_on");
+            } else if (id == HAPTIC_SILENT_OFF && hl_preset_find("Silent off") >= 0) {
+                hl_seq_t q;   // the latch's reverse, as tuned in the Haptics app (owner, 16 Dec 8:07 PM)
+                haptic_lab_seq(hl_preset_find("Silent off"), &q);
+                if (hl_check(&q)) play(haptic_pattern(id));
+                else play_seq(&q, "silent_off");
             } else {
                 const haptic_pattern_t *p = haptic_pattern(id);
                 if (p) play(p);

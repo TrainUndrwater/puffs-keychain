@@ -37,7 +37,8 @@ class HapticFeatures(unittest.TestCase):
         has(self, LAB, '"Reset", edit_save_cb', '"Update", edit_save_cb', "haptic_lab_set_tune(s_item, reset ? NULL : &s_edit);")
 
     def test_silent_switch_preset_drives_the_toggle(self):   # crisp by default
-        has(self, LOGIC, '{ "Silent switch", "Like an iPhone\'s ring switch", true,')
+        has(self, LOGIC, '{ "Silent on", "Push in, springs out", true,', '{ "Silent off", "Pushed shut, latches", true,')
+        has(self, HAP, 'haptic_lab_seq(hl_preset_find("Silent off"), &q);')
         has(self, HAP, "haptic_lab_seq(HL_SILENT, &q);")
 
     def test_bell_with_slash(self):   # 6:17 PM; bolder + 4 px left 6:23 PM; rings once; home static
@@ -110,6 +111,13 @@ class HapticFeatures(unittest.TestCase):
         nav = (FW / "nav.c").read_text()
         has(self, nav, "if (s_pal_go) ui_micro_ticks(3);", "audio_click_warm();   // the ticks after a swipe")
         has(self, (FW / "ui_micro.c").read_text(), "void ui_micro_ticks(int n)", 'haptic_play_seq(&q, "Click");')
+
+    def test_haptics_by_app(self):   # 8:07 PM: library sections by app; chat ticks and thinking beat
+        has(self, LOGIC, '{ "EVERYDAY TAPS",', '{ "SILENT",', '{ "PALS",', '{ "SONOS",', '{ "CHAT",',
+            '{ "Text tick", "Each new line of the reply"', '{ "Thinking", "A faint, broken heartbeat"', '{ "Pal wheel",')
+        has(self, LAB, "hl_app_preset(a, k)")
+        av = (FW / "avatar.c").read_text()
+        has(self, av, 'ui_micro_buzz("Text tick", false);', 'ui_micro_buzz("Thinking", false);')
 
 
 if __name__ == "__main__":
