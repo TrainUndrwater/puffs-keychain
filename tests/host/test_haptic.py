@@ -192,7 +192,7 @@ class HapticWiring(unittest.TestCase):
         t = (FW / "test.c").read_text()
         for c in ('"haptic info"', '"haptic play %23s"', '"haptic vibe %23s"', '"haptic strength %d"'):
             self.assertIn(c, t)
-        self.assertIn("reply[256]", (FW / "sync.c").read_text())   # "haptic info" fits
+        self.assertIn("reply[512]", (FW / "sync.c").read_text())   # "haptic info" fits (512 since 462c535)
 
 
 # ---------------------------------------------------------------- the Haptics lab (haptic_lab_logic.c)
