@@ -103,6 +103,57 @@ class Timing(unittest.TestCase):
         self.assertTrue(all(L.ma_retract(t) >= L.ma_retract(t + 1) for t in range(200)))
 
 
+class TallerThickerBars(unittest.TestCase):
+    """Person, 17 Dec 7:05 PM, on the bare arc (#10): "Equalizer lines should be taller and thicker,
+    they're kind of hard to see right now. But I like this direction a lot." Bars 1.5x wider (5 -> 7.5
+    px), quiet bars a 14 px line (was a 6 px dot), loud ones up to ~39 px (was 28), and none ever
+    reaching the status row (the % and the orange badge, y 40..88) on home."""
+    S = src("sprites.c")
+
+    def d(self, name):
+        return float(re.search(rf"#define {name}\s+\(?([-\d.]+)", self.S).group(1))
+
+    def bars(self, span, loud):
+        """The bars as voice_draw places them: (inner end x, y, outer end x, y, length) each."""
+        R = 233 - self.d("V_INSET")
+        band, edge, r = self.d("V_BAND"), self.d("V_BAR_EDGE"), self.d("V_BAR_W") / 2
+        ri, rm = R - band, R - band / 2
+        maxhl, minhl = band / 2 - r - edge, self.d("V_BAR_MIN") / 2 - r
+        hl = maxhl if loud else minhl
+        out = []
+        for i in range(25):
+            a = math.pi / 2 + (math.radians(108) / 2 - math.radians(108) * i / 24) * span
+            ca, sa = math.cos(a), math.sin(a)
+            rlo, rhi = ri + r + edge, R - r - edge
+            if abs(rlo * ca) < self.d("V_ROW_HALF") and sa > 0.1:
+                rlo = max(rlo, (233 - self.d("V_ROW_Y") + r) / sa)
+            r0, r1 = max(rm - hl, rlo), min(rm + hl, rhi)
+            out.append((233 + r0 * ca, 233 - r0 * sa, 233 + r1 * ca, 233 - r1 * sa, r1 - r0 + 2 * r))
+        return out
+
+    def test_thicker(self):
+        self.assertEqual(self.d("V_BAR_W"), 7.5)                           # was 5
+        self.assertIn("float bar_r = V_BAR_W / 2.0f;", self.S)
+        gap = math.radians(108) / 24 * (233 - self.d("V_BAND")) - self.d("V_BAR_W")
+        self.assertGreater(gap, 6)                                         # still a clear gap between bars
+
+    def test_taller(self):
+        quiet = self.bars(1, False)
+        self.assertTrue(all(b[4] >= 13.5 for b in quiet))                  # quiet: a 14 px line (was a 6 px dot)
+        loud = max(b[4] for b in self.bars(1, True))
+        self.assertGreaterEqual(loud, 38)                                  # loud: ~39 px (was 28)
+        self.assertIn("float minhl = V_BAR_MIN / 2.0f - bar_r;", self.S)
+
+    def test_never_over_the_status_row(self):
+        r = self.d("V_BAR_W") / 2
+        for span in (0.5, 1.0, 1.07):
+            for x0, y0, x1, y1, _ in self.bars(span, True):
+                if 233 - 65 - r <= x0 <= 233 + 65 + r:                      # over the % and the badge
+                    self.assertLessEqual(y0 + r, 40.01, (span, x0, y0))
+                self.assertGreaterEqual(y1 - r, -0.01)                     # and inside the glass at the top
+                self.assertLessEqual(math.hypot(x1 - 233, y1 - 233) + r, 233.01)
+
+
 class Wiring(unittest.TestCase):
     def test_added_from_the_bridge(self):
         t, m = src("talk.c"), src("main.c")
