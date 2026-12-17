@@ -362,7 +362,7 @@ class BarShadows(unittest.TestCase):
         d = d[:d.index("\n}\n")]
         self.assertNotIn("pass", d)
         self.assertNotIn("V_BAR_SH", src)
-        self.assertIn("vdisc(t, cx + rr * ca, cy - rr * sa, bar_r, purple);", d)
+        self.assertIn("vdisc(t, cx + r * ca, cy - r * sa, bar_r, purple);", d)
 
     def test_no_arc_shadow_any_more(self):
         src = (ROOT / "firmware/main/sprites.c").read_text()

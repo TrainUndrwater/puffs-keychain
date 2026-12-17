@@ -338,11 +338,16 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 // 12 o'clock when it stops (~200 ms). V_BAND stays as the strip the bars live in.
 #define V_A0      (30.0f * (float)M_PI / 180.0f)    // 2 o'clock
 #define V_A1      (150.0f * (float)M_PI / 180.0f)   // 10 o'clock
-#define V_BAND    30        // band width, px (mockup 02: 30 px)
-#define V_INSET   4         // outer edge, px in from the glass (the band's middle on r 214)
+#define V_BAND    40        // the strip the bars live in, px (was 30; 17 Dec 7:05 PM: "taller and thicker")
+#define V_INSET   0         // its outer edge on the glass's edge (was 4: the bars reach 0.5 px from it)
 #define V_BARS    13        // level history (the newest drives the bars)
 #define V_FAT     25        // short equaliser bars across the band
-#define V_BAR_EDGE 1.0f     // px the bars keep inside the band (was 2)
+#define V_BAR_EDGE 0.5f     // px the bars keep inside the strip (was 2, then 1)
+#define V_BAR_W    7.5f     // bar width, px, round ends (was 5; 1.5x, 17 Dec 7:05 PM)
+#define V_BAR_MIN  14.0f    // a quiet bar's length, px, round ends included (was a 5 x 6 dot)
+#define V_ROW_Y    40.0f    // the status row's top on home (avatar.c: the % and the 48 px badge, y 40..88)
+#define V_ROW_HALF 71.0f    // its half-width with the badge (130 px) and a bar's round end: bars above it
+                            // stop at y 40 so the longer bars never touch the % or the badge
 #define V_BAR_GAIN 1.3f     // the voice lifts the bars 30% more (owner, 13 Dec 2:20 PM)
 #define V_BAR_SPAN (108.0f * (float)M_PI / 180.0f)   // the bars run 54 degrees either side of 12
 #define V_MIC_K   1.08f     // (the mic glyph, still used by buttons)
@@ -432,7 +437,7 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     float raw = s_vhist[s_vhead] / 255.0f;
     env += (raw - env) * (1.0f - expf(-dt / (raw > env ? 0.06f : 0.20f)));
     float lvl = env;
-    float bar_r = 2.5f;                                   // 5 px wide, round ends
+    float bar_r = V_BAR_W / 2.0f;                         // round ends
     float bar_hl[V_FAT];
     // taller (owner, 13 Dec 2:20 PM: "equalizer bars need to be taller"): 1 px from the band's
     // edge (was 2) and the voice lifts them 30% more of the way
@@ -448,32 +453,35 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
             pos[i] += vel[i] * h;
         }
         float p = pos[i] < 0 ? 0 : pos[i] > 1.15f ? 1.15f : pos[i];
-        bar_hl[i] = 0.5f + p * (maxhl - 0.5f) / 1.15f;   // a dot at rest, up to the band's edge
+        float minhl = V_BAR_MIN / 2.0f - bar_r;            // a short bar at rest, up to the strip's edge
+        bar_hl[i] = minhl + p * (maxhl - minhl) / 1.15f;
     }
     // the bars, purple on black (17 Dec: no band, no shadow), spread over s_vo_span of their
     // span either side of 12 o'clock (0: all at 12, 1: 10 to 2, a little more while it overshoots)
     for (int i = 0; i < V_FAT; i++) {
         float a = (float)M_PI / 2 + (V_BAR_SPAN / 2 - V_BAR_SPAN * i / (V_FAT - 1.0f)) * s_vo_span;   // left to right
         float ca = cosf(a), sa = sinf(a), hl = bar_hl[i];
-        // keep every dot of the bar at least V_BAR_EDGE px inside the purple band
+        // keep every dot of the bar at least V_BAR_EDGE px inside the strip, and above the
+        // status row where it would reach it (the inner end's lowest point on y V_ROW_Y)
         float rlo = ri + bar_r + V_BAR_EDGE, rhi = R - bar_r - V_BAR_EDGE;
-        for (float r = rm - hl; r <= rm + hl; r += 1.0f) {
-            float rr = r < rlo ? rlo : r > rhi ? rhi : r;
-            vdisc(t, cx + rr * ca, cy - rr * sa, bar_r, purple);
-        }
+        if (fabsf(rlo * ca) < V_ROW_HALF && sa > 0.1f) rlo = fmaxf(rlo, (233.0f - V_ROW_Y + bar_r) / sa);
+        float r0 = fmaxf(rm - hl, rlo), r1 = fminf(rm + hl, rhi);
+        if (r1 < r0) r0 = r1 = rhi;   // squeezed out: a dot at the rim
+        for (float r = r0; r <= r1 + 0.01f; r += 1.0f) vdisc(t, cx + r * ca, cy - r * sa, bar_r, purple);
+        vdisc(t, cx + r1 * ca, cy - r1 * sa, bar_r, purple);   // the outer end exactly
     }
     // no mic badge any more: the arc alone says it's listening (owner, 9 Dec, layout B)
     (void)vmic;
 }
 
 // The arc as one image on the top layer, across the top of the rim, redrawn ~30 times a
-// second while listening. 394 x 132 RGB565A8 (~152 KB in PSRAM; was 446 x 172 with the band
-// and its shadow): the bars' lowest dots reach y ~126 and their outer ends x ~41 even at the
-// unfurl's ~6% overshoot.
-#define VO_X 36
+// second while listening. 398 x 134 RGB565A8 (~156 KB in PSRAM; was 394 x 132 with the thinner
+// bars, 446 x 172 with the band and its shadow): the bars' lowest dots reach y ~132 and their
+// outer ends x ~36 even at the unfurl's ~6% overshoot.
+#define VO_X 34
 #define VO_Y 0
 #define VO_W (466 - 2 * VO_X)
-#define VO_H 132
+#define VO_H 134
 static lv_obj_t *s_vo;
 static uint8_t *s_vo_buf;
 static lv_image_dsc_t s_vo_dsc;

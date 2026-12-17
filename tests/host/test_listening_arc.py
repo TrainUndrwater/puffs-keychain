@@ -22,7 +22,7 @@ class ListeningArc(unittest.TestCase):
     def test_ten_to_two(self):
         self.assertEqual(float(define("V_A0")), 30.0)    # 2 o'clock
         self.assertEqual(float(define("V_A1")), 150.0)   # 10 o'clock
-        self.assertEqual(int(define("V_BAND")), 30)
+        self.assertEqual(int(define("V_BAND")), 40)   # 30 until 17 Dec 7:05 PM (taller bars)
         self.assertEqual(int(define("V_FAT")), 25)
         self.assertIn("#define SPRITES_VOICE_RGB 0xBF5AF2", H)
 
@@ -31,15 +31,15 @@ class ListeningArc(unittest.TestCase):
         vo_x, vo_h = int(define("VO_X")), int(define("VO_H"))
         R = 233 - inset
         ri = R - band
-        bar_r, edge = 2.5, 1.0
+        bar_r, edge = float(define("V_BAR_W")) / 2, float(define("V_BAR_EDGE"))
         half = math.radians(54 * 1.07)                       # the bars' half-span at the overshoot's peak
         low = math.pi / 2 - half                             # the end bars' angle above 3 / 9 o'clock
-        lowest_y = 233 - (ri + bar_r + edge) * math.sin(low) + bar_r
+        lowest_y = 233 - (ri + bar_r + edge) * math.sin(low) + bar_r      # the end bars: below the status row's clamp
         leftmost_x = 233 - (R - bar_r - edge) * math.cos(low) - bar_r
         self.assertGreaterEqual(vo_h, lowest_y + 1)
         self.assertLessEqual(vo_x, leftmost_x - 1)
         vo_w = 466 - 2 * vo_x
-        self.assertLessEqual(vo_w * vo_h * 3, 160 * 1024)    # RGB565A8, down from ~225 KB
+        self.assertLessEqual(vo_w * vo_h * 3, 160 * 1024)    # RGB565A8, down from ~225 KB (156 KB with the thicker bars)
 
     def test_status_row_stays_clear(self):
         """The battery and badge (y 40..88) sit just under the band's inner edge at the top."""
@@ -52,7 +52,7 @@ class ListeningArc(unittest.TestCase):
         self.assertNotIn("bar_sh", draw)
         self.assertNotIn("voice_band", S)
         self.assertNotIn("shadow_make", S)
-        self.assertIn("vdisc(t, cx + rr * ca, cy - rr * sa, bar_r, purple);", draw)
+        self.assertIn("vdisc(t, cx + r * ca, cy - r * sa, bar_r, purple);", draw)
         render = S[S.index("void sprites_voice_render("):]
         self.assertIn("memset(alpha, 0, (size_t)w * h);", render[:400])
 
