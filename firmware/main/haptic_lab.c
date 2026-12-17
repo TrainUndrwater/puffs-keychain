@@ -197,7 +197,7 @@ static void log_it(const char *name, const hl_seq_t *q, const char *what)
 static void play(const hl_seq_t *q, const char *name)
 {
     if (!haptic_present()) { nav_toast("No haptic motor found"); return; }
-    if (name && !strcmp(name, "Click")) audio_click_warm();   // keeps the speaker awake while in the app
+    if (name && !strcmp(name, HL_CLICK)) audio_click_warm();   // keeps the speaker awake while in the app
     haptic_play_seq(q, name);
 }
 
@@ -595,7 +595,7 @@ static void edit_save_cb(lv_event_t *e)
     hl_seq_t q;
     haptic_lab_seq(s_item, &q);
     log_it(p->name, &q, reset ? "reset" : "updated");
-    nav_toast(reset ? "Back to the default" : s_item == HL_SILENT ? "Silent switch updated" : "Updated");
+    nav_toast(reset ? "Back to the default" : s_item == HL_SILENT ? "Silent on updated" : "Updated");
     show_dir(reset ? PG_EDIT : PG_FEEL, reset ? 0 : -1);   // Reset: the sliders go back; Update: back to the preset
 }
 

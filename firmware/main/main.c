@@ -35,6 +35,7 @@
 #include "mac_status.h"
 #include "nav.h"
 #include "ui_micro.h"
+#include "haptic_lab_logic.h"
 #include "motion.h"
 #include "haptic.h"
 #include "wake.h"
@@ -1210,7 +1211,7 @@ void app_main(void)
             if (p.ok && plugged_edge) {   // USB just went in, not at boot (person, 17 Dec, #4)
                 avatar_bolt_pop();
                 nav_bolt_pop(p.battery ? p.charging : p.usb);
-                ui_micro_buzz("Click", false);
+                ui_micro_buzz(HL_CLICK, false);
             }
             if (MILESTONE >= 4) {
                 sync_enable(p.usb || !WIFI_ONLY_WHEN_CHARGING);

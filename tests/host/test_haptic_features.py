@@ -37,7 +37,7 @@ class HapticFeatures(unittest.TestCase):
         has(self, LAB, '"Reset", edit_save_cb', '"Update", edit_save_cb', "haptic_lab_set_tune(s_item, reset ? NULL : &s_edit);")
 
     def test_silent_switch_preset_drives_the_toggle(self):   # crisp by default
-        has(self, LOGIC, '{ "Silent switch", "Like an iPhone\'s ring switch", true,')
+        has(self, LOGIC, '{ "Silent on", "Like an iPhone\'s ring switch", true,')
         has(self, HAP, "haptic_lab_seq(HL_SILENT, &q);")
 
     def test_bell_with_slash(self):   # 6:17 PM; bolder + 4 px left 6:23 PM; rings once; home static
@@ -51,7 +51,7 @@ class HapticFeatures(unittest.TestCase):
         has(self, HAP, "crisp && track ? (base | DA_CFG1_RAPID_STOP)")
 
     def test_click_and_tap(self):
-        has(self, LOGIC, '{ "Click", "A light tap", true, 1, { { HL_CLICK_LV, HL_CLICK_MS } } }')   # 7:46 PM: lighter
+        has(self, LOGIC, '{ HL_CLICK, "A light tap", true, 1, { { HL_CLICK_LV, HL_CLICK_MS } } }')   # 7:46 PM: lighter
         has(self, (FW / "haptic_lab_logic.h").read_text(), "#define HL_CLICK_MS      4")   # 7:37 PM: 30 % shorter
 
     def test_preset_cleanup(self):   # 7:25 PM: Tap, Double tap, Failure, Retry gone; Start click click; Error
@@ -93,14 +93,14 @@ class HapticFeatures(unittest.TestCase):
         audio = (FW / "audio.c").read_text()
         has(self, audio, "static int click_render(", "bool audio_click(void)",
             "if (!s_spk || audio_incognito() || s_spk_held || !s_chime_q) return false;")
-        has(self, HAP, '!strcmp(name, "Click") && (s_chip & HAPTIC_CHIP_CLICK) && audio_click()')
+        has(self, HAP, '!strcmp(name, HL_CLICK) && (s_chip & HAPTIC_CHIP_CLICK) && audio_click()')
         has(self, LAB, '"Click sound"')
         has(self, audio, "#define CLICK_LEAD_MS 250", "wood * env * 0.35f * 32767);   // clack", "void audio_click_warm(void)")   # 7:22/7:37 PM: audible
         has(self, LAB, "void hlab_shown(void) { audio_click_warm();")
 
     def test_sonos_volume_up_down(self):   # 7:39 PM: Up as the volume goes up, Down as it goes down
         has(self, (FW / "music.c").read_text(),
-            'if (v_now != v_begin) ui_micro_buzz(v_now > v_begin ? "Up" : "Down", false);')
+            'if (v_now != v_begin) ui_micro_buzz(v_now > v_begin ? HL_UP : HL_DOWN, false);')
 
     def test_silent_three(self):   # 7:40 PM: experimental Silent response, last so saved tunes keep their place
         has(self, LOGIC, '{ "Silent, three", "Three short, clean buzzes", true, 5,',
@@ -109,7 +109,12 @@ class HapticFeatures(unittest.TestCase):
     def test_pals_wheel_ticks(self):   # 8:04 PM: a pals swipe ticks three Clicks, slowing like a prize wheel
         nav = (FW / "nav.c").read_text()
         has(self, nav, "if (s_pal_go) ui_micro_ticks(3);", "audio_click_warm();   // the ticks after a swipe")
-        has(self, (FW / "ui_micro.c").read_text(), "void ui_micro_ticks(int n)", 'haptic_play_seq(&q, "Click");')
+        has(self, (FW / "ui_micro.c").read_text(), "void ui_micro_ticks(int n)", 'haptic_play_seq(&q, HL_CLICK);')
+
+    def test_renamed(self):   # 9:03 PM: names only, no sections
+        has(self, (FW / "haptic_lab_logic.h").read_text(), '#define HL_CLICK "UI (every tap)"', '#define HL_UP    "Music up"',
+            '#define HL_DOWN  "Music down"')
+        has(self, LOGIC, '{ "Silent on", ')
 
 
 if __name__ == "__main__":

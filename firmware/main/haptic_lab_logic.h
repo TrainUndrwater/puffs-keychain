@@ -34,6 +34,10 @@ typedef struct {
     hl_step_t s[HL_PRESET_STEPS];
 } hl_preset_t;
 
+// owner, 16 Dec 9:03 PM: renamed, no sections; code uses these
+#define HL_CLICK "UI (every tap)"
+#define HL_UP    "Music up"
+#define HL_DOWN  "Music down"
 #define HL_SILENT 0                   // preset 0 is the real Silent switch buzz (HAPTIC_SILENT_ON)
 int hl_preset_count(void);
 const hl_preset_t *hl_preset(int i);  // NULL out of range

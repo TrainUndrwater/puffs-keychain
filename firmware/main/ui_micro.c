@@ -23,11 +23,11 @@ static int s_ticks_left, s_tick_gap;
 static void tick_one(void *arg)
 {
     (void)arg;
-    int i = hl_preset_find("Click");
+    int i = hl_preset_find(HL_CLICK);
     if (i < 0 || s_ticks_left <= 0) return;
     hl_seq_t q;
     haptic_lab_seq(i, &q);
-    haptic_play_seq(&q, "Click");   // "Click": the buzz brings its thump
+    haptic_play_seq(&q, HL_CLICK);   // Click's name: the buzz brings its sound
     if (--s_ticks_left > 0) {
         esp_timer_start_once(s_tick_t, s_tick_gap * 1000);
         s_tick_gap += TICK_SLOW_MS;
@@ -320,7 +320,7 @@ static void squish_event(lv_event_t *e)
         lv_anim_set_completed_cb(&a, squish_done);
         squish_exec(sw, 0);
         lv_anim_start(&a);
-        ui_micro_buzz("Click", false);   // a touch: always, like the Silent pill
+        ui_micro_buzz(HL_CLICK, false);   // a touch: always, like the Silent pill
         return;
     }
     if (code != LV_EVENT_DRAW_MAIN_END) return;

@@ -197,7 +197,7 @@ static void play_seq(const hl_seq_t *q, const char *name)
     wr(DA_TOP_CFG1, cfg);   // set while inactive (and picks up a Chip features change)
     if (sm) smooth(true);
     // Click's tick from the speaker (7:09 PM): the buzz waits the amplifier's wake-up so they land together
-    if (name && !strcmp(name, "Click") && (s_chip & HAPTIC_CHIP_CLICK) && audio_click())
+    if (name && !strcmp(name, HL_CLICK) && (s_chip & HAPTIC_CHIP_CLICK) && audio_click())
         vTaskDelay(pdMS_TO_TICKS(audio_click_lead_ms()));
     if (wide) set_per(hz_per(hl_sharp_hz(q->sharp, per_hz(s_res_per))));
     wr(DA_IRQ_EVENT1, 0xFF);   // start clean, so a fault seen after belongs to this pattern
@@ -263,7 +263,7 @@ static hl_tune_t s_tune[32];
 // Saved tunes are one per preset, in preset order. "hl_tune3" since the 7:25 PM cleanup; the older
 // blobs used this order, so a tune is carried to its preset by name, and those of deleted presets
 // (and Click's and Start's, which are new patterns now) are dropped.
-static const char *const OLD_ORDER[] = { "Silent switch", NULL /* Click */, NULL /* Tap */, NULL /* Double tap */,
+static const char *const OLD_ORDER[] = { "Silent on", NULL /* Click */, NULL /* Tap */, NULL /* Double tap */,
     "Success", NULL /* Failure */, NULL /* Retry */, NULL /* Start */, "Stop", NULL /* Up */, NULL /* Down */,
     "Error" /* was Notification */, "Heartbeat", "Purr", "Long" };
 static void tune_from_old(int old, hl_tune_t t)

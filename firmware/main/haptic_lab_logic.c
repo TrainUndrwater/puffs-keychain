@@ -5,17 +5,17 @@
 
 // (strength 0-127, ms), 0 = pause. Silent switch matches HAPTIC_SILENT_ON in haptic_logic.c.
 static const hl_preset_t PRESETS[] = {
-    { "Silent switch", "Like an iPhone's ring switch", true, 3, { { 127, 25 }, { 0, 70 }, { 127, 25 } } },
+    { "Silent on", "Like an iPhone's ring switch", true, 3, { { 127, 25 }, { 0, 70 }, { 127, 25 } } },
     // owner 7:25 PM: Click shorter still, about one cycle at resonance (HL_CLICK_MS, the one step
     // allowed under HL_MIN_STEP_MS); Tap, Double tap, Failure and Retry gone; Start is click click;
     // Up and Down ramp from soft to a clearly stronger end; Notification is now Error
-    { "Click", "A light tap", true, 1, { { HL_CLICK_LV, HL_CLICK_MS } } },
+    { HL_CLICK, "A light tap", true, 1, { { HL_CLICK_LV, HL_CLICK_MS } } },
     { "Success", "Rising da-DUM", false, 3, { { 70, 25 }, { 0, 60 }, { 127, 35 } } },
     { "Start", "Click, click", true, 3, { { 127, HL_CLICK_MS }, { 0, 70 }, { 127, HL_CLICK_MS } } },
     { "Stop", "One firm push", false, 1, { { 127, 90 } } },
-    { "Up", "Builds to a strong end", false, 9,
+    { HL_UP, "Builds to a strong end", false, 9,
       { { 30, 20 }, { 0, 25 }, { 55, 25 }, { 0, 25 }, { 80, 30 }, { 0, 25 }, { 105, 35 }, { 0, 25 }, { 127, 45 } } },
-    { "Down", "Strong, then fades", false, 9,
+    { HL_DOWN, "Strong, then fades", false, 9,
       { { 127, 45 }, { 0, 25 }, { 105, 35 }, { 0, 25 }, { 80, 30 }, { 0, 25 }, { 55, 25 }, { 0, 25 }, { 30, 20 } } },
     { "Error", "Something went wrong", false, 3, { { 127, 120 }, { 0, 100 }, { 127, 120 } } },
     { "Heartbeat", "Lub-dub, twice", false, 7, { { 127, 25 }, { 0, 90 }, { 80, 25 }, { 0, 400 }, { 127, 25 }, { 0, 90 }, { 80, 25 } } },

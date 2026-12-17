@@ -3,6 +3,7 @@
 // layout in sonos-music-v4.png (owner, 11 Dec 8:08).
 #include "music.h"
 #include "ui_micro.h"
+#include "haptic_lab_logic.h"
 #include "ui_press.h"
 #include "ui_card.h"
 #include "ui_drag.h"
@@ -1814,7 +1815,7 @@ static void drag_tick(lv_timer_t *t)
         else if (vp_open() && hit(s_vp_title, p, 12)) vp_show(false, 0);  // the "Volume" title: closes it
     } else if (mode == D_VOL) {
         if (v_now != v_begin) send_volume(sl == -1 ? "" : s_sl[sl].room, v_now);   // never just for a touch
-        if (v_now != v_begin) ui_micro_buzz(v_now > v_begin ? "Up" : "Down", false);   // owner, 16 Dec 7:39 PM
+        if (v_now != v_begin) ui_micro_buzz(v_now > v_begin ? HL_UP : HL_DOWN, false);   // owner, 16 Dec 7:39 PM
         pill_held(sl == -1 ? &s_vsl : &s_sl[sl], false);
         s_vol_held = false;
     } else if (mode == D_PAGE) {

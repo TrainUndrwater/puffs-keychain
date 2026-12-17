@@ -220,7 +220,7 @@ class Make(ctypes.Structure):
                 ("sharp", ctypes.c_uint8)]
 
 
-LAB = ["Silent switch", "Click", "Success", "Start", "Stop", "Up", "Down", "Error", "Heartbeat", "Purr", "Long",
+LAB = ["Silent on", "UI (every tap)", "Success", "Start", "Stop", "Music up", "Music down", "Error", "Heartbeat", "Purr", "Long",
        "Silent, three"]
 BRAKE = (-100, 6)
 
@@ -304,27 +304,27 @@ class HapticLab(unittest.TestCase):
         def raw(name):
             _, p = self.preset(name)
             return [(s.level, s.ms) for s in p.contents.s[:p.contents.n]]
-        self.assertEqual(raw("Click"), [(80, 4)])   # lighter (7:46 PM);                 # one cycle, then 30 % shorter (owner 7:37 PM)
+        self.assertEqual(raw("UI (every tap)"), [(80, 4)])   # lighter (7:46 PM);                 # one cycle, then 30 % shorter (owner 7:37 PM)
         self.assertEqual(raw("Start"), [(127, 4), (0, 70), (127, 4)])   # click click
         self.assertEqual(raw("Success"), [(70, 25), (0, 60), (127, 35)])   # kept exactly
-        up = [l for l, _ in raw("Up") if l]
+        up = [l for l, _ in raw("Music up") if l]
         self.assertEqual(up, sorted(up))
         self.assertEqual((up[0], up[-1]), (30, 127))
-        self.assertTrue(250 <= sum(ms for _, ms in raw("Up")) <= 300)
+        self.assertTrue(250 <= sum(ms for _, ms in raw("Music up")) <= 300)
         for gone in ("Tap", "Double tap", "Failure", "Retry", "Notification"):
             self.assertEqual(self.lib.hl_preset_find(gone.encode()), -1, gone)
         self.assertEqual(raw("Heartbeat"), [(127, 25), (0, 90), (80, 25), (0, 400), (127, 25), (0, 90), (80, 25)])
-        self.assertEqual(raw("Down"), list(reversed(raw("Up"))))
+        self.assertEqual(raw("Music down"), list(reversed(raw("Music up"))))
         purr = raw("Purr")
         self.assertEqual(len(purr), 30)                          # more steps than the firmware's patterns allow
         self.assertEqual(sum(ms for _, ms in purr), 600)
         lv = [l for l, _ in purr]
         self.assertTrue(40 <= min(lv) and max(lv) == 90 and lv == lv[::-1])
-        self.assertTrue(self.preset("Click")[1].contents.brake)  # Click comes with its brake
+        self.assertTrue(self.preset("UI (every tap)")[1].contents.brake)  # Click comes with its brake
 
     def test_silent_switch_is_the_real_buzz(self):
-        _, p = self.preset("Silent switch")
-        self.assertEqual(self.lib.hl_preset_find(b"Silent switch"), 0)
+        _, p = self.preset("Silent on")
+        self.assertEqual(self.lib.hl_preset_find(b"Silent on"), 0)
         fw = self.lib.haptic_pattern(1).contents                 # HAPTIC_SILENT_ON
         self.assertEqual([(s.level, s.ms) for s in p.contents.s[:p.contents.n]],
                          [(s.level, s.ms) for s in fw.steps[:fw.n]])
@@ -388,7 +388,7 @@ class HapticLab(unittest.TestCase):
                         self.assertLessEqual(self.lib.hl_seq_ms(ctypes.byref(q)), 2000)
         _, long = self.preset("Long")
         self.assertEqual(steps(self.tuned(long, 150, 200)), [(127, 1000)])   # 150 % clamps at 127
-        _, click = self.preset("Click")
+        _, click = self.preset("UI (every tap)")
         self.assertEqual(steps(self.tuned(click, 100, 50, 0)), [(80, 4)])   # never under its own 4 ms
 
     def test_silent_toggle_plays_the_tuned_switch(self):
@@ -603,7 +603,7 @@ class ChipFeatures(unittest.TestCase):
             self.assertTrue(25 <= f(o, 165) <= 300)   # datasheet 5.7.5: wideband 25-300 Hz with BEMF sense on
 
     def test_sharpness_rides_with_tune_and_make(self):
-        i, p = self.preset("Click")
+        i, p = self.preset("UI (every tap)")
         t = self.lib.hl_tune_default(p)
         self.assertEqual(t.sharp, 50)
         q = Seq()

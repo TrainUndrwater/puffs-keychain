@@ -175,14 +175,14 @@ class Wiring(unittest.TestCase):
         m = src("main.c")
         self.assertIn("bool plugged_edge = p.ok && was_batt == 1 && !on_battery;", m)   # never at boot (-1)
         pop = body(m, "if (p.ok && plugged_edge) {", "}")
-        for call in ("avatar_bolt_pop();", "nav_bolt_pop(", 'ui_micro_buzz("Click", false);'):
+        for call in ("avatar_bolt_pop();", "nav_bolt_pop(", 'ui_micro_buzz(HL_CLICK, false);'):
             self.assertIn(call, pop)
 
     def test_every_settings_switch_squishes(self):
         sw = body(src("nav.c"), "static lv_obj_t *m_switch(", "\n}\n")
         self.assertIn("ui_micro_squish_switch(sw);", sw)
         u = src("ui_micro.c")
-        self.assertIn('ui_micro_buzz("Click", false)', u)                 # a touch: always, like the Silent pill
+        self.assertIn('ui_micro_buzz(HL_CLICK, false)', u)                 # a touch: always, like the Silent pill
 
     def test_silent_rule(self):
         buzz = body(src("ui_micro.c"), "void ui_micro_buzz(", "\n}\n")
