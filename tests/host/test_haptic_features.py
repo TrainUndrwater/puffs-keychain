@@ -102,6 +102,9 @@ class HapticFeatures(unittest.TestCase):
         has(self, (FW / "music.c").read_text(),
             'if (v_now != v_begin) ui_micro_buzz(v_now > v_begin ? "Up" : "Down", false);')
 
+    def test_silent_three(self):   # 7:40 PM: experimental Silent response, last so saved tunes keep their place
+        has(self, LOGIC, '{ "Silent, three", "Three short, clean buzzes", true, 5,')
+
 
 if __name__ == "__main__":
     unittest.main()

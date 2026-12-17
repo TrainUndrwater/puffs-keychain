@@ -220,7 +220,8 @@ class Make(ctypes.Structure):
                 ("sharp", ctypes.c_uint8)]
 
 
-LAB = ["Silent switch", "Click", "Success", "Start", "Stop", "Up", "Down", "Error", "Heartbeat", "Purr", "Long"]
+LAB = ["Silent switch", "Click", "Success", "Start", "Stop", "Up", "Down", "Error", "Heartbeat", "Purr", "Long",
+       "Silent, three"]
 BRAKE = (-100, 6)
 
 

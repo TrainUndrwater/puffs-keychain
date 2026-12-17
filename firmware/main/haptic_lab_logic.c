@@ -24,6 +24,10 @@ static const hl_preset_t PRESETS[] = {
         { 85, 20 }, { 87, 20 }, { 88, 20 }, { 89, 20 }, { 90, 20 }, { 90, 20 }, { 89, 20 }, { 88, 20 }, { 87, 20 }, { 85, 20 },
         { 82, 20 }, { 79, 20 }, { 75, 20 }, { 71, 20 }, { 67, 20 }, { 63, 20 }, { 58, 20 }, { 53, 20 }, { 48, 20 }, { 43, 20 } } },
     { "Long", "Half a second", false, 1, { { 127, 500 } } },
+    // owner, 16 Dec 7:40 PM: an experimental Silent response, three short deliberate buzzes. Last in the
+    // list, so the saved tunes (one per preset, in order) stay with their presets.
+    { "Silent, three", "Three short, clean buzzes", true, 5,
+      { { 127, 20 }, { 0, 60 }, { 127, 20 }, { 0, 60 }, { 127, 20 } } },
 };
 #define NP ((int)(sizeof(PRESETS) / sizeof(PRESETS[0])))
 
