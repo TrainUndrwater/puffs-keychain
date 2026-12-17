@@ -134,7 +134,8 @@ class HapticFeatures(unittest.TestCase):
         has(self, (FW / "nav.c").read_text(), "lv_obj_align(s_incog_label, LV_ALIGN_RIGHT_MID, -22, 0);")
 
     def test_purr_on_off(self):   # 10:09 PM
-        has(self, LOGIC, '{ "Purr on", "Faint, swelling to full", false, 30,', '{ "Purr off", "Full, fading to faint", false, 30,', "item = i == on + 1 ? off : i - 1;", '{ "Purr, quick", "Low, then a late swell", false, 15,')
+        has(self, LOGIC, '{ "Purr on", "Faint, swelling to full", false, 30,', '{ "Purr off", "Full, fading to faint", false, 30,', '{ "Purr, quick", "Low, then a late swell", false, 15,')
+        has(self, LAB, "item = i == on + 1 ? off : i - 1;")
 
     def test_click_volume_setting(self):   # 10:15 PM: a Click volume slider; gain, not smaller samples
         has(self, LAB, 'slider(pg, "Click volume", &s_click_vol_ui, 0, 100, " %", click_vol_changed);', "click_vol_slider(pg);")
