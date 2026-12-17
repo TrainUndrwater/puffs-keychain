@@ -1353,6 +1353,7 @@ static void pal_glide_done(lv_anim_t *a)
     if (s_pal_go) {
         s_pal_i = (s_pal_i + s_pal_go + PALS_N) % PALS_N;
         ESP_LOGI("nav", "pals: now %s", PAL_NAME[s_pal_i]);
+        ui_micro_ticks(1);   // one Click as the new pal lands in the middle (owner, 16 Dec 8:28 PM, back 9:05 PM)
     }
     s_pal_go = 0;
     pals_show();   // also lays the three out again, brings back the check and keeps only the pictures near the middle
@@ -1420,7 +1421,6 @@ static void pals_swipe_cb(lv_event_t *e)
         }
         if (squeezed) pal_squeeze(false);
         if (tap == 1 || tap == -1) s_pal_go = tap;   // a side pal slides to the middle; never picks
-        if (s_pal_go) ui_micro_ticks(3);   // tick tick tick, like a prize wheel (owner, 16 Dec 8:04 PM)
         pal_glide(dx);
         break;
     }
