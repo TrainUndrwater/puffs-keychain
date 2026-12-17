@@ -673,8 +673,27 @@ static void slide_finish_now(void)
     slide_done(NULL);
 }
 
-static void show(int page) { show_dir(page, 0); }
+static void show_now(int page, int dir);
+static void show(int page) { show_now(page, 0); }
+// A tap's own page is rebuilt after its event has finished, never inside it: rebuilding deletes the
+// button whose callback is still running (a crash on 16 Dec 6:36 PM was heap corruption in the UI
+// task). Taps in the app go through here; hlab_show / hlab_shown (no tap) stay direct.
+static int s_pend_page = -1, s_pend_dir;
+static void show_async(void *u)
+{
+    (void)u;
+    int page = s_pend_page;
+    s_pend_page = -1;
+    if (page >= 0) show_now(page, s_pend_dir);
+}
 static void show_dir(int page, int dir)
+{
+    bool queued = s_pend_page >= 0;
+    s_pend_page = page;
+    s_pend_dir = dir;
+    if (!queued) lv_async_call(show_async, NULL);
+}
+static void show_now(int page, int dir)
 {
     slide_finish_now();
     int from = s_cur;

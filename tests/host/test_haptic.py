@@ -530,6 +530,13 @@ class HapticLabApp(unittest.TestCase):
         self.assertIn("return level <= 0 ? 0 :", src)               # no reverse drive any more
         self.assertIn("#define DA_CFG1_RAPID_STOP 0x02", (FW / "haptic_logic.h").read_text())
 
+    def test_taps_rebuild_after_their_event(self):
+        lab = (FW / "haptic_lab.c").read_text()
+        d = lab[lab.index("static void show_dir(int page, int dir)\n{"):]
+        d = d[:d.index("\n}\n")]
+        self.assertIn("lv_async_call(show_async, NULL);", d)   # never deletes the tapped button inside its callback
+        self.assertNotIn("lv_obj_clean", d)
+
     def test_back_chevron_and_swipe(self):
         lab = (FW / "haptic_lab.c").read_text()
         self.assertIn("lv_obj_set_style_min_width(b, 60, 0);", lab)         # the chevron's target is >= 60 x 60
