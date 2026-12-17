@@ -64,7 +64,7 @@ def glyph(n, deg=0.0, cdeg=0.0, sl=0.0, wipe=False, margin=0.0):
 
     im = Image.new("L", (S, S), 0)
     d = ImageDraw.Draw(im)
-    w = max(int(1.9 * u), SS)                                # stroke
+    w = max(int(2.66 * u), SS)   # 1.4x the first bell (owner, 16 Dec 6:23 PM: bolder)                                # stroke
     body = [P(rot(p, deg)) for p in bell_outline()]
     d.line(body + [body[0]], fill=255, width=w, joint="curve")
     lip = (rot((2.4, 17.0), deg), rot((21.6, 17.0), deg))   # the lip, a touch wider than the flare
@@ -73,9 +73,9 @@ def glyph(n, deg=0.0, cdeg=0.0, sl=0.0, wipe=False, margin=0.0):
         x, y = P(q)
         d.ellipse([x - w / 2, y - w / 2, x + w / 2, y + w / 2], fill=255)
     sx, sy = P(rot((12, 2.6), deg))                          # the stem: a small knob on top
-    d.ellipse([sx - 1.3 * u, sy - 1.3 * u, sx + 1.3 * u, sy + 1.3 * u], fill=255)
+    d.ellipse([sx - 1.6 * u, sy - 1.6 * u, sx + 1.6 * u, sy + 1.6 * u], fill=255)
     cx, cy = P(rot((12, 20.4), cdeg))                        # the clapper, swinging a little behind
-    d.ellipse([cx - 2.1 * u, cy - 2.1 * u, cx + 2.1 * u, cy + 2.1 * u], fill=255)
+    d.ellipse([cx - 2.4 * u, cy - 2.4 * u, cx + 2.4 * u, cy + 2.4 * u], fill=255)
     if sl > 0:                                               # the slash, with a background gap each side
         a, b = (3.0, 1.6), (21.0, 22.4)
         if wipe:   # wiping away: the part left runs from a point moving down to the end
@@ -83,7 +83,7 @@ def glyph(n, deg=0.0, cdeg=0.0, sl=0.0, wipe=False, margin=0.0):
             p1 = b
         else:      # drawing in: from the start to a point moving down
             p0, p1 = a, (a[0] + (b[0] - a[0]) * sl, a[1] + (b[1] - a[1]) * sl)
-        gap = w + int(2.4 * u)
+        gap = w + int(3.4 * u)
         d.line([P(p0), P(p1)], fill=0, width=gap)
         for q in (p0, p1):
             x, y = P(q)

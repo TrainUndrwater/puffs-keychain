@@ -441,7 +441,7 @@ class HapticLab(unittest.TestCase):
 class HapticLabApp(unittest.TestCase):
     def test_in_the_drawer_and_built(self):
         nav = (FW / "nav.c").read_text()
-        self.assertIn('icon_tile(TILE_HAPTICS, APPS_COL(2), APPS_ROW(1) + APPS_GRID_Y, &icon_haptics, "Haptics");', nav)
+        self.assertIn('icon_tile(TILE_HAPTICS, APPS_COL(2), APPS_ROW(0) + APPS_GRID_Y, &icon_haptics, "Haptics");', nav)
         cm = (FW / "CMakeLists.txt").read_text()
         for f in ("haptic_lab.c", "haptic_lab_logic.c", "icon_haptics.c"):
             self.assertIn(f'"{f}"', cm)

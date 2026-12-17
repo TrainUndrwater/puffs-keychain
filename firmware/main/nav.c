@@ -769,13 +769,13 @@ static void build_apps(void)
     // the page covers the screen, so at() takes screen positions as they are
     icon_tile(TILE_CHAT, APPS_COL(0), APPS_ROW(0) + APPS_GRID_Y, &icon_chat, "Chat");
     icon_tile(TILE_PALS, APPS_COL(1), APPS_ROW(0) + APPS_GRID_Y, &icon_pals, "Pals");
-    icon_tile(TILE_SETTINGS, APPS_COL(2), APPS_ROW(0) + APPS_GRID_Y, &icon_settings, "Settings");
+    icon_tile(TILE_SETTINGS, APPS_COL(2), APPS_ROW(1) + APPS_GRID_Y, &icon_settings, "Settings");   // swapped with Haptics (owner, 16 Dec 6:23 PM)
     lv_obj_t *watch = icon_tile(TILE_WATCH, APPS_COL(0), APPS_ROW(1) + APPS_GRID_Y, &icon_watch, "Watching");
     icon_tile(TILE_MUSIC, APPS_COL(1), APPS_ROW(1) + APPS_GRID_Y, &icon_music, "Music");   // Sonos (owner, 11 Dec 7:36)
     // Haptics lab (experimental, 16 Dec 5:58 PM): the free slot after Settings, with an orange LAB tag
-    icon_tile(TILE_HAPTICS, APPS_COL(2), APPS_ROW(1) + APPS_GRID_Y, &icon_haptics, "Haptics");
+    icon_tile(TILE_HAPTICS, APPS_COL(2), APPS_ROW(0) + APPS_GRID_Y, &icon_haptics, "Haptics");
     lv_obj_t *lab = box(s_apps_grid, 44, 22, 11, 0xFF9F0A);
-    at(lab, APPS_COL(2) + 40, APPS_ROW(1) + APPS_GRID_Y - 46);
+    at(lab, APPS_COL(2) + 40, APPS_ROW(0) + APPS_GRID_Y - 46);
     lv_obj_center(label(lab, &inter_semibold_16, 0xFFFFFF, "LAB"));
     // Incognito: a big pill, as tall as Watching's Change / Looks good buttons
     // (56 px), 40 px glyph, 26 px label; 30 px under the status row and 30 px
@@ -790,6 +790,7 @@ static void build_apps(void)
     lv_obj_add_event_cb(s_incog_pill, incog_cb, LV_EVENT_CLICKED, NULL);
     s_incog_icon = lv_image_create(s_incog_pill);
     lv_image_set_src(s_incog_icon, &icon_bell_40);
+    lv_obj_set_style_translate_x(s_incog_icon, -4, 0);   // 4 px left of the flex spot (owner, 16 Dec 6:23 PM)
     lv_obj_set_style_image_recolor_opa(s_incog_icon, LV_OPA_COVER, 0);
     s_incog_label = label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Silent");
     ui_press_add(s_incog_pill);
