@@ -180,7 +180,7 @@ class Text(unittest.TestCase):
 
     def test_changing_text_is_one_line(self):
         # every label whose text comes from the bridge goes through one_line (or scrolls itself)
-        self.assertIn("lv_obj_t *s = glow_line(glow_label(l, &inter_regular_17, 0xFFFFFF, subtitle), 300, LV_TEXT_ALIGN_CENTER);",
+        self.assertIn("lv_obj_t *s = glow_line(glow_label(l, &inter_semibold_17, 0xFFFFFF, subtitle), 300, LV_TEXT_ALIGN_CENTER);",
                       body(MUSIC, "static lv_obj_t *list_page("))   # "Plays in ..."
         for name in ("s_title", "s_sub", "s_note", "s_ctl_room"):
             m = re.search(rf"{name} = (one_line\(|glow_line\()?", MUSIC)
@@ -1323,7 +1323,7 @@ class VolumeCurve(unittest.TestCase):
 class SpeakersWhite(unittest.TestCase):
     def test_white(self):
         m = (FW / "music.c").read_text()
-        self.assertIn("glow_label(l, &inter_regular_17, 0xFFFFFF, subtitle)", m)
+        self.assertIn("glow_label(l, &inter_semibold_17, 0xFFFFFF, subtitle)", m)
         self.assertIn("lv_obj_set_style_text_color(ui_card_sub_label(row), lv_color_hex(0xFFFFFF), 0);", m)
 
 
@@ -1516,3 +1516,15 @@ class MusicTextWhite(unittest.TestCase):
         self.assertEqual(self.SRC.count("lv_obj_set_style_text_color(ui_card_sub_label("), 2)   # Recent, Speakers
         self.assertIn("lv_obj_set_style_text_color(sub, lv_color_hex(0xFFFFFF), 0);", self.SRC)   # chat card artist
         self.assertIn("#define UI_CARD_SUB_COL  0xB4B4B9", (FW / "ui_card.h").read_text())       # the library's own grey stays
+
+
+class MusicSmallTextSemibold(unittest.TestCase):
+    """Owner, 16 Dec 5:47 PM: "Tap to add or remove" read grey though white: the thin Regular 17.
+    Music's small text is Semibold 17; the Volume panel's ROOMS header 85% white."""
+    SRC = (FW / "music.c").read_text()
+
+    def test_semibold(self):
+        self.assertNotIn("inter_regular_17", self.SRC)
+        self.assertIn("glow_label(l, &inter_semibold_17, 0xFFFFFF, subtitle)", self.SRC)
+        self.assertIn("lv_obj_set_style_text_opa(glow_front(rooms), 217, 0);", self.SRC)
+        self.assertIn("U+00B7", (FW / "inter_semibold_17.c").read_text())   # "Spotify · Bedroom" has its dot

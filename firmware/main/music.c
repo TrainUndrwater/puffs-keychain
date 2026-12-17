@@ -43,7 +43,6 @@ LV_FONT_DECLARE(inter_semibold_17);
 LV_FONT_DECLARE(inter_regular_26);
 LV_FONT_DECLARE(inter_regular_22);
 LV_FONT_DECLARE(inter_semibold_15);
-LV_FONT_DECLARE(inter_regular_17);
 LV_FONT_DECLARE(inter_regular_21);
 LV_FONT_DECLARE(inter_regular_15);
 
@@ -1011,7 +1010,7 @@ static void build_now(lv_obj_t *pg)
     lv_obj_set_style_text_opa(s_sub_sh, SHADOW_OPA, 0);
     lv_obj_set_style_text_opa(s_sub, 184, 0);   // 72% white
 
-    s_note = one_line(label(pg, &inter_regular_17, 0xFFFFFF, ""), 320);   // "No Sonos speakers found"
+    s_note = one_line(label(pg, &inter_semibold_17, 0xFFFFFF, ""), 320);   // "No Sonos speakers found"
     lv_obj_set_style_text_align(s_note, LV_TEXT_ALIGN_CENTER, 0);
     at(s_note, 233, 272);
     hide(s_note, true);
@@ -1336,7 +1335,7 @@ static void vp_fill(void)
     vp_row(n->nmem > 1 ? "All speakers" : (*n->room ? n->room : "Volume"), "", n->volume, true);
     if (n->nmem > 1) {
         lv_obj_t *rooms = glow_label(s_vp_list, &inter_semibold_15, 0xFFFFFF, "ROOMS");
-        lv_obj_set_style_text_opa(glow_front(rooms), 153, 0);   // 60% white
+        lv_obj_set_style_text_opa(glow_front(rooms), 217, 0);   // 85% white (owner, 16 Dec 5:47 PM: easier to read)
         lv_obj_set_style_text_letter_space(rooms, 2, 0);
         lv_obj_set_style_text_letter_space(glow_front(rooms), 2, 0);
         lv_obj_set_width(rooms, VP_COL_W - 16);
@@ -1384,7 +1383,7 @@ static lv_obj_t *list_page(lv_obj_t *pg, const char *title, const char *subtitle
     lv_obj_set_style_pad_bottom(l, 80, 0);
     lv_obj_set_style_pad_row(l, UI_CARD_GAP, 0);   // the card library's gap between cards
     glow_label(l, &inter_bold_28, 0xFFFFFF, title);
-    lv_obj_t *s = glow_line(glow_label(l, &inter_regular_17, 0xFFFFFF, subtitle), 300, LV_TEXT_ALIGN_CENTER);   // white (owner, 13 Dec 7:18 PM)
+    lv_obj_t *s = glow_line(glow_label(l, &inter_semibold_17, 0xFFFFFF, subtitle), 300, LV_TEXT_ALIGN_CENTER);   // white, semibold (owner, 13 Dec 7:18 PM; 16 Dec 5:47 PM: thin read grey)
     lv_obj_set_style_pad_bottom(s, 6, 0);
     if (sub) *sub = s;
     ui_cache_list(l);   // a settled card's text and thumbnail are drawn once, then replayed (ui_cache.c)
@@ -1441,7 +1440,7 @@ static void rec_fill(void)
     hide(s_rec_sub, true);
     for (int i = 0; i < MAX_REC; i++) { s_rec_img[i] = NULL; s_rec_img_id[i][0] = 0; }
     if (!s_d->nrec) {
-        lv_obj_t *l = one_line(label(s_rec_list, &inter_regular_17, 0xFFFFFF, s_d->rec_never
+        lv_obj_t *l = one_line(label(s_rec_list, &inter_semibold_17, 0xFFFFFF, s_d->rec_never
                                ? "Needs your Mac to list what you played." : "Play something on Sonos and it shows up here."), 320);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     }
@@ -1590,7 +1589,7 @@ static void spk_fill(void)
         s_spk_radio[r] = radio(row, m->selected);
     }
     if (!s_d->nr) {
-        lv_obj_t *l = one_line(label(s_spk_list, &inter_regular_17, 0xFFFFFF, "No Sonos speakers found yet."), 300);
+        lv_obj_t *l = one_line(label(s_spk_list, &inter_semibold_17, 0xFFFFFF, "No Sonos speakers found yet."), 300);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     }
 }
@@ -2346,13 +2345,13 @@ lv_obj_t *music_card_create(lv_obj_t *parent, const char *json)
     lv_obj_remove_style_all(line);
     lv_obj_remove_flag(line, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(line, LV_OBJ_FLAG_EVENT_BUBBLE);
-    lv_obj_set_size(line, LV_PCT(100), lv_font_get_line_height(&inter_regular_17));
+    lv_obj_set_size(line, LV_PCT(100), lv_font_get_line_height(&inter_semibold_17));
     lv_obj_set_style_margin_top(line, 2, 0);
     lv_obj_t *dot = box(line, MC_DOT, MC_DOT, LV_RADIUS_CIRCLE, mc_dot_col(svc));
     lv_obj_align(dot, LV_ALIGN_LEFT_MID, 0, 0);
     char where[96];
     snprintf(where, sizeof(where), "%s%s%s", svc, *svc ? " \xC2\xB7 " : "", rooms);
-    lv_obj_t *wl = one_line(label(line, &inter_regular_17, 0xFFFFFF, where), 1);   // white (16 Dec 5:47 PM)
+    lv_obj_t *wl = one_line(label(line, &inter_semibold_17, 0xFFFFFF, where), 1);   // white (16 Dec 5:47 PM)
     lv_obj_set_width(wl, LV_PCT(100));
     lv_obj_set_style_pad_left(wl, MC_DOT + 6, 0);
     lv_obj_align(wl, LV_ALIGN_LEFT_MID, 0, 0);
