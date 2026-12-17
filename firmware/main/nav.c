@@ -1385,6 +1385,7 @@ static void pals_swipe_cb(lv_event_t *e)
             lv_anim_delete(s_pal_row, pal_slide_exec);
             if (s_pal_go) pal_glide_done(NULL);   // a glide still running: land it now
             ui_drag_begin(&g, p.x);
+            audio_click_warm();   // the ticks after a swipe play at once (8:04 PM)
             p0 = p;
             if (pals_tap_action(0, p.x, p.y) == 0) { pal_squeeze(true); squeezed = true; }   // the middle pal: squish
         }
@@ -1417,6 +1418,7 @@ static void pals_swipe_cb(lv_event_t *e)
         }
         if (squeezed) pal_squeeze(false);
         if (tap == 1 || tap == -1) s_pal_go = tap;   // a side pal slides to the middle; never picks
+        if (s_pal_go) ui_micro_ticks(3);   // tick tick tick, like a prize wheel (owner, 16 Dec 8:04 PM)
         pal_glide(dx);
         break;
     }

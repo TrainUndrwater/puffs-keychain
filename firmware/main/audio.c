@@ -672,7 +672,7 @@ static int click_render(int16_t **out)
         float body = sinf(2 * (float)M_PI * (120 * t + 100 * 0.004f * (1 - expf(-t / 0.004f))));
         float knock = sinf(2 * (float)M_PI * 900 * t) * expf(-t / 0.0012f);
         float env = fminf(1.0f, t / 0.0004f) * expf(-t / 0.0050f);
-        buf[lead + i] = (int16_t)((0.8f * body + 0.2f * knock) * env * 0.55f * 32767);   // thump
+        buf[lead + i] = (int16_t)((0.8f * body + 0.2f * knock) * env * 0.28f * 32767);   // thump, half as loud (7:46, 8:04 PM)
     }
     *out = buf;
     return n;

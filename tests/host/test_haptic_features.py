@@ -95,7 +95,7 @@ class HapticFeatures(unittest.TestCase):
             "if (!s_spk || audio_incognito() || s_spk_held || !s_chime_q) return false;")
         has(self, HAP, '!strcmp(name, "Click") && (s_chip & HAPTIC_CHIP_CLICK) && audio_click()')
         has(self, LAB, '"Click sound"')
-        has(self, audio, "#define CLICK_LEAD_MS 250", "* env * 0.55f * 32767);   // thump", "void audio_click_warm(void)")   # 7:22/7:37 PM: audible
+        has(self, audio, "#define CLICK_LEAD_MS 250", "* env * 0.28f * 32767);   // thump", "void audio_click_warm(void)")   # 7:22/7:37 PM: audible
         has(self, LAB, "void hlab_shown(void) { audio_click_warm();")
 
     def test_sonos_volume_up_down(self):   # 7:39 PM: Up as the volume goes up, Down as it goes down
@@ -105,6 +105,11 @@ class HapticFeatures(unittest.TestCase):
     def test_silent_three(self):   # 7:40 PM: experimental Silent response, last so saved tunes keep their place
         has(self, LOGIC, '{ "Silent, three", "Three short, clean buzzes", true, 5,',
             '{ { 127, 12 }, { 0, 45 }, { 127, 12 }, { 0, 45 }, { 127, 12 } } },   // 7:46 PM: more staccato')
+
+    def test_pals_wheel_ticks(self):   # 8:04 PM: a pals swipe ticks three Clicks, slowing like a prize wheel
+        nav = (FW / "nav.c").read_text()
+        has(self, nav, "if (s_pal_go) ui_micro_ticks(3);", "audio_click_warm();   // the ticks after a swipe")
+        has(self, (FW / "ui_micro.c").read_text(), "void ui_micro_ticks(int n)", 'haptic_play_seq(&q, "Click");')
 
 
 if __name__ == "__main__":

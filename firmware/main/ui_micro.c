@@ -5,6 +5,7 @@
 #include "micro_anim.h"
 #include "haptic.h"
 #include "audio.h"
+#include "esp_timer.h"
 #include "bsp/esp-bsp.h"
 #include <stdlib.h>
 #include <math.h>
@@ -12,6 +13,37 @@
 #define ADDED_GREEN 0x30D158   // the system green the status row's bolt uses
 #define ADDED_W     8
 #define ADDED_H     6
+
+// A prize wheel's ticks (owner, 16 Dec 8:04 PM): the Click buzz and its thump, each gap longer than the
+// last, as the wheel slows. The first right away; the speaker has been woken by the touch (audio_click_warm).
+#define TICK_GAP_MS   70
+#define TICK_SLOW_MS  40   // each gap this much longer
+static esp_timer_handle_t s_tick_t;
+static int s_ticks_left, s_tick_gap;
+static void tick_one(void *arg)
+{
+    (void)arg;
+    int i = hl_preset_find("Click");
+    if (i < 0 || s_ticks_left <= 0) return;
+    hl_seq_t q;
+    haptic_lab_seq(i, &q);
+    haptic_play_seq(&q, "Click");   // "Click": the buzz brings its thump
+    if (--s_ticks_left > 0) {
+        esp_timer_start_once(s_tick_t, s_tick_gap * 1000);
+        s_tick_gap += TICK_SLOW_MS;
+    }
+}
+void ui_micro_ticks(int n)
+{
+    if (!s_tick_t) {
+        const esp_timer_create_args_t a = { .callback = tick_one, .name = "ticks" };
+        if (esp_timer_create(&a, &s_tick_t) != ESP_OK) return;
+    }
+    esp_timer_stop(s_tick_t);
+    s_ticks_left = n;
+    s_tick_gap = TICK_GAP_MS;
+    tick_one(NULL);
+}
 
 void ui_micro_buzz(const char *preset, bool only_silent)
 {
