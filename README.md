@@ -8,6 +8,16 @@ Press once and ask for anything. Build it yourself from three parts, and it runs
 
 <p align="center"><img src="docs/guide-images/readme-screens.png" width="760" alt="Five keychain screens: listening, a chat that saves to memory, the Alerts list, an email draft, and the weather card"></p>
 
+## Puffs for Mac: the brains live on your Mac
+
+A small menu bar app runs the Mac bridge. One look tells you Puffs is answering. One click restarts it.
+
+<p align="center"><img src="docs/guide-images/readme-mac.jpg" width="760" alt="The Puffs menu bar app open on a Mac desktop, next to the keychain"></p>
+
+* **A dot that tells you:** Green when it's answering, orange while it starts, red if it's stuck, grey when you stopped it.
+* **Every feature, one switch:** Cameras, mail watching, Sonos, Mac jobs and away access. Pause cameras for an hour without a restart.
+* **Starts with your Mac:** It runs the bridge at login and keeps it running. Stop means stopped until you press Start.
+
 ## Software: your AI pal, more personal and more helpful
 
 Puffs runs on Claude through your Mac. It helps you get things done, remembers what matters to you, and hands off bigger stuff to your Mac.
@@ -67,7 +77,7 @@ Build your AI assistant with off-the-shelf parts from Amazon.
 
 1. **Flash the keychain:** Plug it into your Mac over USB-C and flash the firmware ([FLASHING.md](docs/FLASHING.md)).
 2. **Copy the pals:** Put the pal files on the microSD card and slide it in.
-3. **Start the Mac bridge:** Install it, add your Claude key, and it starts with your Mac.
+3. **Start the Mac bridge:** Install it, add your Claude key, and the Puffs menu bar app starts it with your Mac.
 4. **Join Wi-Fi and say hi:** Pick your network on the keychain, press the side button and ask.
 
 The [full manual](docs/GUIDE.md) walks through each step, every screen, setting and gesture, and fixes for the usual snags.

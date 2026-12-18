@@ -110,6 +110,88 @@ ICON_CODE = ('<svg viewBox="0 0 100 70" class="icon" aria-hidden="true"><path d=
              'fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>')
 
 
+# The Mac menu bar app (PuffsBar, mac/), drawn in HTML for the "Puffs for Mac" band under the hero.
+# Same rows as the real menu (mac/README.md); owner OK'd this mockup 18 Dec 9:25 AM.
+MAC_ICONS = {
+ 'cam': ('#ff2d92', '<rect x="2.5" y="6" width="14" height="12" rx="2.5"/><path d="M16.5 10.5l5-3v9l-5-3z"/>'),
+ 'mail': ('#0a84ff', '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M3 6.5l9 6.5 9-6.5"/>'),
+ 'music': ('#ff9f0a', '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>'),
+ 'jobs': ('#8e8e93', '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>'),
+ 'away': ('#30d158', '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>'),
+ 'voice': ('#bf5af2', '<rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/>'),
+}
+
+
+def mac_icon(k):
+    c, p = MAC_ICONS[k]
+    return (f'<span class="mi" style="background:{c}"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" '
+            f'stroke-linecap="round" stroke-linejoin="round">{p}</svg></span>')
+
+
+def mac_row(k, title, sub, on=True, extra=""):
+    sw = "" if on is None else f'<i class="sw{" on" if on else ""}"></i>'
+    return f'<div class="mrow">{mac_icon(k)}<div class="mt"><b>{title}</b><span>{sub}</span></div>{extra}{sw}</div>'
+
+
+def mac_menu():
+    return ('<div class="menu" aria-label="The Puffs menu bar app"><div class="mh"><div class="paw">🐾</div><div><b>Puffs bridge</b>'
+            '<span>Running since 6:42 AM · answering</span></div></div>'
+            '<div class="mk">Keychain: seen 12 s ago · battery 78%</div><div class="mb"><i>Stop</i><i class="p">Restart</i></div>'
+            '<div class="mg">FEATURES</div><div class="mbox">'
+            + mac_row("cam", "Camera alerts", "4 cameras · last alert 4:12 PM", True, '<span class="chip">Pause 1 h</span>')
+            + mac_row("mail", "Watching mail &amp; to-dos", "Every 15 min · drafts only")
+            + mac_row("music", "Music (Sonos)", "7 rooms")
+            + mac_row("jobs", "Mac jobs", "Notes, calendar, web search")
+            + mac_row("away", "Away access", "Reach Puffs off home Wi-Fi", False)
+            + '</div><div class="mg">VOICE</div><div class="mbox">'
+            + mac_row("voice", "Kokoro", "Chatterbox loaded · 3.1 GB", None, '<span class="chip">Free memory</span>')
+            + '</div><div class="mf"><span>Open log</span><span>Open settings file</span><span>Quit</span></div></div>')
+
+
+MAC_CSS = """
+.mac { background:#000; color:#f5f5f7; text-align:center; padding:96px 24px 0; overflow:hidden; border-top:0; }
+.mac .eyebrow { color:#ff9f0a; }
+.mac h2 { font-size:clamp(48px, 8vw, 96px); letter-spacing:-.035em; line-height:1; }
+.mac .lede { margin:18px auto 0; color:#a1a1a6; font-size:clamp(19px, 2.4vw, 24px); max-width:640px; }
+.desk { position:relative; max-width:980px; height:700px; margin:56px auto 0; border-radius:28px 28px 0 0; overflow:hidden;
+        background:radial-gradient(120% 90% at 20% 10%, #5b4a8a 0%, #2c3360 45%, #10142a 100%); text-align:left; }
+.desk .bar { height:34px; background:rgba(20,20,30,.55); backdrop-filter:blur(20px); display:flex; justify-content:flex-end; align-items:center;
+             gap:22px; padding:0 20px; font-size:14px; color:#fff; }
+.desk .bar .pf { background:rgba(255,255,255,.22); border-radius:6px; padding:3px 10px; display:flex; gap:7px; align-items:center; font-weight:600; }
+.desk .bar .pf:before { content:""; width:9px; height:9px; border-radius:50%; background:#30d158; box-shadow:0 0 8px #30d158; }
+.menu { position:absolute; right:90px; top:48px; width:380px; zoom:1.22; background:rgba(246,246,248,.96); color:#1d1d1f; border-radius:16px; padding:16px;
+        box-shadow:0 30px 80px rgba(0,0,0,.55), 0 0 0 .5px rgba(0,0,0,.25); font-size:13px; animation:drop 1s .3s both cubic-bezier(.2,.8,.2,1); }
+@keyframes drop { from { opacity:0; transform:translateY(-14px) scale(.97); } to { opacity:1; transform:none; } }
+.mh { display:flex; gap:12px; align-items:center; }
+.mh .paw { width:42px; height:42px; border-radius:50%; background:#ffd9a8; display:grid; place-items:center; font-size:22px; }
+.mh b { display:block; font-size:16px; }
+.mh span { color:#6e6e73; } .mh span:before { content:"● "; color:#30d158; }
+.mk { color:#6e6e73; margin:10px 0 12px; }
+.mb { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.mb i { font-style:normal; text-align:center; padding:7px; border-radius:8px; border:1px solid #d2d2d7; background:#fff; font-weight:500; }
+.mb i.p { background:#0a84ff; border-color:#0a84ff; color:#fff; }
+.mg { font-size:11px; font-weight:600; color:#8e8e93; letter-spacing:.04em; margin:14px 0 6px 4px; }
+.mbox { background:#fff; border-radius:10px; }
+.mrow { display:flex; align-items:center; gap:10px; padding:8px 10px; }
+.mrow + .mrow { border-top:1px solid #ececf0; }
+.mi { width:26px; height:26px; border-radius:7px; display:grid; place-items:center; flex:none; }
+.mi svg { width:16px; height:16px; }
+.mt { flex:1; } .mt b { display:block; font-weight:500; font-size:13px; } .mt span { color:#8e8e93; font-size:12px; }
+.sw { width:34px; height:20px; border-radius:10px; background:#d2d2d7; position:relative; flex:none; }
+.sw:after { content:""; position:absolute; left:2px; top:2px; width:16px; height:16px; border-radius:50%; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.3); }
+.sw.on { background:#34c759; } .sw.on:after { left:16px; }
+.chip { font-size:11px; border:1px solid #d2d2d7; border-radius:6px; padding:2px 7px; margin-right:6px; white-space:nowrap; }
+.mf { display:flex; justify-content:space-between; color:#0a84ff; margin-top:12px; padding:0 4px; }
+.kc { position:absolute; left:110px; top:170px; width:290px; }
+.kc .screen { box-shadow:0 0 0 16px #1c1c1e, 0 0 0 18px #48484a, 0 40px 80px rgba(0,0,0,.6); }
+.macfacts { display:grid; grid-template-columns:repeat(3, 1fr); gap:20px; max-width:980px; margin:0 auto; padding:40px 0 88px; text-align:left; }
+.macfacts p { margin:0; color:#a1a1a6; font-size:17px; line-height:1.42; } .macfacts b { color:#f5f5f7; }
+@media (max-width:820px) { .desk { height:640px; } .menu { right:50%; margin-right:-165px; width:330px; zoom:1; } .kc { display:none; }
+  .macfacts { grid-template-columns:1fr; } }
+.mac + section { border-top:0; }
+"""
+
+
 def tile(visual, text, cls=""):
     return f'<div class="tile {cls}"><div class="vis">{visual}</div><p>{text}</p></div>'
 
@@ -373,10 +455,10 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   .tile, .grid.four .tile {{ min-height:0; }}
   nav a {{ display:none; }}
 }}
-</style>
+{MAC_CSS}</style>
 </head>
 <body>
-<nav><div class="w"><b>Puffs Keychain</b><a href="#software">Software</a><a href="#music">Music</a><a href="#new">What’s new</a><a href="#device">Device</a>
+<nav><div class="w"><b>Puffs Keychain</b><a href="#mac">Mac</a><a href="#software">Software</a><a href="#music">Music</a><a href="#new">What’s new</a><a href="#device">Device</a>
 <a href="#how">How it works</a><a href="#start">Getting started</a></div></nav>
 
 <header class="hero">
@@ -385,8 +467,18 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <div class="dev{"" if photo("front") else " nophoto"}"><img class="photo" src="{photo("front")}" alt="The keychain: a round black screen in its case">
     <div class="glass">{hero_screens}</div></div>
   <p class="sub">Press once and ask for anything. Build it yourself from three parts, and it runs through your own Mac.</p>
-  <div class="pills"><a href="#software">Software</a><a href="#music">Music</a><a href="#new">What’s new</a><a href="#device">Device</a><a href="#how">How it works</a><a href="#start">Getting started</a></div>
+  <div class="pills"><a href="#mac">Mac</a><a href="#software">Software</a><a href="#music">Music</a><a href="#new">What’s new</a><a href="#device">Device</a><a href="#how">How it works</a><a href="#start">Getting started</a></div>
 </header>
+
+<section id="mac" class="mac">
+  <p class="eyebrow">Puffs for Mac</p>
+  <h2>The brains live<br>on your Mac.</h2>
+  <p class="lede">A small menu bar app runs the Mac bridge. One look tells you Puffs is answering. One click restarts it.</p>
+  <div class="desk"><div class="bar"><span>Wi-Fi</span><span class="pf">Puffs</span><span>Fri 4:15 PM</span></div>{mac_menu()}<div class="kc">{screen(s("listening"), "The keychain, listening")}</div></div>
+  <div class="macfacts"><p><b>A dot that tells you.</b> Green when it’s answering, orange while it starts, red if it’s stuck, grey when you stopped it.</p>
+  <p><b>Every feature, one switch.</b> Cameras, mail watching, Sonos, Mac jobs and away access. Pause cameras for an hour without a restart.</p>
+  <p><b>Starts with your Mac.</b> It runs the bridge at login and keeps it running. Stop means stopped until you press Start.</p></div>
+</section>
 
 <section id="software"><div class="w">
   <p class="eyebrow">Software</p>
