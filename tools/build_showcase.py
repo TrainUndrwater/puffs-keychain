@@ -189,6 +189,7 @@ MAC_CSS = """
 @media (max-width:820px) { .desk { height:640px; } .menu { right:50%; margin-right:-165px; width:330px; zoom:1; } .kc { display:none; }
   .macfacts { grid-template-columns:1fr; } }
 .mac + section { border-top:0; }
+.setup-note { color:#6e6e73; font-size:13px; margin:28px 0 0; }
 """
 
 
@@ -232,6 +233,16 @@ def page(pals, shots_dir) -> str:
              "<b>Great with kids.</b> Playful, patient, and honest that it’s an AI."),
     ])
 
+    cameras = "".join([
+        tile(screen(s("cam-wake"), "A Nest camera alert, full screen"),
+             "<b>Wakes up and shows you.</b> A short clip from your Nest camera plays full screen, with one line on what happened."),
+        tile(screen(s("cam-card"), "The Alerts list with a camera alert"),
+             "<b>Waits with your alerts.</b> Newest on top, and the thumbnail plays the clip. Tap it to see more."),
+        tile(screen(s("cam-messages"), "A camera card in Messages"),
+             "<b>Says what happened.</b> Claude looks at the clip: a car pulling in, a UPS driver at the door. It never guesses who a person is."),
+        tile(screen(s("cam-told"), "Telling Puffs that was you"),
+             "<b>Just tell it.</b> Say “that’s us” and it learns, so it won’t alert you next time. No wake-ups at night."),
+    ])
     music = "".join([
         tile(screen(s("music-now"), "Now playing"),
              "<b>Now playing.</b> When music is on, raise the keychain to see the song and its cover."),
@@ -292,6 +303,7 @@ def page(pals, shots_dir) -> str:
         ("Listening", "Two microphones; the wake word is heard on the keychain itself"),
         ("Sound", "Built-in speaker; voices are made on your Mac"),
         ("Music", "Sonos speakers, over your home Wi-Fi. No Sonos account"),
+        ("Cameras", "Google Nest cameras through Google Home (Device Access, $5 once). Faces checked on your Mac"),
         ("Sensors", "Motion sensor: raise to wake"),
         ("Storage", "microSD (32 GB, FAT32) for pals and chat history"),
         ("Battery", f"320 mAh LiPo, USB-C charging, stops at 4.1 V. {battery}."),
@@ -458,7 +470,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 {MAC_CSS}</style>
 </head>
 <body>
-<nav><div class="w"><b>Puffs Keychain</b><a href="#mac">Mac</a><a href="#software">Software</a><a href="#music">Music</a><a href="#new">What’s new</a><a href="#device">Device</a>
+<nav><div class="w"><b>Puffs Keychain</b><a href="#mac">Mac</a><a href="#software">Software</a><a href="#music">Music</a><a href="#cameras">Cameras</a><a href="#new">What’s new</a><a href="#device">Device</a>
 <a href="#how">How it works</a><a href="#start">Getting started</a></div></nav>
 
 <header class="hero">
@@ -467,7 +479,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <div class="dev{"" if photo("front") else " nophoto"}"><img class="photo" src="{photo("front")}" alt="The keychain: a round black screen in its case">
     <div class="glass">{hero_screens}</div></div>
   <p class="sub">Press once and ask for anything. Build it yourself from three parts, and it runs through your own Mac.</p>
-  <div class="pills"><a href="#mac">Mac</a><a href="#software">Software</a><a href="#music">Music</a><a href="#new">What’s new</a><a href="#device">Device</a><a href="#how">How it works</a><a href="#start">Getting started</a></div>
+  <div class="pills"><a href="#mac">Mac</a><a href="#software">Software</a><a href="#music">Music</a><a href="#cameras">Cameras</a><a href="#new">What’s new</a><a href="#device">Device</a><a href="#how">How it works</a><a href="#start">Getting started</a></div>
 </header>
 
 <section id="mac" class="mac">
@@ -492,6 +504,14 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <h2>Control your music.<br>On every Sonos speaker.</h2>
   <p class="lede">Puffs finds the Sonos speakers on your home Wi-Fi and controls them directly. No Sonos account, no sign-in, no cloud.</p>
   <div class="grid four">{music}</div>
+</div></section>
+
+<section id="cameras"><div class="w">
+  <p class="eyebrow">Cameras</p>
+  <h2>Your Nest cameras.<br>Right on your keys.</h2>
+  <p class="lede">Puffs works with Google Nest cameras through Google Home. When one spots a person or a car, the keychain wakes and plays a short clip with one line on what happened. Faces are checked on your Mac and never leave it.</p>
+  <div class="grid four">{cameras}</div>
+  <p class="setup-note">Setup: Google’s Device Access for your Nest account, a one-time $5 fee paid to Google. Pictures come straight from the camera to your Mac.</p>
 </div></section>
 
 <section id="new"><div class="w">
@@ -535,7 +555,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   </table>
 </div></section>
 
-<footer><div class="w">Puffs Keychain is a personal project, not a product, and isn’t affiliated with or endorsed by Sonos, Apple or Spotify. Claude is made by Anthropic. The ESP32-S3 board is made by Waveshare. Cover art in the Music pictures: public-domain paintings from The Met’s Open Access collection.</div></footer>
+<footer><div class="w">Puffs Keychain is a personal project, not a product, and isn’t affiliated with or endorsed by Sonos, Apple, Spotify or Google. Google, Nest and Google Home are trademarks of Google LLC. Claude is made by Anthropic. The ESP32-S3 board is made by Waveshare. Cover art in the Music pictures: public-domain paintings from The Met’s Open Access collection. The camera pictures are a real frame from the author’s own Nest camera.</div></footer>
 </body>
 </html>
 '''

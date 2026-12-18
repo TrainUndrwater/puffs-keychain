@@ -43,6 +43,18 @@ Puffs finds the Sonos speakers on your home Wi-Fi and controls them directly. No
 * **Recently played:** Tap to start it again on the same speakers. Apple Music & Spotify, side by side.
 * **Controls:** Play, skip, shuffle, repeat, and volume. Or just ask: "Hey Puff, play Debussy in the kitchen."
 
+## Cameras: your Nest cameras, right on your keys
+
+Puffs works with Google Nest cameras through Google Home. When one spots a person or a car, the keychain wakes and plays a short clip with one line on what happened. Faces are checked on your Mac and never leave it.
+
+<p align="center"><img src="docs/guide-images/readme-cameras.jpg" width="760" alt="Four camera screens: a Nest alert full screen, the Alerts list, a camera card in Messages, and telling Puffs that was you"></p>
+
+* **Wakes up and shows you:** A short clip from your Nest camera plays full screen, with one line on what happened.
+* **Waits with your alerts:** Newest on top, and the thumbnail plays the clip. Tap it to see more.
+* **Says what happened:** Claude looks at the clip: a car pulling in, a UPS driver at the door. It never guesses who a person is.
+* **Just tell it:** Say "that's us" and it learns, so it won't alert you next time. No wake-ups at night.
+* **Setup:** Google's Device Access for your Nest account, a one-time $5 fee paid to Google. Pictures come straight from the camera to your Mac.
+
 ## Device: small, round, full of life
 
 Build your AI assistant with off-the-shelf parts from Amazon.
@@ -91,6 +103,7 @@ The [full manual](docs/GUIDE.md) walks through each step, every screen, setting 
 | Listening | Two microphones; the wake word is heard on the keychain itself |
 | Sound | Built-in speaker; voices are made on your Mac |
 | Music | Sonos speakers, over your home Wi-Fi. No Sonos account |
+| Cameras | Google Nest cameras through Google Home (Device Access, $5 once). Faces checked on your Mac |
 | Sensors | Motion sensor: raise to wake |
 | Storage | microSD (32 GB, FAT32) for pals and chat history |
 | Battery | 320 mAh LiPo, USB-C charging, stops at 4.1 V; about 4 hours (estimated) |
@@ -123,4 +136,4 @@ The [full manual](docs/GUIDE.md) walks through each step, every screen, setting 
 Puffs itself is MIT licensed (see [LICENSE](LICENSE)). The fonts keep their
 own licence.
 
-Puffs Keychain is a personal project, not a product, and isn't affiliated with or endorsed by Sonos, Apple or Spotify. Claude is made by Anthropic. The ESP32-S3 board is made by Waveshare.
+Puffs Keychain is a personal project, not a product, and isn't affiliated with or endorsed by Sonos, Apple, Spotify or Google. Google, Nest and Google Home are trademarks of Google LLC. Claude is made by Anthropic. The ESP32-S3 board is made by Waveshare.
