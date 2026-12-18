@@ -21,8 +21,9 @@
 #include "app.h"
 #include "storage.h"
 #include "wav.h"
-#if CONFIG_PUFFS_VOICE_AEC
+#if CONFIG_PUFFS_TALK_OVER
 #include "esp_aec.h"
+#include "aec_fifo.h"
 #endif
 
 static const char *TAG = "audio";
@@ -97,7 +98,14 @@ static volatile size_t s_ptt_n;
 // ---------------------------------------------------------------- public API
 
 void audio_note_toggle(void) { atomic_store(&s_req_toggle_note, true); }
-void audio_set_ambient(bool on) { atomic_store(&s_ambient_enabled, on); }
+// Always-on listening is gone (owner, 17 Dec): without CONFIG_PUFFS_ALWAYS_ON nothing turns it on,
+// so the mic opens only for a press, a tap or BOOT.
+#ifdef CONFIG_PUFFS_ALWAYS_ON
+#define AMBIENT_BUILT 1
+#else
+#define AMBIENT_BUILT 0
+#endif
+void audio_set_ambient(bool on) { atomic_store(&s_ambient_enabled, AMBIENT_BUILT && on); }
 bool audio_ambient_enabled(void) { return atomic_load(&s_ambient_enabled); }
 
 // The owner's choice, kept in NVS: off until they turn it on.
@@ -153,6 +161,13 @@ bool audio_ambient_saved(void)
 {
     uint8_t on = 0;   // off by default
     nvs_handle_t n;
+    if (!AMBIENT_BUILT) {   // an old "on" from before it was removed: cleared, never used
+        if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) {
+            if (nvs_erase_key(n, "rec") == ESP_OK) { nvs_commit(n); ESP_LOGI("audio", "old always-on choice cleared"); }
+            nvs_close(n);
+        }
+        return false;
+    }
     if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "rec", &on); nvs_close(n); }
     return on;
 }
@@ -284,7 +299,7 @@ void audio_set_incognito(bool on)
 }
 
 
-#if CONFIG_PUFFS_VOICE_AEC
+#if CONFIG_PUFFS_TALK_OVER
 // Talk over the answer (owner, 16 Dec; Meta's gadget SDK has it as software AEC): while the voice
 // plays, the mics go through ESP-SR's full-duplex echo canceller with what we sent to the speaker
 // as its reference, so the voice detector hears you and not the answer. Speaking over the answer
@@ -324,7 +339,7 @@ static bool aec_open(void)
     s_aec_in = heap_caps_aligned_alloc(16, b, MALLOC_CAP_SPIRAM);
     s_aec_rf = heap_caps_aligned_alloc(16, b, MALLOC_CAP_SPIRAM);
     s_aec_out = heap_caps_aligned_alloc(16, b, MALLOC_CAP_SPIRAM);
-    s_clean = heap_caps_malloc(b + FRAME_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    s_clean = heap_caps_malloc(aec_fifo_cap(s_aec_chunk, FRAME_SAMPLES) * sizeof(int16_t), MALLOC_CAP_SPIRAM);   // was one chunk + one frame: overrun (aec_fifo.h)
     if (!s_aec_in || !s_aec_rf || !s_aec_out || !s_clean) {
         aec_destroy(s_aec); s_aec = NULL;
         heap_caps_free(s_aec_in); heap_caps_free(s_aec_rf); heap_caps_free(s_aec_out); heap_caps_free(s_clean);
@@ -358,8 +373,7 @@ static void aec_frame(int16_t *mono)
         s_aec_rf[s_acc_n] = (int32_t)(w - k) > 0 && (int32_t)(w - k) <= REF_CAP ? s_ref[k % REF_CAP] : 0;
         if (++s_acc_n == s_aec_chunk) {
             aec_process(s_aec, s_aec_in, s_aec_rf, s_aec_out);
-            memcpy(s_clean + s_clean_n, s_aec_out, s_aec_chunk * sizeof(int16_t));
-            s_clean_n += s_aec_chunk;
+            s_clean_n = aec_fifo_push(s_clean, aec_fifo_cap(s_aec_chunk, FRAME_SAMPLES), s_clean_n, s_aec_out, s_aec_chunk);
             s_acc_n = 0;
         }
     }
@@ -374,16 +388,33 @@ static void aec_frame(int16_t *mono)
 }
 #endif
 static volatile bool s_spk_held;   // audio_speaker_on(true): the voice owns the speaker
+static volatile int64_t s_spk_off_us;   // when the voice let the speaker go
+// Turn by turn (owner, 17 Dec 1:58 PM / 2:06 PM: it heard its own reply): the follow-up mic opens
+// only once the voice has let the speaker go and its last samples have left it
+bool audio_speaker_quiet(int tail_ms)
+{
+    return !s_spk_held && esp_timer_get_time() - s_spk_off_us >= (int64_t)tail_ms * 1000;
+}
+static volatile bool s_spk_sample;   // the held speaker is a Settings voice sample: no echo canceller
 void audio_speaker_on(bool on)
 {
     if (!s_spk) return;
     if (on && audio_incognito()) return;   // stays muted
     if (on) esp_codec_dev_set_out_vol(s_spk, audio_volume());
-#if CONFIG_PUFFS_VOICE_AEC
+#if CONFIG_PUFFS_TALK_OVER
     if (on && !s_spk_held) atomic_store(&s_ref_new, true);
 #endif
+    if (s_spk_held && !on) s_spk_off_us = esp_timer_get_time();
     s_spk_held = on;
+    if (!on) s_spk_sample = false;
     esp_codec_dev_set_out_mute(s_spk, !on);
+}
+// A voice sample in Settings (17 Dec, owner: Settings went janky while one played): the speaker
+// held like an answer, but no echo canceller, since there is nothing to talk over
+void audio_speaker_sample(bool on)
+{
+    audio_speaker_on(on);
+    s_spk_sample = on && s_spk_held;
 }
 
 // The Mac's voice comes in quiet: double it. Boost (Settings) goes to 3x with a
@@ -461,7 +492,7 @@ void audio_play(const int16_t *samples, size_t n)
     while (n) {
         size_t k = n > 512 ? 512 : n;
         for (size_t i = 0; i < k; i++) st[2 * i] = st[2 * i + 1] = voice_gain(loudness(samples[i]));
-#if CONFIG_PUFFS_VOICE_AEC
+#if CONFIG_PUFFS_TALK_OVER
         {
             static int16_t m[512];   // one caller (the reply's voice), off its stack
             for (size_t i = 0; i < k; i++) m[i] = st[2 * i];
@@ -658,6 +689,15 @@ static int s_chime_n[7];
 // open (audio_click_warm, 30 s after the last use) and the tick plays at once; cold, it gets a
 // 250 ms lead and the buzz waits for it.
 #define CLICK_LEAD_MS 250
+#define CLICK_PEAK     0.85f   // the clack's peak, share of full scale (17 Dec: was ~0.35)
+#define CLICK_DB_RANGE 24.0f   // Click volume 1% .. 100% spans -24 dB .. 0 dB (17 Dec: the lower half was inaudible)
+// Click volume (1-100) as a sample gain: even steps to the ear, the lowest quiet but there
+float audio_click_gain(int pct)
+{
+    if (pct <= 0) return 0;
+    if (pct > 100) pct = 100;
+    return powf(10.0f, -CLICK_DB_RANGE * (100 - pct) / 99.0f / 20.0f);
+}
 #define CLICK_WARM_LEAD_MS 10
 #define CLICK_WARM_MS 30000
 static volatile int64_t s_click_warm_until;   // ms; 0 = not warm
@@ -666,17 +706,30 @@ static int click_render(int16_t **out, float gain)
 {
     // owner 9:02 PM, "click still has no sound": the low thump (120-220 Hz) is below what the little
     // speaker can play. A light "clack" it can: a woody knock, 1.4 kHz with a 3.1 kHz edge, ~4 ms
-    const int lead = 0, len = SAMPLE_RATE * 12 / 1000, n = lead + len;
+    const int lead = 0, len = SAMPLE_RATE * 10 / 1000, n = lead + len;
     int16_t *buf = heap_caps_calloc(n, sizeof(int16_t), MALLOC_CAP_SPIRAM);
     if (!buf) return 0;
+    // 17 Dec 11:06 AM, with the new 8-ohm speaker (owner): "more of a CLACK than a CLICK", higher and
+    // sharper, and 100% only sounded medium. Now a bright snap: 3.4 kHz with a 5 kHz edge and a 2.2 kHz
+    // body, decays of 0.6-2 ms, a 0.4 ms noise burst for the crack, normalised to 85 % of full scale
+    // (was ~35 %: about +8 dB). Click volume is applied as a dB curve when it plays (CLICK_DB_RANGE).
+    float *f = heap_caps_malloc(len * sizeof(float), MALLOC_CAP_SPIRAM);
+    if (!f) { heap_caps_free(buf); return 0; }
+    float peak = 1e-6f;
+    uint32_t r = 0x9E3779B9u;
     for (int i = 0; i < len; i++) {
         float t = (float)i / SAMPLE_RATE;
-        float wood = 0.6f * sinf(2 * (float)M_PI * 1400 * t) * expf(-t / 0.0016f)
-                   + 0.3f * sinf(2 * (float)M_PI * 3100 * t) * expf(-t / 0.0007f)
-                   + 0.1f * sinf(2 * (float)M_PI * 450 * t) * expf(-t / 0.0030f);
-        float env = fminf(1.0f, t / 0.0001f);
-        buf[lead + i] = (int16_t)(wood * env * 0.35f * gain * 32767);   // clack; quieter with Click volume (codec gain, not smaller samples: at half size it vanished, 10:15 PM)
+        r = r * 1664525u + 1013904223u;
+        float noise = (float)(int32_t)r / 2147483648.0f;
+        float snap = 0.50f * sinf(2 * (float)M_PI * 3400 * t) * expf(-t / 0.0012f)
+                   + 0.30f * sinf(2 * (float)M_PI * 5000 * t) * expf(-t / 0.0006f)
+                   + 0.12f * sinf(2 * (float)M_PI * 2200 * t) * expf(-t / 0.0020f)
+                   + 0.20f * noise * expf(-t / 0.0004f);
+        f[i] = snap * fminf(1.0f, t / 0.0001f);
+        if (fabsf(f[i]) > peak) peak = fabsf(f[i]);
     }
+    for (int i = 0; i < len; i++) buf[lead + i] = (int16_t)(f[i] / peak * CLICK_PEAK * gain * 32767);
+    heap_caps_free(f);
     *out = buf;
     return n;
 }
@@ -692,6 +745,17 @@ static void chime_play(const int16_t *m, int n)
     while (n > 0) {
         int k = n > CHIME_PIECE ? CHIME_PIECE : n;
         audio_mono_to_stereo(m, s_chime_st, k);
+        esp_codec_dev_write(s_spk, s_chime_st, k * 2 * sizeof(int16_t));
+        m += k;
+        n -= k;
+    }
+}
+// a tick at Click volume: its samples scaled as they're copied out (the clack is stored at full size)
+static void chime_play_gain(const int16_t *m, int n, float g)
+{
+    while (n > 0) {
+        int k = n > CHIME_PIECE ? CHIME_PIECE : n;
+        for (int i = 0; i < k; i++) s_chime_st[2 * i] = s_chime_st[2 * i + 1] = (int16_t)(m[i] * g);
         esp_codec_dev_write(s_spk, s_chime_st, k * 2 * sizeof(int16_t));
         m += k;
         n -= k;
@@ -752,6 +816,16 @@ static void chime_silence(int ms)   // zeros to the speaker: the amplifier wakes
     for (int n = SAMPLE_RATE * ms / 1000; n > 0; n -= CHIME_PIECE_Z) chime_play(z, n > CHIME_PIECE_Z ? CHIME_PIECE_Z : n);
 }
 static volatile int64_t s_chime_play_at;   // ms: when a chime last started playing
+// A chime asked for and not yet played out, and when the last one ended (ms): the mic waits for
+// both (owner, 17 Dec 5:18 PM: in chat, the chime after each answer, then listen)
+static volatile bool s_chime_pending;
+static volatile int64_t s_chime_end_at, s_chime_asked_at;
+bool audio_chime_done(int tail_ms)
+{
+    int64_t now = esp_timer_get_time() / 1000;
+    if (s_chime_pending && now - s_chime_asked_at < 3000) return false;   // (3 s: never stuck on a lost one)
+    return now - s_chime_end_at >= tail_ms;
+}
 int64_t audio_chime_played_at(void) { return s_chime_play_at; }
 static void chime_task(void *arg)
 {
@@ -796,16 +870,21 @@ static void chime_task(void *arg)
         if (!n) continue;
         if (xQueuePeek(s_chime_q, &msg, 0) == pdTRUE) continue;   // another chime right behind it: play only that one
         if (IS_TICK(v) && audio_click_volume() == 0) continue;   // Click volume off
-        esp_codec_dev_set_out_vol(s_spk, IS_TICK(v) ? audio_volume() * audio_click_volume() / 100 : audio_volume());
+        esp_codec_dev_set_out_vol(s_spk, audio_volume());   // ticks: Click volume goes into the samples, in dB (17 Dec)
         esp_codec_dev_set_out_mute(s_spk, false);
         if (IS_TICK(v)) chime_silence(click_warm() ? CLICK_WARM_LEAD_MS : CLICK_LEAD_MS);
         if (!IS_TICK(v)) {   // the tick is no chime: it neither counts as one nor keeps the mic waiting
             test_note_chime(v == 4 ? 2 : (v & 1));
             s_chime_play_at = esp_timer_get_time() / 1000;
         }
-        chime_play(buf, n);
+        if (IS_TICK(v)) chime_play_gain(buf, n, audio_click_gain(audio_click_volume()));
+        else chime_play(buf, n);
         if (IS_TICK(v)) chime_silence(20);   // end on zeros: an awake amplifier holds the last samples
         if (!s_spk_held && !click_warm()) esp_codec_dev_set_out_mute(s_spk, true);   // never cut the voice off
+        if (!IS_TICK(v) && !uxQueueMessagesWaiting(s_chime_q)) {   // played out of the speaker
+            s_chime_end_at = esp_timer_get_time() / 1000;
+            s_chime_pending = false;
+        }
     }
 }
 
@@ -824,6 +903,8 @@ static void chime(bool rising, bool loud)
     if (!s_spk || audio_incognito()) return;
     audio_chime_warm();
     int msg = (rising ? 1 : 0) | (loud ? 2 : 0);
+    s_chime_asked_at = esp_timer_get_time() / 1000;
+    s_chime_pending = true;
     xQueueSend(s_chime_q, &msg, 0);
     s_chime_quiet_at = esp_timer_get_time() / 1000 + audio_chime_settle_ms();
 }
@@ -1028,12 +1109,12 @@ static void capture_task(void *arg)
             sq0 += (double)l * l;
             sq1 += (double)r * r;
         }
-#if CONFIG_PUFFS_VOICE_AEC
+#if CONFIG_PUFFS_TALK_OVER
         // the voice is playing: hear past it (the canceller opens with the answer, closes after)
         static int barge_ms, raw_n, clean_n;
         static double raw_e, clean_e;
-        bool fresh = s_spk_held && !s_aec;
-        if (s_spk_held && (s_aec || aec_open())) {
+        bool fresh = s_spk_held && !s_spk_sample && !s_aec;
+        if (s_spk_held && !s_spk_sample && (s_aec || aec_open())) {   // not for a voice sample
             if (fresh) barge_ms = -800;   // the canceller's first ~0.8 s is it learning the room: never a barge
             double rq = sq, cq = 0;
             aec_frame(mono);

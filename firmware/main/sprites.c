@@ -343,10 +343,10 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 #define V_BARS    13        // level history (the newest drives the bars)
 #define V_FAT     25        // short equaliser bars across the band
 #define V_BAR_EDGE 0.5f     // px the bars keep inside the strip (was 2, then 1)
-#define V_BAR_W    7.5f     // bar width, px, round ends (was 5; 1.5x, 17 Dec 7:05 PM)
-#define V_BAR_MIN  14.0f    // a quiet bar's length, px, round ends included (was a 5 x 6 dot)
+#define V_BAR_W    12.0f    // bar width, px, square ends (was 7.5 with round ends; 17 Dec 9:58 PM: "thick bars, right angles")
+#define V_BAR_MIN  14.0f    // a quiet bar's length, px (was a 5 x 6 dot)
 #define V_ROW_Y    40.0f    // the status row's top on home (avatar.c: the % and the 48 px badge, y 40..88)
-#define V_ROW_HALF 71.0f    // its half-width with the badge (130 px) and a bar's round end: bars above it
+#define V_ROW_HALF 71.0f    // its half-width with the badge (130 px) and half a bar: bars above it
                             // stop at y 40 so the longer bars never touch the % or the badge
 #define V_BAR_GAIN 1.3f     // the voice lifts the bars 30% more (owner, 13 Dec 2:20 PM)
 #define V_BAR_SPAN (108.0f * (float)M_PI / 180.0f)   // the bars run 54 degrees either side of 12
@@ -371,13 +371,25 @@ static inline void vput_span(const vtarget_t *t, int y, int x0, int x1, uint16_t
     if (t->a) memset(t->a + (size_t)y * t->w + x0, 0xFF, x1 - x0);
 }
 
-static void vdisc(const vtarget_t *t, float cx, float cy, float r, uint16_t c)
+// A bar: a rectangle hw either side of the radius at angle (ca, sa), from r0 to r1 out from (cx, cy),
+// with square ends (17 Dec 9:58 PM). Filled row by row: each row spans the quad's two crossings.
+static void vbar(const vtarget_t *t, float cx, float cy, float ca, float sa, float r0, float r1, float hw, uint16_t c)
 {
-    for (int y = (int)floorf(cy - r); y <= (int)ceilf(cy + r); y++) {
-        float dy = y + 0.5f - cy;
-        if (dy * dy > r * r) continue;
-        float hw = sqrtf(r * r - dy * dy);
-        vput_span(t, y, (int)lroundf(cx - hw), (int)lroundf(cx + hw), c);
+    const float px = sa * hw, py = ca * hw;   // across the bar, in screen x / y (y down)
+    const float X[4] = { cx + r0 * ca - px, cx + r1 * ca - px, cx + r1 * ca + px, cx + r0 * ca + px };
+    const float Y[4] = { cy - r0 * sa - py, cy - r1 * sa - py, cy - r1 * sa + py, cy - r0 * sa + py };
+    float ymin = Y[0], ymax = Y[0];
+    for (int k = 1; k < 4; k++) { ymin = fminf(ymin, Y[k]); ymax = fmaxf(ymax, Y[k]); }
+    for (int y = (int)floorf(ymin); y <= (int)ceilf(ymax); y++) {
+        float yc = y + 0.5f, xl = 1e9f, xr = -1e9f;
+        for (int k = 0; k < 4; k++) {
+            int j = (k + 1) & 3;
+            if ((Y[k] <= yc) == (Y[j] <= yc)) continue;   // this edge doesn't cross the row
+            float x = X[k] + (yc - Y[k]) * (X[j] - X[k]) / (Y[j] - Y[k]);
+            xl = fminf(xl, x);
+            xr = fmaxf(xr, x);
+        }
+        if (xl <= xr) vput_span(t, y, (int)lroundf(xl), (int)lroundf(xr), c);
     }
 }
 
@@ -437,11 +449,11 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     float raw = s_vhist[s_vhead] / 255.0f;
     env += (raw - env) * (1.0f - expf(-dt / (raw > env ? 0.06f : 0.20f)));
     float lvl = env;
-    float bar_r = V_BAR_W / 2.0f;                         // round ends
+    float hw = V_BAR_W / 2.0f;                            // half a bar's width; square ends: a bar is 2 hl long
     float bar_hl[V_FAT];
     // taller (owner, 13 Dec 2:20 PM: "equalizer bars need to be taller"): 1 px from the band's
     // edge (was 2) and the voice lifts them 30% more of the way
-    float maxhl = V_BAND / 2.0f - bar_r - V_BAR_EDGE;     // stays inside the band
+    float maxhl = V_BAND / 2.0f - V_BAR_EDGE;             // stays inside the band
     for (int i = 0; i < V_FAT; i++) {
         float weight = 0.35f + 0.65f * shape[i] / 17.0f;
         float wig = 0.07f * sinf(now / 1e6f * (3.5f + 0.37f * i) + i);   // a gentle sway
@@ -453,7 +465,7 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
             pos[i] += vel[i] * h;
         }
         float p = pos[i] < 0 ? 0 : pos[i] > 1.15f ? 1.15f : pos[i];
-        float minhl = V_BAR_MIN / 2.0f - bar_r;            // a short bar at rest, up to the strip's edge
+        float minhl = V_BAR_MIN / 2.0f;                    // a short bar at rest
         bar_hl[i] = minhl + p * (maxhl - minhl) / 1.15f;
     }
     // the bars, purple on black (17 Dec: no band, no shadow), spread over s_vo_span of their
@@ -461,27 +473,26 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     for (int i = 0; i < V_FAT; i++) {
         float a = (float)M_PI / 2 + (V_BAR_SPAN / 2 - V_BAR_SPAN * i / (V_FAT - 1.0f)) * s_vo_span;   // left to right
         float ca = cosf(a), sa = sinf(a), hl = bar_hl[i];
-        // keep every dot of the bar at least V_BAR_EDGE px inside the strip, and above the
-        // status row where it would reach it (the inner end's lowest point on y V_ROW_Y)
-        float rlo = ri + bar_r + V_BAR_EDGE, rhi = R - bar_r - V_BAR_EDGE;
-        if (fabsf(rlo * ca) < V_ROW_HALF && sa > 0.1f) rlo = fmaxf(rlo, (233.0f - V_ROW_Y + bar_r) / sa);
+        // keep the bar V_BAR_EDGE px inside the strip (its outer corners inside the glass), and
+        // above the status row where it would reach it (the inner end's lower corner on y V_ROW_Y)
+        float rlo = ri + V_BAR_EDGE, rhi = sqrtf((R - V_BAR_EDGE) * (R - V_BAR_EDGE) - hw * hw);
+        if (fabsf(rlo * ca) < V_ROW_HALF && sa > 0.1f) rlo = fmaxf(rlo, (233.0f - V_ROW_Y + hw * fabsf(ca)) / sa);
         float r0 = fmaxf(rm - hl, rlo), r1 = fminf(rm + hl, rhi);
-        if (r1 < r0) r0 = r1 = rhi;   // squeezed out: a dot at the rim
-        for (float r = r0; r <= r1 + 0.01f; r += 1.0f) vdisc(t, cx + r * ca, cy - r * sa, bar_r, purple);
-        vdisc(t, cx + r1 * ca, cy - r1 * sa, bar_r, purple);   // the outer end exactly
+        if (r1 - r0 < 2) r0 = r1 - 2;   // squeezed: a sliver at the rim
+        vbar(t, cx, cy, ca, sa, r0, r1, hw, purple);
     }
     // no mic badge any more: the arc alone says it's listening (owner, 9 Dec, layout B)
     (void)vmic;
 }
 
 // The arc as one image on the top layer, across the top of the rim, redrawn ~30 times a
-// second while listening. 398 x 134 RGB565A8 (~156 KB in PSRAM; was 394 x 132 with the thinner
-// bars, 446 x 172 with the band and its shadow): the bars' lowest dots reach y ~132 and their
-// outer ends x ~36 even at the unfurl's ~6% overshoot.
-#define VO_X 34
+// second while listening. 402 x 136 RGB565A8 (~160 KB in PSRAM; 398 x 134 with the 7.5 px round
+// bars, 446 x 172 with the band and its shadow): the 12 px square bars' lowest corners reach
+// y ~135 and their outer corners x ~33 at the unfurl's ~6% overshoot.
+#define VO_X 32
 #define VO_Y 0
 #define VO_W (466 - 2 * VO_X)
-#define VO_H 134
+#define VO_H 136
 static lv_obj_t *s_vo;
 static uint8_t *s_vo_buf;
 static lv_image_dsc_t s_vo_dsc;
@@ -809,6 +820,18 @@ static void talk_step(int *slot)
 
 // State changes cross-fade over ~0.3 s (5 frames at the usual 18 fps)
 #define FADE_FRAMES 5
+// ---- the Pals switcher's middle pal (sprites_guest)
+static volatile int s_guest_gen;
+static char s_guest_pal[24];
+static lv_obj_t *s_guest_img;
+static void (*s_guest_first)(const lv_image_dsc_t *);
+void sprites_guest(const char *pal, lv_obj_t *img, void (*first)(const lv_image_dsc_t *d))
+{
+    strlcpy(s_guest_pal, pal && img ? pal : "", sizeof(s_guest_pal));
+    s_guest_img = pal ? img : NULL;
+    s_guest_first = first;
+    s_guest_gen++;
+}
 // dst = dst * (32 - k) / 32 + old * k / 32, per RGB565 channel
 static void blend565(uint16_t *dst, const uint16_t *old, size_t n, int k)
 {
@@ -880,6 +903,82 @@ static void player_task(void *arg)
             s_close_req = false;
             s_closed = true;
         }
+        // ---- the switcher's middle pal: its idle row into the switcher's picture, these buffers
+        static FILE *g_f;
+        static sprite_hdr_t g_h;
+        static int g_gen, g_frame;
+        static bool g_shown, g_own_back;
+        if (s_guest_gen != g_gen) {
+            char pal[24];
+            bsp_display_lock(-1);
+            g_gen = s_guest_gen;
+            strlcpy(pal, s_guest_pal, sizeof(pal));
+            bsp_display_unlock();
+            if (g_f) { fclose(g_f); g_f = NULL; g_own_back = true; }   // home's frame comes back once
+            g_frame = 0;
+            g_shown = false;
+            if (pal[0]) {
+                char path[96];
+                snprintf(path, sizeof(path), "/sdcard/puffs/sprites/%s/idle.bin", pal);
+                g_f = fopen(path, "rb");
+                if (g_f && (fread(&g_h, sizeof(g_h), 1, g_f) != 1 || memcmp(g_h.magic, "PSPR", 4) || (g_h.version != 1 && g_h.version != 2) ||
+                            g_h.format != 0 || g_h.w != s_w || g_h.h != s_h || g_h.frames == 0)) {
+                    ESP_LOGI(TAG, "switcher: %s isn't %dx%d frames, its still stays", pal, s_w, s_h);
+                    fclose(g_f);
+                    g_f = NULL;
+                }
+                if (g_f) {
+                    if (f) { fclose(f); f = NULL; }   // home's row is opened again afterwards
+                    cur = SPR_COUNT;
+                    s_from_mem = false;
+                    heap_caps_free(fade_from);
+                    fade_from = NULL;
+                    fade_left = 0;
+                    spans_full(0);
+                    spans_full(1);
+                    ESP_LOGI(TAG, "switcher: %s plays (PSRAM free %u KB, largest %u KB)", pal,
+                             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+                }
+            }
+        }
+        if (g_f) {
+            if (s_paused) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
+            TickType_t gt0 = xTaskGetTickCount();
+            int gfd = fileno(g_f);
+            if (g_frame >= g_h.frames) g_frame = 0;
+            if (g_frame == 0) lseek(gfd, sizeof(g_h), SEEK_SET);
+            bool ok;
+            if (g_h.version == 2) {
+                uint32_t len = 0;
+                if (!s_stage) s_stage = heap_caps_malloc((size_t)s_w * s_h * 2 + s_h * 4, MALLOC_CAP_SPIRAM);
+                for (int i = 0; i < 2; i++)
+                    if (!s_span[i]) {
+                        s_span[i] = heap_caps_malloc(s_h * 4, MALLOC_CAP_SPIRAM);
+                        for (int y = 0; s_span[i] && y < s_h; y++) { s_span[i][2 * y] = 0; s_span[i][2 * y + 1] = s_w; }
+                    }
+                ok = s_stage && s_span[0] && s_span[1] && read_all(gfd, (uint8_t *)&len, 4) == 4 && len <= (size_t)s_w * s_h * 2 + s_h * 4 &&
+                     read_all(gfd, s_stage, len) == len && unpack_rows(s_stage, len, slot, s_w, s_h);
+                if (ok) bottom_clean(slot, s_w, s_h);
+            } else {
+                ok = read_all(gfd, s_buf[slot], frame_bytes) == frame_bytes;
+            }
+            if (!ok) { fclose(g_f); g_f = NULL; g_own_back = true; continue; }
+            bsp_display_lock(-1);
+            if (s_guest_gen == g_gen && s_guest_img) {   // still wanted (a swipe stops it under this lock)
+                if (!g_shown && s_guest_first) s_guest_first(&s_dsc[slot]);
+                g_shown = true;
+                lv_image_set_src(s_guest_img, &s_dsc[slot]);
+                lv_obj_invalidate(s_guest_img);
+            }
+            bsp_display_unlock();
+            slot ^= 1;
+            g_frame++;
+            TickType_t period = pdMS_TO_TICKS(g_h.loop_ms / g_h.frames);
+            xTaskDelayUntil(&gt0, period ? period : 1);
+            continue;
+        }
+
         // listening on home (BOOT, follow-up, hands-free): the listening row keeps
         // playing from the card under the bars (owner 9 Dec: the face moves),
         // read straight into PSRAM so Wi-Fi keeps its internal RAM
@@ -889,7 +988,7 @@ static void player_task(void *arg)
             heap_caps_free(bounce);
             bounce = NULL;
         }
-        if ((s_paused || held()) && !listen_anim) {
+        if ((s_paused || held()) && !listen_anim && !g_own_back) {
             // a persistent hold (a panel, the chat, a quick ask): no card reads
             // for a while, so the internal DMA read buffer goes back to Wi-Fi
             if ((s_hold & ~7u) && bounce) {
@@ -1025,6 +1124,7 @@ static void player_task(void *arg)
         bsp_display_lock(-1);
         show_slot(slot);
         bsp_display_unlock();
+        g_own_back = false;   // home's own picture is back after the switcher's pal
         slot ^= 1;
         frame++;
         TickType_t period = pdMS_TO_TICKS(h.loop_ms / h.frames);

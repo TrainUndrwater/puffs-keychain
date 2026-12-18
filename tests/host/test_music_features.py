@@ -71,6 +71,9 @@ class MusicFeatures(unittest.TestCase):
         has(self, NAV, "void nav_music_home(void)", "panel_leave(466);")
         has(self, LOGIC, "#define PAGES  5")
 
+    def test_follow_finger_library(self):   # 17 Dec 4:37 PM (test_music: FollowFingerKeepsSwipes)
+        has(self, MUSIC, "ui_page_follow(s_vp_list);", "ui_scroll_rubber(l);", "list_settle();")
+
     def test_glow_on_gradient_text(self):   # text over the cover's colours keeps its soft shadow
         has(self, MUSIC, "#define SHADOW_OPA  90", "static lv_obj_t *glow_label(lv_obj_t *par",
             "glow_init(panel, 0);")

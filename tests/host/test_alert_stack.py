@@ -59,7 +59,7 @@ class AlertStackTest(unittest.TestCase):
         self.assertIn("lv_timer_create(card_open_timer, 150, NULL)", cb)   # after the squeeze (9:36)
         self.assertIn("open_alert(id);", body(WATCH, "static void card_open_timer(", "\n}\n"))
         post = body(WATCH, "static void post_alerts(void)", "\n}\n")
-        self.assertIn("if (!*s_open_alert || !nav_chat_open() || talk_busy()) return;", post)
+        self.assertIn("if (!*s_open_alert || !nav_chat_settled() || talk_busy()) return;", post)
         self.assertIn('nav_chat_alert3(id, q, no, yes, "Ask")', post)
 
     def test_three_buttons_per_type(self):

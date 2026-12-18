@@ -123,13 +123,13 @@ static void pick_task(void *arg)
         if (got >= 2 && !talk_busy()) {   // an ask started meanwhile: don't talk over it
             s_phase = 2;                  // the sound wave while it says hello
             spk = true;
-            audio_speaker_on(true);
+            audio_speaker_sample(true);   // no echo canceller for a sample (17 Dec)
             audio_play((const int16_t *)clip, got / 2);
         }
         if (gen == s_gen) { s_pending = -1; s_phase = 0; }
     }
     heap_caps_free(clip);
-    if (spk) audio_speaker_on(false);
+    if (spk) audio_speaker_sample(false);
     if (c) esp_http_client_cleanup(c);
     sync_http_done(&seal);
     ESP_LOGI(TAG, "voice %s %s after %lld ms", s_name[i], ok ? "chosen" : gen != s_gen ? "overtaken by another pick" :

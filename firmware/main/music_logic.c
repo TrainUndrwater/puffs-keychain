@@ -227,7 +227,7 @@ void music_band_tile(uint32_t left, uint32_t right, uint32_t bot, uint16_t *dst,
 int music_vol_gesture(int dx, int dy, bool vp_open, bool on_row, int x0)
 {
     if (dx * dx + dy * dy < 100) return MG_WAIT;
-    if ((dy < 0 ? -dy : dy) >= (dx < 0 ? -dx : dx)) return MG_VERTICAL;
+    if (on_row ? (dy < 0 ? -dy : dy) * 1000 > (dx < 0 ? -dx : dx) * 700 : (dy < 0 ? -dy : dy) >= (dx < 0 ? -dx : dx)) return MG_VERTICAL;   // a slider: ±35° (17 Dec 4:09 PM, drag_slide_decide's rule)
     if (vp_open) {
         if (dx > 0 && x0 < MG_EDGE_PX) return MG_CLOSE;
         if (on_row) return MG_VOLUME;

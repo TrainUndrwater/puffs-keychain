@@ -83,4 +83,10 @@ void sprites_voice_render(uint16_t *rgb, uint8_t *alpha, int w, int h, int ox, i
 // the pal's files after its folder was replaced.
 bool sprites_release_files(int timeout_ms);
 void sprites_reload(void);
-void sprites_lend_stills(bool on);   // the Pals picker borrows the quick-ask stills' PSRAM
+void sprites_lend_stills(bool on);
+// Pals switcher (owner, 17 Dec 9:57 AM: "Animate the middle pal"): the player plays another pal's idle
+// row into `img` with its own two frame buffers (no new PSRAM) while home is covered. `first` runs
+// once, with the display lock held, before the first frame shows (to fit the picture). Call from the
+// LVGL thread; NULL stops it, and the player then puts home's own frame back. A pal of another frame
+// size isn't played (its still stays).
+void sprites_guest(const char *pal, lv_obj_t *img, void (*first)(const lv_image_dsc_t *d));   // the Pals picker borrows the quick-ask stills' PSRAM

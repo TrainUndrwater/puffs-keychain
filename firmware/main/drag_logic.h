@@ -41,3 +41,9 @@ float drag_sheet_follow(float x, float d);   // sheet px for x px of finger from
 // drag: only its own scrolls cancel it), so the tap Click asks this first (16 Dec 10:25 PM)
 #define DRAG_TAP_SLOP 14
 bool drag_is_tap(int dx, int dy);
+
+// Every slider (owner, 17 Dec 4:09 PM): the first DRAG_SLIDE_PX of travel decide. Within ±35° of
+// sideways the slider takes the drag and keeps it till the finger lifts, however it moves after;
+// steeper, the slider lets go and the page scrolls or swipes. 1 = the slider's, -1 = not, 0 = too soon.
+#define DRAG_SLIDE_PX 10
+int drag_slide_decide(int dx, int dy);

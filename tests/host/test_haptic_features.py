@@ -48,7 +48,8 @@ class HapticFeatures(unittest.TestCase):
 
     def test_rapid_stop_and_tracking(self):   # 6:35 PM
         has(self, HAP_H, "#define DA_TOP_CFG1_VAL  0x18", "#define DA_CFG1_RAPID_STOP 0x02")
-        has(self, HAP, "crisp && track ? (base | DA_CFG1_RAPID_STOP)")
+        has(self, HAP, "reverse = true;", "uint8_t cfg = wide ? (base & ~(DA_CFG1_TRACKING | DA_CFG1_ACCEL)) : base;")   # 17 Dec 11:31 AM: our 6 ms reverse pulse
+        self.assertNotIn("| DA_CFG1_RAPID_STOP", HAP)
 
     def test_click_and_tap(self):
         has(self, LOGIC, '{ HL_CLICK, "A light tap", true, 1, { { HL_CLICK_LV, HL_CLICK_MS } } }')   # 7:46 PM: lighter
@@ -66,14 +67,14 @@ class HapticFeatures(unittest.TestCase):
         has(self, LAB, "lv_async_call(show_async, NULL);")
 
     def test_chip_features(self):   # 6:39 and 7:01 PM
-        has(self, LAB, "chip_section(pg);", '"Resonance"', '"Steady strength"', '"Play from chip memory"',
+        has(self, LAB, "case PG_SET: build_settings(s_page[page]); break;", '"Resonance"', '"Steady strength"', '"Play from chip memory"',
             '"Frequency tracking"', "sharp_slider(pg, &s_tmp[2], edit_changed);", "sharp_slider(pg, &s_tmp[4], make_changed);")
-        has(self, HAP, 'nvs_set_u16(n, "lra_per"', "wm_load();", 'nvs_set_u8(n, "hl_chip"')
+        has(self, HAP, 'nvs_set_u16(n, "lra_per2"', "wm_load();", 'nvs_set_u8(n, "hl_chip2"')
 
     def test_kick_start_on_by_default(self):   # 7:09 PM: overdrive, inside the rating
         has(self, (FW / "haptic.h").read_text(),
-            "#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_MEMORY | HAPTIC_CHIP_TRACKING | HAPTIC_CHIP_KICK | HAPTIC_CHIP_CLICK)")
-        has(self, HAP, "c |= DA_CFG1_ACCEL;", "s_no_kick[s_no_kick_n++] = hash;")
+            "#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_TRACKING | HAPTIC_CHIP_KICK | HAPTIC_CHIP_CLICK)")
+        has(self, HAP, "c |= DA_CFG1_ACCEL;", "kick start held at ABSMAX")
         has(self, LAB, '"Kick start"')
 
     def test_smooth_drive(self):
@@ -84,7 +85,7 @@ class HapticFeatures(unittest.TestCase):
         has(self, HAP, "wr(DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN);", "DA_MODE_DRO | DA_STANDBY_EN")
 
     def test_supply_and_impedance_readouts(self):
-        has(self, HAP, "o->vdd_mv = s_vdd_mv;", "s_vdd_mv = (int)((rd(DA_ADC_VDD_H)", "o->imp_mohm =")
+        has(self, HAP, "o->vdd_mv = s_vdd_mv;", "da_vdd_mv(rd(DA_ADC_VDD_H), rd(DA_ADC_VDD_L))", "o->imp_mohm =")
         has(self, (FW / "test.c").read_text(), '\\"vdd_mv\\":%d')
         has(self, LAB, "h.vdd_mv / 1000")
         has(self, (FW / "sync.c").read_text(), 'reply[512];')   # the longer "haptic info" fits (7:20 PM)
@@ -95,12 +96,14 @@ class HapticFeatures(unittest.TestCase):
             "if (!s_spk || audio_incognito() || s_spk_held || !s_chime_q) return false;")
         has(self, HAP, '!strcmp(name, HL_CLICK)) && (s_chip & HAPTIC_CHIP_CLICK) && audio_click_at(tap)')
         has(self, LAB, '"Click sound"')
-        has(self, audio, "#define CLICK_LEAD_MS 250", "wood * env * 0.35f * gain * 32767);   // clack", "void audio_click_warm(void)")   # 7:22/7:37 PM: audible
+        has(self, audio, "#define CLICK_LEAD_MS 250", "buf[lead + i] = (int16_t)(f[i] / peak * CLICK_PEAK * gain * 32767);", "void audio_click_warm(void)")   # 7:22/7:37 PM: audible
         has(self, LAB, "void hlab_shown(void) { audio_click_warm();")
 
-    def test_sonos_volume_up_down(self):   # 7:39 PM: Up as the volume goes up, Down as it goes down
-        has(self, (FW / "music.c").read_text(),
-            'if (v_now != v_begin) ui_micro_buzz(v_now > v_begin ? HL_UP : HL_DOWN, false);')
+    def test_sonos_volume_clicks(self):   # 17 Dec 1:04 PM: a click per 1 %, no Music up / down on release
+        m = (FW / "music.c").read_text()
+        has(self, m, "ui_detent_begin(&s_vdet, v_now, 0, 100);", "ui_detent_move(&s_vdet, v, 0, 100);", "ui_detent_end();")
+        self.assertNotIn("HL_UP", m)
+        self.assertNotIn("HL_DOWN", m)
 
     def test_silent_three(self):   # 7:40 PM: experimental Silent response, last so saved tunes keep their place
         has(self, LOGIC, '{ "Silent, three", "Three short, clean buzzes", true, 5,',
@@ -109,16 +112,15 @@ class HapticFeatures(unittest.TestCase):
     def test_pals_wheel_ticks(self):   # 8:04 PM: a pals swipe ticks three Clicks, slowing like a prize wheel
         nav = (FW / "nav.c").read_text()
         has(self, nav, "ui_micro_ticks(1);   // one Click as the new pal lands", "audio_click_warm();   // the ticks after a swipe")
-        has(self, (FW / "ui_micro.c").read_text(), "void ui_micro_ticks(int n)", 'haptic_play_seq(&q, HL_CLICK);')
+        has(self, (FW / "ui_micro.c").read_text(), "void ui_micro_ticks(int n)", 'haptic_click(HL_CLICK, true);')
 
     def test_renamed(self):   # 9:03 PM: names only, no sections
-        has(self, (FW / "haptic_lab_logic.h").read_text(), '#define HL_CLICK "UI (every tap)"', '#define HL_UP    "Music up"',
-            '#define HL_DOWN  "Music down"')
+        has(self, (FW / "haptic_lab_logic.h").read_text(), '#define HL_CLICK "UI (every tap)"')
         has(self, LOGIC, '{ "Silent on", ')
 
     def test_tap_click_back(self):   # 9:03 PM: every control tap clicks again, safely
         has(self, HAP, "#define LAB_SLOTS 6", "a tap never waits for the speaker")
-        has(self, (FW / "ui_micro.c").read_text(), "haptic_tap_ok(hlab_showing(), haptic_busy(), now, s_tap_at)", 'haptic_play_seq(&q, "tap");')
+        has(self, (FW / "ui_micro.c").read_text(), "haptic_tap_ok(hlab_showing(), haptic_busy(), now, s_tap_at)", 'haptic_click("tap", true);')
         has(self, (FW / "audio.c").read_text(), "click_render(&s_chime_buf[CHIME_TAP], 0.5f);")
 
     def test_haptics_rows_not_cut_by_tap_click(self):   # 9:56 PM: the panel is never the active screen
@@ -128,7 +130,7 @@ class HapticFeatures(unittest.TestCase):
 
     def test_purr_deeper_click_stronger_fast_up(self):   # 10:03 PM
         has(self, (FW / "haptic_lab_logic.h").read_text(), "#define HL_CLICK_LV      104")
-        has(self, LOGIC, '{ "Music up, fast", "Quicker, harder climb", false, 9,', "fade to swell, 43 -> 127")
+        has(self, LOGIC, "fade to swell, 43 -> 127")
 
     def test_silent_text_right(self):   # 10:06 PM: bell left, Silent right
         has(self, (FW / "nav.c").read_text(), "lv_obj_align(s_incog_label, LV_ALIGN_RIGHT_MID, -22, 0);")
@@ -139,13 +141,90 @@ class HapticFeatures(unittest.TestCase):
 
     def test_click_volume_setting(self):   # 10:15 PM: a Click volume slider; gain, not smaller samples
         has(self, LAB, 'slider(pg, "Click volume", &s_click_vol_ui, 0, 100, " %", click_vol_changed)->done = click_vol_done;', "if (s->done) s->done();", "click_vol_slider(pg);")
-        has(self, (FW / "audio.c").read_text(), "audio_volume() * audio_click_volume() / 100", '"click_vol"')
+        has(self, (FW / "audio.c").read_text(), "chime_play_gain(buf, n, audio_click_gain(audio_click_volume()))", '"click_vol"')
 
     def test_tap_click_everywhere(self):   # 10:21 PM: switcher, settings, approvals, to-dos
         has(self, (FW / "ui_micro.c").read_text(), "lv_indev_add_event_cb(in, tap_any_cb, LV_EVENT_CLICKED, NULL);",
             "lv_obj_get_width(o) >= 440 || lv_obj_get_event_count(o) == 0")
         has(self, (FW / "nav.c").read_text(), "ui_micro_tap_everywhere();")
 
+    def test_haptics_full_height(self):   # 17 Dec 11:29 AM: no black band at the bottom
+        has(self, LAB, "lv_obj_set_size(s_scroll, 466, 466);", "lv_obj_add_flag(strip, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE);")
+
+    def test_sliders_let_the_page_scroll(self):   # 17 Dec 11:31 AM
+        has(self, LAB, "mode = d > 0 ? 1 : 2;", "if (code == LV_EVENT_PRESSED) { p0 = p; mode = 0; s->start = *s->v; if (!s->quiet) ui_detent_begin(&s->det, *s->v, s->min, s->max); return; }")
+        self.assertNotIn("if (code == LV_EVENT_PRESSED) lv_obj_remove_flag(s_scroll, LV_OBJ_FLAG_SCROLLABLE);", LAB)
+
+    def test_sliders_skinnier(self):   # 17 Dec 11:35 AM: room either side to drag
+        has(self, LAB, "#define SLIDER_W   300", "lv_obj_set_ext_click_area(s->track, 6);")
+
+    def test_off_resonance_brake_in_step(self):   # 17 Dec 11:35 AM: 184 Hz + crisp still long
+        has(self, HAP, "if (i && q->s[i].level < 0 && !sm) {", "base & ~(DA_CFG1_TRACKING | DA_CFG1_ACCEL)")
+
+    def test_volumes_never_buzz(self):   # 17 Dec 11:38 AM
+        has(self, LAB, "static void click_vol_done(void) { audio_click_at(false); }")
+        has(self, NAV, "ui_press_own_haptic(pl->track);")
+
+    def test_resonance_static_once_saved(self):   # 17 Dec 11:39 AM
+        has(self, HAP, "else if (track && !s_res_saved) res_measure(false);")
+
+    def test_every_buzz_logged(self):   # 17 Dec 11:53 AM
+        has(self, HAP, '(busy_kind ? haptic_log_serial : storage_event)("haptic: %s steps %d/%d want %d ms took %d ms cfg 0x%02x sharp %d kick %d wm %d res %d Hz str %d ev 0x%02x",')   # taps and detents: serial only (1:03 PM)
+
+    def test_clicks_keep_kick(self):   # 17 Dec 12:39 PM: without the kick taps were all over the place
+        self.assertNotIn("if (drive_ms <= 20) cfg &= ~DA_CFG1_ACCEL;", HAP)
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HapticsHomeAndVolumeFeel(unittest.TestCase):
+    """Owner, 17 Dec 9:52 AM ("build it", mock-up v3): Haptics opens on a home of Strength and Click
+    volume, then Taps (today's cards under group headers, tap plays, hold tunes) and Settings (every chip
+    switch and the motor readings). Plus the Volume feel experiment: three practice sliders A/B/C."""
+    @classmethod
+    def setUpClass(cls):
+        import ctypes, subprocess, tempfile
+        so = Path(tempfile.mkdtemp()) / "lab.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "haptic_lab_logic.c"),
+                        str(FW / "haptic_logic.c")], check=True)
+        cls.L = ctypes.CDLL(str(so))
+        cls.src = (FW / "haptic_lab.c").read_text()
+
+    def test_home(self):
+        has(self, self.src, "enum { PG_HOME, PG_LIB, PG_FEEL, PG_EDIT, PG_MAKE, PG_SET, PG_EXP, PG_PAD, PG_XEDIT, PG_N };",
+            'void hlab_shown(void) { audio_click_warm(); show(PG_HOME); }', 'title(pg, "Haptics");',
+            'slider(pg, "Strength", &s_strength_ui, 0, 100, " %", NULL)->done = strength_done;', "click_vol_slider(pg);",
+            'nav_card(pg, "Taps", sub, PG_LIB);', 'nav_card(pg, "Settings", sub, PG_SET);')
+        home = self.src.split("static void build_home(lv_obj_t *pg)")[1].split("\n}\n")[0]
+        self.assertNotIn("chip_card", home)
+
+    def test_taps_keep_tap_and_hold(self):
+        lib = self.src.split("static void build_library(lv_obj_t *pg)")[1].split("\n}\n")[0]
+        has(self, lib, 'title(pg, "Taps");', "LV_EVENT_SHORT_CLICKED", "LV_EVENT_LONG_PRESSED", "HL_GROUP_NAME[g]", '"Make your own"')
+        self.assertNotIn("chip_section", lib)
+
+    def test_groups(self):
+        import ctypes
+        self.L.hl_group.argtypes = [ctypes.c_char_p]
+        g = {n: self.L.hl_group(n.encode()) for n in ("UI (every tap)", "Start", "Stop", "Silent on", "Silent, three",
+             "Success", "Error", "Heartbeat", "Long", "Purr on", "Purr off", "Purr, quick")}
+        self.assertEqual(sorted(set(g.values())), [0, 1, 3, 4])   # no Music group (17 Dec 1:04 PM)
+        self.assertEqual(g["Purr off"], g["Purr on"])
+
+    def test_settings(self):
+        st = self.src.split("static void build_settings(lv_obj_t *pg)")[1].split("\n}\n")[0]
+        for n in ("Steady strength", "Play from chip memory", "Frequency tracking", "Kick start", "Smooth drive", "Click sound"):
+            self.assertIn(f'chip_card(pg, "{n}"', st)
+        has(self, st, 's_res_card = card(pg, "Resonance", "");')
+        self.assertNotIn('"Volume feel"', self.src)
+
+    def test_ramp_table(self):
+        self.assertEqual([self.L.hl_ramp_level(k) for k in range(1, 13)],
+                         [13, 25, 38, 51, 64, 76, 89, 102, 114, 127, 127, 127])
+        self.assertEqual(self.L.hl_ramp_level(0), 13)
+
+    def test_volume_feel_gone(self):   # 17 Dec 1:04 PM: B is every slider now
+        for gone in ("build_volume", "PG_VOL", "vol_a_done", "s_vol["):
+            self.assertNotIn(gone, self.src)

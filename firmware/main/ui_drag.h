@@ -39,3 +39,31 @@ int ui_drag_edge(int32_t start_y, int32_t screen_h, int32_t edge_px);
 // drag_rubber_back). Inside the list it scrolls 1:1 with LVGL's momentum, as before.
 #include "lvgl.h"
 void ui_scroll_rubber(lv_obj_t *list);
+// Follow the finger, for a full-screen page (owner, 17 Dec 4:36-4:37 PM: one library for every page):
+// the rubber band past its ends when it scrolls, and when it all fits on the screen (nothing to
+// scroll, so LVGL gives it no elastic) the page itself stretches with an up-or-down drag on the same
+// band and springs back. Sideways drags are left to the page's swipes.
+void ui_page_follow(lv_obj_t *page);
+// ...and swipe back: a drag to the right moves the page with the finger, the page it goes back to
+// following underneath from -30 %; let go past 35 % (or flicked) and commit() runs, else it springs
+// home and cancel() runs. can(): is there a page to go back to now; under(): show that page, at rest,
+// behind this one, and return it (it is moved, then put back at 0). back must outlive the page.
+typedef struct {
+    bool (*can)(void);
+    lv_obj_t *(*under)(void);
+    void (*commit)(void);
+    void (*cancel)(void);
+    bool clear;        // the page is see-through (over a backdrop): it isn't made black while it moves,
+                       // and under() is a clipping box (no layout of its own) narrowed to the page's left
+    bool no_stretch;   // the page lifts or stretches its own way: no stretch from here
+} ui_back_t;
+void ui_page_follow_back(lv_obj_t *page, const ui_back_t *back);
+// A control that keeps its own press (doesn't bubble), such as the back button: a drag that starts
+// on it still reaches its page, so it swipes back and stretches the same; a tap stays its own.
+void ui_page_follow_hand_up(lv_obj_t *o);
+
+// A full-screen list's swipe-up-to-close strip (17 Dec 11:29 AM: the lists stopped at 392 px and left
+// the bottom of the round screen black). The list now runs to the bottom edge, under this transparent
+// strip; a press on the strip goes up to the panel, whose own drag closes it, as before.
+#define UI_CLOSE_STRIP_Y 392
+lv_obj_t *ui_close_strip(lv_obj_t *panel);

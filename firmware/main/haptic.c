@@ -2,15 +2,30 @@
 // the task writes each step's level to OVERRIDE_VAL and waits its time.
 #include "haptic.h"
 #include <string.h>
+#include <stdarg.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
 #include "driver/i2c_master.h"
 #include "esp_check.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "nvs.h"
 #include "haptic_lab_logic.h"
 #include "audio.h"
+#include "driver/gpio.h"
+#include "esp_rom_sys.h"
+#include "storage.h"
+#include "haptic_event.h"
+
+static void haptic_log_serial(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    esp_log_writev(ESP_LOG_INFO, "event", fmt, ap);
+    va_end(ap);
+    esp_log_write(ESP_LOG_INFO, "event", "\n");
+}
 
 static const char *TAG = "haptic";
 
@@ -45,7 +60,7 @@ static uint8_t cfg_base(void)
 // fault; a pattern that raises it is remembered and plays without the kick from then on.
 #define NO_KICK_MAX 16
 static uint32_t s_no_kick[NO_KICK_MAX];
-static int s_no_kick_n, s_limited, s_vdd_mv;   // VDD: the chip only reports it while driving
+static int s_no_kick_n, s_limited, s_vdd_mv = -1;   // VDD: the chip only reports it while driving
 static bool no_kick(uint32_t h)
 {
     for (int i = 0; i < s_no_kick_n; i++) if (s_no_kick[i] == h) return true;
@@ -63,6 +78,7 @@ static void smooth(bool on)
 }
 static int per_hz(int per) { return per > 0 ? (int)(1e9f / (per * 1333.32f) + 0.5f) : 0; }
 static int hz_per(int hz) { return (int)(1e9f / (hz * 1333.32f) + 0.5f); }
+#define HAPTIC_CASE_PER 4740   // LRA_PER measured in the closed case, 17 Dec 11:42 AM (3 runs: 4722, 4740, 4740)
 static void set_per(int per) { wr(DA_LRA_PER_H, (uint8_t)(per >> 7)); wr(DA_LRA_PER_L, (uint8_t)(per & 0x7F)); }
 static void res_measure(bool force)
 {
@@ -75,7 +91,7 @@ static void res_measure(bool force)
     s_res_per = per;
     set_per(per);
     nvs_handle_t n;
-    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u16(n, "lra_per", (uint16_t)per); nvs_commit(n); nvs_close(n); }
+    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u16(n, "lra_per2", (uint16_t)per); nvs_commit(n); nvs_close(n); }
     ESP_LOGI(TAG, "resonance measured %d Hz (LRA_PER %d), saved", hz, per);
 }
 
@@ -125,7 +141,9 @@ static int wm_find(const hl_seq_t *q)
     if (s_strength != 100 || q->sharp || !(s_chip & HAPTIC_CHIP_MEMORY) || (s_chip & HAPTIC_CHIP_SMOOTH)) return -1;
     bool kick = (s_chip & HAPTIC_CHIP_KICK) && (s_chip & HAPTIC_CHIP_TRACKING);
     if (kick && no_kick(hl_seq_hash(q))) return -1;   // played kick-less, step by step
-    if (s_wm_n >= 0 && kick != s_wm_unsigned) wm_load();   // the kick switch changed: rewrite the memory
+    static bool loaded;   // memory off by default: written the first time it is switched on
+    if (!loaded) { loaded = true; wm_load(); }
+    else if (s_wm_n >= 0 && kick != s_wm_unsigned) wm_load();   // the kick switch changed: rewrite the memory
     if (s_wm_n <= 0) return -1;
     uint32_t h = hl_seq_hash(q);
     for (int i = 0; i < s_wm_n; i++) if (s_wm_hash[i] == h) return i;
@@ -162,6 +180,59 @@ static bool try_pins(int sda, int scl)
     return false;
 }
 
+// Frees a bus a half-done transfer left stuck (17 Dec 8:20 AM: "no haptic motor found" right after a
+// flash, found on the next reset): a reset or flash can cut a transfer mid-byte while the DA7280 keeps
+// its power, and it then holds SDA low. Nine clocks let it finish the byte, then a STOP.
+static void bus_recover(int sda, int scl)
+{
+    gpio_config_t g = { .pin_bit_mask = (1ULL << sda) | (1ULL << scl), .mode = GPIO_MODE_INPUT_OUTPUT_OD,
+                        .pull_up_en = GPIO_PULLUP_ENABLE };
+    gpio_config(&g);
+    gpio_set_level(sda, 1);
+    for (int i = 0; i < HAPTIC_RECOVER_CLOCKS; i++) {
+        gpio_set_level(scl, 0); esp_rom_delay_us(5);
+        gpio_set_level(scl, 1); esp_rom_delay_us(5);
+    }
+    gpio_set_level(sda, 0); esp_rom_delay_us(5);   // STOP: SDA rises while SCL is high
+    gpio_set_level(scl, 1); esp_rom_delay_us(5);
+    gpio_set_level(sda, 1); esp_rom_delay_us(5);
+    gpio_reset_pin(sda);
+    gpio_reset_pin(scl);
+}
+
+// After the 9 clocks, a general-call software reset (address 0x00, then 0x06), for a chip that lets the
+// lines rest high but NACKs its address (GF, 17 Dec 1:11 PM: three boots like that, only a power-cycle
+// helped). The bus is the motor's own, so nothing else hears it; a chip that ignores general calls NACKs it.
+static void bus_general_reset(int sda, int scl)
+{
+    i2c_master_bus_config_t bc = { .i2c_port = -1, .sda_io_num = sda, .scl_io_num = scl,
+                                   .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7,
+                                   .flags.enable_internal_pullup = true };
+    i2c_master_bus_handle_t b;
+    if (i2c_new_master_bus(&bc, &b) != ESP_OK) return;
+    i2c_device_config_t dc = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = 0x00, .scl_speed_hz = 100000 };
+    i2c_master_dev_handle_t d;
+    if (i2c_master_bus_add_device(b, &dc, &d) == ESP_OK) {
+        uint8_t rst = 0x06;
+        esp_err_t e = i2c_master_transmit(d, &rst, 1, 20);
+        ESP_LOGI(TAG, "general-call reset: %s", e == ESP_OK ? "acknowledged" : "no answer");
+        i2c_master_bus_rm_device(d);
+    }
+    i2c_del_master_bus(b);
+}
+
+// Before any esp_restart (a flash's OTA, a reboot): the DA7280 keeps its power through the ESP's reset,
+// so leave it idle (DRO 0, inactive, standby) and never mid-buzz or mid-transfer. Not on a panic: the
+// panic path can't take the bus lock.
+static void haptic_shutdown(void)
+{
+    if (!s_dev) return;
+    wr(DA_TOP_CTL2, 0);
+    wr(DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN);
+}
+
+// half a cycle at the saved resonance, in microseconds (LRA_PER counts 1333.32 ns): 3.16 ms at 158 Hz
+static int brake_us(void) { return (int)(s_res_per * 1.33332f / 2.0f + 0.5f); }
 static void drive_off(void)
 {
     wr(DA_TOP_CTL2, 0);
@@ -180,17 +251,18 @@ static uint8_t drive_val(int level, bool reverse)
 static void play_seq(const hl_seq_t *q, const char *name)
 {
     if (!q->n) return;
-    bool crisp = false;
-    for (int i = 0; i < q->n; i++) crisp |= q->s[i].level < 0;
     // Sharpness off resonance (datasheet 5.7.5): tracking, acceleration and rapid stop off, the
     // drive period set, and a brake is our reverse pulse again. At resonance the chip brakes.
     // With tracking switched off (Chip features) the chip can't rapid-stop either: same as wide.
     bool sm = s_chip & HAPTIC_CHIP_SMOOTH;
-    bool wide = q->sharp != 0, track = (s_chip & HAPTIC_CHIP_TRACKING) && !sm, reverse = wide || !track;
+    // A crisp stop is always our own short reverse pulse now (owner, 17 Dec 11:31 AM: with Crisp stop
+    // every custom buzz felt long whatever its length): the chip's rapid stop brakes on the motor's
+    // back-EMF for as long as it judges, and since the motor was glued in that ran on; ours is 6 ms.
+    bool wide = q->sharp != 0, track = (s_chip & HAPTIC_CHIP_TRACKING) && !sm, reverse = true;
     uint32_t hash = hl_seq_hash(q);
     int wm = wm_find(q);
     uint8_t base = cfg_base();
-    uint8_t cfg = wide ? (base & ~DA_CFG1_TRACKING) : crisp && track ? (base | DA_CFG1_RAPID_STOP) : base;
+    uint8_t cfg = wide ? (base & ~(DA_CFG1_TRACKING | DA_CFG1_ACCEL)) : base;   // acceleration needs tracking
     if (sm) cfg = 0;   // custom wave: no tracking, BEMF, acceleration, rapid stop or PID (5.7.6)
     if ((cfg & DA_CFG1_ACCEL) && no_kick(hash)) cfg &= ~DA_CFG1_ACCEL;
     bool kick = cfg & DA_CFG1_ACCEL;
@@ -202,8 +274,11 @@ static void play_seq(const hl_seq_t *q, const char *name)
         audio_click_warm();   // a tap never waits for the speaker: this one buzzes alone, the next ones sound
     } else if (name && (tap || !strcmp(name, HL_CLICK)) && (s_chip & HAPTIC_CHIP_CLICK) && audio_click_at(tap))
         vTaskDelay(pdMS_TO_TICKS(audio_click_lead_ms()));
-    if (wide) set_per(hz_per(hl_sharp_hz(q->sharp, per_hz(s_res_per))));
+    int wide_per = wide ? hz_per(hl_sharp_hz(q->sharp, per_hz(s_res_per))) : 0;
+    if (wide) set_per(wide_per);
     wr(DA_IRQ_EVENT1, 0xFF);   // start clean, so a fault seen after belongs to this pattern
+    int64_t t0 = esp_timer_get_time();
+    int done = q->n;   // steps played before a newer pattern cut in (the log line below)
     if (wm >= 0) {
         wr(DA_SEQ_CTL2, (uint8_t)wm);   // one pass of stored sequence wm
         wr(DA_TOP_CTL1, DA_MODE_RTWM | DA_STANDBY_EN);
@@ -218,17 +293,44 @@ static void play_seq(const hl_seq_t *q, const char *name)
         wr(DA_TOP_CTL2, drive_val(q->s[0].level, reverse));
         wr(DA_TOP_CTL1, DA_MODE_DRO | DA_STANDBY_EN);
         for (int i = 0; i < q->n; i++) {
-            if (i) wr(DA_TOP_CTL2, drive_val(q->s[i].level, reverse));
-            vTaskDelay(pdMS_TO_TICKS(q->s[i].ms));
-            if (uxQueueMessagesWaiting(s_q)) break;   // a newer pattern cuts this one short
+            // Off resonance the brake goes back to the motor's own period, so it lands against the swing
+            // (owner, 17 Dec 11:35 AM: 184 Hz, 12 ms, crisp, still long).
+            if (i && q->s[i].level < 0 && !sm) {
+                // The crisp stop: half a motor cycle of reverse drive, against the swing, from the saved
+                // resonance (owner, 17 Dec 11:50 AM: the 6 ms one was a whole 158 Hz cycle, so it ended in
+                // step and set the motor going again). Stays in DRO; acceleration off for it, since with
+                // kick start the chip reads the drive unsigned and -100 was a forward push.
+                if (wide) set_per(s_res_per);
+                wr(DA_TOP_CFG1, base & ~DA_CFG1_ACCEL);
+                wr(DA_TOP_CTL2, drive_val(q->s[i].level, true));
+                esp_rom_delay_us(brake_us());
+                drive_off();
+                if (wide) set_per(wide_per);
+                wr(DA_TOP_CFG1, cfg);
+                if (i + 1 < q->n) {
+                    wr(DA_TOP_CTL2, drive_val(q->s[i + 1].level, reverse));
+                    wr(DA_TOP_CTL1, DA_MODE_DRO | DA_STANDBY_EN);
+                }
+                continue;
+            } else if (i && q->s[i - 1].level < 0 && !sm) {   // after the brake: DRO already set again
+            } else if (i) wr(DA_TOP_CTL2, drive_val(q->s[i].level, reverse));
+            if (q->s[i].level > 0 && q->s[i].ms >= 20) {   // VDD mid-buzz: the chip only samples while driving
+                vTaskDelay(pdMS_TO_TICKS(q->s[i].ms / 2));
+                int v = da_vdd_mv(rd(DA_ADC_VDD_H), rd(DA_ADC_VDD_L));
+                if (v > 0) s_vdd_mv = v;
+                vTaskDelay(pdMS_TO_TICKS(q->s[i].ms - q->s[i].ms / 2));
+            } else {
+                vTaskDelay(pdMS_TO_TICKS(q->s[i].ms));
+            }
+            if (uxQueueMessagesWaiting(s_q)) { done = i + 1; break; }   // a newer pattern cuts this one short
         }
     }
-    s_vdd_mv = (int)((rd(DA_ADC_VDD_H) * 128 + (rd(DA_ADC_VDD_L) & 0x7F)) * 0.1831f + 0.5f);
+    { int v = da_vdd_mv(rd(DA_ADC_VDD_H), rd(DA_ADC_VDD_L)); if (v > 0) s_vdd_mv = v; }   // keeps the last real one
     drive_off();
     if (sm) smooth(false);
-    if (cfg != base) wr(DA_TOP_CFG1, base);   // at rest the config is always the plain one
+    wr(DA_TOP_CFG1, base);   // at rest the config is always the plain one (a brake may have left acceleration off)
     if (wide) set_per(s_res_per);
-    else if (track) res_measure(false);
+    else if (track && !s_res_saved) res_measure(false);   // static once saved (owner, 17 Dec 11:39 AM: assembled, no recalibrating); Resonance card's remeasure still can
     uint8_t ev = rd(DA_IRQ_EVENT1);
     if (wm >= 0 && (ev & DA_E_SEQ_FAULT)) {
         s_wm_n = -1;   // the memory isn't right: everything plays step by step from now on
@@ -237,8 +339,9 @@ static void play_seq(const hl_seq_t *q, const char *name)
     s_played++;
     if (kick && (ev & DA_E_WARNING)) {   // held at the rated ceiling: not a fault, but this one goes kick-less
         s_limited++;
-        if (s_no_kick_n < NO_KICK_MAX) s_no_kick[s_no_kick_n++] = hash;
-        ESP_LOGI(TAG, "%s: kick start held at ABSMAX (0x%02x), plays without it from now on", name, ev);
+        // nothing learned (owner, 17 Dec 11:47 AM: the same tap felt different the second time): the
+        // pattern keeps its kick every play, so each play starts from the same chip state
+        ESP_LOGI(TAG, "%s: kick start held at ABSMAX (0x%02x)", name, ev);
         ev &= ~DA_E_WARNING;
         wr(DA_IRQ_EVENT1, DA_E_WARNING);
     }
@@ -247,6 +350,109 @@ static void play_seq(const hl_seq_t *q, const char *name)
         ESP_LOGW(TAG, "%s ended with fault bits 0x%02x", name, ev);
         wr(DA_IRQ_EVENT1, 0xFF);
     }
+    // One line per buzz in events.log (owner, 17 Dec 11:53 AM: the same row felt short, long, then
+    // high-pitched): what was asked, what the chip was set to, how long it really took, what cut it
+    int want = 0;
+    for (int i = 0; i < q->n; i++) want += q->s[i].ms;
+    // A slider's 1 % clicks and the tap Click: serial only. Dozens a second into events.log on the SD
+    // card overflowed this task's stack at 1:03 PM (Volume feel drag) and left the motor not answering
+    bool busy_kind = name && (!strcmp(name, "detent") || !strcmp(name, "tap"));
+    (busy_kind ? haptic_log_serial : storage_event)("haptic: %s steps %d/%d want %d ms took %d ms cfg 0x%02x sharp %d kick %d wm %d res %d Hz str %d ev 0x%02x",
+                  name ? name : "?", done, q->n, want, (int)((esp_timer_get_time() - t0) / 1000), cfg, q->sharp,
+                  kick, wm, per_hz(s_res_per), s_strength, ev);
+}
+
+// ---- haptics phase 2: the event player (haptic_event.h). Segments from hx_render, streamed in DRO.
+// Near resonance (the frozen 158 Hz) a drive runs with frequency tracking, and with the kick start where the
+// segment asks; further out tracking and kick are off and the drive period is set from the sharpness.
+// The config only changes while the chip is inactive, so a change is: off, set, DRO again (~0.4 ms).
+// Brakes: half a cycle of reverse drive at resonance (today's crisp stop), or with HAPTIC_CHIP_CL_BRAKE
+// the chip's own sensed stop: tracking and RAPID_STOP on, the drive dropped, and the chip brakes on the
+// motor's back-EMF until it judges it still (waited out, at most HX_CL_WAIT_MS).
+#define HX_CL_WAIT_MS 15
+static void hx_wait_us(int us)
+{
+    if (us >= 10000) { vTaskDelay(pdMS_TO_TICKS(us / 1000)); us %= 1000; }
+    if (us > 0) esp_rom_delay_us(us);
+}
+static int s_hx_brakes, s_hx_cl;   // for the log line: brakes played, of them closed-loop
+static void play_events(const hx_pattern_t *p)
+{
+    static hx_seg_t seg[HX_SEG_MAX];   // the haptic task only
+    int res_hz = per_hz(s_res_per);
+    int n = hx_render(p, res_hz, seg, HX_SEG_MAX);
+    if (n <= 0) { ESP_LOGW(TAG, "%s not played: %s", p->name, hx_check(p) ? hx_check(p) : "too many segments"); return; }
+    uint8_t base = cfg_base();
+    bool cl = s_chip & HAPTIC_CHIP_CL_BRAKE;
+    bool tap = !strcmp(p->name, "tap");   // the every-tap click: like the old tap, it never waits for the speaker
+    if (p->sound != HX_SOUND_NONE && (s_chip & HAPTIC_CHIP_CLICK)) {
+        if (tap && !audio_click_ready()) audio_click_warm();   // this one buzzes alone, the next ones sound
+        else if (audio_click_at(tap || p->sound == HX_SOUND_SOFT))
+            vTaskDelay(pdMS_TO_TICKS(audio_click_lead_ms()));   // sound and buzz land together
+    }
+    wr(DA_IRQ_EVENT1, 0xFF);
+    int64_t t0 = esp_timer_get_time();
+    int cur_cfg = -1, cur_per = s_res_per, done = n, brakes = 0, cls = 0;
+    bool on = false;
+    for (int k = 0; k < n; k++) {
+        const hx_seg_t *g = &seg[k];
+        if (g->flags & HX_SEG_BRAKE) {
+            brakes++;
+            if (cur_per != s_res_per) { set_per(s_res_per); cur_per = s_res_per; }
+            if (cl) {   // the chip stops it, sensing the motor
+                cls++;
+                uint8_t c = (base | DA_CFG1_TRACKING) & ~DA_CFG1_ACCEL;   // FREQ_TRACK + RAPID_STOP
+                drive_off();
+                wr(DA_TOP_CFG1, c);
+                wr(DA_TOP_CTL2, 0);
+                wr(DA_TOP_CTL1, DA_MODE_DRO | DA_STANDBY_EN);
+                esp_rom_delay_us(500);
+                drive_off();   // leaving DRO with RAPID_STOP on: the chip's brake
+                vTaskDelay(pdMS_TO_TICKS(HX_CL_WAIT_MS));
+                cur_cfg = c;
+                on = false;
+            } else {    // half a cycle of reverse drive, against the swing (signed: acceleration off)
+                uint8_t c = base & ~DA_CFG1_ACCEL;
+                if (cur_cfg != c) { if (on) drive_off(); wr(DA_TOP_CFG1, c); cur_cfg = c; on = false; }
+                wr(DA_TOP_CTL2, drive_val(g->level, true));
+                if (!on) wr(DA_TOP_CTL1, DA_MODE_DRO | DA_STANDBY_EN);
+                hx_wait_us(g->us);
+                drive_off();
+                on = false;
+            }
+        } else if (g->level <= 0) {   // a pause
+            if (on) { drive_off(); on = false; }
+            hx_wait_us(g->us);
+        } else {
+            int d = g->hz - res_hz;
+            bool near = (d < 0 ? -d : d) * 100 <= res_hz * 2;   // within 2 %: at resonance, tracked
+            uint8_t c = near ? ((g->flags & HX_SEG_KICK) ? base : (base & ~DA_CFG1_ACCEL))
+                             : (base & ~(DA_CFG1_TRACKING | DA_CFG1_ACCEL));
+            int per = near ? s_res_per : hz_per(g->hz);
+            if (c != cur_cfg || per != cur_per) {
+                if (on) { drive_off(); on = false; }
+                if (c != cur_cfg) { wr(DA_TOP_CFG1, c); cur_cfg = c; }
+                if (per != cur_per) { set_per(per); cur_per = per; }
+            }
+            // with acceleration on OVERRIDE_VAL is unsigned, off it's signed: positive either way
+            wr(DA_TOP_CTL2, drive_val(g->level, false));
+            if (!on) { wr(DA_TOP_CTL1, DA_MODE_DRO | DA_STANDBY_EN); on = true; }
+            hx_wait_us(g->us);
+        }
+        if (uxQueueMessagesWaiting(s_q)) { done = k + 1; break; }   // a newer pattern cuts this one short
+    }
+    drive_off();
+    wr(DA_TOP_CFG1, base);
+    if (cur_per != s_res_per) set_per(s_res_per);
+    uint8_t ev = rd(DA_IRQ_EVENT1);
+    if (ev) wr(DA_IRQ_EVENT1, 0xFF);
+    if (ev & DA_FAULT_MASK) s_faults++;
+    s_played++;
+    s_hx_brakes += brakes;
+    s_hx_cl += cls;
+    storage_event("haptic: %s (named) segs %d/%d want %d ms took %d ms brakes %d closed-loop %d res %d Hz str %d ev 0x%02x",
+                  p->name, done, n, hx_render_us(seg, n) / 1000, (int)((esp_timer_get_time() - t0) / 1000),
+                  brakes, cls, res_hz, s_strength, ev);
 }
 
 static void play(const haptic_pattern_t *p)
@@ -275,6 +481,14 @@ static hl_tune_t s_tune[32];
 static const char *const OLD_ORDER[] = { "Silent on", NULL /* Click */, NULL /* Tap */, NULL /* Double tap */,
     "Success", NULL /* Failure */, NULL /* Retry */, NULL /* Start */, "Stop", NULL /* Up */, NULL /* Down */,
     "Error" /* was Notification */, "Heartbeat", "Purr on", "Long" };
+// "hl_tune3" (16 Dec 7:25 PM - 17 Dec 1:04 PM) was in this order, with the three Music presets in it
+static const char *const ORDER3[] = { "Silent on", "UI (every tap)", "Success", "Start", "Stop", NULL /* Music up */,
+    NULL /* Music down */, "Error", "Heartbeat", "Purr on", "Long", "Silent, three", NULL /* Music up, fast */, "Purr off", "Purr, quick" };
+static void tune_from(const char *const *order, int n, int old, hl_tune_t t)
+{
+    int i = old < n && order[old] ? hl_preset_find(order[old]) : -1;
+    if (i >= 0 && i < 32) s_tune[i] = hl_tune_clamp(t);
+}
 static void tune_from_old(int old, hl_tune_t t)
 {
     int i = old < (int)(sizeof(OLD_ORDER) / sizeof(OLD_ORDER[0])) ? hl_preset_find(OLD_ORDER[old]) : -1;
@@ -288,8 +502,10 @@ static void tunes_load(void)
     if (nvs_open("puffs", NVS_READONLY, &h) != ESP_OK) return;
     hl_tune_t t[32];
     size_t sz = sizeof(t);
-    if (nvs_get_blob(h, "hl_tune3", t, &sz) == ESP_OK) {
+    if (nvs_get_blob(h, "hl_tune4", t, &sz) == ESP_OK) {
         for (size_t i = 0; i < sz / sizeof(hl_tune_t) && i < (size_t)n; i++) s_tune[i] = hl_tune_clamp(t[i]);
+    } else if (sz = sizeof(t), nvs_get_blob(h, "hl_tune3", t, &sz) == ESP_OK) {
+        for (size_t i = 0; i < sz / sizeof(hl_tune_t); i++) tune_from(ORDER3, (int)(sizeof(ORDER3) / sizeof(ORDER3[0])), (int)i, t[i]);
     } else if (sz = sizeof(t), nvs_get_blob(h, "hl_tune2", t, &sz) == ESP_OK) {
         for (size_t i = 0; i < sz / sizeof(hl_tune_t); i++) tune_from_old((int)i, t[i]);
     } else {   // before Sharpness: 3 bytes a tune in "hl_tune"; those play at resonance
@@ -315,7 +531,7 @@ void haptic_lab_set_tune(int preset, const hl_tune_t *t)
     s_tune[preset] = t ? hl_tune_clamp(*t) : hl_tune_default(p);   // NULL: Reset
     nvs_handle_t h;
     if (nvs_open("puffs", NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_blob(h, "hl_tune3", s_tune, hl_preset_count() * sizeof(hl_tune_t));
+    nvs_set_blob(h, "hl_tune4", s_tune, hl_preset_count() * sizeof(hl_tune_t));
     nvs_commit(h);
     nvs_close(h);
 }
@@ -343,6 +559,80 @@ void haptic_play_seq(const hl_seq_t *q, const char *name)
     if (xQueueSend(s_q, &v, 0) != pdTRUE) ESP_LOGW(TAG, "queue full, lab dropped");
 }
 
+// Phase 2 patterns queue as copies, like the lab's step lists: ids -40 - k
+#define HX_SLOTS 6
+#define HX_ID(k)    (-40 - (k))
+#define IS_HX(id)   ((id) <= -40 && (id) > -40 - HX_SLOTS)
+static hx_pattern_t s_hx_p[HX_SLOTS];
+static hx_event_t s_hx_ev[HX_SLOTS][HX_EV_MAX];
+static char s_hx_name[HX_SLOTS][24];
+static int s_hx_next;
+bool haptic_play_events(const hx_pattern_t *p)
+{
+    if (!p || p->n < 1 || p->n > HX_EV_MAX || hx_check(p) || !haptic_present()) return false;
+    portENTER_CRITICAL(&s_lab_mux);
+    int k = s_hx_next;
+    s_hx_next = (k + 1) % HX_SLOTS;
+    memcpy(s_hx_ev[k], p->ev, p->n * sizeof(hx_event_t));
+    strlcpy(s_hx_name[k], p->name ? p->name : "event", sizeof(s_hx_name[k]));
+    s_hx_p[k] = (hx_pattern_t){ s_hx_name[k], p->sound, p->n, s_hx_ev[k] };
+    portEXIT_CRITICAL(&s_lab_mux);
+    int v = HX_ID(k);
+    return xQueueSend(s_q, &v, 0) == pdTRUE;
+}
+// The editor's saved edits: per named haptic, an intensity and sharpness per event ("hx_ed1")
+static hx_edit_t s_hx_ed[16][HX_EV_MAX];
+static bool s_hx_ed_loaded;
+static void hx_ed_load(void)
+{
+    if (s_hx_ed_loaded) return;
+    s_hx_ed_loaded = true;
+    memset(s_hx_ed, 0xFF, sizeof(s_hx_ed));
+    nvs_handle_t h;
+    size_t sz = sizeof(s_hx_ed);
+    if (nvs_open("puffs", NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_blob(h, "hx_ed1", s_hx_ed, &sz) != ESP_OK) memset(s_hx_ed, 0xFF, sizeof(s_hx_ed));
+        nvs_close(h);
+    }
+}
+void haptic_hx_edits(int named, hx_edit_t out[HX_EV_MAX])
+{
+    hx_ed_load();
+    if (named >= 0 && named < 16) memcpy(out, s_hx_ed[named], sizeof(s_hx_ed[0]));
+    else memset(out, 0xFF, sizeof(s_hx_ed[0]));
+}
+void haptic_hx_save(int named, const hx_edit_t ed[HX_EV_MAX])
+{
+    hx_ed_load();
+    if (named < 0 || named >= 16) return;
+    if (ed) memcpy(s_hx_ed[named], ed, sizeof(s_hx_ed[0]));
+    else memset(s_hx_ed[named], 0xFF, sizeof(s_hx_ed[0]));
+    nvs_handle_t h;
+    if (nvs_open("puffs", NVS_READWRITE, &h) == ESP_OK) { nvs_set_blob(h, "hx_ed1", s_hx_ed, sizeof(s_hx_ed)); nvs_commit(h); nvs_close(h); }
+}
+bool haptic_click(const char *as, bool sound)
+{
+    int i = hx_named_index("selection");
+    if (i < 0) return false;
+    const hx_pattern_t *d = hx_named(i);
+    hx_edit_t ed[HX_EV_MAX];
+    hx_event_t ev[HX_EV_MAX];
+    haptic_hx_edits(i, ed);
+    hx_pattern_t p = { as, sound ? d->sound : HX_SOUND_NONE, (uint8_t)hx_apply(d, ed, ev), ev };
+    return haptic_play_events(&p);
+}
+bool haptic_play_named(const char *name)
+{
+    int i = hx_named_index(name);
+    if (i < 0) return false;
+    const hx_pattern_t *d = hx_named(i);
+    hx_edit_t ed[HX_EV_MAX];
+    hx_event_t ev[HX_EV_MAX];
+    haptic_hx_edits(i, ed);
+    hx_pattern_t p = { d->name, d->sound, (uint8_t)hx_apply(d, ed, ev), ev };
+    return haptic_play_events(&p);
+}
+
 bool haptic_busy(void) { return haptic_present() && (s_busy || uxQueueMessagesWaiting(s_q)); }
 
 static void haptic_task(void *arg)
@@ -363,6 +653,16 @@ static void haptic_task(void *arg)
                 res_measure(true);
                 s_chip = was;
                 wr(DA_TOP_CFG1, cfg_base());
+            } else if (IS_HX(id)) {
+                hx_pattern_t p;
+                hx_event_t ev[HX_EV_MAX];
+                int k = -40 - id;
+                portENTER_CRITICAL(&s_lab_mux);
+                p = s_hx_p[k];
+                memcpy(ev, s_hx_ev[k], sizeof(ev));
+                portEXIT_CRITICAL(&s_lab_mux);
+                p.ev = ev;
+                play_events(&p);
             } else if (IS_LAB(id)) {
                 hl_seq_t q;
                 char name[24];
@@ -396,9 +696,30 @@ esp_err_t haptic_start(void)
 
     haptic_pins_t c[8];
     size_t nc = haptic_pin_candidates(c, 8);
-    for (size_t i = 0; i < nc && !s_bus; i++)
-        if (try_pins(c[i].sda, c[i].scl)) { s_sda = c[i].sda; s_scl = c[i].scl; }
+    int tries = 0;
+    for (; tries < HAPTIC_PROBE_TRIES && !s_bus; tries++) {   // up to 3 tries, a bus recovery between
+        if (tries) {
+            bus_recover(c[0].sda, c[0].scl);
+            bus_general_reset(c[0].sda, c[0].scl);
+            bus_general_reset(c[0].scl, c[0].sda);   // the wires may be the other way round
+            vTaskDelay(pdMS_TO_TICKS(HAPTIC_PROBE_GAP_MS));
+        }
+        for (size_t i = 0; i < nc && !s_bus; i++)
+            if (try_pins(c[i].sda, c[i].scl)) { s_sda = c[i].sda; s_scl = c[i].scl; }
+    }
+    if (s_bus && tries > 1) storage_event("haptic: DA7280 answered on try %d (bus recovered)", tries);
     if (!s_bus) {
+        // the lines at rest, pulled up (12:04 PM: probe timeouts): both 1 = nothing answers (a loose wire or
+        // an unpowered board's pins float high on the pull-ups); 0 = held low (a stuck chip, or an unpowered one
+        // clamping them through its protection diodes)
+        gpio_config_t g = { .pin_bit_mask = (1ULL << c[0].sda) | (1ULL << c[0].scl), .mode = GPIO_MODE_INPUT,
+                            .pull_up_en = GPIO_PULLUP_ENABLE };
+        gpio_config(&g);
+        esp_rom_delay_us(50);
+        int sda = gpio_get_level(c[0].sda), scl = gpio_get_level(c[0].scl);
+        gpio_reset_pin(c[0].sda);
+        gpio_reset_pin(c[0].scl);
+        storage_event("haptic: DA7280 not found after %d tries (SDA%d %d, SCL%d %d)", tries, c[0].sda, sda, c[0].scl, scl);
         ESP_LOGI(TAG, "no haptic driver on the header (0x%02x): buzzes are off", DA7280_ADDR);
         return ESP_ERR_NOT_FOUND;
     }
@@ -415,7 +736,7 @@ esp_err_t haptic_start(void)
     size_t nr = haptic_config_regs(&HAPTIC_G1040003D, regs, 16);
     for (size_t i = 0; i < nr; i++) ESP_RETURN_ON_ERROR(wr(regs[i].reg, regs[i].val), TAG, "config 0x%02x", regs[i].reg);
     uint8_t chip = HAPTIC_CHIP_DEFAULT;
-    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "hl_chip", &chip); nvs_close(n); }
+    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "hl_chip2", &chip); nvs_close(n); }
     s_chip = chip & HAPTIC_CHIP_ALL;
     wr(DA_TOP_CFG1, cfg_base());
     s_seq_ctl1 = rd(DA_SEQ_CTL1) & ~0x02;
@@ -423,28 +744,43 @@ esp_err_t haptic_start(void)
     s_ph_h = rd(DA_FRQ_PHASE_H);
     s_ph_l = rd(DA_FRQ_PHASE_L) & ~0x80;
     wr(DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN);
-    s_res_per = hz_per((int)HAPTIC_G1040003D.freq_hz);
+    // closed-case calibration (owner, 17 Dec 11:39 AM: assembled, static): 158 Hz measured in the case, used
+    // whenever nothing is saved, so no buzz ever measures by itself; the Resonance card's remeasure still can
+    s_res_per = HAPTIC_CASE_PER;
+    s_res_saved = true;
     uint16_t saved = 0;
-    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u16(n, "lra_per", &saved); nvs_close(n); }
+    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u16(n, "lra_per2", &saved); nvs_close(n); }
     int shz = per_hz(saved);
     if (shz >= RES_LO_HZ && shz <= RES_HI_HZ) { s_res_per = saved; set_per(saved); s_res_saved = true; }
-    ESP_LOGI(TAG, "resonance %d Hz (%s)", per_hz(s_res_per), s_res_per == saved ? "measured" : "datasheet; measured on the first buzz");
-    wm_load();
+    ESP_LOGI(TAG, "resonance %d Hz (%s)", per_hz(s_res_per), s_res_per == saved ? "measured" : "closed-case default");
+    if (s_chip & HAPTIC_CHIP_MEMORY) wm_load();   // off by default: no memory write at boot
 
+    esp_register_shutdown_handler(haptic_shutdown);
     s_q = xQueueCreate(4, sizeof(int));
-    xTaskCreatePinnedToCore(haptic_task, "haptic", 3584, NULL, 4, NULL, 0);   // 3.5 KB: a lab step list (256 B) on the stack
+    xTaskCreatePinnedToCore(haptic_task, "haptic", 10240, NULL, 4, NULL, 0);   // 10 KB (1:03 PM: 7 KB overflowed too); 7 KB: a lab step list (256 B) and the per-buzz log line, which opens events.log on the SD card (12:01 PM: 3.5 KB overflowed)
     ESP_LOGI(TAG, "DA7280 found: SDA GPIO%d, SCL GPIO%d, rev 0x%02x, strength %d %%", s_sda, s_scl, rev, s_strength);
     return ESP_OK;
 }
 
 bool haptic_present(void) { return s_dev && s_q; }
+// Not found at boot: another look when a buzz is wanted, at most every 3 s (17 Dec 12:02 PM)
+bool haptic_ensure(void)
+{
+    static int64_t tried_at;   // not found: another look on a wanted buzz, at most every 3 s (12:02 PM)
+    if (haptic_present()) return true;
+    int64_t now = esp_timer_get_time();
+    if (s_bus || (tried_at && now - tried_at < 3000000)) return false;
+    tried_at = now;
+    ESP_LOGI(TAG, "looking for the haptic driver again");
+    return haptic_start() == ESP_OK && haptic_present();
+}
 bool haptic_resonance_measured(void) { return s_res_saved; }
 int haptic_chip(void) { return s_chip; }
 void haptic_set_chip(int f)
 {
     s_chip = f & HAPTIC_CHIP_ALL;   // the task reads it at the next buzz; at rest the register follows there too
     nvs_handle_t n;
-    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "hl_chip", (uint8_t)s_chip); nvs_commit(n); nvs_close(n); }
+    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "hl_chip2", (uint8_t)s_chip); nvs_commit(n); nvs_close(n); }
 }
 void haptic_remeasure(void)
 {
@@ -501,8 +837,8 @@ void haptic_info(haptic_info_t *o)
     o->v2i_l = rd(DA_V2I_L);
     o->per_h = rd(DA_LRA_PER_H);
     o->per_l = rd(DA_LRA_PER_L) & 0x7F;
-    o->vdd_mv = s_vdd_mv;   // read at the end of the last buzz: at rest the ADC reads 0
-    o->imp_mohm = (rd(DA_CALIB_IMP_H) * 4 + (rd(DA_CALIB_IMP_L) & 3)) * 625 / 10;
+    o->vdd_mv = s_vdd_mv;   // read mid-buzz; -1 until a real reading
+    o->imp_mohm = da_imp_mohm(rd(DA_CALIB_IMP_H), rd(DA_CALIB_IMP_L));   // -1: not measured yet
 }
 
 bool haptic_wait_idle(int timeout_ms)

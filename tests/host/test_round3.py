@@ -141,7 +141,7 @@ class Cards(unittest.TestCase):
 
     def test_alerts_reach_chat_only_when_tapped(self):   # 6:34: staged until you pick one
         post = body(WATCH, "static void post_alerts(", "\n}\n")
-        self.assertIn("if (!*s_open_alert || !nav_chat_open() || talk_busy()) return;", post)
+        self.assertIn("if (!*s_open_alert || !nav_chat_settled() || talk_busy()) return;", post)
         self.assertEqual(WATCH.count("nav_chat_alert3("), 1)          # only post_alerts puts an alert in chat
         self.assertEqual(WATCH.count('post_job(J_SAY, id, "q&chat=1")'), 1)   # and only it reads one out
         self.assertEqual(WATCH.count("strlcpy(s_open_alert, id"), 1)   # set by open_alert alone
@@ -343,7 +343,7 @@ class FadeFreedWhenCovered(unittest.TestCase):
     as the panel closed, then the pal was covered again and the snapshot stayed allocated."""
     def test_cover_frees_the_fade(self):
         src = (Path(__file__).resolve().parents[2] / "firmware/main/sprites.c").read_text()
-        b = src[src.index("if ((s_paused || held()) && !listen_anim) {"):]
+        b = src[src.index("if ((s_paused || held()) && !listen_anim && !g_own_back) {"):]
         b = b[:b.index("s_still_shown = SPR_COUNT;")]
         self.assertIn("heap_caps_free(fade_from);", b)
         self.assertIn("fade_from = NULL;", b)
@@ -362,7 +362,7 @@ class BarShadows(unittest.TestCase):
         d = d[:d.index("\n}\n")]
         self.assertNotIn("pass", d)
         self.assertNotIn("V_BAR_SH", src)
-        self.assertIn("vdisc(t, cx + r * ca, cy - r * sa, bar_r, purple);", d)
+        self.assertIn("vbar(t, cx, cy, ca, sa, r0, r1, hw, purple);", d)
 
     def test_no_arc_shadow_any_more(self):
         src = (ROOT / "firmware/main/sprites.c").read_text()

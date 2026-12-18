@@ -727,8 +727,8 @@ class BatteryDark(unittest.TestCase):
     def test_battery_and_playing_goes_dark_with_the_dot(self):
         m = self.body(self.MAIN, "static void screen_maybe_sleep(bool busy)")
         dark = m[m.index("} else if (s_screen == SCREEN_DOZING"):]
-        self.assertIn("s_on_battery ? BATTERY_DOZE_SEC", dark)
-        self.assertIn("rest_show(true);", dark)                 # the green dot
+        self.assertIn("REST_ZZZ_SEC", dark)
+        self.assertIn("avatar_rest(2);", dark)                  # the green dot
         self.assertNotIn("music", dark)                         # nothing about Music holds it back
         busy = self.MAIN[self.MAIN.index("screen_maybe_sleep(audio_note_active()"):][:200]
         self.assertNotIn("music", busy)                         # playing music isn't "busy"
@@ -743,7 +743,7 @@ class BatteryDark(unittest.TestCase):
         m = self.body(self.MAIN, "static void screen_maybe_sleep(bool busy)")
         doze = m[:m.index("} else if (s_screen == SCREEN_DOZING")]
         self.assertIn("if (!music_doze() && !nav_chat_open()) nav_home();", doze)
-        self.assertIn("bsp_display_backlight_off();", m)       # plugged in: off after its own timeout
+        self.assertNotIn("bsp_display_backlight_off();", m)    # plugged in rests like on battery (17 Dec 4:34 PM)
 
     def test_waking_on_battery_while_playing_lands_on_now_playing(self):
         self.assertIn("music_on_wake();", self.MAIN)
@@ -1576,3 +1576,49 @@ class ArtLinkFits(unittest.TestCase):
         path = int(re.search(r"static char path\[(\d+)\];   // worker task only; PSRAM", self.SRC).group(1))
         self.assertGreaterEqual(n, path + 100)                        # the bridge's address and the path
         self.assertIn("if (w >= (int)sizeof(url))", self.SRC)          # never sent cut off
+
+
+class FollowFingerKeepsSwipes(unittest.TestCase):
+    """Owner, 17 Dec 4:37 PM: "follow finger should be a standard library for all relevant pages".
+    Music's lists use ui_drag's ui_page_follow / ui_scroll_rubber, and sideways stays the page swipe
+    and the sliders: Music decides first, and whatever a list moved meanwhile is put back."""
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "ml.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "music_logic.c")], check=True)
+        cls.lib = ctypes.CDLL(str(so))
+        cls.lib.music_vol_gesture.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_bool, ctypes.c_bool, ctypes.c_int]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def g(self, dx, dy, vp, row, x0=200):
+        return self.lib.music_vol_gesture(dx, dy, vp, row, x0)
+
+    def test_sideways_is_the_page_or_the_slider(self):
+        MG_VERTICAL, MG_VOLUME, MG_PAGE = 1, 2, 4
+        for dx, dy in ((30, 5), (-30, 5), (20, 13), (-20, -13)):   # within 35°: the slider, as ui_drag decides
+            self.assertEqual(self.g(dx, dy, False, True), MG_VOLUME, (dx, dy))
+            self.assertEqual(self.g(dx, dy, True, True), MG_VOLUME, (dx, dy))
+        for dx, dy in ((30, 5), (-30, 5), (20, 18), (-20, -18)):   # a page turns up to 45° (42° here)
+            self.assertEqual(self.g(dx, dy, False, False), MG_PAGE, (dx, dy))
+        self.assertEqual(self.g(5, 30, True, True), MG_VERTICAL)   # up/down in the Volume panel: the list's
+
+    def test_a_claimed_drag_puts_the_lists_back(self):
+        d = MUSIC[MUSIC.index("static void drag_tick("):]
+        resets = [m.start() for m in re.finditer(r"lv_indev_reset\(in, NULL\);", d[:d.index("\n}\n")])]
+        settles = [m.start() for m in re.finditer(r"list_settle\(\);", d)]
+        self.assertEqual(len(resets), len(settles))   # every place Music takes the drag
+        for r in resets:
+            self.assertTrue(any(0 < r - st < 300 for st in settles), r)
+        s = MUSIC[MUSIC.index("static void list_one_settle("):MUSIC.index("static void drag_tick(")]
+        for n in ("lv_obj_set_style_translate_y(l, 0, 0);", "list_one_settle(s_spk_list);",
+                  "list_one_settle(s_rec_list);", "list_one_settle(s_vp_list);"):
+            self.assertIn(n, s)
+
+    def test_lists_use_the_library(self):
+        self.assertIn("ui_page_follow(s_vp_list);", MUSIC)
+        self.assertIn("ui_scroll_rubber(l);", MUSIC)   # Speakers, Recent: the band, not the stretch
+        self.assertNotIn("LV_OBJ_FLAG_SCROLL_ELASTIC", MUSIC)   # no Music-local elastic left

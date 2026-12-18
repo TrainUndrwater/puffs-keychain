@@ -82,6 +82,10 @@ uint8_t  da_absmax(float v);
 uint8_t  da_imax(float ma);
 uint16_t da_v2i(float ohms, uint8_t imax);
 uint16_t da_lra_per(float hz);
+// the chip's own readings (17 Dec): -1 = no reading. ADC_VDD keeps its reset value 0x7FFF (6.0 V) until
+// the chip samples during playback; CALIB_IMP keeps 0 until it measures at a playback start (5.7.3)
+int da_vdd_mv(uint8_t h, uint8_t l);
+int da_imp_mohm(uint8_t h, uint8_t l);
 
 // The writes that set the chip up for this motor, in order. Returns how many (<= max).
 size_t haptic_config_regs(const haptic_motor_t *m, haptic_reg_t *out, size_t max);
@@ -130,3 +134,8 @@ size_t haptic_pin_candidates(haptic_pins_t *out, size_t max);
 
 // fault bits in IRQ_EVENT1 worth reporting (over-current, actuator, warning, sequence)
 #define DA_FAULT_MASK 0xF0
+
+// the boot probe (17 Dec 8:20 AM): tries, the wait between them, the clocks that free a stuck bus
+#define HAPTIC_PROBE_TRIES 3
+#define HAPTIC_PROBE_GAP_MS 50
+#define HAPTIC_RECOVER_CLOCKS 9

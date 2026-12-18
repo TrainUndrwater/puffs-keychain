@@ -27,6 +27,16 @@ void ui_micro_buzz(const char *preset, bool only_silent);
 void ui_micro_tap(void);      // a control tap: Click's buzz, its sound half as loud
 void ui_micro_tap_everywhere(void);   // every tap on anything that acts clicks (call once, display locked)
 void ui_micro_ticks(int n);   // n Clicks (buzz and sound), slowing like a prize wheel: the pals switcher
+// Every slider clicks like a dial (owner, 17 Dec 1:04 PM, Volume feel B made the standard): one short
+// vibrate-only click per 1 % of the slider's range crossed, played UI_DETENT_GAP_MS apart, at most
+// UI_DETENT_MAX waiting, and nothing more once the finger lifts. Call begin on press, move on every
+// value change, end on release (LVGL task only).
+#define UI_DETENT_GAP_MS 26
+#define UI_DETENT_MAX 2
+typedef struct { int last; } ui_detent_t;   // the 1 % step the last click was for
+void ui_detent_begin(ui_detent_t *d, int v, int lo, int hi);
+void ui_detent_move(ui_detent_t *d, int v, int lo, int hi);
+void ui_detent_end(void);
 
 // ---- action animations (person, 17 Dec: 1, 2, 9, and the E / G icons)
 // A red / green answer pill: call once when it's made (word: its label; text: the word itself).

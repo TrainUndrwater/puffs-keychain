@@ -12,10 +12,10 @@ class EqBars(unittest.TestCase):
         self.assertIn("#define V_BAR_EDGE 0.5f", S)   # 1.0 until 17 Dec 7:05 PM (taller and thicker)
         self.assertIn("#define V_BAR_GAIN 1.3f", S)
         self.assertIn("float target = lvl * weight * V_BAR_GAIN", S)
-        self.assertIn("float maxhl = V_BAND / 2.0f - bar_r - V_BAR_EDGE;", S)
+        self.assertIn("float maxhl = V_BAND / 2.0f - V_BAR_EDGE;", S)   # square ends: no cap to leave room for
 
     def test_still_inside_the_band(self):
-        self.assertIn("float rlo = ri + bar_r + V_BAR_EDGE, rhi = R - bar_r - V_BAR_EDGE;", S)
+        self.assertIn("float rlo = ri + V_BAR_EDGE, rhi = sqrtf((R - V_BAR_EDGE) * (R - V_BAR_EDGE) - hw * hw);", S)
         self.assertIn("float r0 = fmaxf(rm - hl, rlo), r1 = fminf(rm + hl, rhi);", S)
         self.assertIn("float p = pos[i] < 0 ? 0 : pos[i] > 1.15f ? 1.15f : pos[i];", S)
 

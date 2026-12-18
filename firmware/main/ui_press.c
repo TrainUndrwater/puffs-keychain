@@ -1,4 +1,5 @@
 #include "ui_press.h"
+#include "ui_drag.h"
 #include "sdkconfig.h"
 #include "esp_heap_caps.h"
 
@@ -96,9 +97,11 @@ static void halo_show(lv_obj_t *o)
         lv_obj_add_event_cb(s_halo, halo_gone, LV_EVENT_DELETE, NULL);
     }
     lv_obj_update_layout(o);
-    int32_t d = (lv_obj_get_width(o) > lv_obj_get_height(o) ? lv_obj_get_width(o) : lv_obj_get_height(o)) * HALO_NUM / 4;
-    lv_obj_set_size(s_halo, d, d);
-    lv_obj_set_pos(s_halo, lv_obj_get_x(o) + lv_obj_get_width(o) / 2 - d / 2, lv_obj_get_y(o) + lv_obj_get_height(o) / 2 - d / 2);
+    int32_t w = lv_obj_get_width(o), h = lv_obj_get_height(o);
+    int32_t d = (w > h ? w : h) * HALO_NUM / 4, hw = d, hh = d;
+    if (w * 4 > h * 5) { hw = w + 8; hh = h; }   // a wide button (the "< Title" back): a pill around it, not a huge circle
+    lv_obj_set_size(s_halo, hw, hh);
+    lv_obj_set_pos(s_halo, lv_obj_get_x(o) + w / 2 - hw / 2, lv_obj_get_y(o) + h / 2 - hh / 2);
     lv_obj_move_to_index(s_halo, lv_obj_get_index(o));   // right behind the button
     s_halo_for = o;
     halo_anim(256, PRESS_IN_MS, lv_anim_path_ease_out);
@@ -165,6 +168,36 @@ void ui_press_add(lv_obj_t *o)
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_RELEASED, NULL);
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_DELETE, NULL);
+}
+
+lv_obj_t *ui_back_button(lv_obj_t *header, const lv_font_t *font, uint32_t rgb, const char *title,
+                         lv_event_cb_t cb, void *ud, lv_obj_t **title_out)
+{
+    lv_obj_t *b = lv_obj_create(header);
+    lv_obj_remove_style_all(b);
+    lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(b, LV_SIZE_CONTENT, UI_BACK_H);
+    lv_obj_set_style_min_width(b, UI_BACK_H, 0);
+    lv_obj_set_style_pad_hor(b, 14, 0);
+    lv_obj_set_style_pad_column(b, 10, 0);
+    lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(b, 16);   // past the pill on every side
+    lv_obj_t *c = lv_label_create(b);
+    lv_obj_set_style_text_font(c, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_color(c, lv_color_hex(0xA0A0A0), 0);
+    lv_label_set_text(c, LV_SYMBOL_LEFT);
+    lv_obj_t *t = lv_label_create(b);
+    lv_obj_set_style_text_font(t, font, 0);
+    lv_obj_set_style_text_color(t, lv_color_hex(rgb), 0);
+    lv_label_set_text(t, title);
+    lv_obj_center(b);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, ud);
+    ui_press_add_halo(b);   // the light pill behind it while pressed, like Music's buttons
+    ui_page_follow_hand_up(b);   // a drag from the title still swipes back with the finger (ui_drag)
+    if (title_out) *title_out = t;
+    return b;
 }
 
 void ui_press_add_halo(lv_obj_t *o)

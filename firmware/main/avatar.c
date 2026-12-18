@@ -1,5 +1,6 @@
 // avatar.c: The on-screen critter ("Puffs"), drawn with LVGL shapes.
 // (the header, avatar.h, describes how it is used)
+#include "ui_status.h"
 #include "ui_micro.h"
 #include "avatar.h"
 #include <math.h>
@@ -293,7 +294,7 @@ static void fx_z(void *obj, int32_t v)
     // 10 steps a second is plenty for drifting z's: the anim ticks at 50 and every
     // change redrew that corner (doze drew 50 frames a second, efficiency 10 Dec)
     static int32_t last[3] = { -1, -1, -1 };
-    if (nav_chat_open() || nav_panel_open()) return;   // covered: nothing to draw
+    if (lv_obj_get_parent(obj) == s_scr && (nav_chat_open() || nav_panel_open())) return;   // covered: nothing to draw
     v -= v % 28;
     if (v == last[i]) return;
     last[i] = v;
@@ -346,6 +347,55 @@ static void fx_reset(void)
         lv_anim_delete(s_sleep_z[i], fx_z);
         lv_obj_add_flag(s_sleep_z[i], LV_OBJ_FLAG_HIDDEN);
     }
+}
+
+// Resting on battery (owner, 17 Dec 4:00 PM): after 60 s idle everything goes black but the
+// sleeping z's; 3 minutes later the z's stop too and only a green dot the size of the orange
+// alerts badge (48 px) is lit, so you can see it's on. A black cover on the top layer (over the
+// status strip and the badge) carries the z's and the dot; the fox is hidden and its card reads
+// held meanwhile, so nothing under the cover is decoded or redrawn. 0 = normal, 1 = z's, 2 = dot.
+#define REST_DOT_D 48
+static bool s_covered;   // an app is over home
+static lv_obj_t *s_rest, *s_rest_dot;
+static int s_rest_stage;
+int avatar_rest_stage(void) { return s_rest_stage; }
+void avatar_rest(int stage)   // display lock held
+{
+    if (stage == s_rest_stage) return;
+    if (stage && !s_rest) {
+        s_rest = lv_obj_create(lv_layer_top());
+        lv_obj_remove_style_all(s_rest);
+        lv_obj_set_size(s_rest, LV_PCT(100), LV_PCT(100));
+        lv_obj_set_style_bg_color(s_rest, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(s_rest, LV_OPA_COVER, 0);
+        lv_obj_remove_flag(s_rest, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_flag(s_rest, LV_OBJ_FLAG_SCROLLABLE);
+        s_rest_dot = lv_obj_create(s_rest);
+        lv_obj_remove_style_all(s_rest_dot);
+        lv_obj_set_size(s_rest_dot, REST_DOT_D, REST_DOT_D);
+        lv_obj_set_style_radius(s_rest_dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(s_rest_dot, lv_color_hex(0x34C759), 0);
+        lv_obj_set_style_bg_opa(s_rest_dot, LV_OPA_COVER, 0);
+        lv_obj_center(s_rest_dot);
+    }
+    // the z's ride on the cover while it's up, and go back under the pal after
+    for (int i = 0; i < 3; i++)
+        if (s_sleep_z[i]) lv_obj_set_parent(s_sleep_z[i], stage ? s_rest : s_scr);
+    if (stage == 2) fx_reset();   // the dot alone: the z's stop
+    if (s_rest) {
+        if (stage) { lv_obj_remove_flag(s_rest, LV_OBJ_FLAG_HIDDEN); lv_obj_move_foreground(s_rest); }
+        else lv_obj_add_flag(s_rest, LV_OBJ_FLAG_HIDDEN);
+        if (stage == 2) lv_obj_remove_flag(s_rest_dot, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_rest_dot, LV_OBJ_FLAG_HIDDEN);
+    }
+    s_rest_stage = stage;
+    sprites_hold(128, stage || s_covered);
+    if (s_sprite && sprites_active()) {
+        if (stage || s_covered) lv_obj_add_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_remove_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_invalidate(lv_layer_top());
+    lv_obj_invalidate(s_scr);
 }
 
 // Note-taking look (dimmed character, REC dot and timer, hint).
@@ -589,6 +639,7 @@ void avatar_set_mood(mood_t mood)
         break;         // no "z Z" (it read as sleeping while awake, owner 9 Dec)
     case MOOD_SLEEP:   // dozing (the screen is dimmed too): z's drift up and right
         set_eyes_closed(true);
+        if (s_rest_stage == 2) break;   // the green dot alone (PWR): no z's over it
         z_place();
         for (int i = 0; i < 3; i++) {
             hide(s_sleep_z[i], false);
@@ -650,6 +701,8 @@ void avatar_set_mood(mood_t mood)
         sprites_set_ring2(false, 0, 14, 10);
     }
     sprites_set_voice(mood == MOOD_ASKING);   // also drives the arc over the open chat (nav.c)
+    // the status strip steps aside while the voice arc or the edge ring is at the top edge
+    ui_status_hold(UI_STATUS_HOLD_VOICE, mood == MOOD_ASKING || !lv_obj_has_flag(s_ring, LV_OBJ_FLAG_HIDDEN));
 
     {   // breathing
         lv_anim_delete(s_critter, anim_translate_y);
@@ -1092,7 +1145,6 @@ void avatar_set_body_image(const lv_image_dsc_t *img)
 
 // The old Recording ring and band on home are gone (owner, 9 Dec: "nuke
 // it"); Recording still lives in Settings and the status line's dot.
-static bool s_covered;   // an app is over home
 void avatar_set_always_on(bool on) { (void)on; }
 
 void avatar_set_low_color(bool on)
@@ -1110,9 +1162,9 @@ void avatar_cover(bool covered)
     s_covered = covered;
     // covered by a Watching page: stop reading frames from the card too, not
     // just hide them (they decoded at ~18 fps behind the draft, 9 Dec audit)
-    sprites_hold(128, covered);
+    sprites_hold(128, covered || s_rest_stage);
     if (!s_sprite || !sprites_active()) return;
-    if (covered) lv_obj_add_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
+    if (covered || s_rest_stage) lv_obj_add_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -1336,7 +1388,8 @@ void avatar_set_battery(int percent, bool charging)
         else lv_obj_add_flag(s_batt_low, LV_OBJ_FLAG_HIDDEN);
         if (charging) lv_obj_remove_flag(s_batt_bolt, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(s_batt_bolt, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(s_batt, LV_OBJ_FLAG_HIDDEN);
+        // the status strip shows the battery and Silent now (17 Dec 2:04 PM): this row stays hidden,
+        // and the alerts badge sits alone, centred just below the strip (status_place)
     }
     status_place();
     bsp_display_unlock();
@@ -1378,4 +1431,5 @@ void avatar_set_incognito(bool on)
     else lv_obj_add_flag(s_batt_incog, LV_OBJ_FLAG_HIDDEN);
     status_place();
     bsp_display_unlock();
+    ui_status_silent(on);
 }

@@ -220,3 +220,26 @@ class SharpAtOnce(unittest.TestCase):
     def test_middle_first(self):
         b = body(N, "static void pals_show(void)")
         self.assertLess(b.index("pal_still_sized(s_pal_i, 0);"), b.index("for (int k = 0; k < 3; k++) {"))
+
+
+class MiddlePalMoves(unittest.TestCase):
+    """Owner, 17 Dec 9:57 AM: "Animate the middle pal". The still shows first; a moment later the sprite
+    player plays that pal's idle row into the switcher with home's own two frame buffers (no new PSRAM),
+    and a touch, a pick, a panel drag or closing puts the still back."""
+    def test_wired(self):
+        nav = (FW / "nav.c").read_text()
+        spr = (FW / "sprites.c").read_text()
+        for n in ("#define PAL_LIVE_MS 150", "sprites_guest(PAL_DIR[s_pal_i], s_pal_live_img, pal_live_first);",
+                  "sprites_guest(NULL, NULL, NULL);", "pal_live_arm();   // the middle pal moves a moment later",
+                  "pal_live_stop();   // the still back before anything moves", "pal_live_stop();   // the pick's bounce scales the still",
+                  "if (closing && o == s_pals) pal_live_stop();", "if (s_panel == s_pals) { s_pals_up = true; pal_live_arm(); }",
+                  "still_crop((const uint16_t *)d->data, d->header.w, d->header.h, &ox, &oy, &side);"):
+            self.assertIn(n, nav, n)
+        closed = nav.split("static void pals_closed(void)\n{")[1].split("\n}\n")[0]
+        self.assertIn("pal_live_stop();", closed)
+        guest = spr.split("// ---- the switcher's middle pal")[1].split("// listening on home")[0]
+        self.assertNotIn("malloc((size_t)s_w * s_h * 2, ", guest)   # no new frame buffers
+        for n in ("g_h.w != s_w || g_h.h != s_h", "if (s_guest_gen == g_gen && s_guest_img) {", "lv_image_set_src(s_guest_img, &s_dsc[slot]);",
+                  "g_own_back = true;"):
+            self.assertIn(n, guest, n)
+        self.assertIn("if ((s_paused || held()) && !listen_anim && !g_own_back) {", spr)

@@ -3,6 +3,10 @@
 #include "board.h"
 #include "esp_log.h"
 #include "nvs.h"
+#include "esp_timer.h"
+#include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #define XPOWERS_CHIP_AXP2101
 #include "XPowersLib.h"
@@ -26,6 +30,7 @@ extern "C" esp_err_t power_init(void)
     s_pmu.enableVbusVoltageMeasure();
     s_pmu.enableBattVoltageMeasure();
     s_pmu.enableSystemVoltageMeasure();
+    s_pmu.enableTemperatureMeasure();   // the chip's own die temperature (Settings > Battery, 17 Dec)
     s_pmu.enableBattDetection();
 
     // Charging profile, fixed and gentle for a long life (owner, 9 Dec: no "charge
@@ -125,4 +130,46 @@ extern "C" power_status_t power_read(void)
     }
     if (st.usb) st.usb_mv = s_pmu.getVbusVoltage();
     return st;
+}
+
+// Settings > Battery (owner, 17 Dec 11:12 AM): the readings, made by a small task once a second while
+// Settings asks for them (power_detail_watch), never on the screen's task; nothing is read otherwise
+static power_detail_t s_det;
+static portMUX_TYPE s_det_mux = portMUX_INITIALIZER_UNLOCKED;
+static volatile int64_t s_det_want_until;   // us
+static TaskHandle_t s_det_task;
+static void det_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        if (esp_timer_get_time() > s_det_want_until) { ulTaskNotifyTake(pdTRUE, portMAX_DELAY); continue; }
+        power_detail_t d = {};
+        d.st = power_read();
+        if (d.st.ok) {
+            d.phase = s_pmu.readRegister(0x01) & 0x07;   // 0 trickle, 1 pre, 2 constant current, 3 constant voltage, 4 done, 5 stopped
+            float c = s_pmu.getTemperature();
+            d.die_c10 = c > -40 && c < 150 ? (int)(c * 10) : POWER_NO_TEMP;
+        } else d.die_c10 = POWER_NO_TEMP;
+        d.charge_ma = 400;      // the limit set in power_init: the chip has no current meter
+        d.stop_mv = 4100;
+        d.fresh = true;
+        portENTER_CRITICAL(&s_det_mux);
+        s_det = d;
+        portEXIT_CRITICAL(&s_det_mux);
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}
+extern "C" void power_detail_watch(void)
+{
+    s_det_want_until = esp_timer_get_time() + 3000000;   // the task stops 3 s after the last ask
+    if (!s_det_task) {
+        if (xTaskCreatePinnedToCoreWithCaps(det_task, "pwrdet", 3072, NULL, 2, &s_det_task, 1, MALLOC_CAP_SPIRAM) != pdPASS) s_det_task = NULL;
+    } else xTaskNotifyGive(s_det_task);
+}
+extern "C" power_detail_t power_detail(void)
+{
+    portENTER_CRITICAL(&s_det_mux);
+    power_detail_t d = s_det;
+    portEXIT_CRITICAL(&s_det_mux);
+    return d;
 }

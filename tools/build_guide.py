@@ -659,11 +659,14 @@ USING = """
   * A long answer grows, then scrolls with the words.
   * To read answers in Chat instead, turn on Settings, Sound & voice,
     Replies in chat.
-* **Follow-ups:** After an answer it listens again for about four
-  seconds, with no chime. Just keep talking, or say nothing and it stops
-  with two falling notes.
-  * The rising notes only start a conversation; the falling notes only end
-    one.
+* **Follow-ups:** In Chat, after each answer the rising chime plays, then
+  it listens for you, like a call. The mic opens only once the chime has
+  finished, so it never hears itself. Just keep talking, or say nothing and
+  it stops with two falling notes. On home, follow-ups listen without a
+  chime.
+* **Turn by turn:** It never listens while it's talking, and it never
+  listens on its own: the mic opens only when you press, tap or speak after
+  its chime.
 * **Cut in:** Press BOOT while it's talking. The voice stops, the whole
   answer appears, and it listens to you straight away, with no chime. Pause
   when you're done and it answers that.
@@ -687,6 +690,8 @@ USING = """
 | Swipe down on home | Chat |
 | Tap, double-tap the case, pick it up, or press BOOT | Wakes it |
 | Swipe up from the bottom of Pals or Settings | Back home |
+| Swipe right on a page | Back, following your finger |
+| Press PWR once | Rest the screen: just a small green dot |
 | Hold PWR several seconds | Power off |
 
 ## The app drawer
@@ -741,6 +746,13 @@ USING = """
   * Moss, Pip and Fox are tall head-and-shoulders pals that sit on the
     bottom edge of the screen.
 * **Close it:** Swipe up from the bottom.
+
+### Haptics
+
+* **Feel the taps:** A small motor inside gives iOS-style taps: a click as
+  you press, soft detents as a slider moves, a buzz when something fails.
+* **The Haptics app:** Try every pattern in the Library, tune how strong
+  taps feel in Settings, and make your own in Make and Explore.
 
 ### Watching
 
@@ -797,7 +809,10 @@ USING = """
 
 ![Settings]({settings})
 
-* **Getting around:** Tap a row to open its page. Swipe right to go back.
+* **Getting around:** Tap a row to open its page. Swipe right to go back:
+  the page follows your finger with the last one sliding in underneath, and
+  it goes back once you let go past about a third (or flick). The same works
+  in Haptics and Watching, and short pages stretch and spring back.
   Swipe up from the bar at the bottom to go home.
 * **Connectivity:** The Wi-Fi network, and whether the Mac is Online or
   Not found.
@@ -830,14 +845,14 @@ USING = """
     charge. Until then the percentage is estimated from the voltage.
 * **Low battery:** Below 3.3 V on battery, Puffs finishes what it's doing
   and turns itself off cleanly. Plug it in to charge.
-* **Plugged in:** It dozes after a minute, and the screen turns off after
-  10 more minutes.
-  * Dozing dims the screen to three quarters of your brightness, and Z's float up from
-    the pal's head.
-* **On battery:** It never turns itself off just for sitting idle. It
-  dozes after a minute, and five minutes later the screen goes dark except
-  for a small green dot at the top, so you know it's still on. It keeps
-  listening for the wake word the whole time.
+* **Resting, plugged in or not:** After a minute idle, everything goes dark
+  except the Z's floating up. Three minutes later only a small green dot is
+  left, so you know it's still on.
+  * Press PWR once to rest it straight away: just the green dot.
+* **The status bar:** The battery icon is white and fills with the charge
+  left, with a small bolt while it charges. It turns red at 20% or below on
+  battery.
+* **On battery:** It never turns itself off just for sitting idle.
   * A tap, BOOT or the wake word brings it back.
   * It only powers off by itself when the battery is truly empty (below
     3.3 V).

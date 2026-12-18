@@ -12,15 +12,19 @@
 
 esp_err_t haptic_start(void);
 bool haptic_present(void);
+bool haptic_ensure(void);   // present, or found now on a second look (once, if boot missed it)
 int haptic_resonance_hz(void);
 bool haptic_resonance_measured(void);   // false: still the datasheet's 170 Hz
 // Chip features (owner, 16 Dec 7:01 PM: switchable in the Haptics app, saved, next buzz on)
 // 7:09 PM: kick start (acceleration) on for every pattern, smooth sine drive to compare, a tick
 // from the speaker with Click
 enum { HAPTIC_CHIP_PID = 1, HAPTIC_CHIP_MEMORY = 2, HAPTIC_CHIP_TRACKING = 4, HAPTIC_CHIP_KICK = 8,
-       HAPTIC_CHIP_SMOOTH = 16, HAPTIC_CHIP_CLICK = 32 };
-#define HAPTIC_CHIP_ALL 63
-#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_MEMORY | HAPTIC_CHIP_TRACKING | HAPTIC_CHIP_KICK | HAPTIC_CHIP_CLICK)
+       HAPTIC_CHIP_SMOOTH = 16, HAPTIC_CHIP_CLICK = 32,
+       HAPTIC_CHIP_CL_BRAKE = 64 };   // phase 2 only: the chip's sensed (closed-loop) brake; off by default
+#define HAPTIC_CHIP_ALL 127
+// 17 Dec 8:43 AM: chip memory off by default again (its 8/16 strength steps flatten Music up); "hl_chip2"
+// drops any older saved choice. The Chip features switch still turns it on.
+#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_TRACKING | HAPTIC_CHIP_KICK | HAPTIC_CHIP_CLICK)
 int haptic_chip(void);
 void haptic_set_chip(int flags);
 void haptic_remeasure(void);   // a short buzz at resonance; its measured period is saved
@@ -50,6 +54,19 @@ bool haptic_wait_idle(int timeout_ms);
 #include "haptic_lab_logic.h"
 void haptic_play_seq(const hl_seq_t *q, const char *name);   // checked (hl_check) first; unsafe ones never play
 bool haptic_busy(void);                                       // a pattern is playing or queued
+
+// ---- haptics phase 2 (haptic_event.h): a named haptic, iOS-style ("selection", "light", "success",
+// "silent.on", "purr", ...), with its click sound where it has one. Only the Haptics app's Experimental
+// section calls this. false: unknown name, or no motor.
+bool haptic_play_named(const char *name);   // with the editor's saved edits
+#include "haptic_event.h"
+bool haptic_play_events(const hx_pattern_t *p);
+// The click everywhere (owner, 17 Dec 2:01 PM: "Selection ... the click that I want everywhere"):
+// Experimental's Selection, with its saved edits. as: "tap" (a control tap: the clack half as loud, never
+// waiting for a cold speaker), "detent", "micro" or HL_CLICK; sound: with Selection's clack
+bool haptic_click(const char *as, bool sound);                 // any pattern, copied (n <= HX_EV_MAX)
+void haptic_hx_edits(int named, hx_edit_t out[HX_EV_MAX]);       // saved edits, 0xFF = default
+void haptic_hx_save(int named, const hx_edit_t ed[HX_EV_MAX]);   // NULL: back to the defaults (Reset)
 hl_tune_t haptic_lab_tune(int preset);
 void haptic_lab_set_tune(int preset, const hl_tune_t *t);    // NULL resets it to the built-in default
 void haptic_lab_seq(int preset, hl_seq_t *out);              // the preset as tuned (what a tap on it plays)

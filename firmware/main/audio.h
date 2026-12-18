@@ -35,9 +35,11 @@ void audio_click_warm(void);
 bool audio_click_at(bool tap);   // tap: half as loud (every control tap)
 bool audio_click_ready(void);
 int audio_click_volume(void);          // 0-100 %, of the volume setting (Haptics app)
+float audio_click_gain(int pct);       // Click volume as a sample gain: -24 dB at 1% to 0 dB at 100%
 void audio_set_click_volume(int pct);    // the speaker is awake: a tick plays at once   // the Haptics app is open: keep the speaker awake 30 s, so a tick isn't lost   // the tick sounds this long after audio_click (the amplifier waking)
 void audio_error_cue(void);           // two soft falling notes: an ask failed (silent in Incognito)
 int audio_chime_settle_ms(void);       // from a start chime to opening the mic
+bool audio_chime_done(int tail_ms);    // no chime asked for or playing, and tail_ms since the last one ended
 // Speaker volume 0-100 % (Settings > Sound), saved in NVS.
 int audio_volume(void);
 void audio_set_volume(int pct, bool save);
@@ -77,5 +79,7 @@ const int16_t *audio_ptt_peek(size_t *samples);
 
 // Speaker output for spoken replies (mono 16-bit at CONFIG_PUFFS_SAMPLE_RATE).
 void audio_speaker_on(bool on);
+bool audio_speaker_quiet(int tail_ms);   // the voice is done with the speaker, tail_ms ago or more
+void audio_speaker_sample(bool on);   // a Settings voice sample: held, without the echo canceller
 void audio_play(const int16_t *samples, size_t n);
 void audio_play_raw(const int16_t *samples, size_t n);   // test hooks only: no voice gain

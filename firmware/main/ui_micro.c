@@ -27,11 +27,8 @@ static int s_ticks_left, s_tick_gap;
 static void tick_one(void *arg)
 {
     (void)arg;
-    int i = hl_preset_find(HL_CLICK);
-    if (i < 0 || s_ticks_left <= 0) return;
-    hl_seq_t q;
-    haptic_lab_seq(i, &q);
-    haptic_play_seq(&q, HL_CLICK);   // Click's name: the buzz brings its sound
+    if (s_ticks_left <= 0) return;
+    haptic_click(HL_CLICK, true);   // Selection, the click everywhere (2:01 PM), with its clack
     if (--s_ticks_left > 0) {
         esp_timer_start_once(s_tick_t, s_tick_gap * 1000);
         s_tick_gap += TICK_SLOW_MS;
@@ -47,18 +44,21 @@ static bool tap_was_drag(void)
     lv_indev_get_point(in, &p);
     return !drag_is_tap(p.x - s_down.x, p.y - s_down.y);
 }
+static bool s_tapped_on_press;   // this touch already clicked when it went down (tap_press_cb)
+static void tap_now(void);
 void ui_micro_tap(void)
 {
+    if (s_tapped_on_press) return;   // clicked on touch-down already: not again on release
     if (tap_was_drag()) return;   // a pull, swipe or volume drag ends in CLICKED too: no Click for it
+    tap_now();
+}
+static void tap_now(void)
+{
     int64_t now = esp_timer_get_time();
     // not in the Haptics app, never over another buzz (a volume drag's Music up ends in a tap too), one per tap
     if (!haptic_tap_ok(hlab_showing(), haptic_busy(), now, s_tap_at)) return;
     s_tap_at = now;
-    int i = hl_preset_find(HL_CLICK);
-    if (i < 0) return;
-    hl_seq_t q;
-    haptic_lab_seq(i, &q);
-    haptic_play_seq(&q, "tap");
+    haptic_click("tap", true);   // Experimental's Selection, the click everywhere (owner, 17 Dec 2:01 PM)
 }
 // Every control made with ui_press clicks when it's tapped (owner, 16 Dec 8:07/8:09 PM; back 9:03 PM)
 void ui_haptic_tap(void) { ui_micro_tap(); }
@@ -75,11 +75,34 @@ static void tap_any_cb(lv_event_t *e)
     ui_micro_tap();
 }
 static void tap_down_cb(lv_event_t *e) { lv_indev_get_point(lv_event_get_current_target(e), &s_down); }   // the indev itself
+// Real time (coordinator for the owner, 17 Dec 2:05 PM): a button or row that isn't in anything that
+// scrolls clicks when the finger goes DOWN. In a list that scrolls it still clicks on release, so the
+// start of a scroll never ticks.
+static bool in_scroller(lv_obj_t *o)
+{
+    for (lv_obj_t *p = o; p; p = lv_obj_get_parent(p))
+        if (lv_obj_has_flag(p, LV_OBJ_FLAG_SCROLLABLE) &&
+            (lv_obj_get_scroll_top(p) > 0 || lv_obj_get_scroll_bottom(p) > 0 ||
+             lv_obj_get_scroll_left(p) > 0 || lv_obj_get_scroll_right(p) > 0)) return true;
+    return false;
+}
+static void tap_press_cb(lv_event_t *e)
+{
+    (void)e;
+    s_tapped_on_press = false;
+    lv_obj_t *o = lv_indev_get_active_obj();
+    if (!o || lv_obj_get_width(o) >= 440 || lv_obj_get_event_count(o) == 0) return;
+    if (!lv_obj_has_flag(o, LV_OBJ_FLAG_CLICKABLE) || lv_obj_has_flag(o, UI_PRESS_OWN_HAPTIC)) return;
+    if (in_scroller(o)) return;
+    tap_now();
+    s_tapped_on_press = true;
+}
 void ui_micro_tap_everywhere(void)
 {
     for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))
         if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER) {
             lv_indev_add_event_cb(in, tap_down_cb, LV_EVENT_PRESSED, NULL);   // first: ui_micro_tap measures from it
+            lv_indev_add_event_cb(in, tap_press_cb, LV_EVENT_PRESSED, NULL);
             lv_indev_add_event_cb(in, tap_any_cb, LV_EVENT_CLICKED, NULL);
         }
 }
@@ -99,6 +122,7 @@ void ui_micro_ticks(int n)
 void ui_micro_buzz(const char *preset, bool only_silent)
 {
     if (only_silent && !audio_incognito()) return;
+    if (!strcmp(preset, HL_CLICK)) { haptic_click("micro", false); return; }   // Selection, no clack (as before)
     int i = hl_preset_find(preset);
     if (i < 0) return;
     hl_seq_t q;
@@ -769,3 +793,35 @@ bool ui_micro_todo_done(lv_obj_t *label)
     ui_micro_buzz("Success", true);
     return true;
 }
+
+// ---- slider detents (owner, 17 Dec 1:04 PM): an esp_timer, like the ticks, so no LVGL timer here
+static volatile int s_det_pend;
+static esp_timer_handle_t s_det_t;
+static bool s_det_running;
+static int det_step(int v, int lo, int hi) { return hi > lo ? (int)((long)(v - lo) * 100 / (hi - lo)) : 0; }
+static void detent_tick(void *arg)
+{
+    (void)arg;
+    if (s_det_pend <= 0) { esp_timer_stop(s_det_t); s_det_running = false; return; }
+    if (haptic_busy()) return;   // the last one still playing: next tick
+    s_det_pend--;
+    haptic_click("detent", false);   // Selection's tap (owner, 17 Dec 2:01 PM), vibration only, no clack
+}
+void ui_detent_begin(ui_detent_t *d, int v, int lo, int hi) { d->last = det_step(v, lo, hi); }
+void ui_detent_move(ui_detent_t *d, int v, int lo, int hi)
+{
+    int st = det_step(v, lo, hi), n = st - d->last;
+    d->last = st;
+    s_det_pend = hl_detent_pending(s_det_pend, n < 0 ? -n : n, UI_DETENT_MAX);
+    if (!s_det_pend) return;
+    if (!s_det_t) {
+        const esp_timer_create_args_t a = { .callback = detent_tick, .name = "detent" };
+        if (esp_timer_create(&a, &s_det_t) != ESP_OK) return;
+    }
+    if (!s_det_running) {
+        s_det_running = true;
+        detent_tick(NULL);   // the first one now, not a tick later
+        esp_timer_start_periodic(s_det_t, UI_DETENT_GAP_MS * 1000);
+    }
+}
+void ui_detent_end(void) { s_det_pend = 0; }

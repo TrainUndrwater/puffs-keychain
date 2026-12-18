@@ -67,7 +67,15 @@ CLEAR = dict(WARM, highpass_hz=750, warmth_db=3.5, peak_db=-5.0, harsh_db=5.0, d
 # play, made into their own overtones in the range it can; the ear hears the
 # missing low pitch from those. 0.5 = the overtones at half the low band's level.
 WARM_BASS = dict(WARM, fake_bass=0.5)
-PRESETS = {"keychain": KEYCHAIN, "warm": WARM, "clear": CLEAR, "warm_bass": WARM_BASS}
+# PUI Audio ASE02008MS-LW100-R (owner fitted it 17 Dec: "much better"). Set from its DATASHEET,
+# not measured (owner, 17 Dec 11:41 AM: the built-in mics aren't good enough to calibrate from):
+# 8 ohm, F0 950 Hz, -10 dB at 500 Hz, roughly flat 1-15 kHz (2.83 V / 10 cm curve), Xmax 0.3 mm.
+# The stock speaker's corrections go (rung 1, remove): no 1.8 kHz peak cut, no 2.8 kHz dip fill.
+# The 600 Hz 4th-order high-pass stays (about half an octave under F0, guards the 0.3 mm Xmax).
+# Warmth moves down to 800 Hz and halves (the curve is ~4 dB under its 1-2 kHz level there);
+# a gentler de-ess shelf, since nothing here is harsh to begin with. Notes: docs/speaker-pui (project files).
+PUI = dict(WARM, warmth_hz=800, warmth_db=3.0, peak_db=0.0, harsh_db=0.0, deess_hz=6500, deess_db=-2.0)
+PRESETS = {"keychain": KEYCHAIN, "warm": WARM, "clear": CLEAR, "warm_bass": WARM_BASS, "pui": PUI}
 
 
 def _peaking(f0: float, db: float, q: float):

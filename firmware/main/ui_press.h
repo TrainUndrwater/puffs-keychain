@@ -26,6 +26,13 @@ void ui_press_add_then(lv_obj_t *o, lv_event_cb_t cb, void *ud);
 // in the button's parent, right behind the button; it has no children, so no layer.
 void ui_press_add_halo(lv_obj_t *o);
 
+// "< Title" at the top of a page (owner, 17 Dec 4:09 PM): chevron and title are one button,
+// UI_BACK_H tall, 16 px more to tap on every side, with the halo (a pill, it's wide) while pressed.
+// Centred in header; cb(ud) on a tap. Every page with a back title uses this.
+#define UI_BACK_H 64
+lv_obj_t *ui_back_button(lv_obj_t *header, const lv_font_t *font, uint32_t rgb, const char *title,
+                         lv_event_cb_t cb, void *ud, lv_obj_t **title_out);
+
 // Called on every press; empty until the board has a buzzer (weak: a board file may define it).
 void ui_haptic_tap(void);
 // A control that plays its own haptic (the drawer's Silent pill: Silent on/off) gets no tap Click.

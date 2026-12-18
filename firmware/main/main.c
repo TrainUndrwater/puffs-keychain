@@ -34,6 +34,7 @@
 #include "music.h"
 #include "mac_status.h"
 #include "nav.h"
+#include "ui_status.h"
 #include "ui_micro.h"
 #include "haptic_lab_logic.h"
 #include "motion.h"
@@ -137,7 +138,7 @@ static void end_chime(void)
 // ----------------------------------------------------------------- screen
 
 // awake -> (idle CONFIG_PUFFS_SCREEN_TIMEOUT_SEC) -> dozing: sleeping critter,
-// dimmed screen -> (CONFIG_PUFFS_SCREEN_OFF_SEC more) -> screen off.
+// black but for the z's -> (REST_ZZZ_SEC more) -> only the green dot (avatar_rest).
 // A tap, a button, raising it or shaking it wakes it up.
 static enum { SCREEN_AWAKE, SCREEN_DOZING, SCREEN_OFF } s_screen = SCREEN_AWAKE;
 static int64_t s_last_activity;
@@ -193,35 +194,14 @@ static void stall_check(void *arg)
     }
 }
 
-// On battery the dozing pal stays 5 minutes, then the screen goes dark but for
-// a small dim green dot at the top: it's still on, just resting (owner, 9 Dec)
-#define BATTERY_DOZE_SEC 300
+// Resting (owner, 17 Dec 4:00 PM; plugged in too, 4:34 PM): after 60 s idle only the sleeping z's
+// are lit, everything else black; 3 minutes later only a green dot the size of the alerts badge, so
+// you can see it's on (avatar_rest).
+#define REST_ZZZ_SEC 180
+#define REST_DOT_BRIGHTNESS 10   // the dot alone; 1% was too dim to see (9 Dec)
+static int64_t s_rest_req;   // a PWR press asked for the dot (0 = no); it comes once nothing is busy
 static bool s_on_battery;
-static lv_obj_t *s_rest;
 bool app_screen_dark(void) { return s_screen == SCREEN_OFF; }
-
-static void rest_show(bool on)   // display lock held
-{
-    if (on && !s_rest) {
-        s_rest = lv_obj_create(lv_layer_top());
-        lv_obj_remove_style_all(s_rest);
-        lv_obj_set_size(s_rest, LV_PCT(100), LV_PCT(100));
-        lv_obj_set_style_bg_color(s_rest, lv_color_black(), 0);
-        lv_obj_set_style_bg_opa(s_rest, LV_OPA_COVER, 0);
-        lv_obj_remove_flag(s_rest, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_t *dot = lv_obj_create(s_rest);
-        lv_obj_remove_style_all(dot);
-        lv_obj_set_size(dot, 8, 8);
-        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_color(dot, lv_color_hex(0x34C759), 0);
-        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
-        lv_obj_align(dot, LV_ALIGN_TOP_MID, 0, 10);
-    }
-    if (s_rest) {
-        if (on) lv_obj_remove_flag(s_rest, LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(s_rest, LV_OBJ_FLAG_HIDDEN);
-    }
-}
 
 // The screen code waits for the display lock. A freeze on battery (11 Dec 6:27,
 // 20 s stuck in 'screen'; and 9 Dec) left no clue which side held it. Wait the
@@ -261,7 +241,8 @@ static void screen_wake(void)
     // Panel commands share the QSPI bus with frame transfers: send them under
     // the display lock, or a command lands mid-frame and leaves a torn band.
     if (s_screen != SCREEN_AWAKE && !screen_lock("wake")) return;   // next pass tries again
-    if (s_screen == SCREEN_OFF) { rest_show(false); bsp_display_backlight_on(); }
+    if (s_screen == SCREEN_OFF) bsp_display_backlight_on();
+    if (s_screen != SCREEN_AWAKE && avatar_rest_stage()) avatar_rest(0);   // battery rest: the cover comes off
     if (s_screen != SCREEN_AWAKE) {
         board_display_idle(false);   // back to full color
         avatar_set_low_color(false);
@@ -278,8 +259,21 @@ static void screen_wake(void)
 // (owner, 9 Dec): talking to the pal, it thinking, then Messages.
 #define TALK_MIN_THINK_MS 1800
 
+static void screen_rest_now(void)   // PWR: straight to the green dot
+{
+    if (!screen_lock("rest")) return;   // next pass tries again
+    avatar_rest(2);
+    bsp_display_brightness_set(REST_DOT_BRIGHTNESS);
+    bsp_display_unlock();
+    s_screen = SCREEN_OFF;
+    s_rest_req = 0;
+    ESP_LOGI(TAG, "screen: dark, green dot (PWR)");
+}
+
 static void screen_maybe_sleep(bool busy)
 {
+    if (s_rest_req && now_ms() - s_rest_req > 30000) s_rest_req = 0;   // a turn that never went quiet: forget it
+    if (s_rest_req && !busy && s_screen != SCREEN_OFF) { screen_rest_now(); return; }
     if (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC == 0 || busy) {
         if (busy) screen_wake();
         return;
@@ -293,6 +287,7 @@ static void screen_maybe_sleep(bool busy)
         if (!screen_lock("doze")) return;
         int doze_pct = LV_MAX(3, CONFIG_PUFFS_SLEEP_BRIGHTNESS * nav_brightness() / 100);   // doze dims relative to the slider
         bsp_display_brightness_set(doze_pct);
+        avatar_rest(1);   // black but for the z's, plugged in or not (owner, 17 Dec 4:34 PM)
 #if CONFIG_PUFFS_DOZE_8_COLOR
         if (board_display_idle(true) == ESP_OK) avatar_set_low_color(true);   // 8 colors, lower power
 #endif
@@ -305,19 +300,13 @@ static void screen_maybe_sleep(bool busy)
         ESP_LOGI(TAG, "screen: dozing (dimmed to %d%% of your %d%%: panel %d of 255)", CONFIG_PUFFS_SLEEP_BRIGHTNESS,
                  nav_brightness(), doze_pct * 255 / 100);
 #endif
-    } else if (s_screen == SCREEN_DOZING && CONFIG_PUFFS_SCREEN_OFF_SEC > 0 &&
-               idle > (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC + (s_on_battery ? BATTERY_DOZE_SEC : CONFIG_PUFFS_SCREEN_OFF_SEC)) * 1000) {
+    } else if (s_screen == SCREEN_DOZING && idle > (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC + REST_ZZZ_SEC) * 1000) {
         if (!screen_lock("dark")) return;
-        if (s_on_battery) {   // dark but for the green dot, as dim as the panel goes
-            rest_show(true);
-            bsp_display_brightness_set(6);   // 1% was too dim to see
-            lv_obj_invalidate(lv_layer_top());
-        } else {
-            bsp_display_backlight_off();   // AMOLED: off pixels cost nothing
-        }
+        avatar_rest(2);   // dark but for the green dot, dim; on USB too (the old USB screen-off is gone)
+        bsp_display_brightness_set(REST_DOT_BRIGHTNESS);
         bsp_display_unlock();
         s_screen = SCREEN_OFF;
-        ESP_LOGI(TAG, "screen: %s after %lld s idle", s_on_battery ? "dark, green dot (battery)" : "off", (long long)(idle / 1000));
+        ESP_LOGI(TAG, "screen: dark, green dot after %lld s idle (%s)", (long long)(idle / 1000), s_on_battery ? "battery" : "plugged in");
     }
 }
 
@@ -715,6 +704,7 @@ void app_main(void)
             }
             switch (ev.type) {
             case EV_BTN_NOTE:
+                s_rest_req = 0;   // BOOT after PWR: you want it awake
                 // A BOOT press starts listening; it ends when you pause, or at a
                 // second press (owner, 9 Dec). Holding BOOT still works as before.
                 // A press while a note records stops the note.
@@ -752,18 +742,20 @@ void app_main(void)
             case EV_BTN_NOTE_LONG:   // not posted any more (kept so old builds compile)
                 break;
             case EV_TOUCH:
+                s_rest_req = 0;
                 // a tap on the pal bounces it (owner, 9 Dec; no hearts since 10 Dec)
                 if (!woke_screen && !watch_active() && !watch_just_closed() && !watch_badge_hit((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023)) avatar_tap((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023, ev.arg & 1);
                 break;
             case EV_BTN_PWR:
-                // a press that wakes the dozing screen only wakes it: toggling
-                // always-on (privacy) takes a press while the screen is on
-                // (not in the first seconds: the press that turned it on isn't a toggle)
-                if (MILESTONE >= 3 && !woke_screen && now_ms() > 6000) {
-                    bool on = !audio_ambient_enabled();
-                    audio_set_ambient_saved(on);
-                    audio_beep(on ? 990 : 440, 80);
-                    ESP_LOGI(TAG, "always-on capture %s", on ? "ON" : "OFF (privacy)");
+                // One PWR press puts it to rest at once: dark but for the green dot, plugged in or not
+                // (owner, 17 Dec 4:11 PM). A press that woke it only wakes it; the press that turned it
+                // on isn't one. A conversation ends first, as a swipe-away does: Messages goes, and the
+                // dot comes once the turn is quiet. (It toggled always-on before; nothing listens on its own now.)
+                if (!woke_screen && now_ms() > 6000) {
+                    home_conv_until = 0;
+                    if (nav_chat_open() || nav_panel_open()) nav_home();
+                    s_rest_req = now_ms();
+                    ESP_LOGI(TAG, "PWR press: resting");
                 }
                 break;
             case EV_REC_STARTED:
@@ -1002,7 +994,9 @@ void app_main(void)
                     // the two soft falling notes (none in Incognito, none once swiped away)
                     nav_chat_fail(talk_heard(), talk_last_error());
                     if (!ask_dismissed) audio_error_cue();
-                    if (!ask_dismissed) ui_micro_buzz("Error", true);   // nope (17 Dec, #3): in Silent, in place of the notes
+                    // Error's two long buzzes on every failed ask or alert answer (Skip, Accept, Done...),
+                    // sound on or off (owner, 17 Dec 4:07 PM: Skip off Wi-Fi only showed the line); once, never over a buzz
+                    if (!ask_dismissed && !haptic_busy()) ui_micro_buzz("Error", false);
                 } else if (ev.arg != 1) nav_chat_end(talk_heard(), NULL);
                 if (ev.arg == 0) {
                     overlay = MOOD_ERROR;
@@ -1208,6 +1202,7 @@ void app_main(void)
                 }
             }
             avatar_set_battery(p.ok && p.battery ? p.percent : -1, p.charging);
+            ui_status_battery(p.ok && p.battery ? p.percent : -1, p.charging);   // redraws only on a 5 % step or a state change
             if (p.ok && plugged_edge) {   // USB just went in, not at boot (person, 17 Dec, #4)
                 avatar_bolt_pop();
                 nav_bolt_pop(p.battery ? p.charging : p.usb);
@@ -1299,7 +1294,9 @@ void app_main(void)
             static int64_t chat_hf_until;   // Messages: 2.5 s to start talking after the chime
             static bool chat_hf_over;
             if (!ready) { hf_chimed = false; chat_hf_over = false; }
-            bool hf = ready && now_ms() > hf_after && !(chat_hf_over && !home_hf);
+            // never over its own voice, and in chat never while the chime still plays: the mic opens once
+            // it has played out, plus the turn-by-turn 150 ms (owner, 17 Dec 5:18 PM)
+            bool hf = ready && now_ms() > hf_after && !(chat_hf_over && !home_hf) && audio_speaker_quiet(150) && audio_chime_done(150);
             if (hf && !hf_chimed) {
                 hf_chimed = true;
                 // Messages: every turn starts with the listening chime, just before the arc
@@ -1361,6 +1358,8 @@ void app_main(void)
             // opened" test then never passed (the window closed while you spoke,
             // 9 Dec). Now: 0.6 s of voice more than there was when the mic opened.
             if (hf && hf_base < 0) {
+                int64_t late = now_ms() - hf_after;   // the chime ran longer: the window counts from the mic opening
+                if (late > 0) { chat_hf_until += late; if (s_draft_until) s_draft_until += late; hf_open_at = now_ms(); }
                 hf_base = audio_voice_run_ms();
                 ESP_LOGI(TAG, "hands-free: mic open, voice count from the chime %d ms", hf_base);
             }

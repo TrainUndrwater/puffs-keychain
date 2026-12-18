@@ -31,15 +31,18 @@ class ListeningArc(unittest.TestCase):
         vo_x, vo_h = int(define("VO_X")), int(define("VO_H"))
         R = 233 - inset
         ri = R - band
-        bar_r, edge = float(define("V_BAR_W")) / 2, float(define("V_BAR_EDGE"))
+        hw, edge = float(define("V_BAR_W")) / 2, float(define("V_BAR_EDGE"))
         half = math.radians(54 * 1.07)                       # the bars' half-span at the overshoot's peak
         low = math.pi / 2 - half                             # the end bars' angle above 3 / 9 o'clock
-        lowest_y = 233 - (ri + bar_r + edge) * math.sin(low) + bar_r      # the end bars: below the status row's clamp
-        leftmost_x = 233 - (R - bar_r - edge) * math.cos(low) - bar_r
+        ca, sa = math.cos(low), math.sin(low)
+        rhi = math.sqrt((R - edge) ** 2 - hw * hw)
+        lowest_y = 233 - (ri + edge) * sa + hw * ca          # the end bars' inner lower corner (square ends)
+        leftmost_x = 233 - rhi * ca - hw * sa                # and their outer corner
         self.assertGreaterEqual(vo_h, lowest_y + 1)
         self.assertLessEqual(vo_x, leftmost_x - 1)
+        self.assertEqual((vo_x, vo_h), (32, 136))           # 34 x 134 with the 7.5 px round bars
         vo_w = 466 - 2 * vo_x
-        self.assertLessEqual(vo_w * vo_h * 3, 160 * 1024)    # RGB565A8, down from ~225 KB (156 KB with the thicker bars)
+        self.assertLessEqual(vo_w * vo_h * 3, 161 * 1024)    # RGB565A8: ~160 KB (156 KB with the 7.5 px round bars, ~225 KB with the band)
 
     def test_status_row_stays_clear(self):
         """The battery and badge (y 40..88) sit just under the band's inner edge at the top."""
@@ -52,7 +55,7 @@ class ListeningArc(unittest.TestCase):
         self.assertNotIn("bar_sh", draw)
         self.assertNotIn("voice_band", S)
         self.assertNotIn("shadow_make", S)
-        self.assertIn("vdisc(t, cx + r * ca, cy - r * sa, bar_r, purple);", draw)
+        self.assertIn("vbar(t, cx, cy, ca, sa, r0, r1, hw, purple);", draw)
         render = S[S.index("void sprites_voice_render("):]
         self.assertIn("memset(alpha, 0, (size_t)w * h);", render[:400])
 

@@ -13,10 +13,7 @@ static const hl_preset_t PRESETS[] = {
     { "Success", "Rising da-DUM", false, 3, { { 70, 25 }, { 0, 60 }, { 127, 35 } } },
     { "Start", "Click, click", true, 3, { { 127, HL_CLICK_MS }, { 0, 70 }, { 127, HL_CLICK_MS } } },
     { "Stop", "One firm push", false, 1, { { 127, 90 } } },
-    { HL_UP, "Builds to a strong end", false, 9,
-      { { 30, 20 }, { 0, 25 }, { 55, 25 }, { 0, 25 }, { 80, 30 }, { 0, 25 }, { 105, 35 }, { 0, 25 }, { 127, 45 } } },
-    { HL_DOWN, "Strong, then fades", false, 9,
-      { { 127, 45 }, { 0, 25 }, { 105, 35 }, { 0, 25 }, { 80, 30 }, { 0, 25 }, { 55, 25 }, { 0, 25 }, { 30, 20 } } },
+    // Music up / down and Music up, fast are gone (owner, 17 Dec 1:04 PM): a volume clicks once per 1 % like any slider
     { "Error", "Something went wrong", false, 3, { { 127, 120 }, { 0, 100 }, { 127, 120 } } },
     { "Heartbeat", "Lub-dub, twice", false, 7, { { 127, 25 }, { 0, 90 }, { 80, 25 }, { 0, 400 }, { 127, 25 }, { 0, 90 }, { 80, 25 } } },
     { "Purr on", "Faint, swelling to full", false, 30, {   // fade to swell, 43 -> 127 over 600 ms (owner, 16 Dec 10:17 PM)
@@ -28,9 +25,6 @@ static const hl_preset_t PRESETS[] = {
     // list, so the saved tunes (one per preset, in order) stay with their presets.
     { "Silent, three", "Three short, clean buzzes", true, 5,
       { { 127, 12 }, { 0, 45 }, { 127, 12 }, { 0, 45 }, { 127, 12 } } },   // 7:46 PM: more staccato
-    // experimental (owner, 16 Dec 10:03 PM): Music up with faster steps and a harder top
-    { "Music up, fast", "Quicker, harder climb", false, 9,
-      { { 45, 15 }, { 0, 15 }, { 70, 15 }, { 0, 15 }, { 95, 18 }, { 0, 15 }, { 115, 22 }, { 0, 15 }, { 127, 35 } } },
     // Purr on's inverse (owner, 16 Dec 10:17 PM): swell to fade, 127 -> 43; listed right below Purr on
     { "Purr off", "Full, fading to faint", false, 30, {
         { 127, 20 }, { 127, 20 }, { 126, 20 }, { 125, 20 }, { 123, 20 }, { 121, 20 }, { 119, 20 }, { 116, 20 }, { 113, 20 }, { 110, 20 },
@@ -96,6 +90,7 @@ bool hl_add_brake(const hl_seq_t *in, hl_seq_t *out, int level, int ms)
 hl_tune_t hl_tune_default(const hl_preset_t *p) { return (hl_tune_t){ 100, 100, p && p->brake ? 1 : 0, HL_SHARP_MID }; }
 bool hl_tune_is_default(const hl_preset_t *p, const hl_tune_t *t)
 {
+    if (!t) return true;
     hl_tune_t d = hl_tune_default(p);
     return t->strength == d.strength && t->tempo == d.tempo && !!t->brake == !!d.brake && t->sharp == d.sharp;
 }
@@ -111,6 +106,8 @@ hl_tune_t hl_tune_clamp(hl_tune_t t)
 
 void hl_tune_apply(const hl_preset_t *p, const hl_tune_t *tin, hl_seq_t *out)
 {
+    if (!out) return;
+    if (!p || !tin) { *out = (hl_seq_t){ 0 }; return; }   // no such pattern: nothing to play, never a crash (17 Dec 1:06 PM)
     hl_tune_t t = hl_tune_clamp(*tin);
     int tempo = t.tempo;
     // slower, but never past 2 s: the tempo stops where the whole still fits
@@ -325,4 +322,29 @@ uint32_t hl_seq_hash(const hl_seq_t *q)
     for (int i = 0; i < q->n * (int)sizeof(hl_step_t); i++) h = (h ^ b[i]) * 16777619u;
     h = (h ^ (uint8_t)q->n) * 16777619u;
     return (h ^ (uint8_t)q->sharp) * 16777619u;
+}
+
+int hl_ramp_level(int step)
+{
+    if (step < 1) step = 1;
+    if (step > HL_RAMP_STEPS) step = HL_RAMP_STEPS;
+    return (127 * step + HL_RAMP_STEPS / 2) / HL_RAMP_STEPS;
+}
+
+const char *const HL_GROUP_NAME[HL_GRP_N] = { "INTERFACE", "SILENT SWITCH", "MUSIC", "CHAT AND ALERTS", "PURR AND YOURS" };
+int hl_group(const char *name)
+{
+    static const struct { const char *n; int g; } G[] = {
+        { "UI (every tap)", HL_GRP_UI }, { "Start", HL_GRP_UI }, { "Stop", HL_GRP_UI },
+        { "Silent on", HL_GRP_SILENT }, { "Silent, three", HL_GRP_SILENT },
+        { "Success", HL_GRP_CHAT }, { "Error", HL_GRP_CHAT }, { "Heartbeat", HL_GRP_CHAT }, { "Long", HL_GRP_CHAT },
+    };
+    for (size_t i = 0; i < sizeof(G) / sizeof(G[0]); i++) if (!strcmp(G[i].n, name)) return G[i].g;
+    return HL_GRP_PURR;   // the purrs, saved ones and anything new
+}
+
+int hl_detent_pending(int pending, int steps, int cap)
+{
+    int n = pending + (steps > 0 ? steps : 0);
+    return n > cap ? cap : n < 0 ? 0 : n;
 }

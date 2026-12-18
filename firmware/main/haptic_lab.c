@@ -8,7 +8,9 @@
 // The maths is haptic_lab_logic.c (host-tested); the buzzing is haptic.c.
 #include "haptic_lab.h"
 #include "ui_drag.h"
+#include "drag_logic.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include "esp_log.h"
@@ -20,6 +22,7 @@
 #include "storage.h"
 #include "ui_card.h"
 #include "ui_press.h"
+#include "ui_micro.h"
 
 LV_FONT_DECLARE(inter_bold_28);
 LV_FONT_DECLARE(inter_semibold_16);
@@ -46,15 +49,16 @@ static const char *TAG = "hlab";
 #define WAVE_MAX_W 150        // a card's dots and pills (Heartbeat is 96 px), clipped past this
 #define C_DOT      0xE5E5EA
 #define C_DOT_ON   0xB48CFF
-#define SLIDER_W   380
+#define SLIDER_W   300   // skinnier: room either side to drag the page (owner, 17 Dec 11:35 AM; was 380)
 #define SLIDER_H   50
 
-enum { PG_LIB, PG_FEEL, PG_EDIT, PG_MAKE, PG_N };
+// Home (owner, 17 Dec 9:52 AM, mock-up v3): Strength and Click volume, then Taps (PG_LIB) and Settings
+enum { PG_HOME, PG_LIB, PG_FEEL, PG_EDIT, PG_MAKE, PG_SET, PG_EXP, PG_PAD, PG_XEDIT, PG_N };   // Volume feel gone: its B is every slider now (17 Dec 1:04 PM)
 #define MINE_MAX 8
 #define MINE_BASE 100          // item ids: presets 0.., saved ones MINE_BASE + k
 
 static lv_obj_t *s_panel, *s_scroll, *s_page[PG_N];
-static int s_cur = PG_LIB, s_item;
+static int s_cur = PG_HOME, s_item;
 static hl_tune_t s_edit;                 // Edit's sliders, unsaved until Update
 static hl_make_t s_make = { 80, 30, 80, 3, 0, HL_SHAPE_NONE, HL_SHARP_MID };
 static hl_make_t s_mine[MINE_MAX];
@@ -197,8 +201,12 @@ static void log_it(const char *name, const hl_seq_t *q, const char *what)
 
 static void play(const hl_seq_t *q, const char *name)
 {
-    if (!haptic_present()) { nav_toast("No haptic motor found"); return; }
-    if (name && !strcmp(name, HL_CLICK)) audio_click_warm();   // keeps the speaker awake while in the app
+    if (!haptic_ensure()) { nav_toast("No haptic motor found"); return; }   // a second look first
+    if (name && !strcmp(name, HL_CLICK)) {   // UI (every tap) is Selection now (owner, 17 Dec 2:01 PM)
+        audio_click_warm();   // keeps the speaker awake while in the app
+        haptic_click(HL_CLICK, true);
+        return;
+    }
     haptic_play_seq(q, name);
 }
 
@@ -207,19 +215,8 @@ static void back_cb(lv_event_t *e) { (void)e; hlab_back(); }
 static void title(lv_obj_t *pg, const char *t)
 {
     lv_obj_t *h = row(pg, 64);
-    lv_obj_t *b = plain(h);   // chevron and title together: one tap target, at least 60 x 60
-    lv_obj_set_size(b, LV_SIZE_CONTENT, 60);
-    lv_obj_set_style_min_width(b, 60, 0);
-    lv_obj_set_style_pad_hor(b, 10, 0);
-    lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(b, 10, 0);
-    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_ext_click_area(b, 12);
-    lv_obj_add_event_cb(b, back_cb, LV_EVENT_CLICKED, NULL);
-    text(b, &lv_font_montserrat_28, 0xA0A0A0, LV_SYMBOL_LEFT);
-    text(b, &inter_bold_28, 0xF2F2F2, t);
-    lv_obj_center(b);
+    lv_obj_set_style_margin_top(h, 12, 0);   // clear of the status strip (17 Dec 2:04 PM)
+    ui_back_button(h, &inter_bold_28, 0xF2F2F2, t, back_cb, NULL, NULL);   // chevron and title: one target (ui_press, shared)
 }
 
 // ------------------------------------------------------------------ Library
@@ -282,12 +279,15 @@ static lv_obj_t *card(lv_obj_t *pg, const char *name, const char *sub)
 static lv_obj_t *s_res_card;
 static void res_sub(void)
 {
-    char t[64];
+    char t[80], v[16], o[16];
     haptic_info_t h;   // the chip's own readings (7:09 PM): supply during the last buzz, motor impedance
     haptic_info(&h);
-    snprintf(t, sizeof(t), "%d Hz %s \xC2\xB7 %d.%02d V \xC2\xB7 %d.%d ohms", haptic_resonance_hz(),
-             haptic_resonance_measured() ? "measured" : "datasheet", h.vdd_mv / 1000, h.vdd_mv % 1000 / 10,
-             h.imp_mohm / 1000, h.imp_mohm % 1000 / 100);
+    if (h.vdd_mv > 0) snprintf(v, sizeof(v), "%d.%02d V", h.vdd_mv / 1000, h.vdd_mv % 1000 / 10);
+    else snprintf(v, sizeof(v), "no V reading");
+    if (h.imp_mohm > 0) snprintf(o, sizeof(o), "%d.%d ohms", h.imp_mohm / 1000, h.imp_mohm % 1000 / 100);
+    else snprintf(o, sizeof(o), "no ohms reading");
+    snprintf(t, sizeof(t), "%d Hz %s \xC2\xB7 %s \xC2\xB7 %s", haptic_resonance_hz(),
+             haptic_resonance_measured() ? "measured" : "datasheet", v, o);
     if (s_res_card) ui_card_set_sub(s_res_card, t);
 }
 static void res_gone(lv_event_t *e) { (void)e; s_res_card = NULL; }
@@ -326,12 +326,13 @@ static void chip_card(lv_obj_t *pg, const char *name, const char *sub, int bit)
     lv_obj_set_user_data(c, sw);
     lv_obj_add_event_cb(c, chip_cb, LV_EVENT_CLICKED, (void *)(intptr_t)bit);
 }
-static void click_vol_slider(lv_obj_t *pg);
-static void chip_section(lv_obj_t *pg)
+static lv_obj_t *nav_card(lv_obj_t *pg, const char *name, const char *sub, int page);
+static void build_settings(lv_obj_t *pg)   // Settings (17 Dec): every chip switch and the motor readings
 {
-    lv_obj_t *r = row(pg, 44);
-    lv_obj_set_style_margin_top(r, 14, 0);
-    lv_obj_center(text(r, &inter_semibold_16, C_ORANGE, "CHIP FEATURES"));
+    title(pg, "Settings");
+    lv_obj_t *r = row(pg, 36);
+    lv_obj_set_style_margin_top(r, 8, 0);
+    lv_obj_align(text(r, &inter_semibold_16, C_SUB, "CHIP"), LV_ALIGN_LEFT_MID, 233 - CARD_W / 2 + 22, 0);
     s_res_card = card(pg, "Resonance", "");
     lv_obj_add_event_cb(s_res_card, res_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(s_res_card, res_gone, LV_EVENT_DELETE, NULL);
@@ -342,24 +343,33 @@ static void chip_section(lv_obj_t *pg)
     chip_card(pg, "Kick start", "Overdrive at each pulse's start", HAPTIC_CHIP_KICK);
     chip_card(pg, "Smooth drive", "A sine wave; no tracking or crisp stop", HAPTIC_CHIP_SMOOTH);
     chip_card(pg, "Click sound", "A tiny tick with Click (not in Silent)", HAPTIC_CHIP_CLICK);
-    click_vol_slider(pg);
     card(pg, "Sharpness", "In Edit and Make your own");
 }
 
+static int s_grp_shown;
 static void build_library(lv_obj_t *pg)
 {
-    title(pg, "Haptics");
+    s_grp_shown = -1;
+    title(pg, "Taps");
     lv_obj_t *r = row(pg, 30);
-    lv_obj_center(text(r, &inter_semibold_16, C_ORANGE, "EXPERIMENTAL \xE2\x80\xA2 TAP A ROW TO FEEL IT"));
-    lv_obj_set_style_margin_bottom(r, 12, 0);
+    lv_obj_center(text(r, &inter_semibold_16, C_SUB, "TAP TO FEEL \xE2\x80\xA2 HOLD TO TUNE"));
     int n = hl_preset_count();
     int on = hl_preset_find("Purr on"), off = hl_preset_find("Purr off");
+    for (int g = 0; g < HL_GRP_N; g++)   // the same cards as before, under the mock-up's group headers
     for (int i = 0; i < n + s_mine_n; i++) {
         int item = i < n ? i : MINE_BASE + i - n;
         // Purr off shows right below Purr on (owner, 16 Dec 10:17 PM); it stays last in the table
         if (on >= 0 && off > on && i > on && i <= off) item = i == on + 1 ? off : i - 1;
         char name[24], sub[64];
         item_name(item, name, sizeof(name));
+        if ((is_mine(item) ? HL_GRP_PURR : hl_group(name)) != g) continue;
+        if (g != s_grp_shown) {
+            s_grp_shown = g;
+            lv_obj_t *h = row(pg, 36);
+            lv_obj_set_style_margin_top(h, 8, 0);
+            lv_obj_t *l = text(h, &inter_semibold_16, C_SUB, HL_GROUP_NAME[g]);
+            lv_obj_align(l, LV_ALIGN_LEFT_MID, 233 - CARD_W / 2 + 22, 0);
+        }
         if (is_mine(item)) {
             hl_seq_t q;
             int reps = hl_make_build(&s_mine[item - MINE_BASE], &q);
@@ -382,7 +392,6 @@ static void build_library(lv_obj_t *pg)
     lv_obj_t *plus = text(c, &lv_font_montserrat_28, C_PURPLE, LV_SYMBOL_PLUS);
     lv_obj_align(plus, LV_ALIGN_RIGHT_MID, -26, 0);
     lv_obj_add_event_cb(c, make_open_cb, LV_EVENT_CLICKED, NULL);
-    chip_section(pg);
 }
 
 // ------------------------------------------------------------------ sliders and toggles
@@ -393,8 +402,14 @@ typedef struct {
     void (*changed)(void);
     int (*disp)(int);   // what the value reads as (Sharpness: its Hz), NULL: the value itself
     void (*done)(void); // when the finger lifts (Click volume: one click at the new level)
+    int start;          // the value when the finger went down
+    ui_detent_t det;    // its 1 % clicks (owner, 17 Dec 1:04 PM)
+    bool quiet;         // no 1 % clicks: the Experimental Intensity / Sharpness (owner's rule, 1:10 PM), whose
+                        // done plays the event itself at the new values
+    bool dec;           // shows the value as 0.00-1.00 (it runs 0-100)
 } slider_t;
 #define SLIDERS 6
+static slider_t *s_sl_active;   // the slider being dragged (Volume feel reads its start)
 static slider_t s_sl[SLIDERS];
 static int s_sl_n;
 static int s_tmp[SLIDERS];   // the sliders work on ints; changed() copies them back
@@ -404,28 +419,52 @@ static void slider_show(slider_t *s)
     int w = (int)((long)SLIDER_W * (*s->v - s->min) / (s->max - s->min));
     lv_obj_set_width(s->fill, w < 0 ? 0 : w);
     int v = s->disp ? s->disp(*s->v) : *s->v;
-    for (int k = 0; k < 2; k++) lv_label_set_text_fmt(s->val[k], "%d%s", v, s->unit);
+    for (int k = 0; k < 2; k++) {
+        if (s->dec) lv_label_set_text_fmt(s->val[k], "%d.%02d", v / 100, v % 100);
+        else lv_label_set_text_fmt(s->val[k], "%d%s", v, s->unit);
+    }
 }
 static void slider_cb(lv_event_t *e)
 {
     slider_t *s = lv_event_get_user_data(e);
     lv_event_code_t code = lv_event_get_code(e);
-    if (code == LV_EVENT_PRESSED) lv_obj_remove_flag(s_scroll, LV_OBJ_FLAG_SCROLLABLE);   // the finger drives the slider
-    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
-        lv_obj_add_flag(s_scroll, LV_OBJ_FLAG_SCROLLABLE);
-        if (s->done) s->done();
-        return;
-    }
+    // Sideways drags move the slider, up-and-down ones scroll the page (owner, 17 Dec 11:31 AM: hard to
+    // scroll past all the sliders): the first 8 px decide; a tap still sets the value where it lands.
+    static lv_point_t p0;
+    static int mode;   // 0 undecided, 1 the slider's, 2 the page's
     lv_point_t p;
     lv_indev_get_point(lv_indev_active(), &p);
+    if (code == LV_EVENT_PRESSED) { p0 = p; mode = 0; s->start = *s->v; if (!s->quiet) ui_detent_begin(&s->det, *s->v, s->min, s->max); return; }
+    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        bool tap = code == LV_EVENT_RELEASED && mode == 0;
+        int was = mode;
+        mode = 0;
+        lv_obj_add_flag(s_scroll, LV_OBJ_FLAG_SCROLLABLE);
+        if (!tap && !s->quiet) ui_detent_end();   // the finger lifted: no more clicks
+        if (!tap && was != 1) return;
+        if (!tap) { if (s->done) s->done(); return; }
+    } else {
+        if (mode == 2) return;
+        if (mode == 0) {
+            int d = drag_slide_decide(p.x - p0.x, p.y - p0.y);   // ±35° of sideways (17 Dec 4:09 PM)
+            if (d == 0) return;
+            mode = d > 0 ? 1 : 2;
+            if (mode == 2) return;
+            lv_obj_remove_flag(s_scroll, LV_OBJ_FLAG_SCROLLABLE);   // the finger drives the slider now
+        }
+    }
     lv_area_t a;
     lv_obj_get_coords(s->track, &a);
     int v = s->min + (int)((long)(p.x - a.x1) * (s->max - s->min) / SLIDER_W);
     v = v < s->min ? s->min : v > s->max ? s->max : v;
-    if (v == *s->v) return;
-    *s->v = v;
-    slider_show(s);
-    if (s->changed) s->changed();
+    if (v != *s->v) {
+        *s->v = v;
+        slider_show(s);
+        s_sl_active = s;
+        if (code != LV_EVENT_RELEASED && !s->quiet) ui_detent_move(&s->det, v, s->min, s->max);   // dragging, not a tap
+        if (s->changed) s->changed();
+    }
+    if (code == LV_EVENT_RELEASED && s->done) s->done();   // a tap: set and done at once
 }
 // label left, value right, white on the dark track and black where the fill covers it
 static slider_t *slider(lv_obj_t *pg, const char *name, int *v, int min, int max, const char *unit, void (*changed)(void))
@@ -438,8 +477,9 @@ static slider_t *slider(lv_obj_t *pg, const char *name, int *v, int min, int max
     lv_obj_center(s->track);
     lv_obj_set_style_clip_corner(s->track, true, 0);
     lv_obj_add_flag(s->track, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(s->track, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
-    lv_obj_set_ext_click_area(s->track, 14);
+    lv_obj_add_flag(s->track, UI_PRESS_OWN_HAPTIC);   // a slider never sets off the tap Click (17 Dec 11:38 AM); its own callbacks decide
+    lv_obj_remove_flag(s->track, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_SCROLLABLE);   // an up-down drag scrolls the page
+    lv_obj_set_ext_click_area(s->track, 6);   // keeps the sides free for scrolling
     int lh = lv_font_get_line_height(&inter_semibold_22);
     lv_obj_t *layer[2] = { s->track, NULL };
     s->fill = box(s->track, 0, SLIDER_H, 0, C_FILL);
@@ -574,14 +614,9 @@ static int sharp_hz(int v) { return hl_sharp_hz(v - HL_SHARP_MID, haptic_resonan
 // Click volume (owner, 16 Dec 10:15 PM): the clack's loudness, previewed with a Click as it changes
 static int s_click_vol_ui;
 static void click_vol_changed(void) { audio_set_click_volume(s_click_vol_ui); }
-static void click_vol_done(void)   // one click where the finger lifts, at that level (owner, 16 Dec 10:20 PM)
-{
-    int i = hl_preset_find(HL_CLICK);
-    if (i < 0 || haptic_busy()) return;
-    hl_seq_t q;
-    haptic_lab_seq(i, &q);
-    play(&q, HL_CLICK);
-}
+// one click where the finger lifts, at that level (owner, 16 Dec 10:20 PM): the sound only, no buzz
+// (17 Dec 11:38 AM: no vibrate for a volume)
+static void click_vol_done(void) { audio_click_at(false); }
 static void click_vol_slider(lv_obj_t *pg)
 {
     s_click_vol_ui = audio_click_volume();
@@ -590,6 +625,428 @@ static void click_vol_slider(lv_obj_t *pg)
 static void sharp_slider(lv_obj_t *pg, int *v, void (*changed)(void))
 {
     slider(pg, "Sharpness", v, 0, 100, " Hz", changed)->disp = sharp_hz;
+}
+
+// ------------------------------------------------------------------ Home (17 Dec 9:52 AM)
+static void nav_card_cb(lv_event_t *e) { show_dir((int)(intptr_t)lv_event_get_user_data(e), 1); }
+static lv_obj_t *nav_card(lv_obj_t *pg, const char *name, const char *sub, int page)
+{
+    lv_obj_t *c = card(pg, name, sub);
+    lv_obj_t *ch = text(c, &lv_font_montserrat_22, 0x636366, LV_SYMBOL_RIGHT);
+    lv_obj_align(ch, LV_ALIGN_RIGHT_MID, -22, 0);
+    ui_card_set_trail(c, 22 + 22 + 10);
+    lv_obj_add_event_cb(c, nav_card_cb, LV_EVENT_CLICKED, (void *)(intptr_t)page);
+    return c;
+}
+static int s_strength_ui;
+static void strength_done(void)   // saved when the finger lifts, then one Click at the new strength
+{
+    haptic_set_strength(s_strength_ui);
+    click_vol_done();
+}
+static void build_home(lv_obj_t *pg)
+{
+    title(pg, "Haptics");
+    s_strength_ui = haptic_strength();
+    slider(pg, "Strength", &s_strength_ui, 0, 100, " %", NULL)->done = strength_done;
+    click_vol_slider(pg);
+    lv_obj_t *gap = row(pg, 10);
+    (void)gap;
+    char sub[48];
+    snprintf(sub, sizeof(sub), "%d patterns%s", hl_preset_count() + s_mine_n, s_mine_n ? ", yours too" : "");
+    nav_card(pg, "Taps", sub, PG_LIB);
+    snprintf(sub, sizeof(sub), "Chip switches \xC2\xB7 %d Hz", haptic_resonance_hz());
+    nav_card(pg, "Settings", sub, PG_SET);
+    // Experimental (haptics phase 2, owner 17 Dec 1:10 PM): orange outline and a PHASE 2 badge
+    lv_obj_t *x = nav_card(pg, "Experimental", "Named haptics, like iOS", PG_EXP);
+    lv_obj_set_style_border_color(x, lv_color_hex(C_ORANGE), 0);
+    lv_obj_set_style_border_width(x, 2, 0);
+    lv_obj_t *badge = box(x, 92, 26, 13, C_ORANGE);
+    lv_obj_center(text(badge, &inter_semibold_16, 0x000000, "PHASE 2"));
+    lv_obj_align(badge, LV_ALIGN_RIGHT_MID, -54, 0);
+    lv_obj_remove_flag(badge, LV_OBJ_FLAG_CLICKABLE);
+    ui_card_set_trail(x, 22 + 22 + 10 + 100);
+}
+
+// ------------------------------------------------------------------ Experimental (haptics phase 2)
+// Owner, 17 Dec 1:06 / 1:10 PM (mock-up approved): named haptics like iOS (haptic_event.h). A list in
+// three sections (tap to feel, hold to edit), a Feel pad (up = intensity, right = sharpness) and an
+// editor (a timeline of the haptic's events, Intensity and Sharpness for the selected one). The owner's
+// rule: these two sliders and the pad never give the standard 1 % slider clicks; lifting the finger
+// plays the event itself at its new values. Nothing outside this section changes.
+#define C_EXP_AMBER 0xFFB340   // soft
+#define C_EXP_BLUE  0xCFE3FF   // sharp
+#define C_EXP_SAVE  0x0A84FF
+#define XMINE_MAX 6
+typedef struct { uint8_t i, s; } xmine_t;   // a Feel pad haptic: one transient
+static xmine_t s_xmine[XMINE_MAX];
+static int s_xmine_n = -1;
+static int s_xitem;         // the editor's haptic: 0.. named, XMINE_BASE + k a saved pad one
+#define XMINE_BASE 100
+static int s_xsel;          // the selected event in the editor
+static hx_event_t s_xev[HX_EV_MAX];
+static int s_xev_n;
+static int s_xi, s_xs;      // the editor's sliders, 0-100
+static lv_obj_t *s_xbar[HX_EV_MAX];
+
+static void xmine_load(void)
+{
+    if (s_xmine_n >= 0) return;
+    s_xmine_n = 0;
+    nvs_handle_t h;
+    size_t sz = sizeof(s_xmine);
+    if (nvs_open("puffs", NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_blob(h, "hx_mine1", s_xmine, &sz) == ESP_OK) s_xmine_n = (int)(sz / sizeof(xmine_t));
+        nvs_close(h);
+    }
+}
+static void xmine_save(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("puffs", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_blob(h, "hx_mine1", s_xmine, s_xmine_n * sizeof(xmine_t));
+    nvs_commit(h);
+    nvs_close(h);
+}
+static uint32_t x_mix(int s)   // amber (soft) -> white-blue (sharp)
+{
+    lv_color_t c = lv_color_mix(lv_color_hex(C_EXP_BLUE), lv_color_hex(C_EXP_AMBER), (uint8_t)(s * 255 / 100));
+    return lv_color_to_u32(c) & 0xFFFFFF;
+}
+static void x_tap(int i, int s, const char *name)   // one transient at these values
+{
+    hx_event_t e = { HX_TRANSIENT, (uint8_t)i, (uint8_t)s, 0, 0, 0, 0, NULL, 0, NULL, 0 };
+    hx_pattern_t p = { name, HX_SOUND_NONE, 1, &e };
+    if (haptic_ensure()) haptic_play_events(&p);
+}
+// the item's events as they play now (named: with its saved edits)
+static int x_events(int item, hx_event_t *ev, const char **name, uint8_t *sound)
+{
+    if (item >= XMINE_BASE) {
+        xmine_t m = s_xmine[item - XMINE_BASE];
+        ev[0] = (hx_event_t){ HX_TRANSIENT, m.i, m.s, 0, 0, 0, 0, NULL, 0, NULL, 0 };
+        static char nm[16];
+        snprintf(nm, sizeof(nm), "Mine %d", item - XMINE_BASE + 1);
+        *name = nm;
+        *sound = HX_SOUND_NONE;
+        return 1;
+    }
+    const hx_pattern_t *d = hx_named(item);
+    hx_edit_t ed[HX_EV_MAX];
+    haptic_hx_edits(item, ed);
+    *name = d->name;
+    *sound = d->sound;
+    return hx_apply(d, ed, ev);
+}
+static void x_play_item(int item)
+{
+    hx_event_t ev[HX_EV_MAX];
+    const char *name;
+    uint8_t snd;
+    int n = x_events(item, ev, &name, &snd);
+    hx_pattern_t p = { name, snd, (uint8_t)n, ev };
+    if (haptic_ensure()) haptic_play_events(&p);
+}
+static void x_row_cb(lv_event_t *e)
+{
+    int item = (int)(intptr_t)lv_event_get_user_data(e);
+    if (lv_event_get_code(e) == LV_EVENT_LONG_PRESSED) { s_xitem = item; s_xsel = 0; show_dir(PG_XEDIT, 1); return; }
+    x_play_item(item);   // on touch-down: real time (owner, 17 Dec 2:05 PM); a hold then opens the editor
+}
+// a dot per event: size = intensity, colour amber -> white-blue with sharpness; a buzz is a pill
+static void x_glyph(lv_obj_t *c, const hx_event_t *ev, int n)
+{
+    lv_obj_t *g = plain(c);
+    lv_obj_set_size(g, LV_SIZE_CONTENT, 30);
+    lv_obj_set_flex_flow(g, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(g, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(g, 5, 0);
+    lv_obj_remove_flag(g, LV_OBJ_FLAG_CLICKABLE);
+    for (int k = 0; k < n && k < 6; k++) {
+        int d = 6 + ev[k].i * 12 / 100;
+        int w = ev[k].kind == HX_CONTINUOUS ? d + (ev[k].dur_ms > 300 ? 40 : ev[k].dur_ms / 8) : d;
+        box(g, w, d, LV_RADIUS_CIRCLE, x_mix(ev[k].s));
+    }
+    lv_obj_align(g, LV_ALIGN_RIGHT_MID, -22, 0);
+}
+static const char *x_use(const char *name)
+{
+    static const char *const U[][2] = {
+        { "selection", "Dials, pickers, steps" }, { "light", "A small tap" }, { "medium", "A button press" },
+        { "heavy", "A big press, a drop" }, { "soft", "A soft landing, rings a little" }, { "rigid", "A hard, short knock" },
+        { "success", "It worked" }, { "warning", "Careful" }, { "error", "It didn't work" },
+        { "silent.on", "The ring switch, to Silent" }, { "silent.off", "Back to sound" }, { "purr", "Faint, full, faint" },
+        { "music.up", "Volume up" }, { "music.down", "Volume down" } };
+    for (size_t k = 0; k < sizeof(U) / sizeof(U[0]); k++) if (!strcmp(U[k][0], name)) return U[k][1];
+    return "";
+}
+static const char *x_title(const char *name)   // "silent.on" -> "Silent on"
+{
+    static char t[24];
+    snprintf(t, sizeof(t), "%s", name);
+    for (char *c = t; *c; c++) if (*c == '.') *c = ' ';
+    if (t[0] >= 'a' && t[0] <= 'z') t[0] -= 32;
+    return t;
+}
+static void x_section(lv_obj_t *pg, const char *t)
+{
+    lv_obj_t *r = row(pg, 36);
+    lv_obj_align(text(r, &inter_semibold_16, C_SUB, t), LV_ALIGN_LEFT_MID, 233 - CARD_W / 2 + 22, 6);
+}
+static void x_row(lv_obj_t *pg, int item)
+{
+    hx_event_t ev[HX_EV_MAX];
+    const char *name;
+    uint8_t snd;
+    int n = x_events(item, ev, &name, &snd);
+    lv_obj_t *c = card(pg, item >= XMINE_BASE ? name : x_title(name), item >= XMINE_BASE ? "From the Feel pad" : x_use(name));
+    lv_obj_add_flag(c, UI_PRESS_OWN_HAPTIC);   // the row plays its own haptic, never the tap Click
+    ui_card_set_trail(c, 22 + 90);
+    x_glyph(c, ev, n);
+    lv_obj_add_event_cb(c, x_row_cb, LV_EVENT_PRESSED, (void *)(intptr_t)item);
+    lv_obj_add_event_cb(c, x_row_cb, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)item);
+}
+static void build_exp(lv_obj_t *pg)
+{
+    xmine_load();
+    title(pg, "Experimental");
+    lv_obj_t *r = row(pg, 30);
+    lv_obj_center(text(r, &inter_semibold_16, C_ORANGE, "TAP TO FEEL \xC2\xB7 HOLD TO EDIT"));
+    nav_card(pg, "Feel pad", "Drag to feel intensity and sharpness", PG_PAD);
+    static const char *const SEC[] = { "IMPACTS", "NOTIFICATIONS", "PUFFS" };
+    static const char *const FIRST[] = { "selection", "success", "silent.on" };
+    for (int i = 0, sec = 0; i < hx_named_count(); i++) {
+        if (sec < 3 && !strcmp(hx_named(i)->name, FIRST[sec])) x_section(pg, SEC[sec++]);
+        x_row(pg, i);
+    }
+    if (s_xmine_n > 0) {
+        x_section(pg, "YOURS");
+        for (int k = 0; k < s_xmine_n; k++) x_row(pg, XMINE_BASE + k);
+    }
+}
+
+// ---- the Feel pad: up = intensity, right = sharpness; a tap every HX_PAD_STEP_PX, at most every HX_PAD_GAP_MS
+#define PAD_W 300
+#define PAD_H 220
+#define KNOB  30
+static lv_obj_t *s_pad, *s_knob, *s_pad_read;
+static int s_pad_i = 72, s_pad_s = 68;
+static lv_point_t s_pad_last;
+static int64_t s_pad_at;
+static void pad_show(void)
+{
+    lv_obj_set_pos(s_knob, s_pad_s * (PAD_W - KNOB) / 100, (100 - s_pad_i) * (PAD_H - KNOB) / 100);
+    lv_label_set_text_fmt(s_pad_read, "Intensity %d.%02d   Sharpness %d.%02d", s_pad_i / 100, s_pad_i % 100, s_pad_s / 100, s_pad_s % 100);
+}
+static void pad_cb(lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) { lv_obj_add_flag(s_scroll, LV_OBJ_FLAG_SCROLLABLE); return; }
+    lv_point_t p;
+    lv_indev_get_point(lv_indev_active(), &p);
+    lv_area_t a;
+    lv_obj_get_coords(s_pad, &a);
+    int x = p.x - a.x1 - KNOB / 2, y = p.y - a.y1 - KNOB / 2;
+    x = x < 0 ? 0 : x > PAD_W - KNOB ? PAD_W - KNOB : x;
+    y = y < 0 ? 0 : y > PAD_H - KNOB ? PAD_H - KNOB : y;
+    s_pad_s = x * 100 / (PAD_W - KNOB);
+    s_pad_i = 100 - y * 100 / (PAD_H - KNOB);
+    if (s_pad_i < 1) s_pad_i = 1;
+    pad_show();
+    int64_t now = esp_timer_get_time();
+    if (code == LV_EVENT_PRESSED) {
+        lv_obj_remove_flag(s_scroll, LV_OBJ_FLAG_SCROLLABLE);   // the finger drives the pad, not the page
+        s_pad_last = p;
+        s_pad_at = now;
+        x_tap(s_pad_i, s_pad_s, "pad");
+        return;
+    }
+    int travel = abs(p.x - s_pad_last.x) + abs(p.y - s_pad_last.y);
+    if (hx_pad_should_play(travel, (int)((now - s_pad_at) / 1000))) {
+        s_pad_last = p;
+        s_pad_at = now;
+        x_tap(s_pad_i, s_pad_s, "pad");
+    }
+}
+static void pad_save_cb(lv_event_t *e)
+{
+    (void)e;
+    xmine_load();
+    if (s_xmine_n >= XMINE_MAX) { memmove(&s_xmine[0], &s_xmine[1], (XMINE_MAX - 1) * sizeof(xmine_t)); s_xmine_n--; }
+    s_xmine[s_xmine_n++] = (xmine_t){ (uint8_t)s_pad_i, (uint8_t)s_pad_s };
+    xmine_save();
+    char msg[40];
+    snprintf(msg, sizeof(msg), "Saved as Mine %d", s_xmine_n);
+    nav_toast(msg);
+    show_dir(PG_EXP, -1);
+}
+static void build_pad(lv_obj_t *pg)
+{
+    title(pg, "Feel pad");
+    lv_obj_t *r = row(pg, PAD_H + 16);
+    s_pad = box(r, PAD_W, PAD_H, 24, C_EXP_AMBER);
+    lv_obj_center(s_pad);
+    lv_obj_set_style_bg_grad_color(s_pad, lv_color_hex(0x5AA0FF), 0);
+    lv_obj_set_style_bg_grad_dir(s_pad, LV_GRAD_DIR_HOR, 0);
+    for (int k = 1; k < 4; k++) {   // a faint grid
+        lv_obj_t *v = box(s_pad, 1, PAD_H, 0, 0xFFFFFF);
+        lv_obj_set_pos(v, k * PAD_W / 4, 0);
+        lv_obj_set_style_bg_opa(v, LV_OPA_20, 0);
+        if (k < 3) {
+            lv_obj_t *h = box(s_pad, PAD_W, 1, 0, 0xFFFFFF);
+            lv_obj_set_pos(h, 0, k * PAD_H / 3);
+            lv_obj_set_style_bg_opa(h, LV_OPA_20, 0);
+        }
+    }
+    lv_obj_align(text(s_pad, &inter_semibold_16, 0x000000, "Strong"), LV_ALIGN_TOP_LEFT, 14, 10);
+    lv_obj_align(text(s_pad, &inter_semibold_16, 0x000000, "Faint"), LV_ALIGN_BOTTOM_LEFT, 14, -10);
+    lv_obj_align(text(s_pad, &inter_semibold_16, 0x000000, "Sharp"), LV_ALIGN_BOTTOM_RIGHT, -14, -10);
+    s_knob = box(s_pad, KNOB, KNOB, LV_RADIUS_CIRCLE, 0xFFFFFF);
+    lv_obj_set_style_border_color(s_knob, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_border_width(s_knob, 3, 0);
+    lv_obj_add_flag(s_pad, LV_OBJ_FLAG_CLICKABLE | UI_PRESS_OWN_HAPTIC);   // its taps are its own: never the tap Click or slider clicks
+    lv_obj_remove_flag(s_pad, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(s_pad, pad_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(s_pad, pad_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(s_pad, pad_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(s_pad, pad_cb, LV_EVENT_PRESS_LOST, NULL);
+    r = row(pg, 36);
+    s_pad_read = text(r, &inter_regular_17, C_SUB, "");
+    lv_obj_center(s_pad_read);
+    pad_show();
+    r = row(pg, 76);
+    lv_obj_center(pill(r, 260, 56, C_EXP_SAVE, "Save as new haptic", pad_save_cb, NULL));
+}
+
+// ---- the editor: the haptic's events on a timeline; Intensity and Sharpness for the selected one
+#define TL_W 360
+#define TL_H 70
+static int x_total_ms(void)
+{
+    int t = 0;
+    for (int k = 0; k < s_xev_n; k++) {
+        int end = s_xev[k].at_ms + (s_xev[k].kind == HX_CONTINUOUS ? s_xev[k].dur_ms : 10);
+        if (end > t) t = end;
+    }
+    return t < 10 ? 10 : t;
+}
+static void x_bars_show(void)
+{
+    int total = x_total_ms();
+    for (int k = 0; k < s_xev_n; k++) {
+        lv_obj_t *b = s_xbar[k];
+        if (!b) continue;
+        int h = 14 + s_xev[k].i * (TL_H - 20) / 100;
+        int w = s_xev[k].kind == HX_CONTINUOUS ? 10 + s_xev[k].dur_ms * (TL_W - 20) / total : 10;
+        lv_obj_set_size(b, w, h);
+        lv_obj_set_pos(b, s_xev[k].at_ms * (TL_W - 20) / total, TL_H - h);
+        lv_obj_set_style_bg_color(b, lv_color_hex(x_mix(s_xev[k].s)), 0);
+        lv_obj_set_style_border_width(b, k == s_xsel ? 3 : 0, 0);
+    }
+}
+static void x_bar_cb(lv_event_t *e)
+{
+    s_xsel = (int)(intptr_t)lv_event_get_user_data(e);
+    s_xi = s_xev[s_xsel].i;
+    s_xs = s_xev[s_xsel].s;
+    for (int k = 0; k < s_sl_n; k++) slider_show(&s_sl[k]);
+    x_bars_show();
+    x_tap(s_xi < 1 ? 1 : s_xi, s_xs, "edit");   // the event, felt as the finger lands on it
+}
+static void x_play_edit(void)
+{
+    const char *name;
+    uint8_t snd;
+    hx_event_t tmp[HX_EV_MAX];
+    x_events(s_xitem, tmp, &name, &snd);
+    hx_pattern_t p = { name, snd, (uint8_t)s_xev_n, s_xev };
+    if (haptic_ensure()) haptic_play_events(&p);
+}
+// Live while dragging (owner, 17 Dec 2:05 PM: it played only after the finger lifted): every value
+// change plays the event at its new values, at most every HX_PAD_GAP_MS. Still no 1 % detents.
+static int64_t s_x_at;
+static void x_changed(void)
+{
+    s_xev[s_xsel].i = (uint8_t)(s_xi < 1 ? 1 : s_xi);
+    s_xev[s_xsel].s = (uint8_t)s_xs;
+    x_bars_show();
+    int64_t now = esp_timer_get_time();
+    if (hx_pad_should_play(HX_PAD_STEP_PX, (int)((now - s_x_at) / 1000))) {
+        s_x_at = now;
+        x_tap(s_xev[s_xsel].i, s_xev[s_xsel].s, "edit");
+    }
+}
+static void x_done(void) { s_xev[s_xsel].i = (uint8_t)(s_xi < 1 ? 1 : s_xi); s_xev[s_xsel].s = (uint8_t)s_xs; x_bars_show(); }
+static void x_play_cb(lv_event_t *e) { (void)e; x_play_edit(); }
+static void x_save_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_xitem >= XMINE_BASE) {
+        s_xmine[s_xitem - XMINE_BASE] = (xmine_t){ s_xev[0].i, s_xev[0].s };
+        xmine_save();
+    } else {
+        hx_edit_t ed[HX_EV_MAX];
+        memset(ed, 0xFF, sizeof(ed));
+        for (int k = 0; k < s_xev_n; k++) ed[k] = (hx_edit_t){ s_xev[k].i, s_xev[k].s };
+        haptic_hx_save(s_xitem, ed);
+    }
+    nav_toast("Saved");
+}
+static void x_reset_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_xitem >= XMINE_BASE) return;
+    haptic_hx_save(s_xitem, NULL);
+    nav_toast("Back to the default");
+    show(PG_XEDIT);
+}
+static void build_xedit(lv_obj_t *pg)
+{
+    xmine_load();
+    const char *name;
+    uint8_t snd;
+    s_xev_n = x_events(s_xitem, s_xev, &name, &snd);
+    if (s_xsel >= s_xev_n) s_xsel = 0;
+    title(pg, s_xitem >= XMINE_BASE ? name : x_title(name));
+    lv_obj_t *r = row(pg, TL_H + 56);
+    lv_obj_t *tl = box(r, CARD_W, TL_H + 44, 22, C_CARD);
+    lv_obj_center(tl);
+    lv_obj_t *lane = plain(tl);
+    lv_obj_set_size(lane, TL_W, TL_H);
+    lv_obj_align(lane, LV_ALIGN_TOP_MID, 0, 8);
+    memset(s_xbar, 0, sizeof(s_xbar));
+    for (int k = 0; k < s_xev_n; k++) {
+        lv_obj_t *b = box(lane, 10, 10, s_xev[k].kind == HX_CONTINUOUS ? 8 : 3, C_EXP_AMBER);
+        lv_obj_set_style_border_color(b, lv_color_hex(C_PURPLE), 0);
+        lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE | UI_PRESS_OWN_HAPTIC);
+        lv_obj_set_ext_click_area(b, 10);
+        lv_obj_add_event_cb(b, x_bar_cb, LV_EVENT_PRESSED, (void *)(intptr_t)k);
+        s_xbar[k] = b;
+    }
+    lv_obj_align(text(tl, &inter_regular_17, C_SUB, "0 ms"), LV_ALIGN_BOTTOM_LEFT, 30, -8);
+    char t[16];
+    snprintf(t, sizeof(t), "%d ms", x_total_ms());
+    lv_obj_align(text(tl, &inter_regular_17, C_SUB, t), LV_ALIGN_BOTTOM_RIGHT, -30, -8);
+    x_bars_show();
+    s_xi = s_xev[s_xsel].i;
+    s_xs = s_xev[s_xsel].s;
+    slider_t *si = slider(pg, "Intensity", &s_xi, 0, 100, "", x_changed);
+    slider_t *ss = slider(pg, "Sharpness", &s_xs, 0, 100, "", x_changed);
+    si->quiet = ss->quiet = true;   // the owner's rule: no standard 1 % clicks here...
+    si->dec = ss->dec = true;
+    si->done = ss->done = x_done;   // ...the event itself plays live as they move (x_changed, every 60 ms at most)
+    slider_show(si);
+    slider_show(ss);
+    r = row(pg, 76);
+    lv_obj_t *pl = pill(r, 120, 56, C_PILL, "Play", x_play_cb, NULL);
+    lv_obj_align(pl, LV_ALIGN_CENTER, -70, 0);
+    lv_obj_add_flag(pl, UI_PRESS_OWN_HAPTIC);   // it plays the haptic, no tap Click in front
+    lv_obj_t *sv = pill(r, 120, 56, C_EXP_SAVE, "Save", x_save_cb, NULL);
+    lv_obj_align(sv, LV_ALIGN_CENTER, 70, 0);
+    if (s_xitem < XMINE_BASE) {
+        r = row(pg, 60);
+        lv_obj_center(pill(r, 140, 44, C_TRACK, "Reset", x_reset_cb, NULL));
+    }
 }
 
 // ------------------------------------------------------------------ Edit (built-in presets)
@@ -771,11 +1228,31 @@ static void slide_exec(void *o, int32_t v)
         lv_obj_set_style_translate_x(s_leaving, -v * SLIDE_PEEK / 466, 0);
     }
 }
+// The page a page goes back to (-1: the drawer). Pages on the way back stay built while their
+// sub-page is open (hidden, not deleted), so a swipe back can show them underneath (owner, 17 Dec
+// 4:36-4:37 PM); they're rebuilt when gone back to, so their sliders and state are fresh.
+static int parent_of(int pg)
+{
+    switch (pg) {
+    case PG_LIB: case PG_SET: case PG_EXP: return PG_HOME;
+    case PG_PAD: case PG_XEDIT: return PG_EXP;
+    case PG_FEEL: case PG_MAKE: return PG_LIB;
+    case PG_EDIT: return PG_FEEL;
+    default: return -1;
+    }
+}
+static bool on_way_back(int k, int pg)
+{
+    for (int p = parent_of(pg); p >= 0; p = parent_of(p)) if (p == k) return true;
+    return false;
+}
 static void slide_done(lv_anim_t *a)
 {
     (void)a;
     if (!s_leaving) return;
-    lv_obj_clean(s_leaving);
+    int lk = -1;
+    for (int k = 0; k < PG_N; k++) if (s_page[k] == s_leaving) lk = k;
+    if (lk < 0 || !on_way_back(lk, s_cur)) lv_obj_clean(s_leaving);   // a page on the way back stays built
     lv_obj_add_flag(s_leaving, LV_OBJ_FLAG_HIDDEN);
     lv_obj_remove_flag(s_leaving, LV_OBJ_FLAG_FLOATING);
     lv_obj_set_style_translate_x(s_leaving, 0, 0);
@@ -822,20 +1299,32 @@ static void show_now(int page, int dir)
         lv_obj_set_pos(old, 0, 0);
     }
     s_cur = page;
+    int eff = page == PG_EDIT && is_mine(s_item) ? PG_FEEL : page;   // a saved preset's Edit is its Feel page
     s_preview = s_caption = NULL;
     s_sl_n = 0;
+    s_sl_active = NULL;
+    ui_detent_end();   // clicks left over from a slider stop with the page
     if (s_playing) { s_playing = NULL; lv_timer_pause(s_play_timer); }
     for (int k = 0; k < PG_N; k++) {
         if (slide && k == from) continue;
+        if (k != eff && on_way_back(k, eff) && lv_obj_get_child_count(s_page[k])) {   // kept for a swipe back
+            lv_obj_add_flag(s_page[k], LV_OBJ_FLAG_HIDDEN);
+            continue;
+        }
         lv_obj_clean(s_page[k]);
         if (k == page) lv_obj_remove_flag(s_page[k], LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(s_page[k], LV_OBJ_FLAG_HIDDEN);
     }
     switch (page) {
+    case PG_HOME: build_home(s_page[page]); break;
     case PG_LIB: build_library(s_page[page]); break;
+    case PG_SET: build_settings(s_page[page]); break;
     case PG_FEEL: build_feel(s_page[page]); break;
     case PG_EDIT: if (is_mine(s_item)) { s_cur = PG_FEEL; build_feel(s_page[PG_FEEL]); } else build_edit(s_page[page]); break;
     case PG_MAKE: build_make(s_page[page]); break;
+    case PG_EXP: build_exp(s_page[page]); break;
+    case PG_PAD: build_pad(s_page[page]); break;
+    case PG_XEDIT: build_xedit(s_page[page]); break;
     default: break;
     }
     lv_obj_scroll_to_y(s_scroll, 0, LV_ANIM_OFF);
@@ -867,12 +1356,43 @@ static void show_now(int page, int dir)
 
 void hlab_back(void)
 {
-    switch (s_cur) {
-    case PG_FEEL: case PG_MAKE: show_dir(PG_LIB, -1); break;
-    case PG_EDIT: show_dir(PG_FEEL, -1); break;
-    default: nav_hlab_to_drawer(); break;
-    }
+    int p = parent_of(s_cur);
+    if (p < 0) nav_hlab_to_drawer();
+    else show_dir(p, -1);
 }
+
+// Swipe back follows the finger (ui_page_follow_back, shared): the kept page it goes back to is
+// lifted out of the column, behind it, while the finger moves the page.
+static lv_obj_t *s_hb_pg;
+static int s_hb_to = -1;
+static bool hb_can(void)
+{
+    int p = parent_of(s_cur);
+    return p >= 0 && !s_leaving && s_pend_page < 0 && lv_obj_get_child_count(s_page[p]);
+}
+static lv_obj_t *hb_under(void)
+{
+    s_hb_to = parent_of(s_cur);
+    lv_obj_t *pg = s_hb_pg = s_page[s_hb_to];
+    lv_obj_set_parent(pg, s_panel);
+    lv_obj_move_to_index(pg, 0);   // behind the column
+    lv_obj_remove_flag(pg, LV_OBJ_FLAG_FLOATING);
+    lv_obj_set_pos(pg, 0, 40);     // where it sits at the top of the column
+    lv_obj_remove_flag(pg, LV_OBJ_FLAG_HIDDEN);
+    return pg;
+}
+static void hb_put_back(void)
+{
+    lv_obj_t *pg = s_hb_pg;
+    s_hb_pg = NULL;
+    if (!pg) return;
+    lv_obj_add_flag(pg, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_parent(pg, s_scroll);
+    lv_obj_set_pos(pg, 0, 0);
+}
+static void hb_done(void) { int p = s_hb_to; hb_put_back(); if (p >= 0) show_now(p, 0); }
+static void hb_cancel(void) { hb_put_back(); }
+static const ui_back_t s_hb = { hb_can, hb_under, hb_done, hb_cancel };
 
 static void gesture_cb(lv_event_t *e)
 {
@@ -891,14 +1411,16 @@ void hlab_build(lv_obj_t *panel)
     mine_load();
     s_scroll = lv_obj_create(panel);
     lv_obj_remove_style_all(s_scroll);
-    lv_obj_set_size(s_scroll, 466, 392);   // the strip below is the swipe-up-to-close zone, as in Settings
+    // full height (owner, 17 Dec 11:29 AM: the bottom tenth was black); the swipe-up-to-close strip is a
+    // see-through layer on top that hands its touches to the panel, as the bare strip did
+    lv_obj_set_size(s_scroll, 466, 466);
     lv_obj_set_pos(s_scroll, 0, 0);
     lv_obj_set_flex_flow(s_scroll, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_scroll, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_top(s_scroll, 40, 0);
     lv_obj_set_style_pad_bottom(s_scroll, 70, 0);
     lv_obj_add_flag(s_scroll, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
-    ui_scroll_rubber(s_scroll);   // the shared rubber band past the ends (owner, 16 Dec 9:08 PM)
+    ui_page_follow_back(s_scroll, &s_hb);   // follows the finger: rubber band, a short page stretches, swipe back (ui_drag, shared)
     lv_obj_remove_flag(s_scroll, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(s_scroll, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_scroll, LV_SCROLLBAR_MODE_OFF);
@@ -914,15 +1436,23 @@ void hlab_build(lv_obj_t *panel)
         lv_obj_add_flag(pg, LV_OBJ_FLAG_HIDDEN);
         s_page[k] = pg;
     }
+    lv_obj_t *strip = lv_obj_create(panel);
+    lv_obj_remove_style_all(strip);
+    lv_obj_set_size(strip, 466, 466 - 392);
+    lv_obj_set_pos(strip, 0, 392);
+    lv_obj_add_flag(strip, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_remove_flag(strip, LV_OBJ_FLAG_SCROLLABLE);
     s_play_timer = lv_timer_create(play_timer_cb, 40, NULL);
     lv_timer_pause(s_play_timer);
 }
 
-void hlab_shown(void) { audio_click_warm(); show(PG_LIB); }
+void hlab_shown(void) { audio_click_warm(); show(PG_HOME); }
 
 bool hlab_show(const char *what)
 {
-    if (!what || !*what) { show(PG_LIB); return true; }
+    if (!what || !*what) { show(PG_HOME); return true; }
+    if (!strcmp(what, "taps")) { show(PG_LIB); return true; }
+    if (!strcmp(what, "settings")) { show(PG_SET); return true; }
     if (!strcmp(what, "make")) { show(PG_MAKE); return true; }
     int i;
     if (sscanf(what, "feel:%d", &i) == 1 && hl_preset(i)) { s_item = i; show(PG_FEEL); return true; }

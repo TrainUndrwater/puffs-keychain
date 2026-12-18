@@ -220,8 +220,8 @@ class Make(ctypes.Structure):
                 ("sharp", ctypes.c_uint8)]
 
 
-LAB = ["Silent on", "UI (every tap)", "Success", "Start", "Stop", "Music up", "Music down", "Error", "Heartbeat", "Purr on", "Long",
-       "Silent, three", "Music up, fast", "Purr off", "Purr, quick"]
+LAB = ["Silent on", "UI (every tap)", "Success", "Start", "Stop", "Error", "Heartbeat", "Purr on", "Long",
+       "Silent, three", "Purr off", "Purr, quick"]   # Music up / down / up, fast gone (owner, 17 Dec 1:04 PM)
 BRAKE = (-100, 6)
 
 
@@ -307,14 +307,9 @@ class HapticLab(unittest.TestCase):
         self.assertEqual(raw("UI (every tap)"), [(104, 4)])   # 30 % stronger (10:03 PM);                 # one cycle, then 30 % shorter (owner 7:37 PM)
         self.assertEqual(raw("Start"), [(127, 4), (0, 70), (127, 4)])   # click click
         self.assertEqual(raw("Success"), [(70, 25), (0, 60), (127, 35)])   # kept exactly
-        up = [l for l, _ in raw("Music up") if l]
-        self.assertEqual(up, sorted(up))
-        self.assertEqual((up[0], up[-1]), (30, 127))
-        self.assertTrue(250 <= sum(ms for _, ms in raw("Music up")) <= 300)
-        for gone in ("Tap", "Double tap", "Failure", "Retry", "Notification"):
+        for gone in ("Tap", "Double tap", "Failure", "Retry", "Notification", "Music up", "Music down", "Music up, fast"):
             self.assertEqual(self.lib.hl_preset_find(gone.encode()), -1, gone)
         self.assertEqual(raw("Heartbeat"), [(127, 25), (0, 90), (80, 25), (0, 400), (127, 25), (0, 90), (80, 25)])
-        self.assertEqual(raw("Music down"), list(reversed(raw("Music up"))))
         purr = raw("Purr on")
         self.assertEqual(len(purr), 30)                          # more steps than the firmware's patterns allow
         self.assertEqual(sum(ms for _, ms in purr), 600)
@@ -534,7 +529,8 @@ class HapticLabApp(unittest.TestCase):
         nav = (FW / "nav.c").read_text()
         self.assertIn("#define SLIDE_MS   250", lab)
         self.assertIn("lv_anim_set_path_cb(&a, lv_anim_path_ease_out);", lab)
-        self.assertIn("case PG_EDIT: show_dir(PG_FEEL, -1); break;", lab)
+        self.assertIn("case PG_EDIT: return PG_FEEL;", lab)
+        self.assertIn("else show_dir(p, -1);", lab)
         self.assertIn("show_dir(PG_FEEL, 1);", lab)              # forward mirrors it
         back = nav[nav.index("void nav_hlab_to_drawer(void)"):]
         back = back[:back.index("\n}\n")]
@@ -545,8 +541,9 @@ class HapticLabApp(unittest.TestCase):
         src = (FW / "haptic.c").read_text()
         play = src[src.index("static void play_seq"):]
         play = play[:play.index("\n}\n")]
-        self.assertIn("crisp && track ? (base | DA_CFG1_RAPID_STOP)", play)
-        self.assertIn("if (cfg != base) wr(DA_TOP_CFG1, base);", play)
+        self.assertIn("reverse = true;", play)   # 17 Dec 11:31 AM: always our reverse pulse, never the chip's rapid stop
+        self.assertNotIn("DA_CFG1_RAPID_STOP", play)
+        self.assertIn("wr(DA_TOP_CFG1, base);   // at rest", play)
         self.assertIn("if (level < 0 && reverse)", src)              # reverse drive only off resonance
         self.assertIn("#define DA_CFG1_RAPID_STOP 0x02", (FW / "haptic_logic.h").read_text())
 
@@ -559,10 +556,9 @@ class HapticLabApp(unittest.TestCase):
 
     def test_back_chevron_and_swipe(self):
         lab = (FW / "haptic_lab.c").read_text()
-        self.assertIn("lv_obj_set_style_min_width(b, 60, 0);", lab)         # the chevron's target is >= 60 x 60
-        self.assertIn("lv_obj_set_size(b, LV_SIZE_CONTENT, 60);", lab)
+        self.assertIn("ui_back_button(h, &inter_bold_28, 0xF2F2F2, t, back_cb, NULL, NULL);", lab)   # >= 64 px, shared
         self.assertIn("LV_DIR_RIGHT) hlab_back();", lab)
-        self.assertIn("default: nav_hlab_to_drawer();", lab)               # the library goes back to the drawer
+        self.assertIn("if (p < 0) nav_hlab_to_drawer();", lab)               # the library goes back to the drawer
 
     def test_shared_libraries_untouched(self):
         # ui_card / ui_press / ui_drag belong to General Firmware: the lab only calls them
@@ -755,11 +751,11 @@ class ChipFeatures(unittest.TestCase):
         h = (FW / "haptic_logic.h").read_text()
         self.assertIn("#define DA_CFG1_TRACKING 0x0E", h)
         self.assertIn("#define DA_TOP_CFG2_VAL  0x11", h)       # MEM_DATA_SIGNED with acceleration off
-        self.assertIn("wide ? (base & ~DA_CFG1_TRACKING)", c)   # off resonance: no tracking or rapid stop
+        self.assertIn("wide ? (base & ~(DA_CFG1_TRACKING | DA_CFG1_ACCEL))", c)   # off resonance: no tracking or rapid stop
         self.assertIn("if (wide) set_per(s_res_per);", c)        # and back to resonance after
         self.assertIn("RES_LO_HZ 150", c)
         self.assertIn("RES_HI_HZ 190", c)
-        self.assertIn('nvs_set_u16(n, "lra_per"', c)
+        self.assertIn('nvs_set_u16(n, "lra_per2"', c)
         self.assertIn("if (s_strength != 100 || q->sharp || !(s_chip & HAPTIC_CHIP_MEMORY)", c)   # memory only plays the exact preset
         self.assertIn("s_wm_n = -1;", c)                         # a memory fault turns it off
         self.assertIn('"hl_tune2"', c)
@@ -773,10 +769,10 @@ class ChipFeatures(unittest.TestCase):
         c = (FW / "haptic.c").read_text()
         for name in ("Resonance", "Steady strength", "Play from chip memory", "Frequency tracking", "Sharpness"):
             self.assertIn(f'"{name}"', lab)
-        self.assertIn("chip_section(pg);", lab)
-        self.assertIn("#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_MEMORY | HAPTIC_CHIP_TRACKING | HAPTIC_CHIP_KICK | HAPTIC_CHIP_CLICK)",
+        self.assertIn("case PG_SET: build_settings(s_page[page]); break;", lab)
+        self.assertIn("#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_TRACKING | HAPTIC_CHIP_KICK | HAPTIC_CHIP_CLICK)",
                       (FW / "haptic.h").read_text())          # PID off; kick start on (7:09 PM): cfg1 at rest 0x1C
-        self.assertIn('nvs_set_u8(n, "hl_chip"', c)
+        self.assertIn('nvs_set_u8(n, "hl_chip2"', c)
         self.assertIn("wr(DA_TOP_CFG1, cfg);", c)              # a switch change lands on the next buzz
-        self.assertIn("crisp && track ?", c)                   # no rapid stop without tracking
+        self.assertNotIn("DA_CFG1_RAPID_STOP)", c)              # no chip rapid stop at all (17 Dec 11:31 AM)
 

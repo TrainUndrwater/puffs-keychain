@@ -327,6 +327,7 @@ static wview_t s_view;
 static lv_obj_t *s_badge, *s_badge_n, *s_tile_badge, *s_tile_badge_n;
 static lv_obj_t *s_list;
 static lv_obj_t *s_list_strip;
+static lv_obj_t *s_stack_bg;   // the stack's gradient (stack_backdrop)
 
 static int64_t s_closed_ms;
 bool watch_active(void) { return s_view != W_NONE; }
@@ -369,7 +370,7 @@ static bool is_test_alert(const char *id) { return !strncmp(id, "test-", 5); }
 
 static void post_alerts(void)
 {
-    if (!*s_open_alert || !nav_chat_open() || talk_busy()) return;
+    if (!*s_open_alert || !nav_chat_settled() || talk_busy()) return;   // never mid-slide
     char id[24] = "", q[640], type[10] = "";
     xSemaphoreTake(s_mu, portMAX_DELAY);
     for (int i = 0; i < s_d.n; i++)
@@ -392,11 +393,25 @@ static void post_alerts(void)
 }
 
 // Open Messages with one alert in it (a card in the stack, a row in the list)
-static void open_alert(const char *id)
+static void push_under(int32_t x)   // the alerts move off to the left as Messages comes in
+{
+    if (s_list) lv_obj_set_style_translate_x(s_list, x, 0);
+    if (s_list_strip) lv_obj_set_style_translate_x(s_list_strip, x, 0);
+    if (s_stack_bg) lv_obj_set_style_translate_x(s_stack_bg, x, 0);
+}
+static void push_done(void)
 {
     close_all();
+    push_under(0);
+}
+static void open_alert(const char *id)
+{
     strlcpy(s_open_alert, id, sizeof(s_open_alert));
-    nav_chat_show();   // watch_tick posts it once Messages is open and quiet
+    // from the list or the stack: pushed in from the right (17 Dec 4:09 PM); else dropped in as before
+    if (s_view == W_NONE || !nav_chat_push(push_under, push_done)) {
+        close_all();
+        nav_chat_show();
+    }   // watch_tick posts it once Messages is open and quiet
     ESP_LOGI(TAG, "alert %s opened in Messages", id);
 }
 static void open_alert_stack(void);
@@ -570,17 +585,14 @@ static void page_title(lv_obj_t *parent, const char *text, bool back)
 {
     lv_obj_t *h = on_gradient(box(parent, 466, 64, 0, 0x000000));
     lv_obj_add_flag(h, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    if (back) {   // back one level: chevron and title, one big target (ui_press, shared)
+        lv_obj_t *l;
+        ui_back_button(h, &inter_bold_28, 0xF2F2F2, text, list_page_cb, (void *)(intptr_t)0, &l);
+        shadowed(l);
+        return;
+    }
     lv_obj_t *l = shadowed(label(h, &inter_bold_28, 0xF2F2F2, text));
     lv_obj_center(l);
-    if (back) {   // back one level: a big grey chevron (60 px to tap)
-        lv_obj_t *b = box(h, 60, 60, 0, 0x000000);
-        lv_obj_set_style_bg_opa(b, LV_OPA_TRANSP, 0);
-        lv_obj_align_to(b, l, LV_ALIGN_OUT_LEFT_MID, -4, 0);
-        lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(b, list_page_cb, LV_EVENT_CLICKED, (void *)(intptr_t)0);
-        lv_obj_t *c = label(b, &lv_font_montserrat_28, 0xA0A0A0, LV_SYMBOL_LEFT);
-        lv_obj_center(c);
-    }
 }
 static void caption(lv_obj_t *parent, const char *text)
 {
@@ -1119,7 +1131,6 @@ static void dt_tick(lv_timer_t *t)
 // read from PSRAM under every frame and 90 ms of blur at every open.)
 #define STACK_BACK_PCT   65              // Music's brightness
 #define STACK_BACK_FLOOR (300 * 1024)    // PSRAM left free after the bands, or plain black
-static lv_obj_t *s_stack_bg;
 static ui_backdrop_t s_stack_bd;
 static bool over_gradient(void) { return s_stack_bg && !lv_obj_has_flag(s_stack_bg, LV_OBJ_FLAG_HIDDEN); }
 static void stack_backdrop(bool on)
@@ -1227,6 +1238,63 @@ static void list_fill(void)
     xSemaphoreGive(s_mu);
     nav_theme(s_list);   // black text on white in light mode
 }
+// Watching (page 0) filled into dst, for under a swipe back: list_fill as it is, pointed at dst for
+// the moment, with the list's own state put back after
+static void list_fill_under(lv_obj_t *dst)
+{
+    lv_obj_t *l = s_list;
+    int pg = s_list_page;
+    bool busy = s_card_busy;
+    __typeof__(s_cd.c) cd = s_cd.c;
+    s_list = dst;
+    s_list_page = 0;
+    list_fill();
+    s_list = l;
+    s_list_page = pg;
+    s_card_busy = busy;
+    s_cd.c = cd;
+}
+
+// Swipe back from a watch or Sources follows the finger (ui_page_follow_back, shared; owner, 17 Dec
+// 4:36-4:37 PM): Watching is drawn underneath, in a box that clips it to the left of the page (the
+// pages are see-through over the pal's gradient). Built for the drag only, emptied after.
+static lv_obj_t *s_under, *s_under_in;
+static bool wb_can(void) { return s_view == W_LIST && (s_list_page == 1 || s_list_page == 2) && !s_sheet_drag; }
+static lv_obj_t *wb_under(void)
+{
+    if (!s_under) {
+        s_under = lv_obj_create(lv_layer_top());   // the clip: no layout, so narrowing it moves nothing
+        lv_obj_remove_style_all(s_under);
+        lv_obj_remove_flag(s_under, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_size(s_under, 466, 466);
+        s_under_in = lv_obj_create(s_under);       // the page, laid out as in the list
+        lv_obj_remove_style_all(s_under_in);
+        lv_obj_remove_flag(s_under_in, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_size(s_under_in, 466, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(s_under_in, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(s_under_in, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_top(s_under_in, 40, 0);
+        lv_obj_set_style_pad_row(s_under_in, 0, 0);
+    }
+    list_fill_under(s_under_in);
+    lv_obj_remove_flag(s_under, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_to_index(s_under, lv_obj_get_index(s_list));   // just under the list, over the gradient
+    return s_under;
+}
+static void wb_gone(void)
+{
+    lv_obj_add_flag(s_under, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clean(s_under_in);
+}
+static void wb_done(void)
+{
+    wb_gone();
+    s_list_page = 0;
+    list_fill();
+    lv_obj_scroll_to_y(s_list, 0, LV_ANIM_OFF);
+}
+// the list lifts its own way when short (swipe_tick): no stretch from the library
+static const ui_back_t s_wb = { wb_can, wb_under, wb_done, wb_gone, true, true };
 
 static void list_open(int page);
 void watch_open_list(void) { list_open(0); }
@@ -1305,7 +1373,7 @@ static void list_open(int page)
     if (!s_list) {
         s_list = box(lv_layer_top(), 466, 466, 0, 0x000000);
         lv_obj_add_flag(s_list, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
-        ui_scroll_rubber(s_list);   // the shared rubber band past the ends (owner, 16 Dec 9:08 PM)
+        ui_page_follow_back(s_list, &s_wb);   // the shared rubber band past the ends, and swipe back follows the finger (ui_drag); a short list lifts its own way (swipe_tick)
         lv_obj_remove_flag(s_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_scroll_dir(s_list, LV_DIR_VER);
         lv_obj_set_scrollbar_mode(s_list, LV_SCROLLBAR_MODE_OFF);
@@ -1476,11 +1544,11 @@ void watch_tick(void)
     bsp_display_unlock();
     // new alerts go into Messages while it's open (after the badge opened it, or
     // when one arrives while you're in it)
-    if (*s_prop_pending && nav_chat_open() && !talk_busy() && nav_chat_alert(s_prop_pending, "", "Cancel", "Watch it")) {
+    if (*s_prop_pending && nav_chat_settled() && !talk_busy() && nav_chat_alert(s_prop_pending, "", "Cancel", "Watch it")) {
         ESP_LOGI(TAG, "watch %s: Cancel / Watch it shown", s_prop_pending);
         s_prop_pending[0] = 0;
     }
-    if (nav_chat_open() && !*s_prop_pending) post_alerts();
+    if (nav_chat_settled() && !*s_prop_pending) post_alerts();
 }
 
 void watch_init(void)

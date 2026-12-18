@@ -120,3 +120,16 @@ int haptic_tap_ok(int lab_showing, int busy, long long now_us, long long last_us
 {
     return !lab_showing && !busy && now_us - last_us >= 80000;
 }
+
+int da_vdd_mv(uint8_t h, uint8_t l)
+{
+    int raw = h * 128 + (l & 0x7F);              // 5.7.13: 0.1831 mV a step
+    if (raw == 0x7FFF || raw == 0) return -1;    // the reset value, or the ADC at rest
+    return (int)(raw * 0.1831f + 0.5f);
+}
+int da_imp_mohm(uint8_t h, uint8_t l)
+{
+    int raw = h * 4 + (l & 3);                   // 5.7.3: 62.5 mOhm a step
+    if (raw == 0) return -1;                     // never measured
+    return raw * 625 / 10;
+}

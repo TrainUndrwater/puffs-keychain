@@ -215,6 +215,7 @@ void perf_swap_bench(void)
 
 #if CONFIG_PUFFS_PERF_SERIAL
 #include "hal/usb_serial_jtag_ll.h"
+#include "test.h"
 #include "mbedtls/base64.h"
 #include "nav.h"
 #include "sync.h"
@@ -431,6 +432,17 @@ static void serial_cmd(const char *cmd)
         perf_note("{\"k\":\"shot\",\"w\":%d,\"h\":%d,\"crc\":\"%08x\"}", w, h, (unsigned)crc);
         return;
     }
+#if CONFIG_PUFFS_TEST_HOOKS
+    // "test <command>": the test hooks over the USB cable, for a Mac with no route to the keychain's
+    // Wi-Fi (the haptic calibration, 17 Dec: tools/haptic_cal.py). The reply is the hook's JSON.
+    if (!strncmp(cmd, "test ", 5)) {
+        static char r[512];
+        r[0] = 0;
+        bool tok = test_command(cmd + 5, r, sizeof(r));
+        printf("TEST>%d %s\n", tok, r[0] ? r : "{}");
+        return;
+    }
+#endif
     bool ok = nav_show(cmd);
     printf("PERF>{\"k\":\"ack\",\"cmd\":\"%s\",\"ok\":%s}\n", cmd, ok ? "true" : "false");
 }

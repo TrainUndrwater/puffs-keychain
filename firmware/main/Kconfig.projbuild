@@ -72,10 +72,21 @@ menu "Puffs keychain recorder"
                 next question, stay quiet and the conversation ends with the falling
                 notes. A BOOT press while it listens hangs up. Was 4.5 s.
 
-        config PUFFS_VOICE_AEC
-            bool "Talk over the answer (echo canceller while the voice plays)"
-            default y
+        config PUFFS_ALWAYS_ON
+            bool "Always-on listening (records voice clips to the card without a press)"
+            default n
             help
+                Off and gone from Settings (owner, 17 Dec: turn by turn only; "If nothing is on
+                anymore, then get rid of the always on dot"). The mic opens only for a press, a tap
+                or BOOT. With this off, an old saved "rec" choice is cleared at boot.
+
+        config PUFFS_TALK_OVER
+            bool "Talk over the answer (echo canceller while the voice plays)"
+            default n
+            help
+                Off (owner, 17 Dec 1:58 PM): it heard Puffs's own voice, so it's turn by turn:
+                the mics aren't listened to while an answer plays, and listening opens only
+                after it ends. A new name (the old one was on) so older build settings don't keep it on.
                 ESP-SR's full-duplex echo canceller (as Meta's gadget SDK's software AEC)
                 takes the answer's own sound out of the mics while it plays, so talking over
                 it interrupts like a BOOT press, and what you said is the next question.
@@ -83,7 +94,7 @@ menu "Puffs keychain recorder"
 
         config PUFFS_AEC_DELAY_MS
             int "Echo canceller: speaker-to-mic delay (ms)"
-            depends on PUFFS_VOICE_AEC
+            depends on PUFFS_TALK_OVER
             default 110
             range 0 400
             help
@@ -94,13 +105,13 @@ menu "Puffs keychain recorder"
 
         config PUFFS_AEC_BARGE_DBFS
             int "Talk over: level after echo removal that counts as you (dBFS)"
-            depends on PUFFS_VOICE_AEC
+            depends on PUFFS_TALK_OVER
             default -45
             range -70 -10
 
         config PUFFS_AEC_BARGE_MS
             int "Talk over: how long you must talk to interrupt (ms)"
-            depends on PUFFS_VOICE_AEC
+            depends on PUFFS_TALK_OVER
             default 400
             range 100 2000
 

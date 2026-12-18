@@ -59,6 +59,8 @@ void nav_chat_card_preview(const char *json);
 // swipe up or after ~20 s with nothing happening.
 void nav_chat_released(void);
 void nav_chat_show(void);
+bool nav_chat_push(void (*under)(int32_t x), void (*done)(void));   // Messages in from the right; false: not now
+bool nav_chat_settled(void);              // Messages fully in and still: safe to build into it
 bool nav_chat_ready_for_voice(void);      // Messages is open and quiet: hands-free may listen
 void nav_chat_handsfree(bool armed);      // shows the mic badge while it waits for you
 bool nav_chat_open(void);

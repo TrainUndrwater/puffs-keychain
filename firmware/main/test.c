@@ -294,6 +294,16 @@ bool test_command(const char *cmd, char *reply, size_t reply_n)
         return true;
     }
     if (sscanf(cmd, "haptic strength %d", &a) == 1) { haptic_set_strength(a); return true; }
+    if (!strcmp(cmd, "haptic remeasure")) {   // the Resonance card's measure (17 Dec calibration), then its result
+        haptic_remeasure();
+        haptic_wait_idle(2000);
+        vTaskDelay(pdMS_TO_TICKS(100));
+        haptic_info_t h;
+        haptic_info(&h);
+        snprintf(reply, reply_n, "{\"hz\":%d,\"measured\":%d,\"res_per\":%d,\"vdd_mv\":%d,\"imp_mohm\":%d,\"faults\":%d}",
+                 haptic_resonance_hz(), haptic_resonance_measured(), h.res_per, h.vdd_mv, h.imp_mohm, h.faults);
+        return true;
+    }
     // the Haptics lab: "haptic lab <preset> [brake 0|1]" plays a preset as tuned (or with the brake
     // forced on / off), waits, and says whether it ended with a fault bit
     {
@@ -317,15 +327,27 @@ bool test_command(const char *cmd, char *reply, size_t reply_n)
         }
     }
     // "haptic trace <preset>": the IMU while a preset plays, for how a hit feels: the peak swing of
-    // |a| from the still level before it, and how long until the case is still again
+    // |a| from the still level before it, and how long until the case is still again.
+    // "haptic tracex <level> <ms> <sharp -50..50> <brake 0/1>": the same for one pulse made up here
+    // (17 Dec 12:52 PM: Sharpness 177 Hz runs long; Volume feel C's levels)
     {
-        int idx;
-        if (sscanf(cmd, "haptic trace %d", &idx) == 1 && hl_preset(idx)) {
-            static int16_t pre[40], tr[200];
-            hl_seq_t q;
+        int idx, lv, ms, sh, br;
+        hl_seq_t q = { 0 };
+        const char *name = NULL;
+        if (sscanf(cmd, "haptic tracex %d %d %d %d", &lv, &ms, &sh, &br) == 4) {
+            q.n = 1;
+            q.sharp = (int8_t)sh;
+            q.s[0] = (hl_step_t){ (int16_t)lv, (uint16_t)ms };
+            if (br) { q.n = 2; q.s[1] = (hl_step_t){ HL_BRAKE_LEVEL, HL_BRAKE_MS }; }
+            name = "tracex";
+        } else if (sscanf(cmd, "haptic trace %d", &idx) == 1 && hl_preset(idx)) {
             haptic_lab_seq(idx, &q);
+            name = hl_preset(idx)->name;
+        }
+        if (name) {
+            static int16_t pre[40], tr[200];
             if (!haptic_present() || !motion_trace(pre, 40)) { snprintf(reply, reply_n, "{\"ok\":false}"); return false; }
-            haptic_play_seq(&q, hl_preset(idx)->name);
+            haptic_play_seq(&q, name);
             motion_trace(tr, 200);   // 400 ms from the start
             int mean = 0, sd = 0;
             for (int i = 0; i < 40; i++) mean += pre[i];
@@ -339,7 +361,7 @@ bool test_command(const char *cmd, char *reply, size_t reply_n)
                 if (d > thr) settle = (i + 1) * 2;
             }
             snprintf(reply, reply_n, "{\"ok\":true,\"name\":\"%s\",\"ms\":%d,\"peak_mg\":%d,\"still_mg\":%d,\"settle_ms\":%d}",
-                     hl_preset(idx)->name, hl_seq_ms(&q), peak, sd, settle);
+                     name, hl_seq_ms(&q), peak, sd, settle);
             return true;
         }
     }

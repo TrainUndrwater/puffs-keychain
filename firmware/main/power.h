@@ -18,6 +18,19 @@ typedef struct {
     int  usb_mv;
 } power_status_t;
 
+// Settings > Battery: read by a background task once a second while Settings keeps asking
+#define POWER_NO_TEMP (-10000)
+typedef struct {
+    bool fresh;          // a reading has been made
+    power_status_t st;
+    int phase;           // charger: 0 trickle, 1 pre, 2 constant current, 3 constant voltage, 4 done, 5 stopped
+    int die_c10;         // the charger chip's temperature, tenths of a degree (POWER_NO_TEMP if none)
+    int charge_ma;       // the charge current limit we set (not measured: the chip has no current meter)
+    int stop_mv;         // charging stops here
+} power_detail_t;
+void power_detail_watch(void);           // ask for readings (they stop 3 s after the last ask)
+power_detail_t power_detail(void);       // the latest, without touching I2C
+
 esp_err_t power_init(void);
 power_status_t power_read(void);
 void power_log_regs(void);

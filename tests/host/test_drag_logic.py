@@ -140,7 +140,8 @@ class RubberBand(unittest.TestCase):
         self.assertIn("lv_anim_set_duration(a, DRAG_RUBBER_BACK_MS);", u)
         self.assertIn("lv_anim_set_path_cb(a, rb_back_path);", u)
         for f, name in (("nav.c", "s_chat_list"), ("nav.c", "s_set_scroll"), ("watch.c", "s_list"), ("haptic_lab.c", "s_scroll")):
-            self.assertIn(f"ui_scroll_rubber({name});", (FW / f).read_text(), f)
+            src = (FW / f).read_text()
+            self.assertTrue(f"ui_scroll_rubber({name});" in src or f"ui_page_follow({name});" in src or f"ui_page_follow_back({name}," in src, f)   # ui_page_follow includes it
 
 
 class SheetPull(unittest.TestCase):
@@ -213,7 +214,8 @@ class TapNotDrag(unittest.TestCase):
         m = (FW / "ui_micro.c").read_text()
         i = m.index("void ui_micro_tap(void)")
         tap = m[i:m.index("\n}\n", i)]
-        self.assertLess(tap.index("if (tap_was_drag()) return;"), tap.index("haptic_tap_ok("))
+        self.assertLess(tap.index("if (tap_was_drag()) return;"), tap.index("tap_now();"))   # the release path; tap_now checks haptic_tap_ok
+        self.assertIn("haptic_tap_ok(", m[m.index("static void tap_now(void)\n{"):])
         self.assertIn("lv_indev_add_event_cb(in, tap_down_cb, LV_EVENT_PRESSED, NULL);", m)
         self.assertIn("return !drag_is_tap(p.x - s_down.x, p.y - s_down.y);", m)
 

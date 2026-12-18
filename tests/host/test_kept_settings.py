@@ -74,7 +74,7 @@ class PalStillUnderSheets(unittest.TestCase):
         self.assertIn("sprites_hold(HOLD_CHAT, shown > 0);", n)  # chat out or sliding
         self.assertIn("sprites_hold(HOLD_SHEET, false);", n)     # released when a sheet settles
         s = (FW / "sprites.c").read_text()
-        self.assertIn("if ((s_paused || held()) && !listen_anim) {", s)
+        self.assertIn("if ((s_paused || held()) && !listen_anim && !g_own_back) {", s)
 
 
 class HeapPoisoningOn(unittest.TestCase):

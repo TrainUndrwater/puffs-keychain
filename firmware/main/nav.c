@@ -1,6 +1,7 @@
 // nav.c: Screens beyond the home critter, and swipe gestures between them.
 // (the header, nav.h, describes how it is used)
 #include "nav.h"
+#include "ui_status.h"
 #include "ui_press.h"
 #include "ui_drag.h"
 #include "drag_logic.h"
@@ -23,6 +24,7 @@ void mem_mark(const char *what);   // main.c: PSRAM audit line
 #include "avatar.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
@@ -150,6 +152,9 @@ static lv_obj_t *s_n_status_label, *s_n_timer, *s_n_btn, *s_n_btn_label;
 static int s_chat_count;
 
 static bool s_light;                    // light theme on (saved in NVS)
+static void pal_live_stop(void);
+static void pal_live_arm(void);
+static bool s_pals_up;   // the switcher is fully open (its pal may play)
 static void theme_apply(lv_obj_t *root);
 static uint32_t theme_text(uint32_t dark_rgb);
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, const char *text)
@@ -224,6 +229,7 @@ static void panel_opened(lv_anim_t *a)
         lv_obj_set_style_translate_y(s_prev_panel, 0, 0);
     }
     s_prev_panel = NULL;
+    if (s_panel == s_pals) { s_pals_up = true; pal_live_arm(); }   // home is covered now
     anim_clock_log("panel slide");
     mem_mark(s_panel == s_pals ? "Pals open" : (s_music && s_panel == s_music) ? "Music open" : "panel open");
 }
@@ -243,6 +249,7 @@ static void panel_opened_cb(void *o) { panel_opened(&(lv_anim_t){ .var = o, .exe
 static void panel_closed_cb(void *o) { panel_closed(&(lv_anim_t){ .var = o, .exec_cb = (lv_anim_exec_xcb_t)panel_exec }); }
 static void panel_slide(lv_obj_t *o, int32_t to, bool closing)
 {
+    if (closing && o == s_pals) pal_live_stop();   // home's own frame first, then it shows
     sprites_hold(HOLD_PANEL, true);
     anim_clock_start();
     gp_spring(o, panel_exec, closing ? panel_closed_cb : panel_opened_cb,
@@ -539,6 +546,7 @@ static lv_image_dsc_t s_tile_dsc;
 
 static void open_pals(void);
 static void m_show(int page);
+static void m_show_sound(void);
 static void apps_became_panel(void)
 {
     stop_settle(SHEET_TRAY);
@@ -622,6 +630,7 @@ typedef struct {
     lv_obj_t *track, *fill;
     int pct, min;
     void (*apply)(int pct, bool done);   // done: the finger lifted (save it)
+    ui_detent_t det;   // a click per 1 % while dragged (owner, 17 Dec 1:04 PM)
 } pill_t;
 static pill_t s_bright_pill = { .pct = 100, .min = BRIGHT_MIN };
 #define s_bright_pct s_bright_pill.pct
@@ -645,12 +654,31 @@ static void pill_cb(lv_event_t *e)
 {
     pill_t *pl = lv_event_get_user_data(e);
     lv_event_code_t code = lv_event_get_code(e);
-    // the finger drives the slider, not the list it sits in
-    if (s_set_scroll && code == LV_EVENT_PRESSED) lv_obj_remove_flag(s_set_scroll, LV_OBJ_FLAG_SCROLLABLE);
-    if (s_set_scroll && (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST)) lv_obj_add_flag(s_set_scroll, LV_OBJ_FLAG_SCROLLABLE);
+    // The first 10 px decide (owner, 17 Dec 4:09 PM): within ±35° of sideways the slider takes the
+    // drag (the list stops scrolling) and keeps it till the finger lifts; steeper, it lets go and the
+    // list scrolls. Nothing moves before that; a tap still sets it where it lands.
+    static lv_point_t p0;
+    static int mode;   // 0 undecided, 1 the slider's, -1 the list's
     lv_point_t p;
     lv_indev_get_point(lv_indev_active(), &p);
-    if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING) {
+    if (code == LV_EVENT_PRESSED) { p0 = p; mode = 0; ui_detent_begin(&pl->det, pl->pct, pl->min, 100); return; }
+    if (code == LV_EVENT_PRESSING) {
+        if (mode < 0) return;
+        if (mode == 0) {
+            mode = drag_slide_decide(p.x - p0.x, p.y - p0.y);
+            if (mode <= 0) return;
+            if (s_set_scroll) lv_obj_remove_flag(s_set_scroll, LV_OBJ_FLAG_SCROLLABLE);   // the finger drives the slider now
+        }
+    }
+    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        if (s_set_scroll) lv_obj_add_flag(s_set_scroll, LV_OBJ_FLAG_SCROLLABLE);
+        bool tap = code == LV_EVENT_RELEASED && mode == 0;
+        int was = mode;
+        mode = 0;
+        if (tap) code = LV_EVENT_PRESSED;   // set where it landed, below, then saved
+        else { ui_detent_end(); if (was > 0) pl->apply(pl->pct, true); return; }
+    }
+    {
         lv_area_t a;
         lv_obj_get_coords(pl->track, &a);
         int x = p.x - a.x1 - BRIGHT_H / 2;
@@ -661,8 +689,8 @@ static void pill_cb(lv_event_t *e)
             pill_show(pl);
             pl->apply(pct, false);
         }
-    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
-        pl->apply(pl->pct, true);
+        if (code == LV_EVENT_PRESSED) { ui_detent_end(); pl->apply(pl->pct, true); }   // a tap sets it quietly
+        else ui_detent_move(&pl->det, pct, pl->min, 100);
     }
 }
 
@@ -676,6 +704,7 @@ static void pill_build(lv_obj_t *parent, pill_t *pl)
     pl->fill = box(pl->track, BRIGHT_W, BRIGHT_H, LV_RADIUS_CIRCLE, 0xFEFEFE);   // white; blue in light mode
     lv_obj_align(pl->fill, LV_ALIGN_LEFT_MID, 0, 0);
     lv_obj_remove_flag(pl->fill, LV_OBJ_FLAG_CLICKABLE);
+    ui_press_own_haptic(pl->track);   // a volume or brightness drag never buzzes (owner, 17 Dec 11:38 AM)
     lv_obj_add_event_cb(pl->track, pill_cb, LV_EVENT_PRESSED, pl);
     lv_obj_add_event_cb(pl->track, pill_cb, LV_EVENT_PRESSING, pl);
     lv_obj_add_event_cb(pl->track, pill_cb, LV_EVENT_RELEASED, pl);
@@ -684,10 +713,27 @@ static void pill_build(lv_obj_t *parent, pill_t *pl)
 }
 
 static lv_obj_t *s_bright_val;   // "60%" at the right of the Brightness row, like Volume (owner, 11 Dec 6:30)
+// The panel's brightness is a command on the same bus as the frames: sent from the drag it waited
+// for the frame going out, on every 1 % (owner, 17 Dec 4:09 PM: the drag lagged). Now the drag only
+// notes the level; once per drawn frame, after it's out, the newest level is sent, if it changed.
+static volatile int s_bright_want = -1, s_bright_sent = -1;
+static void bright_frame_cb(lv_event_t *e)
+{
+    (void)e;
+    int want = s_bright_want;
+    if (want < 0 || want == s_bright_sent) return;
+    s_bright_sent = want;
+    bsp_display_brightness_set(want);
+}
 static void bright_apply(int pct, bool done)
 {
+    static bool hooked;
+    if (!hooked) { hooked = true; lv_display_add_event_cb(lv_display_get_default(), bright_frame_cb, LV_EVENT_REFR_READY, NULL); }
     if (s_bright_val) lv_label_set_text_fmt(s_bright_val, "%d%%", pct);
-    if (!done) { bsp_display_brightness_set(pct); return; }
+    if (!done) { s_bright_want = pct; return; }
+    s_bright_want = -1;
+    s_bright_sent = -1;
+    bsp_display_brightness_set(pct);   // the finger lifted: exactly where it ended
     nvs_handle_t n;
     if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) {
         nvs_set_u8(n, "bright", (uint8_t)pct);
@@ -985,6 +1031,9 @@ static int s_slot_scale[3] = { 256, 256, 256 };   // the slot image's resting sc
 static lv_obj_t *s_pal_none_name[3];
 static lv_obj_t *s_pal_title, *s_pal_img[3], *s_pal_none[3], *s_pal_dot[PALS_MAX], *s_pal_hint, *s_pal_check, *s_pal_row;
 static bool s_pal_picking;   // the pick's bounce is playing: touches wait
+static lv_obj_t *s_pal_live, *s_pal_live_img;
+static lv_timer_t *s_pal_live_timer;
+static bool s_pal_live_on;
 
 // The square of the source picture to show: the pal's own body (its non-black
 // pixels), centred, with a little room, so every pal fills the preview the same
@@ -1311,6 +1360,7 @@ static void pal_layout(int32_t dx);
 static void pals_show(void)
 {
     // slot 0: left neighbour, 1: centre, 2: right neighbour; pal_layout() spreads them out
+    pal_live_stop();
     pal_still_sized(s_pal_i, 0);   // the middle pal's pictures are made first (16 Dec 10:06 PM)
     for (int k = 0; k < 3; k++) {
         int i = (s_pal_i + k - 1 + PALS_N) % PALS_N;
@@ -1332,6 +1382,55 @@ static void pals_show(void)
     lv_obj_set_style_text_color(s_pal_hint, lv_color_hex(PAL_HINT_GREY), 0);
     pal_layout(0);
     pal_window();
+    pal_live_arm();   // the middle pal moves a moment later
+}
+
+// ---- the middle pal moves (owner, 17 Dec 9:57 AM: "Animate the middle pal"). The sharp still shows
+// first; PAL_LIVE_MS later the sprite player plays this pal's idle row into s_pal_live with home's own
+// two frame buffers (home is covered: no new PSRAM). A touch, a pick or closing puts the still back.
+#define PAL_LIVE_MS 150
+static void pal_live_first(const lv_image_dsc_t *d)   // the display lock is held (sprite task)
+{
+    int ox, oy, side;
+    still_crop((const uint16_t *)d->data, d->header.w, d->header.h, &ox, &oy, &side);
+    if (side < 1) side = d->header.w;
+    int k = PAL_BIG * 256 / side;
+    lv_obj_set_size(s_pal_live_img, d->header.w, d->header.h);
+    lv_image_set_pivot(s_pal_live_img, 0, 0);
+    lv_image_set_scale(s_pal_live_img, (uint32_t)k);
+    lv_obj_set_pos(s_pal_live_img, -ox * k / 256, -oy * k / 256);
+    lv_obj_remove_flag(s_pal_live, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_pal_img[1], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_pal_check);
+}
+static void pal_live_stop(void)
+{
+    if (s_pal_live_timer) { lv_timer_delete(s_pal_live_timer); s_pal_live_timer = NULL; }
+    if (!s_pal_live_on) return;
+    s_pal_live_on = false;
+    sprites_guest(NULL, NULL, NULL);   // under the display lock: no frame lands after this
+    lv_obj_add_flag(s_pal_live, LV_OBJ_FLAG_HIDDEN);
+    lv_image_set_src(s_pal_live_img, NULL);
+    if (s_slot_real[1]) lv_obj_remove_flag(s_pal_img[1], LV_OBJ_FLAG_HIDDEN);
+}
+static void pal_live_go(lv_timer_t *t)
+{
+    (void)t;
+    s_pal_live_timer = NULL;
+    if (!s_pals_open || !s_pals_up || s_pal_picking || s_light || !s_slot_real[1] ||
+        !sprites_pal_present(PAL_DIR[s_pal_i]))
+        return;
+    lv_obj_set_style_translate_x(s_pal_live, lv_obj_get_style_translate_x(s_pal_img[1], 0), 0);
+    s_pal_live_on = true;
+    sprites_guest(PAL_DIR[s_pal_i], s_pal_live_img, pal_live_first);
+}
+static void pal_live_arm(void)
+{
+    pal_live_stop();
+    if (!s_pals_open || !s_pals_up) return;
+    s_pal_live_timer = lv_timer_create(pal_live_go, PAL_LIVE_MS, NULL);
+    lv_timer_set_repeat_count(s_pal_live_timer, 1);
+    lv_timer_set_auto_delete(s_pal_live_timer, true);
 }
 
 // a picture arrived from the background task: show it where its pal is
@@ -1425,6 +1524,7 @@ static void pals_swipe_cb(lv_event_t *e)
         active = !s_pal_picking && p.y < 440;   // not the home bar at the bottom
         squeezed = false;
         if (active) {
+            pal_live_stop();   // the still back before anything moves
             lv_anim_delete(s_pal_row, pal_slide_exec);
             if (s_pal_go) pal_glide_done(NULL);   // a glide still running: land it now
             ui_drag_begin(&g, p.x);
@@ -1515,6 +1615,7 @@ static void pals_choose_cb(lv_event_t *e)
 {
     (void)e;
     if (s_pal_picking) return;
+    pal_live_stop();   // the pick's bounce scales the still
     if (strcmp(sprites_pal(), PAL_DIR[s_pal_i]) == 0) {   // the current pal: just home
         lv_image_set_scale(s_pal_img[1], (uint32_t)s_slot_scale[1]);
         lv_obj_set_style_image_opa(s_pal_img[1], LV_OPA_COVER, 0);
@@ -1557,6 +1658,15 @@ static void build_pals(void)
         s_pal_img[k] = lv_image_create(s_pal_row);
         lv_obj_remove_flag(s_pal_img[k], LV_OBJ_FLAG_CLICKABLE);
     }
+    // the middle pal moving (17 Dec): a PAL_BIG square over the still, the frame inside it cropped like the still
+    s_pal_live = lv_obj_create(s_pal_row);
+    lv_obj_remove_style_all(s_pal_live);
+    lv_obj_set_size(s_pal_live, PAL_BIG, PAL_BIG);
+    lv_obj_remove_flag(s_pal_live, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    at(s_pal_live, 233, PAL_Y);
+    s_pal_live_img = lv_image_create(s_pal_live);
+    lv_obj_remove_flag(s_pal_live_img, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(s_pal_live, LV_OBJ_FLAG_HIDDEN);
     // the tick at the middle pal's top right: grey on the current pal, green when picked
     s_pal_check = box(s_pal_row, 64, 64, LV_RADIUS_CIRCLE, PAL_TICK_GREY);
     lv_obj_t *ok = label(s_pal_check, &lv_font_montserrat_28, 0xFFFFFF, LV_SYMBOL_OK);
@@ -1604,6 +1714,8 @@ static void open_pals(void)
 // own) could then fail
 static void pals_closed(void)
 {
+    pal_live_stop();
+    s_pals_up = false;
     if (!s_pals_open) return;
     s_pals_open = false;
     for (int k = 0; k < 3; k++) lv_image_set_src(s_pal_img[k], NULL);
@@ -2577,6 +2689,67 @@ void nav_chat_show(void)
 }
 
 bool nav_chat_open(void) { return s_v[SHEET_CHAT] > 0; }
+// Messages is all the way in, the drop-and-bounce done and no finger on it: only then do alerts
+// and pills get built into it (owner, 17 Dec 4:07 PM: an alert opened, stalled halfway down for a
+// second, then carried on: its bubble and three pills were built mid-bounce)
+static bool s_pushing;   // Messages coming in from the right (nav_chat_push)
+bool nav_chat_settled(void)
+{
+    return s_v[SHEET_CHAT] >= 0.999f && s_drag != DRAG_CHAT && !gp_spring_running(&s_v[SHEET_CHAT]) &&
+           !gp_spring_running(&s_pop) && !s_pushing;
+}
+
+// An alert opened from the alerts list or stack (owner, 17 Dec 4:09 PM): an iOS push, the 250 ms
+// ease-out slide the Haptics pages and its back to the drawer use. Messages comes in from the right
+// and the alerts move off to the left with it, edge to edge (they're on the top layer, over Messages,
+// so they can't stay behind it at -30 %); under(x) moves them, done() closes them once it's in.
+static void (*s_push_under)(int32_t x);
+static void (*s_push_done)(void);
+static void push_exec(void *o, int32_t v)
+{
+    (void)o;
+    s_anim_steps++;
+    lv_obj_set_style_translate_x(s_chat_sheet, 466 - v, 0);
+    if (s_push_under) s_push_under(-v);
+}
+static void push_end(lv_anim_t *a)
+{
+    (void)a;
+    lv_obj_set_style_translate_x(s_chat_sheet, 0, 0);
+    s_pushing = false;
+    if (s_push_done) s_push_done();
+    s_push_under = NULL;
+    s_push_done = NULL;
+    anim_clock_log("alert push");
+}
+bool nav_chat_push(void (*under)(int32_t x), void (*done)(void))
+{
+    bsp_display_lock(-1);
+    chat_touched();
+    bool ok = s_v[SHEET_CHAT] <= 0 && s_drag == DRAG_NONE && !s_panel && !s_pushing;
+    if (ok) {
+        scroll_newest();
+        stop_settle(SHEET_CHAT);
+        apply_sheet(SHEET_CHAT, 1.0f);
+        sprites_hold(HOLD_SHEET, true);
+        s_pushing = true;
+        s_push_under = under;
+        s_push_done = done;
+        push_exec(NULL, 0);
+        anim_clock_start();
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, &s_pushing);
+        lv_anim_set_exec_cb(&a, push_exec);
+        lv_anim_set_values(&a, 0, 466);
+        lv_anim_set_duration(&a, 250);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+        lv_anim_set_completed_cb(&a, push_end);
+        lv_anim_start(&a);
+    }
+    bsp_display_unlock();
+    return ok;
+}
 
 // For the guide's screenshots (POST /api/show): open a screen the way a tap would,
 // with no sound and no listening. Returns false for an unknown name.
@@ -2868,6 +3041,7 @@ bool nav_show(const char *what)
     else if (!strcmp(what, "pals")) tile_open(TILE_PALS);
 
     else if (!strcmp(what, "settings")) tile_open(TILE_SETTINGS);
+    else if (!strcmp(what, "settings:sound")) { tile_open(TILE_SETTINGS); m_show_sound(); }   // the longest page (perf runs)
     else if (!strcmp(what, "sound")) { tile_open(TILE_SETTINGS); m_show(3 /* MP_SOUND */); lv_obj_scroll_to_y(s_set_scroll, 260, LV_ANIM_OFF); }
     else if (!strncmp(what, "haptics", 7) && (!what[7] || what[7] == ':')) {   // "haptics", "haptics:make", "haptics:feel:3"
         tile_open(TILE_HAPTICS);
@@ -3198,8 +3372,7 @@ static void row_busy_set(lv_obj_t *b, lv_obj_t *name, int *cur, int kind)
     }
 }
 static bool s_voices_open;
-static lv_obj_t *s_set_recdot, *s_set_wifiname, *s_set_macval;
-static bool s_recdot = true;   // the green dot in the status line while always-on records
+static lv_obj_t *s_set_wifiname, *s_set_macval;   // the Recording dot is gone (owner, 17 Dec 4:10 PM: nothing listens on its own)
 static int s_voice_shown = -2;   // which check is showing
 static int s_voice_phase_shown = -1;   // dots, wave or failure line last drawn
 #define SET_W     466   // edge to edge (owner, 9 Dec: clipping at the round edge is fine)
@@ -3215,20 +3388,31 @@ static void set_switch_cb(lv_event_t *e)
     lv_obj_t *sw = lv_event_get_target(e);
     bool on = lv_obj_has_state(sw, LV_STATE_CHECKED);
     if (sw == s_set_dark) { if (on == s_light) theme_toggle(); }   // on = dark
-    else if (sw == s_set_rec) audio_set_ambient_saved(on);
+    else if (sw && sw == s_set_rec) audio_set_ambient_saved(on);
     else if (sw == s_set_boost) { audio_set_boost(on); if (on) audio_chime(true); }
     else if (sw == s_set_chatrep) voices_set_chat_replies(on);
-    else if (sw == s_set_recdot) s_recdot = on;
 }
 
 
 static void voice_busy_set(int i, int kind) { row_busy_set(s_voice_busy[i], s_voice_name[i], &s_voice_busy_kind[i], kind); }
 
+static void set_if_changed(lv_obj_t *l, const char *text);
+// Settings' once-a-second refresh rewrote every value label even when nothing changed, and each
+// rewrite redrew it: a frame mid-scroll every second (owner, 17 Dec 4:36 PM: janky). Only changes now.
+static void set_fmt_if_changed(lv_obj_t *l, const char *fmt, ...)
+{
+    char t[96];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(t, sizeof(t), fmt, ap);
+    va_end(ap);
+    set_if_changed(l, t);
+}
 static void voices_show(void)
 {
     int n = voices_count(), cur = voices_shown_current();
     const char *failed = voices_failed();
-    lv_label_set_text(s_voice_val, *failed ? failed
+    set_if_changed(s_voice_val, *failed ? failed
                                    : n == 0 ? (mac_online() ? "Loading" : !sync_connected() ? "No Wi-Fi yet" : "Mac offline")
                                    : cur >= 0 ? voices_name(cur) : "");
     for (int i = 0; i < VOICE_ROWS; i++) {
@@ -3237,7 +3421,7 @@ static void voices_show(void)
             if (vis) { lv_obj_remove_flag(s_voice_row[i], LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(s_voice_sep[i], LV_OBJ_FLAG_HIDDEN); }
             else { lv_obj_add_flag(s_voice_row[i], LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(s_voice_sep[i], LV_OBJ_FLAG_HIDDEN); }
         }
-        if (i < n) lv_label_set_text(s_voice_name[i], voices_name(i));
+        if (i < n) set_if_changed(s_voice_name[i], voices_name(i));
         bool chk = i == cur;
         if (lv_obj_has_flag(s_voice_check[i], LV_OBJ_FLAG_HIDDEN) == chk) {
             if (chk) lv_obj_remove_flag(s_voice_check[i], LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(s_voice_check[i], LV_OBJ_FLAG_HIDDEN);
@@ -3329,9 +3513,56 @@ static void voice_cb(lv_event_t *e)
 #define M_SUB    0x8A8A8A
 #define M_VALUE  0x9A9A9A
 #define M_CHEV   0x6A6A6A
-enum { MP_HOME, MP_CONN, MP_LOOK, MP_SOUND, MP_DEVICE, MP_CHIME, MP_COUNT };
+enum { MP_HOME, MP_CONN, MP_LOOK, MP_SOUND, MP_DEVICE, MP_CHIME, MP_BATT, MP_COUNT };
+// Settings > Battery (owner, 17 Dec 11:12 AM, from the mock-up)
+static lv_obj_t *s_bat_root, *s_bat_pct, *s_bat_fill, *s_bat_state, *s_bat_mv, *s_bat_stop, *s_bat_usb, *s_bat_ma, *s_bat_temp;
+#define BAT_BAR_W 230
 static int s_mp_cur;
 static lv_obj_t *s_mpage[MP_COUNT];
+// iOS-style grouped lists (owner, 17 Dec 10:54 AM, from the mock-up): rows go into the open
+// group, a rounded card; m_page and m_title close it. Plain fills only (no shadow, opacity or
+// corner clipping), so scrolling draws no more than the old flat rows.
+#define M_CARD_W 426
+#define M_TILE   36
+static lv_obj_t *s_m_grp;
+// pages not shown wait here, outside the scroll (17 Dec speed pass): a scroll moves every child of
+// the scrolling list each frame, hidden ones too, so all six pages (~490 objects) moved on every frame
+static lv_obj_t *s_set_park;
+static lv_obj_t *m_group(lv_obj_t *pg, const char *header)
+{
+    if (header) {
+        lv_obj_t *h = label(pg, &inter_semibold_16, SET_GRAY, header);
+        lv_obj_set_width(h, M_CARD_W - 32);
+        lv_obj_set_style_margin_top(h, 6, 0);
+        lv_obj_set_style_margin_bottom(h, 6, 0);
+    }
+    lv_obj_t *g = lv_obj_create(pg);
+    lv_obj_remove_style_all(g);
+    lv_obj_remove_flag(g, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(g, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_set_size(g, M_CARD_W, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_color(g, lv_color_hex(SET_CARD_BG), 0);
+    lv_obj_set_style_bg_opa(g, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(g, 24, 0);
+    lv_obj_set_style_margin_bottom(g, 16, 0);
+    lv_obj_set_flex_flow(g, LV_FLEX_FLOW_COLUMN);
+    s_m_grp = g;
+    return g;
+}
+// the icon's coloured tile (iOS Settings colours), white glyph; 0xFFFFFD so the light theme keeps it white
+static uint32_t m_tile_color(const char *sym)
+{
+    if (!strcmp(sym, LV_SYMBOL_WIFI)) return 0x0A84FF;
+    if (!strcmp(sym, LV_SYMBOL_IMAGE) || !strcmp(sym, LV_SYMBOL_EYE_CLOSE)) return 0x5E5CE6;
+    if (!strcmp(sym, LV_SYMBOL_VOLUME_MAX)) return 0xFF375F;
+    if (!strcmp(sym, LV_SYMBOL_EYE_OPEN) || !strcmp(sym, LV_SYMBOL_PLUS)) return 0xFF9F0A;
+    if (!strcmp(sym, LV_SYMBOL_AUDIO)) return 0xFF453A;
+    if (!strcmp(sym, LV_SYMBOL_BELL)) return 0xFF9500;
+    if (!strcmp(sym, LV_SYMBOL_LIST) || !strcmp(sym, LV_SYMBOL_BATTERY_FULL)) return 0x30D158;
+    if (!strcmp(sym, LV_SYMBOL_CHARGE)) return 0xFF9F0A;
+    if (!strcmp(sym, LV_SYMBOL_WARNING)) return 0xFF453A;   // the thermometer's place
+    return 0x636366;   // Device, Mac, Card
+}
 
 static lv_obj_t *m_page(void)
 {
@@ -3342,42 +3573,55 @@ static lv_obj_t *m_page(void)
     lv_obj_set_size(pg, 466, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(pg, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(pg, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    s_m_grp = NULL;
     return pg;
 }
 
 static void m_back_cb(lv_event_t *e);
 static void m_title(lv_obj_t *pg, const char *text, bool back)
 {
+    s_m_grp = NULL;
     lv_obj_t *h = lv_obj_create(pg);
     lv_obj_remove_style_all(h);
     lv_obj_remove_flag(h, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(h, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_set_size(h, 466, 64);
     lv_obj_set_style_margin_bottom(h, 14, 0);
+    lv_obj_set_style_margin_top(h, 12, 0);   // clear of the status strip (17 Dec 2:04 PM)
+    if (back) {   // back one level: chevron and title, one big target (ui_press, shared)
+        ui_back_button(h, &inter_bold_28, 0xF2F2F2, text, m_back_cb, NULL, NULL);
+        return;
+    }
     lv_obj_t *t = label(h, &inter_bold_28, 0xF2F2F2, text);   // Inter, like everything else
     lv_obj_center(t);
-    if (back) {   // back one level: a grey chevron with a 60 px target
-        lv_obj_t *b = lv_obj_create(h);
-        lv_obj_remove_style_all(b);
-        lv_obj_set_size(b, 60, 60);
-        lv_obj_align_to(b, t, LV_ALIGN_OUT_LEFT_MID, -4, 0);
-        lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(b, m_back_cb, LV_EVENT_CLICKED, NULL);
-        lv_obj_t *c = label(b, &lv_font_montserrat_28, 0xA0A0A0, LV_SYMBOL_LEFT);
-        lv_obj_center(c);
-    }
 }
 
 static lv_obj_t *m_row(lv_obj_t *pg, const char *sym, const char *name, const char *sub)
 {
-    lv_obj_t *r = lv_obj_create(pg);
+    if (!s_m_grp) m_group(pg, NULL);   // a row outside a group opens one
+    lv_obj_t *g = s_m_grp;
+    bool first = lv_obj_get_child_count(g) == 0;
+    lv_obj_t *r = lv_obj_create(g);
     lv_obj_remove_style_all(r);
     lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(r, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
-    lv_obj_set_size(r, 466, M_ROW_H);
+    lv_obj_set_size(r, M_CARD_W, M_ROW_H);
+    if (!first) {   // the hairline between rows
+        lv_obj_set_style_border_side(r, LV_BORDER_SIDE_TOP, 0);
+        lv_obj_set_style_border_width(r, 1, 0);
+        lv_obj_set_style_border_color(r, lv_color_hex(0x38383A), 0);
+    }
     if (sym) {
-        lv_obj_t *ic = label(r, &lv_font_montserrat_28, M_ICON, sym);
-        lv_obj_align(ic, LV_ALIGN_LEFT_MID, M_PAD, 0);
+        lv_obj_t *t = lv_obj_create(r);
+        lv_obj_remove_style_all(t);
+        lv_obj_remove_flag(t, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_size(t, M_TILE, M_TILE);
+        lv_obj_set_style_radius(t, 9, 0);
+        lv_obj_set_style_bg_color(t, lv_color_hex(m_tile_color(sym)), 0);
+        lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
+        lv_obj_align(t, LV_ALIGN_LEFT_MID, M_PAD - 4, 0);
+        lv_obj_t *ic = label(t, &lv_font_montserrat_20, 0xFFFFFD, sym);
+        lv_obj_center(ic);
     }
     int x = M_PAD + (sym ? 46 : 0);
     lv_obj_t *l = label(r, &inter_regular_28, M_LABEL, name);   // Settings rows: Regular 28 (owner, 11 Dec 8:00)
@@ -3406,12 +3650,12 @@ static lv_obj_t *m_switch(lv_obj_t *r, bool on)
     lv_obj_t *sw = lv_switch_create(r);
     lv_obj_set_size(sw, 56, 32);
     lv_obj_align(sw, LV_ALIGN_RIGHT_MID, -M_PAD, 0);
-    lv_obj_set_style_bg_color(sw, lv_color_hex(0x2E2E2E), 0);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0x39393D), 0);   // iOS: grey track off, green on, white knob
     lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(sw, lv_color_hex(0x2E2E2E), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(sw, lv_color_hex(0x9A9A9A), LV_PART_INDICATOR | LV_STATE_CHECKED);
-    lv_obj_set_style_bg_color(sw, lv_color_hex(0x7A7A7A), LV_PART_KNOB);
-    lv_obj_set_style_bg_color(sw, lv_color_hex(0xF2F2F2), LV_PART_KNOB | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0x39393D), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0x34C759), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0xFFFFFD), LV_PART_KNOB);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0xFFFFFD), LV_PART_KNOB | LV_STATE_CHECKED);
     lv_obj_set_style_pad_all(sw, -3, LV_PART_KNOB);   // 22 px knob in the 28 px track
     lv_obj_set_style_anim_duration(sw, 120, 0);
     if (on) lv_obj_add_state(sw, LV_STATE_CHECKED);
@@ -3423,14 +3667,14 @@ static lv_obj_t *m_switch(lv_obj_t *r, bool on)
 // a slider on its own line under its row, indented
 static void m_slider(lv_obj_t *pg, pill_t *pl)
 {
-    lv_obj_t *r = lv_obj_create(pg);
+    lv_obj_t *r = lv_obj_create(s_m_grp ? s_m_grp : pg);   // in its row's card, under the row
     lv_obj_remove_style_all(r);
     lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_size(r, 466, 44);
+    lv_obj_set_size(r, M_CARD_W, 52);
     pill_build(r, pl);
-    lv_obj_align(pl->track, LV_ALIGN_LEFT_MID, M_PAD + 46, 0);
-    lv_obj_set_style_bg_color(pl->track, lv_color_hex(0x333333), 0);
-    lv_obj_set_style_bg_color(pl->fill, lv_color_hex(0xBDBDBD), 0);
+    lv_obj_align(pl->track, LV_ALIGN_TOP_LEFT, M_PAD + 46, 4);
+    lv_obj_set_style_bg_color(pl->track, lv_color_hex(0x3A3A3C), 0);   // iOS: dark track, white fill (blue in light)
+    lv_obj_set_style_bg_color(pl->fill, lv_color_hex(0xFEFEFE), 0);
     lv_obj_set_ext_click_area(pl->track, 20);   // a finger 20 px off the bar still drives it (owner, 11 Dec 6:30)
 }
 
@@ -3438,7 +3682,15 @@ static void m_show(int page)
 {
     s_mp_cur = page;
     for (int k = 0; k < MP_COUNT; k++)
-        if (s_mpage[k]) { if (k == page) lv_obj_remove_flag(s_mpage[k], LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(s_mpage[k], LV_OBJ_FLAG_HIDDEN); }
+        if (s_mpage[k]) {
+            if (k == page) {
+                if (lv_obj_get_parent(s_mpage[k]) != s_set_scroll) lv_obj_set_parent(s_mpage[k], s_set_scroll);
+                lv_obj_remove_flag(s_mpage[k], LV_OBJ_FLAG_HIDDEN);
+            } else {
+                lv_obj_add_flag(s_mpage[k], LV_OBJ_FLAG_HIDDEN);
+                if (s_set_park && lv_obj_get_parent(s_mpage[k]) != s_set_park) lv_obj_set_parent(s_mpage[k], s_set_park);
+            }
+        }
     lv_obj_scroll_to_y(s_set_scroll, 0, LV_ANIM_OFF);
 }
 static void m_open_cb(lv_event_t *e)
@@ -3447,8 +3699,27 @@ static void m_open_cb(lv_event_t *e)
     if (page < 0) { go(s_home, LV_SCR_LOAD_ANIM_NONE); m_show(MP_HOME); watch_open_list(); return; }
     m_show(page);
 }
+static void m_show_sound(void) { m_show(MP_SOUND); }
 static int m_parent(void) { return s_mp_cur == MP_CHIME ? MP_SOUND : MP_HOME; }   // Chime sits in Sound & voice
 static void m_back_cb(lv_event_t *e) { (void)e; m_show(m_parent()); }
+// Swipe back follows the finger (owner, 17 Dec 4:36-4:37 PM; ui_page_follow_back, shared): the page
+// it goes back to is drawn underneath, in the park (shown for the drag, laid out like the list).
+static bool m_can_back(void) { return s_mp_cur != MP_HOME; }
+static lv_obj_t *m_under(void)
+{
+    lv_obj_t *pg = s_mpage[m_parent()];
+    lv_obj_remove_flag(s_set_park, LV_OBJ_FLAG_HIDDEN);
+    if (lv_obj_get_parent(pg) != s_set_park) lv_obj_set_parent(pg, s_set_park);
+    lv_obj_remove_flag(pg, LV_OBJ_FLAG_HIDDEN);
+    return s_set_park;
+}
+static void m_back_done(void) { lv_obj_add_flag(s_set_park, LV_OBJ_FLAG_HIDDEN); m_show(m_parent()); }
+static void m_back_cancel(void)
+{
+    lv_obj_add_flag(s_mpage[m_parent()], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_set_park, LV_OBJ_FLAG_HIDDEN);
+}
+static const ui_back_t s_m_back = { m_can_back, m_under, m_back_done, m_back_cancel };
 static void m_gesture_cb(lv_event_t *e)
 {
     (void)e;
@@ -3470,28 +3741,44 @@ static void build_settings(void)
     lv_obj_set_style_bg_color(s_settings, lv_color_black(), 0);
     s_set_scroll = lv_obj_create(s_settings);
     lv_obj_remove_style_all(s_set_scroll);
-    lv_obj_set_size(s_set_scroll, 466, 392);   // the strip below is the swipe-up-to-close zone
+    lv_obj_set_size(s_set_scroll, 466, 466);   // to the bottom edge (17 Dec 11:29 AM); the close strip sits over its bottom
     lv_obj_set_pos(s_set_scroll, 0, 0);
     lv_obj_set_flex_flow(s_set_scroll, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_set_scroll, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_top(s_set_scroll, 40, 0);
     lv_obj_set_style_pad_bottom(s_set_scroll, 70, 0);
     lv_obj_add_flag(s_set_scroll, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
-    ui_scroll_rubber(s_set_scroll);
+    ui_page_follow_back(s_set_scroll, &s_m_back);   // stretches with the finger, even a short page; swipe back follows it (ui_drag)
     lv_obj_remove_flag(s_set_scroll, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(s_set_scroll, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_set_scroll, LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_event_cb(s_set_scroll, set_scroll_cb, LV_EVENT_ALL, NULL);
     lv_obj_add_event_cb(s_set_scroll, m_gesture_cb, LV_EVENT_GESTURE, NULL);
+    ui_close_strip(s_settings);   // swipe up from the bottom still closes
+    s_set_park = lv_obj_create(s_settings);   // hidden: the pages not shown
+    lv_obj_remove_style_all(s_set_park);
+    lv_obj_add_flag(s_set_park, LV_OBJ_FLAG_HIDDEN);
+    // shown only under a swipe back, with the page it goes back to laid out as in the list
+    lv_obj_set_size(s_set_park, 466, 466);
+    lv_obj_set_flex_flow(s_set_park, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(s_set_park, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_top(s_set_park, 40, 0);
+    lv_obj_remove_flag(s_set_park, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_move_background(s_set_park);   // behind the list
     lv_obj_t *r;
 
     // SETTINGS: the sections
     lv_obj_t *pg = s_mpage[MP_HOME] = m_page();
     m_title(pg, "Settings", false);
     m_link(pg, LV_SYMBOL_WIFI, "Connectivity", MP_CONN);
+    m_group(pg, NULL);
     m_link(pg, LV_SYMBOL_IMAGE, "Appearance", MP_LOOK);
     m_link(pg, LV_SYMBOL_VOLUME_MAX, "Sound & voice", MP_SOUND);
     m_link(pg, LV_SYMBOL_EYE_OPEN, "Watching", -1);
+    m_group(pg, NULL);
+    r = m_link(pg, LV_SYMBOL_BATTERY_FULL, "Battery", MP_BATT);
+    s_bat_root = m_value(r, "", false);
+    lv_obj_align(s_bat_root, LV_ALIGN_RIGHT_MID, -M_PAD - 30, 0);   // left of the chevron
     m_link(pg, LV_SYMBOL_SETTINGS, "Device", MP_DEVICE);
 
     // CONNECTIVITY
@@ -3517,10 +3804,9 @@ static void build_settings(void)
         s_bright_pill.apply = bright_apply;
         m_slider(pg, &s_bright_pill);
     }
+    m_group(pg, "DISPLAY");
     r = m_row(pg, LV_SYMBOL_EYE_CLOSE, "Dark mode", NULL);
     s_set_dark = m_switch(r, !s_light);
-    r = m_row(pg, LV_SYMBOL_AUDIO, "Recording dot", "Shows when always-on is on");
-    s_set_recdot = m_switch(r, s_recdot);
 
     // SOUND & VOICE
     pg = s_mpage[MP_SOUND] = m_page();
@@ -3537,6 +3823,7 @@ static void build_settings(void)
     m_slider(pg, &s_vol_pill);
     // no read-aloud switch: answers are always spoken, and Silent is the one mute
     // (owner, 15 Dec 5:59 PM: it was off, so no voice was heard while testing)
+    m_group(pg, "SPEAKER");
     r = m_row(pg, LV_SYMBOL_PLUS, "Boost", "Louder than max");
     s_set_boost = m_switch(r, audio_boost());
     r = m_row(pg, LV_SYMBOL_BELL, "Chime", NULL);
@@ -3564,6 +3851,7 @@ static void build_settings(void)
     }
     chimes_show();
 #endif
+    m_group(pg, "VOICE");
     r = m_row(pg, LV_SYMBOL_AUDIO, "Voice", NULL);
     lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(r, voice_cb, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
@@ -3605,19 +3893,75 @@ static void build_settings(void)
     // DEVICE
     pg = s_mpage[MP_DEVICE] = m_page();
     m_title(pg, "Device", true);
+#ifdef CONFIG_PUFFS_ALWAYS_ON   // gone with always-on listening (owner, 17 Dec)
+    m_group(pg, "RECORDING");
     r = m_row(pg, LV_SYMBOL_AUDIO, "Always on", "Record everything to the vault");
     s_set_rec = m_switch(r, CONFIG_PUFFS_MILESTONE >= 3 && audio_ambient_enabled());
+#endif
     static const char *names[SET_ROWS] = { "Wi-Fi", "Battery", "Mac", "Card" };
     static const char *syms[SET_ROWS] = { LV_SYMBOL_WIFI, LV_SYMBOL_BATTERY_FULL, LV_SYMBOL_DRIVE, LV_SYMBOL_SD_CARD };
+    m_group(pg, "STATUS");
     for (int i = 0; i < SET_ROWS; i++) {
         r = m_row(pg, syms[i], names[i], NULL);
         s_set_val[i] = m_value(r, "", false);
     }
 
+    // BATTERY: the charge large, then the readings (the background task makes them, settings_tick shows them)
+    pg = s_mpage[MP_BATT] = m_page();
+    m_title(pg, "Battery", true);
+    {
+        lv_obj_t *g = m_group(pg, NULL);
+        lv_obj_t *h = lv_obj_create(g);
+        lv_obj_remove_style_all(h);
+        lv_obj_remove_flag(h, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(h, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+        lv_obj_set_size(h, M_CARD_W, 92);
+        s_bat_pct = label(h, &lv_font_montserrat_48, 0xF2F2F2, "--");
+        lv_obj_align(s_bat_pct, LV_ALIGN_LEFT_MID, M_PAD, 0);
+        lv_obj_t *track = box(h, BAT_BAR_W, 16, 8, 0x3A3A3C);
+        lv_obj_align(track, LV_ALIGN_TOP_RIGHT, -M_PAD, 24);
+        s_bat_fill = box(track, 0, 16, 8, 0x30D158);
+        lv_obj_align(s_bat_fill, LV_ALIGN_LEFT_MID, 0, 0);
+        s_bat_state = label(h, &inter_semibold_16, 0x30D158, "");
+        lv_obj_align(s_bat_state, LV_ALIGN_TOP_RIGHT, -M_PAD, 50);
+        lv_obj_set_width(s_bat_state, BAT_BAR_W);
+    }
+    m_group(pg, "BATTERY");
+    s_bat_mv = m_value(m_row(pg, LV_SYMBOL_BATTERY_FULL, "Voltage", NULL), "", false);
+    s_bat_stop = m_value(m_row(pg, LV_SYMBOL_CHARGE, "Charging stops at", NULL), "", false);
+    m_group(pg, "USB");
+    s_bat_usb = m_value(m_row(pg, LV_SYMBOL_USB, "USB power", NULL), "", false);
+    s_bat_ma = m_value(m_row(pg, LV_SYMBOL_CHARGE, "Charge current", "Limit we set, not measured"), "", false);
+    m_group(pg, "TEMPERATURE");
+    s_bat_temp = m_value(m_row(pg, LV_SYMBOL_WARNING, "Charger chip", "The battery has no thermometer"), "", false);
+
     m_show(MP_HOME);
     lv_obj_t *bar = box(s_settings, 96, 6, 3, 0xFFFFFF);   // home bar: swipe up from here to close
     lv_obj_set_style_bg_opa(bar, LV_OPA_30, 0);
     at(bar, 233, 424);
+}
+
+static void battery_page_show(const power_detail_t *d)
+{
+    if (!d->fresh || !s_bat_pct) return;
+    const power_status_t *p = &d->st;
+    bool known = p->battery && p->percent >= 0;
+    if (known) set_fmt_if_changed(s_bat_root, "%d%%", p->percent);
+    else set_if_changed(s_bat_root, p->battery ? "?" : "None");
+    if (s_mp_cur != MP_BATT) return;   // the page's own labels only while it shows
+    if (known) set_fmt_if_changed(s_bat_pct, "%d%%", p->percent); else set_if_changed(s_bat_pct, "--");
+    lv_obj_set_width(s_bat_fill, known ? BAT_BAR_W * p->percent / 100 : 0);
+    static const char *phase[] = { "Charging \xE2\x80\xA2 trickle", "Charging \xE2\x80\xA2 starting", "Charging \xE2\x80\xA2 fast",
+                                   "Charging \xE2\x80\xA2 topping off", "Full", "Not charging" };
+    set_if_changed(s_bat_state, !p->usb ? "On battery" : d->phase >= 0 && d->phase <= 5 ? phase[d->phase] : "Plugged in");
+    if (p->battery_mv > 0) set_fmt_if_changed(s_bat_mv, "%d.%02d V", p->battery_mv / 1000, p->battery_mv % 1000 / 10);
+    else set_if_changed(s_bat_mv, "--");
+    set_fmt_if_changed(s_bat_stop, "%d.%02d V", d->stop_mv / 1000, d->stop_mv % 1000 / 10);
+    if (p->usb && p->usb_mv > 0) set_fmt_if_changed(s_bat_usb, "%d.%02d V", p->usb_mv / 1000, p->usb_mv % 1000 / 10);
+    else set_if_changed(s_bat_usb, "Unplugged");
+    set_fmt_if_changed(s_bat_ma, "%d mA", d->charge_ma);
+    if (d->die_c10 != POWER_NO_TEMP) set_fmt_if_changed(s_bat_temp, "%d \xC2\xB0" "C", (d->die_c10 + (d->die_c10 >= 0 ? 5 : -5)) / 10);
+    else set_if_changed(s_bat_temp, "--");
 }
 
 static void settings_tick(void)
@@ -3660,34 +4004,47 @@ static void settings_tick(void)
         if (s_light) lv_obj_remove_state(s_set_dark, LV_STATE_CHECKED); else lv_obj_add_state(s_set_dark, LV_STATE_CHECKED);
     }
     bool aon = CONFIG_PUFFS_MILESTONE >= 3 && audio_ambient_enabled();
-    if (lv_obj_has_state(s_set_rec, LV_STATE_CHECKED) != aon) {
+    if (s_set_rec && lv_obj_has_state(s_set_rec, LV_STATE_CHECKED) != aon) {
         if (aon) lv_obj_add_state(s_set_rec, LV_STATE_CHECKED); else lv_obj_remove_state(s_set_rec, LV_STATE_CHECKED);
     }
-    power_status_t p = power_read();
-    if (p.battery && p.percent >= 0) lv_label_set_text_fmt(s_set_val[SET_BATT], "%d%%%s", p.percent, p.charging ? " - Charging" : "");
-    else lv_label_set_text(s_set_val[SET_BATT], p.battery ? "?" : "No battery");
+    power_detail_watch();   // readings once a second while Settings is open, made off this task
+    power_detail_t pd = power_detail();
+    power_status_t p = pd.st;
+    if (!pd.fresh) set_if_changed(s_set_val[SET_BATT], "");
+    else if (p.battery && p.percent >= 0) set_fmt_if_changed(s_set_val[SET_BATT], "%d%%%s", p.percent, p.charging ? " - Charging" : "");
+    else set_if_changed(s_set_val[SET_BATT], p.battery ? "?" : "No battery");
+    battery_page_show(&pd);
 #if CONFIG_PUFFS_MILESTONE < 4
-    lv_label_set_text(s_set_val[SET_WIFI], "Off");
-    lv_label_set_text(s_set_val[SET_MAC], "Off");
+    set_if_changed(s_set_val[SET_WIFI], "Off");
+    set_if_changed(s_set_val[SET_MAC], "Off");
 #else
-    lv_label_set_text(s_set_val[SET_WIFI], sync_connected() ? "Connected" : sync_enabled() ? "Connecting…" : "Off");
+    set_if_changed(s_set_val[SET_WIFI], sync_connected() ? "Connected" : sync_enabled() ? "Connecting…" : "Off");
 #if CONFIG_PUFFS_MILESTONE >= 5
-    lv_label_set_text(s_set_val[SET_MAC], mac_online() ? "Online" : "Not found");
+    set_if_changed(s_set_val[SET_MAC], mac_online() ? "Online" : "Not found");
 #else
-    lv_label_set_text(s_set_val[SET_MAC], sync_connected() ? "When plugged in" : "Off");
+    set_if_changed(s_set_val[SET_MAC], sync_connected() ? "When plugged in" : "Off");
 #endif
 #endif
-    lv_label_set_text(s_set_macval, lv_label_get_text(s_set_val[SET_MAC]));
+    set_if_changed(s_set_macval, lv_label_get_text(s_set_val[SET_MAC]));
     {   // the network's name (the keychain knows it; nothing secret)
         wifi_ap_record_t ap;
-        if (sync_connected() && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) lv_label_set_text_fmt(s_set_wifiname, "%.20s", (char *)ap.ssid);
-        else lv_label_set_text(s_set_wifiname, lv_label_get_text(s_set_val[SET_WIFI]));
+        if (sync_connected() && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) set_fmt_if_changed(s_set_wifiname, "%.20s", (char *)ap.ssid);
+        else set_if_changed(s_set_wifiname, lv_label_get_text(s_set_val[SET_WIFI]));
     }
-    if (!storage_ready()) lv_label_set_text(s_set_val[SET_CARD], "No card");
-    else {
-        int n = storage_count_inbox();
-        if (n) lv_label_set_text_fmt(s_set_val[SET_CARD], "%d recording%s for the Mac", n, n == 1 ? "" : "s");
-        else lv_label_set_text(s_set_val[SET_CARD], "Ready");
+    // The card's recordings: counting them reads the card's folder, here under the display lock, and
+    // took up to half a second; done every second it stalled the Settings scroll and slide (owner,
+    // 17 Dec 4:36 PM: 0.5 s gaps in the log). Now at most every 30 s, and only while nothing moves.
+    static int64_t card_at;
+    static int card_n = -1;
+    lv_indev_t *in = lv_indev_get_next(NULL);
+    bool still = !(in && lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED) && !lv_anim_get(s_set_scroll, NULL) &&
+                 !lv_anim_get(s_settings, NULL);
+    if (!storage_ready()) { card_n = -1; set_if_changed(s_set_val[SET_CARD], "No card"); }
+    else if (still && (card_n < 0 || now - card_at > 30000)) {
+        card_at = now;
+        card_n = storage_count_inbox();
+        if (card_n) set_fmt_if_changed(s_set_val[SET_CARD], "%d recording%s for the Mac", card_n, card_n == 1 ? "" : "s");
+        else set_if_changed(s_set_val[SET_CARD], "Ready");
     }
 }
 
@@ -3717,7 +4074,10 @@ static void notes_drag_cb(lv_event_t *e)
         if (active) {
             int32_t dy = ui_drag_move(&g, p.y);
             // a real drag (not a tap on a button down here): show the pal underneath
-            if ((s_panel == s_apps ? dy : -dy) > 6) avatar_cover(false);
+            if ((s_panel == s_apps ? dy : -dy) > 6) {
+                if (s_panel == s_pals) pal_live_stop();
+                avatar_cover(false);
+            }
             if (s_panel == s_apps) lv_obj_set_style_translate_y(s_panel, dy > 0 ? dy : 0, 0);
             else lv_obj_set_style_translate_y(s_panel, dy < 0 ? dy : 0, 0);
         }
@@ -3743,7 +4103,7 @@ static void notes_drag_cb(lv_event_t *e)
 // ------------------------------------------------------------- status bar
 //
 // On the Apps page (home stays clean): Wi-Fi strength, the time, battery.
-static lv_obj_t *s_sb, *s_sb_wifi, *s_sb_time, *s_sb_batt, *s_sb_pct, *s_sb_rec;
+static lv_obj_t *s_sb, *s_sb_wifi, *s_sb_time, *s_sb_batt, *s_sb_pct;
 
 static void build_status_bar(void)
 {
@@ -3758,8 +4118,9 @@ static void build_status_bar(void)
     s_sb_batt = label(s_sb, &lv_font_montserrat_28, 0x34D36B, LV_SYMBOL_CHARGE);   // the bolt, while it charges
     s_sb_pct = label(s_sb, &inter_regular_26, 0x9A9A9A, "");                       // the percent (owner, 9 Dec)
     lv_obj_set_style_pad_left(s_sb_pct, -6, 0);   // tight to the bolt
-    s_sb_rec = box(s_sb, 14, 14, LV_RADIUS_CIRCLE, 0x34D36B);   // recording is on
-    lv_obj_add_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN);
+    // the status strip (ui_status, on every screen) has the time, Wi-Fi and battery now: this row
+    // drew under it in a jumble (owner's photo, 17 Dec 2:23 PM), so it stays hidden and idle
+    lv_obj_add_flag(s_sb, LV_OBJ_FLAG_HIDDEN);
 }
 
 // USB just went in (person, 17 Dec, #4): the drawer's bolt shows at once and pops (the ring only
@@ -3787,6 +4148,8 @@ static void set_color_if_changed(lv_obj_t *l, uint32_t rgb)
 
 static void status_bar_tick(void)
 {
+    // the strip (ui_status) shows the time, Wi-Fi and battery; only the recording dot comes from here
+    if (!s_sb || lv_obj_has_flag(s_sb, LV_OBJ_FLAG_HIDDEN)) return;
     static int64_t last;
     int64_t now_ms = esp_timer_get_time() / 1000;
     if (last && now_ms - last < 5000) return;   // labels only change when the text does
@@ -3801,11 +4164,6 @@ static void status_bar_tick(void)
         snprintf(t, sizeof(t), "%d:%02d", h ? h : 12, tm.tm_min);
     }
     set_if_changed(s_sb_time, t);
-    bool dot = audio_ambient_enabled() && s_recdot;   // Settings > Appearance > Recording dot
-    if (dot == lv_obj_has_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN)) {
-        if (dot) lv_obj_remove_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(s_sb_rec, LV_OBJ_FLAG_HIDDEN);
-    }
     // Wi-Fi: white when connected (a weak signal looked "off", owner 9 Dec),
     // softer only when very weak, dark only when off
     int rssi = sync_rssi();
@@ -4155,6 +4513,9 @@ void nav_init(lv_obj_t *home)
         if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER) lv_indev_set_scroll_throw(in, 3);
     ui_micro_tap_everywhere();   // every tap that acts clicks (owner, 16 Dec 10:21 PM)
     bsp_display_unlock();
+    ui_status_init();   // the status strip at 12 o'clock, on every screen (owner, 17 Dec 2:04 PM)
+    ui_status_silent(audio_incognito());
+    ui_status_wifi(sync_connected());
 }
 
 // The chat's minute, for every other screen too (owner, 11 Dec 9:39): Settings and its

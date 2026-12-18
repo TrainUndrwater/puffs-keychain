@@ -36,8 +36,6 @@ typedef struct {
 
 // owner, 16 Dec 9:03 PM: renamed, no sections; code uses these
 #define HL_CLICK "UI (every tap)"
-#define HL_UP    "Music up"
-#define HL_DOWN  "Music down"
 #define HL_SILENT 0                   // preset 0 is the real Silent switch buzz (HAPTIC_SILENT_ON)
 int hl_preset_count(void);
 const hl_preset_t *hl_preset(int i);  // NULL out of range
@@ -99,6 +97,16 @@ int hl_dots(const hl_seq_t *q, const hl_dot_style_t *st, hl_dot_t *out, int max,
 #define HL_SHARP_MID    50
 #define HL_SHARP_LO_HZ  120
 #define HL_SHARP_HI_HZ  260
+// Volume feel test (owner, 17 Dec 9:52 AM), ramp: the n-th 1 % step of a drag buzzes at n x 10 %
+// strength, full from the 10th on; the drag's first step is 1. Returns a level 0..127.
+#define HL_RAMP_STEPS 10
+int hl_ramp_level(int step);
+// Volume feel: clicks waiting after a drag crossed `steps` more 1 % steps, at most `cap`
+int hl_detent_pending(int pending, int steps, int cap);
+// the Haptics app's Taps groups (owner, 17 Dec 9:30 AM mock-up): a preset's group, by name
+enum { HL_GRP_UI, HL_GRP_SILENT, HL_GRP_MUSIC, HL_GRP_CHAT, HL_GRP_PURR, HL_GRP_N };
+int hl_group(const char *name);
+extern const char *const HL_GROUP_NAME[HL_GRP_N];
 int hl_sharp_hz(int sharp_off, int res_hz);   // sharp_off -50..50 (hl_seq_t.sharp)
 
 // ---- the chip's waveform memory (datasheet 5.8): 100 bytes holding the built-in presets as

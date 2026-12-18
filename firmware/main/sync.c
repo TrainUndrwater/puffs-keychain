@@ -2,6 +2,7 @@
 // (the header, sync.h, describes how it is used)
 #include "sync.h"
 #include "nav.h"
+#include "ui_status.h"
 #include "wake.h"
 #include "talk.h"
 #include "src/core/lv_refr_private.h"   // lv_obj_redraw, for the screenshot in strips
@@ -1045,6 +1046,7 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         if (s_connected) storage_event("wifi: lost (reason %d)", ((wifi_event_sta_disconnected_t *)data)->reason);
         s_connected = false;
+        ui_status_wifi(false);
         stop_server();
         if (have_away() && ++s_fails >= NET_TRIES) {
             use_net(!s_net);
@@ -1064,6 +1066,7 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         ip_event_got_ip_t *e = data;
         storage_event("wifi: joined %s, IP " IPSTR, s_net ? "away network" : "home", IP2STR(&e->ip_info.ip));
         s_connected = true;
+        ui_status_wifi(true);
         s_fails = 0;
         s_last_net = s_net;
         // The recordings API is for the Mac at home: never offered on a hotspot.

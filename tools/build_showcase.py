@@ -226,6 +226,8 @@ def page(pals, shots_dir) -> str:
         ("Swipe up", "Open Apps. In Chat, swipe up from the bottom to close it."),
         ("Swipe sideways", "In Music: Now playing, Controls, Speakers and Recent."),
         ("Raise it", "Wakes it, like a watch. If music is playing, it opens Now playing."),
+        ("Swipe right", "Back one page. The page follows your finger; let go past a third to go back."),
+        ("Press power once", "Rest the screen: just a small green dot. Touch or press to wake."),
     ]
     control_rows = "".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in controls)
     hero_pal = data_uri(pals[0]["file"])
@@ -374,7 +376,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 </style>
 </head>
 <body>
-<nav><div class="w"><b>Puffs Keychain</b><a href="#software">Software</a><a href="#music">Music</a><a href="#device">Device</a>
+<nav><div class="w"><b>Puffs Keychain</b><a href="#software">Software</a><a href="#music">Music</a><a href="#new">What’s new</a><a href="#device">Device</a>
 <a href="#how">How it works</a><a href="#start">Getting started</a></div></nav>
 
 <header class="hero">
@@ -383,7 +385,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <div class="dev{"" if photo("front") else " nophoto"}"><img class="photo" src="{photo("front")}" alt="The keychain: a round black screen in its case">
     <div class="glass">{hero_screens}</div></div>
   <p class="sub">Press once and ask for anything. Build it yourself from three parts, and it runs through your own Mac.</p>
-  <div class="pills"><a href="#software">Software</a><a href="#music">Music</a><a href="#device">Device</a><a href="#how">How it works</a><a href="#start">Getting started</a></div>
+  <div class="pills"><a href="#software">Software</a><a href="#music">Music</a><a href="#new">What’s new</a><a href="#device">Device</a><a href="#how">How it works</a><a href="#start">Getting started</a></div>
 </header>
 
 <section id="software"><div class="w">
@@ -398,6 +400,13 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <h2>Control your music.<br>On every Sonos speaker.</h2>
   <p class="lede">Puffs finds the Sonos speakers on your home Wi-Fi and controls them directly. No Sonos account, no sign-in, no cloud.</p>
   <div class="grid four">{music}</div>
+</div></section>
+
+<section id="new"><div class="w">
+  <p class="eyebrow">What’s new</p>
+  <h2>Feels like a phone.<br>Lasts like a watch.</h2>
+  <p class="lede">iOS-style screens that follow your finger, a haptic motor you can feel, and a screen that rests when you do.</p>
+  <div class="grid"><div class="tile "><div class="vis"><div class="big"><b>Haptics</b><span>tuned taps</span></div></div><p><b>Feel every tap.</b> A Haptics app to try and make patterns, and slider detents you can feel as they move.</p></div><div class="tile "><div class="vis"><div class="big"><b>Swipe</b><span>follows your finger</span></div></div><p><b>Pages follow your finger.</b> Drag right to go back with the last page sliding in underneath; short pages stretch and spring back.</p></div><div class="tile "><div class="vis"><div class="big"><b>Zzz</b><span>then a green dot</span></div></div><p><b>Rests when you do.</b> After a minute only the z’s show, then a small green dot. Press power once to rest it right away.</p></div><div class="tile "><div class="vis"><div class="big"><b>Turn</b><span>by turn</span></div></div><p><b>Talks like a call.</b> After each answer a chime plays, then it listens for you. It never listens over its own voice.</p></div><div class="tile "><div class="vis"><div class="big"><b>Off</b><span>until you press</span></div></div><p><b>Never listening on its own.</b> The mic opens only when you press, tap or hold the button.</p></div><div class="tile "><div class="vis"><div class="big"><b>iOS</b><span>Settings</span></div></div><p><b>Familiar Settings.</b> iOS-style lists, a Battery page, and a status bar whose battery fills with your charge.</p></div></div>
 </div></section>
 
 <section id="device"><div class="w">

@@ -46,7 +46,7 @@ class AlertsInChat(unittest.TestCase):
     def test_spoken_and_marked_shown(self):
         p = body(WATCH, "static void post_alerts(void)")
         self.assertIn('post_job(J_SAY, id, "q&chat=1");', p)    # the bridge notes it was shown
-        self.assertIn("if (!*s_open_alert || !nav_chat_open() || talk_busy()) return;", p)
+        self.assertIn("if (!*s_open_alert || !nav_chat_settled() || talk_busy()) return;", p)
 
     def test_tap_greys_both_pills_and_posts_once(self):
         t = body(NAV, "static void chat_pill_cb(lv_event_t *e)")

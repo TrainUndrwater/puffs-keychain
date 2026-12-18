@@ -47,3 +47,9 @@ float drag_sheet_follow(float x, float d)
 }
 
 bool drag_is_tap(int dx, int dy) { return dx * dx + dy * dy <= DRAG_TAP_SLOP * DRAG_TAP_SLOP; }
+int drag_slide_decide(int dx, int dy)
+{
+    int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+    if (ax * ax + ay * ay < DRAG_SLIDE_PX * DRAG_SLIDE_PX) return 0;
+    return ay * 1000 <= ax * 700 ? 1 : -1;   // tan 35° = 0.700
+}

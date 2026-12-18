@@ -113,6 +113,7 @@ static bool playing_now(void);
 static int64_t s_paused_since = -1;   // when the chosen group paused (-1: playing or stopped)
 static int s_vol_cap;   // the bridge's Sonos volume cap if lower ("volume_max"); 0: SONOS_VOL_MAX
 #define VOL_CAP sp_vol_cap(s_vol_cap)
+static ui_detent_t s_vdet;   // the volume drag's 1 % clicks
 static volatile bool s_vol_held;  // the volume slider is under a finger: no refresh under it
 static volatile bool vp_open_flag; // the Volume panel is up: ask each speaker's own volume too
 
@@ -1356,7 +1357,10 @@ static void build_vp(lv_obj_t *panel)
     lv_obj_set_size(s_vp_list, PAGE_W, 466 - VP_LIST_Y);
     lv_obj_set_pos(s_vp_list, 0, VP_LIST_Y);
     lv_obj_add_flag(s_vp_list, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM);
-    lv_obj_remove_flag(s_vp_list, LV_OBJ_FLAG_SCROLL_ELASTIC);
+    // follows the finger (owner, 17 Dec 4:37 PM: one library for every page): the rubber band past
+    // its ends, and a short list stretches and springs back. Up and down here are always the list's
+    // (music_vol_gesture: MG_VERTICAL); sideways stays the sliders' and the swipe that closes it.
+    ui_page_follow(s_vp_list);
     lv_obj_set_scroll_dir(s_vp_list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_vp_list, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_flex_flow(s_vp_list, LV_FLEX_FLOW_COLUMN);
@@ -1446,7 +1450,10 @@ static lv_obj_t *list_page(lv_obj_t *pg, const char *title, const char *subtitle
     lv_obj_remove_style_all(l);
     lv_obj_set_size(l, PAGE_W, 466);
     lv_obj_add_flag(l, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM);
-    lv_obj_remove_flag(l, LV_OBJ_FLAG_SCROLL_ELASTIC);   // at an end the swipe is the drawer's or the chat's
+    // the shared rubber band past the ends while it scrolls (owner, 17 Dec 4:37 PM). Not ui_page_follow's
+    // stretch: a list resting at an end hands up/down to the chat or the drawer (owner, 11 Dec 8:37),
+    // and drag_tick takes those (list_settle undoes the few px LVGL may have moved first)
+    ui_scroll_rubber(l);
     lv_obj_set_scroll_dir(l, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(l, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_flex_flow(l, LV_FLEX_FLOW_COLUMN);
@@ -1698,6 +1705,24 @@ static bool hit(lv_obj_t *o, lv_point_t p, int pad)
 // vertical start is a scroll or a swipe for the whole gesture and never a volume; a volume only
 // from a sideways drag that started on that slider's row, moved from where its knob was (no jump
 // to the finger), so a tap never changes it.
+// Music took a drag (page, slider, sheet, closing the Volume panel): LVGL may already have moved a
+// list a few px (the rubber band, ui_page_follow's stretch) before drag_tick decided, and its reset
+// sends that list no release. Put each back at rest, inside its ends, unstretched.
+static void list_one_settle(lv_obj_t *l)
+{
+    if (!l) return;
+    lv_obj_set_style_translate_y(l, 0, 0);
+    int32_t top = lv_obj_get_scroll_top(l), bot = lv_obj_get_scroll_bottom(l);
+    if (top < 0) lv_obj_scroll_by(l, 0, top, LV_ANIM_OFF);
+    else if (bot < 0) lv_obj_scroll_by(l, 0, -bot, LV_ANIM_OFF);
+}
+static void list_settle(void)
+{
+    list_one_settle(s_spk_list);
+    list_one_settle(s_rec_list);
+    list_one_settle(s_vp_list);
+}
+
 static void drag_tick(lv_timer_t *t)
 {
     (void)t;
@@ -1742,6 +1767,7 @@ static void drag_tick(lv_timer_t *t)
             int v = v_now = music_pos_to_vol_cap(pos, VOL_CAP);   // moved along the curve, 0..the cap
             if (v_begin > VOL_CAP && pos >= 100) v = v_now = v_begin;   // above the cap (the Sonos app): left alone till dragged down
             pill_show(s, v);
+            ui_detent_move(&s_vdet, v, 0, 100);
             if (sl == -1 || !*s->room) s_d->now.volume = v;
             if (sl >= 0 && *s->room && s_nsl > 1) vp_master_follow();   // "All speakers" moves along live
             if (v != v_begin && now_ms() - sent_at > 300) {   // live, a few times a second
@@ -1759,9 +1785,11 @@ static void drag_tick(lv_timer_t *t)
                 s_vol_held = true;
                 v_now = pill_now(s);
                 v_begin = v_now;
+                ui_detent_begin(&s_vdet, v_now, 0, 100);   // a click per 1 %, like every slider (owner, 17 Dec 1:04 PM)
                 v_start = music_vol_to_pos_cap(v_now, VOL_CAP);   // the drag runs in slider travel (the curve)
                 pill_held(s, true);   // the ring and its percent while the finger is on it
                 s_swiped = true;
+                list_settle();              // the Volume panel's list may have stretched first
                 ui_press_cancel();
                 lv_indev_reset(in, NULL);   // no page, no list scroll under it
                 lv_indev_wait_release(in);
@@ -1792,6 +1820,7 @@ static void drag_tick(lv_timer_t *t)
                 nav_music_sheet(0, dy, 0);
             }
             s_swiped = true;
+            list_settle();                  // a list that moved a few px under the finger first: back at rest
             ui_press_cancel();              // LVGL's reset sends no PRESS_LOST: the card stayed squished
             lv_indev_reset(in, NULL);       // the button under the finger gets no click
             lv_indev_wait_release(in);
@@ -1816,7 +1845,7 @@ static void drag_tick(lv_timer_t *t)
         else if (vp_open() && hit(s_vp_title, p, 12)) vp_show(false, 0);  // the "Volume" title: closes it
     } else if (mode == D_VOL) {
         if (v_now != v_begin) send_volume(sl == -1 ? "" : s_sl[sl].room, v_now);   // never just for a touch
-        if (v_now != v_begin) ui_micro_buzz(v_now > v_begin ? HL_UP : HL_DOWN, false);   // owner, 16 Dec 7:39 PM
+        ui_detent_end();   // the 1 % clicks stop with the finger; no Music up / down any more (owner, 17 Dec 1:04 PM)
         pill_held(sl == -1 ? &s_vsl : &s_sl[sl], false);
         s_vol_held = false;
     } else if (mode == D_PAGE) {
