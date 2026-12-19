@@ -223,33 +223,33 @@ def page(pals, shots_dir) -> str:
     incog = f'<img class="glyph" src="{data_uri(IMG / "incognito.png")}" alt="">' if (IMG / "incognito.png").exists() else ""
 
     software = "".join([
-        tile(screen(s("listening"), "Listening"),
-             "<b>Just ask.</b> Press the side button or say “Hey Puff”, and it answers out loud."),
+        tile(screen(sharp("v2-listening"), "Listening"),
+             "<b>Just ask.</b> Press the top button or tap the mic, and it answers out loud. Press again to send."),
         tile(screen(s("memory"), "Saved to memory") or
              bubbles([("me", "Remember I like my coffee black."), ("p", "Got it. Black, no fuss."), ("n", "Saved to memory")]),
              "<b>Learns as you use it.</b> Tell it once and it remembers."),
-        tile(screen(s("alerts"), "The Alerts list") or '<div class="badge">2</div>',
-             "<b>Tells you what needs your attention.</b> Important emails, invites &amp; to-dos wait behind a small orange badge. "
+        tile(screen(sharp("v2-alerts"), "Notifications") or '<div class="badge">2</div>',
+             "<b>Tells you what needs your attention.</b> Important emails, invites &amp; to-dos. Pull down from the top to see them. "
              "Accept or decline an invite with a tap."),
         tile(screen(s("draft"), "An email draft"),
              "<b>Writes your emails.</b> In your style, saved as a draft. Edit it by voice right on the keychain, then send it yourself."),
-        tile(screen(s("jobs"), "A Mac job, working on it") or ICON_MAC + '<div class="pill">Working on it…</div>',
-             "<b>Sends big jobs to your Mac.</b> Research and plans run in the background."),
+        tile(screen(sharp("v2-messages"), "Messages"),
+             "<b>Answers right in Messages.</b> Research, summaries and plans come back in the same chat. Swipe up to read it all."),
         tile(screen(s("weather"), "Weather card"),
              "<b>The forecast, at a glance.</b> Hourly &amp; five-day preview."),
         tile(f'<div class="pill dark">{incog}Silent</div>',
              "<b>Silent.</b> One tap turns off chimes &amp; spoken replies."),
-        tile('<div class="screen dot"><i></i></div>',
-             "<b>Naps, but still listens.</b> It dozes when you put it down and wakes when you need it."),
+        tile(screen(sharp("v2-guide"), "The Guide app"),
+             "<b>Share it in a scan.</b> The Guide app shows a QR code that opens this page."),
         tile(screen(data_uri(kid["file"]), kid["name"]),
              "<b>Great with kids.</b> Playful, patient, and honest that it’s an AI."),
     ])
 
     cameras = "".join([
         tile(screen(s("cam-wake"), "A Nest camera alert, full screen"),
-             "<b>Wakes up and shows you.</b> A short clip from your Nest camera plays full screen, with one line on what happened."),
-        tile(screen(s("cam-card"), "The Alerts list with a camera alert"),
-             "<b>Waits with your alerts.</b> Newest on top, and the thumbnail plays the clip. Tap it to see more."),
+             "<b>Wakes up and shows you.</b> When something happens, a short clip plays full screen from any screen, with one line on what happened."),
+        tile(screen(s("cam-card"), "Notifications with a camera alert"),
+             "<b>Missed it? It waits for you.</b> A still sits with your notifications. Tap it to play the clip full screen."),
         tile(screen(s("cam-messages"), "A camera card in Messages"),
              "<b>Says what happened.</b> Claude looks at the clip: a car pulling in, a UPS driver at the door. It never guesses who a person is."),
         tile(screen(s("cam-told"), "Telling Puffs that was you"),
@@ -263,9 +263,23 @@ def page(pals, shots_dir) -> str:
         tile(screen(s("music-recent"), "Recently played"),
              "<b>Recently played.</b> Tap to start it again on the same speakers. Apple Music &amp; Spotify, side by side."),
         tile(screen(s("music-controls"), "Music controls"),
-             "<b>Controls.</b> Play, skip, shuffle, repeat, and volume. Or just ask: “Hey Puff, play Debussy in the kitchen.”"),
+             "<b>Controls.</b> Play, skip, shuffle, repeat, and volume. Or just ask: “Play Debussy in the kitchen.”"),
     ])
 
+    design = "".join([
+        tile(screen(sharp("v2-face"), "The home screen"),
+             "<b>The home screen.</b> A big clock behind your pal, a mic to talk and a Sonos button below, and one pill on top for alerts and battery."),
+        tile(screen(sharp("v2-listening"), "The voice strip"),
+             "<b>See it listen.</b> Your voice scrolls by as a strip of pills. Press the top button or the blue arrow to send."),
+        tile(screen(sharp("v2-messages"), "Messages"),
+             "<b>Room to read.</b> Messages puts the words first. A frosted mic sits in the same spot as on home."),
+        tile(screen(sharp("v2-drawer"), "The app drawer"),
+             "<b>The app drawer.</b> Round icons, Sonos, Cameras and Guide. Settings starts with Appearance and Sound &amp; voice."),
+        tile(big("Wi-Fi", "updates"),
+             "<b>Updates over Wi-Fi.</b> Updates arrive without a cable. USB stays as a backup."),
+        tile(big("10%", "deep sleep"),
+             "<b>Rests when you do.</b> Z’s when you put it down, then a green dot on battery. Below 10% it sleeps deeply until you charge it."),
+    ])
     battery = m["battery_hours"] or "Battery life being measured"
     battery_big = m["battery_hours"] or BATTERY_ESTIMATE
     device_tiles = "".join([
@@ -312,15 +326,15 @@ def page(pals, shots_dir) -> str:
         ("Flash the keychain", "Plug it into your Mac over USB-C and flash the firmware."),
         ("Copy the pals", "Put the pal files on the microSD card and slide it in."),
         ("Start the Mac bridge", "Install it, add your Claude key, and it starts with your Mac."),
-        ("Join Wi-Fi and say hi", "Pick your network on the keychain, press the side button and ask."),
+        ("Join Wi-Fi and say hi", "Pick your network on the keychain, press the top button and ask."),
     ]
     step_html = "".join(f'<li><span>{i}</span><b>{e(a)}</b><p>{e(b)}</p></li>' for i, (a, b) in enumerate(steps, 1))
     specs = [
         ("Display", "1.75-inch round AMOLED touchscreen, 466 × 466"),
         ("Chip", "ESP32-S3: two cores, Wi-Fi, 8 MB PSRAM"),
-        ("Listening", "Two microphones; the wake word is heard on the keychain itself"),
+        ("Listening", "Two microphones. They open only when you press the button or tap the mic"),
         ("Sound", "Built-in speaker; voices are made on your Mac"),
-        ("Music", "Sonos speakers, over your home Wi-Fi. No Sonos account"),
+        ("Sonos", "Sonos speakers, over your home Wi-Fi. No Sonos account"),
         ("Cameras", "Google Nest cameras through Google Home (Device Access, $5 once). Faces checked on your Mac"),
         ("Sensors", "Motion sensor: raise to wake"),
         ("Storage", "microSD (32 GB, FAT32) for pals and chat history"),
@@ -332,20 +346,19 @@ def page(pals, shots_dir) -> str:
     ]
     spec_rows = "".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in specs)
     controls = [
-        ("Press the side button", "Start talking. Press again to send, or to cancel."),
-        ("Say “Hey Puff”", "The same, hands-free (Settings › Sound › Wake word)."),
-        ("Swipe down", "Open Chat: every conversation, newest at the bottom."),
-        ("Swipe up", "Open Apps. In Chat, swipe up from the bottom to close it."),
-        ("Swipe sideways", "In Music: Now playing, Controls, Speakers and Recent."),
+        ("Press the top button", "Start talking. Press again to send. The mic on the home screen does the same."),
+        ("Pull down", "On the home screen: Notifications. Anywhere else: close the page."),
+        ("Swipe up from the bottom", "Open Messages: every conversation, newest at the bottom. Leaving Messages cancels an ask."),
+        ("Tap the Sonos button", "Lower left on the home screen: what’s playing, speakers and recent."),
         ("Raise it", "Wakes it, like a watch. If music is playing, it opens Now playing."),
         ("Swipe right", "Back one page. The page follows your finger; let go past a third to go back."),
-        ("Press power once", "Rest the screen: just a small green dot. Touch or press to wake."),
+        ("Press the side button", "Rest the screen. Touch or press to wake."),
     ]
     control_rows = "".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in controls)
     hero_pal = data_uri(pals[0]["file"])
     # only sharp, full-size (466 px) keychain screenshots go in the hero
     hero_screens = "".join(f'<img src="{src}" alt="">' for src in
-                           [hero_pal, sharp("listening"), s("weather"), sharp("chat"), sharp("music-now")] if src)
+                           [sharp("v2-face"), sharp("v2-listening"), sharp("v2-messages"), sharp("v2-alerts"), sharp("music-now")] if src)
 
     return f'''<!DOCTYPE html>
 <html lang="en">
@@ -488,7 +501,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 {MAC_CSS}</style>
 </head>
 <body>
-<nav><div class="w"><b>Puffs Keychain</b><a href="#mac">Mac</a><a href="#software">Software</a><a href="#music">Music</a><a href="#cameras">Cameras</a><a href="#new">What’s new</a><a href="#device">Device</a>
+<nav><div class="w"><b>Puffs Keychain</b><a href="#mac">Mac</a><a href="#software">Software</a><a href="#music">Sonos</a><a href="#cameras">Cameras</a><a href="#design">Design</a><a href="#device">Device</a>
 <a href="#how">How it works</a><a href="#start">Getting started</a></div></nav>
 
 <header class="hero">
@@ -497,7 +510,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <div class="dev{"" if photo("front") else " nophoto"}"><img class="photo" src="{photo("front")}" alt="The keychain: a round black screen in its case">
     <div class="glass">{hero_screens}</div></div>
   <p class="sub">Press once and ask for anything. Build it yourself from three parts, and it runs through your own Mac.</p>
-  <div class="pills"><a href="#mac">Mac</a><a href="#software">Software</a><a href="#music">Music</a><a href="#cameras">Cameras</a><a href="#new">What’s new</a><a href="#device">Device</a><a href="#how">How it works</a><a href="#start">Getting started</a></div>
+  <div class="pills"><a href="#mac">Mac</a><a href="#software">Software</a><a href="#music">Sonos</a><a href="#cameras">Cameras</a><a href="#design">Design</a><a href="#device">Device</a><a href="#how">How it works</a><a href="#start">Getting started</a></div>
 </header>
 
 <section id="mac" class="mac">
@@ -513,14 +526,14 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 <section id="software"><div class="w">
   <p class="eyebrow">Software</p>
   <h2>Your AI pal.<br>More personal. More helpful.</h2>
-  <p class="lede">Puffs runs on Claude through your Mac. It helps you get things done, remembers what matters to you, and hands off bigger stuff to your Mac.</p>
+  <p class="lede">Puffs runs on Claude through your Mac. It helps you get things done, remembers what matters to you, and answers even the big questions right in chat.</p>
   <div class="grid">{software}</div>
 </div></section>
 
 <section id="music"><div class="w">
-  <p class="eyebrow">Music</p>
+  <p class="eyebrow">Sonos</p>
   <h2>Control your music.<br>On every Sonos speaker.</h2>
-  <p class="lede">Puffs finds the Sonos speakers on your home Wi-Fi and controls them directly. No Sonos account, no sign-in, no cloud.</p>
+  <p class="lede">Puffs finds the Sonos speakers on your home Wi-Fi and controls them directly. No Sonos account, no sign-in, no cloud. Tap the Sonos button on the home screen.</p>
   <div class="grid four">{music}</div>
 </div></section>
 
@@ -532,11 +545,11 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <p class="setup-note">Setup: Google’s Device Access for your Nest account, a one-time $5 fee paid to Google. Pictures come straight from the camera to your Mac.</p>
 </div></section>
 
-<section id="new"><div class="w">
-  <p class="eyebrow">What’s new</p>
+<section id="design"><div class="w">
+  <p class="eyebrow">Design</p>
   <h2>Feels like a phone.<br>Lasts like a watch.</h2>
-  <p class="lede">iOS-style screens that follow your finger, a haptic motor you can feel, and a screen that rests when you do.</p>
-  <div class="grid"><div class="tile "><div class="vis"><div class="big"><b>Haptics</b><span>tuned taps</span></div></div><p><b>Feel every tap.</b> A Haptics app to try and make patterns, and slider detents you can feel as they move.</p></div><div class="tile "><div class="vis"><div class="big"><b>Swipe</b><span>follows your finger</span></div></div><p><b>Pages follow your finger.</b> Drag right to go back with the last page sliding in underneath; short pages stretch and spring back.</p></div><div class="tile "><div class="vis"><div class="big"><b>Zzz</b><span>then a green dot</span></div></div><p><b>Rests when you do.</b> After a minute only the z’s show, then a small green dot. Press power once to rest it right away.</p></div><div class="tile "><div class="vis"><div class="big"><b>Turn</b><span>by turn</span></div></div><p><b>Talks like a call.</b> After each answer a chime plays, then it listens for you. It never listens over its own voice.</p></div><div class="tile "><div class="vis"><div class="big"><b>Off</b><span>until you press</span></div></div><p><b>Never listening on its own.</b> The mic opens only when you press, tap or hold the button.</p></div><div class="tile "><div class="vis"><div class="big"><b>iOS</b><span>Settings</span></div></div><p><b>Familiar Settings.</b> iOS-style lists, a Battery page, and a status bar whose battery fills with your charge.</p></div></div>
+  <p class="lede">A clock home screen, a voice strip you can watch, and Messages with room to read.</p>
+  <div class="grid">{design}</div>
 </div></section>
 
 <section id="device"><div class="w">
@@ -571,7 +584,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <h3>Go deeper</h3>
   <table>
     <tr><th>The full manual</th><td><a href="GUIDE.md">GUIDE.md</a>: every screen, setting and gesture, flashing, the Mac bridge and fixing problems.</td></tr>
-    <tr><th>Building it</th><td><a href="BUILDING.md">BUILDING.md</a>: firmware, the wake word, making your own pals.</td></tr>
+    <tr><th>Building it</th><td><a href="BUILDING.md">BUILDING.md</a>: firmware, flashing over Wi-Fi, making your own pals.</td></tr>
   </table>
 </div></section>
 
