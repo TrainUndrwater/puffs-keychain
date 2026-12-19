@@ -53,7 +53,16 @@ PHOTO = {
     "front": IMG / "device-front.webp",    # the cased board, straight on, glass blacked out (the hero)
     "angle": IMG / "device-angle.webp",    # the cased board at an angle
     "battery": IMG / "battery.webp",
+    "haptic": IMG / "haptic.webp",       # SparkFun's own product photo (sparkfun.com/products/17590)
+    "speaker": IMG / "speaker.webp",     # PUI Audio's own product render (puiaudio.com)
 }
+# Optional upgrades (owner 12-19): name, line, link, store, price, photo key
+UPGRADES = [
+    ("SparkFun Qwiic Haptic Driver (DA7280)", "A tiny buzz motor so you feel every tap. Plugs into the board’s header with a Qwiic jumper cable.",
+     "https://www.sparkfun.com/products/17590", "SparkFun", "($17)", "haptic"),
+    ("PUI Audio ASE02008MS-LW100-R speaker", "A fuller, less tinny voice. Same 8 Ω as the built-in speaker, so it splices onto the same two wires.",
+     "https://www.digikey.com/en/products/detail/pui-audio-inc/ASE02008MS-LW100-R/14553831", "DigiKey", "", "speaker"),
+]
 BUY = [
     ("Waveshare ESP32-S3 1.75″ round AMOLED, with case", "Includes screen, chip, 2 microphones, speaker, and battery charger.",
      "https://www.amazon.com/dp/B0F7XTJ7JW", "($53)", "angle"),
@@ -186,9 +195,12 @@ MAC_CSS = """
 .kc .screen { box-shadow:0 0 0 16px #1c1c1e, 0 0 0 18px #48484a, 0 40px 80px rgba(0,0,0,.6); }
 .macfacts { display:grid; grid-template-columns:repeat(3, 1fr); gap:20px; max-width:980px; margin:0 auto; padding:40px 0 88px; text-align:left; }
 .macfacts p { margin:0; color:#a1a1a6; font-size:17px; line-height:1.42; } .macfacts b { color:#f5f5f7; }
-@media (max-width:820px) { .desk { height:640px; } .menu { right:50%; margin-right:-165px; width:330px; zoom:1; } .kc { display:none; }
+@media (max-width:820px) { .parts.even { grid-template-columns:1fr; } .desk { height:640px; } .menu { right:50%; margin-right:-165px; width:330px; zoom:1; } .kc { display:none; }
   .macfacts { grid-template-columns:1fr; } }
 .mac + section { border-top:0; }
+.parts.even { grid-template-columns:1fr 1fr; }
+.upg { margin:44px 0 16px; }
+.buylist li b i { font-style:normal; font-weight:500; color:#6e6e73; font-size:14px; margin-left:6px; }
 .setup-note { color:#6e6e73; font-size:13px; margin:28px 0 0; }
 """
 
@@ -261,13 +273,19 @@ def page(pals, shots_dir) -> str:
         tile(big("1.75″", "round AMOLED"), "<b>Bright round touchscreen.</b> 466 × 466."),
         tile(big("240", "MHz × 2 cores"), "<b>ESP32-S3.</b> Two 240 MHz cores, Wi-Fi &amp; 8 MB of memory."),
         tile(big(e(battery_big), "battery life (estimated)"), "<b>320 mAh battery.</b> Intelligent charging over USB-C."),
-        tile(big("2 + 1", "mics &amp; speaker"), "<b>Hears you, talks back.</b> Two mics to hear you clearly, and a speaker to answer."),
+        tile(big("2 + 1", "mics &amp; speaker"), "<b>Hears you, talks back.</b> Two mics to hear you clearly, and a speaker to answer. Swap in the PUI speaker for a fuller voice."),
         tile(big("↑", "raise to wake"), "<b>Motion sensor.</b> Raise it and the pal wakes with a wave."),
     ])
     part_cards = "".join(
         f'<div class="part"><div class="ph{" board" if k == "angle" else ""}"><img src="{photo(k)}" alt="{e(n)}"></div>'
         f'<h3>{e(n.split(" (")[0].split(",")[0])}</h3><p>{e(d)}</p>'
         f'<a class="buy" href="{u}">Buy on Amazon<span>{e(p)}</span></a></div>' for n, d, u, p, k in BUY if k)
+    upgrade_cards = "".join(
+        f'<div class="part"><div class="ph"><img src="{photo(k)}" alt="{e(n)}"></div>'
+        f'<h3>{e(n.split(" (")[0])}</h3><p>{e(d)}</p>'
+        f'<a class="buy" href="{u}">Buy at {e(st)}{f"<span>{e(p)}</span>" if p else ""}</a></div>' for n, d, u, st, p, k in UPGRADES)
+    upgrade_rows = "".join(f'<li><b>{e(n)} <i>optional</i></b><span>{e(p)}</span><a href="{u}">{e(st)} ›</a></li>'
+                           for n, d, u, st, p, k in UPGRADES)
     buy_rows = "".join(f'<li><b>{e(n)}</b><span>{e(p)}</span><a href="{u}">Amazon ›</a></li>' for n, d, u, p, k in BUY)
     pal_cards = "".join(
         f'<figure class="pal">{screen(data_uri(p["file"]), p["name"])}'
@@ -524,8 +542,10 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 <section id="device"><div class="w">
   <p class="eyebrow">Device</p>
   <h2>Small. Round.<br>Full of life.</h2>
-  <p class="lede">Build your AI assistant with off-the-shelf parts from Amazon.</p>
+  <p class="lede">Build your AI assistant with off-the-shelf parts from Amazon. Add a buzz motor and a fuller speaker if you like.</p>
   <div class="parts">{part_cards}</div>
+  <h3 class="upg">Optional upgrades</h3>
+  <div class="parts even">{upgrade_cards}</div>
   <div class="grid">{device_tiles}</div>
   <div class="pals-row">{pal_cards}</div>
 </div></section>
@@ -542,7 +562,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <h2>Up and running<br>in four steps.</h2>
   <p class="lede">Three parts from Amazon, about $85 in all. The <a href="GUIDE.md">full manual</a> walks through each step, with fixes for the usual snags.</p>
   <h3>What to buy</h3>
-  <ul class="buylist">{buy_rows}</ul>
+  <ul class="buylist">{buy_rows}{upgrade_rows}</ul>
   <ol class="steps">{step_html}</ol>
   <h3>Tech specs</h3>
   <table>{spec_rows}</table>
