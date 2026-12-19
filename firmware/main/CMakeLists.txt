@@ -1,8 +1,8 @@
 idf_component_register(
     SRCS
         "main.c"
-        "ui_press.c" "ui_status.c" "ui_status_logic.c" "ui_card.c" "ui_card_fmt.c" "pals_logic.c" "fbtrace.c" "margin.c" "haptic.c" "haptic_logic.c" "haptic_event.c" "haptic_lab.c" "haptic_lab_logic.c" "icon_haptics.c" "drag_logic.c" "lockwatch.c" "flushwatch.c"
-        "ui_drag.c" "ui_fps.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c"
+        "ui_press.c" "ui_status.c" "ui_status_logic.c" "ui_card.c" "ui_card_fmt.c" "cam_alert.c" "camplay.c" "cam_alert_logic.c" "cameras_app.c" "icon_cameras.c" "pals_logic.c" "fbtrace.c" "margin.c" "haptic.c" "haptic_logic.c" "haptic_event.c" "haptic_lab.c" "haptic_lab_logic.c" "icon_haptics.c" "drag_logic.c" "lockwatch.c" "flushwatch.c"
+        "ui_drag.c" "ui_fps.c" "use_log.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c"
         "lv_mem_psram.c"
         "board.c"
         "power.cpp"
@@ -25,6 +25,7 @@ idf_component_register(
         "mac_status.c" "status_text.c"
         "sprites.c"
         "nav.c"
+        "home_watch.c" "home_watch_logic.c" "oswald_110_clock.c" "inter_medium_40_date.c" "inter_semibold_27.c"
         "gesture_physics.c"
         "motion.c"
         "wake.c"
@@ -44,7 +45,7 @@ idf_component_register(
         esp_driver_gpio esp_driver_i2c esp_driver_sdmmc esp_timer nvs_flash fatfs vfs
         esp_wifi esp_netif esp_event esp_http_server esp_http_client json mbedtls
         XPowersLib
-    PRIV_REQUIRES espcoredump esp-sr esp_h264 esp-tflite-micro microfrontend
+    PRIV_REQUIRES espcoredump esp-sr esp_h264 esp_new_jpeg esp-tflite-micro microfrontend   # esp_new_jpeg 1.0.2: already in dependencies.lock (via esp-dl), no new download
 )
 # board.c catches the display's panel IO handle (for the CO5300 Idle mode).
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_new_panel_io_spi")

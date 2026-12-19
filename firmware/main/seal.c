@@ -149,3 +149,55 @@ void seal_free(seal_t *s)
     mbedtls_gcm_free(&s->rx);
     wipe(s, sizeof(*s));
 }
+
+bool seal_home_key(const char *token, char out[65])
+{
+    uint8_t k[32];
+    size_t tl = token ? strlen(token) : 0;
+    out[0] = 0;
+    if (tl < 16 || !hmac((const uint8_t *)token, tl, "puffs-home-v2 key", 17, k)) return false;
+    hex(k, 32, out);
+    wipe(k, sizeof(k));
+    return true;
+}
+
+bool seal_verify(const char *key, const char *method, const char *path, bool body,
+                 const char *hdr, long long *ts, char nonce[33])
+{
+    // "v2 <9-12 digits> <32 hex> <64 hex>", nothing else
+    size_t kl = key ? strlen(key) : 0;
+    if (kl < 32 || !hdr || strncmp(hdr, "v2 ", 3) != 0) return false;
+    const char *p = hdr + 3, *t = p;
+    while (*p >= '0' && *p <= '9') p++;
+    size_t tn = (size_t)(p - t);
+    if (tn < 9 || tn > 12 || *p != ' ') return false;
+    const char *n = ++p;
+    if (strlen(n) != 32 + 1 + 64 || n[32] != ' ') return false;
+    const char *got = n + 33;
+    for (int i = 0; i < 32 + 1 + 64; i++) {
+        char c = n[i];
+        if (i != 32 && !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    char tss[16], msg[400], want[65];
+    memcpy(tss, t, tn);
+    tss[tn] = 0;
+    memcpy(nonce, n, 32);
+    nonce[32] = 0;
+    uint8_t k[32], mac[32];
+    bool ok = hmac((const uint8_t *)key, kl, "puffs-away-v2 auth", 18, k);
+    int len = snprintf(msg, sizeof(msg), "v2\n%s\n%s\n%s\n%s\n%c", method, path, tss, nonce, body ? '1' : '0');
+    ok = ok && len > 0 && len < (int)sizeof(msg) && hmac(k, 32, msg, len, mac);
+    unsigned char diff = 1;
+    if (ok) {
+        hex(mac, 32, want);
+        diff = 0;
+        for (int i = 0; i < 64; i++) diff |= (unsigned char)(want[i] ^ got[i]);   // no early exit
+    }
+    wipe(k, sizeof(k));
+    wipe(mac, sizeof(mac));
+    if (diff) return false;
+    long long v = 0;
+    for (size_t i = 0; i < tn; i++) v = v * 10 + (tss[i] - '0');
+    *ts = v;
+    return true;
+}

@@ -175,8 +175,8 @@ class ChatTurnChime(unittest.TestCase):
 class SourceGuards(unittest.TestCase):
     def test_bridge_down_says_couldnt_reach_your_mac(self):
         # 11 Dec 5:24: "Hey Puff" with the bridge down was dropped silently
-        self.assertIn('!strstr(talk_last_error(), "reach your Mac")', MAIN_C)
-        self.assertIn("Couldn't reach your Mac", (ROOT / "firmware/main/talk.c").read_text())
+        self.assertIn('!strstr(talk_last_error(), "asleep or offline")', MAIN_C)   # 17 Dec: the plainer message
+        self.assertIn('#define MAC_OFFLINE_MSG "Your Mac is asleep or offline."', (ROOT / "firmware/main/talk.c").read_text())
 
     def test_full_transcript_kept_on_the_keychain(self):
         # 11 Dec 5:27: a 397-character dictation was trimmed in the bubble
@@ -270,7 +270,7 @@ class SourceGuards(unittest.TestCase):
                    "cleanup afterwards. Want me to add it to your calendar and reply that you can help?")
         self.assertGreater(size, len(fixture.encode()) * 2, "room for a long question")
         # the whole question goes into the chat, which scrolls (owner, 11 Dec 6:18)
-        self.assertIn('char id[24] = "", q[640], type[10] = "";', watch)
+        self.assertIn('char id[24] = "", q[640], type[10] = "", title[48] = "", sub[164] = "", when[24] = "";', watch)
         self.assertIn('nav_chat_alert3(id, q, no, yes, "Ask")', watch)
         self.assertIn("#define WBUF 16384", watch)                  # twelve whole items still parse
 

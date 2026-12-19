@@ -63,7 +63,7 @@ class AlertsInChat(unittest.TestCase):
         self.assertIn("nav_chat_listen();", m)
         self.assertIn("nav_chat_released();", m)
         self.assertIn("ask_tap_started = true;", m)   # a failure says so, never a quiet false wake
-        typed = TALK[TALK.index("if (*s_typed) {"):TALK.index("goto done;")]
+        typed = TALK[TALK.index("if (*s_typed) {"):TALK.index("goto done;", TALK.index("if (*s_typed) {"))]
         self.assertIn('esp_http_client_set_header(c, "X-Puffs-Text", s_typed);', typed)
         self.assertIn('esp_http_client_set_header(c, "X-Puffs-Alert", s_typed_alert);', typed)
         self.assertIn("play_reply(c)", typed)
@@ -127,7 +127,7 @@ class PostingModel(unittest.TestCase):
         p = body(WATCH, "static void post_alerts(void)")
         self.assertIn("if (!strcmp(s_d.items[i].id, s_open_alert))", p)
         self.assertIn("if (!*id) { s_open_alert[0] = 0; return; }", p)
-        self.assertIn('if (!nav_chat_alert3(id, q, no, yes, "Ask")) return;', p)   # refused: still pending
+        self.assertIn('else if (cam ? !nav_chat_camera(id, title, sub, when, true) : !nav_chat_alert3(id, q, no, yes, "Ask")) return;', p)   # refused: still pending
         self.assertLess(p.index("nav_chat_alert3("), p.index("s_open_alert[0] = 0;\n    mark_posted(id);"))
 
 if __name__ == "__main__":

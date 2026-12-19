@@ -187,6 +187,23 @@ void storage_event(const char *fmt, ...)
     fclose(f);
 }
 
+void storage_append(const char *name, const char *text)
+{
+    if (!s_ready || !text || !*text) return;
+    char path[96], old[100];
+    snprintf(path, sizeof(path), STORAGE_ROOT "/puffs/%s", name);
+    struct stat st;
+    if (stat(path, &st) == 0 && st.st_size > 512 * 1024) {
+        snprintf(old, sizeof(old), "%s.old", path);
+        unlink(old);
+        rename(path, old);
+    }
+    FILE *f = fopen(path, "a");
+    if (!f) return;
+    fputs(text, f);
+    fclose(f);
+}
+
 // The last n lines of events.log onto the serial log (at boot: why the last run ended, with no
 // Wi-Fi needed to read it; crashes on battery, 13 Dec)
 void storage_events_tail(int n)

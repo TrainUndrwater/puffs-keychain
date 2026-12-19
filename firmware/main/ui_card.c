@@ -71,11 +71,31 @@ static void set_line(lv_obj_t *l, const char *text)
     else lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
 }
 
+// The top line's left words get what's left of the row after the right words and a 12 px gap,
+// never under 40 px (then they end in dots). Plain arithmetic: test_camera_alert runs it on the host.
+int ui_card_top_left_w(int row_w, int left_x, int right_w, bool has_right)
+{
+    int lw = row_w - left_x - right_w - (has_right ? UI_CARD_TOP_GAP : 0);
+    return lw > 40 ? lw : 40;
+}
 void ui_card_set_top(lv_obj_t *card, const char *left, const char *right)
 {
     lv_obj_t *top = part(card, T_TOP);
-    lv_label_set_text(lv_obj_get_child(top, 0), left ? left : "");
-    lv_label_set_text(lv_obj_get_child(top, 1), right ? right : "");
+    lv_obj_t *l = lv_obj_get_child(top, 0), *r = lv_obj_get_child(top, 1);
+    lv_label_set_text(l, left ? left : "");
+    lv_label_set_text(r, right ? right : "");
+    // the left words end in dots before the right ones, never under them (owner's photo, 18 Dec
+    // 9:37 PM: "2. Front Yard Camera" ran into "6:03 PM" on the Cameras app's Today page)
+    // laid-out pixels, not the style width (that can be LV_PCT or content); the right words in their
+    // own font and spacing; the left starts after a top icon when there is one
+    lv_obj_update_layout(card);
+    lv_point_t rs = { 0, 0 };
+    if (right && *right)
+        lv_text_get_size(&rs, right, lv_obj_get_style_text_font(r, 0), lv_obj_get_style_text_letter_space(r, 0), 0,
+                         LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    int lw = ui_card_top_left_w(lv_obj_get_content_width(top), lv_obj_get_x(l), rs.x, right && *right);
+    lv_obj_set_width(l, lw);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
     if ((left && *left) || (right && *right)) lv_obj_remove_flag(top, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(top, LV_OBJ_FLAG_HIDDEN);
 }

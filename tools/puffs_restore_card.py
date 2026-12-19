@@ -27,6 +27,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from puffs_host import keychain_base
+import sys as _sys
+_sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+import puffs_sign  # noqa: E402  (signed requests to the keychain)
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--host", help="the keychain's IP address (default: puffs.local, then its last known address)")
@@ -58,9 +61,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-req = urllib.request.Request(base + "/api/chat" + ("?replace=1" if args.replace_chat else ""),
-                             data=chat.read_bytes(), method="PUT",
-                             headers={"X-Puffs-Token": cfg["token"], "Content-Type": "text/plain"})
+req = puffs_sign.request(base + "/api/chat" + ("?replace=1" if args.replace_chat else ""), cfg["token"],
+                         chat.read_bytes(), "PUT", {"Content-Type": "text/plain"})
 try:
     with urllib.request.build_opener(_NoRedirect).open(req, timeout=60) as r:
         r.read()

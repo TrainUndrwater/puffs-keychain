@@ -94,8 +94,9 @@ class Device:
         url = self.base + path
         if query:
             url += "?" + urllib.parse.urlencode(query)
-        req = urllib.request.Request(url, method=method, headers={"X-Puffs-Token": self.token})
-        return _NO_REDIRECT.open(req, timeout=self.timeout)   # never carry the token to another host
+        import puffs_away   # a single-use signature; the token itself stays on the Mac
+        req = urllib.request.Request(url, method=method, headers=puffs_away.signed_headers(self.token, method, url))
+        return _NO_REDIRECT.open(req, timeout=self.timeout)   # never follow the keychain to another host
 
     def json(self, method: str, path: str, query: dict | None = None):
         with self._req(method, path, query) as r:
@@ -507,6 +508,34 @@ def sync_once(cfg: dict, dev: Device) -> int:
     finally:
         dev.sync_state("end")
     return done
+
+
+BATTERY_LOG = Path("~/Library/Logs/puffs-battery.log").expanduser()
+
+
+def fetch_battery_log(cfg: dict) -> Path | None:
+    """Copies the keychain's battery.log (and its older half) to ~/Library/Logs/puffs-battery.log,
+    so the battery test can be read without the card (18 Dec). Best effort: None if unreachable."""
+    if not (cfg.get("device") and cfg.get("token")):
+        return None
+    dev = Device(cfg["device"], cfg["token"], timeout=10)
+    parts = []
+    for name in ("battery.log.old", "battery.log"):
+        tmp = BATTERY_LOG.with_name(f"puffs-{name}.part")   # puffs-*: the bridge sandbox may write only those in Logs
+        try:
+            dev.download(name, tmp)
+            parts.append(tmp.read_bytes())
+        except urllib.error.HTTPError:
+            pass   # not there yet (no .old until the log passes 512 KB)
+        except (urllib.error.URLError, OSError):
+            return None
+        finally:
+            tmp.unlink(missing_ok=True)
+    if not parts:
+        return None
+    BATTERY_LOG.parent.mkdir(parents=True, exist_ok=True)
+    BATTERY_LOG.write_bytes(b"".join(parts))
+    return BATTERY_LOG
 
 
 def load_config(args) -> dict:

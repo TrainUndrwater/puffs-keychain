@@ -23,7 +23,7 @@ def has(test, src, *needles):
 class HapticFeatures(unittest.TestCase):
     def test_app_in_drawer_top_right_with_lab_tag(self):   # 16 Dec, swapped with Settings 6:23 PM
         has(self, NAV, "icon_tile(TILE_HAPTICS, APPS_COL(2), APPS_ROW(0) + APPS_GRID_Y",
-            "icon_tile(TILE_SETTINGS, APPS_COL(2), APPS_ROW(1) + APPS_GRID_Y", '"LAB"')
+            "icon_tile(TILE_SETTINGS, APPS_COL(1), APPS_ROW(1) + APPS_GRID_Y", '"LAB"')   # moved up one when Watching went (18 Dec 8:14 PM)
 
     def test_back_chevron_and_slides(self):   # chevron back; 6:27 PM slide 250 ms both ways
         has(self, LAB, "#define SLIDE_MS   250", "LV_DIR_RIGHT) hlab_back();", "show_dir(PG_FEEL, 1);")
@@ -105,9 +105,12 @@ class HapticFeatures(unittest.TestCase):
         self.assertNotIn("HL_UP", m)
         self.assertNotIn("HL_DOWN", m)
 
-    def test_silent_three(self):   # 7:40 PM: experimental Silent response, last so saved tunes keep their place
-        has(self, LOGIC, '{ "Silent, three", "Three short, clean buzzes", true, 5,',
-            '{ { 127, 12 }, { 0, 45 }, { 127, 12 }, { 0, 45 }, { 127, 12 } } },   // 7:46 PM: more staccato')
+    def test_long_and_silent_three_gone(self):   # owner, 16 Dec 8:17 PM (the 8:57 PM rollback had brought them back)
+        self.assertNotIn('"Silent, three"', LOGIC)
+        self.assertNotIn('{ "Long",', LOGIC)
+        h = (FW / "haptic.c").read_text()
+        self.assertIn('nvs_get_blob(h, "hl_tune5"', h)
+        self.assertIn('tune_from(ORDER4,', h)   # saved tunes carried to their presets by name
 
     def test_pals_wheel_ticks(self):   # 8:04 PM: a pals swipe ticks three Clicks, slowing like a prize wheel
         nav = (FW / "nav.c").read_text()
@@ -208,8 +211,8 @@ class HapticsHomeAndVolumeFeel(unittest.TestCase):
     def test_groups(self):
         import ctypes
         self.L.hl_group.argtypes = [ctypes.c_char_p]
-        g = {n: self.L.hl_group(n.encode()) for n in ("UI (every tap)", "Start", "Stop", "Silent on", "Silent, three",
-             "Success", "Error", "Heartbeat", "Long", "Purr on", "Purr off", "Purr, quick")}
+        g = {n: self.L.hl_group(n.encode()) for n in ("UI (every tap)", "Start", "Stop", "Silent on",
+             "Success", "Error", "Heartbeat", "Purr on", "Purr off", "Purr, quick")}
         self.assertEqual(sorted(set(g.values())), [0, 1, 3, 4])   # no Music group (17 Dec 1:04 PM)
         self.assertEqual(g["Purr off"], g["Purr on"])
 

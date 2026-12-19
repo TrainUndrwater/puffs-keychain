@@ -36,13 +36,29 @@ bool buttons_pwr_down(void)
     return (levels & EXIO_PWR_BUTTON) != 0;
 }
 
+// The talk button and the rest button (owner, 17 Dec 5:56 PM: the top button, PWR, talks).
+// "boot" below means the talk button and "pwr" the rest button, whichever they are.
+#ifdef CONFIG_PUFFS_SWAP_BUTTONS
+#define TALK_DOWN() buttons_pwr_down()    // on the I/O expander: read every 20 ms, like BOOT was
+#define REST_DOWN() buttons_boot_down()
+#define REST_DIV    1
+#else
+#define TALK_DOWN() buttons_boot_down()
+#define REST_DOWN() buttons_pwr_down()
+#define REST_DIV    3                     // the expander is on I2C: every 60 ms is enough to rest
+#endif
+
 static void buttons_task(void *arg)
 {
     bool boot_prev = false, pwr_prev = false, long_sent = false;
-    int boot_ms = 0, up_ms = 0;   // up_ms: how long BOOT has been let go (debounce)
+    int boot_ms = 0, up_ms = 0;   // up_ms: how long the talk button has been let go (debounce)
     int pwr_div = 0;
+#ifdef CONFIG_PUFFS_SWAP_BUTTONS
+    // the press that turned it on (PWR, held for the power chip) is not a question: wait for the let-go
+    for (int i = 0; i < 500 && TALK_DOWN(); i++) vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+#endif
     for (;;) {
-        bool raw = buttons_boot_down() || test_boot_down();   // (a press from the Mac's tests)
+        bool raw = TALK_DOWN() || test_boot_down();   // (a press from the Mac's tests)
         // The switch bounces: one press read as press, let go, press within
         // ~60-90 ms, so listening started and at once cancelled (start then
         // end chime, 10 Dec). A let-go counts only after 80 ms up.
@@ -72,10 +88,10 @@ static void buttons_task(void *arg)
         }
         boot_prev = boot;
 
-        // The expander is on I2C; poll it less often (every 60 ms).
-        if (++pwr_div >= 3) {
+        // the rest button: a press and let-go is EV_BTN_PWR
+        if (++pwr_div >= REST_DIV) {
             pwr_div = 0;
-            bool pwr = buttons_pwr_down();
+            bool pwr = REST_DOWN();
             if (pwr_prev && !pwr) app_post(EV_BTN_PWR, 0);
             pwr_prev = pwr;
         }

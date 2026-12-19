@@ -16,7 +16,7 @@ class HxPattern(ctypes.Structure):
 
 
 NAMES = ["selection", "light", "medium", "heavy", "soft", "rigid", "success", "warning", "error",
-         "silent.on", "silent.off", "purr", "music.up", "music.down"]
+         "silent.on", "silent.off", "purr", "music.up", "music.down", "thinking", "text"]
 RES = 158   # the frozen closed-case resonance
 
 
@@ -219,7 +219,7 @@ class OldPresetsUntouched(unittest.TestCase):
         self.assertEqual(h.hexdigest(), DIGEST)
 
 
-DIGEST = "1701ad56585dd78aa101b8e893518fbc8af6c03b71f13e233b87f533037677cb"   # efed624 (dev, where phase 2 branched)
+DIGEST = "01ae530de57b0ccf80a1db13361d477a449b180b5ebe8935ec0bec29c7fffb7d"   # Long and Silent, three gone (18 Dec)
 
 if __name__ == "__main__":
     unittest.main()

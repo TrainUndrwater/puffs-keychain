@@ -31,6 +31,11 @@
 #include "test.h"
 #include "voices.h"
 #include "watch.h"
+#include "home_watch.h"
+#include "use_log.h"
+#include "cam_alert_logic.h"   // CAM_ALERT_MS (a camera wake rests again after it)
+#include "cam_alert.h"
+#include "camplay.h"
 #include "music.h"
 #include "mac_status.h"
 #include "nav.h"
@@ -41,6 +46,8 @@
 #include "haptic.h"
 #include "wake.h"
 #include "pwrsleep.h"
+#include "esp_private/esp_clk.h"
+#include <time.h>
 #include "fbtrace.h"
 #include "lockwatch.h"
 #include "flushwatch.h"
@@ -199,9 +206,34 @@ static void stall_check(void *arg)
 // you can see it's on (avatar_rest).
 #define REST_ZZZ_SEC 180
 #define REST_DOT_BRIGHTNESS 10   // the dot alone; 1% was too dim to see (9 Dec)
+// what resting shows (battery test, owner 17 Dec 6:02 PM): 0 the Z's then the dot, 1 only the Z's, 2 only the dot
+#if CONFIG_PUFFS_REST_ZZZ
+#define REST_ONLY 1
+#elif CONFIG_PUFFS_REST_DOT
+#define REST_ONLY 2
+#else
+#define REST_ONLY 0
+#endif
+// deep sleep after a long rest on battery: PUFFS_BATTERY_DEEP_SLEEP, off since 9 Dec, and off for
+// the battery test too (owner, 17 Dec 6:19 PM)
+#define REST_DEEP_SLEEP (DEEP_SLEEP_AFTER_DOZE_MS > 0)
+#define CAM_CHECK_MS (5 * 60 * 1000)   // resting with Wi-Fi off: how often it asks for camera alerts
+#ifdef CONFIG_PUFFS_REST_WIFI_OFF
+#define REST_WIFI_OFF 1
+#else
+#define REST_WIFI_OFF 0
+#endif
+static int s_panel_pct = -1;   // the panel brightness last set (for battery.log)
+static const char *screen_stage(void);
+static void batlog(const char *what);
 static int64_t s_rest_req;   // a PWR press asked for the dot (0 = no); it comes once nothing is busy
 static bool s_on_battery;
 bool app_screen_dark(void) { return s_screen == SCREEN_OFF; }
+bool app_screen_awake(void) { return s_screen == SCREEN_AWAKE; }
+bool app_on_battery(void) { return s_on_battery; }
+// A camera alert woke it from the green dot: once it rests again untouched, straight back to the
+// dot, not the Z's (owner, 18 Dec 8:59 AM: back to whichever it was in)
+static int64_t s_cam_dot_activity = -1;
 
 // The screen code waits for the display lock. A freeze on battery (11 Dec 6:27,
 // 20 s stuck in 'screen'; and 9 Dec) left no clue which side held it. Wait the
@@ -247,8 +279,10 @@ static void screen_wake(void)
         board_display_idle(false);   // back to full color
         avatar_set_low_color(false);
         bsp_display_brightness_set(nav_brightness());
+        s_panel_pct = nav_brightness();
         lv_obj_invalidate(lv_screen_active());
         bsp_display_unlock();
+        batlog("wake");
     }
     s_screen = SCREEN_AWAKE;
 }
@@ -259,15 +293,45 @@ static void screen_wake(void)
 // (owner, 9 Dec): talking to the pal, it thinking, then Messages.
 #define TALK_MIN_THINK_MS 1800
 
+static void screen_doze(void);
 static void screen_rest_now(void)   // PWR: straight to the green dot
 {
+    if (REST_ONLY == 1) {   // the Z's only (battery test): the rest press dozes
+        screen_doze();
+        s_rest_req = 0;
+        return;
+    }
     if (!screen_lock("rest")) return;   // next pass tries again
     avatar_rest(2);
+    s_panel_pct = REST_DOT_BRIGHTNESS;
     bsp_display_brightness_set(REST_DOT_BRIGHTNESS);
     bsp_display_unlock();
     s_screen = SCREEN_OFF;
     s_rest_req = 0;
     ESP_LOGI(TAG, "screen: dark, green dot (PWR)");
+    batlog("rest press: dot");
+}
+
+static void screen_doze(void)   // black but for the z's
+{
+    if (!screen_lock("doze")) return;
+    int doze_pct = LV_MAX(3, CONFIG_PUFFS_SLEEP_BRIGHTNESS * nav_brightness() / 100);   // doze dims relative to the slider
+    bsp_display_brightness_set(doze_pct);
+    s_panel_pct = doze_pct;
+    avatar_rest(1);   // black but for the z's, plugged in or not (owner, 17 Dec 4:34 PM)
+#if CONFIG_PUFFS_DOZE_8_COLOR
+    if (board_display_idle(true) == ESP_OK) avatar_set_low_color(true);   // 8 colors, lower power
+#endif
+    lv_obj_invalidate(lv_screen_active());   // repaint every pixel: nothing old stays behind
+    bsp_display_unlock();
+    s_screen = SCREEN_DOZING;
+#if CONFIG_PUFFS_DOZE_8_COLOR
+    ESP_LOGI(TAG, "screen: dozing (8-color)");
+#else
+    ESP_LOGI(TAG, "screen: dozing (dimmed to %d%% of your %d%%: panel %d of 255)", CONFIG_PUFFS_SLEEP_BRIGHTNESS,
+             nav_brightness(), doze_pct * 255 / 100);
+#endif
+    batlog("rest: zzz");
 }
 
 static void screen_maybe_sleep(bool busy)
@@ -278,36 +342,81 @@ static void screen_maybe_sleep(bool busy)
         if (busy) screen_wake();
         return;
     }
+    if (s_screen == SCREEN_AWAKE && camplay_busy()) {   // a camera clip playing keeps the screen on, to 3 s after
+        // it ends (owner, 18 Dec 1:20 PM: "keep the screen awake whenever there's video playing")
+        int64_t hold = now_ms() - (int64_t)CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 + 3000;
+        if (s_last_activity < hold) {
+            if (s_cam_dot_activity == s_last_activity) s_cam_dot_activity = hold;   // still back to the dot after
+            s_last_activity = hold;
+        }
+    }
     int64_t idle = now_ms() - s_last_activity;
     if (s_screen == SCREEN_AWAKE && idle > CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000) {
         // doze on the home screen; an open chat stays (owner, 10 Dec); with Sonos playing, home is
         // Music's Now playing, so everything goes back there and it dozes on it (owner, 11 Dec
         // 11:43, 12:38)
         if (!music_doze() && !nav_chat_open()) nav_home();
-        if (!screen_lock("doze")) return;
-        int doze_pct = LV_MAX(3, CONFIG_PUFFS_SLEEP_BRIGHTNESS * nav_brightness() / 100);   // doze dims relative to the slider
-        bsp_display_brightness_set(doze_pct);
-        avatar_rest(1);   // black but for the z's, plugged in or not (owner, 17 Dec 4:34 PM)
-#if CONFIG_PUFFS_DOZE_8_COLOR
-        if (board_display_idle(true) == ESP_OK) avatar_set_low_color(true);   // 8 colors, lower power
-#endif
-        lv_obj_invalidate(lv_screen_active());   // repaint every pixel: nothing old stays behind
-        bsp_display_unlock();
-        s_screen = SCREEN_DOZING;
-#if CONFIG_PUFFS_DOZE_8_COLOR
-        ESP_LOGI(TAG, "screen: dozing (8-color)");
-#else
-        ESP_LOGI(TAG, "screen: dozing (dimmed to %d%% of your %d%%: panel %d of 255)", CONFIG_PUFFS_SLEEP_BRIGHTNESS,
-                 nav_brightness(), doze_pct * 255 / 100);
-#endif
-    } else if (s_screen == SCREEN_DOZING && idle > (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC + REST_ZZZ_SEC) * 1000) {
+        bool cam_dot = s_cam_dot_activity == s_last_activity;   // woke from the dot for a camera, untouched
+        s_cam_dot_activity = -1;
+        if (REST_ONLY == 2 || cam_dot) {   // the dot only (battery test), or back to the dot
+            screen_rest_now();
+            return;
+        }
+        screen_doze();
+    } else if (REST_ONLY == 0 && s_screen == SCREEN_DOZING && idle > (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC + REST_ZZZ_SEC) * 1000) {
         if (!screen_lock("dark")) return;
         avatar_rest(2);   // dark but for the green dot, dim; on USB too (the old USB screen-off is gone)
         bsp_display_brightness_set(REST_DOT_BRIGHTNESS);
+        s_panel_pct = REST_DOT_BRIGHTNESS;
+        batlog("rest: dot");
         bsp_display_unlock();
         s_screen = SCREEN_OFF;
         ESP_LOGI(TAG, "screen: dark, green dot after %lld s idle (%s)", (long long)(idle / 1000), s_on_battery ? "battery" : "plugged in");
     }
+}
+
+// ------------------------------------------------------------- battery.log
+// Battery test (owner, 17 Dec 6:02 PM): a line a minute from the 2 s power read, and every
+// wake and rest as it happens, kept in memory and written to the card every 5 minutes (and
+// before deep sleep or power off). tools/battery_report.py turns it into % per hour per stage.
+
+static const char *screen_stage(void)
+{
+    return s_screen == SCREEN_AWAKE ? "awake" : s_screen == SCREEN_DOZING ? "zzz" : "dot";
+}
+
+#define BATLOG_CAP 6144
+static char *s_batlog;     // PSRAM
+static int s_batlog_n;
+static int64_t s_batlog_flushed;
+
+static void batlog_flush(void)
+{
+    s_batlog_flushed = now_ms();
+    if (!s_batlog || !s_batlog_n) return;
+    storage_append("battery.log", s_batlog);
+    s_batlog_n = 0;
+    s_batlog[0] = 0;
+}
+
+// one line: when, uptime, then the what ("tick ..." a minute, "wake", "rest: zzz", ...)
+static void batlog(const char *what)
+{
+    if (!s_batlog) {
+        s_batlog = heap_caps_malloc(BATLOG_CAP, MALLOC_CAP_SPIRAM);
+        if (!s_batlog) return;
+        s_batlog[0] = 0;
+    }
+    if (s_batlog_n > BATLOG_CAP - 200) batlog_flush();
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    char when[24] = "-";
+    if (tm.tm_year > 120) strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S", &tm);
+    int n = snprintf(s_batlog + s_batlog_n, BATLOG_CAP - s_batlog_n, "%s +%llds %s\n",
+                     when, (long long)(esp_timer_get_time() / 1000000), what);
+    if (n > 0 && s_batlog_n + n < BATLOG_CAP) s_batlog_n += n;
+    else s_batlog[s_batlog_n] = 0;
 }
 
 // ------------------------------------------------------------------ status
@@ -407,6 +516,14 @@ void app_main(void)
     board_init();
     power_init();
     wake_reason_t woke = pwrsleep_boot();   // may go straight back to sleep
+    {
+        char b[48];
+        snprintf(b, sizeof(b), "boot (wake reason %d)", (int)woke);
+        batlog(b);   // in memory until the card is up: written with the first flush
+        snprintf(b, sizeof(b), "settings rest %s deepsleep %d wifioff %d",
+                 REST_ONLY == 1 ? "zzz" : REST_ONLY == 2 ? "dot" : "both", REST_DEEP_SLEEP, REST_WIFI_OFF);
+        batlog(b);
+    }
     wallclock_init();
     mem_mark("start");
 
@@ -846,6 +963,9 @@ void app_main(void)
                     audio_set_ambient(false);
                     int64_t t_ui = now_ms();
                     nav_close_extras();   // the answer plays out at home, or in the chat if it's open
+                    // the alert stack slides away too: it sat over the listening arc, which stays hidden
+                    // while it's up, so a press there listened with nothing on screen (owner, 18 Dec 2:04 PM)
+                    if (watch_active()) watch_idle_close();
                     if (!barge_ask) {     // cutting in: the answer you stopped stays up while you talk
                         avatar_talk_clear();
                         avatar_reply_reset();
@@ -976,9 +1096,9 @@ void app_main(void)
                         break;
                     }
                 }
-                // the Mac unreachable is never a false wake's quiet end: say so (owner, 11 Dec:
+                // the Mac unreachable (asleep or offline) is never a false wake's quiet end: say so (owner, 11 Dec:
                 // the bridge was down and "Hey Puff" just seemed not to work)
-                if (ev.arg == 0 && !ask_tap_started && !*talk_heard() && !strstr(talk_last_error(), "reach your Mac")) {
+                if (ev.arg == 0 && !ask_tap_started && !*talk_heard() && !strstr(talk_last_error(), "asleep or offline")) {
                     // woken by the word, but nothing the Mac heard: most likely a false
                     // wake (owner, 10 Dec: "hey Mark" to the dog from the kitchen gave
                     // "(not heard)" and "Upload failed"). Not an error: end it quietly.
@@ -1038,10 +1158,21 @@ void app_main(void)
                 break;
             case EV_SYNC_ACTIVE: syncing = true; break;
             case EV_SYNC_IDLE: syncing = false; break;
+            case EV_CAMERA_WAKE:   // a camera alert wakes the screen (owner, 18 Dec 7:06 AM; on battery too, 8:47 AM)
+                {
+                    bool from_dot = s_screen == SCREEN_OFF;
+                    if (s_screen != SCREEN_AWAKE) batlog("wake: camera");   // the battery test tells these apart
+                    screen_wake();   // plugged in or on battery
+                    // ...and rests again soon after the 30 s full screen, unless you touch it
+                    if (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 > CAM_ALERT_MS + 3000)
+                        s_last_activity = now_ms() - CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 + CAM_ALERT_MS + 3000;
+                    s_cam_dot_activity = from_dot ? s_last_activity : -1;   // back to the dot after
+                }
+                break;
             case EV_CHAT_TAP: {   // No / Yes under an alert in Messages: the word is your turn (owner, 11 Dec 6:18)
                 char tid[24], word[24];
                 if (!nav_chat_take_tap(tid, sizeof(tid), word, sizeof(word))) break;
-                if (!strcmp(word, "Ask")) {   // Ask under an alert: the mic opens, as a press would (owner, 11 Dec 8:13)
+                if (!strcmp(word, "Ask") || !strcmp(word, "Tell Puffs")) {   // Ask (or a camera card's Tell Puffs) under an alert: the mic opens, as a press would (owner, 11 Dec 8:13)
                     ESP_LOGI(TAG, "Ask on %s: listening", tid);
                     if (talk == TALK_IDLE && !audio_note_active()) {
                         talk_ask_about(tid);   // the question carries the alert: "who is Sam?" (owner, 11 Dec 9:36)
@@ -1201,6 +1332,20 @@ void app_main(void)
                              p.battery ? "connected" : "not seen", p.usb, p.charging, p.percent, p.gauge, p.battery_mv);
                 }
             }
+            {   // battery.log: a line a minute, to the card every 5 minutes
+                static int64_t tick_at;
+                if (p.ok && now_ms() - tick_at >= 60000) {
+                    tick_at = now_ms();
+                    char line[160];
+                    snprintf(line, sizeof(line), "tick %d%% %dmV usb %d chg %d stage %s wifi %d rssi %d cpu %d bright %d mic %d amp %d",
+                             p.percent, p.battery_mv, p.usb, p.charging, screen_stage(),
+                             sync_connected(), sync_connected() ? sync_rssi() : 0,
+                             (int)(esp_clk_cpu_freq() / 1000000), s_panel_pct, audio_mic_on(), audio_amp_on());
+                    batlog(line);
+                }
+                { char u[128]; while (use_log_take(u, sizeof(u))) batlog(u); }   // real-use fps (use_log.h)
+                if (now_ms() - s_batlog_flushed >= 300000) batlog_flush();
+            }
             avatar_set_battery(p.ok && p.battery ? p.percent : -1, p.charging);
             ui_status_battery(p.ok && p.battery ? p.percent : -1, p.charging);   // redraws only on a 5 % step or a state change
             if (p.ok && plugged_edge) {   // USB just went in, not at boot (person, 17 Dec, #4)
@@ -1209,7 +1354,37 @@ void app_main(void)
                 ui_micro_buzz(HL_CLICK, false);
             }
             if (MILESTONE >= 4) {
-                sync_enable(p.usb || !WIFI_ONLY_WHEN_CHARGING);
+                // Wi-Fi while resting (owner, 18 Dec 8:59 AM, "save battery", cam_rest_wifi): plugged in or
+                // awake on; on battery the Z's on, the green dot off but up for 25 s every 5 minutes to ask
+                // the bridge for a camera alert, 9:30 PM to 7 AM off with no checks. REST_WIFI_OFF (battery
+                // test) treats the Z's like the dot. An unset clock isn't quiet here, so Wi-Fi can set it.
+                bool base = p.usb || !WIFI_ONLY_WHEN_CHARGING;
+                int stage = s_screen == SCREEN_AWAKE ? CAM_STAGE_AWAKE : s_screen == SCREEN_DOZING ? CAM_STAGE_ZZZ : CAM_STAGE_DOT;
+                bool quiet = time(NULL) > 1700000000 && cam_quiet_now();   // the same quiet hours as the alerts
+                cam_wifi_t rw = cam_rest_wifi(!p.usb, stage, quiet, REST_WIFI_OFF);
+                bool want = base && rw == CAM_WIFI_ON;
+                static int64_t cam_check_at, cam_window_until;
+                static bool cam_asked;
+                if (base && rw == CAM_WIFI_CHECK) {
+                    if (!cam_check_at) cam_check_at = now_ms() + CAM_CHECK_MS;
+                    if (now_ms() >= cam_check_at) {
+                        cam_check_at = now_ms() + CAM_CHECK_MS;
+                        cam_window_until = now_ms() + 25000;
+                        cam_asked = false;
+                        batlog("wifi up: camera check");
+                    }
+                    if (now_ms() < cam_window_until) {
+                        want = true;
+                        if (!cam_asked && sync_connected()) { cam_asked = true; watch_camera_check(); }
+                    }
+                } else {
+                    cam_check_at = 0;
+                    cam_window_until = 0;
+                }
+                static int8_t wifi_was = -1;
+                if (wifi_was >= 0 && want != wifi_was) batlog(want ? "wifi on" : "wifi off");
+                wifi_was = want;
+                sync_enable(want);
             }
             // battery care: below 3.3 V for ~6 s on battery, finish cleanly and power off
             // (well above the PMU's own 3.0 V cut, so nothing is left half written)
@@ -1217,6 +1392,8 @@ void app_main(void)
             low_n = (p.battery && !p.usb && p.battery_mv > 2500 && p.battery_mv < 3300) ? low_n + 1 : 0;
             if (low_n >= 3) {
                 storage_event("battery %d mV: turning off cleanly", p.battery_mv);
+                batlog("power off (low battery)");
+                batlog_flush();
                 audio_set_ambient(false);
                 if (audio_note_active()) audio_note_toggle();
                 vTaskDelay(pdMS_TO_TICKS(1500));   // the note's file closes
@@ -1291,6 +1468,14 @@ void app_main(void)
             // Messages listens only as the follow-up to an ask: swiping it open just
             // shows the history, no mic, arc or chime (owner, 10 Dec)
             bool ready = home_hf || (MILESTONE >= 5 && !s_boot_ended && !watch_active() && talk == TALK_IDLE && !audio_note_active() && hf_turned && nav_chat_ready_for_voice());
+            // the mics are open only while something may listen: a turn, or a follow-up window
+            // open or coming (battery, owner 17 Dec 10:36 PM); closed, nothing reads them
+            // turn by turn (owner, 17 Dec 1:58 PM): not while it speaks, unless talking over is built
+#if CONFIG_PUFFS_TALK_OVER
+            audio_mic_hold(AUDIO_MIC_MAIN, ready || talk != TALK_IDLE);
+#else
+            audio_mic_hold(AUDIO_MIC_MAIN, ready || talk == TALK_ASKING);
+#endif
             static int64_t chat_hf_until;   // Messages: 2.5 s to start talking after the chime
             static bool chat_hf_over;
             if (!ready) { hf_chimed = false; chat_hf_over = false; }
@@ -1588,15 +1773,23 @@ void app_main(void)
             }
             if (!on_battery) low_said = false;
         }
-        if (DEEP_SLEEP_AFTER_DOZE_MS && on_battery && MILESTONE >= 1 && talk == TALK_IDLE &&
+        if (on_battery && MILESTONE >= 1 && talk == TALK_IDLE &&
             !audio_note_active() && !syncing && !wake_on_battery(batt_pct)) {
             int64_t idle = now_ms() - s_last_activity;
-            bool dozed_long = s_screen != SCREEN_AWAKE &&
+            bool dozed_long = REST_DEEP_SLEEP && s_screen != SCREEN_AWAKE &&
                               idle > (int64_t)CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 + DEEP_SLEEP_AFTER_DOZE_MS;
-            bool idle_motion_wake = woke == WAKE_MOTION && !used_since_boot &&
+            // the floor with deep sleep off (battery test): resting at 5 % or less still sleeps
+            bool low_rest = !REST_DEEP_SLEEP && s_screen != SCREEN_AWAKE && batt_pct >= 0 && batt_pct <= 5 &&
+                            idle > (int64_t)CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000;
+            bool idle_motion_wake = REST_DEEP_SLEEP && woke == WAKE_MOTION && !used_since_boot &&
                                     now_ms() - booted_at > MOTION_WAKE_GRACE_MS;
-            if (dozed_long || idle_motion_wake) {
-                storage_event("deep sleep (%s), battery %d mV", dozed_long ? "dozed long" : "no motion", power_read().battery_mv);
+            if (dozed_long || idle_motion_wake || low_rest) {
+                const char *why = dozed_long ? "dozed long" : low_rest ? "low battery" : "no motion";
+                storage_event("deep sleep (%s), battery %d mV", why, power_read().battery_mv);
+                char b[48];
+                snprintf(b, sizeof(b), "deep sleep (%s)", why);
+                batlog(b);
+                batlog_flush();
                 pwrsleep_now();
             }
         }
@@ -1613,6 +1806,11 @@ void app_main(void)
         STAGE("nav");
         nav_tick();
         watch_tick();
+        // the Watch home screen steps aside whenever the pal is needed on home (listening, thinking,
+        // speaking, a reply or a note there); the chat and panels go over it as over the pal
+        home_watch_tick(s_speaking_now || talk != TALK_IDLE || home_listening || reply_until || now_ms() < home_conv_until ||
+                        avatar_reply_busy() || audio_note_active());
+        cam_alert_tick();
         music_tick();
         STAGE("screen");
         // any touch (a tap, a swipe up to Apps or down to Settings) wakes the

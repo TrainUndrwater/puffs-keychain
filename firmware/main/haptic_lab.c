@@ -776,7 +776,8 @@ static const char *x_use(const char *name)
         { "heavy", "A big press, a drop" }, { "soft", "A soft landing, rings a little" }, { "rigid", "A hard, short knock" },
         { "success", "It worked" }, { "warning", "Careful" }, { "error", "It didn't work" },
         { "silent.on", "The ring switch, to Silent" }, { "silent.off", "Back to sound" }, { "purr", "Faint, full, faint" },
-        { "music.up", "Volume up" }, { "music.down", "Volume down" } };
+        { "music.up", "Volume up" }, { "music.down", "Volume down" },
+        { "thinking", "While Puffs thinks" }, { "text", "Each block of text" } };
     for (size_t k = 0; k < sizeof(U) / sizeof(U[0]); k++) if (!strcmp(U[k][0], name)) return U[k][1];
     return "";
 }

@@ -46,13 +46,17 @@ class Cards(unittest.TestCase):
             self.assertIn(c, cols)
         self.assertIn("return 0xFFB340;", cols)   # a question
         card = body(WATCH, "static void alert_card(")
-        for v in ("ui_card_create(slot, CARD_W)", "ui_card_set_lead(c, ALERT_INSET);", "alert_icon(ui_card_top_icon(c, 22), w->type, w->source)",
-                  "ui_card_set_top(c, src, alert_age(w->age, a, sizeof(a)))", "ui_card_set_main(c, title)",
-                  "ui_card_set_sub(c, w->question)", "ui_card_set_main(c, w->question)"):
+        # Apple Watch style (owner, 18 Dec 7:37 PM "Ship it", watch-alerts.png): the kind's icon white
+        # on a tile in its colour over the card's corner, the age top right, title bold, words under
+        for v in ("box(slot, CARD_W, LV_SIZE_CONTENT, UI_CARD_RADIUS + 2, AW_FILL)",
+                  "alert_icon_in(tile, w->type, w->source, 0xFFFFFF)", "camera_icon_in(tile, 0xFFFFFF)",
+                  "uint32_t tc = w->cam ? CAM_PINK : alert_colour(w->type);",
+                  "alert_age(w->age, w->at, age_s, sizeof(age_s))",
+                  "aw_text(col, &inter_semibold_24, 0xFFFFFF, title, tw, AW_TITLE_MAX)",
+                  "aw_text(col, &inter_regular_23, AW_BODY_COL, w->question, tw, AW_BODY_MAX)",
+                  "aw_text(col, &inter_semibold_24, 0xFFFFFF, w->question, tw, AW_TITLE_MAX + 1)"):
             self.assertIn(v, card)
-        src = body(WATCH, "static const char *alert_source(")
-        for w in ('"Calendar"', '"Watching"', '"To-do"'):
-            self.assertIn(w, src)
+        self.assertNotIn("static const char *alert_source(", WATCH)   # no source line: the tile says it
 
     def test_red_pill_never_past_the_card(self):
         # its own rounded pill in the gap, 8 px short of the card: no red corner past the card's curve
@@ -123,7 +127,7 @@ class Cards(unittest.TestCase):
     def test_test_alerts_are_tagged(self):   # 6:32: tell tests from real alerts
         self.assertIn('static bool is_test_alert(const char *id) { return !strncmp(id, "test-", 5); }', WATCH)
         card = body(WATCH, "static void alert_card(")
-        self.assertIn('is_test_alert(w->id) ? " \\xc2\\xb7 TEST" : ""', card)   # in the grey line now
+        self.assertIn('is_test_alert(w->id) ? " \\xc2\\xb7 TEST" : ""', card)   # beside the age now
         self.assertIn('is_test_alert(s_d.items[i].id) ? "TEST: " : ""', body(WATCH, "static void post_alerts("))
         seed = (ROOT / "tools/seed_test_watches.py").read_text()
         self.assertIn('"id": f"test-a{n}"', seed)   # the seed's ids are what the tag keys on

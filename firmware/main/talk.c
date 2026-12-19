@@ -1,6 +1,7 @@
 // talk.c: Milestone 5: quick asks to Claude, out loud.
 // (the header, talk.h, describes how it is used)
 #include "talk.h"
+#include "mac_status.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -92,6 +93,12 @@ static int64_t s_t_start, s_t_sent, s_t_headers;
 // past that); this is the backstop for a Mac that went quiet: 40 s with
 // nothing arriving ends the ask (was 20 s; mail needs longer, owner 10 Dec)
 #define REPLY_WAIT_MS 40000
+// A closed or sleeping Mac (owner, 17 Dec 5:51 PM: "took too long" after the whole wait, lid closed):
+// said at once when the bridge is known not to answer, and after a short connect or a quick /status
+// check instead of "took too long" when the ask went nowhere. "Took too long" stays for a Mac that
+// took the question and didn't answer in time.
+#define MAC_OFFLINE_MSG "Your Mac is asleep or offline."
+#define CONNECT_MS      2500
 static void fail_why(const char *code, const char *msg)
 {
     snprintf(s_err, sizeof(s_err), "%s", msg);
@@ -100,6 +107,14 @@ static void fail_why(const char *code, const char *msg)
              s_t_sent ? s_t_sent - s_t_start : -1, s_t_headers ? s_t_headers - s_t_sent : -1, now - s_t_start);
     storage_event("ask failed [%s]: upload %lld ms, answer %lld ms", code,
                   s_t_sent ? s_t_sent - s_t_start : -1LL, s_t_headers ? s_t_headers - s_t_sent : -1LL);
+}
+
+// No answer in time: a quick /status says whether the Mac is there at all (asleep, lid closed)
+// or took the question and was slow
+static void fail_slow(const char *code)
+{
+    bool up = mac_probe(CONNECT_MS);
+    fail_why(up ? code : "mac-offline", up ? "Your Mac took too long. Try again." : MAC_OFFLINE_MSG);
 }
 
 // Live captions: while you hold the button, ask the bridge every 0.7 s
@@ -347,6 +362,13 @@ static void talk_task(void *arg)
     s_t_sent = s_t_headers = 0;
     char url[160];
     snprintf(url, sizeof(url), "%s/ask", sync_bridge_url());
+    esp_http_client_handle_t c = NULL;
+    bool caption_up = false;
+    if (sync_connected() && mac_known_offline() && !mac_probe(CONNECT_MS)) {   // no recording wait, no long timeout
+        s_typed[0] = 0;
+        fail_why("mac-offline", MAC_OFFLINE_MSG);
+        goto done;
+    }
     // the radio stays awake for the whole ask: in power save the keychain lost
     // the router's beacons mid-answer and dropped the reply ("No answer from
     // the Mac", Wi-Fi back 10 s later, 9 Dec)
@@ -356,8 +378,6 @@ static void talk_task(void *arg)
     // still in memory, so it's sent again from the start once Wi-Fi is back.
     // Only the upload is retried: once the Mac has all of it, it may already be
     // acting on it, so later failures are never sent twice.
-    esp_http_client_handle_t c = NULL;
-    bool caption_up = false;
     if (*s_typed) {   // a tap: no audio, the word is the turn (owner, 11 Dec 6:18)
         esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = REPLY_WAIT_MS, .buffer_size = 4096 };
         sync_http_tls(&cfg);
@@ -370,16 +390,17 @@ static void talk_task(void *arg)
         if (audio_incognito()) esp_http_client_set_header(c, "X-Puffs-Silent", "1");
         ESP_LOGI(TAG, "ask: tapped \"%s\" on %s", s_typed, *s_typed_alert ? s_typed_alert : "-");
         s_typed[0] = 0;
+        esp_http_client_set_timeout_ms(c, CONNECT_MS);
         if (!sync_connected() || esp_http_client_open(c, -1) != ESP_OK) {
-            fail_why(sync_connected() ? "unreachable" : "wifi", sync_connected() ? "Couldn't reach your Mac. Try again." : "Not on Wi-Fi. Try again in a moment.");
-        } else if (!send_chunk(c, NULL, 0)) {
+            fail_why(sync_connected() ? "mac-offline" : "wifi", sync_connected() ? MAC_OFFLINE_MSG : "Not on Wi-Fi. Try again in a moment.");
+        } else if (esp_http_client_set_timeout_ms(c, REPLY_WAIT_MS) != ESP_OK || !send_chunk(c, NULL, 0)) {
             fail_why("upload", "Couldn't send that to your Mac. Try again.");
         } else {
             s_t_sent = esp_timer_get_time() / 1000;
             int len = esp_http_client_fetch_headers(c);
             int status = esp_http_client_get_status_code(c);
             s_t_headers = esp_timer_get_time() / 1000;
-            if (len < 0) fail_why("no-answer", "Your Mac took too long. Try again.");
+            if (len < 0) fail_slow("no-answer");
             else if (status != 200) fail_why(status == 401 ? "auth" : "bridge-error",
                                              status == 401 ? "Your Mac didn't accept the keychain. Check the token." : "Your Mac had a problem. Try again.");
             else if (play_reply(c)) result = 1;
@@ -405,14 +426,16 @@ static void talk_task(void *arg)
         if (*s_ask_alert) esp_http_client_set_header(c, "X-Puffs-Alert", s_ask_alert);   // about that alert
         if (audio_incognito()) esp_http_client_set_header(c, "X-Puffs-Silent", "1");   // no voice made on the Mac
 
+        esp_http_client_set_timeout_ms(c, CONNECT_MS);   // a short connect: a closed Mac is said fast
         bool reachable = sync_connected() && esp_http_client_open(c, -1) == ESP_OK;   // -1: chunked upload
+        esp_http_client_set_timeout_ms(c, REPLY_WAIT_MS);
         if (!reachable) {
             if (attempt == 0 && s_total >= MIN_SAMPLES / 4) continue;   // already talking: try once more
             // Keep listening while BOOT is held (the voice arc and bars still
             // move), and say what went wrong only when you let go
             for (int t = 0; t < 30000 && !s_released; t += 50) vTaskDelay(pdMS_TO_TICKS(50));
             if (!sync_connected()) fail_why("wifi", "Not on Wi-Fi. Try again in a moment.");
-            else fail_why("unreachable", "Couldn't reach your Mac. Try again.");
+            else fail_why("mac-offline", MAC_OFFLINE_MSG);
             break;
         }
         // WAV header with an open-ended length, then audio as it's captured
@@ -455,7 +478,7 @@ static void talk_task(void *arg)
             s_t_headers = esp_timer_get_time() / 1000;
             ESP_LOGI(TAG, "ask: all sent %lld ms after the press, the Mac answered %lld ms after that", s_t_sent - s_t_start, s_t_headers - s_t_sent);
             if (len < 0) {
-                fail_why("no-answer", "Your Mac took too long. Try again.");
+                fail_slow("no-answer");
             } else if (status != 200) {
                 ESP_LOGW(TAG, "bridge status %d", status);
                 fail_why(status == 401 ? "auth" : "bridge-error",
@@ -465,7 +488,7 @@ static void talk_task(void *arg)
             } else if (!*s_heard) {
                 result = 2;   // the Mac heard no words: close quietly, beep only (owner, 9 Dec)
             } else if (esp_timer_get_time() / 1000 - s_t_headers > REPLY_WAIT_MS - 1000) {
-                fail_why("reply-timeout", "Your Mac took too long. Try again.");
+                fail_slow("reply-timeout");
             } else {
                 fail_why("empty", "Puffs didn't answer. Try again.");
             }
@@ -474,8 +497,10 @@ static void talk_task(void *arg)
     }
 done:
     s_ask_alert[0] = 0;   // only the one question
-    esp_http_client_close(c);
-    esp_http_client_cleanup(c);
+    if (c) {
+        esp_http_client_close(c);
+        esp_http_client_cleanup(c);
+    }
     sync_http_done(&s_ask_seal);
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
     ESP_LOGI(TAG, "ask %s: %u samples captured, %u sent%s", result == 1 ? "answered" : result == 2 ? "dropped (too short)" : "failed",

@@ -4,6 +4,9 @@ Loads the token from the companion config itself; never prints it.
 Usage: tools/puffs_screen.py out.png [--host 10.0.4.191] [--round]"""
 import argparse, json, os, struct, sys, urllib.request, zlib
 from pathlib import Path
+import sys as _sys
+_sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+import puffs_sign  # noqa: E402  (signed requests to the keychain)
 
 ap = argparse.ArgumentParser()
 ap.add_argument("out")
@@ -13,7 +16,7 @@ ap.add_argument("--fb", action="store_true", help="what was flushed to the panel
 a = ap.parse_args()
 cfg = json.loads(Path("~/.config/puffs/config.json").expanduser().read_text())
 token = os.environ.get("PUFFS_TOKEN") or cfg.get("token", "")
-req = urllib.request.Request(f"http://{a.host}/api/screen" + ("?fb=1" if a.fb else ""), headers={"X-Puffs-Token": token})
+req = puffs_sign.request(f"http://{a.host}/api/screen" + ("?fb=1" if a.fb else ""), token)
 try:
     with urllib.request.urlopen(req, timeout=20) as r:
         w, h, st = int(r.headers["X-Width"]), int(r.headers["X-Height"]), int(r.headers["X-Stride"])

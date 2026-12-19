@@ -5,6 +5,9 @@
 //       -> the X-Puffs-Auth value, then the sealed body in hex
 //   seal_host_test resp <key> <time> <16 random bytes, hex> <status> <sealed answer hex>
 //       -> the opened answer in hex, or FAIL
+//   seal_host_test homekey <token>                              -> the home key, or FAIL
+//   seal_host_test verify <key> <METHOD> <path> <0|1 body> <X-Puffs-Auth value>
+//       -> "OK <time> <nonce>", or FAIL
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +31,17 @@ int main(int argc, char **argv)
     seal_t s;
     uint8_t rnd[16];
     char hdr[128];
+    if (argc == 3 && !strcmp(argv[1], "homekey")) {
+        char k[65];
+        return seal_home_key(argv[2], k) ? (puts(k), 0) : (puts("FAIL"), 1);
+    }
+    if (argc == 7 && !strcmp(argv[1], "verify")) {
+        long long ts = 0;
+        char nonce[33];
+        if (!seal_verify(argv[2], argv[3], argv[4], argv[5][0] == '1', argv[6], &ts, nonce)) return puts("FAIL"), 1;
+        printf("OK %lld %s\n", ts, nonce);
+        return 0;
+    }
     if (argc == 8 && !strcmp(argv[1], "req")) {
         bool has = strcmp(argv[7], "-") != 0;
         uint8_t *body = malloc(strlen(argv[7]) / 2 + 1);

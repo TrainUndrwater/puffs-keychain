@@ -17,6 +17,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_codec_dev.h"
+#include "driver/gpio.h"
 #include "bsp/esp-bsp.h"
 #include "app.h"
 #include "storage.h"
@@ -26,6 +27,16 @@
 #include "aec_fifo.h"
 #endif
 
+#if CONFIG_PUFFS_TALK_OVER
+#define TALK_OVER_ON 1   // talking over the answer: the mics listen while it speaks
+#else
+#define TALK_OVER_ON 0   // turn by turn (owner, 17 Dec 1:58 PM): the mics stay closed while it speaks
+#endif
+#if CONFIG_PUFFS_WAKE_WORD
+#define MIC_ALWAYS 1   // the wake word listens all the time
+#else
+#define MIC_ALWAYS 0
+#endif
 static const char *TAG = "audio";
 
 #define SAMPLE_RATE     CONFIG_PUFFS_SAMPLE_RATE
@@ -91,13 +102,63 @@ static int16_t *s_ptt;
 static volatile size_t s_ptt_cap;   // samples s_ptt holds: PTT_MAX_SAMPLES, or less when PSRAM is short
 static portMUX_TYPE s_ptt_mux = portMUX_INITIALIZER_UNLOCKED;
 static atomic_bool s_ptt_on;
+static atomic_int s_mic_holds;            // AUDIO_MIC_* bits
+static volatile bool s_mic_is_open = true;   // opened at start, closed once nothing listens
+static volatile int s_mic_open_ms;
+static TaskHandle_t s_capture_th;
+static esp_codec_dev_sample_info_t s_fs;
+static void mic_poke(void) { if (s_capture_th) xTaskNotifyGive(s_capture_th); }
+void audio_mic_hold(int who, bool on)
+{
+    int old = on ? atomic_fetch_or(&s_mic_holds, who) : atomic_fetch_and(&s_mic_holds, ~who);
+    if (on && !(old & who)) mic_poke();
+}
+bool audio_mic_on(void) { return s_mic_is_open; }
+
+// The speaker's amplifier (GPIO 46): the codec powers it whenever the speaker is open, and muting
+// alone leaves it drawing. Now it is cut after 5 s of quiet and powered again, with the DAC still
+// muted, just before a sound (battery, 17 Dec 10:36 PM).
+#define AMP_IO        BSP_POWER_AMP_IO
+#define AMP_IDLE_US   5000000
+#define AMP_SETTLE_MS 15
+static volatile bool s_amp_on = true;
+static volatile int64_t s_spk_used_us;
+static portMUX_TYPE s_amp_mux = portMUX_INITIALIZER_UNLOCKED;
+bool audio_amp_on(void) { return s_amp_on; }
+static void spk_mute(bool mute)
+{
+    bool woke = false;
+    portENTER_CRITICAL(&s_amp_mux);
+    s_spk_used_us = esp_timer_get_time();
+    if (!mute && !s_amp_on) {
+        gpio_set_level(AMP_IO, 1);
+        s_amp_on = woke = true;
+    }
+    portEXIT_CRITICAL(&s_amp_mux);
+    if (woke) vTaskDelay(pdMS_TO_TICKS(AMP_SETTLE_MS));   // powered up quiet, then the sound
+    esp_codec_dev_set_out_mute(s_spk, mute);
+}
+// from the chime task when it's idle: off once nothing has played for 5 s
+static void amp_maybe_off(bool keep)
+{
+    bool off = false;
+    portENTER_CRITICAL(&s_amp_mux);
+    if (s_amp_on && !keep && esp_timer_get_time() - s_spk_used_us > AMP_IDLE_US) {
+        gpio_set_level(AMP_IO, 0);
+        s_amp_on = false;
+        off = true;
+    }
+    portEXIT_CRITICAL(&s_amp_mux);
+    if (off) ESP_LOGI(TAG, "speaker amp: off (quiet 5 s)");
+}
+int audio_mic_open_ms(void) { return s_mic_open_ms; }
 static atomic_bool s_ptt_preroll;   // start the next PTT buffer with the pre-roll (hands-free asks)
 static atomic_int s_voice_run_ms;
 static volatile size_t s_ptt_n;
 
 // ---------------------------------------------------------------- public API
 
-void audio_note_toggle(void) { atomic_store(&s_req_toggle_note, true); }
+void audio_note_toggle(void) { atomic_store(&s_req_toggle_note, true); mic_poke(); }
 // Always-on listening is gone (owner, 17 Dec): without CONFIG_PUFFS_ALWAYS_ON nothing turns it on,
 // so the mic opens only for a press, a tap or BOOT.
 #ifdef CONFIG_PUFFS_ALWAYS_ON
@@ -105,7 +166,7 @@ void audio_note_toggle(void) { atomic_store(&s_req_toggle_note, true); }
 #else
 #define AMBIENT_BUILT 0
 #endif
-void audio_set_ambient(bool on) { atomic_store(&s_ambient_enabled, AMBIENT_BUILT && on); }
+void audio_set_ambient(bool on) { atomic_store(&s_ambient_enabled, AMBIENT_BUILT && on); mic_poke(); }
 bool audio_ambient_enabled(void) { return atomic_load(&s_ambient_enabled); }
 
 // The owner's choice, kept in NVS: off until they turn it on.
@@ -201,10 +262,12 @@ esp_err_t audio_init(void)
         .channel = IN_CHANNELS,
         .bits_per_sample = 16,
     };
+    s_fs = fs;   // the mics reopen with it
     // Same order as Waveshare's spectrum-analyzer demo: speaker, then mic.
     if (s_spk && esp_codec_dev_open(s_spk, &fs) == ESP_CODEC_DEV_OK) {
         esp_codec_dev_set_out_vol(s_spk, 60);
         esp_codec_dev_set_out_mute(s_spk, true);
+        s_spk_used_us = esp_timer_get_time();
     } else if (CONFIG_PUFFS_SPEAKER_OR_0) {
         ESP_LOGW(TAG, "speaker codec not available; beeps disabled");
         s_spk = NULL;
@@ -249,6 +312,7 @@ void audio_ptt_begin(void)
     s_ptt_n = 0;
     atomic_store(&s_near_reset, true);
     atomic_store(&s_ptt_on, s_ptt != NULL);
+    mic_poke();
 }
 
 bool audio_ptt_ok(void) { return s_ptt != NULL; }
@@ -294,7 +358,7 @@ void audio_set_incognito(bool on)
     s_incog = on;
     nvs_handle_t n;
     if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u8(n, "incog", on); nvs_commit(n); nvs_close(n); }
-    if (on && s_spk) esp_codec_dev_set_out_mute(s_spk, true);
+    if (on && s_spk) spk_mute(true);
     ESP_LOGI("audio", "incognito %s (saved)", on ? "on: no sound" : "off");
 }
 
@@ -406,8 +470,9 @@ void audio_speaker_on(bool on)
 #endif
     if (s_spk_held && !on) s_spk_off_us = esp_timer_get_time();
     s_spk_held = on;
+    if (on && TALK_OVER_ON) mic_poke();   // talk-over listens while it speaks
     if (!on) s_spk_sample = false;
-    esp_codec_dev_set_out_mute(s_spk, !on);
+    spk_mute(!on);
 }
 // A voice sample in Settings (17 Dec, owner: Settings went janky while one played): the speaker
 // held like an answer, but no echo canceller, since there is nothing to talk over
@@ -837,17 +902,18 @@ static void chime_task(void *arg)
     ESP_LOGI(TAG, "chimes ready in %lld ms: %s", (esp_timer_get_time() - t0) / 1000, audio_chime_name(audio_chime_style()));
     for (;;) {
         int msg;
-        if (xQueueReceive(s_chime_q, &msg, pdMS_TO_TICKS(s_click_warm_until ? 1000 : 60000)) != pdTRUE) {
+        if (xQueueReceive(s_chime_q, &msg, pdMS_TO_TICKS(s_click_warm_until || s_amp_on ? 1000 : 60000)) != pdTRUE) {
             if (s_click_warm_until && !click_warm()) {   // the Haptics app went quiet: the speaker sleeps again
                 s_click_warm_until = 0;
-                if (s_spk && !s_spk_held) esp_codec_dev_set_out_mute(s_spk, true);
+                if (s_spk && !s_spk_held) spk_mute(true);
             }
+            if (s_spk) amp_maybe_off(s_spk_held || click_warm());
             continue;
         }
         if (msg == CHIME_MSG_WARM) {
             if (s_spk && !audio_incognito()) {
                 esp_codec_dev_set_out_vol(s_spk, audio_volume());
-                esp_codec_dev_set_out_mute(s_spk, false);
+                spk_mute(false);
                 chime_silence(CLICK_LEAD_MS);   // wake it now
             }
             continue;
@@ -871,7 +937,7 @@ static void chime_task(void *arg)
         if (xQueuePeek(s_chime_q, &msg, 0) == pdTRUE) continue;   // another chime right behind it: play only that one
         if (IS_TICK(v) && audio_click_volume() == 0) continue;   // Click volume off
         esp_codec_dev_set_out_vol(s_spk, audio_volume());   // ticks: Click volume goes into the samples, in dB (17 Dec)
-        esp_codec_dev_set_out_mute(s_spk, false);
+        spk_mute(false);
         if (IS_TICK(v)) chime_silence(click_warm() ? CLICK_WARM_LEAD_MS : CLICK_LEAD_MS);
         if (!IS_TICK(v)) {   // the tick is no chime: it neither counts as one nor keeps the mic waiting
             test_note_chime(v == 4 ? 2 : (v & 1));
@@ -880,7 +946,7 @@ static void chime_task(void *arg)
         if (IS_TICK(v)) chime_play_gain(buf, n, audio_click_gain(audio_click_volume()));
         else chime_play(buf, n);
         if (IS_TICK(v)) chime_silence(20);   // end on zeros: an awake amplifier holds the last samples
-        if (!s_spk_held && !click_warm()) esp_codec_dev_set_out_mute(s_spk, true);   // never cut the voice off
+        if (!s_spk_held && !click_warm()) spk_mute(true);   // never cut the voice off
         if (!IS_TICK(v) && !uxQueueMessagesWaiting(s_chime_q)) {   // played out of the speaker
             s_chime_end_at = esp_timer_get_time() / 1000;
             s_chime_pending = false;
@@ -965,9 +1031,9 @@ void audio_beep(int freq_hz, int ms)
         int16_t v = (int16_t)(sinf(2 * M_PI * freq_hz * i / SAMPLE_RATE) * 9000 * env);
         buf[2 * i] = buf[2 * i + 1] = v;
     }
-    esp_codec_dev_set_out_mute(s_spk, false);
+    spk_mute(false);
     esp_codec_dev_write(s_spk, buf, n * 2 * sizeof(int16_t));
-    esp_codec_dev_set_out_mute(s_spk, true);
+    spk_mute(true);
     free(buf);
 }
 
@@ -1078,7 +1144,42 @@ static void capture_task(void *arg)
 
     int diag_ok = 0, diag_fail = 0, diag_zero = 0;   // mic health, logged every 5 s
     int64_t diag_at = esp_timer_get_time() + 5000000;
+    s_capture_th = xTaskGetCurrentTaskHandle();
     for (;;) {
+        // Nothing listening: the ES7210 off, nothing read (battery, 17 Dec 10:36 PM). It opens
+        // again for an ask, a note, a follow-up window, the voice playing, or a hold.
+        bool want = atomic_load(&s_ptt_on) || atomic_load(&s_session) != SESS_NONE ||
+                    atomic_load(&s_req_toggle_note) || atomic_load(&s_ambient_enabled) ||
+                    atomic_load(&s_mic_holds) || (TALK_OVER_ON && s_spk_held) || MIC_ALWAYS;
+        if (!want) {
+            if (s_mic_is_open) {
+                esp_codec_dev_close(s_mic);
+                s_mic_is_open = false;
+                s_level = s_level_ch[0] = s_level_ch[1] = -90.0f;
+                voice_run_ms = 0;
+                atomic_store(&s_voice_run_ms, 0);
+                ESP_LOGI(TAG, "mic: off (nothing listening)");
+            }
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
+            continue;
+        }
+        if (!s_mic_is_open) {
+            int64_t t0 = esp_timer_get_time();
+            if (esp_codec_dev_open(s_mic, &s_fs) != ESP_CODEC_DEV_OK) {
+                ESP_LOGE(TAG, "mic: could not reopen");
+                vTaskDelay(pdMS_TO_TICKS(100));
+                continue;
+            }
+            esp_codec_dev_set_in_gain(s_mic, CONFIG_PUFFS_MIC_GAIN_DB);
+            s_mic_is_open = true;
+            s_preroll_fill = 0;   // nothing old goes into a question
+            voice_run_ms = 0;
+            quiet_ms = 0;
+            s_mic_open_ms = (int)((esp_timer_get_time() - t0) / 1000);
+            ESP_LOGI(TAG, "mic: on in %d ms", s_mic_open_ms);
+            diag_at = esp_timer_get_time() + 5000000;
+            diag_ok = diag_fail = diag_zero = 0;
+        }
         if (esp_timer_get_time() > diag_at) {
             ESP_LOGI(TAG, "mic: %d frames read, %d failed, %d all-zero; level %.0f dBFS",
                      diag_ok, diag_fail, diag_zero, s_level);

@@ -20,6 +20,9 @@ sys_path_dir = Path(__file__).resolve().parent
 import sys
 sys.path.insert(0, str(sys_path_dir))
 from puffs_host import keychain_base
+import sys as _sys
+_sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+import puffs_sign  # noqa: E402  (signed requests to the keychain)
 
 cfg = json.loads((Path.home() / ".config/puffs/config.json").read_text())
 ap = argparse.ArgumentParser()
@@ -39,7 +42,7 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def get(path, timeout=60):
-    req = urllib.request.Request(base + path, headers={"X-Puffs-Token": token})
+    req = puffs_sign.request(base + path, token)
     t = time.time()
     with _OPENER.open(req, timeout=timeout) as r:   # no redirects: the token stays here
         return r.read(), time.time() - t

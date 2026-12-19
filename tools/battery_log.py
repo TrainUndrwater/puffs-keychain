@@ -6,6 +6,9 @@ Prints the %/hour so far after each reading. Ctrl-C to stop."""
 import argparse, json, os, time, urllib.request
 from datetime import datetime
 from pathlib import Path
+import sys as _sys
+_sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+import puffs_sign  # noqa: E402  (signed requests to the keychain)
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--host", default="10.0.4.191")
@@ -23,7 +26,7 @@ with out.open("a") as f:
     while True:
         now = datetime.now()
         try:
-            req = urllib.request.Request(f"http://{a.host}/api/status", headers={"X-Puffs-Token": token})
+            req = puffs_sign.request(f"http://{a.host}/api/status", token)
             s = json.loads(urllib.request.urlopen(req, timeout=10).read())
             pct, chg, note = s.get("battery_percent"), s.get("charging"), ""
         except Exception as e:

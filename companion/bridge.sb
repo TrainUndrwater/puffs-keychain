@@ -1,0 +1,55 @@
+;; Sandbox for the bridge itself (puffs_bridge.py; macOS sandbox-exec). Audit fix 2, 18 Dec:
+;; the bridge runs a few dozen third-party packages and a model that reads mail and web pages, so
+;; a bad package or a tricked model inside it can't read or change the rest of your home folder
+;; (sign-in files of other apps, mail, messages, keys, Desktop, the rest of Documents), plant a
+;; login item, or have another app run something for it. puffs_launch.py starts it inside this
+;; profile and fills in the params; every program the bridge runs (ffmpeg, whisper-cli, security,
+;; say, shortcuts...) inherits it. Its helpers (voice servers, camera helper) are started by the
+;; launcher instead, inside their own tighter voice.sb / camhelper.sb, because macOS can't put a
+;; sandbox inside a sandbox. Later rules win. Paths are resolved (macOS sees /private/tmp, not /tmp).
+(version 1)
+(allow default)
+
+;; Home folder: nothing, except what the bridge needs.
+(deny file-read* file-write* (subpath (param "HOME")))
+(allow file-read-metadata)          ; stat/realpath only (Python walks up its own path), never contents or listings
+(allow file-read*
+  (literal (param "HOME"))
+  (subpath (param "CODE"))          ; companion/: its own code, venvs it checks, Puffs Calendar.app (read only)
+  (literal (param "BUILD"))         ; the BUILD file beside companion/ (/health shows it)
+  (subpath (param "VENV"))          ; companion/.venv, resolved (read only)
+  (subpath (param "VENV_FACES"))    ; the helpers' venvs, resolved (an installed build links them from
+  (subpath (param "VENV_TTS"))      ;   the repo): read only, so the bridge can check them against
+  (subpath (param "VENV_VOICE"))    ;   their hash locks before anything in them may run
+  (subpath (param "CONFIG"))        ; ~/.config/puffs: settings, lists, faces, voices, sign-in pointers
+  (subpath (param "VAULT"))         ; the Puffs notes folder (~/Documents/Puffs)
+  (subpath (param "AUDIO"))         ; recordings from the keychain (audio_dir)
+  (subpath (param "MODELS"))        ; the whisper model folder (read only)
+  (subpath (param "CACHE"))         ; ~/.cache/puffs: camera clips, package audit
+  (subpath (param "ANTHROPIC"))     ; the Claude sign-in from "ant auth login" (the SDK refreshes it in place)
+  (subpath (param "FACEMODELS"))    ; ~/.insightface/models: hashes checked before the camera helper may start (read only)
+  (subpath (param "KEYCHAINS"))     ; ~/Library/Keychains: /usr/bin/security reads sign-ins from it (read only)
+  (prefix (param "LOGPREFIX")))     ; ~/Library/Logs/puffs-*: its own logs
+(allow file-write*
+  (subpath (param "CONFIG"))
+  (subpath (param "VAULT"))
+  (subpath (param "AUDIO"))
+  (subpath (param "CACHE"))
+  (subpath (param "ANTHROPIC"))     ; the Claude sign-in: the SDK refreshes it in place
+  (prefix (param "LOGPREFIX")))
+;; ...but never its own settings: config.json decides which folders this
+;; profile opens and which commands the bridge runs, so the bridge mustn't be able to change it,
+;; and the old copies of it hold tokens the bridge doesn't need.
+(deny file-write* (literal (string-append (param "CONFIG") "/config.json")))
+(deny file-read* file-write* (prefix (string-append (param "CONFIG") "/config.json.")))
+
+;; Other apps: no opening apps, files or links through Launch Services (an app opened that way
+;; runs outside this sandbox; the launcher opens Puffs Calendar and the claude:// link for it),
+;; and Apple Events only to Calendar (the osascript fallback), never Terminal or System Events.
+(deny lsopen)
+(deny appleevent-send)
+(allow appleevent-send (appleevent-destination "com.apple.iCal"))
+
+;; Network stays open: Anthropic, Google, mail servers, Open-Meteo, Sonos and the keychain on the
+;; home network. Files are what a bad package would be after; the bridge's own audit hook
+;; (puffs_paths.py) and the home-network check on its port stay on as well.

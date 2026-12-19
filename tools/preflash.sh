@@ -5,7 +5,11 @@ set -e
 cd "$(dirname "$0")/.."
 # the build folder about to be flashed keeps the chosen settings (argument; default build/mem)
 python3 tools/check_build_config.py "${1:-firmware/build/mem}"
+# ...and a fresh build folder gives the same sdkconfig (18 Dec): no setting lives only in the build folder
+python3 tools/check_regen.py "${1:-firmware/build/mem}" ${PUFFS_SECRETS:+"$PUFFS_SECRETS"}
+# the downloaded firmware components are still the ones pinned in git (audit, 18 Dec)
+python3 tools/check_fw_lock.py
 companion/.venv-voice/bin/python -I -m unittest discover -s tests/host
-(cd companion && for t in test_chat_draft test_chat_alerts test_weather_place test_seed_test_watches test_alert_buttons test_alert_context test_bridge test_tools test_retry test_handoff test_mail test_jobs test_sync test_music test_music_features test_answer_budget; do
+(cd companion && for t in test_chat_draft test_chat_alerts test_weather_place test_seed_test_watches test_alert_buttons test_alert_context test_bridge test_tools test_retry test_handoff test_mail test_jobs test_sync test_music test_music_features test_answer_budget test_paths test_mac_app test_fw_lock test_audit_fixes test_bridge_sandbox test_voice_sandbox; do
    python3 -m unittest tests.$t; done)
 echo "preflash: all passed"

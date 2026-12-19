@@ -140,7 +140,8 @@ class Session:
 
 
 class Guard:
-    def __init__(self, key: str, clock=time.time):
+    def __init__(self, key: str, clock=time.time, forgive_clock=False):
+        self.forgive_clock = forgive_clock   # home: a keychain with a wrong clock isn't an attack
         if len(key) < MIN_KEY:
             raise ValueError(f"away_key must be {MIN_KEY}+ characters")
         self.key = key
@@ -161,7 +162,7 @@ class Guard:
             if not hmac.compare_digest(got, mac_for(self.key, method, path, ts, nonce, body)):
                 return self._fail(now, "bad signature")
             if abs(now - ts) > WINDOW_S:
-                return self._fail(now, "clock off")
+                return (None, "clock off") if self.forgive_clock else self._fail(now, "clock off")
             if ts <= self._started:
                 return None, "signed before the bridge started"   # the keychain just asks again
             for n, t in list(self._seen.items()):   # forget nonces older than the window
@@ -242,9 +243,62 @@ class _SealedWriter:
         return self._raw.closed
 
 
-def away_handler(Handler, guard: Guard, log=print):
+def home_key(token: str) -> str:
+    """The key for the same lock at home, made from the sync token so the token
+    itself never crosses the Wi-Fi (firmware: seal_home_key)."""
+    if len(token or "") < 16:
+        raise ValueError("token must be 16+ characters")
+    return _h(token.encode(), "puffs-home-v2 key").hex()
+
+
+def signed_headers(token: str, method: str, url: str, body: bool = False, extra: dict | None = None) -> dict:
+    """Headers for a request from the Mac to the keychain's own /api server:
+    a single-use signature instead of the token. The body itself goes as it is."""
+    import urllib.parse
+    u = urllib.parse.urlsplit(url)
+    path = (u.path or "/") + ("?" + u.query if u.query else "")
+    if len(token or "") < 16:   # no key can be made from it; the keychain refuses such a token anyway
+        return {**(extra or {}), "X-Puffs-Token": token or ""}
+    ts, nonce = int(time.time()), os.urandom(16).hex()
+    h = {**(extra or {}),
+         "X-Puffs-Auth": f"v2 {ts} {nonce} {mac_for(home_key(token), method, path, ts, nonce, body)}"}
+    if not token_stays_home():
+        h["X-Puffs-Token"] = token   # for a keychain not yet flashed with a build that reads signatures
+    return h
+
+
+_stays: bool | None = None
+
+
+def token_stays_home(path=None) -> bool:
+    """True once config.json says "home_link": "sealed": from then on the Mac
+    never sends the plain token to the keychain. Until then it goes along with
+    the signature, as before, so an older keychain build keeps working."""
+    global _stays
+    if _stays is None or path is not None:
+        import json
+        from pathlib import Path
+        try:
+            cfg = json.loads(Path(path or "~/.config/puffs/config.json").expanduser().read_text())
+            _stays = cfg.get("home_link") == "sealed"
+        except (OSError, ValueError):
+            _stays = False
+    return _stays
+
+
+def home_handler(Handler, guard: Guard, plain_token="home", on_ok=None, on_clock_off=None, log=print):
+    """The bridge handler for the home port: the keychain's requests arrive
+    signed and sealed like away ones (with the home key). A request with the
+    plain token is still served: from this Mac always, from the home network
+    unless plain_token is "mac"."""
+    return away_handler(Handler, guard, log, home={"plain_token": plain_token, "on_ok": on_ok,
+                                                   "on_clock_off": on_clock_off})
+
+
+def away_handler(Handler, guard: Guard, log=print, home: dict | None = None):
     """The normal bridge handler behind the second lock: signed requests only,
-    sealed bodies both ways, and no Mac-only routes."""
+    sealed bodies both ways, and no Mac-only routes. (home: see home_handler.)"""
+    where = "home" if home else "away"
 
     class AwayHandler(Handler):
         _session: Session | None = None
@@ -253,7 +307,12 @@ def away_handler(Handler, guard: Guard, log=print):
         _mode = "close"
         _length = 0
 
-        def _authorized(self) -> bool:   # never the home token, never remembers an IP
+        def _authorized(self) -> bool:   # away: never the home token, never remembers an IP
+            self._session = self._sealed_upload = None
+            if home and self.headers.get("X-Puffs-Auth") is None:
+                if home["plain_token"] == "mac" and self.client_address[0] not in ("127.0.0.1", "::1"):
+                    return False
+                return super()._authorized()
             chunked = "chunked" in self.headers.get("Transfer-Encoding", "").lower()
             raw_len = (self.headers.get("Content-Length") or "0").strip()
             n = int(raw_len) if raw_len.isdigit() else -1
@@ -274,9 +333,13 @@ def away_handler(Handler, guard: Guard, log=print):
                     self.headers.replace_header("Content-Length", str(len(plain)))
             if not session:
                 if why != "locked":
-                    log(f"away: refused {self.command} {self.path.partition('?')[0]} ({why})")
+                    log(f"{where}: refused {self.command} {self.path.partition('?')[0]} ({why})")
+                if home and why == "clock off" and home["on_clock_off"]:
+                    home["on_clock_off"](self.client_address[0])
                 return False
             self._session = session
+            if home and home["on_ok"]:
+                home["on_ok"](self.client_address[0])
             if chunked:
                 self._sealed_upload = session.opener()
             return True
@@ -301,7 +364,7 @@ def away_handler(Handler, guard: Guard, log=print):
 
             got = super()._read_body(opened)
             if got is None or bad or not opener.complete:
-                log(f"away: dropped a question ({bad[0] if bad else 'cut short'})")
+                log(f"{where}: dropped a question ({bad[0] if bad else 'cut short'})")
                 return None
             return bytes(plain)
 
@@ -342,7 +405,7 @@ def away_handler(Handler, guard: Guard, log=print):
             super().finish()
 
         def do_POST(self):
-            if self.path == "/task":   # Mac jobs report here locally, never from outside
+            if self.path == "/task" and not home:   # Mac jobs report here locally, never from outside
                 self.close_connection = True   # its body is never read
                 return self._reply(404, b"not found")
             return super().do_POST()
@@ -351,6 +414,21 @@ def away_handler(Handler, guard: Guard, log=print):
             pass
 
     return AwayHandler
+
+
+def start_home(cfg: dict, Handler, on_ok=None, on_clock_off=None, log=print):
+    """The handler class for the home port. Falls back to the plain handler
+    (token only) when the token is too short or 'cryptography' is missing."""
+    try:
+        _aesgcm(bytes(32))
+        guard = Guard(home_key(cfg.get("token") or ""), forgive_clock=True)
+    except (ImportError, ValueError) as e:
+        log(f"home: signed requests off ({e}); plain token only")
+        return Handler
+    mode = "mac" if cfg.get("home_link") == "sealed" else "home"
+    log("home: signed and sealed requests" + (" only; the plain token works from this Mac alone" if mode == "mac"
+                                             else "; the plain token is still taken on the home network"))
+    return home_handler(Handler, guard, mode, on_ok, on_clock_off, log)
 
 
 class LoopbackServer(http.server.ThreadingHTTPServer):
@@ -380,6 +458,9 @@ def start(cfg: dict, Handler, log=print) -> LoopbackServer | None:
     """Starts the away port when an away key is set; else does nothing."""
     key = cfg.get("away_key") or ""
     if not key:
+        return None
+    if not cfg.get("away", True):   # switched off in the Mac app; the key stays in config.json
+        log("away: switched off (\"away\": false in config.json)")
         return None
     if len(key) < MIN_KEY:
         log(f"away: away_key is shorter than {MIN_KEY} characters; away port off")

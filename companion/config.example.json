@@ -17,6 +17,7 @@
   "claude_bin": "claude",
   "voice": "",
   "tts": "say",
+  "bridge_sandbox": true,
   "bridge_port": 8765,
   "memory_minutes": 15,
   "tools": true,

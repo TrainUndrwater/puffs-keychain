@@ -160,6 +160,10 @@ static const hx_event_t E_MUSIC_UP[] = {
 static const hx_event_t E_MUSIC_DOWN[] = {
     { HX_CONTINUOUS, 100, 75, 0, 45, 0, 10, NULL, 0, NULL, 0 },
     T(91, 70, 100), T(75, 60, 155), T(59, 50, 205), T(43, 40, 250) };
+// Thinking (owner, 17 Dec 5:51 PM: back, in chat and on home): a faint, soft broken heartbeat
+static const hx_event_t E_THINKING[] = { T(30, 15, 0), T(22, 15, 150) };
+// Text (5:51 PM: "tap any time a blob of text is displayed"): Selection, lighter
+static const hx_event_t E_TEXT[]     = { T(25, 90, 0) };
 #undef T
 
 #define P(name_, snd_, ev_) { name_, snd_, sizeof(ev_) / sizeof(ev_[0]), ev_ }
@@ -178,6 +182,8 @@ static const hx_pattern_t NAMED[] = {
     P("purr", HX_SOUND_NONE, E_PURR),
     P("music.up", HX_SOUND_NONE, E_MUSIC_UP),
     P("music.down", HX_SOUND_NONE, E_MUSIC_DOWN),
+    P("thinking", HX_SOUND_NONE, E_THINKING),
+    P("text", HX_SOUND_NONE, E_TEXT),
 };
 #undef P
 

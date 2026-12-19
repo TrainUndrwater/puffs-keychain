@@ -31,6 +31,7 @@ import email.utils
 import json
 import re
 import threading
+import puffs_budget
 import time
 from pathlib import Path
 
@@ -253,6 +254,10 @@ def read_todo(files) -> list[dict]:
     return []
 
 
+class OverBudget(Exception):
+    """The month's money is used up (puffs_budget): no call to Claude was made."""
+
+
 class Watcher:
     def __init__(self, cfg: dict, tools=None):
         self.cfg = cfg
@@ -267,6 +272,7 @@ class Watcher:
         except (OSError, ValueError):
             pass
         self._wake = threading.Event()
+        self.camera_mute = None   # puffs_cameras sets it: "Stop watching" on a camera alert
 
     # -------------------------------------------------------------- plumbing
     def _save(self) -> None:
@@ -282,11 +288,19 @@ class Watcher:
             self.tools = puffs_tools.Tools(self.cfg, lambda what, result: None)
         return self.tools
 
-    def _claude(self, system: str, user: str, max_tokens: int = 1500) -> str:
+    def _claude(self, system: str, user: str, max_tokens: int = 1500, background: bool = False) -> str:
+        """background = the sorting Puffs does on its own (new mail, watch matching): it stops with
+        the month's money for extras, and runs on Haiku (owner, 18 Dec 10:29 AM, to fit $5 a month;
+        "watch_model" in config.json changes it, "" = the talk model)."""
         import anthropic
+        budget = getattr(self, "budget", None)
+        if budget is not None and not budget.has_money("mail_sort" if background else "asks"):
+            raise OverBudget()
+        model = (background and self.cfg.get("watch_model", "claude-haiku-5-5")) or self.cfg.get("api_model") or "claude-sonnet-5-5"
         client = anthropic.Anthropic()
-        resp = client.messages.create(model=self.cfg.get("api_model") or "claude-sonnet-5-5", max_tokens=max_tokens,
+        resp = client.messages.create(model=model, max_tokens=max_tokens,
                                       system=system, messages=[{"role": "user", "content": user}])
+        puffs_budget.note(resp)
         return "".join(b.text for b in resp.content if b.type == "text").strip()
 
     def start(self) -> None:
@@ -367,7 +381,7 @@ class Watcher:
             else:
                 rows.append({"key": n["key"], "kind": "to-do", "text": n["text"]})
         try:
-            out = self._claude(CLASSIFY, json.dumps(rows, ensure_ascii=False))
+            out = self._claude(CLASSIFY, json.dumps(rows, ensure_ascii=False), background=True)
             out = out[out.find("{"): out.rfind("}") + 1]
             return json.loads(out).get("items", [])
         except Exception as e:
@@ -411,6 +425,12 @@ class Watcher:
                 self.state["items"] = [i for i in self.state["items"] if i["id"] != iid]
                 self._save()
                 return "Okay, marked done."
+            if w == "stop watching" and it.get("camera"):   # a camera alert: quiet cameras for an hour
+                self.state["items"] = [i for i in self.state["items"] if not i.get("camera")]
+                self._save()
+                if self.camera_mute:
+                    self.camera_mute()
+                return "Okay, no camera alerts for an hour."
             if w == "stop watching":
                 wid = it.get("watch", "")
                 self.state["items"] = [i for i in self.state["items"] if i["id"] != iid]
@@ -424,8 +444,12 @@ class Watcher:
             now = time.time()
             items = [{"id": i["id"], "title": i["title"], "source": i["source"], "question": i["question"],
                       "to": i["to_name"], "age_min": int((now - i["ts"]) / 60),
-                      "kind": "hit" if i.get("watch") and not i.get("to_addr") else "", "type": self.alert_type(i)}
-                     for i in self.state["items"] if i.get("snooze_until", 0) <= now and not i.get("chat_draft")]
+                      "at": int(i["ts"]),   # the exact time, for the card (age_min alone drifted a minute, 18 Dec)
+                      "kind": "hit" if i.get("watch") and not i.get("to_addr") else "", "type": self.alert_type(i),
+                      **({"camera": i["camera"]} if i.get("camera") else {})}
+                     # newest first (owner, 18 Dec 7:50 AM: new alerts at the top of the stack)
+                     for i in sorted(self.state["items"], key=lambda i: -i.get("ts", 0))
+                     if i.get("snooze_until", 0) <= now and not i.get("chat_draft")]
             watches = [{"id": w["id"], "title": w["title"], "line": self._w_short(w), "status": self.watch_line(w["id"]),
                         "paused": w["status"] == "paused"}
                        for w in self.state["watches"] if w["status"] in ("active", "paused")]
@@ -754,6 +778,42 @@ class Watcher:
                          f"{', until ' + w['until'] if w['until'] else ''}): {w.get('latest') or 'nothing yet'}")
         return "Your watches (ids for confirm/cancel/stop_watch): " + "; ".join(parts)
 
+    def add_camera_alert(self, eid: str, where: str, line: str, clip: bool = False, sub: str = "", place: str = "",
+                         at: float | None = None) -> None:
+        """A camera saw something worth telling you (puffs_cameras): it joins Waiting on you
+        as a "watch" alert (Stop watching / Got it), newest camera alert per camera only.
+        The card (owner, 18 Dec 7:08 AM, camera-card-v2.png): what happened, then where."""
+        with self.lock:
+            src = _short(place or where, 24) or "Camera"   # "Carport", not "1. Carport camera"
+            self.state["items"] = [i for i in self.state["items"]
+                                   if not (i.get("camera") and i.get("camera_where", i["source"]) == where)]
+            self.state["items"].append({
+                "id": f"{eid}"[:20], "key": f"camera:{eid}", "source": src, "title": _short(line, 40),
+                "question": _short(sub or line, 160), "to_name": "", "to_addr": "", "subject": "", "context": "",
+                "account": "", "ts": at or time.time(),   # at: Nest's own event time, the time the card shows
+                "watch": "camera", "camera": eid, "clip": clip, "camera_where": where})
+            self._save()
+        log(f"camera alert: {where}: {line}")
+
+    def remove_camera_alert(self, eid: str) -> None:
+        """An alert sent early (Google's words) that turned out to be skipped (family, muted, nothing)."""
+        with self.lock:
+            n = len(self.state["items"])
+            self.state["items"] = [i for i in self.state["items"] if i.get("camera") != eid]
+            if len(self.state["items"]) != n:
+                self._save()
+
+    def add_notice(self, key: str, source: str, title: str, sub: str) -> None:
+        """A plain note from the Mac itself (e.g. the weekly package check): one per key, newest wins."""
+        with self.lock:
+            self.state["items"] = [i for i in self.state["items"] if i.get("key") != f"notice:{key}"]
+            self.state["items"].append({
+                "id": f"n{int(time.time()) % 10**8}", "key": f"notice:{key}", "source": _short(source, 24),
+                "title": _short(title, 40), "question": _short(sub, 160), "to_name": "", "to_addr": "", "subject": "",
+                "context": "", "account": "", "ts": time.time(), "watch": "notice"})
+            self._save()
+        log(f"notice: {source}: {title}")
+
     def _add_hit(self, w: dict, key: str, title: str, question: str, source: str, context: str,
                  to_name: str = "", to_addr: str = "", subject: str = "", account: str = "", action: str = "") -> None:
         """A watch found something: it joins Waiting on you (lock held)."""
@@ -793,7 +853,7 @@ class Watcher:
                 rows.append({"key": n["key"], "kind": "to-do", "text": n["text"]})
         try:
             out = self._claude(MATCH, json.dumps({"watches": [{"id": w["id"], "source": w["source"], "what": w["what"]}
-                                                              for w in ws], "items": rows}, ensure_ascii=False), 800)
+                                                              for w in ws], "items": rows}, ensure_ascii=False), 800, background=True)
             matches = json.loads(out[out.find("{"): out.rfind("}") + 1]).get("matches", [])
         except Exception as e:
             log(f"watch matching failed: {e.__class__.__name__}")
@@ -811,6 +871,9 @@ class Watcher:
                    and not w["id"].startswith("test")
                    and now - w.get("last_run", 0) >= WATCH_EVERY.get(w["every"], 1440) * 60 - 120]
         for w in due:
+            budget = getattr(self, "budget", None)   # the day's ceiling (puffs_budget; audit, 18 Dec)
+            if budget is not None and not budget.take("web_checks"):
+                break   # the rest wait for tomorrow; mail and to-do checks carry on
             try:
                 res = self._web_check(w)
             except Exception as e:
@@ -846,6 +909,7 @@ class Watcher:
         for _ in range(4):
             resp = client.messages.create(model=self.cfg.get("api_model") or "claude-sonnet-5-5", max_tokens=1200,
                                           system=WEB_CHECK, messages=msgs, tools=tools)
+            puffs_budget.note(resp)
             if resp.stop_reason == "pause_turn":
                 msgs.append({"role": "assistant", "content": resp.content})
                 continue
@@ -877,6 +941,7 @@ class Watcher:
                                                   max_tokens=800, messages=msgs, tools=defs,
                                                   system="Do the one step with the tools. Never buy, order, pay or "
                                                          "send anything. Reply with one short line when done.")
+                    puffs_budget.note(resp)
                     msgs.append({"role": "assistant", "content": resp.content})
                     calls = [b for b in resp.content if b.type == "tool_use"]
                     if not calls:

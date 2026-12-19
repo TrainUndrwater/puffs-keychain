@@ -49,6 +49,7 @@ import puffs_sync  # noqa: E402  (shared config + whisper helpers)
 import puffs_tools  # noqa: E402  (vault, lists, drafts, calendar)
 import puffs_forecast  # noqa: E402  (Open-Meteo: current, 24 h, 5 days)
 import puffs_sonos  # noqa: E402  (the Music app: Sonos on the home network)
+import puffs_helpers  # noqa: E402  (voice servers and camera helper, each in its own sandbox)
 from puffs_sync import log  # noqa: E402
 
 BRIDGE_DEFAULTS = {
@@ -87,6 +88,11 @@ BRIDGE_DEFAULTS = {
     "sonos_hosts": [],
     "sonos_room": "",
     "sonos_event_port": 0,         # 0: any free port, for the speakers' "now playing" events
+    # most paid things a day (puffs_budget.py; 0 = no limit): voice asks, Mac jobs, web-watch checks
+    "home_link": "both",   # "sealed": the plain token works from this Mac only (after the keychain is flashed)
+    "daily_limits": {"asks": 400, "jobs": 2, "web_checks": 8},
+    "watch_model": "claude-haiku-5-5",   # the mail and to-do sort (owner, 18 Dec: cheaper, to fit $5 a month)
+    "monthly_usd": 5,   # estimated Claude spend a month; asks stop there, jobs and web watches at 60% of it
     **puffs_tools.TOOL_DEFAULTS,
 }
 SAMPLE_RATE = 16000
@@ -312,6 +318,38 @@ DISALLOWED_TOOLS = ",".join([
 ])
 
 
+def spent_this_month():
+    """[about what Claude has cost this month, the limit], for the Mac app. None before the count exists."""
+    import puffs_budget
+    b = puffs_budget.ACTIVE
+    return [b.spent(), b.monthly_usd] if b else None
+
+
+_clock_fixed = 0.0
+
+
+def fix_keychain_clock(cfg: dict, ip: str) -> None:
+    """A keychain whose clock is off signs requests the bridge can't accept.
+    Set its clock (a signed request; at most once a minute) and let it ask again."""
+    global _clock_fixed
+    if time.time() - _clock_fixed < 60 or not ip or ip.startswith("127."):
+        return
+    _clock_fixed = time.time()
+
+    def go():
+        try:
+            import puffs_away
+            import puffs_sync
+            url = f"http://{ip}/api/time?epoch={int(time.time())}"
+            req = urllib.request.Request(url, data=b"", method="POST",
+                                         headers=puffs_away.signed_headers(cfg["token"], "POST", url))
+            puffs_sync._NO_REDIRECT.open(req, timeout=4).read()
+            log("home: the keychain's clock was off; set it")
+        except (OSError, ImportError, ValueError) as e:
+            log(f"home: couldn't set the keychain's clock: {e}")
+    threading.Thread(target=go, daemon=True, name="clock-fix").start()
+
+
 class HomeOnlyServer(http.server.ThreadingHTTPServer):
     """Answers only the Mac itself and the home network: the subnet set as
     home_subnet in config.json (e.g. "10.0.4.0/24"), else the /24 the
@@ -392,15 +430,19 @@ def set_voice(v: str) -> None:
     tmp.write_text(json.dumps({"voice": v}))
     tmp.replace(VOICE_FILE)
 _board_ip = ""
+_board_seen = 0.0   # when the keychain last checked in (time.time())
 
 
 def remember_board_ip(ip: str) -> None:
     """The keychain's address changes when the router hands out a new one:
     note it each time the keychain checks in, so the Mac tools can fall back
     to it when puffs.local doesn't resolve. Never hardcoded."""
-    global _board_ip
-    if not ip or ip == _board_ip or ip.startswith("127.") or ip == "::1":
+    global _board_ip, _board_seen
+    if not ip or ip.startswith("127.") or ip == "::1":
         return   # the Mac itself (tests, local tools) is not the keychain
+    _board_seen = time.time()   # the Mac app's "Keychain: seen 12 s ago"
+    if ip == _board_ip:
+        return
     _board_ip = ip
     try:
         BOARD_IP_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -493,6 +535,8 @@ def device_text(text: str | None) -> str | None:
 
 
 MUSIC_GET = ("/music", "/music/recents", "/music/rooms", "/music/art")
+CAMERA_GET = ("/camera", "/camera/clip", "/camera/frame", "/camera/app", "/camera/pending")
+CAMERA_POST = ("/camera/mute", "/camera/pause", "/camera/settings")
 MUSIC_POST = ("/music/act", "/music/play", "/music/room")
 
 
@@ -729,6 +773,12 @@ class Brain:
         if self._fresh():
             self.session_id, self.history = None, []
         self.last = time.time()
+        budget = getattr(self, "budget", None)   # the day's ceiling (puffs_budget; audit, 18 Dec)
+        if budget is not None and not budget.take("asks"):
+            import puffs_budget
+            yield "result", {"state": "idle", "show": "Done for today", "done": True, "tone": "calm"}
+            yield "say", puffs_budget.DONE_FOR_TODAY
+            return
         if self.cfg["brain"] == "api":
             yield from self._api_stream(text)
             return
@@ -825,7 +875,10 @@ class Brain:
                   "draft_email": "Writing your draft.",
                   "draft_read": "Checking your drafts.",   # owner, 11 Dec: "look at my draft" timed out at 5 s   # a long email takes a while to write (owner, 11 Dec)
                   "calendar": "Checking your calendar.", "web_search": "Looking that up.",
-                  "web_fetch": "Looking that up."}
+                  "web_fetch": "Looking that up.",
+                  # notes: quick from memory now, but Claude's own round before it can use up the 5 s
+                  # (owner, 17 Dec 5:50 PM: "took too long" at the notes search)
+                  "vault_search": "Checking your notes.", "vault_read": "Checking your notes."}
     @classmethod
     def budget_for(cls, line: str) -> float:
         """Seconds to wait once Puffs has said what it's checking (mail and drafts get the most)."""
@@ -896,6 +949,11 @@ class Brain:
             kept.append(m)
         self.history = kept
 
+    @staticmethod
+    def _note_cost(resp) -> None:   # the month's dollar count (puffs_budget)
+        import puffs_budget
+        puffs_budget.note(resp)
+
     def _api_turn(self, client, text: str):
         tools = self.tools.definitions() if self.tools else []
         profile = ""
@@ -963,10 +1021,16 @@ class Brain:
         sent_result = False
         checking = False   # a "Checking your mail." line went out: the longer budget
         tool_rounds = 0
+        read_strangers = False   # this turn has read mail or the web: saving tools are put away (audit, 18 Dec)
+        all_tools = tools
         for step in range(self.MAX_STEPS):
             if not st["said"] and time.time() > st["deadline"]:
                 raise TookTooLong(f"{time.time() - t0:.1f}s (before round {step + 1})")
             reader = ReplyReader()
+            if read_strangers and all_tools:
+                tools = [d for d in all_tools if d.get("name") not in puffs_tools.HELD_AFTER_READING]
+                if not any(b.get("text") == puffs_tools.HELD_NOTE for b in system):
+                    system = system + [{"type": "text", "text": puffs_tools.HELD_NOTE}]
             kwargs = dict(model=self.cfg["api_model"], max_tokens=2000, system=system, messages=self.history,
                           output_config={"effort": "low",           # quick answers for voice
                                          "format": {"type": "json_schema", "schema": REPLY_SCHEMA}},
@@ -980,7 +1044,9 @@ class Brain:
                 with client.beta.messages.stream(**kwargs) as stream:
                     for event in stream:
                         yield "event", event
-                    yield "final", stream.get_final_message()
+                    done = stream.get_final_message()
+                    self._note_cost(done)
+                    yield "final", done
             final = None
             for what, event in self._timed(stream_round, st, f"waiting for Claude, round {step + 1}"):
                     if what == "final":
@@ -1011,6 +1077,8 @@ class Brain:
                 yield "say", "Sorry, I can't help with that one."
                 return
             self.history.append({"role": "assistant", "content": final.content})
+            if any(puffs_tools.is_web_block(b) for b in final.content):
+                read_strangers = True
             if final.stop_reason == "pause_turn":       # a long web search: let the server carry on
                 continue
             calls = [b for b in final.content if b.type == "tool_use"]
@@ -1019,12 +1087,28 @@ class Brain:
                 tool_rounds += 1   # two rounds (say a mail search, then reading one), then it answers
                 if any(c.name in ("vault_search", "vault_read") for c in calls):
                     tool_rounds = max(tool_rounds, self.MAX_TOOL_ROUNDS - 1 + self.MAX_VAULT_ROUNDS)   # one note lookup, then answer
+                # in the order Claude wrote them: a save that comes after web results in the same
+                # reply is held too (the search runs on Anthropic's side, mid-reply)
+                held = set()
+                seen = read_strangers
+                for b in final.content:
+                    if puffs_tools.is_web_block(b):
+                        seen = True
+                    elif b.type == "tool_use" and seen and b.name in puffs_tools.HELD_AFTER_READING:
+                        held.add(b.id)
                 for c in calls:
+                    if c.id in held:
+                        log(f"tool {c.name}: held (this turn read mail or the web)")
+                        results.append({"type": "tool_result", "tool_use_id": c.id, "is_error": True,
+                                        "content": "Not saved. " + puffs_tools.HELD_NOTE})
+                        continue
                     def run_tool(c=c):
                         yield self.tools.run(c.name, c.input)
                     out, err = next(iter(self._timed(run_tool, st, f"tool {c.name}")))
                     log(f"tool {c.name}: {'error: ' if err else ''}{out[:80]!r} ({time.time() - t0:.1f}s)")
                     results.append({"type": "tool_result", "tool_use_id": c.id, "content": out, "is_error": err})
+                if seen or any(c.name in puffs_tools.READS_STRANGERS for c in calls):
+                    read_strangers = True
                 self.history.append({"role": "user", "content": results})
                 if not st["said"] and not checking:
                     # the Mac's own quick tools (notes, lists) answered: Claude gets its 5 s to start
@@ -1067,6 +1151,7 @@ class Brain:
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",                      # retried on another model if declined
         )
+        self._note_cost(resp)
         if resp.stop_reason == "refusal":
             self.history.pop()
             return "Sorry, I can't help with that one."
@@ -1240,6 +1325,10 @@ def clean_wav(pcm: bytes) -> bytes:
             b"data" + struct.pack("<I", n) + pcm)
 
 
+# voice_argv lives in puffs_helpers (the launcher, outside the bridge's sandbox, uses it too)
+voice_argv = puffs_helpers.voice_argv
+
+
 def start_kokoro(cfg: dict) -> None:
     """Start kokoro_server.py (in .venv-tts) beside the bridge if it isn't up yet."""
     url = cfg.get("kokoro_url") or "http://127.0.0.1:8766/tts"
@@ -1255,9 +1344,15 @@ def start_kokoro(cfg: dict) -> None:
     if not py.exists():
         log("kokoro: companion/.venv-tts missing; using the Mac voice")
         return
-    subprocess.Popen([str(py), "-I", str(here / "kokoro_server.py")], cwd=str(here),
-                     env={**os.environ, "HF_HUB_OFFLINE": "1"},
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=False)
+    argv = voice_argv(py, here / "kokoro_server.py", Path("~/.cache/huggingface").expanduser())
+    if argv is None:
+        log("kokoro: no sandbox (voice.sb or sandbox-exec missing); using the Mac voice")
+        return
+    try:   # through the launcher when the bridge is in its own sandbox (puffs_helpers.py)
+        puffs_helpers.popen("kokoro")
+    except (OSError, ValueError) as e:
+        log(f"kokoro: didn't start ({e}); using the Mac voice")
+        return
     log("kokoro: starting the voice server (about 10 s; the Mac voice fills in meanwhile)")
 
 
@@ -1277,12 +1372,18 @@ def start_chatterbox(cfg: dict) -> None:
         log("chatterbox: companion/.venv-voice missing; using Kokoro")
         return
     port = urllib.parse.urlsplit(url).port or 8768
-    subprocess.Popen([str(py), "-I", str(here / "chatterbox_server.py"), "--port", str(port),
-                      "--idle", str(cfg.get("chatterbox_idle_minutes", 10)),
-                      "--eq", str(cfg.get("speaker_eq", "pui")),
-                      "--eq-gains", json.dumps(cfg.get("speaker_eq_gains") or {})], cwd=str(here),
-                     env={**os.environ, "HF_HUB_OFFLINE": "1"},
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=False)
+    argv = voice_argv(py, here / "chatterbox_server.py", Path("~/Puffs/voice-models").expanduser())
+    if argv is None:
+        log("chatterbox: no sandbox (voice.sb or sandbox-exec missing); using Kokoro")
+        return
+    try:   # through the launcher when the bridge is in its own sandbox (puffs_helpers.py)
+        puffs_helpers.popen("chatterbox", ["--port", str(port),
+                                           "--idle", str(cfg.get("chatterbox_idle_minutes", 10)),
+                                           "--eq", str(cfg.get("speaker_eq", "pui")),
+                                           "--eq-gains", json.dumps(cfg.get("speaker_eq_gains") or {})])
+    except (OSError, ValueError) as e:
+        log(f"chatterbox: didn't start ({e}); using Kokoro")
+        return
     log("chatterbox: starting the voice server (Kokoro fills in while it loads)")
 
 
@@ -1561,8 +1662,23 @@ class LiveCaption:
 
 # ------------------------------------------------------------------ server
 
+def features(cfg: dict, watcher=None, sonos=None, cameras=None) -> dict:
+    """What this running bridge has switched on, for the Mac app (18 Dec). Cheap:
+    no network calls, only what the bridge already holds."""
+    cam = None
+    if cameras is not None:
+        cam = {"count": len(getattr(getattr(cameras, "google", None), "_names", {}) or {}),
+               "paused_min": max(0, int((getattr(cameras, "muted_until", 0) - time.time()) / 60))}
+    return {"cameras": cam,
+            "watch": watcher is not None,
+            "sonos": {"rooms": len(getattr(sonos, "zones", None) or [])} if sonos is not None else None,
+            "long_jobs": bool(cfg.get("long_jobs", True)) and cfg.get("brain") == "api" and bool(cfg.get("tools")),
+            "away": bool(cfg.get("away_key")) and bool(cfg.get("away", True)),
+            "tts": cfg.get("tts", "say")}
+
+
 def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Weather | None = None,
-                 live: LiveCaption | None = None, watcher=None, sonos=None):
+                 live: LiveCaption | None = None, watcher=None, sonos=None, cameras=None):
     lock = threading.Lock()   # one question at a time
     jobs = jobs or Jobs()
     live = live or LiveCaption(cfg)
@@ -1599,8 +1715,13 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                                    "application/json")
             if path == "/health" and self.client_address[0] in ("127.0.0.1", "::1"):   # bridge.sh, the single-instance check
                 return self._reply(200, json.dumps({"ok": True, "pid": os.getpid(),
-                                                    "up_s": round(time.time() - STARTED)}).encode(), "application/json")
-            if path not in ("/status", "/partial", "/voices", "/watch", "/watch/say") + MUSIC_GET:
+                                                    "up_s": round(time.time() - STARTED),
+                                                    "month_usd": spent_this_month(),
+                                                    "build": build_line(),
+                                                    "keychain_s": round(time.time() - _board_seen) if _board_seen else -1,
+                                                    "features": features(cfg, watcher, sonos, cameras)}).encode(),
+                                   "application/json")
+            if path not in ("/status", "/partial", "/voices", "/watch", "/watch/say") + MUSIC_GET + CAMERA_GET:
                 return self._reply(404, b"not found")
             if not self._authorized():
                 return self._reply(401, b"bad token")
@@ -1608,6 +1729,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 return self._music("GET", path, urllib.parse.parse_qs(query))
             if path.startswith("/watch"):
                 return self._watch("GET", path, urllib.parse.parse_qs(query))
+            if path.startswith("/camera"):
+                return self._camera(path, urllib.parse.parse_qs(query))
             if path == "/voices":
                 body = {"current": current_voice(), "voices": [{"id": i, "name": n} for i, n, _ in VOICES]}
                 return self._reply(200, json.dumps(body).encode(), "application/json")
@@ -1639,6 +1762,11 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     return self._reply(401, b"bad token")
                 path, _, query = self.path.partition("?")
                 return self._watch("POST", path, urllib.parse.parse_qs(query))
+            if self.path.partition("?")[0] in CAMERA_POST:
+                if not self._authorized():
+                    return self._reply(401, b"bad token")
+                path, _, query = self.path.partition("?")
+                return self._camera(path, urllib.parse.parse_qs(query))
             if self.path.partition("?")[0] in MUSIC_POST:
                 if not self._authorized():
                     return self._reply(401, b"bad token")
@@ -1739,6 +1867,75 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             except puffs_sonos.SonosError as e:
                 log(f"music: {e}")   # the details stay here; the glass gets a plain line
                 return js({"ok": False, "error": puffs_sonos.friendly(e, path, arg("a"), sonos.room_name())})
+
+        # ------------------------------------------------ cameras (puffs_cameras)
+        def _camera(self, path: str, q: dict):
+            """Google Home camera alerts: the list, and each clip made once on the Mac
+            (H.264 for the pals' decoder, or RGB565 frames like album art)."""
+            if cameras is None:
+                return self._reply(404, b"cameras are off")
+            eid = (q.get("id") or [""])[0][:20]
+
+            def num(k, d=0):
+                try:
+                    return int((q.get(k) or [d])[0])
+                except ValueError:
+                    return None
+            if path == "/camera/pending":   # a resting keychain's 5-minute check (Wi-Fi off while it rests)
+                return self._reply(200, json.dumps(cameras.pending()).encode(), "application/json")
+            if path == "/camera/app":
+                out = cameras.overview()
+                for c in out["cameras"]:
+                    c["name"] = device_text(c["name"]) or ""
+                for e in out["today"]:
+                    e["line"], e["where"] = device_text(e["line"]) or "", device_text(e["where"]) or ""
+                return self._reply(200, json.dumps(out).encode(), "application/json")
+            if path == "/camera/mute":
+                i, m = num("i", -1), num("min", 60)
+                ok = i is not None and m is not None and cameras.set_mute(i, m)
+                return self._reply(200 if ok else 400, b"{}" if ok else b"bad camera")
+            if path == "/camera/pause":
+                m = num("min", 60)
+                if m is None:
+                    return self._reply(400, b"bad minutes")
+                cameras.pause(m)
+                return self._reply(200, b"{}")
+            if path == "/camera/settings":
+                ok = cameras.set_setting((q.get("k") or [""])[0], (q.get("on") or ["0"])[0] == "1")
+                return self._reply(200 if ok else 400, b"{}" if ok else b"bad setting")
+            if path == "/camera/frame" and (q.get("s") or [""])[0] == "tile":
+                data = cameras.tile(eid)
+                return self._reply(200, data, "application/octet-stream") if data else self._reply(404, b"no picture")
+            if path == "/camera/clip":
+                data = cameras.clip(eid)
+                return self._reply(200, data, "application/octet-stream") if data else self._reply(404, b"no clip")
+            if path == "/camera/frame" and (q.get("s") or [""])[0] == "thumb":
+                i = (q.get("i") or [""])[0]
+                data = cameras.thumb(eid, int(i) if i.isdigit() else None)
+                if not data:
+                    return self._reply(404, b"no picture")
+                n = str(int((len(data) // 2) ** 0.5))
+                return self._reply(200, data, "application/octet-stream", {"X-Width": n, "X-Height": n})
+            if path == "/camera/frame":
+                try:
+                    i = int((q.get("i") or ["0"])[0] or 0)
+                except ValueError:
+                    return self._reply(400, b"bad frame number")
+                if (q.get("f") or [""])[0] == "still":   # the alert's one sharp picture, 352 px (18 Dec 5:21 PM)
+                    data = cameras.still_jpg(eid)
+                    return self._reply(200, data, "image/jpeg") if data else self._reply(404, b"no picture yet")
+                if (q.get("f") or [""])[0] == "jpg":   # the keychain decodes it (a raw frame is 8x the bytes)
+                    data = cameras.frame_jpg(eid, i)
+                    return self._reply(200, data, "image/jpeg") if data else self._reply(404, b"no frame")
+                data = cameras.frame(eid, i)
+                if not data:
+                    return self._reply(404, b"no frame")
+                n = str(cameras.size)
+                return self._reply(200, data, "application/octet-stream", {"X-Width": n, "X-Height": n})
+            out = cameras.latest()
+            for e in out["events"]:
+                e["line"], e["where"] = device_text(e["line"]) or "", device_text(e["where"]) or ""
+            return self._reply(200, json.dumps(out).encode(), "application/json")
 
         # ------------------------------------------------ watching (puffs_watch)
         def _watch(self, method: str, path: str, q: dict):
@@ -2042,6 +2239,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     if about and not typed and watcher:   # asked by voice about one alert: that alert is the context
                         said = f"{question} {watcher.about_alert(about)}"
                     quick = watcher.tap(about, question) if typed and about and watcher else None
+                    if not quick and about and not typed and cameras is not None and cameras.knows(about):
+                        quick = cameras.teach(about, question)   # Tell Puffs: "that's the mail truck" (18 Dec)
                     if place_w:   # the named town's forecast, so Claude can answer at once (no lookup)
                         said += f" (Weather there from Open-Meteo: {place_w['claude']})"
                     fast = puffs_sonos.fast_command(question) if sonos is not None and sonos.zones and not about else None
@@ -2177,6 +2376,15 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
 STARTED = time.time()
 
 
+def build_line() -> str:
+    """Which installed build this is (tools/puffs_install.py writes BUILD beside companion/), or
+    "repo folder" when the bridge was started straight from the repo."""
+    try:
+        return (Path(__file__).resolve().parents[1] / "BUILD").read_text().strip()[:140]
+    except OSError:
+        return "repo folder"
+
+
 def allow_icloud_downloads() -> bool:
     """The vault is in iCloud Drive (~/Documents) and macOS evicts files it hasn't used
     ("dataless"). Started by launchd, reading one fails with EDEADLK (Errno 11, "Resource
@@ -2191,6 +2399,28 @@ def allow_icloud_downloads() -> bool:
         return libc.setiopolicy_np(3, 0, 2) == 0
     except OSError:
         return False
+
+
+def own_packages_problems(prefix: str | None = None, here: Path | None = None) -> list[str]:
+    """The bridge's own packages must be exactly the ones pinned in requirements.txt (audit,
+    18 Dec: only the camera helper's were checked, and the bridge is the program that holds
+    the sign-ins). Checked when it runs from companion/.venv, as on the Mac; a bridge started
+    with another Python (the tests) has no lock to compare with."""
+    here = here or Path(__file__).resolve().parent
+    venv = here / ".venv"
+    try:
+        if Path(prefix or sys.prefix).resolve() != venv.resolve():
+            return []
+    except OSError:
+        return []
+    import puffs_deps
+    bad = puffs_deps.verify(venv, here / "requirements.txt")
+    if not bad:
+        log("packages: companion/.venv matches requirements.txt")
+        return []
+    return ["packages in companion/.venv differ from requirements.txt (" + "; ".join(bad[:4]) +
+            (f"; +{len(bad) - 4} more" if len(bad) > 4 else "") + "). Reinstall: .venv/bin/pip install "
+            "--require-hashes -r requirements.txt, or add the new package to requirements.txt with its hashes"]
 
 
 def already_running(port: int) -> int | None:
@@ -2234,7 +2464,10 @@ def main(argv=None) -> int:
         cfg["long_jobs"] = False
         cfg["away_key"] = ""
 
+    import puffs_paths   # from here on, files in Documents etc. only inside the allowed folders (18 Dec)
+    puffs_paths.install(cfg, log)
     problems = puffs_sync.check_setup(cfg)
+    problems += own_packages_problems()
     if cfg["brain"] == "api":
         try:
             import anthropic  # noqa: F401
@@ -2278,6 +2511,13 @@ def main(argv=None) -> int:
         tools.jobs = puffs_jobs.LongJobs(cfg, tools, log, lambda what, result: log_activity(cfg, what, result))
         log(f"Mac jobs: read-only notes, calendar and web search, {tools.jobs.limit_s / 60:.0f} min limit, "
             f"results in {'actions_dir' if tools.actions else 'the Puffs vault'}")
+    cameras = None
+    if (cfg.get("cameras") or {}).get("enabled") and not TEST_ONLY:
+        import puffs_cameras
+        cameras = puffs_cameras.Cameras(cfg, watcher)
+        if watcher:
+            watcher.camera_mute = cameras.mute
+        cameras.start()
     sonos = None
     if cfg.get("sonos") and not TEST_ONLY:
         sonos = puffs_sonos.Sonos(cfg, log)
@@ -2299,10 +2539,24 @@ def main(argv=None) -> int:
     import faulthandler, signal
     faulthandler.register(signal.SIGUSR1, file=open(Path("~/Library/Logs/puffs-bridge.log").expanduser(), "a"),
                           all_threads=True)
-    try:
+    brain = Brain(cfg, weather.for_claude, tools)
+    if not TEST_ONLY:   # one counter for the day, shared by asks, Mac jobs and web watches
+        import puffs_budget
+        budget = puffs_budget.Daily(cfg.get("daily_limits"), log=log, monthly_usd=cfg.get("monthly_usd"))
+        puffs_budget.ACTIVE = budget
+        brain.budget = budget
+        if watcher:
+            watcher.budget = budget
+        if tools and getattr(tools, "jobs", None):
+            tools.jobs.budget = budget
+        log("daily limits: " + ", ".join(f"{k} {v or 'no limit'}" for k, v in budget.limits.items()) +
+            f"; this month about ${budget.spent():.2f} of ${budget.monthly_usd:.2f}")
+    import puffs_away
+    plain_handler = make_handler(cfg, brain, jobs, weather, watcher=watcher, sonos=sonos, cameras=cameras)
+    try:   # the keychain signs and seals what it sends at home too (audit fix 1)
         srv = HomeOnlyServer((cfg.get("bind_host") or "0.0.0.0", cfg["bridge_port"]),
-                             make_handler(cfg, Brain(cfg, weather.for_claude, tools), jobs, weather, watcher=watcher,
-                                          sonos=sonos))
+                             puffs_away.start_home(cfg, plain_handler, remember_board_ip,
+                                                   lambda ip: fix_keychain_clock(cfg, ip), log))
     except OSError as e:
         if e.errno != 48:   # EADDRINUSE
             raise
@@ -2310,12 +2564,21 @@ def main(argv=None) -> int:
               "tools/bridge.sh status shows it")
         return 1
     srv.home_subnet = cfg.get("home_subnet", "")
-    import puffs_away
     if not TEST_ONLY:
-        puffs_away.start(cfg, srv.RequestHandlerClass, log)   # off unless away_key is set
-    log(f"bridge listening on port {cfg['bridge_port']}, brain = {cfg['brain']}, vault = {cfg['vault']}")
+        puffs_away.start(cfg, plain_handler, log)   # off unless away_key is set
+    log(f"bridge listening on port {cfg['bridge_port']}, brain = {cfg['brain']}, vault = {cfg['vault']}, "
+        f"build = {build_line()}")
     if tools is not None and getattr(tools, "notes", None) is not None:
         threading.Thread(target=tools.notes.warm, daemon=True, name="notes-warm").start()
+    if not TEST_ONLY:
+        def battery_copy():   # the keychain's battery.log, kept on the Mac every 30 min (battery test, 18 Dec)
+            while True:
+                try:
+                    puffs_sync.fetch_battery_log(cfg)
+                except Exception as e:   # never take the bridge down for it
+                    log(f"battery log copy failed: {e}")
+                time.sleep(1800)
+        threading.Thread(target=battery_copy, daemon=True, name="battery-log").start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

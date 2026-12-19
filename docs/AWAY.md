@@ -126,3 +126,21 @@ status: Option A chosen 2026-12-10 and built with sealed requests (off until set
 - Cloudflare, "Post-quantum cryptography is still safe": https://blog.cloudflare.com/pq-is-still-safe/
 - Espressif post-quantum on ESP32 (needs ESP-IDF 6): https://developer.espressif.com/blog/2026/10/esp32-post-quantum-cryptography/
 - Tailscale 1.106 hybrid handshakes: https://lilting.ch/en/articles/tailscale-1-106-post-quantum-hybrid-handshake
+
+
+## At home
+
+Since the 18 Dec audit the same lock is used on the home Wi-Fi, where requests travel as plain http.
+
+- The key
+  - Made from the sync token: `hex(HMAC-SHA-256(token, "puffs-home-v2 key"))`. Nothing new to set up.
+  - The token itself never goes into a request the keychain sends.
+- Keychain to Mac (port 8765)
+  - Every request is signed and its body sealed, exactly as away. Answers come back sealed.
+  - A keychain whose clock is more than two minutes off is refused; the bridge then sets its clock (`/api/time`) and the next request works.
+- Mac to keychain (`/api/...`)
+  - The Mac tools and the bridge send a single-use signature (`X-Puffs-Auth`) instead of the token. The body is not sealed in this direction.
+- Switching the old way off
+  - Until you switch, the bridge still takes the plain token on the home network and the Mac still sends it to the keychain, so an older build keeps working.
+  - After the keychain is flashed with this build: set `"home_link": "sealed"` in `~/.config/puffs/config.json` and restart the bridge. From then the plain token works only from the Mac itself and is never sent to the keychain.
+  - `CONFIG_PUFFS_HOME_SIGNED_ONLY=y` makes the keychain refuse the plain token too.

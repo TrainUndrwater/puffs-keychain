@@ -1,0 +1,29 @@
+;; Sandbox for puffs_camhelper.py (macOS sandbox-exec). The bridge always starts the helper inside it.
+;; The helper decodes camera video and matches faces with ~40 third-party packages, so a bad
+;; package here can't read the rest of your home folder (sign-ins, mail, keys), write outside its
+;; cache, or run other programs. Later rules win.
+(version 1)
+(allow default)
+
+;; Home folder: nothing, except what the helper needs.
+(deny file-read* file-write* (subpath (param "HOME")))
+(allow file-read*
+  (literal (param "HOME"))
+  (subpath (param "VENV"))          ; companion/.venv-faces
+  (subpath (param "PYHOME"))        ; the Python it was made from (Homebrew)
+  (literal (param "HELPER"))        ; puffs_camhelper.py only, not the rest of the repo
+  (subpath (param "MODELS"))        ; ~/.insightface/models
+  (subpath (param "FACES"))         ; ~/.config/puffs/faces (read only)
+  (subpath (param "CACHE")))        ; ~/.cache/puffs/cameras
+;; Metadata only (stat, realpath), never contents or folder listings: Python resolves its own
+;; path through the folders above the venv at start.
+(allow file-read-metadata)
+(allow file-write* (subpath (param "CACHE"))
+  (subpath (param "MODELCACHE")))   ; ~/.insightface/cache: onnxruntime's CoreML build of the models
+
+;; No other programs: only Python itself.
+(deny process-exec*)
+(allow process-exec* (subpath (param "VENV")) (subpath (param "PYHOME")))
+
+;; Network stays open: WebRTC needs UDP to whatever address Google's media server gives, and
+;; macOS sandbox rules can't filter by host name. Files are what a bad package would be after.

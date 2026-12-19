@@ -13,6 +13,10 @@
 #
 # The voice servers (Kokoro, Chatterbox) are started by the bridge itself and
 # keep running between restarts. Prints no config or secrets.
+#
+# Since 18 Dec the Puffs menu bar app (mac/build.sh) can run the bridge instead:
+# it disables this LaunchAgent on first open. install turns it back on (quit
+# the app and remove it from Login Items first, or it takes over again).
 set -u
 LABEL="is.puffs.bridge"
 COMPANION="${0:A:h:h}/companion"
@@ -80,6 +84,7 @@ case "${1:-status}" in
     plist > "$PLIST"
     plutil -lint "$PLIST" >/dev/null || exit 1
     launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null
+    launchctl enable "$DOMAIN/$LABEL"   # the menu bar app disables it when it takes over
     stop_manual
     launchctl bootstrap "$DOMAIN" "$PLIST" && wait_up ;;
   uninstall)

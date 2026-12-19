@@ -187,6 +187,7 @@ static void refresh_ui(void)
 
 void selftest_run(void)
 {
+    audio_mic_hold(AUDIO_MIC_SELFTEST, true);   // the mic bars need the mics open
     ESP_LOGI(TAG, "==== Puffs day-one self-test ====");
     build_ui();
     set_result(T_SCREEN, PASS, "if you can read this");

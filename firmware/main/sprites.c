@@ -372,15 +372,22 @@ static inline void vput_span(const vtarget_t *t, int y, int x0, int x1, uint16_t
 }
 
 // A bar: a rectangle hw either side of the radius at angle (ca, sa), from r0 to r1 out from (cx, cy),
-// with square ends (17 Dec 9:58 PM). Filled row by row: each row spans the quad's two crossings.
+// with square ends (17 Dec 9:58 PM), anti-aliased (18 Dec: "super jagged ... high resolution"). Each
+// pixel near the bar gets the share of it the bar covers, from its centre's distance to the four
+// edges at sub-pixel precision: so the slanted sides, the flat ends and a bar's length as it moves
+// are all smooth. Only the pixels within a pixel of the bar are visited (its row-by-row span, 1 px wider).
 static void vbar(const vtarget_t *t, float cx, float cy, float ca, float sa, float r0, float r1, float hw, uint16_t c)
 {
-    const float px = sa * hw, py = ca * hw;   // across the bar, in screen x / y (y down)
-    const float X[4] = { cx + r0 * ca - px, cx + r1 * ca - px, cx + r1 * ca + px, cx + r0 * ca + px };
-    const float Y[4] = { cy - r0 * sa - py, cy - r1 * sa - py, cy - r1 * sa + py, cy - r0 * sa + py };
+    const float g0 = r0 - 1, g1 = r1 + 1, gw = hw + 1;   // the bar grown by a pixel: every partial pixel
+    const float px = sa * gw, py = ca * gw;              // across the bar, in screen x / y (y down)
+    const float X[4] = { cx + g0 * ca - px, cx + g1 * ca - px, cx + g1 * ca + px, cx + g0 * ca + px };
+    const float Y[4] = { cy - g0 * sa - py, cy - g1 * sa - py, cy - g1 * sa + py, cy - g0 * sa + py };
     float ymin = Y[0], ymax = Y[0];
     for (int k = 1; k < 4; k++) { ymin = fminf(ymin, Y[k]); ymax = fmaxf(ymax, Y[k]); }
-    for (int y = (int)floorf(ymin); y <= (int)ceilf(ymax); y++) {
+    int y0 = (int)floorf(ymin), y1 = (int)ceilf(ymax);
+    if (y0 < 0) y0 = 0;
+    if (y1 > t->h - 1) y1 = t->h - 1;
+    for (int y = y0; y <= y1; y++) {
         float yc = y + 0.5f, xl = 1e9f, xr = -1e9f;
         for (int k = 0; k < 4; k++) {
             int j = (k + 1) & 3;
@@ -389,7 +396,23 @@ static void vbar(const vtarget_t *t, float cx, float cy, float ca, float sa, flo
             xl = fminf(xl, x);
             xr = fmaxf(xr, x);
         }
-        if (xl <= xr) vput_span(t, y, (int)lroundf(xl), (int)lroundf(xr), c);
+        if (xl > xr) continue;
+        int xa = (int)floorf(xl), xb = (int)ceilf(xr);
+        if (xa < 0) xa = 0;
+        if (xb > t->w - 1) xb = t->w - 1;
+        float dy = yc - cy;
+        uint16_t *row = t->px + (size_t)y * t->w;
+        uint8_t *arow = t->a ? t->a + (size_t)y * t->w : NULL;
+        for (int x = xa; x <= xb; x++) {
+            float dx = x + 0.5f - cx;
+            float along = dx * ca - dy * sa, across = fabsf(dx * sa + dy * ca);
+            float kw = hw + 0.5f - across, k0 = along - r0 + 0.5f, k1 = r1 + 0.5f - along;
+            if (kw <= 0 || k0 <= 0 || k1 <= 0) continue;
+            float cov = (kw < 1 ? kw : 1) * (k0 < 1 ? k0 : 1) * (k1 < 1 ? k1 : 1);
+            uint8_t a8 = (uint8_t)(cov * 255.0f + 0.5f);
+            if (!arow) { if (cov >= 0.5f) row[x] = c; continue; }   // no alpha: the old hard edge
+            if (a8 > arow[x]) { arow[x] = a8; row[x] = c; }        // purple, as much of it as the bar covers
+        }
     }
 }
 

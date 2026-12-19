@@ -21,11 +21,10 @@ def body(src, start):
 
 
 class Drawer(unittest.TestCase):
-    def test_icon_after_watching(self):
-        w = NAV.index('&icon_watch, "Watching")')
-        m = NAV.index('&icon_music, "Music")')
-        self.assertLess(w, m)
-        self.assertIn("icon_tile(TILE_MUSIC, APPS_COL(1), APPS_ROW(1)", NAV)
+    def test_icon_after_haptics(self):
+        # Music follows Haptics, first on the second row (Watching gone, 18 Dec 8:14 PM)
+        self.assertLess(NAV.index('&icon_haptics, "Haptics")'), NAV.index('&icon_music, "Music")'))
+        self.assertIn("icon_tile(TILE_MUSIC, APPS_COL(0), APPS_ROW(1)", NAV)
         self.assertIn('"icon_music.c"', (FW / "CMakeLists.txt").read_text())
 
     def test_tile_opens_music(self):
@@ -726,7 +725,7 @@ class BatteryDark(unittest.TestCase):
 
     def test_battery_and_playing_goes_dark_with_the_dot(self):
         m = self.body(self.MAIN, "static void screen_maybe_sleep(bool busy)")
-        dark = m[m.index("} else if (s_screen == SCREEN_DOZING"):]
+        dark = m[m.index("} else if (REST_ONLY == 0 && s_screen == SCREEN_DOZING"):]
         self.assertIn("REST_ZZZ_SEC", dark)
         self.assertIn("avatar_rest(2);", dark)                  # the green dot
         self.assertNotIn("music", dark)                         # nothing about Music holds it back
@@ -741,7 +740,7 @@ class BatteryDark(unittest.TestCase):
 
     def test_plugged_in_and_playing_dozes_on_now_playing(self):
         m = self.body(self.MAIN, "static void screen_maybe_sleep(bool busy)")
-        doze = m[:m.index("} else if (s_screen == SCREEN_DOZING")]
+        doze = m[:m.index("} else if (REST_ONLY == 0 && s_screen == SCREEN_DOZING")]
         self.assertIn("if (!music_doze() && !nav_chat_open()) nav_home();", doze)
         self.assertNotIn("bsp_display_backlight_off();", m)    # plugged in rests like on battery (17 Dec 4:34 PM)
 
@@ -1358,7 +1357,7 @@ class ChatMusicCard(unittest.TestCase):
     def test_play_pause_toggles_its_group(self):
         b = self.SRC[self.SRC.index("static void mc_btn_cb("):]
         b = b[:b.index("\n}\n")]
-        self.assertIn('if (room && *room && strcmp(room, s_d->now.room)) post_job(J_ROOM, "select", room);', b)
+        self.assertIn('if (room && *room && strncmp(room, s_d->now.room, sizeof(s_d->now.room))) post_job(J_ROOM, "select", room);', b)
         self.assertIn('post_job(J_ACT, "toggle", NULL);', b)
         self.assertLess(b.index("J_ROOM"), b.index("J_ACT"))                  # its group first, then Play/Pause
 

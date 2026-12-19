@@ -4,6 +4,9 @@
 // This file keeps the badge, the posting of alerts into the chat, and the Watching app (manage only).
 // (the header, watch.h, describes how it is used)
 #include "watch.h"
+#include "cam_alert.h"
+#include "cam_alert_logic.h"
+#include "camplay.h"
 #include "perf.h"
 #include "ui_press.h"
 #include "ui_card.h"
@@ -29,6 +32,7 @@
 #include "avatar.h"
 #include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
 #include "nav.h"
+#include "home_watch.h"
 #include "gesture_physics.h"
 #include "app.h"
 #include "sync.h"
@@ -48,6 +52,8 @@ LV_FONT_DECLARE(inter_regular_17);
 LV_FONT_DECLARE(inter_semibold_17);
 LV_FONT_DECLARE(inter_regular_28);
 LV_FONT_DECLARE(inter_bold_28);
+LV_FONT_DECLARE(inter_semibold_24);
+LV_FONT_DECLARE(inter_regular_23);
 
 #define COL_ORANGE 0xFF9F0A
 #define COL_PURPLE 0xAF52DE
@@ -64,7 +70,7 @@ static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 // ------------------------------------------------------------------ data
 #define MAX_ITEMS  12
 #define MAX_DRAFTS 8
-typedef struct { char id[24], title[48], source[12], question[640], to[40], kind[8], type[10]; int age; } witem_t;   // question: the whole line (168 cut it mid-sentence, owner 11 Dec 6:02)
+typedef struct { char id[24], title[48], source[12], question[640], to[40], kind[8], type[10]; int age; int64_t at; bool cam; } witem_t;   // question: the whole line (168 cut it mid-sentence, owner 11 Dec 6:02)
 #define MAX_WATCHES 10
 typedef struct { char id[16], title[48], line[96], status[168]; bool paused; } wwatch_t;   // your own watches (owner, 9 Dec)
 typedef struct { char title[48], to[40]; bool done; int age; } wdraft_t;
@@ -155,6 +161,10 @@ static void parse_summary(const char *buf)
         copy_str(w->type, sizeof(w->type), cJSON_GetObjectItem(it, "type"));
         const cJSON *a = cJSON_GetObjectItem(it, "age_min");
         w->age = cJSON_IsNumber(a) ? a->valueint : 0;
+        const cJSON *at = cJSON_GetObjectItem(it, "at");   // the Mac's exact time (epoch s); age_min alone drifted
+        w->at = cJSON_IsNumber(at) ? (int64_t)at->valuedouble : 0;
+        const cJSON *cam = cJSON_GetObjectItem(it, "camera");
+        w->cam = cJSON_IsString(cam) && *cam->valuestring;
     }
     s_d.nd = 0;
     cJSON_ArrayForEach(it, cJSON_GetObjectItem(j, "drafts")) {
@@ -195,8 +205,89 @@ static void parse_summary(const char *buf)
     cJSON_Delete(j);
 }
 
+// ------------------------------------------------------------------ camera pictures
+// A camera alert's card carries its picture (owner OK'd mockup camera-alerts-v2.png, 17 Dec):
+// 72 px from the Mac, its corners already rounded there in the card's grey, so it's a plain
+// square here. Four slots, made once (10 KB each, PSRAM); the worker fetches, watch_tick
+// copies it in under the display lock, so a card never points at a freed picture.
+#define THUMB_N  4
+#define THUMB_PX 72
+static struct { char id[24]; uint16_t *px; lv_image_dsc_t dsc; uint32_t used; } s_thumb[THUMB_N];
+static struct { char id[24]; uint16_t *px; } s_thumb_in;   // s_mu
+static uint32_t s_thumb_clock;
+
+static const lv_image_dsc_t *thumb_for(const char *id)   // s_mu held
+{
+    for (int i = 0; i < THUMB_N; i++)
+        if (s_thumb[i].px && !strcmp(s_thumb[i].id, id)) return &s_thumb[i].dsc;
+    return NULL;
+}
+
+static bool thumb_wanted(const char *id)   // s_mu held: a camera card without its picture yet
+{
+    return !thumb_for(id) && strcmp(s_thumb_in.id, id);
+}
+
+static void thumb_fetch(void)   // worker: at most one a pass
+{
+    char id[24] = "";
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    for (int i = 0; i < s_d.n && !*id; i++)
+        if (s_d.items[i].cam && !s_thumb_in.px && thumb_wanted(s_d.items[i].id))
+            snprintf(id, sizeof(id), "%s", s_d.items[i].id);
+    xSemaphoreGive(s_mu);
+    if (!*id) return;
+    const int bytes = THUMB_PX * THUMB_PX * 2;
+    char *px = heap_caps_malloc(bytes + 1, MALLOC_CAP_SPIRAM);
+    if (!px) return;
+    char path[64];
+    snprintf(path, sizeof(path), "/camera/frame?id=%s&s=thumb", id);
+    int n = request(path, HTTP_METHOD_GET, NULL, 0, NULL, 0, px, bytes + 1, 6000);
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    snprintf(s_thumb_in.id, sizeof(s_thumb_in.id), "%s", id);   // tried: not asked again for this alert
+    if (n == bytes && !s_thumb_in.px) { s_thumb_in.px = (uint16_t *)px; px = NULL; }
+    xSemaphoreGive(s_mu);
+    if (px) heap_caps_free(px);
+}
+
+static bool thumb_take(void)   // watch_tick, display lock held: true if a card's picture changed
+{
+    bool changed = false;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    if (s_thumb_in.px) {
+        int k = -1;
+        for (int i = 0; i < THUMB_N && k < 0; i++) if (!strcmp(s_thumb[i].id, s_thumb_in.id)) k = i;
+        for (int i = 0; i < THUMB_N && k < 0; i++) if (!s_thumb[i].px) k = i;
+        if (k < 0) {   // the least recently filled slot whose alert is gone, else the oldest
+            for (int i = 0; i < THUMB_N; i++) {
+                bool live = false;
+                for (int j = 0; j < s_d.n; j++) live |= !strcmp(s_d.items[j].id, s_thumb[i].id);
+                if (!live && (k < 0 || s_thumb[i].used < s_thumb[k].used)) k = i;
+            }
+            for (int i = 0; i < THUMB_N && k < 0; i++) if (k < 0 || s_thumb[i].used < s_thumb[k].used) k = i;
+            if (k < 0) k = 0;
+        }
+        if (!s_thumb[k].px) s_thumb[k].px = heap_caps_malloc(THUMB_PX * THUMB_PX * 2, MALLOC_CAP_SPIRAM);
+        if (s_thumb[k].px) {
+            lv_image_cache_drop(&s_thumb[k].dsc);
+            memcpy(s_thumb[k].px, s_thumb_in.px, THUMB_PX * THUMB_PX * 2);
+            snprintf(s_thumb[k].id, sizeof(s_thumb[k].id), "%s", s_thumb_in.id);
+            s_thumb[k].used = ++s_thumb_clock;
+            s_thumb[k].dsc = (lv_image_dsc_t){
+                .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565,
+                            .w = THUMB_PX, .h = THUMB_PX, .stride = THUMB_PX * 2 },
+                .data_size = THUMB_PX * THUMB_PX * 2, .data = (const uint8_t *)s_thumb[k].px };
+            changed = true;
+        }
+        heap_caps_free(s_thumb_in.px);
+        s_thumb_in.px = NULL;
+    }
+    xSemaphoreGive(s_mu);
+    return changed;
+}
+
 // ------------------------------------------------------------------ worker
-typedef enum { J_SAY, J_ACT, J_SETTINGS } jkind_t;
+typedef enum { J_SAY, J_ACT, J_SETTINGS, J_CAMERA, J_PENDING, J_WAKE, J_CAMSTILL } jkind_t;   // J_WAKE: a clip started, fetch now
 typedef struct { jkind_t k; char id[24]; char arg[48]; } job_t;
 static QueueHandle_t s_q;
 
@@ -233,6 +324,114 @@ static void say(const char *id, const char *what)
     heap_caps_free(clip);
 }
 
+// A camera alert the bridge just told us about: its card (the list, now) and its picture,
+// handed to cam_alert.c, which shows it full screen if home is free
+static char s_cam_last[24];   // the last camera alert offered here (a 5-minute check never replays it)
+// Preloading Messages (owner, 18 Dec 5:15 PM and 6:19 PM "Preloading must happen"): each camera
+// alert's card goes into Messages when it arrives, and its decoded still with it; watch_tick
+// hands both over on the UI side (s_mu)
+static char s_cam_preload[24];
+static struct { char id[24], sub[164]; uint16_t *px; } s_cam_px;
+static void cam_px_stash(const char *id, uint16_t *px, const char *sub)   // worker: px taken
+{
+    uint16_t *old = NULL;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    if (s_cam_px.px && strcmp(s_cam_px.id, id)) old = s_cam_px.px, s_cam_px.px = NULL;   // an older one not yet in: dropped
+    if (px) { if (s_cam_px.px) old = s_cam_px.px; s_cam_px.px = px; }
+    snprintf(s_cam_px.id, sizeof(s_cam_px.id), "%s", id);
+    snprintf(s_cam_px.sub, sizeof(s_cam_px.sub), "%s", sub ? sub : "");
+    xSemaphoreGive(s_mu);
+    if (old) heap_caps_free(old);
+}
+// The alert's one sharp picture: a JPEG at the screen's exact size, decoded (any task; NULL if none)
+uint16_t *watch_camera_still(const char *id)
+{
+    if (!id || !cam_alert_id_ok(id)) return NULL;
+    const int jcap = 128 * 1024;
+    uint8_t *jpg = heap_caps_malloc(jcap, MALLOC_CAP_SPIRAM);
+    uint16_t *px = jpg ? heap_caps_aligned_alloc(16, CAM_STILL_PX * CAM_STILL_PX * 2 + 16, MALLOC_CAP_SPIRAM) : NULL;
+    if (px) {
+        char path[64];
+        snprintf(path, sizeof(path), "/camera/frame?id=%s&f=still", id);
+        int n = camplay_still_read(id, jpg, jcap);   // the SD card first (saved when it arrived)
+        bool from_card = n > 4;
+        if (!from_card) n = request(path, HTTP_METHOD_GET, NULL, 0, NULL, 0, (char *)jpg, jcap, 6000);
+        if (!camplay_decode_still(jpg, n, px)) { heap_caps_free(px); px = NULL; }
+        else if (!from_card) camplay_still_save(id, jpg, n);   // once: Messages and replays read the card
+    }
+    if (jpg) heap_caps_free(jpg);
+    return px;
+}
+
+// The bridge pokes twice (owner, 18 Dec 5:21 PM, camera-still-live.png): first with Google's words
+// alone (~2 s), then when the still and Claude's line are ready. First poke: the words at once,
+// then the still if it's there already. Later pokes for the same alert: the update.
+static void camera_job(const char *id, char *buf, int cap)
+{
+    bool again = !strcmp(s_cam_last, id);
+    snprintf(s_cam_last, sizeof(s_cam_last), "%s", id);
+    int got = request("/watch", HTTP_METHOD_GET, NULL, 0, NULL, 0, buf, cap, 6000);
+    if (got > 0) parse_summary(buf);
+    char where[164] = "", line[164] = "";
+    bool found = false;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    for (int i = 0; i < s_d.n; i++)
+        if (!strcmp(s_d.items[i].id, id)) {
+            // Google's words on top, the place (then Claude's line) under them
+            snprintf(line, sizeof(line), "%s", *s_d.items[i].title ? s_d.items[i].title : s_d.items[i].question);
+            snprintf(where, sizeof(where), "%s", *s_d.items[i].title ? s_d.items[i].question : s_d.items[i].source);
+            found = true;
+            break;
+        }
+    xSemaphoreGive(s_mu);
+    if (!found) { ESP_LOGW(TAG, "camera %s: not in the list", id); return; }
+    if (!again) cam_alert_offer(id, where, line, NULL);   // the words now; the square shimmers
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    snprintf(s_cam_preload, sizeof(s_cam_preload), "%s", id);   // its card into Messages now
+    xSemaphoreGive(s_mu);
+    uint16_t *px = watch_camera_still(id);   // the still, if the Mac has it yet (it pokes again when it does)
+    if (!px) ESP_LOGI(TAG, "camera %s: no still yet", id);
+    uint16_t *card = px ? heap_caps_aligned_alloc(16, CAM_STILL_PX * CAM_STILL_PX * 2 + 16, MALLOC_CAP_SPIRAM) : NULL;
+    if (card) memcpy(card, px, CAM_STILL_PX * CAM_STILL_PX * 2);   // the Messages card's own copy
+    if (card || again) cam_px_stash(id, card, where);
+    if (px || again) cam_alert_update(id, where, line, px);
+    // its clip onto the SD card now (the Mac made it with the still): opening it plays at once, and
+    // the full screen's clip, waiting on this worker meanwhile, then reads the card (18 Dec 9:02 PM)
+    if (px) camplay_cache(id);
+    thumb_fetch();
+}
+
+int watch_request(const char *path, bool post, char *out, int cap, int timeout_ms)
+{
+    return request(path, post ? HTTP_METHOD_POST : HTTP_METHOD_GET, NULL, 0, NULL, 0, out, cap, timeout_ms);
+}
+
+// Resting on battery with Wi-Fi off (owner, 18 Dec 8:47 AM): main.c brings Wi-Fi up every 5
+// minutes and asks here; an alert the bridge meant for the full screen in the last 10 minutes,
+// not yet offered, goes through camera_job as if it had just been poked (it wakes the screen)
+static void pending_job(char *buf, int cap)
+{
+    int got = request("/camera/pending", HTTP_METHOD_GET, NULL, 0, NULL, 0, buf, cap, 5000);
+    if (got <= 0) return;
+    cJSON *j = cJSON_Parse(buf);
+    const cJSON *idj = j ? cJSON_GetObjectItem(j, "id") : NULL;
+    char id[24] = "";
+    if (cJSON_IsString(idj)) snprintf(id, sizeof(id), "%s", idj->valuestring);
+    cJSON_Delete(j);
+    if (!*id || !cam_alert_id_ok(id) || !strcmp(id, s_cam_last)) { ESP_LOGI(TAG, "camera check: nothing new"); return; }
+    ESP_LOGI(TAG, "camera check: %s is new", id);
+    camera_job(id, buf, cap);
+}
+void watch_camera_check(void) { post_job(J_PENDING, "", ""); }
+
+void watch_camera(const char *what)
+{
+    char id[24];
+    if (cam_alert_parse(what, id, sizeof(id))) post_job(J_CAMERA, id, "");
+}
+
+static void wake_worker(void) { post_job(J_WAKE, "", ""); }
+
 static void worker(void *arg)
 {
     #define WBUF 16384   // twelve items with whole questions
@@ -240,12 +439,18 @@ static void worker(void *arg)
     job_t j;
     int64_t next_poll = 15000;
     for (;;) {
-        if (xQueueReceive(s_q, &j, pdMS_TO_TICKS(500)) != pdTRUE) {
+        if (xQueueReceive(s_q, &j, pdMS_TO_TICKS(camplay_wait_ms())) != pdTRUE) {
+            camplay_fetch();   // a camera clip on screen: its next frame, when due
+            {   // no clips any more (owner, 18 Dec 5:21 PM: a still + Live): old clips age off the card
+                static int64_t pruned_at = -3600000;
+                if (now_ms() - pruned_at > 3600000 && !talk_busy()) { pruned_at = now_ms(); camplay_cache_prune(); }
+            }
             if ((s_poll_now || now_ms() > next_poll) && sync_connected() && !talk_busy()) {
                 s_poll_now = false;
                 next_poll = now_ms() + 60000;   // the bridge does the real checking; this is cheap
                 int got = request("/watch", HTTP_METHOD_GET, NULL, 0, NULL, 0, buf, WBUF, 6000);
                 if (got > 0) parse_summary(buf);
+                thumb_fetch();
             }
             continue;
         }
@@ -262,6 +467,18 @@ static void worker(void *arg)
         case J_SETTINGS:
             request("/watch/settings", HTTP_METHOD_POST, j.arg, strlen(j.arg), NULL, 0, buf, WBUF, 8000);
             s_poll_now = true;
+            break;
+        case J_CAMERA:
+            camera_job(j.id, buf, WBUF);
+            break;
+        case J_PENDING:
+            pending_job(buf, WBUF);
+            break;
+        case J_WAKE:
+            camplay_fetch();
+            break;
+        case J_CAMSTILL:   // an older Messages card opened: its still again, from the SD card
+            cam_px_stash(j.id, watch_camera_still(j.id), "");
             break;
         }
     }
@@ -364,32 +581,97 @@ static void alert_words(const char *type, const char **no, const char **yes)
     else                             { *no = "No";            *yes = "Yes"; }
 }
 static char s_open_alert[24];   // the alert tapped in the stack: posted once Messages can take it
+static bool s_open_listen;      // ...then the mic opens about it (Tell Puffs), instead of the pal reading it
 // the chat may be mid-turn (then it waits)
 // tools/seed_test_watches.py's alerts: ids "test-…"; real ones never start so
 static bool is_test_alert(const char *id) { return !strncmp(id, "test-", 5); }
 
+static const char *alert_age(int age_min, int64_t at, char *buf, size_t n);
+// A camera alert you opened leaves the stack (owner, 18 Dec 10:56 AM: "I interacted with the alert
+// ... and the alert was still there"). Not at once: Tell Puffs asks about it while Messages is open.
+// When Messages closes it's done; its card stays in Messages.
+static char s_cam_seen[24];
+static void cam_seen_tick(void)
+{
+    if (!*s_cam_seen || nav_chat_open() || talk_busy()) return;
+    if (!perf_alert(s_cam_seen)) post_job(J_ACT, s_cam_seen, "done");
+    ESP_LOGI(TAG, "camera alert %s seen: cleared", s_cam_seen);
+    s_cam_seen[0] = 0;
+}
+
+static void cam_preload_tick(void)
+{
+    char id[24], title[48] = "", sub[164] = "", when[24] = "";
+    bool found = false;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    snprintf(id, sizeof(id), "%s", s_cam_preload);
+    for (int i = 0; *id && i < s_d.n; i++)
+        if (!strcmp(s_d.items[i].id, id) && s_d.items[i].cam && *s_d.items[i].title) {
+            const witem_t *w = &s_d.items[i];
+            strlcpy(title, w->title, sizeof(title));
+            strlcpy(sub, *w->question && strcmp(w->question, w->title) ? w->question : w->source, sizeof(sub));
+            alert_age(w->age, w->at, when, sizeof(when));
+            found = true;
+            break;
+        }
+    xSemaphoreGive(s_mu);
+    if (*id) {
+        if (!found || nav_chat_camera_has(id)) s_cam_preload[0] = 0;   // gone meanwhile, or already there
+        else if (!talk_busy() && nav_chat_camera(id, title, sub, when, false)) s_cam_preload[0] = 0;
+    }
+    // its decoded still (and the new second line), once the card is there
+    uint16_t *px = NULL;
+    char sid[24] = "";
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    if (*s_cam_px.id && nav_chat_camera_has(s_cam_px.id)) {
+        px = s_cam_px.px; s_cam_px.px = NULL;
+        strlcpy(sid, s_cam_px.id, sizeof(sid));
+        strlcpy(sub, s_cam_px.sub, sizeof(sub));
+        s_cam_px.id[0] = 0;
+    }
+    xSemaphoreGive(s_mu);
+    if (*sid) nav_chat_camera_set(sid, px, sub);
+}
+
 static void post_alerts(void)
 {
     if (!*s_open_alert || !nav_chat_settled() || talk_busy()) return;   // never mid-slide
-    char id[24] = "", q[640], type[10] = "";
+    char id[24] = "", q[640], type[10] = "", title[48] = "", sub[164] = "", when[24] = "";
+    bool cam = false;
     xSemaphoreTake(s_mu, portMAX_DELAY);
     for (int i = 0; i < s_d.n; i++)
         if (!strcmp(s_d.items[i].id, s_open_alert)) {
             strlcpy(id, s_d.items[i].id, sizeof(id));
             // a test alert says so in Messages too (owner, 11 Dec 6:32: "flag which are tests")
             snprintf(q, sizeof(q), "%s%s", is_test_alert(s_d.items[i].id) ? "TEST: " : "", s_d.items[i].question);
+            if (s_d.items[i].cam && *s_d.items[i].title) {   // a camera: its card, the clip playing (18 Dec)
+                const witem_t *w = &s_d.items[i];
+                cam = true;
+                strlcpy(title, w->title, sizeof(title));
+                // the bridge's second line already starts with the place ("Carport · ...", 18 Dec evening)
+                if (*w->question && strcmp(w->question, w->title)) strlcpy(sub, w->question, sizeof(sub));
+                else strlcpy(sub, w->source, sizeof(sub));
+                alert_age(w->age, w->at, when, sizeof(when));
+            }
             strlcpy(type, s_d.items[i].type, sizeof(type));
             break;
         }
     xSemaphoreGive(s_mu);
-    if (!*id) { s_open_alert[0] = 0; return; }   // answered or gone meanwhile
+    if (!*id) { s_open_alert[0] = 0; return; }   // answered or gone meanwhile (open_alert resets s_open_listen)
     const char *no, *yes;
     alert_words(type, &no, &yes);
-    if (!nav_chat_alert3(id, q, no, yes, "Ask")) return;
+    // a camera alert's card is already in Messages (added when it arrived): it comes into view
+    if (cam && nav_chat_camera_has(id)) nav_chat_camera_focus(id);
+    else if (cam ? !nav_chat_camera(id, title, sub, when, true) : !nav_chat_alert3(id, q, no, yes, "Ask")) return;
+    if (cam && !nav_chat_camera_has_px(id)) post_job(J_CAMSTILL, id, "");   // from the SD card
     s_open_alert[0] = 0;
     mark_posted(id);
     ESP_LOGI(TAG, "alert %s posted in Messages", id);
-    if (!perf_alert(id)) post_job(J_SAY, id, "q&chat=1");
+    if (cam) strlcpy(s_cam_seen, id, sizeof(s_cam_seen));   // it leaves the stack once Messages closes
+    if (s_open_listen) {   // Tell Puffs: the mic opens about it, as its Ask would
+        s_open_listen = false;
+        nav_chat_tap_inject(id, "Ask");
+    } else if (!perf_alert(id)) post_job(J_SAY, id, "q&chat=1");
 }
 
 // Open Messages with one alert in it (a card in the stack, a row in the list)
@@ -407,6 +689,7 @@ static void push_done(void)
 static void open_alert(const char *id)
 {
     strlcpy(s_open_alert, id, sizeof(s_open_alert));
+    s_open_listen = false;
     // from the list or the stack: pushed in from the right (17 Dec 4:09 PM); else dropped in as before
     if (s_view == W_NONE || !nav_chat_push(push_under, push_done)) {
         close_all();
@@ -415,6 +698,9 @@ static void open_alert(const char *id)
     ESP_LOGI(TAG, "alert %s opened in Messages", id);
 }
 static void open_alert_stack(void);
+
+void watch_open_alert_id(const char *id) { open_alert(id); }   // a camera alert tapped full screen
+void watch_open_alert_listen(const char *id) { open_alert(id); s_open_listen = true; }   // its Tell Puffs
 
 void watch_open_card(int index)   // (kept for callers): the alert at that place in the stack
 {
@@ -661,6 +947,7 @@ static void every_cycle_cb(lv_event_t *e)
 #define CARD_W   386   // x 40..426, the mockup's column
 #define WC_W     434   // the Watching app's rows: x 16..450, clipped by the round glass
 #define CARD_GAP UI_CARD_GAP   // the card library's gap (owner approved, 13 Dec; was 16)
+#define AW_TILE_UP 20          // Watch-style alerts: the tile sticks out this far above each card (a margin on top of its slot)
 #define COL_DEL  0xFF3B30
 static struct { lv_obj_t *c; lv_point_t p0; int dx; bool h, v; ui_drag_t g; } s_cd;
 static char s_clear_id[24];
@@ -704,7 +991,9 @@ static void slot_h(void *o, int32_t v)
         lv_obj_set_style_radius(rv, LV_MIN(UI_CARD_RADIUS, v / 2), 0);
         if (v < 40) lv_obj_add_flag(lv_obj_get_child(rv, 0), LV_OBJ_FLAG_HIDDEN);
     }
-    lv_obj_set_style_margin_bottom(o, v * CARD_GAP / LV_MAX(1, (int32_t)(intptr_t)lv_obj_get_user_data(o)), 0);
+    int32_t h0 = LV_MAX(1, (int32_t)(intptr_t)lv_obj_get_user_data(o));
+    lv_obj_set_style_margin_bottom(o, v * CARD_GAP / h0, 0);
+    lv_obj_set_style_margin_top(o, v * AW_TILE_UP / h0, 0);   // the tile's room goes with it
 }
 static void slot_gone(lv_anim_t *a)
 {
@@ -960,13 +1249,6 @@ static uint32_t alert_colour(const char *type)
     if (!strcmp(type, "watch"))  return 0xC08CFF;
     return 0xFFB340;   // a question
 }
-static const char *alert_source(const witem_t *w)
-{
-    if (!strcmp(w->type, "invite")) return "Calendar";
-    if (!strcmp(w->type, "watch"))  return "Watching";
-    if (!strcmp(w->type, "todo"))   return "To-do";
-    return *w->source ? w->source : "Mail";
-}
 static lv_obj_t *ring(lv_obj_t *par, int w, int h, int r, uint32_t col)   // a 2 px outline
 {
     lv_obj_t *o = box(par, w, h, r, col);
@@ -998,9 +1280,9 @@ static const char *alert_icon_kind(const char *type, const char *source)
     if (!*source || !strcasecmp(source, "mail") || !strcasecmp(source, "fastmail") || !strcasecmp(source, "gmail")) return "reply";
     return "question";
 }
-static lv_obj_t *alert_icon(lv_obj_t *parent, const char *type, const char *source)
+// the kind's line icon in col (white on the Watch-style tile; the tile has the kind's colour)
+static lv_obj_t *alert_icon_in(lv_obj_t *parent, const char *type, const char *source, uint32_t col)
 {
-    uint32_t col = alert_colour(type);   // the colour stays the type's (a question: amber)
     type = alert_icon_kind(type, source);
     lv_obj_t *ic = box(parent, 22, 22, 0, 0);
     lv_obj_set_style_bg_opa(ic, LV_OPA_TRANSP, 0);
@@ -1031,60 +1313,184 @@ static lv_obj_t *alert_icon(lv_obj_t *parent, const char *type, const char *sour
     }
     return ic;
 }
+// a camera alert: a video camera, a rounded body and its lens wedge, light blue (camera-card-v2.png)
+#define CAM_PINK 0xFF5FC8   // owner picked pink, 18 Dec 7:50 AM (camera-icon-colour.png)
+static const lv_point_precise_t P_CAM_LENS[] = { {15, 10}, {21, 6}, {21, 16}, {15, 12} };
+static lv_obj_t *camera_icon_in(lv_obj_t *parent, uint32_t col)
+{
+    lv_obj_t *ic = box(parent, 22, 22, 0, 0);
+    lv_obj_set_style_bg_opa(ic, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(ic, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_obj_t *body = ring(ic, 15, 13, 3, col);
+    lv_obj_set_pos(body, 0, 5);
+    stroke(ic, P_CAM_LENS, 4, col);
+    return ic;
+}
+static lv_obj_t *camera_icon(lv_obj_t *parent) { return camera_icon_in(parent, CAM_PINK); }
+lv_obj_t *watch_camera_icon(lv_obj_t *parent) { return camera_icon(parent); }   // Messages' camera card (display lock held)
+// the Watch face's cards (home_watch.c): the same glyphs, white on the kind's colour
+const char *watch_alert_kind(const char *type, const char *source) { return alert_icon_kind(type ? type : "", source ? source : ""); }
+lv_obj_t *watch_alert_tile_icon(lv_obj_t *parent, const char *type, const char *source, bool cam)
+{
+    return cam ? camera_icon_in(parent, 0xFFFFFF) : alert_icon_in(parent, type, source, 0xFFFFFF);
+}
+int watch_alerts_copy(watch_alert_t *out, int max)
+{
+    if (!s_mu) return 0;
+    int n = 0;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    for (int i = 0; i < s_d.n && n < max; i++) {
+        const witem_t *w = &s_d.items[i];
+        watch_alert_t *a = &out[n++];
+        memset(a, 0, sizeof(*a));
+        strlcpy(a->id, w->id, sizeof(a->id));
+        const char *title = w->title;
+        if (!strncmp(title, "[TEST] ", 7)) title += 7;
+        if (*title && strcmp(title, w->question)) {   // the title, then the question (as the alert card)
+            strlcpy(a->t1, title, sizeof(a->t1));
+            strlcpy(a->t2, w->question, sizeof(a->t2));
+        } else {                                       // the question alone, then where it came from
+            strlcpy(a->t1, w->question, sizeof(a->t1));
+            strlcpy(a->t2, w->source, sizeof(a->t2));
+        }
+        strlcpy(a->type, w->type, sizeof(a->type));
+        strlcpy(a->source, w->source, sizeof(a->source));
+        a->cam = w->cam;
+        a->at = w->at;
+        a->age = w->age;
+    }
+    xSemaphoreGive(s_mu);
+    return n;
+}
 // the card's age: "7:52 PM" today, "Yesterday", the weekday within a week, then "Dec 2"
 // (ui_card_age); before the clock is set, "5 min ago"
-static const char *alert_age(int age_min, char *buf, size_t n)
+static const char *alert_age(int age_min, int64_t at, char *buf, size_t n)
 {
     time_t now = time(NULL);
     if (now < 1700000000) return age_text(age_min, buf, n);
-    time_t t = now - (time_t)age_min * 60;
+    // the Mac's own time when it sent one: "N min ago" from the last check, taken from the clock
+    // at draw time, showed a 12:26 alert as 12:27 (18 Dec)
+    time_t t = at > 1700000000 ? (time_t)at : now - (time_t)age_min * 60;
+    if (now - t < 60) return strlcpy(buf, "now", n), buf;   // the watch's "now" (owner, 18 Dec 7:37 PM, watch-alerts.png)
     struct tm tw, tn;
     localtime_r(&t, &tw);
     localtime_r(&now, &tn);
     return ui_card_age(&tw, &tn, buf, n);
 }
-#define ALERT_INSET 20   // the words' left edge, px in from the card's (no lead slot)
+// The card, Apple Watch style (owner, 18 Dec 7:37 PM "Ship it", mockup watch-alerts.png): the
+// kind's icon white on a coloured tile that sits over the card's top-left corner, the age ("now")
+// grey at the top right, the title bold, the words under it; a see-through card with a hairline
+// edge over the pal's gradient. No source line: the tile says what it is. A camera alert keeps
+// its 72 px still, on the right beside the words.
+#define AW_TILE      44    // the tile, px square
+#define AW_TILE_R    12
+#define AW_TILE_X    (-8)  // and left of it
+// the card library's fill: the Mac bakes the camera stills' corners in it (puffs_cameras CARD_RGB),
+// so the 72 px still needs no clipping (a clip_corner layer on every drag frame)
+#define AW_FILL      UI_CARD_FILL
+#define AW_FILL_OPA  UI_CARD_OPA
+#define AW_EDGE_OPA  22    // the 1 px white edge
+#define AW_PAD_X     20
+#define AW_PAD_TOP   10
+#define AW_PAD_BOT   16
+#define AW_AGE_COL   0x9A9AA0
+#define AW_BODY_COL  0xEBEBF0
+#define AW_TITLE_MAX 2     // lines
+#define AW_BODY_MAX  3
+// a label of at most max lines in w px, "..." past that (sized here: LVGL dots need a fixed height)
+static lv_obj_t *aw_text(lv_obj_t *parent, const lv_font_t *f, uint32_t col, const char *t, int w, int max)
+{
+    lv_obj_t *l = label(parent, f, col, t);
+    lv_obj_set_width(l, w);
+    lv_point_t sz;
+    lv_text_get_size(&sz, t, f, 0, 0, w, LV_TEXT_FLAG_NONE);
+    int lh = lv_font_get_line_height(f), lines = LV_MAX(1, (sz.y + lh / 2) / lh);
+    lv_label_set_long_mode(l, lines > max ? LV_LABEL_LONG_MODE_DOTS : LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_height(l, LV_MIN(lines, max) * lh);
+    lv_obj_add_flag(l, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    return l;
+}
+// The tile reaches AW_TILE_UP above the card and -AW_TILE_X left of it. The card's draw margin must
+// cover that: LVGL only redraws, and ui_cache only pictures, a box's children within its area plus
+// that margin, so the tile came out cut at the card's top and left edges (owner photo, 18 Dec 8:59 PM).
+#define AW_OVERHANG LV_MAX(AW_TILE_UP, -(AW_TILE_X))
+static void aw_ext_cb(lv_event_t *e) { lv_event_set_ext_draw_size(e, AW_OVERHANG); }
 static void alert_card(lv_obj_t *parent, const witem_t *w)
 {
-    char a[24];
+    char a[32], age_s[24];
     // the slot: red with a bin at each end, seen only where the card has been dragged off
     lv_obj_t *slot = box(parent, CARD_W, LV_SIZE_CONTENT, 0, 0);
     lv_obj_set_style_bg_opa(slot, LV_OPA_TRANSP, 0);
     lv_obj_set_style_margin_bottom(slot, CARD_GAP, 0);
+    lv_obj_set_style_margin_top(slot, AW_TILE_UP, 0);   // room for the tile over the card's corner
     lv_obj_add_flag(slot, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_flag(slot, LV_OBJ_FLAG_OVERFLOW_VISIBLE);   // the card slides out past it, not cut at its edge
     lv_obj_t *rv = box(slot, 0, 0, UI_CARD_RADIUS, COL_DEL);   // the red pill (reveal_set), first: under the card
     lv_obj_add_flag(rv, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
     lv_obj_t *bin = label(rv, &lv_font_montserrat_28, 0xFFFFFF, LV_SYMBOL_TRASH);
     lv_obj_align(bin, LV_ALIGN_LEFT_MID, 24, 0);
-    // the card itself: the shared ui_card (owner approved the card library, 13 Dec)
-    lv_obj_t *c = ui_card_create(slot, CARD_W);
-    lv_obj_set_style_margin_bottom(c, 0, 0);   // the slot keeps the gap: it shrinks it as cards slide up
+    // the card: a column, content-tall
+    lv_obj_t *c = box(slot, CARD_W, LV_SIZE_CONTENT, UI_CARD_RADIUS + 2, AW_FILL);
+    lv_obj_set_style_bg_opa(c, AW_FILL_OPA, 0);
+    lv_obj_set_style_border_width(c, 1, 0);
+    lv_obj_set_style_border_color(c, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_border_opa(c, AW_EDGE_OPA, 0);
+    lv_obj_set_style_pad_left(c, AW_PAD_X, 0);
+    lv_obj_set_style_pad_right(c, AW_PAD_X, 0);
+    lv_obj_set_style_pad_top(c, AW_PAD_TOP, 0);
+    lv_obj_set_style_pad_bottom(c, AW_PAD_BOT, 0);
+    lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
+    lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_OVERFLOW_VISIBLE);   // the tile sticks out
     lv_obj_remove_flag(c, LV_OBJ_FLAG_GESTURE_BUBBLE);   // a sideways drag is the card's, not "close"
     lv_obj_remove_flag(c, LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_set_style_transform_pivot_x(c, LV_PCT(50), 0);
     lv_obj_set_style_transform_pivot_y(c, LV_PCT(50), 0);
-    // no lead slot: the kind's line icon sits at the start of the top line, in its colour, and
-    // the words run the card's width (owner, 13 Dec: "as before")
-    ui_card_set_lead(c, ALERT_INSET);
-    lv_obj_t *ic = alert_icon(ui_card_top_icon(c, 22), w->type, w->source);
-    lv_obj_add_flag(ic, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
-    char src[32];
-    snprintf(src, sizeof(src), "%s%s", alert_source(w), is_test_alert(w->id) ? " \xc2\xb7 TEST" : "");   // the TEST tag (11 Dec 6:32), now in the grey line
-    ui_card_set_top(c, src, alert_age(w->age, a, sizeof(a)));
-    // the words: the title, then the question under it; no title: the question alone
+    // the age, right; the TEST tag (11 Dec 6:32) beside it
+    snprintf(a, sizeof(a), "%s%s", alert_age(w->age, w->at, age_s, sizeof(age_s)), is_test_alert(w->id) ? " \xc2\xb7 TEST" : "");
+    lv_obj_t *age = label(c, &inter_semibold_17, AW_AGE_COL, a);
+    lv_obj_set_width(age, CARD_W - 2 * AW_PAD_X);
+    lv_obj_set_style_text_align(age, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_add_flag(age, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    // the words: the title bold, the question under it; no title: the question alone, bold
+    const lv_image_dsc_t *pic = w->cam ? thumb_for(w->id) : NULL;   // s_mu held (list_fill)
+    int tw = CARD_W - 2 * AW_PAD_X - (pic ? THUMB_PX + 12 : 0);
+    lv_obj_t *col = c;
+    if (pic) {   // a camera alert: the words, and its still on the right
+        lv_obj_t *row = box(c, CARD_W - 2 * AW_PAD_X, LV_SIZE_CONTENT, 0, 0);
+        lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+        col = box(row, tw, LV_SIZE_CONTENT, 0, 0);
+        lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
+        lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+        lv_obj_add_flag(col, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_t *im = lv_image_create(row);
+        lv_image_set_src(im, pic);
+        lv_obj_align(im, LV_ALIGN_TOP_RIGHT, 0, 2);
+        lv_obj_add_flag(im, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_remove_flag(im, LV_OBJ_FLAG_CLICKABLE);
+    }
     const char *title = w->title;
     if (!strncmp(title, "[TEST] ", 7)) title += 7;
     if (*title && strcmp(title, w->question)) {
-        ui_card_set_main(c, title);
-        ui_card_set_sub(c, w->question);
+        aw_text(col, &inter_semibold_24, 0xFFFFFF, title, tw, AW_TITLE_MAX);
+        lv_obj_set_style_margin_bottom(aw_text(col, &inter_regular_23, AW_BODY_COL, w->question, tw, AW_BODY_MAX), 0, 0);
     } else {
-        ui_card_set_main(c, w->question);
+        aw_text(col, &inter_semibold_24, 0xFFFFFF, w->question, tw, AW_TITLE_MAX + 1);
     }
+    // the tile last, so it draws over the card's corner; floating: out of the column
+    uint32_t tc = w->cam ? CAM_PINK : alert_colour(w->type);
+    lv_obj_t *tile = box(c, AW_TILE, AW_TILE, AW_TILE_R, tc);
+    lv_obj_add_flag(tile, LV_OBJ_FLAG_FLOATING | LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_set_pos(tile, AW_TILE_X - AW_PAD_X, -AW_TILE_UP - AW_PAD_TOP);
+    lv_obj_t *ic = w->cam ? camera_icon_in(tile, 0xFFFFFF) : alert_icon_in(tile, w->type, w->source, 0xFFFFFF);
+    lv_obj_center(ic);
+    lv_obj_add_flag(ic, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
     char *id = strdup(w->id);
     lv_obj_set_user_data(c, id);
     lv_obj_add_event_cb(c, card_free_cb, LV_EVENT_DELETE, id);
     lv_obj_add_event_cb(c, card_cb, LV_EVENT_ALL, NULL);
+    lv_obj_add_event_cb(c, aw_ext_cb, LV_EVENT_REFR_EXT_DRAW_SIZE, NULL);
+    lv_obj_refresh_ext_draw_size(c);
 }
 
 // Drag test (POST /api/show "alertdrag"): the first card is dragged right and back for
@@ -1528,6 +1934,10 @@ void watch_tick(void)
     if (!s_badge) build_badge();
     bool fresh = s_d.fresh;
     s_d.fresh = false;
+    fresh |= thumb_take();
+    bsp_display_unlock();
+    camplay_tick();   // takes the lock itself
+    bsp_display_lock(-1);
     int n = s_d.count;
     if (n != shown_count) {
         lv_label_set_text_fmt(s_badge_n, "%d", n > 99 ? 99 : n);
@@ -1535,7 +1945,7 @@ void watch_tick(void)
         if (shown_count >= 0) ESP_LOGI(TAG, "%d waiting on you", n);
         shown_count = n;
     }
-    hide(s_badge, n == 0 || !nav_on_home() || s_view != W_NONE);
+    hide(s_badge, n == 0 || !nav_on_home() || s_view != W_NONE || home_watch_shown());   // the Watch face has its stack instead
     avatar_badge_beside(s_badge, !lv_obj_has_flag(s_badge, LV_OBJ_FLAG_HIDDEN));
     hide(s_tile_badge, n == 0);
     if (fresh && s_view == W_LIST && !s_card_busy) list_fill();
@@ -1549,6 +1959,8 @@ void watch_tick(void)
         s_prop_pending[0] = 0;
     }
     if (nav_chat_settled() && !*s_prop_pending) post_alerts();
+    cam_preload_tick();
+    cam_seen_tick();
 }
 
 void watch_init(void)
@@ -1562,6 +1974,7 @@ void watch_init(void)
     if (s_q) return;
     s_mu = xSemaphoreCreateMutex();
     s_q = xQueueCreate(6, sizeof(job_t));
+    camplay_set_wake(wake_worker);
     xTaskCreatePinnedToCoreWithCaps(worker, "watch", 8192, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
 #endif
 }

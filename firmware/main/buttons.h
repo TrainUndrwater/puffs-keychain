@@ -1,4 +1,6 @@
 // BOOT button (GPIO0) and PWR button (via TCA9554 P4).
+// With CONFIG_PUFFS_SWAP_BUTTONS (on since 17 Dec) the roles below are swapped: PWR (the top
+// button) talks and a BOOT press is EV_BTN_PWR (rest). The events keep their names.
 //   BOOT short press  -> EV_BTN_NOTE
 //   (EV_BTN_NOTE_LONG is no longer posted)
 //   (milestone 5: BOOT hold = push-to-talk, EV_PTT_START / EV_PTT_END)

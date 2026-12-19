@@ -21,6 +21,9 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from puffs_host import keychain_base
+import sys as _sys
+_sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+import puffs_sign  # noqa: E402  (signed requests to the keychain)
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--host", help="the keychain's IP address (default: puffs.local, then its last known address)")
@@ -43,8 +46,7 @@ opener = urllib.request.build_opener(_NoRedirect)
 
 
 def call(method, path, data=None, timeout=300):
-    req = urllib.request.Request(base + path, data=data, method=method,
-                                 headers={"X-Puffs-Token": token, "Content-Type": "application/octet-stream"})
+    req = puffs_sign.request(base + path, token, data, method, {"Content-Type": "application/octet-stream"})
     with opener.open(req, timeout=timeout) as r:
         return r.read()
 

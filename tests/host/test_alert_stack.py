@@ -33,7 +33,7 @@ class AlertStackTest(unittest.TestCase):
 
     def test_cards_look(self):
         card = body(WATCH, "static void alert_card(", "\n}\n")
-        self.assertIn("ui_card_create(slot, CARD_W)", card)   # the shared card (owner approved, 13 Dec)
+        self.assertIn("box(slot, CARD_W, LV_SIZE_CONTENT, UI_CARD_RADIUS + 2, AW_FILL)", card)   # Watch style, 18 Dec
         self.assertIn("lv_obj_set_style_margin_bottom(slot, CARD_GAP, 0);", card)   # apart (10 px, the mockup)
         self.assertIn("lv_obj_remove_flag(c, LV_OBJ_FLAG_GESTURE_BUBBLE);", card)  # a drag isn't "close"
         self.assertLessEqual(CARD_W, 466 - 2 * 30)
@@ -77,10 +77,10 @@ class AlertStackTest(unittest.TestCase):
 
     def test_ask_opens_the_mic(self):
         tap = body(MAIN, "case EV_CHAT_TAP:", "talk_start_text(word, tid)")
-        self.assertIn('if (!strcmp(word, "Ask"))', tap)
+        self.assertIn('if (!strcmp(word, "Ask") || !strcmp(word, "Tell Puffs"))', tap)
         self.assertIn("app_post(EV_PTT_START, 3);", tap)
         pill = body(NAV, "static void chat_pill_cb(", "\nstatic void chat_pill(")
-        self.assertIn('strcmp(p->word, "Ask") ? lv_obj_get_child_count(p->row) : 0', pill)   # answers stay
+        self.assertIn('strcmp(p->word, "Ask") && strcmp(p->word, "Tell Puffs") ? lv_obj_get_child_count(p->row) : 0', pill)   # answers stay
 
 
 if __name__ == "__main__":

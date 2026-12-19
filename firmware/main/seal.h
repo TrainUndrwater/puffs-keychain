@@ -58,3 +58,13 @@ int seal_rx_len(const uint8_t hdr[4]);
 bool seal_rx_record(seal_t *s, const uint8_t hdr[4], const uint8_t *body, uint8_t *out, bool *last);
 bool seal_rx_complete(const seal_t *s);   // the last record was seen
 void seal_free(seal_t *s);
+
+// ---- the same lock at home (docs/AWAY.md, "At home")
+// The home key: 64 hex characters made from the sync token, so the token itself
+// never crosses the Wi-Fi. out = 65 bytes. False if the token is under 16 characters.
+bool seal_home_key(const char *token, char out[65]);
+// Checks an X-Puffs-Auth value on a request that came IN (the keychain's own
+// /api server). Gives back the time and nonce it was signed with; the caller
+// decides whether those are fresh. False = not signed with this key.
+bool seal_verify(const char *key, const char *method, const char *path, bool body,
+                 const char *hdr, long long *ts, char nonce[33]);

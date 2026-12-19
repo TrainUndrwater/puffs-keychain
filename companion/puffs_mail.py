@@ -58,6 +58,9 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import puffs_secrets  # noqa: E402  (sign-ins in the Keychain once migrated)
+
 CONFIG_DIR = Path.home() / ".config" / "puffs"
 CONFIG_PATH = CONFIG_DIR / "config.json"
 GMAIL_CLIENT = CONFIG_DIR / "gmail-client.json"   # the OAuth client you download from Google Cloud
@@ -198,8 +201,8 @@ class Fastmail:
 
 def gmail_client(path: Path = GMAIL_CLIENT) -> dict:
     try:
-        c = json.loads(Path(path).expanduser().read_text())
-    except (OSError, ValueError):
+        c = puffs_secrets.load_json(Path(path))   # the file, or the Keychain item it points to
+    except (OSError, ValueError, puffs_secrets.SecretError):
         raise MailError(f"no Gmail OAuth client at {path} (see companion/README.md)")
     c = c.get("installed") or c.get("web") or c
     if not c.get("client_id"):
@@ -220,8 +223,8 @@ class Gmail:
     def _token(self) -> str:
         if self._tok is None:
             try:
-                self._tok = json.loads(self.token_file.read_text())
-            except (OSError, ValueError):
+                self._tok = puffs_secrets.load_json(self.token_file)
+            except (OSError, ValueError, puffs_secrets.SecretError):
                 raise MailError(f"Gmail {self.address or ''} isn't signed in. Run puffs_mail.py login")
         if self._tok.get("access_token") and self._tok.get("expiry", 0) > time.time() + 60:
             return self._tok["access_token"]
@@ -235,7 +238,9 @@ class Gmail:
                 raise MailError("Gmail sign-in expired. Run puffs_mail.py login again")
             raise
         self._tok.update(access_token=r["access_token"], expiry=time.time() + int(r.get("expires_in", 3600)))
-        write_private(self.token_file, self._tok)
+        if r.get("refresh_token"):   # Google rarely sends a new one; when it does it must be kept
+            self._tok["refresh_token"] = r["refresh_token"]
+        puffs_secrets.save_refreshed(self.token_file, self._tok, write_private)
         return self._tok["access_token"]
 
     def _api(self, path: str, data=None, method=None) -> dict:
@@ -407,7 +412,7 @@ def gmail_login(address: str, token_file: Path, client_file: Path = GMAIL_CLIENT
     if address and who.lower() != address.lower():
         raise MailError(f"you signed in as {who}, but this account is {address}. Nothing saved; try again")
     tok["address"], tok["saved"] = who, dt.datetime.now().isoformat(timespec="seconds")
-    write_private(Path(token_file).expanduser(), tok)
+    puffs_secrets.save_json(Path(token_file).expanduser(), tok, write_private)
     return who
 
 

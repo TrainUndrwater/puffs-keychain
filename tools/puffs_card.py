@@ -8,6 +8,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "companion"))
 import puffs_forecast  # noqa: E402
+import sys as _sys
+_sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+import puffs_sign  # noqa: E402  (signed requests to the keychain)
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--host", default="10.0.4.191")
@@ -21,7 +24,6 @@ if not w:
 if a.city:
     w["card"]["city"] = a.city
 body = json.dumps(w["card"], ensure_ascii=False).encode()
-req = urllib.request.Request(f"http://{a.host}/api/card", data=body, method="POST",
-                             headers={"X-Puffs-Token": token, "Content-Type": "application/json"})
+req = puffs_sign.request(f"http://{a.host}/api/card", token, body, "POST", {"Content-Type": "application/json"})
 with urllib.request.urlopen(req, timeout=20) as r:
     print(r.read().decode(), f"({len(body)} B: {w['text']})")

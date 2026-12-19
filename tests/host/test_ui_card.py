@@ -208,9 +208,12 @@ class AlertIconInline(unittest.TestCase):
     def test_alerts_use_it_and_music_does_not(self):
         w = (FW / "watch.c").read_text()
         m = (FW / "music.c").read_text()
-        self.assertIn("ui_card_set_lead(c, ALERT_INSET);", w)
-        self.assertIn("ui_card_top_icon(c, 22)", w)
-        self.assertNotIn("ui_card_lead(c)", w[w.index("static void alert_card("):])
+        card = w[w.index("static void alert_card("):]
+        card = card[:card.index("\n}\n")]
+        # Watch-style alerts (18 Dec 7:37 PM) draw their own content-tall card in the library's fill
+        self.assertNotIn("ui_card_create", card)
+        self.assertIn("#define AW_FILL      UI_CARD_FILL", w)
+        self.assertIn("#define AW_FILL_OPA  UI_CARD_OPA", w)
         self.assertNotIn("ui_card_top_icon", m)
 
 

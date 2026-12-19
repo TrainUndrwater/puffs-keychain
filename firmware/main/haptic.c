@@ -484,6 +484,9 @@ static const char *const OLD_ORDER[] = { "Silent on", NULL /* Click */, NULL /* 
 // "hl_tune3" (16 Dec 7:25 PM - 17 Dec 1:04 PM) was in this order, with the three Music presets in it
 static const char *const ORDER3[] = { "Silent on", "UI (every tap)", "Success", "Start", "Stop", NULL /* Music up */,
     NULL /* Music down */, "Error", "Heartbeat", "Purr on", "Long", "Silent, three", NULL /* Music up, fast */, "Purr off", "Purr, quick" };
+// "hl_tune4" (17 Dec 1:04 PM - 18 Dec) was in this order, with Long and Silent, three in it
+static const char *const ORDER4[] = { "Silent on", "UI (every tap)", "Success", "Start", "Stop", "Error", "Heartbeat",
+    "Purr on", NULL /* Long */, NULL /* Silent, three */, "Purr off", "Purr, quick" };
 static void tune_from(const char *const *order, int n, int old, hl_tune_t t)
 {
     int i = old < n && order[old] ? hl_preset_find(order[old]) : -1;
@@ -502,8 +505,10 @@ static void tunes_load(void)
     if (nvs_open("puffs", NVS_READONLY, &h) != ESP_OK) return;
     hl_tune_t t[32];
     size_t sz = sizeof(t);
-    if (nvs_get_blob(h, "hl_tune4", t, &sz) == ESP_OK) {
+    if (nvs_get_blob(h, "hl_tune5", t, &sz) == ESP_OK) {
         for (size_t i = 0; i < sz / sizeof(hl_tune_t) && i < (size_t)n; i++) s_tune[i] = hl_tune_clamp(t[i]);
+    } else if (sz = sizeof(t), nvs_get_blob(h, "hl_tune4", t, &sz) == ESP_OK) {
+        for (size_t i = 0; i < sz / sizeof(hl_tune_t); i++) tune_from(ORDER4, (int)(sizeof(ORDER4) / sizeof(ORDER4[0])), (int)i, t[i]);
     } else if (sz = sizeof(t), nvs_get_blob(h, "hl_tune3", t, &sz) == ESP_OK) {
         for (size_t i = 0; i < sz / sizeof(hl_tune_t); i++) tune_from(ORDER3, (int)(sizeof(ORDER3) / sizeof(ORDER3[0])), (int)i, t[i]);
     } else if (sz = sizeof(t), nvs_get_blob(h, "hl_tune2", t, &sz) == ESP_OK) {
@@ -531,7 +536,7 @@ void haptic_lab_set_tune(int preset, const hl_tune_t *t)
     s_tune[preset] = t ? hl_tune_clamp(*t) : hl_tune_default(p);   // NULL: Reset
     nvs_handle_t h;
     if (nvs_open("puffs", NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_blob(h, "hl_tune4", s_tune, hl_preset_count() * sizeof(hl_tune_t));
+    nvs_set_blob(h, "hl_tune5", s_tune, hl_preset_count() * sizeof(hl_tune_t));
     nvs_commit(h);
     nvs_close(h);
 }

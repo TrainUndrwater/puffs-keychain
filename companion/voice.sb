@@ -1,0 +1,28 @@
+;; Sandbox for the voice servers (kokoro_server.py, chatterbox_server.py; macOS sandbox-exec).
+;; The bridge always starts them inside it. They run ~50-90 third-party packages (torch, spaCy,
+;; MLX...), so a bad package here can't read the rest of your home folder (sign-ins, mail, keys),
+;; write anywhere in it, run other programs, or reach the internet. Later rules win.
+(version 1)
+(allow default)
+
+;; Home folder: nothing, except what a voice server needs.
+(deny file-read* file-write* (subpath (param "HOME")))
+(allow file-read-metadata)          ; stat/realpath only, never contents or folder listings
+(allow file-read*
+  (literal (param "HOME"))
+  (subpath (param "VENV"))          ; companion/.venv-tts or .venv-voice
+  (subpath (param "PYHOME"))        ; the Python it was made from (Homebrew)
+  (literal (param "CODE"))          ; companion/ itself: its file names (to import speaker_eq), not their contents
+  (literal (param "SCRIPT"))        ; the server's own file only, not the rest of the repo
+  (literal (param "EQ"))            ; speaker_eq.py (Chatterbox imports it)
+  (subpath (param "MODELS"))        ; pinned weights (Hugging Face cache), read only
+  (subpath (param "VOICES")))       ; ~/.config/puffs/voices (read only)
+
+;; No other programs: only Python itself.
+(deny process-exec*)
+(allow process-exec* (subpath (param "VENV")) (subpath (param "PYHOME")))
+
+;; Network: answer the bridge on 127.0.0.1, nothing else. Weights are local (HF_HUB_OFFLINE=1).
+(deny network-outbound)
+(allow network-outbound (remote unix-socket))
+(allow network-outbound (remote ip "localhost:*"))

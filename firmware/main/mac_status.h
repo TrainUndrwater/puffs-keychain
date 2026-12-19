@@ -12,6 +12,10 @@ void mac_status_start(void);
 bool mac_working(void);
 // The Mac bridge answered recently (false until it does, or without Wi-Fi).
 bool mac_online(void);
+// The bridge hasn't answered /status 3 times in a row (Wi-Fi up): the Mac is asleep, closed or off.
+bool mac_known_offline(void);
+// One quick GET /status now: true if the bridge answers within timeout_ms.
+bool mac_probe(int timeout_ms);
 // Name of the first running job, for the status line. Empty if none.
 const char *mac_task_name(void);
 int mac_task_count(void);

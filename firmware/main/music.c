@@ -943,7 +943,7 @@ static void play_cb(lv_event_t *e)
 {
     if (s_swiped) return;
     (void)e;
-    bool playing = !strcmp(s_d->now.state, "playing");
+    bool playing = !strncmp(s_d->now.state, "playing", sizeof(s_d->now.state));   // bounded: a clean regen builds (18 Dec)
     snprintf(s_d->now.state, sizeof(s_d->now.state), "%s", playing ? "paused" : "playing");   // at once; the bridge confirms
     s_d->fresh_now = true;
     post_job(J_ACT, "toggle", NULL);
@@ -2207,6 +2207,19 @@ static void snooze_what(char *w, size_t n)   // the music by its room and playli
     snprintf(w, n, "%.39s|%.70s", s_d->now.room, *s_d->now.container ? s_d->now.container : s_d->now.title);
 }
 static bool playing_now(void) { return s_d->any_playing || !strcmp(s_d->now.state, "playing"); }
+// The Watch face's Now playing card (home_watch.c): only while something plays; the title and the room
+bool music_now_playing(char *title, size_t tn, char *room, size_t rn)
+{
+    if (!s_d || !s_mu) return false;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    bool on = playing_now();
+    if (on) {
+        snprintf(title, tn, "%s", s_d->now.title);
+        snprintf(room, rn, "%s", s_d->now.room);
+    }
+    xSemaphoreGive(s_mu);
+    return on;
+}
 static void snooze_check(void)   // after each fresh answer
 {
     char w[sizeof(s_snz.what)];
@@ -2373,7 +2386,7 @@ static void mc_btn_cb(lv_event_t *e)   // play/pause: the card's group, right he
         set_text(s_mc.btn_l, s_mc.playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
         s_mc.at = now_ms();
     }
-    if (room && *room && strcmp(room, s_d->now.room)) post_job(J_ROOM, "select", room);   // its group, not another
+    if (room && *room && strncmp(room, s_d->now.room, sizeof(s_d->now.room))) post_job(J_ROOM, "select", room);   // its group, not another
     post_job(J_ACT, "toggle", NULL);
 }
 static void mc_follow(void)   // display lock held: the newest card follows the speakers (pause, skip)

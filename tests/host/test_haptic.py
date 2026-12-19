@@ -220,8 +220,8 @@ class Make(ctypes.Structure):
                 ("sharp", ctypes.c_uint8)]
 
 
-LAB = ["Silent on", "UI (every tap)", "Success", "Start", "Stop", "Error", "Heartbeat", "Purr on", "Long",
-       "Silent, three", "Purr off", "Purr, quick"]   # Music up / down / up, fast gone (owner, 17 Dec 1:04 PM)
+LAB = ["Silent on", "UI (every tap)", "Success", "Start", "Stop", "Error", "Heartbeat", "Purr on",
+       "Purr off", "Purr, quick"]   # Long and Silent, three gone (owner, 16 Dec 8:17 PM)   # Music up / down / up, fast gone (owner, 17 Dec 1:04 PM)
 BRAKE = (-100, 6)
 
 
@@ -385,8 +385,8 @@ class HapticLab(unittest.TestCase):
                         self.assertIsNone(self.check(q), (name, st, tempo, br))
                         self.assertLessEqual(max(l for l, _ in steps(q)), 127)
                         self.assertLessEqual(self.lib.hl_seq_ms(ctypes.byref(q)), 2000)
-        _, long = self.preset("Long")
-        self.assertEqual(steps(self.tuned(long, 150, 200)), [(127, 1000)])   # 150 % clamps at 127
+        _, stop = self.preset("Stop")
+        self.assertEqual(steps(self.tuned(stop, 150, 200)), [(127, 180)])   # 150 % clamps at 127
         _, click = self.preset("UI (every tap)")
         self.assertEqual(steps(self.tuned(click, 100, 50, 0)), [(104, 4)])   # never under its own 4 ms
 
@@ -598,7 +598,7 @@ class TapClickNeverCutsARow(unittest.TestCase):
 
     def test_every_row_whole(self):
         n = self.lib.hl_preset_count()
-        self.assertGreater(n, 10)
+        self.assertGreaterEqual(n, 10)
         for lab in (1, 0):
             for i in range(n):
                 for ms in (4, 120, 600):

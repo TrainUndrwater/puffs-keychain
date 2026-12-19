@@ -24,6 +24,7 @@ void nav_home(void);
 int nav_brightness(void);                  // the Apps slider, 10-100 % (saved)
 void nav_show_notetaker(void);            // the one "a note is recording" view                       // back to the plain home screen
 bool nav_on_home(void);
+bool nav_tray_open(void);                  // the app drawer is up, even part way (no camera heads-up over it)
 bool nav_panel_open(void);                 // an app, the chat or the Apps page is up                    // home with the tray closed
 // Back to home but leave the chat open if it is (asking from the chat view).
 void nav_close_extras(void);
@@ -70,8 +71,17 @@ bool nav_last_was_drag(void);             // the press just released was a drag,
 // pills under it. Returns false while a turn is on (try again later). A tap greys
 // both pills and posts EV_CHAT_TAP; nav_chat_take_tap gives the alert id and word.
 bool nav_chat_alert(const char *id, const char *text, const char *no, const char *yes);
+// a camera alert: its card in Messages with the clip playing and Tell Puffs (camplay.h)
+// Added when the alert arrives (focus false) or when opened (focus true); its picture comes from
+// the worker with nav_chat_camera_set (px: CAM_STILL_PX squared RGB565, taken; sub: the new second line)
+bool nav_chat_camera(const char *id, const char *title, const char *sub, const char *when, bool focus);
+bool nav_chat_camera_has(const char *id);
+bool nav_chat_camera_has_px(const char *id);
+bool nav_chat_camera_focus(const char *id);   // its card to the top of the view
+void nav_chat_camera_set(const char *id, uint16_t *px, const char *sub);
 bool nav_chat_alert3(const char *id, const char *text, const char *no, const char *yes, const char *ask);
 bool nav_chat_take_tap(char *id, size_t idn, char *word, size_t wn);
+void nav_chat_tap_inject(const char *id, const char *word);   // as if that pill was tapped (Tell Puffs: "Ask")
 bool nav_show(const char *what);
 #if CONFIG_PUFFS_TEST_HOOKS
 #include "cJSON.h"

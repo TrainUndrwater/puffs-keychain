@@ -1,6 +1,5 @@
 firmware/build/
 firmware/managed_components/
-firmware/dependencies.lock
 firmware/sdkconfig
 firmware/sdkconfig.old
 firmware/config/secrets.cfg
@@ -42,3 +41,6 @@ sd-backup/
 
 # Third-party reference copies (Meta Muse gadget SDK): local only, never committed
 reference/
+
+# Swift build output of the menu bar app
+mac/PuffsBar/.build/

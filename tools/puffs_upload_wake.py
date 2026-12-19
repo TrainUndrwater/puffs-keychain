@@ -15,6 +15,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from puffs_host import keychain_base
+import sys as _sys
+_sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+import puffs_sign  # noqa: E402  (signed requests to the keychain)
 
 ap = argparse.ArgumentParser()
 ap.add_argument("src", help="folder with hey_puffs.tflite and hey_puffs.json")
@@ -24,7 +27,6 @@ token = json.loads((Path.home() / ".config/puffs/config.json").read_text())["tok
 base = "http://" + args.host if args.host else keychain_base()
 for name in ["hey_puffs.json", "hey_puffs.tflite"]:
     data = (Path(args.src).expanduser() / name).read_bytes()
-    req = urllib.request.Request(base + "/api/wake/" + name, data=data, method="PUT",
-                                 headers={"X-Puffs-Token": token, "Content-Type": "application/octet-stream"})
+    req = puffs_sign.request(base + "/api/wake/" + name, token, data, "PUT", {"Content-Type": "application/octet-stream"})
     with urllib.request.urlopen(req, timeout=60) as r:
         print(name, len(data), "bytes:", r.read().decode())

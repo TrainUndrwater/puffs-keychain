@@ -26,7 +26,7 @@ class NoAlwaysOn(unittest.TestCase):
 
     def test_nothing_turns_it_on(self):
         a = rd("main/audio.c")
-        self.assertIn("void audio_set_ambient(bool on) { atomic_store(&s_ambient_enabled, AMBIENT_BUILT && on); }", a)
+        self.assertIn("void audio_set_ambient(bool on) { atomic_store(&s_ambient_enabled, AMBIENT_BUILT && on); mic_poke(); }", a)
         self.assertIn('if (nvs_erase_key(n, "rec") == ESP_OK)', a)   # an old saved "on" is cleared
 
     def test_no_settings_row(self):

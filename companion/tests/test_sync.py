@@ -82,6 +82,10 @@ class FakeDevice(http.server.BaseHTTPRequestHandler):
 
 class SyncTest(unittest.TestCase):
     def setUp(self):
+        # the fake keychain takes the plain token: never read the live config's home_link (18 Dec:
+        # sealing the real link made these tests 401)
+        import puffs_away
+        puffs_away._stays = False
         self.tmp = tempfile.TemporaryDirectory()
         t = Path(self.tmp.name)
         FakeDevice.files = {

@@ -358,6 +358,25 @@ static void fx_reset(void)
 static bool s_covered;   // an app is over home
 static lv_obj_t *s_rest, *s_rest_dot;
 static int s_rest_stage;
+static bool s_face;   // the Watch face is up (avatar_face)
+static lv_obj_t *s_face_obj;   // the Watch face (avatar_put_above_pal)
+// Under the Watch face nothing draws (perf, 19 Dec: the face sat idle at ~41 redraws a second): an
+// animation under an opaque face still asks for every frame to be drawn. While the face is up, every
+// home object beneath it is hidden; one that wanted to be seen is marked and comes back after.
+#define FACE_HID LV_OBJ_FLAG_USER_2
+static bool under_face(lv_obj_t *o)
+{
+    return s_face && s_face_obj && o && lv_obj_get_parent(o) == s_scr && lv_obj_get_index(o) < lv_obj_get_index(s_face_obj);
+}
+// one place decides whether the pal plays: hidden and held under a panel, the rest cover or the Watch face
+static void pal_cover_apply(void)
+{
+    bool off = s_covered || s_rest_stage || s_face;
+    sprites_hold(128, off);
+    if (!s_sprite || !sprites_active()) return;
+    if (off) lv_obj_add_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_remove_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
+}
 int avatar_rest_stage(void) { return s_rest_stage; }
 void avatar_rest(int stage)   // display lock held
 {
@@ -389,11 +408,7 @@ void avatar_rest(int stage)   // display lock held
         else lv_obj_add_flag(s_rest_dot, LV_OBJ_FLAG_HIDDEN);
     }
     s_rest_stage = stage;
-    sprites_hold(128, stage || s_covered);
-    if (s_sprite && sprites_active()) {
-        if (stage || s_covered) lv_obj_add_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_remove_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
-    }
+    pal_cover_apply();
     lv_obj_invalidate(lv_layer_top());
     lv_obj_invalidate(s_scr);
 }
@@ -553,6 +568,12 @@ void avatar_init(void)
 
 static void hide(lv_obj_t *o, bool h)
 {
+    if (under_face(o)) {   // under the Watch face: stays hidden, shown again when the face goes
+        if (h) lv_obj_remove_flag(o, FACE_HID);
+        else lv_obj_add_flag(o, FACE_HID);
+        lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
     if (h) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
 }
@@ -728,6 +749,9 @@ void avatar_set_status(const char *text)
     if (text && *text) {
         char title[96], sub[128];
         avatar_status_split(text, title, sizeof(title), sub, sizeof(sub));
+        // a new message (an error, a status): one click, not again while it stays (18 Dec 10:43 AM)
+        if (lv_obj_has_flag(s_status, LV_OBJ_FLAG_HIDDEN) || strcmp(lv_label_get_text(s_status_title), title))
+            ui_micro_text_tick(false);
         lv_label_set_text(s_status_icon, status_icon(text));
         lv_label_set_text(s_status_title, title);
         lv_label_set_text(s_status_sub, sub);
@@ -956,6 +980,9 @@ void avatar_reply_reset(void)
 void avatar_talk_say(const char *sentence, int ms)
 {
     if (!sentence || !*sentence) return;
+    // each sentence that appears: a click (owner, 17 Dec 5:51 PM), only when the chat isn't showing the
+    // same words (18 Dec 9:53 AM: both firing for one sentence felt like a double tap)
+    ui_micro_text_tick(false);
     bsp_display_lock(-1);
     if (!s_say_on) { say_style(); s_say_on = true; }
     int64_t now = esp_timer_get_time() / 1000;
@@ -1019,6 +1046,7 @@ void avatar_talk_reply(const char *text)
     }
     say_style();
     s_say_on = true;
+    ui_micro_text_tick(false);   // the whole reply at once: one click (the chat clicks its own)
     strlcpy(s_say, text, sizeof(s_say));
     s_say_len = s_say_shown = strlen(s_say);
     say_render();
@@ -1047,6 +1075,7 @@ static void heard_tick(lv_timer_t *t)
     while (i < len && s_heard_want[i] != ' ') i++;
     s_heard_shown = i;
     heard_render();
+    ui_micro_text_tick(false);   // your words, a word at a time (owner, 18 Dec 10:43 AM)
 }
 
 static void heard_stop(void)   // display lock held
@@ -1162,10 +1191,39 @@ void avatar_cover(bool covered)
     s_covered = covered;
     // covered by a Watching page: stop reading frames from the card too, not
     // just hide them (they decoded at ~18 fps behind the draft, 9 Dec audit)
-    sprites_hold(128, covered || s_rest_stage);
-    if (!s_sprite || !sprites_active()) return;
-    if (covered || s_rest_stage) lv_obj_add_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_remove_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
+    pal_cover_apply();
+}
+
+// The Watch home screen is up (home_watch.c): the pal is behind it, so it is hidden and its frames held
+// like under a panel. Its last frame stays readable for the chat's colours (avatar_pal_colours).
+void avatar_face(bool on)
+{
+    if (on) {
+        s_face = true;
+        pal_cover_apply();   // the pal first: hidden and held (not marked: the cover rule brings it back)
+        // everything else under the face (the ring, the drawn critter and its moods): hidden, marked
+        for (int i = 0; s_face_obj && i < lv_obj_get_index(s_face_obj); i++) {
+            lv_obj_t *o = lv_obj_get_child(s_scr, i);
+            if (o == s_sprite || lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) continue;
+            lv_obj_add_flag(o, FACE_HID);
+            lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+        }
+    } else {
+        for (int i = 0; s_face_obj && i < lv_obj_get_index(s_face_obj); i++) {
+            lv_obj_t *o = lv_obj_get_child(s_scr, i);
+            if (!lv_obj_has_flag(o, FACE_HID)) continue;
+            lv_obj_remove_flag(o, FACE_HID);
+            if (o == s_critter && sprites_active()) continue;   // the pal came meanwhile: it stands in no more
+            lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+        }
+        s_face = false;
+        pal_cover_apply();
+    }
+}
+void avatar_put_above_pal(lv_obj_t *o)
+{
+    s_face_obj = o;
+    if (s_sprite) lv_obj_move_to_index(o, lv_obj_get_index(s_sprite) + 1);
 }
 
 // ------------------------------------------------------- chat backdrop
@@ -1222,7 +1280,7 @@ static bool frame_avg(const uint16_t *px, int stride, int x0, int x1, int y0, in
 }
 bool avatar_pal_colours(uint32_t *tl, uint32_t *tr, uint32_t *bot, int pct)
 {
-    if (!s_sprite || !sprites_active() || lv_obj_has_flag(s_sprite, LV_OBJ_FLAG_HIDDEN)) return false;
+    if (!s_sprite || !sprites_active() || (lv_obj_has_flag(s_sprite, LV_OBJ_FLAG_HIDDEN) && !s_face)) return false;   // under the Watch face: its last frame
     const void *src = lv_image_get_src(s_sprite);
     if (!src || lv_image_src_get_type(src) != LV_IMAGE_SRC_VARIABLE) return false;
     const lv_image_dsc_t *d = (const lv_image_dsc_t *)src;
@@ -1241,7 +1299,7 @@ bool avatar_pal_colours(uint32_t *tl, uint32_t *tr, uint32_t *bot, int pct)
 // keep: how much light is left, of 256 (128 = half, the chat; the Alerts pane keeps more)
 bool avatar_pal_blur_keep(uint16_t *dst, int S, int keep)
 {
-    if (!dst || !s_sprite || !sprites_active() || lv_obj_has_flag(s_sprite, LV_OBJ_FLAG_HIDDEN)) return false;
+    if (!dst || !s_sprite || !sprites_active() || (lv_obj_has_flag(s_sprite, LV_OBJ_FLAG_HIDDEN) && !s_face)) return false;
     const void *src = lv_image_get_src(s_sprite);
     if (!src || lv_image_src_get_type(src) != LV_IMAGE_SRC_VARIABLE) return false;
     const lv_image_dsc_t *d = (const lv_image_dsc_t *)src;

@@ -83,6 +83,30 @@ static void forget(void)
     if (was) app_post(EV_MAC_WORKING, 0);
 }
 
+static volatile int s_failures;   // /status polls in a row the bridge didn't answer
+bool mac_known_offline(void) { return s_failures >= 3; }
+
+// One quick GET /status: does the bridge answer within timeout_ms? (an ask checks before saying
+// the Mac is asleep, so a Mac that just woke isn't called offline)
+bool mac_probe(int timeout_ms)
+{
+    if (!sync_connected()) return false;
+    char url[160];
+    snprintf(url, sizeof(url), "%s/status", sync_bridge_url());
+    esp_http_client_config_t cfg = { .url = url, .timeout_ms = timeout_ms };
+    sync_http_tls(&cfg);
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (!c) return false;
+    sync_seal_t *seal = NULL;
+    sync_http_auth(c, HTTP_METHOD_GET, url, false, &seal);
+    bool ok = esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 &&
+              esp_http_client_get_status_code(c) == 200;
+    esp_http_client_cleanup(c);
+    sync_http_done(&seal);
+    if (ok) s_failures = 0;
+    return ok;
+}
+
 static void poll_task(void *arg)
 {
     static char body[BODY_MAX];
@@ -128,8 +152,9 @@ static void poll_task(void *arg)
         if (ok) {
             if (failures >= 3) storage_event("mac: bridge answering again");
             failures = 0;
+            s_failures = 0;
             s_online = true;
-        } else if (++failures == 3) {   // bridge not running: stop showing old jobs
+        } else if ((s_failures = ++failures) == 3) {   // bridge not running: stop showing old jobs
             storage_event("mac: bridge not answering /status (Wi-Fi up)");
             s_online = false;
             forget();

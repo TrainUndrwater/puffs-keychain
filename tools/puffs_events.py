@@ -4,6 +4,9 @@ Loads the token from the companion config itself; never prints it.
 Usage: tools/puffs_events.py [--old] [--host 10.0.4.191]"""
 import argparse, json, os, sys, urllib.request
 from pathlib import Path
+import sys as _sys
+_sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+import puffs_sign  # noqa: E402  (signed requests to the keychain)
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--host", default="10.0.4.191")
@@ -12,7 +15,7 @@ a = ap.parse_args()
 cfg = json.loads(Path("~/.config/puffs/config.json").expanduser().read_text())
 token = os.environ.get("PUFFS_TOKEN") or cfg.get("token", "")
 name = "events.old" if a.old else "events.log"
-req = urllib.request.Request(f"http://{a.host}/api/files/{name}", headers={"X-Puffs-Token": token})
+req = puffs_sign.request(f"http://{a.host}/api/files/{name}", token)
 try:
     with urllib.request.urlopen(req, timeout=15) as r:
         sys.stdout.write(r.read().decode("utf-8", "replace"))

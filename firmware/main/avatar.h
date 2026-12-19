@@ -13,6 +13,8 @@
 void avatar_init(void);                    // builds the screen
 void avatar_set_mood(mood_t mood);
 void avatar_cover(bool covered);   // a panel covers home: hide the fox
+void avatar_face(bool on);         // the Watch home screen is up over the pal: hide it, hold its frames
+void avatar_put_above_pal(lv_obj_t *o);   // o (a child of home) just over the pal, under its effects
 void avatar_rest(int stage);       // battery rest, display lock held: 0 normal, 1 only the z's, 2 only the green dot
 int avatar_rest_stage(void);
 // The pal's current frame, blurred and darkened, as a side x side RGB565

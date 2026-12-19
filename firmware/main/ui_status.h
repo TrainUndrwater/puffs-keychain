@@ -10,4 +10,5 @@ void ui_status_wifi(bool connected);
 void ui_status_battery(int pct, bool charging);  // pct < 0: no battery
 // hidden while one of these is up (full-screen things it would clash with)
 #define UI_STATUS_HOLD_VOICE 1                   // the pal's voice / listening arc at the top edge
+#define UI_STATUS_HOLD_MUSIC 2                   // Music (all its pages): the speaker pill sits at the top (owner, 17 Dec 5:49 PM)
 void ui_status_hold(int why, bool on);

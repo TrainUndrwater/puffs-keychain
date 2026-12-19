@@ -20,11 +20,7 @@ static const hl_preset_t PRESETS[] = {
         { 43, 20 }, { 44, 20 }, { 45, 20 }, { 47, 20 }, { 49, 20 }, { 51, 20 }, { 54, 20 }, { 57, 20 }, { 60, 20 }, { 64, 20 },
         { 68, 20 }, { 72, 20 }, { 76, 20 }, { 81, 20 }, { 85, 20 }, { 89, 20 }, { 94, 20 }, { 98, 20 }, { 102, 20 }, { 106, 20 },
         { 110, 20 }, { 113, 20 }, { 116, 20 }, { 119, 20 }, { 121, 20 }, { 123, 20 }, { 125, 20 }, { 126, 20 }, { 127, 20 }, { 127, 20 } } },
-    { "Long", "Half a second", false, 1, { { 127, 500 } } },
-    // owner, 16 Dec 7:40 PM: an experimental Silent response, three short deliberate buzzes. Last in the
-    // list, so the saved tunes (one per preset, in order) stay with their presets.
-    { "Silent, three", "Three short, clean buzzes", true, 5,
-      { { 127, 12 }, { 0, 45 }, { 127, 12 }, { 0, 45 }, { 127, 12 } } },   // 7:46 PM: more staccato
+    // Long and Silent, three gone (owner, 16 Dec 8:17 PM; the 8:57 PM rollback had brought them back)
     // Purr on's inverse (owner, 16 Dec 10:17 PM): swell to fade, 127 -> 43; listed right below Purr on
     { "Purr off", "Full, fading to faint", false, 30, {
         { 127, 20 }, { 127, 20 }, { 126, 20 }, { 125, 20 }, { 123, 20 }, { 121, 20 }, { 119, 20 }, { 116, 20 }, { 113, 20 }, { 110, 20 },
@@ -336,8 +332,8 @@ int hl_group(const char *name)
 {
     static const struct { const char *n; int g; } G[] = {
         { "UI (every tap)", HL_GRP_UI }, { "Start", HL_GRP_UI }, { "Stop", HL_GRP_UI },
-        { "Silent on", HL_GRP_SILENT }, { "Silent, three", HL_GRP_SILENT },
-        { "Success", HL_GRP_CHAT }, { "Error", HL_GRP_CHAT }, { "Heartbeat", HL_GRP_CHAT }, { "Long", HL_GRP_CHAT },
+        { "Silent on", HL_GRP_SILENT },
+        { "Success", HL_GRP_CHAT }, { "Error", HL_GRP_CHAT }, { "Heartbeat", HL_GRP_CHAT },
     };
     for (size_t i = 0; i < sizeof(G) / sizeof(G[0]); i++) if (!strcmp(G[i].n, name)) return G[i].g;
     return HL_GRP_PURR;   // the purrs, saved ones and anything new

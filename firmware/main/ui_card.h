@@ -28,6 +28,8 @@
 
 lv_obj_t *ui_card_create(lv_obj_t *parent, int w);
 lv_obj_t *ui_card_lead(lv_obj_t *card);
+#define UI_CARD_TOP_GAP 12   // between the top line's left and right words
+int ui_card_top_left_w(int row_w, int left_x, int right_w, bool has_right);
 void ui_card_set_top(lv_obj_t *card, const char *left, const char *right);
 void ui_card_set_main(lv_obj_t *card, const char *text);
 void ui_card_set_sub(lv_obj_t *card, const char *text);

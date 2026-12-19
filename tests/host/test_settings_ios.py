@@ -30,7 +30,7 @@ class SettingsIosStyle(unittest.TestCase):
 
     def test_rows_unchanged(self):
         s = self.s
-        for name in ('"Connectivity"', '"Appearance"', '"Sound & voice"', '"Watching"', '"Device"', '"Wi-Fi"', '"Mac"',
+        for name in ('"Connectivity"', '"Appearance"', '"Sound & voice"', '"Device"', '"Wi-Fi"', '"Mac"',
                      '"Brightness"', '"Dark mode"', '"Volume"', '"Boost"', '"Chime"', '"Voice"',
                      '"Replies in chat"', '"Wake word"', '"Always on"'):
             self.assertIn(name, s)

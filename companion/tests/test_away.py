@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -297,6 +298,90 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.ask("GET", "/status")[0], 200)
 
 
+class HomeLinkTest(unittest.TestCase):
+    """Audit fix 1: the home port takes the keychain's requests signed and
+    sealed with the home key; the plain token only as the settings allow."""
+    raw, tearDown = ServerTest.raw, ServerTest.tearDown
+    TOKEN = "home-token-123456"
+    mode = "both"
+    from_lan = False
+
+    def setUp(self):
+        self.logs, self.seen, self.clock_off = [], [], []
+        H = puffs_away.start_home({"token": self.TOKEN, "home_link": self.mode}, FakeHandler,
+                                  self.seen.append, self.clock_off.append, self.logs.append)
+        if self.from_lan:   # as if the request came from another device on the Wi-Fi
+            class H(H):
+                def setup(self):
+                    super().setup()
+                    self.client_address = ("192.168.1.77", 5000)
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.port = self.srv.server_address[1]
+        self.key = puffs_away.home_key(self.TOKEN)
+        puffs_away.time.sleep(1.1)
+
+    def ask(self, method, path, body=None, chunked=False, ts=None):
+        cl = Client(self.key, method, path, body is not None, ts=ts)
+        sealed = cl.sealer.all(body) if body is not None else None
+        chunks = [sealed[i:i + 1500] for i in range(0, len(sealed), 1500)] if chunked else None
+        status, data, _ = self.raw(method, path, {"X-Puffs-Auth": cl.header}, None if chunked else sealed, chunks)
+        return status, (cl.open(status, data) if status == 200 else data), data
+
+    def test_sealed_both_ways_and_keychain_remembered(self):
+        status, plain, wire = self.ask("GET", "/status")
+        self.assertEqual((status, plain), (200, b"the secret status"))
+        self.assertNotIn(b"secret", wire)
+        status, plain, wire = self.ask("POST", "/settings", b"voice=puffs")
+        self.assertEqual(plain, b"got voice=puffs")
+        self.assertNotIn(b"puffs", wire)
+        status, plain, wire = self.ask("POST", "/ask", b"what is for dinner" * 400, chunked=True)
+        self.assertTrue(plain.startswith(b"you said what is for dinner"))
+        self.assertNotIn(b"dinner", wire)
+        self.assertEqual(len(self.seen), 3)
+
+    def test_plain_token_still_works_until_switched(self):
+        status, data, _ = self.raw("GET", "/status", {"X-Puffs-Token": self.TOKEN})
+        self.assertEqual((status, data), (200, b"the secret status"))   # plain, as before
+        self.assertEqual(self.raw("GET", "/status", {"X-Puffs-Token": "wrong"})[0], 401)
+        self.assertEqual(self.raw("GET", "/status", {})[0], 401)
+
+    def test_wrong_key_and_replay_refused(self):
+        cl = Client(puffs_away.home_key(self.TOKEN + "x"), "GET", "/status", False)
+        self.assertEqual(self.raw("GET", "/status", {"X-Puffs-Auth": cl.header})[0], 401)
+        cl = Client(self.key, "GET", "/status", False)
+        self.assertEqual(self.raw("GET", "/status", {"X-Puffs-Auth": cl.header})[0], 200)
+        self.assertEqual(self.raw("GET", "/status", {"X-Puffs-Auth": cl.header})[0], 401)
+
+    def test_wrong_clock_gets_fixed_not_locked_out(self):
+        for _ in range(puffs_away.MAX_BAD + 2):
+            self.assertEqual(self.ask("GET", "/status", ts=int(puffs_away.time.time()) - 4000)[0], 401)
+        self.assertTrue(self.clock_off)
+        self.assertEqual(self.ask("GET", "/status")[0], 200)   # no 15-minute silence
+
+
+class HomeLinkSealedOnlyTest(HomeLinkTest):
+    mode = "sealed"
+    from_lan = True
+
+    def test_plain_token_still_works_until_switched(self):   # switched: not from the Wi-Fi any more
+        self.assertEqual(self.raw("GET", "/status", {"X-Puffs-Token": self.TOKEN})[0], 401)
+        self.assertEqual(self.ask("GET", "/status")[0], 200)
+
+    def test_token_not_sent_to_the_keychain_once_switched(self):
+        cfg = Path(tempfile.mkdtemp()) / "config.json"
+        try:
+            cfg.write_text('{"home_link": "both"}')
+            self.assertFalse(puffs_away.token_stays_home(cfg))
+            self.assertIn("X-Puffs-Token", puffs_away.signed_headers(self.TOKEN, "GET", "http://puffs.local/api/status"))
+            cfg.write_text('{"home_link": "sealed"}')
+            self.assertTrue(puffs_away.token_stays_home(cfg))
+            h = puffs_away.signed_headers(self.TOKEN, "GET", "http://puffs.local/api/status")
+            self.assertEqual(list(h), ["X-Puffs-Auth"])
+        finally:
+            puffs_away._stays = None
+
+
 @unittest.skipUnless(shutil.which("gcc"), "needs gcc and mbedTLS headers")
 class KeychainCodeTest(unittest.TestCase):
     """firmware/main/seal.c, built for this computer, against the Python above."""
@@ -318,6 +403,29 @@ class KeychainCodeTest(unittest.TestCase):
 
     def run_c(self, *args):
         return subprocess.run([self.exe, *args], capture_output=True, text=True).stdout.split()
+
+    def test_home_key_matches(self):
+        tok = "0123456789abcdefXYZ"
+        self.assertEqual(self.run_c("homekey", tok), [puffs_away.home_key(tok)])
+        self.assertEqual(self.run_c("homekey", "short"), ["FAIL"])
+
+    def test_keychain_checks_the_macs_signature(self):
+        tok = "0123456789abcdefXYZ"
+        key = puffs_away.home_key(tok)
+        puffs_away._stays = True
+        try:
+            h = puffs_away.signed_headers(tok, "POST", "http://puffs.local/api/show?x=1", True)
+        finally:
+            puffs_away._stays = None
+        self.assertNotIn("X-Puffs-Token", h)
+        v = h["X-Puffs-Auth"]
+        self.assertEqual(self.run_c("verify", key, "POST", "/api/show?x=1", "1", v)[0], "OK")
+        self.assertEqual(self.run_c("verify", key, "POST", "/api/show?x=1", "1", v)[1:], v.split()[1:3])
+        for args in ((key, "GET", "/api/show?x=1", "1", v), (key, "POST", "/api/show", "1", v),
+                     (key, "POST", "/api/show?x=1", "0", v), (puffs_away.home_key(tok + "!"), "POST", "/api/show?x=1", "1", v),
+                     (key, "POST", "/api/show?x=1", "1", v[:-1] + ("0" if v[-1] != "0" else "1")),
+                     (key, "POST", "/api/show?x=1", "1", v + " "), (key, "POST", "/api/show?x=1", "1", "v2 1 2 3")):
+            self.assertEqual(self.run_c("verify", *args), ["FAIL"], args[1:4])
 
     def test_request_matches(self):
         for body in (None, b"", b"hello", os.urandom(2 * puffs_away.REC + 5)):

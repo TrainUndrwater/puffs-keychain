@@ -119,19 +119,32 @@ void sync_http_done(sync_seal_t **seal)
     *seal = NULL;
 }
 
+// The home key (seal_home_key of the sync token), made once. NULL without a real token.
+static const char *home_key(void)
+{
+    static char key[65];
+    static bool tried;
+    if (!tried) {
+        tried = true;
+        if (strcmp(CONFIG_PUFFS_SYNC_TOKEN, "change-me") != 0) seal_home_key(CONFIG_PUFFS_SYNC_TOKEN, key);
+    }
+    return key[0] ? key : NULL;
+}
+
 void sync_http_auth(esp_http_client_handle_t c, esp_http_client_method_t m, const char *url,
                     bool body, sync_seal_t **seal)
 {
     if (!c) return;
-    if (s_net != 1) {
-        sync_http_done(seal);
-        esp_http_client_set_header(c, "X-Puffs-Token", CONFIG_PUFFS_SYNC_TOKEN);
-        return;
-    }
-    // On the away network the home token is never sent, whatever is configured.
+    // The token itself is never sent, at home or away: every request is signed
+    // and its body sealed, with the away key when away and the home key at home.
     esp_http_client_delete_header(c, "X-Puffs-Token");
     esp_http_client_delete_header(c, "X-Puffs-Auth");
-    if (!seal || !away_ready()) return;   // unsigned: the bridge will refuse it
+    const char *key = s_net == 1 ? (away_ready() ? CONFIG_PUFFS_AWAY_KEY : NULL) : home_key();  // puffs-allow-secret (setting name only)
+    if (!seal) return;   // unsigned: the bridge will refuse it
+    if (!key) {
+        sync_http_done(seal);
+        return;
+    }
     sync_seal_t *sl = *seal;
     if (sl) seal_free(&sl->s);
     else sl = *seal = heap_caps_malloc(sizeof(*sl), MALLOC_CAP_SPIRAM);
@@ -144,7 +157,7 @@ void sync_http_auth(esp_http_client_handle_t c, esp_http_client_method_t m, cons
     uint8_t rnd[16];
     char hdr[128];
     esp_fill_random(rnd, sizeof(rnd));
-    if (seal_begin(&sl->s, CONFIG_PUFFS_AWAY_KEY, m == HTTP_METHOD_POST ? "POST" : "GET", path, body,  // puffs-allow-secret (setting name only)
+    if (seal_begin(&sl->s, key, m == HTTP_METHOD_POST ? "POST" : "GET", path, body,
                    (long long)time(NULL), rnd, hdr, sizeof(hdr))) {
         esp_http_client_set_header(c, "X-Puffs-Auth", hdr);
     } else {
@@ -177,7 +190,7 @@ int sync_http_record(sync_seal_t *seal, const void *data, int n, bool last, cons
 bool sync_http_write(esp_http_client_handle_t c, sync_seal_t *seal, const void *data, int n, bool last)
 {
     if (n <= 0) return true;
-    if (!seal) return s_net != 1 && write_all(c, data, n);   // away, nothing goes out unsealed
+    if (!seal) return false;   // nothing goes out unsealed, at home or away
     for (int off = 0; off < n;) {
         int part = n - off > SEAL_REC ? SEAL_REC : n - off;
         const uint8_t *rec;
@@ -197,7 +210,7 @@ static bool read_all(esp_http_client_handle_t c, uint8_t *buf, int n)
 
 int sync_http_read(esp_http_client_handle_t c, sync_seal_t *seal, char *buf, int len)
 {
-    if (!seal) return s_net == 1 ? -1 : esp_http_client_read(c, buf, len);   // away, nothing is read unsealed
+    if (!seal) return -1;   // nothing is read unsealed, at home or away
     if (seal->bad) return -1;
     while (seal->pos == seal->have) {
         if (seal_rx_complete(&seal->s)) return 0;
@@ -239,7 +252,7 @@ static void home_scan_tick(void *arg)
 // ------------------------------------------------------------------ helpers
 
 // Compare without leaking how many characters matched.
-static bool same_secret(const char *a, const char *b)
+static bool __attribute__((unused)) same_secret(const char *a, const char *b)
 {
     size_t la = strlen(a), lb = strlen(b);
     unsigned char diff = la != lb;
@@ -247,18 +260,48 @@ static bool same_secret(const char *a, const char *b)
     return diff == 0;
 }
 
-static bool authorized(httpd_req_t *req)
+// A signed request is good once: its nonce is kept until newer ones push it out.
+#define SEEN_N 32
+static char s_seen[SEEN_N][33];
+static int s_seen_at;
+
+// Requests from the Mac (docs/AWAY.md, "At home"): signed with the home key,
+// X-Puffs-Auth, so the token isn't on the Wi-Fi. any_time = accept it whatever
+// the clock says (only for setting the clock). The plain token is still taken
+// unless CONFIG_PUFFS_HOME_SIGNED_ONLY, for Mac tools older than this build.
+static bool authorized_at(httpd_req_t *req, bool any_time)
 {
-    char token[80] = "";
-    if (strlen(CONFIG_PUFFS_SYNC_TOKEN) < 16 || strcmp(CONFIG_PUFFS_SYNC_TOKEN, "change-me") == 0) {
+    char token[80] = "", hdr[128] = "", nonce[33];
+    long long ts = 0;
+    const char *key = home_key();
+    if (!key) {
         ESP_LOGE(TAG, "refusing requests: set a random CONFIG_PUFFS_SYNC_TOKEN (16+ chars) in secrets.cfg");
-    } else if (httpd_req_get_hdr_value_str(req, "X-Puffs-Token", token, sizeof(token)) == ESP_OK &&
-               same_secret(token, CONFIG_PUFFS_SYNC_TOKEN)) {
-        return true;
+        goto no;
     }
+    if (httpd_req_get_hdr_value_str(req, "X-Puffs-Auth", hdr, sizeof(hdr)) == ESP_OK) {
+        long long now = (long long)time(NULL), off = 0;
+        bool ok = seal_verify(key, http_method_str((enum http_method)req->method), req->uri,
+                              req->content_len > 0, hdr, &ts, nonce);
+        if (ok) off = now > ts ? now - ts : ts - now;
+        if (ok && !any_time && wallclock_valid() && off > 120) ok = false;   // stale, or the clocks disagree
+        for (int i = 0; ok && i < SEEN_N; i++) ok = strcmp(s_seen[i], nonce) != 0;   // used before
+        if (ok) {
+            strcpy(s_seen[s_seen_at], nonce);
+            s_seen_at = (s_seen_at + 1) % SEEN_N;
+            return true;
+        }
+    }
+#if !CONFIG_PUFFS_HOME_SIGNED_ONLY
+    if (httpd_req_get_hdr_value_str(req, "X-Puffs-Token", token, sizeof(token)) == ESP_OK &&
+        same_secret(token, CONFIG_PUFFS_SYNC_TOKEN)) return true;
+#endif
+no:
+    (void)token;
     httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "bad token");
     return false;
 }
+
+static bool authorized(httpd_req_t *req) { return authorized_at(req, false); }
 
 // Accept only plain file names like 20261208T171503Z_note.wav
 static bool safe_name(const char *n)
@@ -278,6 +321,7 @@ static const char *name_from_uri(httpd_req_t *req)
     if (strncmp(req->uri, prefix, strlen(prefix)) != 0) return NULL;
     const char *n = req->uri + strlen(prefix);
     if (!strcmp(n, "events.log") || !strcmp(n, "events.old")) return n;   // the card's event log
+    if (!strcmp(n, "battery.log") || !strcmp(n, "battery.log.old")) return n;   // the battery test's log (18 Dec)
     return safe_name(n) ? n : NULL;
 }
 
@@ -344,7 +388,8 @@ static esp_err_t h_get(httpd_req_t *req)
     if (!name) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name");
     char path[300];
     // the card's event log (boots, crashes, power, Wi-Fi) is readable too
-    bool events = !strcmp(name, "events.log") || !strcmp(name, "events.old");
+    bool events = !strcmp(name, "events.log") || !strcmp(name, "events.old") ||
+                  !strcmp(name, "battery.log") || !strcmp(name, "battery.log.old");   // logs in /puffs, as text
     if (events) snprintf(path, sizeof(path), "%s/puffs/%s", STORAGE_ROOT, name);
     else snprintf(path, sizeof(path), "%s/%s", STORAGE_INBOX, name);
     FILE *f = fopen(path, "rb");
@@ -404,7 +449,7 @@ static bool query_value(httpd_req_t *req, const char *key, char *out, size_t len
 
 static esp_err_t h_time(httpd_req_t *req)
 {
-    if (!authorized(req)) return ESP_OK;
+    if (!authorized_at(req, true)) return ESP_OK;   // a wrong clock mustn't lock out its own fix
     char v[24];
     if (!query_value(req, "epoch", v, sizeof(v))) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "epoch?");
     time_t t = (time_t)strtoll(v, NULL, 10);

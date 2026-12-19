@@ -127,13 +127,19 @@ class Voice:
         while True:
             time.sleep(30)
             if self.model is not None and time.monotonic() - self.last > self.idle_s:
-                with self.lock:
-                    self.model = self.default_conds = None
-                    self.conds = {}
-                import mlx.core as mx
-                gc.collect()
-                mx.clear_cache()
-                print("[chatterbox] idle: unloaded", flush=True)
+                self.unload("idle")
+
+    def unload(self, why: str) -> None:
+        """Drop the model and give its memory back (idle, or the Mac app's Free memory)."""
+        if self.model is None:
+            return
+        with self.lock:
+            self.model = self.default_conds = None
+            self.conds = {}
+        import mlx.core as mx
+        gc.collect()
+        mx.clear_cache()
+        print(f"[chatterbox] {why}: unloaded", flush=True)
 
     def _conds_for(self, voice: str):
         if not re.fullmatch(r"[a-z0-9_-]{1,23}", voice):
@@ -210,8 +216,13 @@ def main() -> None:
 
         def do_POST(self):
             path, _, query = self.path.partition("?")
-            if path not in ("/tts", "/warm"):
+            if path not in ("/tts", "/warm", "/unload"):
                 self.send_error(404)
+                return
+            if path == "/unload":   # the Mac app's Free memory button (18 Dec); the next ask reloads it
+                v.unload("asked")
+                self.send_response(204)
+                self.end_headers()
                 return
             n = int(self.headers.get("Content-Length", 0))
             text = self.rfile.read(min(n, 4000)).decode("utf-8", "replace").strip()

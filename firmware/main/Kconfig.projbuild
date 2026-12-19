@@ -72,6 +72,39 @@ menu "Puffs keychain recorder"
                 next question, stay quiet and the conversation ends with the falling
                 notes. A BOOT press while it listens hangs up. Was 4.5 s.
 
+        choice PUFFS_REST_MODE
+            prompt "What resting shows (battery test, owner 17 Dec 6:02 PM)"
+            default PUFFS_REST_BOTH   # owner, 18 Dec 9:10 AM: Z's, then the dot after 3 min
+            help
+                Both: the Z's, then after 3 minutes only the green dot. Z's only or the dot only:
+                one look the whole time it rests (a rest press too), to compare what each costs
+                in battery.log. Deep sleep on battery after a long rest is unchanged.
+            config PUFFS_REST_BOTH
+                bool "The Z's, then the green dot"
+            config PUFFS_REST_ZZZ
+                bool "Only the Z's"
+            config PUFFS_REST_DOT
+                bool "Only the green dot"
+        endchoice
+
+        config PUFFS_REST_WIFI_OFF
+            bool "Wi-Fi off while the screen rests (experiment)"
+            default n
+            help
+                Turns Wi-Fi off while it rests and back on when it wakes. Costs: the alerts badge
+                doesn't update while resting, and the first ask after waking waits for Wi-Fi to
+                reconnect (a few seconds).
+
+        config PUFFS_SWAP_BUTTONS
+            bool "Top button (PWR) talks, side button (BOOT) rests the screen"
+            default y
+            help
+                Owner, 17 Dec 5:56 PM: with the screen turned the other way, the top button is
+                easier to reach, so it starts talking and BOOT does what a PWR press did (rest).
+                What the power chip does itself stays on PWR: turning on from off, and holding
+                it several seconds to power off. Holding BOOT while plugging in still enters
+                download mode, and BOOT (not PWR) still wakes it from deep sleep.
+
         config PUFFS_ALWAYS_ON
             bool "Always-on listening (records voice clips to the card without a press)"
             default n
@@ -445,6 +478,14 @@ menu "Puffs keychain recorder"
             help
                 Used instead of the address above while joined to the away
                 network (see docs/AWAY.md). Empty = same address as at home.
+        config PUFFS_HOME_SIGNED_ONLY
+            bool "Keychain takes signed requests only (no plain token)"
+            default n
+            help
+                The Mac signs what it sends to the keychain (X-Puffs-Auth, from the
+                sync token). Turn this on once every Mac tool in use is at least
+                as new as this build; until then the plain token is also taken.
+
         config PUFFS_AWAY_KEY
             string "Signing key for the away address (32+ characters)"
             default ""

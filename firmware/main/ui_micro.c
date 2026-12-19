@@ -5,6 +5,8 @@
 #include "micro_anim.h"
 #include "haptic.h"
 #include "haptic_lab.h"
+#include "nav.h"
+#include "avatar.h"
 #include "ui_press.h"
 #include "audio.h"
 #include "drag_logic.h"
@@ -105,6 +107,25 @@ void ui_micro_tap_everywhere(void)
             lv_indev_add_event_cb(in, tap_press_cb, LV_EVENT_PRESSED, NULL);
             lv_indev_add_event_cb(in, tap_any_cb, LV_EVENT_CLICKED, NULL);
         }
+}
+
+// ---- Text (owner, 17 Dec 5:51 PM; 18 Dec 9:53 AM: the Thinking pulses are gone, too many vibrations
+// with text rendering at the same time, and the text tick is the plain Selection click)
+// A light tap as each block of text appears (a reply bubble, a new sentence): at most one every
+// TEXT_GAP_MS, never while a finger is on the glass (scrolling: the owner disliked scroll buzzes).
+#define TEXT_GAP_MS 150
+void ui_micro_text_tick(bool chat_text)
+{
+    static int64_t at;
+    if (chat_text != nav_chat_open()) return;   // only the screen you're looking at (18 Dec: one click, not two)
+    int64_t now = esp_timer_get_time();
+    if (now - at < TEXT_GAP_MS * 1000LL) return;
+    lv_indev_t *in = lv_indev_get_next(NULL);
+    for (; in; in = lv_indev_get_next(in))
+        if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER && lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED) return;
+    if (haptic_strength() == 0 || haptic_busy()) return;
+    at = now;
+    haptic_click("text", false);   // exactly Selection, the click everywhere: "click, click" with the text
 }
 
 void ui_micro_ticks(int n)

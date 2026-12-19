@@ -195,3 +195,8 @@ The chat font `firmware/main/puffs_font_bold_22.c` is Montserrat Bold (SIL Open 
 License 1.1), converted with lv_font_conv. The `firmware/main/inter_*.c`
 fonts are Inter v4.1 by Rasmus Andersson (https://github.com/rsms/inter),
 SIL Open Font License 1.1, converted with lv_font_conv 1.5.3.
+The Watch home screen's clock `firmware/main/oswald_110_clock.c` is Oswald (Vernon Adams and
+contributors, https://github.com/google/fonts ofl/oswald), SIL Open Font License 1.1: only the
+digits and the colon, baked from `firmware/fonts/Oswald-wght.ttf` (licence beside it,
+`firmware/fonts/OFL-Oswald.txt`) with lv_font_conv 1.5.3 (options at the top of the file).
+`inter_medium_40_date.c` (digits and capitals) and `inter_semibold_27.c` are Inter, as above.

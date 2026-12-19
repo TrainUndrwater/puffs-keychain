@@ -21,14 +21,15 @@ class BatteryRest(unittest.TestCase):
     def test_zs_after_60s(self):
         self.assertRegex(KCONF, r"config PUFFS_SCREEN_TIMEOUT_SEC[^\n]*\n[^\n]*\n\s*default 60\n")
         m = body(MAIN, "static void screen_maybe_sleep(bool busy)")
-        doze = m[m.index("if (s_screen == SCREEN_AWAKE && idle >"):m.index("} else if (s_screen == SCREEN_DOZING")]
-        self.assertIn("avatar_rest(1);", doze)
+        doze = m[m.index("if (s_screen == SCREEN_AWAKE && idle >"):m.index("} else if (REST_ONLY == 0 && s_screen == SCREEN_DOZING")]
+        self.assertIn("screen_doze();", doze)
+        self.assertIn("avatar_rest(1);", body(MAIN, "static void screen_doze(void)   // black"))
         self.assertNotIn("s_on_battery", doze)                 # plugged in too (4:34 PM)
 
     def test_dot_3_minutes_later(self):
         self.assertIn("#define REST_ZZZ_SEC 180", MAIN)
         m = body(MAIN, "static void screen_maybe_sleep(bool busy)")
-        dark = m[m.index("} else if (s_screen == SCREEN_DOZING"):]
+        dark = m[m.index("} else if (REST_ONLY == 0 && s_screen == SCREEN_DOZING"):]
         self.assertIn("idle > (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC + REST_ZZZ_SEC) * 1000", dark)
         self.assertIn("avatar_rest(2);", dark)
         self.assertNotIn("backlight_off", dark)                 # no USB screen-off path left; the dot on any power
@@ -43,7 +44,10 @@ class BatteryRest(unittest.TestCase):
         self.assertIn("lv_obj_move_foreground(s_rest)", r)
         self.assertIn("lv_obj_set_parent(s_sleep_z[i], stage ? s_rest : s_scr)", r)   # the z's ride on the cover
         self.assertIn("if (stage == 2) fx_reset();", r)       # the dot alone: z's stop
-        self.assertIn("sprites_hold(128, stage || s_covered)", r)   # nothing decoded underneath
+        # nothing decoded underneath: the rest stage holds the pal's frames (since the Watch home
+        # screen, 18 Dec, one helper decides for the rest cover, a panel and the Watch face)
+        self.assertIn("s_rest_stage = stage;\n    pal_cover_apply();", r)
+        self.assertIn("bool off = s_covered || s_rest_stage || s_face;\n    sprites_hold(128, off);", AV)
 
     def test_wake_takes_the_cover_off(self):
         w = body(MAIN, "static void screen_wake(void)")

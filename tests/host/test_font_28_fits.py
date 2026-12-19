@@ -32,7 +32,7 @@ class Font28Test(unittest.TestCase):
         self.assertIn("label(par, APP_LABEL_FONT,", tile)   # not SemiBold 16 any more
         self.assertIn("#define APP_LABEL_FONT (&inter_regular_28)", self.nav)
         tiles = re.findall(r'icon_tile\(TILE_\w+, APPS_COL\((\d)\), APPS_ROW\((\d)\)[^"]+"([^"]+)"\)', self.nav)
-        self.assertIn("Watching", [t[2] for t in tiles])
+        self.assertIn("Settings", [t[2] for t in tiles])   # (Watching, the longest, went 18 Dec 8:14 PM)
         rows = {}
         for c, r, n in tiles:
             rows.setdefault(r, []).append((int(c), n))

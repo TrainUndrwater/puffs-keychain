@@ -50,3 +50,8 @@ void ui_micro_answer_play(lv_obj_t *btn);
 // a line across its text and grey text, all inside its bubble; Success (Silent rule). False if it isn't
 // on screen (then nothing plays).
 bool ui_micro_todo_done(lv_obj_t *label);
+
+// Text appeared on screen (owner, 17-18 Dec): Puffs' words, your words, errors, all one click path:
+// Selection, at most one per 150 ms, never under a finger, and only from the screen that's showing
+// (chat_text: the chat's words; false: home's)
+void ui_micro_text_tick(bool chat_text);

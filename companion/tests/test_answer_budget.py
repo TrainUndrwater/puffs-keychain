@@ -32,9 +32,9 @@ class Tools:
         return "Nothing found.", False
 
 
-def tool_round(delay):
-    call = NS(type="tool_use", id="t1", name="vault_search", input={"q": "kids"})
-    start = NS(type="content_block_start", content_block=NS(type="tool_use", name="vault_search"))
+def tool_round(delay, name="list_read"):   # a quick tool with no "Checking..." line (notes have one since 17 Dec)
+    call = NS(type="tool_use", id="t1", name=name, input={"q": "kids"})
+    start = NS(type="content_block_start", content_block=NS(type="tool_use", name=name))
     return FakeStream(delay, [start], NS(stop_reason="tool_use", content=[call]))
 
 
@@ -52,7 +52,7 @@ class AnswerBudget(unittest.TestCase):
         client = NS(beta=NS(messages=NS(stream=lambda **k: next(it))))
         t0 = time.time()
         st = {"deadline": t0 + budget, "said": False, "t0": t0}
-        return [v for k, v in b._rounds(client, [{"name": "vault_search"}], [], st) if k == "say"]
+        return [v for k, v in b._rounds(client, [{"name": "list_read"}], [], st) if k == "say"]
 
     def test_a_quick_lookup_does_not_eat_the_answers_time(self):
         text = '{"state":"saved","show":"x","done":true,"tone":"neutral","say":"A bike for each of them."}'

@@ -21,6 +21,7 @@ void music_tick(void);                 // main loop: applies what the worker fet
 void music_on_wake(void);              // the screen woke: if a speaker is playing, open Now playing
 // the chat's card for a music answer (frame 'F' with "music"): NULL if json isn't one
 lv_obj_t *music_card_create(lv_obj_t *parent, const char *json);
+bool music_now_playing(char *title, size_t tn, char *room, size_t rn);   // the Watch face: playing now? (any task)
 bool music_card_json(const char *json);   // is this card JSON a music card?
 
 // Home is Now playing while Sonos plays (owner, 11 Dec 11:26): Music was opened as home, and

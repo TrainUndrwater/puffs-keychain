@@ -5,6 +5,7 @@
 #include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
 #include "music_logic.h"
 #include "src/core/lv_obj_private.h"
+#include "src/core/lv_obj_event_private.h"   // lv_cover_check_info_t: an opaque box says COVER over the base class
 #include "src/draw/lv_draw_private.h"
 #include "src/misc/lv_area_private.h"
 
@@ -65,6 +66,20 @@ static void draw_cb(lv_event_t *e)
     }
 }
 
+// The bands are opaque and fill the box: tell LVGL so, and it starts drawing a strip from here,
+// skipping all that is under it (perf, 19 Dec: Messages pulled down over the Watch face drew the
+// whole face under the sheet each frame, 10 fps against 25 over the pal)
+static void cover_cb(lv_event_t *e)
+{
+    ui_backdrop_t *b = lv_event_get_user_data(e);
+    lv_obj_t *box = lv_event_get_current_target(e);
+    lv_cover_check_info_t *info = lv_event_get_param(e);
+    if (info->res == LV_COVER_RES_MASKED || !ui_backdrop_ready(b)) return;
+    if (!lv_area_is_in(lv_event_get_cover_area(e), &box->coords, 0)) return;
+    if (lv_obj_get_style_opa_recursive(box, LV_PART_MAIN) < LV_OPA_MAX) return;
+    info->res = LV_COVER_RES_COVER;   // (lv_event_set_cover_res only ever raises it, from the box's see-through bg)
+}
+
 lv_obj_t *ui_backdrop_create(ui_backdrop_t *b, lv_obj_t *parent, int w)
 {
     lv_obj_t *box = lv_obj_create(parent);
@@ -74,6 +89,7 @@ lv_obj_t *ui_backdrop_create(ui_backdrop_t *b, lv_obj_t *parent, int w)
     lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(box, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(box, draw_cb, LV_EVENT_DRAW_MAIN, b);
+    lv_obj_add_event_cb(box, cover_cb, LV_EVENT_COVER_CHECK, b);
     if (!b->box) { b->box = box; b->w = w; } else b->more = box;
     return box;
 }

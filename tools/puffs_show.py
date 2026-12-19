@@ -4,6 +4,9 @@ for the guide. Loads the token from the companion config itself; never prints it
 Usage: tools/puffs_show.py OUT_DIR [home apps chat pals settings watching] [--host 10.0.4.191]"""
 import argparse, json, os, subprocess, sys, time, urllib.request
 from pathlib import Path
+import sys as _sys
+_sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+import puffs_sign  # noqa: E402  (signed requests to the keychain)
 
 ap = argparse.ArgumentParser()
 ap.add_argument("out")
@@ -15,8 +18,7 @@ token = os.environ.get("PUFFS_TOKEN") or cfg.get("token", "")
 Path(a.out).mkdir(parents=True, exist_ok=True)
 shot = Path(__file__).with_name("puffs_screen.py")
 for name in a.screens:
-    req = urllib.request.Request(f"http://{a.host}/api/show", data=name.encode(), method="POST",
-                                 headers={"X-Puffs-Token": token})
+    req = puffs_sign.request(f"http://{a.host}/api/show", token, name.encode(), "POST")
     try:
         urllib.request.urlopen(req, timeout=10).read()
     except Exception as e:
@@ -24,6 +26,6 @@ for name in a.screens:
         continue
     time.sleep(2.5)   # let it slide in and settle
     subprocess.run([sys.executable, str(shot), str(Path(a.out) / f"{name}.png"), "--host", a.host, "--round"], check=False)
-req = urllib.request.Request(f"http://{a.host}/api/show", data=b"home", method="POST", headers={"X-Puffs-Token": token})
+req = puffs_sign.request(f"http://{a.host}/api/show", token, b"home", "POST")
 urllib.request.urlopen(req, timeout=10).read()
 print("back home")

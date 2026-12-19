@@ -112,6 +112,10 @@ class LongJobs:
             running = [j for j in self.state["jobs"] if j["status"] == "running"]
             if len(running) >= MAX_RUNNING:
                 raise ValueError(f"already working on {MAX_RUNNING} jobs; one has to finish first")
+            budget = getattr(self, "budget", None)   # the day's ceiling (puffs_budget; audit, 18 Dec)
+            if budget is not None and not budget.take("jobs"):
+                raise ValueError(f"that's all the Mac jobs for today ({budget.limits['jobs']}); "
+                                 "tell the user it can start another tomorrow")
             jid = f"j{self.state['next']}"
             self.state["next"] += 1
             job = {"id": jid, "title": title, "task": task, "status": "running", "started": time.time(),
@@ -216,6 +220,8 @@ class LongJobs:
                 if last:
                     kwargs["tool_choice"] = {"type": "none"}   # out of time or rounds: write it up now
             msg = client.beta.messages.create(**kwargs)
+            import puffs_budget
+            puffs_budget.note(msg)
             if msg.stop_reason == "refusal":
                 return None
             messages.append({"role": "assistant", "content": [b for b in msg.content
