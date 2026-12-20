@@ -13,10 +13,10 @@ def steps():
 
 class PassIsSafe(unittest.TestCase):
     def test_only_screens_and_drags(self):
-        allowed = ("awake", "home", "wait", "apps", "settings", "haptics", "chat", "stroke ")
+        allowed = ("awake", "home", "wait", "apps", "settings", "haptics", "chat", "camplayer", "chatexp ", "stroke ")
         for cmd, _ in steps():
             c = cmd.split(":", 1)[1] if re.match(r"m\d+:", cmd) else cmd
-            self.assertTrue(c in allowed[:-1] or c.startswith("stroke "), c)
+            self.assertTrue(c in allowed[:-1] or c.startswith("stroke ") or c.startswith("chatexp "), c)
             self.assertNotIn("haptics:", cmd)   # a Haptics row plays its pattern
             if c.startswith("stroke "):
                 x0, y0, x1, y1, ms = map(int, c.split()[1:])
@@ -39,6 +39,79 @@ class PassIsSafe(unittest.TestCase):
         self.assertIn('if self.path == "/api/screen-pass" and self.client_address[0] in ("127.0.0.1", "::1"):', b)
         self.assertIn('go = SCREEN_PASS.pop("armed", False)', b)
         self.assertIn('"screen_pass.c"', (FW / "CMakeLists.txt").read_text())
+
+
+class NestPlayerStep(unittest.TestCase):
+    """19 Dec 5:06/5:17 PM: the player swapping screens crashed the keychain twice. The pass opens it from home and over
+    the settled Alerts list, silently, marking nothing."""
+    def test_player_steps(self):
+        cmds = [c for c, _ in steps()]
+        self.assertEqual(cmds.count("m3000:camplayer"), 2)
+        i = cmds.index("m3000:camplayer", cmds.index("m3000:camplayer") + 1)
+        self.assertEqual(cmds[i - 1], "m1500:stroke 233 8 233 420 320")   # the second over the open Alerts list
+        w = (FW / "watch.c").read_text()
+        f = w[w.index("bool watch_test_player(void)"):]
+        f = f[:f.index("\n}\n")]
+        self.assertIn("post_job(J_PLAYER, id, \"\");", f)
+        self.assertNotIn("J_ACT", f)                    # the alert stays in the stack
+        self.assertIn("camplay_newest_cached(id, sizeof(id))", f)   # no camera alert in the stack: a clip on the card
+        self.assertIn('if (!strcmp(what, "camplayer")) return watch_test_player();', (FW / "nav.c").read_text())
+
+
+class StrokeSplit(unittest.TestCase):
+    """20 Dec: each scroll step logs its render split (draw vs flush wait) through ui_meas."""
+    def test(self):
+        s = (FW / "screen_pass.c").read_text()
+        self.assertIn('bool split = strstr(STEPS[i].cmd, "stroke ") != NULL;', s)
+        self.assertIn("ui_meas_begin(STEPS[i].cmd);", s)
+        self.assertIn("ui_meas_end(STEPS[i].cmd);", s)
+
+
+class PassMarksNothing(unittest.TestCase):
+    """20 Dec 9:43 AM: an alert was cleared during a pass. While a pass runs nothing sends done / no."""
+    def test(self):
+        w = (FW / "watch.c").read_text()
+        self.assertIn("if (!screen_pass_running()) return true;", w)
+        acts = [l for l in w.splitlines() if "post_job(J_ACT" in l and ('"done"' in l or '"no"' in l)]
+        self.assertEqual(len(acts), 3)
+        for l in acts:
+            self.assertIn("may_mark(", l)
+        # and the pal never reads an alert out during a pass (20 Dec 9:43 AM: it read one out)
+        says = [l for l in w.splitlines() if "post_job(J_SAY" in l]
+        self.assertTrue(says)
+        for l in says:
+            self.assertIn("!screen_pass_running()", l)
+
+
+class ChatExpMeasureOnly(unittest.TestCase):
+    """20 Dec: the chatexp steps (Messages parts off in turn) put everything back, also when a touch stops the pass."""
+    def test(self):
+        cmds = [c for c, _ in steps() if c.startswith("chatexp ")]
+        self.assertEqual(cmds[-1], "chatexp 0")
+        end = SP[SP.index("if (rounds > 1 && !aborted) use_log(\"st soak"):]
+        self.assertLess(end.index('nav_show("chatexp 0");'), end.index("if (aborted) {"))
+        n = (FW / "nav.c").read_text()
+        x = n[n.index('if (!strncmp(what, "chatexp ", 8))'):n.index('if (!strcmp(what, "chatplain 1")')]
+        self.assertIn("if (s_chat_list && !(x & 8)) regroup();", x)   # tails back only where a run ends
+        self.assertNotIn("lv_obj_remove_flag(c, LV_OBJ_FLAG_HIDDEN)", x)
+
+
+class Soak(unittest.TestCase):
+    """Owner 19 Dec 4:53 PM ("Can you soak test wirelessly?"): the same allowlisted steps, round after round, armed the same way."""
+    def test_rounds(self):
+        task = SP[SP.index("static void st_task(void *arg)"):]
+        self.assertIn("for (r = 0; r < rounds && !aborted && !night; r++) {", task)
+        self.assertIn("night = cam_quiet_now();", task)          # never into the quiet hours
+        self.assertIn("aborted = touched_since(t0);", task)       # a finger still stops it at once
+        self.assertIn("s_rounds = 1;", task)                       # one-off: the next arm is one pass again
+        self.assertIn("#define SCREEN_PASS_MAX_ROUNDS 20", (FW / "screen_pass.h").read_text())
+        m = (FW / "main.c").read_text()
+        self.assertIn('if (!strncmp(out, "ok selftest ", 12)) screen_pass_set_rounds(atoi(out + 12));', m)
+        self.assertLess(m.index("screen_pass_set_rounds(atoi(out + 12))"), m.index('if (!strncmp(out, "ok selftest", 11)) screen_pass_arm();'))
+        b = (ROOT / "companion" / "puffs_bridge.py").read_text()
+        self.assertIn('SCREEN_PASS["armed"] = max(1, min(rounds, 20))', b)
+        tool = (ROOT / "tools" / "screen_pass.py").read_text()
+        self.assertIn('choices=["arm", "soak", "read", "summary"]', tool)
 
 
 class MeterCompact(unittest.TestCase):

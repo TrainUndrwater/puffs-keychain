@@ -6,5 +6,7 @@
 // battery.log as "st ..." lines, which reach the Mac at the next push.
 #include <stdbool.h>
 void screen_pass_arm(void);       // the bridge asked
+#define SCREEN_PASS_MAX_ROUNDS 20
+void screen_pass_set_rounds(int n);   // a soak: "ok selftest N" (bridge), N rounds of the same steps; 1 after each run
 void screen_pass_poll(void);      // main loop: start it when armed and the keychain is idle
 bool screen_pass_running(void);

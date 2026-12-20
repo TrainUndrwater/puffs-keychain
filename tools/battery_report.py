@@ -3,7 +3,7 @@
 
     tools/battery_report.py /Volumes/<card>/puffs/battery.log [more logs...]
     tools/battery_report.py --fetch      # copies it off the keychain over Wi-Fi first (on this Mac)
-    tools/battery_report.py              # the copy the bridge keeps: ~/Library/Logs/puffs-battery.log
+    tools/battery_report.py              # the copy the bridge keeps: ~/Documents/Puffs/Logs/puffs-battery.log
 
 Each minute the keychain writes "tick <pct>% <mV>mV usb U chg C stage S ...". Every pair of
 ticks on battery (no USB, not charging) at most 3 minutes apart counts toward the stage of the
@@ -83,7 +83,7 @@ def main(argv):
         if p and not argv:
             argv = [str(p)]
     if not argv:
-        kept = Path("~/Library/Logs/puffs-battery.log").expanduser()
+        kept = Path("~/Documents/Puffs/Logs/puffs-battery.log").expanduser()
         if not kept.exists():
             print(__doc__.strip())
             return 2

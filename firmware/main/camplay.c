@@ -321,6 +321,24 @@ static void rm_dir(const char *dir)
     rmdir(dir);
 }
 
+// the screen pass's Nest player step when no camera alert is in the stack (5:39 PM: both steps refused): the
+// newest whole clip on the card; false if none
+bool camplay_newest_cached(char *out, size_t n)
+{
+    if (!storage_ready()) return false;
+    DIR *d = opendir(CAMDIR);
+    if (!d) return false;
+    struct dirent *e;
+    long long best = -1;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.' || strlen(e->d_name) > 20) continue;
+        long long at = 0;
+        if (card_frames(e->d_name, &at) > 0 && at > best && cam_alert_id_ok(e->d_name)) { best = at; strlcpy(out, e->d_name, n); }
+    }
+    closedir(d);
+    return best >= 0;
+}
+
 void camplay_cache_prune(void)
 {
     time_t now = time(NULL);

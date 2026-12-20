@@ -340,6 +340,7 @@ static void go(lv_obj_t *target, lv_screen_load_anim_t anim)
         return;
     }
     if (s_panel == target) return;
+    watch_backdrop_lift();   // an app slides in on the screen: Alerts' gradient never over it
     if (target != s_music) music_drop_pictures();   // Pals and the rest need Music's kept art's room
     s_prev_panel = s_panel;   // hidden once the new one has slid over it
     s_panel = target;
@@ -401,6 +402,7 @@ static void apply_sheet(int which, float v)
         lv_obj_set_style_translate_y(s_chat_sheet, (int32_t)((v - 1.0f) * 466), 0);
         bool was_hidden = lv_obj_has_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN);
         if (shown > 0 && was_hidden) {
+            watch_backdrop_lift();   // Alerts' gradient (on the screen while it's open) never over Messages
             camcards_prefetch();   // the newest camera card's still, from the SD card (if the tile press didn't already)
             chat_backdrop(true);   // the pal as it is now, before the sheet covers it
             s_sm_prep_us += esp_timer_get_time() - prep0;   // (with the history read at the first open after boot)
@@ -3362,6 +3364,7 @@ bool nav_show(const char *what)
     if (!strncmp(what, "camera ", 7)) { watch_camera(what); return true; }   // the bridge: a camera alert, now (cam_alert.h)
     if (!strncmp(what, "alertseed", 9)) { watch_perf_seed(atoi(what + 9)); return true; }
     if (!strcmp(what, "alertpos")) { watch_perf_pos(); return true; }
+    if (!strcmp(what, "camplayer")) return watch_test_player();   // the screen pass: the Nest player, silent, marks nothing
     if (!strncmp(what, "musicpage ", 10) || !strncmp(what, "musicvol ", 9)) {
         bsp_display_lock(-1); bool r = music_perf_show(what); bsp_display_unlock(); return r;
     }
@@ -3376,6 +3379,31 @@ bool nav_show(const char *what)
                   nav_on_home() ? "true" : "false", nav_panel_open() ? "true" : "false", talk_busy() ? "true" : "false",
                   audio_note_active() ? "true" : "false", audio_ambient_active() ? "true" : "false", s_light ? "true" : "false", (unsigned)rows,
                   (unsigned)(esp_timer_get_time() / 1000000));
+        return true;
+    }
+    if (!strncmp(what, "chatexp ", 8)) {   // Messages scroll cost by part (20 Dec): bits 1 text, 2 bubble fills, 4 backdrop, 8 tails
+        int x = atoi(what + 8);            // hidden / see-through while set; 0 puts all back. Test hooks only, nothing kept
+        bsp_display_lock(-1);
+        if (s_chat_bg) { if (x & 4) lv_obj_add_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN); else if (ui_backdrop_ready(&s_chat_bd)) lv_obj_remove_flag(s_chat_bg, LV_OBJ_FLAG_HIDDEN); }
+        for (uint32_t i = 0; s_chat_list && i < lv_obj_get_child_count(s_chat_list); i++) {
+            lv_obj_t *row = lv_obj_get_child(s_chat_list, i);
+            if (kind_of(row) != KIND_YOU && kind_of(row) != KIND_PAL) continue;
+            for (uint32_t j = 0; j < lv_obj_get_child_count(row); j++) {
+                lv_obj_t *c = lv_obj_get_child(row, j);
+                if (lv_obj_check_type(c, &lv_image_class)) {   // the tail (shown again by regroup: only where a run ends)
+                    if (x & 8) lv_obj_add_flag(c, LV_OBJ_FLAG_HIDDEN);
+                    continue;
+                }
+                lv_obj_set_style_bg_opa(c, x & 2 ? LV_OPA_TRANSP : LV_OPA_COVER, 0);   // the bubble
+                for (uint32_t k = 0; k < lv_obj_get_child_count(c); k++) {
+                    lv_obj_t *l = lv_obj_get_child(c, k);
+                    if (x & 1) lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(l, LV_OBJ_FLAG_HIDDEN);
+                }
+            }
+        }
+        if (s_chat_list && !(x & 8)) regroup();
+        lv_obj_invalidate(lv_screen_active());
+        bsp_display_unlock();
         return true;
     }
     if (!strcmp(what, "chatplain 1") || !strcmp(what, "chatplain 0")) {   // the chat on plain black: the same picture every time (checksums)

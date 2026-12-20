@@ -213,7 +213,7 @@ class AlertIconInline(unittest.TestCase):
         # Watch-style alerts (18 Dec 7:37 PM) draw their own content-tall card in the library's fill
         self.assertNotIn("ui_card_create", card)
         self.assertIn("#define AW_FILL      UI_CARD_FILL", w)
-        self.assertIn("#define AW_FILL_OPA  UI_CARD_OPA", w)
+        self.assertIn("#define AW_FILL_OPA  LV_OPA_COVER", w)   # opaque in Alerts: a plain fill per scroll frame (20 Dec)
         self.assertNotIn("ui_card_top_icon", m)
 
 

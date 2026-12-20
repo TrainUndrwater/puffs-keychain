@@ -17,6 +17,8 @@ void watch_open_card(int index);   // the item card over home
 void watch_propose(const char *id, const char *heard, const char *plan);   // Cancel / Watch it, after a reply
 bool watch_active(void);
 void watch_idle_close(void);
+void watch_backdrop_lift(void);   // LVGL task: Alerts' gradient back to the top layer (something of the screen's own comes in)
+void watch_warm_free(void);   // any task: the Alerts picture made ahead on home is freed (a voice ask starts)
 void watch_show_stack(void);         // /api/show "alerts"
 void watch_drag_test(void);          // /api/show "alertdrag": frames while a card is dragged         // a minute untouched: slides away to home (nav)
 bool watch_just_closed(void);           // a card, draft or list is up: no asks, no hands-free
@@ -48,6 +50,7 @@ void watch_pull_begin(void);
 void watch_pull_move(int dy);
 void watch_pull_end(bool open, float v);   // the Alerts list, as the badge or pill tap opens it (LVGL task)
 void watch_open_camera(const char *id, const char *line, const char *where);   // the camera player (any task)
+bool watch_test_player(void);   // the screen pass: the newest cached camera clip in the player, marking nothing
 lv_obj_t *watch_camera_icon(lv_obj_t *parent);   // the pink camera (alert cards, Messages' camera card)  // the same, then listening about it, as Ask (Tell Puffs)
 int watch_request(const char *path, bool post, char *out, int cap, int timeout_ms);   // one bridge request (any task but LVGL's): bytes read, -1 on failure
 // the same GET, and the HTTP status (0: no answer at all): a 404 is "no such frame", 0 is "try again"

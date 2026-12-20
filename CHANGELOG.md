@@ -2,6 +2,15 @@
 
 Each GitHub release in plain words, newest first. The test build on the keychain is always ahead of this list; see the branch diagram for what's coming next.
 
+## 20 Dec 2026: smoother Alerts, green-dot naps
+
+- **Alerts:** scrolling is much smoother: about 27–30 fps, up from 17. The cards are solid, each alert's words are drawn once instead of every frame, and the list is kept as it is when nothing on it changed.
+- **Alerts opening:** the list is made ahead while you're on home, so a pull starts at once without a stutter. The status bar at the top stays still while you pull Alerts down and push it back up.
+- **Battery:** on battery, the green dot naps between checks with Wi-Fi off, about 97% of each minute. A pick-up, a touch or a button wakes it.
+- **Rest screen:** the second and third z sit a little lower and to the left.
+- **Logs:** the keychain's battery log now lands in `~/Documents/Puffs/Logs` on your Mac, next to the rest of Puffs.
+- **Testing:** a light screen test runs over Wi-Fi with no cable, including the camera player. It never taps, plays a sound, speaks, or clears an alert, and a touch stops it at once.
+
 ## 19 Dec 2026, evening: UI v2, pull-down Alerts, faster everything
 
 - **Look:** a new UI v2 option (Settings > Appearance): a big clock face behind your pal, a slim status line for alerts and battery, a voice strip that shows your voice as you talk, and round mic and Sonos buttons on home. The mic in Messages is frosted glass, and buttons show a soft press.

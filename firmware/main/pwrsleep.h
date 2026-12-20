@@ -17,3 +17,11 @@ typedef enum { WAKE_POWER_ON, WAKE_BUTTON_OR_TAP, WAKE_MOTION, WAKE_TIMER } wake
 wake_reason_t pwrsleep_boot(void);
 // Shuts down audio, screen and Wi-Fi, then deep-sleeps. Doesn't return.
 void pwrsleep_now(void);
+
+// The green dot (owner, 20 Dec 8:36 AM): light sleep for up to max_ms with everything kept.
+// Wakes at once on a pick-up, a touch or the rest button. Call with Wi-Fi off and the display
+// lock held. NAP_NONE: didn't sleep (something already asking, or too short).
+#include <stdint.h>
+typedef enum { NAP_NONE, NAP_TIMER, NAP_PIN, NAP_MOTION } nap_wake_t;
+nap_wake_t pwrsleep_nap(int max_ms);
+uint32_t pwrsleep_nap_ms(void);   // ms asleep in naps since boot (battery.log's "nap" share)

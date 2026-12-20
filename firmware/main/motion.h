@@ -16,6 +16,8 @@
 esp_err_t motion_start(void);
 // Before deep sleep: only a real pick-up (or a double-tap) should wake it.
 void motion_prepare_sleep(void);
+// After a green-dot nap woken by INT2: its edge came while the chip slept, so look now.
+void motion_kick(void);
 
 // for the haptic device test
 int motion_event_count(void);   // raises and double-taps posted since boot

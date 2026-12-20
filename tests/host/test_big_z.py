@@ -191,6 +191,18 @@ class ZNeverVisibleAtReset(unittest.TestCase):
                 prev = f
 
 
+class SmallZsNudged(unittest.TestCase):
+    """Owner 19 Dec 4:55 PM: the second and third z lower and to the left (the third had little room at the rim)."""
+    def test_nudge(self):
+        self.assertIn("ZNUDGE_X[3] = { 0, -10, -12 }, ZNUDGE_Y[3] = { 0, 10, 12 };", A)
+        self.assertIn("ZX[i] = x + ZNUDGE_X[i];", A)
+        zx = [int(x) for x in re.search(r"ZX\[3\] = \{ ([^}]*) \}", A).group(1).split(",")]
+        zy = [int(x) for x in re.search(r"ZY\[3\] = \{ ([^}]*) \}", A).group(1).split(",")]
+        self.assertEqual((zx, zy), ([388, 394, 394], [222, 175, 130]))
+        for (x, y), (w, h) in zip(zip(zx, zy), [(102, 110), (74, 78), (50, 54)]):   # each glyph's middle well inside the glass
+            self.assertLess(((x + 10 - 233) ** 2 + (y - 233) ** 2) ** 0.5 + min(w, h) / 2, 233)
+
+
 class ZzzIdleWhenAwake(unittest.TestCase):
     """19 Dec 4:24 PM (screen pass): the z's must not step while the keychain is awake. Their animation starts
     only in the sleeping mood, and every mood change deletes it first (fx_reset), as does the green dot."""

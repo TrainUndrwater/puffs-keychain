@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Log the keychain's battery over Wi-Fi (GET /api/status every few minutes) to a CSV,
 for a real discharge rate. Loads the token from the companion config; never prints it.
-Usage: tools/battery_log.py [--host 10.0.4.191] [--every 300] [--out ~/Library/Logs/puffs-battery.csv]
+Usage: tools/battery_log.py [--host 10.0.4.191] [--every 300] [--out ~/Documents/Puffs/Logs/puffs-battery.csv]
 Prints the %/hour so far after each reading. Ctrl-C to stop."""
 import argparse, json, os, time, urllib.request
 from datetime import datetime
@@ -13,7 +13,7 @@ import puffs_sign  # noqa: E402  (signed requests to the keychain)
 ap = argparse.ArgumentParser()
 ap.add_argument("--host", default="10.0.4.191")
 ap.add_argument("--every", type=int, default=300)
-ap.add_argument("--out", default="~/Library/Logs/puffs-battery.csv")
+ap.add_argument("--out", default="~/Documents/Puffs/Logs/puffs-battery.csv")
 a = ap.parse_args()
 cfg = json.loads(Path("~/.config/puffs/config.json").expanduser().read_text())
 token = os.environ.get("PUFFS_TOKEN") or cfg.get("token", "")

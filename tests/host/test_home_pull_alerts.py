@@ -70,7 +70,7 @@ class PullFollowsTheFinger(unittest.TestCase):
         self.assertIn("|| s_pulling) { down = active = false; return; }", WATCH)   # the swipe-away keeps off
 
     def test_a_reopen_keeps_the_built_list(self):
-        self.assertIn("if (list_refill_needed(s_list_stale, s_filled_page, page, s_filled_grad, over_gradient(), now_ms() - s_filled_ms)) list_fill();", WATCH)
+        self.assertIn("if (list_refill_needed(s_list_stale && !same, s_filled_page, page, s_filled_grad, over_gradient(),", WATCH)   # same: kept (20 Dec)
         self.assertIn("if (fresh && s_view != W_LIST) s_list_stale = true;", WATCH)
 
 

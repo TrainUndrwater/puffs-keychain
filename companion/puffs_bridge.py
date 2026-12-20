@@ -1937,8 +1937,12 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 log(f"test mode: {TEST_MOCK['mode'] or 'off'}" + (f", {TEST_MOCK['slow']:.0f}s slow" if TEST_MOCK["slow"] else ""))
                 return self._reply(200, b"{}", "application/json")
             if self.path == "/api/screen-pass" and self.client_address[0] in ("127.0.0.1", "::1"):   # tools/screen_pass.py
-                SCREEN_PASS["armed"] = True
-                log("screen pass: armed, told at the keychain's next battery.log push")
+                try:   # {"rounds": N}: a soak, the same steps N times (owner 19 Dec 4:53 PM)
+                    rounds = int(json.loads(self.rfile.read(content_length(self.headers, 256) or 0) or b"{}").get("rounds", 1))
+                except (ValueError, AttributeError):
+                    rounds = 1
+                SCREEN_PASS["armed"] = max(1, min(rounds, 20))
+                log(f"screen pass: armed ({SCREEN_PASS['armed']} round(s)), told at the keychain's next battery.log push")
                 return self._reply(200, b"{}", "application/json")
             if self.path == "/batlog":   # the keychain: its newest battery.log lines (puffs_sync.append_battery_log)
                 if not self._authorized():
@@ -1952,7 +1956,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 go = SCREEN_PASS.pop("armed", False)   # once (firmware/main/screen_pass.c)
                 if go:
                     log("screen pass: sent to the keychain")
-                return self._reply(200, b"ok selftest" if go else b"ok")
+                return self._reply(200, (b"ok selftest" + (b" %d" % go if go > 1 else b"")) if go else b"ok")
             if self.path == "/ota/report":   # the keychain: how fetching a staged build went
                 if not self._authorized():
                     return self._reply(401, b"bad token")

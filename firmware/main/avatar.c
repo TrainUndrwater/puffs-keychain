@@ -276,7 +276,7 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
 extern const int zzz0_w, zzz0_h, zzz1_w, zzz1_h, zzz2_w, zzz2_h;
 extern const uint8_t zzz0[], zzz1[], zzz2[];
 static lv_image_dsc_t s_zdsc[3];
-static int16_t ZX[3] = { 388, 404, 406 }, ZY[3] = { 222, 165, 118 };   // centres on the screen
+static int16_t ZX[3] = { 388, 394, 394 }, ZY[3] = { 222, 175, 130 };   // centres on the screen
 // From the top right of the pal's head: the first Z partly over it, the next
 // two up and to the right (owner, 9 Dec); kept inside the round screen
 static void z_place(void)
@@ -284,13 +284,16 @@ static void z_place(void)
     int hx, hy;
     if (!sprites_head_corner(&hx, &hy)) return;
     static const int16_t DX[3] = { -14, 18, 46 }, DY[3] = { 8, -50, -104 };
+    // the second and third z a little lower and to the left, after the rim's clamp (owner, 19 Dec 4:55 PM: "the last
+    // z is kind of janky because there's not much space"; mockups/z-nudge.png)
+    static const int8_t ZNUDGE_X[3] = { 0, -10, -12 }, ZNUDGE_Y[3] = { 0, 10, 12 };
     for (int i = 0; i < 3; i++) {
         int x = hx + DX[i], y = hy + DY[i];
         if (y < 70) y = 70;
         float dx = x - 233, dy = y - 233, r = sqrtf(dx * dx + dy * dy);
         if (r > 196) { x = 233 + (int)(dx * 196 / r); y = 233 + (int)(dy * 196 / r); }
-        ZX[i] = x;
-        ZY[i] = y;
+        ZX[i] = x + ZNUDGE_X[i];
+        ZY[i] = y + ZNUDGE_Y[i];
     }
 }
 // The z's loop: four beats 1.2 s apart (the three small z's, then the big one on the rest screen), each

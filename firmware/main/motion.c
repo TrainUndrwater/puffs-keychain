@@ -284,6 +284,11 @@ esp_err_t motion_start(void)
     return ESP_OK;
 }
 
+void motion_kick(void)
+{
+    if (s_irq) xSemaphoreGive(s_irq);
+}
+
 void motion_prepare_sleep(void)
 {
     if (!s_dev) return;

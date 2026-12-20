@@ -395,7 +395,7 @@ class HomeStatusHasNoBackground(unittest.TestCase):
         self.assertIn("show(s_pill_bg, on && !home);", ap)
         self.assertIn("PILL_Y - (home ? PILL_HOME_UP : 0)", ap)
         w = read("watch.c")
-        self.assertIn("ui_status_home(vface && home_free);", w)
+        self.assertIn("ui_status_home(vface && nav_on_home());", w)
 
 
 class MicSendSizesMatchHome(unittest.TestCase):
@@ -439,3 +439,308 @@ class AlertsCloseLiftsOnePicture(unittest.TestCase):
         self.assertLess(st.index("close_lift_begin();"), st.index("avatar_cover(false);"))
         ic = w[w.index("void watch_idle_close(void)"):]
         self.assertIn("close_lift_begin();", ic[:ic.index("\n}\n")])
+
+
+class AlertsWarmAtIdle(unittest.TestCase):
+    """GF 19 Dec 4:35 PM: a pull spent 174 ms before its first frame. Idle on home, the list and its picture are made ahead."""
+
+    def test_made_ahead_and_used(self):
+        w = read("watch.c")
+        t = w[w.index("static void warm_tick(bool home_free)"):]
+        t = t[:t.index("\n}\n")]
+        self.assertIn("lv_display_get_inactive_time(NULL) > WARM_IDLE_MS", t)
+        self.assertIn("home_free", t)
+        self.assertIn("!warm_valid()", t)
+        b = w[w.index("void watch_pull_begin(void)"):]
+        b = b[:b.index("\n}\n")]
+        self.assertLess(b.index("warm_take()"), b.index("list_open(3);"))
+        self.assertIn("if (!warm) {", b)
+        self.assertIn("static bool warm_valid(void) { return s_pull_px && warm_sig() == s_warm_sig; }", w)
+        self.assertIn("warm_tick(home_free);", w)
+        self.assertIn('use_log("alerts warm: list %d ms, picture %d ms', w)
+
+
+class AlertsWarmFreedOnAsk(unittest.TestCase):
+    def test_freed(self):
+        m = read("main.c")
+        self.assertIn("if (ev.type == EV_PTT_START) watch_warm_free();", m)
+        w = read("watch.c")
+        t = w[w.index("static void warm_tick(bool home_free)"):]
+        self.assertIn("talk_busy() || camplay_busy()", t[:t.index("\n}\n")])
+        d = w[w.index("static void warm_drop(void)"):]
+        d = d[:d.index("\n}\n")]
+        self.assertIn("pull_pic_drop(false);", d)
+        self.assertIn("stack_backdrop(false);", d)
+        c = w[w.index("static void close_all(void)\n{"):]
+        self.assertIn("s_warm = false;", c[:c.index("\n}\n")])
+
+
+class AlertsWarmOncePerIdle(unittest.TestCase):
+    """GF pass 5, 4:49 PM: 'alerts warm' 3-5 times in a row, ~175 ms each. Once per idle stay on home, in two steps."""
+
+    def test_once(self):
+        w = read("watch.c")
+        t = w[w.index("static void warm_tick(bool home_free)"):]
+        t = t[:t.index("\n}\n")]
+        self.assertIn("!s_warm_tried", t)
+        self.assertIn("s_warm_tried = false;   // a new stay, or a touch", t)
+        self.assertIn("warm_picture();", t)   # the picture on the tick after the list
+        f = w[w.index("static void warm_fill(void)"):]
+        f = f[:f.index("\n}\n")]
+        self.assertIn("s_poll_now = poll;", f)          # the bake doesn't ask the Mac (which marked it stale)
+        self.assertNotIn("pull_pic_take", f)
+        sig = w[w.index("static uint32_t warm_sig(void)"):]
+        sig = sig[:sig.index("\n}\n")]
+        al = w[w.index("static uint32_t alerts_sig(void)   //"):]
+        self.assertIn("alert_age(", al[:al.index("\n}\n")])
+        self.assertIn("alerts_sig()", sig)
+        self.assertNotIn("avatar_pal_colours", sig)     # not the moving frame's colours
+        self.assertIn("sprites_pal()", sig)
+
+
+class AlertsPullReusesWarm(unittest.TestCase):
+    def test_reused(self):
+        w = read("watch.c")
+        v = w[w.index("static bool warm_valid(void)"):][:120]
+        self.assertNotIn("s_list_stale", v)              # a poll with nothing new doesn't spoil it
+        self.assertNotIn("avatar_pal_colours", v)
+        tk = w[w.index("static bool warm_take(void)"):]
+        tk = tk[:tk.index("\n}\n")]
+        self.assertIn("lv_obj_remove_flag(s_pull_img, LV_OBJ_FLAG_HIDDEN);", tk)
+
+
+class AlertsGradientCoversHome(unittest.TestCase):
+    """20 Dec: LVGL draws the active screen in full under the top layer every frame. While Alerts is open its
+    gradient sits on home's own screen, in front, so home draws nothing under the scroll."""
+
+    def test_on_screen(self):
+        w = read("watch.c")
+        b = w[w.index("static void backdrop_on_screen(bool on)"):]
+        b = b[:b.index("\n}\n")]
+        self.assertIn("lv_screen_active()", b)
+        self.assertIn("lv_obj_move_foreground(s_stack_bg);", b)
+        sb = w[w.index("static void stack_backdrop(bool on)"):]
+        sb = sb[:sb.index("\n}\n")]
+        self.assertIn("backdrop_on_screen(!nav_chat_open() && !nav_panel_open());", sb)
+        self.assertIn("backdrop_on_screen(false);", sb)
+        pu = w[w.index("static void push_under(int32_t x)"):]
+        self.assertIn("backdrop_on_screen(false);", pu[:pu.index("\n}\n")])
+        n = read("nav.c")
+        self.assertEqual(n.count("watch_backdrop_lift();"), 2)   # Messages coming in, an app opening
+
+
+class AlertCardsOpaque(unittest.TestCase):
+    """20 Dec, Alerts scroll 17 fps: each card's 94% fill was a blend over the gradient every frame. Opaque: a plain fill."""
+
+    def test_opaque(self):
+        w = read("watch.c")
+        self.assertIn("#define AW_FILL_OPA  LV_OPA_COVER", w)
+        self.assertEqual(w.count("lv_obj_set_style_bg_opa(c, AW_FILL_OPA, 0);"), 2)
+
+
+class AlertsScrollSplitOnlyInPass(unittest.TestCase):
+    """GF 20 Dec: the split, then its robust form, logged nothing: GF's builds have no test hooks. It is built in
+    and runs only while a screen pass runs (cards watched only then); real use never pays for it."""
+
+    def test_pass_only(self):
+        w = read("watch.c")
+        a = w.index("static bool s_split_on;")
+        self.assertNotIn("CONFIG_PUFFS_TEST_HOOKS", w[a - 400:w.index("static void alert_card(lv_obj_t *parent", a)])
+        self.assertIn("if (screen_pass_running()) split_watch(c, true);", w)
+        cb = w[w.index("static void split_scroll_cb(lv_event_t *e)"):]
+        cb = cb[:cb.index("\n}\n")]
+        self.assertIn("if (!screen_pass_running()) return;", cb)
+        em = w[w.index("static void split_emit(void)"):]
+        em = em[:em.index("\n}\n")]
+        self.assertEqual(em.count("use_log("), 2)   # two lines per scroll: by part, by task type
+        self.assertIn('use_log("as lift from y %d', w)   # which way a pass's drag went
+
+
+class AlertsScrollPixelSplit(unittest.TestCase):
+    """GF 20 Dec: LVGL's draw thread makes the objects' draw events time task making; a test-hooks draw unit
+    times each software draw task by type while the Alerts scroll split is on, and takes nothing otherwise."""
+
+    def test_unit(self):
+        w = read("watch.c")
+        a = w.index("static int32_t dt_evaluate(")
+        ev = w[a:w.index("\n}\n", a)]
+        self.assertIn("if (!s_split_on) return 0;", ev)
+        self.assertIn("t->preference_score == 0", ev)   # ui_cache's row pictures stay its own
+        self.assertIn("imgO", w)
+        self.assertIn("as px ms fill", w)
+
+
+class AlertsSplitLogsOnThrowAndRubberBand(unittest.TestCase):
+    """GF 20 Dec: the split logged nothing (the rubber band re-sends SCROLL_BEGIN; a throw's END may not arrive).
+    It counts while the list moves and logs once it is still 300 ms, or as Alerts closes; lines fit use_log."""
+
+    def test_robust(self):
+        w = read("watch.c")
+        self.assertNotIn("split_scroll_cb, LV_EVENT_SCROLL_BEGIN", w)
+        self.assertNotIn("split_scroll_cb, LV_EVENT_SCROLL_END", w)
+        self.assertIn("lv_obj_add_event_cb(s_list, split_scroll_cb, LV_EVENT_SCROLL, NULL);", w)
+        cb = w[w.index("static void split_scroll_cb(lv_event_t *e)"):]
+        cb = cb[:cb.index("\n}\n")]
+        self.assertIn("if (!s_split_on) { if (s_ph_due) split_phases_emit(); split_reset(); s_split_on = true; }", cb)   # a re-sent begin never resets
+        self.assertIn("#define SPLIT_QUIET_MS 300", w)
+        q = w[w.index("static void split_quiet_cb("):]
+        self.assertIn("split_emit();", q[:q.index("\n}\n")])
+        ca = w[w.index("static void close_all(void)\n{"):]
+        self.assertIn("split_emit();", ca[:ca.index("\n}\n")])
+        em = w[w.index("static void split_emit(void)"):]
+        em = em[:em.index("\n}\n")]
+        import re
+        for fmt in re.findall(r'use_log\("([^"]*)"', em):   # wide values (ms under 100, counts under 10000) fit use_log's line
+            wide = re.sub(r"%\.1f", "99.9", re.sub(r"%d|%lu", "9999", fmt))
+            self.assertLess(len(wide), 112, fmt)
+
+
+class AlertWordsBakedOnce(unittest.TestCase):
+    """GF 20 Dec split: text was 7.9 ms of a 30 ms Alerts scroll frame. Each card's words are drawn once onto
+    the solid card colour into an opaque RGB565 picture (PSRAM), the label's own text see-through."""
+
+    def test_bake(self):
+        w = read("watch.c")
+        lf = w[w.index("static void list_fill(void)\n{"):]
+        lf = lf[:lf.index("\n}\n")]
+        self.assertTrue(lf.rstrip().endswith("if (s_list_page == 3) cards_bake();   // after the theme: the words in their final colours"))
+        b = w[w.index("static bool bake_label("):]
+        b = b[:b.index("\n}\n")]
+        self.assertIn("LV_COLOR_FORMAT_RGB565", b)
+        self.assertIn("MALLOC_CAP_SPIRAM", b)
+        self.assertIn("lv_obj_set_style_text_opa(l, LV_OPA_TRANSP, 0);", w[w.index("static bool bake_show("):])
+        self.assertIn("if (!bake_room(n))", b)
+        self.assertIn("AW_BAKE_KEEP_BLOCK", w[w.index("static bool bake_room("):])   # the pull's picture always fits after
+        cb = w[w.index("static void bake_step_cb("):]
+        cb = cb[:cb.index("\n}\n")]
+        self.assertIn("lv_obj_get_style_bg_opa(c, 0) < LV_OPA_COVER", cb)   # only on a solid card
+        self.assertIn("#define AW_BAKE_MAX        (600 * 1024)", w)
+        self.assertIn("#define AW_FILL_OPA  LV_OPA_COVER", w)
+        fr = w[w.index("static void pic_free("):]
+        self.assertIn("heap_caps_free((void *)q->d.data);", fr[:fr.index("\n}\n")])   # the bytes back
+
+
+class AlertWordsHeldOnlyWhileOpen(unittest.TestCase):
+    """20 Dec review: the baked words go back to PSRAM on every close and when the made-ahead Alerts is dropped."""
+    def test(self):
+        w = read("watch.c")
+        ca = w[w.index("static void close_all(void)\n{"):]
+        self.assertIn("cards_unbake();", ca[:ca.index("\n}\n")])
+        wd = w[w.index("static void warm_drop(void)"):]
+        wd = wd[:wd.index("\n}\n")]
+        self.assertGreater(wd.index("cards_unbake();"), wd.index("if (!s_warm) return;"))   # only a real drop, not a pull's take
+        ub = w[w.index("static void cards_unbake(void)"):]
+        ub = ub[:ub.index("\n}\n")]
+        self.assertIn("lv_obj_delete(im);", ub)
+        self.assertIn("if (s_bake_t) lv_timer_pause(s_bake_t);", ub)   # the steps stop on a close or a drop
+        self.assertIn("lv_obj_remove_local_style_prop(l, LV_STYLE_TEXT_OPA, 0);", ub)
+        fr = w[w.index("static void bake_free_cb("):]
+        self.assertIn("s_baked[i] = NULL;", fr[:fr.index("\n}\n")])
+
+
+class AlertsScrollRefrPhases(unittest.TestCase):
+    """GF 20 Dec: the split's 'rest' (~12 ms a frame, the close slide too). lv_refr's phases timed in a pass:
+    before rendering, walk+draw, flush calls, panel wait, after; one short line a drain after the split's."""
+
+    def test_phases(self):
+        w = read("watch.c")
+        for ev in ("LV_EVENT_RENDER_START", "LV_EVENT_FLUSH_START", "LV_EVENT_FLUSH_FINISH", "LV_EVENT_FLUSH_WAIT_START",
+                   "LV_EVENT_FLUSH_WAIT_FINISH", "LV_EVENT_RENDER_READY"):
+            self.assertIn(ev, w[w.index("static void split_disp_cb("):w.index("static void split_reset(")])
+        em = w[w.index("static void split_phases_emit(void)"):]
+        em = em[:em.index("\n}\n")]
+        import re
+        fmt = re.findall(r'use_log\("([^"]*)"', em)[0]
+        self.assertLess(len(re.sub(r"%\.1f", "99.9", re.sub(r"%lu", "9999", fmt))), 112)
+        q = w[w.index("static void split_quiet_cb("):]
+        self.assertIn("split_phases_emit();", q[:q.index("\n}\n")])
+
+
+class StatusPillSteadyThroughAlertsPull(unittest.TestCase):
+    """Owner 20 Dec 10:58 AM: pull Alerts down, push it back up: the status pill jumped ~5 px. It took the grey,
+    lower place whenever Alerts was open (home_free counts Alerts as off home). Alerts is over home: home's look."""
+
+    def test_steady(self):
+        w = read("watch.c")
+        self.assertIn("ui_status_home(vface && nav_on_home());", w)
+        self.assertNotIn("ui_status_home(vface && home_free)", w)
+        self.assertNotIn("s_view", w[w.index("ui_status_home(vface"):w.index("\n", w.index("ui_status_home(vface"))])
+
+
+class AlertWordsBakedInSteps(unittest.TestCase):
+    """Live log 20 Dec 10:57: baking every card at once took 112-131 ms in the LVGL task on each fill (a hitch at
+    a pull's start). One card a step, only while nothing moves: no finger down, no scroll, no pull/lift/spring."""
+
+    def test_steps(self):
+        w = read("watch.c")
+        cb = w[w.index("static void cards_bake(void)"):]
+        cb = cb[:cb.index("\n}\n")]
+        self.assertNotIn("bake_in(c, lv_obj_get_style_bg_color(c, 0), &made, false)", cb)   # the fill draws nothing
+        self.assertIn("&reused, true);", cb)   # it only shows pictures it already has
+        self.assertIn("lv_timer_resume(s_bake_t);", cb)
+        st = w[w.index("static void bake_step_cb("):]
+        st = st[:st.index("\n}\n")]
+        self.assertIn("if (!bake_still()) return;", st)
+        self.assertIn("!made", st)   # one card a step
+        bs = w[w.index("static bool bake_still(void)"):]
+        bs = bs[:bs.index("\n}\n")]
+        for x in ("list_moving()", "LV_INDEV_STATE_PRESSED", "lv_obj_get_scroll_y(s_list)"):
+            self.assertIn(x, bs)
+
+
+class AlertsNoRefillWhenUnchanged(unittest.TestCase):
+    """Live log 20 Dec 10:57-10:58: every pull filled (and baked) the Alerts list again, 50-233 ms, though nothing
+    on it changed: every poll answer marked it stale, and a minute's age refilled it. Same fingerprint: kept."""
+
+    def test_kept(self):
+        w = read("watch.c")
+        lf = w[w.index("static void list_fill(void)\n{"):]
+        self.assertIn("if (s_list_page == 3) s_filled_sig = alerts_sig();", lf[:lf.index("\n}\n")])
+        self.assertIn("static bool list_same(int page) { return page == 3 && s_filled_page == 3 && alerts_sig() == s_filled_sig; }", w)
+        lo = w[w.index("static void list_open(int page)\n{"):]
+        lo = lo[:lo.index("\n}\n")]
+        self.assertIn("bool same = list_same(page);", lo)
+        self.assertIn("s_list_stale && !same", lo)
+        self.assertIn("same ? 0 : now_ms() - s_filled_ms", lo)
+        t = w[w.index("void watch_tick(void)"):]
+        a = t.index("if (fresh && !thumbs && s_list_page == 3 && list_same(3)) fresh = false;")
+        self.assertLess(a, t.index("if (fresh && s_view != W_LIST) s_list_stale = true;"))
+        self.assertLess(a, t.index("if (fresh && s_view == W_LIST && !s_card_busy && !s_pulling) list_fill();"))
+        ws = w[w.index("static uint32_t warm_sig(void)"):]
+        self.assertIn("alerts_sig()", ws[:ws.index("\n}\n")])   # the warm picture's check keeps the pal too
+
+
+class AlertsSigSeesCameraStills(unittest.TestCase):
+    """20 Dec review: the list is kept while alerts_sig is unchanged, so a camera still arriving must change it."""
+    def test(self):
+        w = read("watch.c")
+        sg = w[w.index("static uint32_t alerts_sig(void)   //"):]
+        sg = sg[:sg.index("\n}\n")]
+        for k in ("w->id", "w->title", "w->question", "w->source", "w->type", "alert_age(", "thumb_for(w->id)", "s_d.n"):
+            self.assertIn(k, sg)
+
+
+class AlertWordsReusedAcrossFills(unittest.TestCase):
+    """GF 20 Dec: each word picture is kept by what it shows (text, font, colour, the card's colour, alignment,
+    size) and shown again on the next fill at once, never baked twice; pictures no label shows are freed after a
+    fill's steps; all freed on a close or a dropped warm, as before."""
+
+    def test_reuse(self):
+        w = read("watch.c")
+        g = w[w.index("static bool bake_geom("):]
+        g = g[:g.index("\n}\n")]
+        for x in ("lv_label_get_text(l)", "lv_obj_get_style_text_color(l, 0)", "lv_color_to_u32(under)",
+                  "(uint32_t)(uintptr_t)f", "lv_area_get_width(c)", "lv_area_get_height(c)"):
+            self.assertIn(x, g)
+        b = w[w.index("static bool bake_label("):]
+        b = b[:b.index("\n}\n")]
+        self.assertLess(b.index("bake_pic_t *have = pic_find(key);"), b.index("heap_caps_aligned_alloc"))
+        self.assertIn("if (reuse_only) return false;", b)
+        st = w[w.index("static void bake_step_cb("):]
+        st = st[:st.index("\n}\n")]
+        self.assertIn("pics_free_unused();", st)
+        un = w[w.index("static void cards_unbake(void)"):]
+        un = un[:un.index("\n}\n")]
+        self.assertIn("pic_free(&s_pic[i]);", un)   # close / warm drop: every byte back
+        fr = w[w.index("static void bake_free_cb("):]
+        self.assertNotIn("heap_caps_free", fr[:fr.index("\n}\n")])   # an image going never frees a shared picture

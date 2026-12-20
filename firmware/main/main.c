@@ -1,5 +1,6 @@
 // main.c: boot, the event loop, and the moods and conversations that tie the modules together.
 #include <ctype.h>
+#include <stdlib.h>
 // Puffs: a privacy-first keychain recorder with a round screen.
 // Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (-B). See docs/MILESTONES.md.
 #include <stdio.h>
@@ -36,6 +37,7 @@
 #include "home_watch.h"
 #include "use_log.h"
 #include "plug_logic.h"
+#include "dot_nap_logic.h"
 #include "batlog_push_logic.h"
 #include "screen_pass.h"
 #include "haptic_lab.h"
@@ -423,6 +425,7 @@ static void push_task(void *arg)
     int n = (int)strlen(body);
     if (watch_post("/batlog", body, out, sizeof(out), 4000) >= 0 && !strncmp(out, "ok", 2)) {
         s_push_sent = n;
+        if (!strncmp(out, "ok selftest ", 12)) screen_pass_set_rounds(atoi(out + 12));   // a soak: N rounds
         if (!strncmp(out, "ok selftest", 11)) screen_pass_arm();   // the Mac asked for a screen pass (screen_pass.c)
     }
     heap_caps_free(body);
@@ -1006,6 +1009,7 @@ void app_main(void)
             case EV_PTT_START:
                 // a BOOT press (buttons.c posts EV_PTT_START 3 the moment it goes down)
                 if (ev.type == EV_PTT_START && ev.arg == 3 && voicechat_on()) home_mic_talk_pressed();   // the music icon goes at once (3:37 PM)
+                if (ev.type == EV_PTT_START) watch_warm_free();   // an ask: the Alerts picture made ahead gives its PSRAM back first
                 if (ev.type == EV_PTT_START && ev.arg == 3 && !barge_ask)
                     ESP_LOGI(TAG, "BOOT press (talk %d, words still typing %d)", (int)talk, (int)avatar_reply_busy());
                 if (MILESTONE >= 5 && ev.type == EV_PTT_START && ev.arg == 3 && !barge_ask && talk == TALK_SPEAKING) {
@@ -1443,9 +1447,14 @@ void app_main(void)
             {   // battery.log: a line a minute, to the card every 5 minutes
                 static int64_t tick_at;
                 if (p.ok && now_ms() - tick_at >= 60000) {
+                    static uint32_t nap_was;   // share of the minute spent in green-dot naps (20 Dec)
+                    uint32_t nap_now = pwrsleep_nap_ms();
+                    int64_t span = tick_at ? now_ms() - tick_at : 0;
+                    unsigned nap_pct = span > 0 ? (unsigned)LV_MIN(100, (int64_t)(nap_now - nap_was) * 100 / span) : 0;
+                    nap_was = nap_now;
                     tick_at = now_ms();
                     char line[200];
-                    snprintf(line, sizeof(line), "tick %d%% %dmV usb %d chg %d stage %s wifi %d rssi %d cpu %d bright %d mic %d amp %d iram %u low %u blk %u ble %s psram %u pblk %u",
+                    snprintf(line, sizeof(line), "tick %d%% %dmV usb %d chg %d stage %s wifi %d rssi %d cpu %d bright %d mic %d amp %d iram %u low %u blk %u ble %s psram %u pblk %u nap %u",
                              p.percent, p.battery_mv, p.usb, p.charging, screen_stage(),
                              sync_connected(), sync_connected() ? sync_rssi() : 0,
                              (int)(esp_clk_cpu_freq() / 1000000), s_panel_pct, audio_mic_on(), audio_amp_on(),
@@ -1456,7 +1465,7 @@ void app_main(void)
                              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024), ble_state_name(),
                              // PSRAM in KB: free now and its largest block (memory audit 19 Dec: the "no room" lines are PSRAM's)
                              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
-                             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+                             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024), nap_pct);
                     batlog(line);
                 }
                 { char u[128]; while (use_log_take(u, sizeof(u))) batlog(u); }   // real-use fps (use_log.h)
@@ -2028,6 +2037,27 @@ void app_main(void)
             if (pass_ms > g_test_main.loop_ms_max) g_test_main.loop_ms_max = pass_ms;
         }
 #endif
+        // The green dot on battery naps (owner, 20 Dec 8:36 AM: "only monitoring the accelerometer,
+        // waking every 5 minutes for Wi-Fi"): light sleep in 2 s naps (pwrsleep_nap). A pick-up, a
+        // touch or the rest button wakes it at once; between naps the loop runs one pass and the other
+        // tasks get 40 ms (the talk button's expander poll, the log tick, the 5-minute camera check,
+        // which turns Wi-Fi on and so stops the naps until it's off again). Only with nothing going on.
+        static int64_t dot_since;
+        if (s_screen != SCREEN_OFF) dot_since = 0;
+        else if (!dot_since) dot_since = now_ms();
+        if (dot_nap_ok(s_screen == SCREEN_OFF, on_battery, dot_since ? now_ms() - dot_since : 0, sync_enabled(),
+                       ota_pulling(), talk == TALK_IDLE && !s_speaking_now && !audio_note_active() && !syncing &&
+                       !s_rest_req && !haptic_busy() && !reply_until && now_ms() >= home_conv_until,
+                       strcmp(ble_state_name(), "off") == 0, (int)lv_display_get_inactive_time(NULL)) &&
+            bsp_display_lock(0) == ESP_OK) {
+            nap_wake_t w = pwrsleep_nap(DOT_NAP_MS);
+            bsp_display_unlock();
+            s_loop_at = esp_timer_get_time();   // asleep on purpose, not frozen
+            if (w != NAP_NONE) {
+                vTaskDelay(pdMS_TO_TICKS(40));
+                continue;
+            }
+        }
         vTaskDelay(pdMS_TO_TICKS(100));
     }
 }

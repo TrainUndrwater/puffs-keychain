@@ -16,6 +16,7 @@
 #include "ui_cache.h"
 #include "ui_drag.h"
 #include "ui_meas.h"
+#include "screen_pass.h"   // may_mark: a pass never marks an alert
 #include "sprites.h"
 #include "use_log.h"   // sprites_hold: the pal holds still under the pull
 #include "drag_logic.h"
@@ -158,6 +159,15 @@ static void copy_str(char *dst, size_t n, const cJSON *j)
 // "perf-" alert is ever sent to the bridge or spoken. They end by themselves after a minute.
 static int64_t s_perf_until;
 static bool perf_alert(const char *id) { return !strncmp(id, "perf-", 5); }
+// 20 Dec 9:43 AM: during a screen pass one of the person's alerts was cleared ("done"). Nothing the pass does
+// may mark an alert: while it runs, every done / no is kept back, and which path tried says so in battery.log.
+static bool may_mark(const char *id, const char *why)
+{
+    if (perf_alert(id)) return false;
+    if (!screen_pass_running()) return true;
+    use_log("st kept alert %.12s (%s)", id, why);
+    return false;
+}
 
 static void parse_summary(const char *buf)
 {
@@ -671,7 +681,7 @@ static char s_cam_seen[24];
 static void cam_seen_tick(void)
 {
     if (!*s_cam_seen || nav_chat_open() || talk_busy()) return;
-    if (!perf_alert(s_cam_seen)) post_job(J_ACT, s_cam_seen, "done");
+    if (may_mark(s_cam_seen, "seen in Messages")) post_job(J_ACT, s_cam_seen, "done");
     ESP_LOGI(TAG, "camera alert %s seen: cleared", s_cam_seen);
     s_cam_seen[0] = 0;
 }
@@ -748,12 +758,29 @@ static void post_alerts(void)
     if (s_open_listen) {   // Tell Puffs: the mic opens about it, as its Ask would
         s_open_listen = false;
         nav_chat_tap_inject(id, "Ask");
-    } else if (!perf_alert(id)) post_job(J_SAY, id, "q&chat=1");
+    } else if (!perf_alert(id) && !screen_pass_running()) post_job(J_SAY, id, "q&chat=1");   // a pass never has the pal read one out
 }
 
 // Open Messages with one alert in it (a card in the stack, a row in the list)
+// The gradient sits on home's own screen, in front of all on it, while Alerts is open (20 Dec: LVGL draws the active
+// screen in full under the top layer every frame, its cover check never looking up there, so every scroll frame
+// drew home's clock face under the gradient too). On the screen the gradient covers: LVGL draws it and nothing
+// of home. Back on the top layer before anything of the screen's own comes in over it (Messages pushed in, a
+// sheet or app opening: nav calls watch_backdrop_lift), and when Alerts closes.
+static void backdrop_on_screen(bool on)
+{
+    if (!s_stack_bg) return;
+    lv_obj_t *want = on ? lv_screen_active() : lv_layer_top();
+    if (!want) return;
+    if (lv_obj_get_parent(s_stack_bg) != want) lv_obj_set_parent(s_stack_bg, want);
+    if (on) lv_obj_move_foreground(s_stack_bg);
+    else lv_obj_move_background(s_stack_bg);
+}
+void watch_backdrop_lift(void) { backdrop_on_screen(false); }   // LVGL task (nav: Messages or an app coming in)
+
 static void push_under(int32_t x)   // the alerts move off to the left as Messages comes in
 {
+    backdrop_on_screen(false);   // Messages is on the screen: under the top layer's gradient, as before
     if (s_list) lv_obj_set_style_translate_x(s_list, x, 0);
     if (s_list_strip) lv_obj_set_style_translate_x(s_list_strip, x, 0);
     if (s_stack_bg) lv_obj_set_style_translate_x(s_stack_bg, x, 0);
@@ -767,6 +794,38 @@ static void push_done(void)
 // One camera player, stills everywhere else (owner, 19 Dec 8:37 AM; camera-one-player mockup):
 // a camera alert tapped in the stack (or its pill) and a still tapped in Messages open the full
 // screen player over where you are, never Messages. Opening it clears the alert from the stack.
+// The screen pass (19 Dec 5:20 PM, after two crashes from the player swapping screens): the newest camera alert
+// (5:31 PM: none had its clip on the card yet, so not only those), in the player, exactly as a tap opens it but marking nothing (no J_ACT "done": the
+// alert stays in the stack). Silent: the player only shows pictures. False when there is none to play.
+bool watch_test_player(void)
+{
+    char id[24] = "", line[164] = "", where[164] = "";
+    int64_t best = -1;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    for (int i = 0; i < s_d.n; i++) {
+        const witem_t *w = &s_d.items[i];
+        if (!w->cam || !*w->title || (int64_t)w->at <= best) continue;   // its still and clip as a tap gets them
+        best = (int64_t)w->at;
+        strlcpy(id, w->id, sizeof(id));
+        strlcpy(line, w->title, sizeof(line));
+        strlcpy(where, *w->question && strcmp(w->question, w->title) ? w->question : w->source, sizeof(where));
+    }
+    if (*id) {
+        strlcpy(s_player.line, line, sizeof(s_player.line));
+        strlcpy(s_player.where, where, sizeof(s_player.where));
+    }
+    xSemaphoreGive(s_mu);
+    if (!*id && camplay_newest_cached(id, sizeof(id))) {   // none in the stack: the newest clip on the card
+        xSemaphoreTake(s_mu, portMAX_DELAY);
+        s_player.line[0] = s_player.where[0] = 0;
+        xSemaphoreGive(s_mu);
+    }
+    if (!*id || !cam_alert_id_ok(id)) return false;
+    ESP_LOGI(TAG, "screen pass: camera %s in the player (marks nothing)", id);
+    post_job(J_PLAYER, id, "");
+    return true;
+}
+
 void watch_open_camera(const char *id, const char *line, const char *where)
 {
     if (!id || !cam_alert_id_ok(id)) return;
@@ -775,7 +834,7 @@ void watch_open_camera(const char *id, const char *line, const char *where)
     strlcpy(s_player.where, where ? where : "", sizeof(s_player.where));
     xSemaphoreGive(s_mu);
     post_job(J_PLAYER, id, "");
-    if (!perf_alert(id)) post_job(J_ACT, id, "done");
+    if (may_mark(id, "player opened")) post_job(J_ACT, id, "done");
     ESP_LOGI(TAG, "camera alert %s: the player", id);
 }
 static bool open_camera_alert(const char *id)   // a camera alert in the stack: the player
@@ -1138,7 +1197,7 @@ static void card_gone(lv_anim_t *a)
             }
         xSemaphoreGive(s_mu);
         ESP_LOGI(TAG, "alert %s swiped away: cleared", s_clear_id);
-        if (!perf_alert(s_clear_id)) post_job(J_ACT, s_clear_id, "no");
+        if (may_mark(s_clear_id, "swiped away")) post_job(J_ACT, s_clear_id, "no");
         s_clear_id[0] = 0;
     }
     // the cards below slide up into its place
@@ -1528,7 +1587,8 @@ static const char *alert_age(int age_min, int64_t at, char *buf, size_t n)
 // the card library's fill: the Mac bakes the camera stills' corners in it (puffs_cameras CARD_RGB),
 // so the 72 px still needs no clipping (a clip_corner layer on every drag frame)
 #define AW_FILL      UI_CARD_FILL
-#define AW_FILL_OPA  UI_CARD_OPA
+#define AW_FILL_OPA  LV_OPA_COVER   // was UI_CARD_OPA (94%): the 6% of gradient behind a card was a per-pixel blend of
+                                    // every card in every scroll frame; opaque it is a plain fill (20 Dec, Alerts scroll at 17 fps)
 #define AW_EDGE_OPA  22    // the 1 px white edge
 #define AW_PAD_X     20
 #define AW_PAD_TOP   10
@@ -1557,6 +1617,218 @@ static lv_obj_t *aw_text(lv_obj_t *parent, const lv_font_t *f, uint32_t col, con
 #define AW_OVERHANG LV_MAX(AW_TILE_UP, -(AW_TILE_X))
 _Static_assert(AW_OVERHANG == WATCH_ALERT_CARD_OVERHANG, "watch.h's overhang for other callers");
 static void aw_ext_cb(lv_event_t *e) { lv_event_set_ext_draw_size(e, AW_OVERHANG); }
+// The Alerts scroll's draw split (screen passes only, never real use: GF's builds have no test hooks, so a hooks-only split never ran; GF 20 Dec: the scroll is draw-bound, ~43 ms a frame): while
+// the list scrolls, each frame's drawing is timed by part, from the objects' own draw events (one software draw
+// unit, no OS: a draw task runs as it is made, so begin..end is its drawing). The gradient; each card's own fill
+// and edge (its MAIN); what is drawn in it after that (its text: row pictures or live labels, the tile); the
+// rest of the frame (the top layer, home's screen, the list's own). One line per scroll in battery.log.
+#include "src/draw/lv_draw_private.h"
+#include "src/draw/sw/lv_draw_sw.h"
+#include "src/misc/lv_area_private.h"
+static bool s_split_on;
+static int64_t s_sp_t[4], s_sp_frame0, s_sp_frames_us, s_sp_grad0, s_sp_card0, s_sp_in0;
+static int s_sp_frames;
+static void split_obj_cb(lv_event_t *e)
+{
+    if (!s_split_on) return;
+    lv_event_code_t code = lv_event_get_code(e);
+    int64_t now = esp_timer_get_time();
+    bool grad = lv_event_get_user_data(e) == NULL;
+    if (grad) {
+        if (code == LV_EVENT_DRAW_MAIN_BEGIN) s_sp_grad0 = now;
+        else if (code == LV_EVENT_DRAW_MAIN_END && s_sp_grad0) { s_sp_t[0] += now - s_sp_grad0; s_sp_grad0 = 0; }
+        return;
+    }
+    if (code == LV_EVENT_DRAW_MAIN_BEGIN) s_sp_card0 = now;
+    else if (code == LV_EVENT_DRAW_MAIN_END && s_sp_card0) { s_sp_t[1] += now - s_sp_card0; s_sp_card0 = 0; s_sp_in0 = now; }
+    else if (code == LV_EVENT_DRAW_POST_END && s_sp_in0) { s_sp_t[2] += now - s_sp_in0; s_sp_in0 = 0; }
+}
+// lv_refr's own phases, for the "rest" (GF 20 Dec: ~12 ms a frame even on the close slide, where little draws):
+// before rendering (layouts, joining the dirty areas: REFR_START..RENDER_START), the flush calls (the byte swap,
+// the turned copy, handing the strip to the panel), waiting for the panel, and after rendering. What is left of
+// RENDER_START..RENDER_READY is walking the objects and drawing, strip by strip. One line, a drain after the others.
+enum { PH_BEFORE, PH_FLUSH, PH_WAIT, PH_AFTER, PH_N };
+static int64_t s_ph_us[PH_N], s_ph_at[PH_N], s_ph_render_us, s_ph_due;
+static uint32_t s_ph_strips;
+static void split_disp_cb(lv_event_t *e)
+{
+    if (!s_split_on) return;
+    lv_event_code_t code = lv_event_get_code(e);
+    int64_t now = esp_timer_get_time();
+    switch (code) {
+    case LV_EVENT_REFR_START: s_sp_frame0 = now; s_ph_at[PH_BEFORE] = now; s_ph_at[PH_AFTER] = 0; return;
+    case LV_EVENT_RENDER_START:
+        if (s_ph_at[PH_BEFORE]) { s_ph_us[PH_BEFORE] += now - s_ph_at[PH_BEFORE]; s_ph_at[PH_BEFORE] = 0; }
+        s_ph_render_us -= now;
+        return;
+    case LV_EVENT_RENDER_READY: s_ph_render_us += now; s_ph_at[PH_AFTER] = now; return;
+    case LV_EVENT_FLUSH_START: s_ph_at[PH_FLUSH] = now; return;
+    case LV_EVENT_FLUSH_FINISH:
+        if (s_ph_at[PH_FLUSH]) { s_ph_us[PH_FLUSH] += now - s_ph_at[PH_FLUSH]; s_ph_at[PH_FLUSH] = 0; s_ph_strips++; }
+        return;
+    case LV_EVENT_FLUSH_WAIT_START: s_ph_at[PH_WAIT] = now; return;
+    case LV_EVENT_FLUSH_WAIT_FINISH:
+        if (s_ph_at[PH_WAIT]) { s_ph_us[PH_WAIT] += now - s_ph_at[PH_WAIT]; s_ph_at[PH_WAIT] = 0; }
+        return;
+    default: break;   // LV_EVENT_REFR_READY
+    }
+    if (s_ph_at[PH_AFTER]) { s_ph_us[PH_AFTER] += now - s_ph_at[PH_AFTER]; s_ph_at[PH_AFTER] = 0; }
+    if (s_sp_frame0) { s_sp_frames_us += now - s_sp_frame0; s_sp_frames++; s_sp_frame0 = 0; }
+}
+static void split_watch(lv_obj_t *o, bool card)
+{
+    static const lv_event_code_t codes[] = { LV_EVENT_DRAW_MAIN_BEGIN, LV_EVENT_DRAW_MAIN_END, LV_EVENT_DRAW_POST_END };
+    for (int i = 0; i < 3; i++) lv_obj_add_event_cb(o, split_obj_cb, codes[i], card ? (void *)1 : NULL);
+}
+// Pixel time by draw-task type (GF 20 Dec: LVGL runs a separate draw thread here, so the objects' draw events
+// time making the tasks, not drawing them). While the split is on, a draw unit of this file takes the plain
+// software tasks (fills, borders, shadows, text, images LVGL's own unit would take) and runs LVGL's own
+// software drawing for each in the LVGL task, timed: µs, tasks and pixels summed per type, images split by
+// opaque (RGB565, full opacity) and blended. Off the scroll it takes nothing. Row pictures stay ui_cache's.
+enum { DT_FILL, DT_BORDER, DT_SHADOW, DT_TEXT, DT_IMG_OPAQUE, DT_IMG_BLEND, DT_N };
+static int64_t s_dt_us[DT_N];
+static uint32_t s_dt_n[DT_N], s_dt_px[DT_N], s_dt_left;   // left: tasks other units drew (row pictures, layers)
+static lv_draw_unit_t *s_dt_unit;
+
+static int dt_kind(const lv_draw_task_t *t)
+{
+    switch (t->type) {
+    case LV_DRAW_TASK_TYPE_FILL: return DT_FILL;
+    case LV_DRAW_TASK_TYPE_BORDER: return DT_BORDER;
+    case LV_DRAW_TASK_TYPE_BOX_SHADOW: return DT_SHADOW;
+    case LV_DRAW_TASK_TYPE_LABEL:
+    case LV_DRAW_TASK_TYPE_LETTER: return DT_TEXT;
+    case LV_DRAW_TASK_TYPE_IMAGE: {
+        const lv_draw_image_dsc_t *d = t->draw_dsc;
+        if (d->skew_x || d->skew_y || d->bitmap_mask_src || d->header.cf >= LV_COLOR_FORMAT_PROPRIETARY_START) return -1;
+        bool opaque = d->header.cf == LV_COLOR_FORMAT_RGB565 && d->opa >= LV_OPA_MAX && d->recolor_opa <= LV_OPA_MIN
+                      && d->rotation == 0 && d->scale_x == LV_SCALE_NONE && d->scale_y == LV_SCALE_NONE && d->clip_radius == 0;
+        return opaque ? DT_IMG_OPAQUE : DT_IMG_BLEND;
+    }
+    default: return -1;
+    }
+}
+static int32_t dt_evaluate(lv_draw_unit_t *u, lv_draw_task_t *t)
+{
+    if (!s_split_on) return 0;
+    if (dt_kind(t) < 0 || t->preference_score == 0) { s_dt_left++; return 0; }   // 0: ui_cache's row picture
+    t->preferred_draw_unit_id = (uint8_t)u->idx;
+    t->preference_score = 1;
+    return 0;
+}
+static void dt_run(lv_draw_task_t *t, int k)
+{
+    lv_area_t c;
+    if (lv_area_intersect(&c, &t->area, &t->clip_area)) s_dt_px[k] += lv_area_get_size(&c);
+    int64_t t0 = esp_timer_get_time();
+    switch (t->type) {
+    case LV_DRAW_TASK_TYPE_FILL: lv_draw_sw_fill(t, t->draw_dsc, &t->area); break;
+    case LV_DRAW_TASK_TYPE_BORDER: lv_draw_sw_border(t, t->draw_dsc, &t->area); break;
+    case LV_DRAW_TASK_TYPE_BOX_SHADOW: lv_draw_sw_box_shadow(t, t->draw_dsc, &t->area); break;
+    case LV_DRAW_TASK_TYPE_LABEL: lv_draw_sw_label(t, t->draw_dsc, &t->area); break;
+    case LV_DRAW_TASK_TYPE_LETTER: lv_draw_sw_letter(t, t->draw_dsc, &t->area); break;
+    case LV_DRAW_TASK_TYPE_IMAGE: lv_draw_sw_image(t, t->draw_dsc, &t->area); break;
+    default: break;
+    }
+    s_dt_us[k] += esp_timer_get_time() - t0;
+    s_dt_n[k]++;
+}
+static int32_t dt_dispatch(lv_draw_unit_t *u, lv_layer_t *layer)
+{
+    int32_t n = 0;
+    lv_draw_task_t *t = NULL;
+    while ((t = lv_draw_get_next_available_task(layer, t, (uint8_t)u->idx))) {
+        int k = dt_kind(t);
+        if (k < 0) continue;
+        t->state = LV_DRAW_TASK_STATE_IN_PROGRESS;
+        t->draw_unit = u;
+        dt_run(t, k);
+        t->state = LV_DRAW_TASK_STATE_FINISHED;
+        n++;
+    }
+    if (!n) return LV_DRAW_UNIT_IDLE;
+    lv_draw_dispatch_request();
+    return n;
+}
+
+// Robust to how a scroll ends (GF 20 Dec: no line came from SCROLL_BEGIN/END: the shared rubber band sends
+// SCROLL_BEGIN again for its scroll back, and a throw's end may never reach the list): a scroll is every frame
+// while the list's position keeps changing (LV_EVENT_SCROLL), and its lines go out once it has been still for
+// SPLIT_QUIET_MS, or when Alerts closes. Two lines, each under use_log's 111 characters.
+#define SPLIT_QUIET_MS 300
+static int64_t s_sp_moved;
+static void split_reset(void)
+{
+    memset(s_sp_t, 0, sizeof(s_sp_t));
+    s_sp_frames_us = 0;
+    s_sp_frames = 0;
+    s_sp_frame0 = s_sp_grad0 = s_sp_card0 = s_sp_in0 = 0;
+    memset(s_dt_us, 0, sizeof(s_dt_us));
+    memset(s_dt_n, 0, sizeof(s_dt_n));
+    memset(s_dt_px, 0, sizeof(s_dt_px));
+    s_dt_left = 0;
+    memset(s_ph_us, 0, sizeof(s_ph_us));
+    memset(s_ph_at, 0, sizeof(s_ph_at));
+    s_ph_render_us = 0;
+    s_ph_strips = 0;
+}
+static void split_emit(void)   // LVGL task: the scroll so far, out to battery.log, and off
+{
+    if (!s_split_on) return;
+    s_split_on = false;
+    if (s_sp_frames < 3) return;
+    float n = (float)s_sp_frames, fr = s_sp_frames_us / 1000.0f / n;
+    float g = s_sp_t[0] / 1000.0f / n, cf = s_sp_t[1] / 1000.0f / n, ci = s_sp_t[2] / 1000.0f / n;
+    use_log("as split %d fr, render %.1f ms/fr: grad %.1f, card fill %.1f, content %.1f, rest %.1f",
+            s_sp_frames, fr, g, cf, ci, fr - g - cf - ci);
+    float m[DT_N];
+    unsigned long kpx[DT_N];
+    for (int k = 0; k < DT_N; k++) { m[k] = s_dt_us[k] / 1000.0f / n; kpx[k] = (unsigned long)(s_dt_px[k] / s_sp_frames / 1000); }
+    use_log("as px ms fill %.1f bord %.1f shad %.1f text %.1f imgO %.1f imgB %.1f|kpx %lu %lu %lu %lu %lu %lu|oth %lu",
+            m[DT_FILL], m[DT_BORDER], m[DT_SHADOW], m[DT_TEXT], m[DT_IMG_OPAQUE], m[DT_IMG_BLEND],
+            kpx[DT_FILL], kpx[DT_BORDER], kpx[DT_SHADOW], kpx[DT_TEXT], kpx[DT_IMG_OPAQUE], kpx[DT_IMG_BLEND],
+            (unsigned long)(s_dt_left / s_sp_frames));
+    s_ph_due = esp_timer_get_time() + 2300000;   // the refresh phases: after the next drain (use_log holds 4)
+}
+static void split_phases_emit(void)
+{
+    s_ph_due = 0;
+    if (s_sp_frames < 3) return;
+    float n = (float)s_sp_frames;
+    float walk = (s_ph_render_us - s_ph_us[PH_FLUSH] - s_ph_us[PH_WAIT]) / 1000.0f / n;
+    use_log("as refr ms/fr: before %.1f, walk+draw %.1f, flush %.1f (%lu strips), panel wait %.1f, after %.1f",
+            s_ph_us[PH_BEFORE] / 1000.0f / n, walk, s_ph_us[PH_FLUSH] / 1000.0f / n,
+            (unsigned long)(s_ph_strips / s_sp_frames), s_ph_us[PH_WAIT] / 1000.0f / n, s_ph_us[PH_AFTER] / 1000.0f / n);
+}
+static void split_quiet_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (s_split_on && esp_timer_get_time() - s_sp_moved > SPLIT_QUIET_MS * 1000LL) split_emit();
+    if (s_ph_due && !s_split_on && esp_timer_get_time() > s_ph_due) split_phases_emit();
+}
+static void split_scroll_cb(lv_event_t *e)   // LV_EVENT_SCROLL: the list moved (a drag, a throw, the rubber band)
+{
+    (void)e;
+    static bool hooked;
+    if (!screen_pass_running()) return;   // only in a screen pass: real use never pays for it
+    if (!hooked) {
+        s_dt_unit = lv_draw_create_unit(sizeof(lv_draw_unit_t));
+        s_dt_unit->name = "SPLIT";
+        s_dt_unit->evaluate_cb = dt_evaluate;
+        s_dt_unit->dispatch_cb = dt_dispatch;
+        lv_display_t *d = lv_display_get_default();
+        lv_display_add_event_cb(d, split_disp_cb, LV_EVENT_REFR_START, NULL);
+        static const lv_event_code_t ph[] = { LV_EVENT_REFR_READY, LV_EVENT_RENDER_START, LV_EVENT_RENDER_READY,
+                                              LV_EVENT_FLUSH_START, LV_EVENT_FLUSH_FINISH, LV_EVENT_FLUSH_WAIT_START,
+                                              LV_EVENT_FLUSH_WAIT_FINISH };
+        for (int i = 0; i < (int)(sizeof(ph) / sizeof(ph[0])); i++) lv_display_add_event_cb(d, split_disp_cb, ph[i], NULL);
+        lv_timer_create(split_quiet_cb, 100, NULL);
+        hooked = true;
+    }
+    s_sp_moved = esp_timer_get_time();
+    if (!s_split_on) { if (s_ph_due) split_phases_emit(); split_reset(); s_split_on = true; }
+}
+
 static void alert_card(lv_obj_t *parent, const witem_t *w)
 {
     char a[32], age_s[24];
@@ -1576,6 +1848,7 @@ static void alert_card(lv_obj_t *parent, const witem_t *w)
     // the card: a column, content-tall
     lv_obj_t *c = box(slot, CARD_W, LV_SIZE_CONTENT, UI_CARD_RADIUS + 2, AW_FILL);
     lv_obj_set_style_bg_opa(c, AW_FILL_OPA, 0);
+    if (screen_pass_running()) split_watch(c, true);   // the scroll split (a pass only)
     lv_obj_set_style_border_width(c, 1, 0);
     lv_obj_set_style_border_color(c, lv_color_hex(0xFFFFFF), 0);
     lv_obj_set_style_border_opa(c, AW_EDGE_OPA, 0);
@@ -1635,6 +1908,242 @@ static void alert_card(lv_obj_t *parent, const witem_t *w)
     lv_obj_add_event_cb(c, card_cb, LV_EVENT_ALL, NULL);
     lv_obj_add_event_cb(c, aw_ext_cb, LV_EVENT_REFR_EXT_DRAW_SIZE, NULL);
     lv_obj_refresh_ext_draw_size(c);
+}
+
+// Each card's words drawn once (GF 20 Dec, the scroll split: text was 7.9 ms of a 30 ms frame, every label drawn
+// glyph by glyph each frame; ui_cache's row pictures are off in shipped builds). The cards are a solid fill now,
+// so each label's words are drawn once onto that fill into an opaque RGB565 picture in PSRAM, the picture shown
+// as the label's child and the label's own text made see-through: a scrolling card's words are one plain copy.
+// Labels never change in place here (the list is filled again for any change), so once per fill is enough.
+// Only as tight as the words (a short age is a small picture); within AW_BAKE_MAX in all (ui_cache's budget, unused
+// while its row pictures are off), and never so PSRAM can't hold the pull's one picture (AW_BAKE_KEEP_BLOCK) or
+// the rest (AW_BAKE_KEEP_FREE): past either, the words stay live.
+#define AW_BAKE_MAX        (600 * 1024)
+#define AW_BAKE_KEEP_BLOCK (466 * 466 * 2 + 64 * 1024)
+#define AW_BAKE_KEEP_FREE  (1200 * 1024)
+static size_t s_bake_bytes;
+#define AW_BAKE_N 48
+// The pictures are kept by what they show (GF 20 Dec): the words, their font, colour and alignment, the card's
+// colour under them, and the picture's size. A list filled again while open or made ahead shows each unchanged
+// label's picture at once, never baked twice; only new words are baked (in steps). Pictures no label shows after
+// a fill's steps are freed; all of them on a close or a dropped warm (cards_unbake), as before.
+typedef struct { uint32_t key; uint32_t gen; lv_image_dsc_t d; } bake_pic_t;   // d.data NULL: free
+static EXT_RAM_BSS_ATTR bake_pic_t s_pic[AW_BAKE_N];
+static uint32_t s_bake_gen = 1;
+static lv_obj_t *s_baked[AW_BAKE_N];   // each shown picture (the label is its parent), to take off on close
+static void bake_free_cb(lv_event_t *e)   // an image object gone (its label deleted, or taken off): its slot only
+{
+    lv_obj_t *im = lv_event_get_target(e);
+    for (int i = 0; i < AW_BAKE_N; i++) if (s_baked[i] == im) s_baked[i] = NULL;
+}
+static void pic_free(bake_pic_t *q)
+{
+    if (!q->d.data) return;
+    s_bake_bytes -= q->d.data_size;
+    heap_caps_free((void *)q->d.data);
+    memset(q, 0, sizeof(*q));
+}
+static void pics_free_unused(void)   // pictures no label of this fill shows
+{
+    for (int i = 0; i < AW_BAKE_N; i++) if (s_pic[i].d.data && s_pic[i].gen != s_bake_gen) pic_free(&s_pic[i]);
+}
+// where the words are (as tight as they are) and what they look like; false: not for a picture
+static bool bake_geom(lv_obj_t *l, lv_color_t under, lv_area_t *c, uint32_t *key)
+{
+    if (lv_obj_get_style_opa_recursive(l, LV_PART_MAIN) < LV_OPA_MAX) return false;   // fading: as it is
+    lv_obj_get_coords(l, c);
+    const char *t = lv_label_get_text(l);
+    const lv_font_t *f = lv_obj_get_style_text_font(l, 0);
+    if (!t || !*t || !f) return false;
+    lv_point_t sz;
+    lv_text_get_size(&sz, t, f, lv_obj_get_style_text_letter_space(l, 0), lv_obj_get_style_text_line_space(l, 0),
+                     lv_area_get_width(c), LV_TEXT_FLAG_NONE);
+    int32_t w = LV_MIN(sz.x + 4, lv_area_get_width(c));   // a glyph's overhang past its advance
+    lv_text_align_t al = lv_obj_get_style_text_align(l, 0);
+    if (al == LV_TEXT_ALIGN_RIGHT) c->x1 = c->x2 - w + 1;
+    else c->x2 = c->x1 + w - 1;
+    if (lv_area_get_width(c) <= 0 || lv_area_get_height(c) <= 0) return false;
+    uint32_t h = 2166136261u;
+    for (const char *q = t; *q; q++) h = (h ^ (uint8_t)*q) * 16777619u;
+    uint32_t v[] = { (uint32_t)(uintptr_t)f, lv_color_to_u32(lv_obj_get_style_text_color(l, 0)), lv_color_to_u32(under),
+                     (uint32_t)al, (uint32_t)lv_area_get_width(c), (uint32_t)lv_area_get_height(c),
+                     (uint32_t)lv_label_get_long_mode(l) };
+    for (int i = 0; i < (int)(sizeof(v) / sizeof(v[0])); i++) h = (h ^ v[i]) * 16777619u;
+    *key = h ? h : 1;
+    return true;
+}
+static bool bake_show(lv_obj_t *l, bake_pic_t *q, const lv_area_t *c)   // the picture on the label, its words off
+{
+    int slot = 0;
+    while (slot < AW_BAKE_N && s_baked[slot]) slot++;
+    if (slot == AW_BAKE_N) return false;
+    q->gen = s_bake_gen;
+    lv_obj_t *im = lv_image_create(l);
+    s_baked[slot] = im;
+    lv_obj_add_event_cb(im, bake_free_cb, LV_EVENT_DELETE, NULL);
+    lv_image_set_src(im, &q->d);
+    lv_obj_add_flag(im, LV_OBJ_FLAG_FLOATING | LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_remove_flag(im, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_area_t lc;
+    lv_obj_get_coords(l, &lc);
+    lv_obj_set_pos(im, c->x1 - lc.x1 - lv_obj_get_style_pad_left(l, 0), c->y1 - lc.y1 - lv_obj_get_style_pad_top(l, 0));
+    lv_obj_set_style_text_opa(l, LV_OPA_TRANSP, 0);   // the label keeps its place; its words are the picture
+    return true;
+}
+static bake_pic_t *pic_find(uint32_t key)
+{
+    for (int i = 0; i < AW_BAKE_N; i++) if (s_pic[i].d.data && s_pic[i].key == key) return &s_pic[i];
+    return NULL;
+}
+static bool bake_room(size_t n)
+{
+    return s_bake_bytes + n <= AW_BAKE_MAX && heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= AW_BAKE_KEEP_FREE + n
+           && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= AW_BAKE_KEEP_BLOCK + n;
+}
+// reuse_only: a fill's first pass, shows the pictures it already has (no drawing); otherwise bakes what's missing
+static bool bake_label(lv_obj_t *l, lv_color_t under, bool reuse_only)   // LVGL task, the list laid out
+{
+    if (lv_obj_get_child_count(l)) return false;   // shown already
+    lv_area_t c;
+    uint32_t key;
+    if (!bake_geom(l, under, &c, &key)) return false;
+    bake_pic_t *have = pic_find(key);
+    if (have) return bake_show(l, have, &c);
+    if (reuse_only) return false;
+    int32_t w = lv_area_get_width(&c), h = lv_area_get_height(&c);
+    size_t n = (size_t)w * h * 2;
+    if (!bake_room(n)) { pics_free_unused(); if (!bake_room(n)) return false; }   // last fill's leftovers first
+    bake_pic_t *q = NULL;
+    for (int i = 0; i < AW_BAKE_N && !q; i++) if (!s_pic[i].d.data) q = &s_pic[i];
+    if (!q) return false;
+    uint16_t *px = heap_caps_aligned_alloc(16, n, MALLOC_CAP_SPIRAM);
+    if (!px) return false;
+    uint16_t u = lv_color_to_u16(under);
+    for (size_t i = 0; i < n / 2; i++) px[i] = u;
+    lv_draw_buf_t db;
+    lv_draw_buf_init(&db, w, h, LV_COLOR_FORMAT_RGB565, w * 2, px, n);
+    lv_layer_t layer;
+    lv_layer_init(&layer);
+    layer.draw_buf = &db;
+    layer.buf_area = c;
+    layer.color_format = LV_COLOR_FORMAT_RGB565;
+    layer._clip_area = c;
+    layer.phy_clip_area = c;
+    lv_display_t *dp = lv_obj_get_display(l), *d_old = lv_refr_get_disp_refreshing();
+    lv_layer_t *head_old = dp->layer_head;
+    dp->layer_head = &layer;
+    lv_refr_set_disp_refreshing(dp);
+    lv_obj_redraw(&layer, l);
+    while (layer.draw_task_head) {
+        lv_draw_dispatch_wait_for_request();
+        lv_draw_dispatch();
+    }
+    dp->layer_head = head_old;
+    lv_refr_set_disp_refreshing(d_old);
+    q->key = key;
+    q->d = (lv_image_dsc_t){
+        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = w, .h = h, .stride = w * 2 },
+        .data_size = n,
+        .data = (const uint8_t *)px,
+    };
+    s_bake_bytes += n;
+    if (bake_show(l, q, &c)) return true;
+    pic_free(q);
+    return false;
+}
+static void bake_in(lv_obj_t *o, lv_color_t under, int *made, bool reuse_only)
+{
+    uint32_t n = lv_obj_get_child_count(o);
+    for (uint32_t i = 0; i < n; i++) {
+        lv_obj_t *k = lv_obj_get_child(o, i);
+        if (lv_obj_has_flag(k, LV_OBJ_FLAG_FLOATING) || lv_obj_has_flag(k, LV_OBJ_FLAG_HIDDEN)) continue;   // the tile
+        if (lv_obj_check_type(k, &lv_label_class)) { if (bake_label(k, under, reuse_only)) (*made)++; }
+        else if (!lv_obj_check_type(k, &lv_image_class)) bake_in(k, under, made, reuse_only);   // a camera card's column
+    }
+}
+// The pictures back to PSRAM, the labels drawing their own words again: on every close and when the
+// made-ahead Alerts is dropped, so they're held only while Alerts is open or made ahead on an idle home
+// (20 Dec review: a list stays built after a close, and 300-450 KB held all day starved the pull and the
+// Nest player on 19 Dec). The next fill bakes again.
+static lv_timer_t *s_bake_t;   // the step baker (bake_step_cb)
+static void cards_unbake(void)   // LVGL task, lock held
+{
+    if (s_bake_t) lv_timer_pause(s_bake_t);   // a close or a drop stops the steps: nothing baked into a hidden list
+    for (int i = 0; i < AW_BAKE_N; i++) {
+        lv_obj_t *im = s_baked[i];
+        if (!im) continue;
+        lv_obj_t *l = lv_obj_get_parent(im);
+        lv_obj_delete(im);   // bake_free_cb: the slot cleared
+        if (l) lv_obj_remove_local_style_prop(l, LV_STYLE_TEXT_OPA, 0);
+    }
+    for (int i = 0; i < AW_BAKE_N; i++) pic_free(&s_pic[i]);   // the bytes back
+}
+// One card a step, only while nothing moves (live log 20 Dec 10:57: all at once was 112-131 ms in the LVGL task
+// on every fill, a hitch when a pull filled the list): the first frames draw the words live, then card by card
+// they become pictures, each step about a card's worth (~17 ms) and none while a finger is down, the list
+// scrolls, or Alerts is pulled, lifted or springing.
+#define AW_BAKE_STEP_MS 40
+static uint32_t s_bake_i, s_bake_made, s_bake_reused;
+static int32_t s_bake_sy;
+static int64_t s_bake_us;
+static bool bake_still(void)
+{
+    if (list_moving()) return false;
+    lv_indev_t *in = lv_indev_get_next(NULL);
+    for (; in; in = lv_indev_get_next(in))
+        if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER && lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED) return false;
+    int32_t y = lv_obj_get_scroll_y(s_list);
+    bool still = y == s_bake_sy;
+    s_bake_sy = y;   // a throw: still moving since the last step
+    return still;
+}
+static void bake_step_cb(lv_timer_t *t)
+{
+    if (!s_list || s_list_page != 3 || s_filled_page != 3) { lv_timer_pause(t); return; }
+    if (!bake_still()) return;
+    int64_t t0 = esp_timer_get_time();
+    lv_obj_update_layout(s_list);
+    uint32_t n = lv_obj_get_child_count(s_list);
+    int made = 0;
+    for (; s_bake_i < n && !made; s_bake_i++) {   // the next card (the title row and the rest are skipped)
+        lv_obj_t *slot = lv_obj_get_child(s_list, s_bake_i);
+        uint32_t m = lv_obj_get_child_count(slot);
+        for (uint32_t j = 0; j < m; j++) {
+            lv_obj_t *c = lv_obj_get_child(slot, j);
+            if (!lv_obj_get_user_data(c) || lv_obj_get_style_bg_opa(c, 0) < LV_OPA_COVER) continue;   // a card: solid
+            bake_in(c, lv_obj_get_style_bg_color(c, 0), &made, false);
+        }
+    }
+    s_bake_made += made;
+    s_bake_us += esp_timer_get_time() - t0;
+    if (s_bake_i < n) return;
+    lv_timer_pause(t);
+    pics_free_unused();   // words no card shows any more
+    use_log("alerts words baked: %lu labels (%lu kept), %u KB, %d ms in steps", (unsigned long)s_bake_made, (unsigned long)s_bake_reused,
+            (unsigned)(s_bake_bytes / 1024), (int)(s_bake_us / 1000));
+}
+static void cards_bake(void)   // LVGL task: the Alerts list just filled; its cards are baked in steps from now
+{
+    s_bake_gen++;   // what this fill shows is marked with it; the rest is freed after its steps
+    int reused = 0;
+    lv_obj_update_layout(s_list);
+    uint32_t n = lv_obj_get_child_count(s_list);
+    for (uint32_t i = 0; i < n; i++) {   // the pictures it already has: shown at once, never drawn again
+        lv_obj_t *slot = lv_obj_get_child(s_list, i);
+        uint32_t m = lv_obj_get_child_count(slot);
+        for (uint32_t j = 0; j < m; j++) {
+            lv_obj_t *c = lv_obj_get_child(slot, j);
+            if (!lv_obj_get_user_data(c) || lv_obj_get_style_bg_opa(c, 0) < LV_OPA_COVER) continue;
+            bake_in(c, lv_obj_get_style_bg_color(c, 0), &reused, true);
+        }
+    }
+    s_bake_i = 0;
+    s_bake_reused = (uint32_t)reused;
+    s_bake_made = reused;
+    s_bake_us = 0;
+    s_bake_sy = INT32_MIN;   // the first step only notes where the list is
+    if (!s_bake_t) s_bake_t = lv_timer_create(bake_step_cb, AW_BAKE_STEP_MS, NULL);
+    lv_timer_resume(s_bake_t);
 }
 
 // The same Watch-style alert card for another caller (Voice chat beta's answer card, owner 19 Dec
@@ -1728,25 +2237,37 @@ static bool over_gradient(void) { return s_stack_bg && !lv_obj_has_flag(s_stack_
 static void stack_backdrop(bool on)
 {
     uint32_t tl, tr, bot;
-    if (on && !s_stack_bg) s_stack_bg = ui_backdrop_create(&s_stack_bd, lv_layer_top(), 466);
+    if (on && !s_stack_bg) {
+        s_stack_bg = ui_backdrop_create(&s_stack_bd, lv_layer_top(), 466);
+        split_watch(s_stack_bg, false);   // the scroll split: returns at once unless a pass is scrolling
+    }
     if (on && avatar_pal_colours(&tl, &tr, &bot, STACK_BACK_PCT) && ui_backdrop_set(&s_stack_bd, tl, tr, bot, STACK_BACK_FLOOR)) {
         lv_obj_remove_flag(s_stack_bg, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_move_background(s_stack_bg);
+        backdrop_on_screen(!nav_chat_open() && !nav_panel_open());   // home's screen draws nothing under it
         lv_obj_set_style_bg_opa(s_list, LV_OPA_TRANSP, 0);   // the gradient shows through the page
         return;
     }
     if (s_list) lv_obj_set_style_bg_opa(s_list, LV_OPA_COVER, 0);
     if (s_stack_bg) {
         lv_obj_add_flag(s_stack_bg, LV_OBJ_FLAG_HIDDEN);
+        backdrop_on_screen(false);
         lv_obj_set_style_translate_y(s_stack_bg, 0, 0);
     }
     ui_backdrop_free(&s_stack_bd);   // the tiles back to PSRAM (Pals needs it)
 }
 
 static bool over_gradient(void);
+// What the Alerts page shows (ids, words, age labels, count), at its last fill: a poll answer, the minute's age
+// refill or a new open with the same fingerprint keeps the list (and its baked words) as it is (20 Dec 10:57-10:58:
+// every pull filled and baked the list again, 50-233 ms, though nothing on it had changed).
+static uint32_t alerts_sig(void);
+static uint32_t s_filled_sig;
+static bool list_same(int page) { return page == 3 && s_filled_page == 3 && alerts_sig() == s_filled_sig; }
+
 static void list_fill(void)
 {
     s_list_stale = false;
+    if (s_list_page == 3) s_filled_sig = alerts_sig();
     s_filled_page = s_list_page;
     s_filled_grad = over_gradient();
     s_filled_ms = now_ms();
@@ -1834,6 +2355,7 @@ static void list_fill(void)
     }
     xSemaphoreGive(s_mu);
     nav_theme(s_list);   // black text on white in light mode
+    if (s_list_page == 3) cards_bake();   // after the theme: the words in their final colours
 }
 // Watching (page 0) filled into dst, for under a swipe back: list_fill as it is, pointed at dst for
 // the moment, with the list's own state put back after
@@ -1981,6 +2503,7 @@ static void list_open(int page)
         lv_obj_set_style_pad_row(s_list, 0, 0);
         ui_cache_list(s_list);   // a settled card's text and icon are drawn once, then replayed (ui_cache.c)
         lv_obj_add_event_cb(s_list, list_gesture_cb, LV_EVENT_GESTURE, NULL);
+        lv_obj_add_event_cb(s_list, split_scroll_cb, LV_EVENT_SCROLL, NULL);   // the scroll split: each move (a pass only)
         s_list_strip = lv_obj_create(lv_layer_top());
         lv_obj_remove_style_all(s_list_strip);
         lv_obj_set_size(s_list_strip, 466, 66);
@@ -1996,7 +2519,9 @@ static void list_open(int page)
     s_list_page = page;
     stack_backdrop(page == 3 || page == 0);   // alerts and Watching: the pal's colours, taken before it's covered
     // (after the backdrop: its rows are see-through over a gradient); the same list as last time is kept
-    if (list_refill_needed(s_list_stale, s_filled_page, page, s_filled_grad, over_gradient(), now_ms() - s_filled_ms)) list_fill();
+    bool same = list_same(page);   // nothing on it changed: neither stale nor too old
+    if (list_refill_needed(s_list_stale && !same, s_filled_page, page, s_filled_grad, over_gradient(),
+                           same ? 0 : now_ms() - s_filled_ms)) list_fill();
     lv_obj_scroll_to_y(s_list, 0, LV_ANIM_OFF);
     hide(s_list, false);
     if (!s_pulling) avatar_cover(true);   // a pull keeps home showing below until it settles
@@ -2156,6 +2681,142 @@ static void pull_done_close(void *o)
     s_sw_y = 0;
     ui_meas_end("alerts pull");
 }
+// Warm (GF, 19 Dec 4:35 PM: a pull spent 174 ms before its first frame, 101 building the list and 73 drawing its
+// picture): idle on home, the list is filled and its picture drawn ahead, so a pull starts with neither. Held only
+// on home: a voice ask, Messages, the drawer, Music, Cameras or anything else off home frees it (the picture and
+// the gradient's bands). No room: the pull builds as before.
+// Once per idle stay on home (GF pass 5, 4:49 PM: it was made 3-5 times in a row, ~175 ms each, the pal pausing):
+// what it shows is checked by the alerts' own text and age labels and the pal's name, not by "a poll came in"
+// (every poll set that, and the bake itself asked for one) nor by colours read off the pal's moving frame (they
+// differ every frame). And it is made in two steps on two ticks (the list, then its picture), so the pal waits at
+// most one of them, ~50-110 ms, once.
+#define WARM_IDLE_MS   3000                       // the screen untouched this long on home
+#define WARM_RETRY_MS  20000                      // after no room, try again this much later
+#define WARM_ROOM      (466 * 466 * 2 + 2 * 466 * 466 + 300 * 1024)   // the picture, the bands, and a floor
+static bool s_warm, s_warm_tried;   // made (and not shown); tried in this stay on home
+static int s_warm_step;             // 1: the list is filled (hidden), its picture next tick
+static bool s_warm_vis[3];          // the backdrop, the list, its strip: showing when filled
+static uint32_t s_warm_sig;
+static char s_warm_pal[24];
+static int64_t s_warm_fail_ms;
+static uint32_t fnv(uint32_t h, const char *t) { while (t && *t) { h ^= (uint8_t)*t++; h *= 16777619u; } return h * 16777619u; }
+static uint32_t alerts_sig(void)   // what the Alerts page would show: the alerts' text, their age labels, the count
+{
+    uint32_t h = 2166136261u;
+    char age[24];
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    for (int i = 0; i < s_d.n; i++) {
+        const witem_t *w = &s_d.items[i];
+        h = fnv(fnv(fnv(fnv(fnv(h, w->id), w->title), w->question), w->source), w->type);
+        h = fnv(h, alert_age(w->age, w->at, age, sizeof(age)));
+        const lv_image_dsc_t *pic = w->cam ? thumb_for(w->id) : NULL;   // a camera still arriving (or replaced) changes the card
+        h = (h ^ (uint32_t)(uintptr_t)(pic ? pic->data : NULL)) * 16777619u;
+    }
+    h ^= (uint32_t)s_d.n;
+    xSemaphoreGive(s_mu);
+    return h;
+}
+static uint32_t warm_sig(void)   // and the pal, whose colours the picture's gradient carries
+{
+    const char *pal = sprites_pal();
+    return fnv(alerts_sig(), pal ? pal : "");
+}
+static bool warm_valid(void) { return s_pull_px && warm_sig() == s_warm_sig; }
+static void warm_drop(void)   // lock held
+{
+    if (s_warm_step) {   // filled, not pictured: the list stays built, as after any close
+        s_warm_step = 0;
+        stack_backdrop(false);
+    }
+    if (!s_warm) return;
+    s_warm = false;
+    cards_unbake();
+    pull_pic_drop(false);
+    stack_backdrop(false);   // the bands back to PSRAM
+    ESP_LOGI(TAG, "alerts warm: freed");
+}
+static int64_t s_warm_t0;
+static int s_warm_list_ms;
+static void warm_fill(void)   // lock held, idle on home: step 1, the list
+{
+    s_warm_tried = true;
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < WARM_ROOM ||
+        heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < 466 * 466 * 2 + 64 * 1024) {
+        s_warm_fail_ms = now_ms();
+        s_warm_tried = false;   // tried again once there's room
+        return;
+    }
+    s_warm_t0 = esp_timer_get_time();
+    s_warm_sig = warm_sig();
+    bool poll = s_poll_now;
+    s_pulling = true;   // list_open: home isn't covered
+    list_open(3);
+    s_pulling = false;
+    s_poll_now = poll;  // made ahead isn't a reason to ask the Mac again (it marked the list stale: made again)
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *o = pull_part(i);
+        s_warm_vis[i] = o && !lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN);
+        if (s_warm_vis[i]) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    }
+    s_view = W_NONE;
+    s_warm_list_ms = (int)((esp_timer_get_time() - s_warm_t0) / 1000);
+    s_warm_step = 1;
+}
+static void warm_picture(void)   // lock held, the next tick: step 2, its picture
+{
+    s_warm_step = 0;
+    for (int i = 0; i < 3; i++) if (s_warm_vis[i]) lv_obj_remove_flag(pull_part(i), LV_OBJ_FLAG_HIDDEN);
+    int64_t t1 = esp_timer_get_time();
+    sw_apply(NULL, 0);
+    bool pic = pull_pic_take();   // hides the live parts again, shows the picture
+    int64_t t2 = esp_timer_get_time();
+    if (s_pull_img) lv_obj_add_flag(s_pull_img, LV_OBJ_FLAG_HIDDEN);   // made, not shown
+    if (!pic) {
+        for (int i = 0; i < 3; i++) if (s_warm_vis[i]) lv_obj_add_flag(pull_part(i), LV_OBJ_FLAG_HIDDEN);
+        stack_backdrop(false);
+        s_warm_fail_ms = now_ms();
+        return;
+    }
+    s_warm = true;
+    const char *pal = sprites_pal();
+    strlcpy(s_warm_pal, pal ? pal : "", sizeof(s_warm_pal));
+    use_log("alerts warm: list %d ms, picture %d ms, %u rows, PSRAM largest %u KB", s_warm_list_ms, (int)((t2 - t1) / 1000),
+            s_list ? (unsigned)lv_obj_get_child_count(s_list) : 0u, (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+}
+// watch_tick, lock held: drop it off home or when what it shows changed; make it once per idle stay on home
+static void warm_tick(bool home_free)
+{
+    bool busy = talk_busy() || camplay_busy();
+    if (!home_free || lv_display_get_inactive_time(NULL) < WARM_IDLE_MS) s_warm_tried = false;   // a new stay, or a touch
+    if ((s_warm || s_warm_step) && (!home_free || busy)) { warm_drop(); return; }
+    if (s_warm_step == 1) {
+        if (warm_sig() == s_warm_sig) warm_picture(); else warm_drop();
+        return;
+    }
+    if (s_warm && !warm_valid()) warm_drop();   // stays dropped till the next stay or touch: a pull builds as before
+    else if (!s_warm && !s_warm_tried && home_free && !busy && !s_pulling && !s_pull_px &&
+             lv_display_get_inactive_time(NULL) > WARM_IDLE_MS && now_ms() - s_warm_fail_ms > WARM_RETRY_MS)
+        warm_fill();
+}
+void watch_warm_free(void)
+{
+    bsp_display_lock(-1);
+    warm_drop();
+    bsp_display_unlock();
+}
+static bool warm_take(void)   // a pull begins: the picture made ahead, if it still holds
+{
+    if (!s_warm) return false;
+    if (!warm_valid()) { warm_drop(); return false; }
+    s_warm = false;   // now the pull's own picture
+    s_list_page = 3;
+    s_view = W_LIST;
+    s_poll_now = true;
+    lv_obj_move_to_index(s_pull_img, lv_obj_get_index(s_list));
+    lv_obj_remove_flag(s_pull_img, LV_OBJ_FLAG_HIDDEN);
+    return true;
+}
+
 void watch_pull_begin(void)   // LVGL task
 {
     gp_spring_stop(&s_sw_y);
@@ -2164,20 +2825,23 @@ void watch_pull_begin(void)   // LVGL task
     // the pal under the pull holds its frame (as under the Apps drawer's drag): decoding it behind the moving
     // sheet made every frame 45-55 ms instead of ~12 (owner, 19 Dec 2:32 PM: "super janky")
     sprites_hold(SPRITES_HOLD_PULL, true);
-    close_all();
-    pull_pic_drop(false);
-    int64_t t0 = esp_timer_get_time();
-    list_open(3);
-    int64_t t1 = esp_timer_get_time();
-    sw_apply(NULL, 0);   // in place for its picture
-    bool pic = pull_pic_take();
-    int64_t t2 = esp_timer_get_time();
+    int64_t t0 = esp_timer_get_time(), t1 = t0, t2 = t0;
+    bool warm = warm_take(), pic = warm;   // made ahead at idle: nothing to build or draw now
+    if (!warm) {
+        close_all();
+        pull_pic_drop(false);
+        list_open(3);
+        t1 = esp_timer_get_time();
+        sw_apply(NULL, 0);   // in place for its picture
+        pic = pull_pic_take();
+        t2 = esp_timer_get_time();
+    }
     sw_apply(NULL, -466);   // just above the screen, then follows the finger
     // what the pull moves, beside its fps line (owner, 19 Dec 3:36 PM: still choppy; no pull line yet)
     // and what the first frame waits on: the list built (ms) and its picture drawn (ms) (19 Dec 4:19 PM: a 156 ms gap)
     use_log("alerts pull begins: %s, %u rows, backdrop %s, %s, list %d ms, picture %d ms, PSRAM largest %u KB", voicechat_on() ? "UI v2" : "Classic",
             s_list ? (unsigned)lv_obj_get_child_count(s_list) : 0u, (pic ? s_pull_live[0] : over_gradient()) ? "gradient" : "black",
-            pic ? "one picture" : "live (no room for its picture)", (int)((t1 - t0) / 1000), (int)((t2 - t1) / 1000),
+            warm ? "one picture, warm" : pic ? "one picture" : "live (no room for its picture)", (int)((t1 - t0) / 1000), (int)((t2 - t1) / 1000),
             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
 }
 void watch_pull_move(int dy)
@@ -2244,6 +2908,9 @@ static void swipe_tick(void)
         int dy = ui_drag_move(&g, p.y), dx = p.x - p0.x;
         if (!active && dy < -12 && LV_ABS(dy) > LV_ABS(dx)) {
             active = s_sheet_drag = true;
+            if (screen_pass_running() && s_view == W_LIST && s_list)   // which way a pass's drag went: the list or the lift
+                use_log("as lift from y %d: list scroll_bottom %d, top %d, %d children", (int)p0.y,
+                        (int)lv_obj_get_scroll_bottom(s_list), (int)lv_obj_get_scroll_top(s_list), (int)lv_obj_get_child_count(s_list));
             gp_spring_stop(&s_sw_y);
             close_lift_begin();    // one picture lifts, the pal held under it
             avatar_cover(false);   // the pal shows underneath as the page lifts
@@ -2265,6 +2932,10 @@ static void swipe_tick(void)
 
 static void close_all(void)
 {
+    split_emit();   // the scroll split's lines, if Alerts closes before the list is still
+    cards_unbake();   // the words' pictures back to PSRAM: held only while Alerts is open or made ahead
+    s_warm = false;
+    s_warm_step = 0;
     pull_pic_drop(false);   // never left on screen by a close from elsewhere
     stack_backdrop(false);
     hide(s_list, true);
@@ -2282,7 +2953,8 @@ void watch_tick(void)
     if (!s_badge) build_badge();
     bool fresh = s_d.fresh;
     s_d.fresh = false;
-    fresh |= thumb_take();
+    bool thumbs = thumb_take();   // a camera still arrived: its card changes, whatever the words
+    fresh |= thumbs;
     bsp_display_unlock();
     camplay_tick();   // takes the lock itself
     bsp_display_lock(-1);
@@ -2298,12 +2970,17 @@ void watch_tick(void)
     hide(s_badge, n == 0 || !home_free || home_watch_shown() || vface);
     // UI v2: the status pill on every screen carries the count and opens Alerts (owner, 19 Dec 12:46 PM)
     ui_status_pill(vface);
-    ui_status_home(vface && home_free);   // bare on home, grey elsewhere (3:57 PM)
+    // bare on home, grey elsewhere (3:57 PM). Alerts comes down over home, so the pill keeps home's look and
+    // place through the pull, open, close and spring-back (owner 20 Dec 10:58 AM: on a pull and push back up it
+    // dropped 5 px to the grey place as Alerts came, and jumped back up as it went)
+    ui_status_home(vface && nav_on_home());
     ui_status_alerts(n, open_alert_stack);
     ui_status_time(!(vface && home_free));   // its big clock: no second time in the strip
+    warm_tick(home_free);   // the Alerts picture made ahead on an idle home (4:35 PM)
     home_mic_tick();   // the home mic (owner, 19 Dec 11:30 AM): every home, a tap is a talk press
     avatar_badge_beside(s_badge, !lv_obj_has_flag(s_badge, LV_OBJ_FLAG_HIDDEN));
     hide(s_tile_badge, n == 0);
+    if (fresh && !thumbs && s_list_page == 3 && list_same(3)) fresh = false;   // a poll with nothing new for Alerts
     if (fresh && s_view != W_LIST) s_list_stale = true;   // built again at the next open, not before
     if (fresh && s_view == W_LIST && !s_card_busy && !s_pulling) list_fill();
     else if (fresh && s_view == W_LIST) s_d.fresh = true;   // after the card under the finger settles

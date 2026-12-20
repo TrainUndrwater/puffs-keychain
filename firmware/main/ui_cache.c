@@ -226,6 +226,73 @@ static uc_row_t *find_by_host(lv_obj_t *host)
     return NULL;
 }
 
+// ------------------------------------------------------------------ this file's draw unit
+#define UC_TASK_CF ((lv_color_format_t)(LV_COLOR_FORMAT_PROPRIETARY_START + 0x0C))
+static lv_draw_unit_t *s_unit;
+static uint32_t s_unit_runs;
+
+static bool uc_task(const lv_draw_task_t *t)
+{
+    if (t->type != LV_DRAW_TASK_TYPE_IMAGE) return false;
+    const lv_draw_image_dsc_t *d = t->draw_dsc;
+    return d->header.cf == UC_TASK_CF;
+}
+
+static int32_t uc_unit_evaluate(lv_draw_unit_t *u, lv_draw_task_t *t)
+{
+    if (!uc_task(t)) return 0;
+    t->preferred_draw_unit_id = (uint8_t)u->idx;
+    t->preference_score = 0;
+    return 0;
+}
+
+// replays one row picture onto the strip, clipped to the task's clip, the picture and the strip
+static void uc_run(lv_draw_task_t *t)
+{
+    const lv_draw_image_dsc_t *d = t->draw_dsc;
+    const uc_row_t *r = d->src;
+    lv_layer_t *layer = t->target_layer;
+    lv_area_t c;
+    if (!r || !r->ops || !layer || !layer->draw_buf || layer->color_format != LV_COLOR_FORMAT_RGB565) return;
+    if (!lv_area_intersect(&c, &d->image_area, &t->clip_area)) return;
+    if (!lv_area_intersect(&c, &c, &layer->buf_area)) return;
+    const lv_area_t *pa = &d->image_area;
+    if (lv_area_get_width(pa) != (int32_t)d->header.w || lv_area_get_height(pa) != (int32_t)d->header.h) return;
+    uint32_t stride = layer->draw_buf->header.stride;
+    for (int32_t y = c.y1; y <= c.y2; y++) {
+        uint16_t *dst = (uint16_t *)(layer->draw_buf->data + (size_t)(y - layer->buf_area.y1) * stride) + (c.x1 - layer->buf_area.x1);
+        uc_draw_line(r->ops + r->line[y - pa->y1], dst, c.x1 - pa->x1, c.x2 - pa->x1);
+    }
+    s_unit_runs++;
+}
+
+// called by LVGL's dispatcher (the LVGL task): runs every row task that is free to go, at once
+static int32_t uc_unit_dispatch(lv_draw_unit_t *u, lv_layer_t *layer)
+{
+    int32_t n = 0;
+    lv_draw_task_t *t = NULL;
+    while ((t = lv_draw_get_next_available_task(layer, t, (uint8_t)u->idx))) {
+        if (!uc_task(t)) continue;
+        t->state = LV_DRAW_TASK_STATE_IN_PROGRESS;
+        t->draw_unit = u;
+        uc_run(t);
+        t->state = LV_DRAW_TASK_STATE_FINISHED;
+        n++;
+    }
+    if (!n) return LV_DRAW_UNIT_IDLE;
+    lv_draw_dispatch_request();   // finished: the tasks waiting on them can go
+    return n;
+}
+
+static void uc_unit_init(void)
+{
+    if (s_unit) return;
+    s_unit = lv_draw_create_unit(sizeof(lv_draw_unit_t));
+    s_unit->name = "ROWPIC";
+    s_unit->evaluate_cb = uc_unit_evaluate;
+    s_unit->dispatch_cb = uc_unit_dispatch;
+}
+
 static void draw_cb(lv_event_t *e)
 {
     lv_obj_t *host = lv_event_get_current_target(e);
@@ -238,18 +305,22 @@ static void draw_cb(lv_event_t *e)
     lv_area_t c;
     if (!lv_area_intersect(&c, &pa, &layer->_clip_area)) return;
     if (layer->color_format == LV_COLOR_FORMAT_RGB565 && layer->draw_buf && layer->opa >= LV_OPA_MAX) {
-        // the screen's own strip (or a screenshot's): once everything asked for before us is
-        // drawn (at once, there is no draw thread: LV_OS_NONE), the runs go straight onto it
-        while (layer->draw_task_head) {
-            lv_draw_dispatch_wait_for_request();
-            lv_draw_dispatch();
-        }
-        if (!lv_area_intersect(&c, &c, &layer->buf_area)) return;
-        uint32_t stride = layer->draw_buf->header.stride;
-        for (int32_t y = c.y1; y <= c.y2; y++) {
-            uint16_t *d = (uint16_t *)(layer->draw_buf->data + (size_t)(y - layer->buf_area.y1) * stride) + (c.x1 - layer->buf_area.x1);
-            uc_draw_line(r->ops + r->line[y - pa.y1], d, c.x1 - pa.x1, c.x2 - pa.x1);
-        }
+        // the screen's own strip (or a screenshot's): handed to LVGL as a draw task of its own, run by
+        // this file's draw unit (uc_unit_dispatch). LVGL's dispatcher runs it only once every earlier
+        // task over its area is finished, and holds every later one until it is: the draw thread never
+        // draws under or over it at the same time. Before 19 Dec the runs were written straight into the
+        // strip from the LVGL task while the draw thread could still be drawing it (doubled bubble text,
+        // 16 Dec 11:33 under LV_OS_FREERTOS).
+        lv_draw_task_t *t = lv_draw_add_task(layer, &pa, LV_DRAW_TASK_TYPE_IMAGE);
+        lv_draw_image_dsc_t *d = t->draw_dsc;
+        lv_draw_image_dsc_init(d);
+        d->src = r;
+        d->header.cf = UC_TASK_CF;   // no other unit takes it (LVGL's software unit refuses proprietary formats)
+        d->header.w = (uint32_t)w;
+        d->header.h = (uint32_t)h;
+        d->image_area = pa;
+        t->_real_area = pa;
+        lv_draw_finalize_task_creation(layer, t);
         return;
     }
     // any other layer (a see-through or rounded parent's): unpack to a plain picture and let LVGL blend it
@@ -380,6 +451,7 @@ static bool refuse(void)
 
 static bool make(lv_obj_t *list, lv_obj_t *row, lv_obj_t *host, uint32_t sig)
 {
+    uc_unit_init();   // the first picture registers the draw unit that replays them (none in a build with pictures off)
     // what the children cover, as far as the host lets them show (LVGL clips a host's children
     // to its own area, plus its draw margin when it lets them overflow)
     lv_area_t a = { INT32_MAX / 2, INT32_MAX / 2, INT32_MIN / 2, INT32_MIN / 2 };

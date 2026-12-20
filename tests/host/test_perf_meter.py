@@ -86,8 +86,10 @@ class PerfMeter(unittest.TestCase):
 class HooksAreSafe(unittest.TestCase):
     def test_made_up_alerts_never_reach_the_bridge_or_the_speaker(self):
         w = (FW / "watch.c").read_text()
-        self.assertIn('if (!perf_alert(id)) post_job(J_SAY, id, "q&chat=1");', w)
-        self.assertIn('if (!perf_alert(s_clear_id)) post_job(J_ACT, s_clear_id, "no");', w)
+        self.assertIn('if (!perf_alert(id) && !screen_pass_running()) post_job(J_SAY, id, "q&chat=1");', w)
+        self.assertIn('if (may_mark(s_clear_id, "swiped away")) post_job(J_ACT, s_clear_id, "no");', w)
+        mm = w[w.index("static bool may_mark("):]
+        self.assertIn("if (perf_alert(id)) return false;", mm[:mm.index("\n}\n")])
         # every other bridge call about an alert takes an id a made-up one can't have reached
         self.assertEqual(w.count('post_job(J_SAY, id, "q&chat=1")'), 1)
         self.assertEqual(w.count('post_job(J_ACT, s_clear_id, "no")'), 1)

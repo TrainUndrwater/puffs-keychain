@@ -12,7 +12,7 @@ how many times it was seen, the median and the worst tenth (what a stutter feels
 and flags (with 3+ timings on each side) any screen whose median dropped 9% or more from the build before (a regression to fix) or
 rose 9% or more (a speed-up that held in real use).
 
-    tools/fps_report.py                     # ~/Library/Logs/puffs-battery.log
+    tools/fps_report.py                     # ~/Documents/Puffs/Logs/puffs-battery.log
     tools/fps_report.py LOG [LOG...]
     tools/fps_report.py --brief             # only the flags and the slowest screens (preflash prints this)
 """
@@ -21,7 +21,7 @@ import statistics
 import sys
 from pathlib import Path
 
-DEFAULT = Path.home() / "Library" / "Logs" / "puffs-battery.log"
+DEFAULT = Path.home() / "Documents" / "Puffs" / "Logs" / "puffs-battery.log"
 FPS = re.compile(r"^(\S+ \S+) \+\d+s (.+?): ([0-9.]+) fps\b")
 BUILD = re.compile(r"ota: new build ([0-9a-f]{7,})|\bboot \(wake reason -?\d+\) build ([0-9a-f]{7,})")
 SETTLE = re.compile(r"\bsettle ([0-9.]+) fps\b")

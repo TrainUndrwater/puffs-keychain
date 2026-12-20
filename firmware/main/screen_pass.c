@@ -11,6 +11,7 @@
 #include "cam_alert.h"
 #include "use_log.h"
 #include "ui_fps.h"
+#include "ui_meas.h"
 
 // what the pass does, in order, and how long to leave each step (ms). "m<ms>:<cmd>" meters every frame.
 // Drags keep to the left (x 110): row labels, never a switch or slider (perf strokes avoid controls).
@@ -33,12 +34,33 @@ static const struct { const char *cmd; int wait; } STEPS[] = {
     { "m1500:chat", 2200 },                                     // Messages
     { "m1500:stroke 110 140 110 390 300", 2000 },               // Messages scroll
     { "m1500:home", 2000 },
+    // Messages scroll with each part off in turn (20 Dec): what a scroll frame spends its time on; all back after
+    { "m1500:chat", 2200 },
+    { "m1500:stroke 110 390 110 140 300", 2000 },               // down: the baseline this time
+    { "chatexp 1", 300 },  { "m1500:stroke 110 140 110 390 300", 2000 },   // no text
+    { "chatexp 2", 300 },  { "m1500:stroke 110 390 110 140 300", 2000 },   // no bubble fills
+    { "chatexp 4", 300 },  { "m1500:stroke 110 140 110 390 300", 2000 },   // no backdrop
+    { "chatexp 8", 300 },  { "m1500:stroke 110 390 110 140 300", 2000 },   // no tails
+    { "chatexp 15", 300 }, { "m1500:stroke 110 140 110 390 300", 2000 },   // nothing but the list
+    { "chatexp 0", 300 },
+    { "m1500:home", 2000 },
+    // the Nest player (19 Dec 5:06 and 5:17 PM: two crashes when it swapped screens): from home, then over the
+    // settled Alerts list; a panel opening sends it away (cam_alert.c leave), then home. Silent; marks nothing.
+    { "m3000:camplayer", 9000 },
+    { "m1500:apps", 2500 },
+    { "m1500:home", 2000 },
+    { "m1500:stroke 233 8 233 420 320", 2500 },                 // Alerts open, settled
+    { "m3000:camplayer", 9000 },
+    { "m1500:apps", 2500 },
+    { "m1500:home", 2000 },
     { "home", 500 },
 };
 
 static volatile bool s_armed, s_running;
+static volatile int s_rounds = 1;   // a soak (owner 19 Dec 4:53 PM): the same steps, round after round
 bool screen_pass_running(void) { return s_running; }
 void screen_pass_arm(void) { if (!s_running) s_armed = true; }
+void screen_pass_set_rounds(int n) { if (!s_running) s_rounds = n < 1 ? 1 : n > SCREEN_PASS_MAX_ROUNDS ? SCREEN_PASS_MAX_ROUNDS : n; }
 
 static bool touched_since(int64_t t0) { return ui_fps_real_press_at() > t0; }
 
@@ -51,19 +73,35 @@ static void st_task(void *arg)
     int64_t t0 = esp_timer_get_time();
     use_log("st begin");
     unsigned ilow = UINT32_MAX, plow = UINT32_MAX;
-    bool aborted = false;
+    bool aborted = false, night = false;
+    int rounds = s_rounds, r = 0;
+    s_rounds = 1;
+    for (r = 0; r < rounds && !aborted && !night; r++) {
+    if (rounds > 1) use_log("st round %d of %d", r + 1, rounds);
     for (size_t i = 0; i < sizeof(STEPS) / sizeof(STEPS[0]) && !aborted; i++) {
+        // each stroke's render split too (20 Dec: draw vs the panel's SPI wait, per scroll): a "<cmd>: N fps ...
+        // render R ms: draw D, flush wait W" line. A measure the step starts itself (the Alerts pull) takes over.
+        bool split = strstr(STEPS[i].cmd, "stroke ") != NULL;
+        if (split) { bsp_display_lock(-1); ui_meas_begin(STEPS[i].cmd); bsp_display_unlock(); }
         if (!nav_show(STEPS[i].cmd)) use_log("st %.40s: refused", STEPS[i].cmd);
         // a real finger stops it at once (coordinator, 19 Dec 4:18 PM: never fight the person holding it)
         for (int w = 0; w < STEPS[i].wait && !aborted; w += 100) {
             vTaskDelay(pdMS_TO_TICKS(100));
             aborted = touched_since(t0);
         }
+        if (split) { bsp_display_lock(-1); ui_meas_end(STEPS[i].cmd); bsp_display_unlock(); }
         unsigned il = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024;
         unsigned pl = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024;
         if (il < ilow) ilow = il;
         if (pl < plow) plow = pl;
     }
+    if (rounds > 1 && !aborted)
+        use_log("st round %d done: internal low %u KB, internal block min %u KB, PSRAM block min %u KB", r + 1,
+                (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024), ilow, plow);
+    night = cam_quiet_now();   // a soak never runs into the quiet hours
+    }
+    if (rounds > 1 && !aborted) use_log("st soak: %d of %d rounds%s", r, rounds, night ? " (stopped: quiet hours)" : "");
+    nav_show("chatexp 0");   // Messages whole again whatever happened (a touch can stop it mid-way)
     if (aborted) {
         nav_show("home");
         use_log("st aborted by touch");

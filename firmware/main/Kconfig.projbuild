@@ -287,13 +287,13 @@ menu "Puffs keychain recorder"
             range -1 48
         config PUFFS_ROW_PICTURES
             bool "Draw each settled chat bubble, alert card and Music row once and replay its picture"
-            depends on LV_OS_NONE
             default n
             help
-                ui_cache.c. Chat scrolls about 15 ms a frame faster with it. Off since 13 Dec:
-                in real use (replies streaming word by word, voice asks, a full afternoon) the
-                beta build showed overlapping bubbles and restarted once, and none of that was
-                in the test runs. Turn on only in a build that is then run with real replies.
+                ui_cache.c. Chat scrolls about 15 ms a frame faster with it. Off from 13 Dec: the
+                replay wrote straight into the strip from the LVGL task while LVGL's draw thread
+                could still be drawing it (doubled bubble text, 16 Dec). Since 19 Dec each replay
+                is a draw task run by ui_cache.c's own draw unit, which LVGL orders against every
+                other draw over the same pixels.
         config PUFFS_SPLIT_LAST_STRIP
             bool "Bottom-band test: the frame's last strip goes as two windows"
             default n

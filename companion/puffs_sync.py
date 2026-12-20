@@ -510,7 +510,7 @@ def sync_once(cfg: dict, dev: Device) -> int:
     return done
 
 
-BATTERY_LOG = Path("~/Library/Logs/puffs-battery.log").expanduser()
+BATTERY_LOG = Path("~/Documents/Puffs/Logs/puffs-battery.log").expanduser()   # with the rest of Puffs (owner 20 Dec 8:34 AM)
 
 
 def append_battery_log(data: bytes, path: Path | None = None) -> bool:
@@ -533,14 +533,14 @@ def append_battery_log(data: bytes, path: Path | None = None) -> bool:
 
 
 def fetch_battery_log(cfg: dict) -> Path | None:
-    """Copies the keychain's battery.log (and its older half) to ~/Library/Logs/puffs-battery.log,
+    """Copies the keychain's battery.log (and its older half) to ~/Documents/Puffs/Logs/puffs-battery.log,
     so the battery test can be read without the card (18 Dec). Best effort: None if unreachable."""
     if not (cfg.get("device") and cfg.get("token")):
         return None
     dev = Device(cfg["device"], cfg["token"], timeout=10)
     parts = []
     for name in ("battery.log.old", "battery.log"):
-        tmp = BATTERY_LOG.with_name(f"puffs-{name}.part")   # puffs-*: the bridge sandbox may write only those in Logs
+        tmp = BATTERY_LOG.with_name(f"puffs-{name}.part")   # beside it, inside the Puffs folder
         try:
             dev.download(name, tmp)
             parts.append(tmp.read_bytes())

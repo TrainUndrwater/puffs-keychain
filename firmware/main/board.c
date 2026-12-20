@@ -262,7 +262,7 @@ void board_set_rotation(int quarters)
 {
 #if CONFIG_PUFFS_ROTATION == 0
     quarters &= 3;
-    if (!bsp_display_lock(200)) return;
+    if (bsp_display_lock(200) != ESP_OK) return;   // esp_err_t: 0 is success (it read "!lock", so it returned on success)
     lv_display_t *d = lv_display_get_default();
     if (d && (int)lv_display_get_rotation(d) != quarters) {
         lv_display_set_rotation(d, (lv_display_rotation_t)quarters);

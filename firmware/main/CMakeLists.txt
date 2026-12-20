@@ -2,7 +2,7 @@ idf_component_register(
     SRCS
         "main.c"
         "ui_press.c" "ui_status.c" "ui_status_logic.c" "ui_card.c" "ui_card_fmt.c" "cam_alert.c" "camplay.c" "cam_alert_logic.c" "cameras_app.c" "icon_cameras.c" "icon_guide.c" "guide_qr.c" "pals_logic.c" "fbtrace.c" "margin.c" "haptic.c" "haptic_logic.c" "haptic_event.c" "haptic_lab.c" "haptic_lab_logic.c" "icon_haptics.c" "drag_logic.c" "lockwatch.c" "flushwatch.c"
-        "ui_drag.c" "ui_fps.c" "ui_meas.c" "big_z_logic.c" "plug_logic.c" "batlog_push_logic.c" "screen_pass.c" "use_log.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c"
+        "ui_drag.c" "ui_fps.c" "ui_meas.c" "big_z_logic.c" "plug_logic.c" "dot_nap_logic.c" "batlog_push_logic.c" "screen_pass.c" "use_log.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c"
         "lv_mem_psram.c"
         "board.c"
         "power.cpp"

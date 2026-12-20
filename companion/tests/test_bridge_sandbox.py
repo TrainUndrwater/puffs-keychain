@@ -43,6 +43,16 @@ class Profile(unittest.TestCase):
         self.assertIn('with_name(f"puffs-{name}.part")', src)
         self.assertTrue(puffs_sync.BATTERY_LOG.name.startswith("puffs-"))
 
+    def test_battery_copy_lives_in_the_puffs_folder(self):
+        # owner 20 Dec 8:34 AM: everything in one Puffs folder, nothing in ~/Library/Logs; the
+        # sandbox already lets the bridge write there (VAULT), so the copy keeps working
+        import puffs_sync
+        vault = Path(puffs_launch.params({}, sys.executable)["VAULT"])
+        self.assertEqual(puffs_sync.BATTERY_LOG.parent, Path("~/Documents/Puffs/Logs").expanduser())
+        self.assertTrue(str(puffs_sync.BATTERY_LOG.parent.resolve()).startswith(str(vault)))
+        for t in ("battery_report.py", "fps_report.py", "screen_pass.py", "battery_log.py"):
+            self.assertNotIn("Library/Logs/puffs-battery", (Path(__file__).resolve().parents[2] / "tools" / t).read_text())
+
     def test_launcher_fills_every_param(self):
         wanted = set(re.findall(r'\(param "([A-Z_]+)"\)', PROFILE.read_text()))
         self.assertEqual(wanted, set(puffs_launch.params({}, sys.executable)))

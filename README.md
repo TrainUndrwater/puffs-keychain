@@ -57,7 +57,7 @@ Build your AI assistant with off-the-shelf parts from Amazon.
 * **$85, three parts:** You're the key. No custom boards. No 3D printer. Optional upgrades add touch feedback, clearer sound and a bigger battery (see [Hardware](#hardware-parts-and-assembly) below).
 * **Buttons and gestures:** The top button talks and the side button rests. Swipe up for apps, pull down for Messages, and swipe back from the edge on every page.
 * **Home:** Your pal, or a Watch-style clock face if you'd rather. A status strip sits at the top of every screen, and the weather card shows hourly and five-day forecasts.
-* **Rest and battery:** Put it down and it rests: Z's, then a small green dot that saves battery. Raise it and the pal wakes with a wave. On the charger it never deep sleeps. Settings has a Battery page.
+* **Rest and battery:** Put it down and it rests: Z's, then a small green dot that saves battery. On battery the green dot naps between checks with Wi-Fi off; a pick-up, a touch or a button wakes it. Raise it and the pal wakes with a wave. On the charger it never deep sleeps. Settings has a Battery page.
 
 More: [the full manual](docs/GUIDE.md).
 
@@ -143,7 +143,7 @@ Puffs works with Google Nest cameras through Google Home. When one spots a perso
 
 <p align="center"><img src="docs/guide-images/watch-card.jpg" width="300" alt="A notification card on the keychain"></p>
 
-* **What needs your attention:** Important emails, invites, to-dos and camera events wait behind a small orange badge, newest on top.
+* **What needs your attention:** Important emails, invites, to-dos and camera events wait behind a small orange badge, newest on top. Pull down anywhere on home to open them; the list is ready ahead of time and scrolls smoothly.
 * **Act with a tap:** Accept or decline an invite. Open an email draft and change it by voice.
 * **What Puffs keeps an eye on:** Ask it to watch for something, and manage those watches here: pause or delete them.
 
@@ -186,7 +186,8 @@ Puffs runs on Claude through your Mac. You can talk to it from anywhere on the k
 |---|---|---|
 | Everyday sync (answers, notifications, notes) | Yes, the normal way | No |
 | Flashing new firmware | Yes, with automatic rollback | Yes: the first time, and as a backup |
-| Logs and screen captures | No | Yes |
+| Battery log | Yes, into `~/Documents/Puffs/Logs` | Yes |
+| Other logs and screen captures | No | Yes |
 
 * **Everyday sync:** The keychain checks in with your Mac over home Wi-Fi. At home the Mac holds each check open until something changes, so news arrives at once. On battery, Wi-Fi rests during the green dot and checks in every 5 minutes, and stays off overnight.
 * **Notes and recordings:** Voice notes land on your Mac as Markdown in `~/Documents/Puffs`, transcribed there.
@@ -206,6 +207,7 @@ Puffs runs on Claude through your Mac. You can talk to it from anywhere on the k
 * **A gate before every flash:** `tools/preflash.sh` runs the host tests and the Mac bridge's tests. Any failure stops the flash.
 * **Every bug gets a test:** Each fixed bug gets a regression test so it stays fixed.
 * **On a real keychain:** On-device tests press, swipe and talk like a person would, plus a chaos monkey that hunts for what breaks.
+* **With no cable:** A light screen test runs over Wi-Fi: it opens and scrolls each screen, including the camera player, and reports how smooth each one is. It never taps, plays a sound, speaks or clears an alert, and a touch stops it.
 * More: [tests/README.md](tests/README.md).
 
 ## Install

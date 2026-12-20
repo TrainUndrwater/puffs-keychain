@@ -97,7 +97,8 @@ class Presence(unittest.TestCase):
     def test_card_picture_never_freed_under_a_card(self):
         w = (FW / "watch.c").read_text()
         self.assertIn("/camera/frame?id=%s&s=thumb", w)
-        self.assertIn("fresh |= thumb_take();", w)   # copied in on the UI side, under the display lock
+        self.assertIn("bool thumbs = thumb_take();", w)
+        self.assertIn("fresh |= thumbs;", w)   # copied in on the UI side, under the display lock
         take = w[w.index("static bool thumb_take(void)"):]
         take = take[:take.index("\n}\n")]
         self.assertNotIn("heap_caps_free(s_thumb[", take)   # slots are reused, never freed
@@ -118,7 +119,7 @@ class Presence(unittest.TestCase):
         post = w[w.index("static void post_alerts(void)"):]
         post = post[:post.index("\n}\n")]
         self.assertIn('nav_chat_tap_inject(id, "Ask");', post)
-        self.assertIn("} else if (!perf_alert(id)) post_job(J_SAY", post)
+        self.assertIn("} else if (!perf_alert(id) && !screen_pass_running()) post_job(J_SAY", post)
         self.assertIn('if (!strcmp(word, "Ask") || !strcmp(word, "Tell Puffs"))', (FW.parent / "main" / "main.c").read_text())
 
     def test_wake_wired(self):

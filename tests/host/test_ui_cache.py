@@ -2,8 +2,8 @@
 card is drawn once, kept as runs, and replayed. Here: the runs hold exactly the pixels they
 were made from, replaying them mixes exactly as LVGL 9.4 does (lv_color_16_16_mix), nothing
 outside the asked window is touched, and a line never outgrows its buffer. Plus the wiring:
-the three lists are registered, and no draw thread exists (replaying writes straight onto the
-strip, which needs earlier draws to be finished)."""
+the three lists are registered, and replaying is a draw task of ui_cache.c's own draw unit, so
+LVGL's draw thread never draws the same pixels at the same time (19 Dec; doubled text 16 Dec)."""
 import subprocess
 import tempfile
 import unittest
@@ -89,13 +89,31 @@ class UiCache(unittest.TestCase):
         self.assertIn("ui_cache_list(l)", (MAIN / "music.c").read_text())
         self.assertIn('"ui_cache.c"', (MAIN / "CMakeLists.txt").read_text())
 
-    def test_no_draw_thread_and_psram_only(self):
-        # ui_cache.c writes onto the strip itself: only safe with no draw thread, so the option
-        # can't be turned on with LV_OS_FREERTOS (perf thread, 13 Dec)
+    def test_replay_is_a_draw_task_and_psram_only(self):
+        # 16 Dec: the replay wrote into the strip from the LVGL task while the draw thread drew it
+        # (doubled bubble text). Now the strip replay is a draw task LVGL orders like any other.
+        src = (MAIN / "ui_cache.c").read_text()
+        cb = src[src.index("static void draw_cb(lv_event_t *e)"):]
+        cb = cb[:cb.index("\n}\n")]
+        fast = cb[:cb.index("// any other layer")]
+        self.assertIn("lv_draw_add_task(layer, &pa, LV_DRAW_TASK_TYPE_IMAGE)", fast)
+        self.assertIn("lv_draw_finalize_task_creation(layer, t);", fast)
+        self.assertNotIn("draw_buf->data", fast)          # never writes the strip itself
+        self.assertNotIn("lv_draw_dispatch", fast)        # never drives LVGL's dispatcher from inside a draw
+        self.assertIn("LV_COLOR_FORMAT_PROPRIETARY_START", src)   # LVGL's software unit refuses the task
+        run = src[src.index("static void uc_run(lv_draw_task_t *t)"):]
+        run = run[:run.index("\n}\n")]
+        # no write outside the task: clipped to the picture, the task's clip and the strip
+        self.assertIn("lv_area_intersect(&c, &d->image_area, &t->clip_area)", run)
+        self.assertIn("lv_area_intersect(&c, &c, &layer->buf_area)", run)
+        disp = src[src.index("static int32_t uc_unit_dispatch("):]
+        disp = disp[:disp.index("\n}\n")]
+        self.assertIn("lv_draw_get_next_available_task(layer, t, (uint8_t)u->idx)", disp)   # only tasks free to go
+        self.assertIn("LV_DRAW_TASK_STATE_FINISHED", disp)
+        self.assertIn("lv_draw_dispatch_request();", disp)
         k = (MAIN / "Kconfig.projbuild").read_text()
         opt = k[k.index("config PUFFS_ROW_PICTURES"):]
-        self.assertIn("depends on LV_OS_NONE", opt[:opt.index("help")])
-        src = (MAIN / "ui_cache.c").read_text()
+        self.assertNotIn("depends on LV_OS_NONE", opt[:opt.index("help")])
         self.assertNotIn("malloc(", src.replace("heap_caps_malloc(", "").replace("heap_caps_realloc(", ""))
         self.assertEqual(src.count("MALLOC_CAP_INTERNAL"), 2)   # only read: how much is free, for the yield rule
         self.assertIn("EXT_RAM_BSS_ATTR uc_row_t s_row", src)   # the table itself is in PSRAM too
