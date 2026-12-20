@@ -3,6 +3,11 @@
 // screen: no per-screen test code (owner, 11 Dec 9:38: "do some tests in terms of
 // screen performance").
 #pragma once
+#include <stdint.h>
 #include <stdbool.h>
 bool ui_fps_swipe(const char *dir);   // false: unknown direction or one already running
 bool ui_fps_stroke(int x0, int y0, int x1, int y1, int ms);   // one stroke between two points (perf runs)
+// The screen pass (screen_pass.c) stops for a real finger: our read goes in front (display lock held), and
+// the last real press is kept (esp_timer µs; 0 = none since)
+void ui_fps_watch_real(void);
+int64_t ui_fps_real_press_at(void);

@@ -9,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "esp_heap_caps.h"
+#include "esp_attr.h"   // EXT_RAM_BSS_ATTR
 #include "esp_timer.h"
 #include "esp_log.h"
 #include "bsp/esp-bsp.h"
@@ -20,6 +21,9 @@
 #include "nav.h"
 #include "talk.h"
 #include "watch.h"
+#include "home_watch.h"
+#include "perf.h"
+#include "sprites.h"
 
 LV_FONT_DECLARE(inter_semibold_20);
 LV_FONT_DECLARE(inter_semibold_22);
@@ -31,27 +35,35 @@ static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
 // the offer, handed over from the watch worker
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
-static struct { char id[24], where[164], line[164]; uint16_t *px; int64_t at; bool set, force, update; } s_offer;
+static struct { char id[24], where[164], line[164]; uint16_t *px; int64_t at; bool set, force, update, opened; } s_offer;
 
 // what's on screen
 // The still (owner, 18 Dec 5:21 PM "Sharp still + Live on tap", camera-still-live.png): Google's
 // words in ~2 s over a shimmering square, then the Mac's one sharp picture at its exact size
 #define CAM_FULL_PX CAM_STILL_PX   // drawn 1:1, never stretched
-#define CAM_FULL_Y  50    // its top: low enough that Tell Puffs clears the round edge
-static lv_obj_t *s_root, *s_img, *s_shade, *s_wait_txt, *s_where, *s_line, *s_hint;
+static lv_obj_t *s_root, *s_img, *s_shade, *s_wait_txt, *s_wait_sub, *s_where, *s_line, *s_hint, *s_ring, *s_words, *s_grab;
+static int64_t s_clip_retry_at;
+static int s_clip_tries;   // clip starts refused (no room): a few more, a second apart
+static bool s_clip_wait;   // the still is up; the clip starts once it's on the SD card (smooth, no Wi-Fi per frame)
+static int64_t s_still_at;
 static uint16_t *s_px;
 static lv_image_dsc_t s_dsc;
 static char s_id[24];
 static int64_t s_shown_at;
 static bool s_leaving;
 static bool s_over_app;   // a replay from the Cameras app: the pal stays covered (the app is over it)
+static bool s_drag;       // a grabber drag in progress
+static int32_t s_drag_dy;
+static bool s_opened;     // the player, opened from the stack or Messages: closes back to it
+static bool s_opening;    // growing in from the top (the reverse of leave): no taps, no drags, no clip yet
 // an alert waiting for the screen: plugged in, it wakes it; on battery, until you wake it (5 min)
-static struct { char id[24], where[164], line[164]; uint16_t *px; int64_t at, try_at; bool set, force, wake_asked; } s_wait;
+static struct { char id[24], where[164], line[164]; uint16_t *px; int64_t at, try_at; bool set, force, wake_asked, opened; } s_wait;
 
-static void take_offer(char *id, char *where, char *line, uint16_t **px, int64_t *at, bool *set, bool *force, bool *update)
+static void take_offer(char *id, char *where, char *line, uint16_t **px, int64_t *at, bool *set, bool *force, bool *update, bool *opened)
 {
     taskENTER_CRITICAL(&s_lock);
     *set = s_offer.set;
+    *opened = s_offer.opened;
     *force = s_offer.force;
     *update = s_offer.update;
     if (*set) {
@@ -66,7 +78,7 @@ static void take_offer(char *id, char *where, char *line, uint16_t **px, int64_t
     taskEXIT_CRITICAL(&s_lock);
 }
 
-static void offer(const char *id, const char *where, const char *line, uint16_t *px, bool force, bool update)
+static void offer(const char *id, const char *where, const char *line, uint16_t *px, bool force, bool update, bool opened)
 {
     uint16_t *old = NULL;
     taskENTER_CRITICAL(&s_lock);
@@ -81,14 +93,25 @@ static void offer(const char *id, const char *where, const char *line, uint16_t 
     s_offer.set = true;
     s_offer.force = force;
     s_offer.update = update;
+    s_offer.opened = opened;
     taskEXIT_CRITICAL(&s_lock);
     if (old) heap_caps_free(old);
 }
-void cam_alert_offer(const char *id, const char *where, const char *line, uint16_t *px) { offer(id, where, line, px, false, false); }
-void cam_alert_replay(const char *id, const char *where, const char *line, uint16_t *px) { offer(id, where, line, px, true, false); }
-void cam_alert_update(const char *id, const char *where, const char *line, uint16_t *px) { offer(id, where, line, px, false, true); }
+void cam_alert_offer(const char *id, const char *where, const char *line, uint16_t *px) { offer(id, where, line, px, false, false, false); }
+void cam_alert_replay(const char *id, const char *where, const char *line, uint16_t *px) { offer(id, where, line, px, true, false, false); }
+void cam_alert_update(const char *id, const char *where, const char *line, uint16_t *px) { offer(id, where, line, px, false, true, false); }
+void cam_alert_play(const char *id, const char *where, const char *line, uint16_t *px) { offer(id, where, line, px, true, false, true); }
 
 bool cam_alert_showing(void) { return s_root != NULL; }
+
+// a finger on the screen (a drawer pull, a slider drag, a scroll): a live takeover waits for it to
+// lift instead of landing mid-gesture; past CAM_ALERT_WAIT_MS it's the card (display lock held)
+static bool finger_down(void)
+{
+    for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))
+        if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER && lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED) return true;
+    return false;
+}
 
 bool cam_quiet_now(void)
 {
@@ -98,16 +121,65 @@ bool cam_quiet_now(void)
     return cam_quiet_hours(t > 1700000000, lt.tm_hour, lt.tm_min);
 }
 
+// Player mode (owner, 19 Dec 2:37 PM: "if we're playing a video, can't we dump everything else from
+// memory"; memory audit 19 Dec #5): while the full-screen player covers everything, what's behind it
+// goes back to PSRAM: the pal's frames, stage and quick-ask stills, the Watch face's backdrop and card
+// pictures, the Messages card's still copy. Closing builds them again in the same order (the pal from
+// the card, the backdrop in its task, the cards by their timer, Messages' still when it's opened).
+// Not the chat's backdrop bands (kept on purpose), not Wi-Fi, not the display buffers.
+static bool s_player_mode;   // the one owner: on once per player, off once
+EXT_RAM_BSS_ATTR static struct { int step; int64_t at, on_at; unsigned free0, blk0, free1, blk1; } s_pm;   // the perf note
+static unsigned psram_free_kb(void) { return (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024); }
+static unsigned psram_blk_kb(void) { return (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024); }
+static void player_mode(bool on)   // display lock held
+{
+    if (on == s_player_mode) return;
+    s_player_mode = on;
+    if (on) {
+        s_pm = (typeof(s_pm)){ .step = 1, .at = now_ms(), .on_at = now_ms(), .free0 = psram_free_kb(), .blk0 = psram_blk_kb() };
+        sprites_release_frames(true);   // the player task lets go (it may be waiting for this lock)
+        home_watch_release(true);
+        nav_chat_camera_drop_px();
+        ESP_LOGI(TAG, "player mode on: PSRAM free %u KB (largest %u KB) before", s_pm.free0, s_pm.blk0);
+    } else {
+        sprites_release_frames(false);
+        home_watch_release(false);
+        s_pm.step = 3;
+        s_pm.at = now_ms();
+    }
+}
+// one perf note per player: PSRAM before, once released, once rebuilt (cam_alert_tick)
+static void player_mode_note(void)
+{
+    if (s_pm.step == 1 && (sprites_frames_released() || now_ms() - s_pm.at > 1000)) {
+        s_pm.free1 = psram_free_kb();
+        s_pm.blk1 = psram_blk_kb();
+        s_pm.step = 2;
+        ESP_LOGI(TAG, "player mode: PSRAM free %u KB (largest %u KB) released", s_pm.free1, s_pm.blk1);
+    } else if (s_pm.step == 3 && now_ms() - s_pm.at >= 300 && (!sprites_frames_released() || now_ms() - s_pm.at > 3000)) {
+        bool back = !sprites_frames_released();
+        perf_note("{\"k\":\"playermode\",\"on_ms\":%d,\"free_before_kb\":%u,\"largest_before_kb\":%u,"
+                  "\"free_released_kb\":%u,\"largest_released_kb\":%u,\"free_rebuilt_kb\":%u,\"largest_rebuilt_kb\":%u,\"pal_back\":%s}",
+                  (int)(s_pm.at - s_pm.on_at), s_pm.free0, s_pm.blk0, s_pm.free1, s_pm.blk1, psram_free_kb(), psram_blk_kb(),
+                  back ? "true" : "false");
+        s_pm.step = 0;
+    }
+}
+
 static void free_all(void)   // display lock held
 {
     if (s_root) lv_obj_delete(s_root);
-    s_root = s_img = s_shade = s_wait_txt = s_where = s_line = s_hint = NULL;
+    s_root = s_img = s_shade = s_wait_txt = s_wait_sub = s_where = s_line = s_hint = s_ring = s_words = s_grab = NULL;
+    s_clip_wait = false;
+    s_drag = false;
     if (s_px) {
         lv_image_cache_drop(&s_dsc);
         heap_caps_free(s_px);
         s_px = NULL;
     }
     s_leaving = false;
+    s_opening = false;
+    player_mode(false);   // rebuilt before the pal is uncovered, and before Messages opens (grab_gone_cb, tell_cb)
     if (!s_over_app) avatar_cover(false);
 }
 
@@ -122,12 +194,22 @@ static void leave(bool slide)   // display lock held
 {
     if (!s_root || s_leaving) return;
     s_leaving = true;
+    if (s_opening) {   // still growing in: it turns round from where it is
+        s_opening = false;
+        lv_anim_delete(s_img, img_scale_cb);
+        lv_anim_delete(s_img, y_cb);
+        lv_anim_delete(s_root, bg_opa_cb);
+    }
     lv_obj_add_flag(s_shade, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_where, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_line, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_hint, LV_OBJ_FLAG_HIDDEN);
+    if (s_words) lv_obj_add_flag(s_words, LV_OBJ_FLAG_HIDDEN);
+    if (s_ring) lv_obj_add_flag(s_ring, LV_OBJ_FLAG_HIDDEN);
+    s_clip_wait = false;
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_CLICKABLE);
     if (!slide) { free_all(); return; }
+    player_mode(false);   // the pal's frames come back while the picture shrinks away
     if (!s_over_app) avatar_cover(false);   // home shows through as the black fades
     lv_anim_t a;
     lv_anim_init(&a);
@@ -142,8 +224,56 @@ static void leave(bool slide)   // display lock held
     lv_anim_start(&a);
     lv_anim_set_var(&a, s_root);
     lv_anim_set_exec_cb(&a, bg_opa_cb);
-    lv_anim_set_values(&a, LV_OPA_COVER, LV_OPA_TRANSP);
+    lv_anim_set_values(&a, lv_obj_get_style_bg_opa(s_root, 0), LV_OPA_TRANSP);   // from where it is (an open cut short)
     lv_anim_set_completed_cb(&a, gone_cb);
+    lv_anim_start(&a);
+}
+
+// Opens like it closes (owner, 19 Dec): the exact reverse of leave(). The still grows down from the
+// stack's place at the top while the black fades in, 300 ms; the pill, Tell Puffs, the rim and the
+// grabber come once it has landed, and only then is the pal covered and player mode on.
+#define CAM_OPEN_MS 300
+static void open_done_cb(lv_anim_t *a)
+{
+    (void)a;
+    if (!s_opening) return;
+    s_opening = false;
+    if (!s_root || s_leaving) return;
+    if (s_words) lv_obj_remove_flag(s_words, LV_OBJ_FLAG_HIDDEN);
+    if (s_ring) lv_obj_remove_flag(s_ring, LV_OBJ_FLAG_HIDDEN);
+    if (s_hint) lv_obj_remove_flag(s_hint, LV_OBJ_FLAG_HIDDEN);
+    if (s_grab) lv_obj_remove_flag(s_grab, LV_OBJ_FLAG_HIDDEN);
+    if (!s_over_app) avatar_cover(true);   // the pal stops drawing under it
+    player_mode(true);
+}
+static void open_anim(void)   // display lock held, s_root built
+{
+    s_opening = true;
+    if (s_words) lv_obj_add_flag(s_words, LV_OBJ_FLAG_HIDDEN);
+    if (s_ring) lv_obj_add_flag(s_ring, LV_OBJ_FLAG_HIDDEN);
+    if (s_hint) lv_obj_add_flag(s_hint, LV_OBJ_FLAG_HIDDEN);
+    if (s_grab) lv_obj_add_flag(s_grab, LV_OBJ_FLAG_HIDDEN);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_duration(&a, CAM_OPEN_MS);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    if (s_px) {   // a still: it grows in from the top (no still: only the black fades in)
+        int32_t full = CAM_STILL_PX >= CAM_ALERT_PX ? LV_SCALE_NONE : 466 * 256 / CAM_STILL_PX;
+        lv_image_set_scale(s_img, 40);
+        lv_obj_set_y(s_img, -190);
+        lv_anim_set_var(&a, s_img);
+        lv_anim_set_exec_cb(&a, img_scale_cb);
+        lv_anim_set_values(&a, 40, full);
+        lv_anim_start(&a);
+        lv_anim_set_exec_cb(&a, y_cb);
+        lv_anim_set_values(&a, -190, 0);
+        lv_anim_start(&a);
+    }
+    lv_obj_set_style_bg_opa(s_root, LV_OPA_TRANSP, 0);
+    lv_anim_set_var(&a, s_root);
+    lv_anim_set_exec_cb(&a, bg_opa_cb);
+    lv_anim_set_values(&a, LV_OPA_TRANSP, LV_OPA_COVER);
+    lv_anim_set_completed_cb(&a, open_done_cb);
     lv_anim_start(&a);
 }
 
@@ -166,15 +296,72 @@ static bool was_tap(void)
     return LV_ABS(p.x - s_down.x) < 14 && LV_ABS(p.y - s_down.y) < 14;
 }
 
+// The grabber (owner, 19 Dec 11:25 AM, mockup camera-player-close.png C): press at the bottom and
+// drag up; the player follows the finger, and let go past CAM_GRAB_GO px it slides away into
+// Messages at this alert. Short of that it springs back.
+static void root_y_cb(void *o, int32_t v) { lv_obj_set_y(o, v); }
+static char s_grab_id[24];
+// Off the top: the player goes first, then Messages opens, the same order as Tell Puffs (19 Dec
+// 2:26 PM: opening Messages while the sliding player still existed crashed the keychain)
+static void grab_gone_cb(lv_anim_t *a)
+{
+    (void)a;
+    free_all();
+    if (*s_grab_id) watch_open_alert_messages(s_grab_id);
+    s_grab_id[0] = 0;
+}
+static int64_t s_drag_at;   // the last finger move of a grabber drag
+static void drag_end(void);
+static void drag_cb(lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code != LV_EVENT_PRESSING) {   // released, or the press lost: the drag ends either way
+        // (19 Dec 2:26 PM: a lost press left the player stuck halfway up, and every tap ignored)
+        if (s_drag) drag_end();
+        return;
+    }
+    if (s_leaving || s_opening || !s_grab || s_down.y < 466 - CAM_GRAB_ZONE) return;
+    lv_indev_t *in = lv_indev_active();
+    if (!in) return;
+    lv_point_t p;
+    lv_indev_get_point(in, &p);
+    int32_t dy = p.y - s_down.y;
+    if (!s_drag && dy > -8) return;
+    s_drag = true;
+    s_drag_at = now_ms();
+    s_drag_dy = dy < 0 ? dy : 0;
+    lv_obj_set_y(s_root, s_drag_dy);   // 1:1 with the finger
+}
+static void drag_end(void)   // display lock held
+{
+    s_drag = false;
+    if (!s_root) return;
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_root);
+    lv_anim_set_exec_cb(&a, root_y_cb);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_delete(s_root, root_y_cb);   // never two slides on the same player
+    if (s_drag_dy < -CAM_GRAB_GO) {
+        snprintf(s_grab_id, sizeof(s_grab_id), "%s", s_id);
+        s_leaving = true;
+        camplay_stop(s_img);
+        lv_obj_remove_flag(s_root, LV_OBJ_FLAG_CLICKABLE);
+        lv_anim_set_values(&a, s_drag_dy, -466);
+        lv_anim_set_duration(&a, 220);
+        lv_anim_set_completed_cb(&a, grab_gone_cb);
+    } else {
+        lv_anim_set_values(&a, s_drag_dy, 0);
+        lv_anim_set_duration(&a, 240);
+    }
+    lv_anim_start(&a);
+}
+
 static void tap_cb(lv_event_t *e)
 {
     (void)e;
-    if (s_leaving || !was_tap()) return;
-    char id[24];
-    snprintf(id, sizeof(id), "%s", s_id);
-    bool app = s_over_app;
-    leave(false);
-    if (!app) watch_open_alert_id(id);   // Messages, with Stop watching / Got it (a replay: back to the app)
+    if (s_leaving || s_opening || s_drag || !was_tap()) return;
+    leave(false);   // the player is the one view (owner, 19 Dec 8:37 AM): a tap closes it, back where you were
 }
 
 // Tell Puffs (owner, 18 Dec 6:51 AM, mockup firmware/mockups/camera-teach.png A): the one
@@ -183,7 +370,7 @@ static void tap_cb(lv_event_t *e)
 static void tell_cb(lv_event_t *e)
 {
     (void)e;
-    if (s_leaving || !was_tap()) return;
+    if (s_leaving || s_opening || !was_tap()) return;
     char id[24];
     snprintf(id, sizeof(id), "%s", s_id);
     leave(false);
@@ -193,6 +380,7 @@ static void tell_cb(lv_event_t *e)
 static void gesture_cb(lv_event_t *e)
 {
     (void)e;
+    if (s_drag || (s_grab && s_down.y >= 466 - CAM_GRAB_ZONE)) return;   // the grabber's drag handles it
     lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
     if (d == LV_DIR_BOTTOM) leave(false);   // dismissed: the card stays in the stack
     else if (d == LV_DIR_TOP) leave(true);
@@ -228,11 +416,25 @@ static void set_picture(uint16_t *px)   // display lock held
         lv_image_set_src(s_img, &s_dsc);
         lv_anim_delete(s_shade, shimmer_cb);
         lv_obj_add_flag(s_wait_txt, LV_OBJ_FLAG_HIDDEN);
-        // then the event's clip plays once, smooth, from the SD card, and holds its last frame
-        // (owner, 18 Dec 9:02 PM: "The event's clip, smooth"; the worker saves it to the card first)
-        camplay_start(s_img, s_id, CAMPLAY_FULL, &s_dsc, 1);
-    } else if (!s_px && s_over_app) {   // a replay with no picture kept
-        lv_label_set_text(s_wait_txt, "No picture");
+        lv_obj_add_flag(s_shade, LV_OBJ_FLAG_HIDDEN);
+        // the still at once, filling the round screen; the clip plays once it's all on the SD card
+        // (owner, 19 Dec 9:27 AM: "show a static image first while it's caching"; frames read
+        // from the card, never one Wi-Fi request per frame, which played at a crawl)
+        s_clip_wait = true;
+        s_clip_tries = 0;
+        s_still_at = now_ms();
+    } else if (!s_px && s_over_app) {   // opened with no still kept (an older event): its clip anyway
+        // ...and says so at once, never a dark square breathing forever (owner, 19 Dec 3:54 PM: the 3:42
+        // Front Yard alert had no picture: both live view tries failed). The clip still gets its try.
+        lv_anim_delete(s_shade, shimmer_cb);
+        lv_obj_set_style_bg_color(s_shade, lv_color_hex(0x161618), 0);
+        lv_label_set_text(s_wait_txt, "No picture this time");
+        lv_obj_align(s_wait_txt, LV_ALIGN_CENTER, 0, -12);
+        lv_obj_remove_flag(s_wait_txt, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(s_wait_sub, LV_OBJ_FLAG_HIDDEN);
+        s_clip_wait = true;
+        s_clip_tries = 0;
+        s_still_at = now_ms();
     } else if (!s_px) {   // words first: the square breathes until the picture lands
         lv_anim_t a;
         lv_anim_init(&a);
@@ -246,10 +448,46 @@ static void set_picture(uint16_t *px)   // display lock held
     }
 }
 
-static void show(const char *id, const char *where, const char *line, uint16_t *px, bool over_app)   // display lock held
+// A small mic drawn from LVGL parts (the fonts have no mic glyph): capsule, cradle, stem. 16 x 22 px.
+static void mic_glyph(lv_obj_t *parent)
+{
+    lv_obj_t *box = lv_obj_create(parent);
+    lv_obj_remove_style_all(box);
+    lv_obj_set_size(box, 16, 22);
+    lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *cap = lv_obj_create(box);
+    lv_obj_remove_style_all(cap);
+    lv_obj_set_size(cap, 8, 13);
+    lv_obj_set_style_radius(cap, 4, 0);
+    lv_obj_set_style_bg_color(cap, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(cap, LV_OPA_COVER, 0);
+    lv_obj_align(cap, LV_ALIGN_TOP_MID, 0, 0);
+    lv_obj_t *cradle = lv_arc_create(box);
+    lv_obj_remove_style(cradle, NULL, LV_PART_KNOB);
+    lv_obj_remove_flag(cradle, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(cradle, 14, 14);
+    lv_obj_set_style_arc_width(cradle, 2, LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(cradle, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(cradle, 2, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(cradle, lv_color_white(), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(cradle, true, LV_PART_INDICATOR);
+    lv_obj_set_style_pad_all(cradle, 0, 0);
+    lv_arc_set_bg_angles(cradle, 0, 180);
+    lv_arc_set_angles(cradle, 0, 180);   // the U under the capsule
+    lv_obj_align(cradle, LV_ALIGN_TOP_MID, 0, 3);
+    lv_obj_t *stem = lv_obj_create(box);
+    lv_obj_remove_style_all(stem);
+    lv_obj_set_size(stem, 2, 5);
+    lv_obj_set_style_bg_color(stem, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(stem, LV_OPA_COVER, 0);
+    lv_obj_align(stem, LV_ALIGN_BOTTOM_MID, 0, 0);
+}
+
+static void show(const char *id, const char *where, const char *line, uint16_t *px, bool over_app, bool opened)   // display lock held
 {
     free_all();
     s_over_app = over_app;
+    s_opened = opened;
     snprintf(s_id, sizeof(s_id), "%s", id);
     s_root = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(s_root);
@@ -261,34 +499,69 @@ static void show(const char *id, const char *where, const char *line, uint16_t *
     lv_obj_add_event_cb(s_root, down_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(s_root, tap_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_add_event_cb(s_root, gesture_cb, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(s_root, drag_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(s_root, drag_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(s_root, drag_cb, LV_EVENT_PRESS_LOST, NULL);   // a lost press ends the drag too (never stuck mid-way)
+    lv_obj_add_flag(s_root, LV_OBJ_FLAG_PRESS_LOCK);   // the press stays the player's while it moves under the finger
+    s_drag = false;
 
-    // Laid out like the Messages card: the picture big near the top, what happened under it
     s_shade = lv_obj_create(s_root);   // the picture's square: it shimmers until the still lands
     lv_obj_remove_style_all(s_shade);
     lv_obj_set_size(s_shade, CAM_FULL_PX, CAM_FULL_PX);
-    lv_obj_align(s_shade, LV_ALIGN_TOP_MID, 0, CAM_FULL_Y);
+    lv_obj_center(s_shade);
     lv_obj_set_style_radius(s_shade, 6, 0);
     lv_obj_set_style_bg_color(s_shade, lv_color_hex(0x161618), 0);
     lv_obj_set_style_bg_opa(s_shade, LV_OPA_COVER, 0);
     lv_obj_remove_flag(s_shade, LV_OBJ_FLAG_CLICKABLE);
-    s_wait_txt = text(s_shade, &inter_semibold_20, 0x8A8A90, "Getting the picture\xe2\x80\xa6");
+    s_wait_txt = text(s_shade, &inter_semibold_20, 0x8A8A90, "");   // no words while it comes (19 Dec 9:27 AM): the shimmer says it
     lv_obj_center(s_wait_txt);
+    s_wait_sub = text(s_shade, &inter_regular_17, 0x8A8A90, "The camera didn't answer");   // under "No picture this time"
+    lv_obj_align(s_wait_sub, LV_ALIGN_CENTER, 0, 16);
+    lv_obj_add_flag(s_wait_sub, LV_OBJ_FLAG_HIDDEN);
 
+    // Full screen again (owner, 19 Dec 9:27 AM: "revert to the full screen where it fully took up
+    // the round screen"): the picture fills the circle, the words sit on it in a dark pill
     s_img = lv_image_create(s_root);
-    lv_obj_align(s_img, LV_ALIGN_TOP_MID, 0, CAM_FULL_Y);
+    lv_obj_center(s_img);
     lv_obj_remove_flag(s_img, LV_OBJ_FLAG_CLICKABLE);
     set_picture(px);
 
-    s_line = text(s_root, &inter_semibold_22, 0xFFFFFF, line);   // Google's words, under the picture
-    lv_obj_set_width(s_line, 320);
-    lv_label_set_long_mode(s_line, LV_LABEL_LONG_DOT);
-    lv_obj_align(s_line, LV_ALIGN_TOP_MID, 0, CAM_FULL_Y + CAM_FULL_PX + 6);
-
+    s_words = lv_obj_create(s_root);
+    lv_obj_remove_style_all(s_words);
+    lv_obj_set_size(s_words, 300, LV_SIZE_CONTENT);
+    lv_obj_set_style_radius(s_words, 22, 0);
+    lv_obj_set_style_bg_color(s_words, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_words, 160, 0);
+    lv_obj_set_style_pad_ver(s_words, 8, 0);
+    lv_obj_set_flex_flow(s_words, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(s_words, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_remove_flag(s_words, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_align(s_words, LV_ALIGN_BOTTOM_MID, 0, CAM_WORDS_Y);   // corners ~12 px inside the round edge (owner, 19 Dec 11:19 AM)
+    s_line = text(s_words, &inter_semibold_22, 0xFFFFFF, line);   // Google's words
+    lv_obj_set_width(s_line, 276);
+    lv_label_set_long_mode(s_line, LV_LABEL_LONG_WRAP);   // Claude's whole line as the title: two lines when it needs them (40 chars max from the Mac)
     // the place, then Claude's line once it's ready: ONE line, dots before the round edge
-    s_where = text(s_root, &inter_regular_17, 0xB4B4B9, where);
+    s_where = text(s_words, &inter_regular_17, 0xD0D0D5, where);
     lv_obj_set_width(s_where, CAM_LINE2_W);
     lv_label_set_long_mode(s_where, LV_LABEL_LONG_DOT);
-    lv_obj_align(s_where, LV_ALIGN_TOP_MID, 0, CAM_FULL_Y + CAM_FULL_PX + 34);
+    lv_obj_add_flag(s_where, LV_OBJ_FLAG_HIDDEN);   // the title alone says what happened (owner, 19 Dec 12:48 PM: no duplicates)
+
+    // the line round the rim (owner, 19 Dec 9:27 AM, then 11:20 AM): it fills with the clip as it
+    // plays, on every player; empty while only the still is up
+    {
+        s_ring = lv_arc_create(s_root);
+        lv_obj_set_size(s_ring, 466, 466);
+        lv_obj_center(s_ring);
+        lv_obj_remove_style(s_ring, NULL, LV_PART_KNOB);
+        lv_obj_remove_flag(s_ring, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_arc_opa(s_ring, LV_OPA_TRANSP, LV_PART_MAIN);
+        lv_obj_set_style_arc_width(s_ring, 6, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_color(s_ring, lv_color_white(), LV_PART_INDICATOR);
+        lv_obj_set_style_arc_rounded(s_ring, true, LV_PART_INDICATOR);
+        lv_arc_set_bg_angles(s_ring, 0, 360);
+        lv_arc_set_rotation(s_ring, 270);   // from 12 o'clock
+        lv_arc_set_angles(s_ring, 0, 0);
+    }
 
     // Tell Puffs (or "Tap to close" over the Cameras app) on the picture's top left
     s_hint = lv_obj_create(s_root);
@@ -299,9 +572,13 @@ static void show(const char *id, const char *where, const char *line, uint16_t *
     lv_obj_set_style_bg_opa(s_hint, 140, 0);
     lv_obj_set_style_pad_hor(s_hint, 16, 0);
     lv_obj_remove_flag(s_hint, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_center(text(s_hint, &inter_semibold_20, 0xFFFFFF, over_app ? "Tap to close" : "Tell Puffs"));
-    lv_obj_align(s_hint, LV_ALIGN_TOP_LEFT, (466 - CAM_FULL_PX) / 2 + 16, CAM_FULL_Y + 16);
-    if (over_app) {   // a replay over the Cameras app: a tap anywhere goes back to it
+    lv_obj_set_flex_flow(s_hint, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(s_hint, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(s_hint, 8, 0);
+    if (!(over_app && !opened)) mic_glyph(s_hint);   // a mic before Tell Puffs (owner, 19 Dec 11:19 AM)
+    text(s_hint, &inter_semibold_20, 0xFFFFFF, over_app && !opened ? "Tap to close" : "Tell Puffs");
+    lv_obj_align(s_hint, LV_ALIGN_TOP_MID, 0, 40);   // top centre: inside the round edge
+    if (over_app && !opened) {   // a replay over the Cameras app: a tap anywhere goes back to it
         lv_obj_remove_flag(s_hint, LV_OBJ_FLAG_CLICKABLE);
     } else {
         lv_obj_add_flag(s_hint, LV_OBJ_FLAG_CLICKABLE);
@@ -311,84 +588,22 @@ static void show(const char *id, const char *where, const char *line, uint16_t *
         lv_obj_add_event_cb(s_hint, tell_cb, LV_EVENT_CLICKED, NULL);
     }
 
-    // no countdown ring round the rim: the bar along the clip is the one progress (owner, 18 Dec 1:20 PM)
 
-    if (!over_app) avatar_cover(true);   // the pal stops drawing under it
+    if (!(over_app && !opened)) {   // the grabber: swipe up into Messages (not over the Cameras app)
+        s_grab = lv_obj_create(s_root);
+        lv_obj_remove_style_all(s_grab);
+        lv_obj_set_size(s_grab, 72, 6);
+        lv_obj_set_style_radius(s_grab, 3, 0);
+        lv_obj_set_style_bg_color(s_grab, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(s_grab, 200, 0);
+        lv_obj_remove_flag(s_grab, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_align(s_grab, LV_ALIGN_BOTTOM_MID, 0, -24);
+    }
+
     s_shown_at = now_ms();
     s_leaving = false;
+    open_anim();   // the pal is covered and player mode on once it has landed (open_done_cb)
     ESP_LOGI(TAG, "camera alert %s full screen: %s", id, where);
-}
-
-// ------------------------------------------------------------------ the heads-up pill
-// Awake on another screen (owner picked A, 18 Dec 8:38 AM, camera-replay-banner.png): a small
-// pill with the pink camera and a few words drops in at the top, stays 3 s and goes back up.
-// A tap opens the alert in Messages. Never over the app drawer (owner, 8:30), never during an
-// ask (the voice arc is up there), no sound or buzz. The card waits in the stack as before.
-#define PILL_MS   3000
-#define PILL_Y    26
-static lv_obj_t *s_pill;
-static char s_pill_id[24];
-static int64_t s_pill_at;
-static bool s_pill_going;
-static void pill_gone_cb(lv_anim_t *a) { (void)a; if (s_pill) lv_obj_delete(s_pill); s_pill = NULL; s_pill_going = false; }
-static void pill_move(int32_t from, int32_t to, bool gone)
-{
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, s_pill);
-    lv_anim_set_duration(&a, 260);
-    lv_anim_set_path_cb(&a, gone ? lv_anim_path_ease_in : lv_anim_path_ease_out);
-    lv_anim_set_exec_cb(&a, y_cb);
-    lv_anim_set_values(&a, from, to);
-    if (gone) lv_anim_set_completed_cb(&a, pill_gone_cb);
-    lv_anim_start(&a);
-}
-static void pill_hide(void)   // display lock held
-{
-    if (!s_pill || s_pill_going) return;
-    s_pill_going = true;
-    lv_obj_remove_flag(s_pill, LV_OBJ_FLAG_CLICKABLE);
-    pill_move(lv_obj_get_y(s_pill), -60, true);
-}
-static void pill_tap_cb(lv_event_t *e)
-{
-    (void)e;
-    if (s_pill_going) return;
-    char id[24];
-    snprintf(id, sizeof(id), "%s", s_pill_id);
-    pill_hide();
-    watch_open_alert_id(id);   // the camera card in Messages, the clip playing
-}
-static void pill_show(const char *id, const char *where, const char *line)   // display lock held
-{
-    if (s_pill) { lv_anim_delete(s_pill, NULL); lv_obj_delete(s_pill); s_pill = NULL; }
-    s_pill_going = false;
-    snprintf(s_pill_id, sizeof(s_pill_id), "%s", id);
-    s_pill = lv_obj_create(lv_layer_top());
-    lv_obj_remove_style_all(s_pill);
-    lv_obj_set_size(s_pill, LV_SIZE_CONTENT, 44);
-    lv_obj_set_style_radius(s_pill, 22, 0);
-    lv_obj_set_style_bg_color(s_pill, lv_color_hex(0x2C2C2E), 0);
-    lv_obj_set_style_bg_opa(s_pill, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_hor(s_pill, 18, 0);
-    lv_obj_set_flex_flow(s_pill, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(s_pill, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(s_pill, 8, 0);
-    lv_obj_add_flag(s_pill, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(s_pill, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
-    lv_obj_set_ext_click_area(s_pill, 10);
-    lv_obj_t *ic = watch_camera_icon(s_pill);
-    lv_obj_add_flag(ic, LV_OBJ_FLAG_EVENT_BUBBLE);
-    char t[200];   // the label cuts it to fit (dots)
-    snprintf(t, sizeof(t), "%.28s%s%.160s", where, *where && *line ? " \xc2\xb7 " : "", line);
-    lv_obj_t *l = text(s_pill, &inter_semibold_20, 0xFFFFFF, t);
-    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
-    lv_obj_set_style_max_width(l, 300, 0);
-    lv_obj_add_event_cb(s_pill, pill_tap_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_align(s_pill, LV_ALIGN_TOP_MID, 0, -60);
-    pill_move(-60, PILL_Y, false);
-    s_pill_at = now_ms();
-    ESP_LOGI(TAG, "camera alert %s: heads-up pill", id);
 }
 
 void cam_alert_tick(void)
@@ -396,33 +611,44 @@ void cam_alert_tick(void)
     char id[24], where[164], line[164];
     uint16_t *px = NULL;
     int64_t at = 0;
-    bool set, force, update;
-    take_offer(id, where, line, &px, &at, &set, &force, &update);
+    bool set, force, update, opened;
+    take_offer(id, where, line, &px, &at, &set, &force, &update, &opened);
 
-    bool busy = talk_busy() || watch_active();
-    bool music = nav_music_open();
-    bool home = nav_on_home();
+    bool talking = talk_busy();
     bsp_display_lock(-1);
     if (set && update) {   // the still and Claude's line for an alert already here
         if (s_root && !s_leaving && !strcmp(s_id, id)) {
             lv_label_set_text(s_line, line);
             lv_label_set_text(s_where, where);
-            set_picture(px);
+            if (s_px && px) heap_caps_free(px);   // the same still again (Claude's line came): the clip isn't restarted
+            else set_picture(px);
             px = NULL;
             ESP_LOGI(TAG, "camera alert %s: picture %s", id, s_px ? "in" : "still coming");
         } else if (s_wait.set && !strcmp(s_wait.id, id)) {
             memcpy(s_wait.where, where, sizeof(where)); memcpy(s_wait.line, line, sizeof(line));
-            if (px) { if (s_wait.px) heap_caps_free(s_wait.px); s_wait.px = px; px = NULL; }
+            if (px) {
+                if (!s_wait.px) s_wait.at = now_ms();   // the picture's here: a live alert's clock starts now
+                else heap_caps_free(s_wait.px);
+                s_wait.px = px; px = NULL;
+            }
         }   // else gone already: the stack and Messages have their own picture
         set = false;
     }
     if (set) {   // a newer alert replaces one still waiting for the screen
         if (s_wait.px) heap_caps_free(s_wait.px);
         memcpy(s_wait.id, id, sizeof(id)); memcpy(s_wait.where, where, sizeof(where)); memcpy(s_wait.line, line, sizeof(line));
-        s_wait.px = px; s_wait.at = at; s_wait.force = force; s_wait.set = true; s_wait.wake_asked = false; s_wait.try_at = 0;
+        s_wait.px = px; s_wait.at = at; s_wait.force = force; s_wait.opened = opened; s_wait.set = true; s_wait.wake_asked = false; s_wait.try_at = 0;
         px = NULL;
     }
-    if (s_wait.set) {
+    // A live alert opens only with its picture (owner, 19 Dec 10:08 AM: ~10 s of black with the rim
+    // already running). Google's words alone are the card in the stack; the takeover, its wake and
+    // its 30 s rim wait for the still, and if none comes in CAM_STILL_WAIT_MS it stays the card.
+    if (s_wait.set && !s_wait.force && !s_wait.px) {
+        if (now_ms() - s_wait.at > CAM_STILL_WAIT_MS) {
+            ESP_LOGI(TAG, "camera alert %s: card only (no picture in %d s)", s_wait.id, CAM_STILL_WAIT_MS / 1000);
+            s_wait.set = false;
+        }
+    } else if (s_wait.set) {
         bool awake = app_screen_awake();
         int64_t age = now_ms() - s_wait.at;
         bool quiet = !s_wait.force && cam_quiet_now();   // night: the stack only (a replay you asked for still shows)
@@ -435,13 +661,16 @@ void cam_alert_tick(void)
             ESP_LOGI(TAG, "camera alert %s: waking the screen (plugged in)", s_wait.id);
         } else if (what == CAM_TRY) {
             if (!s_wait.try_at) s_wait.try_at = now_ms();
-            if (s_wait.force || cam_alert_may_show(true, home || s_root, busy, music, false)) {
-                show(s_wait.id, s_wait.where, s_wait.line, s_wait.px, s_wait.force);
+            // A live event takes over from ANY screen, the clip playing (owner, 19 Dec 8:50 AM: "if
+            // puffs is next to me, I want puffs to show me what's happening"); a missed one is the
+            // card you tap. Only an ask in progress holds it, and past CAM_ALERT_WAIT_MS it's the card.
+            bool touching = finger_down();
+            if (s_wait.force || (!talking && !touching)) {
+                show(s_wait.id, s_wait.where, s_wait.line, s_wait.px, s_wait.force, s_wait.opened);
                 s_wait.px = NULL;
                 s_wait.set = false;
-            } else if (now_ms() - s_wait.try_at > 1500) {   // awake, but not on a plain home: the pill, then the card
-                if (!busy && !nav_tray_open() && !s_root) pill_show(s_wait.id, s_wait.where, s_wait.line);
-                else ESP_LOGI(TAG, "camera alert %s: card only (screen busy)", s_wait.id);
+            } else if (now_ms() - s_wait.try_at > CAM_ALERT_WAIT_MS) {
+                ESP_LOGI(TAG, "camera alert %s: card only (%s)", s_wait.id, talking ? "an ask was on" : "a finger stayed down");
                 px = s_wait.px; s_wait.px = NULL; s_wait.set = false;
             }
         } else if (what == CAM_DROP) {
@@ -449,13 +678,32 @@ void cam_alert_tick(void)
             px = s_wait.px; s_wait.px = NULL; s_wait.set = false;
         }
     }
-    if (s_pill && !s_pill_going && (now_ms() - s_pill_at >= PILL_MS || !app_screen_awake() || busy)) pill_hide();
-    if (s_root && !s_leaving) {
+    if (s_root && !s_leaving && !s_opening && s_img) {   // growing in: its animation has the scale, the clip waits
+        // whatever is shown fills the circle: the 352 px still scaled once, the 464 px clip 1:1
+        const lv_image_dsc_t *src = lv_image_get_src(s_img);
+        if (src && src->header.w) {
+            int32_t want = src->header.w >= CAM_ALERT_PX ? LV_SCALE_NONE : 466 * 256 / src->header.w;
+            if (lv_image_get_scale(s_img) != want) lv_image_set_scale(s_img, want);
+        }
+        if (s_clip_wait && now_ms() >= s_clip_retry_at && (camplay_cached(s_id) || now_ms() - s_still_at > 8000)) {   // on the card (or it never will be: from the Mac)
+            s_clip_wait = false;
+            // one you opened loops until you close it (owner, 19 Dec 11:20 AM); a live one plays once
+            camplay_start(s_img, s_id, CAMPLAY_FULL, s_px ? &s_dsc : NULL, s_opened ? 0 : 1);
+            if (camplay_playing(s_img)) {
+                camplay_set_ring(s_ring);
+                lv_obj_add_flag(s_shade, LV_OBJ_FLAG_HIDDEN);   // a clip after all: "No picture this time" goes (the square with it)
+            }
+            else if (s_clip_tries++ < 5) { s_clip_wait = true; s_clip_retry_at = now_ms() + 1000; }   // no room yet: again in 1 s
+        }
+    }
+    if (s_drag && s_root && now_ms() - s_drag_at > CAM_GRAB_STALE_MS) drag_end();   // no finger news: never stuck halfway
+    if (s_root && !s_leaving && !s_drag) {   // not mid-drag: your finger has it
         int64_t on = now_ms() - s_shown_at;
-        if (on >= CAM_ALERT_MS) leave(true);
-        else if (!app_screen_awake() || busy || music) leave(false);
+        if (!s_opened && on >= CAM_ALERT_MS) leave(true);   // the player you opened stays until you close it
+        else if (!app_screen_awake() || talking) leave(false);   // over any screen: only sleep or an ask ends it early
 
     }
+    player_mode_note();
     bsp_display_unlock();
     if (px) heap_caps_free(px);
 }

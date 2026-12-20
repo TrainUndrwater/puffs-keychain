@@ -5,9 +5,23 @@
 #include <stdint.h>
 
 #define CAM_ALERT_MS      30000   // on screen this long, then it slides into the alert stack
+#define CAM_WORDS_Y (-64)         // the words pill's bottom, from the screen's bottom: its corners clear the round edge (was -44)
+#define CAM_GRAB_ZONE 90          // a press this near the bottom starts the grabber's drag
+#define CAM_GRAB_STALE_MS 600     // a drag with no finger move this long ends (springs back or goes)
+#define CAM_GRAB_GO 140           // dragged up past this: into Messages (else it springs back)
+#define CAM_STILL_WAIT_MS 30000   // a live alert waits this long for its picture before it's only the card (19 Dec)
 #define CAM_ALERT_WAIT_MS 5000    // a picture that can't be shown by then becomes only the card
-#define CAM_ALERT_PX      352     // the clip's frames: the still's size (owner, 18 Dec 9:02 PM, "The event's clip, smooth")
+#define CAM_ALERT_PX      464     // the clip's frames fill the round screen (owner, 19 Dec 9:27 AM: back to full screen; a multiple of 16)
 #define CAM_STILL_PX      352     // the alert's one sharp picture (puffs_cameras STILL_PX; owner 18 Dec 5:21 PM, camera-still-live.png)
+// PSRAM for a clip's two frame buffers (19 Dec): the full 464 px pair (2 x 430 KB) only while
+// CAMPLAY_FLOOR stays free after it and one block holds a buffer; short of that, the 352 px pair
+// (clips saved before 19 Dec still play; a 464 px clip then keeps its still), or nothing.
+#define CAMPLAY_FLOOR (300 * 1024)   // as PAL_SWITCH_FLOOR and BANDS_FLOOR
+static inline bool camplay_fits(size_t free_now, size_t largest, int side, int bufs)
+{
+    size_t one = (size_t)side * side * 2 + 16;
+    return largest >= one && free_now >= one * bufs + CAMPLAY_FLOOR;
+}
 
 // Full screen only on a plain, awake home: never over Music, a chat, an app, an ask, or a dark
 // or dozing screen (cam_alert_pending decides whether to wake it first).
@@ -40,3 +54,12 @@ bool cam_alert_parse(const char *what, char *id, size_t n);
 bool cam_alert_id_ok(const char *id);
 // The countdown ring's lit part, in degrees from 12 o'clock (360 full, 0 empty).
 int cam_alert_ring_deg(int64_t shown_ms, int total_ms);
+
+// The camera's JPEG in-buffer (128 KB), block and decoder go after CAMPLAY_IDLE_MS with nothing read or
+// decoded and no clip on (memory audit, 19 Dec); clip_on: a player is up
+#define CAMPLAY_IDLE_MS 60000
+bool camplay_idle_release_due(bool clip_on, long long idle_ms);
+
+// The newest Messages camera card's still came in: shown = the sheet's open fraction, hidden = the sheet is
+// hidden. The words for battery.log: did it land before Messages was on the glass (memory audit, 19 Dec)?
+const char *camcard_ready_word(float shown, bool hidden);

@@ -31,3 +31,14 @@ class UseLog(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SheetLinesOnEveryHome(unittest.TestCase):
+    """19 Dec: UI v2 logged no sheet fps lines (the Chat tile opens with no drag), so a speed A/B had nothing to
+    compare. A tap-open is measured from the settle, and the line names the UI v2 home."""
+    def test_tap_open_measured_and_v2_named(self):
+        nav = (M / "nav.c").read_text()
+        sv = nav[nav.index("static void settle_v(int which, bool open, float v_open)"):]
+        sv = sv[:sv.index("\n}\n")]
+        self.assertLess(sv.index("if (s_sm_which != which) sheet_meas_begin(which);"), sv.index("sheet_meas_release(which);"))
+        self.assertIn('voicechat_on() ? "v2" : home_watch_on() ? "watch" : "pals"', nav)

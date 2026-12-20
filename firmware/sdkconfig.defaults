@@ -5,6 +5,9 @@ CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+# Flashing over Wi-Fi (19 Dec, docs/OTA.md): a new build that restarts before it's marked good
+# goes back to the one before it. Lives in the bootloader, so it arrives with one USB flash.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 
 CONFIG_SPIRAM=y
@@ -17,7 +20,9 @@ CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
-CONFIG_ESP32S3_DATA_CACHE_64KB=y
+# Data cache 32 KB (memory research, owner 19 Dec 3:11 PM; A/B against 64 KB): the other 32 KB becomes
+# DMA-capable internal RAM. Kept only if fps stays within ~5% of the 64 KB build.
+CONFIG_ESP32S3_DATA_CACHE_32KB=y
 CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_FREERTOS_HZ=1000
@@ -103,11 +108,8 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
 
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
-# Heap poisoning (light) is ON to hunt a PSRAM overrun (17 Dec: two crashes in
-# tlsf remove_free_block, at 18:36 in lvgl and 19:05 in wifi; the broken links held
-# 0xffxx, like light RGB565 pixels). The next overrun stops at the guilty free with
-# its caller. Cost ~18 KB internal RAM (9 Dec). Take it out once the bug is found.
-CONFIG_HEAP_POISONING_LIGHT=y
+# Heap poisoning is off again (19 Dec, memory research, owner 3:11 PM): the 17 Dec PSRAM overrun was the
+# echo canceller's buffer (601ddc4); its ~18 KB of internal RAM comes back.
 CONFIG_LV_USE_SNAPSHOT=y
 
 # per-core idle time in the perf log (efficiency work, 10 Dec)

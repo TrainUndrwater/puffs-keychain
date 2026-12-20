@@ -1,6 +1,7 @@
 #include "perf_logic.h"
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 void perf_stats_reset(perf_stats_t *s, int64_t now)
 {
@@ -49,4 +50,33 @@ int perf_stats_json(const perf_stats_t *s, const char *name, int span_ms, int cm
         (int)s->g33, (int)s->g50, s->gmax / 1000.0,
         s->frames ? s->flush_sum / 1000.0 / s->frames : 0.0,
         s->int_min == UINT32_MAX ? 0u : (unsigned)s->int_min);
+}
+
+bool perf_line_to_batlog(const char *line)
+{
+    static const char *const keep[] = { "{\"k\":\"playermode", "{\"k\":\"camclip\"" };
+    if (!line) return false;
+    for (unsigned i = 0; i < sizeof(keep) / sizeof(keep[0]); i++)
+        if (!strncmp(line, keep[i], strlen(keep[i]))) return true;
+    return false;
+}
+
+static double json_num(const char *j, const char *key)
+{
+    char k[24];
+    snprintf(k, sizeof(k), "\"%s\":", key);
+    const char *p = strstr(j, k);
+    return p ? atof(p + strlen(k)) : -1;
+}
+
+bool perf_meter_compact(const char *json, char *out, int cap)
+{
+    if (!json || strncmp(json, "{\"k\":\"meter\",\"name\":\"", 21)) return false;
+    const char *n = json + 21, *e = strchr(n, '"');
+    if (!e) return false;
+    int nl = (int)(e - n) > 28 ? 28 : (int)(e - n);
+    snprintf(out, cap, "st %.*s fps %.1f fr %d rmax %.0f gmax %.0f g33 %d imin %d", nl, n,
+             json_num(json, "fps"), (int)json_num(json, "frames"), json_num(json, "rmax"), json_num(json, "gmax"),
+             (int)json_num(json, "g33"), (int)(json_num(json, "int_min") / 1024));
+    return true;
 }

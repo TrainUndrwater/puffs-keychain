@@ -45,6 +45,8 @@ def report(entries):
         if not m:
             continue
         pct, mv, usb, chg, stage = int(m[1]), int(m[2]), m[3] == "1", m[4] == "1", m[5]
+        if what.endswith(" ble linked"):   # Bluetooth nudges with the Mac linked (docs/BLE.md): its own row
+            stage += " (Mac linked)"
         if usb or chg:
             prev = asleep_from = None
             continue

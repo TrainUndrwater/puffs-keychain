@@ -24,7 +24,7 @@ def should_clear(dx):   # card_should_clear, as written
 
 class AlertStackTest(unittest.TestCase):
     def test_badge_opens_the_stack(self):
-        self.assertIn("static void badge_cb(lv_event_t *e) { (void)e; if (!nav_last_was_drag()) open_alert_stack(); }", WATCH)
+        self.assertNotIn("badge_cb", WATCH)   # the badge has no tap (owner, 19 Dec 2:29 PM)
         self.assertIn("list_open(3)", WATCH)
         page = body(WATCH, "if (s_list_page == 3) {", "} else if (s_list_page == 0) {")
         self.assertIn('page_title(s_list, "Alerts", false);', page)

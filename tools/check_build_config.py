@@ -12,7 +12,7 @@ KEPT = {
     "CONFIG_PUFFS_ROTATION": ("0", "upright panel: a turned panel (MADCTL MV) leaves the stale bottom band"),
     "CONFIG_PUFFS_ROTATE_START": ("0", "picture in the panel's own direction, nothing turned (owner 16 Dec 7:31 PM, USB on the side)"),
     "CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT": ("1", "two draw units measured slower (64 vs 52 ms chat)"),
-    "CONFIG_PUFFS_LCD_BUF_LINES": ("36", "36-line strips: chat 52 -> 41 ms"),
+    "CONFIG_PUFFS_LCD_BUF_LINES": ("48", "48-line strips (36: chat 52 -> 41 ms; 48 from 19 Dec, screen pass)"),
     "CONFIG_PUFFS_WAKE_WORD": (None, "wake word off (owner's card, 16 Dec): its RAM pays for the strips"),
     "CONFIG_PUFFS_LCD_PCLK_MHZ": ("80", "panel link 80 MHz"),
     "CONFIG_PUFFS_ROW_PICTURES": (None, "row pictures off: doubled bubble text (16 Dec 11:33)"),
@@ -20,7 +20,8 @@ KEPT = {
     "CONFIG_LV_DEF_REFR_PERIOD": ("20", "refresh every 20 ms"),
     "CONFIG_LV_OS_FREERTOS": ("y", "LVGL on FreeRTOS with its draw thread"),
     "CONFIG_PUFFS_PERF_SERIAL": (None, "a measurement build, not for keeps"),
-    "CONFIG_HEAP_POISONING_LIGHT": ("y", "hunting the PSRAM overrun (17 Dec crashes); remove when found"),
+    "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE": ("y", "flashing over Wi-Fi: a new build that doesn't stay up rolls back (19 Dec)"),
+    "CONFIG_HEAP_POISONING_LIGHT": (None, "heap poisoning off: the 17 Dec overrun was the AEC buffer (601ddc4); ~18 KB internal back (19 Dec)"),
 }
 
 

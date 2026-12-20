@@ -3,6 +3,7 @@
 #include "ui_status.h"
 #include "ui_micro.h"
 #include "avatar.h"
+#include "voicechat_face.h"
 #include <math.h>
 #include "esp_timer.h"
 #include <stdio.h>
@@ -11,9 +12,14 @@
 #include "audio.h"
 #include "sprites.h"
 #include "nav.h"
+#include "watch.h"   // watch_active: the z's hold under Alerts
 #include "esp_random.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "voicechat.h"
+#include "use_log.h"
+#include "big_z_logic.h"
+#include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
 LV_FONT_DECLARE(inter_regular_26);   // body text everywhere (owner, 11 Dec)
 LV_FONT_DECLARE(inter_regular_28);   // home replies (owner, 11 Dec 8:00)
 LV_FONT_DECLARE(inter_semibold_22);
@@ -239,7 +245,7 @@ static void build_critter(lv_obj_t *parent)
 
 static lv_obj_t *s_batt, *s_batt_bolt, *s_batt_n, *s_batt_incog, *s_batt_low;
 // the status group (iOS redesign 01): one centred row at the top of home, mid line y 64
-#define STATUS_MID_Y     64
+#define STATUS_MID_Y     UI_HOME_ROW_MID   // 69 (was 64: the badge touched the status strip, 19 Dec)
 #define STATUS_GAP       6          // between the bell, the bolt and the %
 #define STATUS_BADGE_GAP 12         // between the % and the badge
 #define STATUS_GREY      0x8E8E93
@@ -287,19 +293,45 @@ static void z_place(void)
         ZY[i] = y;
     }
 }
+// The z's loop: four beats 1.2 s apart (the three small z's, then the big one on the rest screen), each
+// shown for 1.62 s: the small ones keep the timing they had in the 3.6 s loop (0.45 of it, a third apart)
+#define ZZZ_LOOP_MS 4800
+#define ZZZ_BEAT    0.25f
+#define ZZZ_SLICE   0.3375f
+#define ZZZ_STEP    7          // of 1000 a loop: 33.6 ms, ~30 steps a second
+static void big_z_step(int32_t v);
+// "zzz fps N" in battery.log: the steps the first z really took over a loop, every 10th loop (~48 s)
+static void zzz_fps_note(int32_t v)
+{
+    static int32_t prev = -1;
+    static int steps, loops;
+    static int64_t t0;
+    int64_t now = esp_timer_get_time();
+    if (v < prev) {   // a new loop
+        if (++loops % 10 == 1 && t0 && now > t0) use_log("zzz fps %d (%d steps in %d ms)", (int)(steps * 1000000LL / (now - t0)), steps, (int)((now - t0) / 1000));
+        steps = 0;
+        t0 = now;
+    }
+    prev = v;
+    steps++;
+}
 static void fx_z(void *obj, int32_t v)
 {
     int i = 0;
     while (i < 2 && obj != s_sleep_z[i]) i++;
-    // 10 steps a second is plenty for drifting z's: the anim ticks at 50 and every
-    // change redrew that corner (doze drew 50 frames a second, efficiency 10 Dec)
+    // ~30 steps a second (owner, 19 Dec 3:38 PM: "their frame rate is pretty rough"; it was 10, then ~7 on the
+    // 4.8 s loop): each step redraws only the z's own boxes. (10 Dec: the anim ticks at 50 a second; every
+    // tick redrew that corner, so the steps stay quantised.)
     static int32_t last[3] = { -1, -1, -1 };
-    if (lv_obj_get_parent(obj) == s_scr && (nav_chat_open() || nav_panel_open())) return;   // covered: nothing to draw
-    v -= v % 28;
+    // covered: nothing to draw. Alerts too, from the first frame of its pull (the z's held where they are, as the
+    // pal is): their ~30 steps a second each took a turn of the display between the pull's frames (19 Dec 4:19 PM, 22 fps)
+    if (lv_obj_get_parent(obj) == s_scr && (nav_chat_open() || nav_panel_open() || watch_active())) return;
+    v -= v % ZZZ_STEP;
     if (v == last[i]) return;
     last[i] = v;
-    // each Z has its own 0.45-long slice of the loop, starting a third apart
-    float u = (v / 1000.0f - i / 3.0f) / 0.45f;
+    if (i == 0) { big_z_step(v); zzz_fps_note(v); }   // the big Z is the fourth beat, on the same clock (owner, 19 Dec 3:24 PM)
+    // each Z has its own slice of the loop (1.62 s), starting a beat (1.2 s) apart: the three small ones, then the big one
+    float u = (v / 1000.0f - i * ZZZ_BEAT) / ZZZ_SLICE;
     if (u < 0 || u > 1) { if (lv_obj_get_style_opa(obj, 0) != 0) lv_obj_set_style_opa(obj, 0, 0); return; }
     float fade = u < 0.3f ? u / 0.3f : (u > 0.7f ? (1 - u) / 0.3f : 1);
     float grow = u < 0.3f ? 0.7f + u : 1.0f;
@@ -359,6 +391,7 @@ static bool s_covered;   // an app is over home
 static lv_obj_t *s_rest, *s_rest_dot;
 static int s_rest_stage;
 static bool s_face;   // the Watch face is up (avatar_face)
+static bool s_vcface;   // Voice chat (beta)'s home face is over the pal: hidden, but still playing (its mirror)
 static lv_obj_t *s_face_obj;   // the Watch face (avatar_put_above_pal)
 // Under the Watch face nothing draws (perf, 19 Dec: the face sat idle at ~41 redraws a second): an
 // animation under an opaque face still asks for every frame to be drawn. While the face is up, every
@@ -374,9 +407,79 @@ static void pal_cover_apply(void)
     bool off = s_covered || s_rest_stage || s_face;
     sprites_hold(128, off);
     if (!s_sprite || !sprites_active()) return;
-    if (off) lv_obj_add_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
+    if (off || s_vcface) lv_obj_add_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
 }
+// The big Z (owner, 19 Dec 2:33 PM; 3:14 PM "a larger one and more in the middle"; 3:24 PM "in line with the
+// others"; 3:38 PM "decrease the size by about 25%"): the small z's own picture (the first Z), scaled up once
+// to 1.8x (big_z_logic.c, premultiplied: the same white, purple outline and glow) into ARGB8888 like theirs
+// (~142 KB PSRAM, only while resting),
+// shown as the fourth beat of the z's loop with their fade, grow and drift, at the centre and, loop by loop,
+// just off it. Given back as soon as the rest screen goes or the green dot takes over.
+#define BIG_Z_W (102 * 18 / 10)
+#define BIG_Z_H (110 * 18 / 10)
+static lv_obj_t *s_big_z;
+static uint8_t *s_big_z_px;
+static lv_image_dsc_t s_big_z_dsc;
+// Where the big Z sits (owner, 19 Dec 3:55 PM: "a little lower and a little more to the left", it overlapped
+// the first small z): 25 px left of centre and 30 px down, its nudges kept clear of the small z's column
+// (tests/host/test_big_z.py: BigZNeverOverlapsSmallZ, a 10 px gap at every step)
+#define BIG_Z_CX (233 - 25)
+#define BIG_Z_CY (233 + 30)
+static void big_z_step(int32_t v)   // from the first small z's step: the same clock, the same steps
+{
+    static const int8_t DX[4] = { 0, 6, -20, 4 }, DY[4] = { 0, -16, 14, 20 };   // its spot, then just off it
+    static bool hidden = true;
+    static int spot;
+    if (!s_big_z) return;
+    float t = v / 1000.0f - 3 * ZZZ_BEAT;
+    if (t < 0) t += 1;   // its slice runs over the loop's end
+    float u = t / ZZZ_SLICE;
+    if (u > 1 || (hidden && u > 0.1f)) {   // unseen; never pops in mid-slice (the rest screen's first loop)
+        hidden = true;
+        if (lv_obj_get_style_opa(s_big_z, 0) != 0) lv_obj_set_style_opa(s_big_z, 0, 0);
+        return;
+    }
+    // the next spot only while it's unseen (3:55 PM: "it drops down for a split second": the spot moved at the
+    // loop's end, in the middle of its slice, with the Z still showing)
+    if (hidden) { spot = (spot + 1) & 3; hidden = false; }
+    float fade = u < 0.3f ? u / 0.3f : (u > 0.7f ? (1 - u) / 0.3f : 1);   // the small z's own curve
+    float grow = u < 0.3f ? 0.7f + u : 1.0f;
+    lv_image_set_scale(s_big_z, (uint32_t)(256 * grow));
+    lv_obj_set_pos(s_big_z, (BIG_Z_CX + DX[spot] - BIG_Z_W / 2 + (int)(18 * u)) & ~1,
+                   (BIG_Z_CY + DY[spot] - BIG_Z_H / 2 + 25 - (int)(50 * u)) & ~1);   // their drift, 1.8x
+    lv_obj_set_style_opa(s_big_z, (lv_opa_t)(255 * fade), 0);
+}
+static void big_z(bool on)   // display lock held
+{
+    if (!on) {
+        if (s_big_z) { lv_obj_delete(s_big_z); s_big_z = NULL; }
+        if (s_big_z_px) { lv_image_cache_drop(&s_big_z_dsc); heap_caps_free(s_big_z_px); s_big_z_px = NULL; }
+        return;
+    }
+    if (s_big_z || !s_rest) return;
+    size_t bytes = (size_t)BIG_Z_W * BIG_Z_H * 4;
+    s_big_z_px = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+    if (!s_big_z_px) {
+        use_log("zzz big: skipped, no room for its picture (%u KB; PSRAM largest %u KB)", (unsigned)(bytes / 1024),
+                (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+        return;
+    }
+    int64_t t0 = esp_timer_get_time();
+    big_z_scale(zzz0, zzz0_w, zzz0_h, s_big_z_px, BIG_Z_W, BIG_Z_H);
+    s_big_z_dsc = (lv_image_dsc_t){
+        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = BIG_Z_W, .h = BIG_Z_H, .stride = BIG_Z_W * 4 },
+        .data_size = (uint32_t)bytes,
+        .data = s_big_z_px,
+    };
+    s_big_z = lv_image_create(s_rest);
+    lv_obj_remove_flag(s_big_z, LV_OBJ_FLAG_CLICKABLE);
+    lv_image_set_src(s_big_z, &s_big_z_dsc);
+    lv_image_set_pivot(s_big_z, BIG_Z_W / 2, BIG_Z_H / 2);
+    lv_obj_set_style_opa(s_big_z, 0, 0);
+    use_log("zzz big: shown, %dx%d, made in %d ms", BIG_Z_W, BIG_Z_H, (int)((esp_timer_get_time() - t0) / 1000));
+}
+
 int avatar_rest_stage(void) { return s_rest_stage; }
 void avatar_rest(int stage)   // display lock held
 {
@@ -408,6 +511,7 @@ void avatar_rest(int stage)   // display lock held
         else lv_obj_add_flag(s_rest_dot, LV_OBJ_FLAG_HIDDEN);
     }
     s_rest_stage = stage;
+    big_z(stage == 1);
     pal_cover_apply();
     lv_obj_invalidate(lv_layer_top());
     lv_obj_invalidate(s_scr);
@@ -665,7 +769,7 @@ void avatar_set_mood(mood_t mood)
         for (int i = 0; i < 3; i++) {
             hide(s_sleep_z[i], false);
             lv_obj_set_style_opa(s_sleep_z[i], 0, 0);
-            fx_anim(s_sleep_z[i], fx_z, 0, 1000, 3600, 0, LV_ANIM_REPEAT_INFINITE);
+            fx_anim(s_sleep_z[i], fx_z, 0, 1000, ZZZ_LOOP_MS, 0, LV_ANIM_REPEAT_INFINITE);
         }
         break;
     case MOOD_WAKE:    // drawn critter: a quick side-to-side shake (the sprite also waves)
@@ -722,6 +826,7 @@ void avatar_set_mood(mood_t mood)
         sprites_set_ring2(false, 0, 14, 10);
     }
     sprites_set_voice(mood == MOOD_ASKING);   // also drives the arc over the open chat (nav.c)
+    voicechat_set_asking(mood == MOOD_ASKING);   // Voice chat (beta): its record screen instead of the arc
     // the status strip steps aside while the voice arc or the edge ring is at the top edge
     ui_status_hold(UI_STATUS_HOLD_VOICE, mood == MOOD_ASKING || !lv_obj_has_flag(s_ring, LV_OBJ_FLAG_HIDDEN));
 
@@ -1186,6 +1291,16 @@ void avatar_set_low_color(bool on)
 
 // A full-screen panel (Notetaker, Settings) covers home: hide the fox so its
 // new frames don't make LVGL redraw underneath (the panel's own disc still gets them).
+lv_obj_t *avatar_sprite_obj(void) { return s_sprite; }   // Voice chat (beta): its home face sits over it
+// Voice chat (beta)'s home face is up (lock held): the full-size pal hides under it but keeps playing
+// (the face shows its frames smaller); the cover rules still hold it under panels as before
+void avatar_vcface(bool on)
+{
+    if (s_vcface == on) return;
+    s_vcface = on;
+    pal_cover_apply();
+}
+
 void avatar_cover(bool covered)
 {
     s_covered = covered;
@@ -1280,7 +1395,7 @@ static bool frame_avg(const uint16_t *px, int stride, int x0, int x1, int y0, in
 }
 bool avatar_pal_colours(uint32_t *tl, uint32_t *tr, uint32_t *bot, int pct)
 {
-    if (!s_sprite || !sprites_active() || (lv_obj_has_flag(s_sprite, LV_OBJ_FLAG_HIDDEN) && !s_face)) return false;   // under the Watch face: its last frame
+    if (!s_sprite || !sprites_active() || (lv_obj_has_flag(s_sprite, LV_OBJ_FLAG_HIDDEN) && !s_face && !s_vcface)) return false;   // under the Watch face: its last frame
     const void *src = lv_image_get_src(s_sprite);
     if (!src || lv_image_src_get_type(src) != LV_IMAGE_SRC_VARIABLE) return false;
     const lv_image_dsc_t *d = (const lv_image_dsc_t *)src;
@@ -1299,7 +1414,7 @@ bool avatar_pal_colours(uint32_t *tl, uint32_t *tr, uint32_t *bot, int pct)
 // keep: how much light is left, of 256 (128 = half, the chat; the Alerts pane keeps more)
 bool avatar_pal_blur_keep(uint16_t *dst, int S, int keep)
 {
-    if (!dst || !s_sprite || !sprites_active() || (lv_obj_has_flag(s_sprite, LV_OBJ_FLAG_HIDDEN) && !s_face)) return false;
+    if (!dst || !s_sprite || !sprites_active() || (lv_obj_has_flag(s_sprite, LV_OBJ_FLAG_HIDDEN) && !s_face && !s_vcface)) return false;
     const void *src = lv_image_get_src(s_sprite);
     if (!src || lv_image_src_get_type(src) != LV_IMAGE_SRC_VARIABLE) return false;
     const lv_image_dsc_t *d = (const lv_image_dsc_t *)src;
@@ -1394,6 +1509,10 @@ void avatar_tap(int x, int y, bool on_pal)
 {
     bsp_display_lock(-1);
     lv_obj_t *pal = lv_obj_has_flag(s_sprite, LV_OBJ_FLAG_HIDDEN) ? NULL : s_sprite;
+    if (s_vcface && on_pal) {   // UI v2: the pal on screen is the face's (its own bounce)
+        vcface_bounce();
+        pal = NULL;
+    }
     if (pal && on_pal) {   // the pal bounces too
         lv_image_set_pivot(pal, lv_obj_get_width(pal) / 2, lv_obj_get_height(pal) * 9 / 10);   // squash onto its feet
         lv_anim_t a;

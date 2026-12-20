@@ -109,6 +109,8 @@ void ui_backdrop_free(ui_backdrop_t *b)
 bool ui_backdrop_set(ui_backdrop_t *b, uint32_t tl, uint32_t tr, uint32_t bot, size_t floor)
 {
     if (!b->box) return false;
+    // remembered (real use, 19 Dec: Messages worked out ~70k gradient pixels in the first frame of every open)
+    if (ui_backdrop_ready(b) && b->col[0] == tl && b->col[1] == tr && b->col[2] == bot) return true;
     if (!ui_backdrop_ready(b) && !music_bands_fit(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), ui_backdrop_bytes(b->w), floor)) return false;
     for (int i = 0; i < UI_BD_NBANDS; i++)
         if (!b->tile[i] && !(b->tile[i] = heap_caps_malloc((size_t)b->w * band_rows(i) * 2, MALLOC_CAP_SPIRAM))) {
@@ -123,6 +125,7 @@ bool ui_backdrop_set(ui_backdrop_t *b, uint32_t tl, uint32_t tr, uint32_t bot, s
                                                   .h = (uint32_t)rows, .stride = (uint32_t)b->w * 2 },
                                       .data_size = (uint32_t)(b->w * rows * 2), .data = (const uint8_t *)b->tile[i] };
     }
+    b->col[0] = tl; b->col[1] = tr; b->col[2] = bot;
     lv_obj_invalidate(b->box);
     if (b->more) lv_obj_invalidate(b->more);
     return true;

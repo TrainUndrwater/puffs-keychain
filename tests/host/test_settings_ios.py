@@ -32,7 +32,7 @@ class SettingsIosStyle(unittest.TestCase):
         s = self.s
         for name in ('"Connectivity"', '"Appearance"', '"Sound & voice"', '"Device"', '"Wi-Fi"', '"Mac"',
                      '"Brightness"', '"Dark mode"', '"Volume"', '"Boost"', '"Chime"', '"Voice"',
-                     '"Replies in chat"', '"Wake word"', '"Always on"'):
+                     '"Wake word"', '"Always on"'):
             self.assertIn(name, s)
         self.assertIn('ui_page_follow_back(s_set_scroll, &s_m_back);', s)
         self.assertIn('settings:sound', s)
@@ -54,7 +54,7 @@ class BatteryPage(unittest.TestCase):
     def test_page_and_reader(self):
         s = open(NAV).read()
         p = open(os.path.join(os.path.dirname(NAV), 'power.cpp')).read()
-        self.assertIn('MP_BATT, MP_COUNT', s)
+        self.assertIn('MP_BATT, MP_VOICE, MP_COUNT', s)   # Voice got its own page, 19 Dec
         self.assertIn('m_link(pg, LV_SYMBOL_BATTERY_FULL, "Battery", MP_BATT);', s)
         for t in ('"Voltage"', '"Charging stops at"', '"USB power"', '"Limit we set, not measured"', '"Charger chip"',
                   '"The battery has no thermometer"'):
@@ -66,3 +66,20 @@ class BatteryPage(unittest.TestCase):
         self.assertIn('s_det_want_until = esp_timer_get_time() + 3000000;', p)   # stops when Settings closes
         self.assertIn('ulTaskNotifyTake(pdTRUE, portMAX_DELAY);', p)
         self.assertIn('s_pmu.enableTemperatureMeasure();', p)
+
+
+class VoicePage(unittest.TestCase):
+    """Settings > Sound & voice > Voice is its own page (owner, 19 Dec 7:50 AM), and back goes to Sound."""
+
+    def test_row_opens_the_page_and_back_is_sound(self):
+        s = open(NAV).read()
+        cb = s[s.index("static void voice_cb(lv_event_t *e)"):]
+        cb = cb[:cb.index("\n}\n")]
+        self.assertIn("m_show_voice();", cb)
+        self.assertIn("static void m_show_voice(void) { m_show(MP_VOICE); }", s)
+        self.assertIn("s_mp_cur == MP_CHIME || s_mp_cur == MP_VOICE ? MP_SOUND : MP_HOME", s)
+
+    def test_old_switch_key_is_never_read(self):
+        v = open(os.path.join(os.path.dirname(NAV), "voices.c")).read()
+        self.assertNotIn("chatrep2", v)   # a saved value from the old switch just sits unused in NVS
+        self.assertNotIn('#include "nvs.h"', v)

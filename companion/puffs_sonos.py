@@ -393,6 +393,7 @@ ART_SIZES = {"220": (220, 0, 1.0), "176": (176, 0, 1.0), "140": (140, 0, 1.0), "
 # after a guest turned it all the way up). Every volume sent goes through vol_clamp right before
 # the speaker call. The local config's sonos_volume_max can lower it, never raise it.
 SONOS_VOL_MAX = 25
+QUEUE_ADD_TIMEOUT = 10.0   # s: AddURIToQueue, a streaming list (see _avt)
 ART_IDS_KEPT = 300   # picture ids remembered across bridge restarts (the chat's saved cards)
 BG_BLUR = 7   # box radius, 3 passes, at 156 px (owner, 11 Dec 12:33: "more blurry")
 
@@ -936,7 +937,10 @@ class Sonos:
 
     # ---- doing things
     def _avt(self, z: dict, action: str, args=None):
-        return self.soap(self.coordinator(z)["ip"], "AVTransport", action, [("InstanceID", 0)] + (args or []))
+        # AddURIToQueue on a streaming playlist takes the speaker a few seconds (it asks the service):
+        # the 2 s default gave up three times running (19 Dec 7:54 AM), so it gets QUEUE_ADD_TIMEOUT
+        t = QUEUE_ADD_TIMEOUT if action == "AddURIToQueue" else SOAP_TIMEOUT
+        return self.soap(self.coordinator(z)["ip"], "AVTransport", action, [("InstanceID", 0)] + (args or []), timeout=t)
 
     def current(self, z: dict) -> dict:
         """z as the speakers have it right now: groups change from the Sonos app at any time, and

@@ -160,7 +160,7 @@ class TallerThickerBars(unittest.TestCase):
             for ca, sa, r0, r1, _ in self.bars(span, True):
                 for x, y in self.corners(ca, sa, r0, r1):
                     if 233 - 65 <= x <= 233 + 65:                          # over the % and the badge
-                        self.assertLessEqual(y, 40.01, (span, x, y))
+                        self.assertLessEqual(y, self.d("V_ROW_Y") + 0.01, (span, x, y))   # the row's top (45 since 19 Dec)
                     self.assertLessEqual(math.hypot(x - 233, y - 233), 233.01)   # inside the glass
 
 
@@ -185,8 +185,9 @@ class Wiring(unittest.TestCase):
         m = src("main.c")
         self.assertIn("bool plugged_edge = p.ok && was_batt == 1 && !on_battery;", m)   # never at boot (-1)
         pop = body(m, "if (p.ok && plugged_edge) {", "}")
-        for call in ("avatar_bolt_pop();", "nav_bolt_pop(", 'ui_micro_buzz(HL_CLICK, false);'):
+        for call in ("avatar_bolt_pop();", "nav_bolt_pop("):
             self.assertIn(call, pop)
+        self.assertNotIn("ui_micro_buzz(HL_CLICK, false);", pop)   # Music up instead (19 Dec 3:41 PM, test_plug_buzz)
 
     def test_every_settings_switch_squishes(self):
         sw = body(src("nav.c"), "static lv_obj_t *m_switch(", "\n}\n")

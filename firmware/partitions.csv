@@ -1,8 +1,14 @@
 # Name,   Type, SubType, Offset,   Size,  Flags
 # 16 MB flash. Recordings go to the microSD card, not flash.
+# nvs and phy_init keep their old places, so settings survive the switch to two app slots.
 nvs,      data, nvs,     0x9000,   0x6000,
 phy_init, data, phy,     0xf000,   0x1000,
-factory,  app,  factory, 0x10000,  6M,
+# Two app slots for flashing over Wi-Fi (owner, 19 Dec; docs/OTA.md): the build runs from one,
+# the next one is written to the other. A build is ~2.8 MB. ota_0 sits where factory was, so a
+# USB flash still lands in the same place.
+ota_0,    app,  ota_0,   0x10000,  5M,
+ota_1,    app,  ota_1,   ,         5M,
+otadata,  data, ota,     ,         0x2000,
 # Wake word models (esp-sr packs and flashes srmodels.bin here).
 model,    data, spiffs,  ,         3M,
 # Crash record: read with idf.py coredump-info after a reset.

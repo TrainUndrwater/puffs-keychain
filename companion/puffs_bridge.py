@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import random
+import hashlib
 import hmac
 import datetime as dt
 import http.server
@@ -50,6 +51,8 @@ import puffs_tools  # noqa: E402  (vault, lists, drafts, calendar)
 import puffs_forecast  # noqa: E402  (Open-Meteo: current, 24 h, 5 days)
 import puffs_sonos  # noqa: E402  (the Music app: Sonos on the home network)
 import puffs_helpers  # noqa: E402  (voice servers and camera helper, each in its own sandbox)
+import puffs_ota_relay  # noqa: E402  (flashing over Wi-Fi for tools on this Mac)
+import puffs_ble  # noqa: E402  (Bluetooth nudges a resting keychain, carried by PuffsBar)
 from puffs_sync import log  # noqa: E402
 
 BRIDGE_DEFAULTS = {
@@ -177,11 +180,10 @@ TOOLS_STYLE = (
     "note only if the snippets aren't enough. Conversations/ are past keychain chats, often the "
     "kids playing: never facts about the user. Keep lasting facts the user tells you with "
     "remember, without saying so; when they say 'forget that', call forget and answer in a few "
-    "words. When the user asks you to make something (a note, summary, brief, comparison, plan, "
-    "document) or to research, compare or file things, call start_job straight away, before "
-    "reading anything: the Mac does it properly in the background. Don't do that work yourself in "
-    "this turn; say one short line like 'On it, I'll let you know when "
-    "it's ready.' Never call a tool you don't need, and never make a draft nobody asked for."
+    "words. When the user asks for a summary, plan, comparison or some research, do it now, in "
+    "this turn: look up only what you need (a search or two at most), then answer in a few short "
+    "sentences that fit a small round screen, the key point first. If they want it kept, save it "
+    "as a note. Never call a tool you don't need, and never make a draft nobody asked for."
 )
 # The API brain answers in a fixed shape the keychain understands.
 # "what do you remember about me", "what do you know about me"
@@ -397,6 +399,8 @@ def content_length(headers, limit: int) -> int | None:
     return n if n <= limit else None
 
 
+SCREEN_PASS: dict = {}   # armed by tools/screen_pass.py, told to the keychain once in its /batlog answer
+
 BOARD_IP_FILE = Path("~/.config/puffs/board_ip").expanduser()
 # Voices the keychain can pick from (Settings > Voices, up to 6). Each is a
 # Chatterbox voice: Juniper is the model's own, the others copy a short clip in
@@ -430,6 +434,8 @@ def set_voice(v: str) -> None:
     tmp.write_text(json.dumps({"voice": v}))
     tmp.replace(VOICE_FILE)
 _board_ip = ""
+
+
 _board_seen = 0.0   # when the keychain last checked in (time.time())
 
 
@@ -474,6 +480,59 @@ def test_mock_mode() -> str:
     return ""
 
 
+def prefetch(gen):
+    """Run a reply generator in the background and hand its items over as they come, so a
+    slow first item (Claude's first sentence) is worked on while something else plays."""
+    import queue
+    q: queue.Queue = queue.Queue()
+    END = object()
+
+    def run():
+        try:
+            for item in gen:
+                q.put(item)
+        except BaseException as e:   # raised again where the items are read
+            q.put(e)
+        q.put(END)
+
+    def items():
+        while True:
+            item = q.get()
+            if item is END:
+                return
+            if isinstance(item, BaseException):
+                raise item
+            yield item
+
+    threading.Thread(target=run, daemon=True).start()   # now, not at the first read
+    return items()
+
+
+# The short label a long job shows on the keychain's "working" chip (Voice chat beta, owner
+# 19 Dec: "do it all"), by tool: the API's own tools and Claude Code's. None: no label (the chip
+# says "Working on it").
+JOB_LABELS = {
+    "mail_search": "Searching mail", "mail_read": "Reading mail",
+    "draft_email": "Writing your draft", "draft_read": "Checking your drafts",
+    "calendar": "Checking your calendar",
+    "web_search": "Searching the web", "web_fetch": "Reading the web",
+    "vault_search": "Searching your notes", "vault_read": "Reading your notes",
+    "list_read": "Checking your lists", "list_add": "Adding to your list",
+    "music": "Talking to your speakers",
+    "handoff_to_desktop": "Handing off to your Mac",
+    # Claude Code (the claude-code brain)
+    "Read": "Reading your notes", "Grep": "Searching your notes", "Glob": "Searching your notes",
+    "WebSearch": "Searching the web", "WebFetch": "Reading the web",
+}
+
+
+def job_label(tool) -> str | None:
+    name = str(tool or "")
+    if name.startswith("mcp__"):   # an MCP tool: its own name, e.g. mcp__gmail__search -> "search"
+        name = name.rsplit("__", 1)[-1]
+    return JOB_LABELS.get(name)
+
+
 def test_mock_stream(question: str):
     """Made-up replies in the same shape as Brain.ask_stream."""
     mode = test_mock_mode()
@@ -481,6 +540,7 @@ def test_mock_stream(question: str):
         time.sleep(TEST_MOCK["slow"])
     if mode == "filler":
         yield "pose", "working"
+        yield "job", "Searching the web"
         yield "filler", "Looking that up."
         time.sleep(1.0)
     yield "result", {"state": "idle", "show": "Test reply", "done": True, "tone": "neutral"}
@@ -578,6 +638,19 @@ WEATHER_REAL = re.compile(
     r"forecast|temperature|how (hot|cold|warm)|what('s| is) the weather|weather (in|for|at))\b", re.I)
 
 
+# A weather ask that wants more than "now and today" (owner, 19 Dec): Claude still answers
+# these, after Puffs has already said today's line as the card appears
+WEATHER_MORE = re.compile(
+    r"\b(tomorrow|tonight|weekend|week|later|afternoon|evening|morning|next|monday|tuesday|wednesday|"
+    r"thursday|friday|saturday|sunday|umbrella|jacket|coat|wear|should|will it|going to|gonna|when|why|"
+    r"how long|outside|walk|run|bike|play)\b", re.I)
+
+
+def weather_plain(text: str) -> bool:
+    """"What's the weather?", "weather today": the card and today's line say it all, no Claude."""
+    return weather_ask(text) and not WEATHER_MORE.search(text)
+
+
 def weather_ask(question: str) -> bool:
     """A question about real weather (the card and the forecast), not chit-chat about it."""
     if not WEATHER_WORDS.search(question or ""):
@@ -627,7 +700,9 @@ class Weather:
                 self.failed = False
                 self.current = {k: w[k] for k in ("kind", "text", "spoken", "claude")}
                 self.card = w["card"]
+                self.say = w["say"]
                 self.checked = time.time()
+            threading.Thread(target=self.premake, daemon=True).start()
             return self.current
         cmd = self.cfg.get("weather_cmd") or ""
         if not cmd:
@@ -654,6 +729,32 @@ class Weather:
             self.checked = time.time()
         return self.current
 
+    def premake(self) -> None:
+        """Make today's line in Puffs' voice now, when the forecast arrives, so a weather
+        question can start talking the moment its card is sent (owner, 19 Dec). Made again
+        only when the line or the voice changes."""
+        text, voice = getattr(self, "say", None), current_voice()
+        if not text or getattr(self, "said", (None, None, b""))[:2] == (text, voice):
+            return
+        try:
+            t = time.time()
+            pcm = synthesize_pcm(self.cfg, text)
+            self.said = (text, voice, pcm)
+            log(f"weather: today's line made ahead in {time.time() - t:.1f}s ({last_voice_source})")
+        except Exception as e:
+            log(f"weather: line not made ahead ({e.__class__.__name__})")
+
+    def narration(self) -> tuple[str, bytes | None] | None:
+        """Today's line and, when it's ready in the current voice, its audio."""
+        text = getattr(self, "say", None)
+        if not text or self.failed:
+            return None
+        made = getattr(self, "said", None)
+        if made and made[:2] == (text, current_voice()):
+            return text, made[2]
+        threading.Thread(target=self.premake, daemon=True).start()   # ready next time
+        return text, None
+
     def get(self) -> dict | None:
         """Cached weather; refreshes in the background when it's stale."""
         stale = time.time() - self.checked > self.cfg.get("weather_minutes", 30) * 60
@@ -674,7 +775,9 @@ class Weather:
         if self.failed or not getattr(self, "raw", None):
             return None if self.failed else self.card
         try:   # made now, so the hours start at this hour even from a cached forecast
-            return puffs_forecast.build(self.raw, self.loc["city"], puffs_forecast.local_now(self.loc["timezone"]))["card"]
+            w = puffs_forecast.build(self.raw, self.loc["city"], puffs_forecast.local_now(self.loc["timezone"]))
+            self.say = w["say"]
+            return w["card"]
         except Exception:
             return self.card
 
@@ -708,7 +811,8 @@ class Weather:
                 return ""
             return (f" Local weather (Open-Meteo): {w['claude']} When the user asks about the weather, answer "
                     "in ONE short spoken sentence, like \"44 and light rain, drying out tomorrow\": the keychain "
-                    "shows a weather card with the hourly and 5-day details, so don't list them.")
+                    "shows a weather card with today's high and low and the next 3 days, so don't list them. When the "
+                    "question says Puffs already said today's line, don't repeat it.")
         w = self.get()
         return f" Current local weather (from Apple Weather on the user's Mac): {w['spoken']}." if w else ""
 
@@ -764,6 +868,17 @@ class Brain:
 
     def ask(self, text: str) -> str:
         return " ".join(v for k, v in self.ask_stream(text) if k == "say").strip()
+
+    def note_exchange(self, question: str, answer: str) -> None:
+        """A turn answered on the Mac without Claude (today's weather): kept in the history,
+        so "and tomorrow?" next still knows what was asked."""
+        if self._fresh():
+            self.session_id, self.history = None, []
+        self.last = time.time()
+        if self.history and self.history[-1].get("role") == "user":
+            return   # never two user turns in a row
+        self.history.append({"role": "user", "content": question})
+        self.history.append({"role": "assistant", "content": [{"type": "text", "text": answer}]})
 
     def ask_stream(self, text: str):
         """Yields ("result", {state, show, done}) once, and ("say", sentence)
@@ -851,9 +966,13 @@ class Brain:
                     continue
                 if ev.get("type") == "assistant" and not working:
                     blocks = (ev.get("message") or {}).get("content") or []
-                    if any(b.get("type") == "tool_use" for b in blocks if isinstance(b, dict)):
+                    uses = [b for b in blocks if isinstance(b, dict) and b.get("type") == "tool_use"]
+                    if uses:
                         working = True
                         yield "pose", "working"
+                        label = job_label(uses[0].get("name"))
+                        if label:
+                            yield "job", label   # the keychain's "working" chip says what it's doing
                 elif ev.get("type") == "result":
                     answer = (ev.get("result") or "").strip()
                     self.session_id = ev.get("session_id") or self.session_id
@@ -1054,6 +1173,9 @@ class Brain:
                         continue
                     if event.type == "content_block_start" and "tool_use" in event.content_block.type:
                         yield "pose", "working"   # reading notes, searching the web...
+                        label = job_label(getattr(event.content_block, "name", ""))
+                        if label:
+                            yield "job", label   # the keychain's "working" chip says what it's doing
                         line = self.SLOW_TOOLS.get(getattr(event.content_block, "name", ""))
                         if line and not st["said"] and not checking:
                             checking = True
@@ -1573,6 +1695,27 @@ def status_payload(jobs: Jobs, extras: dict | None = None) -> dict:
     return out
 
 
+STATUS_HOLD_MAX_S = 55      # the keychain waits this plus a margin; well under the signature's 120 s
+STATUS_HOLD_STEP_S = 0.5    # how often a held /status looks again (Mac side only: no radio)
+
+
+def hold_seconds(query: dict) -> int:
+    """?wait=N on GET /status: hold the answer up to N seconds (0 = answer now, as before)."""
+    try:
+        return max(0, min(int((query.get("wait") or ["0"])[0]), STATUS_HOLD_MAX_S))
+    except ValueError:
+        return 0
+
+
+def status_key(payload: dict) -> str:
+    """What the keychain shows from /status, as a short key: a held answer goes out when it
+    changes. A running job's seconds tick every second and the keychain doesn't show them,
+    so they're left out (else every hold would end at once)."""
+    shown = {k: v for k, v in payload.items() if k not in ("v", "held")}
+    shown["tasks"] = [t.get("name") for t in payload.get("tasks") or []]
+    return hashlib.sha256(json.dumps(shown, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
 def device_text_dict(d: dict | None) -> dict | None:
     return {k: device_text(v) if isinstance(v, str) else v for k, v in d.items()} if d else None
 
@@ -1713,6 +1856,14 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if path == "/test/heard" and self.client_address[0] in ("127.0.0.1", "::1"):
                 return self._reply(200, json.dumps({"mode": test_mock_mode(), "heard": TEST_HEARD[-50:]}).encode(),
                                    "application/json")
+            if path == "/api/ota-relay":   # Mac tools only: the staged build and the keychain's reports
+                code, body = puffs_ota_relay.status(self.client_address[0], self.path, self.headers, cfg["token"])
+                return self._reply(code, json.dumps(body).encode(), "application/json")
+            if path == "/ble/next":   # PuffsBar only (this Mac): signed nudges to carry over Bluetooth
+                if self.client_address[0] not in ("127.0.0.1", "::1"):
+                    return self._reply(403, b"this Mac only")
+                code, body = puffs_ble.take(urllib.parse.parse_qs(query))
+                return self._reply(code, json.dumps(body).encode(), "application/json")
             if path == "/health" and self.client_address[0] in ("127.0.0.1", "::1"):   # bridge.sh, the single-instance check
                 return self._reply(200, json.dumps({"ok": True, "pid": os.getpid(),
                                                     "up_s": round(time.time() - STARTED),
@@ -1721,7 +1872,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                                                     "keychain_s": round(time.time() - _board_seen) if _board_seen else -1,
                                                     "features": features(cfg, watcher, sonos, cameras)}).encode(),
                                    "application/json")
-            if path not in ("/status", "/partial", "/voices", "/watch", "/watch/say") + MUSIC_GET + CAMERA_GET:
+            if path not in ("/status", "/partial", "/voices", "/watch", "/watch/say", "/ota/image") + MUSIC_GET + CAMERA_GET:
                 return self._reply(404, b"not found")
             if not self._authorized():
                 return self._reply(401, b"bad token")
@@ -1731,20 +1882,48 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 return self._watch("GET", path, urllib.parse.parse_qs(query))
             if path.startswith("/camera"):
                 return self._camera(path, urllib.parse.parse_qs(query))
+            if path == "/ota/image":   # the keychain fetches a staged build in pieces (puffs_ota_relay.py)
+                code, data = puffs_ota_relay.chunk(urllib.parse.parse_qs(query))
+                return self._reply(code, data, "application/octet-stream")
             if path == "/voices":
                 body = {"current": current_voice(), "voices": [{"id": i, "name": n} for i, n, _ in VOICES]}
                 return self._reply(200, json.dumps(body).encode(), "application/json")
             if path == "/partial":   # live caption of the question being asked
                 sid = urllib.parse.parse_qs(query).get("s", [""])[0]
                 return self._reply(200, tail_caption(device_text(live.text(sid))).encode())
-            extras = {"suggestion": device_text(todays_suggestion(cfg))}
-            if weather:
-                extras["weather"] = weather.for_device()
-            self._reply(200, json.dumps(status_payload(jobs, extras)).encode(), "application/json")
+            def build() -> dict:
+                extras = {"suggestion": device_text(todays_suggestion(cfg))}
+                if puffs_ota_relay.offer():   # a staged build for the keychain to fetch (it can't be sent to it)
+                    extras["ota"] = puffs_ota_relay.offer()
+                if cameras is not None:   # the newest camera event, fresh: the Mac's poke can't reach the keychain
+                    p = cameras.pending()
+                    if p.get("id") and p.get("age_s", 999) <= 60:
+                        extras["camera"] = p["id"]
+                if weather:
+                    extras["weather"] = weather.for_device()
+                return status_payload(jobs, extras)
+            # The Mac speaks up (owner, 19 Dec: option 4): with ?wait=N&v=<key> the answer is held until
+            # something the keychain shows changes, or N seconds pass, so a resting keychain asks about
+            # once a minute instead of every 5 to 20 s, and hears of a camera event within a second.
+            q = urllib.parse.parse_qs(query)
+            wait = hold_seconds(q)
+            body = build()
+            if wait:
+                seen, until = (q.get("v") or [""])[0][:16], time.time() + wait
+                while status_key(body) == seen and time.time() < until:
+                    time.sleep(STATUS_HOLD_STEP_S)
+                    body = build()
+                body["held"] = True
+            body["v"] = status_key(body)
+            self._reply(200, json.dumps(body).encode(), "application/json")
 
         def do_POST(self):
             if self.path == "/task":
                 return self._task()
+            if self.path.partition("?")[0] == "/api/ota-relay":   # Mac tools only (puffs_ota_relay.py)
+                code, body = puffs_ota_relay.stage(self.client_address[0], self.path, self.headers, self.rfile, cfg["token"])
+                log(f"ota relay: {code}" + (f", {body['bytes'] // 1024} KB staged for the keychain" if "bytes" in body else ""))
+                return self._reply(code, json.dumps(body).encode(), "application/json")
             if self.path == "/test/mock" and self.client_address[0] in ("127.0.0.1", "::1"):
                 try:
                     req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0) or 0)) or b"{}")
@@ -1757,6 +1936,31 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     TEST_HEARD.clear()
                 log(f"test mode: {TEST_MOCK['mode'] or 'off'}" + (f", {TEST_MOCK['slow']:.0f}s slow" if TEST_MOCK["slow"] else ""))
                 return self._reply(200, b"{}", "application/json")
+            if self.path == "/api/screen-pass" and self.client_address[0] in ("127.0.0.1", "::1"):   # tools/screen_pass.py
+                SCREEN_PASS["armed"] = True
+                log("screen pass: armed, told at the keychain's next battery.log push")
+                return self._reply(200, b"{}", "application/json")
+            if self.path == "/batlog":   # the keychain: its newest battery.log lines (puffs_sync.append_battery_log)
+                if not self._authorized():
+                    return self._reply(401, b"bad token")
+                n = content_length(self.headers, 16384)
+                if not n or n < 0:
+                    return self._reply(400, b"no lines")
+                ok = puffs_sync.append_battery_log(self.rfile.read(n))
+                if not ok:
+                    return self._reply(400, b"not lines")
+                go = SCREEN_PASS.pop("armed", False)   # once (firmware/main/screen_pass.c)
+                if go:
+                    log("screen pass: sent to the keychain")
+                return self._reply(200, b"ok selftest" if go else b"ok")
+            if self.path == "/ota/report":   # the keychain: how fetching a staged build went
+                if not self._authorized():
+                    return self._reply(401, b"bad token")
+                n = content_length(self.headers, 4096)
+                code, data = puffs_ota_relay.report(self.rfile.read(n) if n and n > 0 else b"")
+                r = puffs_ota_relay._reports[-1] if code == 200 and puffs_ota_relay._reports else {}
+                log(f"ota: keychain {r.get('state', '?')}" + (f" ({r['why']})" if r.get("why") else ""))
+                return self._reply(code, data, "application/json")
             if self.path.startswith("/watch/"):
                 if not self._authorized():
                     return self._reply(401, b"bad token")
@@ -2144,7 +2348,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 part = payload[i:i + 0xFFFFFF]
                 self._chunk(kind + len(part).to_bytes(3, "little") + part)
 
-        def _say(self, sentence: str, tone: str | None = None, shown: str | None = None, audio_only: bool = False):
+        def _say(self, sentence: str, tone: str | None = None, shown: str | None = None, audio_only: bool = False,
+                 pcm: bytes | None = None):
             """One spoken sentence: W = its text and how long it plays (so the
             keychain can type it out in step), then A = the audio itself,
             which plays on the keychain's own speaker."""
@@ -2154,8 +2359,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 self._frame(b"W", f"{ms}\t{device_text(shown)}".encode()[:400])
                 return
             t = time.time()
-            pcm = synthesize_pcm(cfg, sentence, tone)
-            pcm += bytes(2 * 16 * random.randint(*GAP_MS))   # a short, slightly varied pause after it
+            pcm = (pcm or synthesize_pcm(cfg, sentence, tone)) + bytes(2 * 16 * random.randint(*GAP_MS))   # a short, slightly varied pause after it
             ms = len(pcm) // 32   # 16 kHz, 16-bit mono
             t_made = time.time()
             if not audio_only:
@@ -2197,6 +2401,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             self.end_headers()
             self.close_connection = True
             weather_card_sent = False
+            narr = None   # today's weather line, said as the card appears (owner, 19 Dec)
             if question:
                 # the echo: what the Mac heard, on screen before Claude answers
                 self._frame(b"T", echo_line(question).encode())
@@ -2208,6 +2413,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                         self._frame(b"F", json.dumps(card, ensure_ascii=False).encode())
                         log(f"weather card: {card['temp']}°, {card['cond']}")
                         weather_card_sent = True
+                        narr = None if place_w else weather.narration()
 
             if not question:   # only noise, no words: close quietly (owner, 9 Dec)
                 log("nothing said: no reply")
@@ -2251,11 +2457,28 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                         if not fast:
                             log(f"alert {about}: {question} -> {quick}")
                         parts = iter([("say", quick)])
+                    elif narr and weather_plain(question):   # the card and today's line answer it: no Claude
+                        parts = iter([("result", {"state": "weather", "show": narr[0], "done": True})])
                     else:
+                        if narr:
+                            said += f" (Puffs already said out loud as the weather card appeared: \"{narr[0]}\")"
                         parts = brain.ask_stream(said) if question else iter([("say", "Sorry, I didn't catch that.")])
+                        if narr:   # Claude starts thinking while today's line plays
+                            parts = prefetch(parts)
+                if narr and not getattr(self, "_gone", False):
+                    spoken.append(narr[0])
+                    shown_all.append(narr[0])
+                    self._say(narr[0], shown=narr[0], pcm=narr[1])
+                    log(f"weather line spoken {time.time() - t0:.1f}s after the ask "
+                        f"({'made ahead' if narr[1] else 'made now'}, card sent at the same moment)")
+                    first = False
                 for kind, value in parts:
                     if kind == "pose":   # Claude is doing work, not talking: laptop pose
                         self._frame(b"P", str(value).encode())
+                        continue
+                    if kind == "job":   # what that work is ("Searching mail"): a frame of its own, so a
+                        # keychain without it skips it and keeps its "working" pose (frame J)
+                        self._frame(b"J", str(value).encode()[:39])
                         continue
                     if kind == "note":   # test mode: a quiet note in the chat
                         self._frame(b"N", str(value).encode())
@@ -2339,6 +2562,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 self._frame(b"N", b"Saved to memory")   # quiet: a small note in the chat, no sound
                 log(f"memory: saved {len(tools.saved_now)} ({'; '.join(tools.saved_now)[:120]})")
             answer = " ".join(spoken)
+            if narr and weather_plain(question) and not test_mock_mode() and not getattr(self, "_silent", False):
+                brain.note_exchange(question, answer)
             on_screen = "".join(x if x.startswith("\n") or i == 0 else " " + x for i, x in enumerate(shown_all)).strip()
             self._frame(b"Z", (device_text(on_screen or answer) or "")[:300].encode())   # for the chat screen
             log(f"claude: {answer}  ({time.time() - t0:.1f}s)")
@@ -2526,7 +2751,12 @@ def main(argv=None) -> int:
             tools.sonos = sonos   # the music tool
         log("music: looking for Sonos speakers on the home network")
     jobs = Jobs()
-    jobs.on_done = lambda name: log_activity(cfg, f"Mac job: {name}", "done")
+
+    def job_done(name: str) -> None:
+        log_activity(cfg, f"Mac job: {name}", "done")
+        puffs_ble.nudge("done")   # a resting keychain hears it over Bluetooth (docs/BLE.md)
+    jobs.on_done = job_done
+    puffs_ble.start(cfg.get("token") or "")
     # bind_host: "0.0.0.0" listens on every network; set it to the Mac's LAN IP
     # in config.json to keep the bridge off other networks (VPN, hotspot)
     if not allow_icloud_downloads() and sys.platform == "darwin":

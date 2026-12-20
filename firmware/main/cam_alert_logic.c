@@ -55,3 +55,15 @@ cam_pending_t cam_alert_pending(bool awake, bool on_battery, bool wake_asked, in
     // asked to wake and it didn't: the card only (on battery: still shows if you wake it soon)
     return on_battery && age_ms <= CAM_ALERT_LATE_MS ? CAM_WAIT : CAM_DROP;
 }
+
+bool camplay_idle_release_due(bool clip_on, long long idle_ms)
+{
+    return !clip_on && idle_ms >= CAMPLAY_IDLE_MS;
+}
+
+const char *camcard_ready_word(float shown, bool hidden)
+{
+    if (hidden || shown <= 0.0f) return "ready before Messages showed";
+    if (shown < 1.0f) return "Messages sliding in (the card may have been dark)";
+    return "Messages already open (the card was dark till now)";
+}

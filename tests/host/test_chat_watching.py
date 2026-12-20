@@ -32,8 +32,8 @@ class OldScreensGone(unittest.TestCase):
 class AlertsInChat(unittest.TestCase):
     def test_badge_opens_messages(self):
         # since 11 Dec 8:13 the badge opens the alert stack; a card opens Messages (test_alert_stack)
-        self.assertIn("static void badge_cb(lv_event_t *e) { (void)e; if (!nav_last_was_drag()) open_alert_stack(); }", WATCH)
-        self.assertIn("nav_chat_show();", body(WATCH, "static void open_alert(const char *id)"))
+        self.assertNotIn("badge_cb", WATCH)   # the badge has no tap (owner, 19 Dec 2:29 PM)
+        self.assertIn("nav_chat_show();", body(WATCH, "static void open_alert_messages(const char *id)"))
 
     def test_alert_is_a_puffs_message_with_no_and_yes(self):
         a = body(NAV, "bool nav_chat_alert3(")

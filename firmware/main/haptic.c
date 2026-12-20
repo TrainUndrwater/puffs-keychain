@@ -1,5 +1,6 @@
 // haptic.c: the DA7280 on its own I2C bus (see haptic.h). Patterns are streamed in DRO mode:
 // the task writes each step's level to OVERRIDE_VAL and waits its time.
+#include "esp_attr.h"   // EXT_RAM_BSS_ATTR
 #include "haptic.h"
 #include <string.h>
 #include <stdarg.h>
@@ -105,7 +106,7 @@ static uint32_t s_wm_hash[WM_MAX];
 static uint16_t s_wm_ms[WM_MAX];
 static void wm_load(void)
 {
-    static hl_seq_t seqs[WM_MAX];   // 4 KB: not on the stack
+    EXT_RAM_BSS_ATTR static hl_seq_t seqs[WM_MAX];   // 4 KB: not on the stack, and in PSRAM (19 Dec: internal RAM)
     int8_t ids[WM_MAX];
     int n = 0;
     for (int i = 0; i < hl_preset_count() && n < WM_MAX; i++) {
@@ -378,7 +379,7 @@ static void hx_wait_us(int us)
 static int s_hx_brakes, s_hx_cl;   // for the log line: brakes played, of them closed-loop
 static void play_events(const hx_pattern_t *p)
 {
-    static hx_seg_t seg[HX_SEG_MAX];   // the haptic task only
+    EXT_RAM_BSS_ATTR static hx_seg_t seg[HX_SEG_MAX];   // the haptic task only (PSRAM)
     int res_hz = per_hz(s_res_per);
     int n = hx_render(p, res_hz, seg, HX_SEG_MAX);
     if (n <= 0) { ESP_LOGW(TAG, "%s not played: %s", p->name, hx_check(p) ? hx_check(p) : "too many segments"); return; }
@@ -469,7 +470,7 @@ static void play(const haptic_pattern_t *p)
 #define LAB_SLOTS 6
 #define LAB_SLOT(k) (-10 - (k))
 #define IS_LAB(id)  ((id) <= -10 && (id) > -10 - LAB_SLOTS)
-static hl_seq_t s_lab[LAB_SLOTS];
+EXT_RAM_BSS_ATTR static hl_seq_t s_lab[LAB_SLOTS];   // PSRAM (19 Dec: internal RAM)
 static char s_lab_name[LAB_SLOTS][24];
 static int s_lab_next;
 static portMUX_TYPE s_lab_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -569,7 +570,7 @@ void haptic_play_seq(const hl_seq_t *q, const char *name)
 #define HX_ID(k)    (-40 - (k))
 #define IS_HX(id)   ((id) <= -40 && (id) > -40 - HX_SLOTS)
 static hx_pattern_t s_hx_p[HX_SLOTS];
-static hx_event_t s_hx_ev[HX_SLOTS][HX_EV_MAX];
+EXT_RAM_BSS_ATTR static hx_event_t s_hx_ev[HX_SLOTS][HX_EV_MAX];   // PSRAM
 static char s_hx_name[HX_SLOTS][24];
 static int s_hx_next;
 bool haptic_play_events(const hx_pattern_t *p)

@@ -10,10 +10,18 @@ class NoCardScanWhileScrolling(unittest.TestCase):
     def test(self):
         t = NAV[NAV.index("static void settings_tick(void)"):]
         t = t[:t.index("\n}\n")]
-        self.assertEqual(t.count("storage_count_inbox()"), 1)
-        self.assertIn("else if (still && (card_n < 0 || now - card_at > 30000)) {", t)
-        self.assertIn("!lv_anim_get(s_set_scroll, NULL)", t)
-        self.assertIn("LV_INDEV_STATE_PRESSED", t)
+        # 19 Dec screen pass (Settings' first frame 0.5 s): never under the display lock any more
+        self.assertNotIn("storage_count_inbox()", t)
+        self.assertIn("int card_n = s_card_n;", t)
+        poll = NAV[NAV.index("void nav_card_count_poll(int64_t now_ms)"):]
+        poll = poll[:poll.index("\n}\n")]
+        self.assertIn("s_card_n = storage_count_inbox();", poll)
+        self.assertIn("now_ms - at > 30000", poll)
+        m = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "main.c").read_text()
+        self.assertIn("nav_card_count_poll(now_ms());", m)
+        h = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "nav.h").read_text()
+        decl = h.index("void nav_card_count_poll(int64_t now_ms);")
+        self.assertLess(decl, h.index("#if CONFIG_PUFFS_TEST_HOOKS"))   # every build, not only test builds
 
 
 

@@ -118,7 +118,8 @@ class ChatNeverBlack(unittest.TestCase):
 
     def test_no_pal_picture_uses_last_or_default_colours(self):
         import re
-        self.assertIn("if (fresh) { s_chat_col[0] = tl;", self.BODY)
+        self.assertIn("if (fresh && !(s_chat_col_pal && col_near(", self.BODY)   # (near colours kept, 19 Dec)
+        self.assertIn("s_chat_col[0] = tl; s_chat_col[1] = tr; s_chat_col[2] = bot; s_chat_col_pal = true;", self.BODY)
         for name in ("CHAT_BACK_DEF_TL", "CHAT_BACK_DEF_TR", "CHAT_BACK_DEF_B"):
             v = int(re.search(r"#define %s\s+0x([0-9A-Fa-f]{6})" % name, NAV).group(1), 16)
             self.assertGreater((v >> 16) + ((v >> 8) & 255) + (v & 255), 90, name)   # a colour, not black

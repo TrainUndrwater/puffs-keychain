@@ -58,6 +58,23 @@ class WatchAlerts(unittest.TestCase):
         uc = (ROOT / "firmware/main/ui_cache.c").read_text()
         self.assertIn("lv_obj_has_flag(host, LV_OBJ_FLAG_OVERFLOW_VISIBLE) ? lv_obj_get_ext_draw_size(host) : 0", uc)
 
+    def test_every_box_above_the_tile_has_the_margin(self):
+        # photo, 19 Dec 7:24 AM: still cut at the top after the card got its margin. LVGL clips
+        # children to the parent's area + ext draw size even with OVERFLOW_VISIBLE, so walk the
+        # tile's parents in alert_card (tile -> c -> slot) and require the margin on each box.
+        card = body(WATCH, "static void alert_card(")
+        parent = dict(re.findall(r"lv_obj_t \*(\w+) = box\((\w+),", card))
+        self.assertEqual(parent.get("tile"), "c")
+        chain, o = [], parent["tile"]
+        while o in parent:
+            chain.append(o)
+            o = parent[o]
+        self.assertEqual(chain, ["c", "slot"])   # then the list, which the slot's top margin keeps it inside
+        for box in chain:
+            self.assertIn(f"lv_obj_add_event_cb({box}, aw_ext_cb, LV_EVENT_REFR_EXT_DRAW_SIZE, NULL);", card)
+            self.assertIn(f"lv_obj_refresh_ext_draw_size({box});", card)
+        self.assertIn("lv_obj_set_style_margin_top(slot, AW_TILE_UP, 0);", card)
+
     def test_no_corner_clip_on_the_still(self):   # the Mac bakes its corners in the card fill
         card = body(WATCH, "static void alert_card(")
         self.assertNotIn("clip_corner", card)

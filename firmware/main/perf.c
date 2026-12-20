@@ -1,5 +1,7 @@
 #include "perf.h"
 #include "perf_logic.h"
+#include "use_log.h"
+#include "screen_pass.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -63,7 +65,16 @@ void perf_note(const char *fmt, ...)
         ESP_LOGI(TAG, "%.*s", n > 400 ? 400 : n, s_line);
 #endif
     }
+    // the camera player's lines also go to battery.log (no serial in real use; 19 Dec): copied out under the lock
+    char keep[200];
+    bool to_log = n > 0 && perf_line_to_batlog(s_line);
+    if (to_log) snprintf(keep, sizeof(keep), "%s", s_line);
+    // the screen pass's meter lines, made short (screen_pass.c)
+    char st[112];
+    bool st_log = !to_log && n > 0 && screen_pass_running() && perf_meter_compact(s_line, st, sizeof(st));
     xSemaphoreGive(s_mux);
+    if (to_log) use_log("perf %s", keep);
+    if (st_log) use_log("%s", st);
 }
 
 char *perf_take(bool clear)

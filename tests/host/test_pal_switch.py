@@ -36,8 +36,9 @@ class NoRestart(unittest.TestCase):
         for s in ("lv_image_set_src(s_img, NULL);", "idle_cache_drop();", "heap_caps_free(s_buf[i]);",
                   "heap_caps_free(s_span[i]);", "heap_caps_free(s_talk_still[i]);", "heap_caps_free(s_stage);",
                   "s_talk_still_dir[0] = 0;", "lv_obj_set_size(s_img, s_w, s_h);",
-                  "lv_obj_align(s_img, LV_ALIGN_BOTTOM_MID, pal_dx(), pal_dy());"):
+                  "pal_place();"):
             self.assertIn(s, b)
+        self.assertIn("if (s_h == 380) lv_obj_align(s_img, LV_ALIGN_BOTTOM_MID, pal_dx(), pal_dy());", S)
         # frees come before the new frames are taken
         self.assertLess(b.index("heap_caps_free(s_buf[i]);"), b.index("heap_caps_calloc(1, (size_t)nw * nh * 2"))
         # the picture lets go of the old buffers under the display lock before they're freed
@@ -76,7 +77,7 @@ class TapToPick(unittest.TestCase):
     def test_middle_tap_picks(self):
         for moved in (0, 5, -12, 23):
             self.assertEqual(self.tap(moved, 233, 224), 0)
-            self.assertEqual(self.tap(moved, 233 + 150, 100), 0)
+            self.assertEqual(self.tap(moved, 233 + 135, 100), 0)   # the 270 px pal's top-right corner (19 Dec)
 
     def test_side_tap_centres_first(self):
         self.assertEqual(self.tap(0, 440, 224), 1)

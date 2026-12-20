@@ -1,5 +1,6 @@
 // sprites.c: Hi-fi character sprites, streamed from the microSD card.
 // (the header, sprites.h, describes how it is used)
+#include "haptic.h"
 #include "esp_system.h"
 #include <fcntl.h>
 #include "nvs.h"
@@ -21,9 +22,12 @@
 #include "bsp/esp-bsp.h"
 #include "storage.h"
 #include "pals_logic.h"
+#include "ui_status.h"   // UI_HOME_*: the status row and the pal under it
 #include "watch.h"
 #include "nav.h"
 #include "micro_anim.h"
+#include "voicechat.h"
+#include "perf.h"
 
 static const char *TAG = "sprites";
 // Card reads go through a small internal DMA buffer (multi-sector reads).
@@ -46,7 +50,7 @@ static lv_obj_t *s_img, *s_mirror[2];
 static volatile sprite_state_t s_want = SPR_IDLE;
 static volatile bool s_paused;
 static volatile bool s_close_req, s_closed;   // a pal folder is about to be swapped
-static volatile uint8_t s_hold;   // UI motion in progress (bit per reason)
+static volatile uint16_t s_hold;   // UI motion in progress (bit per reason; 256: Voice chat beta)
 static bool s_active;
 static uint16_t s_w, s_h;
 static uint8_t *s_buf[2];               // double buffer in PSRAM
@@ -262,7 +266,7 @@ static void bottom_clean(int slot, uint16_t w, uint16_t h)
 }
 
 static volatile int64_t s_hold_since;
-void sprites_hold(uint8_t bit, bool on)
+void sprites_hold(uint16_t bit, bool on)
 {
     // every set restarts the clock: a drag re-sets its hold on each move, and
     // a slide hold set while a cover hold is already on must not count from
@@ -345,7 +349,8 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 #define V_BAR_EDGE 0.5f     // px the bars keep inside the strip (was 2, then 1)
 #define V_BAR_W    12.0f    // bar width, px, square ends (was 7.5 with round ends; 17 Dec 9:58 PM: "thick bars, right angles")
 #define V_BAR_MIN  14.0f    // a quiet bar's length, px (was a 5 x 6 dot)
-#define V_ROW_Y    40.0f    // the status row's top on home (avatar.c: the % and the 48 px badge, y 40..88)
+#define V_ROW_Y    45.0f    // the status row's top on home (avatar.c: the % and the 48 px badge, y 45..93; was 40..88 until 19 Dec)
+_Static_assert(45 == UI_HOME_ROW_MID - UI_HOME_BADGE_D / 2, "V_ROW_Y: the status row's top");
 #define V_ROW_HALF 71.0f    // its half-width with the badge (130 px) and half a bar: bars above it
                             // stop at y 40 so the longer bars never touch the % or the badge
 #define V_BAR_GAIN 1.3f     // the voice lifts the bars 30% more (owner, 13 Dec 2:20 PM)
@@ -531,10 +536,19 @@ static void voice_tick(lv_timer_t *tm)
     int64_t now = esp_timer_get_time();
     int off_ms = s_vo_off_us ? (int)((now - s_vo_off_us) / 1000) : MA_RETRACT_MS;
     bool retracting = !s_voice_on && off_ms < MA_RETRACT_MS;   // pulling back in after it stopped
-    if ((!s_voice_on && !retracting) || watch_active() || watch_listening() || !(nav_on_home() || nav_chat_open())) {
+    // Voice chat (beta): the strip is the listening signal, no arc (voicechat.c)
+    if ((!s_voice_on && !retracting) || watch_active() || watch_listening() || !(nav_on_home() || nav_chat_open()) || voicechat_on()) {
         if (!lv_obj_has_flag(s_vo, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(s_vo, LV_OBJ_FLAG_HIDDEN);
         if (!retracting) s_vo_off_us = 0;
+        // the 160 KB picture only while it shows (memory audit 19 Dec): hidden, it is never drawn
+        if (!retracting && s_vo_buf) { heap_caps_free(s_vo_buf); s_vo_buf = NULL; s_vo_dsc.data = NULL; }
         return;
+    }
+    if (!s_vo_buf) {   // listening again: the picture back (a millisecond); no room, no arc this time
+        s_vo_buf = heap_caps_calloc(1, VO_W * VO_H * 3, MALLOC_CAP_SPIRAM);
+        if (!s_vo_buf) return;
+        s_vo_dsc.data = s_vo_buf;
+        lv_image_set_src(s_vo, &s_vo_dsc);
     }
     s_vo_span = s_voice_on ? ma_unfurl((int)((now - s_vo_on_us) / 1000)) : s_vo_span_off * ma_retract(off_ms);
     sprites_voice_render((uint16_t *)s_vo_buf, s_vo_buf + VO_W * VO_H * 2, VO_W, VO_H, VO_X, VO_Y);
@@ -544,17 +558,15 @@ static void voice_tick(lv_timer_t *tm)
 static void voice_overlay_make(void)
 {
     if (s_vo) return;
-    s_vo_buf = heap_caps_calloc(1, VO_W * VO_H * 3, MALLOC_CAP_SPIRAM);
-    if (!s_vo_buf) return;
-    s_vo_dsc = (lv_image_dsc_t){
+    s_vo_dsc = (lv_image_dsc_t){   // its picture is taken while listening only (voice_tick)
         .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8, .w = VO_W, .h = VO_H, .stride = VO_W * 2 },
         .data_size = VO_W * VO_H * 3,
-        .data = s_vo_buf,
+        .data = NULL,
     };
     bsp_display_lock(-1);
     s_vo = lv_image_create(lv_layer_top());
     lv_obj_remove_flag(s_vo, LV_OBJ_FLAG_CLICKABLE);
-    lv_image_set_src(s_vo, &s_vo_dsc);
+    lv_obj_set_size(s_vo, VO_W, VO_H);   // its source is set with the picture, while listening
     lv_obj_set_pos(s_vo, VO_X, VO_Y);
     lv_obj_add_flag(s_vo, LV_OBJ_FLAG_HIDDEN);
     lv_timer_create(voice_tick, 33, NULL);
@@ -588,7 +600,9 @@ static void single_check(void)
 // right of his frame's centre; the fox is 4 px left and his frames end 26 px
 // above their bottom edge, so he moves down onto the screen's edge.
 static int pal_dx(void) { return !strcmp(s_pal, "moss") ? -10 : !strcmp(s_pal, "fox") ? 4 : 0; }
-static int pal_dy(void) { return !strcmp(s_pal, "fox") ? 26 : 0; }
+static int s_push;   // px this pal sits lower so its head clears the alert badge by 5 px (measure_head, once per pal)
+static int pal_dy_base(void) { return !strcmp(s_pal, "fox") ? 26 : 0; }
+static int pal_dy(void) { return pal_dy_base() + s_push; }
 static void single_tick(lv_timer_t *tm)
 {
     (void)tm;
@@ -634,6 +648,10 @@ void sprites_voice_level(float level01)
 void sprites_set_voice(bool on)
 {
     if (s_voice_on == on) return;
+    // the equalizer starts listening: Thinking (Experimental's two faint pulses), once, first, in the same
+    // call, so buzz and arc land together (owner, 19 Dec 7:29 / 7:32 AM); every start, follow-ups too,
+    // never on stop, never repeating; Strength 0: none
+    if (on && haptic_strength() > 0) haptic_play_named("thinking");
     if (!on) s_ov_reset = true;   // next frames clear whole rows (both buffers)
     else memset(s_vhist, 0, sizeof(s_vhist));
     // #10: unfurl from 12 o'clock on, pull back in from wherever it got to on off
@@ -682,6 +700,10 @@ static void stamp_overlay(uint8_t *buf, int w, int h)
 // the shown frame again.
 static uint8_t *load_still_file(const char *path, int *w, int *h, bool player);
 static volatile bool s_lend;   // the Pals picker has the stills' PSRAM (sprites_lend_stills)
+// The camera player covers everything (sprites_release_frames): the frames, the stage and the
+// quick-ask stills go back to PSRAM while it plays, rebuilt from the card when it closes
+static volatile bool s_rel_req;    // asked for by the camera player
+static volatile bool s_rel_gone;   // the player task has let them go
 static uint8_t *s_talk_still[2];          // SPR_LISTENING, SPR_THINKING (the laptop "One sec", owner 9 Dec)
 static char s_talk_still_dir[64];
 static sprite_state_t s_still_shown = SPR_COUNT;
@@ -690,6 +712,14 @@ static sprite_state_t s_still_shown = SPR_COUNT;
 // idle frame), for the dozing Z's: they start there and rise up and right,
 // whatever the pal's size and padding (owner, 9 Dec)
 static int s_head_x = -1, s_head_y = -1;
+// the picture where it belongs (display lock held): busts on the bottom edge, others in the middle,
+// both s_push lower (no scaling: the pal just sits a few px lower, its body a little more past the glass)
+static void pal_place(void)
+{
+    if (!s_img || !s_w) return;
+    if (s_h == 380) lv_obj_align(s_img, LV_ALIGN_BOTTOM_MID, pal_dx(), pal_dy());
+    else lv_obj_align(s_img, LV_ALIGN_CENTER, 0, s_push);
+}
 static void measure_head(void)
 {
     char path[96];
@@ -716,6 +746,15 @@ static void measure_head(void)
     }
     heap_caps_free(px);
     ESP_LOGI(TAG, "%s: head's top right at %d,%d in the frame", s_dir, s_head_x, s_head_y);
+    // once per pal: how far it moves down so its head starts UI_HOME_PAL_TOP_MIN or lower (19 Dec 7:28 AM)
+    int push = s_head_y < 0 || !s_h ? 0 : pal_push_for(s_h, pal_dy_base(), s_head_y, UI_HOME_PAL_TOP_MIN);
+    if (push != s_push) {
+        s_push = push;
+        ESP_LOGI(TAG, "%s: %d px lower, under the alert badge", s_dir, s_push);
+        bsp_display_lock(-1);
+        pal_place();
+        bsp_display_unlock();
+    }
 }
 bool sprites_head_corner(int *x, int *y)   // on the screen
 {
@@ -727,7 +766,7 @@ bool sprites_head_corner(int *x, int *y)   // on the screen
 
 static void load_talk_stills(void)
 {
-    if (s_lend || !strcmp(s_talk_still_dir, s_dir)) return;   // this pal's are loaded
+    if (s_lend || s_rel_req || !strcmp(s_talk_still_dir, s_dir)) return;   // this pal's are loaded (or lent)
     strlcpy(s_talk_still_dir, s_dir, sizeof(s_talk_still_dir));
     measure_head();
     static const sprite_state_t st[2] = { SPR_LISTENING, SPR_THINKING };
@@ -870,6 +909,48 @@ static void blend565(uint16_t *dst, const uint16_t *old, size_t n, int k)
 }
 
 static bool resize_buffers(int nw, int nh);
+// Camera player mode (memory audit 19 Dec, #5): the pal's two frame buffers, its packed-frame stage,
+// the row spans and the quick-ask stills go back to PSRAM (up to ~1.7 MB for a 466 px pal) while
+// the full-screen camera player covers everything. Player task only.
+static bool s_rel_failed;   // one perf note per failed rebuild, not one every 250 ms
+static void frames_release(void)
+{
+    bsp_display_lock(-1);   // nothing may draw from them once they're gone
+    lv_image_set_src(s_img, NULL);
+    for (int m = 0; m < 2; m++) if (s_mirror[m]) lv_image_set_src(s_mirror[m], NULL);
+    if (s_guest_img) lv_image_set_src(s_guest_img, NULL);
+    for (int i = 0; i < 2; i++) { lv_image_cache_drop(&s_dsc[i]); s_dsc[i].data = NULL; }
+    bsp_display_unlock();
+    for (int i = 0; i < 2; i++) {
+        heap_caps_free(s_buf[i]); s_buf[i] = NULL;
+        heap_caps_free(s_span[i]); s_span[i] = NULL;
+        heap_caps_free(s_talk_still[i]); s_talk_still[i] = NULL;
+    }
+    s_talk_still_dir[0] = 0;   // read again after
+    heap_caps_free(s_stage);
+    s_stage = NULL;   // made again by the first packed frame
+    s_rel_failed = false;
+    ESP_LOGI(TAG, "camera player: frames let go; PSRAM free %u KB (largest %u KB)",
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+}
+static bool frames_rebuild(void)
+{
+    for (int i = 0; i < 2; i++)
+        if (!s_buf[i]) s_buf[i] = heap_caps_calloc(1, (size_t)s_w * s_h * 2, MALLOC_CAP_SPIRAM);
+    if (!s_buf[0] || !s_buf[1]) {
+        if (!s_rel_failed)
+            perf_note("{\"k\":\"playermode_rebuild_fail\",\"psram_free_kb\":%u,\"psram_largest_kb\":%u}",
+                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                      (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+        s_rel_failed = true;
+        return false;
+    }
+    bsp_display_lock(-1);
+    for (int i = 0; i < 2; i++) s_dsc[i].data = s_buf[i];
+    bsp_display_unlock();
+    return true;
+}
 static void player_task(void *arg)
 {
     sprite_state_t cur = SPR_COUNT;
@@ -882,6 +963,26 @@ static void player_task(void *arg)
     int frame = 0, slot = 0;
     size_t frame_bytes = (size_t)s_w * s_h * 2;
     for (;;) {
+        // ---- camera player mode: everything this task holds in PSRAM goes back while it plays
+        if (s_rel_req && !s_rel_gone) {
+            if (f) fclose(f);
+            f = NULL;
+            vplay_close(vid);
+            vid = NULL;
+            heap_caps_free(fade_from);
+            fade_from = NULL;
+            fade_left = 0;
+            frames_release();
+            cur = SPR_COUNT;   // opened again from frame 0 after the rebuild
+            frame = slot = 0;
+            s_rel_gone = true;
+        }
+        if (s_rel_gone) {
+            if (s_rel_req) { vTaskDelay(pdMS_TO_TICKS(30)); continue; }
+            if (!frames_rebuild()) { vTaskDelay(pdMS_TO_TICKS(250)); continue; }   // no room yet: the pal waits, never a crash
+            frame_bytes = (size_t)s_w * s_h * 2;
+            s_rel_gone = false;
+        }
         if (s_resize_w) {   // a pal of another size (sheet #35, 12 Dec): re-size here, no restart
             int nw = s_resize_w, nh = s_resize_h;
             s_resize_w = 0;
@@ -901,6 +1002,7 @@ static void player_task(void *arg)
                               (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024), s_prev_pal);
                 strlcpy(s_pal, s_prev_pal, sizeof(s_pal));
                 snprintf(s_dir, sizeof(s_dir), "/sdcard/puffs/sprites/%s", s_pal);
+                if (voicechat_on()) voicechat_wake();   // Voice chat (beta): back to its stills
                 s_reopen = true;
                 while (!resize_buffers(s_prev_w, s_prev_h)) {   // its own size was there a moment ago
                     storage_event("pal %s: no room for its own %dx%d frames yet: waiting", s_pal, s_prev_w, s_prev_h);
@@ -1218,8 +1320,7 @@ static bool resize_buffers(int nw, int nh)
         };
     bsp_display_lock(-1);
     lv_obj_set_size(s_img, s_w, s_h);
-    if (s_h == 380) lv_obj_align(s_img, LV_ALIGN_BOTTOM_MID, pal_dx(), pal_dy());   // busts on the bottom edge
-    else lv_obj_align(s_img, LV_ALIGN_CENTER, 0, 0);
+    pal_place();
     bsp_display_unlock();
     ESP_LOGI(TAG, "pal %s: frames now %dx%d, switched in %d ms; PSRAM free %u KB (was %u)", s_pal, s_w, s_h,
              (int)((esp_timer_get_time() - t0) / 1000), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
@@ -1256,6 +1357,7 @@ bool sprites_set_pal(const char *pal)
     }
     strlcpy(s_pal, pal, sizeof(s_pal));
     snprintf(s_dir, sizeof(s_dir), "/sdcard/puffs/sprites/%s", s_pal);
+    if (voicechat_on()) voicechat_wake();   // Voice chat (beta): the new pal's stills
     if (resize) {   // a pal drawn at another size: the player re-sizes its buffers first (sheet #35: no restart)
         ESP_LOGI(TAG, "pal %s is %dx%d (was %dx%d): switching size", s_pal, h.w, h.h, s_w, s_h);
         s_resize_h = h.h;
@@ -1415,6 +1517,12 @@ bool sprites_start(lv_obj_t *img)
 
 bool sprites_active(void) { return s_active; }
 int sprites_frame_w(void) { return s_w; }
+void sprites_clear_mirror(lv_obj_t *img)   // before img is deleted
+{
+    for (int m = 0; m < 2; m++)
+        if (s_mirror[m] == img) s_mirror[m] = NULL;
+}
+
 void sprites_set_mirror(lv_obj_t *img)
 {
     for (int m = 0; m < 2; m++)
@@ -1451,3 +1559,12 @@ void sprites_lend_stills(bool on)
     s_lend = on;
     for (int t = 0; on && t < 20 && (s_talk_still[0] || s_talk_still[1]); t++) vTaskDelay(pdMS_TO_TICKS(10));
 }
+
+// The camera player covers everything: let the frames go (on) or build them again (off). Never
+// waits (the caller holds the display lock, which the player task takes to clear the picture).
+void sprites_release_frames(bool on)
+{
+    if (!s_active || s_rel_req == on) return;
+    s_rel_req = on;
+}
+bool sprites_frames_released(void) { return s_rel_gone; }

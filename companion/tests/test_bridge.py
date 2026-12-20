@@ -128,8 +128,23 @@ class BridgeTest(unittest.TestCase):
         brain = puffs_bridge.Brain(cfg)
         events = list(brain.ask_stream("add milk"))
         self.assertEqual(events[0], ("pose", "working"))
+        self.assertEqual(events[1], ("job", "Reading your notes"))   # the chip's label (Voice chat beta)
         self.assertEqual(" ".join(v for k, v in events if k == "say"), "Added it. Anything else?")
         self.assertEqual(brain.session_id, "abc")
+
+    def test_job_labels_for_long_jobs(self):
+        # Voice chat (beta): the "working" chip on home says what the Mac is doing (19 Dec)
+        self.assertEqual(puffs_bridge.job_label("mail_search"), "Searching mail")
+        self.assertEqual(puffs_bridge.job_label("calendar"), "Checking your calendar")
+        self.assertEqual(puffs_bridge.job_label("web_search"), "Searching the web")
+        self.assertEqual(puffs_bridge.job_label("mcp__x__WebSearch"), "Searching the web")
+        self.assertIsNone(puffs_bridge.job_label("remember"))   # quick: no label, "Working on it"
+        self.assertIsNone(puffs_bridge.job_label(None))
+        for label in puffs_bridge.JOB_LABELS.values():
+            self.assertLessEqual(len(label.encode()), 39, label)   # fits the keychain's buffer
+        # the reply loop frames it as J, never as words to say
+        src = Path(puffs_bridge.__file__).read_text()
+        self.assertIn('self._frame(b"J", str(value).encode()[:39])', src)
 
     def test_partial_endpoint(self):
         c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port, timeout=5)
@@ -157,6 +172,22 @@ class BridgeTest(unittest.TestCase):
         self.assertIsNone(puffs_bridge.status_payload(jobs)["done"])
         jobs.done("a")
         self.assertEqual(puffs_bridge.status_payload(jobs)["done"], {"seq": 1, "show": "Done: Sorting notes"})
+
+    def test_status_hold(self):
+        # the Mac speaks up (owner, 19 Dec): ?wait is capped, and the key ignores a job's ticking seconds
+        self.assertEqual(puffs_bridge.hold_seconds({}), 0)
+        self.assertEqual(puffs_bridge.hold_seconds({"wait": ["50"]}), 50)
+        self.assertEqual(puffs_bridge.hold_seconds({"wait": ["9999"]}), puffs_bridge.STATUS_HOLD_MAX_S)
+        self.assertEqual(puffs_bridge.hold_seconds({"wait": ["-3"]}), 0)
+        self.assertEqual(puffs_bridge.hold_seconds({"wait": ["x"]}), 0)
+        self.assertLess(puffs_bridge.STATUS_HOLD_MAX_S + 8, 120)   # inside the signed request's 120 s
+        a = {"tasks": [{"name": "Sorting notes", "seconds": 3}], "weather": None, "suggestion": None, "done": None}
+        b = dict(a, tasks=[{"name": "Sorting notes", "seconds": 9}])
+        self.assertEqual(puffs_bridge.status_key(a), puffs_bridge.status_key(b))
+        self.assertNotEqual(puffs_bridge.status_key(a), puffs_bridge.status_key(dict(a, camera="c123")))
+        self.assertNotEqual(puffs_bridge.status_key(a), puffs_bridge.status_key(dict(a, ota={"size": 1, "sha256": "x"})))
+        self.assertEqual(puffs_bridge.status_key(a), puffs_bridge.status_key(dict(a, v="abc", held=True)))
+        self.assertRegex(puffs_bridge.status_key(a), r"^[0-9a-f]{12}$")   # the keychain takes hex up to 16
 
     def test_echo_line(self):
         self.assertEqual(puffs_bridge.echo_line("Um, add milk to, uh, my shopping list"),
@@ -243,11 +274,11 @@ class ForecastTest(unittest.TestCase):
         w = puffs_forecast.build(data, "Town")
         c = w["card"]
         self.assertEqual((c["temp"], c["cond"], c["kind"], c["hi"], c["lo"]), (44, "Light Rain", "rain", 47, 39))
-        self.assertEqual(len(c["hourly"]), 24)
-        self.assertEqual(c["hourly"][0]["t"], "Now")
-        self.assertEqual(c["hourly"][1]["t"], "8AM")
-        self.assertEqual([d["d"] for d in c["daily"]], ["Today", "Fri", "Sat", "Sun", "Mon"])
-        self.assertEqual([d["k"] for d in c["daily"]], ["rain", "partly", "sun", "snow", "storm"])
+        self.assertNotIn("hourly", c)   # Glance card (19 Dec): no hours on the keychain
+        self.assertIn("Coming hours: 8AM", w["claude"])   # Claude still gets them
+        self.assertEqual([d["d"] for d in c["daily"]], ["Today", "Fri", "Sat"])   # 3 days on the card
+        self.assertEqual([d["k"] for d in c["daily"]], ["rain", "partly", "sun"])
+        self.assertIn("Mon 37-48", w["claude"])   # Claude still gets all 5 days
         self.assertEqual(w["kind"], "rain")
 
     def test_hours_start_now_days_today(self):
@@ -260,9 +291,9 @@ class ForecastTest(unittest.TestCase):
                       "weather_code": [3] * 6},
         }
         import datetime as dt
-        c = puffs_forecast.build(data, "T", dt.datetime(2026, 12, 10, 9, 40))["card"]
-        self.assertEqual([h["t"] for h in c["hourly"][:3]], ["Now", "10AM", "11AM"])
-        self.assertEqual(c["hourly"][1]["v"], 10)
+        w = puffs_forecast.build(data, "T", dt.datetime(2026, 12, 10, 9, 40))
+        c = w["card"]
+        self.assertIn("Coming hours: 10AM 10°", w["claude"])   # the hours start at this hour
         self.assertEqual(c["daily"][0]["d"], "Today")
         self.assertEqual(c["daily"][0]["hi"], 2)
 

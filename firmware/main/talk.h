@@ -35,6 +35,9 @@ void talk_interrupt(void);   // BOOT mid-answer: stop the voice, show all the wo
 bool talk_busy(void);
 // Claude is doing work (a tool, a Mac job) rather than talking: show the laptop pose.
 bool talk_working(void);
+// Voice chat (beta): the mic is open for this ask (talk_start .. talk_finish); the samples talk_finish sent
+bool talk_listening(void);
+size_t talk_sent_samples(void);
 
 // Posts EV_TALK_CAPTION when the request's title arrives, EV_TALK_SPEAKING when audio starts and
 // EV_TALK_DONE at the end (arg 1 ok, 0 failed, 2 too short / cancelled).

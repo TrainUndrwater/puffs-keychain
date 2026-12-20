@@ -1264,3 +1264,25 @@ class ArtIdsKept(Base):
         self.s.state["last_group"] = "RINCON_K"
         self.s._save()
         self.assertEqual(self.restarted().state.get("last_group"), "RINCON_K")
+
+
+class QueueAddTimeout(Base):
+    """19 Dec 7:54 AM: AddURIToQueue on a streaming playlist timed out at 2 s three times running,
+    then the 50-song fallback did too. The add gets QUEUE_ADD_TIMEOUT; everything else stays 2 s."""
+    def test_add_waits_longer(self):
+        seen = []
+        real = self.fake.__call__
+
+        def spy(method, url, body=None, headers=None, timeout=2.0):
+            if headers and "SOAPACTION" in headers:
+                seen.append((headers["SOAPACTION"].strip('"').split("#")[1], timeout))
+            return real(method, url, body, headers, timeout)
+        self.s.http = spy
+        z = self.s.topology()[0]
+        self.s._avt(z, "AddURIToQueue", [("EnqueuedURI", "x"), ("EnqueuedURIMetaData", ""),
+                                         ("DesiredFirstTrackNumberEnqueued", 0), ("EnqueueAsNext", 0)])
+        self.s._avt(z, "Play", [("Speed", 1)])
+        t = dict(seen)
+        self.assertEqual(t["AddURIToQueue"], ps.QUEUE_ADD_TIMEOUT)
+        self.assertGreaterEqual(ps.QUEUE_ADD_TIMEOUT, 8)
+        self.assertEqual(t["Play"], ps.SOAP_TIMEOUT)

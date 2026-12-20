@@ -26,6 +26,7 @@
 #include "storage.h"
 #include "wallclock.h"
 #include "test.h"
+#include "voicechat.h"
 
 static const char *TAG = "talk";
 static volatile bool s_hush;   // Messages swiped away: stop speaking this answer
@@ -287,6 +288,7 @@ static bool play_reply(esp_http_client_handle_t c)
             text[keep] = 0;
             if (type == 'P') {   // Claude is using a tool, not talking: laptop pose
                 s_working = strcmp(text, "working") == 0;
+            } else if (type == 'J') {   // a long job's label: read and ignored (no long-job chip: owner, 19 Dec 12:57 PM)
             } else if (type == 'W') {   // "<ms>\t<sentence>": type it out while its audio plays
                 char *tab = strchr(text, '\t');
                 if (tab) {
@@ -551,6 +553,7 @@ bool talk_start(void)
         s_busy = false;
         return false;
     }
+    if (voicechat_on()) voicechat_wake();   // Voice chat (beta): its record screen
     return true;
 }
 
@@ -574,6 +577,9 @@ void talk_finish(size_t total_samples)
 }
 
 bool talk_working(void) { return s_working; }
+// Voice chat (beta, voicechat.c): the mic is open for this ask, and what was sent when it closed (0: cancelled)
+bool talk_listening(void) { return s_busy && !s_released; }
+size_t talk_sent_samples(void) { return s_total; }
 
 // ------------------------------------------------------------ conversations
 //

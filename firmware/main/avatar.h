@@ -12,6 +12,8 @@
 
 void avatar_init(void);                    // builds the screen
 void avatar_set_mood(mood_t mood);
+void avatar_vcface(bool on);         // Voice chat (beta)'s home face is over the pal
+lv_obj_t *avatar_sprite_obj(void);   // the pal's picture on home (Voice chat beta's face goes over it)
 void avatar_cover(bool covered);   // a panel covers home: hide the fox
 void avatar_face(bool on);         // the Watch home screen is up over the pal: hide it, hold its frames
 void avatar_put_above_pal(lv_obj_t *o);   // o (a child of home) just over the pal, under its effects

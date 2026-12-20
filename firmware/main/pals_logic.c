@@ -14,3 +14,9 @@ bool pals_switch_fits(size_t free_now, size_t own_now, int new_w, int new_h)
     size_t need = (size_t)new_w * new_h * 2 * 2;
     return free_now + own_now >= need + PAL_SWITCH_FLOOR;
 }
+
+int pal_push_for(int h, int dy, int head_y, int top_min)
+{
+    int top = (h == 380 ? 466 - h + dy : (466 - h) / 2) + head_y;
+    return top < top_min ? top_min - top : 0;
+}

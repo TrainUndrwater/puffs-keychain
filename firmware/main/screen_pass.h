@@ -1,0 +1,10 @@
+#pragma once
+// One light screen pass on the keychain itself (owner, 19 Dec 4:00 PM: "swipe through each key screen"):
+// armed from the Mac (tools/screen_pass.py -> the bridge, which says so in its answer to the battery.log push),
+// run only after 2 minutes untouched, outside the quiet hours. It opens screens and drags (never a tap, never
+// across a control), plays nothing, asks nothing, changes no setting; each step's frame rate goes to
+// battery.log as "st ..." lines, which reach the Mac at the next push.
+#include <stdbool.h>
+void screen_pass_arm(void);       // the bridge asked
+void screen_pass_poll(void);      // main loop: start it when armed and the keychain is idle
+bool screen_pass_running(void);

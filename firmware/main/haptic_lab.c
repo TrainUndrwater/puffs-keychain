@@ -1439,8 +1439,8 @@ void hlab_build(lv_obj_t *panel)
     }
     lv_obj_t *strip = lv_obj_create(panel);
     lv_obj_remove_style_all(strip);
-    lv_obj_set_size(strip, 466, 466 - 392);
-    lv_obj_set_pos(strip, 0, 392);
+    lv_obj_set_size(strip, 466, 466 - UI_CLOSE_STRIP_Y);   // the edge band only (19 Dec 3:39 PM)
+    lv_obj_set_pos(strip, 0, UI_CLOSE_STRIP_Y);
     lv_obj_add_flag(strip, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_remove_flag(strip, LV_OBJ_FLAG_SCROLLABLE);
     s_play_timer = lv_timer_create(play_timer_cb, 40, NULL);

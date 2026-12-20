@@ -404,8 +404,18 @@ def away_handler(Handler, guard: Guard, log=print, home: dict | None = None):
                     pass
             super().finish()
 
+        def _mac_only(self) -> bool:   # Funnel arrives from 127.0.0.1 too: these never answer away
+            p = self.path.partition("?")[0]
+            return not home and (p in ("/task", "/health", "/api/ota-relay") or p.startswith(("/test/", "/ota/")))
+
+        def do_GET(self):
+            if self._mac_only():
+                self.close_connection = True
+                return self._reply(404, b"not found")
+            return super().do_GET()
+
         def do_POST(self):
-            if self.path == "/task" and not home:   # Mac jobs report here locally, never from outside
+            if self._mac_only():   # Mac jobs, tools and tests report here locally, never from outside
                 self.close_connection = True   # its body is never read
                 return self._reply(404, b"not found")
             return super().do_POST()

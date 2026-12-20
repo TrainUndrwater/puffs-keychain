@@ -1,0 +1,74 @@
+"""19 Dec 4:00 PM: battery.log reaches the Mac at the keychain's own check-ins (POST /batlog), not only when
+the Mac's 30-minute copy can reach it (it can't while the keychain rests with Wi-Fi off)."""
+import ctypes, pathlib, subprocess, sys, tempfile, unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+FW = ROOT / "firmware" / "main"
+sys.path.insert(0, str(ROOT / "companion"))
+
+
+class PushBuffer(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        so = pathlib.Path(tempfile.mkdtemp()) / "b.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-o", str(so), str(FW / "batlog_push_logic.c")], check=True)
+        cls.lib = ctypes.CDLL(str(so))
+
+    def add(self, buf, n, cap, text):
+        return self.lib.batlog_push_add(buf, n, cap, text.encode())
+
+    def test_appends_and_drops(self):
+        buf = ctypes.create_string_buffer(64)
+        n = self.add(buf, 0, 64, "a 1\n")
+        n = self.add(buf, n, 64, "b 2\n")
+        self.assertEqual(buf.value, b"a 1\nb 2\n")
+        n = self.lib.batlog_push_drop(buf, n, 4)
+        self.assertEqual((buf.value, n), (b"b 2\n", 4))
+
+    def test_keeps_newest_whole_lines(self):
+        buf = ctypes.create_string_buffer(32)
+        n = 0
+        for i in range(10):
+            n = self.add(buf, n, 32, "line %d\n" % i)
+            self.assertLess(n, 32)
+            self.assertTrue(buf.value.endswith(b"line %d\n" % i))
+            self.assertTrue(buf.value.startswith(b"line "))   # never half a line
+
+    def test_one_text_bigger_than_the_buffer(self):
+        buf = ctypes.create_string_buffer(16)
+        n = self.add(buf, 0, 16, "".join("l%d\n" % i for i in range(20)))
+        self.assertLess(n, 16)
+        self.assertTrue(buf.value.endswith(b"l19\n"))
+        self.assertTrue(buf.value.startswith(b"l"))
+
+
+class BridgeAppends(unittest.TestCase):
+    def test_append(self):
+        import puffs_sync
+        p = pathlib.Path(tempfile.mkdtemp()) / "puffs-battery.log"
+        p.write_text("old\n")
+        self.assertTrue(puffs_sync.append_battery_log(b"2026-12-19 16:00:00 +60s tick 90%\n", p))
+        self.assertEqual(p.read_text(), "old\n2026-12-19 16:00:00 +60s tick 90%\n")
+        self.assertFalse(puffs_sync.append_battery_log(b"no newline", p))
+        self.assertFalse(puffs_sync.append_battery_log(b"\x00bin\n", p))
+        self.assertFalse(puffs_sync.append_battery_log(b"x" * 20000 + b"\n", p))
+
+    def test_endpoint(self):
+        b = (ROOT / "companion" / "puffs_bridge.py").read_text()
+        i = b.index('if self.path == "/batlog":')
+        seg = b[i:i + 500]
+        self.assertIn("if not self._authorized():", seg)
+        self.assertIn("puffs_sync.append_battery_log(", seg)
+
+
+class FirmwarePushes(unittest.TestCase):
+    def test_wired(self):
+        m = (FW / "main.c").read_text()
+        self.assertIn('watch_post("/batlog", body, out, sizeof(out), 4000)', m)
+        self.assertIn("xTaskCreatePinnedToCoreWithCaps(push_task,", m)   # never blocks the loop
+        self.assertIn("if (sync_connected() && now_ms() - push_at >= BATLOG_PUSH_EVERY_MS) {", m)
+        self.assertIn('"batlog_push_logic.c"', (FW / "CMakeLists.txt").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

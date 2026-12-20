@@ -13,10 +13,12 @@
 #include <stdbool.h>
 #include "esp_err.h"
 #include "esp_http_client.h"
+#include "esp_http_server.h"
 
 esp_err_t sync_init(void);       // one-time Wi-Fi/mDNS setup (radio stays off)
 void sync_enable(bool on);       // turn Wi-Fi + server on/off
 bool sync_connected(void);
+const char *sync_home_key(void);   // 64 hex characters from the sync token, or NULL without a real one
 bool sync_enabled(void);   // Wi-Fi switched on (may still be joining)
 bool sync_away(void);      // joined to the away network (phone hotspot), not home Wi-Fi
 const char *sync_bridge_url(void);   // the Mac bridge address for the network we're on
@@ -51,6 +53,7 @@ bool sync_http_complete(sync_seal_t *seal);
 void sync_http_done(sync_seal_t **seal);
 // Lets a bridge request use https (the away address): attaches the CA bundle.
 void sync_http_tls(esp_http_client_config_t *cfg);
+bool sync_authorized_signed_only(httpd_req_t *req);   // signed by the Mac, never the plain token (sends the 401 itself when not)
 int sync_rssi(void);   // dBm of the access point, 0 when not connected
 #include <stdint.h>
 uint32_t sync_screen_crc(void (*row)(const uint8_t *px, int y, int bytes), int *w, int *h);   // perf runs: a checksum of the screen

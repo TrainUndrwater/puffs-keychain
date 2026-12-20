@@ -14,6 +14,8 @@
 #include "app.h"
 #include "sync.h"
 #include "talk.h"
+#include "ota.h"
+#include "watch.h"
 
 static SemaphoreHandle_t s_lock;
 static bool s_working;
@@ -30,6 +32,13 @@ static int s_done_seq = -1;   // -1: not seen yet, so old news isn't announced a
 #define POLL_IDLE_MS 20000  // nobody around: a quarter of the Wi-Fi wake-ups (efficiency, 10 Dec)
 #define ACTIVE_MS   120000
 #define BODY_MAX    2048
+// The Mac speaks up (owner, 19 Dec: option 4): at home, once the bridge has shown it can hold an
+// answer ("v" in it), each check-in asks it to hold up to HOLD_S until something changes. A resting
+// keychain then makes about one request a minute instead of 3 to 12, and a camera event arrives
+// within a second. An older bridge answers at once with no "v": the 5 s / 20 s cadence stays.
+#define HOLD_S      50
+#define HOLD_GAP_MS 1000    // never two check-ins closer than this, whatever the bridge does
+static char s_v[17];        // the bridge's key for what we last got ("" = it can't hold)
 
 static void copy_str(char *dst, size_t n, const cJSON *item)
 {
@@ -66,6 +75,18 @@ static void apply(const char *body)
     }
     bool now = s_working;
     xSemaphoreGive(s_lock);
+    // the Mac can't open a connection to the keychain (19 Dec), so the check-in carries a new
+    // build for it to fetch, and the newest camera event
+    const cJSON *ota = cJSON_GetObjectItem(root, "ota");
+    const cJSON *osz = cJSON_IsObject(ota) ? cJSON_GetObjectItem(ota, "size") : NULL;
+    const cJSON *osha = cJSON_IsObject(ota) ? cJSON_GetObjectItem(ota, "sha256") : NULL;
+    if (cJSON_IsNumber(osz) && cJSON_IsString(osha)) ota_offer((long)osz->valuedouble, osha->valuestring);
+    else ota_offer(0, NULL);
+    const cJSON *cam = cJSON_GetObjectItem(root, "camera");
+    if (cJSON_IsString(cam)) watch_camera_seen(cam->valuestring);
+    const cJSON *v = cJSON_GetObjectItem(root, "v");
+    bool v_ok = cJSON_IsString(v) && strlen(v->valuestring) < sizeof(s_v) && strspn(v->valuestring, "0123456789abcdef") == strlen(v->valuestring);
+    snprintf(s_v, sizeof(s_v), "%s", v_ok ? v->valuestring : "");
     cJSON_Delete(root);
 
     if (now != was) app_post(EV_MAC_WORKING, now);
@@ -82,6 +103,9 @@ static void forget(void)
     xSemaphoreGive(s_lock);
     if (was) app_post(EV_MAC_WORKING, 0);
 }
+
+static volatile bool s_poll_now;   // a Bluetooth nudge: check in as soon as Wi-Fi is up
+void mac_status_poll_soon(void) { s_poll_now = true; }
 
 static volatile int s_failures;   // /status polls in a row the bridge didn't answer
 bool mac_known_offline(void) { return s_failures >= 3; }
@@ -113,24 +137,35 @@ static void poll_task(void *arg)
     char url[160];
     sync_seal_t *seal = NULL;
     int failures = 0;
+    bool last_ok = false;
     for (;;) {
-        // 5 s when in use, 20 s when idle; a touch while idle polls again within 5 s
-        int64_t since = 0;
-        for (;;) {
-            vTaskDelay(pdMS_TO_TICKS(1000));
-            since += 1000;
-            bool busy = s_working || app_idle_ms() < ACTIVE_MS;
-            if (since >= (busy ? POLL_MS : POLL_IDLE_MS)) break;
+        // held: straight on (after a short gap). Otherwise 5 s when in use, 20 s when idle; a
+        // touch while idle polls again within 5 s
+        bool hold = last_ok && s_v[0] && !sync_away() && !ota_settling();   // away is TLS through the funnel: no holding
+        if (hold) {
+            vTaskDelay(pdMS_TO_TICKS(HOLD_GAP_MS));
+        } else {
+            int64_t since = 0;
+            for (;;) {
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                since += 1000;
+                bool busy = s_working || app_idle_ms() < ACTIVE_MS || !app_on_battery();   // on the charger: every 5 s (camera events, flashes)
+                if (since >= (busy ? POLL_MS : POLL_IDLE_MS) || (s_poll_now && sync_connected())) break;
+            }
         }
+        if (sync_connected() && !talk_busy()) s_poll_now = false;
         if (!sync_connected() || talk_busy()) {
             if (!sync_connected()) {
                 s_online = false;
+                s_v[0] = 0;   // a new connection starts with a plain check-in
                 forget();
             }
+            last_ok = false;
             continue;
         }
-        snprintf(url, sizeof(url), "%s/status", sync_bridge_url());   // home or away, as of now
-        esp_http_client_config_t cfg = { .url = url, .timeout_ms = 3000 };
+        if (hold) snprintf(url, sizeof(url), "%s/status?wait=%d&v=%s", sync_bridge_url(), HOLD_S, s_v);
+        else snprintf(url, sizeof(url), "%s/status", sync_bridge_url());   // home or away, as of now
+        esp_http_client_config_t cfg = { .url = url, .timeout_ms = hold ? (HOLD_S + 8) * 1000 : 3000 };
         sync_http_tls(&cfg);
         esp_http_client_handle_t c = esp_http_client_init(&cfg);
         sync_http_auth(c, HTTP_METHOD_GET, url, false, &seal);
@@ -149,6 +184,9 @@ static void poll_task(void *arg)
         }
         esp_http_client_cleanup(c);
         sync_http_done(&seal);
+        last_ok = ok;
+        if (!ok) s_v[0] = 0;   // back to the plain cadence until the bridge answers again
+        if (ok) ota_poll();   // a flash's report (ota.c)
         if (ok) {
             if (failures >= 3) storage_event("mac: bridge answering again");
             failures = 0;

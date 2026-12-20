@@ -28,7 +28,7 @@ class PwrRest(unittest.TestCase):
         r = body(MAIN, "static void screen_rest_now(void)")
         self.assertIn("avatar_rest(2);", r)
         self.assertIn("s_screen = SCREEN_OFF;", r)
-        self.assertNotIn("s_on_battery", r)
+        self.assertIn("if (REST_ONLY == 1 || !s_on_battery) {", r)   # on the charger the press dozes (19 Dec 9:13 AM)
 
     def test_wakes_and_cancels(self):
         self.assertIn("avatar_rest(0);", body(MAIN, "static void screen_wake(void)"))

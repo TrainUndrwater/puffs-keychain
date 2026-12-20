@@ -95,6 +95,16 @@ menu "Puffs keychain recorder"
                 doesn't update while resting, and the first ask after waking waits for Wi-Fi to
                 reconnect (a few seconds).
 
+        config PUFFS_BLE
+            bool "Bluetooth LE nudges from the Mac (docs/BLE.md)"
+            default n
+            depends on BT_ENABLED && BT_NIMBLE_ENABLED
+            help
+                Owner, 19 Dec 11:30 AM: on battery the keychain keeps one idle Bluetooth link to
+                PuffsBar on the Mac. While resting, Wi-Fi stays off and comes up only when the Mac
+                nudges it (a camera event, an alert, a build, a finished job). Without the link,
+                exactly the old rules. Turned on by config/ble.cfg until its memory is measured.
+
         config PUFFS_SWAP_BUTTONS
             bool "Top button (PWR) talks, side button (BOOT) rests the screen"
             default y

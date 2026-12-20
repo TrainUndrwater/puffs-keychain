@@ -155,7 +155,7 @@ class Presence(unittest.TestCase):
         self.assertIn("lv_snapshot_take(o, LV_COLOR_FORMAT_ARGB8888)", self.hw)   # cards pictured once
 
     def test_badge_not_on_the_face_and_taps_open(self):
-        self.assertIn("|| home_watch_shown());", self.watch)
+        self.assertIn("|| home_watch_shown() || vface);", self.watch)
         self.assertIn("watch_open_alert_id(c->id);", self.hw)
         self.assertIn("nav_open_music();", self.hw)
 

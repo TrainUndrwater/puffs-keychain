@@ -4,9 +4,14 @@
 // the Wi-Fi events, the main loop's power reading).
 #include "ui_status.h"
 #include "ui_status_logic.h"
+#include "ui_glass_logic.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "others/snapshot/lv_snapshot.h"
 #include <string.h>
 #include <time.h>
 #include "lvgl.h"
+#include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
 #include "bsp/esp-bsp.h"
 
 LV_FONT_DECLARE(inter_semibold_16);
@@ -14,6 +19,7 @@ extern const lv_image_dsc_t icon_bell_slash_20;
 
 #define STRIP_Y     14
 #define STRIP_H     26
+_Static_assert(STRIP_Y + STRIP_H == UI_STATUS_BOTTOM, "ui_status.h UI_STATUS_BOTTOM");
 #define C_ORANGE    0xFF9F0A
 #define C_WHITE     0xFFFFFF
 #define C_GREY      0x636366
@@ -27,12 +33,39 @@ static volatile bool s_w_silent, s_w_wifi;
 static volatile int s_w_pct = -1;
 static volatile bool s_w_chg;
 static volatile int s_w_hold;
+static volatile bool s_w_notime;
+static int s_d_notime = -1;
 static bool s_d_silent, s_d_wifi;
 static int s_d_hold = -1;
 static ui_status_batt_t s_d_bat = { -1, false, false, false };
 static bool s_drawn_once;
 static volatile bool s_stale;
 static int s_d_min = -2;   // the minute drawn (-1: clock not set)
+
+// Voice strip's status pill (owner, 19 Dec 12:46-12:47 PM, option A, status-pill.png): on every screen
+// while Voice strip is on, in place of the strip. One glass pill at the top centre, y 16, 30 px tall:
+// the orange dot and "N alerts", a divider, then the battery (its fill only: no percent, no time, no
+// Wi-Fi). No alerts: the battery alone. Display only, no tap (19 Dec 2:29 PM; the pull down on home opens Alerts). It is one picture, made again only when
+// the count or the battery's state changes (rung 2); the frost is a tint baked into it (no blur).
+#define PILL_Y      16
+#define PILL_H      30
+#define PILL_PADX   14
+#define PILL_TINT_A 179   // ~70%: flat semi-transparent grey (owner, 19 Dec 1:11 PM: no bevel, no glass)
+// On home it goes bare, 5 px higher: the icons and text only, no grey (owner, 19 Dec 3:57 PM: "visual
+// clutter"); every other screen keeps the grey. So the grey is its own rounded box under the picture
+// (s_pill_bg), shown or not, and the picture is made once for both (no remake on a change of screen).
+#define PILL_HOME_UP 5
+static lv_obj_t *s_pill, *s_park, *s_pill_bg;
+static volatile bool s_w_home;
+static int s_d_home = -1, s_pill_w;
+static lv_image_dsc_t s_pill_dsc;
+static uint8_t *s_pill_buf;
+static volatile bool s_w_pillmode;
+static volatile int s_w_alerts;
+static void (*volatile s_open_alerts)(void);
+static int s_d_alerts = -1, s_d_pillmode = -1;
+static ui_status_batt_t s_d_pbat = { -1, false, false, false };
+static bool s_d_psilent;
 // the time, h:mm (12-hour, local), as the drawer's row had it; -1 until the clock is set
 static int now_min(void)
 {
@@ -55,6 +88,112 @@ static void show(lv_obj_t *o, bool on)
     if (on == !lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) return;
     if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
+static lv_obj_t *pill_box(lv_obj_t *par, int w, int h, uint32_t col, lv_opa_t opa, int r)
+{
+    lv_obj_t *o = bare(par);
+    lv_obj_set_size(o, w, h);
+    lv_obj_set_style_bg_color(o, lv_color_hex(col), 0);
+    lv_obj_set_style_bg_opa(o, opa, 0);
+    lv_obj_set_style_radius(o, r, 0);
+    return o;
+}
+
+// The pill's picture: its row of contents laid out by LVGL off screen and pictured, over the glass
+static bool pill_bake(int n, ui_status_batt_t b, bool sil)
+{
+    lv_obj_t *row = bare(s_park);
+    lv_obj_set_size(row, LV_SIZE_CONTENT, PILL_H);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(row, 8, 0);
+    if (n > 0) {
+        pill_box(row, 10, 10, C_ORANGE, LV_OPA_COVER, LV_RADIUS_CIRCLE);
+        lv_obj_t *l = lv_label_create(row);
+        lv_obj_set_style_text_font(l, &inter_semibold_16, 0);
+        lv_obj_set_style_text_color(l, lv_color_hex(C_WHITE), 0);
+        if (n == 1) lv_label_set_text(l, "1 alert");
+        else lv_label_set_text_fmt(l, "%d alerts", n > 99 ? 99 : n);
+        lv_obj_t *dv = pill_box(row, 1, 16, C_WHITE, 64, 0);   // the divider, 25% white
+        lv_obj_set_style_margin_hor(dv, 2, 0);
+    }
+    if (sil) {   // Silent: the orange bell with a slash, only while on (as the strip had it)
+        lv_obj_t *bell = lv_image_create(row);
+        lv_image_set_src(bell, &icon_bell_slash_20);
+        lv_obj_set_size(bell, 20, 20);
+        lv_obj_set_style_image_recolor(bell, lv_color_hex(C_ORANGE), 0);
+        lv_obj_set_style_image_recolor_opa(bell, LV_OPA_COVER, 0);
+    }
+    if (b.known) {
+        uint32_t c = b.low ? C_RED : C_WHITE;
+        lv_obj_t *bw = bare(row);
+        lv_obj_set_size(bw, BAT_W + 3, BAT_H);
+        lv_obj_t *bo = bare(bw);
+        lv_obj_set_size(bo, BAT_W, BAT_H);
+        lv_obj_set_style_border_width(bo, 2, 0);
+        lv_obj_set_style_border_color(bo, lv_color_hex(c), 0);
+        lv_obj_set_style_radius(bo, 4, 0);
+        lv_obj_t *f = pill_box(bo, ui_status_fill_px(b, BAT_W - 6), BAT_H - 6, c, LV_OPA_COVER, 1);
+        lv_obj_align(f, LV_ALIGN_LEFT_MID, 1, 0);
+        lv_obj_t *nub = pill_box(bw, 2, 6, c, LV_OPA_COVER, 0);
+        lv_obj_align(nub, LV_ALIGN_RIGHT_MID, 0, 0);
+        if (b.charging) {
+            lv_obj_t *bolt = lv_label_create(row);
+            lv_obj_set_style_text_font(bolt, &lv_font_montserrat_14, 0);
+            lv_obj_set_style_text_color(bolt, lv_color_hex(C_WHITE), 0);
+            lv_label_set_text(bolt, LV_SYMBOL_CHARGE);
+            lv_obj_set_style_margin_left(bolt, -4, 0);
+        }
+    }
+    lv_obj_update_layout(row);
+    int rw = lv_obj_get_width(row);
+    lv_draw_buf_t *snap = rw > 0 ? lv_snapshot_take(row, LV_COLOR_FORMAT_ARGB8888) : NULL;
+    lv_obj_delete(row);
+    if (!snap) return false;
+    int w = rw + 2 * PILL_PADX, pw = w + 2 * GL_PAD, ph = PILL_H + 2 * GL_PAD;
+    size_t np = (size_t)pw * ph;
+    uint8_t *buf = heap_caps_malloc(np * 3, MALLOC_CAP_SPIRAM);
+    if (!buf) { lv_draw_buf_destroy(snap); ESP_LOGW("status", "no PSRAM for the pill"); return false; }
+    memset(buf, 0, np * 3);   // clear: the grey is s_pill_bg, under it on every screen but home
+    gl_put_argb((uint16_t *)buf, buf + np * 2, pw, ph, snap->data, snap->header.stride, snap->header.w, snap->header.h,
+                GL_PAD + PILL_PADX + (rw - (int)snap->header.w) / 2, GL_PAD + (PILL_H - (int)snap->header.h) / 2);
+    lv_draw_buf_destroy(snap);
+    lv_image_set_src(s_pill, NULL);
+    if (s_pill_buf) { lv_image_cache_drop(&s_pill_dsc); heap_caps_free(s_pill_buf); }
+    s_pill_buf = buf;
+    s_pill_dsc = (lv_image_dsc_t){
+        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8, .w = (uint32_t)pw, .h = (uint32_t)ph, .stride = (uint32_t)pw * 2 },
+        .data_size = (uint32_t)(np * 3),
+        .data = buf,
+    };
+    lv_image_set_src(s_pill, &s_pill_dsc);
+    s_pill_w = w;
+    s_d_home = -1;   // placed again (pill_apply)
+    return true;
+}
+
+static void pill_apply(bool pm, ui_status_batt_t b, bool sil, int hold)
+{
+    if (!s_pill) return;
+    int n = s_w_alerts;
+    // a picture that couldn't be made (no room) is tried again at the next change or battery reading
+    if (pm && (n != s_d_alerts || !ui_status_batt_same(b, s_d_pbat) || sil != s_d_psilent || (int)pm != s_d_pillmode)
+        && pill_bake(n, b, sil)) {
+        s_d_alerts = n;
+        s_d_pbat = b;
+        s_d_psilent = sil;
+    }
+    bool on = pm && hold == 0 && s_pill_buf && (n > 0 || b.known || sil), home = s_w_home;
+    if (s_pill_buf && (int)home != s_d_home) {
+        int pw = s_pill_w + 2 * GL_PAD, y = PILL_Y - (home ? PILL_HOME_UP : 0);
+        lv_obj_set_pos(s_pill, (466 - pw) / 2, y - GL_PAD);
+        lv_obj_set_size(s_pill_bg, s_pill_w, PILL_H);
+        lv_obj_set_pos(s_pill_bg, (466 - s_pill_w) / 2, y);
+        s_d_home = home;
+    }
+    show(s_pill, on);
+    show(s_pill_bg, on && !home);
 }
 
 // display lock held
@@ -93,7 +232,14 @@ static void apply(void)
         else { int h = (m / 60) % 12; lv_label_set_text_fmt(s_time, "%d:%02d", h ? h : 12, m % 60); }
         s_d_min = m;
     }
-    if (hold != s_d_hold) { show(s_strip, hold == 0); s_d_hold = hold; }
+    if ((int)s_w_notime != s_d_notime) { show(s_time, !s_w_notime); s_d_notime = s_w_notime; }
+    bool pm = s_w_pillmode;
+    if (hold != s_d_hold || (int)pm != s_d_pillmode) {
+        show(s_strip, hold == 0 && !pm);
+        s_d_hold = hold;
+    }
+    pill_apply(pm, b, sil, hold);
+    s_d_pillmode = pm;
     s_drawn_once = true;
 }
 // from any task: draw now if the display is free soon, else the next change (or the next battery
@@ -117,12 +263,26 @@ void ui_status_battery(int pct, bool charging)
     s_w_chg = charging;
     if (!ui_status_batt_same(now, was) || low_text || !s_drawn_once || s_stale || now_min() != s_d_min) kick();
 }
+void ui_status_time(bool shown)
+{
+    if (s_w_notime == !shown) return;
+    s_w_notime = !shown;
+    kick();
+}
 void ui_status_hold(int why, bool on)
 {
     int h = on ? (s_w_hold | why) : (s_w_hold & ~why);
     if (h == s_w_hold) return;
     s_w_hold = h;
     kick();
+}
+
+void ui_status_home(bool on) { if (s_w_home != on) { s_w_home = on; if (s_w_pillmode) kick(); } }
+void ui_status_pill(bool on) { if (s_w_pillmode != on) { s_w_pillmode = on; kick(); } }
+void ui_status_alerts(int n, void (*open)(void))
+{
+    s_open_alerts = open;
+    if (s_w_alerts != n) { s_w_alerts = n; if (s_w_pillmode) kick(); }   // Classic: nothing to redraw
 }
 
 void ui_status_init(void)
@@ -193,6 +353,21 @@ void ui_status_init(void)
     lv_obj_set_style_text_color(s_pct, lv_color_hex(C_RED), 0);
     lv_label_set_text(s_pct, "");
     lv_obj_set_style_pad_left(s_pct, -4, 0);
+
+    s_park = bare(lv_layer_top());   // hidden: the pill's contents are laid out here to be pictured
+    lv_obj_set_size(s_park, 1, 1);
+    lv_obj_add_flag(s_park, LV_OBJ_FLAG_HIDDEN);
+    s_pill_bg = bare(lv_layer_top());   // the grey (PILL_TINT_A of #3A3A3C, flat), under the picture
+    lv_obj_set_style_bg_color(s_pill_bg, lv_color_hex(0x3A3A3C), 0);
+    lv_obj_set_style_bg_opa(s_pill_bg, PILL_TINT_A, 0);
+    lv_obj_set_style_radius(s_pill_bg, LV_RADIUS_CIRCLE, 0);
+    lv_obj_remove_flag(s_pill_bg, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_pill_bg, LV_OBJ_FLAG_HIDDEN);
+    s_pill = lv_image_create(lv_layer_top());
+    lv_obj_add_flag(s_pill, LV_OBJ_FLAG_HIDDEN);
+    // never pressable (owner, 19 Dec 1:10 PM, critical: a swipe down from the top landed on the pill
+    // and opened Alerts, so Settings couldn't be closed): every touch goes to the screen under it
+    lv_obj_remove_flag(s_pill, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_SCROLLABLE);
     apply();
     bsp_display_unlock();
 }

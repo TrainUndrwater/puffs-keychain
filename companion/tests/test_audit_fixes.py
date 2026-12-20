@@ -108,7 +108,7 @@ class RecordingTools:
 
 
 ALL = [{"name": n} for n in ("mail_read", "mail_search", "remember", "vault_update", "vault_append", "list_add",
-                             "create_watch", "start_job", "handoff_to_desktop", "draft_email", "list_read")]
+                             "create_watch", "handoff_to_desktop", "draft_email", "list_read")]
 
 
 class HeldAfterReading(unittest.TestCase):
@@ -150,10 +150,10 @@ class HeldAfterReading(unittest.TestCase):
     def test_a_save_right_after_web_results_in_one_reply_is_held(self):
         web = [NS(type="server_tool_use", id="s1", name="web_search", input={}),
                NS(type="web_search_tool_result", tool_use_id="s1", content=[])]
-        b = self.run_rounds([calls_round("vault_update", "list_read", before=web), calls_round("start_job"),
+        b = self.run_rounds([calls_round("vault_update", "list_read", before=web), calls_round("create_watch"),
                              answer_round()])
         self.assertEqual(b.tools.ran, ["list_read"])
-        self.assertNotIn("start_job", self.offered[1])
+        self.assertNotIn("create_watch", self.offered[1])
 
     def test_no_reading_no_change(self):
         b = self.run_rounds([calls_round("list_read"), calls_round("list_add"), answer_round()])

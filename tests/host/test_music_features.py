@@ -62,7 +62,7 @@ class MusicFeatures(unittest.TestCase):
     def test_white_semibold_small_text(self):   # 16 Dec 5:47 PM: grey hard to read
         self.assertNotIn("inter_regular_17", MUSIC)
         has(self, MUSIC, "glow_label(l, &inter_semibold_17, 0xFFFFFF, subtitle)",
-            "lv_obj_set_style_text_opa(glow_front(rooms), 217, 0);",
+            "lv_obj_set_style_text_opa(front, LV_OPA_COVER, 0);",   # 19 Dec: the shadow's 35% no longer greys the white
             "lv_obj_set_style_text_color(ui_card_sub_label(c), lv_color_hex(0xFFFFFF), 0)")
 
     def test_home_page(self):   # 16 Dec: a Home page left of Now playing (test_music: HomePage)
@@ -73,6 +73,11 @@ class MusicFeatures(unittest.TestCase):
 
     def test_follow_finger_library(self):   # 17 Dec 4:37 PM (test_music: FollowFingerKeepsSwipes)
         has(self, MUSIC, "ui_page_follow(s_vp_list);", "ui_scroll_rubber(l);", "list_settle();")
+
+    def test_recent_tap_instant(self):   # 19 Dec 7:55 AM (test_music: RecentTapFeelsInstant)
+        has(self, MUSIC, "s_pend.on = i < s_d->nrec;", "xQueueSendToFront(s_q, &j, 0)", "#define MAC_DOWN_MS 30000",
+            "#define FAST_POLL_EVERY 400")
+        has(self, DIRECT, "#define QUEUE_ADD_MS 10000")
 
     def test_glow_on_gradient_text(self):   # text over the cover's colours keeps its soft shadow
         has(self, MUSIC, "#define SHADOW_OPA  90", "static lv_obj_t *glow_label(lv_obj_t *par",

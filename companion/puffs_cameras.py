@@ -42,6 +42,7 @@ import hashlib
 import http.server
 import json
 import os
+import queue
 import secrets
 import shutil
 import subprocess
@@ -54,6 +55,8 @@ import urllib.parse
 import urllib.request
 import webbrowser
 from pathlib import Path
+
+import puffs_ble
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import puffs_secrets  # noqa: E402  (sign-ins in the Keychain once migrated)
@@ -91,6 +94,8 @@ CLIP_FPS = 10
 LIVE_AT = [i / CLIP_FPS for i in range(25)]
 LIVE_AFTER_S = 30                                   # and one "after" frame (a package left behind)
 LIVE_GAP_S = 60                                     # at most one live view per camera a minute (SDM limits)
+LIVE_RETRY_S = 20                                   # both tries failed: one more, this much later, in the background
+                                                    # (Front Yard, 19 Dec 10:03 AM and 3:42 PM: TimeoutError, then MediaStreamError)
 SNAP_WIDTH = 640    # the event snapshot Google renders for us (stills for Claude, then 288 px for the keychain)
 
 DESCRIBE = """You look at three frames from a home security camera clip for a tiny voice keychain.
@@ -479,6 +484,7 @@ def _round(data: bytearray, base: int, w: int, h: int, r: int, rgb) -> None:
 
 
 STILL_PX = 352   # firmware CAM_STILL_PX (a multiple of 16: the JPEG decoder's blocks)
+ALERT_PX = 464   # firmware CAM_ALERT_PX: the clip fills the round screen (owner, 19 Dec 9:27 AM)
 
 
 def make_still(folder: Path) -> bool:
@@ -498,26 +504,78 @@ def make_still(folder: Path) -> bool:
     return (folder / "still.jpg").is_file()
 
 
-def convert(mp4: Path, out: Path, size: int = 288) -> dict:
-    """mp4 -> out/{clip.h264, frames.rgb565, f0..2.jpg, preview.gif}, once per event.
-    Square centre crop, size a multiple of 16 (the keychain's H.264 decoder wants that)."""
+MOTION_W = 64          # columns the motion is measured in (a tiny grey copy of each frame)
+MOTION_MIN = 0.5       # the busiest column's grey change per pixel per frame, over the typical
+                       # column's: below this nothing really moved, centre crop (19 Dec events:
+                       # a walker 0.96-2.2, wind and rain under 0.45)
+
+
+def motion_centre(mp4: Path, fmt: list[str]) -> tuple[float | None, int, int]:
+    """Where across the frame things moved (owner picked option 3, 19 Dec 11:25 AM: the crop
+    follows the movement; the 11:08 AM walker was at the left edge, outside a centre square).
+    One answer for the whole event, so the crop never jitters. Returns (centre as a fraction of
+    the width, or None if nothing moved; the frame's width and height)."""
+    got = subprocess.run([ffmpeg(), "-loglevel", "info", "-nostats", "-protocol_whitelist", "file", *fmt,
+                          "-i", str(mp4), "-vf", f"scale={MOTION_W}:{MOTION_W}:flags=area,format=gray",
+                          "-f", "rawvideo", "-"], check=True, capture_output=True, timeout=30)
+    import re
+    dims = re.search(rb"Video:.*?(\d{2,5})x(\d{2,5})", got.stderr)
+    iw, ih = (int(dims.group(1)), int(dims.group(2))) if dims else (0, 0)
+    px = MOTION_W * MOTION_W
+    frames = [got.stdout[i:i + px] for i in range(0, len(got.stdout) - px + 1, px)]
+    if len(frames) < 2:
+        return None, iw, ih
+    cols = [0] * MOTION_W
+    for a, b in zip(frames, frames[1:]):
+        for i in range(px):
+            d = a[i] - b[i]
+            cols[i % MOTION_W] += d if d > 0 else -d
+    per = MOTION_W * (len(frames) - 1)
+    cols = [c / per for c in cols]
+    base = sorted(cols)[MOTION_W // 2]   # leaves, rain and noise move everywhere a little: count what stands out
+    if max(cols) - base < MOTION_MIN:
+        return None, iw, ih
+    w = [max(0, c - base) ** 2 for c in cols]
+    if not sum(w):
+        return None, iw, ih
+    return sum((i + 0.5) * x for i, x in enumerate(w)) / sum(w) / MOTION_W, iw, ih
+
+
+def convert(mp4: Path, out: Path, size: int = 288, rest_in_background: bool = False) -> dict:
+    """mp4 -> out/{still.jpg, j00.., thumb(s), tile, f0..2.jpg} then {frames.rgb565, clip.h264,
+    preview.gif}, once per event. Square centre crop, size a multiple of 16 (the keychain's H.264
+    decoder wants that). rest_in_background: the alert path needs only the first set, so the
+    second is made on a thread after this returns (owner, 19 Dec 8:54 AM: always faster)."""
     size = max(64, size // 16 * 16)
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     ff = ffmpeg()
-    sq = f"crop='min(iw,ih)':'min(iw,ih)',scale={size}:{size}:flags=area"
     fmt = ["-f", "image2"] if mp4.suffix.lower() in (".jpg", ".jpeg") else ["-f", "mp4"]
+    tm = time.monotonic()
+    try:
+        centre, iw, ih = motion_centre(mp4, fmt)
+    except (subprocess.SubprocessError, OSError) as e:
+        log(f"motion for {out.name}: {e}")
+        centre, iw, ih = None, 0, 0
+    f = 0.5 if centre is None else centre
+    # the square slides to the movement, clamped inside the frame (one x for every picture of the event)
+    cx = f"'max(0,min(iw-min(iw,ih),{f:.4f}*iw-min(iw,ih)/2))'"
+    sq = f"crop='min(iw,ih)':'min(iw,ih)':{cx}:'(ih-min(iw,ih))/2',scale={size}:{size}:flags=area"
+    motion_ms = round((time.monotonic() - tm) * 1000)
+    side = min(iw, ih)
+    x = max(0, min(iw - side, round(f * iw - side / 2))) if iw else 0
+    log(f"{out.name}: crop x={x} of {max(0, iw - side)} ({'motion' if centre is not None else 'centre'}), "
+        f"{motion_ms} ms")
     run = lambda *a: subprocess.run([ff, "-loglevel", "error", "-y", "-protocol_whitelist", "file", *fmt,
                                      "-i", str(mp4), *a],
                                     check=True, capture_output=True, timeout=60)
-    run("-vf", sq, "-pix_fmt", "rgb565le", "-f", "rawvideo", str(out / "frames.rgb565"))
-    n = (out / "frames.rgb565").stat().st_size // (size * size * 2)
-    if n == 0:
-        raise CameraError("the clip had no frames")
     # the same frames as JPEGs, ~20 KB instead of 166 KB: the keychain plays these (owner, 18 Dec
     # 10:56 AM: the raw frames came at about half a frame a second over Wi-Fi)
     # at the still's size (owner, 18 Dec 9:02 PM: the clip plays smooth and sharp on open, from the SD card)
-    run("-vf", sq.replace(f"scale={size}:{size}", f"scale={STILL_PX}:{STILL_PX}") + ",unsharp=5:5:0.4",
+    run("-vf", sq.replace(f"scale={size}:{size}", f"scale={ALERT_PX}:{ALERT_PX}") + ",unsharp=5:5:0.4",
         "-q:v", "4", "-start_number", "0", str(out / "j%02d.jpg"))
+    n = len(list(out.glob("j[0-9][0-9].jpg")))
+    if n == 0:
+        raise CameraError("the clip had no frames")
     # the alert's one sharp picture (owner picked "Sharp still + Live on tap", 18 Dec 5:21 PM):
     # the first frame, the nearest to the moment, at exactly the keychain's STILL_PX (never stretched)
     run("-vf", sq.replace(f"scale={size}:{size}", f"scale={STILL_PX}:{STILL_PX}") + ",unsharp=5:5:0.6",
@@ -530,21 +588,45 @@ def convert(mp4: Path, out: Path, size: int = 288) -> dict:
     run("-vf", sq.replace(f"scale={size}:{size}", f"scale={THUMB}:{THUMB}"),
         "-pix_fmt", "rgb565le", "-f", "rawvideo", str(out / "thumbs.rgb565"))
     round_corners(out / "thumbs.rgb565", THUMB)
-    run("-vf", f"crop='min(iw,ih*{TILE_W}/{TILE_H})':'min(ih,iw*{TILE_H}/{TILE_W})',scale={TILE_W}:{TILE_H}:flags=area",
+    tw = f"min(iw,ih*{TILE_W}/{TILE_H})"
+    run("-vf", f"crop='{tw}':'min(ih,iw*{TILE_H}/{TILE_W})':'max(0,min(iw-{tw},{f:.4f}*iw-{tw}/2))',"
+        f"scale={TILE_W}:{TILE_H}:flags=area",
         "-frames:v", "1", "-pix_fmt", "rgb565le", "-f", "rawvideo", str(out / "tile.rgb565"))
     round_corners(out / "tile.rgb565", TILE_W, 14, TILE_H, (0, 0, 0))
-    # same constraints as tools/pals_to_h264.py: what vplay.c's software decoder handles
-    run("-vf", sq, "-c:v", "libx264", "-profile:v", "baseline", "-level", "3.0", "-pix_fmt", "yuv420p",
-        "-refs", "1", "-bf", "0", "-g", str(n), "-keyint_min", str(n), "-sc_threshold", "0", "-crf", "26",
-        "-x264-params", "aud=1:repeat-headers=1", "-an", "-f", "h264", str(out / "clip.h264"))
     picks = sorted({0, n // 2, n - 1})
     for j, i in enumerate(picks):   # three uncropped stills for Claude (and the face check): the crop can cut a face
         run("-vf", f"select=eq(n\\,{i}),scale='min(768,iw)':-2", "-frames:v", "1", "-q:v", "4", str(out / f"f{j}.jpg"))
-    run("-vf", f"{sq},split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse", "-loop", "0",
-        str(out / "preview.gif"))   # for you, on the Mac or in a doc; the keychain doesn't use it
-    meta = {"frames": n, "size": size, "fps": 4}
+    meta = {"frames": n, "size": size, "fps": 4, "crop_x": x, "crop_f": round(f, 4),
+            "motion_ms": motion_ms}
     (out / "meta.json").write_text(json.dumps(meta))
+
+    def rest() -> None:   # not on the alert path: the art-style raw frames, the H.264 clip, the GIF
+        try:
+            run("-vf", sq, "-pix_fmt", "rgb565le", "-f", "rawvideo", str(out / "frames.rgb565.part"))
+            (out / "frames.rgb565.part").replace(out / "frames.rgb565")
+            # same constraints as tools/pals_to_h264.py: what vplay.c's software decoder handles
+            run("-vf", sq, "-c:v", "libx264", "-profile:v", "baseline", "-level", "3.0", "-pix_fmt", "yuv420p",
+                "-refs", "1", "-bf", "0", "-g", str(n), "-keyint_min", str(n), "-sc_threshold", "0", "-crf", "26",
+                "-x264-params", "aud=1:repeat-headers=1", "-an", "-f", "h264", str(out / "clip.h264.part"))
+            (out / "clip.h264.part").replace(out / "clip.h264")
+            run("-vf", f"{sq},split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse", "-loop", "0",
+                "-f", "gif", str(out / "preview.gif.part"))   # for you, on the Mac or in a doc; the keychain doesn't use it
+            (out / "preview.gif.part").replace(out / "preview.gif")   # never a half-written one, like the others
+        except (subprocess.SubprocessError, OSError) as e:
+            log(f"clip extras for {out.name}: {e}")
+
+    if rest_in_background:
+        threading.Thread(target=rest, name=f"convert-{out.name}", daemon=True).start()
+    else:
+        rest()
     return meta
+
+
+def wait_converts(timeout: float = 30) -> None:
+    """Wait for convert()'s background halves (tests, and anything that needs the raw frames now)."""
+    end = time.monotonic() + timeout
+    for t in [t for t in threading.enumerate() if t.name.startswith("convert-")]:
+        t.join(max(0.0, end - time.monotonic()))
 
 
 # ------------------------------------------------------------------ who is it
@@ -1041,6 +1123,7 @@ class Cameras:
         event_at = self.now() - late if late > 0 else None   # fixed now: the clip and Haiku take seconds
         folder = CACHE_DIR / eid
         meta, stills = {}, []
+        lt: dict = {}   # where the picture's seconds go (owner, 19 Dec: speed)
         at = event_at   # Nest's time on the card
         place = short_where(where)
         plain = plain_line(where, s["kinds"])   # Google's own words: "Person at the carport"
@@ -1048,7 +1131,8 @@ class Cameras:
         # Words first (owner picked "Sharp still + Live on tap", 18 Dec 5:21 PM; camera-still-live.png):
         # the alert goes out the moment Google's message lands, from Google's label and time. The
         # picture and Claude's line fill in after; a skip found later takes it back.
-        early = (self.watcher is not None and bool({"person", "chime"} & set(s["kinds"]))
+        retry = bool(s.get("retry"))   # the late live view (LIVE_RETRY_S): its words went out the first time
+        early = (not retry and self.watcher is not None and bool({"person", "chime"} & set(s["kinds"]))
                  and self.now() >= max(self.muted_until, self.dev_muted.get(s.get("device", ""), 0))
                  and not self.settings["deliveries_only"])
         if early:
@@ -1056,9 +1140,10 @@ class Cameras:
             if show:
                 self.poke(eid)
             log(f"{where}: {plain!r} -> alert (words first, {late:.1f}s after the event)")
+        live_failed: dict = {}
         try:
             if mp4 is None and s.get("live"):
-                mp4 = self._live(s["device"], folder)
+                mp4 = self._live(s["device"], folder, lt, failed=live_failed, again=retry)
             if mp4 is None and s.get("image"):
                 folder.mkdir(parents=True, exist_ok=True, mode=0o700)
                 CACHE_DIR.chmod(0o700)
@@ -1070,13 +1155,26 @@ class Cameras:
                 mp4 = folder / "clip.mp4"
                 mp4.write_bytes(self.google.download(s["clip"]))
             if mp4:
-                meta = convert(mp4, folder, self.size)
+                tc = time.monotonic()
+                meta = convert(mp4, folder, self.size, rest_in_background=True)
+                lt["convert"] = time.monotonic() - tc
+                lt["motion"] = meta.get("motion_ms", 0) / 1000
                 stills = sorted(folder.glob("f[0-9].jpg"))
         except (CameraError, subprocess.SubprocessError, urllib.error.URLError, OSError) as e:
             log(f"clip for {eid}: {e}")
+        if live_failed and not retry and not mp4:
+            # both tries failed (a dark player, 19 Dec 3:42 PM): one more in LIVE_RETRY_S, in the background.
+            # It runs this same path again (faces before anything goes out), so a picture it gets fills in
+            # the alert already sent and pokes the keychain once more.
+            timer = threading.Timer(LIVE_RETRY_S, self._retry_live, ({**s, "retry": True},))
+            timer.daemon = True
+            timer.start()
+            log(f"{where}: live view failed twice: once more in {LIVE_RETRY_S} s")
         t_pic = time.monotonic()
         shown = self.notes.shown_people()
+        tf = time.monotonic()
         names = self.faces.who(stills) if self.settings["hide_family"] or shown else []
+        lt["faces"] = time.monotonic() - tf
         named = [n for n in names if n in shown]   # people you taught who still alert (a neighbour)
         family = [] if named or not self.settings["hide_family"] else names
         if early and meta and not (family and "chime" not in s["kinds"]):   # the sharp still is ready: fill it in
@@ -1118,36 +1216,54 @@ class Cameras:
         log(f"{where}: {desc['line']!r} ({desc['kind']}{', ' + desc['carrier'] if desc['carrier'] else ''})"
             + (f" skipped: {why}" if why else " -> alert"))
         log(f"{where}: timing: Google -> Mac {late:.1f}s, picture {t_pic - t0:.1f}s, describe {t_desc - t_pic:.1f}s, "
-            f"alert out {late + time.monotonic() - t0:.1f}s after the event")
-        if why and early:   # sent early, then skipped (family, Tell Puffs "don't tell me", nothing there)
+            f"alert out {late + time.monotonic() - t0:.1f}s after the event"
+            + (" (" + ", ".join(f"{k} {v:.1f}s" for k, v in lt.items()) + ")" if lt else ""))
+        if why and (early or (retry and meta)) and self.watcher is not None:   # sent early, then skipped (family, Tell Puffs "don't tell me", nothing there)
             self.watcher.remove_camera_alert(eid)
+        elif retry and not meta:   # the late try got nothing either: the first alert stands as it is
+            log(f"{where}: live view (late try): still no picture")
         elif not why and self.watcher is not None:
-            # headline: Google's words; second line: what Claude saw (camera-still-live.png)
-            said = desc["line"] if desc["line"] and desc["line"] != plain else (desc.get("detail") or "")
-            sub = place + (f" \u00b7 {said}" if said else "" if meta else " \u00b7 no picture")
-            self.watcher.add_camera_alert(eid, where, plain, clip=bool(meta), sub=sub, place=place, at=at)
+            # headline: what happened, in Claude's words once it has looked ("UPS driver dropped off
+            # a package"), else Google's; second line: just where (owner, 19 Dec 12:48 PM: "Person at
+            # the front yard" over "Front Yard - UPS driver…" said it twice). Google saw a person but
+            # the frames show a car: desc["line"] is Google's words already (above).
+            title = desc["line"] or plain
+            sub = place if meta else place + " \u00b7 no picture"
+            self.watcher.add_camera_alert(eid, where, title, clip=bool(meta), sub=sub, place=place, at=at)
             # the full screen: its words already went (early); this fills in Claude's line. Never a
             # first full screen with no picture unless it went early (18 Dec 7:47: a dark screen)
             if show and (early or meta):
                 self.poke(eid)
         return rec
 
-    def _live(self, device: str, folder: Path) -> Path | None:
+    def _retry_live(self, s: dict) -> None:
+        try:
+            self.handle(s)
+        except Exception as e:   # a background thread: never takes the bridge down
+            log(f"live view (late try): {e}")
+
+    def _live(self, device: str, folder: Path, t: dict | None = None, failed: dict | None = None,
+              again: bool = False) -> Path | None:
         """The live view for ~4 s: ten frames -> clip.mp4 (then the usual conversion, once).
         One more frame at LIVE_AFTER_S lands as after.jpg; the stream is stopped after it."""
-        if self.now() - self.live_at.get(device, -1e9) < LIVE_GAP_S:
+        if not again and self.now() - self.live_at.get(device, -1e9) < LIVE_GAP_S:   # the late try is the one exception
             return None
         self.live_at[device] = self.now()
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         CACHE_DIR.chmod(0o700)
         files = []
-        for attempt in (1, 2):   # owner, 18 Dec 8:42 AM: one try timed out connecting; a fresh stream usually works
+        for attempt in ((3,) if again else (1, 2)):   # owner, 18 Dec 8:42 AM: one try timed out connecting; a fresh stream usually works (the late try: one)
             session = answer = ""
+            t = {} if t is None else t
             try:
+                ts = time.monotonic()
                 offer = self.helper.call(cmd="offer", timeout=25)["sdp"]
+                t["offer"], ts = time.monotonic() - ts, time.monotonic()
                 answer, session = self.google.webrtc(device, offer)
+                t["google"], ts = time.monotonic() - ts, time.monotonic()
                 files = self.helper.call(cmd="answer", sdp=answer, out=str(folder), at=LIVE_AT,
                                          after=LIVE_AFTER_S, timeout=40).get("files") or []
+                t["frames"] = time.monotonic() - ts
             except (CameraError, urllib.error.URLError, OSError, KeyError, ValueError) as e:
                 cand = next((l for l in answer.splitlines() if l.startswith("a=candidate")), "")
                 log(f"live view (try {attempt}): {e}" + (f" (first candidate: {cand[:80]})" if cand else ""))
@@ -1158,11 +1274,16 @@ class Cameras:
             if files:
                 break
         if not files:
+            if failed is not None:
+                failed["live"] = True
             return None
         clip = folder / "clip.mp4"
+        ts = time.monotonic()
         subprocess.run([ffmpeg(), "-loglevel", "error", "-y", "-framerate", str(CLIP_FPS), "-i", str(folder / "g%d.jpg"),
                         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
                         str(clip)], check=True, capture_output=True, timeout=60)
+        if t is not None:
+            t["mp4"] = time.monotonic() - ts
         log(f"live view: {len(files)} frames")
         return clip
 
@@ -1277,11 +1398,39 @@ class Cameras:
 
     def poke(self, eid: str) -> None:
         """Tell the keychain at once (it polls Watching only once a minute): it may show the
-        picture full screen for 30 s. Best effort; the minute poll still brings the card."""
+        picture full screen for 30 s. Best effort; the minute poll still brings the card.
+        Sent on one worker thread, in order, so it never holds up the picture (owner, 19 Dec
+        10:07 AM: a slow /api/show kept the live view waiting 5 s behind a black screen)."""
         if eid.isalnum():
             self.poked = (eid, self.now())   # a resting keychain with its Wi-Fi off asks for it later
+            puffs_ble.nudge("camera")   # ...or at once, when the Mac's Bluetooth link tells it (docs/BLE.md)
         dev, tok = self.cfg.get("device"), self.cfg.get("token")
         if not (dev and tok) or not eid.isalnum():
+            return
+        with self.lock:
+            if not hasattr(self, "_pokes"):
+                self._pokes = queue.Queue()
+                threading.Thread(target=self._poke_worker, name="camera-poke", daemon=True).start()
+        self._pokes.put(eid)
+
+    def flush_pokes(self, timeout: float = 10) -> None:
+        """Wait until every poke queued so far has been sent (tests)."""
+        q = getattr(self, "_pokes", None)
+        end = time.monotonic() + timeout
+        while q is not None and q.unfinished_tasks and time.monotonic() < end:
+            time.sleep(0.01)
+
+    def _poke_worker(self) -> None:
+        while True:
+            eid = self._pokes.get()
+            try:
+                self._send_poke(eid)
+            finally:
+                self._pokes.task_done()
+
+    def _send_poke(self, eid: str) -> None:
+        dev, tok = self.cfg.get("device"), self.cfg.get("token")
+        if not (dev and tok):
             return
         try:
             import puffs_sync

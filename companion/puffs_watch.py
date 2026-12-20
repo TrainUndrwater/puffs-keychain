@@ -35,6 +35,7 @@ import puffs_budget
 import time
 from pathlib import Path
 
+import puffs_ble
 import puffs_mail
 
 STATE_PATH = Path("~/.config/puffs/watch.json").expanduser()
@@ -354,6 +355,7 @@ class Watcher:
                     "context": _short(json.dumps({k: src.get(k) for k in ("from_name", "subject", "text")}), 1800),
                     "account": src.get("account", ""), "ts": src.get("ts", time.time()),
                 })
+                puffs_ble.nudge("alert")   # a resting keychain hears it over Bluetooth (docs/BLE.md)
             for h in hits:
                 src = byk.get(h.get("key"))
                 w = self._w(h.get("watch", ""))
@@ -824,6 +826,7 @@ class Watcher:
             "context": _short(context, 1800), "account": account, "ts": time.time(),
             "watch": w["id"], "action": _short(action, 300)})
         w["latest"] = _short(title, 36)
+        puffs_ble.nudge("alert")
         if w.get("once"):
             w["status"] = "done"
             self.state["watches"] = [x for x in self.state["watches"] if x is not w]

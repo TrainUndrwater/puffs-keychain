@@ -23,7 +23,7 @@ def body(src, start):
 class Drawer(unittest.TestCase):
     def test_icon_after_haptics(self):
         # Music follows Haptics, first on the second row (Watching gone, 18 Dec 8:14 PM)
-        self.assertLess(NAV.index('&icon_haptics, "Haptics")'), NAV.index('&icon_music, "Music")'))
+        self.assertLess(NAV.index('&icon_haptics, "Haptics")'), NAV.index('&icon_music, "Sonos")'))
         self.assertIn("icon_tile(TILE_MUSIC, APPS_COL(0), APPS_ROW(1)", NAV)
         self.assertIn('"icon_music.c"', (FW / "CMakeLists.txt").read_text())
 
@@ -437,7 +437,7 @@ class PlayingScreenWhite(unittest.TestCase):
     def test_now_playing_text_larger_lighter_soft_shadow(self):
         # owner, 11 Dec 12:28 / 12:29 ("too heavy, less intense"): no band, a faint 1 px shadow copy
         self.assertIn('s_sub = one_line(label(pg, &inter_regular_22, 0xFFFFFF, ""), 306);', self.src)   # proposed-17
-        self.assertIn("lv_obj_set_style_text_opa(s_sub, 184, 0);", self.src)                           # 72% white
+        self.assertNotIn("lv_obj_set_style_text_opa(s_sub, 184, 0);", self.src)                        # full white (19 Dec)
         self.assertIn("lv_obj_set_style_text_opa(s_title_sh, SHADOW_OPA, 0);", self.src)
         self.assertIn("#define SHADOW_OPA  90", self.src)
         f = self.src[self.src.index("static void now_fill(void)"):]
@@ -725,7 +725,7 @@ class BatteryDark(unittest.TestCase):
 
     def test_battery_and_playing_goes_dark_with_the_dot(self):
         m = self.body(self.MAIN, "static void screen_maybe_sleep(bool busy)")
-        dark = m[m.index("} else if (REST_ONLY == 0 && s_screen == SCREEN_DOZING"):]
+        dark = m[m.index("} else if (REST_ONLY == 0 && s_on_battery && s_screen == SCREEN_DOZING"):]
         self.assertIn("REST_ZZZ_SEC", dark)
         self.assertIn("avatar_rest(2);", dark)                  # the green dot
         self.assertNotIn("music", dark)                         # nothing about Music holds it back
@@ -740,7 +740,7 @@ class BatteryDark(unittest.TestCase):
 
     def test_plugged_in_and_playing_dozes_on_now_playing(self):
         m = self.body(self.MAIN, "static void screen_maybe_sleep(bool busy)")
-        doze = m[:m.index("} else if (REST_ONLY == 0 && s_screen == SCREEN_DOZING")]
+        doze = m[:m.index("} else if (REST_ONLY == 0 && s_on_battery && s_screen == SCREEN_DOZING")]
         self.assertIn("if (!music_doze() && !nav_chat_open()) nav_home();", doze)
         self.assertNotIn("bsp_display_backlight_off();", m)    # plugged in rests like on battery (17 Dec 4:34 PM)
 
@@ -1525,7 +1525,7 @@ class MusicSmallTextSemibold(unittest.TestCase):
     def test_semibold(self):
         self.assertNotIn("inter_regular_17", self.SRC)
         self.assertIn("glow_label(l, &inter_semibold_17, 0xFFFFFF, subtitle)", self.SRC)
-        self.assertIn("lv_obj_set_style_text_opa(glow_front(rooms), 217, 0);", self.SRC)
+        self.assertIn("lv_obj_set_style_text_opa(front, LV_OPA_COVER, 0);", self.SRC)   # glow text is full white (19 Dec)
         self.assertIn("U+00B7", (FW / "inter_semibold_17.c").read_text())   # "Spotify · Bedroom" has its dot
 
 
@@ -1621,3 +1621,60 @@ class FollowFingerKeepsSwipes(unittest.TestCase):
         self.assertIn("ui_page_follow(s_vp_list);", MUSIC)
         self.assertIn("ui_scroll_rubber(l);", MUSIC)   # Speakers, Recent: the band, not the stretch
         self.assertNotIn("LV_OBJ_FLAG_SCROLL_ELASTIC", MUSIC)   # no Music-local elastic left
+
+
+class RecentTapFeelsInstant(unittest.TestCase):
+    """Owner, 19 Dec 7:55 AM: "Clicking a recent ... the delay is so long that it's hard to know if it
+    worked" (the Mac asleep; it played straight to Sonos, slowly). Shown at the tap; the play goes
+    first in the queue; the asleep Mac is skipped; the speaker gets time to add a streaming list."""
+    SRC = (FW / "music.c").read_text()
+    SD = (FW / "sonos_direct.c").read_text()
+
+    def b(self, sig, src=None):
+        x = (src or self.SRC)[(src or self.SRC).index(sig):]
+        return x[:x.index("\n}\n")]
+
+    def test_shown_in_the_same_tick(self):
+        cb = self.b("static void rec_cb(lv_event_t *e)")
+        for n in ("post_job(J_PLAY, NULL, s_rec_ids[i]);", "s_pend.on = i < s_d->nrec;", "now_fill();",
+                  "pend_art(s_pend.art);", 'ESP_LOGI(TAG, "recent: tap->shown %d ms"'):
+            self.assertIn(n, cb)
+        self.assertLess(cb.index("post_job(J_PLAY"), cb.index("now_fill();"))   # the job's on its way first
+        nf = self.b("static void now_fill(void)")
+        self.assertIn('if (s_pend.on) {', nf)
+        self.assertIn('snprintf(sub, sizeof(sub), "Starting…");', nf)
+
+    def test_play_jumps_the_queue(self):
+        self.assertIn("k == J_PLAY ? xQueueSendToFront(s_q, &j, 0) : xQueueSend(s_q, &j, 0)",
+                      self.b("static void post_job("))
+
+    def test_failure_reverts_and_says_so(self):
+        w = self.b("static void worker(void *arg)")
+        play = w[w.index("case J_PLAY:"):w.index("case J_ROOM:")]
+        self.assertIn('refused_line("Couldn\'t play that");', play)
+        self.assertIn("s_play_res = -1;", play)
+        self.assertEqual(play.count("s_play_res = 1;"), 2)   # speakers directly, or the Mac
+        tick = self.b("void music_tick(void)")
+        self.assertIn("if (s_pend.on && (s_play_res || now_ms() - s_pend.t0 > PEND_MAX_MS))", tick)
+        self.assertIn("s_pend.on = false;", tick)
+        self.assertIn('"recent: tap->%s %d ms"', tick)
+
+    def test_asleep_mac_is_skipped(self):
+        self.assertIn("#define MAC_DOWN_MS 30000", self.SRC)
+        r = self.b("static int request_to(const char *path, esp_http_client_method_t m, char *out, int cap, int timeout, bool force)\n{")
+        self.assertIn("if (!force && mac_down()) return -1;", r)
+        self.assertIn("s_mac_down_until = now_ms() + MAC_DOWN_MS;", r)
+        self.assertIn("answered = esp_http_client_fetch_headers(c) >= 0;", r)   # a 404 is still an answer
+        self.assertIn("request_to(path, HTTP_METHOD_POST, buf, MBUF, 8000, true)", self.SRC)   # play's fallback: tried
+
+    def test_quick_polls_after_a_tap(self):
+        self.assertIn("#define FAST_POLL_EVERY 400", self.SRC)
+        self.assertIn("next_state = now_ms() + (now_ms() < s_fast_until ? FAST_POLL_EVERY : 3000);", self.SRC)
+
+    def test_stand_in_cover_never_cached(self):
+        self.assertIn("music_scale565(s_thumb[k].px, THUMB_N, px, ART_N);", self.SRC)
+        self.assertIn("if (key) pc_put(key, n, *px);", self.b("static void pic_keep("))
+
+    def test_speaker_gets_time_to_add_a_list(self):
+        self.assertIn("#define QUEUE_ADD_MS 10000", self.SD)
+        self.assertIn('soap(c->ip, &AVT, "AddURIToQueue", s_args, QUEUE_ADD_MS)', self.SD)

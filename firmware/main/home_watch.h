@@ -21,3 +21,4 @@ void home_watch_tick(bool pal_busy);
 bool home_watch_shown(void);           // the face is up on home (the orange badge is not drawn)
 void home_watch_weather(const char *json);   // a weather card was shown in the chat: the stack's Weather card
 bool home_watch_show(const char *what);      // /api/show "watchdrag": the stack flipped by itself, frames logged
+void home_watch_release(bool on);          // the camera player covers everything: backdrop and card pictures let go (on), made again (off); display lock held

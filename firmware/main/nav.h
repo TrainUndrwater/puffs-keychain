@@ -65,6 +65,7 @@ bool nav_chat_settled(void);              // Messages fully in and still: safe t
 bool nav_chat_ready_for_voice(void);      // Messages is open and quiet: hands-free may listen
 void nav_chat_handsfree(bool armed);      // shows the mic badge while it waits for you
 bool nav_chat_open(void);
+void nav_chat_open_now(void);    // Voice chat (beta): Messages in place at once (under its record screen)
 void nav_home_drag_attach(lv_obj_t *o);   // a top-layer control over home also drives its pull down / up
 bool nav_last_was_drag(void);             // the press just released was a drag, not a tap
 // Watching in the one chat (owner, 11 Dec 6:18): an alert as Puffs' message with two
@@ -77,12 +78,14 @@ bool nav_chat_alert(const char *id, const char *text, const char *no, const char
 bool nav_chat_camera(const char *id, const char *title, const char *sub, const char *when, bool focus);
 bool nav_chat_camera_has(const char *id);
 bool nav_chat_camera_has_px(const char *id);
+void nav_chat_camera_drop_px(void);   // the camera player covers everything: the cards' still copies go (decoded again on open)
 bool nav_chat_camera_focus(const char *id);   // its card to the top of the view
 void nav_chat_camera_set(const char *id, uint16_t *px, const char *sub);
 bool nav_chat_alert3(const char *id, const char *text, const char *no, const char *yes, const char *ask);
 bool nav_chat_take_tap(char *id, size_t idn, char *word, size_t wn);
 void nav_chat_tap_inject(const char *id, const char *word);   // as if that pill was tapped (Tell Puffs: "Ask")
 bool nav_show(const char *what);
+void nav_card_count_poll(int64_t now_ms);   // main loop, no display lock: Settings' recordings count
 #if CONFIG_PUFFS_TEST_HOOKS
 #include "cJSON.h"
 void nav_test_dump(cJSON *o);   // chat state and the newest rows, for tests (GET /api/test/state)
@@ -98,6 +101,7 @@ const lv_image_dsc_t *nav_tail(uint32_t rgb, int radius, bool left);   // iMessa
 void nav_theme(lv_obj_t *root);   // recolour a page for light or dark mode
 // Music (music.c): open it on Now playing (the chat's card, a wake while music plays, /api/show "music")
 void nav_open_music(void);
+void nav_open_music_locked(void);         // the same, display lock already held (home's Sonos button)
 bool nav_music_open(void);
 void nav_music_home(void);   // Music's Home button: it slides down and away, the pal is home
 // a vertical swipe on Music, handed to the drawer (up) or the chat (down): 0 start, 1 move, 2 let go

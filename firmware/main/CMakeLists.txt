@@ -1,8 +1,8 @@
 idf_component_register(
     SRCS
         "main.c"
-        "ui_press.c" "ui_status.c" "ui_status_logic.c" "ui_card.c" "ui_card_fmt.c" "cam_alert.c" "camplay.c" "cam_alert_logic.c" "cameras_app.c" "icon_cameras.c" "pals_logic.c" "fbtrace.c" "margin.c" "haptic.c" "haptic_logic.c" "haptic_event.c" "haptic_lab.c" "haptic_lab_logic.c" "icon_haptics.c" "drag_logic.c" "lockwatch.c" "flushwatch.c"
-        "ui_drag.c" "ui_fps.c" "use_log.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c"
+        "ui_press.c" "ui_status.c" "ui_status_logic.c" "ui_card.c" "ui_card_fmt.c" "cam_alert.c" "camplay.c" "cam_alert_logic.c" "cameras_app.c" "icon_cameras.c" "icon_guide.c" "guide_qr.c" "pals_logic.c" "fbtrace.c" "margin.c" "haptic.c" "haptic_logic.c" "haptic_event.c" "haptic_lab.c" "haptic_lab_logic.c" "icon_haptics.c" "drag_logic.c" "lockwatch.c" "flushwatch.c"
+        "ui_drag.c" "ui_fps.c" "ui_meas.c" "big_z_logic.c" "plug_logic.c" "batlog_push_logic.c" "screen_pass.c" "use_log.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c"
         "lv_mem_psram.c"
         "board.c"
         "power.cpp"
@@ -16,7 +16,7 @@ idf_component_register(
         "zzz.c"
         "vplay.c"
         "selftest.c"
-        "sync.c"
+        "sync.c" "ota.c" "ble.c" "ble_logic.c"
         "seal.c"
         "talk.c"
         "voices.c"
@@ -24,8 +24,8 @@ idf_component_register(
         "mww.cc"
         "mac_status.c" "status_text.c"
         "sprites.c"
-        "nav.c"
-        "home_watch.c" "home_watch_logic.c" "oswald_110_clock.c" "inter_medium_40_date.c" "inter_semibold_27.c"
+        "nav.c" "voicechat.c" "voicechat_logic.c" "voicechat_pal.c" "voicechat_face.c" "home_mic.c" "home_mic_logic.c" "ui_glass_logic.c" "home_tiles.c" "ui_frost.c" "vc_icons.c"
+        "home_watch.c" "home_watch_logic.c" "oswald_110_clock.c" "oswald_180_clock.c" "inter_medium_40_date.c" "inter_semibold_27.c"
         "gesture_physics.c"
         "motion.c"
         "wake.c"
@@ -43,8 +43,8 @@ idf_component_register(
     LDFRAGMENTS "extram.lf"
     REQUIRES
         esp_driver_gpio esp_driver_i2c esp_driver_sdmmc esp_timer nvs_flash fatfs vfs
-        esp_wifi esp_netif esp_event esp_http_server esp_http_client json mbedtls
-        XPowersLib
+        esp_wifi esp_netif esp_event esp_http_server esp_http_client json mbedtls app_update
+        XPowersLib bt   # bt: Bluetooth LE nudges (docs/BLE.md); builds nothing unless config/ble.cfg turns it on
     PRIV_REQUIRES espcoredump esp-sr esp_h264 esp_new_jpeg esp-tflite-micro microfrontend   # esp_new_jpeg 1.0.2: already in dependencies.lock (via esp-dl), no new download
 )
 # board.c catches the display's panel IO handle (for the CO5300 Idle mode).

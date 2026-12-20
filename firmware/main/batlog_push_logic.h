@@ -1,0 +1,9 @@
+#pragma once
+// battery.log to the Mac at the keychain's own pace (coordinator, 19 Dec 4:00 PM: the Mac's 30-minute copy
+// can't reach a resting keychain): what goes to the card also waits here until the bridge has it (POST
+// /batlog). The buffer keeps the newest whole lines when the bridge is away a long time. Host-tested
+// (tests/host/test_batlog_push.py).
+#define BATLOG_PUSH_CAP 8192
+#define BATLOG_PUSH_EVERY_MS 120000
+int batlog_push_add(char *buf, int n, int cap, const char *text);   // buf holds n bytes (and a 0); the new n
+int batlog_push_drop(char *buf, int n, int k);                      // the first k bytes went out; the new n

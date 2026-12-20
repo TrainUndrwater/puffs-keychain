@@ -1,0 +1,27 @@
+// Voice chat (beta), v2: the playground's home face while the beta is on (owner 19 Dec 10:37 AM:
+// "the WHOLE mocked-up experience"): a big clock, the pal smaller under it with its own idle
+// animation. Talk, swipes, the drawer and alerts work as on the Pals home (the face is a picture on
+// home, under all of them, and never takes a touch). No blur or unread dot: every answer comes in
+// Messages (owner, 19 Dec 12:57 PM).
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include "lvgl.h"
+
+// Layout (owner photo, 19 Dec 11:21 AM: "the Puffs avatar needs to be larger and lower ... the time is
+// cut off at the bottom ... needs to be larger and move it up"): a 180 px Oswald clock (digits ~147 px)
+// on a baseline at y 205, the pal ~340 px wide from y 190 running off the bottom like the Pals home bust,
+// (12:43-12:47 PM: the clock behind the pal in a grey gradient, the pal up to y 165; the alerts are in
+// the status pill at the top of every screen, ui_status.c).
+#define VCF_CLOCK_PCT  90   // the clock's size, of the font's 180 px (owner 3:35 PM, B: 10% shorter, nudged up)
+#define VCF_CLOCK_BASE 187  // the clock's baseline (1:13 PM 205 -> 195; 3:35 PM 8 more)
+#define VCF_PAL_CX    233   // the pal's centre line
+#define VCF_PAL_TOP   145   // the top of the pal itself (not its frame): up into the clock's foot (12:43 PM); 3:35 PM B: 20 px up, over the bottom third
+#define VCF_PAL_W     340   // the pal's own width on the face (its native size if that's within 15%)
+
+void vcface_tick(int64_t now, bool on, bool recording);   // lock held: built, shown; recording: the record
+                                                          // screen is over home. Logs each return to home and
+                                                          // puts a missing clock back (once a second at most)        // lock held: built, shown
+bool vcface_bounce(void);
+void vcface_release(void);   // lock held: Classic: the face and its clock's memory go (built again when UI v2 is on)   // lock held: the face's pal does the tap bounce; false if no face shows
+void vcface_bake(const uint16_t *still, int w, int h);   // once per pal: where the pal is in its frame

@@ -4,10 +4,11 @@ import SwiftUI
 @main
 struct PuffsBarApp: App {
     @StateObject private var bridge = Bridge()
+    @StateObject private var link = KeychainLink()   // Bluetooth nudges to the keychain (docs/BLE.md)
 
     var body: some Scene {
         MenuBarExtra {
-            PanelView().environmentObject(bridge)
+            PanelView().environmentObject(bridge).environmentObject(link)
         } label: {
             HStack(spacing: 4) {
                 Image(nsImage: Dot.image(bridge.dotColor))

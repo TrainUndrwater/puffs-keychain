@@ -26,8 +26,9 @@ void sprites_set_state(sprite_state_t st);
 void sprites_pause(bool on);
 // Hold the current frame while the UI animates (each caller uses its own bit),
 // so card reads and frame unpacking don't compete with the slide.
-void sprites_hold(uint8_t bit, bool on);   // hold the current frame (card busy recording)
+void sprites_hold(uint16_t bit, bool on);   // hold the current frame (card busy recording)
 void sprites_set_mirror(lv_obj_t *img);
+void sprites_clear_mirror(lv_obj_t *img);   // before img is deleted
 // While the screen is in its 8-color Idle mode, the sleep state plays
 // sleep8.bin (a dithered 8-color sleep loop) when the card has it.
 void sprites_set_low_color(bool on);
@@ -78,12 +79,19 @@ void sprites_voice_render(uint16_t *rgb, uint8_t *alpha, int w, int h, int ox, i
 // the card read buffer (internal DMA RAM) is freed for Wi-Fi.
 // (32 is HOLD_SYNC on main.)
 #define SPRITES_HOLD_TALK 64
+#define SPRITES_HOLD_PULL 512   // the Alerts pull from home (watch.c): the pal below holds its frame till it settles
 
 // Wi-Fi pal upload: close the open sprite file (call while held), and reload
 // the pal's files after its folder was replaced.
 bool sprites_release_files(int timeout_ms);
 void sprites_reload(void);
 void sprites_lend_stills(bool on);
+// The full-screen camera player covers everything (cam_alert.c player mode): on, the player task lets
+// the pal's frame buffers, stage, row spans and quick-ask stills go (PSRAM); off, it builds them again
+// (~30-55 ms from the card). Never waits: safe with the display lock held. No room on the way back:
+// the pal waits and retries, perf note "playermode_rebuild_fail".
+void sprites_release_frames(bool on);
+bool sprites_frames_released(void);
 // Pals switcher (owner, 17 Dec 9:57 AM: "Animate the middle pal"): the player plays another pal's idle
 // row into `img` with its own two frame buffers (no new PSRAM) while home is covered. `first` runs
 // once, with the display lock held, before the first frame shows (to fit the picture). Call from the

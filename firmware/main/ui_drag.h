@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "gesture_physics.h"
+#include "drag_logic.h"
 
 typedef struct {
     gp_tracker_t tr;
@@ -65,5 +66,5 @@ void ui_page_follow_hand_up(lv_obj_t *o);
 // A full-screen list's swipe-up-to-close strip (17 Dec 11:29 AM: the lists stopped at 392 px and left
 // the bottom of the round screen black). The list now runs to the bottom edge, under this transparent
 // strip; a press on the strip goes up to the panel, whose own drag closes it, as before.
-#define UI_CLOSE_STRIP_Y 392
+#define UI_CLOSE_STRIP_Y (466 - CLOSE_EDGE_PX)   // just the edge band (19 Dec 3:39 PM): above it the list scrolls
 lv_obj_t *ui_close_strip(lv_obj_t *panel);

@@ -17,14 +17,14 @@ class OldDrawer(unittest.TestCase):
         self.assertEqual(tiles, [
             ("TILE_CHAT", "0", "0"), ("TILE_PALS", "1", "0"), ("TILE_HAPTICS", "2", "0"),
             ("TILE_MUSIC", "0", "1"), ("TILE_SETTINGS", "1", "1"), ("TILE_CAMS", "2", "1"),
+            ("TILE_GUIDE", "0", "2"),   # Guide QR app starts a third row (owner, 19 Dec 1:52 PM)
         ])
         self.assertIn("#define APPS_COL(c)  (233 + ((c) - 1) * 124)", self.nav)
 
     def test_pill_grabber_lab(self):
-        self.assertIn("s_incog_pill = box(s_apps_grid, 220, 56, LV_RADIUS_CIRCLE, 0x2C2C2E);", self.nav)
-        self.assertIn("lv_obj_t *grab = box(s_apps_grid, 120, 6, 3, 0xA8A8AD);", self.nav)
-        self.assertIn('label(lab, &inter_semibold_16, 0xFFFFFF, "LAB")', self.nav)
-        self.assertIn("at(lab, APPS_COL(2) + 40, APPS_ROW(0) + APPS_GRID_Y - 46);", self.nav)
+        self.assertIn("s_incog_pill = box(s_apps_grid, 220, APPS_PILL_H, LV_RADIUS_CIRCLE, 0x2C2C2E);", self.nav)
+        self.assertIn("lv_obj_t *grab = box(s_apps_grid, 120, APPS_GRAB_H, 3, 0xA8A8AD);", self.nav)
+        self.assertNotIn('"LAB"', self.nav)   # Haptics is no longer experimental (owner, 19 Dec 7:39 AM)
 
     def test_no_switcher_no_app_layout(self):
         self.assertNotIn("App layout", self.nav)

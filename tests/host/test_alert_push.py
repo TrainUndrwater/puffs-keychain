@@ -25,7 +25,7 @@ class AlertPush(unittest.TestCase):
         self.assertIn("!s_pushing;", body(NAV, "bool nav_chat_settled(void)"))
 
     def test_alerts_use_it(self):
-        o = body(WATCH, "static void open_alert(const char *id)")
+        o = body(WATCH, "static void open_alert_messages(const char *id)")
         self.assertIn("if (s_view == W_NONE || !nav_chat_push(push_under, push_done)) {", o)
         self.assertIn("close_all();", body(WATCH, "static void push_done(void)"))
         u = body(WATCH, "static void push_under(int32_t x)")

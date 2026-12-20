@@ -40,6 +40,7 @@ cat > "$APP/Contents/Info.plist" <<P
   <key>CFBundleVersion</key><string>$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo 1)</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>Puffs nudges your keychain over Bluetooth when something is waiting, so it can keep Wi-Fi off on battery.</string>
   <key>NSLocalNetworkUsageDescription</key><string>The Puffs bridge talks to your keychain and Sonos speakers on your home network.</string>
   <key>PuffsRepo</key><string>$REPO</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>

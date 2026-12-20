@@ -21,7 +21,7 @@ class NoWatchingApp(unittest.TestCase):
     def test_alert_stack_still_opens(self):
         w = (M / "watch.c").read_text()
         self.assertIn("static void open_alert_stack(void) { close_all(); list_open(3); }", w)
-        self.assertIn("static void badge_cb(lv_event_t *e) { (void)e; if (!nav_last_was_drag()) open_alert_stack(); }", w)
+        self.assertNotIn("badge_cb", w)   # the badge has no tap (owner, 19 Dec 2:29 PM)
         self.assertIn("void watch_open_alert_id(const char *id) { open_alert(id); }", w)
 
 

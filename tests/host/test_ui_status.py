@@ -42,7 +42,7 @@ class Logic(unittest.TestCase):
 
 class Strip(unittest.TestCase):
     def test_once_on_the_top_layer(self):
-        self.assertEqual(SRC.count("lv_layer_top()"), 1)
+        self.assertEqual(SRC.count("lv_layer_top()"), 4)   # the strip, and UI v2's pill with its hidden park and its grey (19 Dec)
         self.assertIn("if (s_strip) return;", SRC)
         nav = (FW / "nav.c").read_text()
         self.assertEqual(len(re.findall(r"\bui_status_init\(\);", nav)), 1)
@@ -124,3 +124,58 @@ class PluggedInIsWhite(unittest.TestCase):
         self.assertIn('lv_obj_set_style_text_color(s_bolt, lv_color_hex(C_WHITE), 0);', u)
         self.assertNotIn('C_GREEN', u)
         self.assertIn('lv_obj_set_width(s_bat_fill, ui_status_fill_px(b, BAT_W - 6));', u)   # the fill is the level
+
+
+class ClassicStatusBarUnchanged(unittest.TestCase):
+    """19 Dec (UI v2's pill, shared ui_status.c): with UI v2 off the strip shows exactly as before,
+    the pill stays hidden, and an alert count change redraws nothing."""
+
+    def test_strip_hides_only_in_pill_mode(self):
+        self.assertIn("show(s_strip, hold == 0 && !pm);", SRC)
+        self.assertIn("bool on = pm && hold == 0 && s_pill_buf && (n > 0 || b.known || sil)", SRC)
+        self.assertIn("show(s_pill, on);", SRC)
+
+    def test_pill_is_made_only_in_pill_mode(self):
+        self.assertIn("if (pm && (n != s_d_alerts", SRC)
+        self.assertEqual(SRC.count("pill_bake(n, b, sil)"), 1)
+
+    def test_alert_count_kicks_only_in_pill_mode(self):
+        self.assertIn("if (s_w_alerts != n) { s_w_alerts = n; if (s_w_pillmode) kick(); }", SRC)
+
+    def test_pill_sits_on_the_top_layer(self):
+        self.assertIn("s_pill = lv_image_create(lv_layer_top());", SRC)
+
+
+class PillNeverTakesTouches(unittest.TestCase):
+    """Owner, 19 Dec 1:10 PM (critical): a swipe down from the top in Settings landed on the UI v2 pill
+    and opened Alerts, so Settings couldn't be closed. The pill takes no touch at all."""
+
+    def test_pill_is_not_clickable(self):
+        self.assertIn("lv_obj_remove_flag(s_pill, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_SCROLLABLE);", SRC)
+        self.assertNotIn("lv_obj_add_flag(s_pill, LV_OBJ_FLAG_CLICKABLE", SRC)
+
+    def test_pill_has_no_input_handlers(self):
+        self.assertNotIn("lv_obj_add_event_cb(s_pill", SRC)
+        self.assertNotIn("nav_home_drag_attach(s_pill)", SRC)
+        self.assertNotIn("lv_obj_set_ext_click_area(s_pill", SRC)
+
+
+class PillIsFlat(unittest.TestCase):
+    """Owner, 19 Dec 1:11 PM: the UI v2 top pill flat: semi-transparent grey, no bevel, sheen or shadow."""
+
+    def test_flat_grey_look(self):
+        # the same flat grey, now its own box under the picture (bare on home, 3:57 PM)
+        self.assertIn("lv_obj_set_style_bg_color(s_pill_bg, lv_color_hex(0x3A3A3C), 0);", SRC)
+        self.assertIn("lv_obj_set_style_bg_opa(s_pill_bg, PILL_TINT_A, 0);", SRC)
+        self.assertIn("#define PILL_TINT_A 179", SRC)
+
+
+class PillOpensNothing(unittest.TestCase):
+    """Owner, 19 Dec 2:29 PM: no tap on the pill; a pull down on home is the way into Alerts."""
+
+    def test_display_only(self):
+        self.assertNotIn("lv_indev_add_event_cb", SRC)
+        self.assertNotIn("s_open_alerts()", SRC)
+        self.assertNotIn("open();", SRC)
+        nav = (FW / "nav.c").read_text()
+        self.assertIn("watch_pull_begin();", nav)   # home's pull down is the way into Alerts

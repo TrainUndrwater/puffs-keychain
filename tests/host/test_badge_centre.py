@@ -20,7 +20,7 @@ class StatusGroupTest(unittest.TestCase):
         self.assertIn("int left = 233 - (bw + gap + gw) / 2;", place)            # the whole row on the centre line
         self.assertIn("lv_obj_set_pos(s_batt, left, STATUS_MID_Y - bh / 2);", place)
         self.assertIn("lv_obj_set_pos(s_status_badge, left + bw + gap, STATUS_MID_Y - gh / 2);", place)
-        self.assertIn("#define STATUS_MID_Y     64", AVATAR)
+        self.assertIn("#define STATUS_MID_Y     UI_HOME_ROW_MID", AVATAR)   # 69 since 19 Dec (5 px under the strip)
         self.assertIn("#define STATUS_BADGE_GAP 12", AVATAR)
 
     def test_sizes(self):

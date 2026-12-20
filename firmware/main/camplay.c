@@ -19,9 +19,10 @@
 #include "esp_jpeg_dec.h"
 #include "storage.h"
 #include "sync.h"
+#include "perf.h"
 
 static const char *TAG = "camplay";
-#define GAP_MS 100   // the Mac's frames are 0.1 s apart (puffs_cameras CLIP_FPS; owner, 18 Dec 9:02 PM)
+#define GAP_MS 50    // the Mac's frames are 0.1 s apart; played at 2x so it reads as motion (owner, 19 Dec 12:48 PM: "play the frames more quickly")
 #define THUMB_PX 72
 // Full-size frames come as JPEGs (~20 KB, decoded here in a few tens of ms) instead of 166 KB of
 // raw pixels, which arrived at about half a frame a second (owner, 18 Dec 10:56 AM). An older
@@ -33,20 +34,22 @@ static void (*s_wake)(void);   // the watch worker: fetch now, not at its next h
 void camplay_set_wake(void (*fn)(void)) { s_wake = fn; }
 static struct {
     // the display lock's: what's on screen
-    lv_obj_t *img, *track, *fill;
+    lv_obj_t *img, *track, *fill, *ring;
     const void *restore;
     lv_image_dsc_t dsc[2];
     uint16_t *px[2];      // px[k] backs dsc[k]; NULL while the worker has it
     int front;            // -1 until the first frame lands
     // s_mu's
     char id[24];
-    int side, gen, next, n, loops, ready;   // ready: the buffer index waiting for the screen, else -1
+    int side, gen, next, n, loops, ready, passes;   // passes: times round (a looping player)   // ready: the buffer index waiting for the screen, else -1
     bool on;
     uint16_t *held;       // the buffer the worker is filling (it frees it if the clip stopped meanwhile)
     bool raw;             // this clip has no JPEG frames (an older event): raw ones
     int64_t due;
     bool still;           // one picture (CAMPLAY_STILL): f=still, shown, then it stops
     int saved;            // frames 0..saved-1 of this pass written to the SD card as they came from the Mac
+    int64_t pass_t0;      // when this pass's first frame was asked for
+    int pass_ms;          // its frames' fetch + decode time, summed (the fps log)
 } s;
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
@@ -59,7 +62,7 @@ static void release(bool put_back)   // display lock held: the clip stops, its b
         lv_obj_remove_event_cb_with_user_data(s.img, NULL, &s);
         lv_image_set_src(s.img, s.restore);
     }
-    s.img = s.track = s.fill = NULL;
+    s.img = s.track = s.fill = s.ring = NULL;
     lock();
     s.on = false;
     s.gen++;
@@ -77,23 +80,42 @@ static void deleted_cb(lv_event_t *e)   // the image is going: so does the clip 
     if (lv_event_get_target(e) == s.img) { s.img = NULL; release(false); }
 }
 
+static int s_retry;   // tries of the same frame from the Mac (camplay_fetch)
+
 void camplay_start(lv_obj_t *img, const char *id, camplay_size_t size, const void *restore, int loops)
 {
     if (!img || !id || !*id) return;
+    s_retry = 0;
     // a card's little thumbnail never takes over a big clip that's playing (one at a time)
     lock();
-    bool big = s.on && s.side == CAM_ALERT_PX && s.img;
+    bool big = s.on && s.side >= CAM_STILL_PX && !s.still && s.img;   // the full pair, or its 352 px fallback
     unlock();
     if (size == CAMPLAY_THUMB && big) return;
     release(true);
     int side = size == CAMPLAY_FULL ? CAM_ALERT_PX : size == CAMPLAY_STILL ? CAM_STILL_PX : THUMB_PX;
+    int bufs = size == CAMPLAY_STILL ? 1 : 2;
+    size_t free_now = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    if (side == CAM_ALERT_PX && !camplay_fits(free_now, largest, side, bufs)) {   // over Music, say
+        ESP_LOGW(TAG, "%s: PSRAM free %u KB (largest %u KB): 352 px buffers", id, (unsigned)(free_now / 1024), (unsigned)(largest / 1024));
+        side = CAM_STILL_PX;
+    }
+    if (!camplay_fits(free_now, largest, side, bufs)) {
+        ESP_LOGW(TAG, "%s: PSRAM free %u KB: no clip, the still stays", id, (unsigned)(free_now / 1024));
+        return;
+    }
     size_t bytes = (size_t)side * side * 2;
     // 16-byte aligned: the JPEG decoder writes straight into them. A still needs one.
     uint16_t *a = heap_caps_aligned_alloc(16, bytes + 16, MALLOC_CAP_SPIRAM);
     uint16_t *b = size == CAMPLAY_STILL ? NULL : heap_caps_aligned_alloc(16, bytes + 16, MALLOC_CAP_SPIRAM);
-    if (!a || (!b && size != CAMPLAY_STILL)) {
+    if (a && !b && size == CAMPLAY_FULL) {   // PSRAM tight (19 Dec 2:24 PM: the still showed, the clip never
+        // started): play from one buffer rather than not at all; a frame may tear while it decodes
+        ESP_LOGW(TAG, "%s: one buffer only (PSRAM largest %u KB)", id, (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+        perf_note("{\"k\":\"camplay_onebuf\",\"psram_largest_kb\":%u}", (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    } else if (!a || (!b && size != CAMPLAY_STILL)) {
         heap_caps_free(a); heap_caps_free(b);
-        ESP_LOGW(TAG, "%s: no room to play (%u KB)", id, (unsigned)(2 * bytes / 1024));
+        ESP_LOGW(TAG, "%s: no room to play (%u KB; PSRAM largest %u KB)", id, (unsigned)(2 * bytes / 1024),
+                 (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+        perf_note("{\"k\":\"camplay_noroom\",\"psram_largest_kb\":%u}", (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
         return;
     }
     s.img = img;
@@ -114,6 +136,7 @@ void camplay_start(lv_obj_t *img, const char *id, camplay_size_t size, const voi
     s.next = 0;
     s.n = 0;
     s.loops = loops;
+    s.passes = 0;
     s.ready = -1;
     s.on = true;
     s.due = 0;
@@ -144,10 +167,11 @@ int camplay_wait_ms(void)
     return ms;
 }
 
-static uint8_t *s_jpg;   // the JPEG as it comes in: made once, kept (only the worker uses it)
+static uint8_t *s_jpg;   // the JPEG as it comes in (only the worker uses it); freed after a minute unused
+static int64_t s_jpg_used;   // when the worker last read or decoded a JPEG (ms)
 
 #define CAMDIR STORAGE_ROOT "/puffs/cams"
-static bool jpg_buf(void) { if (!s_jpg) s_jpg = heap_caps_malloc(JPG_MAX, MALLOC_CAP_SPIRAM); return s_jpg != NULL; }
+static bool jpg_buf(void) { s_jpg_used = now_ms(); if (!s_jpg) s_jpg = heap_caps_malloc(JPG_MAX, MALLOC_CAP_SPIRAM); return s_jpg != NULL; }
 
 // frame i of id from the card into s_jpg: its length, 0 if the card doesn't have it
 static int card_read(const char *id, int i)
@@ -234,6 +258,15 @@ static bool known(const char *id)
 }
 static void remember(const char *id) { snprintf(s_known[s_known_at], sizeof(s_known[0]), "%s", id); s_known_at = (s_known_at + 1) % KNOWN; }
 
+bool camplay_cached(const char *id)   // any task: the clip is on the card (camplay_cache finished)
+{
+    if (!id || !*id) return false;
+    lock();
+    bool k = known(id);
+    unlock();
+    return k;
+}
+
 void camplay_cache(const char *id)
 {
     if (!id || !cam_alert_id_ok(id) || known(id) || !storage_ready() || !sync_connected() || talk_busy() || !jpg_buf()) return;
@@ -247,8 +280,16 @@ void camplay_cache(const char *id)
     for (; i < 100; i++) {
         if (talk_busy()) return;   // an ask has the Wi-Fi: carry on next time
         snprintf(path, sizeof(path), "/camera/frame?id=%s&i=%d&f=jpg", id, i);
-        int n = watch_request(path, false, (char *)s_jpg, JPG_MAX, 4000);
-        if (n <= 4 || s_jpg[0] != 0xFF || s_jpg[1] != 0xD8) break;
+        int st = 0;
+        int n = watch_request_st(path, (char *)s_jpg, JPG_MAX, 4000, &st);
+        if (n <= 4 || s_jpg[0] != 0xFF || s_jpg[1] != 0xD8) {
+            // only the Mac saying "no such frame" ends the clip. A timeout or a dropped answer is not
+            // the end (19 Dec 1:14 PM: the carport clip never moved; a short pass was kept as the clip)
+            if (st == 404) break;
+            ESP_LOGW(TAG, "%s: clip to the card stopped at frame %d (status %d): next poke tries again", id, i, st);
+            perf_note("{\"k\":\"camcache_fail\",\"frame\":%d,\"status\":%d}", i, st);
+            return;
+        }
         snprintf(p, sizeof(p), "%s/%02d.jpg", dir, i);
         snprintf(tmp, sizeof(tmp), "%s.part", p);
         FILE *f = fopen(tmp, "wb");
@@ -257,8 +298,10 @@ void camplay_cache(const char *id)
         fclose(f);
         if (!ok || rename(tmp, p) != 0) { unlink(tmp); return; }
     }
+    // no frames yet: the Mac can send the still before the clip is made (faster alerts, 19 Dec), so
+    // its next poke tries again; never remembered as done with nothing
+    if (i == 0) { rmdir(dir); return; }
     remember(id);
-    if (i == 0) { rmdir(dir); return; }   // an older event: no JPEGs on the Mac (raw frames as before)
     card_done(id, i);
     ESP_LOGI(TAG, "%s: %d frames on the card in %d ms", id, i, (int)(now_ms() - t0));
 }
@@ -306,6 +349,10 @@ void camplay_cache_prune(void)
 }
 
 bool camplay_busy(void) { lock(); bool on = s.on; unlock(); return on; }
+// Keeps the screen awake (main.c): a clip that plays a set number of times, or a looping one (the
+// player you opened) for its first CAMPLAY_AWAKE_PASSES times round; after that the screen times out
+// as usual and sleep ends the loop (cam_alert.c), so it never runs on forever under the Z's
+bool camplay_holds_awake(void) { lock(); bool on = s.on && (s.loops || s.passes < CAMPLAY_AWAKE_PASSES); unlock(); return on; }
 
 // JPEG -> RGB565 (little-endian, as LVGL draws it) into px; false if it isn't one we can use.
 // The decoder's own RGB565 output came out wrong on the glass (owner's photo, 18 Dec 12:39 PM:
@@ -313,24 +360,45 @@ bool camplay_busy(void) { lock(); bool on = s.on; unlock(); return on; }
 // to plain RGB888, 8 or 16 lines at a time into a small buffer (~14 KB), and we pack 565 ourselves.
 static uint8_t *s_blk;
 static int s_blk_len;
-static bool decode(const uint8_t *in, int len, uint16_t *px, int side)
+// One decoder for every frame (memory audit 19 Dec): opening it per frame took its tables from internal
+// RAM 10+ times a second during a clip. Kept while in use, closed with s_jpg after a minute idle.
+static jpeg_dec_handle_t s_dec;
+static bool decode_sz(const uint8_t *in, int len, uint16_t *px, int side, int *got_side);
+static bool decode(const uint8_t *in, int len, uint16_t *px, int side) { return decode_sz(in, len, px, side, NULL); }
+// got_side: also takes a CAM_STILL_PX frame into a bigger buffer (clips saved before 19 Dec)
+static bool decode_sz(const uint8_t *in, int len, uint16_t *px, int side, int *got_side)
 {
     jpeg_dec_config_t cfg = DEFAULT_JPEG_DEC_CONFIG();
     cfg.output_type = JPEG_PIXEL_FORMAT_RGB888;
     cfg.block_enable = true;
-    jpeg_dec_handle_t h = NULL;
-    if (jpeg_dec_open(&cfg, &h) != JPEG_ERR_OK) return false;
+    s_jpg_used = now_ms();
+    if (!s_dec && jpeg_dec_open(&cfg, &s_dec) != JPEG_ERR_OK) {
+        s_dec = NULL;
+        ESP_LOGW(TAG, "JPEG decoder wouldn't open (internal free %u, largest %u)",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+        perf_note("{\"k\":\"camdecode_fail\",\"iram_largest\":%u}", (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+        return false;
+    }
+    jpeg_dec_handle_t h = s_dec;
     jpeg_dec_io_t io = { .inbuf = (uint8_t *)in, .inbuf_len = len };
     jpeg_dec_header_info_t info;
     int need = 0, count = 0;
-    bool ok = jpeg_dec_parse_header(h, &io, &info) == JPEG_ERR_OK && info.width == side && info.height == side &&
+    bool hdr = jpeg_dec_parse_header(h, &io, &info) == JPEG_ERR_OK;
+    if (hdr && got_side && info.width == CAM_STILL_PX && info.height == CAM_STILL_PX && side > CAM_STILL_PX) side = CAM_STILL_PX;
+    if (got_side) *got_side = side;
+    bool ok = hdr && info.width == side && info.height == side &&
               jpeg_dec_get_outbuf_len(h, &need) == JPEG_ERR_OK && need > 0 &&
               jpeg_dec_get_process_count(h, &count) == JPEG_ERR_OK && count > 0;
-    if (ok && need > s_blk_len) {   // once: the same size every frame
-        if (s_blk) jpeg_free_align(s_blk);
-        s_blk = jpeg_calloc_align(need, 16);
-        s_blk_len = s_blk ? need : 0;
+    if (ok && need > s_blk_len) {   // once, at the biggest frame's size, in PSRAM (19 Dec 1:14 PM: a 464 px
+        // clip after a 352 px still needed a bigger block; jpeg_calloc_align put ~22 KB in internal RAM,
+        // whose largest free block was ~7 KB, so every clip frame failed and the still never moved)
+        if (s_blk) heap_caps_free(s_blk);
+        int big = CAM_ALERT_PX * 16 * 3;   // 16 lines of the biggest frame, RGB888
+        if (need > big) big = need;
+        s_blk = heap_caps_aligned_calloc(16, 1, big, MALLOC_CAP_SPIRAM);
+        s_blk_len = s_blk ? big : 0;
         ok = s_blk != NULL;
+        if (!ok) ESP_LOGW(TAG, "no %d bytes for the JPEG block", big);
     }
     size_t at = 0, total = (size_t)side * side;
     for (int k = 0; ok && k < count; k++) {
@@ -340,7 +408,7 @@ static bool decode(const uint8_t *in, int len, uint16_t *px, int side)
         for (int n = io.out_size / 3; n > 0 && at < total; n--, c += 3)
             px[at++] = (uint16_t)(((c[0] & 0xF8) << 8) | ((c[1] & 0xFC) << 3) | (c[2] >> 3));
     }
-    jpeg_dec_close(h);
+    if (!ok) { jpeg_dec_close(h); s_dec = NULL; }   // a bad frame: a fresh decoder next time
     return ok && at == total;
 }
 
@@ -349,11 +417,23 @@ bool camplay_decode_still(const uint8_t *jpg, int len, uint16_t *px)
     return jpg && px && len > 4 && jpg[0] == 0xFF && jpg[1] == 0xD8 && decode(jpg, len, px, CAM_STILL_PX);
 }
 
+// a minute with no JPEG read or decoded and no clip on: the 128 KB in-buffer, the block and the decoder go
+// (made again in a few ms by the next still or clip). Worker only, like everything that uses them.
+static void idle_release(void)
+{
+    if ((!s_jpg && !s_dec && !s_blk) || !camplay_idle_release_due(s.on, now_ms() - s_jpg_used)) return;
+    if (s_dec) { jpeg_dec_close(s_dec); s_dec = NULL; }
+    heap_caps_free(s_jpg); s_jpg = NULL;
+    heap_caps_free(s_blk); s_blk = NULL; s_blk_len = 0;
+    ESP_LOGI(TAG, "a minute idle: JPEG buffers and decoder released");
+}
+
 void camplay_fetch(void)
 {
+    idle_release();
     if (talk_busy()) return;   // an ask has the Wi-Fi: the picture holds still
     lock();
-    int k = s.front < 0 ? 0 : 1 - s.front;
+    int k = s.front < 0 || !s.px[1] ? 0 : 1 - s.front;   // one buffer (PSRAM tight): always 0
     if (!s.on || s.held || s.ready >= 0 || now_ms() < s.due || !s.px[k]) { unlock(); return; }
     uint16_t *px = s.held = s.px[k];
     int gen = s.gen, i = s.next, side = s.side;
@@ -362,7 +442,7 @@ void camplay_fetch(void)
     snprintf(id, sizeof(id), "%s", s.id);
     unlock();
     int64_t t0 = now_ms();
-    int want = side * side * 2, got = -1;
+    int want = side * side * 2, got = -1, fside = side;
     char path[80];
     bool from_card = false;
     bool still = s.still;
@@ -373,7 +453,7 @@ void camplay_fetch(void)
         raw = false;
     } else if (!raw && jpg_buf()) {
         int n = card_read(id, i);   // the SD card first: no wait on the Mac
-        if (n > 4 && decode(s_jpg, n, px, side)) {
+        if (n > 4 && decode_sz(s_jpg, n, px, side, &fside)) {
             got = want; from_card = true;
             lock();
             if (gen == s.gen && s.saved == i) s.saved = i + 1;
@@ -382,15 +462,28 @@ void camplay_fetch(void)
         else if (n == 0 && i > 0 && card_frames(id, NULL) == i) got = -1;   // past the clip's end
         else {
             snprintf(path, sizeof(path), "/camera/frame?id=%s&i=%d&f=jpg", id, i);
-            n = watch_request(path, false, (char *)s_jpg, JPG_MAX, 4000);
-            if (n > 4 && s_jpg[0] == 0xFF && s_jpg[1] == 0xD8 && decode(s_jpg, n, px, side)) {
+            int st = 0;
+            n = watch_request_st(path, (char *)s_jpg, JPG_MAX, 4000, &st);
+            if (n > 4 && s_jpg[0] == 0xFF && s_jpg[1] == 0xD8 && decode_sz(s_jpg, n, px, side, &fside)) {
                 got = want;
                 if (side == CAM_ALERT_PX && card_write(id, i, s_jpg, n)) {
                     lock();
                     if (gen == s.gen && s.saved == i) s.saved = i + 1;
                     unlock();
                 }
-            } else if (i == 0) raw = true;   // no JPEGs for this one (or an older bridge): raw frames
+            } else if (st != 404 && s_retry < 5) {   // no answer, or a frame that wouldn't decode: the same
+                // frame again shortly, never "the clip ended" (19 Dec 1:14 PM: one hiccup made a 1-frame clip)
+                s_retry++;
+                ESP_LOGW(TAG, "%s: frame %d didn't come (status %d, %d bytes): try %d", id, i, st, n, s_retry);
+                perf_note("{\"k\":\"camframe_retry\",\"frame\":%d,\"status\":%d,\"bytes\":%d}", i, st, n);
+                lock();
+                s.held = NULL;
+                bool stale = gen != s.gen;
+                if (!stale) s.due = now_ms() + 300;
+                unlock();
+                if (stale) heap_caps_free(px);   // stopped meanwhile: this buffer is ours to free
+                return;
+            } else if (i == 0 && st == 404) raw = true;   // no JPEGs for this one (or an older bridge): raw frames
         }
     }
     if (raw) {
@@ -407,10 +500,16 @@ void camplay_fetch(void)
     }
     s.raw = raw;
     if (got == want) {
+        s_retry = 0;
         if (i == 0) ESP_LOGI(TAG, "%s: first frame in %d ms (%s)", id, (int)(now_ms() - t0), raw ? "raw" : from_card ? "card" : "jpeg");
+        if (i == 0) { s.pass_t0 = t0; s.pass_ms = 0; }
+        s.pass_ms += (int)(now_ms() - t0);   // fetch + decode, summed: the clip's real fps at its end
+        s.dsc[k].header.w = s.dsc[k].header.h = fside;   // an older clip's 352 px frames in the bigger buffer
+        s.dsc[k].header.stride = fside * 2;
+        s.dsc[k].data_size = fside * fside * 2;
         s.ready = k;
         s.next = i + 1;
-        if (s.n && s.next >= s.n) s.next = 0;
+        if (s.n && s.next >= s.n) { s.next = 0; s.passes++; }
         if (s.next == 0 && s.loops && --s.loops == 0) s.on = false;   // held on the last frame
         if (still) s.on = false;   // the still: shown and held
         s.due = t0 + GAP_MS;   // the gap counts from when this frame was asked for: fetching is part of it
@@ -422,6 +521,12 @@ void camplay_fetch(void)
         s.saved = 0;
         s.n = i;
         s.next = 0;
+        s.passes++;
+        int wall = (int)(now_ms() - s.pass_t0);
+        ESP_LOGI(TAG, "%s: %d frames in %d ms (%d fps; fetch+decode %d ms a frame)", id, i, wall,
+                 wall > 0 ? i * 1000 / wall : 0, s.pass_ms / i);
+        perf_note("{\"k\":\"camclip\",\"frames\":%d,\"ms\":%d,\"fps\":%d,\"frame_ms\":%d,\"side\":%d,\"src\":\"%s\"}",
+                  i, wall, wall > 0 ? i * 1000 / wall : 0, s.pass_ms / i, (int)s.dsc[0].header.w, raw ? "raw" : "card/jpeg");   // GET /api/perf
         s.due = now_ms();
         if (s.loops && --s.loops == 0) s.on = false;
     } else {   // no frames at all (an event without a clip): the still stays
@@ -453,10 +558,17 @@ void camplay_tick(void)
             unlock();
             lv_obj_set_width(s.fill, lv_obj_get_width(s.track) * (at > n ? n : at) / n);
         }
+        if (s.ring) {   // the rim: how far through the clip (owner, 19 Dec 11:20 AM)
+            lock();
+            int n = s.n ? s.n : 25, at = s.next ? s.next : n;
+            unlock();
+            lv_arc_set_angles(s.ring, 0, 360 * (at > n ? n : at) / n);
+        }
     }
     bsp_display_unlock();
 }
 
+void camplay_set_ring(lv_obj_t *arc) { s.ring = arc; if (arc) lv_arc_set_angles(arc, 0, 0); }
 void camplay_set_bar(lv_obj_t *track, lv_obj_t *fill) { s.track = track; s.fill = fill; if (fill) lv_obj_set_width(fill, 0); }
 
 lv_obj_t *camplay_bar(lv_obj_t *parent, int w)

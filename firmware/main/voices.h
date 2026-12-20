@@ -13,7 +13,6 @@ int voices_pending(void);             // the voice being picked, -1 if none
 int voices_phase(void);               // 0 nothing, 1 loading its hello, 2 saying it
 const char *voices_failed(void);      // "Couldn't load X" for 2 s after a failed pick, else ""
 
-// "Show replies in chat": on = answers open Messages (as before); off = the
-// pal answers out loud on home and listens for a follow-up (default off)
-bool voices_chat_replies(void);
-void voices_set_chat_replies(bool on);
+// Replies always open in chat (owner, 19 Dec 7:51 AM: "we always want that to happen"; the
+// Settings switch and its NVS key are gone). A constant, so the old home-bubble branches compile out.
+static inline bool voices_chat_replies(void) { return true; }

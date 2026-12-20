@@ -10,9 +10,10 @@ import check_build_config as cbc  # noqa: E402
 
 
 class BuildConfigGuard(unittest.TestCase):
-    GOOD = {"CONFIG_PUFFS_ROTATION": "0", "CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT": "1", "CONFIG_PUFFS_LCD_BUF_LINES": "36",
+    GOOD = {"CONFIG_PUFFS_ROTATION": "0", "CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT": "1", "CONFIG_PUFFS_LCD_BUF_LINES": "48",
             "CONFIG_PUFFS_LCD_PCLK_MHZ": "80", "CONFIG_LV_DEF_REFR_PERIOD": "20", "CONFIG_LV_OS_FREERTOS": "y",
-            "CONFIG_HEAP_POISONING_LIGHT": "y", "CONFIG_PUFFS_ROTATE_START": "0"}
+            "CONFIG_PUFFS_ROTATE_START": "0",
+            "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE": "y"}
 
     def test_good_passes(self):
         self.assertEqual(cbc.problems(dict(self.GOOD)), [])
@@ -21,8 +22,8 @@ class BuildConfigGuard(unittest.TestCase):
         for k, v in [("CONFIG_PUFFS_ROTATION", "90"), ("CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT", "2"),
                      ("CONFIG_PUFFS_LCD_BUF_LINES", "24"), ("CONFIG_PUFFS_WAKE_WORD", "y"),
                      ("CONFIG_PUFFS_LCD_PCLK_MHZ", "40"), ("CONFIG_PUFFS_ROW_PICTURES", "y"),
-                     ("CONFIG_PUFFS_S3_SIMD", "y"), ("CONFIG_PUFFS_PERF_SERIAL", "y"), ("CONFIG_PUFFS_ROTATE_START", "3"),
-                     ("CONFIG_HEAP_POISONING_LIGHT", "n")]:
+                     ("CONFIG_PUFFS_S3_SIMD", "y"), ("CONFIG_PUFFS_PERF_SERIAL", "y"), ("CONFIG_PUFFS_ROTATE_START", "3"), ("CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE", "n"),
+                     ("CONFIG_HEAP_POISONING_LIGHT", "y")]:
             vals = dict(self.GOOD); vals[k] = v
             self.assertTrue(cbc.problems(vals), k)
 
@@ -57,12 +58,13 @@ class SwipeIntoChat(unittest.TestCase):
 
 
 class ChatOpensMidScreen(unittest.TestCase):
-    """17 Dec 7:02 PM (mockup approved): the newest message ends at the middle, space below."""
+    """17 Dec 7:02 PM: the newest message ended at the middle. SUPERSEDED 19 Dec 8:33 AM (owner,
+    "All of Messages", chat-bottom.png): opening goes to the bottom like everything else."""
     def test_open_paths(self):
         n = (FW / "nav.c").read_text()
-        self.assertIn("#define CHAT_MID_Y 233", n)
-        self.assertIn("lv_obj_set_style_pad_bottom(s_chat_list, H - CHAT_MID_Y, 0);", n)
-        self.assertEqual(n.count("scroll_open_mid();"), 4)   # swipe, quick flick, the Chat tile, Music's edge swipe
+        self.assertNotIn("CHAT_MID_Y", n)
+        self.assertIn("static void scroll_open_mid(void) { scroll_newest(); }", n)
+        self.assertEqual(n.count("scroll_open_mid();"), 2)   # the Chat tile, Music's edge swipe (19 Dec 2:18 PM: a pull down on home is Alerts)
 
 
 class PalStillUnderSheets(unittest.TestCase):
@@ -77,12 +79,13 @@ class PalStillUnderSheets(unittest.TestCase):
         self.assertIn("if ((s_paused || held()) && !listen_anim && !g_own_back) {", s)
 
 
-class HeapPoisoningOn(unittest.TestCase):
-    """17 Dec 7:20 PM: light heap poisoning on in the normal build until the PSRAM overrun is found."""
+class HeapPoisoningOff(unittest.TestCase):
+    """17 Dec 7:20 PM it went on to hunt the PSRAM overrun; that was the AEC buffer (601ddc4). 19 Dec (memory
+    research, owner 3:11 PM): off again, ~18 KB of internal RAM back."""
     def test_defaults(self):
         d = (ROOT / "firmware" / "sdkconfig.defaults").read_text()
-        self.assertIn("\nCONFIG_HEAP_POISONING_LIGHT=y", d)
-        self.assertNotIn("\nCONFIG_HEAP_POISONING_DISABLED=y", d)
+        self.assertNotIn("\nCONFIG_HEAP_POISONING_LIGHT=y", d)
+        self.assertNotIn("\nCONFIG_HEAP_POISONING_COMPREHENSIVE=y", d)
 
 
 class CoredumpSummaryAtBoot(unittest.TestCase):
@@ -131,10 +134,8 @@ class PullDownOverAlertsBadge(unittest.TestCase):
     """Owner, 16 Dec 8:25 PM: a pull down starting on the alerts badge opened alerts, not the chat."""
     def test_badge_feeds_home_drag(self):
         w = (FW / "watch.c").read_text()
-        i_drag = w.index("nav_home_drag_attach(s_badge);")
-        i_click = w.index("lv_obj_add_event_cb(s_badge, badge_cb, LV_EVENT_CLICKED, NULL);")
-        self.assertLess(i_drag, i_click, "RELEASED (drag) must run before CLICKED")
-        self.assertIn("if (!nav_last_was_drag()) open_alert_stack();", w)
+        self.assertIn("nav_home_drag_attach(s_badge);", w)   # a pull from the badge is home's pull: Alerts
+        self.assertNotIn("badge_cb", w)                        # and a tap does nothing (owner, 19 Dec 2:29 PM)
 
     def test_drag_marks_and_tap_doesnt(self):
         n = (FW / "nav.c").read_text()
@@ -142,4 +143,4 @@ class PullDownOverAlertsBadge(unittest.TestCase):
         body = n[n.index("static void drag_cb(lv_event_t *e)"):n.index("void nav_home_drag_attach")]
         self.assertIn("s_last_was_drag = false;", body)   # every press starts as a tap
         self.assertIn("if (LV_ABS(dx) < 8 && LV_ABS(dy) < 8) return;", body)   # small moves stay a tap
-        self.assertIn("scroll_open_mid();", body)   # a pull down opens the chat
+        self.assertIn("watch_pull_end(sheet_opens(dy, v), v);", body)   # a pull down opens Alerts (owner, 19 Dec 2:18 PM; was the chat)

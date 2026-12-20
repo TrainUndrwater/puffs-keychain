@@ -35,6 +35,10 @@ class BridgeMusicFeatures(unittest.TestCase):
         self.assertEqual(ps.ART_IDS_KEPT, 300)
         self.assertIn('kept = self.state.setdefault("art", {})', SRC)
 
+    def test_queue_add_gets_time(self):   # 19 Dec 7:54 AM
+        self.assertGreaterEqual(ps.QUEUE_ADD_TIMEOUT, 8)
+        self.assertIn('t = QUEUE_ADD_TIMEOUT if action == "AddURIToQueue" else SOAP_TIMEOUT', SRC)
+
     def test_outside_art_links_from_the_speakers(self):   # 16 Dec 6:37 PM: Sonos Radio art
         self.assertIn("return self.art_known_link(url)", SRC)
         self.assertIn('aid = sonos.art_for_url(u) if u else arg("id")', BRIDGE)

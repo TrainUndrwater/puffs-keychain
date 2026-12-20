@@ -113,8 +113,10 @@ def build(data: dict, city: str, now: dt.datetime | None = None) -> dict:
         days.append({"d": name, "k": k, "lo": round(daily["temperature_2m_min"][i]),
                      "hi": round(daily["temperature_2m_max"][i])})
     hi, lo = days[0]["hi"], days[0]["lo"]
+    # the keychain's Glance card (owner, 19 Dec): now, today's high and low, the next 3 days.
+    # The hours and the later days still go to Claude below, not to the card.
     card = {"city": city, "temp": temp, "cond": cond, "kind": kind, "hi": hi, "lo": lo,
-            "hourly": hours, "daily": days}
+            "daily": days[:3]}
     text = f"{temp}°, {cond}"
     if rain_now is not None and rain_now >= 30 and kind in DRY | {"wind", "fog"}:
         text += f", {rain_now}% rain"
@@ -127,8 +129,12 @@ def build(data: dict, city: str, now: dt.datetime | None = None) -> dict:
                      for i, d in enumerate(days))
     claude = (f"{city}: now {temp}°F and {cond.lower()}, today high {hi}° low {lo}°. "
               f"Coming hours: {next_hours}. Next days: {week}.")
+    # what Puffs says out loud as the card appears, without asking Claude (owner, 19 Dec:
+    # the voice came 4-11 s after the card, waiting on Claude and then the voice)
+    say = f"It's {temp} and {cond.lower()} in {city.split(',')[0].strip()}" if city else f"It's {temp} and {cond.lower()}"
+    say += f", with a high of {hi} and a low of {lo}."
     return {"card": card, "kind": home_kind, "text": text[:44],
-            "spoken": f"{text}, high {hi}, low {lo}", "claude": claude}
+            "spoken": f"{text}, high {hi}, low {lo}", "claude": claude, "say": say}
 
 
 def code_words(hourly: dict, i: int) -> str:

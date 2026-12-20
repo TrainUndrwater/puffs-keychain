@@ -21,18 +21,18 @@ class BatteryRest(unittest.TestCase):
     def test_zs_after_60s(self):
         self.assertRegex(KCONF, r"config PUFFS_SCREEN_TIMEOUT_SEC[^\n]*\n[^\n]*\n\s*default 60\n")
         m = body(MAIN, "static void screen_maybe_sleep(bool busy)")
-        doze = m[m.index("if (s_screen == SCREEN_AWAKE && idle >"):m.index("} else if (REST_ONLY == 0 && s_screen == SCREEN_DOZING")]
+        doze = m[m.index("if (s_screen == SCREEN_AWAKE && idle >"):m.index("} else if (REST_ONLY == 0 && s_on_battery && s_screen == SCREEN_DOZING")]
         self.assertIn("screen_doze();", doze)
         self.assertIn("avatar_rest(1);", body(MAIN, "static void screen_doze(void)   // black"))
-        self.assertNotIn("s_on_battery", doze)                 # plugged in too (4:34 PM)
+        self.assertIn("            return;\n        }\n        screen_doze();", doze)   # the Z's on any power (4:34 PM; 19 Dec 9:13 AM)
 
     def test_dot_3_minutes_later(self):
         self.assertIn("#define REST_ZZZ_SEC 180", MAIN)
         m = body(MAIN, "static void screen_maybe_sleep(bool busy)")
-        dark = m[m.index("} else if (REST_ONLY == 0 && s_screen == SCREEN_DOZING"):]
+        dark = m[m.index("} else if (REST_ONLY == 0 && s_on_battery && s_screen == SCREEN_DOZING"):]
         self.assertIn("idle > (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC + REST_ZZZ_SEC) * 1000", dark)
         self.assertIn("avatar_rest(2);", dark)
-        self.assertNotIn("backlight_off", dark)                 # no USB screen-off path left; the dot on any power
+        self.assertNotIn("backlight_off", dark)                 # no USB screen-off path left; the dot on battery only (19 Dec 9:13 AM)
 
     def test_dot_is_badge_sized_and_green(self):
         badge = int(re.search(r"#define BADGE_D (\d+)", WATCH).group(1))
@@ -46,7 +46,7 @@ class BatteryRest(unittest.TestCase):
         self.assertIn("if (stage == 2) fx_reset();", r)       # the dot alone: z's stop
         # nothing decoded underneath: the rest stage holds the pal's frames (since the Watch home
         # screen, 18 Dec, one helper decides for the rest cover, a panel and the Watch face)
-        self.assertIn("s_rest_stage = stage;\n    pal_cover_apply();", r)
+        self.assertIn("s_rest_stage = stage;\n    big_z(stage == 1);\n    pal_cover_apply();", r)   # the big Z (19 Dec 2:33 PM) in between
         self.assertIn("bool off = s_covered || s_rest_stage || s_face;\n    sprites_hold(128, off);", AV)
 
     def test_wake_takes_the_cover_off(self):

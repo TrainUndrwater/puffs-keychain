@@ -18,7 +18,7 @@ class FullHeightLists(unittest.TestCase):
         self.assertIn('lv_obj_t *ui_close_strip(lv_obj_t *panel)', d)
         self.assertIn('LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE', d)
         self.assertIn('ui_close_strip(s_settings);', rd('nav.c'))
-        self.assertIn('lv_obj_set_pos(strip, 0, 392);', rd('haptic_lab.c'))   # Haptics: dev's own strip (6b062cc)
+        self.assertIn('lv_obj_set_pos(strip, 0, UI_CLOSE_STRIP_Y);', rd('haptic_lab.c'))   # Haptics: dev's own strip (6b062cc)
 
 
 if __name__ == '__main__':

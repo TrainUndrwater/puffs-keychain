@@ -9,6 +9,18 @@ void ui_status_silent(bool on);
 void ui_status_wifi(bool connected);
 void ui_status_battery(int pct, bool charging);  // pct < 0: no battery
 // hidden while one of these is up (full-screen things it would clash with)
+#define UI_STATUS_BOTTOM 40   // the strip's bottom edge (y 14 + 26): screens keep their titles below it
+// Home's status row (the % and the 48 px orange alert badge), 5 px under the strip, and the pal at least
+// 5 px under the badge (owner photo, 19 Dec 7:28 AM: "5 pixels of padding above the alert ... and below")
+#define UI_HOME_BADGE_D     48
+#define UI_HOME_ROW_MID     (UI_STATUS_BOTTOM + 5 + UI_HOME_BADGE_D / 2)          // 69: the badge spans 45..93
+#define UI_HOME_PAL_TOP_MIN (UI_HOME_ROW_MID + UI_HOME_BADGE_D / 2 + 5)           // 98: the pal's head starts here or lower
 #define UI_STATUS_HOLD_VOICE 1                   // the pal's voice / listening arc at the top edge
 #define UI_STATUS_HOLD_MUSIC 2                   // Music (all its pages): the speaker pill sits at the top (owner, 17 Dec 5:49 PM)
 void ui_status_hold(int why, bool on);
+void ui_status_time(bool shown);   // Voice chat (beta)'s home face has its own big clock: the strip's time hides
+// Voice strip's status pill in place of the strip on every screen (owner, 19 Dec 12:46-12:47 PM): the
+// alert count ("N alerts", a tap calls open) and the battery, one glass picture remade on a change.
+void ui_status_pill(bool on);
+void ui_status_home(bool on);   // UI v2 home: the pill bare (no grey) and 5 px higher (owner, 19 Dec 3:57 PM)
+void ui_status_alerts(int n, void (*open)(void));

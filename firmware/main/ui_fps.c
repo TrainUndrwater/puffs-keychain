@@ -10,6 +10,7 @@ static fps_stroke_t s_st;
 static volatile int64_t s_at;            // when the stroke starts, µs; 0 = none
 static lv_indev_t *s_in;
 static lv_indev_read_cb_t s_real;
+static volatile int64_t s_real_press;   // the last real finger down, µs
 static int64_t s_r0, s_render, s_t0;
 static int s_frames, s_max, s_slow;
 static const char *s_dir;
@@ -18,7 +19,11 @@ static lv_timer_t *s_done;
 static void read_cb(lv_indev_t *in, lv_indev_data_t *d)
 {
     int64_t t0 = s_at;
-    if (!t0) { s_real(in, d); return; }
+    if (!t0) {
+        s_real(in, d);
+        if (d->state == LV_INDEV_STATE_PRESSED) s_real_press = esp_timer_get_time();   // a finger (screen_pass.c)
+        return;
+    }
     int64_t t = (esp_timer_get_time() - t0) / 1000;
     if (t < 0) { d->state = LV_INDEV_STATE_RELEASED; d->point.x = s_st.x0; d->point.y = s_st.y0; return; }
     float u = s_st.ms ? (float)t / s_st.ms : 1;
@@ -52,16 +57,23 @@ static void done_cb(lv_timer_t *t)
     s_done = NULL;
 }
 
+static void hook(void)   // display lock held: our read in front of the real one (once)
+{
+    if (s_in) return;
+    for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))
+        if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER) { s_in = in; break; }
+    if (!s_in) return;
+    s_real = lv_indev_get_read_cb(s_in);
+    lv_indev_set_read_cb(s_in, read_cb);
+}
+void ui_fps_watch_real(void) { hook(); }
+int64_t ui_fps_real_press_at(void) { return s_real_press; }
+
 static bool stroke_start(const char *name, fps_stroke_t st)
 {
     if (s_done) return false;
-    if (!s_in) {
-        for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))
-            if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER) { s_in = in; break; }
-        if (!s_in) return false;
-        s_real = lv_indev_get_read_cb(s_in);
-        lv_indev_set_read_cb(s_in, read_cb);
-    }
+    hook();
+    if (!s_in) return false;
     s_dir = name;
     s_frames = s_max = s_slow = 0;
     s_render = s_r0 = 0;

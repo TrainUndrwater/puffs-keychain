@@ -2,6 +2,19 @@
 
 Each GitHub release in plain words, newest first. The test build on the keychain is always ahead of this list; see the branch diagram for what's coming next.
 
+## 19 Dec 2026, evening: UI v2, pull-down Alerts, faster everything
+
+- **Look:** a new UI v2 option (Settings > Appearance): a big clock face behind your pal, a slim status line for alerts and battery, a voice strip that shows your voice as you talk, and round mic and Sonos buttons on home. The mic in Messages is frosted glass, and buttons show a soft press.
+- **Alerts:** pull down anywhere on home to open them. The list follows your finger and springs open or shut like the Apps drawer, and it's smoother. A stray tap while it moves no longer opens a card.
+- **Messages:** built ahead of time, so it opens at once and scrolls faster. It sits at the bottom like iOS.
+- **Rest screen:** a big Z joins the small z's, and they all drift more smoothly.
+- **Cameras:** one full-screen player that follows your finger when you swipe it away, sharper clips that fill the round screen, and a clear "No picture this time" when a camera sends nothing.
+- **Guide app:** a new tile in the Apps drawer shows a QR code for the Puffs guide.
+- **Feel:** swipe up to close only from the bottom edge, so scrolling never closes a screen by mistake. Plugging in plays a short "powering up" buzz.
+- **Memory and speed:** more memory free, Settings opens without a pause, and taller draw strips make Messages and Settings about 10% smoother.
+- **Battery:** on battery, a resting keychain deep-sleeps at 10% (was 5%). On the charger it only rests.
+- **Flashing:** updates go over Wi-Fi, with automatic rollback if a new build fails, and the keychain sends its own battery log to the Mac.
+
 ## 19 Dec 2026: Nest cameras, Puffs for Mac, security
 
 - **Cameras:** Nest camera alerts come in full screen with a short clip, then slide into the alert stack. A new Cameras app, Tell Puffs (teach it who's who), sharp stills, clips kept on the SD card for 48 hours, and quiet hours at night.

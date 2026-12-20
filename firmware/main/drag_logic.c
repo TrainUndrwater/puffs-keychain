@@ -53,3 +53,25 @@ int drag_slide_decide(int dx, int dy)
     if (ax * ax + ay * ay < DRAG_SLIDE_PX * DRAG_SLIDE_PX) return 0;
     return ay * 1000 <= ax * 700 ? 1 : -1;   // tan 35° = 0.700
 }
+
+int watch_pull_y(int dy)
+{
+    if (dy <= 0) return -466;
+    float y = drag_sheet_follow((float)dy, 466.0f) - 466.0f;
+    return y > 0 ? 0 : (int)y;
+}
+bool list_refill_needed(bool stale, int filled_page, int page, bool filled_grad, bool grad, long long age_ms)
+{
+    return stale || filled_page != page || filled_grad != grad || age_ms < 0 || age_ms > LIST_REFILL_MS;
+}
+
+bool close_edge_start(int y, int screen_h)
+{
+    return y >= screen_h - CLOSE_EDGE_PX;
+}
+
+bool close_swipe_ok(int dx, int dy)
+{
+    if (dy > -CLOSE_SWIPE_MIN_PX) return false;   // up at least 40 px
+    return (dx < 0 ? -dx : dx) < -dy;              // more up than sideways
+}

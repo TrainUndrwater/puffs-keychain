@@ -208,15 +208,30 @@ static esp_http_client_handle_t client(const char *path, esp_http_client_method_
     return c;
 }
 
-// GET or POST (no body). Returns bytes read, -1 on failure.
+// The Mac asleep (owner, 19 Dec 7:56 AM: a Recent tap played straight to Sonos, but slowly): each
+// art or list request waited out its whole timeout, and a tap's play job queued behind them. After
+// one request that gets no answer at all, the Mac is skipped for MAC_DOWN_MS (a 404 is an answer).
+#define MAC_DOWN_MS 30000
+static volatile int64_t s_mac_down_until;
+static bool mac_down(void) { return now_ms() < s_mac_down_until; }
+
+// GET or POST (no body). Returns bytes read, -1 on failure (at once while the Mac is down).
+static int request_to(const char *path, esp_http_client_method_t m, char *out, int cap, int timeout, bool force);
 static int request(const char *path, esp_http_client_method_t m, char *out, int cap, int timeout)
 {
+    return request_to(path, m, out, cap, timeout, false);
+}
+static int request_to(const char *path, esp_http_client_method_t m, char *out, int cap, int timeout, bool force)
+{
+    if (!force && mac_down()) return -1;
     sync_seal_t *seal = NULL;
     esp_http_client_handle_t c = client(path, m, timeout, false, &seal);
     if (!c) return -1;
     int got = -1;
+    bool answered = false;
     if (esp_http_client_open(c, 0) == ESP_OK && sync_http_write(c, seal, NULL, 0, true)) {
-        if (esp_http_client_fetch_headers(c) >= 0 && esp_http_client_get_status_code(c) == 200) {
+        answered = esp_http_client_fetch_headers(c) >= 0;
+        if (answered && esp_http_client_get_status_code(c) == 200) {
             got = 0;
             int k;
             while (got < cap - 1 && (k = sync_http_read(c, seal, out + got, cap - 1 - got)) > 0) got += k;
@@ -226,6 +241,10 @@ static int request(const char *path, esp_http_client_method_t m, char *out, int 
     }
     esp_http_client_cleanup(c);
     sync_http_done(&seal);
+    if (!answered) {
+        if (!mac_down()) ESP_LOGI(TAG, "the Mac didn't answer: skipped for %d s", MAC_DOWN_MS / 1000);
+        s_mac_down_until = now_ms() + MAC_DOWN_MS;
+    } else s_mac_down_until = 0;
     return got;
 }
 
@@ -348,7 +367,9 @@ static void post_job(jkind_t k, const char *a, const char *v)
     job_t j = { .k = k };
     snprintf(j.a, sizeof(j.a), "%s", a ? a : "");
     snprintf(j.v, sizeof(j.v), "%s", v ? v : "");
-    if (s_q && xQueueSend(s_q, &j, 0) != pdTRUE) ESP_LOGW(TAG, "busy: job %d dropped", k);
+    // a tap's play goes ahead of the background jobs (owner, 19 Dec 7:55 AM: too slow to tell it worked)
+    BaseType_t ok = !s_q ? pdTRUE : k == J_PLAY ? xQueueSendToFront(s_q, &j, 0) : xQueueSend(s_q, &j, 0);
+    if (ok != pdTRUE) ESP_LOGW(TAG, "busy: job %d dropped", k);
 }
 
 static void url_encode(char *dst, size_t n, const char *src)
@@ -458,6 +479,14 @@ static volatile int s_rec_from;   // the first Recent card whose cover is wanted
 static char s_have_thumb[WANT_THUMBS][16];
 #define PIC_RETRY_MS 30000
 static int64_t s_art_retry, s_thumb_retry[WANT_THUMBS];
+// a Recent tap (owner, 19 Dec 7:55 AM): the worker's answer, 1 playing / -1 couldn't; and a few
+// seconds of quick polls after it so the new song's name and cover come in at once
+static volatile int s_play_res;
+static struct { bool on; char title[96]; char art[320]; int64_t t0; } s_pend;   // a tapped Recent, till it plays
+#define PEND_MAX_MS 20000   // never stuck on "Starting…"
+static volatile int64_t s_fast_until;
+#define FAST_POLL_MS    4000
+#define FAST_POLL_EVERY 400
 
 // ---- the Recent list: from the Mac (it logs what plays all day), kept on the card so it
 // still shows, and still plays (straight on the speakers), with the Mac off
@@ -626,6 +655,8 @@ static void worker(void *arg)
                     if (ok) {
                         direct = true;
                         n = direct_state(buf) ? 1 : 0;
+                        s_play_res = 1;
+                        s_fast_until = now_ms() + FAST_POLL_MS;   // the new song's name and art, soon
                         post_job(J_RECENTS, NULL, NULL);   // the Mac notes it, if it's up
                         break;
                     }
@@ -633,9 +664,14 @@ static void worker(void *arg)
                 // not reachable, or refused: the Mac also tries your matching Sonos Favorite
                 ESP_LOGI(TAG, "Recent entry: through the Mac");
                 snprintf(path, sizeof(path), "/music/play?id=%s", j.v);
-                n = request(path, HTTP_METHOD_POST, buf, MBUF, 8000);
-                if (n > 0) parse_summary(buf);
-                else if (refused) { direct = true; n = direct_state(buf) ? 1 : 0; refused_line("Couldn't play that"); }
+                n = request_to(path, HTTP_METHOD_POST, buf, MBUF, 8000, true);   // tried even if it seemed asleep
+                if (n > 0) { parse_summary(buf); s_play_res = 1; s_fast_until = now_ms() + FAST_POLL_MS; }
+                else {
+                    direct = true;
+                    n = direct_state(buf) ? 1 : 0;
+                    refused_line("Couldn't play that");   // the line on Now playing; the tap's preview goes
+                    s_play_res = -1;
+                }
                 post_job(J_RECENTS, NULL, NULL);
                 break;
             }
@@ -663,7 +699,7 @@ static void worker(void *arg)
             }
             if (n <= 0 && j.k != J_CARD && j.k != J_WAKE && j.k != J_RECENTS)
                 ESP_LOGW(TAG, "%s didn't answer (job %d)", direct ? "the speakers" : "the Mac", j.k);
-            if (j.k != J_CARD) next_state = now_ms() + 3000;
+            if (j.k != J_CARD) next_state = now_ms() + (now_ms() < s_fast_until ? FAST_POLL_EVERY : 3000);
             continue;
         }
         static int64_t next_home;   // on the pal: is Sonos playing? (then home is Now playing)
@@ -674,7 +710,7 @@ static void worker(void *arg)
         }
         if (!s_open) continue;
         if (now_ms() >= next_state && !talk_busy()) {   // now playing, every few seconds while it's up
-            next_state = now_ms() + 3000;
+            next_state = now_ms() + (now_ms() < s_fast_until ? FAST_POLL_EVERY : 3000);   // quicker just after a tap
             if (!direct_state(buf) && request("/music", HTTP_METHOD_GET, buf, MBUF, 5000) > 0) parse_summary(buf);
         }
         // pictures: the art (its colours are the backdrop too), then the Recent thumbnails, one per pass
@@ -807,6 +843,9 @@ static lv_obj_t *glow_label(lv_obj_t *par, const lv_font_t *f, uint32_t col, con
     lv_obj_set_style_text_opa(back, SHADOW_OPA, 0);
     lv_obj_add_flag(back, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
     lv_obj_t *front = label(back, f, col, t);
+    // text_opa is inherited: without this the front took the shadow's 35% and white read grey
+    // (owner, 19 Dec 7:53-7:54 AM: "Speakers", "Tap to add or remove", "Recent" should be white)
+    lv_obj_set_style_text_opa(front, LV_OPA_COVER, 0);
     lv_obj_set_pos(front, 0, -1);
     return back;
 }
@@ -1081,7 +1120,7 @@ static void build_now(lv_obj_t *pg)
     }
     lv_obj_set_style_text_opa(s_title_sh, SHADOW_OPA, 0);
     lv_obj_set_style_text_opa(s_sub_sh, SHADOW_OPA, 0);
-    lv_obj_set_style_text_opa(s_sub, 184, 0);   // 72% white
+    // artist line full white (owner, 19 Dec 7:54 AM: all of Music's text white; was 72%)
 
     s_note = one_line(label(pg, &inter_semibold_17, 0xFFFFFF, ""), 320);   // "No Sonos speakers found"
     lv_obj_set_style_text_align(s_note, LV_TEXT_ALIGN_CENTER, 0);
@@ -1108,14 +1147,22 @@ static void now_fill(void)
     group_label(g, sizeof(g));
     set_text(s_chip_l, g);
     const char *title = *n->title ? n->title : (*n->container ? n->container : "Not playing");
-    set_text(s_title_sh, title);
-    set_text(s_title, title);
     char sub[140];
     if (*n->artist && *n->container) snprintf(sub, sizeof(sub), "%s · %s", n->artist, n->container);
     else snprintf(sub, sizeof(sub), "%s", *n->artist ? n->artist : n->container);
+    bool playing = !strcmp(n->state, "playing");
+    if (s_pend.on) {   // a Recent you just tapped: its name and "Starting…" till the speakers answer
+        hide(s_note, true);
+        hide(s_title, false); hide(s_sub, false); hide(s_title_sh, false); hide(s_sub_sh, false);
+        title = s_pend.title;
+        snprintf(sub, sizeof(sub), "Starting…");
+        playing = true;
+    }
+    set_text(s_title_sh, title);
+    set_text(s_title, title);
     set_text(s_sub_sh, sub);
     set_text(s_sub, sub);
-    set_text(s_np_play_l, !strcmp(n->state, "playing") ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
+    set_text(s_np_play_l, playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
 }
 
 // ---- 2. Controls: shuffle + repeat, previous / play / next, the volume row
@@ -1378,7 +1425,6 @@ static void build_vp(lv_obj_t *panel)
     lv_obj_set_style_pad_column(s_vp_title, 8, 0);
     glow_label(s_vp_title, &inter_semibold_24, 0xFFFFFF, "Volume");
     lv_obj_t *chev = glow_label(s_vp_title, &lv_font_montserrat_16, 0xFFFFFF, LV_SYMBOL_DOWN);
-    lv_obj_set_style_text_opa(glow_front(chev), 178, 0);
     lv_obj_align(s_vp_title, LV_ALIGN_TOP_MID, 0, 28);
 
     s_vp_fade = box(s_vp, PAGE_W, 64, 0, 0x000000);   // a soft dark fade: the list goes on below
@@ -1411,7 +1457,6 @@ static void vp_fill(void)
     vp_row(n->nmem > 1 ? "All speakers" : (*n->room ? n->room : "Volume"), "", n->volume, true);
     if (n->nmem > 1) {
         lv_obj_t *rooms = glow_label(s_vp_list, &inter_semibold_15, 0xFFFFFF, "ROOMS");
-        lv_obj_set_style_text_opa(glow_front(rooms), 217, 0);   // 85% white (owner, 16 Dec 5:47 PM: easier to read)
         lv_obj_set_style_text_letter_space(rooms, 2, 0);
         lv_obj_set_style_text_letter_space(glow_front(rooms), 2, 0);
         lv_obj_set_width(rooms, VP_COL_W - 16);
@@ -1493,13 +1538,31 @@ static void equalizer(lv_obj_t *r)   // the one playing now
 }
 
 // ---- 5. Recent: chunky cards, the art, the title, the grey line, the service
+static void pend_art(const char *art);
 static void rec_cb(lv_event_t *e)
 {
     if (s_swiped) return;
     int i = (int)(intptr_t)lv_event_get_user_data(e);
     ESP_LOGI(TAG, "play recent %s", s_rec_ids[i]);
-    post_job(J_PLAY, NULL, s_rec_ids[i]);
+    int64_t t0 = now_ms();
+    s_play_res = 0;
+    post_job(J_PLAY, NULL, s_rec_ids[i]);   // ahead of anything waiting (post_job)
+    // shown at once, in this tick (owner, 19 Dec 7:55 AM: "hard to know if it worked"): its name,
+    // "Starting…" and its cover, until the speakers say it's playing, or not (music_tick)
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    s_pend.on = i < s_d->nrec;
+    if (s_pend.on) {
+        snprintf(s_pend.title, sizeof(s_pend.title), "%s", s_d->rec[i].title);
+        snprintf(s_pend.art, sizeof(s_pend.art), "%s", s_d->rec[i].art);
+    }
+    s_pend.t0 = t0;
+    xSemaphoreGive(s_mu);
     go_page(PG_NOW, 0);   // back to Now playing as it starts
+    if (s_pend.on) {
+        now_fill();
+        pend_art(s_pend.art);
+        ESP_LOGI(TAG, "recent: tap->shown %d ms", (int)(now_ms() - t0));
+    }
 }
 
 static void thumb_set(lv_obj_t *img, const char *id)
@@ -1873,7 +1936,8 @@ static void pic_keep(uint16_t **px, lv_image_dsc_t *d, uint32_t key, int n)   //
 {
     if (!*px) return;
     lv_image_cache_drop(d);
-    pc_put(key, n, *px);
+    if (key) pc_put(key, n, *px);
+    else heap_caps_free(*px);   // a stand-in (pend_art): not that song's picture
     *px = NULL;
 }
 
@@ -1938,6 +2002,36 @@ static void rec_follow_scroll(void)
     s_rec_from = from;
 }
 
+// Now playing's cover (and the gradient from its colours); the one it replaces goes to the cache
+static void art_show(uint16_t *px, uint32_t key, const char *id)
+{
+    lv_image_set_src(s_art, NULL);
+    pic_keep(&s_artpic.px, &s_artpic.dsc, s_artpic.key, ART_N);   // the last track's: kept
+    s_artpic.key = key;
+    s_artpic.px = px;
+    snprintf(s_artpic.id, sizeof(s_artpic.id), "%s", id);
+    s_artpic.dsc = dsc_for(px, ART_N);
+    lv_image_set_src(s_art, &s_artpic.dsc);
+    hide(s_art, false);
+    s_bg_have = true;
+    backdrop_tint(s_artpic.px, ART_N);   // its colours: the gradient behind every page
+}
+
+// a tapped Recent's cover on Now playing at once: its 92 px card cover, made 176 here (a copy, so
+// the card's slot can go); the real 176 replaces it when the speakers report the song. Key 0: a
+// stand-in, never kept in the cache as that picture.
+static void pend_art(const char *art)
+{
+    for (int k = 0; k < THUMB_SLOTS; k++) {
+        if (!s_thumb[k].px || !*art || strcmp(s_thumb[k].id, art)) continue;
+        uint16_t *px = heap_caps_malloc(ART_N * ART_N * 2, MALLOC_CAP_SPIRAM);
+        if (!px) return;
+        music_scale565(s_thumb[k].px, THUMB_N, px, ART_N);
+        art_show(px, 0, "");
+        return;
+    }
+}
+
 static void take_pics(void)   // display lock held
 {
     for (int i = 0; i < INBOX; i++) {
@@ -1971,16 +2065,7 @@ static void take_pics(void)   // display lock held
             continue;
         }
         if (p.n == ART_N) {
-            lv_image_set_src(s_art, NULL);
-            pic_keep(&s_artpic.px, &s_artpic.dsc, s_artpic.key, ART_N);   // the last track's: kept
-            s_artpic.key = p.key;
-            s_artpic.px = p.px;
-            snprintf(s_artpic.id, sizeof(s_artpic.id), "%s", p.id);
-            s_artpic.dsc = dsc_for(p.px, ART_N);
-            lv_image_set_src(s_art, &s_artpic.dsc);
-            hide(s_art, false);
-            s_bg_have = true;
-            backdrop_tint(s_artpic.px, ART_N);   // its colours: the gradient behind every page
+            art_show(p.px, p.key, p.id);
         } else {   // a Recent cover: into a free slot, else one whose card is off screen
             int k = thumb_slot();
             if (k < 0) {   // every held cover is on screen: this one waits (asked again when it scrolls in)
@@ -2310,6 +2395,12 @@ void music_tick(void)
         bool fn = s_d->fresh_now, fr = s_d->fresh_rec;
         s_d->fresh_now = s_d->fresh_rec = false;
         xSemaphoreGive(s_mu);
+        if (s_pend.on && (s_play_res || now_ms() - s_pend.t0 > PEND_MAX_MS)) {   // the speakers answered
+            ESP_LOGI(TAG, "recent: tap->%s %d ms", s_play_res > 0 ? "playing" : s_play_res < 0 ? "couldn't" : "no answer",
+                     (int)(now_ms() - s_pend.t0));
+            s_pend.on = false;   // the speakers' own state from here (or the error line)
+            fn = true;
+        }
         if (fn) {
             s_paused_since = music_paused_since(s_paused_since, s_prev_state, s_d->now.state, now_ms());
             if (*s_d->now.state) snprintf(s_prev_state, sizeof(s_prev_state), "%s", s_d->now.state);
@@ -2319,7 +2410,7 @@ void music_tick(void)
             if (vp_open() && !s_vol_held) vp_refresh();
             spk_fill();   // in place always; it re-sorts or rebuilds only when that's safe
             mc_follow();   // the chat's newest music card
-            if (!*s_d->now.art) {
+            if (!*s_d->now.art && !s_pend.on) {
                 hide(s_art, true);
                 if (s_bg_have) { s_bg_have = false; backdrop_tint(NULL, 0); }
             }

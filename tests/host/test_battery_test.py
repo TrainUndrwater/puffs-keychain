@@ -19,27 +19,29 @@ class BatteryTest(unittest.TestCase):
         self.assertIn("default n", k[d:d + 300])   # no deep sleep after a long rest (6:19 PM)
         m = (M / "main.c").read_text()
         self.assertIn("bool dozed_long = REST_DEEP_SLEEP && s_screen != SCREEN_AWAKE", m)
-        self.assertIn("batt_pct >= 0 && batt_pct <= 5", m)   # the floor: never run flat
+        self.assertIn("batt_pct >= 0 && batt_pct <= REST_SLEEP_PCT", m)   # the floor: never run flat
+        self.assertIn("#define REST_SLEEP_PCT 10 ", m)   # resting deep sleep at 10 % (owner 19 Dec 2:21 PM)
+        self.assertIn("batlog(\"power off (low battery)\");", m)   # the 3.3 V clean power-off stays
         self.assertIn("        if (on_battery && MILESTONE >= 1 && talk == TALK_IDLE &&", m)   # ...even with deep sleep off
-        self.assertIn('"settings rest %s deepsleep %d wifioff %d"', m)
+        self.assertIn('"settings rest %s deepsleep %d wifioff %d ble %d"', m)
         j = k.index("config PUFFS_REST_WIFI_OFF")
         self.assertIn("default n", k[j:j + 200])
 
     def test_rest_follows_the_switch(self):
         m = (M / "main.c").read_text()
-        self.assertIn("if (REST_ONLY == 1) {   // the Z's only (battery test): the rest press dozes", m)
-        self.assertIn("if (REST_ONLY == 2 || cam_dot) {   // the dot only (battery test), or back to the dot", m)
-        self.assertIn("} else if (REST_ONLY == 0 && s_screen == SCREEN_DOZING", m)
+        self.assertIn("if (REST_ONLY == 1 || !s_on_battery) {", m)
+        self.assertIn("if ((REST_ONLY == 2 || cam_dot) && s_on_battery) {   // the dot only (battery test), or back to the dot; never on the charger", m)
+        self.assertIn("} else if (REST_ONLY == 0 && s_on_battery && s_screen == SCREEN_DOZING", m)
         self.assertIn("cam_rest_wifi(!p.usb, stage, quiet, REST_WIFI_OFF)", m)
 
     def test_log_lines(self):
         m = (M / "main.c").read_text()
-        for s in ('"tick %d%% %dmV usb %d chg %d stage %s wifi %d rssi %d cpu %d bright %d mic %d amp %d"',
+        for s in ('"tick %d%% %dmV usb %d chg %d stage %s wifi %d rssi %d cpu %d bright %d mic %d amp %d iram %u low %u blk %u ble %s psram %u pblk %u"',
                   'batlog("wake");', 'batlog("rest: zzz");', 'batlog("rest: dot");',
                   'if (now_ms() - s_batlog_flushed >= 300000) batlog_flush();',
                   'storage_append("battery.log", s_batlog);'):
             self.assertIn(s, m)
-        self.assertEqual(m.count("batlog_flush();\n"), 4)   # 5-minute, full buffer, deep sleep, power off
+        self.assertEqual(m.count("batlog_flush();\n"), 6)   # 5-minute, full buffer, deep sleep, power off, Wi-Fi flash restart, push to the Mac
 
     def test_log_comes_off_the_keychain(self):
         c = (M / "sync.c").read_text()

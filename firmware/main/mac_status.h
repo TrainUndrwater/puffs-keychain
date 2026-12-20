@@ -12,6 +12,7 @@ void mac_status_start(void);
 bool mac_working(void);
 // The Mac bridge answered recently (false until it does, or without Wi-Fi).
 bool mac_online(void);
+void mac_status_poll_soon(void);   // check in as soon as Wi-Fi is up (a Bluetooth nudge, main.c)
 // The bridge hasn't answered /status 3 times in a row (Wi-Fi up): the Mac is asleep, closed or off.
 bool mac_known_offline(void);
 // One quick GET /status now: true if the bridge answers within timeout_ms.

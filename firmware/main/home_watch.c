@@ -9,7 +9,9 @@
 //    repaints the clock's box alone (and the date's at midnight); nothing else redraws
 //  - cache: each card is drawn once into an ARGB8888 picture (lv_snapshot); a drag only moves
 //    those pictures and resizes the plain rounded boxes peeking behind (no text on them)
+#include "esp_attr.h"   // EXT_RAM_BSS_ATTR
 #include "home_watch.h"
+#include "voicechat.h"
 #include "use_log.h"   // the same numbers to battery.log (no serial)
 #include "home_watch_logic.h"
 #include "avatar.h"
@@ -99,7 +101,7 @@ typedef struct {
     bool cam;
     uint32_t col;
 } hw_card_t;
-static hw_card_t s_deck[HW_MAX_CARDS];
+EXT_RAM_BSS_ATTR static hw_card_t s_deck[HW_MAX_CARDS];   // PSRAM (19 Dec: internal RAM)
 static int s_n, s_idx;
 static uint32_t s_deck_sig;
 static lv_draw_buf_t *s_cpic[HW_MAX_CARDS];   // a card's picture, made when needed (idx and its neighbours)
@@ -137,6 +139,8 @@ static volatile uint16_t *s_bd_new;       // made by the task, taken by the tick
 static char s_bd_new_pal[40];
 static volatile bool s_bd_busy;
 static char s_bd_want[40];
+static bool s_released;   // the camera player covers everything: no backdrop, no card pictures (home_watch_release)
+EXT_RAM_BSS_ATTR static char s_bd_rel_pal[40];            // whose backdrop the camera player let go (made again with the same colours)
 static volatile int64_t s_bd_fail_at;
 
 // The pal's own gradient (owner, 18 Dec 9:01 PM: "Make darker. 4 gradient of the avatar"): the three
@@ -267,7 +271,7 @@ static void backdrop_task(void *arg)
 
 static void backdrop_request(const char *pal)
 {
-    if (s_bd_busy) return;
+    if (s_bd_busy || s_released) return;
     strlcpy(s_bd_want, pal ? pal : "", sizeof(s_bd_want));
     s_bd_busy = true;
     if (xTaskCreatePinnedToCoreWithCaps(backdrop_task, "wfaceblur", 4096, NULL, 2, NULL, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
@@ -597,7 +601,7 @@ static void meas_end(const char *what)
 // card first, then its neighbours, one per call while nothing moves
 static void premake_cb(lv_timer_t *tm)
 {
-    if (s_pressed || s_dir) return;
+    if (s_pressed || s_dir || s_released) return;
     // one try per picture: one that can't be made (no PSRAM) waits for the next change, not every
     // 60 ms (each try relaid the stack: a redraw the face sat through)
     if (s_shown && s_idx < s_n && !s_cpic[s_idx]) { if (pic(s_idx)) layout(0, 0); else lv_timer_pause(tm); return; }
@@ -731,7 +735,7 @@ static uint32_t alert_col(const watch_alert_t *a)
 // Gather what the stack shows now; true when it differs from what's up
 static bool deck_gather(hw_card_t *deck, int *n_out, uint32_t *sig_out)
 {
-    static watch_alert_t al[12];
+    EXT_RAM_BSS_ATTR static watch_alert_t al[12];   // PSRAM (19 Dec: internal RAM)
     int na = watch_alerts_copy(al, 12);
     int64_t at[12];
     int age[12];
@@ -837,6 +841,24 @@ static void face_show(bool on)   // display lock held
 bool home_watch_shown(void) { return s_shown; }
 bool home_watch_on(void) { return s_on; }
 
+// The full-screen camera player covers everything (cam_alert.c player mode, memory audit 19 Dec #5):
+// the face's blurred backdrop (424 KB) and the stack's card pictures (up to ~506 KB) go back to PSRAM;
+// off, the backdrop is made again in its task (~90 ms, same colours) and the pictures by the premake
+// timer, front card first. Display lock held.
+void home_watch_release(bool on)
+{
+    if (on == s_released) return;
+    if (on) {
+        if (s_bd_px) strlcpy(s_bd_rel_pal, s_bd_pal, sizeof(s_bd_rel_pal));
+        pics_free_all();
+        backdrop_free();
+        s_released = true;
+        return;
+    }
+    s_released = false;
+    if (s_on) { layout(0, 0); premake_soon(); }
+}
+
 void home_watch_set(bool watch)
 {
     if (watch == s_on) return;
@@ -870,14 +892,19 @@ void home_watch_tick(bool pal_busy)
             next_s = now + 1000;
             const char *pal = sprites_active() ? sprites_pal() : "";
             static int col_waits;
-            if (!s_bd_busy && (!s_bd_px || strcmp(pal ? pal : "", s_bd_pal)) && (!s_bd_fail_at || now - s_bd_fail_at > 30000)) {
+            if (!s_released && !s_bd_busy && !s_bd_px && *s_bd_rel_pal && !strcmp(pal ? pal : "", s_bd_rel_pal)) {
+                // back from the camera player: the same pal, its colours kept, so made again at once
+                // (its frame may not be readable yet: the pal is held under the face)
+                s_bd_rel_pal[0] = 0;
+                backdrop_request(pal);
+            } else if (!s_released && !s_bd_busy && (!s_bd_px || strcmp(pal ? pal : "", s_bd_pal)) && (!s_bd_fail_at || now - s_bd_fail_at > 30000)) {
                 // a new pal (or the first time): its own colours, then made again, once. No frame of it
                 // to read yet (just booted): wait up to 10 s, then go with dark grey
                 uint32_t tl, tr, bo;
                 if (avatar_pal_colours(&tl, &tr, &bo, 100)) { s_bd_col[0] = tl; s_bd_col[1] = tr; s_bd_col[2] = bo; col_waits = 0; backdrop_request(pal); }
                 else if (++col_waits > 10) { col_waits = 0; backdrop_request(pal); }
             }
-            static hw_card_t deck[HW_MAX_CARDS];
+            EXT_RAM_BSS_ATTR static hw_card_t deck[HW_MAX_CARDS];   // PSRAM
             int n;
             uint32_t sig;
             if (!s_pressed && !s_dir && deck_gather(deck, &n, &sig)) deck_apply(deck, n, sig);
@@ -889,7 +916,7 @@ void home_watch_tick(bool pal_busy)
             }
         }
     }
-    face_show(s_on && !pal_busy);   // (the rest cover, the z's and the green dot sit over it, as over the pal)
+    face_show(s_on && !pal_busy && !voicechat_on());   // Voice chat (beta): its own home face wins   // (the rest cover, the z's and the green dot sit over it, as over the pal)
     bsp_display_unlock();
 }
 

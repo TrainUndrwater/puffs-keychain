@@ -1,5 +1,6 @@
 // sync.c: Wi-Fi + a tiny HTTP API that the Mac companion uses to collect recordings.
 // (the header, sync.h, describes how it is used)
+#include "ota.h"
 #include "sync.h"
 #include "nav.h"
 #include "ui_status.h"
@@ -40,6 +41,7 @@
 #include "bsp/esp-bsp.h"
 #include "board.h"
 #include "lvgl.h"
+#include "voicechat_pal.h"
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -262,14 +264,14 @@ static bool __attribute__((unused)) same_secret(const char *a, const char *b)
 
 // A signed request is good once: its nonce is kept until newer ones push it out.
 #define SEEN_N 32
-static char s_seen[SEEN_N][33];
+EXT_RAM_BSS_ATTR static char s_seen[SEEN_N][33];   // PSRAM (19 Dec: internal RAM)
 static int s_seen_at;
 
 // Requests from the Mac (docs/AWAY.md, "At home"): signed with the home key,
 // X-Puffs-Auth, so the token isn't on the Wi-Fi. any_time = accept it whatever
 // the clock says (only for setting the clock). The plain token is still taken
 // unless CONFIG_PUFFS_HOME_SIGNED_ONLY, for Mac tools older than this build.
-static bool authorized_at(httpd_req_t *req, bool any_time)
+static bool authorized_how(httpd_req_t *req, bool any_time, bool signed_only)
 {
     char token[80] = "", hdr[128] = "", nonce[33];
     long long ts = 0;
@@ -292,16 +294,19 @@ static bool authorized_at(httpd_req_t *req, bool any_time)
         }
     }
 #if !CONFIG_PUFFS_HOME_SIGNED_ONLY
-    if (httpd_req_get_hdr_value_str(req, "X-Puffs-Token", token, sizeof(token)) == ESP_OK &&
+    if (!signed_only && httpd_req_get_hdr_value_str(req, "X-Puffs-Token", token, sizeof(token)) == ESP_OK &&
         same_secret(token, CONFIG_PUFFS_SYNC_TOKEN)) return true;
 #endif
 no:
-    (void)token;
+    (void)token; (void)signed_only;
     httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "bad token");
     return false;
 }
 
+static bool authorized_at(httpd_req_t *req, bool any_time) { return authorized_how(req, any_time, false); }
 static bool authorized(httpd_req_t *req) { return authorized_at(req, false); }
+// flashing over Wi-Fi (ota.c): a signed request only, never the plain token, whatever the config
+bool sync_authorized_signed_only(httpd_req_t *req) { return authorized_how(req, false, true); }
 
 // Accept only plain file names like 20261208T171503Z_note.wav
 static bool safe_name(const char *n)
@@ -622,6 +627,7 @@ static esp_err_t h_sprite_commit(httpd_req_t *req)
     if (stat(nw, &st) != 0) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "nothing uploaded");
     sprites_hold(HOLD_SYNC, true);
     sprites_release_files(1000);
+    vcpal_release(1000);   // Voice chat (beta)'s moving-pal maker lets go of the pal's files too
     bool ok = true;
     if (stat(cur, &st) == 0) {   // keep the old set beside it: <pal>.old-1, -2, ...
         int i = 1;
@@ -707,6 +713,7 @@ static esp_err_t h_sprite_retire(httpd_req_t *req)
     bool current = !strcmp(name, sprites_pal());
     sprites_hold(HOLD_SYNC, true);
     sprites_release_files(1000);
+    vcpal_release(1000);   // Voice chat (beta)'s moving-pal maker lets go of the pal's files too
     bool ok = rename(from, to) == 0;
     if (ok && current) sprites_set_pal("moss");   // the pal you had is gone: Moss
     sprites_reload();
@@ -1017,7 +1024,7 @@ static void start_server(void)
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 10240;   // the screenshot renders the screen in this task: the weather card's gradients overflowed 6 KB (10 Dec)
     cfg.lru_purge_enable = true;
-    cfg.max_uri_handlers = 24;
+    cfg.max_uri_handlers = 28;
     if (httpd_start(&s_server, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "http server failed to start");
         return;
@@ -1041,6 +1048,7 @@ static void start_server(void)
         { .uri = "/api/card",      .method = HTTP_POST, .handler = h_card },
         { .uri = "/api/show",      .method = HTTP_POST, .handler = h_show },
         { .uri = "/api/perf",      .method = HTTP_GET,  .handler = h_perf },
+        { .uri = "/api/ota",       .method = HTTP_GET,  .handler = ota_get_handler },   // what runs (flashing is fetched: ota.c)
 #if CONFIG_PUFFS_TEST_HOOKS
         { .uri = "/api/test",       .method = HTTP_POST, .handler = h_test },
         { .uri = "/api/test/audio", .method = HTTP_PUT,  .handler = h_test_audio },
@@ -1172,4 +1180,5 @@ void sync_enable(bool on)
 }
 
 bool sync_connected(void) { return s_connected; }
+const char *sync_home_key(void) { return home_key(); }   // Bluetooth nudges are signed with a key made from it (ble.c)
 bool sync_enabled(void) { return s_enabled; }

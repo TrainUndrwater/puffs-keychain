@@ -145,6 +145,47 @@ class ClipTest(unittest.TestCase):
         subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x480:rate=4",
                         "-frames:v", "10", "-pix_fmt", "yuv420p", str(self.mp4)], check=True)
 
+    def _blob_clip(self, name: str, x: str) -> Path:
+        mp4 = self.tmp / name
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                        f"color=c=0x406040:s=640x360:r=4:d=4[bg];color=c=white:s=36x90:r=4:d=4[b];[bg][b]overlay=x='{x}':y=140",
+                        "-pix_fmt", "yuv420p", str(mp4)], check=True)
+        return mp4
+
+    def test_crop_follows_movement_at_the_left_edge(self):
+        # owner picked option 3 (19 Dec 11:25 AM): the 11:08 AM walker was at the far left,
+        # outside the centre square; the crop slides to the movement, one x for the whole event
+        mp4 = self._blob_clip("left.mp4", "10+6*n")   # walks right from x=10 to ~100
+        f, iw, ih = puffs_cameras.motion_centre(mp4, ["-f", "mp4"])
+        self.assertEqual((iw, ih), (640, 360))
+        self.assertLess(f, 0.25)
+        out = self.tmp / "left"
+        with mock.patch.object(puffs_cameras, "log") as lg:
+            meta = puffs_cameras.convert(mp4, out, 160)
+        self.assertEqual(meta["crop_x"], 0)   # clamped: the square starts at the left edge
+        self.assertTrue(any("crop x=0 of 280 (motion)" in str(c) for c in lg.call_args_list))
+        # the blob is in the keychain's still: its left part is bright where the blob walked
+        grey = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(out / "still.jpg"), "-vf",
+                               "scale=16:16,format=gray", "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+        self.assertGreater(max(grey[16 * 7: 16 * 9][:4] + grey[16 * 8: 16 * 9][:4]), 120)
+        self.assertTrue((out / "f0.jpg").is_file())   # Claude still gets the uncropped frames
+        w = int(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width",
+                                "-of", "csv=p=0", str(out / "f0.jpg")], capture_output=True, text=True).stdout.strip() or 0)
+        self.assertEqual(w, 640)
+
+    def test_no_movement_keeps_the_centre(self):
+        mp4 = self._blob_clip("still.mp4", "300")   # nothing moves
+        f, iw, ih = puffs_cameras.motion_centre(mp4, ["-f", "mp4"])
+        self.assertIsNone(f)
+        meta = puffs_cameras.convert(mp4, self.tmp / "mid", 160)
+        self.assertEqual(meta["crop_x"], 140)   # (640 - 360) / 2
+
+    def test_crop_follows_movement_at_the_right_edge(self):
+        mp4 = self._blob_clip("right.mp4", "590-6*n")
+        f, _, _ = puffs_cameras.motion_centre(mp4, ["-f", "mp4"])
+        self.assertGreater(f, 0.75)
+        self.assertEqual(puffs_cameras.convert(mp4, self.tmp / "right", 160)["crop_x"], 280)
+
     def test_old_alert_gets_a_still_from_its_frames(self):
         # owner, 18 Dec 6:42 PM: an alert cached before the still existed showed a black square
         ev = self.tmp / "cold1"
@@ -190,6 +231,31 @@ class ClipTest(unittest.TestCase):
         last = 9 * 72 * 72 * 2
         self.assertEqual(strip[last:last + 2], strip[:2])
 
+    def test_convert_alert_part_first(self):
+        # owner, 19 Dec 8:54 AM (always faster): what the alert needs comes back first, the raw
+        # frames, H.264 clip and GIF follow on a thread
+        import threading
+        gate = threading.Event()
+        real = puffs_cameras.subprocess.run
+        def run(argv, **kw):
+            if any(str(a).endswith((".part", ".gif")) for a in argv):
+                gate.wait(10)   # hold the background half until the fast half is checked
+            return real(argv, **kw)
+        out = self.tmp / "fast"
+        with mock.patch.object(puffs_cameras.subprocess, "run", side_effect=run):
+            meta = puffs_cameras.convert(self.mp4, out, 160, rest_in_background=True)
+            self.assertEqual(meta["frames"], 10)
+            for name in ("still.jpg", "j09.jpg", "thumb.rgb565", "thumbs.rgb565", "tile.rgb565", "f2.jpg", "meta.json"):
+                self.assertTrue((out / name).is_file(), name)
+            self.assertFalse((out / "clip.h264").exists())
+            gate.set()
+            t = next(t for t in threading.enumerate() if t.name == "convert-fast")
+            t.join(30)
+        self.assertEqual((out / "frames.rgb565").stat().st_size, 10 * 160 * 160 * 2)
+        self.assertEqual((out / "clip.h264").read_bytes()[:4], b"\x00\x00\x00\x01")
+        self.assertTrue((out / "preview.gif").read_bytes().startswith(b"GIF89a"))
+        self.assertFalse(list(out.glob("*.part")))
+
     def test_playing_thumbnail_frames(self):
         cache = self.tmp / "cache"
         with mock.patch.object(puffs_cameras, "CACHE_DIR", cache):
@@ -229,7 +295,37 @@ class ClipTest(unittest.TestCase):
             self.assertEqual(rec["skipped"], "")
             self.assertEqual(rec["line"], "Person at the carport")
             item = watcher.summary()["items"][0]
+            # Google saw a person, the frames a car: Google's words stay the headline
+            self.assertEqual((item["title"], item["question"]), ("Person at the carport", "Carport"))
             self.assertLess(abs(item["at"] - (t - 37)), 3)
+
+    def test_headline_is_claudes_line_capped_and_no_picture_kept(self):
+        # owner, 19 Dec 12:48 PM: one headline (what happened), where underneath, said once
+        cache = self.tmp / "cache"
+        with mock.patch.object(puffs_cameras, "CACHE_DIR", cache), \
+             mock.patch.object(puffs_watch, "STATE_PATH", self.tmp / "watch-title.json"), \
+             mock.patch.object(puffs_cameras, "in_quiet", return_value=False):
+            watcher = puffs_watch.Watcher({})
+            cams = puffs_cameras.Cameras({"cameras": {"size": 160}}, watcher, google=mock.Mock())
+            cams.poke = mock.Mock()
+            cams.notes.shown_people = lambda: []
+            long = "A delivery driver in a brown uniform left two boxes on the porch steps"
+            with mock.patch.object(puffs_cameras, "describe", return_value={
+                    "line": long, "detail": "", "kind": "delivery", "carrier": "UPS", "package": True, "known": ""}):
+                cams.handle({"session": "t1", "device": DEV, "where": "2. Front Yard Camera", "kinds": ["person"]},
+                            mp4=self.mp4)
+            item = watcher.summary()["items"][0]
+            self.assertEqual(item["title"], long[:39].rstrip() + "\u2026" if len(long) > 40 else long)
+            self.assertLessEqual(len(item["title"]), 40)
+            self.assertEqual(item["question"], "Front Yard")
+            self.assertNotIn("Person at", item["title"])
+            # no picture: the plain words, "no picture" under it as before
+            with mock.patch.object(puffs_cameras, "describe", return_value={
+                    "line": "", "detail": "", "kind": "visitor", "carrier": "", "package": False, "known": ""}):
+                cams.live_at.clear()
+                cams.handle({"session": "t2", "device": DEV + "x", "where": "1. Carport camera", "kinds": ["person"]})
+            item = [i for i in watcher.summary()["items"] if i["source"] == "Carport"][0]
+            self.assertEqual((item["title"], item["question"]), ("Person at the carport", "Carport \u00b7 no picture"))
 
     def test_words_first_then_still_then_claude(self):
         # owner picked "Sharp still + Live on tap" (18 Dec 5:21 PM, camera-still-live.png): the alert
@@ -253,7 +349,7 @@ class ClipTest(unittest.TestCase):
             self.assertGreaterEqual(cams.poke.call_count, 2)
             self.assertTrue(cams.still_jpg(rec["id"]).startswith(b"\xff\xd8"))
             item = watcher.summary()["items"][0]
-            self.assertEqual((item["title"], item["question"]), ("Person at the carport", "Carport \u00b7 Someone carrying a box"))
+            self.assertEqual((item["title"], item["question"]), ("Someone carrying a box", "Carport"))   # once Claude looked (19 Dec 12:48 PM)
             with mock.patch.object(puffs_cameras, "describe", return_value={
                     "line": "Just the yard", "detail": "", "kind": "nothing", "carrier": "", "package": False}):
                 cams.looks.clear()
@@ -282,9 +378,11 @@ class ClipTest(unittest.TestCase):
             self.assertEqual(items[0]["type"], "watch")   # Stop watching / Got it, no firmware change
             # the card (owner, 18 Dec 7:08 AM): what happened, then where and one detail, no repeats
             # camera-still-live.png (18 Dec 5:21 PM): Google's words as the headline, Claude's line second
-            self.assertEqual(items[0]["title"], "Person at the front door")
-            self.assertEqual(items[0]["question"], "Front door \u00b7 UPS driver dropped off a package")
+            # owner, 19 Dec 12:48 PM: what happened is the headline, where is the line under it
+            self.assertEqual(items[0]["title"], "UPS driver dropped off a package")
+            self.assertEqual(items[0]["question"], "Front door")
             self.assertEqual(items[0]["source"], "Front door")
+            puffs_cameras.wait_converts()   # the raw frames come on a thread after the alert part
             self.assertEqual(len(cams.frame(rec["id"], 3)), 160 * 160 * 2)
             self.assertIsNone(cams.frame(rec["id"], 10))
             self.assertTrue(cams.clip(rec["id"]))
@@ -323,6 +421,7 @@ class SnapshotTest(unittest.TestCase):
             self.assertEqual(len(ready), 1)
             rec = cams.handle(dict(ready[0], where="Carport"))
             self.assertEqual(rec["frames"], 1)
+            puffs_cameras.wait_converts()   # the raw frames come on a thread after the alert part
             self.assertEqual(len(cams.frame(rec["id"], 0)), 288 * 288 * 2)
             t = cams.thumb(rec["id"])   # the card's picture, corners baked in the card's grey
             self.assertEqual(len(t), 72 * 72 * 2)
@@ -421,12 +520,41 @@ class PokeTest(unittest.TestCase):
         c = puffs_cameras.Cameras({"cameras": {}, "device": "http://puffs.local", "token": "t"}, None, google=mock.Mock())
         with mock.patch("puffs_sync._NO_REDIRECT") as op:
             c.poke("c1234abcd")
+            c.flush_pokes()
         req = op.open.call_args[0][0]
         self.assertEqual(req.full_url, "http://puffs.local/api/show")
         self.assertEqual(req.data, b"camera c1234abcd")
         with mock.patch("puffs_sync._NO_REDIRECT") as op:
             c.poke("../x")
         op.open.assert_not_called()
+
+    def test_poke_never_holds_up_the_caller_and_keeps_order(self):
+        # owner, 19 Dec 10:07 AM: a slow /api/show kept the live view 5 s behind a black screen
+        import threading
+        c = puffs_cameras.Cameras({"cameras": {}, "device": "http://puffs.local", "token": "t"}, None, google=mock.Mock())
+        gate, sent = threading.Event(), []
+        def slow(req, timeout):
+            gate.wait(5)
+            sent.append(req.data)
+            return mock.Mock(read=lambda: b"")
+        with mock.patch("puffs_sync._NO_REDIRECT") as op:
+            op.open.side_effect = slow
+            t = time.monotonic()
+            c.poke("cfirst")
+            c.poke("csecond")
+            self.assertLess(time.monotonic() - t, 0.5)   # back at once, the keychain still answering
+            self.assertEqual(c.poked[0], "csecond")      # pending() sees it at once too
+            gate.set()
+            c.flush_pokes()
+        self.assertEqual(sent, [b"camera cfirst", b"camera csecond"])
+
+    def test_poke_failure_is_logged(self):
+        c = puffs_cameras.Cameras({"cameras": {}, "device": "http://puffs.local", "token": "t"}, None, google=mock.Mock())
+        with mock.patch("puffs_sync._NO_REDIRECT") as op, mock.patch.object(puffs_cameras, "log") as lg:
+            op.open.side_effect = OSError("No route to host")
+            c.poke("cabc")
+            c.flush_pokes()
+        self.assertTrue(any("keychain not told about cabc" in str(x) for x in lg.call_args_list))
 
 
 class AppTest(unittest.TestCase):
@@ -588,7 +716,7 @@ class TeachTest(unittest.TestCase):
         self.assertEqual(len(puffs_cameras.LIVE_AT), 25)   # smooth: 10 a second (owner, 18 Dec 9:02 PM)
         size = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width", "-of", "csv=p=0",
                                str(folder / "j00.jpg")], check=True, capture_output=True, text=True).stdout.strip()
-        self.assertEqual(size, str(puffs_cameras.STILL_PX))   # the clip's frames at the still's size
+        self.assertEqual(size, str(puffs_cameras.ALERT_PX))   # the clip fills the round screen (19 Dec 9:27 AM)
 
     def test_live_view_tries_twice(self):
         # owner 18 Dec 8:42 AM: the helper timed out connecting once; a second, fresh stream
@@ -682,3 +810,110 @@ class HaikuJsonTest(unittest.TestCase):
         with patch, mock.patch.object(puffs_cameras, "log"):
             self.assertIsNone(puffs_cameras.parse_teach("hi", "Person", "Carport", {}))
         self.assertEqual(client.messages.create.call_count, 2)   # never more than two calls ($5 budget)
+
+
+class BackgroundExtrasArePartFiles(unittest.TestCase):
+    """The background thread writes each extra as .part and renames it when whole, so a crash
+    never leaves a half file under a name the bridge serves (clip.h264, frames.rgb565)."""
+
+    def test_every_extra_is_written_as_part_then_renamed(self):
+        src = Path(puffs_cameras.__file__).read_text()
+        rest = src[src.index("    def rest() -> None:"):src.index("    if rest_in_background:")]
+        for name in ("frames.rgb565", "clip.h264", "preview.gif"):
+            self.assertIn(f'str(out / "{name}.part")', rest)
+            self.assertIn(f'(out / "{name}.part").replace(out / "{name}")', rest)
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+class LateLiveTry(unittest.TestCase):
+    """19 Dec 3:42 PM (and 10:03 AM): the Front Yard live view failed twice (TimeoutError, then
+    MediaStreamError) and the player opened on a dark square. Now one more try LIVE_RETRY_S later, in
+    the background; a picture it gets goes through the same face check first, then fills in the
+    alert and tells the keychain again. Temp cache only."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        p = mock.patch.object(puffs_cameras, "CACHE_DIR", self.tmp / "cache")
+        p.start()
+        self.addCleanup(p.stop)
+        self.mp4 = self.tmp / "clip.mp4"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x480:rate=4",
+                        "-frames:v", "10", "-pix_fmt", "yuv420p", str(self.mp4)], check=True)
+        self.w = mock.Mock()
+        self.c = puffs_cameras.Cameras({"cameras": {"size": 160, "settings_file": str(self.tmp / "s.json"),
+                                                    "notes_file": str(self.tmp / "camera-notes.json"),
+                                                    "faces_dir": str(self.tmp / "faces")}}, self.w, google=mock.Mock())
+        self.c.settings.update(fullscreen=True, quiet=False, hide_family=True, deliveries_only=False)
+        self.c.notes.shown_people = lambda: set()
+        self.c.faces.who = mock.Mock(return_value=[])
+        self.c.poke = mock.Mock()
+        self.lives = []
+        def live(device, folder, t=None, failed=None, again=False):
+            self.lives.append(again)
+            if again and self.late_ok:
+                return self.mp4
+            failed["live"] = True
+            return None
+        self.c._live = live
+        self.late_ok = True
+        self.ev = {"session": "fy1", "device": "enterprises/p/devices/fy", "where": "2. Front Yard Camera",
+                   "kinds": ["person"], "live": True}
+        self.addCleanup(puffs_cameras.wait_converts)
+
+    def first(self):
+        with mock.patch.object(puffs_cameras.threading, "Timer") as timer, \
+             mock.patch.object(puffs_cameras, "describe", return_value={"line": "", "detail": "", "kind": "visitor",
+                                                                        "carrier": "", "package": False}):
+            rec = self.c.handle(dict(self.ev))
+        self.assertFalse(rec["clip"])
+        self.assertEqual(timer.call_args.args[0], puffs_cameras.LIVE_RETRY_S)
+        self.assertEqual(puffs_cameras.LIVE_RETRY_S, 20)
+        fn, (late,) = timer.call_args.args[1], timer.call_args.args[2]
+        self.assertTrue(late["retry"])
+        self.assertTrue(timer.return_value.daemon)
+        self.w.reset_mock()
+        self.c.poke.reset_mock()
+        return fn, late
+
+    def test_a_late_picture_fills_in_the_alert_and_pokes_again(self):
+        fn, late = self.first()
+        with mock.patch.object(puffs_cameras.threading, "Timer") as timer, \
+             mock.patch.object(puffs_cameras, "describe", return_value={"line": "A person at the gate", "detail": "",
+                                                                        "kind": "visitor", "carrier": "", "package": False}):
+            fn(late)
+        timer.assert_not_called()   # only one late try, ever
+        self.assertEqual(self.lives, [False, True])
+        adds = self.w.add_camera_alert.call_args_list
+        self.assertEqual(len(adds), 1)   # no second words-first alert
+        self.assertTrue(adds[0].kwargs["clip"])
+        self.assertEqual(adds[0].args[2], "A person at the gate")
+        self.c.poke.assert_called_once()
+        self.c.faces.who.assert_called()
+        self.assertTrue(self.c.recent[0]["clip"])
+
+    def test_family_on_the_late_picture_takes_the_alert_back(self):
+        fn, late = self.first()
+        self.c.faces.who.return_value = ["Grandma"]
+        with mock.patch.object(puffs_cameras, "describe") as d:
+            fn(late)
+        d.assert_not_called()   # family pictures never go to Claude
+        self.w.add_camera_alert.assert_not_called()
+        self.c.poke.assert_not_called()
+        self.w.remove_camera_alert.assert_called_once()
+
+    def test_a_late_try_that_fails_too_leaves_the_alert_as_it_was(self):
+        fn, late = self.first()
+        self.late_ok = False
+        with mock.patch.object(puffs_cameras.threading, "Timer") as timer, mock.patch.object(puffs_cameras, "log") as lg:
+            fn(late)
+        timer.assert_not_called()
+        self.w.add_camera_alert.assert_not_called()
+        self.w.remove_camera_alert.assert_not_called()
+        self.c.poke.assert_not_called()
+        self.assertTrue(any("still no picture" in str(x) for x in lg.call_args_list))
+
+    def test_live_view_late_try_is_one_attempt_past_the_gap(self):
+        src = (Path(__file__).resolve().parents[1] / "puffs_cameras.py").read_text()
+        self.assertIn("for attempt in ((3,) if again else (1, 2)):", src)
+        self.assertIn("if not again and self.now() - self.live_at.get(device, -1e9) < LIVE_GAP_S:", src)

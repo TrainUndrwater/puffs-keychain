@@ -21,9 +21,9 @@ def has(test, src, *needles):
 
 
 class HapticFeatures(unittest.TestCase):
-    def test_app_in_drawer_top_right_with_lab_tag(self):   # 16 Dec, swapped with Settings 6:23 PM
+    def test_app_in_drawer_top_right(self):   # 16 Dec, swapped with Settings 6:23 PM; LAB tag gone 19 Dec 7:39 AM
         has(self, NAV, "icon_tile(TILE_HAPTICS, APPS_COL(2), APPS_ROW(0) + APPS_GRID_Y",
-            "icon_tile(TILE_SETTINGS, APPS_COL(1), APPS_ROW(1) + APPS_GRID_Y", '"LAB"')   # moved up one when Watching went (18 Dec 8:14 PM)
+            "icon_tile(TILE_SETTINGS, APPS_COL(1), APPS_ROW(1) + APPS_GRID_Y")   # moved up one when Watching went (18 Dec 8:14 PM)
 
     def test_back_chevron_and_slides(self):   # chevron back; 6:27 PM slide 250 ms both ways
         has(self, LAB, "#define SLIDE_MS   250", "LV_DIR_RIGHT) hlab_back();", "show_dir(PG_FEEL, 1);")

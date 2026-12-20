@@ -23,6 +23,7 @@ typedef struct {
     lv_obj_t *more;                         // a second view of the same bands (Music's Volume panel)
     uint16_t *tile[UI_BD_NBANDS];           // PSRAM, small separate pieces
     lv_image_dsc_t dsc[UI_BD_NBANDS];
+    uint32_t col[3];                        // the colours the tiles hold (set again with the same ones: nothing to do)
 } ui_backdrop_t;
 
 // The backdrop's object, made once as a child of parent (w wide, the screen's height), hidden.
@@ -30,6 +31,7 @@ typedef struct {
 lv_obj_t *ui_backdrop_create(ui_backdrop_t *b, lv_obj_t *parent, int w);
 // The three colours (0xRRGGBB). Tiles are allocated when missing, only if PSRAM keeps `floor`
 // bytes free after them. false: no room (nothing shown; the caller keeps its plain colour)
+// The same three colours as the tiles already hold: nothing is redrawn (Messages opens with them).
 bool ui_backdrop_set(ui_backdrop_t *b, uint32_t top_left, uint32_t top_right, uint32_t bottom, size_t floor);
 // The tiles back to PSRAM (the objects stay, hidden)
 void ui_backdrop_free(ui_backdrop_t *b);

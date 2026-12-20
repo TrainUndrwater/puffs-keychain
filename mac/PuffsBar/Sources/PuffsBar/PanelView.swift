@@ -4,6 +4,7 @@ import SwiftUI
 /// The menu bar panel (mockup mac-app-mockup-v1.png, OK'd 18 Dec 6:45 AM).
 struct PanelView: View {
     @EnvironmentObject var bridge: Bridge
+    @EnvironmentObject var link: KeychainLink
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -11,6 +12,8 @@ struct PanelView: View {
             if let line = bridge.keychainLine {
                 Text(line).font(.caption).foregroundStyle(.secondary)
             }
+            Text(link.line + (link.sent > 0 ? " · \(link.sent) nudges sent" : ""))
+                .font(.caption).foregroundStyle(.secondary)
             if bridge.needsRestart { restartNote }
             buttons
             if let err = bridge.lastError {

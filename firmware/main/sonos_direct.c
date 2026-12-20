@@ -635,6 +635,7 @@ bool sd_toggle_room(const char *name)
 }
 
 // AddURIToQueue for one link; the first track number it went in at, or 0
+#define QUEUE_ADD_MS 10000   // AddURIToQueue: the speaker fetches the list from its service
 static int enqueue(const sp_zone_t *c, const char *uri, const char *meta, char *a, size_t an)
 {
     static char euri[600];
@@ -643,7 +644,11 @@ static int enqueue(const sp_zone_t *c, const char *uri, const char *meta, char *
                          "<DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued><EnqueueAsNext>0</EnqueueAsNext>",
                          euri, s_meta) >= an) return 0;
     char first[12] = "";
-    if (!avt(c->ip, "AddURIToQueue", a)) return 0;
+    // a streaming playlist takes the speaker a few seconds to add (it asks the service): 2.5 s gave
+    // up on it, then the other forms and the Mac each waited too (19 Dec 7:54 AM, the bridge's log:
+    // "AddURIToQueue: speaker didn't answer (timed out)" three times)
+    snprintf(s_args, TX_CAP, "<InstanceID>0</InstanceID>%s", a);
+    if (!soap(c->ip, &AVT, "AddURIToQueue", s_args, QUEUE_ADD_MS)) return 0;
     sp_text(s_rx, "FirstTrackNumberEnqueued", first, sizeof(first));
     return atoi(first) > 0 ? atoi(first) : 1;
 }

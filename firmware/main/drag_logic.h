@@ -47,3 +47,20 @@ bool drag_is_tap(int dx, int dy);
 // steeper, the slider lets go and the page scrolls or swipes. 1 = the slider's, -1 = not, 0 = too soon.
 #define DRAG_SLIDE_PX 10
 int drag_slide_decide(int dx, int dy);
+
+// Alerts from home (owner, 19 Dec 2:32 PM: the pull "not a drag at all"): the list comes down from above the
+// screen with the finger, the drawer's follow (drag_sheet_follow over the screen's 466 px): its offset, -466..0.
+int watch_pull_y(int dy);
+// Opening Alerts again keeps the list already built unless something came in (stale), it is another page,
+// the backdrop under it changed (the rows are see-through only over the gradient) or it is a minute old (the ages).
+#define LIST_REFILL_MS 60000
+bool list_refill_needed(bool stale, int filled_page, int page, bool filled_grad, bool grad, long long age_ms);
+
+// Swipe-up-to-close on full-screen panels (Settings, Haptics, Notetaker, Pals; owner, 19 Dec 3:39 PM: "too easy
+// to swipe up ... I'm just trying to scroll"): a close starts only from the bottom edge band, the nearest the
+// glass gets to "from off the screen"; anywhere above it is a scroll. It closes only on a mostly-upward drag
+// of at least CLOSE_SWIPE_MIN_PX (then the usual past-half/flick rule).
+#define CLOSE_EDGE_PX      28
+#define CLOSE_SWIPE_MIN_PX 40
+bool close_edge_start(int y, int screen_h);
+bool close_swipe_ok(int dx, int dy);

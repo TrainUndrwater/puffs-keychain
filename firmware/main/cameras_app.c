@@ -1,5 +1,6 @@
 // The Cameras app: see cameras_app.h.
 #include "cameras_app.h"
+#include "camplay.h"
 #include "cam_alert.h"
 #include "cam_alert_logic.h"
 #include "ui_card.h"
@@ -325,9 +326,12 @@ static void worker(void *arg)
             watch_request(j.path, true, buf, CBUF, 6000);
             j.kind = 0;
         }
-        if (j.kind == 2) {   // a picture, full screen (cam_alert.c), over the app
+        if (j.kind == 2) {   // a Today row tapped: the camera player itself (owner, 19 Dec 12:51 PM: "This
+            // should play the video"; and Tell Puffs there, to teach it). It loops, has Tell Puffs and
+            // the grabber into Messages; a tap closes it back to the app.
             uint16_t *px = watch_camera_still(j.id);   // the sharp still (none for clips from before 18 Dec evening)
-            cam_alert_replay(j.id, j.where, j.line, px);
+            cam_alert_play(j.id, j.where, j.line, px);
+            camplay_cache(j.id);   // its clip onto the card if it isn't yet: the player starts it once there
             continue;
         }
         if (!s_open) continue;

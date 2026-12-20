@@ -30,7 +30,7 @@ class DrawerGap(unittest.TestCase):
     name, 14 below). Moving the box up 14 px gives 8 and 28."""
     def test_gaps(self):
         off = int(re.search(r"at\(l, cx, cy \+ 50 \+ (\d+) \+ 18\);", NAV).group(1))
-        pitch = int(re.search(r"#define APPS_ROW\(r\)\s+\(271 - APPS_GRID_Y \+ \(r\) \* (\d+)\)", NAV).group(1))
+        pitch = int(re.search(r"#define APPS_ROW\(r\)\s+\(APPS_ICON_TOP \+ 50 - APPS_GRID_Y \+ \(r\) \* (\d+)\)", NAV).group(1))
         icon_end, ink_top, ink_end, next_icon = 296, 319 - (14 - off), 339 - (14 - off), 354 + (pitch - 166)
         self.assertEqual(ink_top - icon_end - 1, 8)
         self.assertEqual(next_icon - ink_end - 1, 28)
@@ -248,7 +248,7 @@ class PalsBorrowStills(unittest.TestCase):
 
     def test_sprites_free_and_reload(self):
         sp = (ROOT / "firmware/main/sprites.c").read_text()
-        self.assertIn("if (s_lend || !strcmp(s_talk_still_dir, s_dir)) return;", sp)
+        self.assertIn("if (s_lend || s_rel_req || !strcmp(s_talk_still_dir, s_dir)) return;", sp)
         self.assertRegex(sp, r"if \(s_lend && \(s_talk_still\[0\] \|\| s_talk_still\[1\]\)\)[\s\S]{0,200}s_talk_still_dir\[0\] = 0;")
 
 

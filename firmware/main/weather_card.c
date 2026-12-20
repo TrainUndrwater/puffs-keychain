@@ -1,19 +1,24 @@
 // The weather card in the shared chat (owner, 10 Dec): Puffs answers a weather
-// question with this instead of a white bubble. Full screen width (the round
-// glass clips the corners), a slate-blue gradient, white text: city, the big
-// temperature, condition, high/low, an hourly row that pages sideways five
-// hours at a time (up to 24), and the next five days with low-to-high bars.
+// question with this instead of a white bubble.
+//
+// Glance layout (owner, 19 Dec: the old card was ~810 px tall, 1.7 screens): one
+// line "City · condition", then a big icon, the temperature and today's high and
+// low, then one panel with the next three days side by side. No hours, no paging,
+// no captions, no bars, no gradient and no see-through panel: about 28 objects and
+// 280 px tall. Nothing on it moves after it arrives, and what it draws (the
+// children's box, about 350 x 226 px) is under ui_cache's picture limit, so the
+// chat draws it once and then only moves the picture while you scroll.
 //
 // The Mac sends it as JSON (frame 'F'), already formatted:
 //   {"city":"Springfield","temp":44,"cond":"Light Rain","kind":"rain","hi":47,"lo":39,
-//    "hourly":[{"t":"Now","k":"rain","v":44}, ...],
 //    "daily":[{"d":"Today","k":"rain","lo":39,"hi":47}, ...]}
-// Missing parts are left out of the card (no hourly row without "hourly").
+// Missing parts are left out of the card. "hourly" (older bridges) is ignored.
 //
 // The icons are our own simple glyphs (sun, moon, partly cloudy by day and by
 // night, cloud, fog, drizzle, rain, heavy rain, sleet, snow, storm, wind),
-// drawn once into PSRAM with 4x4 supersampling.
+// drawn into PSRAM with 4x4 supersampling the first time each one is needed.
 
+#include <ctype.h>
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
@@ -24,27 +29,24 @@
 #include "weather_card.h"
 
 LV_FONT_DECLARE(inter_regular_80_num);   // digits, minus and degree only
-LV_FONT_DECLARE(inter_semibold_26);
 LV_FONT_DECLARE(inter_semibold_22);
-LV_FONT_DECLARE(inter_regular_26);
 LV_FONT_DECLARE(inter_regular_22);
 LV_FONT_DECLARE(inter_semibold_16);
 
 static const char *TAG = "weather";
 
 #define CARD_W      466
-#define ICON        34
-#define HOURS_PAGE  5
-#define C_TOP       0x3F7BC8     // a brighter sky (iOS redesign 06; was 0x4B6D93 .. 0x2D4664)
-#define C_BOTTOM    0x274C86
-#define PANEL_W     430          // the hourly and daily panels: black at 18%, like the Weather app
-#define PANEL_PAD_H 18
-#define INNER_W     (PANEL_W - 2 * PANEL_PAD_H)
-#define C_LOW       0xB0C3DE     // lows dimmed (white at ~65% on the panel), highs stay white
+#define ICON        34           // the days' icons
+#define ICON_BIG    56           // the icon by the temperature
+#define DAYS        3            // owner, 19 Dec: only the next three days
+#define DAY_W       110          // one day's column
+#define PANEL_PAD_H 10
+#define PANEL_W     (DAYS * DAY_W + 2 * PANEL_PAD_H)   // 350: narrow enough that the round glass doesn't cut the outer days
+#define C_CARD      0x3363A7     // one flat blue (was a 0x3F7BC8 .. 0x274C86 gradient)
+#define C_PANEL     0x2A5189     // the card's blue with black at 18% already mixed in: opaque, nothing to blend
+#define C_LOW       0xB0C3DE     // lows dimmed, highs stay white
 #define C_INK       0xFFFFFF
 #define C_DIM       0xC4D2E4     // labels
-#define C_BAR_COLD  0x5AC8FA
-#define C_BAR_WARM  0xFFD60A
 
 // The icon set (owner, 10 Dec): every weather type, one simple style
 enum { IC_SUN, IC_MOON, IC_PARTLY, IC_PARTLY_NIGHT, IC_CLOUD, IC_FOG, IC_DRIZZLE, IC_RAIN, IC_HEAVY_RAIN,
@@ -53,7 +55,7 @@ static const char *const ICON_NAME[IC_COUNT] = {
     "sun", "moon", "partly", "partly_night", "cloud", "fog", "drizzle", "rain", "heavy_rain",
     "sleet", "snow", "storm", "wind",
 };
-static lv_image_dsc_t s_icon[IC_COUNT];
+static lv_image_dsc_t s_icon[IC_COUNT], s_icon_big[IC_COUNT];
 
 // ------------------------------------------------------------ icon drawing
 
@@ -174,34 +176,36 @@ static bool icon_px(int kind, float x, float y, uint32_t *c)
 #undef HIT
 }
 
-static void icons_make(void)
+// One icon at one size, made the first time it's needed and kept (a few KB each)
+static const lv_image_dsc_t *icon_img(int k, bool big)
 {
-    if (s_icon[0].data) return;
-    for (int k = 0; k < IC_COUNT; k++) {
-        uint8_t *px = heap_caps_malloc(ICON * ICON * 4, MALLOC_CAP_SPIRAM);
-        if (!px) return;
-        for (int y = 0; y < ICON; y++)
-            for (int x = 0; x < ICON; x++) {
-                int hits = 0;
-                uint32_t r = 0, g = 0, b = 0;
-                for (int sy = 0; sy < 4; sy++)
-                    for (int sx = 0; sx < 4; sx++) {
-                        uint32_t c;
-                        if (icon_px(k, (x + (sx + 0.5f) / 4) / ICON, (y + (sy + 0.5f) / 4) / ICON, &c)) {
-                            hits++;
-                            r += c >> 16; g += (c >> 8) & 0xFF; b += c & 0xFF;
-                        }
+    lv_image_dsc_t *d = big ? &s_icon_big[k] : &s_icon[k];
+    if (d->data) return d;
+    const int n = big ? ICON_BIG : ICON;
+    uint8_t *px = heap_caps_malloc(n * n * 4, MALLOC_CAP_SPIRAM);
+    if (!px) return NULL;
+    for (int y = 0; y < n; y++)
+        for (int x = 0; x < n; x++) {
+            int hits = 0;
+            uint32_t r = 0, g = 0, b = 0;
+            for (int sy = 0; sy < 4; sy++)
+                for (int sx = 0; sx < 4; sx++) {
+                    uint32_t c;
+                    if (icon_px(k, (x + (sx + 0.5f) / 4) / n, (y + (sy + 0.5f) / 4) / n, &c)) {
+                        hits++;
+                        r += c >> 16; g += (c >> 8) & 0xFF; b += c & 0xFF;
                     }
-                uint8_t *p = px + (y * ICON + x) * 4;   // B G R A
-                if (hits) { p[0] = b / hits; p[1] = g / hits; p[2] = r / hits; }
-                else p[0] = p[1] = p[2] = 0;
-                p[3] = hits * 255 / 16;
-            }
-        s_icon[k] = (lv_image_dsc_t){
-            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = ICON, .h = ICON, .stride = ICON * 4 },
-            .data_size = ICON * ICON * 4, .data = px,
-        };
-    }
+                }
+            uint8_t *p = px + (y * n + x) * 4;   // B G R A
+            if (hits) { p[0] = b / hits; p[1] = g / hits; p[2] = r / hits; }
+            else p[0] = p[1] = p[2] = 0;
+            p[3] = hits * 255 / 16;
+        }
+    *d = (lv_image_dsc_t){
+        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = n, .h = n, .stride = n * 4 },
+        .data_size = n * n * 4, .data = px,
+    };
+    return d;
 }
 
 static int icon_of(const char *kind)
@@ -221,6 +225,16 @@ static lv_obj_t *plain(lv_obj_t *parent)
     lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     return o;
 }
+static lv_obj_t *box(lv_obj_t *parent, lv_flex_flow_t flow, int gap)   // a content-sized flex box, centred
+{
+    lv_obj_t *o = plain(parent);
+    lv_obj_set_size(o, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(o, flow);
+    lv_obj_set_flex_align(o, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    if (flow == LV_FLEX_FLOW_ROW) lv_obj_set_style_pad_column(o, gap, 0);
+    else lv_obj_set_style_pad_row(o, gap, 0);
+    return o;
+}
 static lv_obj_t *text(lv_obj_t *parent, const lv_font_t *f, uint32_t color, const char *s)
 {
     lv_obj_t *l = lv_label_create(parent);
@@ -229,61 +243,13 @@ static lv_obj_t *text(lv_obj_t *parent, const lv_font_t *f, uint32_t color, cons
     lv_label_set_text(l, s);
     return l;
 }
-static lv_obj_t *icon(lv_obj_t *parent, const char *kind)
+static lv_obj_t *icon(lv_obj_t *parent, const char *kind, bool big)
 {
     lv_obj_t *im = lv_image_create(parent);
-    if (s_icon[0].data) lv_image_set_src(im, &s_icon[icon_of(kind)]);
-    lv_obj_set_size(im, ICON, ICON);
+    const lv_image_dsc_t *d = icon_img(icon_of(kind), big);
+    if (d) lv_image_set_src(im, d);
+    lv_obj_set_size(im, big ? ICON_BIG : ICON, big ? ICON_BIG : ICON);
     return im;
-}
-// a darker inset panel (black at 18%) instead of thin divider lines (iOS redesign 06)
-static lv_obj_t *panel(lv_obj_t *card)
-{
-    lv_obj_t *p = plain(card);
-    lv_obj_set_size(p, PANEL_W, LV_SIZE_CONTENT);
-    lv_obj_set_style_radius(p, 24, 0);
-    lv_obj_set_style_bg_color(p, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(p, 46, 0);   // 18%
-    lv_obj_set_style_pad_hor(p, PANEL_PAD_H, 0);
-    lv_obj_set_style_pad_ver(p, 14, 0);
-    lv_obj_set_style_margin_top(p, 12, 0);
-    lv_obj_set_flex_flow(p, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(p, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_add_flag(p, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
-    return p;
-}
-// the section's small icon, drawn from plain shapes (no icon font): a clock or a calendar
-static void caption_icon(lv_obj_t *row, bool clock)
-{
-    lv_color_t c = lv_color_hex(C_DIM);
-    lv_obj_t *o = plain(row);
-    lv_obj_set_size(o, 15, 15);
-    lv_obj_set_style_radius(o, clock ? LV_RADIUS_CIRCLE : 3, 0);
-    lv_obj_set_style_border_color(o, c, 0);
-    lv_obj_set_style_border_width(o, 2, 0);
-    lv_obj_t *a = plain(o), *b = plain(o);   // the hands, or the top bar
-    lv_obj_set_style_bg_color(a, c, 0);
-    lv_obj_set_style_bg_opa(a, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(b, c, 0);
-    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-    if (clock) {
-        lv_obj_set_size(a, 2, 5); lv_obj_set_pos(a, 4, 1);
-        lv_obj_set_size(b, 4, 2); lv_obj_set_pos(b, 4, 5);
-    } else {
-        lv_obj_set_size(a, 11, 2); lv_obj_set_pos(a, 0, 2);
-        lv_obj_set_size(b, 0, 0);
-    }
-}
-static void heading(lv_obj_t *col, const char *s, bool clock)   // sentence case, with its icon
-{
-    lv_obj_t *row = plain(col);
-    lv_obj_set_size(row, INNER_W, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(row, 6, 0);
-    lv_obj_set_style_margin_bottom(row, 10, 0);
-    caption_icon(row, clock);
-    text(row, &inter_semibold_16, C_DIM, s);
 }
 static int num(const cJSON *o, const char *k, int dflt)
 {
@@ -296,136 +262,37 @@ static const char *str(const cJSON *o, const char *k)
     return cJSON_IsString(v) ? v->valuestring : NULL;
 }
 
-// --------------------------------------------------------------- hourly row
+// ---------------------------------------------------------------- the days
 
-static void dots_update(lv_obj_t *pager)
+// The next three days side by side: name, icon, then the high (white) and low (dimmed)
+static void days(lv_obj_t *card, const cJSON *list)
 {
-    lv_obj_t *dots = lv_obj_get_user_data(pager);
-    if (!dots) return;
-    int page = (lv_obj_get_scroll_x(pager) + INNER_W / 2) / INNER_W;
-    for (uint32_t i = 0; i < lv_obj_get_child_count(dots); i++) {   // the page's dot is a long one, as on Music's pages
-        lv_obj_set_style_bg_opa(lv_obj_get_child(dots, i), (int)i == page ? LV_OPA_COVER : LV_OPA_40, 0);
-        lv_obj_set_width(lv_obj_get_child(dots, i), (int)i == page ? 16 : 7);
-    }
-}
-static void pager_cb(lv_event_t *e) { dots_update(lv_event_get_target(e)); }
-
-static void hourly(lv_obj_t *col, const cJSON *hours)
-{
-    int n = cJSON_GetArraySize(hours);
-    if (n > 24) n = 24;
+    int n = cJSON_GetArraySize(list);
+    if (n > DAYS) n = DAYS;
     if (n <= 0) return;
-    int pages = (n + HOURS_PAGE - 1) / HOURS_PAGE;
-    heading(col, "Hourly", true);
-    // pages side by side; a sideways swipe snaps to the next five hours, an
-    // up/down drag goes on to the chat behind
-    lv_obj_t *pager = plain(col);
-    lv_obj_set_size(pager, INNER_W, LV_SIZE_CONTENT);
-    lv_obj_add_flag(pager, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLL_ONE | LV_OBJ_FLAG_SCROLL_CHAIN_VER);
-    lv_obj_remove_flag(pager, LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_CHAIN_HOR);
-    lv_obj_set_scroll_dir(pager, LV_DIR_HOR);
-    lv_obj_set_scroll_snap_x(pager, LV_SCROLL_SNAP_START);
-    lv_obj_set_scrollbar_mode(pager, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_set_flex_flow(pager, LV_FLEX_FLOW_ROW);
-    for (int p = 0; p < pages; p++) {
-        lv_obj_t *page = plain(pager);
-        lv_obj_add_flag(page, LV_OBJ_FLAG_SNAPPABLE);
-        lv_obj_set_size(page, INNER_W, LV_SIZE_CONTENT);
-        lv_obj_set_flex_flow(page, LV_FLEX_FLOW_ROW);
-        for (int i = p * HOURS_PAGE; i < (p + 1) * HOURS_PAGE && i < n; i++) {
-            const cJSON *h = cJSON_GetArrayItem(hours, i);
-            lv_obj_t *cell = plain(page);
-            lv_obj_set_size(cell, INNER_W / HOURS_PAGE, LV_SIZE_CONTENT);
-            lv_obj_set_flex_flow(cell, LV_FLEX_FLOW_COLUMN);
-            lv_obj_set_flex_align(cell, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-            lv_obj_set_style_pad_row(cell, 6, 0);
-            const char *t = str(h, "t");
-            text(cell, &inter_semibold_16, i == 0 ? C_INK : C_DIM, t ? t : "");
-            icon(cell, str(h, "k"));
-            char v[12];
-            snprintf(v, sizeof(v), "%d\xC2\xB0", num(h, "v", 0));
-            text(cell, &inter_semibold_22, C_INK, v);
-        }
-    }
-    if (pages > 1) {
-        lv_obj_t *dots = plain(col);
-        lv_obj_set_size(dots, INNER_W, 14);
-        lv_obj_set_style_margin_top(dots, 10, 0);
-        lv_obj_set_flex_flow(dots, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(dots, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_column(dots, 7, 0);
-        for (int p = 0; p < pages; p++) {
-            lv_obj_t *d = plain(dots);
-            lv_obj_set_size(d, p ? 7 : 16, 7);
-            lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
-            lv_obj_set_style_bg_color(d, lv_color_hex(C_INK), 0);
-            lv_obj_set_style_bg_opa(d, p ? LV_OPA_40 : LV_OPA_COVER, 0);
-        }
-        lv_obj_set_user_data(pager, dots);
-        lv_obj_add_event_cb(pager, pager_cb, LV_EVENT_SCROLL_END, NULL);
-    }
-}
-
-// ---------------------------------------------------------------- daily rows
-
-static void daily(lv_obj_t *col, const cJSON *days)
-{
-    int n = cJSON_GetArraySize(days);
-    if (n > 5) n = 5;
-    if (n <= 0) return;
-    int lo_all = 999, hi_all = -999;
+    lv_obj_t *p = plain(card);
+    lv_obj_set_size(p, PANEL_W, LV_SIZE_CONTENT);
+    lv_obj_set_style_radius(p, 24, 0);
+    lv_obj_set_style_bg_color(p, lv_color_hex(C_PANEL), 0);
+    lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_hor(p, PANEL_PAD_H, 0);
+    lv_obj_set_style_pad_ver(p, 14, 0);
+    lv_obj_set_style_margin_top(p, 12, 0);
+    lv_obj_set_flex_flow(p, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(p, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     for (int i = 0; i < n; i++) {
-        const cJSON *d = cJSON_GetArrayItem(days, i);
-        int lo = num(d, "lo", 0), hi = num(d, "hi", 0);
-        if (lo < lo_all) lo_all = lo;
-        if (hi > hi_all) hi_all = hi;
-    }
-    int span = hi_all - lo_all > 0 ? hi_all - lo_all : 1;
-    heading(col, n == 5 ? "Next 5 days" : "Next days", false);
-    const int day_w = 86, temp_w = 52, bar_w = INNER_W - day_w - ICON - 2 * temp_w - 4 * 10;
-    for (int i = 0; i < n; i++) {
-        const cJSON *d = cJSON_GetArrayItem(days, i);
-        if (i) {   // a hairline between days
-            lv_obj_t *hl = plain(col);
-            lv_obj_set_size(hl, INNER_W, 1);
-            lv_obj_set_style_bg_color(hl, lv_color_white(), 0);
-            lv_obj_set_style_bg_opa(hl, 36, 0);   // 14%
-        }
-        lv_obj_t *row = plain(col);
-        lv_obj_set_size(row, INNER_W, 48);
-        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_column(row, 10, 0);
+        const cJSON *d = cJSON_GetArrayItem(list, i);
+        lv_obj_t *col = box(p, LV_FLEX_FLOW_COLUMN, 6);
+        lv_obj_set_width(col, DAY_W);
         const char *name = str(d, "d");
-        lv_obj_t *l = text(row, &inter_semibold_22, C_INK, name ? name : "");
-        lv_obj_set_width(l, day_w);
-        icon(row, str(d, "k"));
-        int lo = num(d, "lo", 0), hi = num(d, "hi", 0);
+        text(col, &inter_semibold_16, C_DIM, name ? name : "");
+        icon(col, str(d, "k"), false);
+        lv_obj_t *t = box(col, LV_FLEX_FLOW_ROW, 6);
         char v[12];
-        snprintf(v, sizeof(v), "%d\xC2\xB0", lo);
-        l = text(row, &inter_regular_22, C_LOW, v);
-        lv_obj_set_width(l, temp_w);
-        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_t *track = plain(row);
-        lv_obj_set_size(track, bar_w, 6);
-        lv_obj_set_style_radius(track, 3, 0);
-        lv_obj_set_style_bg_color(track, lv_color_black(), 0);
-        lv_obj_set_style_bg_opa(track, 71, 0);   // black at 28%, on the panel
-        lv_obj_t *fill = plain(track);
-        int x0 = (lo - lo_all) * bar_w / span, x1 = (hi - lo_all) * bar_w / span;
-        if (x1 - x0 < 6) x1 = x0 + 6;
-        if (x1 > bar_w) { x0 -= x1 - bar_w; x1 = bar_w; }
-        lv_obj_set_pos(fill, x0, 0);
-        lv_obj_set_size(fill, x1 - x0, 6);
-        lv_obj_set_style_radius(fill, 3, 0);
-        lv_obj_set_style_bg_color(fill, lv_color_hex(C_BAR_COLD), 0);
-        lv_obj_set_style_bg_grad_color(fill, lv_color_hex(C_BAR_WARM), 0);
-        lv_obj_set_style_bg_grad_dir(fill, LV_GRAD_DIR_HOR, 0);
-        lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, 0);
-        snprintf(v, sizeof(v), "%d\xC2\xB0", hi);
-        l = text(row, &inter_semibold_22, C_INK, v);
-        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_set_width(l, temp_w);
+        snprintf(v, sizeof(v), "%d\xC2\xB0", num(d, "hi", 0));
+        text(t, &inter_semibold_22, C_INK, v);
+        snprintf(v, sizeof(v), "%d\xC2\xB0", num(d, "lo", 0));
+        text(t, &inter_regular_22, C_LOW, v);
     }
 }
 
@@ -438,41 +305,54 @@ lv_obj_t *weather_card_create(lv_obj_t *parent, const char *json)
         ESP_LOGW(TAG, "card: not JSON");
         return NULL;
     }
-    icons_make();
     lv_obj_t *card = plain(parent);
     lv_obj_set_size(card, CARD_W, LV_SIZE_CONTENT);
     lv_obj_set_style_radius(card, 36, 0);
-    lv_obj_set_style_bg_color(card, lv_color_hex(C_TOP), 0);
-    lv_obj_set_style_bg_grad_color(card, lv_color_hex(C_BOTTOM), 0);
-    lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_color(card, lv_color_hex(C_CARD), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_top(card, 40, 0);
-    lv_obj_set_style_pad_bottom(card, 60, 0);
+    lv_obj_set_style_pad_top(card, 26, 0);
+    lv_obj_set_style_pad_bottom(card, 28, 0);
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    const char *city = str(w, "city");
-    if (city && *city) text(card, &inter_semibold_26, C_INK, city);
+    // "Springfield · Light rain": the condition in sentence case, dimmed
+    const char *city = str(w, "city"), *cond = str(w, "cond");
+    if ((city && *city) || (cond && *cond)) {
+        lv_obj_t *top = box(card, LV_FLEX_FLOW_ROW, 0);
+        if (city && *city) text(top, &inter_semibold_22, C_INK, city);
+        if (cond && *cond) {
+            char c[64];
+            snprintf(c, sizeof(c), "%s%s", city && *city ? "  \xC2\xB7  " : "", cond);
+            for (char *q = c + (city && *city ? 6 : 0) + 1; *q; q++) *q = (char)tolower((unsigned char)*q);
+            text(top, &inter_regular_22, C_DIM, c);
+        }
+    }
+    // the big icon, the temperature, and today's high over its low
     const cJSON *temp = cJSON_GetObjectItem(w, "temp");
-    if (cJSON_IsNumber(temp)) {
-        char t[12];
-        snprintf(t, sizeof(t), "%d\xC2\xB0", (int)lroundf((float)temp->valuedouble));
-        lv_obj_t *l = text(card, &inter_regular_80_num, C_INK, t);
-        lv_obj_set_style_margin_left(l, 24, 0);   // the degree sign hangs off the right, as in Weather
+    bool hl = cJSON_GetObjectItem(w, "hi") && cJSON_GetObjectItem(w, "lo");
+    if (cJSON_IsNumber(temp) || hl) {
+        lv_obj_t *mid = box(card, LV_FLEX_FLOW_ROW, 14);
+        lv_obj_set_style_margin_top(mid, 4, 0);
+        icon(mid, str(w, "kind"), true);
+        if (cJSON_IsNumber(temp)) {
+            char t[12];
+            snprintf(t, sizeof(t), "%d\xC2\xB0", (int)lroundf((float)temp->valuedouble));
+            text(mid, &inter_regular_80_num, C_INK, t);
+        }
+        if (hl) {
+            lv_obj_t *col = plain(mid);
+            lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+            lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+            char v[16];
+            snprintf(v, sizeof(v), "H %d\xC2\xB0", num(w, "hi", 0));
+            text(col, &inter_regular_22, C_INK, v);
+            snprintf(v, sizeof(v), "L %d\xC2\xB0", num(w, "lo", 0));
+            text(col, &inter_regular_22, C_LOW, v);
+        }
     }
-    const char *cond = str(w, "cond");
-    if (cond && *cond) text(card, &inter_regular_26, C_INK, cond);
-    if (cJSON_GetObjectItem(w, "hi") && cJSON_GetObjectItem(w, "lo")) {
-        char hl[32];
-        snprintf(hl, sizeof(hl), "H %d\xC2\xB0  L %d\xC2\xB0", num(w, "hi", 0), num(w, "lo", 0));
-        lv_obj_t *l = text(card, &inter_regular_26, C_INK, hl);
-        lv_obj_set_style_margin_top(l, 2, 0);
-    }
-    const cJSON *hours = cJSON_GetObjectItem(w, "hourly"), *days = cJSON_GetObjectItem(w, "daily");
-    if (cJSON_GetArraySize(hours) > 0) hourly(panel(card), hours);
-    if (cJSON_GetArraySize(days) > 0) daily(panel(card), days);
-    ESP_LOGI(TAG, "card: %s %s, %d hours, %d days", city ? city : "?", cond ? cond : "?",
-             cJSON_GetArraySize(hours), cJSON_GetArraySize(days));
+    const cJSON *list = cJSON_GetObjectItem(w, "daily");
+    days(card, list);
+    ESP_LOGI(TAG, "card: %s %s, %d days", city ? city : "?", cond ? cond : "?", cJSON_GetArraySize(list));
     cJSON_Delete(w);
     return card;
 }

@@ -33,7 +33,9 @@ void camplay_set_bar(lv_obj_t *track, lv_obj_t *fill);
 typedef void (*camplay_tap_cb_t)(lv_obj_t *button, void *ud);   // a checked tap (under 14 px of travel)
 lv_obj_t *camplay_replay_button(lv_obj_t *parent, int size, uint32_t bg, lv_opa_t opa, camplay_tap_cb_t on_tap, void *ud);
 void camplay_set_wake(void (*fn)(void));   // called when a clip starts: wake the fetching task
-lv_obj_t *camplay_bar(lv_obj_t *parent, int w);   // the track (its fill is child 0)
+lv_obj_t *camplay_bar(lv_obj_t *parent, int w);
+// An lv_arc round the clip: its indicator follows the frame on screen, 0 to 360 (display lock held, after camplay_start)
+void camplay_set_ring(lv_obj_t *arc);   // the track (its fill is child 0)
 
 // watch.c's worker: how long it may sleep before the next frame is due (ms, 500 if none),
 // and fetching that frame when it is
@@ -48,5 +50,8 @@ void camplay_tick(void);   // main loop: a fetched frame goes on screen (takes t
 // and camplay_cache_prune() now and then. Playback reads the card first, then the Mac.
 #define CAMPLAY_KEEP_S (48 * 3600)
 void camplay_cache(const char *id);
+bool camplay_cached(const char *id);   // any task: its frames are on the card, so it plays smooth
 void camplay_cache_prune(void);
 bool camplay_busy(void);   // a clip is playing (its frames come first)
+#define CAMPLAY_AWAKE_PASSES 3   // a looping player keeps the screen on this many times round, then it may sleep
+bool camplay_holds_awake(void);   // main.c's screen timeout: a clip is playing and may keep it awake

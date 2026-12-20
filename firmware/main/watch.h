@@ -26,15 +26,34 @@ bool watch_speaking(void);         // the pal is saying a line
 bool watch_listening(void);        // the mic is open for an answer or a change
 bool watch_working(void);          // waiting on the Mac (a draft is being written)
 bool watch_badge_hit(int x, int y);
+// Voice chat (beta): a Watch-style alert card for its answer (see watch.c)
+#define WATCH_ALERT_CARD_OVERHANG 20   // the tile reaches this far above the card (and 8 px left)
+lv_obj_t *watch_alert_card_make(lv_obj_t *parent, int w, const char *title, const char *body, const char *age,
+                                const lv_image_dsc_t *face, uint32_t tile_rgb, int body_max);
 void watch_attach_tile_badge(lv_obj_t *tile);   // the Apps tile shows the count too
 void watch_perf_seed(int n);         // /api/show "alertseed N": made-up alerts for perf runs (memory only, nothing sent)
 void watch_perf_pos(void);           // /api/show "alertpos": the first card's place, into the perf list
+int watch_camera_checks_done(void);           // how many of those checks are over (main.c ends the Wi-Fi window)
+void watch_poll_soon(void);                    // fetch the alert list at the next chance (a Bluetooth nudge, main.c)
 void watch_camera_check(void);                 // resting with Wi-Fi off: ask the bridge for a missed camera alert (main.c, every 5 min)
 void watch_camera(const char *what);           // /api/show "camera <id>": the bridge saw someone (cam_alert.h)
 void watch_open_alert_id(const char *id);      // that alert, in Messages (display lock held)
 void watch_open_alert_listen(const char *id);
+void watch_open_alert_messages(const char *id);   // that alert in Messages, not listening (display lock held)
+void watch_open_alert_list(void);
+void watch_camera_prefetch(const char *id);   // the camera card's still from the SD card, for Messages opening (any task)
+// The pull down from home (nav.c drag_cb, LVGL task): begin on the first move down, move with the finger's dy,
+// end open (springs in) or not (springs back up and closes); v px/ms, + = down
+void watch_pull_begin(void);
+void watch_pull_move(int dy);
+void watch_pull_end(bool open, float v);   // the Alerts list, as the badge or pill tap opens it (LVGL task)
+void watch_open_camera(const char *id, const char *line, const char *where);   // the camera player (any task)
 lv_obj_t *watch_camera_icon(lv_obj_t *parent);   // the pink camera (alert cards, Messages' camera card)  // the same, then listening about it, as Ask (Tell Puffs)
 int watch_request(const char *path, bool post, char *out, int cap, int timeout_ms);   // one bridge request (any task but LVGL's): bytes read, -1 on failure
+// the same GET, and the HTTP status (0: no answer at all): a 404 is "no such frame", 0 is "try again"
+int watch_request_st(const char *path, char *out, int cap, int timeout_ms, int *status);
+int watch_post(const char *path, const char *body, char *out, int cap, int timeout_ms);   // the same, POSTing a body
+void watch_camera_seen(const char *id);   // mac_status: the check-in named a camera event (plays it if new)
 
 // the camera alert's still (CAM_STILL_PX squared RGB565 in PSRAM, caller frees), or NULL
 uint16_t *watch_camera_still(const char *id);

@@ -513,6 +513,25 @@ def sync_once(cfg: dict, dev: Device) -> int:
 BATTERY_LOG = Path("~/Library/Logs/puffs-battery.log").expanduser()
 
 
+def append_battery_log(data: bytes, path: Path | None = None) -> bool:
+    """The keychain's own push (POST /batlog, 19 Dec): the lines it just wrote to its card, appended to the
+    Mac's copy, so it's fresh while the keychain rests with Wi-Fi off. Whole lines of text only; the
+    30-minute copy still replaces the file with the card's whole log when it can reach the keychain."""
+    path = path or BATTERY_LOG
+    if not data or len(data) > 16384 or not data.endswith(b"\n"):
+        return False
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    if any(ch < " " and ch not in "\n\t" for ch in text):
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(text)
+    return True
+
+
 def fetch_battery_log(cfg: dict) -> Path | None:
     """Copies the keychain's battery.log (and its older half) to ~/Library/Logs/puffs-battery.log,
     so the battery test can be read without the card (18 Dec). Best effort: None if unreachable."""

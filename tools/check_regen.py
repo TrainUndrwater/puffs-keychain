@@ -30,8 +30,10 @@ def settings(path: Path) -> dict:
     return out
 
 
-def defaults(secrets: Path | None) -> str:
+def defaults(secrets: Path | None, ble: bool = False) -> str:
     parts = ["sdkconfig.defaults", "config/shipped.cfg"]
+    if ble:   # a Bluetooth build (docs/BLE.md) is regenerated with config/ble.cfg, as it was built
+        parts.append("config/ble.cfg")
     if secrets:
         parts.append(str(secrets))
     return ";".join(parts)
@@ -59,10 +61,11 @@ def main(argv) -> int:
     if not shutil.which("idf.py"):
         print("regen check: skipped (no ESP-IDF in this shell)")
         return 0
+    ble = settings(build / "sdkconfig").get("CONFIG_PUFFS_BLE") == "y"
     tmp = Path(tempfile.mkdtemp(prefix="puffs-regen-"))
     try:
         r = subprocess.run(["idf.py", "-B", str(tmp), "-D", f"SDKCONFIG={tmp / 'sdkconfig'}",
-                            "-D", f"SDKCONFIG_DEFAULTS={defaults(secrets)}", "reconfigure"],
+                            "-D", f"SDKCONFIG_DEFAULTS={defaults(secrets, ble)}", "reconfigure"],
                            cwd=FW, capture_output=True, text=True)
         if r.returncode:
             print("regen check: FAILED (reconfigure failed)")

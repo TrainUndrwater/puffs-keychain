@@ -123,3 +123,22 @@ class MailReadTest(unittest.TestCase):
         self.assertIn("mail_read", puffs_jobs.READ_ONLY)
         for w in ("draft_email", "vault_update", "vault_append", "list_add", "remember", "start_job"):
             self.assertNotIn(w, puffs_jobs.READ_ONLY)
+
+
+class AnsweredInChat(unittest.TestCase):
+    """Owner, 19 Dec 1:18 PM: research, summaries and plans are answered in the same turn, not as Mac jobs."""
+
+    def test_no_job_tools_offered(self):
+        import puffs_tools
+        names = [d["name"] for d in puffs_tools.TOOL_DEFS]
+        self.assertNotIn("start_job", names)
+        self.assertNotIn("cancel_job", names)
+        for keep in ("mail_search", "vault_search", "calendar", "draft_email"):
+            self.assertIn(keep, names)
+
+    def test_prompt_says_answer_now_briefly(self):
+        import puffs_bridge
+        src = Path(puffs_bridge.__file__).read_text()
+        self.assertNotIn("start_job", src)
+        self.assertIn("do it now, in \"\n    \"this turn", src)
+        self.assertIn("a search or two at most", src)

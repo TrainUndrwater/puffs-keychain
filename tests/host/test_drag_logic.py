@@ -21,6 +21,32 @@ class Lib(unittest.TestCase):
         cls.lib.drag_settle_open.restype = ctypes.c_bool
         cls.lib.watch_swipe_ours.argtypes = [ctypes.c_bool, ctypes.c_int, ctypes.c_int]
         cls.lib.watch_swipe_ours.restype = ctypes.c_bool
+        cls.lib.watch_pull_y.argtypes = [ctypes.c_int]
+        cls.lib.watch_pull_y.restype = ctypes.c_int
+        cls.lib.list_refill_needed.argtypes = [ctypes.c_bool, ctypes.c_int, ctypes.c_int, ctypes.c_bool, ctypes.c_bool, ctypes.c_longlong]
+        cls.lib.list_refill_needed.restype = ctypes.c_bool
+
+
+class AlertsPull(Lib):
+    """Owner, 19 Dec 2:32 PM: the pull to Alerts follows the finger (it opened only on the let-go)."""
+    def test_follows_1to1_then_stickier_never_past(self):
+        y = self.lib.watch_pull_y
+        self.assertEqual(y(0), -466)
+        self.assertEqual(y(-30), -466)
+        self.assertEqual(y(50), -416)                    # 1:1 at first
+        prev = -466
+        for dy in range(0, 900, 10):
+            self.assertGreaterEqual(y(dy), prev)        # never jumps back
+            self.assertLessEqual(y(dy), 0)              # never past the top
+            prev = y(dy)
+
+    def test_reopen_keeps_the_list(self):
+        f = self.lib.list_refill_needed
+        self.assertFalse(f(False, 3, 3, True, True, 5000))     # nothing new: no rebuild
+        self.assertTrue(f(True, 3, 3, True, True, 5000))       # something came in
+        self.assertTrue(f(False, 0, 3, True, True, 5000))      # another page
+        self.assertTrue(f(False, 3, 3, False, True, 5000))     # the gradient came back
+        self.assertTrue(f(False, 3, 3, True, True, 61000))     # the ages are a minute old
 
 
 class SettleOpen(Lib):
