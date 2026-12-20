@@ -19,6 +19,7 @@ MEASURED below; leave a value as None and the tile says it's being measured.
 import argparse
 import base64
 import html
+import os
 import json
 from pathlib import Path
 
@@ -38,10 +39,10 @@ SHOTS = {
 # Kanagawa"; Van Gogh, "Wheat Field with Cypresses"; Monet, "Bridge over a Pond
 # of Water Lilies".
 # Fill these in from real runs only (never guess). None = "being measured".
-# Until it's measured: 1.2 Wh / roughly 0.25-0.3 W mostly dozing with the wake word on.
-BATTERY_ESTIMATE = "~4 hrs"
+# The 850 mAh cell, resting on battery: 100% to 10% in about 9.8 h (night of 19 Dec, battery.log).
+BATTERY_ESTIMATE = "~10 hrs"
 MEASURED = {
-    "battery_hours": None,   # e.g. "about 6 hours" of normal use
+    "battery_hours": "About 10 hours resting (measured overnight)",   # 850 mAh, 19 Dec night, Z's then the green dot
     "tests": "21",           # regression tests on the real keychain, 21/21 passing (General Firmware, 10 Dec)
     "soak": "365-step",      # seeded chaos soak on the final build (~12 min; never say "hours")
     "soak_line": "132 button presses, 177 swipes, 127 questions, 4 Wi-Fi drops and 16 Mac dropouts. Zero crashes.",
@@ -66,8 +67,8 @@ UPGRADES = [
 BUY = [
     ("Waveshare ESP32-S3 1.75″ round AMOLED, with case", "Includes screen, chip, 2 microphones, speaker, and battery charger.",
      "https://www.amazon.com/dp/B0F7XTJ7JW", "($53)", "angle"),
-    ("EEMB 320 mAh LiPo battery (LP402535, MX1.25 plug)", "Clips inside the case. Check the plug’s polarity first.",
-     "https://www.amazon.com/dp/B08215N9R8", "($10)", "battery"),
+    ("YTKavq 850 mAh LiPo battery (102535)", "Fills the back of the case. Solder the board’s small MX1.25 plug onto it, red to +.",
+     "https://www.amazon.com/s?k=YTKavq+102535", "($9)", "battery"),
     ("SanDisk 32 GB microSD card", "Holds the pals and your chat history.",
      "https://www.amazon.com/dp/B00M55C0NS", "($22)", None),
 ]
@@ -80,25 +81,44 @@ def data_uri(path) -> str:
     return f"data:{MIME[p.suffix.lower()]};base64," + base64.b64encode(p.read_bytes()).decode()
 
 
+# Where the page is written (set in main). Pictures that live in the repo next to the page are linked, not
+# written in, so the browser fetches each one once, caches it, and loads the ones below the fold only when
+# you scroll to them (the page was 1.76 MB of base64 with the same shots written in up to three times).
+# Pictures from outside the repo (the pals) are still written in, once each.
+OUT_DIR = DOCS
+
+
+def src(path) -> str:
+    p = Path(path).resolve()
+    try:
+        p.relative_to(ROOT)
+    except ValueError:
+        return data_uri(p)
+    return os.path.relpath(p, OUT_DIR).replace(os.sep, "/")
+
+
 def shot(name, shots_dir):
     if shots_dir:
         for ext in (".webp", ".png", ".jpg"):
             p = Path(shots_dir) / f"{name}{ext}"
             if p.exists():
-                return data_uri(p)
+                return src(p)
     if SHOTS.get(name) and (IMG / SHOTS[name]).exists():
-        return data_uri(IMG / SHOTS[name])
+        return src(IMG / SHOTS[name])
     return ""
 
 
 def photo(key):
     p = PHOTO[key]
-    return data_uri(p) if p.exists() else ""
+    return src(p) if p.exists() else ""
 
 
-def screen(src, alt, cls=""):
+LAZY = 'loading="lazy" decoding="async"'
+
+
+def screen(img, alt, cls=""):
     """A round keychain screen."""
-    return f'<div class="screen {cls}"><img src="{src}" alt="{e(alt)}"></div>' if src else ""
+    return f'<div class="screen {cls}"><img src="{img}" alt="{e(alt)}" {LAZY}></div>' if img else ""
 
 
 def bubbles(rows):
@@ -195,7 +215,7 @@ MAC_CSS = """
 .kc .screen { box-shadow:0 0 0 16px #1c1c1e, 0 0 0 18px #48484a, 0 40px 80px rgba(0,0,0,.6); }
 .macfacts { display:grid; grid-template-columns:repeat(3, 1fr); gap:20px; max-width:980px; margin:0 auto; padding:40px 0 88px; text-align:left; }
 .macfacts p { margin:0; color:#a1a1a6; font-size:17px; line-height:1.42; } .macfacts b { color:#f5f5f7; }
-@media (max-width:820px) { .parts.even { grid-template-columns:1fr; } .desk { height:640px; } .menu { right:50%; margin-right:-165px; width:330px; zoom:1; } .kc { display:none; }
+@media (max-width:820px) { .parts.even { grid-template-columns:1fr; } .desk { height:640px; } .menu { position:relative; right:auto; top:auto; margin:24px auto 0; width:auto; max-width:330px; zoom:1; } .desk { height:auto; padding:0 16px 24px; } .desk .bar { margin:0 -16px; } .kc { display:none; }
   .macfacts { grid-template-columns:1fr; } }
 .mac + section { border-top:0; }
 .parts.even { grid-template-columns:1fr 1fr; }
@@ -215,12 +235,11 @@ def big(word, sub=""):
 
 def page(pals, shots_dir) -> str:
     s = lambda n: shot(n, shots_dir)
-    sharp = lambda n: next((data_uri(p) for ext in (".webp", ".png")
+    sharp = lambda n: next((src(p) for ext in (".webp", ".png")
                             for p in [Path(shots_dir or "/nonexistent") / f"{n}{ext}"] if p.exists()), "")
     pals = pals[:3]
-    kid = pals[1] if len(pals) > 1 else pals[0]
     m = MEASURED
-    incog = f'<img class="glyph" src="{data_uri(IMG / "incognito.png")}" alt="">' if (IMG / "incognito.png").exists() else ""
+    incog = f'<img class="glyph" src="{src(IMG / "incognito.png")}" alt="">' if (IMG / "incognito.png").exists() else ""
 
     software = "".join([
         tile(screen(sharp("v2-listening"), "Listening"),
@@ -234,15 +253,9 @@ def page(pals, shots_dir) -> str:
         tile(screen(s("draft"), "An email draft"),
              "<b>Writes your emails.</b> In your style, saved as a draft. Edit it by voice right on the keychain, then send it yourself."),
         tile(screen(sharp("v2-messages"), "Messages"),
-             "<b>Answers right in Messages.</b> Research, summaries and plans come back in the same chat. Swipe up to read it all."),
-        tile(screen(s("weather"), "Weather card"),
-             "<b>The forecast, at a glance.</b> Hourly &amp; five-day preview."),
+             "<b>Answers right in Messages.</b> Research, summaries and plans come back in the same chat. Scroll up to read it all."),
         tile(f'<div class="pill dark">{incog}Silent</div>',
              "<b>Silent.</b> One tap turns off chimes &amp; spoken replies."),
-        tile(screen(sharp("v2-guide"), "The Guide app"),
-             "<b>Share it in a scan.</b> The Guide app shows a QR code that opens this page."),
-        tile(screen(data_uri(kid["file"]), kid["name"]),
-             "<b>Great with kids.</b> Playful, patient, and honest that it’s an AI."),
     ])
 
     cameras = "".join([
@@ -255,54 +268,37 @@ def page(pals, shots_dir) -> str:
         tile(screen(s("cam-told"), "Telling Puffs that was you"),
              "<b>Just tell it.</b> Say “that’s us” and it learns, so it won’t alert you next time. No wake-ups at night."),
     ])
-    music = "".join([
-        tile(screen(s("music-now"), "Now playing"),
-             "<b>Now playing.</b> When music is on, raise the keychain to see the song and its cover."),
-        tile(screen(s("music-speakers"), "The Speakers list"),
-             "<b>Every room, any group.</b> Play in one room or group several, each with its own volume."),
-        tile(screen(s("music-recent"), "Recently played"),
-             "<b>Recently played.</b> Tap to start it again on the same speakers. Apple Music &amp; Spotify, side by side."),
-        tile(screen(s("music-controls"), "Music controls"),
-             "<b>Controls.</b> Play, skip, shuffle, repeat, and volume. Or just ask: “Play Debussy in the kitchen.”"),
-    ])
+    # Sonos (owner's review 20 Dec): one panel, Now playing, with the other three screens as lines of text
+    music = (f'<div class="panel"><div class="pv">{screen(s("music-now"), "Now playing")}</div><div class="pt">'
+             '<p><b>Now playing.</b> When music is on, raise the keychain to see the song and its cover.</p>'
+             '<p><b>Every room, any group.</b> Play in one room or group several, each with its own volume.</p>'
+             '<p><b>Recently played.</b> Tap to start it again on the same speakers. Apple Music &amp; Spotify, side by side.</p>'
+             '<p><b>Or just ask.</b> “Play Debussy in the kitchen.”</p></div></div>')
 
     design = "".join([
         tile(screen(sharp("v2-face"), "The home screen"),
              "<b>The home screen.</b> A big clock behind your pal, a mic to talk and a Sonos button below, and one pill on top for alerts and battery."),
-        tile(screen(sharp("v2-listening"), "The voice strip"),
-             "<b>See it listen.</b> Your voice scrolls by as a strip of pills. Press the top button or the blue arrow to send."),
-        tile(screen(sharp("v2-messages"), "Messages"),
-             "<b>Room to read.</b> Messages puts the words first. A frosted mic sits in the same spot as on home."),
         tile(screen(sharp("v2-drawer"), "The app drawer"),
              "<b>The app drawer.</b> Round icons, Sonos, Cameras and Guide. Settings starts with Appearance and Sound &amp; voice."),
-        tile(big("Wi-Fi", "updates"),
-             "<b>Updates over Wi-Fi.</b> Updates arrive without a cable. USB stays as a backup."),
         tile(big("10%", "deep sleep"),
              "<b>Rests when you do.</b> Z’s when you put it down, then a green dot on battery. Below 10% it sleeps deeply until you charge it."),
     ])
-    battery = m["battery_hours"] or "Battery life being measured"
-    battery_big = m["battery_hours"] or BATTERY_ESTIMATE
+    battery_big = BATTERY_ESTIMATE   # the short number on the tile (README tech specs say how it was measured)
     device_tiles = "".join([
         tile(big("$85", "three parts"), "<b>You’re the key.</b> No custom boards. No 3D printer."),
         tile(big("1.75″", "round AMOLED"), "<b>Bright round touchscreen.</b> 466 × 466."),
         tile(big("240", "MHz × 2 cores"), "<b>ESP32-S3.</b> Two 240 MHz cores, Wi-Fi &amp; 8 MB of memory."),
-        tile(big(e(battery_big), "battery life (estimated)"), "<b>320 mAh battery.</b> Intelligent charging over USB-C."),
+        tile(big(e(battery_big), "resting on battery"), "<b>850 mAh battery.</b> Fills the back of the case. Charges over USB-C."),
         tile(big("2 + 1", "mics &amp; speaker"), "<b>Hears you, talks back.</b> Two mics to hear you clearly, and a speaker to answer. Swap in the PUI speaker for a fuller voice."),
         tile(big("↑", "raise to wake"), "<b>Motion sensor.</b> Raise it and the pal wakes with a wave."),
     ])
     part_cards = "".join(
-        f'<div class="part"><div class="ph{" board" if k == "angle" else ""}"><img src="{photo(k)}" alt="{e(n)}"></div>'
+        f'<div class="part"><div class="ph{" board" if k == "angle" else ""}"><img src="{photo(k)}" alt="{e(n)}" {LAZY}></div>'
         f'<h3>{e(n.split(" (")[0].split(",")[0])}</h3><p>{e(d)}</p>'
         f'<a class="buy" href="{u}">Buy on Amazon<span>{e(p)}</span></a></div>' for n, d, u, p, k in BUY if k)
-    upgrade_cards = "".join(
-        f'<div class="part"><div class="ph"><img src="{photo(k)}" alt="{e(n)}"></div>'
-        f'<h3>{e(n.split(" (")[0])}</h3><p>{e(d)}</p>'
-        f'<a class="buy" href="{u}">Buy at {e(st)}{f"<span>{e(p)}</span>" if p else ""}</a></div>' for n, d, u, st, p, k in UPGRADES)
-    upgrade_rows = "".join(f'<li><b>{e(n)} <i>optional</i></b><span>{e(p)}</span><a href="{u}">{e(st)} ›</a></li>'
-                           for n, d, u, st, p, k in UPGRADES)
-    buy_rows = "".join(f'<li><b>{e(n)}</b><span>{e(p)}</span><a href="{u}">Amazon ›</a></li>' for n, d, u, p, k in BUY)
+    upgrade_line = " and ".join(f'<a href="{u}">{e(n.split(" (")[0].replace(" speaker", ""))}</a>' for n, d, u, st, p, k in UPGRADES)
     pal_cards = "".join(
-        f'<figure class="pal">{screen(data_uri(p["file"]), p["name"])}'
+        f'<figure class="pal">{screen(src(p["file"]), p["name"])}'
         f'<figcaption><b>{e(p["name"])}</b><span>{e(p["line"])}</span></figcaption></figure>' for p in pals)
 
     if m["tests"] and m["soak"]:
@@ -322,40 +318,6 @@ def page(pals, shots_dir) -> str:
         tile(ICON_CODE, "<b>Open source.</b> MIT licensed. Every line is in the repo."),
     ])
 
-    steps = [
-        ("Flash the keychain", "Plug it into your Mac over USB-C and flash the firmware."),
-        ("Copy the pals", "Put the pal files on the microSD card and slide it in."),
-        ("Start the Mac bridge", "Install it, add your Claude key, and it starts with your Mac."),
-        ("Join Wi-Fi and say hi", "Pick your network on the keychain, press the top button and ask."),
-    ]
-    step_html = "".join(f'<li><span>{i}</span><b>{e(a)}</b><p>{e(b)}</p></li>' for i, (a, b) in enumerate(steps, 1))
-    specs = [
-        ("Display", "1.75-inch round AMOLED touchscreen, 466 × 466"),
-        ("Chip", "ESP32-S3: two cores, Wi-Fi, 8 MB PSRAM"),
-        ("Listening", "Two microphones. They open only when you press the button or tap the mic"),
-        ("Sound", "Built-in speaker; voices are made on your Mac"),
-        ("Sonos", "Sonos speakers, over your home Wi-Fi. No Sonos account"),
-        ("Cameras", "Google Nest cameras through Google Home (Device Access, $5 once). Faces checked on your Mac"),
-        ("Sensors", "Motion sensor: raise to wake"),
-        ("Storage", "microSD (32 GB, FAT32) for pals and chat history"),
-        ("Battery", f"320 mAh LiPo, USB-C charging, stops at 4.1 V. {battery}."),
-        ("AI", "Claude, through the Mac bridge on your Mac"),
-        ("Speech to text", "whisper.cpp, on your Mac"),
-        ("Parts", "About $85: the Waveshare board and case (speaker built in), a battery and a microSD card"),
-        ("License", "MIT"),
-    ]
-    spec_rows = "".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in specs)
-    controls = [
-        ("Press the top button", "Start talking. Press again to send. The mic on the home screen does the same."),
-        ("Pull down", "On the home screen: Notifications. Anywhere else: close the page."),
-        ("Swipe up from the bottom", "Open Messages: every conversation, newest at the bottom. Leaving Messages cancels an ask."),
-        ("Tap the Sonos button", "Lower left on the home screen: what’s playing, speakers and recent."),
-        ("Raise it", "Wakes it, like a watch. If music is playing, it opens Now playing."),
-        ("Swipe right", "Back one page. The page follows your finger; let go past a third to go back."),
-        ("Press the side button", "Rest the screen. Touch or press to wake."),
-    ]
-    control_rows = "".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in controls)
-    hero_pal = data_uri(pals[0]["file"])
     # only sharp, full-size (466 px) keychain screenshots go in the hero
     hero_screens = "".join(f'<img src="{src}" alt="">' for src in
                            [sharp("v2-face"), sharp("v2-listening"), sharp("v2-messages"), sharp("v2-alerts"), sharp("music-now")] if src)
@@ -379,7 +341,8 @@ def page(pals, shots_dir) -> str:
 <style>
 :root {{ --ink:#1d1d1f; --muted:#6e6e73; --soft:#f5f5f7; --line:#d2d2d7; --blue:#0071e3; }}
 * {{ box-sizing:border-box; }}
-html, body {{ overflow-x:hidden; overscroll-behavior-x:none; }}
+/* clip, not hidden: overflow hidden on both html and body makes body its own scroller, and the sticky nav then scrolls away */
+html, body {{ overflow-x:clip; overscroll-behavior-x:none; }}
 html {{ scroll-behavior:smooth; }}
 section[id] {{ scroll-margin-top:48px; }}
 body {{ margin:0; font-family:-apple-system, BlinkMacSystemFont, "SF Pro Display", Inter, "Helvetica Neue", Arial, sans-serif;
@@ -389,7 +352,29 @@ nav {{ position:sticky; top:0; z-index:5; background:rgba(255,255,255,.82); back
        border-bottom:1px solid rgba(0,0,0,.08); }}
 nav .w {{ display:flex; align-items:center; gap:26px; height:48px; font-size:13px; }}
 nav b {{ font-size:19px; margin-right:auto; letter-spacing:-.01em; }}
-nav a {{ color:var(--ink); text-decoration:none; opacity:.8; }}
+nav b {{ margin-right:0; }}
+nav .links {{ display:flex; gap:26px; margin-left:auto; }}
+nav a {{ color:var(--ink); text-decoration:none; opacity:.8; white-space:nowrap; }}
+nav a.gh {{ opacity:1; color:var(--blue); }}
+.pills a.gh {{ background:var(--ink); color:#fff; }}
+.grid.cams {{ grid-template-columns:repeat(4, 1fr); gap:16px; }}
+.grid.cams .tile {{ padding:28px 22px 24px; min-height:0; }}
+.grid.cams .tile p {{ font-size:15px; }}
+.grid.cams .tile .screen {{ width:min(180px, 80%); }}
+.grid.nums .tile {{ min-height:0; padding:30px 26px 26px; }}
+.grid.nums .tile .vis {{ margin-bottom:12px; }}
+.grid.nums {{ margin-bottom:20px; }}
+.panel {{ display:grid; grid-template-columns:1fr 1.1fr; gap:48px; align-items:center; background:var(--soft); border-radius:28px; padding:56px; }}
+.panel .screen {{ width:min(300px, 80%); margin:0 auto; }}
+.panel p {{ margin:0 0 18px; font-size:19px; line-height:1.42; color:var(--muted); }}
+.panel p b {{ color:var(--ink); }}
+#design .pals-row {{ margin:0 0 20px; }}
+#device .part .ph {{ aspect-ratio:16/9; }}
+.build .cta {{ display:flex; gap:28px; align-items:center; flex-wrap:wrap; }}
+.build .cta a.buy {{ background:var(--blue); color:#fff; border-radius:999px; padding:12px 22px; font-size:17px; }}
+.about {{ padding:48px 0; }}
+.about p {{ margin:0; max-width:780px; font-size:17px; line-height:1.5; color:var(--muted); }}
+.about p b {{ color:var(--ink); }}
 .hero {{ text-align:center; padding:64px 24px 72px; overflow:hidden; background:#fff; }}
 .hero h1 {{ font-size:clamp(48px, 8vw, 96px); letter-spacing:-.035em; margin:0; line-height:1; animation:up 1s .1s both cubic-bezier(.2,.7,.2,1); }}
 .hero h1, .hero > p, .pills {{ position:relative; z-index:1; }}
@@ -414,7 +399,7 @@ nav a {{ color:var(--ink); text-decoration:none; opacity:.8; }}
 @media (prefers-reduced-motion: reduce) {{ *, *::before, *::after {{ animation:none !important; }} html {{ scroll-behavior:auto; }} .glass img:first-child {{ opacity:1; }} }}
 .pills {{ display:flex; gap:8px; flex-wrap:wrap; justify-content:center; animation:up 1s 1.7s both; }}
 .pills a {{ font-size:15px; border-radius:999px; padding:10px 18px; background:var(--soft); color:var(--ink); text-decoration:none; }}
-section {{ padding:88px 0; }}
+section {{ padding:72px 0; }}
 section + section {{ border-top:1px solid var(--line); }}
 .eyebrow {{ color:#bf4800; font-weight:600; font-size:17px; margin:0 0 8px; }}
 h2 {{ font-size:clamp(36px, 5.5vw, 56px); letter-spacing:-.03em; margin:0; line-height:1.06; }}
@@ -496,13 +481,20 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   .grid, .grid.four, .pals-row, .steps, .parts {{ grid-template-columns:1fr; }}
   .device-hero {{ grid-template-columns:1fr; padding:40px 28px; }}
   .tile, .grid.four .tile {{ min-height:0; }}
-  nav a {{ display:none; }}
+  .grid.cams {{ grid-template-columns:1fr 1fr; }}
+  .panel {{ grid-template-columns:1fr; padding:36px 26px; gap:28px; }}
+  /* phones: the links stay, as a row you swipe sideways under the title */
+  nav .w {{ flex-wrap:wrap; height:auto; gap:0 18px; padding-top:10px; }}
+  nav .links {{ order:3; flex:1 0 100%; margin:0 -24px; padding:8px 24px 10px; gap:20px; overflow-x:auto; scrollbar-width:none;
+               -webkit-mask-image:linear-gradient(90deg, #000 85%, transparent); }}
+  nav .links::-webkit-scrollbar {{ display:none; }}
+  nav a.gh {{ margin-left:auto; }}
+  section[id] {{ scroll-margin-top:84px; }}
 }}
 {MAC_CSS}</style>
 </head>
 <body>
-<nav><div class="w"><b>Puffs Keychain</b><a href="#mac">Mac</a><a href="#software">Software</a><a href="#music">Sonos</a><a href="#cameras">Cameras</a><a href="#design">Design</a><a href="#device">Device</a>
-<a href="#how">How it works</a><a href="#start">Getting started</a></div></nav>
+<nav><div class="w"><b>Puffs Keychain</b><div class="links"><a href="#software">Software</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#design">Design</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#how">How it works</a><a href="#start">Build</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
 
 <header class="hero">
   <h1>Puffs Keychain</h1>
@@ -510,18 +502,8 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <div class="dev{"" if photo("front") else " nophoto"}"><img class="photo" src="{photo("front")}" alt="The keychain: a round black screen in its case">
     <div class="glass">{hero_screens}</div></div>
   <p class="sub">Press once and ask for anything. Build it yourself from three parts, and it runs through your own Mac.</p>
-  <div class="pills"><a href="#mac">Mac</a><a href="#software">Software</a><a href="#music">Sonos</a><a href="#cameras">Cameras</a><a href="#design">Design</a><a href="#device">Device</a><a href="#how">How it works</a><a href="#start">Getting started</a></div>
+  <div class="pills"><a href="#software">Software</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#design">Design</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#how">How it works</a><a href="#start">Build your own</a><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub ›</a></div>
 </header>
-
-<section id="mac" class="mac">
-  <p class="eyebrow">Puffs for Mac</p>
-  <h2>The brains live<br>on your Mac.</h2>
-  <p class="lede">A small menu bar app runs the Mac bridge. One look tells you Puffs is answering. One click restarts it.</p>
-  <div class="desk"><div class="bar"><span>Wi-Fi</span><span class="pf">Puffs</span><span>Fri 4:15 PM</span></div>{mac_menu()}<div class="kc">{screen(s("listening"), "The keychain, listening")}</div></div>
-  <div class="macfacts"><p><b>A dot that tells you.</b> Green when it’s answering, orange while it starts, red if it’s stuck, grey when you stopped it.</p>
-  <p><b>Every feature, one switch.</b> Cameras, mail watching, Sonos, Mac jobs and away access. Pause cameras for an hour without a restart.</p>
-  <p><b>Starts with your Mac.</b> It runs the bridge at login and keeps it running. Stop means stopped until you press Start.</p></div>
-</section>
 
 <section id="software"><div class="w">
   <p class="eyebrow">Software</p>
@@ -530,62 +512,64 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <div class="grid">{software}</div>
 </div></section>
 
-<section id="music"><div class="w">
-  <p class="eyebrow">Sonos</p>
-  <h2>Control your music.<br>On every Sonos speaker.</h2>
-  <p class="lede">Puffs finds the Sonos speakers on your home Wi-Fi and controls them directly. No Sonos account, no sign-in, no cloud. Tap the Sonos button on the home screen.</p>
-  <div class="grid four">{music}</div>
-</div></section>
-
 <section id="cameras"><div class="w">
   <p class="eyebrow">Cameras</p>
   <h2>Your Nest cameras.<br>Right on your keys.</h2>
-  <p class="lede">Puffs works with Google Nest cameras through Google Home. When one spots a person or a car, the keychain wakes and plays a short clip with one line on what happened. Faces are checked on your Mac and never leave it.</p>
-  <div class="grid four">{cameras}</div>
+  <p class="lede">When a Google Nest camera spots a person or a car, the keychain wakes and plays a short clip with one line on what happened. Faces are checked on your Mac and never leave it.</p>
+  <div class="grid cams">{cameras}</div>
   <p class="setup-note">Setup: Google’s Device Access for your Nest account, a one-time $5 fee paid to Google. Pictures come straight from the camera to your Mac.</p>
+</div></section>
+
+<section id="music"><div class="w">
+  <p class="eyebrow">Sonos</p>
+  <h2>Control your music.<br>On every Sonos speaker.</h2>
+  <p class="lede">Puffs finds the Sonos speakers on your home Wi-Fi and controls them directly. No Sonos account, no sign-in, no cloud.</p>
+  {music}
 </div></section>
 
 <section id="design"><div class="w">
   <p class="eyebrow">Design</p>
   <h2>Feels like a phone.<br>Lasts like a watch.</h2>
-  <p class="lede">A clock home screen, a voice strip you can watch, and Messages with room to read.</p>
+  <p class="lede">Pick a pal. Each one is playful, patient, and honest that it’s an AI, so it’s great with kids too.</p>
+  <div class="pals-row">{pal_cards}</div>
   <div class="grid">{design}</div>
 </div></section>
 
 <section id="device"><div class="w">
   <p class="eyebrow">Device</p>
   <h2>Small. Round.<br>Full of life.</h2>
-  <p class="lede">Build your AI assistant with off-the-shelf parts from Amazon. Add a buzz motor and a fuller speaker if you like.</p>
+  <p class="lede">Three off-the-shelf parts, about $85. No custom boards. No 3D printer.</p>
+  <div class="grid nums">{device_tiles}</div>
   <div class="parts">{part_cards}</div>
-  <h3 class="upg">Optional upgrades</h3>
-  <div class="parts even">{upgrade_cards}</div>
-  <div class="grid">{device_tiles}</div>
-  <div class="pals-row">{pal_cards}</div>
+  <p class="setup-note">Optional upgrades: the {upgrade_line}.</p>
 </div></section>
+
+<section id="mac" class="mac">
+  <p class="eyebrow">Puffs for Mac</p>
+  <h2>The brains live<br>on your Mac.</h2>
+  <p class="lede">Your speech becomes text on your own Mac. Voices, memory and your accounts stay there too. A small menu bar app keeps it all running.</p>
+  <div class="desk"><div class="bar"><span>Wi-Fi</span><span class="pf">Puffs</span><span>Fri 4:15 PM</span></div>{mac_menu()}<div class="kc">{screen(s("listening"), "The keychain, listening")}</div></div>
+  <div class="macfacts"><p><b>A dot that tells you.</b> Green when it’s answering, orange while it starts, red if it’s stuck, grey when you stopped it.</p>
+  <p><b>Every feature, one switch.</b> Cameras, mail watching, Sonos, Mac jobs and away access. Pause cameras for an hour without a restart.</p>
+  <p><b>Starts with your Mac.</b> It runs the bridge at login and keeps it running. Stop means stopped until you press Start.</p></div>
+</section>
 
 <section id="how"><div class="w">
   <p class="eyebrow">How it works</p>
   <h2>Private. Built by you.<br>Tested hard.</h2>
-  <p class="lede">Your voice never leaves your house. Off-the-shelf parts. And automated pressure testing on every build.</p>
+  <p class="lede">Your voice never leaves your house. Off-the-shelf parts. And automated pressure testing on every build. <a href="https://claude.ai/artifact/H7JaoLxHusr7zQ9obDJsnG">See how it all fits together ›</a></p>
   <div class="grid">{how}</div>
 </div></section>
 
-<section id="start"><div class="w">
-  <p class="eyebrow">Getting started</p>
+<section id="start" class="build"><div class="w">
+  <p class="eyebrow">Build your own</p>
   <h2>Up and running<br>in four steps.</h2>
-  <p class="lede">Three parts from Amazon, about $85 in all. The <a href="GUIDE.md">full manual</a> walks through each step, with fixes for the usual snags.</p>
-  <h3>What to buy</h3>
-  <ul class="buylist">{buy_rows}{upgrade_rows}</ul>
-  <ol class="steps">{step_html}</ol>
-  <h3>Tech specs</h3>
-  <table>{spec_rows}</table>
-  <h3>Controls</h3>
-  <table>{control_rows}</table>
-  <h3>Go deeper</h3>
-  <table>
-    <tr><th>The full manual</th><td><a href="GUIDE.md">GUIDE.md</a>: every screen, setting and gesture, flashing, the Mac bridge and fixing problems.</td></tr>
-    <tr><th>Building it</th><td><a href="BUILDING.md">BUILDING.md</a>: firmware, flashing over Wi-Fi, making your own pals.</td></tr>
-  </table>
+  <p class="lede">Flash the keychain, copy the pals to the card, start the Mac bridge, and join Wi-Fi. The README walks through each step, with the parts list and tech specs.</p>
+  <div class="cta"><a class="buy" href="https://github.com/TrainUndrwater/puffs-keychain#install">Read the setup guide</a><a href="GUIDE.md">Full manual ›</a><a href="BUILDING.md">Firmware and pals ›</a></div>
+</div></section>
+
+<section id="about" class="about"><div class="w">
+  <p><b>About the project.</b> Puffs is a personal project by Christian Bingham, an exploration of how AI can feel more personal away from the phone. It was designed and directed by Christian and built with AI-assisted development: Claude Code wrote most of the firmware, the Mac bridge and the tests, and every build runs on the real keychain before it ships. <a href="https://github.com/TrainUndrwater/puffs-keychain">Source on GitHub ›</a></p>
 </div></section>
 
 <footer><div class="w">Puffs Keychain is a personal project, not a product, and isn’t affiliated with or endorsed by Sonos, Apple, Spotify or Google. Google, Nest and Google Home are trademarks of Google LLC. Claude is made by Anthropic. The ESP32-S3 board is made by Waveshare. Cover art in the Music pictures: public-domain paintings from The Met’s Open Access collection. The camera pictures are a real frame from the author’s own Nest camera.</div></footer>
@@ -602,6 +586,8 @@ def main():
     a = ap.parse_args()
     pals = json.loads(Path(a.pals).read_text())
     out = Path(a.out)
+    global OUT_DIR
+    OUT_DIR = out.resolve().parent
     out.write_text(page(pals, a.shots))
     print(f"wrote {out} ({out.stat().st_size // 1024} KB)")
 
