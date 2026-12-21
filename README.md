@@ -1,21 +1,21 @@
-<p align="center"><img src="docs/guide-images/readme-hero.png" width="320" alt="The Puffs Keychain: a round screen with a pal waving and the purple listening arc"></p>
+<p align="center"><img src="docs/guide-images/readme-hero.png" width="320" alt="Puffs: a round screen with a character waving and the purple listening arc"></p>
 
-<h1 align="center">Puffs Keychain</h1>
-<p align="center"><b>A little AI pal on your keys.</b><br>
+<h1 align="center">Puffs</h1>
+<p align="center"><b>AI that fits in your pocket.</b><br>
 Press once and ask for anything. Build it yourself from three parts, and it runs through your own Mac.</p>
 
 <p align="center"><a href="https://trainundrwater.github.io/puffs-keychain/guide.html"><b>See the showcase page ›</b></a> &nbsp;·&nbsp; <a href="docs/GUIDE.md">Full manual</a> &nbsp;·&nbsp; <a href="docs/BUILDING.md">Building it</a></p>
 
-<p align="center"><img src="docs/guide-images/readme-screens.png" width="760" alt="Five keychain screens: listening, a chat that saves to memory, the notification list, an email draft, and the weather card"></p>
+<p align="center"><img src="docs/guide-images/readme-screens.png" width="760" alt="Five Puffs screens: listening, a chat that saves to memory, the notification list, an email draft, and the weather card"></p>
 
 ## Contents
 
 1. [What Puffs is](#what-puffs-is)
-2. [The Puffs Keychain](#the-puffs-keychain)
+2. [The device](#the-device)
    1. [Hardware: parts and assembly](#hardware-parts-and-assembly)
 3. [Apps](#apps)
    1. [Messages](#messages)
-   2. [Pals](#pals)
+   2. [Characters](#characters)
    3. [Sonos](#sonos)
    4. [Cameras](#cameras)
    5. [Notifications](#notifications)
@@ -28,36 +28,37 @@ Press once and ask for anything. Build it yourself from three parts, and it runs
 8. [Automated unit tests](#automated-unit-tests)
 9. [Install](#install)
 10. [Tech specs](#tech-specs)
-11. [All the docs](#all-the-docs)
-12. [Release notes, credits and licences](#release-notes-credits-and-licences)
+11. [Experimental: not in the shipped build](#experimental-not-in-the-shipped-build)
+12. [All the docs](#all-the-docs)
+13. [Release notes, credits and licences](#release-notes-credits-and-licences)
 
 ## What Puffs is
 
-Puffs is a round AI pal you carry on your keys. You talk to it, and it answers out loud. It's made of a few pieces that work together:
+Puffs is a round AI agent small enough for your pocket. You talk to it, and it answers out loud. It's made of a few pieces that work together:
 
-* **The keychain:** What you hold. A round touchscreen, two mics, a speaker and a buzz motor. It hears its wake word by itself and does everything else through your Mac.
+* **Puffs:** What you hold, about 51 mm across. A round touchscreen, two mics, a speaker and a buzz motor. Press the top button and talk; everything else happens on your Mac.
 * **The Mac bridge:** Where the brains run. It turns your speech into text, asks Claude, makes the voice, and talks to everything else.
 * **Puffs for Mac:** A menu bar app that runs the bridge and turns each feature on or off.
 * **Your home:** Claude for answers, your Sonos speakers, your Nest cameras, and your mail, calendar and to-dos.
 
 ```
- Puffs Keychain  ──Wi-Fi──>  Mac bridge (in Puffs for Mac)  ──>  Claude
+ Puffs  ─────────Wi-Fi──>  Mac bridge (in Puffs for Mac)  ──>  Claude
                                          │
                                          ├──>  Sonos speakers (home Wi-Fi)
                                          ├──>  Nest cameras (Google Home)
                                          └──>  Mail, calendar, to-dos
 ```
 
-## The Puffs Keychain
+## The device
 
 Build your AI assistant with off-the-shelf parts from Amazon.
 
-<p><img src="docs/guide-images/device-angle.webp" width="300" alt="The Waveshare round AMOLED board in its case"> <img src="docs/guide-images/battery.webp" width="260" alt="The EEMB 320 mAh battery"></p>
+<p><img src="docs/guide-images/device-angle.webp" width="300" alt="The Waveshare round AMOLED board in its case"> <img src="docs/guide-images/battery.webp" width="260" alt="A LiPo battery"></p>
 
-* **$85, three parts:** You're the key. No custom boards. No 3D printer. Optional upgrades add touch feedback, clearer sound and a bigger battery (see [Hardware](#hardware-parts-and-assembly) below).
-* **Buttons and gestures:** The top button talks and the side button rests. Swipe up for apps, pull down for Messages, and swipe back from the edge on every page.
-* **Home:** Your pal, or a Watch-style clock face if you'd rather. A status strip sits at the top of every screen, and the weather card shows hourly and five-day forecasts.
-* **Rest and battery:** Put it down and it rests: Z's, then a small green dot that saves battery. On battery the green dot naps between checks with Wi-Fi off; a pick-up, a touch or a button wakes it. Raise it and the pal wakes with a wave. On the charger it never deep sleeps. Settings has a Battery page.
+* **$85, three parts:** You're the key. No custom boards. No 3D printer. Optional upgrades add touch feedback and clearer sound (see [Hardware](#hardware-parts-and-assembly) below).
+* **Buttons and gestures:** The top button talks and the side button rests. On home, swipe up for the apps and pull down for Notifications. Every app slides up from the bottom, and a pull down takes it home. Swipe right to go back a page.
+* **Home:** Your character, or a Watch-style clock face if you'd rather. A status strip sits at the top of every screen, and the weather card shows hourly and five-day forecasts.
+* **Rest and battery:** An 850 mAh battery fills the back of the case. Put it down and it rests: Z's after a minute. On battery, a small green dot follows three minutes later and naps between checks with Wi-Fi off; a pick-up, a touch or a button wakes it. Raise it and it wakes with a wave. On the charger it only shows the Z's and never deep sleeps. Resting on battery below 10%, it sleeps deeply until you charge it.
 
 More: [the full manual](docs/GUIDE.md).
 
@@ -68,52 +69,52 @@ More: [the full manual](docs/GUIDE.md).
 | Part | What it does | Price | Buy |
 |---|---|---|---|
 | Waveshare ESP32-S3 1.75″ round AMOLED, with case (B version) | The whole device: round touchscreen, two mics, speaker, microSD slot, motion sensor, battery charger | $53 | [Amazon](https://www.amazon.com/dp/B0F7XTJ7JW) |
-| EEMB 320 mAh LiPo battery (LP402535, MX1.25 plug) | About an hour of heavy use | $10 | [Amazon](https://www.amazon.com/dp/B08215N9R8) |
-| SanDisk 32 GB microSD card, formatted FAT32 | Pals, chat history and camera clips | $22 | [Amazon](https://www.amazon.com/dp/B00M55C0NS) |
+| YTKavq 102535 LiPo, 850 mAh | Fills the back of the case. About 10 hours resting (measured); heavy use is closer to 2 to 3 hours (estimated) | $9 | [Amazon](https://www.amazon.com/s?k=YTKavq+102535) |
+| SanDisk 32 GB microSD card, formatted FAT32 | Characters, chat history and camera clips | $22 | [Amazon](https://www.amazon.com/dp/B00M55C0NS) |
 
 **Optional upgrades:**
 
 | Part | What it does | Buy |
 |---|---|---|
 | SparkFun Qwiic Haptic Driver (ROB-17590): a DA7280 driver and an LRA coin motor | iOS-style taps and buzzes | [SparkFun](https://www.sparkfun.com/products/17590) |
-| SparkFun Qwiic to breadboard jumper cable (PRT-17912) and a right-angle male header (PRT-00553) | Connects the motor to the keychain's header | [Cable](https://www.sparkfun.com/products/17912), [header](https://www.sparkfun.com/products/553) |
+| SparkFun Qwiic to breadboard jumper cable (PRT-17912) and a right-angle male header (PRT-00553) | Connects the motor to the board's header | [Cable](https://www.sparkfun.com/products/17912), [header](https://www.sparkfun.com/products/553) |
 | PUI Audio ASE02008MS-LW100-R speaker (20 × 20 mm, 8 Ω) | Clearer, fuller voice than the stock speaker | [DigiKey](https://www.digikey.com/en/products/result?keywords=ASE02008MS-LW100-R) |
-| YTKavq 102535 LiPo, about 800 mAh | Roughly two and a half times the battery; fills the back of the case | [Amazon](https://www.amazon.com/s?k=YTKavq+102535) |
 
 **Putting it together:**
 
-* **Battery:** Check that the red wire lines up with the `+` mark on the board's battery socket before you plug it in. A reversed battery can destroy the charger chip. To swap a reversed plug, lift the plug's latch with a needle and swap the two pins. The YTKavq cell comes with a larger PH2.0 plug, so solder the small MX1.25 plug onto it instead, red to `+`.
+* **Battery:** Check that the red wire lines up with the `+` mark on the board's battery socket before you plug it in. A reversed battery can destroy the charger chip. The YTKavq cell comes with a larger PH2.0 plug, so solder a small MX1.25 plug onto it instead, red to `+`. To swap a reversed plug, lift the plug's latch with a needle and swap the two pins. The firmware charges it at 400 mA and stops at 4.1 V.
 * **Speaker:** The PUI speaker has bare leads. Cut the stock speaker's leads and splice the PUI to the same colours, so the polarity is kept.
 * **Haptic motor:** Four wires go into the 8-pin header on the back: ground, 3.3 V and two data pins. Never use the right-most pin (5 V). Tape the motor flat against the inside of the case, or you'll barely feel it. Wiring diagram and pin map: [HAPTIC.md](docs/HAPTIC.md).
 * **Layout:** The battery covers most of the back, with the speaker beside it and the motor under the cell. Use tape, not hot glue, on the battery.
 
 ## Apps
 
-Swipe up on home for the apps.
+Swipe up on home for the apps: Chat (Messages), Characters, Haptics, Sonos, Settings, Cameras and Guide. Each one slides up from the bottom, and a pull down takes it home. Notifications is the exception: pull down on home to open it, and push it back up to close it.
 
 | App | What it does | Talks to |
 |---|---|---|
-| [Messages](#messages) | Your chat with your pal | Claude, through your Mac |
-| [Pals](#pals) | Pick who lives on your keys | The microSD card |
+| [Messages](#messages) | Your chat with Puffs | Claude, through your Mac |
+| [Characters](#characters) | Pick the character on your screen | The microSD card |
 | [Sonos](#sonos) | Play music on any room or group | Sonos speakers on your Wi-Fi |
 | [Cameras](#cameras) | Your Nest cameras and today's events | Google Home, through your Mac |
-| [Notifications](#notifications) | What needs you: mail, invites, to-dos, cameras | Your mail, calendar and lists, through your Mac |
+| [Notifications](#notifications) | What needs you: mail, invites, to-dos, cameras. Pull down on home | Your mail, calendar and lists, through your Mac |
+| Guide | A QR code that opens the showcase page | Nothing: it's built in |
 | [Haptics](#haptics) | How taps and buzzes feel | The buzz motor |
-| [Settings](#settings) | Wi-Fi, sound, battery and the rest | The keychain and your Mac |
+| [Settings](#settings) | Wi-Fi, sound, battery and the rest | Puffs and your Mac |
 
 ### Messages
 
-<p align="center"><img src="docs/guide-images/chat.jpg" width="300" alt="A chat with the pal on the keychain"></p>
+<p align="center"><img src="docs/guide-images/chat.jpg" width="300" alt="A chat on Puffs"></p>
 
-* **One place for every conversation:** Newest at the bottom, like iOS Messages. Pull down from home to open it.
+* **One place for every conversation:** Newest at the bottom, like iOS Messages. Tap Chat in the apps to open it, or just ask: the answer opens here. Pull down from the top to close it.
 * **Everything lands here:** Answers, email drafts, and camera cards that you tap to replay.
-* **Silent:** One tap turns off chimes and spoken replies. Answers come as text only.
+* **Silent:** The pill at the top of the apps turns off chimes and spoken replies. Answers come as text only.
 
-### Pals
+### Characters
 
-<p align="center"><img src="docs/guide-images/pals.jpg" width="300" alt="The pal picker"></p>
+<p align="center"><img src="docs/guide-images/pals.jpg" width="300" alt="The character picker"></p>
 
-* **Tap to pick:** Each pal idles, listens, talks and naps in its own way.
+* **Tap to pick:** Each character idles, listens, talks and naps in its own way.
 * **Make your own:** The steps are in [BUILDING.md](docs/BUILDING.md).
 
 ### Sonos
@@ -122,14 +123,14 @@ Puffs finds the Sonos speakers on your home Wi-Fi and controls them directly. No
 
 <p align="center"><img src="docs/guide-images/readme-music.png" width="760" alt="Four Sonos screens: Now playing, the Speakers list, Recently played, and Controls"></p>
 
-* **Now playing:** When music is on, raise the keychain to see the song and its cover.
+* **Now playing:** When music is on, raise Puffs to see the song and its cover.
 * **Every room, any group:** Play in one room or group several, each with its own volume.
 * **Recently played:** Tap to start it again on the same speakers. Apple Music & Spotify, side by side.
-* **Controls:** Play, skip, shuffle, repeat, and volume. Or just ask: "Hey Puff, play Debussy in the kitchen."
+* **Controls:** Play, skip, shuffle, repeat, and volume. Or press the top button and ask: "Play Debussy in the kitchen."
 
 ### Cameras
 
-Puffs works with Google Nest cameras through Google Home. When one spots a person or a car, the keychain wakes and plays a short clip with one line on what happened. Faces are checked on your Mac and never leave it.
+Puffs works with Google Nest cameras through Google Home. When one spots a person or a car, Puffs wakes and plays a short clip with one line on what happened. Faces are checked on your Mac and never leave it.
 
 <p align="center"><img src="docs/guide-images/readme-cameras.jpg" width="760" alt="Four camera screens: a Nest notification full screen, the notification list, a camera card in Messages, and telling Puffs that was you"></p>
 
@@ -141,30 +142,30 @@ Puffs works with Google Nest cameras through Google Home. When one spots a perso
 
 ### Notifications
 
-<p align="center"><img src="docs/guide-images/watch-card.jpg" width="300" alt="A notification card on the keychain"></p>
+<p align="center"><img src="docs/guide-images/watch-card.jpg" width="300" alt="A notification card on Puffs"></p>
 
-* **What needs your attention:** Important emails, invites, to-dos and camera events wait behind a small orange badge, newest on top. Pull down anywhere on home to open them; the list is ready ahead of time and scrolls smoothly.
+* **What needs your attention:** Important emails, invites, to-dos and camera events, newest on top. The pill at the top of home shows how many are waiting. Pull down anywhere on home to open them, and push the list back up to close it.
 * **Act with a tap:** Accept or decline an invite. Open an email draft and change it by voice.
 * **What Puffs keeps an eye on:** Ask it to watch for something, and manage those watches here: pause or delete them.
 
 ### Haptics
 
 * **Feel the taps:** A small motor inside gives iOS-style taps: a click as you press, soft detents as a slider moves, a buzz when something fails.
-* **The Haptics app:** Try every pattern in the Library, set Strength and Click volume, and make your own.
+* **The Haptics app:** Set Strength, Click volume and the Click buzz, try every pattern in the Library, and make your own.
 * Wiring and parts: [HAPTIC.md](docs/HAPTIC.md).
 
 ### Settings
 
-<p align="center"><img src="docs/guide-images/settings.jpg" width="300" alt="Settings on the keychain"></p>
+<p align="center"><img src="docs/guide-images/settings.jpg" width="300" alt="Settings on Puffs"></p>
 
-* **iOS-style:** Wi-Fi, sound and voice, brightness, home style (pal or Watch face), and Silent.
-* **Battery:** Charge, how long it lasts, and how it rests.
+* **iOS-style pages:** Connectivity (Wi-Fi and the Mac), Appearance (brightness, dark mode, home screen Characters or Watch, and the look: Classic or UI v2), Sound & voice (volume, boost, chime, voice), Battery and Device.
+* **Battery:** The charge, voltage, where charging stops, USB power, the charge current and the charger chip's status.
 
 ## Talking to Puffs
 
-Puffs runs on Claude through your Mac. You can talk to it from anywhere on the keychain.
+Puffs runs on Claude through your Mac. You can talk to it from any screen.
 
-* **Just ask:** Press the top button or say "Hey Puff", and it answers out loud. Talk turn by turn, or talk over it to interrupt.
+* **Just ask:** Press the top button, or tap the mic on home, and it answers out loud. Press again to send. Talk turn by turn, or press while it talks to cut in.
 * **Learns as you use it:** Tell it once and it remembers.
 * **Writes your emails:** In your style, saved as a draft. Edit it by voice, then send it yourself. Puffs never sends anything.
 * **Sends big jobs to your Mac:** Research and plans run in the background and come back when they're ready.
@@ -172,7 +173,7 @@ Puffs runs on Claude through your Mac. You can talk to it from anywhere on the k
 
 ## Puffs for Mac
 
-<p align="center"><img src="docs/guide-images/readme-mac.jpg" width="760" alt="The Puffs menu bar app open on a Mac desktop, next to the keychain"></p>
+<p align="center"><img src="docs/guide-images/readme-mac.jpg" width="760" alt="The Puffs menu bar app open on a Mac desktop, next to Puffs"></p>
 
 * **The menu bar app:** A dot that tells you how it's doing: green when it's answering, orange while it starts, red if it's stuck, grey when you stopped it. Start, Stop and Restart in one click. More: [mac/README.md](mac/README.md).
 * **Every feature, one switch:** Cameras, mail watching, Sonos, Mac jobs and away access. Pause cameras for an hour without a restart.
@@ -189,16 +190,16 @@ Puffs runs on Claude through your Mac. You can talk to it from anywhere on the k
 | Battery log | Yes, into `~/Documents/Puffs/Logs` | Yes |
 | Other logs and screen captures | No | Yes |
 
-* **Everyday sync:** The keychain checks in with your Mac over home Wi-Fi. At home the Mac holds each check open until something changes, so news arrives at once. On battery, Wi-Fi rests during the green dot and checks in every 5 minutes, and stays off overnight.
+* **Everyday sync:** Puffs checks in with your Mac over home Wi-Fi. At home the Mac holds each check open until something changes, so news arrives at once. On battery, Wi-Fi rests during the green dot and checks in every 5 minutes, and stays off overnight.
 * **Notes and recordings:** Voice notes land on your Mac as Markdown in `~/Documents/Puffs`, transcribed there.
 * **Flashing over USB:** The first flash, and the backup: [FLASHING.md](docs/FLASHING.md).
-* **Flashing over Wi-Fi:** No cable. The new build goes into a second slot, and if it doesn't start cleanly the keychain goes back to the one before: [OTA.md](docs/OTA.md).
-* **The microSD card:** Pals, chat history, and camera clips (kept for 48 hours).
+* **Flashing over Wi-Fi:** No cable. The new build goes into a second slot, and if it doesn't start cleanly Puffs goes back to the one before: [OTA.md](docs/OTA.md).
+* **The microSD card:** Characters, chat history, and camera clips (kept for 48 hours).
 
 ## Privacy and security
 
-* **Your voice stays private:** The wake word is heard on the keychain itself. Speech becomes text on your own Mac (whisper.cpp), and only that text goes to Claude. No recordings leave your house.
-* **Talks only to your Mac:** The keychain talks to your Mac over home Wi-Fi, with signed requests.
+* **Your voice stays private:** The mics open only when you press the top button or tap the mic. Speech becomes text on your own Mac (whisper.cpp), and only that text goes to Claude. No recordings leave your house.
+* **Talks only to your Mac:** Puffs talks to your Mac over home Wi-Fi, with signed requests.
 * **Locked down on the Mac:** The bridge and the voices run in a macOS sandbox, limited to one folder. Sign-ins live in the macOS Keychain. Every Python package is pinned and hash-checked.
 * **Nothing secret in the repo:** Wi-Fi details and keys live in files git ignores, and a secret scan runs before every push.
 
@@ -206,7 +207,7 @@ Puffs runs on Claude through your Mac. You can talk to it from anywhere on the k
 
 * **A gate before every flash:** `tools/preflash.sh` runs the host tests and the Mac bridge's tests. Any failure stops the flash.
 * **Every bug gets a test:** Each fixed bug gets a regression test so it stays fixed.
-* **On a real keychain:** On-device tests press, swipe and talk like a person would, plus a chaos monkey that hunts for what breaks.
+* **On a real Puffs:** On-device tests press, swipe and talk like a person would, plus a chaos monkey that hunts for what breaks.
 * **With no cable:** A light screen test runs over Wi-Fi: it opens and scrolls each screen, including the camera player, and reports how smooth each one is. It never taps, plays a sound, speaks or clears an alert, and a touch stops it.
 * More: [tests/README.md](tests/README.md).
 
@@ -235,21 +236,21 @@ No USB drivers are needed: the Mac sees the board as `/dev/cu.usbmodem…`.
 cd ~/puffs-keychain
 cp firmware/config/secrets.cfg.example firmware/config/secrets.cfg
 open -e firmware/config/secrets.cfg             # Wi-Fi name and password, and your Mac's address
-python3 tools/set_sync_token.py                 # makes the key the keychain and the Mac share
+python3 tools/set_sync_token.py                 # makes the key Puffs and the Mac share
 ```
 
 * Your Mac's address looks like `http://your-mac.local:8765`. The name is in System Settings, General, Sharing, Local hostname.
 * Git ignores this file, so your Wi-Fi password and keys never reach GitHub.
 
-### 3. Flash the keychain over USB
+### 3. Flash Puffs over USB
 
-Plug the keychain into your Mac with the data cable, with the microSD card in.
+Plug Puffs into your Mac with the data cable, with the microSD card in.
 
 ```bash
 . ~/esp/esp-idf/export.sh                       # once per Terminal window
 cd ~/puffs-keychain/firmware
 ./flash.sh 0                                    # a hardware self-test: all rows should turn green
-./flash.sh 5                                    # the full Puffs firmware
+./flash.sh 5                                    # the full Puffs firmware, as shipped (config/shipped.cfg)
 ```
 
 * The first build takes about 5 minutes. Quit the live log at the end with Ctrl+].
@@ -278,19 +279,19 @@ mac/build.sh                                    # builds the menu bar app into ~
 ```
 
 * The app adds itself to your login items and starts the bridge. Look for the Puffs dot in the menu bar: green means it's answering.
-* The first time, macOS asks whether Puffs can use your local network and your Documents folder. Allow both, or the keychain can't reach it.
+* The first time, macOS asks whether Puffs can use your local network and your Documents folder. Allow both, or Puffs can't reach it.
 
-### 6. Add the pals
+### 6. Add the characters
 
-* Make pal files with `tools/sprites_to_sd.py` and copy them onto the microSD card, or send them over Wi-Fi with `tools/puffs_upload_pals.py`. The steps are in [the manual](docs/GUIDE.md#making-your-own-pals).
+* Make character files with `tools/sprites_to_sd.py` and copy them onto the microSD card, or send them over Wi-Fi with `tools/puffs_upload_pals.py`. The steps are in [the manual](docs/GUIDE.md#making-your-own-pals).
 
 ### 7. Say hi
 
-* Press the top button, or say "Hey Puff", and ask.
+* Press the top button and ask.
 
 ### Updating later
 
-* **The keychain, over Wi-Fi:** `tools/preflash.sh` (the tests), then `python3 tools/puffs_ota.py`. No cable needed. See [OTA.md](docs/OTA.md).
+* **Puffs, over Wi-Fi:** `tools/preflash.sh` (the tests), then `python3 tools/puffs_ota.py`. No cable needed. See [OTA.md](docs/OTA.md).
 * **The Mac side:** `git pull`, then `python3 tools/puffs_install.py`, then Restart from the Puffs menu. `python3 tools/puffs_install.py rollback` goes back one version.
 
 The [full manual](docs/GUIDE.md) covers every screen, setting and gesture, and fixes for the usual snags.
@@ -301,31 +302,43 @@ The [full manual](docs/GUIDE.md) covers every screen, setting and gesture, and f
 |---|---|
 | Display | 1.75-inch round AMOLED touchscreen, 466 × 466 |
 | Chip | ESP32-S3: two 240 MHz cores, Wi-Fi, 8 MB PSRAM |
-| Listening | Two microphones; the wake word is heard on the keychain itself |
+| Listening | Two microphones. They open only when you press the top button or tap the mic |
 | Sound | Built-in speaker (optional PUI Audio upgrade); voices are made on your Mac |
 | Haptics | Optional DA7280 driver and LRA motor (SparkFun Qwiic Haptic Driver) |
 | Sonos | Sonos speakers, over your home Wi-Fi. No Sonos account |
 | Cameras | Google Nest cameras through Google Home (Device Access, $5 once). Faces checked on your Mac |
 | Sensors | Motion sensor: raise to wake |
-| Storage | microSD (32 GB, FAT32) for pals, chat history and camera clips |
+| Storage | microSD (32 GB, FAT32) for characters, chat history and camera clips |
 | Flashing | USB-C, or over Wi-Fi with automatic rollback |
-| Battery | 320 mAh LiPo (optional 800 mAh), USB-C charging, stops at 4.1 V |
+| Battery | 850 mAh LiPo, USB-C charging at 400 mA, stops at 4.1 V. About 10 hours resting (measured) |
 | AI | Claude, through the Mac bridge on your Mac |
 | Speech to text | whisper.cpp, on your Mac |
 | License | MIT |
+
+## Experimental: not in the shipped build
+
+Everything above is Puffs as shipped (`firmware/config/shipped.cfg`). These are off, or live on their own branch, and may change or go away:
+
+* **Wake word ("Hey Muse", or our own "Hey Puffs"):** Off. It needs internal memory that now goes to smoother drawing. `./flash.sh 6` builds it in: [BUILDING.md](docs/BUILDING.md#hey-muse-milestone-6-experimental).
+* **Bluetooth LE nudges from the Mac:** Parked on its own branch. The green-dot naps made it unneeded for now: [BLE.md](docs/BLE.md).
+* **Away from home:** Built in, but off until you set it up: [AWAY.md](docs/AWAY.md).
+
+What changed and when is in [CHANGELOG.md](CHANGELOG.md), not here.
 
 ## All the docs
 
 | Doc | What it's for |
 |---|---|
 | [docs/GUIDE.md](docs/GUIDE.md) | The full manual: every screen, setting and gesture, plus troubleshooting |
-| [docs/BUILDING.md](docs/BUILDING.md) | The firmware, the wake word and making your own pals |
+| [docs/BUILDING.md](docs/BUILDING.md) | The firmware and making your own characters (plus the experimental wake word) |
 | [docs/FLASHING.md](docs/FLASHING.md) | Flashing over USB |
 | [docs/OTA.md](docs/OTA.md) | Flashing over Wi-Fi |
 | [docs/CAMERAS.md](docs/CAMERAS.md) | Nest cameras: how it works and setup |
 | [docs/HAPTIC.md](docs/HAPTIC.md) | The buzz motor: parts and wiring |
 | [docs/AWAY.md](docs/AWAY.md) | Reaching your Mac away from home |
-| [docs/MAINTENANCE.md](docs/MAINTENANCE.md) | How changes are made and tested |
+| [docs/MAINTENANCE.md](docs/MAINTENANCE.md) | How changes are made and tested, and the flash log (history) |
+| [docs/BLE.md](docs/BLE.md) | Bluetooth LE nudges (experimental, parked) |
+| [docs/MILESTONES.md](docs/MILESTONES.md) | How the firmware was built up, step by step (history) |
 | [mac/README.md](mac/README.md) | Puffs for Mac, the menu bar app |
 | [companion/README.md](companion/README.md) | The Mac bridge |
 | [tests/README.md](tests/README.md) | The tests |
@@ -335,7 +348,7 @@ The [full manual](docs/GUIDE.md) covers every screen, setting and gesture, and f
 
 What changed in each release, in plain words: [CHANGELOG.md](CHANGELOG.md) and the repo's Releases page.
 
-* **Inter** (titles, labels, buttons and speech bubbles on the keychain):
+* **Inter** (titles, labels, buttons and speech bubbles on Puffs):
   Inter v4.1 by Rasmus Andersson ([rsms/inter](https://github.com/rsms/inter),
   official release), under the SIL Open Font License 1.1. Converted to LVGL
   fonts with lv_font_conv 1.5.3 as `firmware/main/inter_*.c`.
@@ -352,4 +365,4 @@ What changed in each release, in plain words: [CHANGELOG.md](CHANGELOG.md) and t
 Puffs itself is MIT licensed (see [LICENSE](LICENSE)). The fonts keep their
 own licence.
 
-Puffs Keychain is a personal project, not a product, and isn't affiliated with or endorsed by Sonos, Apple, Spotify or Google. Google, Nest and Google Home are trademarks of Google LLC. Claude is made by Anthropic. The ESP32-S3 board is made by Waveshare.
+Puffs is a personal project, not a product, and isn't affiliated with or endorsed by Sonos, Apple, Spotify or Google. Google, Nest and Google Home are trademarks of Google LLC. Claude is made by Anthropic. The ESP32-S3 board is made by Waveshare.
