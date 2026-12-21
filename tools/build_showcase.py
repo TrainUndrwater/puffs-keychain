@@ -559,7 +559,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 <section id="how"><div class="w">
   <p class="eyebrow">How it works</p>
   <h2>Private. Built by you.<br>Tested hard.</h2>
-  <p class="lede">Your voice never leaves your house. Off-the-shelf parts. And automated pressure testing on every build. <a href="https://claude.ai/artifact/H7JaoLxHusr7zQ9obDJsnG">See how it all fits together ›</a></p>
+  <p class="lede">Your voice never leaves your house. Off-the-shelf parts. And automated pressure testing on every build.</p>
   <div class="grid">{how}</div>
 </div></section>
 
