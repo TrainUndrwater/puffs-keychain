@@ -249,7 +249,7 @@ def page(shots_dir) -> str:
 
     software = "".join([
         tile(screen(sharp("v2-listening"), "Listening"),
-             "<b>Just ask.</b> Press the top button or tap the mic, and it answers out loud. Press again to send."),
+             "<b>Just ask.</b> Press the top button or tap the mic, and it answers out loud. With GPT, keep talking back and forth like a call."),
         tile(screen(s("memory"), "Saved to memory") or
              bubbles([("me", "Remember I like my coffee black."), ("p", "Got it. Black, no fuss."), ("n", "Saved to memory")]),
              "<b>Learns as you use it.</b> Tell it once and it remembers."),
@@ -270,7 +270,7 @@ def page(shots_dir) -> str:
         tile(screen(s("cam-card"), "Notifications with a camera alert"),
              "<b>Missed it? It waits for you.</b> A still sits with your notifications. Tap it to play the clip full screen."),
         tile(screen(s("cam-messages"), "A camera card in Messages"),
-             "<b>Says what happened.</b> Claude looks at the clip: a car pulling in, a UPS driver at the door. It never guesses who a person is."),
+             "<b>Says what happened.</b> Your AI looks at the clip: a car pulling in, a UPS driver at the door. It never guesses who a person is."),
         tile(screen(s("cam-told"), "Telling Puffs that was you"),
              "<b>Just tell it.</b> Say “that’s us” and it learns, so it won’t alert you next time. No wake-ups at night."),
     ])
@@ -312,10 +312,10 @@ def page(shots_dir) -> str:
                   "in hundreds of random steps. Results coming soon.")
         tested_big = big("✓✓✓", "regression + chaos soak")
     how = "".join([
-        tile('<div class="flow"><span class="g">Puffs</span><i>↓ your Wi-Fi</i><span class="g">Your Mac</span>'
-             '<i>↓ text only</i><span>Claude</span></div>',
-             "<b>Your voice stays private.</b> Speech becomes text on your own Mac. No recordings leave your house, "
-             "and nothing goes to Meta."),
+        tile('<div class="flow"><span class="g">Your Mac</span><i>keys, notes, mail, memory</i>'
+             '<span>Claude <i>or</i> OpenAI</span></div>',
+             "<b>You choose where it goes.</b> With Claude, speech becomes text on your Mac and only text leaves. "
+             "With GPT, your voice streams to OpenAI during a call. Your keys always stay on your Mac, and nothing goes to Meta."),
         tile(tested_big, tested),
         tile(ICON_CODE, "<b>Open source.</b> MIT licensed. Every line is in the repo."),
     ])
@@ -355,6 +355,9 @@ nav .links {{ display:flex; gap:26px; margin-left:auto; }}
 nav a {{ color:var(--ink); text-decoration:none; opacity:.8; white-space:nowrap; }}
 nav a.gh {{ opacity:1; color:var(--blue); }}
 .pills a.gh {{ background:var(--ink); color:#fff; }}
+.grid.two {{ grid-template-columns:1fr 1fr; }}
+.tile.ai {{ min-height:0; padding:40px 36px 34px; }}
+.tile.ai .big b {{ font-size:clamp(40px, 5vw, 56px); }}
 .grid.cams {{ grid-template-columns:repeat(4, 1fr); gap:16px; }}
 .grid.cams .tile {{ padding:28px 22px 24px; min-height:0; }}
 .grid.cams .tile p {{ font-size:15px; }}
@@ -484,6 +487,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   .device-hero {{ grid-template-columns:1fr; padding:40px 28px; }}
   .tile, .grid.four .tile {{ min-height:0; }}
   .grid.cams {{ grid-template-columns:1fr 1fr; }}
+  .grid.two {{ grid-template-columns:1fr; }}
   .panel {{ grid-template-columns:1fr; padding:36px 26px; gap:28px; }}
   /* phones: the links stay, as a row you swipe sideways under the title */
   nav .w {{ flex-wrap:wrap; height:auto; gap:0 18px; padding-top:10px; }}
@@ -496,21 +500,34 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 {MAC_CSS}</style>
 </head>
 <body>
-<nav><div class="w"><b>Puffs</b><div class="links"><a href="#software">Software</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#design">Design</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#how">How it works</a><a href="#start">Build</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
+<nav><div class="w"><b>Puffs</b><div class="links"><a href="#software">Software</a><a href="#ai">Claude or GPT</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#design">Design</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#how">How it works</a><a href="#start">Build</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
 
 <header class="hero">
   <h1>Puffs</h1>
   <p>AI that fits in your pocket.</p>
   {render("pocket", "Puffs peeking out of a jeans pocket", "shot hero-shot", lazy=False)}
-  <p class="sub">Press once and ask for anything. Build it yourself from three parts, and it runs through your own Mac.</p>
-  <div class="pills"><a href="#software">Software</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#design">Design</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#how">How it works</a><a href="#start">Build your own</a><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub ›</a></div>
+  <p class="sub">Press once and ask for anything. Build it yourself from three parts, and it runs on Claude or GPT through your own Mac.</p>
+  <div class="pills"><a href="#software">Software</a><a href="#ai">Claude or GPT</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#design">Design</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#how">How it works</a><a href="#start">Build your own</a><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub ›</a></div>
 </header>
 
 <section id="software"><div class="w">
   <p class="eyebrow">Software</p>
   <h2>Your own agent.<br>More personal. More helpful.</h2>
-  <p class="lede">Puffs runs on Claude through your Mac. It helps you get things done, remembers what matters to you, and answers even the big questions right in chat.</p>
+  <p class="lede">Puffs runs on Claude or GPT, through your Mac. It helps you get things done, remembers what matters to you, and answers even the big questions right in chat.</p>
   <div class="grid">{software}</div>
+</div></section>
+
+<section id="ai"><div class="w">
+  <p class="eyebrow">Claude or GPT</p>
+  <h2>Your agent, your pick.<br>One switch.</h2>
+  <p class="lede">One switch on the Voice page picks the AI behind everything: talking, sorting mail, watching for what needs you, and describing camera clips.</p>
+  <div class="grid two">
+    <div class="tile ai"><div class="vis"><div class="big"><b>Mac + Claude</b><span>the private way</span></div></div>
+      <p><b>Your voice stays home.</b> Press to talk. Your Mac turns speech into text, Claude answers, and the voice is made on your Mac. Only text leaves your house.</p></div>
+    <div class="tile ai"><div class="vis"><div class="big"><b>GPT</b><span>live voice</span></div></div>
+      <p><b>Talk like a phone call.</b> Puffs streams your voice straight to OpenAI and listens the whole time, no button presses. Pick a voice: Marin, Gleam or Meridian.</p></div>
+  </div>
+  <p class="setup-note">Either way your API keys stay on your Mac, and your notes, mail and camera clips are kept there. With GPT on, what an answer needs, like recent chat, a note or a camera picture, is sent to OpenAI with it. Spending caps are set on your Mac.</p>
 </div></section>
 
 <section id="cameras"><div class="w">
@@ -549,7 +566,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 <section id="mac" class="mac">
   <p class="eyebrow">Puffs for Mac</p>
   <h2>The brains live<br>on your Mac.</h2>
-  <p class="lede">Your speech becomes text on your own Mac. Voices, memory and your accounts stay there too. A small menu bar app keeps it all running.</p>
+  <p class="lede">Your keys, notes, mail and memory live on your Mac. It runs Claude, or opens Puffs a live line to GPT. A small menu bar app keeps it all running.</p>
   <div class="desk"><div class="bar"><span>Wi-Fi</span><span class="pf">Puffs</span><span>Fri 4:15 PM</span></div>{mac_menu()}<div class="kc">{screen(s("listening"), "Puffs, listening")}</div></div>
   <div class="macfacts"><p><b>A dot that tells you.</b> Green when it’s answering, orange while it starts, red if it’s stuck, grey when you stopped it.</p>
   <p><b>Every feature, one switch.</b> Cameras, mail watching, Sonos, Mac jobs and away access. Pause cameras for an hour without a restart.</p>
@@ -558,8 +575,8 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 
 <section id="how"><div class="w">
   <p class="eyebrow">How it works</p>
-  <h2>Private. Built by you.<br>Tested hard.</h2>
-  <p class="lede">Your voice never leaves your house. Off-the-shelf parts. And automated pressure testing on every build.</p>
+  <h2>Your choice. Built by you.<br>Tested hard.</h2>
+  <p class="lede">You choose where your voice goes. Off-the-shelf parts. And automated pressure testing on every build.</p>
   <div class="grid">{how}</div>
 </div></section>
 
@@ -574,7 +591,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <p><b>About the project.</b> Puffs is a personal project by Christian Bingham, an exploration of how AI can feel more personal away from the phone. It was designed and directed by Christian and built with AI-assisted development: Claude Code wrote most of the firmware, the Mac bridge and the tests, and every build runs on a real Puffs before it ships. <a href="https://github.com/TrainUndrwater/puffs-keychain">Source on GitHub ›</a></p>
 </div></section>
 
-<footer><div class="w">Product pictures of Puffs are renders. Puffs is a personal project, not a product, and isn’t affiliated with or endorsed by Sonos, Apple, Spotify or Google. Google, Nest and Google Home are trademarks of Google LLC. Claude is made by Anthropic. The ESP32-S3 board is made by Waveshare. Cover art in the Music pictures: public-domain paintings from The Met’s Open Access collection. The camera pictures are a real frame from the author’s own Nest camera.</div></footer>
+<footer><div class="w">Product pictures of Puffs are renders. Puffs is a personal project, not a product, and isn’t affiliated with or endorsed by Sonos, Apple, Spotify or Google. Google, Nest and Google Home are trademarks of Google LLC. Claude is made by Anthropic. GPT is made by OpenAI. The ESP32-S3 board is made by Waveshare. Cover art in the Music pictures: public-domain paintings from The Met’s Open Access collection. The camera pictures are a real frame from the author’s own Nest camera.</div></footer>
 </body>
 </html>
 '''
