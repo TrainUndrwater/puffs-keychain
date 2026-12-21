@@ -173,11 +173,11 @@ def mac_menu():
     return ('<div class="menu" aria-label="The Puffs menu bar app"><div class="mh"><div class="paw">🐾</div><div><b>Puffs bridge</b>'
             '<span>Running since 6:42 AM · answering</span></div></div>'
             '<div class="mk">Puffs: seen 12 s ago · battery 78%</div><div class="mb"><i>Stop</i><i class="p">Restart</i></div>'
+            '<div class="mg">RUNS ON</div><div class="seg"><i class="on">Mac + Claude</i><i>GPT</i></div>'
             '<div class="mg">FEATURES</div><div class="mbox">'
             + mac_row("cam", "Camera alerts", "4 cameras · last alert 4:12 PM", True, '<span class="chip">Pause 1 h</span>')
             + mac_row("mail", "Watching mail &amp; to-dos", "Every 15 min · drafts only")
             + mac_row("music", "Music (Sonos)", "7 rooms")
-            + mac_row("jobs", "Mac jobs", "Notes, calendar, web search")
             + mac_row("away", "Away access", "Reach Puffs off home Wi-Fi", False)
             + '</div><div class="mg">VOICE</div><div class="mbox">'
             + mac_row("voice", "Kokoro", "Chatterbox loaded · 3.1 GB", None, '<span class="chip">Free memory</span>')
@@ -189,7 +189,7 @@ MAC_CSS = """
 .mac .eyebrow { color:#ff9f0a; }
 .mac h2 { font-size:clamp(48px, 8vw, 96px); letter-spacing:-.035em; line-height:1; }
 .mac .lede { margin:18px auto 0; color:#a1a1a6; font-size:clamp(19px, 2.4vw, 24px); max-width:640px; }
-.desk { position:relative; max-width:980px; height:700px; margin:56px auto 0; border-radius:28px 28px 0 0; overflow:hidden;
+.desk { position:relative; max-width:980px; height:760px; margin:56px auto 0; border-radius:28px 28px 0 0; overflow:hidden;
         background:radial-gradient(120% 90% at 20% 10%, #5b4a8a 0%, #2c3360 45%, #10142a 100%); text-align:left; }
 .desk .bar { height:34px; background:rgba(20,20,30,.55); backdrop-filter:blur(20px); display:flex; justify-content:flex-end; align-items:center;
              gap:22px; padding:0 20px; font-size:14px; color:#fff; }
@@ -208,6 +208,9 @@ MAC_CSS = """
 .mb i.p { background:#0a84ff; border-color:#0a84ff; color:#fff; }
 .mg { font-size:11px; font-weight:600; color:#8e8e93; letter-spacing:.04em; margin:14px 0 6px 4px; }
 .mbox { background:#fff; border-radius:10px; }
+.seg { display:grid; grid-template-columns:1fr 1fr; background:#e3e3e8; border-radius:9px; padding:2px; }
+.seg i { font-style:normal; text-align:center; padding:6px; border-radius:7px; font-weight:500; color:#3a3a3c; }
+.seg i.on { background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.15); color:#1d1d1f; }
 .mrow { display:flex; align-items:center; gap:10px; padding:8px 10px; }
 .mrow + .mrow { border-top:1px solid #ececf0; }
 .mi { width:26px; height:26px; border-radius:7px; display:grid; place-items:center; flex:none; }
@@ -569,7 +572,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <p class="lede">Your keys, notes, mail and memory live on your Mac. It runs Claude, or opens Puffs a live line to GPT. A small menu bar app keeps it all running.</p>
   <div class="desk"><div class="bar"><span>Wi-Fi</span><span class="pf">Puffs</span><span>Fri 4:15 PM</span></div>{mac_menu()}<div class="kc">{screen(s("zombie-home"), "Puffs home screen with the Zombie character")}</div></div>
   <div class="macfacts"><p><b>A dot that tells you.</b> Green when it’s answering, orange while it starts, red if it’s stuck, grey when you stopped it.</p>
-  <p><b>Every feature, one switch.</b> Cameras, mail watching, Sonos, Mac jobs and away access. Pause cameras for an hour without a restart.</p>
+  <p><b>Claude or GPT, one tap.</b> Pick what Puffs runs on, and turn cameras, mail watching, Sonos and away access on or off. Pause cameras for an hour without a restart.</p>
   <p><b>Starts with your Mac.</b> It runs the bridge at login and keeps it running. Stop means stopped until you press Start.</p></div>
 </section>
 
