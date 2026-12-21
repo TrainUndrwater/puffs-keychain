@@ -317,8 +317,9 @@ def page(shots_dir) -> str:
     how = "".join([
         tile('<div class="flow"><span class="g">Your Mac</span><i>keys, notes, mail, memory</i>'
              '<span>Claude <i>or</i> OpenAI</span></div>',
-             "<b>You choose where it goes.</b> With Claude, speech becomes text on your Mac and only text leaves. "
-             "With GPT, your voice streams to OpenAI during a call. Your keys always stay on your Mac, and nothing goes to Meta."),
+             "<b>You choose how your voice travels.</b> With Claude, speech is turned into text and spoken on your Mac. "
+             "In GPT calls, audio goes straight to OpenAI. When an answer needs it, relevant text or pictures go to the AI you picked. "
+             "Your notes and keys stay on your Mac, and nothing goes to Meta."),
         tile(tested_big, tested),
         tile(ICON_CODE, "<b>Open source.</b> MIT licensed. Every line is in the repo."),
     ])
@@ -509,28 +510,28 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <h1>Puffs</h1>
   <p>AI that fits in your pocket.</p>
   {render("pocket", "Puffs peeking out of a jeans pocket", "shot hero-shot", lazy=False)}
-  <p class="sub">Press once and ask for anything. Build it yourself from three parts, and it runs on Claude or GPT through your own Mac.</p>
+  <p class="sub">Ask a question. See what’s happening at home. Talk to your own agent. Build it from three off-the-shelf parts and run it with your Mac.</p>
   <div class="pills"><a href="#software">Software</a><a href="#ai">Claude or GPT</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#design">Design</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#how">How it works</a><a href="#start">Build your own</a><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub ›</a></div>
 </header>
 
 <section id="software"><div class="w">
   <p class="eyebrow">Software</p>
   <h2>Your own agent.<br>More personal. More helpful.</h2>
-  <p class="lede">Puffs runs on Claude or GPT, through your Mac. It helps you get things done, remembers what matters to you, and answers even the big questions right in chat.</p>
+  <p class="lede">Ask about your plans, make a list or check what needs your attention. Puffs remembers what matters to you.</p>
   <div class="grid">{software}</div>
 </div></section>
 
 <section id="ai"><div class="w">
   <p class="eyebrow">Claude or GPT</p>
-  <h2>Your agent, your pick.<br>One switch.</h2>
-  <p class="lede">One switch on the Voice page picks the AI behind everything: talking, sorting mail, watching for what needs you, and describing camera clips.</p>
+  <h2>Two ways to talk.</h2>
+  <p class="lede">Choose Claude or GPT with one switch. Your choice also powers Puffs’ other features: sorting mail, watching for what needs you, and describing camera clips.</p>
   <div class="grid two">
-    <div class="tile ai"><div class="vis"><div class="big"><b>Mac + Claude</b><span>the private way</span></div></div>
-      <p><b>Your voice stays home.</b> Press to talk. Your Mac turns speech into text, Claude answers, and the voice is made on your Mac. Only text leaves your house.</p></div>
+    <div class="tile ai"><div class="vis"><div class="big"><b>Mac + Claude</b><span>on your Mac</span></div></div>
+      <p><b>Press to talk.</b> Your Mac turns your voice into text and speaks the answer, so conversation audio stays on your Mac.</p></div>
     <div class="tile ai"><div class="vis"><div class="big"><b>GPT</b><span>live voice</span></div></div>
-      <p><b>Talk like a phone call.</b> Puffs streams your voice straight to OpenAI and listens the whole time, no button presses. Pick a voice: Marin, Gleam or Meridian.</p></div>
+      <p><b>Talk like a phone call.</b> Start a call and keep talking naturally. Puffs sends live audio directly to OpenAI, so you can ask follow-ups or interrupt without pressing send. Choose Marin, Gleam or Meridian.</p></div>
   </div>
-  <p class="setup-note">Either way your API keys stay on your Mac, and your notes, mail and camera clips are kept there. With GPT on, what an answer needs, like recent chat, a note or a camera picture, is sent to OpenAI with it. Spending caps are set on your Mac.</p>
+  <p class="setup-note">Either way your API keys stay on your Mac, and your notes, mail and camera clips are kept there. With GPT on, what an answer needs, like recent chat, a note or a camera picture, is sent to OpenAI with it. Set estimated spending limits on your Mac.</p>
 </div></section>
 
 <section id="cameras"><div class="w">
@@ -550,8 +551,8 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 
 <section id="design"><div class="w">
   <p class="eyebrow">Design</p>
-  <h2>Feels like a phone.<br>Lasts like a watch.</h2>
-  <p class="lede">Pick a character. Each one is playful, patient, and honest that it’s an AI, so it’s great with kids too.</p>
+  <h2>Your character.<br>Your Puffs.</h2>
+  <p class="lede">Choose a character that feels like yours. Each one is playful, patient and honest that it’s an AI.</p>
   {render("characters", "Three Puffs, each with a different character")}
   <div class="grid">{design}</div>
 </div></section>
@@ -559,7 +560,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 <section id="device"><div class="w">
   <p class="eyebrow">Device</p>
   <h2>Small. Round.<br>Full of life.</h2>
-  <p class="lede">Three off-the-shelf parts, about $85. No custom boards. No 3D printer.</p>
+  <p class="lede">Three off-the-shelf parts, about $85.</p>
   {render("size", "Puffs next to a quarter and an AirPods case")}
   <div class="grid nums">{device_tiles}</div>
   <div class="parts">{part_cards}</div>
@@ -568,8 +569,8 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 
 <section id="mac" class="mac">
   <p class="eyebrow">Puffs for Mac</p>
-  <h2>The brains live<br>on your Mac.</h2>
-  <p class="lede">Your keys, notes, mail and memory live on your Mac. It runs Claude, or opens Puffs a live line to GPT. A small menu bar app keeps it all running.</p>
+  <h2>Your Mac<br>is home.</h2>
+  <p class="lede">Your keys, notes, mail and memory live on your Mac. A small menu bar app keeps it running and connects Puffs to the assistant you choose.</p>
   <div class="desk"><div class="bar"><span>Wi-Fi</span><span class="pf">Puffs</span><span>Fri 4:15 PM</span></div>{mac_menu()}<div class="kc">{screen(s("zombie-home"), "Puffs home screen with the Zombie character")}</div></div>
   <div class="macfacts"><p><b>A dot that tells you.</b> Green when it’s answering, orange while it starts, red if it’s stuck, grey when you stopped it.</p>
   <p><b>Claude or GPT, one tap.</b> Pick what Puffs runs on, and turn cameras, mail watching, Sonos and away access on or off. Pause cameras for an hour without a restart.</p>
@@ -578,8 +579,8 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 
 <section id="how"><div class="w">
   <p class="eyebrow">How it works</p>
-  <h2>Your choice. Built by you.<br>Tested hard.</h2>
-  <p class="lede">You choose where your voice goes. Off-the-shelf parts. And automated pressure testing on every build.</p>
+  <h2>Made by you.<br>Run on your Mac.</h2>
+  <p class="lede">You choose how your voice travels. Off-the-shelf parts. And automated pressure testing on every build.</p>
   <div class="grid">{how}</div>
 </div></section>
 
@@ -587,6 +588,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <p class="eyebrow">Build your own</p>
   <h2>Up and running<br>in four steps.</h2>
   <p class="lede">Flash Puffs, copy the characters to the card, start the Mac bridge, and join Wi-Fi. The README walks through each step, with the parts list and tech specs.</p>
+  <p class="setup-note">What it costs: about $85 in parts. AI use is billed separately by Anthropic or OpenAI. Nest cameras need Google’s one-time $5 fee.</p>
   <div class="cta"><a class="buy" href="https://github.com/TrainUndrwater/puffs-keychain#install">Read the setup guide</a><a href="GUIDE.md">Full manual ›</a><a href="BUILDING.md">Firmware and characters ›</a></div>
 </div></section>
 
