@@ -173,7 +173,7 @@ def mac_menu():
     return ('<div class="menu" aria-label="The Puffs menu bar app"><div class="mh"><div class="paw">🐾</div><div><b>Puffs bridge</b>'
             '<span>Running since 6:42 AM · answering</span></div></div>'
             '<div class="mk">Puffs: seen 12 s ago · battery 78%</div><div class="mb"><i>Stop</i><i class="p">Restart</i></div>'
-            '<div class="mg">RUNS ON</div><div class="seg"><i class="on">Mac + Claude</i><i>GPT</i></div>'
+            '<div class="mg">RUNS ON</div><div class="seg"><i class="on">Mac + Anthropic</i><i>OpenAI</i></div>'
             '<div class="mg">FEATURES</div><div class="mbox">'
             + mac_row("cam", "Camera alerts", "4 cameras · last alert 4:12 PM", True, '<span class="chip">Pause 1 h</span>')
             + mac_row("mail", "Watching mail &amp; to-dos", "Every 15 min · drafts only")
@@ -252,7 +252,7 @@ def page(shots_dir) -> str:
 
     software = "".join([
         tile(screen(sharp("v2-listening"), "Listening"),
-             "<b>Just ask.</b> Press the top button or tap the mic, and it answers out loud. With GPT, keep talking back and forth like a call."),
+             "<b>Just ask.</b> Press the top button or tap the mic, and it answers out loud. With OpenAI, keep talking back and forth like a call."),
         tile(screen(s("memory"), "Saved to memory") or
              bubbles([("me", "Remember I like my coffee black."), ("p", "Got it. Black, no fuss."), ("n", "Saved to memory")]),
              "<b>Learns as you use it.</b> Tell it once and it remembers."),
@@ -316,8 +316,8 @@ def page(shots_dir) -> str:
         tested_big = big("✓✓✓", "regression + chaos soak")
     how = "".join([
         tile('<div class="flow"><span class="g">Your Mac</span><i>keys, notes, mail, memory</i>'
-             '<span>Claude <i>or</i> OpenAI</span></div>',
-             "<b>You choose how your voice travels.</b> With Claude, speech is turned into text and spoken on your Mac. "
+             '<span>Anthropic <i>or</i> OpenAI</span></div>',
+             "<b>You choose how your voice travels.</b> With Anthropic, speech is turned into text and spoken on your Mac. "
              "In GPT calls, audio goes straight to OpenAI. When an answer needs it, relevant text or pictures go to the AI you picked. "
              "Your notes and keys stay on your Mac, and nothing goes to Meta."),
         tile(tested_big, tested),
@@ -504,14 +504,14 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 {MAC_CSS}</style>
 </head>
 <body>
-<nav><div class="w"><b>Puffs</b><div class="links"><a href="#software">Software</a><a href="#ai">Claude or GPT</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#design">Design</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#how">How it works</a><a href="#start">Build</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
+<nav><div class="w"><b>Puffs</b><div class="links"><a href="#software">Software</a><a href="#ai">Anthropic or OpenAI</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#design">Design</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#how">How it works</a><a href="#start">Build</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
 
 <header class="hero">
   <h1>Puffs</h1>
   <p>AI that fits in your pocket.</p>
   {render("pocket", "Puffs peeking out of a jeans pocket", "shot hero-shot", lazy=False)}
   <p class="sub">Ask a question. See what’s happening at home. Talk to your own agent. Build it from three off-the-shelf parts and run it with your Mac.</p>
-  <div class="pills"><a href="#software">Software</a><a href="#ai">Claude or GPT</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#design">Design</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#how">How it works</a><a href="#start">Build your own</a><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub ›</a></div>
+  <div class="pills"><a href="#software">Software</a><a href="#ai">Anthropic or OpenAI</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#design">Design</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#how">How it works</a><a href="#start">Build your own</a><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub ›</a></div>
 </header>
 
 <section id="software"><div class="w">
@@ -522,16 +522,16 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 </div></section>
 
 <section id="ai"><div class="w">
-  <p class="eyebrow">Claude or GPT</p>
+  <p class="eyebrow">Anthropic or OpenAI</p>
   <h2>Two ways to talk.</h2>
-  <p class="lede">Choose Claude or GPT with one switch. Your choice also powers Puffs’ other features: sorting mail, watching for what needs you, and describing camera clips.</p>
+  <p class="lede">Choose Anthropic or OpenAI with one switch. Your choice also powers Puffs’ other features: sorting mail, watching for what needs you, and describing camera clips.</p>
   <div class="grid two">
-    <div class="tile ai"><div class="vis"><div class="big"><b>Mac + Claude</b><span>on your Mac</span></div></div>
+    <div class="tile ai"><div class="vis"><div class="big"><b>Mac + Anthropic</b><span>on your Mac</span></div></div>
       <p><b>Press to talk.</b> Your Mac turns your voice into text and speaks the answer, so conversation audio stays on your Mac.</p></div>
-    <div class="tile ai"><div class="vis"><div class="big"><b>GPT</b><span>live voice</span></div></div>
+    <div class="tile ai"><div class="vis"><div class="big"><b>OpenAI</b><span>live voice</span></div></div>
       <p><b>Talk like a phone call.</b> Start a call and keep talking naturally. Puffs sends live audio directly to OpenAI, so you can ask follow-ups or interrupt without pressing send. Choose Marin, Gleam or Meridian.</p></div>
   </div>
-  <p class="setup-note">Either way your API keys stay on your Mac, and your notes, mail and camera clips are kept there. With GPT on, what an answer needs, like recent chat, a note or a camera picture, is sent to OpenAI with it. Set estimated spending limits on your Mac.</p>
+  <p class="setup-note">Either way your API keys stay on your Mac, and your notes, mail and camera clips are kept there. With OpenAI on, what an answer needs, like recent chat, a note or a camera picture, is sent to OpenAI with it. Set estimated spending limits on your Mac.</p>
 </div></section>
 
 <section id="cameras"><div class="w">
@@ -573,7 +573,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <p class="lede">Your keys, notes, mail and memory live on your Mac. A small menu bar app keeps it running and connects Puffs to the assistant you choose.</p>
   <div class="desk"><div class="bar"><span>Wi-Fi</span><span class="pf">Puffs</span><span>Fri 4:15 PM</span></div>{mac_menu()}<div class="kc">{screen(s("zombie-home"), "Puffs home screen with the Zombie character")}</div></div>
   <div class="macfacts"><p><b>A dot that tells you.</b> Green when it’s answering, orange while it starts, red if it’s stuck, grey when you stopped it.</p>
-  <p><b>Claude or GPT, one tap.</b> Pick what Puffs runs on, and turn cameras, mail watching, Sonos and away access on or off. Pause cameras for an hour without a restart.</p>
+  <p><b>Anthropic or OpenAI, one tap.</b> Pick what Puffs runs on, and turn cameras, mail watching, Sonos and away access on or off. Pause cameras for an hour without a restart.</p>
   <p><b>Starts with your Mac.</b> It runs the bridge at login and keeps it running. Stop means stopped until you press Start.</p></div>
 </section>
 
