@@ -1,9 +1,6 @@
 # Google Home camera alerts on Puffs
 
-Researched and built 17 Dec 2026 (overnight, Pacific). Status, 18 Dec morning:
-- Google is set up (project, Pub/Sub, Device Access, all four cameras signed in) with no billing linked.
-- The Mac side and the keychain side are built and tested on the host (ESP-IDF 5.5.5 builds clean). Not yet flashed, and no real camera event has been seen end to end.
-- An independent security, spend and best-practice audit ran on the branch; its fixes are in.
+Camera alerts are part of the shipped build. Puffs for Mac has a switch for them, and they need the one-time Google setup below. (First built 17 Dec 2026; what changed since is in [CHANGELOG.md](../CHANGELOG.md).)
 
 ## Verdict
 
@@ -28,15 +25,15 @@ Researched and built 17 Dec 2026 (overnight, Pacific). Status, 18 Dec morning:
    - **Family check (local only):** put a few photos of each person in `~/.config/puffs/faces/<Name>/`. If the `face_recognition` package is installed, a match skips the alert. The photos and the matching never leave the Mac. A doorbell *ring* still shows even for family.
    - **Claude's line:** three stills go to Claude (the same API brain Puffs already uses). It returns a line under 10 words plus a kind: delivery, visitor, household, animal, vehicle or nothing. Carriers are named only from what's visible (uniform, logo, van). Claude is told never to guess who a person is.
    - **Skipped:** family, household and nothing. A package always shows.
-4. **On the keychain.** Whatever is left joins the alert stack ("Waiting on you") as a Watching card with the camera's picture. "Got it" clears it, and "Stop watching" mutes camera alerts for an hour.
-   - **Full screen (your ask, 17 Dec 10:32 PM; mockup OK'd 10:58 PM):**
+4. **On the keychain.** Whatever is left joins Notifications as a card with the camera's picture. "Got it" clears it, and "Stop watching" mutes camera alerts for an hour.
+   - **Full screen:**
      - The bridge tells the keychain at once (`POST /api/show "camera <id>"`); otherwise the card arrives with the minute poll.
-     - The picture fills the screen for 30 seconds with the camera's name, Claude's line and a countdown ring. Tap opens it in Messages; swipe down dismisses it. Then it shrinks up into the alert stack.
+     - The picture fills the screen for 30 seconds with the camera's name, Claude's line and a countdown ring. Tap opens it in Messages; swipe it up to put it away. Then it waits in Notifications.
      - Only on a plain, awake home. Music, a chat, an app or an ask get the card only. It never wakes the screen. No sound or buzz.
-   - **The Cameras app** (drawer, third row; mockup `cameras-app.png` in the project files):
+   - **The Cameras app** (in the apps):
      - Cameras: each camera's last picture and when. Long-press mutes one camera for an hour; Pause all 1 h.
      - Today: the day's alerts with their pictures; family sightings are counted, never shown. Tap replays one full screen.
-     - Settings: full screen, hide family, deliveries only, quiet hours (11 PM to 7 AM: alerts wait in the stack, nothing full screen). Saved on the Mac in `~/.config/puffs/cameras-settings.json`.
+     - Settings: full screen, hide family, deliveries only, quiet hours (9:30 PM to 7 AM: alerts wait in Notifications, nothing full screen). Saved on the Mac in `~/.config/puffs/cameras-settings.json`.
      - Not built yet: "Look now" (a fresh picture on demand). Google has no snapshot command for these cameras, so it needs a short live-stream grab on the Mac.
    - Your four cameras send a still with each event (no clip), so everything above uses stills.
 
@@ -53,7 +50,7 @@ Researched and built 17 Dec 2026 (overnight, Pacific). Status, 18 Dec morning:
 
 ## Setup (once)
 
-Steps 1 to 5 and 7 were done for you on 17 Dec in the built-in browser. Step 2's Publish is still open (the app is in Testing, so the sign-in lasts 7 days; the bridge shows an alert when it runs out). These are the steps:
+While the Google sign-in app is in Testing (step 2), the sign-in lasts 7 days; the bridge shows an alert when it runs out. Publish it to keep it. These are the steps:
 
 1. Create a Cloud project, then enable **Smart Device Management API** and **Cloud Pub/Sub API**.
 2. Set the OAuth consent screen to External, add yourself as a test user, then **Publish** it so sign-in doesn't expire every 7 days.
@@ -68,7 +65,7 @@ Steps 1 to 5 and 7 were done for you on 17 Dec in the built-in browser. Step 2's
    ```
 
 7. Run `python3 companion/puffs_cameras.py login`. Tick your cameras on Google's page, then run `python3 companion/puffs_cameras.py devices`. That shows which cameras have clips.
-8. Run `tools/bridge.sh restart`.
+8. Choose Restart from the Puffs menu bar app.
 
 To try it without Google, run `python3 companion/puffs_cameras.py try any-clip.mp4 --kinds person`. This runs the whole pipeline: the line, the family check, and the files in `~/.cache/puffs/cameras/`.
 

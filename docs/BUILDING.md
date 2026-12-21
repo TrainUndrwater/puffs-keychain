@@ -93,15 +93,17 @@ letters of "Recording".
 
 ## Screen rotation
 
-The keychain is held like a stopwatch (plug at the bottom), so
-`CONFIG_PUFFS_ROTATION` defaults to 90. The screen controller turns the
-picture, so it costs no RAM or drawing time and sprites stay unrotated. An
-older build folder keeps its old choice in its `sdkconfig`: move that file
-aside (or run `idf.py menuconfig`) to pick up the new default.
+The keychain is held with the USB plug on the side, the panel's own
+direction, so `CONFIG_PUFFS_ROTATION` defaults to 0 and nothing is turned.
+Turning the picture cost about half of every frame. An older build folder
+keeps its old choice in its `sdkconfig`: move that file aside (or run
+`idf.py menuconfig`) to pick up the default.
 
-## Hey Muse (milestone 6)
+## Hey Muse (milestone 6, experimental)
 
-The keychain runs this build: `config/m6-wake.cfg` on top of the talk build.
+Off in the shipped build (`config/shipped.cfg`): the wake word's internal RAM
+pays for taller draw strips instead, which made scrolling smoother. To try it,
+build `config/m6-wake.cfg` on top of the talk build (or `./flash.sh 6`):
 
 ```bash
 idf.py -B build/m11 -D SDKCONFIG=build/m11/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;config/m5-talk.cfg;config/m6-wake.cfg;config/secrets.cfg" build

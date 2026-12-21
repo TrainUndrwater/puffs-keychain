@@ -27,7 +27,7 @@ class MessagesBuiltAhead(unittest.TestCase):
 
     def test_never_while_out_or_talking(self):
         w = body("static void chat_warm(lv_timer_t *t)")
-        self.assertIn("if (!lv_obj_has_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN) || talk_busy()) {", w)
+        self.assertIn("if (!lv_obj_has_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN) || talk_busy() || cam_alert_showing()) {", w)
         self.assertIn("lv_timer_create(chat_warm, 60000, NULL)", w)
 
 

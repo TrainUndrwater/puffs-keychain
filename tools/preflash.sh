@@ -10,7 +10,7 @@ python3 tools/check_regen.py "${1:-firmware/build/mem}" ${PUFFS_SECRETS:+"$PUFFS
 # the downloaded firmware components are still the ones pinned in git (audit, 18 Dec)
 python3 tools/check_fw_lock.py
 companion/.venv-voice/bin/python -I -m unittest discover -s tests/host
-(cd companion && for t in test_chat_draft test_chat_alerts test_weather_place test_seed_test_watches test_alert_buttons test_alert_context test_bridge test_tools test_retry test_handoff test_mail test_jobs test_sync test_music test_music_features test_answer_budget test_paths test_mac_app test_fw_lock test_audit_fixes test_bridge_sandbox test_voice_sandbox test_ble; do
+(cd companion && for t in test_claude_limit test_chat_draft test_chat_alerts test_weather_place test_seed_test_watches test_alert_buttons test_alert_context test_bridge test_tools test_retry test_handoff test_mail test_jobs test_sync test_music test_music_features test_answer_budget test_paths test_mac_app test_fw_lock test_audit_fixes test_bridge_sandbox test_voice_sandbox test_ble test_model_switch test_openai_brain test_chatgpt_auth test_live test_live_link test_live_memory test_llm; do
    python3 -m unittest tests.$t; done)
 # real use: how smooth each screen was on the keychain, per build (owner, 19 Dec 11:39 AM: mine the
 # usage logs, proactively). Information only: never stops a flash.

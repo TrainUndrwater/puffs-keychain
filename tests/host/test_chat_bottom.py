@@ -13,7 +13,7 @@ def body(src, start, end="\n}\n"):
     return s[:s.index(end)]
 
 
-H, TOP, BOT = 466, 56, 12 + 466 - 400   # CHAT_LIST_H, CHAT_PAD_TOP_MIN, CHAT_PAD_BOTTOM_MIN
+H, TOP, BOT = 466, 66, 12 + 466 - 400   # CHAT_LIST_H, CHAT_PAD_TOP_MIN, CHAT_PAD_BOTTOM_MIN
 
 
 def show_row(y1, y2, below):
@@ -24,11 +24,11 @@ def show_row(y1, y2, below):
 
 class ChatBottom(unittest.TestCase):
     def test_constants(self):
-        self.assertIn("#define CHAT_PAD_TOP_MIN 56", NAV)
+        self.assertIn("#define CHAT_PAD_TOP_MIN 66", NAV)
         self.assertIn("#define CHAT_PAD_BOTTOM_MIN (12 + CHAT_LIST_H - CHAT_GRAB_Y)", NAV)
 
     def test_newest_rests_above_the_grabber(self):
-        sn = body(NAV, "static void scroll_newest(void)")
+        sn = body(NAV, "static void scroll_newest_ms(int ms)\n{")
         self.assertIn("chat_pads_bottom();", sn)
         self.assertIn("chat_show_row(lv_obj_get_child(s_chat_list, nc - 1));", sn)
         f = body(NAV, "static void chat_show_row(")

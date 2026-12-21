@@ -28,9 +28,9 @@ class ChatLook(unittest.TestCase):
 
     def test_home_bar(self):
         b = body("static void build_chat(void)\n{", 6000)
-        self.assertIn("s_chat_homebar = box(chat, 96, 5, 3, CHAT_C_GRABBER);", b)
-        self.assertIn("lv_obj_set_pos(grab, 185, 447);", b)
-        self.assertIn("lv_obj_set_pos(zone, 0, CHAT_GRAB_Y);", b)   # the swipe zone is where it was
+        # 20 Dec: no home bar or swipe-up zone: a pull down takes Messages home (MessagesPullDown)
+        self.assertNotIn("s_chat_homebar = box(", b)
+        self.assertNotIn("lv_obj_set_pos(zone, 0, CHAT_GRAB_Y);", b)
 
     def test_typing_dots(self):
         self.assertIn("const int d = 11, gap = 7;", body("static lv_obj_t *typing_dots_c(lv_obj_t *bub, uint32_t color, bool inset)\n{", 600))

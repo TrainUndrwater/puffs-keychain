@@ -20,7 +20,8 @@ class Strip(ctypes.Structure):
                 ("pow_sum", ctypes.c_float), ("pow_n", ctypes.c_int), ("floor_db", ctypes.c_float),
                 ("speech_db", ctypes.c_float), ("last", ctypes.c_uint8),
                 ("n", ctypes.c_uint16), ("n_voiced", ctypes.c_uint16), ("n_hi", ctypes.c_uint16), ("n_dot", ctypes.c_uint16),
-                ("sum_lvl", ctypes.c_float), ("sum_db", ctypes.c_float), ("max_db", ctypes.c_float)]
+                ("sum_lvl", ctypes.c_float), ("sum_db", ctypes.c_float), ("max_db", ctypes.c_float),
+                ("who", ctypes.c_uint8), ("other_floor", ctypes.c_float), ("other_speech", ctypes.c_float)]
 
 
 def speech_db(seconds, gain_db, noise_db, seed=1):

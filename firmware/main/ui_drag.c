@@ -288,3 +288,33 @@ lv_obj_t *ui_close_strip(lv_obj_t *panel)
     lv_obj_add_flag(s, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
     return s;
 }
+
+// see ui_drag.h. The bar is the child marked LV_OBJ_FLAG_USER_4 (a cleaned list loses it; it's made again)
+void ui_sheet_grabber(lv_obj_t *sheet, int y)
+{
+    if (!sheet) return;
+    bool show = y >= 0;
+    lv_obj_t *g = NULL;
+    uint32_t n = lv_obj_get_child_count(sheet);
+    for (uint32_t i = 0; i < n && !g; i++) {
+        lv_obj_t *c = lv_obj_get_child(sheet, n - 1 - i);   // usually the last
+        if (lv_obj_has_flag(c, LV_OBJ_FLAG_USER_4)) g = c;
+    }
+    if (!g) {
+        if (!show) return;
+        g = lv_obj_create(sheet);
+        lv_obj_remove_style_all(g);
+        lv_obj_set_size(g, UI_SHEET_GRAB_W, UI_SHEET_GRAB_H);
+        lv_obj_set_style_radius(g, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(g, lv_color_hex(UI_SHEET_GRAB_RGB), 0);
+        lv_obj_set_style_bg_opa(g, LV_OPA_COVER, 0);
+        lv_obj_remove_flag(g, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(g, LV_OBJ_FLAG_FLOATING | LV_OBJ_FLAG_IGNORE_LAYOUT | LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_USER_4);
+    }
+    if (show) {
+        lv_obj_set_pos(g, (466 - UI_SHEET_GRAB_W) / 2, y);
+        lv_obj_remove_flag(g, LV_OBJ_FLAG_HIDDEN);
+    }
+    else lv_obj_add_flag(g, LV_OBJ_FLAG_HIDDEN);
+    if (show && lv_obj_get_index(g) != (int32_t)lv_obj_get_child_count(sheet) - 1) lv_obj_move_foreground(g);
+}

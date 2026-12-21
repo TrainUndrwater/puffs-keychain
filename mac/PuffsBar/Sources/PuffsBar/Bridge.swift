@@ -14,7 +14,10 @@ final class Bridge: ObservableObject {
         let up_s: Double
         let keychain_s: Double?
         let features: Features?
+        let model: Model?
     }
+    /// Which company's model Puffs runs on (companion/puffs_model_switch.py). Missing on an older bridge.
+    struct Model: Decodable { let now: String; let gpt_ready: Bool; let say: String? }
     struct Features: Decodable {
         struct Cam: Decodable { let count: Int; let paused_min: Int }
         struct Sonos: Decodable { let rooms: Int }
@@ -310,6 +313,16 @@ final class Bridge: ObservableObject {
     func pauseCameras(minutes: Int) {
         Task {
             _ = await bridgePost("/camera/pause?min=\(minutes)")
+            await poll()
+        }
+    }
+
+    /// Claude or GPT, for everything Puffs asks a model. Takes effect at once, no restart.
+    func useModel(_ name: String) {
+        Task {
+            let out = await bridgePost("/model?use=\(name)")
+            let got = out.flatMap { try? JSONDecoder().decode(Model.self, from: $0) }
+            lastError = got?.now == name ? nil : (got?.say ?? "Couldn't switch the model")
             await poll()
         }
     }

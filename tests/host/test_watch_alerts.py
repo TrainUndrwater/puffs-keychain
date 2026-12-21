@@ -27,7 +27,7 @@ class WatchAlerts(unittest.TestCase):
         card = body(WATCH, "static void alert_card(")
         self.assertIn("lv_obj_set_style_margin_top(slot, AW_TILE_UP, 0);", card)
         # a swiped-away card's room closes with it, the tile's margin too (no 20 px jump at the end)
-        self.assertIn("lv_obj_set_style_margin_top(o, v * AW_TILE_UP / h0, 0);", body(WATCH, "static void slot_h("))
+        self.assertIn("lv_obj_add_flag(slot, LV_OBJ_FLAG_HIDDEN);", body(WATCH, "static void card_gone("))
         self.assertLessEqual(int(re.search(r"#define AW_TILE_UP (\d+)", WATCH).group(1)), 24)
 
     def test_now(self):
@@ -46,7 +46,7 @@ class WatchAlerts(unittest.TestCase):
         card = body(WATCH, "static void alert_card(")
         self.assertIn("lv_obj_add_event_cb(c, aw_ext_cb, LV_EVENT_REFR_EXT_DRAW_SIZE, NULL);", card)
         self.assertIn("lv_obj_refresh_ext_draw_size(c);", card)
-        self.assertIn("static void aw_ext_cb(lv_event_t *e) { lv_event_set_ext_draw_size(e, AW_OVERHANG); }", WATCH)
+        self.assertIn("lv_event_set_ext_draw_size(e, lv_obj_has_flag(lv_event_get_current_target(e), SLOT_WIDE) ? 466 : AW_OVERHANG);", WATCH)
         self.assertIn("#define AW_OVERHANG LV_MAX(AW_TILE_UP, -(AW_TILE_X))", WATCH)
         up = int(re.search(r"#define AW_TILE_UP (\d+)", WATCH).group(1))
         left = -int(re.search(r"#define AW_TILE_X\s+\((-?\d+)\)", WATCH).group(1))

@@ -293,12 +293,12 @@ class Watcher:
         """background = the sorting Puffs does on its own (new mail, watch matching): it stops with
         the month's money for extras, and runs on Haiku (owner, 18 Dec 10:29 AM, to fit $5 a month;
         "watch_model" in config.json changes it, "" = the talk model)."""
-        import anthropic
+        import puffs_llm
         budget = getattr(self, "budget", None)
         if budget is not None and not budget.has_money("mail_sort" if background else "asks"):
             raise OverBudget()
         model = (background and self.cfg.get("watch_model", "claude-haiku-5-5")) or self.cfg.get("api_model") or "claude-sonnet-5-5"
-        client = anthropic.Anthropic()
+        client = puffs_llm.client()
         resp = client.messages.create(model=model, max_tokens=max_tokens,
                                       system=system, messages=[{"role": "user", "content": user}])
         puffs_budget.note(resp)
@@ -769,9 +769,10 @@ class Watcher:
         log(f"watch {'paused' if on else 'resumed'}: {wid}")
         return True
 
-    def list_for_brain(self) -> str:
+    def list_for_brain(self, skip: tuple = ()) -> str:
+        """skip: sources left out (a live call doesn't get the mail ones without the owner's yes)."""
         with self.lock:
-            ws = list(self.state["watches"])
+            ws = [w for w in self.state["watches"] if w["source"] not in skip]
         if not ws:
             return ""
         parts = []
@@ -899,8 +900,8 @@ class Watcher:
             log(f"web watch {w['title']!r}: {w.get('latest')!r}{' (hit)' if res.get('hit') else ''}")
 
     def _web_check(self, w: dict) -> dict:
-        import anthropic
-        client = anthropic.Anthropic()
+        import puffs_llm
+        client = puffs_llm.client()
         msgs = [{"role": "user", "content": json.dumps({"watch": w["what"], "today": dt.date.today().isoformat(),
                                                         "last_time": w.get("latest", ""),
                                                         "reported": w.get("reported", [])[-5:]})}]
@@ -933,12 +934,12 @@ class Watcher:
 
         def run():
             try:
-                import anthropic
+                import puffs_llm
                 tools = self._tools()
                 defs = [d for d in tools.definitions() if d.get("name") in ("list_add", "vault_append", "list_read",
                                                                              "draft_email")]
                 msgs = [{"role": "user", "content": f"Do this now for the user: {action}"}]
-                client = anthropic.Anthropic()
+                client = puffs_llm.client()
                 for _ in range(4):
                     resp = client.messages.create(model=self.cfg.get("api_model") or "claude-sonnet-5-5",
                                                   max_tokens=800, messages=msgs, tools=defs,

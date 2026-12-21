@@ -79,6 +79,7 @@ void sprites_voice_render(uint16_t *rgb, uint8_t *alpha, int w, int h, int ox, i
 // the card read buffer (internal DMA RAM) is freed for Wi-Fi.
 // (32 is HOLD_SYNC on main.)
 #define SPRITES_HOLD_TALK 64
+#define SPRITES_HOLD_CAM  1024  // the camera player sliding in or out: the pal below holds its frame
 #define SPRITES_HOLD_PULL 512   // the Alerts pull from home (watch.c): the pal below holds its frame till it settles
 
 // Wi-Fi pal upload: close the open sprite file (call while held), and reload

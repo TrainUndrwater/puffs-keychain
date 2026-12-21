@@ -16,12 +16,21 @@ static int s_frames, s_max, s_slow;
 static const char *s_dir;
 static lv_timer_t *s_done;
 
+static lv_point_t s_down;   // where the touch now down first landed (ui_fps_down_point)
+static bool s_down_ok, s_was_down;
+static void note_down(const lv_indev_data_t *d)
+{
+    bool down = d->state == LV_INDEV_STATE_PRESSED;
+    if (down && !s_was_down) s_down = d->point;
+    s_was_down = down;
+}
 static void read_cb(lv_indev_t *in, lv_indev_data_t *d)
 {
     int64_t t0 = s_at;
     if (!t0) {
         s_real(in, d);
         if (d->state == LV_INDEV_STATE_PRESSED) s_real_press = esp_timer_get_time();   // a finger (screen_pass.c)
+        note_down(d);
         return;
     }
     int64_t t = (esp_timer_get_time() - t0) / 1000;
@@ -31,6 +40,7 @@ static void read_cb(lv_indev_t *in, lv_indev_data_t *d)
     d->point.x = s_st.x0 + (int)((s_st.x1 - s_st.x0) * u);
     d->point.y = s_st.y0 + (int)((s_st.y1 - s_st.y0) * u);
     d->state = t <= s_st.ms ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    note_down(d);
     if (t > s_st.ms + 60) s_at = 0;    // released and read: back to the real screen
 }
 
@@ -65,6 +75,13 @@ static void hook(void)   // display lock held: our read in front of the real one
     if (!s_in) return;
     s_real = lv_indev_get_read_cb(s_in);
     lv_indev_set_read_cb(s_in, read_cb);
+    s_down_ok = true;
+}
+bool ui_fps_down_point(lv_point_t *p)
+{
+    if (!s_down_ok || !s_was_down) return false;
+    *p = s_down;
+    return true;
 }
 void ui_fps_watch_real(void) { hook(); }
 int64_t ui_fps_real_press_at(void) { return s_real_press; }

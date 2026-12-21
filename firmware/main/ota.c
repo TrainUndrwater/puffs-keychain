@@ -29,6 +29,7 @@
 #include "sync.h"
 #include "use_log.h"
 #include "nvs.h"
+#include "live.h"
 #include "talk.h"
 #include "watch.h"
 
@@ -227,6 +228,8 @@ static void pull_task(void *arg)
         buf = heap_caps_malloc(chunk + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         buf2 = buf ? heap_caps_malloc(chunk + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
     }
+    use_log("ota: fetching, PSRAM %u KB free, largest %u, with its %d x %d KB", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+            (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024), buf2 ? 2 : buf ? 1 : 0, chunk / 1024);
     const char *why = NULL;
     int64_t t0 = esp_timer_get_time(), t_net = 0, t_max = 0;
     int pieces = 0;
@@ -325,7 +328,7 @@ void ota_offer(long size, const char *sha)
 {
     // no flash or NVS access here: this runs in mac_status's task, whose stack is in PSRAM
     if (!sha) { s_failed[0] = 0; return; }   // no offer: the bridge has the failure; a restage may try again
-    if (s_pulling || !sha || strlen(sha) != 64 || talk_busy() || sync_away() || !strcmp(s_last, sha) || !strcmp(s_failed, sha)) return;
+    if (s_pulling || !sha || strlen(sha) != 64 || talk_busy() || live_busy() || sync_away() || !strcmp(s_last, sha) || !strcmp(s_failed, sha)) return;
     if (!strcmp(s_offer, sha) && s_offer_size == -1) return;   // refused this one already
     if (esp_timer_get_time() / 1000 < s_retry_at) return;   // no room for the tasks a moment ago
     snprintf(s_offer, sizeof(s_offer), "%s", sha);

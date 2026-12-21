@@ -48,11 +48,11 @@ class MusicFeatures(unittest.TestCase):
     def test_chat_card_fields_and_cover_retry(self):   # 16 Dec: the Spotify-style card, covers that come late
         has(self, MUSIC, "#define MC_H      120", "#define CARD_N  92", "static void cc_want(const char *id)",
             "if (!got_job) cc_fetch_due();",
-            'fetch_pic(s_ccw[i].id, "92", CARD_N, true) || fetch_pic_scaled(s_ccw[i].id, "220", 220, CARD_N, true)',
+            'fetch_pic(s_ccw[i].id, "92", CARD_N, true)',
             "static void mc_btn_cb(lv_event_t *e)")
 
     def test_now_playing_220_fallback(self):   # 13 Dec: a bridge without 176 still gives art
-        has(self, MUSIC, 'if (!fetch_pic(want, "176", ART_N, false) && !fetch_pic_scaled(want, "220", 220, ART_N, false))')
+        has(self, MUSIC, 'if (!fetch_pic(want, "176", ART_N, false))')
 
     def test_long_art_links_fit(self):   # 16 Dec 6:37 PM: Sonos Radio art, "&s=176" was cut off
         n = int(re.search(r"static char url\[(\d+)\];", MUSIC).group(1))
@@ -65,11 +65,10 @@ class MusicFeatures(unittest.TestCase):
             "lv_obj_set_style_text_opa(front, LV_OPA_COVER, 0);",   # 19 Dec: the shadow's 35% no longer greys the white
             "lv_obj_set_style_text_color(ui_card_sub_label(c), lv_color_hex(0xFFFFFF), 0)")
 
-    def test_home_page(self):   # 16 Dec: a Home page left of Now playing (test_music: HomePage)
-        has(self, MUSIC, "enum { PG_HOME = 0, PG_NOW = 1,", "build_home(s_page[PG_HOME]);",
-            "s_cur = PG_NOW;   // it always opens on Now playing", "nav_music_home();")
-        has(self, NAV, "void nav_music_home(void)", "panel_leave(466);")
-        has(self, LOGIC, "#define PAGES  5")
+    def test_home_page(self):   # 20 Dec: the Home page went, a pull down goes home (test_music: SonosHasNoHomeButton)
+        has(self, MUSIC, "enum { PG_NOW = 0, PG_CTRL = 1,", "s_cur = PG_NOW;   // it always opens on Now playing", "void music_left_by_hand(void)")
+        has(self, NAV, "music_left_by_hand();", "panel_leave(466);")
+        has(self, LOGIC, "#define PAGES  4")
 
     def test_follow_finger_library(self):   # 17 Dec 4:37 PM (test_music: FollowFingerKeepsSwipes)
         has(self, MUSIC, "ui_page_follow(s_vp_list);", "ui_scroll_rubber(l);", "list_settle();")
@@ -78,6 +77,13 @@ class MusicFeatures(unittest.TestCase):
         has(self, MUSIC, "s_pend.on = i < s_d->nrec;", "xQueueSendToFront(s_q, &j, 0)", "#define MAC_DOWN_MS 30000",
             "#define FAST_POLL_EVERY 400")
         has(self, DIRECT, "#define QUEUE_ADD_MS 10000")
+
+    def test_recent_tap_mac_first(self):   # 20 Dec 12:22 PM (test_music: RecentTapFeelsInstant)
+        has(self, MUSIC, "#define MAC_FRESH_MS 60000", "if (mac_fresh()) {", "if (!played && !mac_tried) {")
+
+    def test_covers_small_and_kept(self):   # 20 Dec 4:35 PM (test_music: CoversSmallAndKept)
+        has(self, MUSIC, '"&f=jpg"', "music_ring_get(&s_jpg", "static bool jpg_decode(", "want[SP_ART_URL]")
+        has(self, PARSE_H, "#define SP_ART_URL 512")
 
     def test_glow_on_gradient_text(self):   # text over the cover's colours keeps its soft shadow
         has(self, MUSIC, "#define SHADOW_OPA  90", "static lv_obj_t *glow_label(lv_obj_t *par",

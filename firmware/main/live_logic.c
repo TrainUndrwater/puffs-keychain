@@ -1,0 +1,189 @@
+#include "live_logic.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+#include <string.h>
+
+void live_frames_feed(live_frames_t *f, const uint8_t *data, size_t n, live_frame_cb cb, void *arg)
+{
+    while (n) {
+        if (f->head_n < 4) {
+            f->head[f->head_n++] = *data++;
+            n--;
+            if (f->head_n < 4) continue;
+            f->len = f->head[1] | f->head[2] << 8 | (uint32_t)f->head[3] << 16;
+            f->got = 0;
+        }
+        size_t k = f->len - f->got;
+        if (k > n) k = n;
+        if (f->got < LIVE_SDP_MAX) {
+            size_t room = LIVE_SDP_MAX - f->got;
+            memcpy(f->buf + f->got, data, k < room ? k : room);
+        }
+        f->got += k;
+        data += k;
+        n -= k;
+        if (f->got == f->len) {
+            char type = (char)f->head[0];
+            f->head_n = 0;
+            bool whole = type == 'S' || type == 'F';
+            if (whole && f->len > LIVE_SDP_MAX) continue;   // half an SDP or a card is no use
+            size_t most = whole ? LIVE_SDP_MAX : LIVE_TEXT_MAX;
+            size_t len = f->len < most ? f->len : most;
+            f->buf[len] = 0;
+            cb(arg, type, f->buf, len);
+        }
+    }
+}
+
+live_end_t live_check(int64_t now, int64_t began, int64_t last_beat, bool talking)
+{
+    if (now - began > LIVE_MOST_MS) return LIVE_TOO_LONG;
+    if (!talking) return now - began > LIVE_CONNECT_MS ? LIVE_NO_ANSWER : LIVE_GO;
+    return now - last_beat > LIVE_BEAT_LOST_MS ? LIVE_NO_MAC : LIVE_GO;
+}
+
+void live_level_begin(live_level_t *l, const char *voice)
+{
+    float g = l->gain > 0 && !strncmp(l->voice, voice, sizeof(l->voice) - 1) ? l->gain : 1;
+    *l = (live_level_t){ .gain = g, .now = g };
+    snprintf(l->voice, sizeof(l->voice), "%s", voice);
+}
+float live_level_db(const live_level_t *l)
+{
+    return l->frames ? 10.0f * log10f((float)(l->pow / l->frames)) : -90.0f;
+}
+void live_level(live_level_t *l, int16_t *x, size_t n)
+{
+    float sq = 0;
+    for (size_t i = 0; i < n; i++) sq += (float)x[i] * x[i];
+    float p = sq / n / (32768.0f * 32768.0f), r = sqrtf(p);
+    if (r > l->top) l->top = r;
+    if (r > 0.003f && r > 0.1f * l->top) {          // speech, not the pauses
+        l->pow += p;
+        l->frames++;
+        if (l->frames >= 8) {                       // a sixth of a second heard: there within the first half second,
+            bool first = l->frames < 50;            // then too slowly to hear it move
+            float want = LIVE_LEVEL_TARGET / sqrtf((float)(l->pow / l->frames));
+            if (want < LIVE_LEVEL_LEAST) want = LIVE_LEVEL_LEAST;   // a loud voice comes down (21 Dec: -16 dBFS, 15 % rounded)
+            if (want > LIVE_LEVEL_MOST) want = LIVE_LEVEL_MOST;
+            if (want > l->gain) l->gain = fminf(want, l->gain * (first ? 1.06f : 1.005f));
+            else l->gain = fmaxf(want, l->gain * (first ? 0.94f : 0.99f));
+        }
+    }
+    // the loudest syllables are turned down whole, and come back slowly; only what's left is rounded off. The keychain
+    // doubles it after this: under its own knee
+    const float lim = 0.35f, knee = 0.32f;
+    int top = 0;
+    for (size_t i = 0; i < n; i++) if (abs(x[i]) > top) top = abs(x[i]);
+    float was = l->now, to = fminf(l->gain, was * 1.08f);
+    if (top * to > knee * 32768) to = knee * 32768 / top;
+    l->now = to;
+    for (size_t i = 0; i < n; i++) {
+        float g = was + (to - was) * fminf(1, i / 80.0f);   // over 5 ms: no click
+        float y = x[i] * g / 32768.0f, a = fabsf(y);
+        if (a > knee) {
+            a = knee + (lim - knee) * tanhf((a - knee) / (lim - knee));
+            l->rounded++;
+        }
+        x[i] = (int16_t)(copysignf(a, y) * 32767);
+    }
+    if (r > 0.003f) l->samples += n;
+}
+
+size_t live_ring_put(live_ring_t *q, const int16_t *x, size_t n)
+{
+    uint32_t w = q->w, room = q->cap - (w - __atomic_load_n(&q->r, __ATOMIC_ACQUIRE));
+    if (n > room) { q->lost += n - room; n = room; }
+    for (size_t i = 0; i < n; i++) q->buf[(w + i) & (q->cap - 1)] = x[i];
+    __atomic_store_n(&q->w, w + n, __ATOMIC_RELEASE);
+    return n;
+}
+
+void live_ring_get(live_ring_t *q, int16_t *out, size_t n)
+{
+    uint32_t r = q->r, have = __atomic_load_n(&q->w, __ATOMIC_ACQUIRE) - r;
+    if (!q->playing && have >= q->lead) q->playing = true;
+    if (!q->playing) have = 0;
+    size_t k = have < n ? have : n;
+    for (size_t i = 0; i < k; i++) out[i] = q->buf[(r + i) & (q->cap - 1)];
+    memset(out + k, 0, (n - k) * sizeof(int16_t));
+    if (k < n && q->playing) q->dry++;
+    if (k < n) q->playing = false;   // ran dry: gather a little again before going on
+    __atomic_store_n(&q->r, r + k, __ATOMIC_RELEASE);
+}
+
+live_turn_t live_turn(live_turns_t *s, bool you, int64_t now)
+{
+    if (!you) {
+        if (s->who != 2) s->puffs_at = now;
+        s->who = 2;
+        return LIVE_TURN_MORE;
+    }
+    if (s->who == 2 && now - s->puffs_at < LIVE_LATE_MS) return LIVE_TURN_MORE;
+    bool fresh = s->who == 2, next = s->who == 1 && s->sent && now - s->you_at > LIVE_JOIN_MS;
+    s->who = 1;
+    s->you_at = now;
+    if (fresh || next) s->sent = false;
+    return fresh ? LIVE_TURN_NEW : next ? LIVE_TURN_NEXT : LIVE_TURN_MORE;
+}
+
+bool live_pause(live_turns_t *s, int64_t now)
+{
+    if (s->who != 1 || s->sent || now - s->you_at < LIVE_PAUSE_MS) return false;
+    s->sent = true;
+    return true;
+}
+
+static float early_db(const int16_t *x, size_t n)
+{
+    double sq = 0;
+    for (size_t i = 0; i < n; i++) sq += (double)x[i] * x[i];
+    return sq > 0 ? 10.0f * log10f((float)(sq / n)) - 90.3f : -100.0f;
+}
+
+static bool early_voiced(live_early_t *e, float db)
+{
+    if (db <= -89) return false;               // the canceller is opening: nothing at all
+    if (!e->heard || db < e->floor_db) e->floor_db = db;
+    else e->floor_db += 0.05f;                 // ~1.5 dB a second up
+    bool v = db > -45 || (e->heard && db > e->floor_db + 10);
+    e->heard = true;
+    return v;
+}
+
+size_t live_early(live_early_t *e, const int16_t *x, size_t n, bool up, int16_t *out)
+{
+    bool v = early_voiced(e, early_db(x, n));
+    e->quiet = v ? 0 : e->quiet + n;
+    if (up && !e->n) { memcpy(out, x, n * sizeof(int16_t)); return n; }   // live
+    if (!e->buf || n > e->cap) return 0;
+    if (e->quiet <= LIVE_EARLY_QUIET) {        // speech, or a short pause in it
+        if (e->n + n > e->cap) {               // full: the oldest goes
+            uint32_t k = e->n + n - e->cap;
+            e->r = (e->r + k) % e->cap; e->n -= k; e->lost += k;
+        }
+        for (size_t i = 0; i < n; i++) e->buf[(e->r + e->n + i) % e->cap] = x[i];
+        e->n += n;
+        if (e->n > e->most) e->most = e->n;
+    }
+    if (!up) return 0;
+    size_t k = e->n < n ? e->n : n;
+    for (size_t i = 0; i < k; i++) out[i] = e->buf[(e->r + i) % e->cap];
+    e->r = (e->r + k) % e->cap;
+    e->n -= k;
+    e->behind += n;
+    if (e->behind > LIVE_EARLY_MOST) { e->lost += e->n; e->n = 0; }
+    return k;
+}
+
+void live_hush_start(live_hush_t *h, int64_t now) { *h = (live_hush_t){ .on = true, .loud_at = now }; }
+
+bool live_hush_drop(live_hush_t *h, bool loud, int64_t now)
+{
+    if (!h->on) return false;
+    if (!loud) return true;                    // quiet pieces between words: dropping them is no loss
+    if (now - h->loud_at >= (h->voice >= LIVE_HUSH_VOICE ? LIVE_HUSH_YOU_MS : LIVE_HUSH_MS)) { h->on = false; return false; }
+    h->loud_at = now;
+    return true;
+}

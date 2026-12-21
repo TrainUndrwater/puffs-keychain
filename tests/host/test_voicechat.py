@@ -25,7 +25,8 @@ class Strip(ctypes.Structure):
                 ("pow_sum", ctypes.c_float), ("pow_n", ctypes.c_int), ("floor_db", ctypes.c_float),
                 ("speech_db", ctypes.c_float), ("last", ctypes.c_uint8),
                 ("n", ctypes.c_uint16), ("n_voiced", ctypes.c_uint16), ("n_hi", ctypes.c_uint16), ("n_dot", ctypes.c_uint16),
-                ("sum_lvl", ctypes.c_float), ("sum_db", ctypes.c_float), ("max_db", ctypes.c_float)]
+                ("sum_lvl", ctypes.c_float), ("sum_db", ctypes.c_float), ("max_db", ctypes.c_float),
+                ("who", ctypes.c_uint8), ("other_floor", ctypes.c_float), ("other_speech", ctypes.c_float)]
 
 
 class Fold(ctypes.Structure):
@@ -71,6 +72,39 @@ class Logic(unittest.TestCase):
         lib.vc_bg_mask.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p]
         lib.vc_face_scale.argtypes = [ctypes.c_int, ctypes.c_int]
         lib.vc_frost.argtypes = [ctypes.c_void_p] + [ctypes.c_int] * 7 + [ctypes.c_uint16, ctypes.c_uint8, ctypes.c_void_p]
+
+    def test_the_tests_strip_is_as_big_as_the_real_one(self):
+        # a field added in C but not here: the C code writes past the end and Python crashes somewhere else (21 Dec)
+        import importlib.util
+        d = pathlib.Path(tempfile.mkdtemp())
+        (d / "s.c").write_text('#include <stdio.h>\n#include "voicechat_logic.h"\nint main(void) { printf("%zu", sizeof(vc_strip_t)); }')
+        subprocess.run(["cc", "-I", str(FW), "-o", str(d / "s"), str(d / "s.c")], check=True)
+        real = int(subprocess.run([str(d / "s")], capture_output=True, text=True, check=True).stdout)
+        spec = importlib.util.spec_from_file_location("levels", pathlib.Path(__file__).with_name("test_strip_levels.py"))
+        levels = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(levels)
+        self.assertEqual((ctypes.sizeof(Strip), ctypes.sizeof(levels.Strip)), (real, real))
+
+    def test_in_a_call_you_and_puffs_draw_alike(self):
+        # Puffs' own sound is some 30 dB above yours at the mic: each has its own tracking, so both sit near a third
+        s = Strip()
+        self.lib.vc_strip_reset(ctypes.byref(s), 0)
+        self.lib.vc_strip_who.argtypes = [ctypes.POINTER(Strip), ctypes.c_int]
+        t, seen = 0, {0: [], 1: []}
+        for turn in range(6):
+            who = turn % 2
+            self.lib.vc_strip_who(ctypes.byref(s), who)
+            for i in range(60):
+                loud = (-20 if who else -50) if i % 6 < 4 else -80
+                self.lib.vc_strip_feed_db(ctypes.byref(s), loud)
+                t += 85
+                self.lib.vc_strip_tick(ctypes.byref(s), t)
+                if turn >= 2 and i % 6 == 3 and i > 12:
+                    seen[who].append(s.hist[-1] / 255)
+        for who in (0, 1):
+            mean = sum(seen[who]) / len(seen[who])
+            self.assertTrue(0.2 < mean < 0.6, (who, mean))
+            self.assertLessEqual(max(seen[who]), 0.81)
 
     def strip(self, t0=1000):
         s = Strip()

@@ -102,12 +102,10 @@ class SwipeOurs(Lib):
 class Wiring(unittest.TestCase):
     def test_watch_uses_the_touch_down_point(self):
         w = (FW / "watch.c").read_text()
-        b = body(w, "static void swipe_tick(void)")
-        self.assertIn("lv_indev_add_event_cb(in, touch_down_cb, LV_EVENT_PRESSED, NULL)", b)
-        self.assertIn("p0 = hooked ? s_touch_p0 : p;", b)
-        self.assertIn("ui_drag_begin(&g, p0.y);", b)
-        self.assertIn("watch_swipe_ours(s_view == W_LIST, lv_obj_get_scroll_bottom(s_list), p0.y)", b)
-        self.assertNotIn("p.y >= 360", b)
+        self.assertIn("watch_swipe_ours(true, lv_obj_get_scroll_bottom(s_list), p0.y)", w)   # the list scrolls first
+        t = body((FW / "ui_sheet_pull.c").read_text(), "static void tick(lv_timer_t *t)")
+        self.assertIn("if (!ui_fps_down_point(&s_p0)) s_p0 = p;", t)
+        self.assertIn("ui_drag_begin(&s_g, s_p0.y);", t)
 
     def test_sheets_use_the_quarter_rule(self):
         n = (FW / "nav.c").read_text()
@@ -123,7 +121,7 @@ class Wiring(unittest.TestCase):
         n = (FW / "nav.c").read_text()
         self.assertIn("vp_show(!ui_drag_past_half(s_vp_x, v, PAGE_W), v);", m)
         self.assertIn("int go = ui_drag_release(&s_cd.g, p.x, CARD_W, 12);", w)
-        self.assertIn("bool gone = ui_drag_past_half(-s_sw_y, -v, 466);", w)
+        self.assertIn("2.0f * 466 / s_on->frac), v);", (FW / "ui_sheet_pull.c").read_text())   # Alerts, the camera player, Watching
         self.assertIn("s_pal_go = -ui_drag_release(&g, p.x, PAL_PAGE, PAL_TAP);", n)
         self.assertIn("int go_dir = ui_drag_release(&g, p.y, 466, 0);", n)
 
@@ -212,7 +210,7 @@ class SheetPull(unittest.TestCase):
         n = (FW / "nav.c").read_text()
         self.assertIn("DRAG_SHEET_RESPONSE, DRAG_SHEET_DAMPING);", n)
         self.assertIn("if (v_open > DRAG_SHEET_VMAX) v_open = DRAG_SHEET_VMAX;", n)
-        self.assertIn("drag_sheet_follow(dy, SHEET_D)", n)
+        self.assertIn("drag_sheet_follow(-dy, SHEET_D)", n)   # 20 Dec: both sheets rise from the bottom
 
 
 class TapNotDrag(unittest.TestCase):
@@ -241,7 +239,7 @@ class TapNotDrag(unittest.TestCase):
         i = m.index("void ui_micro_tap(void)")
         tap = m[i:m.index("\n}\n", i)]
         self.assertLess(tap.index("if (tap_was_drag()) return;"), tap.index("tap_now();"))   # the release path; tap_now checks haptic_tap_ok
-        self.assertIn("haptic_tap_ok(", m[m.index("static void tap_now(void)\n{"):])
+        self.assertIn("haptic_tap_ok(", m[m.index("static bool tap_now(void)   // false: the gate said no\n{"):])
         self.assertIn("lv_indev_add_event_cb(in, tap_down_cb, LV_EVENT_PRESSED, NULL);", m)
         self.assertIn("return !drag_is_tap(p.x - s_down.x, p.y - s_down.y);", m)
 
@@ -262,5 +260,5 @@ class TapNotDrag(unittest.TestCase):
         self.assertIn("ui_press_click(r);", n[i:n.index("\n}\n", i)])
         self.assertIn("lv_obj_add_event_cb(r, wake_row_cb, LV_EVENT_CLICKED, NULL);\n    ui_press_click(r);", n)
         self.assertNotIn("ui_press_click", n[n.index("chime_row_cb, LV_EVENT_CLICKED"):][:80])
-        self.assertIn("void ui_press_click(lv_obj_t *o) { lv_obj_add_event_cb(o, press_cb, LV_EVENT_CLICKED, NULL); }",
+        self.assertIn("void ui_press_click(lv_obj_t *o) { lv_obj_add_event_cb(o, press_cb, LV_EVENT_CLICKED | LV_EVENT_PREPROCESS, NULL); }",
                       (FW / "ui_press.c").read_text())

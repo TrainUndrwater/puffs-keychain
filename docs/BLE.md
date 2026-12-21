@@ -13,7 +13,7 @@ especially on battery, would be huge." Branch `feature/ble-nudges` (off dev fe93
 - No link (the Mac out of range, PuffsBar or the bridge not running, Bluetooth off): exactly the old
   rules. The Z's keep Wi-Fi on; the dot checks every 5 minutes. Losing the link checks at once.
 - Unchanged: awake (Wi-Fi on), on the charger (Bluetooth off, Wi-Fi on), quiet hours 9:30 PM to
-  7 AM (Wi-Fi off, no checks; nudges are ignored while resting).
+  7 AM (Wi-Fi off but for an hourly check for the log and a waiting build; nudges are ignored while resting).
 
 ## Keychain (firmware/main/ble.c, rules in ble_logic.c)
 

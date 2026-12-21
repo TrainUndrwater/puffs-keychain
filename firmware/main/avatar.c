@@ -506,7 +506,7 @@ void avatar_rest(int stage)   // display lock held
     // the z's ride on the cover while it's up, and go back under the pal after
     for (int i = 0; i < 3; i++)
         if (s_sleep_z[i]) lv_obj_set_parent(s_sleep_z[i], stage ? s_rest : s_scr);
-    if (stage == 2) fx_reset();   // the dot alone: the z's stop
+    if (stage >= 2) fx_reset();   // the dot alone, or black: the z's stop
     if (s_rest) {
         if (stage) { lv_obj_remove_flag(s_rest, LV_OBJ_FLAG_HIDDEN); lv_obj_move_foreground(s_rest); }
         else lv_obj_add_flag(s_rest, LV_OBJ_FLAG_HIDDEN);
@@ -767,7 +767,7 @@ void avatar_set_mood(mood_t mood)
         break;         // no "z Z" (it read as sleeping while awake, owner 9 Dec)
     case MOOD_SLEEP:   // dozing (the screen is dimmed too): z's drift up and right
         set_eyes_closed(true);
-        if (s_rest_stage == 2) break;   // the green dot alone (PWR): no z's over it
+        if (s_rest_stage >= 2) break;   // the green dot alone (PWR): no z's over it
         z_place();
         for (int i = 0; i < 3; i++) {
             hide(s_sleep_z[i], false);

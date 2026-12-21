@@ -4,6 +4,7 @@ Sonos speakers answers the SOAP calls; no network, made-up rooms and playlists."
 import html
 import json
 import re
+import struct
 import sys
 import tempfile
 import unittest
@@ -1238,6 +1239,63 @@ class ArtLog(Base):
     def test_logged(self):
         b = (Path(ps.__file__).parent / "puffs_bridge.py").read_text()
         self.assertIn('log(f"art: {aid or \'(a link)\'} size {s} -> "', b)
+
+
+class ArtJpeg(Base):
+    """20 Dec 4:35 PM: covers as JPEGs, and a song's link the bridge has only seen in its own polls."""
+    def test_jpeg_side_in_eights_and_smaller(self):
+        aid = self.s.art_id("http://10.9.9.11:1400/getaa?j=1")
+        for size, side in (("92", 96), ("176", 176)):
+            j = self.s.art(aid, size, jpg=True)
+            i = j.index(b"\xff\xc0")                       # baseline, what the keychain decodes
+            self.assertEqual(struct.unpack(">HH", j[i + 5:i + 9]), (side, side))
+            self.assertLess(len(j), int(size) ** 2)        # under half the raw pixels
+            self.assertEqual(len(self.s.art(aid, size)), int(size) ** 2 * 2)   # an older keychain: raw as before
+
+    def test_colours_and_way_up(self):
+        n = 92
+        px = [(250, 10, 10) if y < 46 else (10, 10, 250) for y in range(n) for x in range(n)]
+        w, h, out = ps.read_bmp(ps.sips_bmp(ps.sips_jpeg(px, n), 96))
+        self.assertGreater(out[10 * w + 10][0], 200)       # red on top
+        self.assertGreater(out[90 * w + 10][2], 200)       # blue below
+
+    def test_no_jpeg_then_raw(self):
+        aid = self.s.art_id("http://10.9.9.11:1400/getaa?j=2")
+        real = ps.sips_jpeg
+        ps.sips_jpeg = lambda px, n: (_ for _ in ()).throw(ps.SonosError("no"))
+        try:
+            self.assertEqual(len(self.s.art(aid, "92", jpg=True)), 92 * 92 * 2)
+        finally:
+            ps.sips_jpeg = real
+
+    def test_unseen_link_asks_the_speakers(self):
+        """20 Dec: 452 of 897 covers refused: nobody asked the speakers. A long Sonos Radio link, end to end."""
+        u = "http://203.0.113.5/getaa?" + "&".join(f"k{i}={'v' * 20}" for i in range(16))
+        self.assertGreater(len(u), 320)
+        asked = []
+        def poll(c):
+            asked.append(c["coord"])
+            self.s.live[c["coord"]] = {"art": u.replace("&", "&amp;")}
+            return self.s.live[c["coord"]]
+        self.s.topology()
+        real, self.s.poll = self.s.poll, poll
+        try:
+            aid = self.s.art_for_url(u)
+            self.assertTrue(aid)
+            self.assertEqual(len(asked), 1)                    # stops at the match
+            self.assertTrue(self.s.art(aid, "176", jpg=True))  # and the cover comes back
+            self.assertEqual(self.s.art_for_url(u + "9"), "")  # still only the exact links they give
+            self.assertEqual(self.s.art_for_url("https://evil.example/a.jpg"), "")
+            self.assertEqual(len(asked), 1)                    # not asked again at once
+        finally:
+            self.s.poll = real
+
+    def test_link_seen_only_in_a_poll(self):
+        u = "https://sonosradio.example.net/a?x=1&y=2"
+        self.assertEqual(self.s.art_for_url(u), "")        # never a link the speakers didn't give
+        self.s.live["RINCON_X"] = {"art": u.replace("&", "&amp;")}
+        self.assertTrue(self.s.art_for_url(u))
+        self.assertEqual(self.s.art_for_url(u + "9"), "")
 
 
 class ArtIdsKept(Base):

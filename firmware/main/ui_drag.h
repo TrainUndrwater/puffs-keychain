@@ -68,3 +68,18 @@ void ui_page_follow_hand_up(lv_obj_t *o);
 // strip; a press on the strip goes up to the panel, whose own drag closes it, as before.
 #define UI_CLOSE_STRIP_Y (466 - CLOSE_EDGE_PX)   // just the edge band (19 Dec 3:39 PM): above it the list scrolls
 lv_obj_t *ui_close_strip(lv_obj_t *panel);
+// A control that takes up-and-down drags itself (the Haptics feel pad): a pull down that starts on it never closes
+// its app (nav.c pull_down_tick)
+#define UI_DRAG_OWN_VERTICAL LV_OBJ_FLAG_USER_3
+
+// The grab bar: the ONE bar on every bottom sheet (an app, Messages, the drawer, Watching), at its top. The drawer's
+// own larger, whiter bar's look and place (owner 20 Dec 4:25 PM: two bars there, "I like the larger whiter version";
+// no sheet draws one of its own, and none sits at a bottom edge any more). Made once per sheet, moves with it, floats
+// over a scrolling list, takes no touches (the sheet's pull has them). Cheap on every open: one pass over the children.
+#define UI_SHEET_GRAB_W   120
+#define UI_SHEET_GRAB_H   6
+#define UI_SHEET_GRAB_Y   48       // under the status pill (16..46)
+#define UI_SHEET_GRAB_BOTTOM (466 - UI_SHEET_GRAB_Y - UI_SHEET_GRAB_H)   // 412: a top sheet's (Alerts, the camera player), the same bar mirrored (owner 20 Dec 6:16 PM)
+#define UI_SHEET_GRAB_Y_TOP 12     // Sonos: its room chip sits where the pill would (26..62)
+#define UI_SHEET_GRAB_RGB 0xA8A8AD
+void ui_sheet_grabber(lv_obj_t *sheet, int y);   // y < 0: none

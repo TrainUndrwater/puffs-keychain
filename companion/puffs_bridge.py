@@ -53,13 +53,15 @@ import puffs_sonos  # noqa: E402  (the Music app: Sonos on the home network)
 import puffs_helpers  # noqa: E402  (voice servers and camera helper, each in its own sandbox)
 import puffs_ota_relay  # noqa: E402  (flashing over Wi-Fi for tools on this Mac)
 import puffs_ble  # noqa: E402  (Bluetooth nudges a resting keychain, carried by PuffsBar)
+import puffs_live_link  # noqa: E402  (live voice on the keychain; off unless live_voice is set)
 from puffs_sync import log  # noqa: E402
 
 BRIDGE_DEFAULTS = {
     "bridge_port": 8765,
     "away_key": "",                # 32+ chars: turns on the away port for Tailscale Funnel (docs/AWAY.md)
     "away_port": 8767,             # listens on 127.0.0.1 only (8766 is Kokoro, 8768 Chatterbox)
-    "brain": "api",                # "api" (straight to Claude), "claude-code" (can edit files), or "command"
+    "brain": "api",                # "api" (Claude), "openai" (experimental), "claude-code", or "command"
+    "openai_personal_context": False,  # only enable for a private test: Puffs may be used by children
     "claude_bin": "claude",
     "claude_tools": "Read(./**),Write(./**),Edit(./**),Glob,Grep",   # vault only
     "api_model": "claude-sonnet-5-5",   # talk brain: Sonnet for speed (owner, 9 Dec)
@@ -92,10 +94,19 @@ BRIDGE_DEFAULTS = {
     "sonos_room": "",
     "sonos_event_port": 0,         # 0: any free port, for the speakers' "now playing" events
     # most paid things a day (puffs_budget.py; 0 = no limit): voice asks, Mac jobs, web-watch checks
+    "live_voice": False,   # live voice on the keychain (puffs_live_link.py); needs the OpenAI voice key
+    "voice_monthly_usd": 15,
+    "voice_brain": "openai",   # who looks things up in live voice; "claude" also works
+    "gpt_pictures": False,     # may GPT see camera pictures, when it is the one chosen? Until then Claude looks at them
+    # OpenAI can keep what it is sent for 30 days; on only once zero data retention is approved (owner, 21 Dec)
+    "voice_personal": False,   # live voice may use the notes, lists, memories and the recent talk; needed for the next two
+    "voice_private": False,   # live voice may use mail and the calendar
+    "voice_cameras": False,   # live voice may hear what the cameras and alerts said, names included
     "home_link": "both",   # "sealed": the plain token works from this Mac only (after the keychain is flashed)
     "daily_limits": {"asks": 400, "jobs": 2, "web_checks": 8},
     "watch_model": "claude-haiku-5-5",   # the mail and to-do sort (owner, 18 Dec: cheaper, to fit $5 a month)
-    "monthly_usd": 5,   # estimated Claude spend a month; asks stop there, jobs and web watches at 60% of it
+    "monthly_usd": 5,   # Claude only; background jobs and watches stop at 60%
+    "openai_monthly_usd": 15,  # independent estimated API-equivalent ChatGPT plan usage
     **puffs_tools.TOOL_DEFAULTS,
 }
 SAMPLE_RATE = 16000
@@ -862,6 +873,9 @@ class Brain:
         self.last = 0.0
         self.session_id = None          # claude-code
         self.history: list[dict] = []   # api
+        self.openai_history: list[tuple[str, str]] = []
+        self.unsaid: list[tuple[str, str]] = []   # claude-code: turns answered without it, told at the next one
+        self.last_about: dict | None = None   # the camera video you last talked about (follow_up)
 
     def _fresh(self) -> bool:
         return time.time() - self.last > self.cfg["memory_minutes"] * 60
@@ -874,11 +888,42 @@ class Brain:
         so "and tomorrow?" next still knows what was asked."""
         if self._fresh():
             self.session_id, self.history = None, []
+            self.openai_history = []
         self.last = time.time()
+        if self.cfg.get("brain") == "openai":
+            self.openai_history = (self.openai_history + [(question[:2000], answer[:2000])])[-6:]
+            return
+        if self.cfg.get("brain") != "api":
+            self.unsaid = (self.unsaid + [(question[:400], answer[:400])])[-4:]
+            return
         if self.history and self.history[-1].get("role") == "user":
             return   # never two user turns in a row
         self.history.append({"role": "user", "content": question})
         self.history.append({"role": "assistant", "content": [{"type": "text", "text": answer}]})
+
+    # "No, that was ...": the start of a sentence that puts right, or adds to, what was just said about a video
+    FIXES = re.compile(r"^\W*(no|nope|nah|not|actually|sorry|wait|i (said|meant)|that('?s| is| was)|this (is|was)|"
+                       r"it('?s| is| was)|he('?s| is| was)|she('?s| is| was)|they('?re| are| were))\b", re.I)
+
+    def talked_about(self, eid: str, said: str) -> None:
+        self.last_about = {"id": eid, "said": said, "at": time.time(), "turns": 0}
+
+    def follow_up(self, text: str) -> dict | None:
+        """The camera video this turn still belongs to, though it doesn't say so: spoken within a few turns
+        of Tell Puffs and worded as a correction (owner, 20 Dec 6:57 PM: "no, that was my wife")."""
+        a = self.last_about
+        if not a:
+            return None
+        a["turns"] += 1
+        if a["turns"] > 3 or time.time() - a["at"] > self.cfg["memory_minutes"] * 60:
+            self.last_about = None
+            return None
+        return a if self.FIXES.match(text) else None
+
+    def ask_budget(self):
+        if self.cfg.get("brain") == "openai":
+            return getattr(self, "openai_budget", None)
+        return getattr(self, "budget", None)
 
     def ask_stream(self, text: str):
         """Yields ("result", {state, show, done}) once, and ("say", sentence)
@@ -887,8 +932,9 @@ class Brain:
         talking, so the critter can open its laptop until the answer comes."""
         if self._fresh():
             self.session_id, self.history = None, []
+            self.openai_history = []
         self.last = time.time()
-        budget = getattr(self, "budget", None)   # the day's ceiling (puffs_budget; audit, 18 Dec)
+        budget = self.ask_budget()   # provider-specific day and month limits
         if budget is not None and not budget.take("asks"):
             import puffs_budget
             yield "result", {"state": "idle", "show": "Done for today", "done": True, "tone": "calm"}
@@ -897,6 +943,12 @@ class Brain:
         if self.cfg["brain"] == "api":
             yield from self._api_stream(text)
             return
+        if self.cfg["brain"] == "openai":
+            yield from self._openai_stream(text)
+            return
+        if self.unsaid:   # what was said meanwhile without Claude
+            text = "(Just before this: " + " ".join(f'They said "{q}", you said "{a}".' for q, a in self.unsaid) + ") " + text
+            self.unsaid = []
         if self.cfg["brain"] == "claude-code":
             answer = yield from self._claude_code_stream(text)
         else:
@@ -906,6 +958,42 @@ class Brain:
         yield "result", {"state": "idle", "show": short_line(first), "done": True}
         for sentence in sentences:
             yield "say", sentence
+
+    def _openai_stream(self, text: str):
+        import puffs_openai_brain
+        t0 = time.time()
+        st = {"deadline": t0 + self.ANSWER_BUDGET, "said": False, "t0": t0}
+        answer, pending = [], ""
+        try:
+            def work():
+                yield from puffs_openai_brain.stream(self.cfg, text, self.openai_history[:], VOICE_STYLE,
+                                                     self.context(), self.ask_budget())
+            for delta in self._timed(work, st, "OpenAI"):
+                pending += delta
+                sentences, pending = take_sentences(pending, 24, PAIR_LEN)
+                for sentence in sentences:
+                    if not st["said"]:
+                        st["said"] = True
+                        yield "result", {"state": "idle", "show": short_line(sentence), "done": True}
+                    answer.append(sentence)
+                    yield "say", sentence
+            if pending.strip():
+                sentence = pending.strip()
+                if not st["said"]:
+                    st["said"] = True
+                    yield "result", {"state": "idle", "show": short_line(sentence), "done": True}
+                answer.append(sentence)
+                yield "say", sentence
+            if not answer:
+                raise RuntimeError("Empty OpenAI response")
+            self.openai_history = (self.openai_history + [(text[:2000], " ".join(answer)[:2000])])[-6:]
+        except Exception as e:
+            # No automatic cross-provider fallback or secret-bearing errors.
+            log(f"OpenAI ask did not complete ({type(e).__name__})")
+            message = "Sorry, that took too long. Try again?" if isinstance(e, TookTooLong) else "Sorry, OpenAI couldn't finish that question."
+            if not st["said"]:
+                yield "result", {"state": "idle", "show": short_line(message), "done": True}
+            yield "say", message
 
     def _answer(self, text: str) -> str:
         kind = self.cfg["brain"]
@@ -1009,12 +1097,12 @@ class Brain:
                      # the last round must answer with what it found (no more tools)
 
     def _api_stream(self, text: str):
-        import anthropic  # pip3 install anthropic
+        import puffs_llm
 
         # a stalled answer gives up after 40 s of silence instead of the SDK's 10
         # minutes: "How old is my daughter?" hung with the API connection open and
         # nothing arriving, and the keychain showed "Empty reply" (10 Dec)
-        client = anthropic.Anthropic(timeout=40.0, max_retries=1)
+        client = puffs_llm.client(timeout=40.0, max_retries=1)
         self._drop_old_thinking()
         # "Yes" / "try again" after a timeout retries THAT request (owner, 10 Dec:
         # the timed-out mail ask was dropped from the history, so "yes, try
@@ -1260,9 +1348,9 @@ class Brain:
         yield "say", "Sorry, that took too many steps. Try asking a simpler way."
 
     def _api(self, text: str) -> str:
-        import anthropic  # pip3 install anthropic
+        import puffs_llm
 
-        client = anthropic.Anthropic(timeout=40.0, max_retries=1)
+        client = puffs_llm.client(timeout=40.0, max_retries=1)
         self.history.append({"role": "user", "content": text})
         resp = client.beta.messages.create(
             model=self.cfg["api_model"],
@@ -1640,10 +1728,11 @@ def log_exchange(cfg: dict, question: str, answer: str) -> None:
     if not path.exists():
         path.write_text(f"---\ntype: puffs-conversation\ndate: {now:%Y-%m-%d}\n"
                         f"source: puffs-keychain\ncanonical: false   # casual chat, often the kids: not facts\n"
-                        f"tags: [puffs, claude]\n---\n# Talks with Claude, {now:%A, %B} {now.day}\n",
+                        f"tags: [puffs]\n---\n# Puffs conversations, {now:%A, %B} {now.day}\n",
                         encoding="utf-8")
     with open(path, "a", encoding="utf-8") as f:
-        f.write(f"\n**{puffs_sync.fmt_time(now)}, you:** {question}\n\n**Claude:** {answer}\n")
+        provider = "OpenAI" if "openai" in (cfg.get("brain"), cfg.get("said_by")) or cfg.get("provider") == "gpt" else "Claude"
+        f.write(f"\n**{puffs_sync.fmt_time(now)}, you:** {question}\n\n**{provider}:** {answer}\n")
 
 
 # ------------------------------------------------------------------ Mac jobs
@@ -1805,6 +1894,12 @@ class LiveCaption:
 
 # ------------------------------------------------------------------ server
 
+def switch_state(brain) -> dict | None:
+    """Which company's model Puffs runs on, and whether GPT can be picked, for the Mac app and the keychain."""
+    s = getattr(brain, "switch", None)
+    return s.state() if s else None
+
+
 def features(cfg: dict, watcher=None, sonos=None, cameras=None) -> dict:
     """What this running bridge has switched on, for the Mac app (18 Dec). Cheap:
     no network calls, only what the bridge already holds."""
@@ -1815,13 +1910,13 @@ def features(cfg: dict, watcher=None, sonos=None, cameras=None) -> dict:
     return {"cameras": cam,
             "watch": watcher is not None,
             "sonos": {"rooms": len(getattr(sonos, "zones", None) or [])} if sonos is not None else None,
-            "long_jobs": bool(cfg.get("long_jobs", True)) and cfg.get("brain") == "api" and bool(cfg.get("tools")),
+            "long_jobs": bool(cfg.get("long_jobs", True)) and cfg.get("brain") in ("api", "openai") and bool(cfg.get("tools")),
             "away": bool(cfg.get("away_key")) and bool(cfg.get("away", True)),
-            "tts": cfg.get("tts", "say")}
+            "tts": cfg.get("tts", "say"), "brain": cfg.get("brain", "api")}
 
 
 def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Weather | None = None,
-                 live: LiveCaption | None = None, watcher=None, sonos=None, cameras=None):
+                 live: LiveCaption | None = None, watcher=None, sonos=None, cameras=None, live_link=None):
     lock = threading.Lock()   # one question at a time
     jobs = jobs or Jobs()
     live = live or LiveCaption(cfg)
@@ -1867,9 +1962,16 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if path == "/health" and self.client_address[0] in ("127.0.0.1", "::1"):   # bridge.sh, the single-instance check
                 return self._reply(200, json.dumps({"ok": True, "pid": os.getpid(),
                                                     "up_s": round(time.time() - STARTED),
-                                                    "month_usd": spent_this_month(),
+                                                    "month_usd": ([brain.ask_budget().spent(), brain.ask_budget().monthly_usd]
+                                                                  if brain.ask_budget() else None),
+                                                    "provider_month_usd": {name: [ledger.spent(), ledger.monthly_usd]
+                                                        for name, ledger in (("claude", getattr(brain, "budget", None)),
+                                                                             ("openai", getattr(brain, "openai_budget", None)))
+                                                        if ledger is not None},
                                                     "build": build_line(),
                                                     "keychain_s": round(time.time() - _board_seen) if _board_seen else -1,
+                                                    "model": switch_state(brain),
+                                                    "live": live_link.can if live_link else None,   # may a live call be about a video or an alert?
                                                     "features": features(cfg, watcher, sonos, cameras)}).encode(),
                                    "application/json")
             if path not in ("/status", "/partial", "/voices", "/watch", "/watch/say", "/ota/image") + MUSIC_GET + CAMERA_GET:
@@ -1892,7 +1994,9 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 sid = urllib.parse.parse_qs(query).get("s", [""])[0]
                 return self._reply(200, tail_caption(device_text(live.text(sid))).encode())
             def build() -> dict:
-                extras = {"suggestion": device_text(todays_suggestion(cfg))}
+                extras = {"suggestion": device_text(todays_suggestion(cfg)),
+                          "model": "gpt" if cfg.get("provider") == "gpt" else "claude",   # the main switch
+                          "live": live_link.can if live_link else None}   # what a live call may be about (Tell Puffs)
                 if puffs_ota_relay.offer():   # a staged build for the keychain to fetch (it can't be sent to it)
                     extras["ota"] = puffs_ota_relay.offer()
                 if cameras is not None:   # the newest camera event, fresh: the Mac's poke can't reach the keychain
@@ -1924,6 +2028,16 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 code, body = puffs_ota_relay.stage(self.client_address[0], self.path, self.headers, self.rfile, cfg["token"])
                 log(f"ota relay: {code}" + (f", {body['bytes'] // 1024} KB staged for the keychain" if "bytes" in body else ""))
                 return self._reply(code, json.dumps(body).encode(), "application/json")
+            if self.path.partition("?")[0] == "/model":   # the main switch: the Mac app and the keychain
+                if not self._authorized():        # on this Mac too: a web page could post here otherwise
+                    return self._reply(401, b"bad token")
+                which = {"claude": "api", "gpt": "openai"}.get(
+                    (urllib.parse.parse_qs(self.path.partition("?")[2]).get("use") or [""])[0])
+                switch = getattr(brain, "switch", None)
+                if not switch or not which:
+                    return self._reply(400, b"use must be claude or gpt")
+                say = switch.choose(which)
+                return self._reply(200, json.dumps({**switch_state(brain), "say": say}).encode(), "application/json")
             if self.path == "/test/mock" and self.client_address[0] in ("127.0.0.1", "::1"):
                 try:
                     req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0) or 0)) or b"{}")
@@ -1965,6 +2079,19 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 r = puffs_ota_relay._reports[-1] if code == 200 and puffs_ota_relay._reports else {}
                 log(f"ota: keychain {r.get('state', '?')}" + (f" ({r['why']})" if r.get("why") else ""))
                 return self._reply(code, data, "application/json")
+            if self.path.partition("?")[0] == "/live/call":
+                return self._live_call(urllib.parse.parse_qs(self.path.partition("?")[2]))
+            if self.path.partition("?")[0] == "/live/hello":   # a GPT voice says hello, for Settings (16 kHz PCM, made once)
+                if not self._authorized():
+                    return self._reply(401, b"bad token")
+                if live_link is None:
+                    return self._reply(404, b"live voice is off")
+                try:
+                    pcm = live_link.hello((urllib.parse.parse_qs(self.path.partition("?")[2]).get("voice") or [""])[0])
+                except (puffs_live_link.puffs_live.LiveError, OSError) as e:
+                    log(f"live voice: no hello ({e if isinstance(e, puffs_live_link.puffs_live.LiveError) else type(e).__name__})")
+                    pcm = b""
+                return self._reply(200, pcm, "application/octet-stream")
             if self.path.startswith("/watch/"):
                 if not self._authorized():
                     return self._reply(401, b"bad token")
@@ -2043,7 +2170,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     s = arg("s") or "140"
                     u = (q.get("u") or [""])[0][:1024]   # the keychain's direct mode: the speaker's own link
                     aid = sonos.art_for_url(u) if u else arg("id")
-                    data = sonos.art(aid, s) if aid else None
+                    data = sonos.art(aid, s, jpg=arg("f") == "jpg") if aid else None
                     log(f"art: {aid or '(a link)'} size {s} -> " + (f"{len(data)} bytes" if data else
                         f"none ({puffs_sonos.art_why(sonos, aid, s, bool(u))})"))   # 16 Dec: is the keychain asking?
                     if not data:
@@ -2303,6 +2430,34 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             return {"id": d["id"], "to": device_text(d["to"]) or "", "subject": device_text(d["subject"]) or "",
                     "body": (device_text(d["body"]) or "")[:2400], "changed": d.get("changed", []), "where": where}
 
+        def _live_call(self, q: dict):   # live voice: the keychain's call is set up here (puffs_live_link.py)
+            if not self._authorized():
+                self.close_connection = True
+                return self._reply(401, b"bad token")
+            n = content_length(self.headers, puffs_live_link.MOST_SDP)
+            offer = self.rfile.read(n) if n and n > 0 else b""
+            if live_link is None:
+                return self._reply(404, b"live voice is off")
+            if not offer.startswith(b"v=0"):
+                self.close_connection = True
+                return self._reply(400, b"no offer")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-puffs-frames")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+
+            def send(kind: bytes, payload: bytes) -> bool:
+                self._chunk(kind + len(payload).to_bytes(3, "little") + payload)
+                return not getattr(self, "_gone", False)
+            live_link.call(offer.decode("utf-8", "replace"), (q.get("voice") or [""])[0], send,
+                           (q.get("about") or [""])[0][:80])
+            try:
+                self.wfile.write(b"0\r\n\r\n")
+            except OSError:
+                pass
+
         def _read_body(self, on_chunk=None) -> bytes | None:
             """The keychain streams the question while you hold BOOT (chunked
             upload); a plain Content-Length body works too."""
@@ -2430,6 +2585,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             spoken, first, result, tone = [], True, None, None
             shown_all = []
             music_card = None
+            quick, kept = None, question   # answered here without Claude; how the turn is kept for the next ones
             if getattr(brain, "tools", None):
                 brain.tools.last_proposal = None
                 brain.tools.saved_now = []
@@ -2448,17 +2604,36 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     said = f"{question} (tapped under the alert {about})" if typed and about else question
                     if about and not typed and watcher:   # asked by voice about one alert: that alert is the context
                         said = f"{question} {watcher.about_alert(about)}"
+                    if about and cameras is not None and cameras.knows(about):
+                        kept = f"{question} {cameras.about(about)}"
+                        if not typed:   # what the video showed, and that they're looking at it
+                            said = f"{said.strip()} {cameras.asking(about)}"
+                    elif about and watcher:
+                        kept = f"{question} (about the alert: {watcher.about_alert(about)[:160]})"
                     quick = watcher.tap(about, question) if typed and about and watcher else None
                     if not quick and about and not typed and cameras is not None and cameras.knows(about):
                         quick = cameras.teach(about, question)   # Tell Puffs: "that's the mail truck" (18 Dec)
+                        brain.talked_about(about, question)
+                    elif not about and not typed and question and cameras is not None:
+                        was = brain.follow_up(question)   # "no, that was ...": still about that video
+                        if was and cameras.knows(was["id"]):
+                            quick = cameras.teach(was["id"], question, fix=was["said"])
+                            kept = f"{question} {cameras.about(was['id'])}"
+                            said = f"{question} {cameras.asking(was['id'])}"
+                            if quick:
+                                brain.talked_about(was["id"], question)
+                                log("tell puffs: a follow-up on the same video")
                     if place_w:   # the named town's forecast, so Claude can answer at once (no lookup)
                         said += f" (Weather there from Open-Meteo: {place_w['claude']})"
+                    switch = getattr(brain, "switch", None)   # "switch to ChatGPT", "which model is this?" (owner, 21 Dec)
+                    switched = switch.said(question) if switch and question and not quick and not about else None
+                    quick = quick or switched
                     fast = puffs_sonos.fast_command(question) if sonos is not None and sonos.zones and not about else None
                     if fast and not quick:   # "pause", "next", "louder": the speakers, no Claude
                         quick, music_card = music_now(sonos, fast)
                         log(f"music (no Claude): {question} -> {quick}")
                     if quick:   # Skip, Snooze, Done, Got it, Stop watching: done here, no brain (owner, 11 Dec 8:13)
-                        if not fast:
+                        if not fast and not switched:
                             log(f"alert {about}: {question} -> {quick}")
                         parts = iter([("say", quick)])
                     elif narr and weather_plain(question):   # the card and today's line answer it: no Claude
@@ -2568,9 +2743,12 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             answer = " ".join(spoken)
             if narr and weather_plain(question) and not test_mock_mode() and not getattr(self, "_silent", False):
                 brain.note_exchange(question, answer)
+            elif quick and not test_mock_mode():   # Tell Puffs, a tapped alert, music: said without Claude, but part of the talk
+                brain.note_exchange(kept, answer)
             on_screen = "".join(x if x.startswith("\n") or i == 0 else " " + x for i, x in enumerate(shown_all)).strip()
             self._frame(b"Z", (device_text(on_screen or answer) or "")[:300].encode())   # for the chat screen
-            log(f"claude: {answer}  ({time.time() - t0:.1f}s)")
+            provider = "gpt" if cfg.get("brain") == "openai" or cfg.get("provider") == "gpt" else "claude"
+            log(f"{provider}: {answer}  ({time.time() - t0:.1f}s)")
             puffs_sync.set_context(answer)   # the next ask is transcribed knowing what was just said
             if question and not TEST_ONLY:   # the test bridge keeps nothing
                 log_exchange(cfg, question, answer)
@@ -2668,7 +2846,7 @@ def main(argv=None) -> int:
         return run_main(argv[1:])
     p = argparse.ArgumentParser(description="Talk to Claude through the Puffs keychain.")
     p.add_argument("--config", default=str(puffs_sync.CONFIG_PATH))
-    p.add_argument("--brain", choices=["claude-code", "api", "command"])
+    p.add_argument("--brain", choices=["claude-code", "api", "openai", "command"])
     p.add_argument("--port", type=int, dest="bridge_port")
     p.add_argument("--test", action="store_true",
                    help="a test bridge for tests/device: canned replies (POST /test/mock picks them), "
@@ -2702,6 +2880,13 @@ def main(argv=None) -> int:
             import anthropic  # noqa: F401
         except ImportError:
             problems.append("Claude API library missing: run  pip3 install anthropic")
+    if cfg["brain"] == "openai" and not TEST_ONLY:
+        import puffs_chatgpt_auth
+        if not puffs_chatgpt_auth.configured():
+            problems.append("Puffs ChatGPT authorization not configured; run puffs_chatgpt_auth.py sign-in")
+        if (cfg.get("cameras") or {}).get("enabled"):
+            log("OpenAI experiment: Claude-backed cameras disabled until migrated")
+            cfg["cameras"] = {**cfg["cameras"], "enabled": False}
     if cfg["brain"] == "claude-code" and not shutil.which(cfg["claude_bin"]):
         problems.append("Claude Code not found: install it from https://claude.com/claude-code")
     if cfg["tts"] in ("kokoro", "chatterbox"):
@@ -2774,11 +2959,24 @@ def main(argv=None) -> int:
     faulthandler.register(signal.SIGUSR1, file=open(Path("~/Library/Logs/puffs-bridge.log").expanduser(), "a"),
                           all_threads=True)
     brain = Brain(cfg, weather.for_claude, tools)
+    if not TEST_ONLY:   # after the tools and watches are set up for Claude: only talking is switched
+        import puffs_live
+        import puffs_llm
+        import puffs_model_switch
+        try:
+            puffs_llm.use(cfg, puffs_live.ledger(cfg, log))
+        except puffs_live.LiveError as e:     # no count of the month, no GPT
+            log(f"model: GPT can't be chosen. {e}")
+            puffs_llm.use(cfg)
+        brain.switch = puffs_model_switch.ModelSwitch(
+            cfg, brain, {"openai": lambda: puffs_llm.ready(cfg)}, log=log)
     if not TEST_ONLY:   # one counter for the day, shared by asks, Mac jobs and web watches
         import puffs_budget
         budget = puffs_budget.Daily(cfg.get("daily_limits"), log=log, monthly_usd=cfg.get("monthly_usd"))
         puffs_budget.ACTIVE = budget
         brain.budget = budget
+        brain.openai_budget = puffs_budget.Daily(cfg.get("daily_limits"), path=puffs_budget.OPENAI_USE_FILE,
+                                                 log=log, monthly_usd=cfg.get("openai_monthly_usd", 15))
         if watcher:
             watcher.budget = budget
         if tools and getattr(tools, "jobs", None):
@@ -2786,7 +2984,11 @@ def main(argv=None) -> int:
         log("daily limits: " + ", ".join(f"{k} {v or 'no limit'}" for k, v in budget.limits.items()) +
             f"; this month about ${budget.spent():.2f} of ${budget.monthly_usd:.2f}")
     import puffs_away
-    plain_handler = make_handler(cfg, brain, jobs, weather, watcher=watcher, sonos=sonos, cameras=cameras)
+    live_link = None if TEST_ONLY else puffs_live_link.start(
+        cfg, tools, weather, log, brain=brain, cameras=cameras, watcher=watcher,
+        log_exchange=lambda q, a: log_exchange({**cfg, "said_by": "openai"}, q, a), weather_ask=weather_ask, device_text=device_text)
+    plain_handler = make_handler(cfg, brain, jobs, weather, watcher=watcher, sonos=sonos, cameras=cameras,
+                                 live_link=live_link)
     try:   # the keychain signs and seals what it sends at home too (audit fix 1)
         srv = HomeOnlyServer((cfg.get("bind_host") or "0.0.0.0", cfg["bridge_port"]),
                              puffs_away.start_home(cfg, plain_handler, remember_board_ip,

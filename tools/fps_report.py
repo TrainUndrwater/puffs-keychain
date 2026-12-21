@@ -14,8 +14,12 @@ rose 9% or more (a speed-up that held in real use).
 
     tools/fps_report.py                     # ~/Documents/Puffs/Logs/puffs-battery.log
     tools/fps_report.py LOG [LOG...]
+Since 20 Dec it also says how the vibration did (owner, 7:43 PM: watch the haptic logs as well as fps): per build, the
+minutes' "buzz:" counts and every "buzz cut short / slow / fault" line.
+
     tools/fps_report.py --brief             # only the flags and the slowest screens (preflash prints this)
 """
+import json
 import re
 import statistics
 import sys
@@ -25,6 +29,9 @@ DEFAULT = Path.home() / "Documents" / "Puffs" / "Logs" / "puffs-battery.log"
 FPS = re.compile(r"^(\S+ \S+) \+\d+s (.+?): ([0-9.]+) fps\b")
 BUILD = re.compile(r"ota: new build ([0-9a-f]{7,})|\bboot \(wake reason -?\d+\) build ([0-9a-f]{7,})")
 SETTLE = re.compile(r"\bsettle ([0-9.]+) fps\b")
+BUZZ = re.compile(r"\bbuzz: (\d+) named, (\d+) cut, (\d+) slow, (\d+) fault, (\d+) skipped, (\d+) dropped, tap (\d+)-(\d+) ms, str (\d+)")
+TAPS = re.compile(r"\btick .*\btaps (\d+)")
+ODD = re.compile(r"^(\S+ \S+) \+\d+s (buzz (?:cut short|slow|fault): .+)")
 CHANGE = 0.09
 MIN_N = 3   # a change needs this many timings on each side (one open is noise)
 
@@ -51,6 +58,111 @@ def parse(lines, last=None):
                 if last is not None:
                     last[name] = (m.group(1)[:16], build)
     return seen, order
+
+
+def buzzes(lines):
+    """Per build, in order: {build: {named, cut, slow, fault, skipped, dropped, taps, tap: [min, max], str: set, odd: [line]}}"""
+    build, out = "before", {}
+    for ln in lines:
+        m = BUILD.search(ln)
+        if m:
+            build = (m.group(1) or m.group(2))[:7]
+            continue
+        b, t, o = BUZZ.search(ln), TAPS.search(ln), ODD.match(ln)
+        if not (b or t or o):
+            continue
+        d = out.setdefault(build, dict.fromkeys(("named", "cut", "slow", "fault", "skipped", "dropped", "taps"), 0)
+                           | {"tap": [], "str": set(), "odd": []})
+        if t:
+            d["taps"] += int(t.group(1))
+        if o:
+            d["odd"].append(f"{o.group(1)[5:]} {o.group(2)}")
+        if b:
+            v = [int(x) for x in b.groups()]
+            for k, n in zip(("named", "cut", "slow", "fault", "skipped", "dropped"), v):
+                d[k] += n
+            if v[7]:
+                d["tap"] = [min(d["tap"] + [v[6]]), max(d["tap"] + [v[7]])]
+            d["str"].add(v[8])
+    return out
+
+
+def buzz_report(lines, brief=False):
+    got = buzzes(lines)
+    if not got:
+        return "vibration: nothing in the log yet"
+    build, d = list(got.items())[-1]
+    bad = d["cut"] + d["slow"] + d["fault"] + d["dropped"]
+    took = f", a tap's buzz {d['tap'][0]}-{d['tap'][1]} ms" if d["tap"] else ""
+    s = [f"vibration on {build}: {'CHECK' if bad else 'fine'}: {d['taps']} taps and ticks, {d['named']} others; {d['cut']} cut short, "
+         f"{d['slow']} slow, {d['fault']} faults, {d['dropped']} dropped, {d['skipped']} taps held back{took}"
+         + (f", strength {'/'.join(map(str, sorted(d['str'])))}" if d["str"] else "")]
+    return "\n".join(s + [f"  {o}" for o in d["odd"][-(3 if brief else 20):]])
+
+
+LIVE = re.compile(r"^(\S+ \S+) \+\d+s live (call|end|mem): (.+)")
+LIVE_LOW_KB = 15
+
+
+def live_calls(lines):
+    """Live voice calls, oldest first: {at, build, sound (ms to the first sound, 0: none), secs, low, blk (KB), why, gaps, lost, cuts}."""
+    build, out, mem = "before", [], {}
+    for ln in lines:
+        m = BUILD.search(ln)
+        if m:
+            build = (m.group(1) or m.group(2))[:7]
+            continue
+        m = LIVE.match(ln)
+        if not m:
+            continue
+        at, kind, rest = m.groups()
+        if kind == "mem":      # comes first
+            st = [(int(a), int(b)) for a, b in re.findall(r" \w+ (\d+)/(\d+)", rest)]
+            mem = {"low": min(a for a, _ in st), "blk": min(b for _, b in st)} if st else {}
+        elif kind == "call":
+            n = re.search(r"sound (\d+) ms, lasted (\d+) s", rest)
+            out.append({"at": at[:16], "build": build, "sound": int(n.group(1)) if n else 0, "secs": int(n.group(2)) if n else 0,
+                        "low": None, "blk": None, "why": "?", "gaps": 0, "lost": 0, "cuts": 0} | mem)
+            mem = {}
+        elif out:
+            n = re.match(r"gaps (\d+), lost (\d+) ms, cut-ins (\d+), (.+)", rest)
+            if n:
+                out[-1].update(gaps=int(n.group(1)), lost=int(n.group(2)), cuts=int(n.group(3)), why=n.group(4))
+    return out
+
+
+def live_costs(calls, records):
+    """The Mac's own record of each call (live-calls.jsonl), matched to Puffs' by when it ended."""
+    import datetime as dt
+    macs = []
+    for r in records:
+        try:
+            r = json.loads(r)
+            macs.append((dt.datetime.fromisoformat(r["at"]).replace(tzinfo=None), float(r.get("usd") or 0)))
+        except (ValueError, KeyError, TypeError):
+            continue
+    for c in calls:
+        at = dt.datetime.strptime(c["at"], "%Y-%m-%d %H:%M")
+        near = [(abs((t - at).total_seconds() - 30), t, u) for t, u in macs if abs((t - at).total_seconds() - 30) < 90]
+        if near:
+            c["usd"] = min(near)[2]
+    return calls
+
+
+def live_report(lines, brief=False, records=()):
+    got = live_costs(live_calls(lines), records)
+    if not got:
+        return "live calls: none in the log yet"
+    got = [c for c in got if c["build"] == got[-1]["build"]]
+    heard = [c["sound"] for c in got if c["sound"]]
+    lows = [c["low"] for c in got if c["low"] is not None]
+    bad = [c for c in got if not c["sound"] or c["lost"] or (c["low"] is not None and c["low"] < LIVE_LOW_KB)]
+    s = [f"live calls on {got[-1]['build']}: {'CHECK' if bad else 'fine'}: {len(got)} calls, {sum(c['secs'] for c in got)} s"
+         + (f", first sound after {statistics.median(heard) / 1000:.1f} s" if heard else "")
+         + (f", internal memory down to {min(lows)} KB" if lows else "")
+         + (f", about ${sum(c.get('usd', 0) for c in got):.2f}" if any("usd" in c for c in got) else "")]
+    return "\n".join(s + [f"  {c['at'][5:]} {c['secs']} s, first sound {c['sound']} ms, low {c['low']} KB, block {c['blk']} KB, "
+                          f"lost {c['lost']} ms, {c['cuts']} cut-ins: {c['why']}" for c in (bad if brief else got)[-10:]])
 
 
 def current(seen, order):
@@ -125,6 +237,9 @@ def main(argv):
     last = {}
     seen, order = parse(lines, last)
     print(report(seen, order, brief=brief, last=last))
+    print(buzz_report(lines, brief=brief))
+    mac = DEFAULT.parent / "live-calls.jsonl"
+    print(live_report(lines, brief=brief, records=mac.read_text(errors="replace").splitlines() if mac.exists() else ()))
     return 0
 
 

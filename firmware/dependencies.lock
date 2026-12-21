@@ -123,6 +123,16 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 1.4.3
+  espressif/esp_audio_codec:
+    component_hash: 97643cfbc71e68b2bbf6aeaf91d1a5e385ece2accf94660710584c985dd3e1fc
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.4'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 2.7.0
   espressif/esp_codec_dev:
     component_hash: df70f10af8d7b922add7b9d07372c9c97ab356e58d72b7a892050227c2d44348
     dependencies:
@@ -213,6 +223,13 @@ dependencies:
       registry_url: https://components.espressif.com
       type: service
     version: 1.2.1
+  espressif/esp_libsrtp:
+    component_hash: 131560184c73ec09f77d8904a2db709307803f0f9f111898921b6966776eac15
+    dependencies: []
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.0.0
   espressif/esp_lv_decoder:
     component_hash: e516e65106a78e973d031c8125441b8a9bf2deaefd7dfb06db47eb3de20827ec
     dependencies:
@@ -344,6 +361,17 @@ dependencies:
     - esp32c61
     - esp32h4
     version: 1.0.2
+  espressif/esp_peer:
+    component_hash: d7478643c196fc0b278f16e9931c2fc01bc8fcc7cabc9fdf3cab6c0e273ec8ac
+    dependencies:
+    - name: espressif/esp_libsrtp
+      registry_url: https://components.espressif.com
+      require: private
+      version: ^1.0.0
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.6.1
   espressif/freetype:
     component_hash: f31808b6826df6aa58713e7fc7bcdafaa9c28fab47d2b9e9684dac6d89e3aea3
     dependencies:
@@ -486,11 +514,14 @@ dependencies:
 direct_dependencies:
 - espressif/esp-sr
 - espressif/esp-tflite-micro
+- espressif/esp_audio_codec
 - espressif/esp_h264
+- espressif/esp_libsrtp
+- espressif/esp_peer
 - espressif/mdns
 - idf
 - lvgl/lvgl
 - waveshare/esp32_s3_touch_amoled_1_75
-manifest_hash: 5e0168002b51dae5ec5558474f28d72de27b2eb52f0840cb24f532c26a0d7727
+manifest_hash: c6ea6fe1f7e141e757db7bae244d521cd888e51a8ababf6830ca1c7e4abe81d3
 target: esp32s3
 version: 2.0.0

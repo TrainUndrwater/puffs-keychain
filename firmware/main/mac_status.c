@@ -16,6 +16,7 @@
 #include "talk.h"
 #include "ota.h"
 #include "watch.h"
+#include "voices.h"
 
 static SemaphoreHandle_t s_lock;
 static bool s_working;
@@ -25,6 +26,8 @@ static char s_task[48];
 static char s_wkind[12];
 static char s_wtext[48];
 static char s_sugg[160];
+static volatile bool s_live_alerts;  // ...and what the other alerts say, which can be mail
+static volatile bool s_live_video;   // the owner lets live calls know what the cameras said
 static char s_done[48];
 static int s_done_seq = -1;   // -1: not seen yet, so old news isn't announced at boot
 
@@ -63,6 +66,10 @@ static void apply(const char *body)
     copy_str(s_wkind, sizeof(s_wkind), cJSON_IsObject(weather) ? cJSON_GetObjectItem(weather, "kind") : NULL);
     copy_str(s_wtext, sizeof(s_wtext), cJSON_IsObject(weather) ? cJSON_GetObjectItem(weather, "text") : NULL);
     copy_str(s_sugg, sizeof(s_sugg), cJSON_GetObjectItem(root, "suggestion"));
+    const char *model = cJSON_GetStringValue(cJSON_GetObjectItem(root, "model"));
+    if (model) voices_gpt_from_mac(!strcmp(model, "gpt"));   // the main switch is the Mac's
+    s_live_video = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(root, "live"), "video"));   // not there: no
+    s_live_alerts = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(root, "live"), "alerts"));
     const cJSON *done = cJSON_GetObjectItem(root, "done");
     const cJSON *seq = cJSON_IsObject(done) ? cJSON_GetObjectItem(done, "seq") : NULL;
     bool announce = false;
@@ -106,6 +113,9 @@ static void forget(void)
 
 static volatile bool s_poll_now;   // a Bluetooth nudge: check in as soon as Wi-Fi is up
 void mac_status_poll_soon(void) { s_poll_now = true; }
+
+static volatile int s_checks;
+int mac_status_checks(void) { return s_checks; }
 
 static volatile int s_failures;   // /status polls in a row the bridge didn't answer
 bool mac_known_offline(void) { return s_failures >= 3; }
@@ -191,6 +201,7 @@ static void poll_task(void *arg)
             if (failures >= 3) storage_event("mac: bridge answering again");
             failures = 0;
             s_failures = 0;
+            s_checks++;
             s_online = true;
         } else if ((s_failures = ++failures) == 3) {   // bridge not running: stop showing old jobs
             storage_event("mac: bridge not answering /status (Wi-Fi up)");
@@ -217,6 +228,8 @@ void mac_status_start(void)
 GETTER(mac_task_name, s_task)
 GETTER(mac_weather_kind, s_wkind)
 GETTER(mac_weather_text, s_wtext)
+bool mac_live_video(void) { return s_live_video; }
+bool mac_live_alerts(void) { return s_live_alerts; }
 GETTER(mac_suggestion, s_sugg)
 GETTER(mac_done_text, s_done)
 

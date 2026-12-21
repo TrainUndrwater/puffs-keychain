@@ -270,6 +270,42 @@ class HapticLab(unittest.TestCase):
         self.assertGreaterEqual(i, 0, name)
         return i, self.lib.hl_preset(i)
 
+    def test_multi_pulse_presets_play_each_pulse(self):
+        """Owner, 20 Dec 12:24 PM: Start and Silent on felt like one pulse. Every multi-pulse preset: N
+        drive runs, a brake after each where the preset brakes, a real gap (>= 60 ms) between them, and
+        (the player, haptic.c) each pulse after a braked pause starts fresh, from standby, with its kick."""
+        seen = set()
+        for i in range(self.lib.hl_preset_count()):
+            p = self.lib.hl_preset(i)
+            name = p.contents.name.decode()
+            raw = [(s.level, s.ms) for s in p.contents.s[:p.contents.n]]
+            runs = sum(1 for k, (l, _) in enumerate(raw) if l > 0 and (k == 0 or raw[k - 1][0] <= 0))
+            if runs < 2:
+                continue
+            q = steps(self.tuned(p))
+            # the player: a brake followed by a pause leaves the chip in standby; the next pulse is a fresh start
+            fresh, idle = 1, False
+            for k, (l, ms) in enumerate(q):
+                if k and l < 0:
+                    if k + 1 < len(q) and q[k + 1][0] == 0:
+                        idle = True
+                elif idle and l > 0:
+                    fresh += 1
+                    idle = False
+                    self.assertGreaterEqual(q[k - 1][1], 60, name)   # a real gap before it
+            drives = [k for k, (l, _) in enumerate(q) if l > 0]
+            self.assertEqual(len(drives), runs, name)
+            if p.contents.brake:
+                for k in drives:
+                    self.assertLess(q[k + 1][0], 0, (name, "a brake after each pulse"))
+                self.assertEqual(fresh, runs, (name, "each pulse starts fresh"))
+            seen.add(name)
+        self.assertTrue({"Start", "Silent on", "Success", "Error"} <= seen, seen)
+        src = (FW / "haptic.c").read_text()
+        self.assertIn("if (i + 1 < q->n && q->s[i + 1].level != 0) {", src)
+        self.assertIn("} else idle = true;", src)
+        self.assertIn("} else if (idle && q->s[i].level > 0) {   // a pulse after a braked pause: a fresh start", src)
+
     def tuned(self, p, strength=100, tempo=100, brake=None):
         t = self.lib.hl_tune_default(p)
         t.strength, t.tempo = strength, tempo
@@ -519,7 +555,7 @@ class HapticDots(unittest.TestCase):
 class HapticLabApp(unittest.TestCase):
     def test_in_the_drawer_and_built(self):
         nav = (FW / "nav.c").read_text()
-        self.assertIn('icon_tile(TILE_HAPTICS, APPS_COL(2), APPS_ROW(0) + APPS_GRID_Y, &icon_haptics, "Haptics");', nav)
+        self.assertIn('icon_tile(TILE_HAPTICS, APPS_COL(0), APPS_ROW(1) + APPS_GRID_Y, &icon_haptics, "Haptics");', nav)
         cm = (FW / "CMakeLists.txt").read_text()
         for f in ("haptic_lab.c", "haptic_lab_logic.c", "icon_haptics.c"):
             self.assertIn(f'"{f}"', cm)
@@ -575,23 +611,24 @@ class HapticLabApp(unittest.TestCase):
 
 class TapClickNeverCutsARow(unittest.TestCase):
     """16 Dec 10:21 PM, the test tap Click came back with: a model of the buzz queue (a newer item cuts
-    the one playing) runs every Haptics row with taps landing on every 5 ms of it, inside the Haptics
-    app and outside it; each row must still play its own step list from start to end."""
+    the one playing) runs every Haptics row with taps landing on every 5 ms of it; each row must still play
+    its own step list from start to end. Buttons in the Haptics app buzz too since 20 Dec 7:01 PM; what
+    plays a pattern there carries UI_PRESS_OWN_HAPTIC (test_click_buzz.py)."""
     @classmethod
     def setUpClass(cls):
         so = Path(tempfile.mkdtemp()) / "lab.so"
         subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "haptic_lab_logic.c"),
                         str(FW / "haptic_logic.c")], check=True)
         cls.lib = L = ctypes.CDLL(str(so))
-        L.haptic_tap_ok.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_longlong, ctypes.c_longlong]
+        L.haptic_tap_ok.argtypes = [ctypes.c_int, ctypes.c_longlong, ctypes.c_longlong]
         L.hl_preset_count.restype = ctypes.c_int
 
-    def play(self, ms, lab, tap_every=5):
+    def play(self, ms, tap_every=5):
         """ms: the row's length. Returns (played_ms, cut): the row starts at 0, taps arrive throughout."""
         last = -10**9
         for t in range(0, ms + 1, tap_every):
             busy = t < ms
-            if self.lib.haptic_tap_ok(lab, busy, t * 1000, last):
+            if self.lib.haptic_tap_ok(busy, t * 1000, last):
                 last = t * 1000
                 return t, busy   # a Click got queued at t: it would cut the row if the row was busy
         return ms, False
@@ -599,18 +636,16 @@ class TapClickNeverCutsARow(unittest.TestCase):
     def test_every_row_whole(self):
         n = self.lib.hl_preset_count()
         self.assertGreaterEqual(n, 10)
-        for lab in (1, 0):
-            for i in range(n):
-                for ms in (4, 120, 600):
-                    _, cut = self.play(ms, lab)
-                    self.assertFalse(cut, (i, ms, lab))
+        for i in range(n):
+            for ms in (4, 120, 600):
+                _, cut = self.play(ms)
+                self.assertFalse(cut, (i, ms))
 
     def test_tap_plays_when_quiet_and_once_per_80ms(self):
         ok = self.lib.haptic_tap_ok
-        self.assertTrue(ok(0, 0, 100000, 0))
-        self.assertFalse(ok(1, 0, 100000, 0))       # Haptics app: the row's own pattern only
-        self.assertFalse(ok(0, 1, 100000, 0))       # a buzz playing or queued
-        self.assertFalse(ok(0, 0, 50000, 0))        # one Click per tap
+        self.assertTrue(ok(0, 100000, 0))
+        self.assertFalse(ok(1, 100000, 0))       # a buzz playing or queued
+        self.assertFalse(ok(0, 50000, 0))        # one Click per tap
 
 
 if __name__ == "__main__":

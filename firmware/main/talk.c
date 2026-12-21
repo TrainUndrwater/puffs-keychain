@@ -40,6 +40,8 @@ static char s_caption[2][400];          // double buffer: readers get a stable c
 static volatile int s_cap_idx;
 static char s_session[17];
 static char s_typed[24], s_typed_alert[24];   // a tapped turn: the word and the alert it answers
+static ptt_rec_t *s_take;        // this ask is a recording made earlier (talk_start_take), not the live mic
+static size_t s_take_n;
 static char s_ask_alert[24];   // Ask under an alert: the next spoken question is about it (owner, 11 Dec 9:36)
 static char s_res_show[48], s_res_state[12];
 static char s_res_watch[16], s_res_plan[168];   // a watch to confirm: its id and the whole plan line
@@ -243,7 +245,7 @@ static bool play_reply(esp_http_client_handle_t c)
                 if (got <= 0) return started;
                 started = true;
                 replied();
-                if (SPEAKER_ON && !spk) {
+                if (SPEAKER_ON && !spk && !s_hush) {
                     spk = true;
                     audio_speaker_on(true);
                 }
@@ -451,13 +453,14 @@ static void talk_task(void *arg)
         size_t sent = 0;
         for (;;) {
             size_t have;
-            const int16_t *buf = audio_ptt_peek(&have);
+            const ptt_rec_t *rec = audio_ptt_peek(&have);
+            if (s_take) { rec = s_take; have = s_take_n; }
             bool released = s_released;
             if (released) have = s_total;
             if (ok && have > sent) {
                 size_t n = have - sent;
-                if (n > 4096) n = 4096;
-                ok = send_chunk(c, buf + sent, n * sizeof(int16_t));
+                const int16_t *buf = ptt_rec_at(rec, sent, n > 4096 ? 4096 : n, &n);   // (up to its piece's end)
+                ok = buf && send_chunk(c, buf, n * sizeof(int16_t));
                 sent += n;
                 continue;
             }
@@ -507,7 +510,9 @@ done:
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
     ESP_LOGI(TAG, "ask %s: %u samples captured, %u sent%s", result == 1 ? "answered" : result == 2 ? "dropped (too short)" : "failed",
              (unsigned)s_total, (unsigned)(s_total), *s_err ? "" : "");
-    audio_ptt_release();   // done reading the question: its ~1.9 MB goes back (no-op while still listening)
+    audio_ptt_drop(s_take);
+    s_take = NULL;
+    audio_ptt_release();   // done reading the question: its pieces go back (no-op while still listening)
     s_busy = false;
     app_post(EV_TALK_DONE, result);
     vTaskDeleteWithCaps(NULL);
@@ -517,6 +522,18 @@ void talk_hush(void)
 {
     if (!s_hush) ESP_LOGI(TAG, "speech stopped (Messages closed)");
     s_hush = true;
+}
+
+static volatile bool s_quieted;
+bool talk_hushed(void) { return s_hush; }
+bool talk_take_quieted(void) { bool q = s_quieted; s_quieted = false; return q; }
+void talk_quiet(void)
+{
+    if (!s_busy || s_hush) return;
+    s_hush = true;
+    s_quieted = true;
+    if (SPEAKER_ON) audio_speaker_on(false);   // what's already queued too
+    ESP_LOGI(TAG, "speech stopped (a video opened)");
 }
 
 // BOOT while it answers: the voice stops now, every word of the answer shows,
@@ -536,6 +553,7 @@ void talk_interrupt(void)
 bool talk_start(void)
 {
     s_hush = false;
+    s_quieted = false;
     s_cut = false;
     if (s_busy) return false;
     if (!s_pcm) s_pcm = heap_caps_malloc(1024 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
@@ -543,9 +561,10 @@ bool talk_start(void)
     if (!s_last) s_last = heap_caps_malloc(208, MALLOC_CAP_SPIRAM);
     if (!s_pcm || !s_text || !s_last) return false;
     s_busy = true;
-    s_released = false;
+    s_released = s_take != NULL;   // (made earlier: nothing to listen for)
     s_working = false;
-    s_total = 0;
+    s_t_sent = 0;
+    s_total = s_take ? s_take_n : 0;
     s_cap_idx = 0;
     s_caption[0][0] = 0;
     snprintf(s_session, sizeof(s_session), "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
@@ -557,6 +576,20 @@ bool talk_start(void)
     return true;
 }
 
+bool talk_start_take(ptt_rec_t *rec, size_t n, const char *alert)
+{
+    if (s_busy || !rec) return false;
+    s_take = rec;
+    s_take_n = n;
+    talk_ask_about(alert);
+    if (talk_start()) return true;
+    s_take = NULL;
+    return false;
+}
+bool talk_sent(void) { return s_busy && s_released && s_t_sent > 0; }
+
+const char *talk_about_id(void) { return s_ask_alert; }
+bool talk_about_alert(void) { return s_ask_alert[0]; }
 void talk_ask_about(const char *alert) { strlcpy(s_ask_alert, alert ? alert : "", sizeof(s_ask_alert)); }
 
 bool talk_start_text(const char *word, const char *alert)

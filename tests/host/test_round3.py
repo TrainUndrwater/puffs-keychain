@@ -29,7 +29,7 @@ class DrawerGap(unittest.TestCase):
     icon: icon ends 296, letters 319-339, next row's icon starts 354 (22 px above the
     name, 14 below). Moving the box up 14 px gives 8 and 28."""
     def test_gaps(self):
-        off = int(re.search(r"at\(l, cx, cy \+ 50 \+ (\d+) \+ 18\);", NAV).group(1))
+        off = int(re.search(r"page_at\(l, cx, cy \+ 50 \+ (\d+) \+ 18\);", NAV).group(1))
         pitch = int(re.search(r"#define APPS_ROW\(r\)\s+\(APPS_ICON_TOP \+ 50 - APPS_GRID_Y \+ \(r\) \* (\d+)\)", NAV).group(1))
         icon_end, ink_top, ink_end, next_icon = 296, 319 - (14 - off), 339 - (14 - off), 354 + (pitch - 166)
         self.assertEqual(ink_top - icon_end - 1, 8)
@@ -87,8 +87,8 @@ class Cards(unittest.TestCase):
         gone = body(WATCH, "static void card_gone(")
         self.assertIn('post_job(J_ACT, s_clear_id, "no");', gone)
         self.assertNotIn("bg_opa(slot", gone)
-        self.assertIn("lv_anim_set_exec_cb(&b, slot_h);", gone)
-        self.assertIn("lv_anim_set_values(&b, h, 0);", gone)
+        self.assertLess(gone.index("ui_rows_mark(list);"), gone.index("lv_obj_add_flag(slot, LV_OBJ_FLAG_HIDDEN);"))
+        self.assertIn("ui_rows_go(list, slot,", gone)   # (run in LVGL: test_ui_motion.py)
         self.assertIn("lv_obj_delete_async(slot);", body(WATCH, "static void slot_gone("))
 
     def test_squeeze_then_open(self):   # 13 Dec: through ui_press, never a scaled layer
@@ -103,11 +103,12 @@ class Cards(unittest.TestCase):
         # bands, not the 434 KB blurred picture read under every frame
         bd = body(WATCH, "static void stack_backdrop(bool on)")
         self.assertIn("avatar_pal_colours(&tl, &tr, &bot, STACK_BACK_PCT) && ui_backdrop_set(&s_stack_bd, tl, tr, bot, STACK_BACK_FLOOR)", bd)
-        self.assertIn("ui_backdrop_free(&s_stack_bd);", bd)   # freed on close
+        self.assertIn("stack_backdrop_off(false);", bd)
+        self.assertIn("if (!keep) ui_backdrop_free(&s_stack_bd);", body(WATCH, "static void stack_backdrop_off(bool keep)\n{"))   # freed on close (kept a while on home, 20 Dec)
         self.assertNotIn("avatar_pal_blur", WATCH)
         lo = body(WATCH, "static void list_open(int page)\n{")
         self.assertLess(lo.index("stack_backdrop(page == 3 || page == 0);"), lo.index("avatar_cover(true);"))
-        self.assertIn("stack_backdrop(false);", body(WATCH, "static void close_all(void)\n{"))
+        self.assertIn("stack_backdrop_off(s_view == W_LIST && s_list_page == 3 && bands_keep());", body(WATCH, "static void close_all(void)\n{"))
         self.assertIn("#define STACK_BACK_PCT   65", WATCH)
         keep = lambda v, k: (v * 256 * 256 * k) >> 24   # the scale step, as written, for a flat colour v
         self.assertEqual(keep(255, 128), 127)
@@ -160,11 +161,6 @@ class Cards(unittest.TestCase):
         self.assertIn("span[2 * y] = span[2 * y + 1] = 0;", bc)                         # and its rows are free again
         self.assertIn("if (ok) bottom_clean(slot, s_w, s_h);", spr)                    # every packed frame
 
-    def test_red_shrinks_with_its_slot(self):   # 10:27: red spilled over the cards sliding up
-        sh = body(WATCH, "static void slot_h(", "\n}\n")
-        self.assertIn("lv_obj_set_height(rv, v);", sh)
-        self.assertIn("LV_MIN(UI_CARD_RADIUS, v / 2)", sh)
-
     def test_fps_hook(self):
         self.assertIn('if (!strcmp(what, "alertdrag")) { nav_home(); watch_drag_test(); return true; }', NAV)
         self.assertIn("alertdrag: %d frames in 4 s", WATCH)
@@ -201,7 +197,7 @@ class IdleHome(unittest.TestCase):
         for s in ("s_panel", "s_v[SHEET_TRAY] > 0", "watch_active()"):   # Settings/Pals/apps, drawer, Watching/Alerts
             self.assertIn(s, opn)
         tick = body(NAV, "static void screens_idle_tick(void)")
-        self.assertIn("watch_idle_close();", tick)
+        self.assertIn("watch_idle_close(\"idle minute\");", tick)   # the Watching app; Alerts stays (20 Dec)
         self.assertIn("go(s_home, LV_SCR_LOAD_ANIM_NONE);", tick)
         self.assertIn("settle(SHEET_TRAY, false);", tick)
         self.assertIn("lv_display_get_inactive_time(NULL)", tick)   # any touch resets it
@@ -215,7 +211,7 @@ class IdleHome(unittest.TestCase):
         self.assertIn("if (!open || screens_busy()) s_screens_busy_at = now;", NAV)
 
     def test_watching_swipes_itself_away(self):
-        c = body(WATCH, "void watch_idle_close(void)")
+        c = body(WATCH, "void watch_idle_close(const char *why)")
         self.assertIn("gp_spring(&s_sw_y, sw_apply, sw_done_close, 0, -466, 0, 0.40f, 0.90f);", c)
 
 
@@ -347,7 +343,7 @@ class FadeFreedWhenCovered(unittest.TestCase):
     as the panel closed, then the pal was covered again and the snapshot stayed allocated."""
     def test_cover_frees_the_fade(self):
         src = (Path(__file__).resolve().parents[2] / "firmware/main/sprites.c").read_text()
-        b = src[src.index("if ((s_paused || held()) && !listen_anim && !g_own_back) {"):]
+        b = src[src.index("if ((s_paused || held()) && !listen_anim && !g_own_back && !s_rebuilt_show) {"):]
         b = b[:b.index("s_still_shown = SPR_COUNT;")]
         self.assertIn("heap_caps_free(fade_from);", b)
         self.assertIn("fade_from = NULL;", b)

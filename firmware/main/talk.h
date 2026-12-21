@@ -20,6 +20,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "ptt_rec.h"
 
 // Call right after audio_ptt_begin(). Streams until talk_finish().
 bool talk_start(void);
@@ -28,9 +29,17 @@ void talk_finish(size_t total_samples);
 // A tapped answer in Messages (a No / Yes pill under an alert): the word goes to the
 // Mac as your turn, with no audio; the reply comes back like any other. alert: its id.
 bool talk_start_text(const char *word, const char *alert);
+bool talk_start_take(ptt_rec_t *rec, size_t n, const char *alert);   // ask a recording made earlier (take_queue.h); rec is talk's once true
+bool talk_sent(void);   // this ask's audio is all with the Mac: its buffer isn't read any more
+const char *talk_about_id(void);   // which one, or ""
+bool talk_about_alert(void);   // the next spoken question is about an alert
 void talk_ask_about(const char *alert);   // the next spoken question is about this alert (Ask)
 // Stop speaking the current answer now (Messages swiped away); its text still arrives.
 void talk_hush(void);
+// A video was opened while Puffs speaks (or is about to): silent at once, no answer aloud; the words keep coming
+void talk_quiet(void);
+bool talk_hushed(void);         // this answer comes in as text only
+bool talk_take_quieted(void);   // main.c, once: a video quieted this one, so no mic opens after it
 void talk_interrupt(void);   // BOOT mid-answer: stop the voice, show all the words
 bool talk_busy(void);
 // Claude is doing work (a tool, a Mac job) rather than talking: show the laptop pose.

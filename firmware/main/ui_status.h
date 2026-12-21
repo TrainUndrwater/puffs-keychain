@@ -10,6 +10,11 @@ void ui_status_wifi(bool connected);
 void ui_status_battery(int pct, bool charging);  // pct < 0: no battery
 // hidden while one of these is up (full-screen things it would clash with)
 #define UI_STATUS_BOTTOM 40   // the strip's bottom edge (y 14 + 26): screens keep their titles below it
+// UI v2's pill (the alerts count, the battery) sits lower and taller than the strip: 16 + 30 = 46. An app's first
+// line starts below it with a small gap (owner 20 Dec 12:33 PM, a photo: Cameras' "Today" under the pill)
+#define UI_PILL_BOTTOM 46
+#define UI_CONTENT_TOP (UI_PILL_BOTTOM + 6)   // 52: the first row on a screen with no grab bar (Alerts)
+#define UI_SHEET_TOP   66                     // a bottom sheet's title or first row: 12 px under its grab bar (48..54, ui_drag.h)
 // Home's status row (the % and the 48 px orange alert badge), 5 px under the strip, and the pal at least
 // 5 px under the badge (owner photo, 19 Dec 7:28 AM: "5 pixels of padding above the alert ... and below")
 #define UI_HOME_BADGE_D     48

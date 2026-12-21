@@ -26,6 +26,7 @@ FW = ROOT / "firmware" / "main"
 TARGETS = {   # icon name -> the C file that holds its pixel array
     "chat": "app_icons.c", "settings": "app_icons.c", "pals": "app_icons.c",
     "haptics": "icon_haptics.c", "music": "icon_music.c", "cameras": "icon_cameras.c",
+    "live": "icon_live.c",     # Live app (21 Dec 2026)
     "guide": "icon_guide.c",   # Guide QR app (owner, 19 Dec 1:52 PM)
 }
 S = 100

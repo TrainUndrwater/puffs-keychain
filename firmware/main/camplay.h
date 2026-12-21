@@ -15,6 +15,8 @@
 typedef enum { CAMPLAY_FULL, CAMPLAY_THUMB, CAMPLAY_STILL } camplay_size_t;   // STILL: the alert's one CAM_STILL_PX picture, shown and held (one buffer)
 // watch.c's worker: a CAM_STILL_PX JPEG into px (CAM_STILL_PX squared RGB565); false if it isn't one
 bool camplay_decode_still(const uint8_t *jpg, int len, uint16_t *px);
+// the same still at full size, into a clip buffer (CAM_ALERT_PX squared, 16-byte aligned): no CAM_STILL_PX picture made
+bool camplay_decode_still_full(const uint8_t *jpg, int len, uint16_t *px);
 // the still's JPEG on the SD card (any task; own buffer): bytes read (0: not there), and saving it
 int camplay_still_read(const char *id, uint8_t *buf, int cap);
 bool camplay_still_save(const char *id, const uint8_t *jpg, int n);
@@ -24,6 +26,15 @@ bool camplay_still_save(const char *id, const uint8_t *jpg, int n);
 // the image goes). Starting another clip puts the previous image back to its restore picture.
 void camplay_start(lv_obj_t *img, const char *id, camplay_size_t size, const void *restore, int loops);
 bool camplay_playing(const lv_obj_t *img);   // display lock held
+// the clip's frame on screen now (side x side RGB565), or NULL: display lock held; valid until the next frame or a stop
+const uint16_t *camplay_frame(const lv_obj_t *img, int *side);
+// The full clip's two frame buffers, taken ahead (the camera player's slide in: the still is drawn into the second,
+// no other picture is made). camplay_start(.., CAMPLAY_FULL, ..) uses them; NULL: no room (or a thumb is playing).
+uint16_t *camplay_reserve(void);   // display lock held: px[1] (or px[0] with one buffer), CAM_ALERT_PX square
+void camplay_adopt(uint16_t *px);  // display lock held: a clip buffer the caller made (it holds the still) is the first of the two, camplay's now
+void camplay_unreserve(void);      // display lock held: back to PSRAM if no clip took them
+// The frame on screen, handed over: the clip stops and its other buffer goes; the caller frees this one
+uint16_t *camplay_take_frame(lv_obj_t *img, int *side);   // display lock held
 void camplay_stop(lv_obj_t *img);            // display lock held: img's clip stops and shows nothing (put your picture back)
 // A thin bar under or over the clip: fill's width follows the frame on screen, out of track's
 // (display lock held, after camplay_start; both must live as long as img does)
@@ -50,6 +61,7 @@ void camplay_tick(void);   // main loop: a fetched frame goes on screen (takes t
 // and camplay_cache_prune() now and then. Playback reads the card first, then the Mac.
 #define CAMPLAY_KEEP_S (48 * 3600)
 void camplay_cache(const char *id);
+void camplay_set_yield(bool (*f)(void));   // asked before every frame it saves: true = stop here (carried on next time from there)
 bool camplay_cached(const char *id);   // any task: its frames are on the card, so it plays smooth
 void camplay_cache_prune(void);
 bool camplay_newest_cached(char *out, size_t n);   // the newest whole clip on the card (the screen pass)

@@ -1,0 +1,198 @@
+"""Live voice on the keychain, set up through the bridge: signed, sealed, one at a time, off by default."""
+import json
+import socket
+import sys
+import threading
+import time
+import unittest
+import http.client
+import http.server
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import puffs_away  # noqa: E402
+import puffs_bridge  # noqa: E402
+import puffs_live  # noqa: E402
+import puffs_live_link as link  # noqa: E402
+import puffs_sync  # noqa: E402
+
+TOKEN = "test-token-1234567890"   # puffs-allow-secret (a dummy)
+QUIET = lambda *a: None  # noqa: E731
+
+
+class Talker:
+    """Stands in for puffs_live.DirectSession."""
+    made: list = []
+
+    def __init__(self, t, s, voice, about=""):
+        self.about = about
+        self.t, self.s, self.voice, self.offer, self.ended = t, s, voice, None, False
+        Talker.made.append(self)
+
+    def start(self, offer):
+        self.offer = offer
+        if self.voice == "broken":
+            raise puffs_live.LiveError("There's no live voice key on the Mac yet.")
+        self.s("live")
+        return "v=0 answer"
+
+    def stop(self, reason=""):
+        if not self.ended:
+            self.ended = True
+            self.s("ended", reason)
+
+
+def until(fn, seconds=5):
+    end = time.monotonic() + seconds
+    while not fn():
+        if time.monotonic() > end:
+            raise AssertionError("it never happened")
+        time.sleep(0.01)
+
+
+class LinkTest(unittest.TestCase):
+    def setUp(self):
+        Talker.made = []
+        self.cfg = dict(puffs_sync.DEFAULTS, **puffs_bridge.BRIDGE_DEFAULTS)
+        self.cfg.update(token=TOKEN, brain="command", brain_cmd="true", home_link="sealed")
+        self.link = link.Link(Talker, QUIET)
+        self.srv = self.serve(self.link)
+
+    def serve(self, live_link):
+        plain = puffs_bridge.make_handler(self.cfg, puffs_bridge.Brain(self.cfg), live_link=live_link)
+        guard = puffs_away.Guard(puffs_away.home_key(TOKEN), forgive_clock=True)
+        guard._started = 0
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), puffs_away.home_handler(plain, guard, "mac", log=QUIET))
+        srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return srv
+
+    def call(self, voice="gleam", offer=b"v=0 offer", srv=None):
+        """Places a call as the keychain does; returns (status, frames so far, done, connection)."""
+        path = f"/live/call?voice={voice}"
+        cl = puffs_away.Client(puffs_away.home_key(TOKEN), "POST", path, True)
+        c = http.client.HTTPConnection("127.0.0.1", (srv or self.srv).server_port, timeout=8)
+        self.addCleanup(c.close)
+        sealed = cl.sealer.all(offer)
+        self.assertNotIn(offer, sealed)
+        c.request("POST", path, body=sealed, headers={"X-Puffs-Auth": cl.header})
+        sock = c.sock
+        r = c.getresponse()
+        frames, done = [], threading.Event()
+        opener = puffs_away.Opener(puffs_away.key_s2c(cl.key, cl.ts, cl.nonce, r.read(puffs_away.NS)),
+                                   r.status.to_bytes(2, "big"))
+
+        def read():
+            buf = bytearray()
+            try:
+                while data := r.read1(4096):
+                    buf += opener.feed(data)
+                    while len(buf) >= 4 and len(buf) >= 4 + (n := int.from_bytes(buf[1:4], "little")):
+                        frames.append((bytes(buf[:1]), bytes(buf[4:4 + n])))
+                        del buf[:4 + n]
+            except (OSError, ValueError):
+                pass
+            done.set()
+        threading.Thread(target=read, daemon=True).start()
+        return r.status, frames, done, sock
+
+    def test_a_call_from_start_to_end(self):
+        code, got, done, _ = self.call()
+        until(lambda: len(got) >= 2)
+        t = Talker.made[0]
+        self.assertEqual((code, t.voice, t.offer), (200, "gleam", "v=0 offer"))
+        self.assertEqual(got[:2], [(b"S", b"v=0 answer"), (b"L", b'{"s": "live", "why": ""}')])
+        t.t("you", "Hi")
+        t.t("puffs", "Hello there")
+        until(lambda: (b"W", b"Hello there") in got)
+        self.assertIn((b"U", b"Hi"), got)
+        until(lambda: (b"L", b"{}") in got, link.BEAT_S * 3)       # the beat the keychain listens for
+        t.stop("It went quiet, so I stopped.")
+        self.assertTrue(done.wait(5))
+        self.assertEqual(json.loads(got[-1][1]), {"s": "ended", "why": "It went quiet, so I stopped."})
+        self.assertIsNone(self.link.now)
+
+    def test_a_keychain_that_goes_away_ends_the_paid_call(self):
+        _, got, _, sock = self.call()
+        until(lambda: got)
+        sock.shutdown(socket.SHUT_RDWR)
+        until(lambda: Talker.made[0].ended, link.BEAT_S * 4)
+
+    def test_a_new_call_ends_the_old_one(self):
+        _, first, _, _ = self.call()
+        until(lambda: first)
+        _, got, _, _ = self.call()
+        until(lambda: got)
+        until(lambda: Talker.made[0].ended)
+        time.sleep(0.2)
+        self.assertFalse(Talker.made[1].ended)
+        self.assertIs(self.link.now, Talker.made[1])
+
+    def test_the_reason_reaches_the_keychain(self):
+        _, got, done, _ = self.call(voice="broken")
+        self.assertTrue(done.wait(5))
+        self.assertEqual(json.loads(got[-1][1]), {"s": "ended", "why": "There's no live voice key on the Mac yet."})
+
+    def test_strangers_and_nonsense_are_refused(self):
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port, timeout=5)
+        self.addCleanup(c.close)
+        c.request("POST", "/live/call?voice=gleam", body=b"v=0")
+        self.assertEqual(c.getresponse().status, 401)
+        self.assertEqual(self.call(offer=b"hello")[0], 400)
+        self.assertEqual(Talker.made, [])
+
+    def status(self, live_link):
+        cl = puffs_away.Client(puffs_away.home_key(TOKEN), "GET", "/status", False)
+        c = http.client.HTTPConnection("127.0.0.1", self.serve(live_link).server_port, timeout=8)
+        self.addCleanup(c.close)
+        c.request("GET", "/status", headers={"X-Puffs-Auth": cl.header})
+        r = c.getresponse()
+        opener = puffs_away.Opener(puffs_away.key_s2c(cl.key, cl.ts, cl.nonce, r.read(puffs_away.NS)), r.status.to_bytes(2, "big"))
+        return json.loads(opener.feed(r.read()))
+
+    def test_status_says_what_a_call_may_be_about(self):
+        self.assertEqual(self.status(self.link)["live"], {"video": False, "alerts": False})
+        self.link.can = {"video": True, "alerts": False}
+        self.assertEqual(self.status(self.link)["live"], {"video": True, "alerts": False})
+        self.assertIsNone(self.status(None)["live"])
+
+    def test_off_unless_switched_on(self):
+        self.assertFalse(puffs_bridge.BRIDGE_DEFAULTS["live_voice"])
+        self.assertIsNone(link.start(self.cfg, None, None, QUIET))
+        self.assertEqual(self.call(srv=self.serve(None))[0], 404)
+
+
+
+class Samples(unittest.TestCase):
+    def test_the_other_voices_are_made_while_you_hear_the_first(self):
+        """21 Dec 11:57 AM: each took 8 to 11 s, so the owner had moved on before any played."""
+        from unittest import mock
+        made, bad = [], []
+
+        def hello(v, ledger, log=print):
+            made.append(v)
+            if v in bad:
+                raise puffs_live.LiveError("no")
+            return v.encode()
+        ledger = mock.Mock(monthly_usd=15.0, **{"spent.return_value": 0.0})
+        with mock.patch.object(puffs_live, "ledger", lambda *_: ledger), mock.patch.object(puffs_live, "hello", hello):
+            one = link.start({"live_voice": True}, None, None, log=lambda *_: None)
+            bad.append("marin")
+            with self.assertRaises(puffs_live.LiveError):
+                one.hello("marin")
+            time.sleep(0.05)
+            self.assertEqual(made, ["marin"])          # one that fails starts no more paid ones
+            bad.clear()
+            self.assertEqual(one.hello("marin"), b"marin")
+            until = time.monotonic() + 2
+            while len(made) < 4 and time.monotonic() < until:
+                time.sleep(0.01)
+            self.assertEqual(sorted(made[2:]), ["gleam", "meridian"])
+            one.hello("gleam")
+            time.sleep(0.05)
+            self.assertEqual(len(made), 5)             # each is made ahead once
+
+if __name__ == "__main__":
+    unittest.main()

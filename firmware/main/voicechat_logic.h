@@ -56,9 +56,13 @@ typedef struct {
     // this recording, for one battery.log line at its end (tuning from the real mic, 3:22 PM)
     uint16_t n, n_voiced, n_hi, n_dot;   // windows; above the gate; above 80%; dots
     float sum_lvl, sum_db, max_db;       // levels (voiced); dBFS (voiced); the loudest window
+    // a live call: Puffs' voice comes from its own sound, far louder than yours at the mic. Each keeps its own tracking
+    uint8_t who;                         // 0 you, 1 Puffs
+    float other_floor, other_speech;     // the one not speaking now
 } vc_strip_t;
 
 void vc_strip_reset(vc_strip_t *s, int64_t now_ms);
+void vc_strip_who(vc_strip_t *s, int who);                  // whose sound comes next
 void vc_strip_feed(vc_strip_t *s, float level01);           // a level (any rate): the pill takes the peak
 int vc_strip_tick(vc_strip_t *s, int64_t now_ms);           // pushes the pills that are due; how many
 float vc_strip_frac(const vc_strip_t *s, int64_t now_ms);   // 0 just pushed .. 1 the next one is due

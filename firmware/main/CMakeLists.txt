@@ -1,8 +1,8 @@
 idf_component_register(
     SRCS
         "main.c"
-        "ui_press.c" "ui_status.c" "ui_status_logic.c" "ui_card.c" "ui_card_fmt.c" "cam_alert.c" "camplay.c" "cam_alert_logic.c" "cameras_app.c" "icon_cameras.c" "icon_guide.c" "guide_qr.c" "pals_logic.c" "fbtrace.c" "margin.c" "haptic.c" "haptic_logic.c" "haptic_event.c" "haptic_lab.c" "haptic_lab_logic.c" "icon_haptics.c" "drag_logic.c" "lockwatch.c" "flushwatch.c"
-        "ui_drag.c" "ui_fps.c" "ui_meas.c" "big_z_logic.c" "plug_logic.c" "dot_nap_logic.c" "batlog_push_logic.c" "screen_pass.c" "use_log.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c"
+        "ui_press.c" "ui_status.c" "ui_status_logic.c" "ui_card.c" "ui_card_fmt.c" "cam_alert.c" "camplay.c" "ptt_rec.c" "cam_alert_logic.c" "cameras_app.c" "icon_cameras.c" "icon_guide.c" "icon_live.c" "guide_qr.c" "pals_logic.c" "fbtrace.c" "margin.c" "haptic.c" "haptic_logic.c" "haptic_event.c" "haptic_lab.c" "haptic_lab_logic.c" "icon_haptics.c" "drag_logic.c" "lockwatch.c" "flushwatch.c"
+        "ui_drag.c" "ui_pager.c" "ui_sheet_pull.c" "ui_fps.c" "ui_meas.c" "ui_motion.c" "big_z_logic.c" "plug_logic.c" "dot_nap_logic.c" "batlog_push_logic.c" "screen_pass.c" "use_log.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c"
         "lv_mem_psram.c"
         "board.c"
         "power.cpp"
@@ -18,7 +18,7 @@ idf_component_register(
         "selftest.c"
         "sync.c" "ota.c" "ble.c" "ble_logic.c"
         "seal.c"
-        "talk.c"
+        "talk.c" "live_logic.c" "live.c" "live_rtc.c" "live_app.c" "live_chat.c"
         "voices.c"
         "watch.c" "music.c" "music_logic.c" "sonos_parse.c" "sonos_direct.c" "icon_music.c" "app_icons.c" "weather_card.c" "inter_regular_80_num.c"
         "mww.cc"
@@ -45,7 +45,7 @@ idf_component_register(
         esp_driver_gpio esp_driver_i2c esp_driver_sdmmc esp_timer nvs_flash fatfs vfs
         esp_wifi esp_netif esp_event esp_http_server esp_http_client json mbedtls app_update
         XPowersLib bt   # bt: Bluetooth LE nudges (docs/BLE.md); builds nothing unless config/ble.cfg turns it on
-    PRIV_REQUIRES espcoredump esp-sr esp_h264 esp_new_jpeg esp-tflite-micro microfrontend   # esp_new_jpeg 1.0.2: already in dependencies.lock (via esp-dl), no new download
+    PRIV_REQUIRES espcoredump esp_peer esp_audio_codec esp-sr esp_h264 esp_new_jpeg esp-tflite-micro microfrontend   # esp_new_jpeg 1.0.2: already in dependencies.lock (via esp-dl), no new download
 )
 # board.c catches the display's panel IO handle (for the CO5300 Idle mode).
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_new_panel_io_spi")

@@ -43,7 +43,7 @@ fixed:
 - replies that list things show bullet points, and "Looking that up." is
   heard but not shown
 - pressing BOOT while Puffs talks interrupts it
-- Incognito plays no chimes and no voice
+- Silent (once called Incognito) plays no chimes and no voice
 - the volume can't go below 10 %
 - new turns are added below the old ones
 

@@ -8,6 +8,7 @@
 #include "ui_press.h"
 #include "ui_card.h"
 #include "ui_drag.h"
+#include "ui_pager.h"
 #include "music_logic.h"
 #include <stdio.h>
 #include <string.h>
@@ -18,6 +19,7 @@
 #include "freertos/semphr.h"
 #include "esp_http_client.h"
 #include "esp_heap_caps.h"
+#include "use_log.h"
 #include "esp_timer.h"
 #include "esp_log.h"
 #include "cJSON.h"
@@ -34,6 +36,7 @@
 #include "ui_backdrop.h"
 #include "ui_cache.h"
 #include "sdkconfig.h"
+#include "esp_jpeg_dec.h"
 
 static const char *TAG = "music";
 
@@ -61,10 +64,10 @@ LV_FONT_DECLARE(inter_regular_15);
 #define COL_SPOTIFY 0x1DB954   // Spotify's green
 #define COL_SPOTIFY_DOT 0x1ED760   // the chat card's service dot (16 Dec)
 #define PAGE_W      466
-#define PAGES       5
+#define PAGES       4   // Now playing, Controls, Speakers, Recent (20 Dec: no Home page, a pull down goes home)
 // swipe left: on to the next. Home is to the left of Now playing (owner, 16 Dec: a quicker way
 // home than swiping up); Music still opens on Now playing.
-enum { PG_HOME = 0, PG_NOW = 1, PG_CTRL = 2, PG_SPEAKERS = 3, PG_RECENT = 4 };
+enum { PG_NOW = 0, PG_CTRL = 1, PG_SPEAKERS = 2, PG_RECENT = 3 };
 #define ART_N   176            // Now playing (iOS redesign, proposed-17: 220 -> 176, room for the transport)
 #define THUMB_N 92             // a Recent card's cover: 8 px in from the card's edge, top and bottom (owner, 13 Dec)
 #define THUMB_INSET 14         // from the card's left edge (owner: not against the edge)
@@ -83,7 +86,7 @@ typedef struct { char name[40], line[64], with[40]; bool playing, selected; } mr
 typedef struct { char id[12], title[64], kind[10], service[10], art[16], ago[16], room[32]; bool playing; } mrec_t;
 typedef struct {
     bool ok, shuffle;
-    char room[40], title[80], artist[64], container[64], art[320], state[10], repeat[4], error[64], transport[16], scheme[24];   // art: an id, or the speaker's link
+    char room[40], title[80], artist[64], container[64], art[SP_ART_URL], state[10], repeat[4], error[64], transport[16], scheme[24];   // art: an id, or the speaker's link
     int volume, pos, dur;   // pos, dur: the song's place and length, s (the Mac's; 0 when unknown)
     struct { char name[40]; int volume; } mem[MAX_MEMBERS];   // the speakers playing together
     int nmem;
@@ -198,10 +201,11 @@ static esp_http_client_handle_t client(const char *path, esp_http_client_method_
 {
     // a picture link can be ~1000 characters encoded: 220 cut off its "&s=176", so the bridge sent
     // 140 px and the link half (16 Dec 6:37 PM, Now playing blank). Worker task only: PSRAM, static.
-    static char url[1300];
+    static char url[1400];
     int w = snprintf(url, sizeof(url), "%s%s", sync_bridge_url(), path);
     if (w >= (int)sizeof(url)) { ESP_LOGW(TAG, "a request too long for its buffer (%d): not sent", w); return NULL; }
-    esp_http_client_config_t cfg = { .url = url, .method = m, .timeout_ms = timeout, .buffer_size = 2048 };
+    esp_http_client_config_t cfg = { .url = url, .method = m, .timeout_ms = timeout, .buffer_size = 2048,
+                                     .buffer_size_tx = w > 400 ? 1536 : 0 };   // a long picture link: the request line must fit (0: the usual 512)
     sync_http_tls(&cfg);
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     sync_http_auth(c, m, url, body, seal);
@@ -214,6 +218,12 @@ static esp_http_client_handle_t client(const char *path, esp_http_client_method_
 #define MAC_DOWN_MS 30000
 static volatile int64_t s_mac_down_until;
 static bool mac_down(void) { return now_ms() < s_mac_down_until; }
+// When the Mac last answered, and the last answer's status: a Recent tap goes to the Mac first
+// while it's been answering (MAC_FRESH_MS), see J_PLAY
+#define MAC_FRESH_MS 60000
+static volatile int64_t s_mac_ok_at;
+static int s_last_status;
+static bool mac_fresh(void) { return s_mac_ok_at && !mac_down() && now_ms() - s_mac_ok_at < MAC_FRESH_MS; }
 
 // GET or POST (no body). Returns bytes read, -1 on failure (at once while the Mac is down).
 static int request_to(const char *path, esp_http_client_method_t m, char *out, int cap, int timeout, bool force);
@@ -229,9 +239,11 @@ static int request_to(const char *path, esp_http_client_method_t m, char *out, i
     if (!c) return -1;
     int got = -1;
     bool answered = false;
+    s_last_status = 0;
     if (esp_http_client_open(c, 0) == ESP_OK && sync_http_write(c, seal, NULL, 0, true)) {
         answered = esp_http_client_fetch_headers(c) >= 0;
-        if (answered && esp_http_client_get_status_code(c) == 200) {
+        if (answered) s_last_status = esp_http_client_get_status_code(c);
+        if (answered && s_last_status == 200) {
             got = 0;
             int k;
             while (got < cap - 1 && (k = sync_http_read(c, seal, out + got, cap - 1 - got)) > 0) got += k;
@@ -244,7 +256,7 @@ static int request_to(const char *path, esp_http_client_method_t m, char *out, i
     if (!answered) {
         if (!mac_down()) ESP_LOGI(TAG, "the Mac didn't answer: skipped for %d s", MAC_DOWN_MS / 1000);
         s_mac_down_until = now_ms() + MAC_DOWN_MS;
-    } else s_mac_down_until = 0;
+    } else { s_mac_down_until = 0; s_mac_ok_at = now_ms(); }
     return got;
 }
 
@@ -384,56 +396,108 @@ static void url_encode(char *dst, size_t n, const char *src)
     dst[o] = 0;
 }
 
-// one picture from the bridge (RGB565, n x n) into the inbox for the UI
+// Covers come as JPEGs (20 Dec: 176 px is ~14 KB instead of 62, 92 px ~6 instead of 17; on weak Wi-Fi
+// each took 2-14 s) and are kept as they came, so opening Music again, or an earlier song, asks for nothing.
+#define JPG_KEEP (96 * 1024)   // ~8 Recent covers and 3 songs
+// Its block is taken at the first cover while Music is open and given back as it closes, unless there's plenty of
+// room (music_keep_on_close: Characters needs one big piece of PSRAM). Without it every cover still loads, chat
+// cards' too: just not kept. s_mu guards it (the UI task frees it; the worker copies out and in).
+static music_ring_t s_jpg;
+static uint8_t *jpg_kept(uint32_t key, int n, int *len)   // a copy, freed by the caller, or NULL
+{
+    uint8_t *out = NULL;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    const uint8_t *k = music_ring_get(&s_jpg, key, n, len);
+    if (k && (out = heap_caps_malloc(*len, MALLOC_CAP_SPIRAM))) memcpy(out, k, *len);
+    xSemaphoreGive(s_mu);
+    return out;
+}
+static void jpg_keep(uint32_t key, int n, const uint8_t *d, int len)
+{
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    if (!s_jpg.buf && s_open && (s_jpg.buf = heap_caps_malloc(JPG_KEEP, MALLOC_CAP_SPIRAM))) s_jpg.cap = JPG_KEEP;
+    music_ring_put(&s_jpg, key, n, d, len);   // no block: does nothing
+    xSemaphoreGive(s_mu);
+}
+static void jpg_drop(void)
+{
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    heap_caps_free(s_jpg.buf);
+    s_jpg = (music_ring_t){ 0 };
+    xSemaphoreGive(s_mu);
+}
+static bool s_jpg_off;   // one wouldn't decode: raw pixels from here on
+
+// A cover's JPEG -> n x n RGB565. Its side is n rounded up to 8 (the decoder's blocks): the extra is left
+// out. To RGB888 and packed here, as camplay.c does: the decoder's own 565 looked wrong on the glass.
+static bool jpg_decode(const uint8_t *in, int len, uint16_t *px, int n)
+{
+    int side = (n + 7) & ~7, need = 0, count = 0, y = 0;
+    jpeg_dec_config_t cfg = DEFAULT_JPEG_DEC_CONFIG();
+    cfg.output_type = JPEG_PIXEL_FORMAT_RGB888;
+    cfg.block_enable = true;
+    jpeg_dec_handle_t h = NULL;
+    if (jpeg_dec_open(&cfg, &h) != JPEG_ERR_OK) return false;
+    jpeg_dec_io_t io = { .inbuf = (uint8_t *)in, .inbuf_len = len };
+    jpeg_dec_header_info_t info;
+    uint8_t *blk = NULL;
+    bool ok = jpeg_dec_parse_header(h, &io, &info) == JPEG_ERR_OK && info.width == side && info.height == side &&
+              jpeg_dec_get_outbuf_len(h, &need) == JPEG_ERR_OK && need > 0 &&
+              jpeg_dec_get_process_count(h, &count) == JPEG_ERR_OK && count > 0 &&
+              (blk = heap_caps_aligned_calloc(16, 1, need, MALLOC_CAP_SPIRAM)) != NULL;
+    for (int k = 0; ok && k < count; k++) {
+        io.outbuf = blk;
+        if (jpeg_dec_process(h, &io) != JPEG_ERR_OK) { ok = false; break; }
+        for (int r = 0; r < io.out_size / (side * 3) && y < n; r++, y++) {
+            const uint8_t *c = blk + r * side * 3;
+            for (int x = 0; x < n; x++, c += 3)
+                px[y * n + x] = (uint16_t)(((c[0] & 0xF8) << 8) | ((c[1] & 0xFC) << 3) | (c[2] >> 3));
+        }
+    }
+    heap_caps_free(blk);
+    jpeg_dec_close(h);
+    return ok && y == n;
+}
+
+// one picture, n x n, into the inbox for the UI: kept from before, else from the bridge (a JPEG, or raw
+// RGB565 from a bridge not restarted since 20 Dec)
 static bool fetch_pic(const char *id, const char *size, int n, bool card)
 {
     if (!*id) return false;
-    int bytes = n * n * 2;
-    char *px = heap_caps_malloc(bytes + 1, MALLOC_CAP_SPIRAM);
-    if (!px) { ESP_LOGW(TAG, "picture %s at %s: no PSRAM for %d bytes", id, size, bytes + 1); return false; }
-    static char path[1100];   // worker task only; PSRAM (extram.lf)
-    if (!strncmp(id, "http", 4)) {   // direct: the speaker's own link; the Mac fetches and shrinks it
-        static char enc[1000];
-        url_encode(enc, sizeof(enc), id);
-        snprintf(path, sizeof(path), "/music/art?u=%s&s=%s", enc, size);
-    } else snprintf(path, sizeof(path), "/music/art?id=%s&s=%s", id, size);
-    int got = request(path, HTTP_METHOD_GET, px, bytes + 1, 6000);
-    if (got != bytes) {   // -1: no answer or not 200 (the bridge's "art:" line says which)
-        ESP_LOGW(TAG, "picture %.16s at %s: %d bytes from the Mac, wanted %d", id, size, got, bytes);
-        heap_caps_free(px);
-        return false;
+    int bytes = n * n * 2, len = 0;
+    uint32_t key = music_pic_key(id);
+    int64_t t0 = now_ms();
+    uint16_t *px = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+    if (!px) { ESP_LOGW(TAG, "picture %.16s at %s: no PSRAM for %d bytes", id, size, bytes); return false; }
+    uint8_t *kept = jpg_kept(key, n, &len);
+    bool ok = kept && jpg_decode(kept, len, px, n);
+    heap_caps_free(kept);
+    if (!ok) {
+        static char path[1300];   // worker task only; PSRAM (extram.lf)
+        const char *f = s_jpg_off ? "" : "&f=jpg";
+        if (!strncmp(id, "http", 4)) {   // direct: the speaker's own link; the Mac fetches and shrinks it
+            static char enc[1200];
+            url_encode(enc, sizeof(enc), id);
+            snprintf(path, sizeof(path), "/music/art?s=%s%s&u=%s", size, f, enc);
+        } else snprintf(path, sizeof(path), "/music/art?id=%s&s=%s%s", id, size, f);
+        uint8_t *in = heap_caps_malloc(bytes + 1, MALLOC_CAP_SPIRAM);
+        int got = in ? request(path, HTTP_METHOD_GET, (char *)in, bytes + 1, 6000) : -1;
+        int64_t t1 = now_ms();
+        if (got == bytes) { memcpy(px, in, bytes); ok = true; }
+        else if (got > 4 && in[0] == 0xFF && in[1] == 0xD8) {
+            ok = jpg_decode(in, got, px, n);
+            if (ok) jpg_keep(key, n, in, got);
+            else { s_jpg_off = true; ESP_LOGW(TAG, "a cover's JPEG wouldn't decode: raw ones from now on"); }
+        }
+        heap_caps_free(in);
+        if (ok) ESP_LOGI(TAG, "picture %.16s at %s: %d bytes in %d ms, shown after %d more", id, size, got,
+                         (int)(t1 - t0), (int)(now_ms() - t1));
+        else ESP_LOGW(TAG, "picture %.16s at %s: no cover (%d bytes from the Mac)", id, size, got);   // the bridge's "art:" line says why
     }
-    if (inbox_put(id, music_pic_key(id), n, (uint16_t *)px, card)) return true;
-    ESP_LOGW(TAG, "picture %.16s at %s: the inbox is full", id, size);
+    if (ok && inbox_put(id, key, n, px, card)) return true;
+    if (ok) ESP_LOGW(TAG, "picture %.16s at %s: the inbox is full", id, size);
     heap_caps_free(px);
     return false;
-}
-
-// The cover at another size the bridge serves, made n x n here once (13 Dec: a bridge not yet
-// restarted after 176 was added left Now playing blank). The bigger buffer is freed at once.
-static bool fetch_pic_scaled(const char *id, const char *size, int sn, int n, bool card)
-{
-    if (!*id) return false;
-    char *src = heap_caps_malloc(sn * sn * 2 + 1, MALLOC_CAP_SPIRAM);
-    uint16_t *dst = heap_caps_malloc(n * n * 2, MALLOC_CAP_SPIRAM);
-    static char path[1100];   // worker task only
-    bool ok = false;
-    if (src && dst) {
-        if (!strncmp(id, "http", 4)) {
-            static char enc[1000];
-            url_encode(enc, sizeof(enc), id);
-            snprintf(path, sizeof(path), "/music/art?u=%s&s=%s", enc, size);
-        } else snprintf(path, sizeof(path), "/music/art?id=%s&s=%s", id, size);
-        int got = request(path, HTTP_METHOD_GET, src, sn * sn * 2 + 1, 6000);
-        if (got == sn * sn * 2) {
-            music_scale565((const uint16_t *)src, sn, dst, n);
-            ok = inbox_put(id, music_pic_key(id), n, dst, card);
-            ESP_LOGI(TAG, "cover: %s px from the bridge, shown at %d", size, n);
-        } else ESP_LOGW(TAG, "cover: no %s px either (%d bytes)", size, got);
-    }
-    heap_caps_free(src);
-    if (!ok) heap_caps_free(dst);
-    return ok;
 }
 
 // The chat card's covers (16 Dec: the card showed its note glyph). Each card asks once; one that
@@ -461,7 +525,7 @@ static void cc_fetch_due(void)   // one cover a pass
     for (int i = 0; i < CC_WANT; i++) {
         if (!*s_ccw[i].id || t < s_ccw[i].at) continue;
         if (s_ccw[i].tries && talk_busy()) continue;           // a retry waits for the answer to end
-        bool ok = fetch_pic(s_ccw[i].id, "92", CARD_N, true) || fetch_pic_scaled(s_ccw[i].id, "220", 220, CARD_N, true);
+        bool ok = fetch_pic(s_ccw[i].id, "92", CARD_N, true);
         ESP_LOGI(TAG, "chat card: cover %s fetch %s (try %d)", s_ccw[i].id, ok ? "ok" : "fail", s_ccw[i].tries + 1);
         if (ok || ++s_ccw[i].tries >= CC_TRIES) s_ccw[i].id[0] = 0;
         else s_ccw[i].at = t + 4000LL * s_ccw[i].tries;
@@ -473,7 +537,7 @@ static void cc_fetch_due(void)   // one cover a pass
 // fails waits PIC_RETRY_MS before it's asked for again and never holds up the rest
 // (11 Dec: the playing track's picture failed, was asked for again every pass, and
 // so the Recent pictures were never asked for at all).
-static char s_have_art[320];
+static char s_have_art[SP_ART_URL];
 #define WANT_THUMBS MAX_REC
 static volatile int s_rec_from;   // the first Recent card whose cover is wanted (music_tick follows the scroll)
 static char s_have_thumb[WANT_THUMBS][16];
@@ -647,11 +711,23 @@ static void worker(void *arg)
                 if (n > 0) parse_summary(buf);
                 break;
             case J_PLAY: {
-                bool refused = false;
-                if (sd_ready() && recent_uri(j.v)) {
+                // The Mac first while it's been answering (owner, 20 Dec 12:20: a Recent took 30 s to
+                // a minute). Once asked, the bridge had it playing in 2 s; the keychain's own try ran
+                // ~16 s before it (weak Wi-Fi, rssi -78 to -88: a fresh download of every room's group
+                // and a queue add that waits up to 10 s). The speakers directly when the Mac's away
+                // or couldn't, and the Mac after them if it wasn't asked yet.
+                bool mac_tried = false, played = false;
+                if (mac_fresh()) {
+                    ESP_LOGI(TAG, "Recent entry: through the Mac (it answered %d s ago)", (int)((now_ms() - s_mac_ok_at) / 1000));
+                    snprintf(path, sizeof(path), "/music/play?id=%s", j.v);
+                    n = request_to(path, HTTP_METHOD_POST, buf, MBUF, 8000, false);
+                    mac_tried = true;
+                    played = n > 0 || s_last_status == 200;   // a 200 cut short still played: not twice
+                }
+                // a Mac try with no answer at all (cut off mid-way) may already be playing: not the speakers on top
+                if (!played && !(mac_tried && s_last_status == 0) && sd_ready() && recent_uri(j.v)) {
                     bool ok = sd_play(s_play_uri, s_play_meta, s_play_room, s_play_group);
-                    refused = !ok && sd_refused();
-                    ESP_LOGI(TAG, "Recent entry: speakers directly, %s", ok ? "done" : refused ? "refused" : "no answer");
+                    ESP_LOGI(TAG, "Recent entry: speakers directly, %s", ok ? "done" : sd_refused() ? "refused" : "no answer");
                     if (ok) {
                         direct = true;
                         n = direct_state(buf) ? 1 : 0;
@@ -661,12 +737,18 @@ static void worker(void *arg)
                         break;
                     }
                 }
-                // not reachable, or refused: the Mac also tries your matching Sonos Favorite
-                ESP_LOGI(TAG, "Recent entry: through the Mac");
-                snprintf(path, sizeof(path), "/music/play?id=%s", j.v);
-                n = request_to(path, HTTP_METHOD_POST, buf, MBUF, 8000, true);   // tried even if it seemed asleep
-                if (n > 0) { parse_summary(buf); s_play_res = 1; s_fast_until = now_ms() + FAST_POLL_MS; }
-                else {
+                if (!played && !mac_tried) {   // not reachable, or refused: the Mac also tries your matching Sonos Favorite
+                    ESP_LOGI(TAG, "Recent entry: through the Mac");
+                    snprintf(path, sizeof(path), "/music/play?id=%s", j.v);
+                    n = request_to(path, HTTP_METHOD_POST, buf, MBUF, 8000, true);   // tried even if it seemed asleep
+                    played = n > 0 || s_last_status == 200;
+                }
+                if (played) {
+                    if (n > 0) parse_summary(buf);
+                    else n = 1;   // played, the summary just didn't all arrive: the polls bring it
+                    s_play_res = 1;
+                    s_fast_until = now_ms() + FAST_POLL_MS;
+                } else {
                     direct = true;
                     n = direct_state(buf) ? 1 : 0;
                     refused_line("Couldn't play that");   // the line on Now playing; the tap's preview goes
@@ -714,7 +796,7 @@ static void worker(void *arg)
             if (!direct_state(buf) && request("/music", HTTP_METHOD_GET, buf, MBUF, 5000) > 0) parse_summary(buf);
         }
         // pictures: the art (its colours are the backdrop too), then the Recent thumbnails, one per pass
-        static char want[320];
+        static char want[SP_ART_URL];
         xSemaphoreTake(s_mu, portMAX_DELAY);
         snprintf(want, sizeof(want), "%s", s_d->now.art);
         xSemaphoreGive(s_mu);
@@ -726,8 +808,7 @@ static void worker(void *arg)
         }
         if (*want && strcmp(want, s_have_art) && t >= s_art_retry) {
             snprintf(s_have_art, sizeof(s_have_art), "%s", want);
-            // a bridge without 176 (not restarted since 13 Dec) still sends 220: shrunk here once
-            if (!fetch_pic(want, "176", ART_N, false) && !fetch_pic_scaled(want, "220", 220, ART_N, false)) {
+            if (!fetch_pic(want, "176", ART_N, false)) {
                 s_have_art[0] = 0;
                 s_art_retry = t + PIC_RETRY_MS;
             }
@@ -796,7 +877,7 @@ static lv_image_dsc_t dsc_for(uint16_t *px, int n)
 // ------------------------------------------------------------------ the panel
 // Four pages (owner, 11 Dec 8:08, mockup v4): Now playing, Controls, Speakers, Recent.
 // Every label is one line that scrolls round when it's long: nothing wraps or overlaps.
-static lv_obj_t *s_panel, *s_strip, *s_page[PAGES], *s_dots[PAGES];
+static lv_obj_t *s_panel, *s_strip, *s_page[PAGES], *s_dots;
 static int s_cur = PG_NOW;
 static float s_off = -PAGE_W * PG_NOW;   // the strip's x, px
 
@@ -860,14 +941,7 @@ static lv_obj_t *glow_line(lv_obj_t *back, int w, lv_text_align_t a)
     return back;
 }
 
-static void dots_show(void)
-{
-    for (int i = 0; i < PAGES; i++)
-    {   // the page you're on: a long white dot; the rest white at 40% (proposed-17)
-        lv_obj_set_width(s_dots[i], i == s_cur ? 18 : 7);
-        lv_obj_set_style_bg_opa(s_dots[i], i == s_cur ? LV_OPA_COVER : 102, 0);
-    }
-}
+static void dots_show(void) { ui_dots_set(s_dots, s_cur); }   // the page you're on: long, solid (ui_pager)
 
 static bool s_finger_down; // a touch is on the Music panel (drag_tick)
 static bool music_moving(void)   // a finger on it, or a page or the Volume panel still sliding
@@ -941,7 +1015,7 @@ static void strip_apply(void *o, int32_t v)
     s_off = v;
     lv_obj_set_style_translate_x(s_strip, v, 0);
 }
-static const char *PAGE_NAME[PAGES] = { "Home", "Now playing", "Controls", "Speakers", "Recent" };
+static const char *PAGE_NAME[PAGES] = { "Now playing", "Controls", "Speakers", "Recent" };
 static void go_page(int page, float v)
 {
     if (page < 0) page = 0;
@@ -1012,68 +1086,16 @@ static void rep_cb(lv_event_t *e)   // off -> all -> one -> off
 static void chip_cb(lv_event_t *e) { (void)e; if (!s_swiped) go_page(PG_SPEAKERS, 0); }
 #define MAT_OPA 41   // "material": white at 16% over the backdrop (no blur, ever)
 
-// ---- 0. Home (owner, 16 Dec, mockup music-home-page.png): a big white house on the gradient, drawn
-// like the transport's icons (white, no disc, the soft shadow), "Home" under it. A touch shows the
-// halo; a tap takes you home the way a panel dragged down goes, and Music stays away till new
-// music plays (the snooze). A sideways drag from it turns the page, never a tap (s_swiped).
-#define HOME_ICON 110
-static lv_obj_t *home_line(lv_obj_t *par, const lv_point_precise_t *pts, int n, uint32_t col, int dy)
+// Left by hand (a pull down, owner 20 Dec 12:35 PM: the Home page went, the pull down is the way home): the pal is
+// home till new music plays, the snooze (it was the Home page's tap, 16 Dec)
+void music_left_by_hand(void)
 {
-    lv_obj_t *l = lv_line_create(par);
-    lv_line_set_points(l, pts, n);
-    lv_obj_set_style_line_width(l, 10, 0);
-    lv_obj_set_style_line_rounded(l, true, 0);
-    lv_obj_set_style_line_color(l, lv_color_hex(col), 0);
-    if (!col) lv_obj_set_style_line_opa(l, SHADOW_OPA, 0);
-    lv_obj_set_pos(l, 0, dy);
-    lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(l, LV_OBJ_FLAG_EVENT_BUBBLE);
-    return l;
-}
-static void home_icon(lv_obj_t *par)   // a 110 px house of round 10 px strokes: roof, walls, door
-{
-    static const lv_point_precise_t roof[] = { {8, 52}, {55, 8}, {102, 52} };
-    static const lv_point_precise_t walls[] = { {22, 44}, {22, 100}, {88, 100}, {88, 44} };
-    static const lv_point_precise_t door[] = { {45, 100}, {45, 72}, {65, 72}, {65, 100} };
-    for (int k = 0; k < 2; k++) {   // the soft shadow 1 px down, then the white
-        uint32_t c = k ? 0xFFFFFF : 0x000000;
-        int dy = k ? 0 : 1;
-        home_line(par, roof, 3, c, dy);
-        home_line(par, walls, 4, c, dy);
-        home_line(par, door, 4, c, dy);
-    }
-}
-static void home_cb(lv_event_t *e)
-{
-    (void)e;
-    if (s_swiped) return;   // a page swipe that began on it
-    if (s_d) {   // left by hand: the pal is home till new music plays (as leaving it any other way)
-        char w[sizeof(s_snz.what)];
-        snooze_what(w, sizeof(w));
-        music_snooze_start(&s_snz, playing_now(), w);
-        s_as_home = false;
-    }
-    ESP_LOGI(TAG, "Home: back to the pal (Music keeps playing)");
-    nav_music_home();
-}
-static void build_home(lv_obj_t *pg)
-{
-    lv_obj_t *b = box(pg, HOME_ICON + 50, HOME_ICON + 50, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_opa(b, LV_OPA_TRANSP, 0);   // the house alone on the gradient; the halo shows on touch
-    at(b, 233, 205);
-    lv_obj_set_ext_click_area(b, 10);
-    lv_obj_t *ic = lv_obj_create(b);
-    lv_obj_remove_style_all(ic);
-    lv_obj_set_size(ic, HOME_ICON, HOME_ICON);
-    lv_obj_remove_flag(ic, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(ic, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_OVERFLOW_VISIBLE);
-    lv_obj_center(ic);
-    home_icon(ic);
-    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
-    ui_press_add_halo(b);   // the squish and the white circle, like the transport's buttons
-    lv_obj_add_event_cb(b, home_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *t = glow_label(pg, &inter_semibold_24, 0xFFFFFF, "Home");
-    at(t, 233, 318);
+    if (!s_d) return;
+    char w[sizeof(s_snz.what)];
+    snooze_what(w, sizeof(w));
+    music_snooze_start(&s_snz, playing_now(), w);
+    s_as_home = false;
+    ESP_LOGI(TAG, "pulled down: back to the pal (Music keeps playing)");
 }
 
 static void build_now(lv_obj_t *pg)
@@ -1089,7 +1111,7 @@ static void build_now(lv_obj_t *pg)
     s_chip_l = label(s_chip, &inter_semibold_17, 0xFFFFFF, "Speakers");
     lv_label_set_long_mode(s_chip_l, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_set_style_max_width(s_chip_l, 220, 0);
-    lv_obj_align(s_chip, LV_ALIGN_TOP_MID, 0, 24);
+    lv_obj_align(s_chip, LV_ALIGN_TOP_MID, 0, 26);   // 8 px under the grab bar (12..18)
     lv_obj_set_ext_click_area(s_chip, 8);
     pressable(s_chip, chip_cb, NULL);
 
@@ -2147,27 +2169,13 @@ void music_build(lv_obj_t *panel)
         lv_obj_set_pos(s_page[i], PAGE_W * i, 0);
         lv_obj_remove_flag(s_page[i], LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     }
-    build_home(s_page[PG_HOME]);
     build_now(s_page[PG_NOW]);
     build_ctrl(s_page[PG_CTRL]);
     s_spk_list = list_page(s_page[PG_SPEAKERS], "Speakers", "Tap to add or remove", NULL);
     s_spk_n = -1;   // a new list: its rows are built afresh
     s_rec_list = list_page(s_page[PG_RECENT], "Recent", "", &s_rec_sub);
     // page dots at the bottom
-    lv_obj_t *dots = lv_obj_create(panel);
-    lv_obj_remove_style_all(dots);
-    lv_obj_set_size(dots, LV_SIZE_CONTENT, 10);
-    lv_obj_set_flex_flow(dots, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(dots, 10, 0);
-    lv_obj_remove_flag(dots, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_pad_column(dots, 7, 0);
-    for (int i = 0; i < PAGES; i++) {
-        s_dots[i] = box(dots, 7, 7, LV_RADIUS_CIRCLE, 0xFFFFFF);
-        lv_obj_set_style_shadow_width(s_dots[i], 4, 0);   // the same soft shadow as the text
-        lv_obj_set_style_shadow_offset_y(s_dots[i], 1, 0);
-        lv_obj_set_style_shadow_opa(s_dots[i], SHADOW_OPA, 0);
-    }
-    lv_obj_align(dots, LV_ALIGN_TOP_MID, 0, 428);
+    s_dots = ui_dots_create(panel, PAGES);   // the shared dots (ui_pager)
     build_vp(panel);   // over the pages and the dots
     s_cur = PG_NOW;
     strip_apply(NULL, -PAGE_W * PG_NOW);
@@ -2198,7 +2206,7 @@ void music_shown(void)
     if (!s_drag_timer) s_drag_timer = lv_timer_create(drag_tick, 15, NULL);
     post_job(J_STATE, NULL, NULL);
     post_job(J_RECENTS, NULL, NULL);
-    ESP_LOGI(TAG, "opened: Now playing; PSRAM free %u KB (largest %u KB)", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+    use_log("music open: PSRAM free %u KB, largest %u", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
 }
 
@@ -2228,7 +2236,7 @@ void music_hidden(void)
     // piece: 11 Dec 11:24, kept art left Pals 136 KB); otherwise it's all freed and fetched again
     if (music_keep_on_close(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM), ART_N * ART_N * 2))
         pc_only(s_artpic.key);
-    else pc_only(0);
+    else { pc_only(0); jpg_drop(); }
     for (int r = 0; r < MAX_REC; r++) if (s_rec_img[r]) lv_image_set_src(s_rec_img[r], NULL);
     for (int k = 0; k < THUMB_SLOTS; k++) pic_free(&s_thumb[k].px, &s_thumb[k].dsc);
     ESP_LOGI(TAG, "closed: thumbnails freed, art kept; PSRAM free %u KB -> %u KB (largest %u KB)",

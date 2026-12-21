@@ -143,11 +143,14 @@ set up the Mac side: see `companion/README.md`.
 **Milestone 5** (talk to Claude) also needs your Mac's address in
 `config/secrets.cfg` (`CONFIG_PUFFS_BRIDGE_URL`) and `puffs_bridge.py`
 running on the Mac (set it up with `.venv/bin/python` and `ant auth login`,
-see `companion/README.md`); then `./flash.sh 5`. The speaker is off by
-default (`CONFIG_PUFFS_SPEAKER`), so answers appear as text in the chat.
+see `companion/README.md`); then `./flash.sh 5`. That's the keychain as
+shipped: milestone 5 plus every setting in `config/shipped.cfg`. Answers are
+spoken through the speaker (`CONFIG_PUFFS_SPEAKER`, on by default) and shown
+in Messages.
 
-**Milestone 6** is milestone 5 plus a wake word for when it sits plugged
-in on a shelf: `./flash.sh 6`, then say "Hey Muse" and your question.
+**Milestone 6 (experimental, not shipped)** is milestone 5 plus a wake word
+for when it sits plugged in on a shelf: `./flash.sh 6`, then say "Hey Muse"
+and your question.
 The first flash also writes the wake word model, so it takes a bit longer.
 
 To change other settings (critter, screen timeout, voice sensitivity),

@@ -41,3 +41,50 @@ class FpsReport(unittest.TestCase):
 
     def test_preflash_prints_it_never_fails(self):
         self.assertIn("python3 tools/fps_report.py --brief 2>/dev/null || true", (ROOT / "tools" / "preflash.sh").read_text())
+
+
+class Buzzes(unittest.TestCase):
+    """Owner, 20 Dec 7:43 PM: watch the haptic logs as well as fps."""
+
+    def test_reads_what_the_keychain_writes(self):
+        import re
+        m = (ROOT / "firmware/main/main.c").read_text()
+        h = (ROOT / "firmware/main/haptic.c").read_text()
+        fmt = re.search(r'"(buzz: %u named[^"]+)"', m).group(1)
+        self.assertTrue(fr.BUZZ.search(re.sub(r"%[ud]", "7", fmt)))   # the firmware's own line, not a copy of it
+        self.assertIn('"buzz %s: %.15s %d/%d, want %d ms took %d ms, str %d ev 0x%02x"', h)
+        lines = ["2026-12-20 20:00:00 +10s ota: new build aaaaaaa in ota_0, checking it stays up",
+                 "2026-12-20 20:01:00 +70s tick 90% nap 0 taps 12",
+                 "2026-12-20 20:01:00 +70s buzz: 3 named, 0 cut, 0 slow, 0 fault, 1 skipped, 0 dropped, tap 18-21 ms, str 60",
+                 "2026-12-20 20:02:00 +130s buzz cut short: warning 2/5, want 40 ms took 12 ms, str 60 ev 0x00",
+                 "2026-12-20 20:02:01 +131s buzz: 1 named, 1 cut, 0 slow, 0 fault, 0 skipped, 0 dropped, tap 17-30 ms, str 60"]
+        ok = fr.buzz_report(lines[:3])
+        self.assertIn("vibration on aaaaaaa: fine: 12 taps and ticks, 3 others", ok)
+        bad = fr.buzz_report(lines)
+        self.assertIn("CHECK", bad)
+        self.assertIn("1 cut short", bad)
+        self.assertIn("a tap's buzz 17-30 ms, strength 60", bad)
+        self.assertIn("buzz cut short: warning 2/5", bad)
+        self.assertEqual(fr.buzz_report([]), "vibration: nothing in the log yet")
+
+
+class LiveCalls(unittest.TestCase):
+    LOG = """2026-12-21 11:00:00 +10s ota: new build abc1234 in ota_1, checking it stays up
+2026-12-21 11:05:00 +300s live mem: from 61, open 48/31 connect 40/27 talk 12/9 close 30/20, after 60 KB, psram low 700
+2026-12-21 11:05:00 +300s live call: from talk, offer 300 mac 400 answer 1200 up 1500 sound 2400 ms, lasted 61 s
+2026-12-21 11:05:00 +300s live end: gaps 3, lost 0 ms, cut-ins 2, hung up
+2026-12-21 11:09:00 +540s live call: from talk, offer 300 mac 0 answer 0 up 0 sound 0 ms, lasted 9 s
+2026-12-21 11:09:00 +540s live end: gaps 0, lost 0 ms, cut-ins 0, Your Mac isn't answering. Is it on?
+""".splitlines()
+
+    def test_calls_are_read_and_the_bad_ones_flagged(self):
+        a, b = fr.live_calls(self.LOG)
+        self.assertEqual((a["sound"], a["secs"], a["low"], a["blk"], a["cuts"], a["why"]), (2400, 61, 12, 9, 2, "hung up"))
+        self.assertEqual((b["sound"], b["low"]), (0, None))
+        r = fr.live_report(self.LOG)
+        self.assertIn("CHECK: 2 calls, 70 s, first sound after 2.4 s, internal memory down to 12 KB", r)
+        self.assertIn("none in the log", fr.live_report([]))
+
+    def test_the_macs_cost_is_matched_by_time(self):
+        r = fr.live_report(self.LOG, records=['{"at": "2026-12-21T11:05:03-08:00", "usd": 0.07}', "broken"])
+        self.assertIn("about $0.07", r)

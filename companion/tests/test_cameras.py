@@ -644,6 +644,22 @@ class TeachTest(unittest.TestCase):
         self.assertEqual(len(self.c.notes.items), 1)   # the same label replaces, newest wins
         self.assertTrue(self.c.notes.find("mail truck")["skip"])
 
+    def test_a_correction_replaces_what_was_misheard(self):
+        # owner, 20 Dec 6:57 PM: it heard wrong, and "no, that was ..." had nothing to do with the video any more
+        self.said["that's a stranger"] = {"teach": True, "label": "a stranger", "note": "at the mailbox", "person": False}
+        fixed = "no, that's Alex (putting right what they said just before: that's a stranger)"
+        self.said[fixed] = {"teach": True, "label": "Alex", "note": "lives here", "person": False, "reply": "Got it, that's Alex."}
+        self.c.teach("c1", "that's a stranger")
+        self.assertEqual(self.c.teach("c1", "no, that's Alex", fix="that's a stranger"), "Got it, that's Alex.")
+        self.assertEqual([n["label"] for n in self.c.notes.items], ["Alex"])
+        self.assertEqual(self.c.about("c1"), '(about the camera video "Someone in a uniform at the mailbox", 2. Front Yard Camera)')
+        self.assertEqual(self.c.about("c9"), "")
+        a = self.c.asking("c1")   # Claude answers from the alert's words (20 Dec 7:16 PM: "I can't see the camera feed")
+        self.assertIn('"Someone in a uniform at the mailbox"', a)
+        self.assertIn("just watched that video", a)
+        self.assertEqual((a[0], a[-1], a.count("(")), ("(", ")", 1))
+        self.assertEqual(self.c.asking("c9"), "")
+
     def test_a_question_is_a_normal_ask(self):
         self.said["what was he holding"] = {"teach": False}
         self.assertIsNone(self.c.teach("c1", "what was he holding"))
@@ -901,6 +917,51 @@ class LateLiveTry(unittest.TestCase):
         self.w.add_camera_alert.assert_not_called()
         self.c.poke.assert_not_called()
         self.w.remove_camera_alert.assert_called_once()
+
+    # owner, 21 Dec 11:23 AM: GPT may get the pictures. The same rule for both: the face check on the Mac comes first
+    def one_clip(self, names=(), failed=False, kinds=("person",)):
+        """One event with a clip, down to the real call to a model. -> what happened, in order"""
+        import puffs_llm
+        did = []
+        def who(stills):
+            did.append(f"faces {len(stills)}")
+            self.c.faces.failed = failed
+            return list(names)
+        def client(pictures=False, **kw):
+            did.append("pictures to a model" if pictures else "words to a model")
+            raise RuntimeError("no network in a test")
+        self.c.faces.who = who
+        self.c._live = lambda *a, **k: self.mp4
+        with mock.patch.object(puffs_llm, "client", client):
+            rec = self.c.handle({**self.ev, "kinds": list(kinds)})
+        return did, rec
+
+    def test_the_face_check_comes_before_any_picture_leaves_the_mac(self):
+        did, _ = self.one_clip()
+        self.assertEqual(did, ["faces 3", "pictures to a model"])
+
+    def test_family_pictures_go_to_no_model_and_make_no_alert(self):
+        did, rec = self.one_clip(names=["Grandma"])
+        self.assertEqual(did, ["faces 3"])
+        self.assertEqual(rec["skipped"], "family: Grandma")
+
+    def test_a_face_check_that_fails_keeps_the_picture_on_the_mac(self):
+        did, rec = self.one_clip(failed=True)
+        self.assertEqual(did, ["faces 3"])
+        self.assertEqual(rec["skipped"], "")         # still an alert, in Google's words
+
+    def test_the_face_check_says_when_it_could_not_look(self):
+        (self.tmp / "faces" / "Grandma").mkdir(parents=True)
+        f = puffs_cameras.Faces(self.tmp / "faces")
+        f.helper = mock.Mock()
+        f.helper.call.return_value = {"seen": []}
+        self.assertEqual((f.who([self.mp4]), f.failed), ([], False))
+        f.helper.call.side_effect = puffs_cameras.CameraError("it stopped")
+        self.assertEqual((f.who([self.mp4]), f.failed), ([], True))
+        f.helper = f.lib = None                      # set up once, and now it doesn't start
+        self.assertEqual((f.who([self.mp4]), f.failed), ([], True))
+        f.folder = self.tmp / "none"                 # no family faces on this Mac: nothing to check
+        self.assertEqual((f.who([self.mp4]), f.failed), ([], False))
 
     def test_a_late_try_that_fails_too_leaves_the_alert_as_it_was(self):
         fn, late = self.first()

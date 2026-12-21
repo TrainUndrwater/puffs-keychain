@@ -77,7 +77,7 @@ class TapToPick(unittest.TestCase):
     def test_middle_tap_picks(self):
         for moved in (0, 5, -12, 23):
             self.assertEqual(self.tap(moved, 233, 224), 0)
-            self.assertEqual(self.tap(moved, 233 + 135, 100), 0)   # the 270 px pal's top-right corner (19 Dec)
+            self.assertEqual(self.tap(moved, 233 + 135, 115), 0)   # the 270 px pal's top-right corner (19 Dec)
 
     def test_side_tap_centres_first(self):
         self.assertEqual(self.tap(0, 440, 224), 1)
@@ -86,7 +86,7 @@ class TapToPick(unittest.TestCase):
     def test_wired_in(self):
         sw = body(N, "static void pals_swipe_cb(lv_event_t *e)")
         self.assertIn("pals_tap_action(dx, p0.x, p0.y)", sw)
-        self.assertIn("if (tap == 1 || tap == -1) s_pal_go = tap;", sw)
+        self.assertIn("if (tap == 1 || tap == -1) { s_pal_go = tap; ui_micro_tap(); }", sw)
         # only a tap on the middle pal picks
         self.assertEqual(sw.count("pals_choose_cb(NULL)"), 1)
         self.assertLess(sw.index("if (tap == 0)"), sw.index("pals_choose_cb(NULL)"))
@@ -243,4 +243,4 @@ class MiddlePalMoves(unittest.TestCase):
         for n in ("g_h.w != s_w || g_h.h != s_h", "if (s_guest_gen == g_gen && s_guest_img) {", "lv_image_set_src(s_guest_img, &s_dsc[slot]);",
                   "g_own_back = true;"):
             self.assertIn(n, guest, n)
-        self.assertIn("if ((s_paused || held()) && !listen_anim && !g_own_back) {", spr)
+        self.assertIn("if ((s_paused || held()) && !listen_anim && !g_own_back && !s_rebuilt_show) {", spr)

@@ -140,7 +140,9 @@ static void press_cb(lv_event_t *e)
 }
 
 void ui_press_own_haptic(lv_obj_t *o) { lv_obj_add_flag(o, UI_PRESS_OWN_HAPTIC); }
-void ui_press_click(lv_obj_t *o) { lv_obj_add_event_cb(o, press_cb, LV_EVENT_CLICKED, NULL); }   // press_cb's CLICKED path only clicks
+// Before the button's own action, whichever was added first: the buzz used to wait for it, so the drawer's Messages
+// tile, with the most to do on opening, buzzed late (owner, 20 Dec 7:16 PM: "always weird, not the standard one")
+void ui_press_click(lv_obj_t *o) { lv_obj_add_event_cb(o, press_cb, LV_EVENT_CLICKED | LV_EVENT_PREPROCESS, NULL); }   // press_cb's CLICKED path only clicks
 
 void ui_press_cancel(void)
 {
@@ -164,7 +166,7 @@ void ui_press_add(lv_obj_t *o)
     lv_obj_set_style_transform_pivot_x(o, LV_PCT(50), 0);
     lv_obj_set_style_transform_pivot_y(o, LV_PCT(50), 0);
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(o, press_cb, LV_EVENT_CLICKED, NULL);   // the Click (owner, 16 Dec 8:07/8:09 PM)
+    ui_press_click(o);   // the Click (owner, 16 Dec 8:07/8:09 PM)
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_RELEASED, NULL);
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_DELETE, NULL);

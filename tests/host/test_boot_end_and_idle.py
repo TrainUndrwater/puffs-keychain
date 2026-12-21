@@ -142,7 +142,7 @@ class IdleClose(unittest.TestCase):
         tick = NAV[NAV.index("static void chat_idle_tick(void)"):]
         tick = tick[:tick.index("\n}\n")]
         self.assertIn("#define CHAT_IDLE_MS 60000", NAV)
-        self.assertIn("talk_busy() || s_turn != TURN_NONE || s_handsfree || (s_live && s_live_shown < s_live_len)", tick)
+        self.assertIn("talk_busy() || live_busy() || s_turn != TURN_NONE || s_handsfree || (s_live && s_live_shown < s_live_len)", tick)
         self.assertIn("s_chat_timed_out = true;", tick)      # silent: main plays no end chime
         self.assertIn("settle(SHEET_CHAT, false);", tick)    # slides up and away
         self.assertIn("if (!timed_out && talk != TALK_IDLE) end_chime();", MAIN)

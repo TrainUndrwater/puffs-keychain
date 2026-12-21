@@ -22,3 +22,11 @@ dependencies:
   # Exact version; dependencies.lock records its checksum.
   espressif/esp_h264:
     version: "1.5.1"
+  # Live voice (owner's yes to these three, 21 Dec 2026, 10:24 AM): Espressif's WebRTC connection,
+  # its sound encryption, and Opus. Exact versions; dependencies.lock records their checksums.
+  espressif/esp_peer:
+    version: "1.6.1"
+  espressif/esp_libsrtp:
+    version: "1.0.0"
+  espressif/esp_audio_codec:
+    version: "2.7.0"

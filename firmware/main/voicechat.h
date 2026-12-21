@@ -24,13 +24,21 @@ bool voicechat_on(void);              // Voice strip (beta) is the chosen style
 void voicechat_set(bool on);          // Settings: saved in NVS ("chat_style"), applied at once (lock held)
 
 // hooks (display lock held unless said)
+void voicechat_take(bool on, bool sent);   // recording while an earlier question is worked on (main.c); off: was it kept?
 void voicechat_set_asking(bool asking);           // avatar_set_mood: the mood is "listening for you"
 void voicechat_handsfree(bool armed);             // nav_chat_handsfree (any task): Messages' mic waits for you
 void voicechat_chat_attach(lv_obj_t *sheet);      // build_chat: Messages' sheet, for the mic and the pal
+void voicechat_rise(void);            // the strip up over Messages ahead of the mic (Tell Puffs on a video); display lock held
 lv_obj_t *voicechat_wave_bubble(lv_obj_t *bubble);// you_typing: the voice message in your blue bubble (in place of the dots)
 void voicechat_words_in(lv_obj_t *label);         // you_set: your words replace it, fading in
 // The tick pauses when nothing moves; this starts it again (any task; takes the lock only when paused)
+bool voicechat_moving(void);          // the strip or its fold is on screen: nothing else moves under it (display lock held)
+void voicechat_live(bool on);         // a live call in Messages (live_chat.c): the strip stays up, moving with whoever speaks
 void voicechat_wake(void);                        // talk_start, the pal starting to speak, a pal change
 
+#include "home_mic.h"
+// The waveform's dark pill over Messages: its height and top edge (a video you tell Puffs about rests just above it)
+#define VC_CAP_H   (HOME_BTN_D + 10)
+#define VC_CAP_TOP (HOME_MIC_CY - VC_CAP_H / 2)
 // Messages' newest message rests this far above the bottom (room for the mic and the small pal)
 #define VC_CHAT_PAD_BOTTOM 116

@@ -43,6 +43,11 @@ class BridgeMusicFeatures(unittest.TestCase):
         self.assertIn("return self.art_known_link(url)", SRC)
         self.assertIn('aid = sonos.art_for_url(u) if u else arg("id")', BRIDGE)
 
+    def test_covers_as_jpeg(self):   # 20 Dec 4:35 PM: "album art takes a long time to load"
+        self.assertIn('jpg=arg("f") == "jpg"', BRIDGE)
+        self.assertIn("def sips_jpeg(", SRC)
+        self.assertIn("live = next((x[\"art\"] for x in self.live.values()", SRC)
+
 
 if __name__ == "__main__":
     unittest.main()

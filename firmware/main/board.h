@@ -29,8 +29,9 @@ esp_io_expander_handle_t board_expander(void);
 bool board_i2c_probe(uint8_t addr);
 // CO5300 Idle mode (8 colors, much lower panel power), for the dozing critter.
 esp_err_t board_display_idle(bool on);
-// Before deep sleep: display off and panel sleep-in.
+// Before deep sleep, and overnight on battery: display off and panel sleep-in. Undone by board_display_unsleep.
 void board_display_sleep(void);
+void board_display_unsleep(void);
 // Paint the controller memory LVGL never draws black (display lock held).
 void board_clear_margins(void);
 void board_margin_probe(bool on);   // the margin rows in probe colours (display lock held)

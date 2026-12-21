@@ -96,7 +96,7 @@ static void build(void)
     lv_obj_set_ext_click_area(s_btn, 12);   // ~82 px to touch
     nav_home_drag_attach(s_btn);   // before CLICKED: RELEASED marks a drag first
     lv_obj_add_event_cb(s_btn, tap_cb, LV_EVENT_CLICKED, NULL);
-    pressed_look(s_btn);
+    ui_frost_press_white(s_btn);
     s_music = tile_button(&home_tile_sonos, HOME_MUSIC_CX, HOME_MUSIC_CY, music_cb);
     ESP_LOGI(TAG, "home buttons built: mic at %d,%d, Sonos at %d,%d", HOME_MIC_CX, HOME_MIC_CY, HOME_MUSIC_CX, HOME_MUSIC_CY);
 }

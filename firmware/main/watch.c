@@ -11,10 +11,12 @@
 #include "perf.h"
 #include "esp_wifi.h"   // esp_wifi_sta_get_ap_info: connected? (camplayer_nostill)
 #include "ui_press.h"
+#include "ui_motion.h"
 #include "ui_card.h"
 #include "ui_backdrop.h"
 #include "ui_cache.h"
 #include "ui_drag.h"
+#include "ui_sheet_pull.h"
 #include "ui_meas.h"
 #include "screen_pass.h"   // may_mark: a pass never marks an alert
 #include "sprites.h"
@@ -43,6 +45,7 @@
 #include "app.h"
 #include "sync.h"
 #include "talk.h"
+#include "live.h"
 #include "voicechat.h"
 #include "voicechat_face.h"
 #include "home_mic.h"
@@ -316,19 +319,37 @@ static bool thumb_take(void)   // watch_tick, display lock held: true if a card'
 }
 
 // ------------------------------------------------------------------ worker
-typedef enum { J_SAY, J_ACT, J_SETTINGS, J_CAMERA, J_PENDING, J_WAKE, J_CAMSTILL, J_PLAYER, J_CAMNEW } jkind_t;   // J_WAKE: a clip started, fetch now
+typedef enum { J_SAY, J_ACT, J_SETTINGS, J_CAMERA, J_PENDING, J_WAKE, J_CAMSTILL, J_PLAYER, J_CAMNEW, J_CACHE } jkind_t;   // J_WAKE: a clip started, fetch now
 typedef struct { jkind_t k; char id[24]; char arg[48]; } job_t;
 static QueueHandle_t s_q;
+static volatile bool s_front;     // a video you opened waits: a clip being saved stops at its next frame
+static char s_player_id[24];      // the newest one opened (s_mu)
 
 static void post_job(jkind_t k, const char *id, const char *arg)
 {
     job_t j = { .k = k };
     snprintf(j.id, sizeof(j.id), "%s", id ? id : "");
     snprintf(j.arg, sizeof(j.arg), "%s", arg ? arg : "");
-    if (s_q) xQueueSend(s_q, &j, 0);
+    if (!s_q) return;
+    if (k != J_PLAYER && k != J_CACHE) { xQueueSend(s_q, &j, 0); return; }
+    // the video on (or coming onto) the screen: ahead of whatever else waits (20 Dec 7:15 PM: 3.2 s open, never moved)
+    if (k == J_PLAYER) {
+        xSemaphoreTake(s_mu, portMAX_DELAY);
+        strlcpy(s_player_id, j.id, sizeof(s_player_id));
+        xSemaphoreGive(s_mu);
+    }
+    s_front = true;
+    if (xQueueSendToFront(s_q, &j, 0) != pdTRUE) { s_front = false; use_log("camera clip: no room in the worker's queue"); }
 }
 
-static volatile bool s_speaking;
+static volatile bool s_speaking, s_say_stop;
+void watch_hush(void)
+{
+    s_say_stop = true;
+    if (s_speaking) audio_speaker_on(false);
+    talk_quiet();
+    live_stop();   // a live call too: the video has the sound now
+}
 
 // an alert's question, spoken as it lands in the chat (the bridge also notes that
 // it was shown there, so a bare "yes" by voice answers this one)
@@ -339,14 +360,15 @@ static void say(const char *id, const char *what)
     const int cap = 16000 * 2 * 12;
     char *clip = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
     if (!clip) return;
+    s_say_stop = false;
     int got = request(path, HTTP_METHOD_GET, NULL, 0, NULL, 0, clip, cap, 15000);
-    if (got >= 2 && !talk_busy() && !audio_incognito()) {
+    if (got >= 2 && !s_say_stop && !talk_busy() && !live_busy() && !audio_incognito()) {   // never into a live call
         s_speaking = true;
         audio_speaker_on(true);
         // a fifth of a second at a time, so a tap or a press stops it at once
         const int16_t *pcm = (const int16_t *)clip;
         size_t n = got / 2, step = 3200;
-        for (size_t o = 0; o < n && !talk_busy(); o += step) audio_play(pcm + o, n - o < step ? n - o : step);
+        for (size_t o = 0; o < n && !talk_busy() && !s_say_stop; o += step) audio_play(pcm + o, n - o < step ? n - o : step);
         audio_speaker_on(false);
         s_speaking = false;
     }
@@ -374,14 +396,22 @@ static void cam_px_stash(const char *id, uint16_t *px, const char *sub)   // wor
 }
 // The alert's one sharp picture: a JPEG at the screen's exact size, decoded (any task; NULL if none)
 // card: the SD card had it; st: the Mac's HTTP status when it was asked (0: never connected, -1: not asked)
-static uint16_t *camera_still(const char *id, bool *card, int *st)
+// side: NULL for a CAM_STILL_PX picture (a card's). The player's: one of the clip's own CAM_ALERT_PX buffers with the
+// still decoded straight into it, if it fits by the slide's own rule (camplay_reserve), and *side says which came.
+static uint16_t *camera_still(const char *id, bool *card, int *st, int *side)
 {
+    if (side) watch_warm_free();   // the player's picture and clip need the room Alerts' made-ahead one holds
+    if (side) *side = CAM_STILL_PX;
     if (card) *card = false;
     if (st) *st = -1;
     if (!id || !cam_alert_id_ok(id)) return NULL;
     const int jcap = 128 * 1024;
+    uint16_t *full = NULL;   // before the JPEG's 128 KB, which goes again in a moment
+    if (side && camplay_fits(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM), CAM_ALERT_PX, 1))
+        full = heap_caps_aligned_alloc(16, CAM_ALERT_PX * CAM_ALERT_PX * 2 + 16, MALLOC_CAP_SPIRAM);
     uint8_t *jpg = heap_caps_malloc(jcap, MALLOC_CAP_SPIRAM);
-    uint16_t *px = jpg ? heap_caps_aligned_alloc(16, CAM_STILL_PX * CAM_STILL_PX * 2 + 16, MALLOC_CAP_SPIRAM) : NULL;
+    if (!jpg && full) { heap_caps_free(full); full = NULL; jpg = heap_caps_malloc(jcap, MALLOC_CAP_SPIRAM); }
+    uint16_t *px = !jpg ? NULL : full ? full : heap_caps_aligned_alloc(16, CAM_STILL_PX * CAM_STILL_PX * 2 + 16, MALLOC_CAP_SPIRAM);
     if (px) {
         char path[64];
         snprintf(path, sizeof(path), "/camera/frame?id=%s&f=still", id);
@@ -389,13 +419,15 @@ static uint16_t *camera_still(const char *id, bool *card, int *st)
         bool from_card = n > 4;
         if (card) *card = from_card;
         if (!from_card) n = request_st(path, HTTP_METHOD_GET, NULL, 0, NULL, 0, (char *)jpg, jcap, 6000, st);
-        if (!camplay_decode_still(jpg, n, px)) { heap_caps_free(px); px = NULL; }
+        if (!(full ? camplay_decode_still_full(jpg, n, px) : camplay_decode_still(jpg, n, px))) { heap_caps_free(px); px = NULL; }
         else if (!from_card) camplay_still_save(id, jpg, n);   // once: Messages and replays read the card
     }
     if (jpg) heap_caps_free(jpg);
+    if (px && full) *side = CAM_ALERT_PX;
     return px;
 }
-uint16_t *watch_camera_still(const char *id) { return camera_still(id, NULL, NULL); }
+uint16_t *watch_camera_still(const char *id) { return camera_still(id, NULL, NULL, NULL); }
+uint16_t *watch_camera_still_full(const char *id, int *side) { return camera_still(id, NULL, NULL, side); }
 
 // The bridge pokes twice (owner, 18 Dec 5:21 PM, camera-still-live.png): first with Google's words
 // alone (~2 s), then when the still and Claude's line are ready. First poke: the words at once,
@@ -423,14 +455,15 @@ static void camera_job(const char *id, char *buf, int cap)
     xSemaphoreTake(s_mu, portMAX_DELAY);
     snprintf(s_cam_preload, sizeof(s_cam_preload), "%s", id);   // its card into Messages now
     xSemaphoreGive(s_mu);
-    uint16_t *px = watch_camera_still(id);   // the still, if the Mac has it yet (it pokes again when it does)
+    int side;
+    uint16_t *px = watch_camera_still_full(id, &side);   // the still, if the Mac has it yet (it pokes again when it does)
     if (!px) ESP_LOGI(TAG, "camera %s: no still yet", id);
     // the Messages card's own copy only while Messages is out; else its still comes from the SD card as it
     // opens (nav.c camcards_prefetch; memory audit 19 Dec: this copy was kept for good, 242 KB)
-    uint16_t *card = px && nav_chat_open() ? heap_caps_aligned_alloc(16, CAM_STILL_PX * CAM_STILL_PX * 2 + 16, MALLOC_CAP_SPIRAM) : NULL;
-    if (card) memcpy(card, px, CAM_STILL_PX * CAM_STILL_PX * 2);
+    // (its own size: read again from the SD card, where the line above just put it)
+    uint16_t *card = px && nav_chat_open() ? watch_camera_still(id) : NULL;
     if (card || again || px) cam_px_stash(id, card, where);   // the second line goes over even without pixels
-    if (px || again) cam_alert_update(id, where, line, px);
+    if (px || again) cam_alert_update(id, where, line, px, side);
     // its clip onto the SD card now (the Mac made it with the still): opening it plays at once, and
     // the full screen's clip, waiting on this worker meanwhile, then reads the card (18 Dec 9:02 PM)
     if (px) camplay_cache(id);
@@ -453,9 +486,11 @@ int watch_post(const char *path, const char *body, char *out, int cap, int timeo
 
 // A camera event in the /status check-in (mac_status.c; 19 Dec): the Mac can't reach the keychain
 // to poke it, so the check-in carries the newest one; played once (the worker checks s_cam_last).
+static volatile bool s_night;
+void watch_night(bool on) { s_night = on; }
 void watch_camera_seen(const char *id)
 {
-    if (id && cam_alert_id_ok(id)) post_job(J_CAMNEW, id, "");
+    if (id && !s_night && cam_alert_id_ok(id)) post_job(J_CAMNEW, id, "");
 }
 
 // Resting on battery with Wi-Fi off (owner, 18 Dec 8:47 AM): main.c brings Wi-Fi up every 5
@@ -493,6 +528,48 @@ void watch_camera(const char *what)
 }
 
 static void wake_worker(void) { post_job(J_WAKE, "", ""); }
+void watch_cache_clip(const char *id) { post_job(J_CACHE, id, ""); }
+
+static volatile int s_doing = -1;   // the job it's on; -1 waiting, -2 its own look at the Mac
+static volatile int64_t s_doing_at;
+static void doing(int k) { s_doing_at = now_ms(); s_doing = k; }
+const char *watch_worker_doing(int *ms)
+{
+    static const char *const N[] = { "a spoken turn", "an answer", "settings", "a camera alert", "missed alerts", "a frame", "a still", "a video's still", "a new alert", "a clip's download" };
+    int k = s_doing;
+    *ms = (int)(now_ms() - s_doing_at);
+    return k == -2 ? "asking the Mac" : k >= 0 && k < (int)(sizeof(N) / sizeof(N[0])) ? N[k] : "waiting";
+}
+// Clips ahead of time (20 Dec 7:15 PM: a Today video had no clip on the SD card). One is saved when its alert arrives;
+// a download cut short, or an alert that came while the keychain was away, was never tried again. On USB power with
+// the screen resting, today's rows (/camera/app, the newest 8) are gone through and whatever is missing is saved.
+#define AHEAD_MS (5 * 60000)
+static bool s_ahead;        // the worker's saving ahead now (worker only)
+static int64_t s_ahead_at = 60000;   // the first look a minute after boot
+static bool ahead_ok(void)
+{
+    return sync_connected() && !talk_busy() && !live_busy() && !app_on_battery() && !app_screen_awake() && !cam_alert_showing();
+}
+static bool clip_yield(void)   // camplay_cache asks before every frame
+{
+    return s_front || (s_ahead && (uxQueueMessagesWaiting(s_q) || !ahead_ok()));
+}
+static void clips_ahead(char *buf, int cap)
+{
+    s_ahead_at = now_ms() + AHEAD_MS;
+    if (request("/camera/app", HTTP_METHOD_GET, NULL, 0, NULL, 0, buf, cap, 6000) <= 0) return;
+    cJSON *j = cJSON_Parse(buf);
+    const cJSON *it;
+    s_ahead = true;
+    cJSON_ArrayForEach(it, cJSON_GetObjectItem(j, "today")) {
+        const cJSON *id = cJSON_GetObjectItem(it, "id");
+        if (!cJSON_IsString(id) || !cJSON_IsTrue(cJSON_GetObjectItem(it, "pic"))) continue;
+        if (clip_yield()) { s_ahead_at = now_ms() + 15000; break; }   // the rest once it's quiet again
+        camplay_cache(id->valuestring);
+    }
+    s_ahead = false;
+    cJSON_Delete(j);
+}
 
 static void worker(void *arg)
 {
@@ -501,22 +578,27 @@ static void worker(void *arg)
     job_t j;
     int64_t next_poll = 15000;
     for (;;) {
+        doing(-1);
         if (xQueueReceive(s_q, &j, pdMS_TO_TICKS(camplay_wait_ms())) != pdTRUE) {
             camplay_fetch();   // a camera clip on screen: its next frame, when due
             {   // no clips any more (owner, 18 Dec 5:21 PM: a still + Live): old clips age off the card
                 static int64_t pruned_at = -3600000;
                 if (now_ms() - pruned_at > 3600000 && !talk_busy()) { pruned_at = now_ms(); camplay_cache_prune(); }
             }
-            if ((s_poll_now || now_ms() > next_poll) && sync_connected() && !talk_busy()) {
+            if (!s_night && (s_poll_now || now_ms() > next_poll) && sync_connected() && !talk_busy()) {
                 s_poll_now = false;
+                doing(-2);
                 next_poll = now_ms() + 60000;   // the bridge does the real checking; this is cheap
                 int got = request("/watch", HTTP_METHOD_GET, NULL, 0, NULL, 0, buf, WBUF, 6000);
                 if (got > 0) parse_summary(buf);
                 thumb_fetch();
             }
+            if (now_ms() > s_ahead_at && ahead_ok()) { doing(J_CACHE); clips_ahead(buf, WBUF); }
             continue;
         }
+        if (j.k == J_PLAYER || j.k == J_CACHE) s_front = false;
         char path[112];
+        doing(j.k);
         switch (j.k) {
         case J_SAY:
             say(j.id, j.arg);
@@ -542,21 +624,26 @@ static void worker(void *arg)
         case J_WAKE:
             camplay_fetch();
             break;
+        case J_CACHE:   // Cameras' player: on this task, which also plays it (one JPEG buffer for both)
+            camplay_cache(j.id);
+            break;
         case J_PLAYER: {   // the camera player: the still from the SD card, then its clip (cam_alert.c)
             char line[164], where[164];
             xSemaphoreTake(s_mu, portMAX_DELAY);
+            bool newest = !strcmp(s_player_id, j.id);
             strlcpy(line, s_player.line, sizeof(line));
             strlcpy(where, s_player.where, sizeof(where));
             xSemaphoreGive(s_mu);
+            if (!newest) break;   // two quick taps: the front of the queue has the last one first, never the older over it
             bool card;
-            int st;
-            uint16_t *still = camera_still(j.id, &card, &st);
+            int st, side;
+            uint16_t *still = camera_still(j.id, &card, &st, &side);
             if (!still) {   // the player opens on "No picture this time": why, in battery.log (19 Dec 3:54 PM)
                 wifi_ap_record_t ap;
                 perf_note("{\"k\":\"camplayer_nostill\",\"id\":\"%s\",\"sd\":%s,\"http\":%d,\"wifi\":%s}", j.id,
                           card ? "true" : "false", st, esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? "true" : "false");
             }
-            cam_alert_play(j.id, where, line, still);
+            cam_alert_play(j.id, where, line, still, side);
             camplay_cache(j.id);   // its clip onto the card if it isn't yet: the player starts it once there
             break;
         }
@@ -635,6 +722,8 @@ static lv_obj_t *s_stack_bg;   // the stack's gradient (stack_backdrop)
 
 static int64_t s_closed_ms;
 bool watch_active(void) { return s_view != W_NONE; }
+static int s_list_page_now(void);
+bool watch_alerts_open(void) { return s_view == W_LIST && s_list_page_now() == 3; }
 // closed in the last 400 ms: the finger that closed it isn't a tap on home (no hearts)
 bool watch_just_closed(void) { return now_ms() - s_closed_ms < 400; }
 // all conversation is in Messages now: BOOT and the mic are never Watching's
@@ -645,6 +734,7 @@ bool watch_listening(void) { return false; }
 bool watch_working(void) { return false; }
 
 static void close_all(void);
+static const char *s_close_why;   // why Alerts is closing, for its log line (close_all)
 
 // ------------------------------------------------------------------ alerts in the chat
 // The badge opens the stack of alert cards (owner, 11 Dec 8:13); tapping one opens
@@ -744,7 +834,12 @@ static void post_alerts(void)
             break;
         }
     xSemaphoreGive(s_mu);
-    if (!*id) { s_open_alert[0] = 0; return; }   // answered or gone meanwhile (open_alert resets s_open_listen)
+    if (!*id) {   // answered or gone meanwhile (open_alert resets s_open_listen)
+        if (s_open_listen) nav_chat_tap_inject(s_open_alert, "Ask");   // Tell Puffs on an older video: the Mac still knows it
+        s_open_listen = false;
+        s_open_alert[0] = 0;
+        return;
+    }
     const char *no, *yes;
     alert_words(type, &no, &yes);
     // a camera alert's card is already in Messages (added when it arrived): it comes into view
@@ -829,6 +924,7 @@ bool watch_test_player(void)
 void watch_open_camera(const char *id, const char *line, const char *where)
 {
     if (!id || !cam_alert_id_ok(id)) return;
+    watch_hush();   // never Puffs' voice under a video (owner, 20 Dec 7:34 PM)
     xSemaphoreTake(s_mu, portMAX_DELAY);
     strlcpy(s_player.line, line ? line : "", sizeof(s_player.line));
     strlcpy(s_player.where, where ? where : "", sizeof(s_player.where));
@@ -889,6 +985,12 @@ void watch_open_card(int index)   // (kept for callers): the alert at that place
 // The plan is already Puffs' reply above, so only the two pills; they go in once the
 // reply has finished typing out (watch_tick).
 static char s_prop_pending[24];
+void watch_propose_gone(void)
+{
+    s_prop_pending[0] = 0;
+    nav_chat_watch_pills_gone();
+}
+void watch_answer(const char *id, bool yes) { post_job(J_ACT, id, yes ? "confirm" : "cancel"); }
 void watch_propose(const char *id, const char *heard, const char *plan)
 {
     (void)heard;
@@ -941,10 +1043,12 @@ void watch_attach_tile_badge(lv_obj_t *tile)
 
 // ------------------------------------------------------------------ list (the Watching app: manage only)
 static int s_list_page;   // 0: the list, 1: Watching settings, 2: one watch
+static int s_list_page_now(void) { return s_list_page; }
 static int s_sel;         // the watch on page 2
-static bool s_sheet_drag;   // a finger-tracked swipe already handled this touch
+static bool s_sheet_drag;   // a finger-tracked swipe has this touch (ui_sheet_pull)
+static const ui_sheet_pull_t ALERTS_PULL, WATCHING_PULL;   // below
 static int64_t s_pull_quiet_until;   // a card pressed before this (just after a pull settles) is no tap
-static bool s_pulling;      // the pull down from home is bringing the list in (watch_pull_*): swipe_tick keeps off
+static bool s_pulling;      // the pull down from home is bringing the list in (watch_pull_*): ui_sheet_pull keeps off
 // What the list shows was built from: opening again with nothing new skips the rebuild (Alerts jank, 19 Dec 2:26 PM)
 static bool s_list_stale = true;
 static int s_filled_page = -1;
@@ -997,14 +1101,30 @@ static void delete_cb(lv_event_t *e)
     s_list_page = 0;
     list_fill();
 }
+// A flick that closes slides away like the swipe (owner 20 Dec 1:49 PM: "sometimes it closes without animation,
+// sometimes it follows my finger"): the flick up (LVGL's gesture, when the list could still scroll so ui_sheet_pull
+// left it to the list) called close_all() at once. Now every close is one picture sliding off from where it is,
+// with the flick's speed: up for Alerts (a top sheet), down for Watching (a bottom sheet).
+static float s_sw_y;
+static void (close_lift_begin)(void), (sw_apply)(void *o, int32_t v), (sw_done_close)(void *o);   // below
+static void flick_close(const char *why)
+{
+    if (s_view == W_NONE || s_pulling || gp_spring_running(&s_sw_y)) return;
+    bool up = s_list_page == 3;
+    s_close_why = why;
+    close_lift_begin();        // one picture, the pal held under it
+    avatar_cover(false);
+    gp_spring(&s_sw_y, sw_apply, sw_done_close, s_sw_y, up ? -466 : 466, up ? -DRAG_SHEET_VMAX : DRAG_SHEET_VMAX,
+              DRAG_SHEET_RESPONSE, DRAG_SHEET_DAMPING);
+}
 static void list_gesture_cb(lv_event_t *e)
 {
     (void)e;
     if (s_sheet_drag) return;   // the finger-tracked swipe handles it
     lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
-    if (d == LV_DIR_TOP) close_all();
+    if (d == LV_DIR_TOP && s_list_page == 3) flick_close("flick up");   // Watching closes by its pull down (ui_sheet_pull)
     else if (d == LV_DIR_RIGHT && s_list_page && s_list_page != 3) { s_list_page = 0; list_fill(); }   // back one level
-    else if (d == LV_DIR_RIGHT || d == LV_DIR_LEFT) close_all();
+    else if (d == LV_DIR_RIGHT || d == LV_DIR_LEFT) flick_close("sideways flick");
 }
 
 static void list_switch_cb(lv_event_t *e)
@@ -1156,29 +1276,26 @@ static void reveal_set(lv_obj_t *slot, int dx)
     lv_obj_align(bin, reveal_bin_left(dx) ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, reveal_bin_left(dx) ? 24 : -24, 0);
     if (w < 64) lv_obj_add_flag(bin, LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(bin, LV_OBJ_FLAG_HIDDEN);
 }
+// A card dragged sideways must be able to leave the screen whole (owner 20 Dec 12:21 PM, a photo: its edge cut in
+// a straight line partway). LVGL clips an overflow-visible box's children to the box plus its extra draw size,
+// and a slot's was the tile's 20 px: the card was cut 20 px past its column. While a card is off centre its slot
+// draws the whole screen's width each side (LV_OBJ_FLAG_USER_1, aw_ext_cb); back at 0, the narrow size again.
+#define SLOT_WIDE LV_OBJ_FLAG_USER_1
+static void slot_wide(lv_obj_t *slot, bool wide)
+{
+    if (!slot || wide == lv_obj_has_flag(slot, SLOT_WIDE)) return;
+    if (wide) lv_obj_add_flag(slot, SLOT_WIDE);
+    else lv_obj_remove_flag(slot, SLOT_WIDE);
+    lv_obj_refresh_ext_draw_size(slot);
+}
 static void card_x(void *o, int32_t v)
 {
+    slot_wide(slot_of(o), v != 0);
     lv_obj_set_style_translate_x(o, v, 0);   // follows the finger 1:1
     reveal_set(slot_of(o), v);               // the red fills the gap it leaves
 }
-static void slot_h(void *o, int32_t v)
+static void slot_gone(lv_obj_t *slot)
 {
-    lv_obj_set_height(o, v);
-    // the red shrinks with its slot: the slot lets the card overflow, so a red still at
-    // full height spilled over the cards sliding up (owner, 10:27: tearing, a red corner)
-    lv_obj_t *rv = lv_obj_get_child(o, 0);
-    if (rv && v < lv_obj_get_height(rv)) {
-        lv_obj_set_height(rv, v);
-        lv_obj_set_style_radius(rv, LV_MIN(UI_CARD_RADIUS, v / 2), 0);
-        if (v < 40) lv_obj_add_flag(lv_obj_get_child(rv, 0), LV_OBJ_FLAG_HIDDEN);
-    }
-    int32_t h0 = LV_MAX(1, (int32_t)(intptr_t)lv_obj_get_user_data(o));
-    lv_obj_set_style_margin_bottom(o, v * CARD_GAP / h0, 0);
-    lv_obj_set_style_margin_top(o, v * AW_TILE_UP / h0, 0);   // the tile's room goes with it
-}
-static void slot_gone(lv_anim_t *a)
-{
-    lv_obj_t *slot = a->var;
     s_card_busy = false;
     lv_obj_delete_async(slot);
     if (s_d.n == 0) s_d.fresh = true;   // the last one: "You're all caught up"
@@ -1201,19 +1318,11 @@ static void card_gone(lv_anim_t *a)
         s_clear_id[0] = 0;
     }
     // the cards below slide up into its place
-    int h = lv_obj_get_height(slot);
-    lv_obj_set_user_data(slot, (void *)(intptr_t)h);
-    lv_obj_add_flag(a->var, LV_OBJ_FLAG_HIDDEN);
-    for (uint32_t k = 0; k < lv_obj_get_child_count(slot); k++) lv_obj_add_flag(lv_obj_get_child(slot, k), LV_OBJ_FLAG_HIDDEN);
-    lv_anim_t b;
-    lv_anim_init(&b);
-    lv_anim_set_var(&b, slot);
-    lv_anim_set_exec_cb(&b, slot_h);
-    lv_anim_set_values(&b, h, 0);
-    lv_anim_set_duration(&b, 220);
-    lv_anim_set_path_cb(&b, lv_anim_path_ease_out);
-    lv_anim_set_completed_cb(&b, slot_gone);
-    lv_anim_start(&b);
+    // (laid out once, then only moved, on the shared curve; it used to shrink the slot and lay the list out every frame)
+    lv_obj_t *list = lv_obj_get_parent(slot);
+    ui_rows_mark(list);
+    lv_obj_add_flag(slot, LV_OBJ_FLAG_HIDDEN);   // its red, its gap and the tile's room go at once
+    ui_rows_go(list, slot, UI_MOTION_GLIDE_MS, "alerts glide", slot_gone);
 }
 static void card_back(lv_anim_t *a) { s_card_busy = false; slot_red(slot_of(a->var), false); }
 static void card_fly(lv_obj_t *c, int from, int to, bool gone)
@@ -1242,7 +1351,6 @@ static void card_open_timer(lv_timer_t *t)
 // opened that alert in Messages (owner, 19 Dec 3:54 PM: "I kept pulling down, and I got messages").
 // At the let-go: moved more than a tap, or pressed while the list was still being pulled or settling,
 // it's not a tap.
-static float s_sw_y;
 // the list is being pulled in, springing open or shut (a swipe up closing it), or has just settled
 static bool list_moving(void) { return s_pulling || gp_spring_running(&s_sw_y) || now_ms() < s_pull_quiet_until; }
 static void card_not_a_tap(lv_point_t p)
@@ -1394,6 +1502,7 @@ static void wcard_cb(lv_event_t *e)
         lv_async_call(list_fill_async, NULL);   // not inside the card's own event
     }
 }
+static void aw_ext_cb(lv_event_t *e);
 static void wcard(lv_obj_t *parent, const wwatch_t *w, int i)   // s_mu held
 {
     (void)i;
@@ -1401,6 +1510,7 @@ static void wcard(lv_obj_t *parent, const wwatch_t *w, int i)   // s_mu held
     lv_obj_set_style_bg_opa(slot, LV_OPA_TRANSP, 0);
     lv_obj_set_style_margin_bottom(slot, CARD_GAP, 0);
     lv_obj_add_flag(slot, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_obj_add_event_cb(slot, aw_ext_cb, LV_EVENT_REFR_EXT_DRAW_SIZE, NULL);   // a card dragged off: drawn whole (card_x)
     lv_obj_t *rv = box(slot, 0, 0, UI_CARD_RADIUS, COL_DEL);
     lv_obj_add_flag(rv, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
     lv_obj_t *bin = label(rv, &lv_font_montserrat_28, 0xFFFFFF, LV_SYMBOL_TRASH);
@@ -1616,7 +1726,10 @@ static lv_obj_t *aw_text(lv_obj_t *parent, const lv_font_t *f, uint32_t col, con
 // (owner photo, 18 Dec 8:59 PM) and its slot, which still cut the top off (photo, 19 Dec 7:24 AM).
 #define AW_OVERHANG LV_MAX(AW_TILE_UP, -(AW_TILE_X))
 _Static_assert(AW_OVERHANG == WATCH_ALERT_CARD_OVERHANG, "watch.h's overhang for other callers");
-static void aw_ext_cb(lv_event_t *e) { lv_event_set_ext_draw_size(e, AW_OVERHANG); }
+static void aw_ext_cb(lv_event_t *e)   // a card or its slot: the tile's overhang; a slot with its card off centre: the screen
+{
+    lv_event_set_ext_draw_size(e, lv_obj_has_flag(lv_event_get_current_target(e), SLOT_WIDE) ? 466 : AW_OVERHANG);
+}
 // The Alerts scroll's draw split (screen passes only, never real use: GF's builds have no test hooks, so a hooks-only split never ran; GF 20 Dec: the scroll is draw-bound, ~43 ms a frame): while
 // the list scrolls, each frame's drawing is timed by part, from the objects' own draw events (one software draw
 // unit, no OS: a draw task runs as it is made, so begin..end is its drawing). The gradient; each card's own fill
@@ -2234,6 +2347,15 @@ static void dt_tick(lv_timer_t *t)
 #define STACK_BACK_FLOOR (300 * 1024)    // PSRAM left free after the bands, or plain black
 static ui_backdrop_t s_stack_bd;
 static bool over_gradient(void) { return s_stack_bg && !lv_obj_has_flag(s_stack_bg, LV_OBJ_FLAG_HIDDEN); }
+// The bands stay a while after Alerts closes on home (bands_keep), and serve the next open while the pal is the same:
+// its colours are read off a moving frame, so they were worked out again (~50 ms) at nearly every open (20 Dec).
+static char s_bands_pal[24];
+static bool bands_reusable(void)
+{
+    const char *pal = sprites_pal();
+    return ui_backdrop_ready(&s_stack_bd) && pal && !strcmp(pal, s_bands_pal);
+}
+static void stack_backdrop_off(bool keep);
 static void stack_backdrop(bool on)
 {
     uint32_t tl, tr, bot;
@@ -2241,19 +2363,26 @@ static void stack_backdrop(bool on)
         s_stack_bg = ui_backdrop_create(&s_stack_bd, lv_layer_top(), 466);
         split_watch(s_stack_bg, false);   // the scroll split: returns at once unless a pass is scrolling
     }
-    if (on && avatar_pal_colours(&tl, &tr, &bot, STACK_BACK_PCT) && ui_backdrop_set(&s_stack_bd, tl, tr, bot, STACK_BACK_FLOOR)) {
+    if (on && (bands_reusable() ||
+               (avatar_pal_colours(&tl, &tr, &bot, STACK_BACK_PCT) && ui_backdrop_set(&s_stack_bd, tl, tr, bot, STACK_BACK_FLOOR)))) {
+        const char *pal = sprites_pal();
+        strlcpy(s_bands_pal, pal ? pal : "", sizeof(s_bands_pal));
         lv_obj_remove_flag(s_stack_bg, LV_OBJ_FLAG_HIDDEN);
         backdrop_on_screen(!nav_chat_open() && !nav_panel_open());   // home's screen draws nothing under it
         lv_obj_set_style_bg_opa(s_list, LV_OPA_TRANSP, 0);   // the gradient shows through the page
         return;
     }
+    stack_backdrop_off(false);
+}
+static void stack_backdrop_off(bool keep)
+{
     if (s_list) lv_obj_set_style_bg_opa(s_list, LV_OPA_COVER, 0);
     if (s_stack_bg) {
         lv_obj_add_flag(s_stack_bg, LV_OBJ_FLAG_HIDDEN);
         backdrop_on_screen(false);
         lv_obj_set_style_translate_y(s_stack_bg, 0, 0);
     }
-    ui_backdrop_free(&s_stack_bd);   // the tiles back to PSRAM (Pals needs it)
+    if (!keep) ui_backdrop_free(&s_stack_bd);   // the tiles back to PSRAM (Pals needs it)
 }
 
 static bool over_gradient(void);
@@ -2300,6 +2429,7 @@ static void list_fill(void)
         // the sources page (a Settings page, kept as it is): reached from here, as before
         lv_obj_t *r = row(s_list, 64);
         lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+        ui_press_click(r);   // as wide as the screen: the tap hook skips it (20 Dec 7:01 PM)
         lv_obj_add_event_cb(r, list_page_cb, LV_EVENT_CLICKED, (void *)(intptr_t)1);
         lv_obj_t *l = shadowed(label(r, &inter_semibold_16, 0x0A84FF, "Sources"));
         lv_obj_center(l);
@@ -2334,6 +2464,7 @@ static void list_fill(void)
         toggle_row(s_list, LV_SYMBOL_EDIT, "Drafts", t, s_d.drafts_on, "drafts");
         lv_obj_t *r = row(s_list, 72);
         lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+        ui_press_click(r);
         lv_obj_add_event_cb(r, every_cycle_cb, LV_EVENT_CLICKED, NULL);
         lv_obj_t *ic = label(r, &lv_font_montserrat_28, W_ICON, LV_SYMBOL_REFRESH);
         lv_obj_align(ic, LV_ALIGN_LEFT_MID, W_PAD, 0);
@@ -2355,6 +2486,8 @@ static void list_fill(void)
     }
     xSemaphoreGive(s_mu);
     nav_theme(s_list);   // black text on white in light mode
+    // the grab bar on Watching (a bottom sheet), none on Alerts (the top sheet); not the swipe-back copy underneath
+    if (lv_obj_get_parent(s_list) == lv_layer_top()) ui_sheet_grabber(s_list, s_list_page != 3 ? UI_SHEET_GRAB_Y : -1);
     if (s_list_page == 3) cards_bake();   // after the theme: the words in their final colours
 }
 // Watching (page 0) filled into dst, for under a swipe back: list_fill as it is, pointed at dst for
@@ -2392,7 +2525,7 @@ static lv_obj_t *wb_under(void)
         lv_obj_set_size(s_under_in, 466, LV_SIZE_CONTENT);
         lv_obj_set_flex_flow(s_under_in, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(s_under_in, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_top(s_under_in, 40, 0);
+        lv_obj_set_style_pad_top(s_under_in, UI_SHEET_TOP, 0);   // as s_list
         lv_obj_set_style_pad_row(s_under_in, 0, 0);
     }
     list_fill_under(s_under_in);
@@ -2412,11 +2545,26 @@ static void wb_done(void)
     list_fill();
     lv_obj_scroll_to_y(s_list, 0, LV_ANIM_OFF);
 }
-// the list lifts its own way when short (swipe_tick): no stretch from the library
+// the list lifts its own way when short (ui_sheet_pull): no stretch from the library
 static const ui_back_t s_wb = { wb_can, wb_under, wb_done, wb_gone, true, true };
 
 static void list_open(int page);
-void watch_open_list(void) { list_open(0); }
+static void (close_lift_begin)(void), (sw_apply)(void *o, int32_t v), (sw_done_back)(void *o);   // below
+// Watching joins the apps (owner 20 Dec 12:35 PM): it slides up from the bottom as one picture, the pal held under
+// it, and a pull down takes it home (ui_sheet_pull). Alerts (page 3) stays the top sheet: down from home, swipe up.
+void watch_open_list(void)
+{
+    list_open(0);
+    bsp_display_lock(-1);
+    if (s_view == W_LIST && !s_pulling) {
+        gp_spring_stop(&s_sw_y);
+        close_lift_begin();        // one picture, the pal held
+        avatar_cover(false);       // home under it as it rises
+        sw_apply(NULL, 466);
+        gp_spring(&s_sw_y, sw_apply, sw_done_back, 466, 0, 0, 0.40f, 0.90f);
+    }
+    bsp_display_unlock();
+}
 void watch_show_stack(void)   // /api/show "alerts" (screenshots): the stack, as the badge opens it
 {
     bsp_display_lock(-1);
@@ -2492,13 +2640,13 @@ static void list_open(int page)
     if (!s_list) {
         s_list = box(lv_layer_top(), 466, 466, 0, 0x000000);
         lv_obj_add_flag(s_list, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
-        ui_page_follow_back(s_list, &s_wb);   // the shared rubber band past the ends, and swipe back follows the finger (ui_drag); a short list lifts its own way (swipe_tick)
+        ui_page_follow_back(s_list, &s_wb);   // the shared rubber band past the ends, and swipe back follows the finger (ui_drag); a short list lifts its own way (ui_sheet_pull)
         lv_obj_remove_flag(s_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_scroll_dir(s_list, LV_DIR_VER);
         lv_obj_set_scrollbar_mode(s_list, LV_SCROLLBAR_MODE_OFF);
         lv_obj_set_flex_flow(s_list, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(s_list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_top(s_list, 40, 0);
+        lv_obj_set_style_pad_top(s_list, UI_CONTENT_TOP, 0);   // below the pill (Watching, Alerts)
         lv_obj_set_style_pad_bottom(s_list, 90, 0);
         lv_obj_set_style_pad_row(s_list, 0, 0);
         ui_cache_list(s_list);   // a settled card's text and icon are drawn once, then replayed (ui_cache.c)
@@ -2511,11 +2659,14 @@ static void list_open(int page)
         lv_obj_add_flag(s_list_strip, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_remove_flag(s_list_strip, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_add_event_cb(s_list_strip, list_gesture_cb, LV_EVENT_GESTURE, NULL);
-        lv_obj_t *bar = box(s_list_strip, 90, 4, 2, 0x8A8A8A);   // home bar
-        lv_obj_align(bar, LV_ALIGN_TOP_MID, 0, 22);
+        ui_sheet_grabber(s_list_strip, UI_SHEET_GRAB_BOTTOM - DRAG_HOME_STRIP_Y);   // the shared bar, mirrored
+        ui_sheet_pull_add(&ALERTS_PULL);
+        ui_sheet_pull_add(&WATCHING_PULL);
     }
-    hide(s_list_strip, false);
+    // Alerts, the top sheet, keeps its bar at the bottom (a swipe up closes it); Watching's is at its top
+    hide(s_list_strip, page != 3);
     lv_obj_move_foreground(s_list_strip);
+    lv_obj_set_style_pad_top(s_list, page == 3 ? UI_CONTENT_TOP : UI_SHEET_TOP, 0);
     s_list_page = page;
     stack_backdrop(page == 3 || page == 0);   // alerts and Watching: the pal's colours, taken before it's covered
     // (after the backdrop: its rows are see-through over a gradient); the same list as last time is kept
@@ -2523,6 +2674,7 @@ static void list_open(int page)
     if (list_refill_needed(s_list_stale && !same, s_filled_page, page, s_filled_grad, over_gradient(),
                            same ? 0 : now_ms() - s_filled_ms)) list_fill();
     lv_obj_scroll_to_y(s_list, 0, LV_ANIM_OFF);
+    ui_sheet_grabber(s_list, page != 3 ? UI_SHEET_GRAB_Y : -1);   // a kept list too: Watching's grab bar, never on Alerts
     hide(s_list, false);
     if (!s_pulling) avatar_cover(true);   // a pull keeps home showing below until it settles
     s_view = W_LIST;
@@ -2547,8 +2699,11 @@ static lv_obj_t *view_root(void)
 // begins, into one opaque 466 x 466 picture (PSRAM, 434 KB, only while it moves), and the live list
 // comes back the moment it settles. No room for it: the live list moves, as before.
 static lv_obj_t *s_pull_img;
+static lv_obj_t *s_pull_cover;   // its opaque twin on home's screen (pull_cover_sync)
 static lv_image_dsc_t s_pull_dsc;
 static uint16_t *s_pull_px;
+static bool s_pull_top;       // it shows the list from its top...
+static uint32_t s_pull_sig;   // ...with these alerts (alerts_sig at their fill)
 static bool s_pull_live[3];   // which of the backdrop, the list and its strip were showing
 static lv_obj_t *pull_part(int i) { return i == 0 ? s_stack_bg : i == 1 ? s_list : s_list_strip; }
 static bool pull_pic_take(void)   // LVGL task, the list just opened in place (translate 0)
@@ -2583,6 +2738,8 @@ static bool pull_pic_take(void)   // LVGL task, the list just opened in place (t
     }
     d->layer_head = head_old;
     lv_refr_set_disp_refreshing(d_old);
+    s_pull_top = s_list_page == 3 && lv_obj_get_scroll_y(s_list) <= 0;
+    s_pull_sig = s_filled_sig;
     s_pull_dsc = (lv_image_dsc_t){
         .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = 466, .h = 466, .stride = 466 * 2 },
         .data_size = 466 * 466 * 2,
@@ -2605,10 +2762,43 @@ static void pull_pic_drop(bool back)   // back: the live list shows again, where
     if (back)
         for (int i = 0; i < 3; i++) if (s_pull_live[i]) lv_obj_remove_flag(pull_part(i), LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_pull_img, LV_OBJ_FLAG_HIDDEN);
+    if (s_pull_cover) lv_obj_add_flag(s_pull_cover, LV_OBJ_FLAG_HIDDEN);   // home draws again
     lv_image_set_src(s_pull_img, NULL);
     lv_image_cache_drop(&s_pull_dsc);
     heap_caps_free(s_pull_px);
     s_pull_px = NULL;
+}
+
+// The pull's picture is on the top layer, and LVGL draws the active screen under the top layer in full, with no
+// cover check across them (lv_refr.c refr_area_part): every pull frame drew home's backdrop, clock, held pal and
+// buttons under the opaque picture, then the picture over them (20 Dec 13:46 real use: 27-31 fps, ~24 ms of drawing
+// a frame). An opaque black twin on home's screen, top of it, where the picture is: LVGL's cover check finds it,
+// so home's screen draws nothing under the picture (a fill of the twin's black, then the picture). Never seen: the
+// picture is opaque over it. Shown only while the picture is.
+static void pull_cover_gone_cb(lv_event_t *e) { (void)e; s_pull_cover = NULL; }   // its screen went: no stale pointer
+static void pull_cover_sync(void)
+{
+    bool on = s_pull_px && s_pull_img && !lv_obj_has_flag(s_pull_img, LV_OBJ_FLAG_HIDDEN);
+    if (!on) { if (s_pull_cover) lv_obj_add_flag(s_pull_cover, LV_OBJ_FLAG_HIDDEN); return; }
+    lv_obj_t *scr = lv_screen_active();
+    if (!s_pull_cover) {
+        s_pull_cover = lv_obj_create(scr);
+        lv_obj_remove_style_all(s_pull_cover);
+        lv_obj_set_size(s_pull_cover, 466, 466);
+        lv_obj_set_style_bg_color(s_pull_cover, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(s_pull_cover, LV_OPA_COVER, 0);   // what LVGL's cover check needs
+        lv_obj_remove_flag(s_pull_cover, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(s_pull_cover, LV_OBJ_FLAG_IGNORE_LAYOUT | LV_OBJ_FLAG_FLOATING);
+        lv_obj_add_event_cb(s_pull_cover, pull_cover_gone_cb, LV_EVENT_DELETE, NULL);
+    } else if (lv_obj_get_parent(s_pull_cover) != scr) {
+        lv_obj_set_parent(s_pull_cover, scr);
+    }
+    lv_obj_set_pos(s_pull_cover, 0, 0);
+    lv_obj_set_style_translate_y(s_pull_cover, lv_obj_get_style_translate_y(s_pull_img, 0), 0);
+    if (lv_obj_has_flag(s_pull_cover, LV_OBJ_FLAG_HIDDEN) || lv_obj_get_index(s_pull_cover) != (int32_t)lv_obj_get_child_count(scr) - 1) {
+        lv_obj_move_foreground(s_pull_cover);   // over all of home's screen (the top layer stays over it)
+        lv_obj_remove_flag(s_pull_cover, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 static void sw_apply(void *o, int32_t v)
@@ -2621,6 +2811,7 @@ static void sw_apply(void *o, int32_t v)
     if (s_view == W_LIST && s_list_strip) lv_obj_set_style_translate_y(s_list_strip, v & ~1, 0);
     if (s_view == W_LIST && s_stack_bg && !lv_obj_has_flag(s_stack_bg, LV_OBJ_FLAG_HIDDEN))
         lv_obj_set_style_translate_y(s_stack_bg, v & ~1, 0);
+    pull_cover_sync();
 }
 // The swipe up (and the idle close) lifts one picture too, the pal held under it, as the pull does
 // (GF, 19 Dec 4:19 PM: the close at 12.8 fps; the pal was let go as the list lifted and decoded under it)
@@ -2638,12 +2829,15 @@ static void close_lift_end(bool back)
     pull_pic_drop(back);
     sprites_hold(SPRITES_HOLD_PULL, false);
 }
+static bool warm_keep(void);
 static void sw_done_close(void *o)
 {
     (void)o;
+    if (warm_keep()) return;
     close_lift_end(false);
     lv_obj_t *r = view_root();
     ESP_LOGI(TAG, "swiped away: home");
+    if (!s_close_why) s_close_why = "swipe up";
     close_all();
     if (r) lv_obj_set_style_translate_y(r, 0, 0);
     if (s_list_strip) lv_obj_set_style_translate_y(s_list_strip, 0, 0);
@@ -2674,6 +2868,7 @@ static void pull_done_close(void *o)
     s_pulling = false;
     s_pull_quiet_until = now_ms() + 250;
     sprites_hold(SPRITES_HOLD_PULL, false);
+    if (warm_keep()) { ui_meas_end("alerts pull"); return; }
     pull_pic_drop(false);
     close_all();
     if (s_list) lv_obj_set_style_translate_y(s_list, 0, 0);
@@ -2771,6 +2966,7 @@ static void warm_picture(void)   // lock held, the next tick: step 2, its pictur
     bool pic = pull_pic_take();   // hides the live parts again, shows the picture
     int64_t t2 = esp_timer_get_time();
     if (s_pull_img) lv_obj_add_flag(s_pull_img, LV_OBJ_FLAG_HIDDEN);   // made, not shown
+    pull_cover_sync();
     if (!pic) {
         for (int i = 0; i < 3; i++) if (s_warm_vis[i]) lv_obj_add_flag(pull_part(i), LV_OBJ_FLAG_HIDDEN);
         stack_backdrop(false);
@@ -2783,10 +2979,13 @@ static void warm_picture(void)   // lock held, the next tick: step 2, its pictur
     use_log("alerts warm: list %d ms, picture %d ms, %u rows, PSRAM largest %u KB", s_warm_list_ms, (int)((t2 - t1) / 1000),
             s_list ? (unsigned)lv_obj_get_child_count(s_list) : 0u, (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
 }
+static bool warm_busy(void) { return talk_busy() || camplay_busy() || cam_alert_showing(); }
 // watch_tick, lock held: drop it off home or when what it shows changed; make it once per idle stay on home
 static void warm_tick(bool home_free)
 {
-    bool busy = talk_busy() || camplay_busy();
+    bool busy = warm_busy();
+    if ((!home_free || busy) && s_view == W_NONE && !s_pulling && !s_warm && !s_warm_step && ui_backdrop_ready(&s_stack_bd))
+        stack_backdrop(false);   // the bands kept by the last close: off home, an ask or a camera needs the room
     if (!home_free || lv_display_get_inactive_time(NULL) < WARM_IDLE_MS) s_warm_tried = false;   // a new stay, or a touch
     if ((s_warm || s_warm_step) && (!home_free || busy)) { warm_drop(); return; }
     if (s_warm_step == 1) {
@@ -2802,7 +3001,36 @@ void watch_warm_free(void)
 {
     bsp_display_lock(-1);
     warm_drop();
+    if (s_view == W_NONE && !s_pulling) stack_backdrop(false);   // and the bands a close kept
     bsp_display_unlock();
+}
+// What may stay in PSRAM after a close: only on home, nothing talking, no camera (its player needs ~720 KB)
+#define KEEP_FLOOR (300 * 1024)
+static bool bands_keep(void)
+{
+    return nav_on_home() && !warm_busy() && heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= KEEP_FLOOR;
+}
+// Alerts just slid away: its picture is the one the next pull would draw, so it stays as the made-ahead one (20 Dec:
+// 10 of 27 pulls came within ~2 s of a close and built it all again, 90-100 ms). Freed as any warm one (warm_tick).
+static bool warm_keep(void)   // lock held; false: closed the usual way
+{
+    if (s_view != W_LIST || !s_pull_px || !s_pull_top || s_card_busy || !bands_keep() || alerts_sig() != s_pull_sig ||
+        s_filled_sig != s_pull_sig || (s_pull_live[0] && !ui_backdrop_ready(&s_stack_bd))) return false;
+    use_log("alerts close: %s, its picture kept", s_close_why ? s_close_why : "swipe up");
+    s_close_why = NULL;
+    split_emit();
+    lv_obj_add_flag(s_pull_img, LV_OBJ_FLAG_HIDDEN);
+    pull_cover_sync();
+    sw_apply(NULL, 0);
+    s_sw_y = 0;
+    sprites_hold(SPRITES_HOLD_PULL, false);
+    avatar_cover(false);
+    s_closed_ms = now_ms();
+    s_view = W_NONE;
+    s_warm = true;
+    s_warm_step = 0;
+    s_warm_sig = warm_sig();
+    return true;
 }
 static bool warm_take(void)   // a pull begins: the picture made ahead, if it still holds
 {
@@ -2814,6 +3042,7 @@ static bool warm_take(void)   // a pull begins: the picture made ahead, if it st
     s_poll_now = true;
     lv_obj_move_to_index(s_pull_img, lv_obj_get_index(s_list));
     lv_obj_remove_flag(s_pull_img, LV_OBJ_FLAG_HIDDEN);
+    pull_cover_sync();
     return true;
 }
 
@@ -2859,85 +3088,78 @@ void watch_pull_end(bool open, float v)   // v: px/ms, + = finger down
               DRAG_SHEET_RESPONSE, DRAG_SHEET_DAMPING);
 }
 // a minute untouched (nav's shared idle rule, owner 11 Dec 9:39): it swipes itself away
-void watch_idle_close(void)
+void watch_idle_close(const char *why)
 {
     if (s_view == W_NONE || s_sheet_drag || s_pulling) return;
-    ESP_LOGI(TAG, "idle: Watching closes itself");
+    ESP_LOGI(TAG, "%s: Watching closes itself", why);
+    s_close_why = why;
     close_lift_begin();
     avatar_cover(false);
     gp_spring(&s_sw_y, sw_apply, sw_done_close, 0, -466, 0, 0.40f, 0.90f);
 }
-// Where the finger first touched, caught by LVGL as it reads the touch (the main loop polls
-// swipe_tick only every 100 ms or more, so its first look can come after the finger moved)
-static lv_point_t s_touch_p0;
-static void touch_down_cb(lv_event_t *e)
+// the screen going to rest: Alerts closes at once (no lift), so the pal rests as before; awake and untouched,
+// Alerts stays open (it's out of the 60 s idle close, nav.c screens_open)
+void watch_rest_close(void) { watch_close_now("rest"); }
+void watch_close_now(const char *why)   // at once: also as a video opened from Alerts folds into Messages
 {
-    lv_indev_t *in = lv_event_get_target(e);
-    if (in) lv_indev_get_point(in, &s_touch_p0);
+    bsp_display_lock(-1);
+    if (s_view != W_NONE && !s_pulling) {
+        gp_spring_stop(&s_sw_y);
+        close_lift_end(false);
+        s_close_why = why;
+        close_all();
+        lv_obj_t *r = view_root();
+        if (r) lv_obj_set_style_translate_y(r, 0, 0);
+        if (s_list_strip) lv_obj_set_style_translate_y(s_list_strip, 0, 0);
+        s_sw_y = 0;
+    }
+    bsp_display_unlock();
 }
-
-static void swipe_tick(void)
+// The finger on an open list (ui_sheet_pull, shared with the camera player): Alerts, the top sheet, is pushed up from
+// its list's end or its bottom strip; Watching, a bottom sheet, is pulled down from its list's top. The list scrolls first.
+static bool sheet_can(bool alerts)
 {
-    static bool down, active, hooked;
-    static lv_point_t p0;
-    static ui_drag_t g;   // shared with every screen
-    lv_indev_t *in = lv_indev_get_next(NULL);
-    while (in && lv_indev_get_type(in) != LV_INDEV_TYPE_POINTER) in = lv_indev_get_next(in);
-    if (in && !hooked) { lv_indev_add_event_cb(in, touch_down_cb, LV_EVENT_PRESSED, NULL); hooked = true; }
-    if (!in || s_view == W_NONE || s_pulling) { down = active = false; return; }
-    lv_point_t p;
-    lv_indev_get_point(in, &p);
-    bool pressed = lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED;
-    if (pressed && !down) {   // a new touch: like Messages, from anywhere (owner, 9 Dec)
-        down = true;
-        active = false;
-        p0 = hooked ? s_touch_p0 : p;   // where it touched down, not where the first poll found it
-        s_sheet_drag = false;
-        ui_drag_begin(&g, p0.y);
-        // the list scrolls first: the swipe takes over once it's at its end, or from the home
-        // bar's strip at the bottom (y 400+, which the list never gets). Not from anywhere in the
-        // bottom 106 px: a thumb starts a scroll there, and it went home instead (owner, 13 Dec
-        // 1:32 PM). (The draft keeps its bottom edge: its text scrolls and has buttons.)
-        bool ours = watch_swipe_ours(s_view == W_LIST, lv_obj_get_scroll_bottom(s_list), p0.y);
-        if (!ours) down = false, s_sheet_drag = false;   // not ours; wait for the release
-        if (!down) { active = false; down = true; p0.y = -1000; }
-        return;
-    }
-    if (pressed && down) {
-        if (p0.y < 0) return;   // a touch that started higher up
-        int dy = ui_drag_move(&g, p.y), dx = p.x - p0.x;
-        if (!active && dy < -12 && LV_ABS(dy) > LV_ABS(dx)) {
-            active = s_sheet_drag = true;
-            if (screen_pass_running() && s_view == W_LIST && s_list)   // which way a pass's drag went: the list or the lift
-                use_log("as lift from y %d: list scroll_bottom %d, top %d, %d children", (int)p0.y,
-                        (int)lv_obj_get_scroll_bottom(s_list), (int)lv_obj_get_scroll_top(s_list), (int)lv_obj_get_child_count(s_list));
-            gp_spring_stop(&s_sw_y);
-            close_lift_begin();    // one picture lifts, the pal held under it
-            avatar_cover(false);   // the pal shows underneath as the page lifts
-            ui_press_cancel();          // LVGL's reset sends no PRESS_LOST: unsquish it here
-            lv_indev_reset(in, NULL);   // the button under the finger gets no click
-        }
-        if (active) sw_apply(NULL, dy < 0 ? dy : 0);
-        return;
-    }
-    if (!pressed && down) {
-        down = false;
-        if (!active) return;
-        active = false;
-        float v = ui_drag_velocity(&g);
-        bool gone = ui_drag_past_half(-s_sw_y, -v, 466);   // up past half the screen, flick included
-        gp_spring(&s_sw_y, sw_apply, gone ? sw_done_close : sw_done_back, s_sw_y, gone ? -466 : 0, v, 0.40f, 0.90f);
-    }
+    return s_view == W_LIST && s_list && !s_pulling && (s_list_page == 3) == alerts && !cam_alert_showing();
 }
+static bool alerts_can(lv_point_t p0) { return sheet_can(true) && watch_swipe_ours(true, lv_obj_get_scroll_bottom(s_list), p0.y); }
+static bool watching_can(lv_point_t p0) { (void)p0; return sheet_can(false) && lv_obj_get_scroll_y(s_list) <= 0; }
+static void sheet_begin(void)
+{
+    s_sheet_drag = true;
+    if (screen_pass_running())   // which way a pass's drag went: the list or the lift
+        use_log("as lift: list scroll_bottom %d, top %d, %d children", (int)lv_obj_get_scroll_bottom(s_list),
+                (int)lv_obj_get_scroll_top(s_list), (int)lv_obj_get_child_count(s_list));
+    gp_spring_stop(&s_sw_y);
+    close_lift_begin();    // one picture lifts, the pal held under it
+    avatar_cover(false);   // the pal shows underneath as the page lifts
+}
+static void sheet_move(int32_t y) { if (s_view != W_NONE && s_sheet_drag) sw_apply(NULL, y); }   // closed meanwhile: left alone
+static void sheet_end(bool gone, float v)
+{
+    bool ours = s_sheet_drag && s_view != W_NONE;
+    s_sheet_drag = false;
+    if (!ours) return;
+    bool up = s_list_page == 3;
+    if (gone && !up) s_close_why = "pull down";
+    gp_spring(&s_sw_y, sw_apply, gone ? sw_done_close : sw_done_back, s_sw_y, gone ? (up ? -466 : 466) : 0, v,
+              UI_SHEET_RESPONSE, UI_SHEET_DAMPING);
+}
+static const ui_sheet_pull_t ALERTS_PULL = { UI_SHEET_UP, 3, alerts_can, sheet_begin, sheet_move, sheet_end };
+static const ui_sheet_pull_t WATCHING_PULL = { UI_SHEET_DOWN, 2, watching_can, sheet_begin, sheet_move, sheet_end };   // past half, as every app
 
+// Why Alerts closed, one line each (owner 20 Dec 12:21 PM: "sometimes the alerts screen closes ... even when I'm
+// actively looking"): the gesture, the swipe up, a talk press, the rest; anything else names its caller's address.
 static void close_all(void)
 {
+    if (s_view == W_LIST && s_list_page == 3)
+        use_log("alerts close: %s (%p)", s_close_why ? s_close_why : "other", __builtin_return_address(0));
+    s_close_why = NULL;
     split_emit();   // the scroll split's lines, if Alerts closes before the list is still
     cards_unbake();   // the words' pictures back to PSRAM: held only while Alerts is open or made ahead
     s_warm = false;
     s_warm_step = 0;
     pull_pic_drop(false);   // never left on screen by a close from elsewhere
-    stack_backdrop(false);
+    stack_backdrop_off(s_view == W_LIST && s_list_page == 3 && bands_keep());
     hide(s_list, true);
     if (s_list_strip) hide(s_list_strip, true);
     if (s_view == W_LIST) avatar_cover(false);
@@ -2984,7 +3206,6 @@ void watch_tick(void)
     if (fresh && s_view != W_LIST) s_list_stale = true;   // built again at the next open, not before
     if (fresh && s_view == W_LIST && !s_card_busy && !s_pulling) list_fill();
     else if (fresh && s_view == W_LIST) s_d.fresh = true;   // after the card under the finger settles
-    swipe_tick();
     bsp_display_unlock();
     // new alerts go into Messages while it's open (after the badge opened it, or
     // when one arrives while you're in it)
@@ -3009,6 +3230,7 @@ void watch_init(void)
     s_mu = xSemaphoreCreateMutex();
     s_q = xQueueCreate(6, sizeof(job_t));
     camplay_set_wake(wake_worker);
+    camplay_set_yield(clip_yield);
     xTaskCreatePinnedToCoreWithCaps(worker, "watch", 8192, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
 #endif
 }

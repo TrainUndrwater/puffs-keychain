@@ -23,7 +23,7 @@ class MicAmpOff(unittest.TestCase):
 
     def test_who_wakes_it(self):
         # turn by turn (TALK_OVER off): closed while it speaks
-        self.assertIn("audio_mic_hold(AUDIO_MIC_MAIN, ready || talk == TALK_ASKING);", MAIN)
+        self.assertIn("audio_mic_hold(AUDIO_MIC_MAIN, ready || take_on || talk == TALK_ASKING);", MAIN)
         self.assertIn("#define TALK_OVER_ON 0", A)
         self.assertIn("if (on && TALK_OVER_ON) mic_poke();", A)
         self.assertIn("audio_mic_hold(AUDIO_MIC_SELFTEST, true);", (M / "selftest.c").read_text())
@@ -36,6 +36,24 @@ class MicAmpOff(unittest.TestCase):
         self.assertIn("if (s_spk) amp_maybe_off(s_spk_held || click_warm());", A)
         after = A[A.index("static void amp_maybe_off(bool keep)"):]
         self.assertNotIn("esp_codec_dev_set_out_mute(s_spk, false)", after)   # every unmute powers the amp first
+
+    def test_codec_off_on_the_dot(self):
+        # 21 Dec: 6 %/h on the green dot with the chip asleep 97% of the time. The speaker's codec stayed on all night.
+        rest = A[A.index("void audio_rest(void)"):]
+        rest = rest[:rest.index("\n}\n")]
+        self.assertIn("esp_codec_dev_close(s_spk);", rest)
+        self.assertIn("if (s_codec_on && !s_amp_on && !s_mic_is_open && esp_timer_get_time() - s_codec_used_us > AMP_IDLE_US) {", rest)
+        self.assertLess(MAIN.index("audio_rest();"), MAIN.index("pwrsleep_nap(DOT_NAP_MS)"))
+        self.assertLess(MAIN.index("if (dot_nap_ok("), MAIN.index("audio_rest();"))   # nowhere but in a nap
+        self.assertEqual(MAIN.count("audio_rest();"), 1)
+
+    def test_codec_back_before_sound_and_mics(self):
+        # a closed codec takes no volume, no unmute and no samples
+        mute = A[A.index("static void spk_mute(bool mute)"):]
+        self.assertLess(mute.index("bool woke = !mute && codec_wake();"), mute.index("esp_codec_dev_set_out_mute(s_spk, mute);"))
+        self.assertEqual(A.count("esp_codec_dev_set_out_vol("), 2)      # spk_vol, and once at boot
+        cap = A[A.index("static void capture_task(void *arg)"):]
+        self.assertLess(cap.index("codec_wake();"), cap.index("esp_codec_dev_open(s_mic, &s_fs)"))
 
 
 if __name__ == "__main__":

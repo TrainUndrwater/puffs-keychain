@@ -56,6 +56,7 @@ def note(resp, model: str | None = None) -> None:
     except Exception:   # noqa: BLE001
         pass
 USE_FILE = Path("~/.config/puffs/daily-use.json")
+OPENAI_USE_FILE = Path("~/.config/puffs/openai-use.json")
 DONE_FOR_TODAY = "That's my limit for today, so I'll be back tomorrow. You can raise it on the Mac."
 
 
@@ -91,6 +92,31 @@ class Daily:
             self.usd += max(0.0, usd)
             self._save()
 
+    def reserve(self, usd: float) -> str | None:
+        """Reserve the estimated cost of a new OpenAI request before sending it.
+        Returns the billing month for settlement, or None if it would exceed the cap.
+        An interrupted request without usage keeps the reservation. Actual usage can exceed an estimate.
+        """
+        if not 0 <= usd < 1000:
+            raise ValueError("invalid reservation")
+        with self.lock:
+            self._roll()
+            if self.monthly_usd > 0 and self.usd + usd > self.monthly_usd:
+                return None
+            self.usd += usd
+            self._save()
+            return self.month
+
+    def settle(self, month: str, reserved: float, actual: float) -> None:
+        if not 0 <= reserved < 1000 or not 0 <= actual < 1000:
+            raise ValueError("invalid settlement")
+        with self.lock:
+            self._roll()
+            if self.month != month:
+                return
+            self.usd = max(0.0, self.usd + actual - reserved)
+            self._save()
+
     def spent(self) -> float:
         with self.lock:
             self._roll()
@@ -108,6 +134,10 @@ class Daily:
             return ok
 
     def _money_left(self, kind: str) -> bool:
+        import puffs_llm
+        other = puffs_llm.paying()           # GPT is chosen: its month decides, the day's counts stay here
+        if other is not None and other is not self:
+            return other._money_left(kind)
         if self.monthly_usd <= 0:
             return True
         return self.usd < self.monthly_usd * (1.0 if kind == "asks" else SHARE_FOR_EXTRAS)

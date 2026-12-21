@@ -14,9 +14,14 @@ void watch_init(void);             // after Wi-Fi: starts polling the bridge
 void watch_tick(void);             // main loop, ~10x a second (takes the display lock)
 void watch_open_list(void);        // the Watching app
 void watch_open_card(int index);   // the item card over home
+void watch_propose_gone(void);               // it was answered by voice: the buttons go
+void watch_answer(const char *id, bool yes);  // Cancel / Watch it, straight to the Mac
 void watch_propose(const char *id, const char *heard, const char *plan);   // Cancel / Watch it, after a reply
+void watch_close_now(const char *why);   // Alerts or Watching gone at once, if open
 bool watch_active(void);
-void watch_idle_close(void);
+void watch_idle_close(const char *why);   // the lift up and away; why: one word for the log
+bool watch_alerts_open(void);   // the Alerts page is up (not the Watching app)
+void watch_rest_close(void);    // the screen resting: Alerts closes at once (takes the lock)
 void watch_backdrop_lift(void);   // LVGL task: Alerts' gradient back to the top layer (something of the screen's own comes in)
 void watch_warm_free(void);   // any task: the Alerts picture made ahead on home is freed (a voice ask starts)
 void watch_show_stack(void);         // /api/show "alerts"
@@ -49,6 +54,7 @@ void watch_camera_prefetch(const char *id);   // the camera card's still from th
 void watch_pull_begin(void);
 void watch_pull_move(int dy);
 void watch_pull_end(bool open, float v);   // the Alerts list, as the badge or pill tap opens it (LVGL task)
+void watch_hush(void);   // a video you opened: Puffs stops talking at once (an answer, or an alert's words)
 void watch_open_camera(const char *id, const char *line, const char *where);   // the camera player (any task)
 bool watch_test_player(void);   // the screen pass: the newest cached camera clip in the player, marking nothing
 lv_obj_t *watch_camera_icon(lv_obj_t *parent);   // the pink camera (alert cards, Messages' camera card)  // the same, then listening about it, as Ask (Tell Puffs)
@@ -56,10 +62,15 @@ int watch_request(const char *path, bool post, char *out, int cap, int timeout_m
 // the same GET, and the HTTP status (0: no answer at all): a 404 is "no such frame", 0 is "try again"
 int watch_request_st(const char *path, char *out, int cap, int timeout_ms, int *status);
 int watch_post(const char *path, const char *body, char *out, int cap, int timeout_ms);   // the same, POSTing a body
+void watch_night(bool on);   // resting in quiet hours: this module asks the Mac nothing by itself, and a camera event waits for morning
 void watch_camera_seen(const char *id);   // mac_status: the check-in named a camera event (plays it if new)
 
 // the camera alert's still (CAM_STILL_PX squared RGB565 in PSRAM, caller frees), or NULL
 uint16_t *watch_camera_still(const char *id);
+// for the player: at full size in one clip buffer when PSRAM has room (*side CAM_ALERT_PX), else as above
+const char *watch_worker_doing(int *ms);   // any task: what the watch worker is on, and since when (the log)
+void watch_cache_clip(const char *id);   // any task: its clip onto the SD card, by the task that plays it
+uint16_t *watch_camera_still_full(const char *id, int *side);
 
 // The Watch home screen's Smart Stack (home_watch.c, owner 18 Dec 8:37 PM): the alerts waiting on you,
 // copied out under the lock. t1/t2 are the card's two lines (the title and the question, or the

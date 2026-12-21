@@ -1,7 +1,7 @@
 # Puffs menu bar app
 
-A small native Mac app that runs the bridge in place of `tools/bridge.sh`
-(18 Dec). Click **Puffs** in the menu bar for:
+A small native Mac app that runs the bridge. Click **Puffs** in the menu bar
+for:
 
 - the bridge's state (the dot: green running, orange starting or a change
   waiting for restart, red not answering, grey stopped by you)

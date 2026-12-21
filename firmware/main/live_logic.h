@@ -1,0 +1,92 @@
+// Live voice, the parts that need no hardware (tested on the Mac, tests/host/test_live_logic.py):
+// reading the Mac's side of a call, when to hang up, and the sound waiting to be played.
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// ---- the Mac's frames: [type][length, 3 bytes little-endian][payload] (companion/puffs_live_link.py)
+#define LIVE_SDP_MAX  16384
+#define LIVE_TEXT_MAX 512     // a longer piece of text is cut; an SDP too long is dropped
+typedef struct {
+    uint8_t head[4];
+    int head_n;
+    uint32_t len, got;
+    char *buf;                // LIVE_SDP_MAX + 1 bytes, the caller's (PSRAM)
+} live_frames_t;
+typedef void (*live_frame_cb)(void *arg, char type, const char *payload, size_t n);   // payload ends in 0
+void live_frames_feed(live_frames_t *f, const uint8_t *data, size_t n, live_frame_cb cb, void *arg);
+
+// ---- hanging up: a paid call never runs on alone
+#define LIVE_BEAT_LOST_MS  5000             // the Mac sends something every second
+#define LIVE_CONNECT_MS    20000            // from the press to talking
+#define LIVE_MOST_MS       (10 * 60000 + 15000)   // the Mac ends it at ten minutes; this is if it doesn't
+typedef enum { LIVE_GO, LIVE_NO_MAC, LIVE_NO_ANSWER, LIVE_TOO_LONG } live_end_t;
+live_end_t live_check(int64_t now, int64_t began, int64_t last_beat, bool talking);
+
+// ---- as loud as the Mac's voices (owner, 21 Dec 11:33 AM: GPT's were quieter). The Mac levels its own to this
+// (companion/speaker_eq.py: speech at -19 dBFS, peaks rounded off under 0.35); GPT's sound never passes the Mac
+#define LIVE_LEVEL_TARGET  0.1334f          // -17.5 dBFS: -19.5 to -20 once its loud syllables are turned down (measured on two real voices)
+#define LIVE_LEVEL_LEAST   0.5f             // -6 dB
+#define LIVE_LEVEL_MOST    5.6f             // +15 dB
+typedef struct {
+    float gain, now;          // towards the target, kept while the voice is the same; and with loud syllables turned down
+    char voice[12];
+    float top;                // the loudest frame
+    double pow;               // speech frames, as they came
+    uint32_t frames, samples, rounded;
+} live_level_t;
+void live_level_begin(live_level_t *l, const char *voice);   // a new call: measured afresh, from the gain this voice had last
+void live_level(live_level_t *l, int16_t *x, size_t n);   // one 20 ms frame, in place
+float live_level_db(const live_level_t *l); // how loud its speech came, dBFS
+
+// ---- sound from OpenAI, waiting for the speaker: one writer, one reader
+typedef struct {
+    int16_t *buf;
+    uint32_t cap;             // a power of two
+    volatile uint32_t w, r;
+    uint32_t lead;            // samples to hold before starting (evens out Wi-Fi)
+    bool playing;
+    uint32_t dry, lost;       // times it ran out (each answer's end counts too); samples dropped, no room
+} live_ring_t;
+size_t live_ring_put(live_ring_t *q, const int16_t *x, size_t n);   // what didn't fit is dropped; returns what did
+void live_ring_get(live_ring_t *q, int16_t *out, size_t n);         // always fills out: silence when there's nothing
+
+// ---- what you say while the call connects (owner's 21 Dec calls: the first words were lost). Everything from
+// the press is kept, and once the call is up it goes out at the normal pace: as much leaves as arrives. The
+// delay is made up in your pauses, whose quiet isn't sent, so soon it is live. One task only
+#define LIVE_EARLY_CAP   65536      // 4 s of speech (pauses take no room)
+#define LIVE_EARLY_QUIET 3200       // 200 ms of a pause is kept: words don't run together
+#define LIVE_EARLY_MOST  (16000 * 30)   // still behind 30 s after the call came up: the rest is dropped (10 s lost 1.3 s of words, 21 Dec)
+typedef struct {
+    int16_t *buf;                   // LIVE_EARLY_CAP samples (PSRAM)
+    uint32_t cap, r, n;             // where the oldest is, how many wait
+    uint32_t quiet;                 // the pause so far
+    uint32_t behind;                // samples since the call came up with some still waiting
+    uint32_t most, lost;            // the most that waited; dropped, no room
+    float floor_db;                 // the room's own level, followed
+    bool heard;                     // floor_db is set
+} live_early_t;
+size_t live_early(live_early_t *e, const int16_t *x, size_t n, bool up, int16_t *out);   // out: up to n samples to send now
+
+// ---- a press while Puffs speaks: that answer is silent from now on, the call goes on. OpenAI still sends the
+// rest until it hears you, so its sound is dropped until a gap: a short one once you have spoken (it stopped
+// for you), a long one if you haven't (the answer simply ended)
+#define LIVE_HUSH_YOU_MS  200
+#define LIVE_HUSH_MS      1500
+#define LIVE_HUSH_VOICE   4000      // samples of your voice that count as speaking (250 ms)
+typedef struct { bool on; uint32_t voice; int64_t loud_at; } live_hush_t;
+void live_hush_start(live_hush_t *h, int64_t now);
+bool live_hush_drop(live_hush_t *h, bool loud, int64_t now);   // a piece of Puffs' sound: true, don't play it
+
+// ---- whose bubble the next words go in. Words of yours that arrive just after Puffs starts belong to
+// the question being answered (OpenAI's transcript runs a little behind), later ones are a new turn
+#define LIVE_LATE_MS 700
+// Your words are faint while you speak and float up as a message once you pause (owner's mock-up, 21 Dec 11:14 AM).
+// More words soon after still belong to it; later ones, with no answer in between, are the next message
+#define LIVE_PAUSE_MS 900
+#define LIVE_JOIN_MS  2500
+typedef struct { int who; int64_t puffs_at, you_at; bool sent; } live_turns_t;   // who: 0 nobody yet, 1 you, 2 Puffs
+typedef enum { LIVE_TURN_MORE, LIVE_TURN_NEW, LIVE_TURN_NEXT } live_turn_t;    // NEW: the turn before is finished first; NEXT: your next message
+bool live_pause(live_turns_t *s, int64_t now);                 // you paused: true, once per message
+live_turn_t live_turn(live_turns_t *s, bool you, int64_t now);

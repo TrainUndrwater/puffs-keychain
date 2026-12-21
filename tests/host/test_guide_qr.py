@@ -31,7 +31,7 @@ class GuideQr(unittest.TestCase):
         body = body[:body.index("\n}\n")]
         self.assertIn("lv_image_set_src(q, &guide_qr);", body)
         self.assertIn("if (!s_guide)", body)   # made once
-        self.assertIn("notes_drag_cb", body)   # closes like every app
+        self.assertNotIn("notes_drag_cb", body)   # closes by the shared pull (pull_down_tick), as every app
         self.assertNotIn("lv_qrcode", nav)
 
     def test_qr_picture(self):

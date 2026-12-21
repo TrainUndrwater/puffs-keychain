@@ -12,6 +12,13 @@
 
 esp_err_t haptic_start(void);
 bool haptic_present(void);
+// Since the last take, for battery.log's minute (owner, 20 Dec 1:49 PM: inconsistent vibration): buzzes that aren't quick
+// ones, those that went wrong (haptic_buzz_odd), taps skipped as a buzz was on, drops at a full queue, and the
+// shortest and longest a tap's buzz really took (0: none)
+typedef struct { uint16_t named, cut, slow, fault, skipped, dropped, tap_min, tap_max; } haptic_tally_t;
+bool haptic_tally_take(haptic_tally_t *out);   // false: nothing to say (at most quick buzzes, all of them right)
+void haptic_skipped(void);                     // a tap whose buzz the gate held back: another was playing
+uint32_t haptic_quick_count(void);   // taps, detents and ticks played since boot (battery.log's tick; no SD line each)
 bool haptic_ensure(void);   // present, or found now on a second look (once, if boot missed it)
 int haptic_resonance_hz(void);
 bool haptic_resonance_measured(void);   // false: still the datasheet's 170 Hz
@@ -64,6 +71,7 @@ bool haptic_play_events(const hx_pattern_t *p);
 // The click everywhere (owner, 17 Dec 2:01 PM: "Selection ... the click that I want everywhere"):
 // Experimental's Selection, with its saved edits. as: "tap" (a control tap: the clack half as loud, never
 // waiting for a cold speaker), "detent", "micro" or HL_CLICK; sound: with Selection's clack
+// "tap", every control tap, plays the named Warning instead (owner, 20 Dec 3:29 / 7:01 PM)
 bool haptic_click(const char *as, bool sound);                 // any pattern, copied (n <= HX_EV_MAX)
 void haptic_hx_edits(int named, hx_edit_t out[HX_EV_MAX]);       // saved edits, 0xFF = default
 void haptic_hx_save(int named, const hx_edit_t ed[HX_EV_MAX]);   // NULL: back to the defaults (Reset)

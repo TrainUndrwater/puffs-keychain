@@ -40,7 +40,7 @@ class FollowUpShowsAtTheChime(unittest.TestCase):
     def test_arc_with_the_chime(self):
         m = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "main.c").read_text()
         self.assertIn("bool listen_ui = ready && hf_chimed && !(chat_hf_over && !home_hf);", m)
-        self.assertIn("nav_chat_handsfree(listen_ui && !home_hf);", m)
+        self.assertIn("nav_chat_handsfree((listen_ui && !home_hf) || live_chat_listening());", m)
         self.assertIn("(listen_ui_chat && nav_chat_open())) mood = MOOD_ASKING;", m)
         self.assertIn("((home_listening || listen_ui_home) && now_ms() < home_conv_until)", m)
 

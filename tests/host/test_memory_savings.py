@@ -46,7 +46,7 @@ class VoiceArcOnlyWhileListening(unittest.TestCase):
 class CameraJpegReuse(unittest.TestCase):
     def test_one_decoder(self):
         c = (FW / "camplay.c").read_text()
-        d = body(c, "static bool decode_sz(const uint8_t *in, int len, uint16_t *px, int side, int *got_side)\n{")
+        d = body(c, "static bool decode_locked(const uint8_t *in, int len, uint16_t *px, int side, int *got_side)\n{")
         self.assertIn("if (!s_dec && jpeg_dec_open(&cfg, &s_dec) != JPEG_ERR_OK) {", d)
         self.assertIn("if (!ok) { jpeg_dec_close(h); s_dec = NULL; }", d)   # closed only after a bad frame
         self.assertEqual(d.count("jpeg_dec_close"), 1)
@@ -86,7 +86,7 @@ class CameraCardStillOnlyWhileMessagesIsOut(unittest.TestCase):
     def test_asked_before_messages_is_visible(self):
         a = body(self.NAV, "static void apply_sheet(int which, float v)")
         i = a.index("if (shown > 0 && was_hidden) {")
-        self.assertIn("camcards_prefetch();", a[i:i + 200])
+        self.assertIn("camcards_prefetch();", a[i:i + 260])
         self.assertLess(a.index("camcards_prefetch();"), a.index("lv_obj_remove_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN)"))
         self.assertIn("if (i == TILE_CHAT) lv_obj_add_event_cb(t, chat_tile_pressed_cb, LV_EVENT_PRESSED, NULL);", self.NAV)
         self.assertIn("watch_camera_prefetch(s_camcard_newest);", body(self.NAV, "static void camcards_prefetch(void)   // display lock held"))
@@ -96,7 +96,7 @@ class CameraCardStillOnlyWhileMessagesIsOut(unittest.TestCase):
         self.assertIn("for (int k = 0; k < CAMCARDS; k++) camcard_drop_px(k);", body(self.NAV, "static void camcards_release(void)   // display lock held"))
 
     def test_arrival_copies_only_while_open(self):
-        self.assertIn("uint16_t *card = px && nav_chat_open() ? heap_caps_aligned_alloc(", self.WATCH)
+        self.assertIn("uint16_t *card = px && nav_chat_open() ? watch_camera_still(id) : NULL;", self.WATCH)
         self.assertIn("if (card || again || px) cam_px_stash(id, card, where);", self.WATCH)
 
     def test_measured(self):

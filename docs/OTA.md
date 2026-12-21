@@ -30,5 +30,5 @@ python3 tools/puffs_ota.py --status
 
 ## Needs
 
-- The keychain awake and on Wi-Fi. During the green-dot rest on battery and in quiet hours (9:30 PM to 7 AM on battery) Wi-Fi is off, so wake it first or plug it in.
+- The keychain on Wi-Fi. Resting on battery Wi-Fi is off between checks: every 5 minutes on the green dot, once an hour in quiet hours (9:30 PM to 7 AM). Wake it or plug it in to go at once. An offer lasts 15 minutes, so for an hourly check it has to be renewed.
 - Don't flash while someone is using it: it restarts, as with USB.

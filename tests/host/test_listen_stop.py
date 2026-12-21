@@ -11,7 +11,7 @@ class ListenStop(unittest.TestCase):
     def test_with_the_equalizer(self):
         f = S[S.index("void sprites_set_voice(bool on)"):]
         f = f[:f.index("\n}\n")]
-        self.assertIn('if (on && haptic_strength() > 0) haptic_play_named("thinking");', f)
+        self.assertIn('if (on && haptic_strength() > 0 && !ui_micro_tap_quiet()) haptic_play_named("thinking");', f)
         self.assertLess(f.index("if (s_voice_on == on) return;"), f.index('"thinking"'))   # once per start
         self.assertLess(f.index('"thinking"'), f.index("s_voice_on = on;"))                # buzz first
         self.assertEqual(S.count('haptic_play_named('), 1)

@@ -103,7 +103,7 @@ class Presence(unittest.TestCase):
         self.assertIn('nvs_get_u8(n, "home_layout", &v);', self.hw)
         look = self.nav[self.nav.index("// APPEARANCE"):self.nav.index("// SOUND & VOICE")]
         self.assertIn('m_group(pg, "HOME SCREEN");', look)
-        self.assertIn('i ? "Watch" : "Pals"', look)
+        self.assertIn('i ? "Watch" : "Characters"', look)
         self.assertIn("home_watch_set(", self.nav)
 
     def test_face_built_and_ticked(self):

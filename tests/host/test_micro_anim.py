@@ -193,7 +193,7 @@ class Wiring(unittest.TestCase):
         sw = body(src("nav.c"), "static lv_obj_t *m_switch(", "\n}\n")
         self.assertIn("ui_micro_squish_switch(sw);", sw)
         u = src("ui_micro.c")
-        self.assertIn('ui_micro_buzz(HL_CLICK, false)', u)                 # a touch: always, like the Silent pill
+        self.assertIn('tap_now();   // the standard tap', u)                 # a touch: the standard tap, through the gate
 
     def test_silent_rule(self):
         buzz = body(src("ui_micro.c"), "void ui_micro_buzz(", "\n}\n")

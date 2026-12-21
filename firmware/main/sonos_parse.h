@@ -2,6 +2,9 @@
 // (owner, 11 Dec 8:47: "ideally this bypasses my mac"). No LVGL, no ESP-IDF, no heap:
 // the host tests compile it (tests/host/test_sonos_direct.py).
 #pragma once
+// A picture link's buffer. Sonos Radio's run to ~300 characters, more with their "&amp;"s: cut at 256
+// the Mac didn't know the link and refused it, 36 times on 20 Dec (Now playing had no cover)
+#define SP_ART_URL 512
 #include <stdbool.h>
 #include <stddef.h>
 

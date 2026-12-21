@@ -40,8 +40,7 @@ class DrawerIcons(unittest.TestCase):
     def test_drawer_tweaks(self):
         nav = (FW / "nav.c").read_text()
         self.assertNotIn('"LAB"', nav)
-        self.assertIn("at(grab, 233, APPS_GRAB_TOP + APPS_GRAB_H / 2);", nav)
-        self.assertIn("at(s_incog_pill, 233, APPS_PILL_TOP + APPS_PILL_H / 2);", nav)
+        self.assertIn("page_at(s_incog_pill, 233, APPS_PILL_TOP + APPS_PILL_H / 2);", nav)
         self.assertIn("#define APPS_ROW(r)  (APPS_ICON_TOP + 50 - APPS_GRID_Y", nav)
         self.assertIn("lv_color_hex(on ? 0xFF9F0A : 0x2C2C2E)", nav)
 
@@ -89,13 +88,20 @@ class DrawerClearsStatusBar(unittest.TestCase):
         self.assertGreaterEqual(icon, bottom)
         g1 = pill - (grab + val("APPS_GRAB_H"))
         g2 = icon - (pill + val("APPS_PILL_H"))
-        self.assertEqual(g1, g2)                     # equal gaps
+        self.assertEqual(g1, g2)   # (where they really land: test_drawer_layout.py)
         self.assertGreater(g1, 0)
+        # scrolled anywhere, the page stops 8 px under the bar: it can never slide behind it
+        self.assertEqual(val("APPS_CLIP") - (grab + val("APPS_GRAB_H")), 8)
+        self.assertGreaterEqual(pill, val("APPS_CLIP"))
+        self.assertIn("lv_obj_set_size(s_apps_grid, 466, 466 - APPS_CLIP);", nav)
+        self.assertIn("lv_obj_set_pos(s_apps_grid, 0, APPS_CLIP);", nav)
+        self.assertIn("lv_obj_scroll_to_y(s_apps_grid, 0, LV_ANIM_OFF);   // always from its top", nav)
         # and the code places them from these numbers, not hard-coded y's
-        self.assertIn("at(grab, 233, APPS_GRAB_TOP + APPS_GRAB_H / 2);", nav)
-        self.assertIn("at(s_incog_pill, 233, APPS_PILL_TOP + APPS_PILL_H / 2);", nav)
+        self.assertIn("page_at(s_incog_pill, 233, APPS_PILL_TOP + APPS_PILL_H / 2);", nav)
         self.assertIn("box(s_apps_grid, 220, APPS_PILL_H,", nav)
-        self.assertIn("box(s_apps_grid, 120, APPS_GRAB_H,", nav)
+        dh = (FW / "ui_drag.h").read_text()          # the shared bar sits in the room kept for it
+        self.assertEqual(int(re.search(r"#define UI_SHEET_GRAB_Y +(\d+)", dh).group(1)), grab)
+        self.assertEqual(int(re.search(r"#define UI_SHEET_GRAB_H +(\d+)", dh).group(1)), val("APPS_GRAB_H"))
 
 
 class SonosTile(unittest.TestCase):

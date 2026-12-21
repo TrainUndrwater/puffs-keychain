@@ -21,10 +21,10 @@ def body(src, start):
 
 
 class Drawer(unittest.TestCase):
-    def test_icon_after_haptics(self):
-        # Music follows Haptics, first on the second row (Watching gone, 18 Dec 8:14 PM)
-        self.assertLess(NAV.index('&icon_haptics, "Haptics")'), NAV.index('&icon_music, "Sonos")'))
-        self.assertIn("icon_tile(TILE_MUSIC, APPS_COL(0), APPS_ROW(1)", NAV)
+    def test_icon_before_haptics(self):
+        # Sonos ends the first row, Haptics starts the second
+        self.assertLess(NAV.index('&icon_music, "Sonos")'), NAV.index('&icon_haptics, "Haptics")'))   # traded places, 20 Dec 7:35 PM
+        self.assertIn("icon_tile(TILE_MUSIC, APPS_COL(2), APPS_ROW(0)", NAV)
         self.assertIn('"icon_music.c"', (FW / "CMakeLists.txt").read_text())
 
     def test_tile_opens_music(self):
@@ -46,7 +46,7 @@ class Finger(unittest.TestCase):
         self.assertIn("nav_music_sheet(0, dy, 0);", d)
         self.assertIn("nav_music_sheet(2, p.y - p0.y, ui_drag_velocity(&gy));", d)
         s = body(NAV, "void nav_music_sheet(int phase, int dy, float v)")
-        self.assertIn("s_music_sheet = dy > 0 ? SHEET_CHAT : SHEET_TRAY;", s)   # down: chat, up: drawer
+        self.assertIn("if (phase == 0 && dy > 0) s_music_sheet = MUSIC_PULL_HOME;", s)   # down: home (20 Dec), up: drawer
         self.assertIn("settle_v(s_music_sheet, open, toward);", s)
         self.assertIn("ui_drag_settle_open(0, s_v[s_music_sheet] * SHEET_D, toward, SHEET_D)", s)
 
@@ -144,8 +144,8 @@ class Screens(unittest.TestCase):
         self.assertIn("music_repeat_next(s_d->now.repeat)", body(MUSIC, "static void rep_cb(lv_event_t *e)"))
 
     def test_four_pages_in_order(self):
-        self.assertIn("enum { PG_HOME = 0, PG_NOW = 1, PG_CTRL = 2, PG_SPEAKERS = 3, PG_RECENT = 4 };", MUSIC)
-        self.assertIn("#define PAGES       5", MUSIC)
+        self.assertIn("enum { PG_NOW = 0, PG_CTRL = 1, PG_SPEAKERS = 2, PG_RECENT = 3 };", MUSIC)
+        self.assertIn("#define PAGES       4", MUSIC)
         b = body(MUSIC, "void music_build(lv_obj_t *panel)")
         self.assertIn("build_now(s_page[PG_NOW]);", b)
         self.assertIn("build_ctrl(s_page[PG_CTRL]);", b)
@@ -219,7 +219,7 @@ class Pictures(unittest.TestCase):
         # 11 Dec: the playing track's picture failed, was asked for every pass, and the
         # Recent pictures were never asked for
         w = body(MUSIC, "static void worker(void *arg)")
-        self.assertIn('if (!fetch_pic(want, "176", ART_N, false) && !fetch_pic_scaled(want, "220", 220, ART_N, false)) {', w)
+        self.assertIn('if (!fetch_pic(want, "176", ART_N, false)) {', w)
         self.assertIn("t >= s_art_retry", w)
         self.assertIn("if (!*want || have || t < s_thumb_retry[i]) continue;", w)
 
@@ -259,9 +259,9 @@ class Logic(unittest.TestCase):
         self.assertEqual(self.page(-466 - 240, 0, 1), 2)      # past halfway: the next page
         self.assertEqual(self.page(-466 - 60, -1.2, 1), 2)    # a quick flick turns it too
         self.assertEqual(self.page(-466 + 60, 1.2, 1), 0)
-        self.assertEqual(self.page(-4 * 466 - 300, -3.0, 4), 4)   # never past the last page (Recent)
+        self.assertEqual(self.page(-3 * 466 - 300, -3.0, 3), 3)   # never past the last page (Recent)
         self.assertEqual(self.page(-300, -9.0, 0), 1)             # at most one page per swipe
-        self.assertEqual(self.page(200, 3.0, 0), 0)               # never before Home (16 Dec: left of Now playing)
+        self.assertEqual(self.page(200, 3.0, 0), 0)               # never before Now playing (20 Dec: no Home page)
 
     def test_repeat_cycle(self):
         self.assertEqual([self.lib.music_repeat_next(r) for r in (b"off", b"all", b"one")], [b"all", b"one", b"off"])
@@ -568,6 +568,35 @@ class GradientBackdrop(unittest.TestCase):
         col = [out[y * w + 200] >> 11 for y in range(h)]
         self.assertGreater(len(set(col)) + len(set(out[y * w + 201] >> 11 for y in range(h))), 2)
 
+    def test_band_tile_same_pixels_as_the_long_way(self):
+        # 20 Dec: worked out once a row, not once a pixel (Alerts, Messages and Music open sooner): not one pixel moved
+        import random
+        f = self.lib.music_band_tile
+        f.argtypes = [ctypes.c_uint32] * 3 + [ctypes.POINTER(ctypes.c_uint16)] + [ctypes.c_int] * 6
+        f.restype = None
+        bayer = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
+        rnd = random.Random(2)
+        W, H, G = 466, 466, 184
+        cols = [(0, 0xFFFFFF, 0), (0xFFFFFF, 0, 0xFFFFFF)] + [tuple(rnd.getrandbits(24) for _ in range(3)) for _ in range(4)]
+        for l, r, b in cols:
+            for y0, rows in ((0, 8), (184, 4), (320, 4), (456, 4)):
+                dst = (ctypes.c_uint16 * (W * rows))()
+                f(l, r, b, dst, W, rows, y0, 8, H, G)
+                want = []
+                for row in range(rows):
+                    y, m = y0 + row + (8 - rows) // 2, 0
+                    if y > G:
+                        t = min((y - G) * 1024 // (H - 1 - G), 1024)
+                        m = t * t * (3 * 1024 - 2 * t) // (1024 * 1024)
+                    for x in range(W):
+                        t, d, c = x * 256 // (W - 1), bayer[(y0 + row) & 3][x & 3], []
+                        for sh in (16, 8, 0):
+                            cl, cr, cb = (l >> sh) & 255, (r >> sh) & 255, (b >> sh) & 255
+                            c.append(((cl * 256 + (cr - cl) * t) * (1024 - m) + cb * 256 * m) // 16384)
+                        R, G2, B = (min((v + d * k) // 16, 255) for v, k in zip(c, (8, 4, 8)))
+                        want.append((R >> 3) << 11 | (G2 >> 2) << 5 | B >> 3)
+                self.assertEqual(list(dst), want)
+
     def test_bands_meet_without_a_step(self):
         # owner, 1:17: opaque bands with the glow baked in; neighbours continue smoothly
         f = self.lib.music_band_tile
@@ -727,7 +756,7 @@ class BatteryDark(unittest.TestCase):
         m = self.body(self.MAIN, "static void screen_maybe_sleep(bool busy)")
         dark = m[m.index("} else if (REST_ONLY == 0 && s_on_battery && s_screen == SCREEN_DOZING"):]
         self.assertIn("REST_ZZZ_SEC", dark)
-        self.assertIn("avatar_rest(2);", dark)                  # the green dot
+        self.assertIn("rest_dot();", dark)                  # the green dot
         self.assertNotIn("music", dark)                         # nothing about Music holds it back
         busy = self.MAIN[self.MAIN.index("screen_maybe_sleep(audio_note_active()"):][:200]
         self.assertNotIn("music", busy)                         # playing music isn't "busy"
@@ -1176,11 +1205,8 @@ class CoverFallback(unittest.TestCase):
 
     def test_wired_in_once(self):
         w = self.SRC[self.SRC.index("static void worker(void *arg)"):]
-        self.assertIn('if (!fetch_pic(want, "176", ART_N, false) && !fetch_pic_scaled(want, "220", 220, ART_N, false)) {', w)
-        f = self.SRC[self.SRC.index("static bool fetch_pic_scaled("):]
-        f = f[:f.index("\n}\n")]
-        self.assertIn("music_scale565((const uint16_t *)src, sn, dst, n);", f)   # once, in the worker
-        self.assertIn("heap_caps_free(src);", f)                                  # the 220 buffer goes at once
+        self.assertIn('if (!fetch_pic(want, "176", ART_N, false)) {', w)
+        self.assertNotIn("fetch_pic_scaled", self.SRC)   # 20 Dec: no 97 KB second try on a link too slow for 62
 
 
 class GlowOnGradientText(unittest.TestCase):
@@ -1190,7 +1216,7 @@ class GlowOnGradientText(unittest.TestCase):
     def test_glow_everywhere(self):
         for t in ('s_ctl_room = glow_line(glow_label(pg, &inter_semibold_22', 'glow_label(s_vp_title, &inter_semibold_24, 0xFFFFFF, "Volume");',
                   'glow_label(s_vp_list, &inter_semibold_15, 0xFFFFFF, "ROOMS");', "glow_label(l, &inter_bold_28, 0xFFFFFF, title);",
-                  "glow_set(s_ctl_room, g);", "lv_obj_set_style_shadow_opa(s_dots[i], SHADOW_OPA, 0);"):
+                  "glow_set(s_ctl_room, g);", "s_dots = ui_dots_create(panel, PAGES);"):
             self.assertIn(t, self.SRC)
         g = self.SRC[self.SRC.index("static lv_obj_t *glow_label("):]
         g = g[:g.index("\n}\n")]
@@ -1434,8 +1460,6 @@ static int ok92, ok220;
 char calls[400];
 static bool fetch_pic(const char *id, const char *size, int n, bool card)
 { char b[64]; snprintf(b, sizeof(b), "%s:%s:%d:%d;", id, size, n, card); strcat(calls, b); return ok92; }
-static bool fetch_pic_scaled(const char *id, const char *size, int sn, int n, bool card)
-{ char b[64]; snprintf(b, sizeof(b), "%s:%s>%d:%d;", id, size, n, card); strcat(calls, b); return ok220; }
 void set(int a, int b, int bz, long long t) { ok92 = a; ok220 = b; busy = bz; clock_ms = t; calls[0] = 0; }
 const char *got(void) { return calls; }
 const char *log_line(void) { return last_log; }
@@ -1476,8 +1500,6 @@ const char *log_line(void) { return last_log; }
 
     def test_fallback_and_retries(self):
         L = self.L
-        L.set(0, 1, 0, 1000); L.want(b"f1"); L.due()
-        self.assertEqual(L.got(), b"f1:92:92:1;f1:220>92:1;")                # the 220 shrunk to 92
         L.set(0, 0, 0, 1000); L.want(b"r1"); L.due()
         self.assertIn(b"fetch fail (try 1)", L.log_line())
         L.set(1, 0, 1, 9000); L.due()
@@ -1529,39 +1551,24 @@ class MusicSmallTextSemibold(unittest.TestCase):
         self.assertIn("U+00B7", (FW / "inter_semibold_17.c").read_text())   # "Spotify · Bedroom" has its dot
 
 
-class HomePage(unittest.TestCase):
-    """Owner, 16 Dec: a Home page left of Now playing, a big white house; a tap goes home the way a
-    panel dragged down goes; Music still opens on Now playing; a swipe on it turns the page."""
+class SonosHasNoHomeButton(unittest.TestCase):
+    """Owner 20 Dec 12:35 PM: the pull down is the way home, so the Home page left of Now playing (16 Dec) went.
+    Music opens on Now playing, the first of four pages; leaving by a pull starts the snooze as the Home tap did."""
     SRC = (FW / "music.c").read_text()
     NAV = (FW / "nav.c").read_text()
 
-    def b(self, src, sig):
-        x = src[src.index(sig):]
-        return x[:x.index("\n}\n")]
-
-    def test_order_and_default(self):
-        self.assertIn("build_home(s_page[PG_HOME]);", self.SRC)
-        self.assertIn('{ "Home", "Now playing", "Controls", "Speakers", "Recent" }', self.SRC)
-        self.assertIn("#define PAGES  5", (FW / "music_logic.c").read_text())         # the same count both sides
+    def test_no_home_page(self):
+        self.assertNotIn("PG_HOME", self.SRC)
+        self.assertNotIn("build_home", self.SRC)
+        self.assertNotIn("nav_music_home", self.NAV)
+        self.assertIn('{ "Now playing", "Controls", "Speakers", "Recent" }', self.SRC)
+        self.assertIn("#define PAGES  4", (FW / "music_logic.c").read_text())         # the same count both sides
         self.assertIn("s_cur = PG_NOW;   // it always opens on Now playing", self.SRC)
-
-    def test_icon_and_halo(self):
-        h = self.b(self.SRC, "static void build_home(lv_obj_t *pg)")
-        self.assertIn("lv_obj_set_style_bg_opa(b, LV_OPA_TRANSP, 0);", h)               # no disc: white on the gradient
-        self.assertIn("ui_press_add_halo(b);", h)
-        self.assertIn('glow_label(pg, &inter_semibold_24, 0xFFFFFF, "Home");', h)
-        self.assertIn("#define HOME_ICON 110", self.SRC)
-
-    def test_tap_goes_home_by_the_shared_close(self):
-        cb = self.b(self.SRC, "static void home_cb(lv_event_t *e)")
-        self.assertIn("if (s_swiped) return;", cb)                                    # a drag is never a tap
-        self.assertLess(cb.index("if (s_swiped) return;"), cb.index("nav_music_home();"))
-        self.assertIn("music_snooze_start(&s_snz, playing_now(), w);", cb)            # it stays away till new music
-        n = self.b(self.NAV, "void nav_music_home(void)")
-        self.assertIn("panel_leave(466);", n)                                         # down, on the panel spring
-        g = self.b(self.NAV, "static void go(lv_obj_t *target, lv_screen_load_anim_t anim)")
-        self.assertIn("panel_leave(s_panel == s_apps ? 466 : -466);", g)              # every close: the same path
-        self.assertIn("panel_slide(p, to, true);", self.b(self.NAV, "static void panel_leave(int32_t to)"))
+        ph = self.NAV[self.NAV.index("static void music_pull_home(int phase, int dy, float v)"):]
+        ph = ph[:ph.index("\n}\n")]
+        self.assertLess(ph.index("music_left_by_hand();"), ph.index("panel_leave(466);"))
+        lb = self.SRC[self.SRC.index("void music_left_by_hand(void)"):]
+        self.assertIn("music_snooze_start(&s_snz, playing_now(), w);", lb[:lb.index("\n}\n")])
 
 
 class ArtLinkFits(unittest.TestCase):
@@ -1575,6 +1582,86 @@ class ArtLinkFits(unittest.TestCase):
         path = int(re.search(r"static char path\[(\d+)\];   // worker task only; PSRAM", self.SRC).group(1))
         self.assertGreaterEqual(n, path + 100)                        # the bridge's address and the path
         self.assertIn("if (w >= (int)sizeof(url))", self.SRC)          # never sent cut off
+
+
+class CoversSmallAndKept(unittest.TestCase):
+    """Owner, 20 Dec 4:35 PM: "Music album art takes a long time to load". Three causes that day: a
+    Sonos Radio link cut at 256 characters (refused 36 times), 62 KB of raw pixels a cover, and
+    9 covers fetched 204 times."""
+    SRC = (FW / "music.c").read_text()
+    SD = (FW / "sonos_direct.c").read_text()
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        c, so = Path(cls.tmp.name) / "r.c", Path(cls.tmp.name) / "r.so"
+        c.write_text('''#include "music_logic.h"
+#include "sonos_parse.h"
+static uint8_t buf[1000];
+static music_ring_t r = { .buf = buf, .cap = 1000 };
+void put(uint32_t k, int n, const uint8_t *d, int len) { music_ring_put(&r, k, n, d, len); }
+int get(uint32_t k, int n, uint8_t *out) { int l = 0; const uint8_t *p = music_ring_get(&r, k, n, &l);
+  if (!p) return 0; for (int i = 0; i < l; i++) out[i] = p[i]; return l; }
+int link(const char *didl, char *out) { static char t[96], a[64], b[64], rel[SP_ART_URL];
+  sp_didl(didl, t, 96, a, 64, b, 64, rel, sizeof(rel)); sp_art_url(out, SP_ART_URL, rel, "1.2.3.4"); return 1; }
+''')
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-I", str(FW), "-o", str(so), str(c),
+                        str(FW / "music_logic.c"), str(FW / "sonos_parse.c")], check=True)
+        cls.L = ctypes.CDLL(str(so))
+        cls.L.put.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+        cls.L.get.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_char_p]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def got(self, k, n):
+        out = ctypes.create_string_buffer(1000)
+        l = self.L.get(k, n, out)
+        return out.raw[:l]
+
+    def test_ring_never_gives_a_wrong_or_half_overwritten_cover(self):
+        import random
+        rnd, want = random.Random(1), {}
+        for i in range(3000):
+            k, n, d = rnd.randrange(12), rnd.choice((92, 176)), bytes([rnd.randrange(1, 256)]) * rnd.randrange(1, 400)
+            self.L.put(k, n, d, len(d))
+            want[(k, n)] = d
+            self.assertEqual(self.got(k, n), d)            # the newest is always there
+            for (a, b), v in want.items():
+                self.assertIn(self.got(a, b), (v, b""))     # the rest: whole and right, or gone
+        self.L.put(99, 92, b"x" * 501, 501)                # too big for the block: not kept
+        self.assertEqual(self.got(99, 92), b"")
+
+    def test_a_long_link_arrives_whole(self):
+        url = "https://sonosradio.example.net/x?" + "&".join(f"k{i}=v%2F{i:04d}" for i in range(25))
+        self.assertGreater(len(url), 300)
+        out = ctypes.create_string_buffer(512)
+        self.L.link(("<upnp:albumArtURI>" + url.replace("&", "&amp;") + "</upnp:albumArtURI>").encode(), out)
+        self.assertEqual(out.value.decode(), url)
+        self.assertIn("static char art[SP_ART_URL], rel[SP_ART_URL];", self.SD)
+        for t in ("art[SP_ART_URL], state[10]", "static char s_have_art[SP_ART_URL];", "static char want[SP_ART_URL];",
+                  ".buffer_size_tx = w > 400 ? 1536 : 0"):
+            self.assertIn(t, self.SRC)
+
+    def test_jpeg_asked_kept_and_raw_still_taken(self):
+        f = self.SRC[self.SRC.index("static bool fetch_pic("):]
+        f = f[:f.index("\n}\n")]
+        self.assertLess(f.index("jpg_kept(key, n, &len)"), f.index("request(path"))   # kept: no request
+        self.assertIn('s_jpg_off ? "" : "&f=jpg"', f)
+        self.assertIn("if (got == bytes) { memcpy(px, in, bytes); ok = true; }", f)   # a bridge not restarted yet
+        self.assertIn("if (ok) jpg_keep(key, n, in, got);", f)           # only one that decoded
+        self.assertNotIn("s_jpg_buf[", self.SRC)   # no 96 KB held for good: Characters needs one big piece
+        self.assertIn("else { pc_only(0); jpg_drop(); }", self.SRC)   # given back as Music closes
+        self.assertIn("if (!s_jpg.buf && s_open", self.SRC)   # chat cards' covers load without it
+        d = self.SRC[self.SRC.index("static bool jpg_decode("):]
+        d = d[:d.index("\n}\n")]
+        self.assertIn("int side = (n + 7) & ~7", d)
+        self.assertIn("jpeg_dec_close(h);", d)
+
+    def test_now_playing_before_recent_covers(self):
+        w = self.SRC[self.SRC.index("static void worker(void *arg)"):]
+        self.assertLess(w.index('fetch_pic(want, "176", ART_N, false)'), w.index('fetch_pic(want, "92", THUMB_N, false)'))
 
 
 class FollowFingerKeepsSwipes(unittest.TestCase):
@@ -1666,6 +1753,25 @@ class RecentTapFeelsInstant(unittest.TestCase):
         self.assertIn("s_mac_down_until = now_ms() + MAC_DOWN_MS;", r)
         self.assertIn("answered = esp_http_client_fetch_headers(c) >= 0;", r)   # a 404 is still an answer
         self.assertIn("request_to(path, HTTP_METHOD_POST, buf, MBUF, 8000, true)", self.SRC)   # play's fallback: tried
+
+    def test_mac_first_while_it_answers(self):
+        """Owner, 20 Dec 12:20: still 30 s to a minute. The bridge played it in 2 s once asked; the
+        keychain's own try on weak Wi-Fi ran ~16 s first. The Mac first while it's been answering;
+        the speakers directly when it's away or couldn't; never played twice."""
+        self.assertIn("#define MAC_FRESH_MS 60000", self.SRC)
+        self.assertIn("static bool mac_fresh(void) { return s_mac_ok_at && !mac_down() && now_ms() - s_mac_ok_at < MAC_FRESH_MS; }", self.SRC)
+        r = self.b("static int request_to(const char *path, esp_http_client_method_t m, char *out, int cap, int timeout, bool force)\n{")
+        self.assertIn("s_mac_ok_at = now_ms();", r[r.index("} else {"):])   # only on an answer
+        self.assertIn("if (answered) s_last_status = esp_http_client_get_status_code(c);", r)
+        w = self.b("static void worker(void *arg)")
+        play = w[w.index("case J_PLAY:"):w.index("case J_ROOM:")]
+        mac1, direct, mac2 = play.index("if (mac_fresh())"), play.index("if (!played && !(mac_tried && s_last_status == 0) && sd_ready()"), play.index("if (!played && !mac_tried)")
+        # a Mac try that got no answer at all may have started it: the speakers aren't asked on top (never twice)
+        self.assertLess(mac1, direct)
+        self.assertLess(direct, mac2)                       # the Mac after the speakers only if not asked yet
+        self.assertIn("request_to(path, HTTP_METHOD_POST, buf, MBUF, 8000, false)", play[mac1:direct])   # skipped while down
+        self.assertEqual(play.count("played = n > 0 || s_last_status == 200;"), 2)   # both Mac tries
+        self.assertIn("played = n > 0 || s_last_status == 200;   // a 200 cut short still played", play)
 
     def test_quick_polls_after_a_tap(self):
         self.assertIn("#define FAST_POLL_EVERY 400", self.SRC)

@@ -18,6 +18,7 @@
 #include "esp_rom_sys.h"
 #include "storage.h"
 #include "haptic_event.h"
+#include "use_log.h"
 
 static void haptic_log_serial(const char *fmt, ...)
 {
@@ -34,6 +35,20 @@ static i2c_master_bus_handle_t s_bus;
 static i2c_master_dev_handle_t s_dev;
 static QueueHandle_t s_q;
 static volatile bool s_busy;
+static volatile uint32_t s_quick;   // quick buzzes played (haptic_quick)
+uint32_t haptic_quick_count(void) { return s_quick; }
+static haptic_tally_t s_tally;
+static portMUX_TYPE s_tally_mux = portMUX_INITIALIZER_UNLOCKED;
+#define TALLY(f) do { portENTER_CRITICAL(&s_tally_mux); s_tally.f++; portEXIT_CRITICAL(&s_tally_mux); } while (0)
+void haptic_skipped(void) { TALLY(skipped); }
+bool haptic_tally_take(haptic_tally_t *out)
+{
+    portENTER_CRITICAL(&s_tally_mux);
+    *out = s_tally;
+    s_tally = (haptic_tally_t){ 0 };
+    portEXIT_CRITICAL(&s_tally_mux);
+    return out->named || out->cut || out->slow || out->fault || out->skipped || out->dropped;
+}
 static int s_sda = -1, s_scl = -1, s_strength = 100, s_played, s_faults;
 static esp_err_t wr(uint8_t reg, uint8_t val);
 static uint8_t rd(uint8_t reg);
@@ -249,6 +264,28 @@ static uint8_t drive_val(int level, bool reverse)
     if (level < 0 && reverse) return (uint8_t)(int8_t)-haptic_scale((uint8_t)(-level > 127 ? 127 : -level), s_strength);
     return level <= 0 ? 0 : haptic_scale((uint8_t)(level > 127 ? 127 : level), s_strength);
 }
+// Every buzz, as it ends (this task): counted, and one that went wrong gets a line in battery.log, at most one a second
+static void tally(const char *name, int done, int n, int want, int took, uint8_t ev)
+{
+    static int64_t said_at = -1000000;
+    int odd = haptic_buzz_odd(done, n, want, took, ev & DA_BROKEN_MASK);
+    portENTER_CRITICAL(&s_tally_mux);
+    if (!haptic_quick(name)) s_tally.named++;
+    if (odd == 'c') s_tally.cut++;
+    if (odd == 's') s_tally.slow++;
+    if (odd == 'f') s_tally.fault++;
+    if (name && !strcmp(name, "tap")) {
+        if (!s_tally.tap_min || took < s_tally.tap_min) s_tally.tap_min = took;
+        if (took > s_tally.tap_max) s_tally.tap_max = took;
+    }
+    portEXIT_CRITICAL(&s_tally_mux);
+    int64_t now = esp_timer_get_time();
+    if (!odd || now - said_at < 1000000) return;
+    said_at = now;
+    use_log("buzz %s: %.15s %d/%d, want %d ms took %d ms, str %d ev 0x%02x", odd == 'f' ? "fault" : odd == 'c' ? "cut short" : "slow",
+            name ? name : "?", done, n, want, took, s_strength, ev);
+}
+
 static void play_seq(const hl_seq_t *q, const char *name)
 {
     if (!q->n) return;
@@ -293,6 +330,7 @@ static void play_seq(const hl_seq_t *q, const char *name)
         // datasheet 5.6.5.2: OVERRIDE_VAL first, then DRO mode (output starts ~0.75 ms later)
         wr(DA_TOP_CTL2, drive_val(q->s[0].level, reverse));
         wr(DA_TOP_CTL1, DA_MODE_DRO | DA_STANDBY_EN);
+        bool idle = false;   // in standby after a brake, until the next pulse
         for (int i = 0; i < q->n; i++) {
             // Off resonance the brake goes back to the motor's own period, so it lands against the swing
             // (owner, 17 Dec 11:35 AM: 184 Hz, 12 ms, crisp, still long).
@@ -308,11 +346,20 @@ static void play_seq(const hl_seq_t *q, const char *name)
                 drive_off();
                 if (wide) set_per(wide_per);
                 wr(DA_TOP_CFG1, cfg);
-                if (i + 1 < q->n) {
+                // A pause after the brake stays in standby, and the next pulse starts from there like
+                // the first did, kick and all (owner, 20 Dec 12:24 PM: Start and Silent on, two pulses
+                // each, felt like one: the second began mid-DRO from a drive of 0, so the chip gave it
+                // no kick start, and Start's 4 ms pulse is nothing without one)
+                if (i + 1 < q->n && q->s[i + 1].level != 0) {
                     wr(DA_TOP_CTL2, drive_val(q->s[i + 1].level, reverse));
                     wr(DA_TOP_CTL1, DA_MODE_DRO | DA_STANDBY_EN);
-                }
+                } else idle = true;
                 continue;
+            } else if (idle && q->s[i].level > 0) {   // a pulse after a braked pause: a fresh start
+                wr(DA_TOP_CTL2, drive_val(q->s[i].level, reverse));
+                wr(DA_TOP_CTL1, DA_MODE_DRO | DA_STANDBY_EN);
+                idle = false;
+            } else if (idle) {   // still the pause: standby, nothing to write
             } else if (i && q->s[i - 1].level < 0 && !sm) {   // after the brake: DRO already set again
             } else if (i) wr(DA_TOP_CTL2, drive_val(q->s[i].level, reverse));
             if (q->s[i].level > 0 && q->s[i].ms >= 20) {   // VDD mid-buzz: the chip only samples while driving
@@ -357,8 +404,9 @@ static void play_seq(const hl_seq_t *q, const char *name)
     for (int i = 0; i < q->n; i++) want += q->s[i].ms;
     // A slider's 1 % clicks and the tap Click: serial only. Dozens a second into events.log on the SD
     // card overflowed this task's stack at 1:03 PM (Volume feel drag) and left the motor not answering
-    bool busy_kind = name && (!strcmp(name, "detent") || !strcmp(name, "tap"));
-    (busy_kind ? haptic_log_serial : storage_event)("haptic: %s steps %d/%d want %d ms took %d ms cfg 0x%02x sharp %d kick %d wm %d res %d Hz str %d ev 0x%02x",
+    tally(name, done, q->n, want, (int)((esp_timer_get_time() - t0) / 1000), ev);
+    if (haptic_quick(name)) s_quick++;
+    (haptic_quick(name) ? haptic_log_serial : storage_event)("haptic: %s steps %d/%d want %d ms took %d ms cfg 0x%02x sharp %d kick %d wm %d res %d Hz str %d ev 0x%02x",
                   name ? name : "?", done, q->n, want, (int)((esp_timer_get_time() - t0) / 1000), cfg, q->sharp,
                   kick, wm, per_hz(s_res_per), s_strength, ev);
 }
@@ -447,11 +495,14 @@ static void play_events(const hx_pattern_t *p)
     if (cur_per != s_res_per) set_per(s_res_per);
     uint8_t ev = rd(DA_IRQ_EVENT1);
     if (ev) wr(DA_IRQ_EVENT1, 0xFF);
-    if (ev & DA_FAULT_MASK) s_faults++;
+    if (ev & DA_BROKEN_MASK) s_faults++;
     s_played++;
     s_hx_brakes += brakes;
     s_hx_cl += cls;
-    storage_event("haptic: %s (named) segs %d/%d want %d ms took %d ms brakes %d closed-loop %d res %d Hz str %d ev 0x%02x",
+    // (a closed-loop brake waits for the motor, up to HX_CL_WAIT_MS each: not slow)
+    tally(p->name, done, n, hx_render_us(seg, n) / 1000 + cls * HX_CL_WAIT_MS, (int)((esp_timer_get_time() - t0) / 1000), ev);
+    if (haptic_quick(p->name)) s_quick++;   // (this player had no such exception: every tap wrote to the SD card)
+    (haptic_quick(p->name) ? haptic_log_serial : storage_event)("haptic: %s (named) segs %d/%d want %d ms took %d ms brakes %d closed-loop %d res %d Hz str %d ev 0x%02x",
                   p->name, done, n, hx_render_us(seg, n) / 1000, (int)((esp_timer_get_time() - t0) / 1000),
                   brakes, cls, res_hz, s_strength, ev);
 }
@@ -562,7 +613,7 @@ void haptic_play_seq(const hl_seq_t *q, const char *name)
     strlcpy(s_lab_name[k], name ? name : "lab", sizeof(s_lab_name[k]));
     portEXIT_CRITICAL(&s_lab_mux);
     int v = LAB_SLOT(k);
-    if (xQueueSend(s_q, &v, 0) != pdTRUE) ESP_LOGW(TAG, "queue full, lab dropped");
+    if (xQueueSend(s_q, &v, 0) != pdTRUE) { TALLY(dropped); ESP_LOGW(TAG, "queue full, lab dropped"); }
 }
 
 // Phase 2 patterns queue as copies, like the lab's step lists: ids -40 - k
@@ -584,7 +635,9 @@ bool haptic_play_events(const hx_pattern_t *p)
     s_hx_p[k] = (hx_pattern_t){ s_hx_name[k], p->sound, p->n, s_hx_ev[k] };
     portEXIT_CRITICAL(&s_lab_mux);
     int v = HX_ID(k);
-    return xQueueSend(s_q, &v, 0) == pdTRUE;
+    if (xQueueSend(s_q, &v, 0) == pdTRUE) return true;
+    TALLY(dropped);
+    return false;
 }
 // The editor's saved edits: per named haptic, an intensity and sharpness per event ("hx_ed1")
 static hx_edit_t s_hx_ed[16][HX_EV_MAX];
@@ -618,13 +671,19 @@ void haptic_hx_save(int named, const hx_edit_t ed[HX_EV_MAX])
 }
 bool haptic_click(const char *as, bool sound)
 {
-    int i = hx_named_index("selection");
-    if (i < 0) return false;
+    // A control tap ("tap") plays Experimental's named "Warning" with any edits saved for it in the editor
+    // (owner, 20 Dec 3:29 PM), always (7:01 PM: no switch any more). Its click sound is Selection's (the name
+    // "tap" gives the half-loud click, at Click volume; 0 % = none). Detents, ticks and text ticks stay
+    // Selection. ui_micro's tap gate drops a tap while a buzz plays or waits.
+    int sel = hx_named_index("selection");
+    if (sel < 0) return false;
+    int i = haptic_click_is_buzz(as) ? hx_named_index("warning") : sel;
+    if (i < 0) i = sel;
     const hx_pattern_t *d = hx_named(i);
     hx_edit_t ed[HX_EV_MAX];
     hx_event_t ev[HX_EV_MAX];
     haptic_hx_edits(i, ed);
-    hx_pattern_t p = { as, sound ? d->sound : HX_SOUND_NONE, (uint8_t)hx_apply(d, ed, ev), ev };
+    hx_pattern_t p = { as, sound ? hx_named(sel)->sound : HX_SOUND_NONE, (uint8_t)hx_apply(d, ed, ev), ev };
     return haptic_play_events(&p);
 }
 bool haptic_play_named(const char *name)
@@ -763,7 +822,9 @@ esp_err_t haptic_start(void)
 
     esp_register_shutdown_handler(haptic_shutdown);
     s_q = xQueueCreate(4, sizeof(int));
-    xTaskCreatePinnedToCore(haptic_task, "haptic", 10240, NULL, 4, NULL, 0);   // 10 KB (1:03 PM: 7 KB overflowed too); 7 KB: a lab step list (256 B) and the per-buzz log line, which opens events.log on the SD card (12:01 PM: 3.5 KB overflowed)
+    // Core 1, above everything there but the mic: on core 0 at 4 it sat under the screen's drawing (6), so a tap that
+    // opened something heavy buzzed late and stretched (owner, 20 Dec 7:16 PM, the drawer's Messages tile)
+    xTaskCreatePinnedToCore(haptic_task, "haptic", 10240, NULL, 11, NULL, 1);   // 11: over the mics (10) too. In a call their echo canceller works 20 ms at a time, and a 9 ms tick took 31 (21 Dec). It sleeps through a buzz, a brake's few ms apart, which the mics' own buffers cover. 10 KB (1:03 PM: 7 KB overflowed too): a lab step list (256 B) and the per-buzz log line, which opens events.log on the SD card
     ESP_LOGI(TAG, "DA7280 found: SDA GPIO%d, SCL GPIO%d, rev 0x%02x, strength %d %%", s_sda, s_scl, rev, s_strength);
     return ESP_OK;
 }
@@ -799,7 +860,7 @@ void haptic_play(haptic_id_t id)
 {
     if (!haptic_present() || !haptic_pattern((int)id)) return;
     int v = (int)id;
-    if (xQueueSend(s_q, &v, 0) != pdTRUE) ESP_LOGW(TAG, "queue full, %d dropped", v);
+    if (xQueueSend(s_q, &v, 0) != pdTRUE) { TALLY(dropped); ESP_LOGW(TAG, "queue full, %d dropped", v); }
 }
 
 void haptic_stop(void)

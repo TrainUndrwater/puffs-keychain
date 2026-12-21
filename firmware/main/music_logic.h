@@ -39,6 +39,16 @@ bool music_snooze_update(music_snooze_t *z, bool playing, const char *what);   /
 bool music_keep_on_close(size_t largest_free, size_t pair);
 int music_pc_slot(const int *kind, const int64_t *used, int cap, int n, int keep);
 uint32_t music_pic_key(const char *s);
+// Covers kept as the JPEGs they came as, in one fixed block (no heap churn): the newest overwrite the
+// oldest. 9 covers were fetched 204 times on 20 Dec: each open of Music asked for them all again.
+#define MUSIC_RING_ENTS 24
+typedef struct {
+    uint8_t *buf;
+    int cap, head, next;
+    struct { uint32_t key; int n, at, len; } e[MUSIC_RING_ENTS];   // len 0: free
+} music_ring_t;
+void music_ring_put(music_ring_t *r, uint32_t key, int n, const uint8_t *d, int len);
+const uint8_t *music_ring_get(const music_ring_t *r, uint32_t key, int n, int *len);   // NULL: not kept
 // an RGB565 square sn x sn shrunk (or grown) to dn x dn, bilinear, once (the cover's fallback size)
 void music_scale565(const uint16_t *src, int sn, uint16_t *dst, int dn);
 // The Volume panel folding into (or out of) Controls' volume pill: t 0 = the full panel, 1000 = the

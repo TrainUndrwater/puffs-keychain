@@ -374,6 +374,26 @@ def sips_bmp(src: bytes, size: int, via: int = 0) -> bytes:
         return cur.read_bytes()
 
 
+def sips_jpeg(px: list, n: int) -> bytes:
+    """An n x n picture as a JPEG, by macOS's own tool. The side is rounded up to 8 (the keychain's
+    decoder works in blocks of 8): the last row and column repeat, and the keychain leaves them out."""
+    side = (n + 7) & ~7
+    rows = [px[y * n:y * n + n] for y in range(n)]
+    rows = [r + [r[-1]] * (side - n) for r in rows]
+    rows += [rows[-1]] * (side - n)
+    body = b"".join(bytes(c for r, g, b in row for c in (b, g, r)) for row in reversed(rows))   # side % 4 == 0: no row padding
+    head = struct.pack("<2sIHHI", b"BM", 54 + len(body), 0, 0, 54) + \
+        struct.pack("<IiiHHIIiiII", 40, side, side, 1, 24, 0, len(body), 2835, 2835, 0, 0)
+    with tempfile.TemporaryDirectory() as d:
+        a, b = Path(d) / "in.bmp", Path(d) / "out.jpg"
+        a.write_bytes(head + body)
+        r = subprocess.run(["/usr/bin/sips", "-s", "format", "jpeg", "-s", "formatOptions", str(ART_JPEG_Q), str(a), "--out", str(b)],
+                           capture_output=True, timeout=10)
+        if r.returncode != 0 or not b.exists():
+            raise SonosError("sips couldn't write the JPEG")
+        return b.read_bytes()
+
+
 def art_with_margin(size: int) -> int:
     """Covers with a thin white frame baked in looked odd under the rounded corners (owner, 11 Dec
     1:11): every picture is made this much larger and its outer ~2% (at least 4 px) cropped off."""
@@ -387,6 +407,8 @@ def crop_center(px: list, n: int, size: int) -> list:
 
 
 ART_TIMEOUT = 10.0   # the speaker may fetch a streaming service's picture first
+ART_ASK_S, ART_ASK_EVERY = 3.0, 5.0   # the keychain waits 6 s for a picture
+ART_JPEG_Q = 80      # 176 px: ~14 KB instead of 62; 92 px: ~6 instead of 17 (24 covers, 20 Dec)
 ART_RETRY = 60.0     # a picture that failed isn't asked for again for a minute
 ART_SIZES = {"220": (220, 0, 1.0), "176": (176, 0, 1.0), "140": (140, 0, 1.0), "92": (92, 0, 1.0), "80": (80, 0, 1.0), "64": (64, 0, 1.0), "bg": (156, 8, 0.42)}   # bg: blurred (shrunk to 8, then BG_BLUR), dimmed, made screen-sized on the keychain
 # Sonos volume is capped from the keychain and the bridge (owner, 15 Dec: "cap the volume at 25%",
@@ -414,6 +436,7 @@ class Sonos:
         self.live: dict[str, dict] = {}      # coordinator uuid -> latest transport facts
         self.enqueued: dict[str, str] = {}   # coordinator uuid -> last container uri seen
         self.accounts: dict[str, str] = {}   # service id -> the account number (sn) its tracks use now
+        self.art_asked = -1e9   # when the speakers were last asked about a link (art_ask_speakers)
         self.art_urls: dict[str, tuple] = {}   # art id -> full URLs, tried in order
         self.art_failed: dict[str, float] = {}   # art id -> when it last failed (no hammering)
         self.art_cache: dict[tuple, bytes] = {}
@@ -1244,13 +1267,14 @@ class Sonos:
         now["container"] = now.get("container") or entry["title"]
         return entry, now
 
-    # ---- album art for the keychain (RGB565, little-endian, square)
-    def art(self, aid: str, size: str) -> bytes | None:
+    # ---- album art for the keychain (square: a JPEG when it asks for one, else RGB565 little-endian)
+    def art(self, aid: str, size: str, jpg: bool = False) -> bytes | None:
+        """jpg: a JPEG; raw pixels if one can't be made (the keychain takes either)."""
         if size not in ART_SIZES:
             return None
         with self.lock:
             urls = self.art_urls.get(aid, ())
-            hit = self.art_cache.get((aid, size))
+            hit = self.art_cache.get((aid, size, jpg))
             failed = self.art_failed.get(aid, 0)
         if hit is not None:
             return hit
@@ -1261,11 +1285,18 @@ class Sonos:
         for url in urls:
             got, why = self.fetch_art(url, px_size, via)
             if got:
-                out = rgb565_dithered(box_blur(got, px_size, BG_BLUR), px_size, dim) if size == "bg" else rgb565(got, dim)
+                out = None
+                if jpg and size != "bg":
+                    try:
+                        out = sips_jpeg(got, px_size)
+                    except (SonosError, OSError, subprocess.SubprocessError) as e:
+                        self.log(f"music: no JPEG ({type(e).__name__}): raw pixels")
+                if not out:
+                    out = rgb565_dithered(box_blur(got, px_size, BG_BLUR), px_size, dim) if size == "bg" else rgb565(got, dim)
                 with self.lock:
                     if len(self.art_cache) > 60:
                         self.art_cache.clear()
-                    self.art_cache[(aid, size)] = out
+                    self.art_cache[(aid, size, jpg)] = out
                     self.art_failed.pop(aid, None)
                 return out
         with self.lock:
@@ -1436,7 +1467,29 @@ class Sonos:
         # Sonos Radio and some services give an outside link (https://sonosradio.imgix.net/...): fetched
         # only if the speakers themselves gave this bridge that exact link (16 Dec 6:37 PM: Now playing
         # was blank on a Sonos Radio station; the bridge refused the keychain's link)
-        return self.art_known_link(url)
+        return self.art_known_link(url) or self.art_ask_speakers(url)
+
+    def art_ask_speakers(self, url: str) -> str:
+        """A link nobody has seen yet (a new song the keychain read off its speaker before the bridge did):
+        the speakers are asked what's playing now, and only a link they give is fetched. 20 Dec: 452 of 897
+        covers were refused without asking. Stops at the match, after ART_ASK_S, and not twice in ART_ASK_EVERY."""
+        now = self.clock()
+        with self.lock:
+            if not url or now - self.art_asked < ART_ASK_EVERY:
+                return ""
+            self.art_asked = now
+        coords = {z["coord"]: self.coordinator(z) for z in [self.room(), *self.zones] if z}   # the room in use first
+        for c in coords.values():
+            if self.clock() - now > ART_ASK_S:
+                break
+            try:
+                self.poll(c)
+            except SonosError:
+                continue
+            k = self.art_known_link(url)
+            if k:
+                return k
+        return ""
 
     def art_known_link(self, url: str) -> str:
         """The id of a picture link the bridge already has from the speakers, else "" (never a new host)."""
@@ -1451,7 +1504,10 @@ class Sonos:
             for k, urls in self.art_urls.items():
                 if any(plain(u) == want for u in urls):
                     return k
-        return ""
+            # a song the bridge has only seen in its own polls and events: no id was given out for it yet
+            # (the keychain reads the speakers itself, so nobody had asked; 20 Dec)
+            live = next((x["art"] for x in self.live.values() if x.get("art") and plain(x["art"]) == want), "")
+        return self.art_id(live)
 
     def hosts_known(self) -> list[str]:
         """Every speaker address known now or last time (the keychain asks them itself)."""

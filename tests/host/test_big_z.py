@@ -212,7 +212,7 @@ class ZzzIdleWhenAwake(unittest.TestCase):
         before = A[:starts[0]]
         self.assertEqual(before.rfind("case MOOD_SLEEP:"), before.rfind("case MOOD_"))   # inside MOOD_SLEEP only
         self.assertIn("lv_anim_delete(s_sleep_z[i], fx_z);", body("static void fx_reset(void)"))
-        self.assertIn("if (stage == 2) fx_reset();", A)
+        self.assertIn("if (stage >= 2) fx_reset();", A)
 
 
 def re_def(name):

@@ -40,6 +40,8 @@ void nav_toast(const char *text);
 //            a few words at a time over that long, in step with the voice
 //   end:     the whole answer (fills in anything not streamed), or NULL
 void nav_chat_listen(void);
+void nav_chat_queue_add(void);    // a recording waits its turn: its bubble at the end of the chat
+void nav_chat_queue_next(void);   // its turn: the next nav_chat_listen uses the oldest waiting bubble
 void nav_chat_partial(const char *text);
 void nav_chat_heard(const char *you);
 void nav_chat_say(const char *sentence, int ms);
@@ -47,6 +49,17 @@ void nav_chat_flush(void);   // every word of the answer so far, now
 void nav_chat_end(const char *you, const char *claude);
 // Puffs' answer is the weather card (frame 'F'): it takes the place of the reply bubble
 void nav_chat_weather(const char *json);
+// A live call in Messages (live_chat.c): your words so far, Puffs' next words, and how it ended
+void nav_chat_live_you(const char *all, bool faint);   // your words so far; faint while you are still speaking
+void nav_chat_live_sent(void);                         // you paused: they float up as a message
+void nav_chat_live_break(void);                        // your next words are a message of their own
+void nav_chat_live_open(void);                         // Messages slides up, as from its tile (nothing if it is on its way)
+void nav_chat_live_call(bool on);                      // a call in Messages: its label, and room for the waveform
+void nav_chat_live_say(const char *more);
+void nav_chat_live_card(const char *json);             // a weather card, above the words that go with it
+void nav_chat_live_done(void);
+void nav_chat_live_fail(const char *msg);
+void nav_chat_call_over(const char *text);         // under the last message of a call: white, with room above it
 void nav_chat_note(const char *text, bool list);   // under this answer: a small grey note, or a Puffs bubble that isn't spoken
 // the same from the Mac's test route (POST /api/card): opens the chat without listening
 void nav_chat_card_preview(const char *json);
@@ -66,6 +79,13 @@ bool nav_chat_ready_for_voice(void);      // Messages is open and quiet: hands-f
 void nav_chat_handsfree(bool armed);      // shows the mic badge while it waits for you
 bool nav_chat_open(void);
 void nav_chat_open_now(void);    // Voice chat (beta): Messages in place at once (under its record screen)
+void nav_chat_open_over(void);          // the same, over an open app: the app closes first
+void nav_chat_newest(void);             // Messages at its newest row
+bool nav_chat_fold_in(const char *id, const char *title, const char *sub, uint16_t *still, int *cx, int *cy,
+                      void (*step)(float v, const uint16_t *still, bool drawn), void (*done)(void));   // a video's frame into its card (cam_alert.c); still is taken
+void nav_chat_fold_landed(void);
+bool nav_chat_fold_moving(void);
+void nav_chat_mid_end(void);   // you've stopped talking: the video's words and Tell Puffs pill are back under it
 void nav_home_drag_attach(lv_obj_t *o);   // a top-layer control over home also drives its pull down / up
 bool nav_last_was_drag(void);             // the press just released was a drag, not a tap
 // Watching in the one chat (owner, 11 Dec 6:18): an alert as Puffs' message with two
@@ -79,9 +99,12 @@ bool nav_chat_camera(const char *id, const char *title, const char *sub, const c
 bool nav_chat_camera_has(const char *id);
 bool nav_chat_camera_has_px(const char *id);
 void nav_chat_camera_drop_px(void);   // the camera player covers everything: the cards' still copies go (decoded again on open)
+void nav_chat_camera_told(const char *id);    // you are talking about it: its Tell Puffs button goes
+int nav_chat_glide_off(void);   // px Messages is still gliding (ui_motion)
 bool nav_chat_camera_focus(const char *id);   // its card to the top of the view
 void nav_chat_camera_set(const char *id, uint16_t *px, const char *sub);
 bool nav_chat_alert3(const char *id, const char *text, const char *no, const char *yes, const char *ask);
+void nav_chat_watch_pills_gone(void);   // a watch answered by voice: its Cancel / Watch it row goes
 bool nav_chat_take_tap(char *id, size_t idn, char *word, size_t wn);
 void nav_chat_tap_inject(const char *id, const char *word);   // as if that pill was tapped (Tell Puffs: "Ask")
 bool nav_show(const char *what);
@@ -92,6 +115,7 @@ void nav_test_dump(cJSON *o);   // chat state and the newest rows, for tests (GE
 #endif   // "home", "apps", "chat", "pals", "settings", "watching" (POST /api/show)
 bool nav_chat_take_timed_out(void);
 bool nav_chat_take_swiped_away(void);  // the chat was swiped away by hand since the last call (read once)
+bool nav_pull_down_on(void);   // the pull down that closes apps has the finger
 void nav_bolt_pop(bool shown);   // USB plugged in: the drawer's charge bolt pops (17 Dec, #4)
 void nav_chat_fail(const char *you, const char *msg);   // a failed ask: the dots become a grey line saying so   // the last close was the 20 s idle close (read once)
 extern bool (*nav_talking_hook)(void);   // set by main: is the pal speaking?
@@ -103,6 +127,5 @@ void nav_theme(lv_obj_t *root);   // recolour a page for light or dark mode
 void nav_open_music(void);
 void nav_open_music_locked(void);         // the same, display lock already held (home's Sonos button)
 bool nav_music_open(void);
-void nav_music_home(void);   // Music's Home button: it slides down and away, the pal is home
 // a vertical swipe on Music, handed to the drawer (up) or the chat (down): 0 start, 1 move, 2 let go
 void nav_music_sheet(int phase, int dy, float v);

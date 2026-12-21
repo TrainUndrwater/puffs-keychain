@@ -498,3 +498,13 @@ void board_display_sleep(void)
     vTaskDelay(pdMS_TO_TICKS(20));
     esp_lcd_panel_io_tx_param(s_lcd_io, (0x02u << 24) | (0x10u << 8), NULL, 0);   // sleep in
 }
+
+// Back from board_display_sleep (display lock held). It lights whatever its memory held when it slept: the caller
+// slept it on black, and redraws everything after this.
+void board_display_unsleep(void)
+{
+    if (!s_lcd_io) return;
+    esp_lcd_panel_io_tx_param(s_lcd_io, (0x02u << 24) | (0x11u << 8), NULL, 0);   // sleep out
+    vTaskDelay(pdMS_TO_TICKS(120));                                               // its supplies come up
+    esp_lcd_panel_io_tx_param(s_lcd_io, (0x02u << 24) | (0x29u << 8), NULL, 0);   // display on
+}

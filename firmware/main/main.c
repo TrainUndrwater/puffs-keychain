@@ -30,7 +30,10 @@
 #include "storage.h"
 #include "sync.h"
 #include "ota.h"
+#include "take_queue.h"
 #include "talk.h"
+#include "live.h"
+#include "live_chat.h"
 #include "test.h"
 #include "voices.h"
 #include "watch.h"
@@ -235,6 +238,7 @@ static void stall_check(void *arg)
 // the battery test too (owner, 17 Dec 6:19 PM)
 #define REST_DEEP_SLEEP (DEEP_SLEEP_AFTER_DOZE_MS > 0)
 #define CAM_CHECK_MS (5 * 60 * 1000)   // resting with Wi-Fi off: how often it asks for camera alerts
+#define NIGHT_CHECK_MS (60 * 60 * 1000)   // ...in quiet hours: once an hour, battery.log and a waiting build only
 #define CAM_WINDOW_MS 15000            // ...and the most Wi-Fi stays up for it; it goes off as soon as
                                        // the check is over (owner, 19 Dec: option 2, was 25 s every time)
 #ifdef CONFIG_PUFFS_REST_WIFI_OFF
@@ -282,6 +286,63 @@ static bool screen_lock(const char *where)
     return false;
 }
 
+// Overnight on battery (10:30 PM to 7 AM) there's no dot: the picture goes black, and a second later, with that black
+// in its memory, the panel powers down (owner, 21 Dec 7:24 AM; from 10:30, not
+// 9:30 with the quiet hours, 7:25 AM). Everything
+// else about the dot stays: a pick-up, a touch or a button wakes it, and the hourly check runs in the dark.
+#define REST_BLACK_MS 1000   // the black frame is on the panel by then
+static bool s_panel_off;
+static int64_t s_black_at;
+#define DARK_FROM_MIN (22 * 60 + 30)
+#define DARK_TO_MIN   (7 * 60)
+static bool rest_dark_at(bool on_battery, bool clock_ok, int hour, int min)
+{
+    int m = hour * 60 + min;
+    return on_battery && clock_ok && (m >= DARK_FROM_MIN || m < DARK_TO_MIN);   // no clock: the dot
+}
+static bool rest_dark(void)
+{
+    time_t t = time(NULL);
+    struct tm lt;
+    localtime_r(&t, &lt);
+    return rest_dark_at(s_on_battery, t > 1700000000, lt.tm_hour, lt.tm_min);
+}
+static void panel_power_on(void)   // display lock held, before anything is shown
+{
+    if (!s_panel_off) return;
+    board_display_unsleep();
+    s_panel_off = false;
+    char l[48];
+    snprintf(l, sizeof(l), "panel on, %d mV", power_read().battery_mv);
+    batlog(l);
+}
+static void rest_dot(void)   // display lock held: the dot, or black overnight
+{
+    bool dark = rest_dark();
+    if (!dark) panel_power_on();
+    else s_black_at = now_ms();
+    avatar_rest(dark ? 3 : 2);
+    s_panel_pct = dark ? 0 : REST_DOT_BRIGHTNESS;
+    bsp_display_brightness_set(s_panel_pct);
+}
+static void rest_night_tick(void)   // each pass on the dot: 10:30 PM and 7 AM come while it rests
+{
+    if (s_screen != SCREEN_OFF) return;
+    if (rest_dark() != (avatar_rest_stage() == 3)) {
+        if (!screen_lock("night")) return;
+        rest_dot();
+        bsp_display_unlock();
+    } else if (avatar_rest_stage() == 3 && !s_panel_off && now_ms() - s_black_at > REST_BLACK_MS) {
+        char l[48];
+        snprintf(l, sizeof(l), "panel off, %d mV", power_read().battery_mv);
+        if (!screen_lock("panel off")) return;
+        board_display_sleep();
+        s_panel_off = true;
+        bsp_display_unlock();
+        batlog(l);
+    }
+}
+
 static void screen_wake(void)
 {
     s_last_activity = now_ms();
@@ -292,6 +353,7 @@ static void screen_wake(void)
     // Panel commands share the QSPI bus with frame transfers: send them under
     // the display lock, or a command lands mid-frame and leaves a torn band.
     if (s_screen != SCREEN_AWAKE && !screen_lock("wake")) return;   // next pass tries again
+    if (s_screen != SCREEN_AWAKE) panel_power_on();
     if (s_screen == SCREEN_OFF) bsp_display_backlight_on();
     if (s_screen != SCREEN_AWAKE && avatar_rest_stage()) avatar_rest(0);   // battery rest: the cover comes off
     if (s_screen != SCREEN_AWAKE) {
@@ -315,6 +377,7 @@ static void screen_wake(void)
 static void screen_doze(void);
 static void screen_rest_now(void)   // PWR: straight to the green dot
 {
+    watch_rest_close();   // an open Alerts closes as the screen rests
     // the Z's only (battery test), or on the charger, where resting is only ever the Z's (owner,
     // 19 Dec 9:13 AM: "just have the ZZZ mode"): the rest press dozes
     if (REST_ONLY == 1 || !s_on_battery) {
@@ -323,9 +386,7 @@ static void screen_rest_now(void)   // PWR: straight to the green dot
         return;
     }
     if (!screen_lock("rest")) return;   // next pass tries again
-    avatar_rest(2);
-    s_panel_pct = REST_DOT_BRIGHTNESS;
-    bsp_display_brightness_set(REST_DOT_BRIGHTNESS);
+    rest_dot();
     bsp_display_unlock();
     s_screen = SCREEN_OFF;
     s_rest_req = 0;
@@ -335,7 +396,9 @@ static void screen_rest_now(void)   // PWR: straight to the green dot
 
 static void screen_doze(void)   // black but for the z's
 {
+    watch_rest_close();   // an open Alerts closes as the screen rests: the pal's Z's, not a dim list
     if (!screen_lock("doze")) return;
+    panel_power_on();   // plugged in overnight: the Z's
     int doze_pct = LV_MAX(3, CONFIG_PUFFS_SLEEP_BRIGHTNESS * nav_brightness() / 100);   // doze dims relative to the slider
     bsp_display_brightness_set(doze_pct);
     s_panel_pct = doze_pct;
@@ -363,6 +426,7 @@ static void screen_maybe_sleep(bool busy)
         if (busy) screen_wake();
         return;
     }
+    if (live_busy()) { screen_wake(); return; }   // a live call: its screen stays on till it ends
     if (s_screen == SCREEN_AWAKE && camplay_holds_awake()) {   // a camera clip playing keeps the screen on, to 3 s after
         // it ends (owner, 18 Dec 1:20 PM: "keep the screen awake whenever there's video playing")
         int64_t hold = now_ms() - (int64_t)CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 + 3000;
@@ -387,9 +451,7 @@ static void screen_maybe_sleep(bool busy)
     } else if (REST_ONLY == 0 && s_on_battery && s_screen == SCREEN_DOZING &&   // on the charger the Z's stay (19 Dec 9:13 AM)
                idle > (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC + REST_ZZZ_SEC) * 1000) {
         if (!screen_lock("dark")) return;
-        avatar_rest(2);   // dark but for the green dot, dim; on USB too (the old USB screen-off is gone)
-        bsp_display_brightness_set(REST_DOT_BRIGHTNESS);
-        s_panel_pct = REST_DOT_BRIGHTNESS;
+        rest_dot();   // dark but for the green dot, dim (all dark overnight)
         batlog("rest: dot");
         bsp_display_unlock();
         s_screen = SCREEN_OFF;
@@ -413,37 +475,49 @@ static int s_batlog_n;
 static int64_t s_batlog_flushed;
 
 // ...and to the Mac at the keychain's own check-ins (batlog_push_logic.h): what goes to the card waits in
-// s_push until the bridge has it; one small post at a time on its own PSRAM-stack task, never the loop's
+// s_push until the bridge has it; one small post at a time on its own PSRAM-stack task, never the loop's.
+// One task for good, woken for each post: a new one every 2 minutes was never given back (vTaskDelete on a WithCaps task
+// leaks it), 4 KB of PSRAM and ~400 bytes of internal RAM each: 13 KB of internal an hour on the dock (19-20 Dec)
 static char *s_push;              // PSRAM, BATLOG_PUSH_CAP
 static int s_push_n;
 static volatile int s_push_sent;  // bytes the bridge took (the task sets it, the loop drops them)
 static volatile bool s_push_busy;
+static volatile int s_push_oks;   // posts the bridge took, since boot (the night's check ends on one)
+static char *volatile s_push_body;   // the post to send, set before the wake
+static TaskHandle_t s_push_task;
 static void push_task(void *arg)
 {
-    char *body = arg;
+    for (;;) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    char *body = s_push_body;
+    if (!body) continue;
+    s_push_body = NULL;
     char out[32];
     int n = (int)strlen(body);
     if (watch_post("/batlog", body, out, sizeof(out), 4000) >= 0 && !strncmp(out, "ok", 2)) {
         s_push_sent = n;
+        s_push_oks++;
         if (!strncmp(out, "ok selftest ", 12)) screen_pass_set_rounds(atoi(out + 12));   // a soak: N rounds
         if (!strncmp(out, "ok selftest", 11)) screen_pass_arm();   // the Mac asked for a screen pass (screen_pass.c)
     }
     heap_caps_free(body);
     s_push_busy = false;
-    vTaskDelete(NULL);
+    }
 }
 static void batlog_push(void)   // main loop, Wi-Fi up
 {
     if (s_push_sent) { s_push_n = batlog_push_drop(s_push, s_push_n, s_push_sent); s_push_sent = 0; }
     if (s_push_busy || !s_push || !s_push_n) return;
+    if (!s_push_task && xTaskCreatePinnedToCoreWithCaps(push_task, "batlog_push", 4096, NULL, 2, &s_push_task, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
+        s_push_task = NULL;   // again at the next push
+        return;
+    }
     char *body = heap_caps_malloc(s_push_n + 1, MALLOC_CAP_SPIRAM);
     if (!body) return;
     memcpy(body, s_push, s_push_n + 1);
     s_push_busy = true;
-    if (xTaskCreatePinnedToCoreWithCaps(push_task, "batlog_push", 4096, body, 2, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
-        heap_caps_free(body);
-        s_push_busy = false;
-    }
+    s_push_body = body;
+    xTaskNotifyGive(s_push_task);
 }
 
 static void batlog_flush(void)
@@ -510,10 +584,22 @@ static void batlog_reset_cause(void)
         n += snprintf(b + n, sizeof(b) - n, "; last crash in task %.16s at 0x%08lx", sum->exc_task, (unsigned long)sum->exc_pc);
         for (int i = 0; i < 4 && i < (int)sum->exc_bt_info.depth && n < (int)sizeof(b) - 12; i++)
             n += snprintf(b + n, sizeof(b) - n, " %08lx", (unsigned long)sum->exc_bt_info.bt[i]);
+        // the rest of the stored crash on its own line: what faulted, where, and the deeper frames (20 Dec 13:09:
+        // four frames stopped inside LVGL, short of the Puffs caller)
+        char d[200];
+        int m = snprintf(d, sizeof(d), "crash detail: cause %lu vaddr 0x%08lx%s bt", (unsigned long)sum->ex_info.exc_cause,
+                         (unsigned long)sum->ex_info.exc_vaddr, sum->exc_bt_info.corrupted ? " (bt corrupted)" : "");
+        for (int i = 4; i < (int)sum->exc_bt_info.depth && i < 16 && m < (int)sizeof(d) - 10; i++)
+            m += snprintf(d + m, sizeof(d) - m, " %08lx", (unsigned long)sum->exc_bt_info.bt[i]);
+        batlog(b);
+        n = 0;
+        batlog(d);
     }
+    if (n) batlog(b);
     heap_caps_free(sum);
-#endif
+#else
     batlog(b);
+#endif
 }
 
 
@@ -806,6 +892,10 @@ void app_main(void)
     bool barge_ask = false;          // this ask is that interruption: no chime, the answer stays on screen
     bool barge_voice = false;        // ... started by talking over it (echo canceller): hands-free, with what you said
     bool tap_end = false;            // the second press came
+    static take_queue_t takes;       // recordings waiting their turn
+    static char take_about[24];      // the alert the next one is about (Tell Puffs)
+    bool take_want = false, take_on = false, take_press = false, take_heard = false, take_chat = false;
+    int64_t take_t0 = 0;
     bool ask_dismissed = false;      // Messages was swiped away during this answer
     bool ask_swiped = false;         // Messages was swiped away while this ask listened: cancel it
     bool ask_home = false;           // a hands-free follow-up on home (replies not in chat)
@@ -870,6 +960,8 @@ void app_main(void)
             bsp_display_unlock();
         }
 #endif
+        live_chat_tick();
+        voices_gpt_tick();
         STAGE("events");
         static app_event_t deferred[4];
         static int n_deferred;
@@ -883,6 +975,10 @@ void app_main(void)
             ask_dismissed = true;
             ESP_LOGI(TAG, "Messages swiped away while %s: this ask stays closed (a late answer is only saved)",
                      talk == TALK_WAITING ? "waiting" : "talking");
+        }
+        if (talk_take_quieted()) {   // a video opened over the answer: no follow-up mic under it either
+            s_boot_ended = true;
+            home_conv_until = 0;
         }
         if (talk == TALK_WAITING) {
             if (!wait_since) wait_since = now_ms();
@@ -1007,7 +1103,36 @@ void app_main(void)
                 break;
             case EV_WAKE_WORD:
             case EV_PTT_START:
+                if (live_busy()) {   // a live call has the mics and the speaker: BOOT interrupts or hangs up, nothing else starts
+                    if (ev.type == EV_PTT_START && ev.arg == 3) live_chat_again();
+                    break;
+                }
+                if (ev.type == EV_PTT_START && ev.arg == 3 && take_on) { take_press = true; break; }   // again: send it
+                // a press while an earlier question is still being worked on: record another (owner 20 Dec 6:57 PM).
+                // While it speaks with nothing waiting, the press cuts in as before (below)
+                if (MILESTONE >= 5 && ev.type == EV_PTT_START && ev.arg == 3 && voicechat_on() && !barge && !barge_ask &&
+                    !audio_note_active() && (talk == TALK_WAITING || (talk == TALK_SPEAKING && takes.n))) {
+                    take_want = true;
+                    take_about[0] = 0;
+                    break;
+                }
                 // a BOOT press (buttons.c posts EV_PTT_START 3 the moment it goes down)
+                // over the camera player: Messages at that alert, listening there (Tell Puffs), never the video just
+                // collapsing (owner 20 Dec 3:25 PM). The listening starts from watch_tick once Messages is in.
+                if (MILESTONE >= 5 && ev.type == EV_PTT_START && ev.arg == 3 && talk == TALK_IDLE && !barge_ask &&
+                    !audio_note_active() && cam_alert_tell()) break;
+                bool woke = ev.type == EV_WAKE_WORD && ev.arg == 0;   // "Hey Puff" (2 and 4 are Claude's own follow-ups)
+                if (MILESTONE >= 5 && ((ev.type == EV_PTT_START && ev.arg == 3) || woke) && talk == TALK_IDLE && !barge_ask &&
+                    !audio_note_active() && !takes.n && voices_gpt()) {   // Settings > Voice > GPT: a live call, in Messages
+                    if (avatar_reply_busy()) { avatar_reply_flush(); nav_chat_flush(); }
+                    nav_close_extras();
+                    if (watch_active()) watch_idle_close("live call");
+                    if (live_chat_press(woke ? "wake" : "talk")) {
+                        home_conv_until = 0;
+                        s_boot_ended = true;    // no follow-up mic of its own after the call
+                        break;
+                    }
+                }
                 if (ev.type == EV_PTT_START && ev.arg == 3 && voicechat_on()) home_mic_talk_pressed();   // the music icon goes at once (3:37 PM)
                 if (ev.type == EV_PTT_START) watch_warm_free();   // an ask: the Alerts picture made ahead gives its PSRAM back first
                 if (ev.type == EV_PTT_START && ev.arg == 3 && !barge_ask)
@@ -1068,7 +1193,7 @@ void app_main(void)
                     nav_close_extras();   // the answer plays out at home, or in the chat if it's open
                     // the alert stack slides away too: it sat over the listening arc, which stays hidden
                     // while it's up, so a press there listened with nothing on screen (owner, 18 Dec 2:04 PM)
-                    if (watch_active()) watch_idle_close();
+                    if (watch_active()) watch_idle_close("talk press");
                     if (!barge_ask) {     // cutting in: the answer you stopped stays up while you talk
                         avatar_talk_clear();
                         avatar_reply_reset();
@@ -1278,11 +1403,16 @@ void app_main(void)
             case EV_CHAT_TAP: {   // No / Yes under an alert in Messages: the word is your turn (owner, 11 Dec 6:18)
                 char tid[24], word[24];
                 if (!nav_chat_take_tap(tid, sizeof(tid), word, sizeof(word))) break;
+                if (live_chat_tap(tid, word)) break;   // in a live call
                 if (!strcmp(word, "Ask") || !strcmp(word, "Tell Puffs")) {   // Ask (or a camera card's Tell Puffs) under an alert: the mic opens, as a press would (owner, 11 Dec 8:13)
                     ESP_LOGI(TAG, "Ask on %s: listening", tid);
+                    if (!strcmp(word, "Tell Puffs")) nav_chat_camera_told(tid);   // every way in: its button goes
                     if (talk == TALK_IDLE && !audio_note_active()) {
                         talk_ask_about(tid);   // the question carries the alert: "who is Sam?" (owner, 11 Dec 9:36)
                         app_post(EV_PTT_START, 3);
+                    } else if (voicechat_on() && !take_on && !barge && (talk == TALK_WAITING || talk == TALK_SPEAKING)) {
+                        take_want = true;   // still on an earlier one: recorded now, asked after it, about this alert
+                        strlcpy(take_about, tid, sizeof(take_about));
                     }
                     break;
                 }
@@ -1355,6 +1485,83 @@ void app_main(void)
             status_until = 0;
         }
 
+        // ---- recordings made meanwhile (take_queue.h): kept in order, each asked once the one before it is answered
+        if (take_want && talk == TALK_IDLE && !takes.n) {   // it finished first: an ordinary press
+            take_want = false;
+            if (*take_about) talk_ask_about(take_about);
+            app_post(EV_PTT_START, 3);
+        } else if (take_want && !take_on && (talk_sent() || talk == TALK_IDLE)) {   // (the mic keeps the 1.5 s before this)
+            take_want = false;
+            watch_warm_free();
+            if (talk == TALK_SPEAKING) {
+                talk_interrupt();
+                avatar_reply_flush();
+                nav_chat_flush();
+            }
+            if (takes.n < TAKE_MAX) audio_ptt_begin_preroll();
+            if (takes.n < TAKE_MAX && audio_ptt_ok()) {
+                audio_chime(true);
+                take_on = true;
+                take_press = take_heard = false;
+                take_chat = nav_chat_open();
+                take_t0 = now_ms();
+                voicechat_take(true, false);
+                ESP_LOGI(TAG, "recording another while the last is worked on (%d waiting)", takes.n);
+            } else {
+                ESP_LOGW(TAG, "can't record another: %d waiting, buffer %d", takes.n, audio_ptt_ok());
+                ui_micro_buzz("Error", false);
+            }
+        }
+        if (take_on || takes.n) {
+            s_last_activity = now_ms();
+            home_conv_until = 0;     // no follow-up listening in between
+            s_boot_ended = true;
+        }
+        if (take_on) {
+            if (talk == TALK_SPEAKING) talk_hush();   // the answer comes in as text only while you talk
+            int64_t t = now_ms() - take_t0;
+            uint32_t quiet = audio_quiet_ms();
+            if (t > 700 && quiet < 200) take_heard = true;
+            if (nav_chat_open()) take_chat = true;
+            int how = take_end(t, take_heard, quiet, take_press, take_chat && !nav_chat_open());
+            if (how) {
+                size_t n = 0;
+                ptt_rec_t *rec = audio_ptt_take(&n);
+                bool kept = how > 0 && rec && take_push(&takes, rec, n, take_about);
+                if (kept) nav_chat_queue_add();
+                else audio_ptt_drop(rec);
+                voicechat_take(false, kept);
+                take_on = false;
+                take_about[0] = 0;
+                end_chime();
+                storage_event("another recording %s: %lld ms, %u samples, %d waiting", kept ? "kept" : "dropped", t, (unsigned)n, takes.n);
+            }
+        }
+        if (talk == TALK_IDLE && !take_on && takes.n && !n_deferred && !audio_note_active()) {
+            take_t next = takes.t[0];
+            if (talk_start_take(next.rec, next.n, next.about)) {
+                take_pop(&takes, &next);
+                ask_tap = tap_end = false;
+                ask_tap_started = true;    // a failure says so
+                ask_chat_was_open = true;
+                ask_dismissed = voices_chat_replies() && !nav_chat_open();   // Messages was put away: answered in it, quietly
+                if (ask_dismissed || cam_alert_showing()) talk_hush();   // (nor under a video)
+                ask_swiped = ask_by_voice = ask_heard_voice = ask_handsfree = ask_home = false;
+                barge = barge_voice = barge_ask = false;
+                reply_until = 0;
+                s_boot_ended = false;
+                ask_started = now_ms();
+                ambient_before_talk = audio_ambient_enabled();
+                audio_set_ambient(false);
+                s_draft_until = 0;
+                talk = TALK_WAITING;
+                nav_chat_queue_next();
+                nav_chat_listen();
+                nav_chat_released();
+                ESP_LOGI(TAG, "asking the next recording (%d still waiting)", takes.n);
+            }
+        }
+
         // What should the critter look like right now?
         mood_t mood;
         // the wake wave gives way at once if you start asking or a note starts
@@ -1365,7 +1572,7 @@ void app_main(void)
         else if (watch_working())                mood = MOOD_WORKING;
         // the mic badge and bars only while a capture is really listening: an ask, or
         // the home follow-up window while it's still open (never the background mic)
-        else if (talk == TALK_ASKING || ((home_listening || listen_ui_home) && now_ms() < home_conv_until) || chat_listening_now ||
+        else if (take_on || talk == TALK_ASKING || ((home_listening || listen_ui_home) && now_ms() < home_conv_until) || chat_listening_now ||
                  (listen_ui_chat && nav_chat_open())) mood = MOOD_ASKING;
         else if (talk == TALK_WAITING)           mood = MOOD_WORKING;   // on its laptop (owner, 9 Dec)
         else if (talk == TALK_SPEAKING)          mood = MOOD_TALKING;
@@ -1410,7 +1617,8 @@ void app_main(void)
 
         STAGE("power");
         // Power: every 2 s
-        if (now_ms() - last_power > 2000) {
+        static plug_t plug = PLUG_INIT;
+        if (now_ms() - last_power > (plug_settling(&plug) ? PLUG_SETTLE_MS : 2000)) {   // a plug-in: once more, soon, to be sure
             last_power = now_ms();
             power_status_t p = power_read();
             plugged = p.usb;
@@ -1452,9 +1660,11 @@ void app_main(void)
                     int64_t span = tick_at ? now_ms() - tick_at : 0;
                     unsigned nap_pct = span > 0 ? (unsigned)LV_MIN(100, (int64_t)(nap_now - nap_was) * 100 / span) : 0;
                     nap_was = nap_now;
+                    static uint32_t taps_was;
+                    uint32_t taps_now = haptic_quick_count();
                     tick_at = now_ms();
                     char line[200];
-                    snprintf(line, sizeof(line), "tick %d%% %dmV usb %d chg %d stage %s wifi %d rssi %d cpu %d bright %d mic %d amp %d iram %u low %u blk %u ble %s psram %u pblk %u nap %u",
+                    snprintf(line, sizeof(line), "tick %d%% %dmV usb %d chg %d stage %s wifi %d rssi %d cpu %d bright %d mic %d amp %d iram %u low %u blk %u ble %s psram %u pblk %u nap %u taps %u",
                              p.percent, p.battery_mv, p.usb, p.charging, screen_stage(),
                              sync_connected(), sync_connected() ? sync_rssi() : 0,
                              (int)(esp_clk_cpu_freq() / 1000000), s_panel_pct, audio_mic_on(), audio_amp_on(),
@@ -1465,8 +1675,16 @@ void app_main(void)
                              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024), ble_state_name(),
                              // PSRAM in KB: free now and its largest block (memory audit 19 Dec: the "no room" lines are PSRAM's)
                              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
-                             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024), nap_pct);
+                             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024), nap_pct,
+                             (unsigned)(taps_now - taps_was));   // quick buzzes this minute (haptic_quick)
+                    taps_was = taps_now;
                     batlog(line);
+                    haptic_tally_t b;
+                    if (haptic_tally_take(&b)) {   // the minute's other buzzes, and any that went wrong (each has a "buzz ..." line)
+                        snprintf(line, sizeof(line), "buzz: %u named, %u cut, %u slow, %u fault, %u skipped, %u dropped, tap %u-%u ms, str %d",
+                                 b.named, b.cut, b.slow, b.fault, b.skipped, b.dropped, b.tap_min, b.tap_max, haptic_strength());
+                        batlog(line);
+                    }
                 }
                 { char u[128]; while (use_log_take(u, sizeof(u))) batlog(u); }   // real-use fps (use_log.h)
                 if (now_ms() - s_batlog_flushed >= 300000) batlog_flush();
@@ -1498,19 +1716,21 @@ void app_main(void)
                 avatar_bolt_pop();
                 nav_bolt_pop(p.battery ? p.charging : p.usb);
             }
-            {   // ...and Music up, "like it's powering up" (owner, 19 Dec 3:41 PM; plug_logic.c)
+            {   // ...and "Purr, quick", once it has stayed in (owner, 20 Dec 7:01 PM; plug_logic.c)
                 static int64_t last_plug_buzz = -1;
                 int64_t now_ms = esp_timer_get_time() / 1000;
+                bool in = p.ok && plug_in_edge(&plug, p.usb, now_ms);
                 bool quiet = time(NULL) < 1700000000 || cam_quiet_now();   // the alerts' quiet hours; no clock: quiet
-                if (p.ok && haptic_strength() > 0 && plug_buzz_ok(plugged_edge, quiet, hlab_showing(), haptic_busy(), now_ms, last_plug_buzz)) {
+                if (haptic_strength() > 0 && plug_buzz_ok(in, quiet, hlab_showing(), haptic_busy(), now_ms, last_plug_buzz)) {
                     last_plug_buzz = now_ms;
-                    haptic_play_named("music.up");
+                    ui_micro_buzz("Purr, quick", false);
                 }
             }
             if (MILESTONE >= 4) {
                 // Wi-Fi while resting (owner, 18 Dec 8:59 AM, "save battery", cam_rest_wifi): plugged in or
                 // awake on; on battery the Z's on, the green dot off but up for 25 s every 5 minutes to ask
-                // the bridge for a camera alert, 9:30 PM to 7 AM off with no checks. REST_WIFI_OFF (battery
+                // the bridge for a camera alert, 9:30 PM to 7 AM up once an hour for the log and a waiting
+                // build only (owner, 20 Dec 10:59 PM): no alert, no screen, no sound. REST_WIFI_OFF (battery
                 // test) treats the Z's like the dot. An unset clock isn't quiet here, so Wi-Fi can set it.
                 bool base = p.usb || !WIFI_ONLY_WHEN_CHARGING;
                 int stage = s_screen == SCREEN_AWAKE ? CAM_STAGE_AWAKE : s_screen == SCREEN_DOZING ? CAM_STAGE_ZZZ : CAM_STAGE_DOT;
@@ -1527,7 +1747,12 @@ void app_main(void)
                 static int64_t cam_check_at, cam_window_until, cam_window_from;
                 static bool cam_asked;
                 static int cam_done_at;
-                int64_t every = ble_check_every_ms(linked, CAM_CHECK_MS);
+                bool night = base && rw == CAM_WIFI_NIGHT;
+                static bool night_was;
+                static int night_checks, night_oks;
+                watch_night(night);
+                if (night != night_was) { night_was = night; cam_check_at = cam_window_until = 0; }   // each starts its own wait
+                int64_t every = night ? NIGHT_CHECK_MS : ble_check_every_ms(linked, CAM_CHECK_MS);
                 if (linked_was >= 0 && linked != linked_was) {
                     batlog(linked ? "bluetooth: Mac linked" : stage == CAM_STAGE_AWAKE ? "bluetooth: off (awake)" : "bluetooth: link lost");
                     cam_check_at = linked ? now_ms() + every : now_ms();   // lost it: check now, something may be waiting
@@ -1542,22 +1767,29 @@ void app_main(void)
                     if (nudge == BLE_KIND_ALERT) watch_poll_soon();
                     if (nudge == BLE_KIND_BUILD || nudge == BLE_KIND_DONE || nudge == BLE_KIND_CHECK) mac_status_poll_soon();
                 }
-                if (base && rw == CAM_WIFI_CHECK) {
+                if (base && (rw == CAM_WIFI_CHECK || night)) {
                     if (!cam_check_at) cam_check_at = now_ms() + every;
                     if (now_ms() >= cam_check_at) {
                         cam_check_at = now_ms() + every;
                         cam_window_from = now_ms();
                         cam_window_until = now_ms() + CAM_WINDOW_MS;
-                        cam_asked = false;
-                        batlog("wifi up: camera check");
+                        cam_asked = night;   // at night the cameras aren't asked
+                        cam_done_at = watch_camera_checks_done();
+                        batlog(night ? "wifi up: hourly check, log and updates only" : "wifi up: camera check");
+                        if (night) {
+                            night_checks = mac_status_checks();
+                            night_oks = s_push_oks;
+                            mac_status_poll_soon();   // (the log goes by itself as Wi-Fi comes up)
+                        }
                     }
-                    if (cam_asked && cam_window_until && watch_camera_checks_done() != cam_done_at) {
+                    if (night && mac_status_checks() != night_checks && s_push_oks != night_oks) cam_window_until = 0;   // both done
+                    if (!night && cam_asked && cam_window_until && watch_camera_checks_done() != cam_done_at) {
                         char l[48];   // answered: Wi-Fi off now, not at the end of the window
                         snprintf(l, sizeof(l), "camera check done in %d ms", (int)(now_ms() - cam_window_from));
                         batlog(l);
                         cam_window_until = 0;
                     }
-                    if (nudge) {   // the window the nudge asked for; a camera nudge asks for the picture once up
+                    if (nudge && !night) {   // the window the nudge asked for; a camera nudge asks for the picture once up
                         if (now_ms() >= cam_window_until) cam_asked = nudge != BLE_KIND_CAMERA;
                         else if (nudge == BLE_KIND_CAMERA) cam_asked = false;
                         cam_done_at = watch_camera_checks_done();   // only a check from here on ends it early
@@ -1579,6 +1811,29 @@ void app_main(void)
                 // a build coming in over Wi-Fi keeps it up whatever the screen does (19 Dec: three Wi-Fi
                 // flashes broke off "transfer failed" when the rest turned Wi-Fi off mid-fetch)
                 if (ota_pulling()) want = true;
+                // ...and a new build needs Wi-Fi 60 s after its restart to be kept: resting at night would turn it off first,
+                // and the next restart would undo the update (3 minutes at most, if there's no Wi-Fi here)
+                if (base && ota_settling() && now_ms() < 180000) want = true;
+                // what a night check costs (owner, 20 Dec: "Will that consume a lot of energy?"): a line a minute after it
+                static int64_t n_on, n_say;
+                static int n_ms, n_mv0, n_mv1, n_got, n_sent;
+                if (!night) n_on = n_say = 0;
+                else if (want && !n_on) { n_on = now_ms(); n_mv0 = p.battery_mv; }
+                else if (want) n_mv1 = p.battery_mv;
+                else if (n_on) {
+                    n_ms = (int)(now_ms() - n_on);
+                    n_got = mac_status_checks() != night_checks;
+                    n_sent = s_push_oks != night_oks;
+                    n_on = 0;
+                    n_say = now_ms() + 60000;
+                }
+                if (n_say && now_ms() >= n_say) {
+                    char l[128];
+                    snprintf(l, sizeof(l), "night check: Wi-Fi on %d.%d s, %d mV before, %d on, %d a minute later, Mac %s, log %s",
+                             n_ms / 1000, n_ms / 100 % 10, n_mv0, n_mv1, p.battery_mv, n_got ? "answered" : "didn't answer", n_sent ? "sent" : "not sent");
+                    batlog(l);
+                    n_say = 0;
+                }
                 static int8_t wifi_was = -1;
                 if (wifi_was >= 0 && want != wifi_was) batlog(want ? "wifi on" : "wifi off");
                 wifi_was = want;
@@ -1672,7 +1927,7 @@ void app_main(void)
 #if CONFIG_PUFFS_TALK_OVER
             audio_mic_hold(AUDIO_MIC_MAIN, ready || talk != TALK_IDLE);
 #else
-            audio_mic_hold(AUDIO_MIC_MAIN, ready || talk == TALK_ASKING);
+            audio_mic_hold(AUDIO_MIC_MAIN, ready || take_on || talk == TALK_ASKING);
 #endif
             static int64_t chat_hf_until;   // Messages: 2.5 s to start talking after the chime
             static bool chat_hf_over;
@@ -1721,7 +1976,7 @@ void app_main(void)
             bool listen_ui = ready && hf_chimed && !(chat_hf_over && !home_hf);
             listen_ui_home = listen_ui && home_hf;
             listen_ui_chat = listen_ui && !home_hf;
-            nav_chat_handsfree(listen_ui && !home_hf);
+            nav_chat_handsfree((listen_ui && !home_hf) || live_chat_listening());   // (a live call: Messages' mic pulses while it hears you)
             {   // Messages was listening and you swiped it away: the falling "stopped" beep (owner, 9 Dec)
                 static bool chat_listening;
                 bool now_listening = hf && !home_hf;
@@ -2019,6 +2274,7 @@ void app_main(void)
             screen_wake();
         }
         screen_maybe_sleep(audio_note_active() || syncing || talk != TALK_IDLE || now_ms() < home_conv_until);
+        rest_night_tick();
 #if CONFIG_PUFFS_TEST_HOOKS
         {   // for the Mac's tests (GET /api/test/state)
             static int64_t last_pass;
@@ -2047,9 +2303,11 @@ void app_main(void)
         else if (!dot_since) dot_since = now_ms();
         if (dot_nap_ok(s_screen == SCREEN_OFF, on_battery, dot_since ? now_ms() - dot_since : 0, sync_enabled(),
                        ota_pulling(), talk == TALK_IDLE && !s_speaking_now && !audio_note_active() && !syncing &&
+                       !(avatar_rest_stage() == 3 && !s_panel_off) &&   // overnight: the panel powers down first
                        !s_rest_req && !haptic_busy() && !reply_until && now_ms() >= home_conv_until,
                        strcmp(ble_state_name(), "off") == 0, (int)lv_display_get_inactive_time(NULL)) &&
             bsp_display_lock(0) == ESP_OK) {
+            audio_rest();   // the speaker's codec too, once the amplifier is off
             nap_wake_t w = pwrsleep_nap(DOT_NAP_MS);
             bsp_display_unlock();
             s_loop_at = esp_timer_get_time();   // asleep on purpose, not frozen

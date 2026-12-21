@@ -62,7 +62,9 @@ class StrokeSplit(unittest.TestCase):
     """20 Dec: each scroll step logs its render split (draw vs flush wait) through ui_meas."""
     def test(self):
         s = (FW / "screen_pass.c").read_text()
-        self.assertIn('bool split = strstr(STEPS[i].cmd, "stroke ") != NULL;', s)
+        self.assertIn('bool split = strstr(STEPS[i].cmd, "stroke ") != NULL || !strcmp(STEPS[i].cmd, "m1500:chat");', s)
+        # Messages' open and its close (a pull from the top band) both split: real use opened at 18-23 fps, closed at 38-39
+        self.assertIn('{ "m1500:stroke 110 40 110 430 300", 2200 },', s)
         self.assertIn("ui_meas_begin(STEPS[i].cmd);", s)
         self.assertIn("ui_meas_end(STEPS[i].cmd);", s)
 

@@ -135,9 +135,19 @@ menu "Puffs keychain recorder"
                 it interrupts like a BOOT press, and what you said is the next question.
                 The canceller runs in PSRAM, only while the voice plays.
 
+        config PUFFS_LIVE_VOICE
+            bool "Live voice: talk with GPT-Live, sound straight to OpenAI (live.c)"
+            default y
+            select MBEDTLS_SSL_PROTO_DTLS
+            select MBEDTLS_SSL_DTLS_SRTP
+            help
+                A mode of its own (owner, 21 Dec 2026). Only while a live call is on, the mics
+                stay open as Puffs speaks, with the speaker's own sound taken out by the echo
+                canceller. Press-to-talk stays turn by turn. Nothing runs until a call starts.
+
         config PUFFS_AEC_DELAY_MS
             int "Echo canceller: speaker-to-mic delay (ms)"
-            depends on PUFFS_TALK_OVER
+            depends on PUFFS_TALK_OVER || PUFFS_LIVE_VOICE
             default 110
             range 0 400
             help

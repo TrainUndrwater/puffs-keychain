@@ -17,8 +17,8 @@ class FullHeightLists(unittest.TestCase):
         d = rd('ui_drag.c')
         self.assertIn('lv_obj_t *ui_close_strip(lv_obj_t *panel)', d)
         self.assertIn('LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE', d)
-        self.assertIn('ui_close_strip(s_settings);', rd('nav.c'))
-        self.assertIn('lv_obj_set_pos(strip, 0, UI_CLOSE_STRIP_Y);', rd('haptic_lab.c'))   # Haptics: dev's own strip (6b062cc)
+        self.assertNotIn('ui_close_strip(s_settings);', rd('nav.c'))   # 20 Dec: no bottom-edge close (NoBottomEdgeClose)
+        self.assertNotIn('UI_CLOSE_STRIP_Y', rd('haptic_lab.c'))
 
 
 if __name__ == '__main__':
@@ -158,5 +158,5 @@ class HapticLogOffTheCard(unittest.TestCase):
     the motor then stopped answering. Detent and tap lines go to serial only; the task has 10 KB."""
     def test(self):
         h = rd('haptic.c')
-        self.assertIn('(busy_kind ? haptic_log_serial : storage_event)("haptic: %s steps', h)
-        self.assertIn('"haptic", 10240, NULL, 4, NULL, 0);', h)
+        self.assertIn('(haptic_quick(name) ? haptic_log_serial : storage_event)("haptic: %s steps', h)
+        self.assertIn('"haptic", 10240, NULL, 11, NULL, 1);', h)

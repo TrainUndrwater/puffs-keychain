@@ -21,8 +21,8 @@ def has(test, src, *needles):
 
 
 class HapticFeatures(unittest.TestCase):
-    def test_app_in_drawer_top_right(self):   # 16 Dec, swapped with Settings 6:23 PM; LAB tag gone 19 Dec 7:39 AM
-        has(self, NAV, "icon_tile(TILE_HAPTICS, APPS_COL(2), APPS_ROW(0) + APPS_GRID_Y",
+    def test_app_in_drawer_second_row(self):   # 16 Dec, swapped with Settings 6:23 PM; LAB tag gone 19 Dec 7:39 AM
+        has(self, NAV, "icon_tile(TILE_HAPTICS, APPS_COL(0), APPS_ROW(1) + APPS_GRID_Y",
             "icon_tile(TILE_SETTINGS, APPS_COL(1), APPS_ROW(1) + APPS_GRID_Y")   # moved up one when Watching went (18 Dec 8:14 PM)
 
     def test_back_chevron_and_slides(self):   # chevron back; 6:27 PM slide 250 ms both ways
@@ -114,7 +114,7 @@ class HapticFeatures(unittest.TestCase):
 
     def test_pals_wheel_ticks(self):   # 8:04 PM: a pals swipe ticks three Clicks, slowing like a prize wheel
         nav = (FW / "nav.c").read_text()
-        has(self, nav, "ui_micro_ticks(1);   // one Click as the new pal lands", "audio_click_warm();   // the ticks after a swipe")
+        has(self, nav, "if (!ui_micro_tap_quiet()) ui_micro_ticks(1);   // one Click as the new pal lands", "audio_click_warm();   // the ticks after a swipe")
         has(self, (FW / "ui_micro.c").read_text(), "void ui_micro_ticks(int n)", 'haptic_click(HL_CLICK, true);')
 
     def test_renamed(self):   # 9:03 PM: names only, no sections
@@ -123,7 +123,7 @@ class HapticFeatures(unittest.TestCase):
 
     def test_tap_click_back(self):   # 9:03 PM: every control tap clicks again, safely
         has(self, HAP, "#define LAB_SLOTS 6", "a tap never waits for the speaker")
-        has(self, (FW / "ui_micro.c").read_text(), "haptic_tap_ok(hlab_showing(), haptic_busy(), now, s_tap_at)", 'haptic_click("tap", true);')
+        has(self, (FW / "ui_micro.c").read_text(), "haptic_tap_ok(haptic_busy(), now, s_tap_at)", 'haptic_click("tap", true);')
         has(self, (FW / "audio.c").read_text(), "click_render(&s_chime_buf[CHIME_TAP], 0.5f);")
 
     def test_haptics_rows_not_cut_by_tap_click(self):   # 9:56 PM: the panel is never the active screen
@@ -152,7 +152,7 @@ class HapticFeatures(unittest.TestCase):
         has(self, (FW / "nav.c").read_text(), "ui_micro_tap_everywhere();")
 
     def test_haptics_full_height(self):   # 17 Dec 11:29 AM: no black band at the bottom
-        has(self, LAB, "lv_obj_set_size(s_scroll, 466, 466);", "lv_obj_add_flag(strip, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE);")
+        has(self, LAB, "lv_obj_set_size(s_scroll, 466, 466);")   # 20 Dec: no close strip (NoBottomEdgeClose)
 
     def test_sliders_let_the_page_scroll(self):   # 17 Dec 11:31 AM
         has(self, LAB, "mode = d > 0 ? 1 : 2;", "if (code == LV_EVENT_PRESSED) { p0 = p; mode = 0; s->start = *s->v; if (!s->quiet) ui_detent_begin(&s->det, *s->v, s->min, s->max); return; }")
@@ -172,7 +172,7 @@ class HapticFeatures(unittest.TestCase):
         has(self, HAP, "else if (track && !s_res_saved) res_measure(false);")
 
     def test_every_buzz_logged(self):   # 17 Dec 11:53 AM
-        has(self, HAP, '(busy_kind ? haptic_log_serial : storage_event)("haptic: %s steps %d/%d want %d ms took %d ms cfg 0x%02x sharp %d kick %d wm %d res %d Hz str %d ev 0x%02x",')   # taps and detents: serial only (1:03 PM)
+        has(self, HAP, '(haptic_quick(name) ? haptic_log_serial : storage_event)("haptic: %s steps %d/%d want %d ms took %d ms cfg 0x%02x sharp %d kick %d wm %d res %d Hz str %d ev 0x%02x",')   # taps and detents: serial only (1:03 PM)
 
     def test_clicks_keep_kick(self):   # 17 Dec 12:39 PM: without the kick taps were all over the place
         self.assertNotIn("if (drive_ms <= 20) cfg &= ~DA_CFG1_ACCEL;", HAP)

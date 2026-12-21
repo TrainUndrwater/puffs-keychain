@@ -80,12 +80,11 @@ sign-in as the bridge (`ant auth login`, or `ANTHROPIC_API_KEY`).
 
 ## Talk to Claude (milestone 5)
 
-`puffs_bridge.py` lets you hold BOOT, ask a question out loud, and read
-Claude's answer as it types out in the keychain's chat. Your Mac does the
+`puffs_bridge.py` lets you press the keychain's top button, ask a question
+out loud, and hear Claude's answer while it appears in Messages. Your Mac does the
 speech work: whisper.cpp turns your voice into text. Only the text of your
-question goes to Anthropic. (With `CONFIG_PUFFS_SPEAKER=y` in the firmware,
-the built-in macOS voice also reads the answer through the keychain's
-speaker; it's off by default.)
+question goes to Anthropic. The voice is made on the Mac and plays through
+the keychain's speaker (`CONFIG_PUFFS_SPEAKER`, on by default).
 
 To keep quick asks fast, the question streams to the Mac while you're still
 talking. As soon as whisper has it, the keychain shows what it heard (with
@@ -103,7 +102,7 @@ exchange is also listed in `<vault>/Log.md` for a look back at the day.
 ```bash
 python3 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements.txt
 ant auth login            # or: export ANTHROPIC_API_KEY=...  (Claude Console account)
-.venv/bin/python puffs_bridge.py   # leave it running
+.venv/bin/python puffs_bridge.py   # a first test; after that Puffs for Mac runs it
 ```
 
 Then in `firmware/config/secrets.cfg` set
@@ -235,7 +234,7 @@ run on this Mac (puffs_tools.py). Only web search runs at Anthropic.
   `python3 puffs_mail.py keychain-set <account name>`; it asks for the
   secret without showing it and stores it under the Keychain service
   `puffs-mail`. The bridge reads it at start. To rotate, run the same
-  command with the new secret, then `tools/restart_bridge.sh`.
+  command with the new secret, then choose Restart from the Puffs menu bar app.
 * **Gmail, the drafts-only way (Google Cloud app) (once per Mac, then once per account):** no packages to
   install. Puffs asks Google only for `gmail.compose` (make and change
   drafts), and it never sends.

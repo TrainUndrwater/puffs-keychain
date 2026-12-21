@@ -375,7 +375,9 @@ int sd_summary(char *out, size_t n, bool members)
     group_states(false);
     const sp_zone_t *z = room(), *c = coord_of(z);
     // what's playing, on the group's coordinator
-    char st[24] = "", mode[24] = "NORMAL", uri[160] = "", title[96] = "", artist[64] = "", album[64] = "", art[320] = "";
+    char st[24] = "", mode[24] = "NORMAL", uri[160] = "", title[96] = "", artist[64] = "", album[64] = "";
+    static char art[SP_ART_URL], rel[SP_ART_URL];   // PSRAM (extram.lf)
+    art[0] = 0;
     static char didl[3072];
     bool ok = avt(c->ip, "GetTransportInfo", NULL);
     if (!ok) {   // gone quiet (off, moved): the Mac answers for a while, and the rooms are asked again
@@ -388,7 +390,6 @@ int sd_summary(char *out, size_t n, bool members)
         sp_text(s_rx, "TrackURI", uri, sizeof(uri));
         if (!strcmp(sp_service(uri), "apple") && strstr(uri, "sn=")) s_apple_sn = atoi(strstr(uri, "sn=") + 3);
         sp_text(s_rx, "TrackMetaData", didl, sizeof(didl));
-        char rel[256];
         sp_didl(didl, title, sizeof(title), artist, sizeof(artist), album, sizeof(album), rel, sizeof(rel));
         sp_art_url(art, sizeof(art), rel, c->ip);
     }

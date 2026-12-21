@@ -87,8 +87,8 @@ class LongJobs:
 
     @staticmethod
     def _client():
-        import anthropic
-        return anthropic.Anthropic()
+        import puffs_llm
+        return puffs_llm.client()
 
     def _save(self) -> None:
         self.state["jobs"] = self.state["jobs"][-30:]

@@ -15,13 +15,13 @@ class AlertsEq(unittest.TestCase):
         start = main.index("nav_close_extras();   // the answer plays out at home")
         listen = main.index("audio_ptt_begin_preroll();", start)
         block = main[start:listen]
-        self.assertRegex(block, r"if \(watch_active\(\)\) watch_idle_close\(\);")
+        self.assertRegex(block, r"if \(watch_active\(\)\) watch_idle_close\(\"talk press\"\);")
 
     def test_the_arc_still_hides_under_the_stack(self):
         # the reason the stack has to go: the arc never draws over it
         s = (M / "sprites.c").read_text()
         self.assertIn("watch_active() || watch_listening() || !(nav_on_home() || nav_chat_open())", s)
-        self.assertIn("void watch_idle_close(void);", (M / "watch.h").read_text())
+        self.assertIn("void watch_idle_close(const char *why);", (M / "watch.h").read_text())
 
 
 if __name__ == "__main__":

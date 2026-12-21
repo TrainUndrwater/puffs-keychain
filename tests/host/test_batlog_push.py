@@ -1,6 +1,6 @@
 """19 Dec 4:00 PM: battery.log reaches the Mac at the keychain's own check-ins (POST /batlog), not only when
 the Mac's 30-minute copy can reach it (it can't while the keychain rests with Wi-Fi off)."""
-import ctypes, pathlib, subprocess, sys, tempfile, unittest
+import ctypes, pathlib, re, subprocess, sys, tempfile, unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FW = ROOT / "firmware" / "main"
@@ -68,6 +68,35 @@ class FirmwarePushes(unittest.TestCase):
         self.assertIn("xTaskCreatePinnedToCoreWithCaps(push_task,", m)   # never blocks the loop
         self.assertIn("if (sync_connected() && now_ms() - push_at >= BATLOG_PUSH_EVERY_MS) {", m)
         self.assertIn('"batlog_push_logic.c"', (FW / "CMakeLists.txt").read_text())
+
+
+class TasksGiveTheirMemoryBack(unittest.TestCase):
+    """20 Dec 8:56 PM: resting on the dock the keychain lost 13 KB of internal RAM an hour. Each battery.log push (every
+    2 minutes) made a WithCaps task that ended with vTaskDelete, which never frees one (ESP-IDF idf_additions.c)."""
+
+    def test_no_withcaps_task_ends_with_plain_delete(self):
+        bad, seen = [], 0
+        for f in sorted(FW.glob("*.c")):
+            src = f.read_text()
+            for fn in set(re.findall(r"xTaskCreate(?:PinnedToCore)?WithCaps\((\w+),", src)):
+                m = re.search(r"^(?:static )?void (?:IRAM_ATTR )?" + fn + r"\(void \*\w*\)\n?\s*\{.*?^\}", src, re.M | re.S)
+                self.assertTrue(m, f"{f.name}: {fn} not found")
+                seen += 1
+                if re.search(r"\bvTaskDelete\(", m.group(0)):
+                    bad.append(f"{f.name}: {fn}")
+        self.assertEqual(bad, [])
+        self.assertGreater(seen, 15)   # it really looked
+
+    def test_one_push_task_for_good(self):
+        m = (FW / "main.c").read_text()
+        push = m[m.index("static void batlog_push(void)"):]
+        push = push[:push.index("\n}\n")]
+        self.assertIn("if (!s_push_task && xTaskCreatePinnedToCoreWithCaps(push_task,", push)
+        self.assertLess(push.index("s_push_busy = true;"), push.index("s_push_body = body;"))
+        self.assertLess(push.index("s_push_body = body;"), push.index("xTaskNotifyGive(s_push_task);"))
+        task = m[m.index("static void push_task("):m.index("static void batlog_push(void)")]
+        self.assertIn("for (;;) {", task)
+        self.assertIn("ulTaskNotifyTake(pdTRUE, portMAX_DELAY);", task)
 
 
 if __name__ == "__main__":

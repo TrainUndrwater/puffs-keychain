@@ -4,8 +4,8 @@
 // the name sits below the status bar, the pal under it; the old 300 px preview.bin is shrunk to
 // 270 once at load and saved (pal_preview), so nothing is scaled per frame
 #define PAL_BIG 270   // the middle pal, px (tap-to-pick, owner 13 Dec)
-#define PAL_Y   230   // picture centre: name above (PAL_TITLE_Y), dots (384) and the hint (404) below
-#define PAL_TITLE_Y 64   // the name's centre: Inter Bold 28 (35 px line) starts at 46, under the status bar (40)
+#define PAL_Y   248   // picture centre: name above (PAL_TITLE_Y), dots (408) and the hint (430) below
+#define PAL_TITLE_Y 82   // the name's centre: Inter Bold 28 (35 px line) starts at 64, under the grab bar (48..54)
 #define PAL_TAP 24    // a touch that moves less than this is a tap (ui_drag threshold); more is a swipe
 // 0 picks the middle pal; +1/-1 brings the right/left neighbour to the middle (a second tap picks
 // it); 2 nothing: moved too far to be a tap (a swipe browses, never picks) or off the pictures

@@ -33,7 +33,7 @@ class HomePullOpensAlerts(unittest.TestCase):
 
     def test_open_sheets_still_close_and_the_drawer_opens(self):
         d = self.drag()
-        self.assertIn("if (sheet_open(SHEET_CHAT))      { s_drag = DRAG_CHAT; s_base = 1;", d)   # Messages closes as before
+        self.assertIn("if (sheet_open(SHEET_CHAT))      { s_drag = DRAG_IGNORE; return; }", d)   # 20 Dec: Messages closes by the shared pull down
         self.assertIn("else                             { s_drag = DRAG_TRAY; s_base = 0; }", d)  # up: the Apps drawer
 
     def test_messages_still_reachable(self):
@@ -67,7 +67,7 @@ class PullFollowsTheFinger(unittest.TestCase):
         self.assertIn("if (v > DRAG_SHEET_VMAX) v = DRAG_SHEET_VMAX;", e[:700])
         self.assertIn('ui_meas_begin("alerts pull");', b)          # a real-use fps line per pull
         self.assertIn("if (!s_pulling) avatar_cover(true);", WATCH)  # home shows below while it comes down
-        self.assertIn("|| s_pulling) { down = active = false; return; }", WATCH)   # the swipe-away keeps off
+        self.assertIn("s_view == W_LIST && s_list && !s_pulling &&", WATCH)   # the swipe-away keeps off
 
     def test_a_reopen_keeps_the_built_list(self):
         self.assertIn("if (list_refill_needed(s_list_stale && !same, s_filled_page, page, s_filled_grad, over_gradient(),", WATCH)   # same: kept (20 Dec)

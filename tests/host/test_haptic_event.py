@@ -134,7 +134,7 @@ class ExperimentalSection(unittest.TestCase):
         self.assertIn("if (!s->quiet) ui_detent_begin(", L)
         self.assertIn("&& !s->quiet) ui_detent_move(", L)
         self.assertIn("si->done = ss->done = x_done;", L)
-        self.assertIn("lv_obj_add_flag(s_pad, LV_OBJ_FLAG_CLICKABLE | UI_PRESS_OWN_HAPTIC);", L)
+        self.assertIn("lv_obj_add_flag(s_pad, LV_OBJ_FLAG_CLICKABLE | UI_PRESS_OWN_HAPTIC | UI_DRAG_OWN_VERTICAL);", L)
         self.assertNotIn("ui_detent", L[L.index("static void pad_cb"):L.index("static void pad_save_cb")])
 
     def test_pad_rate_limits(self):
@@ -164,7 +164,7 @@ class SelectionIsTheClick(unittest.TestCase):
         body = body[:body.index("\n}\n")]
         self.assertIn('hx_named_index("selection")', body)
         self.assertIn("haptic_hx_edits(i, ed);", body)
-        self.assertIn("sound ? d->sound : HX_SOUND_NONE", body)
+        self.assertIn("sound ? hx_named(sel)->sound : HX_SOUND_NONE", body)   # Selection's click sound, either pattern
         self.assertIn('if (tap && !audio_click_ready()) audio_click_warm();', h)
 
 

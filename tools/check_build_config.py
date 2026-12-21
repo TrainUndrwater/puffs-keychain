@@ -9,6 +9,8 @@ from pathlib import Path
 
 # setting -> (wanted value, why); None means "must not be set"
 KEPT = {
+    "CONFIG_PUFFS_LIVE_VOICE": ("y", "live voice straight to OpenAI (owner, 21 Dec)"),
+    "CONFIG_MBEDTLS_SSL_DTLS_SRTP": ("y", "live voice's encrypted sound needs it"),
     "CONFIG_PUFFS_ROTATION": ("0", "upright panel: a turned panel (MADCTL MV) leaves the stale bottom band"),
     "CONFIG_PUFFS_ROTATE_START": ("0", "picture in the panel's own direction, nothing turned (owner 16 Dec 7:31 PM, USB on the side)"),
     "CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT": ("1", "two draw units measured slower (64 vs 52 ms chat)"),

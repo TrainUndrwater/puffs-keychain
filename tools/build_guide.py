@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the full manual: docs/GUIDE.md and docs/guide-images/ (README.md is hand-written; guide.html comes from build_showcase.py).
+"""Draw the manual's pictures into docs/guide-images/. docs/GUIDE.md and README.md are hand-written now; guide.html comes from build_showcase.py.
 
     pip3 install pillow
     python3 tools/build_guide.py
@@ -1049,12 +1049,12 @@ def build():
             used.add(n)
     missing = set(sec) - used
     assert not missing, f"sections left out of the order: {missing}"
-    (DOCS / "GUIDE.md").write_text("".join(md))
+    # docs/GUIDE.md is hand-written now (20 Dec docs sweep): this text went stale behind it, so it is no longer written out.
 
     # README.md is written by hand to match the showcase (owner, 10 Dec), and
     # the old pictured manual (manual.html) is gone: guide.html
     # (tools/build_showcase.py) is the page.
-    print(f"GUIDE.md, {len(data)} pictures")
+    print(f"{len(data)} pictures")
 
 
 # ------------------------------------------------------------ tiny Markdown -> HTML for this guide

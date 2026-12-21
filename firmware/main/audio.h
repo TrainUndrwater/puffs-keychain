@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "ptt_rec.h"
 
 esp_err_t audio_init(void);    // codecs; fails if the ES7210 doesn't answer
 esp_err_t audio_start(void);   // starts the capture + writer tasks
@@ -35,7 +36,7 @@ void audio_click_warm(void);
 bool audio_click_at(bool tap);   // tap: half as loud (every control tap)
 bool audio_click_ready(void);
 int audio_click_volume(void);          // 0-100 %, of the volume setting (Haptics app)
-float audio_click_gain(int pct);       // Click volume as a sample gain: -24 dB at 1% to 0 dB at 100%
+float audio_click_gain(int pct);       // Click volume as a sample gain: -24 dB at 1% to -6 dB at 100% (click_curve.h)
 void audio_set_click_volume(int pct);    // the speaker is awake: a tick plays at once   // the Haptics app is open: keep the speaker awake 30 s, so a tick isn't lost   // the tick sounds this long after audio_click (the amplifier waking)
 void audio_error_cue(void);           // two soft falling notes: an ask failed (silent in Incognito)
 int audio_chime_settle_ms(void);       // from a start chime to opening the mic
@@ -70,22 +71,27 @@ void audio_power_down(void);   // short chirp on the speaker, if fitted
 void audio_mic_hold(int who, bool on);
 bool audio_mic_on(void);      // the mics are open
 bool audio_amp_on(void);      // the speaker's amplifier is powered
+void audio_rest(void);   // the green dot naps: the speaker's codec off until the next sound or the mics
 int audio_mic_open_ms(void);  // how long the last reopening took
 
 // Push-to-talk capture into memory (not the SD card), for asking Claude.
 void audio_ptt_begin(void);
-bool audio_ptt_ok(void);         // the last audio_ptt_begin got a buffer
+bool audio_ptt_ok(void);         // the last audio_ptt_begin has room to record
+ptt_rec_t *audio_ptt_take(size_t *samples);   // the recording ends and is yours (audio_ptt_drop it); NULL: nothing in it
+void audio_ptt_drop(ptt_rec_t *r);   // NULL is fine
 void audio_ptt_release(void);    // after the question is sent or dropped: the buffer goes back
-// samples to take: want, or what fits in largest less spare, or 0 under min (audio_logic.c)
-size_t audio_ptt_size(size_t want, size_t largest, size_t spare, size_t min);
 void audio_mono_to_stereo(const int16_t *m, int16_t *st, size_t n);   // n frames, left = right (audio_logic.c)
 void audio_ptt_begin_preroll(void);   // same, starting with the last moment before (hands-free asks)
 int audio_voice_run_ms(void);          // how long voice has been going (0 when quiet)
-// Stops capture; returns the mono 16-bit samples (caller must not free;
-// valid until the next audio_ptt_begin).
-const int16_t *audio_ptt_end(size_t *samples);
+// Stops capture: how many mono 16-bit samples it has.
+void audio_ptt_end(size_t *samples);
 // While capturing: the samples so far (for streaming them to the Mac).
-const int16_t *audio_ptt_peek(size_t *samples);
+const ptt_rec_t *audio_ptt_peek(size_t *samples);
+
+// A live call (CONFIG_PUFFS_LIVE_VOICE): mic gets every 20 ms of the mics with the speaker's own sound
+// taken out, on the capture task (return at once); play with audio_play all the time, silence too.
+// NULL ends it. Silent mode: nothing plays, so check audio_incognito() before a call.
+void audio_live(void (*mic)(const int16_t *mono, size_t n));
 
 // Speaker output for spoken replies (mono 16-bit at CONFIG_PUFFS_SAMPLE_RATE).
 void audio_speaker_on(bool on);

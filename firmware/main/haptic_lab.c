@@ -7,6 +7,7 @@
 // right does too. A panel like Music: nav.c opens it, and the idle minute closes it like any app.
 // The maths is haptic_lab_logic.c (host-tested); the buzzing is haptic.c.
 #include "haptic_lab.h"
+#include "ui_status.h"   // UI_CONTENT_TOP
 #include "ui_drag.h"
 #include "drag_logic.h"
 #include <stdio.h>
@@ -334,6 +335,7 @@ static void build_settings(lv_obj_t *pg)   // Settings (17 Dec): every chip swit
     lv_obj_set_style_margin_top(r, 8, 0);
     lv_obj_align(text(r, &inter_semibold_16, C_SUB, "CHIP"), LV_ALIGN_LEFT_MID, 233 - CARD_W / 2 + 22, 0);
     s_res_card = card(pg, "Resonance", "");
+    ui_press_own_haptic(s_res_card);   // it buzzes to measure
     lv_obj_add_event_cb(s_res_card, res_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(s_res_card, res_gone, LV_EVENT_DELETE, NULL);
     res_sub();
@@ -385,6 +387,7 @@ static void build_library(lv_obj_t *pg)
         ui_card_set_trail(c, wave_fill(w, &q, &HL_DOTS_CARD, WAVE_MAX_W, C_DOT) + 18);
         lv_obj_align(w, LV_ALIGN_RIGHT_MID, -18, 0);
         lv_obj_set_user_data(c, w);
+        ui_press_own_haptic(c);   // the row plays its own pattern, no tap buzz
         lv_obj_add_event_cb(c, card_cb, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)item);
         lv_obj_add_event_cb(c, card_cb, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)item);
     }
@@ -586,6 +589,7 @@ static void build_feel(lv_obj_t *pg)
     big_wave(pg, &q, 40, true);
     lv_obj_t *r = row(pg, 190);
     lv_obj_t *b = pill(r, 150, 150, 0xA77BFF, NULL, feel_cb, NULL);
+    ui_press_own_haptic(b);   // Feel it plays the pattern
     lv_obj_set_style_bg_grad_color(b, lv_color_hex(0x6A3FD6), 0);
     lv_obj_set_style_bg_grad_dir(b, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_outline_width(b, 8, 0);
@@ -650,13 +654,10 @@ static void build_home(lv_obj_t *pg)
     s_strength_ui = haptic_strength();
     slider(pg, "Strength", &s_strength_ui, 0, 100, " %", NULL)->done = strength_done;
     click_vol_slider(pg);
+    lv_obj_center(text(row(pg, 26), &inter_semibold_16, C_SUB, "0% = no click sound"));
     lv_obj_t *gap = row(pg, 10);
     (void)gap;
-    char sub[48];
-    snprintf(sub, sizeof(sub), "%d patterns%s", hl_preset_count() + s_mine_n, s_mine_n ? ", yours too" : "");
-    nav_card(pg, "Taps", sub, PG_LIB);
-    snprintf(sub, sizeof(sub), "Chip switches \xC2\xB7 %d Hz", haptic_resonance_hz());
-    nav_card(pg, "Settings", sub, PG_SET);
+    // the pages (owner, 20 Dec 12:30 PM): Experimental first, then Taps, then Settings
     // Experimental (haptics phase 2, owner 17 Dec 1:10 PM): orange outline and a PHASE 2 badge
     lv_obj_t *x = nav_card(pg, "Experimental", "Named haptics, like iOS", PG_EXP);
     lv_obj_set_style_border_color(x, lv_color_hex(C_ORANGE), 0);
@@ -666,6 +667,11 @@ static void build_home(lv_obj_t *pg)
     lv_obj_align(badge, LV_ALIGN_RIGHT_MID, -54, 0);
     lv_obj_remove_flag(badge, LV_OBJ_FLAG_CLICKABLE);
     ui_card_set_trail(x, 22 + 22 + 10 + 100);
+    char sub[48];
+    snprintf(sub, sizeof(sub), "%d patterns%s", hl_preset_count() + s_mine_n, s_mine_n ? ", yours too" : "");
+    nav_card(pg, "Taps", sub, PG_LIB);
+    snprintf(sub, sizeof(sub), "Chip switches \xC2\xB7 %d Hz", haptic_resonance_hz());
+    nav_card(pg, "Settings", sub, PG_SET);
 }
 
 // ------------------------------------------------------------------ Experimental (haptics phase 2)
@@ -905,7 +911,7 @@ static void build_pad(lv_obj_t *pg)
     s_knob = box(s_pad, KNOB, KNOB, LV_RADIUS_CIRCLE, 0xFFFFFF);
     lv_obj_set_style_border_color(s_knob, lv_color_hex(0x000000), 0);
     lv_obj_set_style_border_width(s_knob, 3, 0);
-    lv_obj_add_flag(s_pad, LV_OBJ_FLAG_CLICKABLE | UI_PRESS_OWN_HAPTIC);   // its taps are its own: never the tap Click or slider clicks
+    lv_obj_add_flag(s_pad, LV_OBJ_FLAG_CLICKABLE | UI_PRESS_OWN_HAPTIC | UI_DRAG_OWN_VERTICAL);   // a pull on it never closes Haptics   // its taps are its own: never the tap Click or slider clicks
     lv_obj_remove_flag(s_pad, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(s_pad, pad_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(s_pad, pad_cb, LV_EVENT_PRESSING, NULL);
@@ -1102,7 +1108,9 @@ static void build_edit(lv_obj_t *pg)
     sharp_slider(pg, &s_tmp[2], edit_changed);
     toggle(pg, "Crisp stop", s_edit.brake, edit_brake_cb);
     lv_obj_t *r = row(pg, 76);
-    lv_obj_center(pill(r, 180, 56, C_PILL, "Feel it", edit_feel_cb, NULL));
+    lv_obj_t *fb = pill(r, 180, 56, C_PILL, "Feel it", edit_feel_cb, NULL);
+    ui_press_own_haptic(fb);   // Feel it plays the pattern
+    lv_obj_center(fb);
     r = row(pg, 80);
     lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(r, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -1193,7 +1201,9 @@ static void build_make(lv_obj_t *pg)
     s_tmp[4] = s_make.sharp;
     sharp_slider(pg, &s_tmp[4], make_changed);
     r = row(pg, 76);
-    lv_obj_center(pill(r, 180, 56, C_PILL, "Feel it", make_feel_cb, NULL));
+    lv_obj_t *fb = pill(r, 180, 56, C_PILL, "Feel it", make_feel_cb, NULL);
+    ui_press_own_haptic(fb);   // Feel it plays the pattern
+    lv_obj_center(fb);
     toggle(pg, "Crisp stop", s_make.brake, make_brake_cb);
     r = row(pg, 30);
     lv_obj_t *sl = text(r, &inter_semibold_22, 0xF2F2F2, "Shape");
@@ -1418,7 +1428,7 @@ void hlab_build(lv_obj_t *panel)
     lv_obj_set_pos(s_scroll, 0, 0);
     lv_obj_set_flex_flow(s_scroll, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_scroll, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_top(s_scroll, 40, 0);
+    lv_obj_set_style_pad_top(s_scroll, UI_SHEET_TOP, 0);   // below the grab bar
     lv_obj_set_style_pad_bottom(s_scroll, 70, 0);
     lv_obj_add_flag(s_scroll, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
     ui_page_follow_back(s_scroll, &s_hb);   // follows the finger: rubber band, a short page stretches, swipe back (ui_drag, shared)
@@ -1437,12 +1447,7 @@ void hlab_build(lv_obj_t *panel)
         lv_obj_add_flag(pg, LV_OBJ_FLAG_HIDDEN);
         s_page[k] = pg;
     }
-    lv_obj_t *strip = lv_obj_create(panel);
-    lv_obj_remove_style_all(strip);
-    lv_obj_set_size(strip, 466, 466 - UI_CLOSE_STRIP_Y);   // the edge band only (19 Dec 3:39 PM)
-    lv_obj_set_pos(strip, 0, UI_CLOSE_STRIP_Y);
-    lv_obj_add_flag(strip, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE);
-    lv_obj_remove_flag(strip, LV_OBJ_FLAG_SCROLLABLE);
+    // no close strip at the bottom edge: a pull down closes every app (nav.c pull_down_tick, owner 20 Dec 12:35 PM)
     s_play_timer = lv_timer_create(play_timer_cb, 40, NULL);
     lv_timer_pause(s_play_timer);
 }

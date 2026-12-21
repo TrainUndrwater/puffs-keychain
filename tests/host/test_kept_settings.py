@@ -13,7 +13,7 @@ class BuildConfigGuard(unittest.TestCase):
     GOOD = {"CONFIG_PUFFS_ROTATION": "0", "CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT": "1", "CONFIG_PUFFS_LCD_BUF_LINES": "48",
             "CONFIG_PUFFS_LCD_PCLK_MHZ": "80", "CONFIG_LV_DEF_REFR_PERIOD": "20", "CONFIG_LV_OS_FREERTOS": "y",
             "CONFIG_PUFFS_ROTATE_START": "0",
-            "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE": "y"}
+            "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE": "y", "CONFIG_PUFFS_LIVE_VOICE": "y", "CONFIG_MBEDTLS_SSL_DTLS_SRTP": "y"}
 
     def test_good_passes(self):
         self.assertEqual(cbc.problems(dict(self.GOOD)), [])
@@ -23,7 +23,7 @@ class BuildConfigGuard(unittest.TestCase):
                      ("CONFIG_PUFFS_LCD_BUF_LINES", "24"), ("CONFIG_PUFFS_WAKE_WORD", "y"),
                      ("CONFIG_PUFFS_LCD_PCLK_MHZ", "40"), ("CONFIG_PUFFS_ROW_PICTURES", "y"),
                      ("CONFIG_PUFFS_S3_SIMD", "y"), ("CONFIG_PUFFS_PERF_SERIAL", "y"), ("CONFIG_PUFFS_ROTATE_START", "3"), ("CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE", "n"),
-                     ("CONFIG_HEAP_POISONING_LIGHT", "y")]:
+                     ("CONFIG_HEAP_POISONING_LIGHT", "y"), ("CONFIG_PUFFS_LIVE_VOICE", "n"), ("CONFIG_MBEDTLS_SSL_DTLS_SRTP", "n")]:
             vals = dict(self.GOOD); vals[k] = v
             self.assertTrue(cbc.problems(vals), k)
 
@@ -76,7 +76,7 @@ class PalStillUnderSheets(unittest.TestCase):
         self.assertIn("sprites_hold(HOLD_CHAT, shown > 0);", n)  # chat out or sliding
         self.assertIn("sprites_hold(HOLD_SHEET, false);", n)     # released when a sheet settles
         s = (FW / "sprites.c").read_text()
-        self.assertIn("if ((s_paused || held()) && !listen_anim && !g_own_back) {", s)
+        self.assertIn("if ((s_paused || held()) && !listen_anim && !g_own_back && !s_rebuilt_show) {", s)
 
 
 class HeapPoisoningOff(unittest.TestCase):
@@ -110,7 +110,7 @@ class ClickOnEveryTap(unittest.TestCase):
     """Owner, 16 Dec 8:07/8:09 PM: every control tap Clicks (buzz + thump); not on scrolls or drags."""
     def test_hook(self):
         p = (FW / "ui_press.c").read_text()
-        self.assertIn("lv_obj_add_event_cb(o, press_cb, LV_EVENT_CLICKED, NULL);", p)
+        self.assertIn("lv_obj_add_event_cb(o, press_cb, LV_EVENT_CLICKED | LV_EVENT_PREPROCESS, NULL);", p)
         self.assertIn("if (lv_event_get_code(e) == LV_EVENT_CLICKED) {   // a real tap, not a scroll or drag", p)
 
     def test_on_again_through_the_gate(self):
@@ -118,7 +118,7 @@ class ClickOnEveryTap(unittest.TestCase):
         p = (FW / "ui_press.c").read_text()
         self.assertNotIn("CONFIG_PUFFS_TAP_CLICK", p)
         self.assertIn("if (!lv_obj_has_flag(o, UI_PRESS_OWN_HAPTIC)) ui_haptic_tap();", p)
-        self.assertIn("if (!haptic_tap_ok(hlab_showing(), haptic_busy(), now, s_tap_at)) return;",
+        self.assertIn("if (!haptic_tap_ok(haptic_busy(), now, s_tap_at)) return false;",
                       (FW / "ui_micro.c").read_text())
 
 

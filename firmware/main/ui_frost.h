@@ -19,4 +19,6 @@ typedef struct {
 // A d x d round frosted button on parent, centred on cx,cy, with glyph (A8, drawn white) in the middle.
 // d at most 64. Hidden until shown; clickable.
 void ui_frost_release(void);   // the shared blur area back (Classic); made again at the next frosted draw
+// Pressed: a white disc with a dark glyph while the finger is on it (owner 20 Dec 6:57 PM), for both mics.
+void ui_frost_press_white(lv_obj_t *button);
 lv_obj_t *ui_frost_button(lv_obj_t *parent, int d, int cx, int cy, const lv_image_dsc_t *glyph, const ui_frost_look_t *look);

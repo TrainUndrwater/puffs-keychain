@@ -69,3 +69,17 @@ lv_obj_t *ui_frost_button(lv_obj_t *parent, int d, int cx, int cy, const lv_imag
     lv_obj_center(im);
     return o;
 }
+
+static void press_white_cb(lv_event_t *e)
+{
+    lv_obj_t *glyph = lv_obj_get_child(lv_event_get_current_target(e), 0);
+    if (glyph) lv_obj_set_style_image_recolor(glyph, lv_event_get_code(e) == LV_EVENT_PRESSED ? lv_color_hex(0x1C1C1E) : lv_color_white(), 0);
+}
+void ui_frost_press_white(lv_obj_t *button)
+{
+    lv_obj_set_style_bg_color(button, lv_color_white(), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_STATE_PRESSED);
+    lv_obj_add_event_cb(button, press_white_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(button, press_white_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(button, press_white_cb, LV_EVENT_PRESS_LOST, NULL);
+}

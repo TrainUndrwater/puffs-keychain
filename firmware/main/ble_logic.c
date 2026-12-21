@@ -38,7 +38,7 @@ void ble_new_link(ble_state_t *st)
 
 cam_wifi_t ble_rest_wifi(cam_wifi_t base, bool on_battery, int stage, bool linked)
 {
-    if (!linked || !on_battery || stage == CAM_STAGE_AWAKE || base == CAM_WIFI_OFF) return base;
+    if (!linked || !on_battery || stage == CAM_STAGE_AWAKE || base == CAM_WIFI_OFF || base == CAM_WIFI_NIGHT) return base;
     return CAM_WIFI_CHECK;   // the Z's and the dot: off, up for a nudge
 }
 

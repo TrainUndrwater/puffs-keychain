@@ -3,7 +3,7 @@
 // can't reach a resting keychain): what goes to the card also waits here until the bridge has it (POST
 // /batlog). The buffer keeps the newest whole lines when the bridge is away a long time. Host-tested
 // (tests/host/test_batlog_push.py).
-#define BATLOG_PUSH_CAP 8192
+#define BATLOG_PUSH_CAP 15360   // over an hour of ticks (~210 bytes each: the night's check is hourly); the bridge takes 16 KB
 #define BATLOG_PUSH_EVERY_MS 120000
 int batlog_push_add(char *buf, int n, int cap, const char *text);   // buf holds n bytes (and a 0); the new n
 int batlog_push_drop(char *buf, int n, int k);                      // the first k bytes went out; the new n

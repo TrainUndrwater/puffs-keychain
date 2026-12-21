@@ -1,6 +1,7 @@
 // sprites.c: Hi-fi character sprites, streamed from the microSD card.
 // (the header, sprites.h, describes how it is used)
 #include "haptic.h"
+#include "ui_micro.h"
 #include "esp_system.h"
 #include <fcntl.h>
 #include "nvs.h"
@@ -28,6 +29,7 @@
 #include "micro_anim.h"
 #include "voicechat.h"
 #include "perf.h"
+#include "use_log.h"
 
 static const char *TAG = "sprites";
 // Card reads go through a small internal DMA buffer (multi-sector reads).
@@ -651,7 +653,8 @@ void sprites_set_voice(bool on)
     // the equalizer starts listening: Thinking (Experimental's two faint pulses), once, first, in the same
     // call, so buzz and arc land together (owner, 19 Dec 7:29 / 7:32 AM); every start, follow-ups too,
     // never on stop, never repeating; Strength 0: none
-    if (on && haptic_strength() > 0) haptic_play_named("thinking");
+    // A tap that started it (the Messages mic) already buzzed: one tap, one buzz (owner, 20 Dec 1:49 PM)
+    if (on && haptic_strength() > 0 && !ui_micro_tap_quiet()) haptic_play_named("thinking");
     if (!on) s_ov_reset = true;   // next frames clear whole rows (both buffers)
     else memset(s_vhist, 0, sizeof(s_vhist));
     // #10: unfurl from 12 o'clock on, pull back in from wherever it got to on off
@@ -704,6 +707,11 @@ static volatile bool s_lend;   // the Pals picker has the stills' PSRAM (sprites
 // quick-ask stills go back to PSRAM while it plays, rebuilt from the card when it closes
 static volatile bool s_rel_req;    // asked for by the camera player
 static volatile bool s_rel_gone;   // the player task has let them go
+// Rebuilt after the player: the pal's buffers are new (black). One frame is drawn at once, even under a cover or a
+// hold, and before the quick-ask stills are read again (~870 KB from the card), so home never shows an empty pal
+// (owner 20 Dec 12:34 PM: "my puffs disappeared and then it loaded, but it took some time")
+static bool s_rebuilt_show;
+static int64_t s_rel_back_at;
 static uint8_t *s_talk_still[2];          // SPR_LISTENING, SPR_THINKING (the laptop "One sec", owner 9 Dec)
 static char s_talk_still_dir[64];
 static sprite_state_t s_still_shown = SPR_COUNT;
@@ -943,6 +951,7 @@ static bool frames_rebuild(void)
             perf_note("{\"k\":\"playermode_rebuild_fail\",\"psram_free_kb\":%u,\"psram_largest_kb\":%u}",
                       (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                       (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+        if (!s_rel_failed) use_log("pal: no room to come back yet (PSRAM largest %u KB)", (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
         s_rel_failed = true;
         return false;
     }
@@ -982,6 +991,7 @@ static void player_task(void *arg)
             if (!frames_rebuild()) { vTaskDelay(pdMS_TO_TICKS(250)); continue; }   // no room yet: the pal waits, never a crash
             frame_bytes = (size_t)s_w * s_h * 2;
             s_rel_gone = false;
+            s_rebuilt_show = true;
         }
         if (s_resize_w) {   // a pal of another size (sheet #35, 12 Dec): re-size here, no restart
             int nw = s_resize_w, nh = s_resize_h;
@@ -1113,7 +1123,7 @@ static void player_task(void *arg)
             heap_caps_free(bounce);
             bounce = NULL;
         }
-        if ((s_paused || held()) && !listen_anim && !g_own_back) {
+        if ((s_paused || held()) && !listen_anim && !g_own_back && !s_rebuilt_show) {
             // a persistent hold (a panel, the chat, a quick ask): no card reads
             // for a while, so the internal DMA read buffer goes back to Wi-Fi
             if ((s_hold & ~7u) && bounce) {
@@ -1136,7 +1146,7 @@ static void player_task(void *arg)
             continue;
         }
         s_still_shown = SPR_COUNT;
-        load_talk_stills();   // once per pal, while the card is free
+        if (!s_rebuilt_show) load_talk_stills();   // once per pal, while the card is free (after the pal is back)
         sprite_state_t want = s_want;
         bool low = s_low_color;
         if (want != cur || !f || (want == SPR_SLEEP && low != cur_low) || s_reopen) {
@@ -1250,6 +1260,10 @@ static void player_task(void *arg)
         show_slot(slot);
         bsp_display_unlock();
         g_own_back = false;   // home's own picture is back after the switcher's pal
+        if (s_rebuilt_show) {
+            s_rebuilt_show = false;
+            use_log("pal: back (camera player closed %d ms ago)", (int)((esp_timer_get_time() - s_rel_back_at) / 1000));
+        }
         slot ^= 1;
         frame++;
         TickType_t period = pdMS_TO_TICKS(h.loop_ms / h.frames);
@@ -1565,6 +1579,8 @@ void sprites_lend_stills(bool on)
 void sprites_release_frames(bool on)
 {
     if (!s_active || s_rel_req == on) return;
+    if (!on) s_rel_back_at = esp_timer_get_time();
+    use_log(on ? "pal: freed (camera player)" : "pal: coming back (camera player closed)");
     s_rel_req = on;
 }
 bool sprites_frames_released(void) { return s_rel_gone; }

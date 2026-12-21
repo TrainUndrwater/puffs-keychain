@@ -8,7 +8,9 @@ small, standard library only, and stays outside the sandbox: it
   2. answers the bridge on one inherited socket: "start kokoro / chatterbox / camhelper" (inside
      voice.sb / camhelper.sb; macOS can't nest sandboxes, see puffs_helpers.py), "is it still
      running", "stop it", and opens Puffs Calendar or a claude:// link (Launch Services is shut
-     to the bridge: an app opened that way would run outside its sandbox);
+     to the bridge: an app opened that way would run outside its sandbox), and renews the
+     ChatGPT sign-in (the bridge can't write the Keychain): one fixed command, no arguments,
+     whose answer goes straight to the bridge's pipe and is never seen or logged here;
   3. passes TERM/INT/HUP on to the bridge and exits with the bridge's exit code.
 
 "bridge_sandbox": false in config.json, or a missing bridge.sb or sandbox-exec, starts the
@@ -118,6 +120,7 @@ class Server:
     def __init__(self, sock: socket.socket, cfg: dict):
         self.sock, self.cfg = sock, cfg
         self.children: dict[int, subprocess.Popen] = {}
+        self.renewing: subprocess.Popen | None = None
 
     def serve(self) -> None:
         while True:
@@ -174,8 +177,23 @@ class Server:
             return {"rc": rc}
         if op == "open":
             return self.open(req)
+        if op == "chatgpt_token":
+            if len(fds) != 1:
+                raise ValueError("chatgpt_token needs one pipe")
+            if self.renewing is not None:
+                try:
+                    self.renewing.wait(timeout=0.3)   # it has answered and is just closing
+                except subprocess.TimeoutExpired:
+                    raise OSError("the ChatGPT sign-in is already being renewed") from None
+            # its own session: stopping the bridge never stops a renewal before it is saved
+            self.renewing = subprocess.Popen(self.TOKEN_ARGV, cwd=str(HERE), env=puffs_helpers.helper_env(),
+                                             stdin=subprocess.DEVNULL, stdout=fds[0], stderr=subprocess.DEVNULL,
+                                             start_new_session=True)
+            log("renewing the ChatGPT sign-in")
+            return {"ok": True}
         raise ValueError(f"unknown request {op!r}")
 
+    TOKEN_ARGV = [sys.executable, "-I", str(HERE / "puffs_chatgpt_auth.py"), "token-for-bridge"]
     CLAUDE_URL = re.compile(r"^claude://claude\.ai/new\?q=[A-Za-z0-9%._~-]{0,12000}$")
     CAL_OUT = re.compile(r"^puffs-cal-[A-Za-z0-9_]{1,40}\.txt$")
 

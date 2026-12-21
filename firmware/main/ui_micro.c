@@ -47,21 +47,24 @@ static bool tap_was_drag(void)
     return !drag_is_tap(p.x - s_down.x, p.y - s_down.y);
 }
 static bool s_tapped_on_press;   // this touch already clicked when it went down (tap_press_cb)
-static void tap_now(void);
+static bool tap_now(void);
 void ui_micro_tap(void)
 {
     if (s_tapped_on_press) return;   // clicked on touch-down already: not again on release
     if (tap_was_drag()) return;   // a pull, swipe or volume drag ends in CLICKED too: no Click for it
     tap_now();
 }
-static void tap_now(void)
+static bool tap_now(void)   // false: the gate said no
 {
     int64_t now = esp_timer_get_time();
-    // not in the Haptics app, never over another buzz (a volume drag's Music up ends in a tap too), one per tap
-    if (!haptic_tap_ok(hlab_showing(), haptic_busy(), now, s_tap_at)) return;
+    // never over another buzz (a volume drag's Music up ends in a tap too), one per tap
+    if (haptic_busy() && now - s_tap_at >= 80000) haptic_skipped();   // counted (not the same tap seen twice)
+    if (!haptic_tap_ok(haptic_busy(), now, s_tap_at)) return false;
     s_tap_at = now;
-    haptic_click("tap", true);   // Experimental's Selection, the click everywhere (owner, 17 Dec 2:01 PM)
+    haptic_click("tap", true);   // the tap buzz (haptic_click)
+    return true;
 }
+bool ui_micro_tap_quiet(void) { return haptic_quiet_after_tap(esp_timer_get_time(), s_tap_at); }
 // Every control made with ui_press clicks when it's tapped (owner, 16 Dec 8:07/8:09 PM; back 9:03 PM)
 void ui_haptic_tap(void) { ui_micro_tap(); }
 
@@ -96,8 +99,7 @@ static void tap_press_cb(lv_event_t *e)
     if (!o || lv_obj_get_width(o) >= 440 || lv_obj_get_event_count(o) == 0) return;
     if (!lv_obj_has_flag(o, LV_OBJ_FLAG_CLICKABLE) || lv_obj_has_flag(o, UI_PRESS_OWN_HAPTIC)) return;
     if (in_scroller(o)) return;
-    tap_now();
-    s_tapped_on_press = true;
+    s_tapped_on_press = tap_now();   // a text tick or another buzz in the way: the release tries again
 }
 void ui_micro_tap_everywhere(void)
 {
@@ -123,7 +125,7 @@ void ui_micro_text_tick(bool chat_text)
     lv_indev_t *in = lv_indev_get_next(NULL);
     for (; in; in = lv_indev_get_next(in))
         if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER && lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED) return;
-    if (haptic_strength() == 0 || haptic_busy()) return;
+    if (haptic_strength() == 0 || haptic_busy() || ui_micro_tap_quiet()) return;   // never right on a tap's buzz
     at = now;
     haptic_click("text", false);   // exactly Selection, the click everywhere: "click, click" with the text
 }
@@ -427,7 +429,7 @@ static void squish_event(lv_event_t *e)
         lv_anim_set_completed_cb(&a, squish_done);
         squish_exec(sw, 0);
         lv_anim_start(&a);
-        ui_micro_buzz(HL_CLICK, false);   // a touch: always, like the Silent pill
+        tap_now();   // the standard tap (Silent on with Click buzz, 20 Dec), through the tap gate: one per touch
         return;
     }
     if (code != LV_EVENT_DRAW_MAIN_END) return;

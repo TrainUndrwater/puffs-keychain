@@ -10,7 +10,9 @@
 // for 650 ms. Pal stills are made once per pal (rung 2), not per turn. Frames are counted while
 // you talk ("vstrip: N fps") and while it folds ("vchat fold: N fps"), into battery.log too.
 #include "voicechat.h"
+#include "live.h"
 #include "voicechat_logic.h"
+#include "ui_motion_curve.h"
 #include "voicechat_pal.h"
 #include "voicechat_face.h"
 #include "nav.h"
@@ -46,6 +48,7 @@ static const char *TAG = "vchat";
 #define VC_BLUE      0x0A84FF
 #define VC_PULSE     0x3A3A3C
 #define VC_STRIP_RGB 0xF5F5F7
+#define VC_PUFFS_RGB 0xF2C894     // a live call: warm while Puffs speaks (owner's mock-up, 21 Dec 11:14 AM)
 #define VC_GREY      0x8E8E93
 #define VC_HOLD      256          // sprites_hold bit: the home pal holds still under the record screen (128 is avatar's cover)
 #define VC_BIG       250          // the pal while you talk, centred on 233,171
@@ -57,10 +60,9 @@ static const char *TAG = "vchat";
 // screens share one position
 #define VC_MSG_MIC_X HOME_MIC_CX
 #define VC_MSG_MIC_Y HOME_MIC_CY
-#define VC_SEND_MS   650
+#define VC_SEND_MS   UI_MOTION_FOLD_MS
 #define VC_CAP_X     70           // the dark pill behind the strip over Messages: 86..350 and the arrow at 380
 #define VC_CAP_W     (HOME_MIC_CX + HOME_BTN_D / 2 + 9 - VC_CAP_X)
-#define VC_CAP_H     (HOME_BTN_D + 10)
 #define VC_WORDS_MS  450
 
 static bool s_on;
@@ -195,12 +197,17 @@ static void meas_end(const char *what, int64_t now)
 }
 
 // ---------------------------------------------------------------- the record screen
-typedef enum { VC_IDLE, VC_REC, VC_FOLD } vc_phase_t;
+typedef enum { VC_IDLE, VC_REC, VC_FOLD, VC_RISE, VC_LEAVE } vc_phase_t;   // RISE: the strip is up before the mic opens (voicechat_rise); LEAVE: a call is over, it slides away
 static vc_phase_t s_phase;
+static void timer_resume(void);
 static int64_t s_t0;
+bool voicechat_moving(void) { return s_phase != VC_IDLE; }
 static vc_strip_t s_strip;
 static bool s_built;
 static lv_obj_t *s_ov, *s_ov_pal, *s_strip_img, *s_send, *s_listen, *s_fold_img, *s_cap;
+static volatile bool s_call;             // a live call is on
+static bool s_rec_call;                  // the strip on screen is a call's
+static lv_obj_t *s_send_go, *s_send_end;   // the button's arrow; its square, in a call: it hangs up
 static bool s_in_chat;   // this recording is over Messages: the strip in a dark pill, Messages showing
 static vpic_t s_strip_pic, s_fold_pic;
 static float s_bx, s_by;               // where the fold lands: your bubble's centre
@@ -213,6 +220,8 @@ static lv_obj_t *s_hidden_row;
 static void send_cb(lv_event_t *e)
 {
     (void)e;
+    if (s_call) { live_stop(); return; }   // the square: hang up
+    if (s_phase == VC_LEAVE) return;       // hung up already
     app_post(EV_PTT_START, 3);   // as a talk-button press: send now (or cancel if nothing was said)
 }
 
@@ -222,6 +231,7 @@ static void release(void)
 {
     if (s_built) {
         lv_obj_delete(s_ov);   // the strip, fold, pal, arrow and label with it
+        s_send_go = s_send_end = NULL;
         s_ov = s_ov_pal = s_strip_img = s_send = s_listen = s_fold_img = s_cap = NULL;
         s_built = false;
         ESP_LOGI(TAG, "voice strip released");
@@ -270,7 +280,7 @@ static void build(void)
     s_cap = lv_obj_create(s_ov);
     lv_obj_remove_style_all(s_cap);
     lv_obj_set_size(s_cap, VC_CAP_W, VC_CAP_H);
-    lv_obj_set_pos(s_cap, VC_CAP_X, VC_Y - VC_CAP_H / 2);
+    lv_obj_set_pos(s_cap, VC_CAP_X, VC_CAP_TOP);
     lv_obj_set_style_radius(s_cap, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(s_cap, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(s_cap, LV_OPA_COVER, 0);   // (the strip's own black band inside matches it)
@@ -287,7 +297,17 @@ static void build(void)
     lv_obj_set_ext_click_area(s_send, 12);
     lv_obj_add_event_cb(s_send, send_cb, LV_EVENT_CLICKED, NULL);
     ui_press_add(s_send);
-    lv_obj_center(glyph_obj(s_send, &vc_icon_arrow));
+    s_send_go = glyph_obj(s_send, &vc_icon_arrow);
+    lv_obj_center(s_send_go);
+    s_send_end = lv_obj_create(s_send);
+    lv_obj_remove_style_all(s_send_end);
+    lv_obj_set_size(s_send_end, 18, 18);
+    lv_obj_set_style_radius(s_send_end, 4, 0);
+    lv_obj_set_style_bg_color(s_send_end, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_bg_opa(s_send_end, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(s_send_end, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_center(s_send_end);
+    hide(s_send_end, true);
 
     s_listen = lv_label_create(s_ov);
     lv_obj_set_style_text_font(s_listen, &inter_regular_15, 0);
@@ -339,7 +359,7 @@ static void render_strip(int64_t now)
     uint16_t *px = pic_rgb(&s_strip_pic);
     memset(px, 0, (size_t)VC_BAND_W * VC_BAND_H * 2);
     float frac = vc_strip_frac(&s_strip, now);
-    uint16_t white = c565(VC_STRIP_RGB);
+    uint16_t white = c565(s_call && live_speaking() ? VC_PUFFS_RGB : VC_STRIP_RGB);   // (held between two words)
     float r = VC_PILL_W / 2.0f;
     for (int i = 0; i < VC_HIST; i++) {
         float x = vc_pill_x(i, frac);
@@ -380,10 +400,24 @@ static void wave_render(vpic_t *p, const uint8_t *lv)
     lv_image_cache_drop(&p->dsc);
 }
 
+// in a call you can still scroll and put Messages away: touches go through to it, except on the button
+static void call_look(bool on)
+{
+    if (!s_ov) return;
+    hide(s_send_go, on);
+    hide(s_send_end, !on);
+    if (on) lv_obj_remove_flag(s_ov, LV_OBJ_FLAG_CLICKABLE);
+    else lv_obj_add_flag(s_ov, LV_OBJ_FLAG_CLICKABLE);
+}
+
+static void rise_y(void *o, int32_t y);
 static void overlay_off(void)
 {
+    call_look(false);
     pal_live_off();
     hide(s_ov, true);
+    lv_anim_delete(s_ov, rise_y);
+    if (s_ov) { rise_y(s_ov, 0); lv_obj_move_background(s_ov); }
     hide(s_fold_img, true);
     lv_obj_set_style_bg_opa(s_ov, LV_OPA_COVER, 0);
     hide(s_cap, true);
@@ -393,22 +427,68 @@ static void overlay_off(void)
     s_phase = VC_IDLE;
 }
 
+// The strip and its pill rise from the bottom over Messages, dots only, ahead of the mic (Tell Puffs on a video, owner
+// 20 Dec 6:19 PM). The recording takes over in the same place; it never comes: gone after VC_RISE_WAIT_MS.
+#define VC_RISE_MS      260
+#define VC_RISE_PX      140
+#define VC_RISE_WAIT_MS 3000
+static void rise_y(void *o, int32_t y) { lv_obj_set_style_translate_y(o, y, 0); }
+static void rise_begin(int64_t now)
+{
+    vc_strip_reset(&s_strip, now);
+    render_strip(now);
+    s_in_chat = true;
+    lv_obj_set_style_bg_opa(s_ov, LV_OPA_TRANSP, 0);
+    hide(s_cap, false);
+    hide(s_fold_img, true);
+    hide(s_strip_img, false);
+    hide(s_send, false);
+    hide(s_listen, true);   // it says so once it is
+    hide(s_ov_pal, true);
+    lv_obj_move_foreground(s_ov);   // over the video on its way down
+    hide(s_ov, false);
+    call_look(s_call);
+    s_phase = VC_RISE;
+    s_t0 = now;
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_ov);
+    lv_anim_set_exec_cb(&a, rise_y);
+    lv_anim_set_values(&a, VC_RISE_PX, 0);
+    lv_anim_set_duration(&a, VC_RISE_MS);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_start(&a);
+    rise_y(s_ov, VC_RISE_PX);
+}
+void voicechat_rise(void)   // display lock held
+{
+    if (!s_on || !s_built || s_phase != VC_IDLE) return;
+    rise_begin(esp_timer_get_time() / 1000);
+    timer_resume();
+}
+
+static volatile bool s_take;   // a recording made while an earlier question is worked on (voicechat_take)
+static volatile int s_took;     // how it ended: 1 kept, -1 not
 static void rec_begin(bool from_chat, int64_t now)
 {
     build();
     if (!s_built) return;
+    bool risen = s_phase == VC_RISE;   // already up (and maybe still coming): it goes on from there
+    lv_obj_move_background(s_ov);
     vc_strip_reset(&s_strip, now);
     render_strip(now);
     // from Messages: the chat stays on screen, the strip on its pill over the bottom (3:37 PM); from home: the
     // record screen, black, with the pal
     s_in_chat = from_chat;
+    s_rec_call = s_call;
+    call_look(s_call);
     lv_obj_set_style_bg_opa(s_ov, from_chat ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
     hide(s_cap, !from_chat);
     hide(s_fold_img, true);
     hide(s_strip_img, false);
     hide(s_send, false);   // (the mic's one spot, from home and from Messages alike)
-    lv_obj_fade_in(s_send, 150, 0);   // the mic becomes the arrow in the same spot: a short crossfade
-    hide(s_listen, false);
+    if (!risen) lv_obj_fade_in(s_send, 150, 0);   // the mic becomes the arrow in the same spot: a short crossfade
+    hide(s_listen, s_call);   // (a call: Messages' label says it is live)
     hide(s_ov, false);
     sprites_hold(VC_HOLD, true);   // the home pal's frames would redraw under the record screen
     if (s_wave && talk_listening()) row_hide(lv_obj_get_parent(lv_obj_get_parent(s_wave)));
@@ -441,9 +521,24 @@ static void fold_end(int64_t now)
     overlay_off();   // your bubble (its row shown again) takes over
 }
 
+static void leave_begin(int64_t now)   // hung up: the strip goes down the way it came
+{
+    s_phase = VC_LEAVE;
+    s_t0 = now;
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_ov);
+    lv_anim_set_exec_cb(&a, rise_y);
+    lv_anim_set_values(&a, 0, VC_RISE_PX);
+    lv_anim_set_duration(&a, VC_RISE_MS);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_in);
+    lv_anim_start(&a);
+}
+
 static void rec_end(int64_t now)
 {
-    meas_end("vstrip", now);
+    if (s_rec_call) meas_end("live call screen", now);   // fps_report.py lists it with the other screens
+    else meas_end("vstrip", now);
     if (s_strip.n) {   // one line per recording: how the real mic placed the bars (tuning, 3:22 PM)
         vc_strip_t *t = &s_strip;
         use_log("vstrip levels: %u pills, %u voiced, %u dots, %u over 80%%; voiced mean %.0f%% at %.0f dBFS, peak %.0f, floor %.0f, speech %.0f",
@@ -451,8 +546,10 @@ static void rec_end(int64_t now)
                 t->n_voiced ? 100.0f * t->sum_lvl / t->n_voiced : 0.0f, t->n_voiced ? t->sum_db / t->n_voiced : -90.0f,
                 t->max_db, t->floor_db, t->speech_db);
     }
+    if (s_rec_call) { s_rec_call = false; leave_begin(now); return; }
     pal_live_off();   // "vpal: N fps"; the still folds down
-    bool sent = talk_busy() && talk_sent_samples() > 0;
+    bool sent = s_took ? s_took > 0 : talk_busy() && talk_sent_samples() > 0;
+    s_took = 0;
     if (!sent || !voices_chat_replies() || !s_wave) {
         overlay_off();
         ESP_LOGI(TAG, "record screen closed (%s)", sent ? "the answer comes on home" : "nothing sent");
@@ -462,12 +559,14 @@ static void rec_end(int64_t now)
     vc_wave_from_strip(&s_strip, s_fold_lv);
     wave_render((vpic_t *)lv_obj_get_user_data(s_wave), s_fold_lv);
     nav_chat_open_now();
+    nav_chat_mid_end();   // the video's words are back under it first: the bubble's place is worked out below
+    nav_chat_newest();   // (Tell Puffs keeps the video's card in view while you talk)
     lv_obj_t *bub = lv_obj_get_parent(s_wave);
     lv_obj_update_layout(bub);
     lv_area_t a;
     lv_obj_get_coords(bub, &a);
     s_bx = (a.x1 + a.x2 + 1) / 2.0f;
-    s_by = (a.y1 + a.y2 + 1) / 2.0f;
+    s_by = (a.y1 + a.y2 + 1) / 2.0f - nav_chat_glide_off();   // where it will rest
     if (s_by < 0 || s_by > 466 || s_bx < 0 || s_bx > 466) {   // not on screen (scrolled): where it would rest
         s_bx = 426 - (VC_WAVE_W + 2 * VC_BUB_PAD_X) / 2.0f;
         s_by = 466 - VC_CHAT_PAD_BOTTOM - VC_BUB_H / 2.0f;
@@ -499,8 +598,10 @@ static void ring_exec(void *o, int32_t v) { lv_obj_set_style_bg_opa(o, (lv_opa_t
 // same light tint, flat (no blur).
 #define VC_MIC_FROST      1
 static const ui_frost_look_t s_msg_frost = {
-    .tint = 0xC8C8CE, .tint_a = VC_MIC_FROST ? 60 : 90,   // light grey, ~23% (flat: ~35%)
-    .blur = VC_MIC_FROST ? 3 : 0, .rim_opa = 70,
+    // smoky glass (owner 20 Dec 2:34 PM, "do it", mockup messages-mic-smoky.png): the light grey was lost on a
+    // white bubble and faint on a blue one; a dark tint at ~59% reads on both
+    .tint = 0x1C1C1E, .tint_a = VC_MIC_FROST ? 150 : 170,   // dark grey, ~59% (flat: ~67%)
+    .blur = VC_MIC_FROST ? 3 : 0, .rim_opa = 89,             // rim ~35%
 };
 
 static void chat_build(void)
@@ -514,6 +615,7 @@ static void chat_build(void)
     lv_obj_set_ext_click_area(s_mic, 12);
     lv_obj_add_event_cb(s_mic, mic_cb, LV_EVENT_CLICKED, NULL);
     ui_press_add(s_mic);
+    ui_frost_press_white(s_mic);
     hide(s_mic_ring, true);
     hide(s_mic, true);
     s_chat_built = true;
@@ -598,20 +700,26 @@ static void tick(lv_timer_t *tm)
     // listening for two ticks running: a tapped answer (talk_start_text) opens and closes the mic
     // in the same breath, and must never flash the record screen
     static int seen;
-    bool raw = talk_listening() || s_asking;   // the follow-up window too, on home and in Messages (3:37 PM)
+    bool raw = talk_listening() || s_asking || s_take || (s_call && chat);   // the follow-up window too, on home and in Messages (3:37 PM)
     seen = raw ? seen + 1 : 0;
     bool listening = seen >= 2 || (raw && s_phase != VC_IDLE);
     if (listening && s_phase == VC_FOLD) fold_end(now);
-    if (listening && s_phase == VC_IDLE && s_built) rec_begin(chat, now);
+    if (s_phase == VC_LEAVE && (listening || now - s_t0 > VC_RISE_MS)) overlay_off();
+    if (s_phase == VC_RISE && !listening && now - s_t0 > VC_RISE_WAIT_MS) overlay_off();
+    if (listening && (s_phase == VC_IDLE || s_phase == VC_RISE) && s_built) rec_begin(chat, now);
     else if (!listening && s_phase == VC_REC) rec_end(now);
 
     if (s_phase == VC_REC) {
         // the start chime isn't you (owner photo, 19 Dec 11:24 AM: full-height bars from it): while a chime
         // is asked for or playing, and 150 ms after its real end (audio.c), the strip gets quiet dots
         // (12:53 PM: the RMS of each 85 ms, placed between the tracked floor and speech level, vc_strip_level)
-        vc_strip_feed_db(&s_strip, audio_chime_done(VC_CHIME_TAIL_MS) ? audio_level_dbfs() : -90.0f);
+        float puffs;
+        bool speaks = s_call && live_puffs_level(&puffs);   // in a call: Puffs' own sound while it speaks, else you
+        vc_strip_who(&s_strip, speaks);
+        vc_strip_feed_db(&s_strip, speaks ? puffs : audio_chime_done(VC_CHIME_TAIL_MS) ? audio_level_dbfs() : -90.0f);
         vc_strip_tick(&s_strip, now);
-        render_strip(now);
+        // in a call the messages move while it runs: both together were 10-11 fps (21 Dec), so it holds still for those 0.4 s
+        if (!s_call || !nav_chat_glide_off()) render_strip(now);
         pal_live_step();
         if (now - s_m_log >= 3000) {   // a long turn: a line every 3 s too (serial only)
             uint32_t n = s_renders - s_m_r0;
@@ -637,6 +745,21 @@ void voicechat_set_asking(bool asking)
     bool was = s_asking;
     s_asking = asking;
     if (asking && !was) timer_resume();
+}
+void voicechat_take(bool on, bool sent)
+{
+    s_took = on ? 0 : sent ? 1 : -1;
+    s_take = on;
+    timer_resume();
+}
+void voicechat_live(bool on)
+{
+    s_call = on;
+    timer_resume();
+    if (!on) return;
+    bsp_display_lock(-1);
+    voicechat_rise();   // up from the bottom at once; it moves with your voice as soon as Messages is there
+    bsp_display_unlock();
 }
 void voicechat_handsfree(bool armed)
 {
@@ -667,7 +790,7 @@ lv_obj_t *voicechat_wave_bubble(lv_obj_t *bubble)
     lv_obj_add_event_cb(im, wave_del_cb, LV_EVENT_DELETE, p);
     s_wave = im;
     // a spoken turn: hidden while you talk (the record screen is over it); it lands with the fold
-    if (talk_listening()) row_hide(lv_obj_get_parent(bubble));
+    if (talk_listening() || s_take) row_hide(lv_obj_get_parent(bubble));
     return im;
 }
 

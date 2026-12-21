@@ -713,6 +713,7 @@ class Faces:
     def __init__(self, folder: Path, tolerance: float = 0.5, helper: Helper | None = None):
         self.folder, self.tolerance, self.known = Path(folder).expanduser(), tolerance, None
         self.helper = helper if helper is not None and helper.ok else None
+        self.failed = False              # the last who() couldn't check, though there are faces to look for
         self.lib = None
         if self.helper is None:
             try:
@@ -755,13 +756,16 @@ class Faces:
 
     def who(self, images: list[Path]) -> list[str]:
         """Names of known people seen in any of the images (empty if none or unavailable)."""
+        self.failed = False
         if not self.available:
+            self.failed = self.folder.is_dir() and any(p.is_dir() for p in self.folder.iterdir())
             return []
         if self.helper is not None:
             try:
                 got = self.helper.call(cmd="faces", images=[str(p) for p in images], folder=str(self.folder))
             except CameraError as e:
                 log(f"faces: {e}")
+                self.failed = True
                 return []
             return [] if got.get("stranger") else list(got.get("seen") or [])
         known = self._load()
@@ -808,9 +812,10 @@ def _ask_json(**kw) -> dict:
     """One Haiku call that must answer with a JSON object. Haiku sometimes answers with no JSON at
     all (18 Dec: "Expecting value" on describe and Tell Puffs): log why, then ask once more,
     plainly. Raises if the second answer has none either (callers fall back as before)."""
-    import anthropic
-    client = anthropic.Anthropic()
+    import puffs_llm
     msgs = list(kw.pop("messages"))
+    client = puffs_llm.client(pictures=any(b.get("type") == "image" for m in msgs if isinstance(m["content"], list)
+                                           for b in m["content"]))
     # Haiku 5.5 thinks by default (adaptive), and the thinking used up max_tokens before any JSON
     # (18 Dec 1:19 PM: "stop max_tokens, 8 chars"). A label from a few frames needs none: off,
     # which Haiku 5.5 allows at its default effort. One call per alert again, and cheaper.
@@ -929,7 +934,6 @@ def describe(images: list[Path], cfg: dict, where: str, kinds: list[str],
     if not images:
         return plain
     try:
-        import anthropic
         jpeg = lambda p: {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
                                                        "data": base64.b64encode(p.read_bytes()).decode()}}
         content = []
@@ -1187,6 +1191,9 @@ class Cameras:
         dev = s.get("device") or where
         if why:
             desc = {"line": "", "detail": "", "kind": "household" if family else "", "carrier": "", "package": False, "known": ""}
+        elif self.settings["hide_family"] and self.faces.failed:   # it could be family: no picture leaves the Mac
+            log(f"{where}: the face check didn't work, so the picture stays here: the plain line")
+            desc = describe([], self.cfg, where, s["kinds"])
         elif self._may_look(dev, s["kinds"]):
             desc = describe(stills, self.cfg, where, s["kinds"], self.notes.for_claude(), named)
             self.last_desc[dev] = desc
@@ -1334,14 +1341,29 @@ class Cameras:
         with self.lock:
             return any(r["id"] == eid for r in self.recent)
 
-    def teach(self, eid: str, text: str) -> str | None:
+    def about(self, eid: str) -> str:
+        """One short line saying which camera video a turn was about, for the conversation's memory."""
+        with self.lock:
+            rec = next((dict(r) for r in self.recent if r["id"] == eid), None)
+        return f"(about the camera video \"{rec['line'][:120]}\", {rec['where'][:40]})" if rec else ""
+
+    def asking(self, eid: str) -> str:
+        """For Claude, when it answers a turn about a camera video itself: what the alert said and that they have the
+        clip in front of them (20 Dec 7:16 PM: it answered "I can't see the camera feed from here")."""
+        a = self.about(eid)
+        return a and (a[:-1] + ". They just watched that video on the keychain and are talking to you about it. That line "
+                      "is what happened in it: answer from it, and don't bring up cameras or feeds you can't see. If they "
+                      "ask for something it doesn't say, just say the video's description doesn't say.)")
+
+    def teach(self, eid: str, text: str, fix: str = "") -> str | None:
         """Tell Puffs: what you said about a camera alert. Returns the spoken reply, or None
-        when it was a question (then it's a normal ask about the alert)."""
+        when it was a question (then it's a normal ask about the alert). fix: what was said about it just
+        before, when this puts that right ("no, that was ..."): the new note replaces that one."""
         with self.lock:
             rec = next((dict(r) for r in self.recent if r["id"] == eid), None)
         if not rec or not text.strip():
             return None
-        got = self.parse(text, rec["line"], rec["where"], self.cfg)
+        got = self.parse(f"{text} (putting right what they said just before: {fix[:200]})" if fix else text, rec["line"], rec["where"], self.cfg)
         if not isinstance(got, dict):
             return None
         if got.get("forget"):
@@ -1358,6 +1380,10 @@ class Cameras:
         if not got.get("teach") or not label:
             return None
         person = bool(got.get("person"))
+        for old in [n for n in self.notes.items if fix and n.get("event") == eid and n["label"].lower() != label.lower()]:
+            self.notes.remove(old)   # misheard the first time
+            if old.get("person"):
+                self._drop_faces(old["label"], eid)
         note = {"id": "n" + hashlib.sha1(f"{eid}:{label}".encode()).hexdigest()[:10], "label": label,
                 "note": str(got.get("note") or text)[:200], "person": person, "skip": bool(got.get("skip")),
                 "event": eid, "where": rec["where"], "ts": self.now()}

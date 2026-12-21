@@ -26,7 +26,7 @@ class PwrRest(unittest.TestCase):
         m = body(MAIN, "static void screen_maybe_sleep(bool busy)")
         self.assertIn("if (s_rest_req && !busy && s_screen != SCREEN_OFF) { screen_rest_now(); return; }", m)
         r = body(MAIN, "static void screen_rest_now(void)")
-        self.assertIn("avatar_rest(2);", r)
+        self.assertIn("rest_dot();", r)
         self.assertIn("s_screen = SCREEN_OFF;", r)
         self.assertIn("if (REST_ONLY == 1 || !s_on_battery) {", r)   # on the charger the press dozes (19 Dec 9:13 AM)
 
@@ -37,7 +37,7 @@ class PwrRest(unittest.TestCase):
 
     def test_no_zs_over_the_dot(self):
         s = AV[AV.index("case MOOD_SLEEP:   // dozing"):][:300]
-        self.assertIn("if (s_rest_stage == 2) break;", s)
+        self.assertIn("if (s_rest_stage >= 2) break;", s)
 
 
 if __name__ == "__main__":

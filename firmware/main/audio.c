@@ -2,6 +2,7 @@
 // (the header, audio.h, describes how it is used)
 #include "nvs.h"
 #include "audio.h"
+#include "click_curve.h"
 #include "test.h"
 #include "wake.h"
 #include <math.h>
@@ -14,6 +15,7 @@
 #include "freertos/queue.h"
 #include "freertos/message_buffer.h"
 #include "esp_heap_caps.h"
+#include "use_log.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_codec_dev.h"
@@ -22,7 +24,7 @@
 #include "app.h"
 #include "storage.h"
 #include "wav.h"
-#if CONFIG_PUFFS_TALK_OVER
+#if CONFIG_PUFFS_TALK_OVER || CONFIG_PUFFS_LIVE_VOICE
 #include "esp_aec.h"
 #include "aec_fifo.h"
 #endif
@@ -36,6 +38,13 @@
 #define MIC_ALWAYS 1   // the wake word listens all the time
 #else
 #define MIC_ALWAYS 0
+#endif
+#ifdef CONFIG_PUFFS_AEC_BARGE_DBFS
+#define BARGE_DBFS CONFIG_PUFFS_AEC_BARGE_DBFS
+#define BARGE_MS   CONFIG_PUFFS_AEC_BARGE_MS
+#else   // (only talk-over uses them)
+#define BARGE_DBFS 0
+#define BARGE_MS   400
 #endif
 static const char *TAG = "audio";
 
@@ -96,10 +105,10 @@ bool audio_ask_voice_heard(void) { return atomic_load(&s_near_heard); }
 static volatile float s_level = -90, s_level_ch[2] = { -90, -90 };
 
 #define PTT_MAX_SAMPLES (SAMPLE_RATE * CONFIG_PUFFS_TALK_MAX_SEC_OR_30)
-#define PTT_MIN_SEC 5                 // the shortest question buffer worth taking
-#define PTT_SPARE   (64 * 1024)       // PSRAM left in the largest piece after it
-static int16_t *s_ptt;
-static volatile size_t s_ptt_cap;   // samples s_ptt holds: PTT_MAX_SAMPLES, or less when PSRAM is short
+#define PTT_SPARE   (96 * 1024)       // PSRAM left free after each piece
+static ptt_rec_t *volatile s_ptt;     // the question, in pieces (ptt_rec.h)
+static size_t s_ptt_free0, s_ptt_big0;   // PSRAM as it began
+static bool s_ptt_logged;
 static portMUX_TYPE s_ptt_mux = portMUX_INITIALIZER_UNLOCKED;
 static atomic_bool s_ptt_on;
 static atomic_int s_mic_holds;            // AUDIO_MIC_* bits
@@ -125,9 +134,40 @@ static volatile bool s_amp_on = true;
 static volatile int64_t s_spk_used_us;
 static portMUX_TYPE s_amp_mux = portMUX_INITIALIZER_UNLOCKED;
 bool audio_amp_on(void) { return s_amp_on; }
-static void spk_mute(bool mute)
+// The speaker's codec (ES8311) stays on with the amplifier off, playing silence. The green dot's naps close it
+// (audio_rest, 21 Dec: 6 %/h overnight with the chip asleep 97% of the time); the next sound, or the mics opening
+// (they share its clock), brings it back first, muted and at the volume it had.
+static bool s_codec_on = true;
+static SemaphoreHandle_t s_codec_mux;
+static volatile int64_t s_codec_used_us;   // last asked for: audio_rest leaves it alone for 5 s after
+static bool codec_wake(void)   // true if it was off
 {
     bool woke = false;
+    if (!s_spk || !s_codec_mux) return false;
+    xSemaphoreTake(s_codec_mux, portMAX_DELAY);
+    s_codec_used_us = esp_timer_get_time();
+    if (!s_codec_on) {
+        int64_t t0 = esp_timer_get_time();
+        if (esp_codec_dev_open(s_spk, &s_fs) == ESP_CODEC_DEV_OK) {
+            s_codec_on = woke = true;
+            portENTER_CRITICAL(&s_amp_mux);
+            s_amp_on = true;   // the codec's open powers the amplifier too: it goes off again after 5 s of quiet
+            s_spk_used_us = esp_timer_get_time();
+            portEXIT_CRITICAL(&s_amp_mux);
+            ESP_LOGI(TAG, "speaker codec: on in %d ms", (int)((esp_timer_get_time() - t0) / 1000));
+        } else ESP_LOGE(TAG, "speaker codec: could not reopen");
+    }
+    xSemaphoreGive(s_codec_mux);
+    return woke;
+}
+static void spk_vol(int vol)   // a closed codec takes no volume: awake first
+{
+    codec_wake();
+    esp_codec_dev_set_out_vol(s_spk, vol);
+}
+static void spk_mute(bool mute)
+{
+    bool woke = !mute && codec_wake();
     portENTER_CRITICAL(&s_amp_mux);
     s_spk_used_us = esp_timer_get_time();
     if (!mute && !s_amp_on) {
@@ -151,10 +191,21 @@ static void amp_maybe_off(bool keep)
     portEXIT_CRITICAL(&s_amp_mux);
     if (off) ESP_LOGI(TAG, "speaker amp: off (quiet 5 s)");
 }
+// Before a nap on the green dot. Only once the amplifier has gone off by itself (5 s of quiet), with the mics closed.
+void audio_rest(void)
+{
+    if (!s_spk || !s_codec_mux || !s_codec_on || s_amp_on || s_mic_is_open) return;
+    if (xSemaphoreTake(s_codec_mux, 0) != pdTRUE) return;   // waking up: not now
+    if (s_codec_on && !s_amp_on && !s_mic_is_open && esp_timer_get_time() - s_codec_used_us > AMP_IDLE_US) {
+        esp_codec_dev_close(s_spk);
+        s_codec_on = false;
+        ESP_LOGI(TAG, "speaker codec: off (green dot)");
+    }
+    xSemaphoreGive(s_codec_mux);
+}
 int audio_mic_open_ms(void) { return s_mic_open_ms; }
 static atomic_bool s_ptt_preroll;   // start the next PTT buffer with the pre-roll (hands-free asks)
 static atomic_int s_voice_run_ms;
-static volatile size_t s_ptt_n;
 
 // ---------------------------------------------------------------- public API
 
@@ -242,10 +293,8 @@ uint32_t audio_dropped_bytes(void) { return atomic_load(&s_dropped); }
 
 esp_err_t audio_init(void)
 {
-    // The question buffer is taken per question and given back after it's sent (owner's card,
-    // 13 Dec: held from boot it kept ~1.9 MB of PSRAM, and Music opening by itself left 15 KB).
-    // PSRAM in pieces (9 Dec: every ask sent 0 samples) is handled in audio_ptt_begin: a shorter
-    // buffer, down to PTT_MIN_SEC, rather than none.
+    // The question is recorded in pieces taken as you talk and given back after it's sent (ptt_rec.h; held
+    // from boot it kept ~1.9 MB of PSRAM, and Music opening by itself left 15 KB: 13 Dec).
 #if CONFIG_PUFFS_SPEAKER
     s_spk = bsp_audio_codec_speaker_init();
 #else
@@ -262,7 +311,8 @@ esp_err_t audio_init(void)
         .channel = IN_CHANNELS,
         .bits_per_sample = 16,
     };
-    s_fs = fs;   // the mics reopen with it
+    s_fs = fs;   // the mics and the speaker reopen with it
+    s_codec_mux = xSemaphoreCreateMutex();
     // Same order as Waveshare's spectrum-analyzer demo: speaker, then mic.
     if (s_spk && esp_codec_dev_open(s_spk, &fs) == ESP_CODEC_DEV_OK) {
         esp_codec_dev_set_out_vol(s_spk, 60);
@@ -291,25 +341,31 @@ void audio_ptt_begin_preroll(void)
 }
 int audio_voice_run_ms(void) { return atomic_load(&s_voice_run_ms); }
 
+// Pieces of a question come from PSRAM as you talk, as long as this much stays free for everything else
+static void *ptt_piece(size_t bytes)
+{
+    return heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= bytes + PTT_SPARE ? heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM) : NULL;
+}
+static void ptt_drop(ptt_rec_t *r)
+{
+    if (!r) return;
+    ptt_rec_drop(r, heap_caps_free);
+    heap_caps_free(r);
+}
 void audio_ptt_begin(void)
 {
+    s_ptt_free0 = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    s_ptt_big0 = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
     if (!s_ptt) {
-        size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
-        size_t cap = audio_ptt_size(PTT_MAX_SAMPLES, largest / sizeof(int16_t), PTT_SPARE / sizeof(int16_t),
-                                    (size_t)SAMPLE_RATE * PTT_MIN_SEC);
-        int16_t *b = cap ? heap_caps_malloc(cap * sizeof(int16_t), MALLOC_CAP_SPIRAM) : NULL;
-        if (b) {
-            portENTER_CRITICAL(&s_ptt_mux);
-            s_ptt = b;
-            s_ptt_cap = cap;
-            portEXIT_CRITICAL(&s_ptt_mux);
-            ESP_LOGI(TAG, "question buffer %u KB (%u s)%s", (unsigned)(cap * sizeof(int16_t) / 1024), (unsigned)(cap / SAMPLE_RATE),
-                     cap < PTT_MAX_SAMPLES ? ": PSRAM short, a shorter question" : "");
-        } else {
-            ESP_LOGE(TAG, "no question buffer: PSRAM largest block %u KB", (unsigned)(largest / 1024));
-        }
-    }
-    s_ptt_n = 0;
+        ptt_rec_t *r = heap_caps_calloc(1, sizeof(*r), MALLOC_CAP_SPIRAM);
+        if (r) ptt_rec_reset(r, PTT_MAX_SAMPLES);
+        if (r && !ptt_rec_room(r, ptt_piece)) { ptt_drop(r); r = NULL; }
+        portENTER_CRITICAL(&s_ptt_mux);
+        s_ptt = r;
+        portEXIT_CRITICAL(&s_ptt_mux);
+        if (!r) use_log("ask: no room to record (PSRAM %u KB free, largest %u KB)", (unsigned)(s_ptt_free0 / 1024), (unsigned)(s_ptt_big0 / 1024));
+    } else ptt_rec_reset(s_ptt, PTT_MAX_SAMPLES);
+    s_ptt_logged = false;
     atomic_store(&s_near_reset, true);
     atomic_store(&s_ptt_on, s_ptt != NULL);
     mic_poke();
@@ -317,28 +373,54 @@ void audio_ptt_begin(void)
 
 bool audio_ptt_ok(void) { return s_ptt != NULL; }
 
+static atomic_bool s_ptt_keep;   // audio_ptt_take is at work: an earlier ask ending leaves the buffer alone
 void audio_ptt_release(void)   // the question is sent (or dropped): its buffer goes back
 {
-    int16_t *drop = NULL;
+    if (atomic_load(&s_ptt_keep)) return;
+    ptt_rec_t *drop = NULL;
     portENTER_CRITICAL(&s_ptt_mux);
-    if (!atomic_load(&s_ptt_on)) { drop = s_ptt; s_ptt = NULL; s_ptt_cap = 0; s_ptt_n = 0; }
+    if (!atomic_load(&s_ptt_on)) { drop = s_ptt; s_ptt = NULL; }
     portEXIT_CRITICAL(&s_ptt_mux);
-    if (drop) heap_caps_free(drop);
+    ptt_drop(drop);
 }
 
-const int16_t *audio_ptt_peek(size_t *samples)
+const ptt_rec_t *audio_ptt_peek(size_t *samples)
 {
-    *samples = s_ptt_n;
-    return s_ptt;
+    const ptt_rec_t *r = s_ptt;
+    *samples = r ? atomic_load(&r->n) : 0;
+    return r;
 }
 
-const int16_t *audio_ptt_end(size_t *samples)
+void audio_ptt_end(size_t *samples)
 {
     atomic_store(&s_ptt_on, false);
     vTaskDelay(pdMS_TO_TICKS(FRAME_MS * 2));   // let the last frame land
-    *samples = s_ptt_n;
-    return s_ptt;
+    portENTER_CRITICAL(&s_ptt_mux);   // (an ask that failed can give it back meanwhile: talk.c)
+    bool there = s_ptt != NULL, full = there && s_ptt->full;
+    *samples = there ? atomic_load(&s_ptt->n) : 0;
+    portEXIT_CRITICAL(&s_ptt_mux);
+    if (!there || s_ptt_logged) return;
+    s_ptt_logged = true;   // once a question: how long, and what PSRAM had before it and has now
+    use_log("ask: %u.%u s recorded%s, PSRAM %u KB free, largest %u; at the start %u, %u", (unsigned)(*samples / SAMPLE_RATE),
+            (unsigned)(*samples * 10 / SAMPLE_RATE % 10), full ? ", CUT SHORT: no room" : "",
+            (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024),
+            (unsigned)(s_ptt_free0 / 1024), (unsigned)(s_ptt_big0 / 1024));
 }
+
+// The recording ends and changes hands as it is (no copy)
+ptt_rec_t *audio_ptt_take(size_t *samples)
+{
+    atomic_store(&s_ptt_keep, true);
+    audio_ptt_end(samples);
+    portENTER_CRITICAL(&s_ptt_mux);
+    ptt_rec_t *r = s_ptt;
+    s_ptt = NULL;
+    portEXIT_CRITICAL(&s_ptt_mux);
+    atomic_store(&s_ptt_keep, false);
+    if (!*samples) { ptt_drop(r); r = NULL; }
+    return r;
+}
+void audio_ptt_drop(ptt_rec_t *r) { ptt_drop(r); }
 
 // Incognito (owner, 10 Dec): no sound at all, the speaker stays muted; replies
 // come as text only. Saved in NVS ("incog").
@@ -363,7 +445,7 @@ void audio_set_incognito(bool on)
 }
 
 
-#if CONFIG_PUFFS_TALK_OVER
+#if CONFIG_PUFFS_TALK_OVER || CONFIG_PUFFS_LIVE_VOICE
 // Talk over the answer (owner, 16 Dec; Meta's gadget SDK has it as software AEC): while the voice
 // plays, the mics go through ESP-SR's full-duplex echo canceller with what we sent to the speaker
 // as its reference, so the voice detector hears you and not the answer. Speaking over the answer
@@ -381,6 +463,12 @@ static int s_aec_chunk;
 static int16_t *s_aec_in, *s_aec_rf, *s_aec_out, *s_clean;   // chunk accumulators and the cleaned FIFO
 static int s_acc_n, s_clean_n;
 static uint32_t s_ref_r;
+
+// Live voice (live.c): a call where both sides may talk at once. The mics stay open and every 20 ms
+// frame, with the speaker's sound taken out, goes to the call. The call plays all the time, silence
+// too, so what the canceller compares against keeps step with the speaker.
+static atomic_bool s_live;
+static void (*volatile s_live_mic)(const int16_t *mono, size_t n);
 
 static void ref_push(const int16_t *x, size_t n)   // audio_play: what the speaker is about to say
 {
@@ -451,6 +539,14 @@ static void aec_frame(int16_t *mono)
     }
 }
 #endif
+static bool live_on(void)
+{
+#if CONFIG_PUFFS_LIVE_VOICE
+    return atomic_load(&s_live);
+#else
+    return false;
+#endif
+}
 static volatile bool s_spk_held;   // audio_speaker_on(true): the voice owns the speaker
 static volatile int64_t s_spk_off_us;   // when the voice let the speaker go
 // Turn by turn (owner, 17 Dec 1:58 PM / 2:06 PM: it heard its own reply): the follow-up mic opens
@@ -464,8 +560,8 @@ void audio_speaker_on(bool on)
 {
     if (!s_spk) return;
     if (on && audio_incognito()) return;   // stays muted
-    if (on) esp_codec_dev_set_out_vol(s_spk, audio_volume());
-#if CONFIG_PUFFS_TALK_OVER
+    if (on) spk_vol(audio_volume());
+#if CONFIG_PUFFS_TALK_OVER || CONFIG_PUFFS_LIVE_VOICE
     if (on && !s_spk_held) atomic_store(&s_ref_new, true);
 #endif
     if (s_spk_held && !on) s_spk_off_us = esp_timer_get_time();
@@ -474,6 +570,21 @@ void audio_speaker_on(bool on)
     if (!on) s_spk_sample = false;
     spk_mute(!on);
 }
+#if CONFIG_PUFFS_LIVE_VOICE
+void audio_live(void (*mic)(const int16_t *mono, size_t n))
+{
+    if (mic) {
+        s_live_mic = mic;
+        atomic_store(&s_live, true);
+        mic_poke();
+        audio_speaker_on(true);
+    } else {
+        atomic_store(&s_live, false);   // the capture task gives the canceller's memory back on its next frame
+        s_live_mic = NULL;
+        audio_speaker_on(false);
+    }
+}
+#endif
 // A voice sample in Settings (17 Dec, owner: Settings went janky while one played): the speaker
 // held like an answer, but no echo canceller, since there is nothing to talk over
 void audio_speaker_sample(bool on)
@@ -557,7 +668,7 @@ void audio_play(const int16_t *samples, size_t n)
     while (n) {
         size_t k = n > 512 ? 512 : n;
         for (size_t i = 0; i < k; i++) st[2 * i] = st[2 * i + 1] = voice_gain(loudness(samples[i]));
-#if CONFIG_PUFFS_TALK_OVER
+#if CONFIG_PUFFS_TALK_OVER || CONFIG_PUFFS_LIVE_VOICE
         {
             static int16_t m[512];   // one caller (the reply's voice), off its stack
             for (size_t i = 0; i < k; i++) m[i] = st[2 * i];
@@ -755,14 +866,7 @@ static int s_chime_n[7];
 // 250 ms lead and the buzz waits for it.
 #define CLICK_LEAD_MS 250
 #define CLICK_PEAK     0.85f   // the clack's peak, share of full scale (17 Dec: was ~0.35)
-#define CLICK_DB_RANGE 24.0f   // Click volume 1% .. 100% spans -24 dB .. 0 dB (17 Dec: the lower half was inaudible)
-// Click volume (1-100) as a sample gain: even steps to the ear, the lowest quiet but there
-float audio_click_gain(int pct)
-{
-    if (pct <= 0) return 0;
-    if (pct > 100) pct = 100;
-    return powf(10.0f, -CLICK_DB_RANGE * (100 - pct) / 99.0f / 20.0f);
-}
+float audio_click_gain(int pct) { return click_curve_gain(pct); }   // Click volume as a sample gain (click_curve.h)
 #define CLICK_WARM_LEAD_MS 10
 #define CLICK_WARM_MS 30000
 static volatile int64_t s_click_warm_until;   // ms; 0 = not warm
@@ -840,9 +944,15 @@ static int s_click_vol = -1;
 int audio_click_volume(void)
 {
     if (s_click_vol < 0) {
-        uint8_t v = 100;
+        // "click_vol2" since the 20 Dec curve; until the slider is next moved, the old curve's "click_vol"
+        // is read as the position that sounds the same
+        uint8_t v = 100, old = 100;
         nvs_handle_t h;
-        if (nvs_open("puffs", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "click_vol", &v); nvs_close(h); }
+        if (nvs_open("puffs", NVS_READONLY, &h) == ESP_OK) {
+            if (nvs_get_u8(h, "click_vol2", &v) != ESP_OK && nvs_get_u8(h, "click_vol", &old) == ESP_OK)
+                v = (uint8_t)click_curve_from_old(old);
+            nvs_close(h);
+        }
         s_click_vol = v > 100 ? 100 : v;
     }
     return s_click_vol;
@@ -851,7 +961,7 @@ void audio_set_click_volume(int pct)
 {
     s_click_vol = pct < 0 ? 0 : pct > 100 ? 100 : pct;
     nvs_handle_t h;
-    if (nvs_open("puffs", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "click_vol", (uint8_t)s_click_vol); nvs_commit(h); nvs_close(h); }
+    if (nvs_open("puffs", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "click_vol2", (uint8_t)s_click_vol); nvs_commit(h); nvs_close(h); }
 }
 int audio_chime_style(void)
 {
@@ -912,7 +1022,7 @@ static void chime_task(void *arg)
         }
         if (msg == CHIME_MSG_WARM) {
             if (s_spk && !audio_incognito()) {
-                esp_codec_dev_set_out_vol(s_spk, audio_volume());
+                spk_vol(audio_volume());
                 spk_mute(false);
                 chime_silence(CLICK_LEAD_MS);   // wake it now
             }
@@ -936,7 +1046,7 @@ static void chime_task(void *arg)
         if (!n) continue;
         if (xQueuePeek(s_chime_q, &msg, 0) == pdTRUE) continue;   // another chime right behind it: play only that one
         if (IS_TICK(v) && audio_click_volume() == 0) continue;   // Click volume off
-        esp_codec_dev_set_out_vol(s_spk, audio_volume());   // ticks: Click volume goes into the samples, in dB (17 Dec)
+        spk_vol(audio_volume());   // ticks: Click volume goes into the samples, in dB (17 Dec)
         spk_mute(false);
         if (IS_TICK(v)) chime_silence(click_warm() ? CLICK_WARM_LEAD_MS : CLICK_LEAD_MS);
         if (!IS_TICK(v)) {   // the tick is no chime: it neither counts as one nor keeps the mic waiting
@@ -980,6 +1090,7 @@ bool audio_click(void) { return audio_click_at(false); }
 bool audio_click_at(bool tap)
 {
     if (!s_spk || audio_incognito() || s_spk_held || !s_chime_q) return false;
+    if (audio_click_volume() == 0) return false;   // Click volume 0 %: no sound, and the buzz doesn't wait for one
     if (esp_timer_get_time() / 1000 < s_chime_play_at + 800 || uxQueueMessagesWaiting(s_chime_q)) return false;
     int msg = tap ? CHIME_TAP : CHIME_CLICK;
     if (s_click_warm_until) s_click_warm_until = esp_timer_get_time() / 1000 + CLICK_WARM_MS;
@@ -987,7 +1098,7 @@ bool audio_click_at(bool tap)
 }
 void audio_click_warm(void)
 {
-    if (!s_spk || audio_incognito() || !s_chime_q) return;
+    if (!s_spk || audio_incognito() || !s_chime_q || audio_click_volume() == 0) return;
     bool was = click_warm();
     s_click_warm_until = esp_timer_get_time() / 1000 + CLICK_WARM_MS;
     int msg = CHIME_MSG_WARM;
@@ -1150,7 +1261,7 @@ static void capture_task(void *arg)
         // again for an ask, a note, a follow-up window, the voice playing, or a hold.
         bool want = atomic_load(&s_ptt_on) || atomic_load(&s_session) != SESS_NONE ||
                     atomic_load(&s_req_toggle_note) || atomic_load(&s_ambient_enabled) ||
-                    atomic_load(&s_mic_holds) || (TALK_OVER_ON && s_spk_held) || MIC_ALWAYS;
+                    atomic_load(&s_mic_holds) || (TALK_OVER_ON && s_spk_held) || MIC_ALWAYS || live_on();
         if (!want) {
             if (s_mic_is_open) {
                 esp_codec_dev_close(s_mic);
@@ -1165,6 +1276,7 @@ static void capture_task(void *arg)
         }
         if (!s_mic_is_open) {
             int64_t t0 = esp_timer_get_time();
+            codec_wake();
             if (esp_codec_dev_open(s_mic, &s_fs) != ESP_CODEC_DEV_OK) {
                 ESP_LOGE(TAG, "mic: could not reopen");
                 vTaskDelay(pdMS_TO_TICKS(100));
@@ -1210,12 +1322,14 @@ static void capture_task(void *arg)
             sq0 += (double)l * l;
             sq1 += (double)r * r;
         }
-#if CONFIG_PUFFS_TALK_OVER
+#if CONFIG_PUFFS_TALK_OVER || CONFIG_PUFFS_LIVE_VOICE
         // the voice is playing: hear past it (the canceller opens with the answer, closes after)
         static int barge_ms, raw_n, clean_n;
         static double raw_e, clean_e;
-        bool fresh = s_spk_held && !s_spk_sample && !s_aec;
-        if (s_spk_held && !s_spk_sample && (s_aec || aec_open())) {   // not for a voice sample
+        bool live = live_on();
+        bool over = live || (TALK_OVER_ON && s_spk_held && !s_spk_sample);
+        bool fresh = over && !s_aec;
+        if (over && (s_aec || aec_open())) {   // not for a voice sample
             if (fresh) barge_ms = -800;   // the canceller's first ~0.8 s is it learning the room: never a barge
             double rq = sq, cq = 0;
             aec_frame(mono);
@@ -1223,8 +1337,8 @@ static void capture_task(void *arg)
             sq = cq;
             raw_e += rq; clean_e += cq; raw_n++; clean_n++;
             float lc = dbfs(cq, FRAME_SAMPLES);
-            barge_ms = lc > (float)CONFIG_PUFFS_AEC_BARGE_DBFS ? barge_ms + FRAME_MS : (barge_ms > FRAME_MS ? barge_ms - FRAME_MS : 0);
-            if (barge_ms >= CONFIG_PUFFS_AEC_BARGE_MS) {
+            barge_ms = lc > (float)BARGE_DBFS ? barge_ms + FRAME_MS : (barge_ms > FRAME_MS ? barge_ms - FRAME_MS : 0);
+            if (TALK_OVER_ON && !live && barge_ms >= BARGE_MS) {   // (in a live call OpenAI decides who has the floor)
                 barge_ms = -100000;   // once per answer
                 ESP_LOGI(TAG, "you talked over the answer (%.0f dBFS after echo removal): interrupting", lc);
                 app_post(EV_VOICE_BARGE, 0);
@@ -1235,6 +1349,12 @@ static void capture_task(void *arg)
                                 dbfs(raw_e, raw_n * FRAME_SAMPLES), dbfs(clean_e, clean_n * FRAME_SAMPLES), raw_n);
             raw_e = clean_e = 0; raw_n = clean_n = 0; barge_ms = 0;
             aec_close();
+        }
+        if (live) {
+            // no canceller (out of memory): what the speaker says would come straight back, so nothing is sent
+            if (!s_aec) memset(mono, 0, FRAME_SAMPLES * sizeof(int16_t));
+            void (*mic)(const int16_t *, size_t) = s_live_mic;
+            if (mic) mic(mono, FRAME_SAMPLES);
         }
 #endif
         float level = dbfs(sq, FRAME_SAMPLES);
@@ -1322,17 +1442,15 @@ static void capture_task(void *arg)
         wake_feed(mono, FRAME_SAMPLES);   // no-op unless shelf mode is listening
 
         // --- push-to-talk question for Claude
-        if (atomic_load(&s_ptt_on) && atomic_exchange(&s_ptt_preroll, false) && s_ptt_n == 0 && PREROLL_SAMPLES) {
+        ptt_rec_t *q = atomic_load(&s_ptt_on) ? s_ptt : NULL;
+        if (q && atomic_exchange(&s_ptt_preroll, false) && atomic_load(&q->n) == 0 && PREROLL_SAMPLES) {
             // the words that started it are already behind us: the ring's last ~PREROLL ms go first
-            size_t n = s_preroll_fill < s_ptt_cap ? s_preroll_fill : s_ptt_cap;
-            size_t start = (s_preroll_pos + PREROLL_SAMPLES - n) % PREROLL_SAMPLES;
-            for (size_t i = 0; i < n; i++) s_ptt[i] = s_preroll[(start + i) % PREROLL_SAMPLES];
-            s_ptt_n = n;
+            size_t n = s_preroll_fill, start = (s_preroll_pos + PREROLL_SAMPLES - n) % PREROLL_SAMPLES;
+            size_t a = n < PREROLL_SAMPLES - start ? n : PREROLL_SAMPLES - start;
+            ptt_rec_put(q, s_preroll + start, a, ptt_piece);
+            ptt_rec_put(q, s_preroll, n - a, ptt_piece);
         }
-        if (atomic_load(&s_ptt_on) && s_ptt_n + FRAME_SAMPLES <= s_ptt_cap) {
-            memcpy(s_ptt + s_ptt_n, mono, FRAME_SAMPLES * sizeof(int16_t));
-            s_ptt_n += FRAME_SAMPLES;
-        }
+        if (q) ptt_rec_put(q, mono, FRAME_SAMPLES, ptt_piece);
     }
 }
 

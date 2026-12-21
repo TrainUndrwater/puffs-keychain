@@ -2,6 +2,21 @@
 
 Each GitHub release in plain words, newest first. The test build on the keychain is always ahead of this list; see the branch diagram for what's coming next.
 
+## 21 Dec 2026: talk live with GPT, or stay with Claude
+
+- **Live voice:** choose GPT in Settings > Voice and a press starts a live call. Puffs listens the whole time, so there's no send button. Pause and your words float up as a message, talk over it to cut in, and tap the blue button to hang up. It needs your own OpenAI API key.
+- **One switch:** Mac + Claude or GPT, on Puffs, in the Mac app, or by saying "switch to GPT". It changes who answers, sorts mail and describes camera alerts. Summaries of recordings stay on Claude. Camera pictures go to GPT only if you allow it.
+- **What goes where:** with Mac + Claude, your voice becomes text on your Mac and only text goes to Claude. With GPT, live sound goes to OpenAI during a call. With either one, what a question needs from your notes, mail or cameras goes to the model you chose.
+- **Limits:** Claude and GPT each stop at their own monthly limit, $5 and $15 unless you change them.
+- **Voice settings:** pick between the Mac's voices and GPT's, and tap a GPT voice to hear it say hello.
+- **Battery overnight:** on battery, the screen turns off from 10:30 PM to 7 AM, and Puffs checks in with the Mac once an hour. The speaker's chip is now off during the green dot too.
+- **Questions:** record again while Puffs is still working, and it answers in order. Long questions are saved in pieces as you talk, so they aren't cut off when memory is tight.
+- **Messages and Alerts:** they slide up on the same curve as your voice message, open sooner, and have one grab bar.
+- **Cameras:** clips really play now (they ran at under 2 frames a second), Tell Puffs on a video moves it into Messages, and Today and Settings slide side by side.
+- **Music:** album covers load sooner.
+- **Feel:** every button tap buzzes, plugging in purrs, and Click volume has more room at the quiet end.
+- **Fixed:** a memory leak of about 13 KB an hour while resting on the charger.
+
 ## 20 Dec 2026: smoother Alerts, green-dot naps
 
 - **Alerts:** scrolling is much smoother: about 27–30 fps, up from 17. The cards are solid, each alert's words are drawn once instead of every frame, and the list is kept as it is when nothing on it changed.

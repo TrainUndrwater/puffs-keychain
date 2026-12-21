@@ -139,7 +139,7 @@ class DrawerPill(unittest.TestCase):
 
     def test_full_screen_scrollers(self):
         n = (FW / "nav.c").read_text()
-        self.assertIn("lv_obj_set_size(s_apps_grid, 466, 466);", n)
+        self.assertIn("lv_obj_set_size(s_apps_grid, 466, 466 - APPS_CLIP);", n)
         self.assertIn("#define CHAT_LIST_H  466", n)
 
 

@@ -24,16 +24,16 @@ static const struct { const char *cmd; int wait; } STEPS[] = {
     { "m1500:home", 2000 },
     { "m1500:settings", 2000 },
     { "m1500:stroke 110 380 110 100 300", 2000 },               // Settings scroll
-    { "m1500:stroke 233 460 233 120 260", 2200 },               // edge close
+    { "m1500:stroke 233 460 233 120 260", 2200 },               // (was the edge close: now a Settings scroll)
     { "m1500:haptics", 2000 },
     { "m1500:stroke 110 380 110 100 300", 2000 },               // Haptics scroll
     { "m1500:home", 2000 },
     { "m1500:stroke 233 8 233 420 320", 2200 },                 // Alerts pull
     { "m1500:stroke 110 300 110 120 260", 2000 },               // Alerts scroll
     { "m1500:stroke 233 460 233 60 260", 2200 },                // Alerts close
-    { "m1500:chat", 2200 },                                     // Messages
+    { "m1500:chat", 2200 },                                     // Messages (open: split too)
     { "m1500:stroke 110 140 110 390 300", 2000 },               // Messages scroll
-    { "m1500:home", 2000 },
+    { "m1500:stroke 110 40 110 430 300", 2200 },                // Messages close: a pull from the top band (split)
     // Messages scroll with each part off in turn (20 Dec): what a scroll frame spends its time on; all back after
     { "m1500:chat", 2200 },
     { "m1500:stroke 110 390 110 140 300", 2000 },               // down: the baseline this time
@@ -81,7 +81,8 @@ static void st_task(void *arg)
     for (size_t i = 0; i < sizeof(STEPS) / sizeof(STEPS[0]) && !aborted; i++) {
         // each stroke's render split too (20 Dec: draw vs the panel's SPI wait, per scroll): a "<cmd>: N fps ...
         // render R ms: draw D, flush wait W" line. A measure the step starts itself (the Alerts pull) takes over.
-        bool split = strstr(STEPS[i].cmd, "stroke ") != NULL;
+        // and Messages' open (20 Dec: real use opened at 18-23 fps, closed at 38-39)
+        bool split = strstr(STEPS[i].cmd, "stroke ") != NULL || !strcmp(STEPS[i].cmd, "m1500:chat");
         if (split) { bsp_display_lock(-1); ui_meas_begin(STEPS[i].cmd); bsp_display_unlock(); }
         if (!nav_show(STEPS[i].cmd)) use_log("st %.40s: refused", STEPS[i].cmd);
         // a real finger stops it at once (coordinator, 19 Dec 4:18 PM: never fight the person holding it)
@@ -110,7 +111,7 @@ static void st_task(void *arg)
         use_log("st end: internal low %u KB, internal block min %u KB, PSRAM block min %u KB",
                 (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024), ilow, plow);
     s_running = false;
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);   // (vTaskDelete never gives a WithCaps task back)
 }
 
 void screen_pass_poll(void)

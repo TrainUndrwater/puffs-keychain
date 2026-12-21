@@ -1,6 +1,7 @@
 // Voice chat (beta): the strip's and the fold's maths and pixels (voicechat_logic.h). No LVGL, no
 // ESP-IDF: the host tests compile this file as it is.
 #include "voicechat_logic.h"
+#include "ui_motion_curve.h"
 #include <math.h>
 #include <string.h>
 
@@ -19,6 +20,22 @@ void vc_strip_reset(vc_strip_t *s, int64_t now_ms)
     s->n = s->n_voiced = s->n_hi = s->n_dot = 0;
     s->sum_lvl = s->sum_db = 0;
     s->max_db = -90.0f;
+    s->who = 0;
+    s->other_floor = -60.0f;
+    s->other_speech = -24.0f;
+}
+
+void vc_strip_who(vc_strip_t *s, int who)
+{
+    if (s->who == who) return;
+    float f = s->floor_db, v = s->speech_db;
+    s->floor_db = s->other_floor;
+    s->speech_db = s->other_speech;
+    s->other_floor = f;
+    s->other_speech = v;
+    s->who = (uint8_t)who;
+    s->pow_sum = 0;                      // half a window of the other one isn't part of this
+    s->pow_n = 0;
 }
 
 void vc_strip_feed_db(vc_strip_t *s, float dbfs)
@@ -116,8 +133,7 @@ float vc_pill_alpha(float x, float level01)
 
 float vc_ease(float t)
 {
-    t = clampf(t, 0, 1);
-    return t < 0.5f ? 4 * t * t * t : 1 - powf(-2 * t + 2, 3) / 2;
+    return ui_motion_ease(t);   // the shared curve
 }
 
 void vc_fold_at(float e, float bx, float by, vc_fold_t *f)

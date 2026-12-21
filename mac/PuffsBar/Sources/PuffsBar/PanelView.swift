@@ -19,6 +19,10 @@ struct PanelView: View {
             if let err = bridge.lastError {
                 Text(err).font(.caption).foregroundStyle(.red)
             }
+            if let m = bridge.health?.model, m.now != "other" {
+                section("Runs on")
+                model(m)
+            }
             section("Features")
             features
             section("Voice")
@@ -68,6 +72,20 @@ struct PanelView: View {
             }
         }
         .disabled(bridge.busy)
+    }
+
+    private func model(_ m: Bridge.Model) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker("", selection: Binding(get: { m.now }, set: { bridge.useModel($0) })) {
+                Text("Claude").tag("claude")
+                Text("GPT").tag("gpt")
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            .disabled(!m.gpt_ready && m.now == "claude")
+            Text(m.now == "gpt" ? "Camera pictures and recording summaries stay with Claude"
+                 : m.gpt_ready ? "Talking, mail sorting, watches and Mac jobs" : "GPT isn't set up on this Mac yet")
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     private func section(_ title: String) -> some View {

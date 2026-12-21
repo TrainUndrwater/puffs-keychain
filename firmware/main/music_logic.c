@@ -4,7 +4,7 @@
 #include <string.h>
 
 #define PAGE_W 466
-#define PAGES  5   // Home, Now playing, Controls, Speakers, Recent (16 Dec: Home on the left)
+#define PAGES  4   // Now playing, Controls, Speakers, Recent (20 Dec: the Home page went)
 
 int music_page_after(float rest, int start_page)
 {
@@ -205,17 +205,27 @@ void music_band_tile(uint32_t left, uint32_t right, uint32_t bot, uint16_t *dst,
             if (t > 1024) t = 1024;
             f = (int)((int64_t)t * t * (3 * 1024 - 2 * t) / (1024LL * 1024));
         }
+        // along a row each colour is a straight line in t (0..256 across): its start and slope are worked out once a
+        // row, not once a pixel (20 Dec: Alerts spent ~52 ms on nearly every open before anything moved)
+        int c0[3], c1[3];
+        for (int k = 0; k < 3; k++) {
+            int sh = 16 - 8 * k;
+            c0[k] = ch(left, sh) * 256 * (1024 - f) + ch(bot, sh) * 256 * f;
+            c1[k] = (ch(right, sh) - ch(left, sh)) * (1024 - f);
+        }
+        const uint8_t *by = BAYER4[(band_y + r) & 3];   // 0..15 sixteenths of a step, as >> truncates
+        uint16_t *o = dst + r * w;
+        int t = 0, e = 0;   // t = x * 256 / (w - 1), stepped: no division
         for (int x = 0; x < w; x++) {
-            int t = w > 1 ? x * 256 / (w - 1) : 0;
-            int c[3];
-            for (int k = 0; k < 3; k++) {
-                int sh = 16 - 8 * k;
-                int base = ch(left, sh) * 256 + (ch(right, sh) - ch(left, sh)) * t;   // x 256
-                c[k] = (base * (1024 - f) + ch(bot, sh) * 256 * f) / (1024 * 256 / 16);   // x 16
-            }
-            int d = BAYER4[(band_y + r) & 3][x & 3];   // 0..15 sixteenths of a step, as >> truncates
-            int rr = clamp8((c[0] + d * 8) / 16), gg = clamp8((c[1] + d * 4) / 16), bb = clamp8((c[2] + d * 8) / 16);
-            dst[r * w + x] = (uint16_t)(((rr >> 3) << 11) | ((gg >> 2) << 5) | (bb >> 3));
+            int d = by[x & 3];
+            int rr = ((c0[0] + c1[0] * t) >> 14) + d * 8;   // x 16 (never below 0: between two colours)
+            int gg = ((c0[1] + c1[1] * t) >> 14) + d * 4;
+            int bb = ((c0[2] + c1[2] * t) >> 14) + d * 8;
+            if (rr > 4095) rr = 4095;
+            if (gg > 4095) gg = 4095;
+            if (bb > 4095) bb = 4095;
+            o[x] = (uint16_t)(((rr >> 7) << 11) | ((gg >> 6) << 5) | (bb >> 7));
+            for (e += 256; w > 1 && e >= w - 1; e -= w - 1) t++;
         }
     }
 }
@@ -317,4 +327,29 @@ int music_progress_px(long long pos_ms, long long dur_ms, int w)
     if (dur_ms <= 0 || w <= 0 || pos_ms <= 0) return 0;
     if (pos_ms >= dur_ms) return w;
     return (int)(pos_ms * w / dur_ms);
+}
+
+void music_ring_put(music_ring_t *r, uint32_t key, int n, const uint8_t *d, int len)
+{
+    if (!r->buf || len <= 0 || len > r->cap / 2) return;
+    if (r->head + len > r->cap) r->head = 0;
+    int a = r->head, b = a + len;
+    for (int i = 0; i < MUSIC_RING_ENTS; i++) {   // what these bytes overwrite, and an older copy
+        if (!r->e[i].len) continue;
+        if ((r->e[i].at < b && r->e[i].at + r->e[i].len > a) || (r->e[i].key == key && r->e[i].n == n)) r->e[i].len = 0;
+    }
+    memcpy(r->buf + a, d, (size_t)len);
+    r->e[r->next].key = key;
+    r->e[r->next].n = n;
+    r->e[r->next].at = a;
+    r->e[r->next].len = len;
+    r->next = (r->next + 1) % MUSIC_RING_ENTS;
+    r->head = b;
+}
+
+const uint8_t *music_ring_get(const music_ring_t *r, uint32_t key, int n, int *len)
+{
+    for (int i = 0; i < MUSIC_RING_ENTS; i++)
+        if (r->e[i].len && r->e[i].key == key && r->e[i].n == n) { *len = r->e[i].len; return r->buf + r->e[i].at; }
+    return NULL;
 }

@@ -20,6 +20,7 @@ extern const lv_image_dsc_t icon_bell_slash_20;
 #define STRIP_Y     14
 #define STRIP_H     26
 _Static_assert(STRIP_Y + STRIP_H == UI_STATUS_BOTTOM, "ui_status.h UI_STATUS_BOTTOM");
+
 #define C_ORANGE    0xFF9F0A
 #define C_WHITE     0xFFFFFF
 #define C_GREY      0x636366
@@ -51,10 +52,11 @@ static int s_d_min = -2;   // the minute drawn (-1: clock not set)
 #define PILL_H      30
 #define PILL_PADX   14
 #define PILL_TINT_A 179   // ~70%: flat semi-transparent grey (owner, 19 Dec 1:11 PM: no bevel, no glass)
-// On home it goes bare, 5 px higher: the icons and text only, no grey (owner, 19 Dec 3:57 PM: "visual
-// clutter"); every other screen keeps the grey. So the grey is its own rounded box under the picture
-// (s_pill_bg), shown or not, and the picture is made once for both (no remake on a change of screen).
-#define PILL_HOME_UP 5
+// On home it goes bare: the icons and text only, no grey (owner, 19 Dec 3:57 PM: "visual clutter"); every
+// other screen keeps the grey. So the grey is its own rounded box under the picture (s_pill_bg), shown or not,
+// and the picture is made once for both (no remake on a change of screen). One place on every screen (owner
+// 20 Dec 1:49 PM: dragging the drawer up, home's pill sat higher than the app's and jumped; it was 5 px up on home)
+_Static_assert(PILL_Y + PILL_H == UI_PILL_BOTTOM, "ui_status.h UI_PILL_BOTTOM");
 static lv_obj_t *s_pill, *s_park, *s_pill_bg;
 static volatile bool s_w_home;
 static int s_d_home = -1, s_pill_w;
@@ -186,7 +188,7 @@ static void pill_apply(bool pm, ui_status_batt_t b, bool sil, int hold)
     }
     bool on = pm && hold == 0 && s_pill_buf && (n > 0 || b.known || sil), home = s_w_home;
     if (s_pill_buf && (int)home != s_d_home) {
-        int pw = s_pill_w + 2 * GL_PAD, y = PILL_Y - (home ? PILL_HOME_UP : 0);
+        int pw = s_pill_w + 2 * GL_PAD, y = PILL_Y;   // the same on home and in every app: no jump as a sheet comes
         lv_obj_set_pos(s_pill, (466 - pw) / 2, y - GL_PAD);
         lv_obj_set_size(s_pill_bg, s_pill_w, PILL_H);
         lv_obj_set_pos(s_pill_bg, (466 - s_pill_w) / 2, y);

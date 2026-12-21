@@ -126,7 +126,8 @@ class PostingModel(unittest.TestCase):
     def test_model_matches_source(self):
         p = body(WATCH, "static void post_alerts(void)")
         self.assertIn("if (!strcmp(s_d.items[i].id, s_open_alert))", p)
-        self.assertIn("if (!*id) { s_open_alert[0] = 0; return; }", p)
+        gone = p[p.index("if (!*id) {"):]
+        self.assertIn("s_open_alert[0] = 0;\n        return;", gone[:gone.index("\n    }\n")])
         self.assertIn('else if (cam ? !nav_chat_camera(id, title, sub, when, true) : !nav_chat_alert3(id, q, no, yes, "Ask")) return;', p)   # refused: still pending
         self.assertLess(p.index("nav_chat_alert3("), p.index("s_open_alert[0] = 0;\n    mark_posted(id);"))
 

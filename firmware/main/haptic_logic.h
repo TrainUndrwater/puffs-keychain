@@ -117,9 +117,22 @@ typedef struct {
 
 const haptic_pattern_t *haptic_pattern(int id);   // NULL if out of range
 int haptic_find(const char *name);                // -1 if unknown
-// Whether a tap's Click may play (16 Dec 10:21 PM): never in the Haptics app (the row plays its own
-// pattern), never while a buzz is playing or queued (it would cut it short), once per 80 ms
-int haptic_tap_ok(int lab_showing, int busy, long long now_us, long long last_us);
+// Whether a tap's buzz may play (16 Dec 10:21 PM): never while a buzz is playing or queued (it would cut
+// it short), once per 80 ms. In the Haptics app too (20 Dec 7:01 PM: all button taps): what plays a
+// pattern of its own there is marked UI_PRESS_OWN_HAPTIC
+int haptic_tap_ok(int busy, long long now_us, long long last_us);
+// Does this haptic_click play the tap buzz (20 Dec)? Only the every-tap click ("tap"); detents, ticks
+// and text ticks stay Selection
+int haptic_click_is_buzz(const char *as);
+// The quick ones (every tap, a slider's detents, text ticks, the click): up to dozens a second, so they never write to
+// the SD card. battery.log's minute tick counts them (20 Dec: each tap's buzz wrote a line, the motor busy meanwhile)
+int haptic_quick(const char *name);
+// Did a buzz go wrong? 0 no, 'c' cut short by a newer one, 'f' the chip's fault bits, 's' over 20 ms longer than asked
+int haptic_buzz_odd(int done, int n, int want_ms, int took_ms, int fault);
+// One tap, one buzz (owner, 20 Dec 1:49 PM: Messages taps felt hard and long, then short): for
+// HAPTIC_TAP_QUIET_US after a tap's buzz no other buzz starts (a mic tap's equalizer Thinking, a text tick)
+#define HAPTIC_TAP_QUIET_US 300000
+int haptic_quiet_after_tap(long long now_us, long long tap_us);
 int haptic_pattern_ms(const haptic_pattern_t *p);
 // 0 if the pattern is safe to play, or a short reason
 const char *haptic_pattern_check(const haptic_pattern_t *p);
@@ -134,6 +147,9 @@ size_t haptic_pin_candidates(haptic_pins_t *out, size_t max);
 
 // fault bits in IRQ_EVENT1 worth reporting (over-current, actuator, warning, sequence)
 #define DA_FAULT_MASK 0xF0
+// ...and those that mean something broke: E_WARNING alone is the drive held at the motor's rated ceiling, which every
+// tap at strength 100 does (20 Dec 9:07 PM: 5 of 6 good taps were logged as faults)
+#define DA_BROKEN_MASK (DA_FAULT_MASK & ~DA_E_WARNING)
 
 // the boot probe (17 Dec 8:20 AM): tries, the wait between them, the clocks that free a stuck bus
 #define HAPTIC_PROBE_TRIES 3

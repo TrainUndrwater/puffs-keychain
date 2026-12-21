@@ -82,4 +82,4 @@ class VoicePage(unittest.TestCase):
     def test_old_switch_key_is_never_read(self):
         v = open(os.path.join(os.path.dirname(NAV), "voices.c")).read()
         self.assertNotIn("chatrep2", v)   # a saved value from the old switch just sits unused in NVS
-        self.assertNotIn('#include "nvs.h"', v)
+        self.assertEqual(set(re.findall(r'nvs_[gs]et_\w+\([mn], "(\w+)"', v)), {"gptvoice", "gptmoved"})   # the GPT switch is all it keeps

@@ -116,9 +116,9 @@ size_t haptic_pin_candidates(haptic_pins_t *out, size_t max)
     return n;
 }
 
-int haptic_tap_ok(int lab_showing, int busy, long long now_us, long long last_us)
+int haptic_tap_ok(int busy, long long now_us, long long last_us)
 {
-    return !lab_showing && !busy && now_us - last_us >= 80000;
+    return !busy && now_us - last_us >= 80000;
 }
 
 int da_vdd_mv(uint8_t h, uint8_t l)
@@ -132,4 +132,26 @@ int da_imp_mohm(uint8_t h, uint8_t l)
     int raw = h * 4 + (l & 3);                   // 5.7.3: 62.5 mOhm a step
     if (raw == 0) return -1;                     // never measured
     return raw * 625 / 10;
+}
+
+int haptic_click_is_buzz(const char *as)
+{
+    return as && !strcmp(as, "tap");
+}
+
+int haptic_quick(const char *name)
+{
+    static const char *const Q[] = { "tap", "detent", "text", "micro", "UI (every tap)" };   // (the last: HL_CLICK)
+    for (unsigned i = 0; name && i < sizeof(Q) / sizeof(Q[0]); i++) if (!strcmp(name, Q[i])) return 1;
+    return 0;
+}
+
+int haptic_buzz_odd(int done, int n, int want_ms, int took_ms, int fault)
+{
+    return fault ? 'f' : done < n ? 'c' : took_ms > want_ms + 20 ? 's' : 0;
+}
+
+int haptic_quiet_after_tap(long long now_us, long long tap_us)
+{
+    return tap_us > 0 && now_us - tap_us < HAPTIC_TAP_QUIET_US;
 }

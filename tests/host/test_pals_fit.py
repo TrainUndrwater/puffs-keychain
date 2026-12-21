@@ -50,7 +50,6 @@ class PalsFit(unittest.TestCase):
         h = line_height("inter_semibold_20")
         w = 120   # "Current pal" / "Tap to pick" in SemiBold 20, generous
         self.assertTrue(inside_circle(233 - w / 2, 233 + w / 2, hint_y + h / 2))   # its bottom corners
-        self.assertTrue(inside_circle(233 - 45, 233 + 45, 460))                    # the 90 px grabber
         dots_y = define(self.nav, "PAL_DOTS_Y")
         self.assertTrue(inside_circle(233 - 80, 233 + 80, dots_y + 5))
 

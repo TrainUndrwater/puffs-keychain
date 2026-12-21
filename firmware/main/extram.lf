@@ -14,3 +14,12 @@ entries:
     mac_status (extram_bss)
     sprites (extram_bss)
     mww (extram_bss)
+
+# The live call's certificate and key as text (two plain 2 KB buffers, no interrupt or DMA)
+[mapping:puffs_peer_extram]
+archive: libespressif__esp_peer.a
+entries:
+    if PUFFS_LIVE_VOICE = y:
+        dtls_srtp (extram_bss)
+    else:
+        * (default)

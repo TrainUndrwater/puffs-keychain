@@ -10,7 +10,7 @@ class FlushWaitSplit(unittest.TestCase):
     def test(self):
         self.assertIn("LV_EVENT_FLUSH_WAIT_START", M)
         self.assertIn("LV_EVENT_FLUSH_WAIT_FINISH", M)
-        self.assertIn("render %d ms: draw %d, flush wait %d)", M)
+        self.assertIn("render %d ms: draw %d, flush wait %d)", M)   # and the redraw size (20 Dec)
         self.assertIn("s_wait_us = s_render_us = 0;", M)
 
 

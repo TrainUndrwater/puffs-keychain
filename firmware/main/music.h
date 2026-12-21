@@ -36,3 +36,4 @@ bool music_doze(void);   // the screen dims: with Sonos playing, back to Now pla
 // Another app is opening: the art Music kept goes back to PSRAM (Pals needs the room).
 void music_drop_pictures(void);
 bool music_perf_show(const char *what);   // "musicpage N", "musicvol 1|0" (perf runs; display lock held)
+void music_left_by_hand(void);   // a pull down took Music away: the pal is home till new music plays

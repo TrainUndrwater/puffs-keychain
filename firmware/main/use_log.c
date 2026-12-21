@@ -4,7 +4,7 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 
-#define N 4
+#define N 8   // a live call ends with three lines at once
 #define W 112
 static char s_line[N][W];
 static int s_head, s_count;

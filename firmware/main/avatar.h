@@ -17,7 +17,7 @@ lv_obj_t *avatar_sprite_obj(void);   // the pal's picture on home (Voice chat be
 void avatar_cover(bool covered);   // a panel covers home: hide the fox
 void avatar_face(bool on);         // the Watch home screen is up over the pal: hide it, hold its frames
 void avatar_put_above_pal(lv_obj_t *o);   // o (a child of home) just over the pal, under its effects
-void avatar_rest(int stage);       // battery rest, display lock held: 0 normal, 1 only the z's, 2 only the green dot
+void avatar_rest(int stage);       // battery rest, display lock held: 0 normal, 1 only the z's, 2 only the green dot, 3 all black (overnight)
 int avatar_rest_stage(void);
 // The pal's current frame, blurred and darkened, as a side x side RGB565
 // picture of the whole screen (the chat's backdrop). False when there is no

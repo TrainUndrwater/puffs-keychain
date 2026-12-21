@@ -33,13 +33,17 @@ class Font28Test(unittest.TestCase):
         self.assertIn("#define APP_LABEL_FONT (&inter_regular_28)", self.nav)
         tiles = re.findall(r'icon_tile\(TILE_\w+, APPS_COL\((\d)\), APPS_ROW\((\d)\)[^"]+"([^"]+)"\)', self.nav)
         self.assertIn("Settings", [t[2] for t in tiles])   # (Watching, the longest, went 18 Dec 8:14 PM)
+        f26 = font("inter_regular_26")   # Characters alone: Regular 26, 1 px tighter (20 Dec)
+        self.assertIn("lv_obj_set_style_text_font(l, &inter_regular_26, 0);", tile)
+        self.assertIn("lv_obj_set_style_text_letter_space(l, -1, 0);", tile)
+        w = lambda s: width(f26, s) - (len(s) - 1) if s == "Characters" else width(self.f, s)
         rows = {}
         for c, r, n in tiles:
             rows.setdefault(r, []).append((int(c), n))
         for r, row in rows.items():   # columns 124 px apart: neighbours' names keep an 8 px gap
             row.sort()
             for (c1, a), (c2, b) in zip(row, row[1:]):
-                self.assertLessEqual(width(self.f, a) / 2 + width(self.f, b) / 2 + 8, 124 * (c2 - c1), (a, b))
+                self.assertLessEqual(w(a) / 2 + w(b) / 2 + 8, 124 * (c2 - c1), (a, b))
 
     def test_incognito_pill(self):
         self.assertIn('label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Silent")', self.nav)

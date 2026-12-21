@@ -15,6 +15,10 @@ class ResetCause(unittest.TestCase):
         self.assertIn("esp_reset_reason()", fn)
         self.assertIn("esp_core_dump_get_summary(sum)", fn)
         self.assertIn("batlog(b);", fn)
+        # the stored crash in full: cause, address, frames past the first four (20 Dec 13:09 panics stopped in LVGL)
+        self.assertIn('"crash detail: cause %lu vaddr 0x%08lx%s bt"', fn)
+        self.assertIn("i < 16", fn)
+        self.assertIn("batlog(d);", fn)
         self.assertNotIn("ESP_LOG", fn)   # nothing to serial
         for n in ("panic", "int_wdt", "task_wdt", "wdt", "brownout", "sw", "poweron", "usb", "deepsleep"):
             self.assertIn(f'return "{n}";', MAIN)
