@@ -283,14 +283,6 @@ def page(shots_dir) -> str:
              '<p><b>Recently played.</b> Tap to start it again on the same speakers. Apple Music &amp; Spotify, side by side.</p>'
              '<p><b>Or just ask.</b> “Play Debussy in the kitchen.”</p></div></div>')
 
-    design = "".join([
-        tile(screen(sharp("v2-face"), "The home screen"),
-             "<b>The home screen.</b> A big clock behind your character, a mic to talk and a Sonos button below, and one pill on top for alerts and battery."),
-        tile(screen(sharp("v2-drawer"), "The app drawer"),
-             "<b>The app drawer.</b> Round icons, Sonos, Cameras and Guide. Settings starts with Appearance and Sound &amp; voice."),
-        tile(big("10%", "deep sleep"),
-             "<b>Rests when you do.</b> Z’s when you put it down, then a green dot on battery. Below 10% it sleeps deeply until you charge it."),
-    ])
     battery_big = BATTERY_ESTIMATE   # the short number on the tile (README tech specs say how it was measured)
     device_tiles = "".join([
         tile(big("$85", "three parts"), "<b>You’re the key.</b> No custom boards. No 3D printer."),
@@ -486,14 +478,14 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 {MAC_CSS}</style>
 </head>
 <body>
-<nav><div class="w"><b>Puffs</b><div class="links"><a href="#software">Software</a><a href="#ai">Anthropic or OpenAI</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#design">Design</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#start">Build</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
+<nav><div class="w"><b>Puffs</b><div class="links"><a href="#software">Software</a><a href="#ai">Anthropic or OpenAI</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#start">Build</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
 
 <header class="hero">
   <h1>Puffs</h1>
   <p>AI that fits in your pocket.</p>
   {render("pocket", "Puffs peeking out of a jeans pocket", "shot hero-shot", lazy=False)}
-  <p class="sub">Ask a question. See what’s happening at home. Talk to your own agent. Build it from three off-the-shelf parts and run it with your Mac.</p>
-  <div class="pills"><a href="#software">Software</a><a href="#ai">Anthropic or OpenAI</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#design">Design</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#start">Build your own</a><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub ›</a></div>
+  <p class="sub">Ask a question. See what’s happening at home. Talk to your own agent, powered by Anthropic or OpenAI models through your Mac.</p>
+  <div class="pills"><a href="#software">Software</a><a href="#ai">Anthropic or OpenAI</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#start">Build your own</a><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub ›</a></div>
 </header>
 
 <section id="software"><div class="w">
@@ -529,14 +521,6 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <h2>Control your music.<br>On every Sonos speaker.</h2>
   <p class="lede">Puffs finds the Sonos speakers on your home Wi-Fi and controls them directly. No Sonos account, no sign-in, no cloud.</p>
   {music}
-</div></section>
-
-<section id="design"><div class="w">
-  <p class="eyebrow">Design</p>
-  <h2>Your character.<br>Your Puffs.</h2>
-  <p class="lede">Choose a character that feels like yours. Each one is playful, patient and honest that it’s an AI.</p>
-  {render("characters", "Three Puffs, each with a different character")}
-  <div class="grid">{design}</div>
 </div></section>
 
 <section id="device"><div class="w">

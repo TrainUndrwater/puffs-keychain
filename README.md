@@ -37,16 +37,18 @@ Press once and ask for anything. Build it yourself from three parts, and it runs
 Puffs is a round AI agent small enough for your pocket. You talk to it, and it answers out loud. It's made of a few pieces that work together:
 
 * **Puffs:** What you hold, about 51 mm across. A round touchscreen, two mics, a speaker and a buzz motor. Press the top button and talk; everything else happens on your Mac.
-* **The Mac bridge:** Where the brains run. It turns your speech into text, asks Claude, makes the voice, and talks to everything else. With GPT chosen, OpenAI does the listening, thinking and speaking, and the Mac looks things up for it.
+* **The Mac bridge:** Where the brains run. It runs on one of two providers, picked with one switch. With Mac + Anthropic, it turns your speech into text, asks Claude, makes the voice, and talks to everything else. With OpenAI, GPT does the listening, thinking and speaking live, and the Mac looks things up for it.
 * **Puffs for Mac:** A menu bar app that runs the bridge and turns each feature on or off.
-* **Your home:** Claude for answers, your Sonos speakers, your Nest cameras, and your mail, calendar and to-dos.
+* **Your home:** Anthropic or OpenAI for answers, your Sonos speakers, your Nest cameras, and your mail, calendar and to-dos.
 
 ```
- Puffs  ─────────Wi-Fi──>  Mac bridge (in Puffs for Mac)  ──>  Claude
-                                         │
-                                         ├──>  Sonos speakers (home Wi-Fi)
-                                         ├──>  Nest cameras (Google Home)
-                                         └──>  Mail, calendar, to-dos
+ Puffs  ─────────Wi-Fi──>  Mac bridge (in Puffs for Mac)  ──>  Anthropic (Claude)
+   │                                     │
+   │                                     ├──>  Sonos speakers (home Wi-Fi)
+   │                                     ├──>  Nest cameras (Google Home)
+   │                                     └──>  Mail, calendar, to-dos
+   │
+   └──── live call, when OpenAI is on ────>  OpenAI (GPT); the Mac sets it up and does the lookups
 ```
 
 ## The device
@@ -93,7 +95,7 @@ Swipe up on home for the apps: Chat (Messages), Characters, Sonos, Haptics, Sett
 
 | App | What it does | Talks to |
 |---|---|---|
-| [Messages](#messages) | Your chat with Puffs | Claude through your Mac, or GPT |
+| [Messages](#messages) | Your chat with Puffs | Anthropic (Claude) through your Mac, or OpenAI (GPT) |
 | [Characters](#characters) | Pick the character on your screen | The microSD card |
 | [Sonos](#sonos) | Play music on any room or group | Sonos speakers on your Wi-Fi |
 | [Cameras](#cameras) | Your Nest cameras and today's events | Google Home, through your Mac |
@@ -135,7 +137,7 @@ Puffs works with Google Nest cameras through Google Home. When one spots a perso
 <p align="center"><img src="docs/guide-images/readme-cameras.jpg" width="760" alt="Four camera screens: a Nest notification full screen, the notification list, a camera card in Messages, and telling Puffs that was you"></p>
 
 * **Wakes up and shows you:** A short clip plays full screen, with one line on what happened.
-* **Says what happened:** Claude looks at pictures from the clip (or GPT, if you choose it and allow pictures): a car pulling in, a UPS driver at the door. It never guesses who a person is.
+* **Says what happened:** The AI you picked looks at pictures from the clip (OpenAI only if you allow pictures): a car pulling in, a UPS driver at the door. It never guesses who a person is.
 * **The Cameras app:** Each camera's last picture, today's events, and pause for an hour.
 * **Just tell it:** Say "that's us" and it learns, so it won't bother you next time. Quiet at night.
 * **Setup:** Google's Device Access for your Nest account, a one-time $5 fee paid to Google. Details: [CAMERAS.md](docs/CAMERAS.md).
@@ -163,14 +165,13 @@ Puffs works with Google Nest cameras through Google Home. When one spots a perso
 
 ## Talking to Puffs
 
-Puffs runs on Claude through your Mac, or on GPT: one switch in Settings, Voice. You can talk to it from any screen.
+Puffs runs on Mac + Anthropic (Claude through your Mac) or on OpenAI (GPT): one switch in Settings, Voice, that powers every feature. You can talk to it from any screen.
 
-* **Live with GPT:** A press starts a call. It listens the whole time, so there's nothing to send, and you can talk over it. Tap the blue button to hang up. It needs your own OpenAI API key, and OpenAI charges for each minute.
+* **Live with OpenAI:** A press starts a call. It listens the whole time, so there's nothing to send, and you can talk over it. Tap the stop button to hang up. It needs your own OpenAI API key, and OpenAI charges for each minute.
 
 * **Just ask:** Press the top button, or tap the mic on home, and it answers out loud. Press again to send. Talk turn by turn, or press while it talks to cut in.
 * **Learns as you use it:** Tell it once and it remembers.
 * **Writes your emails:** In your style, saved as a draft. Edit it by voice, then send it yourself. Puffs never sends anything.
-* **Sends big jobs to your Mac:** Research and plans run in the background and come back when they're ready.
 * **Great with kids:** Playful, patient, and honest that it's an AI.
 
 ## Puffs for Mac
@@ -178,10 +179,10 @@ Puffs runs on Claude through your Mac, or on GPT: one switch in Settings, Voice.
 <p align="center"><img src="docs/guide-images/readme-mac.jpg" width="760" alt="The Puffs menu bar app open on a Mac desktop, next to Puffs"></p>
 
 * **The menu bar app:** A dot that tells you how it's doing: green when it's answering, orange while it starts, red if it's stuck, grey when you stopped it. Start, Stop and Restart in one click. More: [mac/README.md](mac/README.md).
-* **Every feature, one switch:** Cameras, mail watching, Sonos, Mac jobs and away access. Pause cameras for an hour without a restart.
-* **The Mac bridge:** Speech to text with whisper.cpp, answers from Claude, voices made on your Mac, plus mail, calendar, Sonos, cameras and Mac jobs. More: [companion/README.md](companion/README.md).
+* **Anthropic or OpenAI, one tap:** Pick what Puffs runs on, and turn cameras, mail watching, Sonos and away access on or off. Pause cameras for an hour without a restart.
+* **The Mac bridge:** Speech to text with whisper.cpp, answers from Claude, voices made on your Mac, plus mail, calendar, Sonos and cameras. With OpenAI on, it sets up each live call and answers GPT's lookups; your API key stays on the Mac. More: [companion/README.md](companion/README.md).
 * **Away from home:** Reach your Mac from your phone's hotspot, with signed, sealed requests. Off until you set it up: [AWAY.md](docs/AWAY.md).
-* **A monthly budget:** Claude and GPT each have their own limit, $5 and $15 a month unless you change them, and Puffs stops using one when it reaches its limit.
+* **A monthly budget:** Anthropic and OpenAI each have their own estimated limit, $5 and $15 a month unless you change them, and Puffs stops using one when it reaches its limit.
 
 ## Syncing and flashing: Wi-Fi or USB
 
@@ -200,9 +201,9 @@ Puffs runs on Claude through your Mac, or on GPT: one switch in Settings, Voice.
 
 ## Privacy and security
 
-* **Your voice stays private:** The mics open only when you press the top button or tap the mic. With Mac + Claude, speech becomes text on your own Mac (whisper.cpp), and only that text goes to Claude. With GPT, live sound goes from Puffs to OpenAI for as long as the call lasts.
-* **What the model sees:** Your notes, mail, calendar and camera clips are kept on your Mac. What a question needs from them goes to the model you chose, Claude or GPT. So do pictures from a camera clip, to say what happened, after your Mac's own face check. GPT gets pictures only if you allow it.
-* **Talks to your Mac:** Puffs talks to your Mac over home Wi-Fi, with signed requests. During a GPT call it also talks to OpenAI.
+* **Your voice stays private:** The mics open only when you press the top button or tap the mic. With Mac + Anthropic, speech becomes text on your own Mac (whisper.cpp), and only that text goes to Claude. With OpenAI, live sound goes from Puffs to OpenAI for as long as the call lasts.
+* **What the model sees:** Your notes, mail, calendar and camera clips are kept on your Mac. What a question needs from them goes to the provider you chose, Anthropic or OpenAI. So do pictures from a camera clip, to say what happened, after your Mac's own face check. OpenAI gets pictures only if you allow it.
+* **Talks to your Mac:** Puffs talks to your Mac over home Wi-Fi, with signed requests. During an OpenAI call it also talks to OpenAI directly.
 * **Locked down on the Mac:** The bridge and the voices run in a macOS sandbox, limited to one folder. Sign-ins live in the macOS Keychain. Every Python package is pinned and hash-checked.
 * **Nothing secret in the repo:** Wi-Fi details and keys live in files git ignores, and a secret scan runs before every push.
 
@@ -218,7 +219,7 @@ Puffs runs on Claude through your Mac, or on GPT: one switch in Settings, Voice.
 
 Plan on about an hour the first time, most of it waiting for downloads. Everything is built from this repo on your Mac: there's no download-and-run installer yet.
 
-**What you need:** A Mac, a USB-C cable that carries data (not a charge-only one), a Claude account, a 2.4 GHz home Wi-Fi network, and the parts listed under [Hardware](#hardware-parts-and-assembly), put together.
+**What you need:** A Mac, a USB-C cable that carries data (not a charge-only one), an Anthropic account (Claude) or your own OpenAI API key, a 2.4 GHz home Wi-Fi network, and the parts listed under [Hardware](#hardware-parts-and-assembly), put together.
 
 ### 1. Get the code and the tools (once, about 30 minutes)
 
@@ -314,8 +315,8 @@ The [full manual](docs/GUIDE.md) covers every screen, setting and gesture, and f
 | Storage | microSD (32 GB, FAT32) for characters, chat history and camera clips |
 | Flashing | USB-C, or over Wi-Fi with automatic rollback |
 | Battery | 850 mAh LiPo, USB-C charging at 400 mA, stops at 4.1 V. About 10 hours resting (measured) |
-| AI | Claude, through the Mac bridge on your Mac, or OpenAI's GPT |
-| Speech to text | whisper.cpp, on your Mac (OpenAI during a GPT call) |
+| AI | Mac + Anthropic (Claude, through the Mac bridge) or OpenAI (GPT, live): one switch |
+| Speech to text | whisper.cpp, on your Mac (OpenAI during an OpenAI call) |
 | License | MIT |
 
 ## Experimental: not in the shipped build
@@ -368,4 +369,4 @@ What changed in each release, in plain words: [CHANGELOG.md](CHANGELOG.md) and t
 Puffs itself is MIT licensed (see [LICENSE](LICENSE)). The fonts keep their
 own licence.
 
-Puffs is a personal project, not a product, and isn't affiliated with or endorsed by Sonos, Apple, Spotify or Google. Google, Nest and Google Home are trademarks of Google LLC. Claude is made by Anthropic. The ESP32-S3 board is made by Waveshare.
+Puffs is a personal project, not a product, and isn't affiliated with or endorsed by Sonos, Apple, Spotify or Google. Google, Nest and Google Home are trademarks of Google LLC. Claude is made by Anthropic. GPT is made by OpenAI. The ESP32-S3 board is made by Waveshare.
