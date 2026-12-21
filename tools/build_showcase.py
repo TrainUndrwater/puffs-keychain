@@ -247,7 +247,6 @@ def page(shots_dir) -> str:
     s = lambda n: shot(n, shots_dir)
     sharp = lambda n: next((src(p) for ext in (".webp", ".png")
                             for p in [Path(shots_dir or "/nonexistent") / f"{n}{ext}"] if p.exists()), "")
-    m = MEASURED
     incog = f'<img class="glyph" src="{src(IMG / "incognito.png")}" alt="">' if (IMG / "incognito.png").exists() else ""
 
     software = "".join([
@@ -306,23 +305,6 @@ def page(shots_dir) -> str:
         f'<h3>{e(n.split(" (")[0].split(",")[0])}</h3><p>{e(d)}</p>'
         f'<a class="buy" href="{u}">Buy on Amazon<span>{e(p)}</span></a></div>' for n, d, u, p, k in BUY if k)
     upgrade_line = " and ".join(f'<a href="{u}">{e(n.split(" (")[0].replace(" speaker", ""))}</a>' for n, d, u, st, p, k in UPGRADES)
-    if m["tests"] and m["soak"]:
-        tested = ("<b>Tested hard.</b> Every build runs on a real Puffs over USB, pressing, swiping and talking "
-                  f"like a person would. Plus a {e(m['soak'])} chaos monkey that hunts for what breaks. Zero crashes.")
-        tested_big = big(e(m["tests"]), "automated regression tests")
-    else:
-        tested = ("<b>Tested hard.</b> Automated tests press the button, swipe, talk and drop the Wi-Fi like a person would, "
-                  "in hundreds of random steps. Results coming soon.")
-        tested_big = big("✓✓✓", "regression + chaos soak")
-    how = "".join([
-        tile('<div class="flow"><span class="g">Your Mac</span><i>keys, notes, mail, memory</i>'
-             '<span>Anthropic <i>or</i> OpenAI</span></div>',
-             "<b>You choose how your voice travels.</b> With Anthropic, speech is turned into text and spoken on your Mac. "
-             "In GPT calls, audio goes straight to OpenAI. When an answer needs it, relevant text or pictures go to the AI you picked. "
-             "Your notes and keys stay on your Mac, and nothing goes to Meta."),
-        tile(tested_big, tested),
-        tile(ICON_CODE, "<b>Open source.</b> MIT licensed. Every line is in the repo."),
-    ])
 
     return f'''<!DOCTYPE html>
 <html lang="en">
@@ -504,14 +486,14 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 {MAC_CSS}</style>
 </head>
 <body>
-<nav><div class="w"><b>Puffs</b><div class="links"><a href="#software">Software</a><a href="#ai">Anthropic or OpenAI</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#design">Design</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#how">How it works</a><a href="#start">Build</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
+<nav><div class="w"><b>Puffs</b><div class="links"><a href="#software">Software</a><a href="#ai">Anthropic or OpenAI</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#design">Design</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#start">Build</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
 
 <header class="hero">
   <h1>Puffs</h1>
   <p>AI that fits in your pocket.</p>
   {render("pocket", "Puffs peeking out of a jeans pocket", "shot hero-shot", lazy=False)}
   <p class="sub">Ask a question. See what’s happening at home. Talk to your own agent. Build it from three off-the-shelf parts and run it with your Mac.</p>
-  <div class="pills"><a href="#software">Software</a><a href="#ai">Anthropic or OpenAI</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#design">Design</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#how">How it works</a><a href="#start">Build your own</a><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub ›</a></div>
+  <div class="pills"><a href="#software">Software</a><a href="#ai">Anthropic or OpenAI</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#design">Design</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#start">Build your own</a><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub ›</a></div>
 </header>
 
 <section id="software"><div class="w">
@@ -577,23 +559,16 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <p><b>Starts with your Mac.</b> It runs the bridge at login and keeps it running. Stop means stopped until you press Start.</p></div>
 </section>
 
-<section id="how"><div class="w">
-  <p class="eyebrow">How it works</p>
-  <h2>Made by you.<br>Run on your Mac.</h2>
-  <p class="lede">You choose how your voice travels. Off-the-shelf parts. And automated pressure testing on every build.</p>
-  <div class="grid">{how}</div>
-</div></section>
-
 <section id="start" class="build"><div class="w">
   <p class="eyebrow">Build your own</p>
   <h2>Up and running<br>in four steps.</h2>
   <p class="lede">Flash Puffs, copy the characters to the card, start the Mac bridge, and join Wi-Fi. The README walks through each step, with the parts list and tech specs.</p>
-  <p class="setup-note">What it costs: about $85 in parts. AI use is billed separately by Anthropic or OpenAI. Nest cameras need Google’s one-time $5 fee.</p>
+  <p class="setup-note" style="margin-bottom:22px">What it costs: about $85 in parts. AI use is billed separately by Anthropic or OpenAI. Nest cameras need Google’s one-time $5 fee.</p>
   <div class="cta"><a class="buy" href="https://github.com/TrainUndrwater/puffs-keychain#install">Read the setup guide</a><a href="GUIDE.md">Full manual ›</a><a href="BUILDING.md">Firmware and characters ›</a></div>
 </div></section>
 
 <section id="about" class="about"><div class="w">
-  <p><b>About the project.</b> Puffs is a personal project by Christian Bingham, an exploration of how AI can feel more personal away from the phone. It was designed and directed by Christian and built with AI-assisted development: Claude Code wrote most of the firmware, the Mac bridge and the tests, and every build runs on a real Puffs before it ships. <a href="https://github.com/TrainUndrwater/puffs-keychain">Source on GitHub ›</a></p>
+  <p><b>About the project.</b> Puffs is a personal project by Christian Bingham, an exploration of how AI can feel more personal away from the phone. It was designed and directed by Christian and built with AI-assisted development: Claude Code wrote most of the firmware, the Mac bridge and the tests, and every build runs on a real Puffs before it ships. It’s open source under the MIT license. <a href="https://github.com/TrainUndrwater/puffs-keychain">Source on GitHub ›</a></p>
 </div></section>
 
 <footer><div class="w">Product pictures of Puffs are renders. Puffs is a personal project, not a product, and isn’t affiliated with or endorsed by Sonos, Apple, Spotify or Google. Google, Nest and Google Home are trademarks of Google LLC. Claude is made by Anthropic. GPT is made by OpenAI. The ESP32-S3 board is made by Waveshare. Cover art in the Music pictures: public-domain paintings from The Met’s Open Access collection. The camera pictures are a real frame from the author’s own Nest camera.</div></footer>
