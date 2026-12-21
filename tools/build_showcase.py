@@ -567,7 +567,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <p class="eyebrow">Puffs for Mac</p>
   <h2>The brains live<br>on your Mac.</h2>
   <p class="lede">Your keys, notes, mail and memory live on your Mac. It runs Claude, or opens Puffs a live line to GPT. A small menu bar app keeps it all running.</p>
-  <div class="desk"><div class="bar"><span>Wi-Fi</span><span class="pf">Puffs</span><span>Fri 4:15 PM</span></div>{mac_menu()}<div class="kc">{screen(s("listening"), "Puffs, listening")}</div></div>
+  <div class="desk"><div class="bar"><span>Wi-Fi</span><span class="pf">Puffs</span><span>Fri 4:15 PM</span></div>{mac_menu()}<div class="kc">{screen(s("zombie-home"), "Puffs home screen with the Zombie character")}</div></div>
   <div class="macfacts"><p><b>A dot that tells you.</b> Green when it’s answering, orange while it starts, red if it’s stuck, grey when you stopped it.</p>
   <p><b>Every feature, one switch.</b> Cameras, mail watching, Sonos, Mac jobs and away access. Pause cameras for an hour without a restart.</p>
   <p><b>Starts with your Mac.</b> It runs the bridge at login and keeps it running. Stop means stopped until you press Start.</p></div>
