@@ -76,7 +76,7 @@ BUY = [
      "https://www.amazon.com/dp/B0F7XTJ7JW", "($53)", "angle"),
     ("YTKavq 850 mAh LiPo battery (102535)", "Fills the back of the case. Solder the board’s small MX1.25 plug onto it, red to +.",
      "https://www.amazon.com/s?k=YTKavq+102535", "($9)", "battery"),
-    ("SanDisk 32 GB microSD card", "Holds the characters and your chat history.",
+    ("SanDisk 32 GB microSD card", "Holds the Faces and your chat history.",
      "https://www.amazon.com/dp/B00M55C0NS", "($22)", None),
 ]
 MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
@@ -536,7 +536,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <p class="eyebrow">Puffs for Mac</p>
   <h2>Your Mac<br>is home.</h2>
   <p class="lede">Your keys, notes, mail and memory live on your Mac. A small menu bar app keeps it running and connects Puffs to the assistant you choose.</p>
-  <div class="desk"><div class="bar"><span>Wi-Fi</span><span class="pf">Puffs</span><span>Fri 4:15 PM</span></div>{mac_menu()}<div class="kc">{screen(s("zombie-home"), "Puffs home screen with the Zombie character")}</div></div>
+  <div class="desk"><div class="bar"><span>Wi-Fi</span><span class="pf">Puffs</span><span>Fri 4:15 PM</span></div>{mac_menu()}<div class="kc">{screen(s("zombie-home"), "Puffs home screen with the Zombie face")}</div></div>
   <div class="macfacts"><p><b>A dot that tells you.</b> Green when it’s answering, orange while it starts, red if it’s stuck, grey when you stopped it.</p>
   <p><b>Anthropic or OpenAI, one tap.</b> Pick what Puffs runs on, and turn cameras, mail watching, Sonos and away access on or off. Pause cameras for an hour without a restart.</p>
   <p><b>Starts with your Mac.</b> It runs the bridge at login and keeps it running. Stop means stopped until you press Start.</p></div>
@@ -545,7 +545,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 <section id="start" class="build"><div class="w">
   <p class="eyebrow">Build your own</p>
   <h2>Up and running<br>in four steps.</h2>
-  <p class="lede">Flash Puffs, copy the characters to the card, start the Mac bridge, and join Wi-Fi. The README walks through each step, with the parts list and tech specs.</p>
+  <p class="lede">Flash Puffs, copy the Faces to the card, start the Mac bridge, and join Wi-Fi. The README walks through each step, with the parts list and tech specs.</p>
   <p class="setup-note" style="margin-bottom:22px">What it costs: about $85 in parts. AI use is billed separately by Anthropic or OpenAI. Nest cameras need Google’s one-time $5 fee.</p>
   <div class="cta"><a class="buy" href="https://github.com/TrainUndrwater/puffs-keychain#install">Read the setup guide</a><a href="GUIDE.md">Full manual ›</a><a href="BUILDING.md">Firmware and characters ›</a></div>
 </div></section>
