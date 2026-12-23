@@ -247,7 +247,6 @@ def page(shots_dir) -> str:
     s = lambda n: shot(n, shots_dir)
     sharp = lambda n: next((src(p) for ext in (".webp", ".png")
                             for p in [Path(shots_dir or "/nonexistent") / f"{n}{ext}"] if p.exists()), "")
-    incog = f'<img class="glyph" src="{src(IMG / "incognito.png")}" alt="">' if (IMG / "incognito.png").exists() else ""
 
     software = "".join([
         tile(screen(sharp("v2-listening"), "Listening"),
@@ -262,8 +261,8 @@ def page(shots_dir) -> str:
              "<b>Writes your emails.</b> In your style, saved as a draft. Edit it by voice right on Puffs, then send it yourself."),
         tile(screen(sharp("v2-messages"), "Messages"),
              "<b>Answers right in Messages.</b> Research, summaries and plans come back in the same chat. Scroll up to read it all."),
-        tile(f'<div class="pill dark">{incog}Silent</div>',
-             "<b>Silent.</b> One tap turns off chimes &amp; spoken replies."),
+        tile(screen(s("gallery-grid"), "The Gallery: a grid of drawings Puffs made"),
+             "<b>Draws for you.</b> Ask Puffs to draw a picture, and it saves it in Gallery. Tap a picture to fill the screen, then swipe to see the next one."),
     ])
 
     cameras = "".join([
