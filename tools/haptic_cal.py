@@ -38,7 +38,7 @@ def preset_names() -> list[str]:
 class Dev:
     def __init__(self, port: str):
         self.s = serial.Serial()
-        self.s.port, self.s.baudrate, self.s.timeout = port, 115200, 0.1
+        self.s.port, self.s.baudrate, self.s.timeout = port, 921600, 0.1
         self.s.dtr = self.s.rts = False   # no reset
         self.s.open()
 

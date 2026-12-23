@@ -9,6 +9,8 @@ ROOT = Path(__file__).resolve().parents[2]
 FW = ROOT / "firmware" / "main"
 ICONS = {"chat": "app_icons.c", "settings": "app_icons.c", "pals": "app_icons.c",
          "haptics": "icon_haptics.c", "music": "icon_music.c", "cameras": "icon_cameras.c"}
+S = 100   # the drawer's icons: last night's again (owner, 21 Dec 2:14 PM; 92 and 76 for a few hours that day). Haptics left the drawer: its 100 px array stays as it was
+SIZE = {n: (100 if n == "haptics" else S) for n in ICONS}
 
 
 def pixels(name):
@@ -25,11 +27,18 @@ class DrawerIcons(unittest.TestCase):
 
     def test_icons_are_round(self):   # corners clear, centre solid: the watchOS circle, not the squircle
         for n in ICONS:
-            b = pixels(n)
-            self.assertEqual(len(b), 30000, n)
-            a = b[20000:]
-            self.assertEqual(a[12 * 100 + 12], 0, n)      # (12, 12) is outside a 50 px radius circle
-            self.assertEqual(a[50 * 100 + 50], 255, n)
+            b, z = pixels(n), SIZE[n]
+            self.assertEqual(len(b), z * z * 3, n)
+            a = b[z * z * 2:]
+            self.assertEqual(a[12 * z + 12], 0, n)      # near the corner: outside the circle
+            self.assertEqual(a[z // 2 * z + z // 2], 255, n)
+
+    def test_drawn_at_100(self):   # the headers say what the arrays hold; the generator writes both
+        for n in ("chat", "settings", "pals", "music", "cameras"):
+            self.assertIn(f"icon_{n} = {{ .header = {{ .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8, "
+                          f".w = 100, .h = 100, .stride = 200 }}, .data_size = 30000,", (FW / ICONS[n]).read_text())
+        self.assertIn("S = 100", (ROOT / "tools" / "make_drawer_icons.py").read_text())
+        self.assertIn("#define APP_ICON 100", (FW / "nav.c").read_text())
 
     def test_haptics_is_teal(self):   # not purple next to the Monster
         b = pixels("haptics")
@@ -41,7 +50,7 @@ class DrawerIcons(unittest.TestCase):
         nav = (FW / "nav.c").read_text()
         self.assertNotIn('"LAB"', nav)
         self.assertIn("page_at(s_incog_pill, 233, APPS_PILL_TOP + APPS_PILL_H / 2);", nav)
-        self.assertIn("#define APPS_ROW(r)  (APPS_ICON_TOP + 50 - APPS_GRID_Y", nav)
+        self.assertIn("#define APPS_ROW(r)  (APPS_ICON_TOP + APP_ICON / 2 - APPS_GRID_Y + (r) * 166)", nav)
         self.assertIn("lv_color_hex(on ? 0xFF9F0A : 0x2C2C2E)", nav)
 
     def test_tap_opens_at_once(self):   # 7:49 AM: no 140 ms wait between the tap and the slide
@@ -52,9 +61,10 @@ class DrawerIcons(unittest.TestCase):
         self.assertNotIn("lv_timer_create", body)
 
 
-    def test_settings_order(self):   # 7:50 AM: Appearance, Sound & voice | Connectivity, Battery, Device
+    def test_settings_order(self):   # 21 Dec 12:53 PM: Display, AI, Sound & voice, Haptics | General
         nav = (FW / "nav.c").read_text()
-        i = [nav.index(f'"{n}", MP_') for n in ("Appearance", "Sound & voice", "Connectivity", "Battery", "Device")]
+        home = nav[nav.index("lv_obj_t *pg = s_mpage[MP_HOME] = m_page();"):nav.index("pg = s_mpage[MP_GENERAL] = m_page();")]
+        i = [home.index(n) for n in ('"Display", MP_LOOK', '"AI", MP_AI', '"Sound & voice", MP_SOUND', '"Haptics"', '"General", MP_GENERAL')]
         self.assertEqual(i, sorted(i))
 
     def test_voice_page_and_no_chat_switch(self):   # 7:50-7:51 AM: Voice is its own page like Chime; no Replies in chat
@@ -88,8 +98,9 @@ class DrawerClearsStatusBar(unittest.TestCase):
         self.assertGreaterEqual(icon, bottom)
         g1 = pill - (grab + val("APPS_GRAB_H"))
         g2 = icon - (pill + val("APPS_PILL_H"))
-        self.assertEqual(g1, g2)   # (where they really land: test_drawer_layout.py)
-        self.assertGreater(g1, 0)
+        self.assertEqual(icon, 146)   # first row at y 146, 18 px under the pill: last night's (owner, 21 Dec 2:14 PM)
+        self.assertGreater(g1, 0)     # (where they really land: test_drawer_layout.py)
+        self.assertGreater(g2, 0)
         # scrolled anywhere, the page stops 8 px under the bar: it can never slide behind it
         self.assertEqual(val("APPS_CLIP") - (grab + val("APPS_GRAB_H")), 8)
         self.assertGreaterEqual(pill, val("APPS_CLIP"))
@@ -115,7 +126,7 @@ class SonosTile(unittest.TestCase):
     def test_icon_is_dark_with_white_logo(self):
         b = pixels("music")
         def rgb(x, y):
-            px = b[2 * (y * 100 + x)] | (b[2 * (y * 100 + x) + 1] << 8)
+            px = b[2 * (y * S + x)] | (b[2 * (y * S + x) + 1] << 8)
             return (px >> 11) << 3, ((px >> 5) & 63) << 2, (px & 31) << 3
         self.assertLess(max(rgb(50, 85)), 60)                      # black tile below the wordmark
         self.assertGreater(max(max(rgb(x, 50)) for x in range(20, 80)), 200)   # white letters across the middle

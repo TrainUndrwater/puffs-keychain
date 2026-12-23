@@ -51,10 +51,10 @@ class AlertButtonsTest(unittest.TestCase):
         self.assertEqual(left, ["i1", "i3"])
 
     def test_writing_buttons_go_to_the_brain(self):
-        for word in ("Accept", "Decline", "Draft reply", "Yes", "No"):
+        for word in ("Draft reply", "Yes", "No"):
             self.assertIsNone(self.w.tap("i1", word), word)
         text, _ = self.w.alerts_for_brain()
-        self.assertIn("Decline a short polite reply declining", text)
+        self.assertIn("invitation, never draft anything", text)   # Accept / Decline: the RSVP (test_invite_rsvp.py)
 
     def test_bridge_uses_quick_answer(self):
         src = (Path(__file__).resolve().parents[1] / "puffs_bridge.py").read_text()

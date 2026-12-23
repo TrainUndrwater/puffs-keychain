@@ -92,8 +92,8 @@ class CameraCardStillOnlyWhileMessagesIsOut(unittest.TestCase):
         self.assertIn("watch_camera_prefetch(s_camcard_newest);", body(self.NAV, "static void camcards_prefetch(void)   // display lock held"))
 
     def test_given_back_when_hidden(self):
-        self.assertIn("chat_backdrop(false); camcards_release(); }", self.NAV)
-        self.assertIn("for (int k = 0; k < CAMCARDS; k++) camcard_drop_px(k);", body(self.NAV, "static void camcards_release(void)   // display lock held"))
+        self.assertIn("chat_backdrop(false); camcards_release(false); }", self.NAV)
+        self.assertIn("if (all || !s_camcards[k].drawing) camcard_drop_px(k);", body(self.NAV, "static void camcards_release(bool all)   // display lock held"))
 
     def test_arrival_copies_only_while_open(self):
         self.assertIn("uint16_t *card = px && nav_chat_open() ? watch_camera_still(id) : NULL;", self.WATCH)

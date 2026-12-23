@@ -64,4 +64,6 @@ def run(src, *extra, args=()):
 def func(src, head):
     """A whole function of the firmware, from its head to the closing brace in column 0."""
     i = src.index(head)
+    while src[i:src.index("\n", i)].split("//")[0].rstrip().endswith(";"):   # a forward declaration: the next one
+        i = src.index(head, i + 1)
     return src[i:src.index("\n}\n", i) + 3]

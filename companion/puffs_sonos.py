@@ -414,7 +414,7 @@ ART_SIZES = {"220": (220, 0, 1.0), "176": (176, 0, 1.0), "140": (140, 0, 1.0), "
 # Sonos volume is capped from the keychain and the bridge (owner, 15 Dec: "cap the volume at 25%",
 # after a guest turned it all the way up). Every volume sent goes through vol_clamp right before
 # the speaker call. The local config's sonos_volume_max can lower it, never raise it.
-SONOS_VOL_MAX = 25
+SONOS_VOL_MAX = 35   # raised to 35 (owner, 22 Dec 6:45 PM: "sonos max ... 35%"); a speaker already above it is left alone
 QUEUE_ADD_TIMEOUT = 10.0   # s: AddURIToQueue, a streaming list (see _avt)
 ART_IDS_KEPT = 300   # picture ids remembered across bridge restarts (the chat's saved cards)
 BG_BLUR = 7   # box radius, 3 passes, at 156 px (owner, 11 Dec 12:33: "more blurry")

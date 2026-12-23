@@ -24,6 +24,7 @@
 #include "sprites.h"
 #include "board.h"
 #include "buttons.h"
+#include "hw_volume.h"
 #include "power.h"
 #include "wallclock.h"
 #include "selftest.h"
@@ -34,11 +35,15 @@
 #include "talk.h"
 #include "live.h"
 #include "live_chat.h"
+#include "live_kit.h"
+#include "house_notes.h"
+#include "nest.h"
 #include "test.h"
 #include "voices.h"
 #include "watch.h"
 #include "home_watch.h"
 #include "use_log.h"
+#include "iram_trip.h"
 #include "plug_logic.h"
 #include "dot_nap_logic.h"
 #include "batlog_push_logic.h"
@@ -50,6 +55,7 @@
 #endif
 #include "cam_alert_logic.h"   // CAM_ALERT_MS (a camera wake rests again after it)
 #include "cam_alert.h"
+#include "draw.h"
 #include "camplay.h"
 #include "music.h"
 #include "mac_status.h"
@@ -83,6 +89,7 @@ void app_post(app_event_type_t type, int arg)
 {
     app_event_t ev = { .type = type, .arg = arg };
     if (s_events) xQueueSend(s_events, &ev, 0);
+    pwrsleep_light_poke();
 }
 
 bool app_get_event(app_event_t *ev, TickType_t wait)
@@ -237,9 +244,10 @@ static void stall_check(void *arg)
 // deep sleep after a long rest on battery: PUFFS_BATTERY_DEEP_SLEEP, off since 9 Dec, and off for
 // the battery test too (owner, 17 Dec 6:19 PM)
 #define REST_DEEP_SLEEP (DEEP_SLEEP_AFTER_DOZE_MS > 0)
+static bool s_dot_light;   // the dot by day: Wi-Fi on lightly (dot_nap_logic.h)
 #define CAM_CHECK_MS (5 * 60 * 1000)   // resting with Wi-Fi off: how often it asks for camera alerts
 #define NIGHT_CHECK_MS (60 * 60 * 1000)   // ...in quiet hours: once an hour, battery.log and a waiting build only
-#define CAM_WINDOW_MS 15000            // ...and the most Wi-Fi stays up for it; it goes off as soon as
+#define CAM_WINDOW_MS 20000            // ...and the most Wi-Fi stays up for it; it goes off as soon as
                                        // the check is over (owner, 19 Dec: option 2, was 25 s every time)
 #ifdef CONFIG_PUFFS_REST_WIFI_OFF
 #define REST_WIFI_OFF 1
@@ -427,6 +435,7 @@ static void screen_maybe_sleep(bool busy)
         return;
     }
     if (live_busy()) { screen_wake(); return; }   // a live call: its screen stays on till it ends
+    if (draw_busy()) { screen_wake(); return; }   // a drawing on its way: the screen (and so Wi-Fi) stays up till it lands
     if (s_screen == SCREEN_AWAKE && camplay_holds_awake()) {   // a camera clip playing keeps the screen on, to 3 s after
         // it ends (owner, 18 Dec 1:20 PM: "keep the screen awake whenever there's video playing")
         int64_t hold = now_ms() - (int64_t)CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 + 3000;
@@ -688,6 +697,12 @@ void mem_mark(const char *what)
 void app_main(void)
 {
     ESP_LOGI(TAG, "Puffs firmware %s, milestone %d", PUFFS_FW_VERSION, MILESTONE);
+    // 21 Dec crash (93f4b0b, 4:46 PM): leaving the light dot, IDF's sleep code logged, newlib made the stdout lock
+    // right then, internal RAM was out and it aborted. Make the lock now, while there's room, and keep the sleep
+    // code's "Incorrect wakeup source" line (printed on every dot exit, harmless) off the main task's stack.
+    fflush(stdout);
+    printf("\n");
+    esp_log_level_set("sleep", ESP_LOG_NONE);
     s_events = xQueueCreate(16, sizeof(app_event_t));
 
     esp_err_t err = nvs_flash_init();
@@ -856,6 +871,11 @@ void app_main(void)
     if (MILESTONE >= 4) sync_init();
     ota_boot_check();   // a build that came over Wi-Fi is marked good once it stays up (ota.c)
     if (MILESTONE >= 5) mac_status_start();
+    if (MILESTONE >= 5) { live_kit_init(); live_kit_start(); }   // GPT calls with the Mac off (owner, 21 Dec 6:59 PM)
+#if CONFIG_PUFFS_LIVE_VOICE
+    if (MILESTONE >= 5) house_notes_init();   // the camera notes (owner, 22 Dec 8:54 AM)
+    if (MILESTONE >= 5) { nest_init(); nest_start(); }   // camera alerts with the Mac off (owner, 22 Dec 1:09 PM)
+#endif
     mem_mark("sync and Mac status");
     int wk_low0 = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024;
     size_t wk_free0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
@@ -907,7 +927,7 @@ void app_main(void)
     mood_t shown = (mood_t)-1;
     s_last_activity = now_ms();
 
-    const esp_timer_create_args_t wd = { .callback = stall_check, .name = "stall" };
+    const esp_timer_create_args_t wd = { .callback = stall_check, .name = "stall", .skip_unhandled_events = true };
     esp_timer_handle_t wdh;
     if (esp_timer_create(&wd, &wdh) == ESP_OK) esp_timer_start_periodic(wdh, 1000000);
     perf_serial_start();   // measurement builds only (config/perf-serial.cfg)
@@ -961,6 +981,11 @@ void app_main(void)
         }
 #endif
         live_chat_tick();
+        live_kit_tick();
+#if CONFIG_PUFFS_LIVE_VOICE
+        house_notes_tick();
+        nest_tick();
+#endif
         voices_gpt_tick();
         STAGE("events");
         static app_event_t deferred[4];
@@ -1019,6 +1044,7 @@ void app_main(void)
             switch (ev.type) {
             case EV_BTN_NOTE:
                 s_rest_req = 0;   // BOOT after PWR: you want it awake
+                if (nav_drawer_edit_button()) break;   // the drawer wiggling: the button is Done (owner, 22 Dec 6:50 PM)
                 // A BOOT press starts listening; it ends when you pause, or at a
                 // second press (owner, 9 Dec). Holding BOOT still works as before.
                 // A press while a note records stops the note.
@@ -1054,6 +1080,9 @@ void app_main(void)
                 }
                 break;
             case EV_BTN_NOTE_LONG:   // not posted any more (kept so old builds compile)
+                break;
+            case EV_HW_VOL:   // a button in Messages: a volume step, or the press over (hw_volume.h)
+                hw_volume_event(ev.arg, woke_screen);
                 break;
             case EV_TOUCH:
                 s_rest_req = 0;
@@ -1615,6 +1644,8 @@ void app_main(void)
             status_until = 0;
         }
 
+        iram_trip_poll();     // internal RAM under 12 KB: what was running, once a boot (iram_trip.h)
+        iram_stacks_poll();   // the internal stacks' least left, hourly
         STAGE("power");
         // Power: every 2 s
         static plug_t plug = PLUG_INIT;
@@ -1663,8 +1694,8 @@ void app_main(void)
                     static uint32_t taps_was;
                     uint32_t taps_now = haptic_quick_count();
                     tick_at = now_ms();
-                    char line[200];
-                    snprintf(line, sizeof(line), "tick %d%% %dmV usb %d chg %d stage %s wifi %d rssi %d cpu %d bright %d mic %d amp %d iram %u low %u blk %u ble %s psram %u pblk %u nap %u taps %u",
+                    static EXT_RAM_BSS_ATTR char line[240];   // off main's stack (it overflowed: 21 Dec 5:15 and 7:22 PM)
+                    snprintf(line, sizeof(line), "tick %d%% %dmV usb %d chg %d stage %s wifi %d rssi %d cpu %d bright %d mic %d amp %d iram %u low %u blk %u ble %s psram %u pblk %u nap %u taps %u mstk %u",
                              p.percent, p.battery_mv, p.usb, p.charging, screen_stage(),
                              sync_connected(), sync_connected() ? sync_rssi() : 0,
                              (int)(esp_clk_cpu_freq() / 1000000), s_panel_pct, audio_mic_on(), audio_amp_on(),
@@ -1676,9 +1707,20 @@ void app_main(void)
                              // PSRAM in KB: free now and its largest block (memory audit 19 Dec: the "no room" lines are PSRAM's)
                              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024), nap_pct,
-                             (unsigned)(taps_now - taps_was));   // quick buzzes this minute (haptic_quick)
+                             (unsigned)(taps_now - taps_was),   // quick buzzes this minute (haptic_quick)
+                             (unsigned)uxTaskGetStackHighWaterMark(NULL));   // the main task's least stack left, bytes (17:15 crash: it ran out)
                     taps_was = taps_now;
                     batlog(line);
+                    static uint32_t light_n;
+                    uint32_t ln = pwrsleep_light_sleeps();
+                    if (ln != light_n) {   // the light dot: what its minute was like (asleep: the tick's "nap")
+                        unsigned xf, xb;
+                        pwrsleep_exit_ram(&xf, &xb);   // internal RAM as the dot last let go (4:46 PM crash: it was out)
+                        snprintf(line, sizeof(line), "light dot: %u%% asleep, %u sleeps, Wi-Fi %s, Mac %s, iram at exit %u KB (blk %u)", nap_pct, (unsigned)(ln - light_n),
+                                 sync_connected() ? "joined" : "not joined", mac_online() ? "answering" : "not answering", xf, xb);
+                        batlog(line);
+                        light_n = ln;
+                    }
                     haptic_tally_t b;
                     if (haptic_tally_take(&b)) {   // the minute's other buzzes, and any that went wrong (each has a "buzz ..." line)
                         snprintf(line, sizeof(line), "buzz: %u named, %u cut, %u slow, %u fault, %u skipped, %u dropped, tap %u-%u ms, str %d",
@@ -1707,6 +1749,8 @@ void app_main(void)
                     batlog("restart: new build over Wi-Fi");
                     batlog_flush();
                     if (audio_note_active()) { audio_note_toggle(); vTaskDelay(pdMS_TO_TICKS(1500)); }   // the note's file closes
+                    live_stop();   // a call hangs up first: OpenAI and the Mac hear it end
+                    for (int i = 0; i < 60 && live_busy(); i++) vTaskDelay(pdMS_TO_TICKS(50));
                     esp_restart();   // a software restart: no chime or buzz
                 }
             }
@@ -1743,6 +1787,19 @@ void app_main(void)
                 bool linked = ble_mac_linked();
                 static int8_t linked_was = -1;
                 rw = ble_rest_wifi(rw, !p.usb, stage, linked);
+                // The dot by day keeps Wi-Fi on lightly (owner, 21 Dec 12:37 PM; dot_nap_logic.h), while the Mac at home answers
+                static int64_t light_heard;
+                if (stage != CAM_STAGE_DOT || (sync_connected() && !sync_away() && mac_online())) light_heard = now_ms();
+                bool light = base && dot_light_ok(rw == CAM_WIFI_CHECK, stage == CAM_STAGE_DOT, linked, REST_WIFI_OFF, now_ms() - light_heard);
+#if CONFIG_PUFFS_LIVE_VOICE
+                // the Mac is off, and Puffs hears Google itself (nest.c, 22 Dec): the dot stays light for that too
+                if (!light && base && rw == CAM_WIFI_CHECK && stage == CAM_STAGE_DOT && !linked && !REST_WIFI_OFF && !sync_away())
+                    light = nest_light(now_ms() - light_heard);
+#endif
+                if (light && !s_dot_light) { batlog("dot: Wi-Fi stays on, lightly"); watch_camera_check(); }
+                if (!light && s_dot_light && rw == CAM_WIFI_CHECK && stage == CAM_STAGE_DOT) batlog("dot: Mac not reached, back to a check every 5 minutes");
+                s_dot_light = light;
+                if (light) rw = CAM_WIFI_ON;
                 bool want = base && rw == CAM_WIFI_ON;
                 static int64_t cam_check_at, cam_window_until, cam_window_from;
                 static bool cam_asked;
@@ -1788,6 +1845,11 @@ void app_main(void)
                         snprintf(l, sizeof(l), "camera check done in %d ms", (int)(now_ms() - cam_window_from));
                         batlog(l);
                         cam_window_until = 0;
+                        if (sync_connected() && !sync_away() && stage == CAM_STAGE_DOT && !linked && !REST_WIFI_OFF) {   // through again: Wi-Fi stays on
+                            light_heard = now_ms();
+                            mac_status_poll_soon();
+                            want = true;
+                        }
                     }
                     if (nudge && !night) {   // the window the nudge asked for; a camera nudge asks for the picture once up
                         if (now_ms() >= cam_window_until) cam_asked = nudge != BLE_KIND_CAMERA;
@@ -2265,6 +2327,7 @@ void app_main(void)
         home_watch_tick(s_speaking_now || talk != TALK_IDLE || home_listening || reply_until || now_ms() < home_conv_until ||
                         avatar_reply_busy() || audio_note_active());
         cam_alert_tick();
+        draw_tick();
         music_tick();
         STAGE("screen");
         // any touch (a tap, a swipe up to Apps or down to Settings) wakes the
@@ -2298,13 +2361,14 @@ void app_main(void)
         // touch or the rest button wakes it at once; between naps the loop runs one pass and the other
         // tasks get 40 ms (the talk button's expander poll, the log tick, the 5-minute camera check,
         // which turns Wi-Fi on and so stops the naps until it's off again). Only with nothing going on.
-        static int64_t dot_since;
+        static int64_t dot_since, light_hold;
         if (s_screen != SCREEN_OFF) dot_since = 0;
         else if (!dot_since) dot_since = now_ms();
-        if (dot_nap_ok(s_screen == SCREEN_OFF, on_battery, dot_since ? now_ms() - dot_since : 0, sync_enabled(),
-                       ota_pulling(), talk == TALK_IDLE && !s_speaking_now && !audio_note_active() && !syncing &&
+        bool dot_idle = talk == TALK_IDLE && !s_speaking_now && !audio_note_active() && !syncing &&
                        !(avatar_rest_stage() == 3 && !s_panel_off) &&   // overnight: the panel powers down first
-                       !s_rest_req && !haptic_busy() && !reply_until && now_ms() >= home_conv_until,
+                       !s_rest_req && !haptic_busy() && !reply_until && now_ms() >= home_conv_until;
+        if (dot_nap_ok(s_screen == SCREEN_OFF, on_battery, dot_since ? now_ms() - dot_since : 0, sync_enabled(),
+                       ota_pulling(), dot_idle,
                        strcmp(ble_state_name(), "off") == 0, (int)lv_display_get_inactive_time(NULL)) &&
             bsp_display_lock(0) == ESP_OK) {
             audio_rest();   // the speaker's codec too, once the amplifier is off
@@ -2315,6 +2379,22 @@ void app_main(void)
                 vTaskDelay(pdMS_TO_TICKS(40));
                 continue;
             }
+        }
+        // ...and by day it keeps Wi-Fi on lightly (s_dot_light, above): the chip sleeps by itself between beacons, and a pick-up,
+        // a touch, a button, an alert or any event brings everything back before the loop acts on it
+        bool light = s_dot_light && sync_connected() && now_ms() >= light_hold && !cam_alert_waiting() &&
+                     dot_nap_ok(s_screen == SCREEN_OFF, on_battery, dot_since ? now_ms() - dot_since : 0, false, ota_pulling(), dot_idle,
+                                strcmp(ble_state_name(), "off") == 0, (int)lv_display_get_inactive_time(NULL));
+        if (light != pwrsleep_light_on()) pwrsleep_light(light);
+        if (pwrsleep_light_on()) {
+            audio_rest();
+            pwrsleep_light_wait(DOT_LIGHT_PASS_MS);
+            s_loop_at = esp_timer_get_time();
+            if (pwrsleep_light_pin() || uxQueueMessagesWaiting(s_events) || cam_alert_waiting()) {
+                pwrsleep_light(false);
+                light_hold = now_ms() + DOT_LIGHT_HOLD_MS;
+            }
+            continue;
         }
         vTaskDelay(pdMS_TO_TICKS(100));
     }

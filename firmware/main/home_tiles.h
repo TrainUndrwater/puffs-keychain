@@ -3,4 +3,5 @@
 #pragma once
 #include "lvgl.h"
 
-extern const lv_image_dsc_t home_tile_sonos;   // the Music (Sonos) tile, a white note
+extern const lv_image_dsc_t home_tile_sonos;      // the Music (Sonos) tile, a white note
+extern const lv_image_dsc_t home_tile_sonos_on;   // the same while Sonos plays: the conic gradient (owner, 22 Dec 3:42 PM)

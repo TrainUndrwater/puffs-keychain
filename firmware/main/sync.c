@@ -23,6 +23,8 @@
 #include "fbtrace.h"
 #include "perf.h"
 #include "esp_crc.h"
+#include "mbedtls/sha256.h"
+#include "nvs.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "mdns.h"
@@ -68,6 +70,7 @@ static void use_net(int n)
     strlcpy((char *)wc.sta.ssid, n ? CONFIG_PUFFS_WIFI2_SSID : CONFIG_PUFFS_WIFI_SSID, sizeof(wc.sta.ssid));
     strlcpy((char *)wc.sta.password, n ? CONFIG_PUFFS_WIFI2_PASSWORD : CONFIG_PUFFS_WIFI_PASSWORD,  // puffs-allow-secret (macro names, no value)
             sizeof(wc.sta.password));
+    wc.sta.listen_interval = 3;   // beacons between looks, in WIFI_PS_MAX_MODEM only (the light dot)
     s_net = n;
     s_fails = 0;
     esp_wifi_set_config(WIFI_IF_STA, &wc);
@@ -122,15 +125,43 @@ void sync_http_done(sync_seal_t **seal)
 }
 
 // The home key (seal_home_key of the sync token), made once. NULL without a real token.
+// A key handed over the link (the password swap, owner 22 Dec 6:02 PM; /api/homekey) wins over the built-in token's: NVS
+// "home_key" once confirmed. A new one waits as "home_key_new" (s_key_new) and is taken alongside the old until the
+// first request signed with it: then it's the key and the old one stops working. Neither key is ever logged.
+static char s_key[65], s_key_new[65];
 static const char *home_key(void)
 {
-    static char key[65];
     static bool tried;
     if (!tried) {
         tried = true;
-        if (strcmp(CONFIG_PUFFS_SYNC_TOKEN, "change-me") != 0) seal_home_key(CONFIG_PUFFS_SYNC_TOKEN, key);
+        nvs_handle_t n;
+        if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) {
+            size_t l = sizeof(s_key);
+            if (nvs_get_str(n, "home_key", s_key, &l) != ESP_OK || strlen(s_key) != 64) s_key[0] = 0;
+            l = sizeof(s_key_new);
+            if (nvs_get_str(n, "home_key_new", s_key_new, &l) != ESP_OK || strlen(s_key_new) != 64) s_key_new[0] = 0;
+            nvs_close(n);
+        }
+        if (s_key[0]) ESP_LOGI(TAG, "home key: the one handed over (%s)", s_key_new[0] ? "a newer one waits" : "settled");
+        if (!s_key[0] && strcmp(CONFIG_PUFFS_SYNC_TOKEN, "change-me") != 0) seal_home_key(CONFIG_PUFFS_SYNC_TOKEN, s_key);
     }
-    return key[0] ? key : NULL;
+    return s_key[0] ? s_key : NULL;
+}
+static void home_key_store(const char *name, const char *v)   // v NULL: erased
+{
+    nvs_handle_t n;
+    if (nvs_open("puffs", NVS_READWRITE, &n) != ESP_OK) return;
+    if (v) nvs_set_str(n, name, v); else nvs_erase_key(n, name);
+    nvs_commit(n);
+    nvs_close(n);
+}
+static void home_key_confirm(void)   // the first request signed with the new key: it's the key now
+{
+    home_key_store("home_key", s_key_new);
+    home_key_store("home_key_new", NULL);
+    strcpy(s_key, s_key_new);
+    memset(s_key_new, 0, sizeof(s_key_new));
+    ESP_LOGI(TAG, "home key: the new one confirmed; the old one no longer works");
 }
 
 void sync_http_auth(esp_http_client_handle_t c, esp_http_client_method_t m, const char *url,
@@ -262,8 +293,44 @@ static bool __attribute__((unused)) same_secret(const char *a, const char *b)
     return diff == 0;
 }
 
+// The signed body (X-Puffs-Body): every read of it below goes through body_recv, which hashes it; the last
+// piece read gives -1 if the whole doesn't match, so a handler fails as on a dropped connection. One request
+// at a time (the server's one task), so one context.
+static mbedtls_sha256_context s_body_sha;
+static char s_body_want[65];
+static size_t s_body_left;
+static bool s_body_on;
+static void body_expect(const char *digest, size_t len)
+{
+    if (s_body_on) mbedtls_sha256_free(&s_body_sha);
+    s_body_on = digest != NULL;
+    s_body_left = len;
+    if (!s_body_on) return;
+    strlcpy(s_body_want, digest, sizeof(s_body_want));
+    mbedtls_sha256_init(&s_body_sha);
+    mbedtls_sha256_starts(&s_body_sha, 0);
+}
+static int body_recv(httpd_req_t *req, char *buf, size_t n)
+{
+    int got = httpd_req_recv(req, buf, n);
+    if (got <= 0 || !s_body_on) return got;
+    mbedtls_sha256_update(&s_body_sha, (const unsigned char *)buf, got);
+    s_body_left = (size_t)got >= s_body_left ? 0 : s_body_left - got;
+    if (s_body_left) return got;
+    unsigned char h[32];
+    char hx[65];
+    mbedtls_sha256_finish(&s_body_sha, h);
+    mbedtls_sha256_free(&s_body_sha);
+    s_body_on = false;
+    for (int i = 0; i < 32; i++) snprintf(hx + 2 * i, 3, "%02x", h[i]);
+    unsigned char diff = 0;
+    for (int i = 0; i < 64; i++) diff |= (unsigned char)(hx[i] ^ s_body_want[i]);
+    if (diff) { ESP_LOGW(TAG, "request body doesn't match its signature: refused"); return -1; }
+    return got;
+}
+
 // A signed request is good once: its nonce is kept until newer ones push it out.
-#define SEEN_N 32
+#define SEEN_N 256   // (32 until the 22 Dec review: a burst of 32 requests pushed a captured one out; 8 KB of PSRAM)
 EXT_RAM_BSS_ATTR static char s_seen[SEEN_N][33];   // PSRAM (19 Dec: internal RAM)
 static int s_seen_at;
 
@@ -282,14 +349,24 @@ static bool authorized_how(httpd_req_t *req, bool any_time, bool signed_only)
     }
     if (httpd_req_get_hdr_value_str(req, "X-Puffs-Auth", hdr, sizeof(hdr)) == ESP_OK) {
         long long now = (long long)time(NULL), off = 0;
-        bool ok = seal_verify(key, http_method_str((enum http_method)req->method), req->uri,
-                              req->content_len > 0, hdr, &ts, nonce);
+        char digest[65] = "";   // a body is signed by its SHA-256 (review, 22 Dec): none given, refused
+        bool body = req->content_len > 0;
+        bool ok = !body || (httpd_req_get_hdr_value_str(req, "X-Puffs-Body", digest, sizeof(digest)) == ESP_OK && strlen(digest) == 64);
+        bool with_new = false;
+        const char *meth = http_method_str((enum http_method)req->method);
+        if (ok && !seal_verify(key, meth, req->uri, body, body ? digest : NULL, hdr, &ts, nonce)) {
+            with_new = s_key_new[0] && seal_verify(s_key_new, meth, req->uri, body, body ? digest : NULL, hdr, &ts, nonce);
+            ok = with_new;   // the old key's still taken until the new one is used (the swap's overlap)
+        }
+        if (ok) body_expect(body ? digest : NULL, req->content_len);
         if (ok) off = now > ts ? now - ts : ts - now;
-        if (ok && !any_time && wallclock_valid() && off > 120) ok = false;   // stale, or the clocks disagree
+        if (ok && !any_time && !wallclock_valid()) ok = false;   // no clock yet: nothing but setting it (review, 22 Dec)
+        if (ok && !any_time && off > 120) ok = false;   // stale, or the clocks disagree
         for (int i = 0; ok && i < SEEN_N; i++) ok = strcmp(s_seen[i], nonce) != 0;   // used before
         if (ok) {
             strcpy(s_seen[s_seen_at], nonce);
             s_seen_at = (s_seen_at + 1) % SEEN_N;
+            if (with_new) home_key_confirm();
             return true;
         }
     }
@@ -464,6 +541,27 @@ static esp_err_t h_time(httpd_req_t *req)
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
+// POST /api/homekey?nonce=<32 hex>&key=<64 hex, masked: seal_rekey_unmask>: the link password swap (owner, 22 Dec 6:02 PM).
+// Signed with the current key (the query is in the signature). The new key waits (home_key_new) until a request signed
+// with it comes; till then both work. Never logged.
+static esp_err_t h_homekey(httpd_req_t *req)
+{
+    if (!sync_authorized_signed_only(req)) return ESP_OK;
+    // its own query buffer: "nonce=<32>&key=<64>" is 107 characters, past query_value's 96 (22 Dec 8:56 PM: a 400)
+    char q[160], nonce[40], masked[72], nk[65];
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK ||
+        httpd_query_key_value(q, "nonce", nonce, sizeof(nonce)) != ESP_OK || httpd_query_key_value(q, "key", masked, sizeof(masked)) != ESP_OK ||
+        !seal_rekey_unmask(home_key(), nonce, masked, nk) || !strcmp(nk, home_key()))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "key?");
+    strcpy(s_key_new, nk);
+    home_key_store("home_key_new", nk);
+    memset(nk, 0, sizeof(nk));
+    memset(masked, 0, sizeof(masked));
+    memset(q, 0, sizeof(q));
+    ESP_LOGI(TAG, "home key: a new one handed over, waiting for its first use");
+    return httpd_resp_sendstr(req, "{\"ok\":true,\"pending\":true}");
+}
+
 static esp_err_t h_sync(httpd_req_t *req)
 {
     if (!authorized(req)) return ESP_OK;
@@ -534,7 +632,7 @@ static esp_err_t h_sprite_put(httpd_req_t *req)
     size_t left = req->content_len, have = 0;
     bool ok = buf != NULL;
     while (ok && left > 0) {
-        int n = httpd_req_recv(req, buf + have, cap - have < left ? cap - have : left);
+        int n = body_recv(req, buf + have, cap - have < left ? cap - have : left);
         if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
         if (n <= 0) { ok = false; break; }
         have += n;
@@ -581,7 +679,7 @@ static esp_err_t h_wake_put(httpd_req_t *req)
     size_t left = req->content_len;
     bool ok = true;
     while (ok && left > 0) {
-        int n = httpd_req_recv(req, buf, left < sizeof(buf) ? left : sizeof(buf));
+        int n = body_recv(req, buf, left < sizeof(buf) ? left : sizeof(buf));
         if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
         if (n <= 0) { ok = false; break; }
         ok = fwrite(buf, 1, n, o) == (size_t)n;
@@ -605,7 +703,7 @@ static esp_err_t h_wake_choice(httpd_req_t *req)
 {
     if (!authorized(req)) return ESP_OK;
     char b[4] = {0};
-    if (req->content_len < 1 || req->content_len > 2 || httpd_req_recv(req, b, req->content_len) <= 0 ||
+    if (req->content_len < 1 || req->content_len > 2 || body_recv(req, b, req->content_len) <= 0 ||
         b[0] < '0' || b[0] > '2')
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "0, 1 or 2");
     wake_set_choice(b[0] - '0');
@@ -760,7 +858,7 @@ static esp_err_t h_chat_put(httpd_req_t *req)
     size_t left = req->content_len;
     bool ok = buf != NULL;
     while (ok && left) {
-        int n = httpd_req_recv(req, buf, left < 4096 ? left : 4096);
+        int n = body_recv(req, buf, left < 4096 ? left : 4096);
         if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
         if (n <= 0 || fwrite(buf, 1, n, f) != (size_t)n) ok = false;
         else left -= n;
@@ -783,7 +881,7 @@ static esp_err_t h_card(httpd_req_t *req)
     if (!json) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "memory");
     size_t got = 0;
     while (got < req->content_len) {
-        int n = httpd_req_recv(req, json + got, req->content_len - got);
+        int n = body_recv(req, json + got, req->content_len - got);
         if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
         if (n <= 0) break;
         got += n;
@@ -802,7 +900,7 @@ static esp_err_t h_show(httpd_req_t *req)
 {
     if (!authorized(req)) return ESP_OK;
     char what[48] = "";   // room for "m3000:stroke 400 233 70 233 220" (perf runs)
-    int n = req->content_len > 0 && req->content_len < (int)sizeof(what) ? httpd_req_recv(req, what, req->content_len) : 0;
+    int n = req->content_len > 0 && req->content_len < (int)sizeof(what) ? body_recv(req, what, req->content_len) : 0;
     what[n > 0 ? n : 0] = 0;
     return nav_show(what) ? httpd_resp_sendstr(req, "{\"ok\":true}") : httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "unknown screen");
 }
@@ -835,7 +933,7 @@ static esp_err_t h_test(httpd_req_t *req)
 {
     if (!authorized(req)) return ESP_OK;
     char cmd[64] = "", reply[512];   // 512: "haptic info" (about 400 since the chip features)
-    int n = req->content_len > 0 && req->content_len < (int)sizeof(cmd) ? httpd_req_recv(req, cmd, req->content_len) : 0;
+    int n = req->content_len > 0 && req->content_len < (int)sizeof(cmd) ? body_recv(req, cmd, req->content_len) : 0;
     cmd[n > 0 ? n : 0] = 0;
     bool ok = test_command(cmd, reply, sizeof(reply));
     httpd_resp_set_type(req, "application/json");
@@ -852,7 +950,7 @@ static esp_err_t h_test_audio(httpd_req_t *req)
     if (want > TEST_PCM_MAX * 2) want = TEST_PCM_MAX * 2;
     size_t got = 0;
     while (got < want) {
-        int k = httpd_req_recv(req, (char *)buf + got, want - got > 8192 ? 8192 : want - got);
+        int k = body_recv(req, (char *)buf + got, want - got > 8192 ? 8192 : want - got);
         if (k == HTTPD_SOCK_ERR_TIMEOUT) continue;
         if (k <= 0) return ESP_FAIL;
         got += k;
@@ -870,7 +968,7 @@ static esp_err_t h_test_play(httpd_req_t *req)
     size_t want = req->content_len, got = 0;
     if (want > test_play_max() * 2) want = test_play_max() * 2;
     while (got < want) {
-        int k = httpd_req_recv(req, (char *)buf + got, want - got > 8192 ? 8192 : want - got);
+        int k = body_recv(req, (char *)buf + got, want - got > 8192 ? 8192 : want - got);
         if (k == HTTPD_SOCK_ERR_TIMEOUT) continue;
         if (k <= 0) return ESP_FAIL;
         got += k;
@@ -1024,7 +1122,7 @@ static void start_server(void)
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 10240;   // the screenshot renders the screen in this task: the weather card's gradients overflowed 6 KB (10 Dec)
     cfg.lru_purge_enable = true;
-    cfg.max_uri_handlers = 28;
+    cfg.max_uri_handlers = 32;   // (+ /api/homekey, 22 Dec)
     if (httpd_start(&s_server, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "http server failed to start");
         return;
@@ -1036,6 +1134,7 @@ static void start_server(void)
         { .uri = "/api/files/*", .method = HTTP_DELETE, .handler = h_delete },
         { .uri = "/api/time",    .method = HTTP_POST,   .handler = h_time },
         { .uri = "/api/sync",    .method = HTTP_POST,   .handler = h_sync },
+        { .uri = "/api/homekey", .method = HTTP_POST,   .handler = h_homekey },
         { .uri = "/api/chat",    .method = HTTP_GET,    .handler = h_chat_get },
         { .uri = "/api/chat",    .method = HTTP_PUT,    .handler = h_chat_put },
         { .uri = "/api/sprites",   .method = HTTP_GET,  .handler = h_sprite_list },

@@ -13,10 +13,10 @@ def steps():
 
 class PassIsSafe(unittest.TestCase):
     def test_only_screens_and_drags(self):
-        allowed = ("awake", "home", "wait", "apps", "settings", "haptics", "chat", "camplayer", "chatexp ", "stroke ")
+        allowed = ("awake", "home", "wait", "apps", "settings", "haptics", "chat", "camplayer", "gallery", "drawedit ", "chatexp ", "stroke ")
         for cmd, _ in steps():
             c = cmd.split(":", 1)[1] if re.match(r"m\d+:", cmd) else cmd
-            self.assertTrue(c in allowed[:-1] or c.startswith("stroke ") or c.startswith("chatexp "), c)
+            self.assertTrue(c in allowed[:-1] or c.startswith("stroke ") or c.startswith("chatexp ") or c in ("arcbar 0", "arcbar 1", "drawedit 1", "drawedit 0", "gallery open", "gallery close"), c)
             self.assertNotIn("haptics:", cmd)   # a Haptics row plays its pattern
             if c.startswith("stroke "):
                 x0, y0, x1, y1, ms = map(int, c.split()[1:])

@@ -17,6 +17,14 @@
 #define UI_BD_H       466
 #define UI_BD_NBANDS  (1 + (UI_BD_H - UI_BD_GLOW_Y + UI_BD_BAND_H - 1) / UI_BD_BAND_H)
 
+// Messages' and Alerts' gradient, the same for every pal (owner, 22 Dec 12:25 PM: "just the same purple
+// 4-color gradient when the purple monster is shown ... it doesn't change, even if you switch avatars").
+// The purple monster's own colours, worked out as the keychain did per pal until then (avatar_pal_colours
+// at 65%: every other pixel, near-black left out), averaged over the 60 frames of its idle.bin.
+#define PUFFS_PURPLE_TL 0x786474   // top left
+#define PUFFS_PURPLE_TR 0x947D86   // top right
+#define PUFFS_PURPLE_B  0x473A49   // rising from the bottom
+
 typedef struct {
     int w;
     lv_obj_t *box;                          // draws the bands (hide it to hide the backdrop)

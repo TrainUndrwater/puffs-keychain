@@ -31,6 +31,10 @@ int main(int argc, char **argv)
     seal_t s;
     uint8_t rnd[16];
     char hdr[128];
+    if (argc == 5 && !strcmp(argv[1], "rekey")) {   // rekey <current key> <nonce> <masked>: the new key
+        char k[65];
+        return seal_rekey_unmask(argv[2], argv[3], argv[4], k) ? (puts(k), 0) : (puts("FAIL"), 1);
+    }
     if (argc == 3 && !strcmp(argv[1], "homekey")) {
         char k[65];
         return seal_home_key(argv[2], k) ? (puts(k), 0) : (puts("FAIL"), 1);

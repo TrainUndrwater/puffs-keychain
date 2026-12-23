@@ -19,7 +19,7 @@ def qr_pixels():
 class GuideQr(unittest.TestCase):
     def test_drawer_tile(self):
         nav = (FW / "nav.c").read_text()
-        self.assertIn('icon_tile(TILE_GUIDE, APPS_COL(0), APPS_ROW(2) + APPS_GRID_Y, &icon_guide, "Guide");', nav)
+        self.assertIn('icon_tile(TILE_GUIDE, APPS_COL(2), APPS_ROW(1) + APPS_GRID_Y, &icon_guide, "Guide");', nav)   # second row, right (21 Dec 12:53 PM)
         self.assertIn("case TILE_GUIDE: guide_open_panel(); break;", nav)
         cm = (FW / "CMakeLists.txt").read_text()
         self.assertIn('"icon_guide.c"', cm)
@@ -63,11 +63,12 @@ class GuideQr(unittest.TestCase):
         s = (FW / "icon_guide.c").read_text()
         body = re.search(r"static const uint8_t icon_guide_px\[\] = \{(.*?)\n\};", s, re.S).group(1)
         b = bytes(int(x) for x in re.findall(r"\d+", body))
-        self.assertEqual(len(b), 30000)
-        a = b[20000:]
-        self.assertEqual(a[12 * 100 + 12], 0)    # round, like the others
-        self.assertEqual(a[50 * 100 + 50], 255)
-        px = b[2 * (50 * 100 + 8)] | (b[2 * (50 * 100 + 8) + 1] << 8)
+        S = 100   # the drawer's size: last night's again (owner, 21 Dec 2:14 PM)
+        self.assertEqual(len(b), S * S * 3)
+        a = b[S * S * 2:]
+        self.assertEqual(a[12 * S + 12], 0)    # round, like the others
+        self.assertEqual(a[50 * S + 50], 255)
+        px = b[2 * (50 * S + 8)] | (b[2 * (50 * S + 8) + 1] << 8)
         r, g, bl = (px >> 11) << 3, ((px >> 5) & 63) << 2, (px & 31) << 3
         self.assertGreater(r, bl + 100, (r, g, bl))   # orange
         self.assertTrue((ROOT / "tools" / "drawer-icons" / "guide.png").exists())

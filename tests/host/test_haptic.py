@@ -553,9 +553,10 @@ class HapticDots(unittest.TestCase):
 
 
 class HapticLabApp(unittest.TestCase):
-    def test_in_the_drawer_and_built(self):
+    def test_in_settings_and_built(self):   # owner, 21 Dec 12:53 PM: out of the drawer, into Settings
         nav = (FW / "nav.c").read_text()
-        self.assertIn('icon_tile(TILE_HAPTICS, APPS_COL(0), APPS_ROW(1) + APPS_GRID_Y, &icon_haptics, "Haptics");', nav)
+        self.assertNotIn("icon_tile(TILE_HAPTICS", nav)
+        self.assertIn('"Haptics"', nav[nav.index("lv_obj_t *pg = s_mpage[MP_HOME] = m_page();"):nav.index("pg = s_mpage[MP_GENERAL] = m_page();")])
         cm = (FW / "CMakeLists.txt").read_text()
         for f in ("haptic_lab.c", "haptic_lab_logic.c", "icon_haptics.c"):
             self.assertIn(f'"{f}"', cm)
@@ -568,9 +569,10 @@ class HapticLabApp(unittest.TestCase):
         self.assertIn("case PG_EDIT: return PG_FEEL;", lab)
         self.assertIn("else show_dir(p, -1);", lab)
         self.assertIn("show_dir(PG_FEEL, 1);", lab)              # forward mirrors it
-        back = nav[nav.index("void nav_hlab_to_drawer(void)"):]
+        back = nav[nav.index("void nav_hlab_to_settings(void)"):]
         back = back[:back.index("\n}\n")]
-        self.assertIn("lv_anim_set_duration(&a, 250);", back)   # the library slides off over the drawer
+        self.assertIn("hlab_slide(s_settings, s_hlab, 0, 466);", back)   # Haptics slides off over Settings
+        self.assertIn("#define HLAB_SLIDE_MS 250", nav)
         self.assertNotIn("go(s_apps", back)
 
     def test_crisp_stop_is_the_chips(self):
@@ -594,7 +596,7 @@ class HapticLabApp(unittest.TestCase):
         lab = (FW / "haptic_lab.c").read_text()
         self.assertIn("ui_back_button(h, &inter_bold_28, 0xF2F2F2, t, back_cb, NULL, NULL);", lab)   # >= 64 px, shared
         self.assertIn("LV_DIR_RIGHT) hlab_back();", lab)
-        self.assertIn("if (p < 0) nav_hlab_to_drawer();", lab)               # the library goes back to the drawer
+        self.assertIn("if (p < 0) nav_hlab_to_settings();", lab)             # Haptics' home goes back to Settings
 
     def test_shared_libraries_untouched(self):
         # ui_card / ui_press / ui_drag belong to General Firmware: the lab only calls them

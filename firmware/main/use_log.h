@@ -5,5 +5,5 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-void use_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   // one line; dropped if 4 wait
+void use_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   // one line; dropped (and counted) if 24 wait
 bool use_log_take(char *out, size_t n);                                      // the oldest line, if any

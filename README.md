@@ -60,7 +60,7 @@ Build your AI assistant with off-the-shelf parts from Amazon.
 * **$85, three parts:** You're the key. No custom boards. No 3D printer. Optional upgrades add touch feedback and clearer sound (see [Hardware](#hardware-parts-and-assembly) below).
 * **Buttons and gestures:** The top button talks and the side button rests. On home, swipe up for the apps and pull down for Notifications. Every app slides up from the bottom, and a pull down takes it home. Swipe right to go back a page.
 * **Home:** Your character, or a Watch-style clock face if you'd rather. A status strip sits at the top of every screen, and the weather card shows hourly and five-day forecasts.
-* **Rest and battery:** An 850 mAh battery fills the back of the case. Put it down and it rests: Z's after a minute. On battery, a small green dot follows three minutes later and naps between checks with Wi-Fi off; a pick-up, a touch or a button wakes it. Raise it and it wakes with a wave. On the charger it only shows the Z's and never deep sleeps. Resting on battery below 10%, it sleeps deeply until you charge it.
+* **Rest and battery:** An 850 mAh battery fills the back of the case. Put it down and it rests: Z's after a minute. On battery, a small green dot follows three minutes later and naps, with Wi-Fi on lightly by day and off overnight; a pick-up, a touch or a button wakes it. Raise it and it wakes with a wave. On the charger it only shows the Z's and never deep sleeps. Resting on battery below 10%, it sleeps deeply until you charge it.
 
 More: [the full manual](docs/GUIDE.md).
 
@@ -193,7 +193,7 @@ Puffs runs on Mac + Anthropic (Claude through your Mac) or on OpenAI (GPT): one 
 | Battery log | Yes, into `~/Documents/Puffs/Logs` | Yes |
 | Other logs and screen captures | No | Yes |
 
-* **Everyday sync:** Puffs checks in with your Mac over home Wi-Fi. At home the Mac holds each check open until something changes, so news arrives at once. On battery, Wi-Fi rests during the green dot and checks in every 5 minutes, and stays off overnight.
+* **Everyday sync:** Puffs checks in with your Mac over home Wi-Fi. At home the Mac holds each check open until something changes, so news arrives at once. On battery, the green dot keeps Wi-Fi on lightly by day, so a camera alert arrives in seconds; away from your Mac it checks in every 5 minutes, and overnight once an hour.
 * **Notes and recordings:** Voice notes land on your Mac as Markdown in `~/Documents/Puffs`, transcribed there.
 * **Flashing over USB:** The first flash, and the backup: [FLASHING.md](docs/FLASHING.md).
 * **Flashing over Wi-Fi:** No cable. The new build goes into a second slot, and if it doesn't start cleanly Puffs goes back to the one before: [OTA.md](docs/OTA.md).

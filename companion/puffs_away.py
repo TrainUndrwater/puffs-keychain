@@ -59,9 +59,13 @@ def _h(key: bytes, msg: str) -> bytes:
     return hmac.new(key, msg.encode(), hashlib.sha256).digest()
 
 
-def mac_for(key: str, method: str, path: str, ts: int, nonce: str, body: bool) -> str:
+def mac_for(key: str, method: str, path: str, ts: int, nonce: str, body: bool, digest: str = "") -> str:
+    """digest: the body's SHA-256 (hex), for a request to the keychain's own /api server: the body is signed
+    too (review, 22 Dec: a swapped body passed with a good signature). Empty: as before (the sealed links,
+    whose bodies AES-GCM already guards)."""
     k_auth = _h(key.encode(), "puffs-away-v2 auth")
-    return _h(k_auth, f"v2\n{method}\n{path}\n{ts}\n{nonce}\n{'1' if body else '0'}").hex()
+    return _h(k_auth, f"v2\n{method}\n{path}\n{ts}\n{nonce}\n{'1' if body else '0'}"
+              + (f"\n{digest}" if digest else "")).hex()
 
 
 def key_c2s(key: str, ts: int, nonce: str) -> bytes:
@@ -145,6 +149,7 @@ class Guard:
         if len(key) < MIN_KEY:
             raise ValueError(f"away_key must be {MIN_KEY}+ characters")
         self.key = key
+        self.also: list[str] = []   # the link password swap's overlap: the old key, taken till the keychain uses the new
         self.clock = clock
         self._started = int(clock())   # a signature from before this start is refused: the
         self._seen: dict[str, float] = {}   # list of used nonces doesn't survive a restart
@@ -159,7 +164,8 @@ class Guard:
             if not m:
                 return self._fail(now, "no signature")
             ts, nonce, got = int(m.group(1)), m.group(2), m.group(3)
-            if not hmac.compare_digest(got, mac_for(self.key, method, path, ts, nonce, body)):
+            key = next((k for k in [self.key, *self.also] if hmac.compare_digest(got, mac_for(k, method, path, ts, nonce, body))), None)
+            if key is None:
                 return self._fail(now, "bad signature")
             if abs(now - ts) > WINDOW_S:
                 return (None, "clock off") if self.forgive_clock else self._fail(now, "clock off")
@@ -171,7 +177,7 @@ class Guard:
             if nonce in self._seen:
                 return self._fail(now, "replayed")
             self._seen[nonce] = now
-            return Session(self.key, ts, nonce), "ok"
+            return Session(key, ts, nonce), "ok"   # answered sealed with the key it was signed with
 
     def _fail(self, now: float, why: str) -> tuple[None, str]:
         if now < self._locked_until:
@@ -251,17 +257,44 @@ def home_key(token: str) -> str:
     return _h(token.encode(), "puffs-home-v2 key").hex()
 
 
-def signed_headers(token: str, method: str, url: str, body: bool = False, extra: dict | None = None) -> dict:
+_home_guard = None   # the home port's (start_home): its keys follow the config through a link password swap
+
+
+def home_keys_follow(cfg: dict) -> None:
+    """The home port takes the config's token, and during a swap its old one too (token_prev)."""
+    g = _home_guard
+    if g is None:
+        return
+    with g._lock:
+        g.key = home_key(cfg.get("token") or "")
+        g.also = [home_key(cfg["token_prev"])] if len(cfg.get("token_prev") or "") >= 16 else []
+
+
+def rekey_mask(cur_key: str, nonce: str, new_key: str) -> str:
+    """A new home key, masked for the trip to the keychain (firmware: seal_rekey_unmask):
+    new XOR HMAC-SHA-256(current home key, "puffs-rekey-v1\n<nonce>"), hex."""
+    pad = _h(cur_key.encode(), "puffs-rekey-v1\n" + nonce)
+    return bytes(a ^ b for a, b in zip(bytes.fromhex(new_key), pad)).hex()
+
+
+def signed_headers(token: str, method: str, url: str, body: bytes | bool = False, extra: dict | None = None) -> dict:
     """Headers for a request from the Mac to the keychain's own /api server:
-    a single-use signature instead of the token. The body itself goes as it is."""
+    a single-use signature instead of the token. body: the bytes that will be sent (signed by their
+    SHA-256 in X-Puffs-Body); the keychain refuses a body without it (review, 22 Dec)."""
+    if body is True:
+        raise ValueError("signed_headers needs the body's bytes, not True")
+    data = body or b""
     import urllib.parse
     u = urllib.parse.urlsplit(url)
     path = (u.path or "/") + ("?" + u.query if u.query else "")
     if len(token or "") < 16:   # no key can be made from it; the keychain refuses such a token anyway
         return {**(extra or {}), "X-Puffs-Token": token or ""}
     ts, nonce = int(time.time()), os.urandom(16).hex()
+    digest = hashlib.sha256(data).hexdigest() if data else ""
     h = {**(extra or {}),
-         "X-Puffs-Auth": f"v2 {ts} {nonce} {mac_for(home_key(token), method, path, ts, nonce, body)}"}
+         "X-Puffs-Auth": f"v2 {ts} {nonce} {mac_for(home_key(token), method, path, ts, nonce, bool(data), digest)}"}
+    if digest:
+        h["X-Puffs-Body"] = digest
     if not token_stays_home():
         h["X-Puffs-Token"] = token   # for a keychain not yet flashed with a build that reads signatures
     return h
@@ -293,6 +326,24 @@ def home_handler(Handler, guard: Guard, plain_token="home", on_ok=None, on_clock
     unless plain_token is "mac"."""
     return away_handler(Handler, guard, log, home={"plain_token": plain_token, "on_ok": on_ok,
                                                    "on_clock_off": on_clock_off})
+
+
+# What the away port may serve: an ALLOW list (review, 22 Dec: a deny list had missed /ble/next and
+# /api/screen-pass). Everything else answers 404 away: Mac tools, tests, OTA, the keys (/live/kit, /camera/kit).
+# The music and camera lists match puffs_bridge.MUSIC_GET etc. (test_away.AllowList checks).
+AWAY_GET = ("/status", "/partial", "/voices", "/watch", "/watch/say", "/place/map",
+            "/music", "/music/recents", "/music/rooms", "/music/art",
+            "/camera", "/camera/clip", "/camera/frame", "/camera/app", "/camera/pending")
+AWAY_POST = ("/ask", "/voice", "/model", "/batlog", "/household", "/live/call", "/live/hello", "/live/kit/used",
+             "/camera/mute", "/camera/pause", "/camera/settings", "/music/act", "/music/play", "/music/room")
+AWAY_POST_UNDER = ("/watch/",)
+
+
+def away_allowed(method: str, path: str) -> bool:
+    p = path.partition("?")[0]
+    if method == "GET":
+        return p in AWAY_GET
+    return p in AWAY_POST or (p.startswith(AWAY_POST_UNDER) and ".." not in p)
 
 
 def away_handler(Handler, guard: Guard, log=print, home: dict | None = None):
@@ -404,18 +455,17 @@ def away_handler(Handler, guard: Guard, log=print, home: dict | None = None):
                     pass
             super().finish()
 
-        def _mac_only(self) -> bool:   # Funnel arrives from 127.0.0.1 too: these never answer away
-            p = self.path.partition("?")[0]
-            return not home and (p in ("/task", "/health", "/api/ota-relay") or p.startswith(("/test/", "/ota/")))
+        def _mac_only(self, method: str) -> bool:   # Funnel arrives from 127.0.0.1 too: only AWAY_* answer away
+            return not home and not away_allowed(method, self.path)
 
         def do_GET(self):
-            if self._mac_only():
+            if self._mac_only("GET"):
                 self.close_connection = True
                 return self._reply(404, b"not found")
             return super().do_GET()
 
         def do_POST(self):
-            if self._mac_only():   # Mac jobs, tools and tests report here locally, never from outside
+            if self._mac_only("POST"):   # Mac jobs, tools and tests report here locally, never from outside
                 self.close_connection = True   # its body is never read
                 return self._reply(404, b"not found")
             return super().do_POST()
@@ -432,6 +482,9 @@ def start_home(cfg: dict, Handler, on_ok=None, on_clock_off=None, log=print):
     try:
         _aesgcm(bytes(32))
         guard = Guard(home_key(cfg.get("token") or ""), forgive_clock=True)
+        global _home_guard
+        _home_guard = guard
+        home_keys_follow(cfg)
     except (ImportError, ValueError) as e:
         log(f"home: signed requests off ({e}); plain token only")
         return Handler

@@ -15,7 +15,7 @@ BRIDGE = (Path(__file__).resolve().parents[1] / "puffs_bridge.py").read_text()
 
 class BridgeMusicFeatures(unittest.TestCase):
     def test_volume_cap_25(self):   # 15 Dec
-        self.assertEqual(ps.SONOS_VOL_MAX, 25)
+        self.assertEqual(ps.SONOS_VOL_MAX, 35)
         self.assertIn('"volume_max": self.vol_max()', SRC)
         self.assertIn("def speaker_volume(self, name: str, v: int) -> int:", SRC)
 

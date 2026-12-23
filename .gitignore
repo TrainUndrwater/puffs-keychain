@@ -30,6 +30,8 @@ client_secret*.json
 
 # Built calendar reader (calendar/build.sh)
 companion/calendar/bin/
+companion/contacts/bin/
+companion/maps/bin/
 
 # on-device test runs (tests/device): logs, screenshots, synthesised audio
 tests/device/results/
@@ -44,3 +46,7 @@ reference/
 
 # Swift build output of the menu bar app
 mac/PuffsBar/.build/
+
+# family character: private, never in git (owner, 21 Dec 2:38 PM)
+avatar/family-*/
+avatar/*family*.zip

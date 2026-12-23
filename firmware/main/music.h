@@ -36,4 +36,8 @@ bool music_doze(void);   // the screen dims: with Sonos playing, back to Now pla
 // Another app is opening: the art Music kept goes back to PSRAM (Pals needs the room).
 void music_drop_pictures(void);
 bool music_perf_show(const char *what);   // "musicpage N", "musicvol 1|0" (perf runs; display lock held)
+// Asked by voice in a call with the Mac off (live_tools.c; never the LVGL task: it waits, up to VOICE_WAIT_MS).
+// action: now, play, pause, next, previous, louder, quieter, volume (value 0-100). room, query: as said, or "".
+// text: what really happened, for GPT to say
+void music_voice(const char *action, const char *room, const char *query, int value, char *text, size_t n);
 void music_left_by_hand(void);   // a pull down took Music away: the pal is home till new music plays

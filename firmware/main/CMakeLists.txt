@@ -1,30 +1,30 @@
 idf_component_register(
     SRCS
         "main.c"
-        "ui_press.c" "ui_status.c" "ui_status_logic.c" "ui_card.c" "ui_card_fmt.c" "cam_alert.c" "camplay.c" "ptt_rec.c" "cam_alert_logic.c" "cameras_app.c" "icon_cameras.c" "icon_guide.c" "icon_live.c" "guide_qr.c" "pals_logic.c" "fbtrace.c" "margin.c" "haptic.c" "haptic_logic.c" "haptic_event.c" "haptic_lab.c" "haptic_lab_logic.c" "icon_haptics.c" "drag_logic.c" "lockwatch.c" "flushwatch.c"
-        "ui_drag.c" "ui_pager.c" "ui_sheet_pull.c" "ui_fps.c" "ui_meas.c" "ui_motion.c" "big_z_logic.c" "plug_logic.c" "dot_nap_logic.c" "batlog_push_logic.c" "screen_pass.c" "use_log.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c"
+        "ui_press.c" "ui_status.c" "ui_status_logic.c" "ui_card.c" "ui_card_fmt.c" "cam_alert.c" "camplay.c" "camplay_logic.c" "ptt_rec.c" "cam_alert_logic.c" "cameras_app.c" "icon_cameras.c" "icon_guide.c" "icon_gallery.c" "gallery.c" "gallery_logic.c" "drawer_edit_logic.c" "guide_qr.c" "pals_logic.c" "fbtrace.c" "margin.c" "haptic.c" "haptic_logic.c" "haptic_event.c" "haptic_lab.c" "haptic_lab_logic.c" "icon_haptics.c" "drag_logic.c" "lockwatch.c" "flushwatch.c"
+        "ui_drag.c" "ui_pager.c" "ui_sheet_pull.c" "ui_fps.c" "ui_meas.c" "ui_motion.c" "big_z_logic.c" "plug_logic.c" "dot_nap_logic.c" "batlog_push_logic.c" "screen_pass.c" "use_log.c" "iram_logic.c" "iram_trip.c" "jpeg_mem.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c" "ui_shot.c"
         "lv_mem_psram.c"
         "board.c"
         "power.cpp"
         "wallclock.c"
-        "buttons.c"
+        "buttons.c" "hw_volume.c" "hw_volume_logic.c"
         "storage.c"
         "wav.c"
         "audio.c" "audio_logic.c"
         "icon_bell.c" "bell_anim.c" "micro_anim.c" "ui_micro.c"
         "avatar.c"
         "zzz.c"
-        "vplay.c"
+        "vplay.c" "h264_still.c" "nest_logic.c" "nest.c" "nest_rtc.c"
         "selftest.c"
         "sync.c" "ota.c" "ble.c" "ble_logic.c"
         "seal.c"
-        "talk.c" "live_logic.c" "live.c" "live_rtc.c" "live_app.c" "live_chat.c"
+        "talk.c" "live_logic.c" "live.c" "live_rtc.c" "live_kit.c" "live_kit_logic.c" "live_tools.c" "live_tools_logic.c" "forecast_logic.c" "house_notes.c" "house_notes_logic.c" "live_app.c" "live_chat.c" "draw.c" "draw_logic.c"
         "voices.c"
-        "watch.c" "music.c" "music_logic.c" "sonos_parse.c" "sonos_direct.c" "icon_music.c" "app_icons.c" "weather_card.c" "inter_regular_80_num.c"
+        "watch.c" "music.c" "music_logic.c" "sonos_parse.c" "sonos_direct.c" "icon_music.c" "app_icons.c" "weather_card.c" "place_card.c" "place_logic.c" "chat_fmt_logic.c" "weather_turn_logic.c" "inter_regular_80_num.c"
         "mww.cc"
         "mac_status.c" "status_text.c"
         "sprites.c"
-        "nav.c" "voicechat.c" "voicechat_logic.c" "voicechat_pal.c" "voicechat_face.c" "home_mic.c" "home_mic_logic.c" "ui_glass_logic.c" "home_tiles.c" "ui_frost.c" "vc_icons.c"
+        "nav.c" "voicechat.c" "voicechat_logic.c" "voicechat_pal.c" "voicechat_face.c" "home_mic.c" "home_mic_logic.c" "panel_logic.c" "ui_glass_logic.c" "home_tiles.c" "ui_frost.c" "vc_icons.c" "ui_arcbar.c" "ui_arcbar_logic.c" "place_qr.c" "saved_tick.c" "saved_tick_logic.c"
         "home_watch.c" "home_watch_logic.c" "oswald_110_clock.c" "oswald_180_clock.c" "inter_medium_40_date.c" "inter_semibold_27.c"
         "gesture_physics.c"
         "motion.c"
@@ -58,6 +58,11 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_panel_draw_
 # board.c also mounts the microSD card at 40 MHz instead of 20.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_vfs_fat_sdmmc_mount")
 
+# jpeg_mem.c: the JPEG library's tables internal only while there's room, PSRAM otherwise (22 Dec, internal RAM at 6 KB)
+foreach(f jpeg_calloc_inner jpeg_calloc_align_inner jpeg_calloc jpeg_calloc_align jpeg_free jpeg_free_align)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${f}")
+endforeach()
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-u __wrap_jpeg_calloc_inner")
 # lv_mem_psram.c is only reached from LVGL's library: pull it in explicitly
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-u lv_malloc_core")
 # wake.c sends the speech library's setup allocations to PSRAM (Hey Muse builds only).

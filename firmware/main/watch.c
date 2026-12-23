@@ -3,6 +3,8 @@
 // Puffs' messages with No / Yes, drafts are written and changed there, watches are set up there.
 // This file keeps the badge, the posting of alerts into the chat, and the Watching app (manage only).
 // (the header, watch.h, describes how it is used)
+#include "ui_arcbar.h"
+#include "saved_tick.h"
 #include "watch.h"
 #include "ui_status.h"   // UI_HOME_BADGE_D
 #include "cam_alert.h"
@@ -43,6 +45,7 @@
 #include "home_watch.h"
 #include "gesture_physics.h"
 #include "app.h"
+#include "pwrsleep.h"
 #include "sync.h"
 #include "talk.h"
 #include "live.h"
@@ -172,6 +175,59 @@ static bool may_mark(const char *id, const char *why)
     return false;
 }
 
+// Camera alerts Puffs made itself while the Mac is off (nest.c, 22 Dec): kept here, the newest per camera, and merged
+// into every list the Mac sends. The ids are the Mac's own for the same event, so its item replaces ours.
+#define LOCAL_N 4
+static EXT_RAM_BSS_ATTR witem_t s_local[LOCAL_N];   // s_mu; a slot with no id is free
+static int local_find(const char *id)               // s_mu held
+{
+    for (int i = 0; i < LOCAL_N; i++) if (*id && !strcmp(s_local[i].id, id)) return i;
+    return -1;
+}
+static bool local_has(const char *id)
+{
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    bool h = local_find(id) >= 0;
+    xSemaphoreGive(s_mu);
+    return h;
+}
+static int item_find(const char *id)                // s_mu held
+{
+    for (int i = 0; i < s_d.n; i++) if (!strcmp(s_d.items[i].id, id)) return i;
+    return -1;
+}
+static void item_cut(int i)                         // s_mu held
+{
+    memmove(&s_d.items[i], &s_d.items[i + 1], (s_d.n - i - 1) * sizeof(witem_t));
+    s_d.n--;
+    if (s_d.count > 0) s_d.count--;
+}
+static void local_merge(bool from_mac)              // s_mu held; from_mac: s_d is the Mac's own list, just in
+{
+    for (int k = 0; k < LOCAL_N; k++) {
+        witem_t *l = &s_local[k];
+        if (!*l->id) continue;
+        int at = item_find(l->id);
+        if (at >= 0 && from_mac) { l->id[0] = 0; continue; }   // the Mac knows it now
+        if (at >= 0) { s_d.items[at] = *l; continue; }
+        for (at = 0; at < s_d.n && s_d.items[at].at > l->at; at++) {}   // newest first
+        if (at >= MAX_ITEMS) continue;
+        if (s_d.n == MAX_ITEMS) s_d.n--;
+        memmove(&s_d.items[at + 1], &s_d.items[at], (s_d.n - at) * sizeof(witem_t));
+        s_d.items[at] = *l;
+        s_d.n++;
+        s_d.count++;
+    }
+}
+static void local_drop(const char *id)              // answered, opened, swiped away or taken back
+{
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    int k = local_find(id), i = item_find(id);
+    if (k >= 0) s_local[k].id[0] = 0;
+    if (k >= 0 && i >= 0) { item_cut(i); s_d.fresh = true; }
+    xSemaphoreGive(s_mu);
+}
+
 static void parse_summary(const char *buf)
 {
     if (now_ms() < s_perf_until) return;
@@ -232,6 +288,7 @@ static void parse_summary(const char *buf)
     s_d.last_check = cJSON_IsNumber(lc) ? lc->valueint : -1;
     const cJSON *notes = cJSON_GetObjectItem(j, "notes");
     copy_str(s_d.note, sizeof(s_d.note), cJSON_IsArray(notes) ? cJSON_GetArrayItem(notes, 0) : NULL);
+    local_merge(true);
     s_d.fresh = true;
     xSemaphoreGive(s_mu);
     cJSON_Delete(j);
@@ -260,6 +317,21 @@ static bool thumb_wanted(const char *id)   // s_mu held: a camera card without i
     return !thumb_for(id) && strcmp(s_thumb_in.id, id);
 }
 
+// The same picture from the still on the SD card, for an alert the Mac never saw: small, its corners in the card's grey
+static bool local_thumb(const char *id, uint16_t *px)
+{
+    const int cap = 128 * 1024, r = 14, last = THUMB_PX - 1;
+    uint8_t *jpg = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
+    int n = jpg ? camplay_still_read(id, jpg, cap) : 0;
+    bool ok = n > 4 && camplay_decode_scaled(jpg, n, px, THUMB_PX);
+    if (jpg) heap_caps_free(jpg);
+    for (int y = 0; ok && y < r; y++)
+        for (int x = 0; x < r; x++)
+            if ((2 * (r - x) - 1) * (2 * (r - x) - 1) + (2 * (r - y) - 1) * (2 * (r - y) - 1) > 4 * r * r)
+                px[y * THUMB_PX + x] = px[y * THUMB_PX + last - x] = px[(last - y) * THUMB_PX + x] = px[(last - y) * THUMB_PX + last - x] = 0x2125;   // 0x242428
+    return ok;
+}
+
 static void thumb_fetch(void)   // worker: at most one a pass
 {
     char id[24] = "";
@@ -272,9 +344,11 @@ static void thumb_fetch(void)   // worker: at most one a pass
     const int bytes = THUMB_PX * THUMB_PX * 2;
     char *px = heap_caps_malloc(bytes + 1, MALLOC_CAP_SPIRAM);
     if (!px) return;
+    int n = local_has(id) ? local_thumb(id, (uint16_t *)px) ? bytes : 0 : -1;
+    if (n == 0) { heap_caps_free(px); return; }   // Puffs' own: no picture yet, its next word asks again
     char path[64];
     snprintf(path, sizeof(path), "/camera/frame?id=%s&s=thumb", id);
-    int n = request(path, HTTP_METHOD_GET, NULL, 0, NULL, 0, px, bytes + 1, 6000);
+    if (n < 0) n = request(path, HTTP_METHOD_GET, NULL, 0, NULL, 0, px, bytes + 1, 6000);
     xSemaphoreTake(s_mu, portMAX_DELAY);
     snprintf(s_thumb_in.id, sizeof(s_thumb_in.id), "%s", id);   // tried: not asked again for this alert
     if (n == bytes && !s_thumb_in.px) { s_thumb_in.px = (uint16_t *)px; px = NULL; }
@@ -319,7 +393,7 @@ static bool thumb_take(void)   // watch_tick, display lock held: true if a card'
 }
 
 // ------------------------------------------------------------------ worker
-typedef enum { J_SAY, J_ACT, J_SETTINGS, J_CAMERA, J_PENDING, J_WAKE, J_CAMSTILL, J_PLAYER, J_CAMNEW, J_CACHE } jkind_t;   // J_WAKE: a clip started, fetch now
+typedef enum { J_SAY, J_ACT, J_SETTINGS, J_CAMERA, J_PENDING, J_WAKE, J_CAMSTILL, J_PLAYER, J_CAMNEW, J_CACHE, J_LOCAL } jkind_t;   // J_WAKE: a clip started, fetch now
 typedef struct { jkind_t k; char id[24]; char arg[48]; } job_t;
 static QueueHandle_t s_q;
 static volatile bool s_front;     // a video you opened waits: a clip being saved stops at its next frame
@@ -418,7 +492,7 @@ static uint16_t *camera_still(const char *id, bool *card, int *st, int *side)
         int n = camplay_still_read(id, jpg, jcap);   // the SD card first (saved when it arrived)
         bool from_card = n > 4;
         if (card) *card = from_card;
-        if (!from_card) n = request_st(path, HTTP_METHOD_GET, NULL, 0, NULL, 0, (char *)jpg, jcap, 6000, st);
+        if (!from_card && !local_has(id)) n = request_st(path, HTTP_METHOD_GET, NULL, 0, NULL, 0, (char *)jpg, jcap, 6000, st);
         if (!(full ? camplay_decode_still_full(jpg, n, px) : camplay_decode_still(jpg, n, px))) { heap_caps_free(px); px = NULL; }
         else if (!from_card) camplay_still_save(id, jpg, n);   // once: Messages and replays read the card
     }
@@ -428,15 +502,28 @@ static uint16_t *camera_still(const char *id, bool *card, int *st, int *side)
 }
 uint16_t *watch_camera_still(const char *id) { return camera_still(id, NULL, NULL, NULL); }
 uint16_t *watch_camera_still_full(const char *id, int *side) { return camera_still(id, NULL, NULL, side); }
+int watch_bridge_get(const char *path, uint8_t *out, int cap, int timeout_ms, int *status)
+{
+    return request_st(path, HTTP_METHOD_GET, NULL, 0, NULL, 0, (char *)out, cap, timeout_ms, status);
+}
 
 // The bridge pokes twice (owner, 18 Dec 5:21 PM, camera-still-live.png): first with Google's words
 // alone (~2 s), then when the still and Claude's line are ready. First poke: the words at once,
 // then the still if it's there already. Later pokes for the same alert: the update.
-static void camera_job(const char *id, char *buf, int cap)
+// The last alerts that got their picture: a check from the dot never plays one of these again (21 Dec)
+static char s_cam_got[8][24];
+static int s_cam_got_n;
+static bool cam_got(const char *id)
+{
+    for (int i = 0; i < 8; i++) if (!strcmp(s_cam_got[i], id)) return true;
+    return false;
+}
+static bool camera_job(const char *id, char *buf, int cap)   // true: nothing more to fetch (its picture is in, or it's gone)
 {
     bool again = !strcmp(s_cam_last, id);
     snprintf(s_cam_last, sizeof(s_cam_last), "%s", id);
-    int got = request("/watch", HTTP_METHOD_GET, NULL, 0, NULL, 0, buf, cap, 6000);
+    bool local = local_has(id);   // Puffs' own (the Mac is off): nothing to ask it
+    int got = local ? 0 : request("/watch", HTTP_METHOD_GET, NULL, 0, NULL, 0, buf, cap, 6000);
     if (got > 0) parse_summary(buf);
     char where[164] = "", line[164] = "";
     bool found = false;
@@ -450,7 +537,7 @@ static void camera_job(const char *id, char *buf, int cap)
             break;
         }
     xSemaphoreGive(s_mu);
-    if (!found) { ESP_LOGW(TAG, "camera %s: not in the list", id); return; }
+    if (!found) { ESP_LOGW(TAG, "camera %s: not in the list", id); return got > 0; }
     if (!again) cam_alert_offer(id, where, line, NULL);   // the words now; the square shimmers
     xSemaphoreTake(s_mu, portMAX_DELAY);
     snprintf(s_cam_preload, sizeof(s_cam_preload), "%s", id);   // its card into Messages now
@@ -466,8 +553,61 @@ static void camera_job(const char *id, char *buf, int cap)
     if (px || again) cam_alert_update(id, where, line, px, side);
     // its clip onto the SD card now (the Mac made it with the still): opening it plays at once, and
     // the full screen's clip, waiting on this worker meanwhile, then reads the card (18 Dec 9:02 PM)
+    if (px && !cam_got(id)) snprintf(s_cam_got[s_cam_got_n++ % 8], sizeof(s_cam_got[0]), "%s", id);
     if (px) camplay_cache(id);
     thumb_fetch();
+    return px != NULL;
+}
+
+// Puffs' own camera alerts (nest.c, any task). at: the event's time, 0: now. pop: full screen too, as the Mac's poke
+static void local_put(const char *id, const char *where, const char *line, int64_t at, bool cam)
+{
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    int k = local_find(id);
+    for (int i = 0; i < LOCAL_N && k < 0; i++) if (*s_local[i].id && !strcmp(s_local[i].source, where)) k = i;   // the newest per camera, as on the Mac
+    for (int i = 0; i < LOCAL_N && k < 0; i++) if (!*s_local[i].id) k = i;
+    for (int i = 1, o = 0; i <= LOCAL_N && k < 0; i++) { if (i == LOCAL_N) k = o; else if (s_local[i].at < s_local[o].at) o = i; }
+    witem_t *w = &s_local[k];
+    if (*w->id && strcmp(w->id, id)) { int i = item_find(w->id); if (i >= 0) item_cut(i); }
+    memset(w, 0, sizeof(*w));
+    strlcpy(w->id, id, sizeof(w->id));
+    strlcpy(w->title, line, sizeof(w->title));
+    strlcpy(w->source, where, sizeof(w->source));
+    strlcpy(w->question, cam ? where : line, sizeof(w->question));
+    strlcpy(w->kind, "hit", sizeof(w->kind));
+    strlcpy(w->type, "watch", sizeof(w->type));
+    w->at = at ? at : time(NULL);
+    w->cam = cam;
+    local_merge(false);
+    s_d.fresh = true;
+    xSemaphoreGive(s_mu);
+}
+void watch_cam_local(const char *id, const char *where, const char *line, int64_t at, bool pop)
+{
+    local_put(id, where, line, at, pop);
+    if (pop) post_job(J_LOCAL, id, "");
+}
+void watch_cam_local_more(const char *id, const char *line, bool pic)   // its picture, or better words
+{
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    int k = local_find(id);
+    if (k >= 0) {
+        if (line) strlcpy(s_local[k].title, line, sizeof(s_local[k].title));
+        strlcpy(s_local[k].question, s_local[k].source, sizeof(s_local[k].question));
+        if (!pic) strlcat(s_local[k].question, " - no picture", sizeof(s_local[k].question));
+        local_merge(false);
+        s_d.fresh = true;
+    }
+    xSemaphoreGive(s_mu);
+    if (k >= 0) post_job(J_LOCAL, id, "");   // gone meanwhile (swiped away, or the Mac has it): nothing
+}
+void watch_cam_local_drop(const char *id) { local_drop(id); }
+bool watch_cam_known(const char *id)   // the Mac showed it, or it's in the list
+{
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    bool k = item_find(id) >= 0 || !strcmp(s_cam_last, id) || cam_got(id);
+    xSemaphoreGive(s_mu);
+    return k;
 }
 
 int watch_request(const char *path, bool post, char *out, int cap, int timeout_ms)
@@ -488,6 +628,7 @@ int watch_post(const char *path, const char *body, char *out, int cap, int timeo
 // to poke it, so the check-in carries the newest one; played once (the worker checks s_cam_last).
 static volatile bool s_night;
 void watch_night(bool on) { s_night = on; }
+bool watch_is_night(void) { return s_night; }
 void watch_camera_seen(const char *id)
 {
     if (id && !s_night && cam_alert_id_ok(id)) post_job(J_CAMNEW, id, "");
@@ -496,18 +637,33 @@ void watch_camera_seen(const char *id)
 // Resting on battery with Wi-Fi off (owner, 18 Dec 8:47 AM): main.c brings Wi-Fi up every 5
 // minutes and asks here; an alert the bridge meant for the full screen in the last 10 minutes,
 // not yet offered, goes through camera_job as if it had just been poked (it wakes the screen)
+#define CAM_CHECK_TRIES    5      // within main.c's CAM_WINDOW_MS
+#define CAM_CHECK_RETRY_MS 2000
 static void pending_ask(char *buf, int cap)
 {
-    int got = request("/camera/pending", HTTP_METHOD_GET, NULL, 0, NULL, 0, buf, cap, 5000);
-    if (got <= 0) return;
+    int got = -1;
+    for (int i = 0; i < 3 && got <= 0; i++) {   // Wi-Fi came up this second: the first try can fail
+        if (i) vTaskDelay(pdMS_TO_TICKS(700));
+        got = request("/camera/pending", HTTP_METHOD_GET, NULL, 0, NULL, 0, buf, cap, 5000);
+    }
+    if (got <= 0) { use_log("camera check: no answer from the Mac"); return; }
     cJSON *j = cJSON_Parse(buf);
     const cJSON *idj = j ? cJSON_GetObjectItem(j, "id") : NULL;
     char id[24] = "";
     if (cJSON_IsString(idj)) snprintf(id, sizeof(id), "%s", idj->valuestring);
     cJSON_Delete(j);
-    if (!*id || !cam_alert_id_ok(id) || !strcmp(id, s_cam_last)) { ESP_LOGI(TAG, "camera check: nothing new"); return; }
-    ESP_LOGI(TAG, "camera check: %s is new", id);
-    camera_job(id, buf, cap);
+    if (!*id || !cam_alert_id_ok(id)) { use_log("camera check: nothing waiting"); return; }
+    if (cam_got(id)) { use_log("camera check: %s waiting, already shown", id); return; }
+    // The screen wakes only once its picture is here, and Wi-Fi goes off as this returns: so stay until it is (21 Dec
+    // 12:24 PM: a check 14 s after an alert left without it, and the screen stayed dark). A poke may have had its words already.
+    s_cam_last[0] = 0;
+    bool in = camera_job(id, buf, cap);
+    int tries = 1;
+    for (; !in && tries < CAM_CHECK_TRIES; tries++) {
+        vTaskDelay(pdMS_TO_TICKS(CAM_CHECK_RETRY_MS));
+        in = camera_job(id, buf, cap);
+    }
+    use_log("camera check: %s waiting, %s after %d tries", id, cam_got(id) ? "picture in, to the screen" : in ? "taken back" : "no picture: only its card", tries);
 }
 // counted when a check is over, answered or not (and after a new alert is up): main.c turns the
 // green dot's Wi-Fi back off then instead of after a fixed 25 s (owner, 19 Dec: option 2)
@@ -535,7 +691,7 @@ static volatile int64_t s_doing_at;
 static void doing(int k) { s_doing_at = now_ms(); s_doing = k; }
 const char *watch_worker_doing(int *ms)
 {
-    static const char *const N[] = { "a spoken turn", "an answer", "settings", "a camera alert", "missed alerts", "a frame", "a still", "a video's still", "a new alert", "a clip's download" };
+    static const char *const N[] = { "a spoken turn", "an answer", "settings", "a camera alert", "missed alerts", "a frame", "a still", "a video's still", "a new alert", "a clip's download", "its own alert" };
     int k = s_doing;
     *ms = (int)(now_ms() - s_doing_at);
     return k == -2 ? "asking the Mac" : k >= 0 && k < (int)(sizeof(N) / sizeof(N[0])) ? N[k] : "waiting";
@@ -579,7 +735,7 @@ static void worker(void *arg)
     int64_t next_poll = 15000;
     for (;;) {
         doing(-1);
-        if (xQueueReceive(s_q, &j, pdMS_TO_TICKS(camplay_wait_ms())) != pdTRUE) {
+        if (xQueueReceive(s_q, &j, pdMS_TO_TICKS(pwrsleep_light_on() ? 1000 : camplay_wait_ms())) != pdTRUE) {
             camplay_fetch();   // a camera clip on screen: its next frame, when due
             {   // no clips any more (owner, 18 Dec 5:21 PM: a still + Live): old clips age off the card
                 static int64_t pruned_at = -3600000;
@@ -588,7 +744,7 @@ static void worker(void *arg)
             if (!s_night && (s_poll_now || now_ms() > next_poll) && sync_connected() && !talk_busy()) {
                 s_poll_now = false;
                 doing(-2);
-                next_poll = now_ms() + 60000;   // the bridge does the real checking; this is cheap
+                next_poll = now_ms() + (pwrsleep_light_on() ? 300000 : 60000);   // the bridge does the real checking; this is cheap
                 int got = request("/watch", HTTP_METHOD_GET, NULL, 0, NULL, 0, buf, WBUF, 6000);
                 if (got > 0) parse_summary(buf);
                 thumb_fetch();
@@ -603,7 +759,11 @@ static void worker(void *arg)
         case J_SAY:
             say(j.id, j.arg);
             break;
+        case J_LOCAL:
+            camera_job(j.id, buf, WBUF);
+            break;
         case J_ACT:
+            if (local_has(j.id)) { local_drop(j.id); break; }   // Puffs' own: the Mac never had it
             snprintf(path, sizeof(path), "/watch/act?id=%s&a=%s", j.id, j.arg);
             request(path, HTTP_METHOD_POST, NULL, 0, NULL, 0, buf, WBUF, 8000);
             s_poll_now = true;
@@ -825,7 +985,7 @@ static void post_alerts(void)
                 const witem_t *w = &s_d.items[i];
                 cam = true;
                 strlcpy(title, w->title, sizeof(title));
-                // the bridge's second line already starts with the place ("Carport · ...", 18 Dec evening)
+                // the bridge's second line already starts with the place ("Driveway · ...", 18 Dec evening)
                 if (*w->question && strcmp(w->question, w->title)) strlcpy(sub, w->question, sizeof(sub));
                 else strlcpy(sub, w->source, sizeof(sub));
                 alert_age(w->age, w->at, when, sizeof(when));
@@ -1635,8 +1795,6 @@ static lv_obj_t *camera_icon_in(lv_obj_t *parent, uint32_t col)
     stroke(ic, P_CAM_LENS, 4, col);
     return ic;
 }
-static lv_obj_t *camera_icon(lv_obj_t *parent) { return camera_icon_in(parent, CAM_PINK); }
-lv_obj_t *watch_camera_icon(lv_obj_t *parent) { return camera_icon(parent); }   // Messages' camera card (display lock held)
 // the Watch face's cards (home_watch.c): the same glyphs, white on the kind's colour
 const char *watch_alert_kind(const char *type, const char *source) { return alert_icon_kind(type ? type : "", source ? source : ""); }
 lv_obj_t *watch_alert_tile_icon(lv_obj_t *parent, const char *type, const char *source, bool cam)
@@ -2339,42 +2497,30 @@ static void dt_tick(lv_timer_t *t)
     s_dt_step++;
 }
 
-// Behind the stack: a gradient of the pal's own colours (ui_backdrop, the library Music and
-// the chat use; owner, 13 Dec: "deploy that library across multiple surfaces"), computed once
-// as it opens; freed when it closes. (11 Dec to 13 Dec it was the pal blurred, a 434 KB picture
-// read from PSRAM under every frame and 90 ms of blur at every open.)
-#define STACK_BACK_PCT   65              // Music's brightness
-#define STACK_BACK_FLOOR (300 * 1024)    // PSRAM left free after the bands, or plain black
-static ui_backdrop_t s_stack_bd;
+// Behind the stack: the gradient behind Messages (ui_backdrop, the library Music and the chat use; owner,
+// 13 Dec: "deploy that library across multiple surfaces"). Since 22 Dec 12:25 PM (owner: "the same purple
+// 4-color gradient ... it doesn't change, even if you switch avatars") the same colours for every pal
+// (PUFFS_PURPLE_*), so Alerts draws the very bands Messages made at boot and keeps (nav_chat_bands): a
+// second view of them, nothing of its own to make, read off the pal or give back. (13-22 Dec it read the
+// pal's frame, ~50 ms, and made its own 141 KB of bands at an open; 11-13 Dec a blurred picture of the pal.)
+#define STACK_BACK_FLOOR (300 * 1024)    // PSRAM left free, should the bands be missing (none at boot): or plain black
 static bool over_gradient(void) { return s_stack_bg && !lv_obj_has_flag(s_stack_bg, LV_OBJ_FLAG_HIDDEN); }
-// The bands stay a while after Alerts closes on home (bands_keep), and serve the next open while the pal is the same:
-// its colours are read off a moving frame, so they were worked out again (~50 ms) at nearly every open (20 Dec).
-static char s_bands_pal[24];
-static bool bands_reusable(void)
-{
-    const char *pal = sprites_pal();
-    return ui_backdrop_ready(&s_stack_bd) && pal && !strcmp(pal, s_bands_pal);
-}
-static void stack_backdrop_off(bool keep);
+static void stack_backdrop_off(void);
 static void stack_backdrop(bool on)
 {
-    uint32_t tl, tr, bot;
     if (on && !s_stack_bg) {
-        s_stack_bg = ui_backdrop_create(&s_stack_bd, lv_layer_top(), 466);
+        s_stack_bg = ui_backdrop_create(nav_chat_bands(), lv_layer_top(), 466);
         split_watch(s_stack_bg, false);   // the scroll split: returns at once unless a pass is scrolling
     }
-    if (on && (bands_reusable() ||
-               (avatar_pal_colours(&tl, &tr, &bot, STACK_BACK_PCT) && ui_backdrop_set(&s_stack_bd, tl, tr, bot, STACK_BACK_FLOOR)))) {
-        const char *pal = sprites_pal();
-        strlcpy(s_bands_pal, pal ? pal : "", sizeof(s_bands_pal));
+    if (on && ui_backdrop_set(nav_chat_bands(), PUFFS_PURPLE_TL, PUFFS_PURPLE_TR, PUFFS_PURPLE_B, STACK_BACK_FLOOR)) {   // made: nothing to do
         lv_obj_remove_flag(s_stack_bg, LV_OBJ_FLAG_HIDDEN);
         backdrop_on_screen(!nav_chat_open() && !nav_panel_open());   // home's screen draws nothing under it
         lv_obj_set_style_bg_opa(s_list, LV_OPA_TRANSP, 0);   // the gradient shows through the page
         return;
     }
-    stack_backdrop_off(false);
+    stack_backdrop_off();
 }
-static void stack_backdrop_off(bool keep)
+static void stack_backdrop_off(void)   // hidden; the bands stay (Messages' own)
 {
     if (s_list) lv_obj_set_style_bg_opa(s_list, LV_OPA_COVER, 0);
     if (s_stack_bg) {
@@ -2382,7 +2528,6 @@ static void stack_backdrop_off(bool keep)
         backdrop_on_screen(false);
         lv_obj_set_style_translate_y(s_stack_bg, 0, 0);
     }
-    if (!keep) ui_backdrop_free(&s_stack_bd);   // the tiles back to PSRAM (Pals needs it)
 }
 
 static bool over_gradient(void);
@@ -2643,7 +2788,6 @@ static void list_open(int page)
         ui_page_follow_back(s_list, &s_wb);   // the shared rubber band past the ends, and swipe back follows the finger (ui_drag); a short list lifts its own way (ui_sheet_pull)
         lv_obj_remove_flag(s_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_scroll_dir(s_list, LV_DIR_VER);
-        lv_obj_set_scrollbar_mode(s_list, LV_SCROLLBAR_MODE_OFF);
         lv_obj_set_flex_flow(s_list, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(s_list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_style_pad_top(s_list, UI_CONTENT_TOP, 0);   // below the pill (Watching, Alerts)
@@ -2652,6 +2796,7 @@ static void list_open(int page)
         ui_cache_list(s_list);   // a settled card's text and icon are drawn once, then replayed (ui_cache.c)
         lv_obj_add_event_cb(s_list, list_gesture_cb, LV_EVENT_GESTURE, NULL);
         lv_obj_add_event_cb(s_list, split_scroll_cb, LV_EVENT_SCROLL, NULL);   // the scroll split: each move (a pass only)
+        ui_arcbar_attach(s_list);   // the curved bar along the glass (owner, 22 Dec 3:42 PM)
         s_list_strip = lv_obj_create(lv_layer_top());
         lv_obj_remove_style_all(s_list_strip);
         lv_obj_set_size(s_list_strip, 466, 66);
@@ -2668,7 +2813,7 @@ static void list_open(int page)
     lv_obj_move_foreground(s_list_strip);
     lv_obj_set_style_pad_top(s_list, page == 3 ? UI_CONTENT_TOP : UI_SHEET_TOP, 0);
     s_list_page = page;
-    stack_backdrop(page == 3 || page == 0);   // alerts and Watching: the pal's colours, taken before it's covered
+    stack_backdrop(page == 3 || page == 0);   // alerts and Watching: the purple gradient (Messages' bands)
     // (after the backdrop: its rows are see-through over a gradient); the same list as last time is kept
     bool same = list_same(page);   // nothing on it changed: neither stale nor too old
     if (list_refill_needed(s_list_stale && !same, s_filled_page, page, s_filled_grad, over_gradient(),
@@ -2892,7 +3037,6 @@ static bool s_warm, s_warm_tried;   // made (and not shown); tried in this stay 
 static int s_warm_step;             // 1: the list is filled (hidden), its picture next tick
 static bool s_warm_vis[3];          // the backdrop, the list, its strip: showing when filled
 static uint32_t s_warm_sig;
-static char s_warm_pal[24];
 static int64_t s_warm_fail_ms;
 static uint32_t fnv(uint32_t h, const char *t) { while (t && *t) { h ^= (uint8_t)*t++; h *= 16777619u; } return h * 16777619u; }
 static uint32_t alerts_sig(void)   // what the Alerts page would show: the alerts' text, their age labels, the count
@@ -2911,10 +3055,9 @@ static uint32_t alerts_sig(void)   // what the Alerts page would show: the alert
     xSemaphoreGive(s_mu);
     return h;
 }
-static uint32_t warm_sig(void)   // and the pal, whose colours the picture's gradient carries
+static uint32_t warm_sig(void)   // (not the pal since 22 Dec: the picture's gradient is the same purple for every pal)
 {
-    const char *pal = sprites_pal();
-    return fnv(alerts_sig(), pal ? pal : "");
+    return alerts_sig();
 }
 static bool warm_valid(void) { return s_pull_px && warm_sig() == s_warm_sig; }
 static void warm_drop(void)   // lock held
@@ -2927,7 +3070,7 @@ static void warm_drop(void)   // lock held
     s_warm = false;
     cards_unbake();
     pull_pic_drop(false);
-    stack_backdrop(false);   // the bands back to PSRAM
+    stack_backdrop(false);   // hidden (the bands are Messages', kept)
     ESP_LOGI(TAG, "alerts warm: freed");
 }
 static int64_t s_warm_t0;
@@ -2974,8 +3117,6 @@ static void warm_picture(void)   // lock held, the next tick: step 2, its pictur
         return;
     }
     s_warm = true;
-    const char *pal = sprites_pal();
-    strlcpy(s_warm_pal, pal ? pal : "", sizeof(s_warm_pal));
     use_log("alerts warm: list %d ms, picture %d ms, %u rows, PSRAM largest %u KB", s_warm_list_ms, (int)((t2 - t1) / 1000),
             s_list ? (unsigned)lv_obj_get_child_count(s_list) : 0u, (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
 }
@@ -2984,8 +3125,6 @@ static bool warm_busy(void) { return talk_busy() || camplay_busy() || cam_alert_
 static void warm_tick(bool home_free)
 {
     bool busy = warm_busy();
-    if ((!home_free || busy) && s_view == W_NONE && !s_pulling && !s_warm && !s_warm_step && ui_backdrop_ready(&s_stack_bd))
-        stack_backdrop(false);   // the bands kept by the last close: off home, an ask or a camera needs the room
     if (!home_free || lv_display_get_inactive_time(NULL) < WARM_IDLE_MS) s_warm_tried = false;   // a new stay, or a touch
     if ((s_warm || s_warm_step) && (!home_free || busy)) { warm_drop(); return; }
     if (s_warm_step == 1) {
@@ -3001,7 +3140,6 @@ void watch_warm_free(void)
 {
     bsp_display_lock(-1);
     warm_drop();
-    if (s_view == W_NONE && !s_pulling) stack_backdrop(false);   // and the bands a close kept
     bsp_display_unlock();
 }
 // What may stay in PSRAM after a close: only on home, nothing talking, no camera (its player needs ~720 KB)
@@ -3015,7 +3153,7 @@ static bool bands_keep(void)
 static bool warm_keep(void)   // lock held; false: closed the usual way
 {
     if (s_view != W_LIST || !s_pull_px || !s_pull_top || s_card_busy || !bands_keep() || alerts_sig() != s_pull_sig ||
-        s_filled_sig != s_pull_sig || (s_pull_live[0] && !ui_backdrop_ready(&s_stack_bd))) return false;
+        s_filled_sig != s_pull_sig || (s_pull_live[0] && !ui_backdrop_ready(nav_chat_bands()))) return false;
     use_log("alerts close: %s, its picture kept", s_close_why ? s_close_why : "swipe up");
     s_close_why = NULL;
     split_emit();
@@ -3159,7 +3297,7 @@ static void close_all(void)
     s_warm = false;
     s_warm_step = 0;
     pull_pic_drop(false);   // never left on screen by a close from elsewhere
-    stack_backdrop_off(s_view == W_LIST && s_list_page == 3 && bands_keep());
+    stack_backdrop_off();
     hide(s_list, true);
     if (s_list_strip) hide(s_list_strip, true);
     if (s_view == W_LIST) avatar_cover(false);
@@ -3199,6 +3337,7 @@ void watch_tick(void)
     ui_status_alerts(n, open_alert_stack);
     ui_status_time(!(vface && home_free));   // its big clock: no second time in the strip
     warm_tick(home_free);   // the Alerts picture made ahead on an idle home (4:35 PM)
+    saved_tick_poll();   // the saved tick, once a turn's voice is done (owner, 22 Dec 3:42 PM)
     home_mic_tick();   // the home mic (owner, 19 Dec 11:30 AM): every home, a tap is a talk press
     avatar_badge_beside(s_badge, !lv_obj_has_flag(s_badge, LV_OBJ_FLAG_HIDDEN));
     hide(s_tile_badge, n == 0);

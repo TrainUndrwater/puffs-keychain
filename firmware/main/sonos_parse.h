@@ -85,6 +85,6 @@ bool sd_follows(const char *coord, const char *leader_uuid);
 // Sonos volume is capped from the keychain (owner, 15 Dec: "cap the volume at 25%", after a guest
 // turned it all the way up). Every volume the keychain sends goes through sp_vol_clamp right before
 // the speaker call. cap: the bridge's own (it may be lower, never higher); <= 0 means SONOS_VOL_MAX.
-#define SONOS_VOL_MAX 25
+#define SONOS_VOL_MAX 35   // owner, 22 Dec 6:45 PM: "35%" (was 25)
 int sp_vol_cap(int cap);                 // min(SONOS_VOL_MAX, cap), at least 1
 int sp_vol_clamp(int v, int cap);        // 0 .. sp_vol_cap(cap)

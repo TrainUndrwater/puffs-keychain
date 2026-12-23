@@ -9,12 +9,19 @@
 #include "esp_timer.h"
 #include "esp_sleep.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "esp_wifi.h"
+#include "esp_pm.h"
+#include "freertos/semphr.h"
+#include "esp_lv_adapter.h"
 #include "app.h"
 #include "audio.h"
 #include "board.h"
+#include "buttons.h"
 #include "motion.h"
 #include "power.h"
+#include "sprites.h"
+#include "use_log.h"
 
 static const char *TAG = "sleep";
 
@@ -31,6 +38,7 @@ RTC_DATA_ATTR static uint32_t s_sleeps;   // survives deep sleep, for the log
 
 static void arm_and_sleep(void)
 {
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);   // deep sleep arms its own
     // BOOT and touch share ext1 (any pin low); the IMU (active high) gets ext0.
     const uint64_t low_pins = (1ULL << PIN_BOOT) | (1ULL << PIN_TOUCH);
     rtc_gpio_pullup_en(PIN_BOOT);
@@ -80,6 +88,12 @@ static const gpio_num_t s_nap_pin[3] = { PIN_BOOT, PIN_TOUCH, PIN_IMU };
 static const gpio_int_type_t s_nap_level[3] = { GPIO_INTR_LOW_LEVEL, GPIO_INTR_LOW_LEVEL, GPIO_INTR_HIGH_LEVEL };
 static uint32_t s_nap_ms_total;
 
+static void keep_pins(void)
+{
+    static bool kept;
+    if (!kept) { esp_sleep_enable_gpio_switch(false); kept = true; }
+}
+
 nap_wake_t pwrsleep_nap(int max_ms)
 {
     if (max_ms < 50) return NAP_NONE;
@@ -98,13 +112,14 @@ nap_wake_t pwrsleep_nap(int max_ms)
     // The S3's default isolates every pin while asleep (an ESD workaround): the panel's QSPI and
     // reset lines would float under the dot. Keep them driven as they are. Only naps light-sleep,
     // so once is enough (it logs and walks every pin; deep sleep sets its pins itself).
-    static bool pins_kept;
-    if (!pins_kept) { esp_sleep_enable_gpio_switch(false); pins_kept = true; }
+    keep_pins();
     int64_t t0 = esp_timer_get_time();
     esp_err_t e = esp_light_sleep_start();
     int64_t slept = esp_timer_get_time() - t0;
     esp_sleep_wakeup_cause_t c = esp_sleep_get_wakeup_cause();
-    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);   // deep sleep arms its own
+    // only the nap's own two: Wi-Fi armed its wake-up once, at its start, and the light dot needs it
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
     for (int i = 0; i < 3; i++) {
         gpio_num_t p = s_nap_pin[i];
         gpio_wakeup_disable(p);
@@ -120,8 +135,107 @@ nap_wake_t pwrsleep_nap(int max_ms)
 
 uint32_t pwrsleep_nap_ms(void) { return s_nap_ms_total; }
 
+// ---------------------------------------------------------------- the dot by day: Wi-Fi on, lightly
+static volatile bool s_light, s_light_pin, s_light_moved;
+static SemaphoreHandle_t s_light_sem;
+static uint32_t s_light_type[3], s_light_ena[3];
+static volatile uint32_t s_light_sleeps;
+
+// From the idle task as the chip comes up, inside its critical section: no waiting, no logging.
+static esp_err_t light_woke(int64_t slept_us, void *arg)
+{
+    if (!s_light) return ESP_OK;
+    static int64_t us;
+    us += slept_us;
+    s_nap_ms_total += (uint32_t)(us / 1000);
+    us %= 1000;
+    s_light_sleeps++;
+    bool pressed = gpio_get_level(PIN_BOOT) == 0 || gpio_get_level(PIN_TOUCH) == 0, moved = gpio_get_level(PIN_IMU) == 1;
+    if ((pressed && !s_light_pin) || (moved && !s_light_moved)) {   // each told once: a line held low or high can't spin the loop
+        if (pressed) s_light_pin = true;
+        if (moved) s_light_moved = true;
+        BaseType_t woke = pdFALSE;
+        xSemaphoreGiveFromISR(s_light_sem, &woke);   // the next tick switches to the main loop
+    }
+    return ESP_OK;
+}
+
+static unsigned s_exit_free, s_exit_blk;   // KB, taken as the dot lets go (no logging there: see main.c)
+bool pwrsleep_light(bool on)
+{
+    if (on == s_light) return true;
+    if (!on) {
+        s_exit_free = (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
+        s_exit_blk = (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024);
+        esp_pm_config_t pm = { .max_freq_mhz = 240, .min_freq_mhz = 240, .light_sleep_enable = false };
+        esp_pm_configure(&pm);
+        s_light = false;
+        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+        for (int i = 0; i < 3; i++) {
+            gpio_num_t p = s_nap_pin[i];
+            gpio_wakeup_disable(p);
+            GPIO.pin[p].int_type = s_light_type[i];
+            GPIO.pin[p].int_ena = s_light_ena[i];
+        }
+        esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+        esp_lv_adapter_resume();
+        if (gpio_get_level(PIN_IMU) == 1) motion_kick();   // its edge came while asleep
+        buttons_poke();
+        audio_poke();
+        sprites_poke();
+        return true;
+    }
+    if (gpio_get_level(PIN_BOOT) == 0 || gpio_get_level(PIN_TOUCH) == 0 || gpio_get_level(PIN_IMU) == 1) return false;
+    if (!s_light_sem) {
+        s_light_sem = xSemaphoreCreateBinary();
+        esp_pm_sleep_cbs_register_config_t cb = { .exit_cb = light_woke };
+        if (!s_light_sem || esp_pm_light_sleep_register_cbs(&cb) != ESP_OK) {
+            use_log("light dot: no wake callback");
+            return false;
+        }
+    }
+    if (esp_lv_adapter_pause(200) != ESP_OK) return false;   // no frame in flight, and no 1 ms LVGL tick
+    keep_pins();
+    for (int i = 0; i < 3; i++) {
+        gpio_num_t p = s_nap_pin[i];
+        s_light_type[i] = GPIO.pin[p].int_type;
+        s_light_ena[i] = GPIO.pin[p].int_ena;
+        gpio_intr_disable(p);
+        gpio_wakeup_enable(p, s_nap_level[i]);
+    }
+    esp_sleep_enable_gpio_wakeup();
+    esp_wifi_set_ps(WIFI_PS_MAX_MODEM);   // every 3rd beacon (sync.c listen_interval): ~0.3 s behind
+    s_light_pin = s_light_moved = false;
+    xSemaphoreTake(s_light_sem, 0);
+    s_light = true;
+    esp_pm_config_t pm = { .max_freq_mhz = 240, .min_freq_mhz = 80, .light_sleep_enable = true };
+    esp_err_t e = esp_pm_configure(&pm);
+    if (e != ESP_OK) {
+        use_log("light dot: couldn't start (%s)", esp_err_to_name(e));
+        pwrsleep_light(false);
+        return false;
+    }
+    return true;
+}
+
+bool pwrsleep_light_on(void) { return s_light; }
+bool pwrsleep_light_pin(void)
+{
+    if (s_light_moved && !s_light_pin) {   // a jolt: the motion task looks, and posts a raise if it was one. Carried about, the dot stays light
+        motion_kick();
+        vTaskDelay(pdMS_TO_TICKS(40));
+        s_light_moved = false;
+    }
+    return s_light_pin;
+}
+uint32_t pwrsleep_light_sleeps(void) { return s_light_sleeps; }
+void pwrsleep_exit_ram(unsigned *free_kb, unsigned *blk_kb) { *free_kb = s_exit_free; *blk_kb = s_exit_blk; }
+void pwrsleep_light_wait(int ms) { if (s_light_sem) xSemaphoreTake(s_light_sem, pdMS_TO_TICKS(ms)); }
+void pwrsleep_light_poke(void) { if (s_light) xSemaphoreGive(s_light_sem); }
+
 void pwrsleep_now(void)
 {
+    pwrsleep_light(false);
     ESP_LOGI(TAG, "on battery and idle: deep sleep");
     audio_power_down();          // closes any open recording, mics and speaker off
     esp_wifi_stop();             // fine if Wi-Fi was never started

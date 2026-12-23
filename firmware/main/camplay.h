@@ -9,6 +9,7 @@
 // for the whole clip, so a 288 px clip costs two frames (330 KB) while it plays, and a
 // card's 72 px clip 20 KB. Deleting the image stops it and frees both.
 #pragma once
+#include "draw_logic.h"   // draw_row_fn
 #include <stdbool.h>
 #include "lvgl.h"
 
@@ -17,6 +18,14 @@ typedef enum { CAMPLAY_FULL, CAMPLAY_THUMB, CAMPLAY_STILL } camplay_size_t;   //
 bool camplay_decode_still(const uint8_t *jpg, int len, uint16_t *px);
 // the same still at full size, into a clip buffer (CAM_ALERT_PX squared, 16-byte aligned): no CAM_STILL_PX picture made
 bool camplay_decode_still_full(const uint8_t *jpg, int len, uint16_t *px);
+// Any square JPEG at least side px (a 1024 px drawing, draw.c) made side px square as it decodes (box filter, row by
+// row: no full-size picture anywhere), into px (side squared RGB565, 16-byte aligned). The same decoder and lock
+bool camplay_decode_scaled(const uint8_t *jpg, int len, uint16_t *px, int side);
+// ...only its middle rows (side wide, rows high, stride side): the media bubble's centre crop, straight into its pixels
+bool camplay_decode_crop(const uint8_t *jpg, int len, uint16_t *px, int side, int rows);
+// The same, each kept row (side px, y from 0) handed to put as it's made: the media bubble's parts (draw.c), no
+// whole picture in one block
+bool camplay_decode_rows(const uint8_t *in, int len, int side, int rows, draw_row_fn put, void *ctx);
 // the still's JPEG on the SD card (any task; own buffer): bytes read (0: not there), and saving it
 int camplay_still_read(const char *id, uint8_t *buf, int cap);
 bool camplay_still_save(const char *id, const uint8_t *jpg, int n);

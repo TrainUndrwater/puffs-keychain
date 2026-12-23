@@ -21,13 +21,14 @@ def has(test, src, *needles):
 
 
 class HapticFeatures(unittest.TestCase):
-    def test_app_in_drawer_second_row(self):   # 16 Dec, swapped with Settings 6:23 PM; LAB tag gone 19 Dec 7:39 AM
-        has(self, NAV, "icon_tile(TILE_HAPTICS, APPS_COL(0), APPS_ROW(1) + APPS_GRID_Y",
-            "icon_tile(TILE_SETTINGS, APPS_COL(1), APPS_ROW(1) + APPS_GRID_Y")   # moved up one when Watching went (18 Dec 8:14 PM)
+    def test_opens_from_settings_not_the_drawer(self):   # owner, 21 Dec 12:53 PM: Haptics left the drawer for Settings
+        self.assertNotIn("TILE_HAPTICS", NAV)
+        has(self, NAV, 'r = m_row(pg, LV_SYMBOL_BARS, "Haptics", NULL);', "haptics_row_cb, LV_EVENT_CLICKED",
+            "static void haptics_row_cb(lv_event_t *e) { (void)e; hlab_open_from_settings(); }")
 
     def test_back_chevron_and_slides(self):   # chevron back; 6:27 PM slide 250 ms both ways
         has(self, LAB, "#define SLIDE_MS   250", "LV_DIR_RIGHT) hlab_back();", "show_dir(PG_FEEL, 1);")
-        has(self, NAV, "void nav_hlab_to_drawer(void)", "lv_anim_set_duration(&a, 250);")
+        has(self, NAV, "void nav_hlab_to_settings(void)", "#define HLAB_SLIDE_MS 250", "lv_anim_set_duration(&a, HLAB_SLIDE_MS);")
 
     def test_dots_and_pills(self):   # 6:26 PM: Morse-style glyphs
         has(self, LOGIC, "int hl_dots(")
@@ -196,7 +197,7 @@ class HapticsHomeAndVolumeFeel(unittest.TestCase):
         cls.src = (FW / "haptic_lab.c").read_text()
 
     def test_home(self):
-        has(self, self.src, "enum { PG_HOME, PG_LIB, PG_FEEL, PG_EDIT, PG_MAKE, PG_SET, PG_EXP, PG_PAD, PG_XEDIT, PG_N };",
+        has(self, self.src, "enum { PG_HOME, PG_LIB, PG_FEEL, PG_EDIT, PG_MAKE, PG_SET, PG_EXP, PG_PAD, PG_XEDIT, PG_ADV, PG_N };",
             'void hlab_shown(void) { audio_click_warm(); show(PG_HOME); }', 'title(pg, "Haptics");',
             'slider(pg, "Strength", &s_strength_ui, 0, 100, " %", NULL)->done = strength_done;', "click_vol_slider(pg);",
             'nav_card(pg, "Taps", sub, PG_LIB);', 'nav_card(pg, "Settings", sub, PG_SET);')

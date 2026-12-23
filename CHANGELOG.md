@@ -2,6 +2,19 @@
 
 Each GitHub release in plain words, newest first. The test build on the keychain is always ahead of this list; see the branch diagram for what's coming next.
 
+## 22 Dec 2026: Gallery, rearranging apps, places on a map
+
+- **Gallery:** a new app in the drawer keeps every drawing Puffs makes for you, three across with no gaps, newest first. Tap one to grow it to full screen, swipe sideways for the next, swipe down to put it back.
+- **Rearrange the drawer:** hold an app until it buzzes and every icon wiggles with its name. Drag one to a new spot, and tap Done when you're finished. The order is kept.
+- **Places:** when Puffs talks about a place, a card shows it on an Apple map with the drive time, and a tap shows a QR code for directions on your phone.
+- **Scrolling:** long lists show a scroll bar that follows the round edge of the screen.
+- **Camera alerts with the Mac off:** they still reach Puffs.
+- **Messages:** Silent now looks just like a turn with sound, there's more room between bubbles, and a drawing keeps its picture when you scroll back or open it.
+- **Music:** Sonos volume from Puffs stops at 35%.
+- **Calendar invites:** Accept and Decline answer the invite on your Fastmail calendar instead of writing a mail (one sign-in on the Mac first).
+- **Security:** requests between Puffs and the Mac are signed, and the link key was replaced with a new one.
+- **Speed:** the end of a scroll redraws only the bottom of the screen, and Puffs's debug log runs eight times faster, so it holds up drawing less.
+
 ## 21 Dec 2026: talk live with GPT, or stay with Claude
 
 - **Live voice:** choose GPT in Settings > Voice and a press starts a live call. Puffs listens the whole time, so there's no send button. Pause and your words float up as a message, talk over it to cut in, and tap the blue button to hang up. It needs your own OpenAI API key.

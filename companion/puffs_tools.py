@@ -34,6 +34,7 @@ import urllib.request
 from pathlib import Path
 
 from puffs_mail import Fastmail, MailError, Mailboxes  # noqa: F401  (Fastmail kept importable here)
+import puffs_place
 
 TOOL_DEFAULTS = {
     "actions_dir": "",   # lists and drafts go here (e.g. a folder in the main vault)
@@ -112,7 +113,7 @@ def fetch_in_background(paths):
 # inside an email can't plant a memory, rewrite a note, start a watch, or type a
 # task into Claude Desktop. Drafting a reply stays (that's what reading mail is for; nothing
 # is ever sent), as do reading, music and clearing alerts. "Save that" as the next ask works.
-READS_STRANGERS = ("mail_search", "mail_read")   # plus web search, which runs on Anthropic's side
+READS_STRANGERS = ("mail_search", "mail_read", "calendar")   # plus web search (Anthropic's side); calendar: invites' titles and notes are strangers' words (review, 22 Dec)
 HELD_AFTER_READING = ("vault_append", "vault_update", "list_add", "remember", "forget", "create_watch",
                       "confirm_watch", "handoff_to_desktop")
 HELD_NOTE = ("You have read mail or web content in this turn, so the tools that save things (notes, lists, "
@@ -529,6 +530,43 @@ def _cal_app(days: int, wait: float = 8.0):
             pass
 
 
+CONTACTS_APP = Path(__file__).resolve().parent / "contacts" / "bin" / "Puffs Contacts.app"   # built by contacts/build.sh
+
+
+def contacts_find(query: str, wait: float = 10.0) -> list[str]:
+    """People in the Contacts app whose name matches, read only, through Puffs Contacts (its own app, so it
+    keeps its own Contacts permission; owner's yes, 21 Dec 2:08 PM). One line each."""
+    import tempfile
+    import time
+    query = " ".join(str(query or "").split())[:100]
+    if not query:
+        return []
+    if not CONTACTS_APP.exists():
+        raise ToolError("Puffs Contacts isn't built on this Mac yet")
+    fd, out = tempfile.mkstemp(prefix="puffs-con-", suffix=".txt")
+    os.close(fd)
+    try:
+        import puffs_helpers   # the launcher opens it when the bridge is in its sandbox
+        puffs_helpers.open_contacts(CONTACTS_APP, query, out)
+        end = time.time() + wait
+        while time.time() < end:
+            lines = Path(out).read_text(encoding="utf-8", errors="replace").splitlines()
+            if lines and lines[-1] == "#denied":
+                raise ToolError("Puffs Contacts needs Contacts access: System Settings > Privacy & Security > Contacts")
+            if lines and lines[-1] == "#end":
+                names = ("", "works at ", "phone ", "email ", "address ", "birthday ")
+                return ["; ".join(n + p for n, p in zip(names, ln.split("\t")) if p) for ln in lines[:-1] if ln.strip()][:8]
+            time.sleep(0.05)
+        raise ToolError("Contacts didn't answer in time")
+    except (OSError, subprocess.SubprocessError) as e:
+        raise ToolError(f"Contacts couldn't be searched ({type(e).__name__})") from None
+    finally:
+        try:
+            os.unlink(out)
+        except OSError:
+            pass
+
+
 def _cal_line(row: str) -> str:
     """start, end, all-day, calendar, title -> 'Wed 2026-12-09 14:00-15:00  Title (Calendar)'."""
     p = (row.split("\t") + [""] * 5)[:5]
@@ -582,6 +620,14 @@ def _tool(name, description, props, required):
 
 
 S = {"type": "string"}
+DRAW_DESCRIPTION = ("Draw a quick, simple picture of something on Puffs' screen. Use it for any ask to draw, sketch, "
+                    "paint, illustrate or make a picture or image of something, the weather included: then draw only, "
+                    "with no weather report. If they change or refine a picture still being drawn, call draw again with the "
+                    "whole new description: the keychain drops the old one and draws the newest.")
+# owner, 21 Dec 8:17 PM: "it shouldn't tell me to look in messages since I'm already in messages"
+DRAW_SAID = ("Drawing it now. The picture appears right here on their screen by itself: just say you're drawing it, "
+             "and never tell them to look in Messages or anywhere else.")
+DRAW_SUBJECT_MAX = 160   # firmware draw_logic.h: the keychain cuts it there too
 
 TOOL_DEFS = [
     _tool("vault_search", "Search the user's notes. Paths under Conversations/ are past keychain chats, often the "
@@ -678,13 +724,17 @@ TOOL_DEFS = [
                                                   "whats_playing"]},
            "room": {"type": "string", "description": "A room name the user said, or empty for the current room"},
            "query": {"type": "string", "description": "For play_recent: the playlist or album name as said, else empty"},
-           "volume": {"type": "integer", "description": "For set_volume: 0-25 (Sonos is capped at 25%), else 0"}},
+           "volume": {"type": "integer", "description": "For set_volume: 0-35 (Sonos is capped at 35%), else 0"}},
           ["action", "room", "query", "volume"]),
     _tool("confirm_watch", "Start a proposed watch (the user said yes), optionally with a new schedule.",
           {"id": S, "every": {"type": "string", "enum": ["15min", "hourly", "daily"]}}, ["id"]),
     _tool("stop_watch", "Cancel a proposed watch or stop a running one.", {"id": S}, ["id"]),
     _tool("alert_done", "Take an alert off the user's waiting list: after its reply draft is written, or "
           "when they say no or that it's handled.", {"id": S}, ["id"]),
+    # Puffs draws it itself (firmware draw.c): the bridge only passes the subject on, in an R or L frame
+    _tool("draw", DRAW_DESCRIPTION, {"subject": S}, ["subject"]),
+    # a place card in Messages (owner, 22 Dec 1:12 PM): the Mac draws its map (puffs_place.py), the bridge sends the card
+    _tool("show_place", puffs_place.DESCRIPTION, puffs_place.PROPS, puffs_place.REQUIRED),
 ]
 
 
@@ -869,11 +919,13 @@ class Tools:
 
     def t_vault_append(self, path, text):
         self.vault.append(self._str(path, "path"), self._str(text, "text"))
+        self.saved_where = getattr(self, "saved_where", []) + ["Saved to notes"]   # written: Puffs' tick (owner, 22 Dec)
         self.log_activity(f"Added to {safe_rel(path)}", "done")
         return f"Added to {safe_rel(path)}."
 
     def t_vault_update(self, path, text):
         self.vault.write(self._str(path, "path"), self._str(text, "text"))
+        self.saved_where = getattr(self, "saved_where", []) + ["Saved to notes"]
         self.log_activity(f"Updated {safe_rel(path)}", "done")
         return f"Saved {safe_rel(path)}."
 
@@ -889,6 +941,7 @@ class Tools:
         if not dest.exists(path):
             new = f"# {Path(path).stem}\n\n" + new
         dest.append(path, new)
+        self.saved_where = getattr(self, "saved_where", []) + [f"Added to {Path(path).stem}"[:40]]
         self.log_activity(f"Added to {Path(path).stem} list: {', '.join(map(str, items))}"[:120], "done")
         return f"Added {len(items)} to {Path(path).stem}."
 
@@ -935,6 +988,7 @@ class Tools:
         lines.append(f"- {fact} ({dt.date.today().isoformat()})")
         self._save_memories(lines[-200:])
         self.saved_now = getattr(self, "saved_now", []) + [fact]   # the chat shows "Saved to memory"
+        self.saved_where = getattr(self, "saved_where", []) + ["Saved to memory"]
         self.log_activity(f"Remembered: {fact}"[:120], "done")
         return "Remembered."
 
@@ -1016,6 +1070,30 @@ class Tools:
         self.log_activity(f"Sonos: {action}", self.music_said)
         return self.music_said
 
+    def t_show_place(self, name="", address="", lat=0, lon=0, hours="", chips=None):
+        """The card goes out with the next words (place_card: the bridge's F frame, or a call's tell(card=...)).
+        Without the Mac's map maker (places unset), the card has no map."""
+        args = {"name": name, "address": address, "lat": lat, "lon": lon, "hours": hours, "chips": chips or []}
+        places = getattr(self, "places", None)
+        if places is None:
+            if not puffs_place.plain(name) and not puffs_place.plain(address):
+                raise ToolError("the place's name is missing")
+            self.place_card = puffs_place.card(name, address, hours=hours or "", chips=chips or [])
+            return puffs_place.NOT_FOUND
+        card, said, bad = places.show(args)
+        if bad:
+            raise ToolError(said)
+        self.place_card = card
+        self.log_activity(f"Place: {card.get('name', '')}"[:120], "done")
+        return said
+
+    def t_draw(self, subject):
+        """The keychain makes the picture; this only says what to draw (last_draw, sent after the turn)."""
+        subject = " ".join(self._str(subject, "subject").split())[:DRAW_SUBJECT_MAX]
+        self.last_draw = subject
+        self.log_activity(f"Drawing: {subject}"[:120], "done")
+        return DRAW_SAID
+
     LISTS_MAX = 3000   # characters of lists in every ask: names and items, a few lists
 
     def lists_for_brain(self) -> str:
@@ -1049,7 +1127,7 @@ class Tools:
         except ToolError:
             return "That list doesn't exist yet."
 
-    ADDRESS_SOURCES = ("mail_search", "mail_read", "vault_search", "vault_read")
+    ADDRESS_SOURCES = ("mail_search", "mail_read", "vault_search", "vault_read", "contacts")
     ADDR_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
     def t_draft_email(self, name, subject, body, to=None, account=None):
@@ -1177,6 +1255,11 @@ class Tools:
             return json.dumps(puffs_mailread.read(self.mail, self._str(id, "id")), ensure_ascii=False)
         except MailError as e:
             raise ToolError(str(e))
+
+    def t_contacts(self, query):
+        """Live calls' find_about only: not offered to the brain as a tool of its own."""
+        found = contacts_find(query)
+        return "\n".join(found) if found else "No one by that name in Contacts."
 
     def t_calendar(self, days):
         if not isinstance(days, int):

@@ -353,3 +353,44 @@ const uint8_t *music_ring_get(const music_ring_t *r, uint32_t key, int n, int *l
         if (r->e[i].len && r->e[i].key == key && r->e[i].n == n) { *len = r->e[i].len; return r->buf + r->e[i].at; }
     return NULL;
 }
+
+// ---- asked by voice, the Mac off (22 Dec): which room or Recent entry was meant
+static bool wordy(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (unsigned char)c >= 0x80; }
+static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
+static int next_word(const char **p, char *w, int n)   // lower case, "don't" as "dont"; 0: no more
+{
+    int k = 0;
+    while (**p && !wordy(**p)) (*p)++;
+    for (; **p && (wordy(**p) || **p == '\''); (*p)++) if (**p != '\'' && k < n - 1) w[k++] = lower(**p);
+    w[k] = 0;
+    return k;
+}
+static bool filler(const char *w)
+{
+    static const char *const F[] = { "the", "a", "an", "my", "some", "by", "from", "in", "on", "play", "music", "playlist",
+                                     "album", "song", "songs", "station", "radio", "room", "speaker", "speakers" };
+    for (unsigned i = 0; i < sizeof(F) / sizeof(*F); i++) if (!strcmp(w, F[i])) return true;
+    return false;
+}
+int music_match(const char *said, const char *name)
+{
+    char w[32], x[32];
+    bool same = true;
+    const char *a = said, *b = name;
+    for (;;) {
+        int na = next_word(&a, w, sizeof(w)), nb = next_word(&b, x, sizeof(x));
+        if (!na && !nb) break;
+        if (na != nb || strcmp(w, x)) { same = false; break; }
+    }
+    if (same) return *said && *name ? 101 : 0;
+    for (int all = 0; all < 2; all++) {   // without the filler; then with it, when there is nothing else ("Radio")
+        int have = 0, hit = 0;
+        for (a = said; next_word(&a, w, sizeof(w));) {
+            if (!all && filler(w)) continue;
+            have++;
+            for (b = name; next_word(&b, x, sizeof(x));) if (!strcmp(w, x)) { hit++; break; }
+        }
+        if (have) return hit * 100 / have;
+    }
+    return 0;
+}

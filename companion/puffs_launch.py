@@ -38,6 +38,8 @@ PROFILE = HERE / "bridge.sb"
 CONFIG = Path("~/.config/puffs/config.json").expanduser()
 LOG_FILE = Path("~/Library/Logs/puffs-bridge.log").expanduser()
 CAL_APP = HERE / "calendar" / "bin" / "Puffs Calendar.app"
+CONTACTS_APP = HERE / "contacts" / "bin" / "Puffs Contacts.app"
+MAPS_APP = HERE / "maps" / "bin" / "Puffs Maps.app"   # the place card's map (puffs_place.py)
 
 
 def log(msg: str) -> None:
@@ -196,6 +198,8 @@ class Server:
     TOKEN_ARGV = [sys.executable, "-I", str(HERE / "puffs_chatgpt_auth.py"), "token-for-bridge"]
     CLAUDE_URL = re.compile(r"^claude://claude\.ai/new\?q=[A-Za-z0-9%._~-]{0,12000}$")
     CAL_OUT = re.compile(r"^puffs-cal-[A-Za-z0-9_]{1,40}\.txt$")
+    CON_OUT = re.compile(r"^puffs-con-[A-Za-z0-9_]{1,40}\.txt$")
+    MAP_OUT = re.compile(r"^puffs-map-[A-Za-z0-9_]{1,40}\.txt$")
 
     def open(self, req: dict) -> dict:
         what = req.get("what")
@@ -217,6 +221,34 @@ class Server:
             subprocess.run(["/usr/bin/open", "-g", "-n", "-a", str(CAL_APP), "--stdout", str(real),
                             "--stderr", "/dev/null", "--args", str(max(1, min(days, 31)))],
                            capture_output=True, timeout=5)
+            return {"ok": True}
+        if what == "contacts":
+            query = str(req.get("query") or "")
+            out = Path(str(req.get("out") or ""))
+            tmp = Path(os.path.realpath(tempfile.gettempdir()))
+            real = Path(os.path.realpath(out))
+            if not (real.parent == tmp and self.CON_OUT.match(real.name) and real.is_file() and not out.is_symlink()):
+                raise ValueError("the contacts' answer file must be a puffs-con-*.txt the bridge made in the temp folder")
+            if not query.strip() or len(query) > 100 or not query.isprintable() or query.startswith("-"):
+                raise ValueError("a name to look up, in plain words")
+            if not CONTACTS_APP.exists():
+                raise OSError("Puffs Contacts isn't built")
+            subprocess.run(["/usr/bin/open", "-g", "-n", "-a", str(CONTACTS_APP), "--stdout", str(real),
+                            "--stderr", "/dev/null", "--args", query], capture_output=True, timeout=5)
+            return {"ok": True}
+        if what == "maps":   # the place card's map: MapKit can't load its tiles inside the bridge's sandbox
+            ask = str(req.get("ask") or "")
+            out = Path(str(req.get("out") or ""))
+            tmp = Path(os.path.realpath(tempfile.gettempdir()))
+            real = Path(os.path.realpath(out))
+            if not (real.parent == tmp and self.MAP_OUT.match(real.name) and real.is_file() and not out.is_symlink()):
+                raise ValueError("the map's answer file must be a puffs-map-*.txt the bridge made in the temp folder")
+            if not puffs_helpers.maps_ask_ok(ask, str(real)):
+                raise ValueError("not a map ask")
+            if not MAPS_APP.exists():
+                raise OSError("Puffs Maps isn't built")
+            subprocess.run(["/usr/bin/open", "-g", "-n", "-a", str(MAPS_APP), "--stdout", str(real),
+                            "--stderr", "/dev/null", "--args", ask], capture_output=True, timeout=5)
             return {"ok": True}
         raise ValueError(f"can't open {what!r}")
 

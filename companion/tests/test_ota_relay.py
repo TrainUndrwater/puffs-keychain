@@ -25,7 +25,7 @@ def signed(method, path, body):
 
 
 def post(peer="127.0.0.1", body=IMG, headers=None, path="/api/ota-relay", rfile=None):
-    h = {**signed("POST", path, True), "Content-Length": str(len(body))}
+    h = {**signed("POST", path, body), "Content-Length": str(len(body))}
     h.update(headers or {})
     return R.stage(peer, path, h, rfile or io.BytesIO(body), TOKEN)
 
@@ -44,14 +44,14 @@ class Stage(unittest.TestCase):
     def test_needs_a_fresh_signature_never_the_token(self):
         self.assertEqual(post(headers={"X-Puffs-Auth": "v2 1 abc def"})[0], 401)
         self.assertEqual(post(headers={"X-Puffs-Auth": "", "X-Puffs-Token": TOKEN})[0], 401)
-        h = {**signed("POST", "/api/ota-relay", True), "Content-Length": str(len(IMG))}
+        h = {**signed("POST", "/api/ota-relay", IMG), "Content-Length": str(len(IMG))}
         self.assertEqual(R.stage("127.0.0.1", "/api/ota-relay", h, io.BytesIO(IMG), TOKEN)[0], 202)
         self.assertEqual(R.stage("127.0.0.1", "/api/ota-relay", h, io.BytesIO(IMG), TOKEN)[0], 401)   # used once
-        h2 = {**signed("POST", "/api/ota-relay", True), "Content-Length": str(len(IMG))}
+        h2 = {**signed("POST", "/api/ota-relay", IMG), "Content-Length": str(len(IMG))}
         self.assertEqual(R.stage("127.0.0.1", "/api/other", h2, io.BytesIO(IMG), TOKEN)[0], 401)
 
     def test_refuses_more_than_an_app_slot_and_non_images(self):
-        h = {**signed("POST", "/api/ota-relay", True), "Content-Length": str(R.OTA_SLOT_BYTES + 1)}
+        h = {**signed("POST", "/api/ota-relay", IMG), "Content-Length": str(R.OTA_SLOT_BYTES + 1)}
         self.assertEqual(R.stage("127.0.0.1", "/api/ota-relay", h, io.BytesIO(b""), TOKEN)[0], 413)
         self.assertEqual(R._staged, {})
         self.assertEqual(R.OTA_SLOT_BYTES, 5 * 1024 * 1024)
@@ -138,8 +138,27 @@ class Away(unittest.TestCase):
 
     def test_mac_only_routes_closed_away(self):
         a = (Path(__file__).resolve().parent.parent / "puffs_away.py").read_text()
-        self.assertIn('return not home and (p in ("/task", "/health", "/api/ota-relay") or p.startswith(("/test/", "/ota/")))', a)
-        self.assertEqual(a.count("if self._mac_only():"), 2)
+        self.assertIn("return not home and not away_allowed(method, self.path)", a)
+        self.assertEqual(a.count("if self._mac_only("), 2)
+        import puffs_away as pa
+        for m in ("GET", "POST"):
+            self.assertFalse(pa.away_allowed(m, "/api/ota-relay"))
+
+
+class BodySigned(unittest.TestCase):
+    def test_swapped_build_refused(self):
+        h = {**signed("POST", "/api/ota-relay", IMG), "Content-Length": str(len(IMG))}
+        other = b"\xe9" + bytes(len(IMG) - 1)
+        self.assertEqual(R.stage("127.0.0.1", "/api/ota-relay", h, io.BytesIO(other), TOKEN)[0], 401)
+
+    def test_no_digest_refused(self):
+        h = {**signed("POST", "/api/ota-relay", IMG), "Content-Length": str(len(IMG))}
+        h.pop("X-Puffs-Body")
+        self.assertEqual(R.stage("127.0.0.1", "/api/ota-relay", h, io.BytesIO(IMG), TOKEN)[0], 401)
+
+    def test_true_is_not_a_body(self):
+        with self.assertRaises(ValueError):
+            puffs_away.signed_headers(TOKEN, "POST", "http://x/api/show", True)
 
 
 class Bridge(unittest.TestCase):

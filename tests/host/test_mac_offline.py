@@ -35,8 +35,8 @@ class MacOffline(unittest.TestCase):
 
     def test_offline_known_from_status_polls(self):
         m = rd("mac_status.c")
-        self.assertIn("bool mac_known_offline(void) { return s_failures >= 3; }", m)
-        self.assertIn("} else if ((s_failures = ++failures) == 3) {", m)
+        self.assertIn("bool mac_known_offline(void) { return s_gone || s_call_unreached; }", m)
+        self.assertIn("if (!s_gone && mac_gone(failures, now - failing_since, live_busy())) {", m)   # 3 in a row, 15 s, no call
         self.assertIn("bool mac_probe(int timeout_ms)", m)
 
     def test_failure_buzzes(self):

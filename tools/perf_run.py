@@ -51,7 +51,7 @@ class Keychain:
         if not ports:
             sys.exit("no keychain on USB (/dev/cu.usbmodem*)")
         s = serial.Serial()
-        s.port, s.baudrate, s.timeout = ports[0], 115200, 0.2
+        s.port, s.baudrate, s.timeout = ports[0], 921600, 0.2
         # Opening must not reset the keychain. macOS raises DTR and RTS as the port opens; RTS up
         # with DTR down is the reset. So RTS comes down first (DTR still up), and only then DTR.
         s.rts = False

@@ -226,6 +226,16 @@ def open_url(url: str) -> None:
         ln.ask({"op": "open", "what": "url", "url": url})
 
 
+def open_contacts(app: Path, query: str, out: str) -> None:
+    """Start Puffs Contacts, its answer going to `out` (a puffs-con-*.txt in the temp folder)."""
+    ln = link()
+    if ln is None:
+        subprocess.run(["open", "-g", "-n", "-a", str(app), "--stdout", out, "--stderr", "/dev/null",
+                        "--args", query], capture_output=True, timeout=5)
+    else:
+        ln.ask({"op": "open", "what": "contacts", "query": query, "out": out})
+
+
 def open_calendar(app: Path, days: int, out: str) -> None:
     """Start Puffs Calendar, its answer going to `out` (a puffs-cal-*.txt in the temp folder)."""
     ln = link()
@@ -234,3 +244,28 @@ def open_calendar(app: Path, days: int, out: str) -> None:
                         "--args", str(days)], capture_output=True, timeout=5)
     else:
         ln.ask({"op": "open", "what": "calendar", "days": days, "out": out})
+
+
+MAP_KEYS = {"name", "address", "lat", "lon", "home", "home_lat", "home_lon", "out", "sizes", "dark", "span_m"}
+
+
+def maps_ask_ok(ask: str, out: str) -> bool:
+    """Puffs Maps' one argument (puffs_maps.swift): a small JSON object with only its own keys, writing next to `out`."""
+    try:
+        a = json.loads(ask) if isinstance(ask, str) and len(ask) <= 4000 else None
+    except ValueError:
+        return False
+    return isinstance(a, dict) and set(a) <= MAP_KEYS and a.get("out") == str(out)[:-4] and str(out).endswith(".txt")
+
+
+def open_maps(app: Path, ask: str, out: str) -> None:
+    """Start Puffs Maps (the place card's map), its answer going to `out` (a puffs-map-*.txt in the temp folder) and
+    its pictures beside it. From inside the bridge's sandbox the launcher does it: there MapKit can't load its tiles."""
+    if not maps_ask_ok(ask, out):
+        raise ValueError("not a map ask")
+    ln = link()
+    if ln is None:
+        subprocess.run(["open", "-g", "-n", "-a", str(app), "--stdout", out, "--stderr", "/dev/null",
+                        "--args", ask], capture_output=True, timeout=5)
+    else:
+        ln.ask({"op": "open", "what": "maps", "ask": ask, "out": out})

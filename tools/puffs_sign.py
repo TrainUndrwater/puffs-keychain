@@ -16,4 +16,4 @@ def request(url: str, token: str, data: bytes | None = None, method: str | None 
             extra: dict | None = None) -> urllib.request.Request:
     method = method or ("POST" if data is not None else "GET")
     return urllib.request.Request(url, data=data, method=method,
-                                  headers=puffs_away.signed_headers(token, method, url, bool(data), extra))
+                                  headers=puffs_away.signed_headers(token, method, url, data or b"", extra))

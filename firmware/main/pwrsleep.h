@@ -24,4 +24,15 @@ void pwrsleep_now(void);
 #include <stdint.h>
 typedef enum { NAP_NONE, NAP_TIMER, NAP_PIN, NAP_MOTION } nap_wake_t;
 nap_wake_t pwrsleep_nap(int max_ms);
+
+// The dot by day (owner, 21 Dec): Wi-Fi stays joined and the chip light-sleeps by itself between beacons.
+// on: LVGL and its tick pause, the pins wake it, 80 MHz while up. off: everything as before. Main loop only,
+// without the display lock. False: couldn't (a pin already asking, or LVGL busy).
+bool pwrsleep_light(bool on);
+bool pwrsleep_light_on(void);
+void pwrsleep_light_wait(int ms);   // until ms pass, a pin wakes it, or a poke
+bool pwrsleep_light_pin(void);      // a touch or the rest button since it went on; a jolt only starts the motion task's look (EV_RAISE)
+void pwrsleep_light_poke(void);     // any task: the main loop has something to do
+uint32_t pwrsleep_light_sleeps(void);
+void pwrsleep_exit_ram(unsigned *free_kb, unsigned *blk_kb);   // internal RAM as the light dot last ended, KB
 uint32_t pwrsleep_nap_ms(void);   // ms asleep in naps since boot (battery.log's "nap" share)

@@ -21,9 +21,9 @@ def body(src, start):
 
 
 class Drawer(unittest.TestCase):
-    def test_icon_before_haptics(self):
-        # Sonos ends the first row, Haptics starts the second
-        self.assertLess(NAV.index('&icon_music, "Sonos")'), NAV.index('&icon_haptics, "Haptics")'))   # traded places, 20 Dec 7:35 PM
+    def test_icon_ends_the_first_row(self):
+        # Sonos ends the first row, Cameras starts the second (Haptics left the drawer, 21 Dec 12:53 PM)
+        self.assertLess(NAV.index('&icon_music, "Sonos")'), NAV.index('&icon_cameras, "Cameras")'))
         self.assertIn("icon_tile(TILE_MUSIC, APPS_COL(2), APPS_ROW(0)", NAV)
         self.assertIn('"icon_music.c"', (FW / "CMakeLists.txt").read_text())
 
@@ -136,8 +136,11 @@ class Screens(unittest.TestCase):
         self.assertIn("if (home && !talk_busy() && (!asked || home_open_wanted())) {", body(MUSIC, "void music_tick(void)"))
 
     def test_chat_card(self):
-        self.assertIn("music_card_json(json) ? music_card_create(row, json) : weather_card_create(row, json)", NAV)
-        self.assertIn("music_card_json(card) ? music_card_create(crow, card)", NAV)
+        f = body(NAV, "static lv_obj_t *chat_card_create(lv_obj_t *row, const char *json)")   # one maker for both kinds
+        self.assertIn("if (music_card_json(json)) return music_card_create(row, json);", f)
+        self.assertIn("lv_obj_t *card = weather_card_create(row, json, s_bubble_r);", f)
+        self.assertIn("if (!chat_card_create(crow, card))", NAV)   # restored from the history
+        self.assertIn("lv_obj_t *card = chat_card_create(row, json);", NAV)
         self.assertIn("nav_open_music();", body(MUSIC, "static void card_cb(lv_event_t *e)"))
 
     def test_repeat_uses_the_shared_rule(self):

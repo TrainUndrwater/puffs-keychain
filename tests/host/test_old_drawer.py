@@ -12,15 +12,16 @@ class OldDrawer(unittest.TestCase):
     def setUp(self):
         self.nav = (M / "nav.c").read_text()
 
-    def test_six_tiles_three_across(self):
+    def test_six_tiles_two_rows(self):
         tiles = re.findall(r'icon_tile\((TILE_\w+), APPS_COL\((\d)\), APPS_ROW\((\d)\)', self.nav)
-        self.assertEqual(tiles, [
+        self.assertEqual(tiles, [   # two full rows (owner, 21 Dec 12:53 PM; last night's 124 px columns again, 2:14 PM): Haptics and Live left the drawer
             ("TILE_CHAT", "0", "0"), ("TILE_PALS", "1", "0"), ("TILE_MUSIC", "2", "0"),
-            ("TILE_HAPTICS", "0", "1"), ("TILE_SETTINGS", "1", "1"), ("TILE_CAMS", "2", "1"),
-            ("TILE_GUIDE", "0", "2"),   # Guide QR app starts a third row (owner, 19 Dec 1:52 PM)
-            ("TILE_LIVE", "1", "2"),    # Live voice (owner, 21 Dec 2026)
+            ("TILE_CAMS", "0", "1"), ("TILE_SETTINGS", "1", "1"), ("TILE_GUIDE", "2", "1"),
+            ("TILE_GALLERY", "0", "2"),   # the Gallery, a third row (owner, 22 Dec 5:40 PM)
         ])
         self.assertIn("#define APPS_COL(c)  (233 + ((c) - 1) * 124)", self.nav)
+        for gone in ("TILE_HAPTICS", "TILE_LIVE", "&icon_haptics", "&icon_live"):
+            self.assertNotIn(gone, self.nav)
 
     def test_pill_grabber_lab(self):
         self.assertIn("s_incog_pill = box(s_apps_grid, 220, APPS_PILL_H, LV_RADIUS_CIRCLE, 0x2C2C2E);", self.nav)

@@ -1,12 +1,12 @@
-// The Haptics lab app (haptic_lab.c): a panel nav.c opens from the drawer.
+// The Haptics lab app (haptic_lab.c): a panel nav.c opens from Settings (owner, 21 Dec 12:53 PM).
 #pragma once
 #include <stdbool.h>
 #include "lvgl.h"
 
 void hlab_build(lv_obj_t *panel);   // once, on first open (display lock held)
 void hlab_shown(void);               // every open: the library
-void hlab_back(void);                // the chevron / swipe right: one level up, the library to the drawer
-bool hlab_show(const char *what);    // tests and screenshots: "", "make", "feel:<i>", "edit:<i>"
-// nav.c: from the library, back to the app drawer
-void nav_hlab_to_drawer(void);
+void hlab_back(void);                // the chevron / swipe right: one level up, Haptics' home to Settings
+bool hlab_show(const char *what);    // tests and screenshots: "", "advanced", "taps", "settings", "make", "feel:<i>", "edit:<i>"
+// nav.c: from Haptics' home, back to Settings
+void nav_hlab_to_settings(void);
 bool hlab_showing(void);             // the Haptics app is on screen: its rows play their own pattern

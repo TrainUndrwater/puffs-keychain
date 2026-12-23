@@ -150,7 +150,7 @@ class ChatScrollEndColours(unittest.TestCase):
         self.assertIn('fbtrace_rgb_log("chat scroll end, before the repaint");', nav)
         self.assertIn('fbtrace_rgb_log("chat scroll end, after the repaint");', nav)
         self.assertIn("lv_timer_create(chat_after_repaint, 150, NULL);", nav)
-        self.assertIn("bool log = lv_tick_elaps(said) >= 1000;", nav)   # not every scripted step
+        self.assertIn("bool log = finger && lv_tick_elaps(said) >= 1000;", nav)   # not every scripted step (22 Dec: a finger's scroll only)
 
 
 class BottomWindowsLogged(unittest.TestCase):

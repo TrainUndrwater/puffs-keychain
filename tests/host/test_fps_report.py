@@ -1,5 +1,6 @@
 """Real-use fps from battery.log (owner, 19 Dec 11:38-11:39 AM: mine the usage logs, proactively):
 tools/fps_report.py groups each timed screen by build and flags real changes; preflash prints it."""
+import json
 import importlib.util
 import pathlib
 import unittest
@@ -88,3 +89,21 @@ class LiveCalls(unittest.TestCase):
     def test_the_macs_cost_is_matched_by_time(self):
         r = fr.live_report(self.LOG, records=['{"at": "2026-12-21T11:05:03-08:00", "usd": 0.07}', "broken"])
         self.assertIn("about $0.07", r)
+
+
+class OpenAIsOwnNumbers(unittest.TestCase):
+    def test_what_is_flagged(self):
+        call = {"at": "2026-12-21T12:20:00-08:00", "requests": [
+            {"for": "start", "req": "a", "status": 200, "ms": 400, "openai_ms": 300, "limits": {"limit_requests": 100, "remaining_requests": 60}},
+            {"for": "hangup", "req": "b", "status": 429, "ms": 90, "openai_ms": None, "limits": {}, "error": "rate_limit_exceeded"}],
+            "lookups": [{"requests": [{"for": "answer", "req": "c", "status": 200, "ms": 3000, "openai_ms": 1200, "limits": {}}]}],
+            "error_events": [{"code": "", "type": "server_error"}]}
+        ask = {"at": "2026-12-21T12:21:00-08:00", "model": "m", "req": "d", "status": 200, "ms": 50, "openai_ms": 40,
+               "limits": {"limit_tokens": 1000, "remaining_tokens": 99, "reset_tokens": "6m0s"}}
+        r = fr.openai_report([json.dumps(call), "broken"], [json.dumps(ask), "[]"])
+        self.assertIn("CHECK: 4, 4 to look at", r)
+        for x in ("server_error", "hangup: over the rate limit (429), error rate_limit_exceeded (b)", "1800 ms on the network (c)",
+                  "tokens nearly used up, 99 of 1000 left (d)"):
+            self.assertIn(x, r)
+        self.assertNotIn("(a)", r)
+        self.assertIn("none in the log", fr.openai_report())

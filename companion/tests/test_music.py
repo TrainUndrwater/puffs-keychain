@@ -247,7 +247,7 @@ class Controls(Base):
         self.assertEqual(self.s.act("vol", "15")["volume"], 15)
         self.assertEqual(self.s.act("volume_up")["volume"], 21)
         self.assertEqual(self.s.act("volume_down", 100)["volume"], 0)
-        self.assertEqual(self.s.act("vol", "300")["volume"], 25)   # the cap (owner, 15 Dec)
+        self.assertEqual(self.s.act("vol", "300")["volume"], 35)   # the cap (owner, 15 Dec)
 
     def test_shuffle_and_repeat_modes(self):
         now = self.s.act("shuffle", "1")
@@ -1044,10 +1044,10 @@ class VolumeCap(Base):
     def test_set_volume_clamps(self):
         self.s.select("Living Room")
         self.fake.calls.clear()
-        self.s.act("vol", 30)
+        self.s.act("vol", 50)
         self.s.act("set_volume", 100)
         self.s.act("vol", 12)
-        self.assertEqual(self.sent(), [25, 25, 12])
+        self.assertEqual(self.sent(), [35, 35, 12])
 
     def test_group_volume_clamps(self):
         self.s.select("Living Room")
@@ -1055,19 +1055,19 @@ class VolumeCap(Base):
         self.fake.calls.clear()
         self.s.act("vol", 80)
         self.assertIn("SetGroupVolume", self.fake.actions())
-        self.assertEqual(self.sent(), [25])
+        self.assertEqual(self.sent(), [35])
 
     def test_one_speaker_clamps(self):
         self.fake.calls.clear()
-        self.assertEqual(self.s.speaker_volume("Kitchen", 90), 25)
-        self.assertEqual(self.sent(), [25])
+        self.assertEqual(self.s.speaker_volume("Kitchen", 90), 35)
+        self.assertEqual(self.sent(), [35])
 
     def test_relative_steps_stop_at_the_cap(self):
         self.s.select("Living Room")
-        self.s.act("vol", 22)
+        self.s.act("vol", 32)
         self.fake.calls.clear()
         self.s.act("volup", 6)
-        self.assertEqual(self.sent(), [25])
+        self.assertEqual(self.sent(), [35])
         self.fake.calls.clear()
         self.s.act("volup", 6)          # already at the cap: nothing sent
         self.assertEqual(self.sent(), [])
@@ -1080,15 +1080,15 @@ class VolumeCap(Base):
         self.s.act("louder")
         self.assertEqual(self.sent(), [])
         self.s.act("quieter")           # quieter brings it to the cap at most
-        self.assertEqual(self.sent(), [25])
+        self.assertEqual(self.sent(), [35])
 
     def test_config_can_lower_never_raise(self):
         self.s.cfg["sonos_volume_max"] = 15
         self.assertEqual(self.s.vol_max(), 15)
         self.s.cfg["sonos_volume_max"] = 80
-        self.assertEqual(self.s.vol_max(), 25)
+        self.assertEqual(self.s.vol_max(), 35)
         self.s.cfg["sonos_volume_max"] = "x"
-        self.assertEqual(self.s.vol_max(), 25)
+        self.assertEqual(self.s.vol_max(), 35)
         self.s.cfg["sonos_volume_max"] = 15
         self.fake.calls.clear()
         self.s.speaker_volume("Kitchen", 20)
@@ -1344,3 +1344,10 @@ class QueueAddTimeout(Base):
         self.assertEqual(t["AddURIToQueue"], ps.QUEUE_ADD_TIMEOUT)
         self.assertGreaterEqual(ps.QUEUE_ADD_TIMEOUT, 8)
         self.assertEqual(t["Play"], ps.SOAP_TIMEOUT)
+
+
+class Cap35(unittest.TestCase):
+    """Owner, 22 Dec 6:45 PM: "35%". Voice "set the volume to 50" sends 35; the bridge's cap goes to Puffs as volume_max."""
+    def test_voice_fifty_sends_35(self):
+        self.assertEqual(ps.SONOS_VOL_MAX, 35)
+        self.assertIn("0-35 (Sonos is capped at 35%)", (Path(__file__).resolve().parents[1] / "puffs_tools.py").read_text())

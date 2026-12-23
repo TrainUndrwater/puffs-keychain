@@ -42,7 +42,7 @@ class Logic(unittest.TestCase):
 
 class Strip(unittest.TestCase):
     def test_once_on_the_top_layer(self):
-        self.assertEqual(SRC.count("lv_layer_top()"), 4)   # the strip, and UI v2's pill with its hidden park and its grey (19 Dec)
+        self.assertEqual(SRC.count("lv_layer_top()"), 5)   # the strip, and UI v2's pill with its hidden park and its grey (19 Dec), and "Drawing"'s dots (22 Dec)
         self.assertIn("if (s_strip) return;", SRC)
         nav = (FW / "nav.c").read_text()
         self.assertEqual(len(re.findall(r"\bui_status_init\(\);", nav)), 1)
@@ -53,7 +53,9 @@ class Strip(unittest.TestCase):
         self.assertIn("ui_status_silent(audio_incognito());", (FW / "nav.c").read_text())
 
     def test_state_sources_no_polling(self):
-        self.assertNotIn("lv_timer_create", SRC)
+        # one timer only: "Drawing"'s dots going round, paused whenever they aren't shown (22 Dec)
+        self.assertEqual(SRC.count("lv_timer_create"), 1)
+        self.assertIn("s_dots_timer = lv_timer_create(dots_tick, DOTS_MS, NULL);", SRC)
         self.assertNotIn("esp_timer", SRC)
         s = (FW / "sync.c").read_text()
         self.assertIn("ui_status_wifi(false);", s)
@@ -132,12 +134,12 @@ class ClassicStatusBarUnchanged(unittest.TestCase):
 
     def test_strip_hides_only_in_pill_mode(self):
         self.assertIn("show(s_strip, hold == 0 && !pm);", SRC)
-        self.assertIn("bool on = pm && hold == 0 && s_pill_buf && (n > 0 || b.known || sil)", SRC)
+        self.assertIn("bool on = pm && hold == 0 && s_pill_buf && (n > 0 || b.known || sil || dr)", SRC)
         self.assertIn("show(s_pill, on);", SRC)
 
     def test_pill_is_made_only_in_pill_mode(self):
         self.assertIn("if (pm && (n != s_d_alerts", SRC)
-        self.assertEqual(SRC.count("pill_bake(n, b, sil)"), 1)
+        self.assertEqual(SRC.count("pill_bake(n, b, sil, dr)"), 1)
 
     def test_alert_count_kicks_only_in_pill_mode(self):
         self.assertIn("if (s_w_alerts != n) { s_w_alerts = n; if (s_w_pillmode) kick(); }", SRC)

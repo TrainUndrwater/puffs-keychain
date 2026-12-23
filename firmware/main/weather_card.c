@@ -4,10 +4,22 @@
 // Glance layout (owner, 19 Dec: the old card was ~810 px tall, 1.7 screens): one
 // line "City · condition", then a big icon, the temperature and today's high and
 // low, then one panel with the next three days side by side. No hours, no paging,
-// no captions, no bars, no gradient and no see-through panel: about 28 objects and
+// no captions, no bars, no gradient: about 28 objects and
 // 280 px tall. Nothing on it moves after it arrives, and what it draws (the
 // children's box, about 350 x 226 px) is under ui_cache's picture limit, so the
 // chat draws it once and then only moves the picture while you scroll.
+//
+// A message bubble (owner, 22 Dec: "the new kind of like weather and drawing icon"): as wide as a Puffs text bubble
+// can be (MEDIA_BUBBLE_W, as the drawings and camera clips), with a text bubble's corners (radius, from nav.c), left at
+// the chat's column; its height follows what's on it (about 280 px). The days are 104 px each to fit inside it.
+//
+// Frosted (owner, 22 Dec 9:03 AM, option B of the mockup): the voice strip's glass, a smoky tint Messages' gradient
+// shows through (no live blur: the tint only, as the strip), a 1 px white rim at 30%, white ink, the secondary words at
+// 78% white. It was tuned over the weather skies (gone 22 Dec 12:00 PM, the look kept): over the brightest sky (sun)
+// white text was 6.4:1 and the 78% words 4.7:1. Over the plain chat gradient (the pal's colours at 65%, so no channel
+// above 0xA6) it reads better: white 8.4:1 and the 78% words 5.9:1 even over a 0xA6A6A6 grey, about 15:1 and 10:1 over
+// the default purples. The rim is what sets it off the dark gradient (the tint alone is only 1.2-1.4:1 against it).
+// The days sit under a thin line, no panel of their own.
 //
 // The Mac sends it as JSON (frame 'F'), already formatted:
 //   {"city":"Springfield","temp":44,"cond":"Light Rain","kind":"rain","hi":47,"lo":39,
@@ -27,6 +39,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "weather_card.h"
+#include "cam_alert_logic.h"   // MEDIA_BUBBLE_W
 
 LV_FONT_DECLARE(inter_regular_80_num);   // digits, minus and degree only
 LV_FONT_DECLARE(inter_semibold_22);
@@ -35,18 +48,20 @@ LV_FONT_DECLARE(inter_semibold_16);
 
 static const char *TAG = "weather";
 
-#define CARD_W      466
+#define CARD_W      MEDIA_BUBBLE_W   // 366: a text bubble at its widest
+#define CARD_PAD_H  17
+#define CARD_IN     (CARD_W - 2 * CARD_PAD_H)   // 332: what fits inside it
 #define ICON        34           // the days' icons
 #define ICON_BIG    56           // the icon by the temperature
 #define DAYS        3            // owner, 19 Dec: only the next three days
-#define DAY_W       110          // one day's column
+#define DAY_W       104          // one day's column
 #define PANEL_PAD_H 10
-#define PANEL_W     (DAYS * DAY_W + 2 * PANEL_PAD_H)   // 350: narrow enough that the round glass doesn't cut the outer days
-#define C_CARD      0x3363A7     // one flat blue (was a 0x3F7BC8 .. 0x274C86 gradient)
-#define C_PANEL     0x2A5189     // the card's blue with black at 18% already mixed in: opaque, nothing to blend
-#define C_LOW       0xB0C3DE     // lows dimmed, highs stay white
+#define PANEL_W     (DAYS * DAY_W + 2 * PANEL_PAD_H)   // 332: the card's inside, edge to edge
+_Static_assert(PANEL_W <= CARD_IN, "the days fit inside the bubble");
 #define C_INK       0xFFFFFF
-#define C_DIM       0xC4D2E4     // labels
+#define OPA_DIM     200          // the secondary words (condition, lows, H/L, day names): white at 78%
+#define OPA_RIM     77           // the 1 px rim: white at 30%
+#define OPA_RULE    64           // the line over the days: white at 25%
 
 // The icon set (owner, 10 Dec): every weather type, one simple style
 enum { IC_SUN, IC_MOON, IC_PARTLY, IC_PARTLY_NIGHT, IC_CLOUD, IC_FOG, IC_DRIZZLE, IC_RAIN, IC_HEAVY_RAIN,
@@ -235,11 +250,12 @@ static lv_obj_t *box(lv_obj_t *parent, lv_flex_flow_t flow, int gap)   // a cont
     else lv_obj_set_style_pad_row(o, gap, 0);
     return o;
 }
-static lv_obj_t *text(lv_obj_t *parent, const lv_font_t *f, uint32_t color, const char *s)
+static lv_obj_t *text(lv_obj_t *parent, const lv_font_t *f, bool dim, const char *s)   // white, or white at 78%
 {
     lv_obj_t *l = lv_label_create(parent);
     lv_obj_set_style_text_font(l, f, 0);
-    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(C_INK), 0);
+    if (dim) lv_obj_set_style_text_opa(l, OPA_DIM, 0);
     lv_label_set_text(l, s);
     return l;
 }
@@ -264,20 +280,21 @@ static const char *str(const cJSON *o, const char *k)
 
 // ---------------------------------------------------------------- the days
 
-// The next three days side by side: name, icon, then the high (white) and low (dimmed)
+// The next three days side by side under a thin line: name, icon, then the high (white) and low (78%)
 static void days(lv_obj_t *card, const cJSON *list)
 {
     int n = cJSON_GetArraySize(list);
     if (n > DAYS) n = DAYS;
     if (n <= 0) return;
+    lv_obj_t *rule = plain(card);
+    lv_obj_set_size(rule, CARD_IN, 1);
+    lv_obj_set_style_bg_color(rule, lv_color_hex(C_INK), 0);
+    lv_obj_set_style_bg_opa(rule, OPA_RULE, 0);
+    lv_obj_set_style_margin_top(rule, 12, 0);
     lv_obj_t *p = plain(card);
     lv_obj_set_size(p, PANEL_W, LV_SIZE_CONTENT);
-    lv_obj_set_style_radius(p, 24, 0);
-    lv_obj_set_style_bg_color(p, lv_color_hex(C_PANEL), 0);
-    lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_hor(p, PANEL_PAD_H, 0);
-    lv_obj_set_style_pad_ver(p, 14, 0);
-    lv_obj_set_style_margin_top(p, 12, 0);
+    lv_obj_set_style_pad_top(p, 12, 0);
     lv_obj_set_flex_flow(p, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(p, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     for (int i = 0; i < n; i++) {
@@ -285,20 +302,20 @@ static void days(lv_obj_t *card, const cJSON *list)
         lv_obj_t *col = box(p, LV_FLEX_FLOW_COLUMN, 6);
         lv_obj_set_width(col, DAY_W);
         const char *name = str(d, "d");
-        text(col, &inter_semibold_16, C_DIM, name ? name : "");
+        text(col, &inter_semibold_16, true, name ? name : "");
         icon(col, str(d, "k"), false);
         lv_obj_t *t = box(col, LV_FLEX_FLOW_ROW, 6);
         char v[12];
         snprintf(v, sizeof(v), "%d\xC2\xB0", num(d, "hi", 0));
-        text(t, &inter_semibold_22, C_INK, v);
+        text(t, &inter_semibold_22, false, v);
         snprintf(v, sizeof(v), "%d\xC2\xB0", num(d, "lo", 0));
-        text(t, &inter_regular_22, C_LOW, v);
+        text(t, &inter_regular_22, true, v);
     }
 }
 
 // ---------------------------------------------------------------- the card
 
-lv_obj_t *weather_card_create(lv_obj_t *parent, const char *json)
+lv_obj_t *weather_card_create(lv_obj_t *parent, const char *json, int radius)
 {
     cJSON *w = cJSON_Parse(json);
     if (!w) {
@@ -307,11 +324,15 @@ lv_obj_t *weather_card_create(lv_obj_t *parent, const char *json)
     }
     lv_obj_t *card = plain(parent);
     lv_obj_set_size(card, CARD_W, LV_SIZE_CONTENT);
-    lv_obj_set_style_radius(card, 36, 0);
-    lv_obj_set_style_bg_color(card, lv_color_hex(C_CARD), 0);
-    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_top(card, 26, 0);
-    lv_obj_set_style_pad_bottom(card, 28, 0);
+    lv_obj_set_style_radius(card, radius, 0);
+    lv_obj_set_style_bg_color(card, lv_color_hex(WEATHER_CARD_TINT), 0);   // frosted: the gradient shows through
+    lv_obj_set_style_bg_opa(card, WEATHER_CARD_TINT_A, 0);
+    lv_obj_set_style_border_color(card, lv_color_hex(C_INK), 0);
+    lv_obj_set_style_border_width(card, 1, 0);
+    lv_obj_set_style_border_opa(card, OPA_RIM, 0);
+    lv_obj_set_style_pad_hor(card, CARD_PAD_H, 0);
+    lv_obj_set_style_pad_top(card, 20, 0);
+    lv_obj_set_style_pad_bottom(card, CARD_PAD_H, 0);
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
@@ -319,12 +340,22 @@ lv_obj_t *weather_card_create(lv_obj_t *parent, const char *json)
     const char *city = str(w, "city"), *cond = str(w, "cond");
     if ((city && *city) || (cond && *cond)) {
         lv_obj_t *top = box(card, LV_FLEX_FLOW_ROW, 0);
-        if (city && *city) text(top, &inter_semibold_22, C_INK, city);
+        int room = CARD_IN;   // a long name or condition ends in "..." inside the bubble, the city first in line
+        if (city && *city) {
+            lv_obj_t *l = text(top, &inter_semibold_22, false, city);
+            lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+            lv_obj_set_style_max_width(l, CARD_IN * 2 / 3, 0);
+            lv_point_t sz;
+            lv_text_get_size(&sz, city, &inter_semibold_22, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+            room -= sz.x < CARD_IN * 2 / 3 ? sz.x : CARD_IN * 2 / 3;
+        }
         if (cond && *cond) {
             char c[64];
             snprintf(c, sizeof(c), "%s%s", city && *city ? "  \xC2\xB7  " : "", cond);
             for (char *q = c + (city && *city ? 6 : 0) + 1; *q; q++) *q = (char)tolower((unsigned char)*q);
-            text(top, &inter_regular_22, C_DIM, c);
+            lv_obj_t *l = text(top, &inter_regular_22, true, c);
+            lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+            lv_obj_set_style_max_width(l, room, 0);
         }
     }
     // the big icon, the temperature, and today's high over its low
@@ -337,7 +368,7 @@ lv_obj_t *weather_card_create(lv_obj_t *parent, const char *json)
         if (cJSON_IsNumber(temp)) {
             char t[12];
             snprintf(t, sizeof(t), "%d\xC2\xB0", (int)lroundf((float)temp->valuedouble));
-            text(mid, &inter_regular_80_num, C_INK, t);
+            text(mid, &inter_regular_80_num, false, t);
         }
         if (hl) {
             lv_obj_t *col = plain(mid);
@@ -345,9 +376,9 @@ lv_obj_t *weather_card_create(lv_obj_t *parent, const char *json)
             lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
             char v[16];
             snprintf(v, sizeof(v), "H %d\xC2\xB0", num(w, "hi", 0));
-            text(col, &inter_regular_22, C_INK, v);
+            text(col, &inter_regular_22, true, v);
             snprintf(v, sizeof(v), "L %d\xC2\xB0", num(w, "lo", 0));
-            text(col, &inter_regular_22, C_LOW, v);
+            text(col, &inter_regular_22, true, v);
         }
     }
     const cJSON *list = cJSON_GetObjectItem(w, "daily");

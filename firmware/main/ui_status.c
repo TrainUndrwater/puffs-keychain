@@ -25,6 +25,7 @@ _Static_assert(STRIP_Y + STRIP_H == UI_STATUS_BOTTOM, "ui_status.h UI_STATUS_BOT
 #define C_WHITE     0xFFFFFF
 #define C_GREY      0x636366
 #define C_RED       0xFF453A
+#define C_DRAW      0xAF52DE   // the drawing badge's purple (nav.c CAMCARD_C_DRAW)
 #define BAT_W       28
 #define BAT_H       14
 
@@ -64,8 +65,16 @@ static lv_image_dsc_t s_pill_dsc;
 static uint8_t *s_pill_buf;
 static volatile bool s_w_pillmode;
 static volatile int s_w_alerts;
+static volatile bool s_w_drawing;   // a picture is being made: "Drawing" in place of the alerts (22 Dec 8:29 AM)
 static void (*volatile s_open_alerts)(void);
-static int s_d_alerts = -1, s_d_pillmode = -1;
+static int s_d_alerts = -1, s_d_pillmode = -1, s_d_drawing = -1;
+// "Drawing"'s three dots go round (22 Dec): three 4 px dots of their own over the baked pill, where it left them a gap;
+// every DOTS_MS one more lights (one, two, three, again). Only their own 18 x 4 px redraws; the timer runs only then
+#define DOTS_MS  400
+#define DOT_DIM  70
+static lv_obj_t *s_dots, *s_dot[3];
+static lv_timer_t *s_dots_timer;
+static int s_dots_x, s_dots_y, s_dots_n;   // where the gap is in the pill's picture; how many are lit
 static ui_status_batt_t s_d_pbat = { -1, false, false, false };
 static bool s_d_psilent;
 // the time, h:mm (12-hour, local), as the drawer's row had it; -1 until the clock is set
@@ -103,14 +112,31 @@ static lv_obj_t *pill_box(lv_obj_t *par, int w, int h, uint32_t col, lv_opa_t op
 }
 
 // The pill's picture: its row of contents laid out by LVGL off screen and pictured, over the glass
-static bool pill_bake(int n, ui_status_batt_t b, bool sil)
+static bool pill_bake(int n, ui_status_batt_t b, bool sil, bool drawing)
 {
+    lv_obj_t *dots = NULL;
     lv_obj_t *row = bare(s_park);
     lv_obj_set_size(row, LV_SIZE_CONTENT, PILL_H);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(row, 8, 0);
-    if (n > 0) {
+    if (drawing) {   // the purple pencil badge, "Drawing" and three dots: the one sign a drawing is on its way
+        lv_obj_t *bd = pill_box(row, 20, 20, C_DRAW, LV_OPA_COVER, LV_RADIUS_CIRCLE);
+        lv_obj_t *g = lv_label_create(bd);
+        lv_obj_set_style_text_font(g, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(g, lv_color_hex(C_WHITE), 0);
+        lv_label_set_text(g, LV_SYMBOL_EDIT);
+        lv_obj_center(g);
+        lv_obj_t *l = lv_label_create(row);
+        lv_obj_set_style_text_font(l, &inter_semibold_16, 0);
+        lv_obj_set_style_text_color(l, lv_color_hex(C_WHITE), 0);
+        lv_label_set_text(l, "Drawing");
+        dots = bare(row);   // a gap the dots' size: they're s_dot, over the picture, so they can move
+        lv_obj_set_size(dots, 3 * 4 + 2 * 3, 4);
+        lv_obj_set_style_margin_left(dots, -4, 0);
+        lv_obj_t *dv = pill_box(row, 1, 16, C_WHITE, 64, 0);   // the divider, 25% white
+        lv_obj_set_style_margin_hor(dv, 2, 0);
+    } else if (n > 0) {
         pill_box(row, 10, 10, C_ORANGE, LV_OPA_COVER, LV_RADIUS_CIRCLE);
         lv_obj_t *l = lv_label_create(row);
         lv_obj_set_style_text_font(l, &inter_semibold_16, 0);
@@ -149,10 +175,19 @@ static bool pill_bake(int n, ui_status_batt_t b, bool sil)
         }
     }
     lv_obj_update_layout(row);
-    int rw = lv_obj_get_width(row);
+    int rw = lv_obj_get_width(row), dx = 0, dy = 0;
+    if (dots) {   // the gap, in the row
+        lv_area_t d, r;
+        lv_obj_get_coords(dots, &d);
+        lv_obj_get_coords(row, &r);
+        dx = d.x1 - r.x1;
+        dy = d.y1 - r.y1;
+    }
     lv_draw_buf_t *snap = rw > 0 ? lv_snapshot_take(row, LV_COLOR_FORMAT_ARGB8888) : NULL;
     lv_obj_delete(row);
     if (!snap) return false;
+    s_dots_x = GL_PAD + PILL_PADX + dx;
+    s_dots_y = GL_PAD + (PILL_H - (int)snap->header.h) / 2 + dy;
     int w = rw + 2 * PILL_PADX, pw = w + 2 * GL_PAD, ph = PILL_H + 2 * GL_PAD;
     size_t np = (size_t)pw * ph;
     uint8_t *buf = heap_caps_malloc(np * 3, MALLOC_CAP_SPIRAM);
@@ -179,23 +214,31 @@ static void pill_apply(bool pm, ui_status_batt_t b, bool sil, int hold)
 {
     if (!s_pill) return;
     int n = s_w_alerts;
+    bool dr = s_w_drawing;
     // a picture that couldn't be made (no room) is tried again at the next change or battery reading
-    if (pm && (n != s_d_alerts || !ui_status_batt_same(b, s_d_pbat) || sil != s_d_psilent || (int)pm != s_d_pillmode)
-        && pill_bake(n, b, sil)) {
+    if (pm && (n != s_d_alerts || !ui_status_batt_same(b, s_d_pbat) || sil != s_d_psilent || (int)pm != s_d_pillmode ||
+               (int)dr != s_d_drawing)
+        && pill_bake(n, b, sil, dr)) {
         s_d_alerts = n;
         s_d_pbat = b;
         s_d_psilent = sil;
+        s_d_drawing = dr;
     }
-    bool on = pm && hold == 0 && s_pill_buf && (n > 0 || b.known || sil), home = s_w_home;
+    bool on = pm && hold == 0 && s_pill_buf && (n > 0 || b.known || sil || dr), home = s_w_home;
     if (s_pill_buf && (int)home != s_d_home) {
         int pw = s_pill_w + 2 * GL_PAD, y = PILL_Y;   // the same on home and in every app: no jump as a sheet comes
         lv_obj_set_pos(s_pill, (466 - pw) / 2, y - GL_PAD);
         lv_obj_set_size(s_pill_bg, s_pill_w, PILL_H);
         lv_obj_set_pos(s_pill_bg, (466 - s_pill_w) / 2, y);
+        lv_obj_set_pos(s_dots, (466 - pw) / 2 + s_dots_x, y - GL_PAD + s_dots_y);
         s_d_home = home;
     }
     show(s_pill, on);
     show(s_pill_bg, on && !home);
+    bool dots = on && s_d_drawing == 1;
+    show(s_dots, dots);
+    if (dots) lv_timer_resume(s_dots_timer);
+    else lv_timer_pause(s_dots_timer);
 }
 
 // display lock held
@@ -287,6 +330,13 @@ void ui_status_alerts(int n, void (*open)(void))
     if (s_w_alerts != n) { s_w_alerts = n; if (s_w_pillmode) kick(); }   // Classic: nothing to redraw
 }
 
+static void dots_tick(lv_timer_t *t)   // LVGL's task: one more dot lit, round again after three
+{
+    (void)t;
+    s_dots_n = s_dots_n % 3 + 1;
+    for (int i = 0; i < 3; i++) lv_obj_set_style_bg_opa(s_dot[i], i < s_dots_n ? LV_OPA_COVER : DOT_DIM, 0);   // (each its own 4 px)
+}
+void ui_status_drawing(bool on) { if (s_w_drawing != on) { s_w_drawing = on; if (s_w_pillmode) kick(); } }
 void ui_status_init(void)
 {
     if (s_strip) return;
@@ -370,6 +420,15 @@ void ui_status_init(void)
     // never pressable (owner, 19 Dec 1:10 PM, critical: a swipe down from the top landed on the pill
     // and opened Alerts, so Settings couldn't be closed): every touch goes to the screen under it
     lv_obj_remove_flag(s_pill, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_SCROLLABLE);
+    s_dots = bare(lv_layer_top());   // "Drawing"'s dots, over the pill's picture
+    lv_obj_set_size(s_dots, 3 * 4 + 2 * 3, 4);
+    for (int i = 0; i < 3; i++) {
+        s_dot[i] = pill_box(s_dots, 4, 4, C_WHITE, DOT_DIM, LV_RADIUS_CIRCLE);
+        lv_obj_set_pos(s_dot[i], i * 7, 0);
+    }
+    lv_obj_add_flag(s_dots, LV_OBJ_FLAG_HIDDEN);
+    s_dots_timer = lv_timer_create(dots_tick, DOTS_MS, NULL);
+    lv_timer_pause(s_dots_timer);
     apply();
     bsp_display_unlock();
 }

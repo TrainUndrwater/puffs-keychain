@@ -32,7 +32,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 ROOT = Path(os.environ.get("PUFFS_INSTALL_ROOT", "~/Library/Application Support/Puffs")).expanduser()
 WHAT = ["companion", "tools/puffs_config.py"]
-LINKED = [".venv", ".venv-tts", ".venv-voice", ".venv-faces", "calendar/bin"]   # under companion/, never in git
+LINKED = [".venv", ".venv-tts", ".venv-voice", ".venv-faces", "calendar/bin", "contacts/bin", "maps/bin"]   # under companion/, never in git
 KEEP = 3
 
 

@@ -20,7 +20,7 @@ ap.add_argument("--day", default="")
 ap.add_argument("--port", type=int, default=8765)
 ap.add_argument("--since", default="")
 a = ap.parse_args()
-ROUND_S = 72   # with the two Nest player steps (19 Dec 5:20 PM)
+ROUND_S = 142   # with the two Nest player steps (19 Dec 5:20 PM) and the curved bar A/B (22 Dec)
 if a.what in ("arm", "soak"):
     rounds = a.rounds if a.what == "arm" else math.ceil(a.minutes * 60 / ROUND_S)
     rounds = max(1, min(rounds, 20))

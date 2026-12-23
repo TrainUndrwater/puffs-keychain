@@ -2,7 +2,7 @@
 // compiles this file and runs it). Spec: voice-strip-kit/build-spec.md, the playground "Puffs voice
 // message playground" (owner approved 19 Dec 10:05 AM). All coordinates are the 466 px round screen.
 //
-// The strip: VC_PILLS rounded pills, newest on the right, one new pill every VC_STEP_MS, sliding
+// The strip: VC_PILLS rounded pills across the whole dark pill, newest on the right, one new pill every VC_STEP_MS, sliding
 // left smoothly in between (frac). A pill is VC_PILL_W wide and VC_PILL_W + VC_PILL_MAXH * level
 // tall, centred on y VC_Y. Quiet pills are dots at half strength; the left VC_FADE_PX fade out.
 // The fold: on send, the pills close up (pitch 9 -> 5, 5 -> 3 px wide, up to 67 -> 28 tall) inside
@@ -12,35 +12,43 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define VC_PILLS      28
+// The strip fills the dark pill end to end (owner, 22 Dec 1:12 PM photo of a call: "Waveform should stretch the whole
+// screen"; the 24 centred pills left the pill's left third empty). Stretching wins over centring (12:23 PM): 31 pills
+// at the same pitch, from just inside the pill's left round end (x 50..122) to just short of the button (349). The
+// newest stays where it was (336.5); the oldest is at 66.5. A fresh strip is all quiet dots, never half-empty.
+#define VC_PILLS      31
 #define VC_HIST       (VC_PILLS + 1)   // one more than shown: the newest slides in from the right
 #define VC_PITCH      9
-#define VC_X0         96               // the oldest shown pill's centre x at rest
+#define VC_MID_X      233              // the screen's middle (the pill and the folded voice message are centred on it)
+#define VC_RIGHT      336.5f           // the newest pill's centre at rest, 4 px clear of the button with its slide
+#define VC_X0         (VC_RIGHT - (VC_PILLS - 1) * VC_PITCH)   // 66.5: the oldest shown pill's centre x at rest
 #define VC_Y          362              // the strip's centre line
 #define VC_PILL_W     4                // thinner, clearer gaps (owner's reference, 3:23 PM)
 #define VC_PILL_MAXH  44               // 4 + 44: a 48 px tallest bar (owner 19 Dec 3:37 PM: ~20% taller)
 #define VC_STEP_MS    85               // one pill per step
-#define VC_FADE_PX    50               // the left end fades out over this
+#define VC_FADE_PX    15               // the left end: the oldest softens as it slides out (was 50: it read as empty)
 #define VC_QUIET      0.05f            // under this a pill is a quiet dot (half strength)
-#define VC_RIGHT      (VC_X0 + (VC_PILLS - 1) * VC_PITCH)   // 339: the newest pill's centre at rest
 
 // The band the strip draws in (the only part of the screen that changes while you talk)
-#define VC_BAND_X     86
+#define VC_BAND_X     58               // 58..348: the oldest sliding out and the newest sliding in, clear of the button (349)
 #define VC_BAND_Y     336              // (was 326..398: 72 px; 44 at 3:22 PM; 53 since 3:37 PM)
-#define VC_BAND_W     264
+#define VC_BAND_W     290              // 290 x 53 x 3 = 46 KB of PSRAM (was 228: 36 KB)
 #define VC_BAND_H     53
 
 // The folded bubble (your voice message in Messages): the chat's blue bubble, 18 px side pads and
-// 11 px top and bottom, round ends; inside it the 28 pills at pitch 5, 3 px wide, up to 28 tall
+// 11 px top and bottom, round ends; inside it the 24 newest pills at pitch 5, 3 px wide, up to 28 tall. Its own
+// count, not the strip's: the bubble keeps its width; the fold starts from the strip's 24 newest, which sit
+// centred on 233 (VC_RIGHT - 23 * 4.5), so it starts where they are
+#define VC_WAVE_PILLS 24
 #define VC_FOLD_PITCH 5
 #define VC_FOLD_PILL_W 3
 #define VC_FOLD_MAXH  25               // 3 + 25: 28 px at full voice
-#define VC_WAVE_W     ((VC_PILLS - 1) * VC_FOLD_PITCH + VC_FOLD_PILL_W)   // 138
+#define VC_WAVE_W     ((VC_WAVE_PILLS - 1) * VC_FOLD_PITCH + VC_FOLD_PILL_W)   // 118
 #define VC_WAVE_H     (VC_FOLD_PILL_W + VC_FOLD_MAXH)                    // 28
 #define VC_BUB_PAD_X  18
 #define VC_BUB_PAD_Y  11
 #define VC_BUB_H      (VC_WAVE_H + 2 * VC_BUB_PAD_Y)                     // 50
-#define VC_FOLD_IMG_W 292              // the moving picture: the widest the bubble gets (283) and its edge
+#define VC_FOLD_IMG_W 252              // the moving picture: the widest the bubble gets (247) and its edge
 #define VC_FOLD_IMG_H 52               // the bubble (50) and its edge; the pills start 40 tall (was 72: 19 Dec memory audit)
 
 typedef struct {
@@ -89,7 +97,7 @@ float vc_ease(float t);                                     // cubic in-out, t c
 // The fold at e (0: the strip, 1: the bubble whose centre is bx, by)
 typedef struct { float cx, cy, pitch, pill_w, maxh, box_w, box_h, box_a; } vc_fold_t;
 void vc_fold_at(float e, float bx, float by, vc_fold_t *f);
-void vc_wave_from_strip(const vc_strip_t *s, uint8_t out[VC_PILLS]);   // the 28 newest levels
+void vc_wave_from_strip(const vc_strip_t *s, uint8_t out[VC_WAVE_PILLS]);   // the 24 newest levels
 
 // Pixels. A capsule (a segment x0,y0..x1,y1 grown by r) of colour col at alpha, anti-aliased.
 // With a (RGB565A8): drawn over what's there (non-premultiplied). Without: over black, opaque.
@@ -106,6 +114,10 @@ void vc_downscale565(const uint16_t *src, int stride, int sw, int sh, uint16_t *
 // the pal's stills made (or not makeable now). Anything that starts again calls voicechat_wake().
 bool vc_can_pause(bool on, bool phase_idle, bool talk_busy, bool listen_raw, bool handsfree,
                   bool pal_talking, bool pal_settled);
+// The moving pal (voicechat_pal.c, ~367 KB of PSRAM) only while it can be seen (22 Dec: PSRAM fell to 95 KB in a call
+// with a drawing): the record screen from home, its pal shown, nothing full screen over it (a camera alert or a drawing).
+// Never over Messages (a call is there: no pal at all). In a call, never while a drawing is made either.
+bool vc_pal_live_due(bool rec, bool in_chat, bool have_pal, bool shown, bool covered, bool call, bool drawing);
 
 // ---- v2 (owner 19 Dec 10:32 AM: "do it all")
 // One frame's rows without the black at both ends (the sprites' packed rows): per row u16 first x,
@@ -159,3 +171,14 @@ int vc_clock_render_scaled(const char *text, const vc_glyph_t *g, const uint8_t 
 // lightness, mixed in at up to VC_TINT_MIX, less the greyer the pal is. 0xRRGGBB in and out.
 #define VC_TINT_MIX 0.14f
 uint32_t vc_clock_tint(uint32_t stop, uint32_t pal);
+
+// The send / stop button's own tap (owner, 21 Dec 1:44 PM: "a few taps of the stop icon ... for it to actually
+// stop"): a release inside the button's hit box (half its side, about the centre) that moved less than
+// VC_TAP_SLOP from where it landed counts, whatever LVGL made of a small slide (a scroll or a drag eats its click)
+#define VC_TAP_SLOP 24
+bool vc_tap_counts(int x0, int y0, int x1, int y1, int cx, int cy, int half);
+
+// In a call, whose voice the strip shows (owner, 21 Dec 2:09 PM: "no waveform when I'm talking"): OpenAI's track
+// sends sound all the time, silence too, so "playing" alone meant Puffs always; Puffs only while it's audible
+#define VC_PUFFS_AUDIBLE_DB -55.0f
+bool vc_puffs_speaks(bool playing, float puffs_db);

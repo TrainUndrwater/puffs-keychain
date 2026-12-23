@@ -161,7 +161,7 @@ bool seal_home_key(const char *token, char out[65])
     return true;
 }
 
-bool seal_verify(const char *key, const char *method, const char *path, bool body,
+bool seal_verify(const char *key, const char *method, const char *path, bool body, const char *digest,
                  const char *hdr, long long *ts, char nonce[33])
 {
     // "v2 <9-12 digits> <32 hex> <64 hex>", nothing else
@@ -185,7 +185,9 @@ bool seal_verify(const char *key, const char *method, const char *path, bool bod
     nonce[32] = 0;
     uint8_t k[32], mac[32];
     bool ok = hmac((const uint8_t *)key, kl, "puffs-away-v2 auth", 18, k);
-    int len = snprintf(msg, sizeof(msg), "v2\n%s\n%s\n%s\n%s\n%c", method, path, tss, nonce, body ? '1' : '0');
+    if (digest && strlen(digest) != 64) return false;
+    int len = snprintf(msg, sizeof(msg), "v2\n%s\n%s\n%s\n%s\n%c%s%s", method, path, tss, nonce, body ? '1' : '0',
+                       digest ? "\n" : "", digest ? digest : "");
     ok = ok && len > 0 && len < (int)sizeof(msg) && hmac(k, 32, msg, len, mac);
     unsigned char diff = 1;
     if (ok) {
@@ -199,5 +201,32 @@ bool seal_verify(const char *key, const char *method, const char *path, bool bod
     long long v = 0;
     for (size_t i = 0; i < tn; i++) v = v * 10 + (tss[i] - '0');
     *ts = v;
+    return true;
+}
+
+static int hexval(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+bool seal_rekey_unmask(const char *cur_key, const char *nonce, const char *masked, char out[65])
+{
+    char msg[64];
+    uint8_t pad[32], k[32];
+    out[0] = 0;
+    if (!cur_key || !nonce || !masked || strlen(nonce) != 32 || strlen(masked) != 64) return false;
+    for (int i = 0; i < 32; i++) if (hexval(nonce[i]) < 0) return false;
+    int ml = snprintf(msg, sizeof(msg), "puffs-rekey-v1\n%s", nonce);
+    if (!hmac((const uint8_t *)cur_key, strlen(cur_key), msg, (size_t)ml, pad)) return false;
+    for (int i = 0; i < 32; i++) {
+        int hi = hexval(masked[2 * i]), lo = hexval(masked[2 * i + 1]);
+        if (hi < 0 || lo < 0) { wipe(pad, sizeof(pad)); wipe(k, sizeof(k)); return false; }
+        k[i] = (uint8_t)((hi << 4 | lo) ^ pad[i]);
+    }
+    hex(k, 32, out);
+    wipe(pad, sizeof(pad));
+    wipe(k, sizeof(k));
     return true;
 }

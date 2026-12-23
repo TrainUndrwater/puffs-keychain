@@ -22,6 +22,19 @@ void cam_alert_replay(const char *id, const char *where, const char *line, uint1
 // The one camera player (owner, 19 Dec 8:37 AM): an alert tapped in the stack or a still tapped in
 // Messages opens this full screen over where you are; the clip plays once and holds. A tap closes it.
 void cam_alert_play(const char *id, const char *where, const char *line, uint16_t *px, int side);
+// A drawing (draw.c) full screen through the same player: its picture only (px: side squared, side CAM_ALERT_PX or
+// CAM_STILL_PX, 16-byte aligned, taken), title in the pill, no clip, no Tell Puffs; an x, a tap or a swipe down closes it
+void cam_alert_picture(const char *id, const char *title, uint16_t *px, int side);
+// a place's map next (place_card.c, just before cam_alert_picture): its address, for the directions QR button; "": none
+void cam_alert_place_dest(const char *addr);
+// (A place card's map, place_card.c, the same with an id "p...": its title, the name and address, stays in the pill.)
+// The same, for a new drawing's big reveal (owner OK'd the media bubble 22 Dec, 7:02 AM): it stays up, in a call too,
+// till a tap or a swipe closes it (22 Dec 11:26 AM), then Messages shows at the drawing (nav_chat_drawing_closed)
+void cam_alert_reveal(const char *id, const char *title, uint16_t *px, int side);
+// Room for a drawing's full screen before it is decoded: on, what the player lets go once it lands goes now (the pal's
+// frames, the Alerts face's pictures, the cards' pixels), kept for the player; off, given back if no player came
+void cam_alert_make_room(bool on);
+bool cam_alert_waiting(void);   // one is on its way to the screen (the light dot stays up for it)
 void cam_alert_tick(void);   // main loop, ~10x a second (takes the display lock)
 bool cam_alert_showing(void);
 bool cam_alert_tell(void);   // a talk press over the player: to Messages, listening (true: taken)

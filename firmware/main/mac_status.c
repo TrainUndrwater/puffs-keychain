@@ -10,7 +10,10 @@
 #include "freertos/semphr.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "cJSON.h"
+#include "live.h"
+#include "live_kit_logic.h"
 #include "app.h"
 #include "sync.h"
 #include "talk.h"
@@ -117,8 +120,14 @@ void mac_status_poll_soon(void) { s_poll_now = true; }
 static volatile int s_checks;
 int mac_status_checks(void) { return s_checks; }
 
-static volatile int s_failures;   // /status polls in a row the bridge didn't answer
-bool mac_known_offline(void) { return s_failures >= 3; }
+static volatile bool s_gone;      // /status unanswered 3 times in a row over 15 s, outside a call (mac_gone)
+static volatile bool s_call_unreached;   // a call found the Mac not answering (22 Dec 6:46 AM: 11 s to connect, twice):
+void mac_call_unreached(void) { s_call_unreached = true; }   // the next calls go straight to OpenAI until it answers again
+bool mac_known_offline(void) { return s_gone || s_call_unreached; }
+
+// The client's two buffers over 1 KB, so they come from PSRAM: the default 512 bytes each were internal RAM, held
+// through every long poll (22 Dec, internal RAM at 6 KB)
+#define HTTP_BUF 1536
 
 // One quick GET /status: does the bridge answer within timeout_ms? (an ask checks before saying
 // the Mac is asleep, so a Mac that just woke isn't called offline)
@@ -127,7 +136,7 @@ bool mac_probe(int timeout_ms)
     if (!sync_connected()) return false;
     char url[160];
     snprintf(url, sizeof(url), "%s/status", sync_bridge_url());
-    esp_http_client_config_t cfg = { .url = url, .timeout_ms = timeout_ms };
+    esp_http_client_config_t cfg = { .url = url, .timeout_ms = timeout_ms, .buffer_size = HTTP_BUF, .buffer_size_tx = HTTP_BUF };
     sync_http_tls(&cfg);
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     if (!c) return false;
@@ -137,7 +146,7 @@ bool mac_probe(int timeout_ms)
               esp_http_client_get_status_code(c) == 200;
     esp_http_client_cleanup(c);
     sync_http_done(&seal);
-    if (ok) s_failures = 0;
+    if (ok) s_gone = false, s_call_unreached = false;
     return ok;
 }
 
@@ -147,6 +156,8 @@ static void poll_task(void *arg)
     char url[160];
     sync_seal_t *seal = NULL;
     int failures = 0;
+    int64_t failing_since = 0, wifi_since = 0;   // the first of these failures; Wi-Fi gone since, ms
+    int wifi_gone = 0;           // checks skipped in a row, no Wi-Fi
     bool last_ok = false;
     for (;;) {
         // held: straight on (after a short gap). Otherwise 5 s when in use, 20 s when idle; a
@@ -166,16 +177,23 @@ static void poll_task(void *arg)
         if (sync_connected() && !talk_busy()) s_poll_now = false;
         if (!sync_connected() || talk_busy()) {
             if (!sync_connected()) {
-                s_online = false;
                 s_v[0] = 0;   // a new connection starts with a plain check-in
-                forget();
+                int64_t now = esp_timer_get_time() / 1000;
+                failures = 0;   // the check-ins count afresh once it's back
+                if (!wifi_gone++) wifi_since = now;
+                if (s_online && mac_gone(wifi_gone, now - wifi_since, live_busy())) {   // Wi-Fi gone a while, not a blip
+                    s_online = false;
+                    forget();
+                }
             }
             last_ok = false;
             continue;
         }
+        wifi_gone = 0;
         if (hold) snprintf(url, sizeof(url), "%s/status?wait=%d&v=%s", sync_bridge_url(), HOLD_S, s_v);
         else snprintf(url, sizeof(url), "%s/status", sync_bridge_url());   // home or away, as of now
-        esp_http_client_config_t cfg = { .url = url, .timeout_ms = hold ? (HOLD_S + 8) * 1000 : 3000 };
+        esp_http_client_config_t cfg = { .url = url, .timeout_ms = hold ? (HOLD_S + 8) * 1000 : 3000, .buffer_size = HTTP_BUF,
+                                         .buffer_size_tx = HTTP_BUF };
         sync_http_tls(&cfg);
         esp_http_client_handle_t c = esp_http_client_init(&cfg);
         sync_http_auth(c, HTTP_METHOD_GET, url, false, &seal);
@@ -197,16 +215,24 @@ static void poll_task(void *arg)
         last_ok = ok;
         if (!ok) s_v[0] = 0;   // back to the plain cadence until the bridge answers again
         if (ok) ota_poll();   // a flash's report (ota.c)
+        int64_t now = esp_timer_get_time() / 1000;
         if (ok) {
-            if (failures >= 3) storage_event("mac: bridge answering again");
+            if (s_gone) storage_event("mac: bridge answering again");
             failures = 0;
-            s_failures = 0;
+            s_gone = false;
+            s_call_unreached = false;
             s_checks++;
             s_online = true;
-        } else if ((s_failures = ++failures) == 3) {   // bridge not running: stop showing old jobs
-            storage_event("mac: bridge not answering /status (Wi-Fi up)");
-            s_online = false;
-            forget();
+        } else {
+            if (!failures++) failing_since = now;
+            // a short gap (weak Wi-Fi, -71 dBm on 22 Dec) says nothing, and a call goes on without the Mac: offline only
+            // after 15 s of it, outside a call (owner: a "Mac not connected" notice while chatting)
+            if (!s_gone && mac_gone(failures, now - failing_since, live_busy())) {   // bridge not running: stop showing old jobs
+                storage_event("mac: bridge not answering /status (Wi-Fi up)");
+                s_gone = true;
+                s_online = false;
+                forget();
+            }
         }
     }
 }

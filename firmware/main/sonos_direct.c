@@ -14,6 +14,7 @@
 #include "esp_log.h"
 #include "cJSON.h"
 #include "storage.h"
+#include "live.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -22,6 +23,7 @@ static const char *TAG = "sonos";
 // internal RAM is tight (Wi-Fi needs its headroom; 11 Dec crashes were memory running
 // out): under this much free, no new socket opens and the app waits for the Mac's answers
 #define HEAP_FLOOR (24 * 1024)
+#define HEAP_FLOOR_CALL (10 * 1024)   // in a call the low is ~15 KB (21 Dec), and these are plain sockets with their buffers in PSRAM: a guess, watch "live mem"
 // PSRAM is short too (11 Dec 9:37: 2 KB free with Music open, so speaker requests couldn't
 // start and every tap went the Mac's way): ~44 KB here in all, sized to what Sonos sends
 #define RX_CAP     (32 * 1024)    // GetZoneGroupState for 9 speakers is ~15 KB
@@ -55,7 +57,7 @@ static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 bool sd_heap_ok(void)
 {
     size_t free_int = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    if (free_int < HEAP_FLOOR) {
+    if (free_int < (live_busy() ? HEAP_FLOOR_CALL : HEAP_FLOOR)) {
         ESP_LOGW(TAG, "internal RAM low (%u bytes): no speaker request", (unsigned)free_int);
         return false;
     }

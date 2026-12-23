@@ -13,8 +13,13 @@ are one piece of code for both.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
+import os
+import time
+import urllib.error
 import urllib.request
+from pathlib import Path
 
 SOL, LUNA = "gpt-6.2-sol", "gpt-6-luna"
 # dollars per million: input, cached input, cache write, output (developers.openai.com, 21 Dec 2026)
@@ -25,6 +30,7 @@ THINKING_ROOM = 2000        # GPT's thinking counts toward its answer's length; 
 
 _cfg: dict | None = None
 _ledger = None
+LOG: Path | None = None                 # the bridge sets it: tests and tools write nothing
 
 
 class OutOfMoney(Exception):
@@ -217,8 +223,28 @@ class Answer:
                 b.raw = []
 
 
-def _bill(model: str, r: dict) -> None:
-    _ledger.spend(cost(model, r.get("usage") or {}, sum(o.get("type") == "web_search_call" for o in r.get("output") or [])))
+def _bill(model: str, r: dict, sent=None) -> None:
+    u, searches = r.get("usage") or {}, sum(o.get("type") == "web_search_call" for o in r.get("output") or [])
+    usd = cost(model, u, searches)
+    _ledger.spend(usd)
+    _log({"model": model, **getattr(sent, "trace", {}),
+          "whole_ms": round((time.monotonic() - getattr(sent, "sent", time.monotonic())) * 1000), "answer": r.get("status"),
+          "in": u.get("input_tokens"), "cached": (u.get("input_tokens_details") or {}).get("cached_tokens"),
+          "out": u.get("output_tokens"), "searches": searches, "usd": round(usd, 5)})
+
+
+def _log(one: dict) -> None:
+    """One line a request, outside live calls: ids, times, limits, tokens and cost. Never a word that was said."""
+    if LOG is None:
+        return
+    try:
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        if LOG.exists() and LOG.stat().st_size > 2_000_000:
+            LOG.replace(LOG.with_suffix(".old.jsonl"))
+        with os.fdopen(os.open(LOG, os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600), "w") as f:
+            f.write(json.dumps({"at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), **one}) + "\n")
+    except OSError:
+        pass                         # an answer never fails for its log line
 
 
 def _open(body: dict, timeout: float):
@@ -228,7 +254,18 @@ def _open(body: dict, timeout: float):
         raise GPTError("there's no OpenAI key on the Mac")
     req = urllib.request.Request("https://" + puffs_live.HOST + "/v1/responses", data=json.dumps(body).encode(), method="POST",
                                  headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
-    return urllib.request.build_opener(puffs_live._NoRedirect()).open(req, timeout=timeout)
+    t0 = time.monotonic()
+    try:
+        r = urllib.request.build_opener(puffs_live._NoRedirect()).open(req, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        e, code = puffs_live.refused(e)
+        _log({"model": body["model"], **puffs_live.trace(e.headers, e.code, t0, code)})
+        raise e from None
+    except OSError as e:
+        _log({"model": body["model"], **puffs_live.trace(None, 0, t0, type(e).__name__)})
+        raise
+    r.sent, r.trace = t0, puffs_live.trace(r.headers, r.status, t0)
+    return r
 
 
 class Stream:
@@ -265,9 +302,12 @@ class Stream:
                                 content_block=Block(type=kind, name=o.get("name") or "web_search"))
             elif t in ("response.completed", "response.incomplete", "response.failed"):
                 self.done = ev.get("response") or {}
-                _bill(self.body["model"], self.done)
+                _bill(self.body["model"], self.done, self.r)
                 return
             elif t == "error":
+                from puffs_live import slug
+                _log({"model": self.body["model"], **getattr(self.r, "trace", {}),
+                      "error": slug(ev.get("code")) or "stream_error"})
                 raise GPTError("OpenAI stopped part way")
 
     def get_final_message(self) -> Answer:
@@ -291,7 +331,7 @@ class Client:
         body, timeout = self._ready(kw)
         with _open(body, timeout) as r:
             got = json.loads(r.read())
-        _bill(body["model"], got)
+        _bill(body["model"], got, r)
         return Answer(got, body["model"])
 
     def stream(self, **kw) -> Stream:

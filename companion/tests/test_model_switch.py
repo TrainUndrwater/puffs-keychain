@@ -11,10 +11,10 @@ import puffs_sync
 class Words(unittest.TestCase):
     def test_asks_to_switch(self):
         for said in ("Switch to ChatGPT.", "switch to chat GPT", "Use OpenAI", "Can you switch to GPT, please?",
-                     "Hey Puffs, talk to ChatGPT now", "Let's try Chat GPT."):
+                     "Hey Puffs, talk to ChatGPT now", "Let's try Chat GPT.", "Switch to OpenAI", "switch to Open AI."):
             self.assertEqual(ms.wanted(said), "openai", said)
         for said in ("Switch back to Claude.", "Go back to Claude", "use Cloud", "Switch to Claude, please.",
-                     "Okay, change to Claude"):
+                     "Okay, change to Claude", "Switch to Anthropic.", "Go back to Mac + Anthropic", "use Mac and Anthropic"):
             self.assertEqual(ms.wanted(said), "api", said)
         for said in ("Which model are you using?", "What AI is this?", "what model am I talking to right now?"):
             self.assertEqual(ms.wanted(said), "which", said)
@@ -44,10 +44,10 @@ class Switching(unittest.TestCase):
         self.assertFalse(self.path.exists())
 
     def test_there_and_back(self):
-        self.assertEqual(self.s.said("Switch to ChatGPT"), "Okay, you're talking with GPT now.")
+        self.assertEqual(self.s.said("Switch to ChatGPT"), "Okay, you're talking with OpenAI now.")
         self.assertEqual((self.cfg["provider"], self.cfg["brain"], self.s.state()["now"]), ("gpt", "api", "gpt"))
-        self.assertEqual(self.s.said("Which model are you using?"), "You're talking with GPT.")
-        self.assertEqual(self.s.said("Go back to Claude"), "Okay, you're talking with Claude now.")
+        self.assertEqual(self.s.said("Which model are you using?"), "You're talking with OpenAI.")
+        self.assertEqual(self.s.said("Go back to Claude"), "Okay, you're talking with Anthropic now.")
         self.assertEqual(self.cfg["provider"], "claude")
 
     def test_kept_over_a_restart_in_a_private_file(self):
@@ -111,9 +111,9 @@ class Wired(unittest.TestCase):
             self.assertEqual(status, 200)
             return " ".join(v.decode().split("\t", 1)[1] for k, v in t.frames(body) if k == b"W")
         self.assertIn("From claude", ask("What is two plus two?"))
-        self.assertIn("talking with GPT now", ask("Switch to ChatGPT."))
+        self.assertIn("talking with OpenAI now", ask("Switch to ChatGPT."))
         self.assertIn("From gpt", ask("What is two plus two?"))
-        self.assertIn("talking with Claude now", ask("Go back to Claude."))
+        self.assertIn("talking with Anthropic now", ask("Go back to Claude."))
         self.assertIn("From claude", ask("What is two plus two?"))
 
     def test_the_mac_app_and_the_keychain_use_the_same_switch(self):

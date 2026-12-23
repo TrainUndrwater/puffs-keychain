@@ -21,7 +21,7 @@ void live_frames_feed(live_frames_t *f, const uint8_t *data, size_t n, live_fram
 #define LIVE_BEAT_LOST_MS  5000             // the Mac sends something every second
 #define LIVE_CONNECT_MS    20000            // from the press to talking
 #define LIVE_MOST_MS       (10 * 60000 + 15000)   // the Mac ends it at ten minutes; this is if it doesn't
-typedef enum { LIVE_GO, LIVE_NO_MAC, LIVE_NO_ANSWER, LIVE_TOO_LONG } live_end_t;
+typedef enum { LIVE_GO, LIVE_NO_MAC, LIVE_NO_ANSWER, LIVE_TOO_LONG, LIVE_QUIET } live_end_t;   // QUIET: a call by itself only (live_kit_logic.h)
 live_end_t live_check(int64_t now, int64_t began, int64_t last_beat, bool talking);
 
 // ---- as loud as the Mac's voices (owner, 21 Dec 11:33 AM: GPT's were quieter). The Mac levels its own to this

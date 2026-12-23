@@ -101,9 +101,9 @@ class Presence(unittest.TestCase):
     def test_setting_saved_and_in_appearance(self):
         self.assertIn('nvs_set_u8(n, "home_layout", watch ? 1 : 0);', self.hw)
         self.assertIn('nvs_get_u8(n, "home_layout", &v);', self.hw)
-        look = self.nav[self.nav.index("// APPEARANCE"):self.nav.index("// SOUND & VOICE")]
+        look = self.nav[self.nav.index("// DISPLAY (was Appearance)"):self.nav.index("// SOUND & VOICE")]
         self.assertIn('m_group(pg, "HOME SCREEN");', look)
-        self.assertIn('i ? "Watch" : "Characters"', look)
+        self.assertIn('s_home_pick = m_choice(pg, "Characters", "Watch", home_watch_on(), home_pick_cb, 0);', look)   # 21 Dec 12:53 PM
         self.assertIn("home_watch_set(", self.nav)
 
     def test_face_built_and_ticked(self):

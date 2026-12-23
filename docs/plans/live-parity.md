@@ -47,7 +47,7 @@
 ## Live Messages (owner's mock-up, approved 21 Dec 11:14 AM)
 
 - The waveform rises from the bottom at the press and Messages slides up behind it. It stays for the whole call: no
-  arrow, a blue button with a white square that hangs up, and the bars are warm (#F2C894) while Puffs speaks.
+  arrow, an orange button with a white square that hangs up, and the bars are warm (#F2C894) while Puffs speaks.
 - Your words fill a faint bubble (60 %). After 0.9 s without new ones it turns solid and the chat floats up 18 px on
   the shared curve. Words within 2.5 s still belong to that message; later ones start the next. An answer also ends it.
 - OpenAI sends no "turn over" event over the Mac's link, so the pause is measured from when your words arrive.

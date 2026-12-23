@@ -12,7 +12,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FW = ROOT / "firmware" / "main"
-HIST = 29
+HIST = 32   # VC_PILLS 31 + the one sliding in (owner 22 Dec 1:12 PM: the strip fills the pill)
 
 
 class Strip(ctypes.Structure):

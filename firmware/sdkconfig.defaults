@@ -26,6 +26,11 @@ CONFIG_ESP32S3_DATA_CACHE_32KB=y
 CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_FREERTOS_HZ=1000
+# The green dot by day (21 Dec): Wi-Fi stays joined and the chip light-sleeps between beacons. Off until
+# pwrsleep_light() turns it on; awake, on the charger and at night the clock stays at 240 MHz as before.
+CONFIG_PM_ENABLE=y
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+CONFIG_PM_LIGHT_SLEEP_CALLBACKS=y
 
 # Long file names on the SD card
 CONFIG_FATFS_LFN_HEAP=y
@@ -104,7 +109,7 @@ CONFIG_MDNS_TASK_CREATE_FROM_SPIRAM=y
 
 # The main task builds the UI, loads stills from the card and runs the app;
 # 3.5 KB overflowed at boot (Dec 9). The perf line logs what is left.
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
@@ -132,3 +137,18 @@ CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 CONFIG_SPI_FLASH_SUPPORT_MXIC_OPI_CHIP=n
 CONFIG_MBEDTLS_HARDWARE_AES=n
 CONFIG_SPIRAM_MEMTEST=n
+
+# A camera live view sends a keyframe as a burst of up to 190 packets (nest_rtc.c, 22 Dec); 6 waiting was too few
+CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
+# the directions QR code on the place map (owner, 22 Dec 3:42 PM): LVGL's qrcodegen, made at tap time (place_qr.c)
+CONFIG_LV_USE_QRCODE=y
+
+# Console at 921600 (22 Dec): every log line held its task 8x longer at 115200 (a 600-character pair ~50 ms;
+# 16 Dec profile: 69% of a scripted chat scroll in uart_tx_char). tools/perf_run.py and haptic_cal.py read at this speed.
+# (a custom console is the only way to set its speed: the same UART0 and pins, 43/44)
+CONFIG_ESP_CONSOLE_UART_CUSTOM=y
+# CONFIG_ESP_CONSOLE_UART_DEFAULT is not set
+CONFIG_ESP_CONSOLE_UART_CUSTOM_NUM_0=y
+CONFIG_ESP_CONSOLE_UART_TX_GPIO=43
+CONFIG_ESP_CONSOLE_UART_RX_GPIO=44
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=921600

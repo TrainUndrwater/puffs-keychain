@@ -1,5 +1,6 @@
 """What a live call shares with the rest of Puffs, and what never reaches OpenAI without the owner's yes."""
 import base64
+import io
 import json
 import sys
 import tempfile
@@ -7,6 +8,7 @@ import threading
 import time
 import types
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -109,15 +111,23 @@ class Video(unittest.TestCase):
 
     def test_nothing_about_cameras_without_the_yes(self):
         a = mem.About({}, "v1", brain(), self.cams)
-        self.assertEqual((a.text, mem.CallTools(self.tools, a).definitions()), ("", []))
+        self.assertEqual((a.text, mem.CallTools(self.tools, a).definitions()), ("", [mem.CallTools.SHOW]))   # only the list tool
         mem.CallTools(self.tools, a).run("video_note", {"words": "hi"})
         self.assertEqual(self.taught, [])
+
+    def test_a_list_goes_to_the_screen(self):   # show_text (owner, 22 Dec 12:23 PM: a recipe, formatted)
+        told = []
+        t = mem.CallTools(self.tools, mem.About({}, "", brain(), self.cams), tell=lambda **k: told.append(k))
+        said, bad = t.run("show_text", {"markdown": "## Steps\n1. Mix\n2. Bake "})
+        self.assertEqual((told, bad), ([{"text": "## Steps\n1. Mix\n2. Bake"}], False))
+        self.assertIn("never read the list out", said)
+        self.assertEqual(t.run("show_text", {"markdown": " "})[1], True)
 
     def test_a_video_and_putting_it_right(self):
         b = brain()
         a = mem.About({"voice_personal": True, "voice_cameras": True}, "v1", b, self.cams)
         t = mem.CallTools(self.tools, a)
-        self.assertEqual([d["name"] for d in t.definitions()], ["video_note"])
+        self.assertEqual([d["name"] for d in t.definitions()], ["show_text", "video_note"])
         self.assertEqual(t.run("video_note", {"words": "that's my sister"}), ("OK, that's Mom.", False))
         later = mem.About({"voice_personal": True, "voice_cameras": True}, "", b, self.cams)     # a new call, a moment later
         mem.CallTools(self.tools, later).run("video_note", {"words": "no, that was Mom"})
@@ -353,11 +363,110 @@ class Cards(unittest.TestCase):
         link.call("offer", "marin", lambda k, p: sent.append((k, p)))
         self.assertEqual(sent[1], (b"F", b'{"temp": 44}'))
 
+    def test_a_video_remark_gpt_never_noted_is_kept_after_the_call(self):
+        """21 Dec 8:19 PM: GPT said "Got it" and kept nothing."""
+        taught = []
+        cams = types.SimpleNamespace(teach=lambda eid, w, fix="": taught.append((eid, w)) or "Got it.")
+        on = mem.About({}, "")
+        on.eid, on.cameras = "ev1", cams
+        said = [["you", "This is a neighbour putting "], ["you", "recycling in the driveway"], ["puffs", "Okay. Got it."]]
+        self.assertEqual(on.keep_unnoted(said), "Got it.")
+        self.assertEqual(taught, [("ev1", "This is a neighbour putting recycling in the driveway")])
+        on.note("again")                                   # noted during the call: nothing more afterwards
+        taught.clear()
+        self.assertIsNone(on.keep_unnoted(said))
+        self.assertEqual(taught, [])
+        self.assertIsNone(mem.About({}, "").keep_unnoted(said))   # not about a video
+
+    def test_a_draft_is_shown_whole_in_messages(self):
+        """Owner, 21 Dec 7:04 PM: in a call the draft was paraphrased, not shown."""
+        told = []
+        tools = types.SimpleNamespace(run=lambda n, a: ("Saved the draft.", False), ACTION_TOOLS=("draft_email",),
+                                      last_draft={"to": ["sam@example.com"], "subject": "Thursday", "body": "Hi Sam,\n\nYes!"})
+        mem.CallTools(tools, mem.About({}, ""), {}, lambda **k: told.append(k)).run("draft_email", {})
+        self.assertEqual(told, [{"draft": "To: sam@example.com\nSubject: Thursday\n\nHi Sam,\n\nYes!"}, {"added": True}])
+        self.assertIsNone(tools.last_draft)
+        self.assertIn("never read it out", puffs_live.LOOKUP)
+
+    def test_the_draft_goes_out_as_its_own_frame(self):
+        sent = []
+
+        def make(on_text, on_state, voice, about):
+            def start(offer):
+                on_state("looking", draft="To: a@example.com\n\nHello")
+                on_state("ended")
+                return "sdp"
+            return types.SimpleNamespace(start=start, stop=lambda: None)
+        puffs_live_link.Link(make, QUIET).call("offer", "marin", lambda k, p: sent.append((k, p)))
+        self.assertEqual(sent[1], (b"D", b"To: a@example.com\n\nHello"))
+
     def test_what_is_playing(self):
         told = []
         tools = types.SimpleNamespace(run=lambda n, a: ("Playing.", False), music_card={"title": "Song"}, ACTION_TOOLS=())
         mem.CallTools(tools, mem.About({}, ""), {}, lambda **k: told.append(k)).run("music", {})
         self.assertEqual((told, tools.music_card), ([{"card": {"title": "Song"}}], None))
+
+
+class FromOpenAI(unittest.TestCase):
+    """OpenAI's own ids, times, limits and error codes, next to ours (owner, 21 Dec 12:12 PM)."""
+    HEADERS = {"X-Request-Id": "req_1", "openai-processing-ms": "120", "x-ratelimit-remaining-requests": "59",
+               "x-ratelimit-reset-tokens": "6m0s", "x-ratelimit-odd": "some words here", "openai-organization": "their name"}
+
+    def opener(self, body=b"{}", code=200):
+        def go(req, timeout=0):
+            if code != 200:
+                raise urllib.error.HTTPError(req.full_url, code, "no", self.HEADERS, io.BytesIO(body))
+            r = io.BytesIO(body)
+            r.headers, r.status = self.HEADERS, 200
+            return r
+        return patch("urllib.request.build_opener", lambda *a: types.SimpleNamespace(open=go))
+
+    def test_a_request_is_noted_and_nothing_else_is(self):
+        got = []
+        with self.opener(b'{"output": "secret words"}'), puffs_live._noting(got):
+            puffs_live.openai_post("k", {})
+        self.assertGreaterEqual(got[0].pop("ms"), 0)
+        self.assertEqual(got, [{"for": "answer", "req": "req_1", "status": 200, "openai_ms": 120,
+                                "limits": {"remaining_requests": 59, "reset_tokens": "6m0s"}}])
+        with self.opener():
+            puffs_live.openai_post("k", {})                     # outside a call: noted nowhere, and no error
+        self.assertEqual(len(got), 1)
+
+    def test_a_call_openai_refused_says_why(self):
+        body = b'{"error": {"code": "rate_limit_exceeded", "message": "secret words"}}'
+        led = types.SimpleNamespace(monthly_usd=0, spent=lambda: 0, spend=lambda x: None)
+        s = puffs_live.DirectSession("k", led, None, log=QUIET)
+        with self.opener(body, 429), self.assertRaises(puffs_live.LiveError):
+            s.start("offer")
+        n = s.numbers()
+        self.assertEqual((n["requests"][0]["for"], n["requests"][0]["status"], n["requests"][0]["error"], n["errors"]),
+                         ("start", 429, "rate_limit_exceeded", ["rate_limit_exceeded"]))
+        self.assertNotIn("secret", json.dumps(n))
+
+    def test_an_error_during_a_call(self):
+        led = types.SimpleNamespace(monthly_usd=0, spent=lambda: 0, spend=lambda x: None)
+        s = puffs_live.DirectSession("k", led, None, log=QUIET)
+        s.started = time.monotonic()
+        s._event({"type": "error", "error": {"type": "server_error", "code": None, "message": "secret words", "event_id": "say_1"}})
+        e = s.numbers()["error_events"][0]
+        self.assertLess(e.pop("at_ms"), 1000)
+        self.assertEqual(e, {"code": "", "type": "server_error", "event": "say_1"})
+
+    def test_asks_outside_a_call_have_their_own_file(self):
+        import puffs_llm
+        with tempfile.TemporaryDirectory() as d, patch.object(puffs_llm, "LOG", Path(d) / "x.jsonl"), \
+                patch.object(puffs_live, "key", lambda: "k"), patch.object(puffs_llm, "_ledger", types.SimpleNamespace(
+                    has_money=lambda k: True, spend=lambda x: None)):
+            ask = dict(model="claude-haiku-5-5", max_tokens=50, messages=[{"role": "user", "content": "secret words"}])
+            with self.opener(json.dumps({"status": "completed", "output": [], "usage": {"input_tokens": 9, "output_tokens": 2}}).encode()):
+                puffs_llm.Client().create(**ask)
+            with self.opener(b"", 500), self.assertRaises(urllib.error.HTTPError):
+                puffs_llm.Client().create(**ask)
+            text = puffs_llm.LOG.read_text()
+        a, b = map(json.loads, text.splitlines())
+        self.assertEqual((a["req"], a["in"], a["out"], a["answer"], b["status"], b["error"]),
+                         ("req_1", 9, 2, "completed", 500, "http_500"))
+        self.assertNotIn("secret", text)
 
 
 class Moved(unittest.TestCase):

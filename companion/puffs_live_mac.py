@@ -202,7 +202,7 @@ def main(handler=handler, sessions=None) -> int:
         import puffs_tools
         tools = puffs_tools.Tools(puffs_live.notes_config(cfg))
         threading.Thread(target=tools.notes.warm, daemon=True).start()   # the first search is quick
-    lookup = puffs_live.lookup_for(cfg, key, facts, tools)
+    lookup = puffs_live.lookup_for({**cfg, "no_screen": True}, key, facts, tools)
     sessions = sessions or (lambda key, ledger, lookup: lambda a, t, s: puffs_live.LiveSession(
         key, ledger, lookup, a, t, s, voice=puffs_live.voice()))
     server, _ = serve(sessions(key, ledger, lookup), handler=handler)

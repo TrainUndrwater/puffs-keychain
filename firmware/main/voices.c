@@ -166,7 +166,7 @@ bool voices_gpt(void)
 #endif
 }
 unsigned voices_gpt_rev(void) { return s_gpt_rev; }
-const char *voices_gpt_say(void) { return s_gpt_want == 1 ? "Switching to GPT" : s_gpt_want == 0 ? "Switching to Claude" : s_gpt_say; }
+const char *voices_gpt_say(void) { return s_gpt_want == 1 ? "Switching to OpenAI" : s_gpt_want == 0 ? "Switching to Mac + Anthropic" : s_gpt_say; }
 void voices_gpt_from_mac(bool on)      // any task, so nothing is saved here (voices_gpt_tick does)
 {
     s_mac_has_it = true;

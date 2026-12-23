@@ -22,12 +22,54 @@ static inline bool camplay_fits(size_t free_now, size_t largest, int side, int b
 
 // The CAM_STILL_PX still enlarged to CAM_ALERT_PX (bilinear). It reads ahead of where it writes, so the still may sit
 // in the last CAM_STILL_AT.. pixels of out itself: decoded there and enlarged in place, no second picture
+// The media bubble in Messages (owner OK'd it 22 Dec, 7:02 AM: "Looks good. Go ahead and push it."; 8:22 AM: "make it a
+// message bubble"): a drawing or a camera still fills a Puffs message bubble at its widest, left like one. 4:3, not
+// square: a 366 px square is four fifths of the round glass and loses its top.
+#define MEDIA_BUBBLE_W 366   // a Puffs text bubble at its widest (nav.c CHAT_BUBBLE_MAX)
+#define MEDIA_BUBBLE_H 274   // 4:3; a square source loses an eighth top and bottom (centre crop)
+// Its tail (owner, 22 Dec 8:58 AM: "do message tails ... in line with the other messages"): a Puffs reply's, bottom-left,
+// sticking out MEDIA_BUBBLE_TAIL px past the bubble's left side (nav.c CHAT_TAIL_OUT). The picture runs into it, so the
+// picture is MEDIA_BUBBLE_IW wide: the tail's columns, then the bubble's.
+#define MEDIA_BUBBLE_TAIL 13
+#define MEDIA_BUBBLE_IW (MEDIA_BUBBLE_TAIL + MEDIA_BUBBLE_W)   // 379
+// Its pixels, in four parts (22 Dec 10:22 AM: one 304 KB RGB565A8 block didn't fit in a call, PSRAM's largest was 264
+// KB): only the corner rows need alpha. Top: the bubble's first r rows, RGB565A8; two middles: plain RGB565, the
+// bubble's width (no alpha, nothing outside the shape); bottom: the last r rows with the tail's columns, RGB565A8. The
+// shape is still baked once (no clip_corner or mask, which cost every frame, and no painted corners, which can't sit
+// over the weather sky). 379 x 274 at r 28: 217 KB in all (was 304), the largest part 78 KB (was 304).
+#define MEDIA_PARTS 4
+typedef struct { uint8_t *p[MEDIA_PARTS]; } media_pic_t;
+typedef struct { int x, y, w, h; bool alpha; } media_part_t;
+media_part_t media_part(int i, int iw, int h, int r, int tail);   // part i's place in the iw x h picture
+size_t media_part_bytes(media_part_t q);   // w x h x 2, x 3 with its A8 plane
+size_t media_pic_bytes(int iw, int h, int r, int tail);     // all four
+size_t media_pic_largest(int iw, int h, int r, int tail);   // the biggest one block needed
+// All four parts taken (PSRAM on Puffs), or none: false
+bool media_pic_alloc(media_pic_t *m, int iw, int h, int r, int tail);
+void media_pic_free(media_pic_t *m);
+bool media_pic_ok(const media_pic_t *m);
+// Row y of the iw-wide picture (line: iw RGB565 pixels) into whichever part holds it, only the columns it keeps
+void media_pic_put_row(media_pic_t *m, int iw, int h, int r, int tail, int y, const uint16_t *line);
+// The parts hold the picture: the corner parts' A8 planes made, and what's outside the shape black
+void media_pic_round(media_pic_t *m, int iw, int h, int r, int tail, int up);
+// src (s x s RGB565) made iw wide with a box filter (nearest where s < iw), its middle h rows kept, into m, rounded
+void media_pic_make(media_pic_t *m, int iw, int h, int r, int tail, int up, const uint16_t *src, int s);
+// The tail's shape, shared with nav.c's text bubbles (Apple's swoosh). In tail space: x outward from the bubble's side,
+// y up from its bottom; r the bubble's corner radius, out how far the tip sticks out, up where it leaves the side, lap
+// how far it overlaps the bubble's own rounded corner
+bool bubble_tail_inside(float x, float y, float r, float out, float up, float lap);
+// How much of pixel x, y of the iw x h picture the shape covers, 0..255 (4 x 4 samples on its edges): a bubble of
+// radius r from column tail on, with a reply's tail (tail px out, leaving the side up px high) in columns 0..tail-1
+uint8_t media_bubble_alpha(int x, int y, int iw, int h, int r, int tail, int up);
+
 // Tell Puffs on a video (owner 20 Dec 6:19 PM): the frame on screen shrinks into its card in Messages. v 0: full
-// screen, 1: the card's picture (cx, cy: its middle). The square's side and corner:
-int cam_fold_at(float v, int cx, int cy, int *x, int *y);
-// ...and its picture: the CAM_STILL_PX copy made side px square, into out (stride CAM_ALERT_PX). Nearest: it's moving.
-void cam_fold_px(uint16_t *out, const uint16_t *still, int side);
-void cam_fold_row(uint16_t *d, int x0, int x1, int y, const uint16_t *sheet, const uint16_t *still, int vx, int vy, int side);
+// screen (a square), 1: the card's picture with its tail, MEDIA_BUBBLE_IW x MEDIA_BUBBLE_H (cx, cy: its middle). Returns the width;
+// *h the height, *x, *y the top-left corner
+int cam_fold_at(float v, int cx, int cy, int *x, int *y, int *h);
+// ...and its picture: the CAM_STILL_PX copy at w x h, a centre crop as the bubble's, into out (stride CAM_ALERT_PX).
+// Nearest: it's moving.
+void cam_fold_px(uint16_t *out, const uint16_t *still, int w, int h);
+void cam_fold_row(uint16_t *d, int x0, int x1, int y, const uint16_t *sheet, const uint16_t *still, int vx, int vy, int w, int h);
 #define CAM_STILL_AT (CAM_ALERT_PX * CAM_ALERT_PX - CAM_STILL_PX * CAM_STILL_PX)
 void cam_still_into(uint16_t *out, const uint16_t *px);
 

@@ -10,6 +10,7 @@
 #include "ui_press.h"
 #include "audio.h"
 #include "drag_logic.h"
+#include "cam_alert.h"   // cam_quiet_now: no text ticks 9:30 PM to 7 AM
 #include "esp_timer.h"
 #include "bsp/esp-bsp.h"
 #include <stdlib.h>
@@ -116,18 +117,37 @@ void ui_micro_tap_everywhere(void)
 // A light tap as each block of text appears (a reply bubble, a new sentence): at most one every
 // TEXT_GAP_MS, never while a finger is on the glass (scrolling: the owner disliked scroll buzzes).
 #define TEXT_GAP_MS 150
+static unsigned s_text_ticks, s_text_skipped;
 void ui_micro_text_tick(bool chat_text)
 {
     static int64_t at;
     if (chat_text != nav_chat_open()) return;   // only the screen you're looking at (18 Dec: one click, not two)
     int64_t now = esp_timer_get_time();
-    if (now - at < TEXT_GAP_MS * 1000LL) return;
+    if (now - at < TEXT_GAP_MS * 1000LL) { s_text_skipped++; return; }   // let go, never queued
     lv_indev_t *in = lv_indev_get_next(NULL);
     for (; in; in = lv_indev_get_next(in))
-        if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER && lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED) return;
-    if (haptic_strength() == 0 || haptic_busy() || ui_micro_tap_quiet()) return;   // never right on a tap's buzz
+        if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER && lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED) { s_text_skipped++; return; }
+    if (haptic_strength() == 0 || haptic_busy() || ui_micro_tap_quiet() || cam_quiet_now()) { s_text_skipped++; return; }   // night: still
     at = now;
+    s_text_ticks++;
     haptic_click("text", false);   // exactly Selection, the click everywhere: "click, click" with the text
+}
+int ui_text_words(const char *t)
+{
+    int n = 0;
+    for (const char *c = t; c && *c; c++) if (*c != ' ' && *c != '\n' && (c[1] == ' ' || c[1] == '\n' || c[1] == 0)) n++;
+    return n;
+}
+void ui_micro_text_shown(const char *text, int *seen, bool chat_text)
+{
+    int n = ui_text_words(text);
+    if (n > *seen) ui_micro_text_tick(chat_text);
+    *seen = n;
+}
+void ui_micro_text_stats(unsigned *ticks, unsigned *skipped)
+{
+    *ticks = s_text_ticks; *skipped = s_text_skipped;
+    s_text_ticks = s_text_skipped = 0;
 }
 
 void ui_micro_ticks(int n)

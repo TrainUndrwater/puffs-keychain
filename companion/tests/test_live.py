@@ -3,6 +3,7 @@ import base64
 import hashlib
 import http.client
 import json
+import types
 import ssl
 import socket
 import struct
@@ -396,7 +397,7 @@ class Private(unittest.TestCase):
     def test_notes_and_lists_but_no_mail_or_calendar_without_the_owners_yes(self):
         for said, _, sent, ran, names in self.both({"location": {"city": "X", "street": "Hidden St"}},
                                                    ["calendar", "mail_read", "vault_search", "list_add"]):
-            self.assertEqual((said, names), ("Done.", ["list_add", "list_read", "vault_search", "vault_update", "web_search"]))
+            self.assertEqual((said, names), ("Done.", ["list_add", "list_read", "vault_search", "vault_update", "find_about", "web_search"]))
             self.assertEqual(ran, ["vault_search", "list_add"])
             self.assertIn("LISTS", json.dumps(sent))
             for hidden in ("ALERTS", "Hidden St"):    # alerts hold mail; a street isn't needed
@@ -413,6 +414,53 @@ class Private(unittest.TestCase):
         for step in (["web", "list_add"], ["list_add", "web"]):     # whichever comes first in the same step
             for *_, ran, _n in self.both({}, step):
                 self.assertEqual(ran, [])
+
+    def find(self, cfg, slow=()):
+        ran = []
+
+        def run(n, a):
+            ran.append((n, a))
+            if n in slow:
+                time.sleep(0.5)
+            if n == "calendar":
+                return "Tue 9:00 Dentist\nSat 18:00 Dinner at Robin's", False
+            if n == "contacts":
+                return "Robin Example; address 12 Elm Road", False
+            return f"{n} found Robin, 12 Elm Road", False
+        t = type("T", (), {"definitions": lambda s: [{"name": n, "description": "", "input_schema": {}}
+                                                     for n in ("vault_search", "mail_search", "calendar", "list_add")],
+                           "lists_for_brain": lambda s: "", "memories": lambda s: [], "run": lambda s, n, a: run(n, a)})()
+        turn = live._Turn(cfg, t, lambda: "", "x")
+        return turn, ran
+
+    def test_one_search_of_notes_mail_and_calendar_for_a_person(self):
+        """Owner, 21 Dec 1:44 PM: an address question searched only the notes."""
+        turn, ran = self.find({"voice_personal": True, "voice_private": True})
+        self.assertIn("find_about", [d["name"] for d in turn.defs])
+        said, bad = turn.run("find_about", {"query": "Robin address"})
+        self.assertFalse(bad)
+        self.assertEqual({n for n, _ in ran}, {"vault_search", "mail_search", "calendar", "contacts"})
+        self.assertIn("From contacts:\nRobin Example; address 12 Elm Road", said)
+        for part in ("From notes:\nvault_search found", "From mail:\nmail_search found", "From calendar:\nSat 18:00"):
+            self.assertIn(part, said)
+        self.assertNotIn("Dentist", said)                    # only the events about it
+        self.assertEqual(turn.run("list_add", {})[0][:9], "Not saved")   # mail was read: nothing is saved after
+        self.assertIn("find_about first", live.LOOKUP)
+
+    def test_without_the_yes_for_mail_it_searches_the_notes_only(self):
+        turn, ran = self.find({"voice_personal": True})
+        said, _ = turn.run("find_about", {"query": "Robin"})
+        self.assertEqual([n for n, _ in ran], ["vault_search"])
+        self.assertNotIn("From mail", said)
+        self.assertEqual(turn.run("find_about", {"query": " "})[1], True)
+        self.assertNotIn("find_about", [d["name"] for d in live._Turn({}, None, lambda: "", "x").defs])
+
+    def test_a_slow_place_is_left_out(self):
+        with patch.object(live, "FIND_WAIT_S", 0.2):
+            turn, _ = self.find({"voice_personal": True, "voice_private": True}, slow={"mail_search"})
+            said, _ = turn.run("find_about", {"query": "Robin"})
+        self.assertIn("From mail (failed):\ntook too long", said)
+        self.assertIn("From notes:\nvault_search found", said)
 
     def test_half_an_answer_never_acts(self):
         ran = []
@@ -554,6 +602,16 @@ class DirectPage(Page):
 
     def test_the_voice_you_pick_is_used_and_remembered(self):
         pass                                                                 # above
+
+
+class NoScreen(unittest.TestCase):
+    def test_the_browser_pilot_is_never_offered_draw(self):
+        tools = types.SimpleNamespace(definitions=lambda: [{"name": "draw"}, {"name": "music"}], lists_for_brain=lambda: "",
+                                      memories=lambda: [], for_call=lambda: "")
+        self.assertIn("draw", live._Turn({}, tools, lambda: "", "").allowed)
+        t = live._Turn({"no_screen": True}, tools, lambda: "", "")
+        self.assertNotIn("draw", t.allowed)
+        self.assertEqual([d["name"] for d in t.defs], ["music"])
 
 
 if __name__ == "__main__":

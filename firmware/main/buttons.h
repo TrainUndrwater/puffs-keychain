@@ -12,5 +12,6 @@
 #include "esp_err.h"
 
 esp_err_t buttons_start(void);
+void buttons_poke(void);   // look now (the light dot polls slowly)
 bool buttons_boot_down(void);
 bool buttons_pwr_down(void);

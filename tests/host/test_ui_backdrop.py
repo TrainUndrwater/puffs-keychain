@@ -45,17 +45,13 @@ class UiBackdrop(unittest.TestCase):
 
     def test_chat_uses_it(self):
         b = NAV[NAV.index("static void chat_backdrop(bool opening)\n{"):][:2600]
-        self.assertIn("bool fresh = avatar_pal_colours(&tl, &tr, &bot, CHAT_BACK_PCT);", b)
-        self.assertIn("ui_backdrop_set(&s_chat_bd, s_chat_col[0], s_chat_col[1], s_chat_col[2], CHAT_BACK_FLOOR)", b)
+        self.assertIn("ui_backdrop_set(&s_chat_bd, PUFFS_PURPLE_TL, PUFFS_PURPLE_TR, PUFFS_PURPLE_B, CHAT_BACK_FLOOR)", b)
+        self.assertNotIn("avatar_pal_colours", b)                             # the same purple for every pal (22 Dec)
         self.assertNotIn("ui_backdrop_free(&s_chat_bd)", NAV)   # kept for good: see ChatNeverBlack
         self.assertIn("opening && !s_light", b)                               # light mode: plain, as before
         self.assertNotIn("avatar_pal_blur(", NAV)                             # no blur at chat open any more
         self.assertNotIn("466 * 466 * 2", b)
         self.assertIn("s_chat_bg = ui_backdrop_create(&s_chat_bd, chat, 466);", NAV)
-        # visible colour, as Music's: the pal's own pixels only (not the black around it), at 65%
-        av = (MAIN / "avatar.c").read_text()
-        self.assertIn("#define CHAT_BACK_PCT   65", NAV)
-        self.assertIn("if (pr + pg + pb < PAL_DARK) continue;", av)
         self.assertIn('"ui_backdrop.c"', (MAIN / "CMakeLists.txt").read_text())
 
 
@@ -100,7 +96,7 @@ class OverTheGradient(unittest.TestCase):
 
     def test_chat_stamps_and_hints(self):
         # the chat's loose text (time stamps, status lines, the empty hint), not the bubbles' own
-        self.assertEqual(NAV.count("if (!s_light) ui_backdrop_text_shadow("), 4)
+        self.assertEqual(NAV.count("if (!s_light) ui_backdrop_text_shadow("), 5)   # +1: the "Mac is off" line in calls (21 Dec)
 
 
 class ChatNeverBlack(unittest.TestCase):
@@ -111,24 +107,21 @@ class ChatNeverBlack(unittest.TestCase):
 
     def test_the_bands_are_taken_at_boot_and_kept(self):
         i = NAV.index("s_chat_bg = ui_backdrop_create(&s_chat_bd, chat, 466);")
-        self.assertIn("ui_backdrop_set(&s_chat_bd, s_chat_col[0], s_chat_col[1], s_chat_col[2], 0)", NAV[i:i + 400])
+        self.assertIn("ui_backdrop_set(&s_chat_bd, PUFFS_PURPLE_TL, PUFFS_PURPLE_TR, PUFFS_PURPLE_B, 0)", NAV[i:i + 400])
         self.assertNotIn("ui_backdrop_free(&s_chat_bd)", NAV)
         # once held, a new set of colours needs no memory at all
         self.assertIn("if (!ui_backdrop_ready(b) && !music_bands_fit(", LIB)
 
-    def test_no_pal_picture_uses_last_or_default_colours(self):
-        import re
-        self.assertIn("if (fresh && !(s_chat_col_pal && col_near(", self.BODY)   # (near colours kept, 19 Dec)
-        self.assertIn("s_chat_col[0] = tl; s_chat_col[1] = tr; s_chat_col[2] = bot; s_chat_col_pal = true;", self.BODY)
-        for name in ("CHAT_BACK_DEF_TL", "CHAT_BACK_DEF_TR", "CHAT_BACK_DEF_B"):
-            v = int(re.search(r"#define %s\s+0x([0-9A-Fa-f]{6})" % name, NAV).group(1), 16)
-            self.assertGreater((v >> 16) + ((v >> 8) & 255) + (v & 255), 90, name)   # a colour, not black
+    def test_purple_is_a_colour_not_black(self):
+        for name in ("PUFFS_PURPLE_TL", "PUFFS_PURPLE_TR", "PUFFS_PURPLE_B"):
+            v = int(re.search(r"#define %s\s+0x([0-9A-Fa-f]{6})" % name, HDR).group(1), 16)
+            self.assertGreater((v >> 16) + ((v >> 8) & 255) + (v & 255), 90, name)
 
     def test_short_memory_gives_a_flat_colour_not_black(self):
-        self.assertIn("if (flat) lv_obj_set_style_bg_color(s_chat_sheet, lv_color_hex(music_mix3(", self.BODY)
+        self.assertIn("if (flat) lv_obj_set_style_bg_color(s_chat_sheet, lv_color_hex(music_mix3(PUFFS_PURPLE_TL, PUFFS_PURPLE_TR, PUFFS_PURPLE_B)), 0);", self.BODY)
 
     def test_every_open_says_which_path_it_took(self):
-        self.assertIn('"chat backdrop: colours %s, %s"', self.BODY)
+        self.assertIn('"chat backdrop: %s", ok ? "purple gradient" : "flat colour', self.BODY)
 
     def test_light_theme_untouched(self):
         self.assertIn("if (opening && !s_light) {", self.BODY)

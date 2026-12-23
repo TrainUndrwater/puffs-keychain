@@ -9,6 +9,7 @@
 #include "ui_pager.h"
 #include "ui_cache.h"
 #include "watch.h"
+#include "house_notes.h"
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -34,7 +35,11 @@ static const char *TAG = "cameras";
 #define TILE_W   160      // puffs_cameras TILE_W x TILE_H, corners rounded there on black
 #define TILE_H   96
 #define THUMB    72
-enum { PG_TODAY, PG_SET, PG_N };   // the camera grid went (owner's card, 18 Dec 9:40 PM: "pointless")
+#if CONFIG_PUFFS_LIVE_VOICE
+enum { PG_TODAY, PG_SET, PG_NOTES, PG_N };   // the camera grid went (owner's card, 18 Dec 9:40 PM: "pointless")
+#else
+enum { PG_TODAY, PG_SET, PG_N };   // the notes come from live calls
+#endif
 static const char *const SET_KEY[] = { "fullscreen", "hide_family", "deliveries_only", "quiet" };
 static const char *const SET_NAME[] = { "Full screen alerts", "Hide family", "Deliveries only", "Quiet hours" };
 static const char *const SET_SUB[] = { "30 s, only when awake", "Faces stay on the Mac", "Skip strangers, show couriers", "9:30 PM to 7 AM, alerts wait" };
@@ -314,10 +319,112 @@ static void fill_set(lv_obj_t *pg)
     ui_press_add_then(p, pause_cb, NULL);
 }
 
+#if CONFIG_PUFFS_LIVE_VOICE
+// Notes: what Puffs knows about who and what the cameras see, the newest first; tap one to delete it (owner's
+// "Build it", 22 Dec 9:21 AM, mockup notes-screen.png). Kept on Puffs, so the page needs no Mac.
+static char s_ask[HOUSE_LINE_MAX + 1];   // the note whose card asks "Delete?"; "": none
+static void fill(int k);
+static void notes_again(void *arg)   // after the tap: its card is gone by the time this has run
+{
+    (void)arg;
+    if (!s_open) return;
+    int32_t y = lv_obj_get_scroll_y(s_page[PG_NOTES]);
+    fill(PG_NOTES);
+    lv_obj_update_layout(s_page[PG_NOTES]);
+    lv_obj_scroll_to_y(s_page[PG_NOTES], y, LV_ANIM_OFF);
+}
+static void note_cb(lv_event_t *e)   // the tapped card's own line: the list may have changed since it was drawn
+{
+    snprintf(s_ask, sizeof(s_ask), "%s", (const char *)lv_obj_get_user_data(lv_event_get_current_target(e)));
+    lv_async_call(notes_again, NULL);
+}
+static void note_answer_cb(lv_event_t *e)
+{
+    if (lv_event_get_user_data(e)) house_notes_delete(s_ask);
+    s_ask[0] = 0;
+    lv_async_call(notes_again, NULL);
+}
+static void note_free_cb(lv_event_t *e) { heap_caps_free(lv_obj_get_user_data(lv_event_get_current_target(e))); }
+static void note_pill(lv_obj_t *c, int x, uint32_t col, const char *t, void *yes)
+{
+    lv_obj_t *p = plain(c);
+    lv_obj_set_size(p, 168, 44);
+    lv_obj_set_pos(p, x, 52);
+    lv_obj_set_style_radius(p, 22, 0);
+    lv_obj_set_style_bg_color(p, lv_color_hex(col), 0);
+    lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
+    lv_obj_add_flag(p, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_center(label(p, &inter_semibold_20, 0xFFFFFF, t));
+    ui_press_add_then(p, note_answer_cb, yes);
+}
+#define NOTE_X 20
+static void note_card(lv_obj_t *pg, const char *line)
+{
+    char who[HOUSE_LINE_MAX + 1];
+    snprintf(who, sizeof(who), "%s", line);
+    char *what = strstr(who, ": ");   // "Robin: brings the recycling in"
+    if (what) { *what = 0; what += 2; if (*what >= 'a' && *what <= 'z') *what -= 32; }
+    lv_obj_t *c = ui_card_create(pg, 386);
+    lv_obj_add_flag(c, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    if (*s_ask && !strcmp(s_ask, line)) {
+        lv_obj_remove_flag(c, LV_OBJ_FLAG_CLICKABLE);
+        char b[HOUSE_LINE_MAX + 24];
+        snprintf(b, sizeof(b), "Delete \"%s\"?", who);
+        lv_obj_t *l = label(c, &inter_semibold_20, 0xFFFFFF, b);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+        lv_obj_set_size(l, 386 - 2 * NOTE_X, lv_font_get_line_height(&inter_semibold_20));
+        lv_obj_set_pos(l, NOTE_X, 16);
+        note_pill(c, NOTE_X, 0x3A3A3C, "Keep", NULL);
+        note_pill(c, 386 - NOTE_X - 168, 0xFF453A, "Delete", c);
+        return;
+    }
+    ui_card_set_lead(c, NOTE_X);
+    // all of it can be read: what doesn't fit its line goes on below, and the card grows by that much
+    lv_obj_t *l = what ? ui_card_sub_label(c) : ui_card_main_label(c);
+    ui_card_set_main(c, who);
+    if (what) ui_card_set_sub(c, what);
+    const lv_font_t *f = lv_obj_get_style_text_font(l, 0);
+    lv_point_t sz;
+    lv_text_get_size(&sz, what ? what : who, f, 0, lv_obj_get_style_text_line_space(l, 0), 386 - NOTE_X - UI_CARD_PAD, LV_TEXT_FLAG_NONE);
+    int more = sz.y - lv_font_get_line_height(f);
+    if (more > 0) {
+        lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+        lv_obj_set_height(l, LV_SIZE_CONTENT);
+        ui_card_set_height(c, UI_CARD_H + more);
+    }
+    size_t n = strlen(line) + 1;
+    char *own = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+    if (!own) return;   // shown, not tappable
+    memcpy(own, line, n);
+    lv_obj_set_user_data(c, own);
+    lv_obj_add_event_cb(c, note_free_cb, LV_EVENT_DELETE, NULL);
+    ui_press_add_then(c, note_cb, NULL);
+}
+static void fill_notes(lv_obj_t *pg)
+{
+    title(pg, "Notes");
+    house_t *h = heap_caps_malloc(sizeof(house_t), MALLOC_CAP_SPIRAM);   // 3 KB: never on the stack
+    int n = h ? house_notes_copy(h) : 0;
+    for (int i = n - 1; i >= 0; i--) note_card(pg, h->t[i]);
+    heap_caps_free(h);
+    if (n) return;
+    lv_obj_t *l = label(pg, &inter_semibold_26, 0xFFFFFF, "No notes yet");
+    lv_obj_set_style_margin_top(l, 60, 0);
+    l = label(pg, &inter_semibold_20, 0x8E8E93, "Tap Add context on a video and say who or what it is");
+    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(l, 330);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_margin_top(l, 8, 0);
+}
+#endif
+
 static void fill(int k)   // display lock held
 {
     lv_obj_clean(s_page[k]);
     if (k == PG_TODAY) fill_today(s_page[k]);
+#if CONFIG_PUFFS_LIVE_VOICE
+    else if (k == PG_NOTES) fill_notes(s_page[k]);
+#endif
     else fill_set(s_page[k]);
 }
 
@@ -419,6 +526,9 @@ void camapp_shown(void)
 {
     s_open = true;
     s_away = false;
+#if CONFIG_PUFFS_LIVE_VOICE
+    s_ask[0] = 0;
+#endif
     if (s_d && !same_day(s_got_at, time(NULL))) { data_free(s_d); s_d = NULL; }   // yesterday's list is never "Today"
     for (int k = 0; k < PG_N; k++) fill(k);
     for (int k = 0; k < PG_N; k++) lv_obj_scroll_to_y(s_page[k], 0, LV_ANIM_OFF);

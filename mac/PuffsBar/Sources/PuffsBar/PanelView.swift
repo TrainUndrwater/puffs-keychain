@@ -77,13 +77,13 @@ struct PanelView: View {
     private func model(_ m: Bridge.Model) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Picker("", selection: Binding(get: { m.now }, set: { bridge.useModel($0) })) {
-                Text("Claude").tag("claude")
-                Text("GPT").tag("gpt")
+                Text("Mac + Anthropic").tag("claude")
+                Text("OpenAI").tag("gpt")
             }
             .pickerStyle(.segmented).labelsHidden()
             .disabled(!m.gpt_ready && m.now == "claude")
-            Text(m.now == "gpt" ? "Camera pictures and recording summaries stay with Claude"
-                 : m.gpt_ready ? "Talking, mail sorting, watches and Mac jobs" : "GPT isn't set up on this Mac yet")
+            Text(m.now == "gpt" ? "Recording summaries stay with Anthropic"
+                 : m.gpt_ready ? "Talking, mail sorting, watches and Mac jobs" : "OpenAI isn't set up on this Mac yet")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

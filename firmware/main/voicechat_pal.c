@@ -39,6 +39,7 @@ static volatile bool s_building, s_streaming, s_stop, s_cancel;
 static char s_checked[16];   // the pal whose cache was found or made (or failed: not tried again)
 
 bool vcpal_busy(void) { return s_building || s_streaming; }
+bool vcpal_streaming(void) { return s_streaming && !s_stop; }
 
 // A Wi-Fi pal swap is about to rename pal folders (sync.c): the cache maker stops and lets go of its
 // files first (it starts again at rest, on the new files).

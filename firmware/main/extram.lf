@@ -14,6 +14,14 @@ entries:
     mac_status (extram_bss)
     sprites (extram_bss)
     mww (extram_bss)
+    # 22 Dec (internal RAM hit 6 KB): about 5 KB more, the same kind (screen and Haptics lab tables, no atomics)
+    weather_card (extram_bss)
+    ui_motion (extram_bss)
+    ui_cache (extram_bss)
+    haptic_lab (extram_bss)
+    haptic_lab_logic (extram_bss)
+    cameras_app (extram_bss)
+    voicechat (extram_bss)
 
 # The live call's certificate and key as text (two plain 2 KB buffers, no interrupt or DMA)
 [mapping:puffs_peer_extram]
@@ -21,5 +29,14 @@ archive: libespressif__esp_peer.a
 entries:
     if PUFFS_LIVE_VOICE = y:
         dtls_srtp (extram_bss)
+    else:
+        * (default)
+
+# libsrtp's 1 KB text buffer for its debug prints (bit_string), never touched from an interrupt
+[mapping:puffs_srtp_extram]
+archive: libespressif__esp_libsrtp.a
+entries:
+    if PUFFS_LIVE_VOICE = y:
+        datatypes (extram_bss)
     else:
         * (default)

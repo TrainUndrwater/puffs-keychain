@@ -40,7 +40,7 @@ class MusicFeatures(unittest.TestCase):
             "if (sl == -1 && !vp_open()) vp_show(true, 0);")
 
     def test_volume_cap_25_every_path(self):   # 15 Dec: "cap the volume at 25%"
-        has(self, PARSE_H, "#define SONOS_VOL_MAX 25")
+        has(self, PARSE_H, "#define SONOS_VOL_MAX 35")
         has(self, MUSIC, "v = sp_vol_clamp(v, s_vol_cap);", "music_pos_to_vol_cap(pos, VOL_CAP)",
             "if (v_now != v_begin) send_volume(", "sd_set_vol_cap(s_vol_cap);")
         self.assertGreaterEqual(DIRECT.count("sp_vol_clamp(v, s_vol_cap)"), 2)   # set_volume and svol

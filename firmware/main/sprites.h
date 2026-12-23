@@ -26,6 +26,7 @@ void sprites_set_state(sprite_state_t st);
 void sprites_pause(bool on);
 // Hold the current frame while the UI animates (each caller uses its own bit),
 // so card reads and frame unpacking don't compete with the slide.
+void sprites_poke(void);   // its player: look now (the light dot polls slowly)
 void sprites_hold(uint16_t bit, bool on);   // hold the current frame (card busy recording)
 void sprites_set_mirror(lv_obj_t *img);
 void sprites_clear_mirror(lv_obj_t *img);   // before img is deleted
@@ -93,6 +94,7 @@ void sprites_lend_stills(bool on);
 // the pal waits and retries, perf note "playermode_rebuild_fail".
 void sprites_release_frames(bool on);
 bool sprites_frames_released(void);
+unsigned sprites_bounce_internal(void);   // bytes of internal RAM its card-read buffer holds now (0 or 8 KB)
 // Pals switcher (owner, 17 Dec 9:57 AM: "Animate the middle pal"): the player plays another pal's idle
 // row into `img` with its own two frame buffers (no new PSRAM) while home is covered. `first` runs
 // once, with the display lock held, before the first frame shows (to fit the picture). Call from the

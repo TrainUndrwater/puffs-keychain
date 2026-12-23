@@ -43,6 +43,24 @@ static const struct { const char *cmd; int wait; } STEPS[] = {
     { "chatexp 8", 300 },  { "m1500:stroke 110 390 110 140 300", 2000 },   // no tails
     { "chatexp 15", 300 }, { "m1500:stroke 110 140 110 390 300", 2000 },   // nothing but the list
     { "chatexp 0", 300 },
+    // the curved bar's cost (22 Dec): the same scrolls with it off, then on, on one build
+    { "arcbar 0", 300 },
+    { "m1500:stroke 110 140 110 390 300", 2000 }, { "m1500:stroke 110 390 110 140 300", 2000 },   // Messages, off
+    { "arcbar 1", 300 },
+    { "m1500:stroke 110 140 110 390 300", 2000 }, { "m1500:stroke 110 390 110 140 300", 2000 },   // Messages, on
+    { "m1500:home", 2000 },
+    { "m1500:settings", 2000 },
+    { "arcbar 0", 300 },
+    { "m1500:stroke 110 380 110 100 300", 2000 }, { "m1500:stroke 110 100 110 380 300", 2000 },   // Settings, off
+    { "arcbar 1", 300 },
+    { "m1500:stroke 110 380 110 100 300", 2000 }, { "m1500:stroke 110 100 110 380 300", 2000 },   // Settings, on
+    { "m1500:home", 2000 },
+    { "m1500:stroke 233 8 233 420 320", 2200 },                 // Alerts open
+    { "arcbar 0", 300 },
+    { "m1500:stroke 110 300 110 120 260", 2000 }, { "m1500:stroke 110 120 110 300 260", 2000 },   // Alerts, off
+    { "arcbar 1", 300 },
+    { "m1500:stroke 110 300 110 120 260", 2000 }, { "m1500:stroke 110 120 110 300 260", 2000 },   // Alerts, on
+    { "m1500:stroke 233 460 233 60 260", 2200 },                // Alerts close
     { "m1500:home", 2000 },
     // the Nest player (19 Dec 5:06 and 5:17 PM: two crashes when it swapped screens): from home, then over the
     // settled Alerts list; a panel opening sends it away (cam_alert.c leave), then home. Silent; marks nothing.
@@ -52,6 +70,17 @@ static const struct { const char *cmd; int wait; } STEPS[] = {
     { "m1500:stroke 233 8 233 420 320", 2500 },                 // Alerts open, settled
     { "m3000:camplayer", 9000 },
     { "m1500:apps", 2500 },
+    { "m1500:home", 2000 },
+    // the drawer wiggling (22 Dec 6:50 PM): its frames for 3 s, no touch (a stroke would move the owner's icons), Done
+    { "m1500:apps", 2500 },
+    { "drawedit 1", 3000 },
+    { "drawedit 0", 800 },
+    { "m1500:home", 2000 },
+    // the Gallery (22 Dec): open, the grid scrolled down and back (thumbnails load as rows come in), home
+    { "m1500:apps", 2500 },
+    { "m1500:gallery", 2500 },
+    { "m1500:stroke 110 380 110 100 300", 2000 }, { "m1500:stroke 110 100 110 380 300", 2000 },
+    { "gallery open", 2500 }, { "gallery close", 800 },             // the grow to full screen (22 Dec 7:33 PM: smoother)
     { "m1500:home", 2000 },
     { "home", 500 },
 };
@@ -124,6 +153,6 @@ void screen_pass_poll(void)
     if (time(NULL) < 1700000000 || cam_quiet_now()) return;      // never at night (or with no clock)
     s_armed = false;
     s_running = true;
-    if (xTaskCreatePinnedToCoreWithCaps(st_task, "screen_pass", 4096, NULL, 2, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS)
+    if (xTaskCreatePinnedToCoreWithCaps(st_task, "screen_pass", 12 * 1024, NULL, 2, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS)
         s_running = false;
 }

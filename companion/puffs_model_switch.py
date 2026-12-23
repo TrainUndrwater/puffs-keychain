@@ -1,6 +1,6 @@
 """The main switch: does Puffs run on Claude or on GPT? (owner, 21 Dec 2026)
 
-"Switch to ChatGPT", "use Claude", "go back to Claude" and "which model are you using?" are
+"Switch to OpenAI", "use Anthropic", "switch to ChatGPT", "use Claude", "go back to Claude" and "which model are you using?" are
 answered on the Mac, with no model call and no restart. The choice is kept in
 ~/.config/puffs/brain.json (the bridge can't write config.json, on purpose) and survives a
 restart. With no choice saved, it's Claude. The Mac app and the keychain use the same switch (POST /model).
@@ -20,13 +20,14 @@ from pathlib import Path
 
 import puffs_llm
 
-NAMES = {"api": "Claude", "openai": "GPT"}       # the saved choice -> what the voice calls it
+NAMES = {"api": "Anthropic", "openai": "OpenAI"}       # the saved choice -> what the voice calls it
 PROVIDER = {"api": "claude", "openai": "gpt"}    # -> cfg["provider"], which puffs_llm reads
 CHOICE_FILE = Path("~/.config/puffs/brain.json")
 
-# the names as whisper writes them ("chat GPT", "Chachi PT", "Cloud")
+# the names as whisper writes them ("chat GPT", "Chachi PT", "Cloud"). Shown and said as Anthropic
+# and OpenAI, like the guide (owner, 21 Dec 12:43 PM); Claude and GPT still work
 _OPENAI = r"(?:(?:the )?(?:chat ?g ?p ?t|chachi ?p ?t|g ?p ?t|open ?a ?i))"
-_CLAUDE = r"(?:claude|claud|clawed|clod|cloud|anthropic)"
+_CLAUDE = r"(?:claude|claud|clawed|clod|cloud|(?:(?:the )?mac (?:and |plus )?)?(?:anthropic|anthropics|and tropic|claude))"
 # The whole sentence has to be the request: "talk to Claude about dinner" is a normal ask.
 _SWITCH = re.compile(
     r"(?:(?:hey|ok|okay|puffs|please|can you|could you|will you|let'?s|i want to|i'd like to|now) )*"

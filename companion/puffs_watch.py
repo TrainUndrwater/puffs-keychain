@@ -51,7 +51,7 @@ For each item that needs them, write:
               if they want a draft, e.g. "Dana asked if you can make Friday. Want me to draft a reply?"
               For an invitation (a party, a meeting, a calendar invite), end with exactly
               "Should I accept on your behalf?", e.g. "Sam invited you to a party Tuesday at 7.
-              Should I accept on your behalf?" (a yes drafts a reply accepting it; nothing is sent)
+              Should I accept on your behalf?" (Accept or Decline answers the real calendar event; never a draft)
   "title": a 2-5 word label, e.g. "Dana · Friday dinner"
   "to_name": who the email would go to (first name is fine), "to_addr": their address if known
   "subject": the draft's subject ("Re: ..." for replies)
@@ -273,6 +273,11 @@ class Watcher:
         except (OSError, ValueError):
             pass
         self._wake = threading.Event()
+        # Accept / Decline on an invite: the RSVP on the real event (owner, 22 Dec 5:44 PM: Accept drafted a mail).
+        # rsvp(item, "accepted" | "declined") -> True once the calendar took it, False if it couldn't; None: no
+        # calendar connection here. Never a draft, never a sent mail. tick: what the Saved tick says after it.
+        self.rsvp = None
+        self.tick = ""
         self.camera_mute = None   # puffs_cameras sets it: "Stop watching" on a camera alert
 
     # -------------------------------------------------------------- plumbing
@@ -354,6 +359,7 @@ class Watcher:
                     "subject": _short(p.get("subject") or ("Re: " + src.get("subject", "")), 120),
                     "context": _short(json.dumps({k: src.get(k) for k in ("from_name", "subject", "text")}), 1800),
                     "account": src.get("account", ""), "ts": src.get("ts", time.time()),
+                    "from_addr": src.get("from_addr", ""), "mail_subject": _short(src.get("subject", ""), 120),
                 })
                 puffs_ble.nudge("alert")   # a resting keychain hears it over Bluetooth (docs/BLE.md)
             for h in hits:
@@ -419,6 +425,8 @@ class Watcher:
                 self.state["items"] = [i for i in self.state["items"] if i["id"] != iid]
                 self._save()
                 return "Okay, cleared."
+            if w in ("accept", "decline") and self.alert_type(it) == "invite":
+                return self._rsvp_tap(it, "accepted" if w == "accept" else "declined")
             if w == "snooze":
                 it["snooze_until"] = time.time() + 3600
                 self._save()
@@ -440,6 +448,26 @@ class Watcher:
                 self._save()
                 return "Okay, I've stopped watching it."
         return None
+
+    def _rsvp_tap(self, it: dict, status: str) -> str:
+        """An invite's Accept / Decline: the calendar's RSVP, once, or a plain line why not. Lock held."""
+        self.tick = ""
+        done = None
+        if self.rsvp:
+            try:
+                done = self.rsvp(dict(it), status)
+            except Exception as e:   # (a network error: said, never a draft instead)
+                log(f"rsvp failed: {e.__class__.__name__}")
+                done = False
+        word = "Accepted" if status == "accepted" else "Declined"
+        if done:
+            self.state["items"] = [i for i in self.state["items"] if i["id"] != it["id"]]
+            self._save()
+            self.tick = word
+            return f"{word}. The organizer will see it on the invite."
+        if done is None:
+            return "I can't answer calendar invites from here yet, so I left it for you. Nothing was drafted."
+        return "The calendar didn't take that, so I left the invite for you. Nothing was drafted."
 
     def summary(self) -> dict:
         with self.lock:
@@ -737,8 +765,8 @@ class Watcher:
         return ("Alerts waiting on the user (they arrive in this chat as your messages with No and Yes):\n"
                 + "\n".join(parts) + "\nA yes to a mail alert: write the reply with draft_email in their voice "
                 "(the draft then shows here for changes; nothing is ever sent), then alert_done(id). For an "
-                "invitation, Accept (or yes) means a reply accepting it and Decline a short polite reply declining "
-                "it; Draft reply means yes. A no, or 'handled': alert_done(id) and a short "
+                "invitation, never draft anything: Accept and Decline answer the calendar event themselves (the "
+                "buttons under it); a spoken yes to one means they should tap Accept. Draft reply means yes. A no, or 'handled': alert_done(id) and a short "
                 "'Okay.' Never answer an alert they didn't mean.", addrs)
 
     def about_alert(self, iid: str) -> str:
@@ -787,7 +815,7 @@ class Watcher:
         as a "watch" alert (Stop watching / Got it), newest camera alert per camera only.
         The card (owner, 18 Dec 7:08 AM, camera-card-v2.png): what happened, then where."""
         with self.lock:
-            src = _short(place or where, 24) or "Camera"   # "Carport", not "1. Carport camera"
+            src = _short(place or where, 24) or "Camera"   # "Driveway", not "1. Driveway camera"
             self.state["items"] = [i for i in self.state["items"]
                                    if not (i.get("camera") and i.get("camera_where", i["source"]) == where)]
             self.state["items"].append({

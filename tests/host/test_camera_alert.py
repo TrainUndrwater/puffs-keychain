@@ -112,8 +112,10 @@ class Presence(unittest.TestCase):
     def test_tell_puffs_opens_messages_listening(self):
         # owner, 18 Dec 6:51 AM: one Tell Puffs button on the full screen; Messages opens with the
         # alert and listens about it (Ask's path), instead of the pal reading the alert out
+        # (the button went 21 Dec 8:20 PM, and came back over the video as Add context, owner 22 Dec 9:11 AM)
         src = (FW / "cam_alert.c").read_text()
-        self.assertIn('"Tell Puffs"', src)
+        self.assertNotIn('"Tell Puffs"', src)
+        self.assertIn('text(s_hint, &inter_semibold_20, 0xFFFFFF, "Add context");', src)
         self.assertIn("watch_open_alert_listen(s_fold_id);", src)
         w = (FW / "watch.c").read_text()
         post = w[w.index("static void post_alerts(void)"):]
@@ -153,9 +155,10 @@ class Surfaces(unittest.TestCase):
     def test_messages_card(self):
         post = self.watch[self.watch.index("static void post_alerts(void)"):]
         self.assertIn("nav_chat_camera(id, title, sub, when, true)", post[:post.index("\n}\n")])
-        card = self.nav[self.nav.index("bool nav_chat_camera("):]
+        self.assertIn("return card_make(id, title, sub, when, focus, false);", self.nav)   # one card, shared with drawings (21 Dec)
+        card = self.nav[self.nav.index("static bool card_make("):]
         card = card[:card.index("\n}\n")]
-        self.assertIn('chat_pill(act, id, "Tell Puffs", 0x3A3A3C);', card)
+        self.assertNotIn('"Tell Puffs"', card)   # owner, 21 Dec 8:20 PM: no Tell Puffs under it
         self.assertNotIn("camplay_start", card)   # its own still, from the worker (nav_chat_camera_set)
         self.assertNotIn("lv_image_set_scale", card)
 
@@ -175,7 +178,9 @@ class Surfaces(unittest.TestCase):
         # owner's photo 12:39 PM: the decoder's own 565 output had wrong colours and a dot grid
         self.assertIn("cfg.output_type = JPEG_PIXEL_FORMAT_RGB888;", play)
         self.assertNotIn("JPEG_PIXEL_FORMAT_RGB565", play)
-        self.assertIn("((c[0] & 0xF8) << 8) | ((c[1] & 0xFC) << 3) | (c[2] >> 3)", play)
+        # packed to 565 by camplay_pack565 (22 Dec: four pixels a step), the same formula
+        self.assertIn("((c[0] & 0xF8) << 8) | ((c[1] & 0xFC) << 3) | (c[2] >> 3)", (FW / "camplay_logic.c").read_text())
+        self.assertIn("camplay_pack565(s_blk, px + at, n);", play)
         self.assertIn("else if (i == 0 && st == 404) raw = true;", play)
         self.assertIn("s.due = t0 + GAP_MS;", play)
         self.assertIn("heap_caps_aligned_alloc(16,", play)
@@ -220,7 +225,7 @@ class Surfaces(unittest.TestCase):
         play = (FW / "camplay.c").read_text()
         start = play[play.index("void camplay_start("):play.index("bool camplay_playing(")]
         self.assertIn("if (s_wake) s_wake();", start)   # no half-second nap before frame 0
-        fetch = play[play.index("void camplay_fetch(void)"):play.index("void camplay_tick(void)")]
+        fetch = play[play.index("static void frame_done("):play.index("void camplay_tick(void)")]
         self.assertIn("card_write(id, i, s_jpg, n)", fetch)   # frames from the Mac land on the card as they play
         self.assertIn("card_done(id, i);", fetch)
         watch = (FW / "watch.c").read_text()
@@ -246,10 +251,13 @@ class MessagesClipSize(unittest.TestCase):
     def test_square(self):
         # owner, 18 Dec 10:41 AM: the clip in Messages was "a little skinny" (camera-messages-size.png)
         nav = (FW / "nav.c").read_text()
-        self.assertIn("#define CAMCARD_CLIP_H CAMCARD_PX", nav)
         # owner, 18 Dec 1:06 PM: "What about 350px. Do it and ship it." (scaled from the 288 px frames)
-        # 18 Dec 5:21 PM: the Mac's still at its exact size, never stretched
-        self.assertIn("#define CAMCARD_PX     CAM_STILL_PX", nav)
+        # 18 Dec 5:21 PM: the Mac's still at its exact size; 22 Dec 7:02 AM: the media bubble made from that still;
+        # 8:22 AM: a full message bubble, 366 x 274, a centre crop (never stretched)
+        self.assertIn("#define CAMCARD_SRC_PX CAM_STILL_PX", nav)
+        self.assertIn("#define CAMCARD_W      MEDIA_BUBBLE_W", nav)
+        self.assertIn("#define CAMCARD_H      MEDIA_BUBBLE_H", nav)
+        self.assertIn("#define MEDIA_BUBBLE_W 366", (FW / "cam_alert_logic.h").read_text())
 
 
 class TellPuffsTap(unittest.TestCase):
@@ -259,10 +267,11 @@ class TellPuffsTap(unittest.TestCase):
     def test_own_tap_check_and_press_feel(self):
         a = (FW / "cam_alert.c").read_text()
         self.assertNotIn("nav_last_was_drag()", a)
-        self.assertEqual(a.count("if (s_leaving || s_opening || !was_tap()) return;"), 1)   # Tell Puffs (replay checks its own)
-        self.assertIn("if (s_leaving || s_opening || s_drag || !was_tap()) return;", a)   # the tap (not after a grabber drag)
+        self.assertEqual(a.count("if (s_leaving || s_opening || !was_tap()) return;"), 1)   # Add context (owner, 22 Dec 9:11 AM)
         self.assertIn("ui_press_add(s_hint);", a)
         self.assertIn("lv_obj_add_event_cb(s_hint, down_cb, LV_EVENT_PRESSED, NULL);", a)
+        self.assertIn("lv_obj_add_event_cb(s_hint, tell_cb, LV_EVENT_CLICKED, NULL);", a)
+        self.assertIn("if (s_leaving || s_opening || s_drag || !was_tap()) return;", a)   # the tap (not after a grabber drag)
         self.assertIn("lv_obj_add_event_cb(s_root, down_cb, LV_EVENT_PRESSED, NULL);", a)
 
 
@@ -335,7 +344,7 @@ class StillFirst(unittest.TestCase):
         self.assertEqual(px % 16, 0)   # the JPEG decoder's blocks
 
     def test_words_first_then_the_still(self):
-        job = self.watch[self.watch.index("static void camera_job("):]
+        job = self.watch[self.watch.index("static bool camera_job("):]
         job = job[:job.index("\n}\n")]
         self.assertLess(job.index("cam_alert_offer(id, where, line, NULL);"), job.index("watch_camera_still_full(id, &side)"))
         self.assertIn("cam_alert_update(id, where, line, px, side);", job)
@@ -375,7 +384,7 @@ class PreloadInMessages(unittest.TestCase):
         self.play = (FW / "camplay.c").read_text()
 
     def test_card_added_on_arrival_with_its_still(self):
-        job = self.watch[self.watch.index("static void camera_job("):]
+        job = self.watch[self.watch.index("static bool camera_job("):]
         job = job[:job.index("\n}\n")]
         self.assertIn("s_cam_preload", job)
         self.assertIn("cam_px_stash(id, card, where);", job)
@@ -401,8 +410,10 @@ class PreloadInMessages(unittest.TestCase):
     def test_one_card_holds_pixels(self):
         st = self.nav[self.nav.index("void nav_chat_camera_set("):]
         st = st[:st.index("\n}\n")]
-        self.assertIn("if (j != k) camcard_drop_px(j);", st)
-        self.assertIn("heap_caps_free(s_camcards[k].px);", self.nav)   # freed with its card
+        self.assertIn("camcard_take(k, &m);", st)
+        take = self.nav[self.nav.index("static void camcard_take(int k, media_pic_t *m)"):]
+        self.assertIn("if (j != k) camcard_drop_px(j);", take[:take.index("\n}\n")])
+        self.assertIn("media_pic_free(&s_camcards[k].pic);", self.nav)   # freed with its card
 
 
 class TellPuffsGoesOnceUsed(unittest.TestCase):
@@ -417,6 +428,20 @@ class TellPuffsGoesOnceUsed(unittest.TestCase):
         self.assertIn("nav_chat_camera_told(id);", mid[:mid.index("\n}\n")])
         tap = m[m.index("case EV_CHAT_TAP:"):]
         self.assertLess(tap.index('if (!strcmp(word, "Tell Puffs")) nav_chat_camera_told(tid);'), tap.index("talk_ask_about(tid);"))
+
+
+
+class AddContextFeedsHouseNotes(unittest.TestCase):
+    """22 Dec: what's said after Add context goes to the household's camera notes, with the clip's camera and words."""
+
+    def test_the_tap_hands_the_clip_to_house_notes_first(self):
+        import pathlib
+        a = (pathlib.Path(__file__).resolve().parents[2] / "firmware" / "main" / "cam_alert.c").read_text()
+        f = a[a.index("static void tell_cb(lv_event_t *e)"):]
+        f = f[:f.index("\n}\n")]
+        self.assertIn("house_notes_clip(lv_label_get_text(s_where), lv_label_get_text(s_line));", f)
+        self.assertLess(f.index("house_notes_clip("), f.index("cam_alert_tell();"))
+        self.assertIn('#include "sdkconfig.h"\n#if CONFIG_PUFFS_LIVE_VOICE\n#include "house_notes.h"', a)
 
 
 if __name__ == "__main__":
@@ -439,7 +464,7 @@ class ClipOnOpen(unittest.TestCase):
         self.assertIn("#define CAM_ALERT_PX      464", self.logic)   # full screen again (19 Dec 9:27 AM)
 
     def test_saved_to_the_card_on_arrival(self):
-        job = self.watch[self.watch.index("static void camera_job("):]
+        job = self.watch[self.watch.index("static bool camera_job("):]
         job = job[:job.index("\n}\n")]
         self.assertLess(job.index("cam_alert_update(id, where, line, px, side);"), job.index("if (px) camplay_cache(id);"))
         # the still's own "done 0" mustn't count as a clip already on the card
@@ -449,7 +474,7 @@ class ClipOnOpen(unittest.TestCase):
         # the clip's restore picture is the still: freeing the still stops the clip first
         drop = self.nav[self.nav.index("static void camcard_drop_px("):]
         drop = drop[:drop.index("\n}\n")]
-        self.assertLess(drop.index("camplay_stop(s_camcards[k].im);"), drop.index("heap_caps_free"))
+        self.assertLess(drop.index("camplay_stop(s_camcards[k].im);"), drop.index("media_pic_free"))
         pic = self.cam[self.cam.index("static void set_picture("):]
         self.assertLess(pic.index("camplay_stop(s_img);"), pic.index("heap_caps_free(s_px)"))
 
@@ -460,7 +485,7 @@ class CamerasAppNames(unittest.TestCase):
     def test_name_is_one_line(self):
         app = (FW / "cameras_app.c").read_text()
         self.assertNotIn("fill_cams", app)   # the grid went (owner's card, 18 Dec 9:40 PM)
-        self.assertIn("enum { PG_TODAY, PG_SET, PG_N };", app)
+        self.assertIn("enum { PG_TODAY, PG_SET, PG_NOTES, PG_N };", app)   # Notes: owner's card, 22 Dec 9:21 AM
         self.assertIn("ui_press_add_then(k, mute_cb", app)    # mute moved to Settings
         self.assertIn("ui_press_add_then(p, pause_cb, NULL);", app)
         self.assertIn('!strcasecmp(buf + L - 7, " camera")', app)
@@ -552,7 +577,7 @@ class OnePlayer(unittest.TestCase):
         self.assertIn("offer(id, where, line, px, side, true, false, true); }", self.cam)
         # opened over the stack: no 30 s slide-away, and the stack under it doesn't count as busy
         self.assertIn("if (!s_opened && on >= CAM_ALERT_MS) leave(true);", self.cam)
-        self.assertIn("else if (!app_screen_awake() || talking) leave(false);", self.cam)
+        self.assertIn("else if (!app_screen_awake() || (talking && !s_still_only)) leave(false);", self.cam)
 
 
 class LiveTakesOver(unittest.TestCase):
@@ -703,10 +728,46 @@ class WordsClearTheEdgeAndMic(unittest.TestCase):
         self.assertLessEqual(math.hypot(cx, cy), 233 - 12)   # at least 12 px of screen round the corner
         self.assertIn("lv_obj_align(s_words, LV_ALIGN_BOTTOM_MID, 0, CAM_WORDS_Y);", (FW / "cam_alert.c").read_text())
 
-    def test_mic_before_tell_puffs(self):
+    def test_mic_before_add_context(self):   # Tell Puffs, back as Add context (owner, 22 Dec 9:11 AM)
         cam = (FW / "cam_alert.c").read_text()
-        self.assertIn("if (!(over_app && !opened)) mic_glyph(s_hint);", cam)
-        self.assertLess(cam.index("mic_glyph(s_hint);"), cam.index('"Tell Puffs");'))
+        self.assertEqual(cam.count("mic_glyph(s_hint);"), 1)
+        self.assertLess(cam.index("mic_glyph(s_hint);"), cam.index('"Add context");'))
+        self.assertNotIn('"Tell Puffs"', cam)
+        self.assertIn('text(s_hint, &inter_semibold_20, 0xFFFFFF, "Tap to close");', cam)   # over the Cameras app, unchanged
+        self.assertIn("if (s_hint) lv_obj_remove_flag(s_hint, LV_OBJ_FLAG_HIDDEN);", cam)
+
+    def test_add_context_only_on_the_video(self):
+        # a drawing keeps its picture alone; the button is the video player's, not the Messages card's
+        cam = (FW / "cam_alert.c").read_text()
+        sh = cam[cam.index("static void show("):]
+        sh = sh[:sh.index("\n}\n")]
+        still = sh[sh.index("if (still) {   // a drawing"):sh.index("} else if (over_app && !opened) {")]
+        self.assertIn("lv_obj_add_flag(s_hint, LV_OBJ_FLAG_HIDDEN);", still)
+        self.assertNotIn("Add context", still)
+        self.assertLess(sh.index("if (still) {   // a drawing"), sh.index('"Add context");'))
+        self.assertLess(sh.index('"Tap to close");'), sh.index('"Add context");'))
+        clk = sh[sh.index("lv_obj_align(s_hint, LV_ALIGN_TOP_MID, 0, 40);"):]
+        self.assertLess(clk.index("if (still) {"), clk.index("tell_cb"))
+        self.assertLess(clk.index("} else if (over_app && !opened) {"), clk.index("tell_cb"))
+        opn = cam[cam.index("static void open_done_cb(lv_anim_t *a)"):]
+        opn = opn[:opn.index("\n}\n")]
+        self.assertLess(opn.index("if (!s_still_only) {"), opn.index("if (s_hint) lv_obj_remove_flag(s_hint, LV_OBJ_FLAG_HIDDEN);"))
+        nav = (FW / "nav.c").read_text()
+        self.assertNotIn('"Add context"', nav)
+        self.assertNotIn('"Tell Puffs", 0x3A3A3C', nav)
+
+    def test_add_context_tap_folds_into_messages(self):
+        # the tap goes the talk press's way: cam_alert_tell, the frame into its card, Messages listening
+        cam = (FW / "cam_alert.c").read_text()
+        b = cam[cam.index("static void tell_cb("):]
+        b = b[:b.index("\n}\n")]
+        self.assertIn("cam_alert_tell();", b)
+        t = cam[cam.index("bool cam_alert_tell(void)"):]
+        t = t[:t.index("\n}\n")]
+        self.assertIn("bool fold = fold_begin();", t)
+        self.assertIn('use_log("camera player: Add context or a talk press, to Messages listening (%s)"', t)
+        self.assertIn("watch_open_alert_listen(s_fold_id);", t)
+        self.assertIn("cam_fold_at(v, s_fold_cx, s_fold_cy, &x, &y, &h);", cam)
 
 
 class RimFollowsTheClip(unittest.TestCase):
@@ -740,7 +801,7 @@ class LoopingPlayerStillSleeps(unittest.TestCase):
         self.assertNotIn("camplay_busy()) {", main)
         self.assertGreaterEqual(play.count("s.passes++"), 2)   # both ways round count
         self.assertIn("s.passes = 0;", play)
-        self.assertIn("else if (!app_screen_awake() || talking) leave(false);", cam)   # sleep or an ask ends it
+        self.assertIn("else if (!app_screen_awake() || (talking && !s_still_only)) leave(false);", cam)   # sleep or an ask ends it
 
 
 class PlayerPushedUp(unittest.TestCase):
@@ -754,7 +815,7 @@ class PlayerPushedUp(unittest.TestCase):
     def test_the_shared_library(self):
         self.assertIn("PLAYER_PULL = { UI_SHEET_UP, 3, push_can, push_begin, push_move, push_end };", self.cam)
         self.assertEqual(self.cam.count("ui_sheet_pull_add(&PLAYER_PULL);"), 1)
-        self.assertIn("static bool push_can(lv_point_t p0) { (void)p0; return s_root && !s_leaving && !s_opening; }", self.cam)
+        self.assertIn("static bool push_can(lv_point_t p0) { (void)p0; return s_root && !s_leaving && !s_opening && !s_qr_page; }", self.cam)
         for old in ("drag_cb", "drag_end", "CAM_GRAB", "s_grab"):
             self.assertNotIn(old, self.cam)
 
@@ -886,7 +947,7 @@ class TodayRowOpensThePlayer(unittest.TestCase):
 
 
 class ClipNeverCutShortByAHiccup(unittest.TestCase):
-    """19 Dec 1:14 PM: a carport alert's still showed but the clip never moved (the Mac had all 25
+    """19 Dec 1:14 PM: a driveway alert's still showed but the clip never moved (the Mac had all 25
     frames). Two keychain causes: a failed frame request counted as the clip's end (and a short pass
     was saved as the whole clip), and the JPEG block buffer grew for 464 px frames in internal RAM,
     which had no 22 KB block left. Now only a 404 ends a clip, other failures retry, and the block
@@ -1012,7 +1073,7 @@ class PlayerOpensLikeItCloses(unittest.TestCase):
     def test_nothing_fights_the_open(self):
         self.assertIn("if (s_root && !s_leaving && !s_opening && s_img) {", self.cam)
         self.assertIn("if (s_leaving || s_opening || s_drag || !was_tap()) return;", self.cam)
-        self.assertIn("if (s_leaving || s_opening || !was_tap()) return;", self.cam)
+        self.assertIn("if (s_leaving || s_opening || !was_tap()) return;", self.cam)   # Add context
         lv = self.cam[self.cam.index("static void parts_hide(void)"):]
         self.assertIn("if (s_opening) s_opening = false;", lv[:lv.index("\n}\n")])   # a close mid-open turns round
         done = self.cam[self.cam.index("static void open_done_cb(lv_anim_t *a)"):]
@@ -1071,7 +1132,11 @@ class OneDecoderOneAtATime(unittest.TestCase):
         r = body("static void idle_release(void)")
         self.assertLess(r.index("xSemaphoreTake(s_dec_mu, 0)"), r.index("jpeg_dec_close(s_dec)"))
         self.assertLess(r.index("s_blk_len = 0;"), r.index("xSemaphoreGive(s_dec_mu);"))
-        rest = c.replace(body("static bool decode_locked(const uint8_t *in, int len, uint16_t *px, int side, int *got_side)\n{"), "").replace(r, "")
+        # a drawing's scaled decode (draw.c, 21 Dec) uses the same decoder under the same lock
+        sc = body("static bool decode_crop(const uint8_t *in, int len, uint16_t *px, int side, int rows, draw_row_fn put, void *ctx)\n{")
+        self.assertLess(sc.index("xSemaphoreTake(s_dec_mu, portMAX_DELAY);"), sc.index("jpeg_dec_parse_header("))
+        self.assertLess(sc.rindex("jpeg_dec_close(s_dec)"), sc.rindex("xSemaphoreGive(s_dec_mu);"))
+        rest = c.replace(body("static bool decode_locked(const uint8_t *in, int len, uint16_t *px, int side, int *got_side)\n{"), "").replace(r, "").replace(sc, "")
         self.assertNotRegex(rest, r"jpeg_dec_(open|close|process|parse_header)\(")
         self.assertIn("xSemaphoreCreateMutexStatic", c)         # made before any task: never two of them
 
@@ -1162,7 +1227,7 @@ class CameraPlayerDecodesStraightTo464(unittest.TestCase):
         self.assertIn("} else if (!have_still()) {", self.cam)
 
     def test_messages_card_gets_its_own_size(self):
-        job = self.fn(self.watch, "static void camera_job(")
+        job = self.fn(self.watch, "static bool camera_job(")
         self.assertIn("uint16_t *card = px && nav_chat_open() ? watch_camera_still(id) : NULL;", job)
         self.assertNotIn("memcpy(card", job)
 
@@ -1185,10 +1250,12 @@ class CameraClipsReallyPlay(unittest.TestCase):
     def test_awake_again_once_a_frame_is_taken(self):
         # the real camplay_wait_ms, run on the host
         c = ("#include <stdbool.h>\n#include <stdint.h>\n#include <stddef.h>\n"
-             "static struct { bool on; uint16_t *held; int ready; int64_t due; } s;\nstatic int64_t t;\n"
+             "static struct { bool on, raw, still, worker; uint16_t *held; int ready; int64_t due; } s;\nstatic int64_t t;\n"
+             "static void *s_player;\n"
              "static int64_t now_ms(void) { return t; }\nstatic void lock(void) {}\nstatic void unlock(void) {}\n"
              + self.fn("int camplay_wait_ms(void)") +
-             "int ask(int on, int ready, int due) { t = 1000; s.on = on; s.ready = ready; s.due = 1000 + due; return camplay_wait_ms(); }\n")
+             "int ask(int on, int ready, int due) { t = 1000; s.on = on; s.ready = ready; s.due = 1000 + due; return camplay_wait_ms(); }\n"
+             "int player(int on) { s_player = &t; int ms = ask(on, -1, -90); s_player = 0; return ms; }\n")
         with tempfile.TemporaryDirectory() as d:
             src, so = pathlib.Path(d) / "w.c", pathlib.Path(d) / "w.so"
             src.write_text(c)
@@ -1200,9 +1267,16 @@ class CameraClipsReallyPlay(unittest.TestCase):
             self.assertGreaterEqual(ask(1, -1, -90), 10)  # never a spin: the rest of that core gets its turn
             self.assertEqual(ask(1, -1, 40), 40)
             self.assertEqual(ask(0, -1, -90), 500)       # no clip: as lazy as before
+            # 22 Dec: card frames are the clip player's (core 1); the worker isn't woken every 10 ms for them
+            self.assertEqual(ctypes.CDLL(str(so)).player(1), 500)
 
     def test_a_decoded_frame_goes_straight_to_the_screen(self):
-        f = self.fn("void camplay_fetch(void)")
+        # both fetchers (the worker's and the clip player's) end a frame in frame_done
+        self.assertIn("frame_done(k, px, gen, i, got, want, fside, raw, from_card, behind, still, t0, dec, id);\n}",
+                      self.fn("void camplay_fetch(void)"))
+        self.assertIn("frame_done(k, px, gen, i, got, want, fside, false, true, behind, false, t0, dec, id);",
+                      self.fn("static int player_step(void)"))
+        f = self.fn("static void frame_done(")
         self.assertTrue(f.rstrip().endswith("if (got == want && fside == CAM_ALERT_PX) camplay_tick();\n}"), f[-200:])
 
     def test_plays_while_it_downloads(self):
@@ -1234,7 +1308,7 @@ class CameraClipsSavedAhead(unittest.TestCase):
         return f[:f.index("\n}\n") + 3]
 
     def test_saved_on_arrival(self):
-        job = self.fn(self.watch, "static void camera_job(")
+        job = self.fn(self.watch, "static bool camera_job(")
         self.assertIn("if (px) camplay_cache(id);", job)
         for route in ("case J_CAMERA:", "case J_CAMNEW:"):
             self.assertIn("camera_job(j.id, buf, WBUF);", self.watch[self.watch.index(route):][:220])
@@ -1346,8 +1420,9 @@ class LiveAlertReplaysSmooth(unittest.TestCase):
         play = (FW / "camplay.c").read_text()
         f = play[play.index("static bool replay_due(void)"):]
         f = f[:f.index("\n}\n") + 3]
-        fetch = play[play.index("void camplay_fetch(void)"):]
+        fetch = play[play.index("static void frame_done("):]
         fetch = fetch[:fetch.index("\n}\n")]
+        fetch += play[play.index("void camplay_fetch(void)"):play.index("void camplay_tick(void)")]
         # both ends of a pass: past the last frame (the first time round), and at the known last frame (after it)
         first = "if (!replay_due() && s.loops && --s.loops == 0) s.on = false;"
         known = "if (s.next == 0 && !replay_due() && s.loops && --s.loops == 0) s.on = false;"

@@ -19,6 +19,7 @@ import urllib.request
 from pathlib import Path
 
 LOCATION_FILE = Path.home() / ".config" / "puffs" / "weather.json"
+CONFIG_FILE = Path.home() / ".config" / "puffs" / "config.json"   # home_coords: the one home
 ENDPOINT = "https://api.open-meteo.com/v1/forecast"
 GEOCODE = "https://geocoding-api.open-meteo.com/v1/search"   # the same provider, no key
 
@@ -47,12 +48,31 @@ HOME_KIND = {"moon": "sun", "partly": "cloud", "partly_night": "cloud", "wind": 
              "drizzle": "rain", "heavy_rain": "rain", "sleet": "rain"}
 
 
+def home_coords(path: Path | None = None) -> tuple[float, float] | None:
+    """config.json's home_coords [lat, lon]: the one home every feature uses (owner, 22 Dec 3:38 PM: hard-coded
+    to home until Puffs can go other places). None when unset. Never logged."""
+    try:
+        c = json.loads((path or CONFIG_FILE).read_text()).get("home_coords")
+        lat, lon = float(c[0]), float(c[1])
+        return (lat, lon) if -90 <= lat <= 90 and -180 <= lon <= 180 and (lat or lon) else None
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return None
+
+
 def location() -> dict | None:
+    """Home for the forecast, two decimals: config.json's home_coords when set (weather.json then only names the
+    city and time zone), else weather.json's own coordinates."""
     try:
         loc = json.loads(LOCATION_FILE.read_text())
-        return {"city": str(loc.get("city", "")), "lat": round(float(loc["lat"]), 2),
-                "lon": round(float(loc["lon"]), 2), "timezone": str(loc.get("timezone", "auto"))}
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError):
+        loc = {}
+    loc = loc if isinstance(loc, dict) else {}
+    home = home_coords()
+    try:
+        lat, lon = home if home else (float(loc["lat"]), float(loc["lon"]))
+        return {"city": str(loc.get("city", "") or ("Home" if home else "")), "lat": round(lat, 2),
+                "lon": round(lon, 2), "timezone": str(loc.get("timezone", "auto"))}
+    except (ValueError, KeyError, TypeError):
         return None
 
 

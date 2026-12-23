@@ -56,3 +56,9 @@ bool ui_micro_todo_done(lv_obj_t *label);
 // Selection, at most one per 150 ms, never under a finger, and only from the screen that's showing
 // (chat_text: the chat's words; false: home's)
 void ui_micro_text_tick(bool chat_text);
+// The one text tick for every bubble, yours and Puffs', live or Mac (owner, 21 Dec 2:09 PM: "anytime text is shown,
+// there's just a vibrate"): call it with a bubble's whole text each time it changes; it ticks when it holds more words
+// than *seen did (ui_text_words, host-tested), at most one every TEXT_GAP_MS, the rest let go, never queued
+void ui_micro_text_shown(const char *text, int *seen, bool chat_text);
+int ui_text_words(const char *text);
+void ui_micro_text_stats(unsigned *ticks, unsigned *skipped);   // since the last call; zeroes them

@@ -1,6 +1,8 @@
 #pragma once
 #include "lvgl.h"
 
-// The weather card for the chat, from the Mac's JSON (see weather_card.c).
-// Returns NULL when the JSON can't be read.
-lv_obj_t *weather_card_create(lv_obj_t *parent, const char *json);
+// The weather card for the chat, from the Mac's JSON (see weather_card.c): a message bubble MEDIA_BUBBLE_W wide with
+// corners of radius (a text bubble's, nav.c s_bubble_r). Returns NULL when the JSON can't be read.
+lv_obj_t *weather_card_create(lv_obj_t *parent, const char *json, int radius);
+#define WEATHER_CARD_TINT   0x1C1C1E   // frosted: the voice strip's smoky glass (voicechat.c VC_CAP_TINT)
+#define WEATHER_CARD_TINT_A 165        // ~65%: white words 8:1 or more over Messages' gradient

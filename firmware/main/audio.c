@@ -16,12 +16,15 @@
 #include "freertos/message_buffer.h"
 #include "esp_heap_caps.h"
 #include "use_log.h"
+#include "iram_logic.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_codec_dev.h"
 #include "driver/gpio.h"
 #include "bsp/esp-bsp.h"
 #include "app.h"
+#include "pwrsleep.h"
 #include "storage.h"
 #include "wav.h"
 #if CONFIG_PUFFS_TALK_OVER || CONFIG_PUFFS_LIVE_VOICE
@@ -117,6 +120,7 @@ static volatile int s_mic_open_ms;
 static TaskHandle_t s_capture_th;
 static esp_codec_dev_sample_info_t s_fs;
 static void mic_poke(void) { if (s_capture_th) xTaskNotifyGive(s_capture_th); }
+void audio_poke(void) { mic_poke(); }
 void audio_mic_hold(int who, bool on)
 {
     int old = on ? atomic_fetch_or(&s_mic_holds, who) : atomic_fetch_and(&s_mic_holds, ~who);
@@ -570,6 +574,16 @@ void audio_speaker_on(bool on)
     if (!on) s_spk_sample = false;
     spk_mute(!on);
 }
+// The level changed while the voice holds the speaker (Messages' buttons, hw_volume.c): the codec takes it now,
+// not at the next answer. A live call's sound and an answer both play through audio_play, so both follow. Idle, the
+// next sound sets it as ever (audio_speaker_on, the chime task); a closed codec is left closed.
+void audio_volume_apply(void)
+{
+    if (!s_spk || !s_codec_mux || audio_incognito()) return;
+    xSemaphoreTake(s_codec_mux, portMAX_DELAY);
+    if (s_codec_on && s_spk_held) esp_codec_dev_set_out_vol(s_spk, audio_volume());
+    xSemaphoreGive(s_codec_mux);
+}
 #if CONFIG_PUFFS_LIVE_VOICE
 void audio_live(void (*mic)(const int16_t *mono, size_t n))
 {
@@ -663,14 +677,15 @@ void audio_play(const int16_t *samples, size_t n)
 {
     if (!s_spk || audio_incognito()) return;
     if (audio_volume() != s_lc_vol) loudness_setup(audio_volume());
-    // The codec runs 2-channel; duplicate mono into both.
-    static int16_t st[512 * 2];
+    // The codec runs 2-channel; duplicate mono into both. PSRAM (3 KB with m below, 22 Dec): the I2S driver copies
+    // them into its own DMA buffers, so they needn't be internal
+    static EXT_RAM_BSS_ATTR int16_t st[512 * 2];
     while (n) {
         size_t k = n > 512 ? 512 : n;
         for (size_t i = 0; i < k; i++) st[2 * i] = st[2 * i + 1] = voice_gain(loudness(samples[i]));
 #if CONFIG_PUFFS_TALK_OVER || CONFIG_PUFFS_LIVE_VOICE
         {
-            static int16_t m[512];   // one caller (the reply's voice), off its stack
+            static EXT_RAM_BSS_ATTR int16_t m[512];   // one caller (the reply's voice), off its stack
             for (size_t i = 0; i < k; i++) m[i] = st[2 * i];
             ref_push(m, k);
         }
@@ -1271,7 +1286,7 @@ static void capture_task(void *arg)
                 atomic_store(&s_voice_run_ms, 0);
                 ESP_LOGI(TAG, "mic: off (nothing listening)");
             }
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(pwrsleep_light_on() ? 1000 : 50));   // leaving the light dot pokes it
             continue;
         }
         if (!s_mic_is_open) {
@@ -1456,11 +1471,33 @@ static void capture_task(void *arg)
 
 // -------------------------------------------------------------- writer task
 
+// The recording's stdio buffer, only while a file is open (22 Dec: it held 8 KB of internal RAM from boot on, through
+// every call and drawing). Internal while IRAM_FILEBUF_FLOOR stays free after it, else PSRAM (the card then takes it a
+// sector at a time: slower, plenty for 32 KB/s of sound)
+static atomic_uint s_filebuf_in;   // bytes of internal RAM it holds now
+static char *filebuf_take(void)
+{
+    char *b = NULL;
+    if (iram_room(heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                  FILE_BUF_BYTES, IRAM_FILEBUF_FLOOR))
+        b = heap_caps_malloc(FILE_BUF_BYTES, MALLOC_CAP_INTERNAL);
+    if (b) atomic_store(&s_filebuf_in, FILE_BUF_BYTES);
+    else b = heap_caps_malloc(FILE_BUF_BYTES, MALLOC_CAP_SPIRAM);
+    return b;
+}
+static void filebuf_give(char **b)
+{
+    heap_caps_free(*b);
+    *b = NULL;
+    atomic_store(&s_filebuf_in, 0);
+}
+unsigned audio_filebuf_internal(void) { return atomic_load(&s_filebuf_in); }
+
 static void writer_task(void *arg)
 {
     uint8_t *rx = heap_caps_malloc(sizeof(msg_hdr_t) + MSG_MAX_PAYLOAD, MALLOC_CAP_SPIRAM);
-    char *filebuf = heap_caps_malloc(FILE_BUF_BYTES, MALLOC_CAP_INTERNAL);
-    assert(rx && filebuf);
+    char *filebuf = NULL;   // taken at MSG_OPEN, given back at MSG_CLOSE
+    assert(rx);
 
     FILE *f = NULL;
     bool failed = false;
@@ -1483,7 +1520,8 @@ static void writer_task(void *arg)
             failed = (f == NULL);
             written = 0;
             if (f) {
-                setvbuf(f, filebuf, _IOFBF, FILE_BUF_BYTES);
+                if (!filebuf) filebuf = filebuf_take();
+                if (filebuf) setvbuf(f, filebuf, _IOFBF, FILE_BUF_BYTES);   // none: stdio's own small one
                 wav_write_header(f, SAMPLE_RATE, 1, 0);
             } else {
                 storage_event("recording: can't create %s (errno %d), card %s, %llu MB free", part, errno,
@@ -1508,6 +1546,7 @@ static void writer_task(void *arg)
                 wav_finalize(f, SAMPLE_RATE, 1, written);
                 if (fclose(f) != 0) { failed = true; storage_event("recording: close failed (errno %d)", errno); }
                 f = NULL;
+                filebuf_give(&filebuf);   // flushed and closed: the buffer goes back
                 if (!failed && rename(part, path) != 0) {
                     int err = errno;
                     // a recording from the same second already has this name (several

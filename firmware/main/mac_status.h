@@ -16,6 +16,7 @@ int mac_status_checks(void);   // check-ins answered since boot (a waiting build
 void mac_status_poll_soon(void);   // check in as soon as Wi-Fi is up (a Bluetooth nudge, main.c)
 // The bridge hasn't answered /status 3 times in a row (Wi-Fi up): the Mac is asleep, closed or off.
 bool mac_known_offline(void);
+void mac_call_unreached(void);   // live.c: a call's Mac didn't answer; known offline until /status answers
 // One quick GET /status now: true if the bridge answers within timeout_ms.
 bool mac_probe(int timeout_ms);
 // Name of the first running job, for the status line. Empty if none.

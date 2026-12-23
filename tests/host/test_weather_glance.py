@@ -26,8 +26,8 @@ class WeatherGlance(unittest.TestCase):
         self.assertIn('"daily": days[:3]', FC)     # the Mac sends only what shows
         self.assertNotIn('"hourly": hours', FC)
 
-    def test_panel_opaque(self):
-        self.assertIn("lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);", W)
+    def test_no_panel(self):   # frosted (22 Dec 9:03 AM): the days sit under a thin line on the card's glass
+        self.assertNotIn("lv_obj_set_style_bg_opa(p,", W)
         self.assertNotIn("bg_opa(p, 46", W)
 
     def test_fits_round_glass(self):
@@ -44,9 +44,9 @@ class WeatherGlance(unittest.TestCase):
         self.assertLessEqual(W.count("plain(") + W.count("text(") + W.count("icon("), 40)
 
     def test_kept(self):
-        self.assertIn("#define CARD_W      466", W)
+        self.assertIn("#define CARD_W      MEDIA_BUBBLE_W", W)   # a message bubble now (22 Dec): test_media_bubble
         self.assertIn("inter_regular_80_num", W)
-        self.assertIn("C_LOW", W)                  # lows dimmed, highs white
+        self.assertIn("text(t, &inter_regular_22, true, v);", W)   # lows dimmed (78%), highs white
 
 
 if __name__ == "__main__":

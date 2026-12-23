@@ -84,7 +84,7 @@ class MessagesSpeed(unittest.TestCase):
     def test_bands_remembered(self):
         self.assertIn("b->col[0] == tl && b->col[1] == tr && b->col[2] == bot) return true;", BD)
         self.assertIn("b->col[0] = tl; b->col[1] = tr; b->col[2] = bot;", BD)
-        self.assertIn("col_near(tl, s_chat_col[0])", NAV)
+        self.assertIn("ui_backdrop_set(&s_chat_bd, PUFFS_PURPLE_TL, PUFFS_PURPLE_TR, PUFFS_PURPLE_B, CHAT_BACK_FLOOR)", NAV)   # one purple: always remembered
 
     def test_sheet_line_splits_the_gesture(self):
         self.assertIn("settle %.1f fps, first %d ms, %d rows)", NAV)

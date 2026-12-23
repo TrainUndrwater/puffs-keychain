@@ -80,3 +80,7 @@ int music_pos_to_vol_cap(int pos, int cap);
 int music_vol_to_pos_cap(int vol, int cap);
 // the chat card's progress line: pos of dur (ms) on a w px track, 0..w
 int music_progress_px(long long pos_ms, long long dur_ms, int w);
+// what was said ("the dance party playlist", "living room") against a name: how many of its words the name has,
+// 0..100, 101 when it is the name exactly. Filler ("the", "playlist") doesn't count unless it is all there is
+#define MUSIC_MATCH_OK 60
+int music_match(const char *said, const char *name);

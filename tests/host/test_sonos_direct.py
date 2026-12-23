@@ -449,11 +449,11 @@ class VolumeCap(unittest.TestCase):
 
     def test_clamp(self):
         c = self.L.sp_vol_clamp
-        self.assertEqual([c(v, 0) for v in (-5, 0, 12, 25, 30, 100)], [0, 0, 12, 25, 25, 25])
+        self.assertEqual([c(v, 0) for v in (-5, 0, 12, 25, 30, 50, 100)], [0, 0, 12, 25, 30, 35, 35])   # 35% (owner, 22 Dec 6:45 PM): the Mac-off path's "50" sends 35
         self.assertEqual(c(30, 18), 18)                # the bridge's cap: lower
-        self.assertEqual(c(30, 60), 25)                # never higher
-        self.assertEqual(self.L.sp_vol_cap(0), 25)
-        self.assertIn("#define SONOS_VOL_MAX 25", (FW / "sonos_parse.h").read_text())
+        self.assertEqual(c(50, 60), 35)                # never higher
+        self.assertEqual(self.L.sp_vol_cap(0), 35)
+        self.assertIn("#define SONOS_VOL_MAX 35", (FW / "sonos_parse.h").read_text())
 
     def test_every_speaker_call_clamps(self):
         d = (FW / "sonos_direct.c").read_text()
@@ -480,6 +480,7 @@ class VolumeCap(unittest.TestCase):
         self.assertEqual(g(60, 25), 100)                                    # above the cap: the fill full
         self.assertEqual([f(p, 100) for p in (0, 50, 100)], [0, 20, 100])  # the old curve, unchanged
         self.assertEqual(self.L.music_pos_to_vol(50), 20)
+        self.assertEqual(f(100, self.L.sp_vol_cap(0)), 35)                  # the slider's full travel: 35%
 
     def test_above_the_cap_is_shown_not_changed(self):
         m = (FW / "music.c").read_text()

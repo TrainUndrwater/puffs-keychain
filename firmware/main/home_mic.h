@@ -15,4 +15,5 @@
 #define HOME_MUSIC_CY HOME_MIC_CY
 
 void home_mic_talk_pressed(void);   // main task: a talk press; the music icon goes this frame
-void home_mic_tick(void);   // ~10x a second, display lock held (watch_tick): built once, shown or hidden
+void home_mic_tick(void);
+void home_mic_hide_now(void);   // display lock held: an app or a sheet is coming up (nav.c), gone this frame   // ~10x a second, display lock held (watch_tick): built once, shown or hidden

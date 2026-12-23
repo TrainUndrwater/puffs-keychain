@@ -227,6 +227,50 @@ def report(seen, order, brief=False, last=None):
     return "\n".join(([ "real-use fps changes:"] + rows if rows else []) + [head] + body)
 
 
+OPENAI_NET_MS = 1000
+
+
+def openai_report(calls=(), asks=(), brief=False):
+    """OpenAI's own numbers for each request, in calls (live-calls.jsonl) and outside them (openai-requests.jsonl):
+    what it refused, limits nearly used up, and time lost on the network rather than at OpenAI."""
+    rows, events = [], []
+    for ln in calls:
+        try:
+            c = json.loads(ln)
+            at = c["at"][5:16]
+            rows += [(at, r) for r in (c.get("requests") or []) + [r for k in c.get("lookups") or [] for r in k.get("requests") or []]]
+            events += [(at, e) for e in c.get("error_events") or []]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    for ln in asks:
+        try:
+            r = json.loads(ln)
+            rows.append((r["at"][5:16], {"for": r.get("model") or "ask", **r}))
+        except (ValueError, KeyError, TypeError):
+            continue
+    if not rows and not events:
+        return "OpenAI requests: none in the log yet"
+    odd = [f"{at} error in the call: {e.get('code') or e.get('type') or 'error'}" for at, e in events]
+    for at, r in rows:
+        why, lim = [], r.get("limits") or {}
+        if r.get("status") == 429:
+            why.append("over the rate limit (429)")
+        if r.get("error"):
+            why.append(f"error {r['error']}")
+        for k, left in lim.items():
+            most = lim.get(k.replace("remaining_", "limit_", 1))
+            if k.startswith("remaining_") and isinstance(left, int) and isinstance(most, int) and left * 10 < most:
+                why.append(f"{k[10:]} nearly used up, {left} of {most} left")
+        if isinstance(r.get("openai_ms"), (int, float)) and (r.get("ms") or 0) - r["openai_ms"] > OPENAI_NET_MS:
+            why.append(f"{r['ms'] - r['openai_ms']} ms on the network")
+        if why:
+            odd.append(f"{at} {r.get('for')}: {', '.join(why)} ({r.get('req') or 'no id'})")
+    own = [r["openai_ms"] for _, r in rows if isinstance(r.get("openai_ms"), (int, float))]
+    s = [f"OpenAI requests: {'CHECK' if odd else 'fine'}: {len(rows)}, {len(odd)} to look at"
+         + (f", OpenAI's own time {statistics.median(own):.0f} ms typical, {max(own):.0f} worst" if own else "")]
+    return "\n".join(s + [f"  {o}" for o in odd[-(3 if brief else 20):]])
+
+
 def main(argv):
     brief = "--brief" in argv
     paths = [Path(a) for a in argv if not a.startswith("--")] or [DEFAULT]
@@ -238,8 +282,10 @@ def main(argv):
     seen, order = parse(lines, last)
     print(report(seen, order, brief=brief, last=last))
     print(buzz_report(lines, brief=brief))
-    mac = DEFAULT.parent / "live-calls.jsonl"
-    print(live_report(lines, brief=brief, records=mac.read_text(errors="replace").splitlines() if mac.exists() else ()))
+    calls, asks = (p.read_text(errors="replace").splitlines() if p.exists() else ()
+                   for p in (DEFAULT.parent / "live-calls.jsonl", DEFAULT.parent / "openai-requests.jsonl"))
+    print(live_report(lines, brief=brief, records=calls))
+    print(openai_report(calls, asks, brief=brief))
     return 0
 
 

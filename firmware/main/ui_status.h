@@ -29,3 +29,6 @@ void ui_status_time(bool shown);   // Voice chat (beta)'s home face has its own 
 void ui_status_pill(bool on);
 void ui_status_home(bool on);   // UI v2 home: the pill bare (no grey) and 5 px higher (owner, 19 Dec 3:57 PM)
 void ui_status_alerts(int n, void (*open)(void));
+// A drawing on its way (owner, 22 Dec 8:29 AM): the pill says "Drawing" with the purple pencil badge and three dots in
+// place of the alerts, then goes back to them
+void ui_status_drawing(bool on);

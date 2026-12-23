@@ -120,7 +120,8 @@ class ExperimentalSection(unittest.TestCase):
         L = self.LAB
         self.assertIn('nav_card(pg, "Experimental", "Named haptics, like iOS", PG_EXP);', L)
         self.assertIn('"PHASE 2"', L)
-        self.assertIn("PG_EXP, PG_PAD, PG_XEDIT, PG_N", L)
+        self.assertIn("PG_EXP, PG_PAD, PG_XEDIT, PG_ADV, PG_N", L)   # Advanced holds it (21 Dec 12:53 PM)
+        self.assertIn("case PG_LIB: case PG_SET: case PG_EXP: return PG_ADV;", L)
         for f in ("case PG_EXP: build_exp(", "case PG_PAD: build_pad(", "case PG_XEDIT: build_xedit("):
             self.assertIn(f, L)
         self.assertIn('"TAP TO FEEL \\xC2\\xB7 HOLD TO EDIT"', L)

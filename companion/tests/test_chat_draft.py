@@ -80,7 +80,7 @@ class InviteWordingTest(unittest.TestCase):
         # 11 Dec 6:15: "if it's a calendar invite, the question should be, should I accept on your behalf?"
         import puffs_watch
         self.assertIn('"Should I accept on your behalf?"', puffs_watch.CLASSIFY)
-        self.assertIn("nothing is sent", puffs_watch.CLASSIFY)
+        self.assertIn("never a draft", puffs_watch.CLASSIFY)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -201,6 +202,11 @@ class FakeHandler(http.server.BaseHTTPRequestHandler):
 class ServerTest(unittest.TestCase):
     def setUp(self):
         self.logs = []
+        # the fake handler's own routes, allowed for these tests (the real list: AllowList below)
+        for name, extra in (("AWAY_GET", ("/empty", "/until-close", "/api/show")), ("AWAY_POST", ("/ask-broken", "/settings", "/status", "/api/show"))):
+            pa = mock.patch.object(puffs_away, name, getattr(puffs_away, name) + extra)
+            pa.start()
+            self.addCleanup(pa.stop)
         self.srv = puffs_away.start({"away_key": KEY, "away_port": 0}, FakeHandler, log=self.logs.append)
         self.port = self.srv.server_address[1]
         puffs_away.time.sleep(1.1)   # signatures must be newer than the start
@@ -296,6 +302,33 @@ class ServerTest(unittest.TestCase):
                 s.close()
         puffs_away.time.sleep(0.3)
         self.assertEqual(self.ask("GET", "/status")[0], 200)
+
+
+class AllowList(unittest.TestCase):
+    """Review, 22 Dec: the away port serves only its allow list; every other bridge route is 404 there."""
+    def test_matches_the_bridge_lists(self):
+        import puffs_bridge as b
+        for t in b.MUSIC_GET + b.CAMERA_GET:
+            self.assertIn(t, puffs_away.AWAY_GET)
+        for t in b.MUSIC_POST + b.CAMERA_POST:
+            self.assertIn(t, puffs_away.AWAY_POST)
+
+    def test_mac_only_routes_refused(self):
+        for m, p in (("GET", "/ble/next"), ("POST", "/api/screen-pass"), ("GET", "/health"), ("POST", "/task"),
+                     ("GET", "/live/kit"), ("GET", "/camera/kit"), ("GET", "/api/ota-relay"), ("POST", "/api/ota-relay"),
+                     ("GET", "/ota/image"), ("POST", "/ota/report"), ("GET", "/test/heard"), ("POST", "/test/mock"),
+                     ("GET", "/batlog"), ("POST", "/watch/../task"), ("GET", "/anything-new")):
+            self.assertFalse(puffs_away.away_allowed(m, p), (m, p))
+
+    def test_every_other_bridge_route_refused(self):
+        import re
+        src = (Path(puffs_away.__file__).parent / "puffs_bridge.py").read_text()
+        routes = set(re.findall(r'"(/[a-z][a-z0-9_/.-]*)"', src))
+        allowed = set(puffs_away.AWAY_GET) | set(puffs_away.AWAY_POST)
+        for r in routes - allowed:
+            if r.startswith("/watch/"):
+                continue   # POSTs under /watch/ are the keychain's alert buttons
+            self.assertFalse(puffs_away.away_allowed("GET", r) or puffs_away.away_allowed("POST", r), r)
 
 
 class HomeLinkTest(unittest.TestCase):
@@ -403,6 +436,15 @@ class KeychainCodeTest(unittest.TestCase):
 
     def run_c(self, *args):
         return subprocess.run([self.exe, *args], capture_output=True, text=True).stdout.split()
+
+    def test_rekey_handover_matches(self):   # the link password swap (22 Dec): Mac masks, keychain unmasks
+        cur, new = puffs_away.home_key("0123456789abcdefXYZ"), puffs_away.home_key("a-new-token-0123456789")
+        nonce = "0f" * 16
+        masked = puffs_away.rekey_mask(cur, nonce, new)
+        self.assertNotEqual(masked, new)
+        self.assertEqual(self.run_c("rekey", cur, nonce, masked), [new])
+        self.assertNotEqual(self.run_c("rekey", cur, "1f" * 16, masked), [new])   # another nonce: another pad
+        self.assertEqual(self.run_c("rekey", cur, nonce, masked[:-2]), ["FAIL"])
 
     def test_home_key_matches(self):
         tok = "0123456789abcdefXYZ"

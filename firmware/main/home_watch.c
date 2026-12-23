@@ -143,8 +143,8 @@ static bool s_released;   // the camera player covers everything: no backdrop, n
 EXT_RAM_BSS_ATTR static char s_bd_rel_pal[40];            // whose backdrop the camera player let go (made again with the same colours)
 static volatile int64_t s_bd_fail_at;
 
-// The pal's own gradient (owner, 18 Dec 9:01 PM: "Make darker. 4 gradient of the avatar"): the three
-// colours Pals home's sheets and the alert stack take from the pal (avatar_pal_colours), laid out as
+// The pal's own gradient (owner, 18 Dec 9:01 PM: "Make darker. 4 gradient of the avatar"): three
+// colours taken from the pal (avatar_pal_colours; Messages and Alerts use a fixed purple since 22 Dec), laid out as
 // ui_backdrop lays them: the top-left colour across to the top-right one, the bottom colour rising
 // from UI_BD_GLOW_Y. Taken in the tick (the display lock), handed to the task.
 #define BD_GLOW_Y 184                     // ui_backdrop's UI_BD_GLOW_Y

@@ -120,7 +120,7 @@ float vc_strip_frac(const vc_strip_t *s, int64_t now_ms)
 float vc_level_from_dbfs(float db) { return clampf((db + 60.0f) / 18.0f, 0, 1); }
 
 // hist[i] sits at X0 + (i - 1) * pitch, plus one pitch that shrinks to nothing until the next push:
-// the newest (i = 28) slides in from just right of VC_RIGHT, the oldest slides out at the left
+// the newest (i = VC_HIST - 1) slides in from just right of VC_RIGHT, the oldest slides out at the left
 float vc_pill_x(int i, float frac) { return VC_X0 + (i - 1) * VC_PITCH + (1.0f - frac) * VC_PITCH; }
 bool vc_pill_shown(float x) { return x >= VC_X0 - 6 && x <= VC_RIGHT + 6; }
 float vc_pill_h(float level01, float w, float maxh) { return w + maxh * clampf(level01, 0, 1); }
@@ -139,20 +139,20 @@ float vc_ease(float t)
 void vc_fold_at(float e, float bx, float by, vc_fold_t *f)
 {
     e = clampf(e, 0, 1);
-    const float sx = VC_X0 + (VC_PILLS - 1) * VC_PITCH / 2.0f, sy = VC_Y;   // the strip's middle
+    const float sx = VC_RIGHT - (VC_WAVE_PILLS - 1) * VC_PITCH / 2.0f, sy = VC_Y;   // the 24 newest pills' middle: 233
     f->cx = sx + (bx - sx) * e;
     f->cy = sy + (by - sy) * e;
     f->pitch = VC_PITCH + (VC_FOLD_PITCH - VC_PITCH) * e;
     f->pill_w = VC_PILL_W + (VC_FOLD_PILL_W - VC_PILL_W) * e;
     f->maxh = VC_PILL_MAXH + (VC_FOLD_MAXH - VC_PILL_MAXH) * e;
-    f->box_w = (VC_PILLS - 1) * f->pitch + f->pill_w + 2 * VC_BUB_PAD_X;   // 284 -> 174
+    f->box_w = (VC_WAVE_PILLS - 1) * f->pitch + f->pill_w + 2 * VC_BUB_PAD_X;   // 247 -> 154
     f->box_h = VC_BUB_H;
     f->box_a = e;   // the bubble grows in around the pills
 }
 
-void vc_wave_from_strip(const vc_strip_t *s, uint8_t out[VC_PILLS])
+void vc_wave_from_strip(const vc_strip_t *s, uint8_t out[VC_WAVE_PILLS])
 {
-    memcpy(out, s->hist + (VC_HIST - VC_PILLS), VC_PILLS);
+    memcpy(out, s->hist + (VC_HIST - VC_WAVE_PILLS), VC_WAVE_PILLS);
 }
 
 // ---------------------------------------------------------------- pixels
@@ -247,6 +247,11 @@ bool vc_can_pause(bool on, bool phase_idle, bool talk_busy, bool listen_raw, boo
 {
     if (!on) return phase_idle;
     return phase_idle && !talk_busy && !listen_raw && !handsfree && !pal_talking && pal_settled;
+}
+
+bool vc_pal_live_due(bool rec, bool in_chat, bool have_pal, bool shown, bool covered, bool call, bool drawing)
+{
+    return rec && !in_chat && have_pal && shown && !covered && !(call && drawing);
 }
 
 size_t vc_pack_rows(const uint16_t *px, int w, int h, uint8_t *out)
@@ -457,3 +462,12 @@ uint32_t vc_clock_tint(uint32_t stop, uint32_t pal)
     float r = sr + k * (clampf(pr * g, 0, 255) - sr), gg = sg + k * (clampf(pg * g, 0, 255) - sg), b = sb + k * (clampf(pb * g, 0, 255) - sb);
     return ((uint32_t)(r + 0.5f) << 16) | ((uint32_t)(gg + 0.5f) << 8) | (uint32_t)(b + 0.5f);
 }
+
+bool vc_tap_counts(int x0, int y0, int x1, int y1, int cx, int cy, int half)
+{
+    int dx = x1 - x0, dy = y1 - y0;
+    if (dx * dx + dy * dy >= VC_TAP_SLOP * VC_TAP_SLOP) return false;   // a slide, not a tap
+    return x1 >= cx - half && x1 <= cx + half && y1 >= cy - half && y1 <= cy + half;
+}
+
+bool vc_puffs_speaks(bool playing, float puffs_db) { return playing && puffs_db > VC_PUFFS_AUDIBLE_DB; }

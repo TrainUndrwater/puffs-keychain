@@ -15,4 +15,5 @@ bool vcpal_start(void);                       // the record screen opens: stream
 const lv_image_dsc_t *vcpal_frame(void);      // the tick: a new frame to show, or NULL (lock held)
 void vcpal_stop(void);                        // the record screen closes: logs "vpal: N fps"
 bool vcpal_busy(void);                        // making the cache or streaming
+bool vcpal_streaming(void);                   // streaming, or its task still letting go of its buffers
 void vcpal_release(int timeout_ms);           // sync.c, before pal folders are renamed: the cache maker stops

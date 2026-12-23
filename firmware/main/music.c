@@ -13,6 +13,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -30,7 +32,9 @@
 #include "sync.h"
 #include "talk.h"
 #include "app.h"
+#include "pwrsleep.h"
 #include "sonos_direct.h"
+#include "camplay.h"
 #include "sonos_parse.h"
 #include "storage.h"
 #include "ui_backdrop.h"
@@ -370,7 +374,7 @@ static void parse_recents(const char *buf)
 }
 
 // ------------------------------------------------------------------ worker
-typedef enum { J_STATE, J_RECENTS, J_ACT, J_PLAY, J_ROOM, J_WAKE, J_CARD, J_SVOL } jkind_t;
+typedef enum { J_STATE, J_RECENTS, J_ACT, J_PLAY, J_ROOM, J_WAKE, J_CARD, J_SVOL, J_VOICE } jkind_t;
 typedef struct { jkind_t k; char a[16]; char v[44]; } job_t;
 static QueueHandle_t s_q;
 
@@ -459,6 +463,79 @@ static bool jpg_decode(const uint8_t *in, int len, uint16_t *px, int n)
     return ok && y == n;
 }
 
+// Covers without the Mac (owner, 22 Dec 8:54 AM). Each one that comes is kept on the SD card too, so after a restart, or
+// with the Mac off, it's read from there and asked of nobody. A new song's with the Mac off comes from the speaker's own
+// picture link. COVERS files, by the picture's key: a new one takes an old one's place, nothing to tidy.
+#define COVERS      128
+#define COVER_DIR   STORAGE_ROOT "/puffs/covers"
+#define COVER_MAX   (256 * 1024)
+typedef struct { char mark[4]; uint32_t key; int32_t n, len; } cover_head_t;   // mark "PCV1"
+static void cover_path(char *p, size_t n, uint32_t key, int side) { snprintf(p, n, COVER_DIR "/%u.cov", (unsigned)((key + side) % COVERS)); }
+static void cover_keep(uint32_t key, int n, const uint8_t *jpg, int len)
+{
+    if (!storage_ready()) return;
+    char p[64];
+    cover_path(p, sizeof(p), key, n);
+    mkdir(STORAGE_ROOT "/puffs", 0775);
+    mkdir(COVER_DIR, 0775);
+    cover_head_t h = { { 'P', 'C', 'V', '1' }, key, n, len };
+    FILE *f = fopen(p, "wb");
+    if (!f) return;
+    bool ok = fwrite(&h, sizeof(h), 1, f) == 1 && fwrite(jpg, 1, len, f) == (size_t)len;
+    if (fclose(f) != 0 || !ok) unlink(p);   // half a cover is none
+}
+static uint8_t *cover_kept(uint32_t key, int n, int *len)   // freed by the caller, or NULL
+{
+    char p[64];
+    cover_path(p, sizeof(p), key, n);
+    FILE *f = storage_ready() ? fopen(p, "rb") : NULL;
+    if (!f) return NULL;
+    cover_head_t h;
+    uint8_t *b = NULL;
+    if (fread(&h, sizeof(h), 1, f) == 1 && !memcmp(h.mark, "PCV1", 4) && h.key == key && h.n == n && h.len > 4 && h.len <= COVER_MAX &&
+        (b = heap_caps_malloc(h.len, MALLOC_CAP_SPIRAM)) && fread(b, 1, h.len, f) != (size_t)h.len) {
+        heap_caps_free(b);
+        b = NULL;
+    }
+    fclose(f);
+    if (b) *len = h.len;
+    return b;
+}
+static bool cover_decode(const uint8_t *jpg, int len, uint16_t *px, int n)   // the Mac's own size, or the speaker's bigger one
+{
+    return jpg_decode(jpg, len, px, n) || camplay_decode_scaled(jpg, len, px, n);
+}
+// The speaker's own picture (http://<speaker>:1400/getaa...), whole, as it comes. Never another address: what a song's
+// metadata links to is asked of the Mac alone
+static uint8_t *cover_from_speaker(const char *url, int *len)
+{
+    char ip[16] = "";
+    if (sscanf(url, "http://%15[0-9.]:1400/", ip) != 1 || !sp_is_ip(ip) || strncmp(url + 7 + strlen(ip), ":1400/", 6) || !sd_heap_ok()) return NULL;
+    esp_http_client_config_t cfg = { .url = url, .timeout_ms = 4000, .buffer_size = 2048, .buffer_size_tx = 1024, .disable_auto_redirect = true };
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (!c) return NULL;
+    uint8_t *b = NULL;
+    int n = 0, k = 0;
+    if (esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 && esp_http_client_get_status_code(c) == 200) {
+        int cap = 0;
+        for (;;) {
+            if (n == cap) {
+                uint8_t *g = cap < COVER_MAX ? heap_caps_realloc(b, cap + 64 * 1024, MALLOC_CAP_SPIRAM) : NULL;
+                if (!g) { n = 0; break; }
+                b = g;
+                cap += 64 * 1024;
+            }
+            if ((k = esp_http_client_read(c, (char *)b + n, cap - n)) <= 0) break;
+            n += k;
+        }
+        if (k < 0 || !esp_http_client_is_complete_data_received(c)) n = 0;
+    }
+    esp_http_client_cleanup(c);
+    if (n <= 4) { heap_caps_free(b); return NULL; }
+    *len = n;
+    return b;
+}
+
 // one picture, n x n, into the inbox for the UI: kept from before, else from the bridge (a JPEG, or raw
 // RGB565 from a bridge not restarted since 20 Dec)
 static bool fetch_pic(const char *id, const char *size, int n, bool card)
@@ -470,8 +547,13 @@ static bool fetch_pic(const char *id, const char *size, int n, bool card)
     uint16_t *px = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
     if (!px) { ESP_LOGW(TAG, "picture %.16s at %s: no PSRAM for %d bytes", id, size, bytes); return false; }
     uint8_t *kept = jpg_kept(key, n, &len);
-    bool ok = kept && jpg_decode(kept, len, px, n);
+    bool ok = kept && cover_decode(kept, len, px, n);
     heap_caps_free(kept);
+    if (!ok && (kept = cover_kept(key, n, &len))) {   // from the SD card
+        ok = cover_decode(kept, len, px, n);
+        if (ok && len <= JPG_KEEP / 4) jpg_keep(key, n, kept, len);
+        heap_caps_free(kept);
+    }
     if (!ok) {
         static char path[1300];   // worker task only; PSRAM (extram.lf)
         const char *f = s_jpg_off ? "" : "&f=jpg";
@@ -486,10 +568,16 @@ static bool fetch_pic(const char *id, const char *size, int n, bool card)
         if (got == bytes) { memcpy(px, in, bytes); ok = true; }
         else if (got > 4 && in[0] == 0xFF && in[1] == 0xD8) {
             ok = jpg_decode(in, got, px, n);
+            if (ok) cover_keep(key, n, in, got);
             if (ok) jpg_keep(key, n, in, got);
             else { s_jpg_off = true; ESP_LOGW(TAG, "a cover's JPEG wouldn't decode: raw ones from now on"); }
         }
         heap_caps_free(in);
+        if (!ok && got < 0 && (in = cover_from_speaker(id, &got))) {   // no Mac: the speaker has it, bigger
+            ok = cover_decode(in, got, px, n);
+            if (ok) cover_keep(key, n, in, got);
+            heap_caps_free(in);
+        }
         if (ok) ESP_LOGI(TAG, "picture %.16s at %s: %d bytes in %d ms, shown after %d more", id, size, got,
                          (int)(t1 - t0), (int)(now_ms() - t1));
         else ESP_LOGW(TAG, "picture %.16s at %s: no cover (%d bytes from the Mac)", id, size, got);   // the bridge's "art:" line says why
@@ -646,6 +734,126 @@ static bool direct_state(char *buf)
     return n > 0 && parse_summary(buf);
 }
 
+// ---- asked by voice in a call with the Mac off (owner, 22 Dec 8:54 AM; live_tools.c)
+#define VOICE_WAIT_MS 25000        // the speakers' own time-outs add up to less
+#define VOICE_STEP    6            // louder, quieter: as the Mac's (puffs_sonos.py)
+static struct { char action[12], room[40], query[80], text[600]; int value; unsigned seq; } s_voice;   // s_mu
+static SemaphoreHandle_t s_voice_done;
+
+static void voice_now(char *out, size_t n)   // what's playing, from the last answer
+{
+    const mnow_t *w = &s_d->now;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    bool on = !strcmp(w->state, "playing");
+    if (!*w->title && !on) snprintf(out, n, "Nothing is playing in %s. Volume %d of %d.", w->room, w->volume, VOL_CAP);
+    else snprintf(out, n, "%s in %s: %s%s%s%s%s%s. Volume %d of %d.", on ? "Playing" : "Paused", w->room, *w->title ? w->title : "something",
+                  *w->artist ? " by " : "", w->artist, *w->container ? " (" : "", w->container, *w->container ? ")" : "", w->volume, VOL_CAP);
+    xSemaphoreGive(s_mu);
+}
+static void voice_play(const char *query, bool room_said, char *buf, char *out, size_t n)   // a Recent entry by its name
+{
+    if (!s_rec_json && recents_from_card(buf)) { recents_keep(buf, false); recents_show(buf); }
+    char id[12] = "", title[64] = "", some[260] = "";
+    int best = MUSIC_MATCH_OK - 1;
+    size_t k = 0;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    for (int i = 0; i < s_d->nrec; i++) {   // the newest first: a tie goes to it
+        int m = music_match(query, s_d->rec[i].title);
+        if (m > best) { best = m; snprintf(id, sizeof(id), "%s", s_d->rec[i].id); snprintf(title, sizeof(title), "%s", s_d->rec[i].title); }
+        if (i < 5 && k + 70 < sizeof(some)) k += snprintf(some + k, sizeof(some) - k, "%s%s", k ? "; " : "", s_d->rec[i].title);
+    }
+    xSemaphoreGive(s_mu);
+    if (!*id) {
+        if (*some) snprintf(out, n, "Not played. With the Mac off, only what was played recently can be started, and nothing there matches. Recent: %s.", some);
+        else snprintf(out, n, "Not played. There's no Recent list on Puffs yet; the Mac makes it.");
+        return;
+    }
+    char where[40];
+    snprintf(where, sizeof(where), "%s", sd_room());
+    bool ok = recent_uri(id) && sd_play(s_play_uri, s_play_meta, room_said ? where : s_play_room, room_said ? "" : s_play_group);
+    if (ok) {
+        s_fast_until = now_ms() + FAST_POLL_MS;
+        snprintf(out, n, "Started %s in %s.", title, sd_room());
+    } else snprintf(out, n, "%s didn't start: %s.", title, sd_refused() ? "the speakers refused it" : "the speakers didn't answer");
+}
+static void voice_job(char *buf)
+{
+    static char action[12], said[40], query[80], out[600];   // worker task only; PSRAM (extram.lf)
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    unsigned seq = s_voice.seq;
+    int value = s_voice.value;
+    snprintf(action, sizeof(action), "%s", s_voice.action);
+    snprintf(said, sizeof(said), "%s", s_voice.room);
+    snprintf(query, sizeof(query), "%s", s_voice.query);
+    xSemaphoreGive(s_mu);
+    int64_t t0 = now_ms();
+    if (!sd_ready() || !direct_state(buf)) { snprintf(out, sizeof(out), "The speakers didn't answer. Nothing changed."); goto done; }
+    if (*said) {
+        char names[MAX_ROOMS * 42] = "", pick[40] = "";
+        int best = MUSIC_MATCH_OK - 1;
+        size_t k = 0;
+        xSemaphoreTake(s_mu, portMAX_DELAY);
+        for (int i = 0; i < s_d->nr; i++) {
+            int m = music_match(said, s_d->rooms[i].name);
+            if (m > best || (m == best && *pick && strlen(s_d->rooms[i].name) < strlen(pick))) { best = m; snprintf(pick, sizeof(pick), "%s", s_d->rooms[i].name); }
+            k += snprintf(names + k, sizeof(names) - k, "%s%s", k ? ", " : "", s_d->rooms[i].name);
+        }
+        xSemaphoreGive(s_mu);
+        if (!*pick) { snprintf(out, sizeof(out), "Nothing changed: there's no speaker called %s. The rooms are %s.", said, names); goto done; }
+        if (!sd_select(pick) || !direct_state(buf)) { snprintf(out, sizeof(out), "%s didn't answer. Nothing changed.", pick); goto done; }
+    }
+    if (!strcmp(action, "now")) voice_now(out, sizeof(out));
+    else if (!strcmp(action, "play") && *query) voice_play(query, *said, buf, out, sizeof(out));
+    else if (!strcmp(action, "louder") || !strcmp(action, "quieter") || !strcmp(action, "volume")) {
+        int had = s_d->now.volume, up = !strcmp(action, "louder");
+        int want = strcmp(action, "volume") ? had + (up ? VOICE_STEP : -VOICE_STEP) : value, set = sp_vol_clamp(want, s_vol_cap);
+        char v[8];
+        snprintf(v, sizeof(v), "%d", set);
+        if (up && had >= VOL_CAP) snprintf(out, sizeof(out), "Not changed: %s is already at %d, and %d is as loud as Puffs goes.", sd_room(), had, VOL_CAP);
+        else if (!sd_act("vol", v)) snprintf(out, sizeof(out), "The volume didn't change: the speakers didn't take it.");
+        else snprintf(out, sizeof(out), "%s is at %d now (it was %d)%s.", sd_room(), set, had, want > set ? ", as loud as Puffs goes" : "");
+    } else {
+        static const char *const ACT[][3] = { { "play", "play", "Playing" }, { "pause", "pause", "Paused" },
+                                              { "next", "next", "Skipped to the next one" }, { "previous", "prev", "Went back one" } };
+        int i = 0;
+        while (i < 4 && strcmp(action, ACT[i][0])) i++;
+        if (i == 4) { snprintf(out, sizeof(out), "The speakers can't do that."); goto done; }
+        bool ok = sd_act(ACT[i][1], NULL);
+        if (!ok && !i && sd_nothing_loaded()) snprintf(out, sizeof(out), "Nothing is loaded in %s. Ask what they'd like: anything played recently can be started by name.", sd_room());
+        else if (ok) snprintf(out, sizeof(out), "%s in %s.", ACT[i][2], sd_room());
+        else snprintf(out, sizeof(out), "That didn't work: %s.", sd_refused() ? "the speakers refused it" : "the speakers didn't answer");
+    }
+    direct_state(buf);   // the Music app shows it too
+done:
+    ESP_LOGI(TAG, "by voice: %s in %d ms", action, (int)(now_ms() - t0));
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    bool mine = seq == s_voice.seq;   // (not given up on)
+    if (mine) snprintf(s_voice.text, sizeof(s_voice.text), "%s", out);
+    xSemaphoreGive(s_mu);
+    if (mine) xSemaphoreGive(s_voice_done);
+}
+
+void music_voice(const char *action, const char *room, const char *query, int value, char *text, size_t n)
+{
+    snprintf(text, n, "The speakers didn't answer in time. It may or may not have happened.");
+    if (!s_q || !s_voice_done) { snprintf(text, n, "The speakers can't be reached right now."); return; }
+    xSemaphoreTake(s_voice_done, 0);
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    s_voice.seq++;
+    snprintf(s_voice.action, sizeof(s_voice.action), "%s", action);
+    snprintf(s_voice.room, sizeof(s_voice.room), "%s", room);
+    snprintf(s_voice.query, sizeof(s_voice.query), "%s", query);
+    s_voice.value = value;
+    xSemaphoreGive(s_mu);
+    job_t j = { .k = J_VOICE };
+    if (xQueueSendToFront(s_q, &j, pdMS_TO_TICKS(500)) != pdTRUE) { snprintf(text, n, "The speakers are busy. Try again in a moment."); return; }
+    bool ok = xSemaphoreTake(s_voice_done, pdMS_TO_TICKS(VOICE_WAIT_MS)) == pdTRUE;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    if (ok) snprintf(text, n, "%s", s_voice.text);
+    s_voice.seq++;   // a late answer is nobody's
+    xSemaphoreGive(s_mu);
+}
+
 static void worker(void *arg)
 {
     char *buf = heap_caps_malloc(MBUF, MALLOC_CAP_SPIRAM);
@@ -653,7 +861,7 @@ static void worker(void *arg)
     int64_t next_state = 0;
     bool set_up = false;
     for (;;) {
-        bool got_job = xQueueReceive(s_q, &j, pdMS_TO_TICKS(250)) == pdTRUE;
+        bool got_job = xQueueReceive(s_q, &j, pdMS_TO_TICKS(pwrsleep_light_on() ? 1000 : 250)) == pdTRUE;
         if (!sync_connected()) continue;   // the home Wi-Fi
         if (!set_up && storage_ready()) { sd_setup(); set_up = true; }
         if (!got_job) cc_fetch_due();   // a chat card's cover still to come (Music open or not)
@@ -774,6 +982,10 @@ static void worker(void *arg)
                 n = request(path, HTTP_METHOD_POST, buf, MBUF, 6000);
                 if (n > 0) parse_summary(buf);
                 break;
+            case J_VOICE:
+                voice_job(buf);
+                n = 1;
+                break;
             case J_CARD:   // the chat card's cover: now, and again if that fails
                 cc_want(j.v);
                 cc_fetch_due();
@@ -785,7 +997,7 @@ static void worker(void *arg)
             continue;
         }
         static int64_t next_home;   // on the pal: is Sonos playing? (then home is Now playing)
-        if (!s_open && s_home_idle && now_ms() >= next_home && !talk_busy()) {
+        if (!s_open && s_home_idle && now_ms() >= next_home && !talk_busy() && !pwrsleep_light_on()) {
             next_home = now_ms() + 15000;
             if (!direct_state(buf) && request("/music", HTTP_METHOD_GET, buf, MBUF, 4000) > 0) parse_summary(buf);
             continue;
@@ -2611,6 +2823,7 @@ void music_init(void)
     s_d = heap_caps_calloc(1, sizeof(*s_d), MALLOC_CAP_SPIRAM);
     s_mu = xSemaphoreCreateMutex();
     s_q = xQueueCreate(8, sizeof(job_t));
+    s_voice_done = xSemaphoreCreateBinary();
     if (!s_d || !s_mu || !s_q) { ESP_LOGE(TAG, "no memory: Music is off"); s_d = NULL; return; }
     snprintf(s_d->now.state, sizeof(s_d->now.state), "stopped");
     snprintf(s_d->now.repeat, sizeof(s_d->now.repeat), "off");

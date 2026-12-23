@@ -17,6 +17,7 @@ import puffs_forecast  # noqa: E402
 
 # the tests never ask Open-Meteo: no location file
 puffs_forecast.LOCATION_FILE = Path(tempfile.gettempdir()) / "puffs-test-no-weather.json"
+puffs_forecast.CONFIG_FILE = Path(tempfile.gettempdir()) / "puffs-test-no-config.json"   # no real home_coords in tests
 
 TOKEN = "test-token-1234567890"
 

@@ -13,11 +13,11 @@ int voices_pending(void);             // the voice being picked, -1 if none
 int voices_phase(void);               // 0 nothing, 1 loading its hello, 2 saying it
 const char *voices_failed(void);      // "Couldn't load X" for 2 s after a failed pick, else ""
 
-// Settings > Voice: "Mac + Claude" or "GPT", the one main switch. The Mac holds it (POST /model, "model" in /status)
+// Settings > Voice: "Mac + Anthropic" or "OpenAI" (as the guide says; owner, 21 Dec 12:43 PM), the one main switch. The Mac holds it (POST /model, "model" in /status)
 // and runs everything by it; on GPT the talk button starts a live call (live_chat.h). Each side keeps its own voice
 bool voices_gpt(void);                // what the Mac last said
 void voices_ask_gpt(bool on);         // ask the Mac to change it
-const char *voices_gpt_say(void);     // "Switching to GPT", or why it didn't, else ""
+const char *voices_gpt_say(void);     // "Switching to OpenAI", or why it didn't, else ""
 unsigned voices_gpt_rev(void);        // goes up with any change of these
 void voices_gpt_from_mac(bool on);    // each check-in (mac_status.c)
 void voices_gpt_tick(void);           // the main task: saves it

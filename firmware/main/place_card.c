@@ -1,0 +1,424 @@
+// The place card: see place_card.h; its rules and look in place_logic.h.
+//
+// Memory: the card is a few LVGL objects (LVGL's heap is PSRAM). Its map, when it has one, is the one decoded map: the
+// strip's top r rows RGB565A8 (366 x r x 3, 25 KB at r 23) and the rest RGB565 (366 x (150 - r) x 2, 93 KB), taken only
+// while a card with that map is on screen in Messages and given back when Messages hides (camcards_release). The JPEG
+// (50-70 KB) is read into PSRAM its own size bound and freed straight after the decode. The full screen is the camera
+// player's own buffer (464 px, or 352 px when PSRAM is short), as a drawing's. The task's stack is in PSRAM; nothing
+// here is kept in internal RAM but a few words (the HTTP client's buffers come and go with the fetch, as every bridge
+// ask's do).
+#include "place_card.h"
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "bsp/esp-bsp.h"
+#include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
+#include "freertos/task.h"
+#include "cam_alert.h"
+#include "cam_alert_logic.h"
+#include "camplay.h"
+#include "draw_logic.h"
+#include "nav.h"
+#include "place_logic.h"
+#include "sync.h"
+#include "use_log.h"
+#include "watch.h"
+
+LV_FONT_DECLARE(inter_semibold_24);
+LV_FONT_DECLARE(inter_regular_21);
+LV_FONT_DECLARE(inter_semibold_17);
+
+static const char *TAG = "place";
+_Static_assert(PLACE_MAP_W == MEDIA_BUBBLE_W, "the place card is a media bubble's width");
+#define CARD_W       PLACE_MAP_W
+#define PAD_H        18          // a text bubble's (nav.c CHAT_PAD_H)
+#define PAD_TOP      12
+#define PAD_BOTTOM   14
+#define BADGE        40          // the pin badge, its 3 px rim the bubble's white (the drawing's brush badge is 46 on black)
+#define BADGE_RIM    3
+#define BADGE_IN     12          // its gap to the card's right edge
+#define C_CARD       0xFDFDFD    // a Puffs bubble (nav.c CHAT_C_PAL)
+#define C_INK        0x000000
+#define C_OPEN       0x248A3D    // "Open ..." in green, dark enough on white (5.0:1)
+#define CARDS        12          // as many as Messages keeps answers
+#define LOOK_MS      400
+#define RETRY_MS     15000       // a map that didn't come: not asked again for this long (a 404 never)
+#define FETCH_MS     6000
+
+static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
+
+// ---- the cards on screen (display lock)
+typedef struct {
+    lv_obj_t *card, *top, *body;
+    char id[PLACE_ID_MAX + 1];
+    char title[PLACE_NAME_MAX + PLACE_ADDR_MAX + 8];
+    char addr[PLACE_ADDR_MAX];   // the directions QR's destination (only that)
+} card_t;
+static EXT_RAM_BSS_ATTR card_t s_cards[CARDS];
+static int s_ncards;
+static lv_timer_t *s_look;
+// the one decoded map (display lock): its parts, which card id they are, the radius they were made for
+static uint8_t *s_top, *s_body;
+static char s_pic_id[PLACE_ID_MAX + 1];
+static int s_pic_r;
+static EXT_RAM_BSS_ATTR lv_image_dsc_t s_dsc_top, s_dsc_body;
+
+// ---- the task's jobs (s_mux)
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
+static char s_job_map[PLACE_ID_MAX + 1], s_job_full[PLACE_ID_MAX + 1];
+static EXT_RAM_BSS_ATTR char s_job_title[sizeof(((card_t *)0)->title)];
+static EXT_RAM_BSS_ATTR char s_job_addr[PLACE_ADDR_MAX];
+static char s_fail_id[PLACE_ID_MAX + 1];   // the last map that didn't come, and until when it isn't asked again
+static int64_t s_fail_until;
+static atomic_bool s_task_on;
+
+static card_t *find_card(const lv_obj_t *card)
+{
+    for (int i = 0; i < CARDS; i++) if (s_cards[i].card && s_cards[i].card == card) return &s_cards[i];
+    return NULL;
+}
+
+// display lock held: the strip's pictures off every card, then (free) the pixels given back
+static void unbind_all(bool free_px)
+{
+    for (int i = 0; i < CARDS; i++) {
+        if (s_cards[i].top) lv_image_set_src(s_cards[i].top, NULL);
+        if (s_cards[i].body) lv_image_set_src(s_cards[i].body, NULL);
+    }
+    lv_image_cache_drop(&s_dsc_top);
+    lv_image_cache_drop(&s_dsc_body);
+    if (!free_px) return;
+    heap_caps_free(s_top);
+    heap_caps_free(s_body);
+    s_top = s_body = NULL;
+    s_pic_id[0] = 0;
+}
+static void bind_pic(void)   // display lock held: the decoded map onto the cards with its id
+{
+    if (!s_top || !s_body) return;
+    int r = s_pic_r;
+    s_dsc_top = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8,
+                                              .w = CARD_W, .h = r, .stride = CARD_W * 2 },
+                                  .data_size = place_top_bytes(r), .data = s_top };
+    s_dsc_body = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565,
+                                               .w = CARD_W, .h = PLACE_MAP_H - r, .stride = CARD_W * 2 },
+                                   .data_size = place_body_bytes(r), .data = s_body };
+    for (int i = 0; i < CARDS; i++)
+        if (s_cards[i].card && s_cards[i].top && !strcmp(s_cards[i].id, s_pic_id)) {
+            lv_image_set_src(s_cards[i].top, &s_dsc_top);
+            lv_image_set_src(s_cards[i].body, &s_dsc_body);
+        }
+}
+
+void place_cards_release(void) { unbind_all(true); }
+
+// ---- the task: a card's map, or the full screen
+typedef struct { uint8_t *top, *body; int r; } rows_t;
+static void put_row(void *ctx, int y, const uint16_t *row)
+{
+    rows_t *c = ctx;
+    place_put_row(c->top, c->body, c->r, y, row);
+}
+static void failed(const char *id, int status)
+{
+    portENTER_CRITICAL(&s_mux);
+    strlcpy(s_fail_id, id, sizeof(s_fail_id));
+    s_fail_until = status == 404 ? INT64_MAX : now_ms() + RETRY_MS;   // the bridge doesn't have it: never
+    portEXIT_CRITICAL(&s_mux);
+}
+// its JPEG from the bridge, in PSRAM (free it with heap_caps_free); NULL: none (*status says why, 0: no answer)
+static uint8_t *fetch(const char *id, const char *size, int *n, int *status)
+{
+    *n = 0;
+    *status = 0;
+    if (!sync_connected()) return NULL;   // the Mac's unreachable: no map (the card stays without it)
+    char path[64];
+    snprintf(path, sizeof(path), "/place/map?id=%s&s=%s", id, size);
+    uint8_t *jpg = heap_caps_malloc(PLACE_JPG_MAX, MALLOC_CAP_SPIRAM);
+    if (!jpg) return NULL;
+    *n = watch_bridge_get(path, jpg, PLACE_JPG_MAX, FETCH_MS, status);
+    if (*n <= 4 || jpg[0] != 0xFF || jpg[1] != 0xD8) { heap_caps_free(jpg); *n = 0; return NULL; }
+    uint8_t *fit = heap_caps_realloc(jpg, *n, MALLOC_CAP_SPIRAM);   // its own size while it decodes
+    return fit ? fit : jpg;
+}
+static void card_map(const char *id)
+{
+    int64_t t0 = now_ms();
+    int n = 0, status = 0;
+    uint8_t *jpg = fetch(id, "card", &n, &status);
+    if (!jpg) { failed(id, status); ESP_LOGW(TAG, "%s: no map (%d)", id, status); return; }
+    int64_t t1 = now_ms();
+    int r = nav_chat_bubble_r();
+    rows_t c = { heap_caps_malloc(place_top_bytes(r), MALLOC_CAP_SPIRAM), heap_caps_malloc(place_body_bytes(r), MALLOC_CAP_SPIRAM), r };
+    if (!c.top || !c.body) {   // the map shown before goes first: one at a time
+        heap_caps_free(c.top);
+        heap_caps_free(c.body);
+        bsp_display_lock(-1);
+        unbind_all(true);
+        bsp_display_unlock();
+        c.top = heap_caps_malloc(place_top_bytes(r), MALLOC_CAP_SPIRAM);
+        c.body = heap_caps_malloc(place_body_bytes(r), MALLOC_CAP_SPIRAM);
+    }
+    bool ok = c.top && c.body;
+    if (ok) {
+        place_top_alpha(c.top, r);
+        ok = camplay_decode_rows(jpg, n, PLACE_MAP_W, PLACE_MAP_H, put_row, &c);
+    }
+    heap_caps_free(jpg);   // decoded: the JPEG goes at once
+    if (!ok) {
+        heap_caps_free(c.top);
+        heap_caps_free(c.body);
+        failed(id, 0);
+        use_log("place card: no map (%s, %d KB; PSRAM largest %u KB)", c.top && c.body ? "it didn't decode" : "no room",
+                n / 1024, (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+        return;
+    }
+    bsp_display_lock(-1);
+    unbind_all(true);
+    s_top = c.top;
+    s_body = c.body;
+    s_pic_r = r;
+    strlcpy(s_pic_id, id, sizeof(s_pic_id));
+    bind_pic();
+    bsp_display_unlock();
+    use_log("place card: %d ms, map %d KB (fetched in %d ms; %u KB PSRAM in 2 parts)", (int)(now_ms() - t0), n / 1024,
+            (int)(t1 - t0), (unsigned)((place_top_bytes(r) + place_body_bytes(r)) / 1024));
+}
+// the player's picture: 464 px if it fits by the clip's own rule, else 352 (a drawing's ladder, draw.c full_px)
+static uint16_t *full_px(int *side)
+{
+    size_t free_now = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    int s = camplay_fits(free_now, largest, CAM_ALERT_PX, 1) ? CAM_ALERT_PX : CAM_STILL_PX;
+    uint16_t *px = heap_caps_aligned_alloc(16, (size_t)s * s * 2 + 16, MALLOC_CAP_SPIRAM);
+    *side = px ? s : 0;
+    return px;
+}
+static void full_map(const char *id, const char *title, const char *addr)
+{
+    int64_t t0 = now_ms();
+    cam_alert_make_room(true);   // what the player lets go once it lands goes now (the pal's frames, the cards' pixels)
+    int side = 0;
+    uint16_t *px = full_px(&side);
+    if (!px) {   // the card's map and the media bubbles' pixels too, then once more
+        bsp_display_lock(-1);
+        unbind_all(true);
+        bsp_display_unlock();
+        nav_chat_media_drop_all();
+        px = full_px(&side);
+    }
+    int n = 0, status = 0;
+    uint8_t *jpg = px ? fetch(id, "full", &n, &status) : NULL;
+    bool ok = jpg && camplay_decode_scaled(jpg, n, px, side);
+    heap_caps_free(jpg);
+    if (!ok) {
+        heap_caps_free(px);
+        cam_alert_make_room(false);
+        use_log("place map: not opened (%s)", !px ? "no room" : !n ? "no map from the Mac" : "it didn't decode");
+        return;
+    }
+    cam_alert_place_dest(addr);   // the directions button's destination: the address only (none: no button)
+    cam_alert_picture(id, title, px, side);   // the player's now: a tap or a swipe down closes it
+    use_log("place map: full screen in %d ms, %d KB, %d px", (int)(now_ms() - t0), n / 1024, side);
+}
+static void place_task(void *arg)
+{
+    (void)arg;
+    static EXT_RAM_BSS_ATTR char title[sizeof(s_job_title)];
+    static EXT_RAM_BSS_ATTR char addr[sizeof(s_job_addr)];
+    for (;;) {
+        char map[PLACE_ID_MAX + 1], full[PLACE_ID_MAX + 1];
+        portENTER_CRITICAL(&s_mux);
+        memcpy(map, s_job_map, sizeof(map));
+        memcpy(full, s_job_full, sizeof(full));
+        if (*full) { memcpy(title, s_job_title, sizeof(title)); memcpy(addr, s_job_addr, sizeof(addr)); }
+        s_job_map[0] = s_job_full[0] = 0;
+        portEXIT_CRITICAL(&s_mux);
+        if (*full) full_map(full, title, addr);
+        else if (*map) card_map(map);
+        else break;
+    }
+    atomic_store(&s_task_on, false);
+    vTaskDeleteWithCaps(NULL);
+}
+static void kick(void)   // any task: the task, if it isn't running
+{
+    bool off = false;
+    if (!atomic_compare_exchange_strong(&s_task_on, &off, true)) return;
+    if (xTaskCreatePinnedToCoreWithCaps(place_task, "place", 6144, NULL, DRAW_TASK_PRIO, NULL, DRAW_TASK_CORE, MALLOC_CAP_SPIRAM) != pdPASS) {
+        atomic_store(&s_task_on, false);   // asked again at the next look
+        use_log("place card: no task (PSRAM largest %u KB)", (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    }
+}
+
+// ---- LVGL (display lock held)
+// every LOOK_MS while cards exist: the newest card on screen with a map it hasn't got asks for it (one at a time)
+static void look_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (!nav_chat_open() || cam_alert_showing() || atomic_load(&s_task_on)) return;
+    for (int k = 0; k < CARDS; k++) {
+        int i = (s_ncards - 1 - k + CARDS * 4) % CARDS;   // newest first
+        card_t *c = &s_cards[i];
+        if (!c->card || !c->id[0] || !strcmp(c->id, s_pic_id) || !lv_obj_is_visible(c->card)) continue;
+        bool skip = false;
+        portENTER_CRITICAL(&s_mux);
+        if (!strcmp(c->id, s_fail_id) && now_ms() < s_fail_until) skip = true;
+        else strlcpy(s_job_map, c->id, sizeof(s_job_map));
+        portEXIT_CRITICAL(&s_mux);
+        if (skip) continue;
+        kick();
+        return;
+    }
+}
+static void tap_cb(lv_event_t *e)
+{
+    card_t *c = find_card(lv_event_get_current_target(e));
+    if (!c || !c->id[0] || cam_alert_showing()) return;   // Mac off: no map to open
+    portENTER_CRITICAL(&s_mux);
+    strlcpy(s_job_full, c->id, sizeof(s_job_full));
+    memcpy(s_job_title, c->title, sizeof(s_job_title));
+    memcpy(s_job_addr, c->addr, sizeof(s_job_addr));
+    portEXIT_CRITICAL(&s_mux);
+    kick();
+}
+static void delete_cb(lv_event_t *e)
+{
+    card_t *c = find_card(lv_event_get_current_target(e));
+    if (!c) return;
+    bool held = c->id[0] && !strcmp(c->id, s_pic_id);
+    *c = (card_t){ 0 };
+    bool any = false, same = false;
+    for (int i = 0; i < CARDS; i++) {
+        any |= s_cards[i].card != NULL;
+        same |= s_cards[i].card && !strcmp(s_cards[i].id, s_pic_id);
+    }
+    if (held && !same) unbind_all(true);   // its map is no card's now
+    if (!any && s_look) { lv_timer_delete(s_look); s_look = NULL; }
+}
+
+static lv_obj_t *box(lv_obj_t *parent, int w, int h, int radius, uint32_t color)
+{
+    lv_obj_t *o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(o, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_set_size(o, w, h);
+    lv_obj_set_style_radius(o, radius, 0);
+    lv_obj_set_style_bg_color(o, lv_color_hex(color), 0);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    return o;
+}
+static lv_obj_t *text(lv_obj_t *parent, const lv_font_t *font, uint32_t color, const char *s, int w)
+{
+    lv_obj_t *l = lv_label_create(parent);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    lv_label_set_text(l, s);
+    lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(l, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+    if (w > 0) {
+        lv_obj_set_width(l, w);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+    }
+    return l;
+}
+
+lv_obj_t *place_card_create(lv_obj_t *parent, const char *json, int radius)
+{
+    place_t *p = heap_caps_malloc(sizeof(place_t), MALLOC_CAP_SPIRAM);   // (a few hundred bytes: off the LVGL task's stack)
+    if (!p) return NULL;
+    if (!place_parse(json, p)) { heap_caps_free(p); return NULL; }
+    int r = radius;
+    bool map = p->map[0] != 0;
+    lv_obj_t *card = box(parent, CARD_W, LV_SIZE_CONTENT, r, C_CARD);   // a Puffs bubble: white, its corners
+    lv_obj_add_flag(card, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_obj_t *top = NULL, *body = NULL;
+    if (map) {   // the strip: grey until its picture comes, its top corners the bubble's
+        lv_obj_t *shade = box(card, CARD_W, 2 * r, r, PLACE_C_NOMAP);
+        lv_obj_t *rest = box(card, CARD_W, PLACE_MAP_H - r, 0, PLACE_C_NOMAP);
+        lv_obj_set_pos(rest, 0, r);
+        (void)shade;
+        top = lv_image_create(card);
+        body = lv_image_create(card);
+        lv_obj_set_pos(top, 0, 0);
+        lv_obj_set_size(top, CARD_W, r);
+        lv_obj_set_pos(body, 0, r);
+        lv_obj_set_size(body, CARD_W, PLACE_MAP_H - r);
+        lv_obj_remove_flag(top, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_flag(body, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(top, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+        lv_obj_add_flag(body, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+    }
+    // the words: name, "address · drive", hours, chips
+    lv_obj_t *col = lv_obj_create(card);
+    lv_obj_remove_style_all(col);
+    lv_obj_remove_flag(col, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(col, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_set_size(col, CARD_W, LV_SIZE_CONTENT);
+    lv_obj_set_pos(col, 0, map ? PLACE_MAP_H : 0);
+    lv_obj_set_style_pad_hor(col, PAD_H, 0);
+    lv_obj_set_style_pad_top(col, PAD_TOP, 0);
+    lv_obj_set_style_pad_bottom(col, PAD_BOTTOM, 0);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 3, 0);
+    const int in = CARD_W - 2 * PAD_H;
+    if (p->name[0]) text(col, &inter_semibold_24, C_INK, p->name, in - (map ? BADGE / 2 + BADGE_IN : 0));   // clear of the badge
+    char line[PLACE_ADDR_MAX + PLACE_SHORT_MAX + 8];
+    place_sub_line(line, sizeof(line), p);
+    if (line[0]) text(col, &inter_regular_21, PLACE_C_SUB, line, in);
+    if (p->hours[0]) text(col, &inter_regular_21, !strncmp(p->hours, "Open", 4) ? C_OPEN : PLACE_C_SUB, p->hours, in);
+    if (p->nchips) {
+        lv_obj_t *row = lv_obj_create(col);
+        lv_obj_remove_style_all(row);
+        lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+        lv_obj_set_size(row, in, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW_WRAP);
+        lv_obj_set_style_pad_column(row, 6, 0);
+        lv_obj_set_style_pad_row(row, 6, 0);
+        lv_obj_set_style_pad_top(row, 5, 0);
+        for (int i = 0; i < p->nchips; i++) {
+            lv_obj_t *chip = box(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT, LV_RADIUS_CIRCLE, PLACE_C_CHIP);
+            lv_obj_set_style_pad_hor(chip, 11, 0);
+            lv_obj_set_style_pad_ver(chip, 4, 0);
+            text(chip, &inter_semibold_17, 0x1C1C1E, p->chips[i], 0);
+        }
+    }
+    if (map) {   // the pin badge over the strip's bottom-right, as the drawing's brush badge (LVGL's own GPS glyph)
+        const int bd = BADGE + 2 * BADGE_RIM;
+        lv_obj_t *badge = box(card, bd, bd, LV_RADIUS_CIRCLE, PLACE_C_BADGE);
+        lv_obj_set_pos(badge, CARD_W - BADGE_IN - bd, PLACE_MAP_H - bd / 2);
+        lv_obj_set_style_border_width(badge, BADGE_RIM, 0);
+        lv_obj_set_style_border_color(badge, lv_color_hex(C_CARD), 0);
+        lv_obj_set_style_border_opa(badge, LV_OPA_COVER, 0);
+        lv_obj_t *g = text(badge, &lv_font_montserrat_22, 0xFFFFFF, LV_SYMBOL_GPS, 0);
+        lv_obj_center(g);
+        // a tap opens the full-screen map
+        lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(card, tap_cb, LV_EVENT_CLICKED, NULL);
+    }
+    // remembered for its map and its tap (the oldest slot goes to a thirteenth card: its map then never comes)
+    card_t *c = &s_cards[s_ncards++ % CARDS];
+    if (c->card) {   // its pictures off it first: they may be the decoded map's, which outlives it
+        if (c->top) lv_image_set_src(c->top, NULL);
+        if (c->body) lv_image_set_src(c->body, NULL);
+        lv_obj_remove_event_cb(c->card, delete_cb);
+    }
+    *c = (card_t){ .card = card, .top = top, .body = body };
+    if (map) strlcpy(c->id, p->map, sizeof(c->id));
+    place_title(c->title, sizeof(c->title), p);
+    strlcpy(c->addr, p->addr, sizeof(c->addr));
+    lv_obj_add_event_cb(card, delete_cb, LV_EVENT_DELETE, NULL);
+    if (map && !strcmp(c->id, s_pic_id)) bind_pic();   // the history rebuilt with its map still decoded
+    if (map && !s_look) s_look = lv_timer_create(look_cb, LOOK_MS, NULL);
+    ESP_LOGI(TAG, "card: %s map, %d chips", map ? "with a" : "no", p->nchips);
+    heap_caps_free(p);
+    return card;
+}

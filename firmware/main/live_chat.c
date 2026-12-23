@@ -14,6 +14,7 @@
 #include "sync.h"
 #include "talk.h"
 #include "ui_micro.h"
+#include "use_log.h"
 #include "voicechat.h"
 #include "voices.h"
 #include "watch.h"
@@ -23,7 +24,8 @@
 #define PLAN_QUIET_MS 1200
 #define PLAN_LATE_MS  6000
 #define TURN_TEXT 1600                 // what a turn keeps for the history; the bubbles show all of it
-static bool s_on, s_opened, s_any, s_wake, s_was_open;
+#define SOLO_LINE "Mac is off: no notes, mail or cameras"   // owner, 21 Dec 6:59 PM: calls go on with the Mac off
+static bool s_on, s_opened, s_any, s_wake, s_was_open, s_solo_said;
 static int64_t s_since, s_word_at, s_prop_at, s_talk_at;   // s_talk_at: the call came up (0: not yet)
 static size_t s_you_from;              // where in s_you the newest message starts
 static char s_prop[24];                // the watch waiting for Cancel / Watch it
@@ -56,6 +58,7 @@ bool live_chat_press(const char *from)
     s_you[0] = s_puffs[0] = 0;
     s_you_from = 0;
     s_talk_at = 0;
+    s_solo_said = false;
     voicechat_live(true);              // the waveform first, and Messages slides up behind it
     nav_chat_live_call(true);
     return true;
@@ -96,6 +99,10 @@ static void extras_in(void)
     if (live_added()) ui_micro_added(233, 196);
     char *card = live_card();
     if (card) { nav_chat_live_card(card); free(card); }
+    char *draft = live_draft();
+    if (draft) { nav_chat_live_draft(draft); free(draft); }
+    char *list = live_text();   // a list for the screen: it stands in for this turn's words (show_text)
+    if (list) { nav_chat_live_text(list); free(list); }
     if (live_proposed(id, sizeof(id), plan, sizeof(plan))) {
         watch_propose_gone();                        // answered, or a newer one
         strlcpy(s_prop, id, sizeof(s_prop));
@@ -122,7 +129,9 @@ static void words_in(void)
         if (!you) s_prop_said = true;
         live_turn_t t = live_turn(&s_turns, you, now_ms());
         if (t == LIVE_TURN_NEW) {      // you again: the answer before this is finished (or you cut in)
-            if (s_puffs[0]) live_note_cut_in();
+            // a cut-in only while Puffs is still heard: a new turn after Puffs finished is just the next turn (21 Dec
+            // 7:04 PM call: 5 counted, OpenAI saw none; every turn after a reply was counted)
+            if (s_puffs[0] && live_speaking()) live_note_cut_in();
             turn_done();
         }
         if (t == LIVE_TURN_NEXT) {     // you paused and went on: a message of its own, the same question to the history
@@ -149,12 +158,15 @@ void live_chat_tick(void)
     else if (s_opened) live_stop();    // Messages put away: the call is over, as an ask would be
     else if (live_busy() && now_ms() - s_since < 3000) nav_chat_live_open();   // (an app was still closing)
     if (!s_talk_at && live_state() == LIVE_LISTENING) s_talk_at = now_ms();
+    if (!s_solo_said && live_solo() && !live_hung()) { s_solo_said = true; nav_chat_live_line(SOLO_LINE); }
     words_in();
     if (live_pause(&s_turns, now_ms())) nav_chat_live_sent();
     extras_in();
     // the wake word misheard something: nobody spoke, so it doesn't stay on the line (a call is paid)
     if (s_wake && !s_any && live_state() == LIVE_LISTENING && now_ms() - s_since > WAKE_ALONE_MS) live_stop();
-    if (live_busy()) return;
+    // hung up: the call ends here (chime, "Call ended") as soon as the speaker is let go, while the line still closes
+    // behind it (owner, 21 Dec 2:11 PM: it went on 1-2 s after stop). A tap meanwhile finds live_busy() and only stops
+    if (live_busy() && !live_hung()) return;
     words_in();
     live_why(s_why, sizeof(s_why));
     bool failed = s_why[0] && !s_any;
@@ -177,6 +189,9 @@ void live_chat_tick(void)
     nav_chat_live_call(false);
     voicechat_live(false);
     s_on = false;
+    unsigned ticks, skipped;
+    ui_micro_text_stats(&ticks, &skipped);   // the text ticks of this call (no words in the log, only counts)
+    use_log("live ticks: %u text ticks, %u let go", ticks, skipped);
     if (s_then_id[0]) nav_chat_tap_inject(s_then_id, s_then_word);
 }
 #endif

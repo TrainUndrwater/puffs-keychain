@@ -29,7 +29,7 @@ class Font28Test(unittest.TestCase):
     def test_drawer_names(self):
         tile = self.nav[self.nav.index("static lv_obj_t *icon_tile("):]
         tile = tile[:tile.index("return t;")]
-        self.assertIn("label(par, APP_LABEL_FONT,", tile)   # not SemiBold 16 any more
+        self.assertIn("label(u, APP_LABEL_FONT,", tile)   # in its unit (22 Dec 8:28 PM)   # not SemiBold 16 any more
         self.assertIn("#define APP_LABEL_FONT (&inter_regular_28)", self.nav)
         tiles = re.findall(r'icon_tile\(TILE_\w+, APPS_COL\((\d)\), APPS_ROW\((\d)\)[^"]+"([^"]+)"\)', self.nav)
         self.assertIn("Settings", [t[2] for t in tiles])   # (Watching, the longest, went 18 Dec 8:14 PM)

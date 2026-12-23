@@ -29,11 +29,11 @@ class DrawerGap(unittest.TestCase):
     icon: icon ends 296, letters 319-339, next row's icon starts 354 (22 px above the
     name, 14 below). Moving the box up 14 px gives 8 and 28."""
     def test_gaps(self):
-        off = int(re.search(r"page_at\(l, cx, cy \+ 50 \+ (\d+) \+ 18\);", NAV).group(1))
-        pitch = int(re.search(r"#define APPS_ROW\(r\)\s+\(APPS_ICON_TOP \+ 50 - APPS_GRID_Y \+ \(r\) \* (\d+)\)", NAV).group(1))
-        icon_end, ink_top, ink_end, next_icon = 296, 319 - (14 - off), 339 - (14 - off), 354 + (pitch - 166)
-        self.assertEqual(ink_top - icon_end - 1, 8)
-        self.assertEqual(next_icon - ink_end - 1, 28)
+        # last night's drawer (owner, 21 Dec 2:14 PM): 100 px icons, the name's box right at the icon's bottom, rows 166
+        # apart (where they really land, measured by LVGL: test_drawer_layout.py)
+        self.assertIn("lv_obj_align(l, LV_ALIGN_TOP_MID, 0, UNIT_ICON_Y + APP_ICON + APP_LABEL_DY - lv_obj_get_height(l) / 2);", NAV)   # in its unit
+        self.assertIn("#define APP_LABEL_DY   18 ", NAV)
+        self.assertIn("#define APPS_ROW(r)  (APPS_ICON_TOP + APP_ICON / 2 - APPS_GRID_Y + (r) * 166)", NAV)
         self.assertIn("LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_EVENT_BUBBLE", NAV)   # the drawer scrolls
 
 
@@ -102,14 +102,15 @@ class Cards(unittest.TestCase):
         # 13 Dec (owner: the gradient library on several surfaces): the pal's colours as opaque
         # bands, not the 434 KB blurred picture read under every frame
         bd = body(WATCH, "static void stack_backdrop(bool on)")
-        self.assertIn("avatar_pal_colours(&tl, &tr, &bot, STACK_BACK_PCT) && ui_backdrop_set(&s_stack_bd, tl, tr, bot, STACK_BACK_FLOOR)", bd)
-        self.assertIn("stack_backdrop_off(false);", bd)
-        self.assertIn("if (!keep) ui_backdrop_free(&s_stack_bd);", body(WATCH, "static void stack_backdrop_off(bool keep)\n{"))   # freed on close (kept a while on home, 20 Dec)
+        # 22 Dec: one purple for every pal, Messages' own bands (made at boot, kept)
+        self.assertIn("ui_backdrop_set(nav_chat_bands(), PUFFS_PURPLE_TL, PUFFS_PURPLE_TR, PUFFS_PURPLE_B, STACK_BACK_FLOOR)", bd)
+        self.assertNotIn("avatar_pal_colours", bd)
+        self.assertIn("stack_backdrop_off();", bd)
+        self.assertNotIn("ui_backdrop_free", body(WATCH, "static void stack_backdrop_off(void)   //"))
         self.assertNotIn("avatar_pal_blur", WATCH)
         lo = body(WATCH, "static void list_open(int page)\n{")
         self.assertLess(lo.index("stack_backdrop(page == 3 || page == 0);"), lo.index("avatar_cover(true);"))
-        self.assertIn("stack_backdrop_off(s_view == W_LIST && s_list_page == 3 && bands_keep());", body(WATCH, "static void close_all(void)\n{"))
-        self.assertIn("#define STACK_BACK_PCT   65", WATCH)
+        self.assertIn("stack_backdrop_off();", body(WATCH, "static void close_all(void)\n{"))
         keep = lambda v, k: (v * 256 * 256 * k) >> 24   # the scale step, as written, for a flat colour v
         self.assertEqual(keep(255, 128), 127)
         self.assertEqual(keep(200, 166), 129)

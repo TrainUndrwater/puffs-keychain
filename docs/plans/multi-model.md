@@ -27,7 +27,7 @@ Every model call goes through `companion/puffs_llm.py`. With GPT chosen, it take
    - First time only: a keychain that already had GPT on sends `use=gpt` once, so the update doesn't switch it off.
    - With GPT on, talk starts a GPT-Live call and everything else goes through `puffs_llm`. With Claude on, talk is recorded and answered as before.
    - "Switch to Claude" works inside a call too (`use_claude`), from the next press.
-   - The names on the keychain: **Mac + Claude** and **GPT** (owner, 21 Dec 11:12 AM).
+   - The names on the keychain: **Mac + Anthropic** and **OpenAI** (owner, 21 Dec 12:43 PM; Mac + Claude and GPT before).
    - What "entirely via the cloud" can't mean yet: with GPT on, the sound, voice and thinking are OpenAI's, but the Mac must still be on. It starts each call and has the notes, mail, cameras and lists. That is by choice: see the last section.
 2. A Mac app that isn't built around one company: keys and limits for both, side by side.
 

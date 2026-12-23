@@ -68,7 +68,8 @@ esp_err_t __wrap_esp_lcd_panel_io_register_event_callbacks(esp_lcd_panel_io_hand
     s_their_cb = cbs->on_color_trans_done;
     mine.on_color_trans_done = sent_cb;
     if (!s_check) {
-        const esp_timer_create_args_t a = { .callback = check_cb, .name = "flushwatch" };
+        const esp_timer_create_args_t a = { .callback = check_cb, .name = "flushwatch",
+                                            .skip_unhandled_events = true }   /* never wakes a sleeping chip */;
         if (esp_timer_create(&a, &s_check) == ESP_OK) esp_timer_start_periodic(s_check, 250000);
     }
     return __real_esp_lcd_panel_io_register_event_callbacks(io, &mine, ctx);

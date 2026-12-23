@@ -1,10 +1,12 @@
 """Tests for puffs_tools and the api brain's tool loop (no network, no Claude)."""
 import json
+import os
 import sys
 import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import puffs_bridge  # noqa: E402
@@ -329,6 +331,51 @@ class NewEmailNoSearch(unittest.TestCase):
     def test_to_description(self):
         d = next(t for t in puffs_tools.TOOL_DEFS if t["name"] == "draft_email")
         self.assertIn("Never search just to fill this", d["input_schema"]["properties"]["to"]["description"])
+
+
+class Contacts(unittest.TestCase):
+    """Read only, through Puffs Contacts (owner's yes, 21 Dec 2:08 PM). Made-up people only."""
+
+    def run_with(self, answer, query="Robin's address"):
+        import puffs_helpers
+        seen = []
+
+        def open_contacts(app, q, out):
+            seen.append(q)
+            Path(out).write_text(answer)
+        with patch.object(puffs_helpers, "open_contacts", open_contacts), \
+                patch.object(puffs_tools, "CONTACTS_APP", Path(__file__)):
+            return puffs_tools.contacts_find(query, wait=1), seen
+
+    def test_a_person_and_their_details(self):
+        got, seen = self.run_with("Robin Example\t\t555 0100\tr@example.com\t12 Elm Road, Town\t--04-02\n#end\n")
+        self.assertEqual(got, ["Robin Example; phone 555 0100; email r@example.com; address 12 Elm Road, Town; birthday --04-02"])
+        self.assertEqual(seen, ["Robin's address"])
+
+    def test_no_permission_no_answer_and_no_query(self):
+        with self.assertRaises(puffs_tools.ToolError):
+            self.run_with("#denied\n")
+        with self.assertRaises(puffs_tools.ToolError):
+            self.run_with("")
+        self.assertEqual(puffs_tools.contacts_find("   "), [])
+
+    def test_the_launcher_opens_only_its_own_answer_file_with_a_plain_name(self):
+        import tempfile
+        import puffs_launch
+        srv = puffs_launch.Server.__new__(puffs_launch.Server)
+        fd, out = tempfile.mkstemp(prefix="puffs-con-", suffix=".txt")
+        os.close(fd)
+        try:
+            ran = []
+            with patch.object(puffs_launch, "CONTACTS_APP", Path(__file__)), \
+                    patch("subprocess.run", lambda argv, **k: ran.append(argv)):
+                for bad in ({"query": "-x", "out": out}, {"query": "a\nb", "out": out}, {"query": "Robin", "out": "/etc/hosts"}):
+                    with self.assertRaises(ValueError):
+                        srv.open({"what": "contacts", **bad})
+                srv.open({"what": "contacts", "query": "Robin", "out": out})
+            self.assertEqual(ran[0][-2:], ["--args", "Robin"])
+        finally:
+            os.unlink(out)
 
 
 if __name__ == "__main__":

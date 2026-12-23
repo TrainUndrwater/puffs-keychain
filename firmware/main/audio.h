@@ -44,11 +44,13 @@ bool audio_chime_done(int tail_ms);    // no chime asked for or playing, and tai
 // Speaker volume 0-100 % (Settings > Sound), saved in NVS.
 int audio_volume(void);
 void audio_set_volume(int pct, bool save);
+void audio_volume_apply(void);   // the voice is playing: the speaker takes the new level now (Messages' buttons)
 // Volume boost past max (software gain with a soft limiter), off by default.
 bool audio_boost(void);
 void audio_set_boost(bool on);
 
 bool audio_note_active(void);
+unsigned audio_filebuf_internal(void);   // bytes of internal RAM a recording's write buffer holds now (0 between them)
 bool audio_ambient_active(void);     // an always-on segment is being written
 uint32_t audio_session_ms(void);     // length of the current recording
 
@@ -71,6 +73,7 @@ void audio_power_down(void);   // short chirp on the speaker, if fitted
 void audio_mic_hold(int who, bool on);
 bool audio_mic_on(void);      // the mics are open
 bool audio_amp_on(void);      // the speaker's amplifier is powered
+void audio_poke(void);   // the mics' task: look now
 void audio_rest(void);   // the green dot naps: the speaker's codec off until the next sound or the mics
 int audio_mic_open_ms(void);  // how long the last reopening took
 

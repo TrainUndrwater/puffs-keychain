@@ -3,6 +3,10 @@
 #include "buttons.h"
 #include "test.h"
 #include "app.h"
+#include "pwrsleep.h"
+#include "hw_volume.h"
+#include "esp_timer.h"
+#define LIGHT_POLL_MS 150
 #include "board.h"
 #include "driver/gpio.h"
 #include "freertos/task.h"
@@ -48,11 +52,19 @@ bool buttons_pwr_down(void)
 #define REST_DIV    3                     // the expander is on I2C: every 60 ms is enough to rest
 #endif
 
+static TaskHandle_t s_task;
+void buttons_poke(void) { if (s_task) xTaskNotifyGive(s_task); }
+
 static void buttons_task(void *arg)
 {
+    s_task = xTaskGetCurrentTaskHandle();
     bool boot_prev = false, pwr_prev = false, long_sent = false;
     int boot_ms = 0, up_ms = 0;   // up_ms: how long the talk button has been let go (debounce)
     int pwr_div = 0;
+    // Messages' volume (hw_volume.h): a press that begins with Messages on top steps the volume and is
+    // hidden from the talk and rest logic below; any other press is exactly as before
+    hwvol_t mv = { 0 };
+    bool talk_held = false, rest_raw = false;
 #ifdef CONFIG_PUFFS_SWAP_BUTTONS
     // the press that turned it on (PWR, held for the power chip) is not a question: wait for the let-go
     for (int i = 0; i < 500 && TALK_DOWN(); i++) vTaskDelay(pdMS_TO_TICKS(POLL_MS));
@@ -64,7 +76,25 @@ static void buttons_task(void *arg)
         // end chime, 10 Dec). A let-go counts only after 80 ms up.
         if (raw) up_ms = 0;
         else if (up_ms < 1000) up_ms += POLL_MS;
-        bool boot = raw || (boot_prev && up_ms < 80);
+        talk_held = raw || (talk_held && up_ms < 80);
+        if (++pwr_div >= REST_DIV) {   // the rest button, read every REST_DIV looks
+            pwr_div = 0;
+            bool pwr = REST_DOWN();
+            rest_raw = pwr;
+        }
+        bool talk_pass, rest_pass;
+        {
+            mv_act_t ta, ra;
+            bool starts = (talk_held && !mv.top.prev) || (rest_raw && !mv.bot.prev);   // only a new press asks where it is
+            hwvol_poll(&mv, talk_held, rest_raw, starts && hw_volume_here(), esp_timer_get_time() / 1000, &ta, &ra,
+                        &talk_pass, &rest_pass);
+            mv_act_t acts[2] = { ta, ra };
+            for (int i = 0; i < 2; i++)
+                if (acts[i] != MV_NONE)
+                    app_post(EV_HW_VOL, acts[i] == MV_UP ? HWVOL_EV_UP : acts[i] == MV_DOWN ? HWVOL_EV_DOWN
+                                         : acts[i] == MV_UNDO ? HWVOL_EV_UNDO : HWVOL_EV_DONE);
+        }
+        bool boot = talk_held && talk_pass;
         if (boot) {
             boot_ms += POLL_MS;
 #if CONFIG_PUFFS_MILESTONE >= 5
@@ -89,13 +119,13 @@ static void buttons_task(void *arg)
         boot_prev = boot;
 
         // the rest button: a press and let-go is EV_BTN_PWR
-        if (++pwr_div >= REST_DIV) {
-            pwr_div = 0;
-            bool pwr = REST_DOWN();
-            if (pwr_prev && !pwr) app_post(EV_BTN_PWR, 0);
-            pwr_prev = pwr;
-        }
-        vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+        bool rest = rest_raw && rest_pass;
+        if (pwr_prev && !rest) app_post(EV_BTN_PWR, 0);
+        pwr_prev = rest;
+        // the light dot (pwrsleep.h): the talk button's expander looked at 7 times a second, each look wakes the chip;
+        // the rest button wakes it by itself and pokes this task
+        if (pwrsleep_light_on() && !talk_held && !rest_raw) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(LIGHT_POLL_MS));
+        else vTaskDelay(pdMS_TO_TICKS(POLL_MS));
     }
 }
 

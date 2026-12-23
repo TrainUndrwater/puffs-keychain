@@ -44,7 +44,10 @@ def signed_ok(headers, method: str, path: str, body: bool, token: str) -> bool:
     try:
         v, ts, nonce, mac = (headers.get("X-Puffs-Auth") or "").split(" ")
         ts = int(ts)
-        want = puffs_away.mac_for(puffs_away.home_key(token), method, path, ts, nonce, body)
+        digest = (headers.get("X-Puffs-Body") or "") if body else ""   # the body signed too (22 Dec)
+        if body and len(digest) != 64:
+            return False
+        want = puffs_away.mac_for(puffs_away.home_key(token), method, path, ts, nonce, body, digest)
     except (ValueError, TypeError):
         return False
     if v != "v2" or abs(time.time() - ts) > 120 or nonce in _seen:
@@ -83,6 +86,8 @@ def stage(peer: str, path: str, headers, rfile, token: str) -> tuple[int, dict]:
         if image[:1] != b"\xe9":
             return 400, {"error": "not an app image"}
         sha = hashlib.sha256(image).hexdigest()
+        if not hmac.compare_digest(sha, (headers.get("X-Puffs-Body") or "").lower()):
+            return 401, {"error": "the build doesn't match its signature"}
         _staged.clear()
         _staged.update(image=image, sha256=sha, size=n, at=time.time())
         _reports.clear()

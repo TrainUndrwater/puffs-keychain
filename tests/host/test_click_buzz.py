@@ -74,7 +74,7 @@ int quick(void) { return s_quick; }
 
     def test_counted_in_the_minute_tick(self):
         m = (FW / "main.c").read_text()
-        self.assertIn('nap %u taps %u"', m)
+        self.assertIn('nap %u taps %u mstk %u"', m)
         self.assertIn("uint32_t taps_now = haptic_quick_count();", m)
 
 
@@ -171,7 +171,7 @@ class OneTapOneBuzz(unittest.TestCase):
         self.assertIn("!ui_micro_tap_quiet()) haptic_play_named(\"thinking\");", s)
         u = (FW / "ui_micro.c").read_text()
         self.assertIn("bool ui_micro_tap_quiet(void) { return haptic_quiet_after_tap(esp_timer_get_time(), s_tap_at); }", u)
-        self.assertIn("if (haptic_strength() == 0 || haptic_busy() || ui_micro_tap_quiet()) return;", u)
+        self.assertIn("if (haptic_strength() == 0 || haptic_busy() || ui_micro_tap_quiet() || cam_quiet_now()) { s_text_skipped++; return; }", u)
 
 
 class ClickBuzzPresence(unittest.TestCase):
@@ -179,8 +179,14 @@ class ClickBuzzPresence(unittest.TestCase):
         src = (FW / "haptic_lab.c").read_text()
         home = src[src.index("static void build_home(lv_obj_t *pg)"):]
         home = home[:home.index("\n}\n")]
-        order = ['"Strength"', "click_vol_slider(pg);", '"0% = no click sound"', 'nav_card(pg, "Experimental"', 'nav_card(pg, "Taps"', 'nav_card(pg, "Settings"']
+        # Strength and Click volume first, then one Advanced row (owner, 21 Dec 12:53 PM)
+        order = ['"Strength"', "click_vol_slider(pg);", '"0% = no click sound"', 'nav_card(pg, "Advanced"']
         at = [home.index(k) for k in order]
+        self.assertEqual(at, sorted(at))
+        self.assertNotIn('nav_card(pg, "Taps"', home)
+        adv = src[src.index("static void build_adv(lv_obj_t *pg)"):]
+        adv = adv[:adv.index("\n}\n")]
+        at = [adv.index(k) for k in ('nav_card(pg, "Experimental"', 'nav_card(pg, "Taps"', 'nav_card(pg, "Settings"')]
         self.assertEqual(at, sorted(at))
 
     def test_no_switch_left(self):
@@ -214,13 +220,12 @@ class ClickBuzzPresence(unittest.TestCase):
         u = (FW / "ui_micro.c").read_text()
         self.assertIn("    s_tapped_on_press = tap_now();", u)   # a text tick in the way: no lost buzz
 
-    def test_tell_puffs_buzzes(self):
+    def test_pills_buzz(self):   # (Add context over the video, owner 22 Dec 9:11 AM; the pills in Messages buzz the same way)
         c = (FW / "cam_alert.c").read_text()
         hint = c[c.index("lv_obj_set_ext_click_area(s_hint, 16);"):][:400]
         self.assertIn("ui_press_add(s_hint);", hint)              # on the player: the shared press, so the shared tap
         self.assertNotIn("OWN_HAPTIC", hint)
         n = (FW / "nav.c").read_text()
-        self.assertIn('chat_pill(act, id, "Tell Puffs", 0x3A3A3C);', n)
         self.assertIn("ui_micro_answer_play(lv_event_get_target(e));", n)   # in Messages: its buzz comes from here...
         u = (FW / "ui_micro.c").read_text()
         play = u[u.index("void ui_micro_answer_play(lv_obj_t *btn)"):]
@@ -237,7 +242,7 @@ class ClickBuzzPresence(unittest.TestCase):
             b = n[n.index(f):]
             b = b[:b.index("\n}\n")]
             self.assertNotRegex(b, r"haptic|ui_micro|OWN_HAPTIC")
-        self.assertIn("ui_press_add(t);", n[n.index("static lv_obj_t *icon_tile("):][:900])
+        self.assertIn("ui_press_add(t);", n[n.index("static lv_obj_t *icon_tile("):][:1400])
 
     def test_taps_the_hook_skips(self):
         """As wide as the screen, so the touch-wide hook leaves them alone: each asks for the buzz itself."""

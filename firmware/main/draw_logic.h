@@ -1,0 +1,153 @@
+// "Draw a ___" (owner, 21 Dec 7:07 PM: "it draws XYZ ... in the same style as a video card, and then if I click on it,
+// it occupies the full screen ... keep file size quite low ... like a parlor trick"; 7:20 PM on the mockup: "Too
+// precious. Just use the simple loading icon"). Puffs asks OpenAI's image API itself with the kept key (live_kit.h).
+// The parts that need no hardware, compiled and tested on the Mac (tests/host/test_drawing.py).
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// ---- the request (checked against OpenAI's API reference, 21 Dec 2026: POST /v1/images/generations; GPT image
+// models always answer with base64 in data[0].b64_json; output_compression 0-100 for jpeg/webp only)
+#define DRAW_URL         "https://api.openai.com/v1/images/generations"
+#define DRAW_MODEL       "gpt-image-2.6-flare"   // the reference's pick "for quick iterations" (gpt-image-1 is no longer listed)
+#define DRAW_SIZE        "1024x1024"
+#define DRAW_QUALITY     "low"
+#define DRAW_COMPRESSION 40                      // a smaller JPEG (owner: "keep file size quite low"; 21 Dec 7:51 PM); 80 made 186 KB (22 Dec 6:49 AM); lower is smaller (OpenAI: 100 is the default, 50 compresses by half); owner 6:56 AM: "ensure that the file size is always small"
+#define DRAW_PREFIX      "Simple, bright children's-book illustration, one clear subject: "
+#define DRAW_SUBJECT_MAX 160                     // bytes of the subject sent (cut on a whole UTF-8 character)
+#define DRAW_LOG_CHARS   40                      // never more of the subject than this in a log line
+#define DRAW_BODY_MAX    512
+#define DRAW_OUT_BUF     4096                    // the decoded JPEG goes to the SD card this much at a time
+#define DRAW_RAM_MAX     (512 * 1024)            // no SD card: the most held in PSRAM while it comes; also the most read back
+                                                 // (22 Dec: PSRAM fell to 95 KB in a call with a drawing; no 192 KB kept now)
+#define DRAW_READ_MS     150000                  // OpenAI takes a while on a picture
+// (the card's picture: decoded straight into the media bubble, MEDIA_BUBBLE_W x MEDIA_BUBBLE_H, camplay_decode_crop)
+                                                 // (22 Dec: PSRAM fell to 95 KB in a call with a drawing)
+#define DRAW_KEEP        16                      // JPEGs kept on the SD card (more than Messages' 8 cards)
+
+// ---- in a call the voice comes first (owner, 22 Dec 12:24 PM: the sound stuttered while a drawing came in, at -80 dBm).
+// The draw task sits below every sound task (capture 10, livertc 7, livemic/livespk 6) and on core 1, away from Wi-Fi
+// and LVGL on core 0; during a call its answer is read in small pieces with a pause after each, so TCP slows OpenAI
+// down instead of the picture's burst crowding the call's packets. Out of a call it reads at full speed
+#define DRAW_TASK_PRIO   2
+#define DRAW_TASK_CORE   1
+#define DRAW_CALL_CHUNK  1024                    // bytes per read in a call (about 40 KB/s with the gap)
+#define DRAW_CALL_GAP_MS 25
+int draw_read_chunk(bool in_call, int full);     // how much to read now
+int draw_read_gap_ms(bool in_call);              // the pause after it
+
+// The JSON body: the prefix + the subject (escaped, cut to DRAW_SUBJECT_MAX). Its length, or -1 (no subject, no room)
+int draw_body(char *out, size_t n, const char *subject);
+// The subject for a log line: at most DRAW_LOG_CHARS characters, "..." if cut, control characters as spaces
+void draw_log_subject(char *out, size_t n, const char *subject);
+// The subject as kept and shown: spaces trimmed, control characters gone, cut to DRAW_SUBJECT_MAX. false: nothing left
+bool draw_subject_clean(char *out, size_t n, const char *subject);
+
+// ---- the answer: data[0].b64_json found in the stream and base64-decoded as it comes, through a small out buffer
+// handed to sink (a file on the SD card) each time it fills: the JPEG is never held whole. sink false: it couldn't write
+typedef bool (*draw_sink_fn)(void *ctx, const uint8_t *p, size_t n);
+typedef struct {
+    uint8_t *out;
+    size_t cap, k, n;       // the out buffer, what waits in it, the JPEG's bytes so far
+    draw_sink_fn sink;
+    void *ctx;
+    uint8_t head[4], tail[2];   // its first four and last two bytes (a JPEG: FF D8 ... FF D9)
+    int st, km;             // where it is (seek the key, its colon, its quote, the data, done), the key matched so far
+    uint32_t acc;
+    int bits;
+    bool esc, bad, wfail;   // a backslash before; not base64 or not written; the sink failed
+} draw_scan_t;
+void draw_scan_init(draw_scan_t *s, uint8_t *out, size_t cap, draw_sink_fn sink, void *ctx);
+void draw_scan_feed(draw_scan_t *s, const char *in, size_t n);
+// the picture's closing quote has gone by: the rest of the answer can be left unread
+bool draw_scan_complete(const draw_scan_t *s);
+bool draw_scan_done(draw_scan_t *s);   // the rest written; the whole string came, and it is a JPEG (FF D8 ... FF D9)
+// why it brought no picture, for the use log (cut: the stream ended in an error)
+const char *draw_scan_why(const draw_scan_t *s, bool cut);
+// what its first bytes say it is: "JPEG" (FF D8), "PNG" (89 50 4E 47), "none" or "other"
+const char *draw_magic(const draw_scan_t *s);
+// the answer's "output_format" value, found as the stream goes by in any pieces (22 Dec 7:51 AM: a 78 KB drawing,
+// then one past 192 KB a minute later; does OpenAI sometimes skip jpeg and the compression?). v: "" if not seen
+typedef struct {
+    int st, km, n;
+    char v[8];
+} draw_fmt_t;
+void draw_fmt_feed(draw_fmt_t *f, const char *in, size_t n);
+
+// ---- what an answer means. dropped: no reply headers, or the body was cut off. attempt: 0 the first try
+typedef enum { DRAW_OK, DRAW_RETRY, DRAW_FAIL, DRAW_REFUSED, DRAW_NOKEY } draw_outcome_t;
+// 5xx or a drop: once more, never twice. 4xx never again: 400 with a safety/moderation code is a refusal, 401 the key
+draw_outcome_t draw_outcome(int status, bool unsent, bool got_picture, int attempt, const char *err_body);
+const char *draw_fail_text(draw_outcome_t o);   // the card's words
+
+// ---- the card in Messages
+typedef enum { DC_NONE, DC_LOADING, DC_PICTURE, DC_FAILED, DC_REFUSED } dcard_t;
+typedef enum { DE_START, DE_PICTURE, DE_FAIL, DE_REFUSED, DE_TAP } dcev_t;
+typedef enum { DA_NONE, DA_DRAW, DA_OPEN } dact_t;
+// The next state, and what to do. A tap: a picture opens full screen, a failure draws again, a refusal stays
+dcard_t draw_card_next(dcard_t s, dcev_t e, dact_t *act);
+// The big reveal (owner OK'd the media bubble 22 Dec, 7:02 AM): full screen by itself only as a drawing first turns from
+// loading into a picture, and only once (revealed, the card's flag, is set by any picture: never on scroll-back)
+bool draw_reveal_due(dcard_t was, dcard_t now, bool *revealed);
+
+// ---- the bubbles' pictures kept for scrolling back (owner, 22 Dec 1:29 PM: "the picture isn't always appearing when
+// scrolling; sometimes it takes a few seconds to actually pop within the black space"). Every drawing's four parts
+// (217 KB) used to go the moment its bubble left the glass, and come back from the SD card through a JPEG decode on the
+// draw task (priority 2, below LVGL's second draw thread on core 1: seconds while you scroll); two drawings in view
+// took each other's turn (one card's pixels at a time), round and round. Now the DRAW_PIC_KEEP most recently seen keep
+// theirs while PSRAM's largest free block stays at DRAW_PIC_FLOOR or more; under it the least recently seen one off
+// the glass goes, one a look (~3x a second), till it's back over. The ones on the glass always stay. Full screen and
+// Messages hiding still let them all go (player mode, camcards_release): the cache is for scrolling in Messages.
+#define DRAW_PIC_KEEP  3                         // bubbles' pictures kept, the ones in view included (3 x 217 KB at most)
+#define DRAW_PIC_FLOOR (300 * 1024)              // PSRAM's largest free block kept at least this while any is kept
+typedef struct {
+    bool px, seen;                               // holds its picture; on the glass now
+    int64_t at;                                  // when it was last on the glass (the LRU's order; bigger is newer)
+} draw_pic_t;
+// Which pictures go now: a bit per card (1 << i). keep: how many may hold one (the ones on the glass always do, even
+// past keep); largest: PSRAM's largest free block now. Off the glass, the least recently seen go first: all past keep,
+// and under the floor one more (the oldest left; again at the next look if still under)
+unsigned draw_pic_drop(const draw_pic_t *c, int n, int keep, size_t largest, size_t floor_b);
+
+// ---- the picture made smaller as the decoder hands over its rows (any size down to d x d, box filter), RGB565
+typedef void (*draw_row_fn)(void *ctx, int y, const uint16_t *row);
+typedef struct {
+    int sw, sh, d, sy, stride;
+    int y0, rows;           // only rows y0..y0+rows-1 of the d x d picture are written, from out's first row
+    uint32_t *acc;          // d x 4: r, g, b, count
+    uint16_t *out;
+    draw_row_fn put;        // set: each kept row is made in out (one row, d px) and handed to put, its y from 0
+    void *ctx;
+} draw_shrink_t;
+void draw_shrink_init(draw_shrink_t *s, int sw, int sh, int d, uint32_t *acc, uint16_t *out, int stride);
+void draw_shrink_crop(draw_shrink_t *s, int rows);   // only the middle rows (the media bubble's centre crop)
+// rows handed to put one at a time (out: one row's room, d px) instead of written into out (the media bubble's parts)
+void draw_shrink_rows_to(draw_shrink_t *s, draw_row_fn put, void *ctx);
+void draw_shrink_row(draw_shrink_t *s, const uint8_t *rgb888);   // the next source row, sw pixels
+bool draw_shrink_done(const draw_shrink_t *s);
+
+// ---- asking for a picture (owner, 22 Dec 10:22 AM: "draw me a picture of the weather" gave the weather and the
+// drawing). Your words ask for a drawing: draw, sketch, paint, illustrate, "picture of", "image of"... One list,
+// DRAW_WORDS in draw_logic.c (the Mac's: DRAW_ASK in puffs_bridge.py). A draw ask is never a weather ask.
+bool draw_intent(const char *words);
+
+// ---- the draw(subject) function tool in a GPT call (live.c). OpenAI's Live delegation guide, 21 Dec 2026: function
+// tools go in session.delegation.responses.tools; a call comes as {"type":"response.event","event":{"type":
+// "response.output_item.done","item":{"type":"function_call","call_id","name","arguments"}}}; its result goes back as
+// response.item.create with a function_call_output item, then response.create to carry on
+#define DRAW_TOOL_JSON \
+    "{\"type\":\"function\",\"name\":\"draw\",\"description\":\"Draw a picture on the keychain's round screen. Use it " \
+    "whenever they ask you to draw, sketch, paint or picture something, the weather included: then draw only, " \
+    "no weather. If they change a picture still being drawn, call it again with the whole new description: the newest " \
+    "replaces it. It shows in Messages in about a minute.\"," \
+    "\"parameters\":{\"type\":\"object\",\"properties\":{\"subject\":{\"type\":\"string\",\"description\":\"what to draw, " \
+    "in a few words\"}},\"required\":[\"subject\"],\"additionalProperties\":false},\"strict\":true}"
+#define DRAW_TOOL_HINT \
+    "When they ask you to draw, sketch, paint or show a picture of something, the weather too, call draw with the subject in a few words, then " \
+    "say it's drawing and will show in Messages in a moment. Never describe the picture as if it were already there."
+bool draw_is_tool_call(const char *ev_type, const char *inner_type, const char *item_type, const char *name);
+const char *draw_tool_reply(bool started);   // the function's result, for GPT to say
+// The two events back, one JSON each (call_id: letters, digits, _ and -, 1 to 64). false: a call_id we won't echo
+bool draw_tool_output(char *out, size_t n, const char *call_id, bool started);
+#define DRAW_TOOL_CONTINUE "{\"type\":\"response.create\"}"

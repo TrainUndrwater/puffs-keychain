@@ -270,7 +270,7 @@ class ClipTest(unittest.TestCase):
             self.assertIsNone(cams.thumb("../x", 0))
 
     def test_describe_never_names_the_spot(self):
-        # owner 18 Dec 8:30 AM: the carport camera's clip was called "the back patio"
+        # owner 18 Dec 8:30 AM: the driveway camera's clip was called "the back patio"
         self.assertIn("never name the spot", puffs_cameras.DESCRIBE)
         self.assertNotIn("porch", puffs_cameras.DESCRIBE.split("Then one short detail")[0])
 
@@ -284,19 +284,19 @@ class ClipTest(unittest.TestCase):
              mock.patch.object(puffs_watch, "STATE_PATH", w_tmp), \
              mock.patch.object(puffs_cameras, "describe", side_effect=lambda imgs, *a, **k: {
                  "line": "Car pulled up on the driveway", "detail": "", "kind": "vehicle", "carrier": "",
-                 "package": False} if imgs else {"line": "Person at the carport", "detail": "", "kind": "visitor",
+                 "package": False} if imgs else {"line": "Person at the driveway", "detail": "", "kind": "visitor",
                                                  "carrier": "", "package": False, "known": ""}):
             watcher = puffs_watch.Watcher({})
             cams = puffs_cameras.Cameras({"cameras": {"size": 160}}, watcher, google=mock.Mock())
             t = cams.now()
             ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t - 37))
-            rec = cams.handle({"session": "s9", "device": DEV, "where": "1. Carport camera", "kinds": ["person"],
+            rec = cams.handle({"session": "s9", "device": DEV, "where": "1. Driveway camera", "kinds": ["person"],
                                "ts": ts}, mp4=self.mp4)
             self.assertEqual(rec["skipped"], "")
-            self.assertEqual(rec["line"], "Person at the carport")
+            self.assertEqual(rec["line"], "Person at the driveway")
             item = watcher.summary()["items"][0]
             # Google saw a person, the frames a car: Google's words stay the headline
-            self.assertEqual((item["title"], item["question"]), ("Person at the carport", "Carport"))
+            self.assertEqual((item["title"], item["question"]), ("Person at the driveway", "Driveway"))
             self.assertLess(abs(item["at"] - (t - 37)), 3)
 
     def test_headline_is_claudes_line_capped_and_no_picture_kept(self):
@@ -323,9 +323,9 @@ class ClipTest(unittest.TestCase):
             with mock.patch.object(puffs_cameras, "describe", return_value={
                     "line": "", "detail": "", "kind": "visitor", "carrier": "", "package": False, "known": ""}):
                 cams.live_at.clear()
-                cams.handle({"session": "t2", "device": DEV + "x", "where": "1. Carport camera", "kinds": ["person"]})
-            item = [i for i in watcher.summary()["items"] if i["source"] == "Carport"][0]
-            self.assertEqual((item["title"], item["question"]), ("Person at the carport", "Carport \u00b7 no picture"))
+                cams.handle({"session": "t2", "device": DEV + "x", "where": "1. Driveway camera", "kinds": ["person"]})
+            item = [i for i in watcher.summary()["items"] if i["source"] == "Driveway"][0]
+            self.assertEqual((item["title"], item["question"]), ("Person at the driveway", "Driveway \u00b7 no picture"))
 
     def test_words_first_then_still_then_claude(self):
         # owner picked "Sharp still + Live on tap" (18 Dec 5:21 PM, camera-still-live.png): the alert
@@ -343,20 +343,20 @@ class ClipTest(unittest.TestCase):
                 seen.append([(i["title"], i["question"]) for i in watcher.summary()["items"]])
                 return {"line": "Someone carrying a box", "detail": "", "kind": "delivery", "carrier": "", "package": True}
             with mock.patch.object(puffs_cameras, "describe", side_effect=look):
-                rec = cams.handle({"session": "w1", "device": DEV, "where": "1. Carport camera", "kinds": ["person"]},
+                rec = cams.handle({"session": "w1", "device": DEV, "where": "1. Driveway camera", "kinds": ["person"]},
                                   mp4=self.mp4)
-            self.assertEqual(seen[0], [("Person at the carport", "Carport")])   # before Claude looked
+            self.assertEqual(seen[0], [("Person at the driveway", "Driveway")])   # before Claude looked
             self.assertGreaterEqual(cams.poke.call_count, 2)
             self.assertTrue(cams.still_jpg(rec["id"]).startswith(b"\xff\xd8"))
             item = watcher.summary()["items"][0]
-            self.assertEqual((item["title"], item["question"]), ("Someone carrying a box", "Carport"))   # once Claude looked (19 Dec 12:48 PM)
+            self.assertEqual((item["title"], item["question"]), ("Someone carrying a box", "Driveway"))   # once Claude looked (19 Dec 12:48 PM)
             with mock.patch.object(puffs_cameras, "describe", return_value={
                     "line": "Just the yard", "detail": "", "kind": "nothing", "carrier": "", "package": False}):
                 cams.looks.clear()
                 rec2 = cams.handle({"session": "w2", "device": DEV + "2", "where": "2. Front Yard Camera", "kinds": ["person"]},
                                    mp4=self.mp4)
             self.assertEqual(rec2["skipped"], "nothing")
-            self.assertEqual([i["source"] for i in watcher.summary()["items"]], ["Carport"])   # taken back
+            self.assertEqual([i["source"] for i in watcher.summary()["items"]], ["Driveway"])   # taken back
 
     def test_handle_end_to_end(self):
         cache = self.tmp / "cache"
@@ -412,14 +412,14 @@ class SnapshotTest(unittest.TestCase):
         g.snapshot.return_value = self.jpg
         with mock.patch.object(puffs_cameras, "CACHE_DIR", self.tmp / "cache"), \
              mock.patch.object(puffs_cameras, "describe", return_value={
-                 "line": "Someone at the carport", "kind": "visitor", "carrier": "", "package": False}):
+                 "line": "Someone at the driveway", "kind": "visitor", "carrier": "", "package": False}):
             cams = puffs_cameras.Cameras({"cameras": {}}, None, google=g)
             s = cams.sessions.add(puffs_cameras.parse_event(msg(PERSON)))
             cams._snap(s)
             g.snapshot.assert_called_once_with(DEV, "x")
             ready = cams.sessions.ready()   # no 12 s wait for a clip that never comes
             self.assertEqual(len(ready), 1)
-            rec = cams.handle(dict(ready[0], where="Carport"))
+            rec = cams.handle(dict(ready[0], where="Driveway"))
             self.assertEqual(rec["frames"], 1)
             puffs_cameras.wait_converts()   # the raw frames come on a thread after the alert part
             self.assertEqual(len(cams.frame(rec["id"], 0)), 288 * 288 * 2)
@@ -469,7 +469,7 @@ class AuditTest(unittest.TestCase):
 
     def cams(self, now):
         g = mock.Mock()
-        g.device_name.return_value = "Carport"
+        g.device_name.return_value = "Driveway"
         return puffs_cameras.Cameras({"cameras": {}}, None, google=g, now=now)
 
     def test_media_links_only_to_google(self):
@@ -494,7 +494,7 @@ class AuditTest(unittest.TestCase):
         c = self.cams(lambda: 1000.0)
         c.mute()
         with mock.patch.object(puffs_cameras, "describe") as d:
-            rec = c.handle({"session": "s1", "device": DEV, "kinds": ["person"], "where": "Carport"})
+            rec = c.handle({"session": "s1", "device": DEV, "kinds": ["person"], "where": "Driveway"})
         d.assert_not_called()
         self.assertEqual(rec["skipped"], "muted")
 
@@ -564,7 +564,7 @@ class AppTest(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         g = mock.Mock()
-        g._names = {"enterprises/p/devices/a": "1. Carport camera", "enterprises/p/devices/b": "2. Front Yard Camera"}
+        g._names = {"enterprises/p/devices/a": "1. Driveway camera", "enterprises/p/devices/b": "2. Front Yard Camera"}
         g.device_name.side_effect = lambda d: g._names.get(d, "Camera")
         self.t = [1797573600.0]
         self.c = puffs_cameras.Cameras({"cameras": {"settings_file": str(self.tmp / "s.json")}}, None,
@@ -573,10 +573,10 @@ class AppTest(unittest.TestCase):
     def test_overview(self):
         self.c.recent = [{"id": "c1", "where": "2. Front Yard Camera", "device": "enterprises/p/devices/b",
                           "line": "UPS driver", "skipped": "", "ts": self.t[0] - 120, "frames": 1},
-                         {"id": "c2", "where": "1. Carport camera", "device": "enterprises/p/devices/a",
+                         {"id": "c2", "where": "1. Driveway camera", "device": "enterprises/p/devices/a",
                           "line": "", "skipped": "family: Sam", "ts": self.t[0] - 60, "frames": 1}]
         o = self.c.overview()
-        self.assertEqual([c["name"] for c in o["cameras"]], ["1. Carport camera", "2. Front Yard Camera"])
+        self.assertEqual([c["name"] for c in o["cameras"]], ["1. Driveway camera", "2. Front Yard Camera"])
         self.assertEqual(o["cameras"][1]["pic"], "c1")
         self.assertEqual(o["cameras"][1]["ago_min"], 2)
         self.assertEqual([e["id"] for e in o["today"]], ["c1"])   # family never listed, only counted
@@ -693,10 +693,10 @@ class TeachTest(unittest.TestCase):
         self.assertEqual(d.call_args.args[4], [("mail truck: USPS (don't alert about it)", None)])
 
     def test_short_names(self):
-        self.assertEqual(puffs_cameras.short_where("1. Carport camera"), "Carport")
+        self.assertEqual(puffs_cameras.short_where("1. Driveway camera"), "Driveway")
         self.assertEqual(puffs_cameras.short_where("2. Front Yard Camera"), "Front Yard")
         self.assertEqual(puffs_cameras.short_where("Front door"), "Front door")
-        self.assertEqual(puffs_cameras.describe([], {}, "1. Carport camera", ["person"])["line"], "Person at the carport")
+        self.assertEqual(puffs_cameras.describe([], {}, "1. Driveway camera", ["person"])["line"], "Person at the driveway")
 
     def test_live_view_cameras(self):
         g = puffs_cameras.Google({})
@@ -770,6 +770,22 @@ class TeachTest(unittest.TestCase):
         src = (Path(__file__).resolve().parents[1] / "puffs_bridge.py").read_text()
         self.assertIn('"/camera/pending"', src)
 
+    def test_an_alert_taken_back_doesnt_hide_the_one_before(self):
+        # 21 Dec 7:44 AM: a real alert, then 45 s later one that was dropped; the dot's check saw neither
+        self.c.settings["quiet"] = False
+        self.c.cfg = {}
+        for eid in ("creal1", "cdrop2", "cdrop3"):
+            self.c.poke(eid)
+        self.c.poke("cdrop3")                                    # its picture: still the same one
+        self.c.unpoke("cdrop2")
+        self.assertEqual(self.c.pending()["id"], "cdrop3")
+        self.c.unpoke("cdrop3")
+        self.assertEqual(self.c.pending()["id"], "creal1")
+        self.c.unpoke("creal1")
+        self.assertEqual(self.c.pending(), {})
+        src = (Path(__file__).resolve().parents[1] / "puffs_cameras.py").read_text()
+        self.assertIn("self.watcher.remove_camera_alert(eid)\n            self.unpoke(eid)", src)
+
     def test_bridge_hook(self):
         src = (Path(__file__).resolve().parents[1] / "puffs_bridge.py").read_text()
         self.assertIn("cameras.teach(about, question)", src)
@@ -789,7 +805,7 @@ class ClipsAreSafe(unittest.TestCase):
             cache.mkdir()
             (cache / "abc123").mkdir()
             a = puffs_cameras.Cameras({"cameras": {}}, None, google=mock.Mock())
-            a.recent = [{"id": "abc123", "where": "Front Yard"}, {"id": "gone99", "where": "Carport"}]
+            a.recent = [{"id": "abc123", "where": "Front Yard"}, {"id": "gone99", "where": "Driveway"}]
             a._save_recent()
             self.assertEqual((cache / "recent.json").stat().st_mode & 0o777, 0o600)
             b = puffs_cameras.Cameras({"cameras": {}}, None, google=mock.Mock())
@@ -813,7 +829,7 @@ class HaikuJsonTest(unittest.TestCase):
     def test_asks_again_once_when_there_is_no_json(self):
         client, patch = self._fake("Sure! It looks like a person.", 'Here: {"label": "me", "people": []}')
         with patch, mock.patch.object(puffs_cameras, "log") as log:
-            got = puffs_cameras.parse_teach("that was me and the kids", "Person at the carport", "Carport", {})
+            got = puffs_cameras.parse_teach("that was me and the kids", "Person at the driveway", "Driveway", {})
         self.assertEqual(got, {"label": "me", "people": []})
         self.assertEqual(client.messages.create.call_count, 2)
         self.assertIn("stop end_turn", log.call_args_list[0].args[0])
@@ -824,7 +840,7 @@ class HaikuJsonTest(unittest.TestCase):
     def test_gives_up_after_two_and_falls_back(self):
         client, patch = self._fake("", "still nothing")
         with patch, mock.patch.object(puffs_cameras, "log"):
-            self.assertIsNone(puffs_cameras.parse_teach("hi", "Person", "Carport", {}))
+            self.assertIsNone(puffs_cameras.parse_teach("hi", "Person", "Driveway", {}))
         self.assertEqual(client.messages.create.call_count, 2)   # never more than two calls ($5 budget)
 
 

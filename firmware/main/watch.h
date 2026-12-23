@@ -57,12 +57,17 @@ void watch_pull_end(bool open, float v);   // the Alerts list, as the badge or p
 void watch_hush(void);   // a video you opened: Puffs stops talking at once (an answer, or an alert's words)
 void watch_open_camera(const char *id, const char *line, const char *where);   // the camera player (any task)
 bool watch_test_player(void);   // the screen pass: the newest cached camera clip in the player, marking nothing
-lv_obj_t *watch_camera_icon(lv_obj_t *parent);   // the pink camera (alert cards, Messages' camera card)  // the same, then listening about it, as Ask (Tell Puffs)
 int watch_request(const char *path, bool post, char *out, int cap, int timeout_ms);   // one bridge request (any task but LVGL's): bytes read, -1 on failure
 // the same GET, and the HTTP status (0: no answer at all): a 404 is "no such frame", 0 is "try again"
 int watch_request_st(const char *path, char *out, int cap, int timeout_ms, int *status);
 int watch_post(const char *path, const char *body, char *out, int cap, int timeout_ms);   // the same, POSTing a body
 void watch_night(bool on);   // resting in quiet hours: this module asks the Mac nothing by itself, and a camera event waits for morning
+bool watch_is_night(void);
+// Camera alerts Puffs makes itself while the Mac is off (nest.c; any task). pop: full screen too
+void watch_cam_local(const char *id, const char *where, const char *line, int64_t at, bool pop);
+void watch_cam_local_more(const char *id, const char *line, bool pic);   // line NULL: the same words
+void watch_cam_local_drop(const char *id);
+bool watch_cam_known(const char *id);
 void watch_camera_seen(const char *id);   // mac_status: the check-in named a camera event (plays it if new)
 
 // the camera alert's still (CAM_STILL_PX squared RGB565 in PSRAM, caller frees), or NULL
@@ -71,6 +76,9 @@ uint16_t *watch_camera_still(const char *id);
 const char *watch_worker_doing(int *ms);   // any task: what the watch worker is on, and since when (the log)
 void watch_cache_clip(const char *id);   // any task: its clip onto the SD card, by the task that plays it
 uint16_t *watch_camera_still_full(const char *id, int *side);
+// Any task: GET path from the bridge (signed, sealed away from home, as every ask here) into out; the bytes read, or -1.
+// status: the HTTP status, 0 when nothing came back (place_card.c: a place card's map)
+int watch_bridge_get(const char *path, uint8_t *out, int cap, int timeout_ms, int *status);
 
 // The Watch home screen's Smart Stack (home_watch.c, owner 18 Dec 8:37 PM): the alerts waiting on you,
 // copied out under the lock. t1/t2 are the card's two lines (the title and the question, or the

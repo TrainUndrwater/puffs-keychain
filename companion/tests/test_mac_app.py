@@ -58,7 +58,7 @@ class ConfigHelper(unittest.TestCase):
 class BridgeSide(unittest.TestCase):
     def test_features_reports_what_runs(self):
         class Cams:
-            class google: _names = {"a": "Carport", "b": "Yard"}
+            class google: _names = {"a": "Driveway", "b": "Yard"}
             muted_until = 0
         class Sonos: zones = [1, 2, 3]
         f = puffs_bridge.features({"brain": "api", "tools": True, "away_key": "k" * 40, "away": False},

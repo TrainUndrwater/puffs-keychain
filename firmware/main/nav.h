@@ -15,8 +15,10 @@
 // BOOT has one job: hold it to talk (walkie-talkie). Notes start only from
 // the tray: Notetaker, then Start. A BOOT tap stops a recording note.
 #pragma once
+#include "cam_alert_logic.h"   // media_pic_t
 #include <stdbool.h>
 #include "lvgl.h"
+#include "ui_backdrop.h"   // ui_backdrop_t (nav_chat_bands)
 
 void nav_init(lv_obj_t *home);
 void nav_tick(void);                       // ~10x per second: timer, button state
@@ -24,6 +26,7 @@ void nav_home(void);
 int nav_brightness(void);                  // the Apps slider, 10-100 % (saved)
 void nav_show_notetaker(void);            // the one "a note is recording" view                       // back to the plain home screen
 bool nav_on_home(void);
+bool nav_home_settled(void);   // home's buttons may show: home the active screen, no app or sheet open, showing or moving
 bool nav_tray_open(void);                  // the app drawer is up, even part way (no camera heads-up over it)
 bool nav_panel_open(void);                 // an app, the chat or the Apps page is up                    // home with the tray closed
 // Back to home but leave the chat open if it is (asking from the chat view).
@@ -56,9 +59,12 @@ void nav_chat_live_break(void);                        // your next words are a 
 void nav_chat_live_open(void);                         // Messages slides up, as from its tile (nothing if it is on its way)
 void nav_chat_live_call(bool on);                      // a call in Messages: its label, and room for the waveform
 void nav_chat_live_say(const char *more);
+void nav_chat_live_draft(const char *text);            // an email draft: one whole Puffs bubble, one tick
+void nav_chat_live_text(const char *md);              // a list (show_text): Puffs' bubble for this turn, laid out
 void nav_chat_live_card(const char *json);             // a weather card, above the words that go with it
 void nav_chat_live_done(void);
 void nav_chat_live_fail(const char *msg);
+void nav_chat_live_line(const char *text);         // a small grey line in a call, now ("Mac is off: ...")
 void nav_chat_call_over(const char *text);         // under the last message of a call: white, with room above it
 void nav_chat_note(const char *text, bool list);   // under this answer: a small grey note, or a Puffs bubble that isn't spoken
 // the same from the Mac's test route (POST /api/card): opens the chat without listening
@@ -78,6 +84,9 @@ bool nav_chat_settled(void);              // Messages fully in and still: safe t
 bool nav_chat_ready_for_voice(void);      // Messages is open and quiet: hands-free may listen
 void nav_chat_handsfree(bool armed);      // shows the mic badge while it waits for you
 bool nav_chat_open(void);
+// Messages' gradient bands (PUFFS_PURPLE_*, made at boot and kept): Alerts draws the same ones (watch.c stack_backdrop)
+ui_backdrop_t *nav_chat_bands(void);
+bool nav_chat_leaving(void);   // Messages is being pulled or springing down (the call strip hides at once)
 void nav_chat_open_now(void);    // Voice chat (beta): Messages in place at once (under its record screen)
 void nav_chat_open_over(void);          // the same, over an open app: the app closes first
 void nav_chat_newest(void);             // Messages at its newest row
@@ -92,17 +101,38 @@ bool nav_last_was_drag(void);             // the press just released was a drag,
 // pills under it. Returns false while a turn is on (try again later). A tap greys
 // both pills and posts EV_CHAT_TAP; nav_chat_take_tap gives the alert id and word.
 bool nav_chat_alert(const char *id, const char *text, const char *no, const char *yes);
-// a camera alert: its card in Messages with the clip playing and Tell Puffs (camplay.h)
+// a camera alert: its media bubble in Messages (a still the size of the widest text bubble, 4:3, a blue play badge;
+// a tap opens the player)
 // Added when the alert arrives (focus false) or when opened (focus true); its picture comes from
-// the worker with nav_chat_camera_set (px: CAM_STILL_PX squared RGB565, taken; sub: the new second line)
+// the worker with nav_chat_camera_set (px: CAM_STILL_PX squared RGB565, taken and freed once the bubble's
+// picture is made from it; sub: the player's new second line)
 bool nav_chat_camera(const char *id, const char *title, const char *sub, const char *when, bool focus);
 bool nav_chat_camera_has(const char *id);
 bool nav_chat_camera_has_px(const char *id);
-void nav_chat_camera_drop_px(void);   // the camera player covers everything: the cards' still copies go (decoded again on open)
+void nav_chat_camera_drop_px(void);   // the camera player covers everything: the bubbles' pictures go (decoded again on open)
 void nav_chat_camera_told(const char *id);    // you are talking about it: its Tell Puffs button goes
 int nav_chat_glide_off(void);   // px Messages is still gliding (ui_motion)
 bool nav_chat_camera_focus(const char *id);   // its card to the top of the view
 void nav_chat_camera_set(const char *id, uint16_t *px, const char *sub);
+// A drawing (draw.c), the camera bubble's twin: made loading (a small spinner in it), then its state (draw_logic.h dcard_t)
+// with a failure's words (a new picture opens full screen once by itself: draw_card_reveal), and draw.c's picture,
+// decoded straight into a bubble buffer, made its bubble (bind takes it). look: Messages open, off-glass pixels go; want names a drawn card in view
+// without them. All take the display lock (look never waits for it)
+bool nav_chat_drawing(const char *id, const char *subject, const char *when);
+void nav_chat_drawing_state(const char *id, int state, const char *words);
+void nav_chat_drawing_drop_all(void);
+void nav_chat_drawing_drop_others(const char *id);   // full screen is opening: the other drawings' pictures go, this one's stays
+// pic: the bubble's four parts (cam_alert_logic.h media_pic_t), RGB565 filled. true: looked at (taken if its card is
+// there: pic emptied); false: no such card, pic stays the caller's
+bool nav_chat_drawing_bind(const char *id, media_pic_t *pic);
+void nav_chat_drawing_noroom(const char *id);   // still no room for its picture: "Tap to show the drawing", at the bottom
+void nav_chat_drawing_reveal_later(const char *id);   // no room to show it full screen now: once the call or ask is over
+void nav_chat_drawing_placeholder(const char *id);   // its full screen is up: the card in, dark, its picture after
+void nav_chat_drawing_closed(const char *id);   // its big reveal closed: Messages at it, where it landed
+const char *nav_chat_scroll_why(void);           // what the last move to the newest row did ("scrolled", "not scrolled (why)")
+void nav_chat_media_drop_all(void);   // any task: every card's pixels go (decoded again when seen)
+int nav_chat_bubble_r(void);          // a text bubble's corner radius (the media bubble's too)
+bool nav_chat_drawing_look(char *want, size_t n);
 bool nav_chat_alert3(const char *id, const char *text, const char *no, const char *yes, const char *ask);
 void nav_chat_watch_pills_gone(void);   // a watch answered by voice: its Cancel / Watch it row goes
 bool nav_chat_take_tap(char *id, size_t idn, char *word, size_t wn);
@@ -129,3 +159,4 @@ void nav_open_music_locked(void);         // the same, display lock already held
 bool nav_music_open(void);
 // a vertical swipe on Music, handed to the drawer (up) or the chat (down): 0 start, 1 move, 2 let go
 void nav_music_sheet(int phase, int dy, float v);
+bool nav_drawer_edit_button(void);   // the button while the drawer wiggles: Done; false when it isn't

@@ -165,6 +165,61 @@ class LinkTest(unittest.TestCase):
 
 
 
+class MacOff(unittest.TestCase):
+    """GPT calls while the Mac is off: the keychain keeps a copy of the Mac's key (owner, 21 Dec 6:59 and 7:00 PM)."""
+
+    def start(self, key="sk-test-not-real"):   # puffs-allow-secret (a dummy)
+        from unittest import mock
+        self.spent = []
+        ledger = mock.Mock(monthly_usd=15.0, **{"spent.return_value": 0.0})
+        ledger.spend.side_effect = self.spent.append
+        self.lines = []
+        for p in (mock.patch.object(puffs_live, "ledger", lambda *_: ledger), mock.patch.object(puffs_live, "key", lambda: key),
+                  mock.patch.object(puffs_live, "voice", lambda *_: "gleam"),
+                  mock.patch.object(link.puffs_live_memory, "record", self.lines.append)):
+            p.start()
+            self.addCleanup(p.stop)
+        return link.start({"live_voice": True}, None, None, log=QUIET)
+
+    def test_the_kit_and_when_it_changes(self):
+        one = self.start()
+        code, body = one.kit()
+        got = json.loads(body)
+        self.assertEqual((code, got["key"], got["most_seconds"]), (200, "sk-test-not-real", 600))   # puffs-allow-secret
+        s = got["session"]
+        self.assertNotIn("transport", s)
+        self.assertEqual((s["store"], s["delegation"]["type"], s["audio"]["output"]["voice"]), (False, "responses", "gleam"))
+        self.assertEqual(s["delegation"]["responses"]["tools"], [{"type": "web_search"}])
+        self.assertIn("the Mac is off", s["instructions"])
+        self.assertEqual(one.kit(got["v"]), (204, b""))
+        self.assertEqual(one.kit("old")[0], 200)
+        self.assertEqual(self.start(key=None).kit(got["v"]), (410, b"{}"))       # no key on the Mac: forget the copy
+
+    def test_calls_made_while_the_mac_was_off_are_counted_once(self):
+        one = self.start()
+        body = json.dumps({"calls": [{"id": "live_a1", "seconds": 60, "end": "hung up"},
+                                     {"id": "live_b2", "seconds": 5}, {"id": "bad id!", "seconds": 9},
+                                     {"id": "live_c3", "seconds": -1}]}).encode()
+        self.assertEqual(one.used(body), (200, b'{"counted": 2}'))
+        self.assertEqual(one.used(body), (200, b'{"counted": 0}'))             # sent again: not counted twice
+        self.assertEqual([round(x, 4) for x in self.spent], [round(60 * puffs_live.USD_PER_SECOND, 4),
+                                                             round(15 * puffs_live.USD_PER_SECOND, 4)])   # at least the start
+        self.assertEqual([(x["id"], x["mac"], x["end"]) for x in self.lines], [("live_a1", "off", "hung_up"), ("live_b2", "off", "?")])
+        self.assertEqual(one.used(b"nonsense")[0], 400)
+
+
+class KitRoute(unittest.TestCase):
+    setUp, serve = LinkTest.setUp, LinkTest.serve
+
+    def test_never_with_the_plain_token_or_from_this_mac(self):
+        for method, path in (("GET", "/live/kit"), ("POST", "/live/kit/used")):
+            c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port, timeout=10)
+            c.request(method, path, body=b"{}" if method == "POST" else None, headers={"X-Puffs-Token": TOKEN})
+            r = c.getresponse()
+            self.assertEqual((path, r.status), (path, 403))
+            self.assertNotIn(b"sk-", r.read())
+
+
 class Samples(unittest.TestCase):
     def test_the_other_voices_are_made_while_you_hear_the_first(self):
         """21 Dec 11:57 AM: each took 8 to 11 s, so the owner had moved on before any played."""

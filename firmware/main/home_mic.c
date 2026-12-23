@@ -16,6 +16,7 @@
 #include "nav.h"
 #include "talk.h"
 #include "watch.h"
+#include "music.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "bsp/esp-bsp.h"
@@ -24,6 +25,8 @@
 static const char *TAG = "homemic";
 static lv_obj_t *s_btn, *s_music;
 static bool s_shown;
+static bool s_playing;   // the Sonos tile shows home_tile_sonos_on (owner, 22 Dec 3:42 PM)
+static int64_t s_play_checked;
 static void talk_pressed(void);
 static int64_t s_talk_until;   // a talk press: the buttons stay away until the strip takes over (3:37 PM)
 
@@ -108,6 +111,14 @@ static void show(lv_obj_t *o, bool on)
     else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
 }
 
+void home_mic_hide_now(void)   // display lock held: an app or sheet is coming up, gone this frame (the tick brings them back)
+{
+    if (!s_shown) return;
+    s_shown = false;
+    show(s_btn, false);
+    show(s_music, false);
+}
+
 void home_mic_tick(void)
 {
     if (!s_btn) {
@@ -118,7 +129,20 @@ void home_mic_tick(void)
         if (!s_btn) return;
     }
     bool pressed = esp_timer_get_time() / 1000 < s_talk_until && !talk_listening();   // the press, till the mic opens
-    bool on = hm_shown(nav_on_home(), talk_listening() || pressed, avatar_rest_stage(), watch_active() || camplay_busy());
+    // home itself, settled, only (owner, 22 Dec 10:24 AM: "should only exist on the home page"): never over an app,
+    // a sheet, or a panel nav.c still shows (nav_home_settled)
+    bool on = hm_shown(nav_home_settled(), talk_listening() || pressed, avatar_rest_stage(), watch_active() || camplay_busy());
+    int64_t ms = esp_timer_get_time() / 1000;
+    if (on && (on != s_shown || ms - s_play_checked >= 500)) {   // Music's own home poll keeps this fresh: no new polls
+        s_play_checked = ms;
+        char t[4], r[4];
+        bool playing = music_now_playing(t, sizeof(t), r, sizeof(r));   // paused or unknown: the dark tile
+        if (playing != s_playing && s_music) {
+            s_playing = playing;
+            lv_image_set_src(s_music, playing ? &home_tile_sonos_on : &home_tile_sonos);
+            ESP_LOGI(TAG, "Sonos tile: %s", playing ? "playing" : "dark");
+        }
+    }
     if (on == s_shown) return;
     s_shown = on;
     show(s_btn, on);

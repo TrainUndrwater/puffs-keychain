@@ -50,9 +50,11 @@ import puffs_sync  # noqa: E402  (shared config + whisper helpers)
 import puffs_tools  # noqa: E402  (vault, lists, drafts, calendar)
 import puffs_forecast  # noqa: E402  (Open-Meteo: current, 24 h, 5 days)
 import puffs_sonos  # noqa: E402  (the Music app: Sonos on the home network)
+import puffs_place  # noqa: E402  (the place card: its map from Apple Maps, puffs_place.py)
 import puffs_helpers  # noqa: E402  (voice servers and camera helper, each in its own sandbox)
 import puffs_ota_relay  # noqa: E402  (flashing over Wi-Fi for tools on this Mac)
 import puffs_ble  # noqa: E402  (Bluetooth nudges a resting keychain, carried by PuffsBar)
+import puffs_household  # noqa: E402  (the camera notes kept on Puffs)
 import puffs_live_link  # noqa: E402  (live voice on the keychain; off unless live_voice is set)
 from puffs_sync import log  # noqa: E402
 
@@ -107,10 +109,21 @@ BRIDGE_DEFAULTS = {
     "watch_model": "claude-haiku-5-5",   # the mail and to-do sort (owner, 18 Dec: cheaper, to fit $5 a month)
     "monthly_usd": 5,   # Claude only; background jobs and watches stop at 60%
     "openai_monthly_usd": 15,  # independent estimated API-equivalent ChatGPT plan usage
+    "home_address": "",   # the place card's drive time starts here (owner, 22 Dec 1:16 PM); empty: no drive time. Never logged
+    "home_coords": [],    # [lat, lon] of home_address, geocoded once: weather (Mac and Mac-off) and drive time all start here. Never logged
     **puffs_tools.TOOL_DEFAULTS,
 }
 SAMPLE_RATE = 16000
 
+# Lists in Messages only when the content is one (owner, 22 Dec 12:23 PM: a recipe "should be formatted. It's like
+# here are the ingredients and here are the steps ... If it's just back-and-forth narrative, we don't need any proper
+# formatting"). The keychain lays these lines out (firmware chat_fmt_logic.h); speakable() keeps the markers unheard.
+LIST_RULE = (
+    "Use a short list only when the answer is naturally a list or steps (a recipe: ingredients, then numbered steps; "
+    "directions; a checklist): a short lead sentence, then a heading line like \"Ingredients:\" or \"Steps:\", "
+    "each item on its own line starting with \"- \", each step starting with \"1. \", \"2. \" and so on. "
+    "For ordinary back-and-forth, answer in plain sentences with no formatting. "
+)
 VOICE_STYLE = (
     "You are Puffs, the little helper who lives on the user's keychain: a best friend who works "
     "with and for them, a warm, quick, organised sidekick who is always on their side. To the "
@@ -151,8 +164,8 @@ VOICE_STYLE = (
     "only when you mean it. Sound like a real person thinking out loud, not a script: vary "
     "sentence length, and now and then (not every reply) a light filler like \"so,\" \"okay,\" or "
     "\"hmm,\" or a quick self-correction (\"it's at three, well, three-ish\"). Never write "
-    "\"haha\" or \"lol\". No markdown, lists, headings, code, "
-    "URLs or emoji. Don't repeat the question back. "
+    "\"haha\" or \"lol\". No markdown tables, bold, links, code, "
+    "URLs or emoji. " + LIST_RULE + puffs_place.RULE + "Don't repeat the question back. "
     "How it should sound, move by move: open with a real reaction (\"Oh hey!\", \"Ooh,\", "
     "\"Oh nice,\"); thinking beats with \"so...\" or \"hmm,\"; a dash for a turn mid-thought; "
     "\"um\" right before a funny or surprising item; a sound tag right after the punchline, not "
@@ -225,9 +238,9 @@ REPLY_STYLE = (
     "reply gets a [chuckle] or [laugh] (for example after the punchline); [sigh] for a sleepy, "
     "relieved or sympathetic moment; [gasp] for real surprise; a bedtime reply can start "
     "[whispering] and may add a soft [sigh]. Plain facts get none. At most one sound per two "
-    "sentences; they're heard, never shown. When say lists three or more things (emails, "
-    "events, steps), say a short lead sentence, then put each item on its own line starting "
-    "with \"- \" (it's shown as a bullet list; the voice reads it naturally)."
+    "sentences; they're heard, never shown. When say is naturally a list or steps (three or more "
+    "emails, events, ingredients, steps), lay it out in say as above: the lead sentence, a heading line, "
+    "\"- \" items and \"1. \" steps (it's shown as a list; the voice reads it naturally, never the markers)."
 )
 # Added only for brain = "claude-code", which works inside the folder.
 FILES_STYLE = (
@@ -445,6 +458,7 @@ def set_voice(v: str) -> None:
     tmp.write_text(json.dumps({"voice": v}))
     tmp.replace(VOICE_FILE)
 _board_ip = ""
+CONFIG_FILE = None   # config.json as the bridge read it (main)
 
 
 _board_seen = 0.0   # when the keychain last checked in (time.time())
@@ -657,14 +671,26 @@ WEATHER_MORE = re.compile(
     r"how long|outside|walk|run|bike|play)\b", re.I)
 
 
+# Asking for a picture (owner, 22 Dec 10:22 AM: "draw me a picture of the weather" gave the weather card and the
+# drawing): a draw ask is only a drawing, even of the weather. The keychain's own list: firmware draw_logic.c DRAW_WORDS.
+DRAW_ASK = re.compile(
+    r"\b(draw|draws|drawing|drew|sketch|sketches|sketching|paint|paints|painting|illustrate|illustration|doodle|"
+    r"picture of|image of|pic of)\b", re.I)
+
+
+def draw_intent(text: str) -> bool:
+    """They want a picture drawn ("draw me ...", "sketch the rain", "make an image of ...")."""
+    return bool(DRAW_ASK.search(text or ""))
+
+
 def weather_plain(text: str) -> bool:
     """"What's the weather?", "weather today": the card and today's line say it all, no Claude."""
     return weather_ask(text) and not WEATHER_MORE.search(text)
 
 
 def weather_ask(question: str) -> bool:
-    """A question about real weather (the card and the forecast), not chit-chat about it."""
-    if not WEATHER_WORDS.search(question or ""):
+    """A question about real weather (the card and the forecast), not chit-chat about it, nor a drawing of it."""
+    if not WEATHER_WORDS.search(question or "") or draw_intent(question):
         return False
     return not WEATHER_OPINION.search(question) or bool(WEATHER_REAL.search(question))
 
@@ -1373,6 +1399,7 @@ class Brain:
 # ------------------------------------------------------------------ speech
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'])")
+_STEP_NUM = re.compile(r"(?:^|\s)\d{1,3}\.$")   # a step's "1." just before the split (a "costs 2." merges: harmless)
 
 
 def take_sentences(text: str, min_len: int = 24, then: int | None = None) -> tuple[list[str], str]:
@@ -1382,6 +1409,8 @@ def take_sentences(text: str, min_len: int = 24, then: int | None = None) -> tup
     the voice in pairs and their intonation flows (the first stays quick)."""
     out, start = [], 0
     for m in _SENTENCE_END.finditer(text):
+        if _STEP_NUM.search(text, 0, m.start()):   # "1." opening a step: not the end of a sentence
+            continue
         if m.start() - start >= (min_len if not out or then is None else then):
             out.append(text[start:m.start()].strip())
             start = m.end()
@@ -1493,24 +1522,28 @@ def split_sentences(text: str) -> list[str]:
 
 def screen_text(text: str) -> str:
     """What the chat bubble shows for a spoken piece: like speakable(), but
-    list lines ("- item") become bullet lines (owner, 10 Dec: lists as bullets)."""
+    list lines ("- item") become bullet lines (owner, 10 Dec: lists as bullets), and
+    numbered steps ("1. Mix") and headings ("## Steps", "Ingredients:") keep their own
+    lines, for the keychain to lay out (firmware chat_fmt_logic.h; owner, 22 Dec 12:23 PM)."""
     lines = [ln.strip() for ln in text.split("\n")]
-    out = []
+    out = []   # (words, on a line of its own)
     for ln in lines:
         if not ln:
             continue
         m = re.match(r"^[-•*]\s+(.*)", ln)
-        item = speakable(m.group(1) if m else ln)
+        num = None if m else re.match(r"^(\d{1,3}[.)])\s+(.*)", ln)
+        head = ln.startswith("#") or (not m and not num and ln.endswith(":") and len(ln.split()) <= 3)
+        item = speakable(m.group(1) if m else num.group(2) if num else ln.lstrip("#").strip() if head else ln)
         if item:
-            out.append(("\u2022 " + item) if m else item)
+            out.append(("\u2022 " + item if m else num.group(1).rstrip(")").rstrip(".") + ". " + item if num else item,
+                        bool(m or num or head)))
     if not out:
         return ""
-    # a piece that starts with a bullet starts on a new line; the bubble joins the rest with spaces
-    first_bullet = out[0].startswith("\u2022")
-    joined = out[0]
+    # a piece that starts with a list line starts on a new line; the bubble joins the rest with spaces
+    joined = out[0][0]
     for prev, cur in zip(out, out[1:]):
-        joined += ("\n" if cur.startswith("\u2022") or prev.startswith("\u2022") else " ") + cur
-    return ("\n" if first_bullet else "") + joined
+        joined += ("\n" if cur[1] or prev[1] else " ") + cur[0]
+    return ("\n" if out[0][1] else "") + joined
 
 
 def speakable(text: str) -> str:
@@ -1518,12 +1551,13 @@ def speakable(text: str) -> str:
     text = re.sub(r"```.*?```", " ", text, flags=re.S)
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)     # [label](url) -> label
     text = re.sub(r"https?://\S+", "a link", text)
+    # list lines and headings: a pause between items even without their own full stops
+    text = re.sub(r"(?<=[^\s.!?,:;])[ \t]*\n(?=\s*(?:[-•*]\s|\d{1,3}[.)]\s|#))", ".\n", text)
+    text = re.sub(r"(?m)^(\s*#.*?[^\s.!?,:;])[ \t]*$", r"\1.", text)   # "## Steps" is heard as "Steps."
+    text = re.sub(r"^\s*[-•*]\s+", "", text, flags=re.M)   # never "dash" or "bullet"
     text = re.sub(r"[*_`#>|]+", "", text)
     if not re.search(r"\[[A-Za-z ]{2,20}\]\s*$", text):   # keep a closing [laugh]
         text = re.sub(r'["}\]]+\s*$', "", text)   # a stray JSON end ("}) after the last sentence
-    # list lines: a pause between items even without their own full stops
-    text = re.sub(r"(?<=[^\s.!?,:;])[ \t]*\n(?=\s*[-•]\s)", ".\n", text)
-    text = re.sub(r"^\s*[-•]\s+", "", text, flags=re.M)
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -1692,6 +1726,11 @@ def synthesize(cfg: dict, text: str, tone: str | None = None) -> bytes:
             if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (SAMPLE_RATE, 1, 2):
                 raise RuntimeError("voice output must be 16 kHz mono 16-bit")
             return clean_wav(w.readframes(w.getnframes()))
+
+
+def draw_frame(subject: str) -> bytes:
+    """An R frame's JSON asking the keychain to draw (talk.c reads "draw")."""
+    return json.dumps({"draw": subject}).encode()
 
 
 def clean_result(meta: dict) -> dict:
@@ -1946,6 +1985,11 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 remember_board_ip(self.client_address[0])
             return ok
 
+        def _sealed_home(self) -> bool:
+            """Signed and sealed both ways, by the keychain at home: never the plain token, never the away port."""
+            return self._authorized() and getattr(self, "_session", None) is not None and \
+                self.client_address[0] not in ("127.0.0.1", "::1")
+
         def do_GET(self):
             path, _, query = self.path.partition("?")
             if path == "/test/heard" and self.client_address[0] in ("127.0.0.1", "::1"):
@@ -1974,7 +2018,21 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                                                     "live": live_link.can if live_link else None,   # may a live call be about a video or an alert?
                                                     "features": features(cfg, watcher, sonos, cameras)}).encode(),
                                    "application/json")
-            if path not in ("/status", "/partial", "/voices", "/watch", "/watch/say", "/ota/image") + MUSIC_GET + CAMERA_GET:
+            if path == "/live/kit":   # the key, for GPT calls while the Mac is off (owner, 21 Dec 7:00 PM)
+                if not self._sealed_home():
+                    return self._reply(403, b"sealed, from the home network only")
+                if live_link is None:
+                    return self._reply(410, b"{}", "application/json")
+                code, body = live_link.kit((urllib.parse.parse_qs(query).get("have") or [""])[0][:32])
+                return self._reply(code, body, "application/json")
+            if path == "/camera/kit":   # Google's sign-in, for camera alerts while the Mac is off (owner, 22 Dec 1:09 PM)
+                if not self._sealed_home():
+                    return self._reply(403, b"sealed, from the home network only")
+                if cameras is None:
+                    return self._reply(410, b"{}", "application/json")
+                code, body = cameras.kit((urllib.parse.parse_qs(query).get("have") or [""])[0][:32])
+                return self._reply(code, body, "application/json")
+            if path not in ("/status", "/partial", "/voices", "/watch", "/watch/say", "/ota/image", "/place/map") + MUSIC_GET + CAMERA_GET:
                 return self._reply(404, b"not found")
             if not self._authorized():
                 return self._reply(401, b"bad token")
@@ -1984,6 +2042,11 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 return self._watch("GET", path, urllib.parse.parse_qs(query))
             if path.startswith("/camera"):
                 return self._camera(path, urllib.parse.parse_qs(query))
+            if path == "/place/map":   # a place card's map, "card" (the strip) or "full" (puffs_place.py)
+                q = urllib.parse.parse_qs(query)
+                places = getattr(getattr(brain, "tools", None), "places", None)
+                data = places.picture((q.get("id") or [""])[0], (q.get("s") or [""])[0]) if places else None
+                return self._reply(200, data, "image/jpeg") if data else self._reply(404, b"no map")
             if path == "/ota/image":   # the keychain fetches a staged build in pieces (puffs_ota_relay.py)
                 code, data = puffs_ota_relay.chunk(urllib.parse.parse_qs(query))
                 return self._reply(code, data, "application/octet-stream")
@@ -2028,6 +2091,21 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 code, body = puffs_ota_relay.stage(self.client_address[0], self.path, self.headers, self.rfile, cfg["token"])
                 log(f"ota relay: {code}" + (f", {body['bytes'] // 1024} KB staged for the keychain" if "bytes" in body else ""))
                 return self._reply(code, json.dumps(body).encode(), "application/json")
+            if self.path.partition("?")[0] == "/api/rekey":   # the link password swap: a Mac tool only (puffs_rekey.py)
+                if not puffs_ota_relay.is_local(self.client_address[0]):
+                    return self._reply(403, b"the Mac itself only")
+                if not puffs_ota_relay.signed_ok(self.headers, "POST", self.path, False, cfg["token"]):
+                    return self._reply(401, b"not signed")
+                if TEST_ONLY or not CONFIG_FILE or not _board_ip:
+                    return self._reply(409, json.dumps({"ok": False, "step": "no keychain seen yet"}).encode(), "application/json")
+                import puffs_rekey
+                bk = (urllib.parse.parse_qs(self.path.partition("?")[2]).get("backup") or [""])[0]
+                try:
+                    out = puffs_rekey.rekey(cfg, _board_ip, CONFIG_FILE, log=log, backup=bk, write=not bk)
+                except Exception as e:   # always an answer (22 Dec 8:46 PM: the tool got a closed connection)
+                    out = {"ok": False, "step": f"rekey failed ({type(e).__name__})"}
+                log(f"rekey: {out['step']}")
+                return self._reply(200 if out["ok"] else 502, json.dumps(out).encode(), "application/json")
             if self.path.partition("?")[0] == "/model":   # the main switch: the Mac app and the keychain
                 if not self._authorized():        # on this Mac too: a web page could post here otherwise
                     return self._reply(401, b"bad token")
@@ -2079,6 +2157,18 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 r = puffs_ota_relay._reports[-1] if code == 200 and puffs_ota_relay._reports else {}
                 log(f"ota: keychain {r.get('state', '?')}" + (f" ({r['why']})" if r.get("why") else ""))
                 return self._reply(code, data, "application/json")
+            if self.path.partition("?")[0] == "/live/kit/used":   # calls made while the Mac was off
+                if not self._sealed_home():
+                    return self._reply(403, b"sealed, from the home network only")
+                n = content_length(self.headers, 16384)
+                code, body = live_link.used(self.rfile.read(n) if n and n > 0 else b"") if live_link else (404, b"{}")
+                return self._reply(code, body, "application/json")
+            if self.path.partition("?")[0] == "/household":   # Puffs' camera notes, for the clips and the Mac's own calls
+                if not self._sealed_home():
+                    return self._reply(403, b"sealed, from the home network only")
+                n = content_length(self.headers, 16384)
+                code, body = puffs_household.take(self.rfile.read(n) if n and n > 0 else b"", getattr(cameras, "notes", None))
+                return self._reply(code, body, "application/json")
             if self.path.partition("?")[0] == "/live/call":
                 return self._live_call(urllib.parse.parse_qs(self.path.partition("?")[2]))
             if self.path.partition("?")[0] == "/live/hello":   # a GPT voice says hello, for Settings (16 kHz PCM, made once)
@@ -2507,6 +2597,30 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 part = payload[i:i + 0xFFFFFF]
                 self._chunk(kind + len(part).to_bytes(3, "little") + part)
 
+        def _place_out(self, brain) -> bool:
+            """show_place's card, if one is waiting: an F frame, as the weather card (firmware place_logic.h)."""
+            tools = getattr(brain, "tools", None)
+            pc = getattr(tools, "place_card", None)
+            if not pc or getattr(self, "_gone", False):
+                return False
+            tools.place_card = None
+            self._frame(b"F", json.dumps(pc, ensure_ascii=False).encode())
+            log(f"place card sent{' with its map' if pc.get('map') else ' (no map)'}")
+            return True
+
+        def _place_fallback(self, brain, answer: str):
+            """No show_place, but the answer gave a street address ("at 4100 First Avenue South"): its card after the
+            words. Only with the Mac's map maker: without a map it adds nothing to what was said."""
+            tools = getattr(brain, "tools", None)
+            places = getattr(tools, "places", None)
+            addr = puffs_place.street_address(answer) if places is not None else None
+            if not addr:
+                return
+            pc, _, bad = places.show({"name": "", "address": addr})
+            if pc and not bad and pc.get("map"):
+                self._frame(b"F", json.dumps(pc, ensure_ascii=False).encode())
+                log("place card sent for an address in the answer")
+
         def _say(self, sentence: str, tone: str | None = None, shown: str | None = None, audio_only: bool = False,
                  pcm: bytes | None = None):
             """One spoken sentence: W = its text and how long it plays (so the
@@ -2583,16 +2697,20 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     pass
                 return
             spoken, first, result, tone = [], True, None, None
+            place_sent = False
             shown_all = []
             music_card = None
             quick, kept = None, question   # answered here without Claude; how the turn is kept for the next ones
             if getattr(brain, "tools", None):
                 brain.tools.last_proposal = None
                 brain.tools.saved_now = []
+                brain.tools.saved_where = []   # confirmed saves this turn: Puffs' saved tick (frame K)
                 brain.tools.acted_now = []
                 brain.tools.job_started = None
                 brain.tools.last_draft = None
+                brain.tools.last_draw = None
                 brain.tools.music_card = None
+                brain.tools.place_card = None
                 brain.tools.music_said = None
                 brain.tools.incognito = getattr(self, "_silent", False)   # nothing new is remembered
             try:
@@ -2635,6 +2753,10 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     if quick:   # Skip, Snooze, Done, Got it, Stop watching: done here, no brain (owner, 11 Dec 8:13)
                         if not fast and not switched:
                             log(f"alert {about}: {question} -> {quick}")
+                        tick = getattr(watcher, "tick", "") if typed and about and watcher else ""
+                        if tick and not getattr(self, "_silent", False):   # an invite answered: the Saved tick says so
+                            self._frame(b"K", tick.encode()[:40])
+                            watcher.tick = ""
                         parts = iter([("say", quick)])
                     elif narr and weather_plain(question):   # the card and today's line answer it: no Claude
                         parts = iter([("result", {"state": "weather", "show": narr[0], "done": True})])
@@ -2652,6 +2774,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                         f"({'made ahead' if narr[1] else 'made now'}, card sent at the same moment)")
                     first = False
                 for kind, value in parts:
+                    if self._place_out(brain):   # a place card goes in ahead of the words about it (they're then spoken only)
+                        place_sent = True
                     if kind == "pose":   # Claude is doing work, not talking: laptop pose
                         self._frame(b"P", str(value).encode())
                         continue
@@ -2699,6 +2823,9 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     self._say("Sorry, something went wrong on the Mac.")
                 except Exception:
                     pass
+            place_sent = self._place_out(brain) or place_sent
+            if not place_sent and not quick and not getattr(self, "_gone", False) and not test_mock_mode():
+                self._place_fallback(brain, " ".join(spoken))
             prop = getattr(getattr(brain, "tools", None), "last_proposal", None)
             if prop and prop.get("status") == "proposed":
                 # a watch to confirm: the keychain shows the plan with Cancel and Watch it
@@ -2717,6 +2844,11 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     log(f"draft shown in Messages: {did} ({len(ld.get('body') or '')} chars)")
                 except Exception as e:
                     log(f"draft bubble: {e.__class__.__name__}")
+            dr = getattr(getattr(brain, "tools", None), "last_draw", None)
+            if dr:   # "draw a ___": the keychain makes the picture itself (firmware talk.c, draw.c)
+                self._frame(b"R", draw_frame(dr))
+                brain.tools.last_draw = None
+                log(f"drawing asked of the keychain ({len(dr)} chars)")
             music_card = music_card or getattr(getattr(brain, "tools", None), "music_card", None)
             if music_card:   # a small now-playing card in the chat: a tap opens the Music app
                 self._frame(b"F", json.dumps({k: device_text(v) if isinstance(v, str) else v
@@ -2740,6 +2872,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if tools and getattr(tools, "saved_now", None) and not getattr(self, "_silent", False):
                 self._frame(b"N", b"Saved to memory")   # quiet: a small note in the chat, no sound
                 log(f"memory: saved {len(tools.saved_now)} ({'; '.join(tools.saved_now)[:120]})")
+            if tools and getattr(tools, "saved_where", None) and not getattr(self, "_silent", False):
+                self._frame(b"K", tools.saved_where[-1].encode()[:40])   # the saved tick: only after a write went through
             answer = " ".join(spoken)
             if narr and weather_plain(question) and not test_mock_mode() and not getattr(self, "_silent", False):
                 brain.note_exchange(question, answer)
@@ -2840,6 +2974,19 @@ def already_running(port: int) -> int | None:
         return None
 
 
+def calendar_rsvp(item: dict, status: str):
+    """An invite's Accept / Decline on the real event in Fastmail (owner, 22 Dec 10:15 PM: "Fastmail").
+    None when no calendar sign-in is kept yet (Puffs then says so), else True / False."""
+    import puffs_caldav
+    import puffs_secrets
+    server = puffs_caldav.from_keychain(puffs_secrets)
+    if server is None:
+        return None
+    it = {"from_addr": item.get("from_addr") or item.get("to_addr", ""), "title": item.get("title", ""),
+          "subject": item.get("mail_subject") or item.get("subject", "")}
+    return puffs_caldav.rsvp(it, status, server, log=log)
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["run"]:
@@ -2857,6 +3004,8 @@ def main(argv=None) -> int:
     cfg = dict(BRIDGE_DEFAULTS)
     cfg.update(puffs_sync.load_config(argparse.Namespace(config=args.config)))
     path = Path(args.config).expanduser()
+    global CONFIG_FILE
+    CONFIG_FILE = path   # the link password swap writes the new token here (puffs_rekey)
     if path.exists():
         cfg.update({k: v for k, v in json.loads(path.read_text()).items() if k in BRIDGE_DEFAULTS})
     for k in ("brain", "bridge_port"):
@@ -2909,6 +3058,8 @@ def main(argv=None) -> int:
     tools = None
     if cfg["brain"] == "api" and cfg["tools"]:
         tools = puffs_tools.Tools(cfg, lambda what, result: log_activity(cfg, what, result))
+        if not TEST_ONLY:   # the place card's map (Puffs Maps, MapKit); the test bridge sends cards without one
+            tools.places = puffs_place.Places(cfg, log)
         log("tools: vault" + (" (through Obsidian)" if isinstance(tools.vault, puffs_tools.RestVault) else "") +
             ", lists, drafts" + (f" (+ {tools.mail.describe()})" if tools.mail else "") + ", calendar" +
             (f", web search (max {cfg['web_searches']})" if cfg["web_searches"] else ""))
@@ -2925,6 +3076,8 @@ def main(argv=None) -> int:
         tools.jobs = puffs_jobs.LongJobs(cfg, tools, log, lambda what, result: log_activity(cfg, what, result))
         log(f"Mac jobs: read-only notes, calendar and web search, {tools.jobs.limit_s / 60:.0f} min limit, "
             f"results in {'actions_dir' if tools.actions else 'the Puffs vault'}")
+    if watcher and not TEST_ONLY:
+        watcher.rsvp = calendar_rsvp
     cameras = None
     if (cfg.get("cameras") or {}).get("enabled") and not TEST_ONLY:
         import puffs_cameras
@@ -2965,6 +3118,7 @@ def main(argv=None) -> int:
         import puffs_model_switch
         try:
             puffs_llm.use(cfg, puffs_live.ledger(cfg, log))
+            puffs_llm.LOG = Path("~/Documents/Puffs/Logs/openai-requests.jsonl").expanduser()
         except puffs_live.LiveError as e:     # no count of the month, no GPT
             log(f"model: GPT can't be chosen. {e}")
             puffs_llm.use(cfg)

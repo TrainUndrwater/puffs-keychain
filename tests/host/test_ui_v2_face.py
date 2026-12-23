@@ -73,7 +73,7 @@ class Presence(unittest.TestCase):
     def test_mic_is_the_send_arrows_spot(self):
         vc = read("voicechat.c")
         self.assertIn("#define VC_ARROW_X   HOME_MIC_CX", vc)
-        self.assertIn("s_send = circle(s_ov, HOME_BTN_D, VC_BLUE);", vc)
+        self.assertIn("s_send = circle(s_ov, HOME_BTN_D, VC_STOP);", vc)
         self.assertIn("_Static_assert(HOME_MIC_CY == VC_Y", vc)
         self.assertIn("lv_obj_fade_in(s_send, 150, 0);", vc)
 
@@ -87,14 +87,12 @@ class Presence(unittest.TestCase):
         self.assertIn("s_mic = ui_frost_button(s_sheet, HOME_BTN_D, VC_MSG_MIC_X, VC_MSG_MIC_Y, &vc_icon_mic, &s_msg_frost);", vc)
         self.assertIn("app_post(EV_PTT_START, 3);", vc[vc.index("static void mic_cb"):])
         # the send arrow: one spot (the mic's) for every way in
-        rb = vc[vc.index("static void rec_begin("):vc.index("static void fold_frame(")]
+        rb = vc[vc.index("static void rec_begin("):vc.index("static void leave_begin(")]
         self.assertNotIn("lv_obj_set_pos(s_send", rb)
         self.assertIn("lv_obj_set_pos(s_send, VC_ARROW_X - HOME_BTN_D / 2, VC_Y - HOME_BTN_D / 2);", vc)
         # the fold: only the bubble moves; the pal is gone as Messages shows
         re_ = vc[vc.index("static void rec_end("):]
-        self.assertIn("hide(s_ov_pal, true);", re_[:re_.index("fold_frame(0);")])
-        ff = vc[vc.index("static void fold_frame("):vc.index("static void fold_end(")]
-        self.assertNotIn("pal_place", ff)
+        self.assertIn("hide(s_ov_pal, true);", re_[:re_.index("leave_begin(now);\n}")])   # (no fold since 22 Dec 9:23 PM)
 
     def test_frosted_mics(self):
         # 3:15-3:16 PM Messages, 3:30 PM home: frosted glass; only drawn when what's under it moved
@@ -111,7 +109,7 @@ class Presence(unittest.TestCase):
         self.assertNotIn("lv_obj_invalidate", fr)                                      # never asks for frames
         self.assertNotIn("lv_timer", fr)
         self.assertIn('"ui_frost.c"', read("CMakeLists.txt"))
-        self.assertIn("s_send = circle(s_ov, HOME_BTN_D, VC_BLUE);", vc)               # send stays solid blue
+        self.assertIn("s_send = circle(s_ov, HOME_BTN_D, VC_STOP);", vc)               # send stays solid blue
 
     def test_clock_shorter_and_up(self):
         h = read("voicechat_face.h")
@@ -134,7 +132,9 @@ class Presence(unittest.TestCase):
         self.assertIn("lv_snapshot_take(row, LV_COLOR_FORMAT_ARGB8888)", b)
 
     def test_rename(self):
-        self.assertIn('i ? "UI v2" : "Classic"', read("nav.c"))
+        nav = read("nav.c")   # Classic is gone: UI v2 always, no choice (owner, 21 Dec 7:13 PM)
+        self.assertNotIn('"Classic"', nav)
+        self.assertNotIn("vchat_pick_cb", nav)
 
 
 if __name__ == "__main__":
@@ -217,7 +217,7 @@ class ClassicHoldsNoV2Buffers(unittest.TestCase):
         off = vc[vc.index("if (!s_on) {   // switched off"):][:500]
         self.assertIn("release();", off)
         rel = vc[vc.index("static void release(void)"):vc.index("static void build(void)")]
-        for x in ("lv_obj_delete(s_ov);", "&s_strip_pic, &s_fold_pic, &s_big", "heap_caps_free(pics[i]->buf);",
+        for x in ("lv_obj_delete(s_ov);", "&s_strip_pic, &s_big", "heap_caps_free(pics[i]->buf);",
                   "s_baked_pal[0] = 0;", "vcface_release();", "ui_frost_release();"):
             self.assertIn(x, rel)
         face = read("voicechat_face.c")
@@ -276,7 +276,7 @@ class BackdropIsFourColourGradient(unittest.TestCase):
         self.assertNotIn("voicechat_on()", cb)                     # UI v2 too, not black
         self.assertIn("ui_backdrop_set(&s_chat_bd", cb)
         sb = w[w.index("static void stack_backdrop(bool on)"):]
-        self.assertIn("ui_backdrop_set(&s_stack_bd", sb[:sb.index("\n}\n")])
+        self.assertIn("ui_backdrop_set(nav_chat_bands(), PUFFS_PURPLE_TL, PUFFS_PURPLE_TR, PUFFS_PURPLE_B", sb[:sb.index("\n}\n")])
 
     def test_no_blur_buffer_allocated(self):
         for f in ("nav.c", "watch.c", "ui_backdrop.c", "ui_backdrop.h", "avatar.h"):
@@ -310,7 +310,7 @@ class MessagesShowsStripWhileTalking(unittest.TestCase):
         self.assertIn("lv_obj_set_style_bg_opa(s_ov, from_chat ? LV_OPA_TRANSP : LV_OPA_COVER, 0);", rb)   # Messages shows
         self.assertIn("hide(s_cap, !from_chat);", rb)                # the dark pill behind the strip
         self.assertIn("if (from_chat) hide(s_ov_pal, true);", rb)    # no pal over the chat
-        self.assertIn("bool raw = talk_listening() || s_asking || s_take || (s_call && chat);", vc)   # the follow-up listen in Messages too
+        self.assertIn("bool raw = talk_listening() || s_asking || s_take || (s_call && !s_hanging && chat);", vc)   # the follow-up listen in Messages too
         self.assertEqual(vc.count("pic_alloc(&s_strip_pic"), 1)     # the same strip, no second copy
         self.assertIn("#define VC_BAND_H     53", read("voicechat_logic.h"))   # ~20% taller (3:37 PM)
         self.assertIn("#define VC_PILL_MAXH  44", read("voicechat_logic.h"))
@@ -410,7 +410,7 @@ class MicSendSizesMatchHome(unittest.TestCase):
         self.assertIn("#define HOME_BTN_D    62", read("home_mic.h"))
         self.assertIn("#define UI_FROST_MAX 62", read("ui_frost.c"))
         v = read("voicechat.c")
-        self.assertIn("s_send = circle(s_ov, HOME_BTN_D, VC_BLUE);", v)
+        self.assertIn("s_send = circle(s_ov, HOME_BTN_D, VC_STOP);", v)
         self.assertIn("ui_frost_button(s_sheet, HOME_BTN_D, VC_MSG_MIC_X, VC_MSG_MIC_Y", v)
         t = read("home_tiles.c")
         self.assertIn("62", t[:2000])
@@ -506,13 +506,17 @@ class AlertsReopenBuildsNothing(unittest.TestCase):
         w = read("watch.c")
         t = self.fn(w, "static void warm_tick(bool home_free)")
         self.assertIn("if ((s_warm || s_warm_step) && (!home_free || busy)) { warm_drop(); return; }", t)
-        self.assertLess(t.index("ui_backdrop_ready(&s_stack_bd))"), t.index("warm_drop(); return; }"))
-        self.assertIn("stack_backdrop(false);", self.fn(w, "void watch_warm_free(void)"))
+        self.assertIn("warm_drop();", self.fn(w, "void watch_warm_free(void)"))
         self.assertIn("if (side) watch_warm_free();", self.fn(w, "static uint16_t *camera_still(const char *id, bool *card, int *st, int *side)"))
-        self.assertIn("if (!keep) ui_backdrop_free(&s_stack_bd);", w)
 
-    def test_bands_follow_the_pal(self):
-        self.assertIn("!strcmp(pal, s_bands_pal)", self.fn(read("watch.c"), "static bool bands_reusable(void)"))
+    def test_bands_are_messages_own(self):
+        # 22 Dec 12:25 PM (owner): one purple for every pal, so Alerts draws Messages' bands, made at boot and
+        # kept: none of its own, nothing read off the pal, nothing given back
+        w = read("watch.c")
+        for gone in ("s_stack_bd", "s_bands_pal", "bands_reusable", "avatar_pal_colours", "STACK_BACK_PCT", "ui_backdrop_free("):
+            self.assertNotIn(gone, w)
+        self.assertIn("s_stack_bg = ui_backdrop_create(nav_chat_bands(), lv_layer_top(), 466);", self.fn(w, "static void stack_backdrop(bool on)"))
+        self.assertIn("ui_backdrop_t *nav_chat_bands(void) { return &s_chat_bd; }", read("nav.c"))
 
 
 class AlertsWarmOncePerIdle(unittest.TestCase):
@@ -535,7 +539,7 @@ class AlertsWarmOncePerIdle(unittest.TestCase):
         self.assertIn("alert_age(", al[:al.index("\n}\n")])
         self.assertIn("alerts_sig()", sig)
         self.assertNotIn("avatar_pal_colours", sig)     # not the moving frame's colours
-        self.assertIn("sprites_pal()", sig)
+        self.assertNotIn("sprites_pal()", sig)          # nor the pal: the gradient is one purple for all (22 Dec)
 
 
 class AlertsPullReusesWarm(unittest.TestCase):
@@ -562,7 +566,7 @@ class AlertsGradientCoversHome(unittest.TestCase):
         sb = w[w.index("static void stack_backdrop(bool on)"):]
         sb = sb[:sb.index("\n}\n")]
         self.assertIn("backdrop_on_screen(!nav_chat_open() && !nav_panel_open());", sb)
-        off = w[w.index("static void stack_backdrop_off(bool keep)\n{"):]
+        off = w[w.index("static void stack_backdrop_off(void)   //"):]
         self.assertIn("backdrop_on_screen(false);", off[:off.index("\n}\n")])
         pu = w[w.index("static void push_under(int32_t x)"):]
         self.assertIn("backdrop_on_screen(false);", pu[:pu.index("\n}\n")])
@@ -1219,7 +1223,7 @@ class TalkFromCameraPlayer(unittest.TestCase):
         m = read("main.c")
         p = m[m.index("case EV_PTT_START:"):]
         self.assertLess(p.index("cam_alert_tell()) break;"), p.index("listening_began();"))
-        b = c[c.index("static void tell_cb("):]   # the on-screen Tell Puffs goes the same way: no home between
+        b = c[c.index("static void tell_cb("):]   # the on-screen Add context goes the same way: no home between
         self.assertIn("cam_alert_tell();", b[:b.index("\n}\n")])
         self.assertIn("bool cam_alert_tell(void);", read("cam_alert.h"))
         w = read("watch.c")
@@ -1255,7 +1259,7 @@ class VideoFoldsIntoMessages(unittest.TestCase):
         self.assertIn("lv_snapshot_take(s_chat_sheet, LV_COLOR_FORMAT_RGB565)", t)
         self.assertIn("fold_cover_cb, LV_EVENT_COVER_CHECK", t)     # nothing under it is drawn
         d = self.fn(n, "static void fold_draw_cb(lv_event_t *e)")    # 6:55 PM, 22 fps: now one write a pixel
-        self.assertIn("cam_fold_row(d, c.x1, c.x2, y, sheet, still, s_fold_vx, s_fold_vy, s_fold_side);", d)
+        self.assertIn("cam_fold_row(d, c.x1, c.x2, y, sheet, still, s_fold_vx, s_fold_vy, s_fold_w, s_fold_h);", d)
         self.assertLess(d.index("lv_draw_dispatch();"), d.index("cam_fold_row("))
         self.assertIn("talk_busy() || cam_alert_showing()) {", self.fn(n, "static void chat_warm(lv_timer_t *t)"))   # never under a video
         self.assertIn("if (s_fold_shot) { fold_shot_place(px);", self.fn(n, "static void fold_apply(void *o, int32_t px)"))
@@ -1281,15 +1285,15 @@ class VideoFoldsIntoMessages(unittest.TestCase):
         self.assertIn("if (!stay) maybe_timestamp();", li)
         self.assertLess(li.index("you_typing();"), li.index("chat_card_mid(s_fold_stay)"))
         v = read("voicechat.c")
-        self.assertLess(v.index("nav_chat_mid_end();"), v.index("s_bx = (a.x1 + a.x2 + 1) / 2.0f;"))
+        self.assertLess(v.index("nav_chat_mid_end();"), v.index("leave_begin(now);\n}\n\n"))   # (no fold since 22 Dec 9:23 PM)
 
     def test_messages_opens_as_one_picture(self):
         """20 Dec: opening drew live rows, 31-36 ms a frame; closing 8-12."""
         n = read("nav.c")
         take = self.fn(n, "static void open_shot_take(void)     //")
-        self.assertIn("OPEN_SHOT_KB * 1024) return;", take)      # no room: live, as before
+        self.assertIn("if (!bands) return;", take)      # no room, not even in bands (22 Dec): live, as before
         self.assertIn("< OPEN_SHOT_KB * 1024) watch_warm_free();", take)   # Alerts' made-ahead picture lets go first (20 Dec 9:52 PM)
-        self.assertLess(take.index("watch_warm_free();"), take.index("OPEN_SHOT_KB * 1024) return;"))
+        self.assertLess(take.index("watch_warm_free();"), take.index("if (!bands) return;"))
         self.assertIn("if (which == SHEET_CHAT && open) open_shot_take();", n)
         self.assertIn("if (s_drag == DRAG_CHAT && !s_base) open_shot_take();", n)
         stop = self.fn(n, "static void stop_settle(int which)\n")
@@ -1338,28 +1342,30 @@ class VideoFoldsIntoMessages(unittest.TestCase):
         so = os.path.join(d, "l.so")
         subprocess.run(["cc", "-shared", "-fPIC", "-fsanitize=undefined", "-I", str(FW), str(FW / "cam_alert_logic.c"), "-o", so, "-lm"], check=True)
         L = ctypes.CDLL(so)
-        L.cam_fold_at.argtypes = [ctypes.c_float, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
-        x, y, last = ctypes.c_int(), ctypes.c_int(), 465
+        L.cam_fold_at.argtypes = [ctypes.c_float, ctypes.c_int, ctypes.c_int] + [ctypes.POINTER(ctypes.c_int)] * 3
+        x, y, h, last, lasth = ctypes.c_int(), ctypes.c_int(), ctypes.c_int(), 465, 465
         for i in range(-2, 108):
-            s = L.cam_fold_at(i / 100, 233, 292, x, y)
-            self.assertTrue(352 <= s <= min(last, 464) and s % 2 == 0)
-            last = s
-            if i == 0: self.assertEqual((s, x.value, y.value), (464, 1, 1))
-        self.assertEqual((last, x.value, y.value), (352, 233 - 176, 292 - 176))   # exactly the card's picture
+            s = L.cam_fold_at(i / 100, 233, 292, x, y, h)
+            self.assertTrue(379 <= s <= min(last, 464) and 274 <= h.value <= min(lasth, 464) and h.value <= s)
+            last, lasth = s, h.value
+            if i == 0: self.assertEqual((s, h.value, x.value, y.value), (464, 464, 1, 1))
+        self.assertEqual((last, lasth, x.value, y.value), (379, 274, 233 - 189, 292 - 137))   # exactly the media bubble (22 Dec)
         still = (ctypes.c_uint16 * (352 * 352))(*[(i * 7) & 0xFFFF for i in range(352 * 352)])
         out = (ctypes.c_uint16 * (464 * 464 + 8))(*([0xBEEF] * (464 * 464 + 8)))
-        for side in (464, 402, 352):
-            L.cam_fold_px(out, still, side)
-        self.assertEqual(list(out[464 * 5:464 * 5 + 352]), list(still[352 * 5:352 * 6]))   # at rest: the card's own pixels
+        for w, hh in ((464, 464), (402, 340), (352, 352)):
+            L.cam_fold_px(out, still, w, hh)
+        self.assertEqual(list(out[464 * 5:464 * 5 + 352]), list(still[352 * 5:352 * 6]))   # at 352 square: the still's own pixels
         self.assertEqual(list(out[464 * 464:]), [0xBEEF] * 8)
+        L.cam_fold_px(out, still, 379, 274)   # the bubble with its tail: a centre crop, the still's middle rows
+        self.assertEqual(out[0], still[(52 * 352 // 379) * 352])
         # the one-pass row: the same picture as the painted one, Messages (or black) round it, in any strip, no overrun
-        L.cam_fold_px(out, still, 402)
+        L.cam_fold_px(out, still, 402, 340)
         sheet = (ctypes.c_uint16 * 466)(*range(1000, 1466))
-        for x0, x1, y in ((0, 465, 200), (0, 465, 20), (100, 150, 200), (0, 40, 60), (440, 465, 431), (0, 465, 432)):
+        for x0, x1, y in ((0, 465, 200), (0, 465, 20), (100, 150, 200), (0, 40, 60), (440, 465, 369), (0, 465, 370)):
             for sh in (sheet, None):
                 d = (ctypes.c_uint16 * 470)(*([0xBEEF] * 470))
-                L.cam_fold_row(d, x0, x1, y, sh, still, 32, 30, 402)
-                want = [out[464 * (y - 30) + x - 32] if 30 <= y < 432 and 32 <= x < 434 else (1000 + x if sh else 0) for x in range(x0, x1 + 1)]
+                L.cam_fold_row(d, x0, x1, y, sh, still, 32, 30, 402, 340)
+                want = [out[464 * (y - 30) + x - 32] if 30 <= y < 370 and 32 <= x < 434 else (1000 + x if sh else 0) for x in range(x0, x1 + 1)]
                 self.assertEqual(list(d[:x1 - x0 + 1]), want)
                 self.assertEqual(d[x1 - x0 + 1], 0xBEEF)
 
@@ -1372,7 +1378,7 @@ class AppNamedCharacters(unittest.TestCase):
         n = read("nav.c")
         self.assertIn('&icon_pals, "Characters");', n)
         self.assertIn('current ? "Current character" :', n)
-        self.assertIn('i ? "Watch" : "Characters", NULL', n)
+        self.assertIn('m_choice(pg, "Characters", "Watch", home_watch_on(), home_pick_cb, 0)', n)   # Display's choice (21 Dec redesign)
         for f in ("nav.c", "watch.c", "music.c", "haptic_lab.c", "cameras_app.c", "cam_alert.c", "voicechat.c", "avatar.c"):
             for m in re.finditer(r'(?:label|m_row|m_link|m_title|icon_tile|set_text|title)\([^\n]*"([^"\n]*)"', read(f)):
                 self.assertIsNone(re.search(r"\b[Pp]als?\b", m.group(1)), (f, m.group(0)))

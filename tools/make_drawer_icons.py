@@ -6,16 +6,18 @@ shadow, glass rim and top sheen. Pals is the PuffsBar Monster icon (mac/AppIcon.
 Haptics went teal so two purples don't sit side by side.
 
 Sources: tools/drawer-icons/<name>.png, 400 x 400 RGBA, drawn once from SVG (generator in the project
-files, src/icons.py). This script, run once on the Mac, box-filters them 4:1 to 100 x 100 and writes
+files, src/icons.py). This script, run once on the Mac, area-filters them to 92 x 92 (owner, 21 Dec 12:53 PM:
+two rows of six, 92 px icons; was 4:1 to 100) and writes
 RGB565 + 8-bit alpha with a 4 x 4 ordered dither (565 bands the gradients without it) into the
 existing pixel arrays: icon_chat / icon_settings / icon_pals in app_icons.c, icon_haptics.c,
-icon_music.c, icon_cameras.c. Everything else in those files (icon_watch, icon_thumb_36, the
-lv_image_dsc_t headers) is left as it is. Nothing is scaled on the keychain: drawn 1:1.
+icon_music.c, icon_cameras.c, icon_guide.c, and sets those icons' lv_image_dsc_t sizes. Everything else in
+those files (icon_watch, icon_thumb_36) is left as it is. Nothing is scaled on the keychain: drawn 1:1.
+Haptics and Live left the drawer (21 Dec 12:53 PM): their files stay as they were, unreferenced.
 
 NOTE: tools/make_icons.py, make_haptics_icon.py, make_music_icon.py and make_cameras_icon.py still
 write the old drawer icons. Run this script after any of them.
 
-Run: python3 tools/make_drawer_icons.py   (stdlib + numpy only)"""
+Run: companion/.venv-voice/bin/python tools/make_drawer_icons.py   (stdlib + numpy only)"""
 import re, struct, sys, zlib
 from pathlib import Path
 import numpy as np
@@ -25,9 +27,9 @@ SRC = ROOT / "tools" / "drawer-icons"
 FW = ROOT / "firmware" / "main"
 TARGETS = {   # icon name -> the C file that holds its pixel array
     "chat": "app_icons.c", "settings": "app_icons.c", "pals": "app_icons.c",
-    "haptics": "icon_haptics.c", "music": "icon_music.c", "cameras": "icon_cameras.c",
-    "live": "icon_live.c",     # Live app (21 Dec 2026)
+    "music": "icon_music.c", "cameras": "icon_cameras.c",
     "guide": "icon_guide.c",   # Guide QR app (owner, 19 Dec 1:52 PM)
+    "gallery": "icon_gallery.c",   # Gallery (owner, 22 Dec 5:40 PM; tools/make_gallery_icon.py)
 }
 S = 100
 
@@ -74,14 +76,25 @@ def read_png(path):
     return img
 
 
-def to_100(img):
-    """4:1 box filter with premultiplied alpha, so edges keep their own colour on black and white."""
+def area_weights(n_in, n_out):
+    """(n_out, n_in): each output pixel the mean of the input it covers, partial pixels by their share."""
+    w = np.zeros((n_out, n_in))
+    k = n_in / n_out
+    for i in range(n_out):
+        a, b = i * k, (i + 1) * k
+        for j in range(int(a), min(n_in, int(np.ceil(b)))):
+            w[i, j] = min(b, j + 1) - max(a, j)
+    return w / k
+
+
+def to_size(img):
+    """Area filter with premultiplied alpha, so edges keep their own colour on black and white."""
     h, w, _ = img.shape
-    k = h // S
-    assert h == w == S * k, img.shape
+    assert h == w, img.shape
     a = img[..., 3:4] / 255
     pm = np.dstack([img[..., :3] * a, a[..., 0]])
-    pm = pm.reshape(S, k, S, k, 4).mean((1, 3))
+    m = area_weights(h, S)
+    pm = np.einsum("ij,jkc,lk->ilc", m, pm, m)
     al = pm[..., 3]
     rgb = np.where(al[..., None] > 0, pm[..., :3] / np.maximum(al[..., None], 1e-6), 0)
     return rgb, al * 255
@@ -105,14 +118,18 @@ def c_array(name, b):
 
 def main():
     for name, fn in TARGETS.items():
-        rgb, al = to_100(read_png(SRC / f"{name}.png"))
+        rgb, al = to_size(read_png(SRC / f"{name}.png"))
         b = rgb565a8(rgb, al)
         assert len(b) == S * S * 3
         path = FW / fn
         text = path.read_text()
         pat = re.compile(r"static const uint8_t icon_%s_px\[\] = \{.*?\n\};" % name, re.S)
         assert len(pat.findall(text)) == 1, (name, fn)
-        path.write_text(pat.sub(lambda m: c_array(name, b), text))
+        text = pat.sub(lambda m: c_array(name, b), text)
+        dsc = re.compile(r"(const lv_image_dsc_t icon_%s = \{ \.header = \{[^}]*?)\.w = \d+, \.h = \d+, \.stride = \d+ \}, \.data_size = \d+," % name)
+        assert len(dsc.findall(text)) == 1, (name, "header")
+        text = dsc.sub(lambda m: m.group(1) + f".w = {S}, .h = {S}, .stride = {S * 2} }}, .data_size = {S * S * 3},", text)
+        path.write_text(text)
         print("ok", name, "->", fn)
 
 

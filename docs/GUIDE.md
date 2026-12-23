@@ -15,9 +15,9 @@ Puffs is a privacy-first pocket pal: a little animated character on a round
 button and talk. A small program on your Mac hears you, asks Claude, and the
 pal answers out loud.
 
-* **Your Mac does the listening:** With Mac + Claude, speech becomes text
+* **Your Mac does the listening:** With Mac + Anthropic, speech becomes text
   on your Mac, with whisper.cpp. Only text goes to Claude.
-* **Or GPT does:** With GPT chosen in Settings, Voice, live sound goes from
+* **Or GPT does:** With OpenAI chosen in Settings, Voice, live sound goes from
   Puffs to OpenAI during a call. What a question needs from your notes,
   mail or cameras goes to the model you chose.
 * **The keychain stays home:** It talks to your Mac over your home Wi-Fi,
@@ -340,8 +340,9 @@ python3 tools/puffs_upload_pals.py --src ~/Puffs/pals zip
 * **Resting:** After a minute idle, everything goes dark except the Z's
   floating up. Press the side button to rest it straight away.
   * **On battery:** Three minutes later only a small green dot is left. The
-    chip naps between checks, with Wi-Fi off, and checks in with your Mac
-    every 5 minutes. Overnight (9:30 PM to 7 AM) it checks in once an
+    chip naps and keeps Wi-Fi on lightly, so a camera alert still arrives
+    in seconds. If your Mac can't be reached, Wi-Fi goes off and Puffs
+    checks every 5 minutes. Overnight (9:30 PM to 7 AM) it checks in once an
     hour instead, only to send its battery log and pick up an update:
     no alerts, no sound. From 10:30 PM to 7 AM the green dot goes out
     too: the screen is off. A pick-up, a touch or the side button wakes it at once.
@@ -463,7 +464,7 @@ ant auth login                    # or set ANTHROPIC_API_KEY
   your Documents folder. Allow both, or the keychain can't reach it.
 * **Speech to text:** whisper.cpp turns your voice into text on the Mac.
   * Your words show up on the keychain while you're still talking.
-  * With Mac + Claude, no audio leaves your Mac. Only the text goes to
+  * With Mac + Anthropic, no audio leaves your Mac. Only the text goes to
     Claude. A GPT call sends live sound to OpenAI instead.
 * **Spoken replies:** The bridge turns each sentence into speech and sends
   it to the keychain's speaker as it goes.

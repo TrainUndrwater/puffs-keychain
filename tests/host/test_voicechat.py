@@ -16,8 +16,12 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FW = ROOT / "firmware" / "main"
 
-HIST = 29
-PILLS = 28
+HIST = 32       # the strip's 31 pills + the one sliding in
+PILLS = 24      # the saved voice message keeps its own 24 (VC_WAVE_PILLS)
+STRIP = 31
+X0 = 66.5       # the oldest pill at rest: just inside the pill's left round end
+RIGHT = 336.5   # the newest at rest, short of the button
+BAND = (58, 58 + 290)
 
 
 class Strip(ctypes.Structure):
@@ -150,8 +154,9 @@ class Logic(unittest.TestCase):
 
     def test_positions_slide_left_and_the_newest_enters_on_the_right(self):
         x = self.lib.vc_pill_x
-        self.assertAlmostEqual(x(1, 1.0), 96)                 # the oldest shown pill at rest
-        self.assertAlmostEqual(x(HIST - 1, 1.0), 96 + 27 * 9)  # the newest at rest: 339
+        self.assertAlmostEqual(x(1, 1.0), X0)                 # the oldest shown pill at rest
+        self.assertAlmostEqual(x(HIST - 1, 1.0), X0 + 30 * 9)   # the newest at rest: 336.5
+        self.assertAlmostEqual(X0 + 30 * 9, RIGHT)
         self.assertFalse(self.lib.vc_pill_shown(x(HIST - 1, 0.0)))   # just pushed: right of the strip
         self.assertTrue(self.lib.vc_pill_shown(x(HIST - 1, 0.5)))
         self.assertLess(x(5, 0.6), x(5, 0.2))                 # moving left as frac grows
@@ -160,8 +165,80 @@ class Logic(unittest.TestCase):
             for fr in (0.0, 0.3, 0.99):
                 px = x(i, fr)
                 if self.lib.vc_pill_shown(px):
-                    self.assertGreaterEqual(px - 2.5, 86)
-                    self.assertLessEqual(px + 2.5, 86 + 264)
+                    self.assertGreaterEqual(px - 2.5, BAND[0])
+                    self.assertLessEqual(px + 2.5, BAND[1])
+
+    # ---- the strip fills the pill (owner, 22 Dec 1:12 PM photo: "Waveform should stretch the whole screen")
+    def render(self, s, now):
+        """render_strip in voicechat.c, line for line, into the 290 x 53 band: the columns with ink and their alphas"""
+        w, h = BAND[1] - BAND[0], 53
+        px, a = (ctypes.c_uint16 * (w * h))(), (ctypes.c_uint8 * (w * h))()
+        frac = self.lib.vc_strip_frac(ctypes.byref(s), now)
+        r, drawn = 4 / 2.0, []
+        for i in range(HIST):
+            x = self.lib.vc_pill_x(i, frac)
+            if not self.lib.vc_pill_shown(x):
+                continue
+            lv = s.hist[i] / 255.0
+            half = self.lib.vc_pill_h(lv, 4, 44) / 2.0 - r
+            bx, by = x - BAND[0], 362 - 336
+            al = self.lib.vc_pill_alpha(x, lv)
+            self.lib.vc_capsule(px, a, w, h, bx, by - half, bx, by + half, r, 0xFFFF, al)
+            drawn.append((x, lv, al, 2 * (half + r)))
+        cols = [c + BAND[0] for c in range(w) if any(a[y * w + c] for y in range(h))]
+        return drawn, cols
+
+    def test_the_first_frame_spans_the_pill_in_dots(self):
+        s = self.strip(1000)
+        drawn, cols = self.render(s, 1000)                    # the strip's first frame, before any sound
+        self.assertEqual(len(drawn), STRIP)                   # every place filled: never half-empty
+        self.assertLessEqual(min(cols), 66)                   # from just inside the left round end
+        self.assertGreaterEqual(max(cols), 337)               # to just short of the button (349)
+        self.assertLess(max(cols), 349)
+        for x, lv, al, hgt in drawn:                          # silence: the quiet dot look, half strength
+            self.assertEqual(hgt, 4)
+            self.assertGreater(al, 0)
+            self.assertLessEqual(al, 0.5)
+        self.assertEqual(sum(1 for d in drawn if d[2] == 0.5), STRIP - 1)   # only the end one is softened
+        gaps = [b - a for a, b in zip(cols, cols[1:]) if b - a > 1]
+        self.assertTrue(all(g <= 9 for g in gaps), gaps)     # no hole anywhere along it
+
+    def test_the_strip_stays_full_while_it_slides(self):
+        s = self.strip(0)
+        for t in range(0, 85 * 50, 17):                       # ~60 frames a second for 4 s of talking
+            self.lib.vc_strip_feed(ctypes.byref(s), 0.6 if (t // 340) % 2 else 0.0)   # words and pauses
+            self.lib.vc_strip_tick(ctypes.byref(s), t)
+            drawn, cols = self.render(s, t)
+            self.assertIn(len(drawn), (STRIP, STRIP + 1))
+            self.assertLessEqual(min(cols), 66 + 9, t)
+            self.assertGreaterEqual(max(cols), 337 - 9 + 1, t)
+        loud = [d for d in drawn if d[1] > 0.05]
+        quiet = [d for d in drawn if d[1] <= 0.05]
+        self.assertTrue(loud and quiet)
+        self.assertTrue(all(d[3] == 4 for d in quiet))        # silence is still dots between the bars
+
+    def test_draw_cost_per_frame(self):
+        # the per-frame work on the host: clear the band and draw the 31-32 capsules (was 228 px and 24-25)
+        import time
+        s = self.strip(0)
+        for k in range(HIST):
+            s.hist[k] = (k * 53) % 256
+        w, h = BAND[1] - BAND[0], 53
+        px, a = (ctypes.c_uint16 * (w * h))(), (ctypes.c_uint8 * (w * h))()
+        n, t0 = 300, time.perf_counter()
+        for f in range(n):
+            ctypes.memset(px, 0, w * h * 2)
+            ctypes.memset(a, 0, w * h)
+            frac = (f % 5) / 5.0
+            for i in range(HIST):
+                x = self.lib.vc_pill_x(i, frac)
+                if self.lib.vc_pill_shown(x):
+                    lv = s.hist[i] / 255.0
+                    half = self.lib.vc_pill_h(lv, 4, 44) / 2.0 - 2
+                    self.lib.vc_capsule(px, a, w, h, x - BAND[0], 26 - half, x - BAND[0], 26 + half, 2, 0xFFFF, 1.0)
+        us = (time.perf_counter() - t0) / n * 1e6
+        print(f"\nvstrip draw: {STRIP} pills, {w}x{h} band, {us:.0f} us a frame on the host")
+        self.assertLess(us, 5000)
 
     def test_heights_and_the_band(self):
         self.assertEqual(self.lib.vc_pill_h(0, 5, 62), 5)
@@ -171,10 +248,12 @@ class Logic(unittest.TestCase):
 
     def test_left_fade_and_quiet_dots(self):
         a = self.lib.vc_pill_alpha
-        self.assertEqual(a(339, 0.8), 1.0)
-        self.assertEqual(a(339, 0.0), 0.5)               # quiet: a dot at half strength
-        self.assertLess(a(100, 0.8), 0.25)               # the left end fades out
-        self.assertGreater(a(130, 0.8), a(110, 0.8))
+        self.assertEqual(a(336.5, 0.8), 1.0)
+        self.assertEqual(a(336.5, 0.0), 0.5)             # quiet: a dot at half strength
+        self.assertLess(a(X0 - 5, 0.8), 0.1)             # the oldest softens as it slides out
+        self.assertGreater(a(X0 + 3, 0.8), a(X0 - 3, 0.8))
+        self.assertEqual(a(X0 + 9, 0.8), 1.0)            # only the end one: the rest of the strip is at full strength
+        self.assertEqual(a(X0 + 9, 0.0), 0.5)
 
     def test_ease_ends(self):
         self.assertEqual(self.lib.vc_ease(0), 0)
@@ -183,14 +262,14 @@ class Logic(unittest.TestCase):
         self.assertEqual(self.lib.vc_ease(2), 1)
 
     # ---- fold geometry
-    def fold(self, e, bx=339.0, by=325.0):
+    def fold(self, e, bx=336.5, by=325.0):
         f = Fold()
         self.lib.vc_fold_at(e, bx, by, ctypes.byref(f))
         return f
 
     def test_fold_starts_on_the_strip(self):
         f = self.fold(0)
-        self.assertAlmostEqual(f.cx, 96 + 27 * 9 / 2)
+        self.assertAlmostEqual(f.cx, 233)                # the 24 newest pills' middle is the screen's
         self.assertAlmostEqual(f.cy, 362)
         self.assertEqual((f.pitch, f.pill_w, f.maxh, f.box_a), (9, 4, 44, 0))   # 3:23 PM thinner; 3:37 PM 20% taller
 
@@ -199,22 +278,28 @@ class Logic(unittest.TestCase):
         self.assertAlmostEqual(f.cx, 339)
         self.assertAlmostEqual(f.cy, 325)
         self.assertEqual((f.pitch, f.pill_w, f.maxh, f.box_a), (5, 3, 25, 1))
-        # the chat bubble round the voice message: the 138 x 28 wave, 18 / 11 px pads
-        self.assertAlmostEqual(f.box_w, 138 + 36)
+        # the chat bubble round the voice message: the 118 x 28 wave, 18 / 11 px pads
+        self.assertAlmostEqual(f.box_w, 118 + 36)
         self.assertAlmostEqual(f.box_h, 28 + 22)
 
     def test_the_moving_picture_holds_the_widest_bubble(self):
         f = self.fold(0)
-        self.assertLessEqual(f.box_w + 4, 292)
+        self.assertLessEqual(f.box_w + 4, 252)
         self.assertLessEqual(f.maxh + f.pill_w + 2, 72)
 
-    def test_the_voice_message_is_the_28_newest(self):
+    def test_the_voice_message_is_the_24_newest(self):
+        # the bubble keeps its own 24 (its width in Messages), not the strip's 31
         s = self.strip(0)
         for k in range(HIST):
             s.hist[k] = k
         out = (ctypes.c_uint8 * PILLS)()
         self.lib.vc_wave_from_strip(ctypes.byref(s), out)
-        self.assertEqual(list(out), list(range(1, HIST)))
+        self.assertEqual(list(out), list(range(HIST - PILLS, HIST)))
+
+    def test_the_fold_starts_on_the_24_newest_where_they_are(self):
+        f = self.fold(0)
+        newest = [self.lib.vc_pill_x(i, 1.0) for i in range(HIST - PILLS, HIST)]
+        self.assertAlmostEqual((newest[0] + newest[-1]) / 2, f.cx)   # no jump sideways as the fold takes over
 
     # ---- pixels
     def test_capsule_over_black_is_opaque_and_antialiased(self):
@@ -237,8 +322,8 @@ class Logic(unittest.TestCase):
         self.assertEqual((a[6 * w + 6], px[6 * w + 6]), (255, 0xFFFF))
         self.assertEqual(a[0], 0)
 
-    def test_pills_draw_28_columns_at_pitch_5(self):
-        w, h = 138, 28
+    def test_pills_draw_24_columns_at_pitch_5(self):
+        w, h = 118, 28
         px = (ctypes.c_uint16 * (w * h))()
         a = (ctypes.c_uint8 * (w * h))()
         lv = (ctypes.c_uint8 * PILLS)(*([255] * PILLS))
@@ -384,6 +469,65 @@ class Logic(unittest.TestCase):
         self.assertGreater(max(small), 240)                               # solid strokes stay solid
 
 
+class StripFillsThePill(unittest.TestCase):
+    """Owner, 22 Dec 12:23 PM (photo): the pill centred on the screen; 1:12 PM (photo of a call): "Waveform should
+    stretch the whole screen", so the bars run from the left round end to the button (stretching wins over
+    centring the bars). The real defines from voicechat.c / voicechat_logic.h / home_mic.h, compiled."""
+
+    @classmethod
+    def setUpClass(cls):
+        src = (FW / "voicechat.c").read_text()
+        defs = "\n".join(re.search(rf"^#define {n}\b.*$", src, re.M).group(0)
+                         for n in ("VC_ARROW_X", "VC_CAP_W", "VC_CAP_X", "VC_SEND_HIT"))
+        hdr = (FW / "voicechat.h").read_text()
+        defs += "\n" + "\n".join(re.search(rf"^#define {n}\b.*$", hdr, re.M).group(0) for n in ("VC_CAP_H", "VC_CAP_TOP"))
+        d = pathlib.Path(tempfile.mkdtemp())
+        (d / "g.c").write_text('#include <stdio.h>\n#include "home_mic.h"\n#include "voicechat_logic.h"\n' + defs + """
+int main(void) {
+    printf("%d %d %d %d %d %d %d %d %f %f %d %d %d %d %d\\n", VC_CAP_X, VC_CAP_X + VC_CAP_W, VC_CAP_TOP, VC_CAP_H, VC_ARROW_X, VC_Y,
+           HOME_BTN_D, VC_SEND_HIT, (double)VC_X0, (double)VC_RIGHT, VC_BAND_X, VC_BAND_X + VC_BAND_W,
+           VC_PILLS, VC_PILL_W, VC_PILL_W + VC_PILL_MAXH);
+}""")
+        subprocess.run(["cc", "-I", str(FW), "-o", str(d / "g"), str(d / "g.c")], check=True)
+        v = subprocess.run([str(d / "g")], capture_output=True, text=True, check=True).stdout.split()
+        (cls.l, cls.r, cls.top, cls.h, cls.bx, cls.y, cls.bd, cls.hit) = map(int, v[:8])
+        cls.x0, cls.x1 = float(v[8]), float(v[9])
+        cls.band = (int(v[10]), int(v[11]))
+        cls.n, cls.pw, cls.tall = int(v[12]), int(v[13]), int(v[14])
+
+    def test_the_pill_has_the_same_margin_both_sides(self):
+        self.assertEqual(self.l, 466 - self.r)               # 50 and 50
+        self.assertEqual((self.l + self.r) / 2, 233)
+
+    def test_the_bars_span_the_pill_from_the_left_end_to_the_button(self):
+        self.assertLessEqual(self.x0 - self.pw / 2, self.l + 16)          # starts just inside the left round end (66)
+        self.assertGreaterEqual(self.x0 - self.pw / 2, self.l + 12)       # but inside it, not on the glass's edge
+        self.assertGreaterEqual(self.x1 + self.pw / 2, self.bx - self.bd // 2 - 12)   # ends just short of the button
+        self.assertEqual(self.x0 + (self.n - 1) * 9, self.x1)             # as many as fit at the pitch
+        self.assertLess(self.x0 - 9 - self.pw / 2, self.l + 12)           # one more would not fit inside the end
+        self.assertLessEqual(self.band[0], self.x0 - 6 - self.pw / 2)     # the band holds the oldest sliding out
+
+    def test_the_tallest_bar_at_rest_fits_inside_the_left_round_end(self):
+        import math
+        r, cx = self.h / 2, self.l + self.h / 2
+        edge = self.x0 - self.pw / 2
+        self.assertGreaterEqual(math.sqrt(r * r - (cx - edge) ** 2), self.tall / 2)
+
+    def test_the_button_sits_in_the_pills_right_end_clear_of_the_bars(self):
+        self.assertEqual(self.bx, self.r - self.h // 2)      # the end's own centre: an even 5 px ring round it
+        self.assertLessEqual(self.bx + self.bd // 2, self.r)
+        self.assertGreaterEqual(self.bx - self.bd // 2 - (self.x1 + 6 + 2), 4)   # the newest pill shown stops short of it
+        self.assertLessEqual(self.band[1], self.bx - self.bd // 2)
+        self.assertGreaterEqual(self.bd + 2 * self.hit, 44)  # touch target
+
+    def test_it_fits_inside_the_round_glass(self):
+        import math
+        r = self.h / 2
+        for cx in (self.l + r, self.r - r):                  # the round ends
+            self.assertLessEqual(math.hypot(cx - 233, self.y - 233) + r, 233)
+        self.assertLessEqual(math.hypot(self.bx - 233, self.y - 233) + self.bd / 2, 233)
+
+
 class Presence(unittest.TestCase):
     """Preflash: the feature is in the build, off by default, and Classic is untouched."""
 
@@ -392,9 +536,10 @@ class Presence(unittest.TestCase):
 
     def test_setting_key_and_classic_default(self):
         vc = self.read("voicechat.c")
-        self.assertIn('"chat_style"', vc)
-        self.assertRegex(vc, r"uint8_t v = 0;")           # nothing saved: Classic
-        self.assertIn("s_on = v == 1;", vc)
+        init = vc[vc.index("void voicechat_init(void)"):]
+        init = init[:init.index("\n}\n")]
+        self.assertIn("s_on = true;", init)               # UI v2 always (owner, 21 Dec 7:13 PM), whatever NVS says
+        self.assertNotIn("nvs_get_u8", init)
         self.assertIn("static bool s_on;", vc)
 
     def test_built_with_the_firmware(self):
@@ -404,16 +549,18 @@ class Presence(unittest.TestCase):
 
     def test_settings_rows(self):
         nav = self.read("nav.c")
-        self.assertIn('m_group(pg, "UI");', nav)   # renamed (owner, 19 Dec 12:49 PM): the text only
-        self.assertIn('i ? "UI v2" : "Classic"', nav)
+        self.assertNotIn('m_group(pg, "UI");', nav)   # no Classic | UI v2 choice any more (owner, 21 Dec 7:13 PM)
+        self.assertNotIn('"Classic"', nav)
         self.assertNotIn('"Voice strip (beta)"', nav)
-        self.assertIn('"chat_style"', self.read("voicechat.c"))   # the saved choice survives the rename
-        self.assertIn("voicechat_set(", nav)
+        self.assertNotIn("voicechat_set(", nav)
+        self.assertIn('m_choice(pg, "Characters", "Watch", home_watch_on(), home_pick_cb, 0);', nav)   # Home screen stays
         self.assertIn("voicechat_init();", nav)
 
     def test_every_hook_is_guarded(self):
         nav = self.read("nav.c")
-        for hook in ("voicechat_wave_bubble(", "voicechat_words_in(", "? VC_CHAT_PAD_BOTTOM :"):
+        self.assertNotIn("voicechat_wave_bubble(", nav)   # no voice message: one look with or without Silent (22 Dec 9:23 PM)
+        self.assertNotIn("voicechat_words_in(", nav)
+        for hook in ("? VC_CHAT_PAD_BOTTOM :",):
             line = next(l for l in nav.splitlines() if hook in l and not l.lstrip().startswith("//"))
             self.assertIn("voicechat_on()", line, hook)
         self.assertNotIn("if (voicechat_on()) opening = false;", nav)   # 3:36 PM: UI v2 Messages on the gradient too
@@ -423,11 +570,10 @@ class Presence(unittest.TestCase):
         talk = self.read("talk.c")
         self.assertIn("bool talk_listening(void)", talk)
 
-    def test_classic_builds_nothing(self):
+    def test_starts_at_boot(self):   # UI v2 always (owner, 21 Dec 7:13 PM)
         vc = self.read("voicechat.c")
         init = vc[vc.index("void voicechat_init(void)"):]
-        self.assertIn("if (s_on) start();", init)
-        self.assertNotIn("build()", init)                 # no objects, no PSRAM in Classic
+        self.assertIn("    start();", init[:init.index("\n}\n")])
 
     def test_idle_pause_and_wake(self):
         vc = self.read("voicechat.c")
@@ -463,12 +609,10 @@ class Presence(unittest.TestCase):
         self.assertIn("void sprites_hold(uint16_t bit, bool on);", self.read("sprites.h"))
         self.assertIn('use_log("vchat: record screen', vc)
 
-    def test_v2_bubble_grows(self):
+    def test_no_voice_message_fold(self):   # owner, 22 Dec 9:23 PM: Silent looked different; the fold and wave bubble went
         vc = self.read("voicechat.c")
-        words = vc[vc.index("void voicechat_words_in("):]
-        self.assertIn("bubble_grow(", words)
-        self.assertIn("lv_anim_set_duration(&a, VC_WORDS_MS);", vc[vc.index("static void grow_start"):])
-        self.assertIn("#define VC_WORDS_MS  450", vc)
+        for gone in ("void voicechat_words_in(", "static void fold_frame(", "s_fold_pic", "VC_FOLD,", "bubble_grow("):
+            self.assertNotIn(gone, vc)
 
     def test_no_long_jobs_in_ui_v2(self):
         """Owner, 19 Dec 12:57 PM: no long-running jobs in UI v2. No "Working on it" chip, no collapse
@@ -602,9 +746,84 @@ class Presence(unittest.TestCase):
     def test_speed_lines(self):
         vc = self.read("voicechat.c")
         self.assertIn('meas_end("vstrip"', vc)
-        self.assertIn('meas_end("vchat fold"', vc)
         self.assertIn("use_log(", vc)                       # into battery.log
         self.assertNotRegex(vc, r'"[^"]*vstrip[^"]*ms')     # fps, never ms
+
+
+    def test_stop_takes_one_tap(self):   # owner, 21 Dec 1:44 PM: "a few taps of the stop icon ... for it to actually stop"
+        d = pathlib.Path(tempfile.mkdtemp())
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(d / "tap.so"), str(FW / "voicechat_logic.c"), "-lm"], check=True)
+        f = ctypes.CDLL(str(d / "tap.so")).vc_tap_counts
+        f.argtypes = [ctypes.c_int] * 7
+        f.restype = ctypes.c_bool
+        cx, cy, half = 380, 362, 31 + 16
+        self.assertTrue(f(380, 362, 380, 362, cx, cy, half))      # a still tap
+        self.assertTrue(f(380, 362, 392, 352, cx, cy, half))      # a 15 px slide: LVGL calls it a scroll, still a tap here
+        self.assertTrue(f(336, 362, 340, 366, cx, cy, half))      # on the hit box's edge, 44 px out
+        self.assertGreaterEqual(2 * half, 64)                     # a hit box of at least 64 px
+        self.assertFalse(f(380, 362, 380, 330, cx, cy, half))     # a 32 px drag is a drag
+        self.assertFalse(f(300, 362, 300, 362, cx, cy, half))     # off the button
+        vc = self.read("voicechat.c")
+        body = vc[vc.index("static void send_cb("):vc.index("\n}\n", vc.index("static void send_cb(")) + 3]
+        self.assertIn("vc_tap_counts(", body)
+        self.assertIn("ui_haptic_tap();", body)                   # its own click
+        self.assertNotIn("nav_last_was_drag", body)               # no global drag flag
+        self.assertIn("lv_obj_add_event_cb(s_send, send_cb, LV_EVENT_RELEASED, NULL);", vc)
+        self.assertNotIn("lv_obj_add_event_cb(s_send, send_cb, LV_EVENT_CLICKED", vc)
+        self.assertIn("lv_obj_remove_flag(s_send, LV_OBJ_FLAG_SCROLL_CHAIN);", vc)
+        self.assertIn("ui_press_own_haptic(s_send);", vc)
+        self.assertIn("if (s_call) {   // the square: hang up", vc)  # in a call it hangs up, never a cut-in
+
+class PalOnlyWhenSeen(unittest.TestCase):   # 22 Dec: PSRAM fell to 95 KB in a call with a drawing
+    """The moving pal (s_buf 2 x 122 KB + the stage's 123 KB) streams only while it can be seen: the record screen
+    from home with nothing over it. It never runs over Messages (a call is there); covered by a camera alert or a
+    drawing full screen it stops and frees, and in a call it also stops while a drawing is made."""
+
+    @classmethod
+    def setUpClass(cls):
+        d = pathlib.Path(tempfile.mkdtemp())
+        so = d / "vc.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "voicechat_logic.c"), "-lm"], check=True)
+        cls.f = ctypes.CDLL(str(so)).vc_pal_live_due
+        cls.f.argtypes = [ctypes.c_bool] * 7
+        cls.f.restype = ctypes.c_bool
+        cls.vc = (FW / "voicechat.c").read_text()
+
+    def due(self, rec=True, in_chat=False, have_pal=True, shown=True, covered=False, call=False, drawing=False):
+        return self.f(rec, in_chat, have_pal, shown, covered, call, drawing)
+
+    def test_rules(self):
+        self.assertTrue(self.due())
+        self.assertTrue(self.due(drawing=True))          # from home, no call: a drawing on its way doesn't hide it
+        self.assertFalse(self.due(in_chat=True))         # over Messages: no pal (a call)
+        self.assertFalse(self.due(covered=True))         # a camera alert or a drawing full screen over it
+        self.assertFalse(self.due(call=True, drawing=True))
+        self.assertTrue(self.due(call=True))
+        self.assertFalse(self.due(rec=False))
+        self.assertFalse(self.due(shown=False))
+        self.assertFalse(self.due(have_pal=False))
+
+    def test_wired(self):
+        vc = self.vc
+        w = vc[vc.index("static void pal_live_watch(int64_t now)"):]
+        w = w[:w.index("\n}\n")]
+        self.assertIn("vc_pal_live_due(s_phase == VC_REC, s_in_chat, s_have_pal, shown, cam_alert_showing(), s_call, draw_busy());", w)
+        self.assertIn("if (!due && vcpal_streaming()) {", w)
+        self.assertIn("pal_live_off();", w)   # the still first, then the stream's buffers go
+        self.assertIn("due && s_pal_held && !vcpal_busy()", w)   # back once its task has let go
+        self.assertIn("pal_live_watch(now);   // out of sight", vc)
+        self.assertLess(vc.index("pal_live_watch(now);   // out of sight"), vc.index("        pal_live_step();\n        if (now - s_m_log"))
+        off = vc[vc.index("static void pal_live_off(void)"):]
+        self.assertLess(off.index("lv_image_set_src(s_ov_pal, &s_big.dsc);"), off.index("vcpal_stop();\n}"))
+        self.assertIn("bool live = !from_chat && s_have_pal && !covered && vcpal_start();", vc)
+        self.assertIn("if (from_chat) hide(s_ov_pal, true);   // no pal over Messages", vc)
+
+    def test_stop_frees(self):
+        pal = (FW / "voicechat_pal.c").read_text()
+        play = pal[pal.index("static void play_task(void *arg)"):pal.index("bool vcpal_start(void)")]
+        for s in ("heap_caps_free(stage);", "heap_caps_free(s_buf[0]);", "heap_caps_free(s_buf[1]);", "s_buf[0] = s_buf[1] = NULL;"):
+            self.assertIn(s, play)
+        self.assertIn("bool vcpal_streaming(void) { return s_streaming && !s_stop; }", pal)
 
 
 if __name__ == "__main__":

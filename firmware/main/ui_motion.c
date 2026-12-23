@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include "ui_meas.h"
+#include "src/core/lv_obj_scroll_private.h"   // lv_obj_scroll_by_raw
 
 #define T_ONE 1024   // the animation counts 0..T_ONE evenly; the curve is ours
 
@@ -74,7 +75,14 @@ static void shift_to(int32_t off)
         if (still_there(s_g.solo)) lv_obj_set_style_translate_y(s_g.solo, off, 0);
         return;
     }
-    lv_obj_scroll_by(s_g.list, 0, d, LV_ANIM_OFF);
+    // as LVGL's own animated scroll moves a list: one begin and one end for the whole glide (glide_ends), not a pair
+    // every frame. Each end used to repaint the whole screen and write the chat's scroll lines to the serial port in
+    // the LVGL task (22 Dec, "messages glide" 24.8 fps)
+    lv_obj_scroll_by_raw(s_g.list, 0, d);
+}
+static void glide_ends(void)   // the whole list was moving: its one scroll end
+{
+    if (!s_g.solo && s_g.list) lv_obj_send_event(s_g.list, LV_EVENT_SCROLL_END, NULL);
 }
 static void glide_exec(void *o, int32_t v)
 {
@@ -87,6 +95,7 @@ static void glide_done(lv_anim_t *a)
 {
     (void)a;
     shift_to(0);
+    glide_ends();
     if (s_g.logging) ui_meas_end("messages glide");
     s_g.logging = false;
     if (s_g.done) s_g.done();
@@ -98,6 +107,7 @@ void ui_glide_lift(lv_obj_t *list)
     s_g.carry = (ui_motion_left(s_g.t + h, s_g.from, s_g.v) - ui_motion_left(s_g.t, s_g.from, s_g.v)) / (h * s_g.ms);
     s_g.lift_ms = lv_tick_get();
     shift_to(0);
+    glide_ends();
 }
 void ui_glide_forget(lv_obj_t *list)
 {
@@ -120,6 +130,7 @@ static void go(lv_obj_t *list, int ms, int32_t most)   // most: 0 the whole list
     s_g.v = carry * ms;
     s_g.ms = ms;
     s_g.t = 0;
+    if (!s_g.solo) lv_obj_send_event(list, LV_EVENT_SCROLL_BEGIN, NULL);   // (no animation in it: the rubber band leaves it be)
     shift_to(d);
     if (!s_g.logging && (!s_g.logged || lv_tick_elaps(s_g.log_ms) > 20000)) {   // one line in 20 s: a long answer is many small ones
         s_g.log_ms = lv_tick_get();

@@ -35,6 +35,7 @@ static uint8_t *s_packet;
 static int s_packet_n;
 static char *s_offer;
 static atomic_bool s_run, s_offer_ready, s_connected;
+static atomic_int s_events_id = -1;     // the "oai-events" channel's stream, once open
 static atomic_int s_tasks;
 static TaskHandle_t s_mic_th;
 static uint32_t s_sent, s_got;
@@ -68,6 +69,39 @@ static int on_msg(esp_peer_msg_t *m, void *ctx)
     s_offer[m->size] = 0;
     atomic_store(&s_offer_ready, true);
     return 0;
+}
+
+static int on_channel_open(esp_peer_data_channel_info_t *ch, void *ctx)
+{
+    if (ch && ch->label && !strcmp(ch->label, "oai-events")) atomic_store(&s_events_id, ch->stream_id);
+    return 0;
+}
+
+static int on_channel_close(esp_peer_data_channel_info_t *ch, void *ctx)
+{
+    if (ch && ch->label && !strcmp(ch->label, "oai-events")) atomic_store(&s_events_id, -1);
+    return 0;
+}
+
+static int on_data(esp_peer_data_frame_t *f, void *ctx)
+{
+    if (!s_ev.event || !f || !f->data || f->size <= 0 || f->size > 65536) return 0;
+    char *j = heap_caps_malloc(f->size + 1, MALLOC_CAP_SPIRAM);
+    if (!j) return 0;
+    memcpy(j, f->data, f->size);
+    j[f->size] = 0;
+    s_ev.event(j, f->size);
+    heap_caps_free(j);
+    return 0;
+}
+
+bool live_rtc_send(const char *json)
+{
+    int id = atomic_load(&s_events_id);
+    if (!s_peer || id < 0 || !atomic_load(&s_connected)) return false;
+    esp_peer_data_frame_t f = { .type = ESP_PEER_DATA_CHANNEL_STRING, .stream_id = (uint16_t)id,
+                                .data = (uint8_t *)json, .size = (int)strlen(json) };
+    return esp_peer_send_data(s_peer, &f) == ESP_PEER_ERR_NONE;
 }
 
 static int on_audio(esp_peer_audio_frame_t *f, void *ctx)
@@ -136,10 +170,15 @@ bool live_rtc_open(const live_rtc_events_t *ev)
     s_sent = s_got = 0;
     atomic_store(&s_offer_ready, false);
     atomic_store(&s_connected, false);
-    s_mic = (live_ring_t){ .buf = heap_caps_malloc(MIC_RING * sizeof(int16_t), MALLOC_CAP_SPIRAM), .cap = MIC_RING };
-    s_pcm = heap_caps_malloc(PCM_MOST * sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    s_in = heap_caps_malloc(FRAME * sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    s_offer = heap_caps_malloc(SDP_MOST, MALLOC_CAP_SPIRAM);
+    atomic_store(&s_events_id, -1);
+    // taken once and kept (21 Dec 7:20 PM: calls left PSRAM in pieces, largest 288 KB, and the camera clip after one
+    // had no room): the same blocks every call, never freed and taken again
+    static int16_t *mic_buf;
+    if (!mic_buf) mic_buf = heap_caps_malloc(MIC_RING * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    s_mic = (live_ring_t){ .buf = mic_buf, .cap = MIC_RING };
+    if (!s_pcm) s_pcm = heap_caps_malloc(PCM_MOST * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (!s_in) s_in = heap_caps_malloc(FRAME * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (!s_offer) s_offer = heap_caps_malloc(SDP_MOST, MALLOC_CAP_SPIRAM);
     if (!s_mic.buf || !s_pcm || !s_in || !s_offer || !codecs()) { ESP_LOGW(TAG, "no memory for the call"); goto bad; }
 
     esp_peer_default_cfg_t more = {   // the library's own defaults are 400-900 KB: a voice call needs far less
@@ -153,10 +192,11 @@ bool live_rtc_open(const live_rtc_events_t *ev)
         .audio_info = { .codec = ESP_PEER_AUDIO_CODEC_OPUS, .sample_rate = 48000, .channel = 2 },   // what WebRTC calls Opus, whatever is inside
         .audio_dir = ESP_PEER_MEDIA_DIR_SEND_RECV,
         .no_auto_reconnect = true,     // a dropped call ends: a new one is a new, paid session
-        .enable_data_channel = true,   // OpenAI's calls have one; its events are read on the Mac instead
+        .enable_data_channel = true,   // OpenAI's calls have one; its events are read on the Mac, or here when the Mac is off
         .manual_ch_create = true,
         .extra_cfg = &more, .extra_size = sizeof(more),
         .on_state = on_state, .on_msg = on_msg, .on_audio_data = on_audio,
+        .on_channel_open = on_channel_open, .on_channel_close = on_channel_close, .on_data = on_data,
     };
     if (esp_peer_open(&cfg, esp_peer_get_default_impl(), &s_peer) != ESP_PEER_ERR_NONE) {
         ESP_LOGW(TAG, "the connection didn't open");
@@ -203,15 +243,13 @@ void live_rtc_close(void)
     atomic_store(&s_run, false);
     while (atomic_load(&s_tasks) > 0) vTaskDelay(pdMS_TO_TICKS(5));
     s_mic_th = NULL;
+    atomic_store(&s_events_id, -1);
     if (s_peer) { esp_peer_close(s_peer); s_peer = NULL; }
     if (s_enc) { esp_opus_enc_close(s_enc); s_enc = NULL; }
     if (s_dec) { esp_opus_dec_close(s_dec); s_dec = NULL; }
-    heap_caps_free(s_mic.buf);
-    s_mic = (live_ring_t){ 0 };
-    heap_caps_free(s_pcm); heap_caps_free(s_in); heap_caps_free(s_packet); heap_caps_free(s_offer);
-    s_pcm = s_in = NULL;
+    s_mic = (live_ring_t){ 0 };   // its buffer, s_pcm, s_in and s_offer are kept for the next call (live_rtc_open)
+    heap_caps_free(s_packet);
     s_packet = NULL;
-    s_offer = NULL;
     ESP_LOGI(TAG, "closed: %lu packets sent, %lu played", (unsigned long)s_sent, (unsigned long)s_got);
 }
 #endif

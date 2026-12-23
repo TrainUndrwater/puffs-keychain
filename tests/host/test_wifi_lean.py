@@ -14,7 +14,7 @@ rd = lambda f: (M / f).read_text()
 class DotWindow(unittest.TestCase):
     def test_ends_when_check_done(self):
         m = rd("main.c")
-        self.assertIn("#define CAM_WINDOW_MS 15000", m)
+        self.assertIn("#define CAM_WINDOW_MS 20000", m)
         self.assertNotIn("cam_window_until = now_ms() + 25000;", m)
         i = m.index("if (base && (rw == CAM_WIFI_CHECK || night)) {")
         blk = m[i:i + 2900]

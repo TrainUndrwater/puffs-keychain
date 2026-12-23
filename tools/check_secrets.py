@@ -111,6 +111,11 @@ def commits_to_push() -> list[str]:
     return shas
 
 
+def is_private_avatar(path: str) -> bool:
+    name = path.split("/", 1)[1] if path.startswith("avatar/") else ""
+    return "family" in name.lower()
+
+
 def main(argv: list[str]) -> int:
     problems: list[str] = []
     if "--all" in argv or "--push" in argv:
@@ -123,6 +128,11 @@ def main(argv: list[str]) -> int:
                     problems.append(f"{sha[:8]} author/committer email would be public: {author.strip()}")
     else:
         problems += scan_diff(git("diff", "--cached", "--unified=0"), "")
+
+    # family pictures never go into git (owner, 21 Dec 2:38 PM): any avatar/family-* path, tracked or staged
+    for path in git("ls-files", "--cached", "--", "avatar").splitlines():
+        if is_private_avatar(path):
+            problems.append(f"family picture would be in git: {path}")
 
     if shutil.which("gitleaks"):
         mode = ["protect", "--staged"] if not ({"--all", "--push"} & set(argv)) else ["detect"]

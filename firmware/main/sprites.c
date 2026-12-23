@@ -1,5 +1,6 @@
 // sprites.c: Hi-fi character sprites, streamed from the microSD card.
 // (the header, sprites.h, describes how it is used)
+#include "pwrsleep.h"
 #include "haptic.h"
 #include "ui_micro.h"
 #include "esp_system.h"
@@ -30,6 +31,7 @@
 #include "voicechat.h"
 #include "perf.h"
 #include "use_log.h"
+#include "iram_logic.h"
 
 static const char *TAG = "sprites";
 // Card reads go through a small internal DMA buffer (multi-sector reads).
@@ -129,7 +131,11 @@ static volatile bool s_lean;   // listening on home: the pal moves, but card rea
 static size_t read_all_b(int fd, uint8_t *dst, size_t n, bool use_bounce)
 {
     if (!use_bounce || s_lean) return read(fd, dst, n);   // other tasks: the player may free the bounce buffer
-    if (!bounce) bounce = heap_caps_malloc(BOUNCE_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    // taken only with IRAM_BOUNCE_FLOOR left over (22 Dec 11:21 AM: each "pal: back" after the camera player took
+    // these 8 KB again, with a call closing and the JPEG decoder open; internal fell to 6 KB). Without: straight in
+    if (!bounce && iram_room(heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                             BOUNCE_BYTES, IRAM_BOUNCE_FLOOR))
+        bounce = heap_caps_malloc(BOUNCE_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!bounce) return read(fd, dst, n);
     size_t got = 0;
     ssize_t k;
@@ -937,6 +943,8 @@ static void frames_release(void)
     s_talk_still_dir[0] = 0;   // read again after
     heap_caps_free(s_stage);
     s_stage = NULL;   // made again by the first packed frame
+    heap_caps_free(bounce);   // the card-read buffer too: 8 KB of internal RAM the player's decoding may need
+    bounce = NULL;
     s_rel_failed = false;
     ESP_LOGI(TAG, "camera player: frames let go; PSRAM free %u KB (largest %u KB)",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
@@ -960,8 +968,12 @@ static bool frames_rebuild(void)
     bsp_display_unlock();
     return true;
 }
+static TaskHandle_t s_player_th;
+void sprites_poke(void) { if (s_player_th) xTaskNotifyGive(s_player_th); }
+
 static void player_task(void *arg)
 {
+    s_player_th = xTaskGetCurrentTaskHandle();
     sprite_state_t cur = SPR_COUNT;
     bool cur_low = false;
     sprite_hdr_t h = {0};
@@ -1142,7 +1154,8 @@ static void player_task(void *arg)
                 vTaskDelay(pdMS_TO_TICKS(30));   // ~30 fps bars (was 80 ms: ~10 fps, owner 9 Dec)
                 continue;
             }
-            vTaskDelay(pdMS_TO_TICKS(s_paused ? 100 : 20));
+            if (pwrsleep_light_on()) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));   // leaving the light dot pokes it
+            else vTaskDelay(pdMS_TO_TICKS(s_paused ? 100 : 20));
             continue;
         }
         s_still_shown = SPR_COUNT;
@@ -1584,3 +1597,4 @@ void sprites_release_frames(bool on)
     s_rel_req = on;
 }
 bool sprites_frames_released(void) { return s_rel_gone; }
+unsigned sprites_bounce_internal(void) { return bounce ? BOUNCE_BYTES : 0; }

@@ -36,7 +36,7 @@ class BatteryTest(unittest.TestCase):
 
     def test_log_lines(self):
         m = (M / "main.c").read_text()
-        for s in ('"tick %d%% %dmV usb %d chg %d stage %s wifi %d rssi %d cpu %d bright %d mic %d amp %d iram %u low %u blk %u ble %s psram %u pblk %u nap %u taps %u"',
+        for s in ('"tick %d%% %dmV usb %d chg %d stage %s wifi %d rssi %d cpu %d bright %d mic %d amp %d iram %u low %u blk %u ble %s psram %u pblk %u nap %u taps %u mstk %u"',
                   'batlog("wake");', 'batlog("rest: zzz");', 'batlog("rest: dot");',
                   'if (now_ms() - s_batlog_flushed >= 300000) batlog_flush();',
                   'storage_append("battery.log", s_batlog);'):

@@ -1,6 +1,8 @@
 // talk.c: Milestone 5: quick asks to Claude, out loud.
 // (the header, talk.h, describes how it is used)
+#include "saved_tick.h"
 #include "talk.h"
+#include "draw.h"
 #include "mac_status.h"
 #include <stdlib.h>
 #include <string.h>
@@ -329,10 +331,14 @@ static bool play_reply(esp_http_client_handle_t c)
                     snprintf(s_res_draft, sizeof(s_res_draft), "%s", did->valuestring);
                     ESP_LOGI(TAG, "a draft to review: %s", s_res_draft);
                 }
+                // "draw a ___" through the Mac's Claude (draw.h): Puffs asks OpenAI for the picture itself
+                const char *dr = cJSON_GetStringValue(cJSON_GetObjectItem(r, "draw"));
+                if (dr && *dr) draw_start(dr);
                 cJSON_Delete(r);
             }
             else if (type == 'S') snprintf(s_show, sizeof(s_show), "%.95s", text);
             else if (type == 'N') nav_chat_note(text, false);   // a quiet note under the answer ("Saved to memory")
+            else if (type == 'K') saved_tick_request(text);   // a save went through on the Mac: the tick once the voice is done
             else ESP_LOGI(TAG, "ignoring frame '%c'", type);   // 'C' confirm: not used yet
         }
     }

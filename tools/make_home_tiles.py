@@ -34,7 +34,26 @@ N = 400                                  # the drawer sources' size
 OUT = ROOT / "firmware" / "main" / "home_tiles.c"
 TILES = [   # C name, drawer tile, glyph svg, what it is
     ("home_tile_sonos", "music.png", "music_note.svg", "Sonos: the Music tile with a note"),
+    ("home_tile_sonos_on", "music.png", "music_note.svg", "Sonos playing: the conic gradient tile, the same note"),
 ]
+# While Sonos plays (owner, 22 Dec 3:42 PM): a conic gradient from 225 degrees (0 at the top, clockwise, as CSS),
+# through these and back to the first; the drawer tile's own outline and the same white note
+PLAYING = ["#5B7CFA", "#8A4FE0", "#E06BC8", "#FF9A9E", "#5B7CFA"]
+PLAYING_FROM = 225.0
+
+
+def conic_tile(img):
+    """The drawer tile's outline (alpha) filled with PLAYING's conic gradient."""
+    out = img.copy()
+    yy, xx = np.mgrid[0:N, 0:N]
+    c = (N - 1) / 2
+    ang = (np.degrees(np.arctan2(xx - c, c - yy)) - PLAYING_FROM) % 360 / 360   # 0..1 from 225 degrees, clockwise
+    stops = np.array([[int(h[i:i + 2], 16) for i in (1, 3, 5)] for h in PLAYING], float)
+    pos = ang * (len(stops) - 1)
+    i = np.minimum(pos.astype(int), len(stops) - 2)
+    t = (pos - i)[..., None]
+    out[..., :3] = stops[i] * (1 - t) + stops[i + 1] * t
+    return out
 GLYPH_H = 0.50                           # the glyph's height, of the tile's (the drawer glyphs run ~0.5-0.6)
 RIM = 10                                 # px at 400 kept from the drawer icon at the edge (rim + bevel)
 
@@ -139,7 +158,8 @@ def build(preview=None):
         img = di.read_png(ROOT / "tools" / "drawer-icons" / tile).astype(float)
         if img.shape[2] == 3:
             img = np.dstack([img, np.full(img.shape[:2], 255.0)])
-        full = compose(blank_tile(img), glyph_mask(glyph, GLYPH_H * N))
+        base = conic_tile(img) if cname.endswith("_on") else blank_tile(img)
+        full = compose(base, glyph_mask(glyph, GLYPH_H * N))
         rgb, al = to_d(full)
         b = rgb565a8(rgb, al)
         if preview:

@@ -139,7 +139,7 @@ class GPT(unittest.TestCase):
         (notes.pics / "n1.jpg").write_bytes(b"example")
         notes.items = [{"id": "n1", "label": "gardener", "note": "green van on Tuesdays", "pic": "n1.jpg", "skip": True}]
         self.reply(words('{"line": "The gardener is here", "kind": "visitor", "known": "gardener"}'))
-        got = puffs_cameras.describe([self.dir / "clip.jpg"], self.cfg, "Carport", ["person"], notes.for_claude(), ["Sam"])
+        got = puffs_cameras.describe([self.dir / "clip.jpg"], self.cfg, "Driveway", ["person"], notes.for_claude(), ["Sam"])
         self.assertEqual((got["line"], got["known"]), ("The gardener is here", "gardener"))
         said = self.sent[0]["input"][0]["content"]
         self.assertEqual([c["type"] for c in said], ["input_text", "input_text", "input_image", "input_text", "input_image", "input_text"])

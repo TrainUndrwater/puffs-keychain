@@ -3,7 +3,7 @@
 //   Feel & rate  the waveform large, Feel it, thumbs down / up (logged), Edit (built-ins)
 //   Edit         Strength, Tempo, Sharpness, Crisp stop; Update saves over the preset, Reset restores it
 //   Make your own  Strength, Length, Gap, Repeats, Sharpness, Crisp stop, Shape; Save as preset
-// The "<" chevron and title go back one level (the library goes back to the drawer); a swipe
+// The "<" chevron and title go back one level (Haptics' home goes back to Settings); a swipe
 // right does too. A panel like Music: nav.c opens it, and the idle minute closes it like any app.
 // The maths is haptic_lab_logic.c (host-tested); the buzzing is haptic.c.
 #include "haptic_lab.h"
@@ -53,8 +53,8 @@ static const char *TAG = "hlab";
 #define SLIDER_W   300   // skinnier: room either side to drag the page (owner, 17 Dec 11:35 AM; was 380)
 #define SLIDER_H   50
 
-// Home (owner, 17 Dec 9:52 AM, mock-up v3): Strength and Click volume, then Taps (PG_LIB) and Settings
-enum { PG_HOME, PG_LIB, PG_FEEL, PG_EDIT, PG_MAKE, PG_SET, PG_EXP, PG_PAD, PG_XEDIT, PG_N };   // Volume feel gone: its B is every slider now (17 Dec 1:04 PM)
+// Home (owner, 17 Dec 9:52 AM, mock-up v3): Strength and Click volume, then Advanced (PG_ADV: Experimental, Taps, Settings; 21 Dec 12:53 PM)
+enum { PG_HOME, PG_LIB, PG_FEEL, PG_EDIT, PG_MAKE, PG_SET, PG_EXP, PG_PAD, PG_XEDIT, PG_ADV, PG_N };   // Volume feel gone: its B is every slider now (17 Dec 1:04 PM)
 #define MINE_MAX 8
 #define MINE_BASE 100          // item ids: presets 0.., saved ones MINE_BASE + k
 
@@ -657,7 +657,13 @@ static void build_home(lv_obj_t *pg)
     lv_obj_center(text(row(pg, 26), &inter_semibold_16, C_SUB, "0% = no click sound"));
     lv_obj_t *gap = row(pg, 10);
     (void)gap;
-    // the pages (owner, 20 Dec 12:30 PM): Experimental first, then Taps, then Settings
+    // the rest behind one row (owner, 21 Dec 12:53 PM): Strength and Click volume are what most want
+    nav_card(pg, "Advanced", "Experimental, taps, chip settings", PG_ADV);
+}
+// Advanced: today's pages (owner, 20 Dec 12:30 PM): Experimental first, then Taps, then Settings
+static void build_adv(lv_obj_t *pg)
+{
+    title(pg, "Advanced");
     // Experimental (haptics phase 2, owner 17 Dec 1:10 PM): orange outline and a PHASE 2 badge
     lv_obj_t *x = nav_card(pg, "Experimental", "Named haptics, like iOS", PG_EXP);
     lv_obj_set_style_border_color(x, lv_color_hex(C_ORANGE), 0);
@@ -1239,13 +1245,14 @@ static void slide_exec(void *o, int32_t v)
         lv_obj_set_style_translate_x(s_leaving, -v * SLIDE_PEEK / 466, 0);
     }
 }
-// The page a page goes back to (-1: the drawer). Pages on the way back stay built while their
+// The page a page goes back to (-1: Settings). Pages on the way back stay built while their
 // sub-page is open (hidden, not deleted), so a swipe back can show them underneath (owner, 17 Dec
 // 4:36-4:37 PM); they're rebuilt when gone back to, so their sliders and state are fresh.
 static int parent_of(int pg)
 {
     switch (pg) {
-    case PG_LIB: case PG_SET: case PG_EXP: return PG_HOME;
+    case PG_LIB: case PG_SET: case PG_EXP: return PG_ADV;
+    case PG_ADV: return PG_HOME;
     case PG_PAD: case PG_XEDIT: return PG_EXP;
     case PG_FEEL: case PG_MAKE: return PG_LIB;
     case PG_EDIT: return PG_FEEL;
@@ -1336,6 +1343,7 @@ static void show_now(int page, int dir)
     case PG_EXP: build_exp(s_page[page]); break;
     case PG_PAD: build_pad(s_page[page]); break;
     case PG_XEDIT: build_xedit(s_page[page]); break;
+    case PG_ADV: build_adv(s_page[page]); break;
     default: break;
     }
     lv_obj_scroll_to_y(s_scroll, 0, LV_ANIM_OFF);
@@ -1368,7 +1376,7 @@ static void show_now(int page, int dir)
 void hlab_back(void)
 {
     int p = parent_of(s_cur);
-    if (p < 0) nav_hlab_to_drawer();
+    if (p < 0) nav_hlab_to_settings();
     else show_dir(p, -1);
 }
 
@@ -1457,6 +1465,7 @@ void hlab_shown(void) { audio_click_warm(); show(PG_HOME); }
 bool hlab_show(const char *what)
 {
     if (!what || !*what) { show(PG_HOME); return true; }
+    if (!strcmp(what, "advanced")) { show(PG_ADV); return true; }
     if (!strcmp(what, "taps")) { show(PG_LIB); return true; }
     if (!strcmp(what, "settings")) { show(PG_SET); return true; }
     if (!strcmp(what, "make")) { show(PG_MAKE); return true; }
