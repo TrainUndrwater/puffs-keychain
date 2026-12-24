@@ -75,6 +75,7 @@ class Logic(unittest.TestCase):
         lib.vc_unpack_rows.restype = ctypes.c_bool
         lib.vc_bg_mask.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p]
         lib.vc_face_scale.argtypes = [ctypes.c_int, ctypes.c_int]
+        lib.vc_face_scale_for.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int]
         lib.vc_frost.argtypes = [ctypes.c_void_p] + [ctypes.c_int] * 7 + [ctypes.c_uint16, ctypes.c_uint8, ctypes.c_void_p]
 
     def test_the_tests_strip_is_as_big_as_the_real_one(self):
@@ -421,6 +422,89 @@ class Logic(unittest.TestCase):
         self.assertEqual(self.lib.vc_face_scale(460, 340), 340 * 256 // 460)
         self.assertEqual(self.lib.vc_face_scale(0, 340), 256)
 
+    def test_scene_face_sits_higher_over_the_clock(self):
+        # owner, 23 Dec 10:28 AM: "the animation sits on top of the clock ... a depth layer": a scene (wider
+        # than any pal) stands in front of the clock's lower half; Monster, Santa, Moss... keep their place
+        # 11:57 AM: "the faded edge at the bottom needs to be more aligned with the bottom of the screen": a scene
+        # stands on the bottom edge, whatever its size (reindeer5: 359x335 px of art at 300/359)
+        sc = 300 * 256 // 359
+        self.assertEqual(self.lib.vc_face_top(359, 335, sc, 145, 464), 464 - 335 * sc // 256)
+        self.assertEqual(self.lib.vc_face_top(322, 437, 256, 145, 464), 145)   # the widest pal (tansy)
+        self.assertEqual(self.lib.vc_face_top(241, 339, 256, 145, 464), 145)   # Monster
+        face = (FW / "voicechat_face.c").read_text()
+        self.assertIn("vc_place(pw, ph, profile, VCF_PAL_W, VCF_PAL_TOP, VCF_SCENE_W, VCF_SCENE_BOTTOM);", face)
+        self.assertIn("lv_obj_set_pos(s_pal, VCF_PAL_CX + s_dx - s_cx, s_pal_top - s_y0);", face)   # (s_dx: a face profile, 23 Dec)
+        self.assertNotIn("VCF_PAL_TOP + (sy", face)
+        # 10:48 AM: at 80 the star sat on the "N alerts" pill (45..93): a scene starts below it
+        h = (FW / "voicechat_face.h").read_text()
+        self.assertIn("#define VCF_SCENE_BOTTOM 464", h)   # 11:57 AM: its foot on the screen's bottom edge
+        self.assertIn("#define VCF_SCENE_W   300", h)
+
+    def test_scene_is_measured_from_a_frame_with_art(self):
+        # owner, 23 Dec 11:01 AM photo: reindeer5 fades in from black (its frame 0 is empty), so the home face never
+        # measured it: full size, at the last face's place, the clock over it. Stills come from the middle frame.
+        self.assertEqual(self.lib.vc_still_frame(179), 89)
+        self.assertEqual(self.lib.vc_still_frame(36), 18)
+        self.assertEqual(self.lib.vc_still_frame(1), 0)
+        self.assertEqual(self.lib.vc_still_frame(0), 0)
+        spr = (FW / "sprites.c").read_text()
+        self.assertIn("for (int skip = vc_still_frame(hd.frames); ok && skip > 0; skip--)", spr)
+        # and a scene is 300 px wide on the home face (359 px of art in reindeer5), a pal keeps its rule
+        self.assertEqual(self.lib.vc_face_scale_for(359, 340, 300), 300 * 256 // 359)
+        self.assertEqual(self.lib.vc_face_scale_for(241, 340, 300), 256)
+        self.assertIn("vc_place(pw, ph, profile, VCF_PAL_W, VCF_PAL_TOP, VCF_SCENE_W, VCF_SCENE_BOTTOM);", (FW / "voicechat_face.c").read_text())
+
+    def test_a_full_screen_scene_keeps_its_size(self):
+        # owner, 23 Dec 2:38 PM: reindeer5 "stretch roughly between edge to edge": the 466 px cut is shown 1:1
+        self.assertEqual(self.lib.vc_face_scale_for(440, 340, 300), 256)
+        self.assertEqual(self.lib.vc_face_scale_for(359, 340, 300), 300 * 256 // 359)   # the 380 px scenes: as before
+
+    def test_creature_stays_a_pal(self):
+        # 23 Dec audit: creature's art is 341 px wide, 1 px over the old 340 line, so it was placed as a scene (87%,
+        # on the bottom edge, off the clock). Pals up to 350 px keep their own size at the pal top; the scenes don't move
+        self.assertEqual(self.lib.vc_face_scale_for(341, 340, 300), 256)
+        self.assertEqual(self.lib.vc_face_top(341, 316, 256, 145, 464), 145)
+        for w, h in ((358, 345), (360, 337), (366, 325)):   # three wide scenes: as before
+            sc = self.lib.vc_face_scale_for(w, 340, 300)
+            self.assertEqual(sc, 300 * 256 // w)
+            self.assertEqual(self.lib.vc_face_top(w, h, sc, 145, 464), 464 - h * sc // 256)
+        for w in (217, 266, 267, 288, 305):   # zip, dog, fox/monster, moss, santa
+            self.assertEqual(self.lib.vc_face_top(w, 300, 256, 145, 464), 145)
+
+    def test_a_freeze_loop_is_broken(self):
+        # 23 Dec 12:05 PM: the card stopped answering mid-face, the main loop waited on it in nav_card_count_poll, and
+        # the 20 s freeze check restarted Puffs every 30 s, before Wi-Fi: it never came back on its own
+        self.assertEqual(self.lib.vc_boot_face_mode(0), 0)   # a normal boot: the saved face
+        self.assertEqual(self.lib.vc_boot_face_mode(1), 1)   # one freeze: the built-in set
+        self.assertEqual(self.lib.vc_boot_face_mode(2), 2)   # two in a row: no face from the card
+        self.assertEqual(self.lib.vc_boot_face_mode(9), 2)
+        main = (FW / "main.c").read_text()
+        self.assertIn("s_froze_streak = s_froze_magic == 0xF20CE ?", main)
+        self.assertIn("sprites_safe_mode(vc_boot_face_mode((int)s_froze_streak));", main)
+        self.assertLess(main.index("sprites_safe_mode("), main.index("avatar_init();"))   # before the face starts
+        spr = (FW / "sprites.c").read_text()
+        self.assertIn("if (s_safe_mode >= 2) {", spr)
+        self.assertIn('if (!s_safe_mode && nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) {', spr)
+        # and the main loop never counts the card's files itself
+        nav = (FW / "nav.c").read_text()
+        poll = nav[nav.index("void nav_card_count_poll(int64_t now_ms)"):]
+        poll = poll[:poll.index("\n}\n")]
+        self.assertNotIn("storage_count_inbox", poll)
+        self.assertIn('xTaskCreate(card_count_task, "cardcount"', poll)
+
+    def test_new_upload_of_the_same_face_is_measured_again(self):
+        # owner, 23 Dec 10:48 AM: reindeer5 re-uploaded at 380 px (was 466) drew shifted left, cut on the right
+        # and under the clock: the home face kept the 466 set's box and scale (baked once per name)
+        vc = (FW / "voicechat.c").read_text()
+        self.assertIn("if (pal && !strcmp(pal, s_baked_pal)) s_baked_pal[0] = 0;", vc)
+        sync = (FW / "sync.c").read_text()
+        commit = sync[sync.index("static esp_err_t h_sprite_commit"):]
+        commit = commit[:commit.index("\n}\n")]
+        self.assertIn("voicechat_pal_files_changed(pal);", commit)
+        retire = sync[sync.index("static esp_err_t h_sprite_retire"):]
+        retire = retire[:retire.index("\n}\n")]
+        self.assertIn("voicechat_pal_files_changed(name);", retire)
+
 
     def test_clock_render_matches_the_font(self):
         # vc_clock_render against the font file itself: every minute of the day fits the buffer made for
@@ -553,7 +637,7 @@ class Presence(unittest.TestCase):
         self.assertNotIn('"Classic"', nav)
         self.assertNotIn('"Voice strip (beta)"', nav)
         self.assertNotIn("voicechat_set(", nav)
-        self.assertIn('m_choice(pg, "Characters", "Watch", home_watch_on(), home_pick_cb, 0);', nav)   # Home screen stays
+        self.assertIn('m_choice(pg, "Faces", "Watch", home_watch_on(), home_pick_cb, 0);', nav)   # Home screen stays
         self.assertIn("voicechat_init();", nav)
 
     def test_every_hook_is_guarded(self):

@@ -2,6 +2,7 @@
 #include "ui_pager.h"
 #include "ui_press.h"
 #include "gesture_physics.h"
+#include "ui_carousel.h"
 #include "nav.h"
 
 static ui_pager_t *s_held;   // the one with the finger, or NULL
@@ -54,7 +55,7 @@ static void turn(ui_pager_t *pg, int page, float v)
     bool moved = page != pg->cur;
     pg->cur = page;
     ui_dots_set(pg->dots, page);
-    gp_spring(pg, strip_apply, NULL, pg->off, -UI_PAGER_W * page, v, 0.40f, 0.90f);   // Sonos' own spring
+    ui_carousel_settle(pg, strip_apply, NULL, pg->off, page, UI_PAGER_W, v);   // Sonos' own spring (the shared carousel)
     if (moved && pg->changed) pg->changed(page);
 }
 
@@ -78,9 +79,7 @@ static void tick(lv_timer_t *t)
     if (lv_indev_get_state(in) != LV_INDEV_STATE_PRESSED) {
         if (pg->mode == 2) {
             float v = ui_drag_velocity(&pg->g);
-            float rest = -ui_drag_project(pg->off, v);
-            int page = rest > 0 ? (int)((rest + UI_PAGER_W / 2) / UI_PAGER_W) : 0;
-            turn(pg, LV_CLAMP(pg->start - 1, page, pg->start + 1), v);   // one page a swipe
+            turn(pg, ui_carousel_target(pg->off, v, pg->start, pg->n, UI_PAGER_W), v);   // one page a swipe (ui_carousel)
         }
         pg->mode = 0;
         if (s_held == pg) s_held = NULL;
@@ -114,10 +113,7 @@ static void tick(lv_timer_t *t)
         pg->start = pg->cur;
         ui_drag_begin(&pg->g, pg->p0.x);
     }
-    float x = pg->off0 + ui_drag_move(&pg->g, p.x), lo = -UI_PAGER_W * (pg->n - 1);
-    if (x > 0) x = gp_rubber(x, UI_PAGER_W);
-    else if (x < lo) x = lo - gp_rubber(lo - x, UI_PAGER_W);
-    strip_apply(pg, (int32_t)x);
+    strip_apply(pg, (int32_t)ui_carousel_follow(pg->off0 + ui_drag_move(&pg->g, p.x), pg->n, UI_PAGER_W));   // 1:1, ends stretch
 }
 
 void ui_pager_create(ui_pager_t *pg, lv_obj_t *parent, int n, void (*changed)(int page))

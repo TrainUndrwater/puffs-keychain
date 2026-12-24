@@ -62,7 +62,9 @@ static struct {
     int shown;            // the display lock's again: frames put on screen, and when (clip_log)
     int64_t start_at, first_at, last_at;
     int t_lock;           // ms the frames waited for the display lock, summed
+    int gap;              // ms from one frame's ask to the next: GAP_MS, or an animated drawing's own (its "done" file)
 } s;
+static int clip_gap(const char *id);   // (below, with the card's files)
 
 // The clip player (22 Dec: clips ran at a median 2.8 fps, 126-162 ms a frame from the card, all on the watch worker
 // on core 0, where LVGL's own drawing of each frame and Wi-Fi preempt it). A task on core 1 now reads the card and
@@ -228,6 +230,10 @@ void camplay_start(lv_obj_t *img, const char *id, camplay_size_t size, const voi
     s.worker = false;
     s.t_n = s.t_fetch = s.t_dec = 0;
     unlock();
+    int gap = clip_gap(id);   // (the SD card, outside the lock)
+    lock();
+    s.gap = gap;
+    unlock();
     // core 1, out of LVGL's and Wi-Fi's way. Made once; its stack in PSRAM, only its task block (~350 B) internal
     if (!s_player && xTaskCreatePinnedToCoreWithCaps(player_task, "camplay", 6144, NULL, 3, &s_player, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
         s_player = NULL;   // the worker plays it all, as before
@@ -304,6 +310,27 @@ static uint8_t *s_jpg;   // the JPEG as it comes in (only the worker uses it); f
 static int64_t s_jpg_used;   // when the worker last read or decoded a JPEG (ms)
 
 #define CAMDIR STORAGE_ROOT "/puffs/cams"
+#define GALDIR STORAGE_ROOT "/puffs/gallery"   // an animated drawing's frames: gallery/a<8 digits>/NN.jpg + done (gallery.c)
+
+// An animated drawing's clip id: "g" + its gallery number (8 digits). Its frames live with the drawing in the gallery,
+// so the cameras' 48 h prune (CAMDIR only) never touches them, and nothing is ever asked of the Mac for them
+bool camplay_gallery_clip(const char *id)
+{
+    if (!id || id[0] != 'g' || strlen(id) != 9) return false;
+    for (int i = 1; i < 9; i++) if (id[i] < '0' || id[i] > '9') return false;
+    return true;
+}
+static void clip_path(char *p, size_t n, const char *id, const char *leaf)
+{
+    if (camplay_gallery_clip(id)) snprintf(p, n, GALDIR "/a%s/%s", id + 1, leaf);
+    else snprintf(p, n, CAMDIR "/%s/%s", id, leaf);
+}
+static void frame_path(char *p, size_t n, const char *id, int i)
+{
+    char leaf[12];
+    snprintf(leaf, sizeof(leaf), "%02d.jpg", i);
+    clip_path(p, n, id, leaf);
+}
 static bool jpg_buf(void) { s_jpg_used = now_ms(); if (!s_jpg) s_jpg = heap_caps_malloc(JPG_MAX, MALLOC_CAP_SPIRAM); return s_jpg != NULL; }
 
 // frame i of id from the card into s_jpg: its length, 0 if the card doesn't have it
@@ -311,7 +338,7 @@ static int card_read(const char *id, int i)
 {
     if (!storage_ready() || !cam_alert_id_ok(id) || !jpg_buf()) return 0;
     char p[96];
-    snprintf(p, sizeof(p), CAMDIR "/%s/%02d.jpg", id, i);
+    frame_path(p, sizeof(p), id, i);
     FILE *f = fopen(p, "rb");
     if (!f) return 0;
     int n = (int)fread(s_jpg, 1, JPG_MAX, f);
@@ -322,7 +349,7 @@ static int card_read(const char *id, int i)
 static int card_frames(const char *id, long long *at)
 {
     char p[96];
-    snprintf(p, sizeof(p), CAMDIR "/%s/done", id);
+    clip_path(p, sizeof(p), id, "done");
     FILE *f = storage_ready() ? fopen(p, "r") : NULL;
     if (!f) return -1;
     long long t = 0;
@@ -331,6 +358,20 @@ static int card_frames(const char *id, long long *at)
     fclose(f);
     if (at) *at = t;
     return n;
+}
+// an animated drawing's gap between frames: the third number of its "done" file (ms), else GAP_MS
+static int clip_gap(const char *id)
+{
+    if (!camplay_gallery_clip(id)) return GAP_MS;
+    char p[96];
+    clip_path(p, sizeof(p), id, "done");
+    FILE *f = storage_ready() ? fopen(p, "r") : NULL;
+    if (!f) return GAP_MS;
+    long long t = 0;
+    int n = 0, gap = 0;
+    int got = fscanf(f, "%lld %d %d", &t, &n, &gap);
+    fclose(f);
+    return got == 3 && gap >= 20 && gap <= 2000 ? gap : GAP_MS;
 }
 
 // A frame that came from the Mac goes onto the card as it plays (do it once: Messages, a replay or
@@ -407,6 +448,7 @@ static void coming(const char *id, int have)
 bool camplay_cached(const char *id)   // any task: the clip can play from the card (all of it there, or its start)
 {
     if (!id || !*id) return false;
+    if (camplay_gallery_clip(id)) return card_frames(id, NULL) > 0;   // an animated drawing: whole on the card, or nothing
     lock();
     bool k = known(id) || (s_have > 0 && !strcmp(s_coming, id));
     unlock();
@@ -553,11 +595,22 @@ static SemaphoreHandle_t s_dec_mu;
 static StaticSemaphore_t s_dec_mu_buf;
 __attribute__((constructor)) static void dec_mu_make(void) { s_dec_mu = xSemaphoreCreateMutexStatic(&s_dec_mu_buf); }   // before any task
 static bool decode_locked(const uint8_t *in, int len, uint16_t *px, int side, int *got_side);
+static bool decode_crop(const uint8_t *, int, uint16_t *, int, int, draw_row_fn, void *);
+static bool s_bigger;   // decode_locked: the frame is bigger than the buffer (a 464 px frame, 352 px buffers)
 static bool decode_sz(const uint8_t *in, int len, uint16_t *px, int side, int *got_side)
 {
     xSemaphoreTake(s_dec_mu, portMAX_DELAY);
+    s_bigger = false;
     bool ok = decode_locked(in, len, px, side, got_side);
+    bool bigger = s_bigger;
     xSemaphoreGive(s_dec_mu);
+    // 23 Dec 7:01 PM ("clicking alerts doesn't play video", "animated gifs not animated"): with PSRAM in pieces
+    // (largest 296 KB) the player takes 352 px buffers, and every 464 px frame was refused, so the still never
+    // moved. Such a frame is shrunk to the buffer's size instead
+    if (!ok && bigger) {
+        ok = decode_crop(in, len, px, side, side, NULL, NULL);
+        if (got_side) *got_side = side;
+    }
     return ok;
 }
 static bool decode(const uint8_t *in, int len, uint16_t *px, int side) { return decode_sz(in, len, px, side, NULL); }
@@ -582,6 +635,7 @@ static bool decode_locked(const uint8_t *in, int len, uint16_t *px, int side, in
     bool hdr = jpeg_dec_parse_header(h, &io, &info) == JPEG_ERR_OK;
     if (hdr && got_side && info.width == CAM_STILL_PX && info.height == CAM_STILL_PX && side > CAM_STILL_PX) side = CAM_STILL_PX;
     if (got_side) *got_side = side;
+    if (hdr && info.width > side && info.width == info.height) s_bigger = true;   // decode_sz shrinks it
     bool ok = hdr && info.width == side && info.height == side &&
               jpeg_dec_get_outbuf_len(h, &need) == JPEG_ERR_OK && need > 0 &&
               jpeg_dec_get_process_count(h, &count) == JPEG_ERR_OK && count > 0;
@@ -612,7 +666,6 @@ static bool decode_locked(const uint8_t *in, int len, uint16_t *px, int side, in
 // A drawing (draw.c): the decoder's 8 or 16 full-width rows at a time, each row added into one row of sums at the
 // target size (draw_shrink_row), so 1024 px goes to 464 or 352 with only the decoder's block (16 rows) in between
 static EXT_RAM_BSS_ATTR uint32_t s_shrink_acc[CAM_ALERT_PX * 4];
-static bool decode_crop(const uint8_t *, int, uint16_t *, int, int, draw_row_fn, void *);
 bool camplay_decode_crop(const uint8_t *in, int len, uint16_t *px, int side, int rows) { return decode_crop(in, len, px, side, rows, NULL, NULL); }
 bool camplay_decode_rows(const uint8_t *in, int len, int side, int rows, draw_row_fn put, void *ctx)
 {
@@ -725,7 +778,7 @@ static void frame_done(int k, uint16_t *px, int gen, int i, int got, int want, i
         if (s.next == 0) { round = s.worker; s.worker = false; }   // each time round the card is tried first again
         if (s.next == 0 && !replay_due() && s.loops && --s.loops == 0) s.on = false;   // held on the last frame
         if (still) s.on = false;   // the still: shown and held
-        s.due = t0 + GAP_MS;   // the gap counts from when this frame was asked for: fetching is part of it
+        s.due = t0 + s.gap;   // the gap counts from when this frame was asked for: fetching is part of it
     } else if (i > 0) {   // past the last frame: round again
         if (!raw && s.saved == i && card_frames(id, NULL) < 0) {   // every frame came in this pass: the clip's on the card
             card_done(id, i);
@@ -800,6 +853,7 @@ void camplay_fetch(void)
             unlock();
         }
         else if (n == 0 && i > 0 && card_frames(id, NULL) == i) got = -1;   // past the clip's end
+        else if (camplay_gallery_clip(id)) got = -1;   // a drawing's frames are only ever on the card: the still stays
         else {
             snprintf(path, sizeof(path), "/camera/frame?id=%s&i=%d&f=jpg", id, i);
             int st = 0;
@@ -843,7 +897,7 @@ static int player_read(const char *id, int i)
 {
     if (!storage_ready() || !cam_alert_id_ok(id)) return 0;
     char p[96];
-    snprintf(p, sizeof(p), CAMDIR "/%s/%02d.jpg", id, i);
+    frame_path(p, sizeof(p), id, i);
     FILE *f = fopen(p, "rb");
     if (!f) return 0;
     struct stat st;
@@ -890,7 +944,7 @@ static int player_step(void)
         lock();
         if (gen == s.gen && s.saved == i) s.saved = i + 1;
         unlock();
-    } else if (!(n == 0 && i > 0 && card_frames(id, NULL) == i)) {   // not past the clip's end: not on the card
+    } else if (!(n == 0 && i > 0 && card_frames(id, NULL) == i) && !camplay_gallery_clip(id)) {   // not past the clip's end: not on the card
         // (or no room for its JPEG): this pass goes to the watch worker, which asks the Mac, as before
         lock();
         s.held = NULL;
@@ -958,6 +1012,25 @@ void camplay_tick(void)
 
 void camplay_set_ring(lv_obj_t *arc) { s.ring = arc; if (arc) lv_arc_set_angles(arc, 0, 0); }
 void camplay_set_bar(lv_obj_t *track, lv_obj_t *fill) { s.track = track; s.fill = fill; if (fill) lv_obj_set_width(fill, 0); }
+
+// An animated drawing's badge (the approved mockup: a purple circle with a play mark), d px, bottom right of parent
+lv_obj_t *camplay_anim_badge(lv_obj_t *parent, int d, int inset)
+{
+    lv_obj_t *b = lv_obj_create(parent);
+    lv_obj_remove_style_all(b);
+    lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(b, d, d);
+    lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(b, lv_color_hex(CAMPLAY_ANIM_BADGE_RGB), 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_align(b, LV_ALIGN_BOTTOM_RIGHT, -inset, -inset);
+    lv_obj_t *l = lv_label_create(b);
+    lv_label_set_text(l, LV_SYMBOL_PLAY);
+    lv_obj_set_style_text_font(l, d >= 40 ? &lv_font_montserrat_20 : &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(l, lv_color_white(), 0);
+    lv_obj_align(l, LV_ALIGN_CENTER, d / 16, 0);   // (the triangle's weight sits left of its box)
+    return b;
+}
 
 lv_obj_t *camplay_bar(lv_obj_t *parent, int w)
 {

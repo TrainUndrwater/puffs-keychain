@@ -1376,9 +1376,9 @@ class AppNamedCharacters(unittest.TestCase):
     def test_no_visible_pal(self):
         import re
         n = read("nav.c")
-        self.assertIn('&icon_pals, "Characters");', n)
+        self.assertIn('&icon_pals, "Faces");', n)   # Faces since 23 Dec (owner's card)
         self.assertIn('current ? "Current character" :', n)
-        self.assertIn('m_choice(pg, "Characters", "Watch", home_watch_on(), home_pick_cb, 0)', n)   # Display's choice (21 Dec redesign)
+        self.assertIn('m_choice(pg, "Faces", "Watch", home_watch_on(), home_pick_cb, 0)', n)   # Display's choice (21 Dec redesign)
         for f in ("nav.c", "watch.c", "music.c", "haptic_lab.c", "cameras_app.c", "cam_alert.c", "voicechat.c", "avatar.c"):
             for m in re.finditer(r'(?:label|m_row|m_link|m_title|icon_tile|set_text|title)\([^\n]*"([^"\n]*)"', read(f)):
                 self.assertIsNone(re.search(r"\b[Pp]als?\b", m.group(1)), (f, m.group(0)))

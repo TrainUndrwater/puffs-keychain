@@ -623,7 +623,10 @@ S = {"type": "string"}
 DRAW_DESCRIPTION = ("Draw a quick, simple picture of something on Puffs' screen. Use it for any ask to draw, sketch, "
                     "paint, illustrate or make a picture or image of something, the weather included: then draw only, "
                     "with no weather report. If they change or refine a picture still being drawn, call draw again with the "
-                    "whole new description: the keychain drops the old one and draws the newest.")
+                    "whole new description: the keychain drops the old one and draws the newest. "
+                    # animated drawings (23 Dec): a moving picture is the same tool (firmware draw.c, draw_logic.h)
+                    "It can also make a short moving picture, a looping animation like a GIF: set animated true when they ask for it to move, dance, wave or be animated. It can't make a picture already drawn move: offer to draw it again, moving.")
+DRAW_ANIMATED = {"type": "boolean", "description": "true when they want it to move: animated, a GIF, dancing, waving"}
 # owner, 21 Dec 8:17 PM: "it shouldn't tell me to look in messages since I'm already in messages"
 DRAW_SAID = ("Drawing it now. The picture appears right here on their screen by itself: just say you're drawing it, "
              "and never tell them to look in Messages or anywhere else.")
@@ -732,7 +735,7 @@ TOOL_DEFS = [
     _tool("alert_done", "Take an alert off the user's waiting list: after its reply draft is written, or "
           "when they say no or that it's handled.", {"id": S}, ["id"]),
     # Puffs draws it itself (firmware draw.c): the bridge only passes the subject on, in an R or L frame
-    _tool("draw", DRAW_DESCRIPTION, {"subject": S}, ["subject"]),
+    _tool("draw", DRAW_DESCRIPTION, {"subject": S, "animated": DRAW_ANIMATED}, ["subject"]),
     # a place card in Messages (owner, 22 Dec 1:12 PM): the Mac draws its map (puffs_place.py), the bridge sends the card
     _tool("show_place", puffs_place.DESCRIPTION, puffs_place.PROPS, puffs_place.REQUIRED),
 ]
@@ -1087,10 +1090,12 @@ class Tools:
         self.log_activity(f"Place: {card.get('name', '')}"[:120], "done")
         return said
 
-    def t_draw(self, subject):
-        """The keychain makes the picture; this only says what to draw (last_draw, sent after the turn)."""
+    def t_draw(self, subject, animated=False):
+        """The keychain makes the picture; this only says what to draw (last_draw, sent after the turn), and whether it
+        moves (last_draw_anim)."""
         subject = " ".join(self._str(subject, "subject").split())[:DRAW_SUBJECT_MAX]
         self.last_draw = subject
+        self.last_draw_anim = animated is True
         self.log_activity(f"Drawing: {subject}"[:120], "done")
         return DRAW_SAID
 

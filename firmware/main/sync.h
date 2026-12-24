@@ -18,6 +18,7 @@
 esp_err_t sync_init(void);       // one-time Wi-Fi/mDNS setup (radio stays off)
 void sync_enable(bool on);       // turn Wi-Fi + server on/off
 bool sync_connected(void);
+void sync_shot_wanted(long id, const char *screen);  // mac_status.c: the bridge asked for a screenshot of a screen (sent to it, once per id)
 const char *sync_home_key(void);   // 64 hex characters from the sync token, or NULL without a real one
 bool sync_enabled(void);   // Wi-Fi switched on (may still be joining)
 bool sync_away(void);      // joined to the away network (phone hotspot), not home Wi-Fi

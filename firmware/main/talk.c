@@ -333,7 +333,7 @@ static bool play_reply(esp_http_client_handle_t c)
                 }
                 // "draw a ___" through the Mac's Claude (draw.h): Puffs asks OpenAI for the picture itself
                 const char *dr = cJSON_GetStringValue(cJSON_GetObjectItem(r, "draw"));
-                if (dr && *dr) draw_start(dr);
+                if (dr && *dr) draw_start_anim(dr, cJSON_IsTrue(cJSON_GetObjectItem(r, "animated")));
                 cJSON_Delete(r);
             }
             else if (type == 'S') snprintf(s_show, sizeof(s_show), "%.95s", text);

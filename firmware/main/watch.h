@@ -60,7 +60,8 @@ bool watch_test_player(void);   // the screen pass: the newest cached camera cli
 int watch_request(const char *path, bool post, char *out, int cap, int timeout_ms);   // one bridge request (any task but LVGL's): bytes read, -1 on failure
 // the same GET, and the HTTP status (0: no answer at all): a 404 is "no such frame", 0 is "try again"
 int watch_request_st(const char *path, char *out, int cap, int timeout_ms, int *status);
-int watch_post(const char *path, const char *body, char *out, int cap, int timeout_ms);   // the same, POSTing a body
+int watch_post(const char *path, const char *body, char *out, int cap, int timeout_ms);
+int watch_post_bin(const char *path, const void *body, int len, char *out, int cap, int timeout_ms);   // a binary body (a screenshot's rows)   // the same, POSTing a body
 void watch_night(bool on);   // resting in quiet hours: this module asks the Mac nothing by itself, and a camera event waits for morning
 bool watch_is_night(void);
 // Camera alerts Puffs makes itself while the Mac is off (nest.c; any task). pop: full screen too

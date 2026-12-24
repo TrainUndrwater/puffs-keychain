@@ -31,6 +31,10 @@ void cam_alert_place_dest(const char *addr);
 // The same, for a new drawing's big reveal (owner OK'd the media bubble 22 Dec, 7:02 AM): it stays up, in a call too,
 // till a tap or a swipe closes it (22 Dec 11:26 AM), then Messages shows at the drawing (nav_chat_drawing_closed)
 void cam_alert_reveal(const char *id, const char *title, uint16_t *px, int side);
+// An animated drawing: call just before cam_alert_picture / cam_alert_reveal for that id; its clip (camplay_gallery_clip)
+// loops over the picture once the player is up (NULL clip: none)
+void cam_alert_set_anim(const char *id, const char *clip);
+void cam_alert_close(void);   // display lock held: the player goes, as a swipe would (the screen test)
 // Room for a drawing's full screen before it is decoded: on, what the player lets go once it lands goes now (the pal's
 // frames, the Alerts face's pictures, the cards' pixels), kept for the player; off, given back if no player came
 void cam_alert_make_room(bool on);

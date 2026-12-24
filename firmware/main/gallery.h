@@ -12,7 +12,10 @@ void gallery_build(lv_obj_t *panel);   // once, on first open (display lock held
 void gallery_shown(void);              // every open (display lock held)
 void gallery_hidden(void);             // closed: every picture goes back to PSRAM (display lock held)
 // draw.c's task, a drawing just saved at jpg_path (any task but LVGL's, no lock): copied into the gallery with its
-// name, and its thumbnail made. false: no SD card, or no room
-bool gallery_add(const char *jpg_path, const char *name);
+// name, and its thumbnail made. Its number in the Gallery (an animated one's frames go in a<number>/ beside it), 0: no SD
+// card, or no room
+uint32_t gallery_add(const char *jpg_path, const char *name);
+// draw.c's task: drawing id's frames are whole beside it (a<id>/): its tile gets the badge, and it loops when opened
+void gallery_mark_anim(uint32_t id);
 bool gallery_test_open(void);   // the screen pass: the newest drawing, grown full screen as a tap does (display lock held)
 void gallery_test_close(void);

@@ -36,7 +36,8 @@ class Resp(io.BytesIO):
 
 
 class FakeFastmail:
-    def __init__(self, events, put_status=204, auth_ok=True):
+    def __init__(self, events, put_status=204, auth_ok=True, start_ok=True):
+        self.start_ok = start_ok
         self.events, self.put_status, self.auth_ok, self.calls, self.puts = events, put_status, auth_ok, [], []
 
     def __call__(self, req, timeout=None):
@@ -46,6 +47,9 @@ class FakeFastmail:
             raise urllib.error.HTTPError(req.full_url, 401, "no", {}, io.BytesIO(b""))
         body = (req.data or b"").decode()
         m = req.get_method()
+        path = req.full_url[len("https://caldav.fastmail.com"):]
+        if not path.startswith("/dav/") or (path == "/dav/calendars" and not self.start_ok):   # (as the real server: "/" is a 404)
+            raise urllib.error.HTTPError(req.full_url, 404, "no", {}, io.BytesIO(b""))
         if m == "PROPFIND" and "current-user-principal" in body:
             return Resp(207, ms('<d:response><d:href>/</d:href><d:propstat><d:prop><d:current-user-principal>'
                                 '<d:href>/dav/principals/user/me/</d:href></d:current-user-principal></d:prop></d:propstat></d:response>'))
@@ -115,6 +119,17 @@ class Rsvp(unittest.TestCase):
     def test_bad_sign_in_raises(self):
         with self.assertRaises(cd.CalDavError):
             cd.rsvp(INVITE, "accepted", server(FakeFastmail([], auth_ok=False)), now=0, log=lambda *_: None)
+
+    def test_sign_in_never_asks_the_root(self):
+        """Owner, 23 Dec: setup said "PROPFIND 404" (it asked "/", which Fastmail doesn't serve)."""
+        f = FakeFastmail([])
+        self.assertEqual(server(f).me(), ("/dav/calendars/user/me/", {ME}))
+        self.assertEqual(f.calls[0], ("PROPFIND", "https://caldav.fastmail.com/dav/calendars"))
+
+    def test_start_not_there_uses_the_logins_own_page(self):
+        f = FakeFastmail([], start_ok=False)
+        self.assertEqual(server(f).me(), ("/dav/calendars/user/me/", {ME}))
+        self.assertEqual(f.calls[1][1], "https://caldav.fastmail.com/dav/principals/user/me@example.com/")
 
     def test_only_fastmail_and_only_reads_then_one_put(self):
         f = FakeFastmail([("a", ICS)])

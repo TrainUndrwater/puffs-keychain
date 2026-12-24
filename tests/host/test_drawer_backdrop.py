@@ -26,7 +26,7 @@ class OneBackdrop(unittest.TestCase):
         self.assertIn("apps_backdrop_sync();", NAV[NAV.index("static void apply_sheet(int which, float v)"):])
 
     def test_names_readable(self):
-        i = NAV.index("static lv_obj_t *icon_tile(int i")
+        i = NAV.index("static lv_obj_t *drawer_label(")   # every tile's name (icon_tile calls it)
         self.assertIn("ui_backdrop_text_shadow(l);", NAV[i:NAV.index("\n}\n", i)])
 
     def test_opaque(self):

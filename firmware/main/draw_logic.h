@@ -39,6 +39,17 @@ int draw_read_gap_ms(bool in_call);              // the pause after it
 
 // The JSON body: the prefix + the subject (escaped, cut to DRAW_SUBJECT_MAX). Its length, or -1 (no subject, no room)
 int draw_body(char *out, size_t n, const char *subject);
+// ---- an animated drawing (owner OK'd "Build animated drawings on Puffs, as in this mockup?", 23 Dec 4:18 PM): the same
+// model asked for a looping GIF, the body tried by hand on 23 Dec 8:26 AM (build/gif-test: 9 frames, 200 ms each,
+// 464x464, 704 KB, about 12 s). The draw task turns its frames into JPEGs for the camera player (gif_logic.h)
+#define DRAW_ANIM_SIZE     "464x464"
+#define DRAW_ANIM_FRAMES   9
+#define DRAW_ANIM_FRAME_MS 200
+#define DRAW_ANIM_TAIL     "The camera and background stay completely still. It starts and ends in the same pose, so the motion loops smoothly."
+#define DRAW_ANIM_BODY_MAX 640
+int draw_body_anim(char *out, size_t n, const char *subject);
+// Words asking for it to move: animate(d), animation, GIF, dancing, waving, spinning... (the subject or the ask)
+bool draw_anim_intent(const char *words);
 // The subject for a log line: at most DRAW_LOG_CHARS characters, "..." if cut, control characters as spaces
 void draw_log_subject(char *out, size_t n, const char *subject);
 // The subject as kept and shown: spaces trimmed, control characters gone, cut to DRAW_SUBJECT_MAX. false: nothing left
@@ -57,6 +68,7 @@ typedef struct {
     uint32_t acc;
     int bits;
     bool esc, bad, wfail;   // a backslash before; not base64 or not written; the sink failed
+    bool gif;               // set after init: a GIF was asked for (GIF8 ... 3B), not a JPEG
 } draw_scan_t;
 void draw_scan_init(draw_scan_t *s, uint8_t *out, size_t cap, draw_sink_fn sink, void *ctx);
 void draw_scan_feed(draw_scan_t *s, const char *in, size_t n);
@@ -140,12 +152,17 @@ bool draw_intent(const char *words);
     "{\"type\":\"function\",\"name\":\"draw\",\"description\":\"Draw a picture on the keychain's round screen. Use it " \
     "whenever they ask you to draw, sketch, paint or picture something, the weather included: then draw only, " \
     "no weather. If they change a picture still being drawn, call it again with the whole new description: the newest " \
-    "replaces it. It shows in Messages in about a minute.\"," \
+    "replaces it. It shows in Messages in about a minute. It can make a moving picture too, a looping animation like a " \
+    "GIF: set animated true when they ask for it to move. A picture already drawn can't be made to move: offer to draw it " \
+    "again, moving.\"," \
     "\"parameters\":{\"type\":\"object\",\"properties\":{\"subject\":{\"type\":\"string\",\"description\":\"what to draw, " \
-    "in a few words\"}},\"required\":[\"subject\"],\"additionalProperties\":false},\"strict\":true}"
+    "in a few words\"},\"animated\":{\"type\":\"boolean\",\"description\":\"true only when they ask " \
+    "for it to move: animated, a GIF, dancing, waving\"}},\"required\":[\"subject\",\"animated\"],\"additionalProperties\":false},\"strict\":true}"
 #define DRAW_TOOL_HINT \
     "When they ask you to draw, sketch, paint or show a picture of something, the weather too, call draw with the subject in a few words, then " \
-    "say it's drawing and will show in Messages in a moment. Never describe the picture as if it were already there."
+    "say it's drawing and will show in Messages in a moment. Never describe the picture as if it were already there. draw can " \
+    "make a moving picture (animated true): never say you can't make things move; a picture already drawn can't be made to move, so offer " \
+    "to draw it again, moving."
 bool draw_is_tool_call(const char *ev_type, const char *inner_type, const char *item_type, const char *name);
 const char *draw_tool_reply(bool started);   // the function's result, for GPT to say
 // The two events back, one JSON each (call_id: letters, digits, _ and -, 1 to 64). false: a call_id we won't echo

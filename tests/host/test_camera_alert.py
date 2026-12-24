@@ -182,7 +182,7 @@ class Surfaces(unittest.TestCase):
         self.assertIn("((c[0] & 0xF8) << 8) | ((c[1] & 0xFC) << 3) | (c[2] >> 3)", (FW / "camplay_logic.c").read_text())
         self.assertIn("camplay_pack565(s_blk, px + at, n);", play)
         self.assertIn("else if (i == 0 && st == 404) raw = true;", play)
-        self.assertIn("s.due = t0 + GAP_MS;", play)
+        self.assertIn("s.due = t0 + s.gap;", play)
         self.assertIn("heap_caps_aligned_alloc(16,", play)
         self.assertIn("esp_new_jpeg", (FW / "CMakeLists.txt").read_text())
 
@@ -356,7 +356,7 @@ class StillFirst(unittest.TestCase):
         self.assertIn("#define CAM_FULL_PX CAM_STILL_PX", self.cam)
         self.assertNotIn("lv_image_set_scale(s_img, 256", self.cam)
         # the clip plays once over the still, then holds (owner, 18 Dec 9:02 PM: "The event's clip, smooth")
-        self.assertIn("camplay_start(s_img, s_id, CAMPLAY_FULL, s_px ? &s_dsc : NULL, s_opened ? 0 : 1);", self.cam)
+        self.assertIn("camplay_start(s_img, clip, CAMPLAY_FULL, s_px ? &s_dsc : NULL, s_opened ? 0 : 1);", self.cam)
 
     def test_second_line_is_one_line(self):
         self.assertIn("lv_label_set_long_mode(s_where, LV_LABEL_LONG_DOT);", self.cam)
@@ -570,7 +570,7 @@ class OnePlayer(unittest.TestCase):
         self.assertIn("LV_SYMBOL_PLAY", self.nav)   # the play mark on the still
 
     def test_the_player_plays_once_and_a_tap_closes_it(self):
-        self.assertIn("camplay_start(s_img, s_id, CAMPLAY_FULL, s_px ? &s_dsc : NULL, s_opened ? 0 : 1);", self.cam)
+        self.assertIn("camplay_start(s_img, clip, CAMPLAY_FULL, s_px ? &s_dsc : NULL, s_opened ? 0 : 1);", self.cam)
         tap = self.body(self.cam, "static void tap_cb(")
         self.assertIn("leave(false);", tap)
         self.assertNotIn("watch_open_alert_id", tap)   # never Messages from the player
@@ -601,7 +601,7 @@ class LiveTakesOver(unittest.TestCase):
         self.assertNotIn("pill_show", self.cam)
 
     def test_still_autoplays(self):
-        self.assertIn("camplay_start(s_img, s_id, CAMPLAY_FULL, s_px ? &s_dsc : NULL, s_opened ? 0 : 1);", self.cam)
+        self.assertIn("camplay_start(s_img, clip, CAMPLAY_FULL, s_px ? &s_dsc : NULL, s_opened ? 0 : 1);", self.cam)
 
     def test_quiet_hours_kept(self):
         self.assertIn("bool quiet = !s_wait.force && cam_quiet_now();", self.cam)
@@ -647,7 +647,7 @@ class FullScreenSmooth(unittest.TestCase):
         sp = self.cam[self.cam.index("static void set_picture("):self.cam.index("static void show(")]
         self.assertNotIn("camplay_start", sp)
         self.assertIn("s_clip_wait = true;", sp)
-        self.assertIn("if (s_clip_wait && now_ms() >= s_clip_retry_at && (camplay_cached(s_id) || now_ms() - s_still_at > 8000)) {", self.cam)
+        self.assertIn("if (s_clip_wait && now_ms() >= s_clip_retry_at && (camplay_cached(clip) || now_ms() - s_still_at > 8000)) {", self.cam)
         self.assertIn("camplay_cache(j.id);", self.watch)   # the player's clip is cached too
 
     def test_full_bleed_and_ring(self):
@@ -899,9 +899,8 @@ class CamerasPagesSlide(unittest.TestCase):
         self.assertIn("#define UI_DOT_LONG  18 ", h)
 
     def test_slides_like_sonos(self):
-        spring = "-UI_PAGER_W * page, v, 0.40f, 0.90f);"
-        self.assertIn(spring, self.p)
-        self.assertIn(spring.replace("UI_PAGER_W", "PAGE_W"), self.m)
+        self.assertIn("ui_carousel_settle(pg, strip_apply, NULL, pg->off, page, UI_PAGER_W, v);", self.p)   # the shared carousel (23 Dec)
+        self.assertIn("ui_carousel_settle(&s_off, strip_apply, NULL, s_off, page, PAGE_W, v);", self.m)
         self.assertIn("if (dx <= dy || nav_pull_down_on() || s_held) { pg->mode = -1; return; }", self.p)    # up and down stays the page's or the pull's
         self.assertIn("ui_press_cancel();", self.p)                          # a swipe never also opens the row it began on
 
@@ -941,7 +940,7 @@ class TodayRowOpensThePlayer(unittest.TestCase):
 
     def test_clip_plays_even_without_a_still(self):
         cam = (FW / "cam_alert.c").read_text()
-        self.assertIn("if (s_clip_wait && now_ms() >= s_clip_retry_at && (camplay_cached(s_id) || now_ms() - s_still_at > 8000)) {", cam)
+        self.assertIn("if (s_clip_wait && now_ms() >= s_clip_retry_at && (camplay_cached(clip) || now_ms() - s_still_at > 8000)) {", cam)
         self.assertIn("s_px ? &s_dsc : NULL, s_opened ? 0 : 1);", cam)
         self.assertNotIn('"No picture"', cam)
 
@@ -983,7 +982,7 @@ class ClipStartsEvenWhenPsramIsTight(unittest.TestCase):
         self.assertIn("if (a && !b && size == CAMPLAY_FULL) {", play)
         self.assertIn("int k = s.front < 0 || !s.px[1] ? 0 : 1 - s.front;", play)
         self.assertIn('camplay_noroom', play)
-        self.assertIn("if (camplay_playing(s_img)) {\n                camplay_set_ring(s_ring);", cam)
+        self.assertIn("if (camplay_playing(s_img)) {\n                if (!s_still_only) camplay_set_ring(s_ring);", cam)
         self.assertIn("s_clip_retry_at = now_ms() + 1000;", cam)
 
 
@@ -1030,7 +1029,7 @@ class PlayerModeFreesBehindTheClip(unittest.TestCase):
         task = self.spr[self.spr.index("static void player_task(void *arg)"):]
         # first thing in the loop (before a re-size or the switcher touch the buffers); no room: it waits
         self.assertLess(task.index("if (s_rel_req && !s_rel_gone)"), task.index("if (s_resize_w)"))
-        self.assertIn("if (!frames_rebuild()) { vTaskDelay(pdMS_TO_TICKS(250)); continue; }", task)
+        self.assertIn("if (!s_resize_w && !frames_rebuild()) { vTaskDelay(pdMS_TO_TICKS(250)); continue; }", task)
         api = self.body(self.spr, "void sprites_release_frames(bool on)")
         self.assertNotIn("vTaskDelay", api)   # the caller holds the display lock
         self.assertIn("if (s_lend || s_rel_req ||", self.spr)   # no stills loaded while it plays
@@ -1104,7 +1103,7 @@ class NoPictureSaysSo(unittest.TestCase):
         self.assertIn("s_wait_txt = text(s_shade, &inter_semibold_20, 0x8A8A90,", self.cam)
 
     def test_a_clip_after_all_hides_them(self):
-        self.assertIn("camplay_set_ring(s_ring);\n                lv_obj_add_flag(s_shade, LV_OBJ_FLAG_HIDDEN);", self.cam)
+        self.assertIn("camplay_set_ring(s_ring);   // (an animated drawing: no ring, as its still had none)\n                lv_obj_add_flag(s_shade, LV_OBJ_FLAG_HIDDEN);", self.cam)
 
     def test_live_alert_rule_unchanged(self):
         self.assertIn("if (s_wait.set && !s_wait.force && !s_wait.px) {", self.cam)

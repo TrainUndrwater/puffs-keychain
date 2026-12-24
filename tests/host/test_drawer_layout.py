@@ -115,9 +115,9 @@ class DrawerLayout(unittest.TestCase):
         self.assertEqual([r[2] - r[1] for r in icons], [100] * 7)
         self.assertEqual([r[4] - r[3] for r in icons], [100] * 7)
         self.assertEqual([r[1] for r in icons], [146] * 3 + [312] * 3 + [478])      # one y per row, rows 166 apart; the Gallery a third (22 Dec)
-        self.assertEqual([(r[3] + r[4]) // 2 for r in icons], [109, 233, 357] * 2 + [109])
+        self.assertEqual([(r[3] + r[4]) // 2 for r in icons], [109, 233, 357] * 2 + [233])   # (a lone last icon centred, 23 Dec)
         self.assertEqual(self.at["pill"], (72, 128))
-        for n in ("Chat", "Characters", "Sonos", "Cameras", "Settings", "Guide"):   # name boxes as last night's
+        for n in ("Chat", "Faces", "Sonos", "Cameras", "Settings", "Guide"):   # name boxes as last night's
             self.assertIn(self.box[n][0], (246, 248, 412, 414), n)
 
     def test_silent_pill_as_last_night(self):   # bell at the far left, Silent at the right (owner, 16 Dec)
@@ -125,8 +125,8 @@ class DrawerLayout(unittest.TestCase):
         self.assertIn("lv_obj_align(s_incog_label, LV_ALIGN_RIGHT_MID, -22, 0);", NAV)
 
     def test_order(self):   # owner, 21 Dec 12:53 PM: no Haptics or Live tile
-        self.assertEqual([r[0] for r in self.rows if r[0] in ("Chat", "Characters", "Sonos", "Haptics", "Live", "Settings", "Cameras", "Guide")],
-                         ["Chat", "Characters", "Sonos", "Cameras", "Settings", "Guide"])
+        self.assertEqual([r[0] for r in self.rows if r[0] in ("Chat", "Faces", "Sonos", "Haptics", "Live", "Settings", "Cameras", "Guide")],
+                         ["Chat", "Faces", "Sonos", "Cameras", "Settings", "Guide"])
 
     def test_names_sit_right_under_their_icons(self):
         icon = next(r for r in self.rows if r[0] == "icon")

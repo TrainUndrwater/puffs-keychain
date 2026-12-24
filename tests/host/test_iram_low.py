@@ -116,7 +116,7 @@ class JpegTables(unittest.TestCase):
 class PalReadBuffer(unittest.TestCase):
     def test_taken_only_with_room_and_let_go_for_the_player(self):
         sp = rd("sprites.c")
-        b = body(sp, "static size_t read_all_b(int fd, uint8_t *dst, size_t n, bool use_bounce)")
+        b = body(sp, "static size_t read_all_inner(int fd, uint8_t *dst, size_t n, bool use_bounce)\n{")   # 23 Dec: read_all_b times it
         self.assertIn("BOUNCE_BYTES, IRAM_BOUNCE_FLOOR))", b)
         self.assertLess(b.index("iram_room("), b.index("bounce = heap_caps_malloc(BOUNCE_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);"))
         self.assertIn("heap_caps_free(bounce);", body(sp, "static void frames_release(void)"))

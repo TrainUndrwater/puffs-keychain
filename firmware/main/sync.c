@@ -30,6 +30,9 @@
 #include "mdns.h"
 #include "cJSON.h"
 #include "app.h"
+#include "draw.h"   // draw_test_gif: the screenshot's drawing test
+#include "cam_alert.h"
+#include "watch.h"   // watch_post_bin, watch_is_night: a screenshot sent to the bridge
 #include "power.h"
 #include "wallclock.h"
 #include "storage.h"
@@ -44,6 +47,7 @@
 #include "board.h"
 #include "lvgl.h"
 #include "voicechat_pal.h"
+#include "voicechat.h"   // voicechat_pal_files_changed
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -742,6 +746,7 @@ static esp_err_t h_sprite_commit(httpd_req_t *req)
         ok = rename(cur, old) == 0;
     }
     if (ok) ok = rename(nw, cur) == 0;
+    voicechat_pal_files_changed(pal);   // the home face measures the new set, not the old one
     sprites_reload();
     sprites_hold(HOLD_SYNC, false);
     ESP_LOGI(TAG, "pal %s: new files %s", pal, ok ? "in place" : "NOT swapped");
@@ -809,10 +814,16 @@ static esp_err_t h_sprite_retire(httpd_req_t *req)
     snprintf(to, sizeof(to), RETIRED_ROOT "/%s", name);
     for (int i = 2; stat(to, &st) == 0 && i < 50; i++) snprintf(to, sizeof(to), RETIRED_ROOT "/%s~%d", name, i);
     bool current = !strcmp(name, sprites_pal());
+    // 23 Dec 7:01 PM: the face on screen was hidden from under it, and home was left with none. The face showing
+    // stays until another is picked (?force=1 for the Mac's tools that know better)
+    char force[4] = "";
+    if (current && (httpd_query_key_value(q, "force", force, sizeof(force)) != ESP_OK || strcmp(force, "1")))
+        return httpd_resp_set_status(req, "409 Conflict"), httpd_resp_sendstr(req, "it's the face showing: pick another first");
     sprites_hold(HOLD_SYNC, true);
     sprites_release_files(1000);
     vcpal_release(1000);   // Voice chat (beta)'s moving-pal maker lets go of the pal's files too
     bool ok = rename(from, to) == 0;
+    voicechat_pal_files_changed(name);
     if (ok && current) sprites_set_pal("moss");   // the pal you had is gone: Moss
     sprites_reload();
     sprites_hold(HOLD_SYNC, false);
@@ -1030,6 +1041,89 @@ static void shot_strip(lv_obj_t *scr, lv_draw_buf_t *buf, int32_t w, int32_t y0,
     }
     disp->layer_head = layer_old;
     lv_refr_set_disp_refreshing(disp_old);
+}
+
+// The same picture, sent to the bridge (owner, 23 Dec 10:57 AM: "Do you have the ability to look at the screen
+// yourself"): the Mac can't open a connection to the keychain, so a screenshot asked for there rides on the
+// /status check-in ({"shot": id}, like a staged build) and goes back as POST /shot/part, SHOT_PART_ROWS at a time.
+// Only when asked, once per id, never at night.
+#define SHOT_PART_ROWS 60
+// owner, 23 Dec 11:25 AM: "if we push out an update, you should give me a screenshot of that specific screen": the
+// ask can name a screen; Puffs wakes (as a touch would: no sound, no buzz), opens it, takes the picture, goes home.
+// Only these screens: never a perf command, a drawing, or the sound tests nav_show also takes. "drawtest" is the one
+// drawing, and never a paid one: the sample GIF the Mac holds made into an animated drawing (draw_test_gif), its full
+// screen loop taken once it's up, then closed (23 Dec, animated drawings: the bubble and the tile after, as "chat"
+// and "gallery")
+static const char *const SHOT_SCREENS[] = { "home", "pals", "gallery", "music", "chat", "settings", "apps", "alerts",
+                                            "guide", "watching", "drawtest" };
+static volatile long s_shot_done = -1;
+static volatile bool s_shot_busy;
+static char s_shot_screen[12];
+static bool shot_screen_ok(const char *s)
+{
+    for (size_t i = 0; i < sizeof(SHOT_SCREENS) / sizeof(SHOT_SCREENS[0]); i++)
+        if (!strcmp(s, SHOT_SCREENS[i])) return true;
+    return false;
+}
+static void shot_task(void *arg)
+{
+    long id = (long)(intptr_t)arg;
+    bool moved = false;
+    bool drawtest = !strcmp(s_shot_screen, "drawtest");
+    if (drawtest) {
+        nav_show("awake");
+        bool up = false;
+        if (draw_test_gif("a dancing fox"))
+            for (int t = 0; t < 200 && !(up = cam_alert_showing()); t++) vTaskDelay(pdMS_TO_TICKS(1000));   // drawn, then revealed (23 Dec: the fox's 9 frames took 84 s)
+        if (up) vTaskDelay(pdMS_TO_TICKS(2500));   // its frames looping
+        ESP_LOGI(TAG, "screenshot: the drawing test %s", up ? "is full screen" : "never came up");
+    } else if (s_shot_screen[0]) {
+        nav_show("awake");                    // the screen on, as a touch (it stays a while)
+        vTaskDelay(pdMS_TO_TICKS(1500));      // out of rest: the home face is back
+        // always opened, home too (11:34 AM: woken, it showed the Music page, not the face); settled after
+        moved = nav_show(s_shot_screen) && strcmp(s_shot_screen, "home");
+        vTaskDelay(pdMS_TO_TICKS(1200));
+    }
+    bsp_display_lock(-1);
+    lv_obj_t *scr = lv_screen_active();
+    int32_t w = lv_obj_get_width(scr), h = lv_obj_get_height(scr);
+    bsp_display_unlock();
+    sprites_hold(SPRITES_HOLD_SHOT, true);   // one face frame for every strip (released below)
+    vTaskDelay(pdMS_TO_TICKS(120));   // the frame in flight lands first
+    lv_draw_buf_t *buf = lv_draw_buf_create(w, SHOT_PART_ROWS, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
+    int64_t t0 = esp_timer_get_time();
+    bool ok = buf != NULL;
+    char path[112], out[64];
+    for (int32_t y = 0; ok && y < h; y += SHOT_PART_ROWS) {
+        int32_t rows = h - y < SHOT_PART_ROWS ? h - y : SHOT_PART_ROWS;
+        bsp_display_lock(-1);   // one strip at a time: the screen keeps drawing in between
+        shot_strip(scr, buf, w, y, rows);
+        bsp_display_unlock();
+        snprintf(path, sizeof(path), "/shot/part?id=%ld&y=%d&rows=%d&w=%d&h=%d&stride=%d", id, (int)y, (int)rows,
+                 (int)w, (int)h, (int)buf->header.stride);
+        ok = watch_post_bin(path, buf->data, (int)(buf->header.stride * rows), out, sizeof(out), 8000) >= 0;
+    }
+    if (buf) lv_draw_buf_destroy(buf);
+    sprites_hold(SPRITES_HOLD_SHOT, false);
+    if (moved) nav_show("home");
+    if (drawtest) {   // the loop seen: closed, as a swipe would
+        bsp_display_lock(-1);
+        cam_alert_close();
+        bsp_display_unlock();
+    }
+    ESP_LOGI(TAG, "screenshot %ld to the Mac: %s in %d ms", id, ok ? "sent" : buf ? "not sent" : "no memory",
+             (int)((esp_timer_get_time() - t0) / 1000));
+    s_shot_busy = false;
+    vTaskDelete(NULL);
+}
+
+void sync_shot_wanted(long id, const char *screen)
+{
+    if (id == s_shot_done || s_shot_busy || watch_is_night()) return;
+    s_shot_done = id;
+    snprintf(s_shot_screen, sizeof(s_shot_screen), "%s", screen && shot_screen_ok(screen) ? screen : "");
+    s_shot_busy = true;
+    if (xTaskCreate(shot_task, "shot", 6144, (void *)(intptr_t)id, 3, NULL) != pdPASS) s_shot_busy = false;
 }
 
 static esp_err_t h_screen(httpd_req_t *req)

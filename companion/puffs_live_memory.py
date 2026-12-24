@@ -221,8 +221,9 @@ class CallTools:
             self._tell(card=self._tools.place_card)
             self._tools.place_card = None
         if name == "draw" and getattr(self._tools, "last_draw", None):   # the keychain draws it (firmware live.c)
-            self._tell(draw=self._tools.last_draw)
+            self._tell(draw=self._tools.last_draw, **({"animated": True} if getattr(self._tools, "last_draw_anim", False) is True else {}))
             self._tools.last_draw = None
+            self._tools.last_draw_anim = False
         if name == "create_watch":
             w = getattr(self._tools, "last_proposal", None) or {}
             self._tell(watch=w.get("id", ""), show=w.get("plan", ""))

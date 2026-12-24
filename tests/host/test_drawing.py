@@ -197,7 +197,7 @@ class Logic(unittest.TestCase):
         tool = json.loads("".join(json.loads(x) for x in re.findall(r'"(?:[^"\\]|\\.)*"', m.group(1))))
         self.assertEqual(tool["type"], "function")
         self.assertEqual(tool["name"], "draw")
-        self.assertEqual(tool["parameters"]["required"], ["subject"])
+        self.assertEqual(tool["parameters"]["required"], ["subject", "animated"])   # strict: all of them (animated: 23 Dec)
         self.assertFalse(tool["parameters"]["additionalProperties"])
 
 
@@ -230,7 +230,7 @@ class SeenAtOnce(unittest.TestCase):
         self.assertLess(o.index("nav_chat_drawing_drop_all();"), o.index("full_px(&side);"))
 
 
-ASK = "static int ask(uint32_t seq, const char *key, int body_n, bool *unsent, bool *got, int *bytes)"
+ASK = "static int ask(uint32_t seq, const char *key, int body_n, bool anim, bool *unsent, bool *got, int *bytes)"
 
 
 class Memory(unittest.TestCase):
@@ -290,7 +290,7 @@ class Logs(unittest.TestCase):
 
     def test_key_zeroed(self):
         d = read("draw.c")
-        self.assertIn("static EXT_RAM_BSS_ATTR char s_chunk[CHUNK + 1], s_body[DRAW_BODY_MAX], s_key[KIT_KEY_MAX + 1];", d)
+        self.assertIn("static EXT_RAM_BSS_ATTR char s_chunk[CHUNK + 1], s_body[DRAW_ANIM_BODY_MAX], s_key[KIT_KEY_MAX + 1];", d)
         one = body(d, "static void draw_one(uint32_t seq)")
         self.assertLess(one.index("status = ask(seq, s_key, body_n"), one.index("memset(s_key, 0, sizeof(s_key));"))
         self.assertIn("live_openai_post(DRAW_URL, key, DRAW_READ_MS)", d)   # the calls' own client: bundle, no redirects
@@ -332,7 +332,7 @@ class Hooks(unittest.TestCase):
         self.assertIn("lv_obj_t *spin = lv_spinner_create(c);", n)   # the plain loading spinner, in the bubble
         self.assertIn("draw_card_tap(s_camcards[k].id)", body(n, "static void camcard_tap_cb(lv_event_t *e)"))
         c = read("cam_alert.c")
-        self.assertIn("s_clip_wait = !s_still_only;", c)   # a drawing has no clip
+        self.assertIn("s_clip_wait = !s_still_only || s_clip_id[0];", c)   # a drawing has no clip, unless it's animated (test_drawing_anim)
         self.assertIn("lv_obj_add_flag(s_hint, LV_OBJ_FLAG_HIDDEN);", c)   # no x now (owner, 21 Dec 8:16 PM)
         self.assertIn("if (d == LV_DIR_BOTTOM) leave(false);", c)   # a swipe down closes it
         self.assertIn("cam_alert_picture(id, subject, px, side);", read("draw.c"))
@@ -366,7 +366,7 @@ class FailureSaysWhy(unittest.TestCase):   # 22 Dec 6:49 AM: "failed, 200 ... 0 
             self.assertIn(why, lg)
         self.assertIn('", couldn\'t write it to the SD card"', src)   # a write failure says where
         self.assertIn("draw_scan_why(&sc, k < 0)", body(src, ASK))
-        self.assertIn('u KB%s", said', src)
+        self.assertIn('u KB%s", anim ? " (animated)" : "", said', src)
         self.assertIn("#define DRAW_COMPRESSION 40", read("draw_logic.h"))
 
 

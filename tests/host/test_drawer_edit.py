@@ -71,7 +71,21 @@ class Logic(unittest.TestCase):
         self.assertEqual(s(-50, -90), 0)
         self.assertEqual(s(170, 146), 0)                                      # nearer the first column
 
-    def test_apples_curve(self):   # coordinator's research, 8:49 PM: sine, ±3° here, 130 ms each way, a 1 px bob on 300 ms
+    def test_last_row_centred(self):   # owner, 23 Dec 7:36 AM: "a single icon on a single row ... centered"
+        x = lambda slot, n: self.L.de_slot_x(slot, n, 109, 124)
+        self.assertEqual([x(i, 7) for i in range(7)], [109, 233, 357, 109, 233, 357, 233])   # 7: one in the middle
+        self.assertEqual([x(6, 8), x(7, 8)], [171, 295])                                     # 8: two, centred between
+        self.assertEqual([x(i, 9) for i in range(6, 9)], [109, 233, 357])                    # a full row doesn't move
+        self.assertEqual([x(i, 6) for i in range(6)], [109, 233, 357, 109, 233, 357])
+
+    def test_drop_targets_follow_the_centring(self):
+        s = lambda xx, y, n: self.L.de_slot_at(xx, y, n, 109, 124, 146, 166)
+        self.assertEqual([s(109, 478, 7), s(233, 478, 7), s(357, 478, 7)], [6, 6, 6])
+        self.assertEqual([s(171, 478, 8), s(295, 478, 8), s(109, 478, 8), s(357, 478, 8)], [6, 7, 6, 7])
+        self.assertEqual(s(357, 312, 8), 5)                                                 # full rows as before
+        self.assertIn("de_slot_x(slot, s_order_n,", NAV)                                    # nav.c places tiles by it
+
+    def test_apples_curve(self):   # coordinator's research, 8:49 PM: sine, ±3° here, 130 ms each way, no bob (10:27 PM: up and down)
         L = self.L
         L.de_angle.restype = ctypes.c_float
         L.de_angle.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
@@ -82,7 +96,7 @@ class Logic(unittest.TestCase):
         self.assertAlmostEqual(L.de_angle(260, 0), L.de_angle(0, 0), places=4)
         steps = [abs(a[i + 1] - a[i]) for i in range(len(a) - 1)]
         self.assertLess(max(steps), 0.75)                                    # smooth: no jump of a tilt at 5 ms
-        self.assertEqual({L.de_bob(t, 0) for t in range(0, 300, 5)}, {-1, 0, 1})
+        self.assertEqual({L.de_sway(t, 0) for t in range(0, 260, 5)}, {-2, -1, 0, 1, 2})   # side to side, with the swing
         self.assertNotEqual(L.de_angle(10, 0), L.de_angle(10, 100))          # its own phase
 
     def test_levels_all_on_one_canvas(self):   # Characters pulsed (8:49 PM): every tilt the same size, scale 1
@@ -165,10 +179,12 @@ class Wiring(unittest.TestCase):
     def test_icon_and_name_one_unit(self):   # owner, 7:33 PM: "as if they were vibrating together"; 8:25 PM "wiggle more"
         tile = fn(NAV, "static lv_obj_t *icon_tile(int i")
         self.assertIn("lv_obj_t *t = lv_image_create(u);", tile)
-        self.assertIn("lv_obj_t *l = label(u, APP_LABEL_FONT", tile)
+        self.assertIn("lv_obj_t *l = drawer_label(u, name);", tile)
         self.assertIn("s_tile_unit[i] = u;", tile)
         self.assertIn("lv_snapshot_take(l, LV_COLOR_FORMAT_ARGB8888)", fn(NAV, "static uint8_t *de_compose(int id)"))   # its name
-        self.assertIn("lv_obj_set_style_translate_y(f, bob, 0);", fn(NAV, "static void de_show(int id, int k, int bob)"))   # the bob
+        show = fn(NAV, "static void de_show(int id, int k, int sway)")
+        self.assertIn("lv_obj_set_style_translate_x(f, sway, 0);", show)   # side to side only
+        self.assertNotIn("translate_y", show)
         self.assertIn("unit_at(s_tile_unit[id], cx, cy);", fn(NAV, "static void tile_put(int id, int slot)"))   # moves as one
 
     def test_order_kept(self):
@@ -192,3 +208,29 @@ class Wiring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TiltsAlwaysFit(unittest.TestCase):
+    """Owner 22 Dec 10:27 PM: "icons are going up and down instead of wiggling left and right". The log: "1 tilts a
+    unit, PSRAM 1014 KB free": no tilt fitted, only the bob moved. The pal's frames are lent while the drawer covers
+    it, the tilts are sized after they went, there's no bob, and a sway side to side only if still nothing fits."""
+
+    def test_pal_lent_then_sized(self):
+        begin = fn(NAV, "static void drawer_edit_begin(void)")
+        self.assertIn("sprites_release_frames(true);", begin)
+        self.assertNotIn("de_levels_for", begin)
+        tick = fn(NAV, "static void de_tick(lv_timer_t *tm)")
+        self.assertIn("sprites_frames_released()", tick)
+        self.assertLess(tick.index("de_levels_for"), tick.index("de_make_some(2);"))
+        self.assertIn("sprites_release_frames(false);", fn(NAV, "static void drawer_edit_end(void)"))
+
+    def test_seven_apps_get_three_tilts_with_the_pal_lent(self):
+        frame = 136 * 152 * 3
+        free_after = (1014 + 860) * 1024        # 22 Dec 10:27 PM's free PSRAM plus the pal's two 434 KB frames
+        keep = 512 * 1024
+        self.assertGreaterEqual((free_after - keep) // (7 * frame), 3)
+        self.assertIn("#define DE_PSRAM_KEEP (512 * 1024)", (FW / "drawer_edit_logic.h").read_text())
+
+    def test_no_bob(self):
+        self.assertNotIn("de_bob", NAV)
+        self.assertNotIn("ph_bob", NAV)

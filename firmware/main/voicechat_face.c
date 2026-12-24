@@ -55,6 +55,12 @@ static int s_shown_min = -1;
 
 // where the pal sits in its frame (centre line, top), and the scale that makes it VCF_PAL_W wide
 static int s_cx = -1, s_y0, s_scale = 256, s_frame_w, s_frame_h;
+// a scene face (wider than a pal: a tree with Santa and a reindeer) sits higher, so its characters stand
+// in front of the clock's lower half the way Monster's head does (owner, 23 Dec 10:28 AM: "the animation
+// sits on top of the clock ... a depth layer you're forgetting"); a pal keeps VCF_PAL_TOP
+static int s_pal_top = VCF_PAL_TOP;
+static int s_dx;   // px right of VCF_PAL_CX (a face profile's dx)
+static char s_placed[40];   // the face these numbers belong to
 
 // the gradient's stops: the greys with a touch of the pal's colour (vc_clock_tint), set by vcface_bake
 static uint32_t s_top = CLOCK_TOP_COL, s_bot = CLOCK_BOT_COL;
@@ -148,13 +154,13 @@ static int pal_top_at(int x, int y_max)
     const lv_image_dsc_t *d = src;
     if (d->header.cf != LV_COLOR_FORMAT_RGB565 || !d->data) return 466;
     int w = d->header.w, h = d->header.h, st = d->header.stride ? d->header.stride / 2 : w;
-    int sx = s_cx + (x - VCF_PAL_CX) * 256 / s_scale;
+    int sx = s_cx + (x - VCF_PAL_CX - s_dx) * 256 / s_scale;
     if (sx < 0 || sx >= w) return 466;
-    int sy_end = s_y0 + (y_max - VCF_PAL_TOP) * 256 / s_scale + 1;
+    int sy_end = s_y0 + (y_max - s_pal_top) * 256 / s_scale + 1;
     if (sy_end > h) sy_end = h;
     const uint16_t *px = (const uint16_t *)d->data;
     for (int sy = s_y0 > 8 ? s_y0 - 8 : 0; sy < sy_end; sy++)
-        if (lit(px[(size_t)sy * st + sx])) return VCF_PAL_TOP + (sy - s_y0) * s_scale / 256;
+        if (lit(px[(size_t)sy * st + sx])) return s_pal_top + (sy - s_y0) * s_scale / 256;
     return 466;
 }
 
@@ -228,7 +234,7 @@ static void pal_apply(void)
     if (!s_pal || s_cx < 0) return;
     // pivot on the pal's top middle, so it lands there whatever its size (256: its own frames, no scaling)
     lv_image_set_pivot(s_pal, s_cx, s_y0);
-    lv_obj_set_pos(s_pal, VCF_PAL_CX - s_cx, VCF_PAL_TOP - s_y0);
+    lv_obj_set_pos(s_pal, VCF_PAL_CX + s_dx - s_cx, s_pal_top - s_y0);
     lv_image_set_scale(s_pal, s_scale);
 }
 
@@ -379,6 +385,7 @@ void vcface_release(void)
     s_cmem = s_cbuf = s_ca = NULL;
     s_shown_min = -1;
     s_cx = -1;
+    s_placed[0] = 0;
     ESP_LOGI(TAG, "home face released");
 }
 
@@ -400,13 +407,10 @@ void vcface_bake(const uint16_t *px, int w, int h)
                 if (y > y1) y1 = y;
             }
     if (x1 < 0) return;
-    s_frame_w = w;
-    s_frame_h = h;
-    s_cx = (x0 + x1) / 2;
-    s_y0 = y0;
-    int pw = x1 - x0 + 1, ph = y1 - y0 + 1;
-    s_scale = vc_face_scale(pw, VCF_PAL_W);
-    pal_apply();
+    if (s_cx < 0) {   // not placed from its rows (an unpacked set): from this still, automatic
+        int box[4] = { x0, y0, x1, y1 };
+        vcface_place("", w, h, box, NULL);
+    }
     // the clock picks up the pal's colour (3:12 PM), from its next picture on: made again now
     uint32_t pal = ((sr / n) << 16) | ((sg / n) << 8) | (sb / n);
     s_top = vc_clock_tint(CLOCK_TOP_COL, pal);
@@ -414,5 +418,28 @@ void vcface_bake(const uint16_t *px, int w, int h)
     s_shown_min = -1;
     if (s_clock_t) lv_timer_ready(s_clock_t);
     ESP_LOGI(TAG, "home face: clock tint %06lx -> %06lx / %06lx", (unsigned long)pal, (unsigned long)s_top, (unsigned long)s_bot);
-    ESP_LOGI(TAG, "home face: pal box %dx%d, %d%% size", pw, ph, s_scale * 100 / 256);
+}
+
+const char *vcface_placed(void) { return s_placed; }
+void vcface_forget(void) { s_placed[0] = 0; }   // placed again at the next bake (a new profile)
+
+// The face's place, from its art's box in its frame and its profile line (NULL: automatic): the picture and the
+// clock's cut-out (pal_top_at) both from these numbers, set again at every switch (23 Dec 5:56 PM: a face drew in
+// Reindeer's place when its still couldn't be read)
+void vcface_place(const char *face, int w, int h, const int box[4], const char *profile)
+{
+    int pw = box[2] - box[0] + 1, ph = box[3] - box[1] + 1;
+    vc_place_t p = vc_place(pw, ph, profile, VCF_PAL_W, VCF_PAL_TOP, VCF_SCENE_W, VCF_SCENE_BOTTOM);
+    s_frame_w = w;
+    s_frame_h = h;
+    s_cx = (box[0] + box[2]) / 2;
+    s_y0 = box[1];
+    s_scale = p.scale;
+    s_pal_top = p.top;
+    s_dx = p.dx;
+    strlcpy(s_placed, face ? face : "", sizeof(s_placed));
+    pal_apply();
+    if (s_clock) lv_obj_invalidate(s_clock);
+    use_log("face %s: art %dx%d in its %dx%d frame, shown at %d%% from y %d%s%s", s_placed, pw, ph, w, h, s_scale * 100 / 256,
+            s_pal_top, profile && *profile ? ", profile:" : " (automatic)", profile && *profile ? profile : "");
 }

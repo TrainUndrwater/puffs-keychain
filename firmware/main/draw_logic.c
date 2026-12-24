@@ -10,13 +10,13 @@ static const char *const DRAW_WORDS[] = {
     "illustrate", "illustration", "doodle", "picture of", "image of", "pic of",
 };
 
-bool draw_intent(const char *words)
+static bool any_word(const char *words, const char *const *list, size_t n)
 {
     if (!words) return false;
     for (const char *p = words; *p; p++) {
         if (p > words && isalpha((unsigned char)p[-1])) continue;   // only where a word starts
-        for (size_t i = 0; i < sizeof(DRAW_WORDS) / sizeof(DRAW_WORDS[0]); i++) {
-            const char *w = DRAW_WORDS[i];
+        for (size_t i = 0; i < n; i++) {
+            const char *w = list[i];
             size_t k = 0;
             while (w[k] && p[k] && tolower((unsigned char)p[k]) == w[k]) k++;
             if (!w[k] && !isalpha((unsigned char)p[k])) return true;   // "drawer" isn't "draw"
@@ -24,6 +24,14 @@ bool draw_intent(const char *words)
     }
     return false;
 }
+bool draw_intent(const char *words) { return any_word(words, DRAW_WORDS, sizeof(DRAW_WORDS) / sizeof(DRAW_WORDS[0])); }
+
+// asking for it to move (an animated drawing, a GIF): only plain words for motion asked of the picture itself
+static const char *const ANIM_WORDS[] = {
+    "animate", "animated", "animating", "animation", "gif", "gifs", "dancing", "dance", "dances", "moving picture",
+    "waving", "wiggling", "spinning", "in motion", "that moves", "that move",
+};
+bool draw_anim_intent(const char *words) { return any_word(words, ANIM_WORDS, sizeof(ANIM_WORDS) / sizeof(ANIM_WORDS[0])); }
 
 // ---- the request
 static size_t utf8_cut(const char *s, size_t n)   // n bytes or fewer, never through a character
@@ -68,6 +76,24 @@ int draw_body(char *out, size_t n, const char *subject)
                        "\"quality\":\"" DRAW_QUALITY "\",\"complexity\":\"low\",\"moderation\":\"auto\",\"output_format\":\"jpeg\","
                        "\"output_compression\":%d}",
                        esc, DRAW_COMPRESSION);
+    return len > 0 && (size_t)len < n ? len : -1;
+}
+
+int draw_body_anim(char *out, size_t n, const char *subject)
+{
+    char s[DRAW_SUBJECT_MAX + 1];
+    if (!out || !draw_subject_clean(s, sizeof(s), subject)) return -1;
+    char esc[2 * DRAW_SUBJECT_MAX + 1];
+    size_t k = 0;
+    for (const char *p = s; *p; p++) {
+        if (*p == '"' || *p == '\\') esc[k++] = '\\';
+        esc[k++] = *p;
+    }
+    esc[k] = 0;
+    int len = snprintf(out, n,
+                       "{\"model\":\"" DRAW_MODEL "\",\"prompt\":\"" DRAW_PREFIX "%s. " DRAW_ANIM_TAIL "\",\"size\":\"" DRAW_ANIM_SIZE "\","
+                       "\"quality\":\"" DRAW_QUALITY "\",\"output_format\":\"gif\",\"frame_count\":%d,\"frame_duration_ms\":%d}",
+                       esc, DRAW_ANIM_FRAMES, DRAW_ANIM_FRAME_MS);
     return len > 0 && (size_t)len < n ? len : -1;
 }
 
@@ -171,14 +197,16 @@ void draw_scan_feed(draw_scan_t *s, const char *in, size_t n)
 bool draw_scan_done(draw_scan_t *s)
 {
     if (s->st == SC_DONE && !s->bad) flush(s);
-    return s->st == SC_DONE && !s->bad && s->n > 4 && s->head[0] == 0xFF && s->head[1] == 0xD8 &&
-           s->tail[0] == 0xFF && s->tail[1] == 0xD9;
+    if (!(s->st == SC_DONE && !s->bad && s->n > 4)) return false;
+    if (s->gif) return s->head[0] == 'G' && s->head[1] == 'I' && s->head[2] == 'F' && s->head[3] == '8' && s->tail[1] == 0x3B;
+    return s->head[0] == 0xFF && s->head[1] == 0xD8 && s->tail[0] == 0xFF && s->tail[1] == 0xD9;
 }
 
 const char *draw_magic(const draw_scan_t *s)
 {
     if (s->n < 2) return "none";
     if (s->head[0] == 0xFF && s->head[1] == 0xD8) return "JPEG";
+    if (s->n >= 4 && s->head[0] == 'G' && s->head[1] == 'I' && s->head[2] == 'F' && s->head[3] == '8') return "GIF";
     if (s->n >= 4 && s->head[0] == 0x89 && s->head[1] == 'P' && s->head[2] == 'N' && s->head[3] == 'G') return "PNG";
     return "other";
 }
@@ -215,6 +243,8 @@ void draw_fmt_feed(draw_fmt_t *f, const char *in, size_t n)
 const char *draw_scan_why(const draw_scan_t *s, bool cut)
 {
     if (s->wfail) return ", couldn't write it";
+    if (s->st == SC_DONE && !s->bad && s->gif && !strcmp(draw_magic(s), "JPEG")) return ", a JPEG, not the GIF asked for";
+    if (s->st == SC_DONE && !s->bad && !s->gif && !strcmp(draw_magic(s), "GIF")) return ", a GIF, not a JPEG";
     if (s->st == SC_DONE && !s->bad && !strcmp(draw_magic(s), "PNG")) return ", a PNG, not a JPEG";
     if (s->bad || s->st == SC_DONE) return ", not a picture";
     return cut ? ", cut off" : ", no picture in the answer";

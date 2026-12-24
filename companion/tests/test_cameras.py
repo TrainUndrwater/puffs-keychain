@@ -21,16 +21,22 @@ DEV = "enterprises/p/devices/d1"
 # clip was gone). Tests that patch it themselves still can.
 REAL_CACHE = puffs_cameras.CACHE_DIR
 _cache_patch = None
+_settings_patch = None
 
 
 def setUpModule():
-    global _cache_patch
+    global _cache_patch, _settings_patch
     _cache_patch = mock.patch.object(puffs_cameras, "CACHE_DIR", Path(tempfile.mkdtemp()) / "cameras")
     _cache_patch.start()
+    # never the real switches either (23 Dec: "deliveries only" on in the Cameras app made three clip tests skip
+    # their Driveway alert as "not a delivery"): every Cameras here starts from the defaults
+    _settings_patch = mock.patch.object(puffs_cameras, "SETTINGS_FILE", str(Path(tempfile.mkdtemp()) / "cameras-settings.json"))
+    _settings_patch.start()
 
 
 def tearDownModule():
     _cache_patch.stop()
+    _settings_patch.stop()
 
 
 def msg(events: dict, eid="e1"):
@@ -41,6 +47,8 @@ def msg(events: dict, eid="e1"):
 PERSON = {"sdm.devices.events.CameraPerson.Person": {"eventSessionId": "s1", "eventId": "x"}}
 CLIP = {"sdm.devices.events.CameraClipPreview.ClipPreview": {"eventSessionId": "s1", "previewUrl": "https://clip/1"}}
 MOTION = {"sdm.devices.events.CameraMotion.Motion": {"eventSessionId": "s2", "eventId": "y"}}
+
+
 
 
 class Clock:
@@ -798,6 +806,10 @@ class ClipsAreSafe(unittest.TestCase):
     def test_tests_never_touch_the_real_clip_folder(self):
         self.assertNotEqual(puffs_cameras.CACHE_DIR, REAL_CACHE)
         self.assertNotIn(str(Path.home()), str(puffs_cameras.CACHE_DIR))
+
+    def test_tests_never_read_the_real_switches(self):
+        self.assertNotIn(".config/puffs", puffs_cameras.SETTINGS_FILE)
+        self.assertEqual(puffs_cameras.Cameras({"cameras": {}}, None, google=mock.Mock()).settings, puffs_cameras.SETTINGS)
 
     def test_recent_events_survive_a_restart(self):
         cache = Path(tempfile.mkdtemp()) / "cameras"

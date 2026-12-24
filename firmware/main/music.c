@@ -9,6 +9,7 @@
 #include "ui_card.h"
 #include "ui_drag.h"
 #include "ui_pager.h"
+#include "ui_carousel.h"
 #include "music_logic.h"
 #include <stdio.h>
 #include <string.h>
@@ -404,7 +405,7 @@ static void url_encode(char *dst, size_t n, const char *src)
 // each took 2-14 s) and are kept as they came, so opening Music again, or an earlier song, asks for nothing.
 #define JPG_KEEP (96 * 1024)   // ~8 Recent covers and 3 songs
 // Its block is taken at the first cover while Music is open and given back as it closes, unless there's plenty of
-// room (music_keep_on_close: Characters needs one big piece of PSRAM). Without it every cover still loads, chat
+// room (music_keep_on_close: Faces needs one big piece of PSRAM). Without it every cover still loads, chat
 // cards' too: just not kept. s_mu guards it (the UI task frees it; the worker copies out and in).
 static music_ring_t s_jpg;
 static uint8_t *jpg_kept(uint32_t key, int n, int *len)   // a copy, freed by the caller, or NULL
@@ -1235,7 +1236,7 @@ static void go_page(int page, float v)
     if (page != s_cur) ESP_LOGI(TAG, "page %s", PAGE_NAME[page]);
     s_cur = page;
     dots_show();
-    gp_spring(&s_off, strip_apply, NULL, s_off, -PAGE_W * page, v, 0.40f, 0.90f);
+    ui_carousel_settle(&s_off, strip_apply, NULL, s_off, page, PAGE_W, v);   // the shared carousel (ui_carousel)
     if (page == PG_RECENT) post_job(J_RECENTS, NULL, NULL);
 }
 
@@ -2125,10 +2126,7 @@ static void drag_tick(lv_timer_t *t)
             dx = dy = 0;
         }
         if (mode == D_PAGE) {
-            float x = off0 + dx, lo = -PAGE_W * (PAGES - 1);
-            if (x > 0) x = gp_rubber(x, PAGE_W);
-            else if (x < lo) x = lo - gp_rubber(lo - x, PAGE_W);
-            strip_apply(NULL, (int32_t)x);
+            strip_apply(NULL, (int32_t)ui_carousel_follow(off0 + dx, PAGES, PAGE_W));   // 1:1, the ends stretch (ui_carousel)
         } else if (mode == D_VPCLOSE) {
             vp_apply(NULL, dx > 0 ? dx : 0);
         } else if (mode == D_SHEET) {
@@ -2147,7 +2145,7 @@ static void drag_tick(lv_timer_t *t)
         s_vol_held = false;
     } else if (mode == D_PAGE) {
         float v = ui_drag_velocity(&gx);
-        go_page(music_page_after(ui_drag_project(s_off, v), start_page), v);
+        go_page(ui_carousel_target(s_off, v, start_page, PAGES, PAGE_W), v);   // the shared carousel's choice
     } else if (mode == D_VPCLOSE) {
         float v = ui_drag_velocity(&gx);
         vp_show(!ui_drag_past_half(s_vp_x, v, PAGE_W), v);

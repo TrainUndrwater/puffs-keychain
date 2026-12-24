@@ -28,6 +28,7 @@
 #include "power.h"
 #include "sync.h"
 #include "use_log.h"
+#include "storage.h"   // storage_drain before the restart
 #include "nvs.h"
 #include "live.h"
 #include "talk.h"
@@ -210,6 +211,7 @@ static void write_task(void *arg)   // internal-RAM stack: flash writes can't ru
     // the fetch reports "got"; main's loop writes battery.log and restarts (silently: only a real
     // power-on chimes); if it doesn't within 15 s, restart from here (an internal stack)
     for (int i = 0; i < 150; i++) vTaskDelay(pdMS_TO_TICKS(100));
+    storage_drain(2000);
     esp_restart();
 }
 

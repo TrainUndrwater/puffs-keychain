@@ -15,7 +15,7 @@ class NoCardScanWhileScrolling(unittest.TestCase):
         self.assertIn("int card_n = s_card_n;", t)
         poll = NAV[NAV.index("void nav_card_count_poll(int64_t now_ms)"):]
         poll = poll[:poll.index("\n}\n")]
-        self.assertIn("s_card_n = storage_count_inbox();", poll)
+        self.assertIn("s_card_n = storage_count_inbox();", NAV[NAV.index("static void card_count_task(void *arg)"):])   # 23 Dec: in its own task
         self.assertIn("now_ms - at > 30000", poll)
         m = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "main.c").read_text()
         self.assertIn("nav_card_count_poll(now_ms());", m)

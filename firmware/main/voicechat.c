@@ -17,6 +17,9 @@
 #include "cam_alert.h"
 #include "draw.h"
 #include "voicechat_face.h"
+#include "storage.h"
+#include <unistd.h>
+#include "freertos/idf_additions.h"
 #include "nav.h"
 #include "talk.h"
 #include "audio.h"
@@ -140,15 +143,86 @@ static lv_obj_t *glyph_obj(lv_obj_t *parent, const lv_image_dsc_t *g)
 // The pal's first idle frame, made smaller once per pal: 250 px for the record screen, cut out of its
 // black backdrop. (No small pal for Messages any more: owner, 19 Dec 1:12 PM.)
 // Read from the card only while nothing is talking (Wi-Fi has the card then).
+#define FACE_PROFILES STORAGE_ROOT "/puffs/face-profiles.txt"
 static vpic_t s_big;
 static bool s_have_pal;
 static char s_baked_pal[40];
 static int64_t s_bake_retry;
+// A new upload under the same name (owner, 23 Dec 10:48 AM: reindeer5 swapped from 466 to 380 px drew
+// shifted left, cut on the right and under the clock: the home face kept the old set's box and scale)
+void voicechat_pal_files_changed(const char *pal)
+{
+    if (pal && !strcmp(pal, s_baked_pal)) s_baked_pal[0] = 0;
+    if (pal && !strcmp(pal, vcface_placed())) vcface_forget();
+}
+
+// Face profiles from the Mac (owner, 23 Dec 5:57 PM): the check-in carries the file's stamp ("fp"); a new one is
+// fetched (/face/profiles, a few KB) onto the card, where the home face reads its line at each placement, and the
+// face shown is placed again. The card's copy keeps working with the Mac off.
+static char s_fp[20];
+static volatile bool s_fp_busy;
+static void fp_task(void *arg)
+{
+    char *buf = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
+    int n = buf ? watch_request("/face/profiles", false, buf, 4096, 8000) : -1;
+    bool ok = false;
+    if (n >= 0 && storage_ready()) {
+        FILE *f = fopen(FACE_PROFILES ".new", "w");
+        ok = f && fwrite(buf, 1, n, f) == (size_t)n;
+        if (f) ok = fclose(f) == 0 && ok;
+        ok = ok && (unlink(FACE_PROFILES), rename(FACE_PROFILES ".new", FACE_PROFILES) == 0);
+    }
+    heap_caps_free(buf);
+    if (ok) vcface_forget();
+    else s_fp[0] = 0;   // tried again at the next check-in
+    use_log("face profiles: %s (%d bytes)", ok ? "new from the Mac" : "not fetched", n);
+    s_fp_busy = false;
+    vTaskDelete(NULL);
+}
+void voicechat_profiles_offer(const char *stamp)
+{
+    if (!stamp || !*stamp || !strcmp(stamp, s_fp) || s_fp_busy) return;
+    static int64_t said;
+    int64_t now = esp_timer_get_time() / 1000;
+    if (!storage_ready()) {
+        if (now - said > 60000) { use_log("face profiles: %s offered, no card yet", stamp); said = now; }
+        return;
+    }
+    strlcpy(s_fp, stamp, sizeof(s_fp));
+    s_fp_busy = true;
+    use_log("face profiles: %s offered, fetching", stamp);
+    // an internal stack: it reads the card and the network (a PSRAM one never started, 23 Dec 6:35 PM)
+    if (xTaskCreate(fp_task, "faceprof", 4096, NULL, 2, NULL) != pdPASS) {
+        s_fp_busy = false;
+        s_fp[0] = 0;
+        if (now - said > 60000) { use_log("face profiles: no room for the fetch (internal free %u KB)",
+                                          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024)); said = now; }
+    }
+}
+
+// the face's profile line from the card's copy (voicechat_logic.h): false when it has none
+static bool profile_for(const char *pal, char *line, size_t n)
+{
+    FILE *f = fopen(FACE_PROFILES, "r");
+    if (!f) return false;
+    char text[2048];
+    size_t k = fread(text, 1, sizeof(text) - 1, f);
+    fclose(f);
+    text[k] = 0;
+    return vc_profile_line(text, pal, line, n);
+}
+
 static void bake(int64_t now)
 {
-    if (!sprites_active() || now < s_bake_retry || talk_busy()) return;
+    if (!sprites_active() || talk_busy()) return;
     const char *pal = sprites_pal();
-    if (!pal || !strcmp(pal, s_baked_pal)) return;
+    if (!pal) return;
+    if (strcmp(pal, vcface_placed())) {   // placed first, from its rows: needs no big block (23 Dec 5:56 PM)
+        int w = 0, h = 0, box[4];
+        char line[160];
+        if (sprites_measure(pal, &w, &h, box)) vcface_place(pal, w, h, box, profile_for(pal, line, sizeof(line)) ? line : NULL);
+    }
+    if (now < s_bake_retry || !strcmp(pal, s_baked_pal)) return;
     if (!s_big.buf && !pic_alloc(&s_big, VC_BIG, VC_BIG, true)) {
         s_bake_retry = now + 30000;
         ESP_LOGW(TAG, "no PSRAM for the pal's stills");

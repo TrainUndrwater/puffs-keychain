@@ -48,7 +48,7 @@ class GrabBarClear(unittest.TestCase):
     def test_titles(self):   # centred on y: half the font's line above it
         line = {f: num(read(f + ".c"), r"\.line_height = (\d+)") if (FW / (f + ".c")).exists() else n
                 for f, n in (("inter_bold_28", 35), ("inter_semibold_26", 32))}
-        self.under("Characters", num(read("pals_logic.h"), r"#define PAL_TITLE_Y (\d+)") - (line["inter_bold_28"] + 1) // 2)
+        self.under("Faces' title", num(read("pals_logic.h"), r"#define PAL_TITLE_Y (\d+)") - (line["inter_bold_28"] + 1) // 2)
         g = self.nav[self.nav.index("static void guide_open_panel(void)"):]
         self.under("Guide", num(g, r"at\(t, 233, (\d+)\);") - (line["inter_semibold_26"] + 1) // 2)
 

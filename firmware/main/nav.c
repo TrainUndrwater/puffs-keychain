@@ -977,6 +977,17 @@ static void unit_at(lv_obj_t *u, int cx, int cy)
 {
     lv_obj_align(u, LV_ALIGN_TOP_MID, cx - 233, cy - (UNIT_ICON_Y + APP_ICON / 2) - APPS_CLIP);
 }
+// Every name under a drawer icon, one style (owner, 23 Dec 7:36 AM: "Make whatever text font styling we're using for
+// cameras standard for all text below an app icon"): Cameras' own, Inter Regular 28, #F2F2F2, no letter spacing, the
+// backdrop's faint shadow. No tile has its own any more (Characters had 26 px and 1 px tighter); the wiggle's tilts
+// are snapshots of these labels, so they match.
+static lv_obj_t *drawer_label(lv_obj_t *unit, const char *name)
+{
+    lv_obj_t *l = label(unit, APP_LABEL_FONT, 0xF2F2F2, name);   // was SemiBold 16 (owner, 11 Dec 7:39: "still the old size")
+    lv_obj_set_style_text_letter_space(l, 0, 0);
+    ui_backdrop_text_shadow(l);   // over the shared gradient (22 Dec 5:56 PM): Music's faint shadow, as every text on it
+    return l;
+}
 static lv_obj_t *icon_tile(int i, int cx, int cy, const lv_image_dsc_t *img, const char *name)
 {
     lv_obj_t *par = s_apps_grid ? s_apps_grid : s_apps;
@@ -995,12 +1006,7 @@ static lv_obj_t *icon_tile(int i, int cx, int cy, const lv_image_dsc_t *img, con
     tile_edit_hook(t, i);   // hold to wiggle and move (the drawer's order)
     if (i == TILE_CHAT) lv_obj_add_event_cb(t, chat_tile_pressed_cb, LV_EVENT_PRESSED, NULL);   // a head start on its pictures
     ui_press_add(t);
-    lv_obj_t *l = label(u, APP_LABEL_FONT, 0xF2F2F2, name);   // was SemiBold 16 (owner, 11 Dec 7:39: "still the old size")
-    ui_backdrop_text_shadow(l);   // over the shared gradient now (22 Dec 5:56 PM): Music's faint shadow, as every text on it
-    if (i == TILE_PALS) {   // "Characters" is longer than its 124 px column: a size down and 1 px tighter clears its neighbours
-        lv_obj_set_style_text_font(l, &inter_regular_26, 0);
-        lv_obj_set_style_text_letter_space(l, -1, 0);
-    }
+    lv_obj_t *l = drawer_label(u, name);
     // the label's box starts right at the icon's bottom; Inter 28's letters sit 8 px
     // into it, so 8 px of black between icon and name (owner, 11 Dec 6:29)
     lv_obj_update_layout(l);
@@ -1264,10 +1270,10 @@ static void build_apps(void)
     lv_obj_set_scrollbar_mode(s_apps_grid, LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_event_cb(s_apps_grid, apps_scroll_end_cb, LV_EVENT_SCROLL_END, NULL);
     // Six apps, two full rows (owner, 21 Dec 12:53 PM): Haptics moved into Settings, Live into Settings > AI.
-    // Bottom row's names: Inter 28 boxes at y 360-396, inside the circle (r 233) with "Cameras" 1 px tighter;
+    // Bottom row's names: Inter 28 boxes at y 360-396, inside the circle (r 233) every name in one style (drawer_label);
     // test_drawer_layout renders the drawer and checks no name's ink falls outside it.
     icon_tile(TILE_CHAT, APPS_COL(0), APPS_ROW(0) + APPS_GRID_Y, &icon_chat, "Chat");
-    icon_tile(TILE_PALS, APPS_COL(1), APPS_ROW(0) + APPS_GRID_Y, &icon_pals, "Characters");   // renamed (owner, 20 Dec 5:13 PM); code names stay
+    icon_tile(TILE_PALS, APPS_COL(1), APPS_ROW(0) + APPS_GRID_Y, &icon_pals, "Faces");   // Faces (owner's card, 23 Dec 7:36 AM; was Characters); code names stay
     icon_tile(TILE_MUSIC, APPS_COL(2), APPS_ROW(0) + APPS_GRID_Y, &icon_music, "Sonos");   // named Sonos, Sonos logo icon (owner, 19 Dec 11:42 AM)
     // Cameras (Google Home camera alerts, mockup cameras-app.png OK'd 17 Dec 10:58 PM)
     icon_tile(TILE_CAMS, APPS_COL(0), APPS_ROW(1) + APPS_GRID_Y, &icon_cameras, "Cameras");
@@ -1275,7 +1281,7 @@ static void build_apps(void)
     // Guide: a QR code for guide.html that people scan (owner, 19 Dec 1:19 PM; mockup guide-qr OK'd 1:52 PM)
     icon_tile(TILE_GUIDE, APPS_COL(2), APPS_ROW(1) + APPS_GRID_Y, &icon_guide, "Guide");
     // Gallery: every drawing, 3 across with no gaps (owner, 22 Dec 5:40 PM "Ship it"; gallery.c), a third row
-    icon_tile(TILE_GALLERY, APPS_COL(0), APPS_ROW(2) + APPS_GRID_Y, &icon_gallery, "Gallery");
+    icon_tile(TILE_GALLERY, APPS_COL(1), APPS_ROW(2) + APPS_GRID_Y, &icon_gallery, "Gallery");
     drawer_order_load();   // the owner's own order (hold an icon to move it), new apps at the end
     // Incognito: a big pill, as tall as Watching's Change / Looks good buttons
     // (56 px), 40 px glyph, 26 px label; 30 px under the status row and 30 px
@@ -1309,13 +1315,13 @@ static void build_apps(void)
 // it takes, trigger a music down haptic"; 7:33 PM: "the icons and titles should switch, as if they were vibrating
 // together"; 8:25 PM (the mockup): "Can we have them wiggle more?"; 8:28 PM "Looks good. Push."
 // Each app is one unit (icon and name in one box: s_tile_unit) that wiggles and moves as one. Hold an icon: music.down
-// plays once, every unit wiggles (Apple's: a sine swing, ±3°, 130 ms each way, a 1 px bob on its own period, each at
+// plays once, every unit wiggles (Apple's: a sine swing, ±3°, 130 ms each way, no bob: side to side only, each at
 // a random phase), a white Done shows, taps open nothing. Drag one: it lifts (a 1.15 picture of it), the others slide
 // out of its way on the one motion curve (ui_motion_curve.h), it drops into its slot. Done, the button, or closing the
 // drawer ends it; the order is kept in NVS ("drawer_order", tile ids), new apps at the end. Nothing turns live: each
 // unit's upright picture is put together once (its icon's own pixels and a snapshot of its name), up to 8 tilts are made
 // from it a couple a tick on the same canvas (de_rotate565a8, PSRAM; fewer when PSRAM is short), and swapped in. The held
-// icon wiggles on until it moves (22 Dec 8:49 PM: Characters "expanding and contracting": it lifted on the hold).
+// icon wiggles on until it moves (22 Dec 8:49 PM: Faces, then Characters, "expanding and contracting": it lifted on the hold).
 static const int8_t s_drawer_known[] = { TILE_CHAT, TILE_PALS, TILE_MUSIC, TILE_CAMS, TILE_SETTINGS, TILE_GUIDE, TILE_GALLERY };
 #define DRAWER_N ((int)sizeof(s_drawer_known))
 static int8_t s_order[DE_MAX];
@@ -1326,8 +1332,9 @@ static struct {
     lv_timer_t *tick;
     uint8_t *px[TILES_N][DE_LEVELS_MAX]; // px[id][levels / 2]: the upright picture
     lv_image_dsc_t dsc[TILES_N][DE_LEVELS_MAX];
-    int8_t shown[TILES_N], bob[TILES_N];
-    uint16_t ph[TILES_N], ph_bob[TILES_N];
+    int8_t shown[TILES_N], sway[TILES_N];
+    uint16_t ph[TILES_N];
+    bool pal_freed, started;             // the pal's frames lent for the tilts; tilts sized (after they went)
     int8_t snap_next, make_next;         // next unit to put together, next tilt (de_make_order x units) to make
     uint8_t *lift_px;
     lv_image_dsc_t lift;
@@ -1342,7 +1349,7 @@ static struct {
 
 static void slot_xy(int slot, int *cx, int *cy)   // the icon's middle on the page
 {
-    *cx = APPS_COL(slot % DE_COLS);
+    *cx = de_slot_x(slot, s_order_n, APPS_COL(0), APPS_COL(1) - APPS_COL(0));   // a part-filled last row centred
     *cy = APPS_ROW(slot / DE_COLS) + APPS_GRID_Y;
 }
 static void tile_put(int id, int slot)
@@ -1534,7 +1541,7 @@ static int de_nearest(int id, float deg)
         if (s_de.px[id][k] && (best < 0 || abs(k - want) < abs(best - want))) best = k;
     return best;
 }
-static void de_show(int id, int k, int bob)
+static void de_show(int id, int k, int sway)
 {
     lv_obj_t *f = s_tile_frame[id];
     if (lv_image_get_src(f) != &s_de.dsc[id][k]) lv_image_set_src(f, &s_de.dsc[id][k]);
@@ -1543,11 +1550,20 @@ static void de_show(int id, int k, int bob)
         lv_obj_set_style_opa(s_tile_img[id], LV_OPA_TRANSP, 0);   // not drawn, still takes the press
         lv_obj_add_flag(s_tile_lbl[id], LV_OBJ_FLAG_HIDDEN);
     }
-    lv_obj_set_style_translate_y(f, bob, 0);
+    lv_obj_set_style_translate_x(f, sway, 0);   // (only without tilts: side to side, never up and down)
 }
 static void de_tick(lv_timer_t *tm)
 {
     (void)tm;
+    if (!s_de.started) {   // sized once the pal's frames are back in PSRAM (or 400 ms on)
+        int64_t waited = esp_timer_get_time() - s_de.on_us;
+        if (s_de.pal_freed && !sprites_frames_released() && waited < 400000) return;
+        size_t free_ps = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+        s_de.levels = de_levels_for(free_ps > DE_PSRAM_KEEP ? free_ps - DE_PSRAM_KEEP : 0, s_order_n, DE_FRAME_BYTES);
+        s_de.started = true;
+        use_log("drawer edit: on (%d tilts a unit, PSRAM %u KB free, pal %s, %d ms)", s_de.levels, (unsigned)(free_ps / 1024),
+                s_de.pal_freed ? (sprites_frames_released() ? "lent" : "not lent yet") : "not playing", (int)(waited / 1000));
+    }
     de_make_some(2);
     uint32_t ms = (uint32_t)((esp_timer_get_time() - s_de.on_us) / 1000);
     for (int s = 0; s < s_order_n; s++) {
@@ -1555,11 +1571,11 @@ static void de_tick(lv_timer_t *tm)
         if (s_de.lifted && id == s_de.held) continue;
         int k = de_nearest(id, de_angle(ms, s_de.ph[id]));
         if (k < 0) continue;
-        int bob = de_bob(ms, s_de.ph_bob[id]);
-        if (k == s_de.shown[id] && bob == s_de.bob[id]) continue;
+        int sway = s_de.levels >= 3 ? 0 : de_sway(ms, s_de.ph[id]);
+        if (k == s_de.shown[id] && sway == s_de.sway[id]) continue;
         s_de.shown[id] = (int8_t)k;
-        s_de.bob[id] = (int8_t)bob;
-        de_show(id, k, bob);
+        s_de.sway[id] = (int8_t)sway;
+        de_show(id, k, sway);
     }
 }
 static void de_render_cb(lv_event_t *e)
@@ -1605,21 +1621,23 @@ static void drawer_edit_begin(void)
     s_de.on_us = esp_timer_get_time();
     if (!screen_pass_running()) haptic_play_named("music.down");   // when it takes (owner, 6:51 PM); a pass is silent
     camcards_release(true);   // the camera cards' pictures go (made again when wanted): room for the tilts
-    size_t free_ps = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-    s_de.levels = de_levels_for(free_ps > DE_PSRAM_KEEP ? free_ps - DE_PSRAM_KEEP : 0, s_order_n, DE_FRAME_BYTES);
+    // The drawer covers the pal: its frames (~870 KB) are lent for the tilts and come back at Done (22 Dec 10:27 PM:
+    // "going up and down instead of wiggling left and right": with 1 MB free no tilt fitted, only the bob showed)
+    s_de.pal_freed = sprites_active() && !sprites_frames_released();
+    if (s_de.pal_freed) sprites_release_frames(true);
+    s_de.started = false;
+    s_de.levels = 0;
     for (int s = 0; s < s_order_n; s++) {
         int id = s_order[s];
         s_de.shown[id] = -1;
-        s_de.bob[id] = 0;
+        s_de.sway[id] = 0;
         s_de.ph[id] = (uint16_t)(esp_random() % (2 * DE_HALF_MS));   // each its own phase (Apple)
-        s_de.ph_bob[id] = (uint16_t)(esp_random() % DE_BOB_MS);
         lv_obj_add_flag(s_tile_img[id], UI_PRESS_OWN_HAPTIC);   // taps open nothing: no tick either
     }
     de_pill_show();
     if (!s_de.tick) s_de.tick = lv_timer_create(de_tick, DE_TICK_MS, NULL);
     static bool hooked;
     if (!hooked) { lv_display_add_event_cb(lv_display_get_default(), de_render_cb, LV_EVENT_RENDER_READY, NULL); hooked = true; }
-    use_log("drawer edit: on (%d tilts a unit, PSRAM %u KB free)", s_de.levels, (unsigned)(free_ps / 1024));
 }
 static void de_drop(void);
 static void drawer_edit_end(void)
@@ -1633,11 +1651,12 @@ static void drawer_edit_end(void)
         lv_obj_set_style_opa(s_tile_img[id], LV_OPA_COVER, 0);
         lv_obj_remove_flag(s_tile_lbl[id], LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_tile_frame[id], LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_style_translate_y(s_tile_frame[id], 0, 0);
+        lv_obj_set_style_translate_x(s_tile_frame[id], 0, 0);
         lv_obj_remove_flag(s_tile_img[id], UI_PRESS_OWN_HAPTIC);
         s_de.shown[id] = -1;
     }
     de_free_frames();
+    if (s_de.pal_freed) { sprites_release_frames(false); s_de.pal_freed = false; }   // the pal's frames back
     lv_obj_add_flag(s_apps_grid, LV_OBJ_FLAG_SCROLLABLE);
     tiles_place(false, -1);
     de_pill_show();
@@ -1782,7 +1801,7 @@ static void tile_edit_hook(lv_obj_t *t, int i)
 // an idle row. The pals that ship come first, in this order, with their names;
 // any other folder (your own pals) follows, named after its folder. Nothing
 // private is ever written into the code.
-#define PALS_MAX 16
+#define PALS_MAX 24   // was 16: the card outgrew it (23 Dec: reindeer4/5 uploaded but missing from Faces, the scan stopped at 16)
 static const char *const KNOWN_DIR[] = { "tansy", "moss", "pip", "fox", "flurry", "juniper", "zip", "tansy-hifi" };
 static const char *const KNOWN_NAME[] = { "Tansy", "Moss", "Pip", "Fox", "Flurry", "Juniper", "Zip", "Tansy HD" };   // HD: the Blender idle test
 // retired pals stay on the card but out of the picker (13 Dec: active pals only)
@@ -1793,7 +1812,7 @@ static bool pal_retired(const char *d)
         if (!strcmp(d, RETIRED_DIR[k]) || (!strncmp(d, "tansy", 5))) return true;
     return false;
 }
-static char PAL_DIR[PALS_MAX][24], PAL_NAME[PALS_MAX][24];
+static EXT_RAM_BSS_ATTR char PAL_DIR[PALS_MAX][24], PAL_NAME[PALS_MAX][24];   // PSRAM: 24 pals in internal RAM cost ~2 KB
 static int PALS_N;
 static void pals_scan(void)
 {
@@ -1912,7 +1931,7 @@ static int s_pal_i;
 // incoming pal grows with no live resizing (~0.5 MB of PSRAM per pal)
 #define PAL_STEPS 4   // 150, 190, 230, 270 px (PAL_BIG 270 since 19 Dec): ~430 KB per pal, three pals kept (the question buffer is no longer held, 13 Dec)
 static uint16_t *s_pal_px[PALS_MAX][PAL_STEPS];
-static lv_image_dsc_t s_pal_dsc[PALS_MAX][PAL_STEPS];
+static EXT_RAM_BSS_ATTR lv_image_dsc_t s_pal_dsc[PALS_MAX][PAL_STEPS];
 static int s_slot_step[3] = { -1, -1, -1 };   // size step shown in each slot
 static bool s_pal_tried[PALS_MAX];
 // Every pal's small picture, made once in the background after boot and kept (owner, 13 Dec: the
@@ -1920,8 +1939,8 @@ static bool s_pal_tried[PALS_MAX];
 // shows this one scaled up. PAL_THUMB^2 * 2 bytes each: 12.5 KB, ~100 KB for 8 pals.
 #define PAL_THUMB 80
 static uint16_t *s_thumb[PALS_MAX];
-static lv_image_dsc_t s_thumb_dsc[PALS_MAX];
-static char s_thumb_dir[PALS_MAX][24];
+static EXT_RAM_BSS_ATTR lv_image_dsc_t s_thumb_dsc[PALS_MAX];
+static EXT_RAM_BSS_ATTR char s_thumb_dir[PALS_MAX][24];
 static bool s_thumb_queued[PALS_MAX];
 static bool s_slot_real[3];        // the slot shows its pal's own picture at the size asked
 static int s_slot_scale[3] = { 256, 256, 256 };   // the slot image's resting scale (a stand-in is scaled up)
@@ -2213,7 +2232,8 @@ static const lv_image_dsc_t *pal_still(int i) { return pal_still_sized(i, PAL_ST
 #define PAL_PICK_GREEN 0x30D158
 static void pal_dots(void)
 {
-    int total = (PALS_N - 1) * (PAL_DOT + PAL_DOT_GAP) + PAL_DOT_LONG, x = 233 - total / 2;
+    int gap = PALS_N > 16 ? 3 : PAL_DOT_GAP;   // up to 24 dots still fit across the glass
+    int total = (PALS_N - 1) * (PAL_DOT + gap) + PAL_DOT_LONG, x = 233 - total / 2;
     for (int i = 0; i < PALS_MAX; i++) {
         if (i >= PALS_N) { lv_obj_add_flag(s_pal_dot[i], LV_OBJ_FLAG_HIDDEN); continue; }
         int w = i == s_pal_i ? PAL_DOT_LONG : PAL_DOT;
@@ -2221,7 +2241,7 @@ static void pal_dots(void)
         lv_obj_set_pos(s_pal_dot[i], x, PAL_DOTS_Y - PAL_DOT / 2);
         lv_obj_set_style_bg_color(s_pal_dot[i], lv_color_hex(i == s_pal_i ? theme_text(A_INK) : (s_light ? 0xC7C7CC : 0x4A4642)), 0);
         lv_obj_remove_flag(s_pal_dot[i], LV_OBJ_FLAG_HIDDEN);
-        x += w + PAL_DOT_GAP;
+        x += w + gap;
     }
 }
 // Put pal i in slot k at size step: its own picture at that size; else another of its sizes or its
@@ -2497,6 +2517,7 @@ static void pal_pick_home(lv_timer_t *t)
     int i = (int)(intptr_t)lv_timer_get_user_data(t);
     s_pal_picking = false;
     lv_image_set_scale(s_pal_img[1], (uint32_t)s_slot_scale[1]);
+    if (i < PALS_N && sprites_pal_resizes(PAL_DIR[i])) pals_closed();   // a face of another size: the picker's ~825 KB of pictures go first (23 Dec: 466 px reindeer7 fell back while they were held)
     if (i < PALS_N && !sprites_pal_fits(PAL_DIR[i])) {   // short of room for its frames: what can be rebuilt goes first
         music_drop_pictures();   // Music's kept art (loaded again when Music opens)
         ESP_LOGI("nav", "pal %s: made room (Music's pictures), fits now: %s", PAL_DIR[i], sprites_pal_fits(PAL_DIR[i]) ? "yes" : "no");
@@ -2591,7 +2612,7 @@ static void build_pals(void)
 static void open_pals(void)
 {
     // read the card again; if the list changed, the old pictures belong to other pals
-    static char before[PALS_MAX][24];
+    static EXT_RAM_BSS_ATTR char before[PALS_MAX][24];
     int n_before = PALS_N;
     memcpy(before, PAL_DIR, sizeof(before));
     pals_scan();
@@ -4456,6 +4477,20 @@ bool nav_chat_drawing_bind(const char *id, media_pic_t *pic)
     media_pic_free(pic);   // (empty if taken)
     return true;
 }
+// An animated drawing (draw.c): its badge's pencil becomes a play mark (the approved mockup), the same purple; a tap
+// opens it full screen, where it loops
+void nav_chat_drawing_anim(const char *id)
+{
+    bsp_display_lock(-1);
+    int k = camcard_find(id);
+    lv_obj_t *b = k >= 0 && s_camcards[k].drawing ? s_camcards[k].badge : NULL;
+    lv_obj_t *g = b ? lv_obj_get_child(b, 0) : NULL;
+    if (g) {
+        lv_label_set_text(g, LV_SYMBOL_PLAY);
+        lv_obj_align(g, LV_ALIGN_CENTER, 2, 0);   // the triangle's weight, centred (as a video's)
+    }
+    bsp_display_unlock();
+}
 // Still no room for its picture after the calm tries (draw.c): the white bubble "Tap to show the drawing" lands at the
 // bottom; a tap tries again (draw_card_tap). Its picture, when it comes, makes it the media bubble again
 void nav_chat_drawing_noroom(const char *id)
@@ -4993,6 +5028,8 @@ bool nav_show(const char *what)
 {
     // "draw:<subject>": a drawing into Messages as if asked for in a call (22 Dec: the owner asked for two lost ones again)
     if (!strncmp(what, "draw:", 5)) return what[5] && draw_start(what + 5);
+    // "drawgif:<subject>": an animated drawing from the sample GIF the Mac holds (tools/puffs_draw_test.py), no request
+    if (!strncmp(what, "drawgif:", 8)) return what[8] && draw_test_gif(what + 8);
     if (what[0] == 'm' && (what[1] == ':' || isdigit((unsigned char)what[1]))) {   // "m:<cmd>", "m3000:<cmd>": that command, every frame timed
         int ms = what[1] == ':' ? 1500 : atoi(what + 1);
         const char *cmd = strchr(what, ':');
@@ -6400,7 +6437,7 @@ static void build_settings(void)
     s_set_dark = m_switch(r, !s_light);
     // Home screen: Pals (today's home) or Watch (home_watch.c; owner approved 18 Dec 8:37 PM); a tap applies it at once
     m_group(pg, "HOME SCREEN");
-    s_home_pick = m_choice(pg, "Characters", "Watch", home_watch_on(), home_pick_cb, 0);
+    s_home_pick = m_choice(pg, "Faces", "Watch", home_watch_on(), home_pick_cb, 0);
     // (the Classic | UI v2 choice is gone: UI v2 always, owner 21 Dec 7:13 PM)
 
     // AI: the one main switch, moved here from Voice (owner, 21 Dec 12:53 PM). The Mac holds it (voices_ask_gpt)
@@ -6649,13 +6686,29 @@ static void settings_tick(void)
 
 // main's loop (no display lock): the card's recordings counted once at start, then every 30 s while
 // Settings is up
+// counted in a task of its own, never on the main loop (23 Dec 12:05 PM: the main loop waited 20 s on the card
+// here, behind a face read that wouldn't finish, and the freeze check restarted Puffs every 30 s)
+static volatile bool s_card_counting;
+static volatile int s_card_scan_ms = -1;
+int nav_card_scan_ms(void) { return s_card_scan_ms; }
+int nav_card_count(void) { return s_card_n; }
+static void card_count_task(void *arg)
+{
+    int64_t t = esp_timer_get_time();
+    s_card_n = storage_count_inbox();
+    s_card_scan_ms = (int)((esp_timer_get_time() - t) / 1000);
+    s_card_counting = false;
+    vTaskDelete(NULL);
+}
 void nav_card_count_poll(int64_t now_ms)
 {
     static int64_t at;
     if (!storage_ready()) { s_card_n = -1; return; }
+    if (s_card_counting) return;
     if (s_card_n >= 0 && !(s_panel == s_settings && now_ms - at > 30000)) return;
     at = now_ms;
-    s_card_n = storage_count_inbox();
+    s_card_counting = true;
+    if (xTaskCreate(card_count_task, "cardcount", 4096, NULL, 2, NULL) != pdPASS) s_card_counting = false;
 }
 
 // --------------------------------------------------------------- gestures

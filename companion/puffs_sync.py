@@ -476,6 +476,12 @@ def sync_once(cfg: dict, dev: Device) -> int:
             if not NAME_RE.match(name):
                 log(f"skipping unexpected file {name}")
                 continue
+            if c_only_notes(cfg) and not name.endswith("_note.wav"):
+                if old_always_on(name):   # owner, 23 Dec 2:38 PM: "Always on listening clips should be able to be removed"
+                    dev.delete(name)
+                    log(f"{name}: old always-on clip removed from the keychain (a copy is in sd-backup/2026-12-23-1357)")
+                    done += 1
+                continue   # anything else that isn't a note waits on the keychain
             collected = time.time()
             when = recorded_at(name, collected)
             audio_dir = Path(cfg["audio_dir"]) / f"{when:%Y}" / f"{when:%m}"
@@ -510,7 +516,67 @@ def sync_once(cfg: dict, dev: Device) -> int:
     return done
 
 
-BATTERY_LOG = Path("~/Documents/Puffs/Logs/puffs-battery.log").expanduser()   # with the rest of Puffs (owner 20 Dec 8:34 AM)
+BATTERY_LOG = Path("~/Documents/Puffs/Logs/puffs-battery.log").expanduser()
+
+INBOX_WARN = 100   # recordings waiting on the keychain before the bridge log warns (23 Dec: 3,766 piled up unseen)
+
+
+def inbox_warning(waiting) -> str | None:
+    """The bridge log's warning when recordings pile up on the keychain's card, else None."""
+    try:
+        n = int(waiting)
+    except (TypeError, ValueError):
+        return None
+    if n < INBOX_WARN:
+        return None
+    return (f"WARNING recordings: {n}{'+' if n >= 500 else ''} waiting on the keychain's card (more than {INBOX_WARN}); "
+            "they slow its start-up. The bridge collects them every 10 minutes; if this stays, check the log above")
+
+
+def freeze_lines(text: str) -> set[str]:
+    """The battery log's freeze-restart lines (written before the clock is set, so "-" in place of a time)."""
+    return {line for line in text.splitlines() if "restarted after a freeze" in line}
+
+
+ALWAYS_ON_ENDED = dt.datetime(2026, 12, 18, tzinfo=dt.timezone.utc)   # always-on listening compiled out 17 Dec
+
+
+def old_always_on(name: str) -> bool:
+    """An always-on (_amb) clip recorded before always-on listening was switched off; boot-numbered ones (no clock
+    yet) and anything newer stay on the keychain."""
+    m = NAME_RE.match(name)
+    if not m or m.group(2) != "amb" or not m.group(1):
+        return False
+    t = dt.datetime.strptime(m.group(1), "%Y%m%dT%H%M%SZ").replace(tzinfo=dt.timezone.utc)
+    return t < ALWAYS_ON_ENDED
+
+
+def c_only_notes(cfg: dict) -> bool:
+    return bool(cfg.get("only_notes"))
+
+
+def collect_recordings(cfg: dict) -> int:
+    """One pass of collecting the keychain's recordings, run by the bridge every 10 minutes (23 Dec: the separate
+    sync service hadn't run since the bridge took over, and 3,766 clips sat on the card). Each file leaves the
+    keychain only once its audio and text are on the Mac (sync_once); without Whisper the audio is only copied and
+    stays on the keychain. Returns how many were collected; raises on a network error (the caller logs it)."""
+    if not (cfg.get("device") and cfg.get("token")):
+        return 0
+    c = dict(cfg)
+    problems = check_setup(c)
+    if any(pr.startswith("token") for pr in problems):
+        return 0
+    if problems:
+        c["copy_only"] = True
+    c["only_notes"] = True   # the bridge collects notes only; old always-on (_amb) clips stay on the keychain (23 Dec)
+    dev = Device(c["device"], c["token"], timeout=20)
+    st = dev.status()
+    warn = inbox_warning(st.get("files_waiting"))
+    if warn:
+        log(warn)
+    if not st.get("files_waiting"):
+        return 0
+    return sync_once(c, dev)   # with the rest of Puffs (owner 20 Dec 8:34 AM)
 
 
 def append_battery_log(data: bytes, path: Path | None = None) -> bool:

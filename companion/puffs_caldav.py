@@ -22,6 +22,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 BASE = "https://caldav.fastmail.com/"
+START = "/dav/calendars"            # (where Fastmail's /.well-known/caldav points; "/" itself is a 404)
 KEYCHAIN_ITEM = "fastmail-caldav"
 NS = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav"}
 LOOK_BACK_S = 2 * 86400            # events from two days ago...
@@ -30,6 +31,10 @@ TIMEOUT = 15
 
 
 class CalDavError(Exception):
+    pass
+
+
+class NotThere(CalDavError):
     pass
 
 
@@ -183,6 +188,7 @@ def pick(candidates: list[dict], item: dict, mine: set[str]) -> dict | None:
 class Fastmail:
     def __init__(self, user: str, password: str, opener=None, base: str = BASE):
         self.base = base
+        self.user = user
         self.auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
         self.open = opener or urllib.request.build_opener().open
 
@@ -201,17 +207,25 @@ class Fastmail:
         code, _, data = self._req("PROPFIND", url, body.encode(), {"Depth": depth, "Content-Type": "application/xml"})
         if code == 401:
             raise CalDavError("Fastmail didn't take the sign-in")
+        if code == 404:
+            raise NotThere("PROPFIND 404")
         if code != 207:
             raise CalDavError(f"PROPFIND {code}")
         return ET.fromstring(data)
 
+    def principal(self) -> str:
+        """Your own page on the server: Fastmail says which, else the one it documents for a login."""
+        own = "/dav/principals/user/" + urllib.parse.quote(self.user, safe="@") + "/"
+        try:
+            x = self._propfind(START, "<d:current-user-principal/>", "0")
+        except NotThere:
+            return own
+        p = x.find(".//d:current-user-principal/d:href", NS)
+        return p.text if p is not None and p.text else own
+
     def me(self) -> tuple[str, set[str]]:
         """The calendar home, and your addresses as Fastmail knows them."""
-        x = self._propfind("", "<d:current-user-principal/>", "0")
-        p = x.find(".//d:current-user-principal/d:href", NS)
-        if p is None:
-            raise CalDavError("no principal")
-        x = self._propfind(p.text, "<c:calendar-home-set/><c:calendar-user-address-set/>", "0")
+        x = self._propfind(self.principal(), "<c:calendar-home-set/><c:calendar-user-address-set/>", "0")
         home = x.find(".//c:calendar-home-set/d:href", NS)
         mine = {_mail(h.text or "") for h in x.findall(".//c:calendar-user-address-set/d:href", NS)}
         if home is None or not mine:

@@ -197,7 +197,7 @@ class Bridge(unittest.TestCase):
         self.assertIn("self._place_fallback(brain, \" \".join(spoken))", self.SRC)
 
     def test_map_route(self):
-        self.assertIn('"/place/map") + MUSIC_GET + CAMERA_GET', self.SRC)
+        self.assertIn('"/face/profiles") + MUSIC_GET + CAMERA_GET', self.SRC)   # (the drawing test's GIF: 23 Dec)
         route = self.SRC[self.SRC.index('if path == "/place/map":'):]
         self.assertLess(self.SRC.index("if not self._authorized():"), self.SRC.index('if path == "/place/map":'))
         self.assertIn('places.picture((q.get("id") or [""])[0], (q.get("s") or [""])[0])', route[:600])

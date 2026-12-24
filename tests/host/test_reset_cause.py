@@ -23,6 +23,19 @@ class ResetCause(unittest.TestCase):
         for n in ("panic", "int_wdt", "task_wdt", "wdt", "brownout", "sw", "poweron", "usb", "deepsleep"):
             self.assertIn(f'return "{n}";', MAIN)
 
+    def test_old_crash_cleared_once_told(self):
+        # 23 Dec: a crash from the day before repeated at every boot; on a boot no crash caused, it's erased after the line
+        fn = MAIN[MAIN.index("static void batlog_reset_cause(void)"):]
+        fn = fn[:fn.index("\n}\n")]
+        i = fn.index("batlog(d);")
+        self.assertIn("if (!crash_reset(r))", fn[i:])
+        self.assertIn("esp_core_dump_image_erase()", fn[i:])
+        cr = MAIN[MAIN.index("static bool crash_reset(esp_reset_reason_t r)"):]
+        cr = cr[:cr.index("\n}\n")]
+        for n in ("ESP_RST_PANIC", "ESP_RST_INT_WDT", "ESP_RST_TASK_WDT", "ESP_RST_WDT"):
+            self.assertIn(n, cr)
+        self.assertNotIn("ESP_RST_SW", cr)
+
 
 if __name__ == "__main__":
     unittest.main()

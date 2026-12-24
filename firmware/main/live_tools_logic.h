@@ -24,10 +24,10 @@ lt_kind_t lt_route(const char *words, bool draw, lt_route_t *r);
 bool lt_commentary(char *out, size_t n, const char *delegation_id, const char *text);
 #define LT_NO_MAC_TEXT \
     "The Mac isn't reachable right now, so mail, the calendar, notes, lists and the cameras have to wait until it's " \
-    "back. Say that in a few words. Puffs still has the weather, the Sonos speakers and drawing."
+    "back. Say that in a few words. Puffs still has the weather, the Sonos speakers and drawing, moving pictures too."
 #define LT_NO_LOOKUP_TEXT \
     "The Mac isn't reachable right now, so that can't be looked up. Say that in a few words. Puffs still has the " \
-    "weather, the Sonos speakers and drawing."
+    "weather, the Sonos speakers and drawing, moving pictures too."
 
 #define LT_WEATHER_JSON \
     "{\"type\":\"function\",\"name\":\"weather\",\"description\":\"The weather now, the coming hours and the next days. It " \
@@ -49,7 +49,7 @@ bool lt_commentary(char *out, size_t n, const char *delegation_id, const char *t
 // The Mac lost mid-call: the rest of the call uses these (session.update, live.c)
 #define LT_CARRY_HINT \
     "The Mac isn't reachable now, so notes, lists, mail, the calendar and the cameras have to wait until it's back; " \
-    "say so in a few words if they ask. Puffs itself has the weather, the Sonos speakers and drawing: call weather, " \
+    "say so in a few words if they ask. Puffs itself has the weather, the Sonos speakers and drawing, moving pictures too: call weather, " \
     "music and draw, and say only what their results say."
 // a list for their screen (owner, 22 Dec 12:23 PM: a recipe's ingredients and steps): the voice can't carry it, so the
 // list goes to Messages as Puffs' message for that turn (nav_chat_live_text) and GPT says a short version

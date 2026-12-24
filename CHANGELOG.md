@@ -2,6 +2,21 @@
 
 Each GitHub release in plain words, newest first. The test build on the keychain is always ahead of this list; see the branch diagram for what's coming next.
 
+## 23 Dec 2026: drawings that move, Faces, smoother Gallery
+
+- **Drawings that move:** ask Puffs to draw something moving (dancing, waving, animated) and it makes a short looping animation. It takes about a minute and a half to prepare. It plays in Messages, full screen and in the Gallery, where it carries a play badge. Claude, GPT and live calls all know Puffs can do this, and offer to draw a still picture again, moving.
+- **Face profiles:** each face can have its own line of settings on the Mac (size, position, how it meets the clock), and Puffs picks up changes by itself. Faces now stay in their own place when you switch between them, even when memory is tight.
+- **Home always has a face:** if memory is too tight for a face's usual buffers after a camera clip, Puffs keeps the face on screen with one buffer instead of leaving home empty. The face that's showing can't be hidden from under it.
+- **Clips in tight memory:** camera clips and moving drawings shrink to fit when memory is tight, instead of staying on their still picture.
+- **Gallery:** swiping between drawings is smoother. Each one is shown at full size, the drawings either side are ready before you swipe, and opening one grows it from its tile. Gallery, Music and Cameras share one carousel, so a swipe feels the same everywhere.
+- **Faces:** the Characters app is now Faces and shows up to 24. Each face can be one loop that plays at its own speed and dims when Puffs sleeps. Wide faces are scenes that stand on the bottom edge of the screen and overlap the clock, and every face keeps its proper size and position.
+- **Switching faces:** picking a big face no longer falls back to the old one when memory is tight. Puffs makes room first, tries again for a few seconds, and tells you if it still doesn't fit.
+- **Recordings:** the Mac collects them every 10 minutes and warns in its log when they start piling up, so they don't pile up on the memory card.
+- **Fixed:** a freeze that could restart Puffs over and over when the memory card was slow. Puffs now starts with a simpler face after a freeze, so Wi-Fi, the Mac and updates still come up.
+- **Screenshots:** Puffs can take a screenshot of a named screen and send it to the Mac, and one is taken after every update.
+- **Fastmail calendar:** setup finds your calendar account (it used to fail with "PROPFIND 404").
+- **Drawer:** when you rearrange apps, the icons wiggle side to side.
+
 ## 22 Dec 2026: Gallery, rearranging apps, places on a map
 
 - **Gallery:** a new app in the drawer keeps every drawing Puffs makes for you, three across with no gaps, newest first. Tap one to grow it to full screen, swipe sideways for the next, swipe down to put it back.

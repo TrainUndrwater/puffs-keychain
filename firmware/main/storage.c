@@ -1,6 +1,13 @@
 // storage.c: microSD card: mounting, folders, file names.
 // (the header, storage.h, describes how it is used)
 #include "storage.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/message_buffer.h"
+#include "esp_heap_caps.h"
+#define WQ_BYTES (16 * 1024)   // the card log queue (storage_event, storage_append): see writer_task
+static MessageBufferHandle_t s_wq;
+static void writer_task(void *arg);
 #include "esp_attr.h"
 #include <stdio.h>
 #include <stdarg.h>
@@ -60,6 +67,11 @@ esp_err_t storage_init(void)
         return err;
     }
     mkdir_p(STORAGE_INBOX);
+    if (!s_wq && (s_wq = xMessageBufferCreateWithCaps(WQ_BYTES, MALLOC_CAP_SPIRAM)) != NULL &&
+        xTaskCreatePinnedToCoreWithCaps(writer_task, "sdlog", 4096, NULL, 2, NULL, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
+        vMessageBufferDeleteWithCaps(s_wq);
+        s_wq = NULL;   // then each line is written by its caller, as before
+    }
 
     // Leftover .part files mean we lost power mid-recording. Keep the audio:
     // the WAV header will have a zero length, but the companion repairs that.
@@ -156,11 +168,53 @@ int storage_count_inbox(void)
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
         size_t n = strlen(e->d_name);
-        if (n > 4 && strcasecmp(e->d_name + n - 4, ".wav") == 0) count++;
+        if (n > 4 && strcasecmp(e->d_name + n - 4, ".wav") == 0 && ++count >= STORAGE_INBOX_COUNT_MAX) break;
     }
     closedir(d);
     return count;
 }
+
+// The log lines go to the card from a writer task of its own, never from the caller (23 Dec 12:05 PM: the main loop
+// waited on the card behind the face player and the freeze check restarted Puffs). Each message: the file's name,
+// a 0, the text. Full queue: the line is dropped and counted, the caller never waits.
+static volatile uint32_t s_wq_dropped;
+static volatile bool s_wq_busy;
+static void append_now(const char *name, const char *text, size_t cap);
+static void writer_task(void *arg)
+{
+    char *m = heap_caps_malloc(WQ_BYTES, MALLOC_CAP_SPIRAM);
+    for (;;) {
+        size_t n = xMessageBufferReceive(s_wq, m, WQ_BYTES - 1, portMAX_DELAY);
+        if (!n) continue;
+        s_wq_busy = true;
+        m[n] = 0;
+        size_t k = strlen(m);
+        if (k < n) append_now(m, m + k + 1, !strcmp(m, "events.log") ? 256 * 1024 : 512 * 1024);
+        s_wq_busy = false;
+    }
+}
+static bool queue_append(const char *name, const char *text)
+{
+    if (!s_wq) return false;
+    size_t a = strlen(name), b = strlen(text);
+    if (a + 1 + b > WQ_BYTES - 64) return false;
+    char *m = heap_caps_malloc(a + 1 + b, MALLOC_CAP_SPIRAM);
+    if (!m) return false;
+    memcpy(m, name, a + 1);
+    memcpy(m + a + 1, text, b);
+    if (xMessageBufferSend(s_wq, m, a + 1 + b, 0) == 0) s_wq_dropped++;
+    free(m);
+    return true;
+}
+bool storage_drain(int ms)
+{
+    for (int t = 0; s_wq && (!xMessageBufferIsEmpty(s_wq) || s_wq_busy); t += 20) {
+        if (t >= ms) return false;
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return true;
+}
+uint32_t storage_dropped(void) { return s_wq_dropped; }
 
 void storage_event(const char *fmt, ...)
 {
@@ -171,30 +225,30 @@ void storage_event(const char *fmt, ...)
     va_end(ap);
     ESP_LOGI("event", "%s", line);
     if (!s_ready) return;
-    const char *path = STORAGE_ROOT "/puffs/events.log";
-    struct stat st;
-    if (stat(path, &st) == 0 && st.st_size > 256 * 1024) {   // keep it small: one old copy
-        unlink(STORAGE_ROOT "/puffs/events.old");
-        rename(path, STORAGE_ROOT "/puffs/events.old");
-    }
-    FILE *f = fopen(path, "a");
-    if (!f) return;
+    char out[240];
+    int k = 0;
     time_t now = time(NULL);
     struct tm tm;
     localtime_r(&now, &tm);
-    if (tm.tm_year > 120) fprintf(f, "%04d-%02d-%02d %02d:%02d:%02d ", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
-    fprintf(f, "+%llds %s\n", (long long)(esp_timer_get_time() / 1000000), line);
-    fclose(f);
+    if (tm.tm_year > 120) k = snprintf(out, sizeof(out), "%04d-%02d-%02d %02d:%02d:%02d ", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+    snprintf(out + k, sizeof(out) - k, "+%llds %s\n", (long long)(esp_timer_get_time() / 1000000), line);
+    if (!queue_append("events.log", out)) append_now("events.log", out, 256 * 1024);
 }
 
 void storage_append(const char *name, const char *text)
 {
     if (!s_ready || !text || !*text) return;
+    if (!queue_append(name, text)) append_now(name, text, 512 * 1024);
+}
+
+static void append_now(const char *name, const char *text, size_t cap)
+{
     char path[96], old[100];
     snprintf(path, sizeof(path), STORAGE_ROOT "/puffs/%s", name);
     struct stat st;
-    if (stat(path, &st) == 0 && st.st_size > 512 * 1024) {
-        snprintf(old, sizeof(old), "%s.old", path);
+    if (stat(path, &st) == 0 && st.st_size > (off_t)cap) {   // one old copy: events.log -> events.old (as before), others .old
+        if (!strcmp(name, "events.log")) snprintf(old, sizeof(old), STORAGE_ROOT "/puffs/events.old");
+        else snprintf(old, sizeof(old), "%s.old", path);
         unlink(old);
         rename(path, old);
     }

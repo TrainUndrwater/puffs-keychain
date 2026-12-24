@@ -74,6 +74,12 @@ void camplay_set_yield(bool (*f)(void));   // asked before every frame it saves:
 bool camplay_cached(const char *id);   // any task: its frames are on the card, so it plays smooth
 void camplay_cache_prune(void);
 bool camplay_newest_cached(char *out, size_t n);   // the newest whole clip on the card (the screen pass)
-bool camplay_busy(void);   // a clip is playing (its frames come first)
+bool camplay_busy(void);
+// An animated drawing's clip ("g" + its 8-digit gallery number): frames in the gallery's a<number>/ folder, its own gap
+// between frames (the "done" file's third number), played from the card only
+bool camplay_gallery_clip(const char *id);
+#define CAMPLAY_ANIM_BADGE_RGB 0xAF52DE
+// its badge: a d px purple circle with a play mark, inset px in from parent's bottom right (display lock held)
+lv_obj_t *camplay_anim_badge(lv_obj_t *parent, int d, int inset);   // a clip is playing (its frames come first)
 #define CAMPLAY_AWAKE_PASSES 3   // a looping player keeps the screen on this many times round, then it may sleep
 bool camplay_holds_awake(void);   // main.c's screen timeout: a clip is playing and may keep it awake

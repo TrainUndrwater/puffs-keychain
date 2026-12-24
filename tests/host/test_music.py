@@ -68,10 +68,9 @@ class Finger(unittest.TestCase):
 
     def test_pages_follow_the_finger_and_spring(self):
         d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
-        self.assertIn("strip_apply(NULL, (int32_t)x);", d)      # 1:1 with the finger
-        self.assertIn("gp_rubber(", d)                          # past the ends
-        self.assertIn("music_page_after(ui_drag_project(s_off, v), start_page)", d)   # the flick is projected
-        self.assertIn("gp_spring(&s_off, strip_apply", MUSIC)
+        self.assertIn("strip_apply(NULL, (int32_t)ui_carousel_follow(off0 + dx, PAGES, PAGE_W));", d)   # 1:1, past the ends
+        self.assertIn("ui_carousel_target(s_off, v, start_page, PAGES, PAGE_W)", d)   # the flick is projected (the shared carousel)
+        self.assertIn("ui_carousel_settle(&s_off, strip_apply", MUSIC)
 
     def test_swipe_is_never_a_tap(self):
         for cb in ("static void play_cb", "static void rec_cb", "static void room_cb", "static void rep_cb"):

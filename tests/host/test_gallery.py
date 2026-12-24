@@ -65,7 +65,7 @@ class Logic(unittest.TestCase):
 
 class Presence(unittest.TestCase):
     def test_in_the_drawer(self):
-        self.assertIn('icon_tile(TILE_GALLERY, APPS_COL(0), APPS_ROW(2) + APPS_GRID_Y, &icon_gallery, "Gallery");', NAV)
+        self.assertIn('icon_tile(TILE_GALLERY, APPS_COL(1), APPS_ROW(2) + APPS_GRID_Y, &icon_gallery, "Gallery");', NAV)
         self.assertIn("case TILE_GALLERY: gallery_open_panel(); break;", NAV)
         self.assertIn("&s_gallery };", NAV)   # a shared sheet: up from the bottom, a pull down goes home
         self.assertIn("if (s_gallery && a->var == s_gallery) gallery_hidden();", NAV)
@@ -86,7 +86,7 @@ class VoiceDrawingFirst(unittest.TestCase):
         self.assertIn("gallery_add(p, name);", DRAW)
         i = DRAW.index("gallery_add(p, name);")
         self.assertLess(DRAW.index("if (rename(tmp, p) != 0)"), i)   # only a whole, saved picture
-        add = body(G, "bool gallery_add(const char *jpg_path, const char *name)")
+        add = body(G, "uint32_t gallery_add(const char *jpg_path, const char *name)")
         self.assertIn("memmove(s_items + 1, s_items, s_n * sizeof(s_items[0]));", add)   # at the front: newest first
         self.assertIn("s_items[0] = (gitem_t){ .id = id, .at = at };", add)
         self.assertIn("uint32_t id = s_next_id++;", add)
@@ -99,7 +99,7 @@ class ThumbsOnce(unittest.TestCase):
         get = body(G, "static uint16_t *thumb_get(uint32_t id)")
         self.assertLess(get.index('".thm"'), get.index("thumb_make("))   # the saved one first
         self.assertIn("write_all(p, px, GALLERY_THUMB_BYTES);", get)
-        add = body(G, "bool gallery_add(const char *jpg_path, const char *name)")
+        add = body(G, "uint32_t gallery_add(const char *jpg_path, const char *name)")
         self.assertIn("write_all(p, px, GALLERY_THUMB_BYTES);", add)
         # never scaled per frame: tiles show the thumbnail 1:1
         self.assertNotIn("lv_image_set_scale(t", G)
@@ -116,8 +116,8 @@ class TapAndSwipe(unittest.TestCase):
 
     def test_swipe_moves(self):
         v = body(G, "static void view_event_cb(lv_event_t *e)")
-        self.assertIn("else if (d == LV_DIR_LEFT && s_cur + 1 < s_tiles) view_show(s_cur + 1);", v)
-        self.assertIn("else if (d == LV_DIR_RIGHT && s_cur > 0) view_show(s_cur - 1);", v)
+        self.assertIn("page_begin(p);", v)                                   # sideways: the shared pager feel
+        self.assertNotIn("LV_DIR_LEFT", v)
         self.assertIn("if (d == LV_DIR_TOP) view_close();", v)
         self.assertIn("if (c == LV_EVENT_SHORT_CLICKED) { if (!s_dragged) view_close(); return; }", v)   # (not after a drag)
 
@@ -151,7 +151,7 @@ class SmootherGrow(unittest.TestCase):   # owner, 22 Dec 7:33 PM: "expand animat
         self.assertIn("lv_image_set_antialias(s_vimg, true);", done)
         self.assertIn("xTaskNotifyGive(s_task);", done)
         self.assertIn('use_log("gallery: grow %.1f fps', done)
-        self.assertIn("if (s_task && !s_growing) xTaskNotifyGive(s_task);", g)
+        self.assertIn("if (s_task && !s_growing && !s_hold_full) xTaskNotifyGive(s_task);", g)
 
 
 class SwipeDownFollowsTheFinger(unittest.TestCase):   # owner, 22 Dec 8:47 PM: "swiping down ... is super janky"
@@ -170,3 +170,54 @@ class SwipeDownFollowsTheFinger(unittest.TestCase):   # owner, 22 Dec 8:47 PM: "
         self.assertIn('use_log("gallery: drag %.1f fps', g)
         self.assertIn("GALLERY_GLASS : GALLERY_FULL;", g)                          # shown 1:1 when there's room
         self.assertIn("if (c == LV_EVENT_SHORT_CLICKED) { if (!s_dragged) view_close(); return; }", cb)
+
+
+class SharedPager(unittest.TestCase):
+    """Owner 22 Dec 10:29 PM: "the same swipe technology as like music ... the drag follows my finger and the carousel
+    indicators are a series of dots if it's not selected, and an elongated oval if it is selected"."""
+
+    def test_follows_the_finger_on_ui_drag(self):
+        self.assertIn("ui_drag_begin(&s_pg, p.x);", body(G, "static void page_begin(lv_point_t p)"))
+        v = body(G, "static void view_event_cb(lv_event_t *e)")
+        self.assertIn("ui_drag_move(&s_pg, p.x)", v)                          # on the shared carousel since 23 Dec (test_carousel)
+        self.assertIn("ui_carousel_follow(", v)                               # the ends stretch
+
+    def test_neighbour_never_black(self):
+        self.assertIn("lv_image_set_src(im, &s_tdsc[i]);", body(G, "static lv_obj_t *side_make(int i, int at)"))
+
+    def test_shared_dots(self):
+        d = body(G, "static void view_dots(void)")
+        self.assertIn("ui_dots_create(s_view, k)", d)
+        self.assertIn("ui_dots_set(s_dots, s_cur - f);", d)
+        self.assertNotIn("lv_obj_set_size(d, 8, 8)", G)
+
+    def test_page_fps_logged(self):
+        self.assertIn('"gallery: page %.1f fps', G)
+
+
+class GrowByHand(unittest.TestCase):
+    """22 Dec: the grow ran 19-21 fps (~50 ms a frame in LVGL's scaling). It's drawn by hand into one full-screen
+    picture (nearest pixel, a column map), only the rows it touches sent, and the full picture waits for the landing."""
+
+    def test_hand_drawn(self):
+        e = body(G, "static void grow_exec(void *o, int32_t v)   //")
+        self.assertIn("grow_paint(s_cur, &r);", e)
+        p = body(G, "static void grow_paint(int i, const lv_area_t *r)")
+        self.assertIn("d[x] = sr[xmap[x]];", p)
+        self.assertIn("lv_obj_invalidate_area(s_vimg, &u);", p)
+        self.assertIn("heap_caps_calloc(1, 466 * 466 * 2, MALLOC_CAP_SPIRAM)", body(G, "static void grow_from(lv_obj_t *tile)"))
+        self.assertIn("grow_free();", body(G, "static void grow_done(lv_anim_t *a)"))
+        self.assertIn("grow_free();", body(G, "static void view_close(void)"))
+
+    def test_full_picture_waits_for_the_landing(self):
+        self.assertIn("!s_hold_full) xTaskNotifyGive(s_task);", body(G, "static void view_show(int i)   //"))
+        cb = body(G, "static void tile_cb(lv_event_t *e)")
+        self.assertLess(cb.index("s_hold_full = s_thumb[i] != NULL;"), cb.index("view_show(i);"))
+
+
+class SwipeDownOnUiDrag(unittest.TestCase):
+    def test_shared_drag_and_flick(self):   # coordinator 22 Dec: the swipe down on the shared library too
+        v = body(G, "static void view_event_cb(lv_event_t *e)")
+        self.assertIn("ui_drag_begin(&s_dg, p.y);", v)
+        self.assertIn("dy = ui_drag_move(&s_dg, p.y);", v)
+        self.assertIn("ui_drag_past_half((float)s_drag_from.y, ui_drag_velocity(&s_dg), 2.0f * DRAG_CLOSE_PX)", body(G, "static void drag_release(void)"))

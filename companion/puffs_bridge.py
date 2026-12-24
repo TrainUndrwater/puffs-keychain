@@ -53,6 +53,7 @@ import puffs_sonos  # noqa: E402  (the Music app: Sonos on the home network)
 import puffs_place  # noqa: E402  (the place card: its map from Apple Maps, puffs_place.py)
 import puffs_helpers  # noqa: E402  (voice servers and camera helper, each in its own sandbox)
 import puffs_ota_relay  # noqa: E402  (flashing over Wi-Fi for tools on this Mac)
+import puffs_shot  # noqa: E402  (a screenshot of the keychain, asked for on this Mac)
 import puffs_ble  # noqa: E402  (Bluetooth nudges a resting keychain, carried by PuffsBar)
 import puffs_household  # noqa: E402  (the camera notes kept on Puffs)
 import puffs_live_link  # noqa: E402  (live voice on the keychain; off unless live_voice is set)
@@ -620,6 +621,39 @@ def device_text(text: str | None) -> str | None:
 
 
 MUSIC_GET = ("/music", "/music/recents", "/music/rooms", "/music/art")
+# The animated drawings' test (23 Dec): a sample GIF a Mac tool leaves here, handed to the keychain in pieces when its
+# screen test asks (firmware draw.c test_gif), so the real path is tried with no paid request. Not there: 404
+DRAW_TEST_GIF = Path("~/.cache/puffs/draw-test.gif").expanduser()   # inside the bridge's sandbox (bridge.sb CACHE)
+DRAW_TEST_PIECE = 48 * 1024
+
+
+# Face profiles (owner, 23 Dec 5:57 PM: "every face needs its own profile"): one line a face, kept on this Mac (face
+# names stay out of git); the check-in carries a stamp of it and the keychain fetches a new one onto its card
+# (firmware voicechat.c, voicechat_logic.h for the words)
+FACE_PROFILES = Path("~/.config/puffs/face-profiles.txt").expanduser()
+
+
+def face_profiles(path: Path = FACE_PROFILES) -> tuple[str, bytes]:
+    """(stamp, text): "" and b"" with no file. At most 2000 bytes (the keychain reads that much)."""
+    try:
+        data = path.read_bytes()[:2000]
+    except OSError:
+        return "", b""
+    return hashlib.sha256(data).hexdigest()[:12], data
+
+
+def draw_test_piece(query: dict, path: Path = DRAW_TEST_GIF) -> tuple[int, bytes]:
+    try:
+        part = int((query.get("part") or ["0"])[0])
+    except ValueError:
+        return 400, b""
+    if not 0 <= part < 64 or not path.is_file():
+        return 404, b""
+    with open(path, "rb") as f:
+        f.seek(part * DRAW_TEST_PIECE)
+        return 200, f.read(DRAW_TEST_PIECE)
+
+
 CAMERA_GET = ("/camera", "/camera/clip", "/camera/frame", "/camera/app", "/camera/pending")
 CAMERA_POST = ("/camera/mute", "/camera/pause", "/camera/settings")
 MUSIC_POST = ("/music/act", "/music/play", "/music/room")
@@ -1728,9 +1762,9 @@ def synthesize(cfg: dict, text: str, tone: str | None = None) -> bytes:
             return clean_wav(w.readframes(w.getnframes()))
 
 
-def draw_frame(subject: str) -> bytes:
-    """An R frame's JSON asking the keychain to draw (talk.c reads "draw")."""
-    return json.dumps({"draw": subject}).encode()
+def draw_frame(subject: str, animated: bool = False) -> bytes:
+    """An R frame's JSON asking the keychain to draw (talk.c reads "draw", and "animated" for a moving one)."""
+    return json.dumps({"draw": subject, **({"animated": True} if animated else {})}).encode()
 
 
 def clean_result(meta: dict) -> dict:
@@ -1995,6 +2029,12 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if path == "/test/heard" and self.client_address[0] in ("127.0.0.1", "::1"):
                 return self._reply(200, json.dumps({"mode": test_mock_mode(), "heard": TEST_HEARD[-50:]}).encode(),
                                    "application/json")
+            if path == "/api/shot":   # Mac tools only: has the keychain's screenshot come in (puffs_shot.py)
+                if not puffs_ota_relay.is_local(self.client_address[0]):
+                    return self._reply(403, b"the Mac itself only")
+                if not puffs_ota_relay.signed_ok(self.headers, "GET", self.path, False, cfg["token"]):
+                    return self._reply(401, b"not signed")
+                return self._reply(200, json.dumps(puffs_shot.status()).encode(), "application/json")
             if path == "/api/ota-relay":   # Mac tools only: the staged build and the keychain's reports
                 code, body = puffs_ota_relay.status(self.client_address[0], self.path, self.headers, cfg["token"])
                 return self._reply(code, json.dumps(body).encode(), "application/json")
@@ -2032,7 +2072,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     return self._reply(410, b"{}", "application/json")
                 code, body = cameras.kit((urllib.parse.parse_qs(query).get("have") or [""])[0][:32])
                 return self._reply(code, body, "application/json")
-            if path not in ("/status", "/partial", "/voices", "/watch", "/watch/say", "/ota/image", "/place/map") + MUSIC_GET + CAMERA_GET:
+            if path not in ("/status", "/partial", "/voices", "/watch", "/watch/say", "/ota/image", "/place/map", "/draw/test",
+                            "/face/profiles") + MUSIC_GET + CAMERA_GET:
                 return self._reply(404, b"not found")
             if not self._authorized():
                 return self._reply(401, b"bad token")
@@ -2047,6 +2088,11 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 places = getattr(getattr(brain, "tools", None), "places", None)
                 data = places.picture((q.get("id") or [""])[0], (q.get("s") or [""])[0]) if places else None
                 return self._reply(200, data, "image/jpeg") if data else self._reply(404, b"no map")
+            if path == "/face/profiles":   # the face profiles' text (firmware voicechat.c fetches it onto the card)
+                return self._reply(200, face_profiles()[1], "text/plain")
+            if path == "/draw/test":   # the drawing test's sample GIF, in pieces (tools/puffs_draw_test.py; never OpenAI)
+                code, data = draw_test_piece(urllib.parse.parse_qs(query))
+                return self._reply(code, data, "image/gif")
             if path == "/ota/image":   # the keychain fetches a staged build in pieces (puffs_ota_relay.py)
                 code, data = puffs_ota_relay.chunk(urllib.parse.parse_qs(query))
                 return self._reply(code, data, "application/octet-stream")
@@ -2060,6 +2106,12 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 extras = {"suggestion": device_text(todays_suggestion(cfg)),
                           "model": "gpt" if cfg.get("provider") == "gpt" else "claude",   # the main switch
                           "live": live_link.can if live_link else None}   # what a live call may be about (Tell Puffs)
+                if puffs_shot.wanted():   # a screenshot asked for on the Mac (sent back as /shot/part)
+                    extras["shot"] = puffs_shot.wanted()
+                    if puffs_shot.screen():
+                        extras["shot_screen"] = puffs_shot.screen()
+                if face_profiles()[0]:   # the face profiles' stamp: a new one is fetched (/face/profiles)
+                    extras["fp"] = face_profiles()[0]
                 if puffs_ota_relay.offer():   # a staged build for the keychain to fetch (it can't be sent to it)
                     extras["ota"] = puffs_ota_relay.offer()
                 if cameras is not None:   # the newest camera event, fresh: the Mac's poke can't reach the keychain
@@ -2091,6 +2143,28 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 code, body = puffs_ota_relay.stage(self.client_address[0], self.path, self.headers, self.rfile, cfg["token"])
                 log(f"ota relay: {code}" + (f", {body['bytes'] // 1024} KB staged for the keychain" if "bytes" in body else ""))
                 return self._reply(code, json.dumps(body).encode(), "application/json")
+            if self.path.partition("?")[0] == "/api/shot":   # Mac tools only: ask the keychain for its screen
+                if not puffs_ota_relay.is_local(self.client_address[0]):
+                    return self._reply(403, b"the Mac itself only")
+                if not puffs_ota_relay.signed_ok(self.headers, "POST", self.path, False, cfg["token"]):
+                    return self._reply(401, b"not signed")
+                scr = (urllib.parse.parse_qs(self.path.partition("?")[2]).get("screen") or [""])[0]
+                sid = puffs_shot.arm(scr)
+                if not sid:
+                    return self._reply(409, json.dumps({"id": 0, "why": "unknown screen, or night (9:30 PM-7 AM)"}).encode(),
+                                       "application/json")
+                log("screenshot: asked for" + (f" ({scr})" if scr else "") + ", sent with the next check-in")
+                return self._reply(200, json.dumps({"id": sid}).encode(), "application/json")
+            if self.path.partition("?")[0] == "/shot/part":   # the keychain: a strip of its screen
+                if not self._authorized():
+                    return self._reply(401, b"bad token")
+                n = content_length(self.headers, 128 * 1024)
+                if n is None:
+                    return self._reply(413, b"too big")
+                code, msg = puffs_shot.part(urllib.parse.parse_qs(self.path.partition("?")[2]), self.rfile.read(n))
+                if msg in ("saved", "strips missing") or msg.startswith("not saved"):
+                    log(f"screenshot: {msg}")
+                return self._reply(code, msg.encode())
             if self.path.partition("?")[0] == "/api/rekey":   # the link password swap: a Mac tool only (puffs_rekey.py)
                 if not puffs_ota_relay.is_local(self.client_address[0]):
                     return self._reply(403, b"the Mac itself only")
@@ -2709,6 +2783,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 brain.tools.job_started = None
                 brain.tools.last_draft = None
                 brain.tools.last_draw = None
+                brain.tools.last_draw_anim = False
                 brain.tools.music_card = None
                 brain.tools.place_card = None
                 brain.tools.music_said = None
@@ -2846,8 +2921,9 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     log(f"draft bubble: {e.__class__.__name__}")
             dr = getattr(getattr(brain, "tools", None), "last_draw", None)
             if dr:   # "draw a ___": the keychain makes the picture itself (firmware talk.c, draw.c)
-                self._frame(b"R", draw_frame(dr))
+                self._frame(b"R", draw_frame(dr, getattr(brain.tools, "last_draw_anim", False) is True))
                 brain.tools.last_draw = None
+                brain.tools.last_draw_anim = False
                 log(f"drawing asked of the keychain ({len(dr)} chars)")
             music_card = music_card or getattr(getattr(brain, "tools", None), "music_card", None)
             if music_card:   # a small now-playing card in the chat: a tap opens the Music app
@@ -3169,6 +3245,30 @@ def main(argv=None) -> int:
                     log(f"battery log copy failed: {e}")
                 time.sleep(1800)
         threading.Thread(target=battery_copy, daemon=True, name="battery-log").start()
+
+        def recordings():   # the keychain's recordings, collected every 10 minutes (23 Dec: none had left its card since 10 Dec)
+            time.sleep(120)
+            try:
+                seen_freeze = puffs_sync.freeze_lines(puffs_sync.BATTERY_LOG.read_text(errors="replace"))
+            except OSError:
+                seen_freeze = set()
+            while True:
+                try:
+                    n = puffs_sync.collect_recordings(cfg)
+                    if n:
+                        log(f"recordings: collected {n} from the keychain")
+                except Exception as e:   # never take the bridge down for it
+                    log(f"recordings: not collected ({type(e).__name__}: {e})")
+                try:   # a freeze restart in the keychain's battery log: one line here, never silent again
+                    now = puffs_sync.freeze_lines(puffs_sync.BATTERY_LOG.read_text(errors="replace"))
+                    new = now - seen_freeze
+                    if new:
+                        log(f"WARNING keychain: {len(new)} freeze restart(s) since the last check (puffs-battery.log)")
+                    seen_freeze |= now
+                except OSError:
+                    pass
+                time.sleep(600)
+        threading.Thread(target=recordings, daemon=True, name="recordings").start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

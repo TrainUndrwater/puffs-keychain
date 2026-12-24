@@ -19,6 +19,10 @@ typedef enum {
 // Checks the card for CONFIG_PUFFS_SPRITE_SET and starts the player task,
 // which draws into `img` (an lv_image). Returns false if there are no sprites.
 bool sprites_start(lv_obj_t *img);
+void sprites_safe_mode(int mode);
+bool sprites_face_note_take(char *out, size_t n, bool *failed);   // the last face switch (size, memory, or FAILED), once
+bool sprites_pal_resizes(const char *pal);   // picking it changes the frame size (the picker frees its pictures first)
+bool sprites_read_stats_take(unsigned *reads, unsigned *slowest_ms, unsigned *kb);   // the face's card reads since last asked (battery log)   // main.c, before avatar_init: 0 the saved face, 1 the built-in set, 2 none (vc_boot_face_mode)
 bool sprites_active(void);
 int sprites_frame_w(void);   // 320 or 466 (full-height sets)
 void sprites_set_state(sprite_state_t st);
@@ -47,6 +51,7 @@ const char *sprites_pal(void);
 bool sprites_pal_fits(const char *pal);      // room to switch to it now (another size needs new frames)
 bool sprites_set_pal(const char *pal);       // switch now and remember
 uint8_t *sprites_load_still(const char *pal, int *w, int *h);   // first idle frame, PSRAM; heap_caps_free it
+bool sprites_measure(const char *pal, int *w, int *h, int box[4]);   // the art's box (x0, y0, x1, y1) in its frame, no big buffer
 uint16_t *sprites_load_preview(const char *pal, int *side);   // <pal>/preview.bin, a square RGB565 still
 bool sprites_save_preview(const char *pal, const uint16_t *px, int side);
 void sprites_set_ring2(bool on, uint32_t rgb, int inset, int width);   // status ring, stamped too
@@ -81,6 +86,7 @@ void sprites_voice_render(uint16_t *rgb, uint8_t *alpha, int w, int h, int ox, i
 // (32 is HOLD_SYNC on main.)
 #define SPRITES_HOLD_TALK 64
 #define SPRITES_HOLD_CAM  1024  // the camera player sliding in or out: the pal below holds its frame
+#define SPRITES_HOLD_SHOT 2048  // a screenshot is being read strip by strip: the face holds one frame (23 Dec: Santa came out sliced at the strip lines)
 #define SPRITES_HOLD_PULL 512   // the Alerts pull from home (watch.c): the pal below holds its frame till it settles
 
 // Wi-Fi pal upload: close the open sprite file (call while held), and reload

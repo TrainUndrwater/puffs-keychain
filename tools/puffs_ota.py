@@ -16,6 +16,7 @@ flash). Reads the token from ~/.config/puffs/config.json and never prints it.
 """
 import argparse
 import json
+import subprocess
 import sys
 import time
 import urllib.error
@@ -58,6 +59,8 @@ def main(argv=None) -> int:
     ap.add_argument("--status", action="store_true", help="only show what's staged and the keychain's reports")
     ap.add_argument("--no-wait", action="store_true", help="stage it and return")
     ap.add_argument("--timeout", type=int, default=600, help="seconds to wait for the keychain (default 600)")
+    ap.add_argument("--screens", default="home", help="once it's good, a picture of each of these screens for the owner "
+                    "(owner, 23 Dec 11:25 AM), comma-separated; \"\" for none. Default: home")
     args = ap.parse_args(argv)
 
     token = json.loads((Path.home() / ".config/puffs/config.json").read_text())["token"]
@@ -104,12 +107,28 @@ def main(argv=None) -> int:
                 if r.get("elf") != info["elf_sha256"]:   # an older build's report, or another build
                     print(f"  (that was {r.get('version')}, not this build: still waiting)")
                     continue
-                return 0
+                return screens_after(args.screens)
             elif state in ("failed", "refused"):
                 print(f"the keychain {state} it: {why}")
                 return 1
     print("timed out waiting; see --status")
     return 1
+
+
+def screens_after(screens: str) -> int:
+    """Owner, 23 Dec 11:25 AM: "if we push out an update, you should give me a screenshot of that specific screen":
+    after a good install, Puffs wakes, opens each screen and sends its picture (tools/puffs_screen.py --via-bridge).
+    The install already counts as done: a missing picture is said, not a failure."""
+    names = [s.strip() for s in screens.split(",") if s.strip()]
+    if names:
+        time.sleep(20)   # the bridge offers the ask at its next check-in; the restart is over by now
+    faces = ROOT / "companion" / ".venv-faces" / "bin" / "python"   # Pillow, for the round mask
+    py = str(faces) if faces.exists() else sys.executable
+    for name in names:
+        r = subprocess.run([py, "-I", str(ROOT / "tools" / "puffs_screen.py"), "--via-bridge", "--screen", name],
+                           capture_output=True, text=True, timeout=200)
+        print(f"screen {name}: " + ((r.stdout or r.stderr).strip().splitlines() or ["no answer"])[-1])
+    return 0
 
 
 if __name__ == "__main__":

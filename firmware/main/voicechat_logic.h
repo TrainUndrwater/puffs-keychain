@@ -129,6 +129,34 @@ bool vc_unpack_rows(const uint8_t *in, size_t len, uint16_t *px, int w, int h);
 // The face's pal scale (256 = its own frames): want_w wide, never bigger than its frames, and its own
 // frames as they are when that's within 15% (no scaling at all: the cheapest picture to draw)
 int vc_face_scale(int pal_w, int want_w);
+// where the face's top goes: a pal's at pal_top; a scene (wider than any pal, over VC_SCENE_MIN_W px of art) stands on the
+// screen's bottom edge, its art's foot at scene_bottom once scaled (scale: 256 = its own size)
+int vc_face_top(int pal_w, int pal_h, int scale, int pal_top, int scene_bottom);
+// a scene's size: VCF_SCENE_W wide whatever its frames (a pal keeps vc_face_scale)
+#define VC_FULL_SCENE_W 400   // a face lit wider than this (only a 466 px frame can be) is shown at its own size
+#define VC_SCENE_MIN_W 350   // art wider than this is a scene; creature's art is 341 px and stays a pal (23 Dec audit: 340 made it a scene)
+int vc_face_scale_for(int pal_w, int pal_want, int scene_want);
+
+// Face profiles (owner, 23 Dec 5:57 PM: "every face needs its own profile ... positioning, scale, height and width"):
+// one line a face in the card's puffs/face-profiles.txt (from the Mac's ~/.config/puffs/face-profiles.txt),
+//   <face> [grow=P] [width=W] [top=Y] [bottom=Y] [dx=N]      # comment
+// grow: P% of the automatic size, its foot where the automatic one is; width: the art's width on the screen;
+// top / bottom: the art's top or foot on the screen; dx: px right of the centre line. Unset: automatic.
+// The face's place and its clock cut-out both come from these numbers (voicechat_face.c).
+typedef struct { int scale, top, dx; } vc_place_t;   // scale: 256 = its own size; top: the art's top on the screen
+// the line for face (no line: false); out gets the words after the name
+bool vc_profile_line(const char *text, const char *face, char *out, size_t n);
+// where the art goes: pw x ph of lit art; line: the profile's words (NULL or "": automatic)
+vc_place_t vc_place(int pw, int ph, const char *line, int pal_w_want, int pal_top, int scene_w, int scene_bottom);
+// lit, as the home face measures it (the converter's black backdrop is not)
+static inline bool vc_lit565(uint16_t c) { return (c >> 11) > 3 || ((c >> 5) & 63) > 7 || (c & 31) > 3; }
+// one row of a frame, x0.. x0+n-1 (the rest is black): the lit box's left and right, every other pixel (even x),
+// as the home face measured whole stills
+void vc_box_row(const uint16_t *px, int x0, int n, int *bx0, int *bx1);
+// which frame a still is made from: the middle of the loop (a face may fade in from an empty first frame)
+int vc_still_frame(int frames);
+// the face at boot after freeze restarts in a row: 0 as saved, 1 the built-in set, 2 none from the card
+int vc_boot_face_mode(int freezes_in_a_row);
 
 // ---- the pal in a circle (owner 19 Dec 11:18 AM: "Puffs' guy needs to be in a circle"). Made once per pal.
 // The pal's black backdrop (dark pixels joined to the picture's edge) is see-through: a 0, the pal 255.

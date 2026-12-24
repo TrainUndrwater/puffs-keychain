@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/guide-images/readme-hero.png" width="320" alt="Puffs: a round screen with a character waving and the purple listening arc"></p>
+<p align="center"><img src="docs/guide-images/readme-hero.png" width="320" alt="Puffs: a round screen with a face waving and the purple listening arc"></p>
 
 <h1 align="center">Puffs</h1>
 <p align="center"><b>AI that fits in your pocket.</b><br>
@@ -15,12 +15,11 @@ Press once and ask for anything. Build it yourself from three parts, and it runs
    1. [Hardware: parts and assembly](#hardware-parts-and-assembly)
 3. [Apps](#apps)
    1. [Messages](#messages)
-   2. [Characters](#characters)
+   2. [Faces](#faces)
    3. [Sonos](#sonos)
    4. [Cameras](#cameras)
    5. [Notifications](#notifications)
-   6. [Haptics](#haptics)
-   7. [Settings](#settings)
+   6. [Settings](#settings)
 4. [Talking to Puffs](#talking-to-puffs)
 5. [Puffs for Mac](#puffs-for-mac)
 6. [Syncing and flashing: Wi-Fi or USB](#syncing-and-flashing-wi-fi-or-usb)
@@ -59,7 +58,7 @@ Build your AI assistant with off-the-shelf parts from Amazon.
 
 * **$85, three parts:** You're the key. No custom boards. No 3D printer. Optional upgrades add touch feedback and clearer sound (see [Hardware](#hardware-parts-and-assembly) below).
 * **Buttons and gestures:** The top button talks and the side button rests. On home, swipe up for the apps and pull down for Notifications. Every app slides up from the bottom, and a pull down takes it home. Swipe right to go back a page.
-* **Home:** Your character, or a Watch-style clock face if you'd rather. A status strip sits at the top of every screen, and the weather card shows hourly and five-day forecasts.
+* **Home:** Your face, or a Watch-style clock face if you'd rather. A status strip sits at the top of every screen, and the weather card shows hourly and five-day forecasts.
 * **Rest and battery:** An 850 mAh battery fills the back of the case. Put it down and it rests: Z's after a minute. On battery, a small green dot follows three minutes later and naps, with Wi-Fi on lightly by day and off overnight; a pick-up, a touch or a button wakes it. Raise it and it wakes with a wave. On the charger it only shows the Z's and never deep sleeps. Resting on battery below 10%, it sleeps deeply until you charge it.
 
 More: [the full manual](docs/GUIDE.md).
@@ -72,7 +71,7 @@ More: [the full manual](docs/GUIDE.md).
 |---|---|---|---|
 | Waveshare ESP32-S3 1.75″ round AMOLED, with case (B version) | The whole device: round touchscreen, two mics, speaker, microSD slot, motion sensor, battery charger | $53 | [Amazon](https://www.amazon.com/dp/B0F7XTJ7JW) |
 | YTKavq 102535 LiPo, 850 mAh | Fills the back of the case. About 10 hours resting (measured); heavy use is closer to 2 to 3 hours (estimated) | $9 | [Amazon](https://www.amazon.com/s?k=YTKavq+102535) |
-| SanDisk 32 GB microSD card, formatted FAT32 | Characters, chat history and camera clips | $22 | [Amazon](https://www.amazon.com/dp/B00M55C0NS) |
+| SanDisk 32 GB microSD card, formatted FAT32 | The faces, chat history and camera clips | $22 | [Amazon](https://www.amazon.com/dp/B00M55C0NS) |
 
 **Optional upgrades:**
 
@@ -91,17 +90,17 @@ More: [the full manual](docs/GUIDE.md).
 
 ## Apps
 
-Swipe up on home for the apps: Chat (Messages), Characters, Sonos, Haptics, Settings, Cameras and Guide. Each one slides up from the bottom, and a pull down takes it home. Notifications is the exception: pull down on home to open it, and push it back up to close it.
+Swipe up on home for the apps: Chat (Messages), Faces, Sonos, Cameras, Settings, Guide and Gallery. Each one slides up from the bottom, and a pull down takes it home. Notifications is the exception: pull down on home to open it, and push it back up to close it.
 
 | App | What it does | Talks to |
 |---|---|---|
 | [Messages](#messages) | Your chat with Puffs | Anthropic (Claude) through your Mac, or OpenAI (GPT) |
-| [Characters](#characters) | Pick the character on your screen | The microSD card |
+| [Faces](#faces) | Pick the face on your screen | The microSD card |
 | [Sonos](#sonos) | Play music on any room or group | Sonos speakers on your Wi-Fi |
 | [Cameras](#cameras) | Your Nest cameras and today's events | Google Home, through your Mac |
 | [Notifications](#notifications) | What needs you: mail, invites, to-dos, cameras. Pull down on home | Your mail, calendar and lists, through your Mac |
 | Guide | A QR code that opens the showcase page | Nothing: it's built in |
-| [Haptics](#haptics) | How taps and buzzes feel | The buzz motor |
+| Gallery | The drawings Puffs made for you, full screen | Nothing extra |
 | [Settings](#settings) | Wi-Fi, sound, battery and the rest | Puffs and your Mac |
 
 ### Messages
@@ -112,11 +111,11 @@ Swipe up on home for the apps: Chat (Messages), Characters, Sonos, Haptics, Sett
 * **Everything lands here:** Answers, email drafts, and camera cards that you tap to replay.
 * **Silent:** The pill at the top of the apps turns off chimes and spoken replies. Answers come as text only.
 
-### Characters
+### Faces
 
-<p align="center"><img src="docs/guide-images/pals.jpg" width="300" alt="The character picker"></p>
+<p align="center"><img src="docs/guide-images/pals.jpg" width="300" alt="The Faces picker"></p>
 
-* **Tap to pick:** Each character idles, listens, talks and naps in its own way.
+* **Tap to pick:** Each face plays its own loop on home.
 * **Make your own:** The steps are in [BUILDING.md](docs/BUILDING.md).
 
 ### Sonos
@@ -150,18 +149,13 @@ Puffs works with Google Nest cameras through Google Home. When one spots a perso
 * **Act with a tap:** Accept or decline an invite. Open an email draft and change it by voice.
 * **What Puffs keeps an eye on:** Ask it to watch for something, and manage those watches here: pause or delete them.
 
-### Haptics
-
-* **Feel the taps:** A small motor inside gives iOS-style taps: a click as you press, soft detents as a slider moves, a buzz when something fails.
-* **The Haptics app:** Set Strength and Click volume, try every pattern in the Library, and make your own.
-* Wiring and parts: [HAPTIC.md](docs/HAPTIC.md).
-
 ### Settings
 
 <p align="center"><img src="docs/guide-images/settings.jpg" width="300" alt="Settings on Puffs"></p>
 
-* **iOS-style pages:** Connectivity (Wi-Fi and the Mac), Appearance (brightness, dark mode, home screen Characters or Watch, and the look: Classic or UI v2), Sound & voice (volume, boost, chime, voice), Battery and Device.
+* **iOS-style pages:** Connectivity (Wi-Fi and the Mac), Appearance (brightness, dark mode, home screen Faces or Watch, and the look: Classic or UI v2), Sound & voice (volume, boost, chime, voice), Battery and Device.
 * **Battery:** The charge, voltage, where charging stops, USB power, the charge current and the charger chip's status.
+* **Haptics:** A small motor inside gives iOS-style taps: a click as you press, soft detents as a slider moves, a buzz when something fails. Set Strength and Click volume, try every pattern in the Library, and make your own. Wiring and parts: [HAPTIC.md](docs/HAPTIC.md).
 
 ## Talking to Puffs
 
@@ -197,7 +191,7 @@ Puffs runs on Mac + Anthropic (Claude through your Mac) or on OpenAI (GPT): one 
 * **Notes and recordings:** Voice notes land on your Mac as Markdown in `~/Documents/Puffs`, transcribed there.
 * **Flashing over USB:** The first flash, and the backup: [FLASHING.md](docs/FLASHING.md).
 * **Flashing over Wi-Fi:** No cable. The new build goes into a second slot, and if it doesn't start cleanly Puffs goes back to the one before: [OTA.md](docs/OTA.md).
-* **The microSD card:** Characters, chat history, and camera clips (kept for 48 hours).
+* **The microSD card:** The faces, chat history, and camera clips (kept for 48 hours).
 
 ## Privacy and security
 
@@ -285,9 +279,9 @@ mac/build.sh                                    # builds the menu bar app into ~
 * The app adds itself to your login items and starts the bridge. Look for the Puffs dot in the menu bar: green means it's answering.
 * The first time, macOS asks whether Puffs can use your local network and your Documents folder. Allow both, or Puffs can't reach it.
 
-### 6. Add the characters
+### 6. Add the faces
 
-* Make character files with `tools/sprites_to_sd.py` and copy them onto the microSD card, or send them over Wi-Fi with `tools/puffs_upload_pals.py`. The steps are in [the manual](docs/GUIDE.md#making-your-own-pals).
+* Make face files with `tools/sprites_to_sd.py` and copy them onto the microSD card, or send them over Wi-Fi with `tools/puffs_upload_pals.py`. The steps are in [the manual](docs/GUIDE.md#making-your-own-pals).
 
 ### 7. Say hi
 
@@ -312,7 +306,7 @@ The [full manual](docs/GUIDE.md) covers every screen, setting and gesture, and f
 | Sonos | Sonos speakers, over your home Wi-Fi. No Sonos account |
 | Cameras | Google Nest cameras through Google Home (Device Access, $5 once). Faces checked on your Mac |
 | Sensors | Motion sensor: raise to wake |
-| Storage | microSD (32 GB, FAT32) for characters, chat history and camera clips |
+| Storage | microSD (32 GB, FAT32) for faces, chat history and camera clips |
 | Flashing | USB-C, or over Wi-Fi with automatic rollback |
 | Battery | 850 mAh LiPo, USB-C charging at 400 mA, stops at 4.1 V. About 10 hours resting (measured) |
 | AI | Mac + Anthropic (Claude, through the Mac bridge) or OpenAI (GPT, live): one switch |
@@ -334,7 +328,7 @@ What changed and when is in [CHANGELOG.md](CHANGELOG.md), not here.
 | Doc | What it's for |
 |---|---|
 | [docs/GUIDE.md](docs/GUIDE.md) | The full manual: every screen, setting and gesture, plus troubleshooting |
-| [docs/BUILDING.md](docs/BUILDING.md) | The firmware and making your own characters (plus the experimental wake word) |
+| [docs/BUILDING.md](docs/BUILDING.md) | The firmware and making your own faces (plus the experimental wake word) |
 | [docs/FLASHING.md](docs/FLASHING.md) | Flashing over USB |
 | [docs/OTA.md](docs/OTA.md) | Flashing over Wi-Fi |
 | [docs/CAMERAS.md](docs/CAMERAS.md) | Nest cameras: how it works and setup |

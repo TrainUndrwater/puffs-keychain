@@ -125,6 +125,7 @@ void nav_chat_drawing_drop_others(const char *id);   // full screen is opening: 
 // pic: the bubble's four parts (cam_alert_logic.h media_pic_t), RGB565 filled. true: looked at (taken if its card is
 // there: pic emptied); false: no such card, pic stays the caller's
 bool nav_chat_drawing_bind(const char *id, media_pic_t *pic);
+void nav_chat_drawing_anim(const char *id);     // an animated drawing: its badge shows a play mark (it loops when opened)
 void nav_chat_drawing_noroom(const char *id);   // still no room for its picture: "Tap to show the drawing", at the bottom
 void nav_chat_drawing_reveal_later(const char *id);   // no room to show it full screen now: once the call or ask is over
 void nav_chat_drawing_placeholder(const char *id);   // its full screen is up: the card in, dark, its picture after
@@ -138,7 +139,9 @@ void nav_chat_watch_pills_gone(void);   // a watch answered by voice: its Cancel
 bool nav_chat_take_tap(char *id, size_t idn, char *word, size_t wn);
 void nav_chat_tap_inject(const char *id, const char *word);   // as if that pill was tapped (Tell Puffs: "Ask")
 bool nav_show(const char *what);
-void nav_card_count_poll(int64_t now_ms);   // main loop, no display lock: Settings' recordings count
+void nav_card_count_poll(int64_t now_ms);
+int nav_card_scan_ms(void);       // how long the last count of the recordings took, -1 none yet
+int nav_card_count(void);         // the last count (-1 none yet)   // main loop, no display lock: Settings' recordings count
 #if CONFIG_PUFFS_TEST_HOOKS
 #include "cJSON.h"
 void nav_test_dump(cJSON *o);   // chat state and the newest rows, for tests (GET /api/test/state)

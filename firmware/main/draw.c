@@ -22,6 +22,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
@@ -34,6 +35,7 @@
 #include "cam_alert.h"
 #include "cam_alert_logic.h"
 #include "camplay.h"
+#include "draw_anim.h"
 #include "draw_logic.h"
 #include "live.h"
 #include "live_kit.h"
@@ -57,6 +59,9 @@ typedef struct {
     dcard_t st;
     draw_outcome_t why;
     bool card, dirty;                    // its card is in Messages; its state isn't shown yet
+    bool anim;                           // asked to move: a GIF asked for, its frames made (draw_anim.h)
+    uint32_t gid;                        // its number in the Gallery once kept (an animation's clip: "g" + it)
+    bool test;                           // the screen test's: its GIF from the Mac (draw_test_gif), never OpenAI
 } drawing_t;
 static EXT_RAM_BSS_ATTR drawing_t s_d[DRAWS];
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -111,7 +116,7 @@ static media_pic_t card_pic_take(void)
 #define NOROOM_MAX_MS    8000
 #define NOROOM_GIVEUP_MS 20000
 static struct { uint32_t seq; int64_t since, next; int wait; bool logged, gave_up, told; } s_nr;
-static EXT_RAM_BSS_ATTR char s_chunk[CHUNK + 1], s_body[DRAW_BODY_MAX], s_key[KIT_KEY_MAX + 1];
+static EXT_RAM_BSS_ATTR char s_chunk[CHUNK + 1], s_body[DRAW_ANIM_BODY_MAX], s_key[KIT_KEY_MAX + 1];
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 static bool cancelled(uint32_t seq) { return seq && atomic_load(&s_cancel) == seq; }
@@ -158,6 +163,11 @@ static void replaced(uint32_t seq)       // gone without a trace: its slot freed
 
 // ---- the SD card: the JPEG kept for drawing it again (DRAW_KEEP of them, by number)
 static void path_of(uint32_t seq, char *p, size_t n) { snprintf(p, n, DRAWDIR "/%u.jpg", (unsigned)(seq % DRAW_KEEP)); }
+// an animated one's GIF while its frames are made (one at a time: the draw task's), and where they're made before
+// they move in beside the drawing in the Gallery (gallery/a<number>, camplay_gallery_clip)
+#define ANIM_GIF DRAWDIR "/anim.gif"
+#define ANIM_DIR DRAWDIR "/anim"
+static void clip_of(uint32_t gid, char *id, size_t n) { snprintf(id, n, "g%08u", (unsigned)gid); }
 
 // where the answer's JPEG goes as it comes: a .part file, renamed to its own when whole (no SD card: PSRAM, grown)
 typedef struct {
@@ -211,7 +221,7 @@ static void jpeg_drop(uint8_t *b) { if (b != s_ram) heap_caps_free(b); }
 // connection, or the write failed), so nothing can have been made or paid for. A picture is on the SD card (or in
 // s_ram with no card) when got; bytes: its size
 static const char *s_why = "";   // ask(): why an answer brought no picture
-static int ask(uint32_t seq, const char *key, int body_n, bool *unsent, bool *got, int *bytes)
+static int ask(uint32_t seq, const char *key, int body_n, bool anim, bool *unsent, bool *got, int *bytes)
 {
     *unsent = true;
     *got = false;
@@ -233,7 +243,8 @@ static int ask(uint32_t seq, const char *key, int body_n, bool *unsent, bool *go
         draw_fmt_t fmt = { 0 };   // the picture, base64 in the JSON, decoded to its file as it comes (never whole in RAM)
         char p[64], tmp[72];
         sink_t sk = { 0 };
-        path_of(seq, p, sizeof(p));
+        if (anim) strlcpy(p, ANIM_GIF, sizeof(p));   // (its frames made from it after: draw_one)
+        else path_of(seq, p, sizeof(p));
         snprintf(tmp, sizeof(tmp), "%s.part", p);
         if (storage_ready()) {
             mkdir(STORAGE_ROOT "/puffs", 0775);
@@ -246,6 +257,7 @@ static int ask(uint32_t seq, const char *key, int body_n, bool *unsent, bool *go
         long long rx = 0, left = -1;   // bytes read; left unread at the picture's end
         if (have_out) {
             draw_scan_init(&sc, out, DRAW_OUT_BUF, sink_write, &sk);
+            sc.gif = anim;
             // stop at the picture's end: the answer goes on for megabytes after it (22 Dec 8:20 AM: Content-Length
             // 1.9 MB for a 98 KB JPEG, 3.0 MB for 166 KB; about 100 KB/s here, so most of each drawing's wait)
             bool call = live_busy();
@@ -265,14 +277,17 @@ static int ask(uint32_t seq, const char *key, int body_n, bool *unsent, bool *go
             if (rename(tmp, p) != 0) { *got = false; sk.why = ", couldn't write it to the SD card"; }
         }
         if (sk.f && !*got) unlink(tmp);
-        if (*got && sk.f) {   // kept in the Gallery too, its thumbnail made once (owner, 22 Dec 5:40 PM)
+        if (*got && sk.f && !anim) {   // kept in the Gallery too, its thumbnail made once (owner, 22 Dec 5:40 PM)
             char name[DRAW_SUBJECT_MAX + 1] = "";
             portENTER_CRITICAL(&s_mux);
             drawing_t *dd = find(seq);
             if (dd) memcpy(name, dd->subject, sizeof(name));
             portEXIT_CRITICAL(&s_mux);
             if (name[0] >= 'a' && name[0] <= 'z') name[0] -= 32;   // "a fox" -> "A fox"
-            gallery_add(p, name);
+            uint32_t gid = gallery_add(p, name);
+            portENTER_CRITICAL(&s_mux);
+            if ((dd = find(seq))) dd->gid = gid;
+            portEXIT_CRITICAL(&s_mux);
         }
         if (*got) {   // a new picture: the no-card copy of the last one goes
             heap_caps_free(s_ram);
@@ -365,6 +380,67 @@ static void show_card_picture(uint32_t seq)   // its JPEG (the SD card, read for
             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
 }
 
+// The screen test's GIF (owner OK'd the animated drawings card, 23 Dec: tried with a sample, no paid request): the
+// Mac's bridge hands over a GIF a Mac tool left for it (/draw/test, TEST_PIECE bytes a piece), written as ANIM_GIF as
+// an answer's would be. false: none there, or the SD card wouldn't take it
+#define TEST_PIECE (48 * 1024)
+static bool test_gif(void)
+{
+    char *buf = heap_caps_malloc(TEST_PIECE + 16, MALLOC_CAP_SPIRAM), path[40];   // (+16: the reader keeps a byte for a 0)
+    FILE *f = buf && storage_ready() ? fopen(ANIM_GIF, "wb") : NULL;
+    int total = 0, n = 0;
+    for (int part = 0; f && part < 64; part++) {
+        snprintf(path, sizeof(path), "/draw/test?part=%d", part);
+        n = watch_request(path, false, buf, TEST_PIECE + 16, 8000);
+        if (n <= 0 || fwrite(buf, 1, n, f) != (size_t)n) break;
+        total += n;
+        if (n < TEST_PIECE) { n = 0; break; }   // the last piece
+    }
+    bool ok = f && fclose(f) == 0 && total > 6 && n == 0;
+    heap_caps_free(buf);
+    if (!ok) unlink(ANIM_GIF);
+    use_log("drawing test: %s GIF from the Mac, %d KB", ok ? "a" : "no", total / 1024);
+    return ok;
+}
+
+// An animated drawing's GIF (ANIM_GIF) made into frames: frame 0 is the drawing's still (path_of: its card and full
+// screen as any drawing's), kept in the Gallery, and the frames move in beside it there (gallery/a<number>); the GIF
+// goes. false: not even frame 0 came out. A short clip (it stopped part way) plays what it has
+static bool anim_frames(uint32_t seq, const char *said)
+{
+    char still[64], name[DRAW_SUBJECT_MAX + 1] = "";
+    path_of(seq, still, sizeof(still));
+    draw_anim_t a;
+    bool ok = draw_anim_convert(ANIM_GIF, ANIM_DIR, still, &a);
+    unlink(ANIM_GIF);
+    portENTER_CRITICAL(&s_mux);
+    drawing_t *d = find(seq);
+    if (d) memcpy(name, d->subject, sizeof(name));
+    portEXIT_CRITICAL(&s_mux);
+    uint32_t gid = 0;
+    char dir[64] = "";
+    if (ok) {
+        if (name[0] >= 'a' && name[0] <= 'z') name[0] -= 32;
+        gid = gallery_add(still, name);
+        if (gid) {
+            snprintf(dir, sizeof(dir), STORAGE_ROOT "/puffs/gallery/a%08u", (unsigned)gid);
+            draw_anim_remove(dir);   // (a stale one by that number)
+            if (rename(ANIM_DIR, dir) != 0) { gid = 0; dir[0] = 0; }
+            else gallery_mark_anim(gid);
+        }
+        if (!gid) draw_anim_remove(ANIM_DIR);   // no Gallery: the still alone
+    }
+    portENTER_CRITICAL(&s_mux);
+    if ((d = find(seq))) { d->gid = gid; d->anim = gid != 0; }
+    portEXIT_CRITICAL(&s_mux);
+    // the first real one's numbers (the coordinator's ask): the wait is in the drawing line after this
+    use_log("drawing \"%s\": %d of its frames made in %d ms, %dx%d, %d ms a frame%s%s (PSRAM low %u KB)%s", said, a.frames, a.ms,
+            a.w, a.h, a.gap_ms, *a.why ? ", stopped: " : "", a.why, a.psram_low_kb, ok && !gid ? "; not in the Gallery, so a still" : "");
+    use_log("drawing frames: card read %d ms, JPEG encode %d ms, card write %d ms, yields %d ms, GIF decode and the rest %d ms",
+            a.read_ms, a.enc_ms, a.write_ms, a.yield_ms, a.ms - a.read_ms - a.enc_ms - a.write_ms - a.yield_ms);
+    return ok;
+}
+
 static int full_show(uint32_t, bool);   // (below: full screen through the player)
 static void draw_one(uint32_t seq)
 {
@@ -372,14 +448,17 @@ static void draw_one(uint32_t seq)
     portENTER_CRITICAL(&s_mux);
     drawing_t *d = find(seq);
     if (d) memcpy(subject, d->subject, sizeof(subject));
+    bool anim = d && d->anim && storage_ready();   // (frames need the SD card: with none, a still)
+    bool test = d && d->test;
     portEXIT_CRITICAL(&s_mux);
     if (!*subject) return;
     draw_log_subject(said, sizeof(said), subject);
     int64_t t0 = now_ms();
-    int body_n = draw_body(s_body, sizeof(s_body), subject);
+    int body_n = anim ? draw_body_anim(s_body, sizeof(s_body), subject) : draw_body(s_body, sizeof(s_body), subject);
     draw_outcome_t o = DRAW_FAIL;
     int status = 0, tries = 0, bytes = 0;
-    if (body_n < 0) o = DRAW_FAIL;
+    if (test) { o = anim && test_gif() ? DRAW_OK : DRAW_FAIL; status = o == DRAW_OK ? 200 : 0; tries = 1; }
+    else if (body_n < 0) o = DRAW_FAIL;
     else if (!live_kit_key(s_key, sizeof(s_key))) o = DRAW_NOKEY;   // the Mac hasn't handed over its key yet
     else if (!sync_connected()) o = DRAW_FAIL;
     else
@@ -387,7 +466,7 @@ static void draw_one(uint32_t seq)
             bool unsent, got;
             tries++;
             atomic_store(&s_now, seq);
-            status = ask(seq, s_key, body_n, &unsent, &got, &bytes);
+            status = ask(seq, s_key, body_n, anim, &unsent, &got, &bytes);
             atomic_store(&s_now, 0);
             o = draw_outcome(status, unsent, got, attempt, s_chunk);
             if (o != DRAW_RETRY || cancelled(seq)) break;
@@ -403,8 +482,10 @@ static void draw_one(uint32_t seq)
         replaced(seq);
         return;
     }
-    use_log("drawing \"%s\": %s, %d in %d ms, %d %s, %u KB%s", said, o == DRAW_OK ? "drawn" : o == DRAW_REFUSED ? "refused" : "failed",
-            status, (int)(now_ms() - t0), tries, tries == 1 ? "try" : "tries", (unsigned)(o == DRAW_OK ? bytes / 1024 : 0), o == DRAW_OK ? "" : s_why);
+    int wait_ms = (int)(now_ms() - t0);
+    if (o == DRAW_OK && anim && !anim_frames(seq, said)) { o = DRAW_FAIL; s_why = ", its GIF didn't convert"; }
+    use_log("drawing%s \"%s\": %s, %d in %d ms, %d %s, %u KB%s", anim ? " (animated)" : "", said, o == DRAW_OK ? "drawn" : o == DRAW_REFUSED ? "refused" : "failed",
+            status, wait_ms, tries, tries == 1 ? "try" : "tries", (unsigned)(o == DRAW_OK ? bytes / 1024 : 0), o == DRAW_OK ? "" : s_why);
     if (o != DRAW_OK) {
         event(seq, o == DRAW_REFUSED ? DE_REFUSED : DE_FAIL, o);
         return;
@@ -486,6 +567,13 @@ static int full_show(uint32_t seq, bool reveal)
     bool ok = camplay_decode_scaled(jpg, jn, px, side);
     jpeg_drop(jpg);   // decoded: the JPEG goes at once
     if (!ok) { heap_caps_free(px); cam_alert_make_room(false); use_log("drawing: its JPEG didn't decode"); return -1; }
+    portENTER_CRITICAL(&s_mux);
+    drawing_t *da = find(seq);
+    uint32_t gid = da && da->anim ? da->gid : 0;
+    portEXIT_CRITICAL(&s_mux);
+    char clip[12];
+    clip_of(gid, clip, sizeof(clip));
+    cam_alert_set_anim(id, gid ? clip : NULL);   // an animated one loops over its still
     if (reveal) {   // stays up till a tap or a swipe (owner, 22 Dec 11:26 AM), in a call too
         cam_alert_reveal(id, subject, px, side);
         use_log("drawing %u: revealed%s, %d px (PSRAM at its peak: free %u KB, largest %u KB)", (unsigned)seq,
@@ -524,7 +612,11 @@ static void draw_task(void *arg)
 }
 
 // ---- any task
-bool draw_start(const char *subject)
+static bool start(const char *subject, bool animated, bool test);
+bool draw_start(const char *subject) { return start(subject, false, false); }
+bool draw_start_anim(const char *subject, bool animated) { return start(subject, animated, false); }
+bool draw_test_gif(const char *subject) { return start(subject, true, true); }
+static bool start(const char *subject, bool animated, bool test)
 {
     char s[DRAW_SUBJECT_MAX + 1];
     if (!draw_subject_clean(s, sizeof(s), subject)) return false;
@@ -549,7 +641,7 @@ bool draw_start(const char *subject)
     drawing_t *d = &s_d[0];
     for (int i = 1; i < DRAWS; i++) if (s_d[i].seq < d->seq) d = &s_d[i];   // a free one, else the oldest
     seq = ++s_seq;
-    *d = (drawing_t){ .seq = seq, .st = DC_NONE };
+    *d = (drawing_t){ .seq = seq, .st = DC_NONE, .anim = animated || draw_anim_intent(s), .test = test };
     memcpy(d->subject, s, sizeof(s));
     portEXIT_CRITICAL(&s_mux);
     event(seq, DE_START, DRAW_OK);
@@ -639,6 +731,7 @@ void draw_tick(void)
             if (d.st == DC_PICTURE && !card_ready(d.seq)) continue;
             when_now(when, sizeof(when));
             if (!nav_chat_drawing(id, d.subject, when)) continue;   // a turn on screen: next time round
+            if (d.anim && d.gid) nav_chat_drawing_anim(id);   // (frames made before its picture event: final by now)
         }
         nav_chat_drawing_state(id, d.st, d.st == DC_FAILED || d.st == DC_REFUSED ? draw_fail_text(d.why) : NULL);
         unsigned fe = d.seq;

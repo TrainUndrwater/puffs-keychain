@@ -8,13 +8,18 @@
 
 #define GALLERY_TILE   155                      // a tile, and its thumbnail (RGB565, made once when saved)
 #define GALLERY_COLS   3
+#define GALLERY_ANIM_BADGE 30                   // an animated drawing's tile badge (camplay_anim_badge)
 #define GALLERY_TITLE_Y 66                      // the title's box: UI_SHEET_TOP, 12 px under the grab bar, as Settings
 #define GALLERY_TITLE_H 32                      // Inter SemiBold 26's box
 #define GALLERY_TOP    (GALLERY_TITLE_Y + GALLERY_TITLE_H + 14)   // 112: the first row, 14 px under the title (Cameras' gap)
 #define GALLERY_MAX    240                      // drawings listed (the oldest past it stay on the SD card)
 #define GALLERY_THUMB_BYTES (GALLERY_TILE * GALLERY_TILE * 2)
-#define GALLERY_GLASS  466                      // full screen at the glass's size, shown 1:1 (when a piece is free)
+// full screen at the glass's size, shown 1:1 (when a piece is free). 464, not 466: the decoder's widest (CAM_ALERT_PX,
+// a multiple of 16); at 466 every decode failed ("didn't open (no decode)", 23 Dec 7:34 AM) and the thumbnail stayed up
+#define GALLERY_GLASS  464
 #define GALLERY_FULL   352                      // full screen: decoded at Messages' size, shown scaled to the circle
+// LVGL's scale for a full-screen picture of this side: exactly 1:1 (a plain copy, no transform) at the glass's size
+static inline int gallery_full_scale(int side) { return side == GALLERY_GLASS ? 256 : 256 * 466 / side; }
 #define GALLERY_DOTS   9                        // page dots shown at most (a window round the current one)
 
 static inline int gallery_tile_x(int i) { return (i % GALLERY_COLS) * GALLERY_TILE; }

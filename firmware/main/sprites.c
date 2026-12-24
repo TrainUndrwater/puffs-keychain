@@ -8,6 +8,7 @@
 #include "nvs.h"
 #include <math.h>
 #include "sprites.h"
+#include "voicechat_logic.h"   // vc_still_frame
 #include "lock_fair_logic.h"
 #include "esp_random.h"
 #include <sys/stat.h>
@@ -65,6 +66,9 @@ static volatile bool s_low_color;
 void sprites_set_low_color(bool on) { s_low_color = on; }
 static volatile bool s_light_vid;
 static volatile bool s_reopen;
+#define PAL_RESIZE_TRIES 10   // ~3 s of retries before a new size gives up
+static char s_face_note[160];   // the last face switch, for the battery log (sprites_face_note_take)
+static volatile bool s_face_note_new, s_face_failed;
 static volatile int s_resize_w, s_resize_h;   // a pal of another size: the player re-sizes (sprites_set_pal)
 void sprites_set_light(bool on)
 {
@@ -128,7 +132,26 @@ static uint8_t *s_stage;                    // version 2: one packed frame, as r
 // Read n bytes through the internal bounce buffer (reading straight into
 // PSRAM makes the SD driver fetch one 512-byte sector at a time).
 static volatile bool s_lean;   // listening on home: the pal moves, but card reads leave internal RAM to Wi-Fi
+static volatile uint32_t s_rd_n, s_rd_max_ms, s_rd_kb;   // the face's card reads since the last batlog line
+static size_t read_all_inner(int fd, uint8_t *dst, size_t n, bool use_bounce);
 static size_t read_all_b(int fd, uint8_t *dst, size_t n, bool use_bounce)
+{
+    int64_t t = esp_timer_get_time();
+    size_t got = read_all_inner(fd, dst, n, use_bounce);
+    uint32_t ms = (uint32_t)((esp_timer_get_time() - t) / 1000);
+    s_rd_n++;
+    s_rd_kb += got / 1024;
+    if (ms > s_rd_max_ms) s_rd_max_ms = ms;
+    return got;
+}
+bool sprites_read_stats_take(unsigned *reads, unsigned *slowest_ms, unsigned *kb)
+{
+    if (!s_rd_n) return false;
+    *reads = s_rd_n; *slowest_ms = s_rd_max_ms; *kb = s_rd_kb;
+    s_rd_n = 0; s_rd_max_ms = 0; s_rd_kb = 0;
+    return true;
+}
+static size_t read_all_inner(int fd, uint8_t *dst, size_t n, bool use_bounce)
 {
     if (!use_bounce || s_lean) return read(fd, dst, n);   // other tasks: the player may free the bounce buffer
     // taken only with IRAM_BOUNCE_FLOOR left over (22 Dec 11:21 AM: each "pal: back" after the camera player took
@@ -230,6 +253,20 @@ static bool unpack_rows(const uint8_t *p, size_t len, int slot, uint16_t w, uint
         p += n * 2;
     }
     return true;
+}
+
+// A one-loop face has no sleep row (owner, 23 Dec 9:03 AM: one version, no mood copies): sleep
+// plays idle at 45%, what sprites_to_sd.py used to write as sleep.bin. Only the lit spans.
+static void dim_spans(int slot, uint16_t w, uint16_t h)
+{
+    uint16_t *span = s_span[slot], *px = (uint16_t *)s_buf[slot];
+    if (!span || !px) return;
+    for (uint16_t y = 0; y < h; y++)
+        for (uint16_t x = span[2 * y]; x < span[2 * y + 1] && x < w; x++) {
+            uint16_t v = px[(size_t)y * w + x];
+            px[(size_t)y * w + x] = (uint16_t)(((((v >> 11) & 31) * 115 >> 8) << 11) |
+                                               ((((v >> 5) & 63) * 115 >> 8) << 5) | ((v & 31) * 115 >> 8));
+        }
 }
 
 // The pal's bottom edge (owner, 11 Dec 6:28: thin bright lines under the fox, one
@@ -731,7 +768,7 @@ static int s_head_x = -1, s_head_y = -1;
 static void pal_place(void)
 {
     if (!s_img || !s_w) return;
-    if (s_h == 380) lv_obj_align(s_img, LV_ALIGN_BOTTOM_MID, pal_dx(), pal_dy());
+    if (s_h == 380 || (s_w == 466 && s_h < 466)) lv_obj_align(s_img, LV_ALIGN_BOTTOM_MID, pal_dx(), pal_dy());   // a full-screen face kept as its lit rows sits on the bottom edge too
     else lv_obj_align(s_img, LV_ALIGN_CENTER, 0, s_push);
 }
 static void measure_head(void)
@@ -935,6 +972,7 @@ static void frames_release(void)
     if (s_guest_img) lv_image_set_src(s_guest_img, NULL);
     for (int i = 0; i < 2; i++) { lv_image_cache_drop(&s_dsc[i]); s_dsc[i].data = NULL; }
     bsp_display_unlock();
+    if (s_buf[1] == s_buf[0]) s_buf[1] = NULL;   // one buffer for both (frames_rebuild's last resort)
     for (int i = 0; i < 2; i++) {
         heap_caps_free(s_buf[i]); s_buf[i] = NULL;
         heap_caps_free(s_span[i]); s_span[i] = NULL;
@@ -950,16 +988,25 @@ static void frames_release(void)
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
 }
+static int64_t s_rel_fail_since;
 static bool frames_rebuild(void)
 {
     for (int i = 0; i < 2; i++)
         if (!s_buf[i]) s_buf[i] = heap_caps_calloc(1, (size_t)s_w * s_h * 2, MALLOC_CAP_SPIRAM);
+    // 23 Dec 7:01 PM ("background missing"): PSRAM in pieces (largest 296 KB) after the camera player, so the
+    // second 434 KB frame never came and home stayed without its face. Past 2 s, one buffer serves both: a frame
+    // may tear while it decodes, but the face is there
+    if (s_buf[0] && !s_buf[1] && s_rel_failed && esp_timer_get_time() - s_rel_fail_since > 2000000) {
+        s_buf[1] = s_buf[0];
+        use_log("pal: back with one frame buffer (PSRAM largest %u KB)", (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    }
     if (!s_buf[0] || !s_buf[1]) {
         if (!s_rel_failed)
             perf_note("{\"k\":\"playermode_rebuild_fail\",\"psram_free_kb\":%u,\"psram_largest_kb\":%u}",
                       (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                       (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
         if (!s_rel_failed) use_log("pal: no room to come back yet (PSRAM largest %u KB)", (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+        if (!s_rel_failed) s_rel_fail_since = esp_timer_get_time();
         s_rel_failed = true;
         return false;
     }
@@ -976,6 +1023,7 @@ static void player_task(void *arg)
     s_player_th = xTaskGetCurrentTaskHandle();
     sprite_state_t cur = SPR_COUNT;
     bool cur_low = false;
+    bool sleep_dim = false;   // sleep plays the idle loop (a one-loop face): dimmed here, as the converter's copy was
     sprite_hdr_t h = {0};
     FILE *f = NULL;
     vplay_t *vid = NULL;
@@ -1000,7 +1048,9 @@ static void player_task(void *arg)
         }
         if (s_rel_gone) {
             if (s_rel_req) { vTaskDelay(pdMS_TO_TICKS(30)); continue; }
-            if (!frames_rebuild()) { vTaskDelay(pdMS_TO_TICKS(250)); continue; }   // no room yet: the pal waits, never a crash
+            // a pal of another size chosen meanwhile (the one shown was hidden, 23 Dec 7:01 PM): the re-size below
+            // makes the new pal's frames; rebuilding the old size first could wait for room forever
+            if (!s_resize_w && !frames_rebuild()) { vTaskDelay(pdMS_TO_TICKS(250)); continue; }   // no room yet: the pal waits, never a crash
             frame_bytes = (size_t)s_w * s_h * 2;
             s_rel_gone = false;
             s_rebuilt_show = true;
@@ -1015,7 +1065,22 @@ static void player_task(void *arg)
             heap_caps_free(fade_from);
             fade_from = NULL;
             fade_left = 0;
-            if (!resize_buffers(nw, nh)) {   // no room for the new size even with the old freed
+            bool sized = resize_buffers(nw, nh);
+            for (int r = 0; !sized && r < PAL_RESIZE_TRIES; r++) {   // the picker's pictures go back as it slides away (23 Dec)
+                vTaskDelay(pdMS_TO_TICKS(300));
+                sized = resize_buffers(nw, nh);
+            }
+            if (sized) {
+                snprintf(s_face_note, sizeof(s_face_note), "face %s: %dx%d frames, PSRAM free %u KB, largest %u KB", s_pal, nw, nh,
+                         (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                         (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+                s_face_note_new = true;
+            } else {   // no room for the new size even with the old freed
+                snprintf(s_face_note, sizeof(s_face_note), "face %s FAILED: no room for %dx%d frames (PSRAM free %u KB, largest %u KB); back to %s",
+                         s_pal, nw, nh, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                         (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024), s_prev_pal);
+                s_face_failed = true;
+                s_face_note_new = true;
                 // never a restart (two crashes on battery while pals were switched, owner 13 Dec):
                 // back to the pal it was, at its own size. (Its name stays in NVS for the next
                 // boot, which has the room: this task's stack is in PSRAM, so no flash write here.)
@@ -1174,7 +1239,11 @@ static void player_task(void *arg)
             vplay_close(vid);
             vid = NULL;
             f = open_state(want, &h);
-            if (!f && want != SPR_IDLE) f = open_state(SPR_IDLE, &h);   // missing row: idle
+            sleep_dim = false;
+            if (!f && want != SPR_IDLE) {   // missing row: idle
+                f = open_state(SPR_IDLE, &h);
+                sleep_dim = f && want == SPR_SLEEP && !low;   // not on the 8-colour panel: dimmed would go dark
+            }
             cur = want;
             frame = 0;
 #if CONFIG_PUFFS_VIDEO_PALS
@@ -1245,12 +1314,14 @@ static void player_task(void *arg)
             ok = s_stage && s_span[0] && s_span[1] && src_read(fd, &len, 4) == 4 && len <= (size_t)s_w * s_h * 2 + s_h * 4 &&
                  src_read(fd, s_stage, len) == len && unpack_rows(s_stage, len, slot, s_w, s_h);
             if (ok) bottom_clean(slot, s_w, s_h);
+            if (ok && sleep_dim) dim_spans(slot, s_w, s_h);
         } else {
             got = src_read(fd, s_buf[slot], frame_bytes);
             ok = got == frame_bytes;
         }
         loop_read_us += esp_timer_get_time() - r0;
         n_loop_read++;
+        vTaskDelay(1);   // 1 ms between frames: other card users get the FatFs lock even when the card is behind (23 Dec 12:05 PM)
         if (!ok) {
             fclose(f);
             f = NULL;
@@ -1325,6 +1396,7 @@ static bool resize_buffers(int nw, int nh)
     for (int i = 0; i < 2; i++) lv_image_cache_drop(&s_dsc[i]);
     bsp_display_unlock();
     idle_cache_drop();
+    if (s_buf[1] == s_buf[0]) s_buf[1] = NULL;   // one buffer for both (frames_rebuild's last resort)
     for (int i = 0; i < 2; i++) {
         heap_caps_free(s_buf[i]); s_buf[i] = NULL;
         heap_caps_free(s_span[i]); s_span[i] = NULL;
@@ -1367,6 +1439,22 @@ bool sprites_pal_fits(const char *pal)
     return pals_switch_fits(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), own, h.w, h.h);
 }
 
+bool sprites_face_note_take(char *out, size_t n, bool *failed)
+{
+    if (!s_face_note_new) return false;
+    s_face_note_new = false;
+    strlcpy(out, s_face_note, n);
+    if (failed) *failed = s_face_failed;
+    s_face_failed = false;
+    return true;
+}
+
+bool sprites_pal_resizes(const char *pal)
+{
+    sprite_hdr_t h;
+    return read_hdr(pal, &h) && s_w && (h.w != s_w || h.h != s_h);
+}
+
 bool sprites_set_pal(const char *pal)
 {
     if (!sprites_pal_present(pal)) return false;
@@ -1375,6 +1463,11 @@ bool sprites_set_pal(const char *pal)
     if (resize && !sprites_pal_fits(pal)) {   // refused, never a restart: the current pal stays
         storage_event("pal %s (%dx%d): no room to switch (PSRAM free %u KB): staying on %s", pal, h.w, h.h,
                       (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), s_pal);
+        snprintf(s_face_note, sizeof(s_face_note), "face %s FAILED: no room to switch to %dx%d (PSRAM free %u KB, largest %u KB); staying on %s",
+                 pal, h.w, h.h, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                 (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024), s_pal);
+        s_face_failed = true;
+        s_face_note_new = true;
         return false;
     }
     if (resize) {   // the pal to go back to if the frames still don't fit (fragmentation)
@@ -1421,8 +1514,12 @@ static uint8_t *load_still_file(const char *path, int *w, int *h, bool player)
     if (ok && hd.version == 2) {
         // row by row, straight into the picture: no second whole-frame buffer
         // (that one failed once PSRAM got tight: pals "Not on card", 9 Dec)
+        // the middle frame of the loop, not the first (owner, 23 Dec 11:01 AM photo: reindeer5 fades in from black,
+        // its first frame is empty, so the home face never measured it and drew it at the last face's place and size)
         uint32_t len = 0;
-        ok = read(fd, &len, 4) == 4 && len <= bytes + hd.h * 4;
+        for (int skip = vc_still_frame(hd.frames); ok && skip > 0; skip--)
+            ok = read(fd, &len, 4) == 4 && len <= bytes + hd.h * 4 && lseek(fd, len, SEEK_CUR) > 0;
+        ok = ok && read(fd, &len, 4) == 4 && len <= bytes + hd.h * 4;
         for (int y = 0; ok && y < hd.h; y++) {
             uint8_t rh[4];
             if (read(fd, rh, 4) != 4) { ok = false; break; }
@@ -1443,6 +1540,49 @@ static uint8_t *load_still_file(const char *path, int *w, int *h, bool player)
 
 // First idle frame of a pal as a still picture (PSRAM, w x h RGB565), for the
 // Pals app and the Apps tile. Free with heap_caps_free.
+// Where the art is in a face's frame, from the middle idle frame's rows read one at a time (a 1 KB row, never a
+// whole still): the home face's place can't wait on a 290 KB block of PSRAM (23 Dec 5:56 PM: PSRAM's largest block
+// was 280 KB, the 380 px still didn't load, and one face showed in the last one's place). Packed (version 2) sets only.
+bool sprites_measure(const char *pal, int *w, int *h, int box[4])
+{
+    if (!storage_ready() || !pal || !*pal) return false;
+    char path[96];
+    snprintf(path, sizeof(path), "/sdcard/puffs/sprites/%s/idle.bin", pal);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return false;
+    sprite_hdr_t hd;
+    bool ok = read(fd, &hd, sizeof(hd)) == sizeof(hd) && !memcmp(hd.magic, "PSPR", 4) && hd.version == 2 && hd.format == 0 &&
+              hd.w > 0 && hd.w <= 466 && hd.h > 0 && hd.h <= 466;
+    uint16_t row[466];
+    uint32_t len = 0;
+    for (int skip = ok ? vc_still_frame(hd.frames) : 0; ok && skip > 0; skip--)
+        ok = read(fd, &len, 4) == 4 && len <= (uint32_t)hd.w * hd.h * 2 + hd.h * 4 && lseek(fd, len, SEEK_CUR) > 0;
+    ok = ok && read(fd, &len, 4) == 4;
+    int x0 = hd.w, x1 = -1, y0 = hd.h, y1 = -1;
+    for (int y = 0; ok && y < hd.h; y++) {
+        uint8_t rh[4];
+        if (read(fd, rh, 4) != 4) { ok = false; break; }
+        int rx = rh[0] | rh[1] << 8, n = rh[2] | rh[3] << 8;
+        if (rx + n > hd.w) { ok = false; break; }
+        if (!n) continue;
+        if (y & 1) { ok = lseek(fd, n * 2, SEEK_CUR) > 0; continue; }   // every other row, as the stills were measured
+        if (read(fd, row, n * 2) != n * 2) { ok = false; break; }
+        int a = x0, b = x1;
+        vc_box_row(row, rx, n, &a, &b);
+        if (b >= 0) {
+            x0 = a; x1 = b;
+            if (y < y0) y0 = y;
+            y1 = y;
+        }
+    }
+    close(fd);
+    if (!ok || x1 < 0) return false;
+    *w = hd.w;
+    *h = hd.h;
+    box[0] = x0; box[1] = y0; box[2] = x1; box[3] = y1;
+    return true;
+}
+
 uint8_t *sprites_load_still(const char *pal, int *w, int *h)
 {
     if (!storage_ready()) return NULL;
@@ -1483,12 +1623,19 @@ bool sprites_save_preview(const char *pal, const uint16_t *px, int side)
     return ok;
 }
 
+static int s_safe_mode;
+void sprites_safe_mode(int mode) { s_safe_mode = mode; }
+
 bool sprites_start(lv_obj_t *img)
 {
     if (!storage_ready()) return false;
+    if (s_safe_mode >= 2) {   // two freezes in a row: no face from the card this time (main.c)
+        ESP_LOGW(TAG, "froze twice in a row: the drawn critter, no face from the card");
+        return false;
+    }
     strlcpy(s_pal, CONFIG_PUFFS_SPRITE_SET, sizeof(s_pal));
     nvs_handle_t n;
-    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) {
+    if (!s_safe_mode && nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) {
         char saved[16];
         size_t len = sizeof(saved);
         sprite_hdr_t hd;
@@ -1531,7 +1678,7 @@ bool sprites_start(lv_obj_t *img)
     bsp_display_unlock();
     // the new pals (380 px, head and shoulders) sit on the bottom edge so the
     // bust runs off the round glass instead of ending in a straight cut (owner 9 Dec)
-    if (s_h == 380) {
+    if (s_h == 380 || (s_w == 466 && s_h < 466)) {
         bsp_display_lock(-1);
         lv_obj_align(img, LV_ALIGN_BOTTOM_MID, pal_dx(), pal_dy());   // Moss's head sits 10 px right of his frame's centre (measured, 9 Dec)
         bsp_display_unlock();

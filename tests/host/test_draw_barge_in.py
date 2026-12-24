@@ -90,7 +90,7 @@ class Refine(unittest.TestCase):
         self.assertIn("the newest \" \\\n    \"replaces it", read("draw_logic.h"))
         tools = (FW.parents[1] / "companion" / "puffs_tools.py").read_text()
         self.assertIn("the keychain drops the old one and draws the newest", tools)
-        self.assertIn("if (draw && *draw) draw_start(draw);", read("live.c"))   # the Mac's draw goes through draw_start too
+        self.assertIn('if (draw && *draw) draw_start_anim(draw, cJSON_IsTrue(cJSON_GetObjectItem(j, "animated")));', read("live.c"))   # the Mac's draw goes through draw_start too
 
 
 if __name__ == "__main__":

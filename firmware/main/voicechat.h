@@ -32,6 +32,8 @@ void voicechat_rise(void);            // the strip up over Messages ahead of the
 // The tick pauses when nothing moves; this starts it again (any task; takes the lock only when paused)
 bool voicechat_moving(void);          // the strip or its fold is on screen: nothing else moves under it (display lock held)
 void voicechat_live(bool on);         // a live call in Messages (live_chat.c): the strip stays up, moving with whoever speaks
+void voicechat_profiles_offer(const char *stamp);   // mac_status.c: the Mac's face profiles' stamp (new: fetched)
+void voicechat_pal_files_changed(const char *pal);   // sync.c: a pal's files were swapped or moved: bake it again
 void voicechat_wake(void);                        // talk_start, the pal starting to speak, a pal change
 
 #include "home_mic.h"

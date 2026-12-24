@@ -1,6 +1,7 @@
 // mac_status.c: What the Mac is up to (milestone 5+).
 // (the header, mac_status.h, describes how it is used)
 #include "mac_status.h"
+#include "voicechat.h"
 #include "storage.h"
 #include <string.h>
 #include <stdio.h>
@@ -92,6 +93,11 @@ static void apply(const char *body)
     const cJSON *osha = cJSON_IsObject(ota) ? cJSON_GetObjectItem(ota, "sha256") : NULL;
     if (cJSON_IsNumber(osz) && cJSON_IsString(osha)) ota_offer((long)osz->valuedouble, osha->valuestring);
     else ota_offer(0, NULL);
+    const cJSON *shot = cJSON_GetObjectItem(root, "shot");   // a screenshot asked for on the Mac (tools/puffs_screen.py --via-bridge)
+    const cJSON *shot_scr = cJSON_GetObjectItem(root, "shot_screen");
+    if (cJSON_IsNumber(shot)) sync_shot_wanted((long)shot->valuedouble, cJSON_IsString(shot_scr) ? shot_scr->valuestring : "");
+    const cJSON *fp = cJSON_GetObjectItem(root, "fp");   // the Mac's face profiles' stamp (voicechat.c fetches a new one)
+    if (cJSON_IsString(fp) && strlen(fp->valuestring) < 20) voicechat_profiles_offer(fp->valuestring);
     const cJSON *cam = cJSON_GetObjectItem(root, "camera");
     if (cJSON_IsString(cam)) watch_camera_seen(cam->valuestring);
     const cJSON *v = cJSON_GetObjectItem(root, "v");

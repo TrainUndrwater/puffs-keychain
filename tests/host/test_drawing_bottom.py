@@ -155,7 +155,7 @@ class EveryPathLandsLast(unittest.TestCase):
             self.assertNotIn(gone, cl)
 
     def test_one_draw_start_for_every_path(self):
-        for f, s in (("live.c", "draw_start("), ("talk.c", "draw_start(dr)"), ("live_tools.c", "draw_start(a.c)")):
+        for f, s in (("live.c", "draw_start_anim("), ("talk.c", "draw_start_anim(dr,"), ("live_tools.c", "draw_start(a.c)")):
             self.assertIn(s, (FW / f).read_text(), f)
         self.assertEqual(N.count("card_make(id, subject, \"\", when, false, true)"), 1)
 

@@ -1013,6 +1013,7 @@ def decide(desc: dict, family: list[str], kinds: list[str], skip_kinds, looked: 
 # ------------------------------------------------------------------ the bridge's side
 
 # The Cameras app's switches (mockup cameras-app.png, OK'd 17 Dec 10:58 PM)
+SETTINGS_FILE = "~/.config/puffs/cameras-settings.json"   # the four switches (tests point it elsewhere)
 SETTINGS = {"fullscreen": True,       # the picture fills the keychain for 30 s (only on an awake home)
             "hide_family": True,      # family faces matched on the Mac are skipped
             "deliveries_only": False, # only couriers and packages make an alert
@@ -1049,7 +1050,7 @@ class Cameras:
         self.signin_told = False
         self.muted_until = 0.0
         self.dev_muted: dict[str, float] = {}   # one camera muted (the Cameras app's long-press)
-        self.settings_file = Path(self.c.get("settings_file", "~/.config/puffs/cameras-settings.json")).expanduser()
+        self.settings_file = Path(self.c.get("settings_file", SETTINGS_FILE)).expanduser()
         self.settings = dict(SETTINGS)
         try:
             got = json.loads(self.settings_file.read_text())

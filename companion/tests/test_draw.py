@@ -40,8 +40,11 @@ class Tool(unittest.TestCase):
                                            "ask to draw, sketch, paint, illustrate or make a picture or image of something, "
                                            "the weather included: then draw only, with no weather report. If they change or "
                                            "refine a picture still being drawn, call draw again with the whole new description: "
-                                           "the keychain drops the old one and draws the newest.")   # (22 Dec 12:24 PM: refine while drawing)
-        self.assertEqual(d["input_schema"]["properties"], {"subject": {"type": "string"}})
+                                           "the keychain drops the old one and draws the newest. It can also make a short moving "
+                                           "picture, a looping animation like a GIF: set animated true when they ask for it to move, "
+                                           "dance, wave or be animated. It can't make a picture already drawn move: offer to draw it "
+                                           "again, moving.")   # (22 Dec 12:24 PM: refine while drawing; 23 Dec: moving pictures)
+        self.assertEqual(d["input_schema"]["properties"], {"subject": {"type": "string"}, "animated": puffs_tools.DRAW_ANIMATED})
         self.assertEqual(d["input_schema"]["required"], ["subject"])
 
     def test_it_is_in_every_call_personal_or_not(self):
@@ -121,8 +124,35 @@ class Ask(unittest.TestCase):
 
     def test_the_ask_sends_it_once(self):
         src = Path(puffs_bridge.__file__).read_text()
-        self.assertIn("brain.tools.last_draw = None\n                brain.tools.music_card = None", src)   # each ask
-        self.assertIn('self._frame(b"R", draw_frame(dr))', src)
+        self.assertIn("brain.tools.last_draw = None\n                brain.tools.last_draw_anim = False\n                brain.tools.music_card = None", src)   # each ask
+        self.assertIn('self._frame(b"R", draw_frame(dr, getattr(brain.tools, "last_draw_anim", False) is True))', src)
+
+
+class Moving(unittest.TestCase):   # 23 Dec: Puffs said it couldn't make things move; draw can (animated drawings)
+    def test_a_moving_ask_carries_animated(self):
+        self.assertEqual(puffs_bridge.draw_frame("a fox", True), b'{"draw": "a fox", "animated": true}')
+        t = puffs_tools.Tools.__new__(puffs_tools.Tools)
+        t.log_activity = lambda *a, **k: None
+        t._str = lambda v, n: v
+        t.t_draw("a dancing fox", animated=True)
+        self.assertTrue(t.last_draw_anim)
+        t.t_draw("a fox")
+        self.assertFalse(t.last_draw_anim)
+
+    def test_every_call_and_claude_know_it_can_move(self):
+        self.assertIn("moving picture", puffs_tools.DRAW_DESCRIPTION)            # Claude (and the Mac's GPT, same tools)
+        self.assertIn("offer to draw it again, moving", puffs_tools.DRAW_DESCRIPTION)
+        import puffs_live
+        src = Path(puffs_live.__file__).read_text()
+        self.assertIn("draw can make a moving picture too (animated true)", src)   # the Mac-minted call's backend
+        self.assertIn("asking you to draw a picture, a moving one too", src)        # the voice side hands it over
+        mem = (Path(puffs_tools.__file__).parent / "puffs_live_memory.py").read_text()
+        self.assertIn('**({"animated": True} if getattr(self._tools, "last_draw_anim", False) is True else {})', mem)
+        fw = (Path(puffs_tools.__file__).parents[1] / "firmware" / "main")
+        h = (fw / "draw_logic.h").read_text()                                    # GPT on Puffs with the Mac off
+        self.assertIn("It can make a moving picture too", h)
+        self.assertIn("never say you can't make things move", h)
+        self.assertEqual((fw / "live_tools_logic.h").read_text().count("drawing, moving pictures too"), 3)
 
 
 if __name__ == "__main__":

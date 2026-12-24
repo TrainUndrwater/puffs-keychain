@@ -22,6 +22,7 @@
 #include "audio.h"
 #include "avatar.h"
 #include "sprites.h"
+#include "voicechat_logic.h"   // vc_boot_face_mode
 #include "board.h"
 #include "buttons.h"
 #include "hw_volume.h"
@@ -196,6 +197,10 @@ static RTC_NOINIT_ATTR char s_froze_in[24];
 static RTC_NOINIT_ATTR uint32_t s_froze_magic, s_froze_ms;
 static RTC_NOINIT_ATTR char s_froze_holder[16];         // the display lock's holder then ("" none of ours)
 static RTC_NOINIT_ATTR uint32_t s_froze_held_ms, s_froze_pc;
+// Freeze restarts in a row (23 Dec 12:05 PM: a card that stopped answering mid-face froze the loop every 30 s, before
+// Wi-Fi, and Puffs never came back): after one, the face goes back to the built-in set; after two, no face from the
+// card at all (the drawn critter), so Wi-Fi, the Mac and updates come up and the loop is broken
+static RTC_NOINIT_ATTR uint32_t s_froze_streak;
 static volatile uint32_t s_frames_total;   // every render that drew something, never reset
 static void stall_check(void *arg)
 {
@@ -582,6 +587,11 @@ static const char *reset_name(esp_reset_reason_t r)
     default:                return "unknown";
     }
 }
+// a reset a crash makes: the stored core dump is from this boot's cause
+static bool crash_reset(esp_reset_reason_t r)
+{
+    return r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT;
+}
 static void batlog_reset_cause(void)
 {
     esp_reset_reason_t r = esp_reset_reason();
@@ -603,6 +613,12 @@ static void batlog_reset_cause(void)
         batlog(b);
         n = 0;
         batlog(d);
+        // A crash is told at the boot it caused. On any other boot the stored one is old news, told already (23 Dec:
+        // the 22 Dec 4:50 PM screen_pass stack overflow, fixed in 613a60b, repeated at every boot for a day): told once
+        // more as cleared, then erased, so a line here always means a new crash
+        if (!crash_reset(r)) {
+            batlog(esp_core_dump_image_erase() == ESP_OK ? "crash above: an old one, told before; cleared" : "crash above: an old one; couldn't clear it");
+        }
     }
     if (n) batlog(b);
     heap_caps_free(sum);
@@ -703,6 +719,8 @@ void app_main(void)
     fflush(stdout);
     printf("\n");
     esp_log_level_set("sleep", ESP_LOG_NONE);
+    s_froze_streak = s_froze_magic == 0xF20CE ? (s_froze_streak < 100 ? s_froze_streak + 1 : 100) : 0;
+    sprites_safe_mode(vc_boot_face_mode((int)s_froze_streak));
     s_events = xQueueCreate(16, sizeof(app_event_t));
 
     esp_err_t err = nvs_flash_init();
@@ -795,7 +813,15 @@ void app_main(void)
                       bp.battery ? "in" : "not seen", bp.battery_mv, bp.usb);
         if (s_froze_magic == 0xF20CE) {
             s_froze_in[sizeof(s_froze_in) - 1] = 0;
-            storage_event("boot: restarted after a freeze, %lu ms stuck in '%s'", (unsigned long)s_froze_ms, s_froze_in);
+            storage_event("boot: restarted after a freeze, %lu ms stuck in '%s' (%lu in a row: face %s)", (unsigned long)s_froze_ms,
+                          s_froze_in, (unsigned long)s_froze_streak,
+                          vc_boot_face_mode((int)s_froze_streak) == 2 ? "off" : vc_boot_face_mode((int)s_froze_streak) ? "built-in" : "as saved");
+            {   // the battery log too, so the Mac sees it (its bridge warns: 23 Dec the loop went unseen for 50 minutes)
+                char fl[96];
+                snprintf(fl, sizeof(fl), "boot: restarted after a freeze, %lu ms in '%s' (%lu in a row)", (unsigned long)s_froze_ms,
+                         s_froze_in, (unsigned long)s_froze_streak);
+                batlog(fl);
+            }
             s_froze_holder[sizeof(s_froze_holder) - 1] = 0;
             storage_event("boot: the display lock was held by %s%s%s for %lu ms, taken at 0x%08lx", s_froze_holder[0] ? "'" : "",
                           s_froze_holder[0] ? s_froze_holder : "no app task (LVGL's own task)", s_froze_holder[0] ? "'" : "",
@@ -1729,6 +1755,29 @@ void app_main(void)
                     }
                 }
                 { char u[128]; while (use_log_take(u, sizeof(u))) batlog(u); }   // real-use fps (use_log.h)
+                {   // the SD card each minute: the face's reads and the recordings count (23 Dec 12:05 PM restart loop: a slow card
+                    // and 3,766 old clips in the inbox, and none of it reached the Mac's logs)
+                    static int64_t card_at;
+                    {
+                        char fl[160];
+                        bool failed = false;
+                        if (sprites_face_note_take(fl, sizeof(fl), &failed)) {
+                            batlog(fl);
+                            if (failed) nav_toast("That face didn't fit in memory");
+                        }
+                    }
+                    if (now_ms() - card_at >= 60000) {
+                        card_at = now_ms();
+                        unsigned rn, rmax, rkb;
+                        if (sprites_read_stats_take(&rn, &rmax, &rkb)) {
+                            char cl[160];
+                            int cn = nav_card_count();
+                            snprintf(cl, sizeof(cl), "card: face %s %dpx %u reads %u KB, slowest %u ms; inbox %d%s (counted in %d ms)", sprites_pal(), sprites_frame_w(), rn, rkb, rmax,
+                                     cn, cn >= STORAGE_INBOX_COUNT_MAX ? "+" : "", nav_card_scan_ms());
+                            batlog(cl);
+                        }
+                    }
+                }
                 if (now_ms() - s_batlog_flushed >= 300000) batlog_flush();
                 nav_card_count_poll(now_ms());   // Settings' recordings count, off the display lock
                 screen_pass_poll();   // an armed screen pass starts once it's been 2 minutes untouched
@@ -1751,6 +1800,7 @@ void app_main(void)
                     if (audio_note_active()) { audio_note_toggle(); vTaskDelay(pdMS_TO_TICKS(1500)); }   // the note's file closes
                     live_stop();   // a call hangs up first: OpenAI and the Mac hear it end
                     for (int i = 0; i < 60 && live_busy(); i++) vTaskDelay(pdMS_TO_TICKS(50));
+                    storage_drain(2000);   // the queued log lines reach the card first
                     esp_restart();   // a software restart: no chime or buzz
                 }
             }
@@ -1912,6 +1962,7 @@ void app_main(void)
                 audio_set_ambient(false);
                 if (audio_note_active()) audio_note_toggle();
                 vTaskDelay(pdMS_TO_TICKS(1500));   // the note's file closes
+                storage_drain(2000);
                 power_off();
             }
             if (p.battery && !p.usb && p.percent >= 0 && p.percent <= 5) {
@@ -2306,6 +2357,7 @@ void app_main(void)
                 snprintf(b, sizeof(b), "deep sleep (%s)", why);
                 batlog(b);
                 batlog_flush();
+                storage_drain(2000);
                 pwrsleep_now();
             }
         }

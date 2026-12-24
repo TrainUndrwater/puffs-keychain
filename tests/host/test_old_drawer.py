@@ -17,7 +17,7 @@ class OldDrawer(unittest.TestCase):
         self.assertEqual(tiles, [   # two full rows (owner, 21 Dec 12:53 PM; last night's 124 px columns again, 2:14 PM): Haptics and Live left the drawer
             ("TILE_CHAT", "0", "0"), ("TILE_PALS", "1", "0"), ("TILE_MUSIC", "2", "0"),
             ("TILE_CAMS", "0", "1"), ("TILE_SETTINGS", "1", "1"), ("TILE_GUIDE", "2", "1"),
-            ("TILE_GALLERY", "0", "2"),   # the Gallery, a third row (owner, 22 Dec 5:40 PM)
+            ("TILE_GALLERY", "1", "2"),   # the Gallery, a third row (owner, 22 Dec 5:40 PM), centred alone (23 Dec)
         ])
         self.assertIn("#define APPS_COL(c)  (233 + ((c) - 1) * 124)", self.nav)
         for gone in ("TILE_HAPTICS", "TILE_LIVE", "&icon_haptics", "&icon_live"):

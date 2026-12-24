@@ -68,6 +68,10 @@ static bool have_still(void) { return s_px || s_px_full; }
 static const char *s_still_how = "none";   // for the open line
 static lv_image_dsc_t s_dsc;
 static char s_id[24];
+// An animated drawing (draw.c): its picture first, then its clip ("g" + gallery number, camplay_gallery_clip) looping
+// over it. Set for that drawing's id just before its offer (s_lock); taken when its player is made
+static char s_anim_for[24], s_anim_clip[12];
+static char s_clip_id[12];   // the player's clip when it isn't s_id: an animated drawing's, else ""
 static int64_t s_shown_at;
 static bool s_leaving;
 static bool s_over_app;   // a replay from the Cameras app: the pal stays covered (the app is over it)
@@ -143,6 +147,14 @@ void cam_alert_reveal(const char *id, const char *title, uint16_t *px, int side)
     s_reveal_at = now;
     taskEXIT_CRITICAL(&s_lock);
     cam_alert_picture(id, title, px, side);
+}
+
+void cam_alert_set_anim(const char *id, const char *clip)
+{
+    taskENTER_CRITICAL(&s_lock);
+    strlcpy(s_anim_for, id && clip ? id : "", sizeof(s_anim_for));
+    strlcpy(s_anim_clip, clip ? clip : "", sizeof(s_anim_clip));
+    taskEXIT_CRITICAL(&s_lock);
 }
 
 bool cam_alert_showing(void) { return s_root != NULL; }
@@ -370,6 +382,7 @@ static void leave(bool slide_away)   // display lock held
     leave_begin();
     slide(lv_obj_get_y(s_root), -466, false, gone_cb);
 }
+void cam_alert_close(void) { if (s_root && !s_leaving) leave(false); }   // display lock held (the screen test)
 
 // Opens like it closes (owner, 19 Dec): the exact reverse of leave(). The still grows down from the
 // stack's place at the top while the black fades in, 300 ms; the pill, Add context, the rim and the
@@ -600,7 +613,7 @@ static void set_picture(uint16_t *px, int side)   // display lock held
         // the still at once, filling the round screen; the clip plays once it's all on the SD card
         // (owner, 19 Dec 9:27 AM: "show a static image first while it's caching"; frames read
         // from the card, never one Wi-Fi request per frame, which played at a crawl). A drawing has no clip
-        s_clip_wait = !s_still_only;
+        s_clip_wait = !s_still_only || s_clip_id[0];   // (an animated drawing: its frames, looping)
         s_clip_tries = 0;
         s_still_at = now_ms();
     } else if (!have_still() && s_over_app) {   // opened with no still kept (an older event): its clip anyway
@@ -800,7 +813,10 @@ static void show(const char *id, const char *where, const char *line, uint16_t *
     s_opened = opened;
     snprintf(s_id, sizeof(s_id), "%s", id);
     int64_t now = now_ms();
-    taskENTER_CRITICAL(&s_lock);   // a drawing's reveal: only that drawing, only soon after it was asked for (never a later tap)
+    taskENTER_CRITICAL(&s_lock);
+    s_clip_id[0] = 0;
+    if (still && s_anim_for[0] && !strcmp(s_anim_for, s_id)) strlcpy(s_clip_id, s_anim_clip, sizeof(s_clip_id));
+    s_anim_for[0] = 0;   // a drawing's reveal: only that drawing, only soon after it was asked for (never a later tap)
     s_reveal = still && !strcmp(s_reveal_id, s_id) && now - s_reveal_at < 10000;
     s_reveal_id[0] = 0;
     taskEXIT_CRITICAL(&s_lock);
@@ -1003,12 +1019,13 @@ void cam_alert_tick(void)
             int32_t want = src->header.w >= CAM_ALERT_PX ? LV_SCALE_NONE : 466 * 256 / src->header.w;
             if (lv_image_get_scale(s_img) != want) lv_image_set_scale(s_img, want);
         }
-        if (s_clip_wait && now_ms() >= s_clip_retry_at && (camplay_cached(s_id) || now_ms() - s_still_at > 8000)) {   // on the card (or it never will be: from the Mac)
+        const char *clip = s_clip_id[0] ? s_clip_id : s_id;
+        if (s_clip_wait && now_ms() >= s_clip_retry_at && (camplay_cached(clip) || now_ms() - s_still_at > 8000)) {   // on the card (or it never will be: from the Mac)
             s_clip_wait = false;
             // one you opened loops until you close it (owner, 19 Dec 11:20 AM); a live one plays once
-            camplay_start(s_img, s_id, CAMPLAY_FULL, s_px ? &s_dsc : NULL, s_opened ? 0 : 1);
+            camplay_start(s_img, clip, CAMPLAY_FULL, s_px ? &s_dsc : NULL, s_opened ? 0 : 1);
             if (camplay_playing(s_img)) {
-                camplay_set_ring(s_ring);
+                if (!s_still_only) camplay_set_ring(s_ring);   // (an animated drawing: no ring, as its still had none)
                 lv_obj_add_flag(s_shade, LV_OBJ_FLAG_HIDDEN);   // a clip after all: "No picture this time" goes (the square with it)
             }
             else if (s_clip_tries++ < 5) { s_clip_wait = true; s_clip_retry_at = now_ms() + 1000; }   // no room yet: again in 1 s

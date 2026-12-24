@@ -4,12 +4,17 @@
 #include "gallery.h"
 #include "gallery_logic.h"
 #include "camplay.h"
+#include "cam_alert_logic.h"   // CAM_ALERT_PX: an animated drawing's frames
 #include "storage.h"
 #include "ui_press.h"
 #include "use_log.h"
 #include "wallclock.h"
 #include "ui_status.h"
 #include "ui_motion_curve.h"
+#include "ui_drag.h"
+#include "ui_pager.h"
+#include "ui_carousel.h"
+#include "sprites.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -28,6 +33,7 @@
 
 LV_FONT_DECLARE(inter_semibold_26);
 LV_FONT_DECLARE(inter_regular_22);
+LV_FONT_DECLARE(inter_semibold_16);
 
 static const char *TAG = "gallery";
 #define GDIR      STORAGE_ROOT "/puffs/gallery"
@@ -36,7 +42,7 @@ static const char *TAG = "gallery";
 #define JPEG_MAX  (900 * 1024)          // (draw.c's DRAW_RAM_MAX is about this)
 #define PILL_MS   2000
 
-typedef struct { uint32_t id; int64_t at; char name[48]; } gitem_t;
+typedef struct { uint32_t id; int64_t at; char name[48]; bool anim; } gitem_t;   // anim: its frames in a<id>/ (draw_anim.h)
 static EXT_RAM_BSS_ATTR gitem_t s_items[GALLERY_MAX];   // newest first
 static int s_n;
 static bool s_indexed;
@@ -44,7 +50,11 @@ static uint32_t s_next_id = 1;
 static SemaphoreHandle_t s_mu;          // s_items, s_n, s_next_id, the worker's asks
 
 // LVGL's side (display lock)
-static lv_obj_t *s_panel, *s_grid, *s_empty, *s_view, *s_vimg, *s_dots, *s_pill, *s_plabel;
+#define CAP_TEXT_W 248   // the caption's words: with its padding it stays inside the round glass at its height
+#define CAP_PAD_X  18
+#define CAP_PAD_Y  10
+#define CAP_BOTTOM 56    // its bottom this far above the screen's
+static lv_obj_t *s_panel, *s_grid, *s_empty, *s_view, *s_vimg, *s_dots, *s_pill, *s_plabel, *s_ptime;
 static EXT_RAM_BSS_ATTR lv_obj_t *s_tile[GALLERY_MAX];
 static EXT_RAM_BSS_ATTR uint16_t *s_thumb[GALLERY_MAX];
 static EXT_RAM_BSS_ATTR lv_image_dsc_t s_tdsc[GALLERY_MAX];
@@ -52,6 +62,14 @@ static EXT_RAM_BSS_ATTR uint32_t s_tile_id[GALLERY_MAX];
 static int s_tiles;                     // tiles made (== s_n at the time)
 static uint16_t *s_full;                // the open drawing's pixels
 static lv_image_dsc_t s_fdsc;
+static uint32_t s_full_id;              // whose pixels s_full holds
+// Its neighbours, decoded full size once it has landed (23 Dec 7:35 AM: "Swiping left and right in the gallery is
+// super janky": 4-6 fps, each side a thumbnail scaled 3x every frame). [0] newer (left), [1] older (right): a swipe
+// moves three 1:1 pictures and nothing is decoded or scaled while it moves; landing takes the one ready (no blur).
+static uint16_t *s_nb[2];
+static lv_image_dsc_t s_nbdsc[2];
+static uint32_t s_nb_id[2];
+static bool s_pal_lent;                 // the pal's frames lent while a drawing is full screen (room for the three)
 static int s_cur = -1;                  // the open drawing (an index into the tiles), -1: the grid
 static int64_t s_open_us;               // a tap's time, for "full screen in N ms"
 
@@ -138,6 +156,10 @@ static void meta_read(uint32_t id, gitem_t *it)
     it->id = id;
     it->at = 0;
     strlcpy(it->name, "Drawing", sizeof(it->name));
+    char d[64];
+    struct stat st;
+    snprintf(d, sizeof(d), GDIR "/a%08u/done", (unsigned)id);
+    it->anim = stat(d, &st) == 0;   // an animated drawing: its frames are whole beside it
     if (!b) return;
     cJSON *j = cJSON_ParseWithLength((const char *)b, n);
     heap_caps_free(b);
@@ -220,16 +242,16 @@ static void build_index(void)
     unlock();
 }
 
-bool gallery_add(const char *jpg_path, const char *name)
+uint32_t gallery_add(const char *jpg_path, const char *name)
 {
-    if (!storage_ready() || !jpg_path) return false;
+    if (!storage_ready() || !jpg_path) return 0;
     lock();
     bool indexed = s_indexed;
     unlock();
     if (!indexed) build_index();   // (the first drawing since boot: the numbers go on from the SD card's)
     int n = 0;
     uint8_t *jpg = read_all(jpg_path, &n, JPEG_MAX);
-    if (!jpg) return false;
+    if (!jpg) return 0;
     lock();
     uint32_t id = s_next_id++;
     unlock();
@@ -251,11 +273,52 @@ bool gallery_add(const char *jpg_path, const char *name)
         unlock();
     }
     use_log("gallery: drawing %u kept (%d KB, thumbnail %s)", (unsigned)id, n / 1024, px ? "made" : "not made");
-    return ok;
+    return ok ? id : 0;
+}
+
+void gallery_mark_anim(uint32_t id)
+{
+    lock();
+    for (int k = 0; k < s_n; k++) if (s_items[k].id == id) s_items[k].anim = true;
+    unlock();
+}
+static bool item_anim(uint32_t id)
+{
+    lock();
+    bool a = false;
+    for (int k = 0; k < s_n; k++) if (s_items[k].id == id) a = s_items[k].anim;
+    unlock();
+    return a;
 }
 
 // ---------------------------------------------------------------- LVGL (display lock held)
 static void make_tiles(void);
+// An animated drawing open full screen loops its frames over its picture (the camera player, from the SD card), once
+// its picture is in and nothing moves it. Its neighbours go first (two 430 KB frames to play); a swipe sideways or
+// closing stops it and its picture is put back
+static bool s_playing;
+static void anim_stop(void)
+{
+    if (!s_playing) return;
+    s_playing = false;
+    if (s_vimg) {
+        camplay_stop(s_vimg);
+        lv_image_set_src(s_vimg, s_full ? &s_fdsc : NULL);
+    }
+}
+static void nb_drop(int k);
+static void anim_start(void)
+{
+    if (s_playing || !s_vimg || s_cur < 0 || s_cur >= s_tiles || !s_full || s_full_id != s_tile_id[s_cur]) return;
+    if (s_fdsc.header.w != CAM_ALERT_PX || !item_anim(s_full_id)) return;   // (its frames are 464 px, shown 1:1)
+    nb_drop(0);
+    nb_drop(1);
+    char clip[12];
+    snprintf(clip, sizeof(clip), "g%08u", (unsigned)s_full_id);
+    camplay_start(s_vimg, clip, CAMPLAY_FULL, &s_fdsc, 0);
+    s_playing = camplay_playing(s_vimg);
+    use_log("gallery: drawing %u %s", (unsigned)s_full_id, s_playing ? "plays its frames" : "stays still (no room to play)");
+}
 static void bind_thumb(int i, uint16_t *px)
 {
     s_thumb[i] = px;
@@ -300,9 +363,35 @@ static void pill_fade_cb(lv_timer_t *t)
     lv_anim_start(&a);
 }
 static void view_show(int i);
+static void grow_free(void);
+static lv_image_dsc_t px_dsc(const uint16_t *px, int side)
+{
+    return (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = side, .h = side,
+                                         .stride = side * 2 },
+                             .data_size = (uint32_t)side * side * 2, .data = (const uint8_t *)px };
+}
+static int32_t px_scale(int side) { return gallery_full_scale(side); }   // 1:1 at the glass's size
+static void nb_drop(int k)
+{
+    s_nb_id[k] = 0;
+    if (!s_nb[k]) return;
+    lv_image_cache_drop(&s_nbdsc[k]);
+    heap_caps_free(s_nb[k]);
+    s_nb[k] = NULL;
+}
 // The grow (owner, 22 Dec 7:33 PM: "expand animation in gallery needs to be smoother"): the full picture's decode waited
 // for nothing and ran beside it, and the thumbnail was scaled smooth every frame. Now: nearest-pixel scaling while it moves
 // (the smooth one again on its last frame), and the decode starts once it has landed. Frames counted: "gallery: grow".
+static lv_obj_t *s_side[2];   // full screen's neighbours while paging: [0] newer (left), [1] older (right)
+static bool s_paging;
+static bool s_hold_full;   // a grow is about to start: the full picture waits for its landing (grow_done)
+static uint16_t *s_gbuf;   // the grow's one full-screen picture, drawn by hand each frame (no LVGL scaling)
+static lv_image_dsc_t s_gdsc;
+static lv_area_t s_grect;
+static ui_drag_t s_pg, s_dg;   // the sideways pager's finger, and the swipe down's
+static float s_pg_x;   // the strip's x (page i at -i * UI_PAGER_W), the spring's
+static uint32_t s_pg_frames;
+static int64_t s_pg_us;
 static bool s_growing, s_dragging, s_dragged;   // s_dragged: this press moved it (no tap after)
 static lv_point_t s_drag_down, s_drag_from, s_drag_to;
 static uint32_t s_drag_frames;
@@ -313,12 +402,20 @@ static void grow_exec(void *o, int32_t v);
 static void view_close(void)
 {
     if (!s_view) return;
+    anim_stop();
     lv_anim_delete(s_pill, NULL);
     s_growing = false;   // (a grow going goes with the image)
     s_dragging = false;
+    grow_free();
     lv_obj_delete(s_view);   // its image, dots and pill with it
-    s_view = s_vimg = s_dots = s_pill = s_plabel = NULL;
+    gp_spring_stop(&s_pg_x);   // (a settle going: its frames would touch what just went)
+    s_view = s_vimg = s_dots = s_pill = s_plabel = s_ptime = s_side[0] = s_side[1] = NULL;
+    s_paging = false;
     if (s_full) { lv_image_cache_drop(&s_fdsc); heap_caps_free(s_full); s_full = NULL; }
+    s_full_id = 0;
+    nb_drop(0);
+    nb_drop(1);
+    if (s_pal_lent) { sprites_release_frames(false); s_pal_lent = false; }   // the pal's frames back
     int was = s_cur;
     s_cur = -1;
     lock();
@@ -360,12 +457,14 @@ static void drag_release(void)
     drag_end_log();
     s_drag_from.x = lv_obj_get_style_translate_x(s_vimg, 0);
     s_drag_from.y = lv_obj_get_style_translate_y(s_vimg, 0);
+    // put back on the shared rule: past DRAG_CLOSE_PX, or a flick down that would carry it there (ui_drag)
+    bool close = s_drag_from.y > 0 && ui_drag_past_half((float)s_drag_from.y, ui_drag_velocity(&s_dg), 2.0f * DRAG_CLOSE_PX);
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, s_vimg);
     lv_anim_set_duration(&a, DRAG_SETTLE_MS);
     lv_obj_t *t = s_cur >= 0 && s_cur < s_tiles ? s_tile[s_cur] : NULL;
-    if (s_drag_from.y > DRAG_CLOSE_PX && t && s_thumb[s_cur]) {   // into its tile: its thumbnail, the same picture, shrinks there
+    if (close && t && s_thumb[s_cur]) {   // into its tile: its thumbnail, the same picture, shrinks there
         lv_area_t r;
         lv_obj_get_coords(t, &r);
         s_drag_to.x = (r.x1 + r.x2) / 2 - 233;
@@ -380,7 +479,7 @@ static void drag_release(void)
         lv_anim_set_exec_cb(&a, shrink_exec);
         lv_anim_set_completed_cb(&a, shrink_done);
         shrink_exec(s_vimg, 0);
-    } else if (s_drag_from.y > DRAG_CLOSE_PX) {
+    } else if (close) {
         view_close();
         return;
     } else {
@@ -388,6 +487,90 @@ static void drag_release(void)
         lv_anim_set_exec_cb(&a, back_exec);
     }
     lv_anim_start(&a);
+}
+// Side to side on the shared swipe (owner, 22 Dec 10:29 PM: "the same swipe technology as like music ... the drag
+// follows my finger"): ui_drag 1:1, the neighbour beside it from its thumbnail (never black), the ends stretch on the
+// shared band, a flick or half a page turns it on the shared curve. Frames counted: "gallery: page".
+static void page_put(int32_t off)
+{
+    lv_obj_set_style_translate_x(s_vimg, off, 0);
+    if (s_side[0]) lv_obj_set_style_translate_x(s_side[0], off - UI_PAGER_W, 0);
+    if (s_side[1]) lv_obj_set_style_translate_x(s_side[1], off + UI_PAGER_W, 0);
+}
+static lv_obj_t *side_make(int i, int at)
+{
+    if (i < 0 || i >= s_tiles) return NULL;
+    int k = i < s_cur ? 0 : 1;
+    bool full = s_nb[k] && s_nb_id[k] == s_tile_id[i];
+    if (!full && !s_thumb[i]) return NULL;
+    lv_obj_t *im = lv_image_create(s_view);
+    lv_obj_remove_flag(im, LV_OBJ_FLAG_CLICKABLE);
+    lv_image_set_antialias(im, false);   // nearest pixel while it moves
+    if (full) {   // decoded once when the open one landed: moved 1:1, never scaled
+        lv_image_set_src(im, &s_nbdsc[k]);
+        lv_image_set_scale(im, px_scale(s_nbdsc[k].header.w));
+    } else {   // not ready yet: its thumbnail, scaled (the slow way)
+        lv_image_set_src(im, &s_tdsc[i]);
+        lv_image_set_scale(im, 256 * 466 / GALLERY_TILE);
+    }
+    lv_obj_center(im);
+    lv_obj_set_style_translate_x(im, at, 0);
+    lv_obj_move_to_index(im, 0);   // under the dots and the caption
+    return im;
+}
+static void page_begin(lv_point_t p)
+{
+    anim_stop();   // (a swipe to the next: the picture moves, not its frames)
+    s_paging = s_dragged = true;
+    s_pg_frames = 0;
+    s_pg_us = esp_timer_get_time();
+    ui_drag_begin(&s_pg, p.x);
+    s_pg_x = -s_cur * UI_PAGER_W;
+    lv_anim_delete(s_vimg, NULL);
+    lv_anim_delete(s_pill, NULL);
+    lv_obj_set_style_opa(s_pill, LV_OPA_TRANSP, 0);
+    s_side[0] = side_make(s_cur - 1, -UI_PAGER_W);
+    s_side[1] = side_make(s_cur + 1, UI_PAGER_W);
+}
+// On the shared carousel (owner, 23 Dec 8:10 AM: "it snaps back to where I was dragging from and then displays the
+// full screen image ... the same carousel paradigm as the music switcher"; the settle ran to the wrong side, then the
+// swap). ui_carousel: the strip's x across every drawing, the flick projected one page a swipe, Sonos' spring, and
+// the next drawing shown only once the spring has settled on it (page_settled).
+static int s_pg_to;
+static uint32_t s_pg_held_frames;   // frames while the finger had it (the rest: the settle)
+static int s_pg_held_ms;
+static void page_apply(void *o, int32_t x)
+{
+    (void)o;
+    s_pg_x = (float)x;
+    page_put(x + s_cur * UI_PAGER_W);
+}
+static void page_settled(void *o)
+{
+    (void)o;
+    int to = s_pg_to;
+    for (int k = 0; k < 2; k++) if (s_side[k]) { lv_obj_delete(s_side[k]); s_side[k] = NULL; }
+    s_paging = false;
+    int ms = (int)((esp_timer_get_time() - s_pg_us) / 1000);
+    int sm = ms - s_pg_held_ms;
+    uint32_t sf = s_pg_frames - s_pg_held_frames;
+    use_log("gallery: page %.1f fps (%lu frames in %d ms; finger %.1f fps, settle %.1f fps; sides %s/%s, %s)",
+            ms > 0 ? s_pg_frames * 1000.0f / ms : 0.0f, (unsigned long)s_pg_frames, ms,
+            s_pg_held_ms > 0 ? s_pg_held_frames * 1000.0f / s_pg_held_ms : 0.0f, sm > 0 ? sf * 1000.0f / sm : 0.0f,
+            s_nb[0] ? "full" : "thumb", s_nb[1] ? "full" : "thumb", to == s_cur ? "back" : "turned");
+    if (to != s_cur && to >= 0 && to < s_tiles) view_show(to);   // (the strip is already there: no jump)
+    else page_put(0);
+}
+static void page_release(lv_point_t p)
+{
+    page_apply(NULL, (int32_t)ui_carousel_follow(-s_cur * UI_PAGER_W + ui_drag_move(&s_pg, p.x), s_tiles, UI_PAGER_W));
+    s_pg_held_frames = s_pg_frames;
+    s_pg_held_ms = (int)((esp_timer_get_time() - s_pg_us) / 1000);
+    float v = ui_drag_velocity(&s_pg);
+    int to = ui_carousel_target(s_pg_x, v, s_cur, s_tiles, UI_PAGER_W);
+    if (to != s_cur && !s_side[to < s_cur ? 0 : 1]) to = s_cur;   // no picture there: back
+    s_pg_to = to;
+    ui_carousel_settle(&s_pg_x, page_apply, page_settled, s_pg_x, to, UI_PAGER_W, v);
 }
 static void view_event_cb(lv_event_t *e)
 {
@@ -401,10 +584,20 @@ static void view_event_cb(lv_event_t *e)
         lv_point_t p;
         lv_indev_get_point(lv_indev_active(), &p);
         int dx = p.x - s_drag_down.x, dy = p.y - s_drag_down.y;
+        if (s_paging) {
+            if (gp_spring_running(&s_pg_x)) return;   // settling: it finishes first
+            page_apply(NULL, (int32_t)ui_carousel_follow(-s_cur * UI_PAGER_W + ui_drag_move(&s_pg, p.x), s_tiles, UI_PAGER_W));
+            return;
+        }
         if (!s_dragging) {
+            if (LV_ABS(dx) >= DRAG_START_PX && LV_ABS(dx) > LV_ABS(dy) && !s_growing && lv_anim_get(s_vimg, NULL) == NULL) {
+                page_begin(p);   // sideways: the next or the last one follows the finger
+                return;
+            }
             if (dy < DRAG_START_PX || LV_ABS(dx) > dy || s_growing) return;   // down, mostly: else a swipe or a tap
             s_dragging = s_dragged = true;
             s_drag_down = p;   // (no jump: it follows from here)
+            ui_drag_begin(&s_dg, p.y);
             dx = dy = 0;
             s_drag_frames = 0;
             s_drag_us = esp_timer_get_time();
@@ -412,8 +605,15 @@ static void view_event_cb(lv_event_t *e)
             lv_anim_delete(s_pill, NULL);
             lv_obj_set_style_opa(s_pill, LV_OPA_TRANSP, 0);
         }
+        dy = ui_drag_move(&s_dg, p.y);   // (the shared drag: its speed counts when it's let go)
         lv_obj_set_style_translate_x(s_vimg, dx, 0);
         lv_obj_set_style_translate_y(s_vimg, dy, 0);
+        return;
+    }
+    if ((c == LV_EVENT_RELEASED || c == LV_EVENT_PRESS_LOST) && s_paging && !gp_spring_running(&s_pg_x)) {
+        lv_point_t p;
+        lv_indev_get_point(lv_indev_active(), &p);
+        page_release(p);
         return;
     }
     if ((c == LV_EVENT_RELEASED || c == LV_EVENT_PRESS_LOST) && s_dragging) { drag_release(); return; }
@@ -421,23 +621,17 @@ static void view_event_cb(lv_event_t *e)
     if (c != LV_EVENT_GESTURE || s_dragged) return;
     lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
     lv_indev_wait_release(lv_indev_active());
-    if (d == LV_DIR_TOP) view_close();
-    else if (d == LV_DIR_LEFT && s_cur + 1 < s_tiles) view_show(s_cur + 1);   // older
-    else if (d == LV_DIR_RIGHT && s_cur > 0) view_show(s_cur - 1);           // newer
+    if (d == LV_DIR_TOP) view_close();   // (sideways is the pager's: page_begin)
 }
-static void view_dots(void)
+static void view_dots(void)   // the shared dots (ui_pager: small dots, the one you're on a long pill), a window of them
 {
-    lv_obj_clean(s_dots);
     int f = 0, k = 0;
     gallery_dots(s_tiles, s_cur, &f, &k);
-    for (int i = f; i < f + k; i++) {
-        lv_obj_t *d = lv_obj_create(s_dots);
-        lv_obj_remove_style_all(d);
-        lv_obj_set_size(d, 8, 8);
-        lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_opa(d, i == s_cur ? LV_OPA_COVER : LV_OPA_40, 0);
-        lv_obj_set_style_bg_color(d, lv_color_white(), 0);
-    }
+    if (s_dots) lv_obj_delete(s_dots);
+    s_dots = ui_dots_create(s_view, k);
+    // where every pager's dots sit, at the bottom of the glass (23 Dec 7:35 AM: "The carousel progress bubbles should
+    // be at the bottom of the screen"), under the caption (its bottom CAP_BOTTOM up)
+    ui_dots_set(s_dots, s_cur - f);
 }
 static void grow_frame_cb(lv_event_t *e);
 static void view_show(int i)   // the drawing i full screen: its thumbnail scaled up at once, its full picture when decoded
@@ -457,37 +651,72 @@ static void view_show(int i)   // the drawing i full screen: its thumbnail scale
         s_vimg = lv_image_create(s_view);
         lv_obj_remove_flag(s_vimg, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_center(s_vimg);
-        s_dots = lv_obj_create(s_view);
-        lv_obj_remove_style_all(s_dots);
-        lv_obj_set_size(s_dots, LV_SIZE_CONTENT, 8);
-        lv_obj_set_flex_flow(s_dots, LV_FLEX_FLOW_ROW);
-        lv_obj_set_style_pad_column(s_dots, 6, 0);
-        lv_obj_align(s_dots, LV_ALIGN_TOP_MID, 0, 34);
+        s_pal_lent = sprites_active() && !sprites_frames_released();   // the pal is covered: its frames make room
+        if (s_pal_lent) sprites_release_frames(true);
         s_pill = lv_obj_create(s_view);
         lv_obj_remove_style_all(s_pill);
-        lv_obj_set_size(s_pill, LV_SIZE_CONTENT, 44);
-        lv_obj_set_style_pad_hor(s_pill, 20, 0);
-        lv_obj_set_style_radius(s_pill, LV_RADIUS_CIRCLE, 0);
+        // The caption sizes to its words (22 Dec 10:28 PM: "the caption is being cut off, there's a height restriction"):
+        // the prompt in up to 2 lines (then "..."), the time on its own line under it, the box clear of the round edge
+        lv_obj_set_size(s_pill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_style_pad_hor(s_pill, CAP_PAD_X, 0);
+        lv_obj_set_style_pad_ver(s_pill, CAP_PAD_Y, 0);
+        lv_obj_set_style_pad_row(s_pill, 2, 0);
+        lv_obj_set_flex_flow(s_pill, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(s_pill, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_radius(s_pill, 24, 0);
         lv_obj_set_style_bg_color(s_pill, lv_color_black(), 0);
         lv_obj_set_style_bg_opa(s_pill, LV_OPA_60, 0);
-        lv_obj_align(s_pill, LV_ALIGN_BOTTOM_MID, 0, -40);
+        lv_obj_align(s_pill, LV_ALIGN_BOTTOM_MID, 0, -CAP_BOTTOM);
         s_plabel = lv_label_create(s_pill);
         lv_obj_set_style_text_font(s_plabel, &inter_regular_22, 0);
         lv_obj_set_style_text_color(s_plabel, lv_color_white(), 0);
+        lv_obj_set_style_text_align(s_plabel, LV_TEXT_ALIGN_CENTER, 0);
         lv_label_set_long_mode(s_plabel, LV_LABEL_LONG_DOT);
-        lv_obj_set_style_max_width(s_plabel, 320, 0);
-        lv_obj_center(s_plabel);
+        lv_obj_set_width(s_plabel, CAP_TEXT_W);
+        s_ptime = lv_label_create(s_pill);
+        lv_obj_set_style_text_font(s_ptime, &inter_semibold_16, 0);
+        lv_obj_set_style_text_color(s_ptime, lv_color_hex(0xB8B8C0), 0);
     }
     int was = s_cur;
+    anim_stop();
     s_cur = i;
     if (was >= 0 && was != i) window_update();   // (the one left may be off the grid's window)
-    if (s_full) { lv_image_set_src(s_vimg, NULL); lv_image_cache_drop(&s_fdsc); heap_caps_free(s_full); s_full = NULL; }
+    int nk = -1;   // landed on a neighbour already decoded: its pixels at once, the one left becomes the other neighbour
+    for (int j = 0; j < 2; j++) if (s_nb[j] && s_nb_id[j] == s_tile_id[i]) nk = j;
+    lv_image_set_src(s_vimg, NULL);
+    if (nk >= 0) {
+        uint16_t *old = s_full;
+        uint32_t old_id = s_full_id;
+        lv_image_dsc_t old_dsc = s_fdsc;
+        lv_image_cache_drop(&s_fdsc);
+        nb_drop(1 - nk);   // the far one
+        s_full = s_nb[nk];
+        s_fdsc = s_nbdsc[nk];
+        s_full_id = s_nb_id[nk];
+        lv_image_cache_drop(&s_nbdsc[nk]);
+        s_nb[nk] = NULL;
+        s_nb_id[nk] = 0;
+        if (old && was >= 0 && old_id == s_tile_id[was] && LV_ABS(was - i) == 1) {
+            s_nb[1 - nk] = old;
+            s_nbdsc[1 - nk] = old_dsc;
+            s_nb_id[1 - nk] = old_id;
+        } else heap_caps_free(old);
+    } else {
+        if (s_full) { lv_image_cache_drop(&s_fdsc); heap_caps_free(s_full); s_full = NULL; }
+        s_full_id = 0;
+        if (was != i) { nb_drop(0); nb_drop(1); }   // (a tap from the grid: a fresh three)
+    }
     lv_anim_delete(s_vimg, grow_exec);   // (no grow_done then: settled here)
+    grow_free();
     s_growing = false;
     lv_image_set_antialias(s_vimg, true);
     lv_obj_set_style_translate_x(s_vimg, 0, 0);
     lv_obj_set_style_translate_y(s_vimg, 0, 0);
-    if (s_thumb[i]) {   // its thumbnail scaled up at once (3x): never black
+    if (s_full) {   // its full picture already (the neighbour decoded while the last one was up)
+        lv_image_set_src(s_vimg, &s_fdsc);
+        lv_image_set_scale(s_vimg, px_scale(s_fdsc.header.w));
+        anim_start();
+    } else if (s_thumb[i]) {   // its thumbnail scaled up at once (3x): never black
         lv_image_set_src(s_vimg, &s_tdsc[i]);
         lv_image_set_scale(s_vimg, 256 * 466 / GALLERY_TILE);
     } else lv_image_set_src(s_vimg, NULL);
@@ -495,44 +724,108 @@ static void view_show(int i)   // the drawing i full screen: its thumbnail scale
     lock();
     gitem_t it = { 0 };
     for (int k = 0; k < s_n; k++) if (s_items[k].id == s_tile_id[i]) it = s_items[k];
-    s_want_full = s_tile_id[i];
+    s_want_full = s_full ? 0 : s_tile_id[i];
     unlock();
-    char when[40] = "", line[110];
+    char when[40] = "";
     if (it.at > 0) gallery_when((time_t)it.at, time(NULL), when, sizeof(when));
-    snprintf(line, sizeof(line), "%s%s%s", it.name[0] ? it.name : "Drawing", when[0] ? " \xC2\xB7 " : "", when);
-    lv_label_set_text(s_plabel, line);
+    lv_obj_set_height(s_plabel, LV_SIZE_CONTENT);
+    lv_label_set_text(s_plabel, it.name[0] ? it.name : "Drawing");
+    lv_obj_update_layout(s_plabel);
+    int32_t two = 2 * lv_font_get_line_height(&inter_regular_22);
+    if (lv_obj_get_height(s_plabel) > two) lv_obj_set_height(s_plabel, two);   // 2 lines, then "..."
+    lv_label_set_text(s_ptime, when);
+    if (when[0]) lv_obj_remove_flag(s_ptime, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(s_ptime, LV_OBJ_FLAG_HIDDEN);
     lv_anim_delete(s_pill, NULL);
     lv_obj_set_style_opa(s_pill, LV_OPA_COVER, 0);
     lv_timer_t *t = lv_timer_create(pill_fade_cb, PILL_MS, NULL);
     lv_timer_set_repeat_count(t, 1);
-    if (s_task && !s_growing) xTaskNotifyGive(s_task);   // (growing: its end asks for the full picture, grow_done)
+    if (s_task && !s_growing && !s_hold_full) xTaskNotifyGive(s_task);   // (growing: its end asks for the full picture, grow_done)
 }
 
+// The grow without LVGL's scaling (22 Dec: 19-21 fps, ~50 ms a frame in its transform): one full-screen RGB565
+// picture, the thumbnail drawn into it by hand at this frame's size (nearest pixel, a column map, a row at a time),
+// only the rows it covered or covers now redrawn and sent. Without room for it, LVGL scales the thumbnail as before.
+static void grow_paint(int i, const lv_area_t *r)
+{
+    const lv_area_t was = s_grect;
+    for (int y = was.y1; y <= was.y2; y++)   // what it covered before: black again (it only grows, so mostly inside)
+        if (y < r->y1 || y > r->y2) memset(s_gbuf + y * 466 + was.x1, 0, (size_t)(was.x2 - was.x1 + 1) * 2);
+        else {
+            if (was.x1 < r->x1) memset(s_gbuf + y * 466 + was.x1, 0, (size_t)(r->x1 - was.x1) * 2);
+            if (was.x2 > r->x2) memset(s_gbuf + y * 466 + r->x2 + 1, 0, (size_t)(was.x2 - r->x2) * 2);
+        }
+    int w = r->x2 - r->x1 + 1, h = r->y2 - r->y1 + 1;
+    static uint8_t xmap[466];
+    for (int x = 0; x < w; x++) xmap[x] = (uint8_t)(x * GALLERY_TILE / w);
+    const uint16_t *src = s_thumb[i];
+    for (int y = 0; y < h; y++) {
+        const uint16_t *sr = src + (y * GALLERY_TILE / h) * GALLERY_TILE;
+        uint16_t *d = s_gbuf + (r->y1 + y) * 466 + r->x1;
+        for (int x = 0; x < w; x++) d[x] = sr[xmap[x]];
+    }
+    lv_area_t u = { LV_MIN(was.x1, r->x1), LV_MIN(was.y1, r->y1), LV_MAX(was.x2, r->x2), LV_MAX(was.y2, r->y2) };
+    s_grect = *r;
+    lv_image_cache_drop(&s_gdsc);
+    lv_obj_invalidate_area(s_vimg, &u);
+}
 static void grow_exec(void *o, int32_t v)   // v 0..256: from the tile (1:1, where it sat) to the whole glass
 {
     lv_obj_t *im = o;
     int32_t dx = (int32_t)(intptr_t)lv_obj_get_user_data(im);
+    if (s_gbuf && s_cur >= 0 && s_thumb[s_cur]) {
+        int32_t side = GALLERY_TILE + (466 - GALLERY_TILE) * v / 256;
+        int32_t cx = 233 + (int16_t)(dx >> 16) * (256 - v) / 256, cy = 233 + (int16_t)(dx & 0xFFFF) * (256 - v) / 256;
+        lv_area_t r = { cx - side / 2, cy - side / 2, cx - side / 2 + side - 1, cy - side / 2 + side - 1 };
+        if (r.x1 < 0) { r.x2 -= r.x1; r.x1 = 0; }
+        if (r.y1 < 0) { r.y2 -= r.y1; r.y1 = 0; }
+        if (r.x2 > 465) { r.x1 -= r.x2 - 465; r.x2 = 465; }
+        if (r.y2 > 465) { r.y1 -= r.y2 - 465; r.y2 = 465; }
+        grow_paint(s_cur, &r);
+        return;
+    }
     int32_t to = 256 * 466 / GALLERY_TILE;
     lv_image_set_scale(im, 256 + (to - 256) * v / 256);
     lv_obj_set_style_translate_x(im, (int16_t)(dx >> 16) * (256 - v) / 256, 0);
     lv_obj_set_style_translate_y(im, (int16_t)(dx & 0xFFFF) * (256 - v) / 256, 0);
 }
+static void grow_free(void)   // the hand-drawn grow's picture goes; the thumbnail, scaled up, in its place
+{
+    if (!s_gbuf) return;
+    if (s_vimg) {
+        if (s_cur >= 0 && s_thumb[s_cur]) { lv_image_set_src(s_vimg, &s_tdsc[s_cur]); lv_image_set_scale(s_vimg, 256 * 466 / GALLERY_TILE); }
+        else lv_image_set_src(s_vimg, NULL);
+    }
+    lv_image_cache_drop(&s_gdsc);
+    heap_caps_free(s_gbuf);
+    s_gbuf = NULL;
+}
 static void grow_done(lv_anim_t *a)
 {
     (void)a;
     s_growing = false;
+    grow_free();   // its thumbnail, smooth at full size, till the full picture comes
     lv_image_set_antialias(s_vimg, true);   // at rest: smooth
     int ms = (int)((esp_timer_get_time() - s_grow_us) / 1000);
     use_log("gallery: grow %.1f fps (%lu frames in %d ms)", ms > 0 ? s_grow_frames * 1000.0f / ms : 0.0f, (unsigned long)s_grow_frames, ms);
     if (s_task) xTaskNotifyGive(s_task);   // now the full picture
 }
-static void grow_frame_cb(lv_event_t *e) { (void)e; if (s_growing) s_grow_frames++; if (s_dragging) s_drag_frames++; }
+static void grow_frame_cb(lv_event_t *e) { (void)e; if (s_growing) s_grow_frames++; if (s_dragging) s_drag_frames++; if (s_paging) s_pg_frames++; }
 static void grow_from(lv_obj_t *tile)
 {
     s_growing = true;
     s_grow_frames = 0;
     s_grow_us = esp_timer_get_time();
     lv_image_set_antialias(s_vimg, false);   // nearest pixel while it moves
+    s_gbuf = heap_caps_calloc(1, 466 * 466 * 2, MALLOC_CAP_SPIRAM);   // (black: the view's own colour)
+    if (s_gbuf) {
+        s_gdsc = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565,
+                                               .w = 466, .h = 466, .stride = 466 * 2 },
+                                   .data_size = 466 * 466 * 2, .data = (const uint8_t *)s_gbuf };
+        s_grect = (lv_area_t){ 233, 233, 233, 233 };
+        lv_image_set_src(s_vimg, &s_gdsc);
+        lv_image_set_scale(s_vimg, 256);
+    }
     lv_area_t a;
     lv_obj_get_coords(tile, &a);
     int16_t x = (int16_t)((a.x1 + a.x2) / 2 - 233), y = (int16_t)((a.y1 + a.y2) / 2 - 233);
@@ -569,8 +862,10 @@ static void tile_cb(lv_event_t *e)
         ui_haptic_tap();   // the usual tick, once
         s_open_us = esp_timer_get_time();
         int i = (int)(intptr_t)lv_event_get_user_data(e);
+        s_hold_full = s_thumb[i] != NULL;
         view_show(i);
-        if (s_thumb[i] && !s_full) grow_from(t);   // it grows into full screen from where it sat
+        if (s_thumb[i] && !s_full) grow_from(t);
+        s_hold_full = false;   // it grows into full screen from where it sat
     }
 }
 static void make_tiles(void)
@@ -594,6 +889,7 @@ static void make_tiles(void)
         lv_obj_set_style_transform_pivot_y(t, GALLERY_TILE / 2, 0);
         lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(t, tile_cb, LV_EVENT_ALL, (void *)(intptr_t)i);
+        if (item_anim(s_tile_id[i])) camplay_anim_badge(t, GALLERY_ANIM_BADGE, 8);   // it moves when opened
         s_tile[i] = t;
     }
     if (n) {   // the scroll room under the last row
@@ -609,6 +905,55 @@ static void make_tiles(void)
 }
 
 // ---------------------------------------------------------------- the worker
+// One neighbour of the open drawing decoded full size, if one is missing and there's room (the pal's frames are lent
+// while it's open): true if it did one. Only while nothing moves the strip, so a swipe never waits on a decode.
+static bool nb_next(void)
+{
+    bsp_display_lock(-1);
+    int cur = s_cur, k = -1, i = -1;
+    uint32_t id = 0;
+    if (s_view && cur >= 0 && s_full && !s_paging && !s_growing && !s_playing)
+        for (int j = 0; j < 2 && k < 0; j++) {
+            int n = j == 0 ? cur - 1 : cur + 1;
+            if (n >= 0 && n < s_tiles && s_nb_id[j] != s_tile_id[n]) { k = j; i = n; id = s_tile_id[n]; }
+        }
+    bsp_display_unlock();
+    if (k < 0) return false;
+    // only at the glass's size, shown 1:1 (23 Dec 8:09 AM: 352 px sides, scaled every frame, swiped at 6 fps); no room
+    // while the pal's frames are still going: asked again shortly, not given up on (8:09: "no room, largest 256 KB")
+    size_t big = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    int side = big >= (size_t)GALLERY_GLASS * GALLERY_GLASS * 2 + 64 * 1024 ? GALLERY_GLASS : 0;
+    if (!side && s_pal_lent && !sprites_frames_released()) return false;
+    uint16_t *px = NULL;
+    bool ok = false;
+    int64_t t0 = esp_timer_get_time();
+    if (side) {
+        char p[64];
+        int n = 0;
+        path(p, sizeof(p), id, ".jpg");
+        uint8_t *jpg = read_all(p, &n, JPEG_MAX);
+        px = jpg ? heap_caps_aligned_alloc(16, (size_t)side * side * 2, MALLOC_CAP_SPIRAM) : NULL;
+        ok = px && camplay_decode_scaled(jpg, n, px, side);
+        heap_caps_free(jpg);
+    }
+    bsp_display_lock(-1);
+    bool still = s_on && s_view && s_cur == cur && i < s_tiles && s_tile_id[i] == id && !s_paging;
+    if (still && ok) {
+        nb_drop(k);
+        s_nb[k] = px;
+        s_nbdsc[k] = px_dsc(px, side);
+        s_nb_id[k] = id;
+        px = NULL;
+        use_log("gallery: %s ready in %d ms (%d px)", k ? "older" : "newer", (int)((esp_timer_get_time() - t0) / 1000), side);
+    } else if (still) {
+        s_nb_id[k] = id;   // (no room or no decode: its thumbnail stands in, not asked again for this one)
+        use_log("gallery: %s not ready (%s, PSRAM largest %u KB)", k ? "older" : "newer", side ? "no decode" : "no room",
+                (unsigned)(big / 1024));
+    }
+    bsp_display_unlock();
+    heap_caps_free(px);
+    return still;
+}
 static void worker(void *arg)
 {
     (void)arg;
@@ -631,6 +976,7 @@ static void worker(void *arg)
             uint8_t *jpg = read_all(p, &n, JPEG_MAX);
             // the glass's own size when there's a piece for it (22 Dec 8:47 PM: "swiping down ... super janky"): shown
             // 1:1, moved by the finger without a scale every frame; else Messages' size, scaled as before
+            for (int t = 0; t < 10 && s_pal_lent && !sprites_frames_released(); t++) vTaskDelay(pdMS_TO_TICKS(40));   // its room first
             int side = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= (size_t)GALLERY_GLASS * GALLERY_GLASS * 2 + 64 * 1024
                            ? GALLERY_GLASS : GALLERY_FULL;
             uint16_t *px = jpg ? heap_caps_aligned_alloc(16, (size_t)side * side * 2, MALLOC_CAP_SPIRAM) : NULL;
@@ -643,18 +989,20 @@ static void worker(void *arg)
             if (still) s_want_full = 0;
             unlock();
             if (still && ok) {
+                if (s_full) { lv_image_set_src(s_vimg, NULL); lv_image_cache_drop(&s_fdsc); heap_caps_free(s_full); }
                 s_full = px;
+                s_full_id = full;
                 px = NULL;
-                s_fdsc = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565,
-                                                       .w = side, .h = side, .stride = side * 2 },
-                                           .data_size = (uint32_t)side * side * 2, .data = (const uint8_t *)s_full };
+                s_fdsc = px_dsc(s_full, side);
                 lv_anim_delete(s_vimg, grow_exec);   // (a grow still going: done)
+                if (s_growing) { s_growing = false; grow_free(); }
                 if (!s_dragging) {   // (a finger on it: it stays where the finger has it)
                     lv_obj_set_style_translate_x(s_vimg, 0, 0);
                     lv_obj_set_style_translate_y(s_vimg, 0, 0);
                 }
                 lv_image_set_src(s_vimg, &s_fdsc);
-                lv_image_set_scale(s_vimg, 256 * 466 / side);
+                lv_image_set_scale(s_vimg, px_scale(side));
+                if (!s_dragging && !s_paging) anim_start();
                 if (s_open_us) {
                     use_log("gallery: full screen in %d ms (%d KB, %d px)", (int)((esp_timer_get_time() - s_open_us) / 1000), n / 1024, side);
                     s_open_us = 0;
@@ -669,6 +1017,7 @@ static void worker(void *arg)
             heap_caps_free(px);
             continue;
         }
+        if (nb_next()) continue;   // the open one's neighbours, full size, before any more tiles
         int want = -1;   // the first tile in the window without its pixels
         uint32_t id = 0;
         bsp_display_lock(-1);
@@ -769,8 +1118,10 @@ void gallery_hidden(void)
 bool gallery_test_open(void)
 {
     if (s_tiles <= 0 || !s_tile[0]) return false;
+    s_hold_full = s_thumb[0] != NULL;
     view_show(0);
     if (s_thumb[0] && !s_full) grow_from(s_tile[0]);
+    s_hold_full = false;
     return true;
 }
 void gallery_test_close(void) { view_close(); }

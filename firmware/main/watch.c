@@ -619,6 +619,11 @@ int watch_request_st(const char *path, char *out, int cap, int timeout_ms, int *
     return request_st(path, HTTP_METHOD_GET, NULL, 0, NULL, 0, out, cap, timeout_ms, status);
 }
 
+int watch_post_bin(const char *path, const void *body, int len, char *out, int cap, int timeout_ms)
+{
+    return request(path, HTTP_METHOD_POST, NULL, 0, body, len, out, cap, timeout_ms);
+}
+
 int watch_post(const char *path, const char *body, char *out, int cap, int timeout_ms)
 {
     return request(path, HTTP_METHOD_POST, body, body ? (int)strlen(body) : 0, NULL, 0, out, cap, timeout_ms);

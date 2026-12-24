@@ -28,6 +28,10 @@ import puffs_sign  # noqa: E402  (signed requests to the keychain)
 ap = argparse.ArgumentParser()
 ap.add_argument("--host", help="the keychain's IP address (default: puffs.local, then its last known address)")
 ap.add_argument("--src", default=str(Path.home() / "Puffs/sd-staging-v6-380"), help="folder holding puffs/sprites/<pal>/")
+ap.add_argument("--retire", action="store_true",
+                help="hide the named pals from Faces instead: the keychain moves them to puffs/sprites-retired/ "
+                     "(nothing deleted; uploading one again brings it back)")
+ap.add_argument("--list", action="store_true", help="list the faces on the card (and the hidden ones)")
 ap.add_argument("pals", nargs="*", help="which pals (default: all in --src)")
 args = ap.parse_args()
 
@@ -50,6 +54,37 @@ def call(method, path, data=None, timeout=300):
     with opener.open(req, timeout=timeout) as r:
         return r.read()
 
+
+if args.list:   # 23 Dec: which faces the card holds (Faces showed the first 16 only)
+    try:
+        print(call("GET", "/api/sprites", None, timeout=30).decode(errors="replace"), end="")
+    except (OSError, TimeoutError) as e:
+        sys.exit(f"Puffs didn't answer ({type(e).__name__}): is it awake and on Wi-Fi?")
+    sys.exit(0)
+
+if args.retire:   # owner, 23 Dec 9:09 AM: hide reindeer v1/v2 from the switcher, keep them for later
+    if not args.pals:
+        sys.exit("--retire needs the pal names, e.g. --retire reindeer reindeer2")
+    for pal in args.pals:
+        if not re.fullmatch(r"[a-z0-9_-]+", pal):
+            sys.exit(f"{pal}: not a pal folder name")
+        for attempt in (1, 2):   # once more after a pause: a busy keychain (an update arriving) can miss one
+            try:
+                call("POST", "/api/sprites-retire?name=" + pal, b"", timeout=30)
+                print(f"{pal}: hidden from Faces (kept on the card in puffs/sprites-retired/)")
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    print(f"{pal}: not on the card (already hidden, or never uploaded)")
+                else:
+                    print(f"{pal}: not hidden ({e.code} {e.read().decode(errors='replace')[:60]})")
+            except (OSError, TimeoutError) as e:
+                if attempt == 1:
+                    print(f"{pal}: Puffs didn't answer ({type(e).__name__}); trying again in 20 s")
+                    time.sleep(20)
+                    continue
+                print(f"{pal}: Puffs didn't answer twice. Is it awake, on Wi-Fi, not mid-update? Run this again in a minute")
+            break
+    sys.exit(0)
 
 total_b, t_all = 0, time.time()
 for pal in pals:

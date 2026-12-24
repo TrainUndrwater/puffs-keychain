@@ -47,23 +47,38 @@ void de_order_move(int8_t *order, int n, int from, int to)
     order[to] = id;
 }
 
+// A part-filled last row sits centred (owner, 23 Dec 7:36 AM: "if there's a single icon on a single row, it'll be
+// centered"): its c icons start (DE_COLS - c) half-columns in. Full rows don't move.
+static int row_count(int r, int n)
+{
+    int last = n > 0 ? (n - 1) / DE_COLS : 0;
+    return r < last ? DE_COLS : n - last * DE_COLS;
+}
+int de_slot_x(int slot, int n, int x0, int dx)
+{
+    int c = row_count(slot / DE_COLS, n);
+    return x0 + dx * (slot % DE_COLS) + dx * (DE_COLS - c) / 2;
+}
 int de_slot_at(int x, int y, int n, int x0, int dx, int y0, int dy)
 {
-    int c = (int)lroundf((float)(x - x0) / dx), r = (int)lroundf((float)(y - y0) / dy);
-    if (c < 0) c = 0;
-    if (c >= DE_COLS) c = DE_COLS - 1;
+    if (n <= 0) return 0;
+    int r = (int)lroundf((float)(y - y0) / dy), last = (n - 1) / DE_COLS;
     if (r < 0) r = 0;
-    int s = r * DE_COLS + c;
-    return s >= n ? n - 1 : s;
+    if (r > last) r = last;
+    int cnt = row_count(r, n);
+    int c = (int)lroundf((float)(x - x0 - dx * (DE_COLS - cnt) / 2) / dx);
+    if (c < 0) c = 0;
+    if (c >= cnt) c = cnt - 1;
+    return r * DE_COLS + c;
 }
 
 float de_angle(uint32_t ms, uint32_t phase)
 {
     return DE_SWING_DEG * sinf(6.2831853f * (float)((ms + phase) % (2 * DE_HALF_MS)) / (2 * DE_HALF_MS));
 }
-int de_bob(uint32_t ms, uint32_t phase)
+int de_sway(uint32_t ms, uint32_t phase)
 {
-    return (int)lroundf(sinf(6.2831853f * (float)((ms + phase) % DE_BOB_MS) / DE_BOB_MS));
+    return (int)lroundf(DE_SWAY_PX * de_angle(ms, phase) / DE_SWING_DEG);
 }
 float de_level_deg(int k, int levels)
 {

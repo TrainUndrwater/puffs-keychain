@@ -29,7 +29,7 @@ class NoRestart(unittest.TestCase):
         self.assertIn("frame_bytes = (size_t)s_w * s_h * 2;", loop)
         # a restart only when the new size has no room even with the old freed
         r = loop[loop.index("if (s_resize_w)"):loop.index("if (s_close_req)")]
-        self.assertIn("if (!resize_buffers(nw, nh))", r)
+        self.assertIn("bool sized = resize_buffers(nw, nh);", r)
 
     def test_resize_frees_everything_sized_to_the_old_pal(self):
         b = body(S, "static bool resize_buffers(int nw, int nh)\n{")
@@ -38,7 +38,7 @@ class NoRestart(unittest.TestCase):
                   "s_talk_still_dir[0] = 0;", "lv_obj_set_size(s_img, s_w, s_h);",
                   "pal_place();"):
             self.assertIn(s, b)
-        self.assertIn("if (s_h == 380) lv_obj_align(s_img, LV_ALIGN_BOTTOM_MID, pal_dx(), pal_dy());", S)
+        self.assertIn("if (s_h == 380 || (s_w == 466 && s_h < 466)) lv_obj_align(s_img, LV_ALIGN_BOTTOM_MID, pal_dx(), pal_dy());", S)
         # frees come before the new frames are taken
         self.assertLess(b.index("heap_caps_free(s_buf[i]);"), b.index("heap_caps_calloc(1, (size_t)nw * nh * 2"))
         # the picture lets go of the old buffers under the display lock before they're freed

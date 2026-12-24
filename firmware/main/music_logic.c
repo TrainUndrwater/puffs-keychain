@@ -1,21 +1,16 @@
 // music_logic.c: see music_logic.h. No LVGL, no ESP-IDF: the host tests build it.
 #include "music_logic.h"
+#include "ui_carousel_logic.h"
 #include <stdio.h>
 #include <string.h>
 
 #define PAGE_W 466
 #define PAGES  4   // Now playing, Controls, Speakers, Recent (20 Dec: the Home page went)
 
-int music_page_after(float rest, int start_page)
+int music_page_after(float rest, int start_page)   // the shared carousel's choice (ui_carousel, 23 Dec)
 {
-    int page = rest > 0 ? 0 : (int)((-rest + PAGE_W / 2) / PAGE_W);
-    if (page > start_page + 1) page = start_page + 1;
-    if (page < start_page - 1) page = start_page - 1;
-    if (page < 0) page = 0;
-    if (page > PAGES - 1) page = PAGES - 1;
-    return page;
+    return ui_carousel_page_after(rest, start_page, PAGES, PAGE_W);
 }
-
 const char *music_repeat_next(const char *cur)
 {
     if (!strcmp(cur, "all")) return "one";

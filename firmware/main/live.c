@@ -243,7 +243,7 @@ static void on_frame(void *arg, char type, const char *p, size_t n)
         const char *sid = cJSON_GetStringValue(cJSON_GetObjectItem(j, "sid"));   // for a hang-up of our own (the Mac lost)
         if (live_sid_ok(sid)) strlcpy(s_sid, sid, sizeof(s_sid));
         const char *draw = cJSON_GetStringValue(cJSON_GetObjectItem(j, "draw"));   // the Mac's GPT asked for a drawing
-        if (draw && *draw) draw_start(draw);
+        if (draw && *draw) draw_start_anim(draw, cJSON_IsTrue(cJSON_GetObjectItem(j, "animated")));
         const char *wid = cJSON_GetStringValue(cJSON_GetObjectItem(j, "watch"));   // not there: no change; "": answered
         const char *plan = cJSON_GetStringValue(cJSON_GetObjectItem(j, "show"));
         if (wid && strlen(wid) < sizeof(s_prop)) {
@@ -275,7 +275,7 @@ static void on_tool(cJSON *j)   // draw(subject), in any call: Puffs draws it it
                            cJSON_GetStringValue(cJSON_GetObjectItem(item, "type")), cJSON_GetStringValue(cJSON_GetObjectItem(item, "name"))))
         return;
     cJSON *args = cJSON_Parse(cJSON_GetStringValue(cJSON_GetObjectItem(item, "arguments")));
-    bool started = draw_start(cJSON_GetStringValue(cJSON_GetObjectItem(args, "subject")));
+    bool started = draw_start_anim(cJSON_GetStringValue(cJSON_GetObjectItem(args, "subject")), cJSON_IsTrue(cJSON_GetObjectItem(args, "animated")));
     cJSON_Delete(args);
     if (!atomic_load(&s_tool_due) && draw_tool_output(s_tool_out, sizeof(s_tool_out), cJSON_GetStringValue(cJSON_GetObjectItem(item, "call_id")), started))
         atomic_store(&s_tool_due, true);

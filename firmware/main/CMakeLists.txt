@@ -2,7 +2,7 @@ idf_component_register(
     SRCS
         "main.c"
         "ui_press.c" "ui_status.c" "ui_status_logic.c" "ui_card.c" "ui_card_fmt.c" "cam_alert.c" "camplay.c" "camplay_logic.c" "ptt_rec.c" "cam_alert_logic.c" "cameras_app.c" "icon_cameras.c" "icon_guide.c" "icon_gallery.c" "gallery.c" "gallery_logic.c" "drawer_edit_logic.c" "guide_qr.c" "pals_logic.c" "fbtrace.c" "margin.c" "haptic.c" "haptic_logic.c" "haptic_event.c" "haptic_lab.c" "haptic_lab_logic.c" "icon_haptics.c" "drag_logic.c" "lockwatch.c" "flushwatch.c"
-        "ui_drag.c" "ui_pager.c" "ui_sheet_pull.c" "ui_fps.c" "ui_meas.c" "ui_motion.c" "big_z_logic.c" "plug_logic.c" "dot_nap_logic.c" "batlog_push_logic.c" "screen_pass.c" "use_log.c" "iram_logic.c" "iram_trip.c" "jpeg_mem.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c" "ui_shot.c"
+        "ui_drag.c" "ui_pager.c" "ui_carousel.c" "ui_sheet_pull.c" "ui_fps.c" "ui_meas.c" "ui_motion.c" "big_z_logic.c" "plug_logic.c" "dot_nap_logic.c" "batlog_push_logic.c" "screen_pass.c" "use_log.c" "iram_logic.c" "iram_trip.c" "jpeg_mem.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c" "ui_shot.c"
         "lv_mem_psram.c"
         "board.c"
         "power.cpp"
@@ -18,7 +18,7 @@ idf_component_register(
         "selftest.c"
         "sync.c" "ota.c" "ble.c" "ble_logic.c"
         "seal.c"
-        "talk.c" "live_logic.c" "live.c" "live_rtc.c" "live_kit.c" "live_kit_logic.c" "live_tools.c" "live_tools_logic.c" "forecast_logic.c" "house_notes.c" "house_notes_logic.c" "live_app.c" "live_chat.c" "draw.c" "draw_logic.c"
+        "talk.c" "live_logic.c" "live.c" "live_rtc.c" "live_kit.c" "live_kit_logic.c" "live_tools.c" "live_tools_logic.c" "forecast_logic.c" "house_notes.c" "house_notes_logic.c" "live_app.c" "live_chat.c" "draw.c" "draw_logic.c" "draw_anim.c" "gif_logic.c"
         "voices.c"
         "watch.c" "music.c" "music_logic.c" "sonos_parse.c" "sonos_direct.c" "icon_music.c" "app_icons.c" "weather_card.c" "place_card.c" "place_logic.c" "chat_fmt_logic.c" "weather_turn_logic.c" "inter_regular_80_num.c"
         "mww.cc"

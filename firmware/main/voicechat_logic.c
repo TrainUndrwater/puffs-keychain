@@ -4,6 +4,8 @@
 #include "ui_motion_curve.h"
 #include <math.h>
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -471,3 +473,93 @@ bool vc_tap_counts(int x0, int y0, int x1, int y1, int cx, int cy, int half)
 }
 
 bool vc_puffs_speaks(bool playing, float puffs_db) { return playing && puffs_db > VC_PUFFS_AUDIBLE_DB; }
+
+int vc_face_top(int pal_w, int pal_h, int scale, int pal_top, int scene_bottom)
+{
+    if (pal_w <= VC_SCENE_MIN_W) return pal_top;   // the pals measure 203..341 px wide; the scenes 358+
+    return scene_bottom - pal_h * scale / 256;
+}
+
+int vc_face_scale_for(int pal_w, int pal_want, int scene_want)
+{
+    if (pal_w > VC_FULL_SCENE_W) return 256;   // a full-screen scene (466 px frame) keeps its own size: edge to edge (owner, 23 Dec 2:38 PM)
+    if (pal_w > VC_SCENE_MIN_W && scene_want > 0) return scene_want * 256 / pal_w;   // a scene: always its set width
+    return vc_face_scale(pal_w, pal_want);
+}
+
+int vc_still_frame(int frames)
+{
+    return frames > 2 ? frames / 2 : 0;
+}
+
+int vc_boot_face_mode(int freezes_in_a_row)
+{
+    return freezes_in_a_row >= 2 ? 2 : freezes_in_a_row == 1 ? 1 : 0;
+}
+
+bool vc_profile_line(const char *text, const char *face, char *out, size_t n)
+{
+    if (!text || !face || !*face || !out || !n) return false;
+    size_t fl = strlen(face);
+    for (const char *l = text; *l; ) {
+        const char *e = strchr(l, '\n');
+        size_t len = e ? (size_t)(e - l) : strlen(l);
+        while (len && (*l == ' ' || *l == '\t')) { l++; len--; }
+        if (len > fl && !strncmp(l, face, fl) && (l[fl] == ' ' || l[fl] == '\t')) {
+            const char *w = l + fl;
+            size_t wl = len - fl;
+            const char *hash = memchr(w, '#', wl);
+            if (hash) wl = (size_t)(hash - w);
+            if (wl >= n) wl = n - 1;
+            memcpy(out, w, wl);
+            out[wl] = 0;
+            return true;
+        }
+        if (!e) break;
+        l = e + 1;
+    }
+    return false;
+}
+
+static bool word(const char *line, const char *key, int *v)
+{
+    size_t kl = strlen(key);
+    for (const char *p = line; p && *p; p++) {
+        if ((p == line || p[-1] == ' ' || p[-1] == '\t') && !strncmp(p, key, kl) && p[kl] == '=') {
+            char *end;
+            long x = strtol(p + kl + 1, &end, 10);
+            if (end == p + kl + 1 || x < -2000 || x > 2000) return false;
+            *v = (int)x;
+            return true;
+        }
+    }
+    return false;
+}
+
+vc_place_t vc_place(int pw, int ph, const char *line, int pal_w_want, int pal_top, int scene_w, int scene_bottom)
+{
+    vc_place_t r = { 256, pal_top, 0 };
+    if (pw <= 0 || ph <= 0) return r;
+    r.scale = vc_face_scale_for(pw, pal_w_want, scene_w);
+    r.top = vc_face_top(pw, ph, r.scale, pal_top, scene_bottom);
+    if (!line || !*line) return r;
+    int bottom = r.top + ph * r.scale / 256, v;
+    if (word(line, "grow", &v) && v >= 50 && v <= 200) r.scale = r.scale * v / 100;
+    if (word(line, "width", &v) && v >= 50 && v <= 700) r.scale = v * 256 / pw;
+    int h = ph * r.scale / 256;
+    r.top = bottom - h;   // grown or sized: the foot stays
+    if (word(line, "bottom", &v) && v >= 0 && v <= 700) r.top = v - h;
+    if (word(line, "top", &v) && v >= -300 && v <= 466) r.top = v;
+    if (word(line, "dx", &v) && v >= -233 && v <= 233) r.dx = v;
+    return r;
+}
+
+void vc_box_row(const uint16_t *px, int x0, int n, int *bx0, int *bx1)
+{
+    for (int i = (x0 & 1); i < n; i += 2) {   // even x on the frame
+        if (!vc_lit565(px[i])) continue;
+        int x = x0 + i;
+        if (x < *bx0) *bx0 = x;
+        if (x > *bx1) *bx1 = x;
+    }
+}
