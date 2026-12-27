@@ -2,7 +2,7 @@
 """The Apps drawer icons (six, plus Guide since 19 Dec 1:52 PM), watchOS style (owner, 19 Dec 7:41 AM: "Let's try the watchOS variant";
 mockup https://claude.ai/artifact/4ZRAwzoxyuRCSu8yxdKwW9, project files
 firmware/mockups/drawer-icons-ios/). Round tiles, soft top-to-bottom gradient, white glyph with a light
-shadow, glass rim and top sheen. Pals is the PuffsBar Monster icon (mac/AppIcon.png; owner, 19 Dec 7:38 AM).
+shadow, glass rim and top sheen. Pals (Faces) is Pip, the same character as the Mac app's icon.
 Haptics went teal so two purples don't sit side by side.
 
 Sources: tools/drawer-icons/<name>.png, 400 x 400 RGBA, drawn once from SVG (generator in the project

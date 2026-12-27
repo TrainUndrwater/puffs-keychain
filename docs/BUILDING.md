@@ -25,15 +25,12 @@ keychain and the Mac all refuse the example value.
 
 ## Hi-fi characters
 
-Ready-made sheets for Tansy, Flurry and Juniper are in `avatar/sheets/`
-(re-render them from `avatar/characters.html` if you change the art). Copy
-them to the microSD card with:
+The faces aren't in this repository. Make your own sheet (the steps are in
+[the manual](GUIDE.md#making-your-own-pals)) and copy it to the microSD card:
 
 ```bash
 pip3 install pillow
-for c in tansy flurry juniper; do
-  python3 tools/sprites_to_sd.py avatar/sheets/$c.png /Volumes/<your SD card>   # add --rows 8 for 8-row sheets
-done
+python3 tools/sprites_to_sd.py myface.png /Volumes/<your SD card>   # add --rows 8 for 8-row sheets
 ```
 
 The keychain streams them from the card (milestone 1 and up) and falls back
@@ -44,7 +41,7 @@ card can stay in it:
 
 ```bash
 python3 tools/puffs_upload_pals.py              # every pal in ~/Puffs/sd-staging-v3
-python3 tools/puffs_upload_pals.py tansy        # just one
+python3 tools/puffs_upload_pals.py myface       # just one
 python3 tools/puffs_upload_pals.py --src <folder holding puffs/sprites/>
 ```
 
@@ -61,14 +58,9 @@ they use the address the bridge last saw the keychain at, which
 checks in. `--host <address>` overrides both. No address is hardcoded,
 because the router can hand out a new one at any time.
 
-**Frame count.** Each animation is a 2.6 second loop. The sheets in
-`avatar/sheets/` have 12 frames per loop, which plays at under 5 fps and looks
-choppy. For smooth motion, render the sheet again from `avatar/characters.html`
-with 48 frames (the default there now), 320 px, then convert it as above
-(about 115 MB per character). The card's single data line delivers about
-3.4 MB/s, which is around 16 frames a second at 320 px, so a 48-frame loop
-plays in about 2.9 seconds instead of 2.6. Choose the character with
-`CONFIG_PUFFS_SPRITE_SET` (tansy, flurry or juniper).
+**Frame count.** 12 frames in a 2.6 second loop looks choppy; use about 48.
+The card's single data line limits how fast frames can be read, so more
+frames or bigger ones can play slower than you drew them.
 
 ## Fonts
 

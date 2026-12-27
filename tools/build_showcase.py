@@ -27,8 +27,8 @@ IMG = DOCS / "guide-images"
 
 # screenshot name -> the drawn stand-in in docs/guide-images/
 SHOTS = {
-    "listening": "listening.jpg", "chat": "chat.jpg", "weather": None, "watching": "watch-card.jpg",
-    "apps": "apps.jpg", "settings": "settings.jpg", "home": "home.jpg", "draft": "draft-talk.jpg",
+    "listening": None, "chat": "chat.jpg", "weather": None, "watching": None,
+    "apps": None, "settings": "settings.jpg", "home": None, "draft": "draft-talk.jpg",
     "alerts": None, "memory": None, "jobs": None,
     "music-now": None, "music-speakers": None, "music-recent": None, "music-controls": None,
 }
@@ -56,11 +56,13 @@ PHOTO = {
     "speaker": IMG / "speaker.webp",     # PUI Audio's own product render (puiaudio.com)
 }
 # Product pictures of Puffs (owner 20 Dec): renders the owner made with ChatGPT, labelled as renders in the footer.
-RENDER = {k: IMG / "renders" / f"{k}.webp" for k in ("pocket", "characters", "size", "sonos")}
+RENDER = {k: IMG / "renders" / f"{k}.webp" for k in ("pocket", "size", "sonos")}
 
 
-def render(key, alt, cls="shot", lazy=True):
+def render(key, alt, cls="shot", lazy=True, moving=False):
     p = RENDER[key]
+    if moving and p.exists():
+        return f'<figure class="{cls}">{motion(key, src(p), alt)}</figure>'
     return f'<figure class="{cls}"><img src="{src(p)}" alt="{e(alt)}"{" " + LAZY if lazy else ""}></figure>' if p.exists() else ""
 
 
@@ -126,6 +128,31 @@ LAZY = 'loading="lazy" decoding="async"'
 def screen(img, alt, cls=""):
     """A round keychain screen."""
     return f'<div class="screen {cls}"><img src="{img}" alt="{e(alt)}" {LAZY}></div>' if img else ""
+
+
+def motion(name, poster, alt):
+    """A short silent loop (docs/guide-images/motion/). The still shows first, and stays if the visitor asked for
+    less motion or has no script. Nothing downloads until it's near the screen; it pauses when it isn't (SCRIPT)."""
+    return (f'<video class="mo" muted loop playsinline preload="none" poster="{poster}" aria-label="{e(alt)}">'
+            f'<source src="guide-images/motion/{name}.mp4" type="video/mp4"></video>')
+
+
+def screen_mo(name, img, alt):
+    return f'<div class="screen">{motion(name, img, alt)}</div>' if img else ""
+
+
+SCRIPT = """<script>
+(function () {
+  var v = [].slice.call(document.querySelectorAll('video.mo'));
+  if (!('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  function go(x) { var p = x.play(); if (p) p.catch(function () {}); }
+  var seen = new IntersectionObserver(function (es) { es.forEach(function (n) {
+    n.target.near = n.isIntersecting;
+    if (n.isIntersecting && !n.target.held) go(n.target); else n.target.pause();
+  }); }, { rootMargin: '150px 0px' });
+  v.forEach(function (x) { seen.observe(x); x.addEventListener('click', function () { x.held = !x.held; x.held ? x.pause() : go(x); }); });
+})();
+</script>"""
 
 
 def bubbles(rows):
@@ -249,9 +276,9 @@ def page(shots_dir) -> str:
                             for p in [Path(shots_dir or "/nonexistent") / f"{n}{ext}"] if p.exists()), "")
 
     software = "".join([
-        tile(screen(sharp("v2-listening"), "Listening"),
+        tile(screen_mo("just-ask", sharp("v2-listening"), "Pip the penguin listening"),
              "<b>Just ask.</b> Press the top button or tap the mic, and it answers out loud. With OpenAI, keep talking back and forth like a call."),
-        tile(screen(s("memory"), "Saved to memory") or
+        tile(screen_mo("memory", s("memory"), "A chat where Puffs is told to remember something") or
              bubbles([("me", "Remember I like my coffee black."), ("p", "Got it. Black, no fuss."), ("n", "Saved to memory")]),
              "<b>Learns as you use it.</b> Tell it once and it remembers."),
         tile(screen(sharp("v2-alerts"), "Notifications") or '<div class="badge">2</div>',
@@ -265,6 +292,10 @@ def page(shots_dir) -> str:
              "<b>Draws for you.</b> Ask for a picture. A card in Messages shows what you asked for until it’s ready, then it’s saved in Gallery, where moving drawings play."),
         tile(screen(s("notes"), "Voice notes: a list of saved notes"),
              "<b>Takes notes.</b> Record a thought or a whole meeting. Your Mac writes up a title, a summary and the to-dos."),
+        '<div class="tile faces"><div class="vis">' + "".join(
+            screen_mo(f"face-{k}", s(f"face-{k}"), a) for k, a in (("pip", "Pip the penguin"), ("juniper", "Juniper the hare"),
+                                                                 ("finn", "Finn the orca"), ("ollie", "Ollie the otter")))
+        + '</div><p><b>Pick your face.</b> Pip, Juniper, Finn and Ollie. The one you choose lives in front of the clock.</p></div>',
     ])
 
 
@@ -275,7 +306,7 @@ def page(shots_dir) -> str:
              "<b>Missed it? It waits for you.</b> A still sits with your notifications. Tap it to play the clip full screen."),
         tile(screen(s("cam-messages"), "A camera card in Messages"),
              "<b>Says what happened.</b> Your AI looks at the clip: a car pulling in, a UPS driver at the door. It never guesses who a person is."),
-        tile(screen(s("cam-told"), "Telling Puffs that was you"),
+        tile(screen_mo("cam-told", s("cam-told"), "Telling Puffs that was you"),
              "<b>Just tell it.</b> Say “that’s us” and it learns, so it won’t alert you next time. No wake-ups at night."),
     ])
     # Sonos (owner's review 20 Dec): one panel, Now playing, with the other three screens as lines of text
@@ -351,7 +382,7 @@ nav a.gh {{ opacity:1; color:var(--blue); }}
 .panel p {{ margin:0 0 18px; font-size:19px; line-height:1.42; color:var(--muted); }}
 .panel p b {{ color:var(--ink); }}
 .shot {{ margin:0 auto 20px; border-radius:28px; overflow:hidden; background:#e9e9ea; }}
-.shot img {{ display:block; width:100%; height:auto; }}
+.shot img, .shot video {{ display:block; width:100%; height:auto; }}
 .hero-shot {{ width:min(1080px, 100%); aspect-ratio:16/9; margin:34px auto 30px; animation:rise 1.4s .3s both cubic-bezier(.16,.8,.2,1); }}
 .hero-shot img {{ height:100%; object-fit:cover; object-position:50% 40%; }}
 figure.render {{ margin:0; }} figure.render img {{ width:100%; border-radius:20px; display:block; }}
@@ -399,8 +430,8 @@ figure.render {{ margin:0; }} figure.render img {{ width:100%; border-radius:20p
 .dark .dbtn a.o {{ border-color:#2997ff; color:#2997ff; }}
 .dbtn a.f {{ background:#0071e3; color:#fff; border:1px solid #0071e3; }}
 .dimg {{ flex:1; display:flex; align-items:flex-end; justify-content:center; margin-top:28px; overflow:hidden; }}
-.dimg figure, .dimg img {{ width:100%; margin:0; display:block; }}
-.light .dimg figure.render img, .light .dimg img {{ border-radius:0; aspect-ratio:4/3; object-fit:cover; object-position:50% 35%; border-radius:0 !important; }}
+.dimg figure, .dimg img, .dimg figure video {{ width:100%; margin:0; display:block; }}
+.light .dimg figure.render img, .light .dimg img, .light .dimg video {{ border-radius:0; aspect-ratio:4/3; object-fit:cover; object-position:50% 35%; border-radius:0 !important; }}
 .mac-mini {{ position:relative; align-items:flex-start; justify-content:flex-start; padding:8px 0 0 9%; }}
 .mac-mini .menu {{ position:relative; right:auto; top:auto; zoom:1.05; margin:0; flex:none; }}
 .light .dimg figure {{ border-radius:0 !important; overflow:hidden; }}
@@ -426,9 +457,13 @@ h2 {{ font-size:clamp(36px, 5.5vw, 56px); letter-spacing:-.03em; margin:0; line-
 .tile.wide p {{ font-size:19px; max-width:640px; }}
 @media (max-width: 900px) {{ .tile.wide {{ flex-direction:column; text-align:center; gap:16px; }} .tile.wide .vis {{ flex:none; }} }}
 .tile .screen {{ width:min(210px, 70%); }}
+.tile.faces {{ grid-column:span 2; }}
+.tile.faces .vis {{ gap:36px; }}
+.tile.faces .screen {{ width:auto; flex:1 1 0; max-width:170px; }}
+@media (max-width: 900px) {{ .tile.faces {{ grid-column:auto; }} .tile.faces .vis {{ display:grid; grid-template-columns:1fr 1fr; }} .tile.faces .screen {{ width:100%; margin:0 auto; }} }}
 .screen {{ position:relative; aspect-ratio:1; border-radius:50%; overflow:hidden; background:#000;
           box-shadow:0 0 0 8px #1c1c1e, 0 0 0 10px #3a3a3c, 0 18px 36px rgba(0,0,0,.25); }}
-.screen img {{ width:100%; height:100%; object-fit:cover; display:block; }}
+.screen img, .screen video {{ width:100%; height:100%; object-fit:cover; display:block; }}
 .drawn .chat {{ position:absolute; inset:18% 12% 16%; display:flex; flex-direction:column; justify-content:center; gap:5px;
                font-size:11px; line-height:1.25; text-align:left; }}
 .b {{ max-width:88%; padding:6px 10px; border-radius:14px; font-weight:600; }}
@@ -513,12 +548,12 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <div class="dtile light">
     <div class="dhead"><div><h1>Puffs</h1><p>AI that fits in your pocket.</p></div>
       <div class="dbtn"><a class="o" href="#start">Build your own</a><a class="f" href="#software">Learn more</a></div></div>
-    <div class="dimg">{render("pocket", "Puffs peeking out of a jeans pocket", "shot", lazy=False)}</div>
+    <div class="dimg">{render("pocket", "Puffs peeking out of a jeans pocket, with Juniper the hare on its screen", moving=True)}</div>
   </div>
   <div class="dtile dark">
     <div class="dhead"><div><h2>Puffs for Mac</h2><p>The base station.</p></div>
       <div class="dbtn"><a class="o" href="#start">Set it up</a><a class="f" href="https://github.com/TrainUndrwater/puffs-keychain#puffs-for-mac">Learn more</a></div></div>
-    <div class="dimg mac-mini">{mac_menu()}<div class="kc">{screen(s("zombie-home"), "Puffs home screen with the Zombie face")}</div></div>
+    <div class="dimg mac-mini">{mac_menu()}<div class="kc">{screen_mo("mac-home", s("mac-home"), "Ollie the otter on Puffs")}</div></div>
   </div>
 </div>
   <p class="sub">Ask a question. See what’s happening at home. Talk to your own agent, powered by Anthropic or OpenAI models through your Mac.</p>
@@ -564,7 +599,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <p class="eyebrow">Device</p>
   <h2>Small. Round.<br>Full of life.</h2>
   <p class="lede">Three off-the-shelf parts, about $85.</p>
-  {render("size", "Puffs next to a quarter and an AirPods case")}
+  {render("size", "Puffs next to a quarter and an AirPods case, with Finn the orca on its screen", moving=True)}
   <div class="grid nums">{device_tiles}</div>
   <div class="parts">{part_cards}</div>
   <p class="setup-note">Optional upgrades: the {upgrade_line}.</p>
@@ -583,6 +618,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 </div></section>
 
 <footer><div class="w">Product pictures of Puffs are renders. Puffs is a personal project, not a product, and isn’t affiliated with or endorsed by Sonos, Apple, Spotify or Google. Google, Nest and Google Home are trademarks of Google LLC. Claude is made by Anthropic. GPT is made by OpenAI. The ESP32-S3 board is made by Waveshare. Cover art in the Music pictures: public-domain paintings from The Met’s Open Access collection. The camera pictures are a real frame from the author’s own Nest camera.</div></footer>
+{SCRIPT}
 </body>
 </html>
 '''

@@ -29,18 +29,11 @@ pal answers out loud.
 
 # Using it: your pal day to day
 
-## The pals and their moods
+## The faces
 
-Every pal has the same moods. These pictures are the older Tansy sheet in
-`avatar/sheets/` (Tansy is retired from the picker now).
-
-| Pose | | When you see it |
-|---|---|---|
-| Idle | ![Idle](guide-images/tansy-idle.webp) | Nothing's happening. It breathes and blinks. |
-| Listening | ![Listening](guide-images/tansy-listening.webp) | The mic is open: you pressed the top button or tapped the mic, or it's waiting for a follow-up. |
-| Thinking | ![Thinking](guide-images/tansy-working.webp) | Working on its laptop while the Mac and Claude find the answer. |
-| Sleep | ![Sleep](guide-images/tansy-sleep.webp) | Resting after a minute of nothing, with Z's drifting up. |
-| Wake | ![Wake](guide-images/tansy-wake.webp) | Just woke up: it shakes off the Z's and waves. |
+A face is a character that lives on home, standing in front of the clock:
+Pip the penguin, Juniper the hare, Finn the orca and Ollie the otter. Each
+one plays a single loop. Pick yours in Faces.
 
 ## Buttons and gestures
 
@@ -66,7 +59,7 @@ talks and the **side button** rests.
 
 ## Home
 
-![Home](guide-images/home.jpg)
+![Home](guide-images/shots/home-face.webp)
 
 * **Your pal, or a clock:** Settings, Appearance, Home screen picks Pals (your
   pal on black) or Watch (a Watch-style clock face).
@@ -83,7 +76,7 @@ talks and the **side button** rests.
 
 ## The app drawer
 
-![The app drawer](guide-images/apps.jpg)
+![The app drawer](guide-images/shots/apps.webp)
 
 * **Swipe up on home:** The apps: Chat, Pals, Sonos, Haptics, Settings,
   Cameras and Guide. Scroll for the third row.
@@ -185,7 +178,7 @@ See [Settings](#settings) below.
 
 ## Notifications
 
-![A notification card](guide-images/watch-card.jpg) ![Changing a draft](guide-images/draft-talk.jpg)
+![Notifications](guide-images/shots/v2-alerts.webp) ![Changing a draft](guide-images/draft-talk.jpg)
 
 * **Open them:** Pull down on home. The list comes down with your finger.
   Push it back up to close it.
@@ -223,7 +216,7 @@ See [Settings](#settings) below.
 
 ## Talking to your pal
 
-![Listening](guide-images/listening.jpg) ![Thinking](guide-images/thinking.jpg) ![Speaking](guide-images/speaking.jpg)
+![Listening](guide-images/shots/v2-listening.webp)
 
 * **Press the top button and talk:** Two rising notes, and the pal leans in
   to listen. On home you can tap the mic instead.
@@ -239,8 +232,7 @@ See [Settings](#settings) below.
     anything yet, that cancels instead.
   * If you never start talking, it gives up after 15 seconds.
   * Two falling notes mean it has stopped listening.
-* **Thinking:** The pal works on its laptop while the Mac and Claude find
-  the answer.
+* **Thinking:** The Mac and Claude find the answer.
 * **The answer:** Puffs says it out loud, and the words appear in Messages
   as they're spoken.
 * **Follow-ups:** After each answer the rising chime plays, then it listens

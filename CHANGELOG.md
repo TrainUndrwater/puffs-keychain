@@ -2,6 +2,13 @@
 
 Each GitHub release in plain words, newest first. The test build on the keychain is always ahead of this list; see the branch diagram for what's coming next.
 
+## 27 Dec 2026: Puffs has its own characters
+
+- **Four characters:** Pip the penguin, Juniper the hare, Finn the orca and Ollie the otter replace the older ones in every picture. Pip is the icon of the Faces app and the Mac app.
+- **The guide moves:** the characters play on its screens, and two chats arrive message by message. Clips pause off screen, and stay still if your device asks for less motion.
+- **Cleaned up:** the older character art, its generator and old mockups are out of the repository.
+- **Art license:** the code is still MIT. The characters are all rights reserved (ART-LICENSE.md).
+
 ## 26 Dec 2026 (v2026.12.26): voice notes, Tell Puffs, Sonos rooms and volume, steadier calls and memory
 
 - **Voice notes:** a new Notes app in the drawer records an idea, a list or a whole meeting, or say "take a note" in a call. The recording stays on Puffs' card until your Mac has it; if the Mac is asleep, Puffs tells it a note is waiting as soon as it answers again. The Mac turns it into text, writes a title, summary and to-dos, and sends the page back to Puffs, where you can tick the to-dos off (they're ticked on the Mac too). Ask about your notes in chat any time. A long meeting dims the screen to a big clock, and a touch lights it again.

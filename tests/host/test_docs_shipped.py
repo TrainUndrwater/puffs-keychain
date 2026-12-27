@@ -39,7 +39,7 @@ class DocsMatchShipped(unittest.TestCase):
         self.assertIn("  5) cfg=shipped ;;", (ROOT / "firmware" / "flash.sh").read_text())
 
     def test_guide_md_is_not_overwritten(self):
-        self.assertNotIn('(DOCS / "GUIDE.md").write_text', (ROOT / "tools" / "build_guide.py").read_text())
+        self.assertFalse((ROOT / "tools" / "build_guide.py").exists())   # hand-written since 20 Dec; the old generator is gone
 
 
 if __name__ == "__main__":

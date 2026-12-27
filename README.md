@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/guide-images/readme-hero.png" width="320" alt="Puffs: a round screen with a face waving and the purple listening arc"></p>
+<p align="center"><img src="docs/guide-images/readme-hero.webp" width="320" alt="Puffs: a round screen with Pip the penguin moving in front of the clock"></p>
 
 <h1 align="center">Puffs</h1>
 <p align="center"><b>AI that fits in your pocket.</b><br>
@@ -126,8 +126,9 @@ Voice notes for an idea, a list or a whole meeting.
 
 ### Faces
 
-<p align="center"><img src="docs/guide-images/pals.jpg" width="300" alt="The Faces picker"></p>
+<p align="center"><img src="docs/guide-images/readme-faces.webp" width="760" alt="Four Puffs screens: Pip the penguin, Juniper the hare, Finn the orca and Ollie the otter, each moving in front of the clock"></p>
 
+* **Four characters:** Pip the penguin, Juniper the hare, Finn the orca and Ollie the otter. The one you pick stands in front of the clock on home. Their face files aren't in this repository.
 * **Tap to pick:** Each face plays its own loop on home.
 * **Make your own:** The steps are in [BUILDING.md](docs/BUILDING.md).
 
@@ -157,7 +158,7 @@ Puffs works with Google Nest cameras through Google Home. When one sees somethin
 
 ### Notifications
 
-<p align="center"><img src="docs/guide-images/watch-card.jpg" width="300" alt="A notification card on Puffs"></p>
+<p align="center"><img src="docs/guide-images/shots/v2-alerts.webp" width="300" alt="Notifications on Puffs"></p>
 
 * **What needs your attention:** Important emails, invites, to-dos and camera events, newest on top. The pill at the top of home shows how many are waiting. Pull down anywhere on home to open them, and push the list back up to close it.
 * **Act with a tap:** Accept or decline an invite. Open an email draft and change it by voice.
@@ -328,7 +329,7 @@ The [full manual](docs/GUIDE.md) covers every screen, setting and gesture, and f
 | Battery | 850 mAh LiPo, USB-C charging at 400 mA, stops at 4.1 V. About 10 hours resting (measured) |
 | AI | Mac + Anthropic (Claude, through the Mac bridge) or OpenAI (GPT, live): one switch |
 | Speech to text | whisper.cpp, on your Mac (OpenAI during an OpenAI call) |
-| License | MIT |
+| License | MIT for the code. The characters are all rights reserved ([ART-LICENSE.md](ART-LICENSE.md)) |
 
 ## Experimental: not in the shipped build
 
@@ -377,7 +378,7 @@ What changed in each release, in plain words: [CHANGELOG.md](CHANGELOG.md) and t
 * **Cover art in the Sonos pictures:** public-domain paintings from The Metropolitan Museum of Art's Open Access collection (CC0): Hokusai, Van Gogh and Monet.
 * **Product photos:** the board photos are Waveshare's and the battery photo is from its Amazon listing; they'll be taken down on request.
 
-Puffs itself is MIT licensed (see [LICENSE](LICENSE)). The fonts keep their
+Puffs itself is MIT licensed (see [LICENSE](LICENSE)). The characters are not: see [ART-LICENSE.md](ART-LICENSE.md). The fonts keep their
 own licence.
 
 Puffs is a personal project, not a product, and isn't affiliated with or endorsed by Sonos, Apple, Spotify or Google. Google, Nest and Google Home are trademarks of Google LLC. Claude is made by Anthropic. GPT is made by OpenAI. The ESP32-S3 board is made by Waveshare.

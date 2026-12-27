@@ -18,7 +18,7 @@ BIN="$(swift build -c release --show-bin-path)/PuffsBar"
 pkill -x PuffsBar 2>/dev/null || true   # the bridge keeps running; the new app picks it up
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/PuffsBar"
-# The app icon: the Monster pal (owner, 18 Dec 10:44 AM: fine in the repo, personal project)
+# The app icon: Pip the penguin, the owner's own character (art: ART-LICENSE.md)
 ICON_PNG="$HERE/AppIcon.png"
 SET="$(mktemp -d)/AppIcon.iconset"; mkdir -p "$SET"
 for s in 16 32 128 256 512; do
