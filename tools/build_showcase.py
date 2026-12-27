@@ -263,15 +263,10 @@ def page(shots_dir) -> str:
              "<b>Answers right in Messages.</b> Research, summaries and plans come back in the same chat. Scroll up to read it all."),
         tile(screen(s("gallery-grid"), "The Gallery: a grid of drawings Puffs made"),
              "<b>Draws for you.</b> Ask for a picture. A card in Messages shows what you asked for until it’s ready, then it’s saved in Gallery, where moving drawings play."),
+        tile(screen(s("notes"), "Voice notes: a list of saved notes"),
+             "<b>Takes notes.</b> Record a thought or a whole meeting. Your Mac writes up a title, a summary and the to-dos."),
     ])
 
-    # Voice notes: number tiles, no screenshot (a real note can't be shown, and the screen can't be recorded remotely)
-    notes = "".join([
-        tile(big("4 hrs", "a note"), "<b>Record anything.</b> Tap Notes or just ask. A thought, a list or a whole meeting."),
-        tile(big("Home", "still recording"), "<b>Keeps recording.</b> Pull down to use the rest of Puffs, or rest the screen: a big clock shows how long it’s been."),
-        tile(big("Mac", "writes it up"), "<b>Written up for you.</b> A title, a short summary and the to-dos, saved as Markdown on your Mac."),
-        tile(big("✓", "to-dos"), "<b>Tick them off.</b> On Puffs or on your Mac. Play a note back, or ask about it in chat."),
-    ])
 
     cameras = "".join([
         tile(screen(s("cam-wake"), "A Nest camera alert, full screen"),
@@ -390,6 +385,28 @@ figure.render {{ margin:0; }} figure.render img {{ width:100%; border-radius:20p
 @media (prefers-reduced-motion: reduce) {{ *, *::before, *::after {{ animation:none !important; }} html {{ scroll-behavior:auto; }} .glass img:first-child {{ opacity:1; }} }}
 .pills {{ display:flex; gap:8px; flex-wrap:wrap; justify-content:center; animation:up 1s 1.7s both; }}
 .pills a {{ font-size:15px; border-radius:999px; padding:10px 18px; background:var(--soft); color:var(--ink); text-decoration:none; }}
+.duo {{ background:#fff; padding:22px 0 56px; text-align:left; }}
+.duo .w2 {{ max-width:1400px; margin:0 auto; padding:0 22px; display:grid; grid-template-columns:1fr 1fr; gap:22px; }}
+.dtile {{ border-radius:28px; overflow:hidden; display:flex; flex-direction:column; min-height:600px; animation:up 1s .1s both cubic-bezier(.2,.7,.2,1); }}
+.dtile.light {{ background:#f5f5f7; color:var(--ink); }}
+.dtile.dark {{ background:#000; color:#f5f5f7; animation-delay:.2s; }}
+.dhead {{ display:flex; justify-content:space-between; align-items:flex-start; gap:16px; padding:44px 40px 0; }}
+.dhead h1, .dhead h2 {{ font-size:clamp(36px, 3.6vw, 56px); white-space:nowrap; letter-spacing:-.03em; line-height:1.02; margin:0; font-weight:600; }}
+.dhead p {{ font-size:clamp(19px, 2vw, 26px); margin:10px 0 0; }}
+.dbtn {{ display:flex; gap:12px; flex-wrap:nowrap; justify-content:flex-end; padding-top:6px; }}
+.dbtn a {{ font-size:15px; border-radius:999px; padding:9px 18px; text-decoration:none; white-space:nowrap; }}
+.dbtn a.o {{ border:1px solid #0071e3; color:#0071e3; }}
+.dark .dbtn a.o {{ border-color:#2997ff; color:#2997ff; }}
+.dbtn a.f {{ background:#0071e3; color:#fff; border:1px solid #0071e3; }}
+.dimg {{ flex:1; display:flex; align-items:flex-end; justify-content:center; margin-top:28px; overflow:hidden; }}
+.dimg figure, .dimg img {{ width:100%; margin:0; display:block; }}
+.light .dimg figure.render img, .light .dimg img {{ border-radius:0; aspect-ratio:4/3; object-fit:cover; object-position:50% 35%; border-radius:0 !important; }}
+.mac-mini {{ position:relative; align-items:flex-start; justify-content:flex-start; padding:8px 0 0 9%; }}
+.mac-mini .menu {{ position:relative; right:auto; top:auto; zoom:1.05; margin:0; flex:none; }}
+.light .dimg figure {{ border-radius:0 !important; overflow:hidden; }}
+.mac-mini .kc {{ position:absolute; left:auto; top:auto; right:5%; bottom:-50px; width:min(250px, 36%); }}
+.duo .sub {{ text-align:center; font-size:21px; color:var(--muted); max-width:640px; margin:40px auto 0; line-height:1.42; padding:0 24px; }}
+@media (max-width: 900px) {{ .duo .w2 {{ grid-template-columns:1fr; }} .dtile {{ min-height:520px; }} .dhead {{ flex-direction:column; padding:34px 28px 0; }} .dbtn {{ justify-content:flex-start; }} }}
 section {{ padding:72px 0; }}
 section + section {{ border-top:1px solid var(--line); }}
 .eyebrow {{ color:#bf4800; font-weight:600; font-size:17px; margin:0 0 8px; }}
@@ -404,6 +421,10 @@ h2 {{ font-size:clamp(36px, 5.5vw, 56px); letter-spacing:-.03em; margin:0; line-
 .tile .vis {{ flex:1; display:flex; align-items:center; justify-content:center; margin-bottom:24px; }}
 .tile p {{ margin:0; font-size:17px; line-height:1.42; color:var(--muted); }}
 .tile p b {{ color:var(--ink); }}
+.tile.wide {{ grid-column:1 / -1; flex-direction:row; align-items:center; gap:40px; min-height:0; padding:40px 48px; text-align:left; }}
+.tile.wide .vis {{ flex:0 0 220px; margin:0; }}
+.tile.wide p {{ font-size:19px; max-width:640px; }}
+@media (max-width: 900px) {{ .tile.wide {{ flex-direction:column; text-align:center; gap:16px; }} .tile.wide .vis {{ flex:none; }} }}
 .tile .screen {{ width:min(210px, 70%); }}
 .screen {{ position:relative; aspect-ratio:1; border-radius:50%; overflow:hidden; background:#000;
           box-shadow:0 0 0 8px #1c1c1e, 0 0 0 10px #3a3a3c, 0 18px 36px rgba(0,0,0,.25); }}
@@ -486,14 +507,21 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 {MAC_CSS}</style>
 </head>
 <body>
-<nav><div class="w"><b>Puffs</b><div class="links"><a href="#software">Software</a><a href="#notes">Notes</a><a href="#ai">Anthropic or OpenAI</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#start">Build</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
+<nav><div class="w"><b>Puffs</b><div class="links"><a href="#software">Software</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#ai">Any model</a><a href="#device">Device</a><a href="#start">Build</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
 
-<header class="hero">
-  <h1>Puffs</h1>
-  <p>AI that fits in your pocket.</p>
-  {render("pocket", "Puffs peeking out of a jeans pocket", "shot hero-shot", lazy=False)}
+<header class="duo"><div class="w2">
+  <div class="dtile light">
+    <div class="dhead"><div><h1>Puffs</h1><p>AI that fits in your pocket.</p></div>
+      <div class="dbtn"><a class="o" href="#start">Build your own</a><a class="f" href="#software">Learn more</a></div></div>
+    <div class="dimg">{render("pocket", "Puffs peeking out of a jeans pocket", "shot", lazy=False)}</div>
+  </div>
+  <div class="dtile dark">
+    <div class="dhead"><div><h2>Puffs for Mac</h2><p>The base station.</p></div>
+      <div class="dbtn"><a class="o" href="#start">Set it up</a><a class="f" href="https://github.com/TrainUndrwater/puffs-keychain#puffs-for-mac">Learn more</a></div></div>
+    <div class="dimg mac-mini">{mac_menu()}<div class="kc">{screen(s("zombie-home"), "Puffs home screen with the Zombie face")}</div></div>
+  </div>
+</div>
   <p class="sub">Ask a question. See what’s happening at home. Talk to your own agent, powered by Anthropic or OpenAI models through your Mac.</p>
-  <div class="pills"><a href="#software">Software</a><a href="#notes">Notes</a><a href="#ai">Anthropic or OpenAI</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#start">Build your own</a><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub ›</a></div>
 </header>
 
 <section id="software"><div class="w">
@@ -501,27 +529,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <h2>Your own agent.<br>More personal. More helpful.</h2>
   <p class="lede">Ask about your plans, make a list or check what needs your attention. Puffs remembers what matters to you.</p>
   <div class="grid">{software}</div>
-</div></section>
-
-<section id="notes"><div class="w">
-  <p class="eyebrow">Notes</p>
-  <h2>Voice notes.<br>Say it once. Find it later.</h2>
-  <p class="lede">Record a thought or a whole meeting. Your Mac turns it into a title, a summary and the to-dos.</p>
-  <div class="grid cams nums">{notes}</div>
-  <p class="setup-note">The recording becomes text on your Mac, and only that text goes to Anthropic (Claude) to write it up, whichever provider you picked. Ask about a note while OpenAI is on, and that note’s text goes to OpenAI.</p>
-</div></section>
-
-<section id="ai"><div class="w">
-  <p class="eyebrow">Anthropic or OpenAI</p>
-  <h2>Two ways to talk.</h2>
-  <p class="lede">Choose Anthropic or OpenAI with one switch. Your choice also powers Puffs’ other features: sorting mail, watching for what needs you, and describing camera clips.</p>
-  <div class="grid two">
-    <div class="tile ai"><div class="vis"><div class="big"><b>Mac + Anthropic</b><span>on your Mac</span></div></div>
-      <p><b>Press to talk.</b> Your Mac turns your voice into text and speaks the answer, so conversation audio stays on your Mac.</p></div>
-    <div class="tile ai"><div class="vis"><div class="big"><b>OpenAI</b><span>live voice</span></div></div>
-      <p><b>Talk like a phone call.</b> Start a call and keep talking naturally. Puffs sends live audio directly to OpenAI, so you can ask follow-ups or interrupt without pressing send. Your words show up as you say them. Choose Marin, Gleam or Meridian.</p></div>
-  </div>
-  <p class="setup-note">Your keys and notes stay on your Mac. In Mac + Anthropic mode, speech is turned into text and spoken replies are made on your Mac. In OpenAI mode, live call audio streams directly to OpenAI. When a feature needs information, relevant conversation, notes or camera pictures may be sent to the provider you picked. Set estimated spending limits on your Mac.</p>
+  <p class="setup-note">Notes: the recording becomes text on your Mac, and only that text goes to Anthropic (Claude) to write it up, whichever provider you picked. Ask about a note while OpenAI is on, and that note’s text goes to OpenAI.</p>
 </div></section>
 
 <section id="cameras"><div class="w">
@@ -539,6 +547,19 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   {music}
 </div></section>
 
+<section id="ai"><div class="w">
+  <p class="eyebrow">Any model</p>
+  <h2>Not tied to one AI.<br>Pick the model. Keep your Puffs.</h2>
+  <p class="lede">Puffs works with Anthropic or OpenAI, and you switch with one tap on your Mac. The model you pick powers everything: answers, sorting mail, watching for what needs you and describing camera clips.</p>
+  <div class="grid two">
+    <div class="tile ai"><div class="vis"><div class="big"><b>Mac + Anthropic</b><span>on your Mac</span></div></div>
+      <p><b>Press to talk.</b> Your Mac turns your voice into text and speaks the answer, so conversation audio stays on your Mac.</p></div>
+    <div class="tile ai"><div class="vis"><div class="big"><b>OpenAI</b><span>live voice</span></div></div>
+      <p><b>Talk like a phone call.</b> Start a call and keep talking naturally. Puffs sends live audio directly to OpenAI, so you can ask follow-ups or interrupt without pressing send. Your words show up as you say them. Choose Marin, Gleam or Meridian.</p></div>
+  </div>
+  <p class="setup-note">Your keys and notes stay on your Mac. In Mac + Anthropic mode, speech is turned into text and spoken replies are made on your Mac. In OpenAI mode, live call audio streams directly to OpenAI. When a feature needs information, relevant conversation, notes or camera pictures may be sent to the provider you picked. Set estimated spending limits on your Mac.</p>
+</div></section>
+
 <section id="device"><div class="w">
   <p class="eyebrow">Device</p>
   <h2>Small. Round.<br>Full of life.</h2>
@@ -548,16 +569,6 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <div class="parts">{part_cards}</div>
   <p class="setup-note">Optional upgrades: the {upgrade_line}.</p>
 </div></section>
-
-<section id="mac" class="mac">
-  <p class="eyebrow">Puffs for Mac</p>
-  <h2>Your Mac<br>is home.</h2>
-  <p class="lede">Your keys, notes, mail and memory live on your Mac. A small menu bar app keeps it running and connects Puffs to the assistant you choose.</p>
-  <div class="desk"><div class="bar"><span>Wi-Fi</span><span class="pf">Puffs</span><span>Fri 4:15 PM</span></div>{mac_menu()}<div class="kc">{screen(s("zombie-home"), "Puffs home screen with the Zombie face")}</div></div>
-  <div class="macfacts"><p><b>A dot that tells you.</b> Green when it’s answering, orange while it starts, red if it’s stuck, grey when you stopped it.</p>
-  <p><b>Anthropic or OpenAI, one tap.</b> Pick what Puffs runs on, and turn cameras, mail watching, Sonos and away access on or off. Pause cameras for an hour without a restart.</p>
-  <p><b>Starts with your Mac.</b> It runs the bridge at login and keeps it running. Stop means stopped until you press Start.</p></div>
-</section>
 
 <section id="start" class="build"><div class="w">
   <p class="eyebrow">Build your own</p>
