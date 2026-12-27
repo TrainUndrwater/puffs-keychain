@@ -1,4 +1,4 @@
-# Puffs tests
+# The puck tests
 
 How changes are made, and the gate before every flash: [docs/MAINTENANCE.md](../docs/MAINTENANCE.md).
 
@@ -42,7 +42,7 @@ fixed:
   the error cue, never stuck dots
 - replies that list things show bullet points, and "Looking that up." is
   heard but not shown
-- pressing BOOT while Puffs talks interrupts it
+- pressing BOOT while the puck talks interrupts it
 - Silent (once called Incognito) plays no chimes and no voice
 - the volume can't go below 10 %
 - new turns are added below the old ones

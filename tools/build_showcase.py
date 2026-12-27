@@ -56,7 +56,7 @@ PHOTO = {
     "speaker": IMG / "speaker.webp",     # PUI Audio's own product render (puiaudio.com)
 }
 # Product pictures of Puffs (owner 20 Dec): renders the owner made with ChatGPT, labelled as renders in the footer.
-RENDER = {k: IMG / "renders" / f"{k}.webp" for k in ("pocket", "size", "sonos")}
+RENDER = {k: IMG / "renders" / f"{k}.webp" for k in ("pocket", "size-top", "back", "sonos")}
 
 
 def render(key, alt, cls="shot", lazy=True, moving=False):
@@ -197,15 +197,15 @@ def mac_row(k, title, sub, on=True, extra=""):
 
 
 def mac_menu():
-    return ('<div class="menu" aria-label="The Puffs menu bar app"><div class="mh"><div class="paw">🐾</div><div><b>Puffs bridge</b>'
+    return ('<div class="menu" aria-label="The menu bar app"><div class="mh"><div class="paw">🐾</div><div><b>The bridge</b>'
             '<span>Running since 6:42 AM · answering</span></div></div>'
-            '<div class="mk">Puffs: seen 12 s ago · battery 78%</div><div class="mb"><i>Stop</i><i class="p">Restart</i></div>'
+            '<div class="mk">The puck: seen 12 s ago · battery 78%</div><div class="mb"><i>Stop</i><i class="p">Restart</i></div>'
             '<div class="mg">RUNS ON</div><div class="seg"><i class="on">Mac + Anthropic</i><i>OpenAI</i></div>'
             '<div class="mg">FEATURES</div><div class="mbox">'
             + mac_row("cam", "Camera alerts", "4 cameras · last alert 4:12 PM", True, '<span class="chip">Pause 1 h</span>')
             + mac_row("mail", "Watching mail &amp; to-dos", "Every 15 min · drafts only")
             + mac_row("music", "Music (Sonos)", "7 rooms")
-            + mac_row("away", "Away access", "Reach Puffs off home Wi-Fi", False)
+            + mac_row("away", "Away access", "Reach the puck off home Wi-Fi", False)
             + '</div><div class="mg">VOICE</div><div class="mbox">'
             + mac_row("voice", "Kokoro", "Chatterbox loaded · 3.1 GB", None, '<span class="chip">Free memory</span>')
             + '</div><div class="mf"><span>Open log</span><span>Open settings file</span><span>Quit</span></div></div>')
@@ -254,6 +254,11 @@ MAC_CSS = """
 .macfacts p { margin:0; color:#a1a1a6; font-size:17px; line-height:1.42; } .macfacts b { color:#f5f5f7; }
 @media (max-width:820px) { .parts.even { grid-template-columns:1fr; } .desk { height:640px; } .menu { position:relative; right:auto; top:auto; margin:24px auto 0; width:auto; max-width:330px; zoom:1; } .desk { height:auto; padding:0 16px 24px; } .desk .bar { margin:0 -16px; } .kc { display:none; }
   .macfacts { grid-template-columns:1fr; } }
+.macbox { min-height:0; margin-top:0; }
+.macbox .dimg.mac-mini { align-items:center; justify-content:space-evenly; padding:48px 40px; margin:0; }
+.macbox .mac-mini .menu { width:400px; }
+.macbox .mac-mini .kc { position:static; width:300px; flex:none; }
+@media (max-width:900px) { .macbox .dimg.mac-mini { padding:22px 16px; } .macbox .mac-mini .menu { flex:1; width:auto; min-width:0; max-width:400px; zoom:1; } .macbox .mac-mini .kc { display:none; } }
 .mac + section { border-top:0; }
 .parts.even { grid-template-columns:1fr 1fr; }
 .upg { margin:44px 0 16px; }
@@ -276,22 +281,22 @@ def page(shots_dir) -> str:
                             for p in [Path(shots_dir or "/nonexistent") / f"{n}{ext}"] if p.exists()), "")
 
     software = "".join([
+        tile(screen(s("gallery-grid"), "The Gallery: a grid of drawings the puck made"),
+             "<b>Draws for you.</b> Ask for a picture. A card in Messages shows what you asked for until it’s ready, then it’s saved in Gallery, where moving drawings play."),
         tile(screen_mo("just-ask", sharp("v2-listening"), "Pip the penguin listening"),
              "<b>Just ask.</b> Press the top button or tap the mic, and it answers out loud. With OpenAI, keep talking back and forth like a call."),
-        tile(screen_mo("memory", s("memory"), "A chat where Puffs is told to remember something") or
+        tile(screen_mo("memory", s("memory"), "A chat where the puck is told to remember something") or
              bubbles([("me", "Remember I like my coffee black."), ("p", "Got it. Black, no fuss."), ("n", "Saved to memory")]),
              "<b>Learns as you use it.</b> Tell it once and it remembers."),
         tile(screen(sharp("v2-alerts"), "Notifications") or '<div class="badge">2</div>',
              "<b>Tells you what needs your attention.</b> Important emails, invites &amp; to-dos. Pull down from the top to see them. "
              "Accept or decline an invite with a tap."),
-        tile(screen(s("draft"), "An email draft"),
-             "<b>Writes your emails.</b> In your style, saved as a draft. Edit it by voice right on Puffs, then send it yourself."),
-        tile(screen(sharp("v2-messages"), "Messages"),
-             "<b>Answers right in Messages.</b> Research, summaries and plans come back in the same chat. Scroll up to read it all."),
-        tile(screen(s("gallery-grid"), "The Gallery: a grid of drawings Puffs made"),
-             "<b>Draws for you.</b> Ask for a picture. A card in Messages shows what you asked for until it’s ready, then it’s saved in Gallery, where moving drawings play."),
         tile(screen(s("notes"), "Voice notes: a list of saved notes"),
              "<b>Takes notes.</b> Record a thought or a whole meeting. Your Mac writes up a title, a summary and the to-dos."),
+        tile(screen(sharp("v2-messages"), "Messages"),
+             "<b>Answers right in Messages.</b> Research, summaries and plans come back in the same chat. Scroll up to read it all."),
+        tile(screen(s("draft"), "An email draft"),
+             "<b>Writes your emails.</b> In your style, saved as a draft. Edit it by voice right on the puck, then send it yourself."),
         '<div class="tile faces"><div class="vis">' + "".join(
             screen_mo(f"face-{k}", s(f"face-{k}"), a) for k, a in (("pip", "Pip the penguin"), ("juniper", "Juniper the hare"),
                                                                  ("finn", "Finn the orca"), ("ollie", "Ollie the otter")))
@@ -305,14 +310,14 @@ def page(shots_dir) -> str:
         tile(screen(s("cam-card"), "Notifications with a camera alert"),
              "<b>Missed it? It waits for you.</b> A still sits with your notifications. Tap it to play the clip full screen."),
         tile(screen(s("cam-messages"), "A camera card in Messages"),
-             "<b>Says what happened.</b> Your AI looks at the clip: a car pulling in, a UPS driver at the door. It never guesses who a person is."),
-        tile(screen_mo("cam-told", s("cam-told"), "Telling Puffs that was you"),
+             "<b>Says what happened.</b> You get one line on it: a car pulling in, a UPS driver at the door. It never guesses who a person is."),
+        tile(screen_mo("cam-told", s("cam-told"), "Telling the puck that was you"),
              "<b>Just tell it.</b> Say “that’s us” and it learns, so it won’t alert you next time. No wake-ups at night."),
     ])
     # Sonos (owner's review 20 Dec): one panel, Now playing, with the other three screens as lines of text
-    music = (f'<div class="panel"><div class="pv">{render("sonos", "Puffs playing music", "render")}</div><div class="pt">'
-             '<p><b>Now playing.</b> When music is on, raise Puffs to see the song and its cover.</p>'
-             '<p><b>Every room, any group.</b> Tap the room name on Now playing to pick which room or group Puffs controls. Grouped, each speaker shows its own volume.</p>'
+    music = (f'<div class="panel"><div class="pv">{render("sonos", "The puck playing music", "render")}</div><div class="pt">'
+             '<p><b>Now playing.</b> When music is on, raise the puck to see the song and its cover.</p>'
+             '<p><b>Every room, any group.</b> Tap the room name on Now playing to pick which room or group the puck controls. Grouped, each speaker shows its own volume.</p>'
              '<p><b>Volume ring.</b> Drag around the edge to set the volume, or press the two buttons while Sonos is open.</p>'
              '<p><b>Recently played.</b> Tap to start it again on the same speakers. Apple Music &amp; Spotify, side by side.</p>'
              '<p><b>Or just ask.</b> “Play Debussy in the kitchen.”</p></div></div>')
@@ -337,11 +342,11 @@ def page(shots_dir) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Puffs</title>
-<meta name="description" content="AI that fits in your pocket. Build it yourself from three off-the-shelf parts. Private, open source.">
+<title>Meet the puck</title>
+<meta name="description" content="The remote that talks back. Music, cameras and drawings from one small round screen. Build it yourself; it’s open source.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Puffs">
-<meta property="og:description" content="AI that fits in your pocket. Build it yourself from three off-the-shelf parts. Private, open source.">
+<meta property="og:title" content="Meet the puck.">
+<meta property="og:description" content="The remote that talks back. Music, cameras and drawings from one small round screen. Build it yourself; it’s open source.">
 <meta property="og:url" content="https://trainundrwater.github.io/puffs-keychain/guide.html">
 <meta property="og:image" content="https://trainundrwater.github.io/puffs-keychain/guide-images/og-card.png">
 <meta property="og:image:width" content="1200">
@@ -367,6 +372,8 @@ nav .links {{ display:flex; gap:26px; margin-left:auto; }}
 nav a {{ color:var(--ink); text-decoration:none; opacity:.8; white-space:nowrap; }}
 nav a.gh {{ opacity:1; color:var(--blue); }}
 .pills a.gh {{ background:var(--ink); color:#fff; }}
+.grid.two.pics {{ margin-bottom:20px; }}
+.pics .shot {{ margin:0; }}
 .grid.two {{ grid-template-columns:1fr 1fr; }}
 .tile.ai {{ min-height:0; padding:40px 36px 34px; }}
 .tile.ai .big b {{ font-size:clamp(40px, 5vw, 56px); }}
@@ -419,6 +426,9 @@ figure.render {{ margin:0; }} figure.render img {{ width:100%; border-radius:20p
 .duo {{ background:#fff; padding:22px 0 56px; text-align:left; }}
 .duo .w2 {{ max-width:1400px; margin:0 auto; padding:0 22px; display:grid; grid-template-columns:1fr 1fr; gap:22px; }}
 .dtile {{ border-radius:28px; overflow:hidden; display:flex; flex-direction:column; min-height:600px; animation:up 1s .1s both cubic-bezier(.2,.7,.2,1); }}
+.duo .w2.one {{ grid-template-columns:1fr; }}
+.w2.one .dimg video, .w2.one .dimg img {{ aspect-ratio:16/9 !important; object-position:50% 30% !important; }}
+@media (max-width: 900px) {{ .w2.one .dimg video, .w2.one .dimg img {{ aspect-ratio:4/3 !important; }} .w2.one .dtile {{ min-height:0; }} }}
 .dtile.light {{ background:#f5f5f7; color:var(--ink); }}
 .dtile.dark {{ background:#000; color:#f5f5f7; animation-delay:.2s; }}
 .dhead {{ display:flex; justify-content:space-between; align-items:flex-start; gap:16px; padding:44px 40px 0; }}
@@ -542,82 +552,84 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 {MAC_CSS}</style>
 </head>
 <body>
-<nav><div class="w"><b>Puffs</b><div class="links"><a href="#software">Software</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#ai">Any model</a><a href="#device">Device</a><a href="#start">Build</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
+<nav><div class="w"><b>The puck</b><div class="links"><a href="#music">Music</a><a href="#cameras">Cameras</a><a href="#software">Everything else</a><a href="#device">Inside</a><a href="#ai">How it thinks</a><a href="#start">Build</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
 
-<header class="duo"><div class="w2">
+<header class="duo"><div class="w2 one">
   <div class="dtile light">
-    <div class="dhead"><div><h1>Puffs</h1><p>AI that fits in your pocket.</p></div>
-      <div class="dbtn"><a class="o" href="#start">Build your own</a><a class="f" href="#software">Learn more</a></div></div>
-    <div class="dimg">{render("pocket", "Puffs peeking out of a jeans pocket, with Juniper the hare on its screen", moving=True)}</div>
-  </div>
-  <div class="dtile dark">
-    <div class="dhead"><div><h2>Puffs for Mac</h2><p>The base station.</p></div>
-      <div class="dbtn"><a class="o" href="#start">Set it up</a><a class="f" href="https://github.com/TrainUndrwater/puffs-keychain#puffs-for-mac">Learn more</a></div></div>
-    <div class="dimg mac-mini">{mac_menu()}<div class="kc">{screen_mo("mac-home", s("mac-home"), "Ollie the otter on Puffs")}</div></div>
+    <div class="dhead"><div><h1>Meet the puck.</h1><p>The remote that talks back.</p></div>
+      <div class="dbtn"><a class="o" href="#start">Build your own</a><a class="f" href="#music">Learn more</a></div></div>
+    <div class="dimg">{render("pocket", "The puck peeking out of a jeans pocket, with Juniper the hare on its screen", moving=True)}</div>
   </div>
 </div>
-  <p class="sub">Ask a question. See what’s happening at home. Talk to your own agent, powered by Anthropic or OpenAI models through your Mac.</p>
+  <p class="sub">Play music in any room. See who just pulled in. Ask for a drawing of a fox. Press the button and tell it what you want.</p>
 </header>
 
-<section id="software"><div class="w">
-  <p class="eyebrow">Software</p>
-  <h2>Your own agent.<br>More personal. More helpful.</h2>
-  <p class="lede">Ask about your plans, make a list or check what needs your attention. Puffs remembers what matters to you.</p>
-  <div class="grid">{software}</div>
-  <p class="setup-note">Notes: the recording becomes text on your Mac, and only that text goes to Anthropic (Claude) to write it up, whichever provider you picked. Ask about a note while OpenAI is on, and that note’s text goes to OpenAI.</p>
+<section id="music"><div class="w">
+  <p class="eyebrow">Music</p>
+  <h2>Every Sonos speaker.<br>One little puck.</h2>
+  <p class="lede">The puck finds the Sonos speakers on your home Wi-Fi and controls them directly. No Sonos account, no sign-in, no cloud.</p>
+  {music}
 </div></section>
 
 <section id="cameras"><div class="w">
   <p class="eyebrow">Cameras</p>
-  <h2>Your Nest cameras.<br>Right in your pocket.</h2>
-  <p class="lede">When a Google Nest camera sees something, Puffs wakes and plays a short clip with one line on what happened. You choose what counts: any motion, or only deliveries. Faces are checked on your Mac and never leave it.</p>
+  <h2>Someone’s here.<br>The puck shows you.</h2>
+  <p class="lede">When a Google Nest camera sees something, the puck wakes and plays a short clip with one line on what happened. You choose what counts: any motion, or only deliveries. Faces are checked on your Mac and never leave it.</p>
   <div class="grid cams">{cameras}</div>
   <p class="setup-note">Setup: Google’s Device Access for your Nest account, a one-time $5 fee paid to Google. Pictures come straight from the camera to your Mac.</p>
 </div></section>
 
-<section id="music"><div class="w">
-  <p class="eyebrow">Sonos</p>
-  <h2>Control your music.<br>On every Sonos speaker.</h2>
-  <p class="lede">Puffs finds the Sonos speakers on your home Wi-Fi and controls them directly. No Sonos account, no sign-in, no cloud.</p>
-  {music}
-</div></section>
-
-<section id="ai"><div class="w">
-  <p class="eyebrow">Any model</p>
-  <h2>Not tied to one AI.<br>Pick the model. Keep your Puffs.</h2>
-  <p class="lede">Puffs works with Anthropic or OpenAI, and you switch with one tap on your Mac. The model you pick powers everything: answers, sorting mail, watching for what needs you and describing camera clips.</p>
-  <div class="grid two">
-    <div class="tile ai"><div class="vis"><div class="big"><b>Mac + Anthropic</b><span>on your Mac</span></div></div>
-      <p><b>Press to talk.</b> Your Mac turns your voice into text and speaks the answer, so conversation audio stays on your Mac.</p></div>
-    <div class="tile ai"><div class="vis"><div class="big"><b>OpenAI</b><span>live voice</span></div></div>
-      <p><b>Talk like a phone call.</b> Start a call and keep talking naturally. Puffs sends live audio directly to OpenAI, so you can ask follow-ups or interrupt without pressing send. Your words show up as you say them. Choose Marin, Gleam or Meridian.</p></div>
-  </div>
-  <p class="setup-note">Your keys and notes stay on your Mac. In Mac + Anthropic mode, speech is turned into text and spoken replies are made on your Mac. In OpenAI mode, live call audio streams directly to OpenAI. When a feature needs information, relevant conversation, notes or camera pictures may be sent to the provider you picked. Set estimated spending limits on your Mac.</p>
+<section id="software"><div class="w">
+  <p class="eyebrow">Everything else</p>
+  <h2>It draws. It remembers.<br>Sometimes it’s a bunny.</h2>
+  <p class="lede">Ask about your day, keep a list, or ask for a picture. It answers out loud and remembers what you tell it.</p>
+  <div class="grid">{software}</div>
+  <p class="setup-note">Notes: the recording becomes text on your Mac, and only that text goes to Anthropic (Claude) to write it up, whichever provider you picked. Ask about a note while OpenAI is on, and that note’s text goes to OpenAI.</p>
 </div></section>
 
 <section id="device"><div class="w">
-  <p class="eyebrow">Device</p>
-  <h2>Small. Round.<br>Full of life.</h2>
+  <p class="eyebrow">Inside</p>
+  <h2>Small. Round.<br>The back is less cute.</h2>
   <p class="lede">Three off-the-shelf parts, about $85.</p>
-  {render("size", "Puffs next to a quarter and an AirPods case, with Finn the orca on its screen", moving=True)}
+  <div class="grid two pics">{render("size-top", "The puck next to a quarter and an AirPods case, with Finn the orca on its screen")}{render("back", "The back of the puck: battery, speaker, buzz motor and wires")}</div>
   <div class="grid nums">{device_tiles}</div>
   <div class="parts">{part_cards}</div>
   <p class="setup-note">Optional upgrades: the {upgrade_line}.</p>
 </div></section>
 
+<section id="ai"><div class="w">
+  <p class="eyebrow">How it thinks</p>
+  <h2>You pick the AI.<br>The puck stays the same.</h2>
+  <p class="lede">The puck works with Anthropic or OpenAI, and you switch with one tap on your Mac. The model you pick powers everything: answers, sorting mail, watching for what needs you and describing camera clips.</p>
+  <div class="grid two">
+    <div class="tile ai"><div class="vis"><div class="big"><b>Mac + Anthropic</b><span>on your Mac</span></div></div>
+      <p><b>Press to talk.</b> Your Mac turns your voice into text and speaks the answer, so conversation audio stays on your Mac.</p></div>
+    <div class="tile ai"><div class="vis"><div class="big"><b>OpenAI</b><span>live voice</span></div></div>
+      <p><b>Talk like a phone call.</b> Start a call and keep talking naturally. The puck sends live audio directly to OpenAI, so you can ask follow-ups or interrupt without pressing send. Your words show up as you say them. Choose Marin, Gleam or Meridian.</p></div>
+  </div>
+  <p class="setup-note">Your keys and notes stay on your Mac. In Mac + Anthropic mode, speech is turned into text and spoken replies are made on your Mac. In OpenAI mode, live call audio streams directly to OpenAI. When a feature needs information, relevant conversation, notes or camera pictures may be sent to the provider you picked. Set estimated spending limits on your Mac.</p>
+</div></section>
+
+<section id="mac"><div class="w">
+  <p class="eyebrow">The Mac</p>
+  <h2>The Mac does<br>the paperwork.</h2>
+  <p class="lede">A small menu bar app handles mail, calendar, camera alerts and writing up your voice notes. It starts by itself and stays out of the way.</p>
+  <div class="dtile dark macbox"><div class="dimg mac-mini">{mac_menu()}<div class="kc">{screen_mo("mac-home", s("mac-home"), "Ollie the otter on the puck")}</div></div></div>
+</div></section>
+
 <section id="start" class="build"><div class="w">
   <p class="eyebrow">Build your own</p>
   <h2>Up and running<br>in four steps.</h2>
-  <p class="lede">Flash Puffs, copy the Faces to the card, start the Mac bridge, and join Wi-Fi. The README walks through each step, with the parts list and tech specs.</p>
+  <p class="lede">Flash the puck, copy the Faces to the card, start the Mac app, and join Wi-Fi. The README walks through each step, with the parts list and tech specs.</p>
   <p class="setup-note" style="margin-bottom:22px">What it costs: about $85 in parts. AI use is billed separately by Anthropic or OpenAI. Nest cameras need Google’s one-time $5 fee.</p>
   <div class="cta"><a class="buy" href="https://github.com/TrainUndrwater/puffs-keychain#install">Read the setup guide</a><a href="GUIDE.md">Full manual ›</a><a href="BUILDING.md">Firmware and Faces ›</a></div>
 </div></section>
 
 <section id="about" class="about"><div class="w">
-  <p><b>About the project.</b> Puffs is a personal project by Christian Bingham, an exploration of how AI can feel more personal away from the phone. It was designed and directed by Christian and built with AI-assisted development: Claude Code wrote most of the firmware, the Mac bridge and the tests, and every build runs on a real Puffs before it ships. It’s open source under the MIT license. <a href="https://github.com/TrainUndrwater/puffs-keychain">Source on GitHub ›</a></p>
+  <p><b>About the project.</b> The puck is a personal project by Christian Bingham, an exploration of how AI can feel more personal away from the phone. It was designed and directed by Christian and built with AI-assisted development: Claude Code wrote most of the firmware, the Mac bridge and the tests, and every build runs on a real puck before it ships. It’s open source under the MIT license. <a href="https://github.com/TrainUndrwater/puffs-keychain">Source on GitHub ›</a></p>
 </div></section>
 
-<footer><div class="w">Product pictures of Puffs are renders. Puffs is a personal project, not a product, and isn’t affiliated with or endorsed by Sonos, Apple, Spotify or Google. Google, Nest and Google Home are trademarks of Google LLC. Claude is made by Anthropic. GPT is made by OpenAI. The ESP32-S3 board is made by Waveshare. Cover art in the Music pictures: public-domain paintings from The Met’s Open Access collection. The camera pictures are a real frame from the author’s own Nest camera.</div></footer>
+<footer><div class="w">Pictures of the puck are renders and retouched photos. The puck is a personal project, not a product, and isn’t affiliated with or endorsed by Sonos, Apple, Spotify or Google. Google, Nest and Google Home are trademarks of Google LLC. Claude is made by Anthropic. GPT is made by OpenAI. The ESP32-S3 board is made by Waveshare. Cover art in the Music pictures: public-domain paintings from The Met’s Open Access collection. The camera pictures are a real frame from the author’s own Nest camera.</div></footer>
 {SCRIPT}
 </body>
 </html>

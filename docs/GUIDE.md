@@ -1,7 +1,7 @@
-# Puffs: the guide
+# The puck: the full manual
 
-How to build, set up and use Puffs. [guide.html](guide.html) is the showcase
-page; this is the full manual, for the keychain as shipped
+How to build, set up and use the puck. [guide.html](guide.html) is the showcase
+page; this is the full manual, for the puck as shipped
 (`firmware/config/shipped.cfg`). Features that are off or still on a branch
 are under [Experimental](#experimental-not-in-the-shipped-build) at the end,
 and what changed when is in [CHANGELOG.md](../CHANGELOG.md). The pictures live
@@ -10,19 +10,19 @@ written by hand: edit it here.
 
 ## What it is
 
-Puffs is a privacy-first pocket pal: a little animated character on a round
-1.75-inch AMOLED keychain, built on Waveshare's ESP32-S3 board. Press a
+The puck is a small round screen for around the house: an animated character on
+a 1.75-inch AMOLED, built on Waveshare's ESP32-S3 board. Press a
 button and talk. A small program on your Mac hears you, asks Claude, and the
-pal answers out loud.
+puck answers out loud.
 
 * **Your Mac does the listening:** With Mac + Anthropic, speech becomes text
   on your Mac, with whisper.cpp. Only text goes to Claude.
 * **Or GPT does:** With OpenAI chosen in Settings, Voice, live sound goes from
-  Puffs to OpenAI during a call. What a question needs from your notes,
+  the puck to OpenAI during a call. What a question needs from your notes,
   mail or cameras goes to the model you chose.
-* **The keychain stays home:** It talks to your Mac over your home Wi-Fi,
+* **The puck stays home:** It talks to your Mac over your home Wi-Fi,
   and to OpenAI only during a GPT call.
-* **Drafts, never sent:** Puffs can write email drafts for you. It never
+* **Drafts, never sent:** The puck can write email drafts for you. It never
   sends anything.
 * **Secrets stay out of git:** Wi-Fi details and tokens live in files git
   ignores.
@@ -43,9 +43,9 @@ talks and the **side button** rests.
 | Do this | It does |
 |---|---|
 | Press the top button (or tap the mic on home) | Start talking; press again to send now, or to cancel if you haven't said anything |
-| Press the top button while Puffs talks | Cut in: the voice stops and it listens to you |
+| Press the top button while the puck talks | Cut in: the voice stops and it listens to you |
 | Swipe up on home | The apps |
-| Swipe up on home while Puffs talks | Stops it with two falling notes; the apps don't open |
+| Swipe up on home while the puck talks | Stops it with two falling notes; the apps don't open |
 | Pull down on home | Notifications |
 | Push Notifications back up | Home |
 | Pull down on any app | Home. Each app slides up from the bottom, and a pull down takes it back |
@@ -94,7 +94,7 @@ talks and the **side button** rests.
 
 ![Messages](guide-images/chat.jpg)
 
-* **Your conversation:** Your words in blue on the right, Puffs' on the
+* **Your conversation:** Your words in blue on the right, the puck's on the
   left, newest at the bottom, like iOS Messages.
   * Tap Chat in the apps to open it. When you ask something, the answer
     opens here too.
@@ -118,7 +118,7 @@ talks and the **side button** rests.
 
 ### Sonos
 
-Puffs controls the Sonos speakers on your home Wi-Fi. Your Mac finds them by
+The puck controls the Sonos speakers on your home Wi-Fi. Your Mac finds them by
 itself and talks to them directly: no Sonos account, no sign-in, no cloud.
 On UI v2's home, the Sonos button opens it too.
 
@@ -170,7 +170,7 @@ Google Nest cameras, through Google Home and your Mac. Setup and details:
 
 ### Guide
 
-* A QR code that opens the showcase page, for showing Puffs to a friend.
+* A QR code that opens the showcase page, for showing the puck to a friend.
 
 ### Settings
 
@@ -188,7 +188,7 @@ See [Settings](#settings) below.
     to-do an email would move along. Newsletters, receipts and
     notifications are skipped.
   * Camera alerts and calendar invites join the same list.
-* **A card:** Tap it. Puffs asks its question out loud.
+* **A card:** Tap it. The puck asks its question out loud.
   * Answer with the buttons (No is red, Yes is green), or press the top
     button and answer out loud.
   * You can also say things like "I already replied", "remind me
@@ -197,12 +197,12 @@ See [Settings](#settings) below.
   * Invites: Accept or Decline with a tap.
 * **Yes makes a draft:** The draft is saved to your mail's drafts folder.
 * **Changing a draft by voice:** Tap Change, or press the top button, and
-  ask ("make it shorter"). The draft updates. Ask a question and Puffs just
+  ask ("make it shorter"). The draft updates. Ask a question and the puck just
   answers it.
 * **Looks good:** Marks it done. The draft waits in your drafts folder.
-* **Nothing is ever sent:** Puffs only makes drafts. You send them yourself,
+* **Nothing is ever sent:** The puck only makes drafts. You send them yourself,
   from your mail app.
-* **Your own watches:** Ask Puffs to keep an eye on something, like "tell
+* **Your own watches:** Ask the puck to keep an eye on something, like "tell
   me if I get an email from Dana" or "watch for concert tickets in
   Seattle".
   * It says its plan and asks first. Say yes, no or a change ("check it
@@ -233,7 +233,7 @@ See [Settings](#settings) below.
   * If you never start talking, it gives up after 15 seconds.
   * Two falling notes mean it has stopped listening.
 * **Thinking:** The Mac and Claude find the answer.
-* **The answer:** Puffs says it out loud, and the words appear in Messages
+* **The answer:** The puck says it out loud, and the words appear in Messages
   as they're spoken.
 * **Follow-ups:** After each answer the rising chime plays, then it listens
   for you, like a call. The mic opens only once the chime has finished, so
@@ -333,7 +333,7 @@ python3 tools/puffs_upload_pals.py --src ~/Puffs/pals zip
   floating up. Press the side button to rest it straight away.
   * **On battery:** Three minutes later only a small green dot is left. The
     chip naps and keeps Wi-Fi on lightly, so a camera alert still arrives
-    in seconds. If your Mac can't be reached, Wi-Fi goes off and Puffs
+    in seconds. If your Mac can't be reached, Wi-Fi goes off and the puck
     checks every 5 minutes. Overnight (9:30 PM to 7 AM) it checks in once an
     hour instead, only to send its battery log and pick up an update:
     no alerts, no sound. From 10:30 PM to 7 AM the green dot goes out
@@ -422,7 +422,7 @@ cd firmware
 ```
 
 * **What the numbers mean:** `0` is a hardware check. `5` is the full
-  Puffs, with every setting in `config/shipped.cfg`. The steps in between
+  the puck, with every setting in `config/shipped.cfg`. The steps in between
   were stepping stones while it was built, and you can skip them. `6` adds
   the experimental wake word.
 * **Later updates:** Over Wi-Fi, no cable: `tools/preflash.sh`, then
@@ -433,7 +433,7 @@ cd firmware
 
 The bridge is a small Python program, `companion/puffs_bridge.py`. It hears
 what you said, asks Claude, speaks the answer, and keeps an eye on your mail.
-Puffs for Mac, the menu bar app, runs it for you and restarts it if it
+The Mac app in the menu bar runs it for you and restarts it if it
 stops ([mac/README.md](../mac/README.md)). Set it up once:
 
 ```bash
@@ -445,12 +445,12 @@ cd companion
 python3 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements.txt
 mkdir -p ~/.config/puffs && cp config.example.json ~/.config/puffs/config.json
 ant auth login                    # or set ANTHROPIC_API_KEY
-.venv/bin/python puffs_bridge.py  # a first test; after that Puffs for Mac runs it
+.venv/bin/python puffs_bridge.py  # a first test; after that the Mac app runs it
 ```
 
 * **Settings file:** `~/.config/puffs/config.json`, on your Mac only.
   * `token` must match the firmware's (`set_sync_token.py` does this).
-  * `vault` is the folder Puffs writes to, `~/Documents/Puffs` by default.
+  * `vault` is the folder the puck writes to, `~/Documents/Puffs` by default.
     Open it in Obsidian as a vault if you like.
 * **First run:** macOS asks whether Puffs can use your local network and
   your Documents folder. Allow both, or the keychain can't reach it.
@@ -466,7 +466,7 @@ ant auth login                    # or set ANTHROPIC_API_KEY
     its own environment, `companion/.venv-tts`. The bridge starts the voice
     server itself, and falls back to the Mac voice if it isn't there.
   * With Kokoro you can pick Ava, Bella, Michael or Emma on the keychain.
-* **Email drafts:** Drafts only, never sent. Puffs has no way to send mail.
+* **Email drafts:** Drafts only, never sent. The puck has no way to send mail.
   * "Draft a reply saying Friday works" makes one draft. Ask for changes
     and the same draft is updated, so there's only ever one version.
   * Every draft is saved in the vault's `Drafts/` folder.
@@ -476,7 +476,7 @@ ant auth login                    # or set ANTHROPIC_API_KEY
   * With several accounts, say which: "from my work email".
   * Notifications also need to read your mail: a Gmail app password or a
     Fastmail token with mail access.
-* **Calendar:** Ask "what's on tomorrow?". Puffs reads the Calendar app,
+* **Calendar:** Ask "what's on tomorrow?". The puck reads the Calendar app,
   never changes it.
   * Build the small calendar reader once with `companion/calendar/build.sh`
     (it needs Apple's command-line tools).

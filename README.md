@@ -1,16 +1,16 @@
-<p align="center"><img src="docs/guide-images/readme-hero.webp" width="320" alt="Puffs: a round screen with Pip the penguin moving in front of the clock"></p>
+<p align="center"><img src="docs/guide-images/readme-hero.webp" width="320" alt="The puck: a round screen with Pip the penguin moving in front of the clock"></p>
 
-<h1 align="center">Puffs</h1>
-<p align="center"><b>AI that fits in your pocket.</b><br>
-Press once and ask for anything. Build it yourself from three parts, and it runs through your own Mac.</p>
+<h1 align="center">Meet the puck.</h1>
+<p align="center"><b>The remote that talks back.</b><br>
+Play music in any room, see who just pulled in, or ask for a drawing of a fox. Build it yourself from three parts.</p>
 
 <p align="center"><a href="https://trainundrwater.github.io/puffs-keychain/guide.html"><b>See the showcase page ›</b></a> &nbsp;·&nbsp; <a href="docs/GUIDE.md">Full manual</a> &nbsp;·&nbsp; <a href="docs/BUILDING.md">Building it</a></p>
 
-<p align="center"><img src="docs/guide-images/readme-screens.png" width="760" alt="Five Puffs screens: listening, a chat that saves to memory, the notification list, an email draft, and the weather card"></p>
+<p align="center"><img src="docs/guide-images/readme-screens.png" width="760" alt="Five screens on the puck: listening, a chat that saves to memory, the notification list, an email draft, and the weather card"></p>
 
 ## Contents
 
-1. [What Puffs is](#what-puffs-is)
+1. [What the puck is](#what-the-puck-is)
 2. [The device](#the-device)
    1. [Hardware: parts and assembly](#hardware-parts-and-assembly)
 3. [Apps](#apps)
@@ -21,28 +21,30 @@ Press once and ask for anything. Build it yourself from three parts, and it runs
    5. [Cameras](#cameras)
    6. [Notifications](#notifications)
    7. [Settings](#settings)
-4. [Talking to Puffs](#talking-to-puffs)
-5. [Puffs for Mac](#puffs-for-mac)
-6. [Syncing and flashing: Wi-Fi or USB](#syncing-and-flashing-wi-fi-or-usb)
-7. [Privacy and security](#privacy-and-security)
-8. [Automated unit tests](#automated-unit-tests)
+4. [Talking to the puck](#talking-to-the-puck)
+5. [Privacy and security](#privacy-and-security)
+6. [Automated unit tests](#automated-unit-tests)
+7. [The Mac app](#the-mac-app)
+8. [Syncing and flashing: Wi-Fi or USB](#syncing-and-flashing-wi-fi-or-usb)
 9. [Install](#install)
 10. [Tech specs](#tech-specs)
 11. [Experimental: not in the shipped build](#experimental-not-in-the-shipped-build)
 12. [All the docs](#all-the-docs)
 13. [Release notes, credits and licences](#release-notes-credits-and-licences)
 
-## What Puffs is
+## What the puck is
 
-Puffs is a round AI agent small enough for your pocket. You talk to it, and it answers out loud. It's made of a few pieces that work together:
+The puck is a small round screen for around the house, named after its shape. It plays music on your Sonos, shows you what your Nest cameras see, keeps an eye on your mail, and answers out loud when you talk to it. It has four characters to pick from. It's made of a few pieces that work together:
 
-* **Puffs:** What you hold, about 51 mm across. A round touchscreen, two mics, a speaker and a buzz motor. Press the top button and talk; everything else happens on your Mac.
-* **The Mac bridge:** Where the brains run. It runs on one of two providers, picked with one switch. With Mac + Anthropic, it turns your speech into text, asks Claude, makes the voice, and talks to everything else. With OpenAI, GPT does the listening, thinking and speaking live, and the Mac looks things up for it.
-* **Puffs for Mac:** A menu bar app that runs the bridge and turns each feature on or off.
-* **Your home:** Anthropic or OpenAI for answers, your Sonos speakers, your Nest cameras, and your mail, calendar and to-dos.
+* **The puck:** What you hold, about 51 mm across. A round touchscreen, two mics, a speaker and an optional buzz motor. Press the top button and talk.
+* **The AI:** Anthropic or OpenAI, picked with one switch. With OpenAI, the puck talks to GPT live, and your Mac looks things up for it. With Mac + Anthropic, your Mac turns your speech into text, asks Claude and makes the voice.
+* **The Mac app:** A menu bar app that runs the bridge, which handles mail, calendar, cameras and voice notes. It turns each feature on or off.
+* **Your home:** Your Sonos speakers, your Nest cameras, and your mail, calendar and to-dos.
+
+You'll still see its first name, Puffs, in the repo's address, the Mac app, folder names and commands.
 
 ```
- Puffs  ─────────Wi-Fi──>  Mac bridge (in Puffs for Mac)  ──>  Anthropic (Claude)
+ The puck  ──────Wi-Fi──>  Mac bridge (in the Mac app)  ──>  Anthropic (Claude)
    │                                     │
    │                                     ├──>  Sonos speakers (home Wi-Fi)
    │                                     ├──>  Nest cameras (Google Home)
@@ -53,7 +55,7 @@ Puffs is a round AI agent small enough for your pocket. You talk to it, and it a
 
 ## The device
 
-Build your AI assistant with off-the-shelf parts from Amazon.
+Build it with off-the-shelf parts from Amazon.
 
 <p><img src="docs/guide-images/device-angle.webp" width="300" alt="The Waveshare round AMOLED board in its case"> <img src="docs/guide-images/battery.webp" width="260" alt="A LiPo battery"></p>
 
@@ -95,19 +97,19 @@ Swipe up on home for the apps: Chat (Messages), Faces, Sonos, Cameras, Settings,
 
 | App | What it does | Talks to |
 |---|---|---|
-| [Messages](#messages) | Your chat with Puffs | Anthropic (Claude) through your Mac, or OpenAI (GPT) |
+| [Messages](#messages) | Your chat with the puck | Anthropic (Claude) through your Mac, or OpenAI (GPT) |
 | [Notes](#notes) | Record a voice note or a meeting; read the write-up and tick off its to-dos | Your Mac, which writes it up with Claude |
 | [Faces](#faces) | Pick the face on your screen | The microSD card |
 | [Sonos](#sonos) | Play music on any room or group | Sonos speakers on your Wi-Fi |
 | [Cameras](#cameras) | Your Nest cameras and today's events | Google Home, through your Mac |
 | [Notifications](#notifications) | What needs you: mail, invites, to-dos, cameras. Pull down on home | Your mail, calendar and lists, through your Mac |
 | Guide | A QR code that opens the showcase page | Nothing: it's built in |
-| Gallery | The drawings Puffs made for you, full screen. Moving drawings play | Nothing extra |
-| [Settings](#settings) | Wi-Fi, sound, battery and the rest | Puffs and your Mac |
+| Gallery | The drawings the puck made for you, full screen. Moving drawings play | Nothing extra |
+| [Settings](#settings) | Wi-Fi, sound, battery and the rest | The puck and your Mac |
 
 ### Messages
 
-<p align="center"><img src="docs/guide-images/chat.jpg" width="300" alt="A chat on Puffs"></p>
+<p align="center"><img src="docs/guide-images/chat.jpg" width="300" alt="A chat on the puck"></p>
 
 * **One place for every conversation:** Newest at the bottom, like iOS Messages. Tap Chat in the apps to open it, or just ask: the answer opens here. Pull down from the top to close it.
 * **Everything lands here:** Answers, email drafts, drawings, and camera cards that you tap to replay.
@@ -118,15 +120,15 @@ Swipe up on home for the apps: Chat (Messages), Faces, Sonos, Cameras, Settings,
 
 Voice notes for an idea, a list or a whole meeting.
 
-* **Start one:** Tap Notes in the apps, or ask Puffs to take a note or record a meeting. Puffs answers first, then the recording screen slides up.
-* **While it records:** A white waveform and the time, with Pause. A note can run up to 4 hours. Pull down to use the rest of Puffs and it keeps recording, with a red pill at the top of every screen that brings you back. The side button darkens the screen and keeps recording, with a big clock for long meetings; a touch lights it again. The top button brings the note back, and a second press stops it.
+* **Start one:** Tap Notes in the apps, or ask the puck to take a note or record a meeting. The puck answers first, then the recording screen slides up.
+* **While it records:** A white waveform and the time, with Pause. A note can run up to 4 hours. Pull down to use the rest of the puck and it keeps recording, with a red pill at the top of every screen that brings you back. The side button darkens the screen and keeps recording, with a big clock for long meetings; a touch lights it again. The top button brings the note back, and a second press stops it.
 * **Written up on your Mac:** Your Mac turns the recording into text with whisper.cpp, then writes it up: a title, a short summary for longer notes, and the to-dos it heard. Each note is a Markdown file in `~/Documents/Puffs/Notes`, so you can read and edit it in Obsidian too.
-* **On Puffs:** The newest 30 notes as cards. Open one for its summary, to-dos you can tick (they're ticked on the Mac too), the transcript, and the recording to play back.
-* **Ask about them:** "What were the to-dos from this morning's meeting?" Puffs looks through your notes to answer.
+* **On the puck:** The newest 30 notes as cards. Open one for its summary, to-dos you can tick (they're ticked on the Mac too), the transcript, and the recording to play back.
+* **Ask about them:** "What were the to-dos from this morning's meeting?" The puck looks through your notes to answer.
 
 ### Faces
 
-<p align="center"><img src="docs/guide-images/readme-faces.webp" width="760" alt="Four Puffs screens: Pip the penguin, Juniper the hare, Finn the orca and Ollie the otter, each moving in front of the clock"></p>
+<p align="center"><img src="docs/guide-images/readme-faces.webp" width="760" alt="Four screens on the puck: Pip the penguin, Juniper the hare, Finn the orca and Ollie the otter, each moving in front of the clock"></p>
 
 * **Four characters:** Pip the penguin, Juniper the hare, Finn the orca and Ollie the otter. The one you pick stands in front of the clock on home. Their face files aren't in this repository.
 * **Tap to pick:** Each face plays its own loop on home.
@@ -134,66 +136,83 @@ Voice notes for an idea, a list or a whole meeting.
 
 ### Sonos
 
-Puffs finds the Sonos speakers on your home Wi-Fi and controls them directly. No Sonos account, no sign-in, no cloud.
+The puck finds the Sonos speakers on your home Wi-Fi and controls them directly. No Sonos account, no sign-in, no cloud.
 
 <p align="center"><img src="docs/guide-images/readme-music.png" width="760" alt="Four Sonos screens: Now playing, the Speakers list, Recently played, and Controls"></p>
 
-* **Now playing:** When music is on, raise Puffs to see the song and its cover.
-* **Every room, any group:** Play in one room or group several. Tap the room name on Now playing to choose which room or group Puffs controls. Nothing starts playing or regroups. Tap the volume ring while rooms are grouped to see each speaker's own volume as a %.
+* **Now playing:** When music is on, raise the puck to see the song and its cover.
+* **Every room, any group:** Play in one room or group several. Tap the room name on Now playing to choose which room or group the puck controls. Nothing starts playing or regroups. Tap the volume ring while rooms are grouped to see each speaker's own volume as a %.
 * **Recently played:** Tap to start it again on the same speakers. Apple Music & Spotify, side by side.
 * **Volume ring:** Drag the ring around the edge of Now playing to set the volume. It stops at the limit set on your Mac. While Sonos is open, the top button turns it up and the side button turns it down, 2% a press; hold to keep going.
 * **Controls:** Play, skip, shuffle and repeat. Or ask from home: "Play Debussy in the kitchen."
 
 ### Cameras
 
-Puffs works with Google Nest cameras through Google Home. When one sees something, Puffs wakes and plays a short clip with one line on what happened. You choose what counts: anything that moves (a burst from one camera is one alert), or only deliveries, and whether people your Mac recognises are skipped. Faces are checked on your Mac and never leave it.
+The puck works with Google Nest cameras through Google Home. When one sees something, the puck wakes and plays a short clip with one line on what happened. You choose what counts: anything that moves (a burst from one camera is one alert), or only deliveries, and whether people your Mac recognises are skipped. Faces are checked on your Mac and never leave it.
 
-<p align="center"><img src="docs/guide-images/readme-cameras.jpg" width="760" alt="Four camera screens: a Nest notification full screen, the notification list, a camera card in Messages, and telling Puffs that was you"></p>
+<p align="center"><img src="docs/guide-images/readme-cameras.jpg" width="760" alt="Four camera screens: a Nest notification full screen, the notification list, a camera card in Messages, and telling the puck that was you"></p>
 
 * **Wakes up and shows you:** A short clip plays full screen, with one line on what happened.
 * **Says what happened:** The AI you picked looks at pictures from the clip (OpenAI only if you allow pictures): a car pulling in, a UPS driver at the door. It never guesses who a person is.
 * **The Cameras app:** Each camera's last picture, today's events, pause for an hour, and the settings: full screen or not, deliveries only, skip family, and quiet hours at night.
-* **Just tell it:** On an alert, tell Puffs what it was ("that's us") and it remembers, so it won't bother you next time. Quiet at night.
+* **Just tell it:** On an alert, tell the puck what it was ("that's us") and it remembers, so it won't bother you next time. Quiet at night.
 * **Setup:** Google's Device Access for your Nest account, a one-time $5 fee paid to Google. Details: [CAMERAS.md](docs/CAMERAS.md).
 
 ### Notifications
 
-<p align="center"><img src="docs/guide-images/shots/v2-alerts.webp" width="300" alt="Notifications on Puffs"></p>
+<p align="center"><img src="docs/guide-images/shots/v2-alerts.webp" width="300" alt="Notifications on the puck"></p>
 
 * **What needs your attention:** Important emails, invites, to-dos and camera events, newest on top. The pill at the top of home shows how many are waiting. Pull down anywhere on home to open them, and push the list back up to close it.
 * **Act with a tap:** Accept or decline an invite. Open an email draft and change it by voice.
-* **What Puffs keeps an eye on:** Ask it to watch for something, and manage those watches here: pause or delete them.
+* **What the puck keeps an eye on:** Ask it to watch for something, and manage those watches here: pause or delete them.
 
 ### Settings
 
-<p align="center"><img src="docs/guide-images/settings.jpg" width="300" alt="Settings on Puffs"></p>
+<p align="center"><img src="docs/guide-images/settings.jpg" width="300" alt="Settings on the puck"></p>
 
 * **iOS-style pages:** Connectivity (Wi-Fi and the Mac), Appearance (brightness, dark mode, home screen Faces or Watch, and the look: Classic or UI v2), Sound & voice (volume, boost, chime, voice), Battery and Device.
 * **Battery:** The charge, voltage, where charging stops, USB power, the charge current and the charger chip's status.
 * **Haptics:** A small motor inside gives iOS-style taps: a click as you press, soft detents as a slider moves, a buzz when something fails. Set Strength and Click volume, try every pattern in the Library, and make your own. Wiring and parts: [HAPTIC.md](docs/HAPTIC.md).
 
-## Talking to Puffs
+## Talking to the puck
 
-Puffs runs on Mac + Anthropic (Claude through your Mac) or on OpenAI (GPT): one switch in Settings, Voice, that powers every feature. You can talk to it from any screen.
+The puck runs on Mac + Anthropic (Claude through your Mac) or on OpenAI (GPT): one switch in Settings, Voice, that powers every feature. You can talk to it from any screen.
 
-* **Live with OpenAI:** A press starts a call. It listens the whole time, so there's nothing to send, and you can talk over it. Your words appear in a bubble as they arrive. Tap the stop button when you're done: Puffs sends what you said, lets the answer finish, then hangs up. If it heard you but caught no words, it asks you to say it again. It needs your own OpenAI API key, and OpenAI charges for each minute.
+* **Live with OpenAI:** A press starts a call. It listens the whole time, so there's nothing to send, and you can talk over it. Your words appear in a bubble as they arrive. Tap the stop button when you're done: the puck sends what you said, lets the answer finish, then hangs up. If it heard you but caught no words, it asks you to say it again. It needs your own OpenAI API key, and OpenAI charges for each minute.
 
 * **Just ask:** Press the top button, or tap the mic on home, and it answers out loud. Press again to send. Talk turn by turn, or press while it talks to cut in.
 * **Learns as you use it:** Tell it once and it remembers.
 * **Takes notes:** "Take a note" starts a voice note; ask about your notes any time. See [Notes](#notes).
 * **Draws for you:** Ask for a picture and it lands in Messages and Gallery.
-* **Writes your emails:** In your style, saved as a draft. Edit it by voice, then send it yourself. Puffs never sends anything.
+* **Writes your emails:** In your style, saved as a draft. Edit it by voice, then send it yourself. The puck never sends anything.
 * **Great with kids:** Playful, patient, and honest that it's an AI.
 
-## Puffs for Mac
+## Privacy and security
 
-<p align="center"><img src="docs/guide-images/readme-mac.jpg" width="760" alt="The Puffs menu bar app open on a Mac desktop, next to Puffs"></p>
+* **Your voice stays private:** The mics open only when you press the top button or tap the mic. With Mac + Anthropic, speech becomes text on your own Mac (whisper.cpp), and only that text goes to Claude. With OpenAI, live sound goes from the puck to OpenAI for as long as the call lasts.
+* **Voice notes:** The recording is turned into text on your Mac, and only that text goes to Anthropic (Claude) to write the title, summary and to-dos, whichever provider you picked. If you ask about a note in chat while OpenAI is on, that note's text goes to OpenAI.
+* **What the model sees:** Your notes, mail, calendar and camera clips are kept on your Mac. What a question needs from them goes to the provider you chose, Anthropic or OpenAI. So do pictures from a camera clip, to say what happened, after your Mac's own face check. OpenAI gets pictures only if you allow it.
+* **Talks to your Mac:** The puck talks to your Mac over home Wi-Fi, with signed requests. During an OpenAI call it also talks to OpenAI directly.
+* **Locked down on the Mac:** The bridge and the voices run in a macOS sandbox, limited to one folder. Sign-ins live in the macOS Keychain. Every Python package is pinned and hash-checked.
+* **Nothing secret in the repo:** Wi-Fi details and keys live in files git ignores, and a secret scan runs before every push.
+
+## Automated unit tests
+
+* **A gate before every flash:** `tools/preflash.sh` runs the host tests and the Mac bridge's tests. Any failure stops the flash.
+* **Every bug gets a test:** Each fixed bug gets a regression test so it stays fixed.
+* **On a real puck:** On-device tests press, swipe and talk like a person would, plus a chaos monkey that hunts for what breaks.
+* **With no cable:** A light screen test runs over Wi-Fi: it opens and scrolls each screen, including the camera player, and reports how smooth each one is. It never taps, plays a sound, speaks or clears an alert, and a touch stops it.
+* More: [tests/README.md](tests/README.md).
+
+## The Mac app
+
+<p align="center"><img src="docs/guide-images/readme-mac.jpg" width="760" alt="The menu bar app, next to the puck"></p>
 
 * **The menu bar app:** A dot that tells you how it's doing: green when it's answering, orange while it starts, red if it's stuck, grey when you stopped it. Start, Stop and Restart in one click. More: [mac/README.md](mac/README.md).
-* **Anthropic or OpenAI, one tap:** Pick what Puffs runs on, and turn cameras, mail watching, Sonos and away access on or off. Pause cameras for an hour without a restart.
+* **Anthropic or OpenAI, one tap:** Pick what the puck runs on, and turn cameras, mail watching, Sonos and away access on or off. Pause cameras for an hour without a restart.
 * **The Mac bridge:** Speech to text with whisper.cpp, answers from Claude, voices made on your Mac, plus mail, calendar, Sonos and cameras. With OpenAI on, it sets up each live call and answers GPT's lookups; your API key stays on the Mac. More: [companion/README.md](companion/README.md).
 * **Away from home:** Reach your Mac from your phone's hotspot, with signed, sealed requests. Off until you set it up: [AWAY.md](docs/AWAY.md).
-* **A monthly budget:** Anthropic and OpenAI each have their own estimated limit, $5 and $15 a month unless you change them, and Puffs stops using one when it reaches its limit.
+* **A monthly budget:** Anthropic and OpenAI each have their own estimated limit, $5 and $15 a month unless you change them, and the puck stops using one when it reaches its limit.
 
 ## Syncing and flashing: Wi-Fi or USB
 
@@ -204,28 +223,11 @@ Puffs runs on Mac + Anthropic (Claude through your Mac) or on OpenAI (GPT): one 
 | Battery log | Yes, into `~/Documents/Puffs/Logs` | Yes |
 | Other logs and screen captures | No | Yes |
 
-* **Everyday sync:** Puffs checks in with your Mac over home Wi-Fi. At home the Mac holds each check open until something changes, so news arrives at once. On battery, the green dot keeps Wi-Fi on lightly by day, so a camera alert arrives in seconds; away from your Mac it checks in every 5 minutes, and overnight once an hour.
-* **Voice notes:** Recorded on Puffs and kept on its card until your Mac has them. When your Mac is asleep, Puffs hands them over as soon as it answers again. They're transcribed and written up there, as Markdown in `~/Documents/Puffs/Notes`.
+* **Everyday sync:** The puck checks in with your Mac over home Wi-Fi. At home the Mac holds each check open until something changes, so news arrives at once. On battery, the green dot keeps Wi-Fi on lightly by day, so a camera alert arrives in seconds; away from your Mac it checks in every 5 minutes, and overnight once an hour.
+* **Voice notes:** Recorded on the puck and kept on its card until your Mac has them. When your Mac is asleep, the puck hands them over as soon as it answers again. They're transcribed and written up there, as Markdown in `~/Documents/Puffs/Notes`.
 * **Flashing over USB:** The first flash, and the backup: [FLASHING.md](docs/FLASHING.md).
-* **Flashing over Wi-Fi:** No cable. The new build goes into a second slot, and if it doesn't start cleanly Puffs goes back to the one before: [OTA.md](docs/OTA.md).
+* **Flashing over Wi-Fi:** No cable. The new build goes into a second slot, and if it doesn't start cleanly the puck goes back to the one before: [OTA.md](docs/OTA.md).
 * **The microSD card:** The faces, chat history, voice notes, drawings, and camera clips (kept for 48 hours).
-
-## Privacy and security
-
-* **Your voice stays private:** The mics open only when you press the top button or tap the mic. With Mac + Anthropic, speech becomes text on your own Mac (whisper.cpp), and only that text goes to Claude. With OpenAI, live sound goes from Puffs to OpenAI for as long as the call lasts.
-* **Voice notes:** The recording is turned into text on your Mac, and only that text goes to Anthropic (Claude) to write the title, summary and to-dos, whichever provider you picked. If you ask about a note in chat while OpenAI is on, that note's text goes to OpenAI.
-* **What the model sees:** Your notes, mail, calendar and camera clips are kept on your Mac. What a question needs from them goes to the provider you chose, Anthropic or OpenAI. So do pictures from a camera clip, to say what happened, after your Mac's own face check. OpenAI gets pictures only if you allow it.
-* **Talks to your Mac:** Puffs talks to your Mac over home Wi-Fi, with signed requests. During an OpenAI call it also talks to OpenAI directly.
-* **Locked down on the Mac:** The bridge and the voices run in a macOS sandbox, limited to one folder. Sign-ins live in the macOS Keychain. Every Python package is pinned and hash-checked.
-* **Nothing secret in the repo:** Wi-Fi details and keys live in files git ignores, and a secret scan runs before every push.
-
-## Automated unit tests
-
-* **A gate before every flash:** `tools/preflash.sh` runs the host tests and the Mac bridge's tests. Any failure stops the flash.
-* **Every bug gets a test:** Each fixed bug gets a regression test so it stays fixed.
-* **On a real Puffs:** On-device tests press, swipe and talk like a person would, plus a chaos monkey that hunts for what breaks.
-* **With no cable:** A light screen test runs over Wi-Fi: it opens and scrolls each screen, including the camera player, and reports how smooth each one is. It never taps, plays a sound, speaks or clears an alert, and a touch stops it.
-* More: [tests/README.md](tests/README.md).
 
 ## Install
 
@@ -252,21 +254,21 @@ No USB drivers are needed: the Mac sees the board as `/dev/cu.usbmodem…`.
 cd ~/puffs-keychain
 cp firmware/config/secrets.cfg.example firmware/config/secrets.cfg
 open -e firmware/config/secrets.cfg             # Wi-Fi name and password, and your Mac's address
-python3 tools/set_sync_token.py                 # makes the key Puffs and the Mac share
+python3 tools/set_sync_token.py                 # makes the key the puck and the Mac share
 ```
 
 * Your Mac's address looks like `http://your-mac.local:8765`. The name is in System Settings, General, Sharing, Local hostname.
 * Git ignores this file, so your Wi-Fi password and keys never reach GitHub.
 
-### 3. Flash Puffs over USB
+### 3. Flash the puck over USB
 
-Plug Puffs into your Mac with the data cable, with the microSD card in.
+Plug the puck into your Mac with the data cable, with the microSD card in.
 
 ```bash
 . ~/esp/esp-idf/export.sh                       # once per Terminal window
 cd ~/puffs-keychain/firmware
 ./flash.sh 0                                    # a hardware self-test: all rows should turn green
-./flash.sh 5                                    # the full Puffs firmware, as shipped (config/shipped.cfg)
+./flash.sh 5                                    # the full firmware, as shipped (config/shipped.cfg)
 ```
 
 * The first build takes about 5 minutes. Quit the live log at the end with Ctrl+].
@@ -286,7 +288,7 @@ ant auth login                                  # signs in to Claude (or set ANT
 
 * Mail, calendar, Sonos, cameras and warmer voices are optional extras, each set up in [companion/README.md](companion/README.md).
 
-### 5. Install Puffs for Mac
+### 5. Install the Mac app
 
 ```bash
 cd ~/puffs-keychain
@@ -295,7 +297,7 @@ mac/build.sh                                    # builds the menu bar app into ~
 ```
 
 * The app adds itself to your login items and starts the bridge. Look for the Puffs dot in the menu bar: green means it's answering.
-* The first time, macOS asks whether Puffs can use your local network and your Documents folder. Allow both, or Puffs can't reach it.
+* The first time, macOS asks whether Puffs can use your local network and your Documents folder. Allow both, or the puck can't reach it.
 
 ### 6. Add the faces
 
@@ -307,7 +309,7 @@ mac/build.sh                                    # builds the menu bar app into ~
 
 ### Updating later
 
-* **Puffs, over Wi-Fi:** `tools/preflash.sh` (the tests), then `python3 tools/puffs_ota.py`. No cable needed. See [OTA.md](docs/OTA.md).
+* **The puck, over Wi-Fi:** `tools/preflash.sh` (the tests), then `python3 tools/puffs_ota.py`. No cable needed. See [OTA.md](docs/OTA.md).
 * **The Mac side:** `git pull`, then `python3 tools/puffs_install.py`, then Restart from the Puffs menu. `python3 tools/puffs_install.py rollback` goes back one version.
 
 The [full manual](docs/GUIDE.md) covers every screen, setting and gesture, and fixes for the usual snags.
@@ -333,7 +335,7 @@ The [full manual](docs/GUIDE.md) covers every screen, setting and gesture, and f
 
 ## Experimental: not in the shipped build
 
-Everything above is Puffs as shipped (`firmware/config/shipped.cfg`). These are off, or live on their own branch, and may change or go away:
+Everything above is the puck as shipped (`firmware/config/shipped.cfg`). These are off, or live on their own branch, and may change or go away:
 
 * **Wake word ("Hey Muse", or our own "Hey Puffs"):** Off. It needs internal memory that now goes to smoother drawing. `./flash.sh 6` builds it in: [BUILDING.md](docs/BUILDING.md#hey-muse-milestone-6-experimental).
 * **Bluetooth LE nudges from the Mac:** Parked on its own branch. The green-dot naps made it unneeded for now: [BLE.md](docs/BLE.md).
@@ -355,7 +357,7 @@ What changed and when is in [CHANGELOG.md](CHANGELOG.md), not here.
 | [docs/MAINTENANCE.md](docs/MAINTENANCE.md) | How changes are made and tested, and the flash log (history) |
 | [docs/BLE.md](docs/BLE.md) | Bluetooth LE nudges (experimental, parked) |
 | [docs/MILESTONES.md](docs/MILESTONES.md) | How the firmware was built up, step by step (history) |
-| [mac/README.md](mac/README.md) | Puffs for Mac, the menu bar app |
+| [mac/README.md](mac/README.md) | The Mac app |
 | [companion/README.md](companion/README.md) | The Mac bridge |
 | [tests/README.md](tests/README.md) | The tests |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes |
@@ -364,7 +366,7 @@ What changed and when is in [CHANGELOG.md](CHANGELOG.md), not here.
 
 What changed in each release, in plain words: [CHANGELOG.md](CHANGELOG.md) and the repo's Releases page.
 
-* **Inter** (titles, labels, buttons and speech bubbles on Puffs):
+* **Inter** (titles, labels, buttons and speech bubbles on the puck):
   Inter v4.1 by Rasmus Andersson ([rsms/inter](https://github.com/rsms/inter),
   official release), under the SIL Open Font License 1.1. Converted to LVGL
   fonts with lv_font_conv 1.5.3 as `firmware/main/inter_*.c`.
@@ -378,7 +380,7 @@ What changed in each release, in plain words: [CHANGELOG.md](CHANGELOG.md) and t
 * **Cover art in the Sonos pictures:** public-domain paintings from The Metropolitan Museum of Art's Open Access collection (CC0): Hokusai, Van Gogh and Monet.
 * **Product photos:** the board photos are Waveshare's and the battery photo is from its Amazon listing; they'll be taken down on request.
 
-Puffs itself is MIT licensed (see [LICENSE](LICENSE)). The characters are not: see [ART-LICENSE.md](ART-LICENSE.md). The fonts keep their
+The puck itself is MIT licensed (see [LICENSE](LICENSE)). The characters are not: see [ART-LICENSE.md](ART-LICENSE.md). The fonts keep their
 own licence.
 
-Puffs is a personal project, not a product, and isn't affiliated with or endorsed by Sonos, Apple, Spotify or Google. Google, Nest and Google Home are trademarks of Google LLC. Claude is made by Anthropic. GPT is made by OpenAI. The ESP32-S3 board is made by Waveshare.
+The puck is a personal project, not a product, and isn't affiliated with or endorsed by Sonos, Apple, Spotify or Google. Google, Nest and Google Home are trademarks of Google LLC. Claude is made by Anthropic. GPT is made by OpenAI. The ESP32-S3 board is made by Waveshare.
