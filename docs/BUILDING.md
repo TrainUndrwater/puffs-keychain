@@ -1,4 +1,4 @@
-# Building Puffs
+# Building the puck
 
 Notes for building and maintaining it yourself. Setup and flashing are in
 [FLASHING.md](FLASHING.md), and what each build milestone does is in

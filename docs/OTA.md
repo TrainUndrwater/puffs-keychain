@@ -19,7 +19,7 @@ python3 tools/puffs_ota.py --status
 
 - The Mac signs the request with the home key, like every other `/api` call. The build's size and sha256 ride in the signed query.
   - The keychain hashes what arrives and throws it away if it doesn't match, so a build swapped on the Wi-Fi is never started.
-  - It also refuses anything that isn't a valid Puffs image.
+  - It also refuses anything that isn't a valid puck image.
 - On battery alone it refuses below 30 %.
 - The keychain saves battery.log, closes a note that's recording, and restarts into the new build. It's a software restart, so there's no chime or buzz.
 - A new build starts as "checking". After 60 s up with Wi-Fi it's marked good.

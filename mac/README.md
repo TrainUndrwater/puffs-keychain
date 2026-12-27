@@ -1,4 +1,4 @@
-# Puffs menu bar app
+# The Mac app
 
 A small native Mac app that runs the bridge. Click **Puffs** in the menu bar
 for:
