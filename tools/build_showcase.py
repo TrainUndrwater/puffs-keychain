@@ -552,17 +552,25 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 {MAC_CSS}</style>
 </head>
 <body>
-<nav><div class="w"><b>The puck</b><div class="links"><a href="#music">Music</a><a href="#cameras">Cameras</a><a href="#software">Everything else</a><a href="#device">Inside</a><a href="#ai">How it thinks</a><a href="#start">Build</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
+<nav><div class="w"><b>The puck</b><div class="links"><a href="#software">What it does</a><a href="#music">Music</a><a href="#cameras">Cameras</a><a href="#device">Inside</a><a href="#ai">How it thinks</a><a href="#start">Build</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
 
 <header class="duo"><div class="w2 one">
   <div class="dtile light">
     <div class="dhead"><div><h1>Meet the puck.</h1><p>The remote that talks back.</p></div>
-      <div class="dbtn"><a class="o" href="#start">Build your own</a><a class="f" href="#music">Learn more</a></div></div>
+      <div class="dbtn"><a class="o" href="#start">Build your own</a><a class="f" href="#software">Learn more</a></div></div>
     <div class="dimg">{render("pocket", "The puck peeking out of a jeans pocket, with Juniper the hare on its screen", moving=True)}</div>
   </div>
 </div>
-  <p class="sub">Play music in any room. See who just pulled in. Ask for a drawing of a fox. Press the button and tell it what you want.</p>
+  <p class="sub">Ask for a drawing of a fox. Hand off an email. Play music in any room. See who just pulled in. Press the button and tell it what you want.</p>
 </header>
+
+<section id="software"><div class="w">
+  <p class="eyebrow">What it does</p>
+  <h2>It draws. It remembers.<br>Sometimes it’s a bunny.</h2>
+  <p class="lede">Ask about your day, keep a list, or ask for a picture. It answers out loud and remembers what you tell it.</p>
+  <div class="grid">{software}</div>
+  <p class="setup-note">Notes: the recording becomes text on your Mac, and only that text goes to Anthropic (Claude) to write it up, whichever provider you picked. Ask about a note while OpenAI is on, and that note’s text goes to OpenAI.</p>
+</div></section>
 
 <section id="music"><div class="w">
   <p class="eyebrow">Music</p>
@@ -577,14 +585,6 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <p class="lede">When a Google Nest camera sees something, the puck wakes and plays a short clip with one line on what happened. You choose what counts: any motion, or only deliveries. Faces are checked on your Mac and never leave it.</p>
   <div class="grid cams">{cameras}</div>
   <p class="setup-note">Setup: Google’s Device Access for your Nest account, a one-time $5 fee paid to Google. Pictures come straight from the camera to your Mac.</p>
-</div></section>
-
-<section id="software"><div class="w">
-  <p class="eyebrow">Everything else</p>
-  <h2>It draws. It remembers.<br>Sometimes it’s a bunny.</h2>
-  <p class="lede">Ask about your day, keep a list, or ask for a picture. It answers out loud and remembers what you tell it.</p>
-  <div class="grid">{software}</div>
-  <p class="setup-note">Notes: the recording becomes text on your Mac, and only that text goes to Anthropic (Claude) to write it up, whichever provider you picked. Ask about a note while OpenAI is on, and that note’s text goes to OpenAI.</p>
 </div></section>
 
 <section id="device"><div class="w">
