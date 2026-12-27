@@ -41,6 +41,35 @@ class PushBuffer(unittest.TestCase):
         self.assertTrue(buf.value.endswith(b"l19\n"))
         self.assertTrue(buf.value.startswith(b"l"))
 
+    def test_post_taken_before_new_lines_go_in(self):
+        """a full buffer dropped its oldest lines for the new ones, then the post's count dropped as
+        many again from the new front: 90 lines never reached the Mac and the next started mid-line."""
+        cap = 40
+        buf = ctypes.create_string_buffer(cap)
+        n = 0
+        for i in range(4):
+            n = self.add(buf, n, cap, "old %d\n" % i)   # 24 bytes, all posted
+        sent = n
+        skipped = ctypes.c_int(0)
+        n = self.lib.batlog_push_flush(buf, n, cap, b"new 0\nnew 1\nnew 2\n", sent, False, ctypes.byref(skipped))
+        self.assertEqual(buf.value, b"new 0\nnew 1\nnew 2\n")
+        self.assertEqual(skipped.value, 0)
+
+    def test_post_out_skips_and_counts(self):
+        cap = 24
+        buf = ctypes.create_string_buffer(cap)
+        n = self.add(buf, 0, cap, "a 1\nb 2\nc 3\nd 4\n")   # 16 bytes, out in a post
+        skipped = ctypes.c_int(0)
+        n = self.lib.batlog_push_flush(buf, n, cap, b"e 5\nf 6\n", 0, True, ctypes.byref(skipped))
+        self.assertEqual((buf.value, skipped.value), (b"a 1\nb 2\nc 3\nd 4\n", 2))   # the post's bytes stay put
+        n = self.lib.batlog_push_flush(buf, n, cap, b"g 7\n", 0, True, ctypes.byref(skipped))
+        self.assertTrue(buf.value.endswith(b"g 7\n"))   # fits: in
+
+    def test_flush_uses_it(self):
+        m = (FW / "main.c").read_text()
+        self.assertIn("s_push_n = batlog_push_flush(s_push, s_push_n, BATLOG_PUSH_CAP, s_batlog, sent, busy, &s_push_skipped);", m)
+        self.assertIn("lines skipped while a post was out", m)
+
 
 class BridgeAppends(unittest.TestCase):
     def test_append(self):

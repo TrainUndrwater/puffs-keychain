@@ -16,6 +16,7 @@ bool draw_start(const char *subject);   // any task. false: nothing to draw, or 
 bool draw_start_anim(const char *subject, bool animated);
 // the screen test: an animated drawing whose GIF comes from the Mac (a sample left there), never from OpenAI
 bool draw_test_gif(const char *subject);
+const char *draw_reply(void);           // what the voice is told about the last draw call (draw_reply_text)
 bool draw_busy(void);                   // a drawing is on its way: the screen and Wi-Fi stay up (main.c), a call's quiet minute waits
 void draw_tick(void);                   // the main loop: the cards, their pictures, the task
 void draw_card_tap(const char *id);     // nav.c (LVGL): a drawing's card was tapped
@@ -25,6 +26,7 @@ static inline bool draw_start(const char *subject) { (void)subject; return false
 static inline bool draw_start_anim(const char *subject, bool animated) { (void)subject; (void)animated; return false; }
 static inline bool draw_test_gif(const char *subject) { (void)subject; return false; }
 static inline bool draw_busy(void) { return false; }
+static inline const char *draw_reply(void) { return ""; }
 static inline void draw_tick(void) {}
 static inline void draw_card_tap(const char *id) { (void)id; }
 static inline void draw_card_reveal(const char *id) { (void)id; }

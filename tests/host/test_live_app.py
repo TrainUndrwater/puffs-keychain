@@ -114,7 +114,7 @@ class GptVoice(unittest.TestCase):
         task = t[t.index("static void live_task("):]
         self.assertLess(task.index("s_early = (live_early_t)"), task.index("audio_live(on_mic);"))
         self.assertLess(task.index("audio_live(NULL);"), task.index("s_early.buf = NULL;"))
-        self.assertIn("live_early(&s_early, x, n, atomic_load(&s_mic_run), out)", t)
+        self.assertIn("live_early(&s_early, q ? hush : x, n, atomic_load(&s_mic_run), out)", t)
         press = rd("live_chat.c")
         self.assertLess(press.index("live_start("), press.index("audio_chime(true);"))
 
@@ -176,7 +176,7 @@ class GptVoice(unittest.TestCase):
         flush = self.body(n, "static void notes_flush(void)   // display lock held\n{")
         # owner, 21 Dec 11:31 AM: more space above it, and white
         self.assertIn("chat_row(s_note_call ? KIND_CALL : KIND_LINE);", flush)
-        self.assertIn("s_note_call ? (s_light ? 0x000000 : 0xFFFFFF)", flush)
+        self.assertIn("uint32_t c = s_light ? 0x000000 : 0xFFFFFF;", flush)
         self.assertIn("regroup();", flush)
         self.assertIn("k == KIND_CALL ? CHAT_GAP_CALL", n)
         self.assertIn("nav_chat_call_over(s_why);", c)             # a cancelled question can't take it away
@@ -194,7 +194,7 @@ class GptVoice(unittest.TestCase):
         prio = lambda f, name: int(re.search(r'"%s", [^;]*?NULL, (\d+),' % name, rd(f)).group(1))  # noqa: E731
         self.assertGreater(prio("haptic.c", "haptic"), prio("live_rtc.c", "livertc"))
         self.assertGreater(prio("haptic.c", "haptic"), prio("audio.c", "capture"))
-        self.assertIn("if (!s_call || !nav_chat_glide_off()) render_strip(now);", rd("voicechat.c"))
+        self.assertIn("if ((!s_call || !nav_chat_glide_off()) && !s_folding) render_strip(now);", rd("voicechat.c"))
 
     def test_gpts_voice_is_as_loud_as_the_macs(self):
         c = rd("live.c")
@@ -207,7 +207,7 @@ class GptVoice(unittest.TestCase):
         self.assertIn("if (s_on && live_hush())", again[:again.index("\n}\n")])       # a press cuts in before it hangs up
         self.assertIn("atomic_load(&s_loud_at) <= SPEAKING_MS;", l)                      # also between two words
         self.assertIn("if (!live_speaking()) return false;", l)
-        self.assertIn("if (s_call) {   // the square: hang up", v)                      # the square always hangs up
+        self.assertIn('if (live_chat_stop("the stop square")) return;', v)              # the square: sends unanswered words, else hangs up
         self.assertIn('if (audio_incognito()) { why("Silent is on', l)
         fail = c[c.index("nav_chat_live_fail(s_why);"):][:200]
         self.assertIn("audio_error_cue();", fail)
@@ -298,7 +298,7 @@ class GptVoice(unittest.TestCase):
         self.assertIn("if (now) s_moved = true;", self.part(v, "static void model_task(void *arg)"))   # no answer: asked again
 
     def test_leaving_messages_hangs_up_and_it_never_closes_itself_mid_call(self):
-        self.assertIn("else if (s_opened) live_stop();", rd("live_chat.c"))
+        self.assertIn('else if (s_opened) live_stop_by("Messages put away");', rd("live_chat.c"))
         nav = rd("nav.c")
         for fn in ("static void chat_idle_tick(void)", "static bool screens_busy(void)"):
             body = nav[nav.index(fn):]
@@ -307,7 +307,7 @@ class GptVoice(unittest.TestCase):
     def test_a_video_ends_the_call(self):
         w = rd("watch.c")
         h = w[w.index("void watch_hush(void)"):]
-        self.assertIn("live_stop();", h[:h.index("\n}\n")])
+        self.assertIn("live_stop_by(\"a video's sound\");", h[:h.index("\n}\n")])
 
     def test_turns_go_into_the_history(self):
         c = rd("live_chat.c")

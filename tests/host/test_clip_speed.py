@@ -158,7 +158,7 @@ class ClipPlayerOnCoreOne(unittest.TestCase):
         self.assertIn("if (s_wake) s_wake();", p)
         self.assertIn("behind && s.next >= s_have", p)           # behind the download, never ahead of it
         self.assertIn("talk_hushed() && camplay_cached(id)", p)  # an ask holds it, as on the worker
-        self.assertIn("heap_caps_free(s_pj); s_pj = NULL;", p)   # its JPEG buffer goes with the clip
+        self.assertIn("bigbuf_put(s_pj); s_pj = NULL;", p)   # its JPEG buffer goes with the clip
         self.assertNotIn("watch_request", p)                     # no Wi-Fi from core 1
         r = fn(self.play, "static int player_read(const char *id, int i)")
         self.assertIn("camplay_jpg_cap(len, JPG_MAX)", r)
@@ -206,7 +206,7 @@ class ClipStartsWhenPsramIsInPieces(unittest.TestCase):
 
     def test_the_stills_buffer_plays_it_and_says_so(self):
         st = fn(self.play, "void camplay_start(")
-        gate = st[st.index("if (!camplay_pair_gives_up(waited)) {"):]
+        gate = st[st.index("if (!camplay_pair_gives_up(waited) && "):]
         self.assertLess(gate.index("return;"), gate.index("a = b; b = NULL;"))
         self.assertIn('use_log("camera clip: one buffer, no room for its pair in %d ms (PSRAM largest %u KB)"', st)
         self.assertLess(st.index("a = b; b = NULL;"), st.index("if (a && !b && size == CAMPLAY_FULL) {"))   # the one-buffer path

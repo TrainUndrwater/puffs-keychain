@@ -18,3 +18,15 @@ you figure it out". These are Google's Material Symbols, Apache License 2.0
 
 tools/make_vc_icons.py checks these hashes, then rasterizes each to an 8-bit alpha mask at the exact
 size it's drawn (firmware/main/vc_icons.c). Nothing is scaled on the keychain.
+
+## Voice notes' player
+
+Same family and licence, from the npm package @material-symbols/svg-400 0.51.0 (rounded/<name>.svg; play_arrow and
+pause are the -fill files). tools/make_note_icons.py checks these hashes and writes firmware/main/note_icons.c.
+
+| File | sha256 |
+|---|---|
+| play_arrow.svg | 030e9c1d75421ff0ee11a3ff933808734b46753ae8c71fccf43fcc1703e53cf7 |
+| pause.svg | c7e3775b44fd2a1680aa8e9a7135824592ebdc7c0f9194fa230aa513a27004bd |
+| replay.svg | 8fa765c1381f3cbee473db90338affeae84d5ee0a75cc4fad9a681d613184b60 |
+| check.svg | 2f7c9eb41873c85f3fce5233ed88e2cefc7b54d97b22653aeef6f711c3a0f9c8 |

@@ -168,7 +168,7 @@ class SwipeDownFollowsTheFinger(unittest.TestCase):   # owner, 22 Dec 8:47 PM: "
         self.assertIn("lv_anim_set_exec_cb(&a, shrink_exec);", rel)                # into its tile
         self.assertIn("lv_anim_set_exec_cb(&a, back_exec);", rel)                  # or back full screen
         self.assertIn('use_log("gallery: drag %.1f fps', g)
-        self.assertIn("GALLERY_GLASS : GALLERY_FULL;", g)                          # shown 1:1 when there's room
+        self.assertIn("int side = gallery_full_side(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), big);", g)                     # shown 1:1 when there's room (test_gallery_grow_room)
         self.assertIn("if (c == LV_EVENT_SHORT_CLICKED) { if (!s_dragged) view_close(); return; }", cb)
 
 

@@ -18,3 +18,4 @@ void hw_volume_event(int arg, bool woke_screen);   // main task: EV_HW_VOL (HWVO
 bool nav_chat_on_top(void);
 bool nav_voice_page_on_top(void);   // Settings is open at Sound & voice > Voice, nothing over it
 void nav_volume_changed(void);   // display lock held
+bool nav_music_on_top(void);     // Music is up, nothing over it: the buttons step the Sonos volume (music_hw_volume)

@@ -31,3 +31,18 @@ int batlog_push_add(char *buf, int n, int cap, const char *text)
     buf[n + t] = 0;
     return n + t;
 }
+
+// A post's bytes are dropped from the front BEFORE new lines go in. Added first, a full buffer dropped its
+// oldest lines to make room, and then the post's count dropped that many more from the new front: 90 lines
+// (15:13:02-15:14:50) never reached the Mac, and the next line started mid-way ("4:50 +966s ...").
+// While a post is out, lines that don't fit are skipped (counted) rather than moving the front under it.
+int batlog_push_flush(char *buf, int n, int cap, const char *text, int sent, bool busy, int *skipped)
+{
+    n = batlog_push_drop(buf, n, sent);
+    int t = (int)strlen(text);
+    if (busy && n + t >= cap - 1) {
+        for (const char *p = text; *p; p++) if (*p == '\n') (*skipped)++;
+        return n;
+    }
+    return batlog_push_add(buf, n, cap, text);
+}

@@ -432,7 +432,7 @@ class Bubble(unittest.TestCase):
         self.assertIn("lv_obj_set_style_arc_rounded(spin, true, LV_PART_INDICATOR);", c)
         self.assertLess(c.index("lv_obj_t *clip = box("), c.index("lv_spinner_create("))   # over the dark bubble
         sync = body(self.N, "static void camcard_spin_sync(int k)")
-        self.assertIn("s_camcards[k].dstate == DC_LOADING", sync)
+        self.assertIn("s_camcards[k].drawing ? false   // a drawing waits with its ring", sync)
         self.assertIn("!camcard_px(k) && !s_camcards[k].had_px", sync)
         self.assertIn("camcard_spin_sync(k);", body(self.N, "void nav_chat_drawing_state(const char *id, int state, const char *words)"))
         self.assertIn("camcard_spin_sync(k);", body(self.N, "static void camcard_take(int k, media_pic_t *m)"))   # gone once it's in
@@ -676,20 +676,20 @@ class DrawingOnlyOnceDone(unittest.TestCase):   # owner, 22 Dec 10:26 AM: "don't
 
     def test_no_card_while_pending(self):
         t = body(self.D, "void draw_tick(void)")
-        self.assertIn("if (d.st == DC_NONE || d.st == DC_LOADING) continue;", t)
+        self.assertIn("if (d.st == DC_NONE || d.drop) continue;", t)   # the waiting bubble from the start
         self.assertIn("if (d.st == DC_PICTURE && !card_ready(d.seq)) continue;", t)   # drawn but not decoded: no card yet
         self.assertLess(t.index("!card_ready(d.seq)"), t.index("nav_chat_drawing(id, d.subject, when)"))
         r = body(self.D, "static bool card_ready(uint32_t seq)")
         self.assertIn("if (atomic_load(&s_bind) == seq || atomic_load(&s_full) == seq) return true;", r)
         self.assertIn("bool gave = s_nr.seq == seq && s_nr.gave_up;", r)
-        # and hidden even then, till its picture is on it (or its words): no dark bubble, no spinner in the chat
+        # in the chat from the start: the waiting bubble (its ring), no tail till its picture
         c = body(self.N, "static bool card_make(")
-        self.assertIn("if (drawing) { lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(ptail, LV_OBJ_FLAG_HIDDEN); }", c)
-        self.assertIn("s_camcards[k].shown = !drawing;", c)
+        self.assertIn("if (drawing) { lv_obj_add_flag(ptail, LV_OBJ_FLAG_HIDDEN); s_wait_clip = clip; }", c)
+        self.assertIn("s_camcards[k].shown = true;   // a drawing's bubble too: in the chat from the start", c)
         self.assertIn("if (!s_camcards[k].shown) continue;", body(self.N, "bool nav_chat_drawing_look(char *want, size_t n)"))
-        # drawn again from a failure: out of the chat till it's done
+        # drawn again from a failure: waiting at the bottom, its ring from the start
         st = body(self.N, "void nav_chat_drawing_state(const char *id, int state, const char *words)")
-        self.assertIn("if (loading && s_camcards[k].shown) {", st)
+        self.assertIn("if (s_camcards[k].ring) lv_arc_set_value(s_camcards[k].ring, 0);", st)
         # no picture memory held until the drawing exists: taken in show_card_picture only, after DE_PICTURE
         one = body(self.D, "static void draw_one(uint32_t seq)")
         self.assertLess(one.index("event(seq, DE_PICTURE, DRAW_OK);"), one.index("show_card_picture(seq);"))

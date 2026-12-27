@@ -23,6 +23,8 @@
 #include "music.h"
 #include "sonos_parse.h"
 #include "use_log.h"
+#include "watch.h"
+#include "vnotes_app.h"
 
 #define ASKS     4                 // waiting at once; more than GPT sends
 #define NET_MS   6000
@@ -34,6 +36,7 @@ typedef struct {
     int v;
     bool taken;
     bool deleg;                    // a lookup meant for the Mac (the Mac lost mid-call): answered as commentary
+    bool mac;                      // asked by the Mac in a call through it: the words go back to the Mac
     bool lookup;                   // LT_MAC_ONLY for a lookup none of Puffs' tools fits
     char *out;                     // its event, once answered
 } ask_t;
@@ -83,6 +86,8 @@ bool live_tools_ask(const char *name, const char *call_id, const char *args)
     const char *s;
     if (kind == LT_WEATHER) {
         if ((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "place")))) strlcpy(a.b, s, sizeof(a.b));
+    } else if (kind == LT_VNOTE) {
+        vnotes_app_ask();   // starts once the answer's been said
     } else if (kind == LT_TEXT) {   // the list goes to Messages now; the task only answers "it's on their screen"
         if ((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "markdown"))) && *s) live_show_text(s);
     } else if (kind == LT_PLACE) {   // the place card, Mac off: no map, no drive time (place_logic.h); the task answers
@@ -126,6 +131,7 @@ bool live_tools_delegate(const char *delegation_id, const char *words, bool draw
     if (!delegation_id || strlen(delegation_id) > LT_CALL_ID_MAX) return false;
     ask_t a = { .kind = lt_route(words, draw, &r), .deleg = true, .v = r.v };
     if (a.kind == LT_NONE) a.kind = LT_MAC_ONLY, a.lookup = true;
+    if (a.kind == LT_VNOTE) vnotes_app_ask();
     if (a.kind == LT_DRAW) strlcpy(a.c, words ? words : "", sizeof(a.c));   // the subject: what they said
     else strlcpy(a.c, r.c, sizeof(a.c));
     strlcpy(a.id, delegation_id, sizeof(a.id));
@@ -133,8 +139,31 @@ bool live_tools_delegate(const char *delegation_id, const char *words, bool draw
     strlcpy(a.b, r.b, sizeof(a.b));
     queue(&a);
     use_log("live tools: a lookup for the Mac, answered on Puffs (%s)", a.kind == LT_WEATHER ? "weather" : a.kind == LT_MUSIC ?
-            "music" : a.kind == LT_DRAW ? "draw" : a.lookup ? "can't look up" : "needs the Mac");   // never the words
+            "music" : a.kind == LT_DRAW ? "draw" : a.kind == LT_VNOTE ? "voice note" : a.lookup ? "can't look up" : "needs the Mac");   // never the words
     return true;
+}
+
+void live_tools_find(const char *id, const char *room, const char *query)
+{
+    if (!id || !query || !*query || strlen(id) > LT_CALL_ID_MAX) return;
+    ask_t a = { .kind = LT_MUSIC, .mac = true };
+    strlcpy(a.id, id, sizeof(a.id));
+    strlcpy(a.a, "play", sizeof(a.a));
+    strlcpy(a.b, room ? room : "", sizeof(a.b));
+    strlcpy(a.c, query, sizeof(a.c));
+    queue(&a);
+    live_tools_tick();
+}
+
+static void tell_mac(const char *id, const char *text)   // POST /live/found: its GPT says it
+{
+    cJSON *b = cJSON_CreateObject();
+    cJSON_AddStringToObject(b, "id", id);
+    cJSON_AddStringToObject(b, "text", text);
+    char *body = cJSON_PrintUnformatted(b), got[64];
+    cJSON_Delete(b);
+    if (!body || watch_post("/live/found", body, got, sizeof(got), 4000) <= 0) use_log("live tools: the Mac didn't take the music's answer");
+    cJSON_free(body);
 }
 
 bool live_tools_busy(void)
@@ -227,10 +256,12 @@ static void tools_task(void *arg)
         if (a.kind == LT_WEATHER) weather(a.b, text, sizeof(text));
         else if (a.kind == LT_MUSIC) music_voice(a.a, a.b, a.c, a.v, text, sizeof(text));
         else if (a.kind == LT_TEXT) strlcpy(text, LT_SHOWN, sizeof(text));
+        else if (a.kind == LT_VNOTE) strlcpy(text, LT_VNOTE_SAID, sizeof(text));
         else if (a.kind == LT_PLACE) strlcpy(text, LT_PLACE_SHOWN, sizeof(text));
-        else if (a.kind == LT_DRAW) strlcpy(text, draw_tool_reply(draw_start(a.c)), sizeof(text));
+        else if (a.kind == LT_DRAW) { draw_start(a.c); strlcpy(text, draw_reply(), sizeof(text)); }   // started, changed, waiting or the same
         else strlcpy(text, a.lookup ? LT_NO_LOOKUP_TEXT : LT_NO_MAC_TEXT, sizeof(text));   // never ends the call
-        char *out = heap_caps_malloc(LT_OUT_MAX, MALLOC_CAP_SPIRAM);
+        if (a.mac) tell_mac(a.id, text);
+        char *out = a.mac ? NULL : heap_caps_malloc(LT_OUT_MAX, MALLOC_CAP_SPIRAM);
         if (out && !(a.deleg ? lt_commentary(out, LT_OUT_MAX, a.id, text) : lt_output(out, LT_OUT_MAX, a.id, text))) { heap_caps_free(out); out = NULL; }
         portENTER_CRITICAL(&s_mux);
         if (a.call == s_call && out) { s_ask[at].out = out; out = NULL; }

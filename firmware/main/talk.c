@@ -23,6 +23,7 @@
 #include "wav.h"
 #include "cJSON.h"
 #include "nav.h"
+#include "vnotes_app.h"
 #include "voices.h"
 #include "avatar.h"
 #include "storage.h"
@@ -292,6 +293,7 @@ static bool play_reply(esp_http_client_handle_t c)
             text[keep] = 0;
             if (type == 'P') {   // Claude is using a tool, not talking: laptop pose
                 s_working = strcmp(text, "working") == 0;
+                if (!strcmp(text, "vnote")) vnotes_app_ask();   // Claude was asked for a voice note: once this answer's said
             } else if (type == 'J') {   // a long job's label: read and ignored (no long-job chip: owner, 19 Dec 12:57 PM)
             } else if (type == 'W') {   // "<ms>\t<sentence>": type it out while its audio plays
                 char *tab = strchr(text, '\t');

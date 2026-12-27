@@ -27,3 +27,6 @@ int camplay_time_line(char *out, size_t cap, int frames, int fetch_ms, int decod
 // mode); past it, one buffer plays it rather than never (22 Dec: PSRAM in pieces after a call, 5 tries, no clip)
 #define CAMPLAY_PAIR_WAIT_MS 800
 bool camplay_pair_gives_up(int waited_ms);
+// Waiting is for nothing once the pal has let its frames go (or isn't there): no more room is coming, so the still's
+// buffer alone plays it at once
+bool camplay_pair_futile(bool pal_active, bool pal_released);

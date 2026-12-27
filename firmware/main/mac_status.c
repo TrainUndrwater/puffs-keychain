@@ -20,7 +20,10 @@
 #include "talk.h"
 #include "ota.h"
 #include "watch.h"
+#include "draw.h"
+#include "use_log.h"
 #include "voices.h"
+#include "vnotes.h"
 
 static SemaphoreHandle_t s_lock;
 static bool s_working;
@@ -33,7 +36,11 @@ static char s_sugg[160];
 static volatile bool s_live_alerts;  // ...and what the other alerts say, which can be mail
 static volatile bool s_live_video;   // the owner lets live calls know what the cameras said
 static char s_done[48];
-static int s_done_seq = -1;   // -1: not seen yet, so old news isn't announced at boot
+static int s_done_seq = -1;
+// A drawing asked as a call was hung up on went out on the call's closed line and was never drawn.
+// The Mac now offers it on this check-in (puffs_live_link.py status_draw, until it sees its answer echoed); each seq
+// is drawn once, however many answers carry it
+static double s_draw_seq;   // -1: not seen yet, so old news isn't announced at boot
 
 #define POLL_MS     5000    // while you're using it, or the Mac is working on something
 #define POLL_IDLE_MS 20000  // nobody around: a quarter of the Wi-Fi wake-ups (efficiency, 10 Dec)
@@ -88,6 +95,14 @@ static void apply(const char *body)
     xSemaphoreGive(s_lock);
     // the Mac can't open a connection to the keychain (19 Dec), so the check-in carries a new
     // build for it to fetch, and the newest camera event
+    const cJSON *dr = cJSON_GetObjectItem(root, "draw");
+    const cJSON *dseq = cJSON_IsObject(dr) ? cJSON_GetObjectItem(dr, "seq") : NULL;
+    const char *dsub = cJSON_IsObject(dr) ? cJSON_GetStringValue(cJSON_GetObjectItem(dr, "subject")) : NULL;
+    if (cJSON_IsNumber(dseq) && dsub && *dsub && dseq->valuedouble != s_draw_seq) {
+        s_draw_seq = dseq->valuedouble;
+        bool started = draw_start_anim(dsub, cJSON_IsTrue(cJSON_GetObjectItem(dr, "animated")));
+        use_log("drawing: asked as a call closed, handed over on the check-in (%s)", started ? "started" : "not started");
+    }
     const cJSON *ota = cJSON_GetObjectItem(root, "ota");
     const cJSON *osz = cJSON_IsObject(ota) ? cJSON_GetObjectItem(ota, "size") : NULL;
     const cJSON *osha = cJSON_IsObject(ota) ? cJSON_GetObjectItem(ota, "sha256") : NULL;
@@ -198,6 +213,9 @@ static void poll_task(void *arg)
         wifi_gone = 0;
         if (hold) snprintf(url, sizeof(url), "%s/status?wait=%d&v=%s", sync_bridge_url(), HOLD_S, s_v);
         else snprintf(url, sizeof(url), "%s/status", sync_bridge_url());   // home or away, as of now
+        // a voice note that waits here is said each time, so a Mac that slept, restarted or failed to fetch it needs no timer
+        int notes = vnotes_waiting();
+        if (notes) snprintf(url + strlen(url), sizeof(url) - strlen(url), "%cnotes=%d", hold ? '&' : '?', notes);
         esp_http_client_config_t cfg = { .url = url, .timeout_ms = hold ? (HOLD_S + 8) * 1000 : 3000, .buffer_size = HTTP_BUF,
                                          .buffer_size_tx = HTTP_BUF };
         sync_http_tls(&cfg);
@@ -218,6 +236,7 @@ static void poll_task(void *arg)
         }
         esp_http_client_cleanup(c);
         sync_http_done(&seal);
+        sync_bridge_checkin(ok);   // the Mac's address: kept after a good one, looked up again in the background
         last_ok = ok;
         if (!ok) s_v[0] = 0;   // back to the plain cadence until the bridge answers again
         if (ok) ota_poll();   // a flash's report (ota.c)

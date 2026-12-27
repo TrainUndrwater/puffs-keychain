@@ -17,6 +17,8 @@
 #include "nvs.h"
 #include "live.h"
 #include "live_app.h"
+#include "live_logic.h"   // LIVE_AGAIN_MAX_MS
+#include <stdlib.h>
 #include "sdkconfig.h"
 
 static const char *TAG = "voices";
@@ -293,6 +295,38 @@ static void hello_task(void *arg)
     s_hello = -1;
     vTaskDeleteWithCaps(NULL);
 }
+// A say-again line from the Mac (/live/again): its number and words, and its sound unless text_only (16 kHz PCM in
+// PSRAM, *pcm, the caller frees). Samples, 0 for words alone, -1 when none came (no Mac, none made, no memory)
+int voices_again_fetch(const char *skip, bool text_only, char *words, int wcap, int *num, int16_t **pcm)
+{
+    *pcm = NULL; *num = -1; words[0] = 0;
+    if (!sync_connected()) return -1;
+    const int cap = 16000 * 2 * LIVE_AGAIN_MAX_MS / 1000 + 256;
+    char *buf = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
+    if (!buf) return -1;
+    char path[96];
+    snprintf(path, sizeof(path), "/live/again?voice=%s&skip=%s%s", live_voice_id(), skip, text_only ? "&text=1" : "");
+    sync_seal_t *seal = NULL;
+    esp_http_client_handle_t c = client(path, HTTP_METHOD_POST, &seal);
+    int got = 0, k;
+    if (c && esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 &&
+        esp_http_client_get_status_code(c) == 200)
+        while (got < cap && (k = sync_http_read(c, seal, buf + got, cap - got)) > 0) got += k;
+    if (c) esp_http_client_cleanup(c);
+    sync_http_done(&seal);
+    char *nl = got > 2 ? memchr(buf, '\n', got < 300 ? got : 300) : NULL;
+    if (!nl) { heap_caps_free(buf); return -1; }
+    *nl = 0;
+    char *sp = strchr(buf, ' ');
+    *num = atoi(buf);
+    snprintf(words, wcap, "%s", sp ? sp + 1 : "");
+    int bytes = (int)(got - (nl + 1 - buf)) & ~1;
+    if (text_only || bytes < 3200) { heap_caps_free(buf); return 0; }   // (under 0.1 s: words alone)
+    memmove(buf, nl + 1, bytes);       // (aligned for int16 again)
+    *pcm = (int16_t *)buf;
+    return bytes / 2;
+}
+
 void voices_gpt_hello(int i)
 {
     if (audio_incognito()) {   // chosen, and it says why there's no sound
@@ -308,6 +342,8 @@ void voices_gpt_hello(int i)
 }
 #else
 void voices_gpt_hello(int i) { (void)i; }
+int voices_again_fetch(const char *skip, bool text_only, char *words, int wcap, int *num, int16_t **pcm)
+{ (void)skip; (void)text_only; (void)wcap; words[0] = 0; *num = -1; *pcm = NULL; return -1; }
 #endif
 
 void voices_refresh(void)

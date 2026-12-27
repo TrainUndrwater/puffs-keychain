@@ -34,7 +34,7 @@ class Compiled(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         so = pathlib.Path(cls.tmp.name) / "t.so"
         subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-Wall", "-Wextra", "-Werror", "-I", str(FW), "-o", str(so),
-                        *(str(FW / f) for f in ("live_tools_logic.c", "live_kit_logic.c", "live_logic.c", "draw_logic.c")), "-lm"],
+                        *(str(FW / f) for f in ("live_tools_logic.c", "vnotes_logic.c", "live_kit_logic.c", "live_logic.c", "draw_logic.c")), "-lm"],
                        check=True)
         cls.c = ctypes.CDLL(str(so))
         for f in ("lt_commentary", "lt_output", "live_carry_on", "mac_gone", "draw_intent"):

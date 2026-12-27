@@ -15,11 +15,12 @@ Press once and ask for anything. Build it yourself from three parts, and it runs
    1. [Hardware: parts and assembly](#hardware-parts-and-assembly)
 3. [Apps](#apps)
    1. [Messages](#messages)
-   2. [Faces](#faces)
-   3. [Sonos](#sonos)
-   4. [Cameras](#cameras)
-   5. [Notifications](#notifications)
-   6. [Settings](#settings)
+   2. [Notes](#notes)
+   3. [Faces](#faces)
+   4. [Sonos](#sonos)
+   5. [Cameras](#cameras)
+   6. [Notifications](#notifications)
+   7. [Settings](#settings)
 4. [Talking to Puffs](#talking-to-puffs)
 5. [Puffs for Mac](#puffs-for-mac)
 6. [Syncing and flashing: Wi-Fi or USB](#syncing-and-flashing-wi-fi-or-usb)
@@ -57,7 +58,7 @@ Build your AI assistant with off-the-shelf parts from Amazon.
 <p><img src="docs/guide-images/device-angle.webp" width="300" alt="The Waveshare round AMOLED board in its case"> <img src="docs/guide-images/battery.webp" width="260" alt="A LiPo battery"></p>
 
 * **$85, three parts:** You're the key. No custom boards. No 3D printer. Optional upgrades add touch feedback and clearer sound (see [Hardware](#hardware-parts-and-assembly) below).
-* **Buttons and gestures:** The top button talks and the side button rests. On home, swipe up for the apps and pull down for Notifications. Every app slides up from the bottom, and a pull down takes it home. Swipe right to go back a page.
+* **Buttons and gestures:** The top button talks and the side button rests. On home, swipe up for the apps and pull down for Notifications. Every app slides up from the bottom, and a pull down takes it home. Swipe right to go back a page. In Sonos, the two buttons set the volume instead.
 * **Home:** Your face, or a Watch-style clock face if you'd rather. A status strip sits at the top of every screen, and the weather card shows hourly and five-day forecasts.
 * **Rest and battery:** An 850 mAh battery fills the back of the case. Put it down and it rests: Z's after a minute. On battery, a small green dot follows three minutes later and naps, with Wi-Fi on lightly by day and off overnight; a pick-up, a touch or a button wakes it. Raise it and it wakes with a wave. On the charger it only shows the Z's and never deep sleeps. Resting on battery below 10%, it sleeps deeply until you charge it.
 
@@ -71,7 +72,7 @@ More: [the full manual](docs/GUIDE.md).
 |---|---|---|---|
 | Waveshare ESP32-S3 1.75″ round AMOLED, with case (B version) | The whole device: round touchscreen, two mics, speaker, microSD slot, motion sensor, battery charger | $53 | [Amazon](https://www.amazon.com/dp/B0F7XTJ7JW) |
 | YTKavq 102535 LiPo, 850 mAh | Fills the back of the case. About 10 hours resting (measured); heavy use is closer to 2 to 3 hours (estimated) | $9 | [Amazon](https://www.amazon.com/s?k=YTKavq+102535) |
-| SanDisk 32 GB microSD card, formatted FAT32 | The faces, chat history and camera clips | $22 | [Amazon](https://www.amazon.com/dp/B00M55C0NS) |
+| SanDisk 32 GB microSD card, formatted FAT32 | The faces, chat history, voice notes and camera clips | $22 | [Amazon](https://www.amazon.com/dp/B00M55C0NS) |
 
 **Optional upgrades:**
 
@@ -90,17 +91,18 @@ More: [the full manual](docs/GUIDE.md).
 
 ## Apps
 
-Swipe up on home for the apps: Chat (Messages), Faces, Sonos, Cameras, Settings, Guide and Gallery. Each one slides up from the bottom, and a pull down takes it home. Notifications is the exception: pull down on home to open it, and push it back up to close it.
+Swipe up on home for the apps: Chat (Messages), Faces, Sonos, Cameras, Settings, Guide, Notes and Gallery. Each one slides up from the bottom, and a pull down takes it home. Notifications is the exception: pull down on home to open it, and push it back up to close it.
 
 | App | What it does | Talks to |
 |---|---|---|
 | [Messages](#messages) | Your chat with Puffs | Anthropic (Claude) through your Mac, or OpenAI (GPT) |
+| [Notes](#notes) | Record a voice note or a meeting; read the write-up and tick off its to-dos | Your Mac, which writes it up with Claude |
 | [Faces](#faces) | Pick the face on your screen | The microSD card |
 | [Sonos](#sonos) | Play music on any room or group | Sonos speakers on your Wi-Fi |
 | [Cameras](#cameras) | Your Nest cameras and today's events | Google Home, through your Mac |
 | [Notifications](#notifications) | What needs you: mail, invites, to-dos, cameras. Pull down on home | Your mail, calendar and lists, through your Mac |
 | Guide | A QR code that opens the showcase page | Nothing: it's built in |
-| Gallery | The drawings Puffs made for you, full screen | Nothing extra |
+| Gallery | The drawings Puffs made for you, full screen. Moving drawings play | Nothing extra |
 | [Settings](#settings) | Wi-Fi, sound, battery and the rest | Puffs and your Mac |
 
 ### Messages
@@ -108,8 +110,19 @@ Swipe up on home for the apps: Chat (Messages), Faces, Sonos, Cameras, Settings,
 <p align="center"><img src="docs/guide-images/chat.jpg" width="300" alt="A chat on Puffs"></p>
 
 * **One place for every conversation:** Newest at the bottom, like iOS Messages. Tap Chat in the apps to open it, or just ask: the answer opens here. Pull down from the top to close it.
-* **Everything lands here:** Answers, email drafts, and camera cards that you tap to replay.
+* **Everything lands here:** Answers, email drafts, drawings, and camera cards that you tap to replay.
+* **Drawings:** Ask for a picture and a card waits in Messages with your whole request until it's ready. The drawing fills the screen once, then stays in the chat and in Gallery. Ask for a change while it's drawing and it starts over with both asks.
 * **Silent:** The pill at the top of the apps turns off chimes and spoken replies. Answers come as text only.
+
+### Notes
+
+Voice notes for an idea, a list or a whole meeting.
+
+* **Start one:** Tap Notes in the apps, or ask Puffs to take a note or record a meeting. Puffs answers first, then the recording screen slides up.
+* **While it records:** A white waveform and the time, with Pause. A note can run up to 4 hours. Pull down to use the rest of Puffs and it keeps recording, with a red pill at the top of every screen that brings you back. The side button darkens the screen and keeps recording, with a big clock for long meetings; a touch lights it again. The top button brings the note back, and a second press stops it.
+* **Written up on your Mac:** Your Mac turns the recording into text with whisper.cpp, then writes it up: a title, a short summary for longer notes, and the to-dos it heard. Each note is a Markdown file in `~/Documents/Puffs/Notes`, so you can read and edit it in Obsidian too.
+* **On Puffs:** The newest 30 notes as cards. Open one for its summary, to-dos you can tick (they're ticked on the Mac too), the transcript, and the recording to play back.
+* **Ask about them:** "What were the to-dos from this morning's meeting?" Puffs looks through your notes to answer.
 
 ### Faces
 
@@ -125,20 +138,21 @@ Puffs finds the Sonos speakers on your home Wi-Fi and controls them directly. No
 <p align="center"><img src="docs/guide-images/readme-music.png" width="760" alt="Four Sonos screens: Now playing, the Speakers list, Recently played, and Controls"></p>
 
 * **Now playing:** When music is on, raise Puffs to see the song and its cover.
-* **Every room, any group:** Play in one room or group several, each with its own volume.
+* **Every room, any group:** Play in one room or group several. Tap the room name on Now playing to choose which room or group Puffs controls. Nothing starts playing or regroups. Tap the volume ring while rooms are grouped to see each speaker's own volume as a %.
 * **Recently played:** Tap to start it again on the same speakers. Apple Music & Spotify, side by side.
-* **Controls:** Play, skip, shuffle, repeat, and volume. Or press the top button and ask: "Play Debussy in the kitchen."
+* **Volume ring:** Drag the ring around the edge of Now playing to set the volume. It stops at the limit set on your Mac. While Sonos is open, the top button turns it up and the side button turns it down, 2% a press; hold to keep going.
+* **Controls:** Play, skip, shuffle and repeat. Or ask from home: "Play Debussy in the kitchen."
 
 ### Cameras
 
-Puffs works with Google Nest cameras through Google Home. When one spots a person or a car, Puffs wakes and plays a short clip with one line on what happened. Faces are checked on your Mac and never leave it.
+Puffs works with Google Nest cameras through Google Home. When one sees something, Puffs wakes and plays a short clip with one line on what happened. You choose what counts: anything that moves (a burst from one camera is one alert), or only deliveries, and whether people your Mac recognises are skipped. Faces are checked on your Mac and never leave it.
 
 <p align="center"><img src="docs/guide-images/readme-cameras.jpg" width="760" alt="Four camera screens: a Nest notification full screen, the notification list, a camera card in Messages, and telling Puffs that was you"></p>
 
 * **Wakes up and shows you:** A short clip plays full screen, with one line on what happened.
 * **Says what happened:** The AI you picked looks at pictures from the clip (OpenAI only if you allow pictures): a car pulling in, a UPS driver at the door. It never guesses who a person is.
-* **The Cameras app:** Each camera's last picture, today's events, and pause for an hour.
-* **Just tell it:** Say "that's us" and it learns, so it won't bother you next time. Quiet at night.
+* **The Cameras app:** Each camera's last picture, today's events, pause for an hour, and the settings: full screen or not, deliveries only, skip family, and quiet hours at night.
+* **Just tell it:** On an alert, tell Puffs what it was ("that's us") and it remembers, so it won't bother you next time. Quiet at night.
 * **Setup:** Google's Device Access for your Nest account, a one-time $5 fee paid to Google. Details: [CAMERAS.md](docs/CAMERAS.md).
 
 ### Notifications
@@ -161,10 +175,12 @@ Puffs works with Google Nest cameras through Google Home. When one spots a perso
 
 Puffs runs on Mac + Anthropic (Claude through your Mac) or on OpenAI (GPT): one switch in Settings, Voice, that powers every feature. You can talk to it from any screen.
 
-* **Live with OpenAI:** A press starts a call. It listens the whole time, so there's nothing to send, and you can talk over it. Tap the stop button to hang up. It needs your own OpenAI API key, and OpenAI charges for each minute.
+* **Live with OpenAI:** A press starts a call. It listens the whole time, so there's nothing to send, and you can talk over it. Your words appear in a bubble as they arrive. Tap the stop button when you're done: Puffs sends what you said, lets the answer finish, then hangs up. If it heard you but caught no words, it asks you to say it again. It needs your own OpenAI API key, and OpenAI charges for each minute.
 
 * **Just ask:** Press the top button, or tap the mic on home, and it answers out loud. Press again to send. Talk turn by turn, or press while it talks to cut in.
 * **Learns as you use it:** Tell it once and it remembers.
+* **Takes notes:** "Take a note" starts a voice note; ask about your notes any time. See [Notes](#notes).
+* **Draws for you:** Ask for a picture and it lands in Messages and Gallery.
 * **Writes your emails:** In your style, saved as a draft. Edit it by voice, then send it yourself. Puffs never sends anything.
 * **Great with kids:** Playful, patient, and honest that it's an AI.
 
@@ -188,14 +204,15 @@ Puffs runs on Mac + Anthropic (Claude through your Mac) or on OpenAI (GPT): one 
 | Other logs and screen captures | No | Yes |
 
 * **Everyday sync:** Puffs checks in with your Mac over home Wi-Fi. At home the Mac holds each check open until something changes, so news arrives at once. On battery, the green dot keeps Wi-Fi on lightly by day, so a camera alert arrives in seconds; away from your Mac it checks in every 5 minutes, and overnight once an hour.
-* **Notes and recordings:** Voice notes land on your Mac as Markdown in `~/Documents/Puffs`, transcribed there.
+* **Voice notes:** Recorded on Puffs and kept on its card until your Mac has them. When your Mac is asleep, Puffs hands them over as soon as it answers again. They're transcribed and written up there, as Markdown in `~/Documents/Puffs/Notes`.
 * **Flashing over USB:** The first flash, and the backup: [FLASHING.md](docs/FLASHING.md).
 * **Flashing over Wi-Fi:** No cable. The new build goes into a second slot, and if it doesn't start cleanly Puffs goes back to the one before: [OTA.md](docs/OTA.md).
-* **The microSD card:** The faces, chat history, and camera clips (kept for 48 hours).
+* **The microSD card:** The faces, chat history, voice notes, drawings, and camera clips (kept for 48 hours).
 
 ## Privacy and security
 
 * **Your voice stays private:** The mics open only when you press the top button or tap the mic. With Mac + Anthropic, speech becomes text on your own Mac (whisper.cpp), and only that text goes to Claude. With OpenAI, live sound goes from Puffs to OpenAI for as long as the call lasts.
+* **Voice notes:** The recording is turned into text on your Mac, and only that text goes to Anthropic (Claude) to write the title, summary and to-dos, whichever provider you picked. If you ask about a note in chat while OpenAI is on, that note's text goes to OpenAI.
 * **What the model sees:** Your notes, mail, calendar and camera clips are kept on your Mac. What a question needs from them goes to the provider you chose, Anthropic or OpenAI. So do pictures from a camera clip, to say what happened, after your Mac's own face check. OpenAI gets pictures only if you allow it.
 * **Talks to your Mac:** Puffs talks to your Mac over home Wi-Fi, with signed requests. During an OpenAI call it also talks to OpenAI directly.
 * **Locked down on the Mac:** The bridge and the voices run in a macOS sandbox, limited to one folder. Sign-ins live in the macOS Keychain. Every Python package is pinned and hash-checked.
@@ -306,7 +323,7 @@ The [full manual](docs/GUIDE.md) covers every screen, setting and gesture, and f
 | Sonos | Sonos speakers, over your home Wi-Fi. No Sonos account |
 | Cameras | Google Nest cameras through Google Home (Device Access, $5 once). Faces checked on your Mac |
 | Sensors | Motion sensor: raise to wake |
-| Storage | microSD (32 GB, FAT32) for faces, chat history and camera clips |
+| Storage | microSD (32 GB, FAT32) for faces, chat history, voice notes, drawings and camera clips |
 | Flashing | USB-C, or over Wi-Fi with automatic rollback |
 | Battery | 850 mAh LiPo, USB-C charging at 400 mA, stops at 4.1 V. About 10 hours resting (measured) |
 | AI | Mac + Anthropic (Claude, through the Mac bridge) or OpenAI (GPT, live): one switch |

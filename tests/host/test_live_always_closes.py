@@ -33,7 +33,7 @@ class AlwaysCloses(unittest.TestCase):
         self.assertLess(c.index("while (atomic_load(&s_tasks) > 0)"), c.index("esp_peer_close(s_peer)"))
 
     def test_a_restart_for_an_update_hangs_up_first(self):
-        i = M.index("if (ota_restart_wanted()) {")
+        i = M.index("if (ota_restart_wanted() && !audio_note_active()) {")
         b = M[i:M.index("esp_restart();", i)]
         self.assertIn("live_stop();", b)
         self.assertIn("live_busy()", b)

@@ -5,8 +5,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-typedef enum { LT_NONE, LT_WEATHER, LT_MUSIC, LT_DRAW, LT_MAC_ONLY, LT_TEXT, LT_PLACE } lt_kind_t;
-lt_kind_t lt_kind(const char *name);   // a function tool's name: LT_WEATHER, LT_MUSIC, LT_TEXT, LT_PLACE or LT_NONE
+typedef enum { LT_NONE, LT_WEATHER, LT_MUSIC, LT_DRAW, LT_MAC_ONLY, LT_TEXT, LT_PLACE, LT_VNOTE } lt_kind_t;
+lt_kind_t lt_kind(const char *name);   // a function tool's name: LT_WEATHER, LT_MUSIC, LT_TEXT, LT_PLACE, LT_VNOTE or LT_NONE
 
 #define LT_CALL_ID_MAX 64
 #define LT_TEXT_MAX    1000        // a result's words
@@ -46,6 +46,13 @@ bool lt_commentary(char *out, size_t n, const char *delegation_id, const char *t
     "\"value\":{\"type\":\"integer\",\"description\":\"volume: 0 to 100; else 0\"}}," \
     "\"required\":[\"action\",\"room\",\"query\",\"value\"],\"additionalProperties\":false},\"strict\":true}"
 
+// ...and its description with "Find any music" switched on (sonos_find.h)
+#define LT_MUSIC_ANY \
+    "The Sonos speakers at home. play with a query starts any music by name on them: a song, album, artist, playlist, " \
+    "station, or a mood or kind of music (relaxing Christmas music); without one it resumes. Put everything they said " \
+    "about the music in query, the artist and the music service too if named, and nothing else. It can take ten seconds. " \
+    "volume needs value. now: what is playing, where, how loud."
+
 // The Mac lost mid-call: the rest of the call uses these (session.update, live.c)
 #define LT_CARRY_HINT \
     "The Mac isn't reachable now, so notes, lists, mail, the calendar and the cameras have to wait until it's back; " \
@@ -73,6 +80,14 @@ bool lt_commentary(char *out, size_t n, const char *delegation_id, const char *t
     "\"chips\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"0 to 2 very short tags\"}}," \
     "\"required\":[\"name\",\"address\",\"hours\",\"chips\"],\"additionalProperties\":false},\"strict\":true}"
 #define LT_PLACE_SHOWN "The place card is on their screen. Say one or two short sentences about it; don't read out the address."
+
+// a voice note: Puffs' own recorder, so it works with the Mac off too (vnotes_app.c vnotes_app_ask)
+#define LT_VNOTE_JSON \
+    "{\"type\":\"function\",\"name\":\"voice_note\",\"description\":\"Start recording a voice note or a meeting on " \
+    "Puffs. Call it when they ask to take, start or record a voice note, voice memo or meeting. Not for reminders, and not " \
+    "for questions about past notes.\",\"parameters\":{\"type\":\"object\",\"properties\":{},\"required\":[]," \
+    "\"additionalProperties\":false},\"strict\":true}"
+#define LT_VNOTE_SAID "Recording starts as soon as you stop talking. Say exactly: Recording. I'll write it up when you stop. Nothing more."
 
 #define LT_HINT \
     "The Mac is off, but Puffs itself has the weather and the Sonos speakers: call weather and music for those, and say " \

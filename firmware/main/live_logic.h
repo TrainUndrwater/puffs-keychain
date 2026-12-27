@@ -86,7 +86,51 @@ bool live_hush_drop(live_hush_t *h, bool loud, int64_t now);   // a piece of Puf
 // More words soon after still belong to it; later ones, with no answer in between, are the next message
 #define LIVE_PAUSE_MS 900
 #define LIVE_JOIN_MS  2500
-typedef struct { int who; int64_t puffs_at, you_at; bool sent; } live_turns_t;   // who: 0 nobody yet, 1 you, 2 Puffs
+// Puffs began on a pause in your sentence
+// : your words within LIVE_SHORT_MS of its start, while it has said under LIVE_SHORT_WORDS, still join your row,
+// and its reply goes on in its own row, not split in three
+#define LIVE_SHORT_WORDS 3
+#define LIVE_SHORT_MS    3000
+typedef struct { int who; int64_t puffs_at, you_at; bool sent; int puffs_words; bool mid; } live_turns_t;   // who: 0 nobody yet, 1 you, 2 Puffs
+void live_turn_said(live_turns_t *s, const char *bit);          // Puffs' words, counted (after live_turn)
 typedef enum { LIVE_TURN_MORE, LIVE_TURN_NEW, LIVE_TURN_NEXT } live_turn_t;    // NEW: the turn before is finished first; NEXT: your next message
 bool live_pause(live_turns_t *s, int64_t now);                 // you paused: true, once per message
 live_turn_t live_turn(live_turns_t *s, bool you, int64_t now);
+
+// Your turn as a voice message
+// In a live call, once your voice ends (LIVE_WAVE_VOICED_MS of it, then
+// LIVE_WAVE_QUIET_MS quiet) with no words of this turn yet, the 24 newest pills fold out of the strip into your bubble;
+// its words replace them. LIVE_WAVE_MISSED_MS with none: "Didn't catch that" (a late transcript still replaces it).
+// One bubble per turn, however many pauses; never for Puffs' own voice or noise under LIVE_WAVE_VOICED_MS.
+#define LIVE_WAVE_VOICED_MS 500
+#define LIVE_WAVE_QUIET_MS  400
+#define LIVE_WAVE_MISSED_MS 8000
+#define LIVE_UTT_GAP_MS     1500   // quiet this long: the next voice is a new utterance
+typedef struct { int st; long long at; unsigned utt; } live_wave_t;   // st: 0 none, 1 waiting, 2 missed
+typedef enum { LW_NONE, LW_SHOW, LW_MISSED } live_wave_act_t;
+// turn_words: a piece of your words came this turn. voiced_ms/quiet_ms/utt: the mic's utterance (live_mic_voice)
+live_wave_act_t live_wave_step(live_wave_t *w, long long now, bool turn_words, int voiced_ms, int quiet_ms, unsigned utt);
+// The voice message got no words in LIVE_WAVE_MISSED_MS. GPT-Live won't
+// speak unprompted, so the voice said its "say that again?" lines once on the Mac
+// (puffs_live.again_make) and one is played: at random, never the last two (the Mac picks, skipping LIVE_AGAIN_SKIP).
+// At most once since your last transcribed words, never over a reply, after the turn was answered, or while a lookup
+// or drawing works on it; a late transcript first cancels it. GPT is told it was said (a thinking note).
+#define LIVE_AGAIN_SKIP 2
+#define LIVE_AGAIN_MAX_MS 4000          // the longest line kept (128 KB of PSRAM while it plays)
+#define LIVE_AGAIN_TEXT "Sorry, that didn't come through. Say it again?"   // only if the voice has none: shown, not said
+#define LIVE_LOST_LINE "Lost the connection. Try again?"
+bool live_repeat_due(bool puffs_replying, bool answered, bool tool_pending, bool asked_since_words);
+
+// ---- Stop means "I'm done"
+// A Stop sends instead of hanging up while your words are unanswered: an utterance or a turn of yours
+// past Puffs' answers, Puffs not speaking, not already sending. A second Stop hangs up.
+#define LIVE_SEND_MAX_MS   10000   // the most the line waits for the answer to START after Stop
+#define LIVE_SEND_TALK_MS  30000   // once it has started: it finishes, but no call outlasts this after Stop
+#define LIVE_SEND_QUIET_MS 800     // Puffs' answer over, and quiet this long: the call ends
+bool live_stop_sends(bool speaking, bool sending, unsigned utt, unsigned you_turns, unsigned puffs_turns);
+// Stop while Puffs is looking something up ("one sec", then a slower helper: a Tell Puffs note, a search) waits for
+// that answer too: the wait starts again from when the lookup ends, and no call outlasts LIVE_SEND_LOOK_MS after Stop.
+#define LIVE_SEND_LOOK_MS  60000
+bool live_stop_waits(bool sending, bool looking);
+bool live_send_over(long long since_first_stop_ms);
+bool live_send_done(long long since_ms, unsigned puffs_at_stop, unsigned puffs_now, bool speaking, long long quiet_ms, bool started);

@@ -37,7 +37,7 @@ class Compiled(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         so = pathlib.Path(cls.tmp.name) / "p.so"
         subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-Wall", "-Wextra", "-Werror", "-o", str(so),
-                        *(str(FW / f) for f in ("place_logic.c", "live_tools_logic.c", "forecast_logic.c", "music_logic.c"))],
+                        *(str(FW / f) for f in ("place_logic.c", "live_tools_logic.c", "vnotes_logic.c", "forecast_logic.c", "music_logic.c"))],
                        check=True)
         cls.c = ctypes.CDLL(str(so))
         for f in ("place_parse", "place_is_json", "place_id_ok", "place_json_str", "place_card_json"):
@@ -265,7 +265,7 @@ class Presence(unittest.TestCase):
     def test_in_the_build(self):
         cm = read("CMakeLists.txt")
         self.assertIn('"place_card.c" "place_logic.c"', cm)
-        self.assertIn("LT_SHOW_PLACE_JSON }", read("live.c"))
+        self.assertIn("LT_SHOW_PLACE_JSON,", read("live.c"))
         self.assertIn("int watch_bridge_get(", read("watch.c"))
         self.assertIn('#include "place_card.h"', read("nav.c"))
 

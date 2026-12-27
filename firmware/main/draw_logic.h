@@ -102,6 +102,9 @@ dcard_t draw_card_next(dcard_t s, dcev_t e, dact_t *act);
 // The big reveal (owner OK'd the media bubble 22 Dec, 7:02 AM): full screen by itself only as a drawing first turns from
 // loading into a picture, and only once (revealed, the card's flag, is set by any picture: never on scroll-back)
 bool draw_reveal_due(dcard_t was, dcard_t now, bool *revealed);
+// One full-screen reveal per drawing, whatever asks: false if
+// this drawing was revealed already (a tap still opens it: that path never asks)
+bool draw_reveal_take(unsigned revealed, unsigned seq);
 
 // ---- the bubbles' pictures kept for scrolling back (owner, 22 Dec 1:29 PM: "the picture isn't always appearing when
 // scrolling; sometimes it takes a few seconds to actually pop within the black space"). Every drawing's four parts
@@ -168,3 +171,37 @@ const char *draw_tool_reply(bool started);   // the function's result, for GPT t
 // The two events back, one JSON each (call_id: letters, digits, _ and -, 1 to 64). false: a call_id we won't echo
 bool draw_tool_output(char *out, size_t n, const char *call_id, bool started);
 #define DRAW_TOOL_CONTINUE "{\"type\":\"response.create\"}"
+
+// A drawing cut off on the way in (Wi-Fi dropped): asked once more? Only a 200 that brought no picture and was cut
+// off, on the first try
+bool draw_cut_retry(bool failed, int status, bool got, const char *why, int attempt);
+// The one line in Messages when a drawing doesn't arrive, in plain words
+const char *draw_fail_line(bool refused, bool nokey, const char *why);
+
+// ---- the waiting bubble
+#define DRAW_EST_STILL_MS 25000   // before any drawing has been timed: a still, an animated one
+#define DRAW_EST_ANIM_MS  75000
+#define DRAW_TOOK_KEEP    8       // the last this many drawings' times, per kind, for the estimate
+// The estimate: the median of the times kept (n of them), or the default for its kind with none
+int draw_est_ms(const int *took, int n, bool anim);
+// The ring, per mille: 900 at the estimate, slowing after it, never past 950 (only the picture fills it)
+int draw_ring_permille(int elapsed_ms, int est_ms);
+// The line under the ring: "Drawing <subject>" (or "Adding <change>"), the subject cut on a word to fit one line
+#define DRAW_RING_LINE_MAX 144   // "Adding " + RING_SUBJECT_MAX (120) + "…", with room
+void draw_ring_line(char *out, size_t n, const char *verb, const char *subject);
+// The waiting line's lines: its text height over the line height, 1 to most
+int draw_wait_lines(int text_h, int line_h, int most);
+// In a call, as a drawing lands.
+// A context note (session.thinking.append), no reply asked for: JSON for the call's data channel, false if it doesn't fit
+bool draw_landed_note(char *out, size_t n, const char *subject, bool ok);   // ok false: it failed for good (no retry left)
+
+// ---- a second draw ask while one is drawing
+// The voice is told to send the whole picture with the change (draw_reply_text),
+// so: the same picture again = DK_SAME (left alone); the old picture's words kept and some added = DK_CHANGE (drawn
+// again, merged, "Adding <added>"); anything else = DK_NEW (waits its turn, one at most). In doubt, the old one is kept
+typedef enum { DK_SAME, DK_CHANGE, DK_NEW } draw_kind_t;
+draw_kind_t draw_kind(const char *cur, const char *next, char *added, size_t n);
+typedef enum { DR_STARTED, DR_CHANGED, DR_QUEUED, DR_SAME, DR_FULL, DR_NOT } draw_reply_t;
+// What the voice is told (no quotes or backslashes from the subject: it goes into JSON as it is)
+void draw_reply_text(char *out, size_t n, draw_reply_t r, const char *subject);
+bool draw_tool_output_text(char *out, size_t n, const char *call_id, const char *text);

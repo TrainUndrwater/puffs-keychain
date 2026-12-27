@@ -80,6 +80,5 @@ lv_obj_t *ui_close_strip(lv_obj_t *panel);
 #define UI_SHEET_GRAB_H   6
 #define UI_SHEET_GRAB_Y   48       // under the status pill (16..46)
 #define UI_SHEET_GRAB_BOTTOM (466 - UI_SHEET_GRAB_Y - UI_SHEET_GRAB_H)   // 412: a top sheet's (Alerts, the camera player), the same bar mirrored (owner 20 Dec 6:16 PM)
-#define UI_SHEET_GRAB_Y_TOP 12     // Sonos: its room chip sits where the pill would (26..62)
 #define UI_SHEET_GRAB_RGB 0xA8A8AD
 void ui_sheet_grabber(lv_obj_t *sheet, int y);   // y < 0: none

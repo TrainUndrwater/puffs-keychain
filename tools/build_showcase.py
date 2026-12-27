@@ -262,7 +262,15 @@ def page(shots_dir) -> str:
         tile(screen(sharp("v2-messages"), "Messages"),
              "<b>Answers right in Messages.</b> Research, summaries and plans come back in the same chat. Scroll up to read it all."),
         tile(screen(s("gallery-grid"), "The Gallery: a grid of drawings Puffs made"),
-             "<b>Draws for you.</b> Ask Puffs to draw a picture, and it saves it in Gallery. Tap a picture to fill the screen, then swipe to see the next one."),
+             "<b>Draws for you.</b> Ask for a picture. A card in Messages shows what you asked for until it’s ready, then it’s saved in Gallery, where moving drawings play."),
+    ])
+
+    # Voice notes: number tiles, no screenshot (a real note can't be shown, and the screen can't be recorded remotely)
+    notes = "".join([
+        tile(big("4 hrs", "a note"), "<b>Record anything.</b> Tap Notes or just ask. A thought, a list or a whole meeting."),
+        tile(big("Home", "still recording"), "<b>Keeps recording.</b> Pull down to use the rest of Puffs, or rest the screen: a big clock shows how long it’s been."),
+        tile(big("Mac", "writes it up"), "<b>Written up for you.</b> A title, a short summary and the to-dos, saved as Markdown on your Mac."),
+        tile(big("✓", "to-dos"), "<b>Tick them off.</b> On Puffs or on your Mac. Play a note back, or ask about it in chat."),
     ])
 
     cameras = "".join([
@@ -278,7 +286,8 @@ def page(shots_dir) -> str:
     # Sonos (owner's review 20 Dec): one panel, Now playing, with the other three screens as lines of text
     music = (f'<div class="panel"><div class="pv">{render("sonos", "Puffs playing music", "render")}</div><div class="pt">'
              '<p><b>Now playing.</b> When music is on, raise Puffs to see the song and its cover.</p>'
-             '<p><b>Every room, any group.</b> Play in one room or group several, each with its own volume.</p>'
+             '<p><b>Every room, any group.</b> Tap the room name on Now playing to pick which room or group Puffs controls. Grouped, each speaker shows its own volume.</p>'
+             '<p><b>Volume ring.</b> Drag around the edge to set the volume, or press the two buttons while Sonos is open.</p>'
              '<p><b>Recently played.</b> Tap to start it again on the same speakers. Apple Music &amp; Spotify, side by side.</p>'
              '<p><b>Or just ask.</b> “Play Debussy in the kitchen.”</p></div></div>')
 
@@ -477,14 +486,14 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 {MAC_CSS}</style>
 </head>
 <body>
-<nav><div class="w"><b>Puffs</b><div class="links"><a href="#software">Software</a><a href="#ai">Anthropic or OpenAI</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#start">Build</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
+<nav><div class="w"><b>Puffs</b><div class="links"><a href="#software">Software</a><a href="#notes">Notes</a><a href="#ai">Anthropic or OpenAI</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#start">Build</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
 
 <header class="hero">
   <h1>Puffs</h1>
   <p>AI that fits in your pocket.</p>
   {render("pocket", "Puffs peeking out of a jeans pocket", "shot hero-shot", lazy=False)}
   <p class="sub">Ask a question. See what’s happening at home. Talk to your own agent, powered by Anthropic or OpenAI models through your Mac.</p>
-  <div class="pills"><a href="#software">Software</a><a href="#ai">Anthropic or OpenAI</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#start">Build your own</a><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub ›</a></div>
+  <div class="pills"><a href="#software">Software</a><a href="#notes">Notes</a><a href="#ai">Anthropic or OpenAI</a><a href="#cameras">Cameras</a><a href="#music">Sonos</a><a href="#device">Device</a><a href="#mac">Mac</a><a href="#start">Build your own</a><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub ›</a></div>
 </header>
 
 <section id="software"><div class="w">
@@ -492,6 +501,14 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <h2>Your own agent.<br>More personal. More helpful.</h2>
   <p class="lede">Ask about your plans, make a list or check what needs your attention. Puffs remembers what matters to you.</p>
   <div class="grid">{software}</div>
+</div></section>
+
+<section id="notes"><div class="w">
+  <p class="eyebrow">Notes</p>
+  <h2>Voice notes.<br>Say it once. Find it later.</h2>
+  <p class="lede">Record a thought or a whole meeting. Your Mac turns it into a title, a summary and the to-dos.</p>
+  <div class="grid cams nums">{notes}</div>
+  <p class="setup-note">The recording becomes text on your Mac, and only that text goes to Anthropic (Claude) to write it up, whichever provider you picked. Ask about a note while OpenAI is on, and that note’s text goes to OpenAI.</p>
 </div></section>
 
 <section id="ai"><div class="w">
@@ -502,7 +519,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
     <div class="tile ai"><div class="vis"><div class="big"><b>Mac + Anthropic</b><span>on your Mac</span></div></div>
       <p><b>Press to talk.</b> Your Mac turns your voice into text and speaks the answer, so conversation audio stays on your Mac.</p></div>
     <div class="tile ai"><div class="vis"><div class="big"><b>OpenAI</b><span>live voice</span></div></div>
-      <p><b>Talk like a phone call.</b> Start a call and keep talking naturally. Puffs sends live audio directly to OpenAI, so you can ask follow-ups or interrupt without pressing send. Choose Marin, Gleam or Meridian.</p></div>
+      <p><b>Talk like a phone call.</b> Start a call and keep talking naturally. Puffs sends live audio directly to OpenAI, so you can ask follow-ups or interrupt without pressing send. Your words show up as you say them. Choose Marin, Gleam or Meridian.</p></div>
   </div>
   <p class="setup-note">Your keys and notes stay on your Mac. In Mac + Anthropic mode, speech is turned into text and spoken replies are made on your Mac. In OpenAI mode, live call audio streams directly to OpenAI. When a feature needs information, relevant conversation, notes or camera pictures may be sent to the provider you picked. Set estimated spending limits on your Mac.</p>
 </div></section>
@@ -510,7 +527,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 <section id="cameras"><div class="w">
   <p class="eyebrow">Cameras</p>
   <h2>Your Nest cameras.<br>Right in your pocket.</h2>
-  <p class="lede">When a Google Nest camera spots a person or a car, Puffs wakes and plays a short clip with one line on what happened. Faces are checked on your Mac and never leave it.</p>
+  <p class="lede">When a Google Nest camera sees something, Puffs wakes and plays a short clip with one line on what happened. You choose what counts: any motion, or only deliveries. Faces are checked on your Mac and never leave it.</p>
   <div class="grid cams">{cameras}</div>
   <p class="setup-note">Setup: Google’s Device Access for your Nest account, a one-time $5 fee paid to Google. Pictures come straight from the camera to your Mac.</p>
 </div></section>
@@ -547,7 +564,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
   <h2>Up and running<br>in four steps.</h2>
   <p class="lede">Flash Puffs, copy the Faces to the card, start the Mac bridge, and join Wi-Fi. The README walks through each step, with the parts list and tech specs.</p>
   <p class="setup-note" style="margin-bottom:22px">What it costs: about $85 in parts. AI use is billed separately by Anthropic or OpenAI. Nest cameras need Google’s one-time $5 fee.</p>
-  <div class="cta"><a class="buy" href="https://github.com/TrainUndrwater/puffs-keychain#install">Read the setup guide</a><a href="GUIDE.md">Full manual ›</a><a href="BUILDING.md">Firmware and characters ›</a></div>
+  <div class="cta"><a class="buy" href="https://github.com/TrainUndrwater/puffs-keychain#install">Read the setup guide</a><a href="GUIDE.md">Full manual ›</a><a href="BUILDING.md">Firmware and Faces ›</a></div>
 </div></section>
 
 <section id="about" class="about"><div class="w">

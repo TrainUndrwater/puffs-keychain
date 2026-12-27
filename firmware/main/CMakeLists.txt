@@ -1,8 +1,8 @@
 idf_component_register(
     SRCS
         "main.c"
-        "ui_press.c" "ui_status.c" "ui_status_logic.c" "ui_card.c" "ui_card_fmt.c" "cam_alert.c" "camplay.c" "camplay_logic.c" "ptt_rec.c" "cam_alert_logic.c" "cameras_app.c" "icon_cameras.c" "icon_guide.c" "icon_gallery.c" "gallery.c" "gallery_logic.c" "drawer_edit_logic.c" "guide_qr.c" "pals_logic.c" "fbtrace.c" "margin.c" "haptic.c" "haptic_logic.c" "haptic_event.c" "haptic_lab.c" "haptic_lab_logic.c" "icon_haptics.c" "drag_logic.c" "lockwatch.c" "flushwatch.c"
-        "ui_drag.c" "ui_pager.c" "ui_carousel.c" "ui_sheet_pull.c" "ui_fps.c" "ui_meas.c" "ui_motion.c" "big_z_logic.c" "plug_logic.c" "dot_nap_logic.c" "batlog_push_logic.c" "screen_pass.c" "use_log.c" "iram_logic.c" "iram_trip.c" "jpeg_mem.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c" "ui_shot.c"
+        "ui_press.c" "ui_status.c" "ui_status_logic.c" "ui_card.c" "ui_card_fmt.c" "cam_alert.c" "camplay.c" "camplay_logic.c" "bigbuf.c" "bigbuf_logic.c" "mem_note.c" "ptt_rec.c" "cam_alert_logic.c" "cameras_app.c" "icon_cameras.c" "icon_guide.c" "icon_gallery.c" "gallery.c" "gallery_logic.c" "vnotes.c" "vnotes_app.c" "vnotes_logic.c" "note_icons.c" "icon_notes.c" "inter_semibold_62_clock.c" "inter_semibold_85_clock.c" "drawer_edit_logic.c" "guide_qr.c" "pals_logic.c" "fbtrace.c" "margin.c" "haptic.c" "haptic_logic.c" "haptic_event.c" "haptic_lab.c" "haptic_lab_logic.c" "icon_haptics.c" "drag_logic.c" "lockwatch.c" "lv_mask_keep.c" "flushwatch.c" "freeze_snap.c" "freeze_snap_logic.c" "batlog_tail_logic.c"
+        "ui_drag.c" "ui_pager.c" "ui_carousel.c" "ui_sheet_pull.c" "ui_fps.c" "ui_meas.c" "ui_motion.c" "big_z_logic.c" "plug_logic.c" "dot_nap_logic.c" "batlog_push_logic.c" "screen_pass.c" "owner_guard.c" "use_log.c" "iram_logic.c" "iram_trip.c" "jpeg_mem.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c" "ui_shot.c"
         "lv_mem_psram.c"
         "board.c"
         "power.cpp"
@@ -16,11 +16,11 @@ idf_component_register(
         "zzz.c"
         "vplay.c" "h264_still.c" "nest_logic.c" "nest.c" "nest_rtc.c"
         "selftest.c"
-        "sync.c" "ota.c" "ble.c" "ble_logic.c"
+        "sync.c" "bridge_addr_logic.c" "ota.c" "ble.c" "ble_logic.c"
         "seal.c"
         "talk.c" "live_logic.c" "live.c" "live_rtc.c" "live_kit.c" "live_kit_logic.c" "live_tools.c" "live_tools_logic.c" "forecast_logic.c" "house_notes.c" "house_notes_logic.c" "live_app.c" "live_chat.c" "draw.c" "draw_logic.c" "draw_anim.c" "gif_logic.c"
         "voices.c"
-        "watch.c" "music.c" "music_logic.c" "sonos_parse.c" "sonos_direct.c" "icon_music.c" "app_icons.c" "weather_card.c" "place_card.c" "place_logic.c" "chat_fmt_logic.c" "weather_turn_logic.c" "inter_regular_80_num.c"
+        "watch.c" "music.c" "music_logic.c" "sonos_parse.c" "sonos_direct.c" "sonos_find.c" "sonos_find_logic.c" "icon_music.c" "app_icons.c" "weather_card.c" "place_card.c" "place_logic.c" "chat_fmt_logic.c" "weather_turn_logic.c" "inter_regular_80_num.c"
         "mww.cc"
         "mac_status.c" "status_text.c"
         "sprites.c"
@@ -53,6 +53,8 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_new_panel_i
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lv_adapter_register_display")
 # lockwatch.c notes who holds the display lock (freeze restarts on battery, 13 Dec).
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=bsp_display_lock" "-Wl,--wrap=bsp_display_unlock")
+# lv_mask_keep.c: the circle cache is never wiped at a refresh's end.
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=lv_draw_sw_mask_cleanup" "-Wl,-u,__wrap_lv_draw_sw_mask_cleanup")   # -u: nothing else in main pulls the file in
 # flushwatch.c watches the display's sending: failed writes, a lost "sent", layers without memory.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_panel_draw_bitmap" "-Wl,--wrap=esp_lcd_panel_io_tx_param" "-Wl,--wrap=esp_lcd_panel_io_register_event_callbacks" "-Wl,--wrap=lv_draw_layer_alloc_buf" "-Wl,--wrap=lv_draw_sw_rgb565_swap")
 # board.c also mounts the microSD card at 40 MHz instead of 20.

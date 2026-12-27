@@ -369,6 +369,14 @@ static int volume_of(const char *ip)
     return atoi(v);
 }
 
+// a group's limit: its loudest-allowed speaker's
+static int group_cap(const sp_zone_t *z)
+{
+    int cap = 0;
+    for (int i = 0; i < s_nz; i++)
+        if (!strcmp(s_z[i].coord, z->coord) && sp_room_cap(s_z[i].name) > cap) cap = sp_room_cap(s_z[i].name);
+    return cap ? cap : sp_room_cap(z->name);
+}
 int sd_summary(char *out, size_t n, bool members)
 {
     jb_t b = { out, n, 0 };
@@ -454,6 +462,7 @@ int sd_summary(char *out, size_t n, bool members)
         jraw(&b, "{");
         jkv(&b, "name", s_z[i].name);
         jki(&b, "volume", members ? volume_of(s_z[i].ip) : 0);   // asked only while the Volume panel is up
+        jki(&b, "max", sp_room_cap(s_z[i].name));
         jend(&b, '}');
         jraw(&b, ",");
     }
@@ -483,6 +492,7 @@ int sd_summary(char *out, size_t n, bool members)
     jend(&b, ']');
     jraw(&b, ",");
     jkb(&b, "any_playing", any || !strcmp(state, "playing"));
+    jki(&b, "volume_max", group_cap(z));   // the slider's travel: this group's limit
     jend(&b, '}');
     return (int)b.o;
 }
@@ -529,20 +539,40 @@ bool sd_select(const char *name)
     return true;
 }
 const char *sd_room(void) { const sp_zone_t *z = room(); return z ? z->name : s_room; }
+bool sd_group_id(char *out, size_t n)
+{
+    out[0] = 0;
+    if (!sd_refresh(true)) return false;   // as they are grouped now: an old id is no group at all
+    const sp_zone_t *z = room();
+    if (z) snprintf(out, n, "%s", z->group);
+    return *out != 0;
+}
 bool sd_refused(void) { return s_err[0] != 0; }
 
-static int s_vol_cap;   // the bridge's cap, if lower (sd_set_vol_cap); 0: SONOS_VOL_MAX
-void sd_set_vol_cap(int cap) { s_vol_cap = cap; }
 static bool set_volume(const sp_zone_t *z, int v)
 {
-    v = sp_vol_clamp(v, s_vol_cap);   // the cap, right before the speaker call (owner, 15 Dec)
     char a[96];
-    if (group_size(z) > 1) {   // the group's volume: every speaker keeps its share
-        const sp_zone_t *c = coord_of(z);
-        soap(c->ip, &GRC, "SnapshotGroupVolume", "<InstanceID>0</InstanceID>", 2000);
-        snprintf(a, sizeof(a), "<InstanceID>0</InstanceID><DesiredVolume>%d</DesiredVolume>", v);
-        return soap(c->ip, &GRC, "SetGroupVolume", a, 2000);
+    if (group_size(z) > 1) {
+        // a group: each speaker by its own SetVolume, moved as the group moves and stopped at its own limit.
+        // Sonos's SetGroupVolume scales every member, so one could pass its limit.
+        v = sp_vol_clamp(v, group_cap(z));
+        int idx[16], cur[16], caps[16], nv[16], n = 0;
+        for (int i = 0; i < s_nz && n < 16; i++) {
+            if (strcmp(s_z[i].coord, z->coord)) continue;
+            idx[n] = i;
+            cur[n] = volume_of(s_z[i].ip);
+            caps[n++] = sp_room_cap(s_z[i].name);
+        }
+        sp_vol_plan(cur, caps, n, v, nv);
+        bool ok = true;
+        for (int k = 0; k < n; k++) {
+            if (nv[k] == cur[k]) continue;
+            snprintf(a, sizeof(a), "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>%d</DesiredVolume>", nv[k]);
+            ok &= soap(s_z[idx[k]].ip, &RC, "SetVolume", a, 2000);
+        }
+        return ok;
     }
+    v = sp_vol_clamp(v, sp_room_cap(z->name));   // the room's limit, right before the speaker call
     snprintf(a, sizeof(a), "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>%d</DesiredVolume>", v);
     return soap(z->ip, &RC, "SetVolume", a, 2000);
 }
@@ -586,7 +616,7 @@ bool sd_svol(const char *name, int v)
     if (!m) return false;
     char a[96];
     snprintf(a, sizeof(a), "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>%d</DesiredVolume>",
-             sp_vol_clamp(v, s_vol_cap));   // the cap (owner, 15 Dec)
+             sp_vol_clamp(v, sp_room_cap(m->name)));   // that speaker's own limit
     return soap(m->ip, &RC, "SetVolume", a, 2000);
 }
 

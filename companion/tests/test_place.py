@@ -183,7 +183,7 @@ class Tool(unittest.TestCase):
         self.assertIn("show_place", puffs_live.OPEN_TOOLS)
         self.assertIn("show_place", puffs_live.NOTE_TOOLS)
         self.assertIn("call show_place", puffs_live.LOOKUP)
-        self.assertIn('n not in ("draw", "show_text", "show_place")', (HERE / "puffs_live.py").read_text())
+        self.assertIn('n not in ("draw", "show_text", "show_place", "voice_note")', (HERE / "puffs_live.py").read_text())
 
 
 class Bridge(unittest.TestCase):

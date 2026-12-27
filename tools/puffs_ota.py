@@ -127,7 +127,13 @@ def screens_after(screens: str) -> int:
     for name in names:
         r = subprocess.run([py, "-I", str(ROOT / "tools" / "puffs_screen.py"), "--via-bridge", "--screen", name],
                            capture_output=True, text=True, timeout=200)
-        print(f"screen {name}: " + ((r.stdout or r.stderr).strip().splitlines() or ["no answer"])[-1])
+        last = ((r.stdout or r.stderr).strip().splitlines() or ["no answer"])[-1]
+        print(f"screen {name}: " + last)
+        if r.returncode != 0 or "saved" not in last:   # no picture: nothing more is asked of it
+            left = names[names.index(name) + 1:]
+            if left:
+                print(f"not asked: {', '.join(left)} (the last one didn't come back)")
+            break
     return 0
 
 

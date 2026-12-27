@@ -57,7 +57,7 @@ menu "Puffs keychain recorder"
 
         config PUFFS_NOTE_MAX_SEC
             int "Longest note (seconds)"
-            default 7200
+            default 14400
 
         config PUFFS_NOTE_SILENCE_STOP_SEC
             int "Stop a note after this many seconds of silence (0 = never)"
@@ -274,11 +274,9 @@ menu "Puffs keychain recorder"
         string "Time zone for the clock on screen (POSIX TZ)"
         default "PST8PDT,M3.2.0,M11.1.0"
 
-    config PUFFS_NOTETAKER
-        bool "Notetaker app (tap Start to record a note)"
-        default n
-        help
-            Off since Dec 9: talk-only (hold BOOT), and always-on captures the rest.
+    config PUFFS_VOICE_NOTES
+        bool "Voice notes app (record, play back, the Mac's title, summary and to-dos)"
+        default y
 
     config PUFFS_HOME_STATUS_LINE
             bool "Show battery and files to sync under the critter on taps"

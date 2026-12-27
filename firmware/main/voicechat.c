@@ -11,6 +11,7 @@
 // you talk ("vstrip: N fps") and while it folds ("vchat fold: N fps"), into battery.log too.
 #include "voicechat.h"
 #include "live.h"
+#include "live_chat.h"   // live_chat_stop: the square means "I'm done"
 #include "voicechat_logic.h"
 #include "ui_motion_curve.h"
 #include "voicechat_pal.h"
@@ -290,6 +291,20 @@ static bool s_rec_call;                  // the strip on screen is a call's
 static lv_obj_t *s_send_go, *s_send_end;   // the button's arrow; its square, in a call: it hangs up
 static bool s_in_chat;   // this recording is over Messages: the strip in a dark pill, Messages showing
 static vpic_t s_strip_pic;
+// your voice message in a call
+// : the fold restored as it was in 81e33c1f; see voicechat_wave_fold
+#define VC_SEND_MS   UI_MOTION_FOLD_MS
+#define VC_WORDS_MS  450
+static lv_obj_t *s_fold_img, *s_wave, *s_hidden_row;
+static vpic_t s_fold_pic;
+static float s_bx, s_by;               // where the fold lands: your bubble's centre
+static uint8_t s_fold_lv[VC_WAVE_PILLS];
+static bool s_wave_sample;   // nav_show "livewave": no voice was heard, so a made-up shape
+void voicechat_wave_sample(bool on) { s_wave_sample = on; }
+static bool s_folding;
+static int64_t s_fold_t0;
+static uint32_t s_fold_r0;
+static void fold_tick(int64_t now);     // (below, with the rest of it)
 
 // your voice message's bubble in Messages, and its row while the record screen hides it
 
@@ -302,8 +317,8 @@ static bool s_send_down;
 static bool s_hanging;                // stop tapped: the strip and the button go now, not when the line has closed
 static void send_act(void)
 {
-    if (s_call) {   // the square: hang up. live_stop silences the speaker first; then the button and the strip go
-        live_stop();
+    if (s_call) {   // the square: "I'm done" (live_chat_stop sends what's unanswered and waits); else hang up as before
+        if (live_chat_stop("the stop square")) return;   // the strip and the button stay: Sending shows in Messages
         s_hanging = true;
         hide(s_send, true);
         timer_resume();   // the strip leaves on this tick (raw goes false), not after the line closes
@@ -338,11 +353,12 @@ static void release(void)
         lv_obj_delete(s_ov);   // the strip, fold, pal, arrow and label with it
         s_send_go = s_send_end = NULL;
         s_ov = s_ov_pal = s_strip_img = s_send = s_listen = s_cap = NULL;
+        s_fold_img = NULL;
         s_built = false;
         ESP_LOGI(TAG, "voice strip released");
     }
-    vpic_t *pics[] = { &s_strip_pic, &s_big };
-    for (int i = 0; i < 2; i++)
+    vpic_t *pics[] = { &s_strip_pic, &s_big, &s_fold_pic };
+    for (int i = 0; i < 3; i++)
         if (pics[i]->buf) {
             lv_image_cache_drop(&pics[i]->dsc);
             heap_caps_free(pics[i]->buf);
@@ -792,7 +808,7 @@ static void tick(lv_timer_t *tm)
         vc_strip_feed_db(&s_strip, speaks ? puffs : audio_chime_done(VC_CHIME_TAIL_MS) ? audio_level_dbfs() : -90.0f);
         vc_strip_tick(&s_strip, now);
         // in a call the messages move while it runs: both together were 10-11 fps (21 Dec), so it holds still for those 0.4 s
-        if (!s_call || !nav_chat_glide_off()) render_strip(now);
+        if ((!s_call || !nav_chat_glide_off()) && !s_folding) render_strip(now);   // (and while your voice message folds)
         pal_live_watch(now);   // out of sight: stopped and freed; back in sight: again
         pal_live_step();
         if (now - s_m_log >= 3000) {   // a long turn: a line every 3 s too (serial only)
@@ -801,12 +817,201 @@ static void tick(lv_timer_t *tm)
             s_m_log = now;
         }
     }
+    fold_tick(now);
     chat_tick(now, chat);
     const char *pal = sprites_pal();
     bool pal_settled = !sprites_active() || !pal || !strcmp(pal, s_baked_pal) || now < s_bake_retry;
     if (vc_can_pause(true, s_phase == VC_IDLE, talk_busy(), raw, s_hf,
                      nav_talking_hook && nav_talking_hook(), pal_settled))
         timer_pause();
+}
+
+// ---------------------------------------------------------------- your voice message in a call
+// As in 81e33c1f: the 24 newest pills fold out of the strip into your blue bubble (vc_fold_at, UI_MOTION_FOLD_MS,
+// vc_ease); the bubble holds them as a 118x28 wave until your words fade in over it as it grows to their size. New
+//: it happens in a live call when your voice ends with no words yet (live_chat.c, live_wave_step); the strip
+// stays up and holds still while the fold flies. Its 252x52 picture is taken at the first fold of a call and given back
+// after; without the memory the bubble is just there.
+static void row_del_cb(lv_event_t *e)
+{
+    if (lv_event_get_target(e) == s_hidden_row) s_hidden_row = NULL;
+}
+static void row_show(void)
+{
+    if (!s_hidden_row) return;
+    lv_obj_remove_event_cb_with_user_data(s_hidden_row, row_del_cb, NULL);
+    lv_obj_remove_local_style_prop(s_hidden_row, LV_STYLE_OPA, 0);
+    s_hidden_row = NULL;
+}
+static void row_hide(lv_obj_t *row)
+{
+    if (!row || row == s_hidden_row) return;
+    row_show();
+    s_hidden_row = row;
+    lv_obj_set_style_opa(row, LV_OPA_TRANSP, 0);   // see-through: the row cache leaves it alone too
+    lv_obj_add_event_cb(row, row_del_cb, LV_EVENT_DELETE, NULL);
+}
+static void wave_render(vpic_t *p, const uint8_t *lv)
+{
+    pic_clear(p);
+    vc_pills(pic_rgb(p), pic_a(p), pic_w(p), pic_h(p), lv, VC_WAVE_PILLS, pic_w(p) / 2.0f, pic_h(p) / 2.0f,
+             VC_FOLD_PITCH, VC_FOLD_PILL_W, VC_FOLD_MAXH, 0xFFFF);
+    lv_image_cache_drop(&p->dsc);
+}
+static void fold_frame(float e)
+{
+    vc_fold_t f;
+    vc_fold_at(e, s_bx, s_by, &f);
+    vpic_t *p = &s_fold_pic;
+    pic_clear(p);
+    float W = pic_w(p), H = pic_h(p), r = f.box_h / 2.0f, half = f.box_w / 2.0f - r;
+    vc_capsule(pic_rgb(p), pic_a(p), (int)W, (int)H, W / 2 - half, H / 2, W / 2 + half, H / 2, r, c565(VC_BLUE), f.box_a);
+    vc_pills(pic_rgb(p), pic_a(p), (int)W, (int)H, s_fold_lv, VC_WAVE_PILLS, W / 2, H / 2, f.pitch, f.pill_w, f.maxh, 0xFFFF);
+    lv_obj_set_pos(s_fold_img, (int32_t)lroundf(f.cx - W / 2), (int32_t)lroundf(f.cy - H / 2));
+    lv_obj_invalidate(s_fold_img);
+}
+static void fold_end(int64_t now)
+{
+    int ms = (int)(now - s_fold_t0);
+    uint32_t n = s_renders - s_fold_r0;
+    if (ms >= 200) use_log("vchat fold: %.0f fps (%u frames in %.1f s)", n * 1000.0f / ms, (unsigned)n, ms / 1000.0f);
+    s_folding = false;
+    if (s_fold_img) hide(s_fold_img, true);
+    row_show();   // your bubble takes over
+}
+static void fold_tick(int64_t now)
+{
+    if (s_folding) {
+        float t = (now - s_fold_t0) / (float)VC_SEND_MS;
+        if (t >= 1 || s_phase != VC_REC || !s_ov || lv_obj_has_flag(s_ov, LV_OBJ_FLAG_HIDDEN)) fold_end(now);
+        else fold_frame(vc_ease(t));
+    } else if (!s_call && s_fold_pic.buf) {   // the call is over: its picture goes back
+        if (s_fold_img) { lv_obj_delete(s_fold_img); s_fold_img = NULL; }
+        lv_image_cache_drop(&s_fold_pic.dsc);
+        heap_caps_free(s_fold_pic.buf);
+        s_fold_pic.buf = NULL;
+    }
+}
+static void wave_del_cb(lv_event_t *e)
+{
+    vpic_t *p = lv_event_get_user_data(e);
+    if (lv_event_get_target(e) == s_wave) s_wave = NULL;
+    if (p) {
+        lv_image_cache_drop(&p->dsc);
+        heap_caps_free(p->buf);
+        free(p);
+    }
+}
+lv_obj_t *voicechat_wave_bubble(lv_obj_t *bubble)
+{
+    vpic_t *p = calloc(1, sizeof(*p));
+    if (!p || !pic_alloc(p, VC_WAVE_W, VC_WAVE_H, true)) { free(p); return NULL; }   // the typing dots then
+    vc_wave_from_strip(&s_strip, s_fold_lv);   // the 24 newest pills: the voice just heard
+    if (s_wave_sample)                          // the screen pass (no voice): a spoken-looking shape
+        for (int i = 0; i < VC_WAVE_PILLS; i++) s_fold_lv[i] = (uint8_t)(60 + 150 * (i % 7 < 4 ? i % 7 : 7 - i % 7) / 3 % 196);
+    wave_render(p, s_fold_lv);
+    lv_obj_t *im = pic_obj(bubble, p);
+    lv_obj_set_user_data(im, p);
+    lv_obj_add_event_cb(im, wave_del_cb, LV_EVENT_DELETE, p);
+    s_wave = im;
+    return im;
+}
+bool voicechat_wave_fold(void)
+{
+    if (!s_wave || !s_call || !s_ov || s_phase != VC_REC || s_folding || lv_obj_has_flag(s_ov, LV_OBJ_FLAG_HIDDEN) ||
+        !nav_chat_open())
+        return false;   // Messages isn't showing: the bubble is just there
+    if (!s_fold_pic.buf && !pic_alloc(&s_fold_pic, VC_FOLD_IMG_W, VC_FOLD_IMG_H, true)) {
+        use_log("vchat fold: no PSRAM for its picture (%u KB largest), the bubble without it",
+                (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+        return false;
+    }
+    if (!s_fold_img) s_fold_img = pic_obj(s_ov, &s_fold_pic);
+    lv_obj_t *bub = lv_obj_get_parent(s_wave);
+    lv_obj_update_layout(bub);
+    lv_area_t a;
+    lv_obj_get_coords(bub, &a);
+    s_bx = (a.x1 + a.x2 + 1) / 2.0f;
+    s_by = (a.y1 + a.y2 + 1) / 2.0f - nav_chat_glide_off();   // where it will rest
+    if (s_by < 0 || s_by > 466 || s_bx < 0 || s_bx > 466) {   // not on screen (scrolled): where it would rest
+        s_bx = 426 - (VC_WAVE_W + 2 * VC_BUB_PAD_X) / 2.0f;
+        s_by = 466 - VC_CHAT_PAD_BOTTOM - VC_BUB_H / 2.0f;
+    }
+    row_hide(lv_obj_get_parent(bub));   // it lands with the fold
+    hide(s_fold_img, false);
+    lv_obj_move_foreground(s_fold_img);
+    s_folding = true;
+    s_fold_t0 = esp_timer_get_time() / 1000;
+    s_fold_r0 = s_renders;
+    fold_frame(0);
+    timer_resume();
+    return true;
+}
+static void words_exec(void *o, int32_t v) { lv_obj_set_style_opa(o, (lv_opa_t)v, 0); }
+static void words_done(lv_anim_t *a) { lv_obj_remove_local_style_prop(a->var, LV_STYLE_OPA, 0); }
+// the bubble grows from the voice message's size to the words' (450 ms) as they fade in, instead of jumping. Its old
+// size is held now; once the words are set (the next LVGL pass) its new size is measured and it eases there, then goes
+// back to fitting its content.
+static lv_obj_t *s_grow;
+static int32_t s_gw0, s_gh0, s_gw1, s_gh1;
+static void grow_exec(void *o, int32_t v)
+{
+    lv_obj_set_size(o, s_gw0 + (s_gw1 - s_gw0) * v / 1000, s_gh0 + (s_gh1 - s_gh0) * v / 1000);
+}
+static void grow_done(lv_anim_t *a)
+{
+    lv_obj_set_size(a->var, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    if (a->var == s_grow) s_grow = NULL;
+}
+static void grow_del_cb(lv_event_t *e)
+{
+    if (lv_event_get_target(e) == s_grow) s_grow = NULL;
+}
+static void grow_start(void *bub)
+{
+    if (bub != s_grow || !lv_obj_is_valid(bub)) return;
+    lv_obj_set_size(bub, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_update_layout(bub);
+    s_gw1 = lv_obj_get_width(bub);
+    s_gh1 = lv_obj_get_height(bub);
+    lv_obj_set_size(bub, s_gw0, s_gh0);   // (no frame drawn in between)
+    if (s_gw1 == s_gw0 && s_gh1 == s_gh0) { lv_obj_set_size(bub, LV_SIZE_CONTENT, LV_SIZE_CONTENT); s_grow = NULL; return; }
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, bub);
+    lv_anim_set_exec_cb(&a, grow_exec);
+    lv_anim_set_values(&a, 0, 1000);
+    lv_anim_set_duration(&a, VC_WORDS_MS);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+    lv_anim_set_completed_cb(&a, grow_done);
+    lv_anim_start(&a);
+}
+static void bubble_grow(lv_obj_t *bub)
+{
+    if (!bub || s_grow == bub) return;
+    if (s_grow && lv_obj_is_valid(s_grow)) { lv_anim_delete(s_grow, grow_exec); lv_obj_set_size(s_grow, LV_SIZE_CONTENT, LV_SIZE_CONTENT); }
+    s_gw0 = lv_obj_get_width(bub);   // as last drawn: the voice message's size
+    s_gh0 = lv_obj_get_height(bub);
+    if (s_gw0 <= 0 || s_gh0 <= 0) { s_grow = NULL; return; }
+    s_grow = bub;
+    lv_obj_set_size(bub, s_gw0, s_gh0);   // the words go in, the bubble keeps its size (they're clipped)
+    lv_obj_remove_event_cb(bub, grow_del_cb);
+    lv_obj_add_event_cb(bub, grow_del_cb, LV_EVENT_DELETE, NULL);
+    lv_async_call(grow_start, bub);
+}
+void voicechat_words_in(lv_obj_t *label)
+{
+    bubble_grow(lv_obj_get_parent(label));
+    if (!s_folding) row_show();   // (the fold shows it when it lands)
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, label);
+    lv_anim_set_exec_cb(&a, words_exec);
+    lv_anim_set_values(&a, 0, 255);
+    lv_anim_set_duration(&a, VC_WORDS_MS);
+    lv_anim_set_completed_cb(&a, words_done);
+    words_exec(label, 0);
+    lv_anim_start(&a);
 }
 
 // ---------------------------------------------------------------- hooks

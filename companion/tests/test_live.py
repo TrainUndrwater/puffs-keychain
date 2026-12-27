@@ -616,3 +616,24 @@ class NoScreen(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DictationCounts(unittest.TestCase):   # A question heard, never written down; counts only
+    def test_counts_kinds_and_turns_no_words(self):
+        import puffs_live
+        logs = []
+        s = puffs_live.LiveSession.__new__(puffs_live.LiveSession)
+        s.kinds, s.you_turns, s.puffs_turns = {}, 0, 0
+        s.said, s.turns, s.lock = [], [], __import__("threading").Lock()
+        s.last = 0
+        s._heard = lambda who, ev: None
+        s.on_text = lambda who, words: None
+        for ev in ({"type": "session.input_transcript.delta", "delta": "secret words"},
+                   {"type": "session.input_transcript.delta", "delta": " more"},
+                   {"type": "session.output_transcript.delta", "delta": "reply"},
+                   {"type": "session.input_transcript.delta", "delta": "again"}):
+            s._event(ev)
+        self.assertEqual((s.you_turns, s.puffs_turns), (2, 1))
+        self.assertEqual(s.kinds.get("session.input_transcript.delta"), 3)
+        src = open(puffs_live.__file__).read()
+        self.assertIn('self.log(f"live voice: turns you {self.you_turns}, puffs {self.puffs_turns}; events "', src)

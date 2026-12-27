@@ -97,7 +97,7 @@ class Keychain(unittest.TestCase):
         self.assertIn("if (!sync_connected())", o)
         m = rd("main/main.c")
         self.assertIn("ota_boot_check();", m)
-        i = m.index("if (ota_restart_wanted())")
+        i = m.index("if (ota_restart_wanted() && !audio_note_active())")   # a recording ends first
         self.assertLess(m.index("batlog_flush();", i), m.index("esp_restart();", i))   # battery.log saved first
 
 

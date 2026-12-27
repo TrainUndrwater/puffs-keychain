@@ -11,11 +11,19 @@
 #include <stdint.h>
 #include "esp_err.h"
 #include "ptt_rec.h"
+#include "vnotes_logic.h"
 
 esp_err_t audio_init(void);    // codecs; fails if the ES7210 doesn't answer
 esp_err_t audio_start(void);   // starts the capture + writer tasks
 
-void audio_note_toggle(void);        // BOOT button
+// Voice notes. Each only asks: the capture task does it within a frame.
+void audio_note_start(bool chat);    // chat: asked for in Messages (the log line's "from")
+void audio_note_stop(vn_end_t why);
+void audio_note_toggle(void);
+void audio_note_pause(bool on);      // the file stays open and nothing is kept
+bool audio_note_paused(void);
+int audio_note_level(void);          // the loudest 0..100 since the last call: one bar of the live wave
+void audio_note_on_done(void (*cb)(const vn_rec_t *));   // on the writer's task, once the file is closed (or lost)
 void audio_set_ambient(bool on);     // always-on capture on/off
 bool audio_ambient_enabled(void);
 void audio_set_ambient_saved(bool on);   // and remember it (NVS)

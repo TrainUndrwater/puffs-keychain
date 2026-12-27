@@ -84,6 +84,25 @@ class Before(unittest.TestCase):
 
 
 class After(unittest.TestCase):
+    def test_a_sentence_puffs_began_on_stays_one_row(self):
+        """Puffs began on a pause twice; one sentence, one reply."""
+        said = [["you", "Great. Just out buying some"], ["puffs", "Oh"], ["you", "bread. How is your side of"],
+                ["puffs", "Pretty"], ["you", "things"], ["puffs", "calm here too. Glad you're out."],
+                ["you", "Can you draw a tree"], ["puffs", "Sure."]]
+        at = [0, 2.6, 3.9, 5.6, 6.5, 7.1, 20, 22]                     # that call's spacing, in seconds
+        self.assertEqual(mem.exchanges(said, at), [
+            ("Great. Just out buying some bread. How is your side of things", "Oh Pretty calm here too. Glad you're out."),
+            ("Can you draw a tree", "Sure.")])
+        self.assertEqual(len(mem.exchanges(said)), 4)                 # no times: the rows as said
+        short = [["you", "Nice"], ["puffs", "Right?"], ["you", "bye"]]
+        self.assertEqual(mem.exchanges(short, [0, 1, 1 + mem.SHORT_S]), [("Nice", "Right?")])   # a real short answer
+        self.assertEqual(mem.exchanges(short, [0, 1, 2]), [("Nice bye", "Right?")])
+
+    def test_two_replies_back_to_back_keep_a_space(self):
+        self.assertTrue(puffs_live.sentence_run("Making it now.", "I'm drawing"))
+        self.assertFalse(puffs_live.sentence_run("Making it", "now"))
+        self.assertFalse(puffs_live.sentence_run("It costs 3.", "5 dollars"))
+
     def test_a_call_is_remembered_by_the_next_ask_and_logged(self):
         b, log = brain(), []
         said = [["you", "Who won"], ["you", " the game?"], ["puffs", "The Kraken. "], ["you", "Nice"], ["puffs", "Right?"], ["you", "bye"]]
@@ -248,7 +267,9 @@ class Call(Base):
         until(lambda: s.started)
         got = self.ai.of("session.start")[0]["session"]["input"]
         self.assertEqual([(m["role"], m["content"][0]["type"]) for m in got],
-                         [("user", "input_text"), ("assistant", "output_text"), ("developer", "input_text")])
+                         [("user", "input_text"), ("assistant", "output_text"), ("developer", "input_text"),
+                          ("developer", "input_text")])   # the earlier talk is done (EARLIER_DONE), then what it's about
+        self.assertEqual(got[2]["content"][0]["text"], puffs_live.EARLIER_DONE)
         for who, a, b in (("input", 0, 500), ("output", 1300, 4000), ("input", 3000, 3600), ("output", 4200, 5000)):
             self.ai.send({"type": f"session.{who}_transcript.delta", "delta": "words", "start_ms": a, "end_ms": b})
         self.ai.send({"type": "session.delegation.created", "delegation": {"id": "d1"}})
@@ -333,6 +354,64 @@ class Hello(Base):
         self.assertEqual(list(self.dir.glob("live-hello*")), [])
 
 
+class Again(Base):
+    """GPT-Live won't speak unprompted, so each voice says its "say that again?" lines once, in its own words."""
+    LINES = (["Sorry, could you say that again?", "Mind repeating that?", "Sorry, could you say that again?",
+                  "One more time, please?"] + ["Say it once more?"] * 20)
+
+    def setUp(self):
+        super().setUp()
+        self.lines = iter(self.LINES)
+
+    def make(self, heard):
+        from tests.test_live import OpenAI, cert
+        if getattr(self, "made", 0):                 # one connection per fake service: a new one for each line
+            self.asks = getattr(self, "asks", []) + self.ai.of("session.instructions.append")
+            self.ai = OpenAI(cert(self.dir))
+        s = self.session(a=heard)
+        self.made = getattr(self, "made", 0) + 1
+        words = next(self.lines)
+
+        def talk(ai=None):
+            ai = ai or self.ai   # its own connection: never the next line's
+            until(lambda: ai.of("session.instructions.append"))
+            loud, hush = (base64.b64encode(v * 3000).decode() for v in (b"\x00\x10", b"\x05\x00"))
+            ai.send({"type": "session.output_transcript.delta", "delta": words})
+            for d in [hush] * 2 + [loud] * 4:
+                ai.send({"type": "session.output_audio.delta", "delta": d})
+            # quiet goes on until the Mac hangs up, as the real service's would: a fixed 2 s of it raced the Mac's
+            # 1.5 s quiet rule on a busy Mac
+            for _ in range(600):
+                time.sleep(0.05)
+                try:
+                    ai.send({"type": "session.output_audio.delta", "delta": hush})
+                except OSError:
+                    return
+        threading.Thread(target=talk, args=(self.ai,), daemon=True).start()
+        return s
+
+    def test_lines_made_once_each_different_then_picked(self):
+        usd = puffs_live.again_make("gleam", self.ledger, self.make, self.dir, n=3)
+        self.assertGreater(usd, 0)
+        got = puffs_live.again_lines("gleam", self.dir)
+        self.assertEqual([w for _, w in got], ["Sorry, could you say that again?", "Mind repeating that?", "One more time, please?"])
+        asks = getattr(self, "asks", []) + self.ai.of("session.instructions.append")
+        self.assertIn('different words from all of these: "Sorry, could you say that again?"', asks[-1]["content"])
+        self.assertTrue(all(e["delegation_id"] is None for e in asks))
+        made = self.made
+        puffs_live.again_make("gleam", self.ledger, self.make, self.dir, n=3)   # all there: no more paid calls
+        self.assertEqual(self.made, made)
+        for _ in range(20):                                                       # never the last two
+            i, words, pcm = puffs_live.again_pick("gleam", {0, 1}, self.dir)
+            self.assertEqual((i, words), (2, "One more time, please?"))
+            self.assertGreater(len(pcm), 6000)
+        self.assertIsNone(puffs_live.again_pick("marin", set(), self.dir))       # none made: nothing
+
+    def test_stops_at_its_cost_limit(self):
+        puffs_live.again_make("gleam", self.ledger, self.make, self.dir, n=12, most_usd=0.0001)
+        self.assertEqual(len(puffs_live.again_lines("gleam", self.dir)), 1)
+
+
 class Cards(unittest.TestCase):
     """The weather and now-playing cards, in a call (owner's first real calls, 21 Dec 11:31 AM)."""
 
@@ -372,7 +451,7 @@ class Cards(unittest.TestCase):
         said = [["you", "This is a neighbour putting "], ["you", "recycling in the driveway"], ["puffs", "Okay. Got it."]]
         self.assertEqual(on.keep_unnoted(said), "Got it.")
         self.assertEqual(taught, [("ev1", "This is a neighbour putting recycling in the driveway")])
-        on.note("again")                                   # noted during the call: nothing more afterwards
+        on.note("This is a neighbour putting recycling in the driveway")   # noted whole in the call: nothing more afterwards
         taught.clear()
         self.assertIsNone(on.keep_unnoted(said))
         self.assertEqual(taught, [])

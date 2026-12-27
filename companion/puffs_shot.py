@@ -21,6 +21,7 @@ _done: dict = {}    # {"id", "path"}
 
 # the screens Puffs may open for a picture (firmware/main/sync.c SHOT_SCREENS); "" = as it is now
 SCREENS = ("home", "pals", "gallery", "music", "chat", "settings", "apps", "alerts", "guide", "watching",
+           "notes",      # voice notes' list: never a note's own page (it shows someone's words)
            "drawtest")   # drawtest: the sample GIF made into an animated drawing, shot full screen (no paid request)
 
 
@@ -43,6 +44,17 @@ def arm(screen: str = "") -> int:
 
 def screen() -> str:
     return _want.get("screen", "") if wanted() else ""
+
+
+def offer() -> tuple[int | None, str]:
+    """What one /status check-in carries: the asked-for id and screen, ONCE. Later check-ins don't carry it again,
+    so a keychain that crashes taking it
+    Isn't asked again; its strips are still taken while the ask is fresh."""
+    sid = wanted()
+    if not sid or _want.get("offered"):
+        return None, ""
+    _want["offered"] = True
+    return sid, _want.get("screen", "")
 
 
 def wanted() -> int | None:

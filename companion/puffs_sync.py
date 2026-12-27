@@ -55,8 +55,9 @@ DEFAULTS = {
     "summary_min_words": 60,       # shorter notes are just kept as they are
 }
 # whisper.cpp prints these for silence or noise; treat as "nothing said"
+NOTHING_SAID = "_(nothing intelligible was said)_"
 NOISE_RE = re.compile(r"^\s*(\[[A-Z _]+\]|\([^)]*\)|\*[^*]*\*)\s*$", re.I)
-NAME_RE = re.compile(r"^(?:(\d{8}T\d{6}Z)|boot\d+-\d+)_(note|amb)\.wav$")
+NAME_RE = re.compile(r"^(?:(\d{8}T\d{6}Z)|boot\d+-\d+)_(note(?:_\d)?|amb)\.wav$")   # _note_2: a second one in the same second
 
 
 LOG_FILE = Path.home() / "Library" / "Logs" / "puffs-bridge.log"   # a copy of what the Terminal shows
@@ -101,6 +102,15 @@ class Device:
     def json(self, method: str, path: str, query: dict | None = None):
         with self._req(method, path, query) as r:
             return json.loads(r.read() or b"{}")
+
+    def post_json(self, path: str, body: dict) -> None:
+        """A signed body, as the keychain asks of anything personal (sync.c sync_authorized_signed_only)."""
+        import puffs_away
+        url, data = self.base + path, json.dumps(body, separators=(",", ":")).encode()
+        req = urllib.request.Request(url, data=data, method="POST", headers=puffs_away.signed_headers(
+            self.token, "POST", url, data, {"Content-Type": "application/json"}))
+        with _NO_REDIRECT.open(req, timeout=self.timeout) as r:
+            r.read()
 
     def status(self):
         return self.json("GET", "/api/status")
@@ -230,12 +240,24 @@ def context_hint() -> str:
     return text[-240:]   # whisper's prompt holds ~220 tokens; hints follow
 
 
-def transcribe(cfg: dict, wav: Path, model: str | None = None, timeout: float | None = None) -> str:
+def transcribe_note(cfg: dict, wav: Path) -> str:
+    """A voice note or a meeting: the bigger model, however long it takes, and nothing of the chat as a hint."""
+    m = final_model(cfg)
+    if m:
+        try:
+            return transcribe(cfg, wav, model=m, context=False)
+        except (subprocess.SubprocessError, OSError) as e:
+            log(f"voice note: the bigger model didn't manage ({type(e).__name__}), using the usual one")
+    return transcribe(cfg, wav, context=False)
+
+
+def transcribe(cfg: dict, wav: Path, model: str | None = None, timeout: float | None = None,
+               context: bool = True) -> str:
     with tempfile.TemporaryDirectory() as td:
         out = Path(td) / "t"
         cmd = [cfg["whisper_bin"], "-m", model or cfg["model"], "-f", str(wav),
                "-l", cfg["language"], "-otxt", "-of", str(out), "-nt", "-np"]
-        hints = ". ".join(x for x in (context_hint(), word_hints()) if x)
+        hints = ". ".join(x for x in (context_hint() if context else "", word_hints()) if x)
         if hints:
             cmd += ["--prompt", hints]
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout)
@@ -377,13 +399,14 @@ def safe_title(title: str) -> str:
 
 
 def write_note(cfg: dict, when: dt.datetime, dur: float, text: str, audio: Path, summary: str,
-               title: str = "") -> Path:
+               title: str = "", note_id: str = "") -> Path:
     folder = Path(cfg["vault"]) / cfg["folder"] / "Notes"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{when:%Y-%m-%d %H%M%S} {safe_title(title)}.md"
     body = [
         "---",
         "type: puffs-note",
+        *([f"id: {note_id}"] if note_id else []),   # what Puffs calls it (puffs_vnotes.py)
         f"recorded: {when.isoformat(timespec='seconds')}",
         f"duration_s: {round(dur)}",
         f'audio: "{audio}"',
@@ -394,7 +417,7 @@ def write_note(cfg: dict, when: dt.datetime, dur: float, text: str, audio: Path,
     ]
     if summary:
         body += [summary, "", "## Transcript"]
-    body.append(text or "_(nothing intelligible was said)_")
+    body.append(text or NOTHING_SAID)
     path.write_text("\n".join(body) + "\n", encoding="utf-8")
     return path
 
@@ -469,14 +492,15 @@ def sync_once(cfg: dict, dev: Device) -> int:
     if not files:
         return 0
     dev.sync_state("begin")
-    done = 0
+    done, notes = 0, []
     try:
         for item in sorted(files, key=lambda x: x["name"]):
             name = item["name"]
             if not NAME_RE.match(name):
                 log(f"skipping unexpected file {name}")
                 continue
-            if c_only_notes(cfg) and not name.endswith("_note.wav"):
+            is_note = NAME_RE.match(name).group(2) != "amb"
+            if c_only_notes(cfg) and not is_note:
                 if old_always_on(name):   # owner, 23 Dec 2:38 PM: "Always on listening clips should be able to be removed"
                     dev.delete(name)
                     log(f"{name}: old always-on clip removed from the keychain (a copy is in sd-backup/2026-12-23-1357)")
@@ -489,6 +513,9 @@ def sync_once(cfg: dict, dev: Device) -> int:
             dest = audio_dir / name
             if cfg.get("copy_only") and dest.exists() and dest.stat().st_size == item.get("size"):
                 continue   # already copied; waits on the keychain for transcription
+            if is_note and dest.exists() and dest.stat().st_size == item.get("size"):
+                notes.append((name, when, dest))   # here since a round that didn't get to finish
+                continue
             size = dev.download(name, dest, item.get("size"))
             if size != item.get("size", size):
                 log(f"{name}: size mismatch ({size} vs {item['size']}), will retry next time")
@@ -498,14 +525,11 @@ def sync_once(cfg: dict, dev: Device) -> int:
                 log(f"{name}: copied to {dest} (kept on the keychain until it can be transcribed)")
                 done += 1
                 continue
+            if is_note:
+                notes.append((name, when, dest))   # written up below: a meeting takes minutes, and Puffs needn't wait
+                continue
             dur = repair_wav(dest)
-            text = transcribe(cfg, dest)
-            if name.endswith("_note.wav"):
-                title, summary = summarize(cfg, text)
-                out = write_note(cfg, when, dur, text, dest, summary, title)
-                link_in_daily(cfg, when, dur, out)
-            else:
-                out = append_daily(cfg, when, dur, text, dest)
+            out = append_daily(cfg, when, dur, transcribe(cfg, dest), dest)
             log(f"{name} ({fmt_dur(dur)}) -> {out or 'silence, no text'}")
             # Only remove from the device once audio AND text are safe on the Mac.
             if cfg.get("delete_after_sync", True):
@@ -513,7 +537,38 @@ def sync_once(cfg: dict, dev: Device) -> int:
             done += 1
     finally:
         dev.sync_state("end")
-    return done
+    told = [finish_note(cfg, dev, *n) for n in reversed(notes)]   # the newest first: it's the one being waited for
+    if not all(told):
+        raise ConnectionError("a voice note wasn't finished (its vnote-mac line says why); tried again next round")
+    return done + len(told)
+
+
+def finish_note(cfg: dict, dev: Device, name: str, when: dt.datetime, dest: Path) -> bool:
+    """A voice note whose sound is on the Mac: its words, its page on Puffs, and only then its place in the inbox.
+    Already written up (Puffs went away before it could be told): only the telling is done again."""
+    import puffs_vnotes
+    note_id, t0 = name[:-4], time.time()
+    path = puffs_vnotes.find(cfg, note_id)
+    if not path:
+        puffs_vnotes.send(dev, {"id": note_id, "state": "writing", "at": int(when.timestamp())})
+        try:
+            dur = repair_wav(dest)
+            text = transcribe_note(cfg, dest)
+            title, md = puffs_vnotes.write_up(cfg, text)
+            path = write_note(cfg, when, dur, text, dest, md, title, note_id)
+        except Exception as e:   # one bad note never holds up the rest; its sound stays, and it's tried again next round
+            log(f"vnote-mac id={note_id} saved=no sent=no why={type(e).__name__} took_s={time.time() - t0:.0f}")
+            return False
+        link_in_daily(cfg, when, dur, path)
+    note = puffs_vnotes.parse(path)
+    told = puffs_vnotes.send(dev, puffs_vnotes.page(note, cfg.get("plain") or (lambda t: t)))
+    # never its words: the numbers, and the same id as Puffs' own "vnote" line in battery.log
+    log(f"vnote-mac id={note_id} rec_s={note['secs']} words={len(note['text'].split())} todos={len(note['todos'])} "
+        f"title={'yes' if note['title'] else 'no'} summary={'yes' if note['summary'] else 'no'} saved=yes "
+        f"sent={'yes' if told else 'no'} took_s={time.time() - t0:.0f}")
+    if told:   # a note's DELETE only moves its sound to Puffs' notes/ (vnotes_keep_audio): always, whatever
+        dev.delete(name)   # delete_after_sync says about clips
+    return told
 
 
 BATTERY_LOG = Path("~/Documents/Puffs/Logs/puffs-battery.log").expanduser()
@@ -556,7 +611,7 @@ def c_only_notes(cfg: dict) -> bool:
 
 
 def collect_recordings(cfg: dict) -> int:
-    """One pass of collecting the keychain's recordings, run by the bridge every 10 minutes (23 Dec: the separate
+    """One pass of collecting the keychain's recordings, run by the bridge when Puffs says a note waits
     sync service hadn't run since the bridge took over, and 3,766 clips sat on the card). Each file leaves the
     keychain only once its audio and text are on the Mac (sync_once); without Whisper the audio is only copied and
     stays on the keychain. Returns how many were collected; raises on a network error (the caller logs it)."""

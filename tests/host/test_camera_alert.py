@@ -183,7 +183,7 @@ class Surfaces(unittest.TestCase):
         self.assertIn("camplay_pack565(s_blk, px + at, n);", play)
         self.assertIn("else if (i == 0 && st == 404) raw = true;", play)
         self.assertIn("s.due = t0 + s.gap;", play)
-        self.assertIn("heap_caps_aligned_alloc(16,", play)
+        self.assertIn("bigbuf_get(bytes + 16, false)", play)   # 16-byte aligned (bigbuf)
         self.assertIn("esp_new_jpeg", (FW / "CMakeLists.txt").read_text())
 
     def test_clips_on_the_sd_card(self):
@@ -368,7 +368,7 @@ class StillFirst(unittest.TestCase):
         self.assertIn("else if (s_wait.set && !strcmp(s_wait.id, id))", tick)
 
     def test_still_mode_one_buffer(self):
-        self.assertIn("size == CAMPLAY_STILL ? NULL : heap_caps_aligned_alloc", self.play)
+        self.assertIn("size == CAMPLAY_STILL || one ? NULL : bigbuf_get", self.play)
         self.assertIn('"/camera/frame?id=%s&f=still"', self.play)
         self.assertIn("if (still) s.on = false;", self.play)
 
@@ -476,7 +476,7 @@ class ClipOnOpen(unittest.TestCase):
         drop = drop[:drop.index("\n}\n")]
         self.assertLess(drop.index("camplay_stop(s_camcards[k].im);"), drop.index("media_pic_free"))
         pic = self.cam[self.cam.index("static void set_picture("):]
-        self.assertLess(pic.index("camplay_stop(s_img);"), pic.index("heap_caps_free(s_px)"))
+        self.assertLess(pic.index("camplay_stop(s_img);"), pic.index("bigbuf_put(s_px)"))
 
 
 class CamerasAppNames(unittest.TestCase):
@@ -576,7 +576,7 @@ class OnePlayer(unittest.TestCase):
         self.assertNotIn("watch_open_alert_id", tap)   # never Messages from the player
         self.assertIn("offer(id, where, line, px, side, true, false, true); }", self.cam)
         # opened over the stack: no 30 s slide-away, and the stack under it doesn't count as busy
-        self.assertIn("if (!s_opened && on >= CAM_ALERT_MS) leave(true);", self.cam)
+        self.assertIn("if (!s_opened && cam_alert_close_due(on, passed, since)) {", self.cam)   # 30 s, once played
         self.assertIn("else if (!app_screen_awake() || (talking && !s_still_only)) leave(false);", self.cam)
 
 
@@ -647,7 +647,7 @@ class FullScreenSmooth(unittest.TestCase):
         sp = self.cam[self.cam.index("static void set_picture("):self.cam.index("static void show(")]
         self.assertNotIn("camplay_start", sp)
         self.assertIn("s_clip_wait = true;", sp)
-        self.assertIn("if (s_clip_wait && now_ms() >= s_clip_retry_at && (camplay_cached(clip) || now_ms() - s_still_at > 8000)) {", self.cam)
+        self.assertIn("if (s_clip_wait && now_ms() >= s_clip_retry_at && (camplay_cached(clip) || now_ms() - s_still_at > 8000)   // on the card", self.cam)
         self.assertIn("camplay_cache(j.id);", self.watch)   # the player's clip is cached too
 
     def test_full_bleed_and_ring(self):
@@ -940,7 +940,7 @@ class TodayRowOpensThePlayer(unittest.TestCase):
 
     def test_clip_plays_even_without_a_still(self):
         cam = (FW / "cam_alert.c").read_text()
-        self.assertIn("if (s_clip_wait && now_ms() >= s_clip_retry_at && (camplay_cached(clip) || now_ms() - s_still_at > 8000)) {", cam)
+        self.assertIn("if (s_clip_wait && now_ms() >= s_clip_retry_at && (camplay_cached(clip) || now_ms() - s_still_at > 8000)   // on the card", cam)
         self.assertIn("s_px ? &s_dsc : NULL, s_opened ? 0 : 1);", cam)
         self.assertNotIn('"No picture"', cam)
 
@@ -1020,9 +1020,10 @@ class PlayerModeFreesBehindTheClip(unittest.TestCase):
 
     def test_the_pal_lets_go_and_comes_back(self):
         rel = self.body(self.spr, "static void frames_release(void)")
-        for freed in ("heap_caps_free(s_buf[i]);", "heap_caps_free(s_span[i]);", "heap_caps_free(s_talk_still[i]);", "heap_caps_free(s_stage);"):
+        for freed in ("bigbuf_put(s_buf[i]);", "heap_caps_free(s_span[i]);", "heap_caps_free(s_talk_still[i]);"):
             self.assertIn(freed, rel)
-        self.assertLess(rel.index("lv_image_set_src(s_img, NULL);"), rel.index("heap_caps_free(s_buf[i]);"))   # nothing draws from them
+        self.assertNotIn("heap_caps_free(s_stage);", rel)   # The 32 KB stage stays (test_face_stage_stream)
+        self.assertLess(rel.index("lv_image_set_src(s_img, NULL);"), rel.index("bigbuf_put(s_buf[i]);"))   # nothing draws from them
         self.assertIn("s_dsc[i].data = NULL;", rel)
         reb = self.body(self.spr, "static bool frames_rebuild(void)")
         self.assertIn("playermode_rebuild_fail", reb)
@@ -1207,7 +1208,7 @@ class CameraPlayerDecodesStraightTo464(unittest.TestCase):
         s = self.fn(self.watch, "static uint16_t *camera_still(")
         self.assertIn("CAM_ALERT_PX, 1))", s)            # camplay_reserve's own rule, the floor unchanged
         self.assertIn("full ? full : heap_caps_aligned_alloc(16, CAM_STILL_PX", s)
-        self.assertLess(s.index("full = heap_caps_aligned_alloc("), s.index("uint8_t *jpg"))
+        self.assertLess(s.index("full = bigbuf_get("), s.index("uint8_t *jpg"))
         self.assertIn("#define CAMPLAY_FLOOR (300 * 1024)", (FW / "cam_alert_logic.h").read_text())
 
     def test_one_owner(self):
@@ -1222,7 +1223,7 @@ class CameraPlayerDecodesStraightTo464(unittest.TestCase):
         self.assertIn("s_px_full = false;", fa)
 
     def test_a_second_poke_keeps_the_picture(self):      # Claude's line, with or without pixels: no shimmer over it
-        self.assertIn("if (have_still() && px) heap_caps_free(px);", self.cam)
+        self.assertIn("if (have_still() && px) bigbuf_put(px);", self.cam)
         self.assertIn("} else if (!have_still()) {", self.cam)
 
     def test_messages_card_gets_its_own_size(self):
@@ -1472,4 +1473,4 @@ class CameraPlayerNoExtraAlloc(unittest.TestCase):
         self.assertLess(fa.index("slide_pic_drop();"), fa.index("lv_obj_delete(s_root)"))
         self.assertIn("camplay_unreserve();", fa)
         dr = cam[cam.index("static void slide_pic_drop(void)   // display lock held"):]
-        self.assertIn("heap_caps_free(s_slide_own);", dr[:dr.index("\n}\n")])
+        self.assertIn("bigbuf_put(s_slide_own);", dr[:dr.index("\n}\n")])

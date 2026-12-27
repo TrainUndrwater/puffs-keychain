@@ -33,16 +33,16 @@ class NoRestart(unittest.TestCase):
 
     def test_resize_frees_everything_sized_to_the_old_pal(self):
         b = body(S, "static bool resize_buffers(int nw, int nh)\n{")
-        for s in ("lv_image_set_src(s_img, NULL);", "idle_cache_drop();", "heap_caps_free(s_buf[i]);",
-                  "heap_caps_free(s_span[i]);", "heap_caps_free(s_talk_still[i]);", "heap_caps_free(s_stage);",
+        for s in ("lv_image_set_src(s_img, NULL);", "idle_cache_drop();", "bigbuf_put(s_buf[i]);",
+                  "heap_caps_free(s_span[i]);", "heap_caps_free(s_talk_still[i]);",
                   "s_talk_still_dir[0] = 0;", "lv_obj_set_size(s_img, s_w, s_h);",
                   "pal_place();"):
             self.assertIn(s, b)
         self.assertIn("if (s_h == 380 || (s_w == 466 && s_h < 466)) lv_obj_align(s_img, LV_ALIGN_BOTTOM_MID, pal_dx(), pal_dy());", S)
         # frees come before the new frames are taken
-        self.assertLess(b.index("heap_caps_free(s_buf[i]);"), b.index("heap_caps_calloc(1, (size_t)nw * nh * 2"))
+        self.assertLess(b.index("bigbuf_put(s_buf[i]);"), b.index("bigbuf_get((size_t)nw * nh * 2, true)"))
         # the picture lets go of the old buffers under the display lock before they're freed
-        self.assertLess(b.index("lv_image_set_src(s_img, NULL);"), b.index("heap_caps_free(s_buf[i]);"))
+        self.assertLess(b.index("lv_image_set_src(s_img, NULL);"), b.index("bigbuf_put(s_buf[i]);"))
 
 
 class PickerRetries(unittest.TestCase):
@@ -243,4 +243,4 @@ class MiddlePalMoves(unittest.TestCase):
         for n in ("g_h.w != s_w || g_h.h != s_h", "if (s_guest_gen == g_gen && s_guest_img) {", "lv_image_set_src(s_guest_img, &s_dsc[slot]);",
                   "g_own_back = true;"):
             self.assertIn(n, guest, n)
-        self.assertIn("if ((s_paused || held()) && !listen_anim && !g_own_back && !s_rebuilt_show) {", spr)
+        self.assertIn("if ((s_paused || held()) && !listen_anim && !g_own_back && !s_rebuilt_show && !s_face_new && !face_pending) {", spr)

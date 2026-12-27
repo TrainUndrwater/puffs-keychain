@@ -114,6 +114,84 @@ class LinkTest(unittest.TestCase):
         self.assertEqual(json.loads(got[-1][1]), {"s": "ended", "why": "It went quiet, so I stopped."})
         self.assertIsNone(self.link.now)
 
+    def test_a_drawing_asked_as_the_call_closed_goes_out_with_the_next_call(self):
+        """asked to draw, hung up while it was looked up; the draw went out on a closed line, never
+        drawn, and the next call was told it had been sent to their screen."""
+        drew = []
+        self.link.drew = lambda subject, animated, late: drew.append((subject, animated, late))
+        _, got, done, _ = self.call()
+        until(lambda: got)
+        t = Talker.made[0]
+        t.stop()                                   # hung up: the line closes
+        self.assertTrue(done.wait(5))
+        until(lambda: self.link.now is None)
+        t.s("looking", draw="a red fox by a fire")  # the lookup's draw lands after that
+        self.assertEqual(self.link.pending_draw[1:3], ("a red fox by a fire", False))
+        self.assertEqual(drew, [("a red fox by a fire", False, True)])   # the carried talk: not on their screen yet
+        _, got2, _, _ = self.call()
+        until(lambda: (b"L", b'{"draw": "a red fox by a fire"}') in got2)
+        self.assertIsNone(self.link.pending_draw)
+        self.assertEqual(drew[-1], ("a red fox by a fire", False, False))
+        Talker.made[1].stop()
+
+    def test_the_check_in_hands_it_over_once(self):
+        """drawn as they hang up, not at the next call: the keychain's check-in carries it, each seq once."""
+        drew = []
+        self.link.drew = lambda subject, animated, late: drew.append((subject, animated, late))
+        self.assertIsNone(self.link.status_draw())                 # hung up after the draw went out: nothing kept
+        self.link._keep_draw({"draw": "a crimson rabbit", "animated": True})   # hung up during the lookup
+        d = self.link.status_draw()
+        self.assertEqual((d["subject"], d["animated"]), ("a crimson rabbit", True))
+        self.link.status_sent("v1", True)
+        self.link.status_sent("v2", True)                           # a later answer carried it too
+        self.link.status_seen("v0")                                 # an older answer echoed: still kept
+        self.assertEqual(self.link.status_draw()["seq"], d["seq"])  # the same seq: the keychain draws it once
+        self.link.status_seen("v2")
+        self.assertIsNone(self.link.status_draw())
+        self.assertEqual(drew[-1], ("a crimson rabbit", True, False))
+        _, got, _, _ = self.call()                                  # and the next call doesn't send it again
+        until(lambda: (b"L", b"{}") in got, link.BEAT_S * 3)
+        self.assertFalse([f for f in got if b"draw" in f[1]])
+        Talker.made[0].stop()
+
+    def test_offered_but_not_echoed_is_not_sent_again_by_a_call(self):
+        self.link._keep_draw({"draw": "a crimson rabbit"})
+        self.link.status_sent("v1", True)
+        self.assertIsNone(self.link._take_draw())                   # never two paid drawings
+
+    def test_the_status_answer_carries_it(self):
+        self.link._keep_draw({"draw": "a crimson rabbit"})
+        import puffs_away as pa
+        cl = pa.Client(pa.home_key(TOKEN), "GET", "/status", False)
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port, timeout=8)
+        self.addCleanup(c.close)
+        c.request("GET", "/status", headers={"X-Puffs-Auth": cl.header})
+        r = c.getresponse()
+        body = pa.Opener(pa.key_s2c(cl.key, cl.ts, cl.nonce, r.read(pa.NS)), r.status.to_bytes(2, "big")).feed(r.read())
+        got = json.loads(body)
+        self.assertEqual(got["draw"]["subject"], "a crimson rabbit")
+        self.assertIn(got["v"], self.link.draw_vs)
+
+    def test_a_kept_drawing_goes_stale(self):
+        self.link.pending_draw = (time.monotonic() - link.PENDING_DRAW_S - 1, "a red fox", True)
+        _, got, _, _ = self.call()
+        until(lambda: (b"L", b"{}") in got, link.BEAT_S * 3)
+        self.assertFalse([f for f in got if b"draw" in f[1]])
+        Talker.made[0].stop()
+
+    def test_the_next_call_is_told_the_drawing_is_late(self):
+        import puffs_live_memory as mem
+        class T: pass
+        tools = T()
+        mem.note_drawn(tools, "a red fox", False, late=True)
+        line = mem.drawn_line(tools, 10)
+        self.assertIn("is being drawn now", line)
+        self.assertNotIn("sent to their screen", line)
+        mem.note_drawn(tools, "a red fox", False)
+        self.assertIn("sent to their screen", mem.drawn_line(tools, 10))
+        mem.note_drawn(tools, "crimson rabbit", False, late=True)
+        self.assertTrue(mem.drawn_again(tools.drawn, "crimson rabbit", False))   # the guard still sees a late one
+
     def test_a_keychain_that_goes_away_ends_the_paid_call(self):
         _, got, _, sock = self.call()
         until(lambda: got)

@@ -30,6 +30,7 @@ TARGETS = {   # icon name -> the C file that holds its pixel array
     "music": "icon_music.c", "cameras": "icon_cameras.c",
     "guide": "icon_guide.c",   # Guide QR app (owner, 19 Dec 1:52 PM)
     "gallery": "icon_gallery.c",   # Gallery (owner, 22 Dec 5:40 PM; tools/make_gallery_icon.py)
+    "notes": "icon_notes.c",   # voice notes
 }
 S = 100
 

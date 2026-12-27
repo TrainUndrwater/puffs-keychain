@@ -104,7 +104,7 @@ class Soak(unittest.TestCase):
         task = SP[SP.index("static void st_task(void *arg)"):]
         self.assertIn("for (r = 0; r < rounds && !aborted && !night; r++) {", task)
         self.assertIn("night = cam_quiet_now();", task)          # never into the quiet hours
-        self.assertIn("aborted = touched_since(t0);", task)       # a finger still stops it at once
+        self.assertIn("aborted = touched_since(t0) || owner_guard_refuse(STEPS[i].cmd);", task)       # a finger still stops it at once
         self.assertIn("s_rounds = 1;", task)                       # one-off: the next arm is one pass again
         self.assertIn("#define SCREEN_PASS_MAX_ROUNDS 20", (FW / "screen_pass.h").read_text())
         m = (FW / "main.c").read_text()
@@ -135,12 +135,12 @@ if __name__ == "__main__":
 
 
 class TouchStopsIt(unittest.TestCase):
-    """Coordinator, 19 Dec 4:18 PM: a real finger aborts the pass at once, back to home, armed again for later."""
+    """A real finger aborts the pass at once, armed again for later."""
     def test_abort(self):
         t = SP[SP.index("static void st_task(void *arg)"):]
         self.assertIn("ui_fps_watch_real();", t)
-        self.assertIn("aborted = touched_since(t0);", t)
-        self.assertIn('use_log("st aborted by touch");', t)
+        self.assertIn("aborted = touched_since(t0) || owner_guard_refuse(STEPS[i].cmd);", t)
+        self.assertIn('use_log("st aborted: the owner");', t)   # a button, a call, the dock too; nothing shown after
         self.assertIn("s_armed = true;", t)
         fps = (FW / "ui_fps.c").read_text()
         rd = fps[fps.index("static void read_cb("):fps.index("\n}\n", fps.index("static void read_cb("))]

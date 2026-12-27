@@ -332,7 +332,7 @@ def home_handler(Handler, guard: Guard, plain_token="home", on_ok=None, on_clock
 # /api/screen-pass). Everything else answers 404 away: Mac tools, tests, OTA, the keys (/live/kit, /camera/kit).
 # The music and camera lists match puffs_bridge.MUSIC_GET etc. (test_away.AllowList checks).
 AWAY_GET = ("/status", "/partial", "/voices", "/watch", "/watch/say", "/place/map",
-            "/music", "/music/recents", "/music/rooms", "/music/art",
+            "/music", "/music/recents", "/music/rooms", "/music/art", "/music/limits",
             "/camera", "/camera/clip", "/camera/frame", "/camera/app", "/camera/pending")
 AWAY_POST = ("/ask", "/voice", "/model", "/batlog", "/household", "/live/call", "/live/hello", "/live/kit/used",
              "/camera/mute", "/camera/pause", "/camera/settings", "/music/act", "/music/play", "/music/room")

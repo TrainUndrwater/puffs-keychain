@@ -40,4 +40,7 @@ bool music_perf_show(const char *what);   // "musicpage N", "musicvol 1|0" (perf
 // action: now, play, pause, next, previous, louder, quieter, volume (value 0-100). room, query: as said, or "".
 // text: what really happened, for GPT to say
 void music_voice(const char *action, const char *room, const char *query, int value, char *text, size_t n);
-void music_left_by_hand(void);   // a pull down took Music away: the pal is home till new music plays
+void music_left_by_hand(void);
+// The side buttons while Music is on top (hw_volume.c): HWVOL_EV_UP / DOWN step the Sonos group's volume by
+// MUSIC_BTN_STEP within its limit; DONE ends the press, UNDO (the power hold) puts back where it began. Any task.
+void music_hw_volume(int ev);   // a pull down took Music away: the pal is home till new music plays

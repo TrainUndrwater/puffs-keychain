@@ -1,6 +1,7 @@
 // gallery.c: the Gallery app (gallery.h). Files on the SD card, a worker task for every read and decode, LVGL
 // only binds what's ready. Pixels are held for the tiles in view and one row more each way (gallery_window), and
 // for the one drawing open full screen; all of it goes when the app closes.
+#include "mem_note.h"
 #include "gallery.h"
 #include "gallery_logic.h"
 #include "camplay.h"
@@ -309,15 +310,26 @@ static void anim_stop(void)
 static void nb_drop(int k);
 static void anim_start(void)
 {
-    if (s_playing || !s_vimg || s_cur < 0 || s_cur >= s_tiles || !s_full || s_full_id != s_tile_id[s_cur]) return;
-    if (s_fdsc.header.w != CAM_ALERT_PX || !item_anim(s_full_id)) return;   // (its frames are 464 px, shown 1:1)
+    if (s_playing || !s_vimg || s_cur < 0 || s_cur >= s_tiles || !s_full || s_full_id != s_tile_id[s_cur]) {
+        // each way out said
+        if (s_cur >= 0 && s_cur < s_tiles && item_anim(s_tile_id[s_cur]))
+            use_log("gallery: drawing %u not started (%s)", (unsigned)s_tile_id[s_cur],
+                    s_playing ? "already playing" : !s_vimg ? "no view" : !s_full ? "no full picture yet" : "another's full picture");
+        return;
+    }
+    if (!item_anim(s_full_id)) return;
     nb_drop(0);
     nb_drop(1);
     char clip[12];
     snprintf(clip, sizeof(clip), "g%08u", (unsigned)s_full_id);
+    // open at 352 px (PSRAM in pieces): its 464 px frames play shrunk to 352, from one buffer if need be. It stayed
+    // still by rule before
+    int side = (int)s_fdsc.header.w;
+    if (side < CAM_ALERT_PX) camplay_cap_next(side);
     camplay_start(s_vimg, clip, CAMPLAY_FULL, &s_fdsc, 0);
     s_playing = camplay_playing(s_vimg);
-    use_log("gallery: drawing %u %s", (unsigned)s_full_id, s_playing ? "plays its frames" : "stays still (no room to play)");
+    use_log("gallery: drawing %u %s (its picture %d px; the player says the size it plays at; PSRAM largest %u KB)", (unsigned)s_full_id, s_playing ? "plays its frames" :
+            "stays still (no room to play)", side, (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
 }
 static void bind_thumb(int i, uint16_t *px)
 {
@@ -346,6 +358,7 @@ static void window_update(void)   // the tiles that keep pixels: in view, and a 
     s_w1 = w1;
     unlock();
     if (s_task) xTaskNotifyGive(s_task);
+    mem_note("gallery closed");
 }
 static void grid_scroll_cb(lv_event_t *e) { (void)e; window_update(); }
 
@@ -385,7 +398,7 @@ static void nb_drop(int k)
 static lv_obj_t *s_side[2];   // full screen's neighbours while paging: [0] newer (left), [1] older (right)
 static bool s_paging;
 static bool s_hold_full;   // a grow is about to start: the full picture waits for its landing (grow_done)
-static uint16_t *s_gbuf;   // the grow's one full-screen picture, drawn by hand each frame (no LVGL scaling)
+static uint16_t *volatile s_gbuf;   // the grow's one full-screen picture, drawn by hand each frame (no LVGL scaling)
 static lv_image_dsc_t s_gdsc;
 static lv_area_t s_grect;
 static ui_drag_t s_pg, s_dg;   // the sideways pager's finger, and the swipe down's
@@ -803,8 +816,8 @@ static void grow_free(void)   // the hand-drawn grow's picture goes; the thumbna
 static void grow_done(lv_anim_t *a)
 {
     (void)a;
-    s_growing = false;
-    grow_free();   // its thumbnail, smooth at full size, till the full picture comes
+    grow_free();   // (first: the worker waits for its picture to go before it measures the room)
+    s_growing = false;   // its thumbnail, smooth at full size, till the full picture comes
     lv_image_set_antialias(s_vimg, true);   // at rest: smooth
     int ms = (int)((esp_timer_get_time() - s_grow_us) / 1000);
     use_log("gallery: grow %.1f fps (%lu frames in %d ms)", ms > 0 ? s_grow_frames * 1000.0f / ms : 0.0f, (unsigned long)s_grow_frames, ms);
@@ -922,7 +935,7 @@ static bool nb_next(void)
     // only at the glass's size, shown 1:1 (23 Dec 8:09 AM: 352 px sides, scaled every frame, swiped at 6 fps); no room
     // while the pal's frames are still going: asked again shortly, not given up on (8:09: "no room, largest 256 KB")
     size_t big = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
-    int side = big >= (size_t)GALLERY_GLASS * GALLERY_GLASS * 2 + 64 * 1024 ? GALLERY_GLASS : 0;
+    int side = gallery_full_side(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), big) == GALLERY_GLASS ? GALLERY_GLASS : 0;
     if (!side && s_pal_lent && !sprites_frames_released()) return false;
     uint16_t *px = NULL;
     bool ok = false;
@@ -931,9 +944,9 @@ static bool nb_next(void)
         char p[64];
         int n = 0;
         path(p, sizeof(p), id, ".jpg");
-        uint8_t *jpg = read_all(p, &n, JPEG_MAX);
-        px = jpg ? heap_caps_aligned_alloc(16, (size_t)side * side * 2, MALLOC_CAP_SPIRAM) : NULL;
-        ok = px && camplay_decode_scaled(jpg, n, px, side);
+        px = heap_caps_aligned_alloc(16, (size_t)side * side * 2, MALLOC_CAP_SPIRAM);   // the picture first, then its file
+        uint8_t *jpg = px ? read_all(p, &n, JPEG_MAX) : NULL;
+        ok = jpg && camplay_decode_scaled(jpg, n, px, side);
         heap_caps_free(jpg);
     }
     bsp_display_lock(-1);
@@ -973,15 +986,21 @@ static void worker(void *arg)
             int n = 0;
             char p[64];
             path(p, sizeof(p), full, ".jpg");
-            uint8_t *jpg = read_all(p, &n, JPEG_MAX);
             // the glass's own size when there's a piece for it (22 Dec 8:47 PM: "swiping down ... super janky"): shown
             // 1:1, moved by the finger without a scale every frame; else Messages' size, scaled as before
             for (int t = 0; t < 10 && s_pal_lent && !sprites_frames_released(); t++) vTaskDelay(pdMS_TO_TICKS(40));   // its room first
-            int side = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= (size_t)GALLERY_GLASS * GALLERY_GLASS * 2 + 64 * 1024
-                           ? GALLERY_GLASS : GALLERY_FULL;
-            uint16_t *px = jpg ? heap_caps_aligned_alloc(16, (size_t)side * side * 2, MALLOC_CAP_SPIRAM) : NULL;
-            if (!px && jpg && side == GALLERY_GLASS) px = heap_caps_aligned_alloc(16, (size_t)(side = GALLERY_FULL) * side * 2, MALLOC_CAP_SPIRAM);
-            bool ok = px && camplay_decode_scaled(jpg, n, px, side);
+            // the grow's own 424 KB picture goes first
+            // : its size was chosen while the grow still held it, so one 560 KB block gave 352 px
+            // (largest 288 KB), 464 fitting 100 ms later; grow_done frees it on the LVGL side, the thumbnail standing in
+            int gw = 0;
+            for (; gw < GALLERY_GROW_WAIT_MS / 20 && s_gbuf; gw++) vTaskDelay(pdMS_TO_TICKS(20));   // a cap: then as before
+            size_t big = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+            int side = gallery_full_side(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), big);
+            // the picture first, then its file (as draw.c): the JPEG's few dozen KB never split the block it needs
+            uint16_t *px = heap_caps_aligned_alloc(16, (size_t)side * side * 2, MALLOC_CAP_SPIRAM);
+            if (!px && side == GALLERY_GLASS) px = heap_caps_aligned_alloc(16, (size_t)(side = GALLERY_FULL) * side * 2, MALLOC_CAP_SPIRAM);
+            uint8_t *jpg = px ? read_all(p, &n, JPEG_MAX) : NULL;
+            bool ok = jpg && camplay_decode_scaled(jpg, n, px, side);
             heap_caps_free(jpg);
             bsp_display_lock(-1);
             lock();
@@ -1004,14 +1023,20 @@ static void worker(void *arg)
                 lv_image_set_scale(s_vimg, px_scale(side));
                 if (!s_dragging && !s_paging) anim_start();
                 if (s_open_us) {
-                    use_log("gallery: full screen in %d ms (%d KB, %d px)", (int)((esp_timer_get_time() - s_open_us) / 1000), n / 1024, side);
+                    use_log("gallery: full screen in %d ms (%d KB, %d px; largest %u KB, after the grow's picture %d ms%s)",
+                            (int)((esp_timer_get_time() - s_open_us) / 1000), n / 1024, side, (unsigned)(big / 1024), gw * 20,
+                            s_gbuf ? ", still held" : "");
                     s_open_us = 0;
                 }
             } else if (still) {
                 lock();
                 s_want_full = 0;
                 unlock();
-                use_log("gallery: drawing %u didn't open (%s)", (unsigned)full, px ? "no decode" : "no room");
+                use_log("gallery: drawing %u didn't open (%s, PSRAM largest %u KB)", (unsigned)full,
+                        !px ? "no room" : !jpg ? "no file" : "no decode", (unsigned)(big / 1024));
+            } else {
+                use_log("gallery: drawing %u's full picture let go (%s)", (unsigned)full,
+                        !s_on ? "Gallery not shown" : !s_view ? "its view closed" : "another was asked for");
             }
             bsp_display_unlock();
             heap_caps_free(px);
@@ -1100,6 +1125,7 @@ void gallery_shown(void)
         s_task = NULL;
         ESP_LOGW(TAG, "no task");
     }
+    mem_note("gallery open");   // What Gallery takes, and whether it gives it all back
 }
 
 void gallery_hidden(void)
@@ -1118,10 +1144,16 @@ void gallery_hidden(void)
 bool gallery_test_open(void)
 {
     if (s_tiles <= 0 || !s_tile[0]) return false;
-    s_hold_full = s_thumb[0] != NULL;
-    view_show(0);
-    if (s_thumb[0] && !s_full) grow_from(s_tile[0]);
+    // an animated drawing first, as a tap opens it, so each pass proves one plays
+    int i = 0;
+    for (int k = 0; k < s_tiles; k++) if (s_tile[k] && item_anim(s_tile_id[k])) { i = k; break; }
+    s_hold_full = s_thumb[i] != NULL;
+    view_show(i);
+    if (s_thumb[i] && !s_full) grow_from(s_tile[i]);
     s_hold_full = false;
+    use_log("gallery: the screen pass opens drawing %u (%s; thumbnail %s, %s, Gallery %s)", (unsigned)s_tile_id[i],
+            item_anim(s_tile_id[i]) ? "animated" : "still", s_thumb[i] ? "ready" : "not ready",
+            s_growing ? "growing" : s_full ? "full picture there" : "full picture asked for", s_on ? "shown" : "not shown");
     return true;
 }
 void gallery_test_close(void) { view_close(); }

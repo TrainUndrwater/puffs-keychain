@@ -10,7 +10,7 @@
 //   (flick speed or past halfway).
 //   Close chat: swipe up (at the newest message) or drag up from the small
 //   critter. Close the tray: swipe down or tap outside it.
-//   notetaker, settings --swipe down--> home
+//   apps --swipe down--> home
 //
 // BOOT has one job: hold it to talk (walkie-talkie). Notes start only from
 // the tray: Notetaker, then Start. A BOOT tap stops a recording note.
@@ -24,7 +24,11 @@ void nav_init(lv_obj_t *home);
 void nav_tick(void);                       // ~10x per second: timer, button state
 void nav_home(void);
 int nav_brightness(void);                  // the Apps slider, 10-100 % (saved)
-void nav_show_notetaker(void);            // the one "a note is recording" view                       // back to the plain home screen
+// voice notes (vnotes_app.c), all with the display lock held
+void nav_notes_open(void);                 // the app slides up: a recording's screen, else the list
+bool nav_notes_showing(void);
+void nav_notes_to_chat(void);              // back to Messages, where the note was asked for
+void nav_chat_vnote(const char *id);       // its card there
 bool nav_on_home(void);
 bool nav_home_settled(void);   // home's buttons may show: home the active screen, no app or sheet open, showing or moving
 bool nav_tray_open(void);                  // the app drawer is up, even part way (no camera heads-up over it)
@@ -53,6 +57,13 @@ void nav_chat_end(const char *you, const char *claude);
 // Puffs' answer is the weather card (frame 'F'): it takes the place of the reply bubble
 void nav_chat_weather(const char *json);
 // A live call in Messages (live_chat.c): your words so far, Puffs' next words, and how it ended
+// Your turn as a voice message: made as your voice ends with no words yet (folds out of the strip);
+// your words replace it. lost: its words can't come (the line is down), one line in its place
+void nav_chat_live_wave(void);
+bool nav_chat_live_waiting(void);
+bool nav_chat_live_turn_none(void);          // your next words would start a row of their own
+unsigned nav_chat_live_old_fills(void);      // words put in an earlier turn's waiting bubble, since last asked
+void nav_chat_live_wave_lost(const char *line);
 void nav_chat_live_you(const char *all, bool faint);   // your words so far; faint while you are still speaking
 void nav_chat_live_sent(void);                         // you paused: they float up as a message
 void nav_chat_live_break(void);                        // your next words are a message of their own
@@ -64,7 +75,8 @@ void nav_chat_live_text(const char *md);              // a list (show_text): Puf
 void nav_chat_live_card(const char *json);             // a weather card, above the words that go with it
 void nav_chat_live_done(void);
 void nav_chat_live_fail(const char *msg);
-void nav_chat_live_line(const char *text);         // a small grey line in a call, now ("Mac is off: ...")
+void nav_chat_live_line(const char *text);
+void nav_chat_sending(bool on);                  // "Sending..." after Stop, taken away when the answer comes or the call ends         // a small grey line in a call, now ("Mac is off: ...")
 void nav_chat_call_over(const char *text);         // under the last message of a call: white, with room above it
 void nav_chat_note(const char *text, bool list);   // under this answer: a small grey note, or a Puffs bubble that isn't spoken
 // the same from the Mac's test route (POST /api/card): opens the chat without listening
@@ -120,6 +132,8 @@ void nav_chat_camera_set(const char *id, uint16_t *px, const char *sub);
 // without them. All take the display lock (look never waits for it)
 bool nav_chat_drawing(const char *id, const char *subject, const char *when);
 void nav_chat_drawing_state(const char *id, int state, const char *words);
+void nav_chat_drawing_ring(const char *id, int permille, const char *line);   // its waiting ring and line (Messages on the glass only)
+void nav_chat_drawing_forget(const char *id);   // replaced by a newer ask: its waiting bubble goes
 void nav_chat_drawing_drop_all(void);
 void nav_chat_drawing_drop_others(const char *id);   // full screen is opening: the other drawings' pictures go, this one's stays
 // pic: the bubble's four parts (cam_alert_logic.h media_pic_t), RGB565 filled. true: looked at (taken if its card is

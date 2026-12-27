@@ -101,5 +101,17 @@ class AppPresence(unittest.TestCase):
         self.assertEqual((int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")), (1024, 1024))
 
 
+class BridgeComesBackAwake(unittest.TestCase):
+    """a TERMed bridge took its caffeinate with it, the idle Mac slept at once, and the bridge came
+    back only at the next dark wake, 7.5 min later. PuffsBar now holds the Mac awake and relaunches in about 2 s."""
+    def test_presence(self):
+        s = (ROOT / "mac/PuffsBar/Sources/PuffsBar/Bridge.swift").read_text()
+        self.assertIn("beginActivity(options: [.idleSystemSleepDisabled, .userInitiated]", s)
+        self.assertIn("self.relaunchAfterExit()", s)
+        self.assertIn("guard !userStopped && !busy else { return }", s)
+        self.assertIn('let awake = holdAwake("restarting the Puffs bridge")', s)
+        self.assertIn("try? await Task.sleep(nanoseconds: 2_000_000_000)", s)
+
+
 if __name__ == "__main__":
     unittest.main()

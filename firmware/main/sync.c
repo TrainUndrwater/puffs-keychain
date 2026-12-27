@@ -3,6 +3,7 @@
 #include "ota.h"
 #include "sync.h"
 #include "nav.h"
+#include "owner_guard.h"
 #include "ui_status.h"
 #include "wake.h"
 #include "talk.h"
@@ -30,8 +31,12 @@
 #include "mdns.h"
 #include "cJSON.h"
 #include "app.h"
+#include "bridge_addr_logic.h"
+#include "lwip/netdb.h"
+#include "lwip/inet.h"
 #include "draw.h"   // draw_test_gif: the screenshot's drawing test
 #include "cam_alert.h"
+#include "vnotes.h"
 #include "watch.h"   // watch_post_bin, watch_is_night: a screenshot sent to the bridge
 #include "power.h"
 #include "wallclock.h"
@@ -39,6 +44,9 @@
 #include "sprites.h"
 #include "esp_timer.h"
 #include "esp_attr.h"
+#include "use_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "esp_random.h"
 #include "esp_crt_bundle.h"
 #include "seal.h"
@@ -87,11 +95,43 @@ bool sync_away(void) { return s_net == 1; }
 static char s_test_bridge[64];   // the Mac's test bridge while tests run (RAM only: a reboot forgets it)
 void sync_set_test_bridge(const char *url) { snprintf(s_test_bridge, sizeof(s_test_bridge), "%s", url ? url : ""); }
 #endif
+// The Mac's address, kept (bridge_addr_logic.h): home only; dropped when Wi-Fi drops or the network changes, or a
+// request to it fails; looked up again in the background after a good check-in. Two buffers: a request may still be
+// reading the old one while the new one is written. Who the Mac is still comes from the signed exchange, never this.
+static char s_mac_url[2][96];
+static volatile int s_mac_cur = -1;   // which buffer is good, -1 none
+static int64_t s_mac_got_ms;
+void sync_bridge_forget(void) { s_mac_cur = -1; }
+void sync_bridge_checkin(bool ok)
+{
+    if (!ok) { s_mac_cur = -1; return; }
+    int64_t now = esp_timer_get_time() / 1000;
+    if (!bridge_addr_due(s_net != 1, ok, s_mac_cur >= 0, now, s_mac_got_ms)) return;
+    char host[64];
+    if (!bridge_url_host(CONFIG_PUFFS_BRIDGE_URL, host, sizeof(host))) return;
+    struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }, *res = NULL;
+    int64_t t0 = esp_timer_get_time();
+    int e = getaddrinfo(host, NULL, &hints, &res);
+    int ms = (int)((esp_timer_get_time() - t0) / 1000);
+    if (e || !res) { if (res) freeaddrinfo(res); use_log("mac address: lookup failed (%d) in %d ms", e, ms); return; }
+    char ip[16];
+    inet_ntoa_r(((struct sockaddr_in *)res->ai_addr)->sin_addr, ip, sizeof(ip));
+    freeaddrinfo(res);
+    int nb = s_mac_cur == 0 ? 1 : 0;
+    if (!bridge_url_with_ip(CONFIG_PUFFS_BRIDGE_URL, ip, s_mac_url[nb], sizeof(s_mac_url[nb]))) return;
+    bool first = s_mac_cur < 0;
+    s_mac_got_ms = now;
+    s_mac_cur = nb;
+    if (first) use_log("mac address: kept (looked up in %d ms)", ms);
+}
+
 const char *sync_bridge_url(void)
 {
 #if CONFIG_PUFFS_TEST_HOOKS
     if (s_net != 1 && s_test_bridge[0]) return s_test_bridge;
 #endif
+    int cur = s_mac_cur;
+    if (s_net != 1 && cur >= 0) return s_mac_url[cur];
     if (s_net != 1) return CONFIG_PUFFS_BRIDGE_URL;
     // Away: only the https away address, and only with a signing key. Otherwise
     // nowhere (a closed local port), so the home address and its token are
@@ -521,8 +561,10 @@ static esp_err_t h_delete(httpd_req_t *req)
     if (!name) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name");
     char path[300];
     snprintf(path, sizeof(path), "%s/%s", STORAGE_INBOX, name);
-    if (remove(path) != 0) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "no such file");
+    bool note = vnotes_keep_audio(name);   // a voice note's sound stays, to play back here (vnotes.c)
+    if (!note && remove(path) != 0) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "no such file");
     ESP_LOGI(TAG, "collected and removed %s", name);
+    if (note) vnotes_recount();   // only a note changes the count: hundreds of always-on clips never rescan the inbox
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
@@ -884,35 +926,55 @@ static esp_err_t h_chat_put(httpd_req_t *req)
 
 // POST /api/card: a weather card straight into the chat (the JSON of frame
 // 'F'), to check how it looks without asking (tools/puffs_card.py).
-static esp_err_t h_card(httpd_req_t *req)
+static char *body_text(httpd_req_t *req, size_t max)   // the whole body, yours to free; NULL: answered with what's wrong
 {
-    if (!authorized(req)) return ESP_OK;
-    if (req->content_len <= 0 || req->content_len > 8192) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "size");
-    char *json = heap_caps_malloc(req->content_len + 1, MALLOC_CAP_SPIRAM);
-    if (!json) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "memory");
+    if (req->content_len <= 0 || req->content_len > max) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "size"); return NULL; }
+    char *b = heap_caps_malloc(req->content_len + 1, MALLOC_CAP_SPIRAM);
+    if (!b) { httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "memory"); return NULL; }
     size_t got = 0;
     while (got < req->content_len) {
-        int n = body_recv(req, json + got, req->content_len - got);
+        int n = body_recv(req, b + got, req->content_len - got);
         if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
         if (n <= 0) break;
         got += n;
     }
-    json[got] = 0;
-    if (got == req->content_len) {
-        nav_chat_card_preview(json);
-    }
-    heap_caps_free(json);
-    return got == req->content_len ? httpd_resp_sendstr(req, "{\"ok\":true}")
-                                   : httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "short");
+    b[got] = 0;
+    if (got == req->content_len) return b;
+    heap_caps_free(b);
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "short");
+    return NULL;
 }
+static esp_err_t h_card(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    char *json = body_text(req, 8192);
+    if (!json) return ESP_OK;
+    nav_chat_card_preview(json);
+    heap_caps_free(json);
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+#if CONFIG_PUFFS_VOICE_NOTES
+// POST /api/vnote: what the Mac made of a voice note (vnotes.h). Signed only: it's someone's own words
+static esp_err_t h_vnote(httpd_req_t *req)
+{
+    if (!sync_authorized_signed_only(req)) return ESP_OK;
+    char *json = body_text(req, 20 * 1024);
+    if (!json) return ESP_OK;
+    bool ok = vnotes_from_mac(json);
+    heap_caps_free(json);
+    return ok ? httpd_resp_sendstr(req, "{\"ok\":true}") : httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "not a note");
+}
+#endif
 
 // POST /api/show with a screen name: opens it quietly (the guide's screenshots)
 static esp_err_t h_show(httpd_req_t *req)
 {
     if (!authorized(req)) return ESP_OK;
-    char what[48] = "";   // room for "m3000:stroke 400 233 70 233 220" (perf runs)
+    char what[160] = "";  // room for "m3000:stroke 400 233 70 233 220" and "drawgif:<a 4-line prompt>"
     int n = req->content_len > 0 && req->content_len < (int)sizeof(what) ? body_recv(req, what, req->content_len) : 0;
     what[n > 0 ? n : 0] = 0;
+    // a real camera alert ("camera <id>", the Mac's poke) always goes through; everything else is a remote test step
+    if (strncmp(what, "camera ", 7) && owner_guard_refuse(what)) return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "the owner is using Puffs");
     return nav_show(what) ? httpd_resp_sendstr(req, "{\"ok\":true}") : httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "unknown screen");
 }
 
@@ -1043,11 +1105,43 @@ static void shot_strip(lv_obj_t *scr, lv_draw_buf_t *buf, int32_t w, int32_t y0,
     lv_refr_set_disp_refreshing(disp_old);
 }
 
+// Each strip is drawn on LVGL's own task, the one that draws the same objects every frame, never on the asking task
+//. The asker
+// holds no display lock while it waits. false: LVGL didn't get to it in time (buf is then never freed: it may still
+// be drawn into)
+typedef struct { lv_obj_t *scr; lv_draw_buf_t *buf; int32_t w, y, rows; SemaphoreHandle_t done; } strip_job_t;
+static void strip_on_lvgl(void *arg)
+{
+    strip_job_t *j = arg;
+    shot_strip(j->scr, j->buf, j->w, j->y, j->rows);
+    xSemaphoreGive(j->done);
+}
+#define STRIP_WAIT_MS 10000
+static bool shot_strip_lvgl(lv_obj_t *scr, lv_draw_buf_t *buf, int32_t w, int32_t y0, int32_t rows)
+{
+    static SemaphoreHandle_t done, one;   // one: a single strip job at a time (the shot, GET /api/screen, the CRC)
+    static strip_job_t j;
+    static volatile bool stuck;           // a strip that never came back: no more until a restart (j may still be read)
+    if (!one && !(one = xSemaphoreCreateMutex())) return false;
+    if (!done && !(done = xSemaphoreCreateBinary())) return false;
+    if (stuck || xSemaphoreTake(one, pdMS_TO_TICKS(STRIP_WAIT_MS)) != pdTRUE) return false;
+    j = (strip_job_t){ scr, buf, w, y0, rows, done };
+    xSemaphoreTake(done, 0);
+    bsp_display_lock(-1);
+    lv_result_t r = lv_async_call(strip_on_lvgl, &j);
+    bsp_display_unlock();
+    bool ok = r == LV_RESULT_OK && xSemaphoreTake(done, pdMS_TO_TICKS(STRIP_WAIT_MS)) == pdTRUE;
+    if (r == LV_RESULT_OK && !ok) stuck = true;
+    xSemaphoreGive(one);
+    return ok;
+}
+
 // The same picture, sent to the bridge (owner, 23 Dec 10:57 AM: "Do you have the ability to look at the screen
 // yourself"): the Mac can't open a connection to the keychain, so a screenshot asked for there rides on the
 // /status check-in ({"shot": id}, like a staged build) and goes back as POST /shot/part, SHOT_PART_ROWS at a time.
 // Only when asked, once per id, never at night.
 #define SHOT_PART_ROWS 60
+#define SHOT_STACK 6144   // nothing is built or drawn on it now (both on LVGL's task): measured in the log line
 // owner, 23 Dec 11:25 AM: "if we push out an update, you should give me a screenshot of that specific screen": the
 // ask can name a screen; Puffs wakes (as a touch would: no sound, no buzz), opens it, takes the picture, goes home.
 // Only these screens: never a perf command, a drawing, or the sound tests nav_show also takes. "drawtest" is the one
@@ -1055,8 +1149,12 @@ static void shot_strip(lv_obj_t *scr, lv_draw_buf_t *buf, int32_t w, int32_t y0,
 // screen loop taken once it's up, then closed (23 Dec, animated drawings: the bubble and the tile after, as "chat"
 // and "gallery")
 static const char *const SHOT_SCREENS[] = { "home", "pals", "gallery", "music", "chat", "settings", "apps", "alerts",
-                                            "guide", "watching", "drawtest" };
-static volatile long s_shot_done = -1;
+                                            "guide", "watching", "notes", "drawtest" };   // notes: voice notes' list only
+// the last id taken, kept through a reset (RTC memory, not cleared at boot): an id is taken once, before its picture,
+// and never again after a crash
+#define SHOT_TAKEN_MAGIC 0x5307A4E1u
+static RTC_NOINIT_ATTR long s_shot_done;
+static RTC_NOINIT_ATTR uint32_t s_shot_magic;
 static volatile bool s_shot_busy;
 static char s_shot_screen[12];
 static bool shot_screen_ok(const char *s)
@@ -1065,6 +1163,30 @@ static bool shot_screen_ok(const char *s)
         if (!strcmp(s, SHOT_SCREENS[i])) return true;
     return false;
 }
+// A screen opened on LVGL's own task, as a tap opens it, and waited for (no display lock held here meanwhile)
+typedef struct { const char *what; bool ok; SemaphoreHandle_t done; } nav_job_t;
+static void nav_on_lvgl(void *arg)
+{
+    nav_job_t *j = arg;
+    j->ok = nav_show(j->what);
+    xSemaphoreGive(j->done);
+}
+static bool nav_show_lvgl(const char *what)
+{
+    static nav_job_t j;
+    static volatile bool stuck;           // never came back: j may still be read, so no more until a restart
+    if (stuck || (!j.done && !(j.done = xSemaphoreCreateBinary()))) return false;
+    j.what = what;
+    j.ok = false;
+    xSemaphoreTake(j.done, 0);
+    bsp_display_lock(-1);
+    lv_result_t r = lv_async_call(nav_on_lvgl, &j);
+    bsp_display_unlock();
+    if (r != LV_RESULT_OK) return false;
+    if (xSemaphoreTake(j.done, pdMS_TO_TICKS(STRIP_WAIT_MS)) != pdTRUE) { stuck = true; return false; }
+    return j.ok;
+}
+
 static void shot_task(void *arg)
 {
     long id = (long)(intptr_t)arg;
@@ -1080,8 +1202,9 @@ static void shot_task(void *arg)
     } else if (s_shot_screen[0]) {
         nav_show("awake");                    // the screen on, as a touch (it stays a while)
         vTaskDelay(pdMS_TO_TICKS(1500));      // out of rest: the home face is back
-        // always opened, home too (11:34 AM: woken, it showed the Music page, not the face); settled after
-        moved = nav_show(s_shot_screen) && strcmp(s_shot_screen, "home");
+        // always opened, home too (woken, it showed the Music page, not the face); settled after. Opened on
+        // LVGL's task, as a tap opens it: building Settings on this small stack is what overflowed it
+        moved = nav_show_lvgl(s_shot_screen) && strcmp(s_shot_screen, "home");
         vTaskDelay(pdMS_TO_TICKS(1200));
     }
     bsp_display_lock(-1);
@@ -1094,18 +1217,17 @@ static void shot_task(void *arg)
     int64_t t0 = esp_timer_get_time();
     bool ok = buf != NULL;
     char path[112], out[64];
+    bool drawn = true;
     for (int32_t y = 0; ok && y < h; y += SHOT_PART_ROWS) {
         int32_t rows = h - y < SHOT_PART_ROWS ? h - y : SHOT_PART_ROWS;
-        bsp_display_lock(-1);   // one strip at a time: the screen keeps drawing in between
-        shot_strip(scr, buf, w, y, rows);
-        bsp_display_unlock();
+        if (!(ok = drawn = shot_strip_lvgl(scr, buf, w, y, rows))) break;   // one strip at a time: the screen keeps drawing in between
         snprintf(path, sizeof(path), "/shot/part?id=%ld&y=%d&rows=%d&w=%d&h=%d&stride=%d", id, (int)y, (int)rows,
                  (int)w, (int)h, (int)buf->header.stride);
         ok = watch_post_bin(path, buf->data, (int)(buf->header.stride * rows), out, sizeof(out), 8000) >= 0;
     }
-    if (buf) lv_draw_buf_destroy(buf);
+    if (buf && drawn) lv_draw_buf_destroy(buf);
     sprites_hold(SPRITES_HOLD_SHOT, false);
-    if (moved) nav_show("home");
+    if (moved) nav_show_lvgl("home");
     if (drawtest) {   // the loop seen: closed, as a swipe would
         bsp_display_lock(-1);
         cam_alert_close();
@@ -1113,17 +1235,19 @@ static void shot_task(void *arg)
     }
     ESP_LOGI(TAG, "screenshot %ld to the Mac: %s in %d ms", id, ok ? "sent" : buf ? "not sent" : "no memory",
              (int)((esp_timer_get_time() - t0) / 1000));
+    use_log("screenshot: %s, shot stack left %u of %d", ok ? "sent" : "not sent", (unsigned)uxTaskGetStackHighWaterMark(NULL), SHOT_STACK);
     s_shot_busy = false;
     vTaskDelete(NULL);
 }
 
 void sync_shot_wanted(long id, const char *screen)
 {
+    if (s_shot_magic != SHOT_TAKEN_MAGIC) { s_shot_done = -1; s_shot_magic = SHOT_TAKEN_MAGIC; }   // first boot after power-up
     if (id == s_shot_done || s_shot_busy || watch_is_night()) return;
-    s_shot_done = id;
+    s_shot_done = id;   // taken now, before anything is drawn
     snprintf(s_shot_screen, sizeof(s_shot_screen), "%s", screen && shot_screen_ok(screen) ? screen : "");
     s_shot_busy = true;
-    if (xTaskCreate(shot_task, "shot", 6144, (void *)(intptr_t)id, 3, NULL) != pdPASS) s_shot_busy = false;
+    if (xTaskCreate(shot_task, "shot", SHOT_STACK, (void *)(intptr_t)id, 3, NULL) != pdPASS) s_shot_busy = false;
 }
 
 static esp_err_t h_screen(httpd_req_t *req)
@@ -1168,13 +1292,11 @@ static esp_err_t h_screen(httpd_req_t *req)
     esp_err_t r = ESP_OK;
     for (int32_t y = 0; y < h && r == ESP_OK; y += step) {
         int32_t rows = h - y < step ? h - y : step;
-        bsp_display_lock(-1);   // one strip at a time: the screen keeps drawing in between
-        shot_strip(scr, buf, w, y, rows);
-        bsp_display_unlock();
+        if (!shot_strip_lvgl(scr, buf, w, y, rows)) { r = ESP_FAIL; buf = NULL; break; }   // one strip at a time
         r = httpd_resp_send_chunk(req, (const char *)buf->data, (ssize_t)buf->header.stride * rows);
     }
     if (r == ESP_OK) r = httpd_resp_send_chunk(req, NULL, 0);
-    lv_draw_buf_destroy(buf);
+    if (buf) lv_draw_buf_destroy(buf);
     ESP_LOGI(TAG, "screenshot: %dx%d in %d ms (%s)", (int)w, (int)h, (int)((esp_timer_get_time() - t0) / 1000), step == h ? "whole" : "strips");
     return r;
 }
@@ -1195,9 +1317,7 @@ uint32_t sync_screen_crc(void (*row)(const uint8_t *px, int y, int bytes), int *
     uint32_t crc = 0;
     for (int32_t y = 0; y < h; y += SHOT_ROWS) {
         int32_t rows = h - y < SHOT_ROWS ? h - y : SHOT_ROWS;
-        bsp_display_lock(-1);
-        shot_strip(scr, buf, w, y, rows);
-        bsp_display_unlock();
+        if (!shot_strip_lvgl(scr, buf, w, y, rows)) return 0;   // buf kept: it may still be drawn into
         for (int32_t r = 0; r < rows; r++) {
             const uint8_t *px = buf->data + (size_t)r * buf->header.stride;
             crc = esp_crc32_le(crc, px, (uint32_t)w * 2);
@@ -1240,6 +1360,9 @@ static void start_server(void)
         { .uri = "/api/screen",    .method = HTTP_GET,  .handler = h_screen },
         { .uri = "/api/card",      .method = HTTP_POST, .handler = h_card },
         { .uri = "/api/show",      .method = HTTP_POST, .handler = h_show },
+#if CONFIG_PUFFS_VOICE_NOTES
+        { .uri = "/api/vnote",     .method = HTTP_POST, .handler = h_vnote },
+#endif
         { .uri = "/api/perf",      .method = HTTP_GET,  .handler = h_perf },
         { .uri = "/api/ota",       .method = HTTP_GET,  .handler = ota_get_handler },   // what runs (flashing is fetched: ota.c)
 #if CONFIG_PUFFS_TEST_HOOKS
@@ -1291,6 +1414,7 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         if (s_connected) storage_event("wifi: lost (reason %d)", ((wifi_event_sta_disconnected_t *)data)->reason);
+        sync_bridge_forget();   // a new join may be another network, or the Mac on another address
         s_connected = false;
         ui_status_wifi(false);
         stop_server();

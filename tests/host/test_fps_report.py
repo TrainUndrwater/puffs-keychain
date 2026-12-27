@@ -53,7 +53,7 @@ class Buzzes(unittest.TestCase):
         h = (ROOT / "firmware/main/haptic.c").read_text()
         fmt = re.search(r'"(buzz: %u named[^"]+)"', m).group(1)
         self.assertTrue(fr.BUZZ.search(re.sub(r"%[ud]", "7", fmt)))   # the firmware's own line, not a copy of it
-        self.assertIn('"buzz %s: %.15s %d/%d, want %d ms took %d ms, str %d ev 0x%02x"', h)
+        self.assertIn('"buzz %s: %.15s %d/%d, want %d ms took %d ms, str %d ev 0x%02x; I2C', h)
         lines = ["2026-12-20 20:00:00 +10s ota: new build aaaaaaa in ota_0, checking it stays up",
                  "2026-12-20 20:01:00 +70s tick 90% nap 0 taps 12",
                  "2026-12-20 20:01:00 +70s buzz: 3 named, 0 cut, 0 slow, 0 fault, 1 skipped, 0 dropped, tap 18-21 ms, str 60",

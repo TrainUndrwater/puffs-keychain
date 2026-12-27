@@ -15,7 +15,7 @@ FIX = Path(__file__).resolve().parent / "fixtures"
 
 class Zone(ctypes.Structure):
     _fields_ = [("uuid", ctypes.c_char * 32), ("coord", ctypes.c_char * 32),
-                ("ip", ctypes.c_char * 16), ("name", ctypes.c_char * 40)]
+                ("ip", ctypes.c_char * 16), ("name", ctypes.c_char * 40), ("group", ctypes.c_char * 64)]
 
 
 class Parse(unittest.TestCase):
@@ -94,6 +94,7 @@ class Parse(unittest.TestCase):
         self.assertEqual(got, [("Kitchen", "10.9.9.11", "RINCON_AAA01400"),
                                ("Dining & Bar", "10.9.9.12", "RINCON_AAA01400"),
                                ("Office", "10.9.9.13", "RINCON_CCC01400")])   # sub and the Boost left out
+        self.assertEqual([z.group.decode() for z in zs[:n]][0], "RINCON_AAA01400:1")   # as Sonos' own cloud names it (sonos_find.c)
         self.assertEqual(self.lib.sp_topology(xml, zs, 2), 2)   # never past the room for them
 
     def test_position_didl(self):
@@ -449,26 +450,85 @@ class VolumeCap(unittest.TestCase):
 
     def test_clamp(self):
         c = self.L.sp_vol_clamp
-        self.assertEqual([c(v, 0) for v in (-5, 0, 12, 25, 30, 50, 100)], [0, 0, 12, 25, 30, 35, 35])   # 35% (owner, 22 Dec 6:45 PM): the Mac-off path's "50" sends 35
-        self.assertEqual(c(30, 18), 18)                # the bridge's cap: lower
-        self.assertEqual(c(50, 60), 35)                # never higher
-        self.assertEqual(self.L.sp_vol_cap(0), 35)
-        self.assertIn("#define SONOS_VOL_MAX 35", (FW / "sonos_parse.h").read_text())
+        self.assertEqual([c(v, 0) for v in (-5, 0, 12, 25, 30, 50, 100)], [0, 0, 12, 25, 30, 45, 45])   # 45%: the Mac-off path's "50" sends 45
+        self.assertEqual(c(30, 18), 18)                # a room's lower limit
+        self.assertEqual(c(70, 60), 60)                # a room's own, up to the ceiling
+        self.assertEqual(c(90, 99), 60)                # never past SONOS_VOL_CEIL
+        self.assertEqual(self.L.sp_vol_cap(0), 45)
+        h = (FW / "sonos_parse.h").read_text()
+        self.assertIn("#define SONOS_VOL_MAX  45", h)
+        self.assertIn("#define SONOS_VOL_CEIL 60", h)
+
+    def test_room_limits(self):   # 45 for every room, one room of its own up to 60 (made-up names)
+        L = self.L
+        L.sp_caps_set.argtypes = [ctypes.c_char_p]
+        L.sp_room_cap.argtypes = [ctypes.c_char_p]
+        L.sp_caps_set.restype = ctypes.c_bool
+        try:
+            self.assertEqual(L.sp_room_cap(b"Den"), 45)                       # none given: the default
+            self.assertTrue(L.sp_caps_set(b"45;Den=60;Attic=20"))
+            self.assertEqual([L.sp_room_cap(n) for n in (b"Den", b"den", b"Attic", b"Hall", None)], [60, 60, 20, 45, 45])
+            self.assertFalse(L.sp_caps_set(b"junk"))                          # not a limits line: kept as it was
+            self.assertEqual(L.sp_room_cap(b"Den"), 60)
+            self.assertTrue(L.sp_caps_set(b"30;Den=99;Bad=0;=50"))
+            self.assertEqual([L.sp_room_cap(n) for n in (b"Den", b"Bad", b"Hall")], [60, 30, 30])   # ceiling; nonsense ignored
+            self.assertTrue(L.sp_caps_set(b"45"))
+            self.assertEqual(L.sp_room_cap(b"Den"), 45)                       # taken off the Mac's config: gone
+        finally:
+            L.sp_caps_set(b"45")
+
+    def test_group_plan(self):   # each speaker keeps its own limit in a group; as the bridge's vol_plan
+        import random
+        I = ctypes.c_int * 16
+        def plan(cur, caps, t):
+            out = I()
+            self.L.sp_vol_plan(I(*cur), I(*caps), len(cur), t, out)
+            return list(out)[:len(cur)]
+        self.assertEqual(plan([20, 30], [45, 45], 45), [45, 45])
+        self.assertEqual(plan([20, 30], [60, 45], 60), [60, 45])   # a 60 room beside a 45: each to its own top
+        self.assertEqual(plan([10, 55], [45, 45], 40), [25, 55])   # above its limit (the Sonos app): louder leaves it
+        self.assertEqual(plan([60, 45], [60, 45], 10), [17, 3])
+        self.assertEqual(plan([3, 50], [45, 45], 0), [0, 0])
+        import sys
+        sys.path.insert(0, str(FW.parents[1] / "companion"))
+        try:
+            import puffs_sonos as ps
+        except Exception:
+            ps = None
+        rnd = random.Random(5)
+        for _ in range(1500):
+            n = rnd.randint(2, 6)
+            cur = [rnd.randint(0, 70) for _ in range(n)]
+            caps = [rnd.choice((45, 60, 15)) for _ in range(n)]
+            t = rnd.randint(0, 60)
+            got = plan(cur, caps, t)
+            for a, b, c in zip(cur, got, caps):
+                self.assertGreaterEqual(b, 0)
+                if b > a:
+                    self.assertLessEqual(b, c)
+            if ps:
+                self.assertEqual(got, ps.vol_plan(cur, caps, t))          # Puffs and the Mac agree
 
     def test_every_speaker_call_clamps(self):
         d = (FW / "sonos_direct.c").read_text()
-        self.assertEqual(d.count('"SetVolume"') + d.count('"SetGroupVolume"'), 3)
+        self.assertEqual(d.count('"SetVolume"'), 3)
+        self.assertNotIn('"SetGroupVolume"', d)   # it scales every member: one could pass its own limit
         sv = d[d.index("static bool set_volume("):]
         sv = sv[:sv.index("\n}\n")]
-        self.assertIn("v = sp_vol_clamp(v, s_vol_cap);", sv)          # the group and one speaker
-        self.assertLess(sv.index("sp_vol_clamp"), sv.index("SetGroupVolume"))
+        self.assertIn("v = sp_vol_clamp(v, group_cap(z));", sv)                  # the group: its loudest-allowed
+        self.assertIn("sp_vol_plan(cur, caps, n, v, nv);", sv)                   # then each member within its own
+        self.assertIn("v = sp_vol_clamp(v, sp_room_cap(z->name));", sv)          # one room: its own
         s = d[d.index("bool sd_svol("):]
         s = s[:s.index("\n}\n")]
-        self.assertIn("sp_vol_clamp(v, s_vol_cap)", s)
+        self.assertIn("sp_vol_clamp(v, sp_room_cap(m->name))", s)
+        self.assertIn('jki(&b, "volume_max", group_cap(z));', d)
+        self.assertIn('jki(&b, "max", sp_room_cap(s_z[i].name));', d)
         m = (FW / "music.c").read_text()
         b = m[m.index("static void send_volume(const char *room, int v)"):]
-        self.assertIn("v = sp_vol_clamp(v, s_vol_cap);", b[:b.index("\n}\n")])
-        self.assertIn('if (cJSON_IsNumber(JS(j, "volume_max"))) {', m)
+        self.assertIn("v = *room ? sp_vol_clamp(v, sp_room_cap(room)) : sp_vol_clamp(v, s_vol_cap);", b[:b.index("\n}\n")])
+        self.assertIn('if (cJSON_IsNumber(JS(j, "volume_max"))) s_vol_cap = JS(j, "volume_max")->valueint;', m)
+        self.assertIn('nvs_set_str(h, CAPS_NVS_KEY, s_caps_line);', m)          # kept for the Mac-off way
+        self.assertIn('nvs_get_str(h, CAPS_NVS_KEY, s_caps_line, &len) != ESP_OK || !sp_caps_set(s_caps_line)', m)
 
     def test_curve_scaled_to_the_cap(self):
         f, g = self.L.music_pos_to_vol_cap, self.L.music_vol_to_pos_cap
@@ -480,12 +540,13 @@ class VolumeCap(unittest.TestCase):
         self.assertEqual(g(60, 25), 100)                                    # above the cap: the fill full
         self.assertEqual([f(p, 100) for p in (0, 50, 100)], [0, 20, 100])  # the old curve, unchanged
         self.assertEqual(self.L.music_pos_to_vol(50), 20)
-        self.assertEqual(f(100, self.L.sp_vol_cap(0)), 35)                  # the slider's full travel: 35%
+        self.assertEqual(f(100, self.L.sp_vol_cap(0)), 45)                  # the slider's full travel: 45%
+        self.assertEqual(f(100, self.L.sp_vol_cap(60)), 60)                 # a room of its own: 60%
 
     def test_above_the_cap_is_shown_not_changed(self):
         m = (FW / "music.c").read_text()
-        self.assertIn("music_vol_to_pos_cap(v, VOL_CAP) / 100);   // full past the cap", m)
+        self.assertIn("music_vol_to_pos_cap(v, slider_cap(s)) / 100);   // full past the cap", m)
         self.assertIn("snprintf(b, sizeof(b), \"%d%%\", v);", m)            # the real %
-        self.assertIn("if (v_begin > VOL_CAP && pos >= 100) v = v_now = v_begin;", m)
+        self.assertIn("if (v_begin > slider_cap(s) && pos >= 100) v = v_now = v_begin;", m)
         self.assertIn("if (v != v_begin && now_ms() - sent_at > 300) {", m)
         self.assertIn("if (v_now != v_begin) send_volume(", m)              # a touch sends nothing

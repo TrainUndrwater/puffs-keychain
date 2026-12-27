@@ -4,6 +4,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include "sdkconfig.h"
 
 typedef enum { LIVE_OFF, LIVE_CONNECTING, LIVE_LISTENING, LIVE_LOOKING, LIVE_ENDED } live_state_t;
@@ -12,12 +13,21 @@ bool live_start(const char *voice, const char *from, const char *about);   // fr
 //   // "marin", "gleam" or "meridian"; false if a call is on, Silent is on or memory is short
 #if CONFIG_PUFFS_LIVE_VOICE
 void live_stop(void);                 // hangs up; returns at once
+void live_stop_by(const char *who);   // the same, saying what hung up ("the stop square") in the log
+bool live_finish(void);               // Stop meaning "I'm done": the mic quiet, what's kept still sent; false: not in a call or already
+bool live_finishing(void);
+int live_unsent_ms(void);             // kept but not yet sent when live_finish came (-1: it didn't)
 #else
 static inline void live_stop(void) {}
+static inline void live_stop_by(const char *who) { (void)who; }
+static inline bool live_finish(void) { return false; }
+static inline bool live_finishing(void) { return false; }
+static inline int live_unsent_ms(void) { return -1; }
 #endif
 live_state_t live_state(void);
 #if CONFIG_PUFFS_LIVE_VOICE
 bool live_busy(void);                 // from the start until everything it used is given back
+void live_draw_landed(const char *subject, bool ok);   // a drawing landed (or failed for good): in a call, GPT is told (no reply asked)
 bool live_solo(void);                 // this call was started by Puffs itself: the Mac was off (live_kit.h)
 // A POST to OpenAI with the kept key, the calls' own client (TLS checked against the bundle, never redirected, the
 // header line zeroed at once): a drawing uses it too (draw.c). An esp_http_client_handle_t, or NULL
@@ -27,14 +37,21 @@ void live_show_card(const char *json);   // any task, in a call: a weather card 
 void live_show_text(const char *md);     // any task, in a call: a list for Messages (show_text; live_text hands it on)
 #else
 static inline bool live_busy(void) { return false; }
+static inline void live_draw_landed(const char *subject, bool ok) { (void)subject; (void)ok; }
 static inline bool live_solo(void) { return false; }
 #endif
 void live_why(char *out, size_t n);   // after LIVE_ENDED: why, in words for the screen ("" if you hung up)
+bool live_again_play(const int16_t *pcm, int n, const char *words);   // in a call: a say-again line through its speaker
+bool live_again_playing(void);   // (the pcm is held until this is false)
+void live_again_stop(void);      // your words came after all
+void live_mic_voice(int *voiced_ms, int *quiet_ms, unsigned *utt);   // your utterance now (live_logic live_wave_step)
+void live_word_counts(unsigned *you, unsigned *puffs, unsigned *dropped);   // this call: turns heard, pieces let go (counts)
 bool live_next(char *out, size_t n, bool *you);   // Messages: every piece of the words, in order; false: none waiting
 bool live_hung(void);                             // hung up and the speaker let go: Messages can end the call now
 bool live_puffs_level(float *db);                  // Puffs is speaking: how loud (dBFS)
 bool live_speaking(void);                          // Puffs is heard now, or was a moment ago
 char *live_card(void);
+char *live_saved(void);                            // a Tell Puffs note kept: its one line, once (free it)
 char *live_text(void);    // a list from this call (Markdown, show_text), or NULL; the caller frees it
 char *live_draft(void);   // an email draft from this call (To / Subject / body), or NULL; the caller frees it                            // a weather card (JSON) to show, yours to free; NULL: none. Once each
 bool live_added(void);                             // the Mac saved something: once each

@@ -90,7 +90,7 @@ class Finger(unittest.TestCase):
         self.assertNotIn("nav_music_sheet", vol)
         self.assertIn("music_vol_drag(v_start, dx, lv_obj_get_width(s->pill))", vol)  # from where it was
         self.assertIn("v_now = pill_now(s);", d)                                       # from where it was, on the curve
-        self.assertIn("v_start = music_vol_to_pos_cap(v_now, VOL_CAP);", d)
+        self.assertIn("v_start = music_vol_to_pos_cap(v_now, slider_cap(s));", d)
 
     def test_a_tap_on_the_volume_row_opens_the_panel(self):
         d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
@@ -177,7 +177,9 @@ class Text(unittest.TestCase):
     the Apple Music tag. Every label in Music is one line that scrolls round, or fixed text."""
     def test_no_label_wraps(self):
         self.assertNotIn("LV_LABEL_LONG_WRAP", MUSIC)
-        self.assertNotIn("LV_LABEL_LONG_DOT", MUSIC)   # DOT still wraps when the height is free
+        # DOT wraps when the height is free: only the room chip has it, held to one line
+        self.assertEqual(MUSIC.count("LV_LABEL_LONG_DOT"), 1)
+        self.assertIn("lv_obj_set_height(s_chip_l, lv_font_get_line_height(&inter_semibold_17));", MUSIC)
 
     def test_changing_text_is_one_line(self):
         # every label whose text comes from the bridge goes through one_line (or scrolls itself)
@@ -191,7 +193,7 @@ class Text(unittest.TestCase):
         self.assertIn("ui_card_set_sub(c, line);", rec)
         spk = body(MUSIC, "static void spk_fill(void)")
         self.assertIn("ui_card_set_main(row, m->name);", spk)
-        self.assertIn("LV_LABEL_LONG_SCROLL_CIRCULAR", body(MUSIC, "static void build_now(lv_obj_t *pg)"))   # the chip
+        self.assertIn("LV_LABEL_LONG_DOT", body(MUSIC, "static void build_now(lv_obj_t *pg)"))   # the chip: cut, "+ N" whole
         self.assertIn("LV_LABEL_LONG_SCROLL_CIRCULAR", body(MUSIC, "static lv_obj_t *one_line(lv_obj_t *l, int w)"))
 
     def test_recent_on_the_card_library(self):
@@ -221,16 +223,16 @@ class Pictures(unittest.TestCase):
         # 11 Dec: the playing track's picture failed, was asked for every pass, and the
         # Recent pictures were never asked for
         w = body(MUSIC, "static void worker(void *arg)")
-        self.assertIn('if (!fetch_pic(want, "176", ART_N, false)) {', w)
+        self.assertIn('if (!fetch_pic(want, "140", ART_N, false)) {', w)
         self.assertIn("t >= s_art_retry", w)
         self.assertIn("if (!*want || have || t < s_thumb_retry[i]) continue;", w)
 
     def test_sizes_match_the_bridge(self):
         sonos = (ROOT / "companion/puffs_sonos.py").read_text()
         sizes = dict(re.findall(r'"(\w+)": \((\d+), \d+, [\d.]+\)', sonos))
-        self.assertEqual(sizes["176"], "176")   # Now playing, proposed-17
+        self.assertEqual(sizes["140"], "140")   # Now playing, under the volume ring
         self.assertEqual(sizes["92"], "92")
-        self.assertIn("#define ART_N   176", MUSIC)
+        self.assertIn("#define ART_N   140", MUSIC)
         self.assertIn("#define THUMB_N 92", MUSIC)
         self.assertIn('fetch_pic(want, "92", THUMB_N, false)', MUSIC)
         self.assertIn("#define CARD_N  92", MUSIC)   # the chat card's cover (16 Dec)
@@ -1090,6 +1092,7 @@ static lv_obj_t pill, fill, pct, pct_d;
 static slider_t s = { &pill, &fill, &pct, &pct_d, false, "", 0 };
 int music_vol_to_pos_cap(int vol, int cap);
 #define VOL_CAP 25
+static int slider_cap(const slider_t *x) { (void)x; return VOL_CAP; }   // a speaker's own limit, or the group's
 void make(int w, bool always) { pill.w = w; fill.w = 0; pill.outline = 0; s.pct_always = always; pct.hidden = pct_d.hidden = !always; }
 int fill_w(void) { return fill.w; }
 int ring(void) { return pill.outline; }
@@ -1147,6 +1150,12 @@ const char *pct_d_text(void) { return pct_d.text; }
         self.assertFalse(L.pct_shown()); self.assertEqual(L.ring(), 0)
         L.make(346, True); L.held(0)
         self.assertTrue(L.pct_shown())                                           # Controls: always inside
+        L.make(280, True); L.show(15)                                            # a Volume panel row: always
+        self.assertTrue(L.pct_shown()); self.assertEqual(L.pct_text(), b"15%")
+        L.show(10)                                                               # follows the drag
+        self.assertEqual(L.pct_text(), b"10%")
+        L.held(1); L.held(0)
+        self.assertTrue(L.pct_shown()); self.assertEqual(L.ring(), 0)
         d = self.SRC[self.SRC.index("static void drag_tick(lv_timer_t *t)"):]
         self.assertIn("pill_held(s, true);", d[:d.index("if (vp_open()) {\n                if (g == MG_CLOSE)")])  # only once it's a volume drag
         self.assertIn("pill_held(sl == -1 ? &s_vsl : &s_sl[sl], false);", d)
@@ -1162,8 +1171,8 @@ const char *pct_d_text(void) { return pct_d.text; }
         self.assertIn("if (hit(s_sl[i].pill, p, 0)) { sl = i; break; }", d)
 
     def test_layout(self):
-        self.assertIn("pill_make(s, s_vp_list, VP_COL_W, 66, 56, true, &inter_semibold_24, name, false);", self.SRC)
-        self.assertIn("pill_make(s, s_vp_list, VP_COL_W, 56, 56, false, &inter_semibold_22, name, false);", self.SRC)
+        self.assertIn("pill_make(s, s_vp_list, VP_COL_W, 66, 56, true, &inter_semibold_24, name, true);", self.SRC)
+        self.assertIn("pill_make(s, s_vp_list, VP_COL_W, 56, 56, false, &inter_semibold_22, name, true);", self.SRC)
         self.assertIn('"ROOMS"', self.SRC)
         self.assertIn("lv_obj_set_style_pad_row(s_vp_list, 12, 0);", self.SRC)
         self.assertIn("vp_master_follow();", self.SRC)                         # "All speakers" moves along
@@ -1207,7 +1216,7 @@ class CoverFallback(unittest.TestCase):
 
     def test_wired_in_once(self):
         w = self.SRC[self.SRC.index("static void worker(void *arg)"):]
-        self.assertIn('if (!fetch_pic(want, "176", ART_N, false)) {', w)
+        self.assertIn('if (!fetch_pic(want, "140", ART_N, false)) {', w)
         self.assertNotIn("fetch_pic_scaled", self.SRC)   # 20 Dec: no 97 KB second try on a link too slow for 62
 
 
@@ -1341,9 +1350,9 @@ class VolumeCurve(unittest.TestCase):
 
     def test_wired_in(self):
         m = (FW / "music.c").read_text()
-        self.assertIn("int v = v_now = music_pos_to_vol_cap(pos, VOL_CAP);", m)   # the curve, scaled to the cap (15 Dec)
-        self.assertIn("v_start = music_vol_to_pos_cap(v_now, VOL_CAP);", m)
-        self.assertIn("lv_obj_set_width(s->fill, lv_obj_get_style_width(s->pill, 0) * music_vol_to_pos_cap(v, VOL_CAP) / 100);", m)
+        self.assertIn("int v = v_now = music_pos_to_vol_cap(pos, slider_cap(s));", m)   # the curve, scaled to its limit
+        self.assertIn("v_start = music_vol_to_pos_cap(v_now, slider_cap(s));", m)
+        self.assertIn("lv_obj_set_width(s->fill, lv_obj_get_style_width(s->pill, 0) * music_vol_to_pos_cap(v, slider_cap(s)) / 100);", m)
         self.assertNotIn("audio_volume_floor", m)  # the keychain's 10% floor is not applied to Sonos
 
 
@@ -1663,7 +1672,7 @@ int link(const char *didl, char *out) { static char t[96], a[64], b[64], rel[SP_
 
     def test_now_playing_before_recent_covers(self):
         w = self.SRC[self.SRC.index("static void worker(void *arg)"):]
-        self.assertLess(w.index('fetch_pic(want, "176", ART_N, false)'), w.index('fetch_pic(want, "92", THUMB_N, false)'))
+        self.assertLess(w.index('fetch_pic(want, "140", ART_N, false)'), w.index('fetch_pic(want, "92", THUMB_N, false)'))
 
 
 class FollowFingerKeepsSwipes(unittest.TestCase):
@@ -1786,3 +1795,65 @@ class RecentTapFeelsInstant(unittest.TestCase):
     def test_speaker_gets_time_to_add_a_list(self):
         self.assertIn("#define QUEUE_ADD_MS 10000", self.SD)
         self.assertIn('soap(c->ip, &AVT, "AddURIToQueue", s_args, QUEUE_ADD_MS)', self.SD)
+
+
+class VolumeRingLogic(unittest.TestCase):
+    """The volume ring around the glass, the room picker's lines and the side buttons' step (music_logic.c)."""
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        so = Path(cls.tmp.name) / "ring.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "music_logic.c")], check=True)
+        L = cls.L = ctypes.CDLL(str(so))
+        L.music_ring_hit.restype = ctypes.c_bool
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_sweep_and_hit(self):
+        L = self.L
+        self.assertEqual(L.music_ring_sweep(233 - 218, 233), 450)    # 9 o'clock: an eighth along (135 -> 180)
+        self.assertEqual(L.music_ring_sweep(233, 233 - 218), 1350)   # 12 o'clock: halfway
+        self.assertEqual(L.music_ring_sweep(233 + 218, 233), 2250)   # 3 o'clock
+        self.assertTrue(L.music_ring_hit(233, 20))                   # top of the ring
+        self.assertTrue(L.music_ring_hit(20, 233))
+        self.assertFalse(L.music_ring_hit(233, 445))                 # the gap at the bottom: the page dots
+        self.assertFalse(L.music_ring_hit(233, 158))                 # the cover
+        self.assertFalse(L.music_ring_hit(147, 368))                 # previous
+        self.assertFalse(L.music_ring_hit(319, 368))                 # next
+
+    def test_along_is_volume_across_is_a_swipe(self):
+        L = self.L
+        MG_WAIT, MG_IGNORE, MG_RING = 0, 5, 6
+        self.assertEqual(L.music_ring_gesture(233, 20, 3, 2), MG_WAIT)      # not moved enough yet
+        self.assertEqual(L.music_ring_gesture(233, 20, 20, 2), MG_RING)     # top, sideways: along the ring
+        self.assertEqual(L.music_ring_gesture(233, 20, 2, 30), MG_IGNORE)   # top, down: the pull down
+        self.assertEqual(L.music_ring_gesture(20, 233, 30, 3), MG_IGNORE)   # left side, sideways: the page
+        self.assertEqual(L.music_ring_gesture(20, 233, 2, 30), MG_RING)     # left side, down: along the ring
+
+    def test_travel(self):
+        L = self.L
+        self.assertEqual(L.music_ring_dsweep(3590, 10), 20)                 # the short way round
+        self.assertEqual(L.music_ring_dsweep(10, 3590), -20)
+        self.assertEqual(L.music_ring_move(50, 1350), 100)                  # half the ring: half the travel
+        self.assertEqual(L.music_ring_move(50, 4000), 100)                  # stops at the limit
+        self.assertEqual(L.music_ring_move(10, -2700), 0)
+        x, y = ctypes.c_int(), ctypes.c_int()
+        self.assertEqual(L.music_ring_point(50, ctypes.byref(x), ctypes.byref(y)), 270)   # half: the top
+        self.assertEqual((x.value, y.value), (233, 15))
+        self.assertEqual(L.music_ring_point(0, ctypes.byref(x), ctypes.byref(y)), 135)
+        self.assertEqual(L.music_ring_point(100, ctypes.byref(x), ctypes.byref(y)), 45)
+
+    def test_button_steps(self):
+        b = self.L.music_btn_vol
+        self.assertEqual([b(30, 1, 45), b(44, 1, 45), b(45, 1, 45), b(58, 1, 45)], [32, 45, 45, 58])   # above: left alone
+        self.assertEqual([b(30, -1, 45), b(1, -1, 45), b(58, -1, 45)], [28, 0, 56])
+        self.assertEqual(b(58, 1, 60), 60)                                   # a room of its own
+
+    def test_picker_lines(self):
+        m, s = ctypes.create_string_buffer(64), ctypes.create_string_buffer(48)
+        self.L.music_pick_lines(b"Den", 6, True, 45, m, 64, s, 48)
+        self.assertEqual((m.value.decode(), s.value.decode()), ("Den + 5", "Playing \u00b7 up to 45%"))
+        self.L.music_pick_lines(b"Attic", 1, False, 60, m, 64, s, 48)
+        self.assertEqual((m.value.decode(), s.value.decode()), ("Attic", "Idle \u00b7 up to 60%"))

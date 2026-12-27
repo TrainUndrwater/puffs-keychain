@@ -116,16 +116,30 @@ void live_ring_get(live_ring_t *q, int16_t *out, size_t n)
 live_turn_t live_turn(live_turns_t *s, bool you, int64_t now)
 {
     if (!you) {
-        if (s->who != 2) s->puffs_at = now;
+        if (s->who != 2) { s->puffs_at = now; s->puffs_words = 0; s->mid = false; }
         s->who = 2;
         return LIVE_TURN_MORE;
     }
     if (s->who == 2 && now - s->puffs_at < LIVE_LATE_MS) return LIVE_TURN_MORE;
+    if (s->who == 2 && s->puffs_words > 0 && s->puffs_words < LIVE_SHORT_WORDS && now - s->puffs_at < LIVE_SHORT_MS) {
+        s->who = 1;                    // your sentence goes on in its row; Puffs' next words go on in its own
+        s->you_at = now;
+        return LIVE_TURN_MORE;
+    }
     bool fresh = s->who == 2, next = s->who == 1 && s->sent && now - s->you_at > LIVE_JOIN_MS;
     s->who = 1;
     s->you_at = now;
     if (fresh || next) s->sent = false;
     return fresh ? LIVE_TURN_NEW : next ? LIVE_TURN_NEXT : LIVE_TURN_MORE;
+}
+
+void live_turn_said(live_turns_t *s, const char *bit)
+{
+    for (; bit && *bit; bit++) {
+        bool sp = *bit == ' ' || *bit == '\n' || *bit == '\t';
+        if (!sp && !s->mid) s->puffs_words++;
+        s->mid = !sp;
+    }
 }
 
 bool live_pause(live_turns_t *s, int64_t now)
@@ -186,4 +200,36 @@ bool live_hush_drop(live_hush_t *h, bool loud, int64_t now)
     if (now - h->loud_at >= (h->voice >= LIVE_HUSH_VOICE ? LIVE_HUSH_YOU_MS : LIVE_HUSH_MS)) { h->on = false; return false; }
     h->loud_at = now;
     return true;
+}
+
+live_wave_act_t live_wave_step(live_wave_t *w, long long now, bool turn_words, int voiced_ms, int quiet_ms, unsigned utt)
+{
+    if (turn_words) { w->st = 0; w->utt = utt; return LW_NONE; }   // its words are in: the row is text (no fold)
+    if (utt && utt != w->utt && voiced_ms >= LIVE_WAVE_VOICED_MS && quiet_ms >= LIVE_WAVE_QUIET_MS) {
+        w->utt = utt;            // once per utterance; a waiting or missed row is the same bubble again
+        w->st = 1;
+        w->at = now;
+        return LW_SHOW;
+    }
+    if (w->st == 1 && now - w->at >= LIVE_WAVE_MISSED_MS) { w->st = 2; return LW_MISSED; }
+    return LW_NONE;
+}
+
+bool live_repeat_due(bool puffs_replying, bool answered, bool tool_pending, bool asked_since_words)
+{
+    return !puffs_replying && !answered && !tool_pending && !asked_since_words;
+}
+
+bool live_stop_sends(bool speaking, bool sending, unsigned utt, unsigned you_turns, unsigned puffs_turns)
+{
+    return !speaking && !sending && (utt > puffs_turns || you_turns > puffs_turns);
+}
+bool live_stop_waits(bool sending, bool looking) { return !sending && looking; }
+bool live_send_over(long long since_first_stop_ms) { return since_first_stop_ms >= LIVE_SEND_LOOK_MS; }
+// started: Puffs has spoken since Stop ("no answer 10 s after Stop" hung up mid-answer)
+bool live_send_done(long long since_ms, unsigned puffs_at_stop, unsigned puffs_now, bool speaking, long long quiet_ms, bool started)
+{
+    if (!started && puffs_now <= puffs_at_stop) return since_ms >= LIVE_SEND_MAX_MS;   // waiting for it to start
+    if (since_ms >= LIVE_SEND_TALK_MS) return true;
+    return !speaking && puffs_now > puffs_at_stop && quiet_ms >= LIVE_SEND_QUIET_MS;
 }

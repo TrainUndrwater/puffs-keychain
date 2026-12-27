@@ -5,6 +5,16 @@
 #include <stdint.h>
 
 #define CAM_ALERT_MS      30000   // on screen this long, then it slides into the alert stack
+// ...once its clip has played through once
+// A download that stopped (no new frame in CAM_ALERT_STALL_MS) still goes at 30 s; never past
+// CAM_ALERT_HARD_MS. One you opened stays until you close it; a swipe or tap closes it at once (cam_alert.c)
+#define CAM_ALERT_HARD_MS  60000
+#define CAM_ALERT_STALL_MS 5000
+static inline bool cam_alert_close_due(long long on_ms, bool passed_once, long long since_frame_ms)
+{
+    if (on_ms < CAM_ALERT_MS) return false;
+    return passed_once || on_ms >= CAM_ALERT_HARD_MS || since_frame_ms >= CAM_ALERT_STALL_MS;
+}
 #define CAM_WORDS_Y (-64)         // the words pill's bottom, from the screen's bottom: its corners clear the round edge (was -44)
 #define CAM_STILL_WAIT_MS 30000   // a live alert waits this long for its picture before it's only the card (19 Dec)
 #define CAM_ALERT_WAIT_MS 5000    // a picture that can't be shown by then becomes only the card
@@ -14,10 +24,24 @@
 // CAMPLAY_FLOOR stays free after it and one block holds a buffer; short of that, the 352 px pair
 // (clips saved before 19 Dec still play; a 464 px clip then keeps its still), or nothing.
 #define CAMPLAY_FLOOR (300 * 1024)   // as PAL_SWITCH_FLOOR and BANDS_FLOOR
+// A clip's room is judged once the pal behind the player has let its frames go
+// : wait for that, at most CAMPLAY_PAL_WAIT_MS
+#define CAMPLAY_PAL_WAIT_MS 1000
+static inline bool camplay_pal_ready(bool player_mode, bool pal_active, bool pal_released, long long since_ms)
+{
+    return !player_mode || !pal_active || pal_released || since_ms >= CAMPLAY_PAL_WAIT_MS;
+}
 static inline bool camplay_fits(size_t free_now, size_t largest, int side, int bufs)
 {
     size_t one = (size_t)side * side * 2 + 16;
     return largest >= one && free_now >= one * bufs + CAMPLAY_FLOOR;
+}
+// How many buffers a clip gets; one_ok
+// (a Gallery drawing open at 352 px): one, if two don't fit, rather than none. 0: no room
+static inline int camplay_bufs(size_t free_now, size_t largest, int side, int bufs, bool one_ok)
+{
+    if (camplay_fits(free_now, largest, side, bufs)) return bufs;
+    return one_ok && bufs > 1 && camplay_fits(free_now, largest, side, 1) ? 1 : 0;
 }
 
 // The CAM_STILL_PX still enlarged to CAM_ALERT_PX (bilinear). It reads ahead of where it writes, so the still may sit

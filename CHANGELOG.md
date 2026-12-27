@@ -2,6 +2,23 @@
 
 Each GitHub release in plain words, newest first. The test build on the keychain is always ahead of this list; see the branch diagram for what's coming next.
 
+## 26 Dec 2026 (v2026.12.26): voice notes, Tell Puffs, Sonos rooms and volume, steadier calls and memory
+
+- **Voice notes:** a new Notes app in the drawer records an idea, a list or a whole meeting, or say "take a note" in a call. The recording stays on Puffs' card until your Mac has it; if the Mac is asleep, Puffs tells it a note is waiting as soon as it answers again. The Mac turns it into text, writes a title, summary and to-dos, and sends the page back to Puffs, where you can tick the to-dos off (they're ticked on the Mac too). Ask about your notes in chat any time. A long meeting dims the screen to a big clock, and a touch lights it again.
+- **Tell Puffs:** Stop during an answer now sends what you said instead of hanging up, and the answer finishes. "Sending..." goes away as soon as the answer starts. When you tell Puffs about a camera alert, the whole of what you said is kept in the alert's note, even if you press Stop while it is still looking, and Puffs says which alert it saved it to.
+- **Sonos rooms:** tap the room name on Now playing to choose which room or group Puffs controls.
+- **Sonos volume:** a ring around the edge of Now playing is the volume; drag along it to change it. A tap or a pull down never changes it. In Music, the side buttons step the volume, and they talk and rest again as soon as Music closes. The Volume panel shows every speaker's own level.
+- **Sonos limits:** every room stops at 45%, and any room can be given its own limit, up to 60%, in the Mac's settings. In a group, each speaker keeps its own limit, and a speaker someone set higher in the Sonos app is never turned down by Puffs going louder.
+- **Calls:** when no words came through, Puffs asks you to say it again in the voice's own words. A drawing asked for as a call ends is still drawn, never twice, and the next call knows about it. The talk carried in from before is context only, never a new request.
+- **Drawings:** the waiting bubble shows in Messages from the start, the picture lands once, and an animated drawing plays in the Gallery when opened.
+- **Cameras:** any motion can now make an alert (deliveries only is still a switch). A burst from one camera is one alert, motion alerts are capped at 10 an hour, and Today lists what "deliveries only" held back. A clip closes only after it has played through.
+- **Find any music:** experimental and off by default.
+- **Memory:** big picture buffers are handed between faces, clips and drawings instead of freed and made again, so a face, a clip and a full-screen drawing fit together more often. A new face opens before the old one goes, so home is never blank.
+- **Vibration:** a buzz that runs past its length is now cut off, and the log records why.
+- **Swipe down:** a swipe that starts at the top of the screen closes the drawer or any app however far its list is scrolled. On the list itself it still scrolls first.
+- **Fixed:** a freeze when the memory card was slow while a clip played; a crash when picking a face; screenshots that could restart Puffs.
+- **On the Mac:** the menu bar app keeps the Mac awake while the bridge restarts and brings a stopped bridge back in about 2 seconds.
+
 ## 23 Dec 2026: drawings that move, Faces, smoother Gallery
 
 - **Drawings that move:** ask Puffs to draw something moving (dancing, waving, animated) and it makes a short looping animation. It takes about a minute and a half to prepare. It plays in Messages, full screen and in the Gallery, where it carries a play badge. Claude, GPT and live calls all know Puffs can do this, and offer to draw a still picture again, moving.

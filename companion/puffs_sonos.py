@@ -394,6 +394,26 @@ def sips_jpeg(px: list, n: int) -> bytes:
         return b.read_bytes()
 
 
+def vol_plan(cur: list[int], caps: list[int], target: int) -> list[int]:
+    """Each speaker's new volume for a group's volume of target (firmware sp_vol_plan). Sonos reports a
+    group's volume as about its speakers' average: they move by the same amount, each stopping at its own
+    limit, and what one couldn't take goes to the others. Louder never touches one already at or above its
+    limit (the Sonos app may have set it there); quieter goes down from wherever it is, to 0 at least."""
+    n = len(cur)
+    new, want = list(cur), target * n
+    up = want > sum(cur)
+    for _ in range(n + 1):   # each pass ends it, or fills one speaker up (or down) for good
+        diff = want - sum(new)
+        movable = [i for i in range(n) if ((cur[i] < caps[i] and new[i] < caps[i]) if up else new[i] > 0)]
+        if not diff or (diff > 0) != up or not movable:
+            break
+        each, extra = divmod(abs(diff), len(movable))
+        for j, i in enumerate(movable):
+            step = each + (1 if j < extra else 0)
+            new[i] = min(caps[i], new[i] + step) if up else max(0, new[i] - step)
+    return new
+
+
 def art_with_margin(size: int) -> int:
     """Covers with a thin white frame baked in looked odd under the rounded corners (owner, 11 Dec
     1:11): every picture is made this much larger and its outer ~2% (at least 4 px) cropped off."""
@@ -412,9 +432,12 @@ ART_JPEG_Q = 80      # 176 px: ~14 KB instead of 62; 92 px: ~6 instead of 17 (24
 ART_RETRY = 60.0     # a picture that failed isn't asked for again for a minute
 ART_SIZES = {"220": (220, 0, 1.0), "176": (176, 0, 1.0), "140": (140, 0, 1.0), "92": (92, 0, 1.0), "80": (80, 0, 1.0), "64": (64, 0, 1.0), "bg": (156, 8, 0.42)}   # bg: blurred (shrunk to 8, then BG_BLUR), dimmed, made screen-sized on the keychain
 # Sonos volume is capped from the keychain and the bridge (owner, 15 Dec: "cap the volume at 25%",
-# after a guest turned it all the way up). Every volume sent goes through vol_clamp right before
-# the speaker call. The local config's sonos_volume_max can lower it, never raise it.
-SONOS_VOL_MAX = 35   # raised to 35 (owner, 22 Dec 6:45 PM: "sonos max ... 35%"); a speaker already above it is left alone
+# after a guest turned it all the way up). Every volume sent goes through room_cap right before the
+# speaker call. Each room has its own limit: the config's sonos_volume_max for every room (else SONOS_VOL_MAX), and
+# sonos_volume_max_rooms {"<room>": n} for a room of its own; none past SONOS_VOL_CEIL. A speaker
+# already above its limit (the Sonos app) is left alone.
+SONOS_VOL_MAX = 45    # every room's
+SONOS_VOL_CEIL = 60   # no room past this, whatever the config says
 QUEUE_ADD_TIMEOUT = 10.0   # s: AddURIToQueue, a streaming list (see _avt)
 ART_IDS_KEPT = 300   # picture ids remembered across bridge restarts (the chat's saved cards)
 BG_BLUR = 7   # box radius, 3 passes, at 156 px (owner, 11 Dec 12:33: "more blurry")
@@ -702,16 +725,51 @@ class Sonos:
                 self._save()
         return k
 
-    def vol_max(self) -> int:
-        """The cap: SONOS_VOL_MAX, or the config's sonos_volume_max when that's lower (never higher)."""
+    @staticmethod
+    def _limit(v, default: int) -> int:
         try:
-            want = int(self.cfg.get("sonos_volume_max", SONOS_VOL_MAX))
+            return max(1, min(SONOS_VOL_CEIL, int(v)))
         except (TypeError, ValueError):
-            want = SONOS_VOL_MAX
-        return max(1, min(SONOS_VOL_MAX, want))
+            return default
 
-    def vol_clamp(self, v) -> int:
-        return max(0, min(self.vol_max(), int(v)))
+    def vol_default(self) -> int:
+        """Every room's limit: the config's sonos_volume_max, else SONOS_VOL_MAX."""
+        return self._limit(self.cfg.get("sonos_volume_max", SONOS_VOL_MAX), SONOS_VOL_MAX)
+
+    def room_limits(self) -> dict:
+        """The rooms with a limit of their own (config sonos_volume_max_rooms), by name as configured."""
+        rooms = self.cfg.get("sonos_volume_max_rooms")
+        if not isinstance(rooms, dict):
+            return {}
+        out = {}
+        for name, v in rooms.items():
+            if isinstance(name, str) and name.strip() and isinstance(v, (int, float, str)) and str(v).strip().isdigit() and int(v) > 0:
+                out[name.strip()] = self._limit(v, 0)
+        return out
+
+    def room_cap(self, name: str) -> int:
+        """One room's limit."""
+        want = (name or "").strip().lower()
+        for k, v in self.room_limits().items():
+            if k.lower() == want:
+                return v
+        return self.vol_default()
+
+    def vol_max(self, z: dict | None = None) -> int:
+        """A room's group's limit: its loudest-allowed speaker's (the group's slider travel). No room:
+        the one the keychain controls."""
+        z = z or self.room()
+        if not z:
+            return self.vol_default()
+        return max([self.room_cap(n) for n in self.group_names(z)] or [self.room_cap(z["name"])])
+
+    def limits_line(self) -> str:
+        """Every room's limit for Puffs, which keeps it for when the Mac is off: "45;Den=60"."""
+        return ";".join([str(self.vol_default())] + [f"{k}={v}" for k, v in self.room_limits().items()
+                                                       if ";" not in k and "=" not in k])
+
+    def vol_clamp(self, v, name: str = "") -> int:
+        return max(0, min(self.room_cap(name), int(v)))
 
     def volume(self, z: dict) -> int:
         try:
@@ -756,7 +814,7 @@ class Sonos:
                                   [("InstanceID", 0), ("Channel", "Master")]).get("CurrentVolume") or 0)
             except SonosError:
                 v = 0
-            out.append({"name": m["name"], "volume": v})
+            out.append({"name": m["name"], "volume": v, "max": self.room_cap(m["name"])})
         return out
 
     def speaker_volume(self, name: str, v: int) -> int:
@@ -764,7 +822,7 @@ class Sonos:
         m = self.zone(name)
         if not m:
             raise SonosError(f"no room called {name}")
-        v = self.vol_clamp(v)   # the cap, right before the speaker call
+        v = self.vol_clamp(v, m["name"])   # that speaker's own limit, right before the speaker call
         self.soap(m["ip"], "RenderingControl", "SetVolume", [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", v)])
         return v
 
@@ -1152,14 +1210,24 @@ class Sonos:
         return now
 
     def set_volume(self, z: dict, v: int):
-        v = self.vol_clamp(v)   # the cap, right before the speaker call (the group's too)
+        """The group's volume (or one room's). A group: each speaker by its own SetVolume, moved as the
+        group moves and stopped at its own limit (SetGroupVolume scales every member, so one could pass
+        its limit)."""
         c = self.coordinator(z)
         if len(self.group_names(z)) > 1:
-            self.soap(c["ip"], "GroupRenderingControl", "SnapshotGroupVolume", [("InstanceID", 0)])
-            self.soap(c["ip"], "GroupRenderingControl", "SetGroupVolume", [("InstanceID", 0), ("DesiredVolume", v)])
-        else:
-            self.soap(z["ip"], "RenderingControl", "SetVolume",
-                      [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", v)])
+            v = max(0, min(self.vol_max(z), int(v)))
+            ms = [m for m in self.zones if m["coord"] == z["coord"]]
+            had = [int(self.soap(m["ip"], "RenderingControl", "GetVolume",
+                                 [("InstanceID", 0), ("Channel", "Master")]).get("CurrentVolume") or 0) for m in ms]
+            new = vol_plan(had, [self.room_cap(m["name"]) for m in ms], v)
+            for m, a, b in zip(ms, had, new):
+                if a != b:
+                    self.soap(m["ip"], "RenderingControl", "SetVolume",
+                              [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", b)])
+            return v
+        v = self.vol_clamp(v, z["name"])   # the room's limit, right before the speaker call
+        self.soap(z["ip"], "RenderingControl", "SetVolume",
+                  [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", v)])
         return v
 
     def set_mode(self, z: dict, shuffle: bool | None = None, repeat: str | None = None):
@@ -1206,7 +1274,7 @@ class Sonos:
             self.set_volume(z, int(value))
         elif a in ("volup", "volume_up", "louder"):
             cur = self.volume(z)
-            if cur < self.vol_max():   # louder stops at the cap; above it (the Sonos app) it's left alone
+            if cur < self.vol_max(z):   # louder stops at the limit; above it (the Sonos app) it's left alone
                 self.set_volume(z, cur + int(value or 6))
         elif a in ("voldown", "volume_down", "quieter"):
             self.set_volume(z, self.volume(z) - int(value or 6))
@@ -1456,7 +1524,7 @@ class Sonos:
     def summary(self) -> dict:
         now = self.now_playing()
         return {"now": now, "rooms": self.rooms(), "everywhere": self.everywhere(), "any_playing": self.any_playing(),
-                "volume_max": self.vol_max()}
+                "volume_max": self.vol_max(), "volume_limits": self.limits_line()}
 
     def art_for_url(self, url: str) -> str:
         """The keychain talking to the speakers itself sends their picture link. Only a link

@@ -31,7 +31,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 ROOT = Path(os.environ.get("PUFFS_INSTALL_ROOT", "~/Library/Application Support/Puffs")).expanduser()
-WHAT = ["companion", "tools/puffs_config.py"]
+WHAT = ["companion", "tools/puffs_config.py", "tools/worktree.sh", "tools/private_backup.py", "tools/check_secrets.py"]   # the last three: daily jobs
 LINKED = [".venv", ".venv-tts", ".venv-voice", ".venv-faces", "calendar/bin", "contacts/bin", "maps/bin"]   # under companion/, never in git
 KEEP = 3
 
@@ -54,6 +54,22 @@ def builds(root: Path = ROOT) -> list[Path]:
                   key=lambda p: p.stat().st_mtime, reverse=True) if d.is_dir() else []
 
 
+def env_home(repo: Path) -> Path:
+    """Where the Python environments live: this checkout's if it has them, else the main repo's. A worktree has none
+   ."""
+    if (repo / "companion" / ".venv").exists():
+        return repo
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", repo=repo))
+    return common.parent if common.name == ".git" else repo
+
+
+def broken_links(build: Path) -> list[str]:
+    bad = [n for n in LINKED if (build / "companion" / n).is_symlink() and not (build / "companion" / n).exists()]
+    if not (build / "companion" / ".venv" / "bin").is_dir():
+        bad.append(".venv (missing)")
+    return bad
+
+
 def _point(root: Path, target: Path) -> None:
     tmp = root / "current.new"
     if tmp.is_symlink() or tmp.exists():
@@ -70,13 +86,15 @@ def install(ref: str = "HEAD", repo: Path = REPO, root: Path = ROOT, say=print) 
         if tmp.exists():
             shutil.rmtree(tmp)
         tmp.mkdir(parents=True)
-        r = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", sha, *WHAT], capture_output=True)
+        have = [w for w in WHAT if git("ls-tree", "--name-only", sha, "--", w, repo=repo)]   # older commits lack some
+        r = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", sha, *have], capture_output=True)
         if r.returncode != 0:
             raise SystemExit(f"git archive: {r.stderr.decode(errors='replace').strip()}")
         with tarfile.open(fileobj=io.BytesIO(r.stdout)) as tar:
             tar.extractall(tmp, filter="data")
+        home = env_home(repo)
         for name in LINKED:
-            src = repo / "companion" / name
+            src = home / "companion" / name
             if src.exists():
                 dst = tmp / "companion" / name
                 dst.parent.mkdir(parents=True, exist_ok=True)
@@ -87,6 +105,9 @@ def install(ref: str = "HEAD", repo: Path = REPO, root: Path = ROOT, say=print) 
                 os.symlink(src, dst)
         (tmp / "BUILD").write_text(f"{sha} {git('log', '-1', '--format=%cd %s', '--date=format:%d %b %H:%M', sha, repo=repo)[:120]}\n")
         os.replace(tmp, target)
+    bad = broken_links(target)
+    if bad:   # never switch the bridge to a build that can't start; what runs now stays
+        raise SystemExit(f"not installed: {', '.join(bad)} in {target.name} lead nowhere; run this from ~/puffs-keychain")
     os.utime(target)   # newest = the one just made live
     _point(root, target)
     for old in builds(root)[KEEP:]:

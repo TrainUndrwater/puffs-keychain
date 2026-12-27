@@ -213,7 +213,7 @@ class SeenAtOnce(unittest.TestCase):
         # a drawing never waits for a turn (22 Dec 1:29 PM): in a call Puffs' turn ends first (drawing_turn_end)
         self.assertIn("if (drawing) drawing_turn_end();\n    else if (s_turn != TURN_NONE || (s_live && s_live_shown < s_live_len)) { bsp_display_unlock(); return false; }", cm)
         self.assertIn("s_turn = TURN_NONE;", body(n, "static void drawing_turn_end(void)"))
-        self.assertIn("if (focus || !sheet_open(SHEET_CHAT)) scroll_newest();", cm)   # a drawing: as it shows (camcard_show)
+        self.assertIn("if (focus || drawing || !sheet_open(SHEET_CHAT)) scroll_newest();", cm)   # a drawing: in view as it starts
         self.assertIn("return card_make(id, subject, \"\", when, false, true);", body(n, "bool nav_chat_drawing(const char *id, const char *subject, const char *when)"))
 
     def test_full_screen_is_the_picture_alone(self):   # owner, 21 Dec 8:16 PM: no description, no x; tap or swipe up
@@ -315,7 +315,7 @@ class Hooks(unittest.TestCase):
         lv = read("live.c")
         solo = body(lv, "static void run_solo(const char *offer, int64_t began)")
         tools = body(lv, "static bool puffs_tools(cJSON *rs, const char *hint)")
-        self.assertIn("{ DRAW_TOOL_JSON, LT_WEATHER_JSON, LT_MUSIC_JSON, LT_SHOW_TEXT_JSON, LT_SHOW_PLACE_JSON }", tools)
+        self.assertIn("{ DRAW_TOOL_JSON, LT_WEATHER_JSON, LT_MUSIC_JSON, LT_SHOW_TEXT_JSON, LT_SHOW_PLACE_JSON,", tools)
         self.assertLess(solo.index("puffs_tools("), solo.index("body = cJSON_PrintUnformatted(req);"))
         self.assertIn("live_rtc_send(DRAW_TOOL_CONTINUE);", body(lv, "static void carry_on(const char *sid, const char *key, int64_t began, int64_t talk_at, int most_ms, bool carry, const char *end)"))
         ev = body(lv, "static void on_event(const char *json, size_t n)")

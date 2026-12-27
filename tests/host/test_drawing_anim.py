@@ -315,7 +315,7 @@ class Hooks(unittest.TestCase):
 
     def test_screen_test_uses_the_sample_never_openai(self):
         s = read("sync.c")
-        self.assertIn('"watching", "drawtest" }', s)
+        self.assertIn('"watching", "notes", "drawtest" }', s)
         self.assertIn('draw_test_gif("a dancing fox")', s)
         d = read("draw.c")
         self.assertIn("if (test) { o = anim && test_gif() ? DRAW_OK : DRAW_FAIL;", d)

@@ -74,7 +74,7 @@ class LandsInACallWhileWordsStream(unittest.TestCase):
     def test_made_and_shown_in_one_tick(self):
         t = self.TICK
         made = t.index("if (!nav_chat_drawing(id, d.subject, when)) continue;")
-        ph = t.index("nav_chat_drawing_placeholder(id);")   # full screen first: the card in, dark, the same tick
+        ph = t.index("nav_chat_drawing_placeholder(fid);")   # full screen first (every tick: test_drawing_once): the card in, dark, the same tick
         bound = t.index("bool took = had && nav_chat_drawing_bind(id, &m);")   # (no room for full screen: bubble first)
         self.assertLess(made, ph)
         self.assertLess(ph, bound)
@@ -118,7 +118,7 @@ class LandsInACallWhileWordsStream(unittest.TestCase):
         self.assertLess(lf.index("if (!atomic_compare_exchange_strong(&s_pending, &e, 0)) return;"), lf.index("use_log("))
         self.assertIn('use_log("drawing %u: in the chat %d ms after it was drawn%s, %s", (unsigned)seq, ms, how, nav_chat_scroll_why());', lf)
         self.assertIn("if (took) landed(b, \"\");", self.TICK)
-        self.assertIn('landed(d.seq, " (full screen first)");', self.TICK)
+        self.assertIn('landed(fu, " (full screen first)");', self.TICK)
         self.assertNotIn("now_ms() - s_pending_ms) : -1", self.D)
         sn = body(self.N, "static void scroll_newest_ms(int ms)")
         for why in ('"scrolled"', '"not scrolled (Messages not out: at the bottom when it opens)"', '"not scrolled (voice chat moving: at the bottom)"'):
@@ -156,7 +156,7 @@ class RevealsByItself(unittest.TestCase):
         self.assertLess(f.index("cam_alert_make_room(true);"), f.index("full_px(&side);"))
         lad = body(self.D, "static uint16_t *full_px(int *side)")
         self.assertIn("camplay_fits(free_now, largest, CAM_ALERT_PX, 1) ? CAM_ALERT_PX : CAM_STILL_PX", lad)   # 464, else 352
-        self.assertIn("if (!waited) watch_warm_free();", lad)
+        self.assertIn("if (!waited) watch_warm_free_keep();", lad)
         self.assertIn("if (waited >= FULL_WAIT_MS) return NULL;", lad)
         self.assertIn("#define FULL_WAIT_MS 1000", self.D)
         nr = f[f.index("if (!px) {"):]

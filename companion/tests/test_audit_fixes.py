@@ -1,5 +1,5 @@
 """Fixes from the security audit of 18 Dec 2026 (presence and behaviour, kept small for preflash)."""
-import json, os, subprocess, sys, tempfile, textwrap, time, types, unittest
+import json, os, shutil, subprocess, sys, tempfile, textwrap, time, types, unittest
 from pathlib import Path
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
@@ -397,6 +397,22 @@ class InstalledCopy(unittest.TestCase):
         (self.repo / "tools/puffs_config.py").write_text("# cfg\n")
         (self.repo / "firmware/main.c").write_text("// not the bridge\n")
         self.git("add", "-A"); self.git("commit", "-qm", text)
+
+    def test_a_worktree_links_the_main_repos_environments(self):
+        wt = Path(self.t.name) / "wt"
+        self.git("worktree", "add", "-q", str(wt))
+        b = self.pi.install("HEAD", wt, self.root, lambda m: None)
+        self.assertEqual((b / "companion/.venv").resolve(), (self.repo / "companion/.venv").resolve())
+        self.assertEqual(self.pi.broken_links(b), [])
+
+    def test_refuses_a_build_whose_links_lead_nowhere(self):
+        b = self.pi.install("HEAD", self.repo, self.root, lambda m: None)
+        shutil.rmtree(self.repo / "companion/.venv")
+        self.commit("two")
+        with self.assertRaises(SystemExit) as e:
+            self.pi.install("HEAD", self.repo, self.root, lambda m: None)
+        self.assertIn(".venv", str(e.exception))
+        self.assertEqual((self.root / "current").resolve(), b.resolve())   # what ran stays
 
     def test_only_committed_bridge_files_are_installed(self):
         (self.repo / "companion/half_done.py").write_text("import os  # uncommitted")

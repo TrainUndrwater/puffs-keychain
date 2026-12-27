@@ -16,12 +16,17 @@ import json
 import os
 import re
 import threading
+import time
+import uuid
 from pathlib import Path
 
 CALLS_FILE = Path("~/Documents/Puffs/Logs/live-calls.jsonl").expanduser()   # with the rest of Puffs (owner, 20 Dec)
 KEEP_CALLS = 1000
 MOST_TURNS, MOST_CHARS = 12, 600          # of the talk before a call
 MOST_BACK = 12                            # exchanges of a call kept for the next asks; the chat log has them all
+DRAW_AGAIN_S = 180                        # the same picture asked again this soon is the carried talk, not them
+DRAWN_SAID = ("That picture was just drawn and is on their screen. Draw again only if they ask for a change to it; "
+              "say in a few words that it's there.")
 
 SHARED = {"list_add", "list_read", "vault_search", "vault_read", "remember", "forget", "music", "web_search", "web_fetch",
           "vault_append", "vault_update", "handoff_to_desktop"}   # watches and alerts can be about mail: not here
@@ -29,6 +34,42 @@ PRIVATE = {"mail_search", "mail_read", "calendar", "draft_email", "draft_read"}
 _PRIVATE = re.compile(r"\b(?:e-?mails?|g?mail|inbox|calendar|appointments?|meetings?|schedules?|drafts?|invit(?:e|ation)s?)\b", re.I)
 _CAMERA = re.compile(r"\((?:tapped under the alert|asked about the alert|about the alert|about the camera)|"
                      r"\b(?:cameras?|videos?|clips?|alerts?|doorbell|driveway)\b", re.I)
+
+
+AGAIN = re.compile(r"\b(again|another|redraw|re-draw|one more|new one|different)\b", re.I)
+
+
+def _subject_words(subject: str) -> set:
+    return set(re.findall(r"[a-z]{4,}", (subject or "").lower()))
+
+
+def note_drawn(tools, subject: str, animated: bool, late: bool = False) -> None:
+    """A drawing was asked for, by any path (a call, the talk button): when, what, moving or not. The tools outlive
+    calls, so the next call's carried talk can say it (before) and the guard can see it (drawn_again). late: it
+    never reached the keychain, the call had closed (puffs_live_link: sent as the next call starts)."""
+    if tools is not None and subject:
+        tools.drawn = (time.monotonic(), " ".join(subject.split())[:160], animated is True) + (("late",) if late else ())
+
+
+def drawn_again(last, subject: str, animated: bool, now: float | None = None) -> bool:
+    """The same picture again, just after it was drawn: the next call reads the ask in the talk it carries
+   . A changed picture (fewer than half its words
+    the same), or the still one again moving, goes through; so does an explicit "again" (CallTools.again)."""
+    if not last or (now if now is not None else time.monotonic()) - last[0] > DRAW_AGAIN_S or last[2] != animated:
+        return False
+    words = _subject_words(subject)
+    return bool(words) and 2 * len(words & _subject_words(last[1])) >= len(words)
+
+
+def drawn_line(tools, minutes: float) -> str:
+    """What the carried talk says about the last drawing, so the model's own "already done" rule can work."""
+    last = getattr(tools, "drawn", None) if tools is not None else None
+    if not last or time.monotonic() - last[0] > minutes * 60:
+        return ""
+    if last[3:] == ("late",):   # Told "sent to their screen", it never got there
+        return (f"[asked to draw: {last[1]}{' (moving)' if last[2] else ''}; the last call closed before it reached their "
+                "screen, so it is being drawn now, as this call starts. Don't call draw for it again]")
+    return f"[drew: {last[1]}{' (moving)' if last[2] else ''}; it was sent to their screen]"
 
 
 def _words(content) -> tuple[str, set]:
@@ -77,22 +118,45 @@ def before(brain, cfg: dict) -> list[tuple[str, str]]:
             break
         if a:
             out += [("you", q[:MOST_CHARS]), ("puffs", a[:MOST_CHARS])]
-    return out[-2 * MOST_TURNS:]
+    out = out[-2 * MOST_TURNS:]
+    drew = drawn_line(getattr(brain, "tools", None), brain.cfg.get("memory_minutes", 10) if isinstance(getattr(brain, "cfg", None), dict) else 10)
+    if drew and out and out[-1][0] == "puffs":   # only with talk carried: with none, nothing asks for it again
+        out[-1] = ("puffs", f"{out[-1][1]} {drew}")
+    return out
 
 
-def exchanges(said: list) -> list[tuple[str, str]]:
-    """[[who, words], ...] of a call -> [(question, answer)]: words left unanswered join the next ones."""
-    out, q = [], ""
-    for who, words in said:
-        words = " ".join(words.split())
+SHORT_WORDS = 3   # as the keychain's LIVE_SHORT_WORDS and LIVE_SHORT_MS (live_logic.h)
+SHORT_S = 3.0
+
+
+def exchanges(said: list, at: list | None = None) -> list[tuple[str, str]]:
+    """[[who, words], ...] of a call -> [(question, answer)]: words left unanswered join the next ones. Puffs beginning
+    on a pause in your sentence (under SHORT_WORDS, then more of yours: one sentence in
+    three rows) is the start of its reply to the whole sentence; at: when each began (without, rows stay as said)."""
+    items = [(who, " ".join(words.split())) for who, words in said]
+    out, q, carry = [], "", ""
+    for i, (who, words) in enumerate(items):
         if who == "you":
             q = f"{q} {words}".strip()
-        elif words and q:
+            continue
+        if not words:
+            continue
+        words, carry = f"{carry} {words}".strip(), ""
+        more_of_yours = at is not None and len(at) == len(items) and i + 1 < len(items) and items[i + 1][0] == "you" \
+            and items[i + 1][1] and at[i + 1] - at[i] < SHORT_S
+        if q and more_of_yours and len(words.split()) < SHORT_WORDS:
+            carry = words
+        elif q:
             out.append((q, words))
             q = ""
-        elif words and out:
+        elif out:
             out[-1] = (out[-1][0], out[-1][1] + " " + words)
+    if carry and q:
+        out.append((q, carry))
     return out
+
+
+MORE_WORDS = 2   # their words hold this many more than the note GPT passed: the note is redone from them
 
 
 class About:
@@ -121,15 +185,98 @@ class About:
                 self.brain.talked_about(self.eid, words)
         return done or "There was nothing to keep in that. " + self.text
 
+    def saved_line(self) -> str:
+        """The line Puffs shows once a note is kept: written here, never by GPT, so it shows even if the voice is cut."""
+        rec = next((r for r in getattr(self.cameras, "recent", []) if r.get("id") == self.eid), None)
+        if rec and rec.get("ts"):
+            return "Saved to the " + time.strftime("%-I:%M %p", time.localtime(rec["ts"])) + " alert"
+        return "Saved to the alert"
+
 
     def keep_unnoted(self, said: list) -> str | None:
-        """After a call about a camera video in which GPT never called video_note (owner, 21 Dec 8:19 PM: "This is
-        Robin putting recycling in the driveway" got "Okay. Got it." and nothing was kept): their own words, once.
+        """After a call about a camera video: if GPT never called video_note, their own words are kept, once; if it
+        did but passed fewer words than they said (who, without the why), the note is redone from their words.
         A question keeps nothing (Cameras.teach tells the two apart)."""
-        if self.cameras is None or not self.eid or self.notes_made:
-            return None
+        self.turns = sum(1 for who, w in said if who == "you" and w.strip())
         words = " ".join(" ".join(w.split()) for who, w in said if who == "you").strip()[:400]
-        return self.cameras.teach(self.eid, words) if words else None
+        self._words = words
+        if self.cameras is not None and self.eid and self.notes_made:
+            # GPT's note can drop what they said (who, but not why): their own words, when they hold more, put it right
+            if self.said and len(words.split()) > len(self.said.split()) + MORE_WORDS:
+                done = self.cameras.teach(self.eid, words, fix=self.said)
+                self.outcome = "noted in the call, completed from their words" if done else "noted in the call"
+                if not done and self._unread():
+                    self.outcome = "noted in the call, their words kept beside it"
+                return done
+            self.outcome = "noted in the call"
+            return None
+        if self.cameras is None or not self.eid:
+            self.outcome = "not about a saved video"
+            return None
+        if not words:
+            self.outcome = "no words heard: nothing to keep"   # (the keychain says so: "That didn't get saved")
+            return None
+        done = self.cameras.teach(self.eid, words)
+        self.outcome = "kept after the call" if done else "a question: nothing kept"
+        if not done and self._unread():
+            self.outcome = "kept after the call as said"
+        return done
+
+    def _unread(self) -> bool:
+        """teach couldn't read their words (not a question): keep them as they were."""
+        if getattr(self.cameras, "last_teach", "") != "failed" or not hasattr(self.cameras, "keep_words"):
+            return False
+        return self.cameras.keep_words(self.eid, self._words)
+
+    def tell_line(self) -> str | None:
+        """One line per call about a camera video: counts and
+        what happened to the note, never the words."""
+        if not self.eid:
+            return None
+        return (f"tell puffs (Mac): your turns {getattr(self, 'turns', 0)}, notes in the call {self.notes_made}, "
+                f"{getattr(self, 'outcome', 'not checked')}")
+
+
+class Finder:
+    """Music by name, found and started by the keychain itself, so it is the same
+    with the Mac on or off. A lookup asks it over the call's own line and waits here for its words."""
+    WAIT_S = 75                          # the keychain's own waits end before this
+
+    def __init__(self):
+        self.on = False
+        self.lock, self.waiting = threading.Lock(), {}
+
+    def ask(self, query: str, room, tell) -> str:
+        id_, got = uuid.uuid4().hex[:12], {"done": threading.Event(), "text": ""}
+        with self.lock:
+            self.waiting[id_] = got
+        try:
+            tell(find={"id": id_, "query": self.cut(query, 79), "room": self.cut(room if isinstance(room, str) else "", 39)})
+            got["done"].wait(self.WAIT_S)
+        finally:
+            with self.lock:
+                self.waiting.pop(id_, None)
+        return got["text"] or "Puffs didn't say how it went. The music may or may not have started: don't say that it plays."
+
+    @staticmethod
+    def cut(text: str, most: int) -> str:
+        return text.strip().encode()[:most].decode(errors="ignore")   # as many bytes as the keychain takes, letters whole
+
+    def answer(self, body: bytes) -> tuple[int, bytes]:
+        """POST /live/found {"id", "text"}, from the keychain."""
+        try:
+            d = json.loads(body)
+            id_, text = d["id"], d["text"]
+            assert isinstance(id_, str) and isinstance(text, str)
+        except (ValueError, KeyError, TypeError, AssertionError):
+            return 400, b"{}"
+        with self.lock:
+            got = self.waiting.get(id_)
+        if got is None:
+            return 404, b"{}"
+        got["text"] = text.strip()[:1000]
+        got["done"].set()
+        return 200, b'{"ok": true}'
 
 
 class CallTools:
@@ -152,12 +299,20 @@ class CallTools:
             "lines, \"- item\" lines, \"1. step\" lines; no tables or links. Then say one or two sentences, never the list.",
             "input_schema": {"type": "object", "properties": {"markdown": {"type": "string"}}, "required": ["markdown"],
                              "additionalProperties": False}}
+    ANY_MUSIC = ("Control the user's Sonos speakers: play, pause, next, volume, shuffle, repeat, which room, and playing any "
+                 "music by name: a song, album, artist, playlist, station, or a mood or kind of music ('relaxing Christmas "
+                 "music in the office'). That is action play_recent, with everything they said about the music in query, the "
+                 "artist and the music service too if named, and nothing else. It can take ten seconds. A request that names no "
+                 "music ('play some music', 'resume', 'hit play') is action resume: it presses Play on what is already loaded. "
+                 "Also answers what's playing. Never say something plays unless the result says so.")
     SHOWN = "It's on their screen. Say in a sentence or two that it's there; never read the list out."
 
-    def __init__(self, tools, about: About, cfg: dict | None = None, tell=lambda **k: None, switch=None):
+    def __init__(self, tools, about: About, cfg: dict | None = None, tell=lambda **k: None, switch=None, finder=None):
         """switch: the main Claude/GPT switch. With GPT on, every press of talk is a call, so it has to be heard here."""
         self._tools, self._about, self._tell, self._switch = tools, about, tell, switch
+        self._find = finder if finder is not None and finder.on else None   # this call's own answer to that
         self._private = (cfg or {}).get("voice_personal") is True and (cfg or {}).get("voice_private") is True
+        self.again = False               # their latest words ask for it again ("again", "another"): the guard steps aside
 
     def __getattr__(self, name):
         return getattr(self._tools, name)
@@ -166,6 +321,8 @@ class CallTools:
         have = self._tools.definitions()
         if not (self._private or self._about.eid):
             have = [d for d in have if d["name"] != "alert_done"]
+        if self._find:
+            have = [{**d, "description": self.ANY_MUSIC} if d["name"] == "music" else d for d in have]
         have = have + ([self.CLAUDE] if self._switch else []) + [self.SHOW]
         return have + ([self.NOTE] if self._about.cameras else [])
 
@@ -202,9 +359,19 @@ class CallTools:
             return bool(w and (w._w(args.get("id")) or {}).get("source") == "mail")
         return False
 
+    def _drawn_again(self, args) -> bool:
+        if self.again or not isinstance(args, dict) or not isinstance(args.get("subject"), str):
+            return False
+        return drawn_again(getattr(self._tools, "drawn", None), args["subject"], args.get("animated") is True)
+
     def _act(self, name: str, args: dict) -> tuple[str, bool]:
         if isinstance(args, dict) and self._not_ours(name, args):
             return "That is about their mail, which live voice can't use yet. The talk button can, with Puffs on Mac + Anthropic.", True
+        if name == "draw" and self._drawn_again(args):
+            return DRAWN_SAID, False
+        if name == "music" and self._find and isinstance(args, dict) and args.get("action") == "play_recent" \
+                and isinstance(args.get("query"), str) and args["query"].strip():   # Puffs finds it, as with the Mac off
+            return self._find.ask(args["query"], args.get("room"), self._tell), False
         out, bad = self._tools.run(name, args)
         if bad:
             return out, bad
@@ -221,9 +388,13 @@ class CallTools:
             self._tell(card=self._tools.place_card)
             self._tools.place_card = None
         if name == "draw" and getattr(self._tools, "last_draw", None):   # the keychain draws it (firmware live.c)
+            note_drawn(self._tools, self._tools.last_draw, getattr(self._tools, "last_draw_anim", False) is True)
             self._tell(draw=self._tools.last_draw, **({"animated": True} if getattr(self._tools, "last_draw_anim", False) is True else {}))
             self._tools.last_draw = None
             self._tools.last_draw_anim = False
+        if name == "voice_note" and getattr(self._tools, "last_vnote", False) is True:   # Puffs records (firmware live.c)
+            self._tell(vnote=True)
+            self._tools.last_vnote = False
         if name == "create_watch":
             w = getattr(self._tools, "last_proposal", None) or {}
             self._tell(watch=w.get("id", ""), show=w.get("plan", ""))
@@ -250,7 +421,10 @@ class CallTools:
         if not isinstance(words, str) or not words.strip():
             return "The words were missing.", True
         try:
-            return self._about.note(words), False
+            out = self._about.note(words)
+            if not out.startswith("There was nothing"):
+                self._tell(saved=self._about.saved_line())   # one plain line on their screen, whatever the voice says
+            return out, False
         except Exception as e:   # noqa: BLE001 - the call goes on whatever happens
             return f"That didn't work ({type(e).__name__}).", True
 
@@ -282,9 +456,9 @@ class Weather:
         return getattr(self.here, "facts", None) or (str(self.weather.for_claude() or "") if self.weather else "")
 
 
-def keep(brain, said: list, log_exchange=lambda q, a: None) -> int:
+def keep(brain, said: list, log_exchange=lambda q, a: None, at: list | None = None) -> int:
     """After a call: into the talk the next ask remembers, and into the day's chat log, as any ask."""
-    got = exchanges(said)
+    got = exchanges(said, at)
     for q, a in got:
         log_exchange(q, a)
     if brain is not None:

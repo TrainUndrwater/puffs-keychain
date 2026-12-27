@@ -46,7 +46,6 @@ typedef enum {
     EV_TALK_DONE,        // arg: 1 = ok, 0 = failed, 2 = too short
     EV_TALK_CAPTION,     // talk_caption() changed
     EV_MAC_WORKING,      // arg: 1 = Mac jobs running, 0 = all done
-    EV_UI_NOTE_TOGGLE,   // Start/Stop on the notetaker screen
     EV_RAISE,            // picked up / turned toward you
     EV_MAC_DONE,         // a Mac job finished: mac_done_text() says which
     EV_TAP,              // arg 2: double-tap on the case (motion chip)

@@ -1,4 +1,5 @@
 #include "gallery_logic.h"
+#include "cam_alert_logic.h"   // camplay_fits
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -58,4 +59,9 @@ void gallery_dots(int n, int cur, int *first, int *count)
     if (f > n - k) f = n - k;
     *first = f;
     *count = k;
+}
+
+int gallery_full_side(size_t free_now, size_t largest)
+{
+    return camplay_fits(free_now, largest, GALLERY_GLASS, 1) ? GALLERY_GLASS : GALLERY_FULL;
 }

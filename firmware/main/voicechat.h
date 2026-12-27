@@ -31,6 +31,10 @@ void voicechat_chat_attach(lv_obj_t *sheet);      // build_chat: Messages' sheet
 void voicechat_rise(void);            // the strip up over Messages ahead of the mic (Tell Puffs on a video); display lock held
 // The tick pauses when nothing moves; this starts it again (any task; takes the lock only when paused)
 bool voicechat_moving(void);          // the strip or its fold is on screen: nothing else moves under it (display lock held)
+void voicechat_wave_sample(bool on);   // the screen pass: the wave bubble gets a made-up voice shape
+lv_obj_t *voicechat_wave_bubble(lv_obj_t *bubble);   // nav: your voice message in your blue bubble (NULL: no memory)
+bool voicechat_wave_fold(void);                      // nav: it folds out of the strip into that bubble; false: no motion
+void voicechat_words_in(lv_obj_t *label);            // nav: your words replace it, fading in as the bubble grows
 void voicechat_live(bool on);         // a live call in Messages (live_chat.c): the strip stays up, moving with whoever speaks
 void voicechat_profiles_offer(const char *stamp);   // mac_status.c: the Mac's face profiles' stamp (new: fetched)
 void voicechat_pal_files_changed(const char *pal);   // sync.c: a pal's files were swapped or moved: bake it again

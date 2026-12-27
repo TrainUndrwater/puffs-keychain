@@ -155,6 +155,11 @@ class FakeSonos:
             self.state[ip] = "PAUSED_PLAYBACK"
         elif action == "GetVolume":
             out = {"CurrentVolume": str(self.vol[ip])}
+        elif action == "GetGroupVolume":   # the group's: about the members' average, as Sonos reports it
+            lead = self.lead or {u: u for u in self.NAME}
+            me = self.UUID[ip]
+            ips = [i for i, u in self.UUID.items() if lead.get(u) == me]
+            out = {"CurrentVolume": str(round(sum(self.vol[i] for i in ips) / max(1, len(ips))))}
         elif action == "SetVolume":
             self.vol[ip] = int(args["DesiredVolume"])
         elif action == "Browse" and args.get("ObjectID") != "Q:0":
@@ -247,7 +252,7 @@ class Controls(Base):
         self.assertEqual(self.s.act("vol", "15")["volume"], 15)
         self.assertEqual(self.s.act("volume_up")["volume"], 21)
         self.assertEqual(self.s.act("volume_down", 100)["volume"], 0)
-        self.assertEqual(self.s.act("vol", "300")["volume"], 35)   # the cap (owner, 15 Dec)
+        self.assertEqual(self.s.act("vol", "300")["volume"], 45)   # the limit
 
     def test_shuffle_and_repeat_modes(self):
         now = self.s.act("shuffle", "1")
@@ -685,13 +690,14 @@ class Volumes(Base):
         now = self.s.now_playing()
         self.assertEqual({m["name"]: m["volume"] for m in now["members"]}, {"Living Room": 30, "Kitchen": 20})
 
-    def test_master_uses_group_volume_so_the_balance_holds(self):
+    def test_master_moves_every_speaker_so_the_balance_holds(self):
+        # Each speaker by its own SetVolume (each keeps its own limit), by the same amount
         self.s.select("Living Room")
         self.s.toggle_room("Kitchen")
         self.fake.calls.clear()
-        self.s.act("vol", 50)
-        self.assertIn("SetGroupVolume", self.fake.actions("10.9.9.12"))
-        self.assertNotIn("SetVolume", self.fake.actions())
+        self.s.act("vol", 35)
+        self.assertNotIn("SetGroupVolume", self.fake.actions())
+        self.assertEqual(self.fake.vol, {"10.9.9.11": 30, "10.9.9.12": 40})   # 10 apart, as before
 
     def test_one_speaker_alone(self):
         self.s.select("Living Room")
@@ -1036,8 +1042,9 @@ class NotMusic(Base):
 
 
 class VolumeCap(Base):
-    """Owner, 15 Dec: "cap the volume at 25% for Sonos" (a guest turned it all the way up). Every
-    volume the bridge sends is clamped right before the speaker call. Fake speakers only."""
+    """The Sonos volume is capped (a guest once turned it all the way up): 45 for every room, one room of its own
+    up to 60. Every volume the bridge
+    sends is clamped to that speaker's own limit right before the speaker call. Fake speakers only."""
     def sent(self):
         return [int(a["DesiredVolume"]) for _, act, a in self.fake.calls if act in ("SetVolume", "SetGroupVolume")]
 
@@ -1047,27 +1054,52 @@ class VolumeCap(Base):
         self.s.act("vol", 50)
         self.s.act("set_volume", 100)
         self.s.act("vol", 12)
-        self.assertEqual(self.sent(), [35, 35, 12])
+        self.assertEqual(self.sent(), [45, 45, 12])
 
-    def test_group_volume_clamps(self):
+    def test_group_volume_never_scales_a_speaker_past_its_limit(self):
         self.s.select("Living Room")
         self.s.toggle_room("Kitchen")
         self.fake.calls.clear()
         self.s.act("vol", 80)
-        self.assertIn("SetGroupVolume", self.fake.actions())
-        self.assertEqual(self.sent(), [35])
+        self.assertNotIn("SetGroupVolume", self.fake.actions())   # each speaker by its own SetVolume
+        self.assertEqual(sorted(self.fake.vol.values()), [45, 45])
 
-    def test_one_speaker_clamps(self):
+    def test_group_members_keep_their_own_limits(self):
+        self.s.cfg["sonos_volume_max_rooms"] = {"kitchen": 60}   # any case
+        self.s.select("Living Room")
+        self.s.toggle_room("Kitchen")
+        self.assertEqual(self.s.vol_max(), 60)                     # the group's slider reaches the loudest-allowed
+        self.s.act("vol", 100)
+        self.assertEqual(self.fake.vol, {"10.9.9.11": 60, "10.9.9.12": 45})   # Kitchen 60, Living Room stops at 45
+        self.s.act("vol", 10)                                      # quieter moves both down by the same
+        self.assertEqual(self.fake.vol, {"10.9.9.11": 17, "10.9.9.12": 3})
+        names = {m["name"]: m["max"] for m in self.s.now_playing()["members"]}
+        self.assertEqual(names, {"Kitchen": 60, "Living Room": 45})   # the Volume panel's rows
+
+    def test_a_group_speaker_above_its_limit_is_left_alone_by_louder(self):
+        self.s.select("Living Room")
+        self.s.toggle_room("Kitchen")
+        self.fake.vol["10.9.9.12"] = 55   # set in the Sonos app
+        self.fake.vol["10.9.9.11"] = 10
         self.fake.calls.clear()
-        self.assertEqual(self.s.speaker_volume("Kitchen", 90), 35)
-        self.assertEqual(self.sent(), [35])
+        self.s.act("vol", 40)             # the group (avg 32) up 8: Kitchen takes it all
+        self.assertEqual(self.fake.vol, {"10.9.9.11": 25, "10.9.9.12": 55})
+        self.assertEqual(self.sent(), [25])
+
+    def test_one_speaker_clamps_to_its_own(self):
+        self.fake.calls.clear()
+        self.assertEqual(self.s.speaker_volume("Kitchen", 90), 45)
+        self.s.cfg["sonos_volume_max_rooms"] = {"Kitchen": 60}
+        self.assertEqual(self.s.speaker_volume("Kitchen", 90), 60)
+        self.assertEqual(self.s.speaker_volume("Living Room", 90), 45)
+        self.assertEqual(self.sent(), [45, 60, 45])
 
     def test_relative_steps_stop_at_the_cap(self):
         self.s.select("Living Room")
-        self.s.act("vol", 32)
+        self.s.act("vol", 42)
         self.fake.calls.clear()
         self.s.act("volup", 6)
-        self.assertEqual(self.sent(), [35])
+        self.assertEqual(self.sent(), [45])
         self.fake.calls.clear()
         self.s.act("volup", 6)          # already at the cap: nothing sent
         self.assertEqual(self.sent(), [])
@@ -1075,34 +1107,64 @@ class VolumeCap(Base):
     def test_above_the_cap_is_left_alone_by_louder(self):
         self.s.select("Living Room")
         for ip in self.fake.vol:
-            self.fake.vol[ip] = 60      # set in the Sonos app
+            self.fake.vol[ip] = 58      # set in the Sonos app
         self.fake.calls.clear()
         self.s.act("louder")
         self.assertEqual(self.sent(), [])
         self.s.act("quieter")           # quieter brings it to the cap at most
-        self.assertEqual(self.sent(), [35])
+        self.assertEqual(self.sent(), [45])
 
-    def test_config_can_lower_never_raise(self):
+    def test_config_limits_bounded(self):
+        self.assertEqual(self.s.vol_max(), 45)
         self.s.cfg["sonos_volume_max"] = 15
         self.assertEqual(self.s.vol_max(), 15)
         self.s.cfg["sonos_volume_max"] = 80
-        self.assertEqual(self.s.vol_max(), 35)
+        self.assertEqual(self.s.vol_max(), 60)   # never past SONOS_VOL_CEIL
         self.s.cfg["sonos_volume_max"] = "x"
-        self.assertEqual(self.s.vol_max(), 35)
+        self.assertEqual(self.s.vol_max(), 45)
         self.s.cfg["sonos_volume_max"] = 15
+        self.s.cfg["sonos_volume_max_rooms"] = {"Kitchen": 99, "Office": "loud", "": 30, "Den": 0}
+        self.assertEqual(self.s.room_limits(), {"Kitchen": 60})
         self.fake.calls.clear()
-        self.s.speaker_volume("Kitchen", 20)
+        self.s.speaker_volume("Living Room", 20)
         self.assertEqual(self.sent(), [15])
 
-    def test_the_keychain_is_told_the_cap(self):
+    def test_the_keychain_is_told_the_limits(self):
         self.s.cfg["sonos_volume_max"] = 18
-        self.assertEqual(self.s.summary()["volume_max"], 18)
+        self.s.cfg["sonos_volume_max_rooms"] = {"Kitchen": 50, "Bad;Name": 50}
+        self.s.select("Living Room")
+        out = self.s.summary()
+        self.assertEqual(out["volume_max"], 18)             # the controlled group's
+        self.assertEqual(out["volume_limits"], "18;Kitchen=50")   # every room's, kept on Puffs for the Mac-off way
+
+    def test_plan(self):
+        P = ps.vol_plan
+        self.assertEqual(P([20, 30], [45, 45], 45), [45, 45])     # the top of the slider: everyone at their limit
+        self.assertEqual(P([20, 30], [60, 45], 60), [60, 45])     # a 60 room with a 45 beside it
+        self.assertEqual(P([10, 55], [45, 45], 40), [25, 55])     # above its limit (the Sonos app): untouched by louder
+        self.assertEqual(P([3, 50], [45, 45], 0), [0, 0])
+        self.assertEqual(P([40, 40], [45, 45], 40), [40, 40])
+        import random
+        rnd = random.Random(2)
+        for _ in range(2000):
+            n = rnd.randint(2, 6)
+            cur = [rnd.randint(0, 70) for _ in range(n)]
+            caps = [rnd.choice((45, 60, 15)) for _ in range(n)]
+            t = rnd.randint(0, 60)
+            new = P(cur, caps, t)
+            for a, b, c in zip(cur, new, caps):
+                self.assertGreaterEqual(b, 0)
+                if b > a:
+                    self.assertLessEqual(b, c)                     # louder never past a speaker's own limit
+            if t * n >= sum(cur):
+                self.assertTrue(all(b >= a for a, b in zip(cur, new)))   # going up lowers no one
 
     def test_every_speaker_call_is_clamped(self):
         src = (Path(ps.__file__)).read_text()
-        n_calls = src.count('"SetVolume"') + src.count('"SetGroupVolume"')
-        self.assertEqual(n_calls, 3)    # speaker_volume, set_volume (group and one): each after vol_clamp
-        self.assertEqual(src.count("v = self.vol_clamp(v)"), 2)
+        self.assertEqual(src.count('"SetGroupVolume"'), 0)   # never: it scales members past their own limits
+        self.assertEqual(src.count('"SetVolume"'), 3)        # speaker_volume, set_volume (each member, and one room)
+        self.assertEqual(src.count("self.vol_clamp(v, "), 2)
+        self.assertIn("new = vol_plan(had, [self.room_cap(m[\"name\"]) for m in ms], v)", src)
 
 
 SPOTIFY_CONNECT = "x-sonos-vli:RINCON_K:2,spotify:e934941535d7b182815bf684e8e1b1e5"
@@ -1347,7 +1409,7 @@ class QueueAddTimeout(Base):
 
 
 class Cap35(unittest.TestCase):
-    """Owner, 22 Dec 6:45 PM: "35%". Voice "set the volume to 50" sends 35; the bridge's cap goes to Puffs as volume_max."""
+    """45 for every room, a room of its own up to 60. The tools say so."""
     def test_voice_fifty_sends_35(self):
-        self.assertEqual(ps.SONOS_VOL_MAX, 35)
-        self.assertIn("0-35 (Sonos is capped at 35%)", (Path(__file__).resolve().parents[1] / "puffs_tools.py").read_text())
+        self.assertEqual((ps.SONOS_VOL_MAX, ps.SONOS_VOL_CEIL), (45, 60))
+        self.assertIn("0-60 (each room has its own limit, 45% unless set", (Path(__file__).resolve().parents[1] / "puffs_tools.py").read_text())

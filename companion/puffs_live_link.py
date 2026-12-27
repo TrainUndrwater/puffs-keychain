@@ -7,7 +7,8 @@ The answer stays open for the whole conversation, in frames of [type][length, 3 
   'S' OpenAI's answer (SDP), first     'L' state JSON {"s": "live" | "looking" | "ended", "why": ""}
   ('L' may also carry "added": true, something was saved: the green tick; and "watch": id with "show": its plan,
   a watch to confirm, or "watch": "" once it was answered; or "draw": subject, a picture for the keychain to
-  draw itself. "s" is then "looking".)
+  draw itself; or "find": {"id", "room", "query"}, music by name for the keychain to find and start (only when its
+  call came with &find=1: its own switch is on), answered with POST /live/found. "s" is then "looking".)
   'D' an email draft, whole, as Puffs' bubble in Messages (To:, Subject:, a blank line, the body; plain text)
   'T' a list for Messages (show_text): short Markdown, "## Heading", "- item", "1. step"; it stands in for that
   turn's spoken words in the bubble
@@ -29,6 +30,7 @@ import hashlib
 import json
 import queue
 import threading
+import time
 
 import puffs_forecast
 import puffs_household
@@ -37,6 +39,13 @@ import puffs_live_memory
 
 BEAT_S = 1
 MOST_SDP = 16384
+# A drawing asked at the end of a call, and hung up on while it was being looked up, went out on a
+# line the keychain had already closed: never drawn, and the next call told it was "sent to their screen" (it said
+# so). Kept instead, and sent as the next call starts, if it is this soon (the carried talk's own ten minutes).
+PENDING_DRAW_S = 600
+# First offered on the keychain's own check-in (GET
+# /status, held open at home, so it goes out within a second); the next call is the fallback when it's away.
+STATUS_DRAW_S = 120
 
 
 class Link:
@@ -46,24 +55,38 @@ class Link:
     def __init__(self, make_session, log=print, after=lambda session: None):
         self.make_session, self.log, self.after = make_session, log, after
         self.hello = lambda voice: b""       # a GPT voice saying hello (Settings)
+        self.again = lambda voice, skip, text_only=False: b""   # a "say that again?" line (live calls)
         self.kit = lambda have="": (404, b"")          # the keychain's copy of the key, for calls while the Mac is off
         self.used = lambda body: (404, b"")            # and what those calls used
         self.can = {"video": False, "alerts": False}   # what a call may be about
+        self.selftest = None                            # puffs_selftest, when the bridge has tools
+        self.dictation = None                           # puffs_selftest_dictation, with it
         self.lock = threading.Lock()
         self.now = None
+        self.finder = puffs_live_memory.Finder()       # music by name, done on the keychain
+        self.pending_draw = None                        # (when, subject, animated, seq): asked as the last call closed
+        self.draw_vs: set = set()                       # the /status answers that carried it (the keychain echoes one)
+        self.drew = lambda subject, animated, late: None   # what the next call's carried talk says (memory)
+        self._out = threading.Lock()                    # a drawing goes out on the line, or is kept: never neither
 
-    def call(self, offer: str, voice: str, send, about: str = "") -> None:
+    def call(self, offer: str, voice: str, send, about: str = "", find: bool = False) -> None:
         """Runs one whole conversation; send(kind, payload) -> False once the keychain is gone."""
+        self.finder.on = find                # each call says it anew
         out: queue.Queue = queue.Queue()
         session, going = None, None
+        line = [True]                       # the keychain still reads this call's frames
+
+        def state(state, why="", card=None, draft=None, text=None, **more):
+            with self._out:
+                if more.get("draw") and not line[0]:
+                    return self._keep_draw(more)
+                out.put((b"D", draft.encode()) if draft else
+                        (b"T", text.encode()) if text else
+                        (b"F", json.dumps(card, ensure_ascii=False).encode()) if card else
+                        (b"L", json.dumps({"s": state, "why": why, **more}).encode()))
         try:
             session = self.make_session(
-                lambda who, words: out.put((b"U" if who == "you" else b"W", words.encode())),
-                lambda state, why="", card=None, draft=None, text=None, **more: out.put(
-                    (b"D", draft.encode()) if draft else
-                    (b"T", text.encode()) if text else
-                    (b"F", json.dumps(card, ensure_ascii=False).encode()) if card else
-                    (b"L", json.dumps({"s": state, "why": why, **more}).encode())), voice, about)
+                lambda who, words: out.put((b"U" if who == "you" else b"W", words.encode())), state, voice, about)
             with self.lock:                  # one at a time: a new one ends the old one (the keychain restarted)
                 old, self.now = self.now, session
             if old:
@@ -71,6 +94,14 @@ class Link:
             going = send(b"S", session.start(offer).encode())
             if going is not False and getattr(session, "sid", ""):
                 going = send(b"L", json.dumps({"sid": session.sid}).encode())
+            kept = self._take_draw()
+            if kept and going is not False:  # no "s": the keychain's call state stays as it is (live.c)
+                going = send(b"L", json.dumps({"draw": kept[1], **({"animated": True} if kept[2] else {})}).encode())
+                if going is not False:
+                    self.drew(kept[1], kept[2], False)
+                    self.log("live voice: the drawing kept from the last call went out as this one started")
+                else:
+                    self._keep_draw({"draw": kept[1], "animated": kept[2]}, kept[0])
             if self.now is not session:      # replaced while it was still connecting
                 session.stop()
             while going is not False:
@@ -84,6 +115,17 @@ class Link:
         except puffs_live.LiveError as e:
             send(b"L", json.dumps({"s": "ended", "why": str(e)}).encode())
         finally:
+            with self._out:                  # what never went out: a drawing is kept for the next call
+                line[0] = False
+                while True:
+                    try:
+                        kind, payload = out.get_nowait()
+                    except queue.Empty:
+                        break
+                    if kind == b"L":
+                        left = json.loads(payload)
+                        if left.get("draw"):
+                            self._keep_draw(left)
             carried = going is False and session is not None and hasattr(session, "let_go")
             if carried:                       # the line dropped: the call goes on from the keychain
                 session.let_go()
@@ -95,6 +137,43 @@ class Link:
                 if not carried:
                     session.stop()
                 threading.Thread(target=self.after, args=(session,), daemon=True).start()
+
+    def _keep_draw(self, more: dict, when: float | None = None) -> None:
+        subject, animated = str(more.get("draw")), more.get("animated") is True
+        self.pending_draw = (time.monotonic() if when is None else when, subject, animated, time.time_ns() // 1000000 % 2**31)
+        self.draw_vs = set()
+        self.drew(subject, animated, True)
+        self.log("live voice: a drawing asked as the call closed is kept, for the keychain's next check-in")
+
+    def _take_draw(self):
+        with self._out:
+            kept, self.pending_draw = self.pending_draw, None
+            offered, self.draw_vs = self.draw_vs, set()
+        if offered:                          # already on a check-in's answer: the keychain has it (one drawing only)
+            return None
+        return kept if kept and time.monotonic() - kept[0] <= PENDING_DRAW_S else None
+
+    def status_draw(self) -> dict | None:
+        """For GET /status: the kept drawing, while it's fresh; the keychain draws each seq once (mac_status.c)."""
+        kept = self.pending_draw
+        if not kept or time.monotonic() - kept[0] > STATUS_DRAW_S:
+            return None
+        return {"seq": kept[3], "subject": kept[1], **({"animated": True} if kept[2] else {})}
+
+    def status_sent(self, v: str, had_draw: bool) -> None:
+        """The answer that went out (its key v), and whether it carried the drawing."""
+        if had_draw and self.pending_draw:
+            self.draw_vs.add(v)
+
+    def status_seen(self, v: str) -> None:
+        """A check-in naming the answer it last took: once that carried the drawing, it's handed over."""
+        with self._out:
+            kept = self.pending_draw
+            if not (kept and v and v in self.draw_vs):
+                return
+            self.pending_draw, self.draw_vs = None, set()
+        self.drew(kept[1], kept[2], False)
+        self.log("live voice: the drawing asked as the call closed went to the keychain on its check-in")
 
 
 def start(cfg: dict, tools, weather, log=print, brain=None, cameras=None, watcher=None,
@@ -129,7 +208,7 @@ def start(cfg: dict, tools, weather, log=print, brain=None, cameras=None, watche
         sky = puffs_live_memory.Weather(weather, weather_ask, lambda card: tell(card=card))
         lookup = puffs_live.lookup_for(cfg, key, sky.facts,
                                        puffs_live_memory.CallTools(
-                                           tools, on, cfg, tell,
+                                           tools, on, cfg, tell, finder=link.finder,
                                            switch=getattr(brain, "switch", None)) if tools else None)
         s = puffs_live.DirectSession(key, ledger, sky.lookup(lookup), on_text, on_state, voice=puffs_live.voice(voice), log=log)
         s.earlier, s.about, s.on = puffs_live_memory.before(brain, cfg), on.text, on
@@ -143,18 +222,33 @@ def start(cfg: dict, tools, weather, log=print, brain=None, cameras=None, watche
         try:
             if on is not None and on.keep_unnoted(s.said):
                 log("live voice: kept what was said about the camera video")
+            line = on.tell_line() if on is not None else None
+            if line:
+                log(line)
         except Exception as e:            # noqa: BLE001 - the rest of the call is kept either way
             log(f"live voice: the camera note wasn't kept ({type(e).__name__})")
         try:
-            puffs_live_memory.keep(brain, s.said, log_exchange)
+            puffs_live_memory.keep(brain, s.said, log_exchange, getattr(s, "said_at", None))
         except Exception as e:            # noqa: BLE001 - the numbers are kept either way
             log(f"live voice: the talk wasn't kept ({type(e).__name__})")
         try:
-            puffs_live_memory.record(s.numbers())
+            n = s.numbers()
+            if on is not None and on.eid and getattr(on, "outcome", None):
+                n["tell_puffs"] = on.outcome   # kept after the call / noted in the call / a question / no words
+            puffs_live_memory.record(n)
         except OSError as e:
             log(f"live voice: the call wasn't logged ({type(e).__name__})")
     log(f"live voice: on, about ${ledger.spent():.2f} of ${ledger.monthly_usd:.2f} used this month")
     link = Link(make, log, after)
+    if tools is not None:
+        link.drew = lambda subject, animated, late: puffs_live_memory.note_drawn(tools, subject, animated, late)
+    if tools:   # silent checks of the lookup step, asked for from this Mac only (puffs_selftest.py)
+        import puffs_selftest
+        link.selftest = lambda cases, times: puffs_selftest.run(cfg, tools, ledger, cases, times,
+                                                                busy=lambda: link.now is not None)
+        import puffs_selftest_dictation
+        link.dictation = lambda cases, eagerness: puffs_selftest_dictation.run(ledger, cases, eagerness,
+                                                                              busy=lambda: link.now is not None)
     tried: set[str] = set()
 
     def hello(pick: str) -> bytes:
@@ -175,6 +269,27 @@ def start(cfg: dict, tools, weather, log=print, brain=None, cameras=None, watche
             threading.Thread(target=others, daemon=True, name="hellos").start()
         return pcm
     link.hello = hello
+
+    making: set[str] = set()
+
+    def again(pick: str, skip: set[int], text_only: bool = False) -> bytes:
+        """A say-again line for the keychain: its words, a newline, then its sound (16 kHz PCM; none when text_only).
+        None made yet for this voice: b"", and they're made in the background (once per run of the bridge)."""
+        got = puffs_live.again_pick(pick, skip)
+        if len(puffs_live.again_lines(pick)) < puffs_live.AGAIN_N and pick in puffs_live.VOICES and pick not in making:
+            making.add(pick)
+            threading.Thread(target=lambda: _again_make(pick), daemon=True, name="again").start()
+        if not got:
+            return b""
+        i, words, pcm = got
+        return f"{i} {words}\n".encode() + (b"" if text_only else pcm)
+
+    def _again_make(pick: str) -> None:
+        try:
+            puffs_live.again_make(pick, ledger, log=log)
+        except (puffs_live.LiveError, OSError) as e:
+            log(f"live voice: no say-again lines for {pick} ({e if isinstance(e, puffs_live.LiveError) else type(e).__name__})")
+    link.again = again
 
     def kit(have: str = "") -> tuple[int, bytes]:
         """For calls while the Mac is off: the key and the call's settings, for the keychain to keep (owner, 21 Dec

@@ -33,7 +33,7 @@ class OneLoop(unittest.TestCase):
 
     def test_keychain_plays_idle_for_a_missing_mood(self):
         fw = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "sprites.c").read_text()
-        self.assertIn("if (!f && want != SPR_IDLE) {   // missing row: idle\n                f = open_state(SPR_IDLE, &h);", fw)
+        self.assertIn("if (!f && want != SPR_IDLE) {   // missing row: idle\n                    f = open_state(SPR_IDLE, &h);", fw)
 
 
     def test_keychain_dims_sleep_when_it_plays_idle(self):

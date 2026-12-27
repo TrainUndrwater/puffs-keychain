@@ -55,6 +55,8 @@ void sync_http_done(sync_seal_t **seal);
 // Lets a bridge request use https (the away address): attaches the CA bundle.
 void sync_http_tls(esp_http_client_config_t *cfg);
 bool sync_authorized_signed_only(httpd_req_t *req);   // signed by the Mac, never the plain token (sends the 401 itself when not)
-int sync_rssi(void);   // dBm of the access point, 0 when not connected
+int sync_rssi(void);
+void sync_bridge_checkin(bool ok);   // mac_status: a check-in's result (keeps or drops the Mac's address)
+void sync_bridge_forget(void);       // a request to the Mac failed: its name is looked up again   // dBm of the access point, 0 when not connected
 #include <stdint.h>
 uint32_t sync_screen_crc(void (*row)(const uint8_t *px, int y, int bytes), int *w, int *h);   // perf runs: a checksum of the screen

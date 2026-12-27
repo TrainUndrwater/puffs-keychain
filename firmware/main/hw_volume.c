@@ -6,6 +6,7 @@
 #include "cam_alert.h"
 #include "watch.h"
 #include "voicechat.h"
+#include "music.h"
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "bsp/esp-bsp.h"
@@ -16,10 +17,11 @@ static const char *const TAG = "hwvol";
 
 bool hw_volume_here(void)
 {
+    if (app_screen_dark() || cam_alert_showing() || watch_active()) return false;
+    if (nav_music_on_top()) return true;   // Music: the speakers' volume (music_hw_volume), with or without Puffs' own speaker
 #if CONFIG_PUFFS_SPEAKER
     // the screens that opt in: Messages, whose mic is how you talk there (Voice strip; Classic has none, so its
     // buttons stay as they were), and Settings > Sound & voice > Voice, where the samples play (owner, 21 Dec 7:01 PM)
-    if (app_screen_dark() || cam_alert_showing() || watch_active()) return false;
     return (voicechat_on() && nav_chat_on_top()) || nav_voice_page_on_top();
 #else
     return false;
@@ -120,6 +122,16 @@ static void ui_post(int pct, bool hide)
 
 void hw_volume_event(int arg, bool woke_screen)
 {
+    // where this press's steps go, fixed at its first step: Music's speakers, or Puffs' own volume
+    static int s_to;   // 0: no step yet, 1: Puffs' own, 2: Music
+    if (arg == HWVOL_EV_DONE || arg == HWVOL_EV_UNDO) {
+        int to = s_to;
+        s_to = 0;
+        if (to == 2) { music_hw_volume(arg); return; }
+    } else if (!woke_screen) {
+        if (!s_to) s_to = nav_music_on_top() ? 2 : 1;
+        if (s_to == 2) { music_hw_volume(arg); return; }
+    }
 #if CONFIG_PUFFS_SPEAKER
     if (arg == HWVOL_EV_DONE || arg == HWVOL_EV_UNDO) {
         if (!s_before) return;

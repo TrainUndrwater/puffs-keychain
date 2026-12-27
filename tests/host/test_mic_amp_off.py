@@ -12,7 +12,7 @@ class MicAmpOff(unittest.TestCase):
     def test_mic_closes_when_nothing_listens(self):
         cap = A[A.index("static void capture_task(void *arg)"):]
         cap = cap[:cap.index("esp_codec_dev_read(s_mic")]
-        for need in ("atomic_load(&s_ptt_on)", "atomic_load(&s_session) != SESS_NONE", "atomic_load(&s_req_toggle_note)",
+        for need in ("atomic_load(&s_ptt_on)", "atomic_load(&s_session) != SESS_NONE", "atomic_load(&s_note_req)",
                      "atomic_load(&s_ambient_enabled)", "atomic_load(&s_mic_holds)", "(TALK_OVER_ON && s_spk_held)", "MIC_ALWAYS"):
             self.assertIn(need, cap)
         self.assertIn("esp_codec_dev_close(s_mic);", cap)            # RX stopped: the ES7210 off, nothing read

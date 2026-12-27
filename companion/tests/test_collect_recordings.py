@@ -46,13 +46,19 @@ class Collect(unittest.TestCase):
     def test_no_device_configured(self):
         self.assertEqual(puffs_sync.collect_recordings({}), 0)
 
-    def test_bridge_runs_it_every_10_minutes(self):
+    def test_bridge_waits_for_puffs_not_a_timer(self):   # a push, not a timer
         self.assertIn('threading.Thread(target=recordings, daemon=True, name="recordings").start()', BRIDGE)
         r = BRIDGE[BRIDGE.index("def recordings():"):]
         r = r[:r.index('name="recordings"')]
-        self.assertIn("puffs_sync.collect_recordings(cfg)", r)
-        self.assertIn("time.sleep(600)", r)
-        self.assertIn("WARNING keychain:", r)
+        self.assertIn("puffs_vnotes.WAKE.wait()\n", r)
+        self.assertIn('puffs_sync.collect_recordings({**cfg, "plain": device_text})', r)
+        i = BRIDGE.index('puffs_vnotes.waiting((q.get("notes")')
+        self.assertGreater(i, BRIDGE.index('return self._reply(401, b"bad token")'))   # only Puffs itself can say so
+
+    def test_a_freeze_restart_is_still_said(self):
+        b = BRIDGE[BRIDGE.index("def battery_copy():"):BRIDGE.index('name="battery-log"')]
+        self.assertLess(b.index("fetch_battery_log(cfg)"), b.index("new = freezes() - seen"))
+        self.assertIn("WARNING keychain:", b)
 
 
 class OldAlwaysOnClips(unittest.TestCase):
@@ -86,3 +92,32 @@ class FirmwareLogsTheFreeze(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoteLeavesTheInbox(unittest.TestCase):
+    """the first voice note was fetched and its page sent every 10 minutes: with delete_after_sync off, its
+    DELETE (which on Puffs only moves the sound to notes/) was never sent, so it stayed in the inbox."""
+    def test_told_note_is_always_moved_on(self):
+        import puffs_vnotes
+        dev = mock.Mock()
+        note = {"secs": 3, "text": "a b", "todos": [], "title": "t", "summary": "s"}
+        with mock.patch.object(puffs_vnotes, "find", return_value=Path("/x.md")), \
+                mock.patch.object(puffs_vnotes, "parse", return_value=note), \
+                mock.patch.object(puffs_vnotes, "page", return_value={}), \
+                mock.patch.object(puffs_vnotes, "send", return_value=True), mock.patch.object(puffs_sync, "log"):
+            for keep in (True, False):
+                dev.reset_mock()
+                self.assertTrue(puffs_sync.finish_note({"delete_after_sync": keep}, dev, "20261226T000000Z_note.wav",
+                                                       None, Path("/x.wav")))
+                dev.delete.assert_called_once_with("20261226T000000Z_note.wav")
+
+    def test_not_told_stays(self):
+        import puffs_vnotes
+        dev = mock.Mock()
+        note = {"secs": 3, "text": "", "todos": [], "title": "", "summary": ""}
+        with mock.patch.object(puffs_vnotes, "find", return_value=Path("/x.md")), \
+                mock.patch.object(puffs_vnotes, "parse", return_value=note), \
+                mock.patch.object(puffs_vnotes, "page", return_value={}), \
+                mock.patch.object(puffs_vnotes, "send", return_value=False), mock.patch.object(puffs_sync, "log"):
+            self.assertFalse(puffs_sync.finish_note({}, dev, "20261226T000000Z_note.wav", None, Path("/x.wav")))
+            dev.delete.assert_not_called()

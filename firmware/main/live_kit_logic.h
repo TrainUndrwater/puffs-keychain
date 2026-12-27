@@ -23,6 +23,7 @@ bool kit_fields_ok(const char *v, const char *key, const char *session);
 int kit_most_ms(int most_seconds);   // the longest a call by itself may run, ms (60 s to an hour; 0 or less: ten minutes)
 
 // ---- which way a call goes
+#define LIVE_MAC_RETRY_BEFORE_MS 1200   // a connect that failed sooner than this is tried once more (within the same wait)
 #define LIVE_MAC_WAIT_MS 3000       // with a kit: how long the Mac has to take the call before Puffs starts it itself
 typedef enum { MAC_ANSWERED, MAC_UNREACHED } mac_reach_t;   // ANSWERED: its reply headers came, whatever the code
 int live_mac_wait_ms(bool have_kit);                        // the Mac's connect + headers timeout

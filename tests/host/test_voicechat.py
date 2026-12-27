@@ -642,8 +642,8 @@ class Presence(unittest.TestCase):
 
     def test_every_hook_is_guarded(self):
         nav = self.read("nav.c")
-        self.assertNotIn("voicechat_wave_bubble(", nav)   # no voice message: one look with or without Silent (22 Dec 9:23 PM)
-        self.assertNotIn("voicechat_words_in(", nav)
+        # the voice message only in a call's row: nav_chat_live_wave, never a one-shot turn's you_typing
+        self.assertNotIn("voicechat_wave_bubble(", nav[nav.index("static void you_typing(void)"):][:400])
         for hook in ("? VC_CHAT_PAD_BOTTOM :",):
             line = next(l for l in nav.splitlines() if hook in l and not l.lstrip().startswith("//"))
             self.assertIn("voicechat_on()", line, hook)
@@ -693,10 +693,12 @@ class Presence(unittest.TestCase):
         self.assertIn("void sprites_hold(uint16_t bit, bool on);", self.read("sprites.h"))
         self.assertIn('use_log("vchat: record screen', vc)
 
-    def test_no_voice_message_fold(self):   # owner, 22 Dec 9:23 PM: Silent looked different; the fold and wave bubble went
+    def test_no_voice_message_fold(self):   # Silent looked different; the turn's fold went
         vc = self.read("voicechat.c")
-        for gone in ("void voicechat_words_in(", "static void fold_frame(", "s_fold_pic", "VC_FOLD,", "bubble_grow("):
+        for gone in ("VC_FOLD,",):          # no fold phase for a one-shot turn: one look with or without Silent
             self.assertNotIn(gone, vc)
+        # The original fold is back for a call's voice message only (test_voice_message_wave)
+        self.assertIn("if (!s_wave || !s_call ||", vc)
 
     def test_no_long_jobs_in_ui_v2(self):
         """Owner, 19 Dec 12:57 PM: no long-running jobs in UI v2. No "Working on it" chip, no collapse
@@ -856,7 +858,7 @@ class Presence(unittest.TestCase):
         self.assertNotIn("lv_obj_add_event_cb(s_send, send_cb, LV_EVENT_CLICKED", vc)
         self.assertIn("lv_obj_remove_flag(s_send, LV_OBJ_FLAG_SCROLL_CHAIN);", vc)
         self.assertIn("ui_press_own_haptic(s_send);", vc)
-        self.assertIn("if (s_call) {   // the square: hang up", vc)  # in a call it hangs up, never a cut-in
+        self.assertIn('if (live_chat_stop("the stop square")) return;', vc)  # in a call: send what's unanswered, or hang up; never a cut-in
 
 class PalOnlyWhenSeen(unittest.TestCase):   # 22 Dec: PSRAM fell to 95 KB in a call with a drawing
     """The moving pal (s_buf 2 x 122 KB + the stage's 123 KB) streams only while it can be seen: the record screen

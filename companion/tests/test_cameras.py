@@ -32,11 +32,22 @@ def setUpModule():
     # their Driveway alert as "not a delivery"): every Cameras here starts from the defaults
     _settings_patch = mock.patch.object(puffs_cameras, "SETTINGS_FILE", str(Path(tempfile.mkdtemp()) / "cameras-settings.json"))
     _settings_patch.start()
+    # and never the real Tell Puffs notes or faces: a real note about a camera changed how a test alert was judged
+    d = Path(tempfile.mkdtemp())
+    _others[:] = [mock.patch.object(puffs_cameras, "NOTES_FILE", str(d / "camera-notes.json")),
+                  mock.patch.object(puffs_cameras, "FACES_DIR", str(d / "faces"))]
+    for p in _others:
+        p.start()
+
+
+_others: list = []
 
 
 def tearDownModule():
     _cache_patch.stop()
     _settings_patch.stop()
+    for p in _others:
+        p.stop()
 
 
 def msg(events: dict, eid="e1"):
@@ -590,6 +601,21 @@ class AppTest(unittest.TestCase):
         self.assertEqual([e["id"] for e in o["today"]], ["c1"])   # family never listed, only counted
         self.assertEqual(o["family_hidden"], 1)
 
+    def test_deliveries_only_still_lists_the_day(self):   # Today must not say "Nothing yet today" when events were held back
+        self.c.set_setting("deliveries_only", True)
+        self.c.recent = [{"id": "c3", "where": "1. Driveway camera", "device": "enterprises/p/devices/a",
+                          "line": "Someone walked through", "skipped": puffs_cameras.DELIVERIES_ONLY, "ts": self.t[0] - 30, "frames": 1},
+                         {"id": "c4", "where": "1. Driveway camera", "device": "enterprises/p/devices/a",
+                          "line": "x", "skipped": "muted", "ts": self.t[0] - 40, "frames": 1},
+                         {"id": "c5", "where": "1. Driveway camera", "device": "enterprises/p/devices/a",
+                          "line": "", "skipped": "family: Sam", "ts": self.t[0] - 50, "frames": 1}]
+        o = self.c.overview()
+        self.assertEqual([e["id"] for e in o["today"]], ["c3"])            # Today isn't empty; family and muted stay out
+        self.assertEqual(set(o["today"][0]), {"id", "where", "line", "at", "pic"})   # the rows 44f209e already draws
+        self.assertEqual(o["family_hidden"], 1)
+        self.c.recent = [dict(self.c.recent[0], id=f"c{i}", ts=self.t[0] - i) for i in range(20)]
+        self.assertEqual(len(self.c.overview()["today"]), 8)                 # the same 8-row limit
+
     def test_mute_one_camera_and_pause_all(self):
         self.assertTrue(self.c.set_mute(0, 60))
         self.assertFalse(self.c.set_mute(9, 60))
@@ -797,6 +823,35 @@ class TeachTest(unittest.TestCase):
     def test_bridge_hook(self):
         src = (Path(__file__).resolve().parents[1] / "puffs_bridge.py").read_text()
         self.assertIn("cameras.teach(about, question)", src)
+
+
+    def test_a_tell_puffs_call_gpt_never_noted_leaves_exactly_one_note(self):
+        """Few notes were kept in calls about an alert. The after-call fallback, on the real notes
+        file: words but no video_note leave one note (one, also if run again); a plain question leaves none; no words
+        heard says so. One count-only line per call."""
+        import puffs_live_memory as mem
+        self.said["That was the meter reader checking the gas meter"] = {"teach": True, "label": "meter reader", "note": "checks the gas meter",
+                                                       "person": False, "skip": False, "reply": "Got it."}
+        self.said["who is that?"] = {"teach": False}
+
+        def call(said):
+            on = mem.About({}, "")
+            on.eid, on.cameras = "c1", self.c
+            on.keep_unnoted(said)
+            return on.tell_line()
+
+        line = call([["you", "That was the meter reader "], ["you", "checking the gas meter"], ["puffs", "Okay."]])
+        self.assertEqual(line, "tell puffs (Mac): your turns 2, notes in the call 0, kept after the call")
+        on_disk = json.loads((self.tmp / "camera-notes.json").read_text())["notes"]
+        self.assertEqual([(n["event"], n["skip"]) for n in on_disk], [("c1", False)])
+        call([["you", "That was the meter reader checking the gas meter"]])                 # the same said again: still one
+        self.assertEqual(len(json.loads((self.tmp / "camera-notes.json").read_text())["notes"]), 1)
+        self.assertEqual(call([["you", "who is that?"]]), "tell puffs (Mac): your turns 1, notes in the call 0, a question: nothing kept")
+        self.assertEqual(call([["puffs", "Hi."]]), "tell puffs (Mac): your turns 0, notes in the call 0, no words heard: nothing to keep")
+        self.assertEqual(len(json.loads((self.tmp / "camera-notes.json").read_text())["notes"]), 1)
+        link = (Path(__file__).resolve().parents[1] / "puffs_live_link.py").read_text()
+        self.assertIn("line = on.tell_line() if on is not None else None", link)
+        self.assertIn('n["tell_puffs"] = on.outcome', link)   # on the call's live-calls.jsonl entry
 
 
 class ClipsAreSafe(unittest.TestCase):

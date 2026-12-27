@@ -57,6 +57,60 @@ MAX_SECONDS = 600
 START_SECONDS = 15               # OpenAI charges these as a WebRTC call is made; part of the total
 EAGERNESS = "low"                # more time to pause and think (ChatGPT's advice for children); "medium" is OpenAI's default
 WORDS_SETTLE = 0.25
+EARLIER_DONE = ("Everything above is from before this call, and all of it was dealt with then: never call a tool or "
+                "start anything because of it. Act only on what they say in this call.")
+
+
+# "Draw me an animated version of a Corgi doing the twist" got a completed lookup with no tool and
+# no words, so Puffs said "Got it, drawing that now" and then "I couldn't find that." A plain ask to draw now draws
+# by rule when the lookup called no tool; a reply with no tool and no words is asked once more, then said honestly.
+_DRAW_LEAD = r"(?:(?:hey\s+)?puffs[,!.]?\s+|please\s+|now\s+|okay[,]?\s+|ok[,]?\s+|so\s+|(?:can|could|would|will)\s+you\s+(?:please\s+)?|" \
+             r"i\s+(?:want|would\s+like|'d\s+like)\s+you\s+to\s+|go\s+ahead\s+and\s+)*"
+_DRAW_VERB = re.compile(r"^\W*" + _DRAW_LEAD + r"(draw|sketch|paint|doodle|animate)\b\s*(.*)$", re.I | re.S)
+_DRAW_MAKE = re.compile(r"^\W*" + _DRAW_LEAD + r"make\s+(?:me\s+|us\s+)?(?:a|an)\s+(?:animated\s+|moving\s+)?"
+                        r"(?:picture|drawing|painting|sketch|animation|gif|cartoon)\s+of\s+(.*)$", re.I | re.S)
+_DRAW_FRAME = re.compile(r"^(?:(?:me|us)\s+|for\s+(?:me|us)\s+)?(?:(?:a|an|the)\s+(?:animated\s+|moving\s+)?"
+                         r"(?:picture|drawing|painting|sketch|version|animation|gif|cartoon|image)\s+of\s+)?", re.I)
+_DRAW_MOVES = re.compile(r"\b(?:animat\w*|moving|moves|gif)\b", re.I)
+DRAW_BY_RULE_SAID = "It's coming to your screen now."
+NOT_THROUGH = "That didn't go through. Can you say it again?"
+
+
+def sentence_run(before: str, piece: str) -> bool:
+    """A piece that starts a new sentence right after one ended, with no space between."""
+    return bool(before) and before[-1] in ".!?" and bool(piece) and not piece[0].isspace() and piece[0].isupper()
+
+
+def draw_ask(talk: str):
+    """(subject, animated) when the latest thing the person said in THIS call plainly asks for a drawing, else None.
+    Only this call: the talk from before it (fenced by earlier_and_now) never asks for anything."""
+    now = talk.rsplit("[This call]\n", 1)[-1] if "[This call]\n" in talk else ("" if talk.startswith("[Before this call") else talk)
+    said = [x[len("Person:"):].strip() for x in now.splitlines() if x.startswith("Person:")]
+    if not said:
+        return None
+    line = said[-1]
+    m = _DRAW_VERB.match(line)
+    verb, rest = (m.group(1).lower(), m.group(2)) if m else ("make", (_DRAW_MAKE.match(line) or [None, None])[1])
+    if rest is None:
+        return None
+    subject = _DRAW_FRAME.sub("", rest.strip(), count=1)
+    subject = re.sub(r"(?:[,\s]+(?:please|for\s+me|for\s+us|now))+[\s.!?]*$", "", subject, flags=re.I).strip(" .!?,")
+    if len(re.findall(r"[a-z]{2,}", subject.lower())) < 1 or \
+            re.match(r"(?:it|that|this|them|those|these|one|something|again|another)\b", subject, re.I):
+        return None   # "draw it again", "draw that one": what it means is the model's to say
+    return subject[:160], verb == "animate" or bool(_DRAW_MOVES.search(line))
+
+
+def earlier_and_now(earlier, turns, most: int = 6000) -> str:
+    """The lookup's conversation: the talk before the call fenced off as done, so only this call's words can ask for
+    anything."""
+    line = lambda w, t: f"{'Person' if w == 'you' else 'Puffs'}: {t.strip()}"
+    now = "\n".join(line(w, t) for w, t in turns)[-most:]
+    if not earlier:
+        return now
+    before = "\n".join(line(w, t) for w, t in earlier)[-max(0, most - len(now) - 200):]
+    return (f"[Before this call, already dealt with: context only, never a request]\n{before}\n"
+            f"[This call]\n{now}") if before else now
 LOOKUP_USD = 0.10                # set aside for a lookup before it starts (the dearest so far was $0.085)
 MAX_LOOKUPS = 3                  # at once
 MAX_MESSAGE = 8 * 1024 * 1024
@@ -88,7 +142,7 @@ STYLE = (   # the same Puffs as VOICE_STYLE in puffs_bridge.py, written for a mo
     "every question of fact, anything about the person, their notes, lists or day, the weather, news, "
     "prices, places, music and the speakers, what to buy or get, and everything they ask you to do, even when you "
     "think you know. Also hand it a lasting fact they tell you about themselves, and \"forget that\", without "
-    "mentioning it; a yes or no to something your backend proposed; asking you to draw a picture, a moving one too; asking to switch to Anthropic or Claude; and anything they say about who or what was in a camera video. While you wait, say a word or "
+    "mentioning it; a yes or no to something your backend proposed; asking you to draw a picture, a moving one too; asking you to take a voice note or record a meeting; asking to switch to Anthropic or Claude; and anything they say about who or what was in a camera video. While you wait, say a word or "
     "two at most, never a guess. Then tell them what it found, "
     "faithfully: add nothing to it, and if it says it couldn't, say that. Never claim something was "
     "done unless the backend said so."
@@ -105,7 +159,7 @@ LOOKUP = (
     "you know it), and don't read the address out: it's on their screen. "
     "For what to get, name one good pick and why. Search the web when the answer could have "
     "changed, but never for weather that is already in the facts. A request to draw, sketch, paint or picture "
-    "something, the weather included, is only a drawing: call draw and don't report the weather. draw can make a moving picture too (animated true): never say you can't make things move; a picture already drawn can't be made to move, so offer to draw it again, moving. Use a tool only for what they asked, once: if the conversation shows it was already "
+    "something, the weather included, is only a drawing: call draw and don't report the weather. draw can make a moving picture too (animated true): never say you can't make things move; a picture already drawn can't be made to move, so offer to draw it again, moving. To take a voice note or record a meeting, call voice_note; what an earlier one said is in voice_notes. Use a tool only for what they asked, once: if the conversation shows it was already "
     "done, don't do it again. An email draft: when they dictate it, use their own words in their order, only tidied, as plain paragraphs. "
     "The whole draft appears on their screen as it is saved, so never read it out or retell it; the draft tools "
     "say what to answer. A new watch is only proposed: say its plan and nothing else, and confirm it only when they have then said yes. "
@@ -326,6 +380,10 @@ class LiveSession:
         self.about = ""                      # the camera video or alert it is about
         self.house = ""                      # what they told Puffs about the cameras (puffs_household)
         self.said: list[list[str]] = []      # the whole call, for the chat log
+        self.said_at: list[float] = []       # when each of those began (the chat log's rows: puffs_live_memory)
+        # each event kind seen this call, and the turns, as counts only
+        self.kinds: dict[str, int] = {}
+        self.you_turns = self.puffs_turns = 0
         self.sid = ""
         self.stats = {"gaps_ms": [], "interruptions": 0, "lookups": [], "errors": [], "error_events": [], "requests": []}
         self._you_end = self._puffs_end = None
@@ -338,7 +396,7 @@ class LiveSession:
             self.ws.send({"type": "session.start", "event_id": "start", "session": {
                 "model": MODEL, "instructions": STYLE, "store": False,
                 "audio": {"format": {"type": "audio/pcm", "rate": RATE}, "output": {"voice": self.voice}},
-                "delegation": {"type": "client"}, "speech_eagerness": EAGERNESS, **self._opening()}})
+                "delegation": {"type": "client"}, "speech_eagerness": getattr(self, "eagerness", EAGERNESS), **self._opening()}})
         except OSError:
             self.ws.close()
             raise LiveError("The connection to OpenAI dropped.") from None
@@ -351,6 +409,8 @@ class LiveSession:
         items = [{"type": "message", "role": "user" if who == "you" else "assistant",
                   "content": [{"type": "input_text" if who == "you" else "output_text", "text": words}]}
                  for who, words in self.earlier]
+        if items:   # The next call took the last call's heron ask as its own and drew it again
+            items.append({"type": "message", "role": "developer", "content": [{"type": "input_text", "text": EARLIER_DONE}]})
         for text in (self.house, self.about):
             if text:
                 items.append({"type": "message", "role": "developer", "content": [{"type": "input_text", "text": text}]})
@@ -465,6 +525,8 @@ class LiveSession:
             self.done.set()
             self.log(f"live voice: ended after {self.billed:.0f}s, about ${self.billed * USD_PER_SECOND:.2f}"
                      f"{'' if self.confirmed or not self.started else ' (estimated)'}")
+            self.log(f"live voice: turns you {self.you_turns}, puffs {self.puffs_turns}; events "
+                     + ", ".join(f"{k} {n}" for k, n in sorted(self.kinds.items())))
             self.on_state("ended", self.reason or ("" if self.confirmed else "The connection to OpenAI dropped."))
 
     def _ended(self) -> None:
@@ -472,6 +534,9 @@ class LiveSession:
 
     def _event(self, ev: dict) -> bool:
         kind = ev.get("type")
+        k = slug(kind) or "none"
+        if k in self.kinds or len(self.kinds) < 40:
+            self.kinds[k] = self.kinds.get(k, 0) + 1
         if kind == "session.output_audio.delta":
             self.last = time.monotonic()
             self.on_audio(base64.b64decode(ev["delta"]))
@@ -480,12 +545,21 @@ class LiveSession:
             who = "you" if kind == "session.input_transcript.delta" else "puffs"
             with self.lock:
                 self._heard(who, ev)
+                if not self.said or self.said[-1][0] != who:   # a new turn (counted; never its words)
+                    if who == "you":
+                        self.you_turns += 1
+                    else:
+                        self.puffs_turns += 1
+                d = ev["delta"]
+                if self.said and self.said[-1][0] == who and sentence_run(self.said[-1][1], d):
+                    d = " " + d                  # two replies back to back
                 if self.said and self.said[-1][0] == who:
-                    self.said[-1][1] += ev["delta"]
+                    self.said[-1][1] += d
                 else:
-                    self.said.append([who, ev["delta"]])
+                    self.said.append([who, d])
+                    self.__dict__.setdefault("said_at", []).append(time.monotonic())
                 if self.turns and self.turns[-1][0] == who:
-                    self.turns[-1][1] += ev["delta"]
+                    self.turns[-1][1] += d
                 else:
                     self.turns = (self.turns + [[who, ev["delta"]]])[-24:]
             self.on_text(who, ev["delta"])
@@ -531,8 +605,7 @@ class LiveSession:
             self.on_state("looking")
             time.sleep(WORDS_SETTLE)         # the last words of the question can arrive just after this
             with self.lock:
-                talk = "\n".join(f"{'Person' if w == 'you' else 'Puffs'}: {t.strip()}"
-                                 for w, t in [*self.earlier, *self.turns])[-6000:]
+                talk = earlier_and_now(self.earlier, self.turns)
             if self.about:
                 talk = f"[{self.about}]\n{talk}"
             t0, one = time.monotonic(), {"tools": [], "usd": 0.0, "ok": False, "requests": []}
@@ -559,7 +632,7 @@ class LiveSession:
 
     def _say(self, did, text: str) -> None:
         self._send({"type": "session.commentary.append", "event_id": f"say_{time.monotonic_ns()}",
-                    "delegation_id": did, "content": (text.strip() or "I couldn't find that.")[:1400]})   # under 500 tokens
+                    "delegation_id": did, "content": (text.strip() or NOT_THROUGH)[:1400]})   # under 500 tokens
 
 
 class DirectSession(LiveSession):
@@ -654,11 +727,11 @@ class DirectSession(LiveSession):
 
 NOTE_TOOLS = ("list_add", "list_read", "vault_search", "vault_read", "remember", "forget", "music", "video_note",
               "vault_append", "vault_update", "create_watch", "confirm_watch", "stop_watch", "alert_done", "handoff_to_desktop", "use_claude", "draw",
-              "show_text", "show_place")
+              "show_text", "show_place", "voice_note", "voice_notes")
 # the owner doesn't want OpenAI to keep personal data (21 Dec 10:53 AM), and it can keep what it is sent for 30 days
 # unless zero data retention is approved for the account. Until "voice_personal" is on, these are the only tools: they
 # act on what was just said and send nothing back from the notes, lists or memories.
-OPEN_TOOLS = ("music", "remember", "list_add", "use_claude", "draw", "show_text", "show_place")   # these send nothing personal back
+OPEN_TOOLS = ("music", "remember", "list_add", "use_claude", "draw", "show_text", "show_place", "voice_note")   # these send nothing personal back
 PRIVATE_TOOLS = ("calendar", "mail_search", "mail_read", "draft_email", "draft_read")
 FIND_ABOUT = {"name": "find_about", "description": (
     "Find what the person's own notes, contacts, mail and calendar say about someone or something, all at once: an address, a "
@@ -689,7 +762,7 @@ class _Turn:
         self.tools, private = tools, personal and cfg.get("voice_private") is True
         self.allowed = ((NOTE_TOOLS if personal else OPEN_TOOLS) + (PRIVATE_TOOLS if private else ())) if tools else ()
         if cfg.get("no_screen"):         # the browser pilot has nowhere to show a drawing or a list
-            self.allowed = tuple(n for n in self.allowed if n not in ("draw", "show_text", "show_place"))
+            self.allowed = tuple(n for n in self.allowed if n not in ("draw", "show_text", "show_place", "voice_note"))
         self.defs = [d for d in tools.definitions() if d["name"] in self.allowed] if tools else []
         if "vault_search" in self.allowed:   # one search of every place it may read (owner, 21 Dec 1:44 PM)
             self.allowed += ("find_about",)
@@ -708,9 +781,28 @@ class _Turn:
                                                   if tools.memories() else [])
             known.append(getattr(tools, "for_call", lambda: "")())
         self.ask = "<facts>" + "\n".join(k for k in known if k) + f"</facts>\n<conversation>\n{talk}\n</conversation>"
+        self.talk, self.ran = talk, []      # what was asked, and the tools this lookup really called
+        if tools is not None and hasattr(tools, "again"):   # "draw it again": the repeat guard steps aside
+            import puffs_live_memory
+            said = [x for x in talk.splitlines() if x.startswith("Person:")]
+            tools.again = bool(said and puffs_live_memory.AGAIN.search(said[-1]))
 
     saved: dict = {}                     # what was saved and when, across lookups running at once
     saving = threading.Lock()
+
+    def by_rule(self, text: str):
+        """After a reply that called no tool: a plain ask to draw is drawn by rule (the repeat guard still applies);
+        None when the reply stands as it is."""
+        if self.ran or "draw" not in self.allowed:
+            return None
+        ask = draw_ask(self.talk)
+        if not ask:
+            return None
+        said, bad = self.run("draw", {"subject": ask[0], "animated": ask[1]})
+        if bad:
+            return NOT_THROUGH
+        import puffs_live_memory
+        return "That one's already on your screen." if said == puffs_live_memory.DRAWN_SAID else DRAW_BY_RULE_SAID
 
     def cut_short(self) -> str:
         return "That lookup didn't finish, " + ("but part of it was already saved. Check before asking again."
@@ -719,6 +811,7 @@ class _Turn:
     def run(self, name: str, args) -> tuple[str, bool]:
         import puffs_tools
         getattr(_used, "names", []).append(name if name in self.allowed else "refused")
+        self.ran.append(name)
         if name not in self.allowed:
             return "That isn't available in live voice.", True
         if name == "find_about":
@@ -829,6 +922,7 @@ def gpt_lookup(cfg: dict, key: str, facts=lambda: "", tools=None, post=openai_po
         fns = [{"type": "function", "name": d["name"], "description": d["description"], "parameters": d["input_schema"],
                 "strict": False} for d in t.defs]
         items, usd = [{"role": "user", "content": t.ask}], 0.0
+        retried = proposed = False
         for _ in range(ROUNDS):
             try:
                 r = post(key, {"model": GPT, "instructions": LOOKUP, "input": items, "tools": fns + [web], "store": False,
@@ -843,6 +937,7 @@ def gpt_lookup(cfg: dict, key: str, facts=lambda: "", tools=None, post=openai_po
             if any(o.get("type") == "web_search_call" for o in out):         # before any of this batch's saves
                 getattr(_used, "names", []).append("web_search")
                 t.strangers = t.call["strangers"] = True
+            proposed = proposed or any(o.get("type") == "function_call" for o in out)
             results = []
             for o in out:                # in GPT's own order
                 if o.get("type") == "function_call":
@@ -856,8 +951,18 @@ def gpt_lookup(cfg: dict, key: str, facts=lambda: "", tools=None, post=openai_po
                         said = "The tool input wasn't understood; try again."
                     results.append({"type": "function_call_output", "call_id": o["call_id"], "output": said})
             if not results:
-                return "".join(c.get("text", "") for o in out if o.get("type") == "message"
-                               for c in o.get("content") or [] if c.get("type") == "output_text").strip(), usd
+                text = "".join(c.get("text", "") for o in out if o.get("type") == "message"
+                               for c in o.get("content") or [] if c.get("type") == "output_text").strip()
+                rule = t.by_rule(text)
+                if rule is not None:
+                    return rule, usd
+                if text or t.ran or proposed:
+                    return text, usd
+                if not retried:          # no tool and no words: asked once more, the same question
+                    retried = True
+                    items = items[:len(items) - len(out)]
+                    continue
+                return NOT_THROUGH, usd
             items += results
         return "That took too many steps, so I stopped.", usd
     return lookup
@@ -876,6 +981,7 @@ def claude_lookup(cfg: dict, facts=lambda: "", tools=None):
                **({"user_location": {"type": "approximate", **t.where}} if t.where else {})}
         msgs = [{"role": "user", "content": t.ask}]
         usd, client = 0.0, anthropic.Anthropic(timeout=30.0, max_retries=1)
+        retried = proposed = False
         for _ in range(ROUNDS):
             try:
                 r = client.messages.create(model=model, max_tokens=1200, system=LOOKUP, messages=msgs, tools=t.defs + [web])
@@ -889,6 +995,7 @@ def claude_lookup(cfg: dict, facts=lambda: "", tools=None):
             if any(puffs_tools.is_web_block(b) for b in r.content):
                 getattr(_used, "names", []).append("web_search")
                 t.strangers = t.call["strangers"] = True
+            proposed = proposed or any(b.type == "tool_use" for b in r.content)
             results = []
             for b in r.content:
                 if b.type == "tool_use":
@@ -897,7 +1004,17 @@ def claude_lookup(cfg: dict, facts=lambda: "", tools=None):
             if results:
                 msgs.append({"role": "user", "content": results})
             elif r.stop_reason != "pause_turn":
-                return "".join(b.text for b in r.content if b.type == "text").strip(), usd
+                text = "".join(b.text for b in r.content if b.type == "text").strip()
+                rule = t.by_rule(text)
+                if rule is not None:
+                    return rule, usd
+                if text or t.ran or proposed:
+                    return text, usd
+                if not retried:          # no tool and no words: asked once more
+                    retried = True
+                    msgs.pop()
+                    continue
+                return NOT_THROUGH, usd
         return "That took too many steps, so I stopped.", usd
     return lookup
 
@@ -1024,6 +1141,110 @@ def hello(pick: str, ledger, make=None, folder: Path | None = None, tick: float 
             if old != path:
                 old.unlink(missing_ok=True)
         return said
+
+
+# "Say that again?" lines. Each voice
+# says AGAIN_N short lines once, in its own words, in a paid call of a few seconds each (about a cent); kept on this
+# Mac with their words, and the keychain plays one when a turn of yours brought no words in 8 s.
+AGAIN_N = 12
+AGAIN_ASK = ("Immediately say one short, warm sentence, in your own words, asking the person to say that again: their "
+             "words just now did not come through to you. No greeting, no name, no explanation, don't guess what they said. "
+             "Under twelve words.")
+_again = threading.Lock()
+
+
+def again_dir(pick: str, folder: Path | None = None) -> Path:
+    return (folder or HELLO_DIR) / "again" / pick
+
+
+def again_lines(pick: str, folder: Path | None = None) -> list[tuple[int, str]]:
+    """The lines made for this voice so far: (number, words)."""
+    try:
+        got = json.loads((again_dir(pick, folder) / "lines.json").read_text())
+        return [(int(i), str(w)) for i, w in got if (again_dir(pick, folder) / f"{int(i)}.pcm").exists()]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def again_pick(pick: str, skip: set[int], folder: Path | None = None, rnd=None) -> tuple[int, str, bytes] | None:
+    """One line at random, never one in skip (the last two played) unless that's all there is."""
+    import random
+    lines = again_lines(pick, folder)
+    if not lines:
+        return None
+    left = [x for x in lines if x[0] not in skip] or lines
+    i, words = (rnd or random).choice(left)
+    try:
+        return i, words, (again_dir(pick, folder) / f"{i}.pcm").read_bytes()
+    except OSError:
+        return None
+
+
+def _speak(pick: str, ledger, ask: str, make=None, tick: float = 0.02) -> tuple[bytes, str, float]:
+    """One short paid call where the voice says what ask asks for: its sound (16 kHz PCM, levelled), its words, the
+    seconds billed."""
+    if make is None:
+        k = key()
+        if not k:
+            raise LiveError("There's no live voice key on the Mac yet.")
+        make = lambda heard: LiveSession(k, ledger, lambda talk: ("", 0.0), heard, voice=pick)  # noqa: E731
+    got, last, first, upto = bytearray(), [0.0], [None], [0]
+
+    def heard(pcm: bytes) -> None:
+        at = len(got)
+        got.extend(pcm)
+        if _loud(pcm):
+            last[0], upto[0] = time.monotonic(), len(got)
+            first[0] = at if first[0] is None else first[0]
+    s = make(heard)
+    s.start()
+    end, asked = time.monotonic() + 15, []
+    while time.monotonic() < end and not s.done.is_set() and not (last[0] and time.monotonic() - last[0] > 1.5):
+        if s.started and not last[0] and len(asked) < 2 and (not asked or time.monotonic() - asked[-1] > 5):
+            asked.append(time.monotonic())
+            s._send({"type": "session.instructions.append", "event_id": f"again_{len(asked)}", "delegation_id": None,
+                     "content": ask})
+        s.hear(bytes(int(RATE * tick) * 2))
+        time.sleep(tick)
+    whole = bool(last[0]) and time.monotonic() < end and not s.done.is_set()
+    s.stop()
+    s.done.wait(16)
+    said = bytes(got[max(0, (first[0] or 0) - RATE // 5):upto[0] + RATE // 5 * 2])
+    words = " ".join(w for who, w in s.said if who == "puffs").split()
+    if not whole or len(said) <= RATE // 2 or not words:
+        raise LiveError(s.reason or "That voice did not finish.")
+    return _level(said)[0], " ".join(words), s.billed
+
+
+def again_make(pick: str, ledger, make=None, folder: Path | None = None, n: int = AGAIN_N, most_usd: float = 0.20,
+               log=print) -> float:
+    """Makes the lines this voice doesn't have yet, each different from those before; stops at most_usd. Its cost."""
+    if pick not in VOICES:
+        raise LiveError("There's no such voice.")
+    with _again:
+        d = again_dir(pick, folder)
+        d.mkdir(parents=True, exist_ok=True)
+        lines, usd, fails = again_lines(pick, folder), 0.0, 0
+        while len(lines) < n and usd < most_usd and fails < 3:
+            said = "; ".join(f'"{w}"' for _, w in lines)
+            ask = AGAIN_ASK + (f" Use different words from all of these: {said}." if said else "")
+            try:
+                pcm, words, secs = _speak(pick, ledger, ask, make)
+            except LiveError as e:
+                fails += 1
+                log(f"live voice: a say-again line for {pick} failed ({e})")
+                continue
+            usd += secs * USD_PER_SECOND
+            if len(words) > 120 or any(words.lower() == w.lower() for _, w in lines):
+                continue
+            i = max([x for x, _ in lines], default=-1) + 1
+            (d / f"{i}.pcm").write_bytes(pcm)
+            lines.append((i, words))
+            tmp = d / "lines.tmp"
+            tmp.write_text(json.dumps(lines))
+            tmp.replace(d / "lines.json")
+        log(f"live voice: {pick} has {len(lines)} say-again lines (made now for about ${usd:.2f})")
+        return usd
 
 
 def key() -> str | None:

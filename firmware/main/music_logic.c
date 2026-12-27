@@ -3,6 +3,7 @@
 #include "ui_carousel_logic.h"
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
 #define PAGE_W 466
 #define PAGES  4   // Now playing, Controls, Speakers, Recent (20 Dec: the Home page went)
@@ -388,4 +389,66 @@ int music_match(const char *said, const char *name)
         if (have) return hit * 100 / have;
     }
     return 0;
+}
+
+int music_ring_sweep(int x, int y)
+{
+    double deg = atan2((double)(y - RING_CY), (double)(x - RING_CX)) * 180.0 / M_PI;   // -180..180, clockwise
+    int t = (int)lround(deg * 10.0) - RING_START * 10;
+    return ((t % 3600) + 3600) % 3600;
+}
+
+bool music_ring_hit(int x, int y)
+{
+    long dx = x - RING_CX, dy = y - RING_CY;
+    if (dx * dx + dy * dy < (long)RING_HIT_IN * RING_HIT_IN) return false;
+    int s = music_ring_sweep(x, y);
+    return s <= RING_SPAN + RING_GAP_PAD || s >= 3600 - RING_GAP_PAD;
+}
+
+int music_ring_gesture(int x0, int y0, int dx, int dy)
+{
+    if (dx * dx + dy * dy < RING_MOVE_PX * RING_MOVE_PX) return MG_WAIT;
+    // the top band: near straight down is the pull home, wherever on the upper arc it starts
+    if (y0 < RING_TOP_BAND && dy > 0 && dy >= 2 * (dx < 0 ? -dx : dx)) return MG_IGNORE;   // within ~27 degrees of straight down
+    double ux = x0 - RING_CX, uy = y0 - RING_CY, r = sqrt(ux * ux + uy * uy);
+    if (r < 1) return MG_IGNORE;
+    ux /= r; uy /= r;
+    double across = fabs(dx * ux + dy * uy), along = fabs(-dx * uy + dy * ux);
+    return along > across * RING_ALONG ? MG_RING : MG_IGNORE;   // clearly along it, not a near-tie
+}
+
+int music_ring_dsweep(int from, int to)
+{
+    int d = ((to - from) % 3600 + 3600) % 3600;
+    return d > 1800 ? d - 3600 : d;
+}
+
+int music_ring_move(int pos_start, int dsweep)
+{
+    int pos = pos_start + (int)lround(dsweep * 100.0 / RING_SPAN);
+    return pos < 0 ? 0 : pos > 100 ? 100 : pos;
+}
+
+int music_ring_point(int pos, int *x, int *y)
+{
+    if (pos < 0) pos = 0;
+    if (pos > 100) pos = 100;
+    double deg = RING_START + pos * (RING_SPAN / 10.0) / 100.0, a = deg * M_PI / 180.0;
+    *x = RING_CX + (int)lround(RING_R * cos(a));
+    *y = RING_CY + (int)lround(RING_R * sin(a));
+    return ((int)lround(deg)) % 360;
+}
+
+int music_btn_vol(int cur, int dir, int cap)
+{
+    if (dir > 0) return cur >= cap ? cur : (cur + MUSIC_BTN_STEP > cap ? cap : cur + MUSIC_BTN_STEP);
+    return cur - MUSIC_BTN_STEP < 0 ? 0 : cur - MUSIC_BTN_STEP;
+}
+
+void music_pick_lines(const char *name, int n, bool playing, int cap, char *main, size_t mn, char *sub, size_t sn)
+{
+    if (n > 1) snprintf(main, mn, "%s + %d", name, n - 1);
+    else snprintf(main, mn, "%s", name);
+    snprintf(sub, sn, "%s \xC2\xB7 up to %d%%", playing ? "Playing" : "Idle", cap);
 }

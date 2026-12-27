@@ -67,7 +67,7 @@ uint32_t music_region_avg(const uint16_t *px, int n, int x0, int x1, int y0, int
 void music_grad_tile(uint32_t left, uint32_t right, uint16_t *dst, int w, int h);
 void music_band_tile(uint32_t left, uint32_t right, uint32_t bot, uint16_t *dst, int w, int rows,
                      int band_y, int band_h, int h, int start_y);
-enum { MG_WAIT, MG_VERTICAL, MG_VOLUME, MG_CLOSE, MG_PAGE, MG_IGNORE };
+enum { MG_WAIT, MG_VERTICAL, MG_VOLUME, MG_CLOSE, MG_PAGE, MG_IGNORE, MG_RING };
 #define MG_EDGE_PX 40
 int music_vol_gesture(int dx, int dy, bool vp_open, bool on_row, int x0);
 int music_vol_drag(int v_start, int dx, int track_w);
@@ -84,3 +84,47 @@ int music_progress_px(long long pos_ms, long long dur_ms, int w);
 // 0..100, 101 when it is the name exactly. Filler ("the", "playlist") doesn't count unless it is all there is
 #define MUSIC_MATCH_OK 60
 int music_match(const char *said, const char *name);
+
+// ---- the volume ring around the round glass on Now playing: 270 degrees, open at the bottom (over the page
+// dots), centre 233,233. Its travel runs clockwise from the lower left (135 degrees, LVGL's angles: 0 at 3 o'clock,
+// y down) over the top to the lower right (45). A "sweep" is tenths of a degree along it: 0..2700 on the ring,
+// 2700..3599 the gap at the bottom.
+#define RING_CX       233
+#define RING_CY       233
+#define RING_R        218     // the middle of its track
+#define RING_W        8       // at rest
+#define RING_W_HELD   16      // a finger on it, or the buttons stepping
+#define RING_START    135     // degrees: where 0 sits
+#define RING_SPAN     2700    // tenths
+#define RING_HIT_IN   192     // a touch this far out from the centre or more is on the ring
+#define RING_GAP_PAD  50      // tenths past each end of the ring that still count as the ring
+#define RING_MOVE_PX  12      // a finger moves this far before the ring decides (a touch alone is never volume)
+#define RING_TOP_BAND 140     // a press above this y that goes mostly down is the pull home, never the ring
+#define RING_ALONG    1.5     // a ring drag: this many times more along the ring than across it
+// Now playing under the ring (no grab bar: the ring is the top edge). Every piece keeps NP_RING_CLEAR px or more
+// inside the ring's inner edge with a finger on it (RING_R - RING_W_HELD / 2), the room chip at its widest too.
+#define NP_RING_CLEAR 12
+#define NP_ART_Y      122     // the cover's centre (ART_N wide, music.c)
+#define NP_TITLE_Y    214
+#define NP_SUB_Y      244
+#define NP_CHIP_Y     276     // the room chip, under the artist
+#define NP_CHIP_H     30
+#define NP_CHIP_MAX_W 300     // longer names are cut with "..."; the "+ N" always shows
+#define NP_CTRL_Y     334     // previous / play / next
+#define NP_PLAY_D     68
+#define NP_SIDE_D     56
+#define NP_SIDE_DX    86
+int music_ring_sweep(int x, int y);                 // a point's sweep, 0..3599
+bool music_ring_hit(int x, int y);                  // a press there is on the ring (not the gap, not the middle)
+// once the finger has moved 10 px from a press on the ring: along it (MG_RING) or across it (MG_IGNORE: a page
+// swipe at the sides, the pull down at the top, as anywhere else); MG_WAIT till then
+int music_ring_gesture(int x0, int y0, int dx, int dy);
+int music_ring_dsweep(int from, int to);            // the short way round, -1799..1800
+int music_ring_move(int pos_start, int dsweep);     // the ring's travel (0..100) moved by a finger's sweep
+int music_ring_point(int pos, int *x, int *y);      // where travel pos sits on the ring's track; returns degrees
+// the side buttons in Music: one press, one step of the group's volume; louder stops at the limit (one set
+// louder in the Sonos app is left alone), quieter goes to 0 at least
+#define MUSIC_BTN_STEP 2
+int music_btn_vol(int cur, int dir, int cap);
+// a room picker card's lines: "Kitchen + 2" and "Playing · up to 45%" (n: speakers in the group)
+void music_pick_lines(const char *name, int n, bool playing, int cap, char *main, size_t mn, char *sub, size_t sn);

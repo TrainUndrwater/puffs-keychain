@@ -17,6 +17,11 @@
 // full screen at the glass's size, shown 1:1 (when a piece is free). 464, not 466: the decoder's widest (CAM_ALERT_PX,
 // a multiple of 16); at 466 every decode failed ("didn't open (no decode)", 23 Dec 7:34 AM) and the thumbnail stayed up
 #define GALLERY_GLASS  464
+// the full picture's side for the PSRAM free and its largest block: the glass's size (shown 1:1, plays an animated
+// drawing's frames, drags at full speed) by the camera player's own rule (camplay_fits: one block for it, 300 KB
+// left after), else Messages' size. Was a block of 464 px + 64 KB: evenings sat at 416-448 KB, inside that gap
+int gallery_full_side(size_t free_now, size_t largest);
+#define GALLERY_GROW_WAIT_MS 500              // the full picture waits at most this for the grow's own picture to go
 #define GALLERY_FULL   352                      // full screen: decoded at Messages' size, shown scaled to the circle
 // LVGL's scale for a full-screen picture of this side: exactly 1:1 (a plain copy, no transform) at the glass's size
 static inline int gallery_full_scale(int side) { return side == GALLERY_GLASS ? 256 : 256 * 466 / side; }

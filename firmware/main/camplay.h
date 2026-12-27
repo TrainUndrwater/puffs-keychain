@@ -34,6 +34,9 @@ bool camplay_still_save(const char *id, const uint8_t *jpg, int n);
 // frame lands. loops: how many times round before it holds still on the last frame (0 = until
 // the image goes). Starting another clip puts the previous image back to its restore picture.
 void camplay_start(lv_obj_t *img, const char *id, camplay_size_t size, const void *restore, int loops);
+// Display lock held, just before camplay_start(.., CAMPLAY_FULL, ..): it plays no bigger than side (a Gallery drawing
+// open at 352 px: its 464 px frames shrunk to it), from one buffer if two don't fit (camplay_bufs)
+void camplay_cap_next(int side);
 bool camplay_playing(const lv_obj_t *img);   // display lock held
 // the clip's frame on screen now (side x side RGB565), or NULL: display lock held; valid until the next frame or a stop
 const uint16_t *camplay_frame(const lv_obj_t *img, int *side);
@@ -75,6 +78,7 @@ bool camplay_cached(const char *id);   // any task: its frames are on the card, 
 void camplay_cache_prune(void);
 bool camplay_newest_cached(char *out, size_t n);   // the newest whole clip on the card (the screen pass)
 bool camplay_busy(void);
+void camplay_progress(bool *passed_once, long long *since_frame_ms);   // cam_alert: played through once; since its last frame
 // An animated drawing's clip ("g" + its 8-digit gallery number): frames in the gallery's a<number>/ folder, its own gap
 // between frames (the "done" file's third number), played from the card only
 bool camplay_gallery_clip(const char *id);

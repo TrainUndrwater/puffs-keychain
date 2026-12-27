@@ -65,3 +65,4 @@ int camplay_time_line(char *out, size_t cap, int frames, int fetch_ms, int decod
 }
 
 bool camplay_pair_gives_up(int waited_ms) { return waited_ms >= CAMPLAY_PAIR_WAIT_MS; }
+bool camplay_pair_futile(bool pal_active, bool pal_released) { return !pal_active || pal_released; }

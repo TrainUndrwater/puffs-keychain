@@ -3,6 +3,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zlib
 from pathlib import Path
 
@@ -72,8 +73,8 @@ class Shot(unittest.TestCase):
         fw = sync[sync.index("SHOT_SCREENS[] = {"):sync.index("};", sync.index("SHOT_SCREENS[] = {"))]
         self.assertEqual(sorted(x for x in puffs_shot.SCREENS), sorted(fw.split("{", 1)[1].replace('"', "").replace(" ", "").replace("\n", "").split(",")))
         self.assertIn('nav_show("awake");', sync)
-        self.assertIn('if (moved) nav_show("home");', sync)
-        self.assertIn('moved = nav_show(s_shot_screen) && strcmp(s_shot_screen, "home");', sync)   # home is opened too
+        self.assertIn('if (moved) nav_show_lvgl("home");', sync)
+        self.assertIn('moved = nav_show_lvgl(s_shot_screen) && strcmp(s_shot_screen, "home");', sync)   # home is opened too
 
     def test_every_install_ends_with_a_picture(self):
         # owner, 23 Dec 11:25 AM: screenshots are part of deploying, not something they check by hand
@@ -85,7 +86,8 @@ class Shot(unittest.TestCase):
 
     def test_wired_in(self):
         bridge = (ROOT / "companion" / "puffs_bridge.py").read_text()
-        self.assertIn('extras["shot"] = puffs_shot.wanted()', bridge)
+        self.assertIn('shot_id, shot_screen = puffs_shot.offer()', bridge)
+        self.assertIn('extras["shot"] = shot_id', bridge)
         self.assertIn('"/shot/part"', bridge)
         self.assertIn('puffs_ota_relay.signed_ok(self.headers, "POST", self.path, False, cfg["token"])', bridge)
         ms = (ROOT / "firmware" / "main" / "mac_status.c").read_text()
@@ -96,5 +98,54 @@ class Shot(unittest.TestCase):
         self.assertIn("--via-bridge", (ROOT / "tools" / "puffs_screen.py").read_text())
 
 
+    def test_offered_once(self):
+        # Puffs crashed taking a Settings picture, and each restart took the same ask again (six resets
+        # in two minutes). The bridge hands an ask out at one check-in only; its strips are still taken while it's fresh.
+        puffs_shot._want.clear()
+        with mock.patch.object(puffs_shot, "quiet_hours", return_value=False):
+            sid = puffs_shot.arm("settings")
+        self.assertEqual(puffs_shot.offer(), (sid, "settings"))
+        self.assertEqual(puffs_shot.offer(), (None, ""))      # the next check-in: nothing
+        self.assertEqual(puffs_shot.wanted(), sid)             # still fresh: its strips are still taken
+        puffs_shot._want.clear()
+        self.assertEqual(puffs_shot.offer(), (None, ""))
+
+    def test_taken_once_across_resets_and_drawn_on_lvgl(self):
+        sync = (ROOT / "firmware" / "main" / "sync.c").read_text()
+        self.assertIn("static RTC_NOINIT_ATTR long s_shot_done;", sync)   # kept through a panic or restart
+        b = sync[sync.index("void sync_shot_wanted("):]
+        b = b[:b.index("\n}\n")]
+        self.assertLess(b.index("s_shot_done = id;"), b.index("xTaskCreate(shot_task"))   # taken before the picture
+        t = sync[sync.index("static void shot_task(void *arg)"):sync.index("void sync_shot_wanted(")]
+        # nothing built or drawn on the small shot task: both on LVGL's own (Settings overflowed it)
+        self.assertNotIn("shot_strip(scr", t)
+        self.assertNotIn(" nav_show(s_shot_screen)", t)
+        self.assertIn("shot_strip_lvgl(scr, buf, w, y, rows)", t)
+        self.assertIn("lv_async_call(strip_on_lvgl, &j)", sync)
+        self.assertIn("lv_async_call(nav_on_lvgl, &j)", sync)
+        self.assertIn("uxTaskGetStackHighWaterMark(NULL), SHOT_STACK", t)   # measured on Puffs at every picture
+        for caller in ("static esp_err_t h_screen(", "uint32_t sync_screen_crc("):
+            c = sync[sync.index(caller):]
+            c = c[:c.index("\n}\n")]
+            self.assertNotIn("shot_strip(scr", c)
+            self.assertIn("shot_strip_lvgl(", c)
+
+    def test_pictures_only_after_marked_good_and_stop_at_a_miss(self):
+        ota = (ROOT / "tools" / "puffs_ota.py").read_text()
+        good = ota.index('elif state == "good":')
+        self.assertGreater(ota.index("return screens_after(args.screens)"), good)   # never before Puffs marks it good
+        self.assertEqual(ota.count("screens_after(args.screens)"), 1)
+        self.assertIn("if r.returncode != 0 or \"saved\" not in last:", ota)       # one miss: nothing more asked
+        self.assertIn("            break\n", ota[ota.index("def screens_after"):])
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class NotesScreen(unittest.TestCase):
+    """Voice notes: the list can be pictured like any screen, a note's own page never."""
+    def test_the_list_only(self):
+        import puffs_shot
+        self.assertIn("notes", puffs_shot.SCREENS)
+        self.assertFalse([s for s in puffs_shot.SCREENS if s.startswith("note") and s != "notes"])

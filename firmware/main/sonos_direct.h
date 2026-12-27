@@ -23,9 +23,9 @@ bool sd_toggle_room(const char *name);              // Speakers: in or out of th
 // with room's group first (rooms that are gone skipped; volume never touched). "" = just room.
 bool sd_play(const char *uri, const char *meta, const char *room, const char *group);
 bool sd_select(const char *name);   // the keychain controls this room's group now
+bool sd_group_id(char *out, size_t n);   // the chosen room's group, asked now: the id Sonos' cloud knows it by (sonos_find.c)
 const char *sd_room(void);      // the room the keychain controls (what errors name)
 bool sd_nothing_loaded(void);     // the last Play found nothing to play (empty queue): replay a Recent entry
 bool sd_refused(void);            // the last request was answered with a refusal (not just unreachable)
 void sd_learn(const char *const *ips, int n);       // addresses the bridge knows (when it's up)
 bool sd_heap_ok(void);          // internal RAM above the floor: safe to open a socket
-void sd_set_vol_cap(int cap);   // the bridge's volume cap, when it's lower than SONOS_VOL_MAX

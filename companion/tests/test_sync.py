@@ -32,6 +32,7 @@ class FakeDevice(http.server.BaseHTTPRequestHandler):
     chat = None
     clock = None
     sync_states = []
+    pages, vnote_code = [], 200
 
     def log_message(self, *a):
         pass
@@ -71,8 +72,13 @@ class FakeDevice(http.server.BaseHTTPRequestHandler):
             self._ok({"ok": True})
 
     def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if not self._auth():
             return
+        if self.path == "/api/vnote":
+            if FakeDevice.vnote_code != 200:
+                return self.send_error(FakeDevice.vnote_code)
+            FakeDevice.pages.append(json.loads(body))
         if self.path.startswith("/api/time"):
             FakeDevice.clock = int(self.path.split("epoch=")[1])
         if self.path.startswith("/api/sync"):
@@ -94,6 +100,7 @@ class SyncTest(unittest.TestCase):
             "20261208T173000Z_amb.wav": wav_bytes(2),                    # just noise
         }
         FakeDevice.sync_states = []
+        FakeDevice.pages, FakeDevice.vnote_code = [], 200
         self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeDevice)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
@@ -142,7 +149,7 @@ class SyncTest(unittest.TestCase):
         self.assertNotIn("BLANK_AUDIO", d)
         self.assertEqual(d.count("## "), 2, "one ambient section + one note link; noise adds nothing")
         # the note's time is local (this test runs in any timezone)
-        self.assertRegex(d, r"note: \[\[2026-12-0[78] \d{6} Voice note\]\]")
+        self.assertRegex(d, r"note: \[\[2026-12-0[78] \d{6} Buy oat milk\]\]")   # a short note is its own title
 
         # the power-loss file got its header repaired
         fixed = next(Path(self.cfg["audio_dir"]).rglob("20261208T172000Z_amb.wav")).read_bytes()

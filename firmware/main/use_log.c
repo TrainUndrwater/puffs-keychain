@@ -8,7 +8,7 @@
 // 24, not 8 (22 Dec 11:21 AM: a Mac-off call ended as the camera player opened; eight lines in that second filled it
 // and the call's "live mem", "live call" and "live end" were lost). In PSRAM: the lines are only copied, under the lock
 #define N 24
-#define W 112
+#define W 160   // a voice note's line runs to ~125
 static EXT_RAM_BSS_ATTR char s_line[N][W];
 static int s_head, s_count;
 static unsigned s_dropped;   // lines lost since the last one taken: said in the log once there's room

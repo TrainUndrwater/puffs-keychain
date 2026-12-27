@@ -22,6 +22,7 @@ bool sprites_start(lv_obj_t *img);
 void sprites_safe_mode(int mode);
 bool sprites_face_note_take(char *out, size_t n, bool *failed);   // the last face switch (size, memory, or FAILED), once
 bool sprites_pal_resizes(const char *pal);   // picking it changes the frame size (the picker frees its pictures first)
+bool sprites_reading(void);   // a face read from the card is under way now
 bool sprites_read_stats_take(unsigned *reads, unsigned *slowest_ms, unsigned *kb);   // the face's card reads since last asked (battery log)   // main.c, before avatar_init: 0 the saved face, 1 the built-in set, 2 none (vc_boot_face_mode)
 bool sprites_active(void);
 int sprites_frame_w(void);   // 320 or 466 (full-height sets)
@@ -87,6 +88,7 @@ void sprites_voice_render(uint16_t *rgb, uint8_t *alpha, int w, int h, int ox, i
 #define SPRITES_HOLD_TALK 64
 #define SPRITES_HOLD_CAM  1024  // the camera player sliding in or out: the pal below holds its frame
 #define SPRITES_HOLD_SHOT 2048  // a screenshot is being read strip by strip: the face holds one frame (23 Dec: Santa came out sliced at the strip lines)
+#define SPRITES_HOLD_NOTE 4096  // a voice note's dark screen (vnotes_app.c)
 #define SPRITES_HOLD_PULL 512   // the Alerts pull from home (watch.c): the pal below holds its frame till it settles
 
 // Wi-Fi pal upload: close the open sprite file (call while held), and reload

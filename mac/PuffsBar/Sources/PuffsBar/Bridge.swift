@@ -163,8 +163,31 @@ final class Bridge: ObservableObject {
         stoppedAt = nil
         Task {
             busy = true
+            let awake = holdAwake("restarting the Puffs bridge")
             await killBridge()
             await launch()
+            ProcessInfo.processInfo.endActivity(awake)
+            busy = false
+        }
+    }
+
+    /// The bridge's caffeinate goes with it: with nothing else holding it awake, an idle Mac went into
+    /// maintenance sleep at once and the bridge came back only at the next dark wake, 7.5 min later
+    /// PuffsBar holds the Mac awake itself until the new bridge answers.
+    private func holdAwake(_ why: String) -> NSObjectProtocol {
+        ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled, .userInitiated], reason: why)
+    }
+
+    /// The bridge exited without Stop or Restart (a crash, or a TERM from a tool): back within about 2 s,
+    /// the Mac held awake meanwhile, not after the poll's 10 s of misses.
+    private func relaunchAfterExit() {
+        guard !userStopped && !busy else { return }
+        busy = true
+        let awake = holdAwake("relaunching the Puffs bridge")
+        Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)   // its port let go
+            await launch()
+            ProcessInfo.processInfo.endActivity(awake)
             busy = false
         }
     }
@@ -201,7 +224,11 @@ final class Bridge: ObservableObject {
             p.standardError = h
         }
         p.terminationHandler = { [weak self] _ in
-            Task { @MainActor in self?.child = nil }
+            Task { @MainActor in
+                guard let self, self.child === p else { return }
+                self.child = nil
+                self.relaunchAfterExit()
+            }
         }
         do {
             try p.run()

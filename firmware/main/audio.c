@@ -9,6 +9,8 @@
 #include <stdio.h>
 #include <errno.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 #include <stdatomic.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -27,6 +29,7 @@
 #include "pwrsleep.h"
 #include "storage.h"
 #include "wav.h"
+#include "wallclock.h"
 #if CONFIG_PUFFS_TALK_OVER || CONFIG_PUFFS_LIVE_VOICE
 #include "esp_aec.h"
 #include "aec_fifo.h"
@@ -60,6 +63,7 @@ static const char *TAG = "audio";
 #define FILE_BUF_BYTES  (8 * 1024)    // stdio buffer: fewer, bigger SD writes (8 KB: internal RAM is for Wi-Fi)
 #define MIN_FREE_AMBIENT (64ULL << 20)
 #define MIN_FREE_NOTE    (8ULL << 20)
+#define NOTE_SYNC_BYTES  (SAMPLE_RATE * 2 * 15)   // 15 s of sound
 #ifdef CONFIG_PUFFS_SPEAKER
 #define CONFIG_PUFFS_SPEAKER_OR_0 1
 #else
@@ -96,7 +100,15 @@ static int16_t *s_preroll;       // ring buffer, PSRAM
 static size_t s_preroll_pos;
 static size_t s_preroll_fill;
 
-static atomic_bool s_req_toggle_note;
+// Voice notes: what's asked of the capture task. A stop carries why (vn_end_t).
+enum { NOTE_REQ_NONE, NOTE_REQ_START, NOTE_REQ_STOP };
+static atomic_int  s_note_req;
+static atomic_int  s_note_why;
+static atomic_bool s_note_chat, s_note_paused, s_note_card_bad;
+static atomic_uint s_note_pause_ms;
+static atomic_uint s_note_lost;             // bytes of this note that never reached the card
+static atomic_int  s_note_level;            // the loudest 0..100 since the screen last asked
+static void (*s_note_done)(const vn_rec_t *);
 static atomic_bool s_ambient_enabled;
 static atomic_int  s_session = SESS_NONE;   // rec_kind_t or SESS_NONE
 static atomic_uint s_session_ms;
@@ -213,7 +225,23 @@ static atomic_int s_voice_run_ms;
 
 // ---------------------------------------------------------------- public API
 
-void audio_note_toggle(void) { atomic_store(&s_req_toggle_note, true); mic_poke(); }
+void audio_note_start(bool chat)
+{
+    atomic_store(&s_note_chat, chat);
+    atomic_store(&s_note_req, NOTE_REQ_START);
+    mic_poke();
+}
+void audio_note_stop(vn_end_t why)
+{
+    atomic_store(&s_note_why, why);
+    atomic_store(&s_note_req, NOTE_REQ_STOP);
+    mic_poke();
+}
+void audio_note_toggle(void) { if (audio_note_active()) audio_note_stop(VN_END_STOP); else audio_note_start(false); }
+void audio_note_pause(bool on) { atomic_store(&s_note_paused, on); }
+bool audio_note_paused(void) { return audio_note_active() && atomic_load(&s_note_paused); }
+int audio_note_level(void) { return atomic_exchange(&s_note_level, 0); }
+void audio_note_on_done(void (*cb)(const vn_rec_t *)) { s_note_done = cb; }
 // Always-on listening is gone (owner, 17 Dec): without CONFIG_PUFFS_ALWAYS_ON nothing turns it on,
 // so the mic opens only for a press, a tap or BOOT.
 #ifdef CONFIG_PUFFS_ALWAYS_ON
@@ -1198,7 +1226,10 @@ static void send_audio(const int16_t *s, size_t n)
     while (bytes) {
         size_t len = bytes > MSG_MAX_PAYLOAD ? MSG_MAX_PAYLOAD : bytes;
         // Never block the mics: if the card is too slow, drop and count it.
-        if (!send_msg(MSG_AUDIO, 0, p, len, 0)) atomic_fetch_add(&s_dropped, len);
+        if (!send_msg(MSG_AUDIO, 0, p, len, 0)) {
+            atomic_fetch_add(&s_dropped, len);
+            atomic_fetch_add(&s_note_lost, len);
+        }
         p += len;
         bytes -= len;
     }
@@ -1216,9 +1247,15 @@ static void session_open(rec_kind_t kind, bool with_preroll)
         }
         storage_event("recording: not started (card %s, %llu MB free)", storage_ready() ? "mounted" : "missing",
                       (unsigned long long)(storage_free_bytes() >> 20));
+        if (kind == REC_NOTE && s_note_done) {   // never started: told and logged like any other
+            static EXT_RAM_BSS_ATTR vn_rec_t none;
+            none = (vn_rec_t){ .id = "none", .chat = atomic_load(&s_note_chat), .end = VN_END_CARD, .peak_db = -90 };
+            s_note_done(&none);
+        }
         app_post(EV_REC_FAILED, kind);
         return;
     }
+    atomic_store(&s_note_lost, 0);
     // Control messages must not be lost; wait for room if needed.
     send_msg(MSG_OPEN, kind, NULL, 0, pdMS_TO_TICKS(2000));
     atomic_store(&s_session, kind);
@@ -1275,7 +1312,7 @@ static void capture_task(void *arg)
         // Nothing listening: the ES7210 off, nothing read (battery, 17 Dec 10:36 PM). It opens
         // again for an ask, a note, a follow-up window, the voice playing, or a hold.
         bool want = atomic_load(&s_ptt_on) || atomic_load(&s_session) != SESS_NONE ||
-                    atomic_load(&s_req_toggle_note) || atomic_load(&s_ambient_enabled) ||
+                    atomic_load(&s_note_req) || atomic_load(&s_ambient_enabled) ||
                     atomic_load(&s_mic_holds) || (TALK_OVER_ON && s_spk_held) || MIC_ALWAYS || live_on();
         if (!want) {
             if (s_mic_is_open) {
@@ -1408,26 +1445,32 @@ static void capture_task(void *arg)
 
         int sess = atomic_load(&s_session);
 
-        // --- note button
-        if (atomic_exchange(&s_req_toggle_note, false)) {
-            if (sess == REC_NOTE) {
-                session_close();
-            } else {
-                if (sess == REC_AMBIENT) session_close();
-                session_open(REC_NOTE, true);
-                quiet_ms = 0;
-                session_ms = 0;
-            }
-            sess = atomic_load(&s_session);
+        // --- a voice note starts or stops
+        int req = atomic_exchange(&s_note_req, NOTE_REQ_NONE);
+        if (req == NOTE_REQ_STOP && sess == REC_NOTE) {
+            session_close();
+        } else if (req == NOTE_REQ_START && sess != REC_NOTE) {
+            if (sess == REC_AMBIENT) session_close();
+            atomic_store(&s_note_paused, false);
+            atomic_store(&s_note_card_bad, false);
+            atomic_store(&s_note_pause_ms, 0);
+            atomic_store(&s_note_level, 0);
+            atomic_store(&s_note_why, VN_END_STOP);
+            session_open(REC_NOTE, false);   // from the press on: what came before it wasn't meant for the note
+            quiet_ms = 0;
+            session_ms = 0;
         }
+        sess = atomic_load(&s_session);
 
         // --- automatic stops
         if (sess == REC_NOTE) {
-            bool too_long = session_ms >= CONFIG_PUFFS_NOTE_MAX_SEC * 1000;
+            bool too_long = atomic_load(&s_session_ms) >= CONFIG_PUFFS_NOTE_MAX_SEC * 1000u;
             bool silent = CONFIG_PUFFS_NOTE_SILENCE_STOP_SEC > 0 &&
                           quiet_ms >= CONFIG_PUFFS_NOTE_SILENCE_STOP_SEC * 1000;
-            if (too_long || silent) {
-                ESP_LOGI(TAG, "note auto-stop (%s)", too_long ? "max length" : "silence");
+            bool card = atomic_load(&s_note_card_bad);   // full or gone: what's written is kept
+            if (too_long || silent || card) {
+                ESP_LOGI(TAG, "note auto-stop (%s)", card ? "card" : too_long ? "max length" : "silence");
+                atomic_store(&s_note_why, card ? VN_END_CARD : VN_END_LIMIT);
                 session_close();
             }
         } else if (sess == REC_AMBIENT) {
@@ -1446,7 +1489,15 @@ static void capture_task(void *arg)
 
         // --- audio out (a question to Claude is not also recorded: the
         // always-on file skips those frames and carries on afterwards)
-        if (atomic_load(&s_session) != SESS_NONE && !atomic_load(&s_ptt_on)) {
+        bool note = atomic_load(&s_session) == REC_NOTE;
+        if (note && atomic_load(&s_note_paused)) {
+            atomic_fetch_add(&s_note_pause_ms, FRAME_MS);   // the file waits, open: nothing is kept
+        } else if (atomic_load(&s_session) != SESS_NONE && !atomic_load(&s_ptt_on) && !(note && live_on())) {
+            // (a call while a note records, from Messages: like a question to Claude, the call isn't in the note)
+            if (note) {
+                int v = vn_level(level);
+                if (v > atomic_load(&s_note_level)) atomic_store(&s_note_level, v);
+            }
             send_audio(mono, FRAME_SAMPLES);
             session_ms += FRAME_MS;
             atomic_fetch_add(&s_session_ms, FRAME_MS);
@@ -1503,6 +1554,10 @@ static void writer_task(void *arg)
     bool failed = false;
     uint32_t written = 0;
     char path[96], part[104];
+    static EXT_RAM_BSS_ATTR vn_wave_t wave;   // this note's shape, made as it's written
+    static EXT_RAM_BSS_ATTR vn_rec_t rec;
+    uint32_t synced = 0;
+    int64_t began = 0;
 
     for (;;) {
         size_t n = xMessageBufferReceive(s_mb, rx, sizeof(msg_hdr_t) + MSG_MAX_PAYLOAD, portMAX_DELAY);
@@ -1518,7 +1573,10 @@ static void writer_task(void *arg)
             snprintf(part, sizeof(part), "%s.part", path);
             f = fopen(part, "wb");
             failed = (f == NULL);
-            written = 0;
+            written = synced = 0;
+            began = wallclock_valid() ? (int64_t)time(NULL) : 0;
+            vn_wave_reset(&wave);
+            rec.peak_db = -90;
             if (f) {
                 if (!filebuf) filebuf = filebuf_take();
                 if (filebuf) setvbuf(f, filebuf, _IOFBF, FILE_BUF_BYTES);   // none: stdio's own small one
@@ -1533,8 +1591,29 @@ static void writer_task(void *arg)
             if (f && !failed && fwrite(payload, 1, h.len, f) != h.len) {
                 failed = true;
                 storage_event("recording: write failed after %lu bytes (errno %d)", (unsigned long)written, errno);
+                clearerr(f);
+                atomic_store(&s_note_card_bad, true);   // the capture task ends the note; what's written is kept
             }
+            if (!f) atomic_store(&s_note_card_bad, true);
+            if (!f || failed) { atomic_fetch_add(&s_note_lost, h.len); break; }
             written += h.len;
+            for (size_t o = 0; o + FRAME_SAMPLES * 2 <= h.len; o += FRAME_SAMPLES * 2) {
+                double e = 0;
+                for (int i = 0; i < FRAME_SAMPLES; i++) {
+                    int16_t v;
+                    memcpy(&v, payload + o + i * 2, 2);
+                    e += (double)v * v;
+                }
+                float db = dbfs(e, FRAME_SAMPLES);
+                vn_wave_add(&wave, db);
+                if (db > rec.peak_db) rec.peak_db = db;
+            }
+            // a crash or a pulled battery loses the last 15 s, not the meeting (storage.c mends the .part at boot)
+            if (written - synced >= NOTE_SYNC_BYTES) {
+                synced = written;
+                fflush(f);
+                fsync(fileno(f));
+            }
             break;
 
         case MSG_CLOSE:
@@ -1543,6 +1622,7 @@ static void writer_task(void *arg)
                      (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
                      (unsigned)uxTaskGetStackHighWaterMark(NULL));
             if (f) {
+                if (written) failed = false;   // the card gave out partway: the part that's there is a whole file
                 wav_finalize(f, SAMPLE_RATE, 1, written);
                 if (fclose(f) != 0) { failed = true; storage_event("recording: close failed (errno %d)", errno); }
                 f = NULL;
@@ -1559,6 +1639,21 @@ static void writer_task(void *arg)
                 }
             }
             if (!failed) ESP_LOGI(TAG, "saved %s (%.1f s)", path, written / 2.0 / SAMPLE_RATE);
+            if (h.kind == REC_NOTE) {
+                const char *base = strrchr(path, '/');
+                snprintf(rec.id, sizeof(rec.id), "%s", base ? base + 1 : path);
+                char *dot = strrchr(rec.id, '.');
+                if (dot) *dot = 0;
+                rec.chat = atomic_load(&s_note_chat);
+                rec.end = atomic_load(&s_note_why);
+                rec.rec_ms = (uint32_t)((uint64_t)written * 1000 / (2 * SAMPLE_RATE));
+                rec.pause_ms = atomic_load(&s_note_pause_ms);
+                rec.lost_ms = (uint32_t)((uint64_t)atomic_load(&s_note_lost) * 1000 / (2 * SAMPLE_RATE));
+                rec.saved = !failed;
+                rec.at = began;
+                vn_wave_bars(&wave, rec.bars);
+                if (s_note_done) s_note_done(&rec);
+            }
             app_post(failed ? EV_REC_FAILED : EV_REC_SAVED, h.kind);
             break;
         }
@@ -1582,7 +1677,7 @@ esp_err_t audio_start(void)
 void audio_power_down(void)
 {
     audio_set_ambient(false);
-    if (audio_note_active()) audio_note_toggle();
+    if (audio_note_active()) audio_note_stop(VN_END_OFF);
     for (int i = 0; i < 100 && atomic_load(&s_session) != SESS_NONE; i++) vTaskDelay(pdMS_TO_TICKS(20));
     vTaskDelay(pdMS_TO_TICKS(300));   // let the writer finish the file on the card
     if (s_spk) esp_codec_dev_close(s_spk);

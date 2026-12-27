@@ -25,6 +25,7 @@ static void writer_task(void *arg);
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "wallclock.h"
+#include "vnotes.h"
 
 static const char *TAG = "storage";
 static bool s_ready;
@@ -85,7 +86,10 @@ esp_err_t storage_init(void)
                 snprintf(from, sizeof(from), "%s/%s", STORAGE_INBOX, e->d_name);
                 snprintf(to, sizeof(to), "%s/%.*s", STORAGE_INBOX, (int)(n - 5), e->d_name);
                 ESP_LOGW(TAG, "recovering %s", e->d_name);
-                rename(from, to);
+                struct stat st;
+                long bytes = stat(from, &st) == 0 ? (long)st.st_size : 0;
+                bool kept = rename(from, to) == 0;
+                vnotes_recovered(to + sizeof(STORAGE_INBOX), bytes, kept);   // a voice note cut off by a restart gets its line
             }
         }
         closedir(d);

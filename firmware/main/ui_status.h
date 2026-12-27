@@ -21,6 +21,7 @@ void ui_status_battery(int pct, bool charging);  // pct < 0: no battery
 #define UI_HOME_ROW_MID     (UI_STATUS_BOTTOM + 5 + UI_HOME_BADGE_D / 2)          // 69: the badge spans 45..93
 #define UI_HOME_PAL_TOP_MIN (UI_HOME_ROW_MID + UI_HOME_BADGE_D / 2 + 5)           // 98: the pal's head starts here or lower
 #define UI_STATUS_HOLD_VOICE 1                   // the pal's voice / listening arc at the top edge
+#define UI_STATUS_HOLD_NOTE  4                   // a voice note recording: its red pill stands there (vnotes_app.c)
 #define UI_STATUS_HOLD_MUSIC 2                   // Music (all its pages): the speaker pill sits at the top (owner, 17 Dec 5:49 PM)
 void ui_status_hold(int why, bool on);
 void ui_status_time(bool shown);   // Voice chat (beta)'s home face has its own big clock: the strip's time hides

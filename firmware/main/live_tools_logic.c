@@ -1,5 +1,6 @@
 // live_tools_logic.h: no hardware (tests/host/test_solo_tools.py, tests/host/test_call_no_mac.py)
 #include "live_tools_logic.h"
+#include "vnotes_logic.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,6 +12,7 @@ lt_kind_t lt_kind(const char *name)
     if (name && !strcmp(name, "music")) return LT_MUSIC;
     if (name && !strcmp(name, "show_text")) return LT_TEXT;
     if (name && !strcmp(name, "show_place")) return LT_PLACE;
+    if (name && !strcmp(name, "voice_note")) return LT_VNOTE;
     return LT_NONE;
 }
 
@@ -135,6 +137,7 @@ lt_kind_t lt_route(const char *words, bool draw, lt_route_t *r)
     lower(s, sizeof(s), words ? words : "");
     const char *p;
     if (draw) r->kind = LT_DRAW;             // "draw the weather" is a drawing (draw_logic.h)
+    else if (vn_wants_note(words)) r->kind = LT_VNOTE;   // before the Mac's own words: "voice note" has "note" in it
     else if (any(s, MAC_ONLY)) r->kind = LT_MAC_ONLY;
     else if (any(s, MUSIC)) { r->kind = LT_MUSIC; music(s, r); }
     else if (any(s, WEATHER)) {

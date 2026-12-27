@@ -3,12 +3,17 @@
 #include <string.h>
 #include "audio.h"
 #include "esp_attr.h"
+#include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include <stdint.h>
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "haptic.h"
 #include "live.h"
 #include "live_app.h"
 #include "live_logic.h"
+#include "owner_guard.h"
 #include "mac_status.h"
 #include "nav.h"
 #include "sync.h"
@@ -24,8 +29,67 @@
 #define PLAN_QUIET_MS 1200
 #define PLAN_LATE_MS  6000
 #define TURN_TEXT 1600                 // what a turn keeps for the history; the bubbles show all of it
-#define SOLO_LINE "Mac is off: no notes, mail or cameras"   // owner, 21 Dec 6:59 PM: calls go on with the Mac off
+#define SOLO_LINE "Can't reach your Mac: no notes, mail or cameras"   // calls go on without the Mac; never "off" unless known
 static bool s_on, s_opened, s_any, s_wake, s_was_open, s_solo_said;
+static unsigned s_you_rows;
+static bool s_sending;                 // Stop came while your words were unanswered: the answer is awaited (live_chat_stop)
+static int64_t s_send_at, s_spoke_at, s_send_first;   // s_send_first: the Stop itself (s_send_at moves on past a lookup)
+static unsigned s_send_pt;
+static int s_send_unsent = -1;
+// "heard 4, shown 3" with all 4 answered and 3 exchanges in the history. Heard counts each change of
+// speaker; words of yours landing just after Puffs starts (LIVE_LATE_MS) join the question being answered, a run that
+// heard counted as a turn. Counted apart so a real miss stands out; and the first turn's words against the speech
+// said while connecting (that call: 2.6 s said, 1 word in its row)
+static unsigned s_you_late, s_first_words;
+static bool s_last_you, s_first_done;
+// your turn as a voice message
+static live_wave_t s_wv;
+static bool s_wave_due;   // your voice ended with no words yet: the bubble (and its fold) waits for them
+static unsigned s_wave_empty, s_wave_old;   // bubbles left empty; words put in an earlier turn's bubble (both 0 now)
+static bool s_turn_words, s_asked, s_answered;   // words of yours this turn; Puffs asked again since your last words;
+                                                 // Puffs answered while it waited
+static volatile bool s_again_busy, s_again_off;  // a say-again line on its way or playing; your words came first
+static int s_again_last[LIVE_AGAIN_SKIP] = { -1, -1 };
+
+// one say-again line: from the Mac in the call's voice (at random, never the last two), said through the call's speaker
+// and shown as Puffs' bubble; words alone in Silent or after a hang-up; LIVE_AGAIN_TEXT only if the voice has none
+static void again_task(void *arg)
+{
+    bool sound = (bool)(intptr_t)arg;
+    char skip[24], words[160];
+    int num = -1;
+    int16_t *pcm = NULL;
+    snprintf(skip, sizeof(skip), "%d,%d", s_again_last[0], s_again_last[1]);
+    int n = voices_again_fetch(skip, !sound, words, sizeof(words), &num, &pcm);
+    if (n < 0 || !words[0]) snprintf(words, sizeof(words), "%s", LIVE_AGAIN_TEXT);
+    bool said = false;
+    if (!s_again_off) {
+        nav_chat_live_say(words);
+        nav_chat_live_break();         // its own turn: what you say next is a new one
+        said = n > 0 && pcm && live_again_play(pcm, n, words);
+        while (said && live_again_playing()) {
+            if (s_again_off) live_again_stop();
+            vTaskDelay(pdMS_TO_TICKS(40));
+        }
+        if (num >= 0) { s_again_last[1] = s_again_last[0]; s_again_last[0] = num; }
+    }
+    use_log("live words: none came for your turn in %d s; Puffs asked again (line %d, %s)", LIVE_WAVE_MISSED_MS / 1000, num,
+            s_again_off ? "your words came first" : said ? "said and shown" : "shown");
+    heap_caps_free(pcm);
+    s_again_busy = false;
+    vTaskDeleteWithCaps(NULL);
+}
+static bool again_start(bool sound)
+{
+    if (s_again_busy) return false;
+    s_again_busy = true;
+    s_again_off = false;
+    if (xTaskCreatePinnedToCoreWithCaps(again_task, "again", 6144, (void *)(intptr_t)sound, 4, NULL, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
+        s_again_busy = false;
+        return false;
+    }
+    return true;
+}   // your turns given a row this call (live words: in the log)
 static int64_t s_since, s_word_at, s_prop_at, s_talk_at;   // s_talk_at: the call came up (0: not yet)
 static size_t s_you_from;              // where in s_you the newest message starts
 static char s_prop[24];                // the watch waiting for Cancel / Watch it
@@ -41,6 +105,7 @@ bool live_chat_listening(void) { return s_on && live_state() == LIVE_LISTENING; 
 bool live_chat_press(const char *from)
 {
     // GPT off never starts a call. Silent has no sound to talk with: asked the usual way
+    owner_mark("call");   // a talk press: remote tests give way (owner_guard.h)
     if (!voices_gpt() || audio_incognito() || !sync_connected()) return false;
     // Tell Puffs on a camera video, or Ask on an alert, goes into the call if the Mac allows that kind (alerts
     // can hold mail: its own yes). If not, Claude is asked
@@ -55,6 +120,8 @@ bool live_chat_press(const char *from)
     s_was_open = nav_chat_open();
     s_since = now_ms();
     s_turns = (live_turns_t){ 0 };
+    s_wv = (live_wave_t){ 0 };
+    s_turn_words = s_asked = s_answered = false;
     s_you[0] = s_puffs[0] = 0;
     s_you_from = 0;
     s_talk_at = 0;
@@ -64,10 +131,31 @@ bool live_chat_press(const char *from)
     return true;
 }
 
+bool live_chat_stop(const char *who)
+{
+    unsigned yt, pt, dr, utt;
+    int v, q;
+    live_word_counts(&yt, &pt, &dr);
+    live_mic_voice(&v, &q, &utt);
+    bool looking = live_state() == LIVE_LOOKING;
+    if (s_on && (live_stop_waits(s_sending, looking) || live_stop_sends(live_speaking(), s_sending, utt, yt, pt)) && live_finish()) {
+        s_sending = true;
+        s_send_at = s_send_first = now_ms();
+        s_send_pt = pt;
+        s_send_unsent = live_unsent_ms();
+        nav_chat_sending(true);
+        use_log("tell puffs: %s while %s: sending (%d ms kept not yet sent)", who,
+                looking ? "Puffs was looking it up" : "your words were unanswered", s_send_unsent);
+        return true;
+    }
+    live_stop_by(who);
+    return false;
+}
+
 void live_chat_again(void)
 {
     if (s_on && live_hush()) { live_note_cut_in(); nav_chat_flush(); }   // its words all show, as when you cut in before
-    else live_stop();
+    else live_chat_stop("a second press");
 }
 
 static void turn_done(void)            // both sides of it into the history
@@ -97,6 +185,8 @@ static void extras_in(void)
     static EXT_RAM_BSS_ATTR char plan[200];
     char id[24];
     if (live_added()) ui_micro_added(233, 196);
+    char *saved = live_saved();   // shown however the voice ends: written by the Mac, not GPT
+    if (saved) { nav_chat_live_line(saved); free(saved); }
     char *card = live_card();
     if (card) { nav_chat_live_card(card); free(card); }
     char *draft = live_draft();
@@ -127,7 +217,19 @@ static void words_in(void)
         s_any = true;
         s_word_at = now_ms();
         if (!you) s_prop_said = true;
+        if (you) {
+            s_turn_words = true; s_asked = false; s_again_off = true;   // its words came: no line, the row is text
+            // no bubble from sound alone
+            // : the voice message's fold runs now, as its words arrive
+            if (s_wave_due) { s_wave_due = false; if (nav_chat_live_turn_none()) nav_chat_live_wave(); }
+        }
+        else { if (s_wave_due) s_answered = true; s_turn_words = false; }
         live_turn_t t = live_turn(&s_turns, you, now_ms());
+        if (!you) live_turn_said(&s_turns, s_bit);
+        if (!you && s_you[0] && !s_first_done) {   // the first answer begins: the first turn's words so far
+            s_first_done = true;
+            for (const char *w = s_you; *w; w++) if (*w != ' ' && (w == s_you || w[-1] == ' ')) s_first_words++;
+        }
         if (t == LIVE_TURN_NEW) {      // you again: the answer before this is finished (or you cut in)
             // a cut-in only while Puffs is still heard: a new turn after Puffs finished is just the next turn (21 Dec
             // 7:04 PM call: 5 counted, OpenAI saw none; every turn after a reply was counted)
@@ -140,25 +242,72 @@ static void words_in(void)
             s_you_from = strlen(s_you);
         }
         if (you) {
+            if (!s_last_you && t == LIVE_TURN_MORE && s_you[0]) s_you_late++;
+            if (t != LIVE_TURN_MORE || !s_you[0]) s_you_rows++;
             strlcat(s_you, s_bit, sizeof(s_you));
             const char *w = s_you + s_you_from;
             while (*w == ' ') w++;
             if (*w) nav_chat_live_you(w, s_turns.who == 1 && !s_turns.sent);
         } else {
+            size_t pn = strlen(s_puffs);   // two replies back to back: a space between
+            if (pn && strchr(".!?", s_puffs[pn - 1]) && s_bit[0] >= 'A' && s_bit[0] <= 'Z') {
+                strlcat(s_puffs, " ", sizeof(s_puffs));
+                nav_chat_live_say(" ");
+            }
             strlcat(s_puffs, s_bit, sizeof(s_puffs));
             nav_chat_live_say(s_bit);
+        }
+        s_last_you = you;
+    }
+}
+
+// the mic heard your voice end with no words yet: the voice message; none in LIVE_WAVE_MISSED_MS: Puffs asks you to say
+// it again (once since your last words), or with the line down, one line in its place. Runs on after a hang-up
+static void wave_tick(void)
+{
+    int64_t now = now_ms();
+    bool up = s_on && live_busy() && !live_hung();
+    int v = 0, q = 60000;
+    unsigned u = s_wv.utt;
+    if (up) live_mic_voice(&v, &q, &u);
+    live_wave_act_t a = live_wave_step(&s_wv, now, s_turn_words, v, q, u);
+    if (a == LW_SHOW) {
+        if (!s_wave_due) s_answered = false;
+        s_wave_due = true;   // the bubble comes with its words (words_in), never before them
+    } else if (a == LW_MISSED && s_wave_due) {
+        s_wave_due = false;
+        if (!up) {
+            if (s_why[0]) nav_chat_live_line(LIVE_LOST_LINE);   // the call broke: nobody will ask
+            else if (!s_asked && again_start(false)) s_asked = true;  // you hung up: the line in words only
+        } else if (live_repeat_due(live_speaking(), s_answered, live_state() == LIVE_LOOKING, s_asked)) {
+            if (again_start(!audio_incognito())) s_asked = true;
         }
     }
 }
 
 void live_chat_tick(void)
 {
+    wave_tick();
     if (!s_on) return;
     if (nav_chat_open()) s_opened = true;
-    else if (s_opened) live_stop();    // Messages put away: the call is over, as an ask would be
+    else if (s_opened) live_stop_by("Messages put away");    // Messages put away: the call is over, as an ask would be
     else if (live_busy() && now_ms() - s_since < 3000) nav_chat_live_open();   // (an app was still closing)
     if (!s_talk_at && live_state() == LIVE_LISTENING) s_talk_at = now_ms();
     if (!s_solo_said && live_solo() && !live_hung()) { s_solo_said = true; nav_chat_live_line(SOLO_LINE); }
+    if (s_sending && live_busy() && !live_hung()) {   // after Stop: the answer (and its note) first, then the call ends
+        unsigned yt, pt, dr;
+        live_word_counts(&yt, &pt, &dr);
+        if (live_state() == LIVE_LOOKING) {   // its answer is still coming: wait for it from when the lookup ends
+            s_send_at = now_ms(); s_send_pt = pt; s_spoke_at = 0;
+            if (!live_speaking()) nav_chat_sending(true);   // "Sending..." again after its "one sec": still finishing
+        }
+        if (live_speaking()) { if (!s_spoke_at) nav_chat_sending(false); s_spoke_at = now_ms(); }   // the answer: Sending goes
+        if (live_send_over(now_ms() - s_send_first))
+            live_stop_by("looked up for 60 s after Stop");
+        else if (live_send_done(now_ms() - s_send_at, s_send_pt, pt, live_speaking(), s_spoke_at ? now_ms() - s_spoke_at : 0, s_spoke_at != 0))
+            live_stop_by(s_spoke_at || pt > s_send_pt ? (now_ms() - s_send_at >= LIVE_SEND_TALK_MS ? "answer over 30 s after Stop" : "answered after Stop")
+                                                      : "no answer 10 s after Stop");
+    }
     words_in();
     if (live_pause(&s_turns, now_ms())) nav_chat_live_sent();
     extras_in();
@@ -169,6 +318,12 @@ void live_chat_tick(void)
     if (live_busy() && !live_hung()) return;
     words_in();
     live_why(s_why, sizeof(s_why));
+    unsigned e_yt, e_pt, e_dr, e_utt;
+    int e_v, e_q;
+    live_word_counts(&e_yt, &e_pt, &e_dr);
+    live_mic_voice(&e_v, &e_q, &e_utt);
+    // you spoke and none of it came back as words: said, never a silent end
+    if (e_utt && !e_yt && !s_why[0]) strlcpy(s_why, "That didn't get saved. Try again?", sizeof(s_why));
     bool failed = s_why[0] && !s_any;
     if (failed) {                      // as a failed question: the line, the falling notes, Error's buzz
         nav_chat_live_fail(s_why);
@@ -192,6 +347,23 @@ void live_chat_tick(void)
     unsigned ticks, skipped;
     ui_micro_text_stats(&ticks, &skipped);   // the text ticks of this call (no words in the log, only counts)
     use_log("live ticks: %u text ticks, %u let go", ticks, skipped);
+    unsigned yt, pt, dr;
+    live_word_counts(&yt, &pt, &dr);   // a turn of yours heard but no row: lost on Puffs; none heard: lost before it
+    if (nav_chat_live_waiting()) s_wave_empty++;
+    s_wave_old = nav_chat_live_old_fills();
+    use_log("live words: your turns heard %u, shown %u (%u late words joined); Puffs' turns %u; pieces let go %u; "
+            "bubbles left empty %u, words in an earlier turn's bubble %u", yt, s_you_rows, s_you_late, pt, dr, s_wave_empty, s_wave_old);
+    s_wave_empty = s_wave_old = 0;
+    s_wave_due = false;
+    use_log("live first turn: %u words before the first answer", s_first_words);
+    use_log("tell puffs: from %s, spoke %u, heard %u, shown %u, answered %u, stop %s%s, unsent at stop %d ms", s_wake ? "wake" : "press",
+            e_utt, e_yt, s_you_rows, e_pt, s_sending ? "sent" : "hung up", e_utt && !e_yt ? ", said it didn't get saved" : "", s_send_unsent);
+    if (s_sending) nav_chat_sending(false);
+    s_sending = false;
+    s_send_unsent = -1;
+    s_spoke_at = 0;
+    s_you_rows = s_you_late = s_first_words = 0;
+    s_last_you = s_first_done = false;
     if (s_then_id[0]) nav_chat_tap_inject(s_then_id, s_then_word);
 }
 #endif

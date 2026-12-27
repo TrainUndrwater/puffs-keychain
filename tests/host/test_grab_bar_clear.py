@@ -24,7 +24,6 @@ class GrabBarClear(unittest.TestCase):
         d, self.st, self.nav = read("ui_drag.h"), read("ui_status.h"), read("nav.c")
         self.h = num(d, r"#define UI_SHEET_GRAB_H +(\d+)")
         self.top = num(d, r"#define UI_SHEET_GRAB_Y +(\d+)")
-        self.sonos = num(d, r"#define UI_SHEET_GRAB_Y_TOP +(\d+)")
         self.assertIn("#define UI_SHEET_GRAB_BOTTOM (466 - UI_SHEET_GRAB_Y - UI_SHEET_GRAB_H)", d)
         self.bottom = 466 - self.top - self.h
 
@@ -52,12 +51,9 @@ class GrabBarClear(unittest.TestCase):
         g = self.nav[self.nav.index("static void guide_open_panel(void)"):]
         self.under("Guide", num(g, r"at\(t, 233, (\d+)\);") - (line["inter_semibold_26"] + 1) // 2)
 
-    def test_sonos(self):
-        m = read("music.c")
-        y = num(m, r"lv_obj_align\(s_chip, LV_ALIGN_TOP_MID, 0, (\d+)\);")
-        self.under("Sonos' room chip", y, self.sonos)
-        art = num(m, r"at\(s_art, 233, (\d+)\);") - num(m, r"#define ART_N +(\d+)") // 2
-        self.assertGreaterEqual(art - (y + 36), CLEAR)   # and the chip clears the cover below it
+    def test_sonos_has_no_bar(self):   # its volume ring is the top edge; a pull down still goes home
+        self.assertIn("ui_sheet_grabber(target, target == s_music ? -1 : UI_SHEET_GRAB_Y);", self.nav)
+        self.assertNotIn("UI_SHEET_GRAB_Y_TOP", read("ui_drag.h"))
 
     def test_bars_at_the_bottom(self):
         words = 466 + num(read("cam_alert_logic.h"), r"#define CAM_WORDS_Y \((-\d+)\)")

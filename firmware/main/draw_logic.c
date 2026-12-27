@@ -3,6 +3,7 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 // ---- asking for a picture: whole words or phrases, any case
 static const char *const DRAW_WORDS[] = {
@@ -354,8 +355,16 @@ bool draw_tool_output(char *out, size_t n, const char *call_id, bool started)
 {
     size_t len = call_id ? strlen(call_id) : 0;
     if (!len || len > 64 || strspn(call_id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != len) return false;
+    return draw_tool_output_text(out, n, call_id, draw_tool_reply(started));
+}
+
+bool draw_tool_output_text(char *out, size_t n, const char *call_id, const char *text)
+{
+    size_t len = call_id ? strlen(call_id) : 0;
+    if (!text || !len || len > 64 || strspn(call_id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != len) return false;
+    for (const char *p = text; *p; p++) if (*p == '"' || *p == '\\' || (unsigned char)*p < 0x20) return false;   // JSON as it is
     int k = snprintf(out, n, "{\"type\":\"response.item.create\",\"item\":{\"type\":\"function_call_output\",\"call_id\":\"%s\","
-                             "\"output\":\"%s\"}}", call_id, draw_tool_reply(started));
+                             "\"output\":\"%s\"}}", call_id, text);
     return k > 0 && (size_t)k < n;
 }
 
@@ -382,4 +391,165 @@ bool draw_reveal_due(dcard_t was, dcard_t now, bool *revealed)
     bool due = now == DC_PICTURE && was == DC_LOADING && !*revealed;
     if (now == DC_PICTURE) *revealed = true;   // its one chance, taken or skipped
     return due;
+}
+
+bool draw_reveal_take(unsigned revealed, unsigned seq) { return seq && seq != revealed; }
+
+bool draw_cut_retry(bool failed, int status, bool got, const char *why, int attempt)
+{
+    return failed && status == 200 && !got && attempt == 0 && why && strstr(why, "cut off");
+}
+
+const char *draw_fail_line(bool refused, bool nokey, const char *why)
+{
+    if (refused) return "The drawing didn't come: OpenAI wouldn't draw that";
+    if (nokey) return "The drawing didn't come: your Mac hasn't shared the key yet";
+    if (why && strstr(why, "cut off")) return "The drawing didn't come: Wi-Fi dropped while it came in";
+    if (why && (strstr(why, "no room") || strstr(why, "too big"))) return "The drawing didn't come: not enough memory just then";
+    return "The drawing didn't come through. Try asking again";
+}
+
+int draw_est_ms(const int *took, int n, bool anim)
+{
+    int v[DRAW_TOOK_KEEP], k = 0;
+    for (int i = 0; i < n && k < DRAW_TOOK_KEEP; i++) if (took[i] > 0) v[k++] = took[i];
+    if (!k) return anim ? DRAW_EST_ANIM_MS : DRAW_EST_STILL_MS;
+    for (int i = 1; i < k; i++) for (int j = i; j > 0 && v[j - 1] > v[j]; j--) { int x = v[j]; v[j] = v[j - 1]; v[j - 1] = x; }
+    return k & 1 ? v[k / 2] : (v[k / 2 - 1] + v[k / 2]) / 2;
+}
+
+int draw_ring_permille(int elapsed_ms, int est_ms)
+{
+    if (elapsed_ms <= 0) return 0;
+    if (est_ms < 1000) est_ms = 1000;
+    long long e = elapsed_ms, m = est_ms;
+    if (e <= m) return (int)(900 * e * (2 * m - e) / (m * m));   // eases out: slowing as it nears 90% at the estimate
+    return (int)(900 + 50 * (e - m) / e);                        // then creeps on, never reaching 95%
+}
+
+#define RING_SUBJECT_MAX 120  // about four lines of the bubble at 22 px
+                              // Nav.c fits the label to its lines, at most four, "…" past that
+void draw_ring_line(char *out, size_t n, const char *verb, const char *subject)
+{
+    if (!out || !n) return;
+    char s[RING_SUBJECT_MAX + 4];
+    const char *p = subject ? subject : "";
+    while (*p == ' ') p++;
+    if (!strncasecmp(p, "a ", 2)) p += 2; else if (!strncasecmp(p, "an ", 3)) p += 3; else if (!strncasecmp(p, "the ", 4)) p += 4;
+    size_t len = strlen(p);
+    if (len <= RING_SUBJECT_MAX) snprintf(s, sizeof(s), "%s", p);
+    else {
+        size_t k = RING_SUBJECT_MAX;
+        while (k > 8 && p[k] != ' ') k--;   // on a word
+        if (p[k] != ' ') k = utf8_cut(p, RING_SUBJECT_MAX);
+        snprintf(s, sizeof(s), "%.*s…", (int)k, p);
+    }
+    snprintf(out, n, "%s %s", verb && *verb ? verb : "Drawing", s);
+}
+
+int draw_wait_lines(int text_h, int line_h, int most)
+{
+    int l = line_h > 0 ? (text_h + line_h - 1) / line_h : 1;
+    return l < 1 ? 1 : l > most ? most : l;
+}
+
+bool draw_landed_note(char *out, size_t n, const char *subject, bool ok)
+{
+    char s[96];
+    size_t k = 0;
+    for (const char *p = subject ? subject : ""; *p && k + 1 < sizeof(s); p++)
+        s[k++] = *p == '"' || *p == '\\' || (unsigned char)*p < 0x20 ? ' ' : *p;
+    s[k] = 0;
+    if (k == sizeof(s) - 1) k = utf8_cut(s, k), s[k] = 0;   // (on a whole character)
+    // GPT-Live has no conversation.item.create: context goes in by an append (live-conversations guide: plain-string
+    // content, delegation_id null for the whole session). thinking, not instructions: an instructions append can cut
+    // off what Puffs is saying, and this needs no words now
+    int w = snprintf(out, n, "{\"type\":\"session.thinking.append\",\"event_id\":\"draw_%s\",\"delegation_id\":null,"
+                             "\"content\":\"The drawing (%s) %s\"}", ok ? "landed" : "failed", s,
+                     ok ? "is finished and showing in Messages now. If they ask, it's done; don't call draw again for it."
+                        : "could not be made; nothing more is being tried. If they ask, say so; they can ask again.");
+    return w > 0 && (size_t)w < n;
+}
+
+// ---- a second ask while drawing
+#define KIND_WORDS 24
+static const char *const KIND_SKIP[] = { "the", "and", "with", "for", "that", "this", "its", "his", "her", "their", "some",
+    "draw", "drawing", "picture", "image", "make", "please", "now", "into", "onto", "from", "has", "have", "also", "too" };
+static int kind_words(const char *s, char w[][20], int most)
+{
+    int k = 0;
+    while (s && *s && k < most) {
+        while (*s && !isalnum((unsigned char)*s)) s++;
+        char b[20];
+        int j = 0;
+        while (*s && isalnum((unsigned char)*s)) { if (j < 19) b[j++] = (char)tolower((unsigned char)*s); s++; }
+        b[j] = 0;
+        if (j < 3) continue;
+        bool skip = false;
+        for (size_t i = 0; i < sizeof(KIND_SKIP) / sizeof(KIND_SKIP[0]) && !skip; i++) skip = !strcmp(b, KIND_SKIP[i]);
+        for (int i = 0; i < k && !skip; i++) skip = !strcmp(w[i], b);
+        if (!skip) memcpy(w[k++], b, 20);
+    }
+    return k;
+}
+static bool has_word(char w[][20], int k, const char *x)
+{
+    for (int i = 0; i < k; i++) {
+        if (!strcmp(w[i], x)) return true;
+        size_t a = strlen(w[i]), b = strlen(x);   // a plural or a verb's -s: "dog" and "dogs"
+        if ((a == b + 1 && w[i][b] == 's' && !strncmp(w[i], x, b)) || (b == a + 1 && x[a] == 's' && !strncmp(w[i], x, a))) return true;
+    }
+    return false;
+}
+draw_kind_t draw_kind(const char *cur, const char *next, char *added, size_t n)
+{
+    if (added && n) added[0] = 0;
+    char c[KIND_WORDS][20], x[KIND_WORDS][20];
+    int nc = kind_words(cur, c, KIND_WORDS), nx = kind_words(next, x, KIND_WORDS);
+    int kept = 0;
+    for (int i = 0; i < nc; i++) kept += has_word(x, nx, c[i]);
+    int fresh = 0;
+    for (int i = 0; i < nx; i++) {
+        if (has_word(c, nc, x[i])) continue;
+        if (added && n && fresh < 4) {
+            size_t l = strlen(added);
+            snprintf(added + l, n - l, "%s%s", l ? " " : "", x[i]);
+        }
+        fresh++;
+    }
+    if (!fresh) return DK_SAME;                               // nothing new: the same picture
+    if (nc && kept * 10 >= nc * 6) return DK_CHANGE;          // most of the old one kept, something added
+    if (added && n) added[0] = 0;
+    return DK_NEW;
+}
+
+void draw_reply_text(char *out, size_t n, draw_reply_t r, const char *subject)
+{
+    char s[64];
+    size_t k = 0;
+    for (const char *p = subject ? subject : ""; *p && k + 1 < sizeof(s); p++)
+        s[k++] = *p == '"' || *p == '\\' || (unsigned char)*p < 0x20 ? ' ' : *p;
+    s[k] = 0;
+    switch (r) {
+    case DR_STARTED:
+        snprintf(out, n, "Drawing %s now; it shows in Messages in about a minute, with a ring while it draws. Keep talking "
+                         "meanwhile. If they change this picture, call draw again with the whole picture and the change. "
+                         "Anything else, just answer.", s);
+        break;
+    case DR_CHANGED:
+        snprintf(out, n, "Started it over with the change: %s. About a minute. Tell them in a few words.", s);
+        break;
+    case DR_QUEUED:
+        snprintf(out, n, "One drawing is still coming; %s will be drawn right after it. Tell them in a few words.", s);
+        break;
+    case DR_SAME:
+        snprintf(out, n, "That drawing is already on its way; it shows in Messages soon. Don't call draw again for it.");
+        break;
+    case DR_FULL:
+        snprintf(out, n, "A drawing is coming and another is waiting; ask them to try that one once these land.");
+        break;
+    default:
+        snprintf(out, n, "%s", draw_tool_reply(false));
+        break;
+    }
 }

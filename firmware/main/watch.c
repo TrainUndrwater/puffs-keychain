@@ -6,6 +6,8 @@
 #include "ui_arcbar.h"
 #include "saved_tick.h"
 #include "watch.h"
+#include "bigbuf.h"
+#include "mem_note.h"
 #include "ui_status.h"   // UI_HOME_BADGE_D
 #include "cam_alert.h"
 #include "cam_alert_logic.h"
@@ -422,7 +424,7 @@ void watch_hush(void)
     s_say_stop = true;
     if (s_speaking) audio_speaker_on(false);
     talk_quiet();
-    live_stop();   // a live call too: the video has the sound now
+    live_stop_by("a video's sound");   // a live call too: the video has the sound now
 }
 
 // an alert's question, spoken as it lands in the chat (the bridge also notes that
@@ -472,19 +474,22 @@ static void cam_px_stash(const char *id, uint16_t *px, const char *sub)   // wor
 // card: the SD card had it; st: the Mac's HTTP status when it was asked (0: never connected, -1: not asked)
 // side: NULL for a CAM_STILL_PX picture (a card's). The player's: one of the clip's own CAM_ALERT_PX buffers with the
 // still decoded straight into it, if it fits by the slide's own rule (camplay_reserve), and *side says which came.
+static void warm_free_keep(void);
 static uint16_t *camera_still(const char *id, bool *card, int *st, int *side)
 {
-    if (side) watch_warm_free();   // the player's picture and clip need the room Alerts' made-ahead one holds
+    if (side) warm_free_keep();   // the player's picture and clip take the block Alerts' made-ahead one holds
     if (side) *side = CAM_STILL_PX;
     if (card) *card = false;
     if (st) *st = -1;
     if (!id || !cam_alert_id_ok(id)) return NULL;
     const int jcap = 128 * 1024;
     uint16_t *full = NULL;   // before the JPEG's 128 KB, which goes again in a moment
-    if (side && camplay_fits(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM), CAM_ALERT_PX, 1))
-        full = heap_caps_aligned_alloc(16, CAM_ALERT_PX * CAM_ALERT_PX * 2 + 16, MALLOC_CAP_SPIRAM);
+    size_t bb_free = 0, bb_largest = 0;
+    if (side) bigbuf_room(&bb_free, &bb_largest);   // the Alerts picture's block, just let go, counts
+    if (side && camplay_fits(bb_free, bb_largest, CAM_ALERT_PX, 1))
+        full = bigbuf_get(CAM_ALERT_PX * CAM_ALERT_PX * 2 + 16, false);   // the Alerts picture's block, just let go (bigbuf)
     uint8_t *jpg = heap_caps_malloc(jcap, MALLOC_CAP_SPIRAM);
-    if (!jpg && full) { heap_caps_free(full); full = NULL; jpg = heap_caps_malloc(jcap, MALLOC_CAP_SPIRAM); }
+    if (!jpg && full) { bigbuf_put(full); full = NULL; jpg = heap_caps_malloc(jcap, MALLOC_CAP_SPIRAM); }
     uint16_t *px = !jpg ? NULL : full ? full : heap_caps_aligned_alloc(16, CAM_STILL_PX * CAM_STILL_PX * 2 + 16, MALLOC_CAP_SPIRAM);
     if (px) {
         char path[64];
@@ -493,7 +498,7 @@ static uint16_t *camera_still(const char *id, bool *card, int *st, int *side)
         bool from_card = n > 4;
         if (card) *card = from_card;
         if (!from_card && !local_has(id)) n = request_st(path, HTTP_METHOD_GET, NULL, 0, NULL, 0, (char *)jpg, jcap, 6000, st);
-        if (!(full ? camplay_decode_still_full(jpg, n, px) : camplay_decode_still(jpg, n, px))) { heap_caps_free(px); px = NULL; }
+        if (!(full ? camplay_decode_still_full(jpg, n, px) : camplay_decode_still(jpg, n, px))) { bigbuf_put(px); px = NULL; }
         else if (!from_card) camplay_still_save(id, jpg, n);   // once: Messages and replays read the card
     }
     if (jpg) heap_caps_free(jpg);
@@ -2342,7 +2347,10 @@ static void bake_in(lv_obj_t *o, lv_color_t under, int *made, bool reuse_only)
 // (20 Dec review: a list stays built after a close, and 300-450 KB held all day starved the pull and the
 // Nest player on 19 Dec). The next fill bakes again.
 static lv_timer_t *s_bake_t;   // the step baker (bake_step_cb)
-static void cards_unbake(void)   // LVGL task, lock held
+static void cards_unshow(bool keep);
+static void cards_unbake(void) { cards_unshow(false); }
+// keep: the pictures stay for the next fill (what the made-ahead list shows changed: most words are the same)
+static void cards_unshow(bool keep)   // LVGL task, lock held
 {
     if (s_bake_t) lv_timer_pause(s_bake_t);   // a close or a drop stops the steps: nothing baked into a hidden list
     for (int i = 0; i < AW_BAKE_N; i++) {
@@ -2352,7 +2360,7 @@ static void cards_unbake(void)   // LVGL task, lock held
         lv_obj_delete(im);   // bake_free_cb: the slot cleared
         if (l) lv_obj_remove_local_style_prop(l, LV_STYLE_TEXT_OPA, 0);
     }
-    for (int i = 0; i < AW_BAKE_N; i++) pic_free(&s_pic[i]);   // the bytes back
+    if (!keep) for (int i = 0; i < AW_BAKE_N; i++) pic_free(&s_pic[i]);   // the bytes back
 }
 // One card a step, only while nothing moves (live log 20 Dec 10:57: all at once was 112-131 ms in the LVGL task
 // on every fill, a hitch when a pull filled the list): the first frames draw the words live, then card by card
@@ -2852,6 +2860,8 @@ static lv_obj_t *s_pull_img;
 static lv_obj_t *s_pull_cover;   // its opaque twin on home's screen (pull_cover_sync)
 static lv_image_dsc_t s_pull_dsc;
 static uint16_t *s_pull_px;
+static uint16_t *s_pull_spare;   // warm_fill: the picture's block, taken before the list's small pieces (bigbuf)
+static bool s_pull_keep;         // pull_pic_drop: its block waits for a taker (made again at once, the camera player)
 static bool s_pull_top;       // it shows the list from its top...
 static uint32_t s_pull_sig;   // ...with these alerts (alerts_sig at their fill)
 static bool s_pull_live[3];   // which of the backdrop, the list and its strip were showing
@@ -2859,7 +2869,8 @@ static lv_obj_t *pull_part(int i) { return i == 0 ? s_stack_bg : i == 1 ? s_list
 static bool pull_pic_take(void)   // LVGL task, the list just opened in place (translate 0)
 {
     if (!s_list) return false;
-    s_pull_px = heap_caps_aligned_alloc(16, (size_t)466 * 466 * 2, MALLOC_CAP_SPIRAM);
+    s_pull_px = s_pull_spare ? s_pull_spare : bigbuf_get((size_t)466 * 466 * 2, false);
+    s_pull_spare = NULL;
     if (!s_pull_px) return false;
     lv_draw_buf_t db;
     lv_draw_buf_init(&db, 466, 466, LV_COLOR_FORMAT_RGB565, 466 * 2, s_pull_px, 466 * 466 * 2);
@@ -2915,7 +2926,9 @@ static void pull_pic_drop(bool back)   // back: the live list shows again, where
     if (s_pull_cover) lv_obj_add_flag(s_pull_cover, LV_OBJ_FLAG_HIDDEN);   // home draws again
     lv_image_set_src(s_pull_img, NULL);
     lv_image_cache_drop(&s_pull_dsc);
-    heap_caps_free(s_pull_px);
+    // to the next taker when there is one: the made-ahead one again, the camera player
+    // Otherwise freed now, as before
+    if (s_pull_keep) bigbuf_put(s_pull_px); else bigbuf_drop(s_pull_px);
     s_pull_px = NULL;
 }
 
@@ -3065,30 +3078,43 @@ static uint32_t warm_sig(void)   // (not the pal since 22 Dec: the picture's gra
     return alerts_sig();
 }
 static bool warm_valid(void) { return s_pull_px && warm_sig() == s_warm_sig; }
-static void warm_drop(void)   // lock held
+static void warm_drop_ex(bool redo);
+static void warm_drop(void) { warm_drop_ex(false); }
+// redo: only what it shows changed (a new alert, "now" becoming a time, midnight's "Yesterday"): made again at the next
+// tick in the same blocks, the picture's and the unchanged words'
+static void warm_drop_ex(bool redo)   // lock held
 {
+    if (!redo && s_pull_spare) { if (s_pull_keep) bigbuf_put(s_pull_spare); else bigbuf_drop(s_pull_spare); s_pull_spare = NULL; }
     if (s_warm_step) {   // filled, not pictured: the list stays built, as after any close
         s_warm_step = 0;
         stack_backdrop(false);
     }
     if (!s_warm) return;
     s_warm = false;
-    cards_unbake();
+    cards_unshow(redo);
+    s_pull_keep = s_pull_keep || redo;
     pull_pic_drop(false);
+    s_pull_keep = false;
     stack_backdrop(false);   // hidden (the bands are Messages', kept)
-    ESP_LOGI(TAG, "alerts warm: freed");
+    if (redo) s_warm_tried = false;   // made again now, not at the next touch
+    ESP_LOGI(TAG, "alerts warm: %s", redo ? "made again" : "freed");
 }
 static int64_t s_warm_t0;
 static int s_warm_list_ms;
 static void warm_fill(void)   // lock held, idle on home: step 1, the list
 {
     s_warm_tried = true;
-    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < WARM_ROOM ||
-        heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < 466 * 466 * 2 + 64 * 1024) {
+    size_t free_now, largest;
+    bigbuf_room(&free_now, &largest);   // its own block let go a moment ago counts
+    if (free_now < WARM_ROOM || largest < 466 * 466 * 2) {
         s_warm_fail_ms = now_ms();
         s_warm_tried = false;   // tried again once there's room
+        cards_unbake();         // a redo's kept words: nothing to show them
         return;
     }
+    // the picture's block before the list's pieces, so they can't take its old place and push it into the big block
+    if (!s_pull_spare) s_pull_spare = bigbuf_get((size_t)466 * 466 * 2, false);
+    if (!s_pull_spare) { s_warm_fail_ms = now_ms(); s_warm_tried = false; cards_unbake(); return; }
     s_warm_t0 = esp_timer_get_time();
     s_warm_sig = warm_sig();
     bool poll = s_poll_now;
@@ -3116,6 +3142,7 @@ static void warm_picture(void)   // lock held, the next tick: step 2, its pictur
     if (s_pull_img) lv_obj_add_flag(s_pull_img, LV_OBJ_FLAG_HIDDEN);   // made, not shown
     pull_cover_sync();
     if (!pic) {
+        if (s_pull_spare) { bigbuf_drop(s_pull_spare); s_pull_spare = NULL; }
         for (int i = 0; i < 3; i++) if (s_warm_vis[i]) lv_obj_add_flag(pull_part(i), LV_OBJ_FLAG_HIDDEN);
         stack_backdrop(false);
         s_warm_fail_ms = now_ms();
@@ -3136,16 +3163,24 @@ static void warm_tick(bool home_free)
         if (warm_sig() == s_warm_sig) warm_picture(); else warm_drop();
         return;
     }
-    if (s_warm && !warm_valid()) warm_drop();   // stays dropped till the next stay or touch: a pull builds as before
+    if (s_warm && !warm_valid()) warm_drop_ex(home_free && !busy);   // made again at once, in the same blocks
     else if (!s_warm && !s_warm_tried && home_free && !busy && !s_pulling && !s_pull_px &&
              lv_display_get_inactive_time(NULL) > WARM_IDLE_MS && now_ms() - s_warm_fail_ms > WARM_RETRY_MS)
         warm_fill();
 }
-void watch_warm_free(void)
+static void warm_free_keep(void)   // its picture's block to the pool: the camera player or a drawing takes it as it is
 {
     bsp_display_lock(-1);
+    s_pull_keep = true;
     warm_drop();
+    s_pull_keep = false;
     bsp_display_unlock();
+}
+void watch_warm_free_keep(void) { warm_free_keep(); }
+void watch_warm_free(void)   // the room for something else (a drawing, an ask, a screenshot): back to the heap
+{
+    warm_free_keep();
+    bigbuf_trim_all();
 }
 // What may stay in PSRAM after a close: only on home, nothing talking, no camera (its player needs ~720 KB)
 #define KEEP_FLOOR (300 * 1024)
@@ -3160,6 +3195,7 @@ static bool warm_keep(void)   // lock held; false: closed the usual way
     if (s_view != W_LIST || !s_pull_px || !s_pull_top || s_card_busy || !bands_keep() || alerts_sig() != s_pull_sig ||
         s_filled_sig != s_pull_sig || (s_pull_live[0] && !ui_backdrop_ready(nav_chat_bands()))) return false;
     use_log("alerts close: %s, its picture kept", s_close_why ? s_close_why : "swipe up");
+    mem_note("alerts closed, picture kept");
     s_close_why = NULL;
     split_emit();
     lv_obj_add_flag(s_pull_img, LV_OBJ_FLAG_HIDDEN);
@@ -3215,6 +3251,7 @@ void watch_pull_begin(void)   // LVGL task
             s_list ? (unsigned)lv_obj_get_child_count(s_list) : 0u, (pic ? s_pull_live[0] : over_gradient()) ? "gradient" : "black",
             warm ? "one picture, warm" : pic ? "one picture" : "live (no room for its picture)", (int)((t1 - t0) / 1000), (int)((t2 - t1) / 1000),
             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    mem_note("alerts pull begins");
 }
 void watch_pull_move(int dy)
 {
@@ -3294,8 +3331,10 @@ static const ui_sheet_pull_t WATCHING_PULL = { UI_SHEET_DOWN, 2, watching_can, s
 // actively looking"): the gesture, the swipe up, a talk press, the rest; anything else names its caller's address.
 static void close_all(void)
 {
-    if (s_view == W_LIST && s_list_page == 3)
+    if (s_view == W_LIST && s_list_page == 3) {
         use_log("alerts close: %s (%p)", s_close_why ? s_close_why : "other", __builtin_return_address(0));
+        mem_note("alerts closed");
+    }
     s_close_why = NULL;
     split_emit();   // the scroll split's lines, if Alerts closes before the list is still
     cards_unbake();   // the words' pictures back to PSRAM: held only while Alerts is open or made ahead

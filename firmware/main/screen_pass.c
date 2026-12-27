@@ -10,6 +10,7 @@
 #include "nav.h"
 #include "cam_alert.h"
 #include "use_log.h"
+#include "owner_guard.h"
 #include "ui_fps.h"
 #include "ui_meas.h"
 
@@ -65,10 +66,12 @@ static const struct { const char *cmd; int wait; } STEPS[] = {
     // the Nest player (19 Dec 5:06 and 5:17 PM: two crashes when it swapped screens): from home, then over the
     // settled Alerts list; a panel opening sends it away (cam_alert.c leave), then home. Silent; marks nothing.
     { "m3000:camplayer", 9000 },
+    { "m1500:stroke 233 460 233 60 260", 2200 },                // the player closed, as a swipe does
     { "m1500:apps", 2500 },
     { "m1500:home", 2000 },
     { "m1500:stroke 233 8 233 420 320", 2500 },                 // Alerts open, settled
     { "m3000:camplayer", 9000 },
+    { "m1500:stroke 233 460 233 60 260", 2200 },                // the player closed, as a swipe does
     { "m1500:apps", 2500 },
     { "m1500:home", 2000 },
     // the drawer wiggling (22 Dec 6:50 PM): its frames for 3 s, no touch (a stroke would move the owner's icons), Done
@@ -80,7 +83,7 @@ static const struct { const char *cmd; int wait; } STEPS[] = {
     { "m1500:apps", 2500 },
     { "m1500:gallery", 2500 },
     { "m1500:stroke 110 380 110 100 300", 2000 }, { "m1500:stroke 110 100 110 380 300", 2000 },
-    { "gallery open", 2500 }, { "gallery close", 800 },             // the grow to full screen (22 Dec 7:33 PM: smoother)
+    { "gallery open", 5000 }, { "gallery close", 800 },   // long enough to see it play             // the grow to full screen
     { "m1500:home", 2000 },
     { "home", 500 },
 };
@@ -113,11 +116,12 @@ static void st_task(void *arg)
         // and Messages' open (20 Dec: real use opened at 18-23 fps, closed at 38-39)
         bool split = strstr(STEPS[i].cmd, "stroke ") != NULL || !strcmp(STEPS[i].cmd, "m1500:chat");
         if (split) { bsp_display_lock(-1); ui_meas_begin(STEPS[i].cmd); bsp_display_unlock(); }
+        if (owner_guard_refuse(STEPS[i].cmd)) { aborted = true; break; }   // a button, a call, the dock: not only a touch
         if (!nav_show(STEPS[i].cmd)) use_log("st %.40s: refused", STEPS[i].cmd);
         // a real finger stops it at once (coordinator, 19 Dec 4:18 PM: never fight the person holding it)
         for (int w = 0; w < STEPS[i].wait && !aborted; w += 100) {
             vTaskDelay(pdMS_TO_TICKS(100));
-            aborted = touched_since(t0);
+            aborted = touched_since(t0) || owner_guard_refuse(STEPS[i].cmd);
         }
         if (split) { bsp_display_lock(-1); ui_meas_end(STEPS[i].cmd); bsp_display_unlock(); }
         unsigned il = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024;
@@ -131,10 +135,10 @@ static void st_task(void *arg)
     night = cam_quiet_now();   // a soak never runs into the quiet hours
     }
     if (rounds > 1 && !aborted) use_log("st soak: %d of %d rounds%s", r, rounds, night ? " (stopped: quiet hours)" : "");
-    nav_show("chatexp 0");   // Messages whole again whatever happened (a touch can stop it mid-way)
+    // aborted: nothing more is shown, not even home
+    if (!aborted) nav_show("chatexp 0");   // Messages whole again
     if (aborted) {
-        nav_show("home");
-        use_log("st aborted by touch");
+        use_log("st aborted: the owner");
         s_armed = true;   // again the next time it's left alone
     } else
         use_log("st end: internal low %u KB, internal block min %u KB, PSRAM block min %u KB",

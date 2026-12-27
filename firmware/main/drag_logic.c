@@ -75,3 +75,8 @@ bool close_swipe_ok(int dx, int dy)
     if (dy > -CLOSE_SWIPE_MIN_PX) return false;   // up at least 40 px
     return (dx < 0 ? -dx : dx) < -dy;              // more up than sideways
 }
+
+bool drag_pull_is_app(int y0, int band, bool on_list, int list_scroll_y)
+{
+    return y0 < band || !on_list || list_scroll_y <= 0;
+}

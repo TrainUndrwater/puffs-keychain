@@ -135,13 +135,13 @@ class EveryPathLandsLast(unittest.TestCase):
         self.assertIn("camcard_show(k, true);", body(N, "void nav_chat_drawing_noroom(const char *id)"))   # "Tap to show"
         st = body(N, "void nav_chat_drawing_state(const char *id, int state, const char *words)")
         self.assertIn("if (failed) camcard_show(k, true);", st)
-        # drawn again: out of the chat till it's done, so it lands (last) again
-        self.assertIn("s_camcards[k].shown = s_camcards[k].noroom = false;", st)
+        # drawn again: waiting at the bottom with its ring, so it lands last again
+        self.assertIn("s_wait_clip = s_camcards[k].clip;\n            camcard_to_bottom(k);", st)
         self.assertIn("else if (landed && s_camcards[k].shown) { camcard_to_bottom(k); scroll_newest(); }", st)
 
     def test_no_row_while_drawing(self):
         t = body(D, "void draw_tick(void)")
-        self.assertIn("if (d.st == DC_NONE || d.st == DC_LOADING) continue;", t)
+        self.assertIn("if (d.st == DC_NONE || d.drop) continue;", t)   # the waiting bubble, kept last by chat_row
         self.assertIn("if (d.st == DC_PICTURE && !card_ready(d.seq)) continue;", t)
 
     def test_card_never_waits_for_a_turn(self):

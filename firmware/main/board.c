@@ -466,6 +466,7 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
 // then tops out near 2.5 MB/s, too slow to stream smooth sprites. Ask for 40 MHz.
 #include "esp_vfs_fat.h"
 #include "driver/sdmmc_host.h"
+#define SD_MAX_FILES 10
 esp_err_t __real_esp_vfs_fat_sdmmc_mount(const char *base, const sdmmc_host_t *host, const void *slot,
                                          const esp_vfs_fat_mount_config_t *cfg, sdmmc_card_t **card);
 esp_err_t __wrap_esp_vfs_fat_sdmmc_mount(const char *base, const sdmmc_host_t *host, const void *slot,
@@ -473,9 +474,15 @@ esp_err_t __wrap_esp_vfs_fat_sdmmc_mount(const char *base, const sdmmc_host_t *h
 {
     sdmmc_host_t fast = *host;
     fast.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
+    // 10 files open at once, not the BSP's 5: the face player, the switcher, the moving-pal maker (2), stills,
+    // the log and Wi-Fi uploads can meet right after a face is picked. The file table and
+    // each file's cache live in PSRAM (CONFIG_FATFS_ALLOC_PREFER_EXTRAM), allocated as files open.
+    esp_vfs_fat_mount_config_t more = *cfg;
+    if (more.max_files < SD_MAX_FILES) more.max_files = SD_MAX_FILES;
+    cfg = &more;
     esp_err_t e = __real_esp_vfs_fat_sdmmc_mount(base, &fast, slot, cfg, card);
     if (e == ESP_OK) {
-        ESP_LOGI(TAG, "microSD bus %d kHz", (*card)->real_freq_khz);
+        ESP_LOGI(TAG, "microSD bus %d kHz, %d files at once", (*card)->real_freq_khz, cfg->max_files);
         return e;
     }
     ESP_LOGW(TAG, "microSD at 40 MHz failed (%s), trying the default speed", esp_err_to_name(e));

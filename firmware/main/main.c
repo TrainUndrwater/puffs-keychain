@@ -1,4 +1,5 @@
 // main.c: boot, the event loop, and the moods and conversations that tie the modules together.
+#include "mem_note.h"
 #include <ctype.h>
 #include <stdlib.h>
 // Puffs: a privacy-first keychain recorder with a round screen.
@@ -23,6 +24,8 @@
 #include "avatar.h"
 #include "sprites.h"
 #include "voicechat_logic.h"   // vc_boot_face_mode
+#include "freeze_snap.h"
+#include "batlog_tail.h"
 #include "board.h"
 #include "buttons.h"
 #include "hw_volume.h"
@@ -35,8 +38,10 @@
 #include "take_queue.h"
 #include "talk.h"
 #include "live.h"
+#include "owner_guard.h"
 #include "live_chat.h"
 #include "live_kit.h"
+#include "sonos_find.h"
 #include "house_notes.h"
 #include "nest.h"
 #include "test.h"
@@ -61,6 +66,8 @@
 #include "music.h"
 #include "mac_status.h"
 #include "nav.h"
+#include "vnotes.h"
+#include "vnotes_app.h"
 #include "voicechat.h"
 #include "home_mic.h"
 #include "ui_status.h"
@@ -202,6 +209,7 @@ static RTC_NOINIT_ATTR uint32_t s_froze_held_ms, s_froze_pc;
 // card at all (the drawn critter), so Wi-Fi, the Mac and updates come up and the loop is broken
 static RTC_NOINIT_ATTR uint32_t s_froze_streak;
 static volatile uint32_t s_frames_total;   // every render that drew something, never reset
+static void freeze_event(const char *line) { storage_event("%s", line); }
 static void stall_check(void *arg)
 {
     static int64_t reported;
@@ -228,6 +236,7 @@ static void stall_check(void *arg)
                        (int)((now - at) / 1000000), s_froze_in, s_froze_holder, (unsigned)s_froze_held_ms, (unsigned)s_froze_pc);
         // many frames = the screen was alive and the loop was kept from the lock; 0 = LVGL itself stuck
         ESP_EARLY_LOGE(TAG, "LVGL drew %u frames while the loop was stuck", (unsigned)(s_frames_total - frames_at));
+        freeze_snap_take(s_frames_total - frames_at);   // each task's state and where it was, for events.log next boot
         esp_backtrace_print_all_tasks(16);   // every task's stack on serial (decode with addr2line)
         esp_restart();
     }
@@ -484,6 +493,10 @@ static const char *screen_stage(void)
 }
 
 #define BATLOG_CAP 6144
+// the last lines over a freeze restart, in RTC memory (batlog_tail.h): no card writes for it
+static RTC_NOINIT_ATTR char s_tail[BATLOG_TAIL_CAP];
+static RTC_NOINIT_ATTR uint32_t s_tail_at, s_tail_magic;
+#define TAIL_MAGIC 0x7A11F00Du
 static char *s_batlog;     // PSRAM
 static int s_batlog_n;
 static int64_t s_batlog_flushed;
@@ -496,6 +509,7 @@ static char *s_push;              // PSRAM, BATLOG_PUSH_CAP
 static int s_push_n;
 static volatile int s_push_sent;  // bytes the bridge took (the task sets it, the loop drops them)
 static volatile bool s_push_busy;
+static int s_push_skipped;      // lines not pushed (a post was out and they didn't fit): said once in again
 static volatile int s_push_oks;   // posts the bridge took, since boot (the night's check ends on one)
 static char *volatile s_push_body;   // the post to send, set before the wake
 static TaskHandle_t s_push_task;
@@ -541,8 +555,19 @@ static void batlog_flush(void)
     storage_append("battery.log", s_batlog);
     if (!s_push) s_push = heap_caps_malloc(BATLOG_PUSH_CAP, MALLOC_CAP_SPIRAM);
     // (while a post is out only if nothing old has to go: the bridge's count is from the front)
-    if (s_push && (!s_push_busy || s_push_n + s_batlog_n < BATLOG_PUSH_CAP - 1))
-        s_push_n = batlog_push_add(s_push, s_push_n, BATLOG_PUSH_CAP, s_batlog);
+    if (s_push) {
+        bool busy = s_push_busy;   // read before the sent count: the task sets that count, then clears busy
+        int sent = s_push_sent;
+        s_push_sent = 0;
+        int skipped0 = s_push_skipped;
+        s_push_n = batlog_push_flush(s_push, s_push_n, BATLOG_PUSH_CAP, s_batlog, sent, busy, &s_push_skipped);
+        if (s_push_skipped == skipped0 && s_push_skipped) {   // in again: say how many the Mac's copy is missing
+            char b[96];
+            snprintf(b, sizeof(b), "batlog push: %d lines skipped while a post was out (the card has them)\n", s_push_skipped);
+            s_push_n = batlog_push_add(s_push, s_push_n, BATLOG_PUSH_CAP, b);
+            s_push_skipped = 0;
+        }
+    }
     s_batlog_n = 0;
     s_batlog[0] = 0;
 }
@@ -563,8 +588,10 @@ static void batlog(const char *what)
     if (tm.tm_year > 120) strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S", &tm);
     int n = snprintf(s_batlog + s_batlog_n, BATLOG_CAP - s_batlog_n, "%s +%llds %s\n",
                      when, (long long)(esp_timer_get_time() / 1000000), what);
-    if (n > 0 && s_batlog_n + n < BATLOG_CAP) s_batlog_n += n;
-    else s_batlog[s_batlog_n] = 0;
+    if (n > 0 && s_batlog_n + n < BATLOG_CAP) {
+        if (s_tail_magic == TAIL_MAGIC) batlog_tail_add(s_tail, sizeof(s_tail), &s_tail_at, s_batlog + s_batlog_n, (size_t)n);
+        s_batlog_n += n;
+    } else s_batlog[s_batlog_n] = 0;
 }
 
 // One line at boot: the chip's own reset reason, by name, and the last crash's summary when the
@@ -794,6 +821,7 @@ void app_main(void)
     bool use_audio = (MILESTONE == 0 || MILESTONE >= 2);
     if (use_audio) {
         storage_init();
+        vnotes_start();   // before anything can record
         if (audio_init() == ESP_OK) audio_start();
         mem_mark("card and audio");
     } else {
@@ -826,8 +854,22 @@ void app_main(void)
             storage_event("boot: the display lock was held by %s%s%s for %lu ms, taken at 0x%08lx", s_froze_holder[0] ? "'" : "",
                           s_froze_holder[0] ? s_froze_holder : "no app task (LVGL's own task)", s_froze_holder[0] ? "'" : "",
                           (unsigned long)s_froze_held_ms, (unsigned long)s_froze_pc);
+            freeze_snap_report(freeze_event);
+            if (s_tail_magic == TAIL_MAGIC) {   // the lines before it, which the restart took from the PSRAM buffer
+                EXT_RAM_BSS_ATTR static char tail[BATLOG_TAIL_CAP + 1];
+                size_t tn = batlog_tail_read(s_tail, sizeof(s_tail), s_tail_at, tail, sizeof(tail));
+                batlog("freeze: the log's last lines before it, from RTC memory:");
+                for (char *l = tail, *e; tn && l && *l; l = e ? e + 1 : NULL) {
+                    e = strchr(l, '\n');
+                    if (e) *e = 0;
+                    if (*l) { char one[200]; snprintf(one, sizeof(one), "  was: %.190s", l); batlog(one); }
+                }
+            }
         }
         s_froze_magic = 0;
+        memset(s_tail, 0, sizeof(s_tail));   // a fresh tail for this run (after a freeze it was read just above)
+        s_tail_at = 0;
+        s_tail_magic = TAIL_MAGIC;
         // The last panic's summary from the coredump partition, on the serial log at every boot
         // (17 Dec: reading the partition from the Mac needs a reset into the bootloader). The
         // PCs resolve against the ELF of the build that crashed.
@@ -882,6 +924,7 @@ void app_main(void)
     bsp_display_backlight_on();
     bsp_display_brightness_set(nav_brightness());
     bsp_display_unlock();
+    mem_note("after boot");   // the baseline the pool and Gallery are measured against
     ESP_LOGI(TAG, "screen up: internal RAM free %u KB (largest block %u KB)",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
@@ -897,6 +940,7 @@ void app_main(void)
     if (MILESTONE >= 4) sync_init();
     ota_boot_check();   // a build that came over Wi-Fi is marked good once it stays up (ota.c)
     if (MILESTONE >= 5) mac_status_start();
+    if (MILESTONE >= 5) sonos_find_init();   // any music by name (off until switched on)
     if (MILESTONE >= 5) { live_kit_init(); live_kit_start(); }   // GPT calls with the Mac off (owner, 21 Dec 6:59 PM)
 #if CONFIG_PUFFS_LIVE_VOICE
     if (MILESTONE >= 5) house_notes_init();   // the camera notes (owner, 22 Dec 8:54 AM)
@@ -1008,6 +1052,7 @@ void app_main(void)
 #endif
         live_chat_tick();
         live_kit_tick();
+        sonos_find_tick();
 #if CONFIG_PUFFS_LIVE_VOICE
         house_notes_tick();
         nest_tick();
@@ -1069,6 +1114,7 @@ void app_main(void)
             }
             switch (ev.type) {
             case EV_BTN_NOTE:
+                owner_mark("button");
                 s_rest_req = 0;   // BOOT after PWR: you want it awake
                 if (nav_drawer_edit_button()) break;   // the drawer wiggling: the button is Done (owner, 22 Dec 6:50 PM)
                 // A BOOT press starts listening; it ends when you pause, or at a
@@ -1099,7 +1145,7 @@ void app_main(void)
                     overlay = (mood_t)demo_mood;
                     overlay_until = now_ms() + 600000;
                 } else if (audio_note_active()) {
-                    audio_note_toggle();
+                    vnotes_app_button();
                 } else {
                     show_status_line();
                     status_until = now_ms() + 4000;
@@ -1116,11 +1162,14 @@ void app_main(void)
                 if (!woke_screen && !watch_active() && !watch_just_closed() && !watch_badge_hit((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023)) avatar_tap((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023, ev.arg & 1);
                 break;
             case EV_BTN_PWR:
+                owner_mark("button");
                 // One PWR press puts it to rest at once: dark but for the green dot, plugged in or not
                 // (owner, 17 Dec 4:11 PM). A press that woke it only wakes it; the press that turned it
                 // on isn't one. A conversation ends first, as a swipe-away does: Messages goes, and the
                 // dot comes once the turn is quiet. (It toggled always-on before; nothing listens on its own now.)
-                if (!woke_screen && now_ms() > 6000) {
+                if (vnotes_app_dim()) {
+                    // a voice note records on, in the dark
+                } else if (!woke_screen && now_ms() > 6000) {
                     home_conv_until = 0;
                     if (nav_chat_open() || nav_panel_open()) nav_home();
                     s_rest_req = now_ms();
@@ -1128,16 +1177,10 @@ void app_main(void)
                 }
                 break;
             case EV_REC_STARTED:
-                if (ev.arg == REC_NOTE) { sprites_pause(true); audio_beep(1320, 60); }
-                break;
-            case EV_REC_SAVED:
-                if (ev.arg == REC_NOTE) {
-                    sprites_pause(false);
-                    audio_beep(1760, 60);
-                }
+            case EV_REC_SAVED:   // a note's own screen says so (vnotes_app.c); no beep: the note would have it
                 break;
             case EV_REC_FAILED:
-                sprites_pause(false);
+                if (ev.arg == REC_NOTE) break;   // the notes screen says so
                 overlay = MOOD_ERROR;
                 overlay_until = now_ms() + 4000;
                 // "full" only when it is; otherwise the recording just didn't save (events.log says why)
@@ -1206,7 +1249,7 @@ void app_main(void)
                            talk == TALK_ASKING && (ask_tap || ask_by_voice)) {
                     tap_end = true;   // a second press while it listens: send now, or cancel if nothing was said
                 } else if (ev.type == EV_PTT_START && ev.arg == 3 && audio_note_active()) {
-                    audio_note_toggle();   // a press while a note records stops the note
+                    vnotes_app_button();   // a press while a note records: its screen comes back, or there, the note stops
                 } else if (MILESTONE >= 5 && ev.type == EV_PTT_START && ev.arg == 3 && !barge_ask && talk == TALK_IDLE &&
                            (chat_listening_now || (home_listening && now_ms() < home_conv_until))) {
                     // the follow-up mic is open, waiting for you: the press ends the conversation
@@ -1240,7 +1283,7 @@ void app_main(void)
                     // the chime first, before anything that touches the card or the screen (owner, 10 Dec:
                     // "a delay between pressing boot and the chime")
                     if (!handsfree && !barge_ask) audio_chime(true);   // "I'm listening": rising notes (not when you cut in)
-                    if (audio_note_active()) audio_note_toggle();   // a hold ends any note
+                    if (audio_note_active()) audio_note_stop(VN_END_STOP);   // a hold ends any note
                     // don't record our own question/answer as ambient audio
                     ambient_before_talk = audio_ambient_enabled();
                     audio_set_ambient(false);
@@ -1313,9 +1356,6 @@ void app_main(void)
                 break;
             case EV_MAC_WORKING:
                 break;   // the Mac works in the background: nothing on home (owner)
-            case EV_UI_NOTE_TOGGLE:   // Start/Stop on the notetaker screen
-                if (MILESTONE >= 2) audio_note_toggle();
-                break;
             case EV_RAISE:
                 break;   // screen_wake() above did the work
             case EV_TAP:   // double-tap the case: another way to wake it
@@ -1631,7 +1671,6 @@ void app_main(void)
                  (listen_ui_chat && nav_chat_open())) mood = MOOD_ASKING;
         else if (talk == TALK_WAITING)           mood = MOOD_WORKING;   // on its laptop (owner, 9 Dec)
         else if (talk == TALK_SPEAKING)          mood = MOOD_TALKING;
-        else if (audio_note_active())            mood = MOOD_NOTE;
         else if (syncing)                        mood = MOOD_THINKING;
         else if (MILESTONE >= 5 && mac_working()) mood = MOOD_WORKING;
         else if (s_screen != SCREEN_AWAKE)       mood = MOOD_SLEEP;
@@ -1702,6 +1741,9 @@ void app_main(void)
             {   // the battery in the log: on any change, and every 5 minutes
                 static int64_t blog;
                 static int bkey = -2;
+                static int busb = -1;
+                if (p.ok && busb >= 0 && p.usb != busb) owner_mark(p.usb ? "dock" : "undock");   // remote tests give way (owner_guard.h)
+                if (p.ok) busb = p.usb;
                 int key = p.battery * 1000 + p.usb * 100 + p.charging * 10000 + p.percent;
                 if (key != bkey || now_ms() - blog > 300000) {
                     bkey = key; blog = now_ms();
@@ -1754,7 +1796,7 @@ void app_main(void)
                         batlog(line);
                     }
                 }
-                { char u[128]; while (use_log_take(u, sizeof(u))) batlog(u); }   // real-use fps (use_log.h)
+                { char u[160]; while (use_log_take(u, sizeof(u))) batlog(u); }   // real-use fps (use_log.h)
                 {   // the SD card each minute: the face's reads and the recordings count (23 Dec 12:05 PM restart loop: a slow card
                     // and 3,766 old clips in the inbox, and none of it reached the Mac's logs)
                     static int64_t card_at;
@@ -1794,10 +1836,10 @@ void app_main(void)
                         batlog_push();
                     }
                 }
-                if (ota_restart_wanted()) {   // a new build came over Wi-Fi (ota.c): save, then start it
+                if (ota_restart_wanted() && !audio_note_active()) {   // never through a recording: it waits
+                    // a new build came over Wi-Fi (ota.c): save, then start it
                     batlog("restart: new build over Wi-Fi");
                     batlog_flush();
-                    if (audio_note_active()) { audio_note_toggle(); vTaskDelay(pdMS_TO_TICKS(1500)); }   // the note's file closes
                     live_stop();   // a call hangs up first: OpenAI and the Mac hear it end
                     for (int i = 0; i < 60 && live_busy(); i++) vTaskDelay(pdMS_TO_TICKS(50));
                     storage_drain(2000);   // the queued log lines reach the card first
@@ -1960,7 +2002,7 @@ void app_main(void)
                 batlog("power off (low battery)");
                 batlog_flush();
                 audio_set_ambient(false);
-                if (audio_note_active()) audio_note_toggle();
+                if (audio_note_active()) audio_note_stop(VN_END_BATTERY);
                 vTaskDelay(pdMS_TO_TICKS(1500));   // the note's file closes
                 storage_drain(2000);
                 power_off();
@@ -1969,7 +2011,7 @@ void app_main(void)
                 // Close any open recording cleanly before the battery dies.
                 ESP_LOGW(TAG, "battery critical (%d%%), stopping capture", p.percent);
                 audio_set_ambient(false);
-                if (audio_note_active()) audio_note_toggle();
+                if (audio_note_active()) audio_note_stop(VN_END_BATTERY);
             }
         }
 
@@ -2377,7 +2419,7 @@ void app_main(void)
         // the Watch home screen steps aside whenever the pal is needed on home (listening, thinking,
         // speaking, a reply or a note there); the chat and panels go over it as over the pal
         home_watch_tick(s_speaking_now || talk != TALK_IDLE || home_listening || reply_until || now_ms() < home_conv_until ||
-                        avatar_reply_busy() || audio_note_active());
+                        avatar_reply_busy());
         cam_alert_tick();
         draw_tick();
         music_tick();

@@ -208,7 +208,7 @@ class Hooks(unittest.TestCase):
         self.assertIn(".on_channel_open = on_channel_open, .on_channel_close = on_channel_close, .on_data = on_data,", rtc)
         self.assertIn('.type = ESP_PEER_DATA_CHANNEL_STRING', rtc)
         lc = read("live_chat.c")
-        self.assertIn('#define SOLO_LINE "Mac is off: no notes, mail or cameras"', lc)
+        self.assertIn('#define SOLO_LINE "Can\'t reach your Mac: no notes, mail or cameras"', lc)
         self.assertIn("if (!s_solo_said && live_solo() && !live_hung()) { s_solo_said = true; nav_chat_live_line(SOLO_LINE); }", lc)
         self.assertIn("void nav_chat_live_line(const char *text)", read("nav.c"))
 
@@ -239,7 +239,7 @@ class MacWaitIsOneWait(unittest.TestCase):   # 22 Dec 6:46 AM: Mac closed, calls
         live = (root / "live.c").read_text()
         self.assertIn("int left = live_mac_wait_ms(kit) - (int)m_sent;", live)
         self.assertIn("if (len < 0 && kit) mac_call_unreached();", live)
-        self.assertIn('"live call: the Mac didn\'t take it (connect %d, sent %d, gave up at %d ms)"', live)
+        self.assertIn('"live call: the Mac didn\'t take it (connect %d, sent %d, gave up at %d ms, %s)"', live)
         ms = (root / "mac_status.c").read_text()
         self.assertIn("return s_gone || s_call_unreached;", ms)
         self.assertEqual(ms.count("s_call_unreached = false"), 2)

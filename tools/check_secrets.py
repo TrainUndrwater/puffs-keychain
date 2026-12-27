@@ -17,6 +17,7 @@ the comment  puffs-allow-secret  to it.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -111,6 +112,28 @@ def commits_to_push() -> list[str]:
     return shas
 
 
+PRIVATE_WORDS = Path("~/.config/puffs/private-words.txt").expanduser()   # one word or phrase a line, never in git
+
+
+def private_words() -> list[str]:
+    """Words swept from the public history (places, names): kept on the Mac only, checked like secrets."""
+    try:
+        return [w.strip().lower() for w in PRIVATE_WORDS.read_text().splitlines() if w.strip() and not w.startswith("#")]
+    except OSError:
+        return []
+
+
+def private_word_problems(text: str, where: str) -> list[str]:
+    words = private_words()
+    out = []
+    for line in text.splitlines():
+        if line.startswith("+") and not line.startswith("+++"):
+            low = line.lower()
+            out += [f"{where}a private word (from {PRIVATE_WORDS.name}) in an added line" for w in words
+                    if re.search(r"\b" + re.escape(w) + r"\b", low)]
+    return out[:1]
+
+
 def is_private_avatar(path: str) -> bool:
     name = path.split("/", 1)[1] if path.startswith("avatar/") else ""
     return "family" in name.lower()
@@ -122,12 +145,17 @@ def main(argv: list[str]) -> int:
         shas = git("rev-list", "--all").split() if "--all" in argv else commits_to_push()
         for sha in shas:
             problems += scan_diff(git("show", "--format=", "--unified=0", sha), f"{sha[:8]} ")
+            problems += private_word_problems(git("show", "--format=", "--unified=0", sha), f"{sha[:8]} ")
+            msg = git("show", "-s", "--format=%B", sha).lower()
+            if any(re.search(r"\b" + re.escape(w) + r"\b", msg) for w in private_words()):
+                problems.append(f"{sha[:8]} a private word in the commit message")
             author = git("show", "-s", "--format=%ae %ce", sha)
             for name, rx in PATTERNS:
                 if name == "email address" and rx.search(author):
                     problems.append(f"{sha[:8]} author/committer email would be public: {author.strip()}")
     else:
         problems += scan_diff(git("diff", "--cached", "--unified=0"), "")
+        problems += private_word_problems(git("diff", "--cached", "--unified=0"), "")
 
     # family pictures never go into git (owner, 21 Dec 2:38 PM): any avatar/family-* path, tracked or staged
     for path in git("ls-files", "--cached", "--", "avatar").splitlines():

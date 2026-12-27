@@ -70,9 +70,26 @@ static void trip(size_t low)
     stack_lines("iram low stacks", false);
 }
 
+// The once-a-boot trip comes at the first poll under 12 KB, long after the dip (low 8, now 37), so
+// it can't name what took the RAM. Each new low under 16 KB, 1 KB or more under the last one said, gets a line with
+// what was on at that poll: at most ~8 a boot, and the dips line up with what was running.
+#define IRAM_NEWLOW_KB 16
+static size_t s_low_said = (size_t)-1;
+static void new_low(size_t low)
+{
+    if (low >= IRAM_NEWLOW_KB * 1024 || low + 1024 > s_low_said) return;
+    s_low_said = low;
+    use_log("iram low+ %u B (now %uK blk %uK): live%d draw%d clip%d pal %s talk%d mic%d amp%d jpeg%u rd%u",
+            (unsigned)low, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+            (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024), live_busy(), draw_busy(),
+            camplay_busy(), sprites_frames_released() ? "freed" : "on", talk_busy(), audio_mic_on(), audio_amp_on(),
+            jpeg_mem_internal(), sprites_bounce_internal());
+}
+
 void iram_trip_poll(void)
 {
     size_t low = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+    new_low(low);
     if (iram_trip_due(low, atomic_load(&s_fired)) && !atomic_exchange(&s_fired, true)) trip(low);
 }
 

@@ -13,6 +13,8 @@ bool live_tools_refuse(const char *call_id);   // another function, the Mac lost
 // A lookup meant for the Mac, the Mac lost mid-call: words (your last) pick weather, music or draw, else a short "the
 // Mac isn't reachable" (live_tools_logic.h). Answered as session.commentary.append
 bool live_tools_delegate(const char *delegation_id, const char *words, bool draw);
+// music by name asked by the Mac's GPT, in a call through the Mac (live.c, the Mac's 'L' "find"): answered to the Mac
+void live_tools_find(const char *id, const char *room, const char *query);
 bool live_tools_busy(void);         // asked for and not yet handed over
 // the next result's event, yours to free (heap_caps_free); NULL: none ready. more: a function's output, so GPT is told
 // to carry on after it (response.create); a lookup's commentary needs nothing more

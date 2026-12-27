@@ -43,8 +43,8 @@ class ScreenshotHoldsTheFace(unittest.TestCase):
         sy = (FW / "sync.c").read_text()
         b = body(sy, "static void shot_task(void *arg)")
         on, off = b.index("sprites_hold(SPRITES_HOLD_SHOT, true);"), b.index("sprites_hold(SPRITES_HOLD_SHOT, false);")
-        self.assertLess(on, b.index("shot_strip(scr, buf, w, y, rows);"))
-        self.assertGreater(off, b.index("shot_strip(scr, buf, w, y, rows);"))
+        self.assertLess(on, b.index("shot_strip_lvgl(scr, buf, w, y, rows)"))
+        self.assertGreater(off, b.index("shot_strip_lvgl(scr, buf, w, y, rows)"))
 
 
 if __name__ == "__main__":

@@ -630,6 +630,11 @@ DRAW_ANIMATED = {"type": "boolean", "description": "true when they want it to mo
 # owner, 21 Dec 8:17 PM: "it shouldn't tell me to look in messages since I'm already in messages"
 DRAW_SAID = ("Drawing it now. The picture appears right here on their screen by itself: just say you're drawing it, "
              "and never tell them to look in Messages or anywhere else.")
+# the keychain's own words for the same tool, for when the Mac is off: firmware live_tools_logic.h LT_VNOTE_JSON
+VNOTE_DESCRIPTION = ("Start recording a voice note or a meeting on Puffs. Call it when they ask to take, start or record a "
+                     "voice note, voice memo or meeting. Not for reminders, and not for questions about past notes.")
+VNOTE_SAID = ("Recording starts as soon as you stop talking. Say exactly: Recording. I'll write it up when you stop. "
+              "Nothing more.")
 DRAW_SUBJECT_MAX = 160   # firmware draw_logic.h: the keychain cuts it there too
 
 TOOL_DEFS = [
@@ -727,7 +732,7 @@ TOOL_DEFS = [
                                                   "whats_playing"]},
            "room": {"type": "string", "description": "A room name the user said, or empty for the current room"},
            "query": {"type": "string", "description": "For play_recent: the playlist or album name as said, else empty"},
-           "volume": {"type": "integer", "description": "For set_volume: 0-35 (Sonos is capped at 35%), else 0"}},
+           "volume": {"type": "integer", "description": "For set_volume: 0-60 (each room has its own limit, 45% unless set; Puffs stops it there), else 0"}},
           ["action", "room", "query", "volume"]),
     _tool("confirm_watch", "Start a proposed watch (the user said yes), optionally with a new schedule.",
           {"id": S, "every": {"type": "string", "enum": ["15min", "hourly", "daily"]}}, ["id"]),
@@ -736,6 +741,12 @@ TOOL_DEFS = [
           "when they say no or that it's handled.", {"id": S}, ["id"]),
     # Puffs draws it itself (firmware draw.c): the bridge only passes the subject on, in an R or L frame
     _tool("draw", DRAW_DESCRIPTION, {"subject": S, "animated": DRAW_ANIMATED}, ["subject"]),
+    # voice notes: Puffs records by itself; what was recorded is Markdown here (puffs_vnotes.py)
+    _tool("voice_note", VNOTE_DESCRIPTION, {}, []),
+    _tool("voice_notes", "Read the user's voice notes and recorded meetings: what was said, the summary, the to-dos. Use it for "
+          "any question about a voice note, voice memo or recorded meeting ('what was in my last voice note', 'what are my "
+          "to-dos from the meeting'). Read-only.",
+          {"query": {"type": "string", "description": "A few words it was about, or empty for the newest"}}, ["query"]),
     # a place card in Messages (owner, 22 Dec 1:12 PM): the Mac draws its map (puffs_place.py), the bridge sends the card
     _tool("show_place", puffs_place.DESCRIPTION, puffs_place.PROPS, puffs_place.REQUIRED),
 ]
@@ -1089,6 +1100,15 @@ class Tools:
         self.place_card = card
         self.log_activity(f"Place: {card.get('name', '')}"[:120], "done")
         return said
+
+    def t_voice_note(self):
+        """Puffs records once the answer's been said (last_vnote, sent after the turn)."""
+        self.last_vnote = True
+        return VNOTE_SAID
+
+    def t_voice_notes(self, query=""):
+        import puffs_vnotes
+        return puffs_vnotes.told(self.cfg, query)
 
     def t_draw(self, subject, animated=False):
         """The keychain makes the picture; this only says what to draw (last_draw, sent after the turn), and whether it

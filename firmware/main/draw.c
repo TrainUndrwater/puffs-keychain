@@ -13,6 +13,7 @@
 // the drawing" (22 Dec 10:22 AM: 45 tries in 22 s, the card loading for good). The full-screen picture is the camera
 // player's own buffer (taken as a camera still's is, freed by the player when it closes). The task's stack
 // is in PSRAM; nothing here is in internal RAM but a few words. The key is never logged; the subject at most 40 chars.
+#include "bigbuf.h"
 #include "draw.h"
 #include "gallery.h"
 #if CONFIG_PUFFS_LIVE_VOICE
@@ -41,6 +42,8 @@
 #include "live_kit.h"
 #include "live_kit_logic.h"
 #include "nav.h"
+#include "talk.h"
+#include "esp_wifi.h"
 #include "ui_status.h"
 #include "storage.h"
 #include "sync.h"
@@ -62,7 +65,12 @@ typedef struct {
     bool anim;                           // asked to move: a GIF asked for, its frames made (draw_anim.h)
     uint32_t gid;                        // its number in the Gallery once kept (an animation's clip: "g" + it)
     bool test;                           // the screen test's: its GIF from the Mac (draw_test_gif), never OpenAI
+    bool drop;                           // replaced by a newer ask after its waiting bubble was made: draw_tick takes it out
+    int64_t t0;                          // asked at (the ring's estimate counts from here)
+    char line[DRAW_RING_LINE_MAX];       // under the ring: "Drawing <subject>" or "Adding <change>"
 } drawing_t;
+// the last drawings' times, stills and animated ones apart, for the ring's estimate (draw_est_ms); reset at a restart
+static int s_took[2][DRAW_TOOK_KEEP], s_took_n[2];
 static EXT_RAM_BSS_ATTR drawing_t s_d[DRAWS];
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static uint32_t s_seq;
@@ -92,6 +100,7 @@ static int64_t s_pending_ms;            // since when (s_mux): after PENDING_MAX
 // decoded straight to full screen; its card goes into the chat under it as a dark placeholder (s_full) and takes its
 // picture once full screen closes. No room for full screen even then (s_nofull): the bubble first, the reveal later
 static atomic_uint s_full, s_nofull;
+static atomic_uint s_revealed;      // the last drawing revealed full screen by itself: never again (draw_reveal_take)
 static void card_pic_set(media_pic_t *m)   // any task: the waiting picture replaced (an older one never bound goes)
 {
     media_pic_t old;
@@ -146,6 +155,7 @@ static void event(uint32_t seq, dcev_t e, draw_outcome_t why)   // any task: the
     if (d) {
         dcard_t n = draw_card_next(d->st, e, &a);
         if (n != d->st) { d->st = n; d->why = why; d->dirty = true; }
+        if (n == DC_LOADING && e == DE_TAP) d->t0 = now_ms();   // tried again: its ring starts over
     }
     portEXIT_CRITICAL(&s_mux);
     if (a == DA_DRAW) atomic_store(&s_job_draw, seq);
@@ -157,6 +167,7 @@ static void replaced(uint32_t seq)       // gone without a trace: its slot freed
     portENTER_CRITICAL(&s_mux);
     drawing_t *d = find(seq);
     if (d && !d->card) *d = (drawing_t){ 0 };
+    else if (d) d->drop = true;   // its waiting bubble goes (draw_tick): the newer one's takes its place at the bottom
     portEXIT_CRITICAL(&s_mux);
     use_log("drawing %u: replaced by a newer ask", (unsigned)seq);
 }
@@ -466,9 +477,24 @@ static void draw_one(uint32_t seq)
             bool unsent, got;
             tries++;
             atomic_store(&s_now, seq);
+            esp_wifi_set_ps(WIFI_PS_NONE);   // full speed while ~1 MB comes in, as an update (a call ending mid-download put
+                                             // power save back on; Wi-Fi dropped 11 s later)
             status = ask(seq, s_key, body_n, anim, &unsent, &got, &bytes);
+            if (!live_busy() && !talk_busy()) esp_wifi_set_ps(WIFI_PS_MIN_MODEM);   // (a call or ask keeps its own)
             atomic_store(&s_now, 0);
             o = draw_outcome(status, unsent, got, attempt, s_chunk);
+            // cut off on the way in (Wi-Fi dropped): no picture came, so one more ask (a new drawing, paid as one) once
+            // Wi-Fi has been back 3 s; never after a refusal, an error code, or a picture that landed
+            if (draw_cut_retry(o == DRAW_FAIL, status, got, s_why, attempt) && !cancelled(seq)) {
+                int up = 0;
+                for (int w = 0; w < 300 && up < 30 && !cancelled(seq); w++) {   // 30 s at most
+                    up = sync_connected() ? up + 1 : 0;
+                    vTaskDelay(pdMS_TO_TICKS(100));
+                }
+                use_log("drawing %u: cut off on the way in, %s", (unsigned)seq, up >= 30 ? "asked once more" : "Wi-Fi not back: given up");
+                if (up >= 30) continue;
+                break;
+            }
             if (o != DRAW_RETRY || cancelled(seq)) break;
             ESP_LOGW(TAG, "drawing %u: %s, once more", (unsigned)seq, status ? "OpenAI had a problem" : "it couldn't reach OpenAI");
             vTaskDelay(pdMS_TO_TICKS(1500));
@@ -487,11 +513,13 @@ static void draw_one(uint32_t seq)
     use_log("drawing%s \"%s\": %s, %d in %d ms, %d %s, %u KB%s", anim ? " (animated)" : "", said, o == DRAW_OK ? "drawn" : o == DRAW_REFUSED ? "refused" : "failed",
             status, wait_ms, tries, tries == 1 ? "try" : "tries", (unsigned)(o == DRAW_OK ? bytes / 1024 : 0), o == DRAW_OK ? "" : s_why);
     if (o != DRAW_OK) {
-        event(seq, o == DRAW_REFUSED ? DE_REFUSED : DE_FAIL, o);
+        event(seq, o == DRAW_REFUSED ? DE_REFUSED : DE_FAIL, o);   // its own bubble says why, in place (draw_fail_text)
+        live_draw_landed(said, false);   // (after its one retry: failed for good) the voice never guesses either way
         return;
     }
     portENTER_CRITICAL(&s_mux);
     s_pending_ms = now_ms();
+    s_took[anim][s_took_n[anim]++ % DRAW_TOOK_KEEP] = wait_ms;   // the ring's next estimate
     portEXIT_CRITICAL(&s_mux);
     atomic_store(&s_pending, seq);     // the pill stays on till its picture is in the chat
     event(seq, DE_PICTURE, DRAW_OK);   // its JPEG is on the SD card already (ask)
@@ -508,20 +536,22 @@ static void draw_one(uint32_t seq)
 #define FULL_WAIT_MS 1000
 static uint16_t *full_px_now(int *side)   // at once, nothing let go: NULL when there isn't room as things are
 {
-    size_t free_now = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    size_t free_now, largest;
+    bigbuf_room(&free_now, &largest);   // a big block let go (the face's, the Alerts picture's) is taken as it is
     int s = camplay_fits(free_now, largest, CAM_ALERT_PX, 1) ? CAM_ALERT_PX : CAM_STILL_PX;
-    uint16_t *px = heap_caps_aligned_alloc(16, (size_t)s * s * 2 + 16, MALLOC_CAP_SPIRAM);
+    uint16_t *px = bigbuf_get((size_t)s * s * 2 + 16, false);
     if (px) *side = s;
     return px;
 }
 static uint16_t *full_px(int *side)
 {
     for (int waited = 0;; waited += 50) {
-        size_t free_now = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+        size_t free_now, largest;
+        bigbuf_room(&free_now, &largest);
         int s = camplay_fits(free_now, largest, CAM_ALERT_PX, 1) ? CAM_ALERT_PX : CAM_STILL_PX;   // as a camera still's
-        uint16_t *px = heap_caps_aligned_alloc(16, (size_t)s * s * 2 + 16, MALLOC_CAP_SPIRAM);
+        uint16_t *px = bigbuf_get((size_t)s * s * 2 + 16, false);
         if (px) { *side = s; return px; }
-        if (!waited) watch_warm_free();
+        if (!waited) watch_warm_free_keep();   // the Alerts picture's block: this picture takes it as it is
         if (waited >= FULL_WAIT_MS) return NULL;
         vTaskDelay(pdMS_TO_TICKS(50));
     }
@@ -541,7 +571,7 @@ static int full_show(uint32_t seq, bool reveal)
     int side = 0;
     uint16_t *px = full_px_now(&side);
     if (!px || side != CAM_ALERT_PX) {
-        if (px) { heap_caps_free(px); px = NULL; }   // (for the bigger one, if letting the others go makes room)
+        if (px) { bigbuf_put(px); px = NULL; }   // (for the bigger one, if letting the others go makes room)
         nav_chat_drawing_drop_others(id);
         px = full_px_now(&side);
     }
@@ -560,13 +590,13 @@ static int full_show(uint32_t seq, bool reveal)
     }
     int jn = 0;
     uint8_t *jpg = jpeg_get(seq, &jn);   // read for the moment, after the picture's buffer (the bigger one) is taken
-    if (!jpg) { heap_caps_free(px); cam_alert_make_room(false); use_log("drawing: nothing to open (no JPEG on the SD card)"); return -1; }
+    if (!jpg) { bigbuf_put(px); cam_alert_make_room(false); use_log("drawing: nothing to open (no JPEG on the SD card)"); return -1; }
     // the peak: the full-screen picture and its JPEG both held
     unsigned peak_free = (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
     unsigned peak_blk = (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024);
     bool ok = camplay_decode_scaled(jpg, jn, px, side);
     jpeg_drop(jpg);   // decoded: the JPEG goes at once
-    if (!ok) { heap_caps_free(px); cam_alert_make_room(false); use_log("drawing: its JPEG didn't decode"); return -1; }
+    if (!ok) { bigbuf_put(px); cam_alert_make_room(false); use_log("drawing: its JPEG didn't decode"); return -1; }
     portENTER_CRITICAL(&s_mux);
     drawing_t *da = find(seq);
     uint32_t gid = da && da->anim ? da->gid : 0;
@@ -575,6 +605,7 @@ static int full_show(uint32_t seq, bool reveal)
     clip_of(gid, clip, sizeof(clip));
     cam_alert_set_anim(id, gid ? clip : NULL);   // an animated one loops over its still
     if (reveal) {   // stays up till a tap or a swipe (owner, 22 Dec 11:26 AM), in a call too
+        atomic_store(&s_revealed, seq);
         cam_alert_reveal(id, subject, px, side);
         use_log("drawing %u: revealed%s, %d px (PSRAM at its peak: free %u KB, largest %u KB)", (unsigned)seq,
                 live_busy() ? " in the call" : "", side, peak_free, peak_blk);
@@ -613,15 +644,52 @@ static void draw_task(void *arg)
 
 // ---- any task
 static bool start(const char *subject, bool animated, bool test);
+static bool start_as(const char *subject, bool animated, bool test, const char *added);
+// what the voice is told about its last draw call (draw_reply_text), and the one drawing waiting its turn (s_mux)
+static EXT_RAM_BSS_ATTR char s_reply[360];
+static EXT_RAM_BSS_ATTR struct { bool on; bool anim; char subject[DRAW_SUBJECT_MAX + 1]; char added[48]; } s_q;
+const char *draw_reply(void) { return s_reply; }
 bool draw_start(const char *subject) { return start(subject, false, false); }
 bool draw_start_anim(const char *subject, bool animated) { return start(subject, animated, false); }
 bool draw_test_gif(const char *subject) { return start(subject, true, true); }
-static bool start(const char *subject, bool animated, bool test)
+static bool start(const char *subject, bool animated, bool test) { return start_as(subject, animated, test, NULL); }
+static bool start_as(const char *subject, bool animated, bool test, const char *added_in)
 {
     char s[DRAW_SUBJECT_MAX + 1];
-    if (!draw_subject_clean(s, sizeof(s), subject)) return false;
+    if (!draw_subject_clean(s, sizeof(s), subject)) { draw_reply_text(s_reply, sizeof(s_reply), DR_NOT, ""); return false; }
+    // a second ask while one draws: the same picture is left alone, a change to it is drawn again
+    // merged ("Adding ..."), a different picture waits its turn (one at most). In doubt, the one drawing is kept
+    char added[48] = "";
+    if (added_in) snprintf(added, sizeof(added), "%s", added_in);
+    uint32_t cur = !test && !added_in && draw_busy() ? s_seq : 0;
+    draw_kind_t kind = DK_NEW;
+    if (cur) {
+        char cs[DRAW_SUBJECT_MAX + 1] = "";
+        portENTER_CRITICAL(&s_mux);
+        drawing_t *c = find(cur);
+        if (c) memcpy(cs, c->subject, sizeof(cs));
+        portEXIT_CRITICAL(&s_mux);
+        kind = cs[0] ? draw_kind(cs, s, added, sizeof(added)) : DK_NEW;
+        bool can = cur == atomic_load(&s_now) || cur == atomic_load(&s_job_draw);   // still being asked: it can start over
+        use_log("drawing %u: asked again while it draws: %s%s", (unsigned)cur, kind == DK_SAME ? "the same, left alone" :
+                kind == DK_CHANGE ? (can ? "a change, drawn again" : "a change, after it lands") : "a different one, waits its turn", "");
+        if (kind == DK_SAME) { draw_reply_text(s_reply, sizeof(s_reply), DR_SAME, s); return true; }
+        if (kind == DK_NEW || !can) {
+            portENTER_CRITICAL(&s_mux);
+            bool full = s_q.on;
+            if (!full) {
+                s_q.on = true;
+                s_q.anim = animated || draw_anim_intent(s);
+                memcpy(s_q.subject, s, sizeof(s));
+                snprintf(s_q.added, sizeof(s_q.added), "%s", kind == DK_CHANGE ? added : "");
+            }
+            portEXIT_CRITICAL(&s_mux);
+            draw_reply_text(s_reply, sizeof(s_reply), full ? DR_FULL : DR_QUEUED, s);
+            return !full;
+        }
+    }
     uint32_t waiting = atomic_exchange(&s_job_draw, 0), asking = atomic_load(&s_now);
-    if (!waiting && !asking && draw_busy()) return false;   // the last one is drawn and landing: one at a time
+    if (!waiting && !asking && draw_busy()) { draw_reply_text(s_reply, sizeof(s_reply), DR_NOT, s); return false; }   // landing
     if (waiting) replaced(waiting);      // not begun: simply dropped
     if (asking) {                        // being drawn: its connection is shut, its task drops it (draw_one)
         atomic_store(&s_cancel, asking);
@@ -641,10 +709,13 @@ static bool start(const char *subject, bool animated, bool test)
     drawing_t *d = &s_d[0];
     for (int i = 1; i < DRAWS; i++) if (s_d[i].seq < d->seq) d = &s_d[i];   // a free one, else the oldest
     seq = ++s_seq;
-    *d = (drawing_t){ .seq = seq, .st = DC_NONE, .anim = animated || draw_anim_intent(s), .test = test };
+    *d = (drawing_t){ .seq = seq, .st = DC_NONE, .anim = animated || draw_anim_intent(s), .test = test, .t0 = now_ms() };
     memcpy(d->subject, s, sizeof(s));
+    if (added[0]) draw_ring_line(d->line, sizeof(d->line), "Adding", added);
+    else draw_ring_line(d->line, sizeof(d->line), "Drawing", s);
     portEXIT_CRITICAL(&s_mux);
     event(seq, DE_START, DRAW_OK);
+    draw_reply_text(s_reply, sizeof(s_reply), added[0] && cur ? DR_CHANGED : DR_STARTED, s);
     char said[DRAW_LOG_CHARS * 4 + 4];
     draw_log_subject(said, sizeof(said), s);
     ESP_LOGI(TAG, "drawing %u: \"%s\"", (unsigned)seq, said);
@@ -677,6 +748,7 @@ void draw_card_reveal(const char *id)   // nav.c, LVGL: the same open job as a t
     uint32_t seq = seq_of(id);
     if (!seq) return;
     unsigned e = seq;
+    if (!draw_reveal_take(atomic_load(&s_revealed), seq)) return;   // revealed already: once, ever
     if (atomic_compare_exchange_strong(&s_nofull, &e, 0)) { nav_chat_drawing_reveal_later(id); return; }   // no room just now
     atomic_store(&s_reveal, seq);
     atomic_store(&s_job_open, seq);
@@ -712,12 +784,46 @@ static void landed(uint32_t seq, const char *how)
     portEXIT_CRITICAL(&s_mux);
     if (!atomic_compare_exchange_strong(&s_pending, &e, 0)) return;
     use_log("drawing %u: in the chat %d ms after it was drawn%s, %s", (unsigned)seq, ms, how, nav_chat_scroll_why());
+    char subj[DRAW_SUBJECT_MAX + 1] = "";
+    portENTER_CRITICAL(&s_mux);
+    drawing_t *d = find(seq);
+    if (d) memcpy(subj, d->subject, sizeof(subj));
+    portEXIT_CRITICAL(&s_mux);
+    live_draw_landed(subj, true);   // the voice says it's done if asked, not "didn't finish"
 }
 void draw_tick(void)
 {
     bool busy = draw_busy();   // a picture on its way: the pill, through talking, a call ending, any screen (the only
                                // progress signal: the glow went, owner 22 Dec 11:23 AM)
     ui_status_drawing(busy);
+    if (!busy) {   // the one waiting its turn, once the last has landed (or failed)
+        char qs[DRAW_SUBJECT_MAX + 1], qa[48];
+        bool qanim = false, go = false;
+        portENTER_CRITICAL(&s_mux);
+        if (s_q.on) { go = true; qanim = s_q.anim; memcpy(qs, s_q.subject, sizeof(qs)); memcpy(qa, s_q.added, sizeof(qa)); s_q.on = false; }
+        portEXIT_CRITICAL(&s_mux);
+        if (go) start_as(qs, qanim, false, qa[0] ? qa : NULL);
+    }
+    // the waiting bubbles: a replaced one's taken out; the one drawing has its ring moved on about once a second (nav
+    // only redraws it with Messages on the glass)
+    static int64_t ring_at;
+    bool ring_due = now_ms() - ring_at >= 1000;
+    if (ring_due) ring_at = now_ms();
+    for (int i = 0; i < DRAWS; i++) {
+        portENTER_CRITICAL(&s_mux);
+        drawing_t d = s_d[i];
+        int took[DRAW_TOOK_KEEP];
+        memcpy(took, s_took[d.anim], sizeof(took));
+        int tn = s_took_n[d.anim] < DRAW_TOOK_KEEP ? s_took_n[d.anim] : DRAW_TOOK_KEEP;
+        if (d.seq && d.drop) s_d[i] = (drawing_t){ 0 };
+        portEXIT_CRITICAL(&s_mux);
+        if (!d.seq || !d.card) continue;
+        char id[16];
+        id_of(d.seq, id, sizeof(id));
+        if (d.drop) nav_chat_drawing_forget(id);
+        else if (ring_due && d.st == DC_LOADING)
+            nav_chat_drawing_ring(id, draw_ring_permille((int)(now_ms() - d.t0), draw_est_ms(took, tn, d.anim)), d.line);
+    }
     for (int i = 0; i < DRAWS; i++) {   // the cards: made when Messages takes them, then each change of state
         portENTER_CRITICAL(&s_mux);
         drawing_t d = s_d[i];
@@ -727,24 +833,38 @@ void draw_tick(void)
         id_of(d.seq, id, sizeof(id));
         if (!d.card) {   // made once its picture is whole (or it failed, or there's still no room after 20 s), so it lands
                          // at the bottom as the newest (22 Dec 10:26 AM); till then the pill says it's coming
-            if (d.st == DC_NONE || d.st == DC_LOADING) continue;
+            if (d.st == DC_NONE || d.drop) continue;   // the waiting bubble from the start, at the bottom
             if (d.st == DC_PICTURE && !card_ready(d.seq)) continue;
             when_now(when, sizeof(when));
             if (!nav_chat_drawing(id, d.subject, when)) continue;   // a turn on screen: next time round
+            if (d.st == DC_LOADING) nav_chat_drawing_ring(id, 0, d.line);   // its line at once, not at the next ring tick
             if (d.anim && d.gid) nav_chat_drawing_anim(id);   // (frames made before its picture event: final by now)
         }
         nav_chat_drawing_state(id, d.st, d.st == DC_FAILED || d.st == DC_REFUSED ? draw_fail_text(d.why) : NULL);
-        unsigned fe = d.seq;
-        if (d.st == DC_PICTURE && atomic_compare_exchange_strong(&s_full, &fe, 0)) {   // full screen is up: under it, dark
-            nav_chat_drawing_placeholder(id);                                         // at its size, its picture after
-            landed(d.seq, " (full screen first)");
-        }
+        // its play mark as it turns into a picture
+        if (d.st == DC_PICTURE && d.anim && d.gid) nav_chat_drawing_anim(id);
         portENTER_CRITICAL(&s_mux);
         if (s_d[i].seq == d.seq) {
             s_d[i].card = true;
             if (s_d[i].st == d.st) s_d[i].dirty = false;
         }
         portEXIT_CRITICAL(&s_mux);
+    }
+    // Full screen is up: its card under it, dark at its size, its picture after. Looked at every tick, not only on a
+    // state change
+    uint32_t fu = atomic_load(&s_full);
+    if (fu) {
+        portENTER_CRITICAL(&s_mux);
+        drawing_t *fd = find(fu);
+        bool fin = fd && fd->card && fd->st == DC_PICTURE && !fd->dirty;
+        portEXIT_CRITICAL(&s_mux);
+        unsigned fe = fu;
+        if (fin && atomic_compare_exchange_strong(&s_full, &fe, 0)) {
+            char fid[16];
+            id_of(fu, fid, sizeof(fid));
+            nav_chat_drawing_placeholder(fid);
+            landed(fu, " (full screen first)");
+        }
     }
     uint32_t b = atomic_load(&s_bind);
     if (b) {   // only once its card exists (made above, this tick or before; a gone drawing's picture is given back)

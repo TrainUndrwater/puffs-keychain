@@ -64,3 +64,7 @@ bool list_refill_needed(bool stale, int filled_page, int page, bool filled_grad,
 #define CLOSE_SWIPE_MIN_PX 40
 bool close_edge_start(int y, int screen_h);
 bool close_swipe_ok(int dx, int dy);
+
+// A pull down that closes an app: one that starts in the top strip, above
+// any list (y0 < band), is always the app's; one that starts on a list is the app's only if the list is at its top.
+bool drag_pull_is_app(int y0, int band, bool on_list, int list_scroll_y);

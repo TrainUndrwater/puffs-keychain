@@ -344,12 +344,12 @@ class FadeFreedWhenCovered(unittest.TestCase):
     as the panel closed, then the pal was covered again and the snapshot stayed allocated."""
     def test_cover_frees_the_fade(self):
         src = (Path(__file__).resolve().parents[2] / "firmware/main/sprites.c").read_text()
-        b = src[src.index("if ((s_paused || held()) && !listen_anim && !g_own_back && !s_rebuilt_show) {"):]
+        b = src[src.index("if ((s_paused || held()) && !listen_anim && !g_own_back && !s_rebuilt_show && !s_face_new && !face_pending) {"):]
         b = b[:b.index("s_still_shown = SPR_COUNT;")]
-        self.assertIn("heap_caps_free(fade_from);", b)
+        self.assertIn("bigbuf_drop(fade_from);", b)   # freed now, not pooled
         self.assertIn("fade_from = NULL;", b)
         self.assertIn("fade_left = 0;", b)
-        self.assertLess(b.index("heap_caps_free(fade_from);"), b.index("continue;"))
+        self.assertLess(b.index("bigbuf_drop(fade_from);"), b.index("continue;"))
 
 
 class BarShadows(unittest.TestCase):

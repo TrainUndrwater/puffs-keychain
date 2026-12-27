@@ -74,14 +74,15 @@ class Stop(unittest.TestCase):
         self.assertIn("atomic_store(&s_flush, true);", stop)
         self.assertIn("if (atomic_load(&s_stop)) return;   // hung up: nothing more plays", live)
         self.assertIn("while (atomic_load(&s_spk_run) && !atomic_load(&s_stop)) {", live)
-        self.assertIn('use_log("live stop: tap to silence %d ms, tap to closed %d ms"', live)
+        self.assertIn('use_log("live stop: tap to silence %d ms, tap to closed %d ms (%s)"', live)   # and what hung up
 
     def test_screen_changes_before_the_line_closes(self):
         lc = read("live_chat.c")
         self.assertIn("if (live_busy() && !live_hung()) return;", lc)
         vc = read("voicechat.c")
         act = body(vc, "static void send_act(void)")
-        self.assertLess(act.index("live_stop();"), act.index("hide(s_send, true);"))
+        # Stop with your words unanswered sends them; else it hangs up, before the button goes
+        self.assertLess(act.index('if (live_chat_stop("the stop square")) return;'), act.index("hide(s_send, true);"))
         self.assertIn("s_hanging = true;", act)
         self.assertIn("(s_call && !s_hanging && chat)", vc)
         self.assertIn("s_hanging = false;", body(vc, "void voicechat_live(bool on)"))

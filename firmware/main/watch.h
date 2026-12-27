@@ -23,6 +23,7 @@ void watch_idle_close(const char *why);   // the lift up and away; why: one word
 bool watch_alerts_open(void);   // the Alerts page is up (not the Watching app)
 void watch_rest_close(void);    // the screen resting: Alerts closes at once (takes the lock)
 void watch_backdrop_lift(void);   // LVGL task: Alerts' gradient back to the top layer (something of the screen's own comes in)
+void watch_warm_free_keep(void);   // the same, its picture's block left for a taker of that size (bigbuf)
 void watch_warm_free(void);   // any task: the Alerts picture made ahead on home is freed (a voice ask starts)
 void watch_show_stack(void);         // /api/show "alerts"
 void watch_drag_test(void);          // /api/show "alertdrag": frames while a card is dragged         // a minute untouched: slides away to home (nav)

@@ -75,6 +75,15 @@ CLIP_WAIT_S = 12    # how long a person/doorbell event waits for its clip before
 MUTE_S = 3600       # "Stop watching" on a camera alert
 STALE_S = 120       # events older than this are dropped (the Mac was off, or a redelivery)
 COOLDOWN_S = 300    # one Claude look per camera per 5 min; events in between reuse the last line
+# Every kind of motion can alert. A burst is one alert: events from the same
+# camera within BURST_S update the card in place without another buzz; a person, a delivery or the bell in the burst
+# takes the title and buzzes once. Motion-only alerts: at most MOTION_PER_HOUR per camera an hour, then the card
+# says "More motion" and nothing more buzzes until the hour has room again.
+BURST_S = 120
+MOTION_PER_HOUR = 10
+# Google limits how often a live view can be asked for: motion alone never uses up what a person needs. Only the
+# first event of a motion burst opens one, and at most MOTION_LIVE_PER_HOUR an hour per camera; the rest get words only.
+MOTION_LIVE_PER_HOUR = 4
 DAILY_LOOKS = 150   # and never more than this many a day (about $0.05 a day at most on Haiku)
 
 EVENT_KINDS = {
@@ -954,7 +963,9 @@ def short_where(name: str) -> str:
 
 def plain_line(where: str, kinds: list[str]) -> str:
     """Google's own words, no Claude: "Person at the driveway"."""
-    return ("Doorbell at the " if "chime" in kinds else "Person at the ") + short_where(where).lower()
+    lead = ("Doorbell at the " if "chime" in kinds else "Person at the " if "person" in kinds or not kinds else
+            "Sound at the " if kinds == ["sound"] else "Motion at the ")   # Motion now alerts too
+    return lead + short_where(where).lower()
 
 
 def describe(images: list[Path], cfg: dict, where: str, kinds: list[str],
@@ -1013,7 +1024,10 @@ def decide(desc: dict, family: list[str], kinds: list[str], skip_kinds, looked: 
 # ------------------------------------------------------------------ the bridge's side
 
 # The Cameras app's switches (mockup cameras-app.png, OK'd 17 Dec 10:58 PM)
+DELIVERIES_ONLY = "not a delivery"   # why an event was held back by the "deliveries only" switch
 SETTINGS_FILE = "~/.config/puffs/cameras-settings.json"   # the four switches (tests point it elsewhere)
+NOTES_FILE = "~/.config/puffs/camera-notes.json"           # Tell Puffs notes (tests point it elsewhere: never the real ones)
+FACES_DIR = "~/.config/puffs/faces"                        # (likewise)
 SETTINGS = {"fullscreen": True,       # the picture fills the keychain for 30 s (only on an awake home)
             "hide_family": True,      # family faces matched on the Mac are skipped
             "deliveries_only": False, # only couriers and packages make an alert
@@ -1035,16 +1049,20 @@ class Cameras:
         self.now = now
         self.size = int(self.c.get("size", 288))
         self.wanted = set(self.c.get("events") or ["person", "chime"])
-        self.skip_kinds = set(self.c.get("skip_kinds") or ["household", "nothing"])
+        # [] in config = every kind alerts
+        self.skip_kinds = set(self.c.get("skip_kinds", ["household", "nothing"]))
         self.helper = Helper(self.c.get("helper_python") or Path(__file__).with_name(".venv-faces") / "bin" / "python")
-        self.faces = Faces(self.c.get("faces_dir", "~/.config/puffs/faces"), helper=self.helper)
+        self.faces = Faces(self.c.get("faces_dir", FACES_DIR), helper=self.helper)
         self.live_at: dict[str, float] = {}   # camera -> last live view
-        self.notes = Notes(self.c.get("notes_file", "~/.config/puffs/camera-notes.json"))
+        self.notes = Notes(self.c.get("notes_file", NOTES_FILE))
         self.parse = parse_teach   # tests swap it
         self.sessions = Sessions(self.wanted, now)
         self.seen_ids: list[str] = []          # Pub/Sub can deliver twice
         self.looks: dict[str, float] = {}       # camera -> last Claude look
         self.last_desc: dict[str, dict] = {}
+        self.bursts: dict[str, dict] = {}       # camera -> {"head": eid, "last": t, "strong": bool, "clip": bool}
+        self.motion_heads: dict[str, list] = {} # camera -> times of motion-only alerts this hour
+        self.motion_lives: dict[str, list] = {} # camera -> times of motion-only live views this hour
         self.day, self.day_looks = "", 0
         self.work = __import__("queue").Queue(maxsize=20)
         self.signin_told = False
@@ -1216,14 +1234,16 @@ class Cameras:
         early = (not retry and self.watcher is not None and bool({"person", "chime"} & set(s["kinds"]))
                  and self.now() >= max(self.muted_until, self.dev_muted.get(s.get("device", ""), 0))
                  and not self.settings["deliveries_only"])
+        burst = None   # (the card's id, may it buzz): decided once per event, at its first alert
         if early:
-            self.watcher.add_camera_alert(eid, where, plain, clip=False, sub=place, place=place, at=at)
-            if show:
+            burst = self._burst(s.get("device") or where, eid, s["kinds"], {}, False, retry)
+            self.watcher.add_camera_alert(burst[0], where, plain, clip=False, sub=place, place=place, at=at)
+            if show and burst[1]:
                 self.poke(eid)
             log(f"{where}: {plain!r} -> alert (words first, {late:.1f}s after the event)")
         live_failed: dict = {}
         try:
-            if mp4 is None and s.get("live"):
+            if mp4 is None and s.get("live") and self._motion_live_ok(s.get("device") or where, s["kinds"], retry):
                 mp4 = self._live(s["device"], folder, lt, failed=live_failed, again=retry)
             if mp4 is None and s.get("image"):
                 folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -1259,8 +1279,8 @@ class Cameras:
         named = [n for n in names if n in shown]   # people you taught who still alert (a neighbour)
         family = [] if named or not self.settings["hide_family"] else names
         if early and meta and not (family and "chime" not in s["kinds"]):   # the sharp still is ready: fill it in
-            self.watcher.add_camera_alert(eid, where, plain, clip=True, sub=place, place=place, at=at)
-            if show:
+            self.watcher.add_camera_alert(burst[0], where, plain, clip=True, sub=place, place=place, at=at)
+            if show and burst[1]:
                 self.poke(eid)
         why = "muted" if self.now() < max(self.muted_until, self.dev_muted.get(s.get("device", ""), 0)) else ""
         if family and "chime" not in s["kinds"]:
@@ -1288,7 +1308,7 @@ class Cameras:
             desc = {**desc, "line": plain, "detail": "gone before the camera looked", "kind": "visitor"}
         why = why or decide(desc, family, s["kinds"], self.skip_kinds, looked=bool(stills) and self.last_desc.get(dev) is desc)
         if not why and self.settings["deliveries_only"] and not (desc["carrier"] or desc["package"]) and "chime" not in s["kinds"]:
-            why = "not a delivery"
+            why = DELIVERIES_ONLY
         rec = {"id": eid, "where": where, "device": s.get("device", ""), "kinds": s["kinds"], "line": desc["line"],
                "detail": desc.get("detail", ""), "kind": desc["kind"],
                "carrier": desc["carrier"], "package": desc["package"], "skipped": why,
@@ -1302,6 +1322,10 @@ class Cameras:
         log(f"{where}: timing: Google -> Mac {late:.1f}s, picture {t_pic - t0:.1f}s, describe {t_desc - t_pic:.1f}s, "
             f"alert out {late + time.monotonic() - t0:.1f}s after the event"
             + (" (" + ", ".join(f"{k} {v:.1f}s" for k, v in lt.items()) + ")" if lt else ""))
+        if why:
+            with self.lock:
+                if self.bursts.get(dev, {}).get("head") == eid:   # a skipped event never heads a burst
+                    del self.bursts[dev]
         if why and (early or (retry and meta)) and self.watcher is not None:   # sent early, then skipped (family, Tell Puffs "don't tell me", nothing there)
             self.watcher.remove_camera_alert(eid)
             self.unpoke(eid)
@@ -1314,12 +1338,62 @@ class Cameras:
             # the frames show a car: desc["line"] is Google's words already (above).
             title = desc["line"] or plain
             sub = place if meta else place + " \u00b7 no picture"
-            self.watcher.add_camera_alert(eid, where, title, clip=bool(meta), sub=sub, place=place, at=at)
+            head, buzz = burst or self._burst(dev, eid, s["kinds"], desc, bool(meta), retry)
+            if burst and head == eid:
+                self.bursts.get(dev, {})["clip"] = bool(meta)
+            if head != eid:              # the burst's card, updated in place: its id, its clip, no buzz
+                b = self.bursts[dev]
+                title = title if not b.get("more") else "More motion at the " + place.lower()
+                self.watcher.add_camera_alert(head, where, title, clip=b["clip"], sub=sub, place=place, at=at)
+                rec["merged_into"] = head
+            else:
+                self.watcher.add_camera_alert(eid, where, title, clip=bool(meta), sub=sub, place=place, at=at)
             # the full screen: its words already went (early); this fills in Claude's line. Never a
             # first full screen with no picture unless it went early (18 Dec 7:47: a dark screen)
-            if show and (early or meta):
+            if show and buzz and (early or meta):
                 self.poke(eid)
         return rec
+
+    def _motion_live_ok(self, dev: str, kinds: list, retry: bool) -> bool:
+        """A live view for this event? Always for a person or the bell (and a late retry); motion alone: see
+        MOTION_LIVE_PER_HOUR."""
+        if retry or {"person", "chime"} & set(kinds):
+            return True
+        now = self.now()
+        with self.lock:
+            b = self.bursts.get(dev)
+            if b and now - b["last"] < BURST_S:
+                return False
+            lives = [t for t in self.motion_lives.get(dev, []) if now - t < 3600]
+            if len(lives) >= MOTION_LIVE_PER_HOUR:
+                self.motion_lives[dev] = lives
+                return False
+            self.motion_lives[dev] = lives + [now]
+            return True
+
+    def _burst(self, dev: str, eid: str, kinds: list, desc: dict, clip: bool, retry: bool) -> tuple[str, bool]:
+        """(the card's id, whether it may buzz) for an event that alerts. See BURST_S and MOTION_PER_HOUR."""
+        now = self.now()
+        strong = bool({"person", "chime"} & set(kinds)) or bool(desc.get("package") or desc.get("carrier"))
+        with self.lock:
+            b = self.bursts.get(dev)
+            if retry and b and b["head"] == eid:          # the late picture for this same alert: as before
+                b["clip"] = b["clip"] or clip
+                return eid, True
+            if b and now - b["last"] < BURST_S and not (strong and not b["strong"]):
+                b["last"] = now
+                return b["head"], False
+            heads = [t for t in self.motion_heads.get(dev, []) if now - t < 3600]
+            if not strong and len(heads) >= MOTION_PER_HOUR:   # the hour's motion alerts are used: the card says so
+                self.motion_heads[dev] = heads
+                if b:
+                    b.update(last=now, more=True)
+                    return b["head"], False
+            if not strong:
+                heads.append(now)
+            self.motion_heads[dev] = heads
+            self.bursts[dev] = {"head": eid, "last": now, "strong": strong, "clip": clip}
+            return eid, True
 
     def _retry_live(self, s: dict) -> None:
         try:
@@ -1439,10 +1513,12 @@ class Cameras:
         before, when this puts that right ("no, that was ..."): the new note replaces that one."""
         with self.lock:
             rec = next((dict(r) for r in self.recent if r["id"] == eid), None)
+        self.last_teach = "nothing"      # "question", "failed" (couldn't be read: keep_words), "kept"
         if not rec or not text.strip():
             return None
         got = self.parse(f"{text} (putting right what they said just before: {fix[:200]})" if fix else text, rec["line"], rec["where"], self.cfg)
         if not isinstance(got, dict):
+            self.last_teach = "failed"
             return None
         if got.get("forget"):
             n = next((n for n in self.notes.items if n.get("event") == eid), None) or \
@@ -1456,7 +1532,9 @@ class Cameras:
             return f"OK, I've forgotten {n['label']}."
         label = _clean_name(got.get("label") or "")
         if not got.get("teach") or not label:
+            self.last_teach = "question" if not got.get("teach") else "failed"
             return None
+        self.last_teach = "kept"
         person = bool(got.get("person"))
         for old in [n for n in self.notes.items if fix and n.get("event") == eid and n["label"].lower() != label.lower()]:
             self.notes.remove(old)   # misheard the first time
@@ -1474,6 +1552,26 @@ class Cameras:
             reply += " I'll know them once face matching is set up on the Mac." if not self.faces.engine \
                 else " I couldn't see one clear face, so tell me again next time."
         return reply
+
+    def keep_words(self, eid: str, words: str) -> bool:
+        """Their words as they were, when teach couldn't read them: beside that alert's note, or as a note of their
+        own, so nothing said about an alert is lost. Never for a question (the caller checks last_teach)."""
+        with self.lock:
+            rec = next((dict(r) for r in self.recent if r["id"] == eid), None)
+        words = " ".join(words.split())[:400]
+        if not rec or not words:
+            return False
+        n = next((n for n in self.notes.items if n.get("event") == eid), None)
+        if n:
+            n["said"] = words
+            self.notes._save()
+        else:
+            when = time.strftime("%-I:%M %p", time.localtime(rec.get("ts") or self.now()))
+            self.notes.add({"id": "w" + hashlib.sha1(f"{eid}:words".encode()).hexdigest()[:10],
+                            "label": f"Unsorted, {when}", "note": words, "person": False, "skip": False,
+                            "event": eid, "where": rec["where"], "ts": self.now(), "said": words}, None)
+        log("tell puffs: their words kept as said (couldn't be read)")
+        return True
 
     def _save_faces(self, name: str, eid: str) -> int:
         """The alert's stills with exactly one face go to faces/<name>/ (on the Mac only)."""
@@ -1624,7 +1722,11 @@ class Cameras:
                          "pic": last["id"] if last and last.get("frames") else "",
                          "ago_min": int((now - last["ts"]) / 60) if last else -1,
                          "muted_min": max(0, int((self.dev_muted.get(d, 0) - now) / 60))})
-        shown = [r for r in recent if not r["skipped"] and time.strftime("%Y-%m-%d", time.localtime(r["ts"])) == today]
+        # held back only by "deliveries only" still happened: listed, as Today always lists, so the day never looks empty
+        #. Listing sends no
+        # alert, buzz or wake: those were decided when the event came
+        shown = [r for r in recent if r["skipped"] in ("", DELIVERIES_ONLY)
+                 and time.strftime("%Y-%m-%d", time.localtime(r["ts"])) == today]
         family = sum(1 for r in recent if r["skipped"].startswith("family")
                      and time.strftime("%Y-%m-%d", time.localtime(r["ts"])) == today)
         return {"cameras": cams,

@@ -1,4 +1,5 @@
 // Camera alerts, full screen: see cam_alert.h.
+#include "bigbuf.h"   // the clip's ~430 KB buffers are the pool's (handed on to the face, not freed); bigbuf_put frees any other
 #include "cam_alert.h"
 #include "sdkconfig.h"
 #if CONFIG_PUFFS_LIVE_VOICE
@@ -123,7 +124,7 @@ static void offer_as(const char *id, const char *where, const char *line, uint16
     s_offer.still = still;
     s_offer.opened = opened;
     taskEXIT_CRITICAL(&s_lock);
-    if (old) heap_caps_free(old);
+    if (old) bigbuf_put(old);
     pwrsleep_light_poke();
 }
 static void offer(const char *id, const char *where, const char *line, uint16_t *px, int side, bool force, bool update, bool opened)
@@ -264,7 +265,7 @@ static void free_all(void)   // display lock held
     s_reveal = false;
     if (s_px) {
         lv_image_cache_drop(&s_dsc);
-        heap_caps_free(s_px);
+        bigbuf_put(s_px);
         s_px = NULL;
     }
     s_px_full = false;
@@ -311,7 +312,7 @@ static void slide_pic_drop(void)   // display lock held: back to the still (s_im
     if (s_img && s_slide_dsc.data && lv_image_get_src(s_img) == &s_slide_dsc) lv_image_set_src(s_img, s_px ? &s_dsc : NULL);
     lv_image_cache_drop(&s_slide_dsc);
     s_slide_dsc.data = NULL;
-    heap_caps_free(s_slide_own);
+    bigbuf_put(s_slide_own);
     s_slide_own = NULL;
 }
 static int64_t s_slide_t0;
@@ -349,7 +350,7 @@ static void freeze_frame(void)   // display lock held
     int side = 0;
     uint16_t *f = camplay_take_frame(s_img, &side);   // the frame on screen is ours now; the clip's other buffer goes
     if (f && side == CAM_ALERT_PX) { slide_pic_drop(); s_slide_own = f; slide_pic(f); return; }
-    heap_caps_free(f);
+    bigbuf_put(f);
     if (!s_slide_dsc.data && s_px) lv_image_set_src(s_img, &s_dsc);   // no clip: the still (or its slide picture) stays
 }
 static void parts_hide(void)   // display lock held: only the picture is left, on its last frame
@@ -371,7 +372,9 @@ static void leave_begin(void)   // display lock held: what goes is one still pic
 {
     parts_hide();
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_CLICKABLE);
-    player_mode(false);   // ...so the pal's frames have room to come back while the picture slides up
+    // ...the pal's frames come back while the picture slides up, unless that picture is a 464 px frame of the clip:
+    // then its 420 KB goes first (free_all), and the pal after
+    if (!s_slide_own) player_mode(false);
     if (!s_over_app) avatar_cover(false);   // home (or the app) is under it as it goes
     sprites_hold(SPRITES_HOLD_CAM, true);   // the pal below holds its frame while the player moves
 }
@@ -589,11 +592,11 @@ static void shimmer_cb(void *o, int32_t v) { lv_obj_set_style_bg_color(o, lv_col
 // the still into the square (px: side squared RGB565, taken), or the shimmer while it comes
 static void set_picture(uint16_t *px, int side)   // display lock held
 {
-    if (!s_img) { if (px) heap_caps_free(px); return; }
+    if (!s_img) { if (px) bigbuf_put(px); return; }
     if (px) {
         camplay_stop(s_img);   // a clip playing over the old picture stops first (it points at it)
         lv_image_set_src(s_img, NULL);
-        if (s_px) { lv_image_cache_drop(&s_dsc); heap_caps_free(s_px); s_px = NULL; }
+        if (s_px) { lv_image_cache_drop(&s_dsc); bigbuf_put(s_px); s_px = NULL; }
         s_px_full = side > CAM_STILL_PX;
         if (s_px_full) {   // the clip's first buffer, holding the still: shown as it is
             camplay_adopt(px);
@@ -695,7 +698,7 @@ static void qr_page_deleted(lv_event_t *e)
     s_qr_page = NULL;
     if (s_qr_px) {
         lv_image_cache_drop(&s_qr_dsc);
-        heap_caps_free(s_qr_px);
+        bigbuf_put(s_qr_px);
         s_qr_px = NULL;
     }
 }
@@ -805,6 +808,8 @@ static void dir_button(lv_obj_t *pill)
 static void show(const char *id, const char *where, const char *line, uint16_t *px, int side, bool over_app, bool opened, bool still)   // display lock held
 {
     s_reveal = false;   // one replaced by this player isn't closed by hand: Messages stays as it is
+    // a player replacing one that's open keeps player mode on: the pal isn't called back between them
+    if (s_root && s_player_mode) s_room_held = true;
     free_all();
     s_room_held = false;   // (the room made ahead is this player's now: its close gives it back)
     s_still_only = still;
@@ -954,7 +959,7 @@ void cam_alert_tick(void)
         if (s_root && !s_leaving && !strcmp(s_id, id)) {
             lv_label_set_text(s_line, line);
             lv_label_set_text(s_where, where);
-            if (have_still() && px) heap_caps_free(px);   // the same still again (Claude's line came): the clip isn't restarted
+            if (have_still() && px) bigbuf_put(px);   // the same still again (Claude's line came): the clip isn't restarted
             else set_picture(px, side);
             px = NULL;
             ESP_LOGI(TAG, "camera alert %s: picture %s", id, have_still() ? "in" : "still coming");
@@ -962,14 +967,14 @@ void cam_alert_tick(void)
             memcpy(s_wait.where, where, sizeof(where)); memcpy(s_wait.line, line, sizeof(line));
             if (px) {
                 if (!s_wait.px) s_wait.at = now_ms();   // the picture's here: a live alert's clock starts now
-                else heap_caps_free(s_wait.px);
+                else bigbuf_put(s_wait.px);
                 s_wait.px = px; s_wait.side = side; px = NULL;
             }
         }   // else gone already: the stack and Messages have their own picture
         set = false;
     }
     if (set) {   // a newer alert replaces one still waiting for the screen
-        if (s_wait.px) heap_caps_free(s_wait.px);
+        if (s_wait.px) bigbuf_put(s_wait.px);
         memcpy(s_wait.id, id, sizeof(id)); memcpy(s_wait.where, where, sizeof(where)); memcpy(s_wait.line, line, sizeof(line));
         s_wait.px = px; s_wait.side = side; s_wait.at = at; s_wait.force = force; s_wait.opened = opened; s_wait.still = still; s_wait.set = true; s_wait.wake_asked = false; s_wait.try_at = 0;
         px = NULL;
@@ -1020,7 +1025,8 @@ void cam_alert_tick(void)
             if (lv_image_get_scale(s_img) != want) lv_image_set_scale(s_img, want);
         }
         const char *clip = s_clip_id[0] ? s_clip_id : s_id;
-        if (s_clip_wait && now_ms() >= s_clip_retry_at && (camplay_cached(clip) || now_ms() - s_still_at > 8000)) {   // on the card (or it never will be: from the Mac)
+        if (s_clip_wait && now_ms() >= s_clip_retry_at && (camplay_cached(clip) || now_ms() - s_still_at > 8000)   // on the card (or it never will be: from the Mac)
+            && camplay_pal_ready(s_player_mode, sprites_active(), sprites_frames_released(), (long long)(now_ms() - s_pm.on_at))) {
             s_clip_wait = false;
             // one you opened loops until you close it (owner, 19 Dec 11:20 AM); a live one plays once
             camplay_start(s_img, clip, CAMPLAY_FULL, s_px ? &s_dsc : NULL, s_opened ? 0 : 1);
@@ -1037,7 +1043,14 @@ void cam_alert_tick(void)
     if (s_fold_at && (!nav_chat_fold_moving() || now_ms() - s_fold_at > 4000)) { use_log("tell puffs fold: cut short after %d ms", (int)(now_ms() - s_fold_at)); nav_chat_open_over(); fold_done(); }
     if (s_root && !s_leaving && !s_drag) {   // not mid-drag: your finger has it
         int64_t on = now_ms() - s_shown_at;
-        if (!s_opened && on >= CAM_ALERT_MS) leave(true);   // the player you opened stays until you close it
+        bool passed = true;
+        long long since = 0;
+        if (!s_opened && on >= CAM_ALERT_MS) camplay_progress(&passed, &since);
+        if (!s_opened && cam_alert_close_due(on, passed, since)) {   // the player you opened stays until you close it
+            if (on >= CAM_ALERT_MS + 1000) use_log("camera alert: closed %d s in (%s)", (int)(on / 1000),
+                                                   passed ? "played through once" : since >= CAM_ALERT_STALL_MS ? "its frames stopped coming" : "the 60 s limit");
+            leave(true);
+        }
         // over any screen: only sleep or an ask ends it early. Never an ask for a drawing: it was asked for in one, and
         // the answer (or a call's talking) goes on under it (owner, 22 Dec 11:26 AM); a talk press closes it (cam_alert_tell)
         else if (!app_screen_awake() || (talking && !s_still_only)) leave(false);
@@ -1046,5 +1059,5 @@ void cam_alert_tick(void)
     if (s_room_held && !s_root && !s_wait.set && now_ms() - s_room_at > ROOM_HOLD_MS) { s_room_held = false; player_mode(false); }
     player_mode_note();
     bsp_display_unlock();
-    if (px) heap_caps_free(px);
+    if (px) bigbuf_put(px);
 }

@@ -21,7 +21,9 @@ const char *voices_gpt_say(void);     // "Switching to OpenAI", or why it didn't
 unsigned voices_gpt_rev(void);        // goes up with any change of these
 void voices_gpt_from_mac(bool on);    // each check-in (mac_status.c)
 void voices_gpt_tick(void);           // the main task: saves it
-void voices_gpt_hello(int i);         // the GPT voice says hello, from the Mac; not in Silent, one at a time
+void voices_gpt_hello(int i);
+#include <stdint.h>
+int voices_again_fetch(const char *skip, bool text_only, char *words, int wcap, int *num, int16_t **pcm);   // live_chat         // the GPT voice says hello, from the Mac; not in Silent, one at a time
 int voices_hello_pending(void);       // whose hello it is, -1 if none
 int voices_hello_phase(void);         // as voices_phase
 

@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <strings.h>
 
 int sp_soap_body(char *out, size_t n, const char *urn, const char *action, const char *args)
 {
@@ -128,8 +129,9 @@ int sp_topology(const char *xml, sp_zone_t *z, int max)
 {
     int nz = 0;
     for (const char *g = xml; (g = strstr(g, "<ZoneGroup ")) && nz < max; ) {
-        char coord[32];
+        char coord[32], gid[64];
         sp_attr(g, "Coordinator", coord, sizeof(coord));
+        sp_attr(g, "ID", gid, sizeof(gid));
         const char *end = strstr(g, "</ZoneGroup>");
         for (const char *m = g; (m = strstr(m + 1, "<ZoneGroupMember ")) && (!end || m < end) && nz < max; ) {
             char inv[4], loc[96];
@@ -141,6 +143,7 @@ int sp_topology(const char *xml, sp_zone_t *z, int max)
             sp_attr(m, "Location", loc, sizeof(loc));
             host_of(loc, o->ip, sizeof(o->ip));
             snprintf(o->coord, sizeof(o->coord), "%s", coord);
+            snprintf(o->group, sizeof(o->group), "%s", gid);
             if (*o->uuid && *o->name && sp_is_ip(o->ip)) nz++;
         }
         g = end ? end : g + 1;
@@ -425,8 +428,66 @@ bool sd_group_settled(bool joining, const char *room_coord, const char *room_uui
 
 int sp_vol_cap(int cap)
 {
-    if (cap <= 0 || cap > SONOS_VOL_MAX) return SONOS_VOL_MAX;
-    return cap;
+    if (cap <= 0) return SONOS_VOL_MAX;
+    return cap > SONOS_VOL_CEIL ? SONOS_VOL_CEIL : cap;
+}
+
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#else
+#define EXT_RAM_BSS_ATTR   // the host tests
+#endif
+EXT_RAM_BSS_ATTR static struct { char name[40]; int cap; } s_caps[SP_CAPS_N];   // PSRAM: read now and then
+static int s_ncaps, s_cap_all;   // s_cap_all 0: SONOS_VOL_MAX
+
+bool sp_caps_set(const char *line)
+{
+    if (!line || !isdigit((unsigned char)*line)) return false;
+    char buf[SP_CAPS_N * 48];
+    snprintf(buf, sizeof(buf), "%s", line);
+    int all = 0, n = 0, cap[SP_CAPS_N];
+    const char *name[SP_CAPS_N];
+    char *sv = NULL;
+    for (char *t = strtok_r(buf, ";", &sv); t; t = strtok_r(NULL, ";", &sv)) {
+        char *eq = strrchr(t, '=');
+        if (!eq) { if (!all) all = atoi(t); continue; }
+        *eq = 0;
+        if (n < SP_CAPS_N && *t && atoi(eq + 1) > 0) { name[n] = t; cap[n++] = sp_vol_cap(atoi(eq + 1)); }
+    }
+    s_ncaps = 0;   // the old list goes first: a reader in between sees every room at the default
+    for (int i = 0; i < n; i++) {
+        snprintf(s_caps[i].name, sizeof(s_caps[i].name), "%s", name[i]);
+        s_caps[i].cap = cap[i];
+    }
+    s_cap_all = all > 0 ? sp_vol_cap(all) : 0;
+    s_ncaps = n;
+    return true;
+}
+
+int sp_room_cap(const char *room)
+{
+    for (int i = 0; room && i < s_ncaps; i++) if (!strcasecmp(s_caps[i].name, room)) return s_caps[i].cap;
+    return sp_vol_cap(s_cap_all);
+}
+
+void sp_vol_plan(const int *cur, const int *caps, int n, int target, int *out)
+{
+    int want = target * n, sum = 0;
+    for (int i = 0; i < n; i++) { out[i] = cur[i]; sum += cur[i]; }
+    bool up = want > sum;
+    for (int pass = 0; pass <= n; pass++) {   // each pass ends it, or fills one speaker up (or down) for good
+        int now = 0, mv[16], nm = 0;
+        for (int i = 0; i < n; i++) now += out[i];
+        int diff = want - now;
+        for (int i = 0; i < n && nm < 16; i++)
+            if (up ? (cur[i] < caps[i] && out[i] < caps[i]) : out[i] > 0) mv[nm++] = i;
+        if (!diff || (diff > 0) != up || !nm) break;
+        int ad = diff < 0 ? -diff : diff, each = ad / nm, extra = ad % nm;
+        for (int j = 0; j < nm; j++) {
+            int i = mv[j], step = each + (j < extra);
+            out[i] = up ? (out[i] + step > caps[i] ? caps[i] : out[i] + step) : (out[i] - step < 0 ? 0 : out[i] - step);
+        }
+    }
 }
 int sp_vol_clamp(int v, int cap)
 {

@@ -374,7 +374,7 @@ class AlertsPullMovesOnePicture(unittest.TestCase):
         self.assertLess(b.index("pull_pic_take()"), b.index("sw_apply(NULL, -466);"))
         t = w[w.index("static bool pull_pic_take(void)"):]
         t = t[:t.index("\n}\n")]
-        self.assertIn("MALLOC_CAP_SPIRAM", t)
+        self.assertIn("bigbuf_get((size_t)466 * 466 * 2, false)", t)   # PSRAM, a block the pool hands on
         self.assertIn("LV_COLOR_FORMAT_RGB565", t)   # opaque: home under it isn't drawn
         self.assertIn("if (!s_pull_px) return false;", t)   # no room: the live list moves, as before
         ap = w[w.index("static void sw_apply(void *o, int32_t v)"):][:400]
@@ -473,7 +473,7 @@ class AlertsWarmFreedOnAsk(unittest.TestCase):
         t = w[w.index("static void warm_tick(bool home_free)"):]
         self.assertIn("bool busy = warm_busy();", t[:t.index("\n}\n")])
         self.assertIn("static bool warm_busy(void) { return talk_busy() || camplay_busy() || cam_alert_showing(); }", w)
-        d = w[w.index("static void warm_drop(void)"):]
+        d = w[w.index("static void warm_drop_ex(bool redo)   // lock held"):]
         d = d[:d.index("\n}\n")]
         self.assertIn("pull_pic_drop(false);", d)
         self.assertIn("stack_backdrop(false);", d)
@@ -506,8 +506,9 @@ class AlertsReopenBuildsNothing(unittest.TestCase):
         w = read("watch.c")
         t = self.fn(w, "static void warm_tick(bool home_free)")
         self.assertIn("if ((s_warm || s_warm_step) && (!home_free || busy)) { warm_drop(); return; }", t)
-        self.assertIn("warm_drop();", self.fn(w, "void watch_warm_free(void)"))
-        self.assertIn("if (side) watch_warm_free();", self.fn(w, "static uint16_t *camera_still(const char *id, bool *card, int *st, int *side)"))
+        self.assertIn("warm_free_keep();", self.fn(w, "void watch_warm_free(void)"))
+        self.assertIn("warm_drop();", self.fn(w, "static void warm_free_keep(void)   // its picture"))
+        self.assertIn("if (side) warm_free_keep();", self.fn(w, "static uint16_t *camera_still(const char *id, bool *card, int *st, int *side)"))
 
     def test_bands_are_messages_own(self):
         # 22 Dec 12:25 PM (owner): one purple for every pal, so Alerts draws Messages' bands, made at boot and
@@ -671,10 +672,10 @@ class AlertWordsHeldOnlyWhileOpen(unittest.TestCase):
         w = read("watch.c")
         ca = w[w.index("static void close_all(void)\n{"):]
         self.assertIn("cards_unbake();", ca[:ca.index("\n}\n")])
-        wd = w[w.index("static void warm_drop(void)"):]
+        wd = w[w.index("static void warm_drop_ex(bool redo)   // lock held"):]
         wd = wd[:wd.index("\n}\n")]
-        self.assertGreater(wd.index("cards_unbake();"), wd.index("if (!s_warm) return;"))   # only a real drop, not a pull's take
-        ub = w[w.index("static void cards_unbake(void)"):]
+        self.assertGreater(wd.index("cards_unshow(redo);"), wd.index("if (!s_warm) return;"))   # only a real drop, not a pull's take
+        ub = w[w.index("static void cards_unshow(bool keep)   // LVGL task, lock held"):]
         ub = ub[:ub.index("\n}\n")]
         self.assertIn("lv_obj_delete(im);", ub)
         self.assertIn("if (s_bake_t) lv_timer_pause(s_bake_t);", ub)   # the steps stop on a close or a drop
@@ -784,9 +785,10 @@ class AlertWordsReusedAcrossFills(unittest.TestCase):
         st = w[w.index("static void bake_step_cb("):]
         st = st[:st.index("\n}\n")]
         self.assertIn("pics_free_unused();", st)
-        un = w[w.index("static void cards_unbake(void)"):]
+        un = w[w.index("static void cards_unshow(bool keep)   // LVGL task, lock held"):]
         un = un[:un.index("\n}\n")]
-        self.assertIn("pic_free(&s_pic[i]);", un)   # close / warm drop: every byte back
+        self.assertIn("if (!keep) for (int i = 0; i < AW_BAKE_N; i++) pic_free(&s_pic[i]);", un)
+        self.assertIn("static void cards_unbake(void) { cards_unshow(false); }", w)   # close / warm drop: every byte back
         fr = w[w.index("static void bake_free_cb("):]
         self.assertNotIn("heap_caps_free", fr[:fr.index("\n}\n")])   # an image going never frees a shared picture
 
@@ -884,12 +886,12 @@ class PalVisibleAfterCameraPlayer(unittest.TestCase):
     def test_back_at_once(self):
         s = read("sprites.c")
         self.assertIn("s_rel_gone = false;\n            s_rebuilt_show = true;", s)
-        self.assertIn("&& !g_own_back && !s_rebuilt_show) {", s)
+        self.assertIn("&& !g_own_back && !s_rebuilt_show && !s_face_new && !face_pending) {", s)
         self.assertIn("if (!s_rebuilt_show) load_talk_stills();", s)
         for line in ('"pal: back (camera player closed %d ms ago)"', '"pal: freed (camera player)"',
                      '"pal: no room to come back yet (PSRAM largest %u KB)"'):
             self.assertIn(line, s)
-        show = s.index("        show_slot(slot);\n        bsp_display_unlock();\n        g_own_back = false;")
+        show = s.index("        show_slot(slot, first);\n        bsp_display_unlock();\n        g_own_back = false;")
         self.assertLess(show, s.index("            s_rebuilt_show = false;"))
 
 
@@ -922,7 +924,7 @@ class PullDownClosesEveryApp(unittest.TestCase):
         sc = n[n.index("static void pd_find_scroller(lv_point_t p)"):]
         sc = sc[:sc.index("\n}\n")]
         self.assertIn("UI_DRAG_OWN_VERTICAL", sc)      # the feel pad keeps its drags
-        self.assertIn("lv_obj_get_scroll_y(o) <= 0", sc)   # a scrolled list scrolls first
+        self.assertIn("s_pd.scroller = o;", sc)   # a scrolled list scrolls first (unless the pull began in the top strip: test_pull_top_strip)
         # every panel that opens with go() is a panel the tick sees (none is a screen of its own)
         for opener in ("s_hlab = new_screen();", "s_guide = new_screen();", "s_cams = new_screen();", "s_pals = new_screen();"):
             self.assertIn(opener, n)
@@ -1028,7 +1030,7 @@ class CameraPlayerReservesOneFirst(unittest.TestCase):
         self.assertNotIn("CAM_ALERT_PX, 2)", r)
         s = c[c.index("void camplay_start("):]
         s = s[:s.index("\n}\n")]
-        self.assertIn("b = a;\n            a = heap_caps_aligned_alloc(16, bytes + 16, MALLOC_CAP_SPIRAM);", s)   # the still's buffer stays on screen
+        self.assertIn("b = a;\n            a = bigbuf_get(bytes + 16, false);", s)   # the still's buffer stays on screen
         self.assertIn("s_pre[0] = b;", s)   # not yet: kept, and tried again (cam_alert's 1 s retry)
         self.assertIn("else if (s_clip_tries++ < 5) { s_clip_wait = true; s_clip_retry_at = now_ms() + 1000; }", read("cam_alert.c"))
 
@@ -1146,7 +1148,7 @@ class SheetGrabBar(unittest.TestCase):
     def test_every_bottom_sheet_once(self):
         n, w = read("nav.c"), read("watch.c")
         go = n[n.index("static void go(lv_obj_t *target, lv_screen_load_anim_t anim)"):]
-        self.assertIn("ui_sheet_grabber(target, target == s_music ? UI_SHEET_GRAB_Y_TOP : UI_SHEET_GRAB_Y);", go[:go.index("\n}\n")])
+        self.assertIn("ui_sheet_grabber(target, target == s_music ? -1 : UI_SHEET_GRAB_Y);", go[:go.index("\n}\n")])
         self.assertEqual(n.count("sheet_grabber(s_chat_sheet);"), 1)
         self.assertEqual(n.count("sheet_grabber(s_apps);"), 1)
         self.assertEqual(n.count("UI_SHEET_GRAB_BOTTOM"), 0)   # a bottom sheet's is at its top, only

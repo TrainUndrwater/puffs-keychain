@@ -9,7 +9,7 @@
 #include <stddef.h>
 
 #define SP_MAX_ZONES 16
-typedef struct { char uuid[32], coord[32], ip[16], name[40]; } sp_zone_t;
+typedef struct { char uuid[32], coord[32], ip[16], name[40], group[64]; } sp_zone_t;   // group: its group's id, the one Sonos' cloud uses too
 
 // The SOAP envelope for one action. args = "<InstanceID>0</InstanceID>..." already escaped.
 // Returns the length written, or -1 if it didn't fit.
@@ -83,8 +83,20 @@ bool sd_group_settled(bool joining, const char *room_coord, const char *room_uui
 bool sd_follows(const char *coord, const char *leader_uuid);
 
 // Sonos volume is capped from the keychain (owner, 15 Dec: "cap the volume at 25%", after a guest
-// turned it all the way up). Every volume the keychain sends goes through sp_vol_clamp right before
-// the speaker call. cap: the bridge's own (it may be lower, never higher); <= 0 means SONOS_VOL_MAX.
-#define SONOS_VOL_MAX 35   // owner, 22 Dec 6:45 PM: "35%" (was 25)
-int sp_vol_cap(int cap);                 // min(SONOS_VOL_MAX, cap), at least 1
+// turned it all the way up). Every volume the keychain sends goes through these right before the
+// speaker call. Each room has its own limit: SONOS_VOL_MAX unless the Mac's config gives that room another; none past SONOS_VOL_CEIL. The rooms' limits come from the Mac ("volume_limits") and are
+// kept in NVS, so they hold with the Mac off. A speaker set louder in the Sonos app is left alone.
+#define SONOS_VOL_MAX  45   // every room's, unless the config says
+#define SONOS_VOL_CEIL 60   // no room past this, whatever a config says
+#define SP_CAPS_N      12
+int sp_vol_cap(int cap);                 // cap within 1..SONOS_VOL_CEIL; <= 0: SONOS_VOL_MAX
 int sp_vol_clamp(int v, int cap);        // 0 .. sp_vol_cap(cap)
+// The rooms' limits, from the Mac's "volume_limits": "45;Den=60" (every room's first, then the
+// rooms with their own). false: the line was not one (nothing changed). Any task; set by the music worker.
+bool sp_caps_set(const char *line);
+int sp_room_cap(const char *room);       // that room's limit
+// Each speaker's new volume for a group's volume of target. Sonos
+// reports a group's volume as about its speakers' average: they move by the same amount, each stopping
+// at its own limit (caps), and what one couldn't take goes to the others. Louder never touches one
+// already at or above its limit (the Sonos app may have set it); quieter goes down to 0 at least.
+void sp_vol_plan(const int *cur, const int *caps, int n, int target, int *out);

@@ -75,6 +75,20 @@ int main(void) {
     assert(live_turn(&lt, false, 9200) == LIVE_TURN_MORE && !live_pause(&lt, 20000));   // Puffs answers: nothing of yours waits
     assert(live_turn(&lt, true, 9300) == LIVE_TURN_MORE);                               // a late word: still that question
     assert(live_turn(&lt, true, 20000) == LIVE_TURN_NEW && live_pause(&lt, 20000 + LIVE_PAUSE_MS));
+    /* A measured pattern: Puffs began on a pause ("Oh", 1 word), your sentence went on; it began again (1 word),
+       your last word came; then its reply. Your words in one row, its reply in one row; a real answer still ends it */
+    lt = (live_turns_t){0};
+    assert(live_turn(&lt, true, 0) == LIVE_TURN_MORE);
+    assert(live_turn(&lt, false, 2600) == LIVE_TURN_MORE); live_turn_said(&lt, "Oh");
+    assert(live_turn(&lt, true, 3900) == LIVE_TURN_MORE && live_turn(&lt, true, 4700) == LIVE_TURN_MORE);
+    assert(live_turn(&lt, false, 5600) == LIVE_TURN_MORE); live_turn_said(&lt, " Pre"); live_turn_said(&lt, "tty");
+    assert(lt.puffs_words == 1);                                      // a word in two pieces is one word
+    assert(live_turn(&lt, true, 6500) == LIVE_TURN_MORE);
+    assert(live_turn(&lt, false, 7100) == LIVE_TURN_MORE); live_turn_said(&lt, " quiet here too. I'm glad the rain has stopped.");
+    assert(live_turn(&lt, true, 9000) == LIVE_TURN_NEW);              // after a real answer: your next turn
+    lt = (live_turns_t){0};                                           // a one-word answer, then a new question later
+    live_turn(&lt, true, 0); live_turn(&lt, false, 1000); live_turn_said(&lt, "Sure.");
+    assert(live_turn(&lt, true, 1000 + LIVE_SHORT_MS) == LIVE_TURN_NEW);
     /* hanging up */
     assert(live_check(1000, 0, 0, false) == LIVE_GO);
     assert(live_check(LIVE_CONNECT_MS + 1, 0, LIVE_CONNECT_MS, false) == LIVE_NO_ANSWER);

@@ -19,6 +19,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "esp_private/esp_clk.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
@@ -30,9 +31,11 @@
 #include "live_tools.h"
 #include "live_tools_logic.h"
 #include "mac_status.h"
+#include "sonos_find.h"
 #include "sync.h"
 #include "talk.h"
 #include "use_log.h"
+#include "vnotes_app.h"
 #include "iram_trip.h"
 
 #if CONFIG_PUFFS_LIVE_VOICE
@@ -54,6 +57,7 @@ static atomic_bool s_hush_want, s_flush;
 // what the Mac did during a lookup, for the screen (live_extra)
 static atomic_bool s_added, s_prop_new;
 static _Atomic(char *) s_card;
+static _Atomic(char *) s_saved;   // "Saved to the 3:53 PM alert": the Mac kept a Tell Puffs note (its words, not GPT's)
 static _Atomic(char *) s_draft;   // an email draft the Mac made in this call, whole (D frame)
 static _Atomic(char *) s_text;    // a list for Messages (show_text: the Mac's T frame, or Puffs' own tool)
 static EXT_RAM_BSS_ATTR char s_prop[24], s_plan[200];
@@ -68,18 +72,29 @@ static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;   // the words and the
 typedef struct { bool you; char t[LIVE_TEXT_MAX + 1]; } piece_t;
 static EXT_RAM_BSS_ATTR piece_t s_piece[PIECES];
 static int s_piece_at, s_piece_n;
+// counts only, for the log at the call's end
+static unsigned s_you_turns, s_puffs_turns, s_piece_drop;
 // the call's times for the log, ms after the press (0: never got there)
 static EXT_RAM_BSS_ATTR char s_from[8];
 static int64_t s_t0;
 static int s_ms_offer, s_ms_mac, s_ms_answer, s_ms_up;
+// the offer step split: press to the call task, the
+// connection's opening, the offer itself; with the CPU's speed and the radio's power save at the press
+static int s_ms_task, s_ms_open, s_cpu_mhz, s_ps_was;
 static atomic_int s_ms_sound, s_cut_ins;
 // a call Puffs starts by itself while the Mac is off (owner, 21 Dec 6:59-7:00 PM; live_kit.h)
 static atomic_bool s_solo, s_closed;     // this call is its own; OpenAI said session.closed
 static atomic_int s_heard_at;           // ms after the press: the last words either way
 // GPT called draw(subject) (draw.h): its result waits here for the call's loop to send (never from inside the data
 // channel's own callback)
-static EXT_RAM_BSS_ATTR char s_tool_out[320];
+static EXT_RAM_BSS_ATTR char s_tool_out[640];
 static atomic_bool s_tool_due;
+// a say-again line playing through the call's own speaker (live_again_play): the echo canceller hears it as Puffs'
+// sound, and live_speaking() is true, so the mic never takes it for your turn. GPT's sound, if it starts, stops it
+static int16_t *volatile s_again_pcm;
+static atomic_int s_again_n, s_again_pos;
+static char s_note_out[512];   // a drawing landed: told to GPT (draw_landed_note), no reply asked
+static atomic_bool s_note_due;
 static atomic_bool s_draw_ask;           // your latest words ask for a drawing: no weather card then (draw_intent)
 // the Mac lost mid-call (owner, 22 Dec 11:54 AM): Puffs carries the call on by itself, with its own tools
 static atomic_bool s_carry;
@@ -103,6 +118,7 @@ static void words(bool you, const char *t)
 {
     portENTER_CRITICAL(&s_mux);
     if (you && !s_words_you) s_said[0] = 0;   // a new turn of yours
+    if (you != s_words_you || !s_words[0]) { if (you) s_you_turns++; else s_puffs_turns++; }
     if (you) strlcat(s_said, t, sizeof(s_said));
     size_t have = strlen(s_words), add = strlen(t);
     if (you != s_words_you || have + add >= sizeof(s_words)) s_words[0] = 0;   // the other's turn, or full: a new line
@@ -113,7 +129,7 @@ static void words(bool you, const char *t)
     house_notes_heard(you, t);
     piece_t *p = s_piece_n ? &s_piece[(s_piece_at + s_piece_n - 1) % PIECES] : NULL;
     if (!p || p->you != you || strlen(p->t) + add > LIVE_TEXT_MAX) {
-        if (s_piece_n == PIECES) { s_piece_at = (s_piece_at + 1) % PIECES; s_piece_n--; }   // nobody's reading (the Live app)
+        if (s_piece_n == PIECES) { s_piece_at = (s_piece_at + 1) % PIECES; s_piece_n--; s_piece_drop++; }   // nobody's reading (the Live app)
         p = &s_piece[(s_piece_at + s_piece_n++) % PIECES];
         p->you = you;
         p->t[0] = 0;
@@ -183,13 +199,41 @@ static void on_sound(const int16_t *x, size_t n)
 static void on_up(void) { atomic_store(&s_up, true); }
 static void on_down(void) { atomic_store(&s_down, true); }
 static atomic_bool s_mic_shut;           // the call is closing: nothing more goes out
+// Stop while your words are unanswered
+// The mic goes quiet, what was kept
+// still goes out (silence after it, so OpenAI's turn detection ends the turn), and the call waits for the answer
+static atomic_bool s_mic_quiet;
+static atomic_int s_unsent_ms;           // kept, not yet sent, when Stop came
+static char s_stop_who[24];              // what hung up (for the log)
+// your utterance as the mic hears it (live_wave_step): voiced ms, quiet ms since, and which one (never while Puffs is heard)
+static atomic_int s_utt_ms, s_utt_quiet;
+static atomic_uint s_utt_n;
+static void utt_feed(bool voiced, int ms)
+{
+    if (voiced && !live_speaking()) {
+        if (atomic_load(&s_utt_quiet) >= LIVE_UTT_GAP_MS) { atomic_store(&s_utt_ms, 0); atomic_fetch_add(&s_utt_n, 1); }
+        atomic_fetch_add(&s_utt_ms, ms);
+        atomic_store(&s_utt_quiet, 0);
+    } else if (atomic_load(&s_utt_quiet) < 60000) {
+        atomic_fetch_add(&s_utt_quiet, ms);
+    }
+}
+void live_mic_voice(int *voiced_ms, int *quiet_ms, unsigned *utt)
+{
+    *voiced_ms = atomic_load(&s_utt_ms);
+    *quiet_ms = atomic_load(&s_utt_quiet);
+    *utt = atomic_load(&s_utt_n);
+}
 static void on_mic(const int16_t *x, size_t n)   // the capture task, from the press on
 {
     static EXT_RAM_BSS_ATTR int16_t out[1024];
+    static EXT_RAM_BSS_ATTR int16_t hush[1024];   // (zeros: what goes out once Stop has quieted the mic)
     if (n > 1024 || atomic_load(&s_mic_shut)) return;
-    size_t k = live_early(&s_early, x, n, atomic_load(&s_mic_run), out);
+    bool q = atomic_load(&s_mic_quiet);
+    size_t k = live_early(&s_early, q ? hush : x, n, atomic_load(&s_mic_run), out);
     if (k) live_rtc_mic(out, k);
-    if (s_hush.on && !s_early.quiet) s_hush.voice += n;   // you're speaking
+    utt_feed(!q && s_early.quiet == 0, (int)(n / 16));   // (live_early: quiet 0 = this piece was voiced)
+    if (!q && s_hush.on && !s_early.quiet) s_hush.voice += n;   // you're speaking
 }
 
 static live_level_t s_level;           // GPT's sound, as loud as the Mac's voices
@@ -199,7 +243,20 @@ static void speaker_task(void *arg)
     while (atomic_load(&s_spk_run) && !atomic_load(&s_stop)) {
         int64_t t = esp_timer_get_time();
         if (atomic_exchange(&s_flush, false)) __atomic_store_n(&s_ring.r, __atomic_load_n(&s_ring.w, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);   // interrupted: what waited is dropped
-        live_ring_get(&s_ring, out, FRAME);
+        int an = atomic_load(&s_again_n);
+        if (an && __atomic_load_n(&s_ring.w, __ATOMIC_ACQUIRE) != __atomic_load_n(&s_ring.r, __ATOMIC_ACQUIRE)) {
+            atomic_store(&s_again_n, 0);   // GPT speaks: its words, not the line
+            an = 0;
+        }
+        if (an) {                          // the say-again line, a frame at a time, as GPT's sound would come
+            int pos = atomic_load(&s_again_pos), k = an - pos < FRAME ? an - pos : FRAME;
+            memcpy(out, s_again_pcm + pos, (size_t)k * 2);
+            if (k < FRAME) memset(out + k, 0, (size_t)(FRAME - k) * 2);
+            atomic_store(&s_again_pos, pos + k);
+            if (pos + k >= an) atomic_store(&s_again_n, 0);
+        } else {
+            live_ring_get(&s_ring, out, FRAME);
+        }
         double sq = 0;
         for (int i = 0; i < FRAME; i++) sq += (double)out[i] * out[i];
         s_spk_db = sq > 0 ? 10.0f * log10f((float)(sq / FRAME)) - 90.3f : -90.0f;
@@ -209,6 +266,7 @@ static void speaker_task(void *arg)
         if (esp_timer_get_time() - t < 1000) vTaskDelay(pdMS_TO_TICKS(20));   // Silent switched on: it returns at once
     }
     s_spk_db = -90;
+    atomic_store(&s_again_n, 0);       // a line left half-said is let go (its task frees it)
     if (atomic_load(&s_stop)) atomic_store(&s_silent_ms, (int)(now_ms() - s_t0) - atomic_load(&s_stop_at));
     atomic_store(&s_spk_gone, true);
     vTaskDeleteWithCaps(NULL);
@@ -240,10 +298,21 @@ static void on_frame(void *arg, char type, const char *p, size_t n)
         if (s && !strcmp(s, "looking")) atomic_store(&s_state, LIVE_LOOKING);
         if (s && !strcmp(s, "ended")) { if (w) why(w); atomic_store(&s_stop, true); }
         if (cJSON_IsTrue(cJSON_GetObjectItem(j, "added"))) atomic_store(&s_added, true);
+        const char *saved = cJSON_GetStringValue(cJSON_GetObjectItem(j, "saved"));
+        if (saved && *saved) {
+            size_t sn = strnlen(saved, 80);
+            char *c = heap_caps_malloc(sn + 1, MALLOC_CAP_SPIRAM);
+            if (c) { memcpy(c, saved, sn); c[sn] = 0; free(atomic_exchange(&s_saved, c)); }
+        }
         const char *sid = cJSON_GetStringValue(cJSON_GetObjectItem(j, "sid"));   // for a hang-up of our own (the Mac lost)
         if (live_sid_ok(sid)) strlcpy(s_sid, sid, sizeof(s_sid));
         const char *draw = cJSON_GetStringValue(cJSON_GetObjectItem(j, "draw"));   // the Mac's GPT asked for a drawing
         if (draw && *draw) draw_start_anim(draw, cJSON_IsTrue(cJSON_GetObjectItem(j, "animated")));
+        cJSON *find = cJSON_GetObjectItem(j, "find");      // the Mac's GPT was asked for music: Puffs finds and starts it
+        if (find && sonos_find_on())
+            live_tools_find(cJSON_GetStringValue(cJSON_GetObjectItem(find, "id")), cJSON_GetStringValue(cJSON_GetObjectItem(find, "room")),
+                            cJSON_GetStringValue(cJSON_GetObjectItem(find, "query")));
+        if (cJSON_IsTrue(cJSON_GetObjectItem(j, "vnote"))) vnotes_app_ask();   // the Mac's GPT was asked for a voice note
         const char *wid = cJSON_GetStringValue(cJSON_GetObjectItem(j, "watch"));   // not there: no change; "": answered
         const char *plan = cJSON_GetStringValue(cJSON_GetObjectItem(j, "show"));
         if (wid && strlen(wid) < sizeof(s_prop)) {
@@ -277,7 +346,7 @@ static void on_tool(cJSON *j)   // draw(subject), in any call: Puffs draws it it
     cJSON *args = cJSON_Parse(cJSON_GetStringValue(cJSON_GetObjectItem(item, "arguments")));
     bool started = draw_start_anim(cJSON_GetStringValue(cJSON_GetObjectItem(args, "subject")), cJSON_IsTrue(cJSON_GetObjectItem(args, "animated")));
     cJSON_Delete(args);
-    if (!atomic_load(&s_tool_due) && draw_tool_output(s_tool_out, sizeof(s_tool_out), cJSON_GetStringValue(cJSON_GetObjectItem(item, "call_id")), started))
+    if (!atomic_load(&s_tool_due) && draw_tool_output_text(s_tool_out, sizeof(s_tool_out), cJSON_GetStringValue(cJSON_GetObjectItem(item, "call_id")), draw_reply()))
         atomic_store(&s_tool_due, true);
     ESP_LOGI(TAG, "GPT asked for a drawing: %s", started ? "started" : "not now");
 }
@@ -369,9 +438,15 @@ static bool puffs_tools(cJSON *rs, const char *hint)
     if (!cJSON_IsObject(rs)) return false;
     cJSON *tools = cJSON_GetObjectItem(rs, "tools");
     if (!cJSON_IsArray(tools)) { cJSON_DeleteItemFromObject(rs, "tools"); tools = cJSON_AddArrayToObject(rs, "tools"); }
-    static const char *const MINE[] = { DRAW_TOOL_JSON, LT_WEATHER_JSON, LT_MUSIC_JSON, LT_SHOW_TEXT_JSON, LT_SHOW_PLACE_JSON };
+    static const char *const MINE[] = { DRAW_TOOL_JSON, LT_WEATHER_JSON, LT_MUSIC_JSON, LT_SHOW_TEXT_JSON, LT_SHOW_PLACE_JSON,
+#if CONFIG_PUFFS_VOICE_NOTES
+                                        LT_VNOTE_JSON,
+#endif
+    };
     for (size_t i = 0; i < sizeof(MINE) / sizeof(MINE[0]); i++) {
         cJSON *tool = cJSON_Parse(MINE[i]);
+        if (tool && sonos_find_on() && lt_kind(cJSON_GetStringValue(cJSON_GetObjectItem(tool, "name"))) == LT_MUSIC)
+            cJSON_ReplaceItemInObject(tool, "description", cJSON_CreateString(LT_MUSIC_ANY));
         if (tools && tool) cJSON_AddItemToArray(tools, tool);
         else cJSON_Delete(tool);
     }
@@ -448,6 +523,8 @@ static void carry_on(const char *sid, const char *key, int64_t began, int64_t ta
             live_rtc_send(DRAW_TOOL_CONTINUE);
             atomic_store(&s_tool_due, false);
         }
+        if (atomic_load(&s_note_due) && !atomic_load(&s_tool_due) && live_rtc_send(s_note_out))   // (after draw's own result)
+            atomic_store(&s_note_due, false);
         live_tools_tick();                    // the weather and the speakers: each result, then once GPT has them all, on
         bool looking = live_tools_busy();     // (before the result is taken: none is then left behind)
         if (!result) result = live_tools_result(&more);
@@ -620,8 +697,14 @@ static void run_call(char *sdp)
     static const live_rtc_events_t ev = { .sound = on_sound, .up = on_up, .down = on_down, .event = on_event };
     int64_t began = now_ms();
     if (!sync_connected()) { why("Not on Wi-Fi. Try again in a moment."); return; }
+    s_ms_task = (int)(now_ms() - s_t0);
+    s_cpu_mhz = esp_clk_cpu_freq() / 1000000;
+    wifi_ps_type_t ps = WIFI_PS_NONE;
+    esp_wifi_get_ps(&ps);
+    s_ps_was = (int)ps;
     esp_wifi_set_ps(WIFI_PS_NONE);
     bool opened = live_rtc_open(&ev);
+    s_ms_open = (int)(now_ms() - s_t0);
     const char *offer = opened ? live_rtc_offer(5000) : NULL;
     esp_http_client_handle_t c = NULL;
     sync_seal_t *seal = NULL;
@@ -638,7 +721,8 @@ static void run_call(char *sdp)
         goto done;
     }
     char url[160];
-    snprintf(url, sizeof(url), "%s/live/call?voice=%s%s%s", sync_bridge_url(), s_voice, s_about[0] ? "&about=" : "", s_about);
+    snprintf(url, sizeof(url), "%s/live/call?voice=%s%s%s%s", sync_bridge_url(), s_voice, s_about[0] ? "&about=" : "", s_about,
+             sonos_find_on() ? "&find=1" : "");   // music by name comes back here to be started ('L' "find")
     esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = live_mac_wait_ms(kit), .buffer_size = 2048 };
     sync_http_tls(&cfg);
     c = esp_http_client_init(&cfg);
@@ -649,7 +733,14 @@ static void run_call(char *sdp)
     int len = -1, status = 0;
     // one wait in all, not one per step (22 Dec 6:46 AM: connect, send and headers each took their own 3 s: 10.6 s)
     int64_t m0 = now_ms(), m_open = -1, m_sent = -1;
-    if (seal && esp_http_client_open(c, sync_http_len(seal, n)) == ESP_OK) {
+    bool opened_mac = seal && esp_http_client_open(c, sync_http_len(seal, n)) == ESP_OK;
+    if (seal && !opened_mac && now_ms() - m0 < LIVE_MAC_RETRY_BEFORE_MS) {   // refused or reset at once: one more, same wait in all
+        sync_bridge_forget();
+        esp_http_client_close(c);
+        opened_mac = esp_http_client_open(c, sync_http_len(seal, n)) == ESP_OK;
+        use_log("live call: the Mac's first connect failed at once, tried again (%s)", opened_mac ? "opened" : "failed too");
+    }
+    if (opened_mac) {
         m_open = now_ms() - m0;
         if (m_open < live_mac_wait_ms(kit) && sync_http_write(c, seal, offer, n, true)) {
             m_sent = now_ms() - m0;
@@ -662,7 +753,9 @@ static void run_call(char *sdp)
         }
     }
     s_ms_mac = now_ms() - s_t0;
-    if (len < 0) use_log("live call: the Mac didn't take it (connect %d, sent %d, gave up at %d ms)", (int)m_open, (int)m_sent, (int)(now_ms() - m0));
+    if (len < 0) use_log("live call: the Mac didn't take it (connect %d, sent %d, gave up at %d ms, %s)", (int)m_open, (int)m_sent,
+                         (int)(now_ms() - m0), strstr(url, ".local") ? "by name" : "kept address");
+    if (len < 0) sync_bridge_forget();   // looked up again at the next check-in
     if (len < 0 && kit) mac_call_unreached();
     if (len < 0 && seal && live_go_solo(MAC_UNREACHED, kit, sync_away())) {
         esp_http_client_close(c);      // nothing reached the Mac's call: no session there to end
@@ -724,7 +817,7 @@ done:
         vTaskDelay(pdMS_TO_TICKS(40));   // a mic frame may still be on its way in
         live_rtc_close();
     }
-    esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+    if (!draw_busy()) esp_wifi_set_ps(WIFI_PS_MIN_MODEM);   // a drawing still coming in keeps full speed (it puts it back)
 }
 
 static void live_task(void *arg)
@@ -734,6 +827,7 @@ static void live_task(void *arg)
     nest_make_room();   // a camera's live view gives its memory back before the call takes any
     live_level_begin(&s_level, s_voice);
     s_ms_offer = s_ms_mac = s_ms_answer = s_ms_up = 0;
+    s_ms_task = s_ms_open = s_cpu_mhz = s_ps_was = 0;
     atomic_store(&s_ms_sound, 0);
     atomic_store(&s_cut_ins, 0);
     mem_begin();
@@ -750,6 +844,9 @@ static void live_task(void *arg)
     s_early = (live_early_t){ .buf = early_keep, .cap = LIVE_EARLY_CAP };
     atomic_store(&s_mic_run, false);
     atomic_store(&s_mic_shut, false);
+    atomic_store(&s_mic_quiet, false);
+    atomic_store(&s_unsent_ms, -1);
+    s_stop_who[0] = 0;
     s_spk_db = -90;
     s_hush = (live_hush_t){ 0 };
     atomic_store(&s_loud_at, 0);
@@ -774,6 +871,8 @@ static void live_task(void *arg)
     s_ring = (live_ring_t){ 0 };
     mem_end(in0);
     // for tools/fps_report.py. No words from the call in here, ever
+    use_log("live offer: task %d open %d offer %d ms; cpu %d MHz, power save was %d (0 none, 1 min, 2 max)", s_ms_task,
+            s_ms_open, s_ms_offer, s_cpu_mhz, s_ps_was);
     use_log("live call: from %s, offer %d mac %d answer %d up %d sound %d ms, lasted %d s", s_from, s_ms_offer, s_ms_mac,
             s_ms_answer, s_ms_up, atomic_load(&s_ms_sound), (int)((now_ms() - s_t0) / 1000));
     use_log("live early: %u ms said while connecting, %u ms lost", (unsigned)(s_early.most / 16), (unsigned)(s_early.lost / 16));
@@ -782,8 +881,8 @@ static void live_task(void *arg)
                 s_level.samples ? 100.0f * s_level.rounded / s_level.samples : 0.0f);
     use_log("live end: gaps %u, lost %u ms, cut-ins %d, %s", dry, lost / 16, atomic_load(&s_cut_ins), s_why[0] ? s_why : "hung up");
     if (atomic_load(&s_stop_at) > 0)   // a hang-up: from the tap to the speaker quiet, and to the line closed
-        use_log("live stop: tap to silence %d ms, tap to closed %d ms", atomic_load(&s_silent_ms),
-                (int)(now_ms() - s_t0) - atomic_load(&s_stop_at));
+        use_log("live stop: tap to silence %d ms, tap to closed %d ms (%s)", atomic_load(&s_silent_ms),
+                (int)(now_ms() - s_t0) - atomic_load(&s_stop_at), s_stop_who[0] ? s_stop_who : "?");
     ESP_LOGI(TAG, "ended (%s); internal %+d, PSRAM %+d bytes against before", s_why[0] ? s_why : "hung up",
              (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL) - (int)in0, (int)heap_caps_get_free_size(MALLOC_CAP_SPIRAM) - (int)ps0);
     if (!atomic_load(&s_solo) && s_ms_mac) live_kit_nudge();   // after a call through the Mac: its kit, fresh
@@ -806,8 +905,13 @@ bool live_start(const char *voice, const char *from, const char *about)
     for (int i = 0; i < DELEGS; i++) s_deleg[i][0] = 0;
     s_words_new = false;
     s_piece_at = s_piece_n = 0;
+    s_you_turns = s_puffs_turns = s_piece_drop = 0;
+    atomic_store(&s_utt_ms, 0);
+    atomic_store(&s_utt_quiet, 60000);
+    atomic_store(&s_utt_n, 0);
     portEXIT_CRITICAL(&s_mux);
     atomic_store(&s_added, false);
+    free(atomic_exchange(&s_saved, NULL));
     free(live_card());
     free(live_draft());
     free(live_text());
@@ -822,6 +926,8 @@ bool live_start(const char *voice, const char *from, const char *about)
     atomic_store(&s_closed, false);
     atomic_store(&s_heard_at, 0);
     atomic_store(&s_tool_due, false);
+    atomic_store(&s_again_n, 0);
+    atomic_store(&s_note_due, false);   // (a note left from an earlier call never goes to this one)
     atomic_store(&s_draw_ask, false);
     live_tools_begin();
     house_notes_call_begin(s_about);
@@ -836,6 +942,20 @@ bool live_start(const char *voice, const char *from, const char *about)
 // 2 seconds"): nothing more goes out, what waited to play is dropped, new sound from OpenAI is dropped, and the speaker
 // task lets the speaker go within a frame, so Messages ends the call (chime, "Call ended") before the slow part:
 // the Mac's line and WebRTC close behind it on this task
+void live_stop_by(const char *who)
+{
+    if (atomic_load(&s_busy) && !atomic_load(&s_stop) && who) strlcpy(s_stop_who, who, sizeof(s_stop_who));
+    live_stop();
+}
+bool live_finish(void)
+{
+    if (!atomic_load(&s_busy) || atomic_load(&s_stop) || atomic_load(&s_mic_quiet)) return false;
+    atomic_store(&s_unsent_ms, (int)(s_early.n / 16));   // (16 samples a ms)
+    atomic_store(&s_mic_quiet, true);
+    return true;
+}
+bool live_finishing(void) { return atomic_load(&s_mic_quiet); }
+int live_unsent_ms(void) { return atomic_load(&s_unsent_ms); }
 void live_stop(void)
 {
     if (atomic_load(&s_busy) && !atomic_load(&s_stop)) atomic_store(&s_stop_at, (int)(now_ms() - s_t0));
@@ -846,6 +966,28 @@ void live_stop(void)
 bool live_hung(void) { return atomic_load(&s_stop) && atomic_load(&s_spk_gone); }
 live_state_t live_state(void) { return atomic_load(&s_state); }
 bool live_busy(void) { return atomic_load(&s_busy); }
+bool live_again_play(const int16_t *pcm, int n, const char *words)
+{
+    if (!atomic_load(&s_busy) || atomic_load(&s_stop) || !atomic_load(&s_spk_run) || n <= 0 || atomic_load(&s_again_n)) return false;
+    s_again_pcm = (int16_t *)pcm;
+    atomic_store(&s_again_pos, 0);
+    atomic_store(&s_again_n, n);        // (last: the speaker reads the rest once it sees this)
+    if (!atomic_load(&s_note_due)) {    // GPT knows what Puffs just said, so the next turn follows on
+        int k = snprintf(s_note_out, sizeof(s_note_out), "{\"type\":\"session.thinking.append\",\"event_id\":\"said_again\","
+                         "\"delegation_id\":null,\"content\":\"Their last words did not come through to you, so you just asked "
+                         "them to say it again. Don't apologise again; answer what they say next.\"}");
+        if (k > 0 && k < (int)sizeof(s_note_out)) atomic_store(&s_note_due, true);
+    }
+    (void)words;
+    return true;
+}
+bool live_again_playing(void) { return atomic_load(&s_again_n) > 0; }
+void live_again_stop(void) { atomic_store(&s_again_n, 0); }
+void live_draw_landed(const char *subject, bool ok)   // draw.c, as its picture lands (or it fails for good): in a call, GPT knows
+{
+    if (!atomic_load(&s_busy) || atomic_load(&s_note_due)) return;
+    if (draw_landed_note(s_note_out, sizeof(s_note_out), subject, ok)) atomic_store(&s_note_due, true);
+}
 bool live_solo(void) { return atomic_load(&s_solo); }
 
 void live_why(char *out, size_t n)
@@ -862,6 +1004,7 @@ bool live_puffs_level(float *db)
 }
 
 char *live_card(void) { return atomic_exchange(&s_card, NULL); }
+char *live_saved(void) { return atomic_exchange(&s_saved, NULL); }
 void live_show_card(const char *json)
 {
     if (atomic_load(&s_draw_ask)) return;   // "draw me a picture of the weather": the drawing alone, no card
@@ -905,6 +1048,13 @@ bool live_hush(void)
 }
 
 void live_note_cut_in(void) { atomic_fetch_add(&s_cut_ins, 1); }
+
+void live_word_counts(unsigned *you, unsigned *puffs, unsigned *dropped)
+{
+    portENTER_CRITICAL(&s_mux);
+    *you = s_you_turns; *puffs = s_puffs_turns; *dropped = s_piece_drop;
+    portEXIT_CRITICAL(&s_mux);
+}
 
 bool live_next(char *out, size_t n, bool *you)
 {

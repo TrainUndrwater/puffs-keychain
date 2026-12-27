@@ -51,7 +51,7 @@ class Compiled(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         so = pathlib.Path(cls.tmp.name) / "t.so"
         subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-Wall", "-Wextra", "-Werror", "-o", str(so),
-                        *(str(FW / f) for f in ("forecast_logic.c", "live_tools_logic.c", "music_logic.c")), "-lm"], check=True)
+                        *(str(FW / f) for f in ("forecast_logic.c", "live_tools_logic.c", "vnotes_logic.c", "music_logic.c")), "-lm"], check=True)
         cls.c = ctypes.CDLL(str(so))
         for f in ("wx_place_set", "wx_place_read", "wx_place_line", "wx_town_pick", "wx_build", "lt_output"):
             getattr(cls.c, f).restype = ctypes.c_bool
@@ -182,7 +182,7 @@ class Hooks(unittest.TestCase):
         lv = read("live.c")
         self.assertIn("if (on_puffs() && type && what", body(lv, "static void on_tool(cJSON *j)"))
         run = body(lv, "static void run_solo(const char *offer, int64_t began)")
-        self.assertIn("{ DRAW_TOOL_JSON, LT_WEATHER_JSON, LT_MUSIC_JSON, LT_SHOW_TEXT_JSON, LT_SHOW_PLACE_JSON }", body(lv, "static bool puffs_tools(cJSON *rs, const char *hint)"))
+        self.assertIn("{ DRAW_TOOL_JSON, LT_WEATHER_JSON, LT_MUSIC_JSON, LT_SHOW_TEXT_JSON, LT_SHOW_PLACE_JSON,", body(lv, "static bool puffs_tools(cJSON *rs, const char *hint)"))
         self.assertLess(run.index("puffs_tools("), run.index("body = cJSON_PrintUnformatted(req);"))
         solo = body(lv, "static void carry_on(const char *sid, const char *key, int64_t began, int64_t talk_at, int most_ms, bool carry, const char *end)")   # run_solo's loop, shared with a carried call
         # busy is read before the result is taken, so GPT is never told to carry on with one still behind

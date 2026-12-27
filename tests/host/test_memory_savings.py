@@ -54,7 +54,7 @@ class CameraJpegReuse(unittest.TestCase):
     def test_idle_release(self):
         c = (FW / "camplay.c").read_text()
         r = body(c, "static void idle_release(void)")
-        for s in ("jpeg_dec_close(s_dec); s_dec = NULL;", "heap_caps_free(s_jpg); s_jpg = NULL;", "heap_caps_free(s_blk); s_blk = NULL; s_blk_len = 0;"):
+        for s in ("jpeg_dec_close(s_dec); s_dec = NULL;", "bigbuf_put(s_jpg); s_jpg = NULL;", "bigbuf_put(s_blk); s_blk = NULL; s_blk_len = 0;"):
             self.assertIn(s, r)
         f = body(c, "void camplay_fetch(void)")
         self.assertIn("idle_release();", f[:60])   # the worker, which owns them
