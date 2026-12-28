@@ -280,17 +280,19 @@ def suite(k: Keychain, quick: bool = False) -> dict:
     if k.cmd("musicpage 0"):
         time.sleep(1.0)
         m("music/now-idle", "wait", 2000)
-        for p, nm in ((1, "controls"), (2, "speakers"), (3, "recent"), (0, "now")):
+        for p, nm in ((1, "controls"), (2, "recent"), (0, "now")):   # Speakers is the room chip's sheet (27 Dec)
             m(f"music/page-to-{nm}", f"musicpage {p}", 1500, settle=1.0)
         m("music/swipe-left", "fpsswipe left")      # Now playing -> Controls, finger-dragged
         m("music/swipe-right", "fpsswipe right")    # and back
         awake()
-        show("musicpage 3", 2.5)
+        show("musicpage 2", 2.5)
         m("music/recent-up", "fpsswipe up")
         m("music/recent-down", "fpsswipe down")
-        show("musicpage 2", 1.5)
+        show("musicpage 0", 1.5)
+        m("music/speakers-open", "musicsheet 1", 1500, settle=1.0)
         m("music/speakers-up", "fpsswipe up")
         m("music/speakers-down", "fpsswipe down")
+        show("musicsheet 0", 1.0)
         show("music", 2.0)                          # (a swipe at a list's end may have slid Music away)
         show("musicpage 1", 1.5)
         m("music/vol-open", "musicvol 1", 1500, settle=1.0)

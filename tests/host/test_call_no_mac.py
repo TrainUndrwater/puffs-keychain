@@ -168,7 +168,7 @@ class Hooks(unittest.TestCase):
         self.assertIn("if (s_online && mac_gone(wifi_gone, now - wifi_since, live_busy())) {", ms)   # a Wi-Fi blip too
         self.assertEqual(ms.count("s_online = false;"), 2)   # only those two ways
         lc = read("live_chat.c")
-        self.assertIn("if (!s_solo_said && live_solo() && !live_hung())", lc)   # the grey line is for calls begun without the Mac
+        self.assertIn("if (!s_solo_said && live_solo() && !live_hung() && !home_hold())", lc)   # the grey line is for calls begun without the Mac
         self.assertIn("bool live_solo(void) { return atomic_load(&s_solo); }", self.lv)
 
 

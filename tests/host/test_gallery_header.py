@@ -23,6 +23,7 @@ typedef void *SemaphoreHandle_t;
 static SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (void *)1; }
 static SemaphoreHandle_t s_mu; static lv_obj_t *s_panel, *s_grid, *s_empty;
 static void grid_scroll_cb(lv_event_t *e) {}
+static void ui_meas_scroll(lv_obj_t *o, const char *n) {}   // the tear meter (27 Dec): not measured here
 ''', H.func(GAL, "void gallery_build(lv_obj_t *panel)"), H.func(DRAG, "void ui_sheet_grabber(lv_obj_t *sheet, int y)"), '''
 static uint8_t fb[466 * 466 * 2];
 static void flush(lv_display_t *d, const lv_area_t *a, uint8_t *p) { lv_display_flush_ready(d); }

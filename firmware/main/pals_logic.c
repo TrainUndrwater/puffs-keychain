@@ -113,3 +113,20 @@ bool pal_head_bake(const uint16_t *px, int w, int h, uint8_t *bg, int T, uint8_t
     }
     return true;
 }
+
+int pal_fallback_pick(const char *const *names, int n)
+{
+    int best = -1;
+    for (int i = 0; i < n; i++) {
+        const char *d = names[i];
+        if (!d || !d[0] || d[0] == '.' || strchr(d, '.')) continue;
+        if (!strcmp(d, PAL_FALLBACK)) return i;
+        if (best < 0 || strcmp(d, names[best]) < 0) best = i;
+    }
+    return best;
+}
+
+bool pals_res_claim(bool have, int owner, bool busy, int dist, bool light)
+{
+    return have && owner < 0 && !busy && dist == 0 && !light;
+}

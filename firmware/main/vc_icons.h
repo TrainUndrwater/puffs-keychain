@@ -3,5 +3,6 @@
 #pragma once
 #include "lvgl.h"
 
-extern const lv_image_dsc_t vc_icon_mic;       // 36 x 36: the mic on Messages' frosted button
+extern const lv_image_dsc_t vc_icon_mic;       // 46 x 46: the mic on the glass buttons (home, Messages)
+extern const lv_image_dsc_t vc_icon_note;      // 46 x 46: the note on home's Sonos glass button
 extern const lv_image_dsc_t vc_icon_arrow;     // 30 x 30: the send arrow

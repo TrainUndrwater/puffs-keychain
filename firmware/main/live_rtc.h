@@ -19,4 +19,5 @@ const char *live_rtc_offer(int wait_ms);            // our SDP, valid until clos
 bool live_rtc_answer(const char *sdp);              // OpenAI's, from the Mac
 void live_rtc_mic(const int16_t *mono, size_t n);   // on the capture task: queues it and returns at once
 bool live_rtc_send(const char *json);               // one event to OpenAI on "oai-events"; false: not open (or full)
-void live_rtc_close(void);                          // everything it took goes back; no events after this returns
+void live_rtc_close(void);
+int64_t live_rtc_rx_ms(void);                      // ms since boot of the last sound or event from OpenAI (0: none)                          // everything it took goes back; no events after this returns

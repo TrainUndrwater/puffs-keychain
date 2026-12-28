@@ -39,7 +39,7 @@ class ChatLines(unittest.TestCase):
                 texts.append((name, c_string(m.group(1))))
             for m in re.finditer(r'"%sCall ended (.) %d:%02d"', s):
                 texts.append((name, m.group(1)))
-        self.assertGreaterEqual(len(texts), 5)
+        self.assertGreaterEqual(len(texts), 4)   # (27 Dec: the "not saved" line went)
         for where, t in texts:
             for ch in t:
                 self.assertTrue(ch in "\n" or any(a <= ord(ch) <= b for a, b in ranges),

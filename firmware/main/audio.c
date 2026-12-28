@@ -16,13 +16,19 @@
 #include "freertos/task.h"
 #include "freertos/queue.h"
 #include "freertos/message_buffer.h"
+#include "freertos/semphr.h"
 #include "esp_heap_caps.h"
 #include "use_log.h"
+#include "note_buf_logic.h"
+#include "mem_rescue.h"
+#include "bigbuf.h"
 #include "iram_logic.h"
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_codec_dev.h"
+#include "driver/i2s_common.h"   // the speaker queue's empty buffers, counted per chime (27 Dec)
+#include "chime_gap_logic.h"
 #include "driver/gpio.h"
 #include "bsp/esp-bsp.h"
 #include "app.h"
@@ -59,7 +65,7 @@ static const char *TAG = "audio";
 #define FRAME_SAMPLES   (SAMPLE_RATE * FRAME_MS / 1000)
 #define IN_CHANNELS     2          // ES7210 delivers MIC1 / MIC2 as L / R
 #define PREROLL_SAMPLES (SAMPLE_RATE * CONFIG_PUFFS_PREROLL_MS / 1000)
-#define STREAM_BYTES    (256 * 1024)   // ~8 s of slack for slow SD writes
+// The stream buffer: 256 KB (~8 s of slack for slow SD writes) down to 64 KB (~2 s), taken per recording (note_buf_logic.h)
 #define FILE_BUF_BYTES  (8 * 1024)    // stdio buffer: fewer, bigger SD writes (8 KB: internal RAM is for Wi-Fi)
 #define MIN_FREE_AMBIENT (64ULL << 20)
 #define MIN_FREE_NOTE    (8ULL << 20)
@@ -94,7 +100,17 @@ typedef struct {
 #define MSG_MAX_PAYLOAD 4096
 
 static esp_codec_dev_handle_t s_mic, s_spk;
-static MessageBufferHandle_t s_mb;
+// Taken by the capture task when a recording opens (under s_mb_lock), given back by the writer once a file is closed
+// and nothing more is coming (27 Dec: 256 KB of PSRAM held from boot, idle but for a voice note). s_mb_claimed: a
+// recording is using it (set under the lock at the open, cleared just before its CLOSE goes in), so the writer never
+// frees it under a sender; the writer looks only after a CLOSE, and then only takes the lock (alloc-only hold).
+static _Atomic(MessageBufferHandle_t) s_mb;
+static atomic_bool s_mb_claimed;
+static atomic_uint s_mb_kb;
+static atomic_int  s_close_owed = SESS_NONE;   // a CLOSE that found no room (card stalled): sent as soon as it fits
+static atomic_uint s_rec_dropped;              // bytes of this recording the full buffer turned away
+static SemaphoreHandle_t s_mb_lock, s_mb_ready;
+static StaticSemaphore_t s_mb_lock_mem, s_mb_ready_mem;
 
 static int16_t *s_preroll;       // ring buffer, PSRAM
 static size_t s_preroll_pos;
@@ -150,6 +166,15 @@ static volatile bool s_amp_on = true;
 static volatile int64_t s_spk_used_us;
 static portMUX_TYPE s_amp_mux = portMUX_INITIALIZER_UNLOCKED;
 bool audio_amp_on(void) { return s_amp_on; }
+// When it was last powered (ms since boot, one 32-bit word: read without a lock). Slow buzzes log it (26 Dec:
+// taps of 400-610 ms with I2C failures, the amplifier waking suspected)
+static volatile uint32_t s_amp_on_ms;
+static inline void amp_on_mark(void) { s_amp_on_ms = (uint32_t)(esp_timer_get_time() / 1000); }
+int audio_amp_on_ms_ago(void)
+{
+    if (!s_amp_on) return -1;
+    return (int)((uint32_t)(esp_timer_get_time() / 1000) - s_amp_on_ms);
+}
 // The speaker's codec (ES8311) stays on with the amplifier off, playing silence. The green dot's naps close it
 // (audio_rest, 21 Dec: 6 %/h overnight with the chip asleep 97% of the time); the next sound, or the mics opening
 // (they share its clock), brings it back first, muted and at the volume it had.
@@ -168,6 +193,7 @@ static bool codec_wake(void)   // true if it was off
             s_codec_on = woke = true;
             portENTER_CRITICAL(&s_amp_mux);
             s_amp_on = true;   // the codec's open powers the amplifier too: it goes off again after 5 s of quiet
+            amp_on_mark();
             s_spk_used_us = esp_timer_get_time();
             portEXIT_CRITICAL(&s_amp_mux);
             ESP_LOGI(TAG, "speaker codec: on in %d ms", (int)((esp_timer_get_time() - t0) / 1000));
@@ -189,6 +215,7 @@ static void spk_mute(bool mute)
     if (!mute && !s_amp_on) {
         gpio_set_level(AMP_IO, 1);
         s_amp_on = woke = true;
+        amp_on_mark();
     }
     portEXIT_CRITICAL(&s_amp_mux);
     if (woke) vTaskDelay(pdMS_TO_TICKS(AMP_SETTLE_MS));   // powered up quiet, then the sound
@@ -950,8 +977,33 @@ int audio_click_lead_ms(void) { return click_warm() ? CLICK_WARM_LEAD_MS : CLICK
 static void chime_silence(int ms);
 // A chime to the speaker: the same samples on both channels, as they were stored before,
 // a piece at a time (each write waits for room in the I2S queue, as the one long write did).
-#define CHIME_PIECE 512
-static EXT_RAM_BSS_ATTR int16_t s_chime_st[CHIME_PIECE * 2];   // PSRAM: only copied from
+// The piece is copied out through internal RAM (27 Dec 16:59: the start chime choppy just after a restart, PSRAM busy
+// with the face's card reads and a call starting): 1 KB of internal RAM, was 2 KB of PSRAM
+#define CHIME_PIECE 256
+static int16_t s_chime_st[CHIME_PIECE * 2];
+
+// The speaker queue's empty buffers (chime_gap_logic.h): counted in the I2S ISR, taken before each piece of a chime.
+// The callback is hooked as the speaker's channel is first enabled (a link wrap: the board package makes the channel
+// and enables it at once, and a callback can only be set before)
+static _Atomic uint32_t s_ovf_run, s_ovf_buf_bytes;
+static bool IRAM_ATTR tx_ovf_cb(i2s_chan_handle_t h, i2s_event_data_t *e, void *ctx)
+{
+    (void)h; (void)ctx;
+    atomic_fetch_add(&s_ovf_run, 1);
+    if (e) atomic_store(&s_ovf_buf_bytes, (uint32_t)e->size);
+    return false;
+}
+esp_err_t __real_i2s_channel_enable(i2s_chan_handle_t h);
+esp_err_t __wrap_i2s_channel_enable(i2s_chan_handle_t h)
+{
+    static bool hooked;
+    i2s_chan_info_t info;
+    if (!hooked && h && i2s_channel_get_info(h, &info) == ESP_OK && info.dir == I2S_DIR_TX) {
+        i2s_event_callbacks_t cbs = { .on_send_q_ovf = tx_ovf_cb };
+        hooked = i2s_channel_register_event_callback(h, &cbs, NULL) == ESP_OK;
+    }
+    return __real_i2s_channel_enable(h);
+}
 static void chime_play(const int16_t *m, int n)
 {
     while (n > 0) {
@@ -961,6 +1013,28 @@ static void chime_play(const int16_t *m, int n)
         m += k;
         n -= k;
     }
+}
+// A start or end chime: its gaps counted (one battery.log line), and its cushion (the first CHIME_CUSHION_MS, or all of
+// a shorter one) told to audio_chime_cushion, which a call waits for before it goes on
+#define CHIME_CUSHION_MS 60
+static volatile int64_t s_cushion_at;   // ms: the playing chime's cushion is in the speaker's queue
+static void chime_play_counted(const int16_t *m, int n)
+{
+    chime_gap_t g = { 0 };
+    int cushion = chime_cushion_samples(n, SAMPLE_RATE, CHIME_CUSHION_MS), done = 0;
+    bool told = false;
+    while (n > 0) {
+        int k = n > CHIME_PIECE ? CHIME_PIECE : n;
+        audio_mono_to_stereo(m, s_chime_st, k);
+        chime_gap_piece(&g, atomic_exchange(&s_ovf_run, 0));
+        esp_codec_dev_write(s_spk, s_chime_st, k * 2 * sizeof(int16_t));
+        m += k;
+        n -= k;
+        done += k;
+        if (!told && done >= cushion) { told = true; s_cushion_at = esp_timer_get_time() / 1000; }
+    }
+    use_log("chime: %d pieces, gaps %d, worst %d ms", g.pieces, g.gaps,
+            chime_gap_worst_ms(&g, atomic_load(&s_ovf_buf_bytes), SAMPLE_RATE));
 }
 // a tick at Click volume: its samples scaled as they're copied out (the clack is stored at full size)
 static void chime_play_gain(const int16_t *m, int n, float g)
@@ -1097,7 +1171,7 @@ static void chime_task(void *arg)
             s_chime_play_at = esp_timer_get_time() / 1000;
         }
         if (IS_TICK(v)) chime_play_gain(buf, n, audio_click_gain(audio_click_volume()));
-        else chime_play(buf, n);
+        else chime_play_counted(buf, n);
         if (IS_TICK(v)) chime_silence(20);   // end on zeros: an awake amplifier holds the last samples
         if (!s_spk_held && !click_warm()) spk_mute(true);   // never cut the voice off
         if (!IS_TICK(v) && !uxQueueMessagesWaiting(s_chime_q)) {   // played out of the speaker
@@ -1128,6 +1202,13 @@ static void chime(bool rising, bool loud)
     s_chime_quiet_at = esp_timer_get_time() / 1000 + audio_chime_settle_ms();
 }
 void audio_chime(bool rising) { chime(rising, false); }
+// The chime just asked for has its cushion in the speaker's queue (or none is coming): ms waited, at most max_ms
+int audio_chime_cushion(int max_ms)
+{
+    int64_t t0 = esp_timer_get_time() / 1000, asked = s_chime_asked_at;
+    while (s_chime_pending && s_cushion_at < asked && esp_timer_get_time() / 1000 - t0 < max_ms) vTaskDelay(pdMS_TO_TICKS(5));
+    return (int)(esp_timer_get_time() / 1000 - t0);
+}
 // Never in Silent, never over the voice or a chime still ringing: then the buzz goes alone
 bool audio_click(void) { return audio_click_at(false); }
 bool audio_click_at(bool tap)
@@ -1213,10 +1294,12 @@ static EXT_RAM_BSS_ATTR uint8_t s_txbuf[sizeof(msg_hdr_t) + MSG_MAX_PAYLOAD];   
 
 static bool send_msg(msg_type_t type, rec_kind_t kind, const void *data, size_t len, TickType_t wait)
 {
+    MessageBufferHandle_t mb = atomic_load(&s_mb);   // set while a recording is claimed (and a CLOSE owed): never freed under us
+    if (!mb) return false;
     msg_hdr_t h = { .type = type, .kind = kind, .len = len };
     memcpy(s_txbuf, &h, sizeof(h));
     if (len) memcpy(s_txbuf + sizeof(h), data, len);
-    return xMessageBufferSend(s_mb, s_txbuf, sizeof(h) + len, wait) > 0;
+    return xMessageBufferSend(mb, s_txbuf, sizeof(h) + len, wait) > 0;
 }
 
 static void send_audio(const int16_t *s, size_t n)
@@ -1229,35 +1312,87 @@ static void send_audio(const int16_t *s, size_t n)
         if (!send_msg(MSG_AUDIO, 0, p, len, 0)) {
             atomic_fetch_add(&s_dropped, len);
             atomic_fetch_add(&s_note_lost, len);
+            atomic_fetch_add(&s_rec_dropped, len);
         }
         p += len;
         bytes -= len;
     }
 }
 
+// The stream buffer for a recording (note_buf_logic.h): only sizes that fit are asked for (a failed ask trips mem_rescue)
+static size_t nb_largest(void *ctx) { (void)ctx; return heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM); }
+static void *nb_take(void *ctx, size_t bytes) { (void)ctx; return xMessageBufferCreateWithCaps(bytes, MALLOC_CAP_SPIRAM); }
+static void nb_rescue(void *ctx) { (void)ctx; mem_rescue_give(); bigbuf_trim_all(); }
+
+// A CLOSE that found no room (the card stalled past the buffer): tried again, without waiting, until it goes in
+static void close_owed_send(TickType_t wait)
+{
+    int k = atomic_load(&s_close_owed);
+    if (k != SESS_NONE && send_msg(MSG_CLOSE, (rec_kind_t)k, NULL, 0, wait)) {
+        atomic_store(&s_close_owed, SESS_NONE);
+        use_log("note: late close went in");
+    }
+}
+
 static int64_t s_ambient_retry_at_us;
+
+static void session_refused(rec_kind_t kind)
+{
+    if (kind == REC_AMBIENT) {
+        // don't retry (and complain) on every word; try again in a minute
+        s_ambient_retry_at_us = esp_timer_get_time() + 60LL * 1000000;
+    }
+    if (kind == REC_NOTE && s_note_done) {   // never started: told and logged like any other
+        static EXT_RAM_BSS_ATTR vn_rec_t none;
+        none = (vn_rec_t){ .id = "none", .chat = atomic_load(&s_note_chat), .end = VN_END_CARD, .peak_db = -90 };
+        s_note_done(&none);
+    }
+    app_post(EV_REC_FAILED, kind);
+}
 
 static void session_open(rec_kind_t kind, bool with_preroll)
 {
     uint64_t need = (kind == REC_NOTE) ? MIN_FREE_NOTE : MIN_FREE_AMBIENT;
     if (!storage_ready() || storage_free_bytes() < need) {
-        if (kind == REC_AMBIENT) {
-            // don't retry (and complain) on every word; try again in a minute
-            s_ambient_retry_at_us = esp_timer_get_time() + 60LL * 1000000;
-        }
         storage_event("recording: not started (card %s, %llu MB free)", storage_ready() ? "mounted" : "missing",
                       (unsigned long long)(storage_free_bytes() >> 20));
-        if (kind == REC_NOTE && s_note_done) {   // never started: told and logged like any other
-            static EXT_RAM_BSS_ATTR vn_rec_t none;
-            none = (vn_rec_t){ .id = "none", .chat = atomic_load(&s_note_chat), .end = VN_END_CARD, .peak_db = -90 };
-            s_note_done(&none);
-        }
-        app_post(EV_REC_FAILED, kind);
+        session_refused(kind);
         return;
     }
+    // the last file's CLOSE first, if it's still owed (it must reach the writer before this OPEN)
+    close_owed_send(pdMS_TO_TICKS(2000));
+    if (atomic_load(&s_close_owed) != SESS_NONE) {
+        use_log("note: not started, the card has held the last file's close for 2 s");
+        session_refused(kind);
+        return;
+    }
+    // The buffer: kept from a file still being written, else taken now (the writer frees it only after a CLOSE, under
+    // the lock, when no recording has claimed it; the claim is made under the same lock, so it can't go between)
+    size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    bool fresh = false, rescued = false;
+    unsigned kb = 0;
+    xSemaphoreTake(s_mb_lock, portMAX_DELAY);
+    if (!atomic_load(&s_mb)) {
+        note_buf_ops_t ops = { nb_largest, nb_take, kind == REC_NOTE ? nb_rescue : NULL, NULL };   // ambient: no rescue
+        MessageBufferHandle_t mb = note_buf_take(&ops, &kb, &rescued);
+        if (mb) { atomic_store(&s_mb_kb, kb); atomic_store(&s_mb, mb); fresh = true; }
+    }
+    bool have = atomic_load(&s_mb) != NULL;
+    if (have) atomic_store(&s_mb_claimed, true);
+    xSemaphoreGive(s_mb_lock);
+    if (!have) {
+        use_log("note: no stream buffer, not started (PSRAM largest %u KB, after the rescue %u KB)", (unsigned)(largest / 1024),
+                (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+        session_refused(kind);
+        return;
+    }
+    if (fresh) xSemaphoreGive(s_mb_ready);   // the writer waits for a buffer to read
+    use_log("note: stream buffer %u KB (largest %u KB)%s%s", atomic_load(&s_mb_kb), (unsigned)(largest / 1024),
+            fresh ? "" : ", kept from the last file", rescued ? ", after the rescue" : "");
     atomic_store(&s_note_lost, 0);
+    atomic_store(&s_rec_dropped, 0);
     // Control messages must not be lost; wait for room if needed.
-    send_msg(MSG_OPEN, kind, NULL, 0, pdMS_TO_TICKS(2000));
+    if (!send_msg(MSG_OPEN, kind, NULL, 0, pdMS_TO_TICKS(2000))) use_log("note: open waited 2 s for room (card stalled)");
     atomic_store(&s_session, kind);
     atomic_store(&s_session_ms, 0);
     if (with_preroll && s_preroll_fill) {
@@ -1277,8 +1412,19 @@ static void session_open(rec_kind_t kind, bool with_preroll)
 
 static void session_close(void)
 {
-    if (atomic_load(&s_session) == SESS_NONE) return;
-    send_msg(MSG_CLOSE, atomic_load(&s_session), NULL, 0, pdMS_TO_TICKS(2000));
+    int kind = atomic_load(&s_session);
+    if (kind == SESS_NONE) return;
+    unsigned dropped = atomic_load(&s_rec_dropped);
+    if (dropped)
+        use_log("note: dropped %u B (%u ms), the %u KB stream buffer was full", dropped,
+                (unsigned)((uint64_t)dropped * 1000 / (2 * SAMPLE_RATE)), atomic_load(&s_mb_kb));
+    // the claim goes before the CLOSE: the writer looks only after a CLOSE, so it can't free the buffer before this one
+    // is in, and when it has this one, nothing more is coming from this recording
+    atomic_store(&s_mb_claimed, false);
+    if (!send_msg(MSG_CLOSE, (rec_kind_t)kind, NULL, 0, pdMS_TO_TICKS(2000))) {
+        atomic_store(&s_close_owed, kind);   // the buffer stays (the writer can't free it without this CLOSE)
+        use_log("note: close waited 2 s for room (card stalled), sent when it fits");
+    }
     atomic_store(&s_session, SESS_NONE);
 }
 
@@ -1309,6 +1455,7 @@ static void capture_task(void *arg)
     int64_t diag_at = esp_timer_get_time() + 5000000;
     s_capture_th = xTaskGetCurrentTaskHandle();
     for (;;) {
+        close_owed_send(0);   // a stalled card's owed CLOSE, as soon as there's room (no-op almost always)
         // Nothing listening: the ES7210 off, nothing read (battery, 17 Dec 10:36 PM). It opens
         // again for an ask, a note, a follow-up window, the voice playing, or a hold.
         bool want = atomic_load(&s_ptt_on) || atomic_load(&s_session) != SESS_NONE ||
@@ -1544,6 +1691,25 @@ static void filebuf_give(char **b)
 }
 unsigned audio_filebuf_internal(void) { return atomic_load(&s_filebuf_in); }
 
+// After a CLOSE: the stream buffer goes back if nothing is coming (no recording claimed or on, nothing queued, no CLOSE
+// owed). The capture task sets the session to none just after its CLOSE goes in: a short wait for that, not a miss.
+static void stream_buf_give_back(void)
+{
+    for (int i = 0; i < 20 && atomic_load(&s_session) != SESS_NONE && !atomic_load(&s_mb_claimed); i++)
+        vTaskDelay(pdMS_TO_TICKS(5));
+    xSemaphoreTake(s_mb_lock, portMAX_DELAY);   // the capture side holds it only to take a buffer and claim it
+    MessageBufferHandle_t mb = atomic_load(&s_mb);
+    bool idle = mb && !atomic_load(&s_mb_claimed) && atomic_load(&s_session) == SESS_NONE &&
+                atomic_load(&s_close_owed) == SESS_NONE && xMessageBufferIsEmpty(mb) == pdTRUE;
+    if (idle) {
+        atomic_store(&s_mb, NULL);
+        vMessageBufferDeleteWithCaps(mb);
+    }
+    xSemaphoreGive(s_mb_lock);
+    if (idle) ESP_LOGI(TAG, "stream buffer given back (%u KB); PSRAM largest %u KB", atomic_load(&s_mb_kb),
+                       (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+}
+
 static void writer_task(void *arg)
 {
     uint8_t *rx = heap_caps_malloc(sizeof(msg_hdr_t) + MSG_MAX_PAYLOAD, MALLOC_CAP_SPIRAM);
@@ -1560,7 +1726,10 @@ static void writer_task(void *arg)
     int64_t began = 0;
 
     for (;;) {
-        size_t n = xMessageBufferReceive(s_mb, rx, sizeof(msg_hdr_t) + MSG_MAX_PAYLOAD, portMAX_DELAY);
+        // only this task frees the buffer, so the one it waits on can't go away under it
+        MessageBufferHandle_t mb = atomic_load(&s_mb);
+        if (!mb) { xSemaphoreTake(s_mb_ready, portMAX_DELAY); continue; }   // none until a recording opens
+        size_t n = xMessageBufferReceive(mb, rx, sizeof(msg_hdr_t) + MSG_MAX_PAYLOAD, portMAX_DELAY);
         if (n < sizeof(msg_hdr_t)) continue;
         msg_hdr_t h;
         memcpy(&h, rx, sizeof(h));
@@ -1655,6 +1824,7 @@ static void writer_task(void *arg)
                 if (s_note_done) s_note_done(&rec);
             }
             app_post(failed ? EV_REC_FAILED : EV_REC_SAVED, h.kind);
+            stream_buf_give_back();   // the file is closed: the buffer goes back unless the next one has it
             break;
         }
     }
@@ -1666,8 +1836,9 @@ esp_err_t audio_start(void)
         s_preroll = heap_caps_calloc(PREROLL_SAMPLES, sizeof(int16_t), MALLOC_CAP_SPIRAM);
         if (!s_preroll) return ESP_ERR_NO_MEM;
     }
-    s_mb = xMessageBufferCreateWithCaps(STREAM_BYTES, MALLOC_CAP_SPIRAM);
-    if (!s_mb) return ESP_ERR_NO_MEM;
+    // the stream buffer is taken per recording (session_open), not here: 256 KB of PSRAM free while nothing records
+    s_mb_lock = xSemaphoreCreateMutexStatic(&s_mb_lock_mem);
+    s_mb_ready = xSemaphoreCreateBinaryStatic(&s_mb_ready_mem);
     // 6 KB for the echo canceller, in PSRAM: the capture task never writes flash (16 Dec: 4 KB of internal RAM back)
     xTaskCreatePinnedToCoreWithCaps(capture_task, "capture", 6144, NULL, 10, NULL, 1, MALLOC_CAP_SPIRAM);
     xTaskCreatePinnedToCoreWithCaps(writer_task, "writer", 4096, NULL, 6, NULL, 0, MALLOC_CAP_SPIRAM);

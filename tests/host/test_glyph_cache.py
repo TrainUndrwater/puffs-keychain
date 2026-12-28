@@ -31,7 +31,7 @@ int main(void)
         memset(p, (int)(f * 31 + g), n);
         kept++;
     }
-    if (kept != c.count || kept > GC_SLOTS * 3 / 4 || kept < 600) return 4;
+    if (kept != c.count || kept > GC_SLOTS * 3 / 4 || kept < (GC_CHUNKS >= 8 ? 600 : 400)) return 4;   // (128 KB since 27 Dec: ~490)
     int found = 0;
     for (int f = 0; f < 4; f++) for (uint32_t g = 1; g <= 300; g++) {
         uint8_t *p = gc_find(&c, &fonts[f], g);

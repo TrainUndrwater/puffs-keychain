@@ -33,3 +33,11 @@ void ui_status_alerts(int n, void (*open)(void));
 // A drawing on its way (owner, 22 Dec 8:29 AM): the pill says "Drawing" with the purple pencil badge and three dots in
 // place of the alerts, then goes back to them
 void ui_status_drawing(bool on);
+// An install coming in over Wi-Fi (28 Dec, ota.c pull_task): "Updating" as "Drawing" has it (its badge, three dots; no
+// sound, no buzz), then the alerts again. Any task
+void ui_status_updating(bool on);
+// Music asked for in a call, outside it (27 Dec: closing Messages seemed to cancel it, and nothing showed it
+// didn't): "Starting music in Den…", then "Playing in Den" or a plain error, in place of the alerts as "Drawing" is.
+// text NULL or "": gone. tap: while set, a tap on the pill calls it (LVGL's task: only set a flag there); NULL: not
+// pressable, as always (19 Dec 1:10 PM)
+void ui_status_music(const char *text, void (*tap)(void));

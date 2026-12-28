@@ -105,5 +105,46 @@ class DotCheck(unittest.TestCase):
         self.assertEqual(len(re.findall(r"#define CAM_CHECK_MS ", m)), 1)      # how often: one number
 
 
+NEW_MAIN = r'''
+int main(int c, char **v)
+{
+    waiting = ""; picture_on = atoi(v[1]); gone = atoi(v[2]);
+    char buf[64];
+    camnew_job("cabc12", buf, sizeof(buf));
+    printf("%d jobs, %d ms, %s", jobs, waited, said);
+}
+'''
+
+
+class CheckInAlert(unittest.TestCase):
+    """26 Dec: an alert heard on the check-in (the Mac's poke: no route to the keychain) asked once, before the still
+    was ready (~6 s after the words), and never again: 3 of 5 stayed the card, "no picture in 30 s"."""
+    @classmethod
+    def setUpClass(cls):
+        d = pathlib.Path(tempfile.mkdtemp())
+        seen = cut("static char s_cam_got[8][24];", "static bool camera_job(")
+        ask = cut("#define CAM_CHECK_TRIES", "// counted when a check is over")
+        (d / "t.c").write_text(HEAD + seen + JOB + ask + NEW_MAIN)
+        subprocess.run(["cc", "-w", "-o", str(d / "t"), str(d / "t.c")], check=True)
+        cls.exe = str(d / "t")
+
+    def go(self, picture=1, gone=0):
+        return subprocess.run([self.exe, str(picture), str(gone)], capture_output=True, text=True, check=True).stdout
+
+    def test_asks_again_until_the_still_is_in(self):
+        out = self.go(picture=4)                       # the still on the Mac by the 4th ask
+        self.assertIn("4 jobs, 6000 ms, camera new cabc12: picture in after 4 tries", out)
+
+    def test_first_try_in_is_quiet_and_gives_up_inside_the_wait(self):
+        self.assertEqual(self.go(picture=1), "1 jobs, 0 ms, ")
+        out = self.go(picture=0)
+        self.assertIn("no picture after", out)
+        wait = int(re.search(r"#define CAM_STILL_WAIT_MS (\d+)", (FW / "cam_alert_logic.h").read_text())[1])
+        self.assertLess(int(re.search(r"(\d+) ms", out)[1]), wait - 10000)   # each ask takes time too
+        self.assertIn("1 jobs, 0 ms, ", self.go(gone=1))                        # taken back: once
+        self.assertIn("case J_CAMNEW:", W)
+        self.assertIn("camnew_job(j.id, buf, WBUF);", W[W.index("case J_CAMNEW:"):][:220])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -249,13 +249,40 @@ class Request(unittest.TestCase):
         self.assertEqual(sorted(tool["parameters"]["required"]), ["animated", "subject"])   # strict: every property required
 
 
+class ShownAtFrameZero(unittest.TestCase):
+    """24 Dec (after-christmas, drawing speed): the fox's nine frames took 84 s on 23 Dec before anything showed. Frame
+    0 on the card: the drawing is shown at once, as its still; the rest are made behind it (the player showing it lets
+    the face's frames go, so the converting has core 1), and it moves once they're all there."""
+    def test_first_hook(self):
+        a = read("draw_anim.c")
+        e = a[a.index("static bool end(void *cv, int frame)"):]
+        e = e[:e.index("\n}\n")]
+        self.assertLess(e.index("c->r->frames = frame + 1;"), e.index("c->first(c->arg);"))   # after it's on the card
+        self.assertIn("if (frame == 0) {", e)
+        self.assertIn("out->ms = (int)((esp_timer_get_time() - t0) / 1000) - out->first_cb_ms;", a)
+
+    def test_yields_every_20_ms_not_every_block(self):
+        a = read("draw_anim.c")
+        self.assertIn("#define YIELD_EVERY_US 20000", a)
+        self.assertIn("if (t2 - c->last_yield >= YIELD_EVERY_US) {", a)
+
+    def test_shown_then_moves(self):
+        d = read("draw.c")
+        self.assertIn("static void anim_first(void *arg) { reveal_now((uint32_t)(uintptr_t)arg); }", d)
+        self.assertIn("if (anim && s_first_r != -2) r = s_first_r;   // shown already, at its frame 0", d)
+        self.assertIn("cam_alert_anim_late(id, clip);", d)
+        self.assertIn("frame 0 shown at %d ms", d)
+        c = read("cam_alert.c")
+        self.assertIn("bool late = s_late_for[0] && !strcmp(s_late_for, s_id) && s_still_only && !s_clip_id[0];", c)
+        self.assertIn("if (late && !camplay_playing(s_img)) { s_clip_wait = true;", c)
+
 class Hooks(unittest.TestCase):
     def test_draw_task_makes_frames_and_falls_back(self):
         d = read("draw.c")
         self.assertIn("draw_body_anim(s_body, sizeof(s_body), subject)", d)
         self.assertIn("sc.gif = anim;", d)
         self.assertIn("bool anim = d && d->anim && storage_ready();", d)   # frames need the SD card
-        self.assertIn("draw_anim_convert(ANIM_GIF, ANIM_DIR, still, &a)", d)
+        self.assertIn("draw_anim_convert(ANIM_GIF, ANIM_DIR, still, &a, anim_first, (void *)(uintptr_t)seq)", d)
         self.assertIn("unlink(ANIM_GIF);", d)   # the GIF goes
         self.assertIn('", its GIF didn\'t convert"', d)   # not even frame 0: a failure, never a blank card
         self.assertIn('STORAGE_ROOT "/puffs/gallery/a%08u"', d)   # frames live with the drawing

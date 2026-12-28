@@ -7,6 +7,7 @@
 #include "ui_glass_logic.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
 #include "others/snapshot/lv_snapshot.h"
 #include <string.h>
 #include <time.h>
@@ -26,6 +27,7 @@ _Static_assert(STRIP_Y + STRIP_H == UI_STATUS_BOTTOM, "ui_status.h UI_STATUS_BOT
 #define C_GREY      0x636366
 #define C_RED       0xFF453A
 #define C_DRAW      0xAF52DE   // the drawing badge's purple (nav.c CAMCARD_C_DRAW)
+#define C_MUSIC     0x30D158   // the music badge's green
 #define BAT_W       28
 #define BAT_H       14
 
@@ -66,8 +68,17 @@ static uint8_t *s_pill_buf;
 static volatile bool s_w_pillmode;
 static volatile int s_w_alerts;
 static volatile bool s_w_drawing;   // a picture is being made: "Drawing" in place of the alerts (22 Dec 8:29 AM)
+static volatile bool s_w_updating;  // an install coming in: "Updating" the same way (28 Dec; "Drawing" first)
 static void (*volatile s_open_alerts)(void);
 static int s_d_alerts = -1, s_d_pillmode = -1, s_d_drawing = -1;
+// music's words (27 Dec): copied in under s_music_mux, any task; s_w_music_v counts the changes
+#define MUSIC_TEXT_MAX 48
+static portMUX_TYPE s_music_mux = portMUX_INITIALIZER_UNLOCKED;
+static char s_w_music[MUSIC_TEXT_MAX];
+static volatile unsigned s_w_music_v;
+static void (*volatile s_music_tap)(void);
+static unsigned s_d_music_v;
+static bool s_d_music_tap;
 // "Drawing"'s three dots go round (22 Dec): three 4 px dots of their own over the baked pill, where it left them a gap;
 // every DOTS_MS one more lights (one, two, three, again). Only their own 18 x 4 px redraws; the timer runs only then
 #define DOTS_MS  400
@@ -112,7 +123,7 @@ static lv_obj_t *pill_box(lv_obj_t *par, int w, int h, uint32_t col, lv_opa_t op
 }
 
 // The pill's picture: its row of contents laid out by LVGL off screen and pictured, over the glass
-static bool pill_bake(int n, ui_status_batt_t b, bool sil, bool drawing)
+static bool pill_bake(int n, ui_status_batt_t b, bool sil, int drawing, const char *music)   // drawing: 1 Drawing, 2 Updating
 {
     lv_obj_t *dots = NULL;
     lv_obj_t *row = bare(s_park);
@@ -125,15 +136,28 @@ static bool pill_bake(int n, ui_status_batt_t b, bool sil, bool drawing)
         lv_obj_t *g = lv_label_create(bd);
         lv_obj_set_style_text_font(g, &lv_font_montserrat_14, 0);
         lv_obj_set_style_text_color(g, lv_color_hex(C_WHITE), 0);
-        lv_label_set_text(g, LV_SYMBOL_EDIT);
+        lv_label_set_text(g, drawing == 2 ? LV_SYMBOL_DOWNLOAD : LV_SYMBOL_EDIT);
         lv_obj_center(g);
         lv_obj_t *l = lv_label_create(row);
         lv_obj_set_style_text_font(l, &inter_semibold_16, 0);
         lv_obj_set_style_text_color(l, lv_color_hex(C_WHITE), 0);
-        lv_label_set_text(l, "Drawing");
+        lv_label_set_text(l, drawing == 2 ? "Updating" : "Drawing");
         dots = bare(row);   // a gap the dots' size: they're s_dot, over the picture, so they can move
         lv_obj_set_size(dots, 3 * 4 + 2 * 3, 4);
         lv_obj_set_style_margin_left(dots, -4, 0);
+        lv_obj_t *dv = pill_box(row, 1, 16, C_WHITE, 64, 0);   // the divider, 25% white
+        lv_obj_set_style_margin_hor(dv, 2, 0);
+    } else if (*music) {   // the green note badge and music's words (27 Dec)
+        lv_obj_t *bd = pill_box(row, 20, 20, C_MUSIC, LV_OPA_COVER, LV_RADIUS_CIRCLE);
+        lv_obj_t *g = lv_label_create(bd);
+        lv_obj_set_style_text_font(g, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(g, lv_color_hex(C_WHITE), 0);
+        lv_label_set_text(g, LV_SYMBOL_AUDIO);
+        lv_obj_center(g);
+        lv_obj_t *l = lv_label_create(row);
+        lv_obj_set_style_text_font(l, &inter_semibold_16, 0);
+        lv_obj_set_style_text_color(l, lv_color_hex(C_WHITE), 0);
+        lv_label_set_text(l, music);
         lv_obj_t *dv = pill_box(row, 1, 16, C_WHITE, 64, 0);   // the divider, 25% white
         lv_obj_set_style_margin_hor(dv, 2, 0);
     } else if (n > 0) {
@@ -214,17 +238,24 @@ static void pill_apply(bool pm, ui_status_batt_t b, bool sil, int hold)
 {
     if (!s_pill) return;
     int n = s_w_alerts;
-    bool dr = s_w_drawing;
+    int dr = s_w_drawing ? 1 : s_w_updating ? 2 : 0;
+    char mu[MUSIC_TEXT_MAX];
+    portENTER_CRITICAL(&s_music_mux);
+    unsigned mv = s_w_music_v;
+    memcpy(mu, s_w_music, sizeof(mu));
+    portEXIT_CRITICAL(&s_music_mux);
     // a picture that couldn't be made (no room) is tried again at the next change or battery reading
     if (pm && (n != s_d_alerts || !ui_status_batt_same(b, s_d_pbat) || sil != s_d_psilent || (int)pm != s_d_pillmode ||
-               (int)dr != s_d_drawing)
-        && pill_bake(n, b, sil, dr)) {
+               dr != s_d_drawing || mv != s_d_music_v)
+        && pill_bake(n, b, sil, dr, mu)) {
         s_d_alerts = n;
         s_d_pbat = b;
         s_d_psilent = sil;
         s_d_drawing = dr;
+        s_d_music_v = mv;
     }
-    bool on = pm && hold == 0 && s_pill_buf && (n > 0 || b.known || sil || dr), home = s_w_home;
+    bool on = pm && hold == 0 && s_pill_buf && (n > 0 || b.known || sil || dr || *mu), home = s_w_home;
+    s_d_music_tap = on && *mu && s_music_tap;   // a tap on it means something only now (music_touch)
     if (s_pill_buf && (int)home != s_d_home) {
         int pw = s_pill_w + 2 * GL_PAD, y = PILL_Y;   // the same on home and in every app: no jump as a sheet comes
         lv_obj_set_pos(s_pill, (466 - pw) / 2, y - GL_PAD);
@@ -235,7 +266,7 @@ static void pill_apply(bool pm, ui_status_batt_t b, bool sil, int hold)
     }
     show(s_pill, on);
     show(s_pill_bg, on && !home);
-    bool dots = on && s_d_drawing == 1;
+    bool dots = on && s_d_drawing > 0;
     show(s_dots, dots);
     if (dots) lv_timer_resume(s_dots_timer);
     else lv_timer_pause(s_dots_timer);
@@ -337,6 +368,44 @@ static void dots_tick(lv_timer_t *t)   // LVGL's task: one more dot lit, round a
     for (int i = 0; i < 3; i++) lv_obj_set_style_bg_opa(s_dot[i], i < s_dots_n ? LV_OPA_COVER : DOT_DIM, 0);   // (each its own 4 px)
 }
 void ui_status_drawing(bool on) { if (s_w_drawing != on) { s_w_drawing = on; if (s_w_pillmode) kick(); } }
+void ui_status_updating(bool on) { if (s_w_updating != on) { s_w_updating = on; if (s_w_pillmode) kick(); } }
+void ui_status_music(const char *text, void (*tap)(void))
+{
+    char t[MUSIC_TEXT_MAX];
+    strlcpy(t, text ? text : "", sizeof(t));
+    bool same;
+    portENTER_CRITICAL(&s_music_mux);
+    same = !strcmp(t, s_w_music) && s_music_tap == tap;
+    if (!same) { memcpy(s_w_music, t, sizeof(t)); s_music_tap = tap; s_w_music_v++; }
+    portEXIT_CRITICAL(&s_music_mux);
+    if (!same && s_w_pillmode) kick();
+}
+// A tap on music's pill (27 Dec). The pill itself still takes no touch (19 Dec 1:10 PM, critical): this only watches
+// the finger, which goes on to the screen under it as always, so a pull down from the top works the same. A press
+// that starts on the shown pill and lifts within MT_SLOP px and MT_MS is a tap. LVGL's task
+#define MT_SLOP 12
+#define MT_MS   600
+static lv_point_t s_mt_at;
+static uint32_t s_mt_t;
+static bool s_mt_on;
+static void music_touch(lv_event_t *e)
+{
+    lv_indev_t *in = (lv_indev_t *)lv_event_get_target(e);   // an indev's own event: the indev (its param is the object)
+    lv_point_t p;
+    if (!in) return;
+    lv_indev_get_point(in, &p);
+    if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
+        int x0 = (466 - s_pill_w) / 2;
+        s_mt_on = s_d_music_tap && p.x >= x0 - 8 && p.x <= x0 + s_pill_w + 8 && p.y >= PILL_Y - 8 && p.y <= PILL_Y + PILL_H + 8;
+        s_mt_at = p;
+        s_mt_t = lv_tick_get();
+        return;
+    }
+    if (!s_mt_on) return;
+    s_mt_on = false;
+    void (*tap)(void) = s_music_tap;
+    if (s_d_music_tap && tap && LV_ABS(p.x - s_mt_at.x) <= MT_SLOP && LV_ABS(p.y - s_mt_at.y) <= MT_SLOP && lv_tick_elaps(s_mt_t) <= MT_MS) tap();
+}
 void ui_status_init(void)
 {
     if (s_strip) return;
@@ -420,6 +489,11 @@ void ui_status_init(void)
     // never pressable (owner, 19 Dec 1:10 PM, critical: a swipe down from the top landed on the pill
     // and opened Alerts, so Settings couldn't be closed): every touch goes to the screen under it
     lv_obj_remove_flag(s_pill, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_SCROLLABLE);
+    for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))   // music's tap: watched, never taken
+        if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER) {
+            lv_indev_add_event_cb(in, music_touch, LV_EVENT_PRESSED, NULL);
+            lv_indev_add_event_cb(in, music_touch, LV_EVENT_RELEASED, NULL);
+        }
     s_dots = bare(lv_layer_top());   // "Drawing"'s dots, over the pill's picture
     lv_obj_set_size(s_dots, 3 * 4 + 2 * 3, 4);
     for (int i = 0; i < 3; i++) {

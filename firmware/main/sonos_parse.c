@@ -49,7 +49,11 @@ void sp_unescape(char *s)
                 if (*end == ';' && v > 0) {
                     if (v < 0x80) *w++ = (char)v;
                     else if (v < 0x800) { *w++ = (char)(0xC0 | (v >> 6)); *w++ = (char)(0x80 | (v & 0x3F)); }
-                    else { *w++ = (char)(0xE0 | (v >> 12)); *w++ = (char)(0x80 | ((v >> 6) & 0x3F)); *w++ = (char)(0x80 | (v & 0x3F)); }
+                    else if (v < 0x10000) { *w++ = (char)(0xE0 | (v >> 12)); *w++ = (char)(0x80 | ((v >> 6) & 0x3F)); *w++ = (char)(0x80 | (v & 0x3F)); }
+                    else if (v < 0x110000) {   // an emoji: whole, so sp_device_text drops it cleanly
+                        *w++ = (char)(0xF0 | (v >> 18)); *w++ = (char)(0x80 | ((v >> 12) & 0x3F));
+                        *w++ = (char)(0x80 | ((v >> 6) & 0x3F)); *w++ = (char)(0x80 | (v & 0x3F));
+                    }
                     s = end + 1;
                     done = true;
                 }
@@ -198,6 +202,11 @@ bool sp_is_music(const char *uri)
     if (!uri || !*uri) return false;
     return strncmp(uri, "x-sonos-htastream:", 18) && strncmp(uri, "x-rincon-stream:", 16);
 }
+// ht: GetZoneInfo's HTAudioIn: "0" no such input, "21" nothing comes in, "" not known (then the TV is left alone)
+bool sp_tv_in_use(const char *uri, const char *ht)
+{
+    return !strncmp(uri, "x-sonos-htastream:", 18) && strcmp(ht, "0") && strcmp(ht, "21");
+}
 
 const char *sp_service(const char *uri)
 {
@@ -276,7 +285,10 @@ void sp_device_text(char *s)
             r += len;
             continue;
         }
-        bool keep = (cp >= 0x20 && cp < 0x7F) || (cp >= 0xA0 && cp <= 0xFF) || (cp >= 0x2013 && cp <= 0x2026);
+        // exactly what Music's Inter fonts hold, their -r range (27 Dec: a box in place of "’"):
+        // ASCII, Latin-1 (é ñ ü ø, no-break space; not the soft hyphen, which Inter has no glyph for), – —, ‘ ’ ‚ ‛ “ ” • …
+        bool keep = (cp >= 0x20 && cp < 0x7F) || (cp >= 0xA0 && cp <= 0xFF && cp != 0xAD) || cp == 0x2013 || cp == 0x2014 ||
+                    (cp >= 0x2018 && cp <= 0x201D) || cp == 0x2022 || cp == 0x2026;
         if (keep) { memmove(w, r, len); w += len; }
         r += len;
     }
@@ -493,4 +505,10 @@ int sp_vol_clamp(int v, int cap)
 {
     int m = sp_vol_cap(cap);
     return v < 0 ? 0 : v > m ? m : v;
+}
+int sp_vol_from(int v, int cur, int cap)
+{
+    int m = sp_vol_cap(cap);
+    if (v <= m || cur <= m) return sp_vol_clamp(v, cap);
+    return v < cur ? v : cur;   // above the limit already: down from there, never up
 }

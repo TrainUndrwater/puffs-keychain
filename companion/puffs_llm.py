@@ -47,14 +47,24 @@ def use(cfg: dict | None, ledger=None) -> None:
     _cfg, _ledger = cfg, ledger
 
 
+def allowed(cfg: dict) -> bool:
+    """The owner's three yeses: GPT sees notes, mail and what the cameras saw, or it isn't used at all."""
+    return all(cfg.get(k) is True for k in CONSENT)
+
+
 def ready(cfg: dict) -> bool:
     """May GPT answer? The owner's yeses, a key and a ledger."""
     import puffs_live
-    return all(cfg.get(k) is True for k in CONSENT) and _ledger is not None and bool(puffs_live.key())
+    return allowed(cfg) and _ledger is not None and bool(puffs_live.key())
 
 
 def gpt() -> bool:
     return bool(_cfg) and _cfg.get("provider") == "gpt" and _ledger is not None
+
+
+def ledger():
+    """OpenAI's count of the month (live voice's too), whoever is chosen now. None: there is none, so no GPT."""
+    return _ledger
 
 
 def paying():

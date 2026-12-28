@@ -102,8 +102,8 @@ class Cards(unittest.TestCase):
         # 13 Dec (owner: the gradient library on several surfaces): the pal's colours as opaque
         # bands, not the 434 KB blurred picture read under every frame
         bd = body(WATCH, "static void stack_backdrop(bool on)")
-        # 22 Dec: one purple for every pal, Messages' own bands (made at boot, kept)
-        self.assertIn("ui_backdrop_set(nav_chat_bands(), PUFFS_PURPLE_TL, PUFFS_PURPLE_TR, PUFFS_PURPLE_B, STACK_BACK_FLOOR)", bd)
+        # 22 Dec: one purple for every pal, Messages' own bands (27 Dec: held while shown, nav frees them)
+        self.assertIn("if (on && nav_chat_bands_take()) {", bd)
         self.assertNotIn("avatar_pal_colours", bd)
         self.assertIn("stack_backdrop_off();", bd)
         self.assertNotIn("ui_backdrop_free", body(WATCH, "static void stack_backdrop_off(void)   //"))
@@ -241,7 +241,7 @@ class PalsBorrowStills(unittest.TestCase):
     def test_lent_on_open_returned_after_freeing(self):
         nav = (ROOT / "firmware/main/nav.c").read_text()
         self.assertRegex(nav, r"s_pals_open = true;\s*sprites_lend_stills\(true\);")
-        self.assertRegex(nav, r"pal_free\(i\);\s*sprites_lend_stills\(false\);")
+        self.assertRegex(nav, r"pal_free\(i\);\s*pal_res_give\(\);[^\n]*\n\s*sprites_lend_stills\(false\);")   # (27 Dec: the kept preview block between)
 
     def test_sprites_free_and_reload(self):
         sp = (ROOT / "firmware/main/sprites.c").read_text()

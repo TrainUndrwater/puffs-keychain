@@ -22,7 +22,10 @@
 #include "use_log.h"
 #include "voicechat.h"
 #include "voices.h"
+#include "app.h"
+#include "talk_home_logic.h"
 #include "watch.h"
+#include "wifi_roam_logic.h"   // the call's link watch (27 Dec)
 
 #if CONFIG_PUFFS_LIVE_VOICE
 #define WAKE_ALONE_MS 12000
@@ -31,9 +34,14 @@
 #define TURN_TEXT 1600                 // what a turn keeps for the history; the bubbles show all of it
 #define SOLO_LINE "Can't reach your Mac: no notes, mail or cameras"   // calls go on without the Mac; never "off" unless known
 static bool s_on, s_opened, s_any, s_wake, s_was_open, s_solo_said;
+static bool s_home;   // pressed on home (27 Dec): the bar on home, Messages only once words (or Puffs') come
+// that call still on home: Messages never opened for it (nothing of it goes into Messages while so)
+static bool home_hold(void) { return s_home && !s_opened && !nav_chat_open(); }
 static unsigned s_you_rows;
+static bool s_you_ended;               // you ended it yourself (Stop, a second press, Messages or home left): a quiet end
 static bool s_sending;                 // Stop came while your words were unanswered: the answer is awaited (live_chat_stop)
 static int64_t s_send_at, s_spoke_at, s_send_first;   // s_send_first: the Stop itself (s_send_at moves on past a lookup)
+static int64_t s_puffs_at;             // Puffs' newest words came (after Stop the answer is read, never heard: live_finish)
 static unsigned s_send_pt;
 static int s_send_unsent = -1;
 // "heard 4, shown 3" with all 4 answered and 3 exchanges in the history. Heard counts each change of
@@ -64,6 +72,7 @@ static void again_task(void *arg)
     if (n < 0 || !words[0]) snprintf(words, sizeof(words), "%s", LIVE_AGAIN_TEXT);
     bool said = false;
     if (!s_again_off) {
+        nav_talk_home_open("say again");   // (from home with no words yet: Messages for the line)
         nav_chat_live_say(words);
         nav_chat_live_break();         // its own turn: what you say next is a new one
         said = n > 0 && pcm && live_again_play(pcm, n, words);
@@ -99,9 +108,12 @@ static live_turns_t s_turns;
 static EXT_RAM_BSS_ATTR char s_you[TURN_TEXT], s_puffs[TURN_TEXT], s_bit[LIVE_TEXT_MAX + 1], s_why[200];
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
+static int64_t s_link_at;   // the link watch's last look (every second in a call)
+static bool s_link_said;    // this call already ended for its link
 bool live_chat_on(void) { return s_on; }
 bool live_chat_listening(void) { return s_on && live_state() == LIVE_LISTENING; }
 
+#define CALL_CHIME_WAIT_MS 100
 bool live_chat_press(const char *from)
 {
     // GPT off never starts a call. Silent has no sound to talk with: asked the usual way
@@ -110,11 +122,22 @@ bool live_chat_press(const char *from)
     // Tell Puffs on a camera video, or Ask on an alert, goes into the call if the Mac allows that kind (alerts
     // can hold mail: its own yes). If not, Claude is asked
     if (talk_about_alert() && !(nav_chat_camera_has(talk_about_id()) ? mac_live_video() : mac_live_alerts())) return false;
-    if (!live_start(live_voice_id(), from, talk_about_id())) return false;
-    talk_ask_about(NULL);              // the call has it; the next question isn't about it
+    // a press on home (not a wake, not about an alert, not in Messages): it stays on home until words come (27 Dec)
+    // (Alerts still sliding away from the press: as before, Messages at once)
+    bool home = !strcmp(from, "talk") && !talk_about_alert() && !nav_chat_open() && nav_on_home() && !watch_active();
+    if (talk_busy() || live_busy()) return false;   // (live_start's own refusals, before any chime)
+    // the start chime first, its first 60 ms in the speaker's queue before the call takes the CPU, the card and PSRAM
+    // (27 Dec 16:59: the chime choppy as a call started just after a restart); at most CALL_CHIME_WAIT_MS added
     audio_chime(true);                 // from here on you are heard: words said while it connects are kept
+    int cushion_ms = audio_chime_cushion(CALL_CHIME_WAIT_MS);
+    if (!live_start(live_voice_id(), from, talk_about_id())) return false;
+    use_log("live chime: its cushion in %d ms, then the call", cushion_ms);
+    sync_rssi_min_begin();   // the call's weakest signal (a call nobody heard: roam_call_unheard)
+    s_link_said = false;
+    talk_ask_about(NULL);              // the call has it; the next question isn't about it
     s_on = true;
     s_opened = s_any = s_prop_wait = false;
+    s_you_ended = false;
     s_prop[0] = s_then_id[0] = 0;
     s_wake = !strcmp(from, "wake");
     s_was_open = nav_chat_open();
@@ -126,7 +149,10 @@ bool live_chat_press(const char *from)
     s_you_from = 0;
     s_talk_at = 0;
     s_solo_said = false;
-    voicechat_live(true);              // the waveform first, and Messages slides up behind it
+    s_home = home;
+    if (home) { nav_talk_home_begin(); voicechat_call_home(true); }   // before both: no rise, no Messages yet
+    else nav_talk_home_cancel();
+    voicechat_live(true);              // the waveform first, and Messages slides up behind it (from home: not yet)
     nav_chat_live_call(true);
     return true;
 }
@@ -138,7 +164,15 @@ bool live_chat_stop(const char *who)
     live_word_counts(&yt, &pt, &dr);
     live_mic_voice(&v, &q, &utt);
     bool looking = live_state() == LIVE_LOOKING;
-    if (s_on && (live_stop_waits(s_sending, looking) || live_stop_sends(live_speaking(), s_sending, utt, yt, pt)) && live_finish()) {
+    if (s_on) voicechat_hang();   // the screen first: the bar and the square go at once, whatever follows
+    // Stopped already, the answer awaited out of sight (the bar gone, the speaker quiet): another press changes nothing,
+    // never a second hang-up that would lose the note it waits for (27 Dec: Stop pressed again and again)
+    if (s_on && s_sending && !live_hung() && live_stop_once(s_sending, live_finishing())) {
+        use_log("tell puffs: %s again while the answer was awaited: nothing changes", who);
+        return true;
+    }
+    // Stop on home before any words: the call just ends, the bar goes, home stays (27 Dec); nothing waits in Messages
+    if (s_on && !home_hold() && (live_stop_waits(s_sending, looking) || live_stop_sends(live_speaking(), s_sending, utt, yt, pt)) && live_finish()) {
         s_sending = true;
         s_send_at = s_send_first = now_ms();
         s_send_pt = pt;
@@ -148,13 +182,15 @@ bool live_chat_stop(const char *who)
                 looking ? "Puffs was looking it up" : "your words were unanswered", s_send_unsent);
         return true;
     }
+    if (s_on) s_you_ended = true;
+    if (s_on && !s_sending) s_send_unsent = live_kept_ms();   // a hang-up says what it left unsent too (10:43 AM: ~1.8 s)
     live_stop_by(who);
     return false;
 }
 
 void live_chat_again(void)
 {
-    if (s_on && live_hush()) { live_note_cut_in(); nav_chat_flush(); }   // its words all show, as when you cut in before
+    if (s_on && !s_sending && live_hush()) { live_note_cut_in(); nav_chat_flush(); }   // its words all show, as when you cut in before
     else live_chat_stop("a second press");
 }
 
@@ -184,7 +220,7 @@ static void extras_in(void)
 {
     static EXT_RAM_BSS_ATTR char plan[200];
     char id[24];
-    if (live_added()) ui_micro_added(233, 196);
+    if (live_added()) { nav_talk_home_open("added"); ui_micro_added(233, 196); }
     char *saved = live_saved();   // shown however the voice ends: written by the Mac, not GPT
     if (saved) { nav_chat_live_line(saved); free(saved); }
     char *card = live_card();
@@ -199,7 +235,7 @@ static void extras_in(void)
         s_prop_wait = s_prop[0];
         s_prop_said = false;
         s_prop_at = now_ms();
-        if (s_prop[0]) watch_propose(s_prop, "", plan);
+        if (s_prop[0]) { nav_talk_home_open("a plan"); watch_propose(s_prop, "", plan); }
     }
     // the buttons wait for the turn to be over: Puffs has said the plan and is quiet
     if (s_prop_wait && s_puffs[0] && !live_speaking() && now_ms() - s_word_at > PLAN_QUIET_MS &&
@@ -216,12 +252,16 @@ static void words_in(void)
         if (!s_bit[0]) continue;
         s_any = true;
         s_word_at = now_ms();
-        if (!you) s_prop_said = true;
+        // from home: your first real words, or Puffs' first, open Messages under the bar (27 Dec, talk_home_logic.h)
+        if (nav_talk_home_waiting() && tw_event_opens(you ? TW_EV_YOU : TW_EV_PUFFS, s_bit))
+            nav_talk_home_open(you ? "your words" : "Puffs spoke");
+        bool on_home = home_hold();   // still home: kept for your bubble, nothing in Messages yet
+        if (!you) { s_prop_said = true; s_puffs_at = now_ms(); }
         if (you) {
             s_turn_words = true; s_asked = false; s_again_off = true;   // its words came: no line, the row is text
             // no bubble from sound alone
-            // : the voice message's fold runs now, as its words arrive
-            if (s_wave_due) { s_wave_due = false; if (nav_chat_live_turn_none()) nav_chat_live_wave(); }
+            // : the voice message's fold runs now, as its words arrive (never into a Messages that isn't up yet)
+            if (s_wave_due && !on_home) { s_wave_due = false; if (nav_chat_live_turn_none()) nav_chat_live_wave(); }
         }
         else { if (s_wave_due) s_answered = true; s_turn_words = false; }
         live_turn_t t = live_turn(&s_turns, you, now_ms());
@@ -247,7 +287,7 @@ static void words_in(void)
             strlcat(s_you, s_bit, sizeof(s_you));
             const char *w = s_you + s_you_from;
             while (*w == ' ') w++;
-            if (*w) nav_chat_live_you(w, s_turns.who == 1 && !s_turns.sent);
+            if (*w && !on_home) nav_chat_live_you(w, s_turns.who == 1 && !s_turns.sent);
         } else {
             size_t pn = strlen(s_puffs);   // two replies back to back: a space between
             if (pn && strchr(".!?", s_puffs[pn - 1]) && s_bit[0] >= 'A' && s_bit[0] <= 'Z') {
@@ -279,7 +319,7 @@ static void wave_tick(void)
         if (!up) {
             if (s_why[0]) nav_chat_live_line(LIVE_LOST_LINE);   // the call broke: nobody will ask
             else if (!s_asked && again_start(false)) s_asked = true;  // you hung up: the line in words only
-        } else if (live_repeat_due(live_speaking(), s_answered, live_state() == LIVE_LOOKING, s_asked)) {
+        } else if (!s_sending && live_repeat_due(live_speaking(), s_answered, live_state() == LIVE_LOOKING, s_asked)) {
             if (again_start(!audio_incognito())) s_asked = true;
         }
     }
@@ -289,24 +329,58 @@ void live_chat_tick(void)
 {
     wave_tick();
     if (!s_on) return;
+    // the link, every second (27 Dec: the call came up at -82 dBm, nothing was heard and nothing said): Wi-Fi lost, or
+    // nothing in for 3 s on a weak signal, or your words never coming back: the call ends with its line on the bar
+    if (live_busy() && !live_hung() && !s_link_said && now_ms() - s_link_at >= 1000) {
+        s_link_at = now_ms();
+        int lv, lq;
+        unsigned lu, lyt, lpt, ldr;
+        live_mic_voice(&lv, &lq, &lu);
+        live_word_counts(&lyt, &lpt, &ldr);
+        live_state_t st = live_state();
+        int rssi = sync_rssi();
+        int64_t rx = live_rx_age_ms();
+        call_link_t l = roam_call_link(sync_connected(), rssi, rx, st == LIVE_LISTENING || st == LIVE_LOOKING, lu, lq,
+                                       lyt + lpt);
+        if (l != LINK_OK) {
+            s_link_said = true;
+            use_log("live link: %s at %d dBm, nothing in for %lld ms, %u said, %u heard", l == LINK_DROPPED ? "dropped" : "unheard",
+                    rssi, (long long)rx, lu, lyt);
+            live_link_lost(l == LINK_DROPPED ? LIVE_WIFI_DROPPED : LIVE_WIFI_UNHEARD);
+        }
+    }
     if (nav_chat_open()) s_opened = true;
-    else if (s_opened) live_stop_by("Messages put away");    // Messages put away: the call is over, as an ask would be
+    else if (s_opened && !s_sending) { s_you_ended = true; live_stop_by("Messages put away"); }   // Messages put away: the call is over (after a Stop that sent: the answer still lands)
+    else if (s_home) {   // on home, no words yet: leaving home ends it as leaving Messages does (a call is paid)
+        if (nav_talk_home_waiting() && !live_hung() &&
+            tw_home_left(nav_on_home(), false, watch_active(), app_screen_dark())) {
+            nav_talk_home_cancel();
+            s_you_ended = true;
+            live_stop_by("left home before any words");
+        }
+    }
     else if (live_busy() && now_ms() - s_since < 3000) nav_chat_live_open();   // (an app was still closing)
     if (!s_talk_at && live_state() == LIVE_LISTENING) s_talk_at = now_ms();
-    if (!s_solo_said && live_solo() && !live_hung()) { s_solo_said = true; nav_chat_live_line(SOLO_LINE); }
-    if (s_sending && live_busy() && !live_hung()) {   // after Stop: the answer (and its note) first, then the call ends
+    // (never opens Messages by itself: from home it shows once Messages opens for words)
+    if (!s_solo_said && live_solo() && !live_hung() && !home_hold()) { s_solo_said = true; nav_chat_live_line(SOLO_LINE); }
+    if (s_sending && live_busy() && !live_hung()) {   // after Stop: the answer (and its note) first, then the line closes
+        // nothing of it is heard (live_finish): its words tell when it started and when it is over
         unsigned yt, pt, dr;
         live_word_counts(&yt, &pt, &dr);
         if (live_state() == LIVE_LOOKING) {   // its answer is still coming: wait for it from when the lookup ends
             s_send_at = now_ms(); s_send_pt = pt; s_spoke_at = 0;
-            if (!live_speaking()) nav_chat_sending(true);   // "Sending..." again after its "one sec": still finishing
+            nav_chat_sending(true);   // "Sending..." again after its "one sec": still finishing
+        } else if (!s_spoke_at && (pt > s_send_pt || s_puffs_at > s_send_at)) {
+            s_spoke_at = now_ms();
+            nav_chat_sending(false);   // the answer: Sending goes, its words take the row
         }
-        if (live_speaking()) { if (!s_spoke_at) nav_chat_sending(false); s_spoke_at = now_ms(); }   // the answer: Sending goes
+        int64_t quiet = s_spoke_at ? now_ms() - (s_puffs_at > s_spoke_at ? s_puffs_at : s_spoke_at) : 0;
+        unsigned seen = s_spoke_at && pt <= s_send_pt ? s_send_pt + 1 : pt;   // its words came before its turn was counted
         if (live_send_over(now_ms() - s_send_first))
             live_stop_by("looked up for 60 s after Stop");
-        else if (live_send_done(now_ms() - s_send_at, s_send_pt, pt, live_speaking(), s_spoke_at ? now_ms() - s_spoke_at : 0, s_spoke_at != 0))
-            live_stop_by(s_spoke_at || pt > s_send_pt ? (now_ms() - s_send_at >= LIVE_SEND_TALK_MS ? "answer over 30 s after Stop" : "answered after Stop")
-                                                      : "no answer 10 s after Stop");
+        else if (live_send_done(now_ms() - s_send_at, s_send_pt, seen, false, quiet, s_spoke_at != 0))
+            live_stop_by(s_spoke_at ? (now_ms() - s_send_at >= LIVE_SEND_TALK_MS ? "answer over 30 s after Stop" : "answered after Stop")
+                                    : "no answer 10 s after Stop");
     }
     words_in();
     if (live_pause(&s_turns, now_ms())) nav_chat_live_sent();
@@ -323,9 +397,25 @@ void live_chat_tick(void)
     live_word_counts(&e_yt, &e_pt, &e_dr);
     live_mic_voice(&e_v, &e_q, &e_utt);
     // you spoke and none of it came back as words: said, never a silent end
-    if (e_utt && !e_yt && !s_why[0]) strlcpy(s_why, "That didn't get saved. Try again?", sizeof(s_why));
+    // started and stopped on purpose (27 Dec: the old "not saved, try again" line made an intended start-stop look
+    // broken): no line, no error sound or buzz, home stays. A failure you didn't end yourself keeps its own line.
+    if (s_you_ended && !s_any) s_why[0] = 0;
+    // you spoke, nothing came back as words, on a weak signal: said (never silence), and a look for a better one
+    if (!s_any && roam_call_unheard(e_utt, e_yt + e_pt, sync_rssi_min())) {
+        if (!s_why[0] || strcmp(s_why, LIVE_WIFI_DROPPED)) strlcpy(s_why, LIVE_WIFI_UNHEARD, sizeof(s_why));
+        sync_look_soon(ROAM_LOOK_UNHEARD);
+        use_log("live: %u said, none heard, weakest %d dBm: a Wi-Fi look next", e_utt, sync_rssi_min());
+    }
     bool failed = s_why[0] && !s_any;
-    if (failed) {                      // as a failed question: the line, the falling notes, Error's buzz
+    bool home_only = home_hold();   // from home, Messages never opened: home stays, no rows
+    nav_talk_home_cancel();
+    if (home_only && failed) {         // on home: the line as a toast over the face, the falling notes, Error's buzz
+        nav_toast(s_why);
+        audio_error_cue();
+        if (!haptic_busy()) ui_micro_buzz("Error", false);
+    } else if (home_only) {
+        // nothing said and nothing to show: the bar goes, home stays (no empty bubble, no "Call ended")
+    } else if (failed) {               // as a failed question: the line, the falling notes, Error's buzz
         nav_chat_live_fail(s_why);
         audio_error_cue();
         if (!haptic_busy()) ui_micro_buzz("Error", false);
@@ -339,10 +429,12 @@ void live_chat_tick(void)
         if (s_puffs[0]) turn_done();
         else nav_chat_live_done();
     }
-    if (!failed) audio_chime(false);
+    if (!failed && !s_sending) audio_chime(false);   // after a Stop that waited: its click was the end, no chime seconds later
     if (s_wake && !s_any && !failed && !s_was_open && nav_chat_open()) nav_home();   // it opened for nothing: back to the pal
     nav_chat_live_call(false);
     voicechat_live(false);
+    nav_talk_home_log();
+    s_home = false;
     s_on = false;
     unsigned ticks, skipped;
     ui_micro_text_stats(&ticks, &skipped);   // the text ticks of this call (no words in the log, only counts)
@@ -357,11 +449,11 @@ void live_chat_tick(void)
     s_wave_due = false;
     use_log("live first turn: %u words before the first answer", s_first_words);
     use_log("tell puffs: from %s, spoke %u, heard %u, shown %u, answered %u, stop %s%s, unsent at stop %d ms", s_wake ? "wake" : "press",
-            e_utt, e_yt, s_you_rows, e_pt, s_sending ? "sent" : "hung up", e_utt && !e_yt ? ", said it didn't get saved" : "", s_send_unsent);
+            e_utt, e_yt, s_you_rows, e_pt, s_sending ? "sent" : "hung up", e_utt && !e_yt ? ", none of it came back as words" : "", s_send_unsent);
     if (s_sending) nav_chat_sending(false);
     s_sending = false;
     s_send_unsent = -1;
-    s_spoke_at = 0;
+    s_spoke_at = s_puffs_at = 0;
     s_you_rows = s_you_late = s_first_words = 0;
     s_last_you = s_first_done = false;
     if (s_then_id[0]) nav_chat_tap_inject(s_then_id, s_then_word);

@@ -16,7 +16,9 @@ class PassIsSafe(unittest.TestCase):
         allowed = ("awake", "home", "wait", "apps", "settings", "haptics", "chat", "camplayer", "gallery", "drawedit ", "chatexp ", "stroke ")
         for cmd, _ in steps():
             c = cmd.split(":", 1)[1] if re.match(r"m\d+:", cmd) else cmd
-            self.assertTrue(c in allowed[:-1] or c.startswith("stroke ") or c.startswith("chatexp ") or c in ("arcbar 0", "arcbar 1", "drawedit 1", "drawedit 0", "gallery open", "gallery close"), c)
+            self.assertTrue(c in allowed[:-1] or c.startswith("stroke ") or c.startswith("chatexp ") or c in ("arcbar 0", "arcbar 1", "drawedit 1", "drawedit 0", "gallery open", "gallery close")
+                            or c in ("pals", "palnext", "palprev", "palsizes 4", "palsizes 2"), c)
+            self.assertNotEqual(c, "palpick")   # choosing a face changes the owner's pal
             self.assertNotIn("haptics:", cmd)   # a Haptics row plays its pattern
             if c.startswith("stroke "):
                 x0, y0, x1, y1, ms = map(int, c.split()[1:])
@@ -98,6 +100,38 @@ class ChatExpMeasureOnly(unittest.TestCase):
         self.assertNotIn("lv_obj_remove_flag(c, LV_OBJ_FLAG_HIDDEN)", x)
 
 
+class PickerGlides(unittest.TestCase):
+    """27 Dec: the Faces picker's glides metered with two sizes a face, then the old four, on one build; always
+    back to two, also when the pass stops early."""
+    def test_both_runs(self):
+        cmds = [c for c, _ in steps()]
+        a, b = cmds.index("palsizes 2"), cmds.index("palsizes 4")
+        self.assertLess(a, b)
+        for start in (a, b):
+            run = cmds[start + 1:start + 7]
+            self.assertEqual(run[0], "m1500:pals")
+            self.assertEqual(run.count("m1500:palnext"), 3)
+            self.assertIn("m1500:palprev", run)
+            self.assertEqual(run[-1], "m1500:home")
+        self.assertEqual([c for c in cmds if c.startswith("palsizes ")][-1], "palsizes 2")
+
+    def test_restored_however_it_ends(self):
+        t = SP[SP.index("static void st_task(void *arg)"):]
+        t = t[:t.index("\n}\n")]
+        end = t[t.index("// aborted: nothing more is shown"):]
+        self.assertIn('    nav_show("palsizes 2");', end)
+        self.assertLess(end.index('nav_show("palsizes 2");'), end.index("if (aborted) {"))
+        self.assertNotIn('if (!aborted) nav_show("palsizes 2")', end)
+
+    def test_runs_told_apart_in_the_log(self):
+        n = (FW / "nav.c").read_text()
+        x = n[n.index('if (!strcmp(what, "palsizes 4") || !strcmp(what, "palsizes 2")) {'):]
+        x = x[:x.index("return true;")]
+        self.assertIn('use_log("pass: picker %d sizes", s_pal_sizes_ask);', x)
+        # before the "pal" glide commands, which refuse anything else starting with "pal"
+        self.assertLess(n.index('"palsizes 4"'), n.index('if (!strncmp(what, "pal", 3) && strcmp(what, "pals")) {'))
+
+
 class Soak(unittest.TestCase):
     """Owner 19 Dec 4:53 PM ("Can you soak test wirelessly?"): the same allowlisted steps, round after round, armed the same way."""
     def test_rounds(self):
@@ -135,13 +169,13 @@ if __name__ == "__main__":
 
 
 class TouchStopsIt(unittest.TestCase):
-    """A real finger aborts the pass at once, armed again for later."""
+    """A real finger aborts the pass at once: nothing more is shown, and it stays cancelled."""
     def test_abort(self):
         t = SP[SP.index("static void st_task(void *arg)"):]
         self.assertIn("ui_fps_watch_real();", t)
         self.assertIn("aborted = touched_since(t0) || owner_guard_refuse(STEPS[i].cmd);", t)
-        self.assertIn('use_log("st aborted: the owner");', t)   # a button, a call, the dock too; nothing shown after
-        self.assertIn("s_armed = true;", t)
+        self.assertIn('use_log("st aborted: the owner");', t)   # a button, a call, the dock too; nothing shown after (26 Dec)
+        self.assertNotIn("s_armed = true;", t[:t.index("\n}\n")])   # cancelled for good, not re-armed (26 Dec)
         fps = (FW / "ui_fps.c").read_text()
         rd = fps[fps.index("static void read_cb("):fps.index("\n}\n", fps.index("static void read_cb("))]
         self.assertIn("if (d->state == LV_INDEV_STATE_PRESSED) s_real_press = esp_timer_get_time();", rd)

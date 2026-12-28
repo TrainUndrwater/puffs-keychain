@@ -9,6 +9,7 @@
 #include "haptic_lab.h"
 #include "ui_status.h"   // UI_CONTENT_TOP
 #include "ui_drag.h"
+#include "ui_meas.h"   // the tear meter's scroll line (27 Dec)
 #include "drag_logic.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -1439,6 +1440,7 @@ void hlab_build(lv_obj_t *panel)
     lv_obj_set_style_pad_top(s_scroll, UI_SHEET_TOP, 0);   // below the grab bar
     lv_obj_set_style_pad_bottom(s_scroll, 70, 0);
     lv_obj_add_flag(s_scroll, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
+    ui_meas_scroll(s_scroll, "haptics scroll");   // tear meter (27 Dec)
     ui_page_follow_back(s_scroll, &s_hb);   // follows the finger: rubber band, a short page stretches, swipe back (ui_drag, shared)
     lv_obj_remove_flag(s_scroll, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(s_scroll, LV_DIR_VER);

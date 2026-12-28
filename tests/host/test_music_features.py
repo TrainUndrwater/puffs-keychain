@@ -37,36 +37,54 @@ class MusicFeatures(unittest.TestCase):
 
     def test_ios_now_playing_and_controls(self):   # proposed-17 / proposed-20
         has(self, MUSIC, "#define ART_N   140", "round_btn(pg, 233, NP_CTRL_Y, NP_PLAY_D, 0xFFFFFF, LV_SYMBOL_PLAY",
-            "round_btn(pg, 233, 214, 112, 0xFFFFFF, LV_SYMBOL_PLAY", "LV_SYMBOL_SHUFFLE", "LV_SYMBOL_LOOP")
+            "round_btn(pg, 233, CT_TRANSPORT_Y, CT_PLAY_D, 0xFFFFFF, LV_SYMBOL_PLAY", "LV_SYMBOL_SHUFFLE", "LV_SYMBOL_LOOP")
 
     def test_volume_panel_and_fold(self):   # the Volume panel folds out of Controls' pill
         has(self, MUSIC, "static void vp_show(bool open, float v)", "static bool s_vp_folding;",
             'glow_label(s_vp_title, &inter_semibold_24, 0xFFFFFF, "Volume");',
-            "if (sl == -1 && !vp_open()) vp_show(true, 0);")
+            "if (rg && s_d->now.nmem > 1) vp_show(true, 0);")   # a tap on the ring (Controls' volume row is gone)
 
     def test_volume_panel_percent_on_every_row(self):   # each speaker's own %
         has(self, MUSIC, "if (master) pill_make(s, s_vp_list, VP_COL_W, 66, 56, true, &inter_semibold_24, name, true);",
             "else pill_make(s, s_vp_list, VP_COL_W, 56, 56, false, &inter_semibold_22, name, true);",
             "if (sl >= 0 && *s->room && s_nsl > 1) vp_master_follow();")
 
-    def test_room_picker(self):   # the room chip opens "Control": each group apart, a tap selects it, nothing regroups
+    def test_speakers_sheet(self):   # 27 Dec: the room chip, above the cover, opens one Speakers sheet in place
+        # of the room picker and the Speakers page; a name controls its group, the circle adds or removes the room
         has(self, MUSIC, "if (!s_swiped) pick_show(true); }", "label(s_chip, &lv_font_montserrat_16, 0xFFFFFF, LV_SYMBOL_DOWN);",
-            'lv_obj_t *t = label(s_pick, &inter_bold_28, 0xFFFFFF, "Control");', "if (*r->with) continue;",
-            "lv_obj_t *c = ui_card_create(s_pick_list, 386);", 'post_job(J_ROOM, "select", s_pick_name[k]);',
-            "ui_press_add_then(c, pick_tap_cb, (void *)(intptr_t)i);", "if (sel) {",
-            "music_pick_lines(r->name, n, r->playing, cap, main, sizeof(main), sub, sizeof(sub));",
-            "pick_build(panel);", "if (pressed && mode == D_NONE && pick_open()) { mode = D_IGNORE; return; }")
-        self.assertNotIn('post_job(J_ROOM, "toggle", s_pick_name', MUSIC)
+            's_spk_list = list_page(s_pick, "Speakers", "Tap a name to control it", NULL);',
+            "pressable(c, room_pick_cb, (void *)(intptr_t)r);", "pressable(hit, room_cb, (void *)(intptr_t)r);",
+            'post_job(J_ROOM, "select", name);', 'post_job(J_ROOM, "toggle", s_d->rooms[i].name);',
+            "pick_build(panel);", "if (pressed && mode == D_NONE && pick_open()) { mode = D_IGNORE; return; }",
+            "music_order_selected(sel, s_d->nr, ord);", "#define SHEET_DOT_HIT 58")
+        pick = MUSIC[MUSIC.index("static void room_pick_cb(lv_event_t *e)"):]
+        pick = pick[:pick.index("\n}\n")]
+        self.assertIn("pick_show(false);", pick)                   # the name: control it, and the sheet closes
+        self.assertNotIn('"toggle"', pick)                         # nothing regroups
+        tog = MUSIC[MUSIC.index("static void room_cb(lv_event_t *e)"):]
+        tog = tog[:tog.index("\n}\n")]
+        self.assertNotIn("pick_show(", tog)                        # the circle: the sheet stays
+        self.assertIn("s_d->now.nmem = on + (s_d->rooms[i].selected ? 1 : -1);", tog)   # the chip's "+ N" at once
+        self.assertNotIn("PG_SPEAKERS", MUSIC)                      # no Speakers page, no dot of its own
+        self.assertNotIn("s_pick_list", MUSIC)                      # no second picker
+        self.assertIn('{ "Now playing", "Controls", "Recent" }', MUSIC)
+
+    def test_chip_above_the_cover(self):   # 27 Dec: it was too easy to hit next to play / pause
+        h = (FW / "music_logic.h").read_text()
+        chip, art = int(re.search(r"#define NP_CHIP_Y +(\d+)", h).group(1)), int(re.search(r"#define NP_ART_Y +(\d+)", h).group(1))
+        self.assertLess(chip, art)
+        band = MUSIC[MUSIC.index("static bool ring_band(lv_point_t p)"):]
+        self.assertIn("lv_obj_t *own[] = { s_chip,", band[:band.index("\n}\n")])   # the ring's band leaves the chip its taps
 
     def test_volume_ring(self):   # 270 degrees around the glass, its sweep the group's limit
-        has(self, MUSIC, "ring_build(pg);", "d.start_angle = RING_START;", "d.opa = RING_TRACK_OPA;",
+        has(self, MUSIC, "ring_build(pg);", "d.start_angle = RING_START;", "d.opa = RING_TRACK_OPA * s_ring_fade / 255;",
             "#define RING_TRACK_OPA 56", "lv_obj_add_event_cb(s_ring, ring_no_hit, LV_EVENT_HIT_TEST, NULL);",
             "ring_set(s_d->now.ok ? music_vol_to_pos_cap(s_d->now.volume, VOL_CAP) : -1);",
-            "int v = v_now = music_pos_to_vol_cap(pos, VOL_CAP);", "if (v_begin > VOL_CAP && pos >= 100) v = v_now = v_begin;",
-            "int g = music_ring_gesture(p0.x, p0.y, dx, dy);", "lv_obj_invalidate_area(s_ring, &a);",
-            "if (rg && s_d->now.nmem > 1) vp_show(true, 0);", "s_ring_num = label(s_ring_pct, &inter_semibold_62_clock, 0xFFFFFF, \"0\");")
+            "int v = v_now = music_ring_hold_vol(v_begin, r_ds, VOL_CAP);",
+            "int g = music_ring_gesture(p0.x, p0.y, dx, dy, ms);", "lv_obj_invalidate_area(s_ring, &a);",
+            "if (rg && s_d->now.nmem > 1) vp_show(true, 0);", "s_vg_num = label(p, &inter_semibold_150_vol, 0xFFFFFF, \"0%\");")
         self.assertNotIn("lv_arc_create", MUSIC)
-        self.assertNotIn("transform_scale", MUSIC[MUSIC.index("// ---- the volume ring"):MUSIC.index("// ---- the room picker")])
+        self.assertNotIn("transform_scale", MUSIC[MUSIC.index("// ---- the volume ring"):MUSIC.index("// ---- the side buttons in Music")])
         h = (FW / "music_logic.h").read_text()
         has(self, h, "#define RING_R        218", "#define RING_W        8", "#define RING_W_HELD   16", "#define RING_SPAN     2700")
 
@@ -80,7 +98,7 @@ class MusicFeatures(unittest.TestCase):
         shown = body(MUSIC, "void music_shown(void)")
         self.assertNotIn("request(", shown)
         self.assertNotIn("/music/limits", shown)
-        self.assertIn("xQueueSend(s_q, &j, 0)", body(MUSIC, "static void post_job("))   # never waits for room
+        self.assertIn("xQueueSend(s_q, &j, 0)", body(MUSIC, "static bool post_job("))   # never waits for room
         w = body(MUSIC, "static void worker(void *arg)")
         self.assertIn("case J_LIMITS:", w)
         self.assertIn('request("/music/limits"', w)
@@ -96,6 +114,21 @@ class MusicFeatures(unittest.TestCase):
         self.assertIn("if (!cJSON_IsString(lim) || !strcmp(lim->valuestring, s_caps_line) || !sp_caps_set(lim->valuestring)) return;", t)
         self.assertIn("nvs_set_str(h, CAPS_NVS_KEY, s_caps_line);", t)
         self.assertIn("if (nvs_get_str(h, CAPS_NVS_KEY, s_caps_line, &len) != ESP_OK || !sp_caps_set(s_caps_line)) s_caps_line[0] = 0;", MUSIC)
+
+    def test_recent_plays_where_music_is(self):   # a Recent tap plays on the room Music controls now, both ways
+        w = body(MUSIC, "static void worker(void *arg)")
+        p = w[w.index("case J_PLAY: {"):w.index("case J_ROOM:")]
+        has(self, p, "here_room(here, sizeof(here));", 'snprintf(henc, sizeof(henc), "&room=%s", enc);',
+            'snprintf(path, sizeof(path), "/music/play?id=%s%s", j.v, henc);',
+            "*here ? sd_play(s_play_uri, s_play_meta, here, NULL) : sd_play(s_play_uri, s_play_meta, s_play_room, s_play_group)",
+            "!(mac_tried && s_last_status == 0)")   # the double-play guard stays
+        self.assertEqual(p.count('"/music/play?id=%s%s"'), 2)   # the Mac first, and the Mac after the speakers
+        self.assertNotIn("/music/play?id=%s\"", p)
+        h = body(MUSIC, "static void here_room(char *out, size_t n)")
+        has(self, h, 'if (sd_ready() && *sd_room()) { snprintf(out, n, "%s", sd_room()); return; }', "s_d->now.room")
+        self.assertNotIn("SetVolume", p)
+        # its grey line names no old room
+        self.assertIn('music_rec_line(line, sizeof(line), m->kind, "", m->ago);', body(MUSIC, "static void rec_fill(void)"))
 
     def test_side_buttons_in_music(self):   # top +2, bottom -2, the power hold puts it back; elsewhere as before
         hv = (FW / "hw_volume.c").read_text()
@@ -116,7 +149,7 @@ class MusicFeatures(unittest.TestCase):
             "music_pos_to_vol_cap(pos, slider_cap(s))", "static int slider_cap(const slider_t *s) { return *s->room ? sp_room_cap(s->room) : VOL_CAP; }",
             "if (v_now != v_begin) send_volume(", 'const cJSON *lim = JS(j, "volume_limits");', "#define CAPS_NVS_KEY \"sonos_caps\"")
         has(self, DIRECT, "v = sp_vol_clamp(v, group_cap(z));", "sp_vol_plan(cur, caps, n, v, nv);",
-            "v = sp_vol_clamp(v, sp_room_cap(z->name));", "sp_vol_clamp(v, sp_room_cap(m->name))", 'jki(&b, "volume_max", group_cap(z));')
+            "v = v > sp_vol_cap(cap) ? sp_vol_from(v, volume_of(z->ip), cap) : sp_vol_clamp(v, cap);", "v = v > sp_vol_cap(cap) ? sp_vol_from(v, volume_of(m->ip), cap) : sp_vol_clamp(v, cap);", 'jki(&b, "volume_max", group_cap(z));')
         self.assertNotIn('"SetGroupVolume"', DIRECT)   # each group member by its own SetVolume, within its own limit
         self.assertNotIn("s_vol_cap", DIRECT)          # every Mac-off set goes by the rooms' own limits
 
@@ -143,7 +176,7 @@ class MusicFeatures(unittest.TestCase):
     def test_home_page(self):   # 20 Dec: the Home page went, a pull down goes home (test_music: SonosHasNoHomeButton)
         has(self, MUSIC, "enum { PG_NOW = 0, PG_CTRL = 1,", "s_cur = PG_NOW;   // it always opens on Now playing", "void music_left_by_hand(void)")
         has(self, NAV, "music_left_by_hand();", "panel_leave(466);")
-        has(self, LOGIC, "#define PAGES  4")
+        has(self, LOGIC, "#define PAGES  3")
 
     def test_follow_finger_library(self):   # 17 Dec 4:37 PM (test_music: FollowFingerKeepsSwipes)
         has(self, MUSIC, "ui_page_follow(s_vp_list);", "ui_scroll_rubber(l);", "list_settle();")

@@ -19,7 +19,7 @@ class LoopMs(unittest.TestCase):
 
     def test_16_bit_bound(self):
         self.assertIn("0 < loop_ms <= 65535", SRC)
-        self.assertIn("a.legacy, a.loop_ms, a.keep_fades)", SRC)
+        self.assertIn("a.legacy, a.loop_ms, a.keep_fades,", SRC)
 
 
 
@@ -39,7 +39,7 @@ class OneLoop(unittest.TestCase):
     def test_keychain_dims_sleep_when_it_plays_idle(self):
         fw = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "sprites.c").read_text()
         self.assertIn("sleep_dim = f && want == SPR_SLEEP && !low;", fw)
-        self.assertIn("if (ok && sleep_dim) dim_spans(slot, s_w, s_h);", fw)
+        self.assertIn("if (ok && sleep_dim && !p8) dim_spans(slot, s_w, s_h);", fw)   # (v3: its palettes, 27 Dec)
         self.assertIn("* 115 >> 8", fw)   # 45%, as the converter's sleep copy (dim=0.45)
 
 
@@ -57,7 +57,8 @@ class Retire(unittest.TestCase):
     def test_retire_retries_once_without_a_traceback(self):
         # 23 Dec 9:14: the owner's --retire timed out while an update was arriving: a traceback
         up = (Path(__file__).resolve().parents[2] / "tools" / "puffs_upload_pals.py").read_text()
-        self.assertIn("for attempt in (1, 2):", up)
+        # 27 Dec: a missed answer (or 409 "in use") now waits and asks again (tools/upload_wait.py), not just once
+        self.assertIn('send(lambda: call("POST", "/api/sprites-retire?name=" + pal, b"", timeout=30), pal)', up)
         self.assertIn("except (OSError, TimeoutError) as e:", up)
         self.assertIn("not on the card (already hidden", up)
 
@@ -93,7 +94,7 @@ class FacesList(unittest.TestCase):
         scan = nav[nav.index("static void pals_scan(void)"):]
         scan = scan[:scan.index("closedir(d)")]
         skip = scan.index("if (e->d_name[0] == '.' || strchr(e->d_name, '.')")
-        retired = scan.index("if (known || pal_retired(e->d_name) || !sprites_pal_present(e->d_name)) continue;")
+        retired = scan.index("if (!sprites_pal_present(e->d_name)) continue;")
         count = scan.index("n++;", retired)
         self.assertLess(skip, retired)
         self.assertLess(retired, count)

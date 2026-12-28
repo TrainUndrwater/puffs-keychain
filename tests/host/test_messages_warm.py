@@ -1,6 +1,7 @@
-"""Owner, 19 Dec 2:28 PM: "Built ahead of time is interesting ... Can we use that approach to messages as well?"
-Messages' first open after boot read its history, made its rows and drew them for the first time mid-slide
-(first frame 1022 ms). Now that happens once at idle after boot, like Settings."""
+"""27 Dec (only the last 1-2 apps kept, everything else loads on open): no Messages warm any more. It read
+the history, made every row and drew the newest screenful off screen 35 s after boot (19 Dec, "messages warm").
+The first open reads the history now (apply_sheet), and anything that adds a row before it reads it first, so the
+first read's clean never takes a row."""
 import pathlib, unittest
 
 FW = pathlib.Path(__file__).resolve().parents[2] / "firmware" / "main"
@@ -12,23 +13,24 @@ def body(start):
     return NAV[i:NAV.index("\n}\n", i)]
 
 
-class MessagesBuiltAhead(unittest.TestCase):
-    def test_scheduled_after_settings(self):
-        self.assertIn("#define CHAT_WARM_MS (SETTINGS_WARM_MS + 5000)", NAV)
-        self.assertIn("lv_timer_set_repeat_count(lv_timer_create(chat_warm, CHAT_WARM_MS, NULL), 1);", NAV)
+class MessagesNotWarmed(unittest.TestCase):
+    def test_no_warm_at_boot(self):
+        self.assertNotIn("static void chat_warm(", NAV)
+        self.assertNotIn("CHAT_WARM_MS", NAV)
+        self.assertNotIn("lv_timer_create(chat_warm", NAV)
+        self.assertNotIn('"messages warm:', NAV)
+        self.assertNotIn("lv_snapshot_take(s_chat_sheet, cf)", NAV)
 
-    def test_history_rows_and_one_draw(self):
-        w = body("static void chat_warm(lv_timer_t *t)")
-        self.assertLess(w.index("chat_restore_once();"), w.index("lv_snapshot_take(s_chat_sheet, cf)"))
-        self.assertIn("scroll_newest();", w)
-        self.assertIn("settings_warm_format(blk)", w)          # RGB565, L8 or skipped by room, never fails
-        self.assertIn("lv_draw_buf_destroy(b);", w)             # the picture is thrown away
-        self.assertIn('use_log("messages warm:', w)
+    def test_history_read_at_the_open(self):
+        a = body("static void apply_sheet(int which, float v)")
+        self.assertIn("if (which == SHEET_CHAT && v > 0) chat_restore_once();", a)
 
-    def test_never_while_out_or_talking(self):
-        w = body("static void chat_warm(lv_timer_t *t)")
-        self.assertIn("if (!lv_obj_has_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN) || talk_busy() || cam_alert_showing()) {", w)
-        self.assertIn("lv_timer_create(chat_warm, 60000, NULL)", w)
+    def test_rows_added_before_the_open_read_it_first(self):
+        self.assertIn("    chat_restore_once();\n", body("static void make_room(void)\n{"))
+        line = body("static void nav_chat_live_line_locked(const char *text)\n{")
+        self.assertLess(line.index("chat_restore_once();"), line.index("chat_row(KIND_LINE)"))
+        r = body("static void chat_restore_once(void)\n{")
+        self.assertLess(r.index("s_chat_restored = true;"), r.index("chat_ex_rows("))   # its own rows don't call it again
 
 
 if __name__ == "__main__":

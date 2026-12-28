@@ -22,9 +22,9 @@ class Switches(unittest.TestCase):
             self.assertIn(line, (ROOT / "config" / f).read_text(), f)
 
     def test_te_pace_cannot_hang_the_display(self):
-        self.assertIn("phase < 60000", B)                    # no pulse for 60 ms: no hold
+        self.assertIn("if (!last || phase >= 60000) {", B)   # no pulse for 60 ms: no hold
         self.assertIn("if (!s_te_first) return;", B)         # only a frame's first strip is held
-        self.assertIn("for (int k = 0; k < TE_PERIOD_US; k += 500)", (ROOT / "main/te_pace_logic.h").read_text())  # one period at most
+        self.assertIn("for (int k = 0; k < period; k += TE_PACE_STEP_US)", (ROOT / "main/te_pace_logic.h").read_text())  # one period at most
         self.assertIn("#if defined(CONFIG_PUFFS_LCD_TE_WAIT) && CONFIG_PUFFS_LCD_TE_WAIT", B)
 
 

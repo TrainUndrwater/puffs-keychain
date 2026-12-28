@@ -20,15 +20,16 @@ class NoThinking(unittest.TestCase):
 
 class TextTick(unittest.TestCase):
     def test_is_selection_rate_limited_not_while_touched(self):
-        f = U[U.index("void ui_micro_text_tick(bool chat_text)"):]
+        f = U[U.index("bool ui_micro_text_tick(bool chat_text)"):]
         f = f[:f.index("\n}\n")]
         self.assertIn("#define TEXT_GAP_MS 150", U)
-        self.assertIn("LV_INDEV_STATE_PRESSED) { s_text_skipped++; return; }", f)
+        self.assertIn("LV_INDEV_STATE_PRESSED;", f)
+        self.assertIn("haptic_strength() == 0, finger,", f)   # a finger: let go (tw_tick_ok, test_talk_home)
         self.assertIn('haptic_click("text", false);', f)
         self.assertNotIn("haptic_play_named", f)
 
     def test_where_text_appears_once(self):
-        self.assertIn("if (chat_text != nav_chat_open()) return;", U)   # only the screen that's showing
+        self.assertIn("if (chat_text != nav_chat_open()) return false;", U)   # only the screen that's showing
         self.assertIn("ui_micro_text_shown(buf, &s_live_sents, true);", N)   # every new word, not each sentence (21 Dec 2:09 PM)
         b = N[N.index("static lv_obj_t *bubble(const char *text, bool you)"):]
         b = b[:b.index("\n}\n")]
@@ -45,7 +46,7 @@ class TextTick(unittest.TestCase):
     def test_your_words_click(self):   # 10:43 AM: "my words when they are rendering it also doesn't vibrate"
         y = N[N.index("static void you_set(const char *text)"):]
         y = y[:y.index("\n}\n")]
-        self.assertIn("ui_micro_text_shown(text, &was, true);", y)
+        self.assertIn("ui_micro_text_shown(text, &was, true)", y)
         h = A[A.index("static void heard_tick(lv_timer_t *t)"):]
         h = h[:h.index("\n}\n")]
         self.assertIn("ui_micro_text_tick(false);", h)

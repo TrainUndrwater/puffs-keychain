@@ -38,7 +38,7 @@ class MemSteps(unittest.TestCase):
         s = src("sprites.c")
         body = s[s.index("static bool frames_rebuild(void)"):]
         body = body[:body.index("\n}\n")]
-        self.assertIn('if (was_out) mem_note("face frames back")', body)
+        self.assertIn('if (was_out) { mem_note("face frames back"); mem_map("face frames back"); }', body)
 
     def test_boot_and_gallery_steps(self):
         """the pool is measured after boot and around a Gallery open and close (what Gallery gives back)."""

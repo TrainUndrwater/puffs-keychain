@@ -9,6 +9,9 @@
 #include "cJSON.h"
 #include "cam_alert_logic.h"
 #include "camplay.h"
+#include "cam_alert.h"   // cam_alert_make_room_long: the face lets go for a picture (27 Dec)
+#include "bigbuf.h"
+#include "sprites.h"
 #include "esp_attr.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
@@ -65,7 +68,7 @@ static int64_t s_token_until, s_kit_next, s_kit_tried = -KIT_RETRY;
 static atomic_bool s_have, s_save, s_erase, s_signin_bad, s_big;   // s_big: a live view or its decoder has memory
 static _Atomic int64_t s_heard;
 static int64_t s_try;                                     // nest_light's (main task)
-static char *s_buf;                                       // BUF, the task's
+static char *s_buf;                                       // BUF, the task's; only while it fetches or listens (buf_take)
 static EXT_RAM_BSS_ATTR char s_seen[16][12];              // the last alerts, shown or not: Google sends an event again as it goes on
 static int s_seen_at;
 
@@ -74,6 +77,17 @@ static void lock(void) { xSemaphoreTake(s_mu, portMAX_DELAY); }
 static void unlock(void) { xSemaphoreGive(s_mu); }
 static void *ps(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM); }
 static bool busy(void) { return live_busy() || talk_busy(); }
+// The 32 KB answer buffer only while it's used (27 Dec memory batch: held all day for a Google listen that comes only
+// with the Mac off): taken for a kit fetch or a listening stretch, given back after. None: that round waits.
+static bool buf_take(void)
+{
+    if (!s_buf) s_buf = heap_caps_calloc(1, BUF, MALLOC_CAP_SPIRAM);
+    return s_buf != NULL;
+}
+static void buf_drop(void)
+{
+    if (s_buf) { memset(s_buf, 0, BUF); heap_caps_free(s_buf); s_buf = NULL; }
+}
 
 // ---------------------------------------------------------------- the kit
 void nest_init(void)
@@ -331,19 +345,48 @@ static void live_stop_google(const trade_t *t)
     cJSON_free(body);
 }
 
-static bool room(void)
+static bool room(bool say, bool made)
 {
     size_t f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), l = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
            i = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     if (f >= ROOM_FREE && l >= ROOM_BLOCK && i >= ROOM_IRAM) return true;
-    use_log("nest: no room for a picture: PSRAM %u KB, largest %u, iram %u", (unsigned)(f / 1024), (unsigned)(l / 1024), (unsigned)(i / 1024));
+    if (say) use_log("nest: no room for a picture%s: PSRAM %u KB, largest %u, iram %u", made ? " (face let go)" : "", (unsigned)(f / 1024),
+                     (unsigned)(l / 1024), (unsigned)(i / 1024));
     return false;
+}
+// 27 Dec: the 9th "no picture" (Puffs' own Google path, the Mac down: "nest: no room") gets the Mac path's room-making
+// (watch.c camera_still): what the camera player lets go when it lands goes first (the face's stills and read-ahead,
+// the Alerts face's pictures, the cards' pixels), held while the live view and its decoder run (cam_alert_make_room_long),
+// then kept ROOM_HOLD_MS for the alert's player when the still was saved, else given back at once
+#define NEST_ROOM_WAIT_MS 1000
+static bool make_room(void)   // true: room now; the hold is on either way (room_done)
+{
+    cam_alert_make_room_long(true);
+    sprites_poke();   // the light dot polls slowly
+    for (int w = 0; w < NEST_ROOM_WAIT_MS && !sprites_frames_released(); w += 50) vTaskDelay(pdMS_TO_TICKS(50));
+    bigbuf_trim_all();   // pooled big blocks nobody holds: back to the heap, which the live view's decoder uses
+    bool ok = room(true, true);
+    if (ok) use_log("nest: room made for a picture (the face let go first)");
+    return ok;
+}
+static void room_done(bool kept)
+{
+    cam_alert_make_room_long(false);
+    if (!kept) cam_alert_make_room(false);
 }
 
 // The live view's first keyframe: the still onto the SD card, and the JPEG for OpenAI (yours to free). false: no picture
+static bool picture_in(const char *id, const char *device, uint8_t **ai, int *ai_n);
 static bool picture(const char *id, const char *device, uint8_t **ai, int *ai_n)
 {
-    if (!room()) return false;
+    bool made = !room(false, false);
+    if (made && !make_room()) { room_done(false); return false; }
+    bool saved = picture_in(id, device, ai, ai_n);
+    if (made) room_done(saved);
+    return saved;
+}
+static bool picture_in(const char *id, const char *device, uint8_t **ai, int *ai_n)
+{
     trade_t *t = heap_caps_calloc(1, sizeof(*t), MALLOC_CAP_SPIRAM);
     if (!t) return false;
     t->device = device;
@@ -576,16 +619,19 @@ static void task(void *arg)
         int64_t t = now_ms();
         if (!may_listen()) {
             if (c) { esp_http_client_cleanup(c); c = NULL; }
+            buf_drop();
             if (since) { use_log("nest: listened for %d s, %u pulls", (int)((t - since) / 1000), pulls); since = 0; }
             atomic_store(&s_heard, 0);
             if (sync_connected() && !sync_away() && mac_online() && !busy() && t >= s_kit_next && t - s_kit_tried >= KIT_RETRY) {
                 s_kit_tried = t;
-                kit_fetch();
+                if (buf_take()) kit_fetch();   // none: tried again in KIT_RETRY
+                buf_drop();
             }
             continue;
         }
         if (t < again) { vTaskDelay(pdMS_TO_TICKS(500)); continue; }
         if (!since) { since = t; pulls = 0; use_log("nest: the Mac isn't answering, listening to Google"); }
+        if (!buf_take()) { again = t + 30000; continue; }   // no room for Google's answers: in 30 s
         if (!token()) { again = now_ms() + nest_backoff_ms(++fails); continue; }
         snprintf(url, sizeof(url), PUBSUB "%s:pull", s_kit.sub);
         if (!c) c = https(url);
@@ -612,8 +658,7 @@ static void task(void *arg)
 void nest_start(void)
 {
     if (!s_mu) return;
-    s_buf = heap_caps_calloc(1, BUF, MALLOC_CAP_SPIRAM);
-    if (!s_buf || xTaskCreatePinnedToCoreWithCaps(task, "nest", 12 * 1024, NULL, 2, &s_task, 0, MALLOC_CAP_SPIRAM) != pdPASS)
+    if (xTaskCreatePinnedToCoreWithCaps(task, "nest", 12 * 1024, NULL, 2, &s_task, 0, MALLOC_CAP_SPIRAM) != pdPASS)
         ESP_LOGW(TAG, "no task: no camera alerts without the Mac this boot");
 }
 

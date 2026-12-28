@@ -7,6 +7,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 
 // From watch.c's worker (any task): the alert's camera name and line, and its picture
 // Takes the picture: freed here.
@@ -34,10 +35,18 @@ void cam_alert_reveal(const char *id, const char *title, uint16_t *px, int side)
 // An animated drawing: call just before cam_alert_picture / cam_alert_reveal for that id; its clip (camplay_gallery_clip)
 // loops over the picture once the player is up (NULL clip: none)
 void cam_alert_set_anim(const char *id, const char *clip);
+// its frames came after its still was shown (24 Dec: shown at frame 0): the player showing that drawing starts them
+void cam_alert_anim_late(const char *id, const char *clip);
 void cam_alert_close(void);   // display lock held: the player goes, as a swipe would (the screen test)
 // Room for a drawing's full screen before it is decoded: on, what the player lets go once it lands goes now (the pal's
 // frames, the Alerts face's pictures, the cards' pixels), kept for the player; off, given back if no player came
 void cam_alert_make_room(bool on);
+// The same for a camera alert's still alone (27 Dec): the face holds the frame it shows and lends only its other frame
+// block (enough for a CAM_ALERT_PX picture). false: it can't, and the whole room was made as cam_alert_make_room(true).
+// Given back by cam_alert_make_room(false), the 5 s rule or the player's own room. Wait for sprites_one_state()
+bool cam_alert_make_room_still(size_t need);
+// Puffs' own Google picture (nest.c, 27 Dec): as cam_alert_make_room(true), held while on; off starts the 5 s rule
+void cam_alert_make_room_long(bool on);
 bool cam_alert_waiting(void);   // one is on its way to the screen (the light dot stays up for it)
 void cam_alert_tick(void);   // main loop, ~10x a second (takes the display lock)
 bool cam_alert_showing(void);

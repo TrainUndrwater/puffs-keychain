@@ -36,7 +36,9 @@
 #include "home_watch.h"
 #include "perf.h"
 #include "sprites.h"
+#include "arena.h"   // arena_lend: the face's frame blocks lent while an app covers home (logged)
 #include "use_log.h"
+#include "ui_meas.h"   // the tear meter's player line (27 Dec)
 #include "place_logic.h"
 #include "place_qr.h"
 
@@ -72,6 +74,7 @@ static char s_id[24];
 // An animated drawing (draw.c): its picture first, then its clip ("g" + gallery number, camplay_gallery_clip) looping
 // over it. Set for that drawing's id just before its offer (s_lock); taken when its player is made
 static char s_anim_for[24], s_anim_clip[12];
+static char s_late_for[24], s_late_clip[12];   // cam_alert_anim_late: frames for the drawing already showing
 static char s_clip_id[12];   // the player's clip when it isn't s_id: an animated drawing's, else ""
 static int64_t s_shown_at;
 static bool s_leaving;
@@ -158,6 +161,14 @@ void cam_alert_set_anim(const char *id, const char *clip)
     taskEXIT_CRITICAL(&s_lock);
 }
 
+void cam_alert_anim_late(const char *id, const char *clip)
+{
+    taskENTER_CRITICAL(&s_lock);
+    strlcpy(s_late_for, id && clip ? id : "", sizeof(s_late_for));
+    strlcpy(s_late_clip, clip ? clip : "", sizeof(s_late_clip));
+    taskEXIT_CRITICAL(&s_lock);
+}
+
 bool cam_alert_showing(void) { return s_root != NULL; }
 bool cam_alert_waiting(void) { return s_offer.set || s_wait.set; }
 
@@ -188,19 +199,24 @@ static bool s_player_mode;   // the one owner: on once per player, off once
 EXT_RAM_BSS_ATTR static struct { int step; int64_t at, on_at; unsigned free0, blk0, free1, blk1; } s_pm;   // the perf note
 static unsigned psram_free_kb(void) { return (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024); }
 static unsigned psram_blk_kb(void) { return (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024); }
+static bool s_room_one;   // the room made ahead is one face frame block (cam_alert_make_room_still), not player mode
+static void room_one_end(void) { if (s_room_one) { s_room_one = false; arena_lend_one(false, 0); } }
 static void player_mode(bool on)   // display lock held
 {
+    if (!on) room_one_end();   // the face takes its block back and moves again
     if (on == s_player_mode) return;
     s_player_mode = on;
     if (on) {
         s_pm = (typeof(s_pm)){ .step = 1, .at = now_ms(), .on_at = now_ms(), .free0 = psram_free_kb(), .blk0 = psram_blk_kb() };
-        sprites_release_frames(true);   // the player task lets go (it may be waiting for this lock)
+        arena_lend(SPR_LEND_CAMERA, true);   // the player task lets go (it may be waiting for this lock)
+        room_one_end();   // (after: the whole release comes first, the one block with it)
         home_watch_release(true);
         nav_chat_camera_drop_px();
         ESP_LOGI(TAG, "player mode on: PSRAM free %u KB (largest %u KB) before", s_pm.free0, s_pm.blk0);
     } else {
-        sprites_release_frames(false);
+        arena_lend(SPR_LEND_CAMERA, false);
         home_watch_release(false);
+        camplay_cam_closed();   // the JPEG workspace too (28 Dec: internal at 11 KB mid-call)
         s_pm.step = 3;
         s_pm.at = now_ms();
     }
@@ -216,6 +232,29 @@ void cam_alert_make_room(bool on)   // any task but LVGL's
     bsp_display_lock(-1);
     if (on && !s_root) { s_room_held = true; s_room_at = now_ms(); player_mode(true); }
     else if (!on && s_room_held && !s_root) { s_room_held = false; player_mode(false); }
+    bsp_display_unlock();
+}
+// 27 Dec: a camera still that only wants its picture's block: the face stops on the frame it shows and lends the other
+// frame block (sprites_lend_one), so home isn't blank for the ~1 s before the player covers it. Held and given back as
+// above (player_mode(false) or the player's own player_mode(true) ends it). false: it can't, the whole room was made
+bool cam_alert_make_room_still(size_t need)   // any task but LVGL's
+{
+    bool one = false;
+    bsp_display_lock(-1);
+    if (!s_root && !s_player_mode && (s_room_one || arena_lend_one(true, need))) { s_room_one = one = true; s_room_held = true; s_room_at = now_ms(); }
+    else if (!s_root) { room_one_end(); s_room_held = true; s_room_at = now_ms(); player_mode(true); }
+    bsp_display_unlock();
+    return one;
+}
+// 27 Dec: Puffs' own Google picture (nest.c) with the Mac down: the room is held while the live view and its decoder run
+// (past ROOM_HOLD_MS); off, the ROOM_HOLD_MS wait for the alert's player starts then
+static bool s_room_long;
+void cam_alert_make_room_long(bool on)   // any task but LVGL's
+{
+    bsp_display_lock(-1);
+    s_room_long = on;
+    if (on && !s_root) { room_one_end(); s_room_held = true; player_mode(true); }
+    s_room_at = now_ms();
     bsp_display_unlock();
 }
 // one perf note per player: PSRAM before, once released, once rebuilt (cam_alert_tick)
@@ -321,6 +360,7 @@ static void slide_y_cb(void *o, int32_t v) { s_slide_steps++; lv_obj_set_y(o, v)
 static void slide_log(void)
 {
     int ms = (int)(now_ms() - s_slide_t0);
+    ui_meas_end("camera player");
     if (ms > 0 && s_slide_steps > 1)
         use_log("camera player %s: %d.%d fps (%d frames in %d ms), still %d px (%s)", s_slide_open ? "open" : "close",
                 s_slide_steps * 1000 / ms, s_slide_steps * 10000 / ms % 10, s_slide_steps, ms,
@@ -332,6 +372,8 @@ static void slide(int32_t from, int32_t to, bool open, lv_anim_ready_cb_t done)
     s_slide_steps = 0;
     s_slide_t0 = now_ms();
     s_slide_open = open;
+    ui_meas_begin("camera player");   // to slide_log (tear meter, 27 Dec)
+    ui_meas_tag(open ? "open" : "close", NULL);
     gp_spring_stop(&s_y);   // never two slides on the same player
     lv_anim_delete(s_root, slide_y_cb);
     lv_anim_t a;
@@ -1024,6 +1066,11 @@ void cam_alert_tick(void)
             int32_t want = src->header.w >= CAM_ALERT_PX ? LV_SCALE_NONE : 466 * 256 / src->header.w;
             if (lv_image_get_scale(s_img) != want) lv_image_set_scale(s_img, want);
         }
+        taskENTER_CRITICAL(&s_lock);
+        bool late = s_late_for[0] && !strcmp(s_late_for, s_id) && s_still_only && !s_clip_id[0];
+        if (late) { strlcpy(s_clip_id, s_late_clip, sizeof(s_clip_id)); s_late_for[0] = 0; }
+        taskEXIT_CRITICAL(&s_lock);
+        if (late && !camplay_playing(s_img)) { s_clip_wait = true; s_clip_tries = 0; s_clip_retry_at = 0; s_still_at = now_ms(); }
         const char *clip = s_clip_id[0] ? s_clip_id : s_id;
         if (s_clip_wait && now_ms() >= s_clip_retry_at && (camplay_cached(clip) || now_ms() - s_still_at > 8000)   // on the card (or it never will be: from the Mac)
             && camplay_pal_ready(s_player_mode, sprites_active(), sprites_frames_released(), (long long)(now_ms() - s_pm.on_at))) {
@@ -1056,7 +1103,7 @@ void cam_alert_tick(void)
         else if (!app_screen_awake() || (talking && !s_still_only)) leave(false);
 
     }
-    if (s_room_held && !s_root && !s_wait.set && now_ms() - s_room_at > ROOM_HOLD_MS) { s_room_held = false; player_mode(false); }
+    if (s_room_held && !s_room_long && !s_root && !s_wait.set && now_ms() - s_room_at > ROOM_HOLD_MS) { s_room_held = false; player_mode(false); }
     player_mode_note();
     bsp_display_unlock();
     if (px) bigbuf_put(px);

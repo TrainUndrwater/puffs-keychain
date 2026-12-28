@@ -76,7 +76,9 @@ class EndToEnd(unittest.TestCase):
         self.assertIn('cJSON_GetObjectItem(j, "saved")', live)
         self.assertIn("char *saved = live_saved();", chat)
         self.assertIn("nav_chat_live_line(saved);", chat)
-        self.assertIn("if (!live_speaking()) nav_chat_sending(true);", chat)
+        # Stop that sends: the bar goes at once and Sending shows (one press, 27 Dec)
+        self.assertIn("nav_chat_sending(true);", chat)
+        self.assertIn("if (s_on) voicechat_hang();", chat)
 
 
 class Unread(unittest.TestCase):

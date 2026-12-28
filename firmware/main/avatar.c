@@ -15,10 +15,12 @@
 #include "watch.h"   // watch_active: the z's hold under Alerts
 #include "esp_random.h"
 #include "esp_heap_caps.h"
+#include "psram_top.h"
 #include "esp_log.h"
 #include "voicechat.h"
 #include "use_log.h"
 #include "big_z_logic.h"
+#include "icons_inflate.h"   // the z's pixels, inflated while they show (zzz_use)
 #include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
 LV_FONT_DECLARE(inter_regular_26);   // body text everywhere (owner, 11 Dec)
 LV_FONT_DECLARE(inter_regular_28);   // home replies (owner, 11 Dec 8:00)
@@ -273,8 +275,9 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
 // with a purple outline and glow, pre-drawn and pre-tilted (zzz.c). Beside the
 // head on the right, one at a time: each rises and drifts right while it
 // grows in, then fades. v runs 0..1000 over the whole 3.6 s loop.
-extern const int zzz0_w, zzz0_h, zzz1_w, zzz1_h, zzz2_w, zzz2_h;
-extern const uint8_t zzz0[], zzz1[], zzz2[];
+// Kept deflated in the image (icons_z.c) and inflated when they start (zzz_use; 27 Dec: 77 KB in PSRAM from boot before)
+#define zzz0_w (iz_zzz_w[0])
+#define zzz0_h (iz_zzz_h[0])
 static lv_image_dsc_t s_zdsc[3];
 static int16_t ZX[3] = { 388, 394, 394 }, ZY[3] = { 222, 175, 130 };   // centres on the screen
 // From the top right of the pal's head: the first Z partly over it, the next
@@ -360,16 +363,15 @@ static void fx_anim(lv_obj_t *o, lv_anim_exec_xcb_t cb, int32_t from, int32_t to
 static void build_fx(void)
 {
     for (int i = 0; i < 3; i++) {
-        static const uint8_t *const px[3] = { zzz0, zzz1, zzz2 };
-        const int w = i == 0 ? zzz0_w : i == 1 ? zzz1_w : zzz2_w, h = i == 0 ? zzz0_h : i == 1 ? zzz1_h : zzz2_h;
+        const int w = iz_zzz_w[i], h = iz_zzz_h[i];
         s_zdsc[i] = (lv_image_dsc_t){
             .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = w, .h = h, .stride = w * 4 },
             .data_size = (uint32_t)(w * h * 4),
-            .data = px[i],
+            .data = NULL,   // zzz_on: the pixels while the z's play
         };
         s_sleep_z[i] = lv_image_create(s_scr);
         lv_obj_remove_flag(s_sleep_z[i], LV_OBJ_FLAG_CLICKABLE);
-        lv_image_set_src(s_sleep_z[i], &s_zdsc[i]);
+        lv_obj_set_size(s_sleep_z[i], w, h);   // its box without a source too
         lv_image_set_pivot(s_sleep_z[i], w / 2, h / 2);
         lv_obj_add_flag(s_sleep_z[i], LV_OBJ_FLAG_HIDDEN);
 
@@ -382,6 +384,19 @@ static void fx_reset(void)
         lv_anim_delete(s_sleep_z[i], fx_z);
         lv_obj_add_flag(s_sleep_z[i], LV_OBJ_FLAG_HIDDEN);
     }
+}
+// The small z's pixels (icons_inflate.h): in as they start, out when they stop. false: no room, so the plain "z Z"
+// shows instead (never a blank doze)
+static bool zzz_on(bool on)
+{
+    const uint8_t *px = zzz_use(ZU_FX, on);
+    for (int i = 0; i < 3; i++) {
+        if (!s_sleep_z[i]) continue;
+        lv_image_cache_drop(&s_zdsc[i]);
+        s_zdsc[i].data = px ? zzz_px(i) : NULL;
+        lv_image_set_src(s_sleep_z[i], px ? (const void *)&s_zdsc[i] : NULL);
+    }
+    return px != NULL;
 }
 
 // Resting on battery (owner, 17 Dec 4:00 PM): after 60 s idle everything goes black but the
@@ -462,14 +477,22 @@ static void big_z(bool on)   // display lock held
     }
     if (s_big_z || !s_rest) return;
     size_t bytes = (size_t)BIG_Z_W * BIG_Z_H * 4;
-    s_big_z_px = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+    s_big_z_px = psram_top_alloc(bytes);   // from PSRAM's top (27 Dec 3:39 PM: largest 180 KB on the Z's, 544 at the dot)
     if (!s_big_z_px) {
         use_log("zzz big: skipped, no room for its picture (%u KB; PSRAM largest %u KB)", (unsigned)(bytes / 1024),
                 (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
         return;
     }
     int64_t t0 = esp_timer_get_time();
-    big_z_scale(zzz0, zzz0_w, zzz0_h, s_big_z_px, BIG_Z_W, BIG_Z_H);
+    const uint8_t *z0 = zzz_use(ZU_BIG, true);   // the small z's pixels (inflated for this if they aren't in)
+    if (!z0) {
+        heap_caps_free(s_big_z_px);
+        s_big_z_px = NULL;
+        use_log("zzz big: skipped, no room to inflate the z's");
+        return;
+    }
+    big_z_scale(z0, zzz0_w, zzz0_h, s_big_z_px, BIG_Z_W, BIG_Z_H);
+    zzz_use(ZU_BIG, false);   // (its own copy now)
     s_big_z_dsc = (lv_image_dsc_t){
         .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = BIG_Z_W, .h = BIG_Z_H, .stride = BIG_Z_W * 4 },
         .data_size = (uint32_t)bytes,
@@ -506,7 +529,8 @@ void avatar_rest(int stage)   // display lock held
     // the z's ride on the cover while it's up, and go back under the pal after
     for (int i = 0; i < 3; i++)
         if (s_sleep_z[i]) lv_obj_set_parent(s_sleep_z[i], stage ? s_rest : s_scr);
-    if (stage >= 2) fx_reset();   // the dot alone, or black: the z's stop
+    if (s_zz) lv_obj_set_parent(s_zz, stage ? s_rest : s_scr);   // (the plain z's, when theirs had no room)
+    if (stage >= 2) { fx_reset(); zzz_on(false); if (s_zz) lv_obj_add_flag(s_zz, LV_OBJ_FLAG_HIDDEN); }   // the dot alone, or black: the z's stop
     if (s_rest) {
         if (stage) { lv_obj_remove_flag(s_rest, LV_OBJ_FLAG_HIDDEN); lv_obj_move_foreground(s_rest); }
         else lv_obj_add_flag(s_rest, LV_OBJ_FLAG_HIDDEN);
@@ -768,6 +792,7 @@ void avatar_set_mood(mood_t mood)
     case MOOD_SLEEP:   // dozing (the screen is dimmed too): z's drift up and right
         set_eyes_closed(true);
         if (s_rest_stage >= 2) break;   // the green dot alone (PWR): no z's over it
+        if (!zzz_on(true)) { hide(s_zz, false); break; }   // no room for their pixels: the plain z's
         z_place();
         for (int i = 0; i < 3; i++) {
             hide(s_sleep_z[i], false);
@@ -818,6 +843,7 @@ void avatar_set_mood(mood_t mood)
         lv_arc_set_angles(s_mouth, 210, 330);
         break;
     }
+    if (mood != MOOD_SLEEP || s_rest_stage >= 2) zzz_on(false);   // the z's stopped: their pixels go
     if (sprites_active()) {
         sprites_set_state(sprite_for(mood));
         // Over the full-screen pal, an LVGL arc was re-masked under every
@@ -851,14 +877,17 @@ static const char *status_icon(const char *t)
     return LV_SYMBOL_WARNING;
 }
 
+static const char *s_status_last_quiet;   // the quiet message up now (avatar_set_status_quiet), else NULL
+static bool s_status_quiet;               // this one without the click
 void avatar_set_status(const char *text)
 {
     bsp_display_lock(-1);
+    s_status_last_quiet = NULL;
     if (text && *text) {
         char title[96], sub[128];
         avatar_status_split(text, title, sizeof(title), sub, sizeof(sub));
         // a new message (an error, a status): one click, not again while it stays (18 Dec 10:43 AM)
-        if (lv_obj_has_flag(s_status, LV_OBJ_FLAG_HIDDEN) || strcmp(lv_label_get_text(s_status_title), title))
+        if (!s_status_quiet && (lv_obj_has_flag(s_status, LV_OBJ_FLAG_HIDDEN) || strcmp(lv_label_get_text(s_status_title), title)))
             ui_micro_text_tick(false);
         lv_label_set_text(s_status_icon, status_icon(text));
         lv_label_set_text(s_status_title, title);
@@ -869,6 +898,14 @@ void avatar_set_status(const char *text)
         hide(s_status, true);
     }
     bsp_display_unlock();
+}
+void avatar_set_status_quiet(const char *text)   // (main loop only, like avatar_set_status's callers)
+{
+    if (text && s_status && !lv_obj_has_flag(s_status, LV_OBJ_FLAG_HIDDEN) && s_status_last_quiet == text) return;   // up already: no redraw
+    s_status_quiet = true;
+    avatar_set_status(text);
+    s_status_quiet = false;
+    s_status_last_quiet = text;
 }
 
 void avatar_tick(void)

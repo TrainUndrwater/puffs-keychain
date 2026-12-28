@@ -36,7 +36,8 @@ class Compiled(unittest.TestCase):
         c.live_stop_sends.argtypes = [ctypes.c_bool, ctypes.c_bool, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint]
         c.live_send_done.argtypes = [ctypes.c_longlong, ctypes.c_uint, ctypes.c_uint, ctypes.c_bool, ctypes.c_longlong, ctypes.c_bool]
         c.owner_guard_logic.argtypes = [ctypes.c_int64] * 3
-        c.live_stop_waits.restype = c.live_send_over.restype = ctypes.c_bool
+        c.live_stop_waits.restype = c.live_send_over.restype = c.live_stop_once.restype = ctypes.c_bool
+        c.live_stop_once.argtypes = [ctypes.c_bool, ctypes.c_bool]
         c.live_stop_waits.argtypes = [ctypes.c_bool, ctypes.c_bool]
         c.live_send_over.argtypes = [ctypes.c_longlong]
         c.live_early.restype = ctypes.c_size_t
@@ -59,7 +60,7 @@ class Compiled(unittest.TestCase):
         # "one sec", then Stop: the call hung up while a Tell Puffs note was still being made, so the confirmation
         # never came and the note lost its why. A lookup under way is waited for, even after Puffs has answered.
         self.assertTrue(self.c.live_stop_waits(False, True))
-        self.assertFalse(self.c.live_stop_waits(True, True))     # a second Stop hangs up
+        self.assertFalse(self.c.live_stop_waits(True, True))     # a second Stop: never waits twice (live_stop_once)
         self.assertFalse(self.c.live_stop_waits(False, False))   # no lookup: the rules below
         self.assertFalse(self.c.live_send_over(59999))
         self.assertTrue(self.c.live_send_over(60000))           # the ceiling, however long the lookup
@@ -70,6 +71,7 @@ class Compiled(unittest.TestCase):
         tick = tick[:tick.index("words_in();")]
         self.assertIn("if (live_state() == LIVE_LOOKING) {", tick)
         self.assertIn("s_send_at = now_ms(); s_send_pt = pt; s_spoke_at = 0;", tick)
+        self.assertNotIn("live_speaking()", tick)   # nothing of the answer is heard after Stop: its words time it
         self.assertLess(tick.index("LIVE_LOOKING"), tick.index("live_send_done("))
         self.assertIn('live_send_over(now_ms() - s_send_first)', tick)
 
@@ -77,7 +79,7 @@ class Compiled(unittest.TestCase):
         self.assertFalse(self.sends())                     # nothing said
         self.assertFalse(self.sends(utt=1, yt=1, pt=1))    # after a reply: answered
         self.assertFalse(self.sends(speaking=True, utt=1)) # Puffs talking: the press hangs up as now
-        self.assertFalse(self.sends(sending=True, utt=1))  # a second Stop: at once
+        self.assertFalse(self.sends(sending=True, utt=1))  # sent already: never sends twice
 
     def test_the_call_waits_for_the_answer_to_start_at_most_ten_seconds(self):
         d = self.c.live_send_done   # (since Stop, Puffs' turns at Stop, now, speaking, quiet since it spoke, it has spoken)
@@ -121,10 +123,136 @@ class Compiled(unittest.TestCase):
         self.assertFalse(g(1_000_000, 1_000_000 - 120_000, 0))
 
 
+def body(src, sig):
+    i = src.index(sig)
+    return src[i:src.index("\n}\n", i) + 3]
+
+
+class StopOnce(unittest.TestCase):
+    """27 Dec: Stop had to be pressed several times in Messages. The log: Stop while Puffs was looking it
+    up went to Sending (the bar, the square and Puffs' voice stayed ~6 s); the second press hung up. Now one press is
+    the end for the owner: the square acts on the press, the bar goes, mic and speaker go quiet at once, and the line
+    stays out of sight only until the answer (and its note) is in."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.vc, cls.lc, cls.live = read("voicechat.c"), read("live_chat.c"), read("live.c")
+
+    def test_the_square_acts_on_the_press(self):
+        cb = body(self.vc, "static void send_cb(")
+        press = cb[cb.index("if (code == LV_EVENT_PRESSED && s_call)"):]
+        press = press[:press.index("\n")]
+        self.assertIn("send_act();", press)            # no release, slide or scroll in between
+        self.assertIn("ui_haptic_tap();", press)
+        self.assertIn("lv_obj_add_event_cb(s_send, send_cb, LV_EVENT_PRESSED, NULL);", self.vc)
+        self.assertIn("#define VC_SEND_HIT 13", self.vc)   # 68 px square + 13 a side: a 94 px hit box (>= 60)
+
+    def test_the_bar_goes_before_anything_else(self):
+        act = body(self.vc, "static void send_act(void)")
+        self.assertLess(act.index("voicechat_hang();"), act.index("live_chat_stop("))
+        stop = body(self.lc, "bool live_chat_stop(const char *who)")
+        self.assertLess(stop.index("voicechat_hang();"), stop.index("live_finish()"))   # the talk button's Stop too
+        self.assertLess(stop.index("voicechat_hang();"), stop.index("live_stop_by(who)"))
+        hang = body(self.vc, "void voicechat_hang(void)")
+        self.assertIn("if (!s_call || s_hanging) return;", hang)
+        self.assertIn("timer_resume();", hang)
+        self.assertIn("(s_call && !s_hanging && (chat || s_call_home))", self.vc)   # the strip leaves on that tick
+
+    def test_stop_that_sends_is_silent_at_once(self):
+        fin = body(self.live, "bool live_finish(void)")
+        for k in ("s_mic_quiet, true", "s_spk_mute, true", "s_flush, true", "s_loud_at, 0"):
+            self.assertIn(k, fin)
+        spk = body(self.live, "static void speaker_task(void *arg)")
+        mute = spk[spk.index("if (atomic_load(&s_spk_mute)) {"):]
+        mute = mute[:mute.index("continue;")]
+        self.assertIn("memset(out, 0, sizeof(out));", mute)   # silence plays; what came is dropped
+        self.assertIn("s_ring.r", mute)
+        self.assertIn("atomic_store(&s_again_n, 0);", mute)   # no say-again line either
+        self.assertIn("atomic_load(&s_spk_mute) ||", body(self.live, "bool live_again_play("))
+        self.assertIn('use_log("live stop: tap to quiet %d ms, line closed %d ms after, in the background"', self.live)
+        self.assertIn("atomic_store(&s_spk_mute, false);", self.live)   # each call starts heard
+
+    def test_stop_twice_in_a_row(self):
+        self.assertTrue(self.c_once(True, True))            # sent, awaiting: a second Stop changes nothing
+        self.assertFalse(self.c_once(False, False))         # not sent: Stop as ever
+        self.assertFalse(self.c_once(False, True))
+        stop = body(self.lc, "bool live_chat_stop(const char *who)")
+        once = stop[stop.index("live_stop_once("):]
+        once = once[:once.index("}")]
+        self.assertIn("return true;", once)
+        self.assertNotIn("live_stop", once.replace("live_stop_once", ""))   # no hang-up, nothing back on
+        act = body(self.vc, "static void send_act(void)")
+        self.assertIn("if (s_hanging) return;", act)        # the square, pressed again while it closes
+        again = body(self.lc, "void live_chat_again(void)")
+        self.assertIn("!s_sending && live_hush()", again)   # the talk button: no cut-in on a call already stopped
+
+    def test_stop_during_a_slow_hang_up(self):
+        # weak Wi-Fi: the line takes seconds to close. The screen already moved on (s_hanging, live_hung's early
+        # return); Messages put away meanwhile doesn't cut the answer short
+        tick = body(self.lc, "void live_chat_tick(void)")
+        self.assertIn("else if (s_opened && !s_sending) { s_you_ended = true; live_stop_by(\"Messages put away\"); }", tick)
+        self.assertIn("if (live_busy() && !live_hung()) return;", tick)
+        self.assertIn("if (!failed && !s_sending) audio_chime(false);", tick)   # no end chime seconds after the press
+
+    def test_stop_during_row_fill(self):
+        # Messages adds its older rows ~1.6 s after it opens (msg-rows-first): rows go into the sheet, the square is on
+        # the top layer's bar; a press there never reaches the rows, and acting on the press needs no CLICKED that a
+        # re-layout could cancel
+        self.assertIn("s_ov = lv_obj_create(lv_layer_top());", self.vc)
+        self.assertIn("lv_obj_remove_flag(s_send, LV_OBJ_FLAG_SCROLL_CHAIN);", self.vc)
+        cb = body(self.vc, "static void send_cb(")
+        self.assertLess(cb.index("LV_EVENT_PRESSED && s_call"), cb.index("LV_EVENT_RELEASED"))
+
+    def c_once(self, a, b):
+        if not hasattr(StopOnce, "_so"):
+            d = tempfile.mkdtemp()
+            so = pathlib.Path(d) / "o.so"
+            subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-I", str(FW), "-o", str(so), str(FW / "live_logic.c"), "-lm"],
+                           check=True)
+            StopOnce._so = ctypes.CDLL(str(so))
+            StopOnce._so.live_stop_once.restype = ctypes.c_bool
+            StopOnce._so.live_stop_once.argtypes = [ctypes.c_bool, ctypes.c_bool]
+        return StopOnce._so.live_stop_once(a, b)
+
+
+class ScreenPassStaysCancelled(unittest.TestCase):
+    """Harness review, 26 Dec: an aborted pass re-armed itself and needed only 2 idle minutes, dock or not."""
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        src = read("screen_pass.c")
+        i = src.index("int screen_pass_may_start(")
+        f = pathlib.Path(cls.tmp.name) / "m.c"
+        f.write_text("#include <stdbool.h>\n#include <stdint.h>\n" + src[i:src.index("\n}\n", i) + 3])
+        so = pathlib.Path(cls.tmp.name) / "m.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Werror", "-o", str(so), str(f)], check=True)
+        cls.c = ctypes.CDLL(str(so))
+        cls.c.screen_pass_may_start.argtypes = [ctypes.c_int64, ctypes.c_bool]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_never_off_the_charger(self):
+        self.assertEqual(self.c.screen_pass_may_start(1000, True), -1)
+
+    def test_never_more_than_ten_minutes_after_arming(self):
+        self.assertEqual(self.c.screen_pass_may_start(10 * 60 * 1000, False), 0)
+        self.assertEqual(self.c.screen_pass_may_start(10 * 60 * 1000 + 1, False), -2)
+
+    def test_an_abort_cancels_it_for_good(self):
+        p = read("screen_pass.c")
+        t = p[p.index("static void st_task(void *arg)"):]
+        self.assertNotIn("s_armed = true", t[:t.index("\n}\n")])          # never re-armed by itself
+        poll = p[p.index("void screen_pass_poll(void)"):]
+        self.assertIn("screen_pass_may_start(esp_timer_get_time() / 1000 - s_armed_at, app_on_battery())", poll)
+        self.assertIn("if (verdict < 0) { s_armed = false;", poll)
+
+
 class Wiring(unittest.TestCase):
     def test_sending_goes_when_the_answer_comes_or_the_call_ends(self):
         c = read("live_chat.c")
-        self.assertIn("if (live_speaking()) { if (!s_spoke_at) nav_chat_sending(false); s_spoke_at = now_ms(); }", c)
+        self.assertIn("s_spoke_at = now_ms();\n            nav_chat_sending(false);", c)   # its first words (never heard: StopOnce)
         self.assertIn("if (s_sending) nav_chat_sending(false);", c)
         n = read("nav.c")
         self.assertIn('nav_chat_live_line_locked("Sending...");', n)
@@ -143,9 +271,13 @@ class Wiring(unittest.TestCase):
         self.assertIn("i2c_note(t, e, reg);", h)
         self.assertIn("haptic I2C: first failure since boot at %d s up", h)
 
+    def test_a_hang_up_says_what_it_left_unsent(self):
+        self.assertIn("if (s_on && !s_sending) s_send_unsent = live_kept_ms();", read("live_chat.c"))
+        self.assertIn("int live_kept_ms(void) { return atomic_load(&s_busy) ? (int)(s_early.n / 16) : 0; }", read("live.c"))
+
     def test_the_stop_square_and_a_second_press_go_through_live_chat_stop(self):
         v = read("voicechat.c")
-        self.assertIn('if (live_chat_stop("the stop square")) return;', v)
+        self.assertIn('live_chat_stop("the stop square");', v)
         c = read("live_chat.c")
         self.assertIn('else live_chat_stop("a second press");', c)
         self.assertIn("live_finish()", c)
@@ -157,9 +289,20 @@ class Wiring(unittest.TestCase):
         self.assertIn("live_early(&s_early, q ? hush : x, n,", s)
         self.assertIn("atomic_store(&s_mic_quiet, false);", s)   # each call starts listening
 
-    def test_a_call_with_your_voice_and_no_words_says_so(self):
+    def test_a_start_stop_on_purpose_ends_quietly(self):
+        # 27 Dec: an intended start-stop must not look broken: no line, no error cue, home stays
         c = read("live_chat.c")
-        self.assertIn("That didn't get saved. Try again?", c)
+        self.assertNotIn("didn't get saved", c)
+        self.assertIn("if (s_you_ended && !s_any) s_why[0] = 0;", c)
+        stop = c[c.index("bool live_chat_stop("):c.index("void live_chat_again(void)")]
+        self.assertIn("if (s_on) s_you_ended = true;", stop)                           # Stop, a second press
+        self.assertIn('{ s_you_ended = true; live_stop_by("Messages put away"); }', c)  # Messages closed
+        self.assertIn('s_you_ended = true;\n            live_stop_by("left home before any words");', c)
+        self.assertIn("s_you_ended = false;", c[c.index("s_opened = s_any = s_prop_wait = false;"):][:80])  # each call
+        end = c[c.index("if (s_you_ended && !s_any) s_why[0] = 0;"):]
+        self.assertLess(end.index("s_why[0] = 0;"), end.index("bool failed = s_why[0] && !s_any;"))  # before the error cue
+        # a failure you didn't end yourself (network, call not ready) still shows its line
+        self.assertIn("nav_chat_live_fail(s_why);", c)
         self.assertIn('use_log("tell puffs: from %s, spoke %u, heard %u, shown %u, answered %u, stop %s%s, unsent at stop %d ms"', c)
 
     def test_every_hang_up_says_what_did_it(self):

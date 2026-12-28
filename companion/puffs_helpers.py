@@ -25,6 +25,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -213,6 +214,41 @@ def popen(name: str, extra: list | None = None, cfg: dict | None = None, pipes: 
     if pipes:
         return Remote(ln, pid, open(mine[0], "w", buffering=1), open(mine[1], "r"))
     return Remote(ln, pid)
+
+
+# ------------------------------------------------------------------ the daily jobs (26 Dec)
+
+_jobs = None
+
+
+def daily(name: str, timeout: float = 1900) -> str:
+    """Run one daily job ("worktrees" or "backup", puffs_daily.py) and return its result line. From inside the
+    bridge's sandbox the launcher runs it: the bridge sends only the name and a pipe, the answer comes down the pipe.
+    Raises OSError / ValueError when it's refused (unknown, another one running, already ran in 23 h)."""
+    ln = link()
+    if ln is None:
+        global _jobs
+        import puffs_daily
+        _jobs = _jobs or puffs_daily.Jobs()
+        _jobs.claim(name)
+        return _jobs.run(name)
+    r, w = os.pipe()
+    try:
+        ln.ask({"op": "daily", "name": name}, [w])
+    except BaseException:
+        os.close(r)
+        raise
+    finally:
+        os.close(w)
+    with open(r, "rb") as f:   # the launcher closes its end when the job is done
+        import select
+        out, end = b"", time.monotonic() + timeout
+        while time.monotonic() < end and select.select([f], [], [], max(0.0, end - time.monotonic()))[0]:
+            chunk = os.read(f.fileno(), 4096)
+            if not chunk:
+                break
+            out += chunk
+    return out.decode("utf-8", "replace").strip()[:600] or "(no answer from the launcher)"
 
 
 # ------------------------------------------------------------------ opening apps and links

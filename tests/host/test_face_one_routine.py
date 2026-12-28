@@ -19,9 +19,10 @@ class FaceOneRoutine(unittest.TestCase):
         self.s = (FW / "sprites.c").read_text()
 
     def test_choosing_a_face_asks_for_its_first_frame(self):
-        b = body(self.s, "bool sprites_set_pal(const char *pal)")
+        b = body(self.s, "static bool set_pal(const char *pal, bool save)")
         self.assertLess(b.index("s_reopen = true;"), b.index("s_face_new = true;"))
-        self.assertIn('use_log("pal: %s chosen', b)
+        self.assertIn('use_log("pal: %s %s (hold', b)
+        self.assertIn('save ? "chosen" : "shown, not saved"', b)
         self.assertLess(b.index("s_face_new = true;"), b.index("nvs_open"))   # the refusal above returns first
 
     def test_a_hold_never_skips_the_first_frame(self):
@@ -40,7 +41,7 @@ class FaceOneRoutine(unittest.TestCase):
 
     def test_old_picture_stays_until_the_swap(self):
         # nothing clears home's picture on a same-size choice: the old frame stays until the new one is drawn
-        b = body(self.s, "bool sprites_set_pal(const char *pal)")
+        b = body(self.s, "static bool set_pal(const char *pal, bool save)")
         self.assertNotIn("lv_image_set_src", b)
         self.assertNotIn("memset(s_buf", b)
 

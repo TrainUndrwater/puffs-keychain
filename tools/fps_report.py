@@ -34,6 +34,10 @@ TAPS = re.compile(r"\btick .*\btaps (\d+)")
 ODD = re.compile(r"^(\S+ \S+) \+\d+s (buzz (?:cut short|slow|fault): .+)")
 CHANGE = 0.09
 MIN_N = 3   # a change needs this many timings on each side (one open is noise)
+# The feel to keep (27 Dec on 30441abf: the Faces switcher judged smooth): real-use medians that
+# night. No later build may go more than CHANGE under these; other screens aim for them.
+REFERENCE = {"pals glide": 47.0, "pals slide up": 36.0, "pals slide down": 90.0}
+REF_BUILD = "30441abf"
 
 
 def parse(lines, last=None):
@@ -194,6 +198,16 @@ def flags(seen, order):
     return out
 
 
+def below_reference(seen, cur):
+    """(screen, median, reference) for each reference screen whose median on cur is more than CHANGE under it."""
+    out = []
+    for screen, ref in REFERENCE.items():
+        v = seen.get((screen, cur))
+        if v and statistics.median(v) < ref * (1 - CHANGE):
+            out.append((screen, statistics.median(v), ref))
+    return out
+
+
 def report(seen, order, brief=False, last=None):
     rows = []
     if not seen:
@@ -203,6 +217,8 @@ def report(seen, order, brief=False, last=None):
     for screen, b, ma, mb in [(f[0], f[2], f[3], f[4]) for f in flags(seen, order) if f[0] in live]:
         word = "SLOWER" if mb < ma else "faster"
         rows.append(f"  {word}: {screen}: {ma:.0f} -> {mb:.0f} fps (median, build {b})")
+    for screen, m, ref in below_reference(seen, cur):
+        rows.append(f"  BELOW REFERENCE: {screen}: {m:.0f} fps, the floor is {ref:.0f} ({REF_BUILD}, reference)")
     slow = sorted(((s, seen[(s, cur)]) for s in live), key=lambda kv: statistics.median(kv[1]))
     shown = "the newest build" if order[-1] == cur else f"{cur}, the newest with timings (none yet on {order[-1]})"
     head = f"real-use fps on {shown} (median, worst tenth, times):"

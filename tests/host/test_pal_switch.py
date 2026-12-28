@@ -15,7 +15,7 @@ def body(src, head):
 
 class NoRestart(unittest.TestCase):
     def test_set_pal_asks_the_player(self):
-        b = body(S, "bool sprites_set_pal(const char *pal)")
+        b = body(S, "static bool set_pal(const char *pal, bool save)")
         self.assertNotIn("esp_restart", b)
         self.assertIn("s_resize_w = h.w;", b)
         # the size is asked for before the reopen, so no frame of the new pal is read at the old size
@@ -40,7 +40,7 @@ class NoRestart(unittest.TestCase):
             self.assertIn(s, b)
         self.assertIn("if (s_h == 380 || (s_w == 466 && s_h < 466)) lv_obj_align(s_img, LV_ALIGN_BOTTOM_MID, pal_dx(), pal_dy());", S)
         # frees come before the new frames are taken
-        self.assertLess(b.index("bigbuf_put(s_buf[i]);"), b.index("bigbuf_get((size_t)nw * nh * 2, true)"))
+        self.assertLess(b.index("bigbuf_put(s_buf[i]);"), b.index("bigbuf_face_get((size_t)nw * nh * 2, true, true)"))
         # the picture lets go of the old buffers under the display lock before they're freed
         self.assertLess(b.index("lv_image_set_src(s_img, NULL);"), b.index("bigbuf_put(s_buf[i]);"))
 
@@ -97,11 +97,13 @@ class TapToPick(unittest.TestCase):
         self.assertIn("PAL_PICK_GREEN", pick)
 
     def test_retired_hidden(self):
-        r = body(N, "static bool pal_retired(const char *d)")
-        self.assertIn('!strncmp(d, "tansy", 5)', r)
-        for d in ('"pip"', '"flurry"', '"juniper"'):
-            self.assertIn(d, N[N.index("RETIRED_DIR[]"):N.index("static bool pal_retired")])
-
+        # hidden pals sit in puffs/sprites-retired/, outside the scanned folder; no name list in the
+        # firmware, so a new face can take an old name back (27 Dec: Pip, Juniper)
+        self.assertNotIn("RETIRED_DIR", N)
+        self.assertNotIn("pal_retired", N)
+        scan = body(N, "static void pals_scan(void)")
+        self.assertIn('opendir("/sdcard/puffs/sprites")', scan)
+        self.assertNotIn("sprites-retired", scan)
 
 if __name__ == "__main__":
     unittest.main()
@@ -123,7 +125,7 @@ class AlwaysThePal(unittest.TestCase):
         b = body(N, "static void slot_set(int k, int i, int step)")
         # own size first, then another size, then the small picture; the circle last
         own = b.index("s_pal_px[i][step] ? &s_pal_dsc[i][step] : NULL")
-        other = b.index("if (s_pal_px[i][j]) d = &s_pal_dsc[i][j];")
+        other = b.index("if (j >= 0 && j < PAL_STEPS && s_pal_px[i][j]) d = &s_pal_dsc[i][j];")   # the nearest made size (27 Dec)
         thumb = b.index("if (!d && thumb_ok(i)) d = &s_thumb_dsc[i];")
         circle = b.index("lv_obj_remove_flag(s_pal_none[k], LV_OBJ_FLAG_HIDDEN);")
         self.assertLess(own, other)
@@ -142,11 +144,10 @@ class AlwaysThePal(unittest.TestCase):
         self.assertIn("xQueueCreate(2 * PALS_MAX, sizeof(pal_job_t))", N)
 
     def test_new_pals_stay_visible(self):
-        # creature, dog and monster are new pals (owner, 13 Dec): not on the retired list
-        r = N[N.index("RETIRED_DIR[]"):N.index("static bool pal_retired")]
-        for d in ("creature", "dog", "monster"):
-            self.assertNotIn(d, r)
-
+        # new pals reuse old names (pip, juniper): nothing in the scan hides a name
+        scan = body(N, "static void pals_scan(void)")
+        self.assertIn("if (!sprites_pal_present(e->d_name)) continue;", scan)
+        self.assertNotIn("KNOWN_DIR", N)   # 27 Dec: no built-in names table; every face is the card's
 
 class NeverRestarts(unittest.TestCase):
     """Two crashes on battery, 13 Dec 1:28 and 1:33 PM (no crash dump: a deliberate restart): a pal
@@ -180,10 +181,10 @@ class NeverRestarts(unittest.TestCase):
         self.assertIn("resize_buffers(s_prev_w, s_prev_h)", r)
         self.assertIn("storage_event(", r)                                # and it's in events.log
         self.assertNotIn("nvs_", r)                                      # no flash write from a PSRAM stack
-        self.assertNotIn("esp_restart", body(S, "bool sprites_set_pal(const char *pal)"))
+        self.assertNotIn("esp_restart", body(S, "static bool set_pal(const char *pal, bool save)"))
 
     def test_refused_up_front(self):
-        b = body(S, "bool sprites_set_pal(const char *pal)")
+        b = body(S, "static bool set_pal(const char *pal, bool save)")
         self.assertIn("if (resize && !sprites_pal_fits(pal))", b)
         refuse = b[b.index("if (resize && !sprites_pal_fits(pal))"):]
         refuse = refuse[:refuse.index("return false;")]
@@ -233,14 +234,14 @@ class MiddlePalMoves(unittest.TestCase):
         for n in ("#define PAL_LIVE_MS 150", "sprites_guest(PAL_DIR[s_pal_i], s_pal_live_img, pal_live_first);",
                   "sprites_guest(NULL, NULL, NULL);", "pal_live_arm();   // the middle pal moves a moment later",
                   "pal_live_stop();   // the still back before anything moves", "pal_live_stop();   // the pick's bounce scales the still",
-                  "if (closing && o == s_pals) pal_live_stop();", "if (s_panel == s_pals) { s_pals_up = true; pal_live_arm(); }",
+                  "if (closing && o == s_pals) pal_live_stop();", "if (s_pals && s_panel == s_pals) { s_pals_up = true; pal_live_arm(); }",
                   "still_crop((const uint16_t *)d->data, d->header.w, d->header.h, &ox, &oy, &side);"):
             self.assertIn(n, nav, n)
         closed = nav.split("static void pals_closed(void)\n{")[1].split("\n}\n")[0]
         self.assertIn("pal_live_stop();", closed)
         guest = spr.split("// ---- the switcher's middle pal")[1].split("// listening on home")[0]
         self.assertNotIn("malloc((size_t)s_w * s_h * 2, ", guest)   # no new frame buffers
-        for n in ("g_h.w != s_w || g_h.h != s_h", "if (s_guest_gen == g_gen && s_guest_img) {", "lv_image_set_src(s_guest_img, &s_dsc[slot]);",
+        for n in ("g_h.w != s_w || g_h.h != s_h", "if (s_guest_gen == g_gen && s_guest_img) {", "guest_show(slot, first);",   # (27 Dec: its changed box, TE-paced)
                   "g_own_back = true;"):
             self.assertIn(n, guest, n)
         self.assertIn("if ((s_paused || held()) && !listen_anim && !g_own_back && !s_rebuilt_show && !s_face_new && !face_pending) {", spr)

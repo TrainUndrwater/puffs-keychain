@@ -1,0 +1,54 @@
+"""An update's restart in the quiet hours stays dark (26 Dec: updates go on overnight on the charger as
+soon as they're ready); the first touch or raise lights it as from the dot (screen_wake)."""
+import pathlib
+import unittest
+
+MAIN = (pathlib.Path(__file__).resolve().parents[2] / "firmware" / "main" / "main.c").read_text()
+
+
+class DarkUpdateBoot(unittest.TestCase):
+    def setUp(self):
+        i = MAIN.index("lv_refr_now(NULL);   // black (or the first fox frame) is now in the panel")
+        self.up = MAIN[i:MAIN.index('mem_note("after boot");', i)]
+
+    def test_only_a_software_restart_in_the_quiet_hours(self):
+        self.assertIn("bool dark_boot = esp_reset_reason() == ESP_RST_SW && time(NULL) > 1700000000 && cam_quiet_now();",
+                      self.up)
+
+    def test_left_dark_as_at_the_dot_and_lit_otherwise(self):
+        self.assertIn("if (dark_boot) s_screen = SCREEN_OFF;", self.up)
+        self.assertLess(self.up.index("if (dark_boot) s_screen = SCREEN_OFF;"), self.up.index("bsp_display_backlight_on();"))
+        self.assertIn("else {\n        bsp_display_backlight_on();", self.up)
+        self.assertIn('batlog("screen: an update\'s restart in the quiet hours, left dark");', self.up)
+
+    def test_a_touch_lights_it_from_off(self):
+        w = MAIN[MAIN.index("static void screen_wake(void)"):]
+        w = w[:w.index("\n}\n")]
+        self.assertIn("if (s_screen == SCREEN_OFF) bsp_display_backlight_on();", w)
+
+    def test_every_way_of_waking_still_lights_it(self):
+        # (coordinator, 26 Dec 8:27 AM) a touch, the raise or a tap of the case, both buttons, a camera alert
+        touch = MAIN[MAIN.index("if (lv_display_get_inactive_time(NULL) < 400) {"):][:200]
+        self.assertIn("screen_wake();", touch)
+        ev = MAIN[MAIN.index("// things you do wake the screen; background events"):]
+        ev = ev[:ev.index("switch (ev.type) {", ev.index("switch (ev.type) {") + 1)]
+        self.assertIn("default:\n                woke_screen = s_screen != SCREEN_AWAKE;\n                screen_wake();", ev)
+        for quiet in ("EV_SYNC_ACTIVE", "EV_MAC_WORKING"):   # the background ones are named; buttons and the raise aren't
+            self.assertIn(quiet, ev)
+        for wakes in ("EV_BTN_NOTE", "EV_BTN_PWR", "EV_RAISE", "EV_TAP"):
+            self.assertNotIn(wakes, ev)
+        cam = MAIN[MAIN.index("case EV_CAMERA_WAKE:"):][:400]
+        self.assertIn("screen_wake();", cam)
+        pwr = MAIN[MAIN.index("case EV_BTN_PWR:"):][:900]
+        self.assertIn("if (!woke_screen && now_ms() > 6000) {", pwr)   # a PWR press that woke it only wakes it
+
+    def test_a_crash_restart_lights_as_before(self):
+        # panics and watchdogs aren't ESP_RST_SW: only an update's (or a restart asked for) stays dark
+        cond = self.up[self.up.index("bool dark_boot"):self.up.index(";", self.up.index("bool dark_boot"))]
+        for crash in ("ESP_RST_PANIC", "ESP_RST_INT_WDT", "ESP_RST_TASK_WDT", "ESP_RST_WDT", "ESP_RST_BROWNOUT"):
+            self.assertNotIn(crash, cond)
+        self.assertIn("== ESP_RST_SW", cond)
+
+
+if __name__ == "__main__":
+    unittest.main()

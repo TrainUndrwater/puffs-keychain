@@ -21,6 +21,7 @@
 #include "live_tools_logic.h"
 #include "place_logic.h"
 #include "music.h"
+#include "sonos_find.h"
 #include "sonos_parse.h"
 #include "use_log.h"
 #include "watch.h"
@@ -130,6 +131,11 @@ bool live_tools_delegate(const char *delegation_id, const char *words, bool draw
     lt_route_t r;
     if (!delegation_id || strlen(delegation_id) > LT_CALL_ID_MAX) return false;
     ask_t a = { .kind = lt_route(words, draw, &r), .deleg = true, .v = r.v };
+    if (!draw && music_later_waiting() && lt_cancels(words)) {   // "never mind" while music waits for the call's end (27 Dec)
+        a.kind = LT_MUSIC;
+        strlcpy(r.a, "cancel", sizeof(r.a));
+        r.b[0] = r.c[0] = 0;
+    }
     if (a.kind == LT_NONE) a.kind = LT_MAC_ONLY, a.lookup = true;
     if (a.kind == LT_VNOTE) vnotes_app_ask();
     if (a.kind == LT_DRAW) strlcpy(a.c, words ? words : "", sizeof(a.c));   // the subject: what they said
@@ -145,7 +151,8 @@ bool live_tools_delegate(const char *delegation_id, const char *words, bool draw
 
 void live_tools_find(const char *id, const char *room, const char *query)
 {
-    if (!id || !query || !*query || strlen(id) > LT_CALL_ID_MAX) return;
+    if (query && !*query) { music_later_cancel(); return; }   // "never mind", or pause, in a call through the Mac: its pill goes too
+    if (!id || !query || strlen(id) > LT_CALL_ID_MAX) return;
     ask_t a = { .kind = LT_MUSIC, .mac = true };
     strlcpy(a.id, id, sizeof(a.id));
     strlcpy(a.a, "play", sizeof(a.a));
@@ -281,6 +288,6 @@ void live_tools_tick(void)
     portEXIT_CRITICAL(&s_mux);
     if (!want || atomic_load(&s_task_on)) return;
     atomic_store(&s_task_on, true);
-    if (xTaskCreateWithCaps(tools_task, "livetools", 8192, NULL, 4, NULL, MALLOC_CAP_SPIRAM) != pdPASS) atomic_store(&s_task_on, false);
+    if (xTaskCreateWithCaps(tools_task, "livetools", 10240, NULL, 4, NULL, MALLOC_CAP_SPIRAM) != pdPASS) atomic_store(&s_task_on, false);
 }
 #endif

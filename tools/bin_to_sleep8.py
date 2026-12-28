@@ -5,6 +5,8 @@ from PIL import Image
 src, dst, prev = sys.argv[1:4]
 d = open(src, 'rb').read()
 ver, fmt, w, h, n, loop = struct.unpack('<BBHHHH', d[4:14]); p = 14
+if ver != 2 or fmt != 0:   # 27 Dec: indexed version 3 faces aren't read here (convert their PNGs)
+    sys.exit(f'{src}: version {ver} format {fmt}: only version 2 RGB565 rows')
 want = set(range(0, n, 3))
 frames = []
 for i in range(n):

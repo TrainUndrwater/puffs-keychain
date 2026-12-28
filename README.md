@@ -184,7 +184,7 @@ The puck runs on Mac + Anthropic (Claude through your Mac) or on OpenAI (GPT): o
 * **Learns as you use it:** Tell it once and it remembers.
 * **Takes notes:** "Take a note" starts a voice note; ask about your notes any time. See [Notes](#notes).
 * **Draws for you:** Ask for a picture and it lands in Messages and Gallery.
-* **Writes your emails:** In your style, saved as a draft. Edit it by voice, then send it yourself. The puck never sends anything.
+* **Writes your emails:** In your style, saved as a draft. Edit it by voice, then send it yourself. The one thing the puck sends by itself is a picture you ask for, to you or to people on your own list.
 * **Great with kids:** Playful, patient, and honest that it's an AI.
 
 ## Privacy and security

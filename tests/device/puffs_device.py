@@ -32,7 +32,7 @@ def _token() -> str:
 
 class Device:
     def __init__(self, host: str | None = None, bridge: str = "http://127.0.0.1:8790"):
-        self.host = host or os.environ.get("PUFFS_HOST", "10.0.4.191")
+        self.host = host or os.environ.get("PUFFS_HOST", "puffs.local")
         self.bridge = bridge
         self._tok = _token()
 

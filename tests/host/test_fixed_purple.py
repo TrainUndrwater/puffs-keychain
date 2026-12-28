@@ -43,21 +43,23 @@ class FixedPurple(unittest.TestCase):
     def test_messages_never_reads_the_pal(self):
         cb = fn(NAV, "static void chat_backdrop(bool opening)\n{")
         self.assertNotIn("avatar_pal_colours", cb)
-        self.assertIn("ui_backdrop_set(&s_chat_bd, PUFFS_PURPLE_TL, PUFFS_PURPLE_TR, PUFFS_PURPLE_B, CHAT_BACK_FLOOR)", cb)
+        self.assertIn("ok = nav_chat_bands_take();", cb)   # the purple bands, held while shown (27 Dec)
+        self.assertIn("ui_backdrop_set((ui_backdrop_t *)c, PUFFS_PURPLE_TL, PUFFS_PURPLE_TR, PUFFS_PURPLE_B, floor)", NAV)
         for gone in ("s_chat_col", "col_near", "CHAT_BACK_PCT", "CHAT_BACK_DEF_", "avatar_pal_colours"):
             self.assertNotIn(gone, NAV, gone)
 
     def test_alerts_never_reads_the_pal(self):
         sb = fn(WATCH, "static void stack_backdrop(bool on)")
-        self.assertIn("ui_backdrop_set(nav_chat_bands(), PUFFS_PURPLE_TL, PUFFS_PURPLE_TR, PUFFS_PURPLE_B, STACK_BACK_FLOOR)", sb)
+        self.assertIn("if (on && nav_chat_bands_take()) {", sb)   # Messages' purple bands (27 Dec: taken if freed)
         for gone in ("avatar_pal_colours", "s_bands_pal", "bands_reusable", "s_stack_bd", "STACK_BACK_PCT", "ui_backdrop_free("):
             self.assertNotIn(gone, WATCH, gone)
 
-    def test_one_set_of_bands_made_at_boot_and_kept(self):
+    def test_one_set_of_bands_held_while_shown(self):
+        # 27 Dec: no longer made at boot and kept; one set, taken at an open, freed by nav's tick (test_mem_batch2)
         self.assertIn("ui_backdrop_t *nav_chat_bands(void);", (MAIN / "nav.h").read_text())
         i = NAV.index("s_chat_bg = ui_backdrop_create(&s_chat_bd, chat, 466);")
-        self.assertIn("ui_backdrop_set(&s_chat_bd, PUFFS_PURPLE_TL, PUFFS_PURPLE_TR, PUFFS_PURPLE_B, 0)", NAV[i:i + 400])
-        self.assertNotIn("ui_backdrop_free(&s_chat_bd)", NAV)
+        self.assertIn("nav_chat_bands_view(s_chat_bg);", NAV[i:i + 400])
+        self.assertEqual(NAV.count("ui_backdrop_free(&s_chat_bd)"), 1)
         self.assertIn("ui_backdrop_create(nav_chat_bands(), lv_layer_top(), 466)", WATCH)   # Alerts: a second view of them
         # the same colours again: nothing redrawn, nothing allocated
         lib = (MAIN / "ui_backdrop.c").read_text()

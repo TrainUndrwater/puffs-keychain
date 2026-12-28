@@ -14,7 +14,7 @@ class CallRam(unittest.TestCase):
             self.assertNotIn(gone, live)
         for gone in ("heap_caps_free(s_mic.buf);", "heap_caps_free(s_pcm)", "heap_caps_free(s_offer)"):
             self.assertNotIn(gone, rtc)
-        self.assertIn("if (!early_keep) early_keep = heap_caps_malloc(LIVE_EARLY_CAP * sizeof(int16_t), MALLOC_CAP_SPIRAM);", live)
+        self.assertIn("if (!early_keep) early_keep = psram_top_alloc(LIVE_EARLY_CAP * sizeof(int16_t));", live)
         self.assertIn("if (!mic_buf) mic_buf = heap_caps_malloc(", rtc)
 
     def test_memory_line_has_the_largest_block(self):

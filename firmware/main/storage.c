@@ -271,7 +271,9 @@ void storage_events_tail(int n)
     if (!f) return;
     enum { W = 160, MAXN = 32 };
     if (n > MAXN) n = MAXN;
-    EXT_RAM_BSS_ATTR static char ring[MAXN][W];   // PSRAM: internal RAM is for Wi-Fi
+    // PSRAM (internal RAM is for Wi-Fi), only while it's read (27 Dec memory batch: 5 KB of BSS kept for a boot read)
+    char (*ring)[W] = heap_caps_malloc((size_t)n * W, MALLOC_CAP_SPIRAM);
+    if (!ring) { fclose(f); return; }
     int count = 0;
     fseek(f, 0, SEEK_END);
     long size = ftell(f);
@@ -286,6 +288,7 @@ void storage_events_tail(int n)
     fclose(f);
     int first = count > n ? count - n : 0;
     for (int i = first; i < count; i++) ESP_LOGI("event", "earlier: %s", ring[i % n]);
+    heap_caps_free(ring);
 }
 
 // Every line of events.old and events.log holding `what` onto the serial log (at boot: every
@@ -295,8 +298,10 @@ void storage_events_grep(const char *what, int max)
     if (!s_ready || !what || max <= 0) return;
     enum { W = 160, MAXN = 48 };
     if (max > MAXN) max = MAXN;
-    EXT_RAM_BSS_ATTR static char ring[MAXN][W];   // PSRAM: internal RAM is for Wi-Fi
-    EXT_RAM_BSS_ATTR static char line[W];
+    // PSRAM (internal RAM is for Wi-Fi), only while it's read (27 Dec memory batch: 8 KB of BSS kept for a boot read)
+    char (*ring)[W] = heap_caps_malloc((size_t)(max + 1) * W, MALLOC_CAP_SPIRAM);
+    if (!ring) return;
+    char *line = ring[max];
     int count = 0;
     const char *paths[] = { STORAGE_ROOT "/puffs/events.old", STORAGE_ROOT "/puffs/events.log" };
     for (int p = 0; p < 2; p++) {
@@ -313,4 +318,5 @@ void storage_events_grep(const char *what, int max)
     ESP_LOGI("event", "on record: %d lines with \"%s\"%s", count, what, count > max ? " (the latest shown)" : "");
     int first = count > max ? count - max : 0;
     for (int i = first; i < count; i++) ESP_LOGI("event", "on record: %s", ring[i % max]);
+    heap_caps_free(ring);
 }

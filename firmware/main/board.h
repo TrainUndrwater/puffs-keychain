@@ -47,5 +47,14 @@ void board_set_rotation(int quarters);
 
 // the LVGL draw buffers fell back to PSRAM (no internal RAM for them at start)
 bool board_draw_in_psram(void);
+// The TE hold for home-face frames (CONFIG_PUFFS_LCD_TE_WAIT, 27 Dec): counts since the last take (display
+// lock held; false when the hold is built out), and this refresh's hold in microseconds (0 when none)
+#include <stdint.h>
+typedef struct { uint32_t held, hold_us, at_once, too_slow, small, no_pulse, finger, us_row, period_us; } board_te_counts_t;
+bool board_te_take(board_te_counts_t *c);
+// the same for one kind (te_pace_logic.h TE_K_*: 1 the Pals sheet's preview, 2 the sheet's moves; 27 Dec)
+bool board_te_take_kind(int kind, board_te_counts_t *c);
+uint32_t board_te_refr_hold_us(void);
+uint32_t board_te_msg_skips(void);   // refreshes the TE hold left alone because Messages was up (27 Dec evening)
 // the margin probe colours for a minute, from now (call as the screen first lights, display lock held)
 void board_margin_probe_show(void);

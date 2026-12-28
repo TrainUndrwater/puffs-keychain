@@ -15,7 +15,7 @@ sys.path.insert(0, str(HERE))
 from test_sonos_find import FW, GROUP, TOOLS, answer, tool  # noqa: E402
 
 COUNT = itertools.count()
-STARTED, NOT_FOUND, NO_SIGNIN, ENDED, FAILED, UNSURE = range(6)
+STARTED, NOT_FOUND, NO_SIGNIN, ENDED, FAILED, UNSURE, IN_CALL, NO_MEMORY = range(8)
 HEADERS = ("esp_attr esp_crt_bundle esp_heap_caps esp_http_client esp_timer live live_kit mac_status nvs sonos_direct sync talk use_log "
            "sdkconfig freertos/FreeRTOS freertos/idf_additions freertos/semphr freertos/task").split()
 OPENAI, TOKEN = "api.openai.com/v1/responses", "mcp-oauth/token"
@@ -47,6 +47,7 @@ class Whole(unittest.TestCase):
         so = pathlib.Path(self.tmp.name) / f"{next(COUNT)}.so"
         so.write_bytes(self.so.read_bytes())
         self.c = c = ctypes.CDLL(str(so))
+        c.sonos_find_later_due.restype = ctypes.c_bool
         c.sonos_find.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
         c.sim_now.restype = ctypes.c_int64
         for f in ("sim_keep", "sim_log", "sim_url", "sim_body", "sonos_find_line"):
@@ -62,8 +63,10 @@ class Whole(unittest.TestCase):
 
     def find(self, words="relaxing Christmas music", wait=20000):
         t = self.c.sim_now()
+        self.c.sim_talk(1)                           # the pass isn't got ahead meanwhile
         r = self.c.sonos_find(words.encode(), GROUP.encode(), wait)
         self.took = self.c.sim_now() - t
+        self.c.sim_talk(0)
         self.assertEqual(self.c.sim_blocks(), 0, "memory or a connection wasn't given back")
         self.assertLessEqual(self.took, wait + 100)
         log = self.c.sim_log().decode()
@@ -208,12 +211,146 @@ class Whole(unittest.TestCase):
     def test_nothing_is_asked_without_a_sign_in_a_key_or_memory(self):
         self.boot(keep=None)
         self.assertEqual(self.find(), NO_SIGNIN)
-        for free, key in ((150, 0), (1024, 1)):
+        for free, piece, key, want in ((140, 1024, 0, NO_MEMORY), (1024, 60, 0, NO_MEMORY), (1024, 1024, 1, FAILED)):
             self.setUp()
             self.boot()
             self.c.sim_set(free, 0, key, 0)
-            self.assertEqual(self.find(), FAILED)
+            self.c.sim_piece(piece)
+            self.assertEqual(self.find(), want)
             self.assertEqual(self.c.sim_nseen(), 0)
+
+    def test_memory_in_pieces_of_100_kb_is_enough(self):
+        self.boot()
+        self.c.sim_set(400, 0, 0, 0)
+        self.c.sim_piece(100)
+        self.step(TOKEN, PASS)
+        self.step(OPENAI, answer())
+        self.step(OPENAI, RAN)
+        self.assertEqual(self.find(), STARTED)
+
+    def test_on_until_they_switch_it_off(self):
+        self.c.sonos_find_on.restype = ctypes.c_bool
+        for flash, want in ((2, True), (1, True), (0, False)):      # 2: never touched
+            self.setUp()
+            self.c.sonos_find_on.restype = ctypes.c_bool
+            self.boot(on=flash)
+            self.assertEqual(self.c.sonos_find_on(), want)
+
+    # ---- beside a call: 10 to 13 KB of internal RAM is all there is as one connects (24 Dec)
+    def test_never_a_connection_during_a_call(self):
+        self.boot()
+        self.c.sim_busy(1)
+        self.assertEqual(self.find(), IN_CALL)       # (a connection would not be in the script: it would stop the test)
+        self.assertEqual((self.c.sim_nseen(), self.took), (0, 0))
+
+    def test_a_call_that_starts_during_a_search_goes_first(self):
+        """Up to the approval; after it the answer is waited for, or nobody knows whether it plays."""
+        for at, asked, want in ((400, 1, IN_CALL), (2000, 2, IN_CALL), (6000, 3, STARTED)):
+            self.setUp()
+            self.boot()
+            self.step(TOKEN, PASS)
+            self.step(OPENAI, answer(), wait=3000)
+            self.step(OPENAI, RAN, wait=3000)
+            self.c.sim_call_in(at)
+            self.assertEqual(self.find(), want, at)
+            self.assertEqual(self.c.sim_nseen(), asked, at)
+            self.assertEqual(self.c.sim_keep(), b"a1\nclient\nturned")   # the sign-in is never cut short
+
+    def due(self):
+        room, query = ctypes.create_string_buffer(40), ctypes.create_string_buffer(80)
+        return (room.value.decode(), query.value.decode()) if self.c.sonos_find_later_due(room, query) else None
+
+    def later(self, words="jazz"):
+        self.c.sim_busy(1)
+        self.c.sonos_find_later(b"Office", words.encode())
+
+    def test_asked_in_a_call_it_starts_once_after_it(self):
+        self.boot()
+        self.later("something else")
+        self.later("jazz")                           # the latest one counts
+        for _ in range(20):
+            self.c.sim_pass(30000)                   # ten minutes of talk
+            self.assertIsNone(self.due())
+        self.c.sim_busy(0)
+        self.assertIsNone(self.due())                # the call's memory comes back first
+        self.c.sim_pass(1500)
+        self.assertEqual(self.due(), ("Office", "jazz"))
+        self.assertIsNone(self.due())
+        self.assertNotIn("jazz", self.c.sim_log().decode())
+
+    def test_after_a_call_its_memory_is_waited_for(self):
+        """Not a fixed time: until it stops coming back and is enough; at last it is tried, to say why on the screen."""
+        self.boot()
+        self.later()
+        self.c.sim_set(38, 0, 0, 0)                  # what a call left of PSRAM (26 Dec)
+        self.c.sim_busy(0)
+        self.assertIsNone(self.due())
+        for free, piece in ((38, 30), (120, 100), (400, 60), (400, 100)):   # too little; growing; in too small pieces; grown
+            self.c.sim_pass(1500)
+            self.c.sim_set(free, 0, 0, 0)
+            self.c.sim_piece(piece)
+            if (free, piece) != (400, 100):
+                self.assertIsNone(self.due(), (free, piece))
+        self.assertEqual(self.due(), ("Office", "jazz"))
+
+    def test_still_growing_is_not_yet_back(self):
+        self.boot()
+        self.later()
+        self.c.sim_set(300, 0, 0, 0)
+        self.c.sim_busy(0)
+        self.assertIsNone(self.due())
+        for free in (400, 500, 600):
+            self.c.sim_pass(1500)
+            self.c.sim_set(free, 0, 0, 0)
+            self.assertIsNone(self.due(), free)
+        self.c.sim_pass(500)
+        self.assertEqual(self.due(), ("Office", "jazz"))
+
+    def test_memory_that_never_comes_back_is_said(self):
+        self.boot()
+        self.later()
+        self.c.sim_set(60, 0, 0, 0)
+        self.c.sim_busy(0)
+        for _ in range(19):
+            self.assertIsNone(self.due())
+            self.c.sim_pass(1000)
+        self.c.sim_pass(1500)
+        self.assertEqual(self.due(), ("Office", "jazz"))
+        self.assertEqual(self.find(), NO_MEMORY)
+        self.assertEqual(self.c.sim_nseen(), 0)
+
+    def test_another_call_first_it_goes_on_waiting(self):
+        self.boot()
+        self.later()
+        self.c.sim_busy(0)
+        self.due()
+        self.c.sim_pass(1000)
+        self.c.sim_busy(1)
+        self.c.sim_pass(300000)
+        self.assertIsNone(self.due())
+        self.c.sim_busy(0)
+        self.assertIsNone(self.due())
+        self.c.sim_pass(1500)
+        self.assertEqual(self.due(), ("Office", "jazz"))
+
+    def test_what_waits_can_be_let_go(self):
+        for how in ("dropped", "off", "too late"):
+            self.setUp()
+            self.boot()
+            self.later()
+            if how == "dropped":
+                self.c.sonos_find_later_drop.restype = ctypes.c_bool
+                self.assertTrue(self.c.sonos_find_later_drop())
+                self.assertFalse(self.c.sonos_find_later_drop())
+            if how == "off":
+                self.c.sonos_find_set(False)
+            self.c.sim_busy(0)
+            self.c.sim_talk(how == "too late")
+            self.assertIsNone(self.due())
+            self.c.sim_pass(121000 if how == "too late" else 1600)
+            self.assertIsNone(self.due(), how)
+            self.c.sim_talk(0)
+            self.assertIsNone(self.due(), how)
 
     def test_flash_that_fails_is_tried_again_before_the_next_search(self):
         """The new sign-in must reach flash in the end, or the next power cut loses it."""
@@ -248,10 +385,43 @@ class Whole(unittest.TestCase):
         self.c.sim_pass(61000)
         self.step("/sonos/kit?have=a1", b"", status=204)
         self.c.sonos_find_tick()
-        self.c.sim_pass(61000)
-        self.c.sonos_find_tick()                                         # told: nothing more is asked
-        self.assertEqual(self.c.sim_left(), 0)
         self.assertEqual([u.partition("have=")[2] for u, _ in self.seen()][-1], "a1")
+        self.step(TOKEN, PASS)
+        for _ in range(3):
+            self.c.sim_pass(61000)
+            self.c.sonos_find_tick()                                     # told: only a pass is got ahead, once
+        self.assertEqual(self.c.sim_left(), 0)
+
+    def test_a_pass_is_got_ahead_so_a_call_needs_one_connection_less(self):
+        self.boot()
+        self.c.sim_busy(1)
+        self.c.sonos_find_tick()
+        self.assertEqual(self.c.sim_nseen(), 0)                          # never during a call
+        self.c.sim_busy(0)
+        self.step(TOKEN, PASS)
+        self.c.sonos_find_tick()
+        self.assertEqual(self.c.sim_keep(), b"a1\nclient\nturned")
+        self.step(OPENAI, answer())
+        self.step(OPENAI, RAN)
+        self.assertEqual(self.find(), STARTED)
+        self.assertEqual(self.c.sim_nseen(), 3)
+        self.assertIn(b"stack left", self.c.sim_log())
+        self.assertIn(b"PSRAM largest", self.c.sim_log())
+
+    def test_a_pass_that_can_not_be_got_is_not_asked_for_all_the_time(self):
+        self.boot()
+        self.step(TOKEN, b"", status=503)
+        for _ in range(9):
+            self.c.sonos_find_tick()
+            self.c.sim_pass(60000)
+        self.assertEqual(self.c.sim_nseen(), 1)
+
+    def test_a_connection_the_server_let_go_of_is_made_again(self):
+        self.boot()
+        self.step(TOKEN, PASS)
+        self.step(OPENAI, answer())
+        self.step(OPENAI, RAN, drop=4)
+        self.assertEqual(self.find(), STARTED)
 
     def test_switched_off_asks_nobody(self):
         self.boot(keep=None, on=0, told=0)

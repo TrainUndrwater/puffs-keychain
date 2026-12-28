@@ -26,10 +26,11 @@ PINNED = {
     "keyboard_arrow_down.svg": "6539a5949b9a64b83f13f23e95c21f25715f140f7eac8c70f4560dc96fd6836e",
     "music_note.svg": "c5ea199ec6b0b02300f854a39ca0005e0be0256b51d35a0080b02f37fb20c850",   # drawn here in the same 960 grid (no download), see SOURCE.md
 }
-# music_note.svg: the home Sonos tile's glyph (tools/make_home_tiles.py)
+# music_note.svg: the home Sonos glass button's glyph (here) and its playing tile's (tools/make_home_tiles.py)
 # C name, source, box size (px), the icon's own 24-unit em in px (its size), what uses it
 ICONS = [
-    ("vc_icon_mic", "mic.svg", 36, 38, "the mic on Messages' frosted button"),
+    ("vc_icon_mic", "mic.svg", 46, 46, "the mic on the glass buttons (home, Messages)"),   # 36/38 until the 84 px glass (27 Dec)
+    ("vc_icon_note", "music_note.svg", 46, 46, "the note on home's Sonos glass button"),
     ("vc_icon_arrow", "arrow_upward.svg", 30, 36, "the send arrow"),
 ]
 

@@ -1,4 +1,5 @@
-"""The home Sonos tile turns to the conic gradient while Sonos plays (owner, 22 Dec 3:42 PM), dark otherwise."""
+"""The home Sonos button turns to the conic gradient while Sonos plays (22 Dec), clear glass otherwise
+(27 Dec)."""
 import re
 import unittest
 from pathlib import Path
@@ -8,10 +9,10 @@ FW = ROOT / "firmware" / "main"
 
 
 class MusicTile(unittest.TestCase):
-    def test_both_tiles_are_baked(self):
+    def test_the_playing_tile_is_baked(self):
         src = (FW / "home_tiles.c").read_text()
         self.assertIn("const lv_image_dsc_t home_tile_sonos_on", src)
-        self.assertIn("const lv_image_dsc_t home_tile_sonos ", src)
+        self.assertNotIn("const lv_image_dsc_t home_tile_sonos ", src)   # the dark tile went: glass instead
         self.assertIn("home_tile_sonos_on", (FW / "home_tiles.h").read_text())
 
     def test_gradient_is_the_approved_one(self):
@@ -23,7 +24,9 @@ class MusicTile(unittest.TestCase):
         c = (FW / "home_mic.c").read_text()
         tick = c[c.index("void home_mic_tick(void)"):]
         self.assertIn("music_now_playing(", tick)
-        self.assertRegex(tick, r"lv_image_set_src\(s_music, playing \? &home_tile_sonos_on : &home_tile_sonos\)")
+        self.assertIn("show(s_music, !playing);   // paused or unknown: the glass", tick)
+        self.assertIn("show(s_music_on, playing);", tick)
+        self.assertIn("show(s_music, on && !s_playing);", tick)
 
     def test_no_new_polling(self):
         c = (FW / "home_mic.c").read_text()

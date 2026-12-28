@@ -70,7 +70,7 @@ class Presence(unittest.TestCase):
         self.assertIn("&s_gallery };", NAV)   # a shared sheet: up from the bottom, a pull down goes home
         self.assertIn("if (s_gallery && a->var == s_gallery) gallery_hidden();", NAV)
         cm = (FW / "CMakeLists.txt").read_text()
-        for f in ("gallery.c", "gallery_logic.c", "icon_gallery.c"):
+        for f in ("gallery.c", "gallery_logic.c", "icons_z.c"):   # its icon deflated in icons_z.c (27 Dec)
             self.assertIn(f'"{f}"', cm)
         icon = (FW / "icon_gallery.c").read_text()
         self.assertIn(".w = 100, .h = 100", icon)   # baked by make_drawer_icons.py from the Lucide glyph
@@ -168,7 +168,7 @@ class SwipeDownFollowsTheFinger(unittest.TestCase):   # owner, 22 Dec 8:47 PM: "
         self.assertIn("lv_anim_set_exec_cb(&a, shrink_exec);", rel)                # into its tile
         self.assertIn("lv_anim_set_exec_cb(&a, back_exec);", rel)                  # or back full screen
         self.assertIn('use_log("gallery: drag %.1f fps', g)
-        self.assertIn("int side = gallery_full_side(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), big);", g)                     # shown 1:1 when there's room (test_gallery_grow_room)
+        self.assertIn("int side = gallery_full_side(room_free, big);", g)                     # shown 1:1 when there's room (test_gallery_grow_room)
         self.assertIn("if (c == LV_EVENT_SHORT_CLICKED) { if (!s_dragged) view_close(); return; }", cb)
 
 
@@ -205,7 +205,7 @@ class GrowByHand(unittest.TestCase):
         p = body(G, "static void grow_paint(int i, const lv_area_t *r)")
         self.assertIn("d[x] = sr[xmap[x]];", p)
         self.assertIn("lv_obj_invalidate_area(s_vimg, &u);", p)
-        self.assertIn("heap_caps_calloc(1, 466 * 466 * 2, MALLOC_CAP_SPIRAM)", body(G, "static void grow_from(lv_obj_t *tile)"))
+        self.assertIn("bigbuf_get_if_room(466 * 466 * 2, PSRAM_ROOM_SPARE)", body(G, "static void grow_from(lv_obj_t *tile)"))   # zeroed: black (a frame block, 26 Dec)
         self.assertIn("grow_free();", body(G, "static void grow_done(lv_anim_t *a)"))
         self.assertIn("grow_free();", body(G, "static void view_close(void)"))
 

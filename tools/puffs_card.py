@@ -2,7 +2,7 @@
 """Put today's weather card (Open-Meteo, as the bridge makes it) straight into
 the keychain's chat, to see how it looks without asking. Loads the token from
 the companion config itself; never prints it.
-Usage: tools/puffs_card.py [--host 10.0.4.191] [--city NAME]"""
+Usage: tools/puffs_card.py [--host 192.168.1.50] [--city NAME]"""
 import argparse, json, os, sys, urllib.request
 from pathlib import Path
 
@@ -13,7 +13,7 @@ _sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
 import puffs_sign  # noqa: E402  (signed requests to the keychain)
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--host", default="10.0.4.191")
+ap.add_argument("--host", default="puffs.local")
 ap.add_argument("--city", help="show this city name instead (for screenshots)")
 a = ap.parse_args()
 cfg = json.loads(Path("~/.config/puffs/config.json").expanduser().read_text())

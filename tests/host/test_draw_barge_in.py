@@ -51,7 +51,7 @@ class Paced(unittest.TestCase):
         sound = [int(re.search(rf'"{n}", [^,]+, NULL, (\d+)', src).group(1))
                  for n, src in (("livertc", rtc), ("livemic", rtc), ("livespk", lv), ("capture", au))]
         self.assertLess(prio, min(sound))
-        self.assertLess(prio, int(re.search(r'"livetools", 8192, NULL, (\d+)', read("live_tools.c")).group(1)))
+        self.assertLess(prio, int(re.search(r'"livetools", \d+, NULL, (\d+)', read("live_tools.c")).group(1)))
         self.assertEqual(define("DRAW_TASK_CORE"), 1)   # off core 0 (Wi-Fi, LVGL)
         dc = read("draw.c")
         self.assertIn('xTaskCreatePinnedToCoreWithCaps(draw_task, "draw", 8192, NULL, DRAW_TASK_PRIO, NULL, DRAW_TASK_CORE, MALLOC_CAP_SPIRAM)', dc)
@@ -76,7 +76,8 @@ class Refine(unittest.TestCase):
         self.assertIn("for (int attempt = 0; attempt < 2 && !cancelled(seq); attempt++) {", one)   # no retry for it
         cut = one.index("if (cancelled(seq)) {")
         self.assertLess(cut, one.index("event(seq, o == DRAW_REFUSED ? DE_REFUSED : DE_FAIL, o);"))   # not even a failed card
-        self.assertLess(cut, one.index("event(seq, DE_PICTURE, DRAW_OK);"))
+        self.assertLess(cut, one.index("anim_frames(seq, said)"))   # frame 0 shown from in there (reveal_now)
+        self.assertLess(cut, one.index("else { reveal_now(seq); r = s_first_r; }"))
         rp = body(self.dc, "static void replaced(uint32_t seq)")
         self.assertIn("if (d && !d->card) *d = (drawing_t){ 0 };", rp)
         self.assertIn('use_log("drawing %u: replaced by a newer ask", (unsigned)seq);', rp)

@@ -18,19 +18,6 @@ class TickCarriesPsram(unittest.TestCase):
         self.assertIn("char line[200];", m)
 
 
-class SettingsWarmSkipsNotFails(unittest.TestCase):
-    def test_format_by_largest_block(self):
-        n = (FW / "nav.c").read_text()
-        f = body(n, "static lv_color_format_t settings_warm_format(size_t blk)")
-        self.assertIn("if (blk >= SETTINGS_WARM_FULL_KB * 1024) return LV_COLOR_FORMAT_RGB565;", f)
-        self.assertIn("if (blk >= SETTINGS_WARM_L8_KB * 1024) return LV_COLOR_FORMAT_L8;", f)
-        self.assertIn("return LV_COLOR_FORMAT_UNKNOWN;", f)
-        w = body(n, "static void settings_warm(lv_timer_t *t)")
-        self.assertIn('use_log("settings warm: skipped, PSRAM largest block %u KB"', w)
-        self.assertIn("lv_snapshot_take(s_settings, cf);", w)
-        self.assertLess(w.index("settings_warm_format(blk)"), w.index("lv_snapshot_take"))
-
-
 class VoiceArcOnlyWhileListening(unittest.TestCase):
     def test_freed_when_hidden_made_when_shown(self):
         s = (FW / "sprites.c").read_text()

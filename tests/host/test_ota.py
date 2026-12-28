@@ -144,12 +144,12 @@ class OtaFetched(unittest.TestCase):
 
     def test_offer_and_camera_in_the_check_in(self):
         m = rd("main/mac_status.c")
-        self.assertIn('ota_offer((long)osz->valuedouble, osha->valuestring);', m)
+        self.assertIn('ota_offer((long)osz->valuedouble, osha->valuestring, cJSON_IsTrue(cJSON_GetObjectItem(ota, "now")));', m)
         self.assertIn('if (cJSON_IsString(cam)) watch_camera_seen(cam->valuestring);', m)
         self.assertIn('if (ok) ota_poll();', m)
         self.assertIn('|| !app_on_battery();', m)   # every 5 s on the charger
         w = rd("main/watch.c")
-        self.assertIn("if (strcmp(s_cam_last, j.id)) camera_job(j.id, buf, WBUF);", w)
+        self.assertIn("if (strcmp(s_cam_last, j.id)) camnew_job(j.id, buf, WBUF);", w)
 
     def test_fetch_rules(self):
         o = rd("main/ota.c")
@@ -186,7 +186,7 @@ class OtaFetched(unittest.TestCase):
         self.assertIn('report("good", "", 0);', o)
         self.assertIn('\\"elf\\":\\"%s\\"', o)   # the tool matches the running build's ELF sha256
         self.assertIn("if (seq == s_report_seq) s_report_due = false;", o)
-        self.assertIn("else ota_offer(0, NULL);", rd("main/mac_status.c"))
+        self.assertIn("else ota_offer(0, NULL, false);", rd("main/mac_status.c"))
 
 
 class OtaWifiStaysUp(unittest.TestCase):

@@ -11,8 +11,10 @@ import puffs_bridge
 class WordHints(unittest.TestCase):
     def test_pals_and_kid_words(self):
         h = puffs_sync.word_hints()
-        for w in ("Puffs", "Moss", "Tansy", "Juniper", "snow", "favorite"):
+        for w in ("Puffs", "Ollie", "Juniper", "Finn", "Pip", "snow", "favorite"):
             self.assertIn(w, h)
+        for w in ("Moss", "Tansy", "Fox", "Santa"):   # 27 Dec: hidden faces
+            self.assertNotIn(w, puffs_sync.WORD_HINTS)
 
     def test_local_file_adds_words(self):
         with mock.patch.object(puffs_sync, "HINTS_FILE", Path(__file__)):   # any readable file

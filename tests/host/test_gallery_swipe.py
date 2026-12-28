@@ -48,9 +48,9 @@ class Neighbours(unittest.TestCase):
         self.assertIn("s_want_full = s_full ? 0 : s_tile_id[i];", vs)
 
     def test_pal_lent_and_given_back(self):
-        self.assertIn("if (s_pal_lent) sprites_release_frames(true);", G)
+        self.assertIn("if (s_pal_lent) arena_lend(SPR_LEND_GVIEW, true);", G)
         close = G[G.index("static void view_close(void)"):G.index("// Swipe down to put it back")]
-        self.assertIn("sprites_release_frames(false)", close)
+        self.assertIn("arena_lend(SPR_LEND_GVIEW, false)", close)
         self.assertIn("nb_drop(0);", close)
         self.assertIn("nb_drop(1);", close)
 

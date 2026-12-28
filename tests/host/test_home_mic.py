@@ -84,10 +84,11 @@ class Presence(unittest.TestCase):
         h = self.read("home_mic.h")
         # 12:43 PM: lower and nearer the edge, a Sonos button mirroring it (68 px glass)
         # 12:52 PM: exactly the record screen's send arrow (15% larger, 58 px); Sonos mirrors it
-        self.assertIn("#define HOME_MIC_CX   380", h)
-        self.assertIn("#define HOME_MIC_CY   362", h)
+        # 27 Dec: two 84 px clear glass circles, 6 px inside the rim (test_ui_frost.py checks the geometry)
+        self.assertIn("#define HOME_MIC_CX   373", h)
+        self.assertIn("#define HOME_MIC_CY   354", h)
         self.assertIn("#define HOME_MUSIC_CX (466 - HOME_MIC_CX)", h)
-        self.assertIn("#define HOME_BTN_D    62", h)   # 3:57 PM: 58 -> 62
+        self.assertIn("#define HOME_BTN_D    84", h)   # 62 -> 84
         self.assertEqual(self.read("home_mic.c").count("HOME_MIC_CX"), 2)   # the position and the log only
 
     def test_drawn_once_never_invalidated(self):
@@ -112,7 +113,7 @@ class CrispIcons(unittest.TestCase):
 
     def test_a8_at_size(self):
         src = (FW / "vc_icons.c").read_text()
-        for name, size in (("vc_icon_mic", 36), ("vc_icon_arrow", 30)):
+        for name, size in (("vc_icon_mic", 46), ("vc_icon_note", 46), ("vc_icon_arrow", 30)):   # 46 px glyph box (27 Dec)
             self.assertIn(f".cf = LV_COLOR_FORMAT_A8, .w = {size}, .h = {size}", src[src.index(f"const lv_image_dsc_t {name}"):])
         mic = src[src.index("vc_icon_arrow_px"):]
         vals = [int(v) for v in re.findall(r"\d+", mic[mic.index("{") + 1:mic.index("}")])]
@@ -122,11 +123,12 @@ class CrispIcons(unittest.TestCase):
 
     def test_every_mic_and_glyph_uses_them(self):
         vc, hm = (FW / "voicechat.c").read_text(), (FW / "home_mic.c").read_text()
-        self.assertIn("&vc_icon_mic, &s_msg_frost", vc)          # Messages' mic: frosted, a white mic
+        self.assertIn("&vc_icon_mic, &ui_frost_clear", vc)       # Messages' mic: the clear glass, a white mic
         self.assertIn("glyph_obj(s_send, &vc_icon_arrow)", vc)
         self.assertIn("lv_obj_set_style_image_recolor(im, lv_color_white(), 0);", vc)
-        self.assertIn("&vc_icon_mic, &s_frost", hm)              # the home mic: frosted too (3:30 PM)
-        self.assertIn("tile_button(&home_tile_sonos, HOME_MUSIC_CX", hm)
+        self.assertIn("&vc_icon_mic, &ui_frost_clear", hm)       # the home mic: the same glass
+        self.assertIn("&vc_icon_note, &ui_frost_clear", hm)      # and Sonos (27 Dec)
+        self.assertIn("tile_button(&home_tile_sonos_on, HOME_MUSIC_CX", hm)   # its gradient while it plays
         for old in ("sprites_mic_glyph_render", "draw_glyphs", "s_mic_pic"):
             self.assertNotIn(old, vc)
             self.assertNotIn(old, hm)
@@ -150,9 +152,9 @@ class HomeTiles(unittest.TestCase):
 
     def test_tiles_at_size_round_and_coloured(self):
         src = (FW / "home_tiles.c").read_text()
-        D = 62   # HOME_BTN_D (58 until 3:57 PM)
-        for name in ("home_tile_sonos",):
-            self.assertIn(".cf = LV_COLOR_FORMAT_RGB565A8, .w = 62, .h = 62", src[src.index(f"const lv_image_dsc_t {name}"):])
+        D = 84   # HOME_BTN_D (62 until 27 Dec); only the playing tile is a picture now, the rest is glass
+        for name in ("home_tile_sonos_on",):
+            self.assertIn(".cf = LV_COLOR_FORMAT_RGB565A8, .w = 84, .h = 84", src[src.index(f"const lv_image_dsc_t {name}"):])
             body = src[src.index(f"{name}_px["):]
             vals = [int(v) for v in re.findall(r"\d+", body[body.index("{") + 1:body.index("}")])]
             self.assertEqual(len(vals), D * D * 3)
@@ -162,10 +164,9 @@ class HomeTiles(unittest.TestCase):
             px = lambda x, y: vals[(y * D + x) * 2] | vals[(y * D + x) * 2 + 1] << 8
             g = lambda c: ((c >> 5) & 63) * 4
             r = lambda c: (c >> 11) * 8
-            edge = px(D // 2, 6)                               # inside the rim, above the glyph: the tile's colour
-            self.assertLess(g(edge), 120)                  # both the dark tile: no green (3:15 PM)
-            self.assertLess(abs(g(edge) - r(edge)), 24)    # grey, not tinted
-            white = sum(1 for y in range(16, 46) for x in range(16, 46) if r(px(x, y)) > 220 and g(px(x, y)) > 220)
+            edge = px(D // 2, 8)                               # inside the rim, above the glyph: the gradient's colour
+            self.assertGreater(abs(g(edge) - r(edge)), 24)  # coloured, not grey
+            white = sum(1 for y in range(22, 62) for x in range(22, 62) if r(px(x, y)) > 220 and g(px(x, y)) > 220)
             self.assertGreater(white, 80)                  # a white glyph in the middle
 
     def test_home_buttons_draw_the_tiles(self):

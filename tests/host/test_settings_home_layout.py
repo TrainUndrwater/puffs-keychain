@@ -53,6 +53,7 @@ static int s_m_back;
 static void ui_page_follow_back(lv_obj_t *o, const void *b) {}
 static bool s_light;
 static void ui_arcbar_attach(lv_obj_t *o) {}
+static void ui_meas_scroll(lv_obj_t *o, const char *n) {}   // the tear meter (27 Dec): not measured here
 static void ui_arcbar_set_light(lv_obj_t *o, bool l) {}
 static void set_scroll_cb(lv_event_t *e) {} static void m_gesture_cb(lv_event_t *e) {} static void m_open_cb(lv_event_t *e) {}
 static void haptics_row_cb(lv_event_t *e) {} static void m_back_cb(lv_event_t *e) {} static void tile_open(int w) {}

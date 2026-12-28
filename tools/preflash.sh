@@ -11,10 +11,8 @@ python3 tools/check_build_config.py "${1:-firmware/build/mem}"
 python3 tools/check_regen.py "${1:-firmware/build/mem}" ${PUFFS_SECRETS:+"$PUFFS_SECRETS"}
 # the downloaded firmware components are still the ones pinned in git (audit, 18 Dec)
 python3 tools/check_fw_lock.py
-companion/.venv-voice/bin/python -I -m unittest discover -s tests/host
-(cd companion && for t in test_claude_limit test_chat_draft test_chat_alerts test_weather_place test_seed_test_watches test_alert_buttons test_alert_context test_bridge test_tools test_retry test_handoff test_mail test_jobs test_sync test_music test_music_features test_answer_budget test_paths test_mac_app test_fw_lock test_audit_fixes test_bridge_sandbox test_voice_sandbox test_ble test_model_switch test_openai_brain test_chatgpt_auth test_live test_live_draw_rule test_selftest test_camera_bursts test_live_link test_live_memory test_sonos_find test_llm test_draw test_household test_place test_caldav test_collect_recordings test_vnotes test_daily test_tell_puffs_whole test_away; do
-   python3 -m unittest tests.$t; done)
-# real use: how smooth each screen was on the keychain, per build (owner, 19 Dec 11:39 AM: mine the
-# usage logs, proactively). Information only: never stops a flash.
+# the tests (27 Dec: tools/preflash_tests.sh, the same tests run side by side; a pass for this exact tree,
+# clean, from earlier in this build - fullflash starts them alongside the compile - is used, else they run now)
+tools/preflash_tests.sh --reuse
 python3 tools/fps_report.py --brief 2>/dev/null || true
 echo "preflash: all passed"

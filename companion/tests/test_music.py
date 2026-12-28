@@ -373,6 +373,21 @@ class Recents(Base):
         self.assertEqual(now["room"], "Living Room")
         self.assertEqual(self.s.room_name(), "Living Room")   # the keychain follows: chip and errors name it
 
+    def test_replay_in_the_chosen_room(self):
+        # Puffs names the room Music controls: a Recent from the Living Room plays in the Kitchen, on its own
+        self.event("10.9.9.12", SPOT_URI, "Road Trip")
+        rid = self.s.state["recents"][0]["id"]
+        self.assertEqual(self.s.state["recents"][0]["room"], "Living Room")
+        self.fake.calls.clear()
+        entry, now = self.s.play_recent(rid=rid, room="Kitchen")
+        self.assertIn("AddURIToQueue", self.fake.actions("10.9.9.11"))
+        self.assertNotIn("AddURIToQueue", self.fake.actions("10.9.9.12"))
+        self.assertEqual(now["room"], "Kitchen")
+        self.assertEqual(self.s.room_name(), "Kitchen")
+        self.assertIsNone(self.fake.lead)   # never regrouped: no room joined or left
+        self.assertNotIn("SetVolume", self.fake.actions())
+        self.assertNotIn("SetGroupVolume", self.fake.actions())
+
     def test_replay_room_gone_uses_the_selected_room(self):
         self.event("10.9.9.12", SPOT_URI, "Road Trip")
         r = self.s.state["recents"][0]
@@ -411,7 +426,7 @@ class Recents(Base):
         g = lambda *n: [{"name": x} for x in n]
         self.assertEqual(ps.rooms_label(g("Office")), "Office")
         self.assertEqual(ps.rooms_label(g("Office", "Bedroom")), "Office, Bedroom")
-        self.assertEqual(ps.rooms_label(g("Office", "Bedroom", "Move", "Credenza", "Den")), "Office + 4")
+        self.assertEqual(ps.rooms_label(g("Office", "Bedroom", "Move", "Sideboard", "Den")), "Office + 4")
         self.assertEqual(ps.rooms_label(g("Living Room Speakers", "Primary Bedroom")), "Living Room Speakers + 1")
         self.assertEqual(ps.rooms_label([]), "")
 
@@ -821,8 +836,18 @@ class DirectKeychain(Base):
         out = puffs_bridge.music_device({"items": [{"title": "Café — mix", "uri": "x?sid=204", "meta": meta}],
                                          "hosts": ["10.9.9.11"]})
         self.assertEqual(out["items"][0]["meta"], meta)          # exactly as Sonos wants it back
-        self.assertEqual(out["items"][0]["title"], "Caf - mix")  # shown text: plain for the fonts
+        self.assertEqual(out["items"][0]["title"], "Café — mix")  # accents and dashes: Music's fonts have them
         self.assertEqual(out["hosts"], ["10.9.9.11"])
+
+    def test_music_text_is_what_musics_fonts_hold(self):
+        # 27 Dec: a title with a curly apostrophe showed a box; the keychain's sp_device_text keeps the same letters
+        import puffs_bridge
+        t = "what’s “wrong” — with… é ñ ø\u00a0me \U0001F3B5 日本\u2020\u00ad"
+        self.assertEqual(puffs_bridge.music_text(t), "what’s “wrong” — with… é ñ ø\u00a0me")
+        self.assertEqual(puffs_bridge.music_device({"title": "Renée"})["title"], "Renée")
+        kept = {cp for cp in range(0x20, 0x3000) if not 0xD800 <= cp < 0xE000 and puffs_bridge.music_text("a" + chr(cp) + "a") == "a" + chr(cp) + "a"}
+        want = set(range(0x20, 0x7F)) | (set(range(0xA0, 0x100)) - {0xAD}) | {0x2013, 0x2014, 0x2022, 0x2026} | set(range(0x2018, 0x201E))
+        self.assertEqual(kept, want)
 
     def test_summary_route_sends_hosts_and_art_route_takes_a_link(self):
         src = (Path(__file__).resolve().parents[1] / "puffs_bridge.py").read_text()
@@ -1086,6 +1111,19 @@ class VolumeCap(Base):
         self.assertEqual(self.fake.vol, {"10.9.9.11": 25, "10.9.9.12": 55})
         self.assertEqual(self.sent(), [25])
 
+    def test_one_room_above_its_limit_goes_down_from_there(self):
+        self.s.select("Living Room")
+        self.fake.vol["10.9.9.12"] = 70   # set in the Sonos app, past its 45
+        self.s.act("voldown", 6)
+        self.assertEqual(self.fake.vol["10.9.9.12"], 64)   # down from where it was, not to 45
+        self.s.act("vol", 80)
+        self.assertEqual(self.fake.vol["10.9.9.12"], 64)   # louder never raises it
+        self.s.act("vol", 30)
+        self.assertEqual(self.fake.vol["10.9.9.12"], 30)
+        self.s.act("vol", 80)
+        self.assertEqual(self.fake.vol["10.9.9.12"], 45)   # below its limit again: the limit as before
+        self.assertEqual([ps.vol_from(64, 70, 45), ps.vol_from(80, 70, 45), ps.vol_from(80, 30, 45)], [64, 70, 45])
+
     def test_one_speaker_clamps_to_its_own(self):
         self.fake.calls.clear()
         self.assertEqual(self.s.speaker_volume("Kitchen", 90), 45)
@@ -1111,8 +1149,8 @@ class VolumeCap(Base):
         self.fake.calls.clear()
         self.s.act("louder")
         self.assertEqual(self.sent(), [])
-        self.s.act("quieter")           # quieter brings it to the cap at most
-        self.assertEqual(self.sent(), [45])
+        self.s.act("quieter")           # quieter goes down from where it is (52), not to the limit
+        self.assertEqual(self.sent(), [52])
 
     def test_config_limits_bounded(self):
         self.assertEqual(self.s.vol_max(), 45)
@@ -1125,6 +1163,7 @@ class VolumeCap(Base):
         self.s.cfg["sonos_volume_max"] = 15
         self.s.cfg["sonos_volume_max_rooms"] = {"Kitchen": 99, "Office": "loud", "": 30, "Den": 0}
         self.assertEqual(self.s.room_limits(), {"Kitchen": 60})
+        self.fake.vol["10.9.9.12"] = 10   # below the limit, so the limit is what stops it
         self.fake.calls.clear()
         self.s.speaker_volume("Living Room", 20)
         self.assertEqual(self.sent(), [15])

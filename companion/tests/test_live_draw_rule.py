@@ -119,6 +119,20 @@ class Lookup(unittest.TestCase):
         self.assertEqual((said, len(sent)), (live.NOT_THROUGH, 2))
         self.assertNotIn("couldn't find", live.NOT_THROUGH)
 
+    def test_music_with_no_words_after_it_says_what_the_speakers_said(self):
+        for result, bad in (("Jazz, playing in the Office.", False), ("Not played: nothing there matches.", True)):
+            t = ns(definitions=lambda: [{"name": "music", "description": "", "input_schema": {}}], lists_for_brain=lambda: "",
+                   memories=lambda: [], run=lambda n, a: (result, bad))
+            call = {"type": "function_call", "name": "music", "arguments": "{}", "call_id": "c"}
+            left = [[call], []]
+            said, _ = live.gpt_lookup({}, "k", tools=t, post=lambda k, b: {"status": "completed", "output": left.pop(0)})("Person: play jazz")
+            self.assertEqual(said, result)
+            use = ns(type="tool_use", name="music", input={}, id="c")
+            turns = [[use], []]
+            fake = ns(Anthropic=lambda **k: ns(messages=ns(create=lambda **kw: ns(content=turns.pop(0), stop_reason="end_turn", usage={}))))
+            with patch.dict(sys.modules, {"anthropic": fake}), patch("puffs_budget.cost_usd", lambda m, u: 0.0):
+                self.assertEqual(live.claude_lookup({}, tools=t)("Person: play jazz")[0], result)
+
     def test_the_earlier_talk_never_draws(self):
         talk = live.earlier_and_now([["you", "draw a heron"], ["puffs", "Done."]], [["you", "hello"]])
         msg = [{"type": "message", "content": [{"type": "output_text", "text": "Hi!"}]}]

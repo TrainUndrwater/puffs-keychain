@@ -11,6 +11,11 @@
 #include "esp_heap_caps.h"
 #include "freertos/semphr.h"
 #include "lvgl.h"
+#include "src/draw/lv_draw_private.h"   // lv_draw_task_t: a layer's tasks dropped when it gets no buffer
+#include "layer_fail_logic.h"
+#include "mem_rescue.h"
+#include "bigbuf.h"
+#include "use_log.h"
 
 static const char *TAG = "flush";
 #define LATE_US 500000
@@ -34,10 +39,14 @@ void *__real_lv_draw_layer_alloc_buf(lv_layer_t *layer);
 static SemaphoreHandle_t s_rot_free;   // given when the turned strip has gone out
 static volatile bool s_rot_inflight;
 static volatile int s_pieces_left;   // the last strip sent as two windows: the first one's done stays here
+// a marked strip's "sent" time (27 Dec, the face's per-loop timing: its refresh's last strip on the panel)
+static volatile uint32_t s_mark_seq;
+static volatile int64_t s_mark_done;
 static bool IRAM_ATTR sent_cb(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *ev, void *ctx)
 {
     if (s_pieces_left > 0) { s_pieces_left--; return false; }
     s_done_seq = s_seq;
+    if ((int32_t)(s_done_seq - s_mark_seq) >= 0 && !s_mark_done) s_mark_done = esp_timer_get_time();
     s_sent_at = 0;
     if (s_rot_inflight) {   // a turned strip: LVGL was told when it was copied; free the turn buffer
         s_rot_inflight = false;
@@ -191,21 +200,60 @@ sent:
     return e;
 }
 
+// The layer's waiting tasks marked done, so LVGL stops asking for its buffer (layer_fail_logic.h). None of them is
+// being drawn (that needs the buffer). A layer-blend task whose own layer still has tasks is left: it comes back here
+// once that layer is done, and goes then. The parent blends a layer with no buffer as nothing (lv_draw_sw_layer).
+static int drop_layer_tasks(lv_layer_t *layer)
+{
+    int n = 0;
+    for (lv_draw_task_t *t = layer->draw_task_head; t; t = t->next) {
+        if (t->state == LV_DRAW_TASK_STATE_IN_PROGRESS || t->state == LV_DRAW_TASK_STATE_FINISHED) continue;
+        if (t->type == LV_DRAW_TASK_TYPE_LAYER) {
+            const lv_draw_image_dsc_t *d = t->draw_dsc;
+            const lv_layer_t *src = d ? (const lv_layer_t *)d->src : NULL;
+            if (src && src->draw_task_head) continue;
+        }
+        t->state = LV_DRAW_TASK_STATE_FINISHED;
+        n++;
+    }
+    if (n) lv_draw_dispatch_request();
+    return n;
+}
+
+static layer_fail_t s_lf = LAYER_FAIL_INIT;
 void *__wrap_lv_draw_layer_alloc_buf(lv_layer_t *layer)
 {
     void *b = __real_lv_draw_layer_alloc_buf(layer);
-    if (!b) {
-        static int64_t said;   // at most once a second: LVGL retries this at once, in a loop
-        int64_t now = esp_timer_get_time();
-        s_layer_fail++;
-        if (s_layer_fail == 1 || now - said > 1000000) {
-            said = now;
-            ESP_LOGE(TAG, "no memory for a %dx%d layer (%u times; PSRAM free %u KB)", (int)lv_area_get_width(&layer->buf_area),
-                     (int)lv_area_get_height(&layer->buf_area), (unsigned)s_layer_fail,
-                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+    if (b) { layer_fail_ok(&s_lf); return b; }
+    static int64_t said, told;   // at most once a second (serial) / every 5 s (battery.log): LVGL retries this at once, in a loop
+    int64_t now = esp_timer_get_time();
+    s_layer_fail++;
+    int w = (int)lv_area_get_width(&layer->buf_area), h = (int)lv_area_get_height(&layer->buf_area);
+    if (s_layer_fail == 1 || now - said > 1000000) {
+        said = now;
+        ESP_LOGE(TAG, "no memory for a %dx%d layer (%u times; PSRAM free %u KB)", w, h, (unsigned)s_layer_fail,
+                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+    }
+    // never an endless retry under the display lock (27 Dec 16:56 freeze): free, wait a little, then drop it
+    int act = layer_fail_step(&s_lf, now / 1000);
+    if (act == LAYER_FAIL_FREE_RETRY) {
+        mem_rescue_give();   // the last-resort block, if it's in
+        bigbuf_trim_all();   // the frame pool's spares (its own short lock; nobody waits for the display holding it)
+        b = __real_lv_draw_layer_alloc_buf(layer);
+        if (b) { layer_fail_ok(&s_lf); return b; }
+    } else if (act == LAYER_FAIL_WAIT) {
+        vTaskDelay(1);   // a tick for the others (a freeing task, the rescue) instead of a tight loop
+    } else {
+        int n = drop_layer_tasks(layer);
+        if (!told || now - told > 5000000) {
+            told = now;
+            use_log("draw: no room for a %dx%d layer, its drawing skipped (%d tasks; %u misses, %u skipped; PSRAM free %u "
+                    "largest %u KB)", w, h, n, (unsigned)s_lf.misses, (unsigned)s_lf.drops,
+                    (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                    (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
         }
     }
-    return b;
+    return NULL;
 }
 
 flushwatch_counts_t flushwatch_counts(void)
@@ -243,6 +291,14 @@ esp_err_t __wrap_esp_lcd_panel_io_tx_param(esp_lcd_panel_io_handle_t io, int cmd
     }
     return __real_esp_lcd_panel_io_tx_param(io, cmd, param, size);
 }
+
+void flushwatch_mark(void)   // the LVGL task, after a refresh: its last strip is the newest one handed over
+{
+    s_mark_seq = s_seq;
+    s_mark_done = 0;
+    if ((int32_t)(s_done_seq - s_mark_seq) >= 0) s_mark_done = esp_timer_get_time();   // already sent
+}
+int64_t flushwatch_mark_done(void) { return s_mark_done; }
 
 bool flushwatch_take_lost(void)
 {

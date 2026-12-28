@@ -31,6 +31,9 @@ class BridgeMusicFeatures(unittest.TestCase):
                      discover=lambda *a, **k: [])
         self.assertEqual(s.limits_line(), "45;Den=60")   # from the config alone: the http above would fail
 
+    def test_recent_plays_in_the_chosen_room(self):   # Puffs sends the room Music controls with a Recent tap
+        self.assertIn('entry, _ = sonos.play_recent(rid=arg("id"), room=arg("room"))', BRIDGE)
+
     def test_resume_the_loaded_group(self):   # 16 Dec: "hit play", Bedroom + 5
         self.assertEqual(ps.fast_command("can you go ahead and play some music"), "resume")
         self.assertEqual(ps.fast_command("resume"), "resume")

@@ -84,7 +84,7 @@ class Switch(unittest.TestCase):
     def test_placed_at_every_switch_with_no_big_buffer(self):
         v = read("voicechat.c")
         bake = v[v.index("static void bake(int64_t now)"):]
-        self.assertLess(bake.index("sprites_measure(pal, &w, &h, box)"), bake.index("pic_alloc(&s_big"))   # before any big block
+        self.assertLess(bake.index("sprites_measure(pal, &w, &h, box)"), bake.index("sprites_load_still(pal"))   # before the card read
         self.assertIn("if (strcmp(pal, vcface_placed()))", bake)
         s = read("sprites.c")
         m = s[s.index("bool sprites_measure("):s.index("uint8_t *sprites_load_still(")]

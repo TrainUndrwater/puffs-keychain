@@ -115,8 +115,8 @@ class Wired(unittest.TestCase):
         s = self.src("sprites.c")
         self.assertNotIn("heap_caps_free(s_buf", s)
         self.assertNotIn("heap_caps_free(fade_from", s)
-        self.assertIn("bigbuf_get((size_t)s_w * s_h * 2, true)", s)
-        self.assertIn("fade_from = bigbuf_get(", s)
+        self.assertIn("bigbuf_face_get((size_t)s_w * s_h * 2, true, pool_ok)", s)
+        self.assertIn("fade_from = bigbuf_get_if_room(", s)
         self.assertNotIn("bigbuf_put(fade_from)", s)   # freed outright after a fade: an app opened just after a wake wants the room
         self.assertIn("bigbuf_trim();", s)
 
@@ -124,7 +124,7 @@ class Wired(unittest.TestCase):
         for f in ("camplay.c", "cam_alert.c"):
             s = self.src(f)
             self.assertIsNone(re.search(r"\bheap_caps_free\(", s), f)
-        self.assertIn("bigbuf_get(bytes + 16, false)", self.src("camplay.c"))
+        self.assertIn("cam_ask(bytes + 16)", self.src("camplay.c"))   # bigbuf_get_if_room: never a failed ask (28 Dec)
         self.assertIn("bigbuf_room(&free_now, &largest)", self.src("camplay.c"))
 
     def test_alerts_picture(self):
@@ -135,14 +135,14 @@ class Wired(unittest.TestCase):
         i = s.index("static void warm_fill(void)")
         seg = s[i:i + 2500]
         self.assertLess(seg.index("s_pull_spare = bigbuf_get("), seg.index("list_open(3)"))   # the block before the pieces
-        self.assertIn("warm_drop_ex(home_free && !busy)", s)
-        self.assertIn("full = bigbuf_get(CAM_ALERT_PX * CAM_ALERT_PX * 2 + 16, false)", s)
+        self.assertNotIn("warm_drop_ex(home_free && !busy)", s)   # 27 Dec: a stale kept picture is freed, not made again
+        self.assertIn("uint16_t *p = bigbuf_get(STILL_FULL_BYTES, false)", s)   # still_px (alert-pic, 27 Dec; STILL_FULL_BYTES: alert-pic2)
         i = s.index("void watch_warm_free(void)")
         self.assertIn("bigbuf_trim_all();", s[i:i + 300])
 
     def test_drawing_takes_a_pooled_block(self):
         d = self.src("draw.c")
-        self.assertIn("bigbuf_get((size_t)s * s * 2 + 16, false)", d)
+        self.assertIn("bigbuf_get_pic((size_t)s * s * 2 + 16, false)", d)   # the kept picture block first (26 Dec)
         self.assertIn("if (!waited) watch_warm_free_keep();", d)
         self.assertNotIn("heap_caps_free(px)", d)
 

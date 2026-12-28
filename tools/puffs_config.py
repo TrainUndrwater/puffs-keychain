@@ -2,7 +2,7 @@
 """The bridge's on/off switches in ~/.config/puffs/config.json, for the Mac app (18 Dec).
 
     puffs_config.py get               the switches as JSON
-    puffs_config.py set cameras off   change one (cameras, watch, sonos, long_jobs, away)
+    puffs_config.py set cameras off   change one (the names are in SWITCHES)
 
 Only these switches are touched: every other key, its order and the file's
 0600 mode stay as they are. The first change keeps a copy next to it
@@ -24,6 +24,12 @@ SWITCHES = {
     "sonos": (("sonos",), True),
     "long_jobs": (("long_jobs",), True),
     "away": (("away",), True),
+    # what OpenAI may have (the panel's "What OpenAI can see"); off until the owner says yes
+    "live_voice": (("live_voice",), False),
+    "voice_personal": (("voice_personal",), False),
+    "voice_private": (("voice_private",), False),
+    "voice_cameras": (("voice_cameras",), False),
+    "gpt_pictures": (("gpt_pictures",), False),
 }
 
 

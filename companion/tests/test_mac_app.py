@@ -31,6 +31,8 @@ class ConfigHelper(unittest.TestCase):
         r = self.cli("get")
         out = json.loads(r.stdout)
         self.assertEqual(out, {"cameras": True, "watch": True, "sonos": True, "long_jobs": True, "away": True,
+                               "live_voice": False, "voice_personal": False, "voice_private": False,
+                               "voice_cameras": False, "gpt_pictures": False,
                                "away_set": True, "cameras_set": True, "tts": "say"})
         self.assertNotIn("k" * 40, r.stdout)
         self.assertNotIn("x" * 20, r.stdout)
@@ -111,6 +113,55 @@ class BridgeComesBackAwake(unittest.TestCase):
         self.assertIn("guard !userStopped && !busy else { return }", s)
         self.assertIn('let awake = holdAwake("restarting the Puffs bridge")', s)
         self.assertIn("try? await Task.sleep(nanoseconds: 2_000_000_000)", s)
+
+
+class Cleanup(unittest.TestCase):
+    """26 Dec evaluation: numbers the app showed wrong, and checks that ran all day for nothing."""
+    APP = ROOT / "mac/PuffsBar/Sources/PuffsBar"
+
+    def spend(self, **cfg):
+        import puffs_llm
+        month = lambda usd, limit: type("M", (), {"spent": lambda s: usd, "monthly_usd": limit})()
+        brain = type("B", (), {"budget": month(1.2, 5.0), "openai_budget": month(0.0, 15.0)})()
+        was = puffs_llm._cfg, puffs_llm._ledger
+        puffs_llm.use(cfg, month(5.02, 15.0))
+        try:
+            return puffs_bridge.provider_month_usd(cfg, brain), puffs_bridge.month_usd(cfg, brain)
+        finally:
+            puffs_llm._cfg, puffs_llm._ledger = was
+
+    def test_openai_spending_is_the_count_the_limit_goes_by(self):
+        by, now = self.spend(brain="api", provider="gpt")
+        self.assertEqual(by, {"claude": [1.2, 5.0], "openai": [5.02, 15.0]})
+        self.assertEqual(now, [5.02, 15.0])
+        self.assertEqual(self.spend(brain="api")[1], [1.2, 5.0])
+        self.assertEqual(self.spend(brain="openai")[0]["openai"], [0.0, 15.0])   # the experiment's own count
+
+    def test_camera_names_are_asked_for_before_the_first_event(self):
+        import puffs_cameras
+        asked = []
+        class Stop(BaseException): pass
+        class Google:
+            def device_name(self, name): asked.append("names")
+            def pull(self): asked.append("pull"); raise Stop
+        cams = puffs_cameras.Cameras.__new__(puffs_cameras.Cameras)
+        cams.google = Google()
+        with self.assertRaises(Stop):
+            cams._loop()
+        self.assertEqual(asked, ["names", "pull"])
+
+    def test_app_looks_rarely_when_closed_and_scans_for_nothing(self):
+        b, link = (self.APP / "Bridge.swift").read_text(), (self.APP / "KeychainLink.swift").read_text()
+        self.assertIn("closedEvery: TimeInterval = 60", b)
+        self.assertNotIn("repeats: true", b)
+        self.assertIn("if panelIsOpen { voice = await chatterboxStatus() }", b)
+        self.assertLess(link.index("guard on else { return }"), link.index("central = CBCentralManager("))
+
+    def test_a_stuck_bridge_is_restarted_once_and_leaves_its_stacks(self):
+        b = (self.APP / "Bridge.swift").read_text()
+        self.assertIn("guard misses >= 3, !busy, !userStopped", b)
+        self.assertIn("timeIntervalSince(lastStuck) > 600", b)
+        self.assertLess(b.index("kill(pid, SIGUSR1)"), b.index("await killBridge()\n        await launch()"))
 
 
 if __name__ == "__main__":

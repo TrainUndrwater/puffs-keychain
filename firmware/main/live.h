@@ -16,17 +16,22 @@ void live_stop(void);                 // hangs up; returns at once
 void live_stop_by(const char *who);   // the same, saying what hung up ("the stop square") in the log
 bool live_finish(void);               // Stop meaning "I'm done": the mic quiet, what's kept still sent; false: not in a call or already
 bool live_finishing(void);
-int live_unsent_ms(void);             // kept but not yet sent when live_finish came (-1: it didn't)
+int live_unsent_ms(void);
+int live_kept_ms(void);               // kept from the mic and not yet sent, now (ms)             // kept but not yet sent when live_finish came (-1: it didn't)
 #else
 static inline void live_stop(void) {}
 static inline void live_stop_by(const char *who) { (void)who; }
 static inline bool live_finish(void) { return false; }
 static inline bool live_finishing(void) { return false; }
 static inline int live_unsent_ms(void) { return -1; }
+static inline int live_kept_ms(void) { return 0; }
 #endif
 live_state_t live_state(void);
 #if CONFIG_PUFFS_LIVE_VOICE
 bool live_busy(void);                 // from the start until everything it used is given back
+bool live_sim_start(void);            // "callsim": a call's memory, silent, no network (false: busy)
+bool live_keep_free(void);            // not in a call: the call's kept buffers (~176 KB) back to the heap (true: freed)
+void live_keep_tick(void);            // every few s (mem_rescue): the kept buffers back LIVE_KEEP_GRACE_MS after a call
 void live_draw_landed(const char *subject, bool ok);   // a drawing landed (or failed for good): in a call, GPT is told (no reply asked)
 bool live_solo(void);                 // this call was started by Puffs itself: the Mac was off (live_kit.h)
 // A POST to OpenAI with the kept key, the calls' own client (TLS checked against the bundle, never redirected, the
@@ -37,10 +42,17 @@ void live_show_card(const char *json);   // any task, in a call: a weather card 
 void live_show_text(const char *md);     // any task, in a call: a list for Messages (show_text; live_text hands it on)
 #else
 static inline bool live_busy(void) { return false; }
+static inline bool live_sim_start(void) { return false; }
+static inline bool live_keep_free(void) { return false; }
+static inline void live_keep_tick(void) {}
 static inline void live_draw_landed(const char *subject, bool ok) { (void)subject; (void)ok; }
 static inline bool live_solo(void) { return false; }
 #endif
-void live_why(char *out, size_t n);   // after LIVE_ENDED: why, in words for the screen ("" if you hung up)
+void live_why(char *out, size_t n);
+// the link watch (live_chat): ms since anything came in (the Mac's beat, OpenAI's sound or events; from the start
+// when nothing yet), and ending the call for a lost link with its line for the screen
+int64_t live_rx_age_ms(void);
+void live_link_lost(const char *line);   // after LIVE_ENDED: why, in words for the screen ("" if you hung up)
 bool live_again_play(const int16_t *pcm, int n, const char *words);   // in a call: a say-again line through its speaker
 bool live_again_playing(void);   // (the pcm is held until this is false)
 void live_again_stop(void);      // your words came after all

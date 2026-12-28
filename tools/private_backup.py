@@ -3,8 +3,10 @@
 Back up every local branch and tag to your own PRIVATE GitHub repo: unreleased work stays private, and the public
 repo gets releases only.
 
-The repo is named in ~/.config/puffs/backup.json as {"repo": "owner/name"} (or PUFFS_BACKUP_SLUG). There is no
-default: without it, nothing is pushed.
+The repo is named in ~/Library/Application Support/Puffs/backup/backup.json as {"repo": "owner/name"} (or
+PUFFS_BACKUP_SLUG). There is no default: without it, nothing is pushed. 26 Dec: that file and backup-reviewed.txt
+moved out of ~/.config/puffs, which the sandboxed bridge can write (it could have named another repo, or let
+findings through); the old place is never read again, only noticed, so a file left there says "move it".
 
     python3 tools/private_backup.py            # scan what's new, check the repo is private, push, log one line
     python3 tools/private_backup.py --setup    # add the "backup" remote (no fetch refspec) and stop
@@ -29,7 +31,9 @@ import pathlib
 import subprocess
 import sys
 
-CONFIG = pathlib.Path(os.environ.get("PUFFS_BACKUP_CONFIG", "~/.config/puffs/backup.json")).expanduser()
+SETTINGS = pathlib.Path("~/Library/Application Support/Puffs/backup").expanduser()   # outside bridge.sb's write params
+OLD_SETTINGS = pathlib.Path("~/.config/puffs").expanduser()   # before 26 Dec: never read, only checked for leftovers
+CONFIG = pathlib.Path(os.environ.get("PUFFS_BACKUP_CONFIG", str(SETTINGS / "backup.json"))).expanduser()
 
 
 def configured_slug() -> str:
@@ -47,7 +51,7 @@ SLUG = configured_slug()
 URL = os.environ.get("PUFFS_BACKUP_URL", f"https://github.com/{SLUG}.git" if SLUG else "")
 GH = os.environ.get("PUFFS_GH", "gh")
 LOG = pathlib.Path(os.environ.get("PUFFS_BACKUP_LOG", "~/Library/Logs/puffs-backup.log")).expanduser()
-REVIEWED = pathlib.Path(os.environ.get("PUFFS_BACKUP_REVIEWED", "~/.config/puffs/backup-reviewed.txt")).expanduser()
+REVIEWED = pathlib.Path(os.environ.get("PUFFS_BACKUP_REVIEWED", str(SETTINGS / "backup-reviewed.txt"))).expanduser()
 ALLOWED_IN_PRIVATE = ("author/committer email would be public", "a private word")
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -60,10 +64,26 @@ def git(*a: str, check: bool = True) -> str:
 
 def log(line: str) -> None:
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    LOG.parent.mkdir(parents=True, exist_ok=True)
-    with LOG.open("a") as f:
-        f.write(f"{stamp} backup: {line}\n")
+    try:   # never through a link: the sandboxed bridge can write ~/Library/Logs/puffs-* (26 Dec)
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "a") as f:
+            f.write(f"{stamp} backup: {line}\n")
+    except OSError:
+        pass
     print(line)
+
+
+def left_behind() -> str:
+    """The old settings files, if still there (never read): a note saying to move them."""
+    old = [n for n in ("backup.json", "backup-reviewed.txt") if (OLD_SETTINGS / n).exists()]
+    if not old:
+        return ""
+    return f" ({' and '.join(old)} in ~/.config/puffs is no longer read: move to {_tilde(SETTINGS)})"
+
+
+def _tilde(p: pathlib.Path) -> str:
+    return str(p).replace(str(pathlib.Path.home()), "~", 1)
 
 
 def remote_ok() -> str | None:
@@ -110,7 +130,8 @@ def real_problems(shas: list[str]) -> list[str]:
 
 def main(argv: list[str]) -> int:
     if not SLUG or not URL:
-        print(f"backup: no private repo set in {CONFIG}, nothing pushed")
+        note = left_behind()   # settings still in the old place: said in the backup log too, every day until moved
+        (log if note else print)(f"backup: no private repo set in {_tilde(CONFIG)}, nothing pushed{note}")
         return 0
     if "--setup" in argv:
         if not git("remote", check=False).split().count("backup"):
@@ -150,7 +171,7 @@ def main(argv: list[str]) -> int:
     kinds = sorted({p.split(": ", 1)[1].split(" (")[0] for p in bad})
     log(f"{pushed} refs up to date in {SLUG} ({len(branches)} branches, {len(tags)} tags here); "
         f"{len(new)} new commits scanned; held for secrets {len(held)}{' (' + ', '.join(kinds) + ')' if kinds else ''}; "
-        f"not fast-forward {len(rejected)}{' (' + ', '.join(x.split('/')[-1] for x in rejected[:5]) + ')' if rejected else ''}")
+        f"not fast-forward {len(rejected)}{' (' + ', '.join(x.split('/')[-1] for x in rejected[:5]) + ')' if rejected else ''}" + left_behind())
     return 1 if held or rejected else 0
 
 

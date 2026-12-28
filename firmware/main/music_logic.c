@@ -6,7 +6,7 @@
 #include <math.h>
 
 #define PAGE_W 466
-#define PAGES  4   // Now playing, Controls, Speakers, Recent (20 Dec: the Home page went)
+#define PAGES  3   // Now playing, Controls, Recent (20 Dec: the Home page went; 27 Dec: Speakers is a sheet)
 
 int music_page_after(float rest, int start_page)   // the shared carousel's choice (ui_carousel, 23 Dec)
 {
@@ -233,13 +233,23 @@ void music_band_tile(uint32_t left, uint32_t right, uint32_t bot, uint16_t *dst,
 int music_vol_gesture(int dx, int dy, bool vp_open, bool on_row, int x0)
 {
     if (dx * dx + dy * dy < 100) return MG_WAIT;
-    if (on_row ? (dy < 0 ? -dy : dy) * 1000 > (dx < 0 ? -dx : dx) * 700 : (dy < 0 ? -dy : dy) >= (dx < 0 ? -dx : dx)) return MG_VERTICAL;   // a slider: ±35° (17 Dec 4:09 PM, drag_slide_decide's rule)
+    // a slider: ±MG_ROW_DEG, tan 50° = 1.192 (27 Dec; ±35° from 17 Dec 4:09 PM, drag_slide_decide's rule)
+    if (on_row ? (dy < 0 ? -dy : dy) * 1000 > (dx < 0 ? -dx : dx) * 1192 : (dy < 0 ? -dy : dy) >= (dx < 0 ? -dx : dx)) return MG_VERTICAL;
     if (vp_open) {
+        if (on_row) return MG_VOLUME;   // begun on a slider: never the close (27 Dec), even at the edge
         if (dx > 0 && x0 < MG_EDGE_PX) return MG_CLOSE;
-        if (on_row) return MG_VOLUME;
         return dx > 0 ? MG_CLOSE : MG_IGNORE;
     }
     return on_row ? MG_VOLUME : MG_PAGE;
+}
+
+bool music_vp_pull_closes(int g, int dy, int y0, int list_scroll_y, bool on_row)
+{
+    return !on_row && g == MG_VERTICAL && dy > 0 && (y0 < MUSIC_VP_PULL_BAND || list_scroll_y <= 0);
+}
+bool music_vg_swipe_dismiss(bool vg_up, bool ring_held, int g, int dy)
+{
+    return vg_up && !ring_held && g == MG_VERTICAL && dy > 0;
 }
 
 // a slider dragged from where its knob was (no jump to the finger): a tap never changes it
@@ -406,16 +416,59 @@ bool music_ring_hit(int x, int y)
     return s <= RING_SPAN + RING_GAP_PAD || s >= 3600 - RING_GAP_PAD;
 }
 
-int music_ring_gesture(int x0, int y0, int dx, int dy)
+void music_dim565_to(const uint16_t *src, uint16_t *dst, int n, int k32)
 {
-    if (dx * dx + dy * dy < RING_MOVE_PX * RING_MOVE_PX) return MG_WAIT;
-    // the top band: near straight down is the pull home, wherever on the upper arc it starts
-    if (y0 < RING_TOP_BAND && dy > 0 && dy >= 2 * (dx < 0 ? -dx : dx)) return MG_IGNORE;   // within ~27 degrees of straight down
-    double ux = x0 - RING_CX, uy = y0 - RING_CY, r = sqrt(ux * ux + uy * uy);
-    if (r < 1) return MG_IGNORE;
-    ux /= r; uy /= r;
-    double across = fabs(dx * ux + dy * uy), along = fabs(-dx * uy + dy * ux);
-    return along > across * RING_ALONG ? MG_RING : MG_IGNORE;   // clearly along it, not a near-tie
+    if (k32 >= 32) { memcpy(dst, src, (size_t)n * 2); return; }
+    uint32_t k = (uint32_t)(k32 < 0 ? 0 : k32);
+    for (int i = 0; i < n; i++) {
+        uint32_t s = src[i];
+        s = (s | (s << 16)) & 0x07E0F81Fu;
+        s = ((s * k) >> 5) & 0x07E0F81Fu;
+        dst[i] = (uint16_t)(s | (s >> 16));
+    }
+}
+
+int music_vg_num_y(int hw, int h)
+{
+    double r = RING_R - RING_W_HELD / 2 - NP_RING_CLEAR;   // the room inside the held ring
+    if (hw >= r) return RING_CY;
+    int top = RING_CY - (int)floor(sqrt(r * r - (double)hw * hw));   // the box's top corners on that circle
+    int cy = top + (h + 1) / 2;
+    return cy < VG_NUM_Y_TOP ? VG_NUM_Y_TOP : cy;
+}
+
+int music_ring_hold(int dx, int dy, int held_ms)
+{
+    if (dx * dx + dy * dy > RING_HOLD_SLOP * RING_HOLD_SLOP) return MG_IGNORE;
+    return held_ms >= RING_HOLD_MS ? MG_RING : MG_WAIT;
+}
+
+int music_ring_off_tangent(int x0, int y0, int dx, int dy)
+{
+    double rx = x0 - RING_CX, ry = y0 - RING_CY;
+    double along = fabs(rx * dy - ry * dx), across = fabs(rx * dx + ry * dy);   // |r x d|, |r . d|
+    if (along == 0 && across == 0) return 90;
+    return (int)lround(atan2(across, along) * 180.0 / M_PI);
+}
+
+int music_ring_gesture(int x0, int y0, int dx, int dy, int held_ms)
+{
+    int d2 = dx * dx + dy * dy;
+    if (d2 <= RING_HOLD_SLOP * RING_HOLD_SLOP) return held_ms >= RING_HOLD_MS ? MG_RING : MG_WAIT;
+    long rx = x0 - RING_CX, ry = y0 - RING_CY;
+    if (rx * rx + ry * ry < (long)RING_TURN_IN * RING_TURN_IN) return MG_IGNORE;   // the band's inner part: as ever
+    if (d2 < RING_TURN_PX * RING_TURN_PX) return MG_WAIT;                           // not yet a direction
+    return music_ring_off_tangent(x0, y0, dx, dy) <= RING_TURN_DEG ? MG_TURN : MG_IGNORE;
+}
+
+int music_ring_hold_vol(int v_begin, int dsweep, int cap)
+{
+    if (v_begin < 0) v_begin = 0;
+    int pos0 = music_vol_to_pos_cap(v_begin, cap), pos = music_ring_move(pos0, dsweep);
+    if (pos == pos0) return v_begin;   // held, or not yet a step: exactly what it was (no rounding jump)
+    int v = music_pos_to_vol_cap(pos, cap);
+    if (v_begin > cap) return pos >= 100 || v > v_begin ? v_begin : v;   // above its limit: only down
+    return v < 0 ? 0 : v > cap ? cap : v;
 }
 
 int music_ring_dsweep(int from, int to)
@@ -451,4 +504,34 @@ void music_pick_lines(const char *name, int n, bool playing, int cap, char *main
     if (n > 1) snprintf(main, mn, "%s + %d", name, n - 1);
     else snprintf(main, mn, "%s", name);
     snprintf(sub, sn, "%s \xC2\xB7 up to %d%%", playing ? "Playing" : "Idle", cap);
+}
+
+void music_sheet_line(bool selected, const char *with, const char *line, char *out, size_t n)
+{
+    if (with && *with) {
+        if (selected) snprintf(out, n, "In this group");
+        else snprintf(out, n, "With %s", with);
+    } else snprintf(out, n, "%s", line && *line ? line : "Idle");
+}
+
+// ---- the volume ring's cached picture (music_logic.h)
+static inline uint16_t ring_white(uint16_t c2, uint8_t mix)   // lv_color_16_16_mix(white, c2, mix), step for step
+{
+    if (mix == 255) return 0xFFFF;
+    if (mix == 0) return c2;
+    if (c2 == 0xFFFF) return 0xFFFF;
+    uint32_t m = ((uint32_t)mix + 4) >> 3;
+    uint32_t bg = ((uint32_t)c2 | ((uint32_t)c2 << 16)) & 0x7E0F81Fu;
+    uint32_t r = ((((0x7E0F81Fu - bg) * m) >> 5) + bg) & 0x7E0F81Fu;
+    return (uint16_t)((r >> 16) | r);
+}
+
+void music_ring_mix(uint16_t *d, const uint8_t *t, const uint8_t *v, int n, uint8_t ot, uint8_t ov)
+{
+    if (ot <= 2) ot = 0;   // LV_OPA_MIN: that arc isn't drawn
+    if (ov <= 2) ov = 0;
+    for (int i = 0; i < n; i++) {   // the track first, then the volume over it, as the two arcs are drawn
+        if (ot && t[i]) d[i] = ring_white(d[i], ot >= 253 ? t[i] : (uint8_t)(((int32_t)t[i] * ot) >> 8));
+        if (ov && v[i]) d[i] = ring_white(d[i], ov >= 253 ? v[i] : (uint8_t)(((int32_t)v[i] * ov) >> 8));
+    }
 }

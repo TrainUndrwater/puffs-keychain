@@ -221,7 +221,6 @@ static void fetch(char *body)
 
 static void kit_task(void *arg)
 {
-    char *body = heap_caps_malloc(BODY_MAX + 1, MALLOC_CAP_SPIRAM);
     int64_t next = 0, tried = -RETRY_MS;
     atomic_store(&s_due, true);        // at boot, as soon as the Mac answers
     for (;;) {
@@ -229,12 +228,16 @@ static void kit_task(void *arg)
         int64_t t = now_ms();
         if (t >= next) atomic_store(&s_due, true);
         // from home only, with the Mac answering, and never in the middle of a call or a question
-        if (!body || !atomic_load(&s_due) || !sync_connected() || sync_away() || !mac_online() || live_busy() || talk_busy())
+        if (!atomic_load(&s_due) || !sync_connected() || sync_away() || !mac_online() || live_busy() || talk_busy())
             continue;
         if (t - tried < RETRY_MS && t < next) continue;   // (once a minute at most)
         tried = t;
         atomic_store(&s_due, false);
+        // its ~9 KB body only for the fetch (27 Dec memory batch: held all day for an hourly ask); none: in a minute
+        char *body = heap_caps_malloc(BODY_MAX + 1, MALLOC_CAP_SPIRAM);
+        if (!body) { atomic_store(&s_due, true); continue; }
         fetch(body);
+        heap_caps_free(body);   // (fetch zeroes it)
         if (!atomic_load(&s_due)) next = t + HOURLY_MS;
     }
 }

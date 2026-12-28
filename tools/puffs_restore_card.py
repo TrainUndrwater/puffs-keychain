@@ -4,7 +4,7 @@ Set up a fresh microSD card for the keychain, over Wi-Fi, from what the Mac keep
 
     1. Format the new card FAT32 on the Mac (Disk Utility: MS-DOS (FAT), Master Boot Record).
     2. Put it in the keychain and turn it on (it makes its own folders on first boot).
-    3. python3 tools/puffs_restore_card.py --host 10.0.4.191
+    3. python3 tools/puffs_restore_card.py --host 192.168.1.50
 
 What goes back on the card:
   * puffs/sprites/<pal>/  the pals (and Tansy's video clips), from --src

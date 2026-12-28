@@ -1,8 +1,8 @@
 idf_component_register(
     SRCS
         "main.c"
-        "ui_press.c" "ui_status.c" "ui_status_logic.c" "ui_card.c" "ui_card_fmt.c" "cam_alert.c" "camplay.c" "camplay_logic.c" "bigbuf.c" "bigbuf_logic.c" "mem_note.c" "ptt_rec.c" "cam_alert_logic.c" "cameras_app.c" "icon_cameras.c" "icon_guide.c" "icon_gallery.c" "gallery.c" "gallery_logic.c" "vnotes.c" "vnotes_app.c" "vnotes_logic.c" "note_icons.c" "icon_notes.c" "inter_semibold_62_clock.c" "inter_semibold_85_clock.c" "drawer_edit_logic.c" "guide_qr.c" "pals_logic.c" "fbtrace.c" "margin.c" "haptic.c" "haptic_logic.c" "haptic_event.c" "haptic_lab.c" "haptic_lab_logic.c" "icon_haptics.c" "drag_logic.c" "lockwatch.c" "lv_mask_keep.c" "flushwatch.c" "freeze_snap.c" "freeze_snap_logic.c" "batlog_tail_logic.c"
-        "ui_drag.c" "ui_pager.c" "ui_carousel.c" "ui_sheet_pull.c" "ui_fps.c" "ui_meas.c" "ui_motion.c" "big_z_logic.c" "plug_logic.c" "dot_nap_logic.c" "batlog_push_logic.c" "screen_pass.c" "owner_guard.c" "use_log.c" "iram_logic.c" "iram_trip.c" "jpeg_mem.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c" "ui_shot.c"
+        "alerts_ahead_logic.c" "face_show_logic.c" "ui_press.c" "ui_status.c" "ui_status_logic.c" "ui_card.c" "ui_card_fmt.c" "cam_alert.c" "camplay.c" "camplay_logic.c" "bigbuf.c" "bigbuf_logic.c" "arena.c" "arena_logic.c" "mem_note.c" "ptt_rec.c" "cam_alert_logic.c" "cameras_app.c" "icons_z.c" "icons_inflate.c" "gallery.c" "gallery_logic.c" "vnotes.c" "vnotes_app.c" "vnotes_logic.c" "note_icons.c" "inter_semibold_62_clock.c" "inter_semibold_150_vol.c" "inter_semibold_85_clock.c" "drawer_edit_logic.c" "guide_qr.c" "pals_logic.c" "fbtrace.c" "margin.c" "haptic.c" "haptic_logic.c" "haptic_event.c" "haptic_lab.c" "haptic_lab_logic.c" "icon_haptics.c" "drag_logic.c" "lockwatch.c" "lv_mask_keep.c" "flushwatch.c" "layer_fail_logic.c" "freeze_snap.c" "freeze_snap_logic.c" "batlog_tail_logic.c" "ui_touch_tick.c"
+        "ui_drag.c" "ui_pager.c" "ui_carousel.c" "ui_sheet_pull.c" "ui_fps.c" "ui_meas.c" "ui_motion.c" "big_z_logic.c" "plug_logic.c" "wifi_weak_logic.c" "dot_nap_logic.c" "ota_retry_logic.c" "batlog_push_logic.c" "screen_pass.c" "owner_guard.c" "upload_guard_logic.c" "use_log.c" "iram_logic.c" "iram_trip.c" "jpeg_mem.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c" "ui_drain.c" "mem_rescue.c" "mem_rescue_logic.c" "psram_top.c" "psram_top_logic.c" "ui_shot.c"
         "lv_mem_psram.c"
         "board.c"
         "power.cpp"
@@ -10,24 +10,26 @@ idf_component_register(
         "buttons.c" "hw_volume.c" "hw_volume_logic.c"
         "storage.c"
         "wav.c"
-        "audio.c" "audio_logic.c"
+        "audio.c" "audio_logic.c" "chime_gap_logic.c"
         "icon_bell.c" "bell_anim.c" "micro_anim.c" "ui_micro.c"
         "avatar.c"
-        "zzz.c"
+        # the drawer's 8 icons and the z's: icons_z.c (tools/deflate_icons.py); their makers' app_icons.c, icon_music.c,
+        # icon_cameras.c, icon_guide.c, icon_gallery.c, icon_notes.c and zzz.c are its sources, not built (27 Dec)
         "vplay.c" "h264_still.c" "nest_logic.c" "nest.c" "nest_rtc.c"
         "selftest.c"
-        "sync.c" "bridge_addr_logic.c" "ota.c" "ble.c" "ble_logic.c"
+        "sync.c" "bridge_addr_logic.c" "wifi_roam_logic.c" "face_watch_logic.c" "calm_call_logic.c" "sheet_split_logic.c" "ota.c" "ota_guard_logic.c" "ota_inuse_logic.c" "ota_space_logic.c" "ble.c" "ble_logic.c"
         "seal.c"
-        "talk.c" "live_logic.c" "live.c" "live_rtc.c" "live_kit.c" "live_kit_logic.c" "live_tools.c" "live_tools_logic.c" "forecast_logic.c" "house_notes.c" "house_notes_logic.c" "live_app.c" "live_chat.c" "draw.c" "draw_logic.c" "draw_anim.c" "gif_logic.c"
+        "talk.c" "talk_home_logic.c" "live_logic.c" "live_gate_logic.c" "live.c" "live_rtc.c" "live_kit.c" "live_kit_logic.c" "live_tools.c" "live_tools_logic.c" "forecast_logic.c" "house_notes.c" "house_notes_logic.c" "live_app.c" "live_chat.c" "draw.c" "draw_logic.c" "draw_anim.c" "gif_logic.c"
         "voices.c"
-        "watch.c" "music.c" "music_logic.c" "sonos_parse.c" "sonos_direct.c" "sonos_find.c" "sonos_find_logic.c" "icon_music.c" "app_icons.c" "weather_card.c" "place_card.c" "place_logic.c" "chat_fmt_logic.c" "weather_turn_logic.c" "inter_regular_80_num.c"
+        "watch.c" "music.c" "music_logic.c" "sonos_parse.c" "sonos_direct.c" "sonos_find.c" "sonos_find_logic.c" "weather_card.c" "place_card.c" "place_logic.c" "chat_fmt_logic.c" "weather_turn_logic.c" "inter_regular_80_num.c"
         "mww.cc"
         "mac_status.c" "status_text.c"
         "sprites.c"
-        "nav.c" "voicechat.c" "voicechat_logic.c" "voicechat_pal.c" "voicechat_face.c" "home_mic.c" "home_mic_logic.c" "panel_logic.c" "ui_glass_logic.c" "home_tiles.c" "ui_frost.c" "vc_icons.c" "ui_arcbar.c" "ui_arcbar_logic.c" "place_qr.c" "saved_tick.c" "saved_tick_logic.c"
+        "sprites_lend.c"
+        "nav.c" "voicechat.c" "voicechat_logic.c" "voicechat_pal.c" "voicechat_face.c" "home_mic.c" "home_mic_logic.c" "panel_logic.c" "ui_glass_logic.c" "home_tiles.c" "ui_frost.c" "ui_frost_logic.c" "vc_icons.c" "ui_arcbar.c" "ui_arcbar_logic.c" "place_qr.c" "saved_tick.c" "saved_tick_logic.c"
         "home_watch.c" "home_watch_logic.c" "oswald_110_clock.c" "oswald_180_clock.c" "inter_medium_40_date.c" "inter_semibold_27.c"
         "gesture_physics.c"
-        "motion.c"
+        "motion.c" "motion_carry_logic.c"
         "wake.c"
         "pwrsleep.c"
         "inter_bold_28.c"
@@ -39,10 +41,11 @@ idf_component_register(
         "inter_semibold_16.c"
         "inter_semibold_20.c"
         "inter_semibold_26.c" "inter_semibold_24.c"
+        "montserrat_48_cut.c" "montserrat_36_cut.c"
     INCLUDE_DIRS "."
     LDFRAGMENTS "extram.lf"
     REQUIRES
-        esp_driver_gpio esp_driver_i2c esp_driver_sdmmc esp_timer nvs_flash fatfs vfs
+        esp_driver_gpio esp_driver_i2c esp_driver_i2s esp_driver_sdmmc esp_timer nvs_flash fatfs vfs
         esp_wifi esp_netif esp_event esp_http_server esp_http_client json mbedtls app_update
         XPowersLib bt   # bt: Bluetooth LE nudges (docs/BLE.md); builds nothing unless config/ble.cfg turns it on
     PRIV_REQUIRES espcoredump esp_peer esp_audio_codec esp-sr esp_h264 esp_new_jpeg esp-tflite-micro microfrontend   # esp_new_jpeg 1.0.2: already in dependencies.lock (via esp-dl), no new download
@@ -59,6 +62,8 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=lv_draw_sw_mask_cle
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_panel_draw_bitmap" "-Wl,--wrap=esp_lcd_panel_io_tx_param" "-Wl,--wrap=esp_lcd_panel_io_register_event_callbacks" "-Wl,--wrap=lv_draw_layer_alloc_buf" "-Wl,--wrap=lv_draw_sw_rgb565_swap")
 # board.c also mounts the microSD card at 40 MHz instead of 20.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_vfs_fat_sdmmc_mount")
+# the speaker channel's empty-buffer callback, hooked as the board package enables it (audio.c, chime gaps 27 Dec)
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=i2s_channel_enable")
 
 # jpeg_mem.c: the JPEG library's tables internal only while there's room, PSRAM otherwise (22 Dec, internal RAM at 6 KB)
 foreach(f jpeg_calloc_inner jpeg_calloc_align_inner jpeg_calloc jpeg_calloc_align jpeg_free jpeg_free_align)

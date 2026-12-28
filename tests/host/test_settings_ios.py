@@ -159,7 +159,7 @@ class Redesign21Dec(unittest.TestCase):
         self.assertLess(bake.index("pal_head_bake("), bake.index("heap_caps_free(scratch);"))   # its scratch freed at once
         self.assertIn("if (s_pal_row_px && !strcmp(s_pal_row_for, sprites_pal())) return;", bake)   # once per pal
         self.assertIn("lv_timer_create(pal_row_bake_cb, PAL_ROW_BAKE_MS, NULL)", part(s, "static void pal_pick_home(lv_timer_t *t)"))
-        self.assertIn("pal_row_bake();", part(s, "static void settings_warm(lv_timer_t *t)"))
+        self.assertIn("lv_timer_create(pal_row_bake_cb, PAL_ROW_BAKE_MS, NULL)", part(s, "static void tile_open(int which)\n{"))   # no warm: at the open
         # never from an event or draw callback
         for m in __import__("re").finditer(r"static void (\w+)\(lv_event_t \*e\)\n\{", s):
             self.assertNotIn("pal_row_bake", part(s, m.group(0)), m.group(1))

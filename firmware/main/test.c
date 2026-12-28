@@ -8,6 +8,7 @@
 //   - wake-word events, Wi-Fi drops
 //   - a state dump: screen, conversation, mic, arc, chimes, bubbles, heap,
 //     stacks
+#include "ui_touch_tick.h"
 #include "test.h"
 #include <string.h>
 #include <stdio.h>
@@ -145,6 +146,7 @@ static void read_cb(lv_indev_t *in, lv_indev_data_t *d)
         d->point.x = s->x0 + (int)((s->x1 - s->x0) * u);
         d->point.y = s->y0 + (int)((s->y1 - s->y0) * u);
         d->state = LV_INDEV_STATE_PRESSED;
+        ui_touch_tick_wake();   // made up in front of the real read, which wakes them otherwise (ui_touch_tick.c)
         return;
     }
     d->point.x = s->x1;
@@ -240,7 +242,7 @@ bool test_command(const char *cmd, char *reply, size_t reply_n)
     }
     {
         char url[64];
-        if (sscanf(cmd, "bridge %63s", url) == 1) {   // "bridge http://10.0.4.2:8790" or "bridge default"
+        if (sscanf(cmd, "bridge %63s", url) == 1) {   // "bridge http://192.168.1.2:8790" or "bridge default"
             extern void sync_set_test_bridge(const char *url);
             sync_set_test_bridge(strcmp(url, "default") ? url : "");
             ESP_LOGI(TAG, "bridge: %s", strcmp(url, "default") ? "the Mac's test bridge" : "the usual one");

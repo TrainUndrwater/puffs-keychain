@@ -25,7 +25,7 @@ class ZzzHasBigZ(unittest.TestCase):
     def test_made_once_then_moved(self):
         b = body("static void big_z(bool on)")
         self.assertNotIn("lv_snapshot_take(", b)
-        self.assertEqual(b.count("big_z_scale(zzz0, zzz0_w, zzz0_h, s_big_z_px, BIG_Z_W, BIG_Z_H);"), 1)
+        self.assertEqual(b.count("big_z_scale(z0, zzz0_w, zzz0_h, s_big_z_px, BIG_Z_W, BIG_Z_H);"), 1)   # z0: zzz0 inflated (27 Dec)
         self.assertIn(".cf = LV_COLOR_FORMAT_ARGB8888", b)   # the small z's own format (RGB565A8 lost its outline, 3:24 PM)
 
     def test_given_back(self):
@@ -90,7 +90,8 @@ class BigZMatchesSmallZStyle(unittest.TestCase):
     """3:24 PM: "looks weird": the same Z, just bigger. Scaled from the small z's own picture, same format."""
     def test_from_the_small_z(self):
         b = body("static void big_z(bool on)")
-        self.assertIn("big_z_scale(zzz0, zzz0_w, zzz0_h,", b)
+        self.assertIn("const uint8_t *z0 = zzz_use(ZU_BIG, true);", b)
+        self.assertIn("big_z_scale(z0, zzz0_w, zzz0_h,", b)
         self.assertAlmostEqual(define("BIG_Z_W") / 102, define("BIG_Z_H") / 110, delta=0.02)   # outline and glow in proportion
 
 
@@ -212,7 +213,7 @@ class ZzzIdleWhenAwake(unittest.TestCase):
         before = A[:starts[0]]
         self.assertEqual(before.rfind("case MOOD_SLEEP:"), before.rfind("case MOOD_"))   # inside MOOD_SLEEP only
         self.assertIn("lv_anim_delete(s_sleep_z[i], fx_z);", body("static void fx_reset(void)"))
-        self.assertIn("if (stage >= 2) fx_reset();", A)
+        self.assertIn("if (stage >= 2) { fx_reset(); zzz_on(false);", A)
 
 
 def re_def(name):

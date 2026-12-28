@@ -44,7 +44,7 @@ class BatteryRest(unittest.TestCase):
         self.assertIn("lv_layer_top()", r)                    # over the status strip and the badge
         self.assertIn("lv_obj_move_foreground(s_rest)", r)
         self.assertIn("lv_obj_set_parent(s_sleep_z[i], stage ? s_rest : s_scr)", r)   # the z's ride on the cover
-        self.assertIn("if (stage >= 2) fx_reset();", r)       # the dot alone: z's stop
+        self.assertIn("if (stage >= 2) { fx_reset(); zzz_on(false);", r)       # the dot alone: z's stop (their pixels go, 27 Dec)
         # nothing decoded underneath: the rest stage holds the pal's frames (since the Watch home
         # screen, 18 Dec, one helper decides for the rest cover, a panel and the Watch face)
         self.assertIn("s_rest_stage = stage;\n    big_z(stage == 1);\n    pal_cover_apply();", r)   # the big Z (19 Dec 2:33 PM) in between

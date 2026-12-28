@@ -1,6 +1,6 @@
 """Now playing sits inside the volume ring with room to spare: the cover's corners, the title and artist lines, the
 room chip at its widest (a long room name plus "+ N") and the transport each keep NP_RING_CLEAR px or more inside
-the ring's inner edge with a finger on it. The chip sits between the artist and the transport, clear of both, and the
+the ring's inner edge with a finger on it. The chip sits above the cover (27 Dec), and the
 ring's ends stay clear of the page dots. Worked out from the numbers the code lays out with."""
 import math
 import re
@@ -52,15 +52,18 @@ class NowPlayingInsideTheRing(unittest.TestCase):
         self.assertGreaterEqual(d(LOGIC, "NP_TITLE_Y") - LINE["title"] // 2, cover_bottom)
 
     def test_room_chip_at_its_widest(self):
+        # above the cover since 27 Dec (under the artist it was too easy to hit instead of play)
         y, h, w = d(LOGIC, "NP_CHIP_Y"), d(LOGIC, "NP_CHIP_H"), d(LOGIC, "NP_CHIP_MAX_W")
-        self.assertEqual(w, 300)
-        self.inside("room chip, 300 px", box_far(233, y, w, h, h // 2))
-        self.inside("room chip, 300 px (square)", box_far(233, y, w, h))
+        self.assertEqual(w, 220)
+        self.inside("room chip, 220 px (its round ends)", box_far(233, y, w, h, h // 2))
         self.assertIn("lv_obj_set_style_max_width(s_chip, NP_CHIP_MAX_W, 0);", MUSIC)
         self.assertIn("at(s_chip, 233, NP_CHIP_Y);", MUSIC)
-        # under the artist line, over the transport
-        self.assertGreaterEqual(y - h // 2 - (d(LOGIC, "NP_SUB_Y") + LINE["sub"] // 2), 0)
-        self.assertGreaterEqual(d(LOGIC, "NP_CTRL_Y") - d(LOGIC, "NP_PLAY_D") // 2 - (y + h // 2), 8)
+        # over the cover, 8 px or more apart
+        self.assertGreaterEqual(d(LOGIC, "NP_ART_Y") - d(MUSIC, "ART_N") // 2 - (y + h // 2), 8)
+
+    def test_artist_clear_of_the_transport(self):
+        self.assertGreaterEqual(d(LOGIC, "NP_CTRL_Y") - d(LOGIC, "NP_PLAY_D") // 2 - (d(LOGIC, "NP_SUB_Y") + LINE["sub"] // 2), 4)
+        self.assertLess(d(LOGIC, "NP_CTRL_Y") + d(LOGIC, "NP_PLAY_D") // 2, d(PAGER, "UI_DOTS_Y") - 30)   # over the dots
 
     def test_long_names_keep_the_count(self):
         self.assertIn("lv_label_set_long_mode(s_chip_l, LV_LABEL_LONG_DOT);", MUSIC)

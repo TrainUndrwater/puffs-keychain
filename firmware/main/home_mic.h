@@ -1,16 +1,16 @@
 // home_mic.h: the buttons on home (owner, 19 Dec 11:28-11:30 AM, options A and C: "if you just pick up
 // the device for the first time, you have no idea how to actually interact with it"). On every home:
 // Voice strip's clock face, the Classic Pals home and the Watch home. The mic is a talk-button press;
-// since 12:43 PM a Sonos button mirrors it at the lower left, and both are the Apps drawer's round tiles (home_tiles.h, 1:11 PM).
+// a Sonos button mirrors it at the lower left; both are clear glass (ui_frost), Sonos its gradient tile while it plays (home_tiles.h).
 #pragma once
 
-// Where they sit: one place to change, shared with the record screen. The mic sits exactly where the
-// record screen's blue send arrow is, at its size (that button 15% larger: 58 px), so a tap turns the
-// mic into the arrow in the same spot (owner, 12:52 PM); the Sonos button mirrors it across the centre
-// line. Both ~8 px inside the round edge (12:43 PM: "closer to the edge").
-#define HOME_BTN_D    62   // 58 -> 62 (owner, 19 Dec 3:57 PM: "slightly larger"); Messages' mic and send too
-#define HOME_MIC_CX   380
-#define HOME_MIC_CY   362
+// Where they sit: one place to change, shared with the talking bar and Messages' mic. Two clear glass circles
+// (27 Dec: the approved clear-glass design), 84 px, 6 px inside the round rim, the Sonos button
+// mirroring the mic across the centre line; while you talk one glass bar joins them (voicechat.c): its round
+// ends are exactly these two circles.
+#define HOME_BTN_D    84   // 62 -> 84 (27 Dec); 58 -> 62 (19 Dec: a bit larger)
+#define HOME_MIC_CX   373
+#define HOME_MIC_CY   354
 #define HOME_MUSIC_CX (466 - HOME_MIC_CX)
 #define HOME_MUSIC_CY HOME_MIC_CY
 

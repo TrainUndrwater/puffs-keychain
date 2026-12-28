@@ -13,6 +13,7 @@
 // square, so this is how its head covers the digits' feet with no alpha in the frame. Only the rows
 // where the two meet do any work on a pal frame (~40 px of the clock's height).
 #include "voicechat_face.h"
+#include "ui_drain.h"   // what's under it, drawn first: at most 1 s (27 Dec freezes)
 #include "voicechat_logic.h"
 #include "avatar.h"
 #include "sprites.h"
@@ -184,10 +185,7 @@ static void clock_draw_cb(lv_event_t *e)
         lv_draw_image(layer, &id, &box->coords);
         return;
     }
-    while (layer->draw_task_head) {   // what was asked for before (the pal) is drawn first
-        lv_draw_dispatch_wait_for_request();
-        lv_draw_dispatch();
-    }
+    if (!ui_layer_drain(layer, "voice face")) return;   // what was asked for before (the pal) is drawn first
     if (!lv_area_intersect(&c, &c, &layer->buf_area)) return;
     uint32_t stride = layer->draw_buf->header.stride;
     const uint16_t *rgb = (const uint16_t *)s_cbuf;

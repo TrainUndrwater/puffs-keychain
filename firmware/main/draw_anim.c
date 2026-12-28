@@ -28,7 +28,12 @@ typedef struct {
     draw_anim_t *r;
     unsigned low;
     int64_t t_read, t_enc, t_write, t_yield;   // us
+    int64_t t0, last_yield;
+    draw_anim_first_fn first;
+    void *arg;
 } ctx_t;
+#define YIELD_EVERY_US 20000   // a tick's rest after this much work (each block yielded before: 29 a frame, each a wait
+                               // behind the face's frame decode, a higher priority on the same core)
 
 #define READ_BUF (32 * 1024)   // the GIF read 32 KB at a time from the card, not 128 bytes (newlib's own)
 static size_t rd(void *cv, uint8_t *b, size_t n)
@@ -82,8 +87,11 @@ static bool flush_block(ctx_t *c)
     c->t_enc += t2 - t;
     c->k = 0;
     low_mark(c);
-    vTaskDelay(1);
-    c->t_yield += esp_timer_get_time() - t2;   // the call, the screen and Wi-Fi first: a block at a time
+    if (t2 - c->last_yield >= YIELD_EVERY_US) {   // the call, the screen and Wi-Fi first, every 20 ms of work
+        vTaskDelay(1);
+        c->last_yield = esp_timer_get_time();
+        c->t_yield += c->last_yield - t2;
+    }
     if (c->err < JPEG_ERR_OK) { c->r->why = "a frame too big for its JPEG"; return false; }
     return true;
 }
@@ -126,6 +134,15 @@ static bool end(void *cv, int frame)
         return false;
     }
     c->r->frames = frame + 1;
+    if (frame == 0) {
+        c->r->first_ms = (int)((esp_timer_get_time() - c->t0) / 1000);
+        if (c->first) {   // the still is shown now; the rest are made behind it
+            int64_t t1 = esp_timer_get_time();
+            c->first(c->arg);
+            c->r->first_cb_ms = (int)((esp_timer_get_time() - t1) / 1000);
+            c->last_yield = esp_timer_get_time();
+        }
+    }
     return true;
 }
 
@@ -138,14 +155,18 @@ void draw_anim_remove(const char *dir)
     }
     snprintf(p, sizeof(p), "%s/done", dir);
     unlink(p);
+    snprintf(p, sizeof(p), "%s/" DRAW_ANIM_GIF, dir);
+    unlink(p);
     rmdir(dir);
 }
 
-bool draw_anim_convert(const char *gif_path, const char *dir, const char *still_path, draw_anim_t *out)
+bool draw_anim_convert(const char *gif_path, const char *dir, const char *still_path, draw_anim_t *out,
+                       draw_anim_first_fn first, void *arg)
 {
     int64_t t0 = esp_timer_get_time();
     *out = (draw_anim_t){ .why = "" };
-    ctx_t c = { .dir = dir, .still = still_path, .r = out, .low = (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024) };
+    ctx_t c = { .dir = dir, .still = still_path, .r = out, .low = (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                .t0 = t0, .last_yield = t0, .first = first, .arg = arg };
     gif_t *g = heap_caps_malloc(sizeof(gif_t), MALLOC_CAP_SPIRAM);
     c.out = heap_caps_malloc(OUT_CAP, MALLOC_CAP_SPIRAM);
     c.in = fopen(gif_path, "rb");
@@ -183,7 +204,7 @@ bool draw_anim_convert(const char *gif_path, const char *dir, const char *still_
         if (!write_file(p, (const uint8_t *)d, n)) out->frames = 0, out->why = "couldn't write it to the SD card";
     }
     if (out->frames == 0) draw_anim_remove(dir);
-    out->ms = (int)((esp_timer_get_time() - t0) / 1000);
+    out->ms = (int)((esp_timer_get_time() - t0) / 1000) - out->first_cb_ms;   // the converting alone
     out->psram_low_kb = c.low;
     out->read_ms = (int)(c.t_read / 1000);
     out->enc_ms = (int)(c.t_enc / 1000);

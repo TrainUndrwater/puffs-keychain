@@ -10,3 +10,5 @@ void screen_pass_arm(void);       // the bridge asked
 void screen_pass_set_rounds(int n);   // a soak: "ok selftest N" (bridge), N rounds of the same steps; 1 after each run
 void screen_pass_poll(void);      // main loop: start it when armed and the keychain is idle
 bool screen_pass_running(void);
+#include <stdint.h>
+int screen_pass_may_start(int64_t armed_ms, bool on_battery);   // 0 starts; -1 off the charger, -2 armed > 10 min: dropped

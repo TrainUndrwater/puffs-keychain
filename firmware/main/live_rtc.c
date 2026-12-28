@@ -7,6 +7,9 @@
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "sync.h"      // sync_rssi_min: the call's weakest signal in its closing line
+#include "use_log.h"
 #include "esp_opus_dec.h"
 #include "esp_opus_enc.h"
 #include "esp_peer.h"
@@ -39,6 +42,10 @@ static atomic_int s_events_id = -1;     // the "oai-events" channel's stream, on
 static atomic_int s_tasks;
 static TaskHandle_t s_mic_th;
 static uint32_t s_sent, s_got;
+// 27 Dec: "mic data never left" vs "sent but unheard": what failed to go, what came in (esp_peer keeps no loss stats)
+static uint32_t s_send_fail, s_unsent, s_rx, s_bad;
+static atomic_llong s_rx_ms;   // the last sound or event in (the call's link watch, live_chat)
+int64_t live_rtc_rx_ms(void) { return atomic_load(&s_rx_ms); }
 
 // esp_peer's own allocations (it declares these weak)
 void *media_lib_malloc(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM); }
@@ -85,6 +92,7 @@ static int on_channel_close(esp_peer_data_channel_info_t *ch, void *ctx)
 
 static int on_data(esp_peer_data_frame_t *f, void *ctx)
 {
+    atomic_store(&s_rx_ms, esp_timer_get_time() / 1000);
     if (!s_ev.event || !f || !f->data || f->size <= 0 || f->size > 65536) return 0;
     char *j = heap_caps_malloc(f->size + 1, MALLOC_CAP_SPIRAM);
     if (!j) return 0;
@@ -107,12 +115,16 @@ bool live_rtc_send(const char *json)
 static int on_audio(esp_peer_audio_frame_t *f, void *ctx)
 {
     if (f->size <= 0) return 0;
+    atomic_store(&s_rx_ms, esp_timer_get_time() / 1000);
+    s_rx++;
     esp_audio_dec_in_raw_t in = { .buffer = f->data, .len = f->size };
     esp_audio_dec_out_frame_t out = { .buffer = (uint8_t *)s_pcm, .len = PCM_MOST * sizeof(int16_t) };
     esp_audio_dec_info_t info;
     if (esp_opus_dec_decode(s_dec, &in, &out, &info) == ESP_AUDIO_ERR_OK && out.decoded_size) {
         s_got++;
         s_ev.sound(s_pcm, out.decoded_size / sizeof(int16_t));
+    } else {
+        s_bad++;
     }
     return 0;
 }
@@ -140,7 +152,9 @@ static void mic_task(void *arg)
             pts += 20;
             if (esp_opus_enc_process(s_enc, &in, &out) != ESP_AUDIO_ERR_OK || !out.encoded_bytes) continue;
             esp_peer_audio_frame_t f = { .pts = pts, .data = s_packet, .size = out.encoded_bytes };
-            if (atomic_load(&s_connected) && esp_peer_send_audio(s_peer, &f) == ESP_PEER_ERR_NONE) s_sent++;
+            if (!atomic_load(&s_connected)) s_unsent++;
+            else if (esp_peer_send_audio(s_peer, &f) == ESP_PEER_ERR_NONE) s_sent++;
+            else s_send_fail++;
         }
     }
     ESP_LOGI(TAG, "stack left: microphone %u bytes", (unsigned)uxTaskGetStackHighWaterMark(NULL));
@@ -167,7 +181,8 @@ static bool codecs(void)
 bool live_rtc_open(const live_rtc_events_t *ev)
 {
     s_ev = *ev;
-    s_sent = s_got = 0;
+    s_sent = s_got = s_send_fail = s_unsent = s_rx = s_bad = 0;
+    atomic_store(&s_rx_ms, 0);
     atomic_store(&s_offer_ready, false);
     atomic_store(&s_connected, false);
     atomic_store(&s_events_id, -1);
@@ -251,5 +266,9 @@ void live_rtc_close(void)
     heap_caps_free(s_packet);
     s_packet = NULL;
     ESP_LOGI(TAG, "closed: %lu packets sent, %lu played", (unsigned long)s_sent, (unsigned long)s_got);
+    // battery.log too: did the mic's packets leave (sent / failed / before the link was up), did OpenAI's come back
+    use_log("live rtc: %lu packets sent, %lu send failed, %lu before connected; %lu in, %lu played, %lu bad; weakest %d dBm",
+            (unsigned long)s_sent, (unsigned long)s_send_fail, (unsigned long)s_unsent, (unsigned long)s_rx,
+            (unsigned long)s_got, (unsigned long)s_bad, sync_rssi_min());
 }
 #endif

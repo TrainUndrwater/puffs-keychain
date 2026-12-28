@@ -46,6 +46,7 @@ uint16_t *camplay_reserve(void);   // display lock held: px[1] (or px[0] with on
 void camplay_adopt(uint16_t *px);  // display lock held: a clip buffer the caller made (it holds the still) is the first of the two, camplay's now
 void camplay_unreserve(void);      // display lock held: back to PSRAM if no clip took them
 // The frame on screen, handed over: the clip stops and its other buffer goes; the caller frees this one
+uint16_t *camplay_unadopt(void);   // display lock held: the adopted buffer back, if camplay_start didn't take it
 uint16_t *camplay_take_frame(lv_obj_t *img, int *side);   // display lock held
 void camplay_stop(lv_obj_t *img);            // display lock held: img's clip stops and shows nothing (put your picture back)
 // A thin bar under or over the clip: fill's width follows the frame on screen, out of track's
@@ -87,3 +88,4 @@ bool camplay_gallery_clip(const char *id);
 lv_obj_t *camplay_anim_badge(lv_obj_t *parent, int d, int inset);   // a clip is playing (its frames come first)
 #define CAMPLAY_AWAKE_PASSES 3   // a looping player keeps the screen on this many times round, then it may sleep
 bool camplay_holds_awake(void);   // main.c's screen timeout: a clip is playing and may keep it awake
+void camplay_cam_closed(void);   // the camera player closed: the JPEG decoder's tables go at the worker's next pass (28 Dec)

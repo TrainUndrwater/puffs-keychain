@@ -11,6 +11,8 @@
 #include "esp_log.h"
 #include "app.h"
 #include "board.h"
+#include "esp_timer.h"
+#include "motion_carry_logic.h"
 
 static const char *TAG = "motion";
 static i2c_master_dev_handle_t s_dev;
@@ -114,6 +116,18 @@ int motion_trace(int16_t *mg, int n)
     return n;
 }
 
+// carried (motion_carry_logic.h): fed from the burst's samples below, read by Wi-Fi roaming (sync.c)
+static carry_t s_carry;
+static portMUX_TYPE s_carry_mux = portMUX_INITIALIZER_UNLOCKED;
+bool motion_carried(int64_t *ended_ms)
+{
+    portENTER_CRITICAL(&s_carry_mux);
+    bool c = carry_now(&s_carry, esp_timer_get_time() / 1000);
+    if (ended_ms) *ended_ms = s_carry.ended;
+    portEXIT_CRITICAL(&s_carry_mux);
+    return c;
+}
+
 static float angle_deg(const float a[3], const float b[3])
 {
     float dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -179,6 +193,9 @@ static void burst(int64_t *clock)
         vTaskDelayUntil(&t, pdMS_TO_TICKS(POLL_MS));
         if (!read_accel(g)) continue;
         float mag = sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
+        portENTER_CRITICAL(&s_carry_mux);   // walking: a run of steps (no extra reads: this burst's own samples)
+        carry_sample(&s_carry, (int)(mag * 1000.0f), esp_timer_get_time() / 1000);
+        portEXIT_CRITICAL(&s_carry_mux);
 
         // shake: energy builds with jolts away from 1 g and drains over ~0.5 s
         float jolt = fabsf(mag - 1.0f) - 0.35f;

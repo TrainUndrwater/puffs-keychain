@@ -72,7 +72,7 @@ bool vnotes_playing(void) { return PLAY; } uint32_t vnotes_play_ms(void) { retur
 static lv_obj_t *PANEL, *CHAT; static bool UP; static char TOAST[80]; static int TO_CHAT;
 static bool nav_notes_showing(void) { return UP; } static void nav_notes_open(void);
 static void nav_notes_to_chat(void) { TO_CHAT++; UP = false; lv_obj_add_flag(PANEL, LV_OBJ_FLAG_HIDDEN); }
-static void nav_toast(const char *t) { snprintf(TOAST, sizeof TOAST, "%s", t); } static ui_backdrop_t *nav_chat_bands(void) { return NULL; }
+static void nav_toast(const char *t) { snprintf(TOAST, sizeof TOAST, "%s", t); } static ui_backdrop_t *nav_chat_bands(void) { return NULL; } static void nav_chat_bands_view(lv_obj_t *o) { (void)o; } static bool nav_chat_bands_take(void) { return false; }
 static void nav_chat_vnote(const char *id);
 static bool ui_backdrop_ready(ui_backdrop_t *b) { return true; }
 static lv_obj_t *ui_backdrop_create(ui_backdrop_t *b, lv_obj_t *p, int w)
@@ -82,6 +82,8 @@ static lv_obj_t *ui_backdrop_create(ui_backdrop_t *b, lv_obj_t *p, int w)
     lv_obj_set_style_bg_grad_dir(o, LV_GRAD_DIR_VER, 0); lv_obj_set_style_bg_main_stop(o, 100, 0); return o;
 }
 static const ui_back_t *BACK; static void ui_page_follow(lv_obj_t *p) {} static void ui_page_follow_back(lv_obj_t *p, const ui_back_t *b) { BACK = b; }
+static void ui_meas_scroll(lv_obj_t *o, const char *n) {} static void ui_meas_begin(const char *n) {} static void ui_meas_end(const char *n) {}
+static void ui_meas_tag(const char *a, const char *b) {}   // the tear meter (27 Dec): not measured here
 void ui_press_add(lv_obj_t *o) {} void ui_press_add_then(lv_obj_t *o, lv_event_cb_t cb, void *u) { lv_obj_add_event_cb(o, cb, LV_EVENT_CLICKED, u); }
 #define UI_SHEET_GRAB_W 120
 ''' + app + r'''

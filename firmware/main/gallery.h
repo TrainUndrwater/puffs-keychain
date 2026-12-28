@@ -6,6 +6,8 @@
 // swipe sideways goes to the next or previous one and a tap or a swipe up comes back.
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "lvgl.h"
 
 void gallery_build(lv_obj_t *panel);   // once, on first open (display lock held)
@@ -19,3 +21,8 @@ uint32_t gallery_add(const char *jpg_path, const char *name);
 void gallery_mark_anim(uint32_t id);
 bool gallery_test_open(void);   // the screen pass: the newest drawing, grown full screen as a tap does (display lock held)
 void gallery_test_close(void);
+// Pictures by email (25 Dec): the Mac fetches the one asked for (sync.c, /api/pictures). Any task but LVGL's
+struct cJSON;
+struct cJSON *gallery_list(int most);   // {"pictures": newest first [{id, name, ago, anim}], "seen": id, "seen_ago": seconds}
+bool gallery_file(uint32_t id, bool gif, char *path, size_t n);   // its JPEG, or an animated one's GIF; false: not on the card
+void gallery_seen(uint32_t id, bool open);   // looked at full screen (open: still up): "send this" means it

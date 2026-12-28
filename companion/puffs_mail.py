@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """
-Puffs mail: saves email drafts to your mail accounts. Never sends.
+Puffs mail: saves email drafts to your mail accounts. The one thing it can
+send is a picture you asked for, to you or to people on your own list
+(send_picture; the rules are in puffs_picture.py). Everything else is a draft.
+A picture to someone on the list goes over SMTP (smtp_picture) with the
+Fastmail app password puffs_caldav.py keeps in the Keychain (27 Dec);
+nothing else here uses that password. The mail logins below never send.
 
 Used by puffs_tools.py for the draft_email tool. You can list several
 accounts (Gmail and Fastmail, as many as you like) and say which one a
@@ -41,6 +46,7 @@ import argparse
 import base64
 import datetime as dt
 import email.message
+import email.policy
 import email.utils
 import hashlib
 import http.server
@@ -49,6 +55,8 @@ import os
 import re
 import getpass
 import secrets
+import smtplib
+import ssl
 import subprocess
 import sys
 import time
@@ -56,6 +64,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
+import zoneinfo
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -72,6 +81,18 @@ GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
 
 class MailError(Exception):
     """A problem to tell Claude (and so the user) in a few plain words."""
+
+
+class CantSend(MailError):
+    """It couldn't be sent, and nothing has gone: a draft instead."""
+
+
+class OverLimit(CantSend):
+    """Today's sends are used up (or can't be counted): a draft, with the reason said to the user."""
+
+
+class NotConfirmed(Exception):
+    """The line dropped once the message was on its way: it may or may not have gone. Never retried, never called sent."""
 
 
 # ------------------------------------------------------------------ Keychain
@@ -121,6 +142,116 @@ def _http(url: str, data=None, headers=None, method=None, form=False, timeout=15
     return json.loads(body) if body else {}
 
 
+def _post_bytes(url: str, data: bytes, kind: str, headers: dict, timeout=45) -> dict:
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": kind, **headers}, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+def picture_message(frm: str, to: list[str], subject: str, body: str, file: tuple) -> email.message.EmailMessage:
+    name, kind, data = file
+    m = email.message.EmailMessage()
+    if frm:
+        m["From"] = frm
+    if to:
+        m["To"] = ", ".join(to)
+    m["Subject"] = subject
+    m["Date"] = email.utils.formatdate(localtime=True)
+    m["Message-ID"] = email.utils.make_msgid(domain="puffs.local")
+    m.set_content(body)
+    main, sub = kind.split("/", 1)
+    m.add_attachment(data, maintype=main, subtype=sub, filename=name)
+    return m
+
+
+SMTP_HOST, SMTP_PORT = "smtp.fastmail.com", 465
+
+# At most 10 real picture sends a Pacific day, counted before the message goes, so an unconfirmed one counts too.
+# A count that can't be read or written is a draft, never a free pass (27 Dec).
+SENDS_PATH = CONFIG_DIR / "picture-sends.json"
+SENDS_A_DAY = 10
+PACIFIC = zoneinfo.ZoneInfo("America/Los_Angeles")
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now(PACIFIC)
+
+
+def send_limit() -> tuple[str, int]:
+    """Today's Pacific date and the sends so far. OverLimit when they're used up or the count can't be read."""
+    day = _now().astimezone(PACIFIC).date().isoformat()
+    try:
+        st = json.loads(SENDS_PATH.read_text())
+        if not isinstance(st, dict) or not isinstance(st.get("day"), str) or type(st.get("sent")) is not int:
+            raise ValueError("bad shape")
+        n = st["sent"] if st["day"] == day else 0
+    except FileNotFoundError:
+        n = 0
+    except (OSError, ValueError):
+        raise OverLimit("Puffs can't read its count of today's sends, so it isn't sending any") from None
+    if n >= SENDS_A_DAY:
+        raise OverLimit(f"Puffs has already sent {SENDS_A_DAY} pictures today, its daily limit")
+    return day, n
+
+
+def count_send() -> None:
+    """Takes one of today's sends, before the message goes. OverLimit if there isn't one or it can't be written down."""
+    day, n = send_limit()
+    try:
+        write_private(SENDS_PATH, {"day": day, "sent": n + 1})
+    except OSError:
+        raise OverLimit("Puffs can't write down its count of today's sends, so it isn't sending any") from None
+
+
+def smtp_picture(cfg: dict, address: str, subject: str, body: str, file: tuple) -> tuple[bytes, str]:
+    """The only place Puffs really sends mail: one picture, to one person on the owner's list, from the owner's address.
+    Returns the message as sent and its Message-ID. CantSend: nothing has gone. NotConfirmed: it may have."""
+    import puffs_caldav
+    import puffs_picture
+    me, to = puffs_picture.owner(cfg), str(address or "").strip()
+
+    def gate():
+        if not me or to.lower() == me.lower() or not puffs_picture.may_send(cfg, to):
+            raise CantSend("not someone Puffs may send to")
+    gate()                                       # not even a connection for anyone else
+    send_limit()                                 # nor once today's sends are used up
+    login = puffs_caldav.sign_in(puffs_secrets)
+    if not login:
+        raise CantSend("no Fastmail app password in the Keychain")
+    msg = picture_message(me, [to], subject, body, file)
+    raw = msg.as_bytes(policy=email.policy.SMTP.clone(cte_type="7bit"))
+    server = None
+    try:
+        try:
+            server = smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=20, context=ssl.create_default_context())
+            server.login(*login)
+            gate()
+            for code, _ in (server.mail(me), server.rcpt(to)):
+                if code not in (250, 251):
+                    raise CantSend(f"Fastmail refused it ({code})")
+        except smtplib.SMTPAuthenticationError:
+            raise CantSend("Fastmail refused the app password") from None
+        except (smtplib.SMTPException, OSError) as e:
+            raise CantSend(f"Fastmail's mail server couldn't be used ({type(e).__name__})") from None
+        count_send()                             # counted now, so it stays counted however DATA ends
+        try:
+            code, _ = server.data(raw)
+        except smtplib.SMTPDataError as e:       # refused before any of the message went
+            raise CantSend(f"Fastmail refused it ({e.smtp_code})") from None
+        except (smtplib.SMTPException, OSError) as e:
+            server.close()
+            raise NotConfirmed(type(e).__name__) from None
+        if code != 250:
+            raise CantSend(f"Fastmail refused it ({code})")
+        return raw, msg["Message-ID"]
+    finally:
+        if server is not None:
+            try:
+                server.quit()
+            except (smtplib.SMTPException, OSError):
+                server.close()
+
+
 def write_private(path: Path, obj: dict) -> None:
     """Writes a JSON file only you can read (0600), in a folder only you can open."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -161,7 +292,7 @@ class Fastmail:
             idents = (r.get("i") or {}).get("list") or []
             ident = next((i for i in idents if i["email"].lower() == self.address.lower()),
                          idents[0] if idents else {"name": "", "email": self.address or s.get("username", "")})
-            self._s = {"api": s["apiUrl"], "acct": acct, "drafts": r["m"]["ids"][0],
+            self._s = {"api": s["apiUrl"], "acct": acct, "drafts": r["m"]["ids"][0], "upload": s.get("uploadUrl") or "",
                        "from": {"name": ident.get("name") or "", "email": ident["email"]}}
         return self._s
 
@@ -188,6 +319,48 @@ class Fastmail:
         if "d" not in (r.get("created") or {}):
             raise MailError("Fastmail didn't take the draft")
         return r["created"]["d"]["id"]
+
+    def _upload(self, s: dict, data: bytes, kind: str) -> str:
+        return _post_bytes(s["upload"].replace("{accountId}", urllib.parse.quote(s["acct"])), data, kind,
+                           {"Authorization": f"Bearer {self.token}"})["blobId"]
+
+    def _folder(self, s: dict, role: str) -> str:
+        ids = self._call(s["api"], [["Mailbox/query", {"accountId": s["acct"], "filter": {"role": role}}, "q"]])["q"]["ids"]
+        if not ids:
+            raise MailError("Fastmail's folders couldn't be found")
+        return ids[0]
+
+    def picture(self, to: list[str], subject: str, body: str, file: tuple, how: str) -> None:
+        """An email with one picture. how: "draft", or "inbox" (to yourself: put straight in your own Inbox, so
+        nothing is sent). This login never sends: that is smtp_picture."""
+        s = self._session()
+        name, kind, data = file
+        blob = self._upload(s, data, kind)
+        box = self._folder(s, "inbox") if how == "inbox" else s["drafts"]
+        mail = {"mailboxIds": {box: True}, "keywords": {} if how == "inbox" else {"$draft": True, "$seen": True},
+                "from": [s["from"]], "to": [{"email": a} for a in to], "subject": subject,
+                "bodyValues": {"b": {"value": body}}, "textBody": [{"partId": "b", "type": "text/plain"}],
+                "attachments": [{"blobId": blob, "type": kind, "name": name, "disposition": "attachment"}]}
+        r = self._call(s["api"], [["Email/set", {"accountId": s["acct"], "create": {"d": mail}}, "e"]])["e"]
+        if "d" not in (r.get("created") or {}):
+            raise MailError("Fastmail didn't take the picture")
+
+    def sent_copy(self, raw: bytes, message_id: str) -> None:
+        """The mail that just went, in the Sent folder. Fastmail files one itself only when "save a copy" is ticked for
+        that sending identity, so look for this Message-ID there first."""
+        s = self._session()
+        sent = self._folder(s, "sent")
+        try:
+            there = self._call(s["api"], [["Email/query", {"accountId": s["acct"], "limit": 1, "filter": {
+                "inMailbox": sent, "header": ["Message-ID", message_id]}}, "q"]])["q"]["ids"]
+        except MailError:
+            there = []
+        if there:
+            return
+        r = self._call(s["api"], [["Email/import", {"accountId": s["acct"], "emails": {"c": {
+            "blobId": self._upload(s, raw, "message/rfc822"), "mailboxIds": {sent: True}, "keywords": {"$seen": True}}}}, "e"]])["e"]
+        if "c" not in (r.get("created") or {}):
+            raise MailError("Fastmail didn't take the copy")
 
     def delete(self, draft_id: str) -> None:
         s = self._session()
@@ -270,6 +443,12 @@ class Gmail:
                     raise
         return self._api("/drafts", msg, "POST")["id"]
 
+    def picture(self, to: list[str], subject: str, body: str, file: tuple, how: str) -> None:
+        if how != "draft":
+            raise CantSend("Puffs can't put mail in this inbox")
+        raw = base64.urlsafe_b64encode(picture_message(self.address, to, subject, body, file).as_bytes()).decode()
+        self._api("/drafts", {"message": {"raw": raw}}, "POST")
+
     def delete(self, draft_id: str) -> None:
         try:
             self._api(f"/drafts/{draft_id}", method="DELETE")
@@ -347,6 +526,21 @@ class GmailImap:
             except Exception:
                 pass
         return mid
+
+    def picture(self, to: list[str], subject: str, body: str, file: tuple, how: str) -> None:
+        import imaplib
+        c = self._conn()
+        try:
+            box, flags = ("INBOX", None) if how == "inbox" else (self._drafts, "(\\Draft \\Seen)")
+            typ, _ = c.append(box, flags, imaplib.Time2Internaldate(time.time()),
+                              picture_message(self.address, to, subject, body, file).as_bytes())
+            if typ != "OK":
+                raise MailError("Gmail didn't take the picture")
+        finally:
+            try:
+                c.logout()
+            except Exception:
+                pass
 
     def delete(self, draft_id: str) -> None:
         c = self._conn()
@@ -486,6 +680,36 @@ class Mailboxes:
 
     def get(self, name: str):
         return self.backends[name]
+
+    def send_picture(self, cfg: dict, address: str, send: bool, subject: str, body: str, file: tuple) -> str:
+        """Returns what really happened: "inbox" (yours), "sent" or "draft". Whatever the caller says, nothing is sent
+        to an address that isn't on the owner's list (smtp_picture checks again itself). NotConfirmed: it may have gone."""
+        import puffs_picture
+        self.why = ""                            # why the last one is a draft, when the user should hear it
+        me = puffs_picture.owner(cfg).lower()
+        name = next((n for n in self.backends if me and self._addr(n).lower() == me), self.default)   # from the owner's own address
+        box = self.get(name)
+        to = [address] if address else []
+        if send and puffs_picture.may_send(cfg, address):
+            try:
+                if address.strip().lower() == me:
+                    if self._addr(name).lower() == me:
+                        box.picture(to, subject, body, file, "inbox")
+                        return "inbox"
+                else:
+                    raw, message_id = smtp_picture(cfg, address, subject, body, file)
+                    try:
+                        if isinstance(box, Fastmail):
+                            box.sent_copy(raw, message_id)
+                    except Exception as e:       # it has gone all the same
+                        print(f"mail: a sent picture's copy isn't in Sent ({type(e).__name__})", file=sys.stderr)
+                    return "sent"
+            except CantSend as e:                # said as a draft, never as sent
+                if isinstance(e, OverLimit):
+                    self.why = str(e)
+                print(f"mail: picture kept as a draft: {e}", file=sys.stderr)
+        box.picture(to, subject, body, file, "draft")
+        return "draft"
 
 
 # ------------------------------------------------------------------ command line

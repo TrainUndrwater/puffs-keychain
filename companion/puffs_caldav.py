@@ -6,9 +6,12 @@ Fastmail puts an invitation on your calendar when the mail comes in, with you as
 Accept or Decline finds that event over CalDAV (caldav.fastmail.com) and sets your own PARTSTAT on it; Fastmail then
 sends the organizer the reply itself (CalDAV scheduling). Nothing else on the event changes, no mail is drafted.
 
-The sign-in: a Fastmail app password with calendar access only, kept in the macOS Keychain (puffs_secrets, item
+The sign-in: a Fastmail app password, kept in the macOS Keychain (puffs_secrets, item
 "fastmail-caldav"), put there once with  python3 tools/puffs_caldav.py setup  (asked for without echo). Never
 in a file, a log, the chat or git. Standard library only.
+
+The same password also sends pictures, and only those, to the people on the owner's list (27 Dec:
+"Yes, use the one it has"): puffs_mail.smtp_picture. So it needs mail access too, not calendars alone.
 """
 from __future__ import annotations
 
@@ -286,8 +289,8 @@ def rsvp(item: dict, status: str, server: Fastmail, now: float | None = None, lo
     return code in (200, 201, 204)
 
 
-def from_keychain(secrets) -> Fastmail | None:
-    """The server with the stored sign-in, or None when there isn't one (Accept then says it can't yet)."""
+def sign_in(secrets) -> tuple[str, str] | None:
+    """(login, app password) from the Keychain, or None when there isn't one."""
     try:
         text = secrets.get(KEYCHAIN_ITEM) if secrets.available() else None
         got = json.loads(text) if text else None
@@ -295,4 +298,10 @@ def from_keychain(secrets) -> Fastmail | None:
         return None
     if not isinstance(got, dict) or not got.get("user") or not got.get("password"):
         return None
-    return Fastmail(got["user"], got["password"])
+    return got["user"], got["password"]
+
+
+def from_keychain(secrets) -> Fastmail | None:
+    """The server with the stored sign-in, or None when there isn't one (Accept then says it can't yet)."""
+    got = sign_in(secrets)
+    return Fastmail(*got) if got else None

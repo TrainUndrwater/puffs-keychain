@@ -1,4 +1,5 @@
 // ui_pager.c: see ui_pager.h
+#include "ui_touch_tick.h"
 #include "ui_pager.h"
 #include "ui_press.h"
 #include "gesture_physics.h"
@@ -83,6 +84,7 @@ static void tick(lv_timer_t *t)
         }
         pg->mode = 0;
         if (s_held == pg) s_held = NULL;
+        ui_touch_tick_idle(t);   // till the next press
         return;
     }
     if (pg->mode == -1) return;
@@ -135,5 +137,5 @@ void ui_pager_create(ui_pager_t *pg, lv_obj_t *parent, int n, void (*changed)(in
         pg->page[i] = o;
     }
     pg->dots = ui_dots_create(parent, pg->n);
-    lv_timer_create(tick, 10, pg);
+    ui_touch_tick_create(tick, pg);   // 10 ms while a finger is down
 }

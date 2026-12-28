@@ -37,10 +37,15 @@ bool music_doze(void);   // the screen dims: with Sonos playing, back to Now pla
 void music_drop_pictures(void);
 bool music_perf_show(const char *what);   // "musicpage N", "musicvol 1|0" (perf runs; display lock held)
 // Asked by voice in a call with the Mac off (live_tools.c; never the LVGL task: it waits, up to VOICE_WAIT_MS).
-// action: now, play, pause, next, previous, louder, quieter, volume (value 0-100). room, query: as said, or "".
+// action: now, play, pause, next, previous, louder, quieter, volume (value 0-100), cancel ("never mind": what waits). room, query: as said, or "".
 // text: what really happened, for GPT to say
 void music_voice(const char *action, const char *room, const char *query, int value, char *text, size_t n);
 void music_left_by_hand(void);
 // The side buttons while Music is on top (hw_volume.c): HWVOL_EV_UP / DOWN step the Sonos group's volume by
 // MUSIC_BTN_STEP within its limit; DONE ends the press, UNDO (the power hold) puts back where it began. Any task.
+void music_bench_arm(void);   // the bench build's swipe bench, asked by the Mac ("ok bench")
 void music_hw_volume(int ev);   // a pull down took Music away: the pal is home till new music plays
+void music_later_tick(void);      // the main task: music asked for in a call, started once it is over (sonos_find.h)
+// That request outlives Messages and the call (27 Dec); its pill on home says how it goes. Any task.
+bool music_later_cancel(void);    // "never mind", pause, the Mac's drop: true if one waited
+bool music_later_waiting(void);   // one waits for the call's end, or runs

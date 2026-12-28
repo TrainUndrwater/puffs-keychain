@@ -67,10 +67,23 @@ uint32_t music_region_avg(const uint16_t *px, int n, int x0, int x1, int y0, int
 void music_grad_tile(uint32_t left, uint32_t right, uint16_t *dst, int w, int h);
 void music_band_tile(uint32_t left, uint32_t right, uint32_t bot, uint16_t *dst, int w, int rows,
                      int band_y, int band_h, int h, int start_y);
-enum { MG_WAIT, MG_VERTICAL, MG_VOLUME, MG_CLOSE, MG_PAGE, MG_IGNORE, MG_RING };
+enum { MG_WAIT, MG_VERTICAL, MG_VOLUME, MG_CLOSE, MG_PAGE, MG_IGNORE, MG_RING, MG_TURN };
 #define MG_EDGE_PX 40
 int music_vol_gesture(int dx, int dy, bool vp_open, bool on_row, int x0);
 int music_vol_drag(int v_start, int dx, int track_w);
+// A slider's row in the Volume panel: a drag within +-MG_ROW_DEG of sideways is that slider (27 Dec: steeper
+// = the list scrolls; was 35)
+#define MG_ROW_DEG 50
+// The Volume panel's pull down (27 Dec: a swipe down on the volume screen goes back to the
+// player): a gesture music_vol_gesture already called MG_VERTICAL that goes down, starts off the sliders (on_row
+// false: a drag begun on a slider never closes the panel, 27 Dec) and in the title strip (y0 <
+// MUSIC_VP_PULL_BAND) or with the list at its top, closes the panel to Now playing; anything else scrolls the list.
+// It never changes a volume.
+#define MUSIC_VP_PULL_BAND 70
+bool music_vp_pull_closes(int g, int dy, int y0, int list_scroll_y, bool on_row);
+// The dimmed volume screen the side buttons leave up (VG_BTN_MS): a swipe down (MG_VERTICAL, going down) takes it
+// away at once and does nothing else (a second swipe goes home); never while a finger holds the ring.
+bool music_vg_swipe_dismiss(bool vg_up, bool ring_held, int g, int dy);
 // the slider's curve: half its travel for 0-20%, half for 20-100% (pos, vol 0..100)
 int music_pos_to_vol(int pos);
 int music_vol_to_pos(int vol);
@@ -96,29 +109,61 @@ int music_match(const char *said, const char *name);
 #define RING_W_HELD   16      // a finger on it, or the buttons stepping
 #define RING_START    135     // degrees: where 0 sits
 #define RING_SPAN     2700    // tenths
-#define RING_HIT_IN   192     // a touch this far out from the centre or more is on the ring
+#define RING_HIT_IN   164     // a touch this far out from the centre or more is on the ring (a wide band: easy to hit;
+                              // the buttons inside it keep their taps, music.c ring_band)
 #define RING_GAP_PAD  50      // tenths past each end of the ring that still count as the ring
-#define RING_MOVE_PX  12      // a finger moves this far before the ring decides (a touch alone is never volume)
-#define RING_TOP_BAND 140     // a press above this y that goes mostly down is the pull home, never the ring
-#define RING_ALONG    1.5     // a ring drag: this many times more along the ring than across it
 // Now playing under the ring (no grab bar: the ring is the top edge). Every piece keeps NP_RING_CLEAR px or more
 // inside the ring's inner edge with a finger on it (RING_R - RING_W_HELD / 2), the room chip at its widest too.
 #define NP_RING_CLEAR 12
-#define NP_ART_Y      122     // the cover's centre (ART_N wide, music.c)
-#define NP_TITLE_Y    214
-#define NP_SUB_Y      244
-#define NP_CHIP_Y     276     // the room chip, under the artist
+// Controls inside the same ring (no volume row: the ring is the volume), centred, NP_RING_CLEAR px or more inside it
+#define CT_ROOM_Y      84      // "Office +4"
+#define CT_ROOM_W      220
+#define CT_PCT_Y       146     // the big percent while the ring is held
+#define CT_TRANSPORT_Y 233     // previous / play / next, on the glass's centre line
+#define CT_PLAY_D      104
+#define CT_SIDE_D      72
+#define CT_SIDE_DX     116
+#define CT_SR_Y        334     // shuffle, repeat
+#define CT_SR_D        60
+#define CT_SR_DX       44
+// The room chip above the cover (27 Dec: under the artist it was too easy to hit instead of play /
+// pause): as high as NP_RING_CLEAR inside the held ring lets a NP_CHIP_MAX_W capsule sit, then the rest under it
+#define NP_CHIP_Y     77      // the room chip's centre (top 62)
 #define NP_CHIP_H     30
-#define NP_CHIP_MAX_W 300     // longer names are cut with "..."; the "+ N" always shows
-#define NP_CTRL_Y     334     // previous / play / next
+#define NP_CHIP_MAX_W 220     // longer names are cut with "..."; the "+ N" always shows
+#define NP_ART_Y      170     // the cover's centre (ART_N wide, music.c): 8 px under the chip
+#define NP_TITLE_Y    256
+#define NP_SUB_Y      286
+#define NP_CTRL_Y     340     // previous / play / next
 #define NP_PLAY_D     68
 #define NP_SIDE_D     56
 #define NP_SIDE_DX    86
 int music_ring_sweep(int x, int y);                 // a point's sweep, 0..3599
 bool music_ring_hit(int x, int y);                  // a press there is on the ring (not the gap, not the middle)
-// once the finger has moved 10 px from a press on the ring: along it (MG_RING) or across it (MG_IGNORE: a page
-// swipe at the sides, the pull down at the top, as anywhere else); MG_WAIT till then
-int music_ring_gesture(int x0, int y0, int dx, int dy);
+// Hold to set the volume: a press on the ring that stays within RING_HOLD_SLOP px for RING_HOLD_MS is the hold
+// (MG_RING: one click, the ring grows at the CURRENT volume); moving further first is an ordinary gesture
+// (MG_IGNORE: the pull home, a page swipe); MG_WAIT till one or the other. A plain touch is never volume.
+#define RING_HOLD_MS   300
+#define RING_HOLD_SLOP 10
+int music_ring_hold(int dx, int dy, int held_ms);
+// Turning the ring (27 Dec: turning it at 3 and 9 o'clock collapsed the screen): a press in the band's outer
+// part (RING_TURN_IN px or more from the centre) that moves RING_TURN_PX px within RING_TURN_DEG of the ring's tangent
+// at the touch is the volume at once (MG_TURN, no hold); toward / away from the centre or at a slant it is the pull
+// home or a page (MG_IGNORE); a still hold is MG_RING as ever. x0, y0: where the finger went down.
+#define RING_TURN_IN  188
+#define RING_TURN_PX  14
+#define RING_TURN_DEG 30
+int music_ring_gesture(int x0, int y0, int dx, int dy, int held_ms);
+int music_ring_off_tangent(int x0, int y0, int dx, int dy);   // degrees off the ring's tangent at x0, y0: 0..90
+// the volume screen's dim, copied: k32/32 of each RGB565 pixel kept (black over it at the rest)
+void music_dim565_to(const uint16_t *src, uint16_t *dst, int n, int k32);
+// the volume screen's number: its centre as high as the held ring's inner edge less NP_RING_CLEAR lets a box of
+// half-width hw and height h sit (a thumb on the ring covers the middle), never above VG_NUM_Y_TOP
+#define VG_NUM_Y_TOP 140
+int music_vg_num_y(int hw, int h);
+// the volume while held: v_begin moved by the finger's sweep since the hold (no jump to the finger), along the
+// sliders' curve, 0..cap; a room already above its cap only goes down (left at v_begin till turned below it)
+int music_ring_hold_vol(int v_begin, int dsweep, int cap);
 int music_ring_dsweep(int from, int to);            // the short way round, -1799..1800
 int music_ring_move(int pos_start, int dsweep);     // the ring's travel (0..100) moved by a finger's sweep
 int music_ring_point(int pos, int *x, int *y);      // where travel pos sits on the ring's track; returns degrees
@@ -128,3 +173,13 @@ int music_ring_point(int pos, int *x, int *y);      // where travel pos sits on 
 int music_btn_vol(int cur, int dir, int cap);
 // a room picker card's lines: "Kitchen + 2" and "Playing · up to 45%" (n: speakers in the group)
 void music_pick_lines(const char *name, int n, bool playing, int cap, char *main, size_t mn, char *sub, size_t sn);
+// The Speakers sheet's grey line for a room (27 Dec: the sheet replaced the Speakers page): its own music
+// ("Playing · Apple Music") or "Idle" when it leads; "In this group" for a room in the group Puffs controls;
+// "With <leader>" for a room in another group
+void music_sheet_line(bool selected, const char *with, const char *line, char *out, size_t n);
+
+// The volume ring's cached picture (music.c ring_cache_*): one run of it mixed into RGB565 pixels d as LVGL draws the
+// two arcs, white over what's there: t[i] the track's coverage at opacity ot, then v[i] the volume's at ov. LVGL's
+// own rules: an opacity at LV_OPA_MIN (2) or under draws nothing, under LV_OPA_MAX (253) it scales the coverage
+// (LV_OPA_MIX2), and each pixel is lv_color_16_16_mix'ed, so the cached ring is the live ring's pixels.
+void music_ring_mix(uint16_t *d, const uint8_t *t, const uint8_t *v, int n, uint8_t ot, uint8_t ov);

@@ -88,11 +88,14 @@ def stage(peer: str, path: str, headers, rfile, token: str) -> tuple[int, dict]:
         sha = hashlib.sha256(image).hexdigest()
         if not hmac.compare_digest(sha, (headers.get("X-Puffs-Body") or "").lower()):
             return 401, {"error": "the build doesn't match its signature"}
+        # "?now=1" (tools/puffs_ota.py --now, 27 Dec): the owner said push. In the signed path, so only a signed tool sets it;
+        # the keychain then takes it though touched a moment ago (never in a call, a recording or a clip)
+        now = "now=1" in path.partition("?")[2].split("&")
         _staged.clear()
-        _staged.update(image=image, sha256=sha, size=n, at=time.time())
+        _staged.update(image=image, sha256=sha, size=n, at=time.time(), now=now)
         _reports.clear()
         puffs_ble.nudge("build")   # a resting keychain on battery hears it over Bluetooth (docs/BLE.md)
-        return 202, {"staged": True, "bytes": n, "sha256": sha}
+        return 202, {"staged": True, "bytes": n, "sha256": sha, "now": now}
     finally:
         _busy.release()
 
@@ -104,7 +107,10 @@ def offer() -> dict | None:
         _staged.clear()   # taken, turned down or stale: offered once, and the memory goes back
     if not _staged:
         return None
-    return {"size": _staged["size"], "sha256": _staged["sha256"]}
+    o = {"size": _staged["size"], "sha256": _staged["sha256"]}
+    if _staged.get("now"):
+        o["now"] = True
+    return o
 
 
 def chunk(query: dict) -> tuple[int, bytes]:
@@ -130,6 +136,7 @@ def report(body: bytes) -> tuple[int, bytes]:
         return 400, b"bad json"
     keep = {k: str(r.get(k, ""))[:80] for k in ("state", "why", "version", "sha", "elf")}
     keep["ms"] = int(r.get("ms") or 0) if str(r.get("ms") or 0).isdigit() else 0
+    keep["code"] = int(r.get("code") or 0) if str(r.get("code") or 0).isdigit() else 0   # 409: in use (26 Dec)
     keep["at"] = round(time.time(), 1)
     _reports.append(keep)
     del _reports[:-8]

@@ -1091,6 +1091,10 @@ class Cameras:
 
     def _loop(self) -> None:
         backoff = 5
+        try:   # the cameras' names once, now: until the first event /health (the Mac app) said 0 cameras (26 Dec)
+            self.google.device_name("")
+        except Exception as e:   # listening matters more than names
+            log(f"couldn't list devices: {e}")
         while True:
             try:
                 for msg in self.google.pull():

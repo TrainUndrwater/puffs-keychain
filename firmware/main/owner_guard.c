@@ -20,6 +20,12 @@ void owner_mark(const char *what)
     s_at = ms();
     snprintf(s_what, sizeof(s_what), "%s", what ? what : "?");
 }
+int64_t owner_last_ms(const char **what)
+{
+    int64_t touch = ui_fps_real_press_at() / 1000;   // (us)
+    if (what) *what = s_at > touch ? s_what : "touch";
+    return s_at > touch ? s_at : touch;
+}
 bool owner_guard_refuse(const char *step)
 {
     int64_t touch = ui_fps_real_press_at() / 1000;   // (us)

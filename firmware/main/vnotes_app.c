@@ -12,6 +12,7 @@
 #include "ui_backdrop.h"
 #include "ui_card.h"
 #include "ui_drag.h"
+#include "ui_meas.h"   // the tear meter's scroll lines (27 Dec)
 #include "ui_press.h"
 #include "ui_status.h"
 #include "use_log.h"
@@ -124,6 +125,7 @@ static void x_exec(void *o, int32_t v)
 static void y_exec(void *o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
 static void slid(lv_anim_t *a)   // at rest: only the page that shows is drawn
 {
+    ui_meas_end("notes slide");
     (void)a;
     show(s_list_pg, s_view == V_LIST);
     show(s_note_pg, s_view == V_NOTE);
@@ -144,6 +146,8 @@ static void slide(lv_obj_t *o, bool sideways, bool in)
     lv_anim_set_duration(&a, SLIDE_MS);
     lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
     lv_anim_set_completed_cb(&a, slid);
+    ui_meas_begin("notes slide");   // the player or the recorder in and out (tear meter, 27 Dec)
+    ui_meas_tag(o == s_note_pg ? "player" : "page", in ? "in" : "out");
     lv_anim_start(&a);
 }
 static void view_now(view_t v)   // no slide: the app itself is sliding, or nobody is looking
@@ -270,8 +274,10 @@ static void list_build(void)
 {
     s_list_pg = plain(s_panel, SCR, SCR);
     s_list_bg = ui_backdrop_create(nav_chat_bands(), s_list_pg, SCR);   // Messages' and the drawer's own bands
+    nav_chat_bands_view(s_list_bg);   // one showing keeps the bands (freed while none does: 27 Dec)
     s_list = plain(s_list_pg, SCR, SCR);
     lv_obj_add_flag(s_list, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    ui_meas_scroll(s_list, "notes list scroll");   // tear meter (27 Dec)
     lv_obj_set_scroll_dir(s_list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_list, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_style_pad_top(s_list, UI_SHEET_TOP, 0);
@@ -508,6 +514,7 @@ static void note_build(void)
     lv_obj_set_style_bg_grad_stop(s_note_pg, 148, 0);
     lv_obj_set_style_bg_opa(s_note_pg, LV_OPA_COVER, 0);
     lv_obj_add_flag(s_note_pg, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    ui_meas_scroll(s_note_pg, "notes player scroll");
     lv_obj_set_scroll_dir(s_note_pg, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_note_pg, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_style_pad_top(s_note_pg, UI_SHEET_TOP + 10, 0);
@@ -837,7 +844,7 @@ void vnapp_build(lv_obj_t *panel)
 void vnapp_shown(void)
 {
     vnotes_want_list();
-    show(s_list_bg, ui_backdrop_ready(nav_chat_bands()));
+    show(s_list_bg, nav_chat_bands_take());   // taken now if freed while shut (27 Dec)
     if (recording()) { s_bar_at = now_ms(); rec_view(false); }
     else {
         list_fill();

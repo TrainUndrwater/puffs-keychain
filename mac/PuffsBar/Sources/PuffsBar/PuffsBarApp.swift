@@ -4,7 +4,9 @@ import SwiftUI
 @main
 struct PuffsBarApp: App {
     @StateObject private var bridge = Bridge()
-    @StateObject private var link = KeychainLink()   // Bluetooth nudges to the keychain (docs/BLE.md)
+    @StateObject private var link = KeychainLink()   // Bluetooth nudges, off unless switched on (docs/BLE.md)
+
+    init() { Snapshot.runIfAsked() }   // --snapshot: a picture of the panel, and out (before any Bridge is made)
 
     var body: some Scene {
         MenuBarExtra {

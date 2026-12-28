@@ -8,3 +8,6 @@
 void owner_mark(const char *what);           // any task: the owner did something (a button, the dock, a call)
 bool owner_guard_refuse(const char *step);   // a remote step: true = refused (the owner used Puffs in the last 2 min)
 bool owner_guard_logic(int64_t now, int64_t last_owner, int64_t last_touch);   // host-tested
+// the owner's last moment in ms since boot (0: none yet) and what it was ("touch", "button", ...): face uploads
+// give way for 3 min after it (upload_guard_logic.h, 27 Dec)
+int64_t owner_last_ms(const char **what);

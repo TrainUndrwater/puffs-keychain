@@ -16,7 +16,7 @@ DRAG = (H.FW / "ui_drag.c").read_text()
 
 def program():
     f = lambda head: H.func(NAV, head)
-    apps = NAV[NAV.index("extern const lv_image_dsc_t icon_chat"):]
+    apps = NAV[NAV.index("extern lv_image_dsc_t icon_chat"):]
     tile = apps[:apps.index("\n}\n", apps.index("static lv_obj_t *icon_tile(")) + 3]
     enum = re.search(r"enum \{ TILE_CHAT.*?\};", NAV).group(0)
     return "\n".join(['''#include "lvgl.h"
@@ -38,8 +38,11 @@ static void ui_press_add(lv_obj_t *o) {} static void ui_press_own_haptic(lv_obj_
 static void bell_stop(void) {} static bool audio_incognito(void) { return true; }
 static lv_obj_t *s_tile_img[TILES_N], *s_tile_lbl[TILES_N]; static const lv_image_dsc_t *s_tile_src[TILES_N];
 static void tile_edit_hook(lv_obj_t *t, int i) {} static void drawer_order_load(void) {}   // (the order: test_drawer_edit.py)
-static lv_obj_t *s_apps_bg; static void ui_backdrop_text_shadow(lv_obj_t *l) {} static void *nav_chat_bands(void) { return 0; }
+static bool drawer_icon_ready(const lv_image_dsc_t *d) { return d && d->data; }   // (here the makers' arrays: always in)
+static uint32_t drawer_icon_tint(const lv_image_dsc_t *d) { return 0x808080; }   // (inflate and fallback: test_icons_deflate.py)
+static lv_obj_t *s_apps_bg; static void ui_backdrop_text_shadow(lv_obj_t *l) {} static void *nav_chat_bands(void) { return 0; } static void nav_chat_bands_view(lv_obj_t *o) { (void)o; }
 static lv_obj_t *ui_backdrop_create(void *b, lv_obj_t *p, int w) { return 0; }   // (the gradient: test_drawer_backdrop.py)
+static void ui_meas_scroll(lv_obj_t *o, const char *n) {}   // the tear meter (27 Dec): not measured here
 ''', f("static lv_obj_t *label(lv_obj_t *parent"), f("static lv_obj_t *box(lv_obj_t *parent"), f("static void at(lv_obj_t *o"),
         f("static lv_obj_t *new_screen(void)"), f("static void incog_show(void)"), tile, f("static void build_apps(void)"),
         H.func(DRAG, "void ui_sheet_grabber(lv_obj_t *sheet, int y)"), '''

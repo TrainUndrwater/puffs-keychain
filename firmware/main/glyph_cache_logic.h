@@ -7,7 +7,7 @@
 
 #define GC_SLOTS 1024            // letters remembered (a power of two)
 #define GC_CHUNK (32 * 1024)     // the store grows by this
-#define GC_CHUNKS 8              // 256 KB at most
+#define GC_CHUNKS 4              // 128 KB at most (256 until 27 Dec, memory batch: glyph_cache_minute says if it misses)
 
 typedef struct {
     const void *font;            // NULL: empty

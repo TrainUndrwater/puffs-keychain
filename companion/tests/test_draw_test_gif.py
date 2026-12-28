@@ -38,6 +38,8 @@ class Pieces(unittest.TestCase):
 
     def test_drawtest_shot_waits_longer(self):
         self.assertIn("drawtest", puffs_shot.SCREENS)
+        from unittest import mock
+        self.enterContext(mock.patch.object(puffs_shot, "quiet_hours", lambda *a: False))   # not the clock: failed after 9:30 PM
         puffs_shot.arm("drawtest")
         self.assertEqual(puffs_shot._want["life"], puffs_shot.WANT_DRAWTEST_S)
         puffs_shot.arm("home")

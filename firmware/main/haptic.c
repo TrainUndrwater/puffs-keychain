@@ -6,6 +6,7 @@
 #include "sprites.h"
 #include <stdint.h>
 #include "screen_pass.h"
+#include <stdio.h>
 #include <string.h>
 #include <stdarg.h>
 #include "freertos/FreeRTOS.h"
@@ -89,8 +90,10 @@ static bool no_kick(uint32_t h)
 // ---- smooth drive (custom wave mode, 5.7.6): a sine in place of the chip's default drive; tracking,
 // BEMF sensing, acceleration, rapid stop and PID all off while it plays, then put back
 static uint8_t s_seq_ctl1, s_cfg4, s_ph_h, s_ph_l;
+static bool s_smooth_on;   // left on by a buzz an I2C timeout ended: put back before the next one
 static void smooth(bool on)
 {
+    s_smooth_on = on;
     wr(DA_TOP_CFG4, on ? (s_cfg4 | 0x80) : s_cfg4);
     wr(DA_FRQ_PHASE_H, on ? 0 : s_ph_h);
     wr(DA_FRQ_PHASE_L, on ? 0x80 : s_ph_l);
@@ -175,6 +178,29 @@ static volatile int s_i2c_fail, s_i2c_n;
 static volatile int64_t s_i2c_us, s_i2c_max_us;
 static volatile int s_i2c_err, s_i2c_reg, s_i2c_lines, s_i2c_fails_boot;   // the buzz's first failure: code, register, SDA/SCL
 static int s_sda_pin = -1, s_scl_pin = -1;
+// NACK or timeout (26 Dec: slow taps with ESP_ERR_INVALID_STATE, which IDF 5.5 returns for both). Told apart by
+// time: a NACK, or the chip's own SCL/arbitration flag, ends the transfer in well under 1 ms; a failure that
+// took 5 ms or more is the driver waiting out its 20 ms timeout (two ticks at least) with no answer.
+#define I2C_WAITED_US 5000
+static volatile int s_i2c_nack, s_i2c_tmo, s_i2c_last_kind, s_i2c_last_ms, s_amp_ms_ago;   // kind: 'n' or 't'
+// One I2C timeout ends the buzz (26 Dec 20:28: a 9 ms detent took 210 ms, ten 20 ms timeouts in a row, the driver
+// resetting the controller before each). From the first one no transfer is tried until the buzz is over; then one
+// stop write, not retried, and the rest of the buzz skipped. A missing click beats a late or long one.
+static volatile bool s_guard, s_i2c_dead, s_left_dirty;   // dirty: period/config/smooth not put back
+static volatile int s_dead_reg;
+static int64_t s_guard_t0;
+static void buzz_guard_on(void)
+{
+    s_i2c_dead = false;
+    s_guard_t0 = esp_timer_get_time();
+    s_guard = true;
+}
+static void buzz_start_note(void)   // a buzz begins: its own I2C counts, and the amplifier as it starts
+{
+    s_i2c_fail = s_i2c_n = s_i2c_nack = s_i2c_tmo = s_i2c_last_kind = 0;
+    s_i2c_us = s_i2c_max_us = 0;
+    s_amp_ms_ago = audio_amp_on_ms_ago();
+}
 static void i2c_note(int64_t t, esp_err_t e, uint8_t reg)
 {
     int64_t d = esp_timer_get_time() - t;
@@ -182,6 +208,9 @@ static void i2c_note(int64_t t, esp_err_t e, uint8_t reg)
     s_i2c_us += d;
     if (d > s_i2c_max_us) s_i2c_max_us = d;
     if (e == ESP_OK) return;
+    if (d >= I2C_WAITED_US) { s_i2c_tmo++; s_i2c_last_kind = 't'; } else { s_i2c_nack++; s_i2c_last_kind = 'n'; }
+    if (s_i2c_last_kind == 't' && s_guard && !s_i2c_dead) { s_i2c_dead = true; s_dead_reg = reg; }   // ends the buzz
+    s_i2c_last_ms = (int)(d / 1000);
     int lines = s_sda_pin >= 0 ? gpio_get_level(s_sda_pin) << 1 | gpio_get_level(s_scl_pin) : -1;
     if (!s_i2c_fail++) { s_i2c_err = e; s_i2c_reg = reg; s_i2c_lines = lines; }
     if (!s_i2c_fails_boot++)   // the first since boot, with how long the keychain had been up
@@ -190,6 +219,7 @@ static void i2c_note(int64_t t, esp_err_t e, uint8_t reg)
 }
 static esp_err_t wr(uint8_t reg, uint8_t val)
 {
+    if (s_guard && s_i2c_dead) return ESP_ERR_TIMEOUT;   // this buzz already had its timeout: not tried
     uint8_t b[2] = { reg, val };
     int64_t t = esp_timer_get_time();
     esp_err_t e = i2c_master_transmit(s_dev, b, 2, 20);
@@ -199,6 +229,7 @@ static esp_err_t wr(uint8_t reg, uint8_t val)
 static uint8_t rd(uint8_t reg)
 {
     uint8_t v = 0;
+    if (s_guard && s_i2c_dead) return 0;
     int64_t t = esp_timer_get_time();
     esp_err_t e = i2c_master_transmit_receive(s_dev, &reg, 1, &v, 1, 20);
     i2c_note(t, e, reg);
@@ -323,7 +354,7 @@ static uint8_t drive_val(int level, bool reverse)
     return level <= 0 ? 0 : haptic_scale((uint8_t)(level > 127 ? 127 : level), s_strength);
 }
 // Every buzz, as it ends (this task): counted, and one that went wrong gets a line in battery.log, at most one a second
-static void tally(const char *name, int done, int n, int want, int took, uint8_t ev)
+static void tally(const char *name, int done, int n, int want, int took, uint8_t ev, bool quiet)   // quiet: its own line said it
 {
     static int64_t said_at = -1000000;
     int odd = haptic_buzz_odd(done, n, want, took, ev & DA_BROKEN_MASK);
@@ -338,19 +369,53 @@ static void tally(const char *name, int done, int n, int want, int took, uint8_t
     }
     portEXIT_CRITICAL(&s_tally_mux);
     int64_t now = esp_timer_get_time();
-    if (!odd || now - said_at < 1000000) return;
+    if (!odd || quiet || now - said_at < 1000000) return;
     said_at = now;
     use_log("buzz %s: %.15s %d/%d, want %d ms took %d ms, str %d ev 0x%02x; I2C %d calls, %d failed (first %s on 0x%02x, SDA/SCL %d%d), %d ms in all, slowest %d ms; card read %s",
             odd == 'f' ? "fault" : odd == 'c' ? "cut short" : "slow", name ? name : "?", done, n, want, took, s_strength, ev,
             s_i2c_n, s_i2c_fail, s_i2c_fail ? esp_err_to_name(s_i2c_err) : "-", s_i2c_reg, s_i2c_lines >> 1 & 1, s_i2c_lines & 1, (int)(s_i2c_us / 1000), (int)(s_i2c_max_us / 1000), sprites_reading() ? "under way" : "none");
+    char amp[20];   // the amplifier at the buzz's start
+    if (s_amp_ms_ago < 0) strcpy(amp, "off");
+    else snprintf(amp, sizeof amp, "on %d ms", s_amp_ms_ago);
+    use_log("buzz why: amp %s; I2C fails %d nack %d timeout, last %s %d ms", amp, s_i2c_nack, s_i2c_tmo,
+            s_i2c_last_kind == 't' ? "timeout" : s_i2c_last_kind == 'n' ? "nack" : "-", s_i2c_last_kind ? s_i2c_last_ms : 0);
 }
 
 static int64_t s_text_rest_until;   // a text tick that ran long: the ticks rest 2 s (they come back to back)
+// The buzz is over. After a timeout: one stop write (inactive + standby: no drive, whatever OVERRIDE_VAL holds),
+// not retried, no bus reset; the next buzz first puts back the period, config and smooth drive it left.
+static bool buzz_guard_end(const char *name)
+{
+    if (!s_i2c_dead) return false;   // no timeout: the guard stays on to the buzz's end (s_guard = false there)
+    s_guard = false;
+    s_i2c_dead = false;
+    s_left_dirty = true;
+    int64_t t = esp_timer_get_time();
+    esp_err_t e = i2c_master_transmit(s_dev, (const uint8_t[]){ DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN }, 2, 20);
+    static int64_t said_at = -1000000;   // one line a second at most
+    if (t - said_at >= 1000000) {
+        said_at = t;
+        use_log("buzz dropped: %.15s, I2C timeout on 0x%02x at %d ms; stop %s", name ? name : "?", s_dead_reg,
+                (int)((t - s_guard_t0) / 1000), e == ESP_OK ? "ok" : "failed");
+    }
+    if (haptic_quick(name)) s_text_rest_until = t + 2000000;   // the ticks rest 2 s: the bus may still be stuck
+    return true;
+}
+static void buzz_put_back(void)   // (after buzz_guard_on: a timeout here drops this buzz too)
+{
+    if (!s_left_dirty) return;
+    s_left_dirty = false;
+    if (s_smooth_on) smooth(false);
+    wr(DA_TOP_CFG1, cfg_base());
+    set_per(s_res_per);
+}
 static void play_seq(const hl_seq_t *q, const char *name)
 {
     if (!q->n) return;
     bool text_tick = haptic_quick(name);   // every repeated tick (text, tap, detent, UI): they rest 2 s after one ran long
     if (text_tick && esp_timer_get_time() < s_text_rest_until) { haptic_skipped(); return; }
+    buzz_guard_on();
+    buzz_put_back();
     // Sharpness off resonance (datasheet 5.7.5): tracking, acceleration and rapid stop off, the
     // drive period set, and a brake is our reverse pulse again. At resonance the chip brakes.
     // With tracking switched off (Chip features) the chip can't rapid-stop either: same as wide.
@@ -377,7 +442,7 @@ static void play_seq(const hl_seq_t *q, const char *name)
     int wide_per = wide ? hz_per(hl_sharp_hz(q->sharp, per_hz(s_res_per))) : 0;
     if (wide) set_per(wide_per);
     wr(DA_IRQ_EVENT1, 0xFF);   // start clean, so a fault seen after belongs to this pattern
-    s_i2c_fail = s_i2c_n = 0; s_i2c_us = s_i2c_max_us = 0;
+    buzz_start_note();
     int64_t t0 = esp_timer_get_time();
     int done = q->n;   // steps played before a newer pattern cut in (the log line below)
     { int plan = 0; for (int i = 0; i < q->n; i++) plan += q->s[i].ms; wd_arm(wm >= 0 ? s_wm_ms[wm] + 4 : plan); }
@@ -387,7 +452,7 @@ static void play_seq(const hl_seq_t *q, const char *name)
         wr(DA_TOP_CTL1, DA_MODE_RTWM | DA_STANDBY_EN | DA_SEQ_START);
         for (int t = 0; t < s_wm_ms[wm] + 4; t += 10) {
             vTaskDelay(pdMS_TO_TICKS(10));
-            if (uxQueueMessagesWaiting(s_q) || s_wd_fired) break;
+            if (uxQueueMessagesWaiting(s_q) || s_wd_fired || s_i2c_dead) break;
         }
         s_wm_plays++;
     } else {
@@ -396,6 +461,7 @@ static void play_seq(const hl_seq_t *q, const char *name)
         wr(DA_TOP_CTL1, DA_MODE_DRO | DA_STANDBY_EN);
         bool idle = false;   // in standby after a brake, until the next pulse
         for (int i = 0; i < q->n; i++) {
+            if (s_i2c_dead) { done = i; break; }   // a timeout: the rest isn't played
             // Off resonance the brake goes back to the motor's own period, so it lands against the swing
             // (owner, 17 Dec 11:35 AM: 184 Hz, 12 ms, crisp, still long).
             if (i && q->s[i].level < 0 && !sm) {
@@ -438,10 +504,17 @@ static void play_seq(const hl_seq_t *q, const char *name)
             if (s_wd_fired) { done = i + 1; break; }                    // ran past its plan: the watchdog stopped it
         }
     }
+    int want = 0;
+    for (int i = 0; i < q->n; i++) want += q->s[i].ms;
     { int v = da_vdd_mv(rd(DA_ADC_VDD_H), rd(DA_ADC_VDD_L)); if (v > 0) s_vdd_mv = v; }   // keeps the last real one
     int fails = s_i2c_fail;
     drive_off();
-    if (s_i2c_fail > fails && s_bus) {   // the stop didn't get through: free the bus (SCL clocked) and stop again
+    if (buzz_guard_end(name)) {   // an I2C timeout, playing or stopping: one stop write, the rest skipped (no bus reset)
+        wd_disarm();
+        tally(name, done, q->n, want, (int)((esp_timer_get_time() - t0) / 1000), 0, true);
+        return;
+    }
+    if (s_i2c_fail > fails && s_bus) {   // the stop didn't get through (a NACK): free the bus (SCL clocked) and stop again
         esp_err_t r = i2c_master_bus_reset(s_bus);
         drive_off();
         use_log("haptic I2C: the stop failed; bus reset %s, stop again %s", esp_err_to_name(r),
@@ -476,11 +549,11 @@ static void play_seq(const hl_seq_t *q, const char *name)
     }
     // One line per buzz in events.log (owner, 17 Dec 11:53 AM: the same row felt short, long, then
     // high-pitched): what was asked, what the chip was set to, how long it really took, what cut it
-    int want = 0;
-    for (int i = 0; i < q->n; i++) want += q->s[i].ms;
     // A slider's 1 % clicks and the tap Click: serial only. Dozens a second into events.log on the SD
     // card overflowed this task's stack at 1:03 PM (Volume feel drag) and left the motor not answering
-    tally(name, done, q->n, want, (int)((esp_timer_get_time() - t0) / 1000), ev);
+    bool dropped = buzz_guard_end(name);   // a timeout while putting things back: stopped again, said once
+    s_guard = false;
+    tally(name, done, q->n, want, (int)((esp_timer_get_time() - t0) / 1000), ev, dropped);
     if (text_tick && (esp_timer_get_time() - t0) / 1000 > want + HAPTIC_WD_SLACK_MS)
         s_text_rest_until = esp_timer_get_time() + 2000000;
     if (haptic_quick(name)) s_quick++;
@@ -509,6 +582,9 @@ static void play_events(const hx_pattern_t *p)
     int res_hz = per_hz(s_res_per);
     int n = hx_render(p, res_hz, seg, HX_SEG_MAX);
     if (n <= 0) { ESP_LOGW(TAG, "%s not played: %s", p->name, hx_check(p) ? hx_check(p) : "too many segments"); return; }
+    if (haptic_quick(p->name) && esp_timer_get_time() < s_text_rest_until) { haptic_skipped(); return; }
+    buzz_guard_on();
+    buzz_put_back();
     uint8_t base = cfg_base();
     bool cl = s_chip & HAPTIC_CHIP_CL_BRAKE;
     bool tap = !strcmp(p->name, "tap");   // the every-tap click: like the old tap, it never waits for the speaker
@@ -518,10 +594,12 @@ static void play_events(const hx_pattern_t *p)
             vTaskDelay(pdMS_TO_TICKS(audio_click_lead_ms()));   // sound and buzz land together
     }
     wr(DA_IRQ_EVENT1, 0xFF);
+    buzz_start_note();   // (named buzzes kept the last stepped buzz's I2C counts until 26 Dec)
     int64_t t0 = esp_timer_get_time();
     int cur_cfg = -1, cur_per = s_res_per, done = n, brakes = 0, cls = 0;
     bool on = false;
     for (int k = 0; k < n; k++) {
+        if (s_i2c_dead) { done = k; break; }   // a timeout: the rest isn't played
         const hx_seg_t *g = &seg[k];
         if (g->flags & HX_SEG_BRAKE) {
             brakes++;
@@ -569,16 +647,22 @@ static void play_events(const hx_pattern_t *p)
         if (uxQueueMessagesWaiting(s_q)) { done = k + 1; break; }   // a newer pattern cuts this one short
     }
     drive_off();
+    if (buzz_guard_end(p->name)) {   // an I2C timeout: one stop write, the rest skipped
+        tally(p->name, done, n, hx_render_us(seg, n) / 1000, (int)((esp_timer_get_time() - t0) / 1000), 0, true);
+        return;
+    }
     wr(DA_TOP_CFG1, base);
     if (cur_per != s_res_per) set_per(s_res_per);
     uint8_t ev = rd(DA_IRQ_EVENT1);
     if (ev) wr(DA_IRQ_EVENT1, 0xFF);
+    bool dropped = buzz_guard_end(p->name);   // a timeout while putting things back: stopped again, said once
+    s_guard = false;
     if (ev & DA_BROKEN_MASK) s_faults++;
     s_played++;
     s_hx_brakes += brakes;
     s_hx_cl += cls;
     // (a closed-loop brake waits for the motor, up to HX_CL_WAIT_MS each: not slow)
-    tally(p->name, done, n, hx_render_us(seg, n) / 1000 + cls * HX_CL_WAIT_MS, (int)((esp_timer_get_time() - t0) / 1000), ev);
+    tally(p->name, done, n, hx_render_us(seg, n) / 1000 + cls * HX_CL_WAIT_MS, (int)((esp_timer_get_time() - t0) / 1000), ev, dropped);
     if (haptic_quick(p->name)) s_quick++;   // (this player had no such exception: every tap wrote to the SD card)
     (haptic_quick(p->name) ? haptic_log_serial : storage_event)("haptic: %s (named) segs %d/%d want %d ms took %d ms brakes %d closed-loop %d res %d Hz str %d ev 0x%02x",
                   p->name, done, n, hx_render_us(seg, n) / 1000, (int)((esp_timer_get_time() - t0) / 1000),
@@ -831,7 +915,7 @@ static void haptic_task(void *arg)
     }
 }
 
-esp_err_t haptic_start(void)
+static esp_err_t haptic_start_here(void)
 {
     nvs_handle_t n;
     uint8_t st = 100;
@@ -907,6 +991,30 @@ esp_err_t haptic_start(void)
     xTaskCreatePinnedToCore(haptic_task, "haptic", 10240, NULL, 11, NULL, 1);   // 11: over the mics (10) too. In a call their echo canceller works 20 ms at a time, and a 9 ms tick took 31 (21 Dec). It sleeps through a buzz, a brake's few ms apart, which the mics' own buffers cover. 10 KB (1:03 PM: 7 KB overflowed too): a lab step list (256 B) and the per-buzz log line, which opens events.log on the SD card
     ESP_LOGI(TAG, "DA7280 found: SDA GPIO%d, SCL GPIO%d, rev 0x%02x, strength %d %%", s_sda, s_scl, rev, s_strength);
     return ESP_OK;
+}
+
+// The bus is made on core 1, the haptic task's own (26 Dec): an I2C interrupt goes to the core that allocated it,
+// and app_main runs on core 0. With the interrupt there and the task on core 1, anything that held core 0's
+// interrupts off (a critical section, a long ISR) let the task's 20 ms wait run out on core 1 before the
+// finished transfer's interrupt was served: ESP_ERR_INVALID_STATE with the lines high, then the driver's resets.
+// On the task's own core, a task that can run has had its interrupt served first. The one-shot task's stack is
+// internal (it reads NVS, which can't run on a PSRAM stack): 6 KB for the probe, given back when it ends.
+typedef struct { volatile bool done; esp_err_t r; } haptic_boot_t;
+static void haptic_boot_task(void *arg)
+{
+    haptic_boot_t *b = arg;
+    b->r = haptic_start_here();
+    b->done = true;   // the last touch of *b (the caller's stack): the caller goes on from here
+    vTaskDelete(NULL);
+}
+esp_err_t haptic_start(void)
+{
+    if (xPortGetCoreID() == 1) return haptic_start_here();
+    haptic_boot_t b = { .done = false, .r = ESP_FAIL };
+    if (xTaskCreatePinnedToCore(haptic_boot_task, "haptic_boot", 6144, &b, 5, NULL, 1) != pdPASS)
+        return haptic_start_here();   // no room for it: as before, from here
+    while (!b.done) vTaskDelay(pdMS_TO_TICKS(2));
+    return b.r;
 }
 
 bool haptic_present(void) { return s_dev && s_q; }

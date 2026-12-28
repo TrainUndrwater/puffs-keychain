@@ -32,6 +32,7 @@
 // the screen go first; pictures of deleted rows and of lists off screen for a few seconds are
 // freed, and when PSRAM is low nothing is pictured (rows just draw the old way).
 #include "ui_cache.h"
+#include "ui_drain.h"   // what's under it, drawn first: at most 1 s (27 Dec freezes)
 #include "esp_log.h"
 #include "core/lv_obj_class_private.h"
 #include <stdio.h>
@@ -325,26 +326,27 @@ static void draw_cb(lv_event_t *e)
     }
     // any other layer (a see-through or rounded parent's): unpack to a plain picture and let LVGL blend it
     s_slow_draws++;
-    uint8_t *px = heap_caps_malloc((size_t)w * h * 3, MALLOC_CAP_SPIRAM);
+    // the picture's description lives with its pixels (not on this stack): a draw that can't finish leaves both
+    size_t bytes = ((size_t)w * h * 3 + 15) & ~(size_t)15;
+    uint8_t *px = heap_caps_malloc(bytes + sizeof(lv_image_dsc_t), MALLOC_CAP_SPIRAM);
     if (!px) return;
     for (int32_t y = 0; y < h; y++) uc_decode_line(r->ops + r->line[y], (uint16_t *)px + (size_t)y * w, px + (size_t)w * h * 2 + (size_t)y * w, w);
-    lv_image_dsc_t pic = { 0 };
-    pic.header.magic = LV_IMAGE_HEADER_MAGIC;
-    pic.header.cf = LV_COLOR_FORMAT_RGB565A8;
-    pic.header.w = (uint32_t)w;
-    pic.header.h = (uint32_t)h;
-    pic.header.stride = (uint32_t)w * 2;
-    pic.data = px;
-    pic.data_size = (uint32_t)w * h * 3;
+    lv_image_dsc_t *pic = (lv_image_dsc_t *)(px + bytes);
+    *pic = (lv_image_dsc_t){ 0 };
+    pic->header.magic = LV_IMAGE_HEADER_MAGIC;
+    pic->header.cf = LV_COLOR_FORMAT_RGB565A8;
+    pic->header.w = (uint32_t)w;
+    pic->header.h = (uint32_t)h;
+    pic->header.stride = (uint32_t)w * 2;
+    pic->data = px;
+    pic->data_size = (uint32_t)w * h * 3;
     lv_draw_image_dsc_t d;
     lv_draw_image_dsc_init(&d);
-    d.src = &pic;
+    d.src = pic;
     lv_draw_image(layer, &d, &pa);
-    while (layer->draw_task_head) {   // drawn now: the picture is freed below
-        lv_draw_dispatch_wait_for_request();
-        lv_draw_dispatch();
-    }
-    lv_image_cache_drop(&pic);
+    // drawn now: the picture is freed below (stuck: a draw task still points at it, so it stays: logged)
+    if (!ui_layer_drain(layer, "cache picture")) return;
+    lv_image_cache_drop(pic);
     heap_caps_free(px);
 }
 

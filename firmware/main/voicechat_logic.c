@@ -141,7 +141,7 @@ float vc_ease(float t)
 void vc_fold_at(float e, float bx, float by, vc_fold_t *f)
 {
     e = clampf(e, 0, 1);
-    const float sx = VC_RIGHT - (VC_WAVE_PILLS - 1) * VC_PITCH / 2.0f, sy = VC_Y;   // the 24 newest pills' middle: 233
+    const float sx = VC_RIGHT - (VC_WAVE_PILLS - 1) * VC_PITCH / 2.0f, sy = VC_Y;   // the 24 newest pills' middle: 210.5 (233 until the 84 px glass)
     f->cx = sx + (bx - sx) * e;
     f->cy = sy + (by - sy) * e;
     f->pitch = VC_PITCH + (VC_FOLD_PITCH - VC_PITCH) * e;
@@ -251,6 +251,48 @@ bool vc_can_pause(bool on, bool phase_idle, bool talk_busy, bool listen_raw, boo
     return phase_idle && !talk_busy && !listen_raw && !handsfree && !pal_talking && pal_settled;
 }
 
+bool vc_strip_face_sync(bool on_home, int64_t now_ms, int64_t face_seen_ms)
+{
+    return on_home && face_seen_ms > 0 && now_ms - face_seen_ms < VC_FACE_SYNC_MS;
+}
+
+vc_wave_t vc_wave_face_step(int64_t now_ms, int64_t last_ms, int64_t face_ms, int64_t fold_ms, bool face_waiting, int hz)
+{
+    if (fold_ms > 0) {   // on the next face frame: it comes, or it's late and the band goes on its own
+        if (face_waiting) return VC_WAVE_WAIT;
+        return now_ms - fold_ms >= VC_WAVE_FOLD_MAX_MS ? VC_WAVE_NOW : VC_WAVE_WAIT;
+    }
+    if (hz < 1) hz = 1;
+    if (now_ms - last_ms < 1000 / hz - 4) return VC_WAVE_WAIT;   // (the 16 ms tick: every tick at 60, every other at 30)
+    if (face_waiting) return VC_WAVE_FOLD;
+    int64_t d = now_ms - face_ms;
+    if (face_ms > 0 && d >= VC_FACE_FRAME_MS - VC_WAVE_GUARD_MS && d < VC_FACE_FRAME_MS + VC_WAVE_GUARD_MS)
+        return VC_WAVE_FOLD;   // a face frame is due: with it, not just ahead of its TE wait
+    return VC_WAVE_NOW;
+}
+
+bool vc_strip_rect(const uint8_t *hist, float frac, int r[4])
+{
+    float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, rad = VC_PILL_W / 2.0f, cy = VC_Y - VC_BAND_Y;
+    for (int i = 0; i < VC_HIST; i++) {
+        float x = vc_pill_x(i, frac);
+        if (!vc_pill_shown(x)) continue;
+        float half = vc_pill_h(hist[i] / 255.0f, VC_PILL_W, VC_PILL_MAXH) / 2.0f;   // (the cap's radius included)
+        x -= VC_BAND_X;
+        if (x - rad < x0) x0 = x - rad;
+        if (x + rad > x1) x1 = x + rad;
+        if (cy - half < y0) y0 = cy - half;
+        if (cy + half > y1) y1 = cy + half;
+    }
+    if (x1 < x0) return false;
+    int a = (int)floorf(x0) - 1, b = (int)floorf(y0) - 1, c = (int)ceilf(x1) + 1, d = (int)ceilf(y1) + 1;
+    r[0] = a < 0 ? 0 : a;
+    r[1] = b < 0 ? 0 : b;
+    r[2] = c > VC_BAND_W - 1 ? VC_BAND_W - 1 : c;
+    r[3] = d > VC_BAND_H - 1 ? VC_BAND_H - 1 : d;
+    return true;
+}
+
 bool vc_pal_live_due(bool rec, bool in_chat, bool have_pal, bool shown, bool covered, bool call, bool drawing)
 {
     return rec && !in_chat && have_pal && shown && !covered && !(call && drawing);
@@ -319,50 +361,6 @@ int vc_face_scale(int pal_w, int want_w)
     int s = want_w * 256 / pal_w;
     if (s > 256 || s >= 256 * 85 / 100) s = 256;
     return s;
-}
-
-
-// one box pass along a line of n values, step apart, radius b (edges clamped: what's in the rectangle)
-static void box_line(uint16_t *v, int n, int step, int b, uint16_t *line)
-{
-    for (int i = 0; i < n; i++) line[i] = v[(size_t)i * step];
-    int sum = 0;
-    for (int k = -b; k <= b; k++) sum += line[k < 0 ? 0 : (k >= n ? n - 1 : k)];
-    int d = 2 * b + 1;
-    for (int i = 0; i < n; i++) {
-        v[(size_t)i * step] = (uint16_t)((sum + d / 2) / d);
-        int out = i - b, in = i + b + 1;
-        sum += line[in >= n ? n - 1 : in] - line[out < 0 ? 0 : out];
-    }
-}
-
-void vc_frost(uint16_t *px, int stride, int w, int h, int cx, int cy, int r, int blur,
-              uint16_t tint, uint8_t tint_a, uint16_t *tmp)
-{
-    if (w <= 0 || h <= 0 || w > 64 || h > 64) return;
-    uint16_t *c[3] = { tmp, tmp + (size_t)w * h, tmp + (size_t)2 * w * h };
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            uint16_t p = px[(size_t)y * stride + x];
-            c[0][y * w + x] = p >> 11; c[1][y * w + x] = (p >> 5) & 63; c[2][y * w + x] = p & 31;
-        }
-    uint16_t line[64];   // (128 bytes of the LVGL task's stack: the button is 58 px)
-    for (int pass = 0; pass < 2 && blur > 0; pass++)
-        for (int k = 0; k < 3; k++) {
-            for (int y = 0; y < h; y++) box_line(c[k] + (size_t)y * w, w, 1, blur, line);
-            for (int x = 0; x < w; x++) box_line(c[k] + x, h, w, blur, line);
-        }
-    int tr = tint >> 11, tg = (tint >> 5) & 63, tb = tint & 31, a = tint_a, ia = 255 - a;
-    for (int y = 0; y < h; y++) {
-        float dy = y + 0.5f - cy;
-        for (int x = 0; x < w; x++) {
-            float dx = x + 0.5f - cx;
-            if (dx * dx + dy * dy > (float)r * r) continue;
-            int i = y * w + x;
-            int R = (c[0][i] * ia + tr * a + 127) / 255, G = (c[1][i] * ia + tg * a + 127) / 255, B = (c[2][i] * ia + tb * a + 127) / 255;
-            px[(size_t)y * stride + x] = (uint16_t)(R << 11 | G << 5 | B);
-        }
-    }
 }
 
 
@@ -534,6 +532,12 @@ static bool word(const char *line, const char *key, int *v)
         }
     }
     return false;
+}
+
+int vc_profile_start(const char *line, int frames)
+{
+    int v;
+    return line && word(line, "start", &v) && v > 0 && v < frames ? v : 0;
 }
 
 vc_place_t vc_place(int pw, int ph, const char *line, int pal_w_want, int pal_top, int scene_w, int scene_bottom)

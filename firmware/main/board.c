@@ -3,10 +3,12 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "esp_rom_sys.h"
+#include "esp_attr.h"   // EXT_RAM_BSS_ATTR
 #include "esp_timer.h"
 #include "driver/gpio.h"
 #include "board.h"
 #include "flushwatch.h"
+#include "use_log.h"   // the card's bus at boot (27 Dec)
 // 16 Dec: turning the panel (MADCTL MV) is what left the stale band at the bottom of the glass.
 // A build folder made before that day keeps the old choice in its sdkconfig and silently brings the
 // band back (6 PM flash, build/m11n). Stop such a build here: use a fresh folder or set ROTATION_0.
@@ -318,22 +320,61 @@ static void settle_tick_cb(lv_timer_t *t)
 
 lv_display_t *__real_esp_lv_adapter_register_display(const esp_lv_adapter_display_config_t *cfg);
 #if defined(CONFIG_PUFFS_LCD_TE_WAIT) && CONFIG_PUFFS_LCD_TE_WAIT
-// Against tearing (owner, 13 Dec): the panel reads its memory top to bottom 60 times a second
-// and says so on its TE line (GPIO13). A frame's first strip is held only when sending it now
-// would let the panel's scan cross our write (te_pace_logic.h); fast frames mostly go at once,
-// frames too slow to ever be safe are not held at all, and no hold is longer than one period.
-// No pulse seen for 60 ms: no hold, so a missing signal can never slow the display.
+#if defined(CONFIG_PUFFS_LCD_TE_GPIO) && CONFIG_PUFFS_LCD_TE_GPIO >= 0
+#error "PUFFS_LCD_TE_WAIT and PUFFS_LCD_TE_GPIO both use the TE line (GPIO13): turn one off"
+#endif
+// Against tearing (13 Dec): the panel reads its memory top to bottom ~60 times a second
+// and says so on its TE line (GPIO13; the BSP's init sends TEON, 0x35 0x00). 27 Dec: only home-face
+// frames are held (sprites_face_refresh: the refresh drawing the pal player's invalidation), never a
+// swipe, a scroll or another page (a hold on every frame cost 8 ms a frame). A face frame's first strip
+// is held only when sending it now would let the scan cross our write (te_pace_logic.h): it then starts
+// just behind the scan. Fast frames mostly go at once, frames too slow to ever be safe are not held,
+// no hold is longer than one period (whole ticks, then a busy wait of at most 1 ms for the rest), and
+// no pulse for 60 ms means no hold, so a missing signal can never slow the display.
+// 27 Dec (against tearing in the Faces switcher): the Pals sheet too, its playing preview
+// (sprites_guest_refresh) and its moves (nav_pals_moving: the slide up or down, the glide between faces, the pick's
+// way home), each kind with its own counts and us-a-row. A move's write (up to the whole glass, ~28 ms) is longer
+// than one scan, so it starts just behind a scan and stays behind it: that scan shows the old picture whole, the
+// next one the new picture whole (te_pace_logic.h's passes), drawn top to bottom (RENDER_START below). Writes
+// over ~2 scans (~30 ms) can't be placed and go at once, counted "too slow". Never under a finger.
 #include "display/lv_display_private.h"
 #include "te_pace_logic.h"
+#include "sprites.h"
+bool nav_pals_moving(void);   // nav.c (declared in nav.h, whose includes board.c needs nothing of)
+bool nav_messages_up(void);   // nav.c: Messages is out (27 Dec evening: no TE hold under it)
+#include "ui_pager.h"   // ui_pager_dragging: no TE hold under a finger (27 Dec)
 #define TE_WAIT_GPIO 13
-#define TE_MIN_ROWS  100   // smaller redraws (a marquee line) are not held
-#define TE_MARGIN    12    // rows kept between the scan and our write
-static volatile uint32_t s_te_last_us;
+#define TE_MIN_ROWS  100   // smaller redraws (a blink) are not held
+#define TE_K_UNSET   (-2)  // this refresh's kind not decided yet
+static volatile uint32_t s_te_last_us, s_te_dt_us;
+static int s_te_period = TE_PERIOD_US;   // learned from the pulses
 static bool s_te_first, s_te_timed;
-static int s_te_y0, s_te_y1;
-static uint32_t s_te_t0, s_te_us_row = 60;   // microseconds a row, learned from the frames before
-static uint32_t s_te_frames, s_te_held, s_te_hold_us, s_te_never;
-static void IRAM_ATTR te_isr(void *arg) { s_te_last_us = (uint32_t)esp_timer_get_time(); }
+static int s_te_y0, s_te_y1, s_te_kind = TE_K_UNSET;
+static uint32_t s_te_t0, s_te_us_row[TE_KINDS] = { 60, 60, 60 };   // microseconds a row, learned per kind
+static uint32_t s_te_refr_hold;             // this refresh's hold (sprites.c leaves it out of "draw")
+static EXT_RAM_BSS_ATTR board_te_counts_t s_te_n[TE_KINDS];  // since board_te_take(_kind) (PSRAM: internal RAM flat)
+static void IRAM_ATTR te_isr(void *arg)
+{
+    uint32_t now = (uint32_t)esp_timer_get_time();
+    s_te_dt_us = now - s_te_last_us;
+    s_te_last_us = now;
+}
+static void te_hold(int us)   // whole ticks while more than 1 ms is left, then the rest exactly
+{
+    int64_t until = esp_timer_get_time() + us;
+    while (te_pace_sleep_tick((int)(until - esp_timer_get_time()))) vTaskDelay(1);
+    int64_t left = until - esp_timer_get_time();
+    if (left > 0) esp_rom_delay_us((uint32_t)left);
+}
+static uint32_t s_te_msg_skip;   // refreshes not held because Messages was up (board_te_msg_skips)
+uint32_t board_te_msg_skips(void) { return s_te_msg_skip; }
+static int te_kind_now(void)   // (after every REFR_START handler: sprites.c's sets the face and preview flags there)
+{
+    // Messages up (27 Dec evening, Messages quiet): the hold is for home's face frames; a face frame let through under
+    // the sheet (a new face's first, a rebuild) or the call's face must never make Messages' own frames wait
+    if (te_pace_skip_messages(nav_messages_up())) { s_te_msg_skip++; return TE_K_NONE; }
+    return te_pace_kind(sprites_face_refresh(), sprites_guest_refresh(), nav_pals_moving());
+}
 static void te_frame_cb(lv_event_t *e)
 {
     lv_event_code_t code = lv_event_get_code(e);
@@ -347,31 +388,61 @@ static void te_frame_cb(lv_event_t *e)
         }
         s_te_first = true;
         s_te_timed = false;
+        s_te_refr_hold = 0;
+        s_te_kind = TE_K_UNSET;
+        return;
+    }
+    if (code == LV_EVENT_RENDER_START) {   // (after LVGL joined them) a Pals refresh's areas drawn top to bottom, as
+        s_te_kind = te_kind_now();         // the hold reckons (sprites.c sorts a face frame's)
+        if (s_te_kind == TE_K_PALS || s_te_kind == TE_K_PALS_MOVE) {
+            lv_display_t *d = lv_event_get_target(e);
+            for (uint32_t i = 1; i < d->inv_p; i++)
+                for (uint32_t j = i; j > 0 && d->inv_areas[j - 1].y1 > d->inv_areas[j].y1; j--) {
+                    lv_area_t a = d->inv_areas[j]; d->inv_areas[j] = d->inv_areas[j - 1]; d->inv_areas[j - 1] = a;
+                    uint8_t f = d->inv_area_joined[j]; d->inv_area_joined[j] = d->inv_area_joined[j - 1]; d->inv_area_joined[j - 1] = f;
+                }
+        }
         return;
     }
     if (code == LV_EVENT_REFR_READY) {
-        if (s_te_timed) {   // how long this frame's write took, per row
+        if (s_te_timed && s_te_kind >= 0) {   // how long this frame's write took, per row, for its kind
             uint32_t us = (uint32_t)esp_timer_get_time() - s_te_t0, rows = (uint32_t)(s_te_y1 - s_te_y0 + 1);
-            s_te_us_row = (s_te_us_row * 3 + us / rows) / 4;
+            s_te_us_row[s_te_kind] = (s_te_us_row[s_te_kind] * 3 + us / rows) / 4;
         }
         return;
     }
     if (!s_te_first) return;   // only a frame's first strip is held
     s_te_first = false;
+    if (s_te_kind == TE_K_UNSET) s_te_kind = te_kind_now();
+    int kind = s_te_kind;
+    if (kind < 0) return;   // only home-face frames and the Pals sheet's (27 Dec)
+    board_te_counts_t *n = &s_te_n[kind];
+    {   // never while a finger is down or a page is being dragged: a tap or swipe is never delayed (27 Dec)
+        lv_indev_t *in = lv_indev_get_next(NULL);
+        if (te_pace_finger_skip(in && lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED, ui_pager_dragging())) { n->finger++; return; }
+    }
     int rows = s_te_y1 - s_te_y0 + 1;
-    uint32_t now = (uint32_t)esp_timer_get_time(), phase = now - s_te_last_us;
-    if (rows >= TE_MIN_ROWS && phase < 60000) {
-        int d = (int)(s_te_us_row * (uint32_t)rows);
-        int hold = te_pace_wait_us((int)(phase % TE_PERIOD_US), d, s_te_y0, s_te_y1, 466, TE_MARGIN);
-        if (hold >= 1000) { vTaskDelay(pdMS_TO_TICKS(hold / 1000)); s_te_held++; s_te_hold_us += (uint32_t)hold; }
-        else if (!te_pace_safe((int)(phase % TE_PERIOD_US), d, s_te_y0, s_te_y1, 466, TE_MARGIN)) s_te_never++;
-        if (++s_te_frames % 256 == 0) {
-            ESP_LOGI(TAG, "TE pace: 256 frames, %u held (%u us each on average), %u too slow to hold; %u us a row",
-                     (unsigned)s_te_held, (unsigned)(s_te_held ? s_te_hold_us / s_te_held : 0), (unsigned)s_te_never, (unsigned)s_te_us_row);
-            s_te_held = s_te_hold_us = s_te_never = 0;
+    if (rows < TE_MIN_ROWS) { n->small++; return; }
+    s_te_period = te_pace_period(s_te_period, (int)s_te_dt_us);
+    uint32_t last = s_te_last_us, now = (uint32_t)esp_timer_get_time(), phase = now - last;   // (the pulse first: never ahead of now)
+    if (!last || phase >= 60000) {
+        n->no_pulse++;
+    } else {
+        int ph = (int)(phase % (uint32_t)s_te_period), d = (int)(s_te_us_row[kind] * (uint32_t)rows);
+        int hold = te_pace_wait_us_p(ph, d, s_te_y0, s_te_y1, 466, TE_PACE_MARGIN, s_te_period);
+        if (hold > 0) {
+            te_hold(hold);
+            s_te_refr_hold = (uint32_t)esp_timer_get_time() - now;
+            n->held++;
+            n->hold_us += s_te_refr_hold;
+        } else if (te_pace_safe_p(ph, d, s_te_y0, s_te_y1, 466, TE_PACE_MARGIN, s_te_period)) {
+            n->at_once++;
+        } else {
+            n->too_slow++;
         }
     }
-    if (rows >= TE_MIN_ROWS) { s_te_t0 = (uint32_t)esp_timer_get_time(); s_te_timed = true; }
+    s_te_t0 = (uint32_t)esp_timer_get_time();
+    s_te_timed = true;
 }
 static void te_wait_start(lv_display_t *d)
 {
@@ -380,9 +451,103 @@ static void te_wait_start(lv_display_t *d)
     gpio_install_isr_service(0);   // already installed is fine
     if (gpio_isr_handler_add(TE_WAIT_GPIO, te_isr, NULL) != ESP_OK) { ESP_LOGW(TAG, "TE pace: not started"); return; }
     lv_display_add_event_cb(d, te_frame_cb, LV_EVENT_REFR_START, NULL);
+    lv_display_add_event_cb(d, te_frame_cb, LV_EVENT_RENDER_START, NULL);
     lv_display_add_event_cb(d, te_frame_cb, LV_EVENT_FLUSH_START, NULL);
     lv_display_add_event_cb(d, te_frame_cb, LV_EVENT_REFR_READY, NULL);
-    ESP_LOGI(TAG, "TE pace on: a frame's first strip is held only when the panel's scan would cross it (GPIO%d)", TE_WAIT_GPIO);
+    ESP_LOGI(TAG, "TE pace on: face and Pals frames' first strip held only when the panel's scan would cross it (GPIO%d)", TE_WAIT_GPIO);
+}
+bool board_te_take_kind(int kind, board_te_counts_t *c)   // display lock held
+{
+    if (kind < 0 || kind >= TE_KINDS) return false;
+    *c = s_te_n[kind];
+    c->us_row = s_te_us_row[kind];
+    c->period_us = (uint32_t)s_te_period;
+    memset(&s_te_n[kind], 0, sizeof(s_te_n[kind]));
+    return true;
+}
+bool board_te_take(board_te_counts_t *c) { return board_te_take_kind(TE_K_FACE, c); }   // display lock held
+uint32_t board_te_refr_hold_us(void) { return s_te_refr_hold; }
+#else
+bool board_te_take(board_te_counts_t *c) { (void)c; return false; }
+bool board_te_take_kind(int kind, board_te_counts_t *c) { (void)kind; (void)c; return false; }
+uint32_t board_te_refr_hold_us(void) { return 0; }
+uint32_t board_te_msg_skips(void) { return 0; }
+#endif
+
+#if defined(CONFIG_PUFFS_TEAR_METER) && CONFIG_PUFFS_TEAR_METER
+#if defined(CONFIG_PUFFS_LCD_TE_GPIO) && CONFIG_PUFFS_LCD_TE_GPIO >= 0
+#error "PUFFS_TEAR_METER and PUFFS_LCD_TE_GPIO both use the TE line (GPIO13): turn one off"
+#endif
+// The tear meter (27 Dec, a counters-only build): every frame on every screen is judged against the panel's scan on
+// its real numbers: its rows (the invalidated areas at REFR_START), when its first strip went (FLUSH_START, after any
+// TE hold), when it was done (REFR_READY) and the last TE pulse. te_pace_safe_p says whether the scan came within
+// TE_PACE_MARGIN rows of the write or crossed it; ui_meas adds the verdicts up per movement. Measurement only: it
+// never holds or reorders a strip (a few integer sums a frame, after the frame is out).
+#include "display/lv_display_private.h"
+#include "tear_meter_logic.h"
+#include "ui_meas.h"
+#if defined(CONFIG_PUFFS_LCD_TE_WAIT) && CONFIG_PUFFS_LCD_TE_WAIT
+#define TM_LAST_US() s_te_last_us   // the TE hold's own pulse times (one handler a pin)
+#define TM_DT_US()   s_te_dt_us
+#else
+static volatile uint32_t s_tm_last_us, s_tm_dt_us;
+static void IRAM_ATTR tm_isr(void *arg)   // each TE pulse: when, and how long since the one before
+{
+    uint32_t now = (uint32_t)esp_timer_get_time();
+    s_tm_dt_us = now - s_tm_last_us;
+    s_tm_last_us = now;
+}
+#define TM_LAST_US() s_tm_last_us
+#define TM_DT_US()   s_tm_dt_us
+#endif
+static int s_tm_y0, s_tm_y1, s_tm_period = TE_PERIOD_US;
+static bool s_tm_first;          // this refresh's first strip is still to come
+static uint32_t s_tm_t0, s_tm_phase;   // when the first strip went, and how long after the last pulse (0: none sent)
+static bool s_tm_waited;
+static void tm_frame_cb(lv_event_t *e)   // REFR_START, FLUSH_START, REFR_READY: registered after the TE hold's
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_display_t *d = lv_event_get_target(e);
+    if (code == LV_EVENT_REFR_START) {
+        s_tm_y0 = INT32_MAX; s_tm_y1 = -1;
+        for (uint32_t i = 0; i < d->inv_p; i++) {
+            if (d->inv_area_joined[i]) continue;
+            if (d->inv_areas[i].y1 < s_tm_y0) s_tm_y0 = d->inv_areas[i].y1;
+            if (d->inv_areas[i].y2 > s_tm_y1) s_tm_y1 = d->inv_areas[i].y2;
+        }
+        s_tm_first = true;
+        s_tm_t0 = 0;
+        return;
+    }
+    if (code == LV_EVENT_FLUSH_START) {
+        if (!s_tm_first) return;
+        s_tm_first = false;
+        uint32_t last = TM_LAST_US(), now = (uint32_t)esp_timer_get_time();   // (the pulse first: never ahead of now)
+        s_tm_phase = last ? now - last : TEAR_NO_PULSE;
+        s_tm_t0 = now ? now : 1;
+        s_tm_waited = board_te_refr_hold_us() > 0;   // the TE hold kept this frame's first strip back
+        return;
+    }
+    if (!s_tm_t0) return;   // REFR_READY with nothing sent
+    int d_us = (int)((uint32_t)esp_timer_get_time() - s_tm_t0), rows = s_tm_y1 - s_tm_y0 + 1;
+    s_tm_t0 = 0;
+    s_tm_period = te_pace_period(s_tm_period, (int)TM_DT_US());
+    int risk = lv_display_get_rotation(d) == LV_DISPLAY_ROTATION_0   // turned, the write isn't a line down the scan
+             ? tear_frame_risk(s_tm_phase, d_us, s_tm_y0, s_tm_y1, s_tm_period) : -1;
+    ui_meas_tear_frame(rows, d_us, risk, s_tm_waited);
+}
+static void tm_start(lv_display_t *d)
+{
+#if !(defined(CONFIG_PUFFS_LCD_TE_WAIT) && CONFIG_PUFFS_LCD_TE_WAIT)
+    const gpio_config_t in = { .mode = GPIO_MODE_INPUT, .pin_bit_mask = 1ULL << 13, .intr_type = GPIO_INTR_POSEDGE };
+    gpio_config(&in);
+    gpio_install_isr_service(0);   // already installed is fine
+    if (gpio_isr_handler_add(13, tm_isr, NULL) != ESP_OK) { ESP_LOGW(TAG, "tear meter: no TE pulses"); return; }
+#endif
+    lv_display_add_event_cb(d, tm_frame_cb, LV_EVENT_REFR_START, NULL);
+    lv_display_add_event_cb(d, tm_frame_cb, LV_EVENT_FLUSH_START, NULL);
+    lv_display_add_event_cb(d, tm_frame_cb, LV_EVENT_REFR_READY, NULL);
+    ESP_LOGI(TAG, "tear meter on: every frame judged against the panel's scan (counts only)");
 }
 #endif
 
@@ -443,6 +608,9 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
 #if defined(CONFIG_PUFFS_LCD_TE_WAIT) && CONFIG_PUFFS_LCD_TE_WAIT
         te_wait_start(d);
 #endif
+#if defined(CONFIG_PUFFS_TEAR_METER) && CONFIG_PUFFS_TEAR_METER
+        tm_start(d);   // after the TE hold's hooks: its hold is known by our first strip
+#endif
         ESP_LOGI(TAG, "LVGL draw buffers: %d x %d lines in %s", fast.profile.require_double_buffer ? 2 : 1, fast.profile.buffer_height, fast.profile.use_psram ? "PSRAM" : "internal RAM");
     } else {
         ESP_LOGW(TAG, "not enough internal RAM for draw buffers, using PSRAM");
@@ -480,13 +648,20 @@ esp_err_t __wrap_esp_vfs_fat_sdmmc_mount(const char *base, const sdmmc_host_t *h
     esp_vfs_fat_mount_config_t more = *cfg;
     if (more.max_files < SD_MAX_FILES) more.max_files = SD_MAX_FILES;
     cfg = &more;
+    // the bus as it came up, in battery.log once a boot (27 Dec: Pip read ~2.5 MB/s, 60-67 ms a 164 KB frame,
+    // which is 20 MHz 1-bit, not the 40 MHz asked for)
     esp_err_t e = __real_esp_vfs_fat_sdmmc_mount(base, &fast, slot, cfg, card);
     if (e == ESP_OK) {
         ESP_LOGI(TAG, "microSD bus %d kHz, %d files at once", (*card)->real_freq_khz, cfg->max_files);
+        use_log("card: bus %d kHz, %d-bit", (*card)->real_freq_khz, 1 << (*card)->log_bus_width);
         return e;
     }
     ESP_LOGW(TAG, "microSD at 40 MHz failed (%s), trying the default speed", esp_err_to_name(e));
-    return __real_esp_vfs_fat_sdmmc_mount(base, host, slot, cfg, card);
+    esp_err_t e2 = __real_esp_vfs_fat_sdmmc_mount(base, host, slot, cfg, card);
+    if (e2 == ESP_OK && card && *card)
+        use_log("card: bus %d kHz, %d-bit (40 MHz failed: %s)", (*card)->real_freq_khz, 1 << (*card)->log_bus_width, esp_err_to_name(e));
+    else use_log("card: mount failed at 40 MHz (%s) and at the default (%s)", esp_err_to_name(e), esp_err_to_name(e2));
+    return e2;
 }
 
 esp_err_t board_display_idle(bool on)

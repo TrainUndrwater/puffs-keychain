@@ -12,6 +12,8 @@
 // the board.
 #pragma once
 #include "esp_err.h"
+#include <stdbool.h>
+#include <stdint.h>
 
 esp_err_t motion_start(void);
 // Before deep sleep: only a real pick-up (or a double-tap) should wake it.
@@ -23,3 +25,7 @@ void motion_kick(void);
 int motion_event_count(void);   // raises and double-taps posted since boot
 int motion_vibe_mg(int ms);     // case shake over ms: spread of |a| in mg (-1 without the IMU)
 int motion_trace(int16_t *mg, int n);   // |a| in mg every 2 ms, n samples (0 without the IMU)
+
+// Being carried now (a steady run of steps, motion_carry_logic.h; not a tap or a turn in the hand). ended_ms: when the
+// last carried spell ended (0: none yet), ms since boot. Any task.
+bool motion_carried(int64_t *ended_ms);

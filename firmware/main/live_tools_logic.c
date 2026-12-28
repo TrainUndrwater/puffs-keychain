@@ -90,7 +90,7 @@ static void tail(char *out, size_t n, const char *from)   // from here to the en
 
 static const char *const MAC_ONLY[] = { "mail", "email", "emails", "e-mail", "inbox", "calendar", "meeting", "meetings",
     "appointment", "schedule", "camera", "cameras", "video", "doorbell", "note", "notes", "list", "lists", "remind",
-    "reminder", "remember", "contact", "contacts", "phone number", "address", "birthday", "watch", "draft", NULL };
+    "reminder", "remember", "contact", "contacts", "phone number", "address", "birthday", "watch", "draft", "send", NULL };
 static const char *const MUSIC[] = { "music", "song", "songs", "track", "play", "playing", "pause", "resume", "skip",
     "louder", "quieter", "softer", "volume", "sonos", "speaker", "speakers", "playlist", "album", "turn it up",
     "turn it down", NULL };
@@ -128,6 +128,15 @@ static void music(const char *s, lt_route_t *r)
         }
         if (!strcmp(r->c, "something") || !strcmp(r->c, "music") || !strcmp(r->c, "it") || !strcmp(r->c, "some music")) r->c[0] = 0;
     }
+}
+
+bool lt_cancels(const char *words)
+{
+    static const char *const NOT[] = { "never mind", "nevermind", "cancel", "don't play", "dont play", "do not play",
+        "don't start", "dont start", "forget it", "forget the music", NULL };
+    char s[400];
+    lower(s, sizeof(s), words ? words : "");
+    return any(s, NOT);
 }
 
 lt_kind_t lt_route(const char *words, bool draw, lt_route_t *r)

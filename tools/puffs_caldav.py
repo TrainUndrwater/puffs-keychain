@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Fastmail calendar sign-in for Accept / Decline on Puffs (companion/puffs_caldav.py).
+"""Fastmail sign-in for Accept / Decline on Puffs (companion/puffs_caldav.py) and for sending pictures to the
+people on your list (companion/puffs_mail.py).
 
-  python3 tools/puffs_caldav.py setup    asks for your Fastmail login and a calendar-only app password (no echo),
+  python3 tools/puffs_caldav.py setup    asks for your Fastmail login and an app password with mail and calendars (no echo),
                                           checks them with Fastmail (reads only), keeps them in the macOS Keychain
   python3 tools/puffs_caldav.py check    signs in and counts your calendars; changes nothing
   python3 tools/puffs_caldav.py forget   takes the sign-in out of the Keychain
@@ -36,7 +37,7 @@ def main() -> int:
         return 1
     if what == "setup":
         user = input("Fastmail login (your address): ").strip()
-        pw = getpass.getpass("App password (calendars only; not shown as you type): ").strip()
+        pw = getpass.getpass("App password (mail and calendars; not shown as you type): ").strip()
         if not user or not pw:
             print("nothing kept")
             return 1

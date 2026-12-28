@@ -43,9 +43,11 @@ def image_info(data: bytes) -> dict:
     return {"version": text(16, 32), "project": text(48, 32), "elf_sha256": d[144:176].hex()}
 
 
-def bridge_call(token: str, data: bytes | None = None, timeout: int = 30) -> dict:
-    """GET (or POST the build to) the bridge's /api/ota-relay, signed, without the token."""
+def bridge_call(token: str, data: bytes | None = None, timeout: int = 30, now: bool = False) -> dict:
+    """GET (or POST the build to) the bridge's /api/ota-relay, signed, without the token. now: "?now=1" (signed too)."""
     url = "http://127.0.0.1:%d/api/ota-relay" % BRIDGE_PORT
+    if now and data is not None:
+        url += "?now=1"
     req = puffs_sign.request(url, token, data, "POST" if data is not None else "GET",
                              {"Content-Type": "application/octet-stream"})
     req.remove_header("X-puffs-token")   # signed only, even to the bridge on loopback
@@ -53,11 +55,59 @@ def bridge_call(token: str, data: bytes | None = None, timeout: int = 30) -> dic
         return json.loads(r.read() or b"{}")
 
 
+OLD_BUILD_S = 6 * 3600
+
+
+def build_refusal(build, old_ok=False, now=None):
+    """Why this build must not be installed, or None. Never a default folder; never a stale image unasked."""
+    if not build:
+        return "name the build to install with --build (there is no default); for pictures only use --shots"
+    image = Path(build).expanduser() / "puffs.bin"
+    if not image.is_file():
+        return f"no puffs.bin in {build}"
+    age = (now if now is not None else time.time()) - image.stat().st_mtime
+    if age > OLD_BUILD_S and not old_ok:
+        return f"{image} is {age / 3600:.0f} h old: refusing a stale build (pass --old-ok if that's really meant)"
+    return None
+
+
+def running_version(status):
+    """What Puffs runs, from its newest good report (None if unknown)."""
+    good = [r for r in status.get("reports", []) if r.get("state") == "good" and r.get("version")]
+    return max(good, key=lambda r: r.get("at") or 0)["version"] if good else None
+
+
+def is_ancestor(old, new, repo=ROOT):
+    import subprocess
+    old, new = old.split("-")[0], new.split("-")[0]
+    r = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", old, new], capture_output=True)
+    return r.returncode == 0
+
+
+def lineage_refusal(running, build, rollback=None, ancestor=is_ancestor):
+    """A build must descend from what Puffs runs, unless it's a named rollback to exactly that build."""
+    if rollback:
+        return None if build.split("-")[0].startswith(rollback[:7]) else f"--rollback {rollback} doesn't match this build ({build})"
+    if not running:
+        return None   # nothing known yet (first install): the stale-age check still applies
+    if not ancestor(running, build):
+        return (f"this build ({build}) doesn't come after what Puffs runs ({running}): refusing "
+                f"(use --rollback <hash> to go back on purpose)")
+    return None
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--build", default=str(ROOT / "firmware/build/mem"), help="build folder holding puffs.bin")
+    # no default (27 Dec 17:20: "--screens pals" alone installed the stale 16 Dec firmware/build/mem): always named
+    ap.add_argument("--build", default=None, help="build folder holding puffs.bin (required to install)")
+    ap.add_argument("--shots", default=None, help="only take pictures of these screens (comma-separated); installs nothing")
+    ap.add_argument("--rollback", default=None, help="going back on purpose: the rollback's name (its hash); skips the "
+                    "newer-than-what-Puffs-runs check")
+    ap.add_argument("--old-ok", action="store_true", help="install a puffs.bin older than %d h anyway" % (OLD_BUILD_S // 3600))
     ap.add_argument("--status", action="store_true", help="only show what's staged and the keychain's reports")
     ap.add_argument("--no-wait", action="store_true", help="stage it and return")
+    ap.add_argument("--now", action="store_true", help="the owner said push: Puffs takes it at once though touched a "
+                    "moment ago (closing Music or a sheet), never in a call, a recording, a camera clip or on low battery")
     ap.add_argument("--timeout", type=int, default=600, help="seconds to wait for the keychain (default 600)")
     ap.add_argument("--screens", default="home", help="once it's good, a picture of each of these screens for the owner "
                     "(owner, 23 Dec 11:25 AM), comma-separated; \"\" for none. Default: home")
@@ -68,14 +118,24 @@ def main(argv=None) -> int:
         if args.status:
             print(json.dumps(bridge_call(token), indent=2))
             return 0
+        if args.shots is not None:
+            return screens_after(args.shots)
+        why = build_refusal(args.build, args.old_ok)
+        if why:
+            print(why)
+            return 2
         image = Path(args.build).expanduser() / "puffs.bin"
         data = image.read_bytes()
         info = image_info(data)
         if info["project"] != "puffs":
             print(f"{image} is a '{info['project']}' build, not puffs")
             return 1
+        why = lineage_refusal(running_version(bridge_call(token)), info["version"], args.rollback)
+        if why:
+            print(why)
+            return 2
         t0 = time.time()
-        st = bridge_call(token, data, timeout=60)
+        st = bridge_call(token, data, timeout=60, now=args.now)
     except urllib.error.HTTPError as e:
         print(f"the bridge refused it: {e.read().decode(errors='replace').strip() or e.code}")
         return 1
@@ -108,8 +168,11 @@ def main(argv=None) -> int:
                     print(f"  (that was {r.get('version')}, not this build: still waiting)")
                     continue
                 return screens_after(args.screens)
-            elif state in ("failed", "refused"):
-                print(f"the keychain {state} it: {why}")
+            elif state == "retrying":   # no memory even for a small piece: it restarts once and takes it (27 Dec)
+                print(f"the keychain is restarting to make room ({why}); still waiting")
+            elif state in ("failed", "refused"):   # turned down (409: in use, 26 Dec): said, and no retry
+                code = r.get("code") or 0
+                print(f"the keychain {state} it{f' ({code})' if code else ''}: {why}")
                 return 1
     print("timed out waiting; see --status")
     return 1

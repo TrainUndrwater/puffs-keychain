@@ -47,6 +47,9 @@ typedef enum {
 sf_vet_t sf_vet(const char *answer, size_t n, const char *group, char *approval, size_t an, js_t *output);
 typedef enum { SF_RAN, SF_FAILED, SF_UNSURE } sf_ran_t;
 sf_ran_t sf_ran(const char *answer, size_t n, const char *approval);
+// For the log only (27 Dec 5:00 PM: Sonos said done, the speaker had nothing loaded): which tool ran, how long its own
+// words were (-1: none) and whether they sound like trouble. Never the words themselves: they name the music
+int sf_said(const char *answer, size_t n, const char *approval, char *tool, size_t tn, bool *trouble);
 
 // ---- the sign-in: "id\nclient\nrefresh", one NVS string, so a power cut leaves the old one or the new one whole
 typedef struct { char id[SF_ID_MAX + 1], client[SF_CLIENT_MAX + 1], refresh[SF_REFRESH_MAX + 1]; } sf_keep_t;

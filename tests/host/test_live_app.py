@@ -62,7 +62,7 @@ class LiveApp(unittest.TestCase):
     def test_a_call_logs_its_memory_and_keeps_small_blocks_out_of_internal_ram(self):
         t = rd("live.c")
         task = t[t.index("static void live_task("):t.index("bool live_start(")]
-        self.assertLess(task.index("mem_begin();"), task.index("heap_caps_malloc("))
+        self.assertLess(task.index("mem_begin();"), task.index("psram_top_alloc("))
         self.assertLess(task.index("s_ring = (live_ring_t){ 0 };"), task.index("mem_end(in0);"))
         call = t[t.index("static void run_call("):t.index("static void live_task(")]
         at = [call.index(f'mem_stage("{s}")') for s in ("open", "connect", "talk")]
@@ -74,7 +74,8 @@ class LiveApp(unittest.TestCase):
             self.assertIn(need, end)
 
     def test_no_update_or_clip_fetch_starts_in_a_call(self):
-        self.assertIn("talk_busy() || live_busy() ||", rd("ota.c"))
+        # 26 Dec: an offer in a call or a talk is turned down with the reason (ota_inuse_logic.h)
+        self.assertIn('app && !strcmp(app, "Music"), live_busy(),\n                   talk_busy(), camplay_busy(), audio_note_active()))', rd("ota.c"))
         self.assertIn("!talk_busy() && !live_busy() && !app_on_battery()", rd("watch.c"))
 
 
@@ -112,16 +113,19 @@ class GptVoice(unittest.TestCase):
     def test_words_said_while_it_connects_are_kept(self):
         t = rd("live.c")
         task = t[t.index("static void live_task("):]
-        self.assertLess(task.index("s_early = (live_early_t)"), task.index("audio_live(on_mic);"))
+        self.assertLess(task.index("s_early = big ? (live_early_t)"), task.index("audio_live(on_mic);"))
         self.assertLess(task.index("audio_live(NULL);"), task.index("s_early.buf = NULL;"))
-        self.assertIn("live_early(&s_early, q ? hush : x, n, atomic_load(&s_mic_run), out)", t)
+        self.assertIn("bool up = atomic_load(&s_mic_run);", t)
+        self.assertIn("live_early(&s_early, q ? hush : x, n, up, out)", t)
         press = rd("live_chat.c")
-        self.assertLess(press.index("live_start("), press.index("audio_chime(true);"))
+        # 27 Dec: the chime first, its cushion in the speaker's queue (100 ms at most), then the call and its mic
+        self.assertLess(press.index("audio_chime(true);"), press.index("live_start("))
+        self.assertLess(press.index("audio_chime_cushion("), press.index("live_start("))
 
     def test_the_strip_is_up_for_the_whole_call_and_lets_touches_through(self):
         c, v = rd("live_chat.c"), rd("voicechat.c")
         self.assertEqual((c.count("voicechat_live(true);"), c.count("voicechat_live(false);")), (1, 1))
-        self.assertIn("|| (s_call && !s_hanging && chat);", v)
+        self.assertIn("(s_call && !s_hanging && (chat || s_call_home));", v)
         self.assertIn("live_puffs_level(&puffs)", v)
         off = v[v.index("static void overlay_off(void)\n{"):]
         self.assertIn("call_look(false);", off[:off.index("\n}\n")])
@@ -159,7 +163,7 @@ class GptVoice(unittest.TestCase):
         self.assertIn("hide(s_send_end, false);", look)                                    # a white square
         self.assertIn("lv_obj_set_style_bg_color(s_send, lv_color_hex(VC_STOP), 0);", look)   # in every turn (22 Dec 9:23 PM)
         self.assertRegex(v, r"#define VC_STOP +0xFF9F0A")
-        self.assertIn("s_send = circle(s_ov, HOME_BTN_D, VC_STOP);", v)
+        self.assertIn("s_send = circle(s_ov, VC_STOP_D, VC_STOP);", v)   # 68 px in the glass bar (27 Dec)
         end = self.body(v, "static void rec_end(int64_t now)")
         self.assertIn('meas_end("live call screen", now);', end)
         self.assertIn("leave_begin(now); return;", end)
@@ -194,20 +198,20 @@ class GptVoice(unittest.TestCase):
         prio = lambda f, name: int(re.search(r'"%s", [^;]*?NULL, (\d+),' % name, rd(f)).group(1))  # noqa: E731
         self.assertGreater(prio("haptic.c", "haptic"), prio("live_rtc.c", "livertc"))
         self.assertGreater(prio("haptic.c", "haptic"), prio("audio.c", "capture"))
-        self.assertIn("if ((!s_call || !nav_chat_glide_off()) && !s_folding) render_strip(now);", rd("voicechat.c"))
+        self.assertIn("if ((!s_call || !nav_chat_glide_off()) && !s_folding) strip_step(now, !chat && !s_in_chat);", rd("voicechat.c"))   # (27 Dec: with the face frames on home)
 
     def test_gpts_voice_is_as_loud_as_the_macs(self):
         c = rd("live.c")
-        self.assertLess(c.index("live_level(&s_level, out, FRAME);"), c.index("audio_play(out, FRAME);"))
+        self.assertLess(c.index("live_level(&s_level, out, FRAME);"), c.index("audio_play(out, FRAME);        // waits"))   # (silence after a Stop that sent plays unlevelled)
         self.assertIn("live level: came at", c)
 
     def test_the_ways_a_call_ends_or_goes_on_match_a_question(self):
         c, l, m, v = rd("live_chat.c"), rd("live.c"), rd("main.c"), rd("voicechat.c")
         again = c[c.index("void live_chat_again(void)"):]
-        self.assertIn("if (s_on && live_hush())", again[:again.index("\n}\n")])       # a press cuts in before it hangs up
+        self.assertIn("if (s_on && !s_sending && live_hush())", again[:again.index("\n}\n")])       # a press cuts in before it hangs up
         self.assertIn("atomic_load(&s_loud_at) <= SPEAKING_MS;", l)                      # also between two words
         self.assertIn("if (!live_speaking()) return false;", l)
-        self.assertIn('if (live_chat_stop("the stop square")) return;', v)              # the square: sends unanswered words, else hangs up
+        self.assertIn('live_chat_stop("the stop square");', v)              # the square: sends unanswered words (out of sight), else hangs up
         self.assertIn('if (audio_incognito()) { why("Silent is on', l)
         fail = c[c.index("nav_chat_live_fail(s_why);"):][:200]
         self.assertIn("audio_error_cue();", fail)
@@ -219,7 +223,7 @@ class GptVoice(unittest.TestCase):
         l, c, w, m, n = rd("live.c"), rd("live_chat.c"), rd("watch.c"), rd("main.c"), rd("nav.c")
         self.assertIn('if (cJSON_IsTrue(cJSON_GetObjectItem(j, "added")))', l)
         self.assertIn("if (wid && strlen(wid) < sizeof(s_prop))", l)                 # a missing field changes nothing
-        self.assertIn("if (live_added()) ui_micro_added(233, 196);", c)
+        self.assertIn("if (live_added()) { nav_talk_home_open(\"added\"); ui_micro_added(233, 196); }", c)
         x = c[c.index("static void extras_in(void)"):]
         self.assertLess(x.index("watch_propose_gone();"), x.index("watch_propose(s_prop,"))
         self.assertIn('post_job(J_ACT, id, yes ? "confirm" : "cancel")', w)
@@ -298,7 +302,7 @@ class GptVoice(unittest.TestCase):
         self.assertIn("if (now) s_moved = true;", self.part(v, "static void model_task(void *arg)"))   # no answer: asked again
 
     def test_leaving_messages_hangs_up_and_it_never_closes_itself_mid_call(self):
-        self.assertIn('else if (s_opened) live_stop_by("Messages put away");', rd("live_chat.c"))
+        self.assertIn('else if (s_opened && !s_sending) { s_you_ended = true; live_stop_by("Messages put away"); }', rd("live_chat.c"))
         nav = rd("nav.c")
         for fn in ("static void chat_idle_tick(void)", "static bool screens_busy(void)"):
             body = nav[nav.index(fn):]

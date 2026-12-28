@@ -3,6 +3,7 @@
 #include "esp_timer.h"
 #include "esp_log.h"
 #include "lvgl.h"
+#include "ui_touch_tick.h"
 
 static const char *TAG = "fps";
 typedef struct { int16_t x0, y0, x1, y1; int32_t ms; } fps_stroke_t;
@@ -40,6 +41,7 @@ static void read_cb(lv_indev_t *in, lv_indev_data_t *d)
     d->point.x = s_st.x0 + (int)((s_st.x1 - s_st.x0) * u);
     d->point.y = s_st.y0 + (int)((s_st.y1 - s_st.y0) * u);
     d->state = t <= s_st.ms ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    if (d->state == LV_INDEV_STATE_PRESSED) ui_touch_tick_wake();   // made up in front of the real read (ui_touch_tick.c)
     note_down(d);
     if (t > s_st.ms + 60) s_at = 0;    // released and read: back to the real screen
 }

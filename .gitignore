@@ -50,3 +50,4 @@ mac/PuffsBar/.build/
 # family character: private, never in git (owner, 21 Dec 2:38 PM)
 avatar/family-*/
 avatar/*family*.zip
+.preflash-tests-ok

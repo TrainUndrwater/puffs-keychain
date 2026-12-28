@@ -12,28 +12,27 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// The strip fills the dark pill end to end (owner, 22 Dec 1:12 PM photo of a call: "Waveform should stretch the whole
-// screen"; the 24 centred pills left the pill's left third empty). Stretching wins over centring (12:23 PM): 31 pills
-// at the same pitch, from just inside the pill's left round end (x 50..122) to just short of the button (349). The
-// newest stays where it was (336.5); the oldest is at 66.5. A fresh strip is all quiet dots, never half-empty.
-#define VC_PILLS      31
+// The strip fills the glass bar end to end (22 Dec, a photo of a call: the waveform should span the whole
+// screen). Since the 84 px glass (27 Dec): x 84..318 inside the bar (51..415), clear of the 68 px Stop (339): 26
+// pills at the same pitch, the newest at 314, the oldest at 89. A fresh strip is all quiet dots, never half-empty.
+#define VC_PILLS      26
 #define VC_HIST       (VC_PILLS + 1)   // one more than shown: the newest slides in from the right
 #define VC_PITCH      9
 #define VC_MID_X      233              // the screen's middle (the pill and the folded voice message are centred on it)
-#define VC_RIGHT      336.5f           // the newest pill's centre at rest, 4 px clear of the button with its slide
-#define VC_X0         (VC_RIGHT - (VC_PILLS - 1) * VC_PITCH)   // 66.5: the oldest shown pill's centre x at rest
-#define VC_Y          362              // the strip's centre line
+#define VC_RIGHT      314.0f           // the newest pill's centre at rest; sliding in it ends at 322, clear of Stop (339)
+#define VC_X0         (VC_RIGHT - (VC_PILLS - 1) * VC_PITCH)   // 89: the oldest shown pill's centre x at rest
+#define VC_Y          354              // the strip's centre line (the buttons', 27 Dec)
 #define VC_PILL_W     4                // thinner, clearer gaps (owner's reference, 3:23 PM)
-#define VC_PILL_MAXH  44               // 4 + 44: a 48 px tallest bar (owner 19 Dec 3:37 PM: ~20% taller)
+#define VC_PILL_MAXH  46               // 4 + 46: a 50 px tallest bar (27 Dec; 48 since 19 Dec 3:37 PM)
 #define VC_STEP_MS    85               // one pill per step
 #define VC_FADE_PX    15               // the left end: the oldest softens as it slides out (was 50: it read as empty)
 #define VC_QUIET      0.05f            // under this a pill is a quiet dot (half strength)
 
 // The band the strip draws in (the only part of the screen that changes while you talk)
-#define VC_BAND_X     58               // 58..348: the oldest sliding out and the newest sliding in, clear of the button (349)
-#define VC_BAND_Y     336              // (was 326..398: 72 px; 44 at 3:22 PM; 53 since 3:37 PM)
-#define VC_BAND_W     290              // 290 x 53 x 3 = 46 KB of PSRAM (was 228: 36 KB)
-#define VC_BAND_H     53
+#define VC_BAND_X     80               // 80..326: the oldest sliding out (81) and the newest sliding in (322), clear of Stop (339)
+#define VC_BAND_Y     326              // 326..382: the 50 px bar round y 354 and its edge (53 tall until 27 Dec)
+#define VC_BAND_W     246              // 246 x 56 x 3 = 41 KB of PSRAM (was 290 x 53: 46 KB)
+#define VC_BAND_H     56
 
 // The folded bubble (your voice message in Messages): the chat's blue bubble, 18 px side pads and
 // 11 px top and bottom, round ends; inside it the 24 newest pills at pitch 5, 3 px wide, up to 28 tall. Its own
@@ -118,6 +117,32 @@ bool vc_can_pause(bool on, bool phase_idle, bool talk_busy, bool listen_raw, boo
 // with a drawing): the record screen from home, its pal shown, nothing full screen over it (a camera alert or a drawing).
 // Never over Messages (a call is there: no pal at all). In a call, never while a drawing is made either.
 bool vc_pal_live_due(bool rec, bool in_chat, bool have_pal, bool shown, bool covered, bool call, bool drawing);
+// The bar on home over a playing face (27 Dec: "talkbar 1" took the face loop from 7.6 s to 10-15 s): the strip's own
+// 60 a second redraws (each a refresh of its 246x56 glass between face frames) starved the card. While face frames came
+// in the last VC_FACE_SYNC_MS, the strip went with the face's frames (vc_wave_face_step below since the evening); over
+// Messages or a still face, at the tick as before. face_seen_ms: the last refresh that drew a face frame (0: never).
+#define VC_FACE_SYNC_MS 250
+bool vc_strip_face_sync(bool on_home, int64_t now_ms, int64_t face_seen_ms);
+// Smooth again over a face (27 Dec: the waveform had become less smooth: ~15 a second with
+// the face frames). Since talkbar-te the bar's glass is a stored copy and face frames skip its middle, so a refresh of
+// the waveform's band alone is a row copy plus the pills (no capture, no blur, nothing under it drawn: ui_frost_covers).
+// While face frames come the band gets its own refreshes again, at most VC_STRIP_FACE_HZ a second (60: every LVGL
+// refresh, ~50 a second with its 20 ms period; 30: the fallback), folded into a face frame's refresh when one is
+// waiting or due within VC_WAVE_GUARD_MS (its TE wait isn't pushed back), never waiting on a late one longer than
+// VC_WAVE_FOLD_MAX_MS.
+#ifndef VC_STRIP_FACE_HZ
+#define VC_STRIP_FACE_HZ 60
+#endif
+#define VC_FACE_FRAME_MS    66
+#define VC_WAVE_GUARD_MS    8
+#define VC_WAVE_FOLD_MAX_MS 24
+typedef enum { VC_WAVE_WAIT, VC_WAVE_NOW, VC_WAVE_FOLD } vc_wave_t;
+// last_ms: the band last drawn; face_ms: the last face frame's refresh (0: never); fold_ms: when it was put on the next
+// face frame (0: not); face_waiting: a face frame's refresh is asked for (sprites_face_frame_waiting)
+vc_wave_t vc_wave_face_step(int64_t now_ms, int64_t last_ms, int64_t face_ms, int64_t fold_ms, bool face_waiting, int hz);
+// The pills' box in the band (VC_BAND_W x VC_BAND_H, inclusive), anti-aliased edge included: only that is refreshed
+// (with the last one's). r[4] = x1, y1, x2, y2; false: nothing shown.
+bool vc_strip_rect(const uint8_t *hist, float frac, int r[4]);
 
 // ---- v2 (owner 19 Dec 10:32 AM: "do it all")
 // One frame's rows without the black at both ends (the sprites' packed rows): per row u16 first x,
@@ -139,13 +164,16 @@ int vc_face_scale_for(int pal_w, int pal_want, int scene_want);
 
 // Face profiles (owner, 23 Dec 5:57 PM: "every face needs its own profile ... positioning, scale, height and width"):
 // one line a face in the card's puffs/face-profiles.txt (from the Mac's ~/.config/puffs/face-profiles.txt),
-//   <face> [grow=P] [width=W] [top=Y] [bottom=Y] [dx=N]      # comment
+//   <face> [grow=P] [width=W] [top=Y] [bottom=Y] [dx=N] [start=F]      # comment
 // grow: P% of the automatic size, its foot where the automatic one is; width: the art's width on the screen;
 // top / bottom: the art's top or foot on the screen; dx: px right of the centre line. Unset: automatic.
 // The face's place and its clock cut-out both come from these numbers (voicechat_face.c).
 typedef struct { int scale, top, dx; } vc_place_t;   // scale: 256 = its own size; top: the art's top on the screen
 // the line for face (no line: false); out gets the words after the name
 bool vc_profile_line(const char *text, const char *face, char *out, size_t n);
+// start=N (27 Dec): the first frame of the loop that moves (tools/face_start.py); a picked face starts playing there.
+// 0 when unset or out of 0..frames-1.
+int vc_profile_start(const char *line, int frames);
 // where the art goes: pw x ph of lit art; line: the profile's words (NULL or "": automatic)
 vc_place_t vc_place(int pw, int ph, const char *line, int pal_w_want, int pal_top, int scene_w, int scene_bottom);
 // lit, as the home face measures it (the converter's black backdrop is not)
@@ -163,13 +191,7 @@ int vc_boot_face_mode(int freezes_in_a_row);
 // stack holds w*h entries.
 void vc_bg_mask(const uint16_t *px, int w, int h, uint8_t *a, uint32_t *stack);
 
-// ---- frosted glass (Messages' mic, owner 19 Dec 3:15-3:16 PM: "frosted glass, like iOS ... a little less
-// opaque"). In place on a w x h RGB565 rectangle (rows stride pixels apart): inside the circle of radius r
-// round cx,cy (rectangle coordinates, may lie partly outside it), each pixel becomes a box blur of radius
-// blur (two passes, its neighbours inside the rectangle) mixed with tint at tint_a/255. Outside the circle
-// nothing changes. w and h at most 64. tmp holds 3*w*h uint16. Runs only when the area under the button is redrawn.
-void vc_frost(uint16_t *px, int stride, int w, int h, int cx, int cy, int r, int blur,
-              uint16_t tint, uint8_t tint_a, uint16_t *tmp);
+// (The frosted glass moved to ui_frost_logic.c, 27 Dec: half size, kept across strips.)
 
 
 // ---- the face's clock, drawn straight from the font's 4 bpp digits (owner photo, 19 Dec 2:22 PM: the

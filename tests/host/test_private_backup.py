@@ -132,6 +132,41 @@ class PrivateBackup(unittest.TestCase):
         run("python3", "-I", "tools/private_backup.py", cwd=self.repo, env=env)
         self.assertIn("refs/heads/dev", self.refs(self.backup))
 
+    def test_settings_moved_out_of_the_bridges_reach(self):
+        # 26 Dec: ~/.config/puffs is writable by the sandboxed bridge, so backup.json and backup-reviewed.txt live in
+        # ~/Library/Application Support/Puffs/backup; the old ones are never read, only reported as "move it"
+        home = self.tmp / "home"
+        old = home / ".config" / "puffs"
+        old.mkdir(parents=True)
+        (old / "backup.json").write_text('{"repo": "example-owner/example-private"}')
+        (old / "backup-reviewed.txt").write_text("deadbeef k.py\n")
+        env = {k: v for k, v in self.env.items()
+               if k not in ("PUFFS_BACKUP_SLUG", "PUFFS_BACKUP_URL", "PUFFS_BACKUP_CONFIG", "PUFFS_BACKUP_REVIEWED")}
+        env["HOME"] = str(home)
+        r = run("python3", "-I", "tools/private_backup.py", cwd=self.repo, env=env)
+        self.assertIn("backup: no private repo set in ~/Library/Application Support/Puffs/backup/backup.json", r.stdout)
+        self.assertIn("backup.json and backup-reviewed.txt in ~/.config/puffs is no longer read: move", r.stdout)
+        self.assertIn("no longer read", (self.tmp / "log").read_text())
+        new = home / "Library" / "Application Support" / "Puffs" / "backup"
+        new.mkdir(parents=True)
+        (old / "backup.json").rename(new / "backup.json")
+        (old / "backup-reviewed.txt").rename(new / "backup-reviewed.txt")
+        env["PUFFS_BACKUP_URL"] = str(self.backup)   # the named repo, pushed to the local bare copy
+        run("python3", "-I", "tools/private_backup.py", "--setup", cwd=self.repo, env=env)
+        r = run("python3", "-I", "tools/private_backup.py", cwd=self.repo, env=env)
+        self.assertIn("refs up to date in example-owner/example-private", r.stdout)
+        self.assertNotIn("no longer read", r.stdout)
+        src = (TOOLS / "private_backup.py").read_text()
+        self.assertNotIn('"~/.config/puffs/backup', src)
+
+    def test_backup_log_never_follows_a_link(self):
+        target = self.tmp / "elsewhere"
+        target.write_text("")
+        (self.tmp / "log").symlink_to(target)
+        self.backup_run("--setup")
+        self.backup_run()
+        self.assertEqual(target.read_text(), "")
+
     def test_no_repo_name_in_the_code(self):
         src = (TOOLS / "private_backup.py").read_text()
         self.assertNotIn('PUFFS_BACKUP_SLUG", "', src)    # no default repo

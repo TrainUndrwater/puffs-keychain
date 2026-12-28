@@ -23,6 +23,9 @@ void sprites_safe_mode(int mode);
 bool sprites_face_note_take(char *out, size_t n, bool *failed);   // the last face switch (size, memory, or FAILED), once
 bool sprites_pal_resizes(const char *pal);   // picking it changes the frame size (the picker frees its pictures first)
 bool sprites_reading(void);   // a face read from the card is under way now
+bool sprites_face_refresh(void);   // LVGL task: the refresh under way draws a home-face frame (from its REFR_START on)
+bool sprites_guest_refresh(void);  // LVGL task: the refresh under way draws the Pals sheet's preview frame (27 Dec, TE hold)
+bool sprites_face_frame_waiting(void);   // LVGL task, at REFR_START: this refresh will draw a home-face frame (voicechat's strip joins it)
 bool sprites_read_stats_take(unsigned *reads, unsigned *slowest_ms, unsigned *kb);   // the face's card reads since last asked (battery log)   // main.c, before avatar_init: 0 the saved face, 1 the built-in set, 2 none (vc_boot_face_mode)
 bool sprites_active(void);
 int sprites_frame_w(void);   // 320 or 466 (full-height sets)
@@ -51,9 +54,15 @@ bool sprites_pal_present(const char *pal);   // its idle row is on the card, sam
 const char *sprites_pal(void);
 bool sprites_pal_fits(const char *pal);      // room to switch to it now (another size needs new frames)
 bool sprites_set_pal(const char *pal);       // switch now and remember
+void sprites_log_loops_for(int ms);   // a "face" command: loops, late frames, restart read logged this long
+bool sprites_preview_pal(const char *pal);      // switch now, not remembered (no NVS write): nav.c "face <name>"
+const char *sprites_saved_pal(void);         // the owner's saved face (the one shown when none was shown unsaved)
+bool sprites_fallback_pal(char *out, size_t n);   // Ollie, else the first face on the card by name; false: none
 uint8_t *sprites_load_still(const char *pal, int *w, int *h);   // first idle frame, PSRAM; heap_caps_free it
 bool sprites_measure(const char *pal, int *w, int *h, int box[4]);   // the art's box (x0, y0, x1, y1) in its frame, no big buffer
+bool sprites_face_settling(void);   // a picked face is on its way or just shown: card-heavy work (a still's bake) waits
 uint16_t *sprites_load_preview(const char *pal, int *side);   // <pal>/preview.bin, a square RGB565 still
+bool sprites_load_preview_into(const char *pal, uint16_t *into, size_t cap, int *side);   // the same into a buffer of cap bytes
 bool sprites_save_preview(const char *pal, const uint16_t *px, int side);
 void sprites_set_ring2(bool on, uint32_t rgb, int inset, int width);   // status ring, stamped too
 void sprites_set_overlay(bool on, uint32_t rgb, int ring_px, int band_px);
@@ -90,6 +99,13 @@ void sprites_voice_render(uint16_t *rgb, uint8_t *alpha, int w, int h, int ox, i
 #define SPRITES_HOLD_SHOT 2048  // a screenshot is being read strip by strip: the face holds one frame (23 Dec: Santa came out sliced at the strip lines)
 #define SPRITES_HOLD_NOTE 4096  // a voice note's dark screen (vnotes_app.c)
 #define SPRITES_HOLD_PULL 512   // the Alerts pull from home (watch.c): the pal below holds its frame till it settles
+#define SPRITES_HOLD_CALL 8192  // a call short of room (live.c): the face holds its frame till the call is up (27 Dec)
+// Messages or the drawer moving or over home (nav.c, 27 Dec evening): the face holds its last frame outright, not even a
+// new face's first frame or home's frame back after the Faces guest; lapses 20 s after its last set (sheet_hold_logic.h)
+#define SPRITES_HOLD_SHEET 16384
+uint32_t sprites_home_frames(void);   // home face frames shown so far (nav.c's "face held" per Messages motion)
+void sprites_call_room(bool on);   // on: the face's read-ahead lets its blocks go (next pass) and isn't made again till off
+bool sprites_ra_kept(void);        // the read-ahead still has its blocks
 
 // Wi-Fi pal upload: close the open sprite file (call while held), and reload
 // the pal's files after its folder was replaced.
@@ -100,8 +116,24 @@ void sprites_lend_stills(bool on);
 // the pal's frame buffers, stage, row spans and quick-ask stills go (PSRAM); off, it builds them again
 // (~30-55 ms from the card). Never waits: safe with the display lock held. No room on the way back:
 // the pal waits and retries, perf note "playermode_rebuild_fail".
-void sprites_release_frames(bool on);
+void sprites_release_frames(bool on);   // the camera player's own hold: sprites_release_frames_for(SPR_LEND_CAMERA, on)
+// Who has the pal's frames lent (26 Dec): each holder its own bit, so one giving back never brings them back under
+// another (the Gallery grow had no room: the face came back under Gallery when a clip closed). Back when none holds.
+#define SPR_LEND_CAMERA   1u   // the camera player (cam_alert.c)
+#define SPR_LEND_GALLERY  2u   // the Gallery panel on top (nav.c panel_opened .. gallery_hidden)
+#define SPR_LEND_GVIEW    4u   // a Gallery picture open full screen (gallery.c)
+#define SPR_LEND_DRAWER   8u   // the Apps drawer's wiggle (nav.c)
+#define SPR_LEND_MUSIC   16u   // the Music panel on top (nav.c panel_opened .. pal_uncover / Music closed)
+#define SPR_LEND_OTA     32u   // an install fetching while Puffs rests (ota.c pull_task, 26 Dec)
+#define SPR_LEND_ICONS   64u   // the drawer's icons, only when PSRAM had no room for them (icons_inflate.c, 27 Dec)
+void sprites_release_frames_for(unsigned who, bool on);
+unsigned sprites_lent_to(void);   // the holders now (0: the pal has its frames, or is getting them back)
 bool sprites_frames_released(void);
+// A camera alert's still (27 Dec, cam_alert_make_room_still): the face stops on the frame it shows and lends only its
+// other frame block (a free one for bigbuf_get). false: it can't (one buffer for both, a block smaller than need, the
+// pal not playing or already let go): make the whole room. off: the face takes its block back and moves again
+bool sprites_lend_one(bool on, size_t need);
+int sprites_one_state(void);   // 1: lent; -1: the player task said no; 0: not yet (or not asked)
 unsigned sprites_bounce_internal(void);   // bytes of internal RAM its card-read buffer holds now (0 or 8 KB)
 // Pals switcher (owner, 17 Dec 9:57 AM: "Animate the middle pal"): the player plays another pal's idle
 // row into `img` with its own two frame buffers (no new PSRAM) while home is covered. `first` runs

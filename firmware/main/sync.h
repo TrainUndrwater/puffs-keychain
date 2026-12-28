@@ -56,6 +56,15 @@ void sync_http_done(sync_seal_t **seal);
 void sync_http_tls(esp_http_client_config_t *cfg);
 bool sync_authorized_signed_only(httpd_req_t *req);   // signed by the Mac, never the plain token (sends the 401 itself when not)
 int sync_rssi(void);
+// The live task, before a call opens (27 Dec: a press at -82 dBm took 4.2 s and was never heard): on a weak signal,
+// move to an access point ROAM_BETTER_DB better first when that's quick (wifi_roam_logic.h roam_call_plan). False:
+// it moved and Wi-Fi didn't come back within ROAM_CALL_WAIT_MS (the call shouldn't open).
+bool sync_before_call(void);
+// The weakest signal since sync_rssi_min_begin (0: none read; sync_rssi and the 5 s roam tick read it): a call's
+void sync_rssi_min_begin(void);
+int sync_rssi_min(void);
+// A look as soon as nothing's busy, whatever the gaps (after a call nobody heard on a weak signal: ROAM_LOOK_UNHEARD)
+void sync_look_soon(int kind);
 void sync_bridge_checkin(bool ok);   // mac_status: a check-in's result (keeps or drops the Mac's address)
 void sync_bridge_forget(void);       // a request to the Mac failed: its name is looked up again   // dBm of the access point, 0 when not connected
 #include <stdint.h>

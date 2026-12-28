@@ -55,14 +55,19 @@ def wanted(text: str) -> str | None:
 
 
 class ModelSwitch:
-    def __init__(self, cfg: dict, brain, ready: dict | None = None, path: Path | str | None = CHOICE_FILE, log=print):
-        """ready: {"openai": callable} says whether that one is signed in. path None: nothing is kept (tests)."""
+    def __init__(self, cfg: dict, brain, ready: dict | None = None, path: Path | str | None = CHOICE_FILE, log=print,
+                 allowed=None):
+        """ready: {"openai": callable} says whether that one is signed in. path None: nothing is kept (tests).
+        allowed: does the owner still let OpenAI see what it needs? None: not asked."""
         self.cfg, self.brain, self.ready, self.log = cfg, brain, ready or {}, log
         self.path = Path(path).expanduser() if path else None
         self.lock = threading.Lock()
         saved = self._saved()
         # a "claude-code" or "command" bridge keeps its own brain
-        if cfg.get("brain") == "api" and saved == "openai":
+        if cfg.get("brain") == "api" and saved == "openai" and allowed is not None and not allowed():
+            # a yes taken back (the Mac app's "What OpenAI can see"): mail sorting and watches would go on sending it
+            log(f"model: {NAMES['api']} answers: OpenAI was chosen, but may no longer see notes, mail and cameras")
+        elif cfg.get("brain") == "api" and saved == "openai":
             cfg["provider"] = PROVIDER[saved]   # kept even if its sign-in is gone: asks then say so, never a silent swap
             log(f"model: {NAMES[saved]} answers (chosen earlier)")
 

@@ -49,6 +49,8 @@ especially on battery, would be huge." Branch `feature/ble-nudges` (off dev fe93
   service, remembers it, keeps a pending connection (macOS reconnects whenever it is in range), and
   carries frames from `/ble/next`. It never holds the token. No new Python packages, and the bridge
   sandbox is unchanged.
+- Off in PuffsBar unless switched on, because the shipped build has no Bluetooth (it scanned all day for nothing,
+  26 Dec). For a Bluetooth test build: `defaults write is.puffs.bar bluetoothNudges -bool true`, then open the app again.
 - Permission: macOS asks once to allow Bluetooth for PuffsBar (`NSBluetoothAlwaysUsageDescription`).
   An ad hoc rebuild may ask again (a guess, like Local Network).
 - The panel shows "Bluetooth: linked · N nudges sent", or why not.

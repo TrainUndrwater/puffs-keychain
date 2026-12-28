@@ -18,6 +18,8 @@ typedef void (*live_frame_cb)(void *arg, char type, const char *payload, size_t 
 void live_frames_feed(live_frames_t *f, const uint8_t *data, size_t n, live_frame_cb cb, void *arg);
 
 // ---- hanging up: a paid call never runs on alone
+#define LIVE_WIFI_DROPPED  "Wi-Fi dropped — try again"   // the link died in (or just before) a call
+#define LIVE_WIFI_UNHEARD  "Wi-Fi was too weak to hear you. Try again"   // you spoke, no words came back
 #define LIVE_BEAT_LOST_MS  5000             // the Mac sends something every second
 #define LIVE_CONNECT_MS    20000            // from the press to talking
 #define LIVE_MOST_MS       (10 * 60000 + 15000)   // the Mac ends it at ten minutes; this is if it doesn't
@@ -68,6 +70,12 @@ typedef struct {
     bool heard;                     // floor_db is set
 } live_early_t;
 size_t live_early(live_early_t *e, const int16_t *x, size_t n, bool up, int16_t *out);   // out: up to n samples to send now
+// A longer one while connecting (27 Dec 19:00: a 4.2 s connect lost 84 ms of the first words): LIVE_EARLY_BIG_CAP
+// (8 s), taken at the press only when PSRAM has it to spare, let go once it has all gone out; else the kept 4 s one
+#define LIVE_EARLY_BIG_CAP    (16000 * 8)
+#define LIVE_EARLY_BIG_SPARE  (512 * 1024)   // PSRAM still free with it taken (a call needs ~300 KB of its own)
+bool live_early_big_ok(size_t psram_free, size_t psram_largest);
+bool live_early_drained(const live_early_t *e, bool up);   // the call is up and nothing waits: the buffer can go
 
 // ---- a press while Puffs speaks: that answer is silent from now on, the call goes on. OpenAI still sends the
 // rest until it hears you, so its sound is dropped until a gap: a short one once you have spoken (it stopped
@@ -132,5 +140,8 @@ bool live_stop_sends(bool speaking, bool sending, unsigned utt, unsigned you_tur
 // that answer too: the wait starts again from when the lookup ends, and no call outlasts LIVE_SEND_LOOK_MS after Stop.
 #define LIVE_SEND_LOOK_MS  60000
 bool live_stop_waits(bool sending, bool looking);
+// Once a Stop has sent (the bar gone, mic and speaker quiet, the line kept out of sight for the answer), any further
+// Stop changes nothing: no second hang-up that loses the note, nothing back on (27 Dec)
+bool live_stop_once(bool sending, bool finishing);
 bool live_send_over(long long since_first_stop_ms);
 bool live_send_done(long long since_ms, unsigned puffs_at_stop, unsigned puffs_now, bool speaking, long long quiet_ms, bool started);

@@ -112,7 +112,7 @@ class ClipTimeLine(unittest.TestCase):
         play = (FW / "camplay.c").read_text()
         cl = fn(play, "static void clip_log(void)")
         self.assertIn("camplay_time_line(line, sizeof(line), s.t_n, s.t_fetch, s.t_dec, s.t_lock, s.shown, ms);", cl)
-        self.assertIn('use_log("%s", line);', cl)
+        self.assertIn('use_log("%s; %u read ahead", line, s_pf_hits);', cl)
         fd = fn(play, "static void frame_done(")
         self.assertIn("s.t_n++; s.t_fetch += took - dec; s.t_dec += dec;", fd)
         tk = fn(play, "void camplay_tick(void)")
@@ -160,9 +160,20 @@ class ClipPlayerOnCoreOne(unittest.TestCase):
         self.assertIn("talk_hushed() && camplay_cached(id)", p)  # an ask holds it, as on the worker
         self.assertIn("bigbuf_put(s_pj); s_pj = NULL;", p)   # its JPEG buffer goes with the clip
         self.assertNotIn("watch_request", p)                     # no Wi-Fi from core 1
-        r = fn(self.play, "static int player_read(const char *id, int i)")
+        r = fn(self.play, "static int file_read(const char *id, int i, uint8_t **buf, int *cap_io)")
         self.assertIn("camplay_jpg_cap(len, JPG_MAX)", r)
         self.assertIn("MALLOC_CAP_SPIRAM", r)
+
+    def test_next_frame_read_while_this_one_decodes(self):
+        # 24 Dec (after-christmas): real use 21-23 Dec, each frame's card read (50-60 ms) then its decode (~105 ms)
+        # one after the other, 6.1 fps at best; the reader (core 0) reads frame i+1 while frame i decodes
+        r = fn(self.play, "static int player_read(const char *id, int i)")
+        self.assertIn("if (n > 4) pf_ask(id, i + 1);", r)
+        self.assertIn("got = n > 4;   // not there yet when it was read (its clip still coming): read again now", r)
+        self.assertIn("else n = file_read(id, i, &s_pj, &s_pj_cap);", r)
+        self.assertIn('xTaskCreatePinnedToCoreWithCaps(pf_task, "camread", 4096, NULL, 2, &s_pf_th, 0, MALLOC_CAP_SPIRAM)', self.play)
+        self.assertIn("pf_free(); }", fn(self.play, "static int player_step(void)"))
+        self.assertIn('use_log("%s; %u read ahead", line, s_pf_hits);', self.play)
         t = fn(self.play, "static void player_task(void *arg)\n{")
         self.assertIn("if (ms == 0) continue;", t)
         self.assertIn("ulTaskNotifyTake(pdTRUE, t ? t : 1);", t)   # never a 0-tick wait (a spin)

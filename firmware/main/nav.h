@@ -30,11 +30,19 @@ bool nav_notes_showing(void);
 void nav_notes_to_chat(void);              // back to Messages, where the note was asked for
 void nav_chat_vnote(const char *id);       // its card there
 bool nav_on_home(void);
+// One line per app open (27 Dec, no warms): "open <alerts|messages|settings>: first frame N ms, complete N ms,
+// PSRAM -K KB, cold|warm". LVGL task. begin: a tap or a pull starts it; warm: it found its list or picture already
+// built (default: warm after its first open since boot); end: settled, opened (the line) or back shut (none).
+enum { NAV_OPEN_ALERTS, NAV_OPEN_MESSAGES, NAV_OPEN_SETTINGS, NAV_OPEN_N };
+void nav_open_log_begin(int which);
+void nav_open_log_warm(int which, bool warm);
+void nav_open_log_end(int which, bool opened);
 bool nav_home_settled(void);   // home's buttons may show: home the active screen, no app or sheet open, showing or moving
 bool nav_tray_open(void);                  // the app drawer is up, even part way (no camera heads-up over it)
 bool nav_panel_open(void);                 // an app, the chat or the Apps page is up                    // home with the tray closed
 // Back to home but leave the chat open if it is (asking from the chat view).
 void nav_close_extras(void);
+const char *nav_app_name(void);   // the open app ("Music", "Settings", "drawer"...), NULL at home: any task
 void nav_close_sheets(void);   // the drawer and the chat down, whatever panel is up stays
 // A short note at the bottom of any screen (white on a grey pill), gone after ~2.5 s.
 void nav_toast(const char *text);
@@ -50,6 +58,13 @@ void nav_chat_listen(void);
 void nav_chat_queue_add(void);    // a recording waits its turn: its bubble at the end of the chat
 void nav_chat_queue_next(void);   // its turn: the next nav_chat_listen uses the oldest waiting bubble
 void nav_chat_partial(const char *text);
+// Talking from home (27 Dec): a press on home stays on home under the glass bar; Messages opens on the
+// first recognized words (or anything of Puffs' to show), your words then fill your bubble a group at a time
+void nav_talk_home_begin(void);           // this turn starts on home (before nav_chat_listen / the call's first words)
+bool nav_talk_home_waiting(void);         // still on home: no words yet
+void nav_talk_home_open(const char *why); // Messages in now (no-op once open or not waiting)
+void nav_talk_home_cancel(void);          // stop waiting (the turn ended, or home was left)
+void nav_talk_home_log(void);             // the turn is over: one battery.log line of timings and counts
 void nav_chat_heard(const char *you);
 void nav_chat_say(const char *sentence, int ms);
 void nav_chat_flush(void);   // every word of the answer so far, now
@@ -93,11 +108,16 @@ void nav_chat_released(void);
 void nav_chat_show(void);
 bool nav_chat_push(void (*under)(int32_t x), void (*done)(void));   // Messages in from the right; false: not now
 bool nav_chat_settled(void);              // Messages fully in and still: safe to build into it
+bool nav_sheet_busy(void);                // any task: a sheet moves or holds its opening picture (a call waits)
 bool nav_chat_ready_for_voice(void);      // Messages is open and quiet: hands-free may listen
 void nav_chat_handsfree(bool armed);      // shows the mic badge while it waits for you
 bool nav_chat_open(void);
-// Messages' gradient bands (PUFFS_PURPLE_*, made at boot and kept): Alerts draws the same ones (watch.c stack_backdrop)
+// Messages' gradient bands (PUFFS_PURPLE_*): Alerts, the drawer and Voice notes draw the same ones. Held only while a
+// view of them shows (27 Dec, chat_bands_logic.h): take them first at an open; a tick frees them once none shows
 ui_backdrop_t *nav_chat_bands(void);
+bool nav_chat_bands_take(void);           // display lock held: true = made (taken now if missing, rescue included)
+void nav_chat_bands_view(lv_obj_t *o);    // display lock held: an object that draws them (one showing keeps them)
+bool nav_chat_bands_ok(void);             // made, or to be had at an open (the last take didn't fall flat)
 bool nav_chat_leaving(void);   // Messages is being pulled or springing down (the call strip hides at once)
 void nav_chat_open_now(void);    // Voice chat (beta): Messages in place at once (under its record screen)
 void nav_chat_open_over(void);          // the same, over an open app: the app closes first
@@ -163,7 +183,6 @@ void nav_test_dump(cJSON *o);   // chat state and the newest rows, for tests (GE
 bool nav_chat_take_timed_out(void);
 bool nav_chat_take_swiped_away(void);  // the chat was swiped away by hand since the last call (read once)
 bool nav_pull_down_on(void);   // the pull down that closes apps has the finger
-void nav_bolt_pop(bool shown);   // USB plugged in: the drawer's charge bolt pops (17 Dec, #4)
 void nav_chat_fail(const char *you, const char *msg);   // a failed ask: the dots become a grey line saying so   // the last close was the 20 s idle close (read once)
 extern bool (*nav_talking_hook)(void);   // set by main: is the pal speaking?
 bool nav_take_swipe_hush(void);          // a swipe up asked to stop it
@@ -177,3 +196,9 @@ bool nav_music_open(void);
 // a vertical swipe on Music, handed to the drawer (up) or the chat (down): 0 start, 1 move, 2 let go
 void nav_music_sheet(int phase, int dy, float v);
 bool nav_drawer_edit_button(void);   // the button while the drawer wiggles: Done; false when it isn't
+// LVGL task: the Pals sheet is moving (its slide up or down, the glide between faces, the pick on its way home), and
+// a few ms after, for the move's last frame: board.c's TE hold paces those refreshes (27 Dec)
+bool nav_pals_moving(void);
+bool nav_messages_up(void);   // Messages is out (any part of it): board.c skips its TE hold (it's for home's face frames)
+bool nav_sheet_covers_home(void);   // Messages or the drawer all the way up: home not seen at all (any task, a read)
+bool nav_fold_settling(void);       // the Tell Puffs fold out of the camera player moving or settling (any task, a read)

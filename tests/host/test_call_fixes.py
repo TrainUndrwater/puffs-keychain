@@ -43,7 +43,7 @@ class TextTick(unittest.TestCase):
         nav = read("nav.c")
         you = body(nav, "static void you_set(const char *text)")
         puffs = body(nav, "static void live_show(void)")
-        self.assertIn("ui_micro_text_shown(text, &was, true);", you)
+        self.assertIn("ui_micro_text_shown(text, &was, true)", you)
         self.assertIn("ui_micro_text_shown(buf, &s_live_sents, true);", puffs)
         self.assertNotIn("sents >", puffs)   # not only at the end of a sentence any more
 
@@ -57,10 +57,10 @@ class TextTick(unittest.TestCase):
         w.argtypes = [ctypes.c_char_p]
         for s, n in ((b"", 0), (b"Hi", 1), (b"Hi there", 2), (b"Hi there ", 2), (b"one\ntwo three", 3)):
             self.assertEqual(w(s), n, s)
-        tick = body(um, "void ui_micro_text_tick(bool chat_text)")
+        tick = body(um, "bool ui_micro_text_tick(bool chat_text)")   # (27 Dec: returns whether it ticked)
         gap = int(re.search(r"#define TEXT_GAP_MS (\d+)", um).group(1))
         self.assertGreaterEqual(gap, 60)                    # never closer than 60-80 ms: fast words can't stack buzzes
-        self.assertIn("s_text_skipped++; return; }   // let go, never queued", tick)
+        self.assertIn("tw_tick_ok(now, at, TEXT_GAP_MS,", tick)   # the gap: let go, never queued (talk_home_logic.c, test_talk_home)
         self.assertIn("cam_quiet_now()", tick)              # 9:30 PM to 7 AM: no ticks
         self.assertIn("haptic_strength() == 0", tick)
         self.assertIn('use_log("live ticks: %u text ticks, %u let go"', read("live_chat.c"))
@@ -81,10 +81,12 @@ class Stop(unittest.TestCase):
         self.assertIn("if (live_busy() && !live_hung()) return;", lc)
         vc = read("voicechat.c")
         act = body(vc, "static void send_act(void)")
-        # Stop with your words unanswered sends them; else it hangs up, before the button goes
-        self.assertLess(act.index('if (live_chat_stop("the stop square")) return;'), act.index("hide(s_send, true);"))
-        self.assertIn("s_hanging = true;", act)
-        self.assertIn("(s_call && !s_hanging && chat)", vc)
+        # the button and the bar go first, then Stop sends what's unanswered (out of sight) or hangs up (27 Dec 7:06 PM)
+        self.assertLess(act.index("voicechat_hang();"), act.index('live_chat_stop("the stop square");'))
+        hang = body(vc, "void voicechat_hang(void)")
+        self.assertIn("s_hanging = true;", hang)
+        self.assertIn("hide(s_send, true);", hang)
+        self.assertIn("(s_call && !s_hanging && (chat || s_call_home))", vc)   # (27 Dec: on home too, till words)
         self.assertIn("s_hanging = false;", body(vc, "void voicechat_live(bool on)"))
 
 

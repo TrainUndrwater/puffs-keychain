@@ -5,9 +5,13 @@
 #include "esp_http_server.h"
 
 void ota_boot_check(void);                       // once at boot: marks a new build good once it's healthy
-void ota_offer(long size, const char *sha256_hex); // mac_status: the bridge holds a new build; fetch it (NULL: none offered)
+void ota_offer(long size, const char *sha256_hex, bool now); // mac_status: the bridge holds a new build; fetch it (NULL: none
+                                                 // offered). now: the owner said push (tools/puffs_ota.py --now)
 void ota_poll(void);                              // mac_status after each check-in: a pending report goes out
 bool ota_settling(void);                          // a new build being checked, or a report waiting: mac_status doesn't hold
 bool ota_pulling(void);                           // a build is coming in over Wi-Fi: main keeps Wi-Fi up
+bool ota_take_close(void);                        // main's loop: an install wants the room the open app holds (resting)
+bool ota_close_any(void);                         // ...an install taken (27 Dec): closed awake too (never in a talk)
+void ota_close_done(bool closed);                 // ...main closed it (nav_close_extras), or not: in use again
 bool ota_restart_wanted(void);                    // main's loop: write battery.log, then esp_restart()
 esp_err_t ota_get_handler(httpd_req_t *req);     // GET /api/ota: what runs now, and its state

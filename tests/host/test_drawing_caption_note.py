@@ -80,7 +80,7 @@ class Source(unittest.TestCase):
         lf = body(read("draw.c"), "static void landed(uint32_t seq, const char *how)")
         self.assertLess(lf.index("if (!atomic_compare_exchange_strong(&s_pending, &e, 0)) return;"), lf.index("live_draw_landed(subj, true);"))
         d = read("draw.c")
-        self.assertLess(d.index("live_draw_landed(said, false);"), d.index("s_pending_ms = now_ms();"))   # the final failure only
+        self.assertLess(d.index("live_draw_landed(said, false);"), d.index("else { reveal_now(seq); r = s_first_r; }"))   # the final failure only
         self.assertGreater(d.index("live_draw_landed(said, false);"), d.index("draw_cut_retry("))
         lv = read("live.c")
         self.assertIn("if (atomic_load(&s_note_due) && !atomic_load(&s_tool_due) && live_rtc_send(s_note_out))", lv)

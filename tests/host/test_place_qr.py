@@ -1,3 +1,4 @@
+import os
 """Directions QR on the place card's full-screen map (owner, 22 Dec 3:42 PM): a 52 px #0A84FF button in the name pill
 opens a QR code of https://maps.apple.com/?daddr=<the place's address>, destination only (never home, never a start
 point); made at tap time in PSRAM with a 2-module quiet zone and whole-pixel modules, about 259 px; the longest address
@@ -30,6 +31,7 @@ int main(int c, char **v) {
 """
 
 
+@unittest.skipUnless(LV.is_dir() or os.environ.get("PUFFS_NEED_LVGL"), "LVGL source not fetched in this checkout (the build checkout has it)")
 class Code(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

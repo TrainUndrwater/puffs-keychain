@@ -65,7 +65,8 @@ class App(unittest.TestCase):
         self.assertIn('&icon_cameras, "Cameras"', n)
         self.assertIn("case TILE_CAMS: cams_open_panel(); break;", n)
         self.assertEqual(n.count("camapp_hidden();"), 2)   # closed to home, or covered by another app
-        self.assertIn('"cameras_app.c" "icon_cameras.c"', (FW / "CMakeLists.txt").read_text())
+        self.assertIn('"cameras_app.c" "icons_z.c"', (FW / "CMakeLists.txt").read_text())   # its icon deflated in icons_z.c (27 Dec)
+        self.assertIn("IZ_CAMERAS", (FW / "icons_z.h").read_text())
 
     def test_pages_and_routes(self):
         a = (FW / "cameras_app.c").read_text()
@@ -183,7 +184,7 @@ class Surfaces(unittest.TestCase):
         self.assertIn("camplay_pack565(s_blk, px + at, n);", play)
         self.assertIn("else if (i == 0 && st == 404) raw = true;", play)
         self.assertIn("s.due = t0 + s.gap;", play)
-        self.assertIn("bigbuf_get(bytes + 16, false)", play)   # 16-byte aligned (bigbuf)
+        self.assertIn("cam_ask(bytes + 16)", play)   # 16-byte aligned (bigbuf, only when it fits)
         self.assertIn("esp_new_jpeg", (FW / "CMakeLists.txt").read_text())
 
     def test_clips_on_the_sd_card(self):
@@ -368,7 +369,7 @@ class StillFirst(unittest.TestCase):
         self.assertIn("else if (s_wait.set && !strcmp(s_wait.id, id))", tick)
 
     def test_still_mode_one_buffer(self):
-        self.assertIn("size == CAMPLAY_STILL || one ? NULL : bigbuf_get", self.play)
+        self.assertIn("size == CAMPLAY_STILL || one ? NULL : cam_ask", self.play)
         self.assertIn('"/camera/frame?id=%s&f=still"', self.play)
         self.assertIn("if (still) s.on = false;", self.play)
 
@@ -1013,8 +1014,8 @@ class PlayerModeFreesBehindTheClip(unittest.TestCase):
     def test_one_owner_flag(self):
         pm = self.body(self.cam, "static void player_mode(bool on)")
         self.assertIn("if (on == s_player_mode) return;", pm)
-        for call in ("sprites_release_frames(true);", "home_watch_release(true);", "nav_chat_camera_drop_px();",
-                     "sprites_release_frames(false);", "home_watch_release(false);"):
+        for call in ("arena_lend(SPR_LEND_CAMERA, true);", "home_watch_release(true);", "nav_chat_camera_drop_px();",
+                     "arena_lend(SPR_LEND_CAMERA, false);", "home_watch_release(false);"):
             self.assertIn(call, pm)
         self.assertNotIn("ui_backdrop_free", pm)   # the chat's bands stay (taken at boot on purpose)
 
@@ -1136,7 +1137,10 @@ class OneDecoderOneAtATime(unittest.TestCase):
         sc = body("static bool decode_crop(const uint8_t *in, int len, uint16_t *px, int side, int rows, draw_row_fn put, void *ctx)\n{")
         self.assertLess(sc.index("xSemaphoreTake(s_dec_mu, portMAX_DELAY);"), sc.index("jpeg_dec_parse_header("))
         self.assertLess(sc.rindex("jpeg_dec_close(s_dec)"), sc.rindex("xSemaphoreGive(s_dec_mu);"))
-        rest = c.replace(body("static bool decode_locked(const uint8_t *in, int len, uint16_t *px, int side, int *got_side)\n{"), "").replace(r, "").replace(sc, "")
+        cc = body("static void cam_closed_release(void)")   # the camera closed: the decoder goes under the same lock (28 Dec)
+        self.assertLess(cc.index("xSemaphoreTake(s_dec_mu, 0)"), cc.index("jpeg_dec_close(s_dec)"))
+        self.assertLess(cc.index("jpeg_dec_close(s_dec)"), cc.index("xSemaphoreGive(s_dec_mu);"))
+        rest = c.replace(body("static bool decode_locked(const uint8_t *in, int len, uint16_t *px, int side, int *got_side)\n{"), "").replace(r, "").replace(sc, "").replace(cc, "")
         self.assertNotRegex(rest, r"jpeg_dec_(open|close|process|parse_header)\(")
         self.assertIn("xSemaphoreCreateMutexStatic", c)         # made before any task: never two of them
 
@@ -1206,9 +1210,11 @@ class CameraPlayerDecodesStraightTo464(unittest.TestCase):
 
     def test_no_small_still_when_the_big_one_fits(self):
         s = self.fn(self.watch, "static uint16_t *camera_still(")
-        self.assertIn("CAM_ALERT_PX, 1))", s)            # camplay_reserve's own rule, the floor unchanged
-        self.assertIn("full ? full : heap_caps_aligned_alloc(16, CAM_STILL_PX", s)
-        self.assertLess(s.index("full = bigbuf_get("), s.index("uint8_t *jpg"))
+        p = self.fn(self.watch, "static uint16_t *still_px(")   # its buffer (alert-pic, 27 Dec)
+        self.assertIn("CAM_ALERT_PX, 1))", p)            # camplay_reserve's own rule, the floor unchanged
+        self.assertIn("if (p) { *full = true; return p; }", p)
+        self.assertIn("return heap_caps_aligned_alloc(16, CAM_STILL_PX", p)
+        self.assertLess(s.index("px = still_px("), s.index("jpg = psram_malloc_if_room("))
         self.assertIn("#define CAMPLAY_FLOOR (300 * 1024)", (FW / "cam_alert_logic.h").read_text())
 
     def test_one_owner(self):
@@ -1310,8 +1316,9 @@ class CameraClipsSavedAhead(unittest.TestCase):
     def test_saved_on_arrival(self):
         job = self.fn(self.watch, "static bool camera_job(")
         self.assertIn("if (px) camplay_cache(id);", job)
-        for route in ("case J_CAMERA:", "case J_CAMNEW:"):
-            self.assertIn("camera_job(j.id, buf, WBUF);", self.watch[self.watch.index(route):][:220])
+        self.assertIn("camera_job(j.id, buf, WBUF);", self.watch[self.watch.index("case J_CAMERA:"):][:220])
+        self.assertIn("camnew_job(j.id, buf, WBUF);", self.watch[self.watch.index("case J_CAMNEW:"):][:220])
+        self.assertIn("in = camera_job(id, buf, cap);", self.fn(self.watch, "static void camnew_job("))
         self.assertIn("camera_job(id, buf, cap);", self.fn(self.watch, "static void pending_ask("))
 
     def test_an_opened_video_goes_first(self):

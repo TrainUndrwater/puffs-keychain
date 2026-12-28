@@ -63,7 +63,7 @@ class Font28Test(unittest.TestCase):
     def test_chat_and_weather_unchanged(self):
         self.assertIn("#define CHAT_FONT_BASE  inter_regular_26", self.nav)
         self.assertNotIn("inter_regular_28", (MAIN / "weather_card.c").read_text())
-        self.assertIn('s_sb_pct = label(s_sb, &inter_regular_26', self.nav)   # battery %: as is (item 4)
+        self.assertNotIn('s_sb_pct', self.nav)   # the hidden battery row: gone (28 Dec)
 
 
 if __name__ == "__main__":

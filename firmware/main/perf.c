@@ -1,4 +1,5 @@
 #include "perf.h"
+#include "music.h"
 #include "perf_logic.h"
 #include "use_log.h"
 #include "screen_pass.h"

@@ -171,7 +171,7 @@ class OneTapOneBuzz(unittest.TestCase):
         self.assertIn("!ui_micro_tap_quiet()) haptic_play_named(\"thinking\");", s)
         u = (FW / "ui_micro.c").read_text()
         self.assertIn("bool ui_micro_tap_quiet(void) { return haptic_quiet_after_tap(esp_timer_get_time(), s_tap_at); }", u)
-        self.assertIn("if (haptic_strength() == 0 || haptic_busy() || ui_micro_tap_quiet() || cam_quiet_now()) { s_text_skipped++; return; }", u)
+        self.assertIn("tw_tick_ok(now, at, TEXT_GAP_MS, cam_quiet_now(), haptic_strength() == 0, finger, haptic_busy() || ui_micro_tap_quiet())", u)
 
 
 class ClickBuzzPresence(unittest.TestCase):

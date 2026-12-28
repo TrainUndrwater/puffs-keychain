@@ -16,3 +16,10 @@ void hm_render(uint16_t *rgb, uint8_t *a, const uint16_t *glyph_rgb, const uint8
 // Shown on a resting home only: home in front (no panel, sheet or Messages), not listening, not the
 // doze / ZZZ rest screen, not covered (the Watching list over home).
 bool hm_shown(bool on_home, bool listening, int rest_stage, bool covered);
+
+// The talking bar from home (27 Dec: a call from home keeps home, the face playing, the bar over it): the buttons go
+// while the bar is on screen (bar_moving: voicechat's phase), and while a call from home or the "talkbar"/"talkdemo"
+// bar waits for it (strip_on: the Voice strip look). Counted as listening in hm_shown.
+bool hm_bar_up(bool bar_moving, bool strip_on, bool call_home, bool demo);
+// A tap on the Sonos button acts only with no bar up (a press that began before the bar keeps no Sonos for later).
+bool hm_music_tap_acts(bool bar_up);

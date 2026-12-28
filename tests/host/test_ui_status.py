@@ -92,9 +92,10 @@ class OneStatusRow(unittest.TestCase):
         M = os.path.join(os.path.dirname(__file__), '..', '..', 'firmware', 'main')
         nav = open(os.path.join(M, 'nav.c')).read()
         u = open(os.path.join(M, 'ui_status.c')).read()
-        build = nav.split('static void build_status_bar(void)')[1].split('\n}\n')[0]
-        self.assertIn('lv_obj_add_flag(s_sb, LV_OBJ_FLAG_HIDDEN);', build)
-        self.assertIn('if (!s_sb || lv_obj_has_flag(s_sb, LV_OBJ_FLAG_HIDDEN)) return;', nav)
+        # the drawer's old status row, hidden since 17 Dec, is gone altogether (28 Dec: never shown)
+        for gone in ('build_status_bar', 'status_bar_tick', 's_sb_time', 's_sb_pct', 'nav_bolt_pop'):
+            self.assertNotIn(gone, nav)
+        self.assertNotIn('nav_bolt_pop', open(os.path.join(M, 'main.c')).read())
         self.assertIn('if (m != s_d_min) {   // once a minute', u)
         self.assertIn('now_min() != s_d_min) kick();', u)
         av = open(os.path.join(M, 'avatar.c')).read()
@@ -134,12 +135,12 @@ class ClassicStatusBarUnchanged(unittest.TestCase):
 
     def test_strip_hides_only_in_pill_mode(self):
         self.assertIn("show(s_strip, hold == 0 && !pm);", SRC)
-        self.assertIn("bool on = pm && hold == 0 && s_pill_buf && (n > 0 || b.known || sil || dr)", SRC)
+        self.assertIn("bool on = pm && hold == 0 && s_pill_buf && (n > 0 || b.known || sil || dr || *mu)", SRC)   # music's words (27 Dec)
         self.assertIn("show(s_pill, on);", SRC)
 
     def test_pill_is_made_only_in_pill_mode(self):
         self.assertIn("if (pm && (n != s_d_alerts", SRC)
-        self.assertEqual(SRC.count("pill_bake(n, b, sil, dr)"), 1)
+        self.assertEqual(SRC.count("pill_bake(n, b, sil, dr, mu)"), 1)
 
     def test_alert_count_kicks_only_in_pill_mode(self):
         self.assertIn("if (s_w_alerts != n) { s_w_alerts = n; if (s_w_pillmode) kick(); }", SRC)
@@ -176,7 +177,9 @@ class PillOpensNothing(unittest.TestCase):
     """Owner, 19 Dec 2:29 PM: no tap on the pill; a pull down on home is the way into Alerts."""
 
     def test_display_only(self):
-        self.assertNotIn("lv_indev_add_event_cb", SRC)
+        # the only finger watched is music's tap (27 Dec), never taken: it ends in the music tap, never in Alerts
+        self.assertEqual(len(re.findall(r"lv_indev_add_event_cb\(in, (\w+)", SRC)), 2)
+        self.assertEqual(set(re.findall(r"lv_indev_add_event_cb\(in, (\w+)", SRC)), {"music_touch"})
         self.assertNotIn("s_open_alerts()", SRC)
         self.assertNotIn("open();", SRC)
         nav = (FW / "nav.c").read_text()

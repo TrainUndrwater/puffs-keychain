@@ -12,7 +12,7 @@ import puffs_sign  # noqa: E402  (signed requests to the keychain)
 
 ap = argparse.ArgumentParser()
 ap.add_argument("out", nargs="?")
-ap.add_argument("--host", default="10.0.4.191")
+ap.add_argument("--host", default="puffs.local")
 ap.add_argument("--round", action="store_true", help="black outside the round glass")
 ap.add_argument("--via-bridge", action="store_true", help="ask through the bridge: Puffs sends it at its next check-in")
 ap.add_argument("--screen", default="", help="with --via-bridge: wake Puffs and open this screen first (home, pals, gallery, "

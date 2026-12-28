@@ -10,9 +10,11 @@
 //  - cache: each card is drawn once into an ARGB8888 picture (lv_snapshot); a drag only moves
 //    those pictures and resizes the plain rounded boxes peeking behind (no text on them)
 #include "esp_attr.h"   // EXT_RAM_BSS_ATTR
+#include "montserrat_cut.h"
 #include "home_watch.h"
 #include "voicechat.h"
 #include "use_log.h"   // the same numbers to battery.log (no serial)
+#include "ui_meas.h"   // the tear meter's stack line (27 Dec)
 #include "home_watch_logic.h"
 #include "avatar.h"
 #include "nav.h"
@@ -392,7 +394,7 @@ static lv_draw_buf_t *card_picture(const hw_card_t *c)
         cloud_icon(tile);
     } else {
         lv_obj_t *n = lv_label_create(tile);
-        lv_obj_set_style_text_font(n, &lv_font_montserrat_36, 0);
+        lv_obj_set_style_text_font(n, &montserrat_36_cut, 0);
         lv_obj_set_style_text_color(n, lv_color_hex(0xFFFFFF), 0);
         lv_label_set_text(n, c->kind == HW_CARD_MUSIC ? LV_SYMBOL_AUDIO : LV_SYMBOL_BELL);
         lv_obj_center(n);
@@ -585,11 +587,13 @@ static void meas_begin(void)
     s_meas_t0 = esp_timer_get_time();
     s_meas_frames = s_meas_max = 0;
     s_meas_render = 0;
+    ui_meas_begin("watch stack");   // the drag or flip, to meas_end (tear meter, 27 Dec)
 }
 static void meas_end(const char *what)
 {
     if (!s_meas) return;
     s_meas = false;
+    ui_meas_end_as("watch stack", what, NULL);
     int ms = (int)((esp_timer_get_time() - s_meas_t0) / 1000);
     if (ms < 60) return;
     ESP_LOGI(TAG, "stack %s: %d frames in %d ms (%.1f fps), render avg %d ms, max %d ms", what, s_meas_frames, ms,
@@ -856,7 +860,7 @@ void home_watch_release(bool on)
         return;
     }
     s_released = false;
-    if (s_on) { layout(0, 0); premake_soon(); }
+    if (s_on && s_face) { layout(0, 0); premake_soon(); }
 }
 
 void home_watch_set(bool watch)
@@ -880,12 +884,15 @@ void home_watch_set(bool watch)
     // Watch: the next tick makes the backdrop and shows the face
 }
 
+static void face_build(void);   // (below: Watch home only)
 void home_watch_tick(bool pal_busy)
 {
-    if (!s_face) return;
+    if (!s_face && !s_on) return;   // Pals home, Watch never picked: nothing made, nothing to do
     static int64_t next_s;
     int64_t now = now_ms();
     bsp_display_lock(-1);
+    face_build();   // Watch just picked: made now (once)
+    if (!s_face) { bsp_display_unlock(); return; }
     if (s_on) {
         backdrop_take();
         if (now >= next_s) {   // once a second: the pal, the cards
@@ -920,13 +927,14 @@ void home_watch_tick(bool pal_busy)
     bsp_display_unlock();
 }
 
-void home_watch_init(void)
+// 28 Dec: the face's objects (backdrop, clock, date, stack, 3 boxes, 2 pictures; 2 timers; 3 display hooks) are made
+// only once Watch is the home choice: at boot if it's saved so, else at the first tick after it's picked
+static lv_obj_t *s_home_scr;   // home (the active screen at boot), where the face goes
+static void face_build(void)   // display lock held
 {
-    nvs_handle_t n;
-    uint8_t v = 0;
-    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "home_layout", &v); nvs_close(n); }
-    s_on = v == 1;
-    lv_obj_t *home = lv_screen_active();
+    if (s_face || !s_home_scr) return;
+    int64_t t0 = esp_timer_get_time();
+    lv_obj_t *home = s_home_scr;
     s_face = mk(home, SCR, SCR, 0, 0x000000, LV_OPA_COVER);   // black until the backdrop is made
     lv_obj_add_flag(s_face, LV_OBJ_FLAG_HIDDEN);
     avatar_put_above_pal(s_face);   // over the pal, under the z's, the status capsule and the talk bubbles
@@ -975,6 +983,17 @@ void home_watch_init(void)
     lv_display_add_event_cb(lv_display_get_default(), meas_render_cb, LV_EVENT_RENDER_START, NULL);
     lv_display_add_event_cb(lv_display_get_default(), meas_render_cb, LV_EVENT_RENDER_READY, NULL);
     lv_display_add_event_cb(lv_display_get_default(), inv_cb, LV_EVENT_INVALIDATE_AREA, NULL);
+    use_log("watch face: built in %d ms", (int)((esp_timer_get_time() - t0) / 1000));
+}
+
+void home_watch_init(void)
+{
+    nvs_handle_t n;
+    uint8_t v = 0;
+    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "home_layout", &v); nvs_close(n); }
+    s_on = v == 1;
+    s_home_scr = lv_screen_active();
+    if (s_on) face_build();   // Pals home: nothing made until Watch is picked
     ESP_LOGI(TAG, "home screen: %s", s_on ? "Watch" : "Pals");
 }
 

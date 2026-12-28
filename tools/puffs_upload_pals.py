@@ -2,19 +2,23 @@
 """
 Send pal animations to the keychain over Wi-Fi (no need to take the card out).
 
-    python3 tools/puffs_upload_pals.py --host 10.0.4.191
-    python3 tools/puffs_upload_pals.py --host 10.0.4.191 --src ~/Puffs/sd-staging-v3 tansy
+    python3 tools/puffs_upload_pals.py --host 192.168.1.50
+    python3 tools/puffs_upload_pals.py --host 192.168.1.50 --src ~/Puffs/sd-staging-v3 tansy
 
 Each pal's files go into puffs/sprites/<pal>.new on the keychain's card; when
 all of them arrived it swaps the folder in. The old set is kept beside it as
 <pal>.old-1 (nothing is deleted). Reads the token from
 ~/.config/puffs/config.json and never prints it.
+
+While the owner uses Puffs (a touch in the last 3 min) it answers 409 "in use"; this waits, asking every 30 s for
+up to 60 min, and goes on at the file it was on (27 Dec, tools/upload_wait.py). --retire waits the same way.
 """
 import argparse
 import json
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -24,6 +28,7 @@ from puffs_host import keychain_base
 import sys as _sys
 _sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
 import puffs_sign  # noqa: E402  (signed requests to the keychain)
+from upload_wait import send, StillInUse  # noqa: E402  (27 Dec: waits while the owner uses Puffs)
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--host", help="the keychain's IP address (default: puffs.local, then its last known address)")
@@ -68,22 +73,16 @@ if args.retire:   # owner, 23 Dec 9:09 AM: hide reindeer v1/v2 from the switcher
     for pal in args.pals:
         if not re.fullmatch(r"[a-z0-9_-]+", pal):
             sys.exit(f"{pal}: not a pal folder name")
-        for attempt in (1, 2):   # once more after a pause: a busy keychain (an update arriving) can miss one
-            try:
-                call("POST", "/api/sprites-retire?name=" + pal, b"", timeout=30)
-                print(f"{pal}: hidden from Faces (kept on the card in puffs/sprites-retired/)")
-            except urllib.error.HTTPError as e:
-                if e.code == 404:
-                    print(f"{pal}: not on the card (already hidden, or never uploaded)")
-                else:
-                    print(f"{pal}: not hidden ({e.code} {e.read().decode(errors='replace')[:60]})")
-            except (OSError, TimeoutError) as e:
-                if attempt == 1:
-                    print(f"{pal}: Puffs didn't answer ({type(e).__name__}); trying again in 20 s")
-                    time.sleep(20)
-                    continue
-                print(f"{pal}: Puffs didn't answer twice. Is it awake, on Wi-Fi, not mid-update? Run this again in a minute")
-            break
+        try:   # 27 Dec: refused while the owner uses Puffs (409 "in use"): waits, as an upload does
+            send(lambda: call("POST", "/api/sprites-retire?name=" + pal, b"", timeout=30), pal)
+            print(f"{pal}: hidden from Faces (kept on the card in puffs/sprites-retired/)")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                print(f"{pal}: not on the card (already hidden, or never uploaded)")
+            else:
+                print(f"{pal}: not hidden ({e.code} {getattr(e, 'body', '')})")
+        except StillInUse as e:
+            print(f"{e}. Run this again later")
     sys.exit(0)
 
 total_b, t_all = 0, time.time()
@@ -96,19 +95,15 @@ for pal in pals:
     print(f"{pal}: {len(files)} files, {size / 1e6:.1f} MB")
     for f in files:
         t = time.time()
-        for attempt in range(3):
-            try:
-                call("PUT", f"/api/sprites/{pal}/{f.name}", f.read_bytes())
-                break
-            except Exception as e:
-                if attempt == 2:
-                    sys.exit(f"  {f.name}: failed ({e}). The old files are untouched; run this again.")
-                print(f"  {f.name}: retrying ({e})")
-                time.sleep(3)
+        data = f.read_bytes()
+        try:   # in use, or the connection dropped: wait, then this file again (the ones before it are on the card)
+            send(lambda: call("PUT", f"/api/sprites/{pal}/{f.name}", data), f.name)
+        except (urllib.error.HTTPError, StillInUse) as e:
+            sys.exit(f"  {f.name}: failed ({e}). The old files are untouched; run this again.")
         dt = time.time() - t
         total_b += f.stat().st_size
         print(f"  {f.name}: {f.stat().st_size / 1e6:.1f} MB in {dt:.0f} s ({f.stat().st_size / dt / 1024:.0f} KB/s)")
-    call("POST", f"/api/sprites/{pal}/commit", b"")
+    send(lambda: call("POST", f"/api/sprites/{pal}/commit", b""), pal + " commit")
     print(f"{pal}: in place")
 dt = time.time() - t_all
 print(f"Done: {total_b / 1e6:.0f} MB in {dt / 60:.1f} min ({total_b / dt / 1024:.0f} KB/s)")

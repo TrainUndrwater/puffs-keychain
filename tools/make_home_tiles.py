@@ -5,14 +5,15 @@ the microphone and music icons").
 
 The tiles are the drawer icons' own (tools/drawer-icons/, the watchOS round style: a top-to-bottom
 gradient, the glass rim with its brighter top edge, the slight inner bevel), with the drawer glyph
-taken off and a mic or a note put on in its place, white with a soft shadow as the drawer glyphs are:
-  Sonos the dark Music tile with a note (the mic is frosted glass since 3:30 PM: ui_frost.c)
+taken off and a note put on in its place, white with a soft shadow as the drawer glyphs are. Since 27 Dec both
+home buttons are clear glass (ui_frost.c, glyphs from make_vc_icons.py): only the Sonos tile while it plays is
+made here, the conic gradient chosen on 22 Dec.
 The glyph comes off by rebuilding each row's inside from its own gradient (the tiles are flat across
 a row: only the rim changes along it); the rim and the edge's alpha are the drawer icon's pixels.
 Glyphs: Material Symbols mic.svg and the note drawn for home (tools/material-symbols, pinned), through
 make_vc_icons.py's rasterizer.
 
-Drawn at 400 px, area-filtered to HOME_BTN_D (62) and written as RGB565A8 (4 x 4 dither, as the
+Drawn at 400 px, area-filtered to HOME_BTN_D (84) and written as RGB565A8 (4 x 4 dither, as the
 drawer icons) to firmware/main/home_tiles.c. The keychain draws them 1:1: baked once, no per-frame work.
 
 Run: companion/.venv-voice/bin/python tools/make_home_tiles.py [--preview DIR]   (numpy)"""
@@ -29,11 +30,10 @@ sys.path.insert(0, str(ROOT / "tools"))
 import make_drawer_icons as di   # noqa: E402  (read_png, the dither)
 import make_vc_icons as vi       # noqa: E402  (the SVG rasterizer, the pinned glyphs)
 
-D = 62                                   # home_mic.h HOME_BTN_D (58 until 19 Dec 3:57 PM)
+D = 84                                   # home_mic.h HOME_BTN_D (62 until 27 Dec, 58 until 19 Dec)
 N = 400                                  # the drawer sources' size
 OUT = ROOT / "firmware" / "main" / "home_tiles.c"
 TILES = [   # C name, drawer tile, glyph svg, what it is
-    ("home_tile_sonos", "music.png", "music_note.svg", "Sonos: the Music tile with a note"),
     ("home_tile_sonos_on", "music.png", "music_note.svg", "Sonos playing: the conic gradient tile, the same note"),
 ]
 # While Sonos plays (owner, 22 Dec 3:42 PM): a conic gradient from 225 degrees (0 at the top, clockwise, as CSS),

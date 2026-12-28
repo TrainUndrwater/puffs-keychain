@@ -191,6 +191,14 @@ size_t live_early(live_early_t *e, const int16_t *x, size_t n, bool up, int16_t 
     return k;
 }
 
+bool live_early_big_ok(size_t psram_free, size_t psram_largest)
+{
+    size_t b = LIVE_EARLY_BIG_CAP * sizeof(int16_t);
+    return psram_largest >= b + 64 * 1024 && psram_free >= b + LIVE_EARLY_BIG_SPARE;
+}
+
+bool live_early_drained(const live_early_t *e, bool up) { return up && e->n == 0; }
+
 void live_hush_start(live_hush_t *h, int64_t now) { *h = (live_hush_t){ .on = true, .loud_at = now }; }
 
 bool live_hush_drop(live_hush_t *h, bool loud, int64_t now)
@@ -225,6 +233,7 @@ bool live_stop_sends(bool speaking, bool sending, unsigned utt, unsigned you_tur
     return !speaking && !sending && (utt > puffs_turns || you_turns > puffs_turns);
 }
 bool live_stop_waits(bool sending, bool looking) { return !sending && looking; }
+bool live_stop_once(bool sending, bool finishing) { return sending && finishing; }
 bool live_send_over(long long since_first_stop_ms) { return since_first_stop_ms >= LIVE_SEND_LOOK_MS; }
 // started: Puffs has spoken since Stop ("no answer 10 s after Stop" hung up mid-answer)
 bool live_send_done(long long since_ms, unsigned puffs_at_stop, unsigned puffs_now, bool speaking, long long quiet_ms, bool started)

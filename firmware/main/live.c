@@ -26,6 +26,10 @@
 #include "live_kit.h"
 #include "live_kit_logic.h"
 #include "live_logic.h"
+#include "live_gate_logic.h"
+#include "nav.h"
+#include "sprites.h"
+#include "mem_rescue.h"
 #include "house_notes.h"
 #include "live_rtc.h"
 #include "live_tools.h"
@@ -35,6 +39,9 @@
 #include "sync.h"
 #include "talk.h"
 #include "use_log.h"
+#include "watch.h"
+#include "mem_note.h"
+#include "psram_top.h"   // the kept buffers from PSRAM's top (27 Dec creep)
 #include "vnotes_app.h"
 #include "iram_trip.h"
 
@@ -51,6 +58,8 @@ static atomic_bool s_busy, s_stop, s_up, s_down, s_spk_run, s_spk_gone, s_mic_ru
 static atomic_int s_stop_at, s_silent_ms;   // ms into the call of a hang-up; from it to the speaker quiet
 static live_ring_t s_ring;
 static live_early_t s_early;           // what you said before the call was up
+static _Atomic(int16_t *) s_early_big;  // its 8 s buffer while connecting (live_early_big_ok), freed once drained
+static unsigned s_early_kb;             // the buffer this call had (KB), for the log
 static EXT_RAM_BSS_ATTR char s_about[24];   // the camera video this call is about, or ""
 static live_hush_t s_hush;
 static atomic_bool s_hush_want, s_flush;
@@ -77,6 +86,7 @@ static unsigned s_you_turns, s_puffs_turns, s_piece_drop;
 // the call's times for the log, ms after the press (0: never got there)
 static EXT_RAM_BSS_ATTR char s_from[8];
 static int64_t s_t0;
+static atomic_llong s_beat_ms;   // the Mac's last word in this call (0: none; the link watch, live_rx_age_ms)
 static int s_ms_offer, s_ms_mac, s_ms_answer, s_ms_up;
 // the offer step split: press to the call task, the
 // connection's opening, the offer itself; with the CPU's speed and the radio's power save at the press
@@ -114,6 +124,8 @@ static void why(const char *text)      // the first reason is the real one
     portEXIT_CRITICAL(&s_mux);
 }
 
+static void face_back(bool ring_too);   // (call_room, below)
+
 static void words(bool you, const char *t)
 {
     portENTER_CRITICAL(&s_mux);
@@ -144,16 +156,26 @@ static EXT_RAM_BSS_ATTR char s_mem[96];
 static size_t s_ps_low;                // the call's lowest free PSRAM
 static size_t s_blk;                   // the smallest "largest block" seen in this stage
 
+#define CALL_PSRAM_MAP_KB 200   // under this free in a call: one map of who holds PSRAM (26 Dec: 38 KB at 7:04 PM)
+static bool s_ps_mapped;
 static void mem_look(void)
 {
     size_t b = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
     if (b < s_blk) s_blk = b;
+    size_t ps = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    if (!s_ps_mapped && ps < CALL_PSRAM_MAP_KB * 1024) {   // once a call, at the moment it's short
+        s_ps_mapped = true;
+        use_log("live mem: PSRAM short in the call, free %u largest %u KB", (unsigned)(ps / 1024),
+                (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+        mem_map("call low");
+    }
 }
 
 static void mem_begin(void)
 {
     s_mem[0] = 0;
     s_ps_low = SIZE_MAX;
+    s_ps_mapped = false;
     s_blk = SIZE_MAX;
     heap_caps_malloc_extmem_enable(SMALL_IN_CALL);
     heap_caps_monitor_local_minimum_free_size_start();
@@ -203,6 +225,10 @@ static atomic_bool s_mic_shut;           // the call is closing: nothing more go
 // The mic goes quiet, what was kept
 // still goes out (silence after it, so OpenAI's turn detection ends the turn), and the call waits for the answer
 static atomic_bool s_mic_quiet;
+// ...and the speaker goes quiet with it (27 Dec: Stop had to be pressed several times in Messages): Stop
+// looks and sounds like a hang-up at once; only the line stays, out of sight, till the answer (and its note) is in
+static atomic_bool s_spk_mute;
+static atomic_int s_mute_at, s_mute_ms;  // ms into the call of that Stop; from it to the speaker quiet (-1: not yet)
 static atomic_int s_unsent_ms;           // kept, not yet sent, when Stop came
 static char s_stop_who[24];              // what hung up (for the log)
 // your utterance as the mic hears it (live_wave_step): voiced ms, quiet ms since, and which one (never while Puffs is heard)
@@ -230,8 +256,14 @@ static void on_mic(const int16_t *x, size_t n)   // the capture task, from the p
     static EXT_RAM_BSS_ATTR int16_t hush[1024];   // (zeros: what goes out once Stop has quieted the mic)
     if (n > 1024 || atomic_load(&s_mic_shut)) return;
     bool q = atomic_load(&s_mic_quiet);
-    size_t k = live_early(&s_early, q ? hush : x, n, atomic_load(&s_mic_run), out);
+    bool up = atomic_load(&s_mic_run);
+    size_t k = live_early(&s_early, q ? hush : x, n, up, out);
     if (k) live_rtc_mic(out, k);
+    if (s_early.buf && live_early_drained(&s_early, up)) {   // all of it went out: the 8 s buffer goes back now
+        int16_t *big = atomic_exchange(&s_early_big, NULL);
+        if (big && s_early.buf == big) { s_early.buf = NULL; heap_caps_free(big); }
+        else if (big) atomic_store(&s_early_big, big);   // (not this call's buffer: left for the live task)
+    }
     utt_feed(!q && s_early.quiet == 0, (int)(n / 16));   // (live_early: quiet 0 = this piece was voiced)
     if (!q && s_hush.on && !s_early.quiet) s_hush.voice += n;   // you're speaking
 }
@@ -243,6 +275,16 @@ static void speaker_task(void *arg)
     while (atomic_load(&s_spk_run) && !atomic_load(&s_stop)) {
         int64_t t = esp_timer_get_time();
         if (atomic_exchange(&s_flush, false)) __atomic_store_n(&s_ring.r, __atomic_load_n(&s_ring.w, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);   // interrupted: what waited is dropped
+        if (atomic_load(&s_spk_mute)) {   // Stopped, the line kept for the answer: whatever comes is dropped, silence plays
+            __atomic_store_n(&s_ring.r, __atomic_load_n(&s_ring.w, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
+            atomic_store(&s_again_n, 0);
+            if (atomic_load(&s_mute_ms) < 0) atomic_store(&s_mute_ms, (int)(now_ms() - s_t0) - atomic_load(&s_mute_at));
+            memset(out, 0, sizeof(out));
+            s_spk_db = -90;
+            audio_play(out, FRAME);
+            if (esp_timer_get_time() - t < 1000) vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
         int an = atomic_load(&s_again_n);
         if (an && __atomic_load_n(&s_ring.w, __ATOMIC_ACQUIRE) != __atomic_load_n(&s_ring.r, __ATOMIC_ACQUIRE)) {
             atomic_store(&s_again_n, 0);   // GPT speaks: its words, not the line
@@ -696,6 +738,8 @@ static void run_call(char *sdp)
 {
     static const live_rtc_events_t ev = { .sound = on_sound, .up = on_up, .down = on_down, .event = on_event };
     int64_t began = now_ms();
+    // weak at the press: a quick move to a better access point first (the mic is already kept, sync_before_call)
+    if (!sync_before_call()) { why(LIVE_WIFI_DROPPED); return; }
     if (!sync_connected()) { why("Not on Wi-Fi. Try again in a moment."); return; }
     s_ms_task = (int)(now_ms() - s_t0);
     s_cpu_mhz = esp_clk_cpu_freq() / 1000000;
@@ -781,12 +825,14 @@ static void run_call(char *sdp)
         if (k <= 0 && live_carry_on(s_ms_answer > 0, atomic_load(&s_stop), atomic_load(&s_down))) { carry = true; break; }
         if (k <= 0) { why("Lost your Mac, so I ended the call."); break; }   // before OpenAI's answer: no call yet
         beat = now_ms();
+        atomic_store(&s_beat_ms, beat);
         if (audio_incognito()) { why("Silent is on, so I ended the call."); break; }   // no sound to talk with, and it costs
         mem_look();
         live_frames_feed(&f, (const uint8_t *)in, k, on_frame, NULL);
         if (atomic_load(&s_down)) { why("The connection to OpenAI dropped."); break; }
         if (!talking && atomic_load(&s_up)) {
             talking = true;
+            face_back(false);   // up: the face moves again (its read-ahead stays let go till the call ends)
             mem_stage("connect");
             s_ms_up = now_ms() - s_t0;
             esp_http_client_set_timeout_ms(c, LIVE_BEAT_LOST_MS);
@@ -820,6 +866,76 @@ done:
     if (!draw_busy()) esp_wifi_set_ps(WIFI_PS_MIN_MODEM);   // a drawing still coming in keeps full speed (it puts it back)
 }
 
+// Room for the call, before its big pieces and the connection (26 Dec 7:37 PM: started from Messages' record screen
+// as Messages opened as one 432 KB picture, PSRAM fell to 8 KB and the call ended at once, "Couldn't get the call
+// ready"). A sheet moving or holding its picture: wait for it (up to LIVE_GATE_SHEET_MS); still short (a sheet or not:
+// Music open and playing left 128 KB): Alerts' picture and the pool's spares go, then the face's read-ahead (the face
+// holds its frame till the call is up), one silent wait, then it fails. need: the biggest piece still to take
+// (live_gate_block; 27 Dec 2:10 PM: after three calls from home with a face playing, largest 54 KB, and the next two
+// failed asking for 128 KB the call already kept). This task, no display lock: nav_sheet_busy is an atomic. The mic
+// is already kept meanwhile (s_early)
+// the call's three big buffers (~176 KB), kept from call to call (live_task; also live_sim's), and freed
+// LIVE_KEEP_GRACE_MS after the last one ends (live_keep_tick), or at once when Faces opens (live_keep_free). Taken from
+// PSRAM's top (psram_top_alloc, 27 Dec 3:34 PM: taken from the big block's bottom, small pieces of the call landed
+// above them, and once they went their room no longer joined the big block)
+static char *sdp_keep;
+static int16_t *ring_keep, *early_keep;
+static _Atomic int64_t s_keep_end;   // when the last call (or callsim) ended; 0: none since they were freed or taken
+static void keep_ended(void) { int64_t e = now_ms(); atomic_store(&s_keep_end, e > 0 ? e : 1); }
+static bool s_face_held;   // this call held the face and has its read-ahead (sprites_call_room)
+static void face_back(bool ring_too)
+{
+    if (!s_face_held) return;
+    sprites_hold(SPRITES_HOLD_CALL, false);   // the face moves again (read straight from the card)
+    if (ring_too) { sprites_call_room(false); s_face_held = false; }   // its ring is made again at its next start
+}
+static bool call_room(size_t need)
+{
+    int64_t t0 = now_ms(), freed_at = 0;
+    bool warm = false, face = false, said = false, sheet = false;
+    for (;;) {
+        live_gate_in_t g = { .stop = atomic_load(&s_stop), .sheet_busy = nav_sheet_busy(), .waited_ms = (int)(now_ms() - t0),
+                             .warm_freed = warm, .face_freed = face, .since_free_ms = warm ? (int)(now_ms() - freed_at) : 0,
+                             .free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                             .largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM), .need_block = need };
+        live_gate_t d = live_gate(&g);
+        if (d == LIVE_GATE_WAIT) {
+            if (!said && g.sheet_busy && !warm) {
+                said = sheet = true;
+                use_log("live mem: a sheet moves or holds its picture, the call waits; free %u largest %u KB",
+                        (unsigned)(g.free / 1024), (unsigned)(g.largest / 1024));
+            }
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+        unsigned ms = (unsigned)g.waited_ms, fk = (unsigned)(g.free / 1024), lk = (unsigned)(g.largest / 1024);
+        if (said || warm) use_log("live mem: waited %u ms for %s; PSRAM free %u largest %u KB (needs %u)", ms,
+                                  sheet ? "the sheet's picture" : "room", fk, lk, (unsigned)(need / 1024));
+        if (d == LIVE_GATE_GO) return true;
+        if (d == LIVE_GATE_STOPPED) { use_log("live mem: hung up while waiting for room (%u ms)", ms); return false; }
+        if (d == LIVE_GATE_FAIL) {
+            use_log("live mem: still short after Alerts' picture and the face's ring went, free %u largest %u KB: no call",
+                    fk, lk);
+            why("Call didn't start. Try again.");
+            return false;
+        }
+        if (d == LIVE_GATE_FREE_FACE) {
+            use_log("live mem: still short, free %u largest %u KB: the face's read-ahead goes (%s), the face holds", fk, lk,
+                    sprites_ra_kept() ? "kept" : "none");
+            s_face_held = true;
+            sprites_hold(SPRITES_HOLD_CALL, true);
+            sprites_call_room(true);
+            face = said = true;
+            freed_at = now_ms();
+            continue;
+        }
+        use_log("live mem: short for the call, free %u largest %u KB: Alerts' picture goes", fk, lk);   // LIVE_GATE_FREE_WARM
+        watch_warm_free();   // (and the pool's spare blocks)
+        warm = said = true;
+        freed_at = now_ms();
+    }
+}
+
 static void live_task(void *arg)
 {
     size_t in0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), ps0 = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
@@ -831,20 +947,26 @@ static void live_task(void *arg)
     atomic_store(&s_ms_sound, 0);
     atomic_store(&s_cut_ins, 0);
     mem_begin();
-    // the call's three big buffers (~176 KB) are taken once and kept: freeing and taking them each call left PSRAM in
-    // pieces (21 Dec 7:05 PM: largest 288 KB after a call, the camera clip had no room to play)
-    static char *sdp_keep;
-    static int16_t *ring_keep, *early_keep;
-    if (!sdp_keep) sdp_keep = heap_caps_malloc(LIVE_SDP_MAX + 1, MALLOC_CAP_SPIRAM);
-    if (!ring_keep) ring_keep = heap_caps_malloc(RING * sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    if (!early_keep) early_keep = heap_caps_malloc(LIVE_EARLY_CAP * sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    char *sdp = sdp_keep;
-    s_ring = (live_ring_t){ .buf = ring_keep, .cap = RING, .lead = LEAD };
+    mem_map("call start");   // PSRAM's pieces before and after each call (sizes only; 27 Dec fragmentation)
+    // the call's three big buffers (~176 KB) are kept from call to call: freeing and taking them each call left PSRAM in
+    // pieces (21 Dec 7:05 PM: largest 288 KB after a call, the camera clip had no room to play). Since 27 Dec they go
+    // back LIVE_KEEP_GRACE_MS after a call (kept for good, they cost Pals and Alerts their room) and are taken again
+    // here largest first
+    // the first words first: the mic is kept from here, through the wait for room below (26 Dec)
+    if (!early_keep) early_keep = psram_top_alloc(LIVE_EARLY_CAP * sizeof(int16_t));
     // no room for it: the call still works, as before, without the first words
-    s_early = (live_early_t){ .buf = early_keep, .cap = LIVE_EARLY_CAP };
+    // 8 s while connecting when PSRAM can spare it (taken only now, let go once sent); else the kept 4 s one
+    int16_t *big = NULL;
+    if (live_early_big_ok(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)))
+        big = heap_caps_malloc(LIVE_EARLY_BIG_CAP * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    atomic_store(&s_early_big, big);
+    s_early = big ? (live_early_t){ .buf = big, .cap = LIVE_EARLY_BIG_CAP } : (live_early_t){ .buf = early_keep, .cap = LIVE_EARLY_CAP };
+    s_early_kb = s_early.buf ? (unsigned)(s_early.cap * sizeof(int16_t) / 1024) : 0;
     atomic_store(&s_mic_run, false);
     atomic_store(&s_mic_shut, false);
     atomic_store(&s_mic_quiet, false);
+    atomic_store(&s_spk_mute, false);
+    atomic_store(&s_mute_ms, -1);
     atomic_store(&s_unsent_ms, -1);
     s_stop_who[0] = 0;
     s_spk_db = -90;
@@ -852,35 +974,52 @@ static void live_task(void *arg)
     atomic_store(&s_loud_at, 0);
     atomic_store(&s_hush_want, false);
     atomic_store(&s_flush, false);
+    audio_live(on_mic);
+    bool room = call_room(live_gate_block(early_keep, ring_keep, sdp_keep, RING * sizeof(int16_t), LIVE_SDP_MAX + 1));
+    if (room) {   // largest first (the first-words buffer above), so the small ones never split a big hole
+        if (!ring_keep) ring_keep = psram_top_alloc(RING * sizeof(int16_t));
+        if (!sdp_keep) sdp_keep = psram_top_alloc(LIVE_SDP_MAX + 1);
+    }
+    char *sdp = sdp_keep;
+    s_ring = (live_ring_t){ .buf = ring_keep, .cap = RING, .lead = LEAD };
     atomic_store(&s_spk_run, true);
     atomic_store(&s_spk_gone, false);
     bool spk = false;
-    if (sdp && s_ring.buf) spk = xTaskCreateWithCaps(speaker_task, "livespk", 4096, NULL, 6, NULL, MALLOC_CAP_SPIRAM) == pdPASS;
+    if (room && sdp && s_ring.buf) spk = xTaskCreateWithCaps(speaker_task, "livespk", 4096, NULL, 6, NULL, MALLOC_CAP_SPIRAM) == pdPASS;
     if (spk) {
-        audio_live(on_mic);
         run_call(sdp);
         audio_live(NULL);
         atomic_store(&s_spk_run, false);
         while (!atomic_load(&s_spk_gone)) vTaskDelay(pdMS_TO_TICKS(5));
         vTaskDelay(pdMS_TO_TICKS(60));   // the canceller goes back on the capture task's next frame
     } else {
-        why("Not enough memory for a call right now.");
+        audio_live(NULL);
+        atomic_store(&s_spk_run, false);
+        vTaskDelay(pdMS_TO_TICKS(60));   // (as above)
+        if (room) why("Not enough memory for a call right now.");   // (hung up while waiting: no reason, "hung up")
     }
+    face_back(true);      // a face held for the call: moving again, its read-ahead back
     s_early.buf = NULL;   // (kept: see above)
+    heap_caps_free(atomic_exchange(&s_early_big, NULL));   // never drained (the mic is off by now): back
     unsigned dry = s_ring.dry, lost = s_ring.lost;
     s_ring = (live_ring_t){ 0 };
     mem_end(in0);
+    mem_map("call end");
     // for tools/fps_report.py. No words from the call in here, ever
     use_log("live offer: task %d open %d offer %d ms; cpu %d MHz, power save was %d (0 none, 1 min, 2 max)", s_ms_task,
             s_ms_open, s_ms_offer, s_cpu_mhz, s_ps_was);
     use_log("live call: from %s, offer %d mac %d answer %d up %d sound %d ms, lasted %d s", s_from, s_ms_offer, s_ms_mac,
             s_ms_answer, s_ms_up, atomic_load(&s_ms_sound), (int)((now_ms() - s_t0) / 1000));
-    use_log("live early: %u ms said while connecting, %u ms lost", (unsigned)(s_early.most / 16), (unsigned)(s_early.lost / 16));
+    use_log("live early: %u ms said while connecting, %u ms lost, buffer %u KB", (unsigned)(s_early.most / 16),
+            (unsigned)(s_early.lost / 16), s_early_kb);
     if (s_level.frames)                // (peaks are rounded off, so nothing clips)
         use_log("live level: came at %.0f dBFS, gain %+.1f dB, %.1f%% rounded", live_level_db(&s_level), 20 * log10f(s_level.gain),
                 s_level.samples ? 100.0f * s_level.rounded / s_level.samples : 0.0f);
     use_log("live end: gaps %u, lost %u ms, cut-ins %d, %s", dry, lost / 16, atomic_load(&s_cut_ins), s_why[0] ? s_why : "hung up");
-    if (atomic_load(&s_stop_at) > 0)   // a hang-up: from the tap to the speaker quiet, and to the line closed
+    if (atomic_load(&s_spk_mute))      // Stop with words unanswered: quiet at once, the line closed once the answer was in
+        use_log("live stop: tap to quiet %d ms, line closed %d ms after, in the background", atomic_load(&s_mute_ms),
+                (int)(now_ms() - s_t0) - atomic_load(&s_mute_at));
+    else if (atomic_load(&s_stop_at) > 0)   // a hang-up: from the tap to the speaker quiet, and to the line closed
         use_log("live stop: tap to silence %d ms, tap to closed %d ms (%s)", atomic_load(&s_silent_ms),
                 (int)(now_ms() - s_t0) - atomic_load(&s_stop_at), s_stop_who[0] ? s_stop_who : "?");
     ESP_LOGI(TAG, "ended (%s); internal %+d, PSRAM %+d bytes against before", s_why[0] ? s_why : "hung up",
@@ -888,6 +1027,7 @@ static void live_task(void *arg)
     if (!atomic_load(&s_solo) && s_ms_mac) live_kit_nudge();   // after a call through the Mac: its kit, fresh
     house_notes_call_end();
     atomic_store(&s_state, LIVE_ENDED);
+    keep_ended();   // the kept buffers: LIVE_KEEP_GRACE_MS for a redial, then back
     atomic_store(&s_busy, false);
     vTaskDeleteWithCaps(NULL);
 }
@@ -895,6 +1035,10 @@ static void live_task(void *arg)
 bool live_start(const char *voice, const char *from, const char *about)
 {
     if (audio_incognito() || talk_busy() || atomic_exchange(&s_busy, true)) return false;   // a question has the mics
+    atomic_store(&s_keep_end, 0);   // a redial in the grace: the kept buffers are this call's
+    mem_rescue_give();   // PSRAM's last-resort block too, for the call's length (taken again after it)
+    watch_warm_free();   // Alerts' made-ahead picture (434 KB) and the pool's spare blocks: no pull in a call (26 Dec
+                         // 7:04 PM: PSRAM down to 38 KB free in a call). Not made again till the call ends (warm_busy)
     const char *v = voice && (!strcmp(voice, "gleam") || !strcmp(voice, "meridian")) ? voice : "marin";
     strlcpy(s_voice, v, sizeof(s_voice));
     strlcpy(s_from, from, sizeof(s_from));
@@ -921,6 +1065,7 @@ bool live_start(const char *voice, const char *from, const char *about)
     atomic_store(&s_silent_ms, 0);
     atomic_store(&s_up, false);
     atomic_store(&s_down, false);
+    atomic_store(&s_beat_ms, 0);
     atomic_store(&s_solo, false);
     atomic_store(&s_carry, false);
     atomic_store(&s_closed, false);
@@ -952,10 +1097,16 @@ bool live_finish(void)
     if (!atomic_load(&s_busy) || atomic_load(&s_stop) || atomic_load(&s_mic_quiet)) return false;
     atomic_store(&s_unsent_ms, (int)(s_early.n / 16));   // (16 samples a ms)
     atomic_store(&s_mic_quiet, true);
+    atomic_store(&s_mute_at, (int)(now_ms() - s_t0));
+    atomic_store(&s_mute_ms, -1);
+    atomic_store(&s_loud_at, 0);         // not speaking from here: nothing of it is heard
+    atomic_store(&s_spk_mute, true);
+    atomic_store(&s_flush, true);
     return true;
 }
 bool live_finishing(void) { return atomic_load(&s_mic_quiet); }
 int live_unsent_ms(void) { return atomic_load(&s_unsent_ms); }
+int live_kept_ms(void) { return atomic_load(&s_busy) ? (int)(s_early.n / 16) : 0; }   // kept, not yet sent, now
 void live_stop(void)
 {
     if (atomic_load(&s_busy) && !atomic_load(&s_stop)) atomic_store(&s_stop_at, (int)(now_ms() - s_t0));
@@ -966,9 +1117,98 @@ void live_stop(void)
 bool live_hung(void) { return atomic_load(&s_stop) && atomic_load(&s_spk_gone); }
 live_state_t live_state(void) { return atomic_load(&s_state); }
 bool live_busy(void) { return atomic_load(&s_busy); }
+// The kept buffers back (27 Dec: kept after every call and callsim, ~176 KB of PSRAM for good; an install, or the face
+// coming back short of room, wants them): only between calls (s_busy claimed here so no call starts meanwhile); the
+// next call takes them again
+bool live_keep_free(void)
+{
+    if (atomic_exchange(&s_busy, true)) return false;
+    atomic_store(&s_keep_end, 0);
+    bool any = sdp_keep || ring_keep || early_keep;
+    heap_caps_free(sdp_keep);
+    heap_caps_free(ring_keep);
+    heap_caps_free(early_keep);
+    sdp_keep = NULL;
+    ring_keep = early_keep = NULL;
+    atomic_store(&s_busy, false);
+    return any;
+}
+// The grace over (mem_rescue's task, every 2 s): the kept buffers back, logged with what PSRAM has then
+void live_keep_tick(void)
+{
+    if (!live_keep_due(atomic_load(&s_keep_end), now_ms())) return;
+    if (live_keep_free())
+        use_log("live keep: the call's buffers back after %d s; PSRAM free %u largest %u KB", LIVE_KEEP_GRACE_MS / 1000,
+                (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+}
+
+// "callsim" (27 Dec): a call's memory with no mic, no network and no sound, for a silent soak with a face, the bar,
+// Music or Sheets up. In a real call's order: Alerts' picture and the last-resort block go, the first-words buffer,
+// the gate (holding the face and freeing its read-ahead if short, as a call), the SDP and speaker buffers, then the
+// connection's pieces (TLS 2 x 17 KB, WebRTC 32 KB, LIVE_SIM_SMALL_N x 8 KB: a call's low is ~300 KB under its
+// start; 8 KB internal: a call's ~20 KB dip, halved) held LIVE_SIM_HOLD_MS, freed every other one first (as a
+// call's pieces come back out of order), then the rest. Logged: the gate, PSRAM before/low/after, the map
+#define LIVE_SIM_SMALL_N 26
+#define LIVE_SIM_HOLD_MS 3000
+static void sim_task(void *arg)
+{
+    (void)arg;
+    static unsigned round;
+    round++;
+    size_t f0 = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), l0 = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    mem_map("callsim start");
+    if (!early_keep) early_keep = psram_top_alloc(LIVE_EARLY_CAP * sizeof(int16_t));
+    bool room = call_room(live_gate_block(early_keep, ring_keep, sdp_keep, RING * sizeof(int16_t), LIVE_SDP_MAX + 1));
+    size_t low = SIZE_MAX;
+    unsigned got = 0;
+    if (room) {   // largest first, as live_task (no mic here: the first-words buffer is taken again if it found no room)
+        if (!early_keep) early_keep = psram_top_alloc(LIVE_EARLY_CAP * sizeof(int16_t));
+        if (!ring_keep) ring_keep = psram_top_alloc(RING * sizeof(int16_t));
+        if (!sdp_keep) sdp_keep = psram_top_alloc(LIVE_SDP_MAX + 1);
+        enum { N = 3 + LIVE_SIM_SMALL_N };
+        void *p[N + 1] = { 0 };
+        p[0] = heap_caps_malloc(17 * 1024, MALLOC_CAP_SPIRAM);
+        p[1] = heap_caps_malloc(17 * 1024, MALLOC_CAP_SPIRAM);
+        p[2] = heap_caps_malloc(32 * 1024, MALLOC_CAP_SPIRAM);
+        for (int i = 3; i < N; i++) { p[i] = heap_caps_malloc(8 * 1024, MALLOC_CAP_SPIRAM); vTaskDelay(pdMS_TO_TICKS(10)); }
+        p[N] = heap_caps_malloc(8 * 1024, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        for (int i = 0; i <= N; i++) got += p[i] != NULL;
+        face_back(false);   // "up": the face moves again
+        for (int t = 0; t < LIVE_SIM_HOLD_MS && !atomic_load(&s_stop); t += 100) {
+            size_t f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+            if (f < low) low = f;
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+        for (int i = 0; i <= N; i += 2) { heap_caps_free(p[i]); p[i] = NULL; }
+        vTaskDelay(pdMS_TO_TICKS(200));
+        for (int i = 1; i <= N; i += 2) heap_caps_free(p[i]);
+    }
+    face_back(true);
+    use_log("callsim %u: %s, %u pieces; PSRAM before %u/%u low %u after %u/%u KB", round, room ? "went" : "short: no call",
+            got, (unsigned)(f0 / 1024), (unsigned)(l0 / 1024), low == SIZE_MAX ? 0 : (unsigned)(low / 1024),
+            (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+            (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    mem_map("callsim end");
+    keep_ended();
+    atomic_store(&s_busy, false);
+    vTaskDeleteWithCaps(NULL);
+}
+bool live_sim_start(void)
+{
+    if (audio_incognito() || talk_busy() || atomic_exchange(&s_busy, true)) return false;
+    atomic_store(&s_keep_end, 0);
+    atomic_store(&s_stop, false);
+    mem_rescue_give();
+    watch_warm_free();
+    if (xTaskCreateWithCaps(sim_task, "callsim", 4096, NULL, 5, NULL, MALLOC_CAP_SPIRAM) == pdPASS) return true;
+    atomic_store(&s_busy, false);
+    return false;
+}
 bool live_again_play(const int16_t *pcm, int n, const char *words)
 {
-    if (!atomic_load(&s_busy) || atomic_load(&s_stop) || !atomic_load(&s_spk_run) || n <= 0 || atomic_load(&s_again_n)) return false;
+    if (!atomic_load(&s_busy) || atomic_load(&s_stop) || atomic_load(&s_spk_mute) || !atomic_load(&s_spk_run) || n <= 0 ||
+        atomic_load(&s_again_n)) return false;
     s_again_pcm = (int16_t *)pcm;
     atomic_store(&s_again_pos, 0);
     atomic_store(&s_again_n, n);        // (last: the speaker reads the rest once it sees this)
@@ -990,6 +1230,18 @@ void live_draw_landed(const char *subject, bool ok)   // draw.c, as its picture 
 }
 bool live_solo(void) { return atomic_load(&s_solo); }
 
+int64_t live_rx_age_ms(void)
+{
+    int64_t last = atomic_load(&s_beat_ms), rtc = live_rtc_rx_ms();
+    if (rtc > last) last = rtc;
+    if (s_t0 > last) last = s_t0;
+    return now_ms() - last;
+}
+void live_link_lost(const char *line)
+{
+    why(line);
+    live_stop_by("the Wi-Fi link");
+}
 void live_why(char *out, size_t n)
 {
     portENTER_CRITICAL(&s_mux);

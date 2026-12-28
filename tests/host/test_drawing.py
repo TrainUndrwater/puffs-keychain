@@ -267,7 +267,7 @@ class Memory(unittest.TestCase):
         self.assertIn("xSemaphoreTake(s_dec_mu, portMAX_DELAY);", f)   # the one decoder, one at a time
         self.assertIn("draw_shrink_row(&sh,", f)
         self.assertIn("cfg.block_enable = true;", f)
-        self.assertIn("static EXT_RAM_BSS_ATTR uint32_t s_shrink_acc[CAM_ALERT_PX * 4];", c)
+        self.assertIn("#define SHRINK_ACC_N (CAM_ALERT_PX * 4)", c)   # (from the heap since 27 Dec: test_mem_batch1)
         d = read("draw.c")
         self.assertIn("camplay_decode_rows(jpg, jn, MEDIA_BUBBLE_IW, MEDIA_BUBBLE_H, put_row, &c)", d)   # row by row into the parts
         self.assertIn("camplay_decode_scaled(jpg, jn, px, side)", d)
@@ -427,7 +427,7 @@ class FrostedStrip(unittest.TestCase):   # owner, 22 Dec 6:50 AM: the waveform o
     def test_strip_is_glass(self):
         src = (pathlib.Path(__file__).resolve().parents[2] / "firmware" / "main" / "voicechat.c").read_text()
         self.assertIn("pic_alloc(&s_strip_pic, VC_BAND_W, VC_BAND_H, true)", src)
-        self.assertIn("lv_obj_set_style_bg_opa(s_cap, VC_CAP_TINT_A, 0);", src)
+        self.assertIn("s_cap = ui_frost_bar(s_ov, VC_CAP_X, VC_CAP_TOP, VC_CAP_W, VC_CAP_H, &ui_frost_clear);", src)   # the clear glass (27 Dec)
         self.assertIn("vc_capsule(px, pic_a(&s_strip_pic)", src)
         self.assertIn("#define VC_STOP      0xFF9F0A", src)
 

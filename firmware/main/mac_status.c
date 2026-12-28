@@ -106,8 +106,9 @@ static void apply(const char *body)
     const cJSON *ota = cJSON_GetObjectItem(root, "ota");
     const cJSON *osz = cJSON_IsObject(ota) ? cJSON_GetObjectItem(ota, "size") : NULL;
     const cJSON *osha = cJSON_IsObject(ota) ? cJSON_GetObjectItem(ota, "sha256") : NULL;
-    if (cJSON_IsNumber(osz) && cJSON_IsString(osha)) ota_offer((long)osz->valuedouble, osha->valuestring);
-    else ota_offer(0, NULL);
+    if (cJSON_IsNumber(osz) && cJSON_IsString(osha))   // "now": the owner said push (puffs_ota.py --now, 27 Dec)
+        ota_offer((long)osz->valuedouble, osha->valuestring, cJSON_IsTrue(cJSON_GetObjectItem(ota, "now")));
+    else ota_offer(0, NULL, false);
     const cJSON *shot = cJSON_GetObjectItem(root, "shot");   // a screenshot asked for on the Mac (tools/puffs_screen.py --via-bridge)
     const cJSON *shot_scr = cJSON_GetObjectItem(root, "shot_screen");
     if (cJSON_IsNumber(shot)) sync_shot_wanted((long)shot->valuedouble, cJSON_IsString(shot_scr) ? shot_scr->valuestring : "");

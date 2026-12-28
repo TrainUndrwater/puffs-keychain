@@ -15,6 +15,9 @@
 #include "cJSON.h"
 #include "storage.h"
 #include "live.h"
+#include "bigbuf.h"     // bigbuf_trim_all: the frame pool's spares, before giving up on the buffers
+#include "psram_top.h"  // the buffers from PSRAM's top (27 Dec)
+#include "lazy_buf_logic.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -34,7 +37,12 @@ static const char *TAG = "sonos";
 #define STATE_MS   12000          // every room's playing / idle line
 #define MAX_HOSTS  16
 
-static char *s_rx, *s_tx, *s_args, *s_meta;        // PSRAM
+// PSRAM, one block (rx, tx, args, meta). 27 Dec: no longer held from the first Wi-Fi all day; taken at the first
+// request (bufs) and let go after SD_BUFS_IDLE_MS unused (sd_bufs_idle, the worker's every pass). No room: the Mac's way
+static char *s_rx, *s_tx, *s_args, *s_meta;
+#define SD_BUFS_BYTES   (RX_CAP + 2 * TX_CAP + META_CAP)
+#define SD_BUFS_IDLE_MS 10000   // Music's polls (every 3 s) keep them; home's 15 s look takes them again
+static uint32_t s_bufs_used;
 static sp_zone_t s_z[SP_MAX_ZONES];
 static int s_nz;
 static int64_t s_topo_at, s_state_at;
@@ -53,6 +61,32 @@ static int s_apple_sn = -1;                         // Apple Music's account num
 static char s_http_ip[16];
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
+
+static size_t lz_largest(void *c) { (void)c; return heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM); }
+static void *lz_alloc(void *c, size_t n) { (void)c; return psram_top_alloc(n); }
+static void lz_trim(void *c) { (void)c; bigbuf_trim_all(); }
+// the worker's buffers, taken now if they went: false = no room (the Mac's way)
+static bool bufs(void)
+{
+    s_bufs_used = (uint32_t)now_ms();
+    if (s_rx) return true;
+    lazy_take_ops_t o = { lz_largest, lz_alloc, lz_trim, NULL };
+    char *b = lazy_take(&o, SD_BUFS_BYTES, PSRAM_ROOM_SPARE);
+    if (!b) {
+        ESP_LOGW(TAG, "no room for the speaker buffers (PSRAM largest %u KB): the Mac's way", (unsigned)(lz_largest(NULL) / 1024));
+        return false;
+    }
+    s_rx = b; s_tx = b + RX_CAP; s_args = s_tx + TX_CAP; s_meta = s_args + TX_CAP;
+    ESP_LOGI(TAG, "speaker buffers taken (%d KB)", SD_BUFS_BYTES / 1024);
+    return true;
+}
+void sd_bufs_idle(void)   // the worker, every pass: unused a while, the buffers go (taken again at the next request)
+{
+    if (!lazy_idle_due(s_rx != NULL, (uint32_t)now_ms(), s_bufs_used, SD_BUFS_IDLE_MS)) return;
+    heap_caps_free(s_rx);
+    s_rx = s_tx = s_args = s_meta = NULL;
+    ESP_LOGI(TAG, "speaker buffers freed (%d KB)", SD_BUFS_BYTES / 1024);
+}
 
 bool sd_heap_ok(void)
 {
@@ -88,20 +122,17 @@ static void add_host(const char *ip)
 
 void sd_setup(void)
 {
-    if (!s_rx) {
-        s_rx = heap_caps_malloc(RX_CAP, MALLOC_CAP_SPIRAM);
-        s_tx = heap_caps_malloc(TX_CAP, MALLOC_CAP_SPIRAM);
-        s_args = heap_caps_malloc(TX_CAP, MALLOC_CAP_SPIRAM);
-        s_meta = heap_caps_malloc(META_CAP, MALLOC_CAP_SPIRAM);
-        if (!s_rx || !s_tx || !s_args || !s_meta) ESP_LOGW(TAG, "no room for the speaker buffers: the Mac's way");
-    }
     if (!storage_ready()) return;
     FILE *f = fopen(CACHE_PATH, "r");
     if (!f) return;
-    size_t n = fread(s_rx, 1, RX_CAP - 1, f);
+    #define CACHE_CAP 2048   // a room and 16 addresses (~400 bytes); its own small piece, not the speaker buffers
+    char *t = heap_caps_malloc(CACHE_CAP, MALLOC_CAP_SPIRAM);
+    if (!t) { fclose(f); return; }
+    size_t n = fread(t, 1, CACHE_CAP - 1, f);
     fclose(f);
-    s_rx[n] = 0;
-    cJSON *j = cJSON_Parse(s_rx), *it;
+    t[n] = 0;
+    cJSON *j = cJSON_Parse(t), *it;
+    heap_caps_free(t);
     if (!j) return;
     if (cJSON_IsString(cJSON_GetObjectItem(j, "room")))
         snprintf(s_room, sizeof(s_room), "%s", cJSON_GetObjectItem(j, "room")->valuestring);
@@ -128,6 +159,8 @@ static const svc_t RC  = { "/MediaRenderer/RenderingControl/Control", "urn:schem
 static const svc_t GRC = { "/MediaRenderer/GroupRenderingControl/Control", "urn:schemas-upnp-org:service:GroupRenderingControl:1" };
 static const svc_t ZGT = { "/ZoneGroupTopology/Control", "urn:schemas-upnp-org:service:ZoneGroupTopology:1" };
 
+static const svc_t DP  = { "/DeviceProperties/Control", "urn:schemas-upnp-org:service:DeviceProperties:1" };
+
 static bool known_ip(const char *ip)   // port 1400 only to speakers found or remembered
 {
     for (int i = 0; i < s_nh; i++) if (!strcmp(s_hosts[i], ip)) return true;
@@ -141,10 +174,15 @@ static void http_drop(void)
     s_http_ip[0] = 0;
 }
 
+static char s_miss[64];   // why the last question had no good answer: the question, what went wrong, how long (never a name)
+static void miss(const char *action, const char *what, int64_t t0) { snprintf(s_miss, sizeof(s_miss), "%s %s, %d ms", action, what, (int)(now_ms() - t0)); }
+const char *sd_miss(void) { return s_miss; }
+void sd_miss_clear(void) { s_miss[0] = 0; }
 // The answer's body in s_rx; false if the speaker didn't answer 200.
 static bool soap(const char *ip, const svc_t *svc, const char *action, const char *args, int timeout_ms)
 {
-    if (!s_rx || !known_ip(ip) || !sd_heap_ok()) return false;
+    int64_t asked = now_ms();
+    if (!known_ip(ip) || !sd_heap_ok() || !bufs()) { miss(action, "not asked: memory or address", asked); return false; }   // (its buffers made on first use)
     s_rx[0] = 0;
     if (sp_soap_body(s_tx, TX_CAP, svc->urn, action, args) < 0) { ESP_LOGW(TAG, "%s: too long", action); return false; }
     char url[96], hdr[160];
@@ -153,7 +191,7 @@ static bool soap(const char *ip, const svc_t *svc, const char *action, const cha
         esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = timeout_ms,
                                          .buffer_size = 2048, .buffer_size_tx = 2048, .keep_alive_enable = true };
         s_http = esp_http_client_init(&cfg);
-        if (!s_http) { ESP_LOGW(TAG, "%s: no memory for a connection", action); return false; }
+        if (!s_http) { ESP_LOGW(TAG, "%s: no memory for a connection", action); miss(action, "no memory", asked); return false; }
     } else {
         esp_http_client_set_url(s_http, url);   // another speaker: the old connection closes
         esp_http_client_set_timeout_ms(s_http, timeout_ms);
@@ -164,7 +202,7 @@ static bool soap(const char *ip, const svc_t *svc, const char *action, const cha
     esp_http_client_set_header(s_http, "Content-Type", "text/xml; charset=\"utf-8\"");
     esp_http_client_set_header(s_http, "SOAPACTION", hdr);
     int len = (int)strlen(s_tx);
-    bool ok = false, answered = false;
+    bool ok = false, answered = false, sent = false;
     s_err[0] = 0;
     // Twice at most: the speakers close a kept-open connection after an answer, and the next
     // request on it then fails at once (11 Dec 9:51: every second request "no answer", GetTransportInfo
@@ -173,6 +211,7 @@ static bool soap(const char *ip, const svc_t *svc, const char *action, const cha
         if (attempt) esp_http_client_close(s_http);   // drop the dead socket; the next open reconnects
         int64_t t0 = now_ms();
         if (esp_http_client_open(s_http, len) != ESP_OK || esp_http_client_write(s_http, s_tx, len) != len) continue;
+        sent = true;
         if (esp_http_client_fetch_headers(s_http) < 0) {
             // closed under us = fails at once: send again. A slow failure (a timeout) may have
             // reached the speaker, so a Next isn't sent twice: no retry.
@@ -188,6 +227,7 @@ static bool soap(const char *ip, const svc_t *svc, const char *action, const cha
         if (!esp_http_client_is_complete_data_received(s_http)) esp_http_client_close(s_http);
     }
     if (!answered) http_drop();   // a fresh connection next time
+    if (!ok) miss(action, !sent ? "couldn't connect" : !answered ? "no answer" : !s_rx[0] ? "empty" : "error", asked);
     if (!ok && s_rx[0]) {   // the speaker said no: why (its UPnP code)
         sp_fault(s_rx, s_err, sizeof(s_err));
         ESP_LOGW(TAG, "%s: speaker said no (UPnP %s)", action, *s_err ? s_err : "?");
@@ -197,6 +237,7 @@ static bool soap(const char *ip, const svc_t *svc, const char *action, const cha
 
 static bool avt(const char *ip, const char *action, const char *extra)
 {
+    if (!bufs()) return false;
     snprintf(s_args, TX_CAP, "<InstanceID>0</InstanceID>%s", extra ? extra : "");
     return soap(ip, &AVT, action, s_args, 2500);
 }
@@ -235,6 +276,7 @@ static const sp_zone_t *room(void)
 
 static void ssdp(void)
 {
+    if (!bufs()) return;
     int s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s < 0) return;
     struct timeval tv = { .tv_sec = 0, .tv_usec = 300000 };
@@ -548,6 +590,17 @@ bool sd_group_id(char *out, size_t n)
     return *out != 0;
 }
 bool sd_refused(void) { return s_err[0] != 0; }
+void sd_ask_again(void) { s_quiet_until = 0; }
+bool sd_tv_on(void)
+{
+    const sp_zone_t *z = room();
+    char uri[24] = "", ht[16] = "";
+    if (!z || !avt(coord_of(z)->ip, "GetMediaInfo", NULL)) return false;
+    sp_text(s_rx, "CurrentURI", uri, sizeof(uri));
+    if (!sp_tv_in_use(uri, "")) return false;   // another source: nothing more to ask
+    if (soap(coord_of(z)->ip, &DP, "GetZoneInfo", "", 2500)) sp_text(s_rx, "HTAudioIn", ht, sizeof(ht));
+    return sp_tv_in_use(uri, ht);
+}
 
 static bool set_volume(const sp_zone_t *z, int v)
 {
@@ -572,7 +625,9 @@ static bool set_volume(const sp_zone_t *z, int v)
         }
         return ok;
     }
-    v = sp_vol_clamp(v, sp_room_cap(z->name));   // the room's limit, right before the speaker call
+    int cap = sp_room_cap(z->name);
+    // the room's limit, right before the speaker call; one set higher in the Sonos app goes down from there
+    v = v > sp_vol_cap(cap) ? sp_vol_from(v, volume_of(z->ip), cap) : sp_vol_clamp(v, cap);
     snprintf(a, sizeof(a), "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>%d</DesiredVolume>", v);
     return soap(z->ip, &RC, "SetVolume", a, 2000);
 }
@@ -615,8 +670,9 @@ bool sd_svol(const char *name, int v)
     const sp_zone_t *m = zone(name);
     if (!m) return false;
     char a[96];
-    snprintf(a, sizeof(a), "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>%d</DesiredVolume>",
-             sp_vol_clamp(v, sp_room_cap(m->name)));   // that speaker's own limit
+    int cap = sp_room_cap(m->name);   // that speaker's own limit; set higher: down from there
+    v = v > sp_vol_cap(cap) ? sp_vol_from(v, volume_of(m->ip), cap) : sp_vol_clamp(v, cap);
+    snprintf(a, sizeof(a), "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>%d</DesiredVolume>", v);
     return soap(m->ip, &RC, "SetVolume", a, 2000);
 }
 
@@ -672,6 +728,7 @@ bool sd_toggle_room(const char *name)
 static int enqueue(const sp_zone_t *c, const char *uri, const char *meta, char *a, size_t an)
 {
     static char euri[600];
+    if (!bufs()) return 0;
     if (sp_escape(euri, sizeof(euri), uri) < 0 || sp_escape(s_meta, META_CAP, meta ? meta : "") < 0) return 0;
     if ((size_t)snprintf(a, an, "<EnqueuedURI>%s</EnqueuedURI><EnqueuedURIMetaData>%s</EnqueuedURIMetaData>"
                          "<DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued><EnqueueAsNext>0</EnqueueAsNext>",
@@ -689,7 +746,7 @@ static int enqueue(const sp_zone_t *c, const char *uri, const char *meta, char *
 bool sd_play(const char *uri, const char *meta, const char *where, const char *group)
 {
     // groups as they are now: queue calls work only on a group's leader (a member says 800)
-    if (!uri || !*uri || !s_meta || !sd_refresh(true)) return false;
+    if (!uri || !*uri || !bufs() || !sd_refresh(true)) return false;
     const sp_zone_t *z = where && *where ? zone(where) : NULL;
     if (!z) z = room();
     const sp_zone_t *c = coord_of(z);

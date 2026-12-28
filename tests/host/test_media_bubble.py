@@ -527,7 +527,7 @@ class FrostedWeatherCard(unittest.TestCase):   # owner, 22 Dec 9:03 AM: option B
 
     def test_the_voice_strips_glass(self):
         v = read("voicechat.c")
-        self.assertIn("#define VC_CAP_TINT   0x1C1C1E", v)
+        self.assertIn("&ui_frost_clear", v)   # the strip is clear glass since 27 Dec; the card keeps the old smoky tint
         self.assertIn("#define WEATHER_CARD_TINT   0x1C1C1E", self.WH)
         self.assertIn("#define WEATHER_CARD_TINT_A 165", self.WH)   # the strip's 150, raised for contrast over sun
         c = body(self.W, "lv_obj_t *weather_card_create(lv_obj_t *parent, const char *json, int radius)")
@@ -692,7 +692,7 @@ class DrawingOnlyOnceDone(unittest.TestCase):   # owner, 22 Dec 10:26 AM: "don't
         self.assertIn("if (s_camcards[k].ring) lv_arc_set_value(s_camcards[k].ring, 0);", st)
         # no picture memory held until the drawing exists: taken in show_card_picture only, after DE_PICTURE
         one = body(self.D, "static void draw_one(uint32_t seq)")
-        self.assertLess(one.index("event(seq, DE_PICTURE, DRAW_OK);"), one.index("show_card_picture(seq);"))
+        self.assertLess(one.index("reveal_now(seq);"), one.index("show_card_picture(seq);"))   # DE_PICTURE is in reveal_now
         self.assertEqual(self.D.count("card_pic_alloc(&m, r)"), 1)
 
     def test_lands_last_once_whole(self):

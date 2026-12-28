@@ -99,5 +99,7 @@ class BootLogInPsram(unittest.TestCase):
     def test_rings_not_in_internal_ram(self):
         # the boot tail and freeze history rings (13 KB) went to internal .bss: Wi-Fi's pool (13 Dec)
         s = (M / "storage.c").read_text()
-        self.assertEqual(s.count("EXT_RAM_BSS_ATTR static char ring[MAXN][W];"), 2)
-        self.assertIn("EXT_RAM_BSS_ATTR static char line[W];", s)
+        # since 27 Dec (memory batch): from PSRAM's heap while read, not BSS
+        self.assertEqual(s.count("heap_caps_malloc((size_t)n * W, MALLOC_CAP_SPIRAM)"), 1)
+        self.assertEqual(s.count("heap_caps_malloc((size_t)(max + 1) * W, MALLOC_CAP_SPIRAM)"), 1)
+        self.assertIn("char *line = ring[max];", s)

@@ -43,6 +43,8 @@
     }
   ],
   "mail_default": "personal",
+  "mail_me": "",
+  "mail_send_to": [],
   "calendar_days": 7,
   "email_style_file": "~/Documents/Obsidian Vault/Claude/Email style.md"
 }

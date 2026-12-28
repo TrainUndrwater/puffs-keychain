@@ -3,7 +3,7 @@
 Check that the keychain answers over Wi-Fi and that a recording copies to the Mac.
 
     python3 tools/puffs_wifi_test.py
-    python3 tools/puffs_wifi_test.py --host 10.0.4.191    # if puffs.local doesn't resolve
+    python3 tools/puffs_wifi_test.py --host 192.168.1.50    # if puffs.local doesn't resolve
 
 Reads the device address and token from ~/.config/puffs/config.json (written
 by tools/set_sync_token.py). Lists the recordings on the keychain, copies the

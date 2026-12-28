@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Print the keychain's card event log (boots, crashes, power, Wi-Fi).
 Loads the token from the companion config itself; never prints it.
-Usage: tools/puffs_events.py [--old] [--host 10.0.4.191]"""
+Usage: tools/puffs_events.py [--old] [--host 192.168.1.50]"""
 import argparse, json, os, sys, urllib.request
 from pathlib import Path
 import sys as _sys
@@ -9,7 +9,7 @@ _sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
 import puffs_sign  # noqa: E402  (signed requests to the keychain)
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--host", default="10.0.4.191")
+ap.add_argument("--host", default="puffs.local")
 ap.add_argument("--old", action="store_true", help="the previous log (events.old)")
 a = ap.parse_args()
 cfg = json.loads(Path("~/.config/puffs/config.json").expanduser().read_text())

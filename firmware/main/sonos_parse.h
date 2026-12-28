@@ -47,6 +47,7 @@ const char *sp_service(const char *uri);
 // music, for "Now playing is home": not a TV (HDMI/optical), not line-in, not nothing (owner, 12 Dec
 // 9:47 PM: in bed, nothing playing, and Now playing kept coming up)
 bool sp_is_music(const char *uri);
+bool sp_tv_in_use(const char *uri, const char *ht);   // its source is a TV, and a signal comes in
 // "Apple Music didn't respond. Sign in again in the Sonos app" for a refused service link; false for radio.
 bool sp_service_line(const char *uri, char *out, size_t n);
 
@@ -91,6 +92,9 @@ bool sd_follows(const char *coord, const char *leader_uuid);
 #define SP_CAPS_N      12
 int sp_vol_cap(int cap);                 // cap within 1..SONOS_VOL_CEIL; <= 0: SONOS_VOL_MAX
 int sp_vol_clamp(int v, int cap);        // 0 .. sp_vol_cap(cap)
+// one room set above its limit (the Sonos app): quieter goes down from where it is, not to the limit; louder leaves
+// it. cur < 0: unknown (then as sp_vol_clamp). Only needed when v is past the limit
+int sp_vol_from(int v, int cur, int cap);
 // The rooms' limits, from the Mac's "volume_limits": "45;Den=60" (every room's first, then the
 // rooms with their own). false: the line was not one (nothing changed). Any task; set by the music worker.
 bool sp_caps_set(const char *line);

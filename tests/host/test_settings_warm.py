@@ -1,5 +1,6 @@
-"""19 Dec (owner): the first tap on Settings janked, the second was smooth. Settings is drawn once
-off screen at idle after boot, and every Settings open logs its fps (first frame, open count, warm)."""
+"""27 Dec (only the last 1-2 apps kept, everything else loads on open): no Settings warm any more. It drew
+the whole panel 30 s after boot into a throwaway 212-424 KB PSRAM picture; now the first open draws it. Every
+Settings open still logs its fps, and the pal's row picture is baked once Settings has slid in."""
 import pathlib
 import unittest
 
@@ -7,24 +8,30 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 NAV = (ROOT / "firmware" / "main" / "nav.c").read_text()
 
 
-class SettingsWarmBeforeFirstOpen(unittest.TestCase):
-    def test_warm_draws_settings_once_at_idle(self):
-        self.assertIn("lv_draw_buf_t *b = lv_snapshot_take(s_settings, cf);", NAV)   # RGB565 or L8 by room (memory audit 19 Dec)
-        self.assertIn("lv_draw_buf_destroy(b);", NAV)
-        self.assertIn("lv_timer_create(settings_warm, SETTINGS_WARM_MS, NULL), 1);", NAV)
-        self.assertLess(NAV.index("    build_settings();\n"), NAV.index("lv_timer_create(settings_warm"))
+def body(start):
+    i = NAV.index(start)
+    return NAV[i:NAV.index("\n}\n", i)]
 
-    def test_skips_when_settings_is_open(self):
-        self.assertIn("if (!s_settings || s_settings_warm || s_panel == s_settings) return;", NAV)
 
-    def test_first_open_is_measured(self):
+class SettingsNotWarmed(unittest.TestCase):
+    def test_no_warm_at_boot(self):
+        self.assertNotIn("static void settings_warm(lv_timer_t *t)", NAV)
+        self.assertNotIn("lv_timer_create(settings_warm", NAV)
+        self.assertNotIn("lv_snapshot_take(s_settings", NAV)
+        self.assertNotIn("s_settings_warm", NAV)
+        self.assertNotIn('"settings warm:', NAV)
+        self.assertNotIn("settings_warm", body("void nav_init(lv_obj_t *home)"))
+
+    def test_pal_row_baked_at_the_open(self):
+        t = body("static void tile_open(int which)\n{")
+        self.assertIn("lv_timer_create(pal_row_bake_cb, PAL_ROW_BAKE_MS, NULL)", t)
+        self.assertLess(NAV.index("#define PAL_ROW_BAKE_MS"), NAV.index("static void tile_open(int which)\n{"))
+        self.assertLess(NAV.index("static void pal_row_bake_cb(lv_timer_t *t);"), NAV.index("static void tile_open(int which)\n{"))
+
+    def test_open_is_measured(self):
         self.assertIn('use_log("panel settings: %.1f fps', NAV)
         self.assertIn("panel_meas_begin(target);", NAV)
         self.assertIn("    panel_meas_end(a->var);\n", NAV)
-
-    def test_snapshot_is_in_the_build(self):
-        cfg = (ROOT / "firmware" / "sdkconfig.defaults").read_text() + (ROOT / "firmware" / "config" / "shipped.cfg").read_text()
-        self.assertIn("CONFIG_LV_USE_SNAPSHOT=y", cfg)
 
 
 if __name__ == "__main__":

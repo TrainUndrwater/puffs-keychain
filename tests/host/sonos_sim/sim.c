@@ -4,7 +4,7 @@
 #include <stdio.h>
 
 static int64_t s_ms = 1000;
-static size_t s_free = 1 << 20;
+static size_t s_free = 1 << 20, s_piece = 1 << 20;   // the largest single block
 static int s_blocks, s_flash_fail, s_no_key, s_main_stuck, s_clients;
 static char s_log[8000];
 static char s_keep[4000];
@@ -12,7 +12,7 @@ static int s_has_keep;
 static uint8_t s_on, s_told;
 
 // one answer: how long until its headers, its body in pieces, and what goes wrong
-typedef struct { char url[80]; int status, wait, piece_ms, piece, drop; char *body; int n; } step_t;   // drop: 1 can't connect, 2 the sending breaks, 3 cut half way
+typedef struct { char url[80]; int status, wait, piece_ms, piece, drop; char *body; int n; } step_t;   // drop: 1 can't connect, 2 the sending breaks, 3 cut half way, 4 can't connect the first time
 static step_t s_step[16];
 static int s_steps, s_at;
 typedef struct { char url[200]; char *body; int n; } seen_t;
@@ -42,10 +42,14 @@ const char *sim_body(int i) { return s_seen[i].body ? s_seen[i].body : ""; }
 
 const char *esp_err_to_name(int e) { return e ? "ERR" : "OK"; }
 int64_t esp_timer_get_time(void) { return s_ms * 1000; }
-void *heap_caps_malloc(size_t n, int c) { (void)c; s_blocks++; return malloc(n); }
+void *heap_caps_malloc(size_t n, int c) { (void)c; if (n > s_piece) return NULL; s_blocks++; return malloc(n); }
 void *heap_caps_calloc(size_t a, size_t b, int c) { (void)c; s_blocks++; return calloc(a, b); }
 void heap_caps_free(void *p) { if (p) s_blocks--; free(p); }
 size_t heap_caps_get_free_size(int c) { (void)c; return s_free; }
+size_t heap_caps_get_minimum_free_size(int c) { (void)c; return s_free; }
+void sim_piece(int kb) { s_piece = (size_t)kb * 1024; }
+size_t heap_caps_get_largest_free_block(int c) { (void)c; return s_piece < s_free ? s_piece : s_free; }
+unsigned uxTaskGetStackHighWaterMark(void *h) { (void)h; return 3000; }
 
 struct sem { int n; bool mutex; };
 SemaphoreHandle_t xSemaphoreCreateMutex(void) { SemaphoreHandle_t s = calloc(1, sizeof(*s)); s->n = 1; s->mutex = true; return s; }
@@ -72,7 +76,7 @@ int xTaskCreateWithCaps(void (*f)(void *), const char *n, int st, void *a, int p
 void vTaskDeleteWithCaps(void *h) { (void)h; }
 
 int nvs_open(const char *ns, int m, nvs_handle_t *h) { (void)ns; *h = 1; return m == NVS_READWRITE && s_flash_fail ? ESP_FAIL : ESP_OK; }
-int nvs_get_u8(nvs_handle_t h, const char *k, uint8_t *v) { (void)h; *v = !strcmp(k, "on") ? s_on : s_told; return ESP_OK; }
+int nvs_get_u8(nvs_handle_t h, const char *k, uint8_t *v) { (void)h; if (!strcmp(k, "on") && s_on > 1) return ESP_FAIL; *v = !strcmp(k, "on") ? s_on : s_told; return ESP_OK; }   // 2: never set
 int nvs_set_u8(nvs_handle_t h, const char *k, uint8_t v) { (void)h; if (!strcmp(k, "on")) s_on = v; else s_told = v; return ESP_OK; }
 int nvs_get_str(nvs_handle_t h, const char *k, char *v, size_t *n)
 {
@@ -100,11 +104,18 @@ int esp_http_client_open(esp_http_client_handle_t c, int len)
 {
     (void)len;
     if (s_at >= s_steps || !strstr(c->url, s_step[s_at].url)) { fprintf(stderr, "not in the script: %s\n", c->url); abort(); }
-    c->st = &s_step[s_at++];
+    c->st = &s_step[s_at];
     c->o = 0;
+    if (c->st->drop == 4) { c->st->drop = 0; return ESP_FAIL; }
+    static int tries;
+    if (c->st->drop == 1) {
+        spend(c, c->st->wait);
+        if (++tries == 2) { tries = 0; s_at++; }
+        return ESP_FAIL;
+    }
+    s_at++;
     snprintf(s_seen[s_nseen].url, sizeof(s_seen[0].url), "%s", c->url);
     s_nseen++;
-    if (c->st->drop == 1) { spend(c, c->st->wait); return ESP_FAIL; }
     return ESP_OK;
 }
 int esp_http_client_write(esp_http_client_handle_t c, const char *b, int n)
@@ -135,11 +146,16 @@ int esp_http_client_set_timeout_ms(esp_http_client_handle_t c, int ms) { c->time
 int esp_http_client_set_header(esp_http_client_handle_t c, const char *k, const char *v) { (void)c; (void)k; (void)v; return ESP_OK; }
 int esp_http_client_cleanup(esp_http_client_handle_t c) { s_clients--; free(c); return ESP_OK; }
 
-bool live_busy(void) { return false; }
+static int s_busy, s_talk;
+static int64_t s_call_at;
+void sim_busy(int on) { s_busy = on; s_call_at = 0; }
+void sim_call_in(int ms) { s_call_at = s_ms + ms; }      // a call that starts by itself, whatever Puffs is doing then
+void sim_talk(int on) { s_talk = on; }
+bool live_busy(void) { return s_busy || (s_call_at && s_ms >= s_call_at); }
 bool live_kit_key(char *k, size_t n) { snprintf(k, n, "KEY"); return !s_no_key; }
 bool mac_online(void) { return true; }
 bool sd_heap_ok(void) { return true; }
-bool talk_busy(void) { return false; }
+bool talk_busy(void) { return s_talk; }
 void use_log(const char *f, ...)
 {
     va_list a;

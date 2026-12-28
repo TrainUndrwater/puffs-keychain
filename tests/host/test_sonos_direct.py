@@ -18,6 +18,11 @@ class Zone(ctypes.Structure):
                 ("ip", ctypes.c_char * 16), ("name", ctypes.c_char * 40), ("group", ctypes.c_char * 64)]
 
 
+# the fonts Music draws song, artist, room and Recent names with (music.c, ui_card.c's cards)
+MUSIC_TEXT_FONTS = ("inter_semibold_26", "inter_regular_22", "inter_semibold_20", "inter_semibold_22",
+                    "inter_semibold_24", "inter_semibold_17", "inter_regular_21", "inter_regular_23")
+
+
 class Parse(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -34,6 +39,13 @@ class Parse(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
+
+    def test_a_tv_is_in_use_only_with_a_signal(self):   # 27 Dec: music never takes a speaker off a TV that is on
+        f = self.lib.sp_tv_in_use
+        f.restype = ctypes.c_bool
+        tv = b"x-sonos-htastream:RINC"   # as cut by sd_tv_on
+        self.assertEqual([f(tv, b"33554434"), f(tv, b""), f(tv, b"0"), f(tv, b"21"), f(b"x-rincon-queue:R", b"33554434")],
+                         [True, True, False, False, False])
 
     def test_tv_and_line_in_are_not_music(self):
         # owner, 12 Dec 9:47 PM: Now playing came up in bed with no music on
@@ -273,6 +285,44 @@ class Parse(unittest.TestCase):
         self.lib.sp_device_text(b)
         self.assertEqual(b.value.decode(), "Café — “Hi”   ok")
 
+    # 27 Dec: a curly apostrophe in a title showed a box (inter_semibold_26 had ASCII only)
+    TITLE = "what’s “wrong” — with… é & ’ me"
+
+    def test_title_with_quotes_dashes_accents_and_entities(self):
+        # the title as Sonos sends it: entities inside the DIDL, then the DIDL escaped again inside the SOAP answer
+        didl_title = "what’s “wrong” — with… é &amp; &#8217; me &#x1F3B5;&#8224;"
+        didl = f'<DIDL-Lite><item><dc:title>{didl_title}</dc:title><dc:creator>Otter Band</dc:creator></item></DIDL-Lite>'
+        esc = didl.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        resp = f"<s:Body><u:GetPositionInfoResponse><TrackMetaData>{esc}</TrackMetaData></u:GetPositionInfoResponse></s:Body>"
+        got = self.text(resp, "TrackMetaData", 4096)
+        self.assertEqual(got, didl)
+        t, c, a, art = (self.buf(n=128) for _ in range(4))
+        self.lib.sp_didl(got.encode(), t, 128, c, 128, a, 128, art, 128)
+        self.lib.sp_device_text(t)   # as sonos_direct.c does before Now playing shows it
+        self.assertEqual(t.value.decode(), self.TITLE + " ")   # the emoji and the dagger (no glyph) left out whole
+
+    def test_unescape_writes_whole_utf8(self):
+        for ent, ch in (("&#8217;", "’"), ("&#x2019;", "’"), ("&apos;", "'"), ("&#233;", "é"), ("&#x1F3B5;", "\U0001F3B5")):
+            b = self.buf(f"a{ent}b")
+            self.lib.sp_unescape(b)
+            self.assertEqual(b.value.decode(), f"a{ch}b")
+
+    def test_every_letter_kept_is_in_musics_fonts(self):
+        # every code point sp_device_text lets through has a glyph in each font Music draws titles and names with
+        kept = set()
+        for cp in range(0x20, 0x3000):
+            if 0xD800 <= cp < 0xE000:
+                continue
+            b = self.buf(chr(cp), 16)
+            self.lib.sp_device_text(b)
+            if b.value:
+                kept.add(cp)
+        want = set(range(0x20, 0x7F)) | (set(range(0xA0, 0x100)) - {0xAD}) | {0x2013, 0x2014, 0x2022, 0x2026} | set(range(0x2018, 0x201E))
+        self.assertEqual(kept, want)
+        for f in MUSIC_TEXT_FONTS:
+            have = {int(h, 16) for h in re.findall(r'/\* U\+([0-9A-F]+) "', (FW / f"{f}.c").read_text())}
+            self.assertEqual(sorted(kept - have), [], f)
+
 
 class Rules(unittest.TestCase):
     """What sonos_direct.c and the Music worker must keep to (General Firmware, 11 Dec)."""
@@ -280,8 +330,9 @@ class Rules(unittest.TestCase):
     MU = (FW / "music.c").read_text()
 
     def test_buffers_in_psram(self):
-        for b in ("s_rx", "s_tx", "s_args", "s_meta"):
-            self.assertRegex(self.SD, rf"{b} = heap_caps_malloc\([A-Z_]+, MALLOC_CAP_SPIRAM\)")
+        # 27 Dec: one block from PSRAM's top, taken on use (test_mem_batch2.SonosBuffersOnUse)
+        self.assertIn("s_rx = b; s_tx = b + RX_CAP; s_args = s_tx + TX_CAP; s_meta = s_args + TX_CAP;", self.SD)
+        self.assertIn("return psram_top_alloc(n);", self.SD)
         self.assertIn("sonos_direct (extram_bss)", (FW / "extram.lf").read_text())
         self.assertIn("heap_caps_malloc(MBUF, MALLOC_CAP_SPIRAM)", self.MU)
         self.assertNotRegex(self.SD, r"\bmalloc\(|calloc\(")
@@ -372,7 +423,8 @@ class Rules(unittest.TestCase):
         self.assertIn("direct_state(buf)", w)
         self.assertIn("recents_from_card(buf)", w)        # the list from the card with the Mac off
         self.assertIn("s_d->rec_never = true", w)          # nothing anywhere: "Needs your Mac"
-        self.assertIn("sd_play(s_play_uri, s_play_meta, s_play_room, s_play_group)", w)   # a Recent entry plays without the Mac
+        self.assertIn("sd_play(s_play_uri, s_play_meta, here, NULL)", w)   # a Recent entry plays without the Mac, in the chosen room
+        self.assertIn("sd_play(s_play_uri, s_play_meta, s_play_room, s_play_group)", w)   # no room known: where it played
         self.assertIn("Needs your Mac", self.MU)
         self.assertIn("sd_any_playing()", w)               # the wake check, direct
 
@@ -477,6 +529,12 @@ class VolumeCap(unittest.TestCase):
         finally:
             L.sp_caps_set(b"45")
 
+    def test_one_room_above_its_limit(self):   # set higher in the Sonos app: quieter from there, never up (as vol_from)
+        f = self.L.sp_vol_from
+        self.assertEqual([f(64, 70, 45), f(80, 70, 45), f(80, 30, 45), f(40, 70, 45), f(80, 0, 45)], [64, 70, 45, 40, 45])
+        self.assertIn("v = v > sp_vol_cap(cap) ? sp_vol_from(v, volume_of(z->ip), cap) : sp_vol_clamp(v, cap);",
+                      (FW / "sonos_direct.c").read_text())
+
     def test_group_plan(self):   # each speaker keeps its own limit in a group; as the bridge's vol_plan
         import random
         I = ctypes.c_int * 16
@@ -517,10 +575,10 @@ class VolumeCap(unittest.TestCase):
         sv = sv[:sv.index("\n}\n")]
         self.assertIn("v = sp_vol_clamp(v, group_cap(z));", sv)                  # the group: its loudest-allowed
         self.assertIn("sp_vol_plan(cur, caps, n, v, nv);", sv)                   # then each member within its own
-        self.assertIn("v = sp_vol_clamp(v, sp_room_cap(z->name));", sv)          # one room: its own
+        self.assertIn("v = v > sp_vol_cap(cap) ? sp_vol_from(v, volume_of(z->ip), cap) : sp_vol_clamp(v, cap);", sv)   # one room: its own
         s = d[d.index("bool sd_svol("):]
         s = s[:s.index("\n}\n")]
-        self.assertIn("sp_vol_clamp(v, sp_room_cap(m->name))", s)
+        self.assertIn("v = v > sp_vol_cap(cap) ? sp_vol_from(v, volume_of(m->ip), cap) : sp_vol_clamp(v, cap);", s)
         self.assertIn('jki(&b, "volume_max", group_cap(z));', d)
         self.assertIn('jki(&b, "max", sp_room_cap(s_z[i].name));', d)
         m = (FW / "music.c").read_text()

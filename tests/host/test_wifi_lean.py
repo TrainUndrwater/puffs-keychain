@@ -60,7 +60,8 @@ class NightCheck(unittest.TestCase):
         self.assertLess(cap, 16384)            # the bridge's most (puffs_bridge.py, /batlog)
 
     def test_an_update_at_night_is_kept(self):
-        self.assertIn("if (base && ota_settling() && now_ms() < 180000) want = true;", self.blk)
+        # 26 Dec: held on for the whole 10 minutes an unmarked build gets to join (ota_guard_logic.h)
+        self.assertIn("if (base && ota_settling() && now_ms() < OTA_NO_WIFI_MS + 60000) want = true;", self.blk)
 
 
 class VersionIsTheCommit(unittest.TestCase):

@@ -1,6 +1,7 @@
 // The shared gradient backdrop (ui_backdrop.h). The tile arithmetic is music_band_tile
 // (music_logic.c, tested on the host): the same bands Music draws.
 #include "ui_backdrop.h"
+#include "ui_drain.h"   // what's under it, drawn first: at most 1 s (27 Dec freezes)
 #include "esp_heap_caps.h"
 #include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
 #include "music_logic.h"
@@ -38,10 +39,7 @@ static void draw_cb(lv_event_t *e)
     if (layer->color_format == LV_COLOR_FORMAT_RGB565 && layer->draw_buf && layer->opa >= LV_OPA_MAX) {
         // the screen's own strip: once what was asked for before is drawn (at once, there is no
         // draw thread: LV_OS_NONE), each row is one copy from its band's tile
-        while (layer->draw_task_head) {
-            lv_draw_dispatch_wait_for_request();
-            lv_draw_dispatch();
-        }
+        if (!ui_layer_drain(layer, "backdrop")) return;
         if (!lv_area_intersect(&c, &c, &layer->buf_area)) return;
         uint32_t stride = layer->draw_buf->header.stride;
         for (int32_t y = c.y1; y <= c.y2; y++) {

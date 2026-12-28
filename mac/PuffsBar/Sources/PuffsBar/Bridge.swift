@@ -15,6 +15,27 @@ final class Bridge: ObservableObject {
         let keychain_s: Double?
         let features: Features?
         let model: Model?
+        // From here on: missing on a bridge from before 26 Dec
+        let build: String?
+        let provider_month_usd: [String: [Double?]]?   // "claude" and "openai": spent, limit
+        let warnings: [Warning]?
+        let openai_sees: [String: Bool]?               // what the running bridge may give OpenAI
+        let panel: Panel?                              // only when asked for: the panel is open
+    }
+    /// Something that needs a person (companion/puffs_panel.py).
+    struct Warning: Decodable, Identifiable {
+        let key: String, title: String, sub: String
+        let since: Double
+        var id: String { key }
+    }
+    struct Panel: Decodable {
+        struct Device: Decodable { let battery: Int; let charging: Bool; let at: Double; let build: String }
+        struct Notes: Decodable { let last: Double; let waiting: Int?; let failed: Int; let folder: String? }
+        let device: Device?
+        let last_alert: Double
+        let notes: Notes
+        let staged: Bool       // a build for Puffs that it hasn't fetched yet
+        let needs: [String]    // what OpenAI must be allowed to see before it can be chosen
     }
     /// Which company's model Puffs runs on (companion/puffs_model_switch.py). Missing on an older bridge.
     struct Model: Decodable { let now: String; let gpt_ready: Bool; let say: String? }
@@ -37,6 +58,23 @@ final class Bridge: ObservableObject {
         var away_set: Bool
         var cameras_set: Bool
         var tts: String
+        // what OpenAI can see; missing with an older tools/puffs_config.py
+        var live_voice: Bool?
+        var voice_personal: Bool?
+        var voice_private: Bool?
+        var voice_cameras: Bool?
+        var gpt_pictures: Bool?
+
+        subscript(key: String) -> Bool? {
+            switch key {
+            case "live_voice": return live_voice
+            case "voice_personal": return voice_personal
+            case "voice_private": return voice_private
+            case "voice_cameras": return voice_cameras
+            case "gpt_pictures": return gpt_pictures
+            default: return nil
+            }
+        }
     }
 
     @Published private(set) var state: State = .starting
@@ -45,6 +83,8 @@ final class Bridge: ObservableObject {
     @Published private(set) var voice = "…"   // Chatterbox: loaded / loading / unloaded / not running
     @Published private(set) var busy = false
     @Published private(set) var stoppedAt: Date?
+    @Published private(set) var updates: [String] = []   // new versions that aren't running yet
+    @Published private(set) var retriedNotes = Date.distantPast
     @Published var lastError: String?
 
     let repo: URL
@@ -63,7 +103,16 @@ final class Bridge: ObservableObject {
     private var child: Process?
     private var lastStart = Date.distantPast
     private var missedSince: Date?
+    private var misses = 0                      // checks in a row without an answer
+    private var lastStuck = Date.distantPast    // when a stuck bridge was last restarted
     private var timer: Timer?
+    private var checking = false
+    private var opening = false
+    private var lastPid: Int32 = 0              // the bridge that answered last
+    private var exitWatch: DispatchSourceProcess?   // a bridge this app didn't start (it was running already)
+    private var watchedPid: Int32 = 0
+    private var saving: Task<Void, Never>?      // the switch being saved; the next one waits for it
+    private let appFile = Bridge.changed(Bundle.main.executableURL)   // this app's own file, as it was started
 
     /// Stop means stop: remembered across app restarts and logins until Start.
     private var userStopped: Bool {
@@ -80,17 +129,106 @@ final class Bridge: ObservableObject {
             await takeOverFromLaunchAgent()
             await refreshSwitches()
             await poll()
+            schedule()
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-            Task { await self?.poll() }
+    }
+
+    /// Made-up data for a picture of the panel (Snapshot.swift). Starts, asks and changes nothing.
+    init(sample: Snapshot.Sample) {
+        repo = URL(fileURLWithPath: "/")
+        opening = true   // so panelOpened() never asks the real bridge
+        state = .running
+        health = sample.health
+        switches = sample.switches
+        updates = sample.updates
+    }
+
+    // MARK: when to look
+
+    /// Every 3 s only while someone is looking or something is wrong; once a minute otherwise. A bridge that
+    /// quits is heard at once (terminationHandler, exitWatch), so the minute is only for one that hangs.
+    /// It was every 3 s, twice, day and night: about 57,600 requests a day (26 Dec).
+    static let openEvery: TimeInterval = 3, closedEvery: TimeInterval = 60, troubleEvery: TimeInterval = 10
+
+    /// The panel is the app's only wide window; the menu bar item's own window is small.
+    private var panelIsOpen: Bool { NSApp?.windows.contains { $0.isVisible && $0.frame.width >= 300 } ?? false }
+
+    private func schedule() {
+        timer?.invalidate()
+        let open = panelIsOpen
+        let every = open ? Self.openEvery
+            : (state == .running || state == .stopped) ? Self.closedEvery : Self.troubleEvery
+        let t = Timer(timeInterval: every, repeats: false) { [weak self] _ in
+            Task { @MainActor in await self?.check() }
         }
+        t.tolerance = open ? 0.3 : every / 4   // macOS may join it with other wake-ups
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    private func check() async {
+        guard !checking else { return }   // the check that is running sets the next one
+        checking = true
+        await poll()
+        checking = false
+        schedule()
+    }
+
+    /// The panel came up: everything fresh now, then every 3 s while it's open.
+    func panelOpened() {
+        guard !opening else { return }   // asked twice for one click
+        opening = true
+        Task {
+            defer { opening = false }
+            try? await Task.sleep(nanoseconds: 200_000_000)   // the window is on screen by then
+            guard panelIsOpen else { return }
+            await refreshSwitches()   // config.json may have been edited by hand
+            await check()
+        }
+    }
+
+    /// Hear at once when a bridge started by someone else (an earlier run of this app) exits.
+    private func watchExit(of pid: Int32) {
+        guard child == nil, pid > 1, pid != watchedPid else { return }
+        exitWatch?.cancel()
+        watchedPid = pid
+        let src = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+        src.setEventHandler { [weak self] in
+            Task { @MainActor in
+                guard let self, self.watchedPid == pid else { return }
+                self.exitWatch?.cancel()
+                self.exitWatch = nil
+                self.watchedPid = 0
+                if self.child == nil { self.relaunchAfterExit() }
+            }
+        }
+        exitWatch = src
+        src.resume()
+    }
+
+    /// Running but not answering: three misses in a row, so not one slow moment or the Mac just waking up.
+    /// At most every 10 minutes: a bridge that hangs at every start is left red for a person to see.
+    private func restartIfStuck() async {
+        guard misses >= 3, !busy, !userStopped, Date().timeIntervalSince(lastStart) > 120,
+              Date().timeIntervalSince(lastStuck) > 600 else { return }
+        let pid = lastPid
+        guard pid > 1, await bridgePids().contains(pid), !busy, !userStopped else { return }   // still our bridge
+        lastStuck = Date()
+        busy = true
+        let awake = holdAwake("restarting a Puffs bridge that stopped answering")
+        kill(pid, SIGUSR1)   // every thread's stack into puffs-bridge.log: what it hung on
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        await killBridge()
+        await launch()
+        ProcessInfo.processInfo.endActivity(awake)
+        busy = false
     }
 
     // MARK: colours and words
 
     var dotColor: NSColor {
         switch state {
-        case .running: return needsRestart ? .systemOrange : .systemGreen
+        case .running: return needsRestart || !warnings.isEmpty ? .systemOrange : .systemGreen
         case .starting: return .systemOrange
         case .notAnswering: return .systemRed
         case .stopped: return .systemGray
@@ -101,8 +239,10 @@ final class Bridge: ObservableObject {
         switch state {
         case .running:
             guard let h = health else { return "Running" }
+            if warnings.count == 1 { return "1 thing needs you" }
+            if warnings.count > 1 { return "\(warnings.count) things need you" }
             let since = Date().addingTimeInterval(-h.up_s)
-            return "Running since \(Self.clock.string(from: since)) · answering"
+            return "Running since \(Self.clock.string(from: since))"
         case .starting: return "Starting…"
         case .notAnswering: return "Not answering on port \(port)"
         case .stopped:
@@ -111,11 +251,23 @@ final class Bridge: ObservableObject {
         }
     }
 
-    var keychainLine: String? {
-        guard state == .running, let s = health?.keychain_s else { return nil }
-        if s < 0 { return "Keychain: not seen since the bridge started" }
-        return "Keychain: seen \(Self.ago(s)) ago"
+    var warnings: [Warning] { state == .running ? health?.warnings ?? [] : [] }
+
+    var seenLine: String {
+        guard let s = health?.keychain_s, s >= 0 else { return "Not seen yet" }
+        return "Seen \(Self.ago(s)) ago"
     }
+
+    /// The time today, "yesterday", or the date.
+    static func when(_ ts: Double) -> String {
+        let d = Date(timeIntervalSince1970: ts)
+        if Calendar.current.isDateInToday(d) { return clock.string(from: d) }
+        if Calendar.current.isDateInYesterday(d) { return "yesterday" }
+        return d.formatted(.dateTime.month(.abbreviated).day())
+    }
+
+    static let sees = [("live_voice", "Live voice"), ("voice_personal", "Notes for OpenAI"), ("voice_private", "Mail for OpenAI"),
+                       ("voice_cameras", "Cameras for OpenAI"), ("gpt_pictures", "Pictures for OpenAI")]
 
     /// The switches in config.json that differ from what the running bridge has on.
     var pendingChanges: [String] {
@@ -126,6 +278,11 @@ final class Bridge: ObservableObject {
         if s.sonos != (f.sonos != nil) { out.append("Music \(s.sonos ? "on" : "off")") }
         if s.long_jobs != f.long_jobs { out.append("Mac jobs \(s.long_jobs ? "on" : "off")") }
         if s.away_set && s.away != f.away { out.append("Away access \(s.away ? "on" : "off")") }
+        if let now = health?.openai_sees {
+            for (key, name) in Self.sees where s[key] != nil && now[key] != nil && s[key] != now[key] {
+                out.append("\(name) \(s[key] == true ? "on" : "off")")
+            }
+        }
         return out
     }
     var needsRestart: Bool { !pendingChanges.isEmpty }
@@ -243,6 +400,7 @@ final class Bridge: ObservableObject {
             if await fetchHealth() != nil { break }
         }
         await poll()
+        schedule()   // by how it went: once a minute, or sooner while something is wrong
     }
 
     /// TERM the bridge's Python (not caffeinate, which then exits with it), KILL after 10 s.
@@ -283,9 +441,12 @@ final class Bridge: ObservableObject {
     func poll() async {
         let h = await fetchHealth()
         health = h
-        if h != nil {
+        misses = h == nil ? misses + 1 : 0
+        if let h {
             missedSince = nil
             state = .running
+            lastPid = h.pid
+            watchExit(of: h.pid)
         } else if userStopped {
             state = .stopped
         } else if Date().timeIntervalSince(lastStart) < 30 {
@@ -293,17 +454,41 @@ final class Bridge: ObservableObject {
         } else {
             if missedSince == nil { missedSince = Date() }
             state = .notAnswering
+            if watchedPid > 1 && kill(watchedPid, 0) != 0 { watchedPid = 0 }   // gone before it could be watched
             // keep it running, like launchd's KeepAlive did: a crashed bridge comes back after 10 s
-            if child == nil && Date().timeIntervalSince(missedSince!) >= 10 && !busy {
+            if child == nil && watchedPid == 0 && Date().timeIntervalSince(missedSince!) >= 10 && !busy {
                 missedSince = nil
                 await launch()
+            } else {
+                await restartIfStuck()
             }
         }
-        voice = await chatterboxStatus()
+        if panelIsOpen { voice = await chatterboxStatus() }   // shown there and nowhere else
+        if panelIsOpen { updates = waitingUpdates() }
+    }
+
+    /// New versions that are here but not running yet, in words. Empty: up to date.
+    private func waitingUpdates() -> [String] {
+        var out: [String] = []
+        if health?.panel?.staged == true { out.append("Puffs hasn't fetched its new version yet.") }
+        if let running = health?.build, running != "repo folder",
+           let installed = try? String(contentsOf: base.appendingPathComponent("BUILD"), encoding: .utf8),
+           String(installed.trimmingCharacters(in: .whitespacesAndNewlines).prefix(140)) != running {
+            out.append("The bridge's new version starts with Restart.")
+        }
+        if appFile != Self.changed(Bundle.main.executableURL) {
+            out.append("This app's new version starts when you quit it and open it again.")
+        }
+        return out
+    }
+
+    private static func changed(_ file: URL?) -> Date? {
+        guard let file else { return nil }
+        return (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
     }
 
     private func fetchHealth() async -> Health? {
-        guard let url = URL(string: "http://127.0.0.1:\(port)/health") else { return nil }
+        guard let url = URL(string: "http://127.0.0.1:\(port)/health\(panelIsOpen ? "?panel=1" : "")") else { return nil }
         var req = URLRequest(url: url)
         req.timeoutInterval = 3
         guard let (data, _) = try? await URLSession.shared.data(for: req) else { return nil }
@@ -325,8 +510,11 @@ final class Bridge: ObservableObject {
         switches = try? JSONDecoder().decode(Switches.self, from: Data(out.utf8))
     }
 
+    /// One at a time: each save reads the whole file and writes it back, so two at once could lose one.
     func set(_ name: String, _ on: Bool) {
-        Task {
+        let before = saving
+        saving = Task {
+            await before?.value
             let out = await run(python.path,
                                 [base.appendingPathComponent("tools/puffs_config.py").path, "set", name, on ? "on" : "off"])
             if let s = try? JSONDecoder().decode(Switches.self, from: Data(out.utf8)) {
@@ -352,6 +540,19 @@ final class Bridge: ObservableObject {
             lastError = got?.now == name ? nil : (got?.say ?? "Couldn't switch the model")
             await poll()
         }
+    }
+
+    /// Write up the voice notes that failed, now.
+    func retryNotes() {
+        retriedNotes = Date()
+        Task {
+            if await bridgePost("/vnote/retry") == nil { lastError = "Couldn't reach the bridge" }
+        }
+    }
+
+    func openNotes() {
+        guard let folder = health?.panel?.notes.folder else { return }
+        NSWorkspace.shared.open(URL(fileURLWithPath: folder, isDirectory: true))
     }
 
     func freeVoiceMemory() {

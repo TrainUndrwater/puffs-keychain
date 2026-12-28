@@ -205,11 +205,12 @@ menu "Puffs keychain recorder"
                 the mood's name on screen, to check how each animation runs.
         config PUFFS_SPRITE_SET
             string "Hi-fi character on the microSD card"
-            default "tansy"
+            default ""
             help
                 Folder name under /sdcard/puffs/sprites/ made by
-                tools/sprites_to_sd.py: tansy, flurry or juniper. If it is
-                missing, the simple drawn critter is shown instead.
+                tools/sprites_to_sd.py. Empty (27 Dec: Tansy is hidden): the
+                saved face, else Ollie, else the first face on the card, else
+                the simple drawn critter.
         config PUFFS_VIDEO_PALS
             bool "Pals play H.264 clips when the pal has them (test)"
             default n
@@ -225,6 +226,9 @@ menu "Puffs keychain recorder"
         config PUFFS_VIDEO_LIGHT
             bool "Light theme plays the pal-on-white clips (v<size>-<state>-light.bin)"
             depends on PUFFS_VIDEO_PALS
+            default n
+        config PUFFS_MUSIC_BENCH
+            bool "Music swipe bench: page swipes timed with the ring live, left out and cached (logged)"
             default n
         config PUFFS_SCREEN_TIMEOUT_SEC
             int "Doze after this many idle seconds: sleeping critter, dimmed screen (0 = never)"
@@ -316,8 +320,21 @@ menu "Puffs keychain recorder"
                 twice below it, so its window ends at 475 (the draw buffer has the 2 spare rows).
 
         config PUFFS_LCD_TE_WAIT
-            bool "Against tearing: hold a frame's first strip while the panel's scan would cross it (TE, GPIO13)"
+            bool "Against tearing: hold a home-face frame's first strip while the panel's scan would cross it (TE, GPIO13)"
             default n
+            help
+                Home-face frames only (27 Dec): swipes, scrolls and other pages are never held. A hold is
+                at most one panel period, and none without TE pulses for 60 ms. Not with PUFFS_LCD_TE_GPIO
+                (the same line). Its counts are in battery.log with the face's loop line ("pal: TE ...").
+        config PUFFS_TEAR_METER
+            bool "Tear meter: judge every frame against the panel's scan, counts only (TE, GPIO13)"
+            default y
+            help
+                27 Dec, a counters-only build: each frame's rows, when its first strip went, when it was done and
+                the last TE pulse say whether the panel's scan came within 32 rows of the write (te_pace_safe_p).
+                Summed per movement: "tear: <name> N frames, F fps, T% at risk, W% waited, us/row R" after each
+                ui_meas line in battery.log, and one per home face loop. Never holds a frame. Not with
+                PUFFS_LCD_TE_GPIO (the same line); with PUFFS_LCD_TE_WAIT it shares the hold's pulse times.
         config PUFFS_LCD_BUF_SINGLE
             bool "Experiment: one draw buffer instead of two"
             default n

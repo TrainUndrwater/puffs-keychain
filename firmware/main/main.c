@@ -25,6 +25,7 @@
 #include "sprites.h"
 #include "voicechat_logic.h"   // vc_boot_face_mode
 #include "freeze_snap.h"
+#include "mem_rescue.h"
 #include "batlog_tail.h"
 #include "board.h"
 #include "buttons.h"
@@ -35,6 +36,7 @@
 #include "storage.h"
 #include "sync.h"
 #include "ota.h"
+#include "ota_guard_logic.h"
 #include "take_queue.h"
 #include "talk.h"
 #include "live.h"
@@ -61,6 +63,7 @@
 #endif
 #include "cam_alert_logic.h"   // CAM_ALERT_MS (a camera wake rests again after it)
 #include "cam_alert.h"
+#include "bigbuf.h"
 #include "draw.h"
 #include "camplay.h"
 #include "music.h"
@@ -87,6 +90,7 @@
 #include "esp_debug_helpers.h"
 #include "esp_core_dump.h"
 #include "ui_card.h"   // perf_gap_bucket
+#include "wifi_weak_logic.h"
 
 static const char *TAG = "puffs";
 static volatile bool s_speaking_now;   // the pal is answering out loud (for the swipe up)
@@ -527,6 +531,7 @@ static void push_task(void *arg)
         s_push_oks++;
         if (!strncmp(out, "ok selftest ", 12)) screen_pass_set_rounds(atoi(out + 12));   // a soak: N rounds
         if (!strncmp(out, "ok selftest", 11)) screen_pass_arm();   // the Mac asked for a screen pass (screen_pass.c)
+        if (!strncmp(out, "ok bench", 8)) music_bench_arm();   // the bench build's Music swipe bench (music.c)
     }
     heap_caps_free(body);
     s_push_busy = false;
@@ -727,13 +732,21 @@ static void invalidate_report(int span_ms)
 
 // PSRAM audit (11 Dec 9:41): free PSRAM at each start-up step, so the big owners show
 // in the log by difference. mem_mark("x") logs what x took since the last mark.
+// The start-up marks go to battery.log too (use_log; 27 Dec memory audit: boot blocks of 50, 32, 41, 152 and 184 KB
+// had no owner in the log): "mem mark: <step> PSRAM -K KB largest L KB int I KB", K what the step took. Start-up
+// only (s_mark_boot, off after the last one): panel opens and closes stay serial-only.
 static size_t s_mark_free;
+static bool s_mark_boot = true;
 void mem_mark(const char *what)
 {
     size_t f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    int took = s_mark_free ? (int)(((long)s_mark_free - (long)f) / 1024) : 0;
+    unsigned largest = (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024);
     ESP_LOGI("mem", "%s: PSRAM free %u KB (largest %u KB), %+d KB since last mark", what, (unsigned)(f / 1024),
-             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024),
-             s_mark_free ? (int)((long)s_mark_free - (long)f) / -1024 : 0);
+             largest, -took);
+    if (s_mark_boot)
+        use_log("mem mark: %.40s PSRAM %+d KB largest %u KB int %u KB", what, -took, largest,
+                (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
     s_mark_free = f;
 }
 
@@ -898,6 +911,13 @@ void app_main(void)
         selftest_run();   // never returns
     }
 
+    bigbuf_fixed_init();
+    // the two frame blocks, the face's and the player's, taken while PSRAM is one piece (26 Dec). (The clip JPEG buffer
+    // is no longer kept from boot: taken from PSRAM's top at a clip's first frame, freed after the idle minute: 27 Dec)
+    // PSRAM's last resort, a 64 KB block given up on any failed allocation and to a call for its length (27 Dec
+    // freezes): taken before the face comes back (27 Dec 16:59: after a freeze restart the first call started with PSRAM
+    // at 82 KB, largest 78, the face reloading meanwhile), from PSRAM's top while it is one piece
+    mem_rescue_init();
     avatar_init();
     mem_mark("pal (avatar)");
 #if LV_USE_PERF_MONITOR
@@ -913,7 +933,7 @@ void app_main(void)
 #endif
     nav_talking_hook = speaking_now;
     nav_init(lv_screen_active());   // swipe up: tray, swipe down: chat
-    mem_mark("nav: home, drawer, chat");
+    mem_mark("nav: status strip");   // (nav_init marks each of its pieces before this)
     watch_init();   // the "waiting on you" queue from the Mac
     mem_mark("alerts");
     music_init();   // Sonos, through the Mac (the Music app)
@@ -921,10 +941,17 @@ void app_main(void)
     bsp_display_lock(-1);
     lv_obj_invalidate(lv_screen_active());
     lv_refr_now(NULL);   // black (or the first fox frame) is now in the panel
-    bsp_display_backlight_on();
-    bsp_display_brightness_set(nav_brightness());
+    // an update's restart at night stays dark (26 Dec: updates go on overnight on the charger as soon as
+    // they're ready): the backlight comes on at the first touch or raise (screen_wake), never by itself
+    bool dark_boot = esp_reset_reason() == ESP_RST_SW && time(NULL) > 1700000000 && cam_quiet_now();
+    if (dark_boot) s_screen = SCREEN_OFF;
+    else {
+        bsp_display_backlight_on();
+        bsp_display_brightness_set(nav_brightness());
+    }
     bsp_display_unlock();
-    mem_note("after boot");   // the baseline the pool and Gallery are measured against
+    if (dark_boot) batlog("screen: an update's restart in the quiet hours, left dark");
+    mem_note("after boot"); mem_map("after boot");   // the baseline the pool and Gallery are measured against (26 Dec)
     ESP_LOGI(TAG, "screen up: internal RAM free %u KB (largest block %u KB)",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
@@ -953,6 +980,7 @@ void app_main(void)
         ESP_LOGW(TAG, "wake word unavailable; hold BOOT to ask");
     }
     mem_mark("wake word");
+    s_mark_boot = false;   // the last start-up mark (mem_mark: battery.log)
     if (CONFIG_PUFFS_WAKE_WORD_OR_0)
         ESP_LOGI(TAG, "wake word setup used %d KB of internal RAM; lowest before %d KB, after %d KB",
                  (int)((int)wk_free0 - (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL)) / 1024, wk_low0,
@@ -1053,6 +1081,7 @@ void app_main(void)
         live_chat_tick();
         live_kit_tick();
         sonos_find_tick();
+        music_later_tick();
 #if CONFIG_PUFFS_LIVE_VOICE
         house_notes_tick();
         nest_tick();
@@ -1315,6 +1344,10 @@ void app_main(void)
                         ESP_LOGI(TAG, "ask: listening (%s)", ask_home ? "home follow-up" : handsfree ? "hands-free" : ask_tap ? "BOOT press" : "wake word");
                         s_draft_until = 0;   // you answered: the draft's window is used
                         talk = TALK_ASKING;
+                        // a press on home (27 Dec): home and the glass bar until your first words are
+                        // recognized, then Messages with them (nav.c, talk_home_logic.h). Wake words, follow-ups as ever
+                        if (ask_tap && voicechat_on() && !nav_chat_open() && nav_on_home() && !watch_active()) nav_talk_home_begin();
+                        else nav_talk_home_cancel();
                         nav_chat_listen();   // your bubble, filled in as you talk
                     } else {
                         size_t n;
@@ -1393,6 +1426,7 @@ void app_main(void)
                 break;
             case EV_TALK_DONE:
                 talk = TALK_IDLE;
+                nav_talk_home_log();   // (a turn from home: its timings; it stops waiting either way)
                 audio_set_ambient(ambient_before_talk);
                 avatar_set_status(NULL);
                 avatar_talk_clear();
@@ -1708,6 +1742,24 @@ void app_main(void)
             avatar_set_status(NULL);
             status_until = 0;
         }
+        {   // "Weak Wi-Fi" in the capsule on home (26 Dec): held so it doesn't flicker (wifi_weak_logic.h), no
+            // click or buzz, only while awake on Wi-Fi; any other message, an ask, a call or the Mac unreachable wins
+            static wifi_weak_t ww;
+            static int64_t ww_at;
+            static bool ww_shown;
+            if (now_ms() - ww_at >= WIFI_WEAK_EVERY_MS) {
+                ww_at = now_ms();
+                bool on = sync_connected() && s_screen == SCREEN_AWAKE;
+                int rssi = on ? sync_rssi() : 0;
+                bool was = ww.weak;
+                if (wifi_weak_feed(&ww, rssi, on, now_ms()) != was) use_log("wifi: weak signal %s (rssi %d)", ww.weak ? "on" : "off", rssi);
+                bool other = status_until || talk != TALK_IDLE || live_busy() || (MILESTONE >= 2 && !storage_ready());
+                bool pill = wifi_weak_pill(&ww, other, mac_known_offline());
+                if (pill) avatar_set_status_quiet(WIFI_WEAK_TEXT);   // again after anything that hid it (nothing redrawn if up)
+                else if (ww_shown && !other) avatar_set_status(NULL);   // only ever hides its own
+                ww_shown = pill;
+            }
+        }
 
         iram_trip_poll();     // internal RAM under 12 KB: what was running, once a boot (iram_trip.h)
         iram_stacks_poll();   // the internal stacks' least left, hourly
@@ -1789,6 +1841,10 @@ void app_main(void)
                         batlog(line);
                         light_n = ln;
                     }
+                    {
+                        extern bool glyph_cache_minute(char *out, size_t n);   // glyph_cache.c
+                        if (glyph_cache_minute(line, sizeof(line))) batlog(line);
+                    }
                     haptic_tally_t b;
                     if (haptic_tally_take(&b)) {   // the minute's other buzzes, and any that went wrong (each has a "buzz ..." line)
                         snprintf(line, sizeof(line), "buzz: %u named, %u cut, %u slow, %u fault, %u skipped, %u dropped, tap %u-%u ms, str %d",
@@ -1850,7 +1906,6 @@ void app_main(void)
             ui_status_battery(p.ok && p.battery ? p.percent : -1, p.charging);   // redraws only on a 5 % step or a state change
             if (p.ok && plugged_edge) {   // USB just went in, not at boot (person, 17 Dec, #4)
                 avatar_bolt_pop();
-                nav_bolt_pop(p.battery ? p.charging : p.usb);
             }
             {   // ...and "Purr, quick", once it has stayed in (owner, 20 Dec 7:01 PM; plug_logic.c)
                 static int64_t last_plug_buzz = -1;
@@ -1966,8 +2021,9 @@ void app_main(void)
                 // flashes broke off "transfer failed" when the rest turned Wi-Fi off mid-fetch)
                 if (ota_pulling()) want = true;
                 // ...and a new build needs Wi-Fi 60 s after its restart to be kept: resting at night would turn it off first,
-                // and the next restart would undo the update (3 minutes at most, if there's no Wi-Fi here)
-                if (base && ota_settling() && now_ms() < 180000) want = true;
+                // and the next restart would undo the update (26 Dec: 11 minutes at most, if there's no Wi-Fi here: past
+                // 10 an unmarked build with no Wi-Fi gives itself back, ota_guard_logic.h, so it gets the whole 10 to join)
+                if (base && ota_settling() && now_ms() < OTA_NO_WIFI_MS + 60000) want = true;
                 // what a night check costs (owner, 20 Dec: "Will that consume a lot of energy?"): a line a minute after it
                 static int64_t n_on, n_say;
                 static int n_ms, n_mv0, n_mv1, n_got, n_sent;
@@ -2431,6 +2487,12 @@ void app_main(void)
             screen_wake();
         }
         screen_maybe_sleep(audio_note_active() || syncing || talk != TALK_IDLE || now_ms() < home_conv_until);
+        if (ota_take_close()) {   // an install wants the room the open app holds, resting (ota.c, 26 Dec)
+            // woken since it asked: the app stays; an install taken (27 Dec) closes it awake too, never in a talk
+            bool resting = talk == TALK_IDLE && (s_screen != SCREEN_AWAKE || ota_close_any());
+            if (resting) nav_close_extras();   // as a pull down closes it: the panel's own close, no speaker call
+            ota_close_done(resting);
+        }
         rest_night_tick();
 #if CONFIG_PUFFS_TEST_HOOKS
         {   // for the Mac's tests (GET /api/test/state)

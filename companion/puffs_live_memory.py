@@ -20,6 +20,8 @@ import time
 import uuid
 from pathlib import Path
 
+import puffs_sonos
+
 CALLS_FILE = Path("~/Documents/Puffs/Logs/live-calls.jsonl").expanduser()   # with the rest of Puffs (owner, 20 Dec)
 KEEP_CALLS = 1000
 MOST_TURNS, MOST_CHARS = 12, 600          # of the talk before a call
@@ -244,6 +246,7 @@ class Finder:
 
     def __init__(self):
         self.on = False
+        self.asked = False               # something may be waiting on the keychain for the call's end
         self.lock, self.waiting = threading.Lock(), {}
 
     def ask(self, query: str, room, tell) -> str:
@@ -252,11 +255,21 @@ class Finder:
             self.waiting[id_] = got
         try:
             tell(find={"id": id_, "query": self.cut(query, 79), "room": self.cut(room if isinstance(room, str) else "", 39)})
+            self.asked = True
             got["done"].wait(self.WAIT_S)
         finally:
             with self.lock:
                 self.waiting.pop(id_, None)
         return got["text"] or "Puffs didn't say how it went. The music may or may not have started: don't say that it plays."
+
+    def drop(self, tell) -> bool:
+        """They paused, or don't want it after all: what waits on the keychain for the call's end is let go (its pill on
+        home goes too). True: one may have waited. Leaving Messages or hanging up never calls this (27 Dec)."""
+        if self.asked:
+            self.asked = False
+            tell(find={"id": "", "query": "", "room": ""})
+            return True
+        return False
 
     @staticmethod
     def cut(text: str, most: int) -> str:
@@ -277,6 +290,23 @@ class Finder:
         got["text"] = text.strip()[:1000]
         got["done"].set()
         return 200, b'{"ok": true}'
+
+
+# What kind of music a name is (27 Dec 7:40 PM: a playlist asked for by its bare title reached Sonos as only that, and a made-up station
+# by that name was started in place of the playlist; Sonos said yes and nothing loaded). The kind goes along in the words
+# Sonos' search gets; a name whose kind isn't known is a playlist, a station only when they ask for one.
+KINDS = ("playlist", "album", "song", "artist", "station")
+KIND = {"type": "string", "enum": list(KINDS), "description": "For play_recent: what the query is. A title you don't surely know as "
+        "an album, a song or an artist is playlist, and so is a mood, a genre or an occasion. station only if they said "
+        "station or radio. Any other action: playlist"}
+_SAYS_KIND = re.compile(r"\b(playlists?|albums?|songs?|tracks?|soundtracks?|stations?|radio|artists?|by)\b", re.I)
+
+
+def with_kind(query: str, kind=None) -> str:
+    q = query.strip()
+    if _SAYS_KIND.search(q) or kind == "artist":     # an artist's name as it is: that has worked
+        return q
+    return f"{q} station" if kind == "station" else f"the {kind if kind in KINDS else 'playlist'} {q}"
 
 
 class CallTools:
@@ -302,9 +332,17 @@ class CallTools:
     ANY_MUSIC = ("Control the user's Sonos speakers: play, pause, next, volume, shuffle, repeat, which room, and playing any "
                  "music by name: a song, album, artist, playlist, station, or a mood or kind of music ('relaxing Christmas "
                  "music in the office'). That is action play_recent, with everything they said about the music in query, the "
-                 "artist and the music service too if named, and nothing else. It can take ten seconds. A request that names no "
+                 "artist and the music service too if named, and nothing else, and in kind what it is. Most music starts only once the call is over: "
+                 "say so when the result does; it goes on even if they hang up or leave Messages. Action cancel ('never mind', "
+                 "'don't play it') drops music that still waits for that, and nothing else; action pause drops it too. A request that names no "
                  "music ('play some music', 'resume', 'hit play') is action resume: it presses Play on what is already loaded. "
-                 "Also answers what's playing. Never say something plays unless the result says so.")
+                 "Also answers what's playing. Never say something plays unless the result says so. "
+                 + puffs_sonos.MUSIC_ROOMS)
+    # the talk button says the result itself; in a call GPT's words are all there is, and none came out as "didn't go through"
+    SPOKEN = "One call is enough: the result is spoken for you, so add nothing after it."
+    SAY_IT = "One call is enough. Then always say what the result says; if nothing plays, say why."
+    ONLY_RECENT = ("Not played, nothing changed: that isn't in their recent music, and with Find any music switched off that is all "
+                   "that can be started by name. The switch is on Puffs, in Settings, AI. Say that; don't ask them to say it again.")
     SHOWN = "It's on their screen. Say in a sentence or two that it's there; never read the list out."
 
     def __init__(self, tools, about: About, cfg: dict | None = None, tell=lambda **k: None, switch=None, finder=None):
@@ -322,9 +360,15 @@ class CallTools:
         if not (self._private or self._about.eid):
             have = [d for d in have if d["name"] != "alert_done"]
         if self._find:
-            have = [{**d, "description": self.ANY_MUSIC} if d["name"] == "music" else d for d in have]
+            have = [self._any_music(d) if d["name"] == "music" else d for d in have]
+        have = [{**d, "description": d["description"].replace(self.SPOKEN, self.SAY_IT)} if d["name"] == "music" else d for d in have]
         have = have + ([self.CLAUDE] if self._switch else []) + [self.SHOW]
         return have + ([self.NOTE] if self._about.cameras else [])
+
+    def _any_music(self, d: dict) -> dict:
+        sch = d.get("input_schema") or {}
+        return {**d, "description": self.ANY_MUSIC, "input_schema": {
+            **sch, "properties": {**(sch.get("properties") or {}), "kind": KIND}, "required": [*(sch.get("required") or []), "kind"]}}
 
     def for_call(self) -> str:
         """What the watch and alert tools need to know."""
@@ -364,6 +408,30 @@ class CallTools:
             return False
         return drawn_again(getattr(self._tools, "drawn", None), args["subject"], args.get("animated") is True)
 
+    def _found(self, args: dict) -> tuple[str, bool]:
+        """The rooms are grouped on the Mac first (several, a named group, or one room out of a bigger group), so
+        the keychain's search starts on exactly them, now or after the call (27 Dec: one speaker named, its whole
+        big group played). The keychain is handed the group's leader."""
+        room, said, label = args.get("room"), "", ""
+        pick = getattr(self._tools, "music_find_room", None)
+        if callable(pick):
+            try:
+                room, said, label = pick(args)
+            except Exception as e:   # no such room, no speakers: nothing asked of the keychain
+                return str(e), True
+        log = getattr(getattr(self._tools, "sonos", None), "log", None)
+        if callable(log):   # what the model took it for; never the title
+            kind = args.get("kind")
+            log(f"music: asked by voice, kind {kind if kind in KINDS else 'missing' if not kind else 'unknown'}")
+        text = self._find.ask(with_kind(args["query"], args.get("kind")), room, self._tell)
+        if label and isinstance(room, str) and room:   # "starts it in Den" -> "starts it upstairs"
+            text = text.replace(f" in {room} by itself", f" {puffs_sonos.where(label)} by itself")
+        if text.startswith("Not played: Sonos couldn't find"):   # a name as heard: the nearest one (27 Dec)
+            near = getattr(self._tools, "music_closest", lambda q: "")(args["query"])
+            if near:
+                text += f" The closest in their recent music is \"{near}\": ask in one short question whether they meant that."
+        return (text + (" " + said if said else "")), False
+
     def _act(self, name: str, args: dict) -> tuple[str, bool]:
         if isinstance(args, dict) and self._not_ours(name, args):
             return "That is about their mail, which live voice can't use yet. The talk button can, with Puffs on Mac + Anthropic.", True
@@ -371,9 +439,19 @@ class CallTools:
             return DRAWN_SAID, False
         if name == "music" and self._find and isinstance(args, dict) and args.get("action") == "play_recent" \
                 and isinstance(args.get("query"), str) and args["query"].strip():   # Puffs finds it, as with the Mac off
-            return self._find.ask(args["query"], args.get("room"), self._tell), False
+            return self._found(args)
+        if name == "music" and self._find and isinstance(args, dict) and args.get("action") == "cancel":   # "never mind" (27 Dec)
+            if self._find.drop(self._tell):
+                return "Cancelled: the music that waited for the call's end won't start. Nothing else changed.", False
+            return "Nothing was waiting to start. Nothing changed.", False
+        if name == "music" and self._find and isinstance(args, dict) and args.get("action") == "pause":
+            self._find.drop(self._tell)
+        if name == "music" and self._find and isinstance(args, dict):   # ours alone: the bridge's own tool has no "kind"
+            args = {k: v for k, v in args.items() if k != "kind"}
         out, bad = self._tools.run(name, args)
         if bad:
+            if name == "music" and not self._find and "in your recent music" in str(out):
+                return self.ONLY_RECENT, True
             return out, bad
         if name == "music" and getattr(self._tools, "music_card", None):       # now playing, as the talk path shows it
             self._tell(card=self._tools.music_card)

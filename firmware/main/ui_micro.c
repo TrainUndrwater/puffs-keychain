@@ -11,6 +11,7 @@
 #include "audio.h"
 #include "drag_logic.h"
 #include "cam_alert.h"   // cam_quiet_now: no text ticks 9:30 PM to 7 AM
+#include "talk_home_logic.h"   // tw_tick_ok: the text tick's rule, host-tested
 #include "esp_timer.h"
 #include "bsp/esp-bsp.h"
 #include <stdlib.h>
@@ -65,6 +66,29 @@ static bool tap_now(void)   // false: the gate said no
     haptic_click("tap", true);   // the tap buzz (haptic_click)
     return true;
 }
+// a held control took hold (Music's volume ring): one tap click, never with haptics off or in quiet hours
+bool ui_micro_hold_click(void)
+{
+    if (haptic_strength() == 0 || cam_quiet_now()) return false;
+    return tap_now();
+}
+// a held control opened its own mode (Music's volume ring): a firm buzz the finger can feel, every time. It's the
+// person's own act, so quiet hours and Silent don't stop it (Silent mutes sounds; this has none), nor the tap gate:
+// only haptics off (strength 0). Heavy (Experimental's named one, with any edits), vibration only.
+bool ui_micro_hold_buzz(void)
+{
+    if (haptic_strength() == 0) return false;
+    int i = hx_named_index("heavy");
+    const hx_pattern_t *d = hx_named(i);
+    if (!d) return false;
+    hx_edit_t ed[HX_EV_MAX];
+    hx_event_t ev[HX_EV_MAX];
+    haptic_hx_edits(i, ed);
+    hx_pattern_t p = { "hold", HX_SOUND_NONE, (uint8_t)hx_apply(d, ed, ev), ev };
+    if (haptic_busy()) haptic_stop();   // never queued behind a tick: felt as the mode opens
+    s_tap_at = esp_timer_get_time();    // the tap gate counts it as this touch's buzz
+    return haptic_play_events(&p);
+}
 bool ui_micro_tap_quiet(void) { return haptic_quiet_after_tap(esp_timer_get_time(), s_tap_at); }
 // Every control made with ui_press clicks when it's tapped (owner, 16 Dec 8:07/8:09 PM; back 9:03 PM)
 void ui_haptic_tap(void) { ui_micro_tap(); }
@@ -118,19 +142,23 @@ void ui_micro_tap_everywhere(void)
 // TEXT_GAP_MS, never while a finger is on the glass (scrolling: the owner disliked scroll buzzes).
 #define TEXT_GAP_MS 150
 static unsigned s_text_ticks, s_text_skipped;
-void ui_micro_text_tick(bool chat_text)
+bool ui_micro_text_tick(bool chat_text)
 {
     static int64_t at;
-    if (chat_text != nav_chat_open()) return;   // only the screen you're looking at (18 Dec: one click, not two)
+    if (chat_text != nav_chat_open()) return false;   // only the screen you're looking at (18 Dec: one click, not two)
     int64_t now = esp_timer_get_time();
-    if (now - at < TEXT_GAP_MS * 1000LL) { s_text_skipped++; return; }   // let go, never queued
-    lv_indev_t *in = lv_indev_get_next(NULL);
-    for (; in; in = lv_indev_get_next(in))
-        if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER && lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED) { s_text_skipped++; return; }
-    if (haptic_strength() == 0 || haptic_busy() || ui_micro_tap_quiet() || cam_quiet_now()) { s_text_skipped++; return; }   // night: still
+    bool finger = false;
+    for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))
+        finger |= lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER && lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED;
+    // the gap (let go, never queued), a finger, haptics off, another buzz, night: still (tw_tick_ok, host-tested)
+    if (!tw_tick_ok(now, at, TEXT_GAP_MS, cam_quiet_now(), haptic_strength() == 0, finger, haptic_busy() || ui_micro_tap_quiet())) {
+        s_text_skipped++;
+        return false;
+    }
     at = now;
     s_text_ticks++;
     haptic_click("text", false);   // exactly Selection, the click everywhere: "click, click" with the text
+    return true;
 }
 int ui_text_words(const char *t)
 {
@@ -138,11 +166,12 @@ int ui_text_words(const char *t)
     for (const char *c = t; c && *c; c++) if (*c != ' ' && *c != '\n' && (c[1] == ' ' || c[1] == '\n' || c[1] == 0)) n++;
     return n;
 }
-void ui_micro_text_shown(const char *text, int *seen, bool chat_text)
+bool ui_micro_text_shown(const char *text, int *seen, bool chat_text)
 {
     int n = ui_text_words(text);
-    if (n > *seen) ui_micro_text_tick(chat_text);
+    bool t = n > *seen && ui_micro_text_tick(chat_text);
     *seen = n;
+    return t;
 }
 void ui_micro_text_stats(unsigned *ticks, unsigned *skipped)
 {

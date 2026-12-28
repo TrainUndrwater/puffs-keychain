@@ -125,7 +125,7 @@ class AskEnds(unittest.TestCase):
                 self.assertTrue(0 <= after <= limit, f"{start}, {name}: ended {after:.1f} s after you stopped")
 
     def test_dictated_signoff_not_cut_when_the_macs_words_lag(self):
-        # 11 Dec 5:54: "enter enter, thanks so much, Christian" was cut off: on a 40 s
+        # 11 Dec 5:54: "enter enter, thanks so much, Sam" was cut off: on a 40 s
         # dictation the Mac's live words fell 3 s behind while you were still talking
         for name, room, kind in self.ROOMS:
             what, after, _ = ask(-47, room, talk_s=(6,) * 6 + (4,), pause_s=1.0, start="press",
@@ -206,7 +206,7 @@ class SourceGuards(unittest.TestCase):
         # 11 Dec 8:00 (on the card): one size up, Regular 28, for these; the chat stays 26
         self.assertIn("#define APP_LABEL_FONT (&inter_regular_28)", nav)
         self.assertIn('label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Silent")', nav)
-        self.assertIn('s_sb_pct = label(s_sb, &inter_regular_26', nav)   # battery %: left as is (item 4)
+        self.assertNotIn('s_sb_pct', nav)   # the drawer's hidden battery row: gone (28 Dec)
         self.assertIn('lv_obj_t *l = label(r, &inter_regular_28, M_LABEL, name);', nav)
         # alerts and drafts are chat bubbles now (owner, 11 Dec 6:18): the chat's own font
         self.assertIn("bubble(text, false);", nav[nav.index("bool nav_chat_alert("):])

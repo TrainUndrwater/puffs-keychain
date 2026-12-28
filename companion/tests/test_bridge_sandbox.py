@@ -36,6 +36,51 @@ class Profile(unittest.TestCase):
         self.assertEqual(puffs_launch.params({}, sys.executable)["ANTHROPIC"],
                          Path("~/.config/anthropic").expanduser().resolve())
 
+    OUTSIDE = ("/opt", "/usr/local", "/Applications", "/Library", "/private/etc")
+
+    def test_code_outside_home_is_never_written(self):
+        # 26 Dec: (allow default) let the bridge rewrite Homebrew (the launcher's Python, git, gh), which run
+        # outside the sandbox. The denials come after every write allow (later rules win) and cover hard links.
+        sb = PROFILE.read_text()
+        block = sb.split("(deny file-write* file-link", 1)[1].split(")\n\n", 1)[0]
+        for place in self.OUTSIDE:
+            self.assertIn(f'(subpath "{place}")', block)
+        self.assertGreater(sb.index("(deny file-write* file-link"), sb.rindex("(allow file-write*"))
+        self.assertNotIn("(allow file-write", sb.split("(deny file-write* file-link", 1)[1])
+
+    def test_private_words_never_read_or_written(self):
+        # 27 Dec: private-words.txt sits in CONFIG (writable) but is only for tools/check_secrets.py,
+        # outside this sandbox; the bridge has no code path to it and the profile shuts it, after the allows
+        sb = PROFILE.read_text()
+        rule = '(deny file-read* file-write* file-link (literal (string-append (param "CONFIG") "/private-words.txt")))'
+        self.assertIn(rule, sb)
+        self.assertGreater(sb.index(rule), sb.rindex("(allow file-write*"))
+        code = [f for f in HERE.glob("*.py") if re.search(r"private.words", f.read_text(), re.I)]
+        self.assertEqual(code, [])
+
+    def test_no_write_param_covers_code_or_backup_settings(self):
+        # the launcher, tools/, the repo, the daily stamps and the backup settings stay out of reach
+        import puffs_daily
+        sys.path.insert(0, str(HERE.parent / "tools"))
+        writes = re.findall(r'\((subpath|prefix) \(param "([A-Z_]+)"\)\)',
+                            PROFILE.read_text().split("(allow file-write*", 1)[1].split(";;", 1)[0])
+        self.assertEqual({k for _, k in writes}, {"CONFIG", "VAULT", "AUDIO", "CACHE", "ANTHROPIC", "LOGPREFIX"})
+        p = puffs_launch.params({}, sys.executable)
+        repo = Path(os.path.realpath(Path("~/puffs-keychain").expanduser()))
+        protected = [HERE, HERE.parent / "tools", repo, repo / "tools", repo / ".git",
+                     Path(os.path.realpath(puffs_daily.STAMPS)),
+                     Path(os.path.realpath(Path("~/Library/Application Support/Puffs/backup").expanduser())),
+                     Path(os.path.realpath(Path("~/Library/Application Support/Puffs/current").expanduser()))]
+        for kind, k in writes:
+            for q in protected:
+                if kind == "prefix":
+                    self.assertFalse(str(q).startswith(str(p[k])), (k, q))
+                else:
+                    self.assertFalse(q == p[k] or q.is_relative_to(p[k]), (k, q))
+        backup = (HERE.parent / "tools" / "private_backup.py").read_text()
+        self.assertIn('"~/Library/Application Support/Puffs/backup"', backup)
+        self.assertIn('"~/Library/Application Support/Puffs/daily"', (HERE / "puffs_daily.py").read_text())
+
     def test_battery_copy_writes_only_puffs_files_in_logs(self):
         # 18 Dec: its ".battery.log.part" was outside LOGPREFIX, so the sandboxed copy silently stopped
         import inspect, puffs_sync
@@ -129,6 +174,44 @@ class Live(unittest.TestCase):
         self.assertNotEqual(self.run_in("/bin/ls", str(Path.home() / "Desktop")).returncode, 0)
         r = self.run_in(sys.executable, "-I", "-c", f"open({str(self.secret)!r}).read()")
         self.assertIn("Operation not permitted", r.stderr)
+
+    def test_homebrew_and_apps_refused(self):   # 26 Dec: a harmless empty file, removed if it ever lands
+        for place in ("/opt/homebrew", "/opt/homebrew/bin", "/Applications", "/Library/Caches"):
+            if not Path(place).is_dir():
+                continue
+            probe = Path(place) / f".puffs-sb-test-{os.getpid()}"
+            try:
+                r = self.run_in("/usr/bin/touch", str(probe))
+                self.assertFalse(probe.exists(), place)
+                self.assertIn("Operation not permitted", r.stderr)
+            finally:
+                if probe.exists():
+                    probe.unlink()
+
+    def test_temp_folders_still_work(self):
+        for place in (tempfile.gettempdir(), "/private/tmp"):
+            probe = Path(os.path.realpath(place)) / f".puffs-sb-test-{os.getpid()}"
+            try:
+                r = self.run_in("/usr/bin/touch", str(probe))
+                self.assertTrue(probe.exists(), r.stderr)
+            finally:
+                if probe.exists():
+                    probe.unlink()
+
+    def test_private_words_shut_even_inside_config(self):
+        # a stand-in CONFIG folder (never the real ~/.config/puffs): its other files stay writable
+        conf = self.tmp / "conf"
+        conf.mkdir()
+        words = conf / "private-words.txt"
+        words.write_text("stand-in\n")
+        prefix = [f"CONFIG={conf}" if a.startswith("CONFIG=") else a for a in self.prefix]
+        run = lambda *argv: subprocess.run(prefix + list(argv), capture_output=True, text=True, timeout=30)
+        self.assertEqual(run("/usr/bin/touch", str(conf / "watch.json")).returncode, 0)
+        self.assertNotEqual(run("/bin/cat", str(words)).returncode, 0)
+        for how in (f"echo x >> '{words}'", f"rm '{words}'", f"echo x > '{conf}/n' && mv '{conf}/n' '{words}'",
+                    f"ln '{words}' '{conf}/w' && echo x >> '{conf}/w'"):
+            run("/bin/sh", "-c", how)
+            self.assertEqual(words.read_text(), "stand-in\n", how)
 
     def test_no_sandbox_inside_it_so_the_launcher_starts_helpers(self):
         r = self.run_in("/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/bin/echo", "x")

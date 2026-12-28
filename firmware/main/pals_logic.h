@@ -42,3 +42,15 @@ bool pal_head_find(const uint16_t *px, int w, int h, pal_head_t *out);
 // noses stay black; so does anything the crop reaches beyond the frame. Outside the circle: alpha 0.
 // scratch: w*h bytes, the caller's (PSRAM on the device, freed after). false when there is no ink.
 bool pal_head_bake(const uint16_t *px, int w, int h, uint8_t *scratch, int T, uint8_t *out);
+
+// Home's face at boot when the saved one isn't on the card (27 Dec: faces are hidden and replaced
+// often): PAL_FALLBACK if it's there, else the first face by name. names: the card's face folders
+// that open (a valid idle.bin). Folders starting with '.' or holding a '.' (the uploader's x.new /
+// x.old-N) never count. -1 when there's none: the drawn critter, as for a card with no faces.
+#define PAL_FALLBACK "ollie"
+int pal_fallback_pick(const char *const *names, int n);
+
+// The sheet's kept preview block (27 Dec, nav.c pal_res_take): a face's picture job reads its preview.bin straight
+// into it only when the block was taken, nobody owns or fills it, the job is the middle face (dist 0) and the theme
+// is dark (light pictures are made from a copy)
+bool pals_res_claim(bool have, int owner, bool busy, int dist, bool light);

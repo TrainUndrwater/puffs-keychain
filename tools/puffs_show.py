@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Open screens on the keychain quietly (POST /api/show) and screenshot each one,
 for the guide. Loads the token from the companion config itself; never prints it.
-Usage: tools/puffs_show.py OUT_DIR [home apps chat pals settings watching] [--host 10.0.4.191]"""
+Usage: tools/puffs_show.py OUT_DIR [home apps chat pals settings watching] [--host 192.168.1.50]"""
 import argparse, json, os, subprocess, sys, time, urllib.request
 from pathlib import Path
 import sys as _sys
@@ -11,7 +11,7 @@ import puffs_sign  # noqa: E402  (signed requests to the keychain)
 ap = argparse.ArgumentParser()
 ap.add_argument("out")
 ap.add_argument("screens", nargs="*", default=["home", "apps", "chat", "pals", "settings", "watching"])
-ap.add_argument("--host", default="10.0.4.191")
+ap.add_argument("--host", default="puffs.local")
 a = ap.parse_args()
 cfg = json.loads(Path("~/.config/puffs/config.json").expanduser().read_text())
 token = os.environ.get("PUFFS_TOKEN") or cfg.get("token", "")

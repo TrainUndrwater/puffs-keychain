@@ -12,7 +12,15 @@ anything is written. Then it makes them a one-row sheet with the display profile
 tools/sprites_to_sd.py (lit rows only, the round preview, its clock-overlap check) into
 ~/Puffs/sd-staging-<name>, renders a home mockup to build/mockups/<name>-home.png, and uploads with
 tools/puffs_upload_pals.py over the home Wi-Fi (Puffs awake). It never uploads while another upload runs.
-The art itself is never committed."""
+The art itself is never committed.
+
+380x380 frames (26 Dec) are taken as well: busts the keychain places itself, so no display profile is applied;
+they go as a one-row sheet straight to sprites_to_sd.py (--rows 1, --loop-ms by default the frames at 15 fps,
+e.g. 180 frames -> 12000). Their glow may touch the side edges: a note, never a stop.
+
+--profile-line "grow=G bottom=B ..." adds "<name> grow=G bottom=B ..." to ~/.config/puffs/face-profiles.txt
+(never a second line for a name already there; a dry run only says what it would add). start=N, the first frame
+that moves (tools/face_start.py), is added to it (27 Dec), so a picked face starts moving at once."""
 import argparse
 import re
 import subprocess
@@ -25,8 +33,47 @@ sys.path.insert(0, str(ROOT / "tools"))
 # name -> (scale, px the base sits past the screen's bottom edge). "115": reindeer7-115, approved 23 Dec 3:05 PM.
 PROFILES = {"115": (1.15, 20), "native": (1.0, 0)}
 SIDE = 466
+BUST = 380          # 380x380 frames: no profile, one row straight to the converter
+SIZES = (SIDE, BUST)
 MIN_FRAMES = 12
 LOOP_MS = 15000
+BUST_FPS = 15
+PROFILES_TXT = Path.home() / ".config" / "puffs" / "face-profiles.txt"
+
+
+def bust_loop_ms(n: int) -> int:
+    """A 380 face's loop: its frames at 15 fps (180 frames -> 12000 ms)."""
+    return round(n * 1000 / BUST_FPS)
+
+
+def add_profile_line(path: Path, name: str, line: str, dry_run: bool = False) -> str:
+    """Append "<name> <line>" to the face-profiles file unless the name has a line already. What was done, in words."""
+    rest = line.strip()
+    if rest.split(None, 1)[0:1] == [name]:   # given whole, name first
+        rest = rest[len(name):].strip()
+    if not rest or "\n" in rest:
+        raise SystemExit("--profile-line: one line of settings, e.g. \"grow=1.10 bottom=12\"")
+    text = path.read_text() if path.exists() else ""
+    if any(l.split(None, 1)[0] == name for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")):
+        return f"{path} already has a line for {name}: left as it is"
+    new = f"{name} {rest}"
+    if dry_run:
+        return f"dry run: would add to {path}: {new}"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        f.write(("" if not text or text.endswith("\n") else "\n") + new + "\n")
+    return f"added to {path}: {new}"
+
+
+def with_start(line: str | None, idle_bin: Path) -> tuple[str, int]:
+    """27 Dec: the profile line with start=N, the first frame that moves (tools/face_start.py): a picked face starts
+    there on Puffs, not in a still lead-in. A start= already given is kept."""
+    import face_start
+    n = face_start.start_of(idle_bin)
+    words = (line or "").split()
+    if not any(w.startswith("start=") for w in words) and n:
+        words.append(f"start={n}")
+    return " ".join(words), n
 
 
 def frames_in(folder: Path) -> list[Path]:
@@ -48,7 +95,7 @@ def check(fs: list[Path]) -> tuple[list[str], list[str]]:
         missing = sorted(set(range(min(nums), max(nums) + 1)) - set(nums))
         if missing:
             bad.append(f"numbering gaps: {missing[:8]}{' ...' if len(missing) > 8 else ''}")
-    sizes, blank, top_cut, side_cut = set(), [], 0, 0
+    sizes, blank, top_cut, side_cut, side_touch = set(), [], 0, 0, 0
     for p in fs:
         im = Image.open(p)
         sizes.add(im.size)
@@ -61,16 +108,24 @@ def check(fs: list[Path]) -> tuple[list[str], list[str]]:
             top_cut += 1
         if lit[:, 0].mean() > 0.6 and lit[:, -1].mean() > 0.6:
             side_cut += 1
+        elif lit[:, 0].mean() > 0.05 or lit[:, -1].mean() > 0.05:
+            side_touch += 1
     if len(sizes) > 1:
         bad.append("frames of different sizes: " + ", ".join(f"{w}x{h}" for w, h in sorted(sizes)))
-    elif sizes and next(iter(sizes)) != (SIDE, SIDE):
-        bad.append(f"frames are {next(iter(sizes))[0]}x{next(iter(sizes))[1]}; full-screen faces are {SIDE}x{SIDE}")
+    elif sizes:
+        w, h = next(iter(sizes))
+        if w != h:
+            bad.append(f"frames are {w}x{h}; faces are square")
+        elif w not in SIZES:
+            bad.append(f"frames are {w}x{h}; faces are {SIDE}x{SIDE} (full screen) or {BUST}x{BUST}")
     if blank:
         bad.append(f"{len(blank)} black or empty frames: {blank[:6]}")
     if top_cut:
         notes.append(f"art touches the top edge in {top_cut} frames (it will run off the glass)")
     if side_cut:
         notes.append(f"art fills both side edges in {side_cut} frames")
+    if side_touch and sizes == {(BUST, BUST)}:
+        notes.append(f"art touches a side edge in {side_touch} frames (glow? it may show a straight edge)")
     return bad, notes
 
 
@@ -100,6 +155,13 @@ def placed(im, scale: float, base_off: int):
 def mockup(sheet_frames: list, out: Path) -> None:
     """The face over a home screen with the clock (a real screenshot's top, when one is there)."""
     from PIL import Image, ImageDraw, ImageFont
+    if sheet_frames and sheet_frames[0].size != (SIDE, SIDE):   # a 380 bust: on the bottom edge, centred (as home does)
+        fw, fh = sheet_frames[0].size
+        def on_glass(fr):
+            c = Image.new("RGB", (SIDE, SIDE))
+            c.paste(fr, ((SIDE - fw) // 2, SIDE - fh))
+            return c
+        sheet_frames = [on_glass(fr) for fr in sheet_frames]
     ref = ROOT / "build" / "screens" / "home-20261223-144828.png"   # a home with the clock and alerts line (2:48 PM)
     shots = [ref] if ref.exists() else []
     base = Image.open(shots[0]).convert("RGB") if shots else Image.new("RGB", (SIDE, SIDE))
@@ -125,14 +187,33 @@ def mockup(sheet_frames: list, out: Path) -> None:
     sheet.save(out)
 
 
+def blocks_kb(w: int, h: int) -> int:
+    """The keychain holds two RGB565 frame blocks for the face on screen, all the time."""
+    return w * h * 2 * 2 // 1024
+
+
+def too_big(w: int, h: int) -> str:
+    """Why a face this size is refused without --big, or "" (27 Dec: a 466 scene held ~290 KB more
+    PSRAM than a 380 face, which calls and music search need; its frames also outran the card)."""
+    have, cap = blocks_kb(w, h), blocks_kb(BUST, BUST)
+    if have <= cap:
+        return ""
+    return (f"NOT converted: {w}x{h} frames hold {have} KB of PSRAM for the face's two blocks, {have - cap} KB more "
+            f"than a {BUST}x{BUST} face ({cap} KB), all the time; calls and music search need that room. "
+            f"Make it {BUST}x{BUST}, or pass --big to convert it anyway")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("name", help="the face's name, letters, digits and - only (its folder: avatar/<name>)")
     ap.add_argument("--src", type=Path, help="the folder of PNG frames (default avatar/<name>)")
-    ap.add_argument("--profile", default="115", choices=sorted(PROFILES), help="display profile (default 115)")
-    ap.add_argument("--loop-ms", type=int, default=LOOP_MS)
+    ap.add_argument("--profile", choices=sorted(PROFILES), help="display profile for 466 frames (default 115; 380 frames get none)")
+    ap.add_argument("--loop-ms", type=int, help=f"one loop (default {LOOP_MS} for 466 frames, the frames at {BUST_FPS} fps for 380)")
+    ap.add_argument("--profile-line", help='adds "<name> <this>" to face-profiles.txt, e.g. "grow=1.10 bottom=12"')
+    ap.add_argument("--profiles-file", type=Path, default=PROFILES_TXT, help=argparse.SUPPRESS)   # tests
     ap.add_argument("--staging", type=Path, help="where it's converted (default ~/Puffs/sd-staging-<name>)")
     ap.add_argument("--dry-run", action="store_true", help="check, convert and render; no upload")
+    ap.add_argument("--big", action="store_true", help=f"allow frames larger than {BUST}x{BUST} (they hold more PSRAM all the time)")
     a = ap.parse_args(argv)
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,30}", a.name):
         sys.exit("the name: lower-case letters, digits and - only")
@@ -149,17 +230,31 @@ def main(argv=None) -> int:
         for b in bad:
             print("  -", b)
         return 1
-    box = art_box(fs)
-    scale, off = PROFILES[a.profile]
-    print(f"art box {box} in the {SIDE} frame; profile {a.profile}: {scale}x from the bottom centre, base {off} px past the bottom")
     from PIL import Image
     import tempfile
-    placed_frames = [placed(Image.open(p).convert("RGB"), scale, off) for p in fs]
+    side = Image.open(fs[0]).size[0]
+    why = too_big(*Image.open(fs[0]).size)
+    if why and not a.big:
+        print(why)
+        return 1
+    box = art_box(fs)
+    if side == BUST:
+        if a.profile:
+            print(f"note: --profile {a.profile} ignored: {BUST} frames are not scaled")
+        loop_ms = a.loop_ms or bust_loop_ms(len(fs))
+        print(f"art box {box} in the {BUST} frame; no profile (a {BUST} bust, placed by the keychain); loop {loop_ms} ms")
+        placed_frames = [Image.open(p).convert("RGB") for p in fs]
+    else:
+        profile = a.profile or "115"
+        scale, off = PROFILES[profile]
+        loop_ms = a.loop_ms or LOOP_MS
+        print(f"art box {box} in the {SIDE} frame; profile {profile}: {scale}x from the bottom centre, base {off} px past the bottom")
+        placed_frames = [placed(Image.open(p).convert("RGB"), scale, off) for p in fs]
     with tempfile.TemporaryDirectory() as t:
         sheet_path = Path(t) / f"{a.name}-sprites.png"
-        sheet = Image.new("RGB", (SIDE * len(placed_frames), SIDE))
+        sheet = Image.new("RGB", (side * len(placed_frames), side))
         for i, fr in enumerate(placed_frames):
-            sheet.paste(fr, (i * SIDE, 0))
+            sheet.paste(fr, (i * side, 0))
         sheet.save(sheet_path)
         staging = (a.staging or Path.home() / "Puffs" / f"sd-staging-{a.name}").expanduser()
         old = staging / "puffs" / "sprites" / a.name
@@ -170,7 +265,7 @@ def main(argv=None) -> int:
             print(f"earlier conversion moved to {dest}")
         staging.mkdir(parents=True, exist_ok=True)
         r = subprocess.run([sys.executable, str(ROOT / "tools" / "sprites_to_sd.py"), str(sheet_path), str(staging),
-                            "--name", a.name, "--rows", "1", "--loop-ms", str(a.loop_ms)], capture_output=True, text=True)
+                            "--name", a.name, "--rows", "1", "--loop-ms", str(loop_ms)], capture_output=True, text=True)
         print("\n".join(l for l in (r.stdout + r.stderr).splitlines()[-4:] if l.strip()))
         if r.returncode:
             print("conversion FAILED")
@@ -179,6 +274,10 @@ def main(argv=None) -> int:
     mockup(placed_frames, mock)
     size_mb = sum(p.stat().st_size for p in (staging / "puffs" / "sprites" / a.name).rglob("*") if p.is_file()) / 1e6
     print(f"staged {staging} ({size_mb:.1f} MB); mockup {mock}")
+    line, start = with_start(a.profile_line, staging / "puffs" / "sprites" / a.name / "idle.bin")
+    print(f"starts moving at frame {start}; profile line: {a.name} {line}".rstrip())
+    if a.profile_line:   # (otherwise only printed: a line added here would block a later --profile-line)
+        print(add_profile_line(a.profiles_file.expanduser(), a.name, line, a.dry_run))
     if a.dry_run:
         print("dry run: not uploaded. To upload: python3 tools/puffs_upload_pals.py --src", staging, a.name)
         return 0

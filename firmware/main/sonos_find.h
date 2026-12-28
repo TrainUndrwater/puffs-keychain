@@ -1,5 +1,5 @@
-// Any music by name, from Puffs itself, the Mac on or off: Settings > AI > "Find any music", off until
-// switched on. See sonos_find_logic.h for how, and for what is checked before anything may play. Sonos' sign-in comes
+// Any music by name, from Puffs itself, the Mac on or off: Settings > AI > "Find any music", on unless
+// switched off. See sonos_find_logic.h for how, and for what is checked before anything may play. Sonos' sign-in comes
 // once from the Mac (companion/puffs_sonos_signin.py, sealed, at home only) and is then Puffs' own, in NVS, unencrypted
 // like the rest of it. Never in a log line: the request, a room, an id or a token.
 #pragma once
@@ -12,20 +12,31 @@ typedef enum {
     FIND_STARTED,     // Sonos took it (the speaker says whether it plays)
     FIND_NOT_FOUND,   // Sonos has nothing like it, or it couldn't be started: nothing changed
     FIND_NO_SIGNIN, FIND_SIGNIN_ENDED,
-    FIND_FAILED,      // no answer, no memory, no key: nothing was started
+    FIND_FAILED,      // no answer, no key: nothing was started
     FIND_UNSURE,      // it was approved, and the answer never came
+    FIND_IN_CALL,     // a call is on: nothing was started, and nothing is asked before it ends
+    FIND_NO_MEMORY,   // too little to ask with: nothing was started
 } find_t;
+#define FIND_ROOM_MAX  40
+#define FIND_QUERY_MAX 80
 
 #if CONFIG_PUFFS_LIVE_VOICE
 void sonos_find_init(void);        // the main task, at boot: the switch and the sign-in
 void sonos_find_tick(void);        // the main task: saves what changed; asks the Mac for a sign-in when there is none
 bool sonos_find_on(void);
+bool sonos_find_busy(void);     // a search is running (sonos_find)
 void sonos_find_set(bool on);      // the main task or LVGL's (it writes flash)
 const char *sonos_find_line(void); // for its row in Settings
 // Starts query in the speakers' group. Waits up to wait_ms; call from a task with a PSRAM stack
 find_t sonos_find(const char *query, const char *group, int wait_ms);
+// Never during a call: a call leaves 10 to 13 KB of internal RAM as it connects (24 Dec), so a search opens no connection
+// beside one. Asked for in a call, it waits here for the call's end. The latest one counts; kept in memory only
+void sonos_find_later(const char *room, const char *query);
+bool sonos_find_later_drop(void);  // true: one was waiting
+bool sonos_find_later_due(char *room, char *query);   // the main task, each pass: true once, when it is time (FIND_ROOM_MAX, FIND_QUERY_MAX)
 #else
 static inline void sonos_find_init(void) {}
 static inline void sonos_find_tick(void) {}
 static inline bool sonos_find_on(void) { return false; }
+static inline bool sonos_find_busy(void) { return false; }
 #endif

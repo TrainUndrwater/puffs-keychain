@@ -217,12 +217,12 @@ class TiltsAlwaysFit(unittest.TestCase):
 
     def test_pal_lent_then_sized(self):
         begin = fn(NAV, "static void drawer_edit_begin(void)")
-        self.assertIn("sprites_release_frames(true);", begin)
+        self.assertIn("arena_lend(SPR_LEND_DRAWER, true);", begin)
         self.assertNotIn("de_levels_for", begin)
         tick = fn(NAV, "static void de_tick(lv_timer_t *tm)")
         self.assertIn("sprites_frames_released()", tick)
         self.assertLess(tick.index("de_levels_for"), tick.index("de_make_some(2);"))
-        self.assertIn("sprites_release_frames(false);", fn(NAV, "static void drawer_edit_end(void)"))
+        self.assertIn("arena_lend(SPR_LEND_DRAWER, false);", fn(NAV, "static void drawer_edit_end(void)"))
 
     def test_seven_apps_get_three_tilts_with_the_pal_lent(self):
         frame = 136 * 152 * 3

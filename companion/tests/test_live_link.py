@@ -131,7 +131,9 @@ class LinkTest(unittest.TestCase):
         _, got2, _, _ = self.call()
         until(lambda: (b"L", b'{"draw": "a red fox by a fire"}') in got2)
         self.assertIsNone(self.link.pending_draw)
-        self.assertEqual(drew[-1], ("a red fox by a fire", False, False))
+        # the bridge notes it as drawn only once send() returns, a moment after the frame reaches us (flaked 27 Dec)
+        until(lambda: drew[-1] == ("a red fox by a fire", False, False))
+        self.assertEqual(len(drew), 2)
         Talker.made[1].stop()
 
     def test_the_check_in_hands_it_over_once(self):

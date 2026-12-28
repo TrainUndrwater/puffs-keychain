@@ -50,9 +50,10 @@ class ChimeMono(unittest.TestCase):
         self.assertIn("esp_codec_dev_write(s_spk, s_chime_st, k * 2 * sizeof(int16_t));", play)
         task = a[a.index("static void chime_task(void *arg)"):]
         task = task[:task.index("\n}\n")]
-        self.assertIn("chime_play(buf, n);", task)
-        # the piece buffer is not internal RAM
-        self.assertIn("static EXT_RAM_BSS_ATTR int16_t s_chime_st[CHIME_PIECE * 2];", a)
+        self.assertIn("chime_play_counted(buf, n);", task)   # its gaps counted (27 Dec)
+        # the piece buffer: 1 KB of internal RAM since 27 Dec (the chime choppy with PSRAM busy), was 2 KB of PSRAM
+        self.assertIn("#define CHIME_PIECE 256", a)
+        self.assertIn("static int16_t s_chime_st[CHIME_PIECE * 2];", a)
 
 
 if __name__ == "__main__":

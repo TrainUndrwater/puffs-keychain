@@ -36,7 +36,7 @@ class SlideAngle(unittest.TestCase):
         self.assertIn("if (s_set_scroll) lv_obj_remove_flag(s_set_scroll, LV_OBJ_FLAG_SCROLLABLE);   // the finger drives the slider now", nav)
         self.assertIn("int d = drag_slide_decide(p.x - p0.x, p.y - p0.y);", lab)
         self.assertIn("lv_obj_remove_flag(s_scroll, LV_OBJ_FLAG_SCROLLABLE);   // the finger drives the slider now", lab)
-        self.assertIn("on_row ? (dy < 0 ? -dy : dy) * 1000 > (dx < 0 ? -dx : dx) * 700", ml)   # Sonos volume
+        self.assertIn("on_row ? (dy < 0 ? -dy : dy) * 1000 > (dx < 0 ? -dx : dx) * 1192", ml)   # Sonos volume: +-50 deg (27 Dec)
 
 
 class BackButton(unittest.TestCase):

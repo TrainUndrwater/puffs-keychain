@@ -39,3 +39,13 @@ bool hm_shown(bool on_home, bool listening, int rest_stage, bool covered)
 {
     return on_home && !listening && rest_stage == 0 && !covered;
 }
+
+bool hm_bar_up(bool bar_moving, bool strip_on, bool call_home, bool demo)
+{
+    return bar_moving || (strip_on && (call_home || demo));
+}
+
+bool hm_music_tap_acts(bool bar_up)
+{
+    return !bar_up;
+}

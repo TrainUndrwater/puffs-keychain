@@ -50,7 +50,7 @@ class Wired(unittest.TestCase):
 
     def test_waits_for_the_grow_picture_capped(self):
         w = self.G.index("for (; gw < GALLERY_GROW_WAIT_MS / 20 && s_gbuf; gw++) vTaskDelay(pdMS_TO_TICKS(20));")
-        m = self.G.index("int side = gallery_full_side(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), big);")
+        m = self.G.index("int side = gallery_full_side(room_free, big);")   # (a free frame block counted, 26 Dec)
         self.assertLess(w, m)   # measured after the wait, not before
         self.assertIn("#define GALLERY_GROW_WAIT_MS 500", (FW / "gallery_logic.h").read_text())
         self.assertIn("static uint16_t *volatile s_gbuf;", self.G)   # (read by the worker, freed by LVGL)
@@ -60,7 +60,7 @@ class Wired(unittest.TestCase):
         self.assertLess(body.index("grow_free();"), body.index("s_growing = false;"))
 
     def test_said_not_silent(self):
-        self.assertIn('use_log("gallery: drawing %u %s (its picture %d px; the player says the size it plays at; PSRAM largest %u KB)"', self.G)
+        self.assertIn('use_log("gallery: drawing %u %s (its picture %d px; the player says the size it plays at, and its frames shown at close; PSRAM largest %u KB)"', self.G)
 
     def test_plays_at_352_not_still_by_rule(self):
         """an animated drawing tapped in Gallery stayed still (open at 352 px: a rule)."""
@@ -121,13 +121,13 @@ class PictureFirst(unittest.TestCase):
     G = (FW / "gallery.c").read_text()
 
     def test_buffer_before_file_no_leak(self):
-        w = self.G[self.G.index("int side = gallery_full_side(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), big);"):]
-        self.assertLess(w.index("uint16_t *px = heap_caps_aligned_alloc("), w.index("read_all(p, &n, JPEG_MAX)"))
+        w = self.G[self.G.index("int side = gallery_full_side(room_free, big);"):]
+        self.assertLess(w.index("uint16_t *px = bigbuf_get("), w.index("read_all(p, &n, JPEG_MAX)"))
         self.assertIn("uint8_t *jpg = px ? read_all(p, &n, JPEG_MAX) : NULL;", w)
         self.assertIn("bool ok = jpg && camplay_decode_scaled(jpg, n, px, side);", w)
-        self.assertIn('!px ? "no room" : !jpg ? "no file" : "no decode"', w)
+        self.assertIn('!px ? "no room" : !jpg ? (n == READ_NO_ROOM ? "no room for its file" : "no file") : "no decode"', w)
         tail = w[w.index("bool ok = jpg"):w.index("continue;")]
-        self.assertIn("heap_caps_free(px);", tail)   # a missing JPEG: the picture goes back, no leak
+        self.assertIn("bigbuf_put(px);", tail)   # a missing JPEG: the picture goes back, no leak
         n = self.G[self.G.index("static bool nb_next"):] if "static bool nb_next" in self.G else self.G
         self.assertIn("uint8_t *jpg = px ? read_all(p, &n, JPEG_MAX) : NULL;\n        ok = jpg && camplay_decode_scaled(jpg, n, px, side);", self.G)
         self.assertIn("int side = gallery_full_side(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), big) == GALLERY_GLASS ? GALLERY_GLASS : 0;", self.G)

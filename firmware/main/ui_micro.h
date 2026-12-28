@@ -24,7 +24,9 @@ void ui_micro_squish_switch(lv_obj_t *sw);
 // a lab preset by name ("Success", "Failure", "Tap", "Click") as the person tuned it; only_silent:
 // skip it unless Silent is on (the way the answer buzz works)
 void ui_micro_buzz(const char *preset, bool only_silent);
-bool ui_micro_tap_quiet(void);   // a tap buzzed in the last 300 ms: nothing else buzzes on top of it
+bool ui_micro_tap_quiet(void);
+bool ui_micro_hold_click(void);   // a hold took (the volume ring): one click, unless haptics are off or it's quiet hours   // a tap buzzed in the last 300 ms: nothing else buzzes on top of it
+bool ui_micro_hold_buzz(void);   // a held control opened its mode: a firm buzz, quiet hours and Silent too; not with haptics off
 void ui_micro_tap(void);      // a control tap: Click's buzz, its sound half as loud
 void ui_micro_tap_everywhere(void);   // every tap on anything that acts clicks (call once, display locked)
 void ui_micro_ticks(int n);   // n Clicks (buzz and sound), slowing like a prize wheel: the pals switcher
@@ -55,10 +57,10 @@ bool ui_micro_todo_done(lv_obj_t *label);
 // Text appeared on screen (owner, 17-18 Dec): Puffs' words, your words, errors, all one click path:
 // Selection, at most one per 150 ms, never under a finger, and only from the screen that's showing
 // (chat_text: the chat's words; false: home's)
-void ui_micro_text_tick(bool chat_text);
+bool ui_micro_text_tick(bool chat_text);   // true: it ticked
 // The one text tick for every bubble, yours and Puffs', live or Mac (owner, 21 Dec 2:09 PM: "anytime text is shown,
 // there's just a vibrate"): call it with a bubble's whole text each time it changes; it ticks when it holds more words
 // than *seen did (ui_text_words, host-tested), at most one every TEXT_GAP_MS, the rest let go, never queued
-void ui_micro_text_shown(const char *text, int *seen, bool chat_text);
+bool ui_micro_text_shown(const char *text, int *seen, bool chat_text);   // true: it ticked
 int ui_text_words(const char *text);
 void ui_micro_text_stats(unsigned *ticks, unsigned *skipped);   // since the last call; zeroes them

@@ -142,7 +142,7 @@ STYLE = (   # the same Puffs as VOICE_STYLE in puffs_bridge.py, written for a mo
     "every question of fact, anything about the person, their notes, lists or day, the weather, news, "
     "prices, places, music and the speakers, what to buy or get, and everything they ask you to do, even when you "
     "think you know. Also hand it a lasting fact they tell you about themselves, and \"forget that\", without "
-    "mentioning it; a yes or no to something your backend proposed; asking you to draw a picture, a moving one too; asking you to take a voice note or record a meeting; asking to switch to Anthropic or Claude; and anything they say about who or what was in a camera video. While you wait, say a word or "
+    "mentioning it; a yes or no to something your backend proposed; asking you to draw a picture, a moving one too; asking to send or email a picture to them or someone else; asking you to take a voice note or record a meeting; asking to switch to Anthropic or Claude; and anything they say about who or what was in a camera video. While you wait, say a word or "
     "two at most, never a guess. Then tell them what it found, "
     "faithfully: add nothing to it, and if it says it couldn't, say that. Never claim something was "
     "done unless the backend said so."
@@ -159,7 +159,7 @@ LOOKUP = (
     "you know it), and don't read the address out: it's on their screen. "
     "For what to get, name one good pick and why. Search the web when the answer could have "
     "changed, but never for weather that is already in the facts. A request to draw, sketch, paint or picture "
-    "something, the weather included, is only a drawing: call draw and don't report the weather. draw can make a moving picture too (animated true): never say you can't make things move; a picture already drawn can't be made to move, so offer to draw it again, moving. To take a voice note or record a meeting, call voice_note; what an earlier one said is in voice_notes. Use a tool only for what they asked, once: if the conversation shows it was already "
+    "something, the weather included, is only a drawing: call draw and don't report the weather. draw can make a moving picture too (animated true): never say you can't make things move; a picture already drawn can't be made to move, so offer to draw it again, moving. To take a voice note or record a meeting, call voice_note; what an earlier one said is in voice_notes. To send, email or share a picture that is already drawn, call email_picture, never draw. Use a tool only for what they asked, once: if the conversation shows it was already "
     "done, don't do it again. An email draft: when they dictate it, use their own words in their order, only tidied, as plain paragraphs. "
     "The whole draft appears on their screen as it is saved, so never read it out or retell it; the draft tools "
     "say what to answer. A new watch is only proposed: say its plan and nothing else, and confirm it only when they have then said yes. "
@@ -732,7 +732,7 @@ NOTE_TOOLS = ("list_add", "list_read", "vault_search", "vault_read", "remember",
 # unless zero data retention is approved for the account. Until "voice_personal" is on, these are the only tools: they
 # act on what was just said and send nothing back from the notes, lists or memories.
 OPEN_TOOLS = ("music", "remember", "list_add", "use_claude", "draw", "show_text", "show_place", "voice_note")   # these send nothing personal back
-PRIVATE_TOOLS = ("calendar", "mail_search", "mail_read", "draft_email", "draft_read")
+PRIVATE_TOOLS = ("calendar", "mail_search", "mail_read", "draft_email", "draft_read", "email_picture")
 FIND_ABOUT = {"name": "find_about", "description": (
     "Find what the person's own notes, contacts, mail and calendar say about someone or something, all at once: an address, a "
     "phone number, a birthday, plans, when something is. Use it first for any question about their people or life."),
@@ -782,6 +782,7 @@ class _Turn:
             known.append(getattr(tools, "for_call", lambda: "")())
         self.ask = "<facts>" + "\n".join(k for k in known if k) + f"</facts>\n<conversation>\n{talk}\n</conversation>"
         self.talk, self.ran = talk, []      # what was asked, and the tools this lookup really called
+        self.music = ""                     # what the speakers' tool said last: the answer, should the model add no words
         if tools is not None and hasattr(tools, "again"):   # "draw it again": the repeat guard steps aside
             import puffs_live_memory
             said = [x for x in talk.splitlines() if x.startswith("Person:")]
@@ -816,6 +817,12 @@ class _Turn:
             return "That isn't available in live voice.", True
         if name == "find_about":
             return self.find_about(args.get("query") if isinstance(args, dict) else None)
+        if name == "email_picture":      # its own repeat guard; to anyone but the owner, not after reading strangers' words
+            if self.strangers and puffs_tools.held(name, args):
+                return "Not sent. " + puffs_tools.HELD_NOTE, True
+            out, bad = self.tools.run(name, args)
+            self.saved_now = self.saved_now or not bad
+            return str(out), bad
         held = name in puffs_tools.HELD_AFTER_READING or name == "video_note"
         if self.strangers and held:
             return "Not saved. " + puffs_tools.HELD_NOTE, True
@@ -836,6 +843,8 @@ class _Turn:
                     self.proposed = self.proposed or name == "create_watch"
                 return str(out)[:12000], bad
         out, bad = self.tools.run(name, args)
+        if name == "music":
+            self.music = str(out).strip()
         if name == "vault_read" and not bad and len(str(out)) <= 12000 and "more characters]" not in str(out)[-60:]:
             self.whole.add(args.get("path"))
         self.strangers = self.strangers or name in puffs_tools.READS_STRANGERS
@@ -957,7 +966,7 @@ def gpt_lookup(cfg: dict, key: str, facts=lambda: "", tools=None, post=openai_po
                 if rule is not None:
                     return rule, usd
                 if text or t.ran or proposed:
-                    return text, usd
+                    return text or t.music, usd
                 if not retried:          # no tool and no words: asked once more, the same question
                     retried = True
                     items = items[:len(items) - len(out)]
@@ -1009,7 +1018,7 @@ def claude_lookup(cfg: dict, facts=lambda: "", tools=None):
                 if rule is not None:
                     return rule, usd
                 if text or t.ran or proposed:
-                    return text, usd
+                    return text or t.music, usd
                 if not retried:          # no tool and no words: asked once more
                     retried = True
                     msgs.pop()

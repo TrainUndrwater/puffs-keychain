@@ -22,6 +22,7 @@ puffs_sync.py). See companion/README.md.
 from __future__ import annotations
 
 import argparse
+import functools
 import random
 import hashlib
 import hmac
@@ -57,6 +58,7 @@ import puffs_shot  # noqa: E402  (a screenshot of the keychain, asked for on thi
 import puffs_ble  # noqa: E402  (Bluetooth nudges a resting keychain, carried by PuffsBar)
 import puffs_vnotes  # noqa: E402  (voice notes: written up here, shown on Puffs)
 import puffs_household  # noqa: E402  (the camera notes kept on Puffs)
+import puffs_panel  # noqa: E402  (what the Mac app's panel shows)
 import puffs_live_link  # noqa: E402  (live voice on the keychain; off unless live_voice is set)
 from puffs_sync import log  # noqa: E402
 
@@ -346,11 +348,20 @@ DISALLOWED_TOOLS = ",".join([
 ])
 
 
-def spent_this_month():
-    """[about what Claude has cost this month, the limit], for the Mac app. None before the count exists."""
-    import puffs_budget
-    b = puffs_budget.ACTIVE
-    return [b.spent(), b.monthly_usd] if b else None
+def provider_month_usd(cfg: dict, brain) -> dict:
+    """{"claude": [spent, limit], "openai": [spent, limit]} this month, each from the count its limit goes by.
+    OpenAI's is live voice's (voice-use.json), which every GPT call shares. The status used to read openai-use.json,
+    the ChatGPT experiment's own, and said $0.00 with $5.02 spent (26 Dec); that one only when it is the brain."""
+    import puffs_llm
+    openai = getattr(brain, "openai_budget", None) if cfg.get("brain") == "openai" else puffs_llm.ledger()
+    return {name: [b.spent(), b.monthly_usd]
+            for name, b in (("claude", getattr(brain, "budget", None)), ("openai", openai)) if b is not None}
+
+
+def month_usd(cfg: dict, brain) -> list | None:
+    """[spent, limit] of whoever is answering now, for /health. None before the count exists."""
+    gpt = cfg.get("brain") == "openai" or cfg.get("provider") == "gpt"
+    return provider_month_usd(cfg, brain).get("openai" if gpt else "claude")
 
 
 _clock_fixed = 0.0
@@ -380,7 +391,7 @@ def fix_keychain_clock(cfg: dict, ip: str) -> None:
 
 class HomeOnlyServer(http.server.ThreadingHTTPServer):
     """Answers only the Mac itself and the home network: the subnet set as
-    home_subnet in config.json (e.g. "10.0.4.0/24"), else the /24 the
+    home_subnet in config.json (e.g. "192.168.1.0/24"), else the /24 the
     keychain was last seen on (board_ip), else private addresses only.
     On a café or hotel network the keychain's subnet won't match, so other
     devices there get no answer at all."""
@@ -426,6 +437,7 @@ def content_length(headers, limit: int) -> int | None:
 
 
 SCREEN_PASS: dict = {}   # armed by tools/screen_pass.py, told to the keychain once in its /batlog answer
+MUSIC_BENCH: dict = {}   # the A/B test build's Music swipe bench: armed locally (POST /api/music-bench), told the same way
 
 BOARD_IP_FILE = Path("~/.config/puffs/board_ip").expanduser()
 # Voices the keychain can pick from (Settings > Voices, up to 6). Each is a
@@ -661,12 +673,25 @@ CAMERA_POST = ("/camera/mute", "/camera/pause", "/camera/settings")
 MUSIC_POST = ("/music/act", "/music/play", "/music/room")
 
 
+# What Music's fonts on the keychain hold (their lv_font_conv -r range, firmware sonos_parse.c sp_device_text):
+# ASCII, Latin-1 (é ñ ü ø, no-break space; not the soft hyphen, which Inter has no glyph for), – —, ‘ ’ ‚ ‛ “ ” • …
+MUSIC_FONT = re.compile("[^\x20-\x7e\xa0-\xac\xae-\xff\u2013\u2014\u2018-\u201d\u2022\u2026]")
+
+
+def music_text(text: str | None) -> str | None:
+    """A song, artist or room name as the keychain's Music screens can draw it: accents and curly quotes kept
+    (27 Dec: a title with a curly apostrophe showed a box), anything else (emoji, other scripts) left out."""
+    if not text:
+        return text
+    return re.sub(r"(?<=\S)  +(?=\S)", " ", MUSIC_FONT.sub("", text)).strip()
+
+
 def music_device(obj):
-    """The Music app's JSON with the keychain's plain-ASCII text. A Recent entry's play
+    """The Music app's JSON with text the keychain's Music fonts can draw (music_text). A Recent entry's play
     info (uri, meta) and the speakers' addresses go through as they are: the keychain
     hands them to the speakers itself."""
     if isinstance(obj, str):
-        return device_text(obj)
+        return music_text(obj)
     if isinstance(obj, dict):
         return {k: v if k in ("uri", "meta", "hosts") else music_device(v) for k, v in obj.items()}
     if isinstance(obj, list):
@@ -1367,7 +1392,7 @@ class Brain:
                 for b in final.content:
                     if puffs_tools.is_web_block(b):
                         seen = True
-                    elif b.type == "tool_use" and seen and b.name in puffs_tools.HELD_AFTER_READING:
+                    elif b.type == "tool_use" and seen and puffs_tools.held(b.name, b.input):
                         held.add(b.id)
                 for c in calls:
                     if c.id in held:
@@ -1765,6 +1790,29 @@ def synthesize(cfg: dict, text: str, tone: str | None = None) -> bytes:
             return clean_wav(w.readframes(w.getnframes()))
 
 
+# What Puffs' own drawings cost (it calls OpenAI's images API itself and stops reading at the picture's end, before
+# the usage block), counted at a fixed estimate per finished drawing so the month's $15 meter sees them:
+DRAW_USD_ANIMATED = 0.0323   # measured: the 23 Dec fox test, same model and settings (464 px, 9 frames, low)
+DRAW_USD_STILL = 0.0323      # NOT measured: OpenAI's price page gives tokens, not a per-image price for 1024 px low;
+                             # the animated figure stands in until one still's usage is read
+DRAW_LEDGER = None           # live voice's month count (puffs_live.ledger), set at start
+_DRAWN = re.compile(r'^\S+ \S+ \+\d+s drawing (\(animated\) )?".*": drawn, ', re.M)
+_drawn_seen: list = []       # lines already counted (a push could repeat one)
+
+
+def drawing_usd(text: str) -> float:
+    """The estimated cost of the drawings finished in these log lines, each counted once."""
+    usd = 0.0
+    for m in _DRAWN.finditer(text or ""):
+        line = text[m.start():text.find("\n", m.start())]
+        if line in _drawn_seen:
+            continue
+        _drawn_seen.append(line)
+        del _drawn_seen[:-50]
+        usd += DRAW_USD_ANIMATED if m.group(1) else DRAW_USD_STILL
+    return usd
+
+
 def draw_frame(subject: str, animated: bool = False) -> bytes:
     """An R frame's JSON asking the keychain to draw (talk.c reads "draw", and "animated" for a moving one)."""
     return json.dumps({"draw": subject, **({"animated": True} if animated else {})}).encode()
@@ -2047,14 +2095,15 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 code, body = puffs_ble.take(urllib.parse.parse_qs(query))
                 return self._reply(code, json.dumps(body).encode(), "application/json")
             if path == "/health" and self.client_address[0] in ("127.0.0.1", "::1"):   # bridge.sh, the single-instance check
+                month = provider_month_usd(cfg, brain)
+                # the panel's extras only while it's open (?panel=1); what needs a person always (the menu bar dot)
+                more = {"panel": puffs_panel.panel(cfg, cameras)} if urllib.parse.parse_qs(query).get("panel") == ["1"] else {}
                 return self._reply(200, json.dumps({"ok": True, "pid": os.getpid(),
                                                     "up_s": round(time.time() - STARTED),
-                                                    "month_usd": ([brain.ask_budget().spent(), brain.ask_budget().monthly_usd]
-                                                                  if brain.ask_budget() else None),
-                                                    "provider_month_usd": {name: [ledger.spent(), ledger.monthly_usd]
-                                                        for name, ledger in (("claude", getattr(brain, "budget", None)),
-                                                                             ("openai", getattr(brain, "openai_budget", None)))
-                                                        if ledger is not None},
+                                                    "month_usd": month_usd(cfg, brain),
+                                                    "provider_month_usd": month,
+                                                    "warnings": puffs_panel.warnings(cfg, watcher, cameras, month),
+                                                    "openai_sees": puffs_panel.consents(cfg), **more,
                                                     "build": build_line(),
                                                     "keychain_s": round(time.time() - _board_seen) if _board_seen else -1,
                                                     "model": switch_state(brain),
@@ -2245,6 +2294,10 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     TEST_HEARD.clear()
                 log(f"test mode: {TEST_MOCK['mode'] or 'off'}" + (f", {TEST_MOCK['slow']:.0f}s slow" if TEST_MOCK["slow"] else ""))
                 return self._reply(200, b"{}", "application/json")
+            if self.path == "/api/music-bench" and self.client_address[0] in ("127.0.0.1", "::1"):   # this Mac only
+                MUSIC_BENCH["armed"] = True   # Puffs runs it when Music is up and idle (only a build with the bench has it)
+                log("music bench: armed, told at the keychain's next battery.log push")
+                return self._reply(200, b"{}", "application/json")
             if self.path == "/api/screen-pass" and self.client_address[0] in ("127.0.0.1", "::1"):   # tools/screen_pass.py
                 try:   # {"rounds": N}: a soak, the same steps N times (owner 19 Dec 4:53 PM)
                     rounds = int(json.loads(self.rfile.read(content_length(self.headers, 256) or 0) or b"{}").get("rounds", 1))
@@ -2264,13 +2317,23 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 n = content_length(self.headers, 16384)
                 if not n or n < 0:
                     return self._reply(400, b"no lines")
-                ok = puffs_sync.append_battery_log(self.rfile.read(n))
+                body = self.rfile.read(n)
+                ok = puffs_sync.append_battery_log(body)
                 if not ok:
                     return self._reply(400, b"not lines")
+                usd = drawing_usd(body.decode("utf-8", "replace"))
+                if usd and DRAW_LEDGER is not None:   # Puffs pays OpenAI for its drawings itself: into the month's meter
+                    DRAW_LEDGER.spend(usd)
+                    log(f"drawings: about ${usd:.4f} added to this month's OpenAI count (estimate)")
                 go = SCREEN_PASS.pop("armed", False)   # once (firmware/main/screen_pass.c)
                 if go:
                     log("screen pass: sent to the keychain")
-                return self._reply(200, (b"ok selftest" + (b" %d" % go if go > 1 else b"")) if go else b"ok")
+                if go:
+                    return self._reply(200, b"ok selftest" + (b" %d" % go if go > 1 else b""))
+                if MUSIC_BENCH.pop("armed", False):   # once; a screen pass goes first, the bench at the next push
+                    log("music bench: sent to the keychain")
+                    return self._reply(200, b"ok bench")
+                return self._reply(200, b"ok")
             if self.path == "/ota/report":   # the keychain: how fetching a staged build went
                 if not self._authorized():
                     return self._reply(401, b"bad token")
@@ -2416,7 +2479,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     else:
                         sonos.act(a, arg("v") or None)
                 elif method == "POST" and path == "/music/play":
-                    entry, _ = sonos.play_recent(rid=arg("id"))
+                    entry, _ = sonos.play_recent(rid=arg("id"), room=arg("room"))   # Puffs' chosen room, if it names one
                     log(f"music: play \"{entry['title']}\" (keychain)")
                 elif method == "POST" and path == "/music/room":
                     if arg("everywhere") == "1":
@@ -3069,6 +3132,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
 STARTED = time.time()
 
 
+@functools.lru_cache(maxsize=1)   # as it started: after an install "current" already is the new build
 def build_line() -> str:
     """Which installed build this is (tools/puffs_install.py writes BUILD beside companion/), or
     "repo folder" when the bridge was started straight from the repo."""
@@ -3270,12 +3334,14 @@ def main(argv=None) -> int:
         import puffs_model_switch
         try:
             puffs_llm.use(cfg, puffs_live.ledger(cfg, log))
+            global DRAW_LEDGER
+            DRAW_LEDGER = puffs_live.ledger(cfg, log)
             puffs_llm.LOG = Path("~/Documents/Puffs/Logs/openai-requests.jsonl").expanduser()
         except puffs_live.LiveError as e:     # no count of the month, no GPT
             log(f"model: GPT can't be chosen. {e}")
             puffs_llm.use(cfg)
         brain.switch = puffs_model_switch.ModelSwitch(
-            cfg, brain, {"openai": lambda: puffs_llm.ready(cfg)}, log=log)
+            cfg, brain, {"openai": lambda: puffs_llm.ready(cfg)}, log=log, allowed=lambda: puffs_llm.allowed(cfg))
     if not TEST_ONLY:   # one counter for the day, shared by asks, Mac jobs and web watches
         import puffs_budget
         budget = puffs_budget.Daily(cfg.get("daily_limits"), log=log, monthly_usd=cfg.get("monthly_usd"))

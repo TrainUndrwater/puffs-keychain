@@ -80,7 +80,7 @@ class Wired(unittest.TestCase):
         w = body(c, "static void wave_tick(void)")
         self.assertNotIn("nav_chat_live_wave();", w)          # no bubble from sound alone: it comes with its words
         self.assertIn("s_wave_due = true;", w)
-        self.assertIn("if (s_wave_due) { s_wave_due = false; if (nav_chat_live_turn_none()) nav_chat_live_wave(); }", c)
+        self.assertIn("if (s_wave_due && !on_home) { s_wave_due = false; if (nav_chat_live_turn_none()) nav_chat_live_wave(); }", c)
         self.assertIn("live_repeat_due(live_speaking(), s_answered, live_state() == LIVE_LOOKING, s_asked)", w)
         self.assertIn("again_start(!audio_incognito())", w)                   # words alone in Silent
         self.assertIn("nav_chat_live_line(LIVE_LOST_LINE);", w)   # the line down: one line, no bubble
@@ -132,7 +132,7 @@ class Wired(unittest.TestCase):
         fo = body(v, "bool voicechat_wave_fold(void)")
         self.assertIn("!nav_chat_open()", fo)                                     # Messages not showing: no motion
         self.assertIn("pic_alloc(&s_fold_pic, VC_FOLD_IMG_W, VC_FOLD_IMG_H, true)", fo)   # first use; no memory: no motion
-        self.assertIn("&& !s_folding) render_strip(now);", v)                     # the strip holds still meanwhile
+        self.assertIn("&& !s_folding) strip_step(now, ", v)                     # the strip holds still meanwhile
         self.assertIn("heap_caps_free(s_fold_pic.buf);", body(v, "static void fold_tick(int64_t now)\n{"))   # given back after
 
     def test_mic_utterance_not_puffs(self):

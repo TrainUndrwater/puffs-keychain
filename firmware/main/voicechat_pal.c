@@ -1,6 +1,7 @@
 // Voice chat (beta), v2: the record screen's live pal. See voicechat_pal.h.
 #include "voicechat_pal.h"
 #include "voicechat_logic.h"
+#include "face_pal8.h"   // version 3 faces (27 Dec)
 #include "sprites.h"
 #include "storage.h"
 #include "talk.h"
@@ -90,21 +91,25 @@ static void build_task(void *arg)
     int64_t t0 = esp_timer_get_time();
     uint16_t *full = NULL, *out = NULL;
     uint8_t *stage = NULL, *packed = NULL;
+    uint16_t *p8 = NULL, p8_rows = 0;   // a version 3 face's palettes (27 Dec, face_pal8.h)
+    uint8_t p8_bands = 0;
     int fd = -1;
     FILE *fo = NULL;
     bool ok = false;
     pspr_hdr_t h;
     struct stat st;
     if (stat(src, &st) != 0 || (fd = open(src, O_RDONLY)) < 0) goto done;
-    if (read_all(fd, &h, sizeof(h)) != sizeof(h) || memcmp(h.magic, "PSPR", 4) || (h.version != 1 && h.version != 2) ||
-        h.format != 0 || !h.w || !h.h || h.w > 466 || h.h > 466 || !h.frames)
+    if (read_all(fd, &h, sizeof(h)) != sizeof(h) || memcmp(h.magic, "PSPR", 4) || !(((h.version == 1 || h.version == 2) && h.format == 0) || (h.version == 3 && h.format == 1)) || !h.w || !h.h || h.w > 466 || h.h > 466 || !h.frames)
+        goto done;
+    if (h.version == 3 && (!p8_head(fd, h.h, &p8_rows, &p8_bands) || !(p8 = heap_caps_malloc(P8_TABLE_BYTES(p8_bands), MALLOC_CAP_SPIRAM)) ||
+                           !p8_tables(fd, p8_bands, p8)))
         goto done;
     size_t fb = (size_t)h.w * h.h * 2;
     full = heap_caps_malloc(fb, MALLOC_CAP_SPIRAM);
-    stage = h.version == 2 ? heap_caps_malloc(fb + (size_t)h.h * 4, MALLOC_CAP_SPIRAM) : NULL;
+    stage = h.version >= 2 ? heap_caps_malloc(fb + (size_t)h.h * 4, MALLOC_CAP_SPIRAM) : NULL;
     out = heap_caps_malloc((size_t)S * S * 2, MALLOC_CAP_SPIRAM);
     packed = heap_caps_malloc(PACKED_MAX, MALLOC_CAP_SPIRAM);
-    if (!full || !out || !packed || (h.version == 2 && !stage)) {
+    if (!full || !out || !packed || (h.version >= 2 && !stage)) {
         ESP_LOGW(TAG, "no PSRAM to make %s's moving pal: the still this time", pal);
         goto done;
     }
@@ -115,10 +120,10 @@ static void build_task(void *arg)
     int side = h.w < h.h ? h.w : h.h;
     for (int i = 0; i < h.frames; i++) {
         if (talk_busy() || s_cancel) { ESP_LOGI(TAG, "moving pal for %s: %s, later", pal, s_cancel ? "the pals are changing" : "a turn started"); goto done; }
-        if (h.version == 2) {
+        if (h.version >= 2) {
             uint32_t len = 0;
             if (read_all(fd, &len, 4) != 4 || len > fb + (size_t)h.h * 4 || read_all(fd, stage, len) != len ||
-                !vc_unpack_rows(stage, len, full, h.w, h.h))
+                !(h.version == 3 ? p8_unpack_rows(stage, len, full, h.w, h.h, p8, p8_rows) : vc_unpack_rows(stage, len, full, h.w, h.h)))
                 goto done;
         } else if (read_all(fd, full, fb) != fb) {
             goto done;
@@ -141,6 +146,7 @@ done:
     if (!ok) unlink(tmp);
     heap_caps_free(full);
     heap_caps_free(stage);
+    heap_caps_free(p8);
     heap_caps_free(out);
     heap_caps_free(packed);
     int ms = (int)((esp_timer_get_time() - t0) / 1000);

@@ -92,7 +92,7 @@ class Presence(unittest.TestCase):
         self.assertIn('#include "chat_fmt_logic.h"', n)
         self.assertIn("static void pal_text(lv_obj_t *l, const char *text)", n)
         self.assertIn("pal_text(s_live, buf);", n)                    # Puffs' words as they type out
-        self.assertIn("pal_text(bubble(\"\", false), claude);", n)    # and back from the history
+        self.assertIn("pal_text(l, e->claude);", n)    # and back from the history
         self.assertIn("&inter_semibold_26", n)                         # a heading in semibold
         self.assertIn('"chat_fmt_logic.c"', read("CMakeLists.txt"))
 

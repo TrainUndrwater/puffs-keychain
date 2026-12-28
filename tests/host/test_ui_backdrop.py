@@ -19,7 +19,7 @@ class UiBackdrop(unittest.TestCase):
         self.assertIn("lv_obj_add_event_cb(box, draw_cb, LV_EVENT_DRAW_MAIN, b);", LIB)
         self.assertIn("lv_memcpy(d, src, (size_t)(c.x2 - c.x1 + 1) * 2);", LIB)
         self.assertIn("(by - band_y(i)) % band_rows(i)", LIB)                      # the tile repeats down its band
-        self.assertIn("lv_draw_dispatch_wait_for_request();", LIB)                 # nothing still drawing behind it
+        self.assertIn('if (!ui_layer_drain(layer, "backdrop")) return;', LIB)   # nothing still drawing behind it (1 s at most)
         self.assertIn("d.tile = 1;", LIB)                                          # other layers: LVGL tiles it
         self.assertIn(".cf = LV_COLOR_FORMAT_RGB565", LIB)                         # opaque: no blend
         self.assertNotIn("lv_image_create", LIB)
@@ -45,9 +45,9 @@ class UiBackdrop(unittest.TestCase):
 
     def test_chat_uses_it(self):
         b = NAV[NAV.index("static void chat_backdrop(bool opening)\n{"):][:2600]
-        self.assertIn("ui_backdrop_set(&s_chat_bd, PUFFS_PURPLE_TL, PUFFS_PURPLE_TR, PUFFS_PURPLE_B, CHAT_BACK_FLOOR)", b)
+        self.assertIn("ok = nav_chat_bands_take();", b)   # the shared purple bands (27 Dec: held while shown)
         self.assertNotIn("avatar_pal_colours", b)                             # the same purple for every pal (22 Dec)
-        self.assertNotIn("ui_backdrop_free(&s_chat_bd)", NAV)   # kept for good: see ChatNeverBlack
+        self.assertEqual(NAV.count("ui_backdrop_free(&s_chat_bd)"), 1)   # only nav's tick, once no view shows
         self.assertIn("opening && !s_light", b)                               # light mode: plain, as before
         self.assertNotIn("avatar_pal_blur(", NAV)                             # no blur at chat open any more
         self.assertNotIn("466 * 466 * 2", b)
@@ -105,10 +105,12 @@ class ChatNeverBlack(unittest.TestCase):
     the bands then did not fit above the 300 KB floor, and a miss meant plain black."""
     BODY = NAV[NAV.index("static void chat_backdrop(bool opening)\n{"):NAV.index("// (No soft fades at the top and bottom edge any more")]
 
-    def test_the_bands_are_taken_at_boot_and_kept(self):
-        i = NAV.index("s_chat_bg = ui_backdrop_create(&s_chat_bd, chat, 466);")
-        self.assertIn("ui_backdrop_set(&s_chat_bd, PUFFS_PURPLE_TL, PUFFS_PURPLE_TR, PUFFS_PURPLE_B, 0)", NAV[i:i + 400])
-        self.assertNotIn("ui_backdrop_free(&s_chat_bd)", NAV)
+    def test_the_bands_are_taken_at_open_with_the_rescue(self):
+        # 27 Dec: freed while no view shows; at an open taken first, the rescue before the flat colour
+        t = NAV[NAV.index("bool nav_chat_bands_take(void)"):]
+        t = t[:t.index("\n}\n")]
+        self.assertIn("chat_bands_take(&o)", t)
+        self.assertIn("mem_rescue_give(); bigbuf_trim_all();", NAV)
         # once held, a new set of colours needs no memory at all
         self.assertIn("if (!ui_backdrop_ready(b) && !music_bands_fit(", LIB)
 

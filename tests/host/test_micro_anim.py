@@ -185,7 +185,7 @@ class Wiring(unittest.TestCase):
         m = src("main.c")
         self.assertIn("bool plugged_edge = p.ok && was_batt == 1 && !on_battery;", m)   # never at boot (-1)
         pop = body(m, "if (p.ok && plugged_edge) {", "}")
-        for call in ("avatar_bolt_pop();", "nav_bolt_pop("):
+        for call in ("avatar_bolt_pop();",):   # (the drawer's hidden bolt went with its row, 28 Dec)
             self.assertIn(call, pop)
         self.assertNotIn("ui_micro_buzz(HL_CLICK, false);", pop)   # Music up instead (19 Dec 3:41 PM, test_plug_buzz)
 

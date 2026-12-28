@@ -18,6 +18,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
+#include "bigbuf.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -33,6 +34,22 @@
 #include "live.h"
 #include "talk.h"
 #include "watch.h"
+#include "app.h"
+#include "audio.h"        // audio_note_active
+#include "camplay.h"
+#include "cam_alert.h"
+#include "nav.h"          // nav_app_name
+#include "sprites.h"      // sprites_release_frames_for (SPR_LEND_OTA)
+#include "arena.h"   // arena_lend: the face's frame blocks lent while an app covers home (logged)
+#include "bsp/esp-bsp.h"  // bsp_display_lock: the lend's holders are kept under it
+#include "ota_retry_logic.h"
+#include "ota_guard_logic.h"
+#include "ota_inuse_logic.h"
+#include "ota_space_logic.h"
+#include "esp_attr.h"      // RTC_NOINIT_ATTR: the build to take after a restart for room
+#include "mem_rescue.h"   // mem_rescue_give: the last-resort block, before the download's pieces
+#include "ui_frost.h"     // ui_frost_drop_copies: the bar's glass copy
+#include "ui_status.h"    // ui_status_updating: "Updating" in the pill while it fetches
 
 static const char *TAG = "ota";
 
@@ -42,7 +59,7 @@ static const char *TAG = "ota";
 static esp_timer_handle_t s_check;
 static void report(const char *state, const char *why, int ms);
 #define OTA_CHUNK (256 * 1024)   // the bridge's most per piece (puffs_ota_relay.CHUNK_MAX)
-#define OTA_CHUNK_SMALL (128 * 1024)   // if PSRAM can't spare two big ones
+#define OTA_CHUNK_SMALL OTA_PIECE_MIN   // the smallest piece (ota_space_logic.h: 256 KB down to 4 KB)
 
 static volatile bool s_pulling;
 static volatile bool s_settling;    // a new build not yet marked good (and its report not sent)
@@ -59,6 +76,12 @@ static int64_t s_retry_at;         // ms since boot: not before this after a NO_
 static char s_failed[65];           // a build that failed here: not fetched again while still offered
 static char s_offer[65];            // the sha256 being fetched now
 static long s_offer_size;
+static volatile bool s_push;        // this install: the owner said push (tools/puffs_ota.py --now), or taken after a restart
+// No piece even after the room was made (27 Dec, ota_space_logic.h): one restart, this flag kept over it (RTC memory
+// survives a software restart; no NVS from the fetch's PSRAM stack), and the offer taken right after boot
+typedef struct { uint32_t magic; char sha[65]; } ota_take_t;
+static RTC_NOINIT_ATTR ota_take_t s_take;
+static char s_take_after[65];       // the build restarted for (boot): taken as pushed, never restarted for again
 
 static volatile bool s_restart;   // main's loop restarts after writing battery.log
 
@@ -68,6 +91,14 @@ static void check_healthy(void *arg)
 {
     (void)arg;
     if (!sync_connected()) {   // try again in 30 s; a restart before then rolls back
+        // no Wi-Fi for 10 minutes: give the build back (ota_guard_logic.h), never through a call, recording or clip
+        int64_t now = esp_timer_get_time() / 1000;
+        if (ota_guard_restart(now, 0, s_settling, false, live_busy() || talk_busy() || camplay_busy())) {
+            use_log("ota: new build had no Wi-Fi for %d min, restarting: the build before it comes back",
+                    (int)(now / 60000));
+            s_restart = true;   // main's loop restarts; the bootloader rolls the unmarked build back
+            return;
+        }
         esp_timer_start_once(s_check, 30 * 1000000LL);
         return;
     }
@@ -80,6 +111,12 @@ static void check_healthy(void *arg)
 
 void ota_boot_check(void)
 {
+    if (s_take.magic == OTA_TAKE_MAGIC) {   // restarted for room: this build is taken at the first check-in
+        s_take.sha[64] = 0;
+        snprintf(s_take_after, sizeof(s_take_after), "%s", s_take.sha);
+        use_log("ota: restarted for room, taking %.12s at the first check-in", s_take_after);
+    }
+    s_take.magic = 0;   // once
     nvs_handle_t n;   // app_main: an internal stack, so NVS is fine here
     size_t len = sizeof(s_last);
     if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_str(n, "ota_last", s_last, &len); nvs_close(n); }
@@ -115,13 +152,13 @@ static bool hex32(const char *s, uint8_t out[32])
 // the spare slot, and switches only if the sha256 matches the offer. It tells the bridge how it
 // went (POST /ota/report), and again once the new build is marked good.
 
-static void report(const char *state, const char *why, int ms)
+static void report_code(const char *state, const char *why, int ms, int code)   // code: an HTTP-style status, 0 none
 {
     const esp_app_desc_t *d = esp_app_get_description();
     char elf[65], r[sizeof(s_report)];
     for (int i = 0; i < 32; i++) sprintf(elf + 2 * i, "%02x", d->app_elf_sha256[i]);
-    snprintf(r, sizeof(r), "{\"state\":\"%s\",\"why\":\"%.96s\",\"ms\":%d,\"version\":\"%.32s\",\"sha\":\"%.64s\",\"elf\":\"%s\"}",
-             state, why ? why : "", ms, d->version, s_offer, elf);
+    snprintf(r, sizeof(r), "{\"state\":\"%s\",\"why\":\"%.96s\",\"ms\":%d,\"code\":%d,\"version\":\"%.32s\",\"sha\":\"%.64s\",\"elf\":\"%s\"}",
+             state, why ? why : "", ms, code, d->version, s_offer, elf);
     taskENTER_CRITICAL(&s_mux);
     memcpy(s_report, r, sizeof(r));
     s_report_seq++;
@@ -130,6 +167,7 @@ static void report(const char *state, const char *why, int ms)
     ESP_LOGI(TAG, "%s%s%s", state, why && *why ? ": " : "", why ? why : "");
     use_log("ota: %s%s%s", state, why && *why ? ", " : "", why ? why : "");
 }
+static void report(const char *state, const char *why, int ms) { report_code(state, why, ms, 0); }
 
 static void remember_fetched(const char *sha)   // write_task only (internal stack): never fetched twice
 {
@@ -215,21 +253,144 @@ static void write_task(void *arg)   // internal-RAM stack: flash writes can't ru
     esp_restart();
 }
 
+static void *piece_get(size_t n) { return bigbuf_get(n, false); }   // a free frame block first, else PSRAM
+// From free PSRAM only, a spare left (28 Dec): a frame block the face holds is never taken, and never a failed ask
+#define OTA_ROOM_SPARE (256 * 1024)   // what's left for Music's covers, a clip's still, the face's read-ahead
+static void *room_get(size_t n) { return bigbuf_get_if_room(n, OTA_ROOM_SPARE); }
+static void take_bufs(char **buf, char **buf2, int *chunk)
+{
+    // two 256 KB pieces, else the biggest that fit, down to one of 4 KB (27 Dec: "no memory" at 128 KB, ota_space_logic.h)
+    *chunk = ota_take_pieces(piece_get, bigbuf_drop, buf, buf2);
+}
+
+// An install taken (27 Dec, ota_space_logic.h): the room first, before any piece is asked for. What's open closes (main's
+// loop, nav_close_extras: never in a call or a talk), the bar's glass copy, Alerts' picture, the call's kept buffers,
+// the last-resort block (not taken again while the install runs) and the pool's spares go; the face's frames and
+// read-ahead are borrow_frames' (below)
+static volatile int s_close;        // 1: main's loop should close the open app (resting), 3: (an install taken); 0 closed; 2 it didn't
+static void make_room(void)
+{
+    unsigned l0 = (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024);
+    const char *app = nav_app_name();
+    if (app) {
+        s_close = 3;
+        for (int i = 0; i < OTA_REST_CLOSE_MS / 100 && s_close == 3; i++) vTaskDelay(pdMS_TO_TICKS(100));
+        if (s_close != 0) use_log("ota: %s not closed (%s)", app, s_close == 2 ? "in use" : "no answer");
+        s_close = 0;
+    }
+    if (bsp_display_lock(2000) == ESP_OK) {
+        ui_frost_drop_copies();
+        bsp_display_unlock();
+    }
+    watch_warm_free();
+    bool call = live_keep_free();
+    mem_rescue_give();
+    bigbuf_trim_all();
+    use_log("ota: room made first%s%s, PSRAM largest %u -> %u KB", app ? ", closed " : "", app ? app : "",
+            l0, (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    if (call) ESP_LOGI(TAG, "the call's kept buffers went too");
+}
+
+// No memory while resting (26 Dec, night: Music left open, docked in the Z's, PSRAM's largest block 108 KB): main's
+// loop closes the open app as a pull down would (nav_close_extras: the panel's own close, Music's music_hidden; no
+// speaker, volume or playback call), the room comes back, and it's tried once more. Never in use (ota_retry_logic.h).
+static char s_mem_tried[65];        // the build already given its one retry
+bool ota_take_close(void) { return s_close == 1 || s_close == 3; }
+bool ota_close_any(void) { return s_close == 3; }
+void ota_close_done(bool closed) { s_close = closed ? 0 : 2; }
+static unsigned psram_blk_kb(void) { return (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024); }
+static bool rest_close_for_room(void)
+{
+    const char *app = nav_app_name();
+    if (!ota_mem_retry_ok(app_screen_awake(), app_idle_ms(), !app_on_battery(), app != NULL, talk_busy(), live_busy(),
+                          camplay_busy() || cam_alert_showing(), audio_note_active(), !strcmp(s_mem_tried, s_offer)))
+        return false;
+    snprintf(s_mem_tried, sizeof(s_mem_tried), "%s", s_offer);
+    use_log("ota: no memory while resting, closing %s and trying once more", app);
+    s_close = 1;
+    for (int i = 0; i < OTA_REST_CLOSE_MS / 100 && s_close == 1; i++) vTaskDelay(pdMS_TO_TICKS(100));
+    if (s_close != 0) {   // woken meanwhile (it stays open), or main's loop never came round
+        use_log("ota: %s not closed (%s), giving up", app, s_close == 2 ? "in use again" : "no answer");
+        s_close = 0;
+        return false;
+    }
+    for (int i = 0; i < OTA_REST_SETTLE_MS / 100 && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < OTA_CHUNK_SMALL + 1; i++) vTaskDelay(pdMS_TO_TICKS(100));
+    return true;
+}
+
+// The face's frame blocks, borrowed while resting (26 Dec, night: in the Z's the face held both, PSRAM's largest 74 KB,
+// "no memory"). The face task lets them go (sprites.c), so this waits up to ~1 s for them; the Z's, the dot or black
+// stay as they are (a full black cover over the face). Given back when the pull ends, whatever the end.
+static bool borrow_frames(bool all)   // all: an install taken has all of the room (27 Dec), the face too
+{
+    if (!ota_borrow_frames_ok(app_screen_awake(), app_idle_ms(), bigbuf_fixed_free()) && !(all && bigbuf_fixed_free() < 2))
+        return false;
+    if (bsp_display_lock(2000) != ESP_OK) return false;   // the holders' bits are kept under the display lock
+    arena_lend(SPR_LEND_OTA, true);
+    bsp_display_unlock();
+    sprites_poke();   // the light dot polls slowly
+    for (int i = 0; i < 20 && bigbuf_fixed_free() < 2; i++) vTaskDelay(pdMS_TO_TICKS(50));
+    use_log("ota: borrowed the face's frames (free %d)", bigbuf_fixed_free());
+    return true;
+}
+static void give_frames_back(bool borrowed)
+{
+    if (!borrowed) return;
+    if (bsp_display_lock(-1) == ESP_OK) {   // never skipped: the face would stay away
+        arena_lend(SPR_LEND_OTA, false);
+        bsp_display_unlock();
+    }
+    sprites_poke();
+    use_log("ota: frames given back");
+}
+
+// The face held on the frame it shows, its other block lent (28 Dec, sprites_lend_one as a camera still has it): home
+// keeps a still face, never an empty one, when free PSRAM has no room for both pieces. Not while a camera still holds it
+static bool s_still_all;   // pull_task's: borrowing allowed (an install taken with all of the room)
+static bool hold_still(void)
+{
+    if (sprites_one_state() == 1) return false;   // lent already (a camera alert's still): not ours to give back
+    if (bsp_display_lock(2000) != ESP_OK) return false;
+    bool asked = arena_lend_one(true, (size_t)OTA_PIECE_BIG + 1);
+    bsp_display_unlock();
+    if (!asked) return false;
+    sprites_poke();   // the light dot polls slowly
+    for (int i = 0; i < 20 && sprites_one_state() == 0; i++) vTaskDelay(pdMS_TO_TICKS(50));
+    if (sprites_one_state() == 1) return true;
+    arena_lend_one(false, 0);   // no answer in ~1 s (or it said no): the ask taken back, the face moves on
+    return false;
+}
+static void *still_get(size_t n) { return bigbuf_get_if_room(n, 0); }   // the lent frame block (a free one first)
+static bool borrow_all(void) { return borrow_frames(s_still_all); }
+static void make_room_if_all(void) { if (s_still_all) make_room(); }
+
 // The fetch: HTTP only, no flash, so its stack is in PSRAM (19 Dec 1:13 PM: "no room for the task")
 static void pull_task(void *arg)
 {
     (void)arg;
     uint8_t want[32];
     long size = s_offer_size;
-    int chunk = OTA_CHUNK;
-    char *buf = heap_caps_malloc(chunk + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    char *buf2 = buf ? heap_caps_malloc(chunk + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
-    if (!buf2) {   // tight PSRAM: two smaller pieces, then one
-        free(buf);
-        chunk = OTA_CHUNK_SMALL;
-        buf = heap_caps_malloc(chunk + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        buf2 = buf ? heap_caps_malloc(chunk + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+    int chunk;
+    char *buf, *buf2;
+    bool all = ota_take_room_all(s_push, app_screen_awake(), app_idle_ms());
+    // 28 Dec: free PSRAM first (the face keeps moving); the room made (all) and tried again; else the face holds a
+    // still and lends one block; else smaller pieces; the face's frames borrowed only as the last resort
+    s_still_all = all;
+    const ota_face_ops_t ops = { room_get, make_room_if_all, hold_still, still_get, borrow_all, piece_get, bigbuf_drop };
+    int path;
+    bool lent, borrowed;
+    ui_status_updating(true);   // "Updating" in the status pill while it comes in
+    chunk = ota_face_take(&ops, &buf, &buf2, &path, &lent, &borrowed);
+    use_log("ota: buffers from %s, %s (%d x %d KB)", path == OTA_FACE_BORROWED ? "the face's frames" : path == OTA_FACE_STILL ?
+            "a lent frame block" : "free memory", ota_face_path_name(path), buf2 ? 2 : buf ? 1 : 0, chunk / 1024);
+    if (!buf && rest_close_for_room()) {   // once: the open app closed, the room back
+        unsigned blk = psram_blk_kb();
+        take_bufs(&buf, &buf2, &chunk);
+        use_log("ota: app closed, PSRAM largest %u KB: %s", blk, buf ? "trying again" : "still no memory");
     }
+    // the last step: one restart, the offer taken right after boot (the bridge keeps offering it: not a failure)
+    bool restart_room = !buf && ota_restart_for_room(false, !strcmp(s_take_after, s_offer),
+                                                     live_busy() || talk_busy() || audio_note_active());
     use_log("ota: fetching, PSRAM %u KB free, largest %u, with its %d x %d KB", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024), buf2 ? 2 : buf ? 1 : 0, chunk / 1024);
     const char *why = NULL;
@@ -295,9 +456,23 @@ static void pull_task(void *arg)
     if (s_free) { vQueueDelete(s_free); s_free = NULL; }
     if (s_wdone) { vSemaphoreDelete(s_wdone); s_wdone = NULL; }
     if (s_wbegun) { vSemaphoreDelete(s_wbegun); s_wbegun = NULL; }
-    free(buf2);
-    free(buf);
+    bigbuf_drop(buf2);   // a frame block back to its slot, a heap one freed
+    bigbuf_drop(buf);
+    if (lent) arena_lend_one(false, 0);   // the face takes its block back and moves again
+    give_frames_back(borrowed);   // every end: got, failed, no room, a transfer cut off
+    ui_status_updating(false);
     int ms = (int)((esp_timer_get_time() - t0) / 1000);
+    if (why && restart_room) {
+        snprintf(s_take.sha, sizeof(s_take.sha), "%s", s_offer);
+        s_take.magic = OTA_TAKE_MAGIC;
+        use_log("ota: no memory even for a %d KB piece (PSRAM largest %u KB): restarting once to take it", OTA_PIECE_MIN / 1024,
+                psram_blk_kb());
+        report("retrying", "no memory: restarting once, taken right after boot", ms);
+        ota_poll();
+        s_restart = true;   // main's loop writes battery.log and restarts (s_pulling stays: nothing else starts)
+        vTaskDeleteWithCaps(NULL);
+        return;
+    }
     if (why) {
         if (!strcmp(why, NO_ROOM)) {   // tight internal RAM for a moment: try again at a later check-in
             ESP_LOGW(TAG, "%s: trying again in %d s", why, OTA_RETRY_MS / 1000);
@@ -326,11 +501,11 @@ static void pull_task(void *arg)
 
 bool ota_pulling(void) { return s_pulling; }
 
-void ota_offer(long size, const char *sha)
+void ota_offer(long size, const char *sha, bool now)
 {
     // no flash or NVS access here: this runs in mac_status's task, whose stack is in PSRAM
     if (!sha) { s_failed[0] = 0; return; }   // no offer: the bridge has the failure; a restage may try again
-    if (s_pulling || !sha || strlen(sha) != 64 || talk_busy() || live_busy() || sync_away() || !strcmp(s_last, sha) || !strcmp(s_failed, sha)) return;
+    if (s_pulling || !sha || strlen(sha) != 64 || sync_away() || !strcmp(s_last, sha) || !strcmp(s_failed, sha)) return;
     if (!strcmp(s_offer, sha) && s_offer_size == -1) return;   // refused this one already
     if (esp_timer_get_time() / 1000 < s_retry_at) return;   // no room for the tasks a moment ago
     snprintf(s_offer, sizeof(s_offer), "%s", sha);
@@ -341,7 +516,21 @@ void ota_offer(long size, const char *sha)
         report("refused", "battery low: plug in first", 0);
         return;
     }
+    // In use (26 Dec): turned down with the reason; the bridge offers a build once, so the tool stops and says why
+    // Pushed (the owner said push, 27 Dec): taken though touched a moment ago (what's open closes for it); never in a
+    // call, a recording or a clip. A build restarted for (s_take_after) is taken the same way
+    const char *app = nav_app_name();
+    bool push = now || !strcmp(sha, s_take_after);
+    char busy[48];
+    if (ota_refuse(busy, sizeof(busy), push, app_idle_ms(), app_screen_awake(), app && !strcmp(app, "Music"), live_busy(),
+                   talk_busy(), camplay_busy(), audio_note_active())) {
+        report_code("refused", busy, 0, OTA_INUSE_CODE);
+        s_offer[0] = 0;   // not s_offer_size = -1: the same build, staged again later, is taken
+        return;
+    }
     s_offer_size = size;
+    s_push = push;
+    if (push) use_log("ota: %s, taken at once", now ? "the owner said push" : "restarted for room");
     s_pulling = true;
     if (xTaskCreatePinnedToCoreWithCaps(pull_task, "ota_pull", 6144, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS) {   // HTTP only: PSRAM
         s_pulling = false;   // not a failure of the build (19 Dec 1:13 PM: the pill fix never came): again later

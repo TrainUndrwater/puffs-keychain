@@ -212,7 +212,7 @@ class PictureInBands(unittest.TestCase):
     def test_messages_opens_with_it(self):
         take = N[N.index("static void open_shot_take(void)     //"):]
         take = take[:take.index("\n}\n")]
-        self.assertIn("int bands = big >= OPEN_SHOT_KB * 1024 ? 1", take)   # one piece, as before, when it's there
+        self.assertIn("int bands = big >= OPEN_SHOT_KB * 1024 && !live_busy() ? 1", take)   # one piece when it's there (in a call: bands, floor kept)
         self.assertIn("OPEN_SHOT_FLOOR_KB * 1024);", take)
         self.assertIn("ui_shot_take(&s_open_pic, s_chat_sheet, bands)", take)
         d = N[N.index("static void open_draw_cb(lv_event_t *e)"):]

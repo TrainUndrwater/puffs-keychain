@@ -417,13 +417,29 @@ static bool test_gif(void)
 // An animated drawing's GIF (ANIM_GIF) made into frames: frame 0 is the drawing's still (path_of: its card and full
 // screen as any drawing's), kept in the Gallery, and the frames move in beside it there (gallery/a<number>); the GIF
 // goes. false: not even frame 0 came out. A short clip (it stopped part way) plays what it has
+static int full_show(uint32_t, bool);   // (below: full screen through the player)
+// Frame 0 on the card: the drawing shown now, as any drawing (its card, full screen), the rest made behind it; it moves
+// once they're all there (cam_alert_anim_late). -2: not shown this way
+static int s_first_r = -2;
+static void reveal_now(uint32_t seq)
+{
+    portENTER_CRITICAL(&s_mux);
+    s_pending_ms = now_ms();
+    portEXIT_CRITICAL(&s_mux);
+    atomic_store(&s_pending, seq);     // the pill stays on till its picture is in the chat
+    event(seq, DE_PICTURE, DRAW_OK);   // its JPEG is on the SD card already (ask, or frame 0)
+    s_first_r = full_show(seq, true);  // full screen first; its card goes in under it (draw_tick)
+}
+static void anim_first(void *arg) { reveal_now((uint32_t)(uintptr_t)arg); }
 static bool anim_frames(uint32_t seq, const char *said)
 {
     char still[64], name[DRAW_SUBJECT_MAX + 1] = "";
     path_of(seq, still, sizeof(still));
     draw_anim_t a;
-    bool ok = draw_anim_convert(ANIM_GIF, ANIM_DIR, still, &a);
-    unlink(ANIM_GIF);
+    s_first_r = -2;
+    bool ok = draw_anim_convert(ANIM_GIF, ANIM_DIR, still, &a, anim_first, (void *)(uintptr_t)seq);
+    if (ok) rename(ANIM_GIF, ANIM_DIR "/" DRAW_ANIM_GIF);   // kept with its frames, never made again: an email carries it (25 Dec)
+    unlink(ANIM_GIF);   // (still here only when it wasn't moved)
     portENTER_CRITICAL(&s_mux);
     drawing_t *d = find(seq);
     if (d) memcpy(name, d->subject, sizeof(name));
@@ -444,15 +460,20 @@ static bool anim_frames(uint32_t seq, const char *said)
     portENTER_CRITICAL(&s_mux);
     if ((d = find(seq))) { d->gid = gid; d->anim = gid != 0; }
     portEXIT_CRITICAL(&s_mux);
+    if (gid && s_first_r > 0) {   // shown as its still at frame 0: the player showing it starts its frames now
+        char id[16], clip[12];
+        id_of(seq, id, sizeof(id));
+        clip_of(gid, clip, sizeof(clip));
+        cam_alert_anim_late(id, clip);
+    }
     // the first real one's numbers (the coordinator's ask): the wait is in the drawing line after this
-    use_log("drawing \"%s\": %d of its frames made in %d ms, %dx%d, %d ms a frame%s%s (PSRAM low %u KB)%s", said, a.frames, a.ms,
-            a.w, a.h, a.gap_ms, *a.why ? ", stopped: " : "", a.why, a.psram_low_kb, ok && !gid ? "; not in the Gallery, so a still" : "");
+    use_log("drawing \"%s\": %d of its frames made in %d ms (frame 0 shown at %d ms), %dx%d, %d ms a frame%s%s (PSRAM low %u KB)%s", said, a.frames, a.ms,
+            a.first_ms, a.w, a.h, a.gap_ms, *a.why ? ", stopped: " : "", a.why, a.psram_low_kb, ok && !gid ? "; not in the Gallery, so a still" : "");
     use_log("drawing frames: card read %d ms, JPEG encode %d ms, card write %d ms, yields %d ms, GIF decode and the rest %d ms",
             a.read_ms, a.enc_ms, a.write_ms, a.yield_ms, a.ms - a.read_ms - a.enc_ms - a.write_ms - a.yield_ms);
     return ok;
 }
 
-static int full_show(uint32_t, bool);   // (below: full screen through the player)
 static void draw_one(uint32_t seq)
 {
     char subject[DRAW_SUBJECT_MAX + 1] = "", said[DRAW_LOG_CHARS * 4 + 4];
@@ -518,12 +539,12 @@ static void draw_one(uint32_t seq)
         return;
     }
     portENTER_CRITICAL(&s_mux);
-    s_pending_ms = now_ms();
     s_took[anim][s_took_n[anim]++ % DRAW_TOOK_KEEP] = wait_ms;   // the ring's next estimate
     portEXIT_CRITICAL(&s_mux);
-    atomic_store(&s_pending, seq);     // the pill stays on till its picture is in the chat
-    event(seq, DE_PICTURE, DRAW_OK);   // its JPEG is on the SD card already (ask)
-    int r = full_show(seq, true);   // full screen first; its card goes in under it (draw_tick)
+    int r;
+    if (anim && s_first_r != -2) r = s_first_r;   // shown already, at its frame 0
+    else { reveal_now(seq); r = s_first_r; }
+    s_first_r = -2;
     if (r > 0) { atomic_store(&s_full, seq); return; }
     if (r == 0) atomic_store(&s_nofull, seq);   // (its reveal: once the call or ask is over)
     show_card_picture(seq);   // the bubble first after all
@@ -537,9 +558,9 @@ static void draw_one(uint32_t seq)
 static uint16_t *full_px_now(int *side)   // at once, nothing let go: NULL when there isn't room as things are
 {
     size_t free_now, largest;
-    bigbuf_room(&free_now, &largest);   // a big block let go (the face's, the Alerts picture's) is taken as it is
+    bigbuf_room_pic(&free_now, &largest);   // a big block let go (the face's, the Alerts picture's) is taken as it is
     int s = camplay_fits(free_now, largest, CAM_ALERT_PX, 1) ? CAM_ALERT_PX : CAM_STILL_PX;
-    uint16_t *px = bigbuf_get((size_t)s * s * 2 + 16, false);
+    uint16_t *px = bigbuf_get_pic((size_t)s * s * 2 + 16, false);
     if (px) *side = s;
     return px;
 }
@@ -547,9 +568,9 @@ static uint16_t *full_px(int *side)
 {
     for (int waited = 0;; waited += 50) {
         size_t free_now, largest;
-        bigbuf_room(&free_now, &largest);
+        bigbuf_room_pic(&free_now, &largest);
         int s = camplay_fits(free_now, largest, CAM_ALERT_PX, 1) ? CAM_ALERT_PX : CAM_STILL_PX;   // as a camera still's
-        uint16_t *px = bigbuf_get((size_t)s * s * 2 + 16, false);
+        uint16_t *px = bigbuf_get_pic((size_t)s * s * 2 + 16, false);
         if (px) { *side = s; return px; }
         if (!waited) watch_warm_free_keep();   // the Alerts picture's block: this picture takes it as it is
         if (waited >= FULL_WAIT_MS) return NULL;
@@ -733,6 +754,7 @@ void draw_card_tap(const char *id)   // nav.c, LVGL: a picture opens, a failure 
     portENTER_CRITICAL(&s_mux);
     drawing_t *d = find(seq);
     bool again = d && d->st == DC_FAILED;
+    uint32_t gid = d && !again ? d->gid : 0;
     portEXIT_CRITICAL(&s_mux);
     if (!d || (again && draw_busy())) return;   // one drawing at a time: a failed one waits for the one being drawn
     portENTER_CRITICAL(&s_mux);
@@ -740,6 +762,7 @@ void draw_card_tap(const char *id)   // nav.c, LVGL: a picture opens, a failure 
     if (show) s_nr.next = 0;
     portEXIT_CRITICAL(&s_mux);
     if (show) { atomic_store(&s_job_show, seq); return; }
+    if (gid) { gallery_seen(gid, true); gallery_seen(gid, false); }   // opened from Messages: "send this" means it
     event(seq, DE_TAP, DRAW_OK);
 }
 

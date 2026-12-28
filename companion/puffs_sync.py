@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -32,6 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 CONFIG_PATH = Path.home() / ".config" / "puffs" / "config.json"
 DEFAULTS = {
@@ -66,7 +68,7 @@ if "unittest" in sys.modules:   # the tests never write into the real log (11 De
 
 
 def log(msg: str) -> None:
-    line = f"[{dt.datetime.now():%H:%M:%S}] {msg}"
+    line = f"[{dt.datetime.now():%Y-%m-%d %H:%M:%S}] {msg}"   # dated (26 Dec: an undated line matched the wrong night)
     print(line, flush=True)
     try:
         with open(LOG_FILE, "a", encoding="utf-8") as f:
@@ -184,7 +186,7 @@ def wav_header(data_bytes: int, rate: int = 16000) -> bytes:
 # Words whisper should expect (owner, 11 Dec 6:41: it mishears a kid). The pals'
 # names and the things kids ask; family names go only in the local, uncommitted
 # ~/.config/puffs/word_hints.txt (one per line or comma-separated).
-WORD_HINTS = ("Puffs, Tansy, Moss, Pip, Fox, Flurry, Juniper, Zip, Santa, snow, rain, sunny, "
+WORD_HINTS = ("Puffs, Ollie, Juniper, Finn, Pip, snow, rain, sunny, "
               "rainbow, weather, dinosaur, unicorn, Minecraft, Lego, puppy, kitty, favorite")
 HINTS_FILE = Path("~/.config/puffs/word_hints.txt").expanduser()
 
@@ -558,8 +560,10 @@ def finish_note(cfg: dict, dev: Device, name: str, when: dt.datetime, dest: Path
             path = write_note(cfg, when, dur, text, dest, md, title, note_id)
         except Exception as e:   # one bad note never holds up the rest; its sound stays, and it's tried again next round
             log(f"vnote-mac id={note_id} saved=no sent=no why={type(e).__name__} took_s={time.time() - t0:.0f}")
+            puffs_vnotes.FAILED[note_id] = puffs_vnotes.FAILED.get(note_id, 0) + 1
             return False
         link_in_daily(cfg, when, dur, path)
+    puffs_vnotes.FAILED.pop(note_id, None)
     note = puffs_vnotes.parse(path)
     told = puffs_vnotes.send(dev, puffs_vnotes.page(note, cfg.get("plain") or (lambda t: t)))
     # never its words: the numbers, and the same id as Puffs' own "vnote" line in battery.log
@@ -648,9 +652,35 @@ def append_battery_log(data: bytes, path: Path | None = None) -> bool:
     if any(ch < " " and ch not in "\n\t" for ch in text):
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as f:
-        f.write(text)
+    new = text[batlog_overlap(_file_tail(path, 20000), text):]
+    if new:
+        with path.open("a", encoding="utf-8") as f:
+            f.write(new)
+    file_battery_days_safely(text, battery_days_dir(path))
     return True
+
+
+def _file_tail(path: Path, n: int) -> str:
+    try:
+        with path.open("rb") as f:
+            f.seek(max(0, f.seek(0, os.SEEK_END) - n))
+            return f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def batlog_overlap(tail: str, text: str) -> int:
+    """How much of a post's front (whole lines) the Mac's copy already ends with. The keychain sends its lines
+    again when it doesn't hear the bridge's "ok" (26 Dec: a boot block 5 times, each post the last one plus
+    what came since): only what's new is appended. Lines carry their time and uptime, so a real line twice
+    in a row doesn't happen."""
+    best, i = 0, 0
+    while (j := text.find("\n", i)) >= 0:
+        k = j + 1
+        if k <= len(tail) and tail.endswith(text[:k]) and (k == len(tail) or tail[-k - 1] == "\n"):
+            best = k
+        i = k
+    return best
 
 
 def fetch_battery_log(cfg: dict) -> Path | None:
@@ -674,8 +704,184 @@ def fetch_battery_log(cfg: dict) -> Path | None:
     if not parts:
         return None
     BATTERY_LOG.parent.mkdir(parents=True, exist_ok=True)
-    BATTERY_LOG.write_bytes(b"".join(parts))
+    data = b"".join(parts)
+    BATTERY_LOG.write_bytes(data)
+    file_battery_days_safely(data.decode("utf-8", "replace"), battery_days_dir(BATTERY_LOG))
     return BATTERY_LOG
+
+
+# ---------------------------------------------------------------- battery log by day
+# Beside puffs-battery.log (unchanged), battery-days/puffs-battery-YYYY-MM-DD.log keeps each Pacific day's
+# lines once (27 Dec). Both copies feed it (the keychain's push and the 30-minute whole-log copy overlap), so a
+# line already in its day file is skipped. Lines are "YYYY-MM-DD HH:MM:SS +Ns text" in local time; "-" lines
+# (no clock yet) and "+0s" lines (the boot block, stamped in UTC) go with the next normally stamped line.
+# At most DAYS_KEEP files / DAYS_MAX_BYTES; only the oldest puffs-battery-*.log go, raw-* files are never touched.
+
+LA = ZoneInfo("America/Los_Angeles")
+DAYS_KEEP = 60
+DAYS_MAX_BYTES = 100 * 1024 * 1024
+DAY_FILE_RE = re.compile(r"^puffs-battery-(\d{4}-\d{2}-\d{2})\.log$")
+_STAMP_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) \+(\d+)s(?: |$)")
+_day_seen: dict[Path, tuple[tuple[int, int], set[bytes]]] = {}   # day file -> ((size, mtime_ns), line hashes)
+_day_held: dict[Path, list[str]] = {}   # days dir -> trailing undated lines waiting for their next stamped line
+
+
+def battery_days_dir(log_path: Path | None = None) -> Path:
+    return (log_path or BATTERY_LOG).parent / "battery-days"
+
+
+def battery_line_day(line: str) -> str | None:
+    """The day a normally stamped line belongs to; None for "-", "+0s" (UTC boot block) and unreadable lines."""
+    m = _STAMP_RE.match(line)
+    if not m or m.group(3) == "0":
+        return None
+    try:
+        dt.date.fromisoformat(m.group(1))
+    except ValueError:
+        return None
+    return m.group(1)
+
+
+def _utc_line_day(line: str) -> str | None:
+    """A "+0s" line's Pacific day, read from its UTC stamp (only for undated lines nothing follows)."""
+    m = _STAMP_RE.match(line)
+    if not m:
+        return None
+    try:
+        t = dt.datetime.fromisoformat(f"{m.group(1)}T{m.group(2)}").replace(tzinfo=dt.timezone.utc)
+    except ValueError:
+        return None
+    return t.astimezone(LA).date().isoformat()
+
+
+def split_battery_days(lines: list[str]) -> tuple[dict[str, list[str]], list[str]]:
+    """Lines grouped by day, in order; undated lines join the next stamped line's day. Returns (days, trailing
+    undated lines with no stamped line after them)."""
+    days: dict[str, list[str]] = {}
+    pending: list[str] = []
+    for line in lines:
+        day = battery_line_day(line)
+        if day is None:
+            pending.append(line)
+            continue
+        days.setdefault(day, []).extend(pending)
+        days[day].append(line)
+        pending = []
+    return days, pending
+
+
+def _line_keys(lines: list[str]) -> list[bytes]:
+    """A hash per line for spotting repeats. An undated line is keyed with the stamped line it's filed before,
+    so a boot block's identical "- +0s ..." lines from two boots on one day are both kept, yet each once."""
+    keys: list[bytes] = [b""] * len(lines)
+    after = ""
+    for i in range(len(lines) - 1, -1, -1):
+        line = lines[i]
+        if battery_line_day(line) is not None:
+            after = line
+            keys[i] = hashlib.blake2b(line.encode("utf-8", "replace"), digest_size=12).digest()
+        else:
+            keys[i] = hashlib.blake2b(f"{line}\0{after}".encode("utf-8", "replace"), digest_size=12).digest()
+    return keys
+
+
+def _day_known(path: Path) -> set[bytes]:
+    """The hashes of a day file's lines, from memory unless the file changed on disk since."""
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        _day_seen.pop(path, None)
+        return set()
+    key = (st.st_size, st.st_mtime_ns)
+    cached = _day_seen.get(path)
+    if cached and cached[0] == key:
+        return cached[1]
+    with path.open("r", encoding="utf-8", errors="replace") as f:
+        seen = set(_line_keys([l.rstrip("\n") for l in f]))
+    _day_seen[path] = (key, seen)
+    return seen
+
+
+def _append_day(path: Path, lines: list[str]) -> int:
+    seen = _day_known(path)
+    new = []
+    for line, h in zip(lines, _line_keys(lines)):
+        if h not in seen:
+            seen.add(h)
+            new.append(line)
+    if new:
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            os.write(fd, "".join(l + "\n" for l in new).encode("utf-8", "replace"))
+        finally:
+            os.close(fd)
+    st = path.stat()
+    _day_seen[path] = ((st.st_size, st.st_mtime_ns), seen)
+    return len(new)
+
+
+def prune_battery_days(days_dir: Path, keep: int = DAYS_KEEP, max_bytes: int = DAYS_MAX_BYTES) -> list[Path]:
+    """Removes the oldest day files until at most `keep` remain and they total at most `max_bytes` (the newest
+    always stays). Only puffs-battery-YYYY-MM-DD.log files count or go."""
+    files = []
+    for p in days_dir.iterdir():
+        m = DAY_FILE_RE.match(p.name)
+        if m and p.is_file():
+            files.append((m.group(1), p, p.stat().st_size))
+    files.sort()
+    total = sum(f[2] for f in files)
+    gone = []
+    while len(files) > 1 and (len(files) > keep or total > max_bytes):
+        _, p, size = files.pop(0)
+        p.unlink(missing_ok=True)
+        _day_seen.pop(p, None)
+        total -= size
+        gone.append(p)
+    return gone
+
+
+def file_battery_days(text: str, days_dir: Path | None = None, final: bool = False) -> dict[str, int]:
+    """Adds a batch of battery-log lines to their day files, skipping lines a day file already has. Trailing
+    undated lines wait in memory for the next batch; with final=True (seeding) they're filed now: under their
+    UTC stamp's Pacific day, else the last stamped day. Returns new lines per day."""
+    days_dir = days_dir or battery_days_dir()
+    lines = text.split("\n")
+    if lines and lines[-1] != "":
+        lines = lines[:-1]   # a last line without its newline is still being written: the next copy has it whole
+    lines = [l for l in lines if l.strip()]
+    held = _day_held.pop(days_dir, [])
+    if held:
+        here = set(lines)
+        lines = [l for l in held if l not in here] + lines
+    days, pending = split_battery_days(lines)
+    if pending:
+        if final:
+            day = next((d for d in map(_utc_line_day, pending) if d), None) \
+                or (next(reversed(days)) if days else dt.datetime.now(LA).date().isoformat())
+            days.setdefault(day, []).extend(pending)
+        else:
+            _day_held[days_dir] = pending[-2000:]
+    if not days:
+        return {}
+    days_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    added = {day: _append_day(days_dir / f"puffs-battery-{day}.log", ls) for day, ls in days.items()}
+    prune_battery_days(days_dir)
+    return added
+
+
+def file_battery_days_safely(text: str, days_dir: Path) -> dict[str, int]:
+    """file_battery_days for the copies: any failure is a short warning, never a stop."""
+    try:
+        return file_battery_days(text, days_dir)
+    except Exception as e:   # disk full, permissions, a bad line: puffs-battery.log is already written
+        log(f"WARNING battery days: not filed ({type(e).__name__}: {str(e)[:120]})")
+        return {}
+
+
+def seed_battery_days(raw: Path, days_dir: Path | None = None) -> dict[str, int]:
+    """Fills the day files from a saved battery log (e.g. battery-days/raw-*.log). Lines already there are skipped."""
+    return file_battery_days(Path(raw).read_text(encoding="utf-8", errors="replace"), days_dir, final=True)
 
 
 def load_config(args) -> dict:
@@ -718,7 +924,16 @@ def main(argv=None) -> int:
     p.add_argument("--interval", type=int)
     p.add_argument("--keep-on-device", dest="delete_after_sync", action="store_const", const=False)
     p.add_argument("--once", action="store_true", help="sync once and exit")
+    p.add_argument("--seed-days", dest="seed_days", metavar="FILE",
+                   help="file a saved battery log into battery-days/puffs-battery-YYYY-MM-DD.log, then exit")
+    p.add_argument("--days-dir", dest="days_dir", help="with --seed-days: the day files' folder")
     args = p.parse_args(argv)
+    if args.seed_days:
+        added = seed_battery_days(Path(args.seed_days).expanduser(),
+                                  Path(args.days_dir).expanduser() if args.days_dir else None)
+        for day, n in sorted(added.items()):
+            print(f"{day}: {n} new line(s)")
+        return 0
     cfg = load_config(args)
 
     problems = check_setup(cfg)

@@ -237,7 +237,14 @@ run on this Mac (puffs_tools.py). Only web search runs at Anthropic.
   command with the new secret, then choose Restart from the Puffs menu bar app.
 * **Gmail, the drafts-only way (Google Cloud app) (once per Mac, then once per account):** no packages to
   install. The puck asks Google only for `gmail.compose` (make and change
-  drafts), and it never sends.
+  drafts), and it never sends them. The one exception is a picture you ask it to
+  email: it goes to you (`mail_me`) or to people on your own list
+  (`mail_send_to`: name, aliases, address), and is a draft for anyone else.
+  To you it is put straight in your own inbox. To someone on the list it is
+  sent through Fastmail with the app password kept for calendar replies
+  (`python3 tools/puffs_caldav.py setup`; it needs mail and calendar access).
+  That password sends pictures to that list and nothing else; without it, or
+  if Fastmail refuses it, the picture is a draft.
   1. Go to [console.cloud.google.com](https://console.cloud.google.com),
      make a project (any name, like "Puffs"), and turn on the
      **Gmail API** (APIs & Services > Library).

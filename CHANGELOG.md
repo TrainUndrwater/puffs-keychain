@@ -2,6 +2,17 @@
 
 Each GitHub release in plain words, newest first. The test build on the keychain is always ahead of this list; see the branch diagram for what's coming next.
 
+## 27 Dec 2026 (v2026.12.27): music in several rooms, one-tap Stop, more free memory, steadier calls
+
+- **Music by voice, in several rooms:** ask for a playlist, album, song or artist and name one room, a few rooms, or "everywhere but" one. A group you name is kept for next time. Music asked for in a call keeps going after you close Messages, and home shows where it's starting.
+- **Sonos volume:** hold anywhere on the ring and slide to change the volume; a short buzz marks the hold. Swipe down on the volume screen to go back to the player.
+- **One-tap Stop:** one press of Stop ends what Puffs is doing in a call, at once: the bar goes, and the mic and speaker go quiet.
+- **Much more free memory:** about 2.5 MB free after start, because screens and pictures are made when you open them and given back when you close them.
+- **Smoother Faces switcher and Messages:** the Faces switcher moves at about twice the frame rate as you glide through the faces, and Messages and the talking bar's waveform run smoother.
+- **Steadier calls:** a call waits a moment for memory instead of failing, and keeps up to 8 seconds of what you say while it connects.
+- **Better Wi-Fi switching:** Puffs looks for a stronger access point while you carry it and after you put it down, and a "Weak Wi-Fi" note shows when the signal stays poor.
+- **Updates keep the face on screen:** the face keeps playing on home during an update.
+
 ## 27 Dec 2026: Puffs has its own characters
 
 - **Four characters:** Pip the penguin, Juniper the hare, Finn the orca and Ollie the otter replace the older ones in every picture. Pip is the icon of the Faces app and the Mac app.

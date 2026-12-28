@@ -36,7 +36,7 @@ class Stage(unittest.TestCase):
         R._reports.clear()
 
     def test_refuses_anyone_but_the_mac(self):
-        for peer in ("10.0.4.20", "192.168.1.5", "8.8.8.8", "", "localhost"):
+        for peer in ("192.168.1.20", "192.168.1.5", "8.8.8.8", "", "localhost"):
             self.assertEqual(post(peer)[0], 403, peer)
         self.assertEqual(post("::1")[0], 202)
         self.assertEqual(post("127.0.0.1")[0], 202)
@@ -120,7 +120,16 @@ class Fetch(unittest.TestCase):
         self.assertEqual(st["reports"][0]["ms"], 9000)
         self.assertEqual(R.report(b"not json")[0], 400)
         self.assertEqual(R.report(b"[1]")[0], 400)
-        self.assertEqual(R.status("10.0.4.20", "/api/ota-relay", signed("GET", "/api/ota-relay", False), TOKEN)[0], 403)
+        self.assertEqual(R.status("192.168.1.20", "/api/ota-relay", signed("GET", "/api/ota-relay", False), TOKEN)[0], 403)
+
+    def test_in_use_refusal_keeps_its_code(self):   # 26 Dec: 409 "in use: ...", shown by tools/puffs_ota.py
+        self.assertIsNotNone(R.offer())
+        R.report(b'{"state":"refused","why":"in use: touched 40 s ago","code":409}')
+        self.assertIsNone(R.offer())   # turned down: not offered again (the tool stops, no retry)
+        st = R.status("127.0.0.1", "/api/ota-relay", signed("GET", "/api/ota-relay", False), TOKEN)[1]
+        self.assertEqual((st["reports"][0]["code"], st["reports"][0]["why"]), (409, "in use: touched 40 s ago"))
+        R.report(b'{"state":"good","code":"x"}')
+        self.assertEqual(R._reports[-1]["code"], 0)
 
     def test_stale_offer_ends_and_frees(self):
         R._staged["at"] = time.time() - R.STAGE_S - 1
@@ -131,6 +140,41 @@ class Fetch(unittest.TestCase):
     def test_taken_build_is_no_longer_served(self):
         R.report(b'{"state":"got"}')
         self.assertEqual(R.chunk({"off": ["0"], "len": ["1"]})[0], 404)
+
+
+class PushNow(unittest.TestCase):
+    """27 Dec: "push now" (tools/puffs_ota.py --now): "?now=1" in the signed path; the offer carries "now": true."""
+
+    def setUp(self):
+        R._staged.clear()
+        R._reports.clear()
+
+    def test_now_rides_on_the_offer(self):
+        code, body = post(path="/api/ota-relay?now=1")
+        self.assertEqual((code, body["now"]), (202, True))
+        self.assertEqual(R.offer(), {"size": len(IMG), "sha256": hashlib.sha256(IMG).hexdigest(), "now": True})
+
+    def test_without_it_no_now(self):
+        self.assertEqual(post()[0], 202)
+        self.assertNotIn("now", R.offer())
+        self.assertEqual(post(path="/api/ota-relay?now=0")[0], 202)
+        self.assertNotIn("now", R.offer())
+
+    def test_now_is_signed(self):   # the flag can't be added to a request signed without it
+        h = {**signed("POST", "/api/ota-relay", IMG), "Content-Length": str(len(IMG))}
+        self.assertEqual(R.stage("127.0.0.1", "/api/ota-relay?now=1", h, io.BytesIO(IMG), TOKEN)[0], 401)
+
+    def test_retrying_keeps_it_offered(self):   # a restart for room: the build is taken right after boot
+        post(path="/api/ota-relay?now=1")
+        R.report(b'{"state":"retrying","why":"no memory: restarting once, taken right after boot"}')
+        self.assertIsNotNone(R.offer())
+
+    def test_the_tool_sets_it(self):
+        t = (Path(__file__).resolve().parents[2] / "tools" / "puffs_ota.py").read_text()
+        self.assertIn('ap.add_argument("--now", action="store_true"', t)
+        self.assertIn('url += "?now=1"', t)
+        self.assertIn("st = bridge_call(token, data, timeout=60, now=args.now)", t)
+        self.assertIn('elif state == "retrying":', t)
 
 
 class Away(unittest.TestCase):

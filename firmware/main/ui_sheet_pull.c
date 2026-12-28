@@ -1,4 +1,5 @@
 // ui_sheet_pull.c: see ui_sheet_pull.h
+#include "ui_touch_tick.h"
 #include "ui_sheet_pull.h"
 #include "ui_drag.h"
 #include "ui_press.h"
@@ -22,6 +23,7 @@ static void tick(lv_timer_t *t)
             s_on->end(ui_drag_past_half((float)(s_g.d * s_on->dir), v * s_on->dir, 2.0f * 466 / s_on->frac), v);
         }
         s_mode = 0;
+        ui_touch_tick_idle(t);   // till the next press
         return;
     }
     if (s_mode == -1) return;
@@ -52,5 +54,5 @@ void ui_sheet_pull_add(const ui_sheet_pull_t *s)
 {
     for (int i = 0; i < s_n; i++) if (s_sheets[i] == s) return;
     if (s_n < SHEETS_MAX) s_sheets[s_n++] = s;
-    if (s_n == 1) lv_timer_create(tick, 10, NULL);
+    if (s_n == 1) ui_touch_tick_create(tick, NULL);   // 10 ms while a finger is down
 }

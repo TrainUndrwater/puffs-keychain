@@ -72,7 +72,7 @@ class Capsule(unittest.TestCase):
         self.assertIn("lv_color_hex(low ? STATUS_RED : STATUS_GREY)", b)
         self.assertIn("#define STATUS_LOW_PCT   12", AVATAR)
         self.assertIn("#define STATUS_RED       0xFF453A", AVATAR)
-        self.assertIn("p.percent < 12 && !p.usb ? COL_RED", (FW / "nav.c").read_text())   # the drawer's own rule
+        self.assertNotIn("s_sb_pct", (FW / "nav.c").read_text())   # (the drawer's hidden battery row is gone, 28 Dec)
 
 
 if __name__ == "__main__":

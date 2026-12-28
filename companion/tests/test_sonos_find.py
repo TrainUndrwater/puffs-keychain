@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import puffs_live_link  # noqa: E402
 import puffs_live_memory as mem  # noqa: E402
 import puffs_secrets  # noqa: E402
+import puffs_tools  # noqa: E402
 import puffs_sonos_signin as signin  # noqa: E402
 from test_live_link import TOKEN  # noqa: E402
 
@@ -55,15 +56,42 @@ class InACall(unittest.TestCase):
         _, t = self.calls(True, "Playing now in Office.")
         self.assertEqual(t.run("music", self.ASK), ("Playing now in Office.", False))
         asked = self.told[0]["find"]
-        self.assertEqual({k: asked[k] for k in ("query", "room")}, {"query": "relaxing Christmas music", "room": "Office"})
+        self.assertEqual({k: asked[k] for k in ("query", "room")}, {"query": "the playlist relaxing Christmas music", "room": "Office"})
         self.assertEqual((set(asked), self.ran), ({"id", "query", "room"}, []))   # nothing else of the talk goes along
         self.assertIn("by name", next(d for d in t.definitions() if d["name"] == "music")["description"])
+
+    def test_switched_off_it_says_what_can_be_played(self):
+        self.tools.run = lambda n, a: ("couldn't find that in your recent music", True)
+        t = mem.CallTools(self.tools, mem.About({}, ""), {}, lambda **k: None)
+        out, bad = t.run("music", self.ASK)
+        self.assertTrue(bad)
+        for said in ("recent music", "Find any music", "Settings", "don't ask them to say it again"):
+            self.assertIn(said, out)
+
+    def test_in_a_call_the_result_is_always_said(self):
+        """The talk button's "add nothing after it" left a call with no words, heard as "That didn't go through"."""
+        real = next(d for d in puffs_tools.TOOL_DEFS if d["name"] == "music")
+        self.assertIn(mem.CallTools.SPOKEN, real["description"])
+        self.tools.definitions = lambda: [real]
+        for on in (False, True):
+            said = next(d for d in self.calls(on)[1].definitions() if d["name"] == "music")["description"]
+            self.assertNotIn("add nothing", said)
 
     def test_the_rest_of_music_stays_on_the_mac(self):
         _, t = self.calls(True, "never")
         for a in ({"action": "pause"}, {"action": "resume"}, {"action": "play_recent"}, {"action": "play_recent", "query": " "}):
             t.run("music", a)
         self.assertEqual((len(self.ran), self.told), (4, []))
+
+    def test_pause_lets_go_of_what_waits_for_the_calls_end(self):
+        _, t = self.calls(True, "Not playing yet.")
+        t.run("music", {"action": "pause"})
+        self.assertEqual(self.told, [])              # nothing was asked for: nothing to say
+        t.run("music", self.ASK)
+        t.run("music", {"action": "pause"})
+        t.run("music", {"action": "pause"})
+        self.assertEqual([k["find"]["query"] for k in self.told], ["the playlist relaxing Christmas music", ""])
+        self.assertEqual(self.ran, [("music", {"action": "pause"})] * 3)   # and the pause itself, on the Mac
 
     def test_no_answer_is_never_said_to_play(self):
         with mock.patch.object(mem.Finder, "WAIT_S", 0.05):
@@ -73,6 +101,38 @@ class InACall(unittest.TestCase):
         self.assertEqual(f.waiting, {})
         self.assertEqual(f.answer(b'{"id": "zz", "text": "late"}')[0], 404)
         self.assertEqual(f.answer(b"nonsense")[0], 400)
+
+    def test_a_title_goes_out_as_a_playlist_never_a_made_up_station(self):
+        """27 Dec 7:40 PM: a playlist asked for by its bare title started a station by that name."""
+        for kind, query, sent in (("playlist", "Quiet Lanterns", "the playlist Quiet Lanterns"), (None, "Quiet Lanterns", "the playlist Quiet Lanterns"),
+                                  ("mood", "relaxing classical", "the playlist relaxing classical"), ("artist", "Otter Band", "Otter Band"),
+                                  ("album", "Moonlit Otters", "the album Moonlit Otters"), ("song", "Tide by Otter Band", "Tide by Otter Band"),
+                                  ("station", "Otter Band", "Otter Band station"), ("playlist", "my Dinner playlist", "my Dinner playlist")):
+            self.told.clear()
+            _, t = self.calls(True, "Not playing yet.")
+            t.run("music", {"action": "play_recent", "query": query, "room": "", **({"kind": kind} if kind else {})})
+            self.assertEqual(self.told[0]["find"]["query"], sent)
+        self.assertEqual(self.ran, [])
+
+    def test_the_kind_is_logged_never_the_title(self):
+        said = []
+        self.tools.sonos = types.SimpleNamespace(log=said.append)
+        _, t = self.calls(True, "Not playing yet.")
+        for kind in ("album", None, "Quiet Lanterns"):
+            t.run("music", {"action": "play_recent", "query": "Quiet Lanterns", "room": "", "kind": kind})
+        self.assertEqual([x.rsplit(" ", 1)[1] for x in said], ["album", "missing", "unknown"])
+        self.assertNotIn("Lanterns", " ".join(said))
+
+    def test_the_model_is_asked_for_the_kind_and_the_macs_tool_never_sees_it(self):
+        real = next(d for d in puffs_tools.TOOL_DEFS if d["name"] == "music")
+        self.tools.definitions = lambda: [real]
+        _, t = self.calls(True, "never")
+        d = next(d for d in t.definitions() if d["name"] == "music")["input_schema"]
+        self.assertIn("kind", d["required"])
+        self.assertEqual(set(real["input_schema"]["properties"]) | {"kind"}, set(d["properties"]))
+        self.assertNotIn("kind", real["input_schema"]["properties"])       # (the shared list isn't changed)
+        t.run("music", {"action": "pause", "kind": "playlist"})
+        self.assertEqual(self.ran, [("music", {"action": "pause"})])
 
     def test_long_words_are_cut_between_letters(self):
         self.assertEqual(mem.Finder.cut("é" * 60, 79), "é" * 39)
@@ -123,8 +183,13 @@ class OverTheLink(unittest.TestCase):
             self.assertIn(e.exception.code, (401, 403))
 
     def test_a_call_says_whether_puffs_finds_music(self):
+        # the call's handler sets it on its own thread, maybe just after the reply's first bytes: waited for, not
+        # read once (a loaded machine failed the single read, 26 Dec)
         for more, want in (("&find=1", True), ("", False)):
             self.t.call(voice="gleam" + more)
+            end = time.monotonic() + 5
+            while self.t.link.finder.on != want and time.monotonic() < end:
+                time.sleep(0.01)
             self.assertEqual(self.t.link.finder.on, want)
 
 

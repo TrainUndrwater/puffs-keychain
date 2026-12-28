@@ -56,7 +56,8 @@ class LockFair(unittest.TestCase):
         h = (MAIN / "lock_fair_logic.h").read_text()
         self.assertIn("#define LOCK_FAIR_WAIT_PRIO 7", h)   # LVGL task 6; sprites 4, talk 5, caption 4, watch/music 3
         sp = (MAIN / "sprites.c").read_text()
-        self.assertIn("if (pal_frame_behind(xTaskDelayUntil(&t0, period ? period : 1) == pdTRUE)) {\n            vTaskDelay(1);\n            t0 = xTaskGetTickCount();", sp)
+        # 27 Dec: paced by the frame clock (face_due_ms), still yielding a tick and counting from now when behind
+        self.assertIn("if (pal_frame_behind(delayed)) {\n            vTaskDelay(1);\n            pace_t0 = xTaskGetTickCount() - ", sp)
         m = (MAIN / "main.c").read_text()
         self.assertIn('"LVGL drew %u frames while the loop was stuck"', m)
         self.assertIn("#define FREEZE_RESTART_US 20000000", m)   # the guard itself is as it was

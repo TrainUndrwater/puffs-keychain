@@ -14,6 +14,11 @@ final class KeychainLink: NSObject, ObservableObject, CBCentralManagerDelegate, 
     static let service = CBUUID(string: "A4FC14B0-E5C5-4D37-8030-EC4826FD6A6B")
     static let nudge = CBUUID(string: "913802D7-C8A7-4043-86CF-A67AA8028F54")
 
+    /// Off until a build of Puffs has Bluetooth in it (config/ble.cfg; parked 20 Dec): before this, the app
+    /// scanned for a Puffs that couldn't answer, all day (26 Dec). On, for a test build:
+    /// `defaults write is.puffs.bar bluetoothNudges -bool true`, then open the app again.
+    let on = UserDefaults.standard.bool(forKey: "bluetoothNudges")
+
     @Published private(set) var line = "Bluetooth: starting"
     @Published private(set) var sent = 0
 
@@ -27,6 +32,7 @@ final class KeychainLink: NSObject, ObservableObject, CBCentralManagerDelegate, 
 
     override init() {
         super.init()
+        guard on else { return }   // no CBCentralManager: no scan, and macOS isn't asked for Bluetooth
         central = CBCentralManager(delegate: self, queue: .main)   // every callback on the main queue
     }
 

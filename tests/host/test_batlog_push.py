@@ -82,6 +82,27 @@ class BridgeAppends(unittest.TestCase):
         self.assertFalse(puffs_sync.append_battery_log(b"\x00bin\n", p))
         self.assertFalse(puffs_sync.append_battery_log(b"x" * 20000 + b"\n", p))
 
+    def test_a_post_sent_again_is_appended_once(self):   # 26 Dec: the 0fa2c95 boot block 5 times
+        import puffs_sync
+        p = pathlib.Path(tempfile.mkdtemp()) / "puffs-battery.log"
+        p.write_text("x 1\n")
+        boot = b"2026-12-27 02:42:45 +0s boot build 0fa2c95\n2026-12-26 18:42:52 +8s ota: new build\n"
+        more = b"2026-12-26 18:42:59 +14s face profiles\n"
+        for body in (boot, boot, boot + more, boot + more, boot + more + b"2026-12-26 18:43:03 +18s live kit\n"):
+            self.assertTrue(puffs_sync.append_battery_log(body, p))
+        self.assertEqual(p.read_bytes(), b"x 1\n" + boot + more + b"2026-12-26 18:43:03 +18s live kit\n")
+        # the keychain's buffer full: its oldest lines gone from the front of the post, the rest still overlap
+        self.assertTrue(puffs_sync.append_battery_log(more + b"2026-12-26 18:43:03 +18s live kit\nnew 2\n", p))
+        self.assertTrue(p.read_text().endswith("live kit\nnew 2\n"))
+        self.assertEqual(p.read_text().count("face profiles"), 1)
+
+    def test_overlap_only_on_whole_lines(self):
+        import puffs_sync
+        self.assertEqual(puffs_sync.batlog_overlap("a 1\nb 2\n", "b 2\nc 3\n"), 4)
+        self.assertEqual(puffs_sync.batlog_overlap("a 1\nxb 2\n", "b 2\nc 3\n"), 0)    # half a line isn't one
+        self.assertEqual(puffs_sync.batlog_overlap("", "b 2\n"), 0)
+        self.assertEqual(puffs_sync.batlog_overlap("a 1\n", "c 3\n"), 0)
+
     def test_endpoint(self):
         b = (ROOT / "companion" / "puffs_bridge.py").read_text()
         i = b.index('if self.path == "/batlog":')

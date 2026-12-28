@@ -209,7 +209,7 @@ class Hooks(unittest.TestCase):
         self.assertIn('.type = ESP_PEER_DATA_CHANNEL_STRING', rtc)
         lc = read("live_chat.c")
         self.assertIn('#define SOLO_LINE "Can\'t reach your Mac: no notes, mail or cameras"', lc)
-        self.assertIn("if (!s_solo_said && live_solo() && !live_hung()) { s_solo_said = true; nav_chat_live_line(SOLO_LINE); }", lc)
+        self.assertIn("if (!s_solo_said && live_solo() && !live_hung() && !home_hold()) { s_solo_said = true; nav_chat_live_line(SOLO_LINE); }", lc)
         self.assertIn("void nav_chat_live_line(const char *text)", read("nav.c"))
 
     def test_built(self):

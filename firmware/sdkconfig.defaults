@@ -79,8 +79,10 @@ CONFIG_LV_FONT_MONTSERRAT_16=y
 CONFIG_LV_FONT_MONTSERRAT_20=y
 CONFIG_LV_FONT_MONTSERRAT_22=y
 CONFIG_LV_FONT_MONTSERRAT_28=y
-CONFIG_LV_FONT_MONTSERRAT_36=y
-CONFIG_LV_FONT_MONTSERRAT_48=y
+# 36 and 48 (lean program, 27 Dec): only a few glyphs are drawn with them, so main/montserrat_{48,36}_cut.c
+# (tools/cut_montserrat.py) hold just those; LVGL's full fonts (150 KB of constants) are off
+# CONFIG_LV_FONT_MONTSERRAT_36 is not set
+# CONFIG_LV_FONT_MONTSERRAT_48 is not set
 CONFIG_LV_FONT_DEFAULT_MONTSERRAT_20=y
 
 # HTTP sync server
@@ -152,3 +154,40 @@ CONFIG_ESP_CONSOLE_UART_CUSTOM_NUM_0=y
 CONFIG_ESP_CONSOLE_UART_TX_GPIO=43
 CONFIG_ESP_CONSOLE_UART_RX_GPIO=44
 CONFIG_ESP_CONSOLE_UART_BAUDRATE=921600
+
+# Lean program (27 Dec, PSRAM work step 2): LVGL widgets nothing in Puffs creates. They were still linked
+# (the default theme names every enabled widget's class), so their code and constants took PSRAM.
+# Used and kept: image, label, arc, switch, bar, spinner, line, button, canvas (lv_qrcode builds on it), flex,
+# snapshot, qrcode. A widget switched off here that something starts using fails the build, never the device.
+# tests/host/test_lean_program.py keeps this list honest.
+# CONFIG_LV_USE_ANIMIMG is not set
+# CONFIG_LV_USE_ARCLABEL is not set
+# CONFIG_LV_USE_BUTTONMATRIX is not set
+# CONFIG_LV_USE_CALENDAR is not set
+# CONFIG_LV_USE_CHART is not set
+# CONFIG_LV_USE_CHECKBOX is not set
+# CONFIG_LV_USE_DROPDOWN is not set
+# CONFIG_LV_USE_IMAGEBUTTON is not set
+# CONFIG_LV_USE_KEYBOARD is not set
+# CONFIG_LV_USE_LED is not set
+# CONFIG_LV_USE_LIST is not set
+# CONFIG_LV_USE_MENU is not set
+# CONFIG_LV_USE_MSGBOX is not set
+# CONFIG_LV_USE_ROLLER is not set
+# CONFIG_LV_USE_SCALE is not set
+# CONFIG_LV_USE_SLIDER is not set
+# CONFIG_LV_USE_SPAN is not set
+# CONFIG_LV_USE_SPINBOX is not set
+# CONFIG_LV_USE_TEXTAREA is not set
+# CONFIG_LV_USE_TABLE is not set
+# CONFIG_LV_USE_TABVIEW is not set
+# CONFIG_LV_USE_TILEVIEW is not set
+# CONFIG_LV_USE_WIN is not set
+# the grid layout (Puffs lays out with flex only). The observer stays: the fps/CPU monitor (sysmon) needs it.
+# CONFIG_LV_USE_GRID is not set
+# LVGL's examples and demos: compiled every build, never linked (build time only)
+# CONFIG_LV_BUILD_EXAMPLES is not set
+# CONFIG_LV_BUILD_DEMOS is not set
+# Wi-Fi joins (27 Dec): the last DHCP lease kept in NVS and asked for again after a restart (no DISCOVER round when the
+# router still agrees; a NAK falls back to the usual DISCOVER)
+CONFIG_LWIP_DHCP_RESTORE_LAST_IP=y

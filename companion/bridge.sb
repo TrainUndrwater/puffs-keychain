@@ -42,6 +42,22 @@
 ;; and the old copies of it hold tokens the bridge doesn't need.
 (deny file-write* (literal (string-append (param "CONFIG") "/config.json")))
 (deny file-read* file-write* (prefix (string-append (param "CONFIG") "/config.json.")))
+;; Nor the private-words list (27 Dec): only the git secret check (tools/check_secrets.py, run outside
+;; this sandbox) reads it; no bridge code does, so a tricked model can neither read nor rewrite it.
+(deny file-read* file-write* file-link (literal (string-append (param "CONFIG") "/private-words.txt")))
+
+;; Outside the home folder: nothing the code that runs OUTSIDE this sandbox loads (26 Dec). The
+;; launcher, its Python, git, gh and the daily jobs run unsandboxed, from Homebrew; the old profile
+;; let the bridge rewrite them (an escape). Never written by the bridge today; temp folders and
+;; /dev stay open. /opt: Homebrew (the launcher's Python and its stdlib, git, gh, their dylibs, git's
+;; system gitconfig). /usr/local: first on PATH. /Applications: apps that run outside any sandbox.
+;; /Library and /private/etc: system-wide agents, settings, fonts and git's /etc/gitconfig.
+(deny file-write* file-link
+  (subpath "/opt")
+  (subpath "/usr/local")
+  (subpath "/Applications")
+  (subpath "/Library")
+  (subpath "/private/etc"))
 
 ;; Other apps: no opening apps, files or links through Launch Services (an app opened that way
 ;; runs outside this sandbox; the launcher opens Puffs Calendar and the claude:// link for it),

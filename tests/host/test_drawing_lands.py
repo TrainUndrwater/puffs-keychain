@@ -46,7 +46,7 @@ class NoGlow(unittest.TestCase):
         self.assertIn("return atomic_load(&s_drawing) || atomic_load(&s_job_draw) != 0 || atomic_load(&s_pending) != 0;",
                       body(d, "bool draw_busy(void)"))
         s = read("ui_status.c")
-        self.assertIn('lv_label_set_text(l, "Drawing");', s)
+        self.assertIn('lv_label_set_text(l, drawing == 2 ? "Updating" : "Drawing");', s)   # (28 Dec: "Updating" shares it)
         self.assertIn("s_dots_n = s_dots_n % 3 + 1;", body(s, "static void dots_tick(lv_timer_t *t)"))   # the three dots
         self.assertIn("void ui_status_drawing(bool on)", read("ui_status.h"))
 
@@ -135,10 +135,10 @@ class RevealsByItself(unittest.TestCase):
 
     def test_full_screen_first(self):
         one = body(self.D, "static void draw_one(uint32_t seq)")
-        a = one.index("event(seq, DE_PICTURE, DRAW_OK);")
-        f = one.index("int r = full_show(seq, true);")
+        rv = body(self.D, "static void reveal_now(uint32_t seq)")
+        self.assertLess(rv.index("event(seq, DE_PICTURE, DRAW_OK);"), rv.index("s_first_r = full_show(seq, true);"))
+        f = one.index("else { reveal_now(seq); r = s_first_r; }")
         b = one.index("show_card_picture(seq);")
-        self.assertLess(a, f)
         self.assertLess(f, b)   # the bubble's picture only if full screen couldn't open
         self.assertIn("if (r > 0) { atomic_store(&s_full, seq); return; }", one)
         self.assertIn("if (r == 0) atomic_store(&s_nofull, seq);", one)

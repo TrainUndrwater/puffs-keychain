@@ -4,6 +4,7 @@
 #include "sync.h"
 #include "nav.h"
 #include "owner_guard.h"
+#include "upload_guard_logic.h"   // face uploads give way to the owner (27 Dec)
 #include "ui_status.h"
 #include "wake.h"
 #include "talk.h"
@@ -34,6 +35,14 @@
 #include "bridge_addr_logic.h"
 #include "lwip/netdb.h"
 #include "lwip/inet.h"
+#include "gallery.h"
+#include "draw_logic.h"   // draw_read_chunk: a call's pace
+#include "live.h"
+#include "camplay.h"
+#include "wifi_roam_logic.h"
+#include "sonos_find.h"   // sonos_find_busy: the after-stop look waits for a music search
+#include "motion.h"   // motion_carried: a look while carried (27 Dec)
+#include "audio.h"    // audio_note_active: no look while recording
 #include "draw.h"   // draw_test_gif: the screenshot's drawing test
 #include "cam_alert.h"
 #include "vnotes.h"
@@ -45,6 +54,7 @@
 #include "esp_timer.h"
 #include "esp_attr.h"
 #include "use_log.h"
+#include "esp_app_desc.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "esp_random.h"
@@ -72,6 +82,47 @@ static bool s_enabled, s_connected, s_inited;
 RTC_DATA_ATTR static int s_last_net;   // 0 = home, 1 = away
 static int s_net, s_fails;
 static esp_timer_handle_t s_home_scan;
+// Home Wi-Fi: the strongest access point at the join, and a move when it stays weak (wifi_roam_logic.h)
+RTC_DATA_ATTR static int8_t s_last_rssi;   // the last signal at home (0: unknown)
+RTC_DATA_ATTR static uint8_t s_last_ch;    // its channel, while it was strong (0: none)
+RTC_DATA_ATTR static uint8_t s_last_bssid[6];   // that access point itself: the fast join targets it (27 Dec)
+static int s_full_fails;                   // all-channel joins that failed in a row (2: the plain join again)
+static join_kind_t s_join = JOIN_PLAIN;
+static roam_t s_roam;
+static volatile bool s_roam_scanning, s_roam_bssid, s_roam_moving;
+static uint8_t s_ap_seen[6][6];
+static int s_ap_n;
+static esp_timer_handle_t s_roam_t;
+static const char *JOIN_NAME[] = { "plain", "fast", "strongest" };
+// 27 Dec: carried while weak (roam_moving_look), and what each look heard (by label: signal, channel, when)
+static roam_mv_t s_mv;
+static roam_heard_t s_heard[6];
+static int s_look_kind = -1;   // the look under way: roam_mv_kind_t or ROAM_LOOK_*; -1 the routine weak look
+static int s_look_rssi, s_look_avg;   // the instant signal and the averaged one (roam_avg_t) when the look began
+static int64_t s_look_t0;
+// 28 Dec: quick looks on home's channels (kept across naps), a full scan only when they hear no home AP; a switch
+// needs two scans (roam_pick2). s_look_stage: 0 the first scan, 1 the full one after a quick one heard nothing,
+// 2 the second quick scan. s_scan1/2: what each heard by AP label (0: not heard); s_pair_at: when a pair completed.
+RTC_DATA_ATTR static uint16_t s_home_chans;   // bit c: channel c
+static roam_avg_t s_avg;
+static int s_look_stage, s_look_scans, s_look_scan_ms;
+static bool s_look_full, s_look_fell_back;
+static int64_t s_scan_t0, s_pair_at;
+static int8_t s_scan1[6], s_scan2[6];
+static char s_move_from, s_move_to;   // the move under way (labels), for "failed" if its join doesn't come
+static volatile bool s_call_scan;     // sync_before_call's own look (blocking): SCAN_DONE leaves it alone
+static int64_t s_none_note;
+static char s_cur_ap = '?';           // the access point joined (label), for the lost line
+static volatile int s_look_soon = -1;  // sync_look_soon's kind, waiting for nothing busy (-1: none)
+static void rssi_seen(int rssi);           // the "none better" line, at most every ROAM_NOTE_GAP_MS for moving looks
+static roam_guard_t s_rguard;   // after a move: lost and not joined again for 10 min, roaming turns itself off
+static bool s_roam_off;         // off until the next install (NVS roam_off: this build's ELF sha256, first 8 bytes)
+// 27 Dec: a move happened mid face upload. PUTs to /api/sprites in progress and the last one's time (0: committed):
+// an upload is busy (roam_upload_active), no look and no move. s_roam_pre_upload: this look is the one before an upload.
+static volatile int s_upload_open;
+static volatile int64_t s_upload_ms;
+static volatile bool s_roam_pre_upload;
+static bool uploading(void) { return roam_upload_active(s_upload_open, s_upload_ms, esp_timer_get_time() / 1000); }
 
 static bool have_away(void) { return CONFIG_PUFFS_WIFI2_SSID[0] != 0; }
 
@@ -83,6 +134,19 @@ static void use_net(int n)
     strlcpy((char *)wc.sta.password, n ? CONFIG_PUFFS_WIFI2_PASSWORD : CONFIG_PUFFS_WIFI_PASSWORD,  // puffs-allow-secret (macro names, no value)
             sizeof(wc.sta.password));
     wc.sta.listen_interval = 3;   // beacons between looks, in WIFI_PS_MAX_MODEM only (the light dot)
+    s_join = n || s_roam_off ? JOIN_PLAIN : roam_join_kind(s_last_rssi, s_last_ch, s_full_fails);
+    if (s_join == JOIN_ALL_BY_SIGNAL) {   // every channel, the strongest (the default took the first heard)
+        wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+        wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+        wc.sta.failure_retry_cnt = ROAM_JOIN_RETRIES;   // one refuses: the next strongest, not straight to a far one
+    } else if (s_join == JOIN_FAST_CHANNEL) {
+        wc.sta.channel = s_last_ch;   // the last strong one's channel first (no 1-2 s scan after a nap)
+        if (roam_fast_targets(s_last_bssid)) {   // and that one itself: both home access points can share a channel
+            wc.sta.bssid_set = true;
+            memcpy(wc.sta.bssid, s_last_bssid, 6);
+        }
+    }
+    s_roam_bssid = false;
     s_net = n;
     s_fails = 0;
     esp_wifi_set_config(WIFI_IF_STA, &wc);
@@ -319,9 +383,220 @@ bool sync_http_complete(sync_seal_t *seal)
     return seal ? !seal->bad && seal_rx_complete(&seal->s) && seal->pos == seal->have : s_net != 1;
 }
 
+// one scan of a look: chans, the known channels only (active, ROAM_QUICK_DWELL_MS each); 0: every channel (~2.8 s).
+// Every network (no SSID filter): home's access points and how loud the others are; SCAN_DONE keeps home's.
+static bool roam_scan(uint16_t chans)
+{
+    wifi_scan_config_t sc = { .ssid = NULL, .show_hidden = false };
+    if (chans) {
+        sc.scan_type = WIFI_SCAN_TYPE_ACTIVE;
+        sc.scan_time.active.min = ROAM_QUICK_DWELL_MS / 2;
+        sc.scan_time.active.max = ROAM_QUICK_DWELL_MS;
+        sc.channel_bitmap.ghz_2_channels = chans;
+    }
+    s_scan_t0 = esp_timer_get_time() / 1000;
+    return esp_wifi_scan_start(&sc, false) == ESP_OK;
+}
+
+static uint16_t roam_known_chans(void) { return s_home_chans | roam_heard_channels(s_heard, s_ap_n); }
+
+// "wifi: look (moving) at -79 dBm (avg -77), channel-only, 2 scans 290 ms, 310 ms, result: moved AP A→B"
+static void roam_look_line(const char *result)
+{
+    char line[200];
+    const char *mode = s_look_full ? "full" : s_look_fell_back ? "channel-only, then full" : "channel-only";
+    roam_look_text(line, sizeof(line), roam_look_name(s_look_kind), s_look_rssi, s_look_avg, mode, s_look_scans,
+                   s_look_scan_ms, (int)(esp_timer_get_time() / 1000 - s_look_t0), result);
+    use_log("%s", line);   // labels and dBm only
+}
+
+// one look for a better access point, home's network only (the answers: WIFI_EVENT_SCAN_DONE). kind: roam_mv_kind_t,
+// ROAM_LOOK_*, or -1 the routine weak look; each look is logged with its result (roam_look_line)
+static void roam_look_start(int kind, int rssi, int avg)
+{
+    s_look_kind = kind;
+    s_look_rssi = rssi;
+    s_look_avg = avg;
+    s_look_t0 = esp_timer_get_time() / 1000;
+    s_look_stage = s_look_scans = s_look_scan_ms = 0;
+    memset(s_scan1, 0, sizeof(s_scan1));
+    memset(s_scan2, 0, sizeof(s_scan2));
+    uint16_t ch = roam_known_chans();
+    s_look_full = !ch;   // nothing known yet: every channel
+    s_look_fell_back = false;
+    s_roam_scanning = roam_scan(ch);
+    if (!s_roam_scanning) roam_look_line("failed");
+}
+
+// every 5 s at home: the signal; weak for a minute while nothing is going on, one look for a better access point
+static void roam_tick(void *arg)
+{
+    if (roam_guard_tick(&s_rguard, 5000, s_enabled, s_connected)) {
+        s_roam_off = true;   // the next failed join takes the plain one (use_net); no more moves
+        nvs_handle_t h;      // the esp_timer task: an internal stack, so NVS is fine here
+        if (nvs_open("puffs", NVS_READWRITE, &h) == ESP_OK) {
+            nvs_set_blob(h, "roam_off", esp_app_get_description()->app_elf_sha256, ROAM_OFF_ID);
+            nvs_commit(h);
+            nvs_close(h);
+        }
+        use_log("wifi: lost after a move, no join for 10 min: roaming off until the next install");
+    }
+    if (s_roam_off || !s_enabled || s_net != 0 || !s_connected || s_roam_scanning || s_roam_moving) return;
+    wifi_ap_record_t ap;
+    if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK) return;
+    s_last_rssi = ap.rssi;
+    rssi_seen(ap.rssi);
+    int avg = roam_avg_add(&s_avg, ap.rssi);   // 28 Dec: the weak gates go by the last 3 readings, not one
+    if (ap.rssi < ROAM_GOOD_RSSI) s_last_ch = 0;   // the next join looks at every channel
+    bool idle = !audio_note_active() && !talk_busy() && !live_busy() && !camplay_busy() && !draw_busy() && !ota_pulling() && !uploading();
+    int64_t now = esp_timer_get_time() / 1000;
+    bool settled = !ota_settling();
+    int64_t carry_end = 0;   // carried (a steady walk): a look every 30 s while weak, and one 30 s after it stops
+    bool carried = motion_carried(&carry_end);
+    if (s_look_soon >= 0 && idle && avg < ROAM_CALL_WEAK_RSSI) {   // asked for (a call nobody heard): now
+        int k = s_look_soon;
+        s_look_soon = -1;
+        s_roam.last_look = now;
+        roam_look_start(k, ap.rssi, avg);
+        return;
+    }
+    if (s_look_soon >= 0 && avg >= ROAM_CALL_WEAK_RSSI) s_look_soon = -1;   // strong again: nothing to look for
+    // the look after a stop waits only for a call, a recording or a music search (28 Dec)
+    bool after_busy = live_busy() || talk_busy() || audio_note_active() || sonos_find_busy();
+    roam_mv_kind_t mk = roam_moving_look(&s_mv, carried, carry_end, avg, now, idle, after_busy);
+    if (mk != LOOK_NONE) {
+        s_roam.last_look = now;   // the routine look counts its 10 minutes from here
+        roam_look_start(mk, ap.rssi, avg);
+        return;
+    }
+    if (!roam_should_look(&s_roam, avg, now, idle, settled)) {
+        static int64_t held_note;   // at most one line per 10 min (26 Dec: a weak signal and no look said nothing)
+        if (roam_held_note(&s_roam, avg, now, idle, settled, &held_note))
+            use_log("wifi: weak (%d dBm) but %s, no look", ap.rssi, !idle ? "busy" : "settling");
+        return;
+    }
+    roam_look_start(-1, ap.rssi, avg);
+}
+
+// 27 Dec: the first PUT of a face upload on a weak signal: one look first (whatever the 10-minute gap), and the PUT
+// waits for it and a move, at most ROAM_UPLOAD_WAIT_MS; then the upload goes on, and no look or move until it's done.
+// Called from the PUT before it counts itself (first: no upload was active).
+static void roam_before_upload(bool first)
+{
+    if (!first || s_roam_off || !s_enabled || s_net != 0 || !s_connected || s_roam_scanning || s_roam_moving) return;
+    wifi_ap_record_t ap;
+    if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK) return;
+    bool idle = !talk_busy() && !live_busy() && !camplay_busy() && !draw_busy() && !ota_pulling();
+    int avg = roam_avg_add(&s_avg, ap.rssi);
+    if (!roam_look_before_upload(&s_roam, false, avg, esp_timer_get_time() / 1000, idle, !ota_settling())) return;
+    use_log("wifi: weak (%d dBm, avg %d) before a face upload: one look first", ap.rssi, avg);
+    s_roam_pre_upload = true;
+    roam_look_start(-1, ap.rssi, avg);   // quick on home's channels (a full scan only if they hear nothing)
+    if (!s_roam_scanning) { s_roam_pre_upload = false; return; }
+    int64_t t0 = esp_timer_get_time();   // never longer than ROAM_UPLOAD_WAIT_MS: then the upload goes on regardless
+    while ((s_roam_scanning || s_roam_moving || !s_connected) && esp_timer_get_time() - t0 < ROAM_UPLOAD_WAIT_MS * 1000LL)
+        vTaskDelay(pdMS_TO_TICKS(50));
+    s_roam_pre_upload = false;
+}
+
+bool sync_before_call(void)
+{
+    if (s_roam_off || !s_enabled || s_net != 0 || !s_connected || s_roam_scanning || s_roam_moving) return true;
+    wifi_ap_record_t cur;
+    if (esp_wifi_sta_get_ap_info(&cur) != ESP_OK) return true;
+    int64_t t0 = esp_timer_get_time() / 1000;
+    uint16_t chans = roam_known_chans();
+    int avg = roam_avg_add(&s_avg, cur.rssi);   // 28 Dec: the weak gate by the last 3 readings, not one
+    roam_call_plan_t plan = roam_call_plan(avg, t0, s_roam.last_look, chans);
+    if (plan == CALL_GO) return true;
+    s_look_kind = ROAM_LOOK_CALL;
+    s_look_rssi = cur.rssi;
+    s_look_avg = avg;
+    s_look_t0 = t0;
+    s_look_full = s_look_fell_back = false;
+    s_look_scans = s_look_scan_ms = 0;
+    char a = roam_label(cur.bssid, s_ap_seen, &s_ap_n, 6);
+    int ci = a == '?' ? -1 : a - 'A';
+    static int8_t p1[6], p2[6];   // two consecutive scans by label: a switch never on one (roam_pick2)
+    memset(p1, 0, sizeof(p1));
+    memset(p2, 0, sizeof(p2));
+    if (plan == CALL_USE_LAST) {   // the last look's pair, if it made one recently
+        if (s_pair_at && t0 - s_pair_at < ROAM_CALL_FRESH_MS) { memcpy(p1, s_scan1, 6); memcpy(p2, s_scan2, 6); }
+    } else {   // home's known channels only, short dwell: a few hundred ms, not a full sweep; a second scan only
+               // when the first shows one better and there's time
+        for (int pass = 0; pass < 2; pass++) {
+            int8_t *ps = pass ? p2 : p1;
+            wifi_scan_config_t sc = { .ssid = (uint8_t *)CONFIG_PUFFS_WIFI_SSID, .show_hidden = false,
+                                      .scan_type = WIFI_SCAN_TYPE_ACTIVE, .scan_time.active = { .min = 30, .max = 60 },
+                                      .channel_bitmap.ghz_2_channels = chans };
+            static EXT_RAM_BSS_ATTR wifi_ap_record_t rec[6];   // (PSRAM: no internal RAM)
+            uint16_t k = 0;
+            int64_t ts = esp_timer_get_time() / 1000;
+            s_call_scan = true;
+            if (esp_wifi_scan_start(&sc, true) == ESP_OK) {
+                k = sizeof(rec) / sizeof(rec[0]);
+                if (esp_wifi_scan_get_ap_records(&k, rec) != ESP_OK) k = 0;
+            }
+            s_call_scan = false;
+            int64_t now = esp_timer_get_time() / 1000;
+            s_look_scans++;
+            s_look_scan_ms += (int)(now - ts);
+            s_roam.last_look = now;
+            for (int i = 0; i < k; i++) {
+                char l = roam_label(rec[i].bssid, s_ap_seen, &s_ap_n, 6);
+                if (l == '?') continue;
+                s_heard[l - 'A'] = (roam_heard_t){ .rssi = rec[i].rssi, .ch = rec[i].primary, .at = now };
+                if (!ps[l - 'A'] || rec[i].rssi > ps[l - 'A']) ps[l - 'A'] = rec[i].rssi;
+            }
+            if (pass || roam_pick2(p1, p1, s_ap_n, ci, avg, false) < 0) break;   // none better: no second scan
+            if (now - t0 > ROAM_CALL_LOOK_MS / 2) break;                         // no time for it
+        }
+    }
+    int64_t now = esp_timer_get_time() / 1000;
+    int look_ms = (int)(now - t0);
+    int best = roam_pick2(p1, p2, s_ap_n, ci, avg, false);
+    char res[48];
+    if (best < 0 || !roam_call_switch_ok(look_ms, s_heard[best].ch)) {   // none better, or too slow to move: as before
+        if (best < 0) snprintf(res, sizeof(res), "stayed AP %c", a);
+        else snprintf(res, sizeof(res), "stayed AP %c (AP %c too slow)", a, 'A' + best);
+        roam_look_line(res);
+        return true;
+    }
+    char b = (char)('A' + best);
+    wifi_config_t wc;
+    esp_wifi_get_config(WIFI_IF_STA, &wc);
+    wc.sta.bssid_set = true;
+    memcpy(wc.sta.bssid, s_ap_seen[best], 6);
+    wc.sta.channel = s_heard[best].ch;   // its channel: no scan, straight to it
+    esp_wifi_set_config(WIFI_IF_STA, &wc);
+    s_roam_bssid = true;
+    s_roam_moving = true;
+    s_move_from = a;
+    s_move_to = b;
+    roam_guard_moved(&s_rguard);
+    int64_t t1 = esp_timer_get_time() / 1000;
+    esp_wifi_disconnect();   // DISCONNECTED joins the chosen one; if it doesn't answer, the strongest again
+    roam_call_wait_t w;
+    while ((w = roam_call_wait(esp_timer_get_time() / 1000 - t1, s_connected && !s_roam_moving)) == CW_WAIT)
+        vTaskDelay(pdMS_TO_TICKS(20));
+    int ms = (int)(esp_timer_get_time() / 1000 - t1);
+    if (w == CW_UP && s_move_to == 0 && s_roam_bssid) {   // joined, and it was the chosen one (GOT_IP: s_move_to 0)
+        use_log("wifi: switched before the call AP %c \u2192 AP %c (%d ms)", a, b, ms);
+        snprintf(res, sizeof(res), "moved AP %c\u2192%c", a, b);
+    } else {
+        use_log("wifi: switch before the call AP %c \u2192 AP %c failed (%d ms, Wi-Fi %s)", a, b, ms, w == CW_UP ? "back" : "down");
+        snprintf(res, sizeof(res), "failed");
+    }
+    roam_look_line(res);
+    return w == CW_UP;
+}
+
+void sync_look_soon(int kind) { s_look_soon = kind; }
+
 static void home_scan_tick(void *arg)
 {
     if (!s_enabled || s_net != 1) return;
+    if (live_busy() || talk_busy()) return;   // never off-channel in a call (27 Dec): the next tick
     wifi_scan_config_t sc = { .ssid = (uint8_t *)CONFIG_PUFFS_WIFI_SSID, .show_hidden = false };
     esp_wifi_scan_start(&sc, false);   // answer arrives as WIFI_EVENT_SCAN_DONE
 }
@@ -374,9 +649,19 @@ static int body_recv(httpd_req_t *req, char *buf, size_t n)
 }
 
 // A signed request is good once: its nonce is kept until newer ones push it out.
-#define SEEN_N 256   // (32 until the 22 Dec review: a burst of 32 requests pushed a captured one out; 8 KB of PSRAM)
-EXT_RAM_BSS_ATTR static char s_seen[SEEN_N][33];   // PSRAM (19 Dec: internal RAM)
+#define SEEN_N 256   // (32 until the 22 Dec review: a burst of 32 requests pushed a captured one out)
+// Kept as 64-bit hashes, 2 KB, not the 33-byte nonces, 8 KB (27 Dec memory batch). The same nonce always gives the
+// same hash, so a replay is still caught; two different nonces sharing one (about 1 in 2^56 with 256 kept) only
+// turns a good request away once, and the Mac asks again. The nonce is under the signature: nobody can pick one to
+// collide. 0 is the empty slot's, so no hash is 0.
+EXT_RAM_BSS_ATTR static uint64_t s_seen[SEEN_N];   // PSRAM (19 Dec: internal RAM)
 static int s_seen_at;
+static uint64_t nonce_hash(const char *n)   // FNV-1a
+{
+    uint64_t h = 1469598103934665603ULL;
+    for (; *n; n++) h = (h ^ (unsigned char)*n) * 1099511628211ULL;
+    return h ? h : 1;
+}
 
 // Requests from the Mac (docs/AWAY.md, "At home"): signed with the home key,
 // X-Puffs-Auth, so the token isn't on the Wi-Fi. any_time = accept it whatever
@@ -406,9 +691,10 @@ static bool authorized_how(httpd_req_t *req, bool any_time, bool signed_only)
         if (ok) off = now > ts ? now - ts : ts - now;
         if (ok && !any_time && !wallclock_valid()) ok = false;   // no clock yet: nothing but setting it (review, 22 Dec)
         if (ok && !any_time && off > 120) ok = false;   // stale, or the clocks disagree
-        for (int i = 0; ok && i < SEEN_N; i++) ok = strcmp(s_seen[i], nonce) != 0;   // used before
+        uint64_t nh = ok ? nonce_hash(nonce) : 0;
+        for (int i = 0; ok && i < SEEN_N; i++) ok = s_seen[i] != nh;   // used before
         if (ok) {
-            strcpy(s_seen[s_seen_at], nonce);
+            s_seen[s_seen_at] = nh;
             s_seen_at = (s_seen_at + 1) % SEEN_N;
             if (with_new) home_key_confirm();
             return true;
@@ -527,9 +813,8 @@ static esp_err_t h_get(httpd_req_t *req)
     sprites_hold(HOLD_SYNC, true);
     radio_fast(true);
     int fd = open(path, O_RDONLY);
-    size_t cap = 16384;
+    size_t cap = 4096;   // 8 sectors, DMA straight to the card; 16 KB took internal RAM to a 7 KB low in a face upload (26 Dec)
     char *buf = heap_caps_malloc(cap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    if (!buf) { cap = 4096; buf = heap_caps_malloc(cap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); }
     if (!buf) { cap = 8192; buf = malloc(cap); }
     int64_t t0 = esp_timer_get_time(), t_read = 0;
     size_t total = 0;
@@ -551,6 +836,49 @@ static esp_err_t h_get(httpd_req_t *req)
     int ms = (int)((esp_timer_get_time() - t0) / 1000);
     ESP_LOGI(TAG, "sent %s: %u B in %d ms = %d KB/s (card %d ms, %u B chunks)", name, (unsigned)total, ms,
              ms ? (int)(total / ms * 1000 / 1024) : 0, (int)(t_read / 1000), (unsigned)cap);
+    return r;
+}
+
+// Pictures by email (25 Dec): the Mac asks what there is, then for one drawing's file. Usually during a
+// call, when internal RAM is down to ~10 KB: a small PSRAM buffer (never h_get's 16 KB internal one), and the call's
+// sound first (the same pace as a drawing coming in)
+#define PICTURES_MOST 60
+static esp_err_t h_pictures(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    cJSON *r = gallery_list(PICTURES_MOST);
+    if (!r) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no card");
+    cJSON_AddBoolToObject(r, "drawing", draw_busy());
+    return send_json(req, r);
+}
+static esp_err_t h_picture(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    const char *s = req->uri + strlen("/api/pictures/");
+    char *end = NULL, p[80];
+    unsigned long id = *s >= '1' && *s <= '9' ? strtoul(s, &end, 10) : 0;
+    bool gif = end && !strcmp(end, ".gif");
+    if (!id || id > 99999999 || !(gif || !strcmp(end, ".jpg"))) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name");
+    FILE *f = gallery_file((uint32_t)id, gif, p, sizeof(p)) ? fopen(p, "rb") : NULL;
+    if (!f) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "no such picture");
+    httpd_resp_set_type(req, gif ? "image/gif" : "image/jpeg");
+    const int cap = 4096;
+    char *buf = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
+    int64_t t0 = esp_timer_get_time();
+    size_t total = 0, n;
+    esp_err_t r = buf ? ESP_OK : ESP_FAIL;
+    bool call = false;
+    while (r == ESP_OK && (n = fread(buf, 1, draw_read_chunk((call = live_busy()), cap), f)) > 0) {
+        r = httpd_resp_send_chunk(req, buf, n);
+        total += n;
+        if (call) vTaskDelay(pdMS_TO_TICKS(draw_read_gap_ms(true)));
+    }
+    if (ferror(f)) r = ESP_FAIL;   // cut short: no closing chunk, so the Mac sees it wasn't whole
+    fclose(f);
+    heap_caps_free(buf);
+    if (r == ESP_OK) r = httpd_resp_send_chunk(req, NULL, 0);
+    use_log("picture %lu to the Mac: %s, %u KB in %d ms%s", id, r == ESP_OK ? "whole" : "cut short", (unsigned)(total / 1024),
+            (int)((esp_timer_get_time() - t0) / 1000), call ? " (in a call)" : "");
     return r;
 }
 
@@ -650,14 +978,54 @@ static bool sprite_uri(httpd_req_t *req, char *pal, char *rest)
     return false;
 }
 
+// 27 Dec 9:15: a face upload held the home face still for about a minute while the owner used Puffs. Now an upload
+// gives way: refused (409 "in use: ...") within 3 min of a touch, and stopped between receive blocks when one comes
+// mid-file (the .part goes, the socket closes so the rest isn't read); tools/puffs_upload_pals.py waits and resumes
+// at that file. NULL: free, else why (in buf).
+static const char *upload_busy(char *buf, size_t n)
+{
+    const char *what = "touch";
+    int64_t last = owner_last_ms(&what);
+    return upload_in_use(buf, n, esp_timer_get_time() / 1000, last, what);
+}
+static esp_err_t upload_refuse(httpd_req_t *req, const char *why)
+{
+    httpd_resp_set_status(req, "409 Conflict");
+    httpd_resp_set_hdr(req, "Connection", "close");
+    httpd_resp_sendstr(req, why);
+    return ESP_FAIL;   // the socket closes: the body left unread isn't drained (a face is ~16 MB)
+}
+
+// The pal plays while the network brings the file (27 Dec): a PUT receives into a 64 KB PSRAM stash and holds the
+// face only while the stash goes to the card (4 KB DMA pieces, ~50 ms a stash), not for the whole minute. Between
+// stashes the player may take its 8 KB internal read buffer back: only with IRAM_BOUNCE_FLOOR left over, as always.
+#define UP_STASH (64 * 1024)
+static bool stash_write(int fd, const char *stash, size_t n, char *dma, size_t cap)
+{
+    bool ok = true;
+    sprites_hold(HOLD_SYNC, true);
+    for (size_t o = 0; ok && o < n; o += cap) {
+        size_t k = n - o < cap ? n - o : cap;
+        if (dma != stash) memcpy(dma, stash + o, k);
+        ok = write(fd, dma, k) == (ssize_t)k;
+    }
+    sprites_hold(HOLD_SYNC, false);
+    return ok;
+}
+
 static esp_err_t h_sprite_put(httpd_req_t *req)
 {
     if (!authorized(req)) return ESP_OK;
-    char pal[32], file[32], dir[96], path[128], part[136];
+    char pal[32], file[32], dir[96], path[128], part[136], why[48];
     if (!sprite_uri(req, pal, file) || !strcmp(file, "commit"))
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name");
     if (req->content_len == 0 || req->content_len > 64 * 1024 * 1024)
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad size");
+    if (upload_busy(why, sizeof(why))) {   // the owner is here: nothing written, the uploader waits
+        static int64_t said;   // the uploader asks every 30 s: one line in 5 min
+        if (!said || esp_timer_get_time() - said > 300000000LL) { said = esp_timer_get_time(); use_log("face upload %s/%s: refused (%s)", pal, file, why); }
+        return upload_refuse(req, why);
+    }
     // never fill the card: recordings always keep at least 512 MB
     if (storage_free_bytes() < (uint64_t)req->content_len + 512ull * 1024 * 1024)
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "card nearly full");
@@ -668,32 +1036,43 @@ static esp_err_t h_sprite_put(httpd_req_t *req)
     snprintf(part, sizeof(part), "%s.part", path);
     int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0664);
     if (fd < 0) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "can't write");
-    // the pal pauses so the card is ours; big DMA-capable chunks
-    sprites_hold(HOLD_SYNC, true);
+    roam_before_upload(!uploading());   // 27 Dec: weak at the first PUT: one look (and move) first, a few s at most
+    s_upload_open++;                    // busy from here to the commit (or 10 s with no PUT): no look, no move
+    s_upload_ms = esp_timer_get_time() / 1000;
     radio_fast(true);
-    size_t cap = 16384;
+    size_t cap = 4096;   // 8 sectors, DMA straight to the card; 16 KB took internal RAM to a 7 KB low in a face upload (26 Dec)
     char *buf = heap_caps_malloc(cap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    if (!buf) { cap = 4096; buf = heap_caps_malloc(cap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); }
+    char *stash = heap_caps_malloc(UP_STASH, MALLOC_CAP_SPIRAM);   // no room: the 4 KB buffer is the stash (held per piece)
+    char *in = stash ? stash : buf;
+    size_t in_cap = stash ? UP_STASH : cap;
     int64_t t0 = esp_timer_get_time();
     size_t left = req->content_len, have = 0;
-    bool ok = buf != NULL;
+    bool ok = buf != NULL, busy = false;
     while (ok && left > 0) {
-        int n = body_recv(req, buf + have, cap - have < left ? cap - have : left);
+        if (upload_busy(why, sizeof(why))) { ok = false; busy = true; break; }   // a touch mid-file: stop here
+        int n = body_recv(req, in + have, in_cap - have < left ? in_cap - have : left);
         if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
         if (n <= 0) { ok = false; break; }
         have += n;
         left -= n;
-        if (have == cap || left == 0) {
-            ok = write(fd, buf, have) == (ssize_t)have;
+        if (have == in_cap || left == 0) {
+            ok = stash_write(fd, in, have, buf, cap);
             have = 0;
         }
     }
     close(fd);
     free(buf);
+    heap_caps_free(stash);
     radio_fast(false);
-    sprites_hold(HOLD_SYNC, false);
+    s_upload_ms = esp_timer_get_time() / 1000;   // the quiet 10 s count from the end of the last PUT
+    s_upload_open--;
     if (!ok) {
         unlink(part);
+        if (busy) {
+            use_log("face upload %s/%s: stopped at %u KB of %u (%s)", pal, file, (unsigned)((req->content_len - left) / 1024),
+                    (unsigned)(req->content_len / 1024), why);
+            return upload_refuse(req, why);
+        }
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "upload failed");
     }
     unlink(path);
@@ -767,6 +1146,7 @@ static esp_err_t h_sprite_commit(httpd_req_t *req)
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name");
     snprintf(cur, sizeof(cur), SPRITES_ROOT "/%s", pal);
     snprintf(nw, sizeof(nw), SPRITES_ROOT "/%s.new", pal);
+    if (!s_upload_open) s_upload_ms = 0;   // 27 Dec: the upload is done: roaming may look again
     struct stat st;
     if (stat(nw, &st) != 0) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "nothing uploaded");
     sprites_hold(HOLD_SYNC, true);
@@ -833,8 +1213,9 @@ static esp_err_t h_sprite_list(httpd_req_t *req)
                 if (stat(fp, &st) == 0 && S_ISREG(st.st_mode)) { bytes += st.st_size; files++; }
             }
             closedir(f);
-            snprintf(line, sizeof(line), "%s%.40s\t%d files\t%.1f MB%s\n", r ? "retired/" : "", e->d_name, files,
-                     bytes / 1048576.0, !r && !strcmp(e->d_name, sprites_pal()) ? "\tcurrent" : "");
+            // the exact byte count too (27 Dec)
+            snprintf(line, sizeof(line), "%s%.40s\t%d files\t%.1f MB\t%llu bytes%s\n", r ? "retired/" : "", e->d_name, files,
+                     bytes / 1048576.0, (unsigned long long)bytes, !r && !strcmp(e->d_name, sprites_pal()) ? "\tcurrent" : "");
             httpd_resp_sendstr_chunk(req, line);
         }
         if (d) closedir(d);
@@ -855,6 +1236,11 @@ static esp_err_t h_sprite_retire(httpd_req_t *req)
     mkdir(RETIRED_ROOT, 0775);
     snprintf(to, sizeof(to), RETIRED_ROOT "/%s", name);
     for (int i = 2; stat(to, &st) == 0 && i < 50; i++) snprintf(to, sizeof(to), RETIRED_ROOT "/%s~%d", name, i);
+    char why[48];
+    if (upload_busy(why, sizeof(why))) {   // 27 Dec: the face list changes under Faces: not while the owner is here
+        httpd_resp_set_status(req, "409 Conflict");
+        return httpd_resp_sendstr(req, why);
+    }
     bool current = !strcmp(name, sprites_pal());
     // 23 Dec 7:01 PM: the face on screen was hidden from under it, and home was left with none. The face showing
     // stays until another is picked (?force=1 for the Mac's tools that know better)
@@ -866,10 +1252,13 @@ static esp_err_t h_sprite_retire(httpd_req_t *req)
     vcpal_release(1000);   // Voice chat (beta)'s moving-pal maker lets go of the pal's files too
     bool ok = rename(from, to) == 0;
     voicechat_pal_files_changed(name);
-    if (ok && current) sprites_set_pal("moss");   // the pal you had is gone: Moss
+    // the pal you had is gone: the boot's fallback face (27 Dec: this was Moss, hidden since, so home could end faceless)
+    char next[24] = "";
+    if (ok && current && sprites_fallback_pal(next, sizeof(next))) sprites_set_pal(next);
     sprites_reload();
     sprites_hold(HOLD_SYNC, false);
-    ESP_LOGI(TAG, "pal folder %s %s%s", name, ok ? "moved to sprites-retired" : "NOT moved", ok && current ? " (was current: now Moss)" : "");
+    ESP_LOGI(TAG, "pal folder %s %s", name, ok ? "moved to sprites-retired" : "NOT moved");
+    if (ok && current) use_log("pal: %s hidden while showing: now %s", name, next[0] ? next : "none (no face on the card)");
     return ok ? httpd_resp_sendstr(req, "ok") : httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "move failed");
 }
 
@@ -1211,7 +1600,7 @@ static void shot_task(void *arg)
     lv_obj_t *scr = lv_screen_active();
     int32_t w = lv_obj_get_width(scr), h = lv_obj_get_height(scr);
     bsp_display_unlock();
-    sprites_hold(SPRITES_HOLD_SHOT, true);   // one face frame for every strip (released below)
+    sprites_hold(SPRITES_HOLD_SHOT, true);   // one face frame for every strip, the Faces preview's too (released below)
     vTaskDelay(pdMS_TO_TICKS(120));   // the frame in flight lands first
     lv_draw_buf_t *buf = lv_draw_buf_create(w, SHOT_PART_ROWS, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
     int64_t t0 = esp_timer_get_time();
@@ -1220,6 +1609,7 @@ static void shot_task(void *arg)
     bool drawn = true;
     for (int32_t y = 0; ok && y < h; y += SHOT_PART_ROWS) {
         int32_t rows = h - y < SHOT_PART_ROWS ? h - y : SHOT_PART_ROWS;
+        sprites_hold(SPRITES_HOLD_SHOT, true);   // re-armed per strip: the hold ends by itself 3 s after the last (shot_hold_logic.h)
         if (!(ok = drawn = shot_strip_lvgl(scr, buf, w, y, rows))) break;   // one strip at a time: the screen keeps drawing in between
         snprintf(path, sizeof(path), "/shot/part?id=%ld&y=%d&rows=%d&w=%d&h=%d&stride=%d", id, (int)y, (int)rows,
                  (int)w, (int)h, (int)buf->header.stride);
@@ -1357,6 +1747,8 @@ static void start_server(void)
         { .uri = "/api/sprites/*", .method = HTTP_POST, .handler = h_sprite_commit },
         { .uri = "/api/wake/choice", .method = HTTP_POST, .handler = h_wake_choice },
         { .uri = "/api/wake/*",    .method = HTTP_PUT,  .handler = h_wake_put },
+        { .uri = "/api/pictures",   .method = HTTP_GET, .handler = h_pictures },
+        { .uri = "/api/pictures/*", .method = HTTP_GET, .handler = h_picture },
         { .uri = "/api/screen",    .method = HTTP_GET,  .handler = h_screen },
         { .uri = "/api/card",      .method = HTTP_POST, .handler = h_card },
         { .uri = "/api/show",      .method = HTTP_POST, .handler = h_show },
@@ -1402,20 +1794,64 @@ static void start_sntp(void)
     esp_sntp_init();
 }
 
+static volatile int s_rssi_min;
+static void rssi_seen(int rssi) { if (rssi && (!s_rssi_min || rssi < s_rssi_min)) s_rssi_min = rssi; }
+void sync_rssi_min_begin(void) { s_rssi_min = 0; }
+int sync_rssi_min(void) { return s_rssi_min; }
+
 int sync_rssi(void)
 {
     wifi_ap_record_t ap;
-    return s_connected && esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+    int r = s_connected && esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+    rssi_seen(r);
+    return r;
 }
 
 static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
+    static int64_t join_t0;   // Wi-Fi start, until the first IP: the boot join's time in battery.log
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+        join_t0 = esp_timer_get_time() / 1000;
         esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
-        if (s_connected) storage_event("wifi: lost (reason %d)", ((wifi_event_sta_disconnected_t *)data)->reason);
+        wifi_event_sta_disconnected_t *de = data;
+        if (s_connected) storage_event("wifi: lost (reason %d)", de->reason);
+        else if (s_net == 0 && !s_roam_moving) {   // a join that failed: which one and why (labels, reason codes only)
+            static int64_t join_note;
+            static int join_fails;
+            join_fails++;
+            char l = roam_label(de->bssid, s_ap_seen, &s_ap_n, 6);
+            storage_event("wifi: join failed at AP %c, %d dBm (reason %d, %s join)", l, de->rssi, de->reason, JOIN_NAME[s_join]);
+            if (roam_note_due(&join_note, esp_timer_get_time() / 1000)) {   // battery.log: every 2 min at most, with a count
+                use_log("wifi: join failed at AP %c, %d dBm (reason %d, %s join; %d failed since the last line)", l, de->rssi,
+                        de->reason, JOIN_NAME[s_join], join_fails);
+                join_fails = 0;
+            }
+        }
         sync_bridge_forget();   // a new join may be another network, or the Mac on another address
+        bool was = s_connected;
         s_connected = false;
+        if (s_roam_moving) {
+            s_roam_moving = false;   // our own disconnect for the move: join the chosen one (its config is set)
+        } else if (s_net == 0 && (s_roam_bssid || (!was && s_join != JOIN_PLAIN))) {
+            // a move done or failed, or a join of the new kind that failed: the next join is chosen again
+            if (s_roam_bssid && !was && s_move_to)   // the chosen one never answered: back by signal (most likely the old one)
+                use_log("wifi: the move AP %c\u2192%c failed: joining the strongest again", s_move_from, s_move_to);
+            if (s_roam_bssid) s_move_to = 0;
+            if (!was && s_join == JOIN_ALL_BY_SIGNAL && ++s_full_fails == ROAM_FULL_FAILS)
+                storage_event("wifi: the strongest-first join failed twice: the plain join");
+            if (!was && s_join == JOIN_FAST_CHANNEL) s_last_ch = 0;   // its channel didn't answer: every channel
+            int f = s_fails;
+            use_net(0);
+            s_fails = f;
+        } else if (s_net == 0 && roam_rejoin_by_signal(was, s_last_rssi, s_join, s_roam_off, s_full_fails)) {
+            // lost on a weak signal: the strongest over every channel, not the old one's channel (27 Dec)
+            use_log("wifi: lost at AP %c (%d dBm): rejoining the strongest", s_cur_ap, s_last_rssi);
+            s_last_ch = 0;
+            int f = s_fails;
+            use_net(0);
+            s_fails = f;
+        }
         ui_status_wifi(false);
         stop_server();
         if (have_away() && ++s_fails >= NET_TRIES) {
@@ -1426,6 +1862,112 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
         uint16_t n = 0;
         esp_wifi_scan_get_ap_num(&n);
+        if (s_call_scan) return;   // sync_before_call reads its own answers
+        if (s_roam_scanning) {   // the weak-signal look (roam_tick): move to one ROAM_BETTER_DB stronger, else stay
+            int64_t now = esp_timer_get_time() / 1000;
+            bool full = s_look_full || s_look_stage == 1;   // this scan: every channel
+            s_look_scans++;
+            s_look_scan_ms += (int)(now - s_scan_t0);
+            static wifi_ap_record_t rec[6];       // home's, strongest first
+            static EXT_RAM_BSS_ATTR wifi_ap_record_t all[20];   // everything heard (PSRAM: no internal RAM)
+            uint16_t ka = sizeof(all) / sizeof(all[0]);
+            if (esp_wifi_scan_get_ap_records(&ka, all) != ESP_OK) ka = 0;
+            esp_wifi_clear_ap_list();   // (past 20: let go)
+            uint16_t k = 0;
+            int others = 0, best_other = 0;
+            for (int i = 0; i < ka; i++) {
+                if (!strcmp((const char *)all[i].ssid, CONFIG_PUFFS_WIFI_SSID)) {
+                    if (k < sizeof(rec) / sizeof(rec[0])) rec[k++] = all[i];
+                } else {
+                    if (!others || all[i].rssi > best_other) best_other = all[i].rssi;
+                    others++;
+                }
+            }
+            if (s_look_stage != 2) {   // what it heard: home's by label, channel and dBm, the others as a count and the loudest (no names)
+                char lab[6];
+                uint8_t ch[6];
+                int8_t rs[6];
+                for (int i = 0; i < k; i++) { lab[i] = roam_label(rec[i].bssid, s_ap_seen, &s_ap_n, 6); ch[i] = rec[i].primary; rs[i] = rec[i].rssi; }
+                char line[200];
+                roam_heard_line(line, sizeof(line), lab, ch, rs, k, others, best_other);
+                use_log("%s", line);
+            }
+            int8_t *ps = s_look_stage == 2 ? s_scan2 : s_scan1;
+            uint16_t heard_ch = 0;
+            for (int i = 0; i < k; i++) {
+                char l = roam_label(rec[i].bssid, s_ap_seen, &s_ap_n, 6);   // what each one sounds like, and where
+                if (rec[i].primary >= 1 && rec[i].primary <= 14) heard_ch |= (uint16_t)(1u << rec[i].primary);
+                if (l == '?') continue;
+                s_heard[l - 'A'] = (roam_heard_t){ .rssi = rec[i].rssi, .ch = rec[i].primary, .at = now };
+                if (!ps[l - 'A'] || rec[i].rssi > ps[l - 'A']) ps[l - 'A'] = rec[i].rssi;
+            }
+            s_home_chans = roam_chans_learn(s_home_chans, heard_ch, full);
+            if (s_look_stage == 0 && !full && !k) {   // home's channels heard no home AP: every channel, once
+                s_look_stage = 1;
+                s_look_fell_back = true;
+                memset(s_scan1, 0, sizeof(s_scan1));
+                if (s_net == 0 && s_connected && roam_scan(0)) return;   // s_roam_scanning stays set
+                s_roam_scanning = false;
+                roam_look_line("failed");
+                return;
+            }
+            wifi_ap_record_t cur;
+            if (s_net != 0 || !s_connected || esp_wifi_sta_get_ap_info(&cur) != ESP_OK) { s_roam_scanning = false; roam_look_line("failed"); return; }
+            int avg = roam_avg_get(&s_avg);
+            if (!avg) avg = cur.rssi;
+            char a = roam_label(cur.bssid, s_ap_seen, &s_ap_n, 6);
+            int ci = a == '?' ? -1 : a - 'A';
+            bool still = s_look_kind == LOOK_AFTER_MOVING;   // put down: two scans averaged, 5 dB (28 Dec)
+            if (s_look_stage != 2) {   // the second quick scan: after a stop always, else when this one shows one better
+                bool again = still ? k > 0 : roam_pick2(s_scan1, s_scan1, s_ap_n, ci, avg, false) >= 0;
+                if (again) {
+                    s_look_stage = 2;
+                    if (roam_scan(roam_known_chans())) return;   // s_roam_scanning stays set
+                }
+            } else {
+                s_pair_at = now;   // a pair: sync_before_call may use it for a while
+            }
+            s_roam_scanning = false;
+            int best = roam_pick2(s_scan1, s_scan2, s_ap_n, ci, avg, still);
+            if (best >= 0 && uploading() && !s_roam_pre_upload) {   // 27 Dec: never a move mid face upload
+                use_log("wifi: weak at AP %c (%d dBm), a face upload in progress: no move", a, cur.rssi);
+                char res[32];
+                snprintf(res, sizeof(res), "stayed AP %c (upload)", a);
+                roam_look_line(res);
+                return;
+            }
+            if (best < 0) {
+                char res[24];
+                snprintf(res, sizeof(res), "stayed AP %c", a);
+                roam_look_line(res);
+                // a look every 30 s while carried: its "none better" line at most every ROAM_NOTE_GAP_MS
+                if ((s_look_kind == LOOK_MOVING || s_look_kind == LOOK_AFTER_MOVING) && !roam_note_due(&s_none_note, now)) return;
+                storage_event("wifi: weak at AP %c (%d dBm), %d heard, none %d dB better", a, cur.rssi, k, ROAM_BETTER_DB);
+                use_log("wifi: weak at AP %c (%d dBm), %d heard, none %d dB better", a, cur.rssi, k, ROAM_BETTER_DB);   // to battery.log too
+                return;
+            }
+            char b = (char)('A' + best);
+            char res[24];
+            snprintf(res, sizeof(res), "moved AP %c\u2192%c", a, b);
+            roam_look_line(res);
+            s_move_from = a;
+            s_move_to = b;
+            storage_event("wifi: moving from AP %c (%d dBm) to AP %c (%d dBm, channel %d)", a, cur.rssi, b, s_heard[best].rssi,
+                          s_heard[best].ch);
+            use_log("wifi: moving from AP %c (%d dBm) to AP %c (%d dBm, channel %d)", a, cur.rssi, b, s_heard[best].rssi,
+                    s_heard[best].ch);   // to battery.log too (labels and dBm only)
+            wifi_config_t wc;
+            esp_wifi_get_config(WIFI_IF_STA, &wc);
+            wc.sta.bssid_set = true;
+            memcpy(wc.sta.bssid, s_ap_seen[best], 6);
+            wc.sta.channel = s_heard[best].ch;
+            esp_wifi_set_config(WIFI_IF_STA, &wc);
+            s_roam_bssid = true;   // cleared at the next disconnect: later joins go by signal again
+            s_roam_moving = true;
+            roam_guard_moved(&s_rguard);
+            esp_wifi_disconnect();   // DISCONNECTED reconnects, to that one
+            return;
+        }
         esp_wifi_clear_ap_list();
         if (n > 0 && s_net == 1 && s_enabled && !talk_busy()) {   // home is back (never mid-conversation)
             storage_event("wifi: home network in range, moving back");
@@ -1438,6 +1980,32 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         s_connected = true;
         ui_status_wifi(true);
         s_fails = 0;
+        if (join_t0) {
+            use_log("wifi: boot join %d ms from Wi-Fi start to IP (%s)", (int)(esp_timer_get_time() / 1000 - join_t0),
+                    s_net ? "away network" : "home");
+            join_t0 = 0;
+        }
+        if (s_net == 0) {
+            wifi_ap_record_t ap;
+            if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+                s_last_rssi = ap.rssi;
+                roam_avg_add(&s_avg, 0);   // a new join: its own readings
+                roam_avg_add(&s_avg, ap.rssi);
+                if (ap.primary >= 1 && ap.primary <= 14) s_home_chans |= (uint16_t)(1u << ap.primary);
+                s_last_ch = ap.rssi >= ROAM_GOOD_RSSI ? ap.primary : 0;
+                if (s_last_ch) memcpy(s_last_bssid, ap.bssid, 6);
+                else memset(s_last_bssid, 0, 6);
+                char l = roam_label(ap.bssid, s_ap_seen, &s_ap_n, 6);
+                if (l != '?') s_heard[l - 'A'] = (roam_heard_t){ .rssi = ap.rssi, .ch = ap.primary, .at = esp_timer_get_time() / 1000 };
+                s_cur_ap = l;
+                storage_event("wifi: home at AP %c, channel %d, %d dBm (%s join)", roam_label(ap.bssid, s_ap_seen, &s_ap_n, 6),
+                              ap.primary, ap.rssi, s_roam_bssid ? "moved" : JOIN_NAME[s_join]);
+            }
+            if (s_full_fails >= ROAM_FULL_FAILS) use_log("wifi: joined: the strongest-first join again next time");
+            s_full_fails = roam_full_fails_after_join();   // any good join (27 Dec: the plain one stayed until a reboot)
+        }
+        s_move_to = 0;   // a move's join came (or a join of its own): nothing pending
+        roam_guard_up(&s_rguard, s_roam_bssid);
         s_last_net = s_net;
         // The recordings API is for the Mac at home: never offered on a hotspot.
         if (s_net == 0) start_server();
@@ -1451,20 +2019,40 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 
 esp_err_t sync_init(void)
 {
+    // read here, on the main task at boot, so no task with its stack in PSRAM (livetools, sonoskit, httpd) is ever the
+    // first to read NVS for it (24 Dec). Safe either way while flash ops leave the cache on (test_psram_stacks)
+    (void)home_key();
     if (strlen(CONFIG_PUFFS_WIFI_SSID) == 0) {
         ESP_LOGW(TAG, "no Wi-Fi configured (config/secrets.cfg); sync disabled");
         return ESP_ERR_INVALID_STATE;
     }
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
-    esp_netif_create_default_wifi_sta();
+    esp_netif_t *sta = esp_netif_create_default_wifi_sta();
+    if (sta) esp_netif_set_hostname(sta, CONFIG_PUFFS_HOSTNAME);   // the router's DHCP list shows Puffs, not "espressif"
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
     esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event, NULL);
 
     esp_wifi_set_mode(WIFI_MODE_STA);
+    {   // roaming turned itself off on this build (roam_guard_tick): still off; a new build turns it back on
+        nvs_handle_t h;
+        uint8_t id[ROAM_OFF_ID];
+        size_t len = sizeof(id);
+        if (nvs_open("puffs", NVS_READWRITE, &h) == ESP_OK) {
+            if (nvs_get_blob(h, "roam_off", id, &len) == ESP_OK) {
+                s_roam_off = roam_off_this_build(id, (int)len, esp_app_get_description()->app_elf_sha256);
+                if (!s_roam_off) { nvs_erase_key(h, "roam_off"); nvs_commit(h); }
+                use_log(s_roam_off ? "wifi: roaming still off (it turned itself off on this build)"
+                                   : "wifi: roaming back on (a new build)");
+            }
+            nvs_close(h);
+        }
+    }
     use_net(s_last_net);
+    const esp_timer_create_args_t rt = { .callback = roam_tick, .name = "roam" };
+    if (esp_timer_create(&rt, &s_roam_t) == ESP_OK) esp_timer_start_periodic(s_roam_t, 5 * 1000000LL);
     if (have_away()) {
         const esp_timer_create_args_t ta = { .callback = home_scan_tick, .name = "home_scan" };
         esp_timer_create(&ta, &s_home_scan);

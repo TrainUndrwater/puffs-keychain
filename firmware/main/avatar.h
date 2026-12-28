@@ -28,6 +28,7 @@ bool avatar_pal_blur(uint16_t *dst, int side);
 bool avatar_pal_colours(uint32_t *top_left, uint32_t *top_right, uint32_t *bottom, int pct);
 bool avatar_pal_blur_keep(uint16_t *dst, int side, int keep);   // keep: light left, of 256
 void avatar_set_status(const char *text);  // a dark capsule near the bottom (title, grey line); NULL hides it
+void avatar_set_status_quiet(const char *text);   // the same, without the click (Weak Wi-Fi: no buzz, 26 Dec)
 void avatar_status_split(const char *text, char *title, size_t tn, char *sub, size_t sn);   // the capsule's two lines
 void avatar_tick(void);                    // call ~10x per second (timer, level ring, voice bars)
 // Quick ask on home, after BOOT is let go: the chat's typing bubble in Puffs' place

@@ -115,7 +115,7 @@ class HapticFeatures(unittest.TestCase):
 
     def test_pals_wheel_ticks(self):   # 8:04 PM: a pals swipe ticks three Clicks, slowing like a prize wheel
         nav = (FW / "nav.c").read_text()
-        has(self, nav, "if (!ui_micro_tap_quiet()) ui_micro_ticks(1);   // one Click as the new pal lands", "audio_click_warm();   // the ticks after a swipe")
+        has(self, nav, "if (!s_pal_cmd && !ui_micro_tap_quiet()) ui_micro_ticks(1);   // one Click as the new pal lands", "audio_click_warm();   // the ticks after a swipe")
         has(self, (FW / "ui_micro.c").read_text(), "void ui_micro_ticks(int n)", 'haptic_click(HL_CLICK, true);')
 
     def test_renamed(self):   # 9:03 PM: names only, no sections

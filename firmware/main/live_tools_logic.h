@@ -20,6 +20,9 @@ bool lt_output(char *out, size_t n, const char *call_id, const char *text);
 // draw: draw_intent(words), from the caller (draw_logic.h)
 typedef struct { lt_kind_t kind; char a[12], b[64], c[80]; int v; } lt_route_t;   // a, b, c, v: as the tools' args
 lt_kind_t lt_route(const char *words, bool draw, lt_route_t *r);
+// "never mind", "cancel that", "don't play it": music that waits for the call's end is let go (27 Dec). Only asked
+// while one waits (music_later_waiting), so a plain "never mind" otherwise goes on as before
+bool lt_cancels(const char *words);
 // {"type":"session.commentary.append", "delegation_id", "content"}: a lookup's answer, as the Mac sends it
 bool lt_commentary(char *out, size_t n, const char *delegation_id, const char *text);
 #define LT_NO_MAC_TEXT \
@@ -38,9 +41,9 @@ bool lt_commentary(char *out, size_t n, const char *delegation_id, const char *t
 
 #define LT_MUSIC_JSON \
     "{\"type\":\"function\",\"name\":\"music\",\"description\":\"The Sonos speakers at home. play with a query starts " \
-    "something they played recently; without one it resumes. volume needs value. now: what is playing, where, how loud.\"," \
+    "something they played recently; without one it resumes. cancel: never mind the music that waits for the call's end. volume needs value. now: what is playing, where, how loud.\"," \
     "\"parameters\":{\"type\":\"object\",\"properties\":{" \
-    "\"action\":{\"type\":\"string\",\"enum\":[\"now\",\"play\",\"pause\",\"next\",\"previous\",\"louder\",\"quieter\",\"volume\"]}," \
+    "\"action\":{\"type\":\"string\",\"enum\":[\"now\",\"play\",\"pause\",\"next\",\"previous\",\"louder\",\"quieter\",\"volume\",\"cancel\"]}," \
     "\"room\":{\"type\":\"string\",\"description\":\"the room they named, else empty\"}," \
     "\"query\":{\"type\":\"string\",\"description\":\"play: the playlist, album, song or station they named, else empty\"}," \
     "\"value\":{\"type\":\"integer\",\"description\":\"volume: 0 to 100; else 0\"}}," \
@@ -50,7 +53,9 @@ bool lt_commentary(char *out, size_t n, const char *delegation_id, const char *t
 #define LT_MUSIC_ANY \
     "The Sonos speakers at home. play with a query starts any music by name on them: a song, album, artist, playlist, " \
     "station, or a mood or kind of music (relaxing Christmas music); without one it resumes. Put everything they said " \
-    "about the music in query, the artist and the music service too if named, and nothing else. It can take ten seconds. " \
+    "about the music in query, the artist and the music service too if named, and nothing else. Most music starts only once " \
+    "the call is over: say so when the result does. cancel ('never mind', 'don't play it') drops music that still waits " \
+    "for that, and changes nothing else; pause drops it too. " \
     "volume needs value. now: what is playing, where, how loud."
 
 // The Mac lost mid-call: the rest of the call uses these (session.update, live.c)

@@ -32,6 +32,7 @@ bool audio_incognito(void);          // Incognito: no chimes, no voice, speaker 
 void audio_set_incognito(bool on);
 // The start / end chime (kalimba up or down; bubble with CONFIG_PUFFS_CHIME_BUBBLE). Plays in the background.
 void audio_chime(bool rising);
+int audio_chime_cushion(int max_ms);   // after audio_chime: wait (max_ms at most) till its start is in the speaker's queue
 void audio_chime_warm(void);   // make the chime sounds at boot
 int audio_chime_style(void);              // Settings > Chime: 0 kalimba, 1 bubble (louder), 2 beep, 3 bubble, 4 marimba, 5 glass bell, 6 breath
 const char *audio_chime_name(int style);
@@ -81,6 +82,7 @@ void audio_power_down(void);   // short chirp on the speaker, if fitted
 void audio_mic_hold(int who, bool on);
 bool audio_mic_on(void);      // the mics are open
 bool audio_amp_on(void);      // the speaker's amplifier is powered
+int audio_amp_on_ms_ago(void); // ms since the amplifier was last powered; -1 while it is off
 void audio_poke(void);   // the mics' task: look now
 void audio_rest(void);   // the green dot naps: the speaker's codec off until the next sound or the mics
 int audio_mic_open_ms(void);  // how long the last reopening took

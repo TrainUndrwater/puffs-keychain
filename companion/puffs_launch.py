@@ -10,7 +10,8 @@ small, standard library only, and stays outside the sandbox: it
      running", "stop it", and opens Puffs Calendar or a claude:// link (Launch Services is shut
      to the bridge: an app opened that way would run outside its sandbox), and renews the
      ChatGPT sign-in (the bridge can't write the Keychain): one fixed command, no arguments,
-     whose answer goes straight to the bridge's pipe and is never seen or logged here;
+     whose answer goes straight to the bridge's pipe and is never seen or logged here; and runs
+     the two daily jobs (26 Dec, puffs_daily.py): the bridge names one, nothing else;
   3. passes TERM/INT/HUP on to the bridge and exits with the bridge's exit code.
 
 "bridge_sandbox": false in config.json, or a missing bridge.sb or sandbox-exec, starts the
@@ -32,6 +33,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import puffs_daily  # noqa: E402  (standard library only)
 import puffs_helpers  # noqa: E402  (standard library only)
 
 PROFILE = HERE / "bridge.sb"
@@ -43,7 +45,7 @@ MAPS_APP = HERE / "maps" / "bin" / "Puffs Maps.app"   # the place card's map (pu
 
 
 def log(msg: str) -> None:
-    line = f"[{dt.datetime.now():%H:%M:%S}] launch: {msg}"
+    line = f"[{dt.datetime.now():%Y-%m-%d %H:%M:%S}] launch: {msg}"
     print(line, flush=True)
     try:
         with open(LOG_FILE, "a", encoding="utf-8") as f:
@@ -123,6 +125,7 @@ class Server:
         self.sock, self.cfg = sock, cfg
         self.children: dict[int, subprocess.Popen] = {}
         self.renewing: subprocess.Popen | None = None
+        self.jobs = puffs_daily.Jobs()
 
     def serve(self) -> None:
         while True:
@@ -192,6 +195,24 @@ class Server:
                                              stdin=subprocess.DEVNULL, stdout=fds[0], stderr=subprocess.DEVNULL,
                                              start_new_session=True)
             log("renewing the ChatGPT sign-in")
+            return {"ok": True}
+        if op == "daily":   # only a name: the commands, the repo and the once-a-day stamps are all fixed here
+            if len(fds) != 1:
+                raise ValueError("daily needs one pipe")
+            name = req.get("name")
+            self.jobs.claim(name if isinstance(name, str) else "")
+            w = os.dup(fds[0])   # serve() closes the request's fds; the answer goes down this copy when it's done
+
+            def job():
+                try:
+                    line = self.jobs.run(name)
+                    log(f"daily {name} done")
+                    os.write(w, line.encode()[:1000])
+                except OSError:
+                    pass
+                finally:
+                    os.close(w)
+            threading.Thread(target=job, daemon=True, name=f"daily-{name}").start()
             return {"ok": True}
         raise ValueError(f"unknown request {op!r}")
 

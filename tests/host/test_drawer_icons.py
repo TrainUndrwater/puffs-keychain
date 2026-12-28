@@ -1,5 +1,5 @@
 """Apps drawer, 19 Dec (owner, 7:41 AM "Let's try the watchOS variant"; mockup comments 7:39-7:43 AM):
-round watchOS-style icons from tools/make_drawer_icons.py, Pals = the PuffsBar Monster, Haptics teal,
+round watchOS-style icons from tools/make_drawer_icons.py, Faces = Pip, Haptics teal,
 no LAB tag, grabber 4 px lower, Silent pill 12 px higher and orange while on. Presence checks only."""
 import re
 import unittest
@@ -40,7 +40,7 @@ class DrawerIcons(unittest.TestCase):
         self.assertIn("S = 100", (ROOT / "tools" / "make_drawer_icons.py").read_text())
         self.assertIn("#define APP_ICON 100", (FW / "nav.c").read_text())
 
-    def test_haptics_is_teal(self):   # not purple next to the Monster
+    def test_haptics_is_teal(self):   # not purple next to the purple Faces tile
         b = pixels("haptics")
         px = b[2 * (50 * 100 + 8)] | (b[2 * (50 * 100 + 8) + 1] << 8)
         r, g, bl = (px >> 11) << 3, ((px >> 5) & 63) << 2, (px & 31) << 3

@@ -31,12 +31,19 @@ TITLE_MAX, SUMMARY_MAX, TODO_MAX, TRANSCRIPT_MAX = 72, 1500, 200, 6000   # the p
 # ------------------------------------------------------------------ fetching what waits on Puffs
 
 _fetch = {"busy": False, "fails": 0, "next": 0.0}
+on_puffs: int | None = None   # how many wait there, as of its last check-in (None: it hasn't said yet)
+FAILED: dict = {}             # a note's id -> tries at writing it up that failed (puffs_panel.py warns)
 
 
 def waiting(n: str) -> None:
     """Every GET /status says how many notes wait on Puffs. So one saved while this Mac slept, or that a restart or bad
     Wi-Fi kept there, is fetched at the next check-in; nothing waiting, nothing done. After a try that got nothing: a
     minute's rest, five from the fourth on (by the clock, which runs on while this Mac sleeps)."""
+    global on_puffs
+    if n.isdigit():
+        on_puffs = int(n)
+        if not on_puffs:
+            FAILED.clear()   # nothing waits, so nothing is stuck (one that failed may have been deleted there)
     if n.isdigit() and int(n) and not _fetch["busy"] and time.time() >= _fetch["next"]:
         WAKE.set()
 
@@ -54,6 +61,12 @@ def fetch(collect) -> None:
     _fetch["fails"] = 0 if n else _fetch["fails"] + 1
     _fetch["next"] = 0.0 if n else time.time() + (60 if _fetch["fails"] <= 3 else 300)
     _fetch["busy"] = False
+
+
+def retry() -> None:
+    """Try again, in the Mac app: now, not after the rest."""
+    _fetch["next"] = 0.0
+    WAKE.set()
 
 
 def folder(cfg: dict) -> Path:
@@ -185,8 +198,11 @@ def tick(cfg: dict, note_id: str, i: int, done: bool) -> bool:
 
 
 def heard(cfg: dict, path: str, query: dict) -> tuple[int, bytes]:
-    """POST /vnote/new and /vnote/todo, from Puffs."""
+    """POST /vnote/new and /vnote/todo, from Puffs, and /vnote/retry, from the Mac app."""
     one = lambda k: (query.get(k) or [""])[0]
+    if path == "/vnote/retry":   # the Mac app
+        retry()
+        return 200, b"ok"
     if not ID_RE.match(one("id")):
         return 400, b"which note?"
     if path == "/vnote/new":
