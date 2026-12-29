@@ -281,6 +281,9 @@ def page(shots_dir) -> str:
                             for p in [Path(shots_dir or "/nonexistent") / f"{n}{ext}"] if p.exists()), "")
 
     software = "".join([
+        tile(screen(s("apps"), "The app drawer: Chat, Faces, Gallery, Sonos, Cameras and Notes, with the Silent switch on top"),
+             "<b>Everything, one swipe up.</b> Swipe up on home for Chat, Faces, Gallery, Sonos, Cameras, Notes, Settings and Guide. "
+             "Hold an icon to move it. Silent is the switch at the top.", "apps"),
         tile(screen(s("gallery-grid"), "The Gallery: a grid of drawings the puck made"),
              "<b>Draws for you.</b> Ask for a picture. A card in Messages shows what you asked for until it’s ready, then it’s saved in Gallery, where moving drawings play."),
         tile(screen_mo("just-ask", sharp("v2-listening"), "Pip the penguin listening"),
@@ -467,10 +470,14 @@ h2 {{ font-size:clamp(36px, 5.5vw, 56px); letter-spacing:-.03em; margin:0; line-
 .tile.wide p {{ font-size:19px; max-width:640px; }}
 @media (max-width: 900px) {{ .tile.wide {{ flex-direction:column; text-align:center; gap:16px; }} .tile.wide .vis {{ flex:none; }} }}
 .tile .screen {{ width:min(210px, 70%); }}
-.tile.faces {{ grid-column:span 2; }}
+.tile.faces {{ grid-column:1 / -1; }}
+.tile.apps {{ grid-column:span 2; flex-direction:row; align-items:center; gap:36px; text-align:left; }}
+.tile.apps .vis {{ flex:0 0 46%; margin:0; }}
+.tile.apps .screen {{ width:min(270px, 100%); }}
+.tile.apps p {{ font-size:19px; }}
 .tile.faces .vis {{ gap:36px; }}
 .tile.faces .screen {{ width:auto; flex:1 1 0; max-width:170px; }}
-@media (max-width: 900px) {{ .tile.faces {{ grid-column:auto; }} .tile.faces .vis {{ display:grid; grid-template-columns:1fr 1fr; }} .tile.faces .screen {{ width:100%; margin:0 auto; }} }}
+@media (max-width: 900px) {{ .tile.apps {{ grid-column:auto; flex-direction:column; text-align:center; gap:0; }} .tile.apps .vis {{ flex:1; margin-bottom:24px; }} .tile.faces {{ grid-column:auto; }} .tile.faces .vis {{ display:grid; grid-template-columns:1fr 1fr; }} .tile.faces .screen {{ width:100%; margin:0 auto; }} }}
 .screen {{ position:relative; aspect-ratio:1; border-radius:50%; overflow:hidden; background:#000;
           box-shadow:0 0 0 8px #1c1c1e, 0 0 0 10px #3a3a3c, 0 18px 36px rgba(0,0,0,.25); }}
 .screen img, .screen video {{ width:100%; height:100%; object-fit:cover; display:block; }}

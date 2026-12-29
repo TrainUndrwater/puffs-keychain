@@ -78,17 +78,21 @@ talks and the **side button** rests.
 
 ![The app drawer](guide-images/shots/apps.webp)
 
-* **Swipe up on home:** The apps: Chat, Pals, Sonos, Haptics, Settings,
-  Cameras and Guide. Scroll for the third row.
+* **Swipe up on home:** The apps: Chat, Faces, Sonos, Cameras, Settings,
+  Notes, Guide and Gallery. Scroll for the third row. Haptics is in Settings.
   * Each icon squishes when you tap it.
+  * Hold an icon to move it.
 * **Close it:** Pull down from anywhere. The grabber at the top shows where.
-* **Silent:** The pill above the apps turns all sound off: no chimes, no
-  spoken replies. You still talk to it as usual, and the answers come as
-  text only. The Mac doesn't make the voice at all, so answers arrive
-  sooner.
-  * On, the pill turns white.
-  * Chats and memories are still saved; only the sound is off.
-  * It stays on after a restart until you tap it again.
+* **Silent:** The switch above the apps turns the sound off: no chimes,
+  clicks or spoken replies. Press to talk as usual, and the answer comes as
+  text, with a soft double buzz when it arrives.
+  * On, the switch turns orange. It stays on after a restart.
+  * Live calls don't start, and turning Silent on ends one.
+  * Camera alerts still wake the screen and show the picture, without
+    reading it aloud. Buzzes stay on.
+  * Sonos music isn't affected. Voice notes don't play back.
+  * Chats are saved, but new memories aren't: it answers "Not saved:
+    Silent is on."
 
 ### Chat (Messages)
 
