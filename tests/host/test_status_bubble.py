@@ -1,4 +1,4 @@
-"""The button at the top of Music, and only there (29 Dec): it hugs its words, grows upward, and the count of speakers and the chevron are always whole. Real LVGL and
+"""The button at the top of Music, and only there (29 and 30 Dec): it hugs its words, grows downward from the top row, and the count of speakers and the chevron are always whole. Real LVGL and
 the real font."""
 import ctypes
 import math
@@ -36,12 +36,16 @@ class Bubble(unittest.TestCase):
         cls.tmp.cleanup()
 
     def test_the_shape(self):
-        self.assertEqual([[getattr(s, n) for n, _ in Size._fields_] for s in (self.alone, self.said)], [[30, 15, 9, 14, 220], [54, 27, 14, 18, 214]])
+        self.assertEqual([[getattr(s, n) for n, _ in Size._fields_] for s in (self.alone, self.said)], [[30, 15, 9, 14, 214], [54, 27, 14, 18, 214]])
         r, w = (int(re.search(rf"#define {n} +(\d+)", (FW / "music.c").read_text() + (FW / "music_logic.h").read_text()).group(1)) for n in ("RING_R", "RING_W"))
         for s in (self.alone, self.said):                        # its corners are 4 px or more off the volume ring
-            dx, dy = s.most / 2 - s.round, 233 - (102 - s.h) - s.round
+            dx, dy = s.most / 2 - s.round, 233 - 48 - s.round
             self.assertGreaterEqual(r - w / 2 - (dx * dx + dy * dy) ** 0.5 - s.round, 4, (s.h, r, w))
         self.assertEqual([self.L.sb_grown(h) for h in (20, 30, 54, 70)], [0, 0, 1000, 1000])
+        self.L.sb_takes.restype = ctypes.c_bool                 # with one row too, a finger has both rows' height
+        for w in (100, 214):
+            on = lambda x, y: self.L.sb_takes(w, 30, 15, x, y)  # noqa: E731, B023
+            self.assertTrue(all(on(w // 2, y) for y in range(54)) and on(30, 50) and on(5, 5) and not on(w // 2, 54) and not on(w // 2, -1) and not on(1, 52) and not on(-1, 20))
         for w, s in ((150, self.alone), (214, self.said)):
             on = lambda x, y: self.L.sb_inside(w, s.h, s.round, x, y)  # noqa: E731, B023
             self.assertTrue(on(w // 2, 0) and on(w // 2, s.h - 1) and on(1, s.h // 2) and on(w - 2, s.h // 2))
@@ -77,7 +81,7 @@ class Bubble(unittest.TestCase):
         for k in ("UPDATING", "DRAWING", "MUSIC", "LOW"):
             self.assertRegex(c, rf"case UI_BAR_{k}: +return LV_SYMBOL_\w+;")
 
-    def test_home_keeps_its_own(self):      # 29 Dec 8:01 PM: the bubble is Music's alone; home says the room as it did
+    def test_home_keeps_its_own(self):      # 29 Dec: the bubble is Music's alone; home says the room as it did
         u, m = read("ui_status.c"), read("music.c")
         self.assertNotRegex(u, r"\bsb_|SB_|status_bubble\.h\"")
         self.assertNotRegex(read("status_bubble.c") + read("status_bubble_logic.h"), r"SB_HOME|sb_back|sb_mask")   # and the grey shape is gone
@@ -97,13 +101,13 @@ class Bubble(unittest.TestCase):
         self.assertIn("if (sb_music_has(&s_bub, p.x, p.y)) return false;", H.func(m, "static bool ring_band(lv_point_t p)"))
         self.assertEqual(m.count("bubble_tick();"), 2)                                     # as the page is filled (before it slides), and as it's up
         self.assertIn("s_open && !music_moving() && !nav_music_sliding() && nav_music_on_top());", H.func(m, "static void bubble_tick(void)"))   # its size at once in the sliding picture
-        art, bottom = int(re.search(r"#define NP_ART_Y +(\d+)", read("music_logic.h"))[1]), int(re.search(r"#define SB_BOTTOM +(\d+)", read("status_bubble_logic.h"))[1])
+        art, bottom = int(re.search(r"#define NP_ART_Y +(\d+)", read("music_logic.h"))[1]), int(re.search(r"#define SB_TOP +(\d+)", read("status_bubble_logic.h"))[1]) + self.said.h
         self.assertEqual((int(re.search(r"#define ART_N +(\d+)", m)[1]), '#define ART_SIZE "128"' in m, art - 64 - bottom), (128, True, 8))
         self.assertIn('"128": (128, 0, 1.0)', (FW.parents[1] / "companion" / "puffs_sonos.py").read_text())
 
     @unittest.skipUnless(H.available(), "no LVGL here")
     def test_on_the_glass(self):
-        """Drawn: it hugs its words, nothing's cut, its bottom stays, and a touch beside it isn't its own."""
+        """Drawn: it hugs its words, nothing's cut, its top stays, and a touch beside it isn't its own."""
         src = r"""
 #include "lvgl.h"
 #include <stdio.h>
@@ -148,7 +152,8 @@ static void look(sb_music_t *b, const char *name)
         }
     }
     lv_obj_t *cv = lv_obj_get_child(b->rooms, -1);
-    printf("%s x %d w %d y %d..%d pads %d %d bad %d chev %d\n", name, a.x1, w, a.y1, a.y2 + 1, left, right, bad, !strcmp(lv_label_get_text(cv), LV_SYMBOL_DOWN));
+    lv_obj_get_coords(b->rooms, &p);
+    printf("%s x %d w %d y %d..%d pads %d %d bad %d chev %d row %d\n", name, a.x1, w, a.y1, a.y2 + 1, left, right, bad, !strcmp(lv_label_get_text(cv), LV_SYMBOL_DOWN), (p.y1 + p.y2) / 2 - a.y1);
     if (*dir) { char q[300]; snprintf(q, sizeof q, "%s/%s.565", dir, name); FILE *f = fopen(q, "wb"); fwrite(fb, 1, sizeof fb, f); fclose(f); }
 }
 int main(int c, char **v)
@@ -169,17 +174,20 @@ int main(int c, char **v)
     for (int i = 0; i < 7; i++) {
         char n[32];
         sb_music_rooms(&b, M[i].a, M[i].b, M[i].n);
+        sb_music_say(&b, 0, "", false);
         sb_music_say(&b, M[i].what, M[i].w, false);
         sb_music_zero(&b, i == 5);
         snprintf(n, sizeof n, "music-%d", i);
         printf("said %s | %s\n", M[i].what ? lv_label_get_text(b.say_l) : "", lv_label_get_text(b.rooms_l));
         look(&b, n);
     }
-    lv_point_t in = { 233, 88 }, over = { 233, 60 }, corner = { lv_obj_get_x(b.box) + 1, 73 }, under = { 233, 104 };
+    lv_point_t in = { 233, 88 }, over = { 233, 46 }, corner = { lv_obj_get_x(b.box) + 1, 49 }, under = { 233, 104 };   /* one row up: the row under it is its own too */
     printf("hit %d %d %d %d\n", lv_indev_search_obj(scr, &in) == b.box, lv_indev_search_obj(scr, &over) == b.box, lv_indev_search_obj(scr, &corner) == b.box, lv_indev_search_obj(scr, &under) == b.box);
     sb_music_rooms(&b, "Kitchen", "", 1);
     sb_music_say(&b, UI_BAR_MUSIC, "Starting", true);
     look(&b, "grow-0"); at(400); look(&b, "grow-400"); at(1000); look(&b, "grow-1000");
+    sb_music_say(&b, UI_BAR_LOW, "18%", true); look(&b, "other-0"); if (OB) at(1000); look(&b, "other-1000");   /* other words: only they change */
+    sb_music_say(&b, UI_BAR_MUSIC, "Starting", true); if (OB) at(1000);
     sb_music_say(&b, 0, "", true);
     look(&b, "shut-0"); at(500);
     sb_music_say(&b, UI_BAR_LOW, "18%", true);      /* turned back half way: from where it is */
@@ -191,20 +199,22 @@ int main(int c, char **v)
 """
         got = H.run(src, FW / "status_bubble_logic.c", FW / "inter_semibold_17.c", args=[os.environ.get("BUBBLE_OUT", "")])
         out = got if isinstance(got, str) else got.decode()
-        looks = {x.split()[0]: [int(n) for n in re.findall(r"-?\d+", x.split(" ", 1)[1])] for x in out.splitlines() if re.match(r"(music|grow|shut|back)-", x)}
-        self.assertEqual(len(looks), 14)
-        for name, (x, w, top, bottom, left, right, bad, chev) in looks.items():
-            self.assertEqual((bottom, chev), (102, 1), name)              # the bottom never moves, the chevron is there
+        looks = {x.split()[0]: [int(n) for n in re.findall(r"-?\d+", x.split(" ", 1)[1])] for x in out.splitlines() if re.match(r"(music|grow|other|shut|back)-", x)}
+        self.assertEqual(len(looks), 16)
+        for name, (x, w, top, bottom, left, right, bad, chev, row) in looks.items():
+            self.assertEqual((top, chev), (48, 1), name)                  # the top never moves, the chevron is there
             self.assertLessEqual(abs(2 * x + w - 466), 1, name)
             if name.startswith("music") or name.endswith("1000"):
-                two = name in ("music-2", "music-3", "music-4", "music-5", "grow-1000", "back-1000")
+                two = name in ("music-2", "music-3", "music-4", "music-5", "grow-1000", "other-1000", "back-1000")
                 s = self.said if two else self.alone
-                self.assertEqual((102 - top, bad), (s.h, 0), (name, out))
+                self.assertEqual((bottom - top, bad, row), (s.h, 0, 38 if two else 14), (name, out))   # alone: in the top row
                 self.assertLessEqual(w, s.most, name)
                 self.assertTrue(abs(left - s.left) <= 1 and abs(right - s.right) <= 1, (name, left, right))   # it hugs them
         self.assertEqual(looks["grow-0"][:4], looks["shut-1000"][:4])     # it grows from its size, and comes back to it
-        self.assertTrue(looks["shut-1000"][2] > looks["grow-400"][2] > looks["grow-1000"][2] and looks["shut-0"][:4] == looks["grow-1000"][:4])
-        self.assertTrue(looks["shut-0"][2] < looks["back-0"][2] < looks["shut-1000"][2])
+        self.assertTrue(looks["shut-1000"][3] < looks["grow-400"][3] < looks["grow-1000"][3] and looks["shut-0"][:4] == looks["grow-1000"][:4])
+        self.assertTrue(looks["shut-1000"][3] < looks["back-0"][3] < looks["shut-0"][3])
+        self.assertTrue(14 < looks["grow-400"][8] < 38)                   # one line that slides
+        self.assertEqual(looks["other-0"][:4] + looks["other-1000"][:4], looks["grow-1000"][:4] * 2)   # other words: neither smaller nor larger
         said = [x[5:] for x in out.splitlines() if x.startswith("said")]
         self.assertEqual(said[0:3], [" | Kitchen", " | Kitchen, Den", "Starting\u2026 | Living Room + 5"])
         self.assertTrue(said[3].endswith("\u2026 + 1") and said[4].endswith("\u2026 + 11") and said[6].endswith("\u2026 + 11"), said)

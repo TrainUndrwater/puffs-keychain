@@ -118,6 +118,9 @@ def drawn_line(tools, minutes: float) -> str:
     return f"[drew: {last[1]}{' (moving)' if last[2] else ''}; it was sent to their screen]"
 
 
+_NOTE = re.compile(r"\s*\[(?:drew|asked to draw):[^\]]*(?:\]|$)")
+
+
 def _words(content) -> tuple[str, set]:
     """(what was said, the tools used) of one message in the brain's history."""
     if isinstance(content, str):
@@ -162,13 +165,14 @@ def before(brain, cfg: dict) -> list[tuple[str, str]]:
         if used - allowed or (cfg.get("voice_private") is not True and _PRIVATE.search(both)) \
                 or (cfg.get("voice_cameras") is not True and _CAMERA.search(both)):
             break
+        a = _NOTE.sub("", a).strip()   # one it copied before
         if a:
             out += [("you", q[:MOST_CHARS]), ("puffs", a[:MOST_CHARS])]
     out = out[-2 * MOST_TURNS:]
     drew = drawn_line(getattr(brain, "tools", None), brain.cfg.get("memory_minutes", 10) if isinstance(getattr(brain, "cfg", None), dict) else 10)
-    if drew and out and out[-1][0] == "puffs":   # only with talk carried: with none, nothing asks for it again
-        out[-1] = ("puffs", f"{out[-1][1]} {drew}")
-    return out
+    if drew and out:   # only with talk carried: with none, nothing asks for it again
+        out.append(("note", drew))   # its own line, never in Puffs' words: there it read like how Puffs talks, and the next
+    return out                       # call said the drawing twice, once as "[drew: ...]" (30 Dec)
 
 
 SHORT_WORDS = 3   # as the keychain's LIVE_SHORT_WORDS and LIVE_SHORT_MS (live_logic.h)

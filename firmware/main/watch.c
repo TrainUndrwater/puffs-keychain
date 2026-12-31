@@ -3265,7 +3265,7 @@ static lv_obj_t *view_root(void)
 // comes back the moment it settles. No room for it: the live list moves, as before.
 static lv_obj_t *s_pull_img;
 static lv_obj_t *s_pull_cover;   // its opaque twin on home's screen (pull_cover_sync)
-// In one piece when one is free, else in the fewest bands that fit (29 Dec 10:51:44, after two talks: PSRAM 1105 KB free
+// In one piece when one is free, else in the fewest bands that fit (29 Dec, after two talks: PSRAM 1105 KB free
 // but its largest piece 336, so three pulls drew the live list, 25-27 fps against 32-38): s_pull_img holds one image a
 // band, one under the other, and is what moves. s_pull_px is the first band (NULL: no picture), s_pull_n how many
 static lv_image_dsc_t s_pull_dsc[UI_SHOT_BANDS];
@@ -3576,13 +3576,18 @@ void watch_pull_end(bool open, float v)   // v: px/ms, + = finger down
 // a minute untouched (nav's shared idle rule, owner 11 Dec 9:39): it swipes itself away
 void watch_idle_close(const char *why)
 {
-    if (s_view == W_NONE || s_sheet_drag || s_pulling) return;
-    ESP_LOGI(TAG, "%s: %s closes itself", why, page_name());
-    s_close_why = why;
-    close_lift_begin();
-    avatar_cover(false);
-    gp_spring(&s_sw_y, sw_apply, sw_done_close, 0, s_list_page == P_NOW ? -466 : 466, 0, 0.40f, 0.90f);
-    gp_spring_leaves(&s_sw_y);
+    // The talk button calls it from the main loop: it draws the page's picture, and two tasks drawing at once wait for each
+    // other for good (30 Dec: Now open, the button pressed, 20 s still and a restart)
+    bsp_display_lock(-1);
+    if (s_view != W_NONE && !s_sheet_drag && !s_pulling) {
+        ESP_LOGI(TAG, "%s: %s closes itself", why, page_name());
+        s_close_why = why;
+        close_lift_begin();
+        avatar_cover(false);
+        gp_spring(&s_sw_y, sw_apply, sw_done_close, 0, s_list_page == P_NOW ? -466 : 466, 0, 0.40f, 0.90f);
+        gp_spring_leaves(&s_sw_y);
+    }
+    bsp_display_unlock();
 }
 // the screen going to rest: Alerts closes at once (no lift), so the pal rests as before; awake and untouched,
 // Alerts stays open (it's out of the 60 s idle close, nav.c screens_open)

@@ -115,7 +115,7 @@ class Changes(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             mem.repeat_said(t + 599)
             self.assertEqual(out.getvalue(), "")
-            mem.repeat_said(t + 600.001)   # (t + 600 - t is a hair under 600 for some t: 29 Dec 6:07 PM)
+            mem.repeat_said(t + 600.001)   # (t + 600 - t is a hair under 600 for some t: 29 Dec)
         self.assertEqual(out.getvalue().count("\n"), 1)
 
     def test_only_this_calls_words_count(self):
@@ -132,8 +132,25 @@ class Carried(unittest.TestCase):
         brain = types.SimpleNamespace(tools=tools, cfg={"brain": "openai", "memory_minutes": 10}, _fresh=lambda: False,
                                       openai_history=[("draw me a heron, moving", "Drawing it now.")])
         got = mem.before(brain, {"brain": "openai", "voice_personal": True})
-        self.assertEqual(got[-1][0], "puffs")
-        self.assertIn("[drew: " + HERON + " (moving); it was sent to their screen]", got[-1][1])
+        self.assertEqual(got[-1], ("note", "[drew: " + HERON + " (moving); it was sent to their screen]"))
+        self.assertEqual(got[-2], ("puffs", "Drawing it now."))
+
+    def test_our_note_is_never_in_puffs_own_words(self):
+        """30 Dec: written into the last answer, it read like how Puffs talks: the next call said it aloud."""
+        tools = types.SimpleNamespace()
+        mem.note_drawn(tools, HERON, False)
+        brain = types.SimpleNamespace(tools=tools, cfg={"brain": "openai", "memory_minutes": 10}, _fresh=lambda: False,
+                                      openai_history=[("draw me a heron", "Drawing it. [drew: A heron; it was sent to their screen."),
+                                                      ("a hat on it", "A hat [drew: A hat; it was sent to their screen] it is.")])
+        got = mem.before(brain, {"brain": "openai", "voice_personal": True})
+        self.assertEqual([w for who, w in got if who == "puffs"], ["Drawing it.", "A hat it is."])
+        s = puffs_live.LiveSession.__new__(puffs_live.LiveSession)
+        s.earlier, s.house, s.about = got, "", ""
+        items = s._opening()["input"]
+        roles = [i["role"] for i in items if "[drew:" in i["content"][0]["text"]]
+        self.assertEqual(roles, ["developer"])
+        self.assertEqual([i["content"][0]["type"] for i in items if i["role"] != "assistant"], ["input_text"] * 4)
+        self.assertIn("Note: [drew:", puffs_live.earlier_and_now(got, [["you", "hi"]]))
 
     def test_nothing_carried_says_nothing(self):
         tools = types.SimpleNamespace()

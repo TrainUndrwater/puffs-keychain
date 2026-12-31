@@ -97,7 +97,7 @@ void nav_chat_live_card(const char *json);             // a weather card, above 
 void nav_chat_live_done(void);
 void nav_chat_live_fail(const char *msg);
 void nav_chat_live_line(const char *text);
-void nav_chat_sending(bool on);                  // "Sending..." after Stop, taken away when the answer comes or the call ends         // a small grey line in a call, now ("Mac is off: ...")
+void nav_chat_stopped(void);                     // Stop with an answer still to come: your words all show at once
 void nav_chat_call_over(const char *text);         // under the last message of a call: white, with room above it
 void nav_chat_note(const char *text, bool list);   // under this answer: a small grey note, or a Puffs bubble that isn't spoken
 // the same from the Mac's test route (POST /api/card): opens the chat without listening

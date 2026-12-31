@@ -1039,12 +1039,18 @@ done:
     return again;
 }
 
+#define LIVE_JOIN_WAIT_MS 8000   // a start joins in 6 to 7 s; about what the kept words' buffer holds
 static void run_call(char *sdp)
 {
     int64_t began = now_ms();
     // weak at the press: a quick move to a better access point first (the mic is already kept, sync_before_call)
     if (!sync_before_call()) { why(LIVE_WIFI_DROPPED); return; }
+    // pressed as Puffs starts, or between two access points: the join is waited for, your words kept meanwhile (30 Dec)
+    for (int64_t t = now_ms(); !sync_connected() && sync_enabled() && now_ms() - t < LIVE_JOIN_WAIT_MS && !atomic_load(&s_stop);)
+        vTaskDelay(pdMS_TO_TICKS(50));
+    if (atomic_load(&s_stop)) return;
     if (!sync_connected()) { why("Not on Wi-Fi. Try again in a moment."); return; }
+    began = now_ms();
     s_ms_task = (int)(now_ms() - s_t0);
     s_cpu_mhz = esp_clk_cpu_freq() / 1000000;
     wifi_ps_type_t ps = WIFI_PS_NONE;
@@ -1163,7 +1169,7 @@ static void live_task(void *arg)
     // here largest first
     // the first words first: the mic is kept from here, through the wait for room below (26 Dec)
     // 8 s while connecting when PSRAM can spare it (taken only now, let go once sent); else the kept 4 s one. The big one is asked
-    // for first and then is the only one: with the 4 s one taken before it there was no room, and 3 s of words were lost (30 Dec 8:41 AM)
+    // for first and then is the only one: with the 4 s one taken before it there was no room, and 3 s of words were lost (30 Dec)
     // no room for either: the call still works, as before, without the first words
     int16_t *big = NULL;
     if (live_early_big_ok(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)))

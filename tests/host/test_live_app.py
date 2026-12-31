@@ -99,7 +99,7 @@ class GptVoice(unittest.TestCase):
     def test_gpt_off_never_starts_a_call(self):
         c = rd("live_chat.c")
         press = c[c.index("bool live_chat_press(const char *from)"):c.index("static void turn_done")]
-        gate = "if (!voices_gpt() || audio_incognito() || !sync_connected()) return false;"
+        gate = "if (!voices_gpt() || audio_incognito() || (!sync_connected() && !sync_enabled())) return false;"
         self.assertLess(press.index(gate), press.index("live_start("))
         m = rd("main.c")
         i = m.index("live_chat_press(woke")
@@ -176,10 +176,11 @@ class GptVoice(unittest.TestCase):
         self.assertIn("leave_begin(now); return;", end)
         self.assertIn("if (s_phase == VC_LEAVE && (listening || now - s_t0 > VC_RISE_MS)) overlay_off();", v)
 
-    def test_the_call_says_live_and_leaves_how_long_it_was(self):
+    def test_the_call_leaves_a_line_that_it_ended(self):
         n, c = rd("nav.c"), rd("live_chat.c")
         self.assertNotIn("Live • GPT", n)   # (owner, 21 Dec 11:59 AM: "get rid of GPT Live within messages")
-        self.assertIn("Call ended • %d:%02d", c)
+        self.assertIn('"%sCall ended", n', c)   # no length (30 Dec)
+        self.assertNotIn("Call ended •", c)
         self.assertEqual((c.count("nav_chat_live_call(true);"), c.count("nav_chat_live_call(false);")), (1, 1))
         press = self.body(c, "bool live_chat_press(const char *from)")
         self.assertLess(press.index("voicechat_live(true);"), press.index("nav_chat_live_call(true);"))   # the strip, then Messages behind it

@@ -153,9 +153,11 @@ bool live_repeat_due(bool puffs_replying, bool answered, bool tool_pending, bool
 // A Stop sends instead of hanging up while your words are unanswered: a turn of yours past Puffs' answers, or an
 // utterance past them that is fresh; Puffs not speaking, not already sending. A second Stop hangs up.
 // Fresh: heard after Puffs' last words and at most LIVE_SEND_FRESH_MS ago, or not all sent yet. Six noises on a walk counted
-// as words nobody had answered, and the line stayed open 11 s for an answer that wasn't coming (30 Dec 8:41 AM)
+// as words nobody had answered, and the line stayed open 11 s for an answer that wasn't coming (30 Dec). A noise just before
+// Stop still did, three talks in a row that evening: it takes LIVE_SEND_VOICED_MS of voice too
 #define LIVE_SEND_FRESH_MS 5000
-bool live_stop_fresh(long long quiet_ms, long long since_puffs_ms, int kept_ms);   // since_puffs_ms: -1, no words of Puffs' yet
+#define LIVE_SEND_VOICED_MS 400
+bool live_stop_fresh(int voiced_ms, long long quiet_ms, long long since_puffs_ms, int kept_ms);   // since_puffs_ms: -1, no words of Puffs' yet
 #define LIVE_SEND_MAX_MS   10000   // the most the line waits for the answer to START after Stop
 #define LIVE_SEND_TALK_MS  30000   // once it has started: it finishes, but no call outlasts this after Stop
 #define LIVE_SEND_QUIET_MS 800     // Puffs' answer over, and quiet this long: the call ends

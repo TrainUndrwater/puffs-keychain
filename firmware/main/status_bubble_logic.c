@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
-const sb_size_t SB_ALONE = { 30, 15, 9, 14, 220 }, SB_SAID = { 54, 27, 14, 18, 214 };
+const sb_size_t SB_ALONE = { 30, 15, 9, 14, 214 }, SB_SAID = { 54, 27, 14, 18, 214 };
 
 int sb_mid(int a, int b, int v) { return a + (b - a) * v / 1000; }
 int sb_grown(int h)
@@ -15,6 +15,10 @@ bool sb_inside(int w, int h, int round, int x, int y)
     if (x < 0 || y < 0 || x >= w || y >= h) return false;
     const int dx = x < round ? round - x : x >= w - round ? x - (w - round - 1) : 0, dy = y < round ? round - y : y >= h - round ? y - (h - round - 1) : 0;
     return dx * dx + dy * dy <= round * round;
+}
+bool sb_takes(int w, int h, int round, int x, int y)
+{
+    return sb_inside(w, h, round, x, y) || (h < SB_SAID.h && sb_inside(w, SB_SAID.h, SB_SAID.round, x, y));
 }
 uint32_t sb_colour(ui_bar_t what)
 {

@@ -120,9 +120,9 @@ class TapAndSwipe(unittest.TestCase):
         cb = body(G, "static void tile_cb(lv_event_t *e)")
         self.assertEqual(cb.count("ui_haptic_tap();"), 1)
         self.assertNotIn("haptic_play", G)
-        self.assertIn("tile_dip(t, true);", cb); self.assertIn("#define DIP_W (GALLERY_TILE * 92 / 100)", G)
-        dip = G[G.index("static void dip_draw("):G.index("static void tile_dip(")]
-        self.assertIn("DIP_W, DIP_R)", dip); self.assertIn("d.width = 3;", dip)          # its own round corners: LVGL scales a picture without (30 Dec)
+        # one shrink, the push's own, and no outline (30 Dec)
+        self.assertNotIn("LV_EVENT_PRESSED", cb)
+        self.assertNotRegex(G, r"_dip\b|DIP_|lv_draw_border|outline|LV_STATE_PRESSED")
         self.assertNotIn("transform_scale", G)
         self.assertIn("if (lv_indev_get_scroll_obj(lv_indev_active())) return;", cb)   # a scroll isn't a tap
 
@@ -177,8 +177,8 @@ class SwipeDownFollowsTheFinger(unittest.TestCase):   # owner, 22 Dec 8:47 PM: "
         self.assertNotIn("bg_opa", press)                                          # the background holds still
         rel = g[g.index("static void drag_release(void)"):]
         rel = rel[:rel.index("\n}\n")]
-        self.assertIn("lv_anim_set_exec_cb(&a, shrink_exec);", rel)                # into its tile
-        self.assertIn("lv_anim_set_exec_cb(&a, back_exec);", rel)                  # or back full screen
+        self.assertIn("ui_grow_spring(s_vimg, shrink_exec, shrink_done, 0, 1000);", rel)   # into its tile, the shared spring
+        self.assertIn("ui_grow_spring(s_vimg, back_exec, NULL, 1000, 0);", rel)      # or back full screen
         self.assertIn('use_log("gallery: drag %.1f fps', g)
         self.assertIn("int side = gallery_full_side(room_free, big);", g)                     # shown 1:1 when there's room (test_gallery_grow_room)
         self.assertIn("if (c == LV_EVENT_SHORT_CLICKED) { if (!s_dragged && !voicechat_bar_home()) view_close(); return; }", cb)

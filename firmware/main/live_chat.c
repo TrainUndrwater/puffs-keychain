@@ -121,7 +121,9 @@ bool live_chat_press(const char *from)
 {
     // GPT off never starts a call. Silent has no sound to talk with: asked the usual way
     owner_mark("call");   // a talk press: remote tests give way (owner_guard.h)
-    if (!voices_gpt() || audio_incognito() || !sync_connected()) return false;
+    // Wi-Fi still joining is the call's to wait for (run_call): the way through the Mac needs the same Wi-Fi, shows no words
+    // till the Mac has them, and lost two asks 2 s after a restart (30 Dec). Wi-Fi turned off: as before
+    if (!voices_gpt() || audio_incognito() || (!sync_connected() && !sync_enabled())) return false;
     // Tell Puffs on a camera video, or Ask on an alert, goes into the call if the Mac allows that kind (alerts
     // can hold mail: its own yes). If not, Claude is asked
     if (talk_about_alert() && !(nav_chat_camera_has(talk_about_id()) ? mac_live_video() : mac_live_alerts())) return false;
@@ -177,12 +179,12 @@ bool live_chat_stop(const char *who)
         return true;
     }
     // Stop on home before any words: the call just ends, the bar goes, home stays (27 Dec); nothing waits in Messages
-    if (s_on && !home_hold() && (live_stop_waits(s_sending, looking) || live_stop_sends(live_speaking(), s_sending, live_stop_fresh(q, s_puffs_at ? now_ms() - s_puffs_at : -1, live_kept_ms()), utt, yt, pt)) && live_finish()) {
+    if (s_on && !home_hold() && (live_stop_waits(s_sending, looking) || live_stop_sends(live_speaking(), s_sending, live_stop_fresh(v, q, s_puffs_at ? now_ms() - s_puffs_at : -1, live_kept_ms()), utt, yt, pt)) && live_finish()) {
         s_sending = true;
         s_send_at = s_send_first = now_ms();
         s_send_pt = pt;
         s_send_unsent = live_unsent_ms();
-        nav_chat_sending(true);
+        nav_chat_stopped();
         use_log("tell puffs: %s while %s: sending (%d ms kept not yet sent)", who,
                 looking ? "Puffs was looking it up" : "your words were unanswered", s_send_unsent);
         return true;
@@ -398,10 +400,8 @@ void live_chat_tick(void)
         live_word_counts(&yt, &pt, &dr);
         if (live_state() == LIVE_LOOKING) {   // its answer is still coming: wait for it from when the lookup ends
             s_send_at = now_ms(); s_send_pt = pt; s_spoke_at = 0;
-            nav_chat_sending(true);   // "Sending..." again after its "one sec": still finishing
         } else if (!s_spoke_at && (pt > s_send_pt || s_puffs_at > s_send_at)) {
             s_spoke_at = now_ms();
-            nav_chat_sending(false);   // the answer: Sending goes, its words take the row
         }
         int64_t quiet = s_spoke_at ? now_ms() - (s_puffs_at > s_spoke_at ? s_puffs_at : s_spoke_at) : 0;
         unsigned seen = s_spoke_at && pt <= s_send_pt ? s_send_pt + 1 : pt;   // its words came before its turn was counted
@@ -451,9 +451,8 @@ void live_chat_tick(void)
         if (!haptic_busy()) ui_micro_buzz("Error", false);
     } else {
         if (s_any && s_talk_at) {      // a small white line under the last answer, and why if it wasn't you
-            int s = (int)((now_ms() - s_talk_at) / 1000);
             size_t n = strlen(s_why);
-            snprintf(s_why + n, sizeof(s_why) - n, "%sCall ended • %d:%02d", n ? "\n" : "", s / 60, s % 60);
+            snprintf(s_why + n, sizeof(s_why) - n, "%sCall ended", n ? "\n" : "");   // no length (30 Dec)
         }
         if (s_why[0]) nav_chat_call_over(s_why);
         if (s_puffs[0]) turn_done();
@@ -480,7 +479,6 @@ void live_chat_tick(void)
     use_log("live first turn: %u words before the first answer", s_first_words);
     use_log_keep("tell puffs: from %s, spoke %u, heard %u, shown %u, answered %u, stop %s%s, unsent at stop %d ms", s_wake ? "wake" : "press",
             e_utt, e_yt, s_you_rows, e_pt, s_sending ? "sent" : "hung up", e_utt && !e_yt ? ", none of it came back as words" : "", s_send_unsent);
-    if (s_sending) nav_chat_sending(false);
     s_sending = false;
     s_send_unsent = -1;
     s_spoke_at = s_puffs_at = 0;

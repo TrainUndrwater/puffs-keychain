@@ -55,7 +55,7 @@ class NowPlayingInsideTheRing(unittest.TestCase):
         logic = (FW / "status_bubble_logic.c").read_text()
         for name in ("SB_ALONE", "SB_SAID"):
             h, rnd, _, _, most = map(int, re.search(name + r" = \{ (\d+), (\d+), (\d+), (\d+), (\d+) \}", logic).groups())
-            self.assertLessEqual(box_far(233, 102 - h / 2, most, h, rnd), R - W_HELD / 2, name)
+            self.assertLessEqual(box_far(233, 48 + h / 2, most, h, rnd), R - W_HELD / 2, name)
 
     def test_artist_clear_of_the_transport(self):
         self.assertGreaterEqual(d(LOGIC, "NP_CTRL_Y") - d(LOGIC, "NP_PLAY_D") // 2 - (d(LOGIC, "NP_SUB_Y") + LINE["sub"] // 2), 4)

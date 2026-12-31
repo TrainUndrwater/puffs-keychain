@@ -38,9 +38,8 @@ class ChatLines(unittest.TestCase):
             texts += [(name, t) for d, t in defines.items() if d.startswith("SOLO_LINE") and f"#define {d} " in s]   # solo_line() picks one
             for m in re.finditer(r'strlcpy\(s_why, "((?:[^"\\]|\\.)*)"', s):   # lines that end a call
                 texts.append((name, c_string(m.group(1))))
-            for m in re.finditer(r'"%sCall ended (.) %d:%02d"', s):
-                texts.append((name, m.group(1)))
-        self.assertGreaterEqual(len(texts), 3)   # (27 Dec: the "not saved" line went; 29 Dec: the Mac one)
+            texts += [(name, m.group(1)) for m in re.finditer(r'"%s(Call ended)"', s)]
+        self.assertGreaterEqual(len(texts), 2)   # (30 Dec: "Sending..." went; 27 Dec: the "not saved" line went; 29 Dec: the Mac one)
         for where, t in texts:
             for ch in t:
                 self.assertTrue(ch in "\n" or any(a <= ord(ch) <= b for a, b in ranges),

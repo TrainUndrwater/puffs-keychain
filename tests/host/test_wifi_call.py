@@ -217,6 +217,22 @@ class RtcClosingLine(unittest.TestCase):
         self.assertIn("s_send_fail++", mic)
         self.assertIn("s_sent = s_got = s_send_fail = s_unsent = s_rx = s_bad = 0;", r)
 
+    def test_a_press_while_wifi_joins_waits_in_the_call(self):
+        """30 Dec: pressed 2 s after a restart, it went to the Mac as a recording and was lost."""
+        press = (FW / "live_chat.c").read_text().split("bool live_chat_press(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("(!sync_connected() && !sync_enabled())", press)    # only Wi-Fi turned off goes another way
+        c = (FW / "live.c").read_text()
+        run = c.split("static void run_call(", 1)[1].split("\n}", 1)[0]
+        wait = run.index("LIVE_JOIN_WAIT_MS")
+        self.assertIn("!atomic_load(&s_stop)", run[wait:run.index("vTaskDelay", wait)])   # hung up: no more waiting
+        self.assertLess(wait, run.index('why("Not on Wi-Fi.'))
+        self.assertLess(run.index("began = now_ms();", wait), run.index("run_link("))      # the wait isn't the link's time
+        ms = int(c.split("#define LIVE_JOIN_WAIT_MS ", 1)[1].split()[0])
+        self.assertGreaterEqual(ms, 7000)
+        early = (FW / "live_logic.h").read_text().split("#define LIVE_EARLY_BIG_CAP", 1)[1].split("\n", 1)[0]
+        self.assertIn("16000 * 8", early)
+        self.assertLessEqual(ms, 8000)                                      # what the kept words' buffer holds
+
 
 if __name__ == "__main__":
     unittest.main()

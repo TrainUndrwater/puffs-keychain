@@ -77,7 +77,7 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("char *saved = live_saved();", chat)
         self.assertIn("nav_chat_live_line(saved);", chat)
         # Stop that sends: the bar goes at once and Sending shows (one press, 27 Dec)
-        self.assertIn("nav_chat_sending(true);", chat)
+        self.assertIn("nav_chat_stopped();", chat)
         self.assertIn("if (s_on) voicechat_hang();", chat)
 
 

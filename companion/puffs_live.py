@@ -106,7 +106,7 @@ def draw_ask(talk: str):
 def earlier_and_now(earlier, turns, most: int = 6000) -> str:
     """The lookup's conversation: the talk before the call fenced off as done, so only this call's words can ask for
     anything."""
-    line = lambda w, t: f"{'Person' if w == 'you' else 'Puffs'}: {t.strip()}"
+    line = lambda w, t: f"{ {'you': 'Person', 'note': 'Note'}.get(w, 'Puffs')}: {t.strip()}"
     now = "\n".join(line(w, t) for w, t in turns)[-most:]
     if not earlier:
         return now
@@ -379,7 +379,7 @@ class LiveSession:
         self.carried = False                 # the keychain's line dropped: it runs the call on by itself (let_go)
         self.reason = ""
         self.done = threading.Event()
-        self.earlier: list = []              # [(who, words)]: the talk just before this call (puffs_live_memory)
+        self.earlier: list = []              # [("you" | "puffs" | "note", words)]: the talk just before this call (puffs_live_memory)
         self.about = ""                      # the camera video or alert it is about
         self.house = ""                      # what they told Puffs about the cameras (puffs_household)
         self.unasked = None                  # talk -> words to say or None: a camera note the voice never handed over
@@ -411,8 +411,8 @@ class LiveSession:
 
     def _opening(self) -> dict:
         """What the call already knows when it starts."""
-        items = [{"type": "message", "role": "user" if who == "you" else "assistant",
-                  "content": [{"type": "input_text" if who == "you" else "output_text", "text": words}]}
+        items = [{"type": "message", "role": {"you": "user", "puffs": "assistant"}.get(who, "developer"),
+                  "content": [{"type": "output_text" if who == "puffs" else "input_text", "text": words}]}
                  for who, words in self.earlier]
         if items:   # The next call took the last call's heron ask as its own and drew it again
             items.append({"type": "message", "role": "developer", "content": [{"type": "input_text", "text": EARLIER_DONE}]})
@@ -516,7 +516,7 @@ class LiveSession:
                 self._note_unasked()
 
     def _note_unasked(self) -> None:
-        """The voice answered by itself ("Mm-hmm", 29 Dec 10:19 AM) and asked for no lookup: a note is saved all the
+        """The voice answered by itself ("Mm-hmm", 29 Dec) and asked for no lookup: a note is saved all the
         same, then said."""
         with self.lock:
             self._turn_seen, talk = self.you_turns, earlier_and_now(self.earlier, self.turns)

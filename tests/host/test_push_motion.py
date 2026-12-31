@@ -74,6 +74,8 @@ class PushMotion(unittest.TestCase):
         self.assertIn("press_force_spring(&s_k, size_exec, shrunk, s_k, HP_K);", pick)
         give = pick[pick.index("void home_picker_press(float size)"):pick.index("void home_picker_ready(bool on)")]
         self.assertIn("lv_obj_set_size(s_press, 466, 466);", give)   # room for the ring round it
+        self.assertIn("lv_obj_invalidate_area(s_press, &s_press_box);", give)   # and a step draws no more than the two rings
+        self.assertNotIn("lv_obj_invalidate(s_press);", give)
         self.assertEqual(pick.count("ring_at(s_k)") + pick.count("ring_at(s_press_k)"), 2)   # the same ring before and after the pop
         self.assertNotIn("full_make", give)      # the picture made ready as the finger rests; none: nothing moves
 

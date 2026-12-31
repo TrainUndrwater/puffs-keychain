@@ -2,6 +2,20 @@
 
 Each GitHub release in plain words, newest first. The test build on the keychain is always ahead of this list; see the branch diagram for what's coming next.
 
+## 30 Dec 2026, evening (v2026.12.30.2): a freeze fixed, a calmer Gallery, and the bug-finding harness
+
+A small follow-up to v2026.12.30, below, which has everything else that's new.
+
+- **Fixed:** a freeze and restart when you pressed the talk button while Now was open.
+- **Fixed:** talking right after a restart, or while Puffs changes Wi-Fi, now waits for Wi-Fi and keeps your words. They could get lost.
+- **Fixed:** Puffs no longer reads a drawing's description out loud in the next talk.
+- **Gallery:** a push on a drawing shows one shrink, without the white outline. Swipe down on an open drawing to go back to the grid instead of home.
+- **Music:** the speaker names sit at the top, and move down a row when there's something to report.
+- **Messages:** no more "Sending..." after a talk, and a short noise just before you press Stop no longer keeps the talk open.
+- **For developers:** the bug-finding harness is in `tools/harness`. It reads Puffs' own log for known bugs, stutters and low memory. The README's new "Harness and logging" section explains how it works.
+
+The speed comparison with v2026.12.27 is under v2026.12.30. It hasn't been measured again for this follow-up.
+
 ## 30 Dec 2026 (v2026.12.30): Now, force press, drawings you change by talking, more without the Mac
 
 - **Now:** pull down on home for what matters now: a long event or a fresh alert, the weather and what's coming, the music, and brightness when you scroll up. Alerts is now an app in the drawer, with Clear all and a 6-second Undo.

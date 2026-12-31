@@ -24,13 +24,14 @@ Play music in any room, see who just pulled in, or ask for a drawing of a fox. B
 4. [Talking to the puck](#talking-to-the-puck)
 5. [Privacy and security](#privacy-and-security)
 6. [Automated unit tests](#automated-unit-tests)
-7. [The Mac app](#the-mac-app)
-8. [Syncing and flashing: Wi-Fi or USB](#syncing-and-flashing-wi-fi-or-usb)
-9. [Install](#install)
-10. [Tech specs](#tech-specs)
-11. [Experimental: not in the shipped build](#experimental-not-in-the-shipped-build)
-12. [All the docs](#all-the-docs)
-13. [Release notes, credits and licences](#release-notes-credits-and-licences)
+7. [Harness and logging](#harness-and-logging) (for agents and reviewers)
+8. [The Mac app](#the-mac-app)
+9. [Syncing and flashing: Wi-Fi or USB](#syncing-and-flashing-wi-fi-or-usb)
+10. [Install](#install)
+11. [Tech specs](#tech-specs)
+12. [Experimental: not in the shipped build](#experimental-not-in-the-shipped-build)
+13. [All the docs](#all-the-docs)
+14. [Release notes, credits and licences](#release-notes-credits-and-licences)
 
 ## What the puck is
 
@@ -204,7 +205,396 @@ The puck runs on Mac + Anthropic (Claude through your Mac) or on OpenAI (GPT): o
 * **Every bug gets a test:** Each fixed bug gets a regression test so it stays fixed.
 * **On a real puck:** On-device tests press, swipe and talk like a person would, plus a chaos monkey that hunts for what breaks.
 * **With no cable:** A light screen test runs over Wi-Fi: it opens and scrolls each screen, including the camera player, and reports how smooth each one is. It never taps, plays a sound, speaks or clears an alert, and a touch stops it.
-* More: [tests/README.md](tests/README.md).
+* More: [tests/README.md](tests/README.md), and [Harness and logging](#harness-and-logging) below for how it all fits together.
+
+## Harness and logging
+
+How the puck records what it does, how problems are found from those records, and how changes are tested. It's written for coding agents first, and for people reviewing the code. In the code, the puck is still called Puffs or "the keychain".
+
+> **What's in this repository:** All of it: the firmware's logging, the Mac's copy of the log, the tests, the speed report, the screen pass, and the bug-finding harness in `tools/harness/`. The full logs, the harness's results and its screenshots stay on the Mac.
+
+**On this page:** [The short version](#the-short-version) · [Where everything is](#where-everything-is) · [The logs](#the-logs) · [Reading battery.log](#reading-batterylog) · [How a line travels](#how-a-line-travels) · [Crashes and freezes](#crashes-and-freezes) · [Privacy in the logs](#privacy-in-the-logs) · [The checks, layer by layer](#the-checks-layer-by-layer) · [The bug-finding harness](#the-bug-finding-harness) · [Stutter and low-memory triggers](#stutter-and-low-memory-triggers) · [Measuring speed](#measuring-speed) · [How we approach a problem](#how-we-approach-a-problem) · [Recipes](#recipes) · [Known gaps](#known-gaps)
+
+### The short version
+
+```
+ real use  ──> use_log() ─────┐
+ a script  ──> screen_pass.c ─┴─> battery.log on the card ──> the Mac's copy
+                                                                   │
+        ┌──────────────────────────┬───────────────────────────────┤
+  fps_report.py              harness.py look                    watch.py
+  speed                      known bugs, daily                  stutters and memory, hourly
+        └──────────────────────────┴───────────────────────────────┤
+                                                                   ▼
+ the next install <── preflash.sh <── test and fix <── one issue per cause
+```
+
+* **The log is the evidence:** The puck can't be watched all day, so it writes one line for each thing that matters: every timed animation, every call, every restart, and its memory once a minute.
+* **The harness only finds:** It reads the log, runs the tests and says what it saw. It never fixes or installs anything.
+* **Silence is never a pass:** Something that didn't come up is "untested", not "fine". This one rule shapes most of the design.
+* **Every bug leaves three things behind:** a regression test, a line in the log that would show it again, and a check that reads that line.
+
+Rules that are easy to break without knowing:
+
+* Don't open the puck's USB serial port to read logs in normal use: it restarts the puck. Use the Mac's copy.
+* Don't log from inside a hot path with anything other than `use_log()`. It only copies a short string, and never waits for the card.
+* Don't put what someone said, a name or a message in a log line. Use an id, a count, a time or yes/no.
+* Don't change the wording of a log line without searching for what reads it. The readers are regular expressions.
+* Don't drive the puck remotely while someone is using it. The firmware refuses for 2 minutes after a touch, a button, undocking or a call (`owner_guard.h`), and a script should stop at the first refusal.
+
+### Where everything is
+
+| Path | What it does |
+|---|---|
+| `firmware/main/use_log.c` | The queue any task can write a line to |
+| `firmware/main/main.c` (the `battery.log` part) | Stamps lines, writes the once-a-minute `tick`, saves to the card, sends to the Mac |
+| `firmware/main/storage.c` | The card's writer task, `events.log`, and swapping full files out |
+| `firmware/main/batlog_push_logic.c` | What waits for the Mac, and what is dropped when it can't |
+| `firmware/main/batlog_tail_logic.c` | The last 2 KB of the log, kept through a freeze |
+| `firmware/main/ui_meas.c` | Times one animation and logs its frames |
+| `firmware/main/iram_trip.c` | Says what was running when internal memory got low |
+| `firmware/main/freeze_snap.c` | Where each important task was when the puck froze |
+| `firmware/main/screen_pass.c` | The scripted, silent tour of the screens |
+| `companion/puffs_sync.py` | The Mac's copy of the log, and one file per day |
+| `companion/puffs_bridge.py` (`/batlog`) | Takes the puck's lines, and passes back "run a screen pass" |
+| `tools/fps_report.py` | Speed per screen and per version, buzzes, calls and OpenAI requests |
+| `tools/screen_pass.py`, `tools/tear_pass.sh` | Start a screen pass; run the tear test |
+| `tools/battery_report.py` | Battery used per hour in each kind of rest |
+| `tools/puffs_events.py`, `tools/puffs_screen.py` | Read `events.log`; save a picture of the screen |
+| `tools/preflash.sh`, `tools/preflash_tests.sh` | The gate before every install |
+| `tests/host/`, `companion/tests/`, `tests/device/` | The tests |
+| `tools/harness/` | The bug-finding harness |
+
+### The logs
+
+**On the puck's card, in `/puffs`:**
+
+| File | What's in it | Size limit |
+|---|---|---|
+| `battery.log` | Nearly everything: the minute tick, speed, calls, camera, drawings, memory, start-up. It began as a battery test and kept the name | 512 KB, then it becomes `battery.log.old`; one old copy |
+| `events.log` | Starts, crashes, Wi-Fi, power and failed recordings. For working out what happened when nothing else survived | 256 KB, then `events.old`; one old copy |
+
+**On the Mac:**
+
+| File | What's in it | How long it's kept |
+|---|---|---|
+| `~/Documents/Puffs/Logs/puffs-battery.log` | The Mac's copy of `battery.log`. **Every other tool reads this one** | Replaced by the card's own log every 30 minutes when the puck can be reached, so it goes back about a day |
+| `~/Documents/Puffs/Logs/battery-days/puffs-battery-YYYY-MM-DD.log` | The same lines, one file a day (Pacific time), each line once | 60 days or 100 MB |
+| `~/Documents/Puffs/Logs/live-calls.jsonl` | One line per live call: times, counts, tool names and cost | The last 1,000 calls |
+| `~/Documents/Puffs/Logs/openai-requests.jsonl` | One line per OpenAI request outside a call: ids, times, limits, tokens and cost | 2 MB, then one old copy |
+| `~/Library/Logs/puffs-bridge.log` | What the Mac bridge did | Not trimmed |
+
+For anything older than a day, use the day files. The main copy will have lost it.
+
+### Reading battery.log
+
+Every line has the same shape: local time, seconds since start-up, then the text.
+
+```
+2026-01-15 09:30:00 +3600s tick 82% 3950mV usb 0 chg 0 stage awake wifi 1 rssi -58 cpu 240 bright 60 mic 0 amp 0 iram 61 low 34 blk 31 ble off psram 1510 pblk 896 nap 0 taps 4 mstk 2100
+2026-01-15 09:30:12 +3612s sheet messages on pals: 34.0 fps (17 frames in 500 ms, max 38 ms; ...)
+```
+
+(Made-up examples, in the real format.)
+
+**Two traps when parsing:**
+
+* **The clock isn't set at start-up.** The first lines after a start carry `-` instead of a time, or a time in UTC. Trust the `+N s` part, and work out the real time from the next good line of the same start. `logwatch.parse()` does this, and `file_battery_days()` in `puffs_sync.py` handles it for the day files. Skipping `-` lines once merged two starts into one and invented a bug.
+* **Lines can arrive twice.** If the puck doesn't hear the Mac's "ok" it sends the same lines again. The Mac removes the overlap, but a reader shouldn't assume two equal starts are two restarts.
+
+**The tick.** Once a minute, and the backbone of every trend:
+
+| Field | Meaning |
+|---|---|
+| `82%`, `3950mV`, `usb`, `chg` | Battery level, voltage, on USB power, charging |
+| `stage` | `awake`, `zzz` (resting with the Z's) or `dot` (the green dot) |
+| `wifi`, `rssi` | Connected or not, and the signal in dBm (0 when off) |
+| `cpu`, `bright`, `mic`, `amp` | Processor speed in MHz, screen brightness, microphones on, speaker amplifier on |
+| `iram`, `low`, `blk` | Fast (internal) memory in KB: free now, **the lowest since start-up**, and the largest single piece |
+| `psram`, `pblk` | Slow (external) memory in KB: free now, and the largest single piece |
+| `ble` | Bluetooth's state |
+| `nap` | Percent of that minute spent asleep under the green dot |
+| `taps` | Quick buzzes in that minute |
+| `mstk` | Bytes the main task's stack has never used. Close to 0 means a crash is near |
+
+`low` never goes back up until a restart, so a low number tells you it happened, not when. The largest piece matters as much as the total: a full-size picture needs 421 KB in one piece, and fails with a megabyte free if no piece is that big.
+
+**Lines by their first words.** The common ones, and what to look for:
+
+| Starts with | Says | Look for |
+|---|---|---|
+| `boot (wake reason N) build X` | A start, and which version. Everything after it belongs to that version | Starts nobody asked for |
+| `reset reason ...` | Why the chip restarted, with the last crash's task and address | `panic`, any `wdt`, `brownout` |
+| `power chip: on by ..., off by ...` | The power chip's own record of who switched it on and off | `off by 0x00` after a power-on: the battery's connection went |
+| `<screen>: N fps, ...` | One timed animation (see [Measuring speed](#measuring-speed)) | A slow `max`, not only a low average |
+| `iram low`, `iram low+` | Fast memory went under 12 KB (once per start), or reached a new low under 16 KB, with what was running | Which parts are on in every one |
+| `stacks left ...` | The unused stack of each task, once an hour | Under 700 bytes |
+| `psram rescue: N failed allocs` | A request for slow memory was refused, and the reserve was used | The size asked for against the largest piece |
+| `card: face ...` | Card reads in the last minute, the slowest one, and recordings waiting | Reads of a second or more |
+| `pal: ...`, `face ...` | A face loading, playing its loop, or giving its memory to another screen | `no room`, `didn't read`, `not shown` |
+| `live call:`, `live end:`, `live words:`, `live mem` | One call: connecting, gaps in the sound, your turns heard and shown, memory | `up` at 0 or less, lost sound, heard more than shown |
+| `tell puffs:` | One "Add context" on a camera alert, from the press to the end | Heard 0 after someone spoke |
+| `vnote id=...` | One voice note, however it ended. The Mac writes `vnote-mac` with the same id | `saved=no`, `lost_ms` over 0 |
+| `camera alert`, `camera clip` | An alert arriving, and a clip's frames | `no picture`, `never started` |
+| `drawing ...`, `gallery: ...` | A drawing being made, shown and opened | `failed`, `no room`, `stays still` |
+| `buzz: ...`, `buzz slow / cut short / fault` | The minute's buzzes, and each one that went wrong | Any line of the second kind |
+| `...: fault: ...` | The puck noticed something wrong by itself. At most one per kind every 10 minutes (`fail_log.h`) | All of them |
+| `st begin` to `st end` | A screen pass. **Not real use:** leave it out of real-use numbers | `st aborted`, `refused` |
+| `use log: N lines dropped`, `batlog push: N lines left out` | The log itself lost lines | Don't call anything after it proven |
+
+### How a line travels
+
+1. **Any task calls `use_log("...")`.** The line is copied into a queue in slow memory: 24 lines of up to 159 characters. A full queue drops the line and counts it. A call's few summary lines use `use_log_keep()`, which has 16 more places of its own, because calls tend to end in the same busy second as something else.
+2. **The main loop takes the lines out** when it reads the battery (about every 2 seconds), adds the time, and keeps them in a 6 KB buffer.
+3. **To the card, every 5 minutes**, and also with each send to the Mac, when the buffer fills, before a restart for an update, before deep sleep and before a low-battery power-off. A separate writer task does the actual write. The main loop never waits for the card: when it did, a slow card looked like a freeze and the puck restarted itself.
+4. **To the Mac, every 2 minutes** while Wi-Fi is up, by `POST /batlog`. It goes early (at most every 20 seconds) once half of its 15 KB buffer is waiting. When the Mac is away, the newest whole lines are kept, and the number left out is logged when there's room again.
+5. **The Mac checks and appends.** It takes signed requests of whole text lines, up to 16 KB, skips what it already has, and files each line in its day file.
+6. **Every 30 minutes the Mac copies the card's whole log** and replaces its own. A hole in the Mac's copy can therefore fill in later, so a gap only counts as lost after 40 minutes.
+
+The puck sends to the Mac, and not the other way round, because a resting puck has Wi-Fi off and can't be reached. The same reply carries requests back: `ok selftest 2` means "run two rounds of the screen pass".
+
+### Crashes and freezes
+
+| What happens | What the puck does | Where to look |
+|---|---|---|
+| **Crash** (a panic or a chip watchdog) | Saves a core dump to flash and restarts. The next start logs the task, the address and the call chain, once | `reset reason ...; last crash in task ...` and `crash detail:` in `battery.log`. For the full dump, `idf.py coredump-info` over USB |
+| **Freeze** (the main loop stuck for 20 seconds) | Notes the step it was in, who held the display lock and where eight tasks were, then restarts | `boot: restarted after a freeze, N ms in '<step>'`, then `was:` lines with the last 2 KB of the log. Task positions are in `events.log` |
+| **Freezes in a row** | After one, home falls back to the built-in set of faces. After two, no face is read from the card, so Wi-Fi and updates come up and the loop can be fixed | `(N in a row)` |
+| **Power loss** | Nothing can be saved | `reset reason poweron`, and the `power chip:` line |
+| **A bad update** | A new version is marked good after 60 seconds up with Wi-Fi. If it fails before that, the one before it comes back | `ota: ...` lines, and [OTA.md](docs/OTA.md) |
+
+The freeze record lives in RTC memory, which survives a restart but not a power loss. It needs no card, because the card is sometimes what froze. The Mac bridge also writes a warning to its own log when it sees a new freeze.
+
+To turn an address into a line of code, use the `.elf` file from the **same build**: `xtensa-esp32s3-elf-addr2line -pfiaC -e puffs.elf 0x42001234`.
+
+### Privacy in the logs
+
+The logs stay on the card and on your Mac, and no code here sends them anywhere else. A coding agent you ask to read them does see what's in them. The only pieces in this repository are a few test extracts in `docs/perf/`.
+
+* **The rule:** Ids, counts, times, sizes and yes/no. Never what was said, a message, a mail subject or a person's name.
+* **The exceptions in `battery.log`:** A `drawing "..."` line holds the subject of the drawing, as asked, which is how the same drawing made twice is spotted. Face lines hold the face's file name, which may be a person's.
+* **`events.log` holds your Wi-Fi network's name and the puck's local address.** Remove both before pasting any of it into an issue.
+* **`puffs-bridge.log` is the most private one.** It can hold camera names and what an alert said. Treat it like the clips themselves.
+* **The harness's results** hold sentences written in the code, plus times, counts and the file names of faces. The log lines it keeps around a problem (`evidence/`) and its screenshots (`shots/`) can show real content, so they stay on the Mac.
+* **Before sharing a log:** read it. "The rule says it's clean" isn't enough.
+
+### The checks, layer by layer
+
+| Layer | Runs on | Catches | When |
+|---|---|---|---|
+| Host tests, `tests/host/` | The Mac. The C logic files are compiled and called from Python; other tests check the source for a pattern that must stay | Decisions, limits, parsing, and mistakes made before | Every install |
+| Bridge tests, `companion/tests/` | The Mac | Mail, cameras, Sonos, voice notes, calls, the sandbox | Every install |
+| Device tests, `tests/device/` | A real puck with a debug build | Listening, chat and gestures, plus random "chaos" runs with a seed that can be replayed | By hand, with a debug build |
+| Screen pass, `screen_pass.c` | The puck in normal use | Screens that don't open, slow animations, memory lows | When started from the Mac |
+| Bug-finding harness | The Mac, reading the log | Known bugs coming back in real use | Daily |
+
+**The gate: `tools/preflash.sh`.** Each step stops the install if it fails:
+
+1. The build is there and comes from this exact commit (`check_image_fresh.py`).
+2. It has the settings it should (`check_build_config.py`).
+3. A fresh build folder gives the same settings, so none exist only on one Mac (`check_regen.py`).
+4. The downloaded components are the pinned ones (`check_fw_lock.py`).
+5. The host and bridge tests pass (`preflash_tests.sh`, up to six at a time). A pass is stamped with the commit's tree, and reused only for that same, clean tree.
+6. The real-use speed report is printed. This one informs and never blocks.
+
+**Why so many files end in `_logic.c`:** The decision is kept apart from the hardware, so it can be tested on the Mac in milliseconds. New firmware behaviour should follow the same split: a pure `thing_logic.c` that is given the time and the state, and a thin `thing.c` that does what it says.
+
+**The screen pass.** `python3 tools/screen_pass.py arm --rounds 2` asks for it, and `python3 tools/screen_pass.py summary --since 09:30` reads the results. The puck starts it only on the charger, after 2 minutes untouched, outside quiet hours (9:30 PM to 7 AM), and within 10 minutes of being asked. It makes no sound and answers nothing. A touch, button or call ends it for good: it never starts again by itself.
+
+### The bug-finding harness
+
+It looks for every bug that has bitten the puck before, and says what it saw.
+
+| File | Job |
+|---|---|
+| `bugs.json` | The list: each bug in plain words, what it felt like, when it happened, and which checks, tests and screen-pass steps would catch it |
+| `logwatch.py` | Reads `battery.log`; one function per kind of trouble |
+| `tellpuffs.py`, `voicenotes.py` | Follow one action from start to finish, across the puck and the Mac |
+| `unit_tests.py` | Runs every test file against copies of the exact commits on the puck and the Mac |
+| `puffs_run.py` | Decides if the puck may be used, starts the screen pass, and looks for proof of each step |
+| `trends.py` | Compares versions, with real use and the screen pass kept apart |
+| `issues.py` | The issue log: one entry per bug, from found to closed |
+| `watch.py` | [Stutters and low memory](#stutter-and-low-memory-triggers) |
+| `test_harness.py` | The harness's own tests: bad days that must be found |
+
+```bash
+python3 -B tools/harness/harness.py look --mac <commit>     # read the log, run the tests, write the results
+python3 -B tools/harness/harness.py puffs --rounds 2        # the silent run on the puck
+python3 -B tools/harness/harness.py issues                  # what's new and needs someone
+python3 -B tools/harness/harness.py sent <id> --note "..."  # someone has it
+python3 -B tools/harness/harness.py report --mac <commit>   # put the results together again, run nothing
+```
+
+`<commit>` is the version the Mac bridge runs. The puck's own version is read from its log.
+
+**What each result means:**
+
+| State | When | What it doesn't mean |
+|---|---|---|
+| `problem` | It went wrong on the version that's on the puck now, or one of its tests fails, or its issue is still open | |
+| `quiet` | It went wrong on an earlier version, came up on this one, and gave no trouble | Not proof that it's fixed |
+| `fine` | It came up on this version, and never went wrong in the log | Only as far back as the log goes |
+| `untested` | It hasn't come up on this version | **Never counted as fine, even when its tests pass** |
+
+**How an issue lives:**
+
+```
+ found ──> new ──> sent ─────> closed      sent:    someone is looking
+            ▲  └─> waiting ──> closed      waiting: known, the fix comes later
+            │
+            └── a new kind of trouble, or it came back after closing
+```
+
+* One issue per bug, however often it happens. The numbers are removed before comparing, so "for 30 min" and "for 74 min" are the same trouble.
+* It goes back to `new` only when a kind of trouble appears that wasn't seen before, or when it returns after being closed. A bug marked `every` in `bugs.json` is sent each time.
+* **A new version doesn't close anything.** It takes two runs in which the bug came up and behaved, on a newer version that has been on for 6 hours or more.
+
+**The limits it uses today** (all in `logwatch.py`, unless noted):
+
+| Check | A problem when |
+|---|---|
+| Fast memory | The lowest is under 10 KB |
+| Memory in pieces | No piece of 421 KB for 5 minutes or more |
+| Memory leak | More than 3 KB an hour lost while resting, over 2 hours or more, and 8 KB in all |
+| Stacks | A task has under 700 bytes left |
+| Card | One read takes a second or more, or 50 recordings are waiting |
+| Face after a camera clip | Away for more than 5 seconds while home is in view |
+| Camera clip | Under 3 fps |
+| Call | Never connects, or takes over 3.5 seconds; any lost sound; 5 or more gaps |
+| Wi-Fi | -80 dBm or worse for 10 minutes |
+| Battery | More than 3% an hour at rest, over 3 hours or more |
+| Buzz | Cut short, faulty, or more than 40 ms over its planned length |
+| Screens | The median of 3 or more timings is under its floor: 25 fps for the app drawer, Alerts and Settings, 20 for Gallery and the camera player opening, 18 for Messages |
+| Faces | Under 90% of the speed the face was made for, over 3 loops or more |
+| The log itself | Lines dropped, or a silence of over 75 seconds within one start |
+| Trends (`trends.py`) | A screen 15% slower than the last five versions, or clearly less memory. The first day is a note, a second day is a bug |
+
+**The silent run.** `puffs_run.py` is stricter than the firmware. It won't start:
+
+* between 9:10 PM and 7 AM
+* when the puck is off its charger, or hasn't been heard from in 5 minutes
+* within 10 minutes of a start, or of a face upload
+* when anyone used the puck in the last 3 minutes, or Music is open
+* when something else holds the lock file (an install takes it too)
+
+Afterwards it looks for **proof**: a line that only the real screen writes. The command having been sent isn't proof. A Gallery test once looked fine while opening nothing. A step with no proof gets a screenshot, unless someone has picked the puck up since.
+
+### Stutter and low-memory triggers
+
+**(New on 29 December 2026, so the limits may still move.)** `watch.py` runs every hour from 7:12 AM to 9:12 PM. It reads only the log, so it can't cause a stutter itself. These open an investigation without anyone asking:
+
+| Trigger | Opens when | Left out on purpose |
+|---|---|---|
+| Stutter | One picture of a movement took 150 ms or more, or the whole movement ran at 7 fps or less because of drawing | The wait before the first picture, a finger that barely moved, camera clips and moving drawings |
+| Broken sound | Any gap in the listening chime, the chime taking over 10% longer to play than it should (something cut in between its pieces), or 10 or more gaps in the voice | |
+| Fast memory | Under 20 KB free, or no piece of 12 KB | |
+| Slow memory | A request of 100 KB or more was refused and still doesn't fit after memory is freed, or no piece of 200 KB is left, or Alerts had no room for its picture and was drawn live | A screenshot's large request to fast memory, which falls back to strips |
+
+* **Why the slowest picture and not the average:** A movement that averaged over 17 fps once hid a stop of half a second. The average looked passable, but the freeze was plain to see.
+* **One cause, one investigation:** Things within 90 seconds of each other are one moment. A cause that's already open is counted, not opened again.
+* **Our own tests don't count:** Lines from a screen pass, a practice call or a screenshot are skipped.
+* **Closing:** `watch.py fixed "<cause>" --build <commit> --note "..."`. It opens again if it happens after that.
+* **Not fixed, cause unknown:** `watch.py again "<cause>" --note "..."`. The next time it happens is investigated again, not only counted. Don't mark a cause fixed because it went quiet.
+* **What it can't see yet:** a stop *between* two pictures. It only sees a picture that was slow to draw.
+
+These limits are tighter than the daily check's on purpose. The daily check asks "is this broken?", and this one asks "is this about to be?"
+
+### Measuring speed
+
+* **Speed is reported in fps**, and only while something moves. Waiting for data to load is logged separately and never mixed in.
+* **`ui_meas_begin("name")` and `ui_meas_end("name")`** around an animation are enough to get a line. Anything under 60 ms is ignored, and only one measurement runs at a time.
+
+```
+gallery grow: 32.0 fps, 210 kpx/fr (16 frames in 500 ms, max 41 ms, first 30 ms; render 430 ms: draw 330, flush wait 100)
+```
+
+| Part | What it tells you |
+|---|---|
+| `max` | The slowest picture. This is the stutter people feel |
+| `first` | The wait before anything moved. A loading problem, not a drawing one |
+| `kpx/fr` | Thousands of pixels redrawn per picture. High means too much of the screen is redrawn |
+| `draw` | Time spent drawing. High: draw less, or keep the result |
+| `flush wait` | Time waiting for the link to the screen. High: send fewer pixels. Faster drawing won't help |
+| Low fps with little `render` | Nothing was drawing. The finger was still, or something held the display lock |
+
+`python3 tools/fps_report.py` gives each screen's median and worst tenth, per version. It flags a change of 9% or more when both versions have 3 timings, and five Faces and Gallery movements have a fixed reference they may not fall below.
+
+**Comparing fairly:**
+
+* Compare the same movement only. Opening and closing the app drawer redraw very different amounts, and mixing them once looked like a slowdown that was mostly not there.
+* Keep real use and scripted runs apart.
+* When what's measured changes, give the line a new name. Otherwise the old and new numbers get compared.
+* Two or three runs are enough for a direction. Ship a clear gain, and measure the next thing.
+
+### How we approach a problem
+
+**1. Find out what happened, from the log.** Go to the minute it happened. Read the lines before it, not only the bad one. Check which version was on: the last `boot ... build` line above it. Then look for what happened at the same moment: a call, a drawing being saved, weak Wi-Fi, low memory.
+
+**2. Say what's known and what's a guess.** "Most likely the power button" is a fine finding when it's labelled. A guess written as a fact costs the next person hours.
+
+**3. Suspect the check too.** Several "bugs" turned out to be the harness misreading a line. Read the raw lines before reporting anything.
+
+**4. Pick the fix by walking down this ladder, and stop at the first step that works:**
+
+1. **Remove.** Why does this work exist at all? Can the cause be deleted?
+2. **Do it once.** Can it happen at build time, at start-up, or when the thing is created?
+3. **Do less.** Only what changed, only what's visible.
+4. **Remember.** Keep the result.
+5. **Only then make the same work faster.**
+
+Say which step you stopped at, and why the ones above it don't work. If you can't write that line, the plan isn't ready.
+
+**5. Look for the same cause elsewhere.** A mistake on one screen is usually on its neighbours too.
+
+**6. Fix only what was reported.** Leave working behaviour alone, and name the price of every gain: a faster screen that takes 10 KB of fast memory isn't free.
+
+**7. Prove it on the puck.** Tests passing isn't the same as working. Look for a line that only the new version can write, take a screenshot for anything visual, and then let the harness close the issue after real use.
+
+**A worked example.** The puck restarted over and over before reaching Wi-Fi:
+
+* **It looked like** the update installed just before it. It wasn't: the version before it, put back automatically, restarted too.
+* **The start-up log said** the main loop was stuck waiting for the card. It was counting saved recordings while the face was being read from the same card.
+* **The likely reason** was thousands of old recordings that nothing had collected. Why it began that day was never proven, and the notes say so.
+* **The fix was steps 1 and 3, remove and do less:** the main loop doesn't touch the card for this any more, and the count stops at 500.
+* **What stayed behind:** simpler faces after a freeze, a `card:` line every minute, a warning on the Mac when recordings pile up, and tests.
+
+### Recipes
+
+**Add a log line**
+
+* Use `use_log("area: what happened, %d ms", ms)`. Start with the area's existing first word, and keep it under 160 characters.
+* Write one line when a thing ends, not one per frame or per step.
+* Log the failures and the cancelled ones too. A feature that only logs success looks perfect.
+* Something that should never happen gets `area: fault: ...` through `fail_due()`, so it can't flood the log.
+* If the Mac does half the work, both sides log the same id.
+
+**Fix a bug**
+
+* Write a test that fails first, named after what went wrong: `tests/host/test_<bug>.py`, or `companion/tests/test_<bug>.py`.
+* Both kinds are found by name, so there is no list to add yours to. They run before every install: a test must never touch the running bridge, the network, mail, speakers or the puck.
+* If nothing in the log would have shown the bug, add the line that would.
+* Add it to `bugs.json` with a check in `logwatch.py`, and a sample of the bad line in `test_harness.py`.
+* Run `tools/preflash.sh`.
+
+**Add a feature**
+
+* Before the first install: a short test plan, tests for the odd cases, one log line per use (including failed and cancelled), a visible success or failure on the puck, and its checks in the harness.
+
+**Review a change**, and ask:
+
+* Would the log show it if this broke in someone's hand?
+* Does anything wait for the card, the network or the display lock on the main loop?
+* What does it take from fast memory, and does it give it back?
+* Does it change the words of a log line that something reads?
+* Which step of the ladder is this, and was a higher one possible?
+
+### Known gaps
+
+* **A thing that never happened leaves no line.** A camera alert that never arrived, or a swipe that did nothing, can't be found in the log. Only tests and the screen pass cover those.
+* **Tearing, and true colours, can't be seen in a screenshot.** The picture is taken before it reaches the glass. `tear_pass.sh` estimates the risk of tearing; a photo settles it.
+* **A power loss takes the last lines with it:** about 2 minutes' worth with Wi-Fi up, up to 5 without.
+* **The screen pass and the tear test leave Music out**, because a stray touch there would reach real speakers.
+* **The harness checks that a camera note was kept, not that it's right.** It never reads the note.
 
 ## The Mac app
 

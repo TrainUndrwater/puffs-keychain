@@ -89,8 +89,8 @@ static void window_update(void) {
         s_tdsc[i] = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = 155, .h = 155, .stride = 310 }, .data_size = GALLERY_THUMB_BYTES, .data = (void *)s_thumb[i] };
         lv_image_set_src(s_tile[i], &s_tdsc[i]); } }
 static void drop_thumb(int i) { if (!s_thumb[i]) return; if (s_tile[i]) lv_image_set_src(s_tile[i], NULL); lv_image_cache_drop(&s_tdsc[i]); free(s_thumb[i]); s_thumb[i] = NULL; }
-static void slide_stop(void); static void out_final(const char *why); static bool tile_pushed(lv_obj_t *t, int how); static const press_kind_t TILE_PUSH, VIEW_PUSH; static void tile_cb(lv_event_t *e); static void tile_dip(lv_obj_t *t, bool on);
-static int DIPS, OPENED; static void dip_draw(lv_event_t *e) { if (lv_event_get_code(e) == LV_EVENT_DRAW_MAIN) DIPS++; } static bool s_hold_full; static int64_t s_open_us; static void view_show(int i) { OPENED++; } static void grow_from(lv_obj_t *t) {} static int tile_at(const lv_obj_t *t);
+static void slide_stop(void); static void out_final(const char *why); static bool tile_pushed(lv_obj_t *t, int how); static const press_kind_t TILE_PUSH, VIEW_PUSH; static void tile_cb(lv_event_t *e);
+static int OPENED; static bool s_hold_full; static int64_t s_open_us; static void view_show(int i) { OPENED++; } static void grow_from(lv_obj_t *t) {} static int tile_at(const lv_obj_t *t);
 @TILE@
 static bool gallery_name(uint32_t id, char *out, size_t n, bool *anim); static void give_end(void); static void give_ready(lv_obj_t *t, bool on); static void gives(lv_obj_t *t, float size); static const char *push_no(void);
 @CODE@
@@ -124,11 +124,11 @@ int main(void)
     mkdir("gallery", 0755); for (uint32_t i = 1; i <= 20; i++) put_files(i);
     build_index(); make_tiles(); go(50); same(20, 0); assert(s_next_id == 21);
 
-    /* a tap on a tile, by a finger: it dips, comes back and opens (30 Dec 6:09 PM: coming back never ended, inside the tile's own event) */
-    alarm(20); { lv_area_t a; lv_obj_get_coords(s_tile[4], &a); for (int k = 1; k <= 3; k++) { tap((a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2); assert(OPENED == k && DIPS >= k); int d0 = DIPS; lv_obj_invalidate(s_tile[4]); go(30); assert(DIPS == d0); } } alarm(0); CLICKS = 0;
+    /* a tap on a tile, by a finger: it opens, and the tile looks the same all along: only a push moves it */
+    alarm(20); { lv_area_t a; lv_obj_get_coords(s_tile[4], &a); shot("still"); static uint16_t was[466 * 466]; memcpy(was, glass, sizeof was); for (int k = 1; k <= 3; k++) { F = (lv_point_t){ (a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2 }; down = true; go(200); shot("held"); assert(!memcmp(was, glass, sizeof was)); down = false; go(60); assert(OPENED == k); } } alarm(0); CLICKS = 0;
     /* the tile gives, and goes back; then all the way and on to the card, its picture ready */
-    give_ready(s_tile[4], true); assert(s_give_card && !s_shade_n && give_side() == GALLERY_DIP); gives(s_tile[4], 0.97f); go(20); shot("sign"); assert(!s_shade && give_side() == 139); gives(s_tile[4], 0.905f); assert(s_give_card && s_shade_n == 1); go(20); shot("give-half"); gives(s_tile[4], 0.85f); assert(s_shade_n == 2); go(20); shot("give"); gives(s_tile[4], 1); assert(!s_shade_n); give_ready(s_tile[4], false); assert(!s_give_card && !s_shade && !s_give_t); go(20); same(20, 0); shot("give-back");
-    give_ready(s_tile[4], true); gives(s_tile[4], 0.8775f); go(20); uint16_t *ready = s_give_card; tile_pushed(s_tile[4], PRESS_PUSH); assert(s_m.card == ready && s_m.side == 125 && !s_shade); shot("pop0"); go(40); shot("pop1"); go(40); shot("pop2"); go(60); shot("pop3"); assert(lv_obj_get_width(s_card) > GALLERY_CARD + 4); go(1000); assert(lv_obj_get_width(s_card) == GALLERY_CARD && !s_moving); gallery_menu_back(); go(60); shot("back1"); go(400); assert(!gallery_menu_up() && lv_obj_get_style_opa(s_tile[4], 0) == LV_OPA_COVER); same(20, 0);
+    static uint16_t was_rest[466 * 466]; shot("still"); memcpy(was_rest, glass, sizeof glass); give_ready(s_tile[4], true); assert(s_give_card && !s_shade_n && give_side() == GALLERY_TILE); shot("rest"); assert(!memcmp(was_rest, glass, sizeof glass)); gives(s_tile[4], 0.97f); go(20); shot("sign"); assert(!s_shade && give_side() == 150); gives(s_tile[4], 0.905f); assert(s_give_card && s_shade_n == 1); go(20); shot("give-half"); gives(s_tile[4], 0.85f); assert(s_shade_n == 2); go(20); shot("give"); gives(s_tile[4], 1); assert(!s_shade_n); give_ready(s_tile[4], false); assert(!s_give_card && !s_shade && !s_give_t); go(20); same(20, 0); shot("give-back");
+    give_ready(s_tile[4], true); gives(s_tile[4], 0.8775f); go(20); uint16_t *ready = s_give_card; tile_pushed(s_tile[4], PRESS_PUSH); assert(s_m.card == ready && s_m.side == 136 && !s_shade); shot("pop0"); go(40); shot("pop1"); go(40); shot("pop2"); go(60); shot("pop3"); assert(lv_obj_get_width(s_card) > GALLERY_CARD + 4); go(1000); assert(lv_obj_get_width(s_card) == GALLERY_CARD && !s_moving); gallery_menu_back(); go(60); shot("back1"); go(400); assert(!gallery_menu_up() && lv_obj_get_style_opa(s_tile[4], 0) == LV_OPA_COVER); same(20, 0);
     give_ready(s_tile[3], true); gives(s_tile[3], 0.88f); make_tiles(); go(30); assert(!s_give_t && !s_shade); same(20, 0);         /* the grid made again under it */
     push(4); assert(gallery_menu_up() && s_menu_id == 16 && lv_obj_has_flag(s_title, LV_OBJ_FLAG_HIDDEN)); assert(card_next()); go(20); down = false; go(700); assert(gallery_menu_up() && s_n == 20); shot("menu-grid");   /* the push, its lift: nothing */
     tap(60, 420); go(300); assert(!gallery_menu_up() && s_n == 20 && files(16) == 4 && !lv_obj_has_flag(s_title, LV_OBJ_FLAG_HIDDEN)); same(20, 0);          /* tapped elsewhere */
@@ -174,13 +174,13 @@ class Delete(unittest.TestCase):
                           cut("// ---------------------------------------------------------------- push to delete", "\n// ---------------------------------------------------------------- the worker")])
         a, inc = H.lib()
         with tempfile.TemporaryDirectory() as t:
-            Path(t, "t.c").write_text(PROG.replace("@MENU@", menu).replace("@CODE@", code).replace("@TILE@", H.func(G, "static void tile_dip(lv_obj_t *t, bool on)") + H.func(G, "static void tile_cb(lv_event_t *e)")))
+            Path(t, "t.c").write_text(PROG.replace("@MENU@", menu).replace("@CODE@", code).replace("@TILE@", H.func(G, "static void tile_cb(lv_event_t *e)")))
             subprocess.run(["cc", "-w", "-g", "-fsanitize=address", *inc, f"-I{H.FW}", "t.c", *(str(H.FW / f) for f in ("gallery_logic.c", "camplay_logic.c", "home_drawing_logic.c",
                             "ui_motion_curve.c", "gesture_physics.c", "inter_semibold_26.c", "inter_semibold_22.c") if (H.FW / f).exists()), str(a), "-lm", "-o", "t"], cwd=t, check=True)
             r = subprocess.run(["./t"], cwd=t, capture_output=True, text=True, timeout=120)
         self.assertEqual((r.returncode, r.stdout.splitlines()[-1:]), (0, ["ok"]), r.stdout[-1500:] + r.stderr[-2500:])
 
-    def test_no_loop_till_no_event_is_left(self):   # inside an object's own event they're only marked: it never ends (30 Dec 6:09 PM)
+    def test_no_loop_till_no_event_is_left(self):   # inside an object's own event they're only marked: it never ends (30 Dec)
         for f in H.FW.glob("*.c"):
             self.assertNotRegex(f.read_text(), r"while *\([^;{]*remove_event", f.name)
 

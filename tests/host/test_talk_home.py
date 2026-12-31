@@ -192,7 +192,7 @@ class Presence(unittest.TestCase):
         self.assertIn("tw_group_words(", func(n, "static void you_pace_step(void)"))
         self.assertIn("you_pace_step();", func(n, "void nav_tick(void)"))
         self.assertIn("you_pace_flush();", func(n, "static void live_solid(void)"))
-        self.assertIn("you_pace_flush();", func(n, "void nav_chat_sending(bool on)"))
+        self.assertIn("you_pace_flush();", func(n, "void nav_chat_stopped(void)"))
         self.assertIn("EXT_RAM_BSS_ATTR char s_tw_target[640]", n)   # PSRAM, not internal RAM
 
     def test_puffs_content_opens_a_waiting_turn(self):

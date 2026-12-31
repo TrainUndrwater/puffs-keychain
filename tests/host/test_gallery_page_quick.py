@@ -11,7 +11,7 @@ from pathlib import Path
 import lvgl_host as H
 
 G = (H.FW / "gallery.c").read_text()
-FNS = ["static lv_image_dsc_t px_dsc(", "static int32_t px_scale(", "static void nb_drop(int k)", "static void view_close(void)",
+FNS = ["static bool settling(void)", "static lv_image_dsc_t px_dsc(", "static int32_t px_scale(", "static void nb_drop(int k)", "static void view_close(void)",
        "static void page_put(", "static void thumb_quick_cb(", "static void thumb_quick(", "static lv_obj_t *side_make(", "static void page_begin(", "static void page_apply(", "static void page_settled(",
        "static void page_release(", "static void view_event_cb("]
 

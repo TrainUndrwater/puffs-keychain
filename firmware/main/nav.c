@@ -6984,7 +6984,7 @@ static bool show_do(const char *what)
     bsp_display_unlock();
     return ok;
 }
-// Every remote command leaves the display lock as it found it (29 Dec 2:14 PM: a made-up status text kept it, the screen
+// Every remote command leaves the display lock as it found it (29 Dec: a made-up status text kept it, the screen
 // hung for 20 s and Puffs restarted). One that forgets is put right here, and named in the log.
 bool nav_show(const char *what)
 {
@@ -7460,24 +7460,11 @@ static void nav_chat_live_line_locked(const char *text)
     follow();
 }
 
-// "Sending..." after Stop: gone as soon as the answer comes or the call ends. ASCII dots: CHAT_FONT_TIME
-// (inter_semibold_20) has no "…" (it showed as an empty box)
-static lv_obj_t *s_sending_row;
-static void sending_gone_cb(lv_event_t *e) { if (lv_event_get_target(e) == s_sending_row) s_sending_row = NULL; }
-void nav_chat_sending(bool on)
+// Stop, an answer still to come: your words all show at once. No line says so (30 Dec: a "Sending..." after every talk)
+void nav_chat_stopped(void)
 {
     bsp_display_lock(-1);
-    if (on) you_pace_flush();   // Stop: your words all show at once
-    if (on && !s_sending_row && s_chat_list) {
-        nav_chat_live_line_locked("Sending...");
-        s_sending_row = lv_obj_get_child(s_chat_list, -1);
-        if (s_sending_row) lv_obj_add_event_cb(s_sending_row, sending_gone_cb, LV_EVENT_DELETE, NULL);
-    } else if (!on && s_sending_row) {
-        lv_obj_t *r = s_sending_row;
-        s_sending_row = NULL;
-        lv_obj_delete(r);
-        regroup();
-    }
+    you_pace_flush();
     bsp_display_unlock();
 }
 
@@ -8991,7 +8978,7 @@ static void music_open_panel(void)   // display lock held
 void nav_open_music_locked(void) { music_open_panel(); }   // home's Sonos button (display lock held)
 static void open_music_cb(void *done) { music_open_panel(); xSemaphoreGive((SemaphoreHandle_t)done); }
 // From the main loop (Now playing is home while it plays) the screen's own task builds it, and the loop waits: built on the loop's
-// stack it left 1,000 bytes (30 Dec 8:03). Not taken in a second (it can't be drawing then): here, as before
+// stack it left 1,000 bytes (30 Dec). Not taken in a second (it can't be drawing then): here, as before
 void nav_open_music(void)
 {
     static StaticSemaphore_t mem;

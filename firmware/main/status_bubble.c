@@ -66,24 +66,25 @@ static int glyph_w(lv_obj_t *l)
     lv_text_get_size(&z, lv_label_get_text(l), lv_obj_get_style_text_font(l, 0), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
     return z.x;
 }
-static lv_obj_t *line(lv_obj_t *par, int up, int gap)
+#define LINE_Y(at) ((at) - SB_LINE / 2 - 1 - EDGE_W)   // its top, from its middle
+static lv_obj_t *line(lv_obj_t *par, int mid, int gap)
 {
     lv_obj_t *r = bare(par);
     lv_obj_set_size(r, LV_SIZE_CONTENT, SB_LINE);
     lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(r, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(r, gap, 0);
-    lv_obj_align(r, LV_ALIGN_BOTTOM_MID, -2, EDGE_W + SB_LINE / 2 - up);   // (-2: less room at its left than at its right)
+    lv_obj_align(r, LV_ALIGN_TOP_MID, -2, LINE_Y(mid));   // (-2: less room at its left than at its right)
     return r;
 }
 static void size_put(sb_music_t *b, int w, int h)
 {
     const int v = sb_grown(h);
     lv_obj_set_size(b->box, w, h);
-    lv_obj_set_pos(b->box, SB_C - w / 2, SB_BOTTOM - h);
+    lv_obj_set_pos(b->box, SB_C - w / 2, SB_TOP);
     lv_obj_set_style_radius(b->box, sb_mid(SB_ALONE.round, SB_SAID.round, v), 0);
-    lv_obj_align(b->rooms, LV_ALIGN_BOTTOM_MID, -2, EDGE_W + SB_LINE / 2 - sb_mid(SB_ALONE_UP, SB_ROOMS_UP, v));
-    lv_obj_set_style_opa(b->say, v < 400 ? 0 : (v - 400) * 255 / 600, 0);   // its words come with the room for them
+    lv_obj_align(b->rooms, LV_ALIGN_TOP_MID, -2, LINE_Y(sb_mid(SB_ALONE_AT, SB_ROOMS_AT, v)));
+    lv_obj_set_style_opa(b->say, v < 400 ? 0 : (v - 400) * 255 / 600, 0);   // its words come as the speakers leave their row
 }
 static void grow_apply(void *o, int32_t v)
 {
@@ -105,6 +106,7 @@ static void size_to(sb_music_t *b, bool grow)   // as big as what it says
     int w = glyph_w(b->rooms_icon) + glyph_w(b->rooms_l) + glyph_w(lv_obj_get_child(b->rooms, -1)) + 2 * SB_ROOM_GAP + (x ? glyph_w(b->rooms_x) + 1 : 0);
     if (b->what) w = LV_MAX(w, SB_ICON + SB_GAP + glyph_w(b->say_l));
     w += s->left + s->right;
+    if (b->what && b->h1 == s->h && b->w1 > w) w = b->w1;   // other words in it: no smaller till it closes
     if (w == b->w1 && s->h == b->h1) return;
     const bool going = gp_spring_running(b);
     b->w0 = lv_obj_get_style_width(b->box, 0);
@@ -124,7 +126,7 @@ bool sb_music_has(const sb_music_t *b, int x, int y)
     if (!b->box) return false;
     lv_area_t a;
     lv_obj_get_coords(b->box, &a);
-    return sb_inside(lv_area_get_width(&a), lv_area_get_height(&a), lv_obj_get_style_radius(b->box, 0), x - a.x1, y - a.y1);
+    return sb_takes(lv_area_get_width(&a), lv_area_get_height(&a), lv_obj_get_style_radius(b->box, 0), x - a.x1, y - a.y1);
 }
 static void gone_cb(lv_event_t *e)
 {
@@ -143,12 +145,13 @@ void sb_music_build(sb_music_t *b, lv_obj_t *page)
     lv_obj_set_style_border_opa(b->box, EDGE, 0);
     lv_obj_set_style_border_width(b->box, EDGE_W, 0);
     lv_obj_add_flag(b->box, LV_OBJ_FLAG_ADV_HITTEST);
+    lv_obj_set_ext_click_area(b->box, SB_SAID.h - SB_ALONE.h);   // (hit_cb says which of it)
     lv_obj_add_event_cb(b->box, hit_cb, LV_EVENT_HIT_TEST, b);
     lv_obj_add_event_cb(b->box, gone_cb, LV_EVENT_DELETE, b);
-    b->say = line(b->box, SB_SAY_UP, SB_GAP);
+    b->say = line(b->box, SB_SAY_AT, SB_GAP);
     b->say_l = text(b->say, &inter_semibold_17, "");
     show(b->say, false);
-    b->rooms = line(b->box, SB_ALONE_UP, SB_ROOM_GAP);
+    b->rooms = line(b->box, SB_ALONE_AT, SB_ROOM_GAP);
     b->rooms_icon = text(b->rooms, &lv_font_montserrat_20, LV_SYMBOL_VOLUME_MAX);
     b->rooms_x = text(b->rooms, &lv_font_montserrat_14, LV_SYMBOL_CLOSE);   // at 0: the speaker crossed out
     lv_obj_set_style_margin_left(b->rooms_x, 1 - SB_ROOM_GAP, 0);

@@ -34,7 +34,7 @@ class Compiled(unittest.TestCase):
         c = cls.c = ctypes.CDLL(str(so))
         c.live_stop_sends.restype = c.live_send_done.restype = c.owner_guard_logic.restype = ctypes.c_bool
         c.live_stop_fresh.restype = ctypes.c_bool
-        c.live_stop_fresh.argtypes = [ctypes.c_longlong, ctypes.c_longlong, ctypes.c_int]
+        c.live_stop_fresh.argtypes = [ctypes.c_int, ctypes.c_longlong, ctypes.c_longlong, ctypes.c_int]
         c.live_stop_sends.argtypes = [ctypes.c_bool, ctypes.c_bool, ctypes.c_bool, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint]
         c.live_send_done.argtypes = [ctypes.c_longlong, ctypes.c_uint, ctypes.c_uint, ctypes.c_bool, ctypes.c_longlong, ctypes.c_bool]
         c.owner_guard_logic.argtypes = [ctypes.c_int64] * 3
@@ -53,14 +53,20 @@ class Compiled(unittest.TestCase):
     def sends(self, speaking=False, sending=False, utt=0, yt=0, pt=0, fresh=True):
         return self.c.live_stop_sends(speaking, sending, fresh, utt, yt, pt)
 
-    def test_noises_nobody_will_answer_keep_no_line_open(self):   # 30 Dec 8:41 AM: 6 heard, 2 said, 2 answered: 11 s for nothing
-        fresh = self.c.live_stop_fresh
+    def test_noises_nobody_will_answer_keep_no_line_open(self):   # 30 Dec: 6 heard, 2 said, 2 answered: 11 s for nothing
+        fresh = lambda *a: self.c.live_stop_fresh(900, *a)
         self.assertFalse(self.sends(utt=6, yt=2, pt=2, fresh=fresh(6000, 7000, 0)))    # the last sound 6 s ago
         self.assertFalse(self.sends(utt=6, yt=2, pt=2, fresh=fresh(3000, 1000, 0)))    # before Puffs' last words
         self.assertTrue(self.sends(utt=6, yt=2, pt=2, fresh=fresh(1000, 7000, 0)))     # said just now: its answer is awaited
         self.assertTrue(self.sends(utt=6, yt=2, pt=2, fresh=fresh(9000, 7000, 400)))   # kept and not sent yet
         self.assertTrue(self.sends(utt=1, fresh=fresh(1500, -1, 0)))                   # the first thing said
         self.assertTrue(self.sends(utt=6, yt=3, pt=2, fresh=False))                    # words that came back, unanswered: always
+
+    def test_a_noise_just_before_stop_is_no_question(self):   # 30 Dec: 3 and 6 heard, 1 said, 1 answered: 10 s more each
+        fresh = self.c.live_stop_fresh
+        self.assertFalse(self.sends(utt=3, yt=1, pt=1, fresh=fresh(120, 300, 9000, 0)))
+        self.assertTrue(self.sends(utt=3, yt=1, pt=1, fresh=fresh(400, 300, 9000, 0)))
+        self.assertTrue(self.sends(utt=3, yt=1, pt=1, fresh=fresh(0, 300, 9000, 200)))      # kept and not sent yet: always
 
     def test_stop_sends_your_unanswered_words(self):
         self.assertTrue(self.sends(utt=1))                 # before the line is up: you spoke, nothing came back yet
@@ -261,13 +267,9 @@ class ScreenPassStaysCancelled(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
-    def test_sending_goes_when_the_answer_comes_or_the_call_ends(self):
-        c = read("live_chat.c")
-        self.assertIn("s_spoke_at = now_ms();\n            nav_chat_sending(false);", c)   # its first words (never heard: StopOnce)
-        self.assertIn("if (s_sending) nav_chat_sending(false);", c)
-        n = read("nav.c")
-        self.assertIn('nav_chat_live_line_locked("Sending...");', n)
-        self.assertIn("lv_obj_add_event_cb(s_sending_row, sending_gone_cb, LV_EVENT_DELETE, NULL);", n)
+    def test_no_line_says_sending(self):   # (30 Dec)
+        for f in FW.glob("*.c"):
+            self.assertNotIn('line_locked("Sending', f.read_text(), f.name)
 
     def test_every_buzz_stops_on_time(self):
         h = read("haptic.c")
@@ -292,7 +294,7 @@ class Wiring(unittest.TestCase):
         c = read("live_chat.c")
         self.assertIn('else live_chat_stop("a second press");', c)
         self.assertIn("live_finish()", c)
-        self.assertIn("nav_chat_sending(true);", c)
+        self.assertIn("nav_chat_stopped();", c)
         self.assertNotIn("…", c[c.index("bool live_chat_stop("):c.index("void live_chat_again(void)")])
 
     def test_the_mic_goes_quiet_but_what_was_kept_still_goes(self):

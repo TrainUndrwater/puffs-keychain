@@ -30,6 +30,7 @@
 #include "ui_drag.h"
 #include "ui_meas.h"   // the tear meter's lines (27 Dec)
 #include "ui_pager.h"
+#include "ui_grow.h"
 #include "ui_carousel.h"
 #include "sprites.h"
 #include "arena.h"   // arena_lend: the face's frame blocks lent while an app covers home (logged)
@@ -774,6 +775,7 @@ static void view_close(void)
     give_end();              // (it draws on the image that goes)
     anim_stop();
     lv_anim_delete(s_pill, NULL);
+    gp_spring_stop(s_vimg);
     s_growing = false;   // (a grow going goes with the image)
     s_shrinking = s_call_held = false;
     s_dragging = false;
@@ -876,26 +878,26 @@ void gallery_tick(void)
 }
 // Swipe down to put it back (22 Dec 8:47 PM: "swiping down on an expanded gallery image is super janky"): the picture
 // follows the finger 1:1 (moved, never scaled while it follows; the background holds still), then on letting go it
-// eases back into its tile, or springs back full screen if it hadn't gone far. Frames counted: "gallery: drag".
+// springs into its tile (the shared one), or springs back full screen if it hadn't gone far. Frames counted: "gallery: drag".
 #define DRAG_START_PX 10
 #define DRAG_CLOSE_PX 90
-#define DRAG_SETTLE_MS 280
-static void shrink_exec(void *o, int32_t v)   // v 0..256: from where the finger left it (full size) into its tile
+static void shrink_exec(void *o, int32_t v)   // v 0..1000: from where the finger left it (full size) into its tile
 {
     lv_obj_t *im = o;
-    float k = ui_motion_ease(v / 256.0f);
+    float k = v / 1000.0f;
     int32_t to = 256 * 466 / GALLERY_TILE;
     lv_image_set_scale(im, (uint32_t)(to + (256 - to) * k));
     lv_obj_set_style_translate_x(im, (int32_t)(s_drag_from.x + (s_drag_to.x - s_drag_from.x) * k), 0);
     lv_obj_set_style_translate_y(im, (int32_t)(s_drag_from.y + (s_drag_to.y - s_drag_from.y) * k), 0);
 }
-static void shrink_done(lv_anim_t *a) { (void)a; ui_meas_end("gallery shrink"); view_close(); }
-static void back_exec(void *o, int32_t v)   // v 256..0: back to the middle
+static void shrink_done(void *o) { (void)o; ui_meas_end("gallery shrink"); view_close(); }
+static void back_exec(void *o, int32_t v)   // v 1000..0: back to the middle
 {
-    float k = 1.0f - ui_motion_ease(1.0f - v / 256.0f);
+    float k = v / 1000.0f;
     lv_obj_set_style_translate_x(o, (int32_t)(s_drag_from.x * k), 0);
     lv_obj_set_style_translate_y(o, (int32_t)(s_drag_from.y * k), 0);
 }
+static bool settling(void) { return lv_anim_get(s_vimg, NULL) || gp_spring_running(s_vimg); }
 static void drag_end_log(void)
 {
     int ms = (int)((esp_timer_get_time() - s_drag_us) / 1000);
@@ -911,10 +913,6 @@ static void drag_release(void)
     s_drag_from.y = lv_obj_get_style_translate_y(s_vimg, 0);
     // put back on the shared rule: past DRAG_CLOSE_PX, or a flick down that would carry it there (ui_drag)
     bool close = s_drag_from.y > 0 && ui_drag_past_half((float)s_drag_from.y, ui_drag_velocity(&s_dg), 2.0f * DRAG_CLOSE_PX);
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, s_vimg);
-    lv_anim_set_duration(&a, DRAG_SETTLE_MS);
     lv_obj_t *t = s_cur >= 0 && s_cur < s_tiles ? s_tile[s_cur] : NULL;
     if (close && t && s_thumb[s_cur]) {   // into its tile: its thumbnail, the same picture, shrinks there
         lv_area_t r;
@@ -927,20 +925,14 @@ static void drag_release(void)
         lv_obj_set_style_bg_opa(s_view, LV_OPA_TRANSP, 0);   // the grid shows round it as it lands
         lv_image_set_src(s_vimg, &s_tdsc[s_cur]);
         lv_image_set_antialias(s_vimg, false);
-        lv_anim_set_values(&a, 0, 256);
-        lv_anim_set_exec_cb(&a, shrink_exec);
-        lv_anim_set_completed_cb(&a, shrink_done);
         ui_meas_begin("gallery shrink");
         s_shrinking = true;
-        shrink_exec(s_vimg, 0);
+        ui_grow_spring(s_vimg, shrink_exec, shrink_done, 0, 1000);
+        gp_spring_leaves(s_vimg);   // done as it gets there: the grid is a finger's again
     } else if (close) {
         view_close();
         return;
-    } else {
-        lv_anim_set_values(&a, 256, 0);
-        lv_anim_set_exec_cb(&a, back_exec);
-    }
-    lv_anim_start(&a);
+    } else ui_grow_spring(s_vimg, back_exec, NULL, 1000, 0);
 }
 // Side to side on the shared swipe (owner, 22 Dec 10:29 PM: "the same swipe technology as like music ... the drag
 // follows my finger"): ui_drag 1:1, the neighbour beside it from its thumbnail (never black), the ends stretch on the
@@ -1086,21 +1078,23 @@ static void view_event_cb(lv_event_t *e)
             return;
         }
         if (!s_dragging) {
-            if (LV_ABS(dx) >= DRAG_START_PX && LV_ABS(dx) > LV_ABS(dy) && !s_growing && lv_anim_get(s_vimg, NULL) == NULL &&
+            if (LV_ABS(dx) >= DRAG_START_PX && LV_ABS(dx) > LV_ABS(dy) && !s_growing && !settling() &&
                 !voicechat_bar_home()) {   // (while you talk it stays this drawing)
                 page_begin(p);   // sideways: the next or the last one follows the finger
                 return;
             }
-            if (dy < DRAG_START_PX || LV_ABS(dx) > dy || s_growing) return;   // down, mostly: else a swipe or a tap
+            if (dy < DRAG_START_PX || LV_ABS(dx) > dy || s_growing || s_shrinking) return;   // down, mostly: else a swipe or a tap
             s_dragging = s_dragged = true;
             home_mic_hide_now();
-            s_drag_down = p;   // (no jump: it follows from here)
+            gp_spring_stop(s_vimg);   // (caught on its way back: on from there)
+            const int ox = lv_obj_get_style_translate_x(s_vimg, 0), oy = lv_obj_get_style_translate_y(s_vimg, 0);
+            s_drag_down = (lv_point_t){ p.x - ox, p.y - oy };   // (no jump: it follows from here)
             ui_drag_begin(&s_dg, p.y);
-            dx = dy = 0;
+            s_dg.p0 -= oy;
+            dx = ox;
             s_drag_frames = 0;
             s_drag_us = esp_timer_get_time();
             ui_meas_begin("gallery drag");
-            lv_anim_delete(s_vimg, NULL);
             lv_anim_delete(s_pill, NULL);
             lv_obj_set_style_opa(s_pill, LV_OPA_TRANSP, 0);
         }
@@ -1126,7 +1120,7 @@ void gallery_view_touch(lv_event_t *e) { if (s_view) view_event_cb(e); }
 bool gallery_dragged(void) { return s_dragged; }
 unsigned gallery_rest_id(void)
 {
-    if (!gallery_drawing_up() || s_cur < 0 || s_growing || s_paging || s_dragging || gallery_menu_up() || !s_vimg || lv_anim_get(s_vimg, NULL)) return 0;
+    if (!gallery_drawing_up() || s_cur < 0 || s_growing || s_paging || s_dragging || gallery_menu_up() || !s_vimg || settling()) return 0;
     return s_tile_id[s_cur];
 }
 static void view_dots(void)   // the shared dots (ui_pager: small dots, the one you're on a long pill), a window of them
@@ -1157,7 +1151,7 @@ static void view_show(int i)   // the drawing i full screen: its thumbnail scale
         lv_obj_set_size(s_view, 466, 466);
         lv_obj_set_style_bg_color(s_view, lv_color_black(), 0);
         lv_obj_set_style_bg_opa(s_view, LV_OPA_COVER, 0);
-        lv_obj_add_flag(s_view, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(s_view, LV_OBJ_FLAG_CLICKABLE | UI_DRAG_OWN_VERTICAL);   // (a pull down is the drawing's, back to the grid; never the app's, home: 30 Dec)
         lv_obj_remove_flag(s_view, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_add_event_cb(s_view, view_event_cb, LV_EVENT_ALL, NULL);
         press_force_arm(s_view, &VIEW_PUSH);
@@ -1377,50 +1371,11 @@ static int tile_at(const lv_obj_t *t)   // (they move up as one is deleted)
 }
 static bool tile_pushed(lv_obj_t *t, int how);
 static const press_kind_t TILE_PUSH = { .then = tile_pushed, .most = PRESS_MOST_TILE, .give = gives, .ready = give_ready, .no = push_no };
-// 92%, a 3 px white ring, rounded. Drawn here: LVGL scales a picture without its round corners (30 Dec, as on Now)
-#define DIP_W (GALLERY_TILE * 92 / 100)
-#define DIP_R 17
-static void dip_draw(lv_event_t *e)
-{
-    lv_obj_t *t = lv_event_get_current_target_obj(e);
-    if (lv_event_get_code(e) == LV_EVENT_COVER_CHECK) {   // smaller than itself now: what is behind it shows round it
-        lv_event_set_cover_res(e, LV_COVER_RES_NOT_COVER);
-        lv_event_stop_processing(e);
-        return;
-    }
-    lv_layer_t *l = lv_event_get_layer(e);
-    const int i = tile_at(t);
-    if (i < 0 || !s_thumb[i] || !l || !l->draw_buf || l->color_format != LV_COLOR_FORMAT_RGB565) return;
-    lv_event_stop_processing(e);
-    const lv_area_t *o = &t->coords;
-    const int x = o->x1 + (GALLERY_TILE - DIP_W) / 2, y = o->y1 + (GALLERY_TILE - DIP_W) / 2;
-    lv_area_t c, ring = { x, y, x + DIP_W - 1, y + DIP_W - 1 };
-    if (!lv_area_intersect(&c, &l->_clip_area, o) || !lv_area_intersect(&c, &c, &l->buf_area) || !ui_layer_drain(l, "gallery")) return;
-    gallery_zoom((uint16_t *)l->draw_buf->data, (int)l->draw_buf->header.stride / 2, l->buf_area.x1, l->buf_area.y1, c.x1, c.y1, c.x2, c.y2,
-                 s_thumb[i], GALLERY_TILE, x, y, DIP_W, DIP_R);
-    lv_draw_border_dsc_t d;
-    lv_draw_border_dsc_init(&d);
-    d.color = lv_color_white();
-    d.width = 3;
-    d.radius = DIP_R;
-    lv_draw_border(l, &d, &ring);
-}
-static void tile_dip(lv_obj_t *t, bool on)
-{
-    lv_obj_remove_event_cb(t, dip_draw);   // all of them, once. Never till it finds none: inside the tile's own event they're only marked, and found again for ever (30 Dec 6:09 PM: a tap froze Puffs)
-    if (on) {
-        lv_obj_add_event_cb(t, dip_draw, (lv_event_code_t)(LV_EVENT_DRAW_MAIN | LV_EVENT_PREPROCESS), NULL);
-        lv_obj_add_event_cb(t, dip_draw, (lv_event_code_t)(LV_EVENT_COVER_CHECK | LV_EVENT_PREPROCESS), NULL);
-    }
-    lv_obj_invalidate(t);
-}
 static void tile_cb(lv_event_t *e)
 {
     lv_obj_t *t = lv_event_get_current_target(e);
     lv_event_code_t c = lv_event_get_code(e);
-    if (c == LV_EVENT_PRESSED) { tile_dip(t, true); return; }
-    if (c == LV_EVENT_RELEASED || c == LV_EVENT_PRESS_LOST) { tile_dip(t, false); return; }
-    if (c == LV_EVENT_SHORT_CLICKED) {
+    if (c == LV_EVENT_SHORT_CLICKED) {   // (a finger on it moves nothing but the push's own giving: 30 Dec)
         if (lv_indev_get_scroll_obj(lv_indev_active())) return;   // a scroll, not a tap
         ui_haptic_tap();   // the usual tick, once
         s_open_us = esp_timer_get_time();
@@ -1744,7 +1699,7 @@ static float s_give_size = 1;
 static uint16_t *s_give_card;
 static uint32_t s_give_id;
 static int s_shade_n;
-static int give_rest(void) { return s_view ? GALLERY_ROUND : GALLERY_DIP; }
+static int give_rest(void) { return s_view ? GALLERY_ROUND : GALLERY_TILE; }
 static int give_side(void) { return (int)(give_rest() * s_give_size + 0.5f); }
 static int64_t s_give_at, s_give_us;
 static int s_give_n, s_give_in, s_give_in_ms;   // in: the frames of its way in
@@ -1763,7 +1718,7 @@ static void give_draw(lv_event_t *e)
     lv_obj_t *t = lv_event_get_current_target_obj(e);
     lv_layer_t *l = lv_event_get_layer(e);
     int side = 0;
-    if (t != s_give_t || !l || !l->draw_buf || l->color_format != LV_COLOR_FORMAT_RGB565 || (s_view && s_give_size >= 1)) return;
+    if (t != s_give_t || !l || !l->draw_buf || l->color_format != LV_COLOR_FORMAT_RGB565 || s_give_size >= 1) return;
     const uint16_t *src = give_px(&side);
     if (!src || side <= 0) return;
     lv_event_stop_processing(e);
@@ -1775,7 +1730,7 @@ static void give_draw(lv_event_t *e)
     uint16_t *px = (uint16_t *)l->draw_buf->data;
     const int st = (int)l->draw_buf->header.stride / 2, w = give_side(), x = o->x1 + (lv_area_get_width(o) - w) / 2, y = o->y1 + (lv_area_get_height(o) - w) / 2;
     for (int v = c.y1; v <= c.y2; v++) memset(px + (size_t)(v - l->buf_area.y1) * st + (c.x1 - l->buf_area.x1), 0, (size_t)lv_area_get_width(&c) * 2);
-    gallery_zoom(px, st, l->buf_area.x1, l->buf_area.y1, c.x1, c.y1, c.x2, c.y2, src, side, x, y, w, s_view ? w / 2 : GALLERY_GIVE_R);   // (the open one: round, as the glass is)
+    gallery_zoom(px, st, l->buf_area.x1, l->buf_area.y1, c.x1, c.y1, c.x2, c.y2, src, side, x, y, w, s_view ? w / 2 : LV_MIN(GALLERY_TILE - w, GALLERY_GIVE_R));   // (the open one: round, as the glass is)
     s_give_us += esp_timer_get_time() - t0;
     if (c.y2 != LV_MIN(o->y2, 465)) return;
     s_give_n++;
@@ -1827,7 +1782,6 @@ static void give_ready(lv_obj_t *t, bool on)
     s_give_id = s_tile_id[i];
     s_give_card = psram_malloc_if_room(GALLERY_CARD * GALLERY_CARD * 2, PSRAM_ROOM_SPARE);
     if (s_give_card) gallery_card_make(s_give_card, px, side);
-    if (!s_view) tile_dip(t, false);     // drawn here from now on, from the same size
     lv_obj_add_event_cb(s_give_t, give_draw, (lv_event_code_t)(LV_EVENT_DRAW_MAIN | LV_EVENT_PREPROCESS), NULL);
 }
 static void gives(lv_obj_t *t, float size)
@@ -1857,7 +1811,7 @@ static void menu_for(int i, bool open)
     const uint16_t *src = open && s_full && s_full_id == s_tile_id[i] ? s_full : s_thumb[i];
     const int side = src == s_full ? (int)s_fdsc.header.w : GALLERY_TILE;
     m.rest = open ? 466 : GALLERY_TILE;
-    m.side = s_give_t ? give_side() : open ? GALLERY_ROUND : GALLERY_DIP;   // on from the size it has
+    m.side = s_give_t ? give_side() : open ? GALLERY_ROUND : GALLERY_TILE;   // on from the size it has
     if (s_give_card && s_give_id == s_tile_id[i]) { m.card = s_give_card; s_give_card = NULL; }
     else {
         if (src) m.card = psram_malloc_if_room(GALLERY_CARD * GALLERY_CARD * 2, PSRAM_ROOM_SPARE);

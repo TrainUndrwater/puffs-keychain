@@ -97,6 +97,10 @@ static int64_t now_ms(void) { return 100; }
 static void why(const char *w) { (void)w; }
 static bool sync_before_call(void) { return true; }
 static bool sync_connected(void) { return true; }
+static bool sync_enabled(void) { return true; }
+#define LIVE_JOIN_WAIT_MS 8000
+#define pdMS_TO_TICKS(ms) (ms)
+static void vTaskDelay(int t) { (void)t; }
 static int esp_clk_cpu_freq(void) { return 1; }
 static void esp_wifi_get_ps(wifi_ps_type_t *p) { *p = 0; }
 static void esp_wifi_set_ps(int p) { (void)p; }

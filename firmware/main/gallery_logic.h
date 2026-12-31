@@ -23,7 +23,7 @@
 #define GALLERY_MAX    240                      // drawings listed (the oldest past it stay on the SD card)
 // A call over an open drawing (29 Dec): its picture in one of the face's two lent frame blocks costs the call nothing (on
 // home the face holds both); elsewhere in PSRAM it moves into a free one; none free: it stays only with this much PSRAM
-// free (a call from home took ~1020 KB at its low, 29 Dec 15:33, and a margin), else its thumbnail stands in till the end
+// free (a call from home took ~1020 KB at its low, 29 Dec, and a margin), else its thumbnail stands in till the end
 #define GALLERY_CALL_FREE  (1200 * 1024)
 typedef enum { GC_KEEP, GC_MOVE, GC_SMALL } gallery_call_t;
 gallery_call_t gallery_call_pic(bool in_frame_block, int frame_blocks_free, size_t free_now);
@@ -81,7 +81,6 @@ void gallery_dots(int n, int cur, int *first, int *count);
 #define GALLERY_CARD_X  ((466 - GALLERY_CARD) / 2)
 #define GALLERY_CARD_Y  82
 _Static_assert(GALLERY_CARD * 2 == GALLERY_GLASS, "halved, not scaled");
-#define GALLERY_DIP     143     // a tile under a finger: 0.92 (tile_cb)
 #define GALLERY_ROUND   466     // the open one: as wide as the glass
 #define GALLERY_GIVE_R  16
 #define GALLERY_GIVE_DIM 64     // the grid round it, of 255

@@ -176,7 +176,7 @@ static void live_said(void)   // one line for the time a card moved
     s_draw_us = 0;
     s_live_at = us();
 }
-// A card's own picture. The frame blocks waiting for a taker go first when nothing else holds it (29 Dec 11:13:46: refused
+// A card's own picture. The frame blocks waiting for a taker go first when nothing else holds it (29 Dec: refused
 // with 848 KB of them waiting, and the neighbour stayed empty)
 static uint16_t *card_px(void)
 {
@@ -293,7 +293,7 @@ static bool make_one(void)
     if (have) l = *look_of(i);
     bsp_display_unlock();
     if (i < 0) return false;
-    // A face is read whole, up to 424 KB in one piece. Right after Music (29 Dec 1:45 PM) home's own picture still held
+    // A face is read whole, up to 424 KB in one piece. Right after Music (29 Dec) home's own picture still held
     // the last such piece: asked for all the same, refused, and the neighbours stayed empty. Then it's shrunk() that asks
     if (side == FACES && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < FACE_MOST) {
         bigbuf_trim_all();
@@ -303,7 +303,7 @@ static bool make_one(void)
     int64_t t0 = us();
     int w = 0, h = 0, box[4];
     uint8_t *still = side == DRAWINGS ? (uint8_t *)gallery_picture(id) : sprites_load_still(face, &w, &h);   // the only full-size picture held, gone below
-    if (!still && side == DRAWINGS) {   // no room (29 Dec 12:26, an empty card): the blocks waiting for a taker go, once more
+    if (!still && side == DRAWINGS) {   // no room (29 Dec, an empty card): the blocks waiting for a taker go, once more
         bigbuf_trim_all();
         still = (uint8_t *)gallery_picture(id);
     }
@@ -340,7 +340,7 @@ static bool make_one(void)
         px = NULL;
         changed();
         if (i == s_i && s_st == ST_REST) live_arm(LIVE_MS);   // it landed before its picture: it moves now
-    } else if (c && !px && c->px) c->clock = vcface_clock_gen();   // it keeps the last minute's (29 Dec 5:15 PM: no room, and it was read again 9 times a second, 100 times)
+    } else if (c && !px && c->px) c->clock = vcface_clock_gen();   // it keeps the last minute's (29 Dec: no room, and it was read again 9 times a second, 100 times)
     else if (c && !px) c->sad = true;   // asked for again when the row next comes to rest
     bsp_display_unlock();
     heap_caps_free(px);
@@ -906,10 +906,12 @@ void home_picker_build(lv_obj_t *panel)
 }
 
 // Home gives under the finger: its ready picture (full_make), smaller, over the face and under the rest. Nothing is made for it, and
-// without the picture nothing moves. Only the box that isn't black is drawn and sent: the glass takes 27 ms for a whole one
+// without the picture nothing moves. Only the ring's box, the last one's and this one's, is drawn and sent: the glass takes 27 ms for all of it
 static lv_obj_t *s_press;
 static int s_press_k = 256, s_press_n, s_press_in, s_press_in_ms;   // in: the frames of its way in
-static int64_t s_press_us, s_press_at;
+static int64_t s_press_us, s_press_at, s_press_last, s_press_gaps;
+static int s_press_gap_n;                 // the time from one frame to the next while it moves
+static lv_area_t s_press_box;             // what this step changes
 static void press_draw(lv_event_t *e)
 {
     lv_layer_t *layer = lv_event_get_layer(e);
@@ -925,17 +927,20 @@ static void press_draw(lv_event_t *e)
     const lv_area_t *o = &lv_obj_get_parent(s_press)->coords;
     hp_zoom(px, stride, bx, by, (hp_rect_t){ c.x1, c.y1, c.x2, c.y2 }, s_full, o->x1 + HP_CX, o->y1 + HP_CY - (HP_CY - 233) * gone / far, s_press_k, ring_at(s_press_k));
     s_press_us += us() - t0;
-    if (c.y2 < s_press->coords.y2) return;
+    if (c.y2 < s_press_box.y2) return;
     s_press_n++;
+    if (s_press_n > 1 && us() - s_press_last < 60000) { s_press_gaps += us() - s_press_last; s_press_gap_n++; }
+    s_press_last = us();
     if (ms_since(s_press_at) <= PRESS_EASE_MS) { s_press_in = s_press_n; s_press_in_ms = ms_since(s_press_at); }
 }
 static void press_off(void)
 {
     if (s_press_n > 1) {
         const int ms = ms_since(s_press_at);
-        use_log("press: home gave to %d of 256, in: %d frames in %d ms, all: %d in %d ms, drawn in %.1f ms each, box %d x %d", s_press_k, s_press_in, s_press_in_ms, s_press_n, ms, s_press_us / 1000.0 / s_press_n, (int)lv_obj_get_width(s_press), (int)lv_obj_get_height(s_press));
+        use_log("press: home gave to %d of 256, in: %d frames in %d ms, all: %d in %d ms, drawn in %.1f ms each, a frame every %.1f ms", s_press_k, s_press_in, s_press_in_ms, s_press_n, ms, s_press_us / 1000.0 / s_press_n, s_press_gap_n ? s_press_gaps / 1000.0 / s_press_gap_n : 0.0); // (a slow finger's steps, over 60 ms apart, aren't counted)
     }
-    s_press_n = 0;
+    s_press_n = s_press_gap_n = 0;
+    s_press_gaps = 0;
     s_press_k = 256;
     if (s_press) lv_obj_add_flag(s_press, LV_OBJ_FLAG_HIDDEN);
 }
@@ -953,13 +958,18 @@ void home_picker_press(float size)
         lv_obj_add_event_cb(s_press, cover_cb, (lv_event_code_t)(LV_EVENT_COVER_CHECK | LV_EVENT_PREPROCESS), NULL);
     }
     if (!s_press_n) { s_press_at = us(); s_press_us = 0; }
-    if (lv_obj_has_flag(s_press, LV_OBJ_FLAG_HIDDEN) || s_press_k == 256) {   // it begins: all of the glass, for the ring round it
+    const bool begins = lv_obj_has_flag(s_press, LV_OBJ_FLAG_HIDDEN) || s_press_k == 256;
+    const int r = 233 * LV_MAX(k, begins ? 256 : s_press_k) / 256 + 3;   // the ring's, the larger of the two; 3: the middle moves by one
+    lv_obj_t *on = lv_obj_get_parent(s_press);
+    s_press_box = (lv_area_t){ LV_MAX(0, 233 - r), LV_MAX(0, 233 - r), LV_MIN(465, 233 + r), LV_MIN(465, 233 + r) };
+    lv_area_move(&s_press_box, on->coords.x1, on->coords.y1);
+    if (begins) {   // it begins: all of the glass, for the ring round it
         lv_obj_set_pos(s_press, 0, 0);
         lv_obj_set_size(s_press, 466, 466);
     }
     s_press_k = k;
     lv_obj_remove_flag(s_press, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_invalidate(s_press);
+    lv_obj_invalidate_area(s_press, &s_press_box);
 }
 void home_picker_ready(bool on)
 {

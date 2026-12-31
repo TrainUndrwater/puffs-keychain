@@ -10,7 +10,7 @@
 // page from where the swipe started.
 int music_page_after(float rest, int start_page);
 
-// A press of a Play button (30 Dec 8:42 AM: it showed "playing" at once, so the next press sent a pause, and Play started the old
+// A press of a Play button (30 Dec: it showed "playing" at once, so the next press sent a pause, and Play started the old
 // queue while the music asked for was still on its way). shows: the speakers play, as the button says. going: music asked for is
 // being started. failed: it didn't start, a moment ago. sent: an earlier press has no answer yet. since_ms: after the last press of Play
 typedef enum { MUSIC_PRESS_PLAY, MUSIC_PRESS_PAUSE, MUSIC_PRESS_REQUEST, MUSIC_PRESS_AGAIN, MUSIC_PRESS_NOTHING } music_press_t;   // REQUEST: that one goes on. AGAIN: that one once more
@@ -158,7 +158,7 @@ int music_match(const char *said, const char *name);
 #define CT_SR_DX       44
 // The bubble with the speakers over the cover (status_bubble.h, y 31..102; 27 Dec: under the artist it was too easy to hit
 // instead of play / pause), then the rest under it
-#define NP_ART_Y      174     // the cover's centre (ART_N wide, music.c): 8 px under the bubble
+#define NP_ART_Y      174     // the cover's centre (ART_N wide, music.c): 8 px under the bubble's two rows
 #define NP_TITLE_Y    256
 #define NP_SUB_Y      286
 #define NP_CTRL_Y     340     // previous / play / next

@@ -275,9 +275,9 @@ bool live_repeat_due(bool puffs_replying, bool answered, bool tool_pending, bool
     return !puffs_replying && !answered && !tool_pending && !asked_since_words;
 }
 
-bool live_stop_fresh(long long quiet_ms, long long since_puffs_ms, int kept_ms)
+bool live_stop_fresh(int voiced_ms, long long quiet_ms, long long since_puffs_ms, int kept_ms)
 {
-    return kept_ms > 0 || (quiet_ms < LIVE_SEND_FRESH_MS && (since_puffs_ms < 0 || quiet_ms < since_puffs_ms));
+    return kept_ms > 0 || (voiced_ms >= LIVE_SEND_VOICED_MS && quiet_ms < LIVE_SEND_FRESH_MS && (since_puffs_ms < 0 || quiet_ms < since_puffs_ms));
 }
 bool live_stop_sends(bool speaking, bool sending, bool fresh, unsigned utt, unsigned you_turns, unsigned puffs_turns)
 {

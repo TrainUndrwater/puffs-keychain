@@ -158,9 +158,9 @@ class Source(unittest.TestCase):
         self.assertIn("go(s_home, LV_SCR_LOAD_ANIM_NONE);", fn(NAV, "static void pd_release(void)"))
         self.assertIn("ui_drag_past_half(dy > 0 ? dy : 0, v, 466)", fn(NAV, "static void music_pull_home("))
 
-    def test_only_the_feel_pad_keeps_its_own_vertical_drag(self):
+    def test_only_the_feel_pad_and_an_open_drawing_keep_their_own_vertical_drag(self):
         own = [f.name for f in FW.glob("*.c") if "UI_DRAG_OWN_VERTICAL" in f.read_text() and f.name != "nav.c"]
-        self.assertEqual(own, ["haptic_lab.c"])
+        self.assertEqual(sorted(own), ["gallery.c", "haptic_lab.c"])   # a drawing goes back to its tile
 
     def test_pager_pages_yield_a_vertical_pull(self):
         pg = (FW / "ui_pager.c").read_text()
