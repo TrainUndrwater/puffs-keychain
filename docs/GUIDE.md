@@ -22,8 +22,9 @@ puck answers out loud.
   mail or cameras goes to the model you chose.
 * **The puck stays home:** It talks to your Mac over your home Wi-Fi,
   and to OpenAI only during a GPT call.
-* **Drafts, never sent:** The puck can write email drafts for you. It never
-  sends anything.
+* **Drafts, never sent:** The puck writes email drafts, and you send them
+  yourself. The one thing it can send is a drawing, when you ask, to you or to
+  people on your own list.
 * **Secrets stay out of git:** Wi-Fi details and tokens live in files git
   ignores.
 
@@ -46,16 +47,20 @@ talks and the **side button** rests.
 | Press the top button while the puck talks | Cut in: the voice stops and it listens to you |
 | Swipe up on home | The apps |
 | Swipe up on home while the puck talks | Stops it with two falling notes; the apps don't open |
-| Pull down on home | Now: events, a fresh alert, weather, music, brightness |
+| Pull down on home | Now: your next long event or a fresh alert, the weather, your music |
 | Push Now back up | Home |
-| Press harder on home | Choose a face, or one of your drawings, as home |
-| Press harder on a drawing in the Gallery | Delete, with a few seconds to undo |
+| Push firmly on home | Switch faces, or put a drawing on home |
+| Push firmly on a drawing in Gallery | Its Delete button |
+| Push firmly on a speaker's tile | The puck controls that room instead |
 | Pull down on any app | Home. Each app slides up from the bottom, and a pull down takes it back |
 | Swipe right on a page | Back one page, following your finger |
 | Press the side button | Rest the screen |
 | Tap, press a button or pick it up | Wakes it |
 | Hold the top button several seconds | Power off (press it to turn on) |
 
+* **A push is one firm press:** It isn't a long press: a light finger that
+  stays does nothing. One buzz tells you it took. The Force app teaches the
+  puck your own press. How it works: [PUSH.md](PUSH.md).
 * **Pick it up:** Lift it and turn it toward you, like a watch, to wake it.
   If a Sonos speaker is playing, it opens on Now playing.
 
@@ -68,19 +73,28 @@ talks and the **side button** rests.
 * **The look:** Settings, Appearance, UI picks Classic or UI v2. UI v2 puts a
   big clock behind your pal, a mic to talk and a Sonos button below, and a
   voice strip that shows your words as you talk.
-* **The pill at the top:** Shows how many notifications wait on you, and the
-  battery. Pull down to open them.
+* **The top of home:** Empty unless something is live, like music starting.
 * **The weather card:** Hourly and five-day forecasts.
-* **Resting:** After about a minute of nothing, the screen shows only
-  the time, dim. See [Battery and sleep](#battery-and-sleep).
-  * Tap the screen, press a button or pick it up to wake it.
+* **Resting:** After about a minute of nothing, only the time is left, in dim
+  grey. See [Battery and sleep](#battery-and-sleep).
+  * Tap the screen, press a button or pick it up to wake it. The face plays
+    on from where it was.
+
+## Now
+
+* **Pull down on home:** What matters now, as cards: an event over an hour
+  long or a fresh alert, the weather with today's high and low, and your music with a play
+  button.
+  * Tap an event for a card in Messages with its place and notes.
+  * Scroll up for brightness.
+* **Push it back up** to close it.
 
 ## The app drawer
 
 ![The app drawer](guide-images/shots/apps.webp)
 
 * **Swipe up on home:** The apps: Chat, Faces, Sonos, Cameras, Settings,
-  Notes, Guide and Gallery. Scroll for the third row. Haptics is in Settings.
+  Notes, Guide, Gallery, Force and Alerts. Scroll for the rest. Haptics is in Settings.
   * Each icon squishes when you tap it.
   * Hold an icon to move it.
 * **Close it:** Pull down from anywhere. The grabber at the top shows where.
@@ -105,7 +119,10 @@ talks and the **side button** rests.
     opens here too.
   * Drag to scroll back. The history is kept on the card, so it's still
     there after a restart.
-  * Camera alerts and email drafts land here as cards you can tap.
+  * Email drafts land here as cards you can tap. A camera alert does only if
+    you add context to it.
+  * Music you ask for by voice shows as a thin card, and the talk ends by
+    itself once it starts.
 * **Talking in Messages:** Press the top button or tap the frosted mic.
   After each answer it listens again for a follow-up, like a call.
 * **Close it:** Pull down from the top. On the bubbles, a pull always
@@ -123,8 +140,9 @@ talks and the **side button** rests.
 
 ### Sonos
 
-The puck controls the Sonos speakers on your home Wi-Fi. Your Mac finds them by
-itself and talks to them directly: no Sonos account, no sign-in, no cloud.
+The puck controls the Sonos speakers on your home Wi-Fi directly, with no Sonos
+account. To ask for any song by voice while your Mac is off, sign in to Sonos
+once: `python3 companion/puffs_sonos_signin.py`.
 On UI v2's home, the Sonos button opens it too.
 
 * **Four pages, side by side:** Swipe sideways to move between them. Pull
@@ -135,11 +153,12 @@ On UI v2's home, the Sonos button opens it too.
     * Tap the volume pill for a slider per speaker.
     * Half of each slider's travel covers 0 to 20%, where most listening
       happens.
-  * **Speakers:** Every room. Tap a room to add it to the group or take it
-    out. A green check means it's playing.
+  * **Speakers:** A tile for every room. Tap one to join or leave the group.
+    Push one to control that room instead.
   * **Recent:** The playlists and albums played lately, from Apple Music,
     Spotify or anything else your Sonos plays.
     * Tap one to start it again on the same speakers. The volume isn't touched.
+    * It works with your Mac off.
     * The list starts with your Sonos favorites and fills in as you listen.
 * **Now playing comes first:** Raise the keychain while a speaker is playing
   and it opens on Now playing, not the pal.
@@ -167,11 +186,25 @@ Google Nest cameras, through Google Home and your Mac. Setup and details:
 [CAMERAS.md](CAMERAS.md).
 
 * **An alert:** When a camera sees something that matters, a short clip plays
-  full screen with one line on what happened. Swipe it up to put it away; it
-  waits in Notifications. Camera alerts never wake the screen at night.
+  full screen with one line on what happened, then goes. It isn't kept in
+  Alerts, Now or Messages. Camera alerts never wake the screen at night.
+* **Add context:** While an alert is up, tap Add context and say what it was.
 * **The Cameras app:** Each camera's last picture, today's events (tap to
   replay), and pause for an hour.
 * **Just tell it:** Say "that's us" and it learns.
+
+### Gallery
+
+* **Every drawing the puck made for you,** newest first. Tap one to open it.
+* **Change it by voice:** With one open, press the top button and say what to
+  change, or "send this to me". Changes are made by OpenAI from the picture
+  itself, so the character keeps its look.
+* **Delete one:** Push it, then tap Delete. Undo stays up for 6 seconds.
+
+### Force
+
+* **A test app for the push:** Teach it your press, practise, and pick how the
+  buzz feels.
 
 ### Guide
 
@@ -181,17 +214,13 @@ Google Nest cameras, through Google Home and your Mac. Setup and details:
 
 See [Settings](#settings) below.
 
-## Notifications
+## Alerts
 
-![Notifications](guide-images/shots/v2-alerts.webp) ![Changing a draft](guide-images/draft-talk.jpg)
-
-* **Open them:** Swipe up on home and tap Alerts. A fresh alert also shows on
-  Now (pull down on home).
-* **Clear all:** Clears the list at once, with 6 seconds to undo.
+* **Open them:** Swipe up on home, then tap Alerts. Pull down to close it.
 * **What it watches:** The Mac looks at your to-do list (`Lists/To-Do.md` in
   the vault) every 15 minutes, and Claude picks out what needs you. It
   doesn't check for new mail. Ask "any new email?" when you want to know.
-  * Camera alerts play full screen, then go. They aren't kept in the list.
+* **Clear all:** At the end of the list, with 6 seconds to undo.
 * **A card:** Tap it. The puck asks its question out loud.
   * Answer with the buttons (No is red, Yes is green), or press the top
     button and answer out loud.
@@ -204,13 +233,13 @@ See [Settings](#settings) below.
 * **Looks good:** Marks it done. The draft waits in your drafts folder.
 * **Nothing is ever sent:** The puck only makes drafts. You send them yourself,
   from your mail app.
-* **Your own watches:** Ask the puck to keep an eye on something, like
-  "watch for concert tickets in Seattle". It can't watch for new email.
+* **Your own watches:** Ask the puck to keep an eye on something, like "watch
+  for concert tickets in Seattle".
   * It says its plan and asks first. Say yes, no or a change ("check it
     hourly").
   * To-do watches are checked every 15 minutes, web watches daily
     (or hourly). A one-off watch ends once it finds what you asked for.
-  * Up to 10 at a time. A hit joins your notifications.
+  * Up to 10 at a time. A hit joins your alerts.
 
 ## Talking to your pal
 
@@ -327,14 +356,15 @@ python3 tools/puffs_upload_pals.py --src ~/Puffs/pals zip
   of 5, with 4.1 V as 100%.
   * The charger chip's fuel gauge learns a new battery over its first full
     charge. Until then the percentage is estimated from the voltage.
-* **Resting:** After a minute idle, only the time stays, dim. Press the side button to rest it straight away.
-  * **On battery:** After 10 minutes the screen goes off (3 minutes from
-    10:30 PM to 7 AM). The chip naps and keeps Wi-Fi on lightly, so a camera alert still arrives
+* **Resting:** After a minute idle, only the time is left, in dim grey: a
+  little brighter by day than after sunset. Press the side button to rest it
+  straight away.
+  * **On battery:** The screen goes fully off 10 minutes later (3 at night),
+    and the chip naps with Wi-Fi on lightly, so a camera alert still arrives
     in seconds. If your Mac can't be reached, Wi-Fi goes off and the puck
     checks every 5 minutes. Overnight (9:30 PM to 7 AM) it checks in once an
-    hour instead, only to send its battery log and pick up an update:
-    no alerts, no sound. A pick-up, a touch or the side button wakes it at once.
-  * **On the charger:** The time stays on. It never goes to deep sleep.
+    hour instead: no alerts, no sound.
+  * **On the charger:** The time stays on.
 * **Low battery:** Resting on battery at 10% or below, it sleeps deeply
   until you charge it or pick it up. Below 3.3 V it finishes what it's doing
   and turns itself off cleanly.
@@ -461,7 +491,7 @@ ant auth login                    # or set ANTHROPIC_API_KEY
     its own environment, `companion/.venv-tts`. The bridge starts the voice
     server itself, and falls back to the Mac voice if it isn't there.
   * With Kokoro you can pick Ava, Bella, Michael or Emma on the keychain.
-* **Email drafts:** Drafts only, never sent. The puck has no way to send mail.
+* **Email drafts:** What you write is only ever a draft. You send it yourself.
   * "Draft a reply saying Friday works" makes one draft. Ask for changes
     and the same draft is updated, so there's only ever one version.
   * Every draft is saved in the vault's `Drafts/` folder.
@@ -469,14 +499,22 @@ ant auth login                    # or set ANTHROPIC_API_KEY
     accounts under `"mail_accounts"`. The setup for each is in
     [companion/README.md](https://github.com/TrainUndrwater/puffs-keychain/blob/main/companion/README.md).
   * With several accounts, say which: "from my work email".
-  * Asking about your mail needs an account the Mac can read: a Gmail app password or a
-    Fastmail token with mail access.
+  * Asking about your mail needs an account the Mac can read: a Gmail app
+    password or a Fastmail token with mail access.
 * **Calendar:** Ask "what's on tomorrow?". The puck reads the Calendar app,
   never changes it.
   * Build the small calendar reader once with `companion/calendar/build.sh`
     (it needs Apple's command-line tools).
   * The first time, macOS asks whether Puffs Calendar may use your
     calendars. Say yes.
+* **Email and calendar with the Mac off (optional, Fastmail only):**
+  `python3 tools/puffs_fastmail.py setup` asks for two sign-ins made only for
+  the puck. It then reads mail and calendar, saves drafts and emails drawings
+  by itself, with OpenAI on.
+  * It never deletes mail, and sends drawings only to people on your list, ten
+    a day. Those limits are in the puck's own software, not in the sign-ins.
+  * The sign-ins sit in the puck's memory without encryption. If it's lost or
+    stolen, remove both at Fastmail. `puffs_fastmail.py forget` erases them.
 * **Other things it can do:** Search and add to your notes in the vault,
   keep lists like `Lists/Shopping.md`, and search the web (at most two
   searches a question).
@@ -509,8 +547,6 @@ ant auth login                    # or set ANTHROPIC_API_KEY
 * **"No card", "Not on card", or a simple drawn critter instead of your pal:**
   * The card must be 32 GB or smaller and FAT32.
   * The pal's files must be in `puffs/sprites/<name>/` on the card.
-* **Notifications stay empty:**
-  * New mail never lands there. To-dos, web watches and camera alerts do.
 * **"Gmail sign-in expired":** Run `python3 puffs_mail.py login <account>`
   in `companion/` again.
 * **Calendar questions fail:** Allow Puffs Calendar in System Settings,
@@ -534,7 +570,7 @@ change or go away.
   Settings, Sound & voice, Wake word switches between them. Details:
   [BUILDING.md](BUILDING.md#hey-muse-milestone-6-experimental).
 * **Bluetooth LE nudges:** The Mac taps the keychain over Bluetooth instead
-  of waiting for its next Wi-Fi check. Parked: the green-dot naps made it
-  unneeded. [BLE.md](BLE.md).
+  of waiting for its next Wi-Fi check. Parked: light Wi-Fi while
+  resting made it unneeded. [BLE.md](BLE.md).
 * **Away from home:** Reach your Mac from your phone's hotspot. Built in,
   but off until you set it up: [AWAY.md](AWAY.md).

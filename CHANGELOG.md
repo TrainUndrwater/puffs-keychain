@@ -19,30 +19,26 @@ Each GitHub release in plain words, newest first. The test build on the keychain
 - **Wi-Fi:** carried around, Puffs moves to a stronger access point sooner.
 - **Fixed:** a freeze when tapping a drawing in the Gallery; restarts from a garbled touch-chip answer and from an update check; the mic button going missing in Messages; a call whose sound link didn't come up is now tried once more.
 - **Known problems, being fixed:** after you change a drawing by talking, its bubble in Messages can be black for a few seconds, and it can take the place of the picture it was made from.
+- **Good to know:** mail and calendar with the Mac off are optional. They keep two Fastmail sign-ins in Puffs' memory, without encryption. If Puffs is lost or stolen, remove both at Fastmail.
 
-### Performance, compared with v2026.12.27
+### Speed, compared with v2026.12.27
 
-Medians from one Puffs' own log: 27-28 Dec (evening to noon) against 30 Dec, everyday use and test runs together. How many times each was measured is in brackets. Small counts are only a hint.
+Middle values (median) from everyday use, in frames a second, without loading waits or our own tests. Before: the last builds that went into v2026.12.27, on the evening of 27 Dec. After: 29 Dec 7 PM to 30 Dec 7 PM.
 
-| | 27-28 Dec | 30 Dec | Change |
-|---|---|---|---|
-| Apps opening and closing | 32 fps (96) | 41 fps (93) | +27% |
-| Gallery opening | 34 fps (7) | 39 fps (14) | +15% |
-| A drawing growing to full screen | 30 fps (14) | 32 fps (9) | +7% |
-| Messages scrolling | 20.5 fps (38) | 21.2 fps (26) | about the same |
-| Messages opening | 36.5 fps (19) | 36.2 fps (7) | about the same |
-| App drawer opening | 27.8 fps (67) | 28.4 fps (8) | about the same |
-| Screen during a live call | 25 fps (5) | 37 fps (3) | +48%, few calls |
-| Camera clip on screen | 29.5 fps (38) | 27.4 fps (58) | -7% |
-| Album art in Music | 46 fps (2) | 44 fps (117) | about the same |
-| Music page opening | 44 fps (1) | 35 fps (7) | slower, few samples |
-| Joining Wi-Fi after a start | 4.9 s (13) | 6.4 s (35) | slower |
-| Large memory free after a start | 2.47 MB (13) | 1.91 MB (35) | -23% |
-| Fast memory free after a start | 128 KB (13) | 118 KB (35) | -8% |
+| | Change | Timings, before and after |
+|---|---|---|
+| Opening Music | ▲ 68% (from 25.2 to 42.3) | 12 and 41 |
+| Opening the app drawer | ▼ 2% (from 29.4 to 28.9), about the same | 11 and 13 |
+| A camera alert sliding in | ▼ 7% (from 30.8 to 28.5), maybe a little slower* | 11 and 47 |
+| Gliding between faces | ▲ 12% (from 48.1 to 53.7), not a clear gain* | 14 and 16 |
 
-New screens on 30 Dec: Now's pull 38 fps (47), Now scrolling 27 fps (31), the Speakers sheet 35 fps (17).
+\* Six of the 11 earlier camera timings are from the next morning, on slightly newer builds. Most later face timings are from the morning of 29 Dec.
 
-Not compared, because one side has no samples: the Faces switcher, and scrolling in the Gallery and Settings.
+- **New, so nothing to compare:** Now opens at about 40 fps.
+- **Too few timings to say:** Messages, Alerts, Settings and calls. Scrolling Messages may be slower (from 21.4 to 13.3, on 14 and 9 timings), and we're looking into it.
+- **Not compared:** memory in a call, crashes and battery life, because the two periods weren't alike.
+
+_Corrected on 30 Dec: the table first published here mixed our own test runs with everyday use._
 
 ## 27 Dec 2026 (v2026.12.27): music in several rooms, one-tap Stop, more free memory, steadier calls
 
